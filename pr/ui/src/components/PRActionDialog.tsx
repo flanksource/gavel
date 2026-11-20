@@ -232,7 +232,9 @@ function sendAction({ pending, repo, number, nodeId, headSha, url, comment, comm
   const method = 'POST';
   switch (pending.type) {
     case 'approve':
-      return mutationJSON({ url: '/api/prs/approve', method, body: { repo, number, nodeId, body: comment.trim() }, context: titles.approve });
+      // A pull request from a git connection (Azure DevOps) is approved by repo and number, without
+      // the GraphQL node ID a GitHub one needs.
+      return mutationJSON({ url: '/api/prs/approve', method, body: { repo, number, nodeId: nodeId || undefined, body: comment.trim() }, context: titles.approve });
     case 'update-branch':
       return mutationJSON({ url: '/api/prs/update-branch', method, body: { repo, number, nodeId, headSha: headSha || undefined }, context: 'Update pull request branch' });
     case 'merge': {

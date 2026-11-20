@@ -102,12 +102,12 @@ export function PRActions({
   const menuItems: DropdownMenuItem[] = [
     ...(isOpen
       ? [
-          ...(!azure ? [{
+          {
             label: menuLabel(UiCheck, 'Approve'),
             title: 'Submit an approving review',
             disabled: loading,
             onSelect: () => open({ type: 'approve' as const }),
-          }] : []),
+          },
           {
             label: menuLabel(UiGitMerge, 'Merge'),
             title: mergeDisabledReason ?? 'Merge options',
@@ -174,7 +174,7 @@ export function PRActions({
     <>
       {isOpen && (
         <>
-          {!azure && <Button
+          <Button
             variant="outline"
             size="sm"
             className="h-7 shrink-0 gap-1 px-2 text-xs"
@@ -184,7 +184,7 @@ export function PRActions({
           >
             <UiCheck className="text-xs" />
             Approve
-          </Button>}
+          </Button>
 
           <span title={mergeDisabledReason}>
             <Button
