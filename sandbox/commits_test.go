@@ -168,7 +168,7 @@ func TestLeaveOutPutsFilesBackAsTheRunFoundThem(t *testing.T) {
 
 	pushed := Repo{ID: uuid.New(), Org: org, Source: "push", Name: "tool"}
 	_, err = sources.LeaveOut(context.Background(), pushed, "gavel/todo-run", base, head, []string{"notes.md"})
-	require.EqualError(t, err, `repository tool has source "push"; only a GitHub repository's runs land`)
+	require.EqualError(t, err, `repository tool has source "push", which has no pull requests to land a run as`)
 	_, err = sources.LeaveOut(context.Background(), github, "gavel/todo-run", base, head, []string{"main.go"})
 	require.ErrorIs(t, err, ErrInvalidLeaveOut)
 	require.EqualError(t, err, `can't leave those files out: the branch didn't change main.go`)
@@ -279,8 +279,8 @@ func TestContinueRunBranchFastForwardsARunsBranchOnGitHub(t *testing.T) {
 	cameBack(t, mirror, stale, "stale-run", "gavel/stale-run")
 	err = sources.ContinueRunBranch(context.Background(), github, "gavel/todo-run", tip, staleHead)
 	require.Error(t, err, "a branch that moved past where the run found it isn't pushed over")
-	assert.Contains(t, err.Error(), "move branch gavel/todo-run of acme/app on GitHub from "+tip+" to "+staleHead+
-		" (if the branch moved on GitHub since the run started, run the todo on a new branch)")
+	assert.Contains(t, err.Error(), "move branch gavel/todo-run of acme/app on its remote from "+tip+" to "+staleHead+
+		" (if the branch moved on its remote since the run started, run the todo on a new branch)")
 	assert.Equal(t, head, git(t, remote, "rev-parse", "refs/heads/gavel/todo-run"))
 
 	sideways, sidewaysHead := runCommits(t, mirror, base, "sideways-run")

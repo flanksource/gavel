@@ -1,6 +1,7 @@
 // Tests the PR client of a repository a git connection reaches: status with merge readiness,
 // reviewers, branch tips and resolvable threads, resolving a thread once, merging or auto-merging
-// the reviewed head, and opening a PR on the default branch it was given.
+// the reviewed head, opening a PR on the default branch it was given, and finding the PR open from a
+// branch.
 package provider
 
 import (
@@ -24,9 +25,10 @@ var _ = Describe("A git connection's PR client", func() {
 	const head = "1111111111111111111111111111111111111111"
 	const pulls = "/acme/Platform/_apis/git/repositories/rules/pullrequests"
 	var (
-		mu    sync.Mutex
-		calls []string
-		sent  map[string]map[string]any
+		mu     sync.Mutex
+		calls  []string
+		sent   map[string]map[string]any
+		remote *git.Repository
 	)
 	serve := func(routes map[string]string) Client {
 		calls, sent = nil, map[string]map[string]any{}
@@ -50,7 +52,7 @@ var _ = Describe("A git connection's PR client", func() {
 		client, err := git.FromConnection(dbcontext.New(), models.Connection{Name: "acme", Type: models.ConnectionTypeAzureDevops,
 			URL: server.URL + "/acme", Password: "azure-pat", InsecureTLS: true})
 		Expect(err).NotTo(HaveOccurred())
-		remote, err := client.Repository(server.URL + "/acme/Platform/_git/rules")
+		remote, err = client.Repository(server.URL + "/acme/Platform/_git/rules")
 		Expect(err).NotTo(HaveOccurred())
 		return NewConnectionClient(remote, "main")
 	}
@@ -187,5 +189,19 @@ var _ = Describe("A git connection's PR client", func() {
 		Expect(created.Number).To(Equal(12))
 		Expect(created.Base).To(Equal("main"))
 		Expect(sent["POST "+pulls]["targetRefName"]).To(Equal("refs/heads/main"))
+	})
+
+	It("finds the pull request open from a branch, and none from a branch without one", func(ctx SpecContext) {
+		routes := maps.Clone(statusRoutes)
+		routes["GET "+pulls] = `{"value":[` + pull + `]}`
+		serve(routes)
+		open, err := OpenPRFrom(ctx, remote, "tighten")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(open).To(And(HaveField("Number", 9), HaveField("Base", "main"), HaveField("State", "OPEN")))
+
+		serve(map[string]string{"GET " + pulls: `{"value":[]}`})
+		open, err = OpenPRFrom(ctx, remote, "tighten")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(open).To(BeNil())
 	})
 })

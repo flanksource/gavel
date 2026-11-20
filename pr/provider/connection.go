@@ -105,7 +105,25 @@ func (c connectionClient) CreatePR(ctx context.Context, in model.CreatePRInput) 
 	if err != nil {
 		return nil, err
 	}
-	return &model.CreatePRResult{Number: pull.Number, URL: pull.URL, Title: pull.Title, State: PRState(pull.State), Base: pull.Base}, nil
+	return createdPR(pull), nil
+}
+
+// OpenPRFrom is the pull request open from branch on remote, a repository a git connection
+// reaches, or nil when none is.
+func OpenPRFrom(ctx context.Context, remote *git.Repository, branch string) (*model.CreatePRResult, error) {
+	pulls, err := remote.Provider.ListPullRequests(ctx, remote.URL, git.ListPullRequestsOptions{Head: branch, State: git.PullRequestOpen})
+	if err != nil {
+		return nil, fmt.Errorf("list the open pull requests from %s on %s: %w", branch, remote.URL.Redacted(), err)
+	}
+	if len(pulls) == 0 {
+		return nil, nil
+	}
+	return createdPR(pulls[0]), nil
+}
+
+// createdPR is pull as opening it answers.
+func createdPR(pull git.PullRequest) *model.CreatePRResult {
+	return &model.CreatePRResult{Number: pull.Number, URL: pull.URL, Title: pull.Title, State: PRState(pull.State), Base: pull.Base}
 }
 
 // MergePR merges pull request number's reviewed head with the commit message in carries, or with
