@@ -175,8 +175,9 @@ function PRActionDialog({ initialDraft, modalProps, submit }: HostedModalProps) 
           )}
           {pending.type === 'merge' && (
             <div className="space-y-2">
-              <SegmentedControl aria-label="Merge method" size="sm" value={pending.method} options={methods} onChange={chooseMethod} />
-              {!draft.azure && (
+              <SegmentedControl aria-label="Merge method" size="sm" value={pending.method}
+                options={draft.provider === 'gitlab' ? methods.filter(method => method.id !== 'rebase') : methods} onChange={chooseMethod} />
+              {draft.provider === 'github' && (
                 <Switch checked={pending.auto} disabled={busy} onChange={auto => setDraft({ ...draft, pending: { ...pending, auto } })}
                   label={<span className="inline-flex items-center gap-1.5 text-sm"><UiRocket className="text-xs" />Auto-merge</span>} />
               )}
