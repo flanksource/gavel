@@ -174,6 +174,9 @@ type Server struct {
 	catalogDB *gorm.DB
 	// connectionsChanged, when set, is told the organization's connections changed.
 	connectionsChanged func()
+	// prRemote, when set, reaches the repository of a listed pull request a git connection
+	// brings; without it such a pull request has no detail.
+	prRemote PRRemote
 
 	// blobs is the storage: store from ~/.gavel.yaml; nil keeps attachments in
 	// attachmentsDir.
