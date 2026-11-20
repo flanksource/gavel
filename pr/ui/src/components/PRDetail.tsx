@@ -1,7 +1,7 @@
 import { useState, useMemo, useRef, useCallback, type ReactNode, type ComponentType } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { PRItem, PRDetail, PRComment, PRFileInfo, GavelResultsSummary, Project } from '../types';
-import { aggregateGavelShards, failedTestsLabel, timedOutNote, stateColor, reviewColor, severityIcon, extractCommentTitle, isDeploymentComment, authorProfileURL, repoWebURL } from '../utils';
+import { aggregateGavelShards, failedTestsLabel, timedOutNote, stateColor, reviewColor, severityIcon, extractCommentTitle, isDeploymentComment, authorProfileURL, commitWebURL, repoWebURL } from '../utils';
 import { PREVIEW_LIMIT, ShardLintFindings, ShardTestFailures } from './ShardFindings';
 import { newPRTodoFormKey } from './todos/prTodoDraft';
 import { PRLinkedTodos } from './PRLinkedTodos';
@@ -309,7 +309,7 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
       )}
 
       {activeTab === 'commits' && (
-        <PRCommitList commits={commits} repo={pr.repo} className="mt-2" diffMaxHeightClassName="max-h-[560px]" />
+        <PRCommitList commits={commits} repo={pr.repo} commitURL={sha => commitWebURL(pr, sha)} className="mt-2" diffMaxHeightClassName="max-h-[560px]" />
       )}
 
       {activeTab === 'files' && (
