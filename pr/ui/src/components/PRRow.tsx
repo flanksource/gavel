@@ -17,7 +17,7 @@ import {
 } from '@flanksource/clicky-ui/icons';
 import type { PRItem, PRLinkedTodo, PRSyncStatus, GavelResultsSummary } from '../types';
 import { StatusIcon as TodoStatusIcon, statusLabel } from './todos/format';
-import { reviewColor, checkSummaryText, timedOutNote, ageShort } from '../utils';
+import { reviewColor, checkSummaryText, timedOutNote, ageShort, authorProfileURL } from '../utils';
 import { useNow } from '../useNow';
 import { SyncIndicator } from './SyncIndicator';
 import { Avatar } from './Avatar';
@@ -247,7 +247,7 @@ export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, 
               src={pr.authorAvatarUrl}
               alt={pr.author}
               size={20}
-              href={`https://github.com/${pr.author}`}
+              href={authorProfileURL(pr)}
               title={`@${pr.author}`}
             />
           )}
