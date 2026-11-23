@@ -1,3 +1,5 @@
+// The sidebar list of pull requests, grouped by organization and repository, with each group's
+// open and failing counts; it says so while the first fetch is loading or when there are none.
 import { useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { prLinkedTodosQueryOptions } from './todos/todoLinkQueries';
@@ -9,6 +11,7 @@ import { ProcControl } from './ProcControl';
 import { groupByOrg, prKey, computeCounts, type RepoGroup } from '../utils';
 import { Avatar } from './Avatar';
 import { UiChevronDown, UiChevronRight, UiCircleXFilled, UiError, UiGitMerge, UiGitPr } from '@flanksource/clicky-ui/icons';
+import { Spinner } from '../icons/Spinner';
 import { RepoIcon } from './RepoIcon';
 import { TodoBadge } from './TodoBadge';
 import { GitChangesBadge } from './GitChangesBadge';
@@ -26,6 +29,8 @@ interface Props {
   viewer?: string;
   // Phone layout: headers keep one action count, rows keep one status icon.
   mobile?: boolean;
+  /** True until the server's first fetch of pull requests finishes. */
+  loading?: boolean;
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -85,7 +90,15 @@ function GroupCounts({ items }: { items: PRItem[] }) {
   );
 }
 
-export function PRList({ prs, selected, onSelect, unread, syncStatus, gavelResults, projectsByRepo, onProcChanged, viewer, mobile }: Props) {
+export function PRList({ prs, selected, onSelect, unread, syncStatus, gavelResults, projectsByRepo, onProcChanged, viewer, mobile, loading }: Props) {
+  if (prs.length === 0 && loading) {
+    return (
+      <div role="status" className="p-6 flex items-center justify-center gap-2 text-muted-foreground">
+        <Spinner />
+        <p>Loading pull requests…</p>
+      </div>
+    );
+  }
   if (prs.length === 0) {
     return (
       <div className="p-6 text-center text-muted-foreground">
