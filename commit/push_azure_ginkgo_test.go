@@ -1,3 +1,5 @@
+// Tests pushing a commit to an Azure DevOps remote: its preflight runs before anything changes,
+// and a new PR it opens gets auto-complete on the head it pushed.
 package commit
 
 import (
@@ -9,23 +11,35 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
-type azurePushTransport http.HandlerFunc
+// azurePushTransport answers every request with handler, never reaching the network.
+type azurePushTransport struct {
+	handler http.HandlerFunc
+	next    http.RoundTripper
+}
+
+// Unwrap and Rewrap let a client that configures TLS on the transport keep answering with handler.
+func (transport azurePushTransport) Unwrap() http.RoundTripper { return transport.next }
+
+func (transport azurePushTransport) Rewrap(next http.RoundTripper) http.RoundTripper {
+	return azurePushTransport{handler: transport.handler, next: next}
+}
 
 func (transport azurePushTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	recorder := httptest.NewRecorder()
-	transport(recorder, r)
+	transport.handler(recorder, r)
 	return recorder.Result(), nil
 }
 
 func mockAzurePush(handler http.HandlerFunc) {
 	GinkgoT().Setenv("AZURE_DEVOPS_EXT_PAT", "fixture-pat")
 	previous := http.DefaultTransport
-	http.DefaultTransport = azurePushTransport(handler)
+	http.DefaultTransport = azurePushTransport{handler: handler, next: previous}
 	DeferCleanup(func() { http.DefaultTransport = previous })
 }
 
@@ -54,23 +68,28 @@ var _ = Describe("Azure commit push validation", func() {
 		Expect(string(head)).To(Equal("root\n"))
 	})
 
-	It("enables auto-complete on the newly created PR in the selected Azure remote", func(ctx SpecContext) {
-		const repoPath = "/acme/product/_apis/git/repositories/"
+	It("enables auto-complete on the newly created PR in the selected Azure remote, on the head it pushed", func(ctx SpecContext) {
+		const pulls = "/acme/product/_apis/git/repositories/service/pullrequests"
 		const actor = "342bacfe-06de-43fc-83a4-b9732983482c"
 		var requests []string
+		var pushed string
+		pull := func() string {
+			return `{"pullRequestId":27,"status":"active","title":"feat: change","sourceRefName":"refs/heads/feature","targetRefName":"refs/heads/main",
+				"lastMergeSourceCommit":{"commitId":"` + pushed + `"},"repository":{"id":"repo-id","name":"service","project":{"id":"project-id","name":"product"}}}`
+		}
 		mockAzurePush(func(w http.ResponseWriter, r *http.Request) {
 			request := r.Method + " " + r.URL.Path
 			requests = append(requests, request)
 			switch request {
-			case "GET " + repoPath + "service":
-				fmt.Fprint(w, `{"id":"repo-id","name":"service","project":{"id":"project-id","name":"product"}}`)
-			case "GET " + repoPath + "repo-id/pullrequests":
+			case "GET /acme/_apis/projects":
 				fmt.Fprint(w, `{"value":[]}`)
-			case "POST " + repoPath + "repo-id/pullrequests":
-				fmt.Fprint(w, `{"pullRequestId":27,"status":"active"}`)
+			case "GET " + pulls:
+				fmt.Fprint(w, `{"value":[]}`)
+			case "POST " + pulls, "GET " + pulls + "/27":
+				fmt.Fprint(w, pull())
 			case "GET /acme/_apis/connectionData":
 				fmt.Fprintf(w, `{"authenticatedUser":{"id":%q}}`, actor)
-			case "PATCH " + repoPath + "repo-id/pullrequests/27":
+			case "PATCH " + pulls + "/27":
 				var payload map[string]any
 				Expect(json.NewDecoder(r.Body).Decode(&payload)).To(Succeed())
 				Expect(payload).To(Equal(map[string]any{
@@ -90,6 +109,9 @@ var _ = Describe("Azure commit push validation", func() {
 		runGit(repo, "update-ref", "refs/remotes/zim/main", "HEAD")
 		runGit(repo, "checkout", "-b", "feature")
 		runGit(repo, "commit", "--allow-empty", "-m", "feat: change")
+		out, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+		Expect(err).NotTo(HaveOccurred())
+		pushed = strings.TrimSpace(string(out))
 		opts := Options{WorkDir: repo, Push: true, Target: "zim/main:feature", AutoMerge: true, MergeType: "squash"}
 		Expect(opts.resolveTarget()).To(Succeed())
 		deps, err := providerPushDeps(ctx, opts)
@@ -101,8 +123,8 @@ var _ = Describe("Azure commit push validation", func() {
 		}
 		Expect(pushWithDeps(ctx, opts, &Result{}, deps)).To(Succeed())
 		Expect(requests).To(Equal([]string{
-			"GET " + repoPath + "service", "GET " + repoPath + "repo-id/pullrequests", "POST " + repoPath + "repo-id/pullrequests",
-			"GET /acme/_apis/connectionData", "PATCH " + repoPath + "repo-id/pullrequests/27",
+			"GET /acme/_apis/projects", "GET " + pulls, "POST " + pulls,
+			"GET /acme/_apis/connectionData", "GET " + pulls + "/27", "PATCH " + pulls + "/27",
 		}))
 	})
 })

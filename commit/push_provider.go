@@ -1,9 +1,11 @@
+// The PR provider a push goes through: an Azure DevOps remote's preflight before committing, and
+// its PR search, creation and auto-complete on the head pushed in place of GitHub's.
 package commit
 
 import (
 	"context"
+	"fmt"
 
-	"github.com/flanksource/gavel/azuredevops"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/pr/provider"
@@ -29,8 +31,7 @@ func providerPushDeps(ctx context.Context, opts Options) (pushDeps, error) {
 	if err != nil {
 		return deps, err
 	}
-	azure, ok := client.(*azuredevops.Client)
-	if !ok {
+	if client.Kind() != "azuredevops" {
 		return deps, nil
 	}
 	if err := client.Preflight(ctx); err != nil {
@@ -52,7 +53,11 @@ func providerPushDeps(ctx context.Context, opts Options) (pushDeps, error) {
 		return client.CreatePR(ctx, in)
 	}
 	deps.enableAutoMerge = func(_ github.Options, pr *model.CreatePRResult, method string) error {
-		return azure.EnableAutoMerge(ctx, pr.Number, method)
+		head, err := gitRevList(opts.WorkDir, "HEAD", "-1")
+		if err != nil {
+			return fmt.Errorf("read the head pushed to PR #%d: %w", pr.Number, err)
+		}
+		return client.MergePR(ctx, pr.Number, model.MergeInput{Method: method, HeadSHA: head[0], Auto: true})
 	}
 	return deps, nil
 }

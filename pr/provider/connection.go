@@ -1,11 +1,13 @@
 // The PR client of a repository a git connection reaches, through commons-db's provider: its pull
-// requests' status (with CI, threads and merge readiness), and opening, merging and resolving.
+// requests' status (with CI, threads, reviewers and merge readiness), and opening, merging and resolving.
 package provider
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/flanksource/commons-db/git"
 	"github.com/flanksource/commons-db/models"
@@ -47,11 +49,32 @@ func (c connectionClient) Kind() string { return kinds[c.remote.URL.Provider] }
 
 func (c connectionClient) Preflight(ctx context.Context) error { return c.remote.Provider.Verify(ctx) }
 
-func (c connectionClient) DefaultBranch(context.Context) (string, error) {
-	if c.defaultBranch == "" {
-		return "", fmt.Errorf("the default branch of %s is not known", c.remote.URL.Redacted())
+// DefaultBranch is the default branch the client was given, else the one its provider names.
+func (c connectionClient) DefaultBranch(ctx context.Context) (string, error) {
+	if c.defaultBranch != "" {
+		return c.defaultBranch, nil
 	}
-	return c.defaultBranch, nil
+	info, err := c.repository(ctx)
+	if err != nil {
+		return "", err
+	}
+	if info.DefaultBranch == "" {
+		return "", fmt.Errorf("%s names no default branch for %s", c.Kind(), c.remote.URL.Redacted())
+	}
+	return info.DefaultBranch, nil
+}
+
+// repository is the client's repository as its provider describes it.
+func (c connectionClient) repository(ctx context.Context) (git.RepositoryInfo, error) {
+	reader, ok := c.remote.Provider.(git.RepositoryReader)
+	if !ok {
+		return git.RepositoryInfo{}, fmt.Errorf("%s doesn't describe its repositories to gavel", c.Kind())
+	}
+	info, err := reader.Repository(ctx, c.remote.URL)
+	if err != nil {
+		return git.RepositoryInfo{}, fmt.Errorf("read repository %s: %w", c.remote.URL.Redacted(), err)
+	}
+	return info, nil
 }
 
 func (c connectionClient) OpenPRs(ctx context.Context) ([]model.PRInfo, error) {
@@ -61,7 +84,11 @@ func (c connectionClient) OpenPRs(ctx context.Context) ([]model.PRInfo, error) {
 	}
 	infos := make([]model.PRInfo, 0, len(pulls))
 	for _, pull := range pulls {
-		infos = append(infos, c.info(pull))
+		info, err := c.info(pull)
+		if err != nil {
+			return nil, err
+		}
+		infos = append(infos, info)
 	}
 	return infos, nil
 }
@@ -81,15 +108,23 @@ func (c connectionClient) CreatePR(ctx context.Context, in model.CreatePRInput) 
 	return &model.CreatePRResult{Number: pull.Number, URL: pull.URL, Title: pull.Title, State: PRState(pull.State), Base: pull.Base}, nil
 }
 
+// MergePR merges pull request number's reviewed head with the commit message in carries, or with
+// in.Auto has its provider merge it once its policies pass.
 func (c connectionClient) MergePR(ctx context.Context, number int, in model.MergeInput) error {
+	options := git.MergePullRequestOptions{Method: git.MergeMethod(in.Method), HeadSHA: in.HeadSHA,
+		CommitMessage: strings.TrimSpace(strings.TrimSpace(in.CommitTitle) + "\n\n" + strings.TrimSpace(in.CommitBody))}
 	if in.Auto {
-		return fmt.Errorf("auto-merge isn't offered for %s pull requests: completing one waits on its policies already", c.Kind())
+		merger, ok := c.remote.Provider.(git.PullRequestAutoMerger)
+		if !ok {
+			return fmt.Errorf("%s pull requests can't be auto-merged through gavel", c.Kind())
+		}
+		return merger.AutoMergePullRequest(ctx, c.remote.URL, number, options)
 	}
 	merger, ok := c.remote.Provider.(git.PullRequestMerger)
 	if !ok {
 		return fmt.Errorf("%s pull requests can't be merged through gavel", c.Kind())
 	}
-	return merger.MergePullRequest(ctx, c.remote.URL, number, git.MergePullRequestOptions{Method: git.MergeMethod(in.Method), HeadSHA: in.HeadSHA})
+	return merger.MergePullRequest(ctx, c.remote.URL, number, options)
 }
 
 func (c connectionClient) ResolveThread(ctx context.Context, number int, thread string) error {
@@ -108,19 +143,28 @@ func (c connectionClient) ResolveThread(ctx context.Context, number int, thread 
 	return err
 }
 
-// info is pull as the dashboard's PR model holds it, before its CI, threads and readiness.
-func (c connectionClient) info(pull git.PullRequest) model.PRInfo {
+// info is pull as the dashboard's PR model holds it, with the repository its head lives in, before
+// its CI, threads, reviewers and readiness.
+func (c connectionClient) info(pull git.PullRequest) (model.PRInfo, error) {
 	info := model.PRInfo{Provider: c.Kind(), Number: pull.Number, Title: pull.Title, Body: pull.Body, State: PRState(pull.State),
 		Mergeable: "UNKNOWN", HeadRefName: pull.Head, BaseRefName: pull.Base, HeadRefOID: pull.HeadSHA, Author: model.PRAuthor{Name: pull.Author}, URL: pull.URL}
 	if metadata := pull.Metadata; metadata != nil {
-		info.IsDraft, info.Author.AvatarURL, info.BaseRefOID = metadata.Draft, metadata.AuthorAvatarURL, metadata.BaseSHA
+		info.IsDraft, info.Author.AvatarURL, info.Author.Login, info.BaseRefOID = metadata.Draft, metadata.AuthorAvatarURL, metadata.AuthorLogin, metadata.BaseSHA
 		info.Mergeable = PRMergeable(metadata.Mergeability)
 	}
-	return info
+	if pull.HeadRepository != "" {
+		source, err := c.remote.URL.SourceRepository(pull.HeadRepository)
+		if err != nil {
+			return model.PRInfo{}, fmt.Errorf("pull request %d's head repository: %w", pull.Number, err)
+		}
+		info.HeadRepositoryURL = source.Redacted()
+	}
+	return info, nil
 }
 
-// Status is pull request number with its merge readiness, its threads when asked, and the CI its
-// pipelines ran: a check per job, and when asked the log tails of failed steps.
+// Status is pull request number with its branches' current tips, merge readiness, reviewers and
+// review decision, its threads when asked, and the CI its pipelines ran: a check per job, and when
+// asked the log tails of failed steps.
 func (c connectionClient) Status(ctx context.Context, number int, opts model.StatusOptions) (*model.StatusSnapshot, error) {
 	if opts.TailLogs < 0 {
 		return nil, fmt.Errorf("--tail-logs must not be negative")
@@ -130,7 +174,28 @@ func (c connectionClient) Status(ctx context.Context, number int, opts model.Sta
 	if err != nil {
 		return nil, fmt.Errorf("read pull request %d: %w", number, err)
 	}
-	info := c.info(pull)
+	info, err := c.info(pull)
+	if err != nil {
+		return nil, err
+	}
+	if reader, ok := provider.(git.PullRequestMergeSnapshotReader); ok && pull.State == git.PullRequestOpen {
+		snapshot, err := reader.PullRequestMergeSnapshot(ctx, repo, number)
+		if err != nil {
+			return nil, fmt.Errorf("read pull request %d's branch tips: %w", number, err)
+		}
+		info.HeadRefOID = snapshot.Head
+		info.BaseRefOID = cmp.Or(snapshot.Base, info.BaseRefOID)
+	}
+	if reader, ok := provider.(git.PullRequestReviewReader); ok {
+		review, err := reader.PullRequestReview(ctx, repo, number)
+		if err != nil {
+			return nil, fmt.Errorf("read pull request %d's review: %w", number, err)
+		}
+		if info.Reviewers, err = prReviewers(review); err != nil {
+			return nil, fmt.Errorf("pull request %d: %w", number, err)
+		}
+		info.ReviewDecision = reviewDecision(info.Reviewers, review.Policies)
+	}
 	if reader, ok := provider.(git.PullRequestReadinessReader); ok {
 		readiness, err := reader.PullRequestReadiness(ctx, repo, number)
 		if err != nil {
@@ -168,8 +233,8 @@ func threadComments(ctx context.Context, reader git.PullRequestThreadReader, rep
 			if err != nil {
 				return nil, fmt.Errorf("thread %s comment ID %q: %w", thread.ID, comment.ID, err)
 			}
-			comments = append(comments, model.PRComment{ThreadID: thread.ID, ID: id, Body: comment.Body, Author: comment.Author,
-				AvatarURL: comment.AuthorAvatarURL, URL: thread.URL, CreatedAt: comment.CreatedAt, Path: thread.Path, Line: thread.Line,
+			comments = append(comments, model.PRComment{ThreadID: thread.ID, ID: id, Body: comment.Body, Author: cmp.Or(comment.AuthorLogin, comment.Author),
+				AuthorName: comment.Author, AvatarURL: comment.AuthorAvatarURL, URL: thread.URL, CreatedAt: comment.CreatedAt, Path: thread.Path, Line: thread.Line,
 				IsResolved: thread.Resolved, IsReviewThread: true, CanResolve: true})
 		}
 	}
