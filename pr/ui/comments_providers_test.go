@@ -4,14 +4,13 @@ package ui
 
 import (
 	"context"
-	"encoding/json"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 
 	"github.com/flanksource/commons-db/models"
 	"github.com/flanksource/gavel/comments"
+	"github.com/flanksource/gavel/projects"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -24,12 +23,8 @@ func localProject(t *testing.T, origin string) {
 	require.NoError(t, err, "%s", out)
 	out, err = exec.Command("git", "-C", dir, "remote", "add", "origin", origin).CombinedOutput()
 	require.NoError(t, err, "%s", out)
-	original := projectsPath
-	projectsPath = filepath.Join(t.TempDir(), "projects.json")
-	t.Cleanup(func() { projectsPath = original })
-	data, err := json.Marshal([]Project{{Name: "api", Dir: dir}})
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(projectsPath, data, 0o600))
+	useProjectsFileT(t, filepath.Join(t.TempDir(), "projects.json"))
+	require.NoError(t, seedProjects([]projects.Project{{Name: "api", Dir: dir}}))
 }
 
 func TestALocalProjectsGitLabMergeRequestIsReachedThroughGITLAB_TOKEN(t *testing.T) {
