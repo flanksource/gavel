@@ -82,6 +82,7 @@ var _ = Describe("buildSessionRows", func() {
 		}, ps, nil, nil, "", 0)
 
 		Expect(titles(rows)).To(Equal([]string{"interactive root", "codex root", "gavel run agent"}))
+		Expect(rows[2].ID).To(Equal(parent.String()))
 	})
 
 	It("orders sessions waiting on input, then live ones, then by last activity", func() {
@@ -215,6 +216,29 @@ var _ = Describe("attachSubagentRows", func() {
 			{"root", ""},
 			{"child", root.ID},
 			{"grandchild", child.ID.String()},
+		}))
+	})
+
+	It("links subagents of either the session owner or its execution row to the canonical ID", func() {
+		ownerID := uuid.New()
+		execution := agent("executing session", ownerID, func(o *captaindb.SessionListSummary) {
+			o.ParentRelation = captaindb.SessionParentRelationTranscript
+			o.ProcessActive = true
+			o.CostUSD = 1.25
+		})
+		roots := buildSessionRows([]captaindb.SessionListSummary{execution}, nil, nil, nil, "", 0)
+		rows := attachSubagentRows(roots, []captaindb.SessionListSummary{
+			agent("execution child", execution.ID),
+			agent("owner child", ownerID),
+		}, nil)
+
+		Expect(rows[0]).To(And(
+			HaveField("ID", ownerID.String()),
+			HaveField("ProcessActive", BeTrue()),
+			HaveField("CostUSD", execution.CostUSD),
+		))
+		Expect(families(rows)).To(Equal([]family{
+			{"executing session", ""}, {"execution child", ownerID.String()}, {"owner child", ownerID.String()},
 		}))
 	})
 })

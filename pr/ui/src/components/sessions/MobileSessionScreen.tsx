@@ -8,6 +8,7 @@ import { SessionActivityIcon } from './SessionList';
 import type { SessionsQueryView } from './SessionsView';
 import { attentionReasons } from './sessionView';
 import { SessionChatInspector } from './SessionChatInspector';
+import { useSessionSelection } from './sessionSelection';
 
 function BackButton({ onBack }: { onBack: () => void }) {
   return (
@@ -44,16 +45,17 @@ export function MobileSessionScreen({ query, sessionId, onBack }: {
   sessionId: string;
   onBack: () => void;
 }) {
-  const session = query.data?.sessions.find(candidate => candidate.id === sessionId);
+  const { id, session, resolving, error } = useSessionSelection(query.data?.sessions, sessionId);
   if (!session) {
+    const loadError = query.data ? error : query.error;
     return (
       <ScreenFrame header={<BackButton onBack={onBack} />}>
-        {query.error && !query.data ? (
-          <div role="alert" className="whitespace-pre-wrap p-3 text-xs text-red-600">{query.error.message}</div>
-        ) : !query.data ? (
+        {loadError ? (
+          <div role="alert" className="whitespace-pre-wrap p-3 text-xs text-red-600">{loadError.message}</div>
+        ) : !query.data || resolving ? (
           <div role="status" className="flex items-center gap-2 p-3 text-xs text-muted-foreground"><Spinner /> Loading session…</div>
         ) : (
-          <SessionInspector key={sessionId} src={captainSessionUrl(sessionId)} className="min-h-0 flex-1 text-xs" />
+          <SessionInspector key={id} src={captainSessionUrl(id)} className="min-h-0 flex-1 text-xs" />
         )}
       </ScreenFrame>
     );

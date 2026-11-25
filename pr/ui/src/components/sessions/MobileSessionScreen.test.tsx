@@ -71,7 +71,8 @@ function composerDisabledReason(): string | undefined {
 
 const SESSION_URL = '/api/captain/sessions/sess-1';
 
-let fetchMock: ReturnType<typeof vi.fn>;
+type FetchSession = (url: string, init?: RequestInit) => Promise<Response>;
+let fetchMock: ReturnType<typeof vi.fn<FetchSession>>;
 
 function jsonResponse(body: unknown, status: number) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -89,7 +90,7 @@ function routeFetch(routes: Partial<Record<'/chat' | '/message' | '/permission-m
 
 beforeEach(() => {
   inspector.props = null;
-  fetchMock = vi.fn();
+  fetchMock = vi.fn<FetchSession>();
   routeFetch();
   vi.stubGlobal('fetch', fetchMock);
 });
@@ -150,7 +151,7 @@ describe('MobileSessionScreen', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
-  it('renders a composer that posts to the session message route and keeps following the run it starts', async () => {
+  it.each(['sess-1', 'provider-id', 'transcript-id'])('posts from the %s link to the canonical session and follows the run', async (sessionId) => {
     routeFetch({
       '/message': () => jsonResponse({
         runId: 'run-1',
@@ -159,7 +160,12 @@ describe('MobileSessionScreen', () => {
         capabilities: { interrupt: true, steer: false, followUp: true, resume: true },
       }, 202),
     });
-    renderScreen();
+    const next = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => url === `/api/captain/sessions/${sessionId}?tail=1` && sessionId !== 'sess-1'
+      ? Promise.resolve(jsonResponse({ id: 'sess-1' }, 200))
+      : next(url, init));
+    renderScreen({ sessionId });
+    await waitFor(() => expect(inspector.props?.session).toMatchObject({ currentSessionId: 'sess-1' }));
     reportLoadState({ status: 'ready' });
 
     const input = screen.getByPlaceholderText(COMPOSER_PLACEHOLDER);

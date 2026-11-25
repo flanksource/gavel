@@ -6,6 +6,7 @@ import { Spinner } from '../../icons/Spinner';
 import { SessionDetail, type SessionDetailProps } from './SessionDetail';
 import { SessionList } from './SessionList';
 import { sessionFamilies } from './sessionView';
+import { useSessionSelection } from './sessionSelection';
 import { captainSessionUrl } from '../todos/TodoSessionDetail';
 
 export interface SessionsQueryView {
@@ -28,6 +29,7 @@ export function SessionsSidebar({ query, selectedId, scopeProject, onSelect }: {
   scopeProject: string;
   onSelect: (id: string) => void;
 }) {
+  const selection = useSessionSelection(query.data?.sessions, selectedId);
   // A subagent stays with its parent, so the project scope applies to the family's root.
   const families = useMemo(
     () => sessionFamilies(query.data?.sessions ?? []).filter(family => !scopeProject || family.session.project === scopeProject),
@@ -43,7 +45,7 @@ export function SessionsSidebar({ query, selectedId, scopeProject, onSelect }: {
     <div className="flex h-full min-h-0 flex-col">
       <ProjectErrors errors={query.data.errors} />
       <div className="min-h-0 flex-1">
-        <SessionList families={families} selectedId={selectedId} onSelect={onSelect} />
+        <SessionList families={families} selectedId={selection.id} onSelect={onSelect} />
       </div>
     </div>
   );
@@ -53,11 +55,12 @@ export function SessionsDetailPane({ query, selectedId, ...actions }: {
   query: SessionsQueryView;
   selectedId: string;
 } & Omit<SessionDetailProps, 'session' | 'sessions'>) {
-  const sessions = query.data?.sessions ?? [];
-  const session = sessions.find(candidate => candidate.id === selectedId);
-  if (session) return <SessionDetail key={session.id} session={session} sessions={sessions} {...actions} />;
-  if (selectedId) {
-    return <SessionInspector key={selectedId} src={captainSessionUrl(selectedId)} className="h-full min-h-0" />;
+  const { id, session, resolving, error } = useSessionSelection(query.data?.sessions, selectedId);
+  if (session) return <SessionDetail key={session.id} session={session} sessions={query.data?.sessions ?? []} {...actions} />;
+  if (resolving) return <div role="status" className="flex items-center gap-2 p-3 text-xs text-muted-foreground"><Spinner /> Loading session…</div>;
+  if (error) return <div role="alert" className="p-3 text-xs text-red-600 whitespace-pre-wrap">{error.message}</div>;
+  if (id) {
+    return <SessionInspector key={id} src={captainSessionUrl(id)} className="h-full min-h-0" />;
   }
   return (
     <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
