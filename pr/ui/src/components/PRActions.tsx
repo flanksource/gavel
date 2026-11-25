@@ -1,3 +1,5 @@
+// A pull request's actions: approve, merge with a strategy or auto-merge (GitHub auto-merge or Azure
+// DevOps auto-complete), and update-branch, each confirmed in a dialog first.
 import { useCallback, useLayoutEffect, useMemo } from 'react';
 import { useIsMutating } from '@tanstack/react-query';
 import { Button, DropdownMenu, useModal, type DropdownMenuItem } from '@flanksource/clicky-ui/components';
@@ -61,8 +63,9 @@ export function PRActions({
     availability.changes.dispatchEvent(new Event('change'));
   }, [availability]);
   const info = detail?.pr;
-  // A pull request a git connection brings (Azure DevOps, GitLab) has no GitHub node ID, auto-merge
-  // or update-branch; GitLab rebases in a request of its own, so it merges with a merge commit.
+  // A pull request a git connection brings (Azure DevOps, GitLab) has no GitHub node ID or
+  // update-branch; Azure DevOps auto-merges through auto-complete, GitLab not at all. GitLab
+  // rebases in a request of its own, so it merges with a merge commit.
   const provider = info?.provider || 'github';
   const connection = provider !== 'github';
   const defaultMethod = provider === 'gitlab' ? 'merge' : 'rebase';

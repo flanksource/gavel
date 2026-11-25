@@ -119,11 +119,26 @@ describe('PRActions responsive collapse', () => {
     expect((screen.getByRole('button', { name: 'Merge' }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(screen.queryByRole('switch', { name: /Auto-merge/ })).toBeNull();
     fireEvent.click(screen.getAllByRole('button', { name: 'Merge' }).at(-1)!);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/prs/merge', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url, method: 'rebase', auto: false, headSha: 'reviewed-head' }),
+    }));
+  });
+
+  it("enables an Azure pull request's auto-complete once its branch policies pass", async () => {
+    const url = 'https://dev.azure.com/acme/product/_git/service/pullrequest/27';
+    const fetchMock = vi.fn(async () => new Response('{"status":"ok"}'));
+    vi.stubGlobal('fetch', fetchMock);
+    renderActions({ pr: makePR({ number: 27, repo: 'acme/product/service', url, provider: 'azure' }), detail: { pr: { provider: 'azuredevops', state: 'OPEN', headRefOid: 'reviewed-head' } } as PRDetail });
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
+    fireEvent.click(screen.getByRole('switch', { name: /Auto-merge/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Merge pull request' });
+    expect(dialog.textContent).toContain('Once its branch policies pass, acme/product/service#27 merges');
+    fireEvent.click(screen.getByRole('button', { name: 'Enable auto-merge' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/prs/merge', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, method: 'rebase', auto: true, headSha: 'reviewed-head' }),
     }));
   });
 
