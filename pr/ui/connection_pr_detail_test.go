@@ -125,10 +125,10 @@ func TestAnAzurePullRequestsDetailComesThroughItsConnection(t *testing.T) {
 		}}}}, detail.Runs[31], "a failed step carries its log's tail")
 
 	threads := []model.PRComment{
-		{ThreadID: "5", ID: 1, Body: "Please split this up.", Author: "Grace Hopper", AvatarURL: "https://avatars.example/grace",
+		{ThreadID: "5", ID: 1, Body: "Please split this up.", Author: "Grace Hopper", AuthorName: "Grace Hopper", AvatarURL: "https://avatars.example/grace",
 			URL: server.URL + "/acme/Platform/_git/rules/pullrequest/9?discussionId=5", CreatedAt: time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC),
 			Path: "/rules.go", Line: 12, IsReviewThread: true, CanResolve: true},
-		{ThreadID: "6", ID: 1, Body: "Rename the flag?", Author: "Ada Lovelace",
+		{ThreadID: "6", ID: 1, Body: "Rename the flag?", Author: "Ada Lovelace", AuthorName: "Ada Lovelace",
 			URL: server.URL + "/acme/Platform/_git/rules/pullrequest/9?discussionId=6", CreatedAt: time.Date(2026, 11, 2, 12, 30, 0, 0, time.UTC),
 			IsResolved: true, IsReviewThread: true, CanResolve: true},
 	}
