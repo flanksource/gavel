@@ -76,19 +76,7 @@ func (s *Server) mergeConnectionPR(w http.ResponseWriter, r *http.Request, pr gi
 	}
 	remote, err := s.prRemote(r.Context(), pr)
 	if err == nil {
-		options := git.MergePullRequestOptions{Method: git.MergeMethod(input.Method), HeadSHA: input.HeadSHA}
-		merger, canMerge := remote.Provider.(git.PullRequestMerger)
-		autoMerger, canAutoMerge := remote.Provider.(git.PullRequestAutoMerger)
-		switch {
-		case input.Auto && !canAutoMerge:
-			err = fmt.Errorf("auto-merge isn't offered for %s pull requests", pr.Provider)
-		case input.Auto:
-			err = autoMerger.AutoMergePullRequest(r.Context(), remote.URL, pr.Number, options)
-		case !canMerge:
-			err = fmt.Errorf("%s pull requests can't be merged from the dashboard", pr.Provider)
-		default:
-			err = merger.MergePullRequest(r.Context(), remote.URL, pr.Number, options)
-		}
+		err = provider.NewConnectionClient(remote, "").MergePR(r.Context(), pr.Number, input)
 	}
 	if err != nil {
 		writeJSONError(w, http.StatusBadGateway, fmt.Errorf("merge pull request %s#%d: %w", pr.Repo, pr.Number, err))

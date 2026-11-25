@@ -211,6 +211,12 @@ func TestTheDashboardMergesAnAzurePullRequestThroughItsRemote(t *testing.T) {
 	assert.Equal(t, map[string]any{"id": me}, completion["autoCompleteSetBy"], "as the connection's identity")
 	assert.Equal(t, "squash", completion["completionOptions"].(map[string]any)["mergeStrategy"])
 	assert.NotContains(t, completion, "status", "auto-complete leaves the pull request active until its policies pass")
+
+	recorder = httptest.NewRecorder()
+	s.handlePRMerge(recorder, httptest.NewRequest(http.MethodPost, "/api/prs/merge",
+		strings.NewReader(`{"url":"`+prURL+`","method":"squash","headSha":"`+azureHead+`","commitTitle":"Tighten rules (#9)","commitBody":"* tighten"}`)))
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	assert.Equal(t, "Tighten rules (#9)\n\n* tighten", completion["completionOptions"].(map[string]any)["mergeCommitMessage"], "the commit message written")
 }
 
 func TestTheDashboardApprovesAnAzurePullRequestAsItsConnection(t *testing.T) {
