@@ -19,10 +19,10 @@ import (
 	dbcontext "github.com/flanksource/commons-db/context"
 	"github.com/flanksource/commons-db/query"
 	"github.com/flanksource/commons-db/secret"
+	secretkeeper "github.com/flanksource/commons-db/secret/keeper"
 	"github.com/flanksource/commons-db/secret/keychain"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
-	"gocloud.dev/secrets"
 	"golang.org/x/term"
 	"gorm.io/gorm"
 )
@@ -34,7 +34,7 @@ type Options struct {
 	Interactive      bool
 }
 
-func Keeper(ctx context.Context, connection text.SensitiveString, interactive bool) (*secrets.Keeper, string, error) {
+func Keeper(ctx context.Context, connection text.SensitiveString, interactive bool) (secretkeeper.Keeper, string, error) {
 	if connection == "" {
 		connection = text.SensitiveStringFromEnv("GAVEL_SECRET_KEEPER_CONNECTION")
 	}

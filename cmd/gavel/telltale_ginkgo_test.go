@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"time"
 
-	"github.com/flanksource/commons-db/connection"
+	"github.com/flanksource/commons-db/connection/sqlobserve"
 	"github.com/flanksource/commons/har"
 	telltale "github.com/flanksource/telltale/sdk"
 	"github.com/flanksource/telltale/sdk/protocol"
@@ -24,7 +24,7 @@ var _ = Describe("Dashboard Telltale agent", func() {
 		const path = "/api/projects"
 		const query = `SELECT "values" FROM user_filters`
 		handler := dashboardHTTPHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			connection.PublishSQL(connection.Statement{Connection: connection.OwnDatabase, SQL: query})
+			sqlobserve.PublishSQL(sqlobserve.Statement{Connection: sqlobserve.OwnDatabase, SQL: query})
 			w.WriteHeader(http.StatusAccepted)
 			w.(http.Flusher).Flush()
 		}))
@@ -37,7 +37,7 @@ var _ = Describe("Dashboard Telltale agent", func() {
 		Expect(exchange.Request.URL).To(Equal("http://gavel.test" + path))
 		Expect(exchange.Response.Status).To(Equal(http.StatusAccepted))
 
-		var statement connection.Statement
+		var statement sqlobserve.Statement
 		readDashboardProbe(sqlProbe, &statement)
 		Expect(statement.SQL).To(Equal(query))
 	})
