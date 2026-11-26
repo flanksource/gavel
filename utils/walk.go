@@ -1,7 +1,7 @@
 package utils
 
 import (
-	"bufio"
+	"context"
 	"fmt"
 	"io/fs"
 	"os"
@@ -11,10 +11,9 @@ import (
 	"strings"
 
 	"github.com/bmatcuk/doublestar/v4"
+	"github.com/flanksource/commons-db/git"
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 )
-
-type walkStopFn func(root, path string, d fs.DirEntry) (bool, error)
 
 // gitDirName is the only component FindGitRoot ever appends to the directory it
 // was handed. The walk is upward-only and the appended element is this
@@ -81,14 +80,14 @@ func hasProjectMarker(directory, marker string) bool {
 // FindAllProjectRoots returns every directory under root that contains one of
 // the given markers (a trailing slash denotes a directory). Nested projects are included, while dependency
 // trees, testdata and nested git repositories are pruned. Respects gitignore via
-// WalkGitIgnored. Results are absolute paths in shallowest-first walk order.
+// git.WalkDir. Results are absolute paths in shallowest-first walk order.
 func FindAllProjectRoots(root string, markers []string) []string {
 	if len(markers) == 0 {
 		return nil
 	}
 	root, _ = filepath.Abs(root)
 	var roots []string
-	_ = WalkGitIgnored(root, func(path string, d fs.DirEntry, err error) error {
+	_ = git.WalkDir(context.Background(), root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return nil
 		}
@@ -153,131 +152,24 @@ func IsWithin(path, root string) bool {
 	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func LoadIgnorePatterns(path string, domain []string) []gitignore.Pattern {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-
-	var patterns []gitignore.Pattern
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		patterns = append(patterns, gitignore.ParsePattern(line, domain))
-	}
-	return patterns
-}
-
-// WalkGitIgnored walks a directory tree like filepath.WalkDir but skips entries
-// matched by .gitignore patterns. The allowList contains entry names that should
-// never be skipped even if gitignored (e.g. ".todos", ".codex").
-func WalkGitIgnored(root string, fn fs.WalkDirFunc, allowList ...string) error {
-	return walkGitIgnored(root, fn, nil, allowList...)
-}
-
-// WalkGitIgnoredBounded walks a directory tree like WalkGitIgnored but stops
-// descending into nested project roots. Only descendant directories are treated
-// as boundaries; the starting root itself is always traversed.
-func WalkGitIgnoredBounded(root string, fn fs.WalkDirFunc, allowList ...string) error {
-	return walkGitIgnored(root, fn, stopAtNestedProjectRoot, allowList...)
-}
-
-func walkGitIgnored(root string, fn fs.WalkDirFunc, stop walkStopFn, allowList ...string) error {
+// WalkGitIgnoredBounded walks root with commons-db git.WalkDir, so only tracked
+// or unignored paths are visited, and stops descending into nested project
+// roots (a directory holding .git or go.mod). The starting root itself is
+// always traversed.
+func WalkGitIgnoredBounded(root string, fn fs.WalkDirFunc) error {
 	root, _ = filepath.Abs(root)
-	gitRoot := FindGitRoot(root)
-	if gitRoot == "" {
-		return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return fn(path, d, err)
-			}
-			if d.Name() == ".git" && d.IsDir() {
-				return fs.SkipDir
-			}
-			if stop != nil {
-				skip, err := stop(root, path, d)
-				if err != nil {
-					return fn(path, d, err)
-				}
-				if skip {
-					return fs.SkipDir
-				}
-			}
-			return fn(path, d, err)
-		})
-	}
-
-	allowed := make(map[string]bool, len(allowList))
-	for _, name := range allowList {
-		allowed[name] = true
-	}
-
-	globalExcludes, err := GitGlobalExcludesFile(gitRoot)
-	if err != nil {
-		return err
-	}
-	// Git's precedence, lowest first: the global excludes file, then
-	// .git/info/exclude, then .gitignore files; later patterns win.
-	patterns := LoadIgnorePatterns(globalExcludes, nil)
-	patterns = append(patterns, LoadIgnorePatterns(filepath.Join(gitRoot, ".git", "info", "exclude"), nil)...)
-	rel, _ := filepath.Rel(gitRoot, root)
-	patterns = append(patterns, LoadIgnorePatterns(filepath.Join(gitRoot, ".gitignore"), nil)...)
-	if rel != "." {
-		parts := strings.Split(filepath.ToSlash(rel), "/")
-		for i := range parts {
-			d := filepath.Join(gitRoot, filepath.Join(parts[:i+1]...))
-			domain := parts[:i+1]
-			patterns = append(patterns, LoadIgnorePatterns(filepath.Join(d, ".gitignore"), domain)...)
-		}
-	}
-
-	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	return git.WalkDir(context.Background(), root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return fn(path, d, err)
 		}
-
-		if d.Name() == ".git" && d.IsDir() {
+		skip, err := stopAtNestedProjectRoot(root, path, d)
+		if err != nil {
+			return fn(path, d, err)
+		}
+		if skip {
 			return fs.SkipDir
 		}
-
-		// Load .gitignore when entering a directory
-		if d.IsDir() && path != root {
-			dirRel, _ := filepath.Rel(gitRoot, path)
-			domain := strings.Split(filepath.ToSlash(dirRel), "/")
-			patterns = append(patterns, LoadIgnorePatterns(filepath.Join(path, ".gitignore"), domain)...)
-		}
-
-		// Check if this entry or any ancestor is in the allowList
-		pathRel, _ := filepath.Rel(gitRoot, path)
-		pathParts := strings.Split(filepath.ToSlash(pathRel), "/")
-		for _, part := range pathParts {
-			if allowed[part] {
-				return fn(path, d, err)
-			}
-		}
-
-		// Check if this path is gitignored
-		if gitignore.NewMatcher(patterns).Match(pathParts, d.IsDir()) {
-			if d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-
-		if stop != nil {
-			skip, err := stop(root, path, d)
-			if err != nil {
-				return fn(path, d, err)
-			}
-			if skip {
-				return fs.SkipDir
-			}
-		}
-
-		return fn(path, d, err)
+		return fn(path, d, nil)
 	})
 }
 
@@ -302,30 +194,6 @@ func stopAtNestedProjectRoot(root, path string, d fs.DirEntry) (bool, error) {
 	}
 
 	return false, nil
-}
-
-// FilterGitIgnored returns the supplied paths that native Git does not ignore.
-// If no Git root is found, all paths are returned.
-func FilterGitIgnored(paths []string, dir string) ([]string, error) {
-	kept, _, err := PartitionGitIgnored(paths, dir)
-	return kept, err
-}
-
-// PartitionGitIgnored splits supplied paths using native Git's ignore rules.
-// If no Git root is found, every path is kept.
-func PartitionGitIgnored(paths []string, dir string) (kept, ignored []string, err error) {
-	ignoredSet, err := GitIgnoredPaths(paths, dir)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, p := range paths {
-		if _, ok := ignoredSet[p]; ok {
-			ignored = append(ignored, p)
-		} else {
-			kept = append(kept, p)
-		}
-	}
-	return kept, ignored, nil
 }
 
 // GlobFilesBounded resolves doublestar patterns to absolute file paths using
@@ -414,7 +282,7 @@ func GlobFilesBounded(root string, patterns []string) ([]string, error) {
 	return files, nil
 }
 
-// GlobWalkGitIgnored walks root like WalkGitIgnored — pruning .gitignored
+// GlobWalkGitIgnored walks root with git.WalkDir — pruning .gitignored
 // directories and files before they are visited — and invokes fn for every
 // non-ignored file whose root-relative slash path matches one of patterns
 // (doublestar semantics, so "**/*.go" matches at any depth). extraIgnore holds
@@ -434,7 +302,7 @@ func GlobWalkGitIgnored(root string, patterns, extraIgnore []string, fn func(rel
 		extra = gitignore.NewMatcher(ps)
 	}
 
-	return WalkGitIgnored(root, func(path string, d fs.DirEntry, err error) error {
+	return git.WalkDir(context.Background(), root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || path == root {
 			return err
 		}

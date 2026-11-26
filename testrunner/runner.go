@@ -23,6 +23,7 @@ import (
 	"github.com/flanksource/clicky/api/icons"
 	"github.com/flanksource/clicky/exec"
 	"github.com/flanksource/clicky/task"
+	"github.com/flanksource/commons-db/git"
 	commonsCtx "github.com/flanksource/commons/context"
 	"github.com/flanksource/commons/duration"
 	"github.com/flanksource/commons/logger"
@@ -432,7 +433,7 @@ func findNestedGoModuleRoots(root string) ([]string, error) {
 	root, _ = filepath.Abs(root)
 	var modules []string
 
-	err := utils.WalkGitIgnored(root, func(path string, d fs.DirEntry, err error) error {
+	err := git.WalkDir(context.Background(), root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

@@ -377,8 +377,8 @@ func TestShouldSelectLinterExplicitFilesDoNotBypassConfigRequirement(t *testing.
 
 func TestShouldSelectLinterSkipsMatchInsideGitignoredDir(t *testing.T) {
 	workDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(workDir, ".git"), 0o755); err != nil {
-		t.Fatalf("create .git: %v", err)
+	if out, err := exec.Command("git", "-C", workDir, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
 	}
 	if err := os.WriteFile(filepath.Join(workDir, ".gitignore"), []byte("node_modules/\n"), 0o644); err != nil {
 		t.Fatalf("write .gitignore: %v", err)

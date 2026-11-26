@@ -5,6 +5,7 @@ import (
 	"github.com/flanksource/gavel/linters/json/jsonlinttest"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -301,7 +302,7 @@ var _ = Describe("JSON linter", func() {
 	})
 
 	It("respects gitignore for automatic discovery and validates explicitly named ignored files", func() {
-		Expect(os.Mkdir(filepath.Join(adapter.WorkDir, ".git"), 0o700)).To(Succeed())
+		Expect(exec.Command("git", "-C", adapter.WorkDir, "init", "-q").Run()).To(Succeed())
 		write(".gitignore", "ignored/\n")
 		write("valid.json", `{}`)
 		ignored := write("ignored/bad.json", `{bad}`)

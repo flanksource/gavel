@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -49,8 +50,8 @@ var _ = Describe("Editor file listing", func() {
 	var root string
 	BeforeEach(func() {
 		root = GinkgoT().TempDir()
-		// A .git directory makes root a work tree, so its .gitignore applies.
-		Expect(os.Mkdir(filepath.Join(root, ".git"), 0o755)).To(Succeed())
+		// A work tree, so its .gitignore applies.
+		Expect(exec.Command("git", "-C", root, "init", "-q").Run()).To(Succeed())
 		writeTree(root, map[string]string{
 			".gitignore":       ".tmp/\ndist/\n",
 			"README.md":        "# readme",
