@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/flanksource/commons-db/git"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/verify"
 )
@@ -61,8 +62,8 @@ func stageFiles(ctx context.Context, workDir, mode string, cfg verify.CommitConf
 // repo's .gitignore, except files in preStaged (staged by the user before
 // gavel ran). It uses `git reset --` so the working tree and tracking are
 // untouched — the modification simply won't be in the commit. Matching is done
-// by `git check-ignore` (see gitCheckIgnore), so !-negations, .git/info/exclude,
-// the global excludesFile, and worktrees are all honored.
+// by `git check-ignore` (commons-db git.CheckVisibility), so !-negations,
+// .git/info/exclude, the global excludesFile, and worktrees are all honored.
 func unstageGitIgnored(ctx context.Context, workDir string, preStaged []string) error {
 	staged, err := stagedFiles(workDir)
 	if err != nil {
@@ -77,13 +78,13 @@ func unstageGitIgnored(ctx context.Context, workDir string, preStaged []string) 
 		preStagedSet[f] = struct{}{}
 	}
 
-	ignored, err := gitCheckIgnore(workDir, staged)
+	visibility, err := git.CheckVisibility(ctx, git.VisibilityOptions{Directory: workDir, Paths: visibilityPaths(staged), IgnoreIndex: true})
 	if err != nil {
-		return err
+		return fmt.Errorf("check ignored staged files: %w", err)
 	}
-	toReset := make([]string, 0, len(ignored))
-	for _, f := range staged {
-		if _, isIgnored := ignored[f]; !isIgnored {
+	var toReset []string
+	for i, f := range staged {
+		if visibility[i].Visible {
 			continue
 		}
 		if _, kept := preStagedSet[f]; kept {

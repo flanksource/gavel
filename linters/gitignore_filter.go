@@ -1,10 +1,12 @@
 package linters
 
 import (
+	"context"
+	"fmt"
 	"path/filepath"
 
+	"github.com/flanksource/commons-db/git"
 	"github.com/flanksource/gavel/models"
-	"github.com/flanksource/gavel/utils"
 )
 
 // FilterViolationsByGitIgnoreInResults removes gitignored violations from each
@@ -38,26 +40,44 @@ func FilterViolationsByGitIgnore(violations []models.Violation, workDir string, 
 		return violations, nil
 	}
 
+	absWork, err := filepath.Abs(workDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve lint work directory %q: %w", workDir, err)
+	}
 	seen := make(map[string]bool, len(violations))
-	var paths []string
+	var files []string
+	var paths []git.VisibilityPath
 	for _, v := range violations {
-		if v.File == "" || seen[v.File] {
+		if v.File == "" || seen[v.File] || isNamedFile(v.File, workDir, named) {
 			continue
 		}
 		seen[v.File] = true
-		if !isNamedFile(v.File, workDir, named) {
-			paths = append(paths, v.File)
+		rel := v.File
+		if filepath.IsAbs(rel) {
+			if rel, err = filepath.Rel(absWork, rel); err != nil {
+				return nil, fmt.Errorf("relate violation file %q to %q: %w", v.File, absWork, err)
+			}
 		}
+		// A file outside workDir is not governed by its ignore rules.
+		if rel = filepath.Clean(rel); rel == "." || !filepath.IsLocal(rel) {
+			continue
+		}
+		files = append(files, v.File)
+		paths = append(paths, git.VisibilityPath{Path: filepath.ToSlash(rel)})
 	}
 
-	ignored, err := utils.GitIgnoredPaths(paths, workDir)
+	visibility, err := git.CheckVisibility(context.Background(), git.VisibilityOptions{Directory: absWork, Paths: paths, IgnoreIndex: true})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("check ignored violation files in %q: %w", absWork, err)
+	}
+	ignored := make(map[string]bool, len(visibility))
+	for i, path := range visibility {
+		ignored[files[i]] = !path.Visible
 	}
 
 	var result []models.Violation
 	for _, v := range violations {
-		if _, excluded := ignored[v.File]; v.File == "" || !excluded {
+		if v.File == "" || !ignored[v.File] {
 			result = append(result, v)
 		}
 	}

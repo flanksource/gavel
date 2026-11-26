@@ -4,28 +4,49 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/flanksource/clicky/prompt"
+	"github.com/flanksource/commons-db/git"
 )
 
 var ErrIgnoredPathsCancelled = errors.New("commit cancelled: ignored file arguments were not approved")
 
-func explicitIgnoredPaths(workDir string, files []string) (map[string]struct{}, error) {
-	var paths []string
+func explicitIgnoredPaths(ctx context.Context, workDir string, files []string) (map[string]struct{}, error) {
+	var args []string
+	var paths []git.VisibilityPath
 	for _, file := range files {
-		// Git pathspecs without a literal filesystem entry are handled by git add.
-		if _, err := os.Lstat(filepath.Join(workDir, file)); os.IsNotExist(err) {
+		// Git pathspecs without a literal filesystem entry, or naming the repo
+		// itself or a path outside it, are handled by git add.
+		info, err := os.Lstat(filepath.Join(workDir, file))
+		if os.IsNotExist(err) {
 			continue
 		} else if err != nil {
 			return nil, fmt.Errorf("inspect file argument %q: %w", file, err)
 		}
-		paths = append(paths, file)
+		cleaned := path.Clean(filepath.ToSlash(file))
+		if cleaned == "." || !fs.ValidPath(cleaned) {
+			continue
+		}
+		args = append(args, file)
+		paths = append(paths, git.VisibilityPath{Path: cleaned, Directory: info.IsDir()})
 	}
-	return gitCheckIgnore(workDir, paths)
+	visibility, err := git.CheckVisibility(ctx, git.VisibilityOptions{Directory: workDir, Paths: paths, IgnoreIndex: true})
+	if err != nil {
+		return nil, fmt.Errorf("check ignored file arguments: %w", err)
+	}
+	ignored := make(map[string]struct{})
+	for i, file := range args {
+		if !visibility[i].Visible {
+			ignored[file] = struct{}{}
+		}
+	}
+	return ignored, nil
 }
 
 func approveIgnoredPaths(ctx context.Context, workDir string, ignored map[string]struct{}) error {

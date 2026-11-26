@@ -12,8 +12,8 @@ import (
 	"strings"
 
 	rpchttp "github.com/flanksource/clicky/rpc/http"
+	"github.com/flanksource/commons-db/git"
 	"github.com/flanksource/gavel/internal/linecounts"
-	"github.com/flanksource/gavel/utils"
 	"github.com/flanksource/gavel/verify"
 )
 
@@ -126,22 +126,18 @@ func filterByFolder(files []FileStatus, prefix string) []FileStatus {
 // modifications. Staged files are kept regardless: what status shows then
 // matches what `gavel commit` will commit, and a manually `git add`-ed ignored
 // file stays visible. A !-negation in Git's ignore rules re-includes a path.
-func filterGitIgnored(files []FileStatus, workDir string) ([]FileStatus, error) {
-	paths := make([]string, len(files))
+func filterGitIgnored(ctx context.Context, files []FileStatus, workDir string) ([]FileStatus, error) {
+	paths := make([]git.VisibilityPath, len(files))
 	for i, f := range files {
-		paths[i] = filepath.Join(workDir, f.Path)
+		paths[i] = git.VisibilityPath{Path: f.Path}
 	}
-	ignored, err := utils.GitIgnoredPaths(paths, workDir)
+	visibility, err := git.CheckVisibility(ctx, git.VisibilityOptions{Directory: workDir, Paths: paths, IgnoreIndex: true})
 	if err != nil {
 		return nil, fmt.Errorf("check ignored project files: %w", err)
 	}
-	if len(ignored) == 0 {
-		return files, nil
-	}
 	out := files[:0]
 	for i, f := range files {
-		_, isIgnored := ignored[paths[i]]
-		if !isIgnored || f.State == StateStaged || f.State == StateBoth || f.State == StateConflict {
+		if visibility[i].Visible || f.State == StateStaged || f.State == StateBoth || f.State == StateConflict {
 			out = append(out, f)
 		}
 	}

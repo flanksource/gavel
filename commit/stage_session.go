@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	captaincli "github.com/flanksource/captain/pkg/cli"
+	"github.com/flanksource/commons-db/git"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/verify"
 )
@@ -85,7 +86,11 @@ func stageSessionFiles(ctx context.Context, workDir, sessionID string, cfg verif
 			logger.Infof("commit: skipping %s (edited outside %s)", p, absWork)
 			continue
 		}
-		if link := symlinkedParent(absWork, rel); link != "" {
+		link, err := git.SymlinkedParent(absWork, filepath.ToSlash(rel))
+		if err != nil {
+			return fmt.Errorf("stage session %q: %w", sessionID, err)
+		}
+		if link != "" {
 			// git refuses any pathspec that traverses a symlink ("beyond a
 			// symbolic link"), so the file cannot be staged from this repo.
 			logger.Infof("commit: skipping %s (beyond symlink %s)", rel, link)
@@ -115,7 +120,7 @@ func stageSessionFiles(ctx context.Context, workDir, sessionID string, cfg verif
 		}
 	}
 
-	keep, err := filterIgnoredPaths(absWork, candidates, cfg)
+	keep, err := filterIgnoredPaths(ctx, absWork, candidates, cfg)
 	if err != nil {
 		return err
 	}
@@ -126,42 +131,23 @@ func stageSessionFiles(ctx context.Context, workDir, sessionID string, cfg verif
 	return addFiles(ctx, addFilesOptions{WorkDir: workDir, Files: keep})
 }
 
-// symlinkedParent returns the first directory of rel (relative to root) that is
-// a symlink, or "" when none is. Directories that no longer exist cannot be
-// symlinks, so the walk stops at the first missing one.
-func symlinkedParent(root, rel string) string {
-	dir := root
-	for _, part := range strings.Split(filepath.Dir(rel), string(filepath.Separator)) {
-		if part == "." {
-			break
-		}
-		dir = filepath.Join(dir, part)
-		info, err := os.Lstat(dir)
-		if err != nil {
-			return ""
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return dir
-		}
-	}
-	return ""
-}
-
 // filterIgnoredPaths drops paths the repo's .gitignore (naming one to `git add`
 // would error) or .gavel.yaml commit.gitignore excludes, logging each skip.
-func filterIgnoredPaths(workDir string, candidates []string, cfg verify.CommitConfig) ([]string, error) {
+func filterIgnoredPaths(ctx context.Context, workDir string, candidates []string, cfg verify.CommitConfig) ([]string, error) {
 	if len(candidates) == 0 {
 		return nil, nil
 	}
 	ignored := make(map[string]struct{})
 
-	gitIgnored, err := gitCheckIgnore(workDir, candidates)
+	visibility, err := git.CheckVisibility(ctx, git.VisibilityOptions{Directory: workDir, Paths: visibilityPaths(candidates), IgnoreIndex: true})
 	if err != nil {
 		return nil, fmt.Errorf("check .gitignore: %w", err)
 	}
-	for c := range gitIgnored {
-		logger.Infof("commit: skipping %s (matches .gitignore)", c)
-		ignored[c] = struct{}{}
+	for i, c := range candidates {
+		if !visibility[i].Visible {
+			logger.Infof("commit: skipping %s (matches .gitignore)", c)
+			ignored[c] = struct{}{}
+		}
 	}
 
 	violations, err := EvaluateGitIgnoreMatches(candidates, cfg.GitIgnore, cfg.Allow)

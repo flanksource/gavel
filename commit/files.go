@@ -69,7 +69,7 @@ func validateFilesOptions(opts Options) error {
 // reset-then-stage (runInteractiveStaging). Ignored paths require approval
 // before the reset; the precommit checks still run downstream.
 func stageExplicitFiles(ctx context.Context, workDir string, files []string) error {
-	ignored, err := explicitIgnoredPaths(workDir, files)
+	ignored, err := explicitIgnoredPaths(ctx, workDir, files)
 	if err != nil {
 		return err
 	}

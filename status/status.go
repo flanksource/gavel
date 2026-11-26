@@ -176,7 +176,7 @@ func GatherBase(workDir string, opts Options) (*Result, error) {
 	files = filterGavelCache(files)
 	files = filterByFolder(files, opts.FolderFilter)
 	stopFile := rpchttp.Track(ctx, "file")
-	files, err = filterGitIgnored(files, workDir)
+	files, err = filterGitIgnored(ctx, files, workDir)
 	stopFile()
 	if err != nil {
 		return nil, err
