@@ -94,19 +94,19 @@ describe('Project rebase', () => {
   it.each([
     { strategy: 'Merge the target into topic', option: 'Always create a merge commit (--no-ff)', submit: 'Merge', sent: { strategy: 'merge', noFastForward: true } },
     { strategy: 'Rebase topic onto the target', option: 'Keep merge commits (--rebase-merges)', submit: 'Rebase', sent: { strategy: 'rebase', rebaseMerges: true } },
-  ])('starts the advanced dialog choice: $submit with its option onto the chosen target', async ({ strategy, option, submit, sent }) => {
+  ])('starts the advanced dialog choice: $submit with its option onto the selected target', async ({ strategy, option, submit, sent }) => {
     const { fetch } = setup();
     fireEvent.click(screen.getByRole('button', { name: 'Rebase…' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Advanced…' }));
+    const advanced = await screen.findByRole('button', { name: 'Advanced…' }) as HTMLButtonElement;
+    await waitFor(() => expect(advanced.disabled).toBe(false));
+    fireEvent.click(advanced);
     const dialog = await screen.findByRole('dialog', { name: 'Advanced update options' });
-    const target = within(dialog).getByRole('combobox', { name: 'Target' });
-    fireEvent.change(target, { target: { value: 'main' } });
-    fireEvent.click(await within(dialog).findByRole('option', { name: 'main' }));
+    expect((within(dialog).getByRole('combobox', { name: 'Target' }) as HTMLInputElement).value).toBe('origin/main');
     fireEvent.click(within(dialog).getByRole('radio', { name: strategy }));
     fireEvent.click(within(dialog).getByRole('checkbox', { name: option }));
     fireEvent.click(within(dialog).getByRole('button', { name: submit }));
     await waitFor(() => expect(fetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(true));
-    expect(postedBody(fetch)).toEqual({ worktree: WORKTREE, branch: 'topic', target: 'refs/heads/main', expectedHead: 'before', ...sent });
+    expect(postedBody(fetch)).toEqual({ worktree: WORKTREE, branch: 'topic', target: 'refs/remotes/origin/main', expectedHead: 'before', ...sent });
   });
 
   it('requires an explicit click before handing a failure to the new rebase prompt', async () => {

@@ -390,4 +390,6 @@ export interface PRLinkedTodo {
   priority: TodoPriority;
   relation: TodoPRLinkRelation;
   source: TodoPRLinkSource;
+  // Agent session of the todo's latest run; absent when it has never run.
+  sessionId?: string;
 }

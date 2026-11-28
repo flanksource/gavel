@@ -13,6 +13,7 @@ import { useTodoTagCounts, useTodoTagIndex } from './tagQueries';
 import { useTodoLaunchProgress } from './todoLaunch';
 import { todoVisibleLabels } from './tagResolve';
 import type { LineCommentPatch } from './lineComments';
+import { postSessionMessage } from '../sessions/sessionChat';
 
 export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = [], onTransferred, view, onViewChange, childTodos = [] }: TodoDetailProps) {
   const [advancedMode, setAdvancedMode] = useState<string | null>(null);
@@ -152,6 +153,20 @@ export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = []
       setError(err instanceof Error ? err.message : 'Failed to update todo');
       return false;
     }
+  }
+
+  // comment records a comment on the todo and, while its session is running,
+  // delivers the same text to that session. A failed delivery keeps the saved
+  // comment (the draft clears) and reports the delivery error.
+  async function comment(text: string, reopen: boolean): Promise<boolean> {
+    if (!(await patch(reopen ? { status: 'pending', comment: text } : { comment: text }))) return false;
+    if (!sessionInProgress || !todo?.sessionId) return true;
+    try {
+      await postSessionMessage({ sessionId: todo.sessionId, text });
+    } catch (err) {
+      setError(`Comment saved, but sending it to session ${todo.sessionId} failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return true;
   }
 
   function startEditTitle() {
@@ -338,7 +353,7 @@ export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = []
     busy, transferTargets, closed, body, events, verificationDetail, verificationError,
     verification, sessionAttemptCount, verificationRun, sessionStop, stoppableAttempt, fullTodoId, visibleLabels,
     tagIndex, tagCounts, viewSessionId, viewingHistoricalSession, sessionInProgress,
-    awaitingHumanAction, phaseOptions, runningPhaseLabel, changePhaseOptions, patch,
+    awaitingHumanAction, phaseOptions, runningPhaseLabel, changePhaseOptions, patch, comment,
     startEditTitle, startEditBody, saveTitle, saveBody, transferTo, pushToGithub,
     archiveTodo, archivePrompt, chooseArchiveChildren, cancelArchive: () => setArchivePrompt(null),
     copyFullId, runPhase, stopRun, runTodo, submitAdvanced,

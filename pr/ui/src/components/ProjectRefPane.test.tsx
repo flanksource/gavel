@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
 import type { ComboboxOption } from '@flanksource/clicky-ui/components';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,6 +11,7 @@ import { ProjectRefPane } from './ProjectRefPane';
 import { queryTestWrapper } from './todos/queryTestWrapper';
 import { useCommitStatusSlot } from './commitStatusSlot';
 import { useRebaseAction } from './rebaseAction';
+import { queryKeys } from '../query';
 
 const viewport = vi.hoisted(() => ({ mobile: false }));
 vi.mock('../useIsMobile', () => ({ useIsMobile: () => viewport.mobile }));
@@ -114,6 +116,7 @@ function stubGit(response: () => Response = () => Response.json(git)) {
 
 function renderPane(projectRef = '', overrides: Partial<React.ComponentProps<typeof ProjectRefPane>> = {}) {
   const onRefChange = vi.fn();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
   render(
     <ProjectRefPane
       project={project}
@@ -125,9 +128,9 @@ function renderPane(projectRef = '', overrides: Partial<React.ComponentProps<typ
       onChanged={() => {}}
       {...overrides}
     />,
-    { wrapper: queryTestWrapper() },
+    { wrapper: queryTestWrapper(client) },
   );
-  return { onRefChange };
+  return { client, onRefChange };
 }
 
 beforeEach(() => {
@@ -299,6 +302,22 @@ describe('ProjectRefPane', () => {
     await screen.findByText(/Status gavel in \/work\/gavel-feat/);
 
     expect(focusPosts.bodies).toEqual([]);
+  });
+
+  it('keeps the branch view mounted when an AI merge prepares its worktree', async () => {
+    stubGit();
+    const { client } = renderPane('br:spike');
+    const view = await screen.findByRole('button', { name: 'Branch view spike' });
+    const worktree = { ...aheadClean, path: '/work/gavel-spike', branch: 'spike', ahead: 3 };
+
+    act(() => client.setQueryData(queryKeys.projectGit(project.name), {
+      ...git, worktrees: [...git.worktrees, worktree],
+      branches: git.branches.map(item => item.name === worktree.branch ? { ...item, worktree: worktree.path } : item),
+    }));
+
+    await waitFor(() => expect(branchChanges.props).toMatchObject({ worktreePath: worktree.path }));
+    expect(screen.getByRole('button', { name: 'Branch view spike' })).toBe(view);
+    expect(pickerValue()).toBe(`wt:${worktree.path}`);
   });
 
   it.each([

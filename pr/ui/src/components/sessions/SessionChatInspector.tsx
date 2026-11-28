@@ -3,6 +3,7 @@ import { SessionChatComposer, SessionInspector, type SessionInspectorLoadState }
 import type { AgentSession } from '../../types';
 import { useSessionMessageComposer } from './sessionChat';
 import { sessionCollection } from './sessionCollection';
+import { WorktreeRecoveryPrompt } from './WorktreeRecoveryPrompt';
 
 // Why the always-present composer is disabled until the inspector reports the
 // session loaded: messaging a session the user cannot see would be blind.
@@ -25,10 +26,11 @@ export function SessionChatInspector({ session, sessions, hostTabs }: {
   sessions: AgentSession[];
   hostTabs?: ComponentProps<typeof SessionInspector>['hostTabs'];
 }) {
-  const { follow, send, ...composerProps } = useSessionMessageComposer(session);
+  const { follow, send, worktreeRecovery, ...composerProps } = useSessionMessageComposer(session);
   const [load, setLoad] = useState<SessionInspectorLoadState>({ status: 'loading' });
   const disabledReason = load.status === 'ready' ? undefined : COMPOSER_DISABLED_REASON[load.status];
   const collection = useMemo(() => sessionCollection(session, sessions), [session, sessions]);
+  const composer = <SessionChatComposer {...composerProps} {...(disabledReason ? { disabledReason } : {})} onSubmit={send} />;
   return (
     <SessionInspector
       session={collection}
@@ -37,7 +39,7 @@ export function SessionChatInspector({ session, sessions, hostTabs }: {
       className="min-h-0 flex-1 text-xs"
       onLoadStateChange={setLoad}
       {...(hostTabs ? { hostTabs } : {})}
-      composer={<SessionChatComposer {...composerProps} {...(disabledReason ? { disabledReason } : {})} onSubmit={send} />}
+      composer={worktreeRecovery ? <><WorktreeRecoveryPrompt {...worktreeRecovery} />{composer}</> : composer}
     />
   );
 }

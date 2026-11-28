@@ -1,11 +1,12 @@
 import type React from 'react';
 import type { ReactNode } from 'react';
+import type { SpecRuntimeBarProps } from '@flanksource/clicky-ui/ai';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../query';
 import type { BranchMergeResult, GitWorktree } from '../types';
-import { BranchLandActions, branchAIMergeBlockedReason, branchLandBlockedReasons, mergeTargets, type BranchLandActionsProps } from './BranchLandActions';
+import { BranchLandActions, branchLandBlockedReasons, mergeTargets, type BranchLandActionsProps } from './BranchLandActions';
 
 /* oxlint-disable clicky-ui/prefer-clicky-components --
    These raw elements ARE the test doubles for clicky-ui's Button/SplitButton/InputField:
@@ -41,8 +42,15 @@ vi.mock('@flanksource/clicky-ui/components', async (importOriginal) => ({
   ),
 }));
 // SessionTail is clicky-ui's (tested there); the double records which session it follows.
-vi.mock('@flanksource/clicky-ui/ai', () => ({
+vi.mock('@flanksource/clicky-ui/ai', async importOriginal => ({
+  ...await importOriginal<typeof import('@flanksource/clicky-ui/ai')>(),
   SessionTail: ({ src }: { src: string }) => <span data-testid="session-tail">{src}</span>,
+  SpecRuntimeBar: ({ ariaLabel, fields, onChange }: SpecRuntimeBarProps) => (
+    <div>
+      {fields?.map(field => <span key={field.id} title={field.title}>{field.caption}</span>)}
+      <button type="button" aria-label={ariaLabel} onClick={() => onChange({ model: MODEL, effort: 'high' })}>Choose model</button>
+    </div>
+  ),
 }));
 /* oxlint-enable clicky-ui/prefer-clicky-components */
 
@@ -74,6 +82,7 @@ const BRANCH = 'feat/git-panel';
 const REPO = '/src/gavel';
 const WORKTREE = '/src/gavel/.worktrees/git-panel';
 const GAVEL_EXECUTABLE = '/opt/flanksource/gavel';
+const MODEL = 'acme-large';
 
 const changes = { staged: 0, unstaged: 0, both: 0, untracked: 0, conflict: 0, adds: 0, dels: 0 };
 const projectGit = {
@@ -115,14 +124,15 @@ const json = (status: number, body: unknown) => new Response(JSON.stringify(body
 // primary checkout) is served separately and never counted as a land request.
 function stubLand(status: number, body: unknown, git = projectGit) {
   const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => json(status, body));
+  const prepare = vi.fn(async (_init?: RequestInit) => json(200, { repo: REPO, worktree: WORKTREE, executable: GAVEL_EXECUTABLE }));
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (url === `/api/projects/${PROJECT}/git`) return json(200, git);
-    if (url === `/api/projects/${PROJECT}/branch/rebase?worktree=${encodeURIComponent(WORKTREE)}`) {
-      return json(200, { executable: GAVEL_EXECUTABLE });
-    }
+    if (url === `/api/projects/${PROJECT}/branch/merge/prepare`) return prepare(init);
+    if (url === '/api/chat/models') return json(200, [{ id: MODEL, provider: 'example', label: MODEL }]);
+    if (url === '/api/chat/runtimes') return json(200, [{ family: 'example', provider: 'example', modes: [{ mode: 'agent' }] }]);
     return fetchMock(url, init);
   }));
-  return fetchMock;
+  return Object.assign(fetchMock, { prepare });
 }
 
 function posted(fetchMock: ReturnType<typeof stubLand>, path: string) {
@@ -319,17 +329,6 @@ describe('BranchLandActions', () => {
   });
 });
 
-describe('branchAIMergeBlockedReason', () => {
-  it.each([
-    ['a refused merge', { merge: 'The main checkout is not on main.', worktreePath: WORKTREE, repo: REPO }, /not on main/],
-    ['a branch with no worktree', { merge: '', repo: REPO }, /has none/],
-    ['an unloaded primary checkout', { merge: '', worktreePath: WORKTREE }, /Loading/],
-    ['a branch ready to rebase', { merge: '', worktreePath: WORKTREE, repo: REPO }, /^$/],
-  ])('explains %s', (_label, input, expected) => {
-    expect(branchAIMergeBlockedReason(input)).toMatch(expected);
-  });
-});
-
 describe('BranchLandActions AI merge', () => {
   const RUN = 'run-1';
   const SESSION = 'session-1';
@@ -344,7 +343,7 @@ describe('BranchLandActions AI merge', () => {
     const [url, init] = fetchMock.mock.calls[call] as unknown as [string, RequestInit];
     expect(url).toBe('/api/v1/prompt/run?args=branch-merge');
     expect(init.method).toBe('POST');
-    return JSON.parse(String(init.body)).variables;
+    return JSON.parse(String(init.body));
   }
 
   it('runs the branch-merge prompt from the dialog, tails its session and reports the landed merge', async () => {
@@ -357,7 +356,7 @@ describe('BranchLandActions AI merge', () => {
     fireEvent.click(aiMerge());
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    expect(startedRun(fetchMock)).toEqual({
+    expect(startedRun(fetchMock).variables).toEqual({
       repo: REPO, worktree: WORKTREE, branch: BRANCH, base: 'main', mode: 'squash',
       message: 'feat: git panel', conflicts: [], gavelExecutable: GAVEL_EXECUTABLE,
     });
@@ -392,7 +391,7 @@ describe('BranchLandActions AI merge', () => {
     fireEvent.click(resolve);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    expect(startedRun(fetchMock, 1)).toMatchObject({ mode: 'incremental', conflicts, failure: error });
+    expect(startedRun(fetchMock, 1).variables).toMatchObject({ mode: 'incremental', conflicts, failure: error });
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Send to prompt' })).toBeNull());
   });
 
@@ -430,14 +429,38 @@ describe('BranchLandActions AI merge', () => {
     expect(streams[0]?.closed).toBe(true);
   });
 
-  it('disables the AI merge for a branch without a worktree, saying why in the dialog', async () => {
-    const fetchMock = stubLand(200, { runId: RUN });
+  it('requires a new worktree for an unchecked-out branch and passes the runtime and prepared path to Captain', async () => {
+    const fetchMock = stubLand(200, { runId: RUN }, { ...projectGit, worktrees: [projectGit.worktrees[0]!] });
     renderActions();
 
     const aiMerge = chooseAIMerge();
-    await waitFor(() => expect(screen.getByRole('dialog').textContent).toMatch(/has none/));
-    expect(aiMerge().disabled).toBe(true);
+    fireEvent.click(await screen.findByRole('button', { name: 'AI merge runtime' }));
+    expect(screen.getByTitle('Source — New worktree').textContent).toContain('New worktree');
+    expect(fetchMock.prepare).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
     fireEvent.click(aiMerge());
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(fetchMock.prepare).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ branch: BRANCH, target: 'main', source: 'new' }),
+    }));
+    expect(startedRun(fetchMock)).toEqual({
+      variables: { repo: REPO, worktree: WORKTREE, branch: BRANCH, base: 'main', mode: 'squash', message: '', conflicts: [], gavelExecutable: GAVEL_EXECUTABLE },
+      spec: { model: MODEL, effort: 'high' },
+    });
+  });
+
+  it('surfaces a failed worktree preparation without starting the prompt', async () => {
+    const fetchMock = stubLand(200, { runId: RUN });
+    fetchMock.prepare.mockResolvedValueOnce(json(409, { error: 'The branch is already checked out' }));
+    renderActions();
+
+    const aiMerge = chooseAIMerge();
+    await waitFor(() => expect(aiMerge().disabled).toBe(false));
+    fireEvent.click(aiMerge());
+
+    expect((await screen.findByRole('alert')).textContent).toContain('The branch is already checked out');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

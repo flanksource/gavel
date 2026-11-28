@@ -60,11 +60,13 @@ type Route = (init?: RequestInit) => Response | Promise<Response>;
 let fetchMock: ReturnType<typeof vi.fn>;
 let queryClient: QueryClient;
 
-// Routes the session's Captain URLs; GET /chat is a 404 (no attached chat)
-// unless a test gives it a route, and any other unrouted call throws.
-function routeFetch(routes: Partial<Record<'chat' | 'message' | 'interrupt' | 'permissionMode', Route>>) {
+// Routes the session's Captain URLs; GET /chat is a 404 (no attached chat) and
+// the session read offers no resume postures unless a test gives them a route,
+// and any other unrouted call throws.
+function routeFetch(routes: Partial<Record<'chat' | 'resume' | 'message' | 'interrupt' | 'permissionMode', Route>>) {
   const paths: Record<string, Route | undefined> = {
     '/chat': routes.chat ?? (() => jsonResponse({ error: `session ${SESSION_ID} has no live chat in this process` }, 404)),
+    '?tail=1': routes.resume ?? (() => jsonResponse({ id: SESSION_ID }, 200)),
     '/message': routes.message,
     '/interrupt': routes.interrupt,
     '/permission-mode': routes.permissionMode,
@@ -116,6 +118,13 @@ describe('postSessionMessage', () => {
       .rejects.toThrow('Send session message: session id is ambiguous');
   });
 
+  it.each([['claude-socket', 'sent'], ['codex-queue', 'queued'], ['cmux-message', 'queued']])('accepts %s without a new run ID', async (deliveryChannel, status) => {
+    const delivery = { messageId: 'msg-1', status, deliveryChannel, capabilities: RUN_RESPONSE.capabilities };
+    fetchMock.mockResolvedValue(jsonResponse(delivery));
+
+    await expect(postSessionMessage({ sessionId: SESSION_ID, text: 'hi' })).resolves.toEqual(delivery);
+  });
+
   it.each([
     ['a missing runId', { ...RUN_RESPONSE, runId: undefined }],
     ['missing capabilities', { ...RUN_RESPONSE, capabilities: undefined }],
@@ -129,6 +138,18 @@ describe('postSessionMessage', () => {
 });
 
 describe('useSessionMessageComposer', () => {
+  it('refreshes the session after Codex queue delivery without expecting a new process', async () => {
+    const capabilities = { interrupt: false, steer: false, followUp: true, resume: false };
+    routeFetch({ message: () => jsonResponse({ messageId: 'msg-1', status: 'queued', deliveryChannel: 'codex-queue', capabilities }) });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const { result } = renderHook(() => useSessionMessageComposer(session({ source: 'codex' })), { wrapper });
+
+    act(() => result.current.send('keep going'));
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.agentSessions() }));
+    expect(result.current).toMatchObject({ follow: false, error: undefined });
+  });
+
   it('is idle and resumable for a finished session, and running for a live one', () => {
     const finished = renderHook(() => useSessionMessageComposer(session()), { wrapper });
     expect(finished.result.current).toMatchObject({
@@ -403,6 +424,15 @@ describe('useSessionMessageComposer', () => {
       expect(result.current.error).toBeUndefined();
     });
 
+    it('does not read the resume postures while a chat is attached', async () => {
+      routeFetch({ chat: () => jsonResponse(chatPayload(), 200) });
+      const { result } = renderHook(() => useSessionMessageComposer(session({ processActive: true })), { wrapper });
+
+      await waitFor(() => expect(result.current.permissionMode).toBe('default'));
+
+      expect(callsTo('?tail=1')).toHaveLength(0);
+    });
+
     it('shows the 422 when the runtime does not support the mode', async () => {
       routeFetch({
         chat: () => jsonResponse(chatPayload(), 200),
@@ -414,6 +444,131 @@ describe('useSessionMessageComposer', () => {
       act(() => result.current.onPermissionModeChange!('plan'));
 
       await waitFor(() => expect(result.current.error).toBe('Change session permission mode: runtime does not support permission mode "plan"'));
+    });
+  });
+
+  describe('resuming a session with no live chat', () => {
+    const RESUME_MODES = ['acceptEdits', 'auto', 'default', 'plan'];
+    const resumeRead = (permissionMode?: string) => () =>
+      jsonResponse({ id: SESSION_ID, ...(permissionMode ? { permissionMode } : {}), permissionModes: RESUME_MODES }, 200);
+
+    it('defaults the picker to the posture the session last ran in and resumes with it', async () => {
+      routeFetch({ resume: resumeRead('auto'), message: () => jsonResponse(RUN_RESPONSE) });
+      const { result } = renderHook(() => useSessionMessageComposer(session()), { wrapper });
+
+      await waitFor(() => expect(result.current.permissionMode).toBe('auto'));
+      expect(result.current.permissionModes).toEqual(RESUME_MODES);
+
+      act(() => result.current.send('keep going'));
+
+      await waitFor(() => expect(callsTo('/message')).toHaveLength(1));
+      expect(callsTo('/message')[0]![1]?.body).toBe(JSON.stringify({ text: 'keep going', permissionMode: 'auto' }));
+    });
+
+    it('resumes with a posture picked before sending, without switching any live run', async () => {
+      routeFetch({ resume: resumeRead('auto'), message: () => jsonResponse(RUN_RESPONSE) });
+      const { result } = renderHook(() => useSessionMessageComposer(session()), { wrapper });
+      await waitFor(() => expect(result.current.onPermissionModeChange).toBeTypeOf('function'));
+
+      act(() => result.current.onPermissionModeChange!('plan'));
+      expect(result.current.permissionMode).toBe('plan');
+      act(() => result.current.send('just plan it'));
+
+      await waitFor(() => expect(callsTo('/message')).toHaveLength(1));
+      expect(callsTo('/message')[0]![1]?.body).toBe(JSON.stringify({ text: 'just plan it', permissionMode: 'plan' }));
+      expect(callsTo('/permission-mode')).toHaveLength(0);
+    });
+
+    it.each([
+      ['the session recorded no posture', undefined],
+      ['the recorded posture cannot start a resume', 'bypassPermissions'],
+    ])('falls back to default when %s', async (_label, recorded) => {
+      routeFetch({ resume: resumeRead(recorded) });
+      const { result } = renderHook(() => useSessionMessageComposer(session()), { wrapper });
+
+      await waitFor(() => expect(result.current.permissionMode).toBe('default'));
+    });
+
+    it('offers no picker for a session that cannot be resumed', async () => {
+      const { result } = renderHook(() => useSessionMessageComposer(session()), { wrapper });
+
+      await waitFor(() => expect(callsTo('?tail=1')).toHaveLength(1));
+      await act(async () => { await Promise.resolve(); });
+
+      expect(result.current).toMatchObject({ permissionMode: undefined, permissionModes: undefined, onPermissionModeChange: undefined });
+    });
+
+    it('surfaces a failed session read', async () => {
+      routeFetch({ resume: () => jsonResponse({ error: 'session store unavailable' }, 500) });
+      const { result } = renderHook(() => useSessionMessageComposer(session()), { wrapper });
+
+      await waitFor(() => expect(result.current.error).toBe('Load session permission mode: session store unavailable'));
+    });
+  });
+
+  describe('when the session worktree cannot be recreated', () => {
+    const REFUSAL = 'session worktree /repo/.shell/worktrees/shell-1 was removed and cannot be recreated: branch shell/1 no longer exists in /repo';
+    const OFFER = { path: '/repo/.shell/worktrees/shell-1', branch: 'shell/1', head: 'abc1234def', recoveries: ['new', 'head'] };
+    const refused = (worktree: unknown = OFFER) => () => jsonResponse({ error: REFUSAL, worktree }, 409);
+
+    async function sendRefused(message: Route) {
+      routeFetch({ resume: () => jsonResponse({ id: SESSION_ID, permissionMode: 'auto', permissionModes: ['auto', 'default'] }, 200), message });
+      const hook = renderHook(() => useSessionMessageComposer(session()), { wrapper });
+      await waitFor(() => expect(hook.result.current.permissionMode).toBe('auto'));
+      act(() => hook.result.current.send('keep going'));
+      return hook;
+    }
+
+    it('offers the recoveries Captain lists instead of a bare error', async () => {
+      const { result } = await sendRefused(refused());
+
+      await waitFor(() => expect(result.current.worktreeRecovery).toMatchObject({
+        message: `Send session message: ${REFUSAL}`,
+        offer: OFFER,
+      }));
+      expect(result.current).toMatchObject({ error: undefined, follow: false });
+    });
+
+    it('re-sends the same message on the chosen recovery and follows the run it starts', async () => {
+      let attempts = 0;
+      const { result } = await sendRefused(() => (attempts++ === 0 ? refused()() : jsonResponse(RUN_RESPONSE)));
+      await waitFor(() => expect(result.current.worktreeRecovery).toBeDefined());
+
+      act(() => result.current.worktreeRecovery!.recover('head'));
+
+      await waitFor(() => expect(result.current.follow).toBe(true));
+      expect(callsTo('/message').map(([, init]) => init?.body)).toEqual([
+        JSON.stringify({ text: 'keep going', permissionMode: 'auto' }),
+        JSON.stringify({ text: 'keep going', permissionMode: 'auto', worktree: 'head' }),
+      ]);
+      expect(result.current.worktreeRecovery).toBeUndefined();
+    });
+
+    it('drops the offer when dismissed', async () => {
+      const { result } = await sendRefused(refused());
+      await waitFor(() => expect(result.current.worktreeRecovery).toBeDefined());
+
+      act(() => result.current.worktreeRecovery!.dismiss());
+
+      expect(result.current).toMatchObject({ worktreeRecovery: undefined, error: undefined });
+    });
+
+    it.each([
+      ['an unknown recovery', { ...OFFER, recoveries: ['rebase'] }],
+      ['no recoveries', { ...OFFER, recoveries: [] }],
+      ['no branch', { ...OFFER, branch: undefined }],
+    ])('rejects an offer with %s', async (_label, worktree) => {
+      const { result } = await sendRefused(refused(worktree));
+
+      await waitFor(() => expect(result.current.error).toMatch(/^Send session message: invalid response/));
+      expect(result.current.worktreeRecovery).toBeUndefined();
+    });
+
+    it('keeps any other 409 as an error', async () => {
+      const { result } = await sendRefused(() => jsonResponse({ error: 'session id is ambiguous' }, 409));
+
+      await waitFor(() => expect(result.current.error).toBe('Send session message: session id is ambiguous'));
+      expect(result.current.worktreeRecovery).toBeUndefined();
     });
   });
 });

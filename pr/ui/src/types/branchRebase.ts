@@ -34,3 +34,23 @@ export interface RebaseContext {
   targets: { ref: string; label: string }[];
   operation: RebaseOperation | null;
 }
+
+// ConflictSide is one version git holds for an unmerged path; present is false
+// when that side added or deleted it.
+export interface ConflictSide {
+  label: string;
+  content: string;
+  present: boolean;
+}
+
+// ConflictFile is a conflicted path of a paused operation: the working file with
+// its markers beside the base and both sides. ours is the line being built on
+// (the target when rebasing, the branch when merging); theirs is being applied.
+export interface ConflictFile {
+  path: string;
+  content: string;
+  exists: boolean;
+  base: ConflictSide;
+  ours: ConflictSide;
+  theirs: ConflictSide;
+}

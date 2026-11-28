@@ -221,6 +221,30 @@ describe('MobileSessionScreen', () => {
     expect(await screen.findByText('Send session message: session id is ambiguous')).toBeTruthy();
   });
 
+  it('asks how to recreate a removed worktree above the composer and resends on the chosen recovery', async () => {
+    const refusal = 'session worktree /repo/wt was removed and cannot be recreated: branch shell/1 no longer exists in /repo';
+    const sent: unknown[] = [];
+    routeFetch({
+      '/message': init => {
+        sent.push(JSON.parse(init?.body as string));
+        return sent.length === 1
+          ? jsonResponse({ error: refusal, worktree: { path: '/repo/wt', branch: 'shell/1', head: 'abc1234def', recoveries: ['new', 'head'] } }, 409)
+          : jsonResponse({ runId: 'run-1', messageId: 'm-1', status: 'running', capabilities: { interrupt: true, steer: false, followUp: true, resume: true } }, 202);
+      },
+    });
+    renderScreen();
+    reportLoadState({ status: 'ready' });
+
+    const input = screen.getByPlaceholderText(COMPOSER_PLACEHOLDER);
+    fireEvent.change(input, { target: { value: 'hello' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('button', { name: 'New worktree from HEAD' }));
+
+    await waitFor(() => expect(inspector.props).toMatchObject({ follow: true }));
+    expect(sent).toMatchObject([{ text: 'hello' }, { text: 'hello', worktree: 'new' }]);
+    expect(screen.queryByRole('button', { name: 'New worktree from HEAD' })).toBeNull();
+  });
+
   it('keeps the inspector and the composer mounted, disabled with the reason, when the session cannot be read', () => {
     renderScreen();
 

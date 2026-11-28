@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   Button,
@@ -13,11 +13,17 @@ import {
 import { ErrorBoundary } from './ErrorBoundary';
 import { RuntimeOptions } from './project-action/RuntimeOptions';
 import { runtimeKeys, withoutRemovedAIOptions } from './project-action/runtime';
+import { openPRTargetOptions } from './project-action/openPRTargets';
+import { useProjectGit } from '../projectGitQueries';
+import { fetchJSON } from '../query';
+import { parseSnapshot } from '../useAppQueries';
 
 export type ProjectAction = ProjectActionName;
 
 interface Props {
   projectName: string;
+  // The project's repos: Open PR offers their open pull requests as upstreams.
+  repos: readonly string[];
   action: ProjectAction | null;
   stagedFiles: string[];
   onClose: () => void;
@@ -75,7 +81,27 @@ export function ProjectActionDialog(props: Props) {
   );
 }
 
-function ProjectActionFormDialog({ projectName, action, stagedFiles, onClose, onRun }: Props) {
+// The Target field picks its upstream from the branches and open pull requests,
+// and still takes a typed [remote/]base[:topic].
+function useOpenPRTargets({ projectName, repos, enabled }: { projectName: string; repos: readonly string[]; enabled: boolean }) {
+  const git = useProjectGit(projectName, { enabled });
+  const prs = useQuery({
+    queryKey: ['prs', 'open-pr-targets'],
+    queryFn: async ({ signal }) => parseSnapshot(await fetchJSON<unknown>({ url: '/api/prs', signal, context: 'Load pull requests' })).prs,
+    enabled,
+    retry: false,
+  });
+  const options = useMemo(
+    () => git.data ? openPRTargetOptions({ git: git.data, prs: prs.data ?? [], repos }) : [],
+    [git.data, prs.data, repos],
+  );
+  const extension = useMemo<PreExtension>(() => field => (
+    field.key === 'target' ? { ...field, kind: 'enum', options, allowCustomValue: true } : field
+  ), [options]);
+  return { extension, error: git.error?.message ?? prs.error?.message ?? '' };
+}
+
+function ProjectActionFormDialog({ projectName, repos, action, stagedFiles, onClose, onRun }: Props) {
   const [value, setValue] = useState<Record<string, unknown>>({});
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState('');
@@ -83,9 +109,10 @@ function ProjectActionFormDialog({ projectName, action, stagedFiles, onClose, on
     ...projectActionSchemaQuery(projectName, action),
     enabled: action !== null,
   });
+  const targets = useOpenPRTargets({ projectName, repos, enabled: action === 'open-pr' });
   const definition = definitionResult.data ?? null;
   const loading = action !== null && definitionResult.isPending;
-  const error = runError || (definitionResult.error instanceof Error ? definitionResult.error.message : '');
+  const error = runError || (definitionResult.error instanceof Error ? definitionResult.error.message : '') || targets.error;
 
   useEffect(() => {
     setRunError('');
@@ -157,7 +184,7 @@ function ProjectActionFormDialog({ projectName, action, stagedFiles, onClose, on
             value={value}
             onChange={setValue}
             applyDefaults={false}
-            pre={action === 'commit' || action === 'open-pr' ? commitExtensions : formExtensions}
+            pre={action === 'open-pr' ? [...commitExtensions, targets.extension] : action === 'commit' ? commitExtensions : formExtensions}
             size="sm"
             layout={{ mode: 'stacked' }}
             idPrefix={`project-${projectName}-${action}`}

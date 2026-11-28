@@ -61,6 +61,13 @@ function worktreeEntry(worktree: GitWorktree): ProjectRefEntry {
  * worktree, then each local branch that has commits past the base and is not
  * checked out anywhere.
  */
+// Most recently committed first; a branch without a date (Go's zero time) sorts last.
+const commitTime = (iso: string) => {
+  const ms = Date.parse(iso);
+  return ms > 0 ? ms : -Infinity;
+};
+const byLastCommitDesc = (a: { lastCommitAt: string }, b: { lastCommitAt: string }) => commitTime(b.lastCommitAt) - commitTime(a.lastCommitAt);
+
 export function projectRefEntries(git: ProjectGit): ProjectRefEntry[] {
   const main = git.worktrees.find(worktree => worktree.primary);
   const mainStats = main ? worktreeStats(main.changes, 0) : { commits: 0, uncommitted: 0 };
@@ -75,7 +82,7 @@ export function projectRefEntries(git: ProjectGit): ProjectRefEntry[] {
       touchedAt: main?.touchedAt,
     },
     ...git.worktrees.filter(worktree => !worktree.primary).map(worktreeEntry),
-    ...git.branches.filter(branch => branch.worktree === '').map((branch): ProjectRefEntry => ({
+    ...git.branches.filter(branch => branch.worktree === '').sort(byLastCommitDesc).map((branch): ProjectRefEntry => ({
       value: branchRef(branch.name),
       group: 'Branches',
       label: branch.name,

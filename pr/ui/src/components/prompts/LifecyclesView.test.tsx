@@ -25,7 +25,7 @@ it('requires a fresh preview after reordering and saves only the scoped override
     return Response.json(view);
   }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><LifecyclesView scopeQuery="project=acme" kind="todos" onSelect={vi.fn()} models={[]} families={[]} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><LifecyclesView scopeQuery="project=acme" kind="todos" onBack={vi.fn()} models={[]} families={[]} /></QueryClientProvider>);
   const save = await screen.findByRole('button', { name: 'Save lifecycle' });
   expect(save.hasAttribute('disabled')).toBe(true);
   expect(screen.getByRole('button', { name: 'Disable verify' }).hasAttribute('disabled')).toBe(true);

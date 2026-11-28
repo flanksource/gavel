@@ -8,6 +8,8 @@ import { settingsPromptsQuery, settingsRunContextQuery } from '../settings/queri
 import { promptCatalogQuery, promptPageAdapter, scopeQueryFor, withDefaults } from './promptCatalog';
 import { RuntimePresetsView } from './RuntimePresetsView';
 import { LifecyclesView } from './LifecyclesView';
+import { LifecycleList } from './LifecycleList';
+import { isLifecycleKind, LIFECYCLE_KINDS } from './lifecycleQueries';
 
 interface Props {
   projects: Project[];
@@ -34,6 +36,7 @@ export function PromptsView({ projects, scopeProject, selectedId, onNavigate }: 
   const presetRoute = selectedId === 'presets' || selectedId.startsWith('presets/');
   const lifecycleRoute = selectedId === 'lifecycles' || selectedId.startsWith('lifecycles/');
   const selectedPresetId = selectedId.startsWith('presets/') ? selectedId.slice('presets/'.length) : undefined;
+  const selectedLifecycle = selectedId.startsWith('lifecycles/') ? selectedId.slice('lifecycles/'.length) : '';
   const selectedPromptId = presetRoute || lifecycleRoute ? '' : selectedId;
   const catalog = useQuery(promptCatalogQuery(scopeQuery));
   const descriptors = useQuery(settingsPromptsQuery());
@@ -97,7 +100,13 @@ export function PromptsView({ projects, scopeProject, selectedId, onNavigate }: 
           No prompt {selectedPromptId} in this scope.
         </div>
       )}
-      {lifecycleRoute ? <LifecyclesView key={`${scopeQuery}:${selectedId}`} scopeQuery={scopeQuery} kind={selectedId === 'lifecycles/pr' ? 'pr' : 'todos'} onSelect={kind => onNavigate(`lifecycles/${kind}`, scopeProject)} models={models ?? []} families={families ?? []} /> : !presetRoute ? (
+      {lifecycleRoute ? (
+        selectedLifecycle === ''
+          ? <LifecycleList scopeQuery={scopeQuery} onOpen={kind => onNavigate(`lifecycles/${kind}`, scopeProject)} />
+          : isLifecycleKind(selectedLifecycle)
+            ? <LifecyclesView key={`${scopeQuery}:${selectedId}`} scopeQuery={scopeQuery} kind={selectedLifecycle} onBack={() => onNavigate('lifecycles', scopeProject)} models={models ?? []} families={families ?? []} />
+            : <p role="alert" className="p-4 text-sm text-destructive">No lifecycle {selectedLifecycle}; lifecycles are {LIFECYCLE_KINDS.join(' and ')}.</p>
+      ) : !presetRoute ? (
         <div className="min-h-0 flex-1 p-4">
           <PromptCatalogTable
             className="min-h-0 flex-1"

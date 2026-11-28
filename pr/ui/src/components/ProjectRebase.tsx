@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { compactAISpecRuntime, SessionTail, SpecRuntimeBar, type AISpecRuntimeValue } from '@flanksource/clicky-ui/ai';
 import { Button, Combobox, Modal, SplitButton, type DropdownMenuItem } from '@flanksource/clicky-ui/components';
@@ -10,6 +10,9 @@ import { chatModelsQuery, chatRuntimesQuery } from './oneShotQueries';
 import type { RebaseOperation, RebaseStart, RebaseStrategy } from '../types/branchRebase';
 import { projectDiffQueryKey } from './projectMutations';
 import { usePromptRun } from './promptRun';
+
+// Monaco loads only once someone opens the conflict editor.
+const RebaseConflictResolver = lazy(() => import('./RebaseConflictResolver').then(m => ({ default: m.RebaseConflictResolver })));
 
 export const BRANCH_REBASE_PROMPT = 'branch-rebase';
 
@@ -33,6 +36,7 @@ export function ProjectRebase({ projectName, worktree, branch, generation, child
   const [open, setOpen] = useState(false);
   const [runtimeOpen, setRuntimeOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [resolving, setResolving] = useState(false);
   const [notice, setNotice] = useState('');
   const [target, setTarget] = useState('refs/remotes/origin/main');
   const url = `/api/projects/${encodeURIComponent(projectName)}/branch/rebase`;
@@ -46,8 +50,8 @@ export function ProjectRebase({ projectName, worktree, branch, generation, child
   ]);
   const mutation = useMutation({
     onMutate: () => setNotice(''),
-    mutationFn: ({ abort = false, operation, start }: { abort?: boolean; operation?: RebaseOperation; start?: RebaseStart }) => mutationJSON<RebaseOperation>({
-      url: abort ? `${url}/abort` : url, method: 'POST', context: abort ? `Abort ${strategyNoun(operation?.strategy)}` : start?.strategy === 'merge' ? 'Merge into branch' : 'Rebase branch',
+    mutationFn: ({ action, operation, start }: { action?: 'abort' | 'continue'; operation?: RebaseOperation; start?: RebaseStart }) => mutationJSON<RebaseOperation>({
+      url: action ? `${url}/${action}` : url, method: 'POST', context: action ? `${action === 'abort' ? 'Abort' : 'Continue'} ${strategyNoun(operation?.strategy)}` : start?.strategy === 'merge' ? 'Merge into branch' : 'Rebase branch',
       body: { worktree, branch: context.data?.branch, expectedHead: context.data?.head, ...start, ...(operation && { operation: operation.id }) },
     }),
     onSuccess: result => setNotice(`${strategyNoun(result.strategy, true)} ${result.phase === 'aborted' ? 'aborted' : 'complete'}; saved edits restored.`),
@@ -73,6 +77,9 @@ export function ProjectRebase({ projectName, worktree, branch, generation, child
   };
   const targetLabel = context.data?.targets.find(item => item.ref === target)?.label ?? target;
   const disabled = !!reason || busy || !!active;
+  // Git has the rebase (or merge) stopped on conflicts the user can resolve here.
+  const paused = active && operation.phase === 'rebase';
+  const continueOperation = () => mutation.mutate({ action: 'continue', operation });
 
   const action: DropdownMenuItem = { label: <span className="flex items-center gap-2"><UiGitMerge />Rebase…</span>, title: reason || undefined, disabled, onSelect: openDialog };
 
@@ -84,9 +91,11 @@ export function ProjectRebase({ projectName, worktree, branch, generation, child
       {active && <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
         <span className="min-w-0 break-words">{strategyNoun(operation.strategy, true)} of {operation.branch}: {operation.phase}{operation.stashSha && ` · saved edits: ${operation.stashSha.slice(0, 8)}`}</span>
         {!error && <ConflictPaths paths={operation.conflicts} />}
+        {paused && operation.conflicts.length > 0 && <Button size="sm" disabled={busy} onClick={() => setResolving(true)}>Resolve conflicts…</Button>}
+        {paused && operation.conflicts.length === 0 && <Button size="sm" disabled={busy} loading={mutation.isPending} onClick={continueOperation}>Continue {strategyNoun(operation.strategy)}</Button>}
         <SplitButton variant="outline" size="sm" disabled={busy || !context.data?.executable} title="Rebase prompt options" label="Send to rebase prompt" onClick={() => send()}
           items={[{ label: <span className="flex items-center gap-2"><UiSparkles />Choose runtime…</span>, onSelect: () => setRuntimeOpen(true) }]} />
-        <Button variant="outline" size="sm" disabled={busy || operation.phase.startsWith('restore')} onClick={() => mutation.mutate({ abort: true, operation })}>Abort and restore edits</Button>
+        <Button variant="outline" size="sm" disabled={busy || operation.phase.startsWith('restore')} onClick={() => mutation.mutate({ action: 'abort', operation })}>Abort and restore edits</Button>
       </div>}
       {ai.active && <span className="flex min-w-0 flex-1 items-center gap-2">
         {ai.state.status === 'running' && ai.state.sessionId ? <SessionTail src={`/api/captain/sessions/${encodeURIComponent(ai.state.sessionId)}`} className="min-w-0 flex-1" /> : 'Starting the rebase prompt…'}
@@ -119,6 +128,9 @@ export function ProjectRebase({ projectName, worktree, branch, generation, child
       onClose={() => setAdvancedOpen(false)}
       onStart={start => { setTarget(start.target); begin(start); }}
     />}
+    {resolving && paused && <Suspense fallback={null}>
+      <RebaseConflictResolver projectName={projectName} operation={operation} busy={busy} onClose={() => setResolving(false)} onResolved={refresh} onContinue={continueOperation} continueError={mutation.variables?.action === 'continue' ? mutation.error : null} />
+    </Suspense>}
     {runtimeOpen && <RebaseRuntimeDialog busy={busy} onClose={() => setRuntimeOpen(false)} onSend={send} />}
   </>;
 

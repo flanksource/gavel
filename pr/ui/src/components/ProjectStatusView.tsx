@@ -510,7 +510,7 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
             </div>
           </div>
         }
-        diff={<ProjectDiffView projectName={project.name} path={diffPath} worktree={worktree} actions={diffPath && <DiffPathActions
+        diff={<ProjectDiffView key={`${project.name}\0${worktree ?? ''}\0${diffPath}`} projectName={project.name} path={diffPath} worktree={worktree} actions={diffPath && <DiffPathActions
           request={{ path: diffPath, folder: !status.files.some(file => file.path === diffPath) }}
           onComment={setCommenting}
           onRunPrompt={setPrompting}
@@ -523,6 +523,7 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
 
       <ProjectActionDialog
         projectName={project.name}
+        repos={project.repos}
         action={advancedAction}
         stagedFiles={stagedFiles}
         onClose={() => setAdvancedAction(null)}

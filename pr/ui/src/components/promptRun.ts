@@ -91,9 +91,10 @@ export function usePromptRun({ prompt, label, onSuccess, onSettled }: {
   }, [runId]);
 
   // `spec` layers a Captain runtime (model, mode, effort…) over the prompt's frontmatter.
-  const start = async (variables: Record<string, unknown>, { spec }: { spec?: Record<string, unknown> } = {}) => {
+  const start = async (input: Record<string, unknown> | (() => Promise<Record<string, unknown>>), { spec }: { spec?: Record<string, unknown> } = {}) => {
     setState({ status: 'starting' });
     try {
+      const variables = typeof input === 'function' ? await input() : input;
       const started = await mutationJSON<PromptRunStarted>({
         url: `/api/v1/prompt/run?args=${encodeURIComponent(prompt)}`,
         method: 'POST',

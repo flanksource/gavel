@@ -1,7 +1,8 @@
-import { useMemo, type ReactNode } from 'react';
+import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Button } from '@flanksource/clicky-ui/components';
 import { GitDiffPanel, type DiffLineSelection, type GitDiffPayload } from '@flanksource/clicky-ui/data';
-import { UiDiff } from '@flanksource/clicky-ui/icons';
+import { UiDiff, UiEdit } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
 import { projectApiUrl } from './projectApiUrl';
 import { invalidateProjectData } from './projectMutations';
@@ -24,13 +25,22 @@ interface Props {
 interface ProjectDiffPayload extends GitDiffPayload {
   staged: string;
   unstaged: string;
+  editable: boolean;
 }
+
+interface ProjectFileSource {
+  source: string;
+  revision: string;
+}
+
+const ProjectFileEditor = lazy(() => import('./ProjectFileEditor').then(module => ({ default: module.ProjectFileEditor })));
 
 type LineTarget = { side: 'old' | 'new'; line: number };
 
 export function ProjectDiffView({ projectName, path, refreshKey = 0, worktree, actions }: Props) {
   const queryClient = useQueryClient();
   const gitLock = useProjectGitLockRequest();
+  const [editing, setEditing] = useState(false);
   const diff = useQuery({
     queryKey: queryKeys.projectDiff(projectName, path, refreshKey, worktree),
     queryFn: ({ signal }) => fetchJSON<ProjectDiffPayload>({
@@ -63,16 +73,21 @@ export function ProjectDiffView({ projectName, path, refreshKey = 0, worktree, a
     );
   }
 
+  if (editing) {
+    return <ProjectFileEdit projectName={projectName} path={path} worktree={worktree} actions={actions} onClose={() => setEditing(false)} />;
+  }
+
   const data = diff.data;
   const error = diff.error instanceof Error ? diff.error.message : '';
   const gutter = data !== undefined && (data.staged !== '' || data.unstaged !== '');
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3">
-        <UiDiff className="shrink-0 text-muted-foreground" />
-        <h3 className="min-w-0 flex-1 truncate font-mono text-sm font-semibold" title={path}>{path}</h3>
+      <DiffHeader path={path}>
         {actions}
-      </div>
+        {data?.editable && <Button type="button" variant="ghost" size="icon" title="Edit file" aria-label="Edit file" disabled={stageLines.isPending} onClick={() => setEditing(true)}>
+          <UiEdit />
+        </Button>}
+      </DiffHeader>
       {stageLines.error && <div role="alert" className="shrink-0 border-b border-border px-4 py-2 text-xs text-red-600 dark:text-red-400">{stageLines.error.message}</div>}
       <ProjectGitLockPrompt owner={gitLock.owner} enabled={stageLines.isPending} />
       {gutter ? (
@@ -91,6 +106,57 @@ export function ProjectDiffView({ projectName, path, refreshKey = 0, worktree, a
       )}
     </div>
   );
+}
+
+function DiffHeader({ path, children }: { path: string; children: ReactNode }) {
+  return <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+    <div className="flex min-w-0 flex-1 basis-36 items-center gap-2">
+      <UiDiff className="shrink-0 text-muted-foreground" />
+      <h3 className="truncate font-mono text-sm font-semibold" title={path}>{path}</h3>
+    </div>
+    <div className="ml-auto flex flex-wrap items-center justify-end gap-1">{children}</div>
+  </div>;
+}
+
+function ProjectFileEdit({ projectName, path, worktree, actions, onClose }: Pick<Props, 'projectName' | 'path' | 'worktree' | 'actions'> & { onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const [draft, setDraft] = useState<string>();
+  const url = projectApiUrl({ projectName, resource: 'file', query: [['path', path]], worktree });
+  const file = useQuery({
+    queryKey: ['projects', projectName, 'file', path, worktree],
+    queryFn: ({ signal }) => fetchJSON<ProjectFileSource>({ url, signal, context: `Failed to load ${path}` }),
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+  });
+  const source = file.data?.source;
+  const bom = source?.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const initial = source?.slice(bom.length);
+  const save = useMutation({
+    mutationFn: (body: ProjectFileSource) => mutationJSON({ url, method: 'PUT', body, context: `Failed to save ${path}` }),
+    onSuccess: async () => {
+      await invalidateProjectData(queryClient, projectName);
+      onClose();
+    },
+  });
+  const error = file.error ?? save.error;
+  const loading = <div role="status" className="p-4 text-sm text-muted-foreground">Loading editor…</div>;
+  return <div className="flex h-full min-h-0 flex-col">
+    <DiffHeader path={path}>
+      {actions}
+      <Button type="button" size="sm" disabled={!file.data || draft === undefined || draft === initial || save.isPending} loading={save.isPending}
+        onClick={() => { if (file.data && draft !== undefined) save.mutate({ source: bom + draft, revision: file.data.revision }); }}>
+        Save
+      </Button>
+      <Button type="button" variant="ghost" size="sm" disabled={save.isPending} onClick={onClose}>Discard</Button>
+    </DiffHeader>
+    {error && <div role="alert" className="shrink-0 border-b border-border px-4 py-2 text-xs text-destructive">{error.message}</div>}
+    {file.isPending ? loading : initial !== undefined && (
+      <Suspense fallback={loading}>
+        <ProjectFileEditor path={path} modelPath={`gavel://project${url}`} value={draft ?? initial} onChange={setDraft} readOnly={save.isPending} />
+      </Suspense>
+    )}
+  </div>;
 }
 
 function DiffSection({ title, payload, selection }: { title: string; payload: GitDiffPayload; selection: DiffLineSelection }) {

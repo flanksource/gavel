@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Button, Combobox, SegmentedControl, type ComboboxOption } from '@flanksource/clicky-ui/components';
 import { UiArrowDown, UiArrowUp, UiCheck, UiEdit, UiFolderGit, UiGitBranch, UiGitCommit, UiHome, UiWarningTriangle } from '@flanksource/clicky-ui/icons';
 import { useProjectGit } from '../projectGitQueries';
-import { parseProjectRef } from '../projectRef';
+import { parseProjectRef, worktreeRef } from '../projectRef';
 import type { BranchMergeResult, GitBranchInfo, GitWorktree, Project, ProjectGit } from '../types';
 import { GIT_HOT_REFRESH_MS, useGitFocus } from '../useGitFocus';
 import { useNow } from '../useNow';
@@ -58,6 +58,9 @@ export function ProjectRefPane({ project, projectRef, diffPath, showResults, onR
   const shownWorktree = ref.kind === 'worktree'
     ? git?.worktrees.find(candidate => !candidate.primary && candidate.path === ref.path)
     : ref.kind === 'main' ? git?.worktrees.find(candidate => candidate.primary) : undefined;
+  const branchWorktree = ref.kind === 'branch'
+    ? git?.worktrees.find(candidate => candidate.branch === ref.name && !candidate.primary && !candidate.prunable)
+    : undefined;
   const notices = [
     git?.error && `Git refresh failed: ${git.error}`,
     shownWorktree?.statusError && `Working tree status failed: ${shownWorktree.statusError}`,
@@ -82,9 +85,9 @@ export function ProjectRefPane({ project, projectRef, diffPath, showResults, onR
   } else if (ref.kind === 'worktree') {
     body = <Gone message={`Worktree ${ref.path} no longer exists.`} onBack={() => onRefChange('')} />;
   } else {
-    const branch = git.branches.find(candidate => candidate.name === ref.name && candidate.worktree === '');
+    const branch = git.branches.find(candidate => candidate.name === ref.name);
     body = branch
-      ? <div className="h-full min-h-0 overflow-auto"><ProjectBranchChanges projectName={project.name} base={git.base} branch={branch} baseCheckedOut={git.baseCheckedOut} dirtyCount={0} onMerged={onMerged(branch.name)} /></div>
+      ? <div className="h-full min-h-0 overflow-auto"><ProjectBranchChanges projectName={project.name} base={git.base} branch={branch} baseCheckedOut={git.baseCheckedOut} dirtyCount={branchWorktree ? dirtyFileCount(branchWorktree.changes) : 0} {...(branchWorktree && { worktreePath: branchWorktree.path })} onMerged={onMerged(branch.name)} /></div>
       : <Gone message={`Branch ${ref.name} no longer has commits to review.`} onBack={() => onRefChange('')} />;
   }
 
@@ -95,7 +98,7 @@ export function ProjectRefPane({ project, projectRef, diffPath, showResults, onR
         <RebaseActionContext.Provider value={action}>
         <div className="flex h-full min-h-0 flex-col">
           <div hidden={reviewing} className={reviewing ? 'hidden' : 'contents'}>
-          <RefBar projectName={project.name} git={git} scannedAt={git ? gitStateScannedAt(git.computedAt, shownWorktree) : ''} loading={gitQuery.isPending} error={gitQuery.error?.message ?? ''} notices={notices} value={projectRef} onChange={onRefChange} commitSlotRef={setCommitSlot} />
+          <RefBar projectName={project.name} git={git} scannedAt={git ? gitStateScannedAt(git.computedAt, shownWorktree) : ''} loading={gitQuery.isPending} error={gitQuery.error?.message ?? ''} notices={notices} value={branchWorktree ? worktreeRef(branchWorktree.path) : projectRef} onChange={onRefChange} commitSlotRef={setCommitSlot} />
           {status}
           {landed && <LandedBanner landed={landed} onDismiss={() => setLanded(null)} />}
           </div>

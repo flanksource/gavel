@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Button, JsonSchemaForm, Tabs, type JsonSchemaObject, type PostExtension, type PreExtension } from '@flanksource/clicky-ui/components';
+import { Button, JsonSchemaForm, type JsonSchemaObject, type PostExtension, type PreExtension } from '@flanksource/clicky-ui/components';
 import { RuntimeBar, runtimeSpecFields, type AISpecRuntimeValue, type PromptCatalogEntry, type SpecRuntimeFamily } from '@flanksource/clicky-ui/ai';
 import type { ChatModel } from '@flanksource/clicky-ui/chat';
+import { UiArrowLeft } from '@flanksource/clicky-ui/icons';
 import { settingsSchemaQuery } from '../settings/queries';
 import { promptCatalogOptions, promptCatalogQuery } from './promptCatalog';
+import { LIFECYCLE_TITLES, lifecycleRequest, lifecycleUrl, lifecycleViewQuery, type LifecycleDefinition, type LifecycleKind, type LifecycleView } from './lifecycleQueries';
 
 /**
  * Turns a lifecycle step's prompt id into a picker over the prompt catalog. A
@@ -47,27 +49,23 @@ export function stepRuntimeBar({ models, families }: { models: ChatModel[]; fami
   };
 }
 
-interface Step { name: string; prompt: string; [key: string]: unknown }
-interface Definition { name?: string; subject?: Record<string, string>; steps?: Step[]; order?: string[]; disabled?: string[]; file?: string }
-interface View { path: string; revision: string; source: Definition; fileSource?: Definition; inherited: Definition; effective: Definition }
+type Definition = LifecycleDefinition;
+type View = LifecycleView;
 interface Props {
   scopeQuery: string;
-  kind: 'todos' | 'pr';
-  onSelect: (kind: 'todos' | 'pr') => void;
+  kind: LifecycleKind;
+  /** Returns to the lifecycle list. */
+  onBack: () => void;
   /** Model and runtime-family catalogs the step RuntimeBar offers. */
   models: ChatModel[];
   families: SpecRuntimeFamily[];
 }
 
-async function request(url: string, method = 'GET', body?: unknown): Promise<View> {
-  const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
-  if (!response.ok) throw new Error(await response.text());
-  return response.json() as Promise<View>;
-}
-
-export function LifecyclesView({ scopeQuery, kind, onSelect, models, families }: Props) {
-  const url = `/api/settings/lifecycles?${scopeQuery}&kind=${kind}`;
-  const query = useQuery({ queryKey: ['lifecycles', scopeQuery, kind], queryFn: () => request(url) });
+// LifecyclesView edits one lifecycle of a scope: step order, overrides and
+// disabled steps, previewed before saving.
+export function LifecyclesView({ scopeQuery, kind, onBack, models, families }: Props) {
+  const url = lifecycleUrl(scopeQuery, kind);
+  const query = useQuery(lifecycleViewQuery(scopeQuery, kind));
   const schema = useQuery(settingsSchemaQuery());
   const catalog = useQuery(promptCatalogQuery(scopeQuery));
   const pre = useMemo(() => [stepPromptPicker(catalog.data ?? [])], [catalog.data]);
@@ -88,7 +86,7 @@ export function LifecyclesView({ scopeQuery, kind, onSelect, models, families }:
   async function submit(save: boolean) {
     setBusy(true); setError('');
     try {
-      const result = await request(url, save ? 'PUT' : 'POST', payload);
+      const result = await lifecycleRequest(url, save ? 'PUT' : 'POST', payload);
       if (save) { await query.refetch(); setSaved(true); } else { setPreview(result); }
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setBusy(false); }
@@ -109,7 +107,10 @@ export function LifecyclesView({ scopeQuery, kind, onSelect, models, families }:
     change({ ...source, order: next });
   }
   return <div className="min-h-0 flex-1 overflow-y-auto p-4">
-    <Tabs tabs={[{ id: 'todos', label: 'TODO lifecycle' }, { id: 'pr', label: 'PR lifecycle' }]} value={kind} onChange={next => onSelect(next as Props['kind'])} />
+    <div className="flex items-center gap-2">
+      <Button size="sm" variant="ghost" onClick={onBack} aria-label="Back to lifecycles"><UiArrowLeft /></Button>
+      <h2 className="text-base font-semibold">{LIFECYCLE_TITLES[kind]}</h2>
+    </div>
     <p className="my-3 text-sm text-muted-foreground">Steps run in priority order. PR actions start manually from PR details. Preview validates conditions and shows the resolved workflow before saving.</p>
     {(error || query.error || schema.error || catalog.error) && <p role="alert" className="my-3 text-sm text-destructive">{error || query.error?.message || schema.error?.message || catalog.error?.message}</p>}
     {view && lifecycleSchema && <>

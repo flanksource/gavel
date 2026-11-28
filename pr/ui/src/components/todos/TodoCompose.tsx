@@ -74,13 +74,16 @@ export function TodoBodyEditor({ value, busy, onChange, onSave, onCancel }: {
 
 // TodoCommentBox composes a comment. When the todo is closed it also offers
 // "Reopen & comment", which reopens the todo and posts the comment in one go.
+// While the todo's session runs, the comment is also sent to that session.
 export function TodoCommentBox({
   closed,
   busy,
+  sendsToSession = false,
   onComment,
 }: {
   closed: boolean;
   busy: boolean;
+  sendsToSession?: boolean;
   // onComment posts the comment (reopening first when reopen is true) and
   // resolves true on success so the box can clear its draft.
   onComment: (body: string, reopen: boolean) => Promise<boolean>;
@@ -107,7 +110,7 @@ export function TodoCommentBox({
             submit(false);
           }
         }}
-        placeholder="Leave a comment…"
+        placeholder={sendsToSession ? 'Leave a comment — also sent to the running session…' : 'Leave a comment…'}
         aria-label="Comment body"
       />
       {closed && (
@@ -115,7 +118,10 @@ export function TodoCommentBox({
           Reopen &amp; comment
         </Button>
       )}
-      <Button onClick={() => submit(false)} loading={busy} disabled={!trimmed}>Comment</Button>
+      <Button onClick={() => submit(false)} loading={busy} disabled={!trimmed}
+        title={sendsToSession ? 'Save the comment and send it to the running session' : undefined}>
+        {sendsToSession ? 'Comment & send' : 'Comment'}
+      </Button>
     </div>
   );
 }

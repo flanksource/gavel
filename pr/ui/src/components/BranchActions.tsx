@@ -8,7 +8,6 @@ import { fetchJSON, mutationJSON, queryKeys } from '../query';
 import type { ProjectGit } from '../types';
 import type { BranchDeletePlan, BranchDeleteRequest, BranchDeleteResult } from '../types/branchDelete';
 import { invalidateProjectData } from './projectMutations';
-import { useRebaseAction } from './rebaseAction';
 
 export interface SelectedBranch {
   name: string;
@@ -34,8 +33,9 @@ export function selectedBranch(git: ProjectGit, value: string): SelectedBranch |
 }
 
 /**
- * The ref bar's operations on the selected branch — copy its name, rebase it,
- * delete it with its worktree — as menu items, plus the delete confirmation.
+ * The ref bar's operations on the selected branch — copy its name, delete it
+ * with its worktree — as menu items, plus the delete confirmation. Rebase… stays
+ * on the PR actions below the ref bar.
  */
 export function useBranchActions({ projectName, git, value, onDeleted }: {
   projectName: string;
@@ -44,12 +44,10 @@ export function useBranchActions({ projectName, git, value, onDeleted }: {
   onDeleted: () => void;
 }): { branch: string; items: DropdownMenuItem[]; dialog: ReactNode } {
   const [deleting, setDeleting] = useState('');
-  const rebase = useRebaseAction();
   const branch = git ? selectedBranch(git, value) : null;
   if (!branch) return { branch: '', items: [], dialog: null };
   const items: DropdownMenuItem[] = [
     { label: <span className="flex items-center gap-2"><UiCopy />Copy branch name</span>, onSelect: () => void copyText(branch.name) },
-    ...(rebase ? [rebase] : []),
     {
       label: <span className="flex items-center gap-2 text-destructive"><UiTrash />Delete {branch.name}…</span>,
       disabled: !!branch.deleteReason,

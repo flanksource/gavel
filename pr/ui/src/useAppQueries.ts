@@ -232,7 +232,7 @@ function buildMergedSnapshot(current: Snapshot, incoming: Snapshot): Snapshot {
   };
 }
 
-function parseSnapshot(payload: unknown): Snapshot {
+export function parseSnapshot(payload: unknown): Snapshot {
   if (!payload || typeof payload !== 'object' || !('prs' in payload) || !Array.isArray(payload.prs) || !('config' in payload) || !payload.config || typeof payload.config !== 'object' || !('fetchedAt' in payload) || typeof payload.fetchedAt !== 'string') {
     throw new Error('Load pull requests: invalid response');
   }

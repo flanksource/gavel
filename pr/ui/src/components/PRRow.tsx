@@ -15,7 +15,8 @@ import {
   UiArrowDown,
   UiGitBranch,
 } from '@flanksource/clicky-ui/icons';
-import type { PRItem, PRSyncStatus, GavelResultsSummary } from '../types';
+import type { PRItem, PRLinkedTodo, PRSyncStatus, GavelResultsSummary } from '../types';
+import { StatusIcon as TodoStatusIcon, statusLabel } from './todos/format';
 import { reviewColor, checkSummaryText, timedOutNote, ageShort } from '../utils';
 import { useNow } from '../useNow';
 import { SyncIndicator } from './SyncIndicator';
@@ -31,7 +32,26 @@ interface Props {
   viewer?: string;
   // Phone layout: the status icon is the row's only status indicator.
   mobile?: boolean;
+  // Todos linked to the PR; undefined while unknown.
+  linkedTodos?: PRLinkedTodo[];
+  linkedTodosError?: string;
   onClick: () => void;
+}
+
+const MAX_TODO_BADGES = 3;
+
+// LinkedTodoStatus shows each linked todo's status icon, so a PR row says
+// whether its tracked work is still open, in review or done.
+export function LinkedTodoStatus({ todos = [], error }: { todos?: PRLinkedTodo[]; error?: string }) {
+  if (error) return <UiWarningTriangle className="shrink-0 text-yellow-600" title={`Linked todos unavailable: ${error}`} aria-label="Linked todos unavailable" />;
+  if (todos.length === 0) return null;
+  const summary = todos.map(todo => `${todo.shortId || todo.id} ${todo.title}: ${statusLabel(todo.status)}`).join('\n');
+  return (
+    <span className="inline-flex shrink-0 items-center gap-0.5" title={summary} aria-label={`Linked todos: ${todos.map(todo => statusLabel(todo.status)).join(', ')}`}>
+      {todos.slice(0, MAX_TODO_BADGES).map(todo => <TodoStatusIcon key={todo.id} status={todo.status} />)}
+      {todos.length > MAX_TODO_BADGES && <span className="text-[11px] tabular-nums">+{todos.length - MAX_TODO_BADGES}</span>}
+    </span>
+  );
 }
 
 function prStatusIcon(pr: PRItem, gavel?: GavelResultsSummary): { icon: ComponentType<IconProps>; color: string; title: string } {
@@ -140,7 +160,7 @@ function RowAge({ iso }: { iso: string }) {
   return <span className="whitespace-nowrap tabular-nums" title={iso}>{ageShort(iso)}</span>;
 }
 
-export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, mobile, onClick }: Props) {
+export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, mobile, linkedTodos, linkedTodosError, onClick }: Props) {
   const hasConflict = !pr.isDraft && pr.mergeable === 'CONFLICTING';
   const status = prStatusIcon(pr, gavelResults);
   const StatusIcon = status.icon;
@@ -171,6 +191,7 @@ export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, 
           #{pr.number}
         </a>
         <span className="text-sm truncate min-w-0 flex-1 font-normal text-foreground">{pr.title}</span>
+        <LinkedTodoStatus todos={linkedTodos} error={linkedTodosError} />
         {hasConflict && (
           <span className="text-xs text-red-500" title="Merge conflicts">
             <UiGitMerge className="text-red-500" />

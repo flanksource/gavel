@@ -78,7 +78,7 @@ export function TodoDetail(props: TodoDetailProps) {
     busy, transferTargets, closed, body, events, verificationDetail, verificationError,
     verification, sessionAttemptCount, verificationRun, sessionStop, stoppableAttempt, fullTodoId, visibleLabels,
     tagIndex, tagCounts, viewSessionId, viewingHistoricalSession, sessionInProgress,
-    awaitingHumanAction, phaseOptions, runningPhaseLabel, changePhaseOptions, patch,
+    awaitingHumanAction, phaseOptions, runningPhaseLabel, changePhaseOptions, patch, comment,
     startEditTitle, startEditBody, saveTitle, saveBody, transferTo, pushToGithub,
     archiveTodo, archivePrompt, chooseArchiveChildren, cancelArchive,
     copyFullId, runPhase, stopRun, runTodo, submitAdvanced,
@@ -465,7 +465,8 @@ export function TodoDetail(props: TodoDetailProps) {
                 <TodoCommentBox
                   closed={closed}
                   busy={busy}
-                  onComment={(text, reopen) => patch(reopen ? { status: 'pending', comment: text } : { comment: text })}
+                  sendsToSession={sessionInProgress}
+                  onComment={comment}
                 />
                 {(childTodos.length > 0 || !todo.parentId) && (
                   <TodoChildren todo={todo} dir={dir} childTodos={childTodos} familyStatus={familyStatus} onOpenTodo={onOpenTodo} />

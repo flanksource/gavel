@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { SessionTail } from '@flanksource/clicky-ui/ai';
+import { useQuery } from '@tanstack/react-query';
+import { SessionTail, SpecRuntimeBar, type AISpecRuntimeValue } from '@flanksource/clicky-ui/ai';
 import { Button, InputField, Modal, SegmentedControl, SplitButton, type SegmentedOption } from '@flanksource/clicky-ui/components';
-import { UiGitCommit, UiGitMerge, UiGitPr, UiSparkles } from '@flanksource/clicky-ui/icons';
+import { UiGitBranch, UiGitCommit, UiGitMerge, UiGitPr, UiSparkles } from '@flanksource/clicky-ui/icons';
 import { useProjectGit } from '../projectGitQueries';
 import type { BranchMergeMode, BranchMergeResult, GitWorktree } from '../types';
 import { useBranchAIMerge } from './branchAIMerge';
+import { chatModelsQuery, chatRuntimesQuery } from './oneShotQueries';
 import { landFailure, useBranchLandMutation, type BranchLandRequest } from './projectGitMutations';
 import { useRebaseAction } from './rebaseAction';
 
@@ -30,18 +32,6 @@ export function branchLandBlockedReasons({ base, ahead, dirtyCount, baseCheckedO
       : '';
   const merge = common || (baseCheckedOut ? '' : `The main checkout is not on ${base}: check out ${base} there before merging.`);
   return { merge, pr: common };
-}
-
-/**
- * Why the AI merge cannot start: everything that refuses a merge, plus the
- * prompt's own needs — a linked worktree for the agent to rebase in, and the
- * primary checkout to land into.
- */
-export function branchAIMergeBlockedReason({ merge, worktreePath, repo }: { merge: string; worktreePath?: string; repo?: string }): string {
-  if (merge) return merge;
-  if (!worktreePath) return 'The AI merge rebases in the branch\'s worktree, and this branch has none.';
-  if (!repo) return 'Loading the project\'s primary checkout…';
-  return '';
 }
 
 /**
@@ -102,34 +92,39 @@ export function BranchLandActions({ projectName, branch, onMerged, ...reasonInpu
   const targets = mergeTargets({ worktrees, base, branch });
   const rebaseAction = useRebaseAction();
   const [open, setOpen] = useState(false);
-  const ai = useBranchAIMerge({ projectName, worktree: reasonInput.worktreePath, enabled: open, onMerged });
+  const ai = useBranchAIMerge({ projectName, onMerged });
   const [target, setTarget] = useState(base);
   const [method, setMethod] = useState<LandMethod>('squash');
   const [message, setMessage] = useState('');
+  const [runtime, setRuntime] = useState<AISpecRuntimeValue>({});
+  const models = useQuery({ ...chatModelsQuery(), enabled: open && method === 'ai' });
+  const families = useQuery({ ...chatRuntimesQuery(), enabled: open && method === 'ai' });
+  const runtimeError = models.error ?? families.error;
+  const runtimeReady = !!models.data && !!families.data && !runtimeError;
+  const source = reasonInput.worktreePath ? 'existing' : 'new';
+  const sourceLabel = source === 'existing' ? 'Existing worktree' : 'New worktree';
   const reasons = branchLandBlockedReasons(reasonInput);
   // The base needs the primary checkout on it; any other target is offered only
   // because a checkout already has it, so only the branch's own state can block it.
   const mergeReason = target === base ? reasons.merge : reasons.pr;
-  const repo = target === base ? worktrees.find(worktree => worktree.primary)?.path : targets.find(candidate => candidate.branch === target)?.path;
-  const aiReason = branchAIMergeBlockedReason({ merge: mergeReason, worktreePath: reasonInput.worktreePath, repo }) || ai.unavailableReason;
-  const reason = method === 'ai' ? aiReason : mergeReason;
   const openMerge = (next: string) => { setTarget(next); land.reset(); setOpen(true); };
-  const aiActive = ai.state.status === 'starting' || ai.state.status === 'running';
+  const aiActive = ai.active;
   const busy = land.isPending || aiActive;
   const submit = (request: BranchLandRequest) => land.mutate(request);
   const failedRequest = land.error && land.variables?.via === 'merge' ? land.variables : undefined;
   const failure = failedRequest ? landFailure(land.error) : undefined;
   const mergeWithAI = (retry?: typeof failedRequest) => {
-    if (!repo || !reasonInput.worktreePath) return;
     land.reset();
+    setMethod('ai');
     void ai.start({
-      repo, worktree: reasonInput.worktreePath, branch, base: target, mode: retry?.mode ?? 'squash',
+      source, branch, base: target, mode: retry?.mode ?? 'squash',
       message: retry ? retry.message ?? '' : message, conflicts: retry ? failure?.conflicts ?? [] : [],
       failure: retry ? failure?.reason : undefined, ahead: reasonInput.ahead,
-    });
+    }, runtime);
   };
+  const confirmDisabled = !!mergeReason || busy || (method === 'ai' && !runtimeReady);
   const confirm = () => {
-    if (reason || busy) return;
+    if (confirmDisabled) return;
     if (method === 'ai') return mergeWithAI();
     const text = message.trim();
     land.mutate(
@@ -151,7 +146,7 @@ export function BranchLandActions({ projectName, branch, onMerged, ...reasonInpu
       footer={
         <div className="flex justify-end gap-2">
           <Button variant="outline" onClick={() => setOpen(false)}>{aiActive ? 'Close' : 'Cancel'}</Button>
-          <Button onClick={confirm} disabled={!!reason || busy} loading={merging || aiActive}>
+          <Button onClick={confirm} disabled={confirmDisabled} loading={merging || aiActive}>
             {method === 'ai' ? <UiSparkles /> : <UiGitMerge />}{CONFIRM_LABEL[method]}
           </Button>
         </div>
@@ -160,6 +155,24 @@ export function BranchLandActions({ projectName, branch, onMerged, ...reasonInpu
       <div className="space-y-3 text-sm text-foreground">
         <SegmentedControl aria-label="Merge method" size="sm" value={method} options={landMethods(target)} onChange={setMethod} />
         <p className="text-muted-foreground">{landEffect(method, target)}</p>
+        {method === 'ai' && (runtimeError
+          ? <p role="alert" className="text-destructive">{runtimeError.message}</p>
+          : runtimeReady
+            ? <SpecRuntimeBar
+                ariaLabel="AI merge runtime"
+                models={models.data}
+                families={families.data}
+                value={runtime}
+                onChange={setRuntime}
+                readOnly={busy}
+                sections={['permissions', 'commit']}
+                fields={[{
+                  id: 'source', label: 'Source', title: `Source — ${sourceLabel}`, icon: UiGitBranch, isSet: true,
+                  caption: <span className="flex items-center gap-1"><UiGitBranch />Source <span className="font-medium">{sourceLabel}</span></span>,
+                  items: [{ label: sourceLabel, title: reasonInput.worktreePath, disabled: true, onSelect: () => {} }],
+                }]}
+              />
+            : <p role="status" className="text-muted-foreground">Loading agent runtimes…</p>)}
         {method !== 'incremental' && (
           <InputField
             aria-label="Squash commit message"
@@ -170,7 +183,7 @@ export function BranchLandActions({ projectName, branch, onMerged, ...reasonInpu
             className="h-8 w-full text-xs"
           />
         )}
-        {reason && <p className="text-amber-700 dark:text-amber-400">{reason}</p>}
+        {mergeReason && <p className="text-amber-700 dark:text-amber-400">{mergeReason}</p>}
         {failedRequest && (
           <div role="alert" className="whitespace-pre-wrap text-destructive">
             {land.error?.message}
@@ -180,8 +193,8 @@ export function BranchLandActions({ projectName, branch, onMerged, ...reasonInpu
         {failure?.aborted && !aiActive && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-muted-foreground">The target checkout was restored.</span>
-            <span className="inline-flex" title={aiReason || undefined}>
-              <Button variant="outline" size="sm" className="h-7 text-xs" disabled={!!aiReason} onClick={() => mergeWithAI(failedRequest)}>
+            <span className="inline-flex" title={mergeReason || undefined}>
+              <Button variant="outline" size="sm" className="h-7 text-xs" disabled={!!mergeReason || busy} onClick={() => mergeWithAI(failedRequest)}>
                 <UiSparkles />Send to prompt
               </Button>
             </span>

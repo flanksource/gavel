@@ -62,6 +62,14 @@ describe('projectRefEntries', () => {
     ]);
   });
 
+  it('lists worktree-less branches by last commit, newest first, with undated branches last', () => {
+    const dated = (name: string, lastCommitAt: string) => ({ ...branch(name, '', 1, 1, 0), lastCommitAt });
+    const branches = [dated('older', DAYS_AGO_2), dated('undated', GO_ZERO_TIME), dated('newest', MINUTES_AGO_5), dated('middle', HOURS_AGO_3)];
+    const labels = projectRefEntries({ ...git, branches }).filter(entry => entry.group === 'Branches').map(entry => entry.label);
+    expect(labels).toEqual(['newest', 'middle', 'older', 'undated']);
+    expect(branches.map(item => item.name)).toEqual(['older', 'undated', 'newest', 'middle']);
+  });
+
   it('omits branches that are checked out in a worktree', () => {
     expect(projectRefEntries(git).some(entry => entry.value === 'br:feat/x')).toBe(false);
   });

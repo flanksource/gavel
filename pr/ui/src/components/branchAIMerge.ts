@@ -1,21 +1,26 @@
 import { useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useProjectRebaseContext } from '../projectGitQueries';
-import { queryKeys } from '../query';
+import { compactAISpecRuntime, type AISpecRuntimeValue } from '@flanksource/clicky-ui/ai';
+import { mutationJSON, queryKeys } from '../query';
 import type { BranchMergeMode, BranchMergeResult } from '../types';
 import { projectDiffQueryKey } from './projectMutations';
 import { usePromptRun } from './promptRun';
 
 /** The runtime-discovered prompt (prompts/library/branch-merge.prompt) that rebases, resolves and lands. */
-export const BRANCH_MERGE_PROMPT = 'branch-merge';
+const BRANCH_MERGE_PROMPT = 'branch-merge';
 
-export interface BranchAIMergeInput {
-  /** The primary checkout the branch lands into. */
+type AIMergeSource = 'existing' | 'new';
+
+interface PreparedBranchAIMerge {
   repo: string;
-  /** The linked worktree the branch is checked out in; the agent works there. */
   worktree: string;
+  executable: string;
+}
+
+interface BranchAIMergeInput {
   branch: string;
   base: string;
+  source: AIMergeSource;
   mode: BranchMergeMode;
   /** Optional squash commit message. */
   message: string;
@@ -26,34 +31,15 @@ export interface BranchAIMergeInput {
   ahead: number;
 }
 
-export function branchAIMergeVariables(input: BranchAIMergeInput, gavelExecutable: string) {
-  return {
-    repo: input.repo,
-    worktree: input.worktree,
-    branch: input.branch,
-    gavelExecutable,
-    base: input.base,
-    mode: input.mode,
-    message: input.message.trim(),
-    conflicts: input.conflicts,
-    ...(input.failure && { failure: input.failure }),
-  };
-}
-
 /**
  * Runs the branch-merge prompt. Its own post-verify steps land the branch and
  * remove its worktree, so success reports a merge.
  */
-export function useBranchAIMerge({ projectName, worktree, enabled, onMerged }: {
+export function useBranchAIMerge({ projectName, onMerged }: {
   projectName: string;
-  worktree?: string;
-  enabled: boolean;
   onMerged?: (result: BranchMergeResult) => void;
 }) {
   const client = useQueryClient();
-  const context = useProjectRebaseContext({ projectName, worktree, enabled });
-  const executable = context.data?.executable;
-  const unavailableReason = executable ? '' : context.error?.message || (context.isPending ? 'Loading the merge prompt…' : 'The server did not report its Gavel executable.');
   const input = useRef<BranchAIMergeInput | null>(null);
   const run = usePromptRun({
     prompt: BRANCH_MERGE_PROMPT,
@@ -76,11 +62,20 @@ export function useBranchAIMerge({ projectName, worktree, enabled, onMerged }: {
     ]),
   });
 
-  const start = (next: BranchAIMergeInput) => {
-    if (!executable) return;
+  const start = (next: BranchAIMergeInput, runtime: AISpecRuntimeValue) => {
     input.current = next;
-    return run.start(branchAIMergeVariables(next, executable));
+    const { branch, base, source, mode, message, conflicts, failure } = next;
+    return run.start(async () => {
+      const { repo, worktree, executable } = await mutationJSON<PreparedBranchAIMerge>({
+        url: `/api/projects/${encodeURIComponent(projectName)}/branch/merge/prepare`,
+        method: 'POST',
+        body: { branch, target: base, source },
+        context: 'Could not prepare the AI merge worktree',
+      });
+      if (!repo || !worktree || !executable) throw new Error('AI merge preparation did not report a target checkout, source worktree and executable.');
+      return { repo, worktree, gavelExecutable: executable, branch, base, mode, message: message.trim(), conflicts, ...(failure && { failure }) };
+    }, { spec: compactAISpecRuntime(runtime) });
   };
 
-  return { state: run.state, start, stop: run.stop, unavailableReason };
+  return { state: run.state, active: run.active, start, stop: run.stop };
 }

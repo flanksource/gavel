@@ -10,6 +10,16 @@ import { ProjectActionDialog, type ProjectAction } from './ProjectActionDialog';
 const storageKey = 'gavel.project-action-options.v2';
 const projectName = 'acme/widget';
 const documents = { commit: commitSchema, 'open-pr': openPRSchema, lint: lintSchema, test: testSchema };
+const repo = 'acme/widget';
+const projectGit = {
+  base: 'main', currentBranch: 'feat/current', baseCheckedOut: false, upstreamAhead: 0, upstreamBehind: 0, worktrees: [],
+  branches: [{ name: 'spike', head: 'b2', ahead: 1, behind: 0, worktree: '', diff: { commits: 1, files: 1, adds: 1, dels: 0 }, lastCommitAt: '2026-11-26T10:00:00Z' }],
+  computedAt: '2026-11-27T10:00:00Z', generation: 1,
+};
+const prSnapshot = {
+  fetchedAt: '2026-11-27T10:00:00Z', config: { repos: [repo] },
+  prs: [{ number: 42, title: 'Add retries', author: 'dev', repo, source: 'feat/retries', target: 'main', state: 'OPEN', isDraft: false, url: `https://github.com/${repo}/pull/42`, updatedAt: '2026-11-27T09:00:00Z' }],
+};
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -20,7 +30,7 @@ function renderAction(action: ProjectAction, modelFailures = 0) {
     }
     return {
       ok: true,
-      json: async () => url === '/api/chat/models' ? [{
+      json: async () => url === `/api/projects/${encodeURIComponent(projectName)}/git` ? projectGit : url === '/api/prs' ? prSnapshot : url === '/api/chat/models' ? [{
         id: 'example-api', provider: 'example', label: 'Example model', reasoning: true,
         capabilitiesKnown: true, supportedEfforts: ['low', 'high'], configured: true,
         runtime: { model: 'example-model', mode: 'api' },
@@ -32,7 +42,7 @@ function renderAction(action: ProjectAction, modelFailures = 0) {
   });
   vi.stubGlobal('fetch', fetchMock);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const props = { projectName, stagedFiles: ['one.go'], onClose: vi.fn(), onRun: vi.fn().mockResolvedValue(undefined) };
+  const props = { projectName, repos: [repo], stagedFiles: ['one.go'], onClose: vi.fn(), onRun: vi.fn().mockResolvedValue(undefined) };
   const view = render(<QueryClientProvider client={client}><ProjectActionDialog {...props} action={action} /></QueryClientProvider>);
   return { ...props, fetchMock, refreshStaged: (stagedFiles: string[]) => {
     view.rerender(<QueryClientProvider client={client}><ProjectActionDialog {...props} stagedFiles={stagedFiles} action={action} /></QueryClientProvider>);
@@ -261,9 +271,40 @@ describe('ProjectActionDialog sparse v2 options', () => {
     expect(await screen.findByRole('dialog', { name: 'Advanced Open PR options' })).toBeTruthy();
     const push = within(await screen.findByRole('radiogroup', { name: 'What to push' }));
     fireEvent.click(push.getByRole('radio', { name: 'Whole branch' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Enable auto-merge' }));
+    fireEvent.click(screen.getByLabelText('Enable auto-merge'));
     fireEvent.click(screen.getByRole('button', { name: 'Open PR' }));
     await waitFor(() => expect(view.onRun).toHaveBeenCalledWith('open-pr', { push: 'branch', 'auto-merge': true }));
+  });
+
+  it('shows the auto-merge method only once auto-merge is enabled', async () => {
+    renderAction('open-pr');
+    const autoMerge = await screen.findByLabelText('Enable auto-merge');
+    expect(screen.queryByRole('radiogroup', { name: 'Auto-merge method' })).toBeNull();
+    fireEvent.click(autoMerge);
+    expect(await screen.findByRole('radiogroup', { name: 'Auto-merge method' })).toBeTruthy();
+  });
+
+  it('offers the base, branches and open PRs as the Open PR target', async () => {
+    const view = renderAction('open-pr');
+    const target = await screen.findByRole('combobox', { name: 'Target' });
+    await waitFor(() => expect(view.fetchMock.mock.calls.some(([url]) => url === '/api/prs')).toBe(true));
+    fireEvent.focus(target);
+    fireEvent.keyDown(target, { key: 'ArrowDown' });
+    const listbox = await screen.findByRole('listbox');
+    expect(within(listbox).getAllByRole('option').map(option => option.textContent)).toEqual([
+      expect.stringContaining('main'),
+      expect.stringContaining('spike'),
+      expect.stringContaining('#42 Add retries'),
+    ]);
+  });
+
+  it('sends a typed [remote/]base[:topic] target as written', async () => {
+    const view = renderAction('open-pr');
+    const target = await screen.findByRole('combobox', { name: 'Target' });
+    fireEvent.change(target, { target: { value: 'zim/main:feat/new-topic' } });
+    fireEvent.keyDown(target, { key: 'Enter' });
+    fireEvent.click(screen.getByRole('button', { name: 'Open PR' }));
+    await waitFor(() => expect(view.onRun).toHaveBeenCalledWith('open-pr', { target: 'zim/main:feat/new-topic' }));
   });
 
   it('does not save rejected requests', async () => {

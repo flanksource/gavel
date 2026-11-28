@@ -5,6 +5,7 @@ import { captainSessionUrl } from '../todos/TodoSessionDetail';
 const CHAT_CONTEXT = 'Load session chat';
 const INTERRUPT_CONTEXT = 'Interrupt session';
 const PERMISSION_MODE_CONTEXT = 'Change session permission mode';
+const RESUME_CONTEXT = 'Load session permission mode';
 const CHAT_STATUSES = ['starting', 'running', 'idle', 'interrupting', 'stopping'] as const;
 
 export type SessionChatStatus = (typeof CHAT_STATUSES)[number];
@@ -31,11 +32,38 @@ function invalid(context: string, payload: unknown, expected: string): never {
   throw new Error(`${context}: invalid response ${JSON.stringify(payload)}, expected ${expected}`);
 }
 
-function parsePermissionMode(value: unknown, payload: unknown): SpecPermissionMode {
+function parsePermissionMode(value: unknown, payload: unknown, context = CHAT_CONTEXT): SpecPermissionMode {
   if (typeof value !== 'string' || !(SPEC_PERMISSION_MODES as readonly string[]).includes(value)) {
-    return invalid(CHAT_CONTEXT, payload, `permission mode one of ${SPEC_PERMISSION_MODES.join(', ')}`);
+    return invalid(context, payload, `permission mode one of ${SPEC_PERMISSION_MODES.join(', ')}`);
   }
   return value as SpecPermissionMode;
+}
+
+/**
+ * How a session with no live chat continues (Captain's GET /sessions/{id}):
+ * the posture it last ran in, and the postures a resume may start with (none
+ * when the session cannot be resumed).
+ */
+export interface SessionResume {
+  permissionMode?: SpecPermissionMode;
+  permissionModes: SpecPermissionMode[];
+}
+
+function parseSessionResume(payload: unknown): SessionResume {
+  if (!isRecord(payload)) return invalid(RESUME_CONTEXT, payload, '{permissionMode?, permissionModes?}');
+  const modes = payload.permissionModes;
+  if (modes !== undefined && !Array.isArray(modes)) return invalid(RESUME_CONTEXT, payload, 'permissionModes as an array');
+  return {
+    ...(payload.permissionMode === undefined ? {} : { permissionMode: parsePermissionMode(payload.permissionMode, payload, RESUME_CONTEXT) }),
+    permissionModes: (modes ?? []).map(mode => parsePermissionMode(mode, payload, RESUME_CONTEXT)),
+  };
+}
+
+// tail=1 keeps the read to the session's metadata and its newest message.
+export const sessionResumeUrl = (sessionId: string) => `${captainSessionUrl(sessionId)}?tail=1`;
+
+export async function fetchSessionResume({ sessionId, signal }: { sessionId: string; signal: AbortSignal }): Promise<SessionResume> {
+  return parseSessionResume(await fetchJSON<unknown>({ url: sessionResumeUrl(sessionId), signal, context: RESUME_CONTEXT }));
 }
 
 function parseSessionChat(payload: unknown): SessionChat {

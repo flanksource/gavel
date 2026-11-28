@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { useQueries } from '@tanstack/react-query';
+import { prLinkedTodosQueryOptions } from './todos/todoLinkQueries';
 import { IconButton, ListMenu, ListMenuHeader, ListMenuSection } from '@flanksource/clicky-ui/components';
 import { useProcStatus } from '../procStatusQuery';
 import type { PRItem, PRSyncStatus, GavelResultsSummary, Project, TodoCounts } from '../types';
@@ -144,6 +146,7 @@ type RepoSectionProps = Omit<Props, 'prs'> & { group: RepoGroup };
 function RepoSection({ group, selected, onSelect, unread, syncStatus, gavelResults, projectsByRepo, onProcChanged, viewer, mobile }: RepoSectionProps) {
   const procStatus = useProcStatus();
   const [open, setOpen] = useState(true);
+  const linked = useQueries({ queries: group.items.map(pr => ({ ...prLinkedTodosQueryOptions(pr.url), enabled: open, staleTime: 30_000 })) });
   const todoCounts = projectsByRepo?.[group.repo]?.todoCounts;
   const gitChanges = procStatus?.[group.repo]?.gitChanges;
   return (
@@ -194,8 +197,10 @@ function RepoSection({ group, selected, onSelect, unread, syncStatus, gavelResul
           </>
         )}
       </ListMenuHeader>
-      {open && group.items.map(pr => (
+      {open && group.items.map((pr, index) => (
         <PRRow
+          linkedTodos={linked[index]?.data}
+          linkedTodosError={linked[index]?.error?.message}
           key={prKey(pr)}
           pr={pr}
           viewer={viewer}

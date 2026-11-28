@@ -23,7 +23,11 @@ vi.mock('./TodoVerification', () => ({ TodoVerification: () => null }));
 vi.mock('./TodoCompose', () => ({
   TodoTitleEditor: () => null,
   TodoBodyEditor: () => null,
-  TodoCommentBox: () => null,
+  // Posts a fixed comment so the detail's comment delivery can be asserted.
+  TodoCommentBox: ({ sendsToSession, onComment }: { sendsToSession?: boolean; onComment: (body: string, reopen: boolean) => Promise<boolean> }) => (
+    // oxlint-disable-next-line clicky-ui/prefer-clicky-components -- test mock for the comment box.
+    <button type="button" data-sends-to-session={String(!!sendsToSession)} onClick={() => void onComment('Use the staging database instead', false)}>Post comment</button>
+  ),
 }));
 vi.mock('./planActions', async importOriginal => ({ ...(await importOriginal<object>()), TodoReviewBanner: () => null }));
 
@@ -451,6 +455,62 @@ describe('TodoDetail Resume/Run/Plan guard', () => {
     expect((stop as HTMLButtonElement).disabled).toBe(true);
     expect(stop?.getAttribute('title')).toBe('This run cannot be interrupted');
     expect(screen.queryByText('Session interrupt is not supported yet')).toBeNull();
+  });
+});
+
+describe('TodoDetail comments', () => {
+  const COMMENT = 'Use the staging database instead';
+  const MESSAGE_URL = `/api/captain/sessions/${baseTodo.sessionId}/message`;
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+  function stubCommentFetch(todo: TodoItem) {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/todos/item?') && init?.method === 'PATCH') return json(todo);
+      if (url === MESSAGE_URL && init?.method === 'POST') {
+        return json({ deliveryChannel: 'claude-socket', messageId: 'msg-1', status: 'sent', capabilities: { interrupt: true, steer: true, followUp: true, resume: false } });
+      }
+      return json(RUN_CONTEXT);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  const isPatch = ([input, init]: Parameters<typeof fetch>) => String(input).startsWith('/api/todos/item?') && init?.method === 'PATCH';
+
+  it('records the comment, then sends it to the running session', async () => {
+    // An in-progress todo with no session summary reads as running.
+    const todo = { ...baseTodo, status: 'in_progress' as const };
+    const fetchMock = stubCommentFetch(todo);
+    await renderDetail(todo);
+    const box = screen.getByRole('button', { name: 'Post comment' });
+    expect(box.dataset.sendsToSession).toBe('true');
+
+    fireEvent.click(box);
+
+    await waitFor(() => expect(fetchMock.mock.calls.some(([input]) => String(input) === MESSAGE_URL)).toBe(true));
+    const patchIndex = fetchMock.mock.calls.findIndex(isPatch);
+    const messageIndex = fetchMock.mock.calls.findIndex(([input]) => String(input) === MESSAGE_URL);
+    expect(JSON.parse(String(fetchMock.mock.calls[patchIndex][1]?.body))).toEqual({ ref: baseTodo.ref, comment: COMMENT });
+    expect(JSON.parse(String(fetchMock.mock.calls[messageIndex][1]?.body))).toEqual({ text: COMMENT });
+    expect(patchIndex).toBeLessThan(messageIndex);
+  });
+
+  it('only records the comment when no session is running', async () => {
+    const todo: TodoItem = {
+      ...baseTodo,
+      sessionSummary: { found: true, inProgress: false, state: 'completed', durationMs: 1_000, costUsd: 0, updatedAt: '2026-11-27T10:00:00Z' },
+    };
+    const fetchMock = stubCommentFetch(todo);
+    await renderDetail(todo);
+    const box = screen.getByRole('button', { name: 'Post comment' });
+    expect(box.dataset.sendsToSession).toBe('false');
+
+    fireEvent.click(box);
+
+    await waitFor(() => expect(fetchMock.mock.calls.some(isPatch)).toBe(true));
+    await act(async () => {});
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/api/captain/sessions/'))).toBe(false);
   });
 });
 

@@ -1,9 +1,24 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ComponentProps } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
-import type { PRItem, TodoCounts } from '../types';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PRItem, PRLinkedTodo, TodoCounts } from '../types';
 import { PRList } from './PRList';
+
+// GET /api/prs/todos?url= answers per PR url; PRs without an entry have none.
+let linkedTodos: Record<string, PRLinkedTodo[] | 'error'> = {};
+beforeEach(() => {
+  linkedTodos = {};
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), 'http://localhost');
+    if (url.pathname !== '/api/prs/todos') throw new Error(`unexpected request ${String(input)}`);
+    const todos = linkedTodos[url.searchParams.get('url') ?? ''] ?? [];
+    return todos === 'error'
+      ? new Response('todo store offline', { status: 503 })
+      : new Response(JSON.stringify(todos), { headers: { 'Content-Type': 'application/json' } });
+  }));
+});
+afterEach(() => vi.unstubAllGlobals());
 
 function pr(repo: string, number: number, title: string): PRItem {
   return {
@@ -14,7 +29,7 @@ function pr(repo: string, number: number, title: string): PRItem {
 
 function renderList(prs: PRItem[], extra: Partial<ComponentProps<typeof PRList>> = {}) {
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <PRList prs={prs} selected={null} onSelect={() => {}} {...extra} />
     </QueryClientProvider>,
   );
@@ -81,6 +96,30 @@ describe('PRList author avatars', () => {
 
     expect(screen.queryByTitle('@ada')).toBeNull();
     expect(screen.getByTitle('@grace')).toBeTruthy();
+  });
+});
+
+describe('PRList linked todo status', () => {
+  const linked = (id: string, status: PRLinkedTodo['status']): PRLinkedTodo => ({
+    id, shortId: id, title: `Todo ${id}`, status, priority: 'medium', relation: 'implements', source: 'manual',
+  } as PRLinkedTodo);
+
+  it("shows each linked todo's status on its PR row only", async () => {
+    const tracked = pr('acme/api', 1, 'tracked');
+    linkedTodos[tracked.url] = [linked('t1', 'in_progress'), linked('t2', 'completed')];
+    renderList([tracked, pr('acme/api', 2, 'untracked')]);
+
+    const indicator = await screen.findByLabelText('Linked todos: in progress, completed');
+    expect(indicator.getAttribute('title')).toBe('t1 Todo t1: in progress\nt2 Todo t2: completed');
+    expect(screen.getAllByLabelText(/^Linked todos/)).toHaveLength(1);
+  });
+
+  it('says when the linked todos could not be loaded', async () => {
+    const tracked = pr('acme/api', 1, 'tracked');
+    linkedTodos[tracked.url] = 'error';
+    renderList([tracked]);
+
+    expect(await screen.findByLabelText('Linked todos unavailable')).toBeTruthy();
   });
 });
 
