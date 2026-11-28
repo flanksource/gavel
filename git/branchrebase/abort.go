@@ -40,61 +40,72 @@ func abort(ctx context.Context, op *Operation) error {
 }
 
 func abortRebase(ctx context.Context, op *Operation) error {
+	paused, err := pausedByOperation(ctx, op)
+	if err != nil {
+		return err
+	}
+	if !paused {
+		return idle(ctx, op.Worktree)
+	}
+	_, err = git(ctx, op.Worktree, string(op.Strategy), "--abort")
+	return err
+}
+
+// pausedByOperation reports whether git holds the operation's own rebase or
+// merge paused, and refuses one that belongs to something else: a rebase must
+// replay the original commit onto the pinned target for the branch, a merge
+// must have MERGE_HEAD at the pinned target and ORIG_HEAD at the original commit.
+func pausedByOperation(ctx context.Context, op *Operation) (bool, error) {
 	if op.Strategy == StrategyMerge {
-		return abortMerge(ctx, op)
+		mergeHead, err := git(ctx, op.Worktree, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD")
+		if err != nil {
+			return false, err
+		}
+		if _, err := os.Stat(mergeHead); errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		} else if err != nil {
+			return false, err
+		}
+		for file, expected := range map[string]string{"MERGE_HEAD": op.TargetSHA, "ORIG_HEAD": op.OriginalHead} {
+			path, err := git(ctx, op.Worktree, "rev-parse", "--path-format=absolute", "--git-path", file)
+			if err != nil {
+				return false, err
+			}
+			if err := expectFile(path, expected, "merge"); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
 	}
 	for _, name := range []string{"rebase-merge", "rebase-apply"} {
 		dir, err := git(ctx, op.Worktree, "rev-parse", "--path-format=absolute", "--git-path", name)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 			continue
 		} else if err != nil {
-			return err
+			return false, err
 		}
 		for file, expected := range map[string]string{"orig-head": op.OriginalHead, "onto": op.TargetSHA, "head-name": "refs/heads/" + op.Branch} {
-			actual, err := os.ReadFile(filepath.Join(dir, file))
-			if err != nil {
-				return err
-			}
-			if strings.TrimSpace(string(actual)) != expected {
-				return fmt.Errorf("refusing to abort an unrelated rebase: %s does not match", file)
+			if err := expectFile(filepath.Join(dir, file), expected, "rebase"); err != nil {
+				return false, err
 			}
 		}
-		_, err = git(ctx, op.Worktree, "rebase", "--abort")
-		return err
+		return true, nil
 	}
-	return idle(ctx, op.Worktree)
+	return false, nil
 }
 
-// abortMerge undoes the operation's own paused merge: MERGE_HEAD must be the
-// pinned target and ORIG_HEAD the branch's original commit.
-func abortMerge(ctx context.Context, op *Operation) error {
-	mergeHead, err := git(ctx, op.Worktree, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD")
+func expectFile(path, expected, kind string) error {
+	actual, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(mergeHead); errors.Is(err, os.ErrNotExist) {
-		return idle(ctx, op.Worktree)
-	} else if err != nil {
-		return err
+	if strings.TrimSpace(string(actual)) != expected {
+		return fmt.Errorf("refusing to act on an unrelated %s: %s does not match", kind, filepath.Base(path))
 	}
-	for file, expected := range map[string]string{"MERGE_HEAD": op.TargetSHA, "ORIG_HEAD": op.OriginalHead} {
-		path, err := git(ctx, op.Worktree, "rev-parse", "--path-format=absolute", "--git-path", file)
-		if err != nil {
-			return err
-		}
-		actual, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if strings.TrimSpace(string(actual)) != expected {
-			return fmt.Errorf("refusing to abort an unrelated merge: %s does not match", file)
-		}
-	}
-	_, err = git(ctx, op.Worktree, "merge", "--abort")
-	return err
+	return nil
 }
 
 func recoverStash(ctx context.Context, op *Operation) error {

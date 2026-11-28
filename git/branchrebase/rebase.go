@@ -127,6 +127,8 @@ func Run(ctx context.Context, opts Options) (*Operation, error) {
 		err = start(ctx, op)
 	case "finish":
 		err = finish(ctx, op)
+	case "continue":
+		err = continueOperation(ctx, op)
 	case "check":
 		err = check(ctx, op)
 	case "abort":
