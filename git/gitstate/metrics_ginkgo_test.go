@@ -47,7 +47,7 @@ var _ = Describe("Tracker metrics", func() {
 		setProperty(gitstate.PropertyUntrackedCache, "false")
 		scans := func(result string) uint64 {
 			return observations("gavel_git_status_scan_duration_seconds",
-				map[string]string{"result": result, "fsmonitor": "false", "untracked_cache": "false"})
+				map[string]string{"result": result, "fsmonitor": "false", "untracked_cache": "false", "shadow_index": "false"})
 		}
 		changed, unchanged := scans("changed"), scans("unchanged")
 		gitStatus := observations("gavel_git_command_duration_seconds", map[string]string{"command": "status", "fsmonitor": "false"})

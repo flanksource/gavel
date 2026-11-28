@@ -82,15 +82,22 @@ var _ = Describe("Store organizations", func() {
 
 		By("changing nothing of the other org's repository")
 		for name, write := range map[string]func() error{
-			"ApplyRefs": func() error { return other.ApplyRefs(ctx, id, gitstate.RefsUpdate{Fingerprint: "hijacked"}) },
+			"ApplyRefs": func() error {
+				_, err := other.ApplyRefs(ctx, id, gitstate.RefsUpdate{Fingerprint: "hijacked"})
+				return err
+			},
 			"SaveRanges": func() error {
 				return other.SaveRanges(ctx, id, []gitstate.Range{{RangeKey: gitstate.RangeKey{Base: "b", Head: "h"}}})
 			},
 			"ApplyStatus": func() error {
-				return other.ApplyStatus(ctx, id, r.feature, gitstate.StatusUpdate{Fingerprint: "hijacked"})
+				_, err := other.ApplyStatus(ctx, id, r.feature, gitstate.StatusUpdate{Fingerprint: "hijacked"})
+				return err
 			},
-			"RecordStatusError": func() error { return other.RecordStatusError(ctx, id, r.feature, errors.New("hijacked")) },
-			"RecordError":       func() error { return other.RecordError(ctx, id, errors.New("hijacked")) },
+			"RecordStatusError": func() error {
+				_, err := other.RecordStatusError(ctx, id, r.feature, errors.New("hijacked"))
+				return err
+			},
+			"RecordError": func() error { return other.RecordError(ctx, id, errors.New("hijacked")) },
 		} {
 			Expect(write()).To(MatchError(gitstate.ErrNotFound), name)
 		}

@@ -8,7 +8,7 @@ import (
 
 func recordGitMetrics() {
 	refsScanDuration.WithLabelValues(resultChanged).Observe(0.01)
-	statusScanDuration.WithLabelValues(resultUnchanged, "false", "true").Observe(0.02)
+	statusScanDuration.WithLabelValues(resultUnchanged, "false", "true", "false").Observe(0.02)
 	gitCommandDuration.WithLabelValues("status", "false").Observe(0.03)
 	scanQueueWait.WithLabelValues("status").Observe(0.04)
 	readDuration.WithLabelValues("states").Observe(0.05)
@@ -39,14 +39,16 @@ var _ = Describe("ResetMetrics", func() {
 			trackedWorktrees.WithLabelValues(cadenceHot).Set(float64(before.HotWorktrees))
 			trackedWorktrees.WithLabelValues(cadenceIdle).Set(float64(before.IdleWorktrees))
 			trackedWorktrees.WithLabelValues(cadenceBackoff).Set(float64(before.BackoffWorktrees))
+			watchedWorktrees.Set(float64(before.WatchedWorktrees))
 			scansInFlight.Set(float64(before.ScansInFlight))
 			ResetMetrics()
 		})
-		const repos, hot, idle, backedOff, running = 3, 2, 5, 9, 1
+		const repos, hot, idle, backedOff, watched, running = 3, 2, 5, 9, 7, 1
 		trackedRepos.Set(repos)
 		trackedWorktrees.WithLabelValues(cadenceHot).Set(hot)
 		trackedWorktrees.WithLabelValues(cadenceIdle).Set(idle)
 		trackedWorktrees.WithLabelValues(cadenceBackoff).Set(backedOff)
+		watchedWorktrees.Set(watched)
 		scansInFlight.Set(running)
 		recordGitMetrics()
 
@@ -58,7 +60,7 @@ var _ = Describe("ResetMetrics", func() {
 		Expect(snapshot).To(Equal(MetricsSnapshot{
 			FSMonitor: before.FSMonitor, UntrackedCache: before.UntrackedCache,
 			TrackedRepos: repos, HotWorktrees: hot, IdleWorktrees: idle,
-			BackoffWorktrees: backedOff, ScansInFlight: running,
+			BackoffWorktrees: backedOff, WatchedWorktrees: watched, ScansInFlight: running,
 		}))
 	})
 

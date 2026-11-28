@@ -24,33 +24,77 @@ import (
 // Properties (-P key=value) choosing the git caches a status scan runs with.
 // The builtin file monitor starts a daemon per worktree and measured slower
 // than a plain status across ~150 worktrees, so it is off unless enabled.
+// git.shadowIndex=false scans each worktree's own index, where git can keep
+// none of its caches, instead of a copy (see shadowIndexes).
 const (
 	PropertyFSMonitor      = "git.fsmonitor"
 	PropertyUntrackedCache = "git.untrackedCache"
+	PropertyShadowIndex    = "git.shadowIndex"
 )
 
 // pollConfig is the git cache configuration of one status scan, read from the
 // properties when the scan starts so a changed property applies to the next.
 type pollConfig struct {
-	FSMonitor, UntrackedCache bool
+	FSMonitor, UntrackedCache, ShadowIndex bool
 }
 
 func currentPollConfig() pollConfig {
 	return pollConfig{
 		FSMonitor:      properties.On(false, PropertyFSMonitor),
 		UntrackedCache: properties.On(true, PropertyUntrackedCache),
+		ShadowIndex:    properties.On(true, PropertyShadowIndex),
 	}
 }
 
-// gitArgs are the global options of every git command a status scan runs.
-// --no-optional-locks keeps a poller from taking the index lock a person's own
-// git command needs.
-func (c pollConfig) gitArgs() []string {
-	return []string{
-		"--no-optional-locks",
+// scanGit is how a status scan runs git: the global options before every
+// subcommand, and the environment naming the index it reads.
+type scanGit struct {
+	args, env []string
+}
+
+// git is how a scan runs git against the index copy at index, or against the
+// worktree's own index when index is "".
+//
+// On the worktree's own index --no-optional-locks keeps the scan from taking
+// the index lock a person's own git command needs. A copy is the scan's to
+// lock and write. status.showUntrackedFiles=all is what lets git reuse its
+// untracked cache for a listing of every untracked file, a split index would
+// have git write, and expire, shared index files in the real git directory,
+// and git runs the post-index-change hooks, those in the hooks directory and
+// those set in configuration, on every write of an index: neither kind is to
+// run for a write of a copy.
+func (c pollConfig) git(index string) scanGit {
+	caches := []string{
 		"-c", "core.fsmonitor=" + strconv.FormatBool(c.FSMonitor),
 		"-c", "core.untrackedCache=" + strconv.FormatBool(c.UntrackedCache),
 	}
+	if index == "" {
+		return scanGit{args: append([]string{"--no-optional-locks"}, caches...)}
+	}
+	return scanGit{
+		args: append(caches,
+			"-c", "status.showUntrackedFiles=all", "-c", "core.splitIndex=false",
+			"-c", "core.hooksPath="+os.DevNull, "-c", "hook.post-index-change.enabled=false"),
+		env: []string{"GIT_INDEX_FILE=" + index},
+	}
+}
+
+// run runs git with args after the scan's global options, in dir.
+func (g scanGit) run(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	args = slices.Concat(g.args, args)
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	if len(g.env) > 0 {
+		cmd.Env = append(os.Environ(), g.env...)
+	}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	defer observeGitCommand(args, time.Now())
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git %s in %s: %w: %s", strings.Join(args, " "), dir, err, strings.TrimSpace(stderr.String()))
+	}
+	return out, nil
 }
 
 // repoLocation is where a repository lives: its primary checkout and the
@@ -90,7 +134,8 @@ type refsResult struct {
 
 // scanRefs brings the repo's ref-level rows up to date. A fingerprint equal
 // to the stored one ends the scan without comparing anything; otherwise only
-// the (base, head) pairs that have no cached comparison yet run git.
+// the (base, head) pairs that have no cached comparison yet run git. Git runs
+// with no transaction open: the rows are written once it has finished.
 func scanRefs(ctx context.Context, store *Store, repoID uuid.UUID, root string) (refsResult, error) {
 	base, err := Base(root)
 	if err != nil {
@@ -144,7 +189,7 @@ func scanRefs(ctx context.Context, store *Store, repoID uuid.UUID, root string) 
 	if upstream.SHA != "" {
 		keys = append(keys, RangeKey{Base: upstream.SHA, Head: primary.Head})
 	}
-	if err := saveMissingRanges(ctx, store, repoID, root, keys); err != nil {
+	if update.Ranges, err = missingRanges(ctx, store, repoID, root, keys); err != nil {
 		return refsResult{}, err
 	}
 	for _, wt := range worktrees {
@@ -160,27 +205,29 @@ func scanRefs(ctx context.Context, store *Store, repoID uuid.UUID, root string) 
 		}
 		update.Worktrees = append(update.Worktrees, ref)
 	}
-	if err := store.ApplyRefs(ctx, repoID, update); err != nil {
+	changed, err := store.ApplyRefs(ctx, repoID, update)
+	if err != nil {
 		return refsResult{}, err
 	}
-	return refsResult{Changed: true, Worktrees: worktrees}, nil
+	return refsResult{Changed: changed, Worktrees: worktrees}, nil
 }
 
-func saveMissingRanges(ctx context.Context, store *Store, repoID uuid.UUID, root string, keys []RangeKey) error {
+// missingRanges computes the comparisons among keys that are not cached yet.
+func missingRanges(ctx context.Context, store *Store, repoID uuid.UUID, root string, keys []RangeKey) ([]Range, error) {
 	missing, err := store.MissingRanges(ctx, repoID, keys)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	ranges := make([]Range, 0, len(missing))
 	for _, key := range missing {
 		compare, err := gavelgit.CompareRange(root, key.Base, key.Head)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		ranges = append(ranges, Range{RangeKey: key, RangeCompare: compare})
 		rangesComputed.WithLabelValues().Inc()
 	}
-	return store.SaveRanges(ctx, repoID, ranges)
+	return ranges, nil
 }
 
 // upstreamRef is the primary checkout's upstream: its short name (e.g.
@@ -227,9 +274,10 @@ func refsFingerprint(base string, upstream upstreamRef, worktrees []gavelgit.Wor
 // scanStatus brings one worktree's uncommitted state up to date. A
 // fingerprint of HEAD, the porcelain status and the stat of every listed file
 // equal to the stored one ends the scan before the line counts are read. It
-// writes nothing when it fails.
-func scanStatus(ctx context.Context, store *Store, repoID uuid.UUID, path string, gitArgs []string) (bool, error) {
-	fingerprint, err := statusFingerprint(ctx, path, gitArgs)
+// writes nothing when it fails, and like scanRefs runs git with no transaction
+// open.
+func scanStatus(ctx context.Context, store *Store, repoID uuid.UUID, path string, git scanGit) (bool, error) {
+	fingerprint, err := statusFingerprint(ctx, path, git)
 	if err != nil {
 		return false, err
 	}
@@ -237,11 +285,11 @@ func scanStatus(ctx context.Context, store *Store, repoID uuid.UUID, path string
 	if err != nil || unchanged {
 		return false, err
 	}
-	changes, touched, files, err := WorktreeChanges(ctx, path, gitArgs...)
+	changes, touched, files, err := worktreeChanges(ctx, path, git)
 	if err != nil {
 		return false, err
 	}
-	return true, store.ApplyStatus(ctx, repoID, path, StatusUpdate{Fingerprint: fingerprint, Changes: changes, TouchedAt: touched, Files: files})
+	return store.ApplyStatus(ctx, repoID, path, StatusUpdate{Fingerprint: fingerprint, Changes: changes, TouchedAt: touched, Files: files})
 }
 
 // statusScanFormat is part of every status fingerprint; bump it whenever the
@@ -249,8 +297,8 @@ func scanStatus(ctx context.Context, store *Store, repoID uuid.UUID, path string
 // lists each file of an untracked directory instead of one "dir/" entry.
 const statusScanFormat = 2
 
-func statusFingerprint(ctx context.Context, path string, gitArgs []string) (string, error) {
-	head, err := runGit(ctx, path, slices.Concat(gitArgs, []string{"rev-parse", "--verify", "--quiet", "HEAD"})...)
+func statusFingerprint(ctx context.Context, path string, git scanGit) (string, error) {
+	head, err := git.run(ctx, path, "rev-parse", "--verify", "--quiet", "HEAD")
 	// --quiet exits 1, and only 1, when HEAD names no commit: an unborn branch,
 	// whose status still counts.
 	var exitErr *exec.ExitError
@@ -260,7 +308,7 @@ func statusFingerprint(ctx context.Context, path string, gitArgs []string) (stri
 	if err != nil {
 		return "", err
 	}
-	porcelain, err := runGit(ctx, path, slices.Concat(gitArgs, []string{"status", "--porcelain=v1", "-z", "--untracked-files=all"})...)
+	porcelain, err := git.run(ctx, path, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if err != nil {
 		return "", err
 	}
@@ -300,14 +348,5 @@ func porcelainPaths(raw []byte) []string {
 }
 
 func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	defer observeGitCommand(args, time.Now())
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("git %s in %s: %w: %s", strings.Join(args, " "), dir, err, strings.TrimSpace(stderr.String()))
-	}
-	return out, nil
+	return scanGit{}.run(ctx, dir, args...)
 }

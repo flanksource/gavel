@@ -152,10 +152,13 @@ func Base(dir string) (string, error) {
 
 // WorktreeChanges reads the uncommitted changes of the worktree at path live
 // and returns the newest modification time among them, in UTC; nil when no
-// changed file exists on disk (none changed, or all deleted). gitArgs are
-// global git options (see status.Options.GitConfig).
-func WorktreeChanges(ctx context.Context, path string, gitArgs ...string) (Changes, *time.Time, []status.FileStatus, error) {
-	result, err := status.GatherBase(path, status.Options{NoRepomap: true, NoResults: true, Context: ctx, GitConfig: gitArgs})
+// changed file exists on disk (none changed, or all deleted).
+func WorktreeChanges(ctx context.Context, path string) (Changes, *time.Time, []status.FileStatus, error) {
+	return worktreeChanges(ctx, path, scanGit{})
+}
+
+func worktreeChanges(ctx context.Context, path string, git scanGit) (Changes, *time.Time, []status.FileStatus, error) {
+	result, err := status.GatherBase(path, status.Options{NoRepomap: true, NoResults: true, Context: ctx, GitConfig: git.args, GitEnv: git.env})
 	if err != nil {
 		return Changes{}, nil, nil, fmt.Errorf("gather status of worktree %s: %w", path, err)
 	}

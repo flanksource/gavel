@@ -7,14 +7,19 @@ import (
 
 // pollSchedule is when one scan key falls due: its hot interval counts from
 // last, its idle interval ends at next, which backs off while consecutive
-// scans find nothing changed.
+// scans find nothing changed. dirty is set by a file event in the worktree and
+// cleared when a scan of it starts. sweep is when a worktree file events cover
+// is scanned regardless, in case an event was lost unreported: the longest idle
+// interval after its last scan, since a change there is otherwise reported and
+// needs no closer look for having been recent.
 type pollSchedule struct {
-	last, next time.Time
-	streak     int
+	last, next, sweep time.Time
+	streak            int
+	dirty             bool
 }
 
 // record notes a scan that finished at now. A change resets the idle interval;
-// an unchanged, skipped or failed scan doubles it, up to maxIdle.
+// an unchanged or failed scan doubles it, up to maxIdle.
 func (s *pollSchedule) record(now time.Time, changed bool, idle, maxIdle time.Duration) {
 	if changed {
 		s.streak = 0
@@ -23,6 +28,7 @@ func (s *pollSchedule) record(now time.Time, changed bool, idle, maxIdle time.Du
 	}
 	s.last = now
 	s.next = now.Add(jitter(backoff(idle, maxIdle, s.streak)))
+	s.sweep = now.Add(jitter(maxIdle))
 }
 
 // backoff is the idle interval after streak consecutive unchanged scans.

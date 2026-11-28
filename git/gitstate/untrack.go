@@ -1,6 +1,9 @@
 package gitstate
 
-import "path/filepath"
+import (
+	"errors"
+	"path/filepath"
+)
 
 // Untrack forgets dir. When no other tracked directory names the same
 // repository, the repository itself is dropped: the cadence stops scheduling
@@ -28,13 +31,26 @@ func (t *Tracker) Untrack(dir string) error {
 			delete(t.jobs, key)
 		}
 	}
+	for key := range t.scans {
+		if key.root == repo.root {
+			delete(t.scans, key)
+		}
+	}
 	for _, wt := range repo.worktrees {
 		delete(t.focus, wt)
 	}
-	watcher := t.watcher
+	watcher, worktrees := t.watcher, repo.worktrees
 	t.mu.Unlock()
-	if watcher == nil {
-		return nil
+	// The repository is already forgotten: each cleanup runs whatever became
+	// of the others.
+	var errs []error
+	if t.shadow != nil {
+		for _, wt := range worktrees {
+			errs = append(errs, t.shadow.remove(t.ctx, wt))
+		}
 	}
-	return watcher.remove(repo)
+	if watcher != nil {
+		errs = append(errs, watcher.remove(repo))
+	}
+	return errors.Join(errs...)
 }

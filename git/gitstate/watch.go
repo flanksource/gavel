@@ -18,8 +18,9 @@ import (
 // metadataWatcher watches the small, non-recursive set of .git metadata that
 // moves when refs or an index change — the common dir (HEAD, packed-refs,
 // index), refs/heads and each linked worktree's admin dir — never the
-// working trees themselves: their content edits are found by fsmonitor-backed
-// status scans.
+// working trees themselves: their content edits are reported by the recursive
+// file-event stream where the build has one (see syncWorktreeEvents), and
+// found by the clock's status scans where it does not.
 type metadataWatcher struct {
 	tracker *Tracker
 	fs      *fsnotify.Watcher
