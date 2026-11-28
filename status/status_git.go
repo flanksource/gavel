@@ -17,16 +17,21 @@ import (
 	"github.com/flanksource/gavel/verify"
 )
 
-// withGitConfig prefixes args with the global git options in gitArgs.
-func withGitConfig(gitArgs []string, args ...string) []string {
-	return append(append(make([]string, 0, len(gitArgs)+len(args)), gitArgs...), args...)
+// gitCommand is git run in workDir with opts' global options before args and
+// its extra environment.
+func gitCommand(ctx context.Context, workDir string, opts Options, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", append(append(make([]string, 0, len(opts.GitConfig)+len(args)), opts.GitConfig...), args...)...)
+	cmd.Dir = workDir
+	if len(opts.GitEnv) > 0 {
+		cmd.Env = append(os.Environ(), opts.GitEnv...)
+	}
+	return cmd
 }
 
-func runGitStatus(ctx context.Context, workDir string, gitConfig []string) ([]byte, error) {
+func runGitStatus(ctx context.Context, workDir string, opts Options) ([]byte, error) {
 	stopGit := rpchttp.Track(ctx, "git")
 	defer stopGit()
-	cmd := exec.CommandContext(ctx, "git", withGitConfig(gitConfig, "status", "--porcelain=v1", "-z", "--untracked-files=all")...)
-	cmd.Dir = workDir
+	cmd := gitCommand(ctx, workDir, opts, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -36,12 +41,10 @@ func runGitStatus(ctx context.Context, workDir string, gitConfig []string) ([]by
 	return out, nil
 }
 
-func currentBranch(ctx context.Context, workDir string, gitConfig []string) (string, error) {
+func currentBranch(ctx context.Context, workDir string, opts Options) (string, error) {
 	stopGit := rpchttp.Track(ctx, "git")
 	defer stopGit()
-	cmd := exec.CommandContext(ctx, "git", withGitConfig(gitConfig, "rev-parse", "--abbrev-ref", "HEAD")...)
-	cmd.Dir = workDir
-	out, err := cmd.Output()
+	out, err := gitCommand(ctx, workDir, opts, "rev-parse", "--abbrev-ref", "HEAD").Output()
 	if err != nil {
 		// No HEAD yet (fresh repo) or other transient state — report blank.
 		return "", nil
@@ -237,12 +240,12 @@ func isConflictPair(staged, work byte) bool {
 // enrichWithLineCounts fills in Adds/Dels for each FileStatus by combining
 // staged and unstaged numstat output, and by counting untracked text directly.
 // Binary files and non-SLOC assets retain their status without line counts.
-func enrichWithLineCounts(ctx context.Context, workDir string, gitConfig []string, files []FileStatus) error {
-	staged, err := numstat(ctx, workDir, gitConfig, true)
+func enrichWithLineCounts(ctx context.Context, workDir string, opts Options, files []FileStatus) error {
+	staged, err := numstat(ctx, workDir, opts, true)
 	if err != nil {
 		return err
 	}
-	unstaged, err := numstat(ctx, workDir, gitConfig, false)
+	unstaged, err := numstat(ctx, workDir, opts, false)
 	if err != nil {
 		return err
 	}
@@ -279,15 +282,14 @@ type numstatEntry struct {
 	binary bool
 }
 
-func numstat(ctx context.Context, workDir string, gitConfig []string, cached bool) (map[string]numstatEntry, error) {
-	args := withGitConfig(gitConfig, "diff", "--numstat", "-z", "--find-renames")
+func numstat(ctx context.Context, workDir string, opts Options, cached bool) (map[string]numstatEntry, error) {
+	args := []string{"diff", "--numstat", "-z", "--find-renames"}
 	if cached {
 		args = append(args, "--cached")
 	}
 	stopGit := rpchttp.Track(ctx, "git")
 	defer stopGit()
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = workDir
+	cmd := gitCommand(ctx, workDir, opts, args...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

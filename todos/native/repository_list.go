@@ -66,24 +66,29 @@ func (r *Repository) CountIssuesByStatus(ctx context.Context, workspaceIDs []uui
 //     only for the ids this workspace actually links. Removing OFFSET 0 silently
 //     restores the full scan; measured on a developer database it cost 24.8ms
 //     and 7752 shared buffers against 3.8ms and 1192 for this shape.
+//   - The verification report never travels with the rows being ranked. A
+//     report holds every check's output: 455MB across 1,441 runs on a developer
+//     database, 114MB in one of them. Selected beside the other columns it was
+//     detoasted for every linked run and then sorted, an 11.8s query spilling
+//     480MB to disk. Only its presence is read while ranking, and only the
+//     summary of the surviving verify rows is read afterwards: 0.17s.
 func (r *Repository) ListIssuePhaseRuns(ctx context.Context, workspaceIDs ...uuid.UUID) ([]IssuePhaseRun, error) {
 	const phaseColumns = `
 		link.issue_id,
 		link.prompt_run_id,
 		%s AS phase,
 		link.ordinal,
-		run.state::text                                   AS state,
-		run.phase::text                                   AS run_phase,
+		run.state::text                      AS state,
+		run.phase::text                      AS run_phase,
 		run.started_at,
 		run.finished_at,
 		run.queued_at,
 		run.duration_seconds,
-		run.iteration_count                               AS iterations,
-		run.succeeded_iteration_count                     AS succeeded,
-		run.failed_iteration_count                        AS failed,
-		COALESCE(run.latest_verification_result::text, '') AS verification_result,
+		run.iteration_count                  AS iterations,
+		run.succeeded_iteration_count        AS succeeded,
+		run.failed_iteration_count           AS failed,
 		run.cost_usd,
-		(run.id = link.active_prompt_run_id)              AS active`
+		(run.id = link.active_prompt_run_id) AS active`
 
 	const phaseFrom = `
 		FROM workspace_links AS link
@@ -102,7 +107,7 @@ func (r *Repository) ListIssuePhaseRuns(ctx context.Context, workspaceIDs ...uui
 			SELECT run.id, run.state, run.phase, run.started_at, run.finished_at,
 			       run.queued_at, run.duration_seconds, run.iteration_count,
 			       run.succeeded_iteration_count, run.failed_iteration_count,
-			       run.latest_verification_result, run.cost_usd
+			       (run.latest_verification_result IS NOT NULL) AS verified, run.cost_usd
 			FROM (SELECT DISTINCT prompt_run_id FROM workspace_links) AS ids
 			JOIN LATERAL (
 				SELECT * FROM captain_prompt_run_overview AS o
@@ -115,18 +120,26 @@ func (r *Repository) ListIssuePhaseRuns(ctx context.Context, workspaceIDs ...uui
 			UNION ALL
 			SELECT `+fmt.Sprintf(phaseColumns, "'verify'")+phaseFrom+`
 			WHERE link.step_kind = 'run'
-			  AND (run.phase = 'verify' OR run.latest_verification_result IS NOT NULL)
+			  AND (run.phase = 'verify' OR run.verified)
+		),
+		latest AS (
+			SELECT DISTINCT ON (issue_id, phase)
+			       issue_id, prompt_run_id, phase, state, run_phase, started_at, finished_at,
+			       duration_seconds, iterations, succeeded, failed, cost_usd, active
+			FROM phase_runs
+			-- queued_at leads, not ordinal: ordinals are numbered per step_kind, so
+			-- for the verify phase — whose rows come from two different kinds — a
+			-- standalone verify at ordinal 0 would otherwise lose to an older run at
+			-- ordinal 3. Within one kind the two agree anyway.
+			ORDER BY issue_id, phase, queued_at DESC NULLS LAST, ordinal DESC
 		)
-		SELECT DISTINCT ON (issue_id, phase)
-		       issue_id, prompt_run_id, phase, state, run_phase, started_at, finished_at,
-		       duration_seconds, iterations, succeeded, failed,
-		       verification_result, cost_usd, active
-		FROM phase_runs
-		-- queued_at leads, not ordinal: ordinals are numbered per step_kind, so
-		-- for the verify phase — whose rows come from two different kinds — a
-		-- standalone verify at ordinal 0 would otherwise lose to an older run at
-		-- ordinal 3. Within one kind the two agree anyway.
-		ORDER BY issue_id, phase, queued_at DESC NULLS LAST, ordinal DESC`,
+		SELECT latest.*,
+		       CASE WHEN latest.phase = 'verify' THEN COALESCE((
+		           SELECT (o.latest_verification_result -> 'summary')::text
+		           FROM captain_prompt_run_overview AS o
+		           WHERE o.id = latest.prompt_run_id
+		       ), '') ELSE '' END AS verification_summary
+		FROM latest`,
 		workspaceIDs, r.org,
 	).Scan(&records)
 	if result.Error != nil {

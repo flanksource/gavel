@@ -99,10 +99,11 @@ var _ = Describe("run iterations on the native runtime", Ordered, func() {
 			}
 		}
 		Expect(verifyRun).NotTo(BeNil(), "the phase index lists the verify run")
-		var stored api.VerifyReport
-		Expect(json.Unmarshal([]byte(verifyRun.VerificationResult), &stored)).To(Succeed())
-		Expect(stored.Passed).To(BeTrue())
-		Expect(stored.Summary.Passed).To(Equal(1))
+		var summary api.VerifySummary
+		Expect(json.Unmarshal([]byte(verifyRun.VerificationSummary), &summary)).To(Succeed())
+		Expect(summary).To(Equal(api.VerifySummary{Total: 1, Passed: 1}))
+		Expect(verifyRun.VerificationSummary).NotTo(ContainSubstring("echo lifecycle-smoke"),
+			"the phase index carries the report's counts, never its body")
 
 		history, err := provider.repository.ListIssueRunHistory(ctx, issueID, "lifecycle_outcome")
 		Expect(err).NotTo(HaveOccurred())

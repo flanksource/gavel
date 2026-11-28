@@ -306,6 +306,9 @@ type PRLinkedTODO struct {
 	Priority types.Priority     `json:"priority"`
 	Relation types.PRRelation   `json:"relation"`
 	Source   types.PRLinkSource `json:"source"`
+	// SessionID is the agent session of the TODO's latest run; empty when it
+	// has never run.
+	SessionID string `json:"sessionId,omitempty"`
 }
 
 // PRLinkProvider exposes TODO-to-PR links. A URL that is not a hosted GitHub or

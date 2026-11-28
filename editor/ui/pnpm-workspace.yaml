@@ -144,3 +144,6 @@ packageExtensions:
     peerDependenciesMeta:
       react:
         optional: true
+
+minimumReleaseAgeExclude:
+  - '@flanksource/clicky-ui@0.3.74'

@@ -108,7 +108,7 @@ func phaseRunFromNative(row native.IssuePhaseRun) (types.PhaseRun, error) {
 // the counts all along. There is one record of a verification now.
 func phaseProgress(row native.IssuePhaseRun) (types.PhaseProgress, error) {
 	if row.Phase == native.StepVerify {
-		return verificationProgress(row.VerificationResult)
+		return verificationProgress(row.VerificationSummary)
 	}
 	return types.PhaseProgress{
 		Done:   row.Succeeded,
@@ -117,21 +117,17 @@ func phaseProgress(row native.IssuePhaseRun) (types.PhaseProgress, error) {
 	}, nil
 }
 
-// verificationProgress is the check counts of captain's stored report. An empty
-// column is a phase that has not produced a verdict — no progress to show — but
-// a column that will not decode is corrupt, and reporting that as an empty pass
-// is exactly the silence this column exists to prevent.
-func verificationProgress(verificationResult string) (types.PhaseProgress, error) {
-	if strings.TrimSpace(verificationResult) == "" {
+// verificationProgress is the check counts of captain's stored report, read
+// from its summary. An empty summary is a phase that has not produced a verdict
+// — no progress to show — but one that will not decode is corrupt, and reporting
+// that as an empty pass is exactly the silence this column exists to prevent.
+func verificationProgress(verificationSummary string) (types.PhaseProgress, error) {
+	if strings.TrimSpace(verificationSummary) == "" {
 		return types.PhaseProgress{}, nil
 	}
-	var report api.VerifyReport
-	if err := json.Unmarshal([]byte(verificationResult), &report); err != nil {
-		return types.PhaseProgress{}, fmt.Errorf("decode Captain verification result: %w", err)
+	var summary api.VerifySummary
+	if err := json.Unmarshal([]byte(verificationSummary), &summary); err != nil {
+		return types.PhaseProgress{}, fmt.Errorf("decode Captain verification summary: %w", err)
 	}
-	return types.PhaseProgress{
-		Done:   report.Summary.Passed,
-		Failed: report.Summary.Failed,
-		Total:  report.Summary.Total,
-	}, nil
+	return types.PhaseProgress{Done: summary.Passed, Failed: summary.Failed, Total: summary.Total}, nil
 }

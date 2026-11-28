@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	captaindb "github.com/flanksource/captain/pkg/database"
@@ -10,6 +11,7 @@ import (
 	gavelctx "github.com/flanksource/gavel/context"
 	"github.com/flanksource/gavel/git/gitstate"
 	"github.com/flanksource/gavel/pr/ui"
+	sdkstatus "github.com/flanksource/gavel/sdk/status"
 	"gorm.io/gorm"
 )
 
@@ -30,7 +32,13 @@ func startGitTracker(ctx context.Context, db *gorm.DB) (*gitstate.Tracker, error
 	if db == nil {
 		return nil, nil
 	}
-	tracker := gitstate.NewTracker(gitstate.Options{Store: gitstate.NewStore(db), Context: ctx})
+	cache, err := sdkstatus.CacheDir()
+	if err != nil {
+		return nil, fmt.Errorf("start git state tracker: %w", err)
+	}
+	tracker := gitstate.NewTracker(gitstate.Options{
+		Store: gitstate.NewStore(db), Context: ctx, ShadowDir: filepath.Join(cache, "gitstate", "index"),
+	})
 	if err := tracker.Start(); err != nil {
 		return nil, fmt.Errorf("start git state tracker: %w", err)
 	}

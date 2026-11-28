@@ -53,8 +53,8 @@ table "gavel_settings" {
     unique = true
     on { column = column.tenant_id }
     on { expr = "COALESCE(project_id, '00000000-0000-0000-0000-000000000000'::uuid)" }
-    on { expr = "COALESCE(path, '')" }
-    on { expr = "COALESCE(file, '')" }
+    on { expr = "COALESCE(path, ''::text)" }
+    on { expr = "COALESCE(file, ''::text)" }
   }
   index "gavel_settings_project_idx" { columns = [column.project_id] }
   check "gavel_settings_path_in_project" { expr = "path IS NULL OR project_id IS NOT NULL" }

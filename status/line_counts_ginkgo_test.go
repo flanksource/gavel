@@ -42,7 +42,7 @@ var _ = Describe("Status line counts", func() {
 				}
 			}
 			files := []FileStatus{{Path: "main.go", State: state}, {Path: "image.svg", State: state}, {Path: "blob.go", State: state}}
-			Expect(enrichWithLineCounts(context.Background(), dir, nil, files)).To(Succeed())
+			Expect(enrichWithLineCounts(context.Background(), dir, Options{}, files)).To(Succeed())
 			wantAdds := 1
 			if state == StateBoth {
 				wantAdds = 2

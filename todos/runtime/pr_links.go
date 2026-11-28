@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"strings"
 
 	"github.com/flanksource/gavel/todos"
 	"github.com/flanksource/gavel/todos/native"
@@ -75,13 +76,14 @@ func (p *Provider) TodosForPR(ctx context.Context, url string) ([]todos.PRLinked
 	for _, entry := range linked {
 		id := entry.Issue.ID.String()
 		out = append(out, todos.PRLinkedTODO{
-			ID:       id,
-			ShortID:  id[:8],
-			Title:    entry.Issue.Title,
-			Status:   todoStatus(entry.Issue.Status, entry.Issue.ExecutionState),
-			Priority: todoPriority(entry.Issue.Priority),
-			Relation: entry.Relation,
-			Source:   entry.Source,
+			ID:        id,
+			ShortID:   id[:8],
+			Title:     entry.Issue.Title,
+			Status:    todoStatus(entry.Issue.Status, entry.Issue.ExecutionState),
+			Priority:  todoPriority(entry.Issue.Priority),
+			Relation:  entry.Relation,
+			Source:    entry.Source,
+			SessionID: strings.TrimSpace(entry.Issue.Overview.ProviderSessionID),
 		})
 	}
 	return out, nil

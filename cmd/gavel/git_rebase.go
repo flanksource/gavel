@@ -10,7 +10,7 @@ import (
 
 func newGitRebaseCommand() *cobra.Command {
 	root := &cobra.Command{Use: "rebase", Short: "Rebase a worktree while preserving local edits"}
-	for _, action := range []string{"start", "check", "finish", "abort"} {
+	for _, action := range []string{"start", "continue", "check", "finish", "abort"} {
 		var options branchrebase.Options
 		cmd := &cobra.Command{Use: action, Short: action + " a recoverable worktree rebase", RunE: func(cmd *cobra.Command, _ []string) error {
 			options.Action = action
