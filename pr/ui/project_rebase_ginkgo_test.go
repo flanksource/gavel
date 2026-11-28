@@ -56,4 +56,32 @@ var _ = Describe("project rebase", func() {
 		Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
 		Expect(pgGit(f.worktree, "rev-parse", "HEAD")).To(Equal(newHead))
 	})
+
+	It("reads a conflict, saves its edited resolution and continues the rebase through the API", func() {
+		const resolved = "topic and main\n"
+		newHead := pgCommit(f.worktree, "README.md", "topic\n", "topic conflict")
+		pgCommit(f.repo, "README.md", "main\n", "main conflict")
+		response := serveProjectGit(server, http.MethodPost, "/api/projects/acme/branch/rebase", projectRebaseRequest{Worktree: f.worktree, Branch: pgFeature, Target: "refs/heads/main", ExpectedHead: newHead})
+		Expect(response.Code).To(Equal(http.StatusConflict), response.Body.String())
+		op := decodeProjectGit[struct {
+			Operation branchrebase.Operation `json:"operation"`
+		}](response).Operation
+		query := url.Values{"worktree": {f.worktree}, "operation": {op.ID}, "path": {"README.md"}}
+		response = serveProjectGit(server, http.MethodGet, "/api/projects/acme/branch/rebase/conflict?"+query.Encode(), nil)
+		Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
+		file := decodeProjectGit[branchrebase.ConflictFile](response)
+		Expect([]string{file.Ours.Content, file.Theirs.Content}).To(Equal([]string{"main\n", "topic\n"}))
+		response = serveProjectGit(server, http.MethodPost, "/api/projects/acme/branch/rebase/continue", projectRebaseRequest{Worktree: f.worktree, Operation: op.ID})
+		Expect(response.Code).To(Equal(http.StatusConflict), response.Body.String())
+		Expect(response.Body.String()).To(ContainSubstring("unresolved conflicts: README.md"))
+		response = serveProjectGit(server, http.MethodPost, "/api/projects/acme/branch/rebase/resolve", branchrebase.ResolveRequest{Worktree: f.worktree, Operation: op.ID, Path: "README.md", Content: resolved})
+		Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
+		response = serveProjectGit(server, http.MethodPost, "/api/projects/acme/branch/rebase/continue", projectRebaseRequest{Worktree: f.worktree, Operation: op.ID})
+		Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
+		Expect(decodeProjectGit[branchrebase.Operation](response).Phase).To(Equal("done"))
+		Expect(filepath.Join(f.worktree, "README.md")).To(BeAnExistingFile())
+		contents, err := os.ReadFile(filepath.Join(f.worktree, "README.md"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(contents)).To(Equal(resolved))
+	})
 })

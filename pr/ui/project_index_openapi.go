@@ -16,7 +16,17 @@ func indexMutationParams() map[string]any {
 // staging whole entries or single lines, discarding changes, and opening a
 // file in a host editor.
 func projectIndexOpenAPIPaths() map[string]any {
+	fileParams := map[string]any{"parameters": append(nameParam()["parameters"].([]any), map[string]any{
+		"name": "path", "in": "query", "required": true,
+		"schema": map[string]any{"type": "string"},
+	}, worktreeParam())}
+	fileSave := projectLifecycleOp("projects_file_save", "Save a changed UTF-8 file in the working tree", "200", "ProjectOK", jsonRequestBody("ProjectFileSource"), fileParams)
+	fileSave["responses"].(map[string]any)["409"] = map[string]any{"description": "The file changed after it was read"}
 	return map[string]any{
+		"/api/projects/{name}/file": map[string]any{
+			"get": projectLifecycleOp("projects_file_read", "Read the source and revision of a changed UTF-8 file", "200", "ProjectFileSource", fileParams),
+			"put": fileSave,
+		},
 		"/api/projects/{name}/stage": map[string]any{
 			"post": projectLifecycleOp("projects_stage", "Stage (git add) or unstage (git restore --staged) current changes", "200", "ProjectOK",
 				jsonRequestBody("ProjectStageRequest"), indexMutationParams()),
@@ -53,6 +63,13 @@ func projectIndexOpenAPISchemas() map[string]any {
 	paths := map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"type": "string"},
 		"description": "Project-relative paths of current changes; a folder names every change under it"}
 	return map[string]any{
+		"ProjectFileSource": map[string]any{
+			"type": "object", "required": []string{"source", "revision"}, "additionalProperties": false,
+			"properties": map[string]any{
+				"source":   map[string]any{"type": "string", "description": "Full UTF-8 file contents, up to 2 MiB"},
+				"revision": map[string]any{"type": "string", "description": "Revision of the file read from disk"},
+			},
+		},
 		"ProjectOK": map[string]any{
 			"type": "object", "required": []string{"ok"},
 			"properties": map[string]any{"ok": map[string]any{"type": "boolean", "enum": []bool{true}}},

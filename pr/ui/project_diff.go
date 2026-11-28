@@ -13,6 +13,7 @@ import (
 
 	rpchttp "github.com/flanksource/clicky/rpc/http"
 	gavelgit "github.com/flanksource/gavel/git"
+	"github.com/flanksource/gavel/internal/fileread"
 	"github.com/flanksource/gavel/status"
 )
 
@@ -26,6 +27,7 @@ type projectDiffResponse struct {
 	Unstaged  string `json:"unstaged"`
 	Truncated bool   `json:"truncated"`
 	Binary    bool   `json:"binary"`
+	Editable  bool   `json:"editable"`
 }
 
 func (s *Server) handleProjectDiff(w http.ResponseWriter, r *http.Request) {
@@ -62,6 +64,10 @@ func (s *Server) handleProjectDiff(w http.ResponseWriter, r *http.Request) {
 	if len(files) == 1 && files[0].Path == target {
 		response.Staged, truncated[1] = gavelgit.TruncateDiff(working.staged)
 		response.Unstaged, truncated[2] = gavelgit.TruncateDiff(working.unstaged)
+		if !response.Binary {
+			info, err := os.Lstat(filepath.Join(workDir, filepath.FromSlash(target)))
+			response.Editable = err == nil && info.Mode().IsRegular() && info.Size() <= fileread.MaxBytes
+		}
 	}
 	response.Truncated = truncated[0] || truncated[1] || truncated[2]
 	respondJSON(w, http.StatusOK, response)

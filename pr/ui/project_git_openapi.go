@@ -53,6 +53,9 @@ func projectGitOpenAPIPaths() map[string]any {
 		"/api/projects/{name}/branch/merge": map[string]any{
 			"post": merge,
 		},
+		"/api/projects/{name}/branch/merge/prepare": map[string]any{
+			"post": projectLifecycleOp("projects_branch_merge_prepare", "Prepare the source worktree for an AI merge", "200", "PreparedBranchAIMerge", jsonRequestBody("PrepareBranchAIMergeRequest")),
+		},
 		"/api/projects/{name}/branch/pr": map[string]any{
 			"post": projectLifecycleOp("projects_branch_pr", "Open a pull request carrying a branch's commits", "200", "ProjectBranchPRResponse", jsonRequestBody("ProjectBranchPRRequest")),
 		},
@@ -155,6 +158,13 @@ func projectGitOpenAPISchemas() map[string]any {
 			"error":     typed("string"),
 			"aborted":   map[string]any{"type": "boolean", "description": "The attempted merge was rolled back and saved local changes were restored"},
 			"conflicts": map[string]any{"type": "array", "items": typed("string")},
+		}),
+		"PrepareBranchAIMergeRequest": objectSchema([]string{"branch", "target", "source"}, map[string]any{
+			"branch": typed("string"), "target": typed("string"),
+			"source": map[string]any{"type": "string", "enum": []string{"existing", "new"}},
+		}),
+		"PreparedBranchAIMerge": objectSchema([]string{"repo", "worktree", "executable"}, map[string]any{
+			"repo": typed("string"), "worktree": typed("string"), "executable": typed("string"),
 		}),
 		"ProjectBranchPRRequest": objectSchema([]string{"branch"}, map[string]any{
 			"branch": typed("string"), "draft": typed("boolean"),

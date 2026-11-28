@@ -204,7 +204,7 @@ func projectActionSchemaResponseSchema() map[string]any {
 func projectDiffResponseSchema() map[string]any {
 	return map[string]any{
 		"type":     "object",
-		"required": []string{"path", "diff", "staged", "unstaged", "truncated", "binary"},
+		"required": []string{"path", "diff", "staged", "unstaged", "truncated", "binary", "editable"},
 		"properties": map[string]any{
 			"path":      map[string]any{"type": "string"},
 			"diff":      map[string]any{"type": "string"},
@@ -212,6 +212,7 @@ func projectDiffResponseSchema() map[string]any {
 			"unstaged":  map[string]any{"type": "string", "description": "For a single-file path, its index→worktree patch (the /dev/null diff for an untracked file); empty for folders"},
 			"truncated": map[string]any{"type": "boolean"},
 			"binary":    map[string]any{"type": "boolean"},
+			"editable":  map[string]any{"type": "boolean", "description": "Whether the diff has a single regular working-tree file eligible for editing"},
 		},
 	}
 }
@@ -423,7 +424,7 @@ func projectsOpenAPI() map[string]any {
 					jsonRequestBody("ProjectIgnoreRequest"),
 					map[string]any{"parameters": append(nameParam()["parameters"].([]any), worktreeParam())}),
 			},
-		}, withEntries(projectGitOpenAPIPaths(), withEntries(projectCheckoutSwitchOpenAPIPaths(), projectIndexOpenAPIPaths()))),
+		}, withEntries(projectGitOpenAPIPaths(), withEntries(projectCheckoutSwitchOpenAPIPaths(), withEntries(projectRebaseOpenAPIPaths(), projectIndexOpenAPIPaths())))),
 		"components": map[string]any{"schemas": withEntries(map[string]any{
 			"Project":                   projectSchema(),
 			"ProjectFileStatus":         projectFileStatusSchema(),

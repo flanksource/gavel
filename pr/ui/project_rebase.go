@@ -63,6 +63,48 @@ func (s *Server) handleProjectRebaseAbort(w http.ResponseWriter, r *http.Request
 	s.projectRebaseAction(w, r, "abort")
 }
 
+func (s *Server) handleProjectRebaseContinue(w http.ResponseWriter, r *http.Request) {
+	s.projectRebaseAction(w, r, "continue")
+}
+
+// handleProjectRebaseConflict returns one conflicted path of a paused
+// operation: the working file with its markers beside the base and both sides.
+func (s *Server) handleProjectRebaseConflict(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	dir, ok := s.rebaseWorktree(w, r, query.Get("worktree"))
+	if !ok {
+		return
+	}
+	file, err := branchrebase.ReadConflict(r.Context(), branchrebase.ConflictRequest{Worktree: dir, Operation: query.Get("operation"), Path: query.Get("path")})
+	if err != nil {
+		respondError(w, http.StatusConflict, err.Error())
+		return
+	}
+	respondJSON(w, http.StatusOK, file)
+}
+
+// handleProjectRebaseResolve saves the edited resolution of one conflicted
+// path (or deletes it) and stages it.
+func (s *Server) handleProjectRebaseResolve(w http.ResponseWriter, r *http.Request) {
+	var request branchrebase.ResolveRequest
+	if err := decodeStrict(r, &request); err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	dir, ok := s.rebaseWorktree(w, r, request.Worktree)
+	if !ok {
+		return
+	}
+	request.Worktree = dir
+	op, err := branchrebase.Resolve(r.Context(), request)
+	s.touchGit(dir)
+	if err != nil {
+		respondError(w, http.StatusConflict, err.Error())
+		return
+	}
+	respondJSON(w, http.StatusOK, op)
+}
+
 func (s *Server) projectRebaseAction(w http.ResponseWriter, r *http.Request, action string) {
 	var request projectRebaseRequest
 	if err := decodeStrict(r, &request); err != nil {
