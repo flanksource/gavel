@@ -24,9 +24,10 @@ func (r hostedLandingRefusal) Error() string { return string(r) }
 
 // landHostedRun lands todo's newest run step as a pull request from the branch serve put its
 // commits on, through the organization's GitHub App, titled as the user asks (the todo's title by
-// default) and described from the run's commits, so no model runs on serve. Files the user leaves
-// out are put back by a commit on the branch, which is taken off again if the PR isn't opened. A
-// hosted run lands no other way.
+// default) and described from the branch's commits, so no model runs on serve. A run that
+// continued on a branch whose pull request is open lands as that pull request, which already
+// carries its commits. Files the user leaves out are put back by a commit on the branch, which is
+// taken off again if the PR isn't opened. A hosted run lands no other way.
 func (s *Server) landHostedRun(ctx context.Context, provider land.Provider, source todoSource, todo *types.TODO, opts land.Options) (*native.RunLanding, error) {
 	if opts.Via != native.LandingPR {
 		return nil, hostedLandingRefusal("a hosted run lands as a pull request; land it with via pr")
@@ -57,26 +58,32 @@ func (s *Server) landHostedRun(ctx context.Context, provider land.Provider, sour
 	if err != nil {
 		return nil, fmt.Errorf("land run %s: %w", run.PromptRunID, err)
 	}
-	base := strings.TrimSpace(opts.Base)
-	if base == "" {
-		cfg, err := verify.LoadRepositoryGavelConfig(source.Dir)
-		if err != nil {
-			return nil, fmt.Errorf("load the PR configuration of %s: %w", repo.Name, err)
-		}
-		base = strings.TrimSpace(cfg.PR.Base)
+	// A run that continued on a branch already landed has its commits on that branch's PR.
+	open, err := github.OpenPRFrom(account, branch)
+	if err != nil {
+		return nil, fmt.Errorf("land run %s: %w", run.PromptRunID, err)
+	}
+	base, err := hostedLandingBase(account, source, open, opts.Base)
+	if err != nil {
+		return nil, err
+	}
+	// The PR carries every run on the branch, not only this one.
+	start, err := sources.ForkPoint(ctx, repo, base, wt.Head)
+	if err != nil {
+		return nil, fmt.Errorf("land run %s: %w", run.PromptRunID, err)
 	}
 	tip := wt.Head
 	if len(opts.LeaveOut) > 0 {
-		if tip, err = sources.LeaveOut(ctx, repo, branch, wt.Setup, wt.Head, opts.LeaveOut); err != nil {
+		if tip, err = sources.LeaveOut(ctx, repo, branch, start, wt.Head, opts.LeaveOut); err != nil {
 			return nil, err
 		}
 	}
-	subjects, err := sources.CommitSubjects(ctx, repo, wt.Setup, tip)
+	subjects, err := sources.CommitSubjects(ctx, repo, start, tip)
 	if err == nil && len(subjects) == 0 {
-		err = fmt.Errorf("%w: run %s has nothing past its setup", land.ErrNoCommits, run.PromptRunID)
+		err = fmt.Errorf("%w: run %s has nothing past where its branch left %s", land.ErrNoCommits, run.PromptRunID, base)
 	}
-	var pr *model.CreatePRResult
-	if err == nil {
+	pr := open
+	if err == nil && pr == nil {
 		title := strings.TrimSpace(opts.Title)
 		if title == "" {
 			title = todo.Title
@@ -97,9 +104,32 @@ func (s *Server) landHostedRun(ctx context.Context, provider land.Provider, sour
 		PRNumber: &number, PRURL: pr.URL, CommitCount: len(subjects),
 	}, "gavel")
 	if err != nil {
-		return nil, fmt.Errorf("run %s opened %s but recording it failed: %w", run.PromptRunID, pr.URL, err)
+		return nil, fmt.Errorf("run %s landed as %s but recording it failed: %w", run.PromptRunID, pr.URL, err)
 	}
 	return recorded, nil
+}
+
+// hostedLandingBase is the branch a landing's pull request goes to: the open PR's, else the one
+// the user asks for, else the repository's .gavel.yaml PR base, else its default branch.
+func hostedLandingBase(account github.Options, source todoSource, open *model.CreatePRResult, asked string) (string, error) {
+	if open != nil {
+		return open.Base, nil
+	}
+	if base := strings.TrimSpace(asked); base != "" {
+		return base, nil
+	}
+	cfg, err := verify.LoadRepositoryGavelConfig(source.Dir)
+	if err != nil {
+		return "", fmt.Errorf("load the PR configuration of %s: %w", source.Hosted.Repo.Name, err)
+	}
+	if base := strings.TrimSpace(cfg.PR.Base); base != "" {
+		return base, nil
+	}
+	base, err := github.DefaultBranch(account)
+	if err != nil {
+		return "", fmt.Errorf("resolve the default branch of %s: %w", source.Hosted.Repo.Name, err)
+	}
+	return base, nil
 }
 
 // hostedLandingBody describes a landing's pull request: the todo it carries, its commits and

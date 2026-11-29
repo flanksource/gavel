@@ -148,10 +148,10 @@ func TestLeaveOutPutsFilesBackAsTheRunFoundThem(t *testing.T) {
 	require.EqualError(t, err, `repository tool has source "push"; only a GitHub repository's runs land`)
 	_, err = sources.LeaveOut(context.Background(), github, "gavel/todo-run", base, head, []string{"main.go"})
 	require.ErrorIs(t, err, ErrInvalidLeaveOut)
-	require.EqualError(t, err, `can't leave those files out: the run didn't change main.go`)
+	require.EqualError(t, err, `can't leave those files out: the branch didn't change main.go`)
 	_, err = sources.LeaveOut(context.Background(), github, "gavel/todo-run", base, head, []string{"go.mod", "fix.go", "notes.md", "my notes.md", "README.md"})
 	require.ErrorIs(t, err, ErrInvalidLeaveOut)
-	require.EqualError(t, err, "can't leave those files out: that is every file the run changed, leaving nothing to land")
+	require.EqualError(t, err, "can't leave those files out: that is every file the branch changed, leaving nothing to land")
 
 	tip, err := sources.LeaveOut(context.Background(), github, "gavel/todo-run", base, head, []string{"notes.md", "my notes.md", "README.md", "go.mod"})
 	require.NoError(t, err)
