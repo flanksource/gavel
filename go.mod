@@ -20,14 +20,14 @@ require (
 	github.com/dustin/go-humanize v1.0.1
 	github.com/eko/gocache/lib/v4 v4.2.3
 	github.com/flanksource/captain v0.0.97
-	github.com/flanksource/clicky v1.21.98
+	github.com/flanksource/clicky v1.21.100
 	github.com/flanksource/clicky/aichat v1.21.94
 	github.com/flanksource/commons v1.64.2
 	github.com/flanksource/commons-db v0.1.87
 	github.com/flanksource/commons-db/cmd/query v0.1.73
 	github.com/flanksource/commons-db/recordstore v0.1.73
 	github.com/flanksource/commons-db/tracing v0.1.73
-	github.com/flanksource/deps v1.0.52-0.20261116192909-7d15f95777f7
+	github.com/flanksource/deps v1.0.54
 	github.com/flanksource/deps/start v0.0.0-20261103114210-92d640aba10a
 	github.com/flanksource/gomplate/v4 v4.0.3
 	github.com/flanksource/mission-control-sdk/go v0.0.2
