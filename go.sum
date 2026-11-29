@@ -358,8 +358,8 @@ github.com/firebase/genkit/go v1.13.1 h1:6fgQ0ogxG+SIgtYQD/yf8T0+39lacioB5voFdFY
 github.com/firebase/genkit/go v1.13.1/go.mod h1:nWewix7d2O+oikJ035XPmY4mrO2phXwmk6NekKmaDLU=
 github.com/flanksource/captain v0.0.97 h1:vzJkH/XhS1QCfNyI1i1UMO+N481SgD1dqOJ6svq62hI=
 github.com/flanksource/captain v0.0.97/go.mod h1:0QlUqNprPsjnqv+gyi4BCPPmPqnwpLSfJfyuP7NMriI=
-github.com/flanksource/clicky v1.21.98 h1:y5wXRw7GL2JJzU6+ERpmfJwawbVI3fbf76iinGK8Dhs=
-github.com/flanksource/clicky v1.21.98/go.mod h1:Fur1VyLXW/v2dixglgYwpAHf+v6ch/rDX06Tbc4jWQQ=
+github.com/flanksource/clicky v1.21.100 h1:QxADAHjA9Ckp+3PevJPVnKPtwTJhgVPmLvM9k8is8wY=
+github.com/flanksource/clicky v1.21.100/go.mod h1:nvsC9q11WNwDVBkGwdDLuexdBpcihl0QRvdAqMO4d2A=
 github.com/flanksource/clicky/aichat v1.21.94 h1:F6KXxVej0erolDObqytxbnd+eGW7NwR4HHt3Q8kZs88=
 github.com/flanksource/clicky/aichat v1.21.94/go.mod h1:GhlGmDQa97N++DWFtEVpb4gFm2r6rs5Soh4lrfJMrTs=
 github.com/flanksource/clicky/valkey v1.21.94 h1:JPcksQ4qLy2MJnFL2QrfNoYHcouS2X0yr4t77qvb/Qo=
@@ -374,12 +374,10 @@ github.com/flanksource/commons-db/recordstore v0.1.73 h1:l1jZE8VEXz/bV+JKZKKdYtV
 github.com/flanksource/commons-db/recordstore v0.1.73/go.mod h1:6DUdDRLqCxz2lNFUPDlSbqyMIIetbmQFvdP6nVsYUfw=
 github.com/flanksource/commons-db/tracing v0.1.73 h1:A06MPIuy/CXjamUtrPSz7X1USP0BpNPlUX7KUv4DlsY=
 github.com/flanksource/commons-db/tracing v0.1.73/go.mod h1:Fu9JZOh/BSm2f+WEYTlWgB7cv67WS/GHfIDOGdkm+8Y=
-github.com/flanksource/deps v1.0.52-0.20261116192909-7d15f95777f7 h1:e+UVCq3g1x15qlDq2yqUoTLSByjZXX6fO4QKOcfZFV0=
-github.com/flanksource/deps v1.0.52-0.20261116192909-7d15f95777f7/go.mod h1:DenwXYIS6Im8YpZjUwWmwHJ1WnNMQULmqEM12/TsOD0=
+github.com/flanksource/deps v1.0.54 h1:EkzPoX9uYowqgHePXUqYIo6SZkDA3LC7JMdnBKZr3WA=
+github.com/flanksource/deps v1.0.54/go.mod h1:l3DqkfS6B7Eum/XJbv4lj5zufOJRwgpkEkmnuMEvRSI=
 github.com/flanksource/deps/start v0.0.0-20261103114210-92d640aba10a h1:gJ2Ngheips7UQeJTEHcyUE7dcbIW0I0s2+z9HFA5UVg=
 github.com/flanksource/deps/start v0.0.0-20261103114210-92d640aba10a/go.mod h1:2di5Ubu3eec1O3dAjFm2UgdRdomLw8WP7jMS3D0wjxI=
-github.com/flanksource/gomplate/v3 v3.24.91 h1:rqkTic5mJ2QZ75EQl2J4vHb/MCvSd++egEVC1bROokw=
-github.com/flanksource/gomplate/v3 v3.24.91/go.mod h1:SrN9fb0X+3FKs8QvdZY+sUD3w9w/YuZUX2fAyqJidvw=
 github.com/flanksource/gomplate/v4 v4.0.3 h1:ahZi6aJNGiDYcEpS1GMbHdEZFIfkwo9DoHcuX0bvYns=
 github.com/flanksource/gomplate/v4 v4.0.3/go.mod h1:/k3/WaWTr4Vfb1JF568R9gVum8enZrdBqv++axw780M=
 github.com/flanksource/is-healthy v1.0.93 h1:hpXkPfMXG+zawNs0HTjc/3ZIjrW7obAPDR/VoTJk59Q=
