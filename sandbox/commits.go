@@ -100,6 +100,25 @@ func (s *Sources) CommitSubjects(ctx context.Context, repo Repo, base, head stri
 	return strings.Split(strings.TrimSpace(log), "\n"), nil
 }
 
+// ForkPoint is the commit head, a run branch's tip, left base, a branch of repo, at: where a pull
+// request from head to base starts, and so what the pull request carries is everything since.
+func (s *Sources) ForkPoint(ctx context.Context, repo Repo, base, head string) (string, error) {
+	for _, arg := range []string{base, head} {
+		if strings.HasPrefix(arg, "-") {
+			return "", fmt.Errorf("%q can't start with \"-\"", arg)
+		}
+	}
+	dir, err := s.sourceDir(ctx, repo)
+	if err != nil {
+		return "", err
+	}
+	fork, err := runGit(ctx, nil, "-C", dir, "merge-base", "refs/heads/"+base, head)
+	if err != nil {
+		return "", fmt.Errorf("find where %s left branch %s of %s: %w", head, base, repo.label(), err)
+	}
+	return strings.TrimSpace(fork), nil
+}
+
 // PublishRunBranch makes branch, a run's branch whose commits, up to sha, came back to repo's git
 // directory, the repository's own: a pushed repository's bare repository has it at sha, and a
 // GitHub repository's goes to GitHub, which mustn't have it yet. The mirror isn't refreshed
@@ -198,9 +217,9 @@ func (s *Sources) pushNewBranch(ctx context.Context, repo Repo, source, branch, 
 }
 
 // LeaveOut adds a commit to branch, a GitHub repository's run branch at head, that puts paths
-// back as they were at base, the commit the run started at, so a landing from branch leaves them
-// out. Each path must be one the run changed, and at least one changed file must stay. It returns
-// the branch's new tip.
+// back as they were at base, the commit the branch's pull request starts from, so a landing from
+// branch leaves them out. Each path must be one the branch changed, and at least one changed file
+// must stay. It returns the branch's new tip.
 func (s *Sources) LeaveOut(ctx context.Context, repo Repo, branch, base, head string, paths []string) (string, error) {
 	for _, arg := range append([]string{branch, base, head}, paths...) {
 		if strings.HasPrefix(arg, "-") {
@@ -222,12 +241,12 @@ func (s *Sources) LeaveOut(ctx context.Context, repo Repo, branch, base, head st
 	leftOut := map[string]bool{}
 	for _, path := range paths {
 		if !slices.Contains(changed, path) {
-			return "", fmt.Errorf("%w: the run didn't change %s", ErrInvalidLeaveOut, path)
+			return "", fmt.Errorf("%w: the branch didn't change %s", ErrInvalidLeaveOut, path)
 		}
 		leftOut[path] = true
 	}
 	if len(leftOut) == len(changed) {
-		return "", fmt.Errorf("%w: that is every file the run changed, leaving nothing to land", ErrInvalidLeaveOut)
+		return "", fmt.Errorf("%w: that is every file the branch changed, leaving nothing to land", ErrInvalidLeaveOut)
 	}
 
 	index, err := os.MkdirTemp("", "gavel-leave-out-")
