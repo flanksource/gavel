@@ -79,7 +79,7 @@ func (j *JSON) Run(ctx commonsContext.Context, task *clicky.Task) ([]models.Viol
 	validator := newValidator(schemaLoader{ctx: ctx, remoteSchemas: j.RemoteSchemas || j.SchemaExplicit && remoteSchema(j.Schema)})
 	if j.Schema != "" {
 		if _, err := validator.compile(j.Schema, j.WorkDir); err != nil {
-			var remote *remoteSchemaDisabledError
+			var remote *RemoteSchemaDisabledError
 			if !errors.As(err, &remote) {
 				return nil, err
 			}

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,7 +65,7 @@ func (v *validator) compile(reference, directory string) (*jsonschema.Schema, er
 	schema, err := v.compiler.Compile(location)
 	if err != nil {
 		var load *jsonschema.LoadURLError
-		var remote *remoteSchemaDisabledError
+		var remote *RemoteSchemaDisabledError
 		if errors.As(err, &load) && errors.As(load.Err, &remote) {
 			return nil, remote
 		}
@@ -94,10 +95,12 @@ func (e *uncompilableSchemaError) Error() string {
 
 func (e *uncompilableSchemaError) Unwrap() error { return e.err }
 
-type remoteSchemaDisabledError struct{ location string }
+// RemoteSchemaDisabledError is an HTTP(S) schema the loader was not allowed to
+// fetch; Location lets the editor ask to allow exactly that schema.
+type RemoteSchemaDisabledError struct{ Location string }
 
-func (e *remoteSchemaDisabledError) Error() string {
-	return fmt.Sprintf("remote schema %s was not fetched, so this file is not validated; enable --remote-schemas or lint.linters.json.options.remote-schemas: true", e.location)
+func (e *RemoteSchemaDisabledError) Error() string {
+	return fmt.Sprintf("remote schema %s was not fetched, so this file is not validated; enable --remote-schemas or lint.linters.json.options.remote-schemas: true", e.Location)
 }
 
 func remoteSchema(reference string) bool {
@@ -108,6 +111,8 @@ func remoteSchema(reference string) bool {
 type schemaLoader struct {
 	ctx           context.Context
 	remoteSchemas bool
+	// allowed lists remote schema URLs fetched even when remoteSchemas is off.
+	allowed []string
 }
 
 func (l schemaLoader) Load(location string) (any, error) {
@@ -136,8 +141,8 @@ func (l schemaLoader) Load(location string) (any, error) {
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return nil, fmt.Errorf("unsupported schema URL scheme %q", parsed.Scheme)
 	}
-	if !l.remoteSchemas {
-		return nil, &remoteSchemaDisabledError{location: location}
+	if !l.remoteSchemas && !slices.Contains(l.allowed, location) {
+		return nil, &RemoteSchemaDisabledError{Location: location}
 	}
 	request, err := http.NewRequestWithContext(l.ctx, http.MethodGet, location, nil)
 	if err != nil {

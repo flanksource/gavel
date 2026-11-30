@@ -29,7 +29,7 @@ gavel lint json config.yaml --remote-schemas
 gavel lint json config.yaml --schema https://example.com/schema.json
 ```
 
-The editor applies the same policy when bundling schemas: it uses the JSON linter's configured remote-fetch option, or an explicit remote `gavel edit --schema` URL. Blocked remote schemas surface as errors in the editor instead of fetching them in the browser. Remote fetching accepts HTTP(S) only; other network schemes are refused.
+The editor applies the same policy when bundling schemas: it uses the JSON linter's configured remote-fetch option, or an explicit remote `gavel edit --schema` URL. When a remote schema is blocked, the editor asks **Fetch remote schema?** and shows the URL, instead of reporting an error. If you choose **Allow and fetch**, the editor saves the URL in the browser's localStorage and sends it with later schema requests, so Gavel fetches that schema and its references for the form. Approving only a referenced schema does not authorize the declaring schema. The approval never changes what `gavel lint` validates. Remote fetching accepts HTTP(S) only; other network schemes are refused.
 
 Remote fetching permits public destinations only, including redirects and nested schema references. Loopback, private, link-local, metadata and other reserved destinations, URLs with credentials, and proxies are refused. Use local schema files for schemas hosted on a private network.
 

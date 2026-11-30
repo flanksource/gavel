@@ -44,7 +44,7 @@ func (v *validator) lintFile(input fileInput) ([]models.Violation, error) {
 	if err == nil {
 		violations, err = v.lintFileContents(input)
 	}
-	var remote *remoteSchemaDisabledError
+	var remote *RemoteSchemaDisabledError
 	if errors.As(err, &remote) {
 		warning := violation(input.path, 1, 1, "schema", remote.Error())
 		warning.Severity = models.SeverityWarning

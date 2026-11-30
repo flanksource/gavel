@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -46,7 +47,9 @@ func EditorSchema(ctx context.Context, options EditorSchemaOptions) (map[string]
 	if err != nil {
 		return nil, err
 	}
-	loader := schemaLoader{ctx: ctx, remoteSchemas: options.RemoteSchemas}
+	root, _, _ := strings.Cut(location, "#")
+	// Approving the declared schema approves the schemas it references too.
+	loader := schemaLoader{ctx: ctx, remoteSchemas: options.RemoteSchemas || slices.Contains(options.AllowedRemoteSchemas, root), allowed: options.AllowedRemoteSchemas}
 	if _, err := newValidator(loader).compile(location, filepath.Dir(path)); err != nil {
 		return nil, err
 	}

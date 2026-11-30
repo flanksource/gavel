@@ -3,6 +3,7 @@ package jsonlint
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/flanksource/gavel/linters/json/jsonlinttest"
 	"net/http"
 	"os"
@@ -37,4 +38,32 @@ var _ = Describe("Editor YAML schemas", func() {
 		_, err := EditorSchema(context.Background(), EditorSchemaOptions{Data: []byte("name: example"), Path: "config.yaml", Override: server.URL + "/schema", RemoteSchemas: true})
 		Expect(err).NotTo(HaveOccurred())
 	})
+
+	DescribeTable("fetches remote schemas only when the editor user approved them",
+		func(approve func(root, referenced string) []string, fetched bool, refused string) {
+			server := jsonlinttest.ServePublicSchema(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body := `{"$defs":{"name":{"type":"string"}}}`
+				if r.URL.Path == "/root.json" {
+					body = `{"type":"object","properties":{"name":{"$ref":"types.json#/$defs/name"}}}`
+				}
+				_, err := w.Write([]byte(body))
+				Expect(err).NotTo(HaveOccurred())
+			}))
+			DeferCleanup(server.Close)
+			root, referenced := server.URL+"/root.json", server.URL+"/types.json"
+			data := []byte(`{"$schema":"` + root + `"}`)
+			schema, err := EditorSchema(context.Background(), EditorSchemaOptions{Data: data, Path: "config.json", AllowedRemoteSchemas: approve(root, referenced)})
+			if fetched {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(schema["$defs"]).To(HaveLen(2))
+				return
+			}
+			var disabled *RemoteSchemaDisabledError
+			Expect(errors.As(err, &disabled)).To(BeTrue(), "%v", err)
+			Expect(disabled.Location).To(Equal(map[string]string{"root": root, "referenced": referenced}[refused]))
+		},
+		Entry("refuses the root schema without approval", func(_, _ string) []string { return nil }, false, "root"),
+		Entry("fetches the root and its references once the root is approved", func(root, _ string) []string { return []string{root} }, true, ""),
+		Entry("refuses the root when only a reference is approved", func(_, referenced string) []string { return []string{referenced} }, false, "root"),
+	)
 })
