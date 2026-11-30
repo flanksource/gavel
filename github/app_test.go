@@ -82,7 +82,16 @@ func (f *fakeGitHubApp) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		n := f.tokenCalls.Add(1)
-		json.NewEncoder(w).Encode(map[string]any{"token": fmt.Sprintf("ghs_%d", n), "expires_at": f.tokenExpires.UTC().Format(time.RFC3339)}) //nolint:errcheck
+		// A token asked for with permissions has only those: here, its name says which.
+		var asked struct {
+			Permissions map[string]string `json:"permissions"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&asked)
+		token := fmt.Sprintf("ghs_%d", n)
+		if asked.Permissions != nil {
+			token = fmt.Sprintf("ghs_%d_contents_%s_of_%d", n, asked.Permissions["contents"], len(asked.Permissions))
+		}
+		json.NewEncoder(w).Encode(map[string]any{"token": token, "expires_at": f.tokenExpires.UTC().Format(time.RFC3339)}) //nolint:errcheck
 	case r.Method == http.MethodPost && r.URL.Path == "/app/installations/43/access_tokens":
 		close(f.heldMintStarted)
 		<-f.heldMint
@@ -182,6 +191,34 @@ func TestAppInstallationToken(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "installation 99")
 	assert.Contains(t, err.Error(), "HTTP 404")
+}
+
+func TestAppReadOnlyInstallationToken(t *testing.T) {
+	fake := newFakeGitHubApp(t, 0)
+	app, err := LoadApp(123, "gavel", writeAppKey(t, fake.key))
+	require.NoError(t, err)
+	now := time.Now()
+	app.now = func() time.Time { return now }
+	ctx := context.Background()
+
+	token, err := app.ReadOnlyInstallationToken(ctx, 42)
+	require.NoError(t, err)
+	assert.Equal(t, "ghs_1_contents_read_of_1", token, "it may only read the installation's repositories' contents")
+	full, err := app.InstallationToken(ctx, 42)
+	require.NoError(t, err)
+	assert.Equal(t, "ghs_2", full, "the installation's own token isn't the read-only one")
+	token, err = app.ReadOnlyInstallationToken(ctx, 42)
+	require.NoError(t, err)
+	assert.Equal(t, "ghs_1_contents_read_of_1", token, "cached until 5 minutes before it expires")
+	assert.Equal(t, int64(2), fake.tokenCalls.Load())
+
+	now = fake.tokenExpires.Add(-4 * time.Minute)
+	token, err = app.ReadOnlyInstallationToken(ctx, 42)
+	require.NoError(t, err)
+	assert.Equal(t, "ghs_3_contents_read_of_1", token, "refreshed inside the 5 minute margin")
+
+	_, err = app.ReadOnlyInstallationToken(ctx, 99)
+	require.EqualError(t, err, "mint a read-only token for GitHub App installation 99: HTTP 404: Not Found")
 }
 
 func TestAppInstallationTokenWhileAnotherMints(t *testing.T) {

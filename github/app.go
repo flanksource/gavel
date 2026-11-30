@@ -3,6 +3,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"crypto/rsa"
 	"encoding/json"
@@ -30,8 +31,19 @@ type App struct {
 	now  func() time.Time
 
 	mu     sync.Mutex
-	tokens map[int64]cachedToken
+	tokens map[tokenScope]cachedToken
 }
+
+// tokenScope is what a cached installation token is for: an installation, with all the App's
+// permissions or only readOnlyPermissions.
+type tokenScope struct {
+	installation int64
+	readOnly     bool
+}
+
+// readOnlyPermissions are a read-only token's: it reads the contents of the installation's
+// repositories, which is what cloning or fetching one takes, and nothing else.
+var readOnlyPermissions = map[string]string{"contents": "read"}
 
 type cachedToken struct {
 	token   string
@@ -72,7 +84,7 @@ func LoadApp(id int64, slug, keyPath string) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse the GitHub App private key %s: %w", keyPath, err)
 	}
-	return &App{ID: id, Slug: slug, Key: key, HTTP: &http.Client{Timeout: 20 * time.Second}, now: time.Now, tokens: map[int64]cachedToken{}}, nil
+	return &App{ID: id, Slug: slug, Key: key, HTTP: &http.Client{Timeout: 20 * time.Second}, now: time.Now, tokens: map[tokenScope]cachedToken{}}, nil
 }
 
 // InstallationToken returns an access token for installationID, minting a new one when
@@ -80,8 +92,28 @@ func LoadApp(id int64, slug, keyPath string) (*App, error) {
 // cache, not the call to GitHub, so one slow mint holds up no other installation; two callers
 // missing the cache at once may both mint, and GitHub allows that.
 func (a *App) InstallationToken(ctx context.Context, installationID int64) (string, error) {
+	token, err := a.installationToken(ctx, tokenScope{installation: installationID})
+	if err != nil {
+		return "", fmt.Errorf("mint a token for GitHub App installation %d: %w", installationID, err)
+	}
+	return token, nil
+}
+
+// ReadOnlyInstallationToken returns an access token for installationID that only reads its
+// repositories' contents, cached as InstallationToken caches the installation's own.
+func (a *App) ReadOnlyInstallationToken(ctx context.Context, installationID int64) (string, error) {
+	token, err := a.installationToken(ctx, tokenScope{installation: installationID, readOnly: true})
+	if err != nil {
+		return "", fmt.Errorf("mint a read-only token for GitHub App installation %d: %w", installationID, err)
+	}
+	return token, nil
+}
+
+// installationToken is scope's cached token, or a new one once it is within
+// installationTokenMargin of expiring.
+func (a *App) installationToken(ctx context.Context, scope tokenScope) (string, error) {
 	a.mu.Lock()
-	cached, ok := a.tokens[installationID]
+	cached, ok := a.tokens[scope]
 	a.mu.Unlock()
 	if ok && a.now().Before(cached.expires.Add(-installationTokenMargin)) {
 		return cached.token, nil
@@ -90,19 +122,23 @@ func (a *App) InstallationToken(ctx context.Context, installationID int64) (stri
 	if err != nil {
 		return "", err
 	}
+	var asked any
+	if scope.readOnly {
+		asked = map[string]any{"permissions": readOnlyPermissions}
+	}
 	var minted struct {
 		Token     string    `json:"token"`
 		ExpiresAt time.Time `json:"expires_at"`
 	}
-	path := fmt.Sprintf("/app/installations/%d/access_tokens", installationID)
-	if err := a.call(ctx, http.MethodPost, path, appJWT, &minted); err != nil {
-		return "", fmt.Errorf("mint a token for GitHub App installation %d: %w", installationID, err)
+	path := fmt.Sprintf("/app/installations/%d/access_tokens", scope.installation)
+	if err := a.send(ctx, http.MethodPost, path, appJWT, asked, &minted); err != nil {
+		return "", err
 	}
 	if minted.Token == "" {
-		return "", fmt.Errorf("mint a token for GitHub App installation %d: GitHub returned no token", installationID)
+		return "", errors.New("GitHub returned no token")
 	}
 	a.mu.Lock()
-	a.tokens[installationID] = cachedToken{token: minted.Token, expires: minted.ExpiresAt}
+	a.tokens[scope] = cachedToken{token: minted.Token, expires: minted.ExpiresAt}
 	a.mu.Unlock()
 	return minted.Token, nil
 }
@@ -235,9 +271,25 @@ func (a *App) jwt() (string, error) {
 // call sends an authenticated request to the GitHub API and decodes a 2xx response.
 // Errors carry GitHub's message, never the credential.
 func (a *App) call(ctx context.Context, method, path, bearer string, output any) error {
-	req, err := http.NewRequestWithContext(ctx, method, githubAPIBase()+path, nil)
+	return a.send(ctx, method, path, bearer, nil, output)
+}
+
+// send is call with input, when not nil, as the request's JSON body.
+func (a *App) send(ctx context.Context, method, path, bearer string, input, output any) error {
+	var request io.Reader
+	if input != nil {
+		encoded, err := json.Marshal(input)
+		if err != nil {
+			return fmt.Errorf("encode the request to GitHub: %w", err)
+		}
+		request = bytes.NewReader(encoded)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, githubAPIBase()+path, request)
 	if err != nil {
 		return err
+	}
+	if input != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Accept", "application/vnd.github+json")
