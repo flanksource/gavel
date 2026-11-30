@@ -394,8 +394,16 @@ github.com/flanksource/sqlglot-go v1.6.2 h1:AEj4cdRB42flPbBkxWeoBBx8y1ODyI8r8yl/
 github.com/flanksource/sqlglot-go v1.6.2/go.mod h1:oPl24cgmSRaSHLTXTkhIqBrTdo4U6OnkYskOWSCf1Z4=
 github.com/flanksource/telltale/sdk v0.0.6 h1:X4N68Y0rwyYEXZc1Xo9L+av5K5eiXTTdNfhp3XrPrYc=
 github.com/flanksource/telltale/sdk v0.0.6/go.mod h1:/HB+48fKPPKeDR2cXPsyQDdYq94m4+xrhUKhChr+2FI=
+github.com/flanksource/telltale/sdk/captain v0.0.6 h1:VCppfkp7rsYufbxsMMAKmok1H7dOsp+PQKM6LcZbnEY=
+github.com/flanksource/telltale/sdk/captain v0.0.6/go.mod h1:vKDG1bQ6SuybGADfxXOcbieFRwiK/7+LL2b+6pZkBFs=
+github.com/flanksource/telltale/sdk/clicky v0.0.6 h1:JK2ibV0FFTUGbPZPy/eDuDJhwHMVQEXkiQDsDkLguZQ=
+github.com/flanksource/telltale/sdk/clicky v0.0.6/go.mod h1:5BDKReGVQHX/KsQTV70NNOUwvetPpfNMsLvMTDCW2aw=
 github.com/flanksource/telltale/sdk/commonsdb v0.0.6 h1:v2KLNmFnCzdj5d5wuBK/OscoIkasswb1IuMl440Roo8=
 github.com/flanksource/telltale/sdk/commonsdb v0.0.6/go.mod h1:MZK4pQtoJnRjAm1CZpM9lWfnvmmt+PLeykL86y1T+5I=
+github.com/flanksource/telltale/sdk/commonslog v0.0.6 h1:nr6jFxnPqEuaRwPx5jzK5LGEA0nUCzQzT+1OjrhW1Zo=
+github.com/flanksource/telltale/sdk/commonslog v0.0.6/go.mod h1:yEq4hkyXH9mKb/aadeFj98J8EWHr3yeYrHlPzaht/AI=
+github.com/flanksource/telltale/sdk/otel v0.0.6 h1:9MjEkiJSGx6yEw+cfOfUkoM6nbPurwu+ED6el79tfzk=
+github.com/flanksource/telltale/sdk/otel v0.0.6/go.mod h1:J4Wd5eDnB1h/6qdRJ3Gwnr+HQi03fE5QxTqkGSXHR6U=
 github.com/flanksource/uir v1.15.0 h1:AVT0UGjYwMcfP/0911HFnx9H6wgr24eY7Iu2GQ3A7jE=
 github.com/flanksource/uir v1.15.0/go.mod h1:w9/I9F6xIPIw4hnnsQC83MXel4wcSZV7l8U4IKcTsLU=
 github.com/frankban/quicktest v1.14.6 h1:7Xjx+VpznH+oBnejlPUj8oUpdxnVs4f8XU8WnHkI4W8=
