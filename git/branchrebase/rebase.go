@@ -55,6 +55,8 @@ type Operation struct {
 	Error         string   `json:"error"`
 	Conflicts     []string `json:"conflicts"`
 	Aborted       bool     `json:"aborted"`
+	// StashKept is set when an abort retired the operation without restoring its saved edits, which stay in stash StashSHA.
+	StashKept bool `json:"stashKept,omitempty"`
 }
 
 type Target struct {

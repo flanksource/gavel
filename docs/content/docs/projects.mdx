@@ -40,7 +40,9 @@ Select a checked-out branch in the project's **Worktree or branch** picker and c
 
 Gavel stashes tracked and untracked changes before rebasing, then restores them with their original staging where Git can do so. Ignored files stay in the worktree. A failure retains the saved edits and operation details in the worktree's Git metadata, so reloading the page does not lose recovery information.
 
-If Git reports conflicts, **Send to rebase prompt** starts the `branch-rebase` prompt in that same worktree. The agent continues the rebase and resolves conflicts; it does not land the branch or remove the worktree. Its current session appears beside the controls, with a **Stop** button. Stopping the agent preserves the operation for another attempt. **Abort and restore edits** aborts a pending rebase and restores saved local changes.
+If Git reports conflicts, **Resolve conflicts…** opens the conflict editor. It lists each conflicted path and opens the working file, with its conflict markers, in an editor. Each conflict block can take **ours** (the target when rebasing, the branch when merging), **theirs** (the commit being replayed, or the merged-in target), or both, or you can edit the result by hand. The read-only **Ours**, **Theirs** and **Base** views show each version Git holds. **Save and stage** writes the file and stages it, and it is refused while conflict markers remain. When a path was deleted on one side, **Delete file** resolves it by removing the file. Once no conflicted paths remain, **Continue rebase** (or **Continue merge**) resumes Git. If the next replayed commit also conflicts, its paths appear in the same editor; otherwise Gavel finishes the operation and restores saved edits.
+
+Alternatively, **Send to rebase prompt** starts the `branch-rebase` prompt in that same worktree. The agent continues the rebase and resolves conflicts; it does not land the branch or remove the worktree. Its current session appears beside the controls, with a **Stop** button. Stopping the agent preserves the operation for another attempt. **Abort and restore edits** aborts a pending rebase and restores saved local changes.
 
 Conflicts while restoring saved edits are reported separately. The stash stays available until those edits have been recovered. Recovery must leave the saved edits uncommitted. A restoration interrupted between applying the stash and recording completion also requires explicit confirmation, rather than guessing whether the changes were applied.
 
@@ -49,6 +51,7 @@ The same recovery helpers are available from the CLI. `--worktree` identifies th
 ```bash
 SOURCE_COMMIT=$(git -C /src/acme-topic rev-parse HEAD)
 gavel git rebase start --worktree /src/acme-topic --branch topic --expected-head "$SOURCE_COMMIT" --target refs/remotes/origin/main
+gavel git rebase continue --worktree /src/acme-topic --operation '<operation-id>'  # after staging every resolved path
 gavel git rebase check --worktree /src/acme-topic --operation '<operation-id>'
 gavel git rebase finish --worktree /src/acme-topic --operation '<operation-id>'
 gavel git rebase abort --worktree /src/acme-topic --operation '<operation-id>'

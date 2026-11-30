@@ -24,6 +24,8 @@ export interface RebaseOperation {
   error: string;
   conflicts: string[];
   aborted: boolean;
+  // Set when an abort retired an operation whose rebase no longer existed in git: its saved edits stay in stash stashSha.
+  stashKept?: boolean;
 }
 
 export interface RebaseContext {

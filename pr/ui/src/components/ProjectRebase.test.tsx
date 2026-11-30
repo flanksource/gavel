@@ -128,6 +128,21 @@ describe('Project rebase', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Send to rebase prompt' })).toBeNull());
   });
 
+  it('says where the saved edits are when Abort retires a rebase that was no longer in progress', async () => {
+    const SHA = '8e4b939e2b878f26221426a8d11df6720bdeddcc';
+    const stale: RebaseOperation = { ...operation, stashSha: SHA, error: '', conflicts: [] };
+    const { fetch, setContext } = setup({ ...context, branch: 'main', operation: stale });
+    const live = fetch.getMockImplementation()!;
+    fetch.mockImplementation(async (url: string, init?: RequestInit) =>
+      init?.method === 'POST' ? json({ ...stale, phase: 'aborted', aborted: true, stashKept: true }) : live(url, init));
+    setContext({ ...context, branch: 'main', operation: null });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Abort and restore edits' }));
+
+    expect((await screen.findByRole('status')).textContent).toBe(`Rebase of topic retired: it was no longer in progress. Saved edits are kept in stash ${SHA.slice(0, 8)} (gavel-rebase:${stale.id}).`);
+    expect(fetch).toHaveBeenCalledWith(`/api/projects/acme/branch/rebase/abort`, expect.objectContaining({ method: 'POST' }));
+  });
+
   it('clears the failed request after successful AI recovery instead of keeping a stale operation', async () => {
     const { client, setContext } = setup(context, true);
     await waitFor(() => expect(client.getQueryData(['projects', 'acme', 'rebase', WORKTREE, undefined])).toBeTruthy());

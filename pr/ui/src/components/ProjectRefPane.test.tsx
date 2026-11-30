@@ -163,6 +163,39 @@ describe('ProjectRefPane', () => {
     expect(screen.getByText('Status gavel in main checkout diff=')).toBeTruthy();
   });
 
+  it("lists a worktree's commit history with the commits not yet on the base marked ahead", async () => {
+    const history = ['fix: second on branch', 'feat: first on branch', 'chore: already on main'].map((subject, index) => ({
+      hash: `${index + 1}`.repeat(40), subject, authorName: 'Dev', authorEmail: 'dev@example.com', authorDate: '2026-10-04T10:00:00Z',
+    }));
+    const commitsUrl = `/api/projects/gavel/commits?worktree=${encodeURIComponent(feat.path)}`;
+    const requests: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      requests.push(String(input));
+      if (String(input) === '/api/git/focus') return new Response(null, { status: 204 });
+      if (String(input) === commitsUrl) return Response.json(history);
+      if (String(input) === '/api/projects/gavel/git') return Response.json(git);
+      throw new Error(`unexpected request ${String(input)}`);
+    }));
+    renderPane(`wt:${feat.path}`);
+
+    fireEvent.click(await screen.findByRole('radio', { name: 'Commits' }));
+
+    const list = await screen.findByRole('list', { name: 'Commit history' });
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows.map(row => [within(row).getByText(/on branch|on main/).textContent, within(row).queryByText('ahead') !== null])).toEqual([
+      ['fix: second on branch', true],
+      ['feat: first on branch', true],
+      ['chore: already on main', false],
+    ]);
+    expect(requests).toContain(commitsUrl);
+  });
+
+  it('offers Commits on a main checkout that is not ahead of the base', async () => {
+    stubGit();
+    renderPane();
+    expect((await screen.findAllByRole('radio')).map(radio => radio.textContent)).toEqual(['Working changes', 'Commits']);
+  });
+
   it('shows the main checkout straight away and the grouped picker once the git state loads', async () => {
     stubGit();
 

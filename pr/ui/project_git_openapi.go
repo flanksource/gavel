@@ -44,6 +44,13 @@ func projectGitOpenAPIPaths() map[string]any {
 		"/api/projects/{name}/git": map[string]any{
 			"get": projectLifecycleOp("projects_git", "Get a project's worktrees and unmerged branches", "200", "ProjectGit"),
 		},
+		"/api/projects/{name}/commits": map[string]any{
+			"get": projectLifecycleOp("projects_commits", "List the newest commits of a checkout's HEAD", "200", "ProjectCommits", map[string]any{"parameters": append(nameParam()["parameters"].([]any), worktreeParam(), map[string]any{
+				"name": "limit", "in": "query", "required": false,
+				"description": "How many commits to list, newest first; 1 to 500, default 50",
+				"schema":      map[string]any{"type": "integer", "minimum": 1, "maximum": maxProjectCommitLimit},
+			})}),
+		},
 		"/api/projects/{name}/branch/files": map[string]any{
 			"get": projectLifecycleOp("projects_branch_files", "List the files a branch changed since it forked from base", "200", "ProjectBranchFiles", branchQueryParams(false)),
 		},
@@ -139,6 +146,10 @@ func projectGitOpenAPISchemas() map[string]any {
 				"description": "Absolute path of one of the project's git worktrees; defaults to the project directory",
 			},
 		}),
+		"ProjectCommits": map[string]any{"type": "array", "items": objectSchema([]string{"hash", "subject", "authorName", "authorEmail", "authorDate"}, map[string]any{
+			"hash": typed("string"), "subject": typed("string"), "body": typed("string"),
+			"authorName": typed("string"), "authorEmail": typed("string"), "authorDate": map[string]any{"type": "string", "format": "date-time"},
+		})},
 		"ProjectBranchFiles": objectSchema([]string{"hash", "files"}, map[string]any{
 			"hash": typed("string"), "base": typed("string"), "files": map[string]any{"type": "array", "items": typed("object")},
 		}),

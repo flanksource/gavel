@@ -54,7 +54,7 @@ export function RebaseConflictResolver({ projectName, operation, busy, onClose, 
   };
 
   return (
-    <Modal open onClose={onClose} title={`Resolve ${noun} conflicts`} size="full" scrollBody={false} error={continueError?.message.split('\n')[0]}
+    <Modal open onClose={onClose} title={`Resolve ${noun} conflicts`} size="full" scrollBody={false} className="h-[min(56rem,90dvh)]" error={continueError?.message.split('\n')[0]}
       confirmClose={Object.keys(drafts).length > 0 && { message: 'Unsaved resolutions will be lost.' }}
       footer={<>
         <span className="mr-auto text-xs text-muted-foreground" role="status">
@@ -90,6 +90,14 @@ export function RebaseConflictResolver({ projectName, operation, busy, onClose, 
       </MonacoProvider>
     </Modal>
   );
+}
+
+const SIDE_LABEL_MAX = 32;
+
+// A side's label can be a whole commit subject; the tab shows its start and
+// the full label is the tooltip.
+export function shortSideLabel(label: string): string {
+  return label.length > SIDE_LABEL_MAX ? `${label.slice(0, SIDE_LABEL_MAX - 1).trimEnd()}…` : label;
 }
 
 function ConflictEditor({ projectName, operation, path, draft, onDraft, onSaved }: {
@@ -136,12 +144,12 @@ function ConflictEditor({ projectName, operation, path, draft, onDraft, onSaved 
   const sides = { ours, theirs, base: file.data.base };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <SegmentedControl<View> aria-label="Conflict version" size="sm" value={view} onChange={setView} options={[
           { id: 'result', label: 'Result (editable)' },
-          { id: 'ours', label: `Ours · ${ours.label}`, disabled: !ours.present },
-          { id: 'theirs', label: `Theirs · ${theirs.label}`, disabled: !theirs.present },
+          { id: 'ours', label: `Ours · ${shortSideLabel(ours.label)}`, title: `Ours · ${ours.label}`, disabled: !ours.present },
+          { id: 'theirs', label: `Theirs · ${shortSideLabel(theirs.label)}`, title: `Theirs · ${theirs.label}`, disabled: !theirs.present },
           { id: 'base', label: 'Base', disabled: !file.data.base.present },
         ]} />
         <span className="ml-auto flex items-center gap-2">
@@ -170,7 +178,7 @@ function ConflictEditor({ projectName, operation, path, draft, onDraft, onSaved 
           </ol>
         </div>
       )}
-      <div className="min-h-0 flex-1">
+      <div className="min-h-0 min-w-0 flex-1">
         {view === 'result'
           ? <MonacoEditor value={content} onChange={onDraft} language={languageOf(path)} path={`conflict://${operation.id}/result/${path}`} height="100%" />
           : <MonacoEditor value={sides[view].content} readOnly language={languageOf(path)} path={`conflict://${operation.id}/${view}/${path}`} height="100%" />}

@@ -54,7 +54,9 @@ export function ProjectRebase({ projectName, worktree, branch, generation, child
       url: action ? `${url}/${action}` : url, method: 'POST', context: action ? `${action === 'abort' ? 'Abort' : 'Continue'} ${strategyNoun(operation?.strategy)}` : start?.strategy === 'merge' ? 'Merge into branch' : 'Rebase branch',
       body: { worktree, branch: context.data?.branch, expectedHead: context.data?.head, ...start, ...(operation && { operation: operation.id }) },
     }),
-    onSuccess: result => setNotice(`${strategyNoun(result.strategy, true)} ${result.phase === 'aborted' ? 'aborted' : 'complete'}; saved edits restored.`),
+    onSuccess: result => setNotice(result.stashKept
+      ? `${strategyNoun(result.strategy, true)} of ${result.branch} retired: it was no longer in progress. Saved edits are kept in stash ${result.stashSha.slice(0, 8)} (gavel-rebase:${result.id}).`
+      : `${strategyNoun(result.strategy, true)} ${result.phase === 'aborted' ? 'aborted' : 'complete'}; saved edits restored.`),
     onSettled: refresh,
   });
   const ai = usePromptRun({ prompt: BRANCH_REBASE_PROMPT, label: 'rebase run', onSuccess: () => { mutation.reset(); setNotice('Rebase complete; saved edits restored.'); }, onSettled: () => { void refresh(); } });

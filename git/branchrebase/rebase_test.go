@@ -327,8 +327,35 @@ var _ = Describe("Rebase and keep", func() {
 		git(worktree, "add", "shared file.txt")
 		git(worktree, "-c", "core.editor=true", "rebase", "--continue")
 		_, err = branchrebase.Run(context.Background(), branchrebase.Options{Action: "abort", Worktree: worktree, Operation: result.ID})
-		Expect(err).To(MatchError(And(ContainSubstring(result.StashSHA), ContainSubstring("finish"))))
+		Expect(err).To(MatchError(And(ContainSubstring(result.StashSHA), ContainSubstring("finish"), ContainSubstring("git reset --keep "+opts.ExpectedHead))))
+		Expect(err.Error()).NotTo(ContainSubstring("check out"))
 		Expect(git(worktree, "stash", "list")).To(ContainSubstring("gavel-rebase:" + result.ID))
+	})
+
+	It("retires an operation with saved edits once its rebase was finished by hand and another branch checked out, keeping the stash", func() {
+		opts.ExpectedHead = commit(worktree, "shared file.txt", "topic conflict\n")
+		commit(repo, "shared file.txt", "main conflict\n")
+		write(worktree, "local.txt", "local\n")
+		result, err := branchrebase.Run(context.Background(), opts)
+		Expect(err).To(HaveOccurred())
+		Expect(result.StashSHA).NotTo(BeEmpty())
+		write(worktree, "shared file.txt", "combined\n")
+		git(worktree, "add", "shared file.txt")
+		git(worktree, "-c", "core.editor=true", "rebase", "--continue")
+		rebased := git(worktree, "rev-parse", "HEAD")
+		git(worktree, "checkout", "-qb", "other")
+		other := git(worktree, "rev-parse", "HEAD")
+
+		result, err = branchrebase.Run(context.Background(), branchrebase.Options{Action: "abort", Worktree: worktree, Operation: result.ID})
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect([]any{result.Phase, result.Aborted, result.StashKept}).To(Equal([]any{"aborted", true, true}))
+		Expect([]string{git(worktree, "branch", "--show-current"), git(worktree, "rev-parse", "HEAD"), git(worktree, "rev-parse", "topic")}).To(Equal([]string{"other", other, rebased}))
+		Expect(git(worktree, "status", "--porcelain")).To(BeEmpty(), "the saved edits are not applied onto another branch")
+		Expect(git(worktree, "stash", "list", "--format=%H %gs")).To(ContainSubstring(result.StashSHA + " On topic: gavel-rebase:" + result.ID))
+		state, err := branchrebase.Inspect(context.Background(), worktree)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(state.Operation).To(BeNil())
 	})
 
 	It("rebases a worktree whose only edits are submodule checkouts that git stash cannot save", func() {

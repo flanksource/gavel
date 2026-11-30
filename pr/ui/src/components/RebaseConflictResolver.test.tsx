@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConflictFile, RebaseContext, RebaseOperation } from '../types/branchRebase';
 import { ProjectRebase } from './ProjectRebase';
+import { shortSideLabel } from './RebaseConflictResolver';
 
 vi.mock('./promptRun', () => ({ usePromptRun: () => ({ state: { status: 'idle' }, active: false, start: vi.fn(), stop: vi.fn() }) }));
 vi.mock('@flanksource/clicky-ui/ai', async (importOriginal) => ({ ...await importOriginal<typeof import('@flanksource/clicky-ui/ai')>(), SessionTail: () => null }));
@@ -55,6 +56,15 @@ function setup() {
 }
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+describe('shortSideLabel', () => {
+  it.each([
+    ['main', 'main'],
+    ['1845a775e feat(ui): add OtelTraceBrowser, open-trace span filtering', '1845a775e feat(ui): add OtelTra…'],
+  ])('shortens %j to %j', (label, short) => {
+    expect(shortSideLabel(label)).toBe(short);
+  });
+});
 
 describe('Rebase conflict resolver', () => {
   it('resolves a conflict block from the replayed commit, stages it and continues the rebase', async () => {

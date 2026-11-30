@@ -16,27 +16,44 @@ func abort(ctx context.Context, op *Operation) error {
 	if err := abortRebase(ctx, op); err != nil {
 		return err
 	}
-	head, err := git(ctx, op.Worktree, "rev-parse", "HEAD")
-	if err != nil {
-		return err
-	}
 	if op.Phase == "stash" {
 		if err := recoverStash(ctx, op); err != nil {
 			return err
 		}
 	}
+	branch, err := git(ctx, op.Worktree, "branch", "--show-current")
+	if err != nil {
+		return err
+	}
+	// With nothing paused and another branch checked out, the operation outlived its rebase:
+	// it is retired without touching the checkout, and its saved edits stay in their stash
+	// rather than being applied onto a branch they were not taken from.
+	if branch != op.Branch {
+		return retire(op)
+	}
+	head, err := git(ctx, op.Worktree, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
 	if head != op.OriginalHead {
 		if op.StashSHA != "" {
-			return fmt.Errorf("HEAD %s no longer matches the original commit %s; saved edits stay in stash %s: check out %s and abort again, or finish the rebase on %s", head, op.OriginalHead, op.StashSHA, op.OriginalHead, op.Branch)
+			return fmt.Errorf("HEAD %s no longer matches the original commit %s; saved edits stay in stash %s: finish to keep the rebased %s and restore them, or undo the rebase with `git reset --keep %s` and abort again", head, op.OriginalHead, op.StashSHA, op.Branch, op.OriginalHead)
 		}
-		op.Aborted, op.Phase, op.Error, op.Conflicts = true, "aborted", "", []string{}
-		return save(op)
+		return retire(op)
 	}
 	op.Aborted, op.Phase = true, "aborting"
 	if err := save(op); err != nil {
 		return err
 	}
 	return restore(ctx, op)
+}
+
+// retire ends an operation whose rebase no longer exists, leaving HEAD, the branch and any
+// saved edits as they are; StashKept tells the caller the edits are still in their stash.
+func retire(op *Operation) error {
+	op.Aborted, op.Phase, op.Error, op.Conflicts = true, "aborted", "", []string{}
+	op.StashKept = op.StashSHA != ""
+	return save(op)
 }
 
 func abortRebase(ctx context.Context, op *Operation) error {

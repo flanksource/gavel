@@ -10,13 +10,14 @@ import { useIsMobile } from '../useIsMobile';
 import { CheckoutSwitch } from './CheckoutSwitch';
 import { useBranchActions } from './BranchActions';
 import { ProjectBranchChanges } from './ProjectBranchChanges';
+import { ProjectCommitHistory } from './ProjectCommitHistory';
 import { ProjectStatusView } from './ProjectStatusView';
 import { ProjectRebase } from './ProjectRebase';
 import { CommitStatusSlotContext } from './commitStatusSlot';
 import { RebaseActionContext } from './rebaseAction';
 import { dirtyFileCount, gitStateAge, gitStateScannedAt, projectRefAges, projectRefEntries, type ProjectRefEntry } from './projectGitView';
 
-type WorktreeView = 'work' | 'branch';
+type WorktreeView = 'work' | 'branch' | 'commits';
 
 interface Props {
   project: Project;
@@ -73,7 +74,7 @@ export function ProjectRefPane({ project, projectRef, diffPath, showResults, onR
   };
 
   let body;
-  if (git && shownWorktree && (ref.kind === 'worktree' || (shownWorktree.ahead > 0 && git.branches.some(branch => branch.name === shownWorktree.branch)))) {
+  if (git && shownWorktree) {
     const view = viewChoice?.ref === projectRef ? viewChoice.view : undefined;
     body = <WorktreeBody project={project} git={git} worktree={shownWorktree} view={view} onViewChange={next => setViewChoice({ ref: projectRef, view: next })} diffPath={diffPath} showResults={showResults} onDiffPathChange={onDiffPathChange} onChanged={onChanged} onMerged={onMerged(shownWorktree.branch)} />;
   } else if (ref.kind === 'main') {
@@ -254,31 +255,33 @@ function WorktreeBody({ project, git, worktree, view, onViewChange, diffPath, sh
   const dirty = dirtyFileCount(worktree.changes);
   const branch: GitBranchInfo | undefined = git.branches.find(candidate => candidate.name === worktree.branch);
   const canReviewBranch = worktree.ahead > 0 && !!branch;
-  const active = canReviewBranch ? view ?? (dirty > 0 ? 'work' : 'branch') : 'work';
+  const chosen = view === 'branch' && !canReviewBranch ? undefined : view;
+  const active = chosen ?? (canReviewBranch && dirty === 0 ? 'branch' : 'work');
   // The status view holds the lease while it is mounted; the committed-changes
-  // view has none of its own.
+  // and history views have none of their own.
   const checkoutPath = worktree.primary ? undefined : worktree.path;
-  const focus = useGitFocus({ project: project.name, worktree: checkoutPath, enabled: active === 'branch' });
+  const focus = useGitFocus({ project: project.name, worktree: checkoutPath, enabled: active !== 'work' });
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {canReviewBranch && (
-        <div className="shrink-0 border-b border-border px-3 py-1 md:px-4 md:py-1.5">
-          <SegmentedControl<WorktreeView>
-            aria-label="Worktree changes"
-            size="sm"
-            value={active}
-            onChange={onViewChange}
-            options={[
-              { id: 'work', label: 'Working changes' },
-              { id: 'branch', label: `Committed changes (${worktree.ahead} ahead)` },
-            ]}
-          />
-        </div>
-      )}
+      <div className="shrink-0 border-b border-border px-3 py-1 md:px-4 md:py-1.5">
+        <SegmentedControl<WorktreeView>
+          aria-label="Worktree changes"
+          size="sm"
+          value={active}
+          onChange={onViewChange}
+          options={[
+            { id: 'work', label: 'Working changes' },
+            ...(canReviewBranch ? [{ id: 'branch' as const, label: `Committed changes (${worktree.ahead} ahead)` }] : []),
+            { id: 'commits', label: 'Commits' },
+          ]}
+        />
+      </div>
       {focus.error && <div role="alert" className="shrink-0 border-b border-border px-4 py-1.5 text-xs text-amber-700 dark:text-amber-400">Git tracker focus failed: {focus.error}</div>}
       <div className="min-h-0 flex-1 overflow-auto">
-        {active === 'branch' && branch ? (
+        {active === 'commits' ? (
+          <ProjectCommitHistory projectName={project.name} worktree={checkoutPath} base={git.base} ahead={worktree.ahead} generation={git.generation} />
+        ) : active === 'branch' && branch ? (
           <ProjectBranchChanges projectName={project.name} base={git.base} branch={branch} baseCheckedOut={git.baseCheckedOut} dirtyCount={dirty} worktreePath={worktree.path} onMerged={onMerged} />
         ) : (
           <ProjectStatusView key={`${project.name}\0${checkoutPath ?? ''}`} project={project} worktree={checkoutPath} diffPath={diffPath} showResults={showResults} onDiffPathChange={onDiffPathChange} onChanged={onChanged} />
