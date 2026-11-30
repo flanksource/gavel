@@ -248,6 +248,16 @@ func TestSubstrateRunnerRunsAHostedStepOnSubstrate(t *testing.T) {
 	assert.Equal(t, result.Response.Workspace.Worktree.Head, gitRun(t, hosted.gitDir, "rev-parse", "refs/heads/"+branch), "the run's branch is the repository's")
 }
 
+func TestSubstrateRunnerGivesTheEnvironmentTheVariablesItsCredentialsAreReadWith(t *testing.T) {
+	hosted := newHostedRun(t, &environment{t: t})
+	recorded := &sandbox.RecordedRun{ID: uuid.New(), Env: sandbox.GitHubCredentialEnv("acme")}
+
+	runEnv := hosted.runner.runOptions(recorded, hosted.base, "gavel/branch")["env"].(map[string]string)
+	assert.Equal(t, "github.com/acme/*", runEnv["GOPRIVATE"])
+	assert.Equal(t, "Authorization: "+substrate.Placeholder, runEnv["GIT_CONFIG_VALUE_0"])
+	assert.Equal(t, "off", runEnv["GAVEL_DB"], "the run's own variables stay")
+}
+
 // continuing is a hosted step that continues on branch, a run branch of the todo's.
 func continuing(branch string) lifecycle.RemoteRun {
 	run := step()

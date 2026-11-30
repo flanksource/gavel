@@ -303,6 +303,42 @@ func TestDispatcherGivesEachRunItsOrganizationsKeys(t *testing.T) {
 	assert.Empty(t, executor.submitted[1].Credentials, "another org's keys aren't used")
 }
 
+func TestDispatcherGivesAGitHubRepositorysRunATokenForItsPrivateDependencies(t *testing.T) {
+	executor := &memoryExecutor{output: "ok\n"}
+	dispatcher, db, _, org := newDispatcher(t, executor)
+	withModelKeys(t, dispatcher)
+	require.NoError(t, db.Exec(`INSERT INTO github_installations (id, org_id, account_login, account_type) VALUES (2, ?, 'acme', 'Organization')`, org).Error)
+	var linked, pushed struct{ ID uuid.UUID }
+	require.NoError(t, db.Raw(`INSERT INTO repos (org_id, name, source, github_repo_id, installation_id) VALUES (?, 'acme/app', 'github', 1, 2) RETURNING id`, org).Scan(&linked).Error)
+	require.NoError(t, db.Raw(`INSERT INTO repos (org_id, name, source) VALUES (?, 'tool', 'push') RETURNING id`, org).Scan(&pushed).Error)
+
+	run, err := dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "test", RepoID: linked.ID, SHA: "abc123"}, nil)
+	require.NoError(t, err)
+	_, err = run.Wait(t.Context())
+	require.NoError(t, err)
+	require.Len(t, executor.submitted, 1)
+	job := executor.submitted[0]
+	assert.Equal(t, []substrate.Credential{{
+		Host: "github.com", Header: "Authorization", Prefix: "Basic ",
+		URI: "ate-secret://gavel/beta/" + run.ID.String() + "/github",
+	}}, job.Credentials, "the gateway puts a read-only token in git's requests to GitHub")
+	assert.Equal(t, "1", job.Env["GIT_CONFIG_COUNT"])
+	assert.Equal(t, "http.https://github.com/.extraHeader", job.Env["GIT_CONFIG_KEY_0"])
+	assert.Equal(t, "Authorization: "+substrate.Placeholder, job.Env["GIT_CONFIG_VALUE_0"],
+		"git sends the header the gateway replaces, and only git's requests carry it")
+	assert.Equal(t, "github.com/acme/*", job.Env["GOPRIVATE"], "go fetches the owner's modules with git, not from the public proxy")
+	assert.NotContains(t, job.SecretEnv, "GIT_CONFIG_VALUE_0")
+
+	run, err = dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "test", RepoID: pushed.ID, SHA: "abc123"}, nil)
+	require.NoError(t, err)
+	_, err = run.Wait(t.Context())
+	require.NoError(t, err)
+	require.Len(t, executor.submitted, 2)
+	assert.Empty(t, executor.submitted[1].Credentials, "a repository pushed to gavel has no GitHub installation")
+	assert.NotContains(t, executor.submitted[1].Env, "GIT_CONFIG_COUNT")
+	assert.NotContains(t, executor.submitted[1].Env, "GOPRIVATE")
+}
+
 func TestDispatcherRefusesAnAgentRunWithoutAModelKey(t *testing.T) {
 	executor := &memoryExecutor{output: "ok\n"}
 	dispatcher, db, _, org := newDispatcher(t, executor)
