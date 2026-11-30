@@ -170,6 +170,8 @@ func startSubstrate(t *testing.T, api http.Handler) (*substratetest.Server, Exec
 	options := server.Options()
 	options.TrustBundle = "/run/ate/trust.pem"
 	options.Template = "gavel-runner"
+	// Substrate mounts the egress gateway's CA into every environment.
+	server.ImageFiles = map[string]string{options.TrustBundle: "egress gateway CA\n"}
 	executor, err := NewSubstrate(SubstrateOptions{Options: options, RunAPI: api, Program: []string{os.Args[0], substrateRunTaskArg}})
 	require.NoError(t, err)
 	return server, executor, logged
