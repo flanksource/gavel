@@ -205,6 +205,60 @@ func (s *Server) handleHostedLandingPlan(w http.ResponseWriter, r *http.Request)
 	writeTodoJSON(w, http.StatusOK, response)
 }
 
+type hostedRemoveFilesPayload struct {
+	Ref   string   `json:"ref"`
+	Dir   string   `json:"dir,omitempty"`
+	Paths []string `json:"paths"`
+}
+
+// handleHostedRemoveFiles takes files out of the pull request open from a hosted todo's run
+// branch: a commit on the branch puts them back as they were where the branch left its base, and
+// is pushed only over the tip the plan read. It answers the branch's new head.
+func (s *Server) handleHostedRemoveFiles(w http.ResponseWriter, r *http.Request) {
+	var payload hostedRemoveFilesPayload
+	if err := decodeTodoRequest(r, &payload); err != nil {
+		writeTodoError(w, http.StatusBadRequest, err)
+		return
+	}
+	if strings.TrimSpace(payload.Ref) == "" {
+		writeTodoError(w, http.StatusBadRequest, fmt.Errorf("ref is required"))
+		return
+	}
+	if len(payload.Paths) == 0 {
+		writeTodoError(w, http.StatusBadRequest, fmt.Errorf("paths is required: name the files to remove from the pull request"))
+		return
+	}
+	provider, source, todo, err := s.resolveTodoReference(r.Context(), todoSource{Dir: payload.Dir}, payload.Ref)
+	if err != nil {
+		writeTodoError(w, http.StatusBadRequest, err)
+		return
+	}
+	if source.Hosted == nil {
+		writeTodoError(w, http.StatusBadRequest, hostedLandingRefusal("only a hosted run's pull request has files removed through gavel"))
+		return
+	}
+	backed, ok := provider.(land.Provider)
+	if !ok {
+		writeTodoError(w, http.StatusNotImplemented, land.ErrNotNative)
+		return
+	}
+	plan, err := s.planHostedLanding(r.Context(), backed, source, todo, "")
+	if err != nil {
+		writeTodoError(w, todoLandStatus(err), err)
+		return
+	}
+	if plan.Open == nil {
+		writeTodoError(w, http.StatusBadRequest, hostedLandingRefusal(fmt.Sprintf("no pull request is open from %s, so there is none to remove files from: land the run first", plan.Branch)))
+		return
+	}
+	head, err := s.workspaces.Sources.LeaveOut(r.Context(), source.Hosted.Repo, plan.Branch, plan.Start, plan.Tip, payload.Paths)
+	if err != nil {
+		writeTodoError(w, todoLandStatus(err), err)
+		return
+	}
+	writeTodoJSON(w, http.StatusOK, map[string]string{"head": head})
+}
+
 // hostedLandingBase is the branch a landing's pull request goes to: the open PR's, else the one
 // the user asks for, else the repository's .gavel.yaml PR base, else its default branch.
 func hostedLandingBase(account github.Options, source todoSource, open *model.CreatePRResult, asked string) (string, error) {
