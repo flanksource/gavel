@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@ai-sdk/react": "^3.0.201",
-    "@flanksource/clicky-ui": "^0.3.75",
+    "@flanksource/clicky-ui": "^0.3.80",
     "@flanksource/page-runtime": "0.1.1",
     "@iconify-icons/ph": "1.2.5",
     "@mdxeditor/editor": "^4.0.4",
