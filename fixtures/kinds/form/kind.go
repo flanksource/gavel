@@ -31,6 +31,8 @@ type config struct {
 	Description string          `json:"description,omitempty"`
 	Schema      json.RawMessage `json:"schema"`
 	Default     map[string]any  `json:"default,omitempty"`
+	Runtime     string          `json:"runtime,omitempty"`
+	Page        string          `json:"page,omitempty"`
 }
 
 const configSchema = `{
@@ -39,7 +41,9 @@ const configSchema = `{
     "title": {"type": "string", "description": "Form title (templated)."},
     "description": {"type": "string", "description": "Form description (templated)."},
     "schema": {"type": "object", "description": "JSON Schema (type: object) of the answer; format: connection picks a saved connection; like any step config it is templated, and {$cel: <expr>} computes a typed value, e.g. enum: {$cel: \"databases.rows.map(r, r.name)\"} offers an earlier query's rows."},
-    "default": {"type": "object", "description": "Prefilled values (templated)."}
+    "default": {"type": "object", "description": "Prefilled values (templated)."},
+    "runtime": {"type": "string", "description": "Page runtime the form renders in: clicky-ui (default), facet, facet@<version> or a runtime folder; gavel fixtures --facet-runtime overrides it. A form with a page or schema x-clicky-extensions always renders in a runtime."},
+    "page": {"type": "string", "description": "Custom TSX/MDX page (relative to the fixture file's directory) replacing the schema form; it submits with host.emit(\"submit\", values), still validated against schema. Needs the UI (--ui)."}
   }
 }`
 
@@ -148,7 +152,12 @@ func (f *form) noPrompter() error {
 
 // ask blocks on the run's prompter with the fixture node marked waiting.
 func (f *form) ask(ctx context.Context) (prompt.Answer, error) {
+	page, err := runtimePage(f.step.Test.SourceDir, f.cfg, f.step.Opts.FacetRuntime, f.schema)
+	if err != nil {
+		return prompt.Answer{}, fmt.Errorf("form %q: %w", f.id, err)
+	}
 	p := prompt.Prompt{
+		Runtime: page.Runtime, Page: page.Page, Files: page.Files,
 		Kind: fixtures.FormKind, Title: firstNonEmpty(f.cfg.Title, f.id), Description: f.cfg.Description,
 		Schema: f.schema, Default: f.low.withPrefill(f.values), Owner: f.step.Opts.RunID, CreatedAt: time.Now(),
 		// node is the step's name in the run's progress tree, so the run view can

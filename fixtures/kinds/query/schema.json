@@ -53,20 +53,28 @@
       ]
     },
     "limit": {
-      "description": "The most rows the step's outputs keep; a query with more reports truncated: true. A recording step (record:) still records every row.",
+      "description": "The most rows a rows-mode result keeps; a query with more reports truncated: true. A result capped below the records threshold stays rows; a recorded result still records every row.",
       "type": "integer",
       "minimum": 1
     },
     "autoDiagnose": {
-      "description": "How long a statement runs before its server session (Postgres pg_stat_activity, SQL Server sys.dm_exec_requests) is sampled every 2s for state, CPU, IO, waits and blocking, streamed onto the step's query record under diagnose. Defaults to 10s; \"0s\" turns it off; -1 samples from the start. SQL Server needs VIEW SERVER STATE to see the session.",
+      "description": "How long a statement runs before its server session (Postgres pg_stat_activity, SQL Server sys.dm_exec_requests) is sampled every 2s for state, CPU, IO, waits and blocking — or, for an opensearch/opentelemetry search, its task (_tasks by X-Opaque-Id), cluster health, node heap/CPU/search queue and rows read against total hits — streamed onto the step's query record under diagnose. Defaults to 10s; \"0s\" turns it off; -1 samples from the start. SQL Server needs VIEW SERVER STATE to see the session; OpenSearch needs the cluster:monitor privileges.",
       "oneOf": [
         { "type": "string", "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$|^0$|^-1$" },
         { "const": -1 }
       ]
     },
-    "record": {
-      "description": "Streams every row the query reads — past limit:, which bounds only the outputs — into the fixture's record store as table records_<step id> (non-alphanumerics become _), stream <run>:<step id>, replaced on each execution. A later step reads it with connection: records. Defaults to true; false records nothing.",
-      "type": "boolean"
+    "records": {
+      "description": "When the step's result is recorded into the fixture's record store (table records_<step id>, non-alphanumerics becoming _, stream <run>:<step id>, replaced on each execution) rather than kept as rows. A result smaller than threshold stays in memory as rows/row; one reaching it is recorded page by page, and the step's outputs then carry only the ref records: {store, path, kind, stream, rowCount, columns, truncated} — `.rows` reads the store lazily, and a later step reads it in SQL with connection: records.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threshold": {
+          "description": "How many rows the result reaches before it is recorded: default the fixture's records.threshold, else -P records.threshold, else 100; 0 records every result, -1 none.",
+          "type": "integer",
+          "minimum": -1
+        }
+      }
     }
   }
 }

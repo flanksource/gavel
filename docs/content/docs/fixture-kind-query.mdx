@@ -92,7 +92,7 @@ Workflow commands update the running step and are removed from its stdout; its l
 
 ## Results and findings
 
-Outputs are `rows`, `row` (the first row), `rowCount`, `columns`, `resultSets`, `connection` (its `name` and `type` and, for a SQL connection, the `host`, `port`, `user` and `database` the driver opens — `database:` when the step switches database, the file path for sqlite — never the password) and `findings`, plus `session` on a SQL server connection — `engine`, `sessionId` (0 for ClickHouse), `queryId`, `server`, `database`, `user` — so a `cel:` can read `session.sessionId`. The same `connection` map is recorded in the step's query details beside the template, issued SQL and params.
+A result smaller than the step's [records threshold](#recorded-rows) has these outputs; a recorded one has the ref instead of its rows. Outputs are `rows`, `row` (the first row), `rowCount`, `columns`, `resultSets`, `truncated`, `connection` (its `name` and `type` and, for a SQL connection, the `host`, `port`, `user` and `database` the driver opens — `database:` when the step switches database, the file path for sqlite — never the password) and `findings`, plus `session` on a SQL server connection — `engine`, `sessionId` (0 for ClickHouse), `queryId`, `server`, `database`, `user` — so a `cel:` can read `session.sessionId`. The same `connection` map is recorded in the step's query details beside the template, issued SQL and params.
 
 `resultSets` is every result set the query returned, in the order the server sent them across batches: a list of row lists. A plain SELECT has one, equal to `rows`. A SQL program (an `EXEC`, several statements or GO-separated batches) can return several, each its own shape, and its `rows`, `row`, `rowCount` and `columns` describe the last one. A procedure that reports one result set per check is read whole through `resultSets`:
 
@@ -122,26 +122,30 @@ Each location is a `models.ViolationLocation` object (`file`, `line`, `column`, 
 | `entity://Policy/<id>` | `{entity: {kind, id}}` |
 | `https://app.example/x#css=.row` or `#xpath=//tr` | `{url, css or xpath}` |
 
-An `error` finding fails the step. `warning` and `info` findings only warn it. An unknown severity, a CEL result that is not a list of maps, an unparsable shortcut, or a URL target with two selector strategies is an error that names the element index.
+An `error` finding fails the step. `warning` and `info` findings only warn it. The step's report lists the first 100 findings as children and under `findings`, with `findingCount` the number of all of them and a summary over all of them past 100; a recorded step's mapper reads its rows from the store a page at a time. An unknown severity, a CEL result that is not a list of maps, an unparsable shortcut, or a URL target with two selector strategies is an error that names the element index.
 
 In Markdown, a table row with a `Query` column runs as a query step. It takes its connection from a `Connection` column, else the fixture's single default from the front-matter [`connections:`](./fixture-kind-form#connections) list, and an optional `Findings` column in the CEL form. A query step of either format without a connection uses that default too. With no default, or several, it fails naming them. The older front-matter `connection:` key is read as `connections: [<value>]` with a deprecation warning.
 
 ## Recorded rows
 
-Every query step streams the rows it reads into the fixture's record store, a commons-db sqlite record store, so a later step can join two steps' results in SQL. commons-db writes each page as the provider reads it, so the store holds every row, millions included, while `limit:` bounds only the rows the step keeps as outputs. `truncated` is then true when the outputs hold fewer rows than the store. Only `kind: query` steps record, and a fixture with no query step never creates a store.
+A query step keeps a small result in memory as rows. A result that reaches the step's records threshold is recorded instead into the fixture's record store, a commons-db sqlite record store, page by page as the provider reads it, and no row stays in memory. The store holds every row, millions included, and a later step can join steps' results in SQL. Only `kind: query` steps record, and a run whose results all stay rows never creates a store.
 
-- **Where it lives.** A fixture file's steps share one store. By default it is the run's own, at `.gavel/records/run-<start>-<fixture>/` under the run's work dir, and a run keeps the newest 20 of those. A top-level `records: <name>` (front matter in Markdown), or `gavel fixtures --records <name>`, which overrides it, names a store at `.gavel/records/<name>/` instead. A named store is never pruned, so a re-run reopens it and keeps every run beside the earlier ones. Its streams are kept for 30 days.
-- **Tables, streams and columns.** A step's rows go to table `records_<id>`, where `<id>` is the step id with every character other than a letter, digit or `_` made `_` (`send-1` is `records_send_1`). A Markdown row uses its name. An id that does not then start with a letter, or is longer than 63 characters, fails the step. Each table is keyed by `stream_id` and `seq`. A run's stream is `<run>:<id>`, where `<run>` is `{{.records.run}}`, and the step replaces it each time it runs, so under `wait:` it holds the last observation's rows. A column's physical name is its name with `.` and other punctuation made `_`: `system.unique.id` is `system_unique_id`. The profile's declared columns exist from the start, so a step that read no row still leaves a table a join can select. Every other key a row brings adds a column, typed by its first value. A later value of another type fails the step, naming the column and both types.
-- **Outputs.** `records` is `{store, kind, stream, rowCount, truncated}`. Here `rowCount` counts the rows in the store, and `truncated` says the provider capped its own read, so the store is short too.
-- **Reading it.** `connection: records` is the store as a read-only sqlite connection, and a fixture `connections:` entry named `records` is refused. Bind the run with `params: {run: "{{.records.run}}"}`, or bind one step's stream with `"{{.<id>.records.stream}}"`.
-- **Opting out.** `record: false` on a step records nothing.
+- **The threshold.** `records.threshold` is how many rows a result reaches before it is recorded. It defaults to 100. Set it on a step (`records: {threshold: 0}`), for every step of a fixture (`records: {name: <store>, threshold: 500}`), or for a whole run with `-P records.threshold=500`; a step's setting wins over the fixture's, which wins over the property. `0` records every result, even an empty one, so its table exists. `-1` never records. A step whose result a later SQL step reads must record whatever its size: give it `records: {threshold: 0}`.
+- **Rows mode.** A result smaller than the threshold has the outputs described in [Results and findings](#results-and-findings): `rows`, `row`, `rowCount`, `columns`, `resultSets` and `truncated`. It has no `records` ref: reading `<step>.records` fails, naming the step, its row count and its threshold. `limit:` caps a rows-mode result and sets `truncated` when it cut rows; a result capped by `limit:` before it reaches the threshold is never recorded.
+- **Records mode.** A result that reached the threshold has `records`, `rowCount`, `columns` and `truncated` (the provider capped its own read, so the store is short too), never `row`, `resultSets` or `batches`. `records` is the ref `{store, path, kind, stream, rowCount, columns, truncated}`. The ref is all the step's report, JSON, run file and live view carry of its rows: no preview, no sample.
+- **`.rows` of a recorded step.** CEL and templates can still read `.rows`, but it is not a stored value. It is a lazy list over the store, read page by page in recorded order. `size(x.rows)` is the recorded row count and reads no row. `x.rows[i]` reads one row. `filter`, `map`, `exists` and `all` read the stream a page at a time, and `exists` stops at the page holding its match. A Go template ranges over it with `{{ range .x.rows }}`. It is never materialized: an expression that would turn it into a value (concatenating it, passing it to a function wanting a list) fails, naming the step. An expression that reads more than `records.warnRows` rows (`-P records.warnRows`, default 10,000) logs a warning and warns the step that evaluated it, once per expression, naming the recorded step and suggesting a SQL step.
+- **Join and count in SQL.** CEL over a recorded `.rows` reads the store row by row for every expression. Compute joins, filters and counts in a SQL step on `connection: records` instead, and let CEL read its small, rows-mode result (a one-row summary, a preview with `limit: 20`).
+- **Where it lives.** A fixture file's steps share one store. By default it is the run's own, at `.gavel/records/run-<start>-<fixture>/` under the run's work dir, and a run keeps the newest 20 of those. A top-level `records: <name>` (or `records: {name: <name>}`; front matter in Markdown), or `gavel fixtures --records <name>`, which overrides it, names a store at `.gavel/records/<name>/` instead. A named store is never pruned, so a re-run reopens it and keeps every run beside the earlier ones. Its streams are kept for 30 days.
+- **Tables, streams and columns.** A step's rows go to table `records_<id>`, where `<id>` is the step id with every character other than a letter, digit or `_` made `_` (`send-1` is `records_send_1`). A Markdown row uses its name. An id that does not then start with a letter, or is longer than 63 characters, fails the step. Each table is keyed by `stream_id` and `seq`. A run's stream is `<run>:<id>`, where `<run>` is `{{.records.run}}`, and the step replaces it each time it records, so under `wait:` it holds the last recorded observation's rows. A column's physical name is its name with `.` and other punctuation made `_`: `system.unique.id` is `system_unique_id`. The profile's declared columns exist from the start, so a step that read no row still leaves a table a join can select. Every other key a row brings adds a column, typed by its first value. A later value of another type fails the step, naming the column and both types. A SQL program (an `EXEC`, several statements or GO-separated batches) returns its result sets whole, so one reaching the threshold fails the step: make it a single SELECT, or keep its rows with `records: {threshold: -1}`.
+- **Reading it.** `connection: records` is the store as a read-only sqlite connection, and a fixture `connections:` entry named `records` is refused. Bind the run with `params: {run: "{{.records.run}}"}`, or bind one step's stream with `"{{.<id>.records.stream}}"`. A script can read the store's file under the ref's `path` with `sqlite3 -readonly` while the run holds it.
+- **In the UI.** A recorded step's detail pane has a Records tab that pages its stream from the store, which the test UI serves read-only at `/records/<store>/` (listed under `status.records` in `/api/tests`), sorted and filtered server-side like any query profile.
 
 ```yaml
 kind: Fixture
-records: reconcile
+records: {name: reconcile, threshold: 0}
 steps:
-  - {id: sent, kind: query, query: {profile: sent-messages}}
-  - {id: callbacks, kind: query, query: {profile: callbacks}}
+  - {id: sent, kind: query, query: {profile: sent-messages}, cel: "!truncated"}
+  - {id: callbacks, kind: query, query: {profile: callbacks}, cel: "!truncated"}
   - id: missing
     kind: query
     connection: records
@@ -151,9 +155,16 @@ steps:
       WHERE s.stream_id = {{.params.sent}}
         AND NOT EXISTS (SELECT 1 FROM records_callbacks c
                         WHERE c.stream_id = {{.params.callbacks}} AND c.id = s.id)
+  - id: summary
+    kind: query
+    connection: records
+    records: {threshold: -1}
+    params: {missing: "{{.missing.records.stream}}"}
+    query: SELECT count(*) AS missing FROM records_missing WHERE stream_id = {{.params.missing}}
+    cel: row.missing == missing.records.rowCount
 ```
 
-A step that `--from-step` reuses is not run again, so it records nothing into the resumed run's store. Its reused `records.stream` still names the stream the earlier run wrote. A named store still holds that stream, so a join reading streams through `records.stream` reads the earlier rows. The run's own store does not.
+A step that `--from-step` reuses is not run again, so it records nothing into the resumed run's store. Its reused `records` ref still names the store and stream the earlier run wrote, and its lazy `.rows` reads them again when the resumed run records into that same store, a named one. Resuming a recorded step into another store, such as a new run's own, fails the step naming both stores: resume with a named store to read them.
 
 ## Complete step reference
 

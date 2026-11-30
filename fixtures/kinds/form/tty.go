@@ -28,7 +28,12 @@ type TTYPrompter struct {
 	Lookup schemaform.Lookup
 }
 
+// A form with schema extensions but no custom page asks as the plain schema
+// form; a custom page cannot render on a terminal.
 func (t TTYPrompter) Ask(ctx context.Context, p prompt.Prompt) (prompt.Answer, error) {
+	if p.Page != "" {
+		return prompt.Answer{}, fmt.Errorf("form %q has a custom page, which needs the UI: run with --ui", p.Title)
+	}
 	values, err := clicky.PromptForm(ctx, clicky.PromptFormOptions{
 		Title: p.Title, Description: p.Description, Schema: p.Schema, Default: p.Default, Lookup: t.Lookup,
 	})

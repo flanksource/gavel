@@ -6,7 +6,6 @@ import (
 	"sync"
 
 	cdbquery "github.com/flanksource/commons-db/query"
-	"github.com/flanksource/commons-db/query/sqlactivity"
 
 	"github.com/flanksource/gavel/fixtures"
 )
@@ -92,12 +91,12 @@ func (l *liveQuery) session(session cdbquery.ServerSession) {
 	l.update(func(record map[string]any) { record["session"] = session })
 }
 
-// sample appends an AutoDiagnose sample of the running statement's session
-// (commons-db DiagnosticOptions.OnSample), so the live view streams its CPU,
-// IO, waits and blocking.
-func (l *liveQuery) sample(sample sqlactivity.Sample) {
+// sample appends an AutoDiagnose sample (commons-db DiagnosticOptions.OnSample)
+// — a SQL session's CPU, IO, waits and blocking, or an OpenSearch search's
+// task, cluster health, node pressure and progress — so the live view streams it.
+func (l *liveQuery) sample(sample cdbquery.ServerSample) {
 	l.update(func(record map[string]any) {
-		samples, _ := record["diagnose"].([]sqlactivity.Sample)
+		samples, _ := record["diagnose"].([]cdbquery.ServerSample)
 		samples = append(samples, sample)
 		if len(samples) > diagnoseLimit {
 			dropped, _ := record["diagnoseDropped"].(int)

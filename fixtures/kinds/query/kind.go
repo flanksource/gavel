@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -29,7 +30,6 @@ import (
 	cdbquery "github.com/flanksource/commons-db/query"
 	_ "github.com/flanksource/commons-db/query/providers"
 	cdbexec "github.com/flanksource/commons-db/query/providers/exec"
-	"github.com/flanksource/commons-db/recordstore/recordresults"
 
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/fixtures/kinds/dbconn"
@@ -50,6 +50,11 @@ func init() {
 // Kind is the `query` fixture step kind.
 type Kind struct{}
 
+var (
+	_ fixtures.OutputReporter = Kind{}
+	_ fixtures.OutputRestorer = Kind{}
+)
+
 func (Kind) Name() string { return "query" }
 
 func (Kind) Schema() json.RawMessage { return schema }
@@ -66,12 +71,13 @@ type Config struct {
 	Params     map[string]any  `json:"params,omitempty"`
 	Findings   json.RawMessage `json:"findings,omitempty"`
 	Limit      int             `json:"limit,omitempty"`
-	// Record streams every row the query reads into the fixture's record
-	// store, kind = the step id; nil records, false opts out.
-	Record *bool `json:"record,omitempty"`
+	// Records decides when the result is recorded into the fixture's record
+	// store, kind = the step id, rather than kept as rows (records.Threshold).
+	Records *stepRecords `json:"records,omitempty"`
 	// AutoDiagnose is how long a statement runs before its server session is
-	// sampled for CPU, IO, waits and blocking; nil is defaultAutoDiagnose, 0
-	// off, -1 from the start.
+	// sampled for CPU, IO, waits and blocking — an OpenSearch search for its
+	// task, cluster health, node pressure and progress; nil is
+	// defaultAutoDiagnose, 0 off, -1 from the start.
 	AutoDiagnose *autoDiagnose `json:"autoDiagnose,omitempty"`
 }
 
@@ -113,8 +119,11 @@ type run struct {
 	target connection.SQLTarget
 	// autoDiagnose is when the server session starts being sampled; 0 never.
 	autoDiagnose time.Duration
-	// record streams each execution's rows into the fixture's record store.
-	record bool
+	// threshold is how many rows a result reaches before it is recorded into
+	// the fixture's record store; records.NeverRecord keeps every one as rows.
+	threshold int
+	// limit is the step's `limit:`, the most rows it reads, held or recorded.
+	limit int
 }
 
 // Execute records the query on the step as it runs — the record under
@@ -144,11 +153,44 @@ func (Kind) Execute(ctx context.Context, step *fixtures.StepContext) (fixtures.S
 		}
 	}
 	result := findingsResult(step, violations)
-	result.Metadata = map[string]any{fixtures.ViewMetadataKey: formatters.NewClickyDocument(responseView(r.profile, response))}
+	result.Metadata = map[string]any{}
+	// A recorded step's rows are paged from its record store; a response view
+	// would copy them into the report.
+	if !recorded(outputs) {
+		result.Metadata[fixtures.ViewMetadataKey] = formatters.NewClickyDocument(responseView(r.profile, response))
+	}
 	if step.Test.Step == nil && step.Test.Expected.CEL != "" && result.Status != task.StatusFAIL {
 		result = applyRowCEL(result, step, outputs)
 	}
 	return fixtures.StepOutcome{Result: result, Outputs: outputs, Handle: r}, nil
+}
+
+// ReportOutputs keeps a recorded step's lazy `.rows` out of its report: the
+// report carries the ref under records, which the UI pages the store by, and
+// rowCount and columns. CEL and templates still read `.rows`. A rows-mode
+// step reports its rows and no records.
+func (Kind) ReportOutputs(outputs map[string]any) map[string]any {
+	reported := maps.Clone(outputs)
+	if recorded(outputs) {
+		delete(reported, "rows")
+	} else if _, absent := outputs["records"].(records.Absent); absent {
+		delete(reported, "records")
+	}
+	return reported
+}
+
+// recorded reports whether outputs are a recorded step's.
+func recorded(outputs map[string]any) bool {
+	_, ok := outputs["rows"].(*records.Rows)
+	return ok
+}
+
+// stepRef is how a step is named to an expression: its id, else its name.
+func stepRef(step *fixtures.StepContext) string {
+	if step.Spec.ID != "" {
+		return step.Spec.ID
+	}
+	return stepName(step)
 }
 
 // Observe re-runs the query, so `wait.until` polls the state it reads. A poll
@@ -197,8 +239,16 @@ func prepare(ctx context.Context, step *fixtures.StepContext) (*run, error) {
 	if cfg.AutoDiagnose != nil {
 		autoDiagnose = time.Duration(*cfg.AutoDiagnose)
 	}
+	var stepThreshold *int
+	if cfg.Records != nil {
+		stepThreshold = cfg.Records.Threshold
+	}
+	threshold, err := records.Threshold(stepThreshold, step.Test.Records.Threshold)
+	if err != nil {
+		return nil, err
+	}
 	return &run{profile: profile, params: params, resolved: resolved, findings: findings, target: target, autoDiagnose: autoDiagnose,
-		record: cfg.Record == nil || *cfg.Record}, nil
+		threshold: threshold, limit: cfg.Limit}, nil
 }
 
 // resolveConnection is the step's connection, else the profile's
@@ -273,64 +323,41 @@ func loadConfig(step *fixtures.StepContext) (Config, error) {
 // execute runs the profile and builds the step outputs, findings included,
 // returning the response it read.
 //
-// A recording run streams every row the provider reads into the fixture's
-// record store through commons-db's row sink, replacing what this run
-// recorded for the step before, so the store holds all of them while the
-// outputs keep the first `limit:`.
+// A result reaching the step's threshold is recorded into the fixture's
+// record store through commons-db's row sink, page by page, replacing what
+// this run recorded for the step before: its outputs are then the ref and a
+// lazy `.rows` over the store (recordedOutputs), and no row stays in memory.
+// A smaller one stays rows, and opens no store.
 func (r *run) execute(ctx dbcontext.Context, step *fixtures.StepContext) (map[string]any, []models.Violation, *cdbquery.Result, error) {
-	sink, err := r.recordSink(step)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	if sink != nil {
-		ctx = cdbquery.WithRowSink(ctx, sink)
+	var sink *storeSink
+	if r.threshold != records.NeverRecord {
+		var err error
+		if sink, err = newStoreSink(step); err != nil {
+			return nil, nil, nil, err
+		}
+		ctx = cdbquery.WithRowSink(ctx, sink, cdbquery.RowSinkOptions{Threshold: r.threshold, Limit: r.limit})
 	}
 	result, err := cdbquery.Execute(ctx, r.profile, r.params)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	outputs, violations, err := r.outputs(step, result)
+	var outputs map[string]any
+	if result.Recorded {
+		outputs, err = r.recordedOutputs(sink, result)
+	} else {
+		outputs, err = r.outputs(result)
+		if err == nil {
+			outputs["records"] = records.Absent{Step: stepRef(step), RowCount: len(result.Rows), Threshold: r.threshold}
+		}
+	}
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if sink != nil {
-		recorded := sink.Recorded()
-		outputs["records"] = map[string]any{"store": sink.store, "kind": recorded.Kind, "stream": recorded.Stream,
-			"rowCount": recorded.Rows, "truncated": recorded.Truncated}
+	violations, err := r.addFindings(step, outputs)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	return outputs, violations, result, nil
-}
-
-// namedSink is a record sink and the store it writes to.
-type namedSink struct {
-	*recordresults.RecordSink
-	store string
-}
-
-// recordSink is the sink a recording run's rows stream into, kind = the
-// step's id (its name for a markdown row), sanitised; nil when it records
-// nothing.
-func (r *run) recordSink(step *fixtures.StepContext) (*namedSink, error) {
-	if !r.record {
-		return nil, nil
-	}
-	id := step.Spec.ID
-	if id == "" {
-		id = stepName(step)
-	}
-	kind, err := records.KindFor(id)
-	if err != nil {
-		return nil, err
-	}
-	store, err := step.Records()
-	if err != nil {
-		return nil, err
-	}
-	sink, err := store.Sink(id, kind)
-	if err != nil {
-		return nil, err
-	}
-	return &namedSink{RecordSink: sink, store: store.Location().StoreName()}, nil
 }
 
 // responseView is the query's response through commons-db's own clicky table
@@ -360,11 +387,11 @@ func responseView(profile cdbquery.Profile, result *cdbquery.Result) api.Textabl
 	return view
 }
 
-// outputs are the step's CEL/template variables built from the result.
-func (r *run) outputs(step *fixtures.StepContext, result *cdbquery.Result) (map[string]any, []models.Violation, error) {
+// outputs are a rows-mode step's CEL/template variables built from the result.
+func (r *run) outputs(result *cdbquery.Result) (map[string]any, error) {
 	rows, err := fixtures.PlainValue(result.Rows)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	list, _ := rows.([]any)
 	if list == nil {
@@ -372,7 +399,7 @@ func (r *run) outputs(step *fixtures.StepContext, result *cdbquery.Result) (map[
 	}
 	sets, err := resultSetsOf(list, result.Batches)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	outputs := map[string]any{
 		"rows": list, "rowCount": len(list), "columns": columnsOf(r.profile, result.Rows),
@@ -383,19 +410,23 @@ func (r *run) outputs(step *fixtures.StepContext, result *cdbquery.Result) (map[
 	if len(list) > 0 {
 		outputs["row"] = list[0]
 	}
-	if err := addBatches(outputs, result.Batches); err != nil {
-		return nil, nil, err
-	}
+	return outputs, addBatches(outputs, result.Batches)
+}
+
+// addFindings evaluates the step's findings over its outputs, keeping the
+// first maxFindingOutputs of them under `findings` and their number under
+// `findingCount`.
+func (r *run) addFindings(step *fixtures.StepContext, outputs map[string]any) ([]models.Violation, error) {
 	violations, err := r.findings.evaluate(step, outputs)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	plain, err := fixtures.PlainValue(violations)
+	plain, err := fixtures.PlainValue(violations[:min(len(violations), maxFindingOutputs)])
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	outputs["findings"] = plain
-	return outputs, violations, nil
+	outputs["findings"], outputs["findingCount"] = plain, len(violations)
+	return violations, nil
 }
 
 // connectionOutput names the connection and where it points — host, port,

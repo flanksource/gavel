@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"strings"
 
+	captainapi "github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/clicky/task"
 	"github.com/flanksource/gavel/fixtures"
+	"github.com/flanksource/gavel/fixtures/records"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/models"
 	"github.com/flanksource/gomplate/v4"
@@ -95,7 +97,9 @@ func (f *findingsSpec) evaluate(step *fixtures.StepContext, outputs map[string]a
 }
 
 func evalFindingsExpression(expression string, vars map[string]any) ([]map[string]any, error) {
+	done := fixtures.WatchRecordedReads(vars, expression)
 	output, err := gomplate.RunExpression(vars, gomplate.Template{Expression: expression, CelEnvs: fixtures.ANSICelFunctions()})
+	err = errors.Join(err, done())
 	if err != nil {
 		return nil, fmt.Errorf("findings %s: %w", expression, err)
 	}
@@ -118,20 +122,39 @@ func evalFindingsExpression(expression string, vars map[string]any) ([]map[strin
 
 // apply renders one violation map per row where When holds, over the rows of
 // every result set in order; resultSet is the 0-based index of a row's set.
+// apply maps every row of every result set; a recorded step's one result set
+// is read from the store a page at a time.
 func (m *rowMapper) apply(step *fixtures.StepContext, outputs map[string]any) ([]map[string]any, error) {
-	sets, _ := outputs["resultSets"].([]any)
 	var elements []map[string]any
+	mapRow := func(set, index int, row any) error {
+		vars := step.CELVars(outputs)
+		vars["row"], vars["resultSet"] = row, set
+		element, keep, err := m.applyRow(step, vars)
+		if err != nil {
+			return fmt.Errorf("findings result set %d row %d: %w", set, index, err)
+		}
+		if keep {
+			elements = append(elements, element)
+		}
+		return nil
+	}
+	if recorded, ok := outputs["rows"].(*records.Rows); ok {
+		index := 0
+		var mapErr error
+		for row := range recorded.All() {
+			if mapErr = mapRow(0, index, row); mapErr != nil {
+				break
+			}
+			index++
+		}
+		return elements, errors.Join(mapErr, recorded.Err())
+	}
+	sets, _ := outputs["resultSets"].([]any)
 	for s, set := range sets {
 		rows, _ := set.([]any)
 		for i, row := range rows {
-			vars := step.CELVars(outputs)
-			vars["row"], vars["resultSet"] = row, s
-			element, keep, err := m.applyRow(step, vars)
-			if err != nil {
-				return nil, fmt.Errorf("findings result set %d row %d: %w", s, i, err)
-			}
-			if keep {
-				elements = append(elements, element)
+			if err := mapRow(s, i, row); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -268,19 +291,32 @@ func stepRule(step *fixtures.StepContext) string {
 	return stepName(step)
 }
 
-// findingsResult is the step's result: each violation a child, any error
+// maxFindingOutputs bounds the findings a step's report carries — as children
+// and under its `findings` output — whatever the number its rows produced.
+const maxFindingOutputs = 100
+
+// findingsResult is the step's result: each of the first maxFindingOutputs
+// violations a child, with a Summary over all of them past that, any error
 // failing the step and any warning or info warning it.
 func findingsResult(step *fixtures.StepContext, violations []models.Violation) fixtures.FixtureResult {
 	result := fixtures.FixtureResult{Name: stepName(step), Type: "query"}
-	var errorCount, warnCount int
-	for _, v := range violations {
+	var errorCount, warnCount, infoCount int
+	for i, v := range violations {
 		switch v.Severity {
 		case models.SeverityError:
 			errorCount++
+		case models.SeverityInfo:
+			infoCount++
+			warnCount++
 		default:
 			warnCount++
 		}
-		result.Children = append(result.Children, fixtures.ViolationNode(v))
+		if i < maxFindingOutputs {
+			result.Children = append(result.Children, fixtures.ViolationNode(v))
+		}
+	}
+	if len(violations) > maxFindingOutputs {
+		result.Summary = &captainapi.VerifySummary{Total: len(violations), Failed: errorCount, Warned: warnCount - infoCount, Passed: infoCount}
 	}
 	result.Status = fixtures.FindingsStatus(errorCount, warnCount)
 	switch result.Status {
@@ -293,7 +329,9 @@ func findingsResult(step *fixtures.StepContext, violations []models.Violation) f
 }
 
 func evalBool(expression string, vars map[string]any) (bool, error) {
+	done := fixtures.WatchRecordedReads(vars, expression)
 	output, err := gomplate.RunExpression(vars, gomplate.Template{Expression: expression, CelEnvs: fixtures.ANSICelFunctions()})
+	err = errors.Join(err, done())
 	if err != nil {
 		return false, fmt.Errorf("%s: %w", expression, err)
 	}

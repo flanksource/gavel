@@ -140,6 +140,36 @@ To pick from what an earlier step found, compute the property's `enum` with `{$c
 
 An `enum` that is empty, repeats an option, or holds something other than strings, numbers or booleans is a schema error naming the property.
 
+## Runtimes and custom pages
+
+A form can render inside an isolated page runtime instead of the plain schema form. That lets it use TSX widgets and layouts, or a whole custom page. A form renders in a runtime when it sets `runtime:` or `page:`, or when its schema declares `x-clicky-extensions` at any depth:
+
+```yaml
+steps:
+  - id: approval
+    kind: form
+    title: Approve the purge
+    page: pages/approve.tsx
+    schema:
+      type: object
+      required: [approved]
+      properties:
+        approved: {type: boolean}
+        window:
+          type: string
+          x-clicky-extensions: [{ref: widgets/window-picker.tsx}]
+```
+
+- `x-clicky-extensions` lists extension modules, each `{ref: <path>}` or inline `{tsx: <source>}`, that register formats, layouts and slots for the schema form. The form still comes from `schema`.
+- `page:` replaces the schema form with a custom TSX or MDX page. The page submits with `host.emit("submit", values)` and cancels with `host.emit("cancel")`.
+- `runtime:` picks the runtime: `clicky-ui` (the default, the stock page runtime), `facet`, `facet@<version>`, or a runtime folder. `gavel fixtures --facet-runtime <selector>` overrides it for every step.
+
+`page` and every `ref` are paths relative to the fixture file's directory. gavel reads them when the form is asked and sends them with the prompt, keyed by those paths. An absolute path, or one that escapes the fixture directory with `..`, fails the step before it asks.
+
+The answer is validated against `schema` however it was rendered, so a page that submits an invalid answer is refused like any other.
+
+A terminal cannot run a page runtime. There, a form with only `x-clicky-extensions` asks as the plain schema form, and a form with `page:` fails with `form "<title>" has a custom page, which needs the UI: run with --ui`.
+
 ## Params
 
 Front-matter, or a YAML fixture's top level, may declare `params:` as an object JSON Schema. It becomes a leading form step with the id `params`, so `{{.params.x}}` and CEL `params.x` read its answers. Values come from `--param key=value` (repeatable), `--params file.yaml`, or a UI rerun request's `params`. They are typed by the schema and filled with its defaults. When they satisfy the schema the step resolves without asking. Otherwise it asks with the gathered values pre-filled. A run [resumed from a step](/docs/fixture-step-policies#rerun-from-a-step) starts from the earlier run's answers.

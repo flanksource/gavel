@@ -117,7 +117,9 @@ func KindFor(step string) (string, error) {
 // Store is one open record store.
 type Store struct {
 	location Location
-	results  *recordresults.Results
+	// path is the store's directory, absolute: its key among the shared ones.
+	path    string
+	results *recordresults.Results
 
 	mu sync.Mutex
 	// claims is the step each kind records, so two steps whose ids sanitise
@@ -126,24 +128,129 @@ type Store struct {
 }
 
 // Open opens the store at location, creating it the first time; another
-// process holding it is shared with through its elected owner.
+// process holding it is shared with through its elected owner, and another
+// open of it in this process shares its results (see share).
 func Open(location Location) (*Store, error) {
 	if err := location.Validate(); err != nil {
 		return nil, err
 	}
+	path, err := filepath.Abs(location.Path())
+	if err != nil {
+		return nil, fmt.Errorf("record store %s: %w", location.Path(), err)
+	}
+	results, err := share(path, location.StoreName())
+	if err != nil {
+		return nil, err
+	}
+	return &Store{location: location, path: path, results: results, claims: map[string]string{}}, nil
+}
+
+// Served is a store opened to serve the kinds its steps recorded, for as long
+// as Close is not called.
+type Served struct {
+	// Registry serves every recorded kind as records/<kind>, and resolves the
+	// store's read-only connection.
+	Registry *recordresults.Registry
+	path     string
+}
+
+// Close releases the served store.
+func (s *Served) Close() error { return unshare(s.path) }
+
+// OpenServed opens the store at path — a Ref's path, an absolute
+// <work dir>/Dir/<store> — to serve what its steps recorded, sharing the
+// results of every other open of it in this process: the run recording into
+// it stays its writer. A store that is not there is os.ErrNotExist: serving
+// never creates one.
+func OpenServed(path string) (*Served, error) {
+	store := filepath.Base(path)
+	switch {
+	case !filepath.IsAbs(path):
+		return nil, fmt.Errorf("record store %s: serving needs an absolute path", path)
+	case filepath.Base(filepath.Dir(path)) != filepath.Base(Dir) || filepath.Base(filepath.Dir(filepath.Dir(path))) != filepath.Dir(Dir):
+		return nil, fmt.Errorf("record store %s is not a store directory under %s", path, Dir)
+	case !storeNamePattern.MatchString(store):
+		return nil, fmt.Errorf("record store name %q must be 1-100 characters of A-Z a-z 0-9 . _ - starting with a letter or digit", store)
+	}
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("record store %s: %w", path, err)
+	}
+	results, err := share(path, store)
+	if err != nil {
+		return nil, err
+	}
+	return &Served{Registry: results.Registry, path: path}, nil
+}
+
+// shared is the open results of each store directory in this process. Two
+// opens of one directory must share them: commons-db shares the sqlite file of
+// a path within a process, resolving kinds through the schemas of whichever
+// open came first, so a second Results would record kinds the file never
+// learns of.
+var (
+	sharedMu sync.Mutex
+	shared   = map[string]*sharedResults{}
+)
+
+type sharedResults struct {
+	results *recordresults.Results
+	refs    int
+}
+
+// share is the results of the store at path, an absolute path, opened on
+// first use with every kind its steps recorded before served (RecordedKinds).
+func share(path, name string) (*recordresults.Results, error) {
+	if !filepath.IsAbs(path) {
+		return nil, fmt.Errorf("record store %s: share needs an absolute path", path)
+	}
+	sharedMu.Lock()
+	defer sharedMu.Unlock()
+	if entry, ok := shared[path]; ok {
+		entry.refs++
+		return entry.results, nil
+	}
 	results, err := recordresults.Open(recordresults.OpenOptions{
-		Prefix: ConnectionName, ConnectionName: location.StoreName(), Build: "gavel",
-		Settings: recordstore.Settings{Backend: recordstore.BackendSQLite, Dir: location.Path(), TTL: ttl},
+		Prefix: ConnectionName, ConnectionName: name, Build: "gavel", RecordedKinds: true,
+		Settings: recordstore.Settings{Backend: recordstore.BackendSQLite, Dir: path, TTL: ttl},
 		Register: func(*recordresults.Registry) error { return nil },
 	})
 	if err != nil {
-		return nil, fmt.Errorf("open record store %s: %w", location.Path(), err)
+		return nil, fmt.Errorf("open record store %s: %w", path, err)
 	}
-	return &Store{location: location, results: results, claims: map[string]string{}}, nil
+	shared[path] = &sharedResults{results: results, refs: 1}
+	return results, nil
+}
+
+// unshare drops one reference to the results of path, closing them with the
+// last.
+func unshare(path string) error {
+	sharedMu.Lock()
+	defer sharedMu.Unlock()
+	entry, ok := shared[path]
+	if !ok {
+		return fmt.Errorf("record store %s is not open", path)
+	}
+	if entry.refs--; entry.refs > 0 {
+		return nil
+	}
+	delete(shared, path)
+	return entry.results.Close()
 }
 
 // Location is where the store was opened.
 func (s *Store) Location() Location { return s.location }
+
+// Path is the store's directory, absolute.
+func (s *Store) Path() string { return s.path }
+
+// Rows is the lazy `.rows` of what step recorded into this store as ref.
+func (s *Store) Rows(step string, ref Ref) (*Rows, error) {
+	if ref.Path != s.path {
+		return nil, fmt.Errorf("step %q recorded its rows into the record store %s, not %s, which this run records into: resume into that store (a named store, `records: <name>` or --records <name>) to read them",
+			step, ref.Path, s.path)
+	}
+	return NewRows(step, ref, s.results.Backend), nil
+}
 
 // Stream is the stream this run records kind under.
 func (s *Store) Stream(kind string) string { return s.location.Run + ":" + kind }
@@ -175,7 +282,7 @@ func (s *Store) Connection(ctx dbcontext.Context) (*models.Connection, error) {
 }
 
 // Close releases the store.
-func (s *Store) Close() error { return s.results.Close() }
+func (s *Store) Close() error { return unshare(s.path) }
 
 // Prune removes every per-run store under workDir's Dir but the newest keep,
 // newest by name (a run's name starts with its start time). Named stores are
