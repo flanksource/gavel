@@ -14,6 +14,7 @@ import (
 
 	rpchttp "github.com/flanksource/clicky/rpc/http"
 	"github.com/flanksource/gavel/editor/preview"
+	"github.com/flanksource/gavel/pageruntime"
 	"github.com/flanksource/gavel/projects"
 )
 
@@ -71,31 +72,8 @@ func (s *Store) Preview(id string) (PreviewContext, error) {
 	if err != nil {
 		return PreviewContext{}, err
 	}
-	result := PreviewContext{Page: page, Paths: []string{}, Dependencies: map[string]string{}}
-	err = filepath.WalkDir(root, func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			if name != root && (strings.HasPrefix(entry.Name(), ".") || entry.Name() == "node_modules" || entry.Name() == "dist") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if entry.Type()&os.ModeSymlink != 0 || strings.HasPrefix(entry.Name(), ".") {
-			return nil
-		}
-		switch strings.ToLower(filepath.Ext(name)) {
-		case ".ts", ".tsx", ".js", ".jsx", ".mjs", ".md", ".mdx", ".css", ".json", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".woff", ".woff2", ".ttf":
-			rel, err := filepath.Rel(root, name)
-			if err != nil {
-				return err
-			}
-			result.Paths = append(result.Paths, filepath.ToSlash(rel))
-		}
-		return nil
-	})
-	if err != nil {
+	result := PreviewContext{Page: page, Dependencies: map[string]string{}}
+	if result.Paths, err = pageruntime.SourcePaths(root); err != nil {
 		return result, err
 	}
 	data, err := os.ReadFile(filepath.Join(root, "package.json"))
@@ -137,13 +115,13 @@ func (s *Server) previewContext(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	result.RuntimeOrigin = host.origin
-	if runtime := host.cache.Pinned; runtime != nil {
+	result.RuntimeOrigin = host.Origin
+	if runtime := host.Cache.Pinned; runtime != nil {
 		result.Runtime = runtime.Label()
 		result.RuntimeBuild = &runtime.Build
 	}
 	stop = rpchttp.Track(ctx, "dependencies")
-	err = host.resolve(ctx, result.Dependencies, query.Get("facet"))
+	err = host.Resolve(ctx, result.Dependencies, query.Get("facet"))
 	stop()
 	respond(w, result, err)
 }

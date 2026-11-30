@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/flanksource/gavel/editor/preview"
+	"github.com/flanksource/gavel/pageruntime"
+	"github.com/flanksource/gavel/pageruntime/runtimetest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -24,10 +26,10 @@ var _ = Describe("pinned editor preview", func() {
 				"example-components":     "2.0.0",
 			},
 		}
-		host := &previewHost{cache: &preview.Cache{Pinned: runtime}}
-		server := &Server{previews: &previewSessions{options: PreviewOptions{Runtime: "clicky-ui"}, defaultHost: host}}
+		host := &pageruntime.Host{Cache: &preview.Cache{Pinned: runtime}}
+		server := &Server{previews: &pageruntime.Sessions{Pinned: "clicky-ui", Default: host}}
 		deps := map[string]string{"@flanksource/facet": "0.0.1", "example-components": "1.0.0", "unavailable": "*"}
-		Expect(host.resolve(GinkgoT().Context(), deps, "0.0.2")).To(Succeed())
+		Expect(host.Resolve(GinkgoT().Context(), deps, "0.0.2")).To(Succeed())
 		Expect(deps).To(Equal(runtime.Versions))
 		response := httptest.NewRecorder()
 		server.previewCatalog(response, httptest.NewRequest(http.MethodGet, "/api/preview/runtimes?refresh=1", nil))
@@ -43,8 +45,9 @@ var _ = Describe("installed editor previews", func() {
 		cache := GinkgoT().TempDir()
 		GinkgoT().Setenv("FACET_CACHE_DIR", cache)
 		const earlier, latest = "facet@2.0.0", "reports@1.0.0"
-		writePreviewRuntime(cache, "facet", "2.0.0", "579fe4e5-c9e1-493d-9199-96d8effc4413", "2026-11-16T10:00:00Z")
-		writePreviewRuntime(cache, "reports", "1.0.0", "679fe4e5-c9e1-493d-9199-96d8effc4413", "2026-11-17T10:00:00Z")
+		runtimetest.Install(cache, runtimetest.NamedRuntime{Name: "facet", Version: "2.0.0", ID: "579fe4e5-c9e1-493d-9199-96d8effc4413", BuiltAt: "2026-11-16T10:00:00Z"})
+		runtimetest.Install(cache, runtimetest.NamedRuntime{Name: "reports", Version: "1.0.0", ID: "679fe4e5-c9e1-493d-9199-96d8effc4413", BuiltAt: "2026-11-17T10:00:00Z",
+			Git: map[string]any{"commit": "0123456789abcdef0123456789abcdef01234567", "dirty": true}})
 		page := filepath.Join(GinkgoT().TempDir(), "Report.tsx")
 		Expect(os.WriteFile(page, []byte("export default () => null"), 0600)).To(Succeed())
 		store, err := NewStore(StoreOptions{Paths: []string{page}})
@@ -102,31 +105,3 @@ var _ = Describe("installed editor previews", func() {
 		}
 	})
 })
-
-func writePreviewRuntime(cache, name, version, id, builtAt string) {
-	root := filepath.Join(cache, "named-runtimes", name)
-	build := filepath.Join(root, version, id)
-	writeJSON := func(path string, value any) {
-		data, err := json.Marshal(value)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(os.WriteFile(path, data, 0600)).To(Succeed())
-	}
-	packages := map[string]any{}
-	for _, name := range []string{"@flanksource/facet", "@flanksource/clicky-ui"} {
-		path := filepath.Join("node_modules", name)
-		pkg := filepath.Join(build, path)
-		dist := filepath.Join(pkg, "dist", "runtime")
-		Expect(os.MkdirAll(dist, 0700)).To(Succeed())
-		writeJSON(filepath.Join(pkg, "package.json"), map[string]string{"name": name, "version": version})
-		for _, file := range []string{"importmap.json", "barrels.json"} {
-			writeJSON(filepath.Join(dist, file), map[string]string{})
-		}
-		packages[name+"@"+version] = map[string]any{"name": name, "version": version, "path": filepath.ToSlash(path), "direct": true}
-	}
-	manifest := map[string]any{"name": name, "version": version, "id": id, "schema": 1, "browserPackages": packages, "builtAt": builtAt}
-	if name == "reports" {
-		manifest["git"] = map[string]any{"commit": "0123456789abcdef0123456789abcdef01234567", "dirty": true}
-	}
-	writeJSON(filepath.Join(build, "facet-runtime.json"), manifest)
-	writeJSON(filepath.Join(root, "index.json"), []map[string]string{{"version": version, "id": id, "builtAt": builtAt}})
-}

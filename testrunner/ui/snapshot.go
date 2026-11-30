@@ -38,6 +38,10 @@ type SnapshotMetadata struct {
 	// SavedRun is the id the run was saved under (snapshots.SavePerRun), which
 	// --from-run reads; empty until it is.
 	SavedRun string `json:"saved_run,omitempty"`
+	// SavedRunPath is where SavedRun was written: the run snapshot's file, or
+	// its blob URL when the workspace stores runs remotely. Copied briefs and
+	// AI prompts cite it as the run's full results.
+	SavedRunPath string `json:"saved_run_path,omitempty"`
 	// Rerun is what a copied command rerunning a step of the run starts with.
 	Rerun *fixtures.RerunBase `json:"rerun,omitempty"`
 }
@@ -53,12 +57,15 @@ type SnapshotStatus struct {
 	LintRun bool `json:"lint_run,omitempty"`
 	// Traces is the run's trace store as the UI reaches it; nil when the run
 	// kept none.
-	Traces            *TracesStatus `json:"traces,omitempty"`
-	StopSupported     bool          `json:"stop_supported,omitempty"`
-	LintFixSupported  bool          `json:"lint_fix_supported,omitempty"`
-	TestEditSupported bool          `json:"test_edit_supported"`
-	Stopped           bool          `json:"stopped,omitempty"`
-	StopMessage       string        `json:"stop_message,omitempty"`
+	Traces *TracesStatus `json:"traces,omitempty"`
+	// Records are the record stores a step's detail pane opened, by name,
+	// each served read-only at RecordsMount/<store>.
+	Records           map[string]RecordStore `json:"records,omitempty"`
+	StopSupported     bool                   `json:"stop_supported,omitempty"`
+	LintFixSupported  bool                   `json:"lint_fix_supported,omitempty"`
+	TestEditSupported bool                   `json:"test_edit_supported"`
+	Stopped           bool                   `json:"stopped,omitempty"`
+	StopMessage       string                 `json:"stop_message,omitempty"`
 }
 
 type Snapshot struct {

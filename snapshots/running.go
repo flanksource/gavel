@@ -212,7 +212,11 @@ func SavePerRun(workDir string, snap *testui.Snapshot, started time.Time, label 
 	}); err != nil {
 		return "", err
 	}
-	return Location(workDir, name), nil
+	location := Location(workDir, name)
+	if snap.Metadata != nil {
+		snap.Metadata.SavedRunPath = location
+	}
+	return location, nil
 }
 
 // UpdatePerRun persists an in-flight run under its existing run ID, compressing it once it settles.

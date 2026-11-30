@@ -13,6 +13,7 @@ import (
 	"github.com/flanksource/commons/properties"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/internal/yamldiag"
+	"github.com/flanksource/gavel/pageruntime/pageexport"
 	"github.com/flanksource/gavel/processruntime"
 	"github.com/flanksource/gavel/verify"
 	"github.com/flanksource/gavel/workspace"
@@ -129,12 +130,21 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 		Profile:        fixturesProfile,
 		Limits:         limits,
 		Records:        fixturesRecords,
+		FacetRuntime:   fixturesFacetRuntime,
 		Display: lo.ToPtr(fixtures.DisplayOptionsForVerbosity(clicky.Flags.LevelCount, fixtures.DisplayOptions{
 			ShowPassed: fixturesShowPassed,
 			ShowStdout: fixtures.ParseOutputMode(fixturesShowStdout),
 			ShowStderr: fixtures.ParseOutputMode(fixturesShowStderr),
 		}, cmd.Flags().Changed("show-stdout"), cmd.Flags().Changed("show-stderr"))),
 	}
+	pageRuntime, err := pageRuntimeOptions(wd)
+	if err != nil {
+		return err
+	}
+	// Chrome and the runtime hosts start on the first runtime-mode export only.
+	exporter := pageexport.New(pageRuntime)
+	defer func() { runError = errors.Join(runError, exporter.Close()) }()
+	runnerOpts.PageExporter = exporter
 	runOpts, detach := fixtureUIRunOptions(fixtureUIRunRequest{Runner: &runnerOpts, UI: fixturesUI, Resume: resumed.Resume, Command: command})
 	runOpts.Dirs = dirs
 	if fixturesUI.UI {

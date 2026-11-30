@@ -23,6 +23,7 @@ import (
 	"github.com/flanksource/gavel/internal/fileread"
 	"github.com/flanksource/gavel/linters"
 	jsonlint "github.com/flanksource/gavel/linters/json"
+	"github.com/flanksource/gavel/pageruntime"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/verify"
@@ -50,7 +51,7 @@ type LintRun struct {
 type Server struct {
 	PreviewAssets  fs.FS
 	PreviewLocal   map[string]string
-	previews       *previewSessions
+	previews       *pageruntime.Sessions
 	Comments       http.Handler
 	CommentService func(context.Context) (*comments.Service, error)
 	Store          *Store

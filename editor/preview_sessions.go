@@ -2,12 +2,11 @@ package editor
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"slices"
-	"sync"
+	"io/fs"
+	"net/http"
 
-	"github.com/flanksource/gavel/editor/preview"
+	"github.com/flanksource/gavel/pageruntime"
 )
 
 type PreviewOptions struct {
@@ -17,72 +16,28 @@ type PreviewOptions struct {
 	Runtime    string
 }
 
-type previewSessions struct {
-	options     PreviewOptions
-	installed   []string
-	defaultHost *previewHost
-
-	mu sync.Mutex
-	// Each build has its own origin so its browser worker keeps a single package profile.
-	hosts map[string]*previewHost
-}
-
 func (s *Server) StartPreview(ctx context.Context, opts PreviewOptions) (func() error, error) {
-	var installed []string
-	selector := opts.Runtime
-	if selector == "" && len(s.PreviewLocal) == 0 {
+	assets := s.PreviewAssets
+	if assets == nil {
 		var err error
-		installed, err = preview.ListNamedRuntimes(opts.Directory)
-		if err != nil {
-			return nil, fmt.Errorf("list installed Facet runtimes: %w", err)
-		}
-		if len(installed) != 0 {
-			selector = installed[0]
+		if assets, err = fs.Sub(s.Assets, "page-runtime"); err != nil {
+			return nil, fmt.Errorf("embedded browser runtime missing: %w", err)
 		}
 	}
-	host, err := s.startPreviewHost(ctx, opts, selector)
+	sessions, err := pageruntime.StartSessions(ctx, pageruntime.Options{
+		HostOrigin: opts.HostOrigin, CacheRoot: opts.CacheRoot, Directory: opts.Directory,
+		Local: s.PreviewLocal, Assets: assets, Sources: http.HandlerFunc(s.Store.previewSource),
+	}, opts.Runtime)
 	if err != nil {
 		return nil, err
 	}
-	sessions := &previewSessions{options: opts, installed: installed, defaultHost: host, hosts: map[string]*previewHost{selector: host}}
 	s.previews = sessions
-	return sessions.close, nil
+	return sessions.Close, nil
 }
 
-func (s *Server) selectPreview(ctx context.Context, selector string) (*previewHost, error) {
-	sessions := s.previews
-	if sessions == nil {
+func (s *Server) selectPreview(ctx context.Context, selector string) (*pageruntime.Host, error) {
+	if s.previews == nil {
 		return nil, fmt.Errorf("browser runtime is not started")
 	}
-	sessions.mu.Lock()
-	defer sessions.mu.Unlock()
-	if sessions.hosts == nil {
-		return nil, fmt.Errorf("browser runtime is closed")
-	}
-	if selector == "" || sessions.options.Runtime != "" {
-		return sessions.defaultHost, nil
-	}
-	if host, ok := sessions.hosts[selector]; ok {
-		return host, nil
-	}
-	if !slices.Contains(sessions.installed, selector) {
-		return nil, fmt.Errorf("Facet runtime %q is unavailable in this editor session", selector)
-	}
-	host, err := s.startPreviewHost(ctx, sessions.options, selector)
-	if err != nil {
-		return nil, err
-	}
-	sessions.hosts[selector] = host
-	return host, nil
-}
-
-func (s *previewSessions) close() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var err error
-	for _, host := range s.hosts {
-		err = errors.Join(err, host.close())
-	}
-	s.hosts = nil
-	return err
+	return s.previews.Select(ctx, selector)
 }

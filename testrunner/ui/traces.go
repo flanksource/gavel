@@ -139,9 +139,11 @@ func reopenTraces(run TraceRun) (*servedTraces, error) {
 	return &servedTraces{handler: handler, close: closeStore}, nil
 }
 
-// CloseTraces closes the stores ReopenTraces opened and stops serving them;
-// a MultiServer calls it as it evicts the run.
+// CloseTraces closes the stores ReopenTraces opened, and the record stores a
+// detail pane opened (closeRecords), and stops serving them; a MultiServer
+// calls it as it evicts the run.
 func (s *Server) CloseTraces() error {
+	recordsErr := s.closeRecords()
 	s.mu.Lock()
 	var errs []error
 	for runID, served := range s.traceRuns {
@@ -153,7 +155,7 @@ func (s *Server) CloseTraces() error {
 	}
 	s.mu.Unlock()
 	s.notify()
-	return errors.Join(errs...)
+	return errors.Join(append(errs, recordsErr)...)
 }
 
 // SetQueryApp attaches query pages while the trace store keeps serving its API.

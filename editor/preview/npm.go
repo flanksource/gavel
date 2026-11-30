@@ -9,6 +9,7 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -140,8 +141,27 @@ func (c *Cache) Metadata(ctx context.Context, request MetadataRequest) (Metadata
 	return result, err
 }
 
+// Resolve picks the highest version of name matching constraint (or a dist-tag).
+// Cached metadata that has no match is refreshed once from the registry, so a
+// release published after the cache was filled resolves.
 func (c *Cache) Resolve(ctx context.Context, name, constraint string) (Manifest, error) {
-	metadata, err := c.Metadata(ctx, MetadataRequest{Name: name})
+	manifest, err := c.resolve(ctx, MetadataRequest{Name: name}, constraint)
+	var missing *noMatchError
+	if errors.As(err, &missing) && c.Pinned == nil && c.Local[name] == "" {
+		return c.resolve(ctx, MetadataRequest{Name: name, Refresh: true}, constraint)
+	}
+	return manifest, err
+}
+
+type noMatchError struct{ name, constraint string }
+
+func (e *noMatchError) Error() string {
+	return fmt.Sprintf("%s: no version matches %s", e.name, e.constraint)
+}
+
+func (c *Cache) resolve(ctx context.Context, request MetadataRequest, constraint string) (Manifest, error) {
+	name := request.Name
+	metadata, err := c.Metadata(ctx, request)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -160,7 +180,7 @@ func (c *Cache) Resolve(ctx context.Context, name, constraint string) (Manifest,
 		}
 	}
 	if chosen == nil {
-		return Manifest{}, fmt.Errorf("%s: no version matches %s", name, constraint)
+		return Manifest{}, &noMatchError{name: name, constraint: constraint}
 	}
 	return metadata.Versions[chosen.String()], nil
 }

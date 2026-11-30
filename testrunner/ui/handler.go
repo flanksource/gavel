@@ -20,6 +20,7 @@ import (
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/fixtures/kinds/lookup"
 	"github.com/flanksource/gavel/linters"
+	"github.com/flanksource/gavel/pageruntime"
 	"github.com/flanksource/gavel/testrunner/bench"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	"github.com/flanksource/gavel/traces"
@@ -50,6 +51,8 @@ type Server struct {
 	updated   sse.Notifier
 	gitRoot   string
 	traceRuns map[string]*servedTraces
+	// recordStores are the record stores served at RecordsMount, by name.
+	recordStores map[string]*servedRecords
 	// processSessions are the running process capture's sessions, nil once
 	// the run ended.
 	processSessions *traces.ProcessSessions
@@ -79,6 +82,8 @@ type Server struct {
 	identify    func(*http.Request) string
 	// connectionDir is where the connection pickers read the catalog from.
 	connectionDir string
+	// pageRuntime are the runtime hosts PageRuntimeMount starts (SetPageRuntime).
+	pageRuntime *pageruntime.Pool
 }
 
 func NewServer() *Server {
@@ -98,7 +103,7 @@ func (s *Server) BeginRun(kind string) {
 	meta.Kind = kind
 	meta.Started = time.Now().UTC()
 	meta.Ended = time.Time{}
-	meta.SavedRun = ""
+	meta.SavedRun, meta.SavedRunPath = "", ""
 	s.done = false
 	s.fixtureBenchmark = nil
 	s.replayed = false
@@ -156,12 +161,13 @@ func (s *Server) SetRerunBase(base *fixtures.RerunBase) {
 }
 
 // SetSavedRun records the id the current run was saved under, which a copied
-// rerun command names.
-func (s *Server) SetSavedRun(runID string) {
+// rerun command names, and where it was written, which copied briefs cite.
+func (s *Server) SetSavedRun(runID, path string) {
 	defer s.notify()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.ensureMetadataLocked().SavedRun = runID
+	meta := s.ensureMetadataLocked()
+	meta.SavedRun, meta.SavedRunPath = runID, path
 }
 
 // SetRunFrameworks records which test frameworks the run scheduled.
@@ -416,6 +422,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/tests/stream", s.handleSSE)
 	mux.HandleFunc(QueryMount, s.handleTraces)
 	mux.HandleFunc(QueryMount+"/", s.handleTraces)
+	mux.HandleFunc(RecordsMount+"/", s.handleRecords)
 	mux.HandleFunc("/api/rerun", s.handleRerun)
 	mux.HandleFunc("/api/rerun/stream", s.handleRerunStream)
 	mux.HandleFunc("/api/rerun/command", s.handleRerunCommand)
@@ -430,6 +437,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/lint/fix", s.handleLintFix)
 	mux.HandleFunc("/api/tests/edit", s.handleTestEdit)
 	mux.HandleFunc("/api/file", s.handleFileSource)
+	mux.HandleFunc("GET "+PageRuntimeMount, s.handlePageRuntime)
+	mux.HandleFunc("GET "+StepFilesMount, s.handleStepFile)
 	mux.HandleFunc("/api/benchmarks", s.handleBenchJSON)
 	// Prompt lint results name the Captain prompt run producing them; the run and
 	// its transcript are Captain's to serve and follow.
@@ -613,6 +622,7 @@ func (s *Server) snapshotWithTasks(taskTests []parsers.Test, taskRunning bool) S
 			Running:           running,
 			LintRun:           s.lintRun,
 			Traces:            s.tracesStatusLocked(),
+			Records:           s.recordsStatusLocked(),
 			StopSupported:     s.stopFn != nil,
 			LintFixSupported:  s.lintFixFn != nil,
 			TestEditSupported: s.testEditSupportedLocked(),

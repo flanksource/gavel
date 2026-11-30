@@ -32,6 +32,7 @@ var (
 	fixturesMaxSQLQueries   int
 	fixturesMaxSlowSQL      int
 	fixturesRecords         string
+	fixturesFacetRuntime    string
 )
 
 var fixturesCmd = &cobra.Command{
@@ -478,5 +479,6 @@ func init() {
 	fixturesCmd.Flags().IntVar(&fixturesMaxSQLQueries, "max-sql-queries", 0, "Fail fixtures exceeding this SQL statement count")
 	fixturesCmd.Flags().IntVar(&fixturesMaxSlowSQL, "max-slow-sql", 0, "Fail fixtures exceeding this slow SQL statement count")
 	fixturesCmd.Flags().StringVar(&fixturesRecords, "records", "", "Record query steps' rows into the named record store .gavel/records/<name>, over each fixture's records:, so a re-run reopens it (default each run's own store)")
+	fixturesCmd.Flags().StringVar(&fixturesFacetRuntime, "facet-runtime", "", "Page runtime for every form page and facet runtime-mode step, over each step's runtime: (clicky-ui, facet, facet@<version> or a runtime folder)")
 	rootCmd.AddCommand(fixturesCmd)
 }

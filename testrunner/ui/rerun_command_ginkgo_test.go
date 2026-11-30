@@ -31,7 +31,7 @@ var _ = Describe("GET /api/rerun/command", func() {
 	It("names the saved run and the step, quoted for a shell in the run's directory", func() {
 		server := testui.NewServer()
 		server.SetRerunBase(base)
-		server.SetSavedRun(runID)
+		server.SetSavedRun(runID, "/work/my repo/.gavel/"+runID+".json")
 
 		response := get(server, query)
 
@@ -56,7 +56,11 @@ var _ = Describe("GET /api/rerun/command", func() {
 		Expect(strings.TrimSpace(response.Body.String())).To(ContainSubstring(reason))
 	},
 		Entry("before the run is saved", func(s *testui.Server) { s.SetRerunBase(base) }, query, http.StatusConflict, "not saved yet"),
-		Entry("once a rerun starts", func(s *testui.Server) { s.SetRerunBase(base); s.SetSavedRun(runID); s.BeginRun("rerun") }, query, http.StatusConflict, "not saved yet"),
+		Entry("once a rerun starts", func(s *testui.Server) {
+			s.SetRerunBase(base)
+			s.SetSavedRun(runID, "/work/my repo/.gavel/"+runID+".json")
+			s.BeginRun("rerun")
+		}, query, http.StatusConflict, "not saved yet"),
 		Entry("for a run without fixtures", func(*testui.Server) {}, query, http.StatusNotImplemented, "no rerun command"),
 		Entry("without a step", func(s *testui.Server) { s.SetRerunBase(base) }, url.Values{"fixture": {fixture}}, http.StatusBadRequest, "required"),
 	)

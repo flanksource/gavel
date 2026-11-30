@@ -1,0 +1,48 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>gavel page export</title><link rel="icon" href="data:,"></head>
+<body>
+<script>
+// Drives one page-runtime frame over the page-runtime-v1 bridge, the host half
+// PageFrame implements: open on connect, theme and data on boot, then an html
+// export once the frame reports ready. Embedded same-origin-local.
+window.gavelExport = (open, data, timeoutMs) => new Promise((resolve, reject) => {
+  const origin = location.origin;
+  const session = crypto.randomUUID();
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-modals");
+  frame.style.cssText = "width:1280px;height:1800px;border:0";
+  let opened = false;
+  let exportId;
+  const finish = (settle, value) => { clearTimeout(timer); removeEventListener("message", receive); frame.remove(); settle(value); };
+  const timer = setTimeout(() => finish(reject, new Error(`page export timed out after ${timeoutMs}ms`)), timeoutMs);
+  const send = (message, id) => frame.contentWindow.postMessage({ bridge: "page-runtime-v1", session, ...(id ? { id } : {}), message }, origin);
+  function receive(event) {
+    if (event.origin !== origin || event.source !== frame.contentWindow) return;
+    const envelope = event.data;
+    if (!envelope || envelope.bridge !== "page-runtime-v1" || envelope.session !== session) return;
+    const message = envelope.message;
+    if (message.type === "error") {
+      const { phase, message: text, file, line } = message.error;
+      finish(reject, new Error(`${phase}: ${text} (${file}${line ? ":" + line : ""})`));
+    } else if (message.type === "status" && (message.state === "connecting" || (message.state === "booting" && !opened))) {
+      opened = true;
+      send({ type: "open", ...open });
+    } else if (message.type === "status" && message.state === "booting") {
+      send({ type: "theme", theme: "light", density: "comfortable" });
+      send({ type: "data", data });
+    } else if (message.type === "status" && message.state === "ready" && !exportId) {
+      exportId = crypto.randomUUID();
+      send({ type: "export", format: "html" }, exportId);
+    } else if (message.type === "snapshot" && envelope.re === exportId) {
+      finish(resolve, message.html);
+    }
+  }
+  addEventListener("message", receive);
+  document.body.append(frame);
+  const params = new URLSearchParams({ session, host: origin, origin: "same-origin-local" });
+  frame.src = `${origin}/frame/${open.page.split("/").map(encodeURIComponent).join("/")}#${params}`;
+});
+</script>
+</body>
+</html>
