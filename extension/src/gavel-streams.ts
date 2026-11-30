@@ -1,4 +1,5 @@
-import { createEventHub, type EventSourceFactory } from "@flanksource/clicky-ui/hooks";
+import type { EventSourceFactory } from "@flanksource/clicky-ui/hooks";
+import { sharedHub } from "./shared-hub";
 
 /**
  * The panel's SSE transport. Gavel serves browser streams only through its
@@ -20,7 +21,11 @@ export function gavelStreams({ server, hub }: { server: string; hub: EventSource
   };
 }
 
-/** One hub connection to the gavel server's events endpoint. Its build id is unknown here, so it never reloads the panel. */
+/**
+ * The panel's streams on the gavel server, carried by the extension's shared hub worker: one
+ * connection to the server's events endpoint for every panel in every tab. Its build id is
+ * unknown here, so it never reloads the panel.
+ */
 export function gavelEventHub(server: string): EventSourceFactory {
-  return gavelStreams({ server, hub: createEventHub({ url: new URL("/api/events", server).href }) });
+  return gavelStreams({ server, hub: sharedHub(server) });
 }

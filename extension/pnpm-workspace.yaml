@@ -1,7 +1,7 @@
 allowBuilds:
   "@flanksource/clicky-ui": true
-  esbuild: set this to true or false
-  sharp: set this to true or false
+  esbuild: true
+  sharp: true
 minimumReleaseAgeExclude:
   - '@flanksource/clicky-ui@0.3.60 || 0.3.75 || 0.3.80'
   - '@flanksource/page-runtime@0.1.1'

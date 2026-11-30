@@ -12,14 +12,14 @@ export function useDeliveryMentionables(client: GavelClient, page: PageRef | und
   const title = page?.title;
   useEffect(() => {
     if (!url || title === undefined) return;
-    let current = true;
-    client.mentionables({ url, title }).then(
-      items => { if (current) setState({ url, items }); },
+    const controller = new AbortController();
+    client.mentionables({ url, title }, { signal: controller.signal }).then(
+      items => { if (!controller.signal.aborted) setState({ url, items }); },
       (cause: unknown) => {
-        if (current) setState({ url, items: [], error: cause instanceof Error ? cause.message : String(cause) });
+        if (!controller.signal.aborted) setState({ url, items: [], error: cause instanceof Error ? cause.message : String(cause) });
       },
     );
-    return () => { current = false; };
+    return () => controller.abort();
   }, [client, url, title, refresh]);
   return state?.url === url ? state : undefined;
 }
@@ -41,15 +41,15 @@ export function useDeliveryPreview(options: {
   const key = JSON.stringify([url, sessionId, body, mentionId, explicitSessionId, revision]);
   useEffect(() => {
     if (!url || title === undefined) return;
-    let current = true;
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
       const delivery: CreateDeliveryChoice = { ...(sessionId ? { defaultSessionId: sessionId } : {}), ...(mentionId ? { mentionId } : {}) };
-      client.previewDelivery({ page: { url, title }, ...(explicitSessionId ? { deliver: { kind: "session", sessionId: explicitSessionId } } : { delivery }), ...(body ? { body } : {}) }).then(
-        preview => { if (current) setState({ key, preview }); },
-        (cause: unknown) => { if (current) setState({ key, error: cause instanceof Error ? cause.message : String(cause) }); },
+      client.previewDelivery({ page: { url, title }, signal: controller.signal, ...(explicitSessionId ? { deliver: { kind: "session", sessionId: explicitSessionId } } : { delivery }), ...(body ? { body } : {}) }).then(
+        preview => { if (!controller.signal.aborted) setState({ key, preview }); },
+        (cause: unknown) => { if (!controller.signal.aborted) setState({ key, error: cause instanceof Error ? cause.message : String(cause) }); },
       );
     }, body ? 250 : 0);
-    return () => { current = false; window.clearTimeout(timer); };
+    return () => { controller.abort(); window.clearTimeout(timer); };
   }, [client, key, url, title, sessionId, body, mentionId, explicitSessionId, signal]);
   return state?.key === key ? state : {};
 }

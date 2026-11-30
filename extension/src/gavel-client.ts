@@ -99,34 +99,42 @@ export function screenshotBase64(dataUrl: string): string {
   return data;
 }
 
-/** Incremental server-sent events parser; `push` accepts arbitrary chunk boundaries. */
-export function parseSse(onEvent: (event: { id: string; event: string; data: string }) => void): (chunk: string) => void {
-  let buffer = "";
-  return chunk => {
-    buffer += chunk;
-    for (;;) {
-      const end = /\r?\n\r?\n/.exec(buffer);
-      if (!end) return;
-      const block = buffer.slice(0, end.index);
-      buffer = buffer.slice(end.index + end[0].length);
-      let id = "";
-      let event = "message";
-      const data: string[] = [];
-      for (const line of block.split(/\r?\n/)) {
-        if (line === "" || line.startsWith(":")) continue;
-        const colon = line.indexOf(":");
-        const field = colon === -1 ? line : line.slice(0, colon);
-        const value = colon === -1 ? "" : line.slice(colon + 1).replace(/^ /, "");
-        if (field === "id") id = value;
-        else if (field === "event") event = value;
-        else if (field === "data") data.push(value);
-      }
-      if (data.length > 0) onEvent({ id, event, data: data.join("\n") });
-    }
-  };
+/** One `comment` frame of gavel's comment event feed. */
+export function parseEvent(data: string): GavelEvent {
+  const value: unknown = JSON.parse(data);
+  if (!value || typeof value !== "object" || typeof (value as GavelEvent).sequence !== "number" || typeof (value as GavelEvent).commentId !== "string")
+    throw new Error(`Gavel sent an invalid event: ${data}`);
+  return value as GavelEvent;
 }
 
 type ClientOptions = { server: string; project: string; fetch?: typeof fetch };
+type ReadOptions = { signal?: AbortSignal };
+
+/** How long any gavel request may take; a stalled server must surface as an error, not a request pending forever. */
+export const REQUEST_TIMEOUT_MS = 15_000;
+
+/**
+ * Sends one request to gavel and reads its whole body, failing when the exchange takes longer
+ * than REQUEST_TIMEOUT_MS. A caller's abort passes through as its AbortError.
+ */
+async function request(options: { url: URL; init?: RequestInit; fetch: typeof fetch; server: string }): Promise<{ status: number; text: string }> {
+  const { url, init = {}, server } = options;
+  const method = init.method ?? "GET";
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), REQUEST_TIMEOUT_MS);
+  const signal = init.signal ? AbortSignal.any([init.signal, timeout.signal]) : timeout.signal;
+  try {
+    const response = await options.fetch(url, { ...init, signal });
+    if (!response.ok) throw await failure(response, url, method);
+    return { status: response.status, text: await response.text() };
+  } catch (cause) {
+    if (cause instanceof GavelError || init.signal?.aborted) throw cause;
+    if (timeout.signal.aborted) throw new Error(`Gavel at ${server} did not answer ${method} ${url.pathname} within ${REQUEST_TIMEOUT_MS / 1000}s`);
+    throw new Error(`Cannot reach gavel at ${server} (${method} ${url.pathname}): ${String(cause)}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 async function failure(response: Response, url: URL, method: string): Promise<GavelError> {
   const text = await response.text();
@@ -142,9 +150,12 @@ async function failure(response: Response, url: URL, method: string): Promise<Ga
 
 export async function getGavelJson(options: { server: string; path: string; fetch?: typeof fetch }): Promise<{ url: URL; body: unknown }> {
   const url = new URL(options.path, options.server);
-  const response = await (options.fetch ?? fetch)(url);
-  if (!response.ok) throw await failure(response, url, "GET");
-  return { url, body: await response.json() };
+  const { status, text } = await request({ url, server: options.server, fetch: options.fetch ?? ((input, init) => fetch(input, init)) });
+  try {
+    return { url, body: JSON.parse(text) as unknown };
+  } catch {
+    throw new Error(`Gavel returned non-JSON from ${url.href} (HTTP ${status}): ${text}`);
+  }
 }
 
 /** The dashboard's project names, for choosing the scope comments are filed under. */
@@ -175,30 +186,27 @@ export class GavelClient {
     return url;
   }
 
-  private async send(url: URL, init: RequestInit = {}): Promise<Response> {
-    const method = init.method ?? "GET";
-    let response: Response;
-    try {
-      response = await this.fetcher(url, init);
-    } catch (cause) {
-      throw new Error(`Cannot reach gavel at ${this.server} (${method} ${url.pathname}): ${String(cause)}`);
-    }
-    if (!response.ok) throw await failure(response, url, method);
-    return response;
-  }
-
   private async json<T>(url: URL, init: RequestInit = {}): Promise<T> {
-    const response = await this.send(url, init.body && typeof init.body === "string" ? { ...init, headers: { "Content-Type": "application/json", ...init.headers } } : init);
-    const text = await response.text();
+    const { status, text } = await request({
+      url,
+      server: this.server,
+      fetch: this.fetcher,
+      init: init.body && typeof init.body === "string" ? { ...init, headers: { "Content-Type": "application/json", ...init.headers } } : init,
+    });
     try {
       return JSON.parse(text) as T;
     } catch {
-      throw new Error(`Gavel returned non-JSON from ${url.href} (HTTP ${response.status}): ${text}`);
+      throw new Error(`Gavel returned non-JSON from ${url.href} (HTTP ${status}): ${text}`);
     }
   }
 
-  private post<T>(path: string, body: unknown, method = "POST"): Promise<T> {
-    return this.json<T>(this.url(path), { method, body: JSON.stringify(body) });
+  private post<T>(path: string, body: unknown, options: { method?: string; signal?: AbortSignal } = {}): Promise<T> {
+    return this.json<T>(this.url(path), { method: options.method ?? "POST", body: JSON.stringify(body), ...(options.signal ? { signal: options.signal } : {}) });
+  }
+
+  /** The absolute URL of the scope's comment event feed from `after`, opened through the panel's event hub. */
+  eventsUrl(after: number): string {
+    return this.url("/events", { scope: this.scope, after: String(after) }).href;
   }
 
   /**
@@ -217,11 +225,11 @@ export class GavelClient {
   }
 
   /** Every comment on `page`, oldest first. */
-  async list(page: PageRef): Promise<StoredComment[]> {
+  async list(page: PageRef, options: ReadOptions = {}): Promise<StoredComment[]> {
     const target = pageTargetUri(this.scope, page);
     const comments: StoredComment[] = [];
     for (let offset = 0; ; offset += PAGE_SIZE) {
-      const result = await this.json<{ data: NativeComment[] }>(this.url("", { scope: this.scope, target, limit: String(PAGE_SIZE), offset: String(offset) }));
+      const result = await this.json<{ data: NativeComment[] }>(this.url("", { scope: this.scope, target, limit: String(PAGE_SIZE), offset: String(offset) }), options);
       if (!Array.isArray(result.data)) throw new Error("Gavel returned an invalid paged comments response");
       for (const row of result.data) comments.push(...project(row, { attachmentUrl: this.attachmentUrl }));
       if (result.data.length < PAGE_SIZE) return comments.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
@@ -295,8 +303,8 @@ export class GavelClient {
   }
 
   /** The scope's live sessions plus the managed sessions that have ended and can be resumed. */
-  async agentSessions(): Promise<GavelAgentSession[]> {
-    const sessions = await this.json<GavelAgentSession[]>(this.url("/agent-sessions", { scope: this.scope }));
+  async agentSessions(options: ReadOptions = {}): Promise<GavelAgentSession[]> {
+    const sessions = await this.json<GavelAgentSession[]>(this.url("/agent-sessions", { scope: this.scope }), options);
     if (!Array.isArray(sessions)) throw new Error("Gavel returned an invalid agent session list");
     return sessions;
   }
@@ -324,28 +332,28 @@ export class GavelClient {
     return session;
   }
 
-  async mentionables(page: PageRef): Promise<CommentMentionable[]> {
-    const items = await this.json<CommentMentionable[]>(this.url("/mentionables", { scope: this.scope, target: pageTargetUri(this.scope, page) }));
+  async mentionables(page: PageRef, options: ReadOptions = {}): Promise<CommentMentionable[]> {
+    const items = await this.json<CommentMentionable[]>(this.url("/mentionables", { scope: this.scope, target: pageTargetUri(this.scope, page) }), options);
     if (!Array.isArray(items)) throw new Error("Gavel returned an invalid mentionables list");
     return items;
   }
 
-  async previewDelivery(options: { page: PageRef; body?: string; deliver?: DeliverTarget; delivery?: CreateDeliveryChoice }): Promise<CreateDeliveryPreview> {
-    const { page, body, deliver, delivery } = options;
+  async previewDelivery(options: { page: PageRef; body?: string; deliver?: DeliverTarget; delivery?: CreateDeliveryChoice } & ReadOptions): Promise<CreateDeliveryPreview> {
+    const { page, body, deliver, delivery, signal } = options;
     const preview = await this.post<CreateDeliveryPreview>("/delivery/preview", {
       target: pageTarget({ scope: this.scope, page }),
       ...(body ? { bodyMarkdown: body } : {}),
       ...(deliver ? { deliver } : {}),
       ...(delivery ? { delivery } : {}),
-    });
+    }, signal ? { signal } : {});
     if (!preview || typeof preview !== "object" || Array.isArray(preview))
       throw new Error("Gavel returned an invalid delivery preview");
     return preview;
   }
 
   /** The comment agent gavel's settings layers resolve for `page`. */
-  async commentAgent(page: PageRef): Promise<CommentAgentSettings> {
-    const settings = await this.json<CommentAgentSettings>(this.url("/agent", { scope: this.scope, uri: pageTargetUri(this.scope, page) }));
+  async commentAgent(page: PageRef, options: ReadOptions = {}): Promise<CommentAgentSettings> {
+    const settings = await this.json<CommentAgentSettings>(this.url("/agent", { scope: this.scope, uri: pageTargetUri(this.scope, page) }), options);
     if (!settings?.agent?.agent || typeof settings.agent.agent !== "object") throw new Error("Gavel returned an invalid comment agent response");
     return settings;
   }
@@ -358,28 +366,8 @@ export class GavelClient {
       page: true,
       agent: options.agent,
     };
-    const settings = await this.post<CommentAgentSettings>("/agent", body, "PUT");
+    const settings = await this.post<CommentAgentSettings>("/agent", body, { method: "PUT" });
     if (!settings?.agent?.agent || typeof settings.agent.agent !== "object") throw new Error("Gavel returned an invalid comment agent response");
     return settings;
-  }
-
-  /** Reads the project's event feed from `after` until the server closes it or `signal` aborts. */
-  async streamEvents(options: { after: number; signal?: AbortSignal; onOpen?: () => void; onEvent: (event: GavelEvent) => void }): Promise<void> {
-    const response = await this.send(this.url("/events", { scope: this.scope, after: String(options.after) }), options.signal ? { signal: options.signal } : {});
-    if (!response.body) throw new Error("Gavel's event stream has no body");
-    options.onOpen?.();
-    const decoder = new TextDecoder();
-    const parse = parseSse(event => {
-      const value: unknown = JSON.parse(event.data);
-      if (!value || typeof value !== "object" || typeof (value as GavelEvent).sequence !== "number" || typeof (value as GavelEvent).commentId !== "string")
-        throw new Error(`Gavel sent an invalid event: ${event.data}`);
-      options.onEvent(value as GavelEvent);
-    });
-    const reader = response.body.getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return;
-      parse(decoder.decode(value, { stream: true }));
-    }
   }
 }

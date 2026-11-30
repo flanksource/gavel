@@ -27,11 +27,11 @@ await build({
   },
 });
 const hook = `(function () {\n${reactDevtoolsHookScript(root)}\n})`;
-for (const entry of ["background", "bridge", "early"]) {
+for (const entry of ["background", "bridge", "early", "hub-worker"]) {
   await build({
     configFile: false, root, publicDir: false, logLevel: "warn",
     ...(entry === "early" ? { define: { __INSTALL_REACT_DEVTOOLS_HOOK__: hook } } : {}),
-    build: { outDir, emptyOutDir: false, sourcemap: true, lib: { entry: resolve(root, `src/${entry}.ts`), name: `GavelGrabber_${entry}`, formats: ["iife"], fileName: () => `${entry}.js` } },
+    build: { outDir, emptyOutDir: false, sourcemap: true, lib: { entry: resolve(root, `src/${entry}.ts`), name: `GavelGrabber_${entry.replaceAll("-", "_")}`, formats: ["iife"], fileName: () => `${entry}.js` } },
   });
 }
 await build({

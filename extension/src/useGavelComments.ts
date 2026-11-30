@@ -6,9 +6,10 @@ import {
   type CommentReplyInput,
 } from "@flanksource/clicky-ui/comments";
 import type { GitDiffPayload } from "@flanksource/clicky-ui/data";
+import type { EventSourceFactory, EventSourceLike } from "@flanksource/clicky-ui/hooks";
 import type { StoredComment } from "../contracts/comments-store";
 import { commentActor, localUser, type Action } from "../comments/gavel-projection";
-import type { DeliverTarget, GavelClient, PageRef } from "./gavel-client";
+import { parseEvent, type DeliverTarget, type GavelClient, type PageRef } from "./gavel-client";
 
 export const GAVEL_COMMENT_CONFIG: CommentConfig = {
   statuses: DEFAULT_COMMENT_STATUSES,
@@ -74,8 +75,8 @@ export type GavelComments = {
  * current by the project's event stream, mutated with the version the thread
  * was last seen at.
  */
-export function useGavelComments(options: { client: GavelClient; page: PageRef | undefined }): GavelComments {
-  const { client, page } = options;
+export function useGavelComments(options: { client: GavelClient; page: PageRef | undefined; streams: EventSourceFactory }): GavelComments {
+  const { client, page, streams } = options;
   const pageKey = page?.url;
   const [stored, setStored] = useState<StoredComment[]>([]);
   const [loading, setLoading] = useState(page !== undefined);
@@ -107,40 +108,45 @@ export function useGavelComments(options: { client: GavelClient; page: PageRef |
     void refresh();
   }, [refresh, pageKey]);
 
+  // The feed is one sub on the panel's shared event hub, never a connection of its own. Every
+  // drop reopens it from the latest cursor, so a reconnect never replays from where it first opened.
   useEffect(() => {
-    const controller = new AbortController();
     const cursorKey = `gavel.events.${client.scope}`;
     let after = readCursor(cursorKey);
-    let timer: number | undefined;
-    const scheduled = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => void refresh(), REFRESH_DEBOUNCE_MS);
-    };
-    void (async () => {
-      while (!controller.signal.aborted) {
+    let refreshTimer: number | undefined;
+    let reconnectTimer: number | undefined;
+    let feed: EventSourceLike | undefined;
+    const open = () => {
+      const current = streams(client.eventsUrl(after));
+      feed = current;
+      current.onopen = () => setStreamError(null);
+      current.addEventListener("comment", frame => {
         try {
-          await client.streamEvents({
-            after,
-            signal: controller.signal,
-            onOpen: () => setStreamError(null),
-            onEvent: event => {
-              after = event.sequence;
-              writeCursor(cursorKey, after);
-              scheduled();
-            },
-          });
+          after = parseEvent((frame as MessageEvent<string>).data).sequence;
         } catch (cause) {
-          if (controller.signal.aborted) return;
           setStreamError(`Live updates stopped: ${describe(cause)}`);
+          return;
         }
-        await new Promise(resolve => window.setTimeout(resolve, RECONNECT_MS));
-      }
-    })();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
+        writeCursor(cursorKey, after);
+        window.clearTimeout(refreshTimer);
+        refreshTimer = window.setTimeout(() => void refresh(), REFRESH_DEBOUNCE_MS);
+      });
+      current.onerror = frame => {
+        if (feed !== current) return;
+        setStreamError(`Live updates stopped: ${frame instanceof ErrorEvent && frame.message ? frame.message : "the connection to gavel dropped"}; reconnecting`);
+        current.close();
+        feed = undefined;
+        reconnectTimer = window.setTimeout(open, RECONNECT_MS);
+      };
     };
-  }, [client, refresh]);
+    open();
+    return () => {
+      feed?.close();
+      feed = undefined;
+      window.clearTimeout(refreshTimer);
+      window.clearTimeout(reconnectTimer);
+    };
+  }, [client, streams, refresh]);
 
   const root = (id: string): StoredComment => {
     const comment = latest.current.find(entry => entry.id === id);

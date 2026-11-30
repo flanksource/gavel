@@ -1,15 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { NativeComment } from "../comments/gavel-projection";
 import { freshTarget } from "./agent-retry";
 import {
   GavelClient,
   GavelError,
+  REQUEST_TIMEOUT_MS,
   screenshotBase64,
   domSelector,
   listProjects,
   pageKey,
   pageTarget,
-  parseSse,
+  parseEvent,
   projectScope,
 } from "./gavel-client";
 import { fetchRuntimeCatalog } from "./runtime-catalog";
@@ -307,26 +308,38 @@ it("reports a gavel host without comment agent settings with the endpoint", asyn
   expect(failure).toMatchObject({ status: 501, message: expect.stringContaining("/api/v1/comments/agent") });
 });
 
-it("parses server-sent events incrementally across chunk boundaries", () => {
-  const events: { id: string; event: string; data: string }[] = [];
-  const parse = parseSse(event => events.push(event));
-  parse('id: 1\nevent: comment\ndata: {"sequence"');
-  expect(events).toEqual([]);
-  parse(':1}\n\nid: 2\nevent: comment\r\ndata: a\ndata: b\r\n\r\n: keep-alive\n\n');
-  expect(events).toEqual([
-    { id: "1", event: "comment", data: '{"sequence":1}' },
-    { id: "2", event: "comment", data: "a\nb" },
-  ]);
+it("addresses the project scope's event feed from a cursor and validates each event", () => {
+  const { client } = fakeDashboard();
+  const feed = new URL(client.eventsUrl(6));
+  expect(`${feed.origin}${feed.pathname}`).toBe(`${server}/api/v1/comments/events`);
+  expect(Object.fromEntries(feed.searchParams)).toEqual({ scope, after: "6" });
+  expect(parseEvent('{"sequence":7,"commentId":"c-1","kind":"create"}')).toEqual({ sequence: 7, commentId: "c-1", kind: "create" });
+  expect(() => parseEvent('{"sequence":"7","commentId":"c-1"}')).toThrow(/invalid event/);
 });
 
-it("streams events for the project scope from a cursor", async () => {
-  const body = new Response('id: 7\nevent: comment\ndata: {"sequence":7,"commentId":"c-1","kind":"create"}\n\n');
-  const { calls, client } = fakeDashboard(body);
-  const seen: number[] = [];
-  await client.streamEvents({ after: 6, onEvent: event => seen.push(event.sequence) });
-  expect(seen).toEqual([7]);
-  expect(Object.fromEntries(calls[0]?.url.searchParams ?? [])).toEqual({ scope, after: "6" });
-  expect(calls[0]?.url.pathname).toBe("/api/v1/comments/events");
+/** A dashboard that never answers until the request is aborted, as a stalled gavel does. */
+const stalled: typeof fetch = (_input, init) => new Promise((_resolve, reject) => {
+  init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+});
+
+it("fails a request gavel does not answer in time, naming the endpoint, instead of leaving it pending", async () => {
+  vi.useFakeTimers();
+  try {
+    const client = new GavelClient({ server, project: "my site", fetch: stalled });
+    const failure = client.agentSessions().catch((cause: unknown) => cause);
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+    expect(await failure).toMatchObject({ message: `Gavel at ${server} did not answer GET /api/v1/comments/agent-sessions within ${REQUEST_TIMEOUT_MS / 1000}s` });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("passes a caller's abort through as its AbortError", async () => {
+  const client = new GavelClient({ server, project: "my site", fetch: stalled });
+  const controller = new AbortController();
+  const failure = client.mentionables(page, { signal: controller.signal }).catch((cause: unknown) => cause);
+  controller.abort();
+  expect(await failure).toMatchObject({ name: "AbortError" });
 });
 
 it("accepts the base64 payload of PNG data URLs", () => {

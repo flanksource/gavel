@@ -74,7 +74,7 @@ function describe(cause: unknown): string {
 
 export function GavelPanel({ target }: { target: PanelTarget }) {
   const client = useMemo(() => new GavelClient({ server: target.server, project: target.project }), [target.server, target.project]);
-  // Every SSE stream the panel's components open (the session transcript's live follow) shares one hub connection to gavel.
+  // Every SSE stream the panel opens (the comment event feed, the session transcript's live follow) shares one hub connection to gavel.
   const streams = useMemo(() => gavelEventHub(target.server), [target.server]);
   const bridge = useHostBridge();
   const [sidebarWidth] = useCommentRailWidth(400, "playground.bookmarklet.width");
@@ -82,7 +82,7 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
     sendToHost({ type: "sidebar-layout", width: sidebarWidth, maximized: detailOpen });
   }, [sidebarWidth]);
   const page = bridge.state ? { url: bridge.state.url, title: bridge.state.title } : undefined;
-  const comments = useGavelComments({ client, page });
+  const comments = useGavelComments({ client, page, streams });
   // Comments go to the global session or to this page's own, whichever the site's target names, or are routed by Gavel when it is automatic; the panel can change all three.
   const [sessionTarget, setSessionTarget] = useState(target.sessionTarget);
   const [pageSession, setPageSession] = useState(target.pageSession);

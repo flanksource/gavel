@@ -34,7 +34,7 @@ describe("useCommentAgent", () => {
     const { client, calls } = fakeClient({ initial: { enabled: true, prompt: "editor-comments" } });
     const { result } = await loaded(client);
     expect(result.current.agent?.agent).toEqual({ enabled: true, prompt: "editor-comments" });
-    expect(calls.commentAgent).toHaveBeenCalledWith(page);
+    expect(calls.commentAgent).toHaveBeenCalledWith(page, { signal: expect.any(AbortSignal) });
     expect(calls.saveCommentAgent).not.toHaveBeenCalled();
   });
 
@@ -107,7 +107,61 @@ describe("useAgentSessions", () => {
     await act(() => result.current.refresh());
     expect([result.current.sessions?.length, result.current.error]).toEqual([1, "Cannot reach gavel"]);
   });
+
+  it("keeps one request in flight against a slow gavel, folding every refresh asked meanwhile into one reload", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let inFlight = 0;
+      let peak = 0;
+      const answers: (() => void)[] = [];
+      const agentSessions = vi.fn(() => {
+        peak = Math.max(peak, ++inFlight);
+        return new Promise(resolve => answers.push(() => { inFlight--; resolve([session("s-1")]); }));
+      });
+      const { result } = renderSessions(agentSessions);
+      const refreshes = [result.current.refresh(), result.current.refresh()];
+      act(() => { window.dispatchEvent(new Event("focus")); });
+      await act(() => vi.advanceTimersByTimeAsync(SESSION_POLL_INTERVALS * 5000));
+      expect(agentSessions).toHaveBeenCalledTimes(1);
+      await act(async () => { answers.shift()!(); await vi.advanceTimersByTimeAsync(0); });
+      expect(agentSessions).toHaveBeenCalledTimes(2);
+      await act(async () => { answers.shift()!(); await Promise.all(refreshes); });
+      expect([peak, agentSessions.mock.calls.length]).toEqual([1, 2]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the same session list when a reload returns the same sessions, so what depends on it does not reload", async () => {
+    const agentSessions = vi.fn(async () => [session("s-1")]);
+    const { result } = renderSessions(agentSessions);
+    await waitFor(() => expect(result.current.sessions).toHaveLength(1));
+    const first = result.current.sessions;
+    await act(() => result.current.refresh());
+    expect(agentSessions).toHaveBeenCalledTimes(2);
+    expect(result.current.sessions).toBe(first);
+  });
+
+  it("aborts the request in flight when unmounted and stops polling", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const signals: AbortSignal[] = [];
+      const agentSessions = vi.fn(({ signal }: { signal: AbortSignal }) => {
+        signals.push(signal);
+        return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+      });
+      const { unmount } = renderSessions(agentSessions);
+      unmount();
+      await act(() => vi.advanceTimersByTimeAsync(SESSION_POLL_INTERVALS * 5000));
+      expect([signals.map(signal => signal.aborted), agentSessions.mock.calls.length]).toEqual([[true], 1]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
+
+/** Poll periods a test lets pass to show nothing more is asked of gavel. */
+const SESSION_POLL_INTERVALS = 3;
 
 describe("useAdoptRunSession", () => {
   const before = { id: "c-1", agentRun: { sessionId: "old", requestedAt: "2026-11-01T10:00:00Z", state: "done" as const } };

@@ -12,33 +12,66 @@ function describe(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
+type SessionPoll = { controller: AbortController; flight: Promise<void> | undefined; again: boolean; timer: number | undefined };
+
 /**
  * The agent sessions threads can be delivered to (live, plus ended managed ones
  * that a delivery resumes), refreshed while the panel is visible and on demand
  * through `refresh`, which settles once the reload has been applied.
+ *
+ * At most one request is in flight: a refresh asked for meanwhile is folded into
+ * one reload after it, and the next poll is only scheduled once a reload ends,
+ * so a slow gavel never accumulates requests. An unchanged list keeps its
+ * identity, so what depends on it does not reload.
  */
 export function useAgentSessions(client: GavelClient): { sessions: AgentSession[] | undefined; error: string | null; refresh: () => Promise<void> } {
   const [sessions, setSessions] = useState<AgentSession[]>();
   const [error, setError] = useState<string | null>(null);
-  const generation = useRef(0);
-  const refresh = useCallback(async () => {
-    const mine = ++generation.current;
-    try {
-      const next = await client.agentSessions();
-      if (mine === generation.current) { setSessions(next); setError(null); }
-    } catch (cause) {
-      if (mine === generation.current) setError(describe(cause));
+  const poll = useRef<SessionPoll | undefined>(undefined);
+  const loaded = useRef("");
+
+  const refresh = useCallback((): Promise<void> => {
+    const state = poll.current;
+    if (!state || state.controller.signal.aborted) return Promise.resolve();
+    if (state.flight) {
+      state.again = true;
+      return state.flight;
     }
+    const run = async () => {
+      do {
+        state.again = false;
+        try {
+          const next = await client.agentSessions({ signal: state.controller.signal });
+          const key = JSON.stringify(next);
+          if (key !== loaded.current) { loaded.current = key; setSessions(next); }
+          setError(null);
+        } catch (cause) {
+          if (state.controller.signal.aborted) return;
+          setError(describe(cause));
+        }
+      } while (state.again && !state.controller.signal.aborted);
+    };
+    state.flight = run().finally(() => {
+      state.flight = undefined;
+      if (state.controller.signal.aborted) return;
+      window.clearTimeout(state.timer);
+      state.timer = window.setTimeout(() => { if (document.visibilityState === "visible") void refresh(); }, SESSION_POLL_MS);
+    });
+    return state.flight;
   }, [client]);
+
   useEffect(() => {
-    const update = () => { if (document.visibilityState === "visible") void refresh(); };
+    const state: SessionPoll = { controller: new AbortController(), flight: undefined, again: false, timer: undefined };
+    poll.current = state;
+    const visible = () => { if (document.visibilityState === "visible") void refresh(); };
     void refresh();
-    const timer = window.setInterval(update, SESSION_POLL_MS);
-    window.addEventListener("focus", update);
+    window.addEventListener("focus", visible);
+    document.addEventListener("visibilitychange", visible);
     return () => {
-      generation.current++;
-      window.clearInterval(timer);
-      window.removeEventListener("focus", update);
+      state.controller.abort();
+      window.clearTimeout(state.timer);
+      window.removeEventListener("focus", visible);
+      document.removeEventListener("visibilitychange", visible);
     };
   }, [refresh]);
   return { sessions, error, refresh };
@@ -120,16 +153,17 @@ export function useCommentAgent(options: { client: GavelClient; page: PageRef | 
     setLoaded(undefined);
     setError(null);
     if (!page || !prefix) return;
+    const controller = new AbortController();
     void writes.current.then(async () => {
       if (generation.current !== mine) return;
       try {
-        const settings = await client.commentAgent(page);
+        const settings = await client.commentAgent(page, { signal: controller.signal });
         if (generation.current === mine) setLoaded({ settings, prefix });
       } catch (cause) {
         if (generation.current === mine) setError(describe(cause));
       }
     });
-    return () => { generation.current++; };
+    return () => { generation.current++; controller.abort(); };
   }, [client, prefix]);
 
   const save = (patch: CommentAgentPatch) => {

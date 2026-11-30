@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { GitDiffPayload } from "@flanksource/clicky-ui/data";
+import type { EventSourceFactory, EventSourceLike } from "@flanksource/clicky-ui/hooks";
 import type { StoredComment } from "../contracts/comments-store";
 import type { GavelClient } from "./gavel-client";
 import { useGavelComments } from "./useGavelComments";
@@ -9,10 +10,47 @@ const page = { url: "https://example.com/docs", title: "Docs" };
 const root: StoredComment = { id: "c-1", version: 4, body: "Too small", createdAt: "2026-11-01T10:00:00Z", author: { name: "You", kind: "user" }, status: "open", anchor: "#hero" };
 const reply: StoredComment = { id: "m-1", rootId: "c-1", parentId: "c-1", version: 4, body: "Fixed", createdAt: "2026-11-01T10:01:00Z", author: { name: "Claude", kind: "agent" }, anchor: "#hero" };
 
-/** A dashboard client whose event stream stays open and silent, as an idle project's does. */
+const eventsUrl = (after: number) => `http://localhost:9092/api/v1/comments/events?after=${after}`;
+
+/** One logical stream handed out by the fake hub; the test drives its frames. */
+class FakeFeed implements EventSourceLike {
+  readyState = 1;
+  onopen: ((ev: Event) => unknown) | null = null;
+  onmessage: ((ev: MessageEvent) => unknown) | null = null;
+  onerror: ((ev: Event) => unknown) | null = null;
+  closed = false;
+  private readonly listeners = new Map<string, Set<EventListenerOrEventListenerObject>>();
+  constructor(readonly url: string) {}
+  addEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+    this.listeners.set(type, (this.listeners.get(type) ?? new Set()).add(listener));
+  }
+  removeEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+    this.listeners.get(type)?.delete(listener);
+  }
+  close() { this.closed = true; this.readyState = 2; }
+  emit(sequence: number) {
+    const frame = new MessageEvent("comment", { data: JSON.stringify({ sequence, commentId: root.id, kind: "update" }) });
+    for (const listener of this.listeners.get("comment") ?? []) (typeof listener === "function" ? listener : listener.handleEvent.bind(listener))(frame);
+  }
+  fail(message: string) { this.onerror?.(new ErrorEvent("error", { message })); }
+}
+
+/** The panel's event hub: every stream the hook opens, in order. */
+function fakeStreams() {
+  const feeds: FakeFeed[] = [];
+  const streams: EventSourceFactory = url => {
+    const feed = new FakeFeed(url);
+    feeds.push(feed);
+    return feed;
+  };
+  return { feeds, streams };
+}
+
+/** A dashboard client whose event feed stays open and silent, as an idle project's does. */
 function fakeClient(overrides: Record<string, unknown> = {}) {
   const client = {
     scope: "gavel://project/site",
+    eventsUrl,
     list: vi.fn(async () => [root, reply]),
     act: vi.fn(async () => root),
     batch: vi.fn(async () => []),
@@ -21,17 +59,18 @@ function fakeClient(overrides: Record<string, unknown> = {}) {
     deliver: vi.fn(async () => root),
     deliverBatch: vi.fn(async (): Promise<StoredComment[]> => []),
     proposalDiff: vi.fn(async (): Promise<GitDiffPayload> => ({ diff: "" })),
-    streamEvents: vi.fn(({ signal }: { signal: AbortSignal }) => new Promise<void>(resolve => signal.addEventListener("abort", () => resolve()))),
     ...overrides,
   };
   return { client: client as unknown as GavelClient, calls: client };
 }
 
-async function loaded(client: GavelClient) {
-  const hook = renderHook(() => useGavelComments({ client, page }));
+async function loaded(client: GavelClient, streams: EventSourceFactory = fakeStreams().streams) {
+  const hook = renderHook(() => useGavelComments({ client, page, streams }));
   await waitFor(() => expect(hook.result.current.loading).toBe(false));
   return hook;
 }
+
+beforeEach(() => window.localStorage.clear());
 
 it("loads the page's comments and refreshes after a lifecycle action at the version it last saw", async () => {
   const { client, calls } = fakeClient();
@@ -146,9 +185,46 @@ it("refuses a batch naming a thread that is not loaded and reloads after a refus
   expect(calls.list).toHaveBeenCalledTimes(2);
 });
 
-it("surfaces a failed load and a stopped event stream instead of showing no comments", async () => {
-  const { client } = fakeClient({ list: vi.fn(async () => { throw new Error("Cannot reach gavel"); }), streamEvents: vi.fn(async () => { throw new Error("connection reset"); }) });
-  const { result } = renderHook(() => useGavelComments({ client, page }));
-  await waitFor(() => expect(result.current.error).toMatch(/Cannot reach gavel|Live updates stopped: connection reset/));
-  await waitFor(() => expect(result.current.loading).toBe(false));
+it("surfaces a failed load instead of showing no comments", async () => {
+  const { client } = fakeClient({ list: vi.fn(async () => { throw new Error("Cannot reach gavel"); }) });
+  const { result } = renderHook(() => useGavelComments({ client, page, streams: fakeStreams().streams }));
+  await waitFor(() => expect(result.current.error).toBe("Cannot reach gavel"));
+  expect(result.current.loading).toBe(false);
+});
+
+it("follows the event feed as one hub stream, reloading once per burst of events and keeping the cursor", async () => {
+  const { client, calls } = fakeClient();
+  const { feeds, streams } = fakeStreams();
+  await loaded(client, streams);
+  expect(feeds.map(feed => feed.url)).toEqual([eventsUrl(0)]);
+  act(() => { feeds[0]!.emit(7); feeds[0]!.emit(8); });
+  await waitFor(() => expect(calls.list).toHaveBeenCalledTimes(2));
+  expect(window.localStorage.getItem(`gavel.events.${client.scope}`)).toBe("8");
+});
+
+it("reports a dropped feed and reopens it from the latest cursor, not where it first opened", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const { client } = fakeClient();
+    const { feeds, streams } = fakeStreams();
+    const { result } = await loaded(client, streams);
+    act(() => feeds[0]!.emit(12));
+    act(() => feeds[0]!.fail("sub closed with status 503"));
+    expect(result.current.error).toBe("Live updates stopped: sub closed with status 503; reconnecting");
+    expect(feeds[0]!.closed).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(feeds.map(feed => feed.url)).toEqual([eventsUrl(0), eventsUrl(12)]);
+    act(() => feeds[1]!.onopen?.(new Event("open")));
+    expect(result.current.error).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("closes its feed when unmounted", async () => {
+  const { client } = fakeClient();
+  const { feeds, streams } = fakeStreams();
+  const { unmount } = await loaded(client, streams);
+  unmount();
+  expect(feeds[0]!.closed).toBe(true);
 });
