@@ -31,6 +31,7 @@ var (
 	fixturesMaxSQLQuery     time.Duration
 	fixturesMaxSQLQueries   int
 	fixturesMaxSlowSQL      int
+	fixturesRecords         string
 )
 
 var fixturesCmd = &cobra.Command{
@@ -476,5 +477,6 @@ func init() {
 	fixturesCmd.Flags().DurationVar(&fixturesMaxSQLQuery, "max-sql-query", 0, "Fail fixtures exceeding this longest SQL query duration")
 	fixturesCmd.Flags().IntVar(&fixturesMaxSQLQueries, "max-sql-queries", 0, "Fail fixtures exceeding this SQL statement count")
 	fixturesCmd.Flags().IntVar(&fixturesMaxSlowSQL, "max-slow-sql", 0, "Fail fixtures exceeding this slow SQL statement count")
+	fixturesCmd.Flags().StringVar(&fixturesRecords, "records", "", "Record query steps' rows into the named record store .gavel/records/<name>, over each fixture's records:, so a re-run reopens it (default each run's own store)")
 	rootCmd.AddCommand(fixturesCmd)
 }

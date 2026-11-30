@@ -128,6 +128,7 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 		Baseline:       fixturesBaseline,
 		Profile:        fixturesProfile,
 		Limits:         limits,
+		Records:        fixturesRecords,
 		Display: lo.ToPtr(fixtures.DisplayOptionsForVerbosity(clicky.Flags.LevelCount, fixtures.DisplayOptions{
 			ShowPassed: fixturesShowPassed,
 			ShowStdout: fixtures.ParseOutputMode(fixturesShowStdout),

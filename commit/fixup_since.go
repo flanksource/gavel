@@ -130,7 +130,7 @@ func gitRevList(workDir, spec string, extra ...string) ([]string, error) {
 // groups that have more than one commit (duplicates), in order of first
 // appearance.
 func readIssueGroups(workDir, sinceRef string) ([]models.Commit, []issueGroup, error) {
-	commits, err := gavelgit.CommitsInRange(workDir, sinceRef+"..HEAD")
+	commits, err := gavelgit.CommitsInRange(workDir, gavelgit.CommitRangeOptions{Spec: sinceRef + "..HEAD"})
 	if err != nil {
 		return nil, nil, fmt.Errorf("read commits in %s..HEAD: %w", sinceRef, err)
 	}

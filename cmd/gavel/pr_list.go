@@ -19,6 +19,7 @@ import (
 	"github.com/flanksource/gavel/filters"
 	"github.com/flanksource/gavel/github"
 	ghcache "github.com/flanksource/gavel/github/cache"
+	"github.com/flanksource/gavel/internal/telemetry"
 	"github.com/flanksource/gavel/pr/ui"
 	"github.com/flanksource/gavel/service"
 	"github.com/flanksource/gavel/tenant"
@@ -334,7 +335,7 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 	if err != nil {
 		return fmt.Errorf("invalid interval %q: %w", opts.Interval, err)
 	}
-	stopTelltale, err := startDashboardTelltale(false)
+	stopTelltale, err := telemetry.StartTelltale(true, version)
 	if err != nil {
 		return err
 	}
@@ -508,7 +509,7 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 			}
 		}
 
-		go http.Serve(listener, dashboardHTTPHandler(srv.Handler())) //nolint:errcheck
+		go http.Serve(listener, telemetry.HTTPHandler(srv.Handler())) //nolint:errcheck
 
 		logger.Infof("%s", testui.Banner("PR Dashboard", dashboardURL, networkURL))
 	}

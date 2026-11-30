@@ -1,4 +1,4 @@
-package main
+package telemetry
 
 import (
 	"encoding/json"
@@ -23,7 +23,7 @@ var _ = Describe("Dashboard Telltale agent", func() {
 
 		const path = "/api/projects"
 		const query = `SELECT "values" FROM user_filters`
-		handler := dashboardHTTPHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler := HTTPHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			sqlobserve.PublishSQL(sqlobserve.Statement{Connection: sqlobserve.OwnDatabase, SQL: query})
 			w.WriteHeader(http.StatusAccepted)
 			w.(http.Flusher).Flush()

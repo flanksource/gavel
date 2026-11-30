@@ -31,8 +31,12 @@ func Stream(resolve Resolver) http.Handler {
 				return
 			}
 		}
-		scope := r.URL.Query().Get("scope")
-		events, err := service.Events(r.Context(), scope, after, 200)
+		// The scope is authorized once for the stream's life; each tick only reads the events after the cursor.
+		feed, err := service.EventFeed(r.Context(), r.URL.Query().Get("scope"))
+		var events []comments.Event
+		if err == nil {
+			events, err = feed(r.Context(), after, 200)
+		}
 		if err != nil {
 			status := http.StatusInternalServerError
 			if errors.Is(err, comments.ErrForbidden) {
@@ -73,7 +77,7 @@ func Stream(resolve Resolver) http.Handler {
 				return
 			case <-ticker.C:
 			}
-			events, err = service.Events(r.Context(), scope, after, 200)
+			events, err = feed(r.Context(), after, 200)
 			if err != nil {
 				return
 			}

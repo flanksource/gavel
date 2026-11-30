@@ -44,7 +44,7 @@ var rootCmd = &cobra.Command{
 			return err
 		}
 		cmd.SetContext(workspace.With(cmd.Context(), dirs))
-		return nil
+		return startCommandTelemetry(cmd)
 	},
 }
 
@@ -90,6 +90,7 @@ func init() {
 	rootCmd.PersistentFlags().Lookup("max-concurrent").DefValue = strconv.Itoa(defaultTaskConcurrency)
 	properties.BindFlags(rootCmd.PersistentFlags())
 	database.BindDatabaseURLFlag(rootCmd.PersistentFlags())
+	bindTelemetryFlags(rootCmd.PersistentFlags())
 	// A fixture's `setup:` resolves `connection://…` references against the
 	// process database. Wired here rather than imported by fixtures, which must
 	// stay free of internal/database.
@@ -279,7 +280,9 @@ func execute() int {
 	// Commands register in init() across files, so the tree is only complete
 	// here: wire --interactive (argument forms) over all of it.
 	extensions.CobraExtensions(rootCmd).Interactive()
-	if err := rootCmd.Execute(); err != nil {
+	err := rootCmd.Execute()
+	flushCommandTelemetry(err)
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}

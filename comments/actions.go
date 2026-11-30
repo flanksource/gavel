@@ -274,34 +274,52 @@ func reply(c *Comment, actor Actor, req ActionRequest, proposed *proposedReply, 
 	superseded, err := supersede(c)
 	return msg, superseded, err
 }
+
+// Events are scope's events after the cursor, read once through EventFeed.
 func (s *Service) Events(ctx context.Context, scope string, after int64, limit int) ([]Event, error) {
+	feed, err := s.EventFeed(ctx, scope)
+	if err != nil {
+		return nil, err
+	}
+	return feed(ctx, after, limit)
+}
+
+// EventFeed authorizes the caller to follow scope's events once, for a stream
+// that reads them repeatedly, and returns the reader of the events after a
+// cursor. Each event read is still authorized as a read of its comment.
+func (s *Service) EventFeed(ctx context.Context, scope string) (func(ctx context.Context, after int64, limit int) ([]Event, error), error) {
 	p, err := s.principal(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if scope == "" || after < 0 || limit < 1 || limit > 200 {
-		return nil, ErrInvalid
+	if scope == "" {
+		return nil, fmt.Errorf("%w: an event feed needs a scope", ErrInvalid)
 	}
 	if err = s.access.Authorize(ctx, p, "events", Target{ScopeURI: scope}); err != nil {
 		return nil, err
 	}
-	// A tenant feed is filtered through the same resource authorization as reads.
-	events, err := s.store.Events(ctx, p.TenantID, scope, after, limit)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Event, 0, len(events))
-	for _, e := range events {
-		c, err := s.store.Get(ctx, p.TenantID, e.CommentID)
+	return func(ctx context.Context, after int64, limit int) ([]Event, error) {
+		if after < 0 || limit < 1 || limit > 200 {
+			return nil, fmt.Errorf("%w: event cursor %d and limit %d (1-200)", ErrInvalid, after, limit)
+		}
+		// A tenant feed is filtered through the same resource authorization as reads.
+		events, err := s.store.Events(ctx, p.TenantID, scope, after, limit)
 		if err != nil {
 			return nil, err
 		}
-		if err = s.access.Authorize(ctx, p, "read", c.Target); err != nil {
-			return nil, err
+		out := make([]Event, 0, len(events))
+		for _, e := range events {
+			c, err := s.store.Get(ctx, p.TenantID, e.CommentID)
+			if err != nil {
+				return nil, err
+			}
+			if err = s.access.Authorize(ctx, p, "read", c.Target); err != nil {
+				return nil, err
+			}
+			if c.Target.ScopeURI == scope {
+				out = append(out, e)
+			}
 		}
-		if c.Target.ScopeURI == scope {
-			out = append(out, e)
-		}
-	}
-	return out, nil
+		return out, nil
+	}, nil
 }
