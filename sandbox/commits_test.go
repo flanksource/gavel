@@ -82,7 +82,7 @@ func cameBack(t *testing.T, repo string, bundle []byte, from, branch string) {
 	git(t, repo, "fetch", "-q", path, from+":refs/heads/"+branch)
 }
 
-func TestARunBranchIsFoundByItsTip(t *testing.T) {
+func TestARunBranchIsFoundByTheRunsHeadItCarries(t *testing.T) {
 	dataDir := t.TempDir()
 	org, repo, todo, run := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	bare := filepath.Join(dataDir, "repos", org.String(), repo.String()+".git")
@@ -99,12 +99,35 @@ func TestARunBranchIsFoundByItsTip(t *testing.T) {
 	other, _ := runCommits(t, bare, base, "other-run")
 	cameBack(t, bare, other, "other-run", RunBranch(todo, uuid.New()))
 
-	found, err := sources.RunBranchAt(context.Background(), pushed, todo, tip)
+	found, at, err := sources.RunBranchCarrying(context.Background(), pushed, todo, tip)
 	require.NoError(t, err)
 	assert.Equal(t, branch, found, "the run branch whose tip is the run's head")
+	assert.Equal(t, tip, at)
 
-	_, err = sources.RunBranchAt(context.Background(), pushed, uuid.New(), tip)
+	// A commit on top of the run's, such as one taking files out of its pull request.
+	removal := t.TempDir()
+	git(t, removal, "clone", "-q", "--branch", branch, bare, ".")
+	moved := commitFile(t, removal, "notes.md", "put back")
+	git(t, removal, "push", "-q", "origin", "HEAD:refs/heads/"+branch)
+	found, at, err = sources.RunBranchCarrying(context.Background(), pushed, todo, tip)
+	require.NoError(t, err)
+	assert.Equal(t, branch, found, "the run branch that moved on past the run's head")
+	assert.Equal(t, moved, at)
+
+	second := RunBranch(todo, uuid.New())
+	git(t, removal, "push", "-q", "origin", "HEAD:refs/heads/"+second)
+	_, _, err = sources.RunBranchCarrying(context.Background(), pushed, todo, tip)
 	require.ErrorIs(t, err, ErrNoRunBranch)
+	require.EqualError(t, err, fmt.Sprintf("no run branch holds the run's commits: todo %s's branches in app that carry %s are 2, not one", todo, tip))
+	found, _, err = sources.RunBranchCarrying(context.Background(), pushed, todo, moved)
+	require.NoError(t, err, "a branch whose tip is the run's head is the run's, whatever else carries it")
+	assert.Contains(t, []string{branch, second}, found)
+	git(t, removal, "push", "-q", "origin", "--delete", second)
+
+	stranger := uuid.New()
+	_, _, err = sources.RunBranchCarrying(context.Background(), pushed, stranger, tip)
+	require.ErrorIs(t, err, ErrNoRunBranch)
+	require.EqualError(t, err, fmt.Sprintf("no run branch holds the run's commits: none of todo %s's branches in app carries %s", stranger, tip))
 
 	subjects, err := sources.CommitSubjects(context.Background(), pushed, base, tip)
 	require.NoError(t, err)
