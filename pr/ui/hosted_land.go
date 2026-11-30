@@ -6,8 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
+	gavelgit "github.com/flanksource/gavel/git"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/todos/land"
@@ -134,6 +136,68 @@ func (s *Server) planHostedLanding(ctx context.Context, provider land.Provider, 
 	return hostedLandingPlan{
 		IssueID: issueID, Run: run, Account: account, Branch: branch, Tip: tip, Open: open, Base: base, Start: start,
 	}, nil
+}
+
+// hostedLandingPlanResponse is a landing plan as the land dialog shows it: the files the pull
+// request from Branch carries, Start..Head, and the pull request already open from it, if any.
+type hostedLandingPlanResponse struct {
+	Branch      string                `json:"branch"`
+	Base        string                `json:"base"`
+	Start       string                `json:"start"`
+	Head        string                `json:"head"`
+	Files       []gavelgit.CommitFile `json:"files"`
+	PullRequest *hostedPullRequest    `json:"pullRequest"`
+}
+
+// hostedPullRequest is the pull request open from a run's branch.
+type hostedPullRequest struct {
+	Number int    `json:"number"`
+	URL    string `json:"url"`
+}
+
+// handleHostedLandingPlan answers how a hosted todo's newest run lands, or landed: the files its
+// pull request carries and the pull request open from its branch.
+func (s *Server) handleHostedLandingPlan(w http.ResponseWriter, r *http.Request) {
+	ref := strings.TrimSpace(r.URL.Query().Get("ref"))
+	if ref == "" {
+		writeTodoError(w, http.StatusBadRequest, fmt.Errorf("ref is required"))
+		return
+	}
+	provider, source, todo, err := s.resolveTodoReference(r.Context(), todoSourceFromRequest(r), ref)
+	if err != nil {
+		writeTodoError(w, http.StatusBadRequest, err)
+		return
+	}
+	if source.Hosted == nil {
+		writeTodoError(w, http.StatusBadRequest, hostedLandingRefusal("only a hosted run has a landing plan; a local one lands from its worktree"))
+		return
+	}
+	backed, ok := provider.(land.Provider)
+	if !ok {
+		writeTodoError(w, http.StatusNotImplemented, land.ErrNotNative)
+		return
+	}
+	plan, err := s.planHostedLanding(r.Context(), backed, source, todo, "")
+	if err != nil {
+		writeTodoError(w, todoLandStatus(err), err)
+		return
+	}
+	files, err := gavelgit.CommitFiles(s.workspaces.Sources.LocalGitDir(source.Hosted.Repo),
+		gavelgit.CommitDiffOptions{Base: plan.Start, Head: plan.Tip, NoScopes: true})
+	if err != nil {
+		writeTodoError(w, http.StatusInternalServerError, fmt.Errorf("list the files branch %s changed since %s: %w", plan.Branch, plan.Base, err))
+		return
+	}
+	response := hostedLandingPlanResponse{
+		Branch: plan.Branch, Base: plan.Base, Start: plan.Start, Head: plan.Tip, Files: files,
+	}
+	if response.Files == nil {
+		response.Files = []gavelgit.CommitFile{}
+	}
+	if plan.Open != nil {
+		response.PullRequest = &hostedPullRequest{Number: plan.Open.Number, URL: plan.Open.URL}
+	}
+	writeTodoJSON(w, http.StatusOK, response)
 }
 
 // hostedLandingBase is the branch a landing's pull request goes to: the open PR's, else the one
