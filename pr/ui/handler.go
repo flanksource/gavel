@@ -632,6 +632,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/todos/github", s.handleTodoGitHubPush)
 	mux.HandleFunc("POST /api/todos/land", s.handleTodoLand)
 	mux.HandleFunc("GET /api/todos/land/plan", s.handleHostedLandingPlan)
+	mux.HandleFunc("POST /api/todos/pr/remove-files", s.handleHostedRemoveFiles)
 	mux.HandleFunc("/api/status", s.handleStatus)
 	mux.HandleFunc("GET /api/auth/config", s.handleAuthConfig)
 	mux.HandleFunc("GET /api/me", s.handleMe)

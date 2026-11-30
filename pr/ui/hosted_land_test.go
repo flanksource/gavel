@@ -365,6 +365,60 @@ func TestHostedLandingPlanListsEveryFileOnTheBranchAndItsOpenPullRequest(t *test
 	assert.Equal(t, "repository tool was pushed to gavel, not linked from GitHub, so its runs can't land as pull requests", refused["error"])
 }
 
+func TestHostedPullRequestsLoseTheFilesRemovedFromThem(t *testing.T) {
+	h := newHostedLanding(t)
+	todo, branch, first := h.run(t, "Rate limit /login", "ratelimit.go", "notes.md")
+	head := h.continueRun(t, todo, branch, first, "ratelimit_test.go")
+	remove := func(user uuid.UUID, paths ...string) (int, map[string]any) {
+		return hostedCall(t, h.base, http.MethodPost, "/api/todos/pr/remove-files", user, "org:member",
+			map[string]any{"dir": h.workspace, "ref": todo.String(), "paths": paths})
+	}
+	plan := func() map[string]any {
+		status, plan := hostedCall(t, h.base, http.MethodGet, "/api/todos/land/plan?dir="+h.workspace+"&ref="+todo.String(), h.creator, "org:member", nil)
+		require.Equal(t, http.StatusOK, status, plan)
+		return plan
+	}
+
+	status, refused := remove(h.creator, "notes.md")
+	assert.Equal(t, http.StatusBadRequest, status, refused)
+	assert.Equal(t, "no pull request is open from "+branch+", so there is none to remove files from: land the run first", refused["error"])
+
+	status, landed := hostedCall(t, h.base, http.MethodPost, "/api/todos/land", h.creator, "org:member",
+		map[string]any{"dir": h.workspace, "ref": todo.String(), "via": "pr"})
+	require.Equal(t, http.StatusOK, status, landed)
+
+	status, refused = remove(h.member, "notes.md")
+	assert.Equal(t, http.StatusForbidden, status, "only who may change the todo changes its pull request: %v", refused)
+	status, refused = remove(h.creator)
+	assert.Equal(t, http.StatusBadRequest, status, refused)
+	assert.Equal(t, "paths is required: name the files to remove from the pull request", refused["error"])
+	status, refused = remove(h.creator, "main.go")
+	assert.Equal(t, http.StatusBadRequest, status, refused)
+	assert.Equal(t, "can't leave those files out: the branch didn't change main.go", refused["error"])
+	assert.Equal(t, head, h.git("--git-dir", h.origin, "rev-parse", "refs/heads/"+branch))
+
+	status, removed := remove(h.creator, "notes.md")
+	require.Equal(t, http.StatusOK, status, removed)
+	tip := h.git("--git-dir", h.origin, "rev-parse", "refs/heads/"+branch)
+	assert.Equal(t, tip, removed["head"])
+	assert.Equal(t, head, h.git("--git-dir", h.origin, "rev-parse", tip+"^"), "on top of the runs' commits, on the pull request's branch")
+	assert.Equal(t, "ratelimit.go\nratelimit_test.go", h.git("--git-dir", h.origin, "diff", "--name-only", h.setup, tip))
+	after := plan()
+	assert.Equal(t, []string{"ratelimit.go", "ratelimit_test.go"}, planPaths(after))
+	assert.Equal(t, tip, after["head"])
+	assert.Equal(t, map[string]any{"number": float64(7), "url": "https://github.com/acme/app/pull/7"}, after["pullRequest"])
+
+	status, removed = remove(h.creator, "ratelimit_test.go")
+	require.Equal(t, http.StatusOK, status, "files come out of a branch an earlier removal moved on: %v", removed)
+	assert.Equal(t, []string{"ratelimit.go"}, planPaths(plan()))
+	status, refused = remove(h.creator, "ratelimit.go")
+	assert.Equal(t, http.StatusBadRequest, status, refused)
+	assert.Equal(t, "can't leave those files out: that is every file the branch changed, leaving nothing to land", refused["error"])
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	assert.Equal(t, 1, h.openedCount, "removing files opens no pull request")
+}
+
 func TestHostedPRTodosFindTheWorkspaceFromThePullRequest(t *testing.T) {
 	h := newHostedLanding(t)
 	const prURL = "https://github.com/acme/app/pull/7"
