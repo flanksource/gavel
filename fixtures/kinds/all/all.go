@@ -9,6 +9,8 @@ package all
 import (
 	// browser, playwright, agent-browser
 	_ "github.com/flanksource/gavel/fixtures/kinds/browser"
+	// facet (html/pdf/png reports)
+	_ "github.com/flanksource/gavel/fixtures/kinds/facet"
 	// form (and the fixture-level params: form)
 	_ "github.com/flanksource/gavel/fixtures/kinds/form"
 	// query

@@ -111,6 +111,12 @@ type RunOptions struct {
 	// RecordsRun is the run id the run's record streams are named by, shared
 	// by every file of a run; empty mints one per fixture scope.
 	RecordsRun string `json:"recordsRun,omitempty"`
+	// FacetRuntime overrides every step's `runtime:` selector (`gavel
+	// fixtures --facet-runtime`); empty keeps each step's own.
+	FacetRuntime string `json:"facetRuntime,omitempty"`
+	// PageExporter renders pages in the host's page runtime, for `kind: facet`
+	// steps in `mode: runtime`; nil fails such a step.
+	PageExporter PageExporter `json:"-" yaml:"-"`
 }
 
 // OutputMode controls when captured command output is shown in rendered

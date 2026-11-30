@@ -62,6 +62,23 @@ type FailureCauser interface {
 	FailureCause(outputs map[string]any) string
 }
 
+// OutputReporter is implemented by kinds whose outputs can hold more than a
+// report may carry — a query step's rows, once its record store holds every
+// one of them. ReportOutputs is what of outputs (Execute's, or a wait's last
+// observation) the step's report carries: its detail, its wait and the CEL
+// variables a failure records, of this step and of every later one. CEL and
+// templates keep reading outputs whole; a resumed run reuses only the report.
+type OutputReporter interface {
+	ReportOutputs(outputs map[string]any) map[string]any
+}
+
+// OutputRestorer is implemented by kinds whose report leaves out what a
+// resumed run must rebuild from it: a recorded query step's lazy rows, read
+// again from the store its ref names. A resumed step's outputs pass through it.
+type OutputRestorer interface {
+	RestoreOutputs(step *StepContext, outputs map[string]any) (map[string]any, error)
+}
+
 // BackgroundKind is implemented by kinds that can run for the rest of the
 // fixture (`background: true`) — a page watcher, a long-lived browser. Start
 // returns once the step is running; its verdict is collected at teardown.
@@ -227,7 +244,7 @@ func (s *StepContext) vars() map[string]any {
 func (s *StepContext) RecordsLocation() (records.Location, error) {
 	name := s.Opts.Records
 	if name == "" {
-		name = s.Test.Records
+		name = s.Test.Records.Name
 	}
 	location := records.Location{WorkDir: s.Opts.WorkDir, Name: name,
 		Run: records.RunName(s.Scope.recordsRunID(s.Opts.RecordsRun), s.Scope.recordsFile)}

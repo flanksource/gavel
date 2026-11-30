@@ -11,6 +11,13 @@ import (
 	"github.com/flanksource/gavel/fixtures/records"
 )
 
+// recordsStoreName is a record store's name.
+var recordsStoreName = map[string]any{"type": "string", "pattern": `^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`}
+
+// recordsThreshold is a records threshold: a row count, 0 or -1.
+var recordsThreshold = map[string]any{"type": "integer", "minimum": records.NeverRecord,
+	"description": "How many rows a result reaches before it is recorded into the record store rather than kept as rows: 0 records every result, -1 none."}
+
 // validateKindConfig checks a step's config against its kind's JSON schema.
 func validateKindConfig(kind Kind, config json.RawMessage) error {
 	schema := kind.Schema()
@@ -142,8 +149,15 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 						"additionalProperties": map[string]any{"oneOf": []any{map[string]any{"type": "string", "minLength": 1}, map[string]any{"type": "object"}}}},
 				},
 			},
-			"records": map[string]any{"type": "string", "pattern": `^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`,
-				"description": "Names the record store the query steps record their rows into (.gavel/records/<name>), reopened by every run, each run its own stream; unset records into the run's own store. `gavel fixtures --records` overrides it."},
+			"records": map[string]any{
+				"description": "The record store the query steps record their rows into: a name (.gavel/records/<name>, reopened by every run, each run its own stream; unset records into the run's own store, and `gavel fixtures --records` overrides it), or {name, threshold}. threshold is how many rows a step's result reaches before it is recorded rather than kept as rows: default 100 (-P records.threshold), 0 records every result, -1 none.",
+				"oneOf": []any{
+					recordsStoreName,
+					map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+						"name": recordsStoreName, "threshold": recordsThreshold,
+					}},
+				},
+			},
 			"steps": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"oneOf": branches}},
 		},
 	}, nil
