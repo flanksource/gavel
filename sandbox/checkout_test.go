@@ -1,5 +1,6 @@
 // Tests workspace checkouts: serve keeps a read-only working tree of a repository's default
-// branch, refreshed on each call, with symlinks written as plain files.
+// branch, refreshed on each call (a GitHub one's mirror at most once a minute), with symlinks
+// written as plain files.
 package sandbox
 
 import (
@@ -7,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -95,4 +97,45 @@ func TestCheckoutOfAnEmptyRepository(t *testing.T) {
 
 	_, err := (&Sources{DataDir: dataDir}).Checkout(context.Background(), Repo{ID: repo, Org: org, Source: "push", Name: "demo"})
 	require.EqualError(t, err, "repository demo has no default branch yet: push a branch to it first")
+}
+
+func TestCheckoutFetchesAGitHubRepositoryAtMostOnceAMinute(t *testing.T) {
+	dataDir, remotes := t.TempDir(), t.TempDir()
+	org, repo := uuid.New(), uuid.New()
+	work := newWork(t)
+	first := commitFile(t, work, ".gavel.yaml", "todos: {}\n")
+	remote := filepath.Join(remotes, "acme", "app.git")
+	git(t, work, "clone", "-q", "--bare", work, remote)
+
+	var fetches int
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	sources := &Sources{
+		DataDir:   dataDir,
+		GitHubURL: "file://" + remotes,
+		Token: func(context.Context, int64) (string, error) {
+			fetches++
+			return "installation-token", nil
+		},
+		now: func() time.Time { return now },
+	}
+	github := Repo{ID: repo, Org: org, Source: "github", Name: "acme/app", GitHubRepoID: 42, InstallationID: 7}
+
+	checkout, err := sources.Checkout(context.Background(), github)
+	require.NoError(t, err)
+	assert.Equal(t, first, checkout.SHA)
+	assert.Equal(t, 1, fetches)
+
+	second := commitFile(t, work, ".gavel.yaml", "todos: {lifecycle: custom}\n")
+	git(t, work, "push", "-q", remote, "main")
+	now = now.Add(59 * time.Second)
+	checkout, err = sources.Checkout(context.Background(), github)
+	require.NoError(t, err)
+	assert.Equal(t, first, checkout.SHA, "a checkout within a minute of the last fetch reads the mirror as it is")
+	assert.Equal(t, 1, fetches)
+
+	now = now.Add(2 * time.Second)
+	checkout, err = sources.Checkout(context.Background(), github)
+	require.NoError(t, err)
+	assert.Equal(t, second, checkout.SHA, "a minute after the last fetch, a checkout fetches again")
+	assert.Equal(t, 2, fetches)
 }
