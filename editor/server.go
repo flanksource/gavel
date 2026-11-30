@@ -184,6 +184,13 @@ func respond(w http.ResponseWriter, value any, err error) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"error": noProject.Error(), "code": "no_project", "suggestion": noProject.Suggestion})
 		return
 	}
+	var remote *jsonlint.RemoteSchemaDisabledError
+	if errors.As(err, &remote) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": remote.Error(), "code": "remote_schema_disabled", "location": remote.Location})
+		return
+	}
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, os.ErrNotExist) {
@@ -228,13 +235,11 @@ func (s *Server) schema(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	var input struct {
-		Source string `json:"source"`
-	}
+	var input SchemaSource
 	if !decode(w, r, &input) {
 		return
 	}
-	schema, err := s.editorSchema(r.Context(), doc, input.Source)
+	schema, err := s.editorSchema(r.Context(), doc, input)
 	if err == nil && schema != nil {
 		err = s.Store.PreviewExtensionRefs(r.PathValue("id"), schema)
 	}
@@ -243,7 +248,7 @@ func (s *Server) schema(w http.ResponseWriter, r *http.Request) {
 
 // editorSchema bundles the schema source declares, or the --schema flag or
 // .gavel.yaml json lint schema overriding it.
-func (s *Server) editorSchema(ctx context.Context, doc Document, source string) (map[string]any, error) {
+func (s *Server) editorSchema(ctx context.Context, doc Document, input SchemaSource) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	override := s.Schema
@@ -259,8 +264,16 @@ func (s *Server) editorSchema(ctx context.Context, doc Document, source string) 
 	if override == "" && configured.Schema != nil {
 		override = *configured.Schema
 	}
-	return jsonlint.EditorSchema(ctx, jsonlint.EditorSchemaOptions{Data: []byte(source), Path: doc.Path, Override: override, RemoteSchemas: remote})
+	return jsonlint.EditorSchema(ctx, jsonlint.EditorSchemaOptions{Data: []byte(input.Source), Path: doc.Path, Override: override, RemoteSchemas: remote, AllowedRemoteSchemas: input.AllowedRemoteSchemas})
 }
+
+// SchemaSource is a document's draft source, plus the remote schema URLs the
+// editor user approved fetching for it while remote schemas are disabled.
+type SchemaSource struct {
+	Source               string   `json:"source"`
+	AllowedRemoteSchemas []string `json:"allowedRemoteSchemas,omitempty"`
+}
+
 func (s *Server) startLint(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Files []string `json:"files"`

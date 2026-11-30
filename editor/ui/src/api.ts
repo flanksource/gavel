@@ -53,3 +53,10 @@ export async function request<T>(
   if (!response.ok) throw new ApiError(response.status, await response.text());
   return response.json() as Promise<T>;
 }
+
+/** The message of a failed request: a JSON error body's `error`, else the plain body. */
+export function apiErrorText(cause: unknown): string {
+  if (!(cause instanceof ApiError)) return String(cause);
+  const error = cause.json<{ error?: unknown }>()?.error;
+  return typeof error === "string" ? error : cause.body.trim();
+}

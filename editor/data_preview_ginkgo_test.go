@@ -38,7 +38,7 @@ var _ = Describe("Data file preview components", func() {
 		func(name, source, component string) {
 			write(name, source)
 			server, id := serverFor(name)
-			Expect(server.PreviewComponent(context.Background(), id, source)).To(Equal(component))
+			Expect(server.PreviewComponent(context.Background(), id, SchemaSource{Source: source})).To(Equal(component))
 		},
 		Entry("from the YAML header ahead of the schema", "data.yaml", "# yaml-language-server: $schema=./schemas/data.json\n# gavel: preview=./views/Header.tsx\nname: example\n", "views/Header.tsx"),
 		Entry("from a JSON $preview key", "data.json", `{"$preview":"./views/Header.tsx"}`, "views/Header.tsx"),
@@ -49,14 +49,14 @@ var _ = Describe("Data file preview components", func() {
 	It("reads the unsaved source, not the file on disk", func() {
 		write("data.yaml", "name: example\n")
 		server, id := serverFor("data.yaml")
-		Expect(server.PreviewComponent(context.Background(), id, "# gavel: preview=views/Header.tsx\n")).To(Equal("views/Header.tsx"))
+		Expect(server.PreviewComponent(context.Background(), id, SchemaSource{Source: "# gavel: preview=views/Header.tsx\n"})).To(Equal("views/Header.tsx"))
 	})
 
 	DescribeTable("rejects a component it cannot render",
 		func(source, message string) {
 			write("data.yaml", source)
 			server, id := serverFor("data.yaml")
-			_, err := server.PreviewComponent(context.Background(), id, source)
+			_, err := server.PreviewComponent(context.Background(), id, SchemaSource{Source: source})
 			Expect(err).To(MatchError(ContainSubstring(message)))
 		},
 		Entry("outside the preview root", "# gavel: preview=../elsewhere/Preview.tsx\n", "is outside the preview root"),

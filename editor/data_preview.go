@@ -21,7 +21,8 @@ var previewComponentExtensions = []string{".tsx", ".jsx", ".mdx"}
 // source, as a path in the document's preview root: the file's own `# gavel:
 // preview=` header or `$preview` key, else its schema's x-clicky-preview. It is
 // empty when neither names one.
-func (s *Server) PreviewComponent(ctx context.Context, id, source string) (string, error) {
+func (s *Server) PreviewComponent(ctx context.Context, id string, input SchemaSource) (string, error) {
+	source := input.Source
 	doc, err := s.Store.Read(id)
 	if err != nil {
 		return "", err
@@ -34,7 +35,7 @@ func (s *Server) PreviewComponent(ctx context.Context, id, source string) (strin
 		return "", err
 	}
 	if ref == "" {
-		schema, err := s.editorSchema(ctx, doc, source)
+		schema, err := s.editorSchema(ctx, doc, input)
 		if err != nil {
 			return "", err
 		}
@@ -65,13 +66,11 @@ func (s *Server) PreviewComponent(ctx context.Context, id, source string) (strin
 
 // previewComponent serves POST /api/file/{id}/preview/component {source}.
 func (s *Server) previewComponent(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Source string `json:"source"`
-	}
+	var input SchemaSource
 	if !decode(w, r, &input) {
 		return
 	}
-	component, err := s.PreviewComponent(r.Context(), r.PathValue("id"), input.Source)
+	component, err := s.PreviewComponent(r.Context(), r.PathValue("id"), input)
 	respond(w, struct {
 		Component string `json:"component"`
 	}{component}, err)

@@ -52,7 +52,7 @@ var _ = Describe("Editor HTTP API", func() {
 		Expect(me).To(Equal(author))
 	})
 
-	DescribeTable("enforces remote-schema opt-in at the HTTP boundary", func(configured, explicit, allow bool) {
+	DescribeTable("enforces remote-schema opt-in at the HTTP boundary", func(configured, explicit, approved, allow bool) {
 		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
 		var requests atomic.Int32
 		remote := jsonlinttest.ServePublicSchema(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -68,7 +68,12 @@ var _ = Describe("Editor HTTP API", func() {
 		if explicit {
 			server.Schema = remote.URL + "/schema.json"
 		}
-		body, err := json.Marshal(map[string]string{"source": `{"$schema":"` + remote.URL + `/schema.json"}`})
+		location := remote.URL + "/schema.json"
+		input := SchemaSource{Source: `{"$schema":"` + location + `"}`}
+		if approved {
+			input.AllowedRemoteSchemas = []string{location}
+		}
+		body, err := json.Marshal(input)
 		Expect(err).NotTo(HaveOccurred())
 		request := httptest.NewRequest("POST", "/api/schema/"+doc.ID, bytes.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
@@ -79,10 +84,19 @@ var _ = Describe("Editor HTTP API", func() {
 			Expect(response.Body.String()).To(ContainSubstring("$defs"))
 		} else {
 			Expect(response.Code).To(Equal(http.StatusBadRequest), response.Body.String())
-			Expect(response.Body.String()).To(ContainSubstring("not fetched"))
+			var denial map[string]string
+			Expect(json.Unmarshal(response.Body.Bytes(), &denial)).To(Succeed(), response.Body.String())
+			Expect(denial).To(HaveKeyWithValue("code", "remote_schema_disabled"))
+			Expect(denial).To(HaveKeyWithValue("location", location))
+			Expect(denial["error"]).To(ContainSubstring("not fetched"))
 		}
 		Expect(requests.Load() > 0).To(Equal(allow))
-	}, Entry("default", false, false, false), Entry("configuration", true, false, true), Entry("explicit remote schema", false, true, true))
+	},
+		Entry("default", false, false, false, false),
+		Entry("configuration", true, false, false, true),
+		Entry("explicit remote schema", false, true, false, true),
+		Entry("schema the editor user approved", false, false, true, true),
+	)
 	Describe("POST /api/lint/ignore", func() {
 		var server *Server
 		var workDir string

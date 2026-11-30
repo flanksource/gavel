@@ -44,7 +44,9 @@ import {
 } from "@flanksource/clicky-ui/data";
 import { useEventSourceFactory } from "@flanksource/clicky-ui/hooks";
 import { createAutosave, type Autosave } from "./autosave";
-import { ApiError, request, type FileEntry, type Document, type OpenedFiles } from "./api";
+import { ApiError, apiErrorText, request, type FileEntry, type Document, type OpenedFiles } from "./api";
+import { allowedRemoteSchemas, allowRemoteSchema, disabledRemoteSchema } from "./remote-schemas";
+import { RemoteSchemaApproval } from "./RemoteSchemaApproval";
 import { ProjectPicker } from "./ProjectPicker";
 import { EditOptionsDialog } from "./EditOptionsDialog";
 import { commonRoot, editorFindingRef, nodePath, relativeToFile } from "./paths";
@@ -163,6 +165,8 @@ export function App() {
   const [run, setRun] = useState<Run | null>(null);
   const [schema, setSchema] = useState<JsonSchemaObject | null>(null);
   const [schemaError, setSchemaError] = useState("");
+  // A remote schema the server would not fetch, asked about instead of reported as an error.
+  const [remoteSchema, setRemoteSchema] = useState<{ location: string; declined: boolean } | null>(null);
   // The component a JSON or YAML document declares to preview it, for the file it was resolved for.
   const [previewComponent, setPreviewComponent] = useState<{ id: string; component: string } | null>(null);
   const [previewAccess, setPreviewAccess] = useState<{ id: string; folder: string; revision: number } | null>(null);
@@ -359,6 +363,7 @@ export function App() {
   useEffect(() => {
     setSchema(null);
     setSchemaError("");
+    setRemoteSchema(null);
     setPreviewComponent(null);
     setPreviewAccess(null);
     setPreviewError("");
@@ -369,16 +374,23 @@ export function App() {
     const timer = setTimeout(() => {
       try {
         const parts = documentParts(draft.source, active.path);
-        void request<JsonSchemaObject | null>(`/api/schema/${active.id}`, { source: parts.data })
+        const allowed = allowedRemoteSchemas();
+        void request<JsonSchemaObject | null>(`/api/schema/${active.id}`, { source: parts.data, allowedRemoteSchemas: allowed })
           .then((next) => {
             if (!cancelled) {
               setSchema(next);
               setSchemaError("");
+              setRemoteSchema(null);
             }
           })
-          .catch((cause) => !cancelled && setSchemaError(`Form schema unavailable: ${cause instanceof ApiError ? cause.body.trim() : String(cause)}`));
+          .catch((cause) => {
+            if (cancelled) return;
+            const location = disabledRemoteSchema(cause);
+            setRemoteSchema((current) => (location ? { location, declined: current?.location === location && current.declined } : null));
+            setSchemaError(location ? "" : `Form schema unavailable: ${apiErrorText(cause)}`);
+          });
         if (DATA_DOCUMENT.test(active.path))
-          void request<{ component: string }>(`/api/file/${active.id}/preview/component`, { source: draft.source })
+          void request<{ component: string }>(`/api/file/${active.id}/preview/component`, { source: draft.source, allowedRemoteSchemas: allowed })
             .then(({ component }) => {
               if (!cancelled) {
                 setPreviewComponent(component ? { id: active.id, component } : null);
@@ -395,7 +407,8 @@ export function App() {
                 setPreviewError("");
               } else {
                 setPreviewAccess(null);
-                setPreviewError(`Preview unavailable: ${cause instanceof ApiError ? cause.body.trim() : String(cause)}`);
+                // The schema request reports the same refused remote schema with the approval prompt.
+                setPreviewError(disabledRemoteSchema(cause) ? "" : `Preview unavailable: ${apiErrorText(cause)}`);
               }
             });
       } catch (cause) {
@@ -795,6 +808,19 @@ export function App() {
           {error || schemaError || previewError}
           <Button variant="ghost" size="sm" onClick={() => manageWorkspaceAccess()}>Workspace access…</Button>
         </p>
+      )}
+      {remoteSchema && !route.comments && (
+        <RemoteSchemaApproval
+          location={remoteSchema.location}
+          declined={remoteSchema.declined}
+          onAllow={() => {
+            allowRemoteSchema(remoteSchema.location);
+            setRemoteSchema(null);
+            setPreviewRequestRevision((revision) => revision + 1);
+          }}
+          onDecline={() => setRemoteSchema({ ...remoteSchema, declined: true })}
+          onReconsider={() => setRemoteSchema({ ...remoteSchema, declined: false })}
+        />
       )}
       {route.comments ? (
         <CommentsPage
