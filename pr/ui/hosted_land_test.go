@@ -71,8 +71,12 @@ func newHostedLanding(t *testing.T) *hostedLanding {
 
 	// GitHub's API, here a local one.
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "/repos/acme/app/pulls", r.URL.Path)
 		require.Equal(t, "Bearer ghs_app", r.Header.Get("Authorization"), "the organization's App opens it")
+		if r.Method == http.MethodGet && r.URL.Path == "/repos/acme/app" {
+			_, _ = w.Write([]byte(`{"default_branch":"main"}`))
+			return
+		}
+		require.Equal(t, "/repos/acme/app/pulls", r.URL.Path)
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		if r.Method == http.MethodGet {
@@ -311,6 +315,48 @@ func TestHostedLandingOfARunThatContinuedOnABranchCarriesEveryRunOnIt(t *testing
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	assert.Equal(t, "Lands todo "+todo.String()[:8]+": Rate limit /login\n\n## Commits\n\n- add ratelimit.go\n- add notes.md\n- add ratelimit_test.go\n- Leave out notes.md\n\n## Left out\n\n- notes.md\n", h.opened["body"])
+}
+
+// planPaths is the paths of the files a landing plan lists, in its order.
+func planPaths(plan map[string]any) []string {
+	var paths []string
+	files, _ := plan["files"].([]any)
+	for _, file := range files {
+		paths = append(paths, file.(map[string]any)["path"].(string))
+	}
+	return paths
+}
+
+func TestHostedLandingPlanListsEveryFileOnTheBranchAndItsOpenPullRequest(t *testing.T) {
+	h := newHostedLanding(t)
+	todo, branch, first := h.run(t, "Rate limit /login", "ratelimit.go", "notes.md")
+	head := h.continueRun(t, todo, branch, first, "ratelimit_test.go")
+	planURL := "/api/todos/land/plan?dir=" + h.workspace + "&ref=" + todo.String()
+
+	status, refused := hostedCall(t, h.base, http.MethodGet, planURL, h.member, "org:member", nil)
+	assert.Equal(t, http.StatusForbidden, status, "only who may land the run sees its plan: %v", refused)
+
+	status, plan := hostedCall(t, h.base, http.MethodGet, planURL, h.creator, "org:member", nil)
+	require.Equal(t, http.StatusOK, status, plan)
+	assert.Equal(t, branch, plan["branch"])
+	assert.Equal(t, "main", plan["base"], "the repository's default branch")
+	assert.Equal(t, h.setup, plan["start"])
+	assert.Equal(t, head, plan["head"])
+	assert.Equal(t, []string{"notes.md", "ratelimit.go", "ratelimit_test.go"}, planPaths(plan), "every run's files on the branch")
+	assert.Nil(t, plan["pullRequest"])
+
+	status, landed := hostedCall(t, h.base, http.MethodPost, "/api/todos/land", h.creator, "org:member",
+		map[string]any{"dir": h.workspace, "ref": todo.String(), "via": "pr"})
+	require.Equal(t, http.StatusOK, status, landed)
+	status, plan = hostedCall(t, h.base, http.MethodGet, planURL, h.creator, "org:member", nil)
+	require.Equal(t, http.StatusOK, status, plan)
+	assert.Equal(t, map[string]any{"number": float64(7), "url": "https://github.com/acme/app/pull/7"}, plan["pullRequest"])
+
+	pushed := "repo:" + pushedRepo(t, h.db, h.org, h.dataDir, "tool").String()
+	_, other := hostedCall(t, h.base, http.MethodPost, "/api/todos", h.creator, "org:member", map[string]any{"dir": pushed, "title": "Tool fix"})
+	status, refused = hostedCall(t, h.base, http.MethodGet, "/api/todos/land/plan?dir="+pushed+"&ref="+other["id"].(string), h.creator, "org:member", nil)
+	assert.Equal(t, http.StatusBadRequest, status, refused)
+	assert.Equal(t, "repository tool was pushed to gavel, not linked from GitHub, so its runs can't land as pull requests", refused["error"])
 }
 
 func TestHostedPRTodosFindTheWorkspaceFromThePullRequest(t *testing.T) {
