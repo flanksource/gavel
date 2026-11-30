@@ -82,15 +82,22 @@ const runFiles: TodoCommitFile[] = [
   { path: 'scratch/notes.md', status: 'added', adds: 25, dels: 0 },
 ];
 
-// stubHostedLand answers the run's file list and the landing.
-function stubHostedLand(files: TodoCommitFile[] | { status: number; error: string }, landing: unknown) {
+const openPR = { number: 7, url: 'https://github.com/acme/widgets/pull/7' };
+
+// stubHostedLand answers the landing plan, with files the branch carries and the pull request open
+// from it, and then the landing or the removal of files.
+function stubHostedLand(
+  files: TodoCommitFile[] | { status: number; error: string },
+  landing: unknown,
+  pullRequest: typeof openPR | null = null,
+) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.startsWith('/api/todos/commits/files?')) {
+    if (url.startsWith('/api/todos/land/plan?')) {
       const params = new URLSearchParams(url.split('?')[1]);
-      expect([params.get('dir'), params.get('base'), params.get('hash')]).toEqual([DIR, SETUP, HEAD]);
+      expect([params.get('dir'), params.get('ref')]).toEqual([DIR, REF]);
       if (!Array.isArray(files)) return new Response(JSON.stringify({ error: files.error }), { status: files.status });
-      return new Response(JSON.stringify({ hash: HEAD, files }), { status: 200 });
+      return new Response(JSON.stringify({ branch: 'gavel/289107d9-run', base: 'main', start: SETUP, head: HEAD, files, pullRequest }), { status: 200 });
     }
     return new Response(JSON.stringify(landing), { status: 200 });
   });
@@ -148,7 +155,7 @@ describe('TodoRunLandActions', () => {
     expect(screen.queryByRole('button', { name: /Merge into current branch/ })).toBeNull();
   });
 
-  it('lands a hosted run only as a pull request, titled from the todo, carrying every file', inHostedMode(async () => {
+  it('lands a hosted run only as a pull request, titled from the todo, carrying every file its branch changed', inHostedMode(async () => {
     const fetchMock = stubHostedLand(runFiles, prLanding);
     renderActions(latestRun(committed));
     expect(screen.queryByRole('button', { name: /Merge into current branch/ })).toBeNull();
@@ -195,11 +202,60 @@ describe('TodoRunLandActions', () => {
   })());
 
   it('says why a hosted run can\'t land while its files fail to load', inHostedMode(async () => {
-    stubHostedLand({ status: 500, error: 'list the files of the run: git failed' }, prLanding);
+    stubHostedLand({ status: 500, error: 'list the files branch gavel/289107d9-run changed since main: git failed' }, prLanding);
     renderActions(latestRun(committed));
 
-    expect((await screen.findByRole('alert')).textContent).toContain('list the files of the run: git failed');
+    expect((await screen.findByRole('alert')).textContent).toContain('list the files branch gavel/289107d9-run changed since main: git failed');
     expect((screen.getByRole('button', { name: /^Create PR$/ }) as HTMLButtonElement).disabled).toBe(true);
+  }));
+
+  it('adds a hosted run to the pull request already open from its branch, as it is', inHostedMode(async () => {
+    const fetchMock = stubHostedLand(runFiles, prLanding, openPR);
+    renderActions(latestRun(committed));
+
+    const add = await screen.findByRole('button', { name: 'Add to PR #7' });
+    expect(screen.getByText('scratch/notes.md')).toBeTruthy();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'PR title' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Create draft PR/ })).toBeNull();
+
+    fireEvent.click(add);
+
+    await waitFor(() => expect(landedBody(fetchMock)).toEqual({ ref: REF, dir: DIR, via: 'pr', draft: false }));
+  }));
+
+  it('removes the files ticked from a landed run\'s open pull request', inHostedMode(async () => {
+    const fetchMock = stubHostedLand(runFiles, { head: LANDED }, openPR);
+    const { invalidate } = renderActions(latestRun(committed, { ...mergeLanding, via: 'pr', prNumber: 7, prUrl: openPR.url }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove files from PR #7' }));
+    const remove = screen.getByRole('button', { name: 'Remove from PR' }) as HTMLButtonElement;
+    expect((screen.getByRole('checkbox', { name: 'scratch/notes.md' }) as HTMLInputElement).checked).toBe(false);
+    expect(remove.disabled).toBe(true);
+    expect(remove.getAttribute('title')).toBe('Tick the files to take out of the pull request.');
+    for (const box of screen.getAllByRole('checkbox')) fireEvent.click(box);
+    expect(remove.disabled).toBe(true);
+    expect(remove.getAttribute('title')).toBe('A pull request keeps at least one file.');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'middleware/ratelimit.go' }));
+
+    fireEvent.click(remove);
+
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([url]) => url === '/api/todos/pr/remove-files') as unknown as [string, RequestInit] | undefined;
+      expect(call, 'POST /api/todos/pr/remove-files').toBeTruthy();
+      expect(call![1].method).toBe('POST');
+      expect(JSON.parse(String(call![1].body))).toEqual({ ref: REF, dir: DIR, paths: ['handlers/auth.go', 'handlers/login.go', 'scratch/notes.md'] });
+    });
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: todoQueryKeys.landPlan(DIR, REF) }));
+  }));
+
+  it('offers no removal once the landed run\'s pull request is closed', inHostedMode(async () => {
+    const fetchMock = stubHostedLand(runFiles, prLanding, null);
+    renderActions(latestRun(committed, { ...mergeLanding, via: 'pr', prNumber: 7, prUrl: openPR.url }));
+
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith('/api/todos/land/plan?'))).toBe(true));
+    expect(screen.getByRole('link', { name: /#7/ })).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
   }));
 
   it('posts a draft PR landing from the Create PR menu', async () => {
