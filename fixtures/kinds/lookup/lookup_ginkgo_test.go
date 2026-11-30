@@ -100,8 +100,46 @@ var _ = Describe("RowOptions", func() {
 		Entry("malformed JSON badges", map[string]any{"value": "a", "badges": `["pk"`}, nil, "badges: JSON array"),
 		Entry("a badge object without a label", map[string]any{"value": "a", "badges": `[{"icon":"x"}]`}, nil, "badges: item 0: a badge object needs a label"),
 		Entry("a non-text icon", map[string]any{"value": "a", "icon": []any{"x"}}, nil, "icon: want text"),
-		Entry("a renamed column the query lacks", map[string]any{"value": "a"}, map[string]string{"label": "title"}, `x-query.columns.label names column "title"`),
 	)
+
+	It("refuses a row that omits its renamed value column, naming the row", func() {
+		rows := []map[string]any{{"id": "a", "title": "A"}, {"title": "B"}}
+
+		_, err := lookup.RowOptions(rows, map[string]string{"value": "id"})
+
+		Expect(err).To(MatchError(`lookup row 1: x-query.columns.value names column "id", which this row does not return (title)`))
+	})
+
+	It("leaves a role empty on a row that omits its renamed column, as JSON rows do for empty fields", func() {
+		rows := []map[string]any{{"name": "dev", "type": "dev"}, {"name": "dev-base"}}
+
+		options, err := lookup.RowOptions(rows, map[string]string{"value": "name", "description": "type"})
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(options).To(Equal([]schemaform.Option{
+			{Value: "dev", Label: "dev", Description: "dev"},
+			{Value: "dev-base", Label: "dev-base"},
+		}))
+	})
+
+	It("maps rows despite a renamed column no row returns, reporting it as unmapped", func() {
+		rows := []map[string]any{{"name": "dev", "namespace": "oipa"}, {"name": "qa"}}
+		columns := map[string]string{"value": "name", "description": "type"}
+
+		options, err := lookup.RowOptions(rows, columns)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(options).To(Equal([]schemaform.Option{{Value: "dev", Label: "dev"}, {Value: "qa", Label: "qa"}}))
+		Expect(lookup.UnmappedColumns(rows, columns)).To(Equal([]string{
+			`x-query.columns.description names column "type", which the query does not return (name, namespace)`,
+		}))
+	})
+
+	It("reports no unmapped column when every renamed column is returned by some row", func() {
+		rows := []map[string]any{{"name": "dev", "type": "dev"}, {"name": "qa"}}
+
+		Expect(lookup.UnmappedColumns(rows, map[string]string{"value": "name", "description": "type"})).To(BeEmpty())
+	})
 })
 
 var _ = Describe("Resolve", func() {

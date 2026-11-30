@@ -10,7 +10,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/flanksource/gavel/fixtures/records"
 	"github.com/flanksource/gavel/internal/safefs"
+	"github.com/flanksource/gavel/traces"
 
 	"github.com/flanksource/gomplate/v4"
 )
@@ -32,6 +34,58 @@ type StepScope struct {
 	failed     string
 	resumed    bool
 	closed     bool
+
+	// recordsMu guards the record store fields: the store is opened, at most
+	// once, by the first step that records rows or reads them.
+	recordsMu sync.Mutex
+	// recordsFile is the fixture file the scope runs, which names its run's
+	// store; recordsRun the run id, taken from the first step that asks.
+	recordsFile string
+	recordsRun  string
+	records     *records.Store
+}
+
+// recordsRunID is the scope's run id: the runner's (given), else one minted
+// when the first step asks, so every step of the file records as one run.
+func (s *StepScope) recordsRunID(given string) string {
+	s.recordsMu.Lock()
+	defer s.recordsMu.Unlock()
+	if s.recordsRun == "" {
+		s.recordsRun = given
+		if given == "" {
+			s.recordsRun = traces.RunID(time.Now())
+		}
+	}
+	return s.recordsRun
+}
+
+// Records is the scope's record store at location, opened on first use and
+// closed at teardown. Every step of a scope shares the one store, so a step
+// asking for another location is an error.
+func (s *StepScope) Records(location records.Location) (*records.Store, error) {
+	s.recordsMu.Lock()
+	defer s.recordsMu.Unlock()
+	if s.records != nil {
+		if opened := s.records.Location(); opened != location {
+			return nil, fmt.Errorf("fixture scope's record store is %s, but a step asked for %s", opened.Path(), location.Path())
+		}
+		return s.records, nil
+	}
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		return nil, fmt.Errorf("fixture scope is closed")
+	}
+	store, err := records.Open(location)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.AddCleanup("records", func(context.Context) error { return store.Close() }); err != nil {
+		return nil, err
+	}
+	s.records = store
+	return store, nil
 }
 
 // beforeResume reports whether step id comes before from in a run resumed at

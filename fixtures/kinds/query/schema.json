@@ -7,7 +7,7 @@
   "required": ["query"],
   "properties": {
     "connection": {
-      "description": "A connection name or connection:// reference (host catalog first, then the gavel connection layers and ./.connections), or an inline commons-db connection spec (type/url/username/password, each a string or {valueFrom}). Overrides the profile's provider.connection.",
+      "description": "A connection name or connection:// reference (host catalog first, then the gavel connection layers and ./.connections), or an inline commons-db connection spec (type/url/username/password, each a string or {valueFrom}). Overrides the profile's provider.connection. `records` is the fixture's record store, a read-only sqlite connection.",
       "oneOf": [
         { "type": "string", "minLength": 1 },
         { "type": "object" }
@@ -53,7 +53,7 @@
       ]
     },
     "limit": {
-      "description": "The most rows read; a query with more reports truncated: true.",
+      "description": "The most rows the step's outputs keep; a query with more reports truncated: true. A recording step (record:) still records every row.",
       "type": "integer",
       "minimum": 1
     },
@@ -63,6 +63,10 @@
         { "type": "string", "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$|^0$|^-1$" },
         { "const": -1 }
       ]
+    },
+    "record": {
+      "description": "Streams every row the query reads — past limit:, which bounds only the outputs — into the fixture's record store as table records_<step id> (non-alphanumerics become _), stream <run>:<step id>, replaced on each execution. A later step reads it with connection: records. Defaults to true; false records nothing.",
+      "type": "boolean"
     }
   }
 }

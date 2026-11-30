@@ -74,6 +74,7 @@ func RunNodes(ctx context.Context, nodes []*FixtureNode, opts RunOptions) ([]Fix
 			seed = setup.prepared()
 		}
 		opts.Scope = NewStepScope(scopeSeed(seed, firstFrontMatter(nodes), nil))
+		opts.Scope.recordsFile = firstOriginFile(nodes)
 	}
 	if err := setup.attach(opts.Scope, ownScope); err != nil {
 		return nil, nil, errors.Join(err, setup.setups.cleanup())
@@ -85,6 +86,23 @@ func RunNodes(ctx context.Context, nodes []*FixtureNode, opts RunOptions) ([]Fix
 	}
 	snapshot := reporter.Snapshot()
 	return results, &snapshot, err
+}
+
+// firstOriginFile is the file the first node that names one came from: the
+// fixture file a RunNodes scope runs, which names its record store's run.
+func firstOriginFile(nodes []*FixtureNode) string {
+	file := ""
+	for _, node := range nodes {
+		if node == nil {
+			continue
+		}
+		node.Walk(func(n *FixtureNode) {
+			if file == "" && n.Origin != nil {
+				file = n.Origin.File
+			}
+		})
+	}
+	return file
 }
 
 func runNodeTree(ctx context.Context, nodes []*FixtureNode, opts RunOptions, reporter *ExecutionReporter, previous *[]FixtureResult, setup *nodeSetup) ([]FixtureResult, error) {

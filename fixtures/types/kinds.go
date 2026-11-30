@@ -113,6 +113,7 @@ type execStepConfig struct {
 	CWD      string              `json:"cwd,omitempty"`
 	Terminal string              `json:"terminal,omitempty"`
 	Input    []fixtures.PTYInput `json:"input,omitempty"`
+	Stdin    string              `json:"stdin,omitempty"`
 	ExitCode *int                `json:"exitCode,omitempty"`
 	Stdout   string              `json:"stdout,omitempty"`
 	Stderr   string              `json:"stderr,omitempty"`
@@ -121,9 +122,12 @@ type execStepConfig struct {
 }
 
 func (c execStepConfig) apply(test fixtures.FixtureTest) (fixtures.FixtureTest, error) {
-	base := fixtures.ExecFixtureBase{Exec: c.Exec, Args: c.Args, Env: c.Env, CWD: c.CWD, Terminal: c.Terminal, Input: c.Input, GoProfiles: c.GoProfiles}
+	base := fixtures.ExecFixtureBase{Exec: c.Exec, Args: c.Args, Env: c.Env, CWD: c.CWD, Terminal: c.Terminal, Input: c.Input, Stdin: c.Stdin, GoProfiles: c.GoProfiles}
 	if len(c.Input) > 0 && c.Terminal != "pty" {
 		return test, fmt.Errorf("input needs terminal: pty")
+	}
+	if c.Stdin != "" && c.Terminal == "pty" {
+		return test, fmt.Errorf("stdin cannot be combined with terminal: pty")
 	}
 	if err := fixtures.ValidatePTYInput(c.Input); err != nil {
 		return test, err
@@ -184,6 +188,13 @@ var execSchema = json.RawMessage(`{
           "keys": {"type": "array", "items": {"type": "string", "enum": ["enter", "tab", "space", "esc", "backspace", "up", "down", "right", "left", "ctrl-c", "ctrl-d"]}}
         }
       }
+    },
+    "stdin": {
+      "description": "Text piped to the command's standard input, for script and exec alike; not available with terminal: pty. Large data is fine: it never goes through argv or the environment. Use {$cel: expr} to compute it, which must yield a string, for example {'a': 1}.toJSON()",
+      "oneOf": [
+        {"type": "string"},
+        {"type": "object", "additionalProperties": false, "required": ["$cel"], "properties": {"$cel": {"type": "string"}}}
+      ]
     },
     "exitCode": {"type": "integer", "description": "Expected exit code (default 0)."},
     "stdout": {"type": "string", "description": "Expected stdout, or @file for a golden file."},

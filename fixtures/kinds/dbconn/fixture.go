@@ -11,6 +11,7 @@ import (
 	"github.com/flanksource/commons-db/models"
 
 	"github.com/flanksource/gavel/fixtures"
+	"github.com/flanksource/gavel/fixtures/records"
 )
 
 const refPrefix = "connection://"
@@ -41,8 +42,28 @@ type NamedConnection struct {
 
 // StepConnections is the step's fixture connections, resolved against the
 // step's directory and the host's resolver (RunOptions.Connections).
+// The reserved name `records` resolves, ahead of the host, to the fixture's
+// record store (StepContext.Records), opened only when a step names it.
 func StepConnections(ctx context.Context, step *fixtures.StepContext, opts Options) (*Connections, error) {
-	return OpenConnections(ctx, OpenOptions{WorkDir: step.WorkDir, Host: step.Opts.Connections, Set: step.Test.Connections, Options: opts})
+	return OpenConnections(ctx, OpenOptions{WorkDir: step.WorkDir, Host: recordsLayer(step, step.Opts.Connections), Set: step.Test.Connections, Options: opts})
+}
+
+// recordsLayer answers `records` and connection://records with the step's
+// record store's read-only sqlite connection, and everything else through next.
+func recordsLayer(step *fixtures.StepContext, next dbcontext.ConnectionResolver) dbcontext.ConnectionResolver {
+	return func(ctx dbcontext.Context, reference string) (*models.Connection, error) {
+		if strings.TrimPrefix(reference, refPrefix) != records.ConnectionName {
+			if next == nil {
+				return nil, nil
+			}
+			return next(ctx, reference)
+		}
+		store, err := step.Records()
+		if err != nil {
+			return nil, fmt.Errorf("connection %q: %w", reference, err)
+		}
+		return store.Connection(ctx)
+	}
 }
 
 // OpenOptions are where OpenConnections resolves: the fixture directory, the
@@ -78,6 +99,9 @@ func OpenConnections(ctx context.Context, open OpenOptions) (*Connections, error
 func decodeNamed(set fixtures.ConnectionSet) (map[string]*models.Connection, error) {
 	inline := map[string]*models.Connection{}
 	var errs []error
+	if _, ok := set.Named[records.ConnectionName]; ok {
+		errs = append(errs, fmt.Errorf("connections.%s: the name is reserved for the fixture's record store (connection: %s); name the connection otherwise", records.ConnectionName, records.ConnectionName))
+	}
 	for _, name := range set.NamedKeys() {
 		value, ok := set.Named[name].(map[string]any)
 		if !ok {
@@ -184,6 +208,11 @@ func (c *Connections) Resolve(ref any) (*Resolved, error) {
 // Context is the commons-db context resolving references through the named
 // layer, the host resolver and the gavel store.
 func (c *Connections) Context() dbcontext.Context { return c.context }
+
+// Unbound is a Resolved with no connection: the context alone, for a provider
+// that reads no database (an exec profile) yet may still reference
+// connection://… in its options.
+func (c *Connections) Unbound() *Resolved { return &Resolved{Context: c.context} }
 
 // DefaultFor is the declared default of connectionType.
 func (c *Connections) DefaultFor(connectionType string) (*Resolved, bool) {

@@ -7,6 +7,8 @@ import (
 	"maps"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+
+	"github.com/flanksource/gavel/fixtures/records"
 )
 
 // validateKindConfig checks a step's config against its kind's JSON schema.
@@ -132,7 +134,17 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 			"params":   map[string]any{"type": "object", "description": "JSON Schema of the run parameters, asked as a leading `params` form step unless --param/--params satisfy it."},
 			"env":      map[string]any{"type": "object", "additionalProperties": map[string]any{"type": []string{"string", "number", "boolean"}}},
 			"traces":   traces,
-			"steps":    map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"oneOf": branches}},
+			"connections": map[string]any{
+				"description": "The fixture's connections: a list of default references (one per connection type), or a map of named connections, each a reference or an inline connection spec. `records` is reserved for the record store.",
+				"oneOf": []any{
+					map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1}},
+					map[string]any{"type": "object", "propertyNames": map[string]any{"not": map[string]any{"const": records.ConnectionName}},
+						"additionalProperties": map[string]any{"oneOf": []any{map[string]any{"type": "string", "minLength": 1}, map[string]any{"type": "object"}}}},
+				},
+			},
+			"records": map[string]any{"type": "string", "pattern": `^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`,
+				"description": "Names the record store the query steps record their rows into (.gavel/records/<name>), reopened by every run, each run its own stream; unset records into the run's own store. `gavel fixtures --records` overrides it."},
+			"steps": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"oneOf": branches}},
 		},
 	}, nil
 }

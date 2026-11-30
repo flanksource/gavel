@@ -236,6 +236,9 @@ type ExecFixtureBase struct {
 	Terminal string `yaml:"terminal,omitempty" json:"terminal,omitempty"`
 	// Input scripts a pty session: wait for each expectation, then type.
 	Input []PTYInput `yaml:"input,omitempty" json:"input,omitempty"`
+	// Stdin is piped to the command's standard input as written: never templated
+	// again, and not available with a pty, which has no separate stdin.
+	Stdin string `yaml:"stdin,omitempty" json:"stdin,omitempty"`
 	// Traces declares the commons-db traces armed around this fixture — a
 	// recording proxy for its children, its terminal, its SQL. Nil declares
 	// none and leaves the run-wide --traces default in force; an empty list
@@ -431,6 +434,9 @@ func (e ExecFixtureBase) MergeInto(other ExecFixtureBase) ExecFixtureBase {
 	if len(other.Input) > 0 {
 		merged.Input = other.Input
 	}
+	if other.Stdin != "" {
+		merged.Stdin = other.Stdin
+	}
 
 	// A per-test `traces:` replaces the file's wholesale rather than unioning
 	// with it, matching args/exec above — otherwise `traces: []` would have no
@@ -498,6 +504,11 @@ type FrontMatter struct {
 	// per connection type) or a map of named connections. File-level only.
 	Connections *ConnectionSet `yaml:"connections,omitempty" json:"connections,omitempty"`
 
+	// Records names the record store the file's query steps record into
+	// (.gavel/records/<name>), reopened by every run; empty is the run's own.
+	// File-level only.
+	Records string `yaml:"records,omitempty" json:"records,omitempty"`
+
 	Metadata map[string]interface{} `yaml:",inline" json:"metadata,omitempty"`
 }
 
@@ -528,6 +539,7 @@ func (f *FrontMatter) CleanMetadata() {
 	delete(f.Metadata, "setup")
 	delete(f.Metadata, "params")
 	delete(f.Metadata, "connections")
+	delete(f.Metadata, "records")
 }
 
 // ShouldSkip returns a non-empty reason string if the fixture should be skipped

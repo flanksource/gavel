@@ -2308,6 +2308,26 @@
                   "description": "Expected stderr, or @file for a golden file.",
                   "type": "string"
                 },
+                "stdin": {
+                  "description": "Text piped to the command's standard input, for script and exec alike; not available with terminal: pty. Large data is fine: it never goes through argv or the environment. Use {$cel: expr} to compute it, which must yield a string, for example {'a': 1}.toJSON()",
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "$cel": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "$cel"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
                 "stdout": {
                   "description": "Expected stdout, or @file for a golden file.",
                   "type": "string"
@@ -14596,7 +14616,7 @@
         "title": "Params",
         "type": "object",
         "x-help": {
-          "body": "Lowered to a leading `params` form step. Values from `--param k=v`, `--params file.yaml` or the UI start request skip the form when they satisfy the schema. A `format: connection` property (with `x-connection-types`) is a connection picker, prefilled with the declared default of its type. An `x-query: {connection, sql}` property takes its options from a query: `connection` names a sibling `format: connection` property (the query runs once it is chosen) or a named/catalog connection, `@q` binds the search text, and the `value`, `label`, `description`, `icon`, `badges` and `tone` columns shape each option (`x-query.columns` renames them).",
+          "body": "Lowered to a leading `params` form step. Values from `--param k=v`, `--params file.yaml` or the UI start request skip the form when they satisfy the schema. A `format: connection` property (with `x-connection-types`) is a connection picker, prefilled with the declared default of its type. An `x-query: {connection, sql}` property takes its options from a query: `connection` names a sibling `format: connection` property (the query runs once it is chosen) or a named/catalog connection, `@q` binds the search text, and the `value`, `label`, `description`, `icon`, `badges` and `tone` columns shape each option (`x-query.columns` renames them). `x-query: {profile, params}` reads a stored profile instead of `sql` (one of the two): `connection` is optional, a profile whose provider reads no SQL database (such as `exec`) needs none, `params` bind beside `q`, and the options are always narrowed by `q` on value or label.",
           "section": "Params",
           "source": "fixtures --help"
         }

@@ -105,6 +105,12 @@ type RunOptions struct {
 	// Profiles is the host's query-profile store, layered under the
 	// fixture directory's `.profiles/` and the user's gavel profiles.
 	Profiles profilestore.Store `json:"-" yaml:"-"`
+	// Records names the record store query steps record into, over the
+	// fixture's own `records:` (`gavel fixtures --records`); empty keeps it.
+	Records string `json:"records,omitempty"`
+	// RecordsRun is the run id the run's record streams are named by, shared
+	// by every file of a run; empty mints one per fixture scope.
+	RecordsRun string `json:"recordsRun,omitempty"`
 }
 
 // OutputMode controls when captured command output is shown in rendered

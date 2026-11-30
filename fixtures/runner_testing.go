@@ -103,7 +103,7 @@ func (r *Runner) RegisterGinkgoSpecs() {
 				ginkgo.Fail(err.Error(), 1)
 			}
 			for _, file := range scopes {
-				file.scope = NewStepScope(scopeSeed(r.setups.get(nodeFile(file.file)), firstFrontMatter([]*FixtureNode{file.file}), r.fileTraceEnv(file.file)))
+				file.scope = r.newFileScope(file.file)
 			}
 		})
 		ginkgo.AfterAll(func() {
@@ -196,7 +196,11 @@ func (r *Runner) setupGinkgoRun() error {
 		}
 	}
 
-	return r.prepareTraces()
+	if err := r.prepareTraces(); err != nil {
+		return err
+	}
+	r.mintRecordsRun()
+	return nil
 }
 
 func reportTestingNode(t *testing.T, node *FixtureNode) {

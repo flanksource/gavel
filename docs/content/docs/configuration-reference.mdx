@@ -83,6 +83,26 @@ gavel slots --project --format json
 
 Each running `gavel test`, `gavel lint` and `gavel fixtures` also publishes its status to `status/<pid>.json` in the cache directory. The status carries the run's test counts, the same task-group progress the test UI shows (test packages, linters, prompt lint, fixtures), the tasks running now, and the slots the process holds or waits for. The file is rewritten when anything changes and removed when the run ends. Once a run has lasted 30 seconds it also serves the status on `status/<pid>.sock`: `GET /status` returns it, and `GET /status/stream` streams each change as a server-sent event. `telltale top` reads these to show each gavel process's progress and slots live. Other tools can use the Go client in `github.com/flanksource/gavel/sdk/status`.
 
+## Tracing and live diagnostics
+
+Every gavel command records OpenTelemetry spans: a root span named after the command (`gavel status`, `gavel pr list`), a server span per dashboard request, child spans for timed phases such as `file` and `git`, git subprocesses, SQL statements, and AI model and tool calls. Spans are kept only while something consumes them, so tracing costs almost nothing when nothing exports or arms them.
+
+| Setting | Effect |
+| --- | --- |
+| `--otel-collector` or `OTEL_EXPORTER_OTLP_ENDPOINT` | Export spans: `http(s)://host:4318` for OTLP/HTTP, or `host:4317` for OTLP/gRPC. |
+| `OTEL_EXPORTER_OTLP_INSECURE` | `true` disables TLS for an OTLP/gRPC collector. |
+| `OTEL_SERVICE_NAME` | Service name on exported spans; the default is `gavel`. |
+| `TELLTALE_AGENT` | `1` starts a Telltale agent for any command; `0` disables it, even for the local dashboard, which starts one by default. |
+| `TELLTALE_URL`, `TELLTALE_TOKEN` | Connect the agent to a Telltale hub; this also enables it for every command. |
+| `--timings` | Print the command's Server-Timing line (wall, CPU, peak RSS, git, SQL and cache counters) to stderr; `--timings=<path>` writes it as JSON. The same totals are attached to the root span as `timing.<metric>.ms` and `timing.<metric>.<counter>` attributes. |
+
+The agent serves the `spans`, `http`, `sql`, `exec` (subprocesses), `llm` (model calls) and log probes. See [Postgres performance](/docs/postgres-performance#live-http-and-sql-traces-with-telltale) for capture commands.
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 gavel status --timings
+TELLTALE_AGENT=1 gavel test ./...
+```
+
 ## Shared process runtime
 
 `runtime` configures every linter and test type, including fixtures. Put defaults in `~/.gavel.yaml`, then override them in a repository or invocation directory. Each file applies root `runtime`, category `lint.runtime` or `test.runtime`, then the type's runtime. Later files win even when an earlier file has a more specific override; explicit CLI/caller settings win last. `gavel config --runtime --json` shows the effective settings for each type with environment names only.

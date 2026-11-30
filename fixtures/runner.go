@@ -81,6 +81,9 @@ type RunnerOptions struct {
 	Params map[string]any
 	// Resume restarts the run mid-file (RunOptions.Resume).
 	Resume *Resume `json:"resume,omitempty" yaml:"-"`
+	// Records names the record store every file's query steps record into
+	// (RunOptions.Records), over each file's own `records:`.
+	Records string
 }
 
 // Runner manages fixture test execution using typed tasks
@@ -123,6 +126,9 @@ type Runner struct {
 	// ginkgoContext is what RegisterGinkgoSpecs' setup and specs run under, one
 	// per Ginkgo run (setupGinkgoRun).
 	ginkgoContext context.Context
+	// recordsRun is the run id every file's record streams are named by,
+	// minted once the traces are prepared (mintRecordsRun).
+	recordsRun string
 }
 
 // NewRunner creates a new fixture runner
@@ -484,6 +490,7 @@ func (r *Runner) executeFixtures() (results *FixtureGroup, runErr error) {
 		return nil, errors.Join(err, r.closeTraces())
 	}
 	defer func() { runErr = errors.Join(runErr, r.closeTraces()) }()
+	r.mintRecordsRun()
 
 	// Create typed task group for fixture execution. The group's own semaphore
 	// is the only thing that bounds a row's concurrency — the manager's worker
@@ -634,6 +641,8 @@ func (r *Runner) executeFixture(ctx flanksourceContext.Context, fixture FixtureT
 		Prompter:       r.options.Prompter,
 		Params:         r.options.Params,
 		Resume:         r.options.Resume,
+		Records:        r.options.Records,
+		RecordsRun:     r.recordsRun,
 		ExtraArgs: map[string]interface{}{
 			"flanksource_context": ctx,
 		},

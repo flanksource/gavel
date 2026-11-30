@@ -28,16 +28,24 @@ import (
 	cdbmodels "github.com/flanksource/commons-db/models"
 	cdbquery "github.com/flanksource/commons-db/query"
 	_ "github.com/flanksource/commons-db/query/providers"
+	cdbexec "github.com/flanksource/commons-db/query/providers/exec"
+	"github.com/flanksource/commons-db/recordstore/recordresults"
 
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/fixtures/kinds/dbconn"
+	"github.com/flanksource/gavel/fixtures/records"
 	"github.com/flanksource/gavel/models"
 )
 
 //go:embed schema.json
 var schema []byte
 
-func init() { fixtures.RegisterKind(Kind{}) }
+// gavel trusts its fixtures and the stored profiles they read, so it opts in
+// to the exec provider; -P query.exec.enabled=false opts back out.
+func init() {
+	cdbexec.Enable()
+	fixtures.RegisterKind(Kind{})
+}
 
 // Kind is the `query` fixture step kind.
 type Kind struct{}
@@ -58,6 +66,9 @@ type Config struct {
 	Params     map[string]any  `json:"params,omitempty"`
 	Findings   json.RawMessage `json:"findings,omitempty"`
 	Limit      int             `json:"limit,omitempty"`
+	// Record streams every row the query reads into the fixture's record
+	// store, kind = the step id; nil records, false opts out.
+	Record *bool `json:"record,omitempty"`
 	// AutoDiagnose is how long a statement runs before its server session is
 	// sampled for CPU, IO, waits and blocking; nil is defaultAutoDiagnose, 0
 	// off, -1 from the start.
@@ -102,6 +113,8 @@ type run struct {
 	target connection.SQLTarget
 	// autoDiagnose is when the server session starts being sampled; 0 never.
 	autoDiagnose time.Duration
+	// record streams each execution's rows into the fixture's record store.
+	record bool
 }
 
 // Execute records the query on the step as it runs — the record under
@@ -167,17 +180,14 @@ func prepare(ctx context.Context, step *fixtures.StepContext) (*run, error) {
 	if err != nil {
 		return nil, err
 	}
-	profile.Provider.Connection = resolved.Ref
 	if cfg.Database != "" {
 		if profile.Provider.Options == nil {
 			profile.Provider.Options = map[string]any{}
 		}
 		profile.Provider.Options[databaseOption] = cfg.Database
 	}
-	if profile.Provider.Type == "" {
-		if profile.Provider.Type, err = providerFor(resolved.Connection); err != nil {
-			return nil, err
-		}
+	if err := UseConnection(&profile, resolved); err != nil {
+		return nil, err
 	}
 	target, err := sqlTarget(resolved.Connection, cfg.Database)
 	if err != nil {
@@ -187,11 +197,15 @@ func prepare(ctx context.Context, step *fixtures.StepContext) (*run, error) {
 	if cfg.AutoDiagnose != nil {
 		autoDiagnose = time.Duration(*cfg.AutoDiagnose)
 	}
-	return &run{profile: profile, params: params, resolved: resolved, findings: findings, target: target, autoDiagnose: autoDiagnose}, nil
+	return &run{profile: profile, params: params, resolved: resolved, findings: findings, target: target, autoDiagnose: autoDiagnose,
+		record: cfg.Record == nil || *cfg.Record}, nil
 }
 
 // resolveConnection is the step's connection, else the profile's
-// provider.connection, else the fixture's single default connection.
+// provider.connection. With neither, a profile whose non-SQL provider.type is
+// set runs on the fixture connections' context with no connection (never the
+// declared default: see runsConnectionless), and anything else takes the
+// fixture's single default connection.
 func resolveConnection(ctx context.Context, step *fixtures.StepContext, cfg Config, profile cdbquery.Profile) (*dbconn.Resolved, error) {
 	conns, err := dbconn.StepConnections(ctx, step, dbconn.Options{})
 	if err != nil {
@@ -202,6 +216,8 @@ func resolveConnection(ctx context.Context, step *fixtures.StepContext, cfg Conf
 		return conns.Resolve(cfg.Connection)
 	case profile.Provider.Connection != "":
 		return conns.Resolve(profile.Provider.Connection)
+	case runsConnectionless(profile):
+		return conns.Unbound(), nil
 	}
 	resolved, err := conns.SingleDefault()
 	if err != nil {
@@ -213,6 +229,9 @@ func resolveConnection(ctx context.Context, step *fixtures.StepContext, cfg Conf
 // sqlTarget is the host, port, user and database a SQL connection opens —
 // database being the step's `database:` when it switches to another one.
 func sqlTarget(c *cdbmodels.Connection, database string) (connection.SQLTarget, error) {
+	if c == nil {
+		return connection.SQLTarget{}, nil
+	}
 	if _, ok := providerForConnection[c.Type]; !ok {
 		return connection.SQLTarget{}, nil
 	}
@@ -253,7 +272,19 @@ func loadConfig(step *fixtures.StepContext) (Config, error) {
 
 // execute runs the profile and builds the step outputs, findings included,
 // returning the response it read.
+//
+// A recording run streams every row the provider reads into the fixture's
+// record store through commons-db's row sink, replacing what this run
+// recorded for the step before, so the store holds all of them while the
+// outputs keep the first `limit:`.
 func (r *run) execute(ctx dbcontext.Context, step *fixtures.StepContext) (map[string]any, []models.Violation, *cdbquery.Result, error) {
+	sink, err := r.recordSink(step)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if sink != nil {
+		ctx = cdbquery.WithRowSink(ctx, sink)
+	}
 	result, err := cdbquery.Execute(ctx, r.profile, r.params)
 	if err != nil {
 		return nil, nil, nil, err
@@ -262,7 +293,44 @@ func (r *run) execute(ctx dbcontext.Context, step *fixtures.StepContext) (map[st
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if sink != nil {
+		recorded := sink.Recorded()
+		outputs["records"] = map[string]any{"store": sink.store, "kind": recorded.Kind, "stream": recorded.Stream,
+			"rowCount": recorded.Rows, "truncated": recorded.Truncated}
+	}
 	return outputs, violations, result, nil
+}
+
+// namedSink is a record sink and the store it writes to.
+type namedSink struct {
+	*recordresults.RecordSink
+	store string
+}
+
+// recordSink is the sink a recording run's rows stream into, kind = the
+// step's id (its name for a markdown row), sanitised; nil when it records
+// nothing.
+func (r *run) recordSink(step *fixtures.StepContext) (*namedSink, error) {
+	if !r.record {
+		return nil, nil
+	}
+	id := step.Spec.ID
+	if id == "" {
+		id = stepName(step)
+	}
+	kind, err := records.KindFor(id)
+	if err != nil {
+		return nil, err
+	}
+	store, err := step.Records()
+	if err != nil {
+		return nil, err
+	}
+	sink, err := store.Sink(id, kind)
+	if err != nil {
+		return nil, err
+	}
+	return &namedSink{RecordSink: sink, store: store.Location().StoreName()}, nil
 }
 
 // responseView is the query's response through commons-db's own clicky table
@@ -331,8 +399,12 @@ func (r *run) outputs(step *fixtures.StepContext, result *cdbquery.Result) (map[
 }
 
 // connectionOutput names the connection and where it points — host, port,
-// user and the database queried — never its secrets.
+// user and the database queried — never its secrets. A run with no connection
+// has an empty one.
 func (r *run) connectionOutput() map[string]any {
+	if r.resolved.Connection == nil {
+		return map[string]any{}
+	}
 	out := map[string]any{"name": r.resolved.Connection.Name, "type": r.resolved.Connection.Type}
 	for key, value := range map[string]string{"host": r.target.Host, "port": r.target.Port, "user": r.target.User, databaseOption: r.target.Database} {
 		if value != "" {

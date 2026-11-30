@@ -6,13 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/flanksource/commons-db/cmd/query/profiles"
 	"github.com/flanksource/commons-db/connection/store"
+	dbcontext "github.com/flanksource/commons-db/context"
 	"github.com/flanksource/commons-db/models"
 	cdbquery "github.com/flanksource/commons-db/query"
 	"github.com/flanksource/commons-db/query/profilestore"
@@ -60,9 +63,6 @@ func LookupRows(ctx context.Context, resolved *dbconn.Resolved, lookup LookupQue
 	if strings.TrimSpace(lookup.SQL) == "" {
 		return nil, false, errors.New("lookup sql is empty")
 	}
-	if lookup.Limit <= 0 {
-		return nil, false, fmt.Errorf("lookup limit must be positive, got %d", lookup.Limit)
-	}
 	provider, err := providerFor(resolved.Connection)
 	if err != nil {
 		return nil, false, err
@@ -74,13 +74,30 @@ func LookupRows(ctx context.Context, resolved *dbconn.Resolved, lookup LookupQue
 		}
 		return groups[1] + "{{.params." + groups[2] + "}}"
 	})
-	profile := cdbquery.Profile{Name: "lookup", Query: sql, Limits: &cdbquery.RowLimits{MaxExportRows: lookup.Limit}}
+	profile := cdbquery.Profile{Name: "lookup", Query: sql}
 	profile.Provider.Type = provider
 	profile.Provider.Connection = resolved.Ref
-	if err := declareParams(&profile, lookup.Params); err != nil {
+	return LookupProfileRows(ctx, resolved.Context, profile, lookup.Params, lookup.Limit)
+}
+
+// LookupProfileRows reads at most limit rows of profile on dbctx for a lookup,
+// with params declared so the provider binds them, refusing a SQL program: a
+// lookup is one read. truncated says limit stopped the read short.
+func LookupProfileRows(ctx context.Context, dbctx dbcontext.Context, profile cdbquery.Profile, params map[string]any, limit int) (rows []map[string]any, truncated bool, err error) {
+	if limit <= 0 {
+		return nil, false, fmt.Errorf("lookup limit must be positive, got %d", limit)
+	}
+	profile.Params = slices.Clone(profile.Params)
+	if err := declareParams(&profile, params); err != nil {
 		return nil, false, err
 	}
-	result, err := cdbquery.Execute(resolved.Context.Wrap(ctx), profile, lookup.Params)
+	limits := cdbquery.RowLimits{}
+	if profile.Limits != nil {
+		limits = *profile.Limits
+	}
+	limits.MaxExportRows = limit
+	profile.Limits = &limits
+	result, err := cdbquery.Execute(dbctx.Wrap(ctx), profile, params)
 	if err != nil {
 		return nil, false, err
 	}
@@ -88,6 +105,32 @@ func LookupRows(ctx context.Context, resolved *dbconn.Resolved, lookup LookupQue
 		return nil, false, errors.New("lookup sql ran as a SQL program: a lookup is a single SELECT")
 	}
 	return result.Rows, result.Truncated, nil
+}
+
+// UseConnection points profile at resolved: its provider.connection, and the
+// provider that reads the connection when the profile names no provider.type.
+// A run with no connection (see resolveConnection) leaves profile untouched.
+func UseConnection(profile *cdbquery.Profile, resolved *dbconn.Resolved) error {
+	if resolved.Connection == nil {
+		return nil
+	}
+	profile.Provider.Connection = resolved.Ref
+	if profile.Provider.Type != "" {
+		return nil
+	}
+	var err error
+	profile.Provider.Type, err = providerFor(resolved.Connection)
+	return err
+}
+
+// runsConnectionless is true for a profile whose non-SQL provider (exec, http,
+// …) names no connection of its own: its provider.type is set and is not one of
+// the providers a SQL connection type selects. Such a profile reads what its
+// options say, so the fixture's declared default connection — a SQL database,
+// in practice — is never forced on it.
+func runsConnectionless(profile cdbquery.Profile) bool {
+	kind := profile.Provider.Type
+	return kind != "" && kind != "sql" && !slices.Contains(slices.Collect(maps.Values(providerForConnection)), kind)
 }
 
 // buildProfile is the profile the step runs and the params it runs with: the
@@ -155,15 +198,23 @@ func decodeQuery(ctx context.Context, step *fixtures.StepContext, raw json.RawMe
 	if err := decodeStrict(raw, &ref); err != nil {
 		return cdbquery.Profile{}, nil, fmt.Errorf("query profile reference: %w", err)
 	}
+	profile, err := ResolveStoredProfile(ctx, step, ref.Profile)
+	return profile, ref.Params, err
+}
+
+// ResolveStoredProfile is the stored profile name — from the fixture's
+// .profiles, the gavel profiles dir or the host's store, the first layer that
+// defines it — with its imports resolved.
+func ResolveStoredProfile(ctx context.Context, step *fixtures.StepContext, name string) (cdbquery.Profile, error) {
 	layers, err := layeredProfiles(step)
 	if err != nil {
-		return cdbquery.Profile{}, nil, err
+		return cdbquery.Profile{}, err
 	}
-	resolved, err := profiles.Resolve(ctx, layers, ref.Profile)
+	resolved, err := profiles.Resolve(ctx, layers, name)
 	if err != nil {
-		return cdbquery.Profile{}, nil, err
+		return cdbquery.Profile{}, err
 	}
-	return resolved.Profile, ref.Params, nil
+	return resolved.Profile, nil
 }
 
 // isProfileReference tells {profile: <name>, params: {…}} from an inline
@@ -189,6 +240,8 @@ func isProfileReference(object map[string]json.RawMessage) bool {
 
 // declareParams adds a string/number/boolean/list declaration for every
 // supplied param the profile does not declare, so the SQL provider binds it.
+// A `filter.<column>` key is not a param: commons-db routes it to the profile's
+// column filter and refuses a profile that declares it.
 func declareParams(profile *cdbquery.Profile, params map[string]any) error {
 	declared := map[string]bool{}
 	for _, def := range profile.Params {
@@ -200,7 +253,7 @@ func declareParams(profile *cdbquery.Profile, params map[string]any) error {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if declared[name] {
+		if declared[name] || strings.HasPrefix(name, cdbquery.ColumnFilterPrefix) {
 			continue
 		}
 		paramType, err := inferParamType(name, params[name])

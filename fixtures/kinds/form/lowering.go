@@ -2,6 +2,7 @@ package form
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/fixtures/kinds/dbconn"
 	"github.com/flanksource/gavel/fixtures/kinds/lookup"
+	"github.com/flanksource/gavel/fixtures/kinds/query"
 )
 
 // QueryLookupFilter names an `x-query` field's lookup.
@@ -85,10 +87,12 @@ func (l *lowering) connectionLookup(prop map[string]any, path, types []string) (
 	return l.lookupSpec(path, ConnectionLookupFilter, lookup.ConnectionBinding{Types: types, Connections: conns, WorkDir: l.step.WorkDir})
 }
 
-// lowerQuery rewrites an `x-query: {connection?, sql, columns?}` property into
-// a lookup bound to its SQL. connection names a sibling `format: connection`
-// property (the lookup is scoped to its value), else a named or catalog
-// connection resolved now; omitted, the fixture's single default.
+// lowerQuery rewrites an `x-query: {connection?, sql | profile, params?,
+// columns?}` property into a lookup bound to its SQL or stored profile.
+// connection names a sibling `format: connection` property (the lookup is
+// scoped to its value), else a named or catalog connection resolved now;
+// omitted, a SQL query takes the fixture's single default and a profile runs
+// on whatever connection it names itself, else none.
 func (l *lowering) lowerQuery(prop map[string]any, path []string, siblings map[string]map[string]any) error {
 	raw, ok := prop["x-query"]
 	if !ok {
@@ -96,13 +100,23 @@ func (l *lowering) lowerQuery(prop map[string]any, path []string, siblings map[s
 	}
 	delete(prop, "x-query")
 	name := strings.Join(path, ".")
-	binding, err := queryBinding(raw, prop)
+	binding, profileName, err := queryBinding(raw, prop)
 	if err != nil {
 		return fmt.Errorf("schema property %s: %w", name, err)
+	}
+	if profileName != "" {
+		profile, err := query.ResolveStoredProfile(l.ctx, l.step, profileName)
+		if err != nil {
+			return fmt.Errorf("schema property %s: x-query.profile: %w", name, err)
+		}
+		binding.Profile = &profile
 	}
 	conns, err := l.connections()
 	if err != nil {
 		return fmt.Errorf("schema property %s: x-query: %w", name, err)
+	}
+	if binding.Profile != nil {
+		binding.Connections = conns
 	}
 	from, err := l.bindConnection(&binding, conns, raw.(map[string]any)["connection"], siblings)
 	if err != nil {
@@ -127,6 +141,9 @@ func (l *lowering) lowerQuery(prop map[string]any, path []string, siblings map[s
 // property name when it is linked to one.
 func (l *lowering) bindConnection(binding *lookup.QueryBinding, conns *dbconn.Connections, ref any, siblings map[string]map[string]any) (string, error) {
 	if ref == nil {
+		if binding.Profile != nil {
+			return "", nil
+		}
 		resolved, err := conns.SingleDefault()
 		binding.Connection = resolved
 		return "", err
@@ -148,31 +165,69 @@ func (l *lowering) bindConnection(binding *lookup.QueryBinding, conns *dbconn.Co
 }
 
 // queryBinding reads an x-query declaration on prop, which must otherwise be
-// a plain string property.
-func queryBinding(raw any, prop map[string]any) (lookup.QueryBinding, error) {
+// a plain string property. The stored profile it names, if any, is returned by
+// name: the caller resolves it.
+func queryBinding(raw any, prop map[string]any) (binding lookup.QueryBinding, profile string, err error) {
 	spec, ok := raw.(map[string]any)
 	if !ok {
-		return lookup.QueryBinding{}, fmt.Errorf("x-query must be an object {connection?, sql, columns?}, got %T", raw)
+		return binding, "", fmt.Errorf("x-query must be an object {connection?, sql | profile, params?, columns?}, got %T", raw)
 	}
 	for key := range spec {
-		if key != "connection" && key != "sql" && key != "columns" {
-			return lookup.QueryBinding{}, fmt.Errorf("x-query: unknown key %q (connection, sql, columns)", key)
+		if !slices.Contains([]string{"connection", "sql", "profile", "params", "columns"}, key) {
+			return binding, "", fmt.Errorf("x-query: unknown key %q (connection, sql, profile, params, columns)", key)
 		}
 	}
 	for _, conflict := range []string{"x-clicky-lookup", "enum", "format"} {
 		if _, declared := prop[conflict]; declared {
-			return lookup.QueryBinding{}, fmt.Errorf("x-query lists the options itself; drop %s", conflict)
+			return binding, "", fmt.Errorf("x-query lists the options itself; drop %s", conflict)
 		}
 	}
 	if t, ok := prop["type"]; ok && t != "string" {
-		return lookup.QueryBinding{}, fmt.Errorf("an x-query value is a string, got type %v", t)
+		return binding, "", fmt.Errorf("an x-query value is a string, got type %v", t)
 	}
-	sql, _ := spec["sql"].(string)
-	if strings.TrimSpace(sql) == "" {
-		return lookup.QueryBinding{}, fmt.Errorf("x-query.sql is required, got %v", spec["sql"])
+	if binding.SQL, profile, err = querySource(spec); err != nil {
+		return binding, "", err
 	}
-	columns, err := queryColumns(spec["columns"])
-	return lookup.QueryBinding{SQL: sql, Columns: columns}, err
+	if binding.Params, err = queryParams(spec["params"], profile != ""); err != nil {
+		return binding, "", err
+	}
+	binding.Columns, err = queryColumns(spec["columns"])
+	return binding, profile, err
+}
+
+// querySource is the x-query's SQL or the name of its stored profile: exactly one.
+func querySource(spec map[string]any) (sql, profile string, err error) {
+	sql, _ = spec["sql"].(string)
+	if rawProfile, present := spec["profile"]; present {
+		if profile, _ = rawProfile.(string); strings.TrimSpace(profile) == "" {
+			return "", "", fmt.Errorf("x-query.profile must name a stored profile, got %v", rawProfile)
+		}
+	}
+	switch {
+	case strings.TrimSpace(sql) != "" && profile != "":
+		return "", "", errors.New("x-query.sql and x-query.profile are mutually exclusive")
+	case strings.TrimSpace(sql) == "" && profile == "":
+		return "", "", fmt.Errorf("x-query.sql is required unless x-query.profile names a stored profile, got %v", spec["sql"])
+	}
+	return sql, profile, nil
+}
+
+// queryParams are the params a profile x-query binds beside the search text.
+func queryParams(raw any, hasProfile bool) (map[string]any, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	params, ok := raw.(map[string]any)
+	switch {
+	case !ok:
+		return nil, fmt.Errorf("x-query.params must map param names to values, got %T", raw)
+	case !hasProfile:
+		return nil, errors.New("x-query.params needs x-query.profile")
+	}
+	if _, shadowed := params[lookup.SearchParam]; shadowed {
+		return nil, fmt.Errorf("x-query.params.%s is the search text: drop it", lookup.SearchParam)
+	}
+	return params, nil
 }
 
 func queryColumns(raw any) (map[string]string, error) {

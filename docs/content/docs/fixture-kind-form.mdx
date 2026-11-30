@@ -96,9 +96,27 @@ params:
 
 - `connection` names a sibling `format: connection` property, and the query runs against the connection chosen there. Until it is chosen the field lists nothing and reads "Choose db first". Otherwise `connection` is a named or catalog connection, resolved when the form is built, so a typo fails the step. Without `connection`, the query uses the fixture's single default connection.
 - `@q` binds the text typed into the field.
-- The `value` column is the answer. `label`, `description`, `icon` (a runtime icon name such as `postgres` or `ph:table-thin`), `badges` and `tone` decorate the option. `badges` accepts a string, a comma-separated list, a JSON array of strings, or a JSON array of `{label, icon, tone}` objects. `x-query.columns: {value: id, label: name}` maps differently named columns without rewriting the SQL.
+- The `value` column is the answer. `label`, `description`, `icon` (a runtime icon name such as `postgres` or `ph:table-thin`), `badges` and `tone` decorate the option. `badges` accepts a string, a comma-separated list, a JSON array of strings, or a JSON array of `{label, icon, tone}` objects. `x-query.columns: {value: id, label: name}` maps differently named columns without rewriting the SQL. A row that leaves a mapped column out, as JSON rows do for empty fields, gets that role empty; a mapped column that no row returns is logged as a warning, not an error. Only the value column must be present on every row.
 - A query with several columns and none named `value` is an error, because rows carry no column order. A query with a single column uses it as the value.
 - Results are capped at 200 options. Typing narrows them.
+
+Instead of `sql`, `x-query.profile` names a stored profile (the fixture directory's `.profiles/`, then `~/.config/gavel/profiles`, then the host's store), resolved when the form is built, so an unknown name fails the step:
+
+```yaml
+table:
+  type: string
+  x-query:
+    profile: exec-environments
+    params: {region: eu}
+    columns: {value: name, label: title}
+```
+
+- Give exactly one of `sql` and `profile`; both, or neither, fail the form.
+- `connection` is optional with a profile. Without it the profile runs on its own `provider.connection`, or, for a provider that reads no SQL database such as `exec`, on none at all. The fixture's declared default connection is not forced on it, so a fixture needs no `connections:` for an exec-backed picker. A profile with no `provider.type` is read through the connection like SQL is. The profile can still reference `connection://…` in its options.
+- `params` are bound to the profile's params, beside `q`, the text typed into the field (`q` itself cannot be set). They need `profile`.
+- The profile need not template `q`: the options are always narrowed to those whose value or label contains the typed text, case-insensitively. A profile lookup reads up to 5000 rows before narrowing, then shows at most 200 options.
+
+`examples/exec-profile-lookup.fixture.yaml` is a runnable picker over an `exec` profile.
 
 An `x-query` property cannot also declare `format`, `enum` or `x-clicky-lookup`. The SQL and connection stay in the process that runs the form step: in an isolated run, the worker answers each lookup through the run's parent, which only relays it while the form is open.
 

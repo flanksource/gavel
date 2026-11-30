@@ -1,0 +1,210 @@
+// Package records is a fixture's record store: a commons-db sqlite record
+// store that every `kind: query` step streams its rows into (commons-db
+// query.WithRowSink), one dynamic kind per step, and that a later query step
+// reads back as the read-only sqlite connection `records`.
+//
+// A fixture file's steps share one store. By default it is the run's own, at
+// <work dir>/.gavel/records/<run>, where <run> is run-<start>-<fixture slug>;
+// Prune keeps the newest KeepRuns of those. A named store (`records: <name>`,
+// or `gavel fixtures --records <name>`) lives at .gavel/records/<name>, is
+// never pruned, and keeps every run that wrote to it as streams of its own.
+package records
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	dbcontext "github.com/flanksource/commons-db/context"
+	"github.com/flanksource/commons-db/models"
+	"github.com/flanksource/commons-db/recordstore"
+	"github.com/flanksource/commons-db/recordstore/recordresults"
+
+	"github.com/flanksource/gavel/internal/safefs"
+)
+
+const (
+	// Dir is where a work dir keeps its record stores, one directory each.
+	Dir = ".gavel/records"
+	// ConnectionName is the reserved connection a query step reads the
+	// fixture's store through, and the namespace of its connection:// reference.
+	ConnectionName = "records"
+	// KeepRuns is how many per-run stores Prune keeps.
+	KeepRuns = 20
+	// runPrefix starts every per-run store's name, and no named store's.
+	runPrefix = "run-"
+	// ttl keeps a stream as long as the trace host keeps its rows: Prune, not
+	// the ttl, bounds the per-run stores.
+	ttl = 30 * 24 * time.Hour
+)
+
+var (
+	storeNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+	kindPattern      = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,62}$`)
+	nonKind          = regexp.MustCompile(`[^A-Za-z0-9_]`)
+	nonSlug          = regexp.MustCompile(`[^a-z0-9]+`)
+)
+
+// Location is where a fixture's store lives and the run it records as.
+type Location struct {
+	// WorkDir is the run's work dir; the store is under its Dir.
+	WorkDir string
+	// Name names a named store; empty is the run's own store.
+	Name string
+	// Run is this run of this fixture file, run-<start>-<slug>: the store's
+	// name when it has no other, and every stream's prefix.
+	Run string
+}
+
+// StoreName is the store's directory and connection name.
+func (l Location) StoreName() string {
+	if l.Name != "" {
+		return l.Name
+	}
+	return l.Run
+}
+
+// Path is the store's directory.
+func (l Location) Path() string { return filepath.Join(l.WorkDir, Dir, l.StoreName()) }
+
+// Validate refuses a location no store can be opened at.
+func (l Location) Validate() error {
+	switch {
+	case l.WorkDir == "":
+		return errors.New("record store: the run has no work dir to keep it in")
+	case recordstore.ValidateStream(l.Run+":k") != nil || !strings.HasPrefix(l.Run, runPrefix):
+		return fmt.Errorf("record store: run %q must be %s<start>[-<fixture>] of A-Z a-z 0-9 . _ -", l.Run, runPrefix)
+	case l.Name == "":
+		return nil
+	case !storeNamePattern.MatchString(l.Name):
+		return fmt.Errorf("record store name %q must be 1-100 characters of A-Z a-z 0-9 . _ - starting with a letter or digit", l.Name)
+	case strings.HasPrefix(l.Name, runPrefix):
+		return fmt.Errorf("record store name %q starts with %q, which names the per-run stores Prune removes", l.Name, runPrefix)
+	}
+	return nil
+}
+
+// RunName is the run of fixtureFile in the run runID: runID, then the file's
+// name lower-cased with every run of other characters a dash.
+func RunName(runID, fixtureFile string) string {
+	base := strings.ToLower(filepath.Base(fixtureFile))
+	for _, suffix := range []string{".yaml", ".yml", ".json", ".md", ".fixture", ".fixtures"} {
+		base = strings.TrimSuffix(base, suffix)
+	}
+	slug := strings.Trim(nonSlug.ReplaceAllString(base, "-"), "-")
+	if fixtureFile == "" || slug == "" {
+		return runID
+	}
+	return runID + "-" + slug
+}
+
+// KindFor is the kind a step's rows are recorded under: its id with every
+// character a table name cannot hold an underscore (send-1 is send_1).
+func KindFor(step string) (string, error) {
+	kind := nonKind.ReplaceAllString(step, "_")
+	if !kindPattern.MatchString(kind) {
+		return "", fmt.Errorf("step %q records its rows as kind %q, which must start with a letter and be at most 63 letters, digits and _: give the step an id that is one", step, kind)
+	}
+	return kind, nil
+}
+
+// Store is one open record store.
+type Store struct {
+	location Location
+	results  *recordresults.Results
+
+	mu sync.Mutex
+	// claims is the step each kind records, so two steps whose ids sanitise
+	// to one kind fail instead of replacing each other's rows.
+	claims map[string]string
+}
+
+// Open opens the store at location, creating it the first time; another
+// process holding it is shared with through its elected owner.
+func Open(location Location) (*Store, error) {
+	if err := location.Validate(); err != nil {
+		return nil, err
+	}
+	results, err := recordresults.Open(recordresults.OpenOptions{
+		Prefix: ConnectionName, ConnectionName: location.StoreName(), Build: "gavel",
+		Settings: recordstore.Settings{Backend: recordstore.BackendSQLite, Dir: location.Path(), TTL: ttl},
+		Register: func(*recordresults.Registry) error { return nil },
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open record store %s: %w", location.Path(), err)
+	}
+	return &Store{location: location, results: results, claims: map[string]string{}}, nil
+}
+
+// Location is where the store was opened.
+func (s *Store) Location() Location { return s.location }
+
+// Stream is the stream this run records kind under.
+func (s *Store) Stream(kind string) string { return s.location.Run + ":" + kind }
+
+// Sink is the commons-db row sink step's rows stream into, as kind, replacing
+// what this run recorded for it before.
+func (s *Store) Sink(step, kind string) (*recordresults.RecordSink, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if claimed, ok := s.claims[kind]; ok && claimed != step {
+		return nil, fmt.Errorf("steps %q and %q both record their rows as kind %q: give one of them another id", claimed, step, kind)
+	}
+	s.claims[kind] = step
+	return s.results.RecordSink(kind, s.Stream(kind))
+}
+
+// Reference is the store's connection:// reference.
+func (s *Store) Reference() string {
+	return "connection://" + ConnectionName + "/" + s.location.StoreName()
+}
+
+// Connection is the store's read-only sqlite connection.
+func (s *Store) Connection(ctx dbcontext.Context) (*models.Connection, error) {
+	connection, err := s.results.Registry.ResolveConnection(ctx, s.Reference())
+	if err == nil && connection == nil {
+		err = fmt.Errorf("record store %s does not answer its own reference %s", s.location.Path(), s.Reference())
+	}
+	return connection, err
+}
+
+// Close releases the store.
+func (s *Store) Close() error { return s.results.Close() }
+
+// Prune removes every per-run store under workDir's Dir but the newest keep,
+// newest by name (a run's name starts with its start time). Named stores are
+// never removed.
+func Prune(workDir string, keep int) error {
+	if keep < 1 {
+		return fmt.Errorf("prune record stores: keep must be at least 1, got %d", keep)
+	}
+	root := filepath.Join(workDir, Dir)
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("prune record stores: %w", err)
+	}
+	var runs []string
+	for _, entry := range entries {
+		if entry.IsDir() && strings.HasPrefix(entry.Name(), runPrefix) {
+			runs = append(runs, entry.Name())
+		}
+	}
+	if len(runs) <= keep {
+		return nil
+	}
+	slices.Sort(runs)
+	var errs []error
+	for _, run := range runs[:len(runs)-keep] {
+		errs = append(errs, safefs.SafeRemove(filepath.Join(root, run), safefs.RemoveContext{AllowedRoot: root}))
+	}
+	return errors.Join(errs...)
+}

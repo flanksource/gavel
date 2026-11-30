@@ -51,8 +51,10 @@ type fixtureDocument struct {
 	Traces   *TraceSpecs     `json:"traces,omitempty"`
 	Params   json.RawMessage `json:"params,omitempty"`
 	// Connections is the document's `connections:` (ConnectionSet).
-	Connections *ConnectionSet    `json:"connections,omitempty"`
-	Steps       []json.RawMessage `json:"steps"`
+	Connections *ConnectionSet `json:"connections,omitempty"`
+	// Records names the document's record store (FrontMatter.Records).
+	Records string            `json:"records,omitempty"`
+	Steps   []json.RawMessage `json:"steps"`
 }
 
 // ParseFixtureDocuments parses a (multi-document) YAML or JSON fixture file
@@ -198,6 +200,7 @@ func addDocumentStep(doc fixtureDocument, parent *FixtureNode, spec *StepSpec, s
 	test.FrontMatter.Env = doc.Env
 	test.FrontMatter.Traces = doc.Traces
 	test.Connections = doc.Connections
+	test.Records = doc.Records
 	test.Setup = doc.Setup
 	parent.AddChild(&FixtureNode{Name: name, Type: TestNode, Test: test, Origin: origin})
 }

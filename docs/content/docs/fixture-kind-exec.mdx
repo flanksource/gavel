@@ -80,6 +80,19 @@ Outputs include `stdout`, `stderr`, and `exitCode`. A wait re-executes the comma
   cleanup: kubectl scale deploy/app --replicas="$(cat "$STATE")"
 ```
 
+## Standard input
+
+`stdin` pipes text to the command's standard input, for `script` and `exec` + `args` alike. It is sent as written: no template pass runs over it after the step's config is rendered, so a JSON document containing `{{` arrives intact. It never goes through `argv` or the environment, so megabytes are fine. Compute it from earlier steps with `{$cel: …}`, which must yield a string; a map or list is an error rather than a guess at how to print it. gomplate's `toJSON` is a member function in CEL:
+
+```yaml
+- id: export
+  kind: exec
+  stdin: {$cel: "{'sent': sent.rows}.toJSON()"}
+  script: jq '.sent | length'
+```
+
+`stdin` together with `terminal: pty` (or an armed terminal trace) is an error: a pty has one merged stream and no separate stdin. Use `input` to answer a pty.
+
 ## Scripted terminal input
 
 With `terminal: pty`, `input` answers an interactive command the way a person at the terminal would. Each item waits until its `expect` text appears in the output (escape sequences stripped, after the previous item's match), then types `send` followed by the named `keys`: `enter`, `tab`, `space`, `esc`, `backspace`, `up`, `down`, `left`, `right`, `ctrl-c`, `ctrl-d`. While a script runs, the terminal also answers the cursor-position and background-colour queries TUI libraries send.

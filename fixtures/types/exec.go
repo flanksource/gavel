@@ -184,6 +184,9 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 	if len(exec.Input) > 0 && exec.Terminal != "pty" && terminalTrace == nil {
 		return result.Errorf(fmt.Errorf("input needs terminal: pty"), "prepare terminal input")
 	}
+	if exec.Stdin != "" && (exec.Terminal == "pty" || terminalTrace != nil) {
+		return result.Errorf(fmt.Errorf("stdin cannot be combined with a pty or an armed terminal trace"), "prepare stdin")
+	}
 	lease, err := slots.Acquire(ctx, slots.Request{Limits: opts.ProcessRuntime.Slots, WorkDir: workDir, Command: strings.Join(append([]string{exec.Exec}, exec.Args...), " ")})
 	if err != nil {
 		return result.Errorf(err, "fixture slots")
@@ -201,6 +204,9 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 		process := clickyExec.NewExec(exec.Exec, exec.Args...).WithCwd(workDir).WithProcessGroup().WithExactEnv(childEnv)
 		if e.Stdout != nil && e.Stderr != nil {
 			process = process.Stream(e.Stdout, e.Stderr)
+		}
+		if exec.Stdin != "" {
+			process = process.WithStdin(strings.NewReader(exec.Stdin))
 		}
 		if err := opts.ProcessRuntime.Apply(process); err != nil {
 			return result.Errorf(err, "fixture runtime")

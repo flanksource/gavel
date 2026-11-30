@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/flanksource/clicky/schemaform"
+	cdbquery "github.com/flanksource/commons-db/query"
+	"github.com/flanksource/commons/logger"
 
 	"github.com/flanksource/gavel/fixtures/kinds/dbconn"
 	"github.com/flanksource/gavel/fixtures/kinds/query"
@@ -22,11 +26,21 @@ var Roles = []string{"value", "label", "description", "icon", "badges", "tone"}
 // SearchParam is the param a lookup query binds the search text to (`@q`).
 const SearchParam = "q"
 
+// MaxProfileRows is how many rows a profile lookup reads before narrowing them
+// by the search text: a profile that does not template `q` returns everything,
+// so reading only MaxOptions rows would hide the matches past them.
+const MaxProfileRows = 5000
+
 // QueryBinding answers an `x-query` field by running SQL — `@q` bound to the
-// search text — on one connection: the value of the linked sibling property
-// at From (resolved through Connections), or Connection when From is unset.
+// search text — or a stored Profile (with Params and `q`) on one connection:
+// the value of the linked sibling property at From (resolved through
+// Connections), or Connection when From is unset. A Profile needs no
+// connection: without one it runs on the Connections' context, which still
+// answers any connection://… its options reference.
 type QueryBinding struct {
 	SQL         string
+	Profile     *cdbquery.Profile
+	Params      map[string]any
 	Columns     map[string]string
 	From        []string
 	Connection  *dbconn.Resolved
@@ -34,20 +48,46 @@ type QueryBinding struct {
 }
 
 func (b QueryBinding) validate() error {
-	switch {
-	case strings.TrimSpace(b.SQL) == "":
-		return errors.New("x-query.sql is required")
-	case len(b.From) > 0 && b.Connections == nil:
-		return errors.New("a linked x-query needs the fixture's connections to resolve its param")
-	case len(b.From) == 0 && b.Connection == nil:
-		return errors.New("x-query has no connection: link a param or resolve one")
-	case len(b.From) > 0 && b.Connection != nil:
-		return errors.New("x-query has both a linked param and a fixed connection")
+	if err := b.validateSource(); err != nil {
+		return err
+	}
+	if err := b.validateConnection(); err != nil {
+		return err
 	}
 	for role := range b.Columns {
 		if !slices.Contains(Roles, role) {
 			return fmt.Errorf("x-query.columns.%s: not an option field (%s)", role, strings.Join(Roles, ", "))
 		}
+	}
+	return nil
+}
+
+func (b QueryBinding) validateSource() error {
+	hasSQL := strings.TrimSpace(b.SQL) != ""
+	switch {
+	case hasSQL && b.Profile != nil:
+		return errors.New("x-query.sql and x-query.profile are mutually exclusive")
+	case !hasSQL && b.Profile == nil:
+		return errors.New("x-query.sql is required unless x-query.profile names a stored profile")
+	case b.Profile == nil && len(b.Params) > 0:
+		return errors.New("x-query.params needs x-query.profile")
+	}
+	if _, shadowed := b.Params[SearchParam]; shadowed {
+		return fmt.Errorf("x-query.params.%s is the search text", SearchParam)
+	}
+	return nil
+}
+
+func (b QueryBinding) validateConnection() error {
+	switch {
+	case b.Profile != nil && b.Connections == nil:
+		return errors.New("an x-query profile needs the fixture's connections to run on")
+	case len(b.From) > 0 && b.Connections == nil:
+		return errors.New("a linked x-query needs the fixture's connections to resolve its param")
+	case len(b.From) == 0 && b.Connection == nil && b.Profile == nil:
+		return errors.New("x-query has no connection: link a param or resolve one")
+	case len(b.From) > 0 && b.Connection != nil:
+		return errors.New("x-query has both a linked param and a fixed connection")
 	}
 	return nil
 }
@@ -64,17 +104,61 @@ func (b QueryBinding) resolve(ctx context.Context, req Request) (Result, error) 
 			return Result{}, fmt.Errorf("x-query connection %s=%q: %w", strings.Join(b.From, "."), ref, err)
 		}
 	}
-	rows, truncated, err := query.LookupRows(ctx, resolved, query.LookupQuery{
-		SQL: b.SQL, Params: map[string]any{SearchParam: req.Query}, Limit: MaxOptions,
-	})
+	rows, truncated, err := b.read(ctx, resolved, req.Query)
 	if err != nil {
-		return Result{}, fmt.Errorf("x-query on %s: %w", resolved.Ref, err)
+		return Result{}, fmt.Errorf("x-query on %s: %w", b.target(resolved), err)
 	}
+	warnUnmappedColumns(rows, b.Columns)
 	options, err := RowOptions(rows, b.Columns)
 	if err != nil {
 		return Result{}, err
 	}
+	if b.Profile != nil {
+		options, truncated = narrowOptions(options, req.Query, truncated)
+	}
 	return Result{LookupResult: schemaform.LookupResult{Options: options, Truncated: truncated, Total: len(options)}}, nil
+}
+
+// read runs the binding's SQL or profile for the search text; resolved is nil
+// when a profile names no connection.
+func (b QueryBinding) read(ctx context.Context, resolved *dbconn.Resolved, search string) ([]map[string]any, bool, error) {
+	params := map[string]any{SearchParam: search}
+	if b.Profile == nil {
+		return query.LookupRows(ctx, resolved, query.LookupQuery{SQL: b.SQL, Params: params, Limit: MaxOptions})
+	}
+	maps.Copy(params, b.Params)
+	profile, dbctx := *b.Profile, b.Connections.Context()
+	if resolved != nil {
+		if err := query.UseConnection(&profile, resolved); err != nil {
+			return nil, false, err
+		}
+		dbctx = resolved.Context
+	}
+	return query.LookupProfileRows(ctx, dbctx, profile, params, MaxProfileRows)
+}
+
+func (b QueryBinding) target(resolved *dbconn.Resolved) string {
+	if resolved != nil {
+		return resolved.Ref
+	}
+	return "profile " + b.Profile.Name
+}
+
+// narrowOptions keeps the options whose value or label contains search, case
+// insensitively — a profile need not template `q` itself — capped at
+// MaxOptions. The result is truncated when the read or the cap left matches out.
+func narrowOptions(options []schemaform.Option, search string, readTruncated bool) ([]schemaform.Option, bool) {
+	needle := strings.ToLower(search)
+	matched := make([]schemaform.Option, 0, len(options))
+	for _, option := range options {
+		if strings.Contains(strings.ToLower(option.Value), needle) || strings.Contains(strings.ToLower(option.Label), needle) {
+			matched = append(matched, option)
+		}
+	}
+	if len(matched) > MaxOptions {
+		return matched[:MaxOptions], true
+	}
+	return matched, readTruncated
 }
 
 // linkedValue is the linked param's value: the browser's `connection` scope
@@ -97,7 +181,9 @@ func linkedValue(req Request, path []string) string {
 // column no other role reads) is the value; label (else the value),
 // description, icon and tone are text; badges is a string, a comma list, or
 // a JSON array of strings or {label, icon?, tone?} objects. columns renames a
-// role's column; a renamed column a row lacks is an error.
+// role's column; one a row omits (a JSON row leaves out an empty field) leaves
+// that row's role empty, except the value, which every row needs.
+// UnmappedColumns reports a renamed column no row returns.
 func RowOptions(rows []map[string]any, columns map[string]string) ([]schemaform.Option, error) {
 	options := make([]schemaform.Option, 0, len(rows))
 	for i, row := range rows {
@@ -110,6 +196,41 @@ func RowOptions(rows []map[string]any, columns map[string]string) ([]schemaform.
 	return options, nil
 }
 
+// UnmappedColumns describes each renamed column no row returns: likely a typo,
+// or a field every row happened to leave empty, so a warning rather than an
+// error. No rows report nothing.
+func UnmappedColumns(rows []map[string]any, columns map[string]string) []string {
+	if len(rows) == 0 {
+		return nil
+	}
+	returned := map[string]any{}
+	for _, row := range rows {
+		for key := range row {
+			returned[key] = nil
+		}
+	}
+	var unmapped []string
+	for _, role := range Roles {
+		renamed, ok := columns[role]
+		if _, present := returned[renamed]; ok && !present {
+			unmapped = append(unmapped, fmt.Sprintf("x-query.columns.%s names column %q, which the query does not return (%s)", role, renamed, strings.Join(sortedKeys(returned), ", ")))
+		}
+	}
+	return unmapped
+}
+
+// warnedUnmapped holds the unmapped-column warnings already logged, so a lookup
+// re-run on every keystroke warns once.
+var warnedUnmapped sync.Map
+
+func warnUnmappedColumns(rows []map[string]any, columns map[string]string) {
+	for _, message := range UnmappedColumns(rows, columns) {
+		if _, seen := warnedUnmapped.LoadOrStore(message, true); !seen {
+			logger.Warnf("lookup: %s", message)
+		}
+	}
+}
+
 func rowOption(row map[string]any, columns map[string]string) (schemaform.Option, error) {
 	if len(row) == 0 {
 		return schemaform.Option{}, errors.New("the query returned no columns")
@@ -118,8 +239,8 @@ func rowOption(row map[string]any, columns map[string]string) (schemaform.Option
 	for _, role := range Roles {
 		column := role
 		if renamed, ok := columns[role]; ok {
-			if _, present := row[renamed]; !present {
-				return schemaform.Option{}, fmt.Errorf("x-query.columns.%s names column %q, which the query does not return (%s)", role, renamed, strings.Join(sortedKeys(row), ", "))
+			if _, present := row[renamed]; !present && role == "value" {
+				return schemaform.Option{}, fmt.Errorf("x-query.columns.value names column %q, which this row does not return (%s)", renamed, strings.Join(sortedKeys(row), ", "))
 			}
 			column = renamed
 		}

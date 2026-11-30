@@ -9,7 +9,10 @@ import (
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/task"
 	flanksourceContext "github.com/flanksource/commons/context"
+
+	"github.com/flanksource/gavel/fixtures/records"
 	"github.com/flanksource/gavel/slots"
+	"github.com/flanksource/gavel/traces"
 )
 
 // defaultFixtureTimeout caps a markdown fixture that declares no timeout.
@@ -29,7 +32,7 @@ func (r *Runner) addFixtureTasks(group task.TypedGroup[FixtureResult], parent co
 	var scopes []fileScope
 	var queued []queuedFixture
 	for _, file := range r.tree.Children {
-		scope := NewStepScope(scopeSeed(r.setups.get(nodeFile(file)), firstFrontMatter([]*FixtureNode{file}), r.fileTraceEnv(file)))
+		scope := r.newFileScope(file)
 		scopes = append(scopes, fileScope{file: file, scope: scope})
 		sequential := hasTypedSteps(file)
 		var previous *task.Task
@@ -64,6 +67,34 @@ func (r *Runner) addFixtureTasks(group task.TypedGroup[FixtureResult], parent co
 		})
 	}
 	return scopes, queued
+}
+
+// newFileScope is the StepScope file's steps share, its record store named
+// after the file.
+func (r *Runner) newFileScope(file *FixtureNode) *StepScope {
+	scope := NewStepScope(scopeSeed(r.setups.get(nodeFile(file)), firstFrontMatter([]*FixtureNode{file}), r.fileTraceEnv(file)))
+	scope.recordsFile = nodeFile(file)
+	return scope
+}
+
+// mintRecordsRun names the run every file's record streams are recorded as:
+// the trace host's run when traces are open, so the two read side by side.
+func (r *Runner) mintRecordsRun() {
+	if r.traceHost != nil {
+		r.recordsRun = r.traceHost.RunID()
+		return
+	}
+	r.recordsRun = traces.RunID(time.Now())
+}
+
+// pruneRecords bounds the per-run record stores once a run that may have
+// recorded ends; a later call does nothing.
+func (r *Runner) pruneRecords() error {
+	if r.recordsRun == "" || r.options.WorkDir == "" {
+		return nil
+	}
+	r.recordsRun = ""
+	return records.Prune(r.options.WorkDir, records.KeepRuns)
 }
 
 // queuedFixture pairs a fixture node with the task that runs it and the scope

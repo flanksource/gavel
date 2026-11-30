@@ -7,6 +7,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/flanksource/gavel/fixtures/records"
 )
 
 // Kind is one typed fixture step: exec, ai, test, lint, services, todo,
@@ -202,7 +204,8 @@ func (s *StepContext) Environ() []string {
 
 // vars are the template roots: every completed step's outputs under its id
 // (`{{.approval.x}}`), the test's TemplateVars over them, then the reserved
-// roots env, steps, tmp and fixture.
+// roots env, steps, tmp, fixture and records (`{{.records.run}}`, the run's
+// stream prefix in the record store; absent when the run has no work dir).
 func (s *StepContext) vars() map[string]any {
 	vars := stepIDRoots(s.Scope)
 	for k, v := range s.Test.TemplateVars {
@@ -212,7 +215,33 @@ func (s *StepContext) vars() map[string]any {
 	vars["steps"] = s.Scope.StepOutputs()
 	vars["tmp"] = s.TmpDir
 	vars["fixture"] = map[string]any{"dir": s.Test.SourceDir}
+	if location, err := s.RecordsLocation(); err == nil {
+		vars["records"] = map[string]any{"run": location.Run, "store": location.StoreName()}
+	}
 	return vars
+}
+
+// RecordsLocation is where the fixture's record store lives: the run's work
+// dir, the store `--records` (RunOptions.Records) or the fixture's `records:`
+// names, else the run's own, and the run its steps record as.
+func (s *StepContext) RecordsLocation() (records.Location, error) {
+	name := s.Opts.Records
+	if name == "" {
+		name = s.Test.Records
+	}
+	location := records.Location{WorkDir: s.Opts.WorkDir, Name: name,
+		Run: records.RunName(s.Scope.recordsRunID(s.Opts.RecordsRun), s.Scope.recordsFile)}
+	return location, location.Validate()
+}
+
+// Records is the fixture's record store, opened by the first step that
+// records rows into it or reads them from it.
+func (s *StepContext) Records() (*records.Store, error) {
+	location, err := s.RecordsLocation()
+	if err != nil {
+		return nil, err
+	}
+	return s.Scope.Records(location)
 }
 
 // KindConfig decodes the step's kind-specific config into T.
