@@ -32,74 +32,44 @@ func (s *Server) landHostedRun(ctx context.Context, provider land.Provider, sour
 	if opts.Via != native.LandingPR {
 		return nil, hostedLandingRefusal("a hosted run lands as a pull request; land it with via pr")
 	}
-	repo := source.Hosted.Repo
-	if repo.Source != "github" {
-		return nil, hostedLandingRefusal(fmt.Sprintf("repository %s was pushed to gavel, not linked from GitHub, so its runs can't land as pull requests", repo.Name))
-	}
-	account, err := s.todoGitHub(ctx, source, todo)
+	plan, err := s.planHostedLanding(ctx, provider, source, todo, opts.Base)
 	if err != nil {
 		return nil, err
 	}
-	issueID, err := uuid.Parse(todo.ID)
-	if err != nil {
-		return nil, fmt.Errorf("native TODO has invalid ID %q: %w", todo.ID, err)
-	}
-	run, err := provider.Repository().LatestRunWorktree(ctx, provider.Captain(), issueID)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", land.ErrNoRunWorkspace, err)
-	}
+	run := plan.Run
 	if landed := run.Landing; landed != nil {
 		return nil, fmt.Errorf("%w: run %s landed via %s on %s at %s", native.ErrAlreadyLanded,
 			run.PromptRunID, landed.Via, landed.TargetBranch, landed.LandedSHA)
 	}
-	wt := run.Worktree
-	sources := s.workspaces.Sources
-	branch, err := sources.RunBranchAt(ctx, repo, issueID, wt.Head)
-	if err != nil {
-		return nil, fmt.Errorf("land run %s: %w", run.PromptRunID, err)
-	}
-	// A run that continued on a branch already landed has its commits on that branch's PR.
-	open, err := github.OpenPRFrom(account, branch)
-	if err != nil {
-		return nil, fmt.Errorf("land run %s: %w", run.PromptRunID, err)
-	}
-	base, err := hostedLandingBase(account, source, open, opts.Base)
-	if err != nil {
-		return nil, err
-	}
-	// The PR carries every run on the branch, not only this one.
-	start, err := sources.ForkPoint(ctx, repo, base, wt.Head)
-	if err != nil {
-		return nil, fmt.Errorf("land run %s: %w", run.PromptRunID, err)
-	}
-	tip := wt.Head
+	repo, sources := source.Hosted.Repo, s.workspaces.Sources
+	tip := plan.Tip
 	if len(opts.LeaveOut) > 0 {
-		if tip, err = sources.LeaveOut(ctx, repo, branch, start, wt.Head, opts.LeaveOut); err != nil {
+		if tip, err = sources.LeaveOut(ctx, repo, plan.Branch, plan.Start, plan.Tip, opts.LeaveOut); err != nil {
 			return nil, err
 		}
 	}
-	subjects, err := sources.CommitSubjects(ctx, repo, start, tip)
+	subjects, err := sources.CommitSubjects(ctx, repo, plan.Start, tip)
 	if err == nil && len(subjects) == 0 {
-		err = fmt.Errorf("%w: run %s has nothing past where its branch left %s", land.ErrNoCommits, run.PromptRunID, base)
+		err = fmt.Errorf("%w: run %s has nothing past where its branch left %s", land.ErrNoCommits, run.PromptRunID, plan.Base)
 	}
-	pr := open
+	pr := plan.Open
 	if err == nil && pr == nil {
 		title := strings.TrimSpace(opts.Title)
 		if title == "" {
 			title = todo.Title
 		}
-		pr, err = github.CreatePR(account, model.CreatePRInput{
-			Title: title, Body: hostedLandingBody(todo, subjects, opts.LeaveOut), Head: branch, Base: base, Draft: opts.Draft,
+		pr, err = github.CreatePR(plan.Account, model.CreatePRInput{
+			Title: title, Body: hostedLandingBody(todo, subjects, opts.LeaveOut), Head: plan.Branch, Base: plan.Base, Draft: opts.Draft,
 		})
 	}
 	if err != nil {
-		if tip != wt.Head {
-			err = errors.Join(err, sources.ResetRunBranch(context.WithoutCancel(ctx), repo, branch, tip, wt.Head))
+		if tip != plan.Tip {
+			err = errors.Join(err, sources.ResetRunBranch(context.WithoutCancel(ctx), repo, plan.Branch, tip, plan.Tip))
 		}
 		return nil, err
 	}
 	number := pr.Number
-	recorded, err := provider.Repository().RecordLanding(ctx, issueID, native.RunLanding{
+	recorded, err := provider.Repository().RecordLanding(ctx, plan.IssueID, native.RunLanding{
 		PromptRunID: run.PromptRunID, Via: native.LandingPR, TargetBranch: pr.Base, LandedSHA: tip,
 		PRNumber: &number, PRURL: pr.URL, CommitCount: len(subjects),
 	}, "gavel")
@@ -107,6 +77,63 @@ func (s *Server) landHostedRun(ctx context.Context, provider land.Provider, sour
 		return nil, fmt.Errorf("run %s landed as %s but recording it failed: %w", run.PromptRunID, pr.URL, err)
 	}
 	return recorded, nil
+}
+
+// hostedLandingPlan is how todo's newest run lands as a pull request, or landed as one: Branch,
+// the run branch carrying its commits, is at Tip; Open is the pull request open from it, if any;
+// Base is the branch that pull request goes to; and Start is where Branch left Base, so the pull
+// request carries every run on the branch, not only this one.
+type hostedLandingPlan struct {
+	IssueID uuid.UUID
+	Run     *native.RunWorktree
+	Account github.Options
+	Branch  string
+	Tip     string
+	Open    *model.CreatePRResult
+	Base    string
+	Start   string
+}
+
+// planHostedLanding plans the landing of todo's newest run onto base, or onto the base of the pull
+// request already open from the run's branch. Only those who may change todo plan it, through the
+// organization's GitHub App.
+func (s *Server) planHostedLanding(ctx context.Context, provider land.Provider, source todoSource, todo *types.TODO, base string) (hostedLandingPlan, error) {
+	repo := source.Hosted.Repo
+	if repo.Source != "github" {
+		return hostedLandingPlan{}, hostedLandingRefusal(fmt.Sprintf("repository %s was pushed to gavel, not linked from GitHub, so its runs can't land as pull requests", repo.Name))
+	}
+	account, err := s.todoGitHub(ctx, source, todo)
+	if err != nil {
+		return hostedLandingPlan{}, err
+	}
+	issueID, err := uuid.Parse(todo.ID)
+	if err != nil {
+		return hostedLandingPlan{}, fmt.Errorf("native TODO has invalid ID %q: %w", todo.ID, err)
+	}
+	run, err := provider.Repository().LatestRunWorktree(ctx, provider.Captain(), issueID)
+	if err != nil {
+		return hostedLandingPlan{}, fmt.Errorf("%w: %w", land.ErrNoRunWorkspace, err)
+	}
+	sources := s.workspaces.Sources
+	branch, tip, err := sources.RunBranchCarrying(ctx, repo, issueID, run.Worktree.Head)
+	if err != nil {
+		return hostedLandingPlan{}, fmt.Errorf("land run %s: %w", run.PromptRunID, err)
+	}
+	// A run that continued on a branch already landed has its commits on that branch's PR.
+	open, err := github.OpenPRFrom(account, branch)
+	if err != nil {
+		return hostedLandingPlan{}, fmt.Errorf("land run %s: %w", run.PromptRunID, err)
+	}
+	if base, err = hostedLandingBase(account, source, open, base); err != nil {
+		return hostedLandingPlan{}, err
+	}
+	start, err := sources.ForkPoint(ctx, repo, base, tip)
+	if err != nil {
+		return hostedLandingPlan{}, fmt.Errorf("land run %s: %w", run.PromptRunID, err)
+	}
+	return hostedLandingPlan{
+		IssueID: issueID, Run: run, Account: account, Branch: branch, Tip: tip, Open: open, Base: base, Start: start,
+	}, nil
 }
 
 // hostedLandingBase is the branch a landing's pull request goes to: the open PR's, else the one
