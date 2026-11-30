@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
@@ -35,6 +36,7 @@ type memoryExecutor struct {
 	waitErr   error
 	submitted []Job
 	cancelled []string
+	waits     int
 }
 
 func (e *memoryExecutor) Name() string { return "memory" }
@@ -56,6 +58,7 @@ func (h *memoryHandle) Logs(context.Context) (io.ReadCloser, error) {
 	return io.NopCloser(strings.NewReader(h.executor.output)), nil
 }
 func (h *memoryHandle) Wait(context.Context) (Result, error) {
+	h.executor.waits++
 	return Result{ExitCode: h.executor.exitCode}, h.executor.waitErr
 }
 func (h *memoryHandle) Cancel(context.Context) error {
@@ -199,7 +202,7 @@ func TestDispatcherRunsEachRunFromItsOrganizationsTemplateAndRecordsItsSize(t *t
 
 	recorded, err := dispatcher.RecordRun(ctx, uuid.New(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent"})
 	require.NoError(t, err)
-	recorded.Finish(true)
+	recorded.Finish(nil)
 	assert.Equal(t, want.Name, recorded.Template, "an agent run's environment comes from its organization's template too")
 	assert.Equal(t, want.Name, readRun(t, db, recorded.ID).Template)
 
@@ -356,6 +359,21 @@ func TestDispatcherRecordsAJobThatDidNotFinish(t *testing.T) {
 	assert.Nil(t, row.ExitCode)
 }
 
+// A job's end is followed once: an error that reads like a transient one ("connection") is the
+// job's outcome, not a reason to wait on the ended job again and lose what it said.
+func TestDispatcherFollowsAJobThatFailedOnce(t *testing.T) {
+	waitErr := errors.New("lost the connection to the sandbox worker")
+	executor := &memoryExecutor{waitErr: waitErr}
+	dispatcher, db, _, org := newDispatcher(t, executor)
+	run, err := dispatcher.Start(context.Background(), tenant.Scope{OrgID: org}, RunSpec{Kind: "test"}, nil)
+	require.NoError(t, err)
+	_, err = run.Wait(context.Background())
+	require.ErrorIs(t, err, waitErr)
+	assert.Equal(t, fmt.Sprintf("sandbox run %s: %s", run.ID, waitErr), err.Error())
+	assert.Equal(t, 1, executor.waits)
+	assert.Equal(t, "failed", readRun(t, db, run.ID).Status)
+}
+
 func TestDispatcherRejectsAnUnknownKind(t *testing.T) {
 	dispatcher, _, _, org := newDispatcher(t, &memoryExecutor{})
 	_, err := dispatcher.Start(context.Background(), tenant.Scope{OrgID: org}, RunSpec{Kind: "deploy"}, nil)
@@ -404,11 +422,15 @@ func TestDispatcherRecordsARunThatExecutesElsewhere(t *testing.T) {
 	}}, run.Credentials)
 	record, err := LoadRun(t.Context(), dispatcher.DB, id)
 	require.NoError(t, err)
+	assert.Equal(t, "provisioning", record.Status, "the run waits for its environment until it starts there")
+	run.Started()
+	record, err = LoadRun(t.Context(), dispatcher.DB, id)
+	require.NoError(t, err)
 	assert.Equal(t, "running", record.Status)
 
 	_, err = io.WriteString(run.Log, "the environment's output\n")
 	require.NoError(t, err)
-	run.Finish(false)
+	run.Finish(errors.New("the run failed"))
 
 	record, err = LoadRun(t.Context(), dispatcher.DB, id)
 	require.NoError(t, err)
@@ -562,9 +584,9 @@ func TestAnAgentRunWaitsForRoomWritingWhyToItsLog(t *testing.T) {
 	holding.Release()
 	run := <-recorded
 	status, message := runMessage(t, db, id)
-	assert.Equal(t, "running", status)
+	assert.Equal(t, "provisioning", status)
 	assert.Empty(t, message)
-	run.Finish(true)
+	run.Finish(nil)
 
 	stored, err := dispatcher.Logs(org).Read(ctx, "runs/"+id.String()+"/log.txt")
 	require.NoError(t, err)

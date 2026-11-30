@@ -1,12 +1,13 @@
 // Shows who is signed in: Clerk's org switcher (with model keys, and usage and budgets pages) and user
-// button (with an SSH keys page) in clerk mode, or a menu on the local `gavel login` identity in none
-// mode. Both user menus carry the Grabber help.
+// button (with SSH keys and commit identity pages) in clerk mode, or a menu on the local `gavel login`
+// identity in none mode. Both user menus carry the Grabber help.
 import { useState } from 'react';
 import { OrganizationSwitcher, UserButton } from '@clerk/react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, DropdownMenu } from '@flanksource/clicky-ui/components';
 import { UiChartBar, UiKey, UiSearch, UiUser } from '@flanksource/clicky-ui/icons';
 import { currentAuthMode } from '../query';
+import { CommitIdentityPanel } from './CommitIdentityPanel';
 import { ConnectGitHubButton } from './GitHubConnect';
 import { GrabberExtensionHelpModal, GRABBER_HELP_TITLE } from './GrabberExtensionHelp';
 import { ModelKeysPanel } from './ModelKeysPanel';
@@ -51,6 +52,9 @@ function ClerkUserMenu({ onGrabber }: { onGrabber: () => void }) {
         </UserButton.MenuItems>
         <UserButton.UserProfilePage label="SSH keys" url="ssh-keys" labelIcon={<UiKey />}>
           <SSHKeysPanel />
+        </UserButton.UserProfilePage>
+        <UserButton.UserProfilePage label="Commit identity" url="commit-identity" labelIcon={<UiUser />}>
+          <CommitIdentityPanel />
         </UserButton.UserProfilePage>
       </UserButton>
     </div>

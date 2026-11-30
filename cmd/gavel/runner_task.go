@@ -8,10 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 
 	captainai "github.com/flanksource/captain/pkg/ai"
+	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptrun/remoterun"
 	"github.com/flanksource/captain/pkg/sandbox/substraterun"
+	"github.com/flanksource/gavel/commitauthor"
 	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/sandbox/runclient"
 	"github.com/flanksource/gavel/todos/lifecycle"
@@ -48,10 +51,46 @@ func runnerRunTask(ctx context.Context, opts runTaskOptions, out io.Writer, in i
 				return remoterun.Host{}, fmt.Errorf("decode gavel's hooks from the run's host data: %w", err)
 			}
 		}
+		hooks.CommitModel = commitModel(job.Resolved.Spec.Model)
+		if err := commitAs(hooks.Author); err != nil {
+			return remoterun.Host{}, err
+		}
 		built, tools, err := hooks.In(job.Root, src).Build()
 		if err != nil {
 			return remoterun.Host{}, err
 		}
 		return remoterun.Host{Provider: opts.Agent, Hooks: built, Tools: tools}, nil
 	})
+}
+
+// commitModel is the selector of the run's own model, which writes the run's commit messages when
+// the repository's .gavel.yaml names none: the environment has no saved Captain settings, and the
+// organization's key covers the run's model. A commit message needs no reasoning effort.
+func commitModel(model api.Model) string {
+	if model.Mode == "" {
+		return model.Name
+	}
+	return string(model.Mode) + ":" + model.Name
+}
+
+// committer is who commits a hosted run's work: gavel, whoever the commits are by.
+var committer = commitauthor.Author{Name: "gavel", Email: "gavel@flanksource.com"}
+
+// commitAs makes every commit this process and what it starts make, gavel's commit hook,
+// Captain's squash and the agent's own git, by author, or gavel without one, and committed by
+// gavel: the environment's image sets no git identity.
+func commitAs(author *commitauthor.Author) error {
+	by := committer
+	if author != nil {
+		by = *author
+	}
+	for name, value := range map[string]string{
+		"GIT_AUTHOR_NAME": by.Name, "GIT_AUTHOR_EMAIL": by.Email,
+		"GIT_COMMITTER_NAME": committer.Name, "GIT_COMMITTER_EMAIL": committer.Email,
+	} {
+		if err := os.Setenv(name, value); err != nil {
+			return fmt.Errorf("set the run's git identity %s: %w", name, err)
+		}
+	}
+	return nil
 }

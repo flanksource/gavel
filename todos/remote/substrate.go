@@ -13,7 +13,9 @@ import (
 
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptrun"
+	"github.com/flanksource/commons-db/shell"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/commitauthor"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/sandbox/runclient"
 	"github.com/flanksource/gavel/tenant"
@@ -38,14 +40,18 @@ type SubstrateRunner struct {
 	Transcripts func(ctx context.Context, run sandbox.RunRecord, source, name string, data io.Reader) error
 	// RunAPI is serve's run API, which answers what a run's program asks of its PR, as the run.
 	RunAPI http.Handler
+	// Author is who the run's commits are by, the user who started it; nil makes gavel their
+	// author.
+	Author *commitauthor.Author
 }
 
 // Run records run as an agent run of the dispatcher and runs it through captain's substrate
 // sandbox: in environment JobName(run), from the todo's commit in serve's git directory of the
 // repository, with gavel's program rebuilding its hooks there and reaching the step's PR through
 // serve's run API over the run's channel. The run's output is its log, its transcripts are kept, and its commits come back
-// on its own branch, which becomes the repository's.
-func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (promptrun.Result, error) {
+// on its own branch, which becomes the repository's, or, for a step that continues on one of the
+// todo's run branches, on that branch, which moves forward.
+func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (result promptrun.Result, err error) {
 	id := uuid.New()
 	todo := r.TodoID
 	spec := sandbox.RunSpec{Kind: "agent", RepoID: r.Repo.ID, Ref: "HEAD", SHA: r.SHA, TodoID: &todo}
@@ -58,15 +64,28 @@ func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (pro
 	if err != nil {
 		return promptrun.Result{}, err
 	}
-	succeeded := false
-	defer func() { recorded.Finish(succeeded) }()
+	// The run's record says why it failed; its events say how far it got.
+	defer func() { recorded.Finish(err) }()
 	gitDir, err := r.Sources.GitDir(ctx, r.Repo)
 	if err != nil {
 		return promptrun.Result{}, err
 	}
-	branch := sandbox.RunBranch(todo, id)
+	branch, from := sandbox.RunBranch(todo, id), ""
+	if continued := continuedRunBranch(run.Input.Resolved.Spec, todo); continued != "" {
+		if from, err = r.Sources.RunBranchTip(ctx, r.Repo, continued); err != nil {
+			return promptrun.Result{}, err
+		}
+		branch = continued
+	}
 
 	in := run.Input
+	if r.Author != nil {
+		hooks := run.Hooks
+		hooks.Author = r.Author
+		if in.HostData, err = json.Marshal(hooks); err != nil {
+			return promptrun.Result{}, fmt.Errorf("encode the step's hooks with its author: %w", err)
+		}
+	}
 	in.Config.SandboxSelection = &api.SandboxConfig{Kind: api.SandboxSubstrate, Name: "gavel-hosted", Options: r.runOptions(recorded, spec.SHA, branch)}
 	in.Resolved.Spec.Sandbox = &api.SandboxRef{Mode: api.SandboxSubstrate}
 	in.Repo = gitDir
@@ -91,11 +110,12 @@ func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (pro
 	} else if capped && (in.Resolved.Spec.Budget.Cost == 0 || remaining < in.Resolved.Spec.Budget.Cost) {
 		in.Resolved.Spec.Budget.Cost = remaining
 	}
+	sandbox.WatchStart(&in, recorded.Started)
 	// The dispatcher's timeout bounds every run, whatever its step's own budget, so the run ends
 	// within its environment's lifetime; the dispatcher stops it sooner once its budgets are used up.
 	runCtx, cancel := context.WithTimeout(recorded.Context(), r.Dispatcher.RunTimeout())
 	defer cancel()
-	result, err := promptrun.Run(runCtx, in)
+	result, err = promptrun.Run(runCtx, in)
 	if stopped := context.Cause(recorded.Context()); stopped != nil && err != nil {
 		return result, fmt.Errorf("agent run %s stopped: %w", id, stopped)
 	}
@@ -103,12 +123,33 @@ func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (pro
 		return result, err
 	}
 	if worktree := runWorktree(result); worktree != nil && worktree.Branch == branch {
-		if err := r.Sources.PublishRunBranch(ctx, r.Repo, branch, worktree.Head); err != nil {
+		if err := r.publish(ctx, branch, from, worktree.Head); err != nil {
 			return result, fmt.Errorf("agent run %s: %w", id, err)
 		}
 	}
-	succeeded = true
 	return result, nil
+}
+
+// publish makes branch, at head, the repository's: a branch of the run's own is created, and a
+// branch the run continued on from from moves forward.
+func (r *SubstrateRunner) publish(ctx context.Context, branch, from, head string) error {
+	if from == "" {
+		return r.Sources.PublishRunBranch(ctx, r.Repo, branch, head)
+	}
+	return r.Sources.ContinueRunBranch(ctx, r.Repo, branch, from, head)
+}
+
+// continuedRunBranch is the run branch of todo the step's setup checks out to continue on, or ""
+// when the step starts a branch of its own.
+func continuedRunBranch(spec api.Spec, todo uuid.UUID) string {
+	if spec.Setup == nil || spec.Setup.Checkout == nil || spec.Setup.Checkout.Worktree == nil {
+		return ""
+	}
+	worktree := spec.Setup.Checkout.Worktree
+	if worktree.Mode != shell.WorktreeBranch || !sandbox.RunBranchOf(todo, worktree.Branch) {
+		return ""
+	}
+	return worktree.Branch
 }
 
 // runOptions are the substrate backend's options with the run's own: its environment, the commit

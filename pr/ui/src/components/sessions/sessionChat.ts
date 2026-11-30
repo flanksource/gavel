@@ -19,7 +19,7 @@ const SEND_CONTEXT = 'Send session message';
 /** Captain's ChatMessageResponse (pkg/cli/prompt_chat_types.go). */
 export interface SessionMessageResponse {
   runId?: string;
-  deliveryChannel?: 'claude-socket' | 'codex-queue' | 'cmux-message';
+  channel?: 'claude-socket' | 'codex-queue' | 'cmux-message';
   messageId: string;
   status: string;
   capabilities: SessionChatCapabilities;
@@ -33,7 +33,7 @@ function parseSessionMessageResponse(payload: unknown): SessionMessageResponse {
   const response = payload as Partial<SessionMessageResponse> | null;
   const caps = response?.capabilities as Record<string, unknown> | undefined;
   const flagsValid = !!caps && (['interrupt', 'steer', 'followUp', 'resume'] as const).every(flag => typeof caps[flag] === 'boolean');
-  const delivery = response?.deliveryChannel;
+  const delivery = response?.channel;
   const targetValid = delivery === undefined
     ? typeof response?.runId === 'string' && !!response.runId
     : response?.runId === undefined
@@ -177,8 +177,8 @@ export function useSessionMessageComposer(session: AgentSession, { startTimeoutM
     },
     onSuccess: response => {
       sawLive.current = processActive;
-      setCapabilities(response.deliveryChannel === undefined ? response.capabilities : undefined);
-      setFollowing(response.deliveryChannel === undefined);
+      setCapabilities(response.channel === undefined ? response.capabilities : undefined);
+      setFollowing(response.channel === undefined);
       void queryClient.invalidateQueries({ queryKey: queryKeys.agentSessions() });
       refreshChat();
     },

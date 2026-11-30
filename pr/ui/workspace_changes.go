@@ -160,7 +160,7 @@ func (s *Server) prepareWorkspaceDiffs(ctx context.Context, workspaceIDs ...uuid
 		if err != nil {
 			return err
 		}
-		stats, readErr := s.prepareRunDiffStats(ctx, provider)
+		stats, readErr := s.prepareRunDiffStats(ctx, provider, nil)
 		encoded, err := json.Marshal(stats)
 		if err != nil {
 			return err

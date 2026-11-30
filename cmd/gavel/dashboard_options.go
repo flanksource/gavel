@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/flanksource/gavel/sandbox"
 )
 
 const (
@@ -34,7 +36,7 @@ type DashboardOptions struct {
 	GitHubAppSlug               string   `flag:"github-app-slug" help:"URL name of the GitHub App, as in github.com/apps/<slug>"`
 	GitHubAppPrivateKey         string   `flag:"github-app-private-key" help:"Path to the GitHub App's private key PEM (or GAVEL_GITHUB_APP_PRIVATE_KEY_FILE)"`
 	Sandbox                     string   `flag:"sandbox" help:"Run hosted push checks and agent runs in a sandbox: docker, podman, kubernetes or substrate (--auth clerk); empty runs none"`
-	SandboxImage                string   `flag:"sandbox-image" help:"Runner image sandbox jobs start from, e.g. ghcr.io/flanksource/gavel-runner:<version> (docker, podman, kubernetes)"`
+	SandboxImage                string   `flag:"sandbox-image" help:"Runner image sandbox jobs start from, e.g. ghcr.io/flanksource/gavel-runner:<version> (docker, podman, kubernetes); with substrate, the image each organization's copy of --substrate-template runs, by digest, or the template's own when empty"`
 	SandboxNetwork              string   `flag:"sandbox-network" help:"Bridge network sandbox containers join (docker, podman); see docs/sandbox.md" default:"gavel-sandbox"`
 	SandboxServeAddr            string   `flag:"sandbox-serve-addr" help:"IP:port sandbox containers reach gavel serve at, the one private address the firewall allows (docker, podman)"`
 	SandboxNamespace            string   `flag:"sandbox-namespace" help:"Namespace sandbox Jobs run in (kubernetes)" default:"gavel-sandbox"`
@@ -51,7 +53,7 @@ type DashboardOptions struct {
 	SubstrateTemplate           string   `flag:"substrate-template" help:"Image template sandbox environments are created from, registered with ate-env manifest template --rootfs-image (substrate)"`
 	SubstrateCPU                string   `flag:"substrate-cpu" help:"CPU of an organization's sandbox environments unless a platform admin set its own, such as 2 or 500m; empty is --substrate-template's (substrate)"`
 	SubstrateMemory             string   `flag:"substrate-memory" help:"Memory of an organization's sandbox environments unless a platform admin set its own, such as 4Gi; empty is --substrate-template's (substrate)"`
-	SubstrateEgress             []string `flag:"substrate-egress" help:"More hosts sandbox environments may reach besides gavel serve, the Go, npm and Python registries and GitHub; repeat for each (substrate)"`
+	SubstrateEgress             []string `flag:"substrate-egress" help:"More hosts sandbox environments may reach besides the Go, npm and Python registries and GitHub; repeat for each (substrate)"`
 	SubstrateGavelName          string   `flag:"substrate-gavel-name" help:"The name substrate's credential provider knows this gavel by, in each run's model key URI, e.g. beta (substrate)"`
 	SubstrateTrustBundle        string   `flag:"substrate-trust-bundle" help:"Path in the environment of the egress gateway's CA, which jobs trust for hosts with an injected credential (substrate)"`
 	MissionControlURL           string   `flag:"mission-control-url" help:"Mission Control backend the platform dashboard reads gavel's infrastructure from, e.g. https://mc.example.com/api (or GAVEL_MISSION_CONTROL_URL; its token is GAVEL_MISSION_CONTROL_TOKEN; --auth clerk)"`
@@ -168,9 +170,6 @@ func (o DashboardOptions) Validate() error {
 			if o.SubstrateTemplate == "" {
 				add("--sandbox substrate requires --substrate-template, the image template its environments are created from (ate-env manifest template --rootfs-image)")
 			}
-			if o.SandboxImage != "" {
-				add("--sandbox substrate takes its image from --substrate-template; --sandbox-image is for docker, podman and kubernetes")
-			}
 		case "docker", "podman", "kubernetes":
 			if o.SandboxImage == "" {
 				add("--sandbox requires --sandbox-image")
@@ -190,6 +189,9 @@ func (o DashboardOptions) Validate() error {
 				add("--sandbox substrate requires --substrate-gavel-name, the name substrate's credential provider knows this gavel by")
 			case !dnsLabel.MatchString(o.SubstrateGavelName):
 				add("--substrate-gavel-name must be a DNS label like beta, got %q", o.SubstrateGavelName)
+			case len(o.SubstrateGavelName) > sandbox.MaxGavelNameLength:
+				add("--substrate-gavel-name must be at most %d characters, since it names each organization's substrate template, got %q (%d)",
+					sandbox.MaxGavelNameLength, o.SubstrateGavelName, len(o.SubstrateGavelName))
 			}
 			if o.credentialProviderToken == "" {
 				add("--sandbox substrate requires the GAVEL_CREDENTIAL_PROVIDER_TOKEN environment variable, the token substrate's credential provider fetches model keys with")

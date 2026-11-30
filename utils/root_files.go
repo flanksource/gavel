@@ -30,17 +30,6 @@ func openWithin(base, name string) (*os.Root, string, error) {
 	return root, rel, nil
 }
 
-// ReadFileWithin reads name under base, refusing any path, including one
-// reached through a symlink, that leaves base.
-func ReadFileWithin(base, name string) ([]byte, error) {
-	root, rel, err := openWithin(base, name)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	return root.ReadFile(rel)
-}
-
 // WriteFileWithin atomically replaces name under base, keeping the existing
 // file's permissions or using perm for a new file. Symlinks leaving base are
 // refused.

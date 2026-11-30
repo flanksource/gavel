@@ -1,0 +1,20 @@
+diff --git a/dist/chunks/run.BPv-BBRv.js b/dist/chunks/run.BPv-BBRv.js
+index 5c235b31744aebca14b9a79dd0836fa0faa9740f..afd727e925af11ff7e4bee4d879698b39732d440 100644
+--- a/dist/chunks/run.BPv-BBRv.js
++++ b/dist/chunks/run.BPv-BBRv.js
+@@ -3812,8 +3812,13 @@ function throttle(fn, ms) {
+ 			pendingCall = void 0;
+ 			return fn.apply(this, args);
+ 		}
+-		// Make sure fn is still called even if there are no further calls
+-		pendingCall ??= setTimeout(call.bind(this), ms, ...args);
++		// Make sure fn is still called even if there are no further calls. The fired timer
++		// clears itself first: Date.now() can read exactly ms later, so this call may defer
++		// again, and a stale timer would stop it scheduling, losing the update.
++		pendingCall ??= setTimeout(() => {
++			pendingCall = void 0;
++			call.bind(this)(...args);
++		}, ms);
+ 	};
+ }
+ // throttle based on summary reporter's DURATION_UPDATE_INTERVAL_MS

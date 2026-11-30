@@ -656,6 +656,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/filters/{name}", s.handleFilterGet)
 	mux.HandleFunc("POST /api/filters/{name}/values", s.handleFilterAdd)
 	mux.HandleFunc("DELETE /api/filters/{name}/values", s.handleFilterRemove)
+	mux.HandleFunc("GET /api/commit-identity", s.handleCommitIdentityGet)
+	mux.HandleFunc("PUT /api/commit-identity", s.handleCommitIdentitySet)
 	mux.HandleFunc("GET /api/model-keys", s.handleModelKeyList)
 	mux.HandleFunc("PUT /api/model-keys/{provider}", s.handleModelKeySet)
 	mux.HandleFunc("DELETE /api/model-keys/{provider}", s.handleModelKeyDelete)

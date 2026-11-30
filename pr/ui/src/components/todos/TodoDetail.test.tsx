@@ -468,7 +468,7 @@ describe('TodoDetail comments', () => {
       const url = String(input);
       if (url.startsWith('/api/todos/item?') && init?.method === 'PATCH') return json(todo);
       if (url === MESSAGE_URL && init?.method === 'POST') {
-        return json({ deliveryChannel: 'claude-socket', messageId: 'msg-1', status: 'sent', capabilities: { interrupt: true, steer: true, followUp: true, resume: false } });
+        return json({ channel: 'claude-socket', messageId: 'msg-1', status: 'sent', capabilities: { interrupt: true, steer: true, followUp: true, resume: false } });
       }
       return json(RUN_CONTEXT);
     });

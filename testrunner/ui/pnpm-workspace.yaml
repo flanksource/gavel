@@ -108,3 +108,6 @@ packageExtensions:
     peerDependenciesMeta:
       react:
         optional: true
+
+patchedDependencies:
+  vitest@5.0.5: patches/vitest@5.0.5.patch

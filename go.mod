@@ -20,7 +20,7 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/dustin/go-humanize v1.0.1
 	github.com/eko/gocache/lib/v4 v4.2.3
-	github.com/flanksource/captain v0.0.92
+	github.com/flanksource/captain v0.0.97
 	github.com/flanksource/clicky v1.21.101
 	github.com/flanksource/clicky/aichat v1.21.100
 	github.com/flanksource/commons v1.65.0
@@ -28,11 +28,11 @@ require (
 	github.com/flanksource/commons-db/cmd/query v0.1.91
 	github.com/flanksource/commons-db/recordstore v0.1.91
 	github.com/flanksource/commons-db/tracing v0.1.91
-	github.com/flanksource/deps v1.0.53
+	github.com/flanksource/deps v1.0.54
 	github.com/flanksource/deps/start v1.0.53
 	github.com/flanksource/gavel/sdk v0.1.0
 	github.com/flanksource/gomplate/v4 v4.0.4
-	github.com/flanksource/incident-commander v0.0.2083
+	github.com/flanksource/mission-control-sdk/go v0.0.2
 	github.com/flanksource/repomap v0.4.1
 	github.com/flanksource/telltale/sdk v0.0.6
 	github.com/flanksource/telltale/sdk/commonsdb v0.0.6
@@ -436,7 +436,3 @@ replace github.com/glebarez/sqlite => github.com/clarkmcc/gorm-sqlite v0.0.0-202
 // The sdk submodule lives in this repository; modules depending on gavel
 // resolve its sdk/vX tag instead.
 replace github.com/flanksource/gavel/sdk => ./sdk
-
-// incident-commander v0.0.2051 requires plugin/api v0.0.0 and satisfies it with an
-// in-repo replace that does not apply to dependents; pin the submodule to the same commit.
-replace github.com/flanksource/incident-commander/plugin/api => github.com/flanksource/incident-commander/plugin/api v0.0.7-0.20261030092334-f5593102d63d

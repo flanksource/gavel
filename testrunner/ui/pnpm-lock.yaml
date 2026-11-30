@@ -33,6 +33,9 @@ catalogs:
 
 packageExtensionsChecksum: sha256-TDNSQ0tVyMBnnhnXR4DRvdrlXlYQJ2cnAjkU0PvTgrE=
 
+patchedDependencies:
+  vitest@5.0.5: 0ddab70ccf8866e713ce8cf41c09c4058792f016b4a6e16ae095ee8f1e15a59f
+
 importers:
 
   .:
@@ -85,7 +88,7 @@ importers:
         version: 4.5.4(rollup@4.61.0)(supports-color@8.1.1)(typescript@5.9.3)(vite@8.3.5(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.22.4)(yaml@2.9.0))
       vitest:
         specifier: 'catalog:'
-        version: 5.0.5(@opentelemetry/api@1.9.1)(jsdom@25.0.1(supports-color@8.1.1))(vite@8.3.5(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.22.4)(yaml@2.9.0))
+        version: 5.0.5(patch_hash=0ddab70ccf8866e713ce8cf41c09c4058792f016b4a6e16ae095ee8f1e15a59f)(@opentelemetry/api@1.9.1)(jsdom@25.0.1(supports-color@8.1.1))(vite@8.3.5(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.22.4)(yaml@2.9.0))
 
 packages:
 
@@ -8132,7 +8135,7 @@ snapshots:
       tsx: 4.22.4
       yaml: 2.9.0
 
-  vitest@5.0.5(@opentelemetry/api@1.9.1)(jsdom@25.0.1(supports-color@8.1.1))(vite@8.3.5(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.22.4)(yaml@2.9.0)):
+  vitest@5.0.5(patch_hash=0ddab70ccf8866e713ce8cf41c09c4058792f016b4a6e16ae095ee8f1e15a59f)(@opentelemetry/api@1.9.1)(jsdom@25.0.1(supports-color@8.1.1))(vite@8.3.5(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.22.4)(yaml@2.9.0)):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/mocker': 5.0.5(vite@8.3.5(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.22.4)(yaml@2.9.0))

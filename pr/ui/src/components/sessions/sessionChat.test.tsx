@@ -118,8 +118,8 @@ describe('postSessionMessage', () => {
       .rejects.toThrow('Send session message: session id is ambiguous');
   });
 
-  it.each([['claude-socket', 'sent'], ['codex-queue', 'queued'], ['cmux-message', 'queued']])('accepts %s without a new run ID', async (deliveryChannel, status) => {
-    const delivery = { messageId: 'msg-1', status, deliveryChannel, capabilities: RUN_RESPONSE.capabilities };
+  it.each([['claude-socket', 'sent'], ['codex-queue', 'queued'], ['cmux-message', 'queued']])('accepts %s without a new run ID', async (channel, status) => {
+    const delivery = { messageId: 'msg-1', status, channel, capabilities: RUN_RESPONSE.capabilities };
     fetchMock.mockResolvedValue(jsonResponse(delivery));
 
     await expect(postSessionMessage({ sessionId: SESSION_ID, text: 'hi' })).resolves.toEqual(delivery);
@@ -140,7 +140,7 @@ describe('postSessionMessage', () => {
 describe('useSessionMessageComposer', () => {
   it('refreshes the session after Codex queue delivery without expecting a new process', async () => {
     const capabilities = { interrupt: false, steer: false, followUp: true, resume: false };
-    routeFetch({ message: () => jsonResponse({ messageId: 'msg-1', status: 'queued', deliveryChannel: 'codex-queue', capabilities }) });
+    routeFetch({ message: () => jsonResponse({ messageId: 'msg-1', status: 'queued', channel: 'codex-queue', capabilities }) });
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
     const { result } = renderHook(() => useSessionMessageComposer(session({ source: 'codex' })), { wrapper });
 
