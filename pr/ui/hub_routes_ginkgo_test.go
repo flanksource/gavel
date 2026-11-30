@@ -27,6 +27,8 @@ const (
 	// directStreamRefusal is the body clicky's hub guard answers a refused
 	// direct browser stream with, for the dashboard's default hub prefix.
 	directStreamRefusal = "stream routes are served through " + sse.DefaultPrefix + "; reload the page\n"
+	// commentFeedPath is a project's comment event feed from the start, as the extension panel opens it.
+	commentFeedPath = "/api/v1/comments/events?scope=gavel%3A%2F%2Fproject%2Facme&after=0"
 )
 
 func browserStreamHeader() http.Header {
@@ -134,7 +136,15 @@ var _ = Describe("dashboard stream routes behind the events hub", func() {
 		Entry("test runs stream", "/api/tests/stream"),
 		Entry("proc status stream", "/api/proc/status/stream"),
 		Entry("clicky task runs stream", "/api/v1/tasks/runs/stream"),
+		Entry("comment event feed", commentFeedPath),
 	)
+
+	It("accepts the comment event feed as a hub sub, the way the extension panel follows it", func() {
+		server := newDashboardTestServer(&Server{})
+		events := openDashboardEvents(server.URL)
+
+		Expect(events.subscribe("comments", commentFeedPath).StatusCode).To(Equal(http.StatusNoContent))
+	})
 
 	It("serves the refused proc stream through a hub sub opened with browser fetch metadata", func() {
 		fixture := useProcFixture()

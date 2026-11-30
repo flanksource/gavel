@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -45,15 +46,20 @@ func (a App) host() string { return fmt.Sprintf("localhost:%d", a.Port) }
 
 // ResolveDir locates the app's source directory: override against the cwd
 // first, then the app's Dir under the gavel repo root found by walking up
-// from the cwd. Dev mode only makes sense from a source checkout, so a missing
-// directory is an error.
+// from the cwd, then under the gavel checkout this binary was built from, so
+// `--dev` run from another repo (a fixture's) still serves the local gavel and
+// its sibling clicky-ui source. Dev mode only makes sense from a source
+// checkout, so a missing directory is an error.
 func ResolveDir(app App, override string) (string, error) {
 	if override != "" {
 		if abs, err := filepath.Abs(override); err == nil && IsSourceDir(abs) {
 			return abs, nil
 		}
 	}
-	if root := findGavelRoot(); root != "" {
+	for _, root := range []string{findGavelRoot(), buildCheckoutRoot()} {
+		if root == "" {
+			continue
+		}
 		if dir := filepath.Join(root, filepath.FromSlash(app.Dir)); IsSourceDir(dir) {
 			return dir, nil
 		}
@@ -62,7 +68,27 @@ func ResolveDir(app App, override string) (string, error) {
 	if override != "" {
 		where, _ = filepath.Abs(override)
 	}
-	return "", fmt.Errorf("--dev: %s source not found at %s (run from the gavel repo, or pass the source dir)", app.Name, where)
+	return "", fmt.Errorf("--dev: %s source not found at %s (run from the gavel repo, build gavel from a source checkout, or pass the source dir)", app.Name, where)
+}
+
+// buildCheckoutRoot is the gavel checkout this binary was compiled from, read
+// from this file's compile-time path; "" for a -trimpath build or when that
+// checkout is gone.
+func buildCheckoutRoot() string {
+	_, file, _, ok := runtime.Caller(0)
+	if !ok || !filepath.IsAbs(file) {
+		return ""
+	}
+	root := filepath.Dir(filepath.Dir(filepath.Dir(file)))
+	if !isGavelRoot(root) {
+		return ""
+	}
+	return root
+}
+
+func isGavelRoot(dir string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	return err == nil && strings.Contains(string(data), "module github.com/flanksource/gavel\n")
 }
 
 // IsSourceDir reports whether path is a Vite app's source: it has both a
@@ -84,10 +110,8 @@ func findGavelRoot() string {
 		return ""
 	}
 	for {
-		if data, err := os.ReadFile(filepath.Join(dir, "go.mod")); err == nil {
-			if strings.Contains(string(data), "module github.com/flanksource/gavel") {
-				return dir
-			}
+		if isGavelRoot(dir) {
+			return dir
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
