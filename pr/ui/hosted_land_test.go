@@ -127,9 +127,16 @@ func (h *hostedLanding) run(t *testing.T, title string, files ...string) (uuid.U
 	}
 	head := h.git("rev-parse", "HEAD")
 	branch := sandbox.RunBranch(todo, uuid.New())
+	h.returnCommits()
 	h.git("push", "-q", h.origin, "HEAD:refs/heads/"+branch)
 	h.linkRun(t, todo, h.setup, head)
 	return todo, branch, head
+}
+
+// returnCommits brings the run's commits back into serve's copy of the repository, as a sandbox
+// run's come back before serve puts its branch on GitHub.
+func (h *hostedLanding) returnCommits() {
+	h.git("-C", filepath.Join(h.dataDir, "mirrors", h.org.String(), "1.git"), "fetch", "-q", h.work, "HEAD")
 }
 
 // continueRun makes a run of todo that continued on branch, a run branch at from: it commits
@@ -142,6 +149,7 @@ func (h *hostedLanding) continueRun(t *testing.T, todo uuid.UUID, branch, from s
 		h.git("commit", "-q", "-m", "add "+file)
 	}
 	head := h.git("rev-parse", "HEAD")
+	h.returnCommits()
 	h.git("push", "-q", h.origin, "HEAD:refs/heads/"+branch)
 	h.linkRun(t, todo, from, head)
 	return head

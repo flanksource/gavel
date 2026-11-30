@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/google/uuid"
@@ -60,7 +61,17 @@ type Sources struct {
 	Token func(ctx context.Context, installationID int64) (string, error)
 
 	mirrors   sync.Map // mirror path → *sync.Mutex
+	fetched   sync.Map // mirror path → time.Time it was last cloned or fetched
 	checkouts sync.Map // workspace path → *sync.Mutex
+	now       func() time.Time
+}
+
+// clock is the current time: now's, or the wall clock's when now is unset.
+func (s *Sources) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
 }
 
 // Bundle writes a git bundle of ref in repo to w and returns the commit ref names.
@@ -104,11 +115,13 @@ func (s *Sources) updateMirror(ctx context.Context, repo Repo) (string, error) {
 		if err := cloneWhole(ctx, dir, "-c", header, "clone", "--quiet", "--mirror", s.githubURL(repo)); err != nil {
 			return "", fmt.Errorf("mirror %s: %w", repo.Name, err)
 		}
+		s.fetched.Store(dir, s.clock())
 		return dir, nil
 	}
 	if _, err := runGit(ctx, nil, "-c", header, "-C", dir, "fetch", "--quiet", "--prune", "origin"); err != nil {
 		return "", fmt.Errorf("fetch %s: %w", repo.Name, err)
 	}
+	s.fetched.Store(dir, s.clock())
 	return dir, nil
 }
 

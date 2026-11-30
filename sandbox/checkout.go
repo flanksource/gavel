@@ -10,7 +10,13 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
+
+// checkoutFetchInterval is how long after a GitHub repository's mirror was last fetched a
+// checkout reads it as it is, so browsing an organization's todos asks GitHub about each
+// repository at most once in that time rather than on every request.
+const checkoutFetchInterval = time.Minute
 
 // Checkout is a working tree of a repository's default branch at one commit.
 type Checkout struct {
@@ -19,10 +25,11 @@ type Checkout struct {
 }
 
 // Checkout brings the working tree at <DataDir>/workspaces/<org>/<repo id> up to date with repo's
-// default branch, cloning it on first use. Symlinks are checked out as plain files holding their
-// target, so nothing in the tree reads outside it.
+// default branch, cloning it on first use. A GitHub repository's default branch is as its mirror
+// was last fetched, when that was within checkoutFetchInterval. Symlinks are checked out as plain
+// files holding their target, so nothing in the tree reads outside it.
 func (s *Sources) Checkout(ctx context.Context, repo Repo) (Checkout, error) {
-	source, err := s.sourceDir(ctx, repo)
+	source, err := s.checkoutSource(ctx, repo)
 	if err != nil {
 		return Checkout{}, err
 	}
@@ -77,6 +84,18 @@ func removeGitLocks(gitDir string) error {
 		}
 		return nil
 	})
+}
+
+// checkoutSource is the repository a checkout of repo reads: sourceDir's, except that a GitHub
+// mirror fetched within checkoutFetchInterval isn't fetched again.
+func (s *Sources) checkoutSource(ctx context.Context, repo Repo) (string, error) {
+	if repo.Source == "github" {
+		dir := s.mirrorDir(repo)
+		if last, ok := s.fetched.Load(dir); ok && s.clock().Sub(last.(time.Time)) < checkoutFetchInterval {
+			return dir, nil
+		}
+	}
+	return s.sourceDir(ctx, repo)
 }
 
 // sourceDir is the repository Sources reads repo from: its pushed bare repository, or its GitHub
