@@ -28,8 +28,9 @@ func (r hostedLandingRefusal) Error() string { return string(r) }
 // commits on, through the organization's GitHub App, titled as the user asks (the todo's title by
 // default) and described from the branch's commits, so no model runs on serve. A run that
 // continued on a branch whose pull request is open lands as that pull request, which already
-// carries its commits. Files the user leaves out are put back by a commit on the branch, which is
-// taken off again if the PR isn't opened. A hosted run lands no other way.
+// carries its commits, and so leaves nothing out of it. Files the user leaves out of a new PR are
+// put back by a commit on the branch, which is taken off again if the PR isn't opened. A hosted
+// run lands no other way.
 func (s *Server) landHostedRun(ctx context.Context, provider land.Provider, source todoSource, todo *types.TODO, opts land.Options) (*native.RunLanding, error) {
 	if opts.Via != native.LandingPR {
 		return nil, hostedLandingRefusal("a hosted run lands as a pull request; land it with via pr")
@@ -42,6 +43,10 @@ func (s *Server) landHostedRun(ctx context.Context, provider land.Provider, sour
 	if landed := run.Landing; landed != nil {
 		return nil, fmt.Errorf("%w: run %s landed via %s on %s at %s", native.ErrAlreadyLanded,
 			run.PromptRunID, landed.Via, landed.TargetBranch, landed.LandedSHA)
+	}
+	if plan.Open != nil && len(opts.LeaveOut) > 0 {
+		return nil, hostedLandingRefusal(fmt.Sprintf("pull request #%d from %s is open and already carries the run's commits, so files come out of it through removing them from the pull request, not by leaving them out of a landing",
+			plan.Open.Number, plan.Branch))
 	}
 	repo, sources := source.Hosted.Repo, s.workspaces.Sources
 	tip := plan.Tip

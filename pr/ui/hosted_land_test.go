@@ -270,6 +270,12 @@ func TestHostedLandingOfARunThatContinuedOnALandedBranchIsThatBranchsPullRequest
 	require.Equal(t, http.StatusOK, status, landed)
 
 	head := h.continueRun(t, todo, branch, first, "fix_test.go")
+	status, refused := hostedCall(t, h.base, http.MethodPost, "/api/todos/land", h.creator, "org:member",
+		map[string]any{"dir": h.workspace, "ref": todo.String(), "via": "pr", "leaveOut": []string{"fix.go"}})
+	assert.Equal(t, http.StatusBadRequest, status, refused)
+	assert.Equal(t, "pull request #7 from "+branch+" is open and already carries the run's commits, so files come out of it through removing them from the pull request, not by leaving them out of a landing", refused["error"])
+	assert.Equal(t, head, h.git("--git-dir", h.origin, "rev-parse", "refs/heads/"+branch), "the branch is left as it was")
+
 	status, landed = hostedCall(t, h.base, http.MethodPost, "/api/todos/land", h.creator, "org:member", land)
 	require.Equal(t, http.StatusOK, status, landed)
 	landing := landed["landing"].(map[string]any)
