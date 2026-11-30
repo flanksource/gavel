@@ -51,6 +51,7 @@
     "check": "tsc -p tsconfig.lib.json --noEmit"
   },
   "dependencies": {
+    "@flanksource/page-runtime": "catalog:",
     "@tanstack/react-query": "^5.66.8"
   },
   "peerDependencies": {

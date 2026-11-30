@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { TestRunner, emptyTestFilters, type Test as ClickyTest } from '@flanksource/clicky-ui/data';
 import { gavelRegistry, type NodeActionsConfig } from '.';
+import { recordsSurfaceKey } from './RecordsPanel';
 import type { ProcessTraceNode, Test, TracesStatus } from '../types';
 
 afterEach(() => {
@@ -26,6 +27,7 @@ interface HarnessOptions {
   onOpenProcess?: (key: string) => void;
   actions?: Partial<NodeActionsConfig>;
   traces?: TracesStatus;
+  base?: string;
 }
 
 // renderNode shows one node selected in the real test runner, with gavel's
@@ -36,6 +38,7 @@ function renderNode(node: Test, options: HarnessOptions = {}) {
     processes: options.processes ?? [],
     onOpenProcess: options.onOpenProcess ?? (() => {}),
     actions: { ...idleActions, ...options.actions },
+    base: options.base ?? '',
   });
   return render(
     <TestRunner
@@ -260,6 +263,31 @@ describe('fixture step tabs', () => {
     expect(screen.getByText('3 records')).toBeTruthy();
     expect(screen.getByText('Open in query').getAttribute('href')).toBe('/query/run-1/traces/goprof?stream=g1');
     await waitFor(() => expect(screen.getByText('PPROF').getAttribute('href')).toBe('/query/run-1/api/v1/traces/goprof/export?stream=g1&format=pprof'));
+  });
+
+  const recordedStep: Test = {
+    name: 'sent', framework: 'fixture', passed: true,
+    detail: { step: { id: 'send-1', kind: 'query' }, outputs: { rowCount: 10042, records: { store: 'run-x', path: '/w/.gavel/records/run-x', kind: 'send_1', stream: 'run-x:send_1', rowCount: 10042 } } },
+  };
+
+  it('pages a recorded step from its record store mount, scoped to its stream', async () => {
+    const fetched = vi.fn(async (_url: RequestInfo | URL) => new Response(JSON.stringify({ openapi: '3.0.0', info: { title: 'q', version: '1' }, paths: {} })));
+    vi.stubGlobal('fetch', fetched);
+    renderNode(recordedStep, { base: '/runs/r1' });
+
+    fireEvent.click(screen.getByRole('tab', { name: /Records \(10042\)/ }));
+
+    await waitFor(() => expect(fetched.mock.calls.map(([url]) => String(url))).toContain('/runs/r1/records/run-x/api/openapi.json'));
+  });
+
+  it('has no Records tab for a step that kept its rows', () => {
+    renderNode({ ...recordedStep, detail: { step: { id: 'small', kind: 'query' }, outputs: { rowCount: 3, rows: [{ a: 1 }] } } });
+    expect(screen.queryByRole('tab', { name: /Records/ })).toBeNull();
+  });
+
+  it('names a recorded kind by the surface commons-db publishes its profile under', () => {
+    expect(recordsSurfaceKey('send_1')).toBe('profile-records-send-1');
+    expect(recordsSurfaceKey('Callbacks')).toBe('profile-records-callbacks');
   });
 
   it('shows SQL text and bound parameters for a fixture test', async () => {

@@ -6,11 +6,14 @@ import {
   type TestNodeAdapterRegistry,
 } from '@flanksource/clicky-ui/data';
 import type { FixtureContext, ProcessTraceNode, Test, TraceResult, TracesStatus } from '../types';
+import { recordStoreReferences } from './copyReferences';
 import { FixtureFileSource, fixtureFileRef } from './FixtureFileSource';
 import { GavelDetailBody } from './GavelDetailBody';
 import { NodeActions, type NodeActionsConfig } from './NodeActions';
+import { RecordsPanel, recordsRefOf } from './RecordsPanel';
 import { ResourcesPanel } from './ResourcesPanel';
 import { StepPendingForm } from '../components/StepPendingForm';
+import { stepFileUrl } from '../stepFiles';
 import { StepProcesses } from './StepProcesses';
 import { TracesPanel } from './TracesPanel';
 
@@ -71,6 +74,23 @@ export function processesAdapter({ processes, onOpenProcess }: { processes: Proc
   };
 }
 
+/**
+ * The Records tab of a recorded query step: its rows paged from the record
+ * store its outputs.records ref names, at `${base}/records/<store>`. A
+ * rows-mode step has no ref, and keeps clicky's outputs/view.
+ */
+export function recordsAdapter(base: string): TestNodeAdapter {
+  return {
+    id: 'gavel-records',
+    match: node => recordsRefOf(asGavel(node).detail) !== undefined,
+    detailTabs: ({ node }) => {
+      const records = recordsRefOf(asGavel(node).detail);
+      if (!records) return [];
+      return [{ id: 'records', label: `Records (${records.rowCount ?? '?'})`, render: () => <RecordsPanel base={base} records={records} /> }];
+    },
+  };
+}
+
 /** The Resources tab of a fixture node with resource profiling: process-tree peaks and SQL. */
 export function resourcesAdapter(): TestNodeAdapter {
   return {
@@ -100,6 +120,19 @@ export function fixtureFileAdapter(scope: { runId?: string } = {}): TestNodeAdap
   };
 }
 
+/**
+ * Where a node's evidence lives on disk, for clicky's Copy details brief and
+ * copied failure: the run's results file (the brief's source, which a cut
+ * section points to) and the record stores the node's steps recorded into.
+ */
+export function copyReferencesAdapter(runFile: string | undefined): TestNodeAdapter {
+  return {
+    id: 'gavel-copy-references',
+    match: () => true,
+    copy: ({ node }) => ({ ...(runFile ? { source: runFile } : {}), references: recordStoreReferences(asGavel(node)) }),
+  };
+}
+
 /** Download, AI-prompt copy, Skip/Delete source and fixture Retry from here actions in the node's detail header. */
 export function nodeActionsAdapter(config: NodeActionsConfig): TestNodeAdapter {
   return {
@@ -120,17 +153,21 @@ export interface GavelAdapterOptions {
   scope?: { runId?: string };
   /** The run's prompt owner (metadata.prompt_owner), whose pending forms a waiting step answers inline. */
   promptOwner?: string | undefined;
+  /** The page's API base (apiBase(scope), '' at the root), which the record store mounts hang off. */
+  base: string;
 }
 
 /** Gavel's node adapters, in the order they take precedence. */
-export function gavelAdapters({ traces, processes, onOpenProcess, actions, scope }: GavelAdapterOptions): TestNodeAdapter[] {
+export function gavelAdapters({ traces, processes, onOpenProcess, actions, scope, base }: GavelAdapterOptions): TestNodeAdapter[] {
   return [
     detailAdapter(),
     fixtureFileAdapter(scope),
     nodeActionsAdapter(actions),
+    recordsAdapter(base),
     tracesAdapter(traces),
     processesAdapter({ processes, onOpenProcess }),
     resourcesAdapter(),
+    copyReferencesAdapter(actions.runFile),
   ];
 }
 
@@ -140,8 +177,9 @@ export function gavelAdapters({ traces, processes, onOpenProcess, actions, scope
  * typed step sections, copy brief) and show a waiting step's pending form.
  */
 export function gavelRegistry(options: GavelAdapterOptions): TestNodeAdapterRegistry {
-  const { promptOwner, scope } = options;
+  const { promptOwner, scope, base } = options;
   const verification = verificationAdapters({
+    fileUrl: stepFileUrl(base),
     renderPendingPrompt: node => <StepPendingForm node={node} owner={promptOwner} {...(scope ? { scope } : {})} />,
   });
   return createTestRunnerRegistry([...gavelAdapters(options), ...verification.adapters]);

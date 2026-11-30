@@ -47,7 +47,6 @@ import { gavelRegistry } from './adapters';
 import { BenchView } from './components/BenchView';
 import { FixtureBenchView } from './components/FixtureBenchView';
 import { LintTasks } from './components/LintTasks';
-import { RerunDialog } from './components/RerunDialog';
 import { RunActions } from './components/RunActions';
 import { RunPrompts } from './components/RunPrompts';
 import { RunHistory } from './components/RunHistory';
@@ -223,7 +222,6 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
   const [route, setRoute] = useState<RouteState>(() => parseRoute(window.location));
   const [expandAll, setExpandAll] = useState<boolean | null>(null);
   const [rerunBusy, setRerunBusy] = useState(false);
-  const [rerunDialogOpen, setRerunDialogOpen] = useState(false);
   const [ignoreBusy, setIgnoreBusy] = useState(false);
   const [testEditBusy, setTestEditBusy] = useState(false);
   const [stopBusyKey, setStopBusyKey] = useState<string | null>(null);
@@ -398,7 +396,7 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
   const startRerun = useCallback(async (body: RerunRequest, label: string) => {
     if (rerunBusy) return;
     setRerunBusy(true);
-    setRerunDialogOpen(true);
+    // The rerun's progress shows in the tree and the step's detail as the run updates them.
     say(`Rerunning ${label}...`);
     try {
       const result = await run.rerun(body);
@@ -541,11 +539,12 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
     onCopyRerunCommand: (node: Test, stepId: string) => void onCopyRerunCommand(node, stepId),
     rerunBusy,
     runInProgress: snapshotStatus.running,
-  }), [route, snapshotStatus.test_edit_supported, snapshotStatus.running, onTestEdit, testEditBusy, onRetryFromStep, onCopyRerunCommand, rerunBusy]);
+    runFile: runMeta?.saved_run_path,
+  }), [route, snapshotStatus.test_edit_supported, snapshotStatus.running, onTestEdit, testEditBusy, onRetryFromStep, onCopyRerunCommand, rerunBusy, runMeta?.saved_run_path]);
 
   const registry = useMemo(
-    () => gavelRegistry({ traces, processes: trace.nodes, onOpenProcess: onSelectProcess, actions, scope, promptOwner: runMeta?.prompt_owner }),
-    [traces, trace.nodes, onSelectProcess, actions, scope, runMeta?.prompt_owner],
+    () => gavelRegistry({ traces, processes: trace.nodes, onOpenProcess: onSelectProcess, actions, scope, promptOwner: runMeta?.prompt_owner, base }),
+    [traces, trace.nodes, onSelectProcess, actions, scope, runMeta?.prompt_owner, base],
   );
   const fetchProcessMetrics = useMemo(
     () => fetchProcessMetricsFromSamples({ samples: trace.samples, nodes: trace.nodes }),
@@ -743,8 +742,6 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
           </div>
         )}
       </div>
-
-      <RerunDialog open={rerunDialogOpen} onClose={() => setRerunDialogOpen(false)} streamUrl={apiUrl('/api/rerun/stream', scope)} />
     </div>
   );
 }

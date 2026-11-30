@@ -349,6 +349,10 @@ export interface RunMeta {
   prompt_owner?: string;
   // process_trace names the run's process capture in that store.
   process_trace?: ProcessTraceRefs;
+  // saved_run is the id the run was saved under; saved_run_path is where
+  // (its file, or blob URL), which copied briefs and AI prompts cite.
+  saved_run?: string;
+  saved_run_path?: string;
 }
 
 export interface SnapshotGit {

@@ -23,8 +23,16 @@ vi.mock('@flanksource/clicky-ui/data', () => ({
   },
 }));
 
-const prompt = (id: string, title: string): PromptSnapshot => ({
-  id, title, state: 'pending', owner: OWNER, labels: { node: STEP }, schema: { type: 'object', properties: {} },
+// RuntimePromptForm loads page-runtime's frame; its own spec covers it, so here it
+// only records that the step handed it a prompt.
+vi.mock('./RuntimePromptForm', () => ({
+  RuntimePromptForm: ({ prompt, basePath }: { prompt: PromptSnapshot; basePath: string }) => (
+    <div data-testid="runtime-prompt-form" data-base-path={basePath}>{prompt.title}</div>
+  ),
+}));
+
+const prompt = (id: string, title: string, overrides: Partial<PromptSnapshot> = {}): PromptSnapshot => ({
+  id, title, state: 'pending', owner: OWNER, labels: { node: STEP }, schema: { type: 'object', properties: {} }, ...overrides,
 });
 
 afterEach(() => {
@@ -53,6 +61,22 @@ describe('StepPendingForm', () => {
         { id: 'p2', basePath: '/api', connectionApiBase: '/api/v1', idPrefix: 'step-prompt-p2' },
       ]);
     expect(formProps.every((props) => typeof props.lookupFetcher === 'function')).toBe(true);
+  });
+
+  it('renders a prompt with a page, a runtime or x-clicky-extensions in the runtime form, and the others in PromptForm', () => {
+    const extensions = { type: 'object', properties: {}, 'x-clicky-extensions': [{ ref: 'ext/widget.tsx' }] } as PromptSnapshot['schema'];
+    pending = [
+      prompt('plain', 'Plain'),
+      prompt('page', 'With a page', { page: 'pages/approve.tsx', files: { 'pages/approve.tsx': '' } }),
+      prompt('runtime', 'With a runtime', { runtime: 'facet' }),
+      prompt('ext', 'With extensions', { schema: extensions }),
+    ];
+    render(<StepPendingForm node={{ name: STEP }} owner={OWNER} scope={{ runId: 'r9' }} />);
+
+    expect(screen.getAllByTestId('prompt-form').map((form) => form.textContent)).toEqual(['Plain']);
+    const runtimeForms = screen.getAllByTestId('runtime-prompt-form');
+    expect(runtimeForms.map((form) => form.textContent)).toEqual(['With a page', 'With a runtime', 'With extensions']);
+    expect(runtimeForms.map((form) => form.getAttribute('data-base-path'))).toEqual(['/r9/api', '/r9/api', '/r9/api']);
   });
 
   it('says so when the step has no pending form', () => {

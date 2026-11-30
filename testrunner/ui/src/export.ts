@@ -1,5 +1,6 @@
 import { copyText } from '@flanksource/clicky-ui/components';
 import { buildExportRoute, type ExportFormat, type RouteState } from './routes';
+import type { CopyReference } from './adapters/copyReferences';
 
 function exportFilename(state: RouteState, format: ExportFormat): string {
   const path = state.selectedPath ? state.selectedPath.replace(/\//g, '-') : state.tab;
@@ -21,8 +22,12 @@ function promptHeader(state: RouteState): string {
   return 'Use this gavel test report as context for your analysis or code changes.';
 }
 
-/** Copies the view's Markdown export, framed as an AI prompt; rejects when the export or the clipboard fails. */
-export async function copyCurrentViewForAgent(state: RouteState) {
+/**
+ * Copies the view's Markdown export, framed as an AI prompt that also names
+ * where its evidence lives on disk (the run's results file, record stores);
+ * rejects when the export or the clipboard fails.
+ */
+export async function copyCurrentViewForAgent(state: RouteState, references: CopyReference[] = []) {
   const exportPath = buildExportRoute(state, 'md');
   const exportURL = new URL(exportPath, window.location.origin).toString();
   const response = await fetch(exportPath, {
@@ -37,6 +42,7 @@ export async function copyCurrentViewForAgent(state: RouteState) {
     promptHeader(state),
     '',
     `Source URL: ${exportURL}`,
+    ...(references.length > 0 ? ['', 'References on disk:', ...references.map(({ label, value }) => `- ${label}: ${value}`)] : []),
     '',
     '```md',
     markdown,

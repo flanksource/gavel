@@ -5,6 +5,7 @@ import { UiCopy, UiFile, UiRestart, UiSkipForward, UiTrash } from '@flanksource/
 import { CopyAIPromptButton, DownloadMenu } from '../components/ExportControls';
 import type { RouteState } from '../routes';
 import type { Test, TestEditAction, TestEditScope } from '../types';
+import { promptReferences } from './copyReferences';
 
 export interface NodeActionsConfig {
   /** The route state that exports one node (the view's filters with the node's path), if the node can be exported. */
@@ -23,6 +24,8 @@ export interface NodeActionsConfig {
   rerunBusy: boolean;
   /** The run is in progress: no command can name it until it is saved. */
   runInProgress: boolean;
+  /** Where the run was saved (metadata.saved_run_path), which the AI prompt cites as the full results. */
+  runFile?: string | undefined;
 }
 
 const EDITABLE_FRAMEWORKS = new Set(['go test', 'ginkgo', 'vitest']);
@@ -116,6 +119,7 @@ export function NodeActions({ node, config }: { node: Test; config: NodeActionsC
       {nodeRouteState && failingOnly && (
         <CopyAIPromptButton
           routeState={failingOnly}
+          references={promptReferences(config.runFile, node)}
           disabled={!failing}
           disabledTitle="No failures to copy"
           title="Copy failing output and repro steps as AI prompt"

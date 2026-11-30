@@ -89,6 +89,7 @@ catalog:
   '@flanksource/clicky-ui': ^0.3.80
   '@tailwindcss/vite': ^4.3.3
   '@vitejs/plugin-react': ^6.1.2
+  '@flanksource/page-runtime': ^0.1.8
 
 allowBuilds:
   "@flanksource/clicky-ui": true
@@ -97,6 +98,7 @@ allowBuilds:
 
 minimumReleaseAgeExclude:
   - '@flanksource/clicky-ui@0.3.62 || 0.3.75 || 0.3.80'
+  - '@flanksource/page-runtime@0.1.8'
 
 # The global virtual store links each package in isolation, so undeclared
 # imports no longer resolve through hoisting. country-flag-icons/react/* (used
