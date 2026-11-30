@@ -11,6 +11,11 @@ export interface Usage {
     gibSeconds: number;
     runs: number;
     running: { runs: number; cpuMillicores: number; memoryBytes: number };
+    sandboxes?: {
+      coreSeconds: number;
+      gibSeconds: number;
+      running: { runs: number; cpuMillicores: number; memoryBytes: number };
+    };
   };
   tokens: { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number; counted: number };
   costUSD: number;
@@ -78,9 +83,16 @@ function Compute({ usage }: { usage: Usage }) {
       <div>
         {`${compute.running.runs} running · ${figure(compute.running.cpuMillicores / 1000)} CPU · ${figure(compute.running.memoryBytes / gib)} GiB`}
       </div>
+      {compute.sandboxes && (compute.sandboxes.coreSeconds > 0 || compute.sandboxes.running.runs > 0) && (
+        <div>
+          {`Of which sticky sandboxes: ${figure(compute.sandboxes.coreSeconds / 3600)} core-hours · ${figure(compute.sandboxes.gibSeconds / 3600)} GiB-hours · `}
+          {`${compute.sandboxes.running.runs} running · ${figure(compute.sandboxes.running.cpuMillicores / 1000)} CPU · ${figure(compute.sandboxes.running.memoryBytes / gib)} GiB`}
+        </div>
+      )}
       <p className="text-xs text-muted-foreground">
         Each run counts the CPU and memory its sandbox environment was given, for as long as it ran, whatever it used of it:
-        an hour at 2 CPU is 2 core-hours.
+        an hour at 2 CPU is 2 core-hours. A sticky sandbox counts its size for as long as it runs, whether or not a run uses
+        it, and the runs in it count nothing of their own.
       </p>
     </section>
   );

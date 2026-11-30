@@ -420,6 +420,12 @@ table "sandbox_runs" {
     null = true
     type = bigint
   }
+  # The sticky sandbox the run ran in, whose size its usage counts instead of the run's own, which
+  # is then null.
+  column "sticky_sandbox_id" {
+    null = true
+    type = uuid
+  }
   # The RunSpec the run API serves to the job (sandbox.RunSpec).
   column "spec" {
     null    = false
@@ -449,6 +455,12 @@ table "sandbox_runs" {
   foreign_key "sandbox_runs_user_id_fkey" {
     columns = [column.user_id]
     ref_columns = [table.users.column.id]
+    on_delete = SET_NULL
+    on_update = NO_ACTION
+  }
+  foreign_key "sandbox_runs_sticky_sandbox_id_fkey" {
+    columns = [column.sticky_sandbox_id]
+    ref_columns = [table.sticky_sandboxes.column.id]
     on_delete = SET_NULL
     on_update = NO_ACTION
   }
@@ -516,4 +528,159 @@ table "sandbox_run_events" {
     columns = [column.run_id, column.at]
   }
   check "sandbox_run_events_source_valid" { expr = "source IN ('gavel', 'substrate')" }
+}
+
+# A sticky sandbox: a substrate environment an organization keeps running, outside the per-run
+# sweep, so its test and lint runs reuse it, one at a time, with their caches warm. A deleted one
+# stays, with deleted_at set, for its runs and usage to name.
+table "sticky_sandboxes" {
+  schema = schema.public
+  column "id" {
+    null = false
+    type = uuid
+  }
+  column "org_id" {
+    null = false
+    type = uuid
+  }
+  # What members pick it by.
+  column "name" {
+    null = false
+    type = text
+  }
+  # Its substrate environment, gavel-sandbox-<id>, which outlives each run.
+  column "environment" {
+    null = false
+    type = text
+  }
+  # The template its environment runs, its organization's when it was last created, and that
+  # template's size.
+  column "template" {
+    null    = false
+    type    = text
+    default = ""
+  }
+  column "cpu_millicores" {
+    null = true
+    type = bigint
+  }
+  column "memory_bytes" {
+    null = true
+    type = bigint
+  }
+  # creating, ready, failed (its environment can't be created; the next run tries again),
+  # deleting or deleted.
+  column "status" {
+    null = false
+    type = text
+  }
+  # What last happened to it, such as why it was replaced or recovered.
+  column "status_message" {
+    null    = false
+    type    = text
+    default = ""
+  }
+  column "created_by" {
+    null = true
+    type = uuid
+  }
+  column "created_at" {
+    null    = false
+    type    = timestamptz
+    default = sql("now()")
+  }
+  # When its environment was last suspended to durable storage, which a crash goes back to.
+  column "snapshot_at" {
+    null = true
+    type = timestamptz
+  }
+  column "deleted_at" {
+    null = true
+    type = timestamptz
+  }
+  primary_key { columns = [column.id] }
+  foreign_key "sticky_sandboxes_org_id_fkey" {
+    columns = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete = RESTRICT
+    on_update = NO_ACTION
+  }
+  foreign_key "sticky_sandboxes_created_by_fkey" {
+    columns = [column.created_by]
+    ref_columns = [table.users.column.id]
+    on_delete = SET_NULL
+    on_update = NO_ACTION
+  }
+  index "sticky_sandboxes_org_name_key" {
+    unique = true
+    columns = [column.org_id, column.name]
+    where = "deleted_at IS NULL"
+  }
+  index "sticky_sandboxes_environment_key" {
+    unique = true
+    columns = [column.environment]
+  }
+  check "sticky_sandboxes_status_valid" { expr = "status IN ('creating', 'ready', 'failed', 'deleting', 'deleted')" }
+}
+
+# The spans a sticky sandbox's environment ran, each at its template's size: what usage and budgets
+# count for it, whether or not a run used it. A span ends when its environment is deleted, replaced,
+# found gone or crashed; one with no end still runs.
+table "sticky_sandbox_spans" {
+  schema = schema.public
+  column "id" {
+    null = false
+    type = bigserial
+  }
+  column "sandbox_id" {
+    null = false
+    type = uuid
+  }
+  column "org_id" {
+    null = false
+    type = uuid
+  }
+  column "template" {
+    null    = false
+    type    = text
+    default = ""
+  }
+  column "cpu_millicores" {
+    null = false
+    type = bigint
+  }
+  column "memory_bytes" {
+    null = false
+    type = bigint
+  }
+  column "started_at" {
+    null    = false
+    type    = timestamptz
+    default = sql("now()")
+  }
+  column "ended_at" {
+    null = true
+    type = timestamptz
+  }
+  primary_key { columns = [column.id] }
+  foreign_key "sticky_sandbox_spans_sandbox_id_fkey" {
+    columns = [column.sandbox_id]
+    ref_columns = [table.sticky_sandboxes.column.id]
+    on_delete = CASCADE
+    on_update = NO_ACTION
+  }
+  foreign_key "sticky_sandbox_spans_org_id_fkey" {
+    columns = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete = RESTRICT
+    on_update = NO_ACTION
+  }
+  index "sticky_sandbox_spans_org_idx" {
+    columns = [column.org_id, column.started_at]
+  }
+  index "sticky_sandbox_spans_open_key" {
+    unique = true
+    columns = [column.sandbox_id]
+    where = "ended_at IS NULL"
+  }
 }

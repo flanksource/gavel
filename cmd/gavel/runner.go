@@ -127,11 +127,16 @@ func runnerExec(ctx context.Context, opts runnerOptions) (int, error) {
 	return code, nil
 }
 
-// checkout checks out the run's commit in <workspace>/src: cloned from source, a checkout of it,
+// checkout checks out the run's commit in a fresh <workspace>/src: cloned from source, a checkout of it,
 // when there is one, or else from the run's source bundle, fetched first. The job runs in a clone
 // of its own, so what it writes stays out of source.
 func checkout(ctx context.Context, api runAPI, spec sandbox.RunSpec, workspace, source string) (string, error) {
 	src := filepath.Join(workspace, "src")
+	// A sticky sandbox keeps its files between runs, the last run's checkout among them: each
+	// run starts from a fresh one, while the caches, in the home directory, persist.
+	if err := os.RemoveAll(src); err != nil {
+		return "", fmt.Errorf("remove the last run's checkout %s: %w", src, err)
+	}
 	if source != "" {
 		// A clone starts at source's head, the run's commit.
 		if out, err := exec.CommandContext(ctx, "git", "clone", "--quiet", source, src).CombinedOutput(); err != nil {

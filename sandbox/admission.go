@@ -62,9 +62,11 @@ type Ticket struct {
 	reason    string
 }
 
-// limits are an organization's concurrent budgets; nil is no cap.
+// limits are an organization's concurrent budgets, nil being no cap, and what its sticky
+// sandboxes hold for as long as they run, beside its runs.
 type limits struct {
 	cores, gib *float64
+	standing   substrate.Size
 }
 
 // Enter refuses a run demanding what org's budgets leave no room for, and otherwise gives it a
@@ -88,6 +90,31 @@ func (a *Admission) Enter(ctx context.Context, org uuid.UUID, demand Demand) (*T
 	ticket.reason = "queued: " + a.waitingFor(org, size, caps, len(line))
 	a.lines[org] = append(line, ticket)
 	return ticket, nil
+}
+
+// Fits refuses what a sticky sandbox of size would take org over: a used-up cumulative CPU or
+// memory budget, or a concurrent one, beside what its runs and sticky sandboxes hold now. A sticky
+// sandbox holds its room for as long as it runs, so it doesn't wait for room.
+func (a *Admission) Fits(ctx context.Context, org uuid.UUID, size substrate.Size) error {
+	caps, err := a.limits(ctx, org, Demand{Size: size})
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.init()
+	if !caps.fit(a.held[org], size) {
+		return fmt.Errorf("%w: a sticky sandbox of %s cores and %s GiB doesn't fit: %s; an organization admin can raise its concurrent budget, or delete a sticky sandbox",
+			ErrBudgetUsedUp, figure(float64(size.CPUMillicores)/1000), figure(float64(size.MemoryBytes)/(1<<30)), a.waitingFor(org, size, caps, 0))
+	}
+	return nil
+}
+
+// Check refuses a run that holds no room of its own, as one in a sticky sandbox, when a cumulative
+// budget it counts towards is used up.
+func (a *Admission) Check(ctx context.Context, org uuid.UUID, demand Demand) error {
+	_, err := a.limits(ctx, org, Demand{ModelCalls: demand.ModelCalls})
+	return err
 }
 
 // Queued reports whether the ticket's run waits for room, and what for.
@@ -226,6 +253,11 @@ func (a *Admission) limits(ctx context.Context, org uuid.UUID, demand Demand) (l
 	if len(refusals) > 0 {
 		return limits{}, fmt.Errorf("%w: %s; an organization admin can raise it", ErrBudgetUsedUp, strings.Join(refusals, "; "))
 	}
+	if caps.cores != nil || caps.gib != nil {
+		if caps.standing, err = StickySize(ctx, a.Budgets.DB, org); err != nil {
+			return limits{}, err
+		}
+	}
 	return caps, nil
 }
 
@@ -248,16 +280,18 @@ func isModelBudget(resource budget.Resource) bool {
 	return resource == budget.Tokens || resource == budget.USD
 }
 
-// fit reports whether a run of size fits beside held.
+// fit reports whether a run of size fits beside held and the organization's sticky sandboxes.
 func (l limits) fit(held, size substrate.Size) bool {
-	cores := float64(held.CPUMillicores+size.CPUMillicores) / 1000
-	gib := float64(held.MemoryBytes+size.MemoryBytes) / (1 << 30)
+	cores := float64(held.CPUMillicores+l.standing.CPUMillicores+size.CPUMillicores) / 1000
+	gib := float64(held.MemoryBytes+l.standing.MemoryBytes+size.MemoryBytes) / (1 << 30)
 	return (l.cores == nil || cores <= *l.cores) && (l.gib == nil || gib <= *l.gib)
 }
 
 // waitingFor says what a run of size waits for with ahead runs in line before it. a.mu is held.
 func (a *Admission) waitingFor(org uuid.UUID, size substrate.Size, caps limits, ahead int) string {
 	held := a.held[org]
+	held.CPUMillicores += caps.standing.CPUMillicores
+	held.MemoryBytes += caps.standing.MemoryBytes
 	var full []string
 	if caps.cores != nil && float64(held.CPUMillicores+size.CPUMillicores)/1000 > *caps.cores {
 		full = append(full, fmt.Sprintf("%s of its %s concurrent %s", figure(float64(held.CPUMillicores)/1000), figure(*caps.cores), plural(*caps.cores, "core")))
@@ -274,7 +308,11 @@ func (a *Admission) waitingFor(org uuid.UUID, size substrate.Size, caps limits, 
 	if len(full) == 0 {
 		return line
 	}
-	return "this organization's runs hold " + strings.Join(full, " and ") + ", and " + line
+	holders := "runs"
+	if caps.standing != (substrate.Size{}) {
+		holders = "runs and sticky sandboxes"
+	}
+	return "this organization's " + holders + " hold " + strings.Join(full, " and ") + ", and " + line
 }
 
 // amount is v in b's unit.

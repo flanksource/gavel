@@ -124,6 +124,36 @@ created from the runner image. The environment is deleted once the job exits or 
   no actor runs that are no longer their organization's (an old size or an old base template),
   or whose organization gavel no longer has. Substrate's access policy must let serve's identity
   list the atespace's actors and templates for this.
+- **Sticky sandboxes.** An organization admin creates a sticky sandbox, by name, on the Usage and
+  budgets page (`POST /api/sticky-sandboxes`): an environment, `gavel-sandbox-<id>`, created from
+  the organization's template and kept running, outside the `gavel-run-` sweep. A member starting
+  a project's test or lint can pick one (`sandbox` in the action); the run then opens it instead
+  of creating an environment, and leaves it running. Which projects share one is up to the
+  organization; one per project is the intended use. A sandbox runs one run at a time, the rest
+  waiting their turn in the order they started, for at most a run's lifetime, recorded as queued
+  with why. Each run starts from an empty run directory and a fresh checkout, while the Go module
+  and build caches, golangci-lint's cache and the npm and pnpm stores, in the runner's home outside
+  it, persist. Its egress policy reaches the registries and GitHub (and `--substrate-egress`) and
+  injects no model keys: its runs get none. Agent and push-check runs can't use one.
+  - Before each run, and every minute for an idle one, serve brings the sandbox back to running:
+    created again when its environment is gone, replaced when its organization's template changed
+    (a new size or runner image), reverted to its last durable snapshot and resumed when it
+    crashed, resumed when suspended. Replacing or re-creating it starts its caches empty; the run's
+    log and events say what happened.
+  - Substrate gives an actor 30 minutes after its worker is told to shut down to be suspended,
+    then kills it, losing everything since its last durable snapshot. Serve suspends a sandbox on
+    a draining worker synchronously to durable storage and resumes it elsewhere; a run using it is
+    stopped after `sandbox.sticky.eviction` (a property, 15 minutes) so there is time to suspend.
+    An idle sandbox is also suspended and resumed every `sandbox.sticky.snapshot` (6 hours),
+    bounding what a crash loses.
+  - Deleting a sandbox stops the run in it, fails the runs waiting, and deletes its environment.
+  - A sandbox counts at its template's full size for as long as it runs, whether or not a run uses
+    it (`sticky_sandbox_spans`); the runs in it count nothing of their own. Usage shows it, and the
+    concurrent CPU and memory budgets count it beside the runs, so a sandbox that doesn't fit is
+    refused and the organization's other runs wait for room around it. A used-up cumulative
+    budget refuses a run in a sandbox too, but stops no sandbox: an admin deletes it.
+  - Needs captain's `keepEnvironment` substrate option and its actor suspend, resume and revert
+    calls, and serve's identity allowed to suspend, resume and revert actors in the atespace.
 - **Image.** Environments are created from `--substrate-template`, which is required: an image
   template an operator registered with `ate-env manifest template --rootfs-image
   <image@sha256:…>`, which sets the image they run and their volumes.

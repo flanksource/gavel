@@ -45,6 +45,19 @@ func (d *Dispatcher) untrack(id uuid.UUID) error {
 	return run.stopped
 }
 
+// stop stops running run id with reason, which its record keeps.
+func (d *Dispatcher) stop(id uuid.UUID, reason error) {
+	d.activeMu.Lock()
+	run, ok := d.active[id]
+	if !ok || run.stopped != nil {
+		d.activeMu.Unlock()
+		return
+	}
+	run.stopped = reason
+	d.activeMu.Unlock()
+	run.stop(reason)
+}
+
 // Enforce stops org's running runs that one of its used-up cumulative budgets covers, recording
 // why on each.
 func (d *Dispatcher) Enforce(ctx context.Context, org uuid.UUID) error {
