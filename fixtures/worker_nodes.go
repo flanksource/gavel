@@ -16,6 +16,9 @@ func runNodesIsolated(ctx context.Context, nodes []*FixtureNode, opts RunOptions
 	if opts.Connections != nil {
 		return nil, nil, fmt.Errorf("fixture isolation cannot serialize a host connection resolver (RunOptions.Connections); run without process isolation")
 	}
+	if opts.PageExporter != nil {
+		return nil, nil, fmt.Errorf("fixture isolation cannot serialize a page exporter (RunOptions.PageExporter); run without process isolation")
+	}
 	if opts.Runtime != nil {
 		runtime := *opts.Runtime
 		opts.ResolveSpec = func(context.Context) (api.ResolveSpecOptions, error) { return runtime, nil }

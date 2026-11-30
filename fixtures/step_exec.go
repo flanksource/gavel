@@ -47,7 +47,7 @@ func runStep(ctx context.Context, test FixtureTest, opts RunOptions) FixtureResu
 		return nodeError(test, err.Error())
 	}
 	if test.Step != nil && opts.Resume != nil && step.Scope.beforeResume(spec.ID, opts.Resume.FromStep) {
-		return reuseStep(step, *opts.Resume)
+		return reuseStep(kind, step, *opts.Resume)
 	}
 	// A typed step depends on the ones before it (their services, exports and
 	// todo state), so once one fails the rest are skipped, naming the cause,
@@ -181,7 +181,7 @@ func evalStepIf(step *StepContext) (bool, string, error) {
 // later `if:` naming it compiles: `false && approval.approved` short-circuits,
 // while a bare `approval.approved` still fails on the missing key.
 func recordSkipped(result FixtureResult, step *StepContext, reason string) FixtureResult {
-	if err := step.Scope.SetOutputs(step.Spec.ID, map[string]any{"skipped": true, "reason": reason}); err != nil {
+	if err := step.Scope.SetOutputs(step.Spec.ID, map[string]any{"skipped": true, "reason": reason}, nil); err != nil {
 		return result.Errorf(err, "record outputs")
 	}
 	return result
@@ -226,6 +226,7 @@ func executeStep(ctx context.Context, kind Kind, step *StepContext) FixtureResul
 		return stepError(step, err)
 	}
 	retry := retrier{policy: effectiveRetry(step.Spec), check: evalStepCEL, clock: realClock{}, rand: defaultRand,
+		report: func(outputs map[string]any) map[string]any { return reportOutputs(kind, outputs) },
 		vars: func(outcome StepOutcome, err error) map[string]any {
 			vars := retryVarsFor(outcome, err)
 			vars["env"], vars["steps"] = scope.Env.Map(), scope.StepOutputs()
@@ -260,8 +261,15 @@ func executeStep(ctx context.Context, kind Kind, step *StepContext) FixtureResul
 	if step.Spec.CEL != "" && completedStatus(result.Status) {
 		result = applyStepCEL(result, step.Spec.CEL, stepCELVarsWithTraces(outputs, scope, step.Opts.Traces.Collect(ctx).CELVars))
 	}
-	if err := scope.SetOutputs(step.Spec.ID, outputs); err != nil {
+	reported := reportOutputs(kind, outputs)
+	if err := scope.SetOutputs(step.Spec.ID, outputs, reported); err != nil {
 		result = result.Errorf(err, "record outputs")
+	}
+	if result.CELVars != nil {
+		result.CELVars = scope.reportedVars(result.CELVars, outputs, reported)
+	}
+	if waited != nil {
+		waited.Outputs = reportOutputs(kind, waited.Outputs)
 	}
 	exports := map[string]ExportRecord{}
 	if completedStatus(result.Status) {
@@ -269,6 +277,7 @@ func executeStep(ctx context.Context, kind Kind, step *StepContext) FixtureResul
 			result = result.Errorf(err, "export")
 		}
 	}
+	result = withRecordWarnings(result, scope.takeRecordWarnings())
 	if step.Test.Step != nil {
 		for i := range attempts {
 			attempts[i].Result.Type = step.Spec.Kind
@@ -278,10 +287,19 @@ func executeStep(ctx context.Context, kind Kind, step *StepContext) FixtureResul
 		if len(attempts) > 0 {
 			attempts[len(attempts)-1].DurationMs += time.Since(finalStarted).Milliseconds()
 		}
-		stampStepMetadata(&result, step.Spec, outputs, exports, waited, attempts)
+		stampStepMetadata(&result, step.Spec, reported, exports, waited, attempts)
 		result = recordFinalAttempt(result, attempts)
 	}
 	return result
+}
+
+// reportOutputs is what of outputs the step's report carries: what an
+// OutputReporter kind reports of them, else all of them.
+func reportOutputs(kind Kind, outputs map[string]any) map[string]any {
+	if reporter, ok := kind.(OutputReporter); ok && outputs != nil {
+		return reporter.ReportOutputs(outputs)
+	}
+	return outputs
 }
 
 // completedStatus reports whether a step ran to completion: it passed, or it

@@ -2,6 +2,7 @@ package fixtures
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -31,7 +32,9 @@ func PlainValue(value any) (any, error) {
 // the rendered trace of the values the expression saw.
 func evalStepCEL(expression string, vars map[string]any) (bool, string, error) {
 	template := gomplate.Template{Expression: expression, CelEnvs: ANSICelFunctions()}
+	done := WatchRecordedReads(vars, expression)
 	output, err := gomplate.RunExpression(vars, template)
+	err = errors.Join(err, done())
 	if err != nil {
 		return false, traceCELFailure(expression, vars, template, celFailureError), err
 	}

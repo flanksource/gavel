@@ -84,6 +84,10 @@ type RunnerOptions struct {
 	// Records names the record store every file's query steps record into
 	// (RunOptions.Records), over each file's own `records:`.
 	Records string
+	// FacetRuntime overrides every step's `runtime:` (RunOptions.FacetRuntime).
+	FacetRuntime string
+	// PageExporter serves `kind: facet` runtime-mode exports (RunOptions.PageExporter).
+	PageExporter PageExporter `json:"-" yaml:"-"`
 }
 
 // Runner manages fixture test execution using typed tasks
@@ -643,6 +647,8 @@ func (r *Runner) executeFixture(ctx flanksourceContext.Context, fixture FixtureT
 		Resume:         r.options.Resume,
 		Records:        r.options.Records,
 		RecordsRun:     r.recordsRun,
+		FacetRuntime:   r.options.FacetRuntime,
+		PageExporter:   r.options.PageExporter,
 		ExtraArgs: map[string]interface{}{
 			"flanksource_context": ctx,
 		},

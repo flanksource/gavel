@@ -31,9 +31,13 @@ const ViolationMetadataKey = "violation"
 
 // QueryMetadataKey is the result Metadata key under which a query step
 // publishes what it ran: {template, sql, arguments, params, queryFile,
-// connection, batches} — connection being its name, type, host, port, user
-// and database, never its password; batches the ends of a SQL program's
-// batches. The step records it on its StepContext (SetDetail) as it grows, so
+// connection, batches, session, diagnose, diagnoseDropped, diagnoseError} —
+// connection being its name, type, host, port, user and database, never its
+// password; batches the ends of a SQL program's batches; session the server
+// session (SQL) or search (OpenSearch X-Opaque-Id) it ran on; diagnose the
+// autoDiagnose samples of it, server activity for SQL and task, cluster
+// health, node pressure and walk progress for OpenSearch/OpenTelemetry. The
+// step records it on its StepContext (SetDetail) as it grows, so
 // a running step shows it live and a failed one keeps it; its server messages
 // are its stdout/stderr. The UI shows the template and the issued SQL as tabs,
 // with the params beside them.
@@ -192,7 +196,7 @@ func ResultDetail(result *FixtureResult) json.RawMessage {
 	// A typed (YAML/JSON) step's record: which step it was, what it produced and
 	// exported, how its wait went, every Execute attempt and what a background
 	// watcher saw.
-	for _, key := range []string{"step", "outputs", ViewMetadataKey, FormMetadataKey, ViolationMetadataKey, QueryMetadataKey, "exports", "wait", "attempts", "events", "background", "source", "reused"} {
+	for _, key := range []string{"step", "outputs", ViewMetadataKey, FormMetadataKey, ViolationMetadataKey, QueryMetadataKey, FilesMetadataKey, "exports", "wait", "attempts", "events", "background", "source", "reused"} {
 		if value, ok := result.Metadata[key]; ok {
 			if key == "attempts" {
 				if attempts, typed := value.([]AttemptReport); typed {

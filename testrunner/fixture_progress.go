@@ -289,6 +289,7 @@ func executionNodeToTest(node *fixtures.ExecutionNode) (parsers.Test, error) {
 		Name:      node.Name,
 		Framework: parsers.Fixture,
 		TaskID:    node.Key,
+		Started:   node.StartedAt,
 		Duration:  node.Duration,
 		Message:   node.Error,
 		Detail: executionDetail{

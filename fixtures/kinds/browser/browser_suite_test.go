@@ -51,7 +51,7 @@ func applyExports(scope *fixtures.StepScope, step *fixtures.StepContext, outcome
 	for name, value := range outcome.Exports {
 		Expect(scope.Env.Export(step.Spec.ID, name, value, false)).To(Succeed())
 	}
-	Expect(scope.SetOutputs(step.Spec.ID, outcome.Outputs)).To(Succeed())
+	Expect(scope.SetOutputs(step.Spec.ID, outcome.Outputs, nil)).To(Succeed())
 }
 
 // requireChrome skips (loudly) only when no Chrome can be resolved at all.

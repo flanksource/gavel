@@ -245,6 +245,12 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 		uiServer.BeginRun("initial")
 		opts.FixturePrompter, opts.FixtureRunID = uiServer.Prompter(), uiServer.PromptOwner()
 		uiServer.SetConnectionCatalog(opts.WorkDir)
+		pageRuntime, err := pageRuntimeOptions(opts.WorkDir)
+		if err != nil {
+			return nil, err
+		}
+		uiServer.SetPageRuntime(pageRuntime)
+		defer func() { runErr = errors.Join(runErr, uiServer.ClosePageRuntime()) }()
 		if mode := fixtureBenchmarkMode(opts); mode != "" {
 			uiServer.SetFixtureBenchmarkMode(mode)
 			opts.FixtureBenchmarkProgress = uiServer.SetFixtureBenchmarkProgress
@@ -273,7 +279,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 			}
 			if req.Lint {
 				if before.Metadata != nil {
-					uiServer.SetSavedRun(before.Metadata.SavedRun)
+					uiServer.SetSavedRun(before.Metadata.SavedRun, before.Metadata.SavedRunPath)
 				}
 				results, err := executeLintRerun(LintOptions{
 					WorkDir: opts.WorkDir, Selection: opts.Selection, Tags: opts.Tags,
@@ -571,7 +577,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 			Opts: opts, Tests: tests, Lint: lintResults, Started: runStarted, Trace: trace, Performance: fixturePerformance, Err: err,
 		})
 		if uiServer != nil {
-			uiServer.SetSavedRun(failedSnapshot.Metadata.SavedRun)
+			uiServer.SetSavedRun(failedSnapshot.Metadata.SavedRun, failedSnapshot.Metadata.SavedRunPath)
 		}
 		holdFailedRunUI(uiServer, err, func() {
 			if detach {
@@ -634,7 +640,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 			snapshot := buildTestSnapshot(opts, tests, lintResults, runStarted, time.Now().UTC(), trace)
 			snapshot.Performance = fixturePerformance
 			persistRunSnapshot(opts.Dirs.StateRoot, &snapshot, runStarted)
-			uiServer.SetSavedRun(snapshot.Metadata.SavedRun)
+			uiServer.SetSavedRun(snapshot.Metadata.SavedRun, snapshot.Metadata.SavedRunPath)
 			runSucceeded = true
 			waitForStopSignal()
 			return nil, nil

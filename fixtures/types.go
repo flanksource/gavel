@@ -18,6 +18,7 @@ import (
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/clicky/task"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/fixtures/records"
 	"github.com/flanksource/gavel/processruntime"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	"github.com/flanksource/gomplate/v4"
@@ -505,9 +506,10 @@ type FrontMatter struct {
 	Connections *ConnectionSet `yaml:"connections,omitempty" json:"connections,omitempty"`
 
 	// Records names the record store the file's query steps record into
-	// (.gavel/records/<name>), reopened by every run; empty is the run's own.
-	// File-level only.
-	Records string `yaml:"records,omitempty" json:"records,omitempty"`
+	// (.gavel/records/<name>), reopened by every run, empty being the run's
+	// own, and the row count a step's result reaches before it is recorded
+	// (records.Threshold). File-level only.
+	Records records.Spec `yaml:"records,omitempty" json:"records,omitzero"`
 
 	Metadata map[string]interface{} `yaml:",inline" json:"metadata,omitempty"`
 }

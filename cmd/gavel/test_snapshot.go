@@ -46,12 +46,16 @@ func saveFinishedRun(run finishedRun) testui.Snapshot {
 // saveFixtureRerun saves a UI rerun as the run on screen, before with the
 // rerun's tests over it, so any fixture step of it can be resumed. It returns
 // the saved run's id, empty for a run without fixtures.
-func saveFixtureRerun(before []parsers.Test, run finishedRun) string {
+// saveFixtureRerun saves a fixture rerun merged over the run it resumed,
+// returning the id and location it was saved under; both are empty when the
+// rerun holds no fixture.
+func saveFixtureRerun(before []parsers.Test, run finishedRun) (runID, path string) {
 	run.Tests = testui.MergeRerunTests(before, run.Tests)
 	if !slices.ContainsFunc(run.Tests, holdsFixture) {
-		return ""
+		return "", ""
 	}
-	return saveFinishedRun(run).Metadata.SavedRun
+	meta := saveFinishedRun(run).Metadata
+	return meta.SavedRun, meta.SavedRunPath
 }
 
 func holdsFixture(test parsers.Test) bool {

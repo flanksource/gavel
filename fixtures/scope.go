@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"sort"
 	"strings"
@@ -24,10 +25,13 @@ import (
 type StepScope struct {
 	Env *Env
 
-	ctx        context.Context
-	cancel     context.CancelFunc
-	mu         sync.Mutex
-	outputs    map[string]map[string]any
+	ctx     context.Context
+	cancel  context.CancelFunc
+	mu      sync.Mutex
+	outputs map[string]map[string]any
+	// reported is what a report carries of the outputs of each step whose
+	// report narrows them (OutputReporter).
+	reported   map[string]map[string]any
 	cleanups   []namedCleanup
 	background []namedBackground
 	tmpDir     string
@@ -130,7 +134,7 @@ type namedBackground struct {
 // setup/env).
 func NewStepScope(base []string) *StepScope {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &StepScope{Env: NewEnv(base), outputs: map[string]map[string]any{}, ctx: ctx, cancel: cancel}
+	return &StepScope{Env: NewEnv(base), outputs: map[string]map[string]any{}, reported: map[string]map[string]any{}, ctx: ctx, cancel: cancel}
 }
 
 // Context lives until Teardown: bind processes that outlive the step that
@@ -159,8 +163,9 @@ func (s *StepScope) TempDir() (string, error) {
 	return dir, nil
 }
 
-// SetOutputs records a completed step's outputs under steps.<id>.
-func (s *StepScope) SetOutputs(id string, outputs map[string]any) error {
+// SetOutputs records a completed step's outputs under steps.<id>, and what of
+// them its report carries (OutputReporter); a nil reported is outputs itself.
+func (s *StepScope) SetOutputs(id string, outputs, reported map[string]any) error {
 	if id == "" {
 		return nil
 	}
@@ -170,7 +175,42 @@ func (s *StepScope) SetOutputs(id string, outputs map[string]any) error {
 		return fmt.Errorf("duplicate step id %q", id)
 	}
 	s.outputs[id] = outputs
+	if reported != nil {
+		s.reported[id] = reported
+	}
 	return nil
+}
+
+// reportedVars is vars, CEL variables a step's expression saw, as a report
+// may carry them: every step root, every steps.<id> and the step's own outputs
+// (own, reported as ownReported) narrowed to what its report carries.
+func (s *StepScope) reportedVars(vars, own, ownReported map[string]any) map[string]any {
+	reported := maps.Clone(vars)
+	for key := range own {
+		if _, kept := ownReported[key]; !kept {
+			delete(reported, key)
+		}
+	}
+	if _, ok := reported["outputs"]; ok {
+		reported["outputs"] = ownReported
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if steps, ok := reported["steps"].(map[string]any); ok {
+		steps = maps.Clone(steps)
+		for id, narrowed := range s.reported {
+			if _, present := steps[id]; present {
+				steps[id] = narrowed
+			}
+		}
+		reported["steps"] = steps
+	}
+	for id, narrowed := range s.reported {
+		if _, root := reported[id]; root && IsRootID(id) {
+			reported[id] = narrowed
+		}
+	}
+	return reported
 }
 
 // StepOutputs is a snapshot of steps.<id>.* for templates and CEL.
@@ -338,11 +378,17 @@ func renderGoTemplate(text string, vars map[string]any) (string, error) {
 	if !strings.Contains(text, "{{") {
 		return text, nil
 	}
+	vars, rows := templateRows(vars)
+	done := watchRows(rows, text)
 	out, err := gomplate.RunTemplate(vars, gomplate.Template{Template: text, Strict: true})
+	err = errors.Join(err, done())
 	if err != nil {
-		return "", fmt.Errorf("render %q: %w", text, err)
+		return "", fmt.Errorf("render %q: %w", text, errors.Join(err, absentRecordsIn(vars, text)))
 	}
 	if strings.Count(out, missingValue) > strings.Count(text, missingValue) {
+		if absent := absentRecordsIn(vars, text); absent != nil {
+			return "", fmt.Errorf("render %q: %w", text, absent)
+		}
 		return "", fmt.Errorf("render %q: references a value that is not set (available roots: %s)", text, strings.Join(sortedKeys(vars), ", "))
 	}
 	return out, nil

@@ -1,6 +1,8 @@
 package testrunner
 
 import (
+	"time"
+
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	. "github.com/onsi/ginkgo/v2"
@@ -23,4 +25,11 @@ var _ = Describe("fixture tree progress labels", func() {
 		Entry("an empty status", map[string]any{"status": "", "description": "Processing batches"}, "Processing batches"),
 		Entry("no workflow messages", nil, "command"),
 	)
+
+	It("carries a running step's start time so the tree can count its elapsed time", func() {
+		started := time.Date(2026, 11, 30, 9, 15, 0, 0, time.UTC)
+		test, err := executionNodeToTest(&fixtures.ExecutionNode{Key: "sent", Name: "sent", Kind: fixtures.ExecutionKindCommand, State: fixtures.ExecutionRunning, StartedAt: &started})
+		Expect(err).NotTo(HaveOccurred())
+		Expect([]any{test.Running, test.Started, test.Duration}).To(Equal([]any{true, &started, time.Duration(0)}))
+	})
 })

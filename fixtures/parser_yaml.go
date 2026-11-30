@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/flanksource/gavel/fixtures/records"
 	"github.com/flanksource/gavel/internal/yamldiag"
 	"github.com/goccy/go-yaml"
 )
@@ -52,8 +53,8 @@ type fixtureDocument struct {
 	Params   json.RawMessage `json:"params,omitempty"`
 	// Connections is the document's `connections:` (ConnectionSet).
 	Connections *ConnectionSet `json:"connections,omitempty"`
-	// Records names the document's record store (FrontMatter.Records).
-	Records string            `json:"records,omitempty"`
+	// Records is the document's record store and threshold (FrontMatter.Records).
+	Records records.Spec      `json:"records,omitzero"`
 	Steps   []json.RawMessage `json:"steps"`
 }
 

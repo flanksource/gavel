@@ -60,7 +60,7 @@ func (r *Resume) validate(tests []FixtureTest) error {
 // reuseStep stands in for running a step before Resume.FromStep: it seeds the
 // step's prior outputs and exports into the scope and reports how it ended in
 // the resumed run, marked reused. It never fails the scope over that outcome.
-func reuseStep(step *StepContext, resume Resume) FixtureResult {
+func reuseStep(kind Kind, step *StepContext, resume Resume) FixtureResult {
 	id := step.Spec.ID
 	prior, ok := resume.Prior[id]
 	if !ok {
@@ -73,7 +73,16 @@ func reuseStep(step *StepContext, resume Resume) FixtureResult {
 		stampReused(&result, step, resume.FromStep, PriorStep{})
 		return recordSkipped(result, step, "skipped in the resumed run")
 	}
-	if err := step.Scope.SetOutputs(id, prior.Outputs); err != nil {
+	outputs := prior.Outputs
+	if restorer, ok := kind.(OutputRestorer); ok && outputs != nil {
+		restored, err := restorer.RestoreOutputs(step, outputs)
+		if err != nil {
+			step.Scope.MarkFailed(id)
+			return stepError(step, fmt.Errorf("resume: step %q: %w", id, err))
+		}
+		outputs = restored
+	}
+	if err := step.Scope.SetOutputs(id, outputs, reportOutputs(kind, outputs)); err != nil {
 		return stepError(step, fmt.Errorf("resume: step %q: %w", id, err))
 	}
 	if err := reapplyExports(step, prior.Exports); err != nil {

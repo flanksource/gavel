@@ -80,17 +80,20 @@ var _ = Describe("saving a UI rerun", func() {
 	It("keeps the fixtures the rerun left out, so a step of any of them can be resumed", func() {
 		before := []parsers.Test{step("a.fixture.yaml", "a"), step("b.fixture.yaml", "b")}
 
-		id := saveFixtureRerun(before, finishedRun{Opts: opts, Tests: []parsers.Test{step("b.fixture.yaml", "b")}, Started: time.Now()})
+		id, path := saveFixtureRerun(before, finishedRun{Opts: opts, Tests: []parsers.Test{step("b.fixture.yaml", "b")}, Started: time.Now()})
 
 		saved, err := snapshots.LoadRun(opts.WorkDir, id)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(saved.Tests).To(HaveExactElements(HaveField("File", "a.fixture.yaml"), HaveField("File", "b.fixture.yaml")))
+		Expect(path).To(Equal(filepath.Join(opts.WorkDir, snapshots.Dir, id+".json")))
+		Expect(path).To(BeAnExistingFile())
 	})
 
 	It("saves nothing for a run without fixtures", func() {
 		tests := []parsers.Test{{Framework: parsers.GoTest, Name: "TestFoo", Passed: true}}
 
-		Expect(saveFixtureRerun(tests, finishedRun{Opts: opts, Tests: tests, Started: time.Now()})).To(BeEmpty())
+		id, path := saveFixtureRerun(tests, finishedRun{Opts: opts, Tests: tests, Started: time.Now()})
+		Expect([]string{id, path}).To(Equal([]string{"", ""}))
 		Expect(snapshots.ListRuns(opts.WorkDir, snapshots.ListRunsOptions{})).To(BeEmpty())
 	})
 })

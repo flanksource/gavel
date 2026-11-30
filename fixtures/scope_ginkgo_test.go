@@ -13,7 +13,7 @@ var _ = Describe("StepContext rendering", func() {
 
 	BeforeEach(func() {
 		scope := NewStepScope([]string{"HOST=127.0.0.1", "PORT=8080"})
-		Expect(scope.SetOutputs("api", map[string]any{"path": "/v1"})).To(Succeed())
+		Expect(scope.SetOutputs("api", map[string]any{"path": "/v1"}, nil)).To(Succeed())
 		step = &StepContext{Scope: scope, TmpDir: "/tmp/x", Test: FixtureTest{SourceDir: "/src"}}
 	})
 
@@ -43,7 +43,7 @@ var _ = Describe("StepContext rendering", func() {
 		BeforeEach(func() {
 			Expect(step.Scope.SetOutputs("databases", map[string]any{"rows": []any{
 				map[string]any{"name": "master"}, map[string]any{"name": "uat"},
-			}})).To(Succeed())
+			}}, nil)).To(Succeed())
 		})
 
 		render := func(config string) (string, error) {
@@ -65,7 +65,7 @@ var _ = Describe("StepContext rendering", func() {
 			},
 			Entry("a $cel beside another key", `{"a":{"b":{"$cel":"1","x":2}}}`, "a: b: $cel must be the only key of its object, got 2 keys"),
 			Entry("a $cel that is not an expression", `{"a":{"$cel":3}}`, "a: $cel must be a CEL expression, got 3"),
-			Entry("an expression that does not evaluate", `{"a":[{"$cel":"nope.rows"}]}`, "a: [0]: $cel nope.rows:"),
+			Entry("an expression that does not evaluate", `{"a":[{"$cel":"int('x')"}]}`, "a: [0]: $cel int('x'):"),
 		)
 	})
 })

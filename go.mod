@@ -205,6 +205,10 @@ require (
 	github.com/flanksource/kubectl-neat v1.0.4 // indirect
 	github.com/flanksource/sandbox-runtime v1.0.2 // indirect
 	github.com/flanksource/sqlglot-go v1.6.2 // indirect
+	github.com/flanksource/telltale/sdk/captain v0.0.6 // indirect
+	github.com/flanksource/telltale/sdk/clicky v0.0.6 // indirect
+	github.com/flanksource/telltale/sdk/commonslog v0.0.6 // indirect
+	github.com/flanksource/telltale/sdk/otel v0.0.6 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
 	github.com/geoffgarside/ber v1.2.0 // indirect
 	github.com/go-faster/city v1.0.1 // indirect

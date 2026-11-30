@@ -22,6 +22,13 @@ func ViolationNode(v models.Violation) *FixtureNode {
 	return &FixtureNode{Name: name, Type: TestNode, Results: result}
 }
 
+// WarningNode is a warning about how a step ran — an expression reading more
+// recorded rows than it should — as a child that warns it.
+func WarningNode(message string) *FixtureNode {
+	result := &FixtureResult{Name: message, Type: "warning", Status: task.StatusWarning, Error: message, Test: FixtureTest{Name: message}}
+	return &FixtureNode{Name: message, Type: TestNode, Results: result}
+}
+
 // FindingsStatus is the status a step's findings give it: failed by any
 // error, else warned by any warning.
 func FindingsStatus(errors, warnings int) task.Status {

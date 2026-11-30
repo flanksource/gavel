@@ -2,6 +2,7 @@ package fixtures
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -194,7 +195,11 @@ func celValueExpression(object orderedObject) (string, bool, error) {
 }
 
 func evalCELValue(expression string, vars map[string]any) (any, error) {
+	done := WatchRecordedReads(vars, expression)
 	output, err := gomplate.RunExpression(vars, gomplate.Template{Expression: expression, CelEnvs: ANSICelFunctions()})
+	if readErr := done(); readErr != nil {
+		err = errors.Join(err, readErr)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", CELValueKey, expression, err)
 	}
