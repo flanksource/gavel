@@ -259,6 +259,23 @@ func (d *Dispatcher) event(ctx context.Context, id uuid.UUID, kind, message stri
 	}
 }
 
+// RecordSwept records, on each run whose environment is among environments, that the sweep deleted
+// what the run left behind. Environments of no run are skipped.
+func (d *Dispatcher) RecordSwept(ctx context.Context, environments []string) {
+	for _, environment := range environments {
+		id, ok := RunOfJob(environment)
+		if !ok {
+			continue
+		}
+		data, _ := eventData(promptrun.EnvironmentEvent{Data: map[string]any{"environment": environment}})
+		if err := d.DB.WithContext(ctx).Exec(`INSERT INTO sandbox_run_events (run_id, source, kind, message, data)
+			SELECT id, 'gavel', 'swept', ?, ? FROM sandbox_runs WHERE id = ?`,
+			"serve deleted the environment "+environment+" the run left behind", data, id).Error; err != nil {
+			logger.Warnf("record that the sweep deleted environment %s of sandbox run %s: %v", environment, id, err)
+		}
+	}
+}
+
 // environmentEvent records what captain reported of run id's environment as an event with its
 // details. captain reports the environment's deletion after the run's program ends, so the event
 // is recorded whatever has become of the run, and of ctx.
