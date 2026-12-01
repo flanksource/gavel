@@ -57,6 +57,20 @@ describe('PRDetailPanel', () => {
     expect(screen.getByRole('button', { name: 'New todo' })).toBeTruthy();
   });
 
+  it('links the source branch to its project branch view and the default target to the main checkout', () => {
+    const projects = [{ name: 'widget', dir: '/src/widget', repos: ['acme/widget'] }];
+    renderPRDetail(<PRDetailPanel pr={makePR({ source: 'fix/x', repoDefaultBranch: 'main' })} detail={null} loading={false} projects={projects} />);
+
+    expect(['fix/x', 'main'].map(name => screen.getByRole('link', { name }).getAttribute('href')))
+      .toEqual(['/projects/widget?ref=br%3Afix%2Fx', '/projects/widget']);
+  });
+
+  it('shows branches as plain text when no local project tracks the repo', () => {
+    renderPRDetail(<PRDetailPanel pr={makePR()} detail={null} loading={false} projects={[{ name: 'other', dir: '/src/other', repos: ['acme/other'] }]} />);
+
+    expect(screen.queryByRole('link', { name: 'feature' })).toBeNull();
+  });
+
   it('renders a close button and fires onClose when clicked', () => {
     const onClose = vi.fn();
     renderPRDetail(<PRDetailPanel pr={makePR()} detail={null} loading={false} onClose={onClose} />);

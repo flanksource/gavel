@@ -1,8 +1,9 @@
 import type React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import xCircleThin from '@iconify-icons/ph/x-circle-thin';
 import type { SessionStats, TodoItem } from '../../types';
-import { TodoActionCounts, TodoCountsBar, TodoRow, emptyCounts, todoQuery } from './format';
+import { StatusIcon, TodoActionCounts, TodoCountsBar, TodoRow, emptyCounts, todoQuery } from './format';
 
 const useSessionStats = vi.hoisted(() => vi.fn(() => ({ stats: null as SessionStats | null, elapsedMs: 0, error: '' })));
 
@@ -64,6 +65,27 @@ function sessionStats(overrides: Partial<SessionStats> = {}): SessionStats {
 beforeEach(() => {
   useSessionStats.mockClear();
   useSessionStats.mockReturnValue({ stats: null, elapsedMs: 0, error: '' });
+});
+
+describe('StatusIcon', () => {
+  it.each([
+    ['in_progress', true],
+    ['pending', false],
+  ])('spins the %s glyph: %s', (status, spins) => {
+    render(<StatusIcon status={status} />);
+
+    expect(screen.getByRole('img').querySelector('svg')?.classList.contains('animate-spin')).toBe(spins);
+  });
+});
+
+describe('StatusIcon glyphs', () => {
+  it('draws failed with the red x-circle error glyph, not the prohibit one', () => {
+    render(<StatusIcon status="failed" />);
+    const svg = screen.getByRole('img').querySelector('svg');
+
+    expect([svg?.querySelector('path')?.getAttribute('d'), svg?.style.color])
+      .toEqual([xCircleThin.body.match(/ d="([^"]+)"/)?.[1], 'rgb(225, 29, 72)']);
+  });
 });
 
 describe('todoQuery', () => {

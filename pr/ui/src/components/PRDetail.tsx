@@ -53,6 +53,8 @@ import { copyText } from '../clipboard';
 import { useContainerWidth } from '../useContainerWidth';
 import { prFileDiffQuery } from './oneShotQueries';
 import { PRCommitList } from './PRCommitList';
+import { buildRoute, emptyRouteState } from '../routes';
+import { branchRef } from '../projectRef';
 
 function formatWorkflowsText(runs: WorkflowRun[]): string {
   return runs.map(r => {
@@ -198,6 +200,7 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
       <PRHeader
         pr={pr}
         detail={detail}
+        projects={workspaces}
         action={
           <div className="flex items-center gap-2">
             <PRActions
@@ -435,7 +438,25 @@ function normalizePRFileStatus(changeType: string): string {
   }
 }
 
-function PRHeader({ pr, detail, action }: { pr: PRItem; detail: PRDetail | null; action?: ReactNode }) {
+// prBranchHref links a PR branch to the project checking out its repo: the
+// repo's default branch is the main checkout, any other branch its ?ref=br:
+// view. Undefined when no local project tracks the repo.
+export function prBranchHref({ pr, projects, branch }: { pr: PRItem; projects: Project[]; branch: string }): string | undefined {
+  const project = projects.find(item => item.repos.includes(pr.repo));
+  if (!project) return undefined;
+  const projectRef = branch === pr.repoDefaultBranch ? '' : branchRef(branch);
+  return buildRoute({ ...emptyRouteState(), tab: 'projects', selectedPath: project.name, projectRef });
+}
+
+function BranchLink({ pr, projects, branch }: { pr: PRItem; projects: Project[]; branch: string }) {
+  const href = prBranchHref({ pr, projects, branch });
+  const className = 'text-cyan-600 font-mono text-xs';
+  return href
+    ? <a href={href} className={`${className} hover:underline`} title={`Open ${branch} in the project`}>{branch}</a>
+    : <span className={className}>{branch}</span>;
+}
+
+function PRHeader({ pr, detail, projects, action }: { pr: PRItem; detail: PRDetail | null; projects: Project[]; action?: ReactNode }) {
   const info = detail?.pr;
   const authorAvatarUrl = pr.authorAvatarUrl || info?.author?.avatarUrl;
   return (
@@ -480,9 +501,9 @@ function PRHeader({ pr, detail, action }: { pr: PRItem; detail: PRDetail | null;
 
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm mb-3">
         <div>
-          <span className="text-cyan-600 font-mono text-xs">{pr.source}</span>
+          <BranchLink pr={pr} projects={projects} branch={pr.source} />
           <span className="text-muted-foreground mx-1">→</span>
-          <span className="text-cyan-600 font-mono text-xs">{pr.target}</span>
+          <BranchLink pr={pr} projects={projects} branch={pr.target} />
         </div>
         <div className="flex gap-2">
           <span className={stateColor(pr.state, pr.isDraft)}>

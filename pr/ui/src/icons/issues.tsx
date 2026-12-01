@@ -10,7 +10,7 @@ import warningCircleThin from '@iconify-icons/ph/warning-circle-thin';
 import infoThin from '@iconify-icons/ph/info-thin';
 import circleThin from '@iconify-icons/ph/circle-thin';
 import funnelThin from '@iconify-icons/ph/funnel-thin';
-import circleHalfThin from '@iconify-icons/ph/circle-half-thin';
+import circleNotchThin from '@iconify-icons/ph/circle-notch-thin';
 import eyeThin from '@iconify-icons/ph/eye-thin';
 import prohibitThin from '@iconify-icons/ph/prohibit-thin';
 import checkCircleThin from '@iconify-icons/ph/check-circle-thin';
@@ -80,6 +80,7 @@ export const ISSUE_ICONS: Record<string, IssueIconMeta> = {
   ask: { key: 'ask', name: 'Ask', group: 'status', color: '#7c3aed', meaning: 'Blocked on a question', description: 'Agent is blocked on a question for a human.' },
   in_review: { key: 'in_review', name: 'In review', group: 'status', color: '#6366f1', meaning: REVIEW, description: 'Fix proposed; under review.' },
   blocked: { key: 'blocked', name: 'Blocked', group: 'status', color: '#e11d48', meaning: ACT_NOW, description: 'Waiting on a dependency or decision.' },
+  failed: { key: 'failed', name: 'Failed', group: 'status', color: '#e11d48', meaning: ACT_NOW, description: 'The run errored before finishing.' },
   resolved: { key: 'resolved', name: 'Resolved', group: 'status', color: '#059669', meaning: DELIVERED, description: 'Fixed and verified.' },
   unverified: { key: 'unverified', name: 'Unverified', group: 'status', color: '#ea580c', meaning: 'Needs another look', description: 'Implemented, but the definition of done was still failing when the run ran out of turns.' },
   closed: { key: 'closed', name: 'Closed', group: 'status', color: '#6b7280', meaning: NEUTRAL, description: 'Done and archived; no further action.' },
@@ -119,10 +120,11 @@ export const ISSUE_ICONS: Record<string, IssueIconMeta> = {
 
 export type IssueIconProps = Omit<IconProps, 'icon'>;
 
-function make(data: IconProps['icon'], color: string) {
-  const C = ({ color: override, ...rest }: IssueIconProps) => (
-    <Icon icon={data} color={override ?? color} {...rest} />
-  );
+function make(data: IconProps['icon'], color: string, { spin = false } = {}) {
+  const C = ({ color: override, className, ...rest }: IssueIconProps) => {
+    const classes = [spin && 'animate-spin', className].filter(Boolean).join(' ');
+    return <Icon icon={data} color={override ?? color} {...(classes && { className: classes })} {...rest} />;
+  };
   return C;
 }
 
@@ -136,12 +138,13 @@ export const SeverityTrivial = make(infoThin, ISSUE_ICONS.trivial.color);
 // Status
 export const StatusOpen = make(circleThin, ISSUE_ICONS.open.color);
 export const StatusTriage = make(funnelThin, ISSUE_ICONS.triage.color);
-export const StatusInProgress = make(circleHalfThin, ISSUE_ICONS.in_progress.color);
+export const StatusInProgress = make(circleNotchThin, ISSUE_ICONS.in_progress.color, { spin: true });
 export const StatusReview = make(eyeThin, ISSUE_ICONS.review.color);
 export const StatusAsk = make(questionThin, ISSUE_ICONS.ask.color);
 export const StatusInReview = make(eyeThin, ISSUE_ICONS.in_review.color);
 export const StatusBlocked = make(prohibitThin, ISSUE_ICONS.blocked.color);
-export const StatusResolved = make(checkCircleThin, ISSUE_ICONS.resolved.color);
+export const StatusFailed = make(xCircleThin, ISSUE_ICONS.failed.color);
+export const StatusResolved =make(checkCircleThin, ISSUE_ICONS.resolved.color);
 export const StatusUnverified = make(warningCircleThin, ISSUE_ICONS.unverified.color);
 export const StatusClosed = make(archiveThin, ISSUE_ICONS.closed.color);
 export const StatusReopened = make(arrowCounterClockwiseThin, ISSUE_ICONS.reopened.color);

@@ -8,7 +8,7 @@ import { TODO_PHASES } from '../../types';
 import { ageShort, timeAgo } from '../../utils';
 import type { FacetModes } from '../../utils';
 import { Spinner } from '../../icons/Spinner';
-import { ISSUE_ICONS, StatusAsk, StatusBlocked, StatusClosed, StatusInProgress, StatusOpen, StatusResolved, StatusReview, StatusTriage, StatusUnverified, StatusWontFix } from '../../icons/issues';
+import { ISSUE_ICONS, StatusAsk, StatusClosed, StatusFailed, StatusInProgress, StatusOpen, StatusResolved, StatusReview, StatusTriage, StatusUnverified, StatusWontFix } from '../../icons/issues';
 import { DENSITY_OPTIONS } from './todoDensity';
 import { LAYOUT_OPTIONS } from './todoLayout';
 import { TodoPhaseStrip } from './TodoPhaseCell';
@@ -193,7 +193,7 @@ export function StatusIcon({ status }: { status: TodoStatus | string }) {
       case 'ask':
         return StatusAsk;
       case 'failed':
-        return StatusBlocked;
+        return StatusFailed;
       case 'verified':
         return StatusResolved;
       case 'unverified':
