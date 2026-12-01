@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +38,9 @@ type RunSpec struct {
 	Step   string     `json:"step,omitempty"`
 	// PR is the URL of the PR an agent run works on, the one PR serve acts on for it.
 	PR string `json:"pr,omitempty"`
+	// Sandbox is the sticky sandbox a test or lint run runs in, after the runs ahead of it there;
+	// nil runs it in an environment of its own.
+	Sandbox *uuid.UUID `json:"sandbox,omitempty"`
 }
 
 // Dispatcher starts sandbox runs on an Executor.
@@ -67,6 +71,8 @@ type Dispatcher struct {
 	// Admission, when set with Templates, admits each run within its organization's budgets: a
 	// run is refused, or waits its turn, as they say, and Enforce stops running runs.
 	Admission *Admission
+	// Sticky, when set, runs a test or lint run that names a sticky sandbox there.
+	Sticky *StickySandboxes
 
 	// active are the running runs Enforce can stop.
 	activeMu sync.Mutex
@@ -171,12 +177,15 @@ func (d *Dispatcher) StartRun(ctx context.Context, id uuid.UUID, scope tenant.Sc
 		return nil, err
 	}
 	run := &Run{ID: id, done: make(chan struct{})}
+	if spec.Sandbox != nil {
+		return run, d.startSticky(ctx, run, scope, spec, recorded, output)
+	}
 	ticket, err := d.admit(ctx, id, scope.OrgID, Demand{Size: recorded.template.Size, ModelCalls: spec.Kind == "agent"})
 	if err != nil {
 		return run, err
 	}
 	if queued, reason := ticket.Queued(); queued {
-		d.setStatusMessage(context.WithoutCancel(ctx), id, reason)
+		d.setStatusMessage(context.WithoutCancel(ctx), id, "waiting", reason)
 		waitCtx, stopWaiting := context.WithCancel(context.WithoutCancel(ctx))
 		run.stopWaiting = stopWaiting
 		go func() {
@@ -196,6 +205,59 @@ func (d *Dispatcher) StartRun(ctx context.Context, id uuid.UUID, scope tenant.Sc
 	return run, d.launch(ctx, run, scope, spec, recorded, ticket, output)
 }
 
+// startSticky runs run in its sticky sandbox once the runs ahead of it there are done. The
+// sandbox's size counts for as long as it runs, so the run holds no room of its own, but a used-up
+// cumulative budget refuses it all the same.
+func (d *Dispatcher) startSticky(ctx context.Context, run *Run, scope tenant.Scope, spec RunSpec, recorded recordedRun, output io.Writer) error {
+	if d.Admission != nil {
+		if err := d.Admission.Check(ctx, scope.OrgID, Demand{}); err != nil {
+			_ = d.finish(context.WithoutCancel(ctx), run.ID, "failed", nil, err.Error())
+			return fmt.Errorf("start sandbox run %s: %w", run.ID, err)
+		}
+	}
+	// A run takes its place in line now, so runs get the sandbox in the order they started, and
+	// waits for it at most as long as a run can last.
+	place := d.Sticky.Join(*spec.Sandbox)
+	waitCtx, stopWaiting := context.WithTimeout(context.WithoutCancel(ctx), d.RunLifetime())
+	run.stopWaiting = stopWaiting
+	go func() {
+		defer stopWaiting()
+		lease, err := d.Sticky.Acquire(waitCtx, scope.OrgID, place, func(report string) {
+			if output != nil {
+				fmt.Fprintln(output, report)
+			}
+			if strings.HasPrefix(report, "queued: ") {
+				d.setStatusMessage(context.WithoutCancel(ctx), run.ID, "waiting", report)
+			} else {
+				d.event(context.WithoutCancel(ctx), run.ID, "sandbox", report)
+			}
+		})
+		if err != nil {
+			status, message := "failed", "its sticky sandbox could not be used: "+err.Error()
+			if errors.Is(err, context.Canceled) {
+				status, message = "cancelled", "cancelled while it waited for its sticky sandbox"
+			}
+			_ = d.finish(context.WithoutCancel(ctx), run.ID, status, nil, message)
+			run.err = fmt.Errorf("start sandbox run %s: %w", run.ID, err)
+			close(run.done)
+			return
+		}
+		recorded.sandbox = lease
+		if err := d.launch(ctx, run, scope, spec, recorded, nil, output); err != nil {
+			run.err = err
+			close(run.done)
+		}
+	}()
+	return nil
+}
+
+// event records what happened to run id as an event of kind.
+func (d *Dispatcher) event(ctx context.Context, id uuid.UUID, kind, message string) {
+	if err := d.DB.WithContext(ctx).Exec(`INSERT INTO sandbox_run_events (run_id, source, kind, message) VALUES (?, 'gavel', ?, ?)`, id, kind, message).Error; err != nil {
+		logger.Warnf("record event %s of sandbox run %s: %v", kind, id, err)
+	}
+}
+
 // admit admits run of org within the organization's budgets, recording why when it is refused.
 // Without Admission or Templates every run is admitted, holding nothing.
 func (d *Dispatcher) admit(ctx context.Context, run, org uuid.UUID, demand Demand) (*Ticket, error) {
@@ -204,7 +266,7 @@ func (d *Dispatcher) admit(ctx context.Context, run, org uuid.UUID, demand Deman
 	}
 	ticket, err := d.Admission.Enter(ctx, org, demand)
 	if err != nil {
-		d.finishWith(context.WithoutCancel(ctx), run, "failed", nil, err.Error())
+		_ = d.finish(context.WithoutCancel(ctx), run, "failed", nil, err.Error())
 		return nil, fmt.Errorf("start sandbox run %s: %w", run, err)
 	}
 	return ticket, nil
@@ -220,9 +282,9 @@ func (d *Dispatcher) waitForRoom(ctx context.Context, run uuid.UUID, ticket *Tic
 	})
 	switch {
 	case errors.Is(err, context.Canceled):
-		d.finishWith(context.WithoutCancel(ctx), run, "cancelled", nil, "cancelled while it waited for room")
+		_ = d.finish(context.WithoutCancel(ctx), run, "cancelled", nil, "cancelled while it waited for room")
 	case err != nil:
-		d.finishWith(context.WithoutCancel(ctx), run, "failed", nil, err.Error())
+		_ = d.finish(context.WithoutCancel(ctx), run, "failed", nil, err.Error())
 	}
 	return err
 }
@@ -242,6 +304,16 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 		Limits:      limits,
 		Template:    recorded.template.Name,
 	}
+	maps.Copy(job.Env, recorded.env)
+	lease := recorded.sandbox
+	if lease != nil {
+		job.Environment, job.Template = lease.Sandbox.Environment, lease.Sandbox.Template
+	}
+	// What the run held, its room or its sticky sandbox, goes back once it ends or fails to start.
+	release := func() {
+		ticket.Release()
+		lease.Release()
+	}
 	for key, value := range d.SecretEnv {
 		if key != "GAVEL_RUN_TOKEN" {
 			job.SecretEnv[key] = value
@@ -250,9 +322,9 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 	if d.Sources != nil {
 		source, err := d.jobSource(ctx, scope, spec)
 		if err != nil {
-			ticket.Release()
+			release()
 			// The run is not tracked until it is submitted, so nothing can have stopped it yet.
-			_ = d.finish(context.WithoutCancel(ctx), run.ID, "failed", nil)
+			_ = d.finish(context.WithoutCancel(ctx), run.ID, "failed", nil, "could not find the commit to run: "+err.Error())
 			return fmt.Errorf("start sandbox run %s: %w", run.ID, err)
 		}
 		job.Source = source
@@ -260,33 +332,50 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 	}
 	handle, err := d.Executor.Submit(ctx, job)
 	if err != nil {
-		ticket.Release()
+		release()
 		// The run is not tracked until it is submitted, so nothing can have stopped it yet.
-		_ = d.finish(context.WithoutCancel(ctx), run.ID, "failed", nil)
+		_ = d.finish(context.WithoutCancel(ctx), run.ID, "failed", nil, fmt.Sprintf("%s could not start the job: %v", d.Executor.Name(), err))
 		return fmt.Errorf("start sandbox run %s: %w", run.ID, err)
 	}
 	run.mu.Lock()
 	run.handle = handle
 	run.mu.Unlock()
 	d.track(run.ID, scope.OrgID, spec.Kind == "agent", func(reason error) {
-		d.setStatusMessage(context.WithoutCancel(ctx), run.ID, "stopped: "+reason.Error())
+		d.setStatusMessage(context.WithoutCancel(ctx), run.ID, "stopping", "stopped: "+reason.Error())
 		if err := handle.Cancel(context.WithoutCancel(ctx)); err != nil {
 			logger.Warnf("stop sandbox run %s: %v", run.ID, err)
 		}
 	})
+	// Its sticky sandbox stops it when the sandbox is deleted, or its worker is shutting down.
+	lease.OnStop(func(reason error) { d.stop(run.ID, reason) })
 	logKey := "runs/" + run.ID.String() + "/log.txt"
-	if err := d.DB.WithContext(ctx).Exec(`UPDATE sandbox_runs SET status = 'running', status_message = '', backend_ref = ?, log_key = ?, started_at = now() WHERE id = ?`,
-		handle.Ref(), logKey, run.ID).Error; err != nil {
-		logger.Warnf("record sandbox run %s as running: %v", run.ID, err)
+	provisioned, waits := handle.(Provisioned)
+	d.submitted(ctx, run.ID, handle.Ref(), logKey, waits)
+	if waits {
+		// The watcher stops once the job starts or ends, and at the run's lifetime whatever happens.
+		watchCtx, stopWatching := context.WithTimeout(context.WithoutCancel(ctx), d.RunLifetime())
+		go d.watchActor(watchCtx, run.ID)
+		go func() {
+			defer stopWatching()
+			select {
+			case <-provisioned.Started():
+				d.started(context.WithoutCancel(ctx), run.ID)
+			case <-run.done:
+			}
+		}()
 	}
 
 	follow := func(taskCtx commonscontext.Context, task *clickytask.Task) (Result, error) {
-		defer ticket.Release()
+		defer release()
 		return d.follow(context.WithoutCancel(ctx), run.ID, scope.OrgID, handle, logKey, output, task)
 	}
 	go func() {
 		defer close(run.done)
-		typed := clickytask.StartTask(fmt.Sprintf("Sandbox %s run %s", spec.Kind, run.ID.String()[:8]), follow)
+		// A job ends once: following it again would wait on the ended job, finding its run already
+		// untracked and losing why the dispatcher stopped it. Clicky's default policy retries any
+		// error whose text holds a pattern such as "429", which a run's ID can.
+		typed := clickytask.StartTask(fmt.Sprintf("Sandbox %s run %s", spec.Kind, run.ID.String()[:8]), follow,
+			clickytask.WithRetryConfig(clickytask.RetryConfig{Retryable: func(error) bool { return false }}))
 		run.result, run.err = typed.GetResult()
 	}()
 	return nil
@@ -309,11 +398,35 @@ func (d *Dispatcher) jobSource(ctx context.Context, scope tenant.Scope, spec Run
 	return &JobSource{GitDir: dir, Commit: commit}, nil
 }
 
-// recordedRun is what a run is given when it is recorded: its organization's credentials, and
-// the template its environment is created from, which is empty without org templates.
+// recordedRun is what a run is given when it is recorded: its organization's credentials, the
+// variables its environment reads them with, and the template its environment is created from,
+// which is empty without org templates.
 type recordedRun struct {
 	credentials []substrate.Credential
+	env         map[string]string
 	template    OrgTemplate
+	// sandbox is the run's turn in its sticky sandbox, once it has it.
+	sandbox *StickyLease
+}
+
+// withGitHubCredential gives recorded, run id of spec in org, the GitHub credential when
+// CredentialURI is set and spec's repository is linked from GitHub, so the run fetches private
+// dependencies with a read-only token of the repository's installation.
+func (d *Dispatcher) withGitHubCredential(ctx context.Context, id, org uuid.UUID, spec RunSpec, recorded *recordedRun) error {
+	if d.CredentialURI == nil || spec.RepoID == uuid.Nil {
+		return nil
+	}
+	repo, err := LoadRepo(ctx, d.DB, org, spec.RepoID)
+	if err != nil {
+		return err
+	}
+	if repo.Source != "github" || repo.InstallationID == 0 {
+		return nil
+	}
+	owner, _, _ := strings.Cut(repo.Name, "/")
+	recorded.credentials = append(recorded.credentials, GitHubCredential(d.CredentialURI(id, GitHubCredentialProvider)))
+	recorded.env = GitHubCredentialEnv(owner)
+	return nil
 }
 
 // record files run id as queued, with its organization's credentials and template.
@@ -321,11 +434,17 @@ func (d *Dispatcher) record(ctx context.Context, id uuid.UUID, scope tenant.Scop
 	if !contains(runKinds, spec.Kind) {
 		return recordedRun{}, fmt.Errorf("sandbox run kind %q is not one of %s", spec.Kind, strings.Join(runKinds, ", "))
 	}
+	if spec.Sandbox != nil {
+		return recordedRun{}, d.recordSticky(ctx, id, scope, spec)
+	}
 	credentials, err := d.credentials(ctx, id, scope.OrgID, spec.Kind)
 	if err != nil {
 		return recordedRun{}, err
 	}
 	recorded := recordedRun{credentials: credentials}
+	if err := d.withGitHubCredential(ctx, id, scope.OrgID, spec, &recorded); err != nil {
+		return recordedRun{}, fmt.Errorf("start sandbox run %s: %w", id, err)
+	}
 	var cpu, memory *int64
 	if d.Templates != nil {
 		if recorded.template, err = d.Templates.Resolve(ctx, scope.OrgID); err != nil {
@@ -341,13 +460,42 @@ func (d *Dispatcher) record(ctx context.Context, id uuid.UUID, scope tenant.Scop
 	if spec.RepoID != uuid.Nil {
 		repo = &spec.RepoID
 	}
-	if err := d.DB.WithContext(ctx).Exec(`INSERT INTO sandbox_runs (id, org_id, user_id, repo_id, kind, ref, sha, todo_id, status, backend, spec, template, cpu_millicores, memory_bytes)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
+	if err := d.DB.WithContext(ctx).Exec(withEvent(`INSERT INTO sandbox_runs (id, org_id, user_id, repo_id, kind, ref, sha, todo_id, status, backend, spec, template, cpu_millicores, memory_bytes)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`),
 		id, scope.OrgID, scope.UserID, repo, spec.Kind, spec.Ref, spec.SHA, spec.TodoID, d.Executor.Name(), string(encoded),
-		recorded.template.Name, cpu, memory).Error; err != nil {
+		recorded.template.Name, cpu, memory, "queued", "created").Error; err != nil {
 		return recordedRun{}, fmt.Errorf("record sandbox run: %w", err)
 	}
 	return recorded, nil
+}
+
+// ErrStickyRun refuses a run a sticky sandbox can't take.
+var ErrStickyRun = errors.New("sticky sandboxes run test and lint runs on substrate")
+
+// recordSticky files run id, in the sticky sandbox spec names, as queued. It records no size of
+// its own, as its sandbox's counts, and no credentials: its sandbox's egress injects none.
+func (d *Dispatcher) recordSticky(ctx context.Context, id uuid.UUID, scope tenant.Scope, spec RunSpec) error {
+	if d.Sticky == nil {
+		return fmt.Errorf("%w: start gavel serve with --sandbox substrate", ErrStickyRun)
+	}
+	if spec.Kind != "test" && spec.Kind != "lint" {
+		return fmt.Errorf("%w, not a %s run", ErrStickyRun, spec.Kind)
+	}
+	sandbox, err := d.Sticky.Get(ctx, scope.OrgID, *spec.Sandbox)
+	if err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(spec)
+	if err != nil {
+		return fmt.Errorf("encode the run spec: %w", err)
+	}
+	if err := d.DB.WithContext(ctx).Exec(withEvent(`INSERT INTO sandbox_runs (id, org_id, user_id, repo_id, kind, ref, sha, status, backend, spec, template, sticky_sandbox_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)`),
+		id, scope.OrgID, scope.UserID, spec.RepoID, spec.Kind, spec.Ref, spec.SHA, d.Executor.Name(), string(encoded), sandbox.Template, sandbox.ID,
+		"queued", "created to run in sticky sandbox "+sandbox.Name).Error; err != nil {
+		return fmt.Errorf("record sandbox run: %w", err)
+	}
+	return nil
 }
 
 // runToken is the token run in org calls the run API with, good for the run's lifetime.
@@ -361,24 +509,33 @@ type RecordedRun struct {
 	ID uuid.UUID
 	// Token is the run's token, which its program in the environment calls the run API with.
 	Token string
-	// Credentials are its organization's model keys, which substrate's egress gateway injects.
+	// Credentials are its organization's model keys, and its repository's GitHub token, which
+	// substrate's egress gateway injects.
 	Credentials []substrate.Credential
+	// Env are the variables its environment's processes read those credentials with.
+	Env map[string]string
 	// Template is the substrate template its environment is created from, its organization's;
 	// empty is the backend's own.
 	Template string
 	// Log takes the run's output, which is stored as its log and shown on its task.
-	Log    io.Writer
-	ctx    context.Context
-	finish func(succeeded bool)
+	Log     io.Writer
+	ctx     context.Context
+	started func()
+	finish  func(err error)
 }
 
 // Context ends when the dispatcher stops the run, with why as its cause; the run executes within it.
 func (r *RecordedRun) Context() context.Context { return r.ctx }
 
-// Finish stores the run's log and records whether it succeeded.
-func (r *RecordedRun) Finish(succeeded bool) { r.finish(succeeded) }
+// Started records the run as running once it runs in its environment, which until then is being
+// created and started; WatchStart tells when.
+func (r *RecordedRun) Started() { r.started() }
 
-// RecordRun files run id as running, for a run that executes elsewhere: it signs the run's token,
+// Finish stores the run's log and records how it ended: succeeded when err is nil, otherwise
+// failed with err as why.
+func (r *RecordedRun) Finish(err error) { r.finish(err) }
+
+// RecordRun files run id as provisioning, until Started, for a run that executes elsewhere: it signs the run's token,
 // gives it its organization's credentials, and stores what is written to its Log as its log. A
 // run its organization's budgets have no room for is refused; one that must wait for room waits
 // here, saying why in its log.
@@ -403,34 +560,43 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 		_, _ = typed.GetResult()
 	}()
 	if queued, reason := ticket.Queued(); queued {
-		d.setStatusMessage(context.WithoutCancel(ctx), id, reason)
+		d.setStatusMessage(context.WithoutCancel(ctx), id, "waiting", reason)
 		if err := d.waitForRoom(ctx, id, ticket, writer); err != nil {
 			_ = writer.Close()
 			<-stored
 			return nil, fmt.Errorf("start sandbox run %s: %w", id, err)
 		}
 	}
-	if err := d.DB.WithContext(ctx).Exec(`UPDATE sandbox_runs SET status = 'running', status_message = '', backend_ref = ?, log_key = ?, started_at = now() WHERE id = ?`,
-		JobName(id), logKey, id).Error; err != nil {
-		logger.Warnf("record sandbox run %s as running: %v", id, err)
-	}
+	d.submitted(ctx, id, JobName(id), logKey, true)
 	runCtx, stop := context.WithCancelCause(ctx)
+	// The watcher stops once the run starts, ends or is stopped, and at its lifetime whatever happens.
+	watchCtx, stopWatching := context.WithTimeout(runCtx, d.RunLifetime())
+	go d.watchActor(watchCtx, id)
 	d.track(id, scope.OrgID, spec.Kind == "agent", func(reason error) {
-		d.setStatusMessage(context.WithoutCancel(ctx), id, "stopped: "+reason.Error())
+		d.setStatusMessage(context.WithoutCancel(ctx), id, "stopping", "stopped: "+reason.Error())
 		stop(reason)
 	})
-	return &RecordedRun{ID: id, Token: d.runToken(id, scope.OrgID), Credentials: recorded.credentials, Template: recorded.template.Name, Log: writer, ctx: runCtx, finish: func(succeeded bool) {
-		_ = writer.Close()
-		<-stored
-		ticket.Release()
-		defer stop(nil)
-		status := "succeeded"
-		if !succeeded {
-			status = "failed"
-		}
-		// A stop has already recorded its reason on the run and cancelled the run's context with it.
-		_ = d.finish(context.WithoutCancel(ctx), id, status, nil)
-	}}, nil
+	var startOnce sync.Once
+	return &RecordedRun{ID: id, Token: d.runToken(id, scope.OrgID), Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Log: writer, ctx: runCtx,
+		started: func() {
+			startOnce.Do(func() {
+				stopWatching()
+				d.started(context.WithoutCancel(ctx), id)
+			})
+		},
+		finish: func(err error) {
+			stopWatching()
+			_ = writer.Close()
+			<-stored
+			ticket.Release()
+			defer stop(nil)
+			status, message := "succeeded", ""
+			if err != nil {
+				status, message = "failed", err.Error()
+			}
+			// A stop has already recorded its reason on the run and cancelled the run's context with it.
+			_ = d.finish(context.WithoutCancel(ctx), id, status, nil, message)
+		}}, nil
 }
 
 // follow stores the job's log, waits for it and records how it ended.
@@ -443,8 +609,16 @@ func (d *Dispatcher) follow(ctx context.Context, id, org uuid.UUID, handle Handl
 		_ = logs.Close()
 	}
 	result, err := handle.Wait(ctx)
+	// A start the job signalled is recorded before how it ended, which would otherwise race it.
+	if provisioned, ok := handle.(Provisioned); ok {
+		select {
+		case <-provisioned.Started():
+			d.started(ctx, id)
+		default:
+		}
+	}
 	if err != nil {
-		if stopped := d.finish(ctx, id, "failed", nil); stopped != nil {
+		if stopped := d.finish(ctx, id, "failed", nil, err.Error()); stopped != nil {
 			return Result{}, fmt.Errorf("sandbox run %s stopped: %w", id, stopped)
 		}
 		return Result{}, fmt.Errorf("sandbox run %s: %w", id, err)
@@ -453,7 +627,7 @@ func (d *Dispatcher) follow(ctx context.Context, id, org uuid.UUID, handle Handl
 	if result.ExitCode != 0 {
 		status = "failed"
 	}
-	if stopped := d.finish(ctx, id, status, &result.ExitCode); stopped != nil {
+	if stopped := d.finish(ctx, id, status, &result.ExitCode, ""); stopped != nil {
 		return result, fmt.Errorf("sandbox run %s stopped: %w", id, stopped)
 	}
 	return result, nil
@@ -479,54 +653,86 @@ func (d *Dispatcher) storeLog(ctx context.Context, id, org uuid.UUID, logKey str
 	}
 }
 
-// finish records how run id ended, as cancelled when the dispatcher stopped it, and returns why it
-// was stopped: nil when it wasn't.
-func (d *Dispatcher) finish(ctx context.Context, id uuid.UUID, status string, exitCode *int) (stopped error) {
-	stopped = d.untrack(id)
-	if stopped != nil {
-		status = "cancelled"
+// withEvent makes statement, an UPDATE or INSERT of sandbox_runs, also record a gavel event for
+// each run it touches, of kind with message, the two arguments after statement's own. A statement
+// that touches no run records none.
+func withEvent(statement string) string {
+	return `WITH run AS (` + statement + ` RETURNING id)
+		INSERT INTO sandbox_run_events (run_id, source, kind, message) SELECT id, 'gavel', ?, ? FROM run`
+}
+
+// submitted records run id's job as submitted as ref, its log kept under logKey: provisioning
+// while it waits for its environment, running otherwise.
+func (d *Dispatcher) submitted(ctx context.Context, id uuid.UUID, ref, logKey string, waits bool) {
+	status, message := "running", fmt.Sprintf("submitted to %s as %s", d.Executor.Name(), ref)
+	if waits {
+		status, message = "provisioning", fmt.Sprintf("creating sandbox %s on %s and waiting for it to start", ref, d.Executor.Name())
 	}
-	if err := d.DB.WithContext(ctx).Exec(`UPDATE sandbox_runs SET status = ?, exit_code = ?, finished_at = now() WHERE id = ?`,
-		status, exitCode, id).Error; err != nil {
+	if err := d.DB.WithContext(ctx).Exec(withEvent(`UPDATE sandbox_runs SET status = ?, status_message = '', backend_ref = ?, log_key = ?, started_at = now() WHERE id = ?`),
+		status, ref, logKey, id, status, message).Error; err != nil {
+		logger.Warnf("record sandbox run %s as %s: %v", id, status, err)
+	}
+}
+
+// started records provisioning run id as running: its sandbox started and its job runs there.
+func (d *Dispatcher) started(ctx context.Context, id uuid.UUID) {
+	if err := d.DB.WithContext(ctx).Exec(withEvent(`UPDATE sandbox_runs SET status = 'running' WHERE id = ? AND status = 'provisioning'`),
+		id, "running", "the sandbox started and the job is running in it").Error; err != nil {
+		logger.Warnf("record sandbox run %s as running: %v", id, err)
+	}
+}
+
+// finish records how run id ended, and why when message says, as cancelled when the dispatcher
+// stopped it, and returns why it was stopped: nil when it wasn't. A stopped run keeps the reason
+// its stop recorded.
+func (d *Dispatcher) finish(ctx context.Context, id uuid.UUID, status string, exitCode *int, message string) (stopped error) {
+	stopped = d.untrack(id)
+	event := message
+	if stopped != nil {
+		status, message, event = "cancelled", "", "stopped: "+stopped.Error()
+	}
+	if event == "" && exitCode != nil {
+		event = fmt.Sprintf("the job exited with code %d", *exitCode)
+	}
+	if event == "" {
+		event = "the run " + status
+	}
+	if err := d.DB.WithContext(ctx).Exec(withEvent(`UPDATE sandbox_runs SET status = ?, status_message = CASE WHEN ?::text = '' THEN status_message ELSE ?::text END,
+		exit_code = ?, finished_at = now() WHERE id = ?`),
+		status, message, message, exitCode, id, status, event).Error; err != nil {
 		logger.Warnf("record sandbox run %s as %s: %v", id, status, err)
 	}
 	return stopped
 }
 
-// finishWith records how run id ended, and why.
-func (d *Dispatcher) finishWith(ctx context.Context, id uuid.UUID, status string, exitCode *int, message string) {
-	if err := d.DB.WithContext(ctx).Exec(`UPDATE sandbox_runs SET status = ?, status_message = ?, exit_code = ?, finished_at = now() WHERE id = ?`,
-		status, message, exitCode, id).Error; err != nil {
-		logger.Warnf("record sandbox run %s as %s: %v", id, status, err)
-	}
-}
-
-// setStatusMessage records why run id is as it is, such as why it waits.
-func (d *Dispatcher) setStatusMessage(ctx context.Context, id uuid.UUID, message string) {
-	if err := d.DB.WithContext(ctx).Exec(`UPDATE sandbox_runs SET status_message = ? WHERE id = ?`, message, id).Error; err != nil {
-		logger.Warnf("record why sandbox run %s is queued: %v", id, err)
+// setStatusMessage records why run id is as it is, such as why it waits, as an event of kind.
+func (d *Dispatcher) setStatusMessage(ctx context.Context, id uuid.UUID, kind, message string) {
+	if err := d.DB.WithContext(ctx).Exec(withEvent(`UPDATE sandbox_runs SET status_message = ? WHERE id = ?`), message, id, kind, message).Error; err != nil {
+		logger.Warnf("record why sandbox run %s is %s: %v", id, kind, err)
 	}
 }
 
 // FailQueuedRuns fails the runs left waiting for room when serve stopped: their callers are gone
 // with it. It returns how many it failed.
 func (d *Dispatcher) FailQueuedRuns(ctx context.Context) (int64, error) {
-	result := d.DB.WithContext(ctx).Exec(`UPDATE sandbox_runs SET status = 'failed', status_message = 'serve restarted while the run waited for room', finished_at = now()
-		WHERE status = 'queued'`)
+	const message = "serve restarted while the run waited for room"
+	result := d.DB.WithContext(ctx).Exec(withEvent(`UPDATE sandbox_runs SET status = 'failed', status_message = ?, finished_at = now()
+		WHERE status = 'queued'`), message, "failed", message)
 	if result.Error != nil {
 		return 0, fmt.Errorf("fail the sandbox runs left queued: %w", result.Error)
 	}
 	return result.RowsAffected, nil
 }
 
-// FailExpiredRuns fails the runs still recorded as running past RunLifetime. No run lives that
+// FailExpiredRuns fails the runs still recorded as provisioning or running past RunLifetime. No run lives that
 // long: its token has expired and the sweeper deletes its environment, so serve lost track of it,
 // by restarting while it ran or by its follow never returning. It returns how many it failed.
 func (d *Dispatcher) FailExpiredRuns(ctx context.Context) (int64, error) {
 	lifetime := d.RunLifetime().Seconds()
-	result := d.DB.WithContext(ctx).Exec(`UPDATE sandbox_runs SET status = 'failed', status_message = 'serve lost track of the run: it did not end within its lifetime',
+	const message = "serve lost track of the run: it did not end within its lifetime"
+	result := d.DB.WithContext(ctx).Exec(withEvent(`UPDATE sandbox_runs SET status = 'failed', status_message = ?,
 		finished_at = started_at + ? * interval '1 second'
-		WHERE status = 'running' AND started_at < now() - ? * interval '1 second'`, lifetime, lifetime)
+		WHERE status IN ('provisioning', 'running') AND started_at < now() - ? * interval '1 second'`), message, lifetime, lifetime, "failed", message)
 	if result.Error != nil {
 		return 0, fmt.Errorf("fail the sandbox runs past their lifetime: %w", result.Error)
 	}
@@ -539,7 +745,7 @@ type RunRecord struct {
 	ID   uuid.UUID
 	Org  uuid.UUID
 	User *uuid.UUID
-	// Status is queued, running, succeeded or failed.
+	// Status is queued, provisioning, running, succeeded, failed or cancelled.
 	Status    string
 	CreatedAt time.Time
 	Spec      RunSpec

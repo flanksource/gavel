@@ -6,7 +6,6 @@ import type { CommentMentionable } from "@flanksource/clicky-ui/comments";
 import { runtimeOfSpecValue, specValueOfRuntime, type RuntimeCatalog } from "../agents/runtime-families";
 import type { AgentSessionRuntime } from "../contracts/agent-session-store";
 import { DraftDeliveryPreview, deliveryLabel } from "./DeliveryPreview";
-import { AmpThreadField } from "./AmpThreadField";
 import type { AgentSession } from "./gavel-client";
 
 export type DraftTarget = { kind: "mention"; mention: CommentMentionable } | { kind: "run"; runtime: AgentSessionRuntime } | { kind: "session"; sessionId: string };
@@ -34,10 +33,9 @@ export function CommentDeliveryMenu({ target, onChange, targets, sessions, sessi
   const titleOf = (id: string) => all.find(session => session.id === id)?.title ?? `Session ${id.slice(-6)}`;
   const others = all.filter(session => session.id !== sessionIds.global && session.id !== sessionIds.page);
   const mentions = targets.filter(mention => !all.some(session => mention.id === `session:${session.id}`));
-  const sessionLabel = (id: string) => `${titleOf(id)}${all.find(session => session.id === id)?.source === "amp" ? " (Amp)" : ""}`;
   const chosen = target?.kind === "run" ? `New ${shortContextModelName(target.runtime.spec.model)}`
     : target?.kind === "mention" ? `@${target.mention.name}`
-    : target?.kind === "session" ? sessionLabel(target.sessionId) : undefined;
+    : target?.kind === "session" ? titleOf(target.sessionId) : undefined;
   const chosenSession = target?.kind === "session" ? target.sessionId : undefined;
   // One row beside the comment box's send button: the target menu, then where the comment goes, truncating first.
   return <div data-comment-delivery className="flex min-w-0 items-center gap-1.5">
@@ -63,7 +61,7 @@ export function CommentDeliveryMenu({ target, onChange, targets, sessions, sessi
             {others.length > 0 && <div className="max-h-36 space-y-1 overflow-y-auto border-t border-border pt-1" aria-label="Active sessions">
               {others.map(session => <Button key={session.id} size="sm" variant="ghost" className="w-full justify-start gap-2" aria-pressed={chosenSession === session.id}
                 title={`${session.title}\n${session.cwd ?? ""}\n${session.id}`} onClick={() => choose({ kind: "session", sessionId: session.id })}>
-                <span className="min-w-0 truncate">{sessionLabel(session.id)}</span>
+                <span className="min-w-0 truncate">{session.title}</span>
                 <AgentIdentity {...(session.model ? { model: session.model } : { provider: session.source })} identityId={session.id} />
                 <span className="text-muted-foreground">{session.resumable ? "resumes" : (session.status ?? "running")}</span>
               </Button>)}
@@ -77,7 +75,6 @@ export function CommentDeliveryMenu({ target, onChange, targets, sessions, sessi
             {mentions.map(mention => <Button key={mention.id} size="sm" variant="ghost" className="w-full justify-start"
               aria-pressed={target?.kind === "mention" && target.mention.id === mention.id} onClick={() => choose({ kind: "mention", mention })}>@{mention.name}</Button>)}
           </div>}
-          <AmpThreadField label="Use Amp thread" onChoose={sessionId => choose({ kind: "session", sessionId })} />
         </div>;
       }}
     </DropdownMenu>

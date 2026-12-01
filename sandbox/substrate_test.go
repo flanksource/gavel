@@ -167,9 +167,13 @@ func startSubstrate(t *testing.T, api http.Handler) (*substratetest.Server, Exec
 	t.Helper()
 	logged := logtest.Capture(t)
 	server := substratetest.Start(t)
+	// The template mounts the egress gateway's CA, which captain adds to what the job trusts.
+	server.ImageFiles = map[string]string{"/run/ate/trust.pem": "the gateway's CA\n"}
 	options := server.Options()
 	options.TrustBundle = "/run/ate/trust.pem"
 	options.Template = "gavel-runner"
+	// Substrate mounts the egress gateway's CA into every environment.
+	server.ImageFiles = map[string]string{options.TrustBundle: "egress gateway CA\n"}
 	executor, err := NewSubstrate(SubstrateOptions{Options: options, RunAPI: api, Program: []string{os.Args[0], substrateRunTaskArg}})
 	require.NoError(t, err)
 	return server, executor, logged
@@ -376,7 +380,7 @@ func TestSubstrateBackendIsCaptainsSubstrateSandboxOptions(t *testing.T) {
 		"atespace": "ate-env", "template": "gavel-runner", "trustBundle": "/run/ate/trust.pem",
 		"egress": []string{
 			"proxy.golang.org:443", "sum.golang.org:443", "storage.googleapis.com:443", "registry.npmjs.org:443", "pypi.org:443", "files.pythonhosted.org:443",
-			"github.com:443", "codeload.github.com:443", "objects.githubusercontent.com:443", "goproxy.example.com:443",
+			"github.com:443", "codeload.github.com:443", "objects.githubusercontent.com:443", "release-assets.githubusercontent.com:443", "api.github.com:443", "goproxy.example.com:443",
 		},
 	}, backend, "a run reaches the package hosts and GitHub, and never serve, which it asks over its channel")
 }

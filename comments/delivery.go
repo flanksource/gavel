@@ -70,8 +70,8 @@ func (t DeliverTarget) Validate() error {
 	return fmt.Errorf("%w: target must be {kind:\"session\", sessionId} or {kind:\"run\", prompt, runOptions?, groupKey?, fresh?}", ErrInvalid)
 }
 
-// AgentSession is a deliverable destination: a live agent session, an ended
-// managed session that a delivery resumes, or an existing Amp Orb thread.
+// AgentSession is a deliverable destination: a live agent session, or an ended
+// managed session that a delivery resumes.
 type AgentSession struct {
 	ID     string `json:"id"`
 	Source string `json:"source"`

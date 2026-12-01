@@ -196,10 +196,11 @@ const gib = 1 << 30
 // used is how much of b usage holds, in b's unit.
 func used(b Budget, usage platform.OrgUsage) float64 {
 	switch {
+	// What runs hold at once, its sticky sandboxes hold too, for as long as they run.
 	case b.Kind == Concurrent && b.Resource == CPU:
-		return float64(usage.Compute.Running.CPUMillicores) / 1000
+		return float64(usage.Compute.Running.CPUMillicores+usage.Compute.Sandboxes.Running.CPUMillicores) / 1000
 	case b.Kind == Concurrent && b.Resource == Memory:
-		return float64(usage.Compute.Running.MemoryBytes) / gib
+		return float64(usage.Compute.Running.MemoryBytes+usage.Compute.Sandboxes.Running.MemoryBytes) / gib
 	case b.Resource == CPU:
 		return usage.Compute.CoreSeconds / 3600
 	case b.Resource == Memory:

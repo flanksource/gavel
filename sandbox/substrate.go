@@ -41,6 +41,10 @@ var DefaultSubstrateEgress = []string{
 	"registry.npmjs.org",
 	"pypi.org", "files.pythonhosted.org",
 	"github.com", "codeload.github.com", "objects.githubusercontent.com",
+	// github.com redirects release asset downloads, such as golangci-lint's tarball, here.
+	"release-assets.githubusercontent.com",
+	// Tool installers, such as gavel's golangci-lint, resolve versions from GitHub's releases API.
+	"api.github.com",
 }
 
 // SubstrateOptions configures the agent-substrate executor: the substrate it reaches, what jobs may
@@ -86,7 +90,7 @@ func NewSubstrate(options SubstrateOptions) (Executor, error) {
 func (e *substrateExecutor) Name() string { return "substrate" }
 
 // Submit starts job's run on the bash model in captain's substrate sandbox: its command runs in
-// environment JobName(run), in a checkout of its commit, with what its program asks of its run
+// environment JobName(run), or the job's sticky sandbox's, in a checkout of its commit, with what its program asks of its run
 // answered by the executor's run API, as the run, over the run's channel. The environment holds
 // neither the run's token nor a route to serve.
 func (e *substrateExecutor) Submit(ctx context.Context, job Job) (Handle, error) {
@@ -98,8 +102,15 @@ func (e *substrateExecutor) Submit(ctx context.Context, job Job) (Handle, error)
 		return nil, err
 	}
 	timeout := job.Limits.withDefaults().Timeout
+	environment := JobName(job.RunID)
 	options := SubstrateBackend(e.options.Options, e.options.Egress)
-	options["environment"] = JobName(job.RunID)
+	if job.Environment != "" {
+		// A sticky sandbox's environment was created with its own egress policy, and is opened
+		// as it is, its caches kept, and left running.
+		environment = job.Environment
+		options["keepEnvironment"] = true
+	}
+	options["environment"] = environment
 	options["ref"] = job.Source.Commit
 	options["command"] = e.options.Program
 	options["env"] = env
@@ -108,9 +119,9 @@ func (e *substrateExecutor) Submit(ctx context.Context, job Job) (Handle, error)
 	if job.Template != "" {
 		options["template"] = job.Template
 	}
-	logger.Infof("sandbox run %s in substrate environment %s/%s: the egress gateway injects %s", job.RunID, e.options.Atespace, JobName(job.RunID), injections(job.Credentials))
+	logger.Infof("sandbox run %s in substrate environment %s/%s: the egress gateway injects %s", job.RunID, e.options.Atespace, environment, injections(job.Credentials))
 
-	handle := newSubstrateHandle(JobName(job.RunID))
+	handle := newSubstrateHandle(environment)
 	spec := api.Spec{Model: api.Model{Name: "bash"}, Prompt: api.Prompt{User: shellCommand(job.Command)}, Sandbox: &api.SandboxRef{Mode: api.SandboxSubstrate}}
 	// The command runs at the top of the environment's checkout of the repository.
 	spec.SetCwd(job.Source.GitDir)
@@ -131,10 +142,54 @@ func (e *substrateExecutor) Submit(ctx context.Context, job Job) (Handle, error)
 		},
 		Timeout: timeout,
 	}
+	WatchStart(&in, handle.markStarted)
 	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	handle.cancel = cancel
 	go handle.run(runCtx, in)
 	return handle, nil
+}
+
+// WatchStart calls started once in's program first shows it runs in its substrate environment: by
+// its first output, relayed event or call to its host. Before that captain creates the environment
+// and substrate wakes it, which can fail without the program ever running. System events don't
+// count: captain emits them on the host, as when it applies a context hook before the environment
+// exists.
+func WatchStart(in *promptrun.Input, started func()) {
+	var once sync.Once
+	mark := func() { once.Do(started) }
+	if in.EnvironmentOutput != nil {
+		in.EnvironmentOutput = startWriter{to: in.EnvironmentOutput, mark: mark}
+	}
+	onEvent := in.OnEvent
+	in.OnEvent = func(iter int, event ai.Event) {
+		if event.Kind != ai.EventSystem {
+			mark()
+		}
+		if onEvent != nil {
+			onEvent(iter, event)
+		}
+	}
+	calls := make(map[string]func(context.Context, json.RawMessage) (json.RawMessage, error), len(in.HostCalls))
+	for name, call := range in.HostCalls {
+		calls[name] = func(ctx context.Context, request json.RawMessage) (json.RawMessage, error) {
+			mark()
+			return call(ctx, request)
+		}
+	}
+	in.HostCalls = calls
+}
+
+// startWriter marks its program started on the first output it is given.
+type startWriter struct {
+	to   io.Writer
+	mark func()
+}
+
+func (w startWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		w.mark()
+	}
+	return w.to.Write(p)
 }
 
 // injections names each credential the egress gateway puts into a job's requests by its host,
@@ -243,12 +298,19 @@ type substrateHandle struct {
 	cancel context.CancelFunc
 	result Result
 	err    error
+	// started is closed once the job runs in its environment.
+	started chan struct{}
 }
 
 func newSubstrateHandle(ref string) *substrateHandle {
 	reader, writer := io.Pipe()
-	return &substrateHandle{ref: ref, log: &runLog{to: writer}, logs: reader, done: make(chan struct{})}
+	return &substrateHandle{ref: ref, log: &runLog{to: writer}, logs: reader, done: make(chan struct{}), started: make(chan struct{})}
 }
+
+// Started is closed once the job runs in its environment, which substrate has then woken.
+func (h *substrateHandle) Started() <-chan struct{} { return h.started }
+
+func (h *substrateHandle) markStarted() { close(h.started) }
 
 // run runs in, then ends the log and records how the job ended.
 func (h *substrateHandle) run(ctx context.Context, in promptrun.Input) {

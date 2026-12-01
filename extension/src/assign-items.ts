@@ -12,13 +12,10 @@ export function openRoots(comments: Comment[]): Comment[] {
 
 type AgentAssignOptions = Omit<CommentAgentAssignmentOptions, "model"> & {
   runtime: AgentSessionRuntime | undefined;
-  onAmp?: () => void;
 };
 
-export function agentAssignItems({ runtime, onAmp, ...options }: AgentAssignOptions): DropdownMenuItem[] {
-  const items = commentAgentAssignmentItems({ ...options, model: runtime?.spec.model });
-  if (onAmp) items.push({ label: "Send to Amp thread…", disabled: Boolean(options.disabled), onSelect: onAmp });
-  return items;
+export function agentAssignItems({ runtime, ...options }: AgentAssignOptions): DropdownMenuItem[] {
+  return commentAgentAssignmentItems({ ...options, model: runtime?.spec.model });
 }
 
 /** Open roots eligible for the current target. Failed hand-offs can be tried again. */

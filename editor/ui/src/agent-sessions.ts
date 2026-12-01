@@ -32,7 +32,7 @@ export type PageAgentHandOff = { label: string; send: () => Promise<void> };
 export function sendToItems(
   comment: Comment,
   sessions: readonly AgentSession[],
-  { send, startNew, chooseAmp, pageAgent }: { send: (sessionId: string) => Promise<void>; startNew: () => void; chooseAmp?: () => void; pageAgent?: PageAgentHandOff },
+  { send, startNew, pageAgent }: { send: (sessionId: string) => Promise<void>; startNew: () => void; pageAgent?: PageAgentHandOff },
 ): DropdownMenuItem[] {
   if (comment.parentId) return [];
   const run = comment.agentRun;
@@ -60,7 +60,6 @@ export function sendToItems(
       onSelect: () => void send(session.id),
     };
   }));
-  if (chooseAmp) items.push({ label: "Send to Amp thread…", icon: UiRobotAi, group: "Agent sessions", onSelect: chooseAmp });
   items.push({
     label: "Run new agent session…",
     icon: UiRobotAi,

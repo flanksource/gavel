@@ -33,24 +33,6 @@ it("edits the timeout in the Runs on dropdown and uses it for a new session", as
   expect(onChange).toHaveBeenCalledWith({ kind: "run", runtime: { spec: { mode: "agent", model: model.id, budget: { timeout: "30m" } } } });
 });
 
-it("offers Amp picker results and normalizes a pasted URL to an explicit session target", async () => {
-  const onChange = vi.fn();
-  const id = "T-review-orb";
-  render(<CommentDeliveryMenu targets={[]} onChange={onChange}
-    sessions={[{ id, source: "amp", title: "Review the header", inCmux: false }]} preview={preview()} />);
-  fireEvent.click((await openMenu()).getByRole("button", { name: /Review the header \(Amp\)/ }));
-  expect(onChange).toHaveBeenLastCalledWith({ kind: "session", sessionId: id });
-
-  const menu = await openMenu();
-  const field = menu.getByLabelText(/Amp thread ID or URL/);
-  const button = menu.getByRole<HTMLButtonElement>("button", { name: "Use Amp thread" });
-  fireEvent.change(field, { target: { value: "https://example.test/threads/T-invalid" } });
-  expect(button.disabled).toBe(true);
-  fireEvent.change(field, { target: { value: "https://ampcode.com/threads/T-pasted" } });
-  fireEvent.click(button);
-  expect(onChange).toHaveBeenLastCalledWith({ kind: "session", sessionId: "T-pasted" });
-});
-
 describe("Runs on session choices", () => {
   const GLOBAL: AgentSession = { id: "global-1", source: "claude", title: "gavel-global-a1b2c3", inCmux: true, status: "active" };
   const PAGE: AgentSession = { id: "page-1", source: "codex", title: "gavel-app.example.test-d4e5f6", inCmux: true, status: "active" };

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
@@ -35,6 +36,7 @@ type memoryExecutor struct {
 	waitErr   error
 	submitted []Job
 	cancelled []string
+	waits     int
 }
 
 func (e *memoryExecutor) Name() string { return "memory" }
@@ -56,6 +58,7 @@ func (h *memoryHandle) Logs(context.Context) (io.ReadCloser, error) {
 	return io.NopCloser(strings.NewReader(h.executor.output)), nil
 }
 func (h *memoryHandle) Wait(context.Context) (Result, error) {
+	h.executor.waits++
 	return Result{ExitCode: h.executor.exitCode}, h.executor.waitErr
 }
 func (h *memoryHandle) Cancel(context.Context) error {
@@ -199,7 +202,7 @@ func TestDispatcherRunsEachRunFromItsOrganizationsTemplateAndRecordsItsSize(t *t
 
 	recorded, err := dispatcher.RecordRun(ctx, uuid.New(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent"})
 	require.NoError(t, err)
-	recorded.Finish(true)
+	recorded.Finish(nil)
 	assert.Equal(t, want.Name, recorded.Template, "an agent run's environment comes from its organization's template too")
 	assert.Equal(t, want.Name, readRun(t, db, recorded.ID).Template)
 
@@ -300,6 +303,42 @@ func TestDispatcherGivesEachRunItsOrganizationsKeys(t *testing.T) {
 	assert.Empty(t, executor.submitted[1].Credentials, "another org's keys aren't used")
 }
 
+func TestDispatcherGivesAGitHubRepositorysRunATokenForItsPrivateDependencies(t *testing.T) {
+	executor := &memoryExecutor{output: "ok\n"}
+	dispatcher, db, _, org := newDispatcher(t, executor)
+	withModelKeys(t, dispatcher)
+	require.NoError(t, db.Exec(`INSERT INTO github_installations (id, org_id, account_login, account_type) VALUES (2, ?, 'acme', 'Organization')`, org).Error)
+	var linked, pushed struct{ ID uuid.UUID }
+	require.NoError(t, db.Raw(`INSERT INTO repos (org_id, name, source, github_repo_id, installation_id) VALUES (?, 'acme/app', 'github', 1, 2) RETURNING id`, org).Scan(&linked).Error)
+	require.NoError(t, db.Raw(`INSERT INTO repos (org_id, name, source) VALUES (?, 'tool', 'push') RETURNING id`, org).Scan(&pushed).Error)
+
+	run, err := dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "test", RepoID: linked.ID, SHA: "abc123"}, nil)
+	require.NoError(t, err)
+	_, err = run.Wait(t.Context())
+	require.NoError(t, err)
+	require.Len(t, executor.submitted, 1)
+	job := executor.submitted[0]
+	assert.Equal(t, []substrate.Credential{{
+		Host: "github.com", Header: "Authorization", Prefix: "Basic ",
+		URI: "ate-secret://gavel/beta/" + run.ID.String() + "/github",
+	}}, job.Credentials, "the gateway puts a read-only token in git's requests to GitHub")
+	assert.Equal(t, "1", job.Env["GIT_CONFIG_COUNT"])
+	assert.Equal(t, "http.https://github.com/.extraHeader", job.Env["GIT_CONFIG_KEY_0"])
+	assert.Equal(t, "Authorization: "+substrate.Placeholder, job.Env["GIT_CONFIG_VALUE_0"],
+		"git sends the header the gateway replaces, and only git's requests carry it")
+	assert.Equal(t, "github.com/acme/*", job.Env["GOPRIVATE"], "go fetches the owner's modules with git, not from the public proxy")
+	assert.NotContains(t, job.SecretEnv, "GIT_CONFIG_VALUE_0")
+
+	run, err = dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "test", RepoID: pushed.ID, SHA: "abc123"}, nil)
+	require.NoError(t, err)
+	_, err = run.Wait(t.Context())
+	require.NoError(t, err)
+	require.Len(t, executor.submitted, 2)
+	assert.Empty(t, executor.submitted[1].Credentials, "a repository pushed to gavel has no GitHub installation")
+	assert.NotContains(t, executor.submitted[1].Env, "GIT_CONFIG_COUNT")
+	assert.NotContains(t, executor.submitted[1].Env, "GOPRIVATE")
+}
+
 func TestDispatcherRefusesAnAgentRunWithoutAModelKey(t *testing.T) {
 	executor := &memoryExecutor{output: "ok\n"}
 	dispatcher, db, _, org := newDispatcher(t, executor)
@@ -356,6 +395,21 @@ func TestDispatcherRecordsAJobThatDidNotFinish(t *testing.T) {
 	assert.Nil(t, row.ExitCode)
 }
 
+// A job's end is followed once: an error that reads like a transient one ("connection") is the
+// job's outcome, not a reason to wait on the ended job again and lose what it said.
+func TestDispatcherFollowsAJobThatFailedOnce(t *testing.T) {
+	waitErr := errors.New("lost the connection to the sandbox worker")
+	executor := &memoryExecutor{waitErr: waitErr}
+	dispatcher, db, _, org := newDispatcher(t, executor)
+	run, err := dispatcher.Start(context.Background(), tenant.Scope{OrgID: org}, RunSpec{Kind: "test"}, nil)
+	require.NoError(t, err)
+	_, err = run.Wait(context.Background())
+	require.ErrorIs(t, err, waitErr)
+	assert.Equal(t, fmt.Sprintf("sandbox run %s: %s", run.ID, waitErr), err.Error())
+	assert.Equal(t, 1, executor.waits)
+	assert.Equal(t, "failed", readRun(t, db, run.ID).Status)
+}
+
 func TestDispatcherRejectsAnUnknownKind(t *testing.T) {
 	dispatcher, _, _, org := newDispatcher(t, &memoryExecutor{})
 	_, err := dispatcher.Start(context.Background(), tenant.Scope{OrgID: org}, RunSpec{Kind: "deploy"}, nil)
@@ -404,11 +458,15 @@ func TestDispatcherRecordsARunThatExecutesElsewhere(t *testing.T) {
 	}}, run.Credentials)
 	record, err := LoadRun(t.Context(), dispatcher.DB, id)
 	require.NoError(t, err)
+	assert.Equal(t, "provisioning", record.Status, "the run waits for its environment until it starts there")
+	run.Started()
+	record, err = LoadRun(t.Context(), dispatcher.DB, id)
+	require.NoError(t, err)
 	assert.Equal(t, "running", record.Status)
 
 	_, err = io.WriteString(run.Log, "the environment's output\n")
 	require.NoError(t, err)
-	run.Finish(false)
+	run.Finish(errors.New("the run failed"))
 
 	record, err = LoadRun(t.Context(), dispatcher.DB, id)
 	require.NoError(t, err)
@@ -562,9 +620,9 @@ func TestAnAgentRunWaitsForRoomWritingWhyToItsLog(t *testing.T) {
 	holding.Release()
 	run := <-recorded
 	status, message := runMessage(t, db, id)
-	assert.Equal(t, "running", status)
+	assert.Equal(t, "provisioning", status)
 	assert.Empty(t, message)
-	run.Finish(true)
+	run.Finish(nil)
 
 	stored, err := dispatcher.Logs(org).Read(ctx, "runs/"+id.String()+"/log.txt")
 	require.NoError(t, err)

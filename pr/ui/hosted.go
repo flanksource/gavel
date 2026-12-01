@@ -26,9 +26,11 @@ var hostedPassThrough = []string{
 	"/api/status", "GET /api/auth/config", "GET /api/me",
 	"GET /api/ssh-keys", "POST /api/ssh-keys", "DELETE /api/ssh-keys/{id}",
 	"GET /api/filters", "GET /api/filters/{name}", "POST /api/filters/{name}/values", "DELETE /api/filters/{name}/values",
+	"GET /api/commit-identity", "PUT /api/commit-identity",
 	"GET /api/model-keys", "PUT /api/model-keys/{provider}", "DELETE /api/model-keys/{provider}",
 	"GET /api/sandbox-runs", "GET /api/sandbox-runs/{id}/log", "GET /api/usage", "GET /api/usage/measured",
 	"GET /api/budgets", "PUT /api/budgets/{resource}/{kind}", "DELETE /api/budgets/{resource}/{kind}",
+	"GET /api/sticky-sandboxes", "POST /api/sticky-sandboxes", "DELETE /api/sticky-sandboxes/{id}",
 
 	"/api/prs", "/api/prs/stream", "/api/prs/refresh", "/api/prs/bots", "/api/prs/closed",
 	"/api/prs/pause", "/api/prs/detail", "GET /api/prs/commits/diff", "GET /api/prs/files/diff",
@@ -43,7 +45,7 @@ var hostedPassThrough = []string{
 	// The organization's CI runs, as its repositories' GitHub Actions jobs upload them (see ci_runs.go).
 	"GET /api/projects/{name}/ci-runs", "GET /api/projects/{name}/ci-runs/{run}",
 
-	"GET /api/todos/changes", "GET /api/projects", "/api/todos", "POST /api/todos/labels/batch", "POST /api/todos/new", "/api/todos/item", "/api/todos/labels", "/api/todos/links",
+	"GET /api/todos/changes", "GET /api/projects", "/api/todos", "POST /api/todos/labels/batch", "POST /api/todos/new", "GET /api/todos/new/steps", "/api/todos/item", "/api/todos/labels", "/api/todos/links",
 	"/api/todos/pr-links", "POST /api/todos/criteria", "/api/todos/attachments", "GET /api/todos/attachments/{id}",
 	// Runs execute in sandbox jobs (see agent_runs.go).
 	"/api/todos/run", "POST /api/todos/plan/approve", "POST /api/todos/plan/revise", "POST /api/todos/plan/reject",
@@ -68,7 +70,7 @@ var hostedPassThrough = []string{
 	"POST /api/v1/todo/{id}/run", "POST /api/v1/todo/{id}/plan", "POST /api/v1/todo/{id}/triage",
 	"POST /api/todos/verification/fixture", "GET /api/todos/verification/schema", "/api/todos/transfer",
 	"POST /api/todos/github", "POST /api/v1/todo/{id}/push",
-	"GET /api/todos/commits/diff", "GET /api/todos/commits/files", "POST /api/todos/land",
+	"GET /api/todos/commits/diff", "GET /api/todos/commits/files", "POST /api/todos/land", "GET /api/todos/land/plan", "POST /api/todos/pr/remove-files",
 	"GET /api/prs/todos", "GET /api/prs/search", "GET /api/prs/linked",
 }
 

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	captaincli "github.com/flanksource/captain/pkg/cli"
-	"github.com/flanksource/captain/pkg/session/amp"
 	"github.com/flanksource/gavel/comments"
 )
 
@@ -31,10 +30,8 @@ type SessionStore interface {
 
 // Options opt a comments host into agent delivery.
 type Options struct {
-	Bridge       Bridge
-	Groups       SessionStore
-	Amp          AmpThreads
-	Repositories func(ctx context.Context, scope string) ([]string, error)
+	Bridge Bridge
+	Groups SessionStore
 	// Workdir is the directory a target's managed sessions run in, and that a
 	// scope's session listing is narrowed to.
 	Workdir func(context.Context, comments.Target) (string, error)
@@ -48,9 +45,6 @@ type Options struct {
 func Delivery(options Options) (func(*comments.Service) comments.Delivery, error) {
 	if options.Bridge == nil || options.Groups == nil || options.Workdir == nil {
 		return nil, errors.New("agent delivery requires a bridge, a session store and a workdir resolver")
-	}
-	if options.Amp != nil && options.Repositories == nil {
-		return nil, errors.New("Amp thread discovery requires a project repository resolver")
 	}
 	if options.BaseURL != "" {
 		if u, err := url.Parse(options.BaseURL); err != nil || u.Scheme == "" || u.Host == "" {
@@ -168,14 +162,7 @@ func (d delivery) NormalizeTarget(target comments.DeliverTarget) (comments.Deliv
 		_, err := decodeRunOptions(target.RunOptions)
 		return target, err
 	}
-	ref := strings.TrimSpace(target.SessionID)
-	if strings.HasPrefix(ref, "T-") || strings.Contains(ref, "://") {
-		id, err := amp.ParseThreadRef(ref)
-		if err != nil {
-			return target, fmt.Errorf("%w: %v", comments.ErrInvalid, err)
-		}
-		target.SessionID = id
-	}
+	target.SessionID = strings.TrimSpace(target.SessionID)
 	return target, nil
 }
 
@@ -212,19 +199,10 @@ func (d delivery) managed(ctx context.Context, thread comments.Comment, id strin
 // directory unless All, and with a scope its managed sessions: a live one
 // marked managed, an ended one as a resumable "ended" session.
 func (d delivery) Sessions(ctx context.Context, q comments.SessionQuery) ([]comments.AgentSession, error) {
-	if strings.HasPrefix(q.SessionID, "T-") {
-		session, err := d.resolveAmp(ctx, q.SessionID)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", comments.ErrInvalid, err)
-		}
-		return []comments.AgentSession{session}, nil
-	}
 	dir := ""
 	if !q.All && q.ScopeURI != "" {
 		var err error
-		if dir, err = d.Workdir(ctx, comments.Target{ScopeURI: q.ScopeURI}); errors.Is(err, comments.ErrNoWorkdir) && d.Amp != nil {
-			return d.ampSessions(ctx, q), nil
-		} else if err != nil {
+		if dir, err = d.Workdir(ctx, comments.Target{ScopeURI: q.ScopeURI}); err != nil {
 			return nil, err
 		}
 	}
@@ -280,7 +258,7 @@ func (d delivery) sessions(ctx context.Context, q comments.SessionQuery, dir str
 	if selected != "" {
 		sessions = slices.DeleteFunc(sessions, func(session comments.AgentSession) bool { return session.ID != selected })
 	}
-	return append(sessions, d.ampSessions(ctx, q)...), nil
+	return sessions, nil
 }
 
 // endedSession lists a managed session that is no longer live, for a delivery to resume.

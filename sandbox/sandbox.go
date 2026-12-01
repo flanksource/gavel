@@ -37,6 +37,9 @@ type Job struct {
 	// Template is the substrate template the job's environment is created from, its
 	// organization's; empty is the executor's own. Other executors ignore it.
 	Template string
+	// Environment, when set, is the sticky sandbox's substrate environment the job runs in, which
+	// is kept running after it, in place of one created for the job. Other executors ignore it.
+	Environment string
 }
 
 // JobSource is the repository on serve a job's commit is in.
@@ -83,6 +86,13 @@ type Handle interface {
 	Cancel(ctx context.Context) error
 	// Ref names the job in its backend: a Kubernetes Job name or a container name.
 	Ref() string
+}
+
+// Provisioned is a Handle whose job waits, after it is submitted, for its environment to be
+// created and to start. Started is closed once the job runs there; a job that ends first never
+// ran. A Handle that isn't one runs its job once it is submitted.
+type Provisioned interface {
+	Started() <-chan struct{}
 }
 
 // Executor submits jobs to a backend.

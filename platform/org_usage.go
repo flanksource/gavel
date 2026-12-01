@@ -1,5 +1,6 @@
 // Measures what one organization used in a window, for its usage page and its budgets: the CPU and
-// memory its substrate runs were sized at for as long as they ran, and its model calls' tokens and cost.
+// memory its substrate runs and sticky sandboxes were sized at for as long as they ran, and its
+// model calls' tokens and cost.
 package platform
 
 import (
@@ -28,12 +29,24 @@ type OrgUsage struct {
 // the window: what substrate held for them, whatever they used of it. A run left running when serve
 // stopped counts only as long as a run can live.
 type Compute struct {
+	// CoreSeconds and GiBSeconds count its runs and its sticky sandboxes together.
 	CoreSeconds float64 `json:"coreSeconds"`
 	GiBSeconds  float64 `json:"gibSeconds"`
 	// Runs are the sized runs that ran in the window.
 	Runs int `json:"runs"`
 	// Running are its runs running now, and their size together.
 	Running Running `json:"running"`
+	// Sandboxes are its sticky sandboxes, which count at their size for as long as they run,
+	// whether or not a run uses them; a run in one counts nothing of its own.
+	Sandboxes Sandboxes `json:"sandboxes"`
+}
+
+// Sandboxes is what an organization's sticky sandboxes used in the window, which Compute's totals
+// include, and those running now, whose size a concurrent budget counts beside its runs'.
+type Sandboxes struct {
+	CoreSeconds float64 `json:"coreSeconds"`
+	GiBSeconds  float64 `json:"gibSeconds"`
+	Running     Running `json:"running"`
 }
 
 // Running is the organization's runs running now and their size together.
@@ -89,10 +102,33 @@ func (s Store) OrgUsage(ctx context.Context, org uuid.UUID, since time.Time, run
 		return OrgUsage{}, fmt.Errorf("read the CPU and memory organization %s's runs used: %w", org, err)
 	}
 	usage.Compute.CoreSeconds, usage.Compute.GiBSeconds, usage.Compute.Runs = compute.CoreSeconds, compute.GiBSeconds, compute.Runs
+	sandboxes := &usage.Compute.Sandboxes
+	var spent struct {
+		CoreSeconds float64 `gorm:"column:core_seconds"`
+		GiBSeconds  float64 `gorm:"column:gib_seconds"`
+	}
+	if err := db.Raw(`
+		WITH spans AS (
+			SELECT cpu_millicores, memory_bytes, GREATEST(started_at, ?) AS span_start, COALESCE(ended_at, now()) AS span_end
+			FROM sticky_sandbox_spans WHERE org_id = ?
+		)
+		SELECT COALESCE(sum(cpu_millicores / 1000.0 * EXTRACT(EPOCH FROM span_end - span_start)), 0) AS core_seconds,
+			COALESCE(sum(memory_bytes / 1073741824.0 * EXTRACT(EPOCH FROM span_end - span_start)), 0) AS gib_seconds
+		FROM spans WHERE span_end > span_start`, since, org).Scan(&spent).Error; err != nil {
+		return OrgUsage{}, fmt.Errorf("read the CPU and memory organization %s's sticky sandboxes used: %w", org, err)
+	}
+	if err := db.Raw(`
+		SELECT count(*) AS runs, COALESCE(sum(cpu_millicores), 0) AS cpu_millicores, COALESCE(sum(memory_bytes), 0) AS memory_bytes
+		FROM sticky_sandbox_spans WHERE org_id = ? AND ended_at IS NULL`, org).Scan(&sandboxes.Running).Error; err != nil {
+		return OrgUsage{}, fmt.Errorf("read organization %s's running sticky sandboxes: %w", org, err)
+	}
+	sandboxes.CoreSeconds, sandboxes.GiBSeconds = spent.CoreSeconds, spent.GiBSeconds
+	usage.Compute.CoreSeconds += sandboxes.CoreSeconds
+	usage.Compute.GiBSeconds += sandboxes.GiBSeconds
 	if err := db.Raw(`
 		SELECT count(*) AS runs, COALESCE(sum(cpu_millicores), 0) AS cpu_millicores, COALESCE(sum(memory_bytes), 0) AS memory_bytes
 		FROM sandbox_runs
-		WHERE org_id = ? AND status = 'running' AND finished_at IS NULL AND cpu_millicores IS NOT NULL
+		WHERE org_id = ? AND status IN ('provisioning', 'running') AND finished_at IS NULL AND cpu_millicores IS NOT NULL
 			AND started_at > now() - ? * interval '1 second'`, org, runLifetime.Seconds()).Scan(&usage.Compute.Running).Error; err != nil {
 		return OrgUsage{}, fmt.Errorf("read organization %s's running runs: %w", org, err)
 	}

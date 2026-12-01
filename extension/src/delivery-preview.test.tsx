@@ -33,9 +33,9 @@ it("previews the draft mention and restores the page target when the mention is 
   expect(screen.getByText("Page session")).toBeTruthy();
 });
 
-it("previews the explicit Amp destination ahead of a remembered session and a mention", async () => {
+it("previews the explicit destination ahead of a remembered session and a mention", async () => {
   const page = { url: "https://example.test/docs", title: "Docs" };
-  const session = { id: "T-review", source: "amp", title: "Amp review", inCmux: false };
+  const session = { id: "s-review", source: "claude", title: "Review session", inCmux: false };
   const previewDelivery = vi.fn().mockResolvedValue({ session });
   render(<DraftDeliveryPreview client={{ previewDelivery } as unknown as GavelClient} page={page} sessionId="remembered"
     revision={undefined} defaultState={{}} body="@claude check this" explicitSessionId={session.id} />);

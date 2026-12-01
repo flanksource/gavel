@@ -135,9 +135,9 @@ func draftDeliverySchema() map[string]any {
 // deliveryPaths are the agent delivery operations RegisterDeliveryRoutes mounts.
 func deliveryPaths(id map[string]any, parameter func(name, kind string, required bool) map[string]any) map[string]any {
 	str := map[string]string{"type": "string"}
-	target := map[string]any{"type": "object", "required": []string{"kind"}, "description": "Deliver to a Captain session, an Amp Orb thread, or a managed run.", "properties": map[string]any{
+	target := map[string]any{"type": "object", "required": []string{"kind"}, "description": "Deliver to a Captain session or a managed run.", "properties": map[string]any{
 		"kind":       map[string]any{"type": "string", "enum": []string{"session", "run"}},
-		"sessionId":  map[string]string{"type": "string", "description": "Captain session ID or Amp Orb thread ID or URL"},
+		"sessionId":  map[string]string{"type": "string", "description": "Captain session ID"},
 		"prompt":     str,
 		"runOptions": map[string]string{"type": "object"},
 		"groupKey":   str,

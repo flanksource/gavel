@@ -12,12 +12,14 @@ const hostedOnlyTabs: readonly Tab[] = ['runs', 'platform'];
 
 function tabShown(mode: AuthMode, tab: Tab, platformAdmin: boolean): boolean {
   if (tab === 'platform') return mode === 'clerk' && platformAdmin;
+  if (tab === 'settings') return mode === 'clerk';
   return mode === 'clerk' ? hostedTabs.includes(tab) : !hostedOnlyTabs.includes(tab);
 }
 
-// visibleTabs are the tabs the bar shows; the platform tab only to a platform admin.
+// visibleTabs are the tabs the bar shows; the platform tab only to a platform admin. The
+// organization settings page is opened from the organization menu, never the bar.
 export function visibleTabs<T extends Tab>(mode: AuthMode, tabs: readonly T[], platformAdmin = false): T[] {
-  return tabs.filter(tab => tabShown(mode, tab, platformAdmin));
+  return tabs.filter(tab => tab !== 'settings' && tabShown(mode, tab, platformAdmin));
 }
 
 // tabFor maps a requested tab to one the mode can show, so a link to a tab the mode

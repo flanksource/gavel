@@ -94,6 +94,14 @@ func newSandboxDispatcher(ctx context.Context, opts DashboardOptions, db *gorm.D
 			Recheck: properties.Duration(30*time.Second, "sandbox.budget.interval"),
 		}
 		dispatcher.Sources = sources
+		dispatcher.Sticky = &sandbox.StickySandboxes{
+			DB: db, Client: templates.Client, Templates: templates, Admission: dispatcher.Admission, Egress: opts.SubstrateEgress,
+			// A crash loses what a sandbox gained since its last durable snapshot.
+			SnapshotInterval: properties.Duration(6*time.Hour, "sandbox.sticky.snapshot"),
+			// Substrate kills an actor still running 30 minutes after its worker is told to shut
+			// down; this leaves the rest of that to suspend the sandbox.
+			EvictionGrace: properties.Duration(15*time.Minute, "sandbox.sticky.eviction"),
+		}
 		// Each run's requests carry its organization's keys, which the credential provider in
 		// substrate's cluster fetches from this gavel by the run.
 		dispatcher.Keys = modelkeys.Store{DB: db}
@@ -103,6 +111,10 @@ func newSandboxDispatcher(ctx context.Context, opts DashboardOptions, db *gorm.D
 	}
 	return dispatcher, nil
 }
+
+// stickyInterval is how often serve looks after the sticky sandboxes: often enough to find one on
+// a worker that is shutting down well within the 30 minutes substrate gives it.
+const stickyInterval = time.Minute
 
 // sandboxSweepInterval is how often serve sweeps what runs left behind.
 const sandboxSweepInterval = 10 * time.Minute
@@ -164,7 +176,8 @@ func sweepSandbox(ctx context.Context, sweeper sandbox.Sweeper, lifetime time.Du
 }
 
 // orgTemplates gives each organization's runs their own copy of --substrate-template, at
-// --substrate-cpu and --substrate-memory unless a platform admin set the organization's size.
+// --substrate-cpu and --substrate-memory unless a platform admin set the organization's size,
+// running --sandbox-image, the runner of serve's release, when it is set.
 func orgTemplates(opts DashboardOptions, db *gorm.DB) (*sandbox.OrgTemplates, error) {
 	size, err := substrateSize(opts)
 	if err != nil {
@@ -174,7 +187,7 @@ func orgTemplates(opts DashboardOptions, db *gorm.DB) (*sandbox.OrgTemplates, er
 	if err != nil {
 		return nil, fmt.Errorf("--sandbox substrate: %w", err)
 	}
-	return &sandbox.OrgTemplates{DB: db, Client: client, Atespace: opts.SubstrateAtespace, Base: opts.SubstrateTemplate, Size: size}, nil
+	return &sandbox.OrgTemplates{DB: db, Client: client, Atespace: opts.SubstrateAtespace, Base: opts.SubstrateTemplate, Size: size, Image: opts.SandboxImage, Gavel: opts.SubstrateGavelName}, nil
 }
 
 // substrateSize is --substrate-cpu and --substrate-memory; a flag left empty is zero, which the

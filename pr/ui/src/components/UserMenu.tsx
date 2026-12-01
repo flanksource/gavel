@@ -1,20 +1,18 @@
-// Shows who is signed in: Clerk's org switcher (with model keys, and usage and budgets pages) and user
-// button (with an SSH keys page) in clerk mode, or a menu on the local `gavel login` identity in none
-// mode. Both user menus carry the Grabber help.
+// Shows who is signed in: Clerk's org switcher (whose "Manage organization" opens the organization
+// settings page) and user button (with SSH keys and commit identity pages) in clerk mode, or a menu on
+// the local `gavel login` identity in none mode. Both user menus carry the Grabber help.
 import { useState } from 'react';
 import { OrganizationSwitcher, UserButton } from '@clerk/react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, DropdownMenu } from '@flanksource/clicky-ui/components';
-import { UiChartBar, UiKey, UiSearch, UiUser } from '@flanksource/clicky-ui/icons';
+import { UiKey, UiSearch, UiUser } from '@flanksource/clicky-ui/icons';
 import { currentAuthMode } from '../query';
+import { CommitIdentityPanel } from './CommitIdentityPanel';
 import { ConnectGitHubButton } from './GitHubConnect';
 import { GrabberExtensionHelpModal, GRABBER_HELP_TITLE } from './GrabberExtensionHelp';
-import { ModelKeysPanel } from './ModelKeysPanel';
-import { OrgBudgets } from './OrgBudgets';
-import { OwnMeasuredUsage } from './platform/MeasuredUsagePanel';
 import { meQuery } from './oneShotQueries';
+import { settingsPath } from './OrganizationSettings';
 import { SSHKeysPanel } from './SSHKeysPanel';
-import { UsagePanel } from './UsagePanel';
 
 export function UserMenu() {
   const [grabberOpen, setGrabberOpen] = useState(false);
@@ -33,24 +31,21 @@ function ClerkUserMenu({ onGrabber }: { onGrabber: () => void }) {
   return (
     <div className="flex items-center gap-2">
       <ConnectGitHubButton />
-      <OrganizationSwitcher hidePersonal afterSelectOrganizationUrl="/">
-        <OrganizationSwitcher.OrganizationProfilePage label="Model keys" url="model-keys" labelIcon={<UiKey />}>
-          <ModelKeysPanel />
-        </OrganizationSwitcher.OrganizationProfilePage>
-        <OrganizationSwitcher.OrganizationProfilePage label="Usage and budgets" url="usage" labelIcon={<UiChartBar />}>
-          <div className="flex flex-col gap-6">
-            <UsagePanel />
-            <OwnMeasuredUsage />
-            <OrgBudgets />
-          </div>
-        </OrganizationSwitcher.OrganizationProfilePage>
-      </OrganizationSwitcher>
+      <OrganizationSwitcher
+        hidePersonal
+        afterSelectOrganizationUrl="/"
+        organizationProfileMode="navigation"
+        organizationProfileUrl={settingsPath}
+      />
       <UserButton>
         <UserButton.MenuItems>
           <UserButton.Action label="Grabber" labelIcon={<UiSearch />} onClick={onGrabber} />
         </UserButton.MenuItems>
         <UserButton.UserProfilePage label="SSH keys" url="ssh-keys" labelIcon={<UiKey />}>
           <SSHKeysPanel />
+        </UserButton.UserProfilePage>
+        <UserButton.UserProfilePage label="Commit identity" url="commit-identity" labelIcon={<UiUser />}>
+          <CommitIdentityPanel />
         </UserButton.UserProfilePage>
       </UserButton>
     </div>

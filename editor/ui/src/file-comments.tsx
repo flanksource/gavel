@@ -43,7 +43,6 @@ export type FileCommentsState = {
   comments?: FileReviewComments;
   missingProject?: MissingProject;
   createProject: (project: ProjectInput) => Promise<void>;
-  ampThread?: { send: (sessionId: string) => Promise<void>; close: () => void };
   /** The thread "Run new agent session…" was chosen for, while its dialog is open. */
   newSession?: {
     thread: string;
@@ -154,7 +153,6 @@ export function useFileComments({
   const [listing, setListing] = useState<Listing>(EMPTY_LISTING);
   const [missingProject, setMissingProject] = useState<MissingProject | undefined>(undefined);
   const [newSessionFor, setNewSessionFor] = useState<Comment | undefined>(undefined);
-  const [ampThreadFor, setAmpThreadFor] = useState<{ fileId: string; commentId: string }>();
   const generation = useRef(0);
   const pending = useRef<{ key: string; requestId: string; created?: NativeComment } | undefined>(undefined);
 
@@ -287,17 +285,7 @@ export function useFileComments({
   };
 
   const pageAgent = page.agent && { agent: page.agent, choice: page.choice, sessions, choose: page.choose, refresh: page.refresh };
-  const ampThread = ampThreadFor?.fileId === fileId ? {
-    close: () => setAmpThreadFor(undefined),
-    send: async (sessionId: string) => {
-      try {
-        await deliver(ampThreadFor.commentId, { kind: "session", sessionId });
-      } finally {
-        await refresh();
-      }
-    },
-  } : undefined;
-  return { createProject, ...(newSession ? { newSession } : {}), ...(ampThread ? { ampThread } : {}), ...(pageAgent ? { pageAgent } : {}), comments: {
+  return { createProject, ...(newSession ? { newSession } : {}), ...(pageAgent ? { pageAgent } : {}), comments: {
     items,
     anchoring: "patch",
     targets: { element: true, document: true, screenshot: true },
@@ -310,7 +298,6 @@ export function useFileComments({
       return sendToItems(comment, sessions, {
         send: (sessionId) => send(comment.id, sessionId),
         startNew: () => setNewSessionFor(comment),
-        chooseAmp: () => setAmpThreadFor({ fileId, commentId: comment.id }),
         ...(handOff ? { pageAgent: handOff } : {}),
       });
     },
@@ -329,9 +316,7 @@ export function useFileComments({
             </a>
           )}
           {run && <AgentRunChip run={run} />}
-          {run?.sessionId && (run.target?.channel === "amp-http"
-            ? <a href={`https://ampcode.com/threads/${encodeURIComponent(run.sessionId)}`} target="_blank" rel="noreferrer" className="text-xs underline">Open in Amp</a>
-            : run.state !== "error" && <SessionPreview sessionId={run.sessionId} />)}
+          {run?.sessionId && run.state !== "error" && <SessionPreview sessionId={run.sessionId} />}
         </div>
       );
     },

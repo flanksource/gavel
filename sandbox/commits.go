@@ -20,7 +20,8 @@ import (
 // RunBranchPrefix starts the name of every branch a run's commits go on.
 const RunBranchPrefix = "gavel/"
 
-// ErrBranchExists is a run branch that is already there: a run's branch is created once.
+// ErrBranchExists is a run branch that is already there: a run's branch is created once, and a
+// later run that continues on it moves it forward with ContinueRunBranch.
 var ErrBranchExists = errors.New("the branch already exists")
 
 // ErrNoRunBranch is a run whose commits are on no run branch.
@@ -29,29 +30,72 @@ var ErrNoRunBranch = errors.New("no run branch holds the run's commits")
 // ErrInvalidLeaveOut is a choice of files to leave out of a landing that can't be made.
 var ErrInvalidLeaveOut = errors.New("can't leave those files out")
 
-// RunBranch is the branch serve puts the commits of run, a sandbox run of todo, on.
+// RunBranch is the branch serve puts the commits of run, a sandbox run of todo, on. A later run of
+// todo that continues on it puts its commits there too.
 func RunBranch(todo, run uuid.UUID) string {
-	return RunBranchPrefix + todo.String()[:8] + "-" + run.String()[:8]
+	return runBranchesOf(todo) + run.String()[:8]
 }
 
-// RunBranchAt is the branch, of those todo's runs put their commits on in repo, whose tip is
-// head: a run's recorded head names its branch.
-func (s *Sources) RunBranchAt(ctx context.Context, repo Repo, todo uuid.UUID, head string) (string, error) {
+// RunBranchOf reports whether branch is one of todo's run branches.
+func RunBranchOf(todo uuid.UUID, branch string) bool {
+	return strings.HasPrefix(branch, runBranchesOf(todo))
+}
+
+// runBranchesOf starts the name of every run branch of todo.
+func runBranchesOf(todo uuid.UUID) string {
+	return RunBranchPrefix + todo.String()[:8] + "-"
+}
+
+// RunBranchTip is the commit branch, a run branch, is at in repo's git directory on serve as it was
+// last brought up to date.
+func (s *Sources) RunBranchTip(ctx context.Context, repo Repo, branch string) (string, error) {
+	if strings.HasPrefix(branch, "-") {
+		return "", fmt.Errorf("branch %q can't start with \"-\"", branch)
+	}
+	tip, err := runGit(ctx, nil, "-C", s.LocalGitDir(repo), "rev-parse", "--verify", "--quiet", "refs/heads/"+branch+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("branch %s of %s is gone, so a run can't continue on it: run the todo on a new branch", branch, repo.label())
+	}
+	return strings.TrimSpace(tip), nil
+}
+
+// RunBranchCarrying is the branch, of those todo's runs put their commits on in repo, that carries
+// head, a run's recorded head, and the branch's tip: the run's head itself, or a commit on top of
+// it, such as one taking files out of the branch's pull request. A branch whose tip is head is
+// preferred, and two that only carry it are ambiguous.
+func (s *Sources) RunBranchCarrying(ctx context.Context, repo Repo, todo uuid.UUID, head string) (string, string, error) {
+	if !commitSHA.MatchString(head) {
+		return "", "", fmt.Errorf("the run's head %q is not a commit SHA", head)
+	}
 	dir, err := s.sourceDir(ctx, repo)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	refs, err := runGit(ctx, nil, "-C", dir, "for-each-ref", "--format=%(objectname) %(refname:strip=2)",
-		"refs/heads/"+RunBranchPrefix+todo.String()[:8]+"-*")
+	refs, err := runGit(ctx, nil, "-C", dir, "for-each-ref", "--contains="+head, "--format=%(objectname) %(refname:strip=2)",
+		"refs/heads/"+runBranchesOf(todo)+"*")
 	if err != nil {
-		return "", fmt.Errorf("list the run branches of todo %s in %s: %w", todo, repo.label(), err)
+		return "", "", fmt.Errorf("list the run branches of todo %s in %s: %w", todo, repo.label(), err)
 	}
+	var carrying []string
 	for _, line := range strings.Split(strings.TrimSpace(refs), "\n") {
-		if sha, branch, ok := strings.Cut(line, " "); ok && sha == head {
-			return branch, nil
+		sha, branch, ok := strings.Cut(line, " ")
+		if !ok {
+			continue
 		}
+		if sha == head {
+			return branch, sha, nil
+		}
+		carrying = append(carrying, line)
 	}
-	return "", fmt.Errorf("%w: none of todo %s's branches in %s is at %s", ErrNoRunBranch, todo, repo.label(), head)
+	switch len(carrying) {
+	case 0:
+		return "", "", fmt.Errorf("%w: none of todo %s's branches in %s carries %s", ErrNoRunBranch, todo, repo.label(), head)
+	case 1:
+		sha, branch, _ := strings.Cut(carrying[0], " ")
+		return branch, sha, nil
+	default:
+		return "", "", fmt.Errorf("%w: todo %s's branches in %s that carry %s are %d, not one", ErrNoRunBranch, todo, repo.label(), head, len(carrying))
+	}
 }
 
 // CommitSubjects lists the subjects of the commits base..head in repo, oldest first.
@@ -75,17 +119,33 @@ func (s *Sources) CommitSubjects(ctx context.Context, repo Repo, base, head stri
 	return strings.Split(strings.TrimSpace(log), "\n"), nil
 }
 
+// ForkPoint is the commit head, a run branch's tip, left base, a branch of repo, at: where a pull
+// request from head to base starts, and so what the pull request carries is everything since.
+func (s *Sources) ForkPoint(ctx context.Context, repo Repo, base, head string) (string, error) {
+	for _, arg := range []string{base, head} {
+		if strings.HasPrefix(arg, "-") {
+			return "", fmt.Errorf("%q can't start with \"-\"", arg)
+		}
+	}
+	dir, err := s.sourceDir(ctx, repo)
+	if err != nil {
+		return "", err
+	}
+	fork, err := runGit(ctx, nil, "-C", dir, "merge-base", "refs/heads/"+base, head)
+	if err != nil {
+		return "", fmt.Errorf("find where %s left branch %s of %s: %w", head, base, repo.label(), err)
+	}
+	return strings.TrimSpace(fork), nil
+}
+
 // PublishRunBranch makes branch, a run's branch whose commits, up to sha, came back to repo's git
 // directory, the repository's own: a pushed repository's bare repository has it at sha, and a
 // GitHub repository's goes to GitHub, which mustn't have it yet. The mirror isn't refreshed
 // first, since a refresh prunes what GitHub doesn't have, which may be the branch; its commits
 // stay in the mirror either way, which is why sha is pushed rather than the branch.
 func (s *Sources) PublishRunBranch(ctx context.Context, repo Repo, branch, sha string) error {
-	if !strings.HasPrefix(branch, RunBranchPrefix) || strings.HasPrefix(branch, "-") {
-		return fmt.Errorf("a run's commits go on a %s branch, not %q", RunBranchPrefix, branch)
-	}
-	if !commitSHA.MatchString(sha) {
-		return fmt.Errorf("the run's head %q is not a commit SHA", sha)
+	if err := validRunBranch(branch, sha); err != nil {
+		return err
 	}
 	switch repo.Source {
 	case "push":
@@ -102,6 +162,54 @@ func (s *Sources) PublishRunBranch(ctx context.Context, repo Repo, branch, sha s
 	default:
 		return fmt.Errorf("repository %s has source %q, not push or github", repo.ID, repo.Source)
 	}
+}
+
+// ContinueRunBranch moves branch, a run's branch a later run continued on from from, forward to
+// sha, the later run's head, whose commits came back to repo's git directory on the branch: a
+// pushed repository's bare repository has it at sha, and a GitHub repository's is pushed from from
+// to sha, never over a branch that moved on GitHub since. A head that doesn't build on from is
+// refused: a run's branch only moves forward.
+func (s *Sources) ContinueRunBranch(ctx context.Context, repo Repo, branch, from, sha string) error {
+	if err := validRunBranch(branch, sha); err != nil {
+		return err
+	}
+	if !commitSHA.MatchString(from) {
+		return fmt.Errorf("the commit the run started from %q is not a commit SHA", from)
+	}
+	if from == sha {
+		return nil
+	}
+	dir := s.LocalGitDir(repo)
+	if _, err := runGit(ctx, nil, "-C", dir, "merge-base", "--is-ancestor", from, sha); err != nil {
+		return fmt.Errorf("branch %s of %s is at %s, and the run's head %s doesn't build on it: a run's branch only moves forward",
+			branch, repo.label(), from, sha)
+	}
+	switch repo.Source {
+	case "push":
+		if _, err := runGit(ctx, nil, "-C", dir, "update-ref", "refs/heads/"+branch, sha); err != nil {
+			return fmt.Errorf("put branch %s of %s at %s: %w", branch, repo.label(), sha, err)
+		}
+		return nil
+	case "github":
+		if err := s.moveBranch(ctx, repo, dir, branch, from, sha); err != nil {
+			return fmt.Errorf("move branch %s of %s on GitHub from %s to %s (if the branch moved on GitHub since the run started, run the todo on a new branch): %w",
+				branch, repo.label(), from, sha, err)
+		}
+		return nil
+	default:
+		return fmt.Errorf("repository %s has source %q, not push or github", repo.ID, repo.Source)
+	}
+}
+
+// validRunBranch refuses a branch that isn't a run's, or a head that isn't a commit SHA.
+func validRunBranch(branch, sha string) error {
+	if !strings.HasPrefix(branch, RunBranchPrefix) || strings.HasPrefix(branch, "-") {
+		return fmt.Errorf("a run's commits go on a %s branch, not %q", RunBranchPrefix, branch)
+	}
+	if !commitSHA.MatchString(sha) {
+		return fmt.Errorf("the run's head %q is not a commit SHA", sha)
+	}
+	return nil
 }
 
 // pushNewBranch creates branch at sha on GitHub, from source, repo's mirror. A branch GitHub has
@@ -128,9 +236,9 @@ func (s *Sources) pushNewBranch(ctx context.Context, repo Repo, source, branch, 
 }
 
 // LeaveOut adds a commit to branch, a GitHub repository's run branch at head, that puts paths
-// back as they were at base, the commit the run started at, so a landing from branch leaves them
-// out. Each path must be one the run changed, and at least one changed file must stay. It returns
-// the branch's new tip.
+// back as they were at base, the commit the branch's pull request starts from, so a landing from
+// branch leaves them out. Each path must be one the branch changed, and at least one changed file
+// must stay. It returns the branch's new tip.
 func (s *Sources) LeaveOut(ctx context.Context, repo Repo, branch, base, head string, paths []string) (string, error) {
 	for _, arg := range append([]string{branch, base, head}, paths...) {
 		if strings.HasPrefix(arg, "-") {
@@ -152,12 +260,12 @@ func (s *Sources) LeaveOut(ctx context.Context, repo Repo, branch, base, head st
 	leftOut := map[string]bool{}
 	for _, path := range paths {
 		if !slices.Contains(changed, path) {
-			return "", fmt.Errorf("%w: the run didn't change %s", ErrInvalidLeaveOut, path)
+			return "", fmt.Errorf("%w: the branch didn't change %s", ErrInvalidLeaveOut, path)
 		}
 		leftOut[path] = true
 	}
 	if len(leftOut) == len(changed) {
-		return "", fmt.Errorf("%w: that is every file the run changed, leaving nothing to land", ErrInvalidLeaveOut)
+		return "", fmt.Errorf("%w: that is every file the branch changed, leaving nothing to land", ErrInvalidLeaveOut)
 	}
 
 	index, err := os.MkdirTemp("", "gavel-leave-out-")

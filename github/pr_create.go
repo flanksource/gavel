@@ -1,3 +1,4 @@
+// Pull requests a branch is the head of: opening one, and finding the one already open.
 package github
 
 import (
@@ -5,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 
 	"github.com/flanksource/gavel/pr/model"
@@ -97,4 +99,48 @@ func CreatePR(opts Options, in model.CreatePRInput) (*model.CreatePRResult, erro
 	}
 	out.Base = base
 	return &out, nil
+}
+
+// OpenPRFrom is the open pull request whose head is branch of the resolved repo, or nil when none
+// is. GitHub keeps one open PR per head and base, and a run's branch lands to one base.
+func OpenPRFrom(opts Options, branch string) (*model.CreatePRResult, error) {
+	token, err := opts.token()
+	if err != nil {
+		return nil, err
+	}
+	repo, err := opts.resolveRepo()
+	if err != nil {
+		return nil, err
+	}
+	owner, _, _ := strings.Cut(repo, "/")
+	query := url.Values{"head": {owner + ":" + branch}, "state": {"open"}}
+	resp, err := newClient(token).R(context.Background()).Get(
+		fmt.Sprintf("%s/repos/%s/pulls?%s", githubAPIBase(), repo, query.Encode()),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list the open PRs from %s on %s: %w", branch, repo, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read the open PRs from %s on %s: %w", branch, repo, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("list the open PRs from %s on %s: HTTP %d: %s", branch, repo, resp.StatusCode, string(body))
+	}
+	var pulls []struct {
+		model.CreatePRResult
+		Base struct {
+			Ref string `json:"ref"`
+		} `json:"base"`
+	}
+	if err := json.Unmarshal(body, &pulls); err != nil {
+		return nil, fmt.Errorf("parse the open PRs from %s on %s: %w", branch, repo, err)
+	}
+	if len(pulls) == 0 {
+		return nil, nil
+	}
+	pr := pulls[0].CreatePRResult
+	pr.Base = pulls[0].Base.Ref
+	return &pr, nil
 }

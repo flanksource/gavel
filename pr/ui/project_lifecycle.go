@@ -48,6 +48,9 @@ type projectActionRequest struct {
 	// indexPatch replays a queued commit's staged snapshot on retry. It is
 	// never read from a request body.
 	indexPatch string
+	// Sandbox is the ID of the organization's sticky sandbox a hosted project's test or lint
+	// runs in, after the runs ahead of it there; empty runs it in an environment of its own.
+	Sandbox string `json:"sandbox,omitempty"`
 }
 
 type ProjectActionSchema struct {

@@ -8,12 +8,6 @@ import { captainSessionUrl } from '../todos/TodoSessionDetail';
 export function CommentSession({ run, session, local }: { run?: NativeAgentRun | undefined; session?: GavelAgentSession | undefined; local: boolean }) {
   const sessionId = run?.sessionId;
   if (!sessionId) return <p className="text-sm text-muted-foreground">{run?.state === 'queued' ? 'Waiting for the agent session to start…' : 'No agent session is linked to this thread.'}</p>;
-  if (run?.target?.channel === 'amp-http') return <div className="flex items-center gap-2">
-    <AgentIdentity label={session?.title ?? run.target.label} provider="amp" />
-    <Button asChild size="sm" variant="outline">
-      <a href={`https://ampcode.com/threads/${encodeURIComponent(sessionId)}`} target="_blank" rel="noreferrer">Open in Amp</a>
-    </Button>
-  </div>;
 
   return <div className="flex h-[min(30rem,60dvh)] min-h-0 flex-col gap-2">
     <div className="flex items-center justify-between gap-2">

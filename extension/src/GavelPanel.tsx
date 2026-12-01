@@ -5,7 +5,6 @@ import {
   CommentSidePanel,
   DensityProvider,
   DOCUMENT_ANCHOR,
-  Modal,
   Tabs,
   ThemeProvider,
   isUnresolved,
@@ -25,7 +24,6 @@ import { AgentPicker, type AgentPickerProps } from "../agents/AgentPicker";
 import { EnableCard, type PinnedTarget, type StartSessionRequest } from "../agents/EnableCard";
 import { commentPins } from "../comments/comment-pins";
 import { AgentRunActions } from "./AgentRunActions";
-import { AmpThreadField } from "./AmpThreadField";
 import { CommentDeliveryMenu, type DraftTarget } from "./CommentDeliveryMenu";
 import { CommentQueue, useCommentQueue } from "./CommentQueue";
 import { freshTarget, retryTarget, withEdits } from "./agent-retry";
@@ -48,7 +46,6 @@ import { PanelSettingsMenu, type AssignAllAction } from "./PanelSettingsMenu";
 import { pickerSessions } from "./picker-sessions";
 import { fetchRuntimeCatalog } from "./runtime-catalog";
 import { SessionTab, SessionTabLabel } from "./SessionTab";
-import { ampThreadUrl } from "./session-urls";
 import type { PanelTarget } from "./settings";
 import { useAdoptRunSession, useAgentSessions, useCommentAgent, useRuntimeCatalog } from "./useGavelAgents";
 import { GAVEL_COMMENT_CONFIG, useGavelComments, type GavelComments } from "./useGavelComments";
@@ -216,7 +213,6 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
     return freshTarget(runDelivery);
   });
   const retry = (comment: Comment, run: CommentAgentRun) => deliverTo(comment, () => {
-    if (run.target?.channel === "amp-http" && run.sessionId) return { kind: "session", sessionId: run.sessionId };
     if (!delivery) throw new Error("Choose an available delivery target in Settings");
     return retryTarget({ run, delivery });
   });
@@ -281,12 +277,10 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
   };
   const renderRunDetails = (comment: Comment) => {
     const run = comment.agentRun;
-    const ampURL = run?.target?.channel === "amp-http" ? ampThreadUrl(run.sessionId) : undefined;
     const capture = comments.comments.find(entry => entry.id === comment.id)?.element;
     return (
       <>
         {capture && <CommentCapture capture={capture} />}
-        {ampURL && <a href={ampURL} target="_blank" rel="noreferrer" className="text-xs underline">Open in Amp</a>}
         {run?.state === "error" && (
           <>
             <p role="alert" className="px-1 text-xs text-destructive">{run.error ?? "Agent hand-off failed without an error message."}</p>
@@ -295,7 +289,7 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
               {...(comment.status !== undefined ? { status: comment.status } : {})}
               busy={handingOff}
               onRetry={() => void retry(comment, run)}
-              {...(ampURL ? {} : { onRetryFresh: () => void sendFresh(comment) })}
+              onRetryFresh={() => void sendFresh(comment)}
             />
           </>
         )}
@@ -326,7 +320,6 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
   );
   // The thread whose Advanced… assignment is being chosen.
   const [advanced, setAdvanced] = useState<Comment>();
-  const [ampComment, setAmpComment] = useState<Comment>();
   const loadCatalog = useCallback(() => fetchRuntimeCatalog({ server: target.server }), [target.server]);
   const error = comments.error ?? bridge.error;
   const alerts = [error, deliveryError, queue.error, sessionsError, catalogError, pageAgent.error, targets?.error].filter((message): message is string => !!message);
@@ -372,17 +365,10 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
                 onSession: session => void deliverTo(comment, () => ({ kind: "session", sessionId: session.id })),
                 onNew: () => void sendFresh(comment),
                 onAdvanced: () => setAdvanced(comment),
-                onAmp: () => setAmpComment(comment),
               })}
             />
           )}
         </main>
-        {ampComment && <Modal open title="Send to Amp thread" onClose={() => setAmpComment(undefined)}>
-          <AmpThreadField label="Send comment" onChoose={sessionId => {
-            setAmpComment(undefined);
-            void deliverTo(ampComment, () => ({ kind: "session", sessionId }));
-          }} />
-        </Modal>}
         <RunAgentDialog
           open={advanced !== undefined}
           mode="assign"

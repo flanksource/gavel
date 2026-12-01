@@ -110,13 +110,6 @@ describe('dashboard comments', () => {
     expect(card.getByTestId('comment-edit-input').textContent).toBe(original);
   });
 
-  it('links an Amp delivery to Amp without mounting the transcript', () => {
-    const ampRun = { state: 'sent', sessionId: 'T-review', requestedAt: '2026-11-01T10:00:00Z', target: { label: 'Review', channel: 'amp-http' } };
-    render(<CommentSession run={ampRun} local />);
-    expect(screen.getByRole('link', { name: 'Open in Amp' }).getAttribute('href')).toBe('https://ampcode.com/threads/T-review');
-    expect(screen.queryByTestId('comment-session')).toBeNull();
-  });
-
   it('loads each project scope and continues through later pages', async () => {
     const fetcher = vi.fn((input: string) => {
       const url = new URL(input, 'http://localhost');

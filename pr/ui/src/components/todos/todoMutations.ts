@@ -281,9 +281,33 @@ export function useTodoLandMutation(dir: string, ref: string) {
     onSettled: () => Promise.all([
       invalidateTodoCaches(client, dir, ref),
       client.invalidateQueries({ queryKey: todoQueryKeys.sessionDetail(dir, ref) }),
+      client.invalidateQueries({ queryKey: todoQueryKeys.landPlan(dir, ref) }),
       client.invalidateQueries({ queryKey: queryKeys.projectGitSummary() }),
       client.invalidateQueries({ predicate: query => isProjectGitKey(query.queryKey) }),
     ]),
+  });
+}
+
+/**
+ * Take files out of the pull request open from a hosted todo's run branch:
+ * `POST /api/todos/pr/remove-files`, which puts them back on the branch as they
+ * were where it left its base. The landing plan, which lists the pull request's
+ * files, is refetched either way.
+ */
+export function useTodoRemovePRFilesMutation(dir: string, ref: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: ['todos', 'pr', 'remove-files', { dir: dir.trim(), ref }],
+    mutationFn: (paths: string[]) => todoMutationJSON<{ head: string }>(
+      '/api/todos/pr/remove-files',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ref, dir, paths }),
+      },
+      `Could not remove files from the pull request of todo ${ref}`,
+    ),
+    onSettled: () => client.invalidateQueries({ queryKey: todoQueryKeys.landPlan(dir, ref) }),
   });
 }
 

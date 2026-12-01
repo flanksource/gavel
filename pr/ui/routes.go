@@ -26,6 +26,7 @@ const (
 	viewTabSessions = "sessions"
 	viewTabRuns     = "runs"
 	viewTabPlatform = "platform"
+	viewTabSettings = "settings"
 )
 
 type routeRequest struct {
@@ -240,9 +241,9 @@ func parseRouteRequest(r *http.Request) (routeRequest, bool) {
 	// These are client-rendered SPA tabs
 	// with no server-side node path or export; accept them and any deeper
 	// selected-node segments so a hard load such as /projects/{project}/runs/{runId}
-	// serves the app.
+	// serves the app. Settings is the organization settings page, whose sections Clerk routes.
 	switch tabSeg {
-	case viewTabProjects, viewTabTodos, viewTabActivity, viewTabTasks, viewTabPrompts, viewTabSessions, viewTabRuns, viewTabComments, viewTabPlatform:
+	case viewTabProjects, viewTabTodos, viewTabActivity, viewTabTasks, viewTabPrompts, viewTabSessions, viewTabRuns, viewTabComments, viewTabPlatform, viewTabSettings:
 		req.Tab = tabSeg
 		return req, true
 	}

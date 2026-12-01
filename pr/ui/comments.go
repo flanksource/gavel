@@ -61,7 +61,7 @@ func OpenComments(ctx context.Context) (*comments.Service, error) {
 	options := comments.Options{Store: store, Access: access, Targets: access, Workflows: []comments.Workflow{comments.HumanReview(), comments.NativePR()}, Blobs: blobs, AttachmentLimit: 10 << 20, Providers: []comments.Provider{providers.GitHub{Resolve: commentGitHub}, providers.Azure{Resolve: commentAzure}}}
 	// Agent delivery reaches this machine's Captain sessions, so only the local tenant gets it.
 	if tenant.FromContext(ctx).IsLocal() {
-		if options.Delivery, err = agents.Delivery(agents.Options{Bridge: agents.Captain{}, Groups: store, Workdir: CommentWorkdir, Amp: agents.AmpFromEnvironment(), Repositories: CommentRepositories}); err != nil {
+		if options.Delivery, err = agents.Delivery(agents.Options{Bridge: agents.Captain{}, Groups: store, Workdir: CommentWorkdir}); err != nil {
 			return nil, err
 		}
 		catalog, err := projects.Shared(ctx)
@@ -111,11 +111,6 @@ func CommentWorkdir(ctx context.Context, t comments.Target) (string, error) {
 		return "", fmt.Errorf("%w: project %q has no local directory for an agent session to run in", comments.ErrNoWorkdir, project.Name)
 	}
 	return projects.CanonicalPath(project.Dir)
-}
-
-func CommentRepositories(ctx context.Context, scope string) ([]string, error) {
-	project, err := commentProject(ctx, scope)
-	return project.Repos, err
 }
 
 var _ comments.TargetSources = CommentAccess{}
