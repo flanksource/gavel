@@ -10,6 +10,9 @@ type RunEvent struct {
 	Source  string    `json:"source"`
 	Kind    string    `json:"kind"`
 	Message string    `json:"message"`
+	// Data are the event's details, such as the environment's name or the worker it was placed on;
+	// nil for an event that has none.
+	Data map[string]any `json:"data,omitempty"`
 }
 
 // RunPhase is the status a run of backend, recorded as status, is shown with, from its events:

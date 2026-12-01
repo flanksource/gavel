@@ -88,6 +88,9 @@ func (e *environment) ProvidesEgressProxy() bool { return true }
 func (e *environment) RunRemote(ctx context.Context, in promptrun.Input, started func(api.Spec) error) (promptrun.Result, error) {
 	e.in = in
 	e.deadline, _ = ctx.Deadline()
+	require.NotNil(e.t, in.OnEnvironmentEvent, "the run is given somewhere to report its environment's events")
+	in.OnEnvironmentEvent(promptrun.EnvironmentEvent{Kind: "created", Message: "created environment " + e.selection.Options["environment"].(string),
+		Data: map[string]any{"environment": e.selection.Options["environment"]}})
 	require.NoError(e.t, started(in.Resolved.Spec))
 	_, err := io.WriteString(in.EnvironmentOutput, "the environment's output\n")
 	require.NoError(e.t, err)
@@ -428,6 +431,22 @@ func TestSubstrateRunnerRecordsAFailedRun(t *testing.T) {
 	var status string
 	require.NoError(t, hosted.runner.Dispatcher.DB.Raw(`SELECT status FROM sandbox_runs WHERE org_id = ?`, hosted.org).Scan(&status).Error)
 	assert.Equal(t, "failed", status)
+}
+
+func TestSubstrateRunnerRecordsWhatHappensToTheRunsEnvironment(t *testing.T) {
+	env := &environment{t: t}
+	hosted := newHostedRun(t, env)
+
+	_, err := hosted.runner.Run(t.Context(), step())
+	require.NoError(t, err)
+	var events []struct{ ID, Source, Kind, Message, Data string }
+	require.NoError(t, hosted.runner.Dispatcher.DB.Raw(`SELECT run.id, e.source, e.kind, e.message, e.data::text AS data
+		FROM sandbox_run_events AS e JOIN sandbox_runs AS run ON run.id = e.run_id
+		WHERE run.org_id = ? AND e.data IS NOT NULL`, hosted.org).Scan(&events).Error)
+	require.Len(t, events, 1)
+	environment := sandbox.JobName(uuid.MustParse(events[0].ID))
+	assert.Equal(t, []string{"gavel", "created", "created environment " + environment}, []string{events[0].Source, events[0].Kind, events[0].Message})
+	assert.JSONEq(t, `{"environment":"`+environment+`"}`, events[0].Data)
 }
 
 // runAPIFor stands in for serve's run API: it answers a run's PR status with the run its token is

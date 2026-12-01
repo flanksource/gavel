@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/captain/pkg/promptrun/remoterun"
 	"github.com/flanksource/captain/pkg/sandbox/substraterun"
 	"github.com/flanksource/captain/pkg/substrate"
@@ -244,6 +245,38 @@ func TestSubstrateWarnsWhenAFinishedJobsEnvironmentIsNotDeleted(t *testing.T) {
 	assert.Equal(t, 0, result.ExitCode)
 	assert.Contains(t, logged.String(), "ended, but deleting its environment failed, so it is left behind until it is deleted by hand: "+
 		"delete substrate environment ate-env/gavel-run-"+run.String()+": rpc error: code = Internal desc = object-store plugin upload failed")
+}
+
+func TestSubstrateReportsWhatHappensToAJobsEnvironment(t *testing.T) {
+	run := uuid.New()
+	_, executor, _ := startSubstrate(t, (&fakeRunAPI{}).handler())
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	var mu sync.Mutex
+	var reported []promptrun.EnvironmentEvent
+	job := testJob(t, run, "0")
+	job.OnEnvironmentEvent = func(event promptrun.EnvironmentEvent) {
+		mu.Lock()
+		defer mu.Unlock()
+		reported = append(reported, event)
+	}
+
+	handle, err := executor.Submit(ctx, job)
+	require.NoError(t, err)
+	_, err = handle.Wait(ctx)
+	require.NoError(t, err)
+
+	mu.Lock()
+	defer mu.Unlock()
+	var kinds []string
+	for _, event := range reported {
+		kinds = append(kinds, event.Kind)
+	}
+	require.NotEmpty(t, kinds)
+	assert.Equal(t, "created", kinds[0], "the environment is created first: %v", kinds)
+	assert.Equal(t, "gavel-run-"+run.String(), reported[0].Data["environment"])
+	assert.Contains(t, kinds, "workspace", "the job's checkout is written into it")
+	assert.Equal(t, "deleted", kinds[len(kinds)-1], "and it is deleted once the job ends: %v", kinds)
 }
 
 func TestSubstrateCreatesAJobsEnvironmentFromTheTemplateItNames(t *testing.T) {
