@@ -52,3 +52,9 @@ export function todoVisibilityVisible(mode: AuthMode): boolean {
 export function runtimeChoiceVisible(mode: AuthMode): boolean {
   return mode !== 'clerk';
 }
+
+// sandboxRunsVisible reports whether a todo's sandbox runs are shown. Only a hosted org's runs
+// execute in sandboxes.
+export function sandboxRunsVisible(mode: AuthMode): boolean {
+  return mode === 'clerk';
+}

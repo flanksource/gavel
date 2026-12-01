@@ -97,6 +97,26 @@ describe('RunsView', () => {
     expect(await screen.findByText(/sandbox run run-agent has no stored log/)).toBeTruthy();
   });
 
+  it('shows a picked event\'s details, such as the environment and worker it names', async () => {
+    runs = [{
+      ...pushCheck,
+      events: [
+        { at: '2026-10-22T10:00:00Z', source: 'gavel', kind: 'queued', message: 'queued' },
+        { at: '2026-10-22T10:00:02Z', source: 'substrate', kind: 'assigned', message: 'placed on worker worker-a in pool default on node node-1 (actor running)',
+          data: { worker: 'worker-a', node: 'node-1', workerPod: 'worker-a-0' } },
+      ],
+    }];
+    renderRuns({ selectedId: 'run-push' });
+
+    const chain = await screen.findByRole('list', { name: 'Run events' });
+    fireEvent.click(within(chain).getByRole('button', { name: /assigned/ }));
+    const details = await screen.findByRole('region', { name: 'assigned details' });
+    expect(details.textContent).toContain('worker-a-0');
+    expect(details.textContent).toContain('node-1');
+    fireEvent.click(within(chain).getByRole('button', { name: /queued/ }));
+    expect(screen.queryByRole('region', { name: 'queued details' }), 'an event without details shows none').toBeNull();
+  });
+
   it('says when the organization has no runs yet', async () => {
     runs = [];
     renderRuns();
