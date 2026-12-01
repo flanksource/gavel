@@ -104,9 +104,9 @@ var _ = Describe("runDiffStats", func() {
 		overviews := []captaindb.PromptRunOverview{overview(run, &api.WorktreeState{Repo: "/workspace/src", Setup: setup, Head: head})}
 		want := map[string]gavelgit.DiffStat{issue.String(): {Commits: 1, Files: 1, Adds: 2}}
 
-		Expect(hostedRunDiffStats(repo, links, overviews, nil)).To(Equal(want))
+		Expect(hostedRunDiffStats(tracked.ctx, repo, links, overviews, nil)).To(Equal(want))
 		withoutGit()
-		Expect(hostedRunDiffStats(repo, links, overviews, nil)).To(Equal(want), "a range's footprint never changes")
+		Expect(hostedRunDiffStats(tracked.ctx, repo, links, overviews, nil)).To(Equal(want), "a range's footprint never changes")
 	})
 
 	It("gives no stats to an issue whose runs recorded no worktree range", func() {

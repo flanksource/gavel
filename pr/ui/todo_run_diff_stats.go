@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"sync"
 
 	"github.com/flanksource/captain/pkg/api"
 	captaindb "github.com/flanksource/captain/pkg/database"
+	commonsgit "github.com/flanksource/commons-db/git"
 	"github.com/flanksource/commons/logger"
 	gavelgit "github.com/flanksource/gavel/git"
 	"github.com/flanksource/gavel/git/gitstate"
@@ -58,7 +60,7 @@ func (s *Server) runDiffStats(ctx context.Context, provider todos.Provider, host
 		return nil, fmt.Errorf("load run landings for diff stats: %w", err)
 	}
 	if hosted != nil {
-		return hostedRunDiffStats(s.workspaces.Sources.LocalGitDir(hosted.Repo), links, overviews, landings)
+		return hostedRunDiffStats(ctx, s.workspaces.Sources.LocalGitDir(hosted.Repo), links, overviews, landings)
 	}
 	tracker, err := s.context().GitTracker()
 	if err != nil {
@@ -84,19 +86,20 @@ func (s *Server) todoDiffStats(ctx context.Context, provider todos.Provider, sou
 // back there, while its worktree recorded the sandbox's own path. A range's
 // footprint never changes, so each is measured once per process.
 func hostedRunDiffStats(
+	ctx context.Context,
 	dir string,
 	links map[uuid.UUID][]native.PromptRunLink,
 	overviews []captaindb.PromptRunOverview,
 	landings map[uuid.UUID]native.RunLanding,
 ) (map[string]gavelgit.DiffStat, error) {
-	byRepo, err := runRanges(links, overviews, landings, dir)
+	byRepo, err := runRanges(links, overviews, landings, dir, hostedLandedBase(ctx))
 	if err != nil {
 		return nil, err
 	}
 	stats := map[string]gavelgit.DiffStat{}
 	for _, ranges := range byRepo {
 		for _, r := range ranges {
-			stat, err := hostedRangeStat(dir, r.key)
+			stat, err := hostedRangeStat(ctx, dir, r.key)
 			if err != nil {
 				return nil, fmt.Errorf("diff stats for todo %s (%s): %w", r.issue, r.branch, err)
 			}
@@ -115,17 +118,33 @@ type hostedRangeKey struct {
 	key gitstate.RangeKey
 }
 
-func hostedRangeStat(dir string, key gitstate.RangeKey) (gavelgit.DiffStat, error) {
+// hostedRangeStat is the footprint of key in serve's repository at dir: the commits, files and lines
+// head added since it left base, none when it has nothing base lacks.
+func hostedRangeStat(ctx context.Context, dir string, key gitstate.RangeKey) (gavelgit.DiffStat, error) {
 	memo := hostedRangeKey{dir: dir, key: key}
 	if stat, ok := hostedRangeStats.Load(memo); ok {
 		return stat.(gavelgit.DiffStat), nil
 	}
-	compared, err := gavelgit.CompareRange(dir, key.Base, key.Head)
+	for _, sha := range []string{key.Base, key.Head} {
+		if !gavelgit.IsValidCommitHash(sha) {
+			return gavelgit.DiffStat{}, fmt.Errorf("invalid commit hash %q", sha)
+		}
+	}
+	bare := &commonsgit.Bare{Dir: dir}
+	compared, err := bare.Compare(ctx, key.Base, key.Head)
 	if err != nil {
 		return gavelgit.DiffStat{}, err
 	}
-	hostedRangeStats.Store(memo, compared.Diff)
-	return compared.Diff, nil
+	stat := gavelgit.DiffStat{}
+	if compared.Ahead > 0 {
+		footprint, err := bare.RangeStat(ctx, compared.MergeBase, key.Head)
+		if err != nil {
+			return gavelgit.DiffStat{}, err
+		}
+		stat = gavelgit.DiffStat{Commits: footprint.Commits, Files: footprint.Files, Adds: footprint.Adds, Dels: footprint.Dels}
+	}
+	hostedRangeStats.Store(memo, stat)
+	return stat, nil
 }
 
 // issueRange is the range an issue's diff footprint is measured over.
@@ -156,7 +175,7 @@ func computeRunDiffStats(
 	overviews []captaindb.PromptRunOverview,
 	landings map[uuid.UUID]native.RunLanding,
 ) (map[string]gavelgit.DiffStat, error) {
-	byRepo, err := runRanges(links, overviews, landings, "")
+	byRepo, err := runRanges(links, overviews, landings, "", landedBase)
 	if err != nil {
 		return nil, err
 	}
@@ -170,12 +189,14 @@ func computeRunDiffStats(
 }
 
 // runRanges resolves every issue's run range, grouped by repository: the one
-// each run recorded, or repoDir when it is set.
+// each run recorded, or repoDir when it is set. A landed run's range starts
+// where base says its landing does.
 func runRanges(
 	links map[uuid.UUID][]native.PromptRunLink,
 	overviews []captaindb.PromptRunOverview,
 	landings map[uuid.UUID]native.RunLanding,
 	repoDir string,
+	base landedBaseFunc,
 ) (map[string][]issueRange, error) {
 	workspaces := make(map[uuid.UUID]*api.WorkspaceRecord, len(overviews))
 	for index := range overviews {
@@ -200,14 +221,14 @@ func runRanges(
 		}
 		key := gitstate.RangeKey{Base: worktree.Setup, Head: worktree.Head}
 		if landed {
-			base, err := landedBase(repo, landing.LandedSHA, landing.CommitCount)
+			from, err := base(repo, landing.LandedSHA, landing.CommitCount)
 			if errors.Is(err, gavelgit.ErrCommitNotFound) {
 				continue
 			}
 			if err != nil {
 				return nil, fmt.Errorf("diff stats for todo %s (%s): %w", issueID, worktree.Branch, err)
 			}
-			key = gitstate.RangeKey{Base: base, Head: landing.LandedSHA}
+			key = gitstate.RangeKey{Base: from, Head: landing.LandedSHA}
 		}
 		byRepo[repo] = append(byRepo[repo], issueRange{issue: issueID, branch: worktree.Branch, key: key})
 	}
@@ -252,12 +273,42 @@ type landedBaseKey struct {
 	n         int
 }
 
+// landedBaseFunc is where a landing of n commits ending at tip starts in the repository at repo:
+// tip~n, or gavelgit.ErrCommitNotFound when the repository doesn't have tip.
+type landedBaseFunc func(repo, tip string, n int) (string, error)
+
+// landedBase is a local checkout's landedBaseFunc.
 func landedBase(repo, tip string, n int) (string, error) {
+	return memoLandedBase(repo, tip, n, gavelgit.LandedBase)
+}
+
+// hostedLandedBase is the landedBaseFunc of serve's own repositories, read through commons-db.
+func hostedLandedBase(ctx context.Context) landedBaseFunc {
+	return func(repo, tip string, n int) (string, error) {
+		return memoLandedBase(repo, tip, n, func(repo, tip string, n int) (string, error) {
+			if !gavelgit.IsValidCommitHash(tip) {
+				return "", fmt.Errorf("invalid commit hash %q", tip)
+			}
+			if n < 1 {
+				return "", fmt.Errorf("landed diff of %s needs at least one commit, got %d", tip, n)
+			}
+			bare := &commonsgit.Bare{Dir: repo}
+			if _, err := bare.Resolve(ctx, tip); errors.Is(err, commonsgit.ErrRevisionNotFound) {
+				return "", fmt.Errorf("%w: %s in %s", gavelgit.ErrCommitNotFound, tip, repo)
+			} else if err != nil {
+				return "", err
+			}
+			return bare.Resolve(ctx, tip+"~"+strconv.Itoa(n))
+		})
+	}
+}
+
+func memoLandedBase(repo, tip string, n int, resolve landedBaseFunc) (string, error) {
 	key := landedBaseKey{repo: repo, tip: tip, n: n}
 	if base, ok := landedBases.Load(key); ok {
 		return base.(string), nil
 	}
-	base, err := gavelgit.LandedBase(repo, tip, n)
+	base, err := resolve(repo, tip, n)
 	if err != nil {
 		return "", err
 	}
