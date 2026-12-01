@@ -107,7 +107,8 @@ func newHostedLanding(t *testing.T) *hostedLanding {
 	t.Setenv("GITHUB_API_URL", api.URL)
 
 	h.dataDir = t.TempDir()
-	srv := &Server{ghOpts: github.Options{TokenSource: func() (string, error) { return "ghs_app", nil }}, githubCache: store}
+	// As serve gives each organization, its GitHub calls use its own cache, never the shared one.
+	srv := &Server{ghOpts: github.Options{TokenSource: func() (string, error) { return "ghs_app", nil }, Cache: store.ForOrg(org)}, githubCache: store}
 	srv.SetOrg(org, db)
 	srv.SetHostedMode(true)
 	srv.SetHostedWorkspaces(HostedWorkspaces{DB: db, Sources: &sandbox.Sources{
@@ -454,7 +455,8 @@ func TestHostedPRLinksReadThroughTheOrgsApp(t *testing.T) {
 	}))
 	t.Cleanup(api.Close)
 	t.Setenv("GITHUB_API_URL", api.URL)
-	srv := &Server{ghOpts: github.Options{TokenSource: func() (string, error) { return "ghs_app", nil }}, githubCache: store}
+	// As serve gives each organization, its GitHub calls use its own cache, never the shared one.
+	srv := &Server{ghOpts: github.Options{TokenSource: func() (string, error) { return "ghs_app", nil }, Cache: store.ForOrg(org)}, githubCache: store}
 	srv.SetOrg(org, db)
 	srv.SetHostedMode(true)
 	srv.SetHostedWorkspaces(HostedWorkspaces{DB: db, Sources: &sandbox.Sources{DataDir: dataDir}})
