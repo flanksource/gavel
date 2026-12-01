@@ -6,7 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
+
+	commonsgit "github.com/flanksource/commons-db/git"
 )
 
 // ErrUnknownBranch is a branch name that doesn't name one of the repository's branches.
@@ -24,29 +25,33 @@ func (s *Sources) Branches(ctx context.Context, repo Repo) (Branches, error) {
 	if err != nil {
 		return Branches{}, err
 	}
-	out, err := runGit(ctx, nil, "-C", dir, "for-each-ref", "--sort=refname", "--format=%(refname:strip=2)", "refs/heads")
+	bare := &commonsgit.Bare{Dir: dir}
+	names, err := bare.Branches(ctx)
 	if err != nil {
 		return Branches{}, fmt.Errorf("list the branches of %s: %w", repo.label(), err)
 	}
-	branches := Branches{Names: strings.Fields(out)}
-	if head, err := runGit(ctx, nil, "-C", dir, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
-		branches.Default = strings.TrimSpace(head)
+	branches := Branches{Names: names}
+	if branches.Names == nil {
+		branches.Names = []string{}
+	}
+	if head, err := bare.DefaultBranch(ctx); err == nil {
+		branches.Default = head
 	}
 	return branches, nil
 }
 
 // BranchCommit is the commit repo's branch is at.
 func (s *Sources) BranchCommit(ctx context.Context, repo Repo, branch string) (string, error) {
-	if _, err := runGit(ctx, nil, "check-ref-format", "--branch", branch); err != nil || strings.HasPrefix(branch, "-") {
+	if err := commonsgit.ValidateBranchName(branch); err != nil {
 		return "", fmt.Errorf("%w %q: not a valid branch name", ErrUnknownBranch, branch)
 	}
 	dir, err := s.sourceDir(ctx, repo)
 	if err != nil {
 		return "", err
 	}
-	sha, err := runGit(ctx, nil, "-C", dir, "rev-parse", "--verify", "--quiet", "--end-of-options", "refs/heads/"+branch+"^{commit}")
+	sha, err := (&commonsgit.Bare{Dir: dir}).Resolve(ctx, "refs/heads/"+branch)
 	if err != nil {
 		return "", fmt.Errorf("%w %q: %s has no such branch", ErrUnknownBranch, branch, repo.label())
 	}
-	return strings.TrimSpace(sha), nil
+	return sha, nil
 }

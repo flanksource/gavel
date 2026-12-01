@@ -7,13 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
-	"github.com/flanksource/gavel/internal/safefs"
+	commonsgit "github.com/flanksource/commons-db/git"
 	"github.com/google/uuid"
 )
 
@@ -52,11 +50,11 @@ func (s *Sources) RunBranchTip(ctx context.Context, repo Repo, branch string) (s
 	if strings.HasPrefix(branch, "-") {
 		return "", fmt.Errorf("branch %q can't start with \"-\"", branch)
 	}
-	tip, err := runGit(ctx, nil, "-C", s.LocalGitDir(repo), "rev-parse", "--verify", "--quiet", "refs/heads/"+branch+"^{commit}")
+	tip, err := (&commonsgit.Bare{Dir: s.LocalGitDir(repo)}).Resolve(ctx, "refs/heads/"+branch)
 	if err != nil {
 		return "", fmt.Errorf("branch %s of %s is gone, so a run can't continue on it: run the todo on a new branch", branch, repo.label())
 	}
-	return strings.TrimSpace(tip), nil
+	return tip, nil
 }
 
 // RunBranchCarrying is the branch, of those todo's runs put their commits on in repo, that carries
@@ -71,28 +69,21 @@ func (s *Sources) RunBranchCarrying(ctx context.Context, repo Repo, todo uuid.UU
 	if err != nil {
 		return "", "", err
 	}
-	refs, err := runGit(ctx, nil, "-C", dir, "for-each-ref", "--contains="+head, "--format=%(objectname) %(refname:strip=2)",
-		"refs/heads/"+runBranchesOf(todo)+"*")
+	refs, err := (&commonsgit.Bare{Dir: dir}).BranchesContaining(ctx, head, "refs/heads/"+runBranchesOf(todo)+"*")
 	if err != nil {
 		return "", "", fmt.Errorf("list the run branches of todo %s in %s: %w", todo, repo.label(), err)
 	}
-	var carrying []string
-	for _, line := range strings.Split(strings.TrimSpace(refs), "\n") {
-		sha, branch, ok := strings.Cut(line, " ")
-		if !ok {
-			continue
+	for _, ref := range refs {
+		if ref.SHA == head {
+			return ref.Name, ref.SHA, nil
 		}
-		if sha == head {
-			return branch, sha, nil
-		}
-		carrying = append(carrying, line)
 	}
+	carrying := refs
 	switch len(carrying) {
 	case 0:
 		return "", "", fmt.Errorf("%w: none of todo %s's branches in %s carries %s", ErrNoRunBranch, todo, repo.label(), head)
 	case 1:
-		sha, branch, _ := strings.Cut(carrying[0], " ")
-		return branch, sha, nil
+		return carrying[0].Name, carrying[0].SHA, nil
 	default:
 		return "", "", fmt.Errorf("%w: todo %s's branches in %s that carry %s are %d, not one", ErrNoRunBranch, todo, repo.label(), head, len(carrying))
 	}
@@ -109,14 +100,11 @@ func (s *Sources) CommitSubjects(ctx context.Context, repo Repo, base, head stri
 	if err != nil {
 		return nil, err
 	}
-	log, err := runGit(ctx, nil, "-C", dir, "log", "--reverse", "--format=%s", base+".."+head, "--")
+	subjects, err := (&commonsgit.Bare{Dir: dir}).Subjects(ctx, base, head)
 	if err != nil {
 		return nil, fmt.Errorf("list the commits %s..%s of %s: %w", base, head, repo.label(), err)
 	}
-	if strings.TrimSpace(log) == "" {
-		return nil, nil
-	}
-	return strings.Split(strings.TrimSpace(log), "\n"), nil
+	return subjects, nil
 }
 
 // ForkPoint is the commit head, a run branch's tip, left base, a branch of repo, at: where a pull
@@ -131,11 +119,11 @@ func (s *Sources) ForkPoint(ctx context.Context, repo Repo, base, head string) (
 	if err != nil {
 		return "", err
 	}
-	fork, err := runGit(ctx, nil, "-C", dir, "merge-base", "refs/heads/"+base, head)
+	fork, err := (&commonsgit.Bare{Dir: dir}).MergeBase(ctx, "refs/heads/"+base, head)
 	if err != nil {
 		return "", fmt.Errorf("find where %s left branch %s of %s: %w", head, base, repo.label(), err)
 	}
-	return strings.TrimSpace(fork), nil
+	return fork, nil
 }
 
 // PublishRunBranch makes branch, a run's branch whose commits, up to sha, came back to repo's git
@@ -153,7 +141,7 @@ func (s *Sources) PublishRunBranch(ctx context.Context, repo Repo, branch, sha s
 		if err != nil {
 			return err
 		}
-		if _, err := runGit(ctx, nil, "-C", dir, "update-ref", "refs/heads/"+branch, sha); err != nil {
+		if err := (&commonsgit.Bare{Dir: dir}).UpdateRef(ctx, "refs/heads/"+branch, sha); err != nil {
 			return fmt.Errorf("put branch %s of %s at %s: %w", branch, repo.label(), sha, err)
 		}
 		return nil
@@ -180,13 +168,14 @@ func (s *Sources) ContinueRunBranch(ctx context.Context, repo Repo, branch, from
 		return nil
 	}
 	dir := s.LocalGitDir(repo)
-	if _, err := runGit(ctx, nil, "-C", dir, "merge-base", "--is-ancestor", from, sha); err != nil {
+	bare := &commonsgit.Bare{Dir: dir}
+	if builds, err := bare.IsAncestor(ctx, from, sha); err != nil || !builds {
 		return fmt.Errorf("branch %s of %s is at %s, and the run's head %s doesn't build on it: a run's branch only moves forward",
 			branch, repo.label(), from, sha)
 	}
 	switch repo.Source {
 	case "push":
-		if _, err := runGit(ctx, nil, "-C", dir, "update-ref", "refs/heads/"+branch, sha); err != nil {
+		if err := bare.UpdateRef(ctx, "refs/heads/"+branch, sha); err != nil {
 			return fmt.Errorf("put branch %s of %s at %s: %w", branch, repo.label(), sha, err)
 		}
 		return nil
@@ -215,21 +204,15 @@ func validRunBranch(branch, sha string) error {
 // pushNewBranch creates branch at sha on GitHub, from source, repo's mirror. A branch GitHub has
 // already is never moved: it's ErrBranchExists.
 func (s *Sources) pushNewBranch(ctx context.Context, repo Repo, source, branch, sha string) error {
-	header, err := s.authHeader(ctx, repo)
+	remote, err := s.remote(ctx, repo, s.githubURL(repo))
 	if err != nil {
 		return err
 	}
-	existing, err := runGit(ctx, nil, "-c", header, "ls-remote", s.githubURL(repo), "refs/heads/"+branch)
-	if err != nil {
-		return fmt.Errorf("look for branch %s of %s on GitHub: %w", branch, repo.label(), err)
-	}
-	if strings.TrimSpace(existing) != "" {
+	err = (&commonsgit.Bare{Dir: source}).CreateBranch(ctx, remote, branch, sha)
+	if errors.Is(err, commonsgit.ErrBranchExists) {
 		return fmt.Errorf("create branch %s of %s on GitHub: %w", branch, repo.label(), ErrBranchExists)
 	}
-	// The mirror's origin pushes everything; this pushes the one branch, to its URL. The lease
-	// refuses a branch created since the check above.
-	if _, err := runGit(ctx, nil, "-c", header, "-C", source, "push", "--quiet",
-		"--force-with-lease=refs/heads/"+branch+":", s.githubURL(repo), sha+":refs/heads/"+branch); err != nil {
+	if err != nil {
 		return fmt.Errorf("create branch %s of %s on GitHub: %w", branch, repo.label(), err)
 	}
 	return nil
@@ -252,11 +235,11 @@ func (s *Sources) LeaveOut(ctx context.Context, repo Repo, branch, base, head st
 	if err != nil {
 		return "", err
 	}
-	diff, err := runGit(ctx, nil, "-C", dir, "diff", "--name-only", "-z", "--no-renames", base, head, "--")
+	bare := &commonsgit.Bare{Dir: dir}
+	changed, err := bare.ChangedPaths(ctx, base, head)
 	if err != nil {
 		return "", fmt.Errorf("list the files run %s..%s of %s changed: %w", base, head, repo.label(), err)
 	}
-	changed := strings.Split(strings.TrimSuffix(diff, "\x00"), "\x00")
 	leftOut := map[string]bool{}
 	for _, path := range paths {
 		if !slices.Contains(changed, path) {
@@ -267,43 +250,10 @@ func (s *Sources) LeaveOut(ctx context.Context, repo Repo, branch, base, head st
 	if len(leftOut) == len(changed) {
 		return "", fmt.Errorf("%w: that is every file the branch changed, leaving nothing to land", ErrInvalidLeaveOut)
 	}
-
-	index, err := os.MkdirTemp("", "gavel-leave-out-")
-	if err != nil {
-		return "", fmt.Errorf("make an index to leave out files: %w", err)
-	}
-	defer safefs.SafeRemove(index, safefs.RemoveContext{AllowedRoot: os.TempDir()}) //nolint:errcheck
-	// update-index refuses to run without a work tree; an empty one is never read.
-	env := []string{"GIT_INDEX_FILE=" + filepath.Join(index, "index"), "GIT_WORK_TREE=" + index}
-	git := func(args ...string) (string, error) {
-		out, err := runGitEnv(ctx, env, nil, append([]string{"-C", dir}, args...)...)
-		return strings.TrimSpace(out), err
-	}
-	if _, err := git("read-tree", head); err != nil {
-		return "", fmt.Errorf("read the tree of %s: %w", head, err)
-	}
-	for _, path := range paths {
-		entry, err := git("ls-tree", base, "--", path)
-		if err != nil {
-			return "", fmt.Errorf("read %s at %s: %w", path, base, err)
-		}
-		if entry == "" {
-			_, err = git("update-index", "--force-remove", "--", path)
-		} else {
-			// "<mode> blob <object>\t<path>"
-			fields := strings.Fields(entry)
-			_, err = git("update-index", "--add", "--cacheinfo", fields[0]+","+fields[2]+","+path)
-		}
-		if err != nil {
-			return "", fmt.Errorf("put %s back as it was at %s: %w", path, base, err)
-		}
-	}
-	tree, err := git("write-tree")
-	if err != nil {
-		return "", fmt.Errorf("write the tree leaving out %s: %w", strings.Join(paths, ", "), err)
-	}
-	tip, err := git("-c", "user.name=gavel", "-c", "user.email=gavel@gavel.invalid",
-		"commit-tree", tree, "-p", head, "-m", "Leave out "+strings.Join(paths, ", "))
+	tip, err := bare.Restore(ctx, commonsgit.RestoreOptions{
+		Head: head, Base: base, Paths: paths, Message: "Leave out " + strings.Join(paths, ", "),
+		Author: commonsgit.Signature{Name: "gavel", Email: "gavel@gavel.invalid"},
+	})
 	if err != nil {
 		return "", fmt.Errorf("commit leaving out %s: %w", strings.Join(paths, ", "), err)
 	}
@@ -333,15 +283,13 @@ func (s *Sources) ResetRunBranch(ctx context.Context, repo Repo, branch, tip, he
 }
 
 // moveBranch pushes branch of repo on GitHub from one commit to another, from dir, the
-// repository's mirror. The lease refuses a branch that isn't at from.
+// repository's mirror. A branch that isn't at from is left where it is.
 func (s *Sources) moveBranch(ctx context.Context, repo Repo, dir, branch, from, to string) error {
-	header, err := s.authHeader(ctx, repo)
+	remote, err := s.remote(ctx, repo, s.githubURL(repo))
 	if err != nil {
 		return err
 	}
-	_, err = runGit(ctx, nil, "-c", header, "-C", dir, "push", "--quiet", "--force-with-lease=refs/heads/"+branch+":"+from,
-		"--", s.githubURL(repo), to+":refs/heads/"+branch)
-	return err
+	return (&commonsgit.Bare{Dir: dir}).MoveBranch(ctx, remote, branch, from, to)
 }
 
 // commitSHA is a full SHA-1 or SHA-256 commit id, which is all a PR's base can be.
@@ -351,8 +299,8 @@ var commitSHA = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 // the head the run started its turn at, to the one branch bundle holds. The push fails if the
 // branch has moved since. It returns the branch's new commit.
 func (s *Sources) PushPRHead(ctx context.Context, repo Repo, headURL, branch, base string, bundle io.Reader) (string, error) {
-	if _, err := runGit(ctx, nil, "check-ref-format", "refs/heads/"+branch); err != nil || strings.HasPrefix(branch, "-") {
-		return "", fmt.Errorf("%q is not a branch name: %v", branch, err)
+	if err := commonsgit.ValidateBranchName(branch); err != nil {
+		return "", fmt.Errorf("%q is not a branch name: %w", branch, err)
 	}
 	if !commitSHA.MatchString(base) {
 		return "", fmt.Errorf("the PR's base %q is not a commit SHA", base)
@@ -369,12 +317,11 @@ func (s *Sources) PushPRHead(ctx context.Context, repo Repo, headURL, branch, ba
 		return "", err
 	}
 	defer done()
-	header, err := s.authHeader(ctx, repo)
+	remote, err := s.remote(ctx, repo, headURL)
 	if err != nil {
 		return "", err
 	}
-	if _, err := runGit(ctx, nil, "-c", header, "-C", source, "push", "--quiet",
-		"--force-with-lease=refs/heads/"+branch+":"+base, "--", headURL, sha+":refs/heads/"+branch); err != nil {
+	if err := (&commonsgit.Bare{Dir: source}).MoveBranch(ctx, remote, branch, base, sha); err != nil {
 		return "", fmt.Errorf("push the PR's source branch %s: %w", branch, err)
 	}
 	return sha, nil
@@ -383,37 +330,15 @@ func (s *Sources) PushPRHead(ctx context.Context, repo Repo, headURL, branch, ba
 // receiveCommits reads the one branch bundle holds into source under a temporary ref, after
 // checking it continues from base, and returns its commit and a func that drops the ref.
 func receiveCommits(ctx context.Context, source, base string, bundle io.Reader) (string, func(), error) {
-	file, err := os.CreateTemp("", "gavel-run-*.bundle")
+	bare := &commonsgit.Bare{Dir: source}
+	head, drop, err := bare.FetchBundle(ctx, bundle)
 	if err != nil {
-		return "", nil, fmt.Errorf("save the run's commits: %w", err)
+		return "", nil, fmt.Errorf("read the run's commits: %w", err)
 	}
-	defer os.Remove(file.Name())
-	if _, err := io.Copy(file, bundle); err != nil {
-		_ = file.Close()
-		return "", nil, fmt.Errorf("save the run's commits: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return "", nil, fmt.Errorf("save the run's commits: %w", err)
-	}
-	heads, err := runGit(ctx, nil, "bundle", "list-heads", file.Name())
-	if err != nil {
-		return "", nil, fmt.Errorf("read the run's bundle: %w", err)
-	}
-	lines := strings.Split(strings.TrimSpace(heads), "\n")
-	if len(lines) != 1 || lines[0] == "" {
-		return "", nil, fmt.Errorf("the run's bundle has %d branches; a run's commits are on one", len(lines))
-	}
-	sha, ref, _ := strings.Cut(lines[0], " ")
-	name := strings.TrimPrefix(ref, "refs/heads/")
-
-	incoming := "refs/gavel/incoming/" + uuid.NewString()
-	if _, err := runGit(ctx, nil, "-C", source, "fetch", "--quiet", file.Name(), ref+":"+incoming); err != nil {
-		return "", nil, fmt.Errorf("read the run's commits on %s: %w", name, err)
-	}
-	done := func() { _, _ = runGit(context.WithoutCancel(ctx), nil, "-C", source, "update-ref", "-d", incoming) }
-	if _, err := runGit(ctx, nil, "-C", source, "merge-base", "--is-ancestor", base, sha); err != nil {
+	done := func() { _ = drop() }
+	if builds, err := bare.IsAncestor(ctx, base, head.SHA); err != nil || !builds {
 		done()
-		return "", nil, fmt.Errorf("the run's commits on %s don't continue from %s, the commit it started at", name, base)
+		return "", nil, fmt.Errorf("the run's commits on %s don't continue from %s, the commit it started at", head.Name, base)
 	}
-	return sha, done, nil
+	return head.SHA, done, nil
 }
