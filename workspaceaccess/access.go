@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/flanksource/gavel/internal/safefs"
 )
 
 type Root struct {
@@ -54,6 +56,10 @@ func Canonical(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	resolved, err = safefs.AbsolutePath(resolved)
+	if err != nil {
+		return "", err
+	}
 	info, err := os.Stat(resolved)
 	if err != nil {
 		return "", err
@@ -61,7 +67,7 @@ func Canonical(path string) (string, error) {
 	if !info.IsDir() {
 		return "", errors.New("select a directory")
 	}
-	return filepath.Clean(resolved), nil
+	return resolved, nil
 }
 func inside(root, path string) bool {
 	rel, err := filepath.Rel(root, path)

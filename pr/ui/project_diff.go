@@ -14,6 +14,7 @@ import (
 	rpchttp "github.com/flanksource/clicky/rpc/http"
 	gavelgit "github.com/flanksource/gavel/git"
 	"github.com/flanksource/gavel/internal/fileread"
+	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/status"
 )
 
@@ -65,7 +66,12 @@ func (s *Server) handleProjectDiff(w http.ResponseWriter, r *http.Request) {
 		response.Staged, truncated[1] = gavelgit.TruncateDiff(working.staged)
 		response.Unstaged, truncated[2] = gavelgit.TruncateDiff(working.unstaged)
 		if !response.Binary {
-			info, err := os.Lstat(filepath.Join(workDir, filepath.FromSlash(target)))
+			path, err := safefs.ContainedPath(workDir, filepath.FromSlash(target))
+			if err != nil {
+				respondError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			info, err := os.Lstat(path)
 			response.Editable = err == nil && info.Mode().IsRegular() && info.Size() <= fileread.MaxBytes
 		}
 	}

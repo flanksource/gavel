@@ -211,6 +211,13 @@ func loadTOMLConfig(path string, depth int) (tomlConfig, error) {
 	if !filepath.IsAbs(extended) {
 		extended = filepath.Join(filepath.Dir(path), extended)
 	}
+	extended = filepath.Clean(extended)
+	if filepath.Ext(extended) != ".toml" {
+		return tomlConfig{}, fmt.Errorf("%s extend.path %q must be a .toml file", path, cfg.Extend.Path)
+	}
+	if info, err := os.Stat(extended); err == nil && !info.Mode().IsRegular() {
+		return tomlConfig{}, fmt.Errorf("%s extend.path %q must be a .toml file, not %s", path, cfg.Extend.Path, info.Mode().Type())
+	}
 	parent, err := loadTOMLConfig(extended, depth-1)
 	if err != nil {
 		return tomlConfig{}, fmt.Errorf("%s extend.path: %w", path, err)

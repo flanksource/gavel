@@ -16,6 +16,7 @@ import (
 	"github.com/flanksource/gavel/projects"
 
 	clickytask "github.com/flanksource/clicky/task"
+	"github.com/flanksource/gavel/commit"
 	gavelctx "github.com/flanksource/gavel/context"
 	"github.com/flanksource/gavel/git/gitstate"
 	. "github.com/onsi/ginkgo/v2"
@@ -299,6 +300,30 @@ var _ = Describe("project git", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(retried).To(Equal([]projectActionRequest{{Action: projectActionCommit, Files: []string{"b.txt"}, Worktree: f.worktree}}))
 		})
+
+		DescribeTable("refuses a retried staged snapshot outside the worktree's commit queue", func(indexPatch func() string) {
+			project, err := getProject(context.Background(), "acme")
+			Expect(err).NotTo(HaveOccurred())
+			runDiffGit(f.worktree, "add", "b.txt")
+
+			_, err = server.commitQueueActionArgs(project, projectActionRequest{
+				Action: projectActionCommit, Files: []string{"b.txt"}, Worktree: f.worktree, indexPatch: indexPatch(),
+			})
+
+			Expect(err).To(MatchError(ContainSubstring("is not a commit queue snapshot")))
+		},
+			Entry("a file elsewhere", func() string { return filepath.Join(f.worktree, "b.txt") }),
+			Entry("the primary checkout's queue", func() string {
+				patch, err := commit.IndexPatchFile(f.repo, "other")
+				Expect(err).NotTo(HaveOccurred())
+				return patch
+			}),
+			Entry("a traversal out of the queue", func() string {
+				patch, err := commit.IndexPatchFile(f.worktree, "other")
+				Expect(err).NotTo(HaveOccurred())
+				return filepath.Join(filepath.Dir(patch), "..", "..", "config.patch")
+			}),
+		)
 	})
 
 	Describe("branch review", func() {

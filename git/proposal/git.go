@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	gavelgit "github.com/flanksource/gavel/git"
 )
 
 type call struct {
@@ -42,8 +44,8 @@ func topLevel(ctx context.Context, dir string) (string, error) {
 }
 
 func checkRef(ctx context.Context, dir, ref string) error {
-	if !strings.HasPrefix(ref, "refs/") {
-		return fmt.Errorf("proposal: invalid ref %q: must start with refs/", ref)
+	if err := gavelgit.ValidateRefName(ref); err != nil {
+		return fmt.Errorf("proposal: %w", err)
 	}
 	if _, err := (call{dir: dir}).run(ctx, "check-ref-format", ref); err != nil {
 		return fmt.Errorf("proposal: invalid ref %q: %w", ref, err)

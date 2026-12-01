@@ -124,16 +124,16 @@ type StepSpec struct {
 	Background bool              `yaml:"background,omitempty" json:"background,omitempty"`
 	// ContinueOnError reports the step's failure without skipping the steps
 	// after it: they do not depend on it.
-	ContinueOnError bool         `yaml:"continueOnError,omitempty" json:"continueOnError,omitempty"`
+	ContinueOnError bool `yaml:"continueOnError,omitempty" json:"continueOnError,omitempty"`
 	// Foreach is a CEL list the step runs once per item of, each a child node
 	// whose templates and CEL read it as `item` and its position as `index`;
 	// the step's outputs are then {items, count} (runForeach).
 	Foreach string `yaml:"foreach,omitempty" json:"foreach,omitempty"`
 	// Concurrency is how many foreach items run at once: 0 or 1 one at a time.
-	Concurrency int `yaml:"concurrency,omitempty" json:"concurrency,omitempty"`
-	Wait            *WaitPolicy  `yaml:"wait,omitempty" json:"wait,omitempty"`
-	Retry           *RetryPolicy `yaml:"retry,omitempty" json:"retry,omitempty"`
-	Timeout         *Duration    `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	Concurrency int          `yaml:"concurrency,omitempty" json:"concurrency,omitempty"`
+	Wait        *WaitPolicy  `yaml:"wait,omitempty" json:"wait,omitempty"`
+	Retry       *RetryPolicy `yaml:"retry,omitempty" json:"retry,omitempty"`
+	Timeout     *Duration    `yaml:"timeout,omitempty" json:"timeout,omitempty"`
 	// Traces arms traces around this step, replacing the document's.
 	Traces *TraceSpecs     `yaml:"traces,omitempty" json:"traces,omitempty"`
 	Config json.RawMessage `yaml:"-" json:"config,omitempty"`

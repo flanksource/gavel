@@ -16,6 +16,7 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 	"github.com/flanksource/gavel/internal/fileread"
+	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/utils"
 	"github.com/flanksource/gavel/verify"
 )
@@ -88,7 +89,7 @@ func newStore(opts StoreOptions, allowEmpty bool) (*Store, error) {
 		if err != nil {
 			return nil, err
 		}
-		canonical, err = filepath.Abs(canonical)
+		canonical, err = safefs.AbsolutePath(canonical)
 		if err != nil {
 			return nil, err
 		}
@@ -200,8 +201,12 @@ func (s *Store) globs() []string {
 func (s *Store) includeIgnored(root string) ([]string, error) {
 	files := []string{}
 	for _, pattern := range s.listing.IncludeIgnored {
+		dir, err := safefs.ContainedPath(root, filepath.FromSlash(pattern))
+		if err != nil {
+			return nil, fmt.Errorf("edit.includeIgnored %q: %w", pattern, err)
+		}
 		patterns := []string{pattern}
-		if info, err := os.Stat(filepath.Join(root, filepath.FromSlash(pattern))); err == nil && info.IsDir() {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
 			patterns = []string{pattern + "/**"}
 		}
 		for _, pattern := range patterns {

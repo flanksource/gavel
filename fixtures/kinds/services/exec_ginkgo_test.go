@@ -262,5 +262,6 @@ var _ = Describe("services kind: exec entries", func() {
 			Expect(err).NotTo(HaveOccurred())
 			return observed["ready"]
 		}).Should(BeFalse())
+		Expect(outcome.Cleanup(context.Background())).To(MatchError(ContainSubstring("signal: killed")))
 	})
 })

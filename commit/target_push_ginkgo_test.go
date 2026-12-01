@@ -152,6 +152,12 @@ var _ = Describe("commit push target", func() {
 	})
 
 	It("fetches, rebases and pushes only the selected local remote", func() {
+		for key, value := range map[string]string{
+			"GIT_AUTHOR_NAME": "tester", "GIT_AUTHOR_EMAIL": "t@example.com",
+			"GIT_COMMITTER_NAME": "tester", "GIT_COMMITTER_EMAIL": "t@example.com",
+		} {
+			GinkgoT().Setenv(key, value)
+		}
 		remote := filepath.Join(GinkgoT().TempDir(), "remote.git")
 		runGit(workDir, "init", "--bare", remote)
 		runGit(workDir, "remote", "set-url", "zim", remote)

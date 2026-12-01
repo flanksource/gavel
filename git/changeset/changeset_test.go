@@ -124,6 +124,14 @@ var _ = Describe("Shared changesets", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(selected.Paths(dir)).To(Equal([]string{"explicit.txt", "feature.txt"}))
 	})
+	DescribeTable("refuses a since value git would not read as one revision",
+		func(since, want string) {
+			_, err := changeset.Resolve(context.Background(), changeset.Options{Dir: repository(), Since: since, Environment: localEnvironment()})
+			Expect(err).To(MatchError(ContainSubstring(want)))
+		},
+		Entry("an option", "--output=/tmp/x", `must not begin with "-"`),
+		Entry("a newline", "main\n--all", "contains whitespace or control character"),
+	)
 	It("preserves rename paths, deleted files and literal whitespace", func() {
 		dir := repository()
 		name := " renamed\tfile\n.txt "

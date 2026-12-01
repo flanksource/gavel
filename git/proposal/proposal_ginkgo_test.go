@@ -98,6 +98,8 @@ var _ = Describe("Proposal", func() {
 		Entry("empty patch", proposal.CreateOptions{Message: message, Ref: ref}, "empty patch"),
 		Entry("patch that does not apply", proposal.CreateOptions{Patch: []byte(strings.ReplaceAll(patch, "-world", "-planet")), Message: message, Ref: ref}, "patch does not apply"),
 		Entry("malformed ref", proposal.CreateOptions{Patch: []byte(patch), Message: message, Ref: "refs/gavel/bad..ref"}, "invalid ref"),
+		Entry("option-like ref", proposal.CreateOptions{Patch: []byte(patch), Message: message, Ref: "--upload-pack=touch"}, "must start with refs/"),
+		Entry("option-like base", proposal.CreateOptions{Base: "--output=x", Patch: []byte(patch), Message: message, Ref: ref}, `must not begin with "-"`),
 		Entry("unknown base", proposal.CreateOptions{Base: "no-such-branch", Patch: []byte(patch), Message: message, Ref: ref}, "no-such-branch"),
 	)
 

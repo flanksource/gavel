@@ -57,7 +57,7 @@ func runGitRebase(workDir, upstream, strategyOpt string) (bool, error) {
 			return false, nil
 		}
 	}
-	return false, fmt.Errorf("git rebase %s: %w", upstream, err)
+	return false, fmt.Errorf("git rebase %s: %w: %s", upstream, err, strings.TrimSpace(stderrStr))
 }
 
 func runGitRebaseAbort(workDir string) error {

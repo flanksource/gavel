@@ -146,7 +146,8 @@ func writeFile(ctx context.Context, git call, path string, f *file) error {
 	if err != nil {
 		return fmt.Errorf("proposal: store %s: %w", path, err)
 	}
-	if _, err := git.run(ctx, "update-index", "--add", "--cacheinfo", f.mode+","+sha+","+path); err != nil {
+	git.stdin = []byte(f.mode + " " + sha + "\t" + path + "\x00")
+	if _, err := git.run(ctx, "update-index", "-z", "--index-info"); err != nil {
 		return fmt.Errorf("proposal: stage %s: %w", path, err)
 	}
 	return nil

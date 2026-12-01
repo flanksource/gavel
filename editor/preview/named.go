@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/flanksource/gavel/internal/safefs"
 )
 
 const facetPackage = "@flanksource/facet"
@@ -134,7 +136,7 @@ func OpenNamedRuntime(ctx context.Context, selector, cwd string) (*NamedRuntime,
 	} else if err != nil {
 		return nil, err
 	}
-	unlock, err := lockRuntime(ctx, dir)
+	unlock, err := lockRuntime(ctx, store, name)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +208,7 @@ func openRuntimeFolder(ctx context.Context, store, cwd, selector string) (*Named
 	if len(parts) != 3 || !runtimeName.MatchString(parts[0]) || !runtimeVersion.MatchString(parts[1]) || !runtimeID.MatchString(parts[2]) {
 		return loadRuntime(root, nil)
 	}
-	unlock, err := lockRuntime(ctx, filepath.Join(store, parts[0]))
+	unlock, err := lockRuntime(ctx, store, parts[0])
 	if err != nil {
 		return nil, err
 	}
@@ -225,10 +227,16 @@ func checkRuntimeDirectory(path string) error {
 	return nil
 }
 
-func lockRuntime(ctx context.Context, dir string) (func(), error) {
+func lockRuntime(ctx context.Context, store, name string) (func(), error) {
+	if filepath.Base(name) != name {
+		return nil, fmt.Errorf("invalid Facet runtime name %q", name)
+	}
+	path, err := safefs.ContainedPath(store, filepath.Join(name, ".lock"))
+	if err != nil {
+		return nil, fmt.Errorf("Facet runtime lock: %w", err)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	path := filepath.Join(dir, ".lock")
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -284,7 +292,10 @@ func loadRuntime(dir string, managed []string) (*NamedRuntime, error) {
 		if err := validateRuntimePackage(root.FS(), entry.Name, entry.Version, entry.Path); err != nil {
 			return nil, fmt.Errorf("Facet runtime %s: %w", runtime.Label(), err)
 		}
-		path := filepath.Join(dir, filepath.FromSlash(entry.Path))
+		path, err := safefs.ContainedPath(dir, filepath.FromSlash(entry.Path))
+		if err != nil {
+			return nil, fmt.Errorf("Facet runtime %s browser package %s: %w", runtime.Label(), key, err)
+		}
 		if err := checkRuntimeDirectory(path); err != nil {
 			return nil, err
 		}

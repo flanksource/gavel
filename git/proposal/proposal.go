@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	gavelgit "github.com/flanksource/gavel/git"
 	"github.com/flanksource/gavel/internal/safefs"
 )
 
@@ -80,6 +81,9 @@ func Create(ctx context.Context, opts CreateOptions) (Result, error) {
 func resolveBase(ctx context.Context, dir, base string) (string, error) {
 	if base == "" {
 		base = "HEAD"
+	}
+	if err := gavelgit.ValidateRevision(base); err != nil {
+		return "", fmt.Errorf("proposal: base: %w", err)
 	}
 	sha, err := call{dir: dir}.trimmed(ctx, "rev-parse", "--verify", "--end-of-options", base+"^{commit}")
 	if err != nil {

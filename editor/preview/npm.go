@@ -279,7 +279,10 @@ func extract(data []byte, root string) error {
 		if !ok || !fs.ValidPath(strings.TrimSuffix(name, "/")) || strings.Contains(name, "\\") {
 			return fmt.Errorf("invalid npm archive path %s", header.Name)
 		}
-		target := filepath.Join(root, filepath.FromSlash(name))
+		target, err := safefs.ContainedPath(root, filepath.FromSlash(name))
+		if err != nil {
+			return fmt.Errorf("invalid npm archive path %s: %w", header.Name, err)
+		}
 		if header.Typeflag == tar.TypeDir {
 			if err := os.MkdirAll(target, 0700); err != nil {
 				return err

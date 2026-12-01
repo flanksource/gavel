@@ -90,4 +90,17 @@ var _ = Describe("Betterleaks extend.path merging", func() {
 
 		Expect(err).To(MatchError(ContainSubstring(filepath.Join(root, "work", "missing.toml"))))
 	})
+
+	DescribeTable("refuses an extend.path that is not a TOML file", func(target string) {
+		write(filepath.Join(root, "work", "secrets.txt"), "token = \"x\"\n")
+		Expect(os.MkdirAll(filepath.Join(root, "work", "rules.toml"), 0o755)).To(Succeed())
+		write(repoCfg, "[extend]\npath = \""+target+"\"\n")
+
+		_, err := resolve()
+
+		Expect(err).To(MatchError(ContainSubstring("must be a .toml file")))
+	},
+		Entry("another file type", "../secrets.txt"),
+		Entry("a directory", "../rules.toml"),
+	)
 })

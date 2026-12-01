@@ -71,11 +71,35 @@ func IndexPatchFile(workDir, id string) (string, error) {
 	if id == "" || strings.ContainsAny(id, `/\`) || id == "." || id == ".." {
 		return "", fmt.Errorf("invalid index patch id %q", id)
 	}
+	dir, err := indexPatchDir(workDir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, id+".patch"), nil
+}
+
+func indexPatchDir(workDir string) (string, error) {
 	out, err := realGitOutput(workDir, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(strings.TrimSpace(out), "gavel", "commit-queue", id+".patch"), nil
+	return filepath.Join(strings.TrimSpace(out), "gavel", "commit-queue"), nil
+}
+
+// queuedIndexPatch is patchFile when it is a snapshot IndexPatchFile placed in
+// workDir's commit queue, so a request can never point a snapshot write,
+// apply or delete anywhere else.
+func queuedIndexPatch(workDir, patchFile string) (string, error) {
+	dir, err := indexPatchDir(workDir)
+	if err != nil {
+		return "", err
+	}
+	name := filepath.Base(patchFile)
+	queued := filepath.Join(dir, name)
+	if filepath.Clean(patchFile) != queued || !strings.HasSuffix(name, ".patch") {
+		return "", fmt.Errorf("index patch %q is not a commit queue snapshot under %s", patchFile, dir)
+	}
+	return queued, nil
 }
 
 // SnapshotOptions name the staged paths to snapshot and the patch file to
@@ -98,6 +122,10 @@ func SnapshotStagedPatch(ctx context.Context, opts SnapshotOptions) error {
 	if err != nil {
 		return err
 	}
+	patchFile, err := queuedIndexPatch(root, opts.PatchFile)
+	if err != nil {
+		return err
+	}
 	names, err := realGitOutput(root, append([]string{"--literal-pathspecs", "diff", "--cached", "--name-only", "--no-renames", "--"}, opts.Paths...)...)
 	if err != nil {
 		return err
@@ -112,10 +140,10 @@ func SnapshotStagedPatch(ctx context.Context, opts SnapshotOptions) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(opts.PatchFile), 0o755); err != nil {
-		return fmt.Errorf("create %s: %w", filepath.Dir(opts.PatchFile), err)
+	if err := os.MkdirAll(filepath.Dir(patchFile), 0o755); err != nil {
+		return fmt.Errorf("create %s: %w", filepath.Dir(patchFile), err)
 	}
-	if err := os.WriteFile(opts.PatchFile, []byte(patch), 0o644); err != nil {
+	if err := os.WriteFile(patchFile, []byte(patch), 0o644); err != nil {
 		return fmt.Errorf("write staged snapshot: %w", err)
 	}
 	if !prompt.PreferSink(ctx) {
@@ -123,7 +151,7 @@ func SnapshotStagedPatch(ctx context.Context, opts SnapshotOptions) error {
 	}
 	ctx = withRealIndex(ctx)
 	if out, err := runGitRetryingLocks(ctx, root, append([]string{"--literal-pathspecs", "reset", "--quiet", "--"}, opts.Paths...)...); err != nil {
-		return fmt.Errorf("remove snapshot paths from the index (snapshot kept at %s): %w: %s", opts.PatchFile, err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("remove snapshot paths from the index (snapshot kept at %s): %w: %s", patchFile, err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
@@ -135,11 +163,15 @@ func RestoreStagedPatch(ctx context.Context, workDir, patchFile string) error {
 	if err != nil {
 		return err
 	}
-	ctx = withRealIndex(withGitLockPolicy(ctx, gitLockPolicy{Mode: CheckModeFail}))
-	if out, err := runGitRetryingLocks(ctx, root, "apply", "--cached", "--binary", patchFile); err != nil {
-		return fmt.Errorf("restage snapshot %s: %w: %s", patchFile, err, strings.TrimSpace(string(out)))
+	queued, err := queuedIndexPatch(root, patchFile)
+	if err != nil {
+		return err
 	}
-	return os.Remove(patchFile)
+	ctx = withRealIndex(withGitLockPolicy(ctx, gitLockPolicy{Mode: CheckModeFail}))
+	if out, err := runGitRetryingLocks(ctx, root, "apply", "--cached", "--binary", "--", queued); err != nil {
+		return fmt.Errorf("restage snapshot %s: %w: %s", queued, err, strings.TrimSpace(string(out)))
+	}
+	return os.Remove(queued)
 }
 
 func realGitOutput(dir string, args ...string) (string, error) {
@@ -186,7 +218,7 @@ func openPrivateIndex(ctx context.Context, root, patch string) (*privateIndex, e
 }
 
 func (p *privateIndex) load(ctx context.Context) error {
-	for _, args := range [][]string{{"read-tree", "HEAD"}, {"apply", "--cached", "--binary", p.patch}} {
+	for _, args := range [][]string{{"read-tree", "HEAD"}, {"apply", "--cached", "--binary", "--", p.patch}} {
 		if out, err := runGitRetryingLocks(ctx, p.root, args...); err != nil {
 			return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 		}

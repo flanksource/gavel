@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -183,6 +184,8 @@ func (s *Server) commitQueueArgs(workDir string, request projectActionRequest) (
 		if queued.indexPatch, err = commit.IndexPatchFile(workDir, uuid.NewString()); err != nil {
 			return commitQueueRequest{}, err
 		}
+	} else if err := requireCommitQueueSnapshot(workDir, queued.indexPatch); err != nil {
+		return commitQueueRequest{}, err
 	} else if _, err := os.Stat(queued.indexPatch); errors.Is(err, os.ErrNotExist) {
 		// A run deletes its snapshot only once the commit lands, so a failed
 		// open-pr without one still owes its push.
@@ -222,6 +225,23 @@ func (s *Server) openPRPushArgs(options map[string]any) ([]string, error) {
 // pushOnlyCommitRequest pushes what HEAD already has: gavel commit --push skips
 // the commit when nothing is staged, and --stage=staged stops the default
 // session staging from picking up a session id inherited by the server process.
+// requireCommitQueueSnapshot accepts a retried snapshot path, read back from a
+// stored run, only when it is exactly a file in workDir's own commit queue.
+func requireCommitQueueSnapshot(workDir, indexPatch string) error {
+	id, ok := strings.CutSuffix(filepath.Base(indexPatch), ".patch")
+	if !ok {
+		return fmt.Errorf("staged snapshot %q is not a commit queue snapshot of %s", indexPatch, workDir)
+	}
+	expected, err := commit.IndexPatchFile(workDir, id)
+	if err != nil {
+		return fmt.Errorf("staged snapshot %q: %w", indexPatch, err)
+	}
+	if indexPatch != expected {
+		return fmt.Errorf("staged snapshot %q is not a commit queue snapshot of %s", indexPatch, workDir)
+	}
+	return nil
+}
+
 func pushOnlyCommitRequest(workDir string, pushArgs []string, options map[string]any) commitQueueRequest {
 	return commitQueueRequest{
 		action:  projectActionOpenPR,

@@ -110,6 +110,31 @@ var _ = Describe("index-patch commits", func() {
 		Expect(patch).NotTo(BeAnExistingFile())
 	})
 
+	DescribeTable("refuses a snapshot file outside the commit queue before touching the index or disk",
+		func(patchFile func() string) {
+			writeFile(GinkgoT(), repo, "one.txt", "one changed\n")
+			gitRun(GinkgoT(), repo, "add", "one.txt")
+			target := patchFile()
+
+			Expect(SnapshotStagedPatch(context.Background(), SnapshotOptions{WorkDir: repo, Paths: []string{"one.txt"}, PatchFile: target})).
+				To(MatchError(ContainSubstring("is not a commit queue snapshot")))
+			Expect(RestoreStagedPatch(context.Background(), repo, target)).To(MatchError(ContainSubstring("is not a commit queue snapshot")))
+			Expect(staged()).To(Equal("one.txt\n"))
+			Expect(target).NotTo(BeAnExistingFile())
+		},
+		Entry("in the work tree", func() string { return filepath.Join(repo, "escape.patch") }),
+		Entry("escaping the queue with ..", func() string {
+			patch, err := IndexPatchFile(repo, "queued")
+			Expect(err).NotTo(HaveOccurred())
+			return filepath.Join(filepath.Dir(patch), "..", "escape.patch")
+		}),
+		Entry("in the queue without the .patch suffix", func() string {
+			patch, err := IndexPatchFile(repo, "queued")
+			Expect(err).NotTo(HaveOccurred())
+			return filepath.Join(filepath.Dir(patch), "queued.txt")
+		}),
+	)
+
 	DescribeTable("rejects options that pick their own staging",
 		func(opts Options, message string) {
 			opts.WorkDir, opts.IndexPatch = repo, filepath.Join(repo, ".git", "missing.patch")
