@@ -418,6 +418,16 @@ func TestHostedDashboardRefusesAnIncompleteStorageConfig(t *testing.T) {
 	assert.Contains(t, err.Error(), "storage.gcs.credentials is required")
 }
 
+func TestHostedDashboardRemovesTheLocksOfGitsKilledWithTheLastServe(t *testing.T) {
+	dataDir := t.TempDir()
+	lock := filepath.Join(dataDir, "mirrors", uuid.NewString(), "1.git", "packed-refs.lock")
+	require.NoError(t, os.MkdirAll(filepath.Dir(lock), 0o755))
+	require.NoError(t, os.WriteFile(lock, nil, 0o644))
+
+	newHostedFixture(t, func(opts *DashboardOptions) { opts.DataDir = dataDir })
+	assert.NoFileExists(t, lock, "serve clears a killed git's locks before it runs any git")
+}
+
 func TestHostedDashboardAcceptsCIResultsWithoutClerk(t *testing.T) {
 	f := newHostedFixture(t)
 	resp, err := http.Post(f.server.URL+"/api/ci/results", "application/json", strings.NewReader(`{}`))

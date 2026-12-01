@@ -150,6 +150,11 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	// Sandbox jobs and hosted todo workspaces read repositories from the pushed ones and
 	// from GitHub mirrors.
 	sources := &sandbox.Sources{DataDir: opts.DataDir}
+	// Before anything here runs git: a lock found now was left by a git killed with the
+	// previous serve, as the chart replaces serve only once the old one has stopped.
+	if err := sources.RemoveStaleLocks(); err != nil {
+		return hostedStack{}, err
+	}
 	if app != nil {
 		sources.Token = app.InstallationToken
 	}
