@@ -77,12 +77,13 @@ func (c *CIResults) handleUpload(w http.ResponseWriter, r *http.Request) {
 		writeCIError(w, http.StatusForbidden, fmt.Sprintf("%s (%d) is not linked to a gavel organization; install the gavel GitHub App on it", claims.Repository, claims.RepositoryID))
 		return
 	}
-	storeResults(w, r, c.Cache, repo.OrgID, repo.ID, claims.SHA, claims.Repository, runID)
+	storeResults(w, r, c.Cache, repo.OrgID, repo.ID, claims.SHA, claims.Repository, runID, nil)
 }
 
 // storeResults reads a snapshot of up to 50 MB from r and stores it as a run of repoID in org,
 // answering 201 with its run ID. With runID it replaces that run, or creates it, answering 200.
-func storeResults(w http.ResponseWriter, r *http.Request, store *cache.Store, org, repoID uuid.UUID, sha, what, runID string) {
+// sandboxRun is the sandbox run that uploaded it, nil for a CI upload.
+func storeResults(w http.ResponseWriter, r *http.Request, store *cache.Store, org, repoID uuid.UUID, sha, what, runID string, sandboxRun *uuid.UUID) {
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCIResultsBytes))
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
@@ -102,7 +103,7 @@ func storeResults(w http.ResponseWriter, r *http.Request, store *cache.Store, or
 	if runID != "" {
 		status = http.StatusOK
 	}
-	runID, err = ingestRunSnapshot(r.Context(), store, org, repoID, sha, data, snap, runID)
+	runID, err = ingestRunSnapshot(r.Context(), store, org, repoID, sha, data, snap, runID, sandboxRun)
 	if err != nil {
 		logger.Warnf("store results for %s: %v", what, err)
 		writeCIError(w, http.StatusInternalServerError, "could not store the results")
@@ -133,8 +134,9 @@ func RepoWorkspace(repoID uuid.UUID) string {
 // indexes it in test_run_caches. sha fills in the commit when the snapshot names none. A
 // non-empty runID names the run to replace; otherwise a free one is allocated. A replacement
 // without a log tail keeps the replaced run's: the action's final upload carries none, and would
-// otherwise erase the diagnostics the job streamed. It returns the run ID.
-func ingestRunSnapshot(ctx context.Context, store *cache.Store, org, repoID uuid.UUID, sha string, data []byte, snap testui.Snapshot, runID string) (string, error) {
+// otherwise erase the diagnostics the job streamed. sandboxRun, when not nil, is recorded as the
+// sandbox run the results came from. It returns the run ID.
+func ingestRunSnapshot(ctx context.Context, store *cache.Store, org, repoID uuid.UUID, sha string, data []byte, snap testui.Snapshot, runID string, sandboxRun *uuid.UUID) (string, error) {
 	blobs := store.OrgBlobs(org)
 	if blobs == nil {
 		return "", errors.New("no blob store for run results")
@@ -178,6 +180,7 @@ func ingestRunSnapshot(ctx context.Context, store *cache.Store, org, repoID uuid
 		info.SHA = sha
 	}
 	row := testRunRow(RepoWorkspace(repoID), info)
+	row.SandboxRunID = sandboxRun
 	if err := store.ForOrg(org).UpsertTestRuns(ctx, RepoWorkspace(repoID), []cache.TestRunCache{row}, row.StartedTS); err != nil {
 		return "", fmt.Errorf("index run %s: %w", runID, err)
 	}
