@@ -256,12 +256,19 @@ func (c *Cache) Cached(manifest Manifest) (bool, error) {
 	return err == nil, err
 }
 
-func extract(data []byte, root string) error {
+// extract unpacks an npm tarball's package/ entries into dir. Every write goes
+// through an os.Root on dir, so no entry name can land outside it.
+func extract(data []byte, dir string) error {
 	gz, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
 	defer gz.Close()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	archive := tar.NewReader(gz)
 	var total int64
 	for {
@@ -279,9 +286,9 @@ func extract(data []byte, root string) error {
 		if !ok || !fs.ValidPath(strings.TrimSuffix(name, "/")) || strings.Contains(name, "\\") {
 			return fmt.Errorf("invalid npm archive path %s", header.Name)
 		}
-		target := filepath.Join(root, filepath.FromSlash(name))
+		target := filepath.FromSlash(strings.TrimSuffix(name, "/"))
 		if header.Typeflag == tar.TypeDir {
-			if err := os.MkdirAll(target, 0700); err != nil {
+			if err := root.MkdirAll(target, 0700); err != nil {
 				return err
 			}
 			continue
@@ -293,10 +300,10 @@ func extract(data []byte, root string) error {
 		if total > 1<<30 {
 			return fmt.Errorf("npm archive exceeds extraction limit")
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+		if err := root.MkdirAll(filepath.Dir(target), 0700); err != nil {
 			return err
 		}
-		file, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		file, err := root.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
 			return err
 		}

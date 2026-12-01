@@ -203,15 +203,19 @@ func openRuntimeFolder(ctx context.Context, store, cwd, selector string) (*Named
 		return loadRuntime(root, nil)
 	}
 	parts := strings.Split(filepath.ToSlash(rel), "/")
-	if len(parts) != 3 || !runtimeName.MatchString(parts[0]) || !runtimeVersion.MatchString(parts[1]) || !runtimeID.MatchString(parts[2]) {
+	if len(parts) != 3 {
 		return loadRuntime(root, nil)
 	}
-	unlock, err := lockRuntime(ctx, filepath.Join(store, parts[0]))
+	name, version, id := parts[0], parts[1], parts[2]
+	if !runtimeName.MatchString(name) || !runtimeVersion.MatchString(version) || !runtimeID.MatchString(id) {
+		return loadRuntime(root, nil)
+	}
+	unlock, err := lockRuntime(ctx, filepath.Join(store, name))
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-	return loadRuntime(root, parts)
+	return loadRuntime(root, []string{name, version, id})
 }
 
 func checkRuntimeDirectory(path string) error {
