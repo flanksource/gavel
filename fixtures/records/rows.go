@@ -16,6 +16,7 @@ import (
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gomplate/v4/celvalues"
 
+	"github.com/flanksource/commons-db/query"
 	"github.com/flanksource/commons-db/recordstore"
 )
 
@@ -31,16 +32,33 @@ type Ref struct {
 	RowCount  int64    `json:"rowCount"`
 	Columns   []string `json:"columns"`
 	Truncated bool     `json:"truncated"`
+	// Presentation is how the step's profile presented its columns — labels,
+	// formats, filter controls (recordresults.PresentedColumns) — which a
+	// store reopened elsewhere serves its rows with (Registry.PresentKind).
+	Presentation []query.ColumnDef `json:"presentation,omitempty"`
 }
 
 // Map is the ref as the plain map CEL and templates navigate.
-func (r Ref) Map() map[string]any {
+func (r Ref) Map() (map[string]any, error) {
 	columns := make([]any, len(r.Columns))
 	for i, column := range r.Columns {
 		columns[i] = column
 	}
-	return map[string]any{"store": r.Store, "path": r.Path, "kind": r.Kind, "stream": r.Stream,
+	ref := map[string]any{"store": r.Store, "path": r.Path, "kind": r.Kind, "stream": r.Stream,
 		"rowCount": r.RowCount, "columns": columns, "truncated": r.Truncated}
+	if len(r.Presentation) == 0 {
+		return ref, nil
+	}
+	raw, err := json.Marshal(r.Presentation)
+	if err != nil {
+		return nil, fmt.Errorf("record ref %s presentation: %w", r.Stream, err)
+	}
+	var presentation []any
+	if err := json.Unmarshal(raw, &presentation); err != nil {
+		return nil, fmt.Errorf("record ref %s presentation: %w", r.Stream, err)
+	}
+	ref["presentation"] = presentation
+	return ref, nil
 }
 
 // RefFrom reads a ref back from its plain map (a resumed run's outputs).
@@ -108,7 +126,13 @@ func (r *Rows) Ref() Ref { return r.ref }
 func (r *Rows) Reads() int64 { return r.reads.Load() }
 
 // MarshalJSON is the ref: the rows are never serialized.
-func (r *Rows) MarshalJSON() ([]byte, error) { return json.Marshal(r.ref.Map()) }
+func (r *Rows) MarshalJSON() ([]byte, error) {
+	ref, err := r.ref.Map()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(ref)
+}
 
 // String keeps %v of the rows to their ref.
 func (r *Rows) String() string {

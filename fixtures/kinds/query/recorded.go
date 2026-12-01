@@ -88,6 +88,7 @@ func (r *run) recordedOutputs(sink *storeSink, result *cdbquery.Result) (map[str
 	if err != nil {
 		return nil, err
 	}
+	ref.Presentation = recordresults.PresentedColumns(r.profile.Columns)
 	rows, err := sink.store.Rows(sink.id, ref)
 	if err != nil {
 		return nil, err
@@ -96,8 +97,12 @@ func (r *run) recordedOutputs(sink *storeSink, result *cdbquery.Result) (map[str
 	for i, column := range ref.Columns {
 		columns[i] = column
 	}
+	held, err := ref.Map()
+	if err != nil {
+		return nil, err
+	}
 	return map[string]any{
-		"records": ref.Map(), "rowCount": ref.RowCount, "columns": columns, "truncated": result.Truncated,
+		"records": held, "rowCount": ref.RowCount, "columns": columns, "truncated": result.Truncated,
 		"connection": r.connectionOutput(), "rows": rows,
 	}, nil
 }

@@ -280,6 +280,10 @@ func execute() int {
 	// Commands register in init() across files, so the tree is only complete
 	// here: wire --interactive (argument forms) over all of it.
 	extensions.CobraExtensions(rootCmd).Interactive()
+	if err := registerFixtureParamFlags(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	err := rootCmd.Execute()
 	flushCommandTelemetry(err)
 	if err != nil {

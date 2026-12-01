@@ -35,7 +35,7 @@ func normaliseSchema(schema json.RawMessage, l *lowering) (json.RawMessage, erro
 	if doc["type"] != "object" {
 		return nil, fmt.Errorf("schema must be an object schema (type: object), got type %v", doc["type"])
 	}
-	order, err := propertyOrder(schema)
+	order, err := PropertyOrder(schema)
 	if err != nil {
 		return nil, err
 	}
@@ -164,8 +164,8 @@ func connectionTypes(raw any) ([]string, error) {
 	return types, nil
 }
 
-// propertyOrder lists the top-level `properties` keys in authored order.
-func propertyOrder(schema json.RawMessage) ([]string, error) {
+// PropertyOrder lists the top-level `properties` keys in authored order.
+func PropertyOrder(schema json.RawMessage) ([]string, error) {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(schema, &top); err != nil {
 		return nil, fmt.Errorf("schema: %w", err)

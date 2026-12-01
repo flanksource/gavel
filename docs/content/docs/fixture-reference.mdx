@@ -1,6 +1,6 @@
 ---
 title: Fixture file reference
-description: Complete Markdown frontmatter, command expectations, and test/lint fence schemas.
+description: Export fixture schemas, look up registered step kinds, and configure Markdown frontmatter and fences.
 order: 16
 parent: fixtures-overview
 ---
@@ -14,17 +14,28 @@ Fixture files have their own schema, separate from `.gavel.yaml`. YAML and JSON 
 
 <a href={schemaUrl} download="fixtures.schema.json">Download the complete fixture schema bundle</a>
 
-This site bundles the output of `gavel fixtures --schema`, containing `frontmatter`, `document`, `fences`, and help metadata. Generate a bundle from your installed Gavel when its version differs:
+This site bundles the output of `gavel fixtures --schema`, containing `frontmatter`, `document`, `fences`, and help metadata. Extract schemas from your installed Gavel to match its version.
 
 ```bash
-mkdir -p .tmp
-gavel fixtures --schema > .tmp/fixtures.schema.json
-jq '.frontmatter' .tmp/fixtures.schema.json > .tmp/fixture-frontmatter.schema.json
-jq '.document' .tmp/fixtures.schema.json > .tmp/fixture-document.schema.json
-jq '.fences.test.schema' .tmp/fixtures.schema.json > .tmp/fixture-test.schema.json
+gavel fixtures --schema | jq '.document' > fixture-document.schema.json
+gavel fixtures --schema | jq '.frontmatter' > fixture-frontmatter.schema.json
+gavel fixtures --schema | jq '.fences.test.schema' > fixture-test.schema.json
 ```
 
-The bundle is a container of schemas. Give an editor the extracted schema for the surface being edited. `.frontmatter` validates the YAML header of Markdown, `.document` validates a whole YAML/JSON fixture, and `.fences.<kind>.schema` validates that fence's configuration.
+The bundle is a container of schemas. Give an editor the extracted schema for the surface being edited. `.frontmatter` describes the YAML header of Markdown, `.document` describes a whole YAML or JSON fixture, and `.fences.<kind>.schema` describes the configuration of a supported Markdown fence. `--schema` takes no fixture path and exits after printing the bundle.
+
+Inside a fixture, the top-level `params` and a `form` step's `schema` accept JSON Schema to describe inputs Gavel collects at runtime. See [Form steps](/docs/fixture-kind-form) for examples.
+
+Each top-level `params` property is also a flag on `gavel fixtures`: `gavel fixtures recon.fixture.yaml --env uat --days 3` is `--param env=uat --param days=3`. A property whose name a Gavel flag already owns (such as `profile`) stays reachable through `--param` only. `gavel fixtures <file> --help` describes that file instead of the fixture format: its header comment, a usage line with its required params, every param with its values, default and description, its steps, and the command flags.
+
+The document's `steps.items.oneOf` has one branch per registered kind. Use `jq` to list the kinds or inspect the `query` branch.
+
+```bash
+gavel fixtures --schema | jq -r '.document.properties.steps.items.oneOf[].properties.kind.const'
+gavel fixtures --schema | jq '.document.properties.steps.items.oneOf[] | select(.properties.kind.const == "query")'
+```
+
+Point a YAML editor at the extracted document schema with `# yaml-language-server: $schema=./fixture-document.schema.json`. Gavel's JSON linter also provides the built-in `gavel:fixture-document` and `gavel:fixture-frontmatter` schemas. For example, `gavel lint json checks.fixture.yaml --schema gavel:fixture-document` checks a typed document explicitly. `gavel fixtures outline checks.fixture.yaml` parses the fixture and shows the dispatched kinds. Running the fixture resolves dynamic values and checks the connection, query profile, and CEL against live outputs. See [JSON and YAML linting](/docs/linter-json) for schema selection rules.
 
 ## Markdown frontmatter
 

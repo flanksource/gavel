@@ -45,19 +45,34 @@ Save it as `query.fixture.yaml` and run `gavel fixtures query.fixture.yaml`, or 
 
 <Prerequisites>
 
-The database the connection points at must be reachable from the fixture's execution environment. Named connections come from `gavel connections` (the shared and gavel layers) and the fixture directory's `.connections/`.
+A database-backed query needs a database reachable from the fixture's execution environment. Named connections come from `gavel connections` (the shared and gavel layers) and the fixture directory's `.connections/`.
 
 </Prerequisites>
 
-- **`query`** is the query text, an inline commons-db profile body (`{query, params, columns, provider, …}`), or `{profile: <name>, params}` for a stored profile. Stored profiles are read from the fixture directory's `.profiles/`, then `~/.config/gavel/profiles`, then the host's profile store.
+- **`query`** accepts query text, an inline commons-db profile body (`{query, params, columns, provider, …}`), or `{profile: <name>, params: {…}}` for a stored profile. An inline profile can use `queryFile` relative to the fixture directory. A stored reference contains `profile` and an optional map of argument values. Gavel looks it up in the fixture directory's `.profiles/`, then `~/.config/gavel/profiles`, then the host's profile store, and resolves its imports. Use the [schema bundle](/docs/fixture-reference) to inspect the fields for `kind: query`.
 - **A stored profile can need no connection.** When the profile sets `provider.type` to a provider that reads no SQL database, such as `exec` (run a command and read its JSON rows; commons-db keeps it off unless the host opts in, and gavel opts in because it trusts its fixtures, so `-P query.exec.enabled=false` turns it back off), and neither the step nor the profile's `provider.connection` names a connection, the step runs without one. The fixture's declared default connection is never forced on such a provider: set `connection:` on the step, or `provider.connection` on the profile, if it should use one. The `connection` output is then empty. A profile that sets no `provider.type`, or a SQL one (`sqlserver`, `postgres`, `mysql`, `sqlite`, `clickhouse`, `sql`), still needs a connection, from the step, the profile or the fixture's single default. A `filter.<column>` key in `params` selects the profile's column filter (SQL profiles with `columns:`) rather than being declared as a profile param.
 - **`connection`** is a catalog name, a `connection://` reference, or an inline commons-db connection (`type`, `url`, `username`, `password`, each a string or `{valueFrom: …}`, which is hydrated). A host such as oipa-cli answers names first through its own resolver. A step-level `connection` overrides an inline profile's `provider.connection`. Every `valueFrom` secret is read once per fixture run and kept in memory until it ends, so steps sharing a connection share one 1Password approval, and a secret rotated mid-run is not picked up. Without `OP_SERVICE_ACCOUNT_TOKEN` a 1Password prompt waits 2 minutes (the `envvar.1password.lookup.timeout` property).
-- **`params`** are bound by the provider as real query arguments wherever the query names `{{.params.<name>}}` or `$(.params.<name>)`. They are never pasted into the text. Inside `query`, `.params` is the step's own `params`. Elsewhere in the fixture it is the `params:` form.
+- **`params`** supplies query arguments. The provider binds them at `{{.params.<name>}}` or `$(.params.<name>)` in the query text. Step-level values override those supplied on a stored profile reference. To pass a fixture form answer to the query, use it as a value under the step's `params`, for example `params: {min: {$cel: "params.minSize"}}`.
 - **`database`** runs against another database on the connection's server (the SQL provider's `database` option), for example `database: "{{.target.database}}"` after a database picker form. It overrides the connection's own database and a profile's `provider.options.database`. A sqlite connection refuses it.
+- **`columns`** declares the query's columns using the commons-db profile schema. A nonempty step-level list replaces the profile's columns. The `columns` output follows the declared name order, and the response table and Records tab use the labels and presentation settings. Use a column's `cel` to compute its value from `row`.
+- **`filters`** replaces the `filter` definition of each named column after `columns` is applied. Use `params: {filter.<column>: <value>}` to send a selection to a provider that supports column filters. A filter on a computed column such as `string(row.policy)` needs a `field` naming the backend field, which for SQL is a result column. Unknown columns and invalid combinations such as a distinct-value `limit` on a `range` filter fail before the query runs. The generated field reference lists all supported column and filter keys.
+
+  ```yaml
+  - id: owned
+    kind: query
+    query: {profile: owners}          # declares guid and owner: cel "string(row.policy)"
+    columns: [{name: guid, label: Activity}, {name: owner, cel: "string(row.policy)", label: Policy}]
+    filters:
+      owner: {field: policy, kind: terms}
+    params: {filter.owner: P2}
+  ```
+
 - **`limit`** caps the rows read. A query with more rows reports `truncated: true`.
-- **`autoDiagnose`** (default `10s`; `0s` turns it off; `-1` samples from the start) is how long a statement runs before gavel samples its server session every 2s for state, CPU, IO, waits and blocking — see [Live detail](#live-detail). Postgres and SQL Server only.
+- **`autoDiagnose`** sets the delay before Gavel samples a PostgreSQL or SQL Server session or an OpenSearch search every 2s. It defaults to `10s`. Set `0s` to disable sampling or `-1` to sample from the start. See [Live detail](#live-detail).
 
 Statements run as written. The step makes no read-only or write distinction; restrict writes through the connection's credentials.
+
+Run `gavel fixtures examples/query-columns.fixture.yaml` from a Gavel checkout for an in-memory SQLite example of a computed column, a backend filter, and recorded column presentation. Add `--ui` to see its Records tab.
 
 ## Live detail
 
@@ -70,6 +85,8 @@ While the step runs, the test UI (`gavel fixtures --ui`) shows its Query section
 - once the statement has run for `autoDiagnose`, a diagnose panel streaming that session's activity every 2s: state, elapsed, CPU, logical and physical reads, writes, memory, wait type and resource, and the session blocking it. Postgres reports no per-session CPU, IO or memory, so those tiles are hidden. The samples are recorded under `diagnose` in the step's query details (the latest 100; `diagnoseDropped` counts the rest).
 
 On SQL Server the sampler reads `sys.dm_exec_requests` from a second connection, which sees another session only with `VIEW SERVER STATE` (`GRANT VIEW SERVER STATE TO <login>`). Without it, or on any other sampling failure, the step records `diagnoseError`, prints it on its output and stops sampling; the query itself still runs to completion.
+
+For `opensearch` and `opentelemetry` profiles, the sampler reports the OpenSearch task, cluster health, node pressure, and rows read against total hits. Diagnostic sampling requires OpenSearch `cluster:monitor` privileges.
 
 Server messages — `PRINT`, `RAISERROR` — are the step's output: each streams into the log viewer as it arrives, SQL Server's ANSI warnings (`Warning: …`) on Stderr and the rest on Stdout; the Response shows only result sets. The finished step keeps the same Query section and output — including a step the database rejected, so a failed query still shows the SQL it issued, the arguments it bound and the messages it printed before the error. SQL Server buffers plain `PRINT` output until something flushes it, often the end of the batch. For progress that shows while a long batch runs, use `RAISERROR('…', 0, 1) WITH NOWAIT`, which flushes at once:
 
@@ -124,7 +141,22 @@ Each location is a `models.ViolationLocation` object (`file`, `line`, `column`, 
 
 An `error` finding fails the step. `warning` and `info` findings only warn it. The step's report lists the first 100 findings as children and under `findings`, with `findingCount` the number of all of them and a summary over all of them past 100; a recorded step's mapper reads its rows from the store a page at a time. An unknown severity, a CEL result that is not a list of maps, an unparsable shortcut, or a URL target with two selector strategies is an error that names the element index.
 
-In Markdown, a table row with a `Query` column runs as a query step. It takes its connection from a `Connection` column, else the fixture's single default from the front-matter [`connections:`](./fixture-kind-form#connections) list, and an optional `Findings` column in the CEL form. A query step of either format without a connection uses that default too. With no default, or several, it fails naming them. The older front-matter `connection:` key is read as `connections: [<value>]` with a deprecation warning.
+## Markdown query rows
+
+A nonempty `Query` cell dispatches the row to the query kind. `Connection` supplies a named connection, and `Findings` accepts the CEL expression form above. The `CEL` column can assert on query outputs such as `rowCount` and `row`.
+
+```markdown
+---
+connections:
+  lab: {type: sqlite, url: "file::memory:"}
+---
+
+| Name | Connection | Query | CEL |
+| --- | --- | --- | --- |
+| Read one row | lab | SELECT 1 AS n | rowCount == 1 && row.n == 1 |
+```
+
+For a provider that needs a connection, omit the `Connection` column to use the fixture's single default from the frontmatter [`connections:`](/docs/fixture-kind-form#connections) list. Gavel reports an error when it needs a default and finds zero or several. The older frontmatter `connection:` key still supplies one default and emits a deprecation warning. Use a typed YAML or JSON step for a profile object, query parameters, column definitions, or per-row finding templates.
 
 ## Recorded rows
 
@@ -132,13 +164,13 @@ A query step keeps a small result in memory as rows. A result that reaches the s
 
 - **The threshold.** `records.threshold` is how many rows a result reaches before it is recorded. It defaults to 100. Set it on a step (`records: {threshold: 0}`), for every step of a fixture (`records: {name: <store>, threshold: 500}`), or for a whole run with `-P records.threshold=500`; a step's setting wins over the fixture's, which wins over the property. `0` records every result, even an empty one, so its table exists. `-1` never records. A step whose result a later SQL step reads must record whatever its size: give it `records: {threshold: 0}`.
 - **Rows mode.** A result smaller than the threshold has the outputs described in [Results and findings](#results-and-findings): `rows`, `row`, `rowCount`, `columns`, `resultSets` and `truncated`. It has no `records` ref: reading `<step>.records` fails, naming the step, its row count and its threshold. `limit:` caps a rows-mode result and sets `truncated` when it cut rows; a result capped by `limit:` before it reaches the threshold is never recorded.
-- **Records mode.** A result that reached the threshold has `records`, `rowCount`, `columns` and `truncated` (the provider capped its own read, so the store is short too), never `row`, `resultSets` or `batches`. `records` is the ref `{store, path, kind, stream, rowCount, columns, truncated}`. The ref is all the step's report, JSON, run file and live view carry of its rows: no preview, no sample.
+- **Records mode.** A result that reached the threshold has `records`, `rowCount`, `columns` and `truncated` (the provider capped its own read, so the store is short too), never `row`, `resultSets` or `batches`. `records` is the ref `{store, path, kind, stream, rowCount, columns, truncated, presentation}`, `presentation` only when the step declared columns. The ref is all the step's report, JSON, run file and live view carry of its rows: no preview, no sample.
 - **`.rows` of a recorded step.** CEL and templates can still read `.rows`, but it is not a stored value. It is a lazy list over the store, read page by page in recorded order. `size(x.rows)` is the recorded row count and reads no row. `x.rows[i]` reads one row. `filter`, `map`, `exists` and `all` read the stream a page at a time, and `exists` stops at the page holding its match. A Go template ranges over it with `{{ range .x.rows }}`. It is never materialized: an expression that would turn it into a value (concatenating it, passing it to a function wanting a list) fails, naming the step. An expression that reads more than `records.warnRows` rows (`-P records.warnRows`, default 10,000) logs a warning and warns the step that evaluated it, once per expression, naming the recorded step and suggesting a SQL step.
 - **Join and count in SQL.** CEL over a recorded `.rows` reads the store row by row for every expression. Compute joins, filters and counts in a SQL step on `connection: records` instead, and let CEL read its small, rows-mode result (a one-row summary, a preview with `limit: 20`).
 - **Where it lives.** A fixture file's steps share one store. By default it is the run's own, at `.gavel/records/run-<start>-<fixture>/` under the run's work dir, and a run keeps the newest 20 of those. A top-level `records: <name>` (or `records: {name: <name>}`; front matter in Markdown), or `gavel fixtures --records <name>`, which overrides it, names a store at `.gavel/records/<name>/` instead. A named store is never pruned, so a re-run reopens it and keeps every run beside the earlier ones. Its streams are kept for 30 days.
 - **Tables, streams and columns.** A step's rows go to table `records_<id>`, where `<id>` is the step id with every character other than a letter, digit or `_` made `_` (`send-1` is `records_send_1`). A Markdown row uses its name. An id that does not then start with a letter, or is longer than 63 characters, fails the step. Each table is keyed by `stream_id` and `seq`. A run's stream is `<run>:<id>`, where `<run>` is `{{.records.run}}`, and the step replaces it each time it records, so under `wait:` it holds the last recorded observation's rows. A column's physical name is its name with `.` and other punctuation made `_`: `system.unique.id` is `system_unique_id`. The profile's declared columns exist from the start, so a step that read no row still leaves a table a join can select. Every other key a row brings adds a column, typed by its first value. A later value of another type fails the step, naming the column and both types. A SQL program (an `EXEC`, several statements or GO-separated batches) returns its result sets whole, so one reaching the threshold fails the step: make it a single SELECT, or keep its rows with `records: {threshold: -1}`.
 - **Reading it.** `connection: records` is the store as a read-only sqlite connection, and a fixture `connections:` entry named `records` is refused. Bind the run with `params: {run: "{{.records.run}}"}`, or bind one step's stream with `"{{.<id>.records.stream}}"`. A script can read the store's file under the ref's `path` with `sqlite3 -readonly` while the run holds it.
-- **In the UI.** A recorded step's detail pane has a Records tab that pages its stream from the store, which the test UI serves read-only at `/records/<store>/` (listed under `status.records` in `/api/tests`), sorted and filtered server-side like any query profile.
+- **In the UI.** A recorded step's detail pane has a Records tab that pages its stream from the store, which the test UI serves read-only at `/records/<store>/` (listed under `status.records` in `/api/tests`), sorted and filtered server-side like any query profile. It shows the step's declared columns as the step presented them — labels, formats, units, widths, hidden columns, styles and each filter's control (`kind`, `options`, `lookup`, `multi`, `limit`, `disabled`) — which the ref carries as `presentation`. How the source computed a value (`cel`, `jsonpath`, `source`) or addressed a filter (`field`, `nested`, `where`, `array`) is not carried: the recorded column holds the value and is the field its filter selects.
 
 ```yaml
 kind: Fixture

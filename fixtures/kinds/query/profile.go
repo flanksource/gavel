@@ -144,6 +144,9 @@ func buildProfile(ctx context.Context, step *fixtures.StepContext, cfg Config) (
 	if profile.Name == "" {
 		profile.Name = stepName(step)
 	}
+	if err := overlayColumns(&profile, cfg.Columns, cfg.Filters); err != nil {
+		return cdbquery.Profile{}, nil, err
+	}
 	params := make(map[string]any)
 	for k, v := range refParams {
 		params[k] = v
@@ -163,6 +166,44 @@ func buildProfile(ctx context.Context, step *fixtures.StepContext, cfg Config) (
 		profile.Limits = &limits
 	}
 	return profile, params, nil
+}
+
+// overlayColumns lays a step's columns and filters over profile: columns
+// replace the profile's declared ones (commons-db's import rule), then each
+// filter binds onto the declared column it names, in name order. A filter on a
+// column the profile does not declare, or a column or filter that cannot
+// behave as written, fails before the query runs.
+func overlayColumns(profile *cdbquery.Profile, columns []cdbquery.ColumnDef, filters map[string]cdbquery.ColumnFilterDef) error {
+	if len(columns) > 0 {
+		profile.Columns = slices.Clone(columns)
+	}
+	if len(filters) > 0 {
+		profile.Columns = slices.Clone(profile.Columns)
+	}
+	for _, name := range slices.Sorted(maps.Keys(filters)) {
+		index := slices.IndexFunc(profile.Columns, func(column cdbquery.ColumnDef) bool { return column.Name == name })
+		if index < 0 {
+			if len(profile.Columns) == 0 {
+				return fmt.Errorf("filters: column %q: the query declares no columns, so declare it under columns", name)
+			}
+			declared := make([]string, len(profile.Columns))
+			for i, column := range profile.Columns {
+				declared[i] = column.Name
+			}
+			return fmt.Errorf("filters: column %q is not declared; the profile declares %s", name, strings.Join(declared, ", "))
+		}
+		filter := filters[name]
+		profile.Columns[index].Filter = &filter
+	}
+	if len(columns) == 0 && len(filters) == 0 {
+		return nil
+	}
+	for _, column := range profile.Columns {
+		if err := column.Validate(); err != nil {
+			return fmt.Errorf("columns: %w", err)
+		}
+	}
+	return nil
 }
 
 func decodeQuery(ctx context.Context, step *fixtures.StepContext, raw json.RawMessage) (cdbquery.Profile, map[string]any, error) {

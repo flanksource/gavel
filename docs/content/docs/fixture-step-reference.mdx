@@ -12,7 +12,7 @@ import { SchemaViewer } from "@flanksource/clicky-ui/data";
 import schema from "../../src/data/fixtures.schema.json";
 import schemaUrl from "../../src/data/fixtures.schema.json?url";
 
-YAML and JSON fixtures declare `kind: Fixture` and a nonempty `steps` array. Steps execute in authored order; each selects a registered kind with `kind`. Unknown fields and invalid kind configuration fail validation. The example defaults to YAML; Markdown command and runner fences use the same execution engine for their supported kinds.
+YAML and JSON fixtures declare `kind: Fixture` and a nonempty `steps` array. Steps run in authored order. A step chooses a registered kind with `kind`, and a step with an `exec` field can omit `kind: exec`. Gavel checks each kind's configuration, including values resolved at execution time. Markdown command blocks, runner fences, and query rows dispatch to their corresponding kinds in the same runner.
 
 <FixtureExample>
 
@@ -73,12 +73,16 @@ Download runnable examples in <a href="/examples/smoke.fixture.yaml" download>YA
 | `playwright` | Run the registered Playwright fixture integration |
 | `todo` | Create, get, or review a TODO through the dashboard API |
 | `todo_prompt` | Dispatch a TODO lifecycle step and inspect its result |
+| `query` | Run a commons-db query, assert on its results, and optionally emit lint findings |
+| `form` | Collect input using a JSON Schema and expose the answers to later steps |
+| `facet` | Render a Facet report as HTML, PDF, or PNG |
+| `telltale` | Run a live Telltale operation or capture and check its response |
 
 Each kind's dedicated page includes prerequisites, a document example, output behavior, and its complete field reference. Browser and service fixtures need the tools and runtime required by their selected kind. TODO kinds need a reachable dashboard and its configured workspace.
 
 ## Outputs and exports
 
-Give a step an `id` when later assertions need its result. CEL can read earlier outputs through `steps.<id>`, current kind outputs, and the fixture environment. `export` projects outputs into environment variables for later steps; values use Go templates such as `{{.outputs.url}}`. Re-exporting an existing name requires explicit `override: true`. `"*"` exports a map and an empty export value suppresses a kind's default export.
+Give a step an `id` when later assertions need its result. CEL can read earlier outputs through `steps.<id>` or directly by id when it is a valid CEL identifier. Use bracket notation for ids with punctuation, such as `steps['read-orders'].rowCount`. The step's own outputs are available as top-level variables and under `outputs`, while `env` contains the fixture environment. `export` projects outputs into environment variables for later steps using Go templates such as `{{.outputs.url}}`. Re-exporting an existing name requires explicit `override: true`. `"*"` exports a map and an empty export value suppresses a kind's default export. See [CEL functions](/docs/fixture-formats#cel-functions) for expression examples.
 
 Every string in a step's config is a Go template over the same roots (a kind may keep some keys raw, for example a query's `query` and `findings`). A template always renders a string. When a value must be a list, map, number or boolean, use an object whose only key is `$cel`. It is replaced by its CEL expression's typed result over the same roots:
 

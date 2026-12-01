@@ -1,6 +1,7 @@
 package testui
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -108,6 +109,16 @@ func openRecordStore(name string, refs []records.Ref) *servedRecords {
 	store, err := records.OpenServed(path)
 	if err != nil {
 		return &servedRecords{unavailable: err.Error()}
+	}
+	// The store knows its kinds' names and types alone: each step's ref holds
+	// how its profile presented the columns, the run's last ref of a kind last.
+	for _, ref := range refs {
+		if ref.Store != name || len(ref.Presentation) == 0 {
+			continue
+		}
+		if err := store.Registry.PresentKind(context.Background(), ref.Kind, ref.Presentation); err != nil {
+			return &servedRecords{unavailable: errors.Join(fmt.Errorf("present the columns of step kind %q: %w", ref.Kind, err), store.Close()).Error()}
+		}
 	}
 	handler, err := recordserve.Handler(store.Registry)
 	if err != nil {

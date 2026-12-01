@@ -37,7 +37,7 @@ var (
 
 var fixturesCmd = &cobra.Command{
 	Use:          "fixtures [fixture-files...]",
-	Short:        "Run fixture-based tests from markdown tables and command blocks",
+	Short:        "Run fixture-based tests from YAML, JSON, and Markdown",
 	Args:         fixturesArgs,
 	RunE:         runFixtures,
 	SilenceUsage: true,
@@ -59,21 +59,22 @@ func fixturesHelp(cmd *cobra.Command) api.Text {
 		return clicky.Text("    ").Append(k, "text-yellow-400").Append("  " + v).NewLine()
 	}
 
-	t := clicky.Text("Run fixture-based tests defined in markdown files.", "font-bold").NewLine().
-		NewLine().
-		Append("Fixtures are markdown files that define test cases using tables or command blocks.").NewLine().
-		Append("Each file can have optional YAML front-matter for global configuration.").NewLine()
+	t := clicky.Text(cmd.Short, "font-bold").NewLine().
+		Append("YAML and JSON define ordered steps. Markdown uses tables and code fences").NewLine().
+		Append("with optional YAML frontmatter for file-wide defaults.").NewLine()
 
 	t = t.Add(h("USAGE")).
 		Add(code("  gavel fixtures [flags] <fixture-file-or-glob> [fixture-file-or-glob...]")).NewLine().
 		Add(code("  gavel fixtures --ui checks.fixture.md")).Add(dim("  # stream the typed execution tree in the test UI")).NewLine().
 		Add(code("  gavel fixtures --from-step deploy checks.fixture.yaml")).Add(dim("  # rerun from a step, reusing the newest run's earlier results")).NewLine().
 		Add(h("ARGUMENTS")).
-		Add(kv("fixture-files", "One or more markdown fixture files or doublestar glob patterns. At least one is required.")).
-		Append("    ").Add(dim("Quote globs when you want Gavel to expand them instead of your shell.")).NewLine()
+		Add(kv("fixture-files", "One or more YAML, JSON, or Markdown files or doublestar glob patterns.")).
+		Append("    ").Add(dim("Quote globs so Gavel expands them. --schema takes no fixture files.")).NewLine().
+		Append("    ").Add(dim("A fixture's params: are also flags (--<name> <value>); gavel fixtures <file> --help lists them.")).NewLine().
+		Add(fixturesTypedHelp())
 
 	// File structure
-	t = t.Add(h("FILE STRUCTURE")).
+	t = t.Add(h("MARKDOWN FRONTMATTER")).
 		Add(code(`  ---
   build: go build -o myapp`)).Add(dim("           # Shell command run once before all tests")).NewLine().
 		Add(code("  daemon: go run ./server --port {{.port}}")).Add(dim("  # Background command run before tests; stopped after")).NewLine().
@@ -122,7 +123,7 @@ func fixturesHelp(cmd *cobra.Command) api.Text {
 		Add(kv("arch", "Architecture constraint (e.g. \"amd64\")")).
 		Add(kv("skip", "Bash command; exit 0 = skip test")).
 		Add(kv("traces, trace", "Trace kinds for this row (comma-separated), or none")).
-		Add(kv("query", "Query string")).NewLine().
+		Add(kv("query, connection, findings", "SQL/query text, named connection and CEL findings (see QUERY STEPS)")).NewLine().
 		Add(sh("Expectation columns")).
 		Add(kv("exit code, exitcode", "Expected exit code (default: 0, \"-\" to skip)")).
 		Add(kv("expected output, output, stdout", "Expected stdout (literal or @file reference)")).
@@ -223,8 +224,13 @@ func fixturesHelp(cmd *cobra.Command) api.Text {
 
 	// CEL Validation
 	t = t.Add(h("CEL VALIDATION")).
-		Append("  Expressions must evaluate to ").Add(code("true")).Append(".").NewLine().NewLine().
-		Add(sh("Variables")).
+		Append("  Assertions must evaluate to ").Add(code("true")).Append(". Use CEL for if, wait, and retry predicates.").NewLine().
+		Append("  A {$cel: \"...\"} config value keeps the expression's result type.").NewLine().NewLine().
+		Add(sh("Typed step scope")).
+		Add(kv("outputs, env, steps", "Current step outputs, fixture environment, and earlier outputs by id")).
+		Append("    Current outputs and identifier-safe step ids also bind at the top level.").NewLine().
+		Append("    For other ids, use steps['read-orders'].rowCount.").NewLine().NewLine().
+		Add(sh("Command variables")).
 		Add(kv("stdout", "string    Process stdout")).
 		Add(kv("output", "string    Alias for process stdout")).
 		Add(kv("stderr", "string    Process stderr")).
@@ -232,7 +238,6 @@ func fixturesHelp(cmd *cobra.Command) api.Text {
 		Add(kv("json", "any       Auto-parsed JSON (when stdout starts with { or [)")).
 		Add(kv("name", "string    Test name")).
 		Add(kv("sourceDir", "string    Directory containing the fixture file")).
-		Add(kv("query", "string    Query string")).
 		Add(kv("expectations", "object    Expected values and custom table properties")).
 		Add(kv("workDir", "string    Working directory")).
 		Add(kv("executablePath", "string    Path to the gavel binary")).NewLine().
@@ -251,6 +256,7 @@ func fixturesHelp(cmd *cobra.Command) api.Text {
 		Add(kv("ansi.has_cursor_hide", "bool   Output hides the cursor")).
 		Add(kv("ansi.has_cursor_show", "bool   Output shows the cursor")).
 		Add(kv("ansi.has_reset", "bool   Output contains an SGR reset")).
+		Add(kv("ansi.alt_screen", "bool   Output switches the alternate screen buffer")).
 		Add(kv("ansi.stray_controls", "bool   Output contains unexpected control bytes")).
 		Add(kv("ansi.final_text", "string Final settled terminal text")).
 		Add(kv("ansi.duplicate_lines", "list   Duplicate settled terminal lines")).
@@ -272,10 +278,14 @@ func fixturesHelp(cmd *cobra.Command) api.Text {
 		Add(kv("<name>.json", "any       Parsed JSON (if content is JSON)")).NewLine().
 		Add(sh("Built-in CEL functions")).
 		Append("    ").Add(code("string.contains(s)  startsWith(s)  endsWith(s)  matches(regex)")).NewLine().
-		Append("    ").Add(code("size(list)  list.all(x, pred)  list.exists(x, pred)  list.filter(x, pred)")).NewLine().
-		Append("    ").Add(code("has_color(s)  has_ansi(s)  has_cursor_updates(s)")).NewLine().
+		Append("    ").Add(code("has(obj.key)  size(list)  int(value)  string(value)  duration(s)")).NewLine().
+		Append("    ").Add(code("list.all(x, pred)  list.exists(x, pred)  list.exists_one(x, pred)")).NewLine().
+		Append("    ").Add(code("list.filter(x, pred)  list.map(x, expr)")).NewLine().
+		Add(sh("ANSI functions")).
+		Append("    ").Add(code("has_color(s)  has_ansi(s)  has_cursor_updates(s)  has_alt_screen(s)")).NewLine().
 		Add(sh("Extended gomplate functions")).
-		Append("    ").Add(code("strings.*  math.*  regexp.*  conv.*  coll.*  data.*  file.*  time.*")).NewLine()
+		Append("    ").Add(code("stdout.JSON()  stdout.JSONArray()  YAML(stdout)  YAMLArray(stdout)")).NewLine().
+		Append("    ").Add(code("stdout.findAll(regex)  list.sortBy(x, key)  math.Abs(n)")).NewLine()
 
 	// Template variables
 	t = t.Add(h("TEMPLATE VARIABLES")).
@@ -296,10 +306,9 @@ func fixturesHelp(cmd *cobra.Command) api.Text {
 	t = t.Add(h("SETUP")).
 		Append("  ").Add(code("setup:")).Append(" declares the environment a file's tests need — dotenv files, environment").NewLine().
 		Append("  variables, cloud/Kubernetes connections, and a git checkout or worktree to run in.").NewLine().NewLine().
-		Append("  It is ", "text-muted").Append("file-level front-matter only", "font-bold").Append(": prepared once, shared by every test in the file,", "text-muted").NewLine().
-		Append("  and torn down after the last one finishes. A per-test ", "text-muted").Add(code("setup:")).Append(" is an error. Because the", "text-muted").NewLine().
-		Append("  file's tests still run concurrently in one group, a worktree isolates the file from the", "text-muted").NewLine().
-		Append("  rest of the repository — it does not isolate the file's tests from each other.", "text-muted").NewLine().NewLine().
+		Append("  It is a ", "text-muted").Append("top-level fixture setting", "font-bold").Append(" (Markdown frontmatter or YAML/JSON document),", "text-muted").NewLine().
+		Append("  prepared once, shared by every test or step in the file, and torn down after the", "text-muted").NewLine().
+		Append("  last one finishes. A per-test ", "text-muted").Add(code("setup:")).Append(" is an error. The worktree is shared within the file.", "text-muted").NewLine().NewLine().
 		Add(sh("Example")).
 		Add(code("  ---\n  setup:\n    dotenv: [.env.test]\n    envVars:\n      - name: LOG_LEVEL\n        value: debug\n    checkout:\n      mode: local          # none | local | remote\n      worktree:\n        mode: new          # none | new | existing\n        base: HEAD         # commit-ish to branch from\n        uncommitted: clone # clone | skip — staged + unstaged + untracked\n        ignored: clone     # clone | skip — gitignored content\n        keep: false\n    connections:\n      aws: {connection: \"connection://aws/sandbox\", region: us-east-1}\n  build: go build -o ./bin/app\n  exec: ./bin/app\n  ---")).NewLine().NewLine().
 		Add(sh("Options")).
@@ -407,7 +416,8 @@ func fixturesHelp(cmd *cobra.Command) api.Text {
 
 	// Execution
 	t = t.Add(h("EXECUTION")).
-		Append("  Tests run in parallel with a 2-minute default timeout per test").NewLine().
+		Append("  Typed steps run in order. Markdown tests can run in parallel.").NewLine().
+		Append("  Gavel uses a 2-minute default timeout per test").NewLine().
 		Append("  and 5-minute timeout for the build step. Each file's ").Add(code("setup:")).Append(" is prepared").NewLine().
 		Append("  first, so the build command — which runs once before any tests —").NewLine().
 		Append("  compiles inside the prepared tree. A daemon command, when configured,").NewLine().
@@ -426,7 +436,7 @@ func fixturesHelp(cmd *cobra.Command) api.Text {
 	// Examples
 	t = t.Add(h("EXAMPLES")).
 		Add(code("  gavel fixtures tests.md")).Add(dim("                  # Run a single fixture file")).NewLine().
-		Add(code("  gavel fixtures fixtures/**/*.md")).Add(dim("          # Run with glob")).NewLine().
+		Add(code("  gavel fixtures 'fixtures/**/*.fixture.yaml'")).Add(dim("  # Run with a quoted glob")).NewLine().
 		Add(code("  gavel fixtures -v tests.md")).Add(dim("               # Show passed fixtures")).NewLine().
 		Add(code("  gavel fixtures -vv tests.md")).Add(dim("              # Also show commands")).NewLine().
 		Add(code("  gavel fixtures -vvv tests.md")).Add(dim("             # Also show stdout/stderr")).NewLine().
@@ -438,7 +448,7 @@ func fixturesHelp(cmd *cobra.Command) api.Text {
 		Add(code("  gavel fixtures --traces http_proxy tests.md")).Add(dim("  # Record every HTTP exchange; assert http_proxy.*")).NewLine().
 		Add(code("  gavel fixtures --no-progress tests.md")).Add(dim("    # Disable progress display")).NewLine().
 		Add(code("  gavel fixtures outline tests.md")).Add(dim("          # Parse and outline without running fixtures")).NewLine().
-		Add(code("  gavel fixtures --schema")).Add(dim("                  # Print the fixture/test JSON schemas and exit")).NewLine().
+		Add(code("  gavel fixtures --schema")).Add(dim("                  # Print the fixture schema bundle and exit")).NewLine().
 		Add(renderHelpFlagGroups(cmd))
 
 	return t
@@ -454,6 +464,10 @@ func init() {
 			fixturesCmd.Parent().HelpFunc()(cmd, args)
 			return
 		}
+		if len(fixtureFiles) > 0 {
+			fmt.Fprintln(os.Stderr, fixtureFilesHelp(cmd, fixtureFiles).ANSI())
+			return
+		}
 		fmt.Fprintln(os.Stderr, fixturesHelp(cmd).ANSI())
 	})
 	fixturesCmd.Flags().BoolVar(&fixturesUpdateGolden, "update-golden", false,
@@ -463,7 +477,7 @@ func init() {
 		"When to show stdout: Never, OnFailure, Always")
 	fixturesCmd.Flags().StringVar(&fixturesShowStderr, "show-stderr", string(fixtures.OutputOnFailure),
 		"When to show stderr: Never, OnFailure, Always")
-	fixturesCmd.Flags().BoolVar(&fixturesSchema, "schema", false, "Print fixture editor JSON schemas and exit")
+	fixturesCmd.Flags().BoolVar(&fixturesSchema, "schema", false, "Print the YAML/JSON document and Markdown frontmatter and fence schema bundle and exit")
 	fixturesCmd.Flags().StringVar(&fixturesTraces, "traces", "",
 		"Trace kinds armed, test-scoped with default params, for fixtures that declare no `traces:` of their own: http_proxy, pg_proxy, terminal, http, sql_statements, process_tree, process_samples (comma-separated)")
 	fixturesCmd.Flags().BoolVar(&fixturesBenchmark, "benchmark", false, "Record and show fixture and prerequisite durations in .gavel/benchmarks/fixtures/run-<timestamp>.json")

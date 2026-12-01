@@ -218,13 +218,34 @@ CEL expressions can inspect:
 - `json` when stdout starts with JSON
 - `name`
 - `sourceDir`
-- `query`
 - `expectations`
 - `workDir`
 - `executablePath`
 - `ansi.has_color`, `ansi.has_any`, `ansi.has_updates`, and related terminal-state fields
 
+These variables describe command assertions. Other kinds expose their own outputs. For example, a [query step](/docs/fixture-kind-query) exposes `rowCount`, and a typed step with an id lets later steps read those outputs through `steps`. See [Outputs and exports](/docs/fixture-step-reference#outputs-and-exports) for step scope and typed `$cel` values.
+
 Working directory resolution is deterministic: test-level `cwd`, file-level `cwd`, prepared setup directory, fixture source directory, then runner workdir or current directory. Relative paths resolve from the prepared setup when one exists, otherwise from the fixture source directory. Golden files resolve from the source directory even when commands run in a worktree.
+
+## CEL functions
+
+Write a Boolean expression for `cel:` assertions, `if:` gates, and wait or retry predicates. Use a typed `{$cel: "..."}` object to compute a configuration value, such as the list of options in a form. A query's `findings` expression can return a list of violation maps.
+
+| Task | Expression |
+| --- | --- |
+| Check strings and regular expressions | `stdout.contains("ready") && stdout.matches("version [0-9]+")` |
+| Check for an object field | `has(json.version)` |
+| Size and filter a list | `size(rows.filter(r, r.status == "ready")) == 2` |
+| Test list elements | `rows.exists(r, r.id == "a1")` or `rows.all(r, r.size > 0)` |
+| Project or sort values | `rows.sortBy(r, r.size).map(r, r.id)` |
+| Parse an object, array, or YAML | `stdout.JSON()`, `stdout.JSONArray()`, `YAML(stdout)`, `YAMLArray(stdout)` |
+| Find regex matches | `stdout.findAll("[0-9]+")` |
+| Convert or compare values | `int("42")`, `string(42)`, `math.Abs(-3)`, `duration("2s")` |
+| Check terminal control sequences | `has_color(stdout)`, `has_ansi(stdout)`, `has_cursor_updates(stdout)`, `has_alt_screen(stdout)` |
+
+Gavel uses standard CEL with gomplate extensions. CEL function names are case-sensitive. Data helpers such as `stdout.JSON()` and `YAML(stdout)` use CEL call syntax. The `json` variable is available for command output parsed as a JSON object or array. If the output has a different shape, parse the appropriate value explicitly or assert against `stdout`.
+
+`map`, `filter`, `exists`, `all`, `exists_one`, and `has` are CEL macros. A CEL `&&` or `||` can combine checks in YAML and in assertion bullets. In a Markdown table, escape each `|` in `||` as `\|` so the table keeps the expression in one cell.
 
 ## Golden files
 

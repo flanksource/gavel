@@ -38,7 +38,11 @@ import (
 )
 
 //go:embed schema.json
-var schema []byte
+var baseSchema []byte
+
+// schema is the step's config schema: schema.json with commons-db's profile
+// column and filter definitions spliced in (stepSchema).
+var schema = mustStepSchema()
 
 // gavel trusts its fixtures and the stored profiles they read, so it opts in
 // to the exec provider; -P query.exec.enabled=false opts back out.
@@ -71,6 +75,13 @@ type Config struct {
 	Params     map[string]any  `json:"params,omitempty"`
 	Findings   json.RawMessage `json:"findings,omitempty"`
 	Limit      int             `json:"limit,omitempty"`
+	// Columns replaces the profile's declared columns, as an importing
+	// profile's do: their order, labels, types, formats and filters.
+	Columns []cdbquery.ColumnDef `json:"columns,omitempty"`
+	// Filters binds how each named column is filtered at the backend — the
+	// field a filter.<column> param selects, and its control — onto the
+	// profile's declared columns (after Columns).
+	Filters map[string]cdbquery.ColumnFilterDef `json:"filters,omitempty"`
 	// Records decides when the result is recorded into the fixture's record
 	// store, kind = the step id, rather than kept as rows (records.Threshold).
 	Records *stepRecords `json:"records,omitempty"`

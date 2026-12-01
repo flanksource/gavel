@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -93,7 +94,7 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 	if err != nil {
 		return err
 	}
-	params, err := fixtureRunParams(fixturesParamsFile, fixturesParams)
+	params, err := fixtureRunParams(fixturesParamsFile, append(slices.Clone(fixturesParams), fixtureParamFlagValues(cmd)...))
 	if err != nil {
 		return err
 	}
