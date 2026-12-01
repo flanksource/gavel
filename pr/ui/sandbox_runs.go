@@ -31,6 +31,7 @@ type sandboxRun struct {
 	Ref           string     `json:"ref,omitempty"`
 	SHA           string     `json:"sha,omitempty"`
 	Repo          string     `json:"repo,omitempty"`
+	RepoID        *uuid.UUID `json:"repoId,omitempty"`
 	User          string     `json:"user,omitempty"`
 	TodoID        *uuid.UUID `json:"todoId,omitempty"`
 	TodoTitle     string     `json:"todoTitle,omitempty"`
@@ -53,6 +54,10 @@ type sandboxRun struct {
 	// sandbox_run_events.
 	Events     []sandbox.RunEvent `json:"events,omitempty" gorm:"-"`
 	EventsText string             `json:"-" gorm:"column:events"`
+	// ResultRuns are the IDs of the results runs (test_run_caches.run_id) the run uploaded, oldest
+	// first, served by /api/projects/{repo}/ci-runs/{run}.
+	ResultRuns     []string `json:"resultRuns,omitempty" gorm:"-"`
+	ResultRunsText string   `json:"-" gorm:"column:result_runs"`
 	// Phase is the status the run is shown with, which its events refine (sandbox.RunPhase).
 	Phase string `json:"phase" gorm:"-"`
 	// TimeoutSeconds is the longest the run may work.
@@ -68,12 +73,14 @@ var errNoSandboxRuns = errors.New("sandbox runs exist only on a hosted dashboard
 // is seen by those who see the todo.
 func (s *Server) sandboxRunsQuery(r *http.Request, where string, args ...any) (string, []any) {
 	visible, visibleArgs := native.VisibleIssue(r.Context(), "todo")
-	query := `SELECT run.id, run.kind, run.status, run.status_message, run.exit_code, run.ref, run.sha, repo.name AS repo,
+	query := `SELECT run.id, run.kind, run.status, run.status_message, run.exit_code, run.ref, run.sha, repo.name AS repo, run.repo_id,
 			COALESCE(NULLIF(u.name, ''), u.email, '') AS "user", run.todo_id, todo.title AS todo_title, run.backend,
 			run.log_key <> '' AS has_log, run.created_at, run.started_at, run.finished_at,
 			run.backend_ref, run.template, run.cpu_millicores, run.memory_bytes, run.spec::text AS spec,
 			(SELECT COALESCE(json_agg(json_build_object('at', e.at, 'source', e.source, 'kind', e.kind, 'message', e.message) ORDER BY e.at, e.id), '[]')
-				FROM sandbox_run_events AS e WHERE e.run_id = run.id)::text AS events
+				FROM sandbox_run_events AS e WHERE e.run_id = run.id)::text AS events,
+			(SELECT COALESCE(json_agg(tr.run_id ORDER BY tr.started_ts, tr.run_id), '[]')
+				FROM test_run_caches AS tr WHERE tr.org_id = run.org_id AND tr.sandbox_run_id = run.id)::text AS result_runs
 		FROM sandbox_runs AS run
 		LEFT JOIN repos AS repo ON repo.id = run.repo_id
 		LEFT JOIN users AS u ON u.id = run.user_id
@@ -107,6 +114,10 @@ func (s *Server) handleSandboxRuns(w http.ResponseWriter, r *http.Request) {
 		runs[i].Spec = json.RawMessage(runs[i].SpecText)
 		if err := json.Unmarshal([]byte(runs[i].EventsText), &runs[i].Events); err != nil {
 			writeJSONError(w, http.StatusInternalServerError, fmt.Errorf("decode the events of sandbox run %s: %w", runs[i].ID, err))
+			return
+		}
+		if err := json.Unmarshal([]byte(runs[i].ResultRunsText), &runs[i].ResultRuns); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, fmt.Errorf("decode the results runs of sandbox run %s: %w", runs[i].ID, err))
 			return
 		}
 		runs[i].Phase = sandbox.RunPhase(runs[i].Status, runs[i].Backend, runs[i].Events)

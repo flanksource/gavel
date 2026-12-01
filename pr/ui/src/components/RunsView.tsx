@@ -7,6 +7,8 @@ import { Button, CopyButton, DetailEmptyState, SegmentedControl, SplitPane, Tabs
 import { JsonView, LogViewer, StatusDot, Timestamp } from '@flanksource/clicky-ui/data';
 import { fetchJSON, queryKeys, responseError } from '../query';
 import { useNow } from '../useNow';
+import { TestRunResults } from './tests/TestRunResults';
+import type { RunSnapshot } from './tests/types';
 
 export interface SandboxRun {
   id: string;
@@ -18,6 +20,7 @@ export interface SandboxRun {
   ref?: string;
   sha?: string;
   repo?: string;
+  repoId?: string;
   user?: string;
   todoId?: string;
   todoTitle?: string;
@@ -41,6 +44,9 @@ export interface SandboxRun {
   // phase is the status the run is shown with, which its events refine: waiting for worker,
   // starting, rejected, failed to assign or failed to start, else status (sandbox.RunPhase).
   phase?: string;
+  // resultRuns are the IDs of the gavel results the run uploaded, oldest first, served by
+  // /api/projects/{repo}/ci-runs/{id}.
+  resultRuns?: string[];
 }
 
 // RunEvent is one thing that happened to a run. source is gavel, whose kind is the status the run
@@ -302,8 +308,49 @@ function RunEventChain({ run }: { run: SandboxRun }) {
   );
 }
 
+// RunResults shows the gavel results a run uploaded, with a picker when it uploaded several.
+function RunResults({ run, resultRuns }: { run: SandboxRun; resultRuns: string[] }) {
+  const [picked, setPicked] = useState(resultRuns[resultRuns.length - 1]);
+  const project = run.repo ?? '';
+  const results = useQuery({
+    queryKey: ['ci-runs', project, picked],
+    queryFn: ({ signal }) => fetchJSON<RunSnapshot>({
+      url: `/api/projects/${encodeURIComponent(project)}/ci-runs/${encodeURIComponent(picked)}`,
+      signal,
+      context: `load the results of run ${run.id}`,
+    }),
+  });
+  return (
+    <div className="flex flex-col gap-2">
+      {resultRuns.length > 1 && (
+        <SegmentedControl
+          aria-label="Results"
+          size="sm"
+          value={picked}
+          onChange={setPicked}
+          options={resultRuns.map(id => ({ id, label: id }))}
+        />
+      )}
+      {results.error && <p role="alert" className="text-red-600">{results.error.message}</p>}
+      {!results.data && !results.error && <p className="text-muted-foreground">Loading results…</p>}
+      {results.data && (
+        <div className="h-[70vh] min-h-0 rounded border border-border">
+          <TestRunResults
+            snapshot={results.data}
+            done
+            runKey={picked}
+            projectName={project}
+            projectDir={run.repoId ? `repo:${run.repoId}` : ''}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function RunDetail({ run }: { run: SandboxRun }) {
-  const [tab, setTab] = useState('log');
+  const resultRuns = run.resultRuns ?? [];
+  const [tab, setTab] = useState(resultRuns.length > 0 ? 'results' : 'log');
   const why = reason(run);
   const args = run.spec?.args?.join(' ');
 
@@ -350,8 +397,14 @@ function RunDetail({ run }: { run: SandboxRun }) {
       </dl>
 
       <div className="flex flex-col gap-3">
-        <Tabs tabs={[{ id: 'log', label: 'Log' }, { id: 'spec', label: 'Spec' }]} value={tab} onChange={setTab} />
-        {tab === 'log' ? <RunLog run={run} /> : <JsonView data={run.spec ?? {}} defaultOpenDepth={2} />}
+        <Tabs
+          tabs={[...(resultRuns.length > 0 ? [{ id: 'results', label: 'Results' }] : []), { id: 'log', label: 'Log' }, { id: 'spec', label: 'Spec' }]}
+          value={tab}
+          onChange={setTab}
+        />
+        {tab === 'results' && resultRuns.length > 0
+          ? <RunResults run={run} resultRuns={resultRuns} />
+          : tab === 'spec' ? <JsonView data={run.spec ?? {}} defaultOpenDepth={2} /> : <RunLog run={run} />}
       </div>
     </div>
   );

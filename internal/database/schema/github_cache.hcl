@@ -446,10 +446,23 @@ table "test_run_caches" {
     null = true
     type = timestamptz
   }
+  # The sandbox run that uploaded this run's results; null for CI uploads and local runs. Results
+  # outlive their sandbox run, which retention may delete first.
+  column "sandbox_run_id" {
+    null = true
+    type = uuid
+  }
+  foreign_key "test_run_caches_sandbox_run_id_fkey" {
+    columns = [column.sandbox_run_id]
+    ref_columns = [table.sandbox_runs.column.id]
+    on_delete = SET_NULL
+    on_update = NO_ACTION
+  }
 
   primary_key { columns = [column.org_id, column.workspace_dir, column.run_id] }
   index "idx_test_run_caches_kind" { columns = [column.kind] }
   index "idx_test_run_caches_started_ts" { columns = [column.started_ts] }
+  index "idx_test_run_caches_sandbox_run_id" { columns = [column.sandbox_run_id] }
 }
 
 table "test_run_cursors" {

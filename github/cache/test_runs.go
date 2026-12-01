@@ -40,6 +40,8 @@ type TestRunCache struct {
 
 	Frameworks []byte // JSON-encoded []string
 	SyncedAt   time.Time
+	// SandboxRunID is the sandbox run that uploaded the run, nil for CI uploads and local runs.
+	SandboxRunID *uuid.UUID `gorm:"type:uuid"`
 }
 
 // TestRunCursor records, per workspace, the highest run start timestamp already
