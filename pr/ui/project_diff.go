@@ -82,7 +82,7 @@ type projectWorkingDiff struct {
 
 func selectProjectDiffFiles(target string, files []status.FileStatus) (string, []status.FileStatus, error) {
 	target = filepath.ToSlash(filepath.Clean(strings.TrimSpace(target)))
-	if target == "" || target == "." || filepath.IsAbs(target) || target == ".." || strings.HasPrefix(target, "../") {
+	if !filepath.IsLocal(target) {
 		return "", nil, fmt.Errorf("invalid project diff path %q", target)
 	}
 	selected := make([]status.FileStatus, 0)
