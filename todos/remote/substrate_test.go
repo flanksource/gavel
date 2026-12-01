@@ -16,6 +16,7 @@ import (
 	"time"
 
 	captainai "github.com/flanksource/captain/pkg/ai"
+	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/captain/pkg/sandbox/substraterun"
@@ -474,4 +475,25 @@ func TestSubstrateRunnerSendsTheRunsAuthorWithItsHooks(t *testing.T) {
 	require.NoError(t, json.Unmarshal(env.in.HostData, &sent))
 	assert.Equal(t, &commitauthor.Author{Name: "ada", Email: "42+ada@users.noreply.github.com"}, sent.Author)
 	assert.Equal(t, map[string]string{"GAVEL_ISSUE_ID": "todo-1"}, sent.Env, "the step's own hook data stays")
+}
+
+// A hosted step's prompt run says where and how its environment ran, in its metadata's substrate.
+func TestSubstrateRunnerWritesWhereTheRunRanIntoItsPromptRun(t *testing.T) {
+	env := &environment{t: t}
+	hosted := newHostedRun(t, env)
+	captain, err := captaindb.Open(t.Context(), captaindb.WithDSN(os.Getenv(database.EnvDSN)))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, captain.Close()) })
+	run := step()
+	run.Input.Record = &promptrun.Recording{DB: captain, PromptRunID: uuid.New(), Origin: "gavel.todos",
+		Placement: promptrun.Placement{Sessions: []captaindb.CreateSessionInput{{ID: uuid.New(), Source: "gavel", Provider: "todos", HostID: "remote-test", CWD: "/work", Title: "Fix the build"}}}}
+
+	_, err = hosted.runner.Run(t.Context(), run)
+	require.NoError(t, err)
+
+	var row struct{ ID uuid.UUID }
+	require.NoError(t, hosted.runner.Dispatcher.DB.Raw(`SELECT id FROM sandbox_runs WHERE org_id = ?`, hosted.org).Scan(&row).Error)
+	recorded, err := captain.GetPromptRun(t.Context(), run.Input.Record.PromptRunID)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"sandboxRun": row.ID.String(), "environment": sandbox.JobName(row.ID)}, recorded.Metadata["substrate"])
 }

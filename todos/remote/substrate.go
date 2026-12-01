@@ -5,6 +5,7 @@ package remote
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -12,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/captain/pkg/api"
+	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/commons-db/shell"
 	"github.com/flanksource/commons/logger"
@@ -111,12 +113,16 @@ func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (res
 	} else if capped && (in.Resolved.Spec.Budget.Cost == 0 || remaining < in.Resolved.Spec.Budget.Cost) {
 		in.Resolved.Spec.Budget.Cost = remaining
 	}
-	sandbox.WatchStart(&in, recorded.Started)
+	sandbox.WatchStart(&in, func() {
+		recorded.Started()
+		r.recordSubstrate(context.WithoutCancel(ctx), in.Record, id)
+	})
 	// The dispatcher's timeout bounds every run, whatever its step's own budget, so the run ends
 	// within its environment's lifetime; the dispatcher stops it sooner once its budgets are used up.
 	runCtx, cancel := context.WithTimeout(recorded.Context(), r.Dispatcher.RunTimeout())
 	defer cancel()
 	result, err = promptrun.Run(runCtx, in)
+	r.recordSubstrate(context.WithoutCancel(ctx), in.Record, id)
 	if stopped := context.Cause(recorded.Context()); stopped != nil && err != nil {
 		return result, fmt.Errorf("agent run %s stopped: %w", id, stopped)
 	}
@@ -129,6 +135,42 @@ func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (res
 		}
 	}
 	return result, nil
+}
+
+// promptRunUpdateAttempts bounds recordSubstrate's re-reads of a prompt run another writer
+// changed between its read and its write.
+const promptRunUpdateAttempts = 3
+
+// recordSubstrate writes where and how sandbox run id's environment ran, from its events, into the
+// metadata of the prompt run record files, as substrate: the Raw JSON of a hosted step's run. It
+// is written once the run starts and again once it ends. A failure is logged: it never fails the
+// run. A run filed under no chosen prompt run ID is left alone.
+func (r *SubstrateRunner) recordSubstrate(ctx context.Context, record *promptrun.Recording, id uuid.UUID) {
+	if record == nil || record.DB == nil || record.PromptRunID == uuid.Nil {
+		return
+	}
+	events, err := r.Dispatcher.RunEvents(ctx, id)
+	if err != nil {
+		logger.Warnf("agent run %s: %v", id, err)
+		return
+	}
+	metadata := map[string]any{"substrate": sandbox.SubstrateSummary(id, events)}
+	for range promptRunUpdateAttempts {
+		run, err := record.DB.GetPromptRun(ctx, record.PromptRunID)
+		if err != nil {
+			logger.Warnf("agent run %s: read prompt run %s to record its environment: %v", id, record.PromptRunID, err)
+			return
+		}
+		_, err = record.DB.UpdatePromptRun(ctx, captaindb.UpdatePromptRunInput{ID: run.ID, ExpectedVersion: run.Version, Metadata: &metadata})
+		if errors.Is(err, captaindb.ErrPromptRunConflict) {
+			continue
+		}
+		if err != nil {
+			logger.Warnf("agent run %s: record its environment on prompt run %s: %v", id, record.PromptRunID, err)
+		}
+		return
+	}
+	logger.Warnf("agent run %s: record its environment on prompt run %s: it changed %d times while being written", id, record.PromptRunID, promptRunUpdateAttempts)
 }
 
 // publish makes branch, at head, the repository's: a branch of the run's own is created, and a
