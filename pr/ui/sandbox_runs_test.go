@@ -125,3 +125,37 @@ func TestSandboxRunsShowEachEventsDetails(t *testing.T) {
 	assert.NotContains(t, events[0], "data", "an event without details has none")
 	assert.Equal(t, map[string]any{"environment": "gavel-run-1", "atespace": "ate-env"}, events[1].(map[string]any)["data"])
 }
+
+func TestSandboxRunsOfOneTodo(t *testing.T) {
+	h := newHostedRuns(t, nil)
+	_, private := hostedCall(t, h.base, http.MethodPost, "/api/todos", h.grace, "org:member", map[string]any{"dir": h.workspace, "title": "Grace's private todo"})
+	_, public := hostedCall(t, h.base, http.MethodPost, "/api/todos", h.grace, "org:member", map[string]any{"dir": h.workspace, "title": "Shared", "visibility": "public"})
+	_, other := hostedCall(t, h.base, http.MethodPost, "/api/todos", h.grace, "org:member", map[string]any{"dir": h.workspace, "title": "Another", "visibility": "public"})
+	run := func(todo string) uuid.UUID {
+		id := uuid.New()
+		require.NoError(t, h.db.Exec(`INSERT INTO sandbox_runs (id, org_id, user_id, kind, todo_id, status, backend, spec) VALUES (?, ?, ?, 'agent', ?, 'succeeded', 'substrate', '{}')`,
+			id, h.org, h.grace, todo).Error)
+		return id
+	}
+	shared := run(public["id"].(string))
+	run(other["id"].(string))
+	run(private["id"].(string))
+
+	ids := func(user uuid.UUID, todo string) []string {
+		status, listed := hostedCall(t, h.base, http.MethodGet, "/api/sandbox-runs?todo="+todo, user, "org:member", nil)
+		require.Equal(t, http.StatusOK, status, listed)
+		items, _ := listed["items"].([]any)
+		found := []string{}
+		for _, item := range items {
+			found = append(found, item.(map[string]any)["id"].(string))
+		}
+		return found
+	}
+	assert.Equal(t, []string{shared.String()}, ids(h.ada, public["id"].(string)), "only the todo's runs")
+	assert.Empty(t, ids(h.ada, private["id"].(string)), "another member's private todo's runs stay hidden")
+	assert.Len(t, ids(h.grace, private["id"].(string)), 1, "its creator sees them")
+
+	status, body := hostedGet(t, h.base, "/api/sandbox-runs?todo=not-a-todo", h.ada)
+	assert.Equal(t, http.StatusBadRequest, status)
+	assert.Contains(t, body, `\"not-a-todo\" is not a todo ID`)
+}
