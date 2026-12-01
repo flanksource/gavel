@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/sandbox/runclient"
 	"github.com/flanksource/gavel/snapshots"
@@ -134,8 +135,10 @@ func checkout(ctx context.Context, api runAPI, spec sandbox.RunSpec, workspace, 
 	src := filepath.Join(workspace, "src")
 	// A sticky sandbox keeps its files between runs, the last run's checkout among them: each
 	// run starts from a fresh one, while the caches, in the home directory, persist.
-	if err := os.RemoveAll(src); err != nil {
-		return "", fmt.Errorf("remove the last run's checkout %s: %w", src, err)
+	if _, err := os.Lstat(src); err == nil {
+		if err := safefs.SafeRemove(src, safefs.RemoveContext{AllowedRoot: workspace}); err != nil {
+			return "", fmt.Errorf("remove the last run's checkout %s: %w", src, err)
+		}
 	}
 	if source != "" {
 		// A clone starts at source's head, the run's commit.
