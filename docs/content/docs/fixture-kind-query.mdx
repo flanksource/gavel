@@ -56,6 +56,7 @@ A database-backed query needs a database reachable from the fixture's execution 
 - **`database`** runs against another database on the connection's server (the SQL provider's `database` option), for example `database: "{{.target.database}}"` after a database picker form. It overrides the connection's own database and a profile's `provider.options.database`. A sqlite connection refuses it.
 - **`columns`** declares the query's columns using the commons-db profile schema. A nonempty step-level list replaces the profile's columns. The `columns` output follows the declared name order, and the response table and Records tab use the labels and presentation settings. Use a column's `cel` to compute its value from `row`.
 - **`filters`** replaces the `filter` definition of each named column after `columns` is applied. Use `params: {filter.<column>: <value>}` to send a selection to a provider that supports column filters. A filter on a computed column such as `string(row.policy)` needs a `field` naming the backend field, which for SQL is a result column. Unknown columns and invalid combinations such as a distinct-value `limit` on a `range` filter fail before the query runs. The generated field reference lists all supported column and filter keys.
+- **`transform`** is CEL evaluated once per row whose results replace the step's outputs; `write(path, content)` is bound in it. See [Transforming rows](#transforming-rows).
 
   ```yaml
   - id: owned
@@ -140,6 +141,24 @@ Each location is a `models.ViolationLocation` object (`file`, `line`, `column`, 
 | `https://app.example/x#css=.row` or `#xpath=//tr` | `{url, css or xpath}` |
 
 An `error` finding fails the step. `warning` and `info` findings only warn it. The step's report lists the first 100 findings as children and under `findings`, with `findingCount` the number of all of them and a summary over all of them past 100; a recorded step's mapper reads its rows from the store a page at a time. An unknown severity, a CEL result that is not a list of maps, an unparsable shortcut, or a URL target with two selector strategies is an error that names the element index.
+
+## Transforming rows
+
+`transform:` is CEL evaluated once per row of the result, with the row as `row` (and its result set as `resultSet`) over the step's outputs and earlier steps. A recorded result streams from the record store a page at a time, as the findings mapper reads it. The per-row results **replace** the step's outputs: they become `rows`, `rowCount`, `row` and `columns` (a map result's keys), with `connection` and `truncated` kept from the query. `findings:`, `cel:` and later steps read the transformed rows, and `<step>.records` explains that no ref was kept. A null result for a row is an error that names it.
+
+`write(path, content)` is available only inside `transform:`. It writes a string or bytes to `path`, relative to the fixture's directory, creating parent directories and overwriting the file, and returns the absolute path. A side-effect transform therefore leaves the written paths as the step's rows:
+
+```yaml
+  - id: export
+    kind: query
+    connection: records
+    records: {threshold: 0}
+    query: SELECT suid, xml FROM records_reconcile WHERE stream_id = {{.params.reconcile}}
+    transform: write('.tmp/export/' + row.suid + '.xml', row.xml)
+    cel: rowCount == reconcile.records.rowCount
+```
+
+The transformed rows are held in memory, so keep them small, such as paths or ids. Null content, or any other content type, fails the step naming the path. <a href="/examples/query-transform.fixture.yaml" download>Download the runnable transform example</a>.
 
 ## Markdown query rows
 

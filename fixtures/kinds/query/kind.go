@@ -64,8 +64,9 @@ func (Kind) Name() string { return "query" }
 func (Kind) Schema() json.RawMessage { return schema }
 
 // RawConfigKeys leaves the query text to the SQL provider, which binds its
-// params references, and the findings to Execute, whose templates read .row.
-func (Kind) RawConfigKeys() []string { return []string{"query", "findings"} }
+// params references, and the findings and transform to Execute, which
+// evaluates them per row.
+func (Kind) RawConfigKeys() []string { return []string{"query", "findings", "transform"} }
 
 // Config is a query step's kind-specific config.
 type Config struct {
@@ -74,7 +75,11 @@ type Config struct {
 	Query      json.RawMessage `json:"query"`
 	Params     map[string]any  `json:"params,omitempty"`
 	Findings   json.RawMessage `json:"findings,omitempty"`
-	Limit      int             `json:"limit,omitempty"`
+	// Transform is CEL evaluated once per row (`row`), whose results replace
+	// the step's outputs as its rows (applyTransform); `write(path, content)`
+	// is bound in it.
+	Transform string `json:"transform,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
 	// Columns replaces the profile's declared columns, as an importing
 	// profile's do: their order, labels, types, formats and filters.
 	Columns []cdbquery.ColumnDef `json:"columns,omitempty"`
@@ -135,6 +140,8 @@ type run struct {
 	threshold int
 	// limit is the step's `limit:`, the most rows it reads, held or recorded.
 	limit int
+	// transform is the step's `transform:`; empty keeps the query's outputs.
+	transform string
 }
 
 // Execute records the query on the step as it runs — the record under
@@ -166,8 +173,9 @@ func (Kind) Execute(ctx context.Context, step *fixtures.StepContext) (fixtures.S
 	result := findingsResult(step, violations)
 	result.Metadata = map[string]any{}
 	// A recorded step's rows are paged from its record store; a response view
-	// would copy them into the report.
-	if !recorded(outputs) {
+	// would copy them into the report. The view is the query's response, so a
+	// transformed step is judged by its query, not its transformed outputs.
+	if !response.Recorded {
 		result.Metadata[fixtures.ViewMetadataKey] = formatters.NewClickyDocument(responseView(r.profile, response))
 	}
 	if step.Test.Step == nil && step.Test.Expected.CEL != "" && result.Status != task.StatusFAIL {
@@ -259,7 +267,7 @@ func prepare(ctx context.Context, step *fixtures.StepContext) (*run, error) {
 		return nil, err
 	}
 	return &run{profile: profile, params: params, resolved: resolved, findings: findings, target: target, autoDiagnose: autoDiagnose,
-		threshold: threshold, limit: cfg.Limit}, nil
+		threshold: threshold, limit: cfg.Limit, transform: cfg.Transform}, nil
 }
 
 // resolveConnection is the step's connection, else the profile's
@@ -363,6 +371,11 @@ func (r *run) execute(ctx dbcontext.Context, step *fixtures.StepContext) (map[st
 	}
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	if r.transform != "" {
+		if outputs, err = applyTransform(step, r.transform, outputs); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	violations, err := r.addFindings(step, outputs)
 	if err != nil {

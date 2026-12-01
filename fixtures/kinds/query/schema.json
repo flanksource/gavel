@@ -52,6 +52,11 @@
         }
       ]
     },
+    "transform": {
+      "description": "CEL evaluated once per row of the result (`row`, `resultSet` and the step's outputs), a recorded result streaming from the store a page at a time. The per-row results replace the step's outputs as rows/rowCount/row/columns (a map's keys being the columns), so findings, cel and later steps read them; they are held in memory, so keep them small (paths, ids). `write(path, content)` writes a string or bytes to path — relative to the fixture's directory, parent directories created, overwritten — and returns the absolute path, e.g. write('out/' + row.id + '.xml', row.xml).",
+      "type": "string",
+      "minLength": 1
+    },
     "limit": {
       "description": "The most rows a rows-mode result keeps; a query with more reports truncated: true. A result capped below the records threshold stays rows; a recorded result still records every row.",
       "type": "integer",

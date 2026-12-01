@@ -1,6 +1,7 @@
 package fixtures
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -78,6 +79,9 @@ func validateStep(step parsedStep, seen map[string]bool, exporters map[string]st
 			return err
 		}
 	}
+	if err := validateForeach(*spec); err != nil {
+		return err
+	}
 	if _, ok := kind.(BackgroundKind); spec.Background && !ok {
 		return fmt.Errorf("kind %q cannot run in the background: it does not implement Start", spec.Kind)
 	}
@@ -135,9 +139,26 @@ func camelID(id string) string {
 	return strings.Join(parts, "")
 }
 
-// stepCELTexts are a step's own CEL expressions: if, cel, wait and retry.
+// validateForeach refuses what a foreach step cannot honour: concurrency with
+// no foreach, a foreach in the background (its items' verdicts would land at
+// teardown), and exports, which every item would write under the same names.
+func validateForeach(spec StepSpec) error {
+	switch {
+	case spec.Concurrency < 0:
+		return fmt.Errorf("concurrency %d is negative", spec.Concurrency)
+	case spec.Foreach == "" && spec.Concurrency != 0:
+		return errors.New("concurrency needs foreach: it is how many foreach items run at once")
+	case spec.Foreach != "" && spec.Background:
+		return errors.New("foreach cannot run in the background")
+	case spec.Foreach != "" && len(spec.Export) > 0:
+		return errors.New("foreach cannot export: every item would export the same names; read <step>.items in a later step instead")
+	}
+	return nil
+}
+
+// stepCELTexts are a step's own CEL expressions: if, foreach, cel, wait and retry.
 func stepCELTexts(spec StepSpec) []string {
-	texts := []string{spec.If, spec.CEL}
+	texts := []string{spec.If, spec.Foreach, spec.CEL}
 	if spec.Wait != nil {
 		texts = append(texts, spec.Wait.Until, spec.Wait.FailWhen)
 	}

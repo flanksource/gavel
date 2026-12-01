@@ -189,6 +189,11 @@ steps:
 		Entry("unknown document key", "kind: Fixture\nstages: []\nsteps:\n  - { kind: probe, url: x }\n", `unknown field "stages"`),
 		Entry("a step without kind", "kind: Fixture\nsteps:\n  - { id: s, url: x }\n", `step "s": kind is required`),
 		Entry("no steps", "kind: Fixture\nsteps: []\n", "declares no steps"),
+		Entry("concurrency without foreach", "kind: Fixture\nsteps:\n  - { id: s, kind: probe, url: x, concurrency: 2 }\n", `step "s": concurrency needs foreach`),
+		Entry("foreach in the background", "kind: Fixture\nsteps:\n  - { id: s, kind: probe, url: x, foreach: '[1]', background: true }\n", `step "s": foreach cannot run in the background`),
+		Entry("foreach with exports", "kind: Fixture\nsteps:\n  - { id: s, kind: probe, url: x, foreach: '[1]', export: { URL: x } }\n", `step "s": foreach cannot export`),
+		Entry("a step id taking the foreach item root", "kind: Fixture\nsteps:\n  - { id: item, kind: probe, url: x }\n", `step id "item" collides with the reserved root`),
+		Entry("a foreach reference to a later step", "kind: Fixture\nsteps:\n  - { id: a, kind: probe, url: x, foreach: steps.b.rows }\n  - { id: b, kind: probe, url: y }\n", `references steps.b`),
 	)
 
 	It("allows an export collision the later step marks override", func() {

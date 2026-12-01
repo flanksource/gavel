@@ -59,12 +59,12 @@ func evalStepCEL(expression string, vars map[string]any) (bool, string, error) {
 // given its outputs: what `cel:`, `if:` and a kind's own expressions (a query's
 // `findings:`) all see.
 func (s *StepContext) CELVars(outputs map[string]any) map[string]any {
-	return stepCELVars(outputs, s.Scope)
+	return s.Iteration.addTo(stepCELVars(outputs, s.Scope))
 }
 
 // ReservedRoots are the CEL and template roots a step id may not take: a step
-// with one of these ids is a load error.
-var ReservedRoots = []string{"outputs", "env", "steps", "fixture", "tmp"}
+// with one of these ids is a load error. item and index are a foreach item's.
+var ReservedRoots = []string{"outputs", "env", "steps", "fixture", "tmp", "item", "index"}
 
 // rootIdentifier is what a step id must look like to be bound as a root: a
 // CEL identifier, which is also a Go template field name.

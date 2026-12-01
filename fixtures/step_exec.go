@@ -131,6 +131,22 @@ func runKindUntimed(ctx context.Context, kind Kind, step *StepContext) FixtureRe
 			return recordSkipped(skippedByIf(step), step, "if: "+spec.If)
 		}
 	}
+	if spec.Foreach != "" {
+		return runForeach(ctx, kind, step)
+	}
+	if err := renderStepConfig(kind, step); err != nil {
+		return stepError(step, err)
+	}
+	if spec.Background {
+		return startBackground(ctx, kind, step)
+	}
+	return executeStep(ctx, kind, step)
+}
+
+// renderStepConfig renders the step's config (templates and {$cel:} values)
+// against its scope, leaving the keys its kind reads raw.
+func renderStepConfig(kind Kind, step *StepContext) error {
+	spec := step.Spec
 	if _, raw := kind.(SelfTemplating); !raw && len(spec.Config) > 0 {
 		var raw []string
 		if keys, ok := kind.(RawConfigKeys); ok {
@@ -138,14 +154,11 @@ func runKindUntimed(ctx context.Context, kind Kind, step *StepContext) FixtureRe
 		}
 		rendered, err := renderConfig(step, raw)
 		if err != nil {
-			return stepError(step, fmt.Errorf("step %s: %w", stepLabel(step), err))
+			return fmt.Errorf("step %s: %w", stepLabel(step), err)
 		}
 		step.Spec.Config = rendered
 	}
-	if spec.Background {
-		return startBackground(ctx, kind, step)
-	}
-	return executeStep(ctx, kind, step)
+	return nil
 }
 
 // withStepRoots gives a markdown node, whose kind templates and evaluates over
@@ -221,16 +234,58 @@ func newStepContext(test FixtureTest, spec StepSpec, opts RunOptions) (*StepCont
 
 func executeStep(ctx context.Context, kind Kind, step *StepContext) FixtureResult {
 	scope := step.Scope
-	policy, err := effectiveWait(kind, step.Spec)
+	run, err := runAttempts(ctx, kind, step)
 	if err != nil {
 		return stepError(step, err)
+	}
+	result, outputs, waited := run.result, run.outputs, run.waited
+	reported := reportOutputs(kind, outputs)
+	if err := scope.SetOutputs(step.Spec.ID, outputs, reported); err != nil {
+		result = result.Errorf(err, "record outputs")
+	}
+	if result.CELVars != nil {
+		result.CELVars = scope.reportedVars(result.CELVars, outputs, reported)
+	}
+	exports := map[string]ExportRecord{}
+	if completedStatus(result.Status) {
+		if exports, err = applyExports(step, run.exports, outputs); err != nil {
+			result = result.Errorf(err, "export")
+		}
+	}
+	result = withRecordWarnings(result, scope.takeRecordWarnings())
+	if step.Test.Step != nil {
+		stampStepMetadata(&result, step.Spec, reported, exports, waited, run.attempts)
+		result = recordFinalAttempt(result, run.attempts)
+	}
+	return result
+}
+
+// stepRun is what one run of a step's attempts, wait and cel produced, before
+// it is recorded as the step's outputs and exports: what a step and each of a
+// foreach step's items share.
+type stepRun struct {
+	result   FixtureResult
+	outputs  map[string]any
+	exports  map[string]string
+	waited   *WaitReport
+	attempts []AttemptReport
+}
+
+// runAttempts executes the step under its retry policy, waits on its Observer
+// and judges its `cel:` over its outputs, registering its cleanup. An error is
+// a wait policy the kind cannot honour.
+func runAttempts(ctx context.Context, kind Kind, step *StepContext) (stepRun, error) {
+	scope := step.Scope
+	policy, err := effectiveWait(kind, step.Spec)
+	if err != nil {
+		return stepRun{}, err
 	}
 	retry := retrier{policy: effectiveRetry(step.Spec), check: evalStepCEL, clock: realClock{}, rand: defaultRand,
 		report: func(outputs map[string]any) map[string]any { return reportOutputs(kind, outputs) },
 		vars: func(outcome StepOutcome, err error) map[string]any {
 			vars := retryVarsFor(outcome, err)
 			vars["env"], vars["steps"] = scope.Env.Map(), scope.StepOutputs()
-			return vars
+			return step.Iteration.addTo(vars)
 		}}
 	outcome, attempts := retry.run(ctx, func(ctx context.Context) (StepOutcome, error) {
 		step.evidence = newStepEvidence(ctx, step.Opts.Progress)
@@ -259,25 +314,11 @@ func executeStep(ctx context.Context, kind Kind, step *StepContext) FixtureResul
 		result = applyWait(result, report)
 	}
 	if step.Spec.CEL != "" && completedStatus(result.Status) {
-		result = applyStepCEL(result, step.Spec.CEL, stepCELVarsWithTraces(outputs, scope, step.Opts.Traces.Collect(ctx).CELVars))
-	}
-	reported := reportOutputs(kind, outputs)
-	if err := scope.SetOutputs(step.Spec.ID, outputs, reported); err != nil {
-		result = result.Errorf(err, "record outputs")
-	}
-	if result.CELVars != nil {
-		result.CELVars = scope.reportedVars(result.CELVars, outputs, reported)
+		result = applyStepCEL(result, step.Spec.CEL, stepCELVarsWithTraces(step, outputs, step.Opts.Traces.Collect(ctx).CELVars))
 	}
 	if waited != nil {
 		waited.Outputs = reportOutputs(kind, waited.Outputs)
 	}
-	exports := map[string]ExportRecord{}
-	if completedStatus(result.Status) {
-		if exports, err = applyExports(step, outcome.Exports, outputs); err != nil {
-			result = result.Errorf(err, "export")
-		}
-	}
-	result = withRecordWarnings(result, scope.takeRecordWarnings())
 	if step.Test.Step != nil {
 		for i := range attempts {
 			attempts[i].Result.Type = step.Spec.Kind
@@ -287,10 +328,8 @@ func executeStep(ctx context.Context, kind Kind, step *StepContext) FixtureResul
 		if len(attempts) > 0 {
 			attempts[len(attempts)-1].DurationMs += time.Since(finalStarted).Milliseconds()
 		}
-		stampStepMetadata(&result, step.Spec, reported, exports, waited, attempts)
-		result = recordFinalAttempt(result, attempts)
 	}
-	return result
+	return stepRun{result: result, outputs: outputs, exports: outcome.Exports, waited: waited, attempts: attempts}, nil
 }
 
 // reportOutputs is what of outputs the step's report carries: what an
@@ -348,7 +387,7 @@ func waitOn(ctx context.Context, observer Observer, step *StepContext, handle an
 	return waiter{
 		policy:  policy,
 		observe: func(ctx context.Context) (map[string]any, error) { return observer.Observe(ctx, step, handle) },
-		vars:    func(outputs map[string]any) map[string]any { return stepCELVars(outputs, step.Scope) },
+		vars:    step.CELVars,
 		check:   evalStepCEL,
 		clock:   realClock{},
 		rand:    defaultRand,
@@ -374,8 +413,8 @@ func applyWait(result FixtureResult, report WaitReport) FixtureResult {
 
 // stepCELVarsWithTraces are a step's CEL roots with its armed traces' summaries
 // over its outputs, each under its kind (`http_proxy`, `terminal`, …).
-func stepCELVarsWithTraces(outputs map[string]any, scope *StepScope, traceVars map[string]any) map[string]any {
-	vars := stepCELVars(outputs, scope)
+func stepCELVarsWithTraces(step *StepContext, outputs map[string]any, traceVars map[string]any) map[string]any {
+	vars := step.CELVars(outputs)
 	maps.Copy(vars, traceVars)
 	return vars
 }
@@ -476,8 +515,12 @@ func stampStepMetadata(result *FixtureResult, spec StepSpec, outputs map[string]
 // stepLabel names a step in errors, export origins and teardown: its id, else
 // its test name.
 func stepLabel(step *StepContext) string {
+	label := step.Test.Name
 	if step.Spec.ID != "" {
-		return step.Spec.ID
+		label = step.Spec.ID
 	}
-	return step.Test.Name
+	if step.Iteration != nil {
+		label += fmt.Sprintf("[%d]", step.Iteration.Index)
+	}
+	return label
 }

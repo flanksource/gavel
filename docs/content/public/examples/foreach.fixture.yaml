@@ -1,0 +1,25 @@
+kind: Fixture
+name: foreach over an earlier step's output
+# Run: gavel fixtures foreach.fixture.yaml
+#
+# report runs once per queue that queues printed, two at a time; each queue is
+# a child node with its own cel, and summary reads every item's outputs.
+steps:
+  - id: queues
+    kind: exec
+    exec: printf
+    args: ['[{"name": "orders", "depth": 3}, {"name": "refunds", "depth": 0}]']
+    cel: size(json) == 2
+
+  - id: report
+    kind: exec
+    foreach: queues.json
+    concurrency: 2
+    exec: printf
+    args: ["%s=%s", "{{.item.name}}", "{{.item.depth}}"]
+    cel: stdout == item.name + "=" + string(item.depth)
+
+  - id: summary
+    kind: exec
+    exec: "true"
+    cel: report.count == 2 && report.items.map(i, i.stdout) == ["orders=3", "refunds=0"]

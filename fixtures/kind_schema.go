@@ -97,6 +97,8 @@ func stepEnvelopeProperties(traces map[string]any) map[string]any {
 		"override":        map[string]any{"type": "boolean", "description": "Allow re-exporting a name an earlier step exported."},
 		"background":      map[string]any{"type": "boolean", "description": "Run for the rest of the fixture; the verdict is collected at teardown."},
 		"continueOnError": map[string]any{"type": "boolean", "description": "Report this step's failure without skipping the steps after it, which do not depend on it."},
+		"foreach": map[string]any{"type": "string", "minLength": 1, "description": "CEL list (over env, steps and earlier steps' outputs by id) the step runs once per item of, each a child node: its templates and CEL read the item as `item` and its 0-based position as `index`. Every item runs; the step fails if any did. Its outputs are {items: [each item's outputs], count}."},
+		"concurrency": map[string]any{"type": "integer", "minimum": 1, "description": "How many foreach items run at once (default 1)."},
 		"wait":            WaitPolicySchema(),
 		"retry":           RetryPolicySchema(),
 		"timeout":         durationSchema,

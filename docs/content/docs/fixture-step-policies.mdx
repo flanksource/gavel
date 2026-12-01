@@ -20,6 +20,8 @@ Every typed step has a common envelope alongside its kind-specific fields. These
 | `override` | Explicitly permit replacing an earlier export |
 | `background` | Keep a supported kind running through fixture teardown |
 | `continueOnError` | Report the step's failure without skipping later steps. By default a failed step skips every step after it, because each may depend on it; set this on steps nothing later depends on, such as independent renders after a shared setup |
+| `foreach` | Run the step once per item of a CEL list, each item a child node. Templates and CEL read the item as `item` and its 0-based position as `index`; the step's outputs are `{items, count}` |
+| `concurrency` | How many `foreach` items run at once; default 1 |
 | `timeout` | Execution deadline |
 | `wait` | Poll observable state until a verdict or deadline |
 | `retry` | Repeat execution when its configured failed-result predicate holds |
@@ -45,6 +47,34 @@ steps:
 Exports reach later steps. Re-exporting a name requires `override: true`. The `"*"` key exports an output map; an empty export value suppresses a kind's default export. A step's own environment declarations take precedence over values inherited from exports.
 
 Use `{{.env.NAME}}` to substitute an earlier export in a directly executed argument. A shell script can instead expand `$NAME` from its environment. <a href="/examples/step-exports.fixture.yaml" download>Download the runnable export example</a>.
+
+## Loop over items
+
+`foreach` takes a CEL list over the same roots `if:` sees: `env`, `steps`, and earlier steps' outputs by id. The step runs once per item, rendering its config with `{{.item}}` and `{{.index}}`, and judging its `cel:` for each item with `item` and `index` in scope. Each item's retry and wait policy applies to that item alone.
+
+```yaml
+kind: Fixture
+steps:
+  - id: queues
+    kind: exec
+    exec: printf
+    args: ['[{"name": "orders", "depth": 3}, {"name": "refunds", "depth": 0}]']
+  - id: report
+    kind: exec
+    foreach: queues.json
+    concurrency: 2
+    exec: printf
+    args: ["%s=%s", "{{.item.name}}", "{{.item.depth}}"]
+    cel: stdout == item.name + "=" + string(item.depth)
+  - id: summary
+    kind: exec
+    exec: "true"
+    cel: report.count == 2 && report.items.map(i, i.stdout) == ["orders=3", "refunds=0"]
+```
+
+Every item runs, even after another fails; the step takes the worst verdict, its error naming how many items failed and the first one. `concurrency` caps how many items run at once. The step's `timeout` bounds all of them together, and items it never started are skipped. An empty list passes with `count: 0`.
+
+The outputs are `{items: [<each item's outputs, in order>], count}`, so a later step reads `report.items[0].stdout`. A `foreach` step cannot `export`, because every item would write the same names, and it cannot run in the `background`. `item` and `index` are reserved, so no step id can take them. A rerun from a later step restores the `items` its report kept. <a href="/examples/foreach.fixture.yaml" download>Download the runnable foreach example</a>.
 
 ## Wait versus retry
 

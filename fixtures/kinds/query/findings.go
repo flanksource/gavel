@@ -10,7 +10,6 @@ import (
 	captainapi "github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/clicky/task"
 	"github.com/flanksource/gavel/fixtures"
-	"github.com/flanksource/gavel/fixtures/records"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/models"
 	"github.com/flanksource/gomplate/v4"
@@ -121,12 +120,11 @@ func evalFindingsExpression(expression string, vars map[string]any) ([]map[strin
 }
 
 // apply renders one violation map per row where When holds, over the rows of
-// every result set in order; resultSet is the 0-based index of a row's set.
-// apply maps every row of every result set; a recorded step's one result set
-// is read from the store a page at a time.
+// every result set in order (eachRow); resultSet is the 0-based index of a
+// row's set.
 func (m *rowMapper) apply(step *fixtures.StepContext, outputs map[string]any) ([]map[string]any, error) {
 	var elements []map[string]any
-	mapRow := func(set, index int, row any) error {
+	err := eachRow(outputs, func(set, index int, row any) error {
 		vars := step.CELVars(outputs)
 		vars["row"], vars["resultSet"] = row, set
 		element, keep, err := m.applyRow(step, vars)
@@ -137,28 +135,8 @@ func (m *rowMapper) apply(step *fixtures.StepContext, outputs map[string]any) ([
 			elements = append(elements, element)
 		}
 		return nil
-	}
-	if recorded, ok := outputs["rows"].(*records.Rows); ok {
-		index := 0
-		var mapErr error
-		for row := range recorded.All() {
-			if mapErr = mapRow(0, index, row); mapErr != nil {
-				break
-			}
-			index++
-		}
-		return elements, errors.Join(mapErr, recorded.Err())
-	}
-	sets, _ := outputs["resultSets"].([]any)
-	for s, set := range sets {
-		rows, _ := set.([]any)
-		for i, row := range rows {
-			if err := mapRow(s, i, row); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return elements, nil
+	})
+	return elements, err
 }
 
 func (m *rowMapper) applyRow(step *fixtures.StepContext, vars map[string]any) (map[string]any, bool, error) {

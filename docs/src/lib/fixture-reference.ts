@@ -10,7 +10,7 @@ const envelopeFields = new Set(Object.keys(branches[0].properties).filter((name)
 const globalCategories = new Set(["Formatting", "Logging", "Tasks", "Global flags"]);
 const formatShortcuts = ["pretty", "json", "yaml", "csv", "markdown", "llm", "html", "pdf", "slack", "tree", "table"];
 
-export const GLOBAL_REFERENCE_ORDER = ["id", "name", "cel", "timeout", "wait", "retry", "traces", "export", "override", "background", "continueOnError", "format", "output", "filter", "no-color", "dump-schema", "log-level", "loglevel", "json-logs", "log-to-stderr", "report-caller", "timings", "max-concurrent", "max-retries", "retry-delay", "graceful-timeout", "no-progress", "cwd", "db-url", "properties"];
+export const GLOBAL_REFERENCE_ORDER = ["id", "name", "cel", "timeout", "wait", "retry", "traces", "export", "override", "background", "continueOnError", "foreach", "concurrency", "format", "output", "filter", "no-color", "dump-schema", "log-level", "loglevel", "json-logs", "log-to-stderr", "report-caller", "timings", "max-concurrent", "max-retries", "retry-delay", "graceful-timeout", "no-progress", "cwd", "db-url", "properties"];
 
 export function isGlobalReferenceField(field: SchemaViewerNode, schema: Schema): boolean {
   return envelopeFields.has(field.label) || globalCategories.has(String(schema.properties?.[field.label]?.["x-cli-group"]));

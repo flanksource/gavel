@@ -125,6 +125,12 @@ type StepSpec struct {
 	// ContinueOnError reports the step's failure without skipping the steps
 	// after it: they do not depend on it.
 	ContinueOnError bool         `yaml:"continueOnError,omitempty" json:"continueOnError,omitempty"`
+	// Foreach is a CEL list the step runs once per item of, each a child node
+	// whose templates and CEL read it as `item` and its position as `index`;
+	// the step's outputs are then {items, count} (runForeach).
+	Foreach string `yaml:"foreach,omitempty" json:"foreach,omitempty"`
+	// Concurrency is how many foreach items run at once: 0 or 1 one at a time.
+	Concurrency int `yaml:"concurrency,omitempty" json:"concurrency,omitempty"`
 	Wait            *WaitPolicy  `yaml:"wait,omitempty" json:"wait,omitempty"`
 	Retry           *RetryPolicy `yaml:"retry,omitempty" json:"retry,omitempty"`
 	Timeout         *Duration    `yaml:"timeout,omitempty" json:"timeout,omitempty"`
@@ -144,7 +150,7 @@ type StepDefaults struct {
 }
 
 // StepSpecKeys are the envelope keys; everything else on a step is Config.
-var StepSpecKeys = []string{"id", "name", "kind", "if", "cel", "export", "override", "background", "continueOnError", "wait", "retry", "timeout", "traces"}
+var StepSpecKeys = []string{"id", "name", "kind", "if", "cel", "export", "override", "background", "continueOnError", "foreach", "concurrency", "wait", "retry", "timeout", "traces"}
 
 // EffectiveTimeout is the step's hard cap: its own `timeout:`, else the
 // document default; nil when neither declares one.
@@ -184,9 +190,26 @@ type StepContext struct {
 	Scope   *StepScope
 	WorkDir string
 	TmpDir  string
+	// Iteration is the foreach item this context runs; nil outside a foreach.
+	Iteration *Iteration
 	// evidence is the current attempt's record; the runner starts a fresh one
 	// before each Execute.
 	evidence *stepEvidence
+}
+
+// Iteration is one item of a step's foreach: its 0-based position and value,
+// the `index` and `item` roots of its templates and CEL.
+type Iteration struct {
+	Index int
+	Value any
+}
+
+// addTo binds the iteration's roots into vars; a nil iteration binds none.
+func (it *Iteration) addTo(vars map[string]any) map[string]any {
+	if it != nil {
+		vars["item"], vars["index"] = it.Value, it.Index
+	}
+	return vars
 }
 
 // Template renders text as a gomplate template against the fixture scope:
@@ -235,7 +258,7 @@ func (s *StepContext) vars() map[string]any {
 	if location, err := s.RecordsLocation(); err == nil {
 		vars["records"] = map[string]any{"run": location.Run, "store": location.StoreName()}
 	}
-	return vars
+	return s.Iteration.addTo(vars)
 }
 
 // RecordsLocation is where the fixture's record store lives: the run's work
