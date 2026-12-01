@@ -137,7 +137,7 @@ function SchemaRuntimeForm({ prompt, context, busy, onAnswer, onError }: Runtime
         extensions={[]}
         manifest={manifest}
         {...(files ? { files } : {})}
-        onError={error => onError(error.message)}
+        onError={(error: Error) => onError(error.message)}
         onMessage={message => message.type === 'error' && onError(frameErrorText(message.error))}
         className="w-full border-0"
       />
