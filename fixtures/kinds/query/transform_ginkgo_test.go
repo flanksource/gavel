@@ -45,7 +45,7 @@ steps:
 		Expect(result.Metadata["outputs"]).To(Equal(map[string]any{
 			"rows": paths, "rowCount": 3, "row": paths[0], "columns": []any{}, "resultSets": []any{paths}, "truncated": false,
 			"connection": map[string]any{"name": "lab", "type": "sqlite", "database": filepath.Join(dir, "data.db")},
-			"findings": nil, "findingCount": 0,
+			"findings":   nil, "findingCount": 0,
 		}))
 		Expect(readFiles(filepath.Join(dir, "out", "a1.txt"), filepath.Join(dir, "out", "a2.txt"), filepath.Join(dir, "out", "a3.txt"))).
 			To(Equal([]string{"P1", "P1", "P2"}))
