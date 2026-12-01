@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/flanksource/gavel/internal/safefs"
@@ -172,8 +173,7 @@ func runGit(ctx context.Context, stdout io.Writer, args ...string) (string, erro
 
 // runGitEnv is runGit with env added to git's environment.
 func runGitEnv(ctx context.Context, env []string, stdout io.Writer, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
+	cmd := gitCommand(ctx, env, args...)
 	var out, stderr bytes.Buffer
 	cmd.Stdout = &out
 	if stdout != nil {
@@ -187,4 +187,20 @@ func runGitEnv(ctx context.Context, env []string, stdout io.Writer, args ...stri
 		return "", err
 	}
 	return out.String(), nil
+}
+
+// gitStopGrace is how long a git stopped by its context has to remove its lock files and exit
+// before it is killed.
+const gitStopGrace = 10 * time.Second
+
+// gitCommand is the git serve runs with args, never prompting, with env added to its environment.
+// Only a killed git leaves lock files behind, so one whose context ends is asked to stop, and
+// killed only if it hasn't within gitStopGrace. The maintenance a git starts after writing
+// finishes before it returns, rather than in the background holding locks of its own.
+func gitCommand(ctx context.Context, env []string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "gc.autoDetach=false", "-c", "maintenance.autoDetach=false"}, args...)...)
+	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = gitStopGrace
+	return cmd
 }
