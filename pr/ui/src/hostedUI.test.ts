@@ -27,6 +27,12 @@ describe('hosted UI', () => {
     expect(tabFor('clerk', 'platform'), 'a link opens the tab, which says why a non-admin cannot read it').toBe('platform');
   });
 
+  it('opens the organization settings page only hosted, from the organization menu rather than the tab bar', () => {
+    expect(tabFor('clerk', 'settings')).toBe('settings');
+    expect(tabFor('none', 'settings'), 'a local dashboard has no organization').toBe('prs');
+    expect(visibleTabs('clerk', [...allTabs, 'settings'], true)).not.toContain('settings');
+  });
+
   it('lets only a local dashboard choose a run\'s runtime; a hosted run uses the repository\'s', () => {
     expect(runtimeChoiceVisible('none')).toBe(true);
     expect(runtimeChoiceVisible('clerk')).toBe(false);
