@@ -178,6 +178,22 @@ describe('platform dashboard route', () => {
   });
 });
 
+describe('organization settings route', () => {
+  it('round-trips the organization settings page', () => {
+    const parsed = parseRoute(new URL('http://localhost:9092/settings') as unknown as Location);
+
+    expect(parsed).toEqual({ ...emptyRouteState(), tab: 'settings' });
+    expect(buildRoute(parsed)).toBe('/settings');
+  });
+
+  it('round-trips a section of the organization settings, which Clerk routes within', () => {
+    const parsed = parseRoute(new URL('http://localhost:9092/settings/model-keys') as unknown as Location);
+
+    expect(parsed).toEqual({ ...emptyRouteState(), tab: 'settings', selectedPath: 'model-keys' });
+    expect(buildRoute(parsed)).toBe('/settings/model-keys');
+  });
+});
+
 describe('todo detail view routes', () => {
   const parse = (url: string) => parseRoute(new URL(`http://localhost:9092${url}`) as unknown as Location);
 

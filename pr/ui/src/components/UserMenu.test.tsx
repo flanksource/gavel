@@ -12,13 +12,22 @@ vi.mock('@clerk/react', () => {
   UserButton.UserProfilePage = ({ label, url }: { label: string; url: string }) => (
     <div data-testid="profile-page" data-label={label} data-url={url} />
   );
-  const OrganizationSwitcher = (props: { hidePersonal?: boolean; afterSelectOrganizationUrl?: string; children?: ReactNode }) => (
-    <div data-testid="organization-switcher" data-hide-personal={String(props.hidePersonal)} data-after={props.afterSelectOrganizationUrl}>
+  const OrganizationSwitcher = (props: {
+    hidePersonal?: boolean;
+    afterSelectOrganizationUrl?: string;
+    organizationProfileMode?: string;
+    organizationProfileUrl?: string;
+    children?: ReactNode;
+  }) => (
+    <div
+      data-testid="organization-switcher"
+      data-hide-personal={String(props.hidePersonal)}
+      data-after={props.afterSelectOrganizationUrl}
+      data-profile-mode={props.organizationProfileMode}
+      data-profile-url={props.organizationProfileUrl}
+    >
       {props.children}
     </div>
-  );
-  OrganizationSwitcher.OrganizationProfilePage = ({ label, url }: { label: string; url: string }) => (
-    <div data-testid="organization-profile-page" data-label={label} data-url={url} />
   );
   return {
     OrganizationSwitcher,
@@ -74,8 +83,10 @@ describe('UserMenu', () => {
     expect(screen.getByRole('button', { name: 'Connect GitHub' })).toBeTruthy();
     const pages = screen.getAllByTestId('profile-page');
     expect(pages.map(page => [page.dataset.label, page.dataset.url])).toEqual([['SSH keys', 'ssh-keys'], ['Commit identity', 'commit-identity']]);
-    const orgPages = screen.getAllByTestId('organization-profile-page');
-    expect(orgPages.map(orgPage => [orgPage.dataset.label, orgPage.dataset.url])).toEqual([['Model keys', 'model-keys'], ['Usage and budgets', 'usage']]);
+    // Managing the organization opens the settings page rather than a dialog.
+    expect(switcher.dataset.profileMode).toBe('navigation');
+    expect(switcher.dataset.profileUrl).toBe('/settings');
+    expect(switcher.children).toHaveLength(0);
     // The local identity isn't read; Connect GitHub asks only whether this gavel has a GitHub App.
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(fetchMock.mock.calls.map(call => (call as unknown[])[0])).toEqual(['/api/github/app']);

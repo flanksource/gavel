@@ -1,0 +1,35 @@
+// Tests that the organization settings page puts Clerk's organization profile on the page at
+// /settings, with gavel's own sections beside Clerk's.
+import { render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import type { ReactNode } from 'react';
+import { OrganizationSettings } from './OrganizationSettings';
+
+// Clerk's profile is a stand-in: these tests cover what the page hands Clerk, not Clerk's
+// own behaviour. A section's panel isn't rendered, so no panel reads its API here.
+vi.mock('@clerk/react', () => {
+  const OrganizationProfile = (props: { routing?: string; path?: string; children?: ReactNode }) => (
+    <div data-testid="organization-profile" data-routing={props.routing} data-path={props.path}>
+      {props.children}
+    </div>
+  );
+  OrganizationProfile.Page = ({ label, url }: { label: string; url: string }) => (
+    <div data-testid="organization-profile-page" data-label={label} data-url={url} />
+  );
+  return { OrganizationProfile };
+});
+
+describe('OrganizationSettings', () => {
+  it('shows the organization profile on the page, routed by path under /settings', () => {
+    render(<OrganizationSettings />);
+    const profile = screen.getByTestId('organization-profile');
+    expect(profile.dataset.routing).toBe('path');
+    expect(profile.dataset.path).toBe('/settings');
+  });
+
+  it("adds gavel's model keys and usage sections to Clerk's", () => {
+    render(<OrganizationSettings />);
+    const pages = screen.getAllByTestId('organization-profile-page');
+    expect(pages.map(page => [page.dataset.label, page.dataset.url])).toEqual([['Model keys', 'model-keys'], ['Usage and budgets', 'usage']]);
+  });
+});

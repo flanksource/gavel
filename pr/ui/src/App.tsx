@@ -20,6 +20,7 @@ import { ProjectDetailPane, ProjectsSidebar } from './components/ProjectsView';
 import { HostedProjectPane, HostedProjectsSidebar } from './components/HostedProjectsView';
 import { ProcessManager } from './components/ProcessManager';
 import { RunsView } from './components/RunsView';
+import { OrganizationSettings } from './components/OrganizationSettings';
 import { ThemeToggle } from './components/ThemeToggle';
 import { UserMenu } from './components/UserMenu';
 import { githubScopeVisible, hostControlsVisible, tabFor, visibleTabs } from './hostedUI';
@@ -838,6 +839,8 @@ export function App() {
           <Suspense fallback={<div className="p-4 text-sm text-muted-foreground">Loading the platform dashboard…</div>}>
             <PlatformView selectedOrg={selectedPath} onSelectOrg={navigatePlatformOrg} />
           </Suspense>
+        ) : activeTab === 'settings' ? (
+          <OrganizationSettings />
         ) : activeTab === 'prompts' ? (
           <PromptsView
             projects={scopedProjects}
