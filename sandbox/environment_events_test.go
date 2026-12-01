@@ -5,6 +5,7 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/flanksource/captain/pkg/promptrun"
@@ -68,4 +69,17 @@ func TestAJobRecordsWhatHappensToItsEnvironment(t *testing.T) {
 	assert.Equal(t, []RunEvent{
 		{Source: "gavel", Kind: "exited", Message: "the run's program exited 2 without a result", Data: map[string]any{"code": float64(2)}},
 	}, detailedEvents(t, db, run.ID))
+}
+
+func TestASweptEnvironmentIsRecordedOnTheRunThatLeftIt(t *testing.T) {
+	dispatcher, db, _, org := newDispatcher(t, &memoryExecutor{})
+	id := uuid.New()
+	run, err := dispatcher.RecordRun(t.Context(), id, tenant.Scope{OrgID: org}, RunSpec{Kind: "test"})
+	require.NoError(t, err)
+	run.Finish(errors.New("serve lost track of the run"))
+
+	dispatcher.RecordSwept(t.Context(), []string{JobName(id), JobName(uuid.New()), "gavel-run-not-a-run"})
+
+	assert.Equal(t, []RunEvent{{Source: "gavel", Kind: "swept", Message: "serve deleted the environment " + JobName(id) + " the run left behind",
+		Data: map[string]any{"environment": JobName(id)}}}, detailedEvents(t, db, id))
 }

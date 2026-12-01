@@ -364,14 +364,18 @@ func (s *fakeSweeper) Sweep(_ context.Context, lifetime time.Duration) ([]string
 func TestSweepingSaysWhatRunsLeftBehind(t *testing.T) {
 	logged := logtest.Capture(t)
 	sweeper := &fakeSweeper{names: []string{"gavel-run-1", "gavel-run-2"}}
+	var recorded [][]string
+	record := func(_ context.Context, swept []string) { recorded = append(recorded, swept) }
 
-	sweepSandbox(context.Background(), sweeper, 75*time.Minute)
+	sweepSandbox(context.Background(), sweeper, 75*time.Minute, record)
 	assert.Equal(t, []time.Duration{75 * time.Minute}, sweeper.lifetimes)
 	assert.Contains(t, logged.String(), "deleted 2 sandbox environments that runs older than 1h15m0s left behind: gavel-run-1, gavel-run-2")
+	assert.Equal(t, [][]string{{"gavel-run-1", "gavel-run-2"}}, recorded, "what was swept is recorded on the runs that left it")
 
 	sweeper.names, sweeper.err = nil, errors.New("permission denied")
-	sweepSandbox(context.Background(), sweeper, time.Hour)
+	sweepSandbox(context.Background(), sweeper, time.Hour, record)
 	assert.Contains(t, logged.String(), "sweep the sandbox environments runs left behind: permission denied")
+	assert.Len(t, recorded, 1, "a sweep that deleted nothing records nothing")
 }
 
 // fakeTemplateSweeper sweeps the names it was given, and fails with err.

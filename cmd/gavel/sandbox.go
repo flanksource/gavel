@@ -132,7 +132,7 @@ func sweepSandboxEvery(ctx context.Context, dispatcher *sandbox.Dispatcher, swee
 			logger.Infof("failed %d sandbox runs still running past their lifetime of %s", failed, dispatcher.RunLifetime())
 		}
 		if sweeper != nil {
-			sweepSandbox(ctx, sweeper, dispatcher.RunLifetime())
+			sweepSandbox(ctx, sweeper, dispatcher.RunLifetime(), dispatcher.RecordSwept)
 		}
 		if templates != nil {
 			sweepOrgTemplates(ctx, templates)
@@ -164,11 +164,13 @@ func sweepOrgTemplates(ctx context.Context, templates templateSweeper) {
 }
 
 // sweepSandbox deletes the environments runs older than lifetime left behind, logging what it
-// deleted. A sweep that fails is a warning; the next one tries again.
-func sweepSandbox(ctx context.Context, sweeper sandbox.Sweeper, lifetime time.Duration) {
+// deleted and recording it on the runs with record. A sweep that fails is a warning; the next one
+// tries again.
+func sweepSandbox(ctx context.Context, sweeper sandbox.Sweeper, lifetime time.Duration, record func(context.Context, []string)) {
 	swept, err := sweeper.Sweep(ctx, lifetime)
 	if len(swept) > 0 {
 		logger.Infof("deleted %d sandbox environments that runs older than %s left behind: %s", len(swept), lifetime, strings.Join(swept, ", "))
+		record(ctx, swept)
 	}
 	if err != nil && ctx.Err() == nil {
 		logger.Warnf("sweep the sandbox environments runs left behind: %v", err)
