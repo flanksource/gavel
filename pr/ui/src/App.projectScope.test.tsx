@@ -493,7 +493,9 @@ describe('mobile shell', () => {
     expect(agentSessionsMock).toHaveBeenLastCalledWith({ enabled: true });
     fireEvent.click(screen.getByText('Refactor parser'));
     expect(url()).toBe('/menubar');
-    expect(inspectorProps.current).toMatchObject({ src: '/api/captain/sessions/sess-1' });
+    expect(inspectorProps.current).toMatchObject({
+      session: { currentSessionId: 'sess-1', sessions: [{ id: 'sess-1', src: '/api/captain/sessions/sess-1' }] },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Back to sessions' }));
     expect(screen.getByText('Refactor parser')).toBeTruthy();
   });

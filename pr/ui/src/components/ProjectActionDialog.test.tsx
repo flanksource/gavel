@@ -106,13 +106,13 @@ describe('ProjectActionDialog sparse v2 options', () => {
 
   it('displays inherited true without storing it and preserves explicit false', async () => {
     const view = renderAction('commit');
-    const metadata = await screen.findByRole('checkbox', { name: 'Include session metadata' });
-    expect((metadata as HTMLInputElement).checked).toBe(true);
+    const metadata = await screen.findByRole('switch', { name: 'Include session metadata' });
+    expect(metadata.getAttribute('aria-checked')).toBe('true');
     fireEvent.click(metadata);
     fireEvent.click(screen.getByRole('button', { name: 'Commit staged' }));
     await waitFor(() => expect(view.onRun).toHaveBeenCalledWith('commit', { files: ['one.go'], 'add-metadata': false }));
     view.reopen();
-    expect((await screen.findByRole('checkbox', { name: 'Include session metadata' }) as HTMLInputElement).checked).toBe(false);
+    expect((await screen.findByRole('switch', { name: 'Include session metadata' })).getAttribute('aria-checked')).toBe('false');
     expect(view.fetchMock.mock.calls.filter(([url]) => url.includes('/actions/schema'))).toHaveLength(1);
     expect(view.fetchMock.mock.calls.filter(([url]) => url === '/api/chat/models')).toHaveLength(1);
     expect(view.fetchMock.mock.calls.filter(([url]) => url === '/api/chat/runtimes')).toHaveLength(1);
@@ -122,7 +122,7 @@ describe('ProjectActionDialog sparse v2 options', () => {
     const view = renderAction('commit');
     fireEvent.change(await screen.findByRole('textbox', { name: 'Commit message' }), { target: { value: 'fix: selected files' } });
     expect(screen.queryByText('Maximum logical commits', { exact: true })).toBeNull();
-    const grouping = screen.getByRole('checkbox', { name: 'Split into logical commits' });
+    const grouping = screen.getByRole('switch', { name: 'Split into logical commits' });
     fireEvent.click(grouping);
     fireEvent.change(await screen.findByRole('spinbutton', { name: 'Maximum logical commits' }), { target: { value: '3' } });
     expect(screen.queryByRole('textbox', { name: 'Commit message' })).toBeNull();
@@ -260,7 +260,7 @@ describe('ProjectActionDialog sparse v2 options', () => {
     { action: 'test' as const, toggle: 'Run lint alongside tests', dependent: 'Per-linter timeout' },
   ])('reveals $dependent through native listeners', async ({ action, toggle, dependent }) => {
     renderAction(action);
-    const input = await screen.findByRole('checkbox', { name: toggle });
+    const input = await screen.findByRole('switch', { name: toggle });
     expect(screen.queryByText(dependent, { exact: true })).toBeNull();
     fireEvent.click(input);
     expect(await screen.findByText(dependent, { exact: true })).toBeTruthy();
