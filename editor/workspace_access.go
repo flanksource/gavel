@@ -16,7 +16,8 @@ func (s *Store) EnableAccess() {
 	s.Access = workspaceaccess.New(roots)
 }
 func (s *Store) OpenFolder(ctx context.Context, path string) error {
-	if _, err := s.Access.Authorize(ctx, path); err != nil {
+	path, err := s.Access.Authorize(ctx, path)
+	if err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -43,9 +44,11 @@ func (s *Store) OpenFolder(ctx context.Context, path string) error {
 // Switch replaces every edited file and folder with the folder dir, listed by listing.
 func (s *Store) Switch(ctx context.Context, dir string, listing verify.EditConfig) error {
 	if s.Access != nil {
-		if _, err := s.Access.Authorize(ctx, dir); err != nil {
+		authorized, err := s.Access.Authorize(ctx, dir)
+		if err != nil {
 			return err
 		}
+		dir = authorized
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

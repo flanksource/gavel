@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
@@ -47,6 +46,15 @@ func New(pinned []string) *Service {
 	return &Service{Pinned: append([]string{}, pinned...), Repository: durable{}}
 }
 func Canonical(path string) (string, error) {
+	resolved, err := resolve(path)
+	if err != nil {
+		return "", err
+	}
+	return resolved, requireDir(resolved)
+}
+
+// resolve is path with every symlink followed, without checking what it names.
+func resolve(path string) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", errors.New("folder path must be absolute")
 	}
@@ -54,18 +62,34 @@ func Canonical(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	info, err := os.Stat(resolved)
-	if err != nil {
-		return "", err
-	}
-	if !info.IsDir() {
-		return "", errors.New("select a directory")
-	}
 	return filepath.Clean(resolved), nil
 }
-func inside(root, path string) bool {
+
+func requireDir(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("select a directory")
+	}
+	return nil
+}
+
+// within is path, a resolved path, rebuilt under root when it is root or lies
+// below it; false when it lies elsewhere.
+func within(root, path string) (string, bool) {
 	rel, err := filepath.Rel(root, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	if err != nil {
+		return "", false
+	}
+	if rel == "." {
+		return root, true
+	}
+	if !filepath.IsLocal(rel) {
+		return "", false
+	}
+	return filepath.Join(root, rel), true
 }
 func (s *Service) Roots(ctx context.Context) ([]Root, error) {
 	roots, err := s.Repository.List(ctx)
@@ -81,30 +105,45 @@ func (s *Service) Roots(ctx context.Context) ([]Root, error) {
 	}
 	return roots, nil
 }
+
+// Authorize is path's canonical directory when an enabled root holds it. Only
+// a path a root holds is inspected, so a denied request never learns what the
+// path names.
 func (s *Service) Authorize(ctx context.Context, path string) (string, error) {
-	resolved, err := Canonical(path)
+	resolved, err := resolve(path)
 	if err != nil {
 		return "", err
 	}
-	for _, pinned := range s.Pinned {
-		canonical, err := Canonical(pinned)
-		if err != nil {
-			return "", err
-		}
-		if inside(canonical, resolved) {
-			return resolved, nil
-		}
-	}
-	roots, err := s.Repository.List(ctx)
+	roots, err := s.enabledRoots(ctx)
 	if err != nil {
 		return "", err
 	}
 	for _, root := range roots {
-		if inside(root.Path, resolved) {
-			return resolved, nil
+		if authorized, ok := within(root, resolved); ok {
+			return authorized, requireDir(authorized)
 		}
 	}
 	return "", &Denied{Root: path, Code: "workspace_access_denied", ErrorMessage: fmt.Sprintf("Workspace access is not enabled for %s", path)}
+}
+
+// enabledRoots are the canonical pinned roots followed by the granted ones.
+func (s *Service) enabledRoots(ctx context.Context) ([]string, error) {
+	roots := make([]string, 0, len(s.Pinned))
+	for _, pinned := range s.Pinned {
+		canonical, err := Canonical(pinned)
+		if err != nil {
+			return nil, err
+		}
+		roots = append(roots, canonical)
+	}
+	granted, err := s.Repository.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, root := range granted {
+		roots = append(roots, root.Path)
+	}
+	return roots, nil
 }
 func (s *Service) Grant(ctx context.Context, path, expected string) (Root, error) {
 	canonical, err := Canonical(path)
@@ -119,7 +158,7 @@ func (s *Service) Grant(ctx context.Context, path, expected string) (Root, error
 		if err != nil {
 			return Root{}, err
 		}
-		if inside(root, canonical) {
+		if _, ok := within(root, canonical); ok {
 			return Root{}, errors.New("folder is already enabled by the command line")
 		}
 	}

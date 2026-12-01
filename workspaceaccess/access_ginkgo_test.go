@@ -2,6 +2,7 @@ package workspaceaccess
 
 import (
 	"context"
+	"errors"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"net/http/httptest"
@@ -44,6 +45,15 @@ var _ = Describe("workspace access", func() {
 		Expect(repo.Revoke(context.Background(), "saved")).To(Succeed())
 		_, err = two.Authorize(context.Background(), child)
 		Expect(err).To(HaveOccurred())
+	})
+	It("denies a path outside every root without inspecting what it names", func() {
+		root, err := Canonical(GinkgoT().TempDir())
+		Expect(err).NotTo(HaveOccurred())
+		outsideFile := filepath.Join(GinkgoT().TempDir(), "secret.txt")
+		Expect(os.WriteFile(outsideFile, []byte("secret"), 0600)).To(Succeed())
+		_, err = (&Service{Repository: &memory{}, Pinned: []string{root}}).Authorize(context.Background(), outsideFile)
+		var denied *Denied
+		Expect(errors.As(err, &denied)).To(BeTrue(), "got %v", err)
 	})
 	It("refuses management requests from remote callers and cross-origin browsers", func() {
 		for _, caller := range []struct {
