@@ -69,14 +69,16 @@ func (s *Sources) Checkout(ctx context.Context, repo Repo) (Checkout, error) {
 
 // removeGitLocks deletes the lock files in gitDir that a git killed mid-command left behind, as
 // one is when serve's pod is replaced or a request is cancelled. Only Checkout runs git in a
-// workspace, holding the workspace's mutex, so no git holds a lock found while it is held. Git
-// takes no locks among the objects, which are skipped.
+// workspace, holding the workspace's mutex, so no git holds a lock found while it is held. Among
+// the objects git locks only the commit-graph (objects/info) and the multi-pack-index
+// (objects/pack); the loose objects' folders hold no locks and are skipped.
 func removeGitLocks(gitDir string) error {
+	objects := filepath.Join(gitDir, "objects")
 	return filepath.WalkDir(gitDir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if entry.IsDir() && entry.Name() == "objects" {
+		if entry.IsDir() && filepath.Dir(path) == objects && entry.Name() != "info" && entry.Name() != "pack" {
 			return filepath.SkipDir
 		}
 		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".lock") {
@@ -96,6 +98,29 @@ func (s *Sources) checkoutSource(ctx context.Context, repo Repo) (string, error)
 		}
 	}
 	return s.sourceDir(ctx, repo)
+}
+
+// RemoveStaleLocks deletes the lock files in every repository serve keeps (pushed repositories,
+// GitHub mirrors and workspaces) that gits killed with serve's previous process left behind. It
+// must run before serve runs any git: serve is the only process using its data directory, so
+// no git holds a lock found then.
+func (s *Sources) RemoveStaleLocks() error {
+	for _, pattern := range []string{
+		filepath.Join(s.DataDir, "repos", "*", "*.git"),
+		filepath.Join(s.DataDir, "mirrors", "*", "*.git"),
+		filepath.Join(s.DataDir, "workspaces", "*", "*", ".git"),
+	} {
+		dirs, err := filepath.Glob(pattern)
+		if err != nil {
+			return fmt.Errorf("find the repositories %s: %w", pattern, err)
+		}
+		for _, dir := range dirs {
+			if err := removeGitLocks(dir); err != nil {
+				return fmt.Errorf("remove the stale locks in %s: %w", dir, err)
+			}
+		}
+	}
+	return nil
 }
 
 // sourceDir is the repository Sources reads repo from: its pushed bare repository, or its GitHub
