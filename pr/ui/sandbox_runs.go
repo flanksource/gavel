@@ -50,7 +50,7 @@ type sandboxRun struct {
 	// SpecText holds spec::text as scanned: database/sql cannot store a text column in a
 	// json.RawMessage.
 	SpecText string `json:"-" gorm:"column:spec"`
-	// Events are what happened to the run, oldest first: [{at, source, kind, message}], from
+	// Events are what happened to the run, oldest first: [{at, source, kind, message, data}], from
 	// sandbox_run_events.
 	Events     []sandbox.RunEvent `json:"events,omitempty" gorm:"-"`
 	EventsText string             `json:"-" gorm:"column:events"`
@@ -77,7 +77,7 @@ func (s *Server) sandboxRunsQuery(r *http.Request, where string, args ...any) (s
 			COALESCE(NULLIF(u.name, ''), u.email, '') AS "user", run.todo_id, todo.title AS todo_title, run.backend,
 			run.log_key <> '' AS has_log, run.created_at, run.started_at, run.finished_at,
 			run.backend_ref, run.template, run.cpu_millicores, run.memory_bytes, run.spec::text AS spec,
-			(SELECT COALESCE(json_agg(json_build_object('at', e.at, 'source', e.source, 'kind', e.kind, 'message', e.message) ORDER BY e.at, e.id), '[]')
+			(SELECT COALESCE(json_agg(json_build_object('at', e.at, 'source', e.source, 'kind', e.kind, 'message', e.message, 'data', e.data) ORDER BY e.at, e.id), '[]')
 				FROM sandbox_run_events AS e WHERE e.run_id = run.id)::text AS events,
 			(SELECT COALESCE(json_agg(tr.run_id ORDER BY tr.started_ts, tr.run_id), '[]')
 				FROM test_run_caches AS tr WHERE tr.org_id = run.org_id AND tr.sandbox_run_id = run.id)::text AS result_runs

@@ -90,6 +90,7 @@ func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (res
 	in.Resolved.Spec.Sandbox = &api.SandboxRef{Mode: api.SandboxSubstrate}
 	in.Repo = gitDir
 	in.EnvironmentOutput = recorded.Log
+	in.OnEnvironmentEvent = recorded.EnvironmentEvent
 	record := sandbox.RunRecord{ID: id, Org: r.Scope.OrgID, User: r.Scope.UserID, Spec: spec}
 	in.HostCalls = map[string]func(context.Context, json.RawMessage) (json.RawMessage, error){
 		runclient.HostCallName: runclient.AnswerHostCall(r.RunAPI, id.String(), recorded.Token, runclient.PRReach),

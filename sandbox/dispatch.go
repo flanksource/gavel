@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/captain/pkg/substrate"
 	clickytask "github.com/flanksource/clicky/task"
 	commonscontext "github.com/flanksource/commons/context"
@@ -258,6 +259,28 @@ func (d *Dispatcher) event(ctx context.Context, id uuid.UUID, kind, message stri
 	}
 }
 
+// environmentEvent records what captain reported of run id's environment as an event with its
+// details. captain reports the environment's deletion after the run's program ends, so the event
+// is recorded whatever has become of the run, and of ctx.
+func (d *Dispatcher) environmentEvent(ctx context.Context, id uuid.UUID, event promptrun.EnvironmentEvent) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	// An event without details has NULL ones.
+	var data *string
+	if len(event.Data) > 0 {
+		encoded, err := json.Marshal(event.Data)
+		if err != nil {
+			logger.Warnf("record event %s of sandbox run %s: encode its details: %v", event.Kind, id, err)
+			return
+		}
+		data = new(string(encoded))
+	}
+	if err := d.DB.WithContext(ctx).Exec(`INSERT INTO sandbox_run_events (run_id, source, kind, message, data) VALUES (?, 'gavel', ?, ?, ?)`,
+		id, event.Kind, event.Message, data).Error; err != nil {
+		logger.Warnf("record event %s of sandbox run %s: %v", event.Kind, id, err)
+	}
+}
+
 // admit admits run of org within the organization's budgets, recording why when it is refused.
 // Without Admission or Templates every run is admitted, holding nothing.
 func (d *Dispatcher) admit(ctx context.Context, run, org uuid.UUID, demand Demand) (*Ticket, error) {
@@ -303,6 +326,9 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 		Credentials: recorded.credentials,
 		Limits:      limits,
 		Template:    recorded.template.Name,
+		OnEnvironmentEvent: func(event promptrun.EnvironmentEvent) {
+			d.environmentEvent(ctx, run.ID, event)
+		},
 	}
 	maps.Copy(job.Env, recorded.env)
 	lease := recorded.sandbox
@@ -522,7 +548,12 @@ type RecordedRun struct {
 	ctx     context.Context
 	started func()
 	finish  func(err error)
+	report  func(promptrun.EnvironmentEvent)
 }
+
+// EnvironmentEvent records what captain reported of the run's environment as an event of the run,
+// even once the run has finished, as its environment's deletion comes after.
+func (r *RecordedRun) EnvironmentEvent(event promptrun.EnvironmentEvent) { r.report(event) }
 
 // Context ends when the dispatcher stops the run, with why as its cause; the run executes within it.
 func (r *RecordedRun) Context() context.Context { return r.ctx }
@@ -578,6 +609,7 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 	})
 	var startOnce sync.Once
 	return &RecordedRun{ID: id, Token: d.runToken(id, scope.OrgID), Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Log: writer, ctx: runCtx,
+		report: func(event promptrun.EnvironmentEvent) { d.environmentEvent(ctx, id, event) },
 		started: func() {
 			startOnce.Do(func() {
 				stopWatching()

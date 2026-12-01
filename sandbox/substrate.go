@@ -126,10 +126,11 @@ func (e *substrateExecutor) Submit(ctx context.Context, job Job) (Handle, error)
 	// The command runs at the top of the environment's checkout of the repository.
 	spec.SetCwd(job.Source.GitDir)
 	in := promptrun.Input{
-		Resolved:          api.ResolvedSpec{Spec: spec},
-		Config:            ai.Config{SandboxSelection: &api.SandboxConfig{Kind: api.SandboxSubstrate, Name: "gavel-jobs", Options: options}},
-		Repo:              job.Source.GitDir,
-		EnvironmentOutput: handle.log,
+		Resolved:           api.ResolvedSpec{Spec: spec},
+		Config:             ai.Config{SandboxSelection: &api.SandboxConfig{Kind: api.SandboxSubstrate, Name: "gavel-jobs", Options: options}},
+		Repo:               job.Source.GitDir,
+		EnvironmentOutput:  handle.log,
+		OnEnvironmentEvent: job.OnEnvironmentEvent,
 		OnEvent: func(_ int, event ai.Event) {
 			if event.Kind == ai.EventText {
 				_, _ = handle.log.Write([]byte(event.Text))

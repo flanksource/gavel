@@ -507,7 +507,8 @@ table "sandbox_run_events" {
     type = text
   }
   # gavel: the status the run moved to (queued, provisioning, running, succeeded, failed,
-  # cancelled), waiting or stopping.
+  # cancelled), waiting or stopping, or what captain reported of the run's environment (created,
+  # opened, workspace, commits, exited, stopped, deleted, kept, delete-failed).
   column "kind" {
     null = false
     type = text
@@ -516,6 +517,12 @@ table "sandbox_run_events" {
     null    = false
     type    = text
     default = ""
+  }
+  # The event's details, such as the environment's name or the worker it was placed on; NULL for
+  # an event that has none. Never a secret.
+  column "data" {
+    null = true
+    type = jsonb
   }
   primary_key { columns = [column.id] }
   foreign_key "sandbox_run_events_run_id_fkey" {

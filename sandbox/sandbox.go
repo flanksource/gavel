@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/captain/pkg/substrate"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
@@ -40,6 +41,9 @@ type Job struct {
 	// Environment, when set, is the sticky sandbox's substrate environment the job runs in, which
 	// is kept running after it, in place of one created for the job. Other executors ignore it.
 	Environment string
+	// OnEnvironmentEvent receives what happens to the job's substrate environment, from its
+	// creation to its deletion, as captain reports it. Other executors don't call it.
+	OnEnvironmentEvent func(promptrun.EnvironmentEvent)
 }
 
 // JobSource is the repository on serve a job's commit is in.
