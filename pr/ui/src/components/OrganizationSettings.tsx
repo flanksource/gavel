@@ -11,10 +11,19 @@ import { UsagePanel } from './UsagePanel';
 // settingsPath is where the page is. Clerk routes its sections below it.
 export const settingsPath = '/settings';
 
+// pageAppearance spreads Clerk's profile over the whole page, as the platform page fills it, rather
+// than leaving it the fixed-size, shadowed card Clerk draws in its dialog.
+const pageAppearance = {
+  elements: {
+    rootBox: { width: '100%', height: '100%' },
+    cardBox: { width: '100%', maxWidth: 'none', height: '100%', maxHeight: 'none', boxShadow: 'none', borderRadius: 0, border: 'none' },
+  },
+};
+
 export function OrganizationSettings() {
   return (
-    <div className="flex h-full justify-center overflow-y-auto p-4">
-      <OrganizationProfile routing="path" path={settingsPath}>
+    <div className="h-full">
+      <OrganizationProfile routing="path" path={settingsPath} appearance={pageAppearance}>
         <OrganizationProfile.Page label="Model keys" url="model-keys" labelIcon={<UiKey />}>
           <ModelKeysPanel />
         </OrganizationProfile.Page>
