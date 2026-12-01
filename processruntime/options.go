@@ -22,7 +22,7 @@ type Options struct {
 
 func (o Options) Merge(override Options) Options {
 	out := o
-	out.Env = make(map[string]string, len(o.Env)+len(override.Env))
+	out.Env = make(map[string]string, max(len(o.Env), len(override.Env)))
 	for key, value := range o.Env {
 		out.Env[key] = value
 	}
