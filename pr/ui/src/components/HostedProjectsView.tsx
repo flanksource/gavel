@@ -9,6 +9,7 @@ import { fetchJSON, mutationJSON, queryKeys } from '../query';
 import type { Project } from '../types';
 import { kindLabels, runStatus, useSandboxRuns } from './RunsView';
 import { CIRunView, CIRunsList } from './HostedCIRuns';
+import { sandboxSummary, useStickySandboxes } from './StickySandboxes';
 
 interface Branches {
   default: string;
@@ -83,10 +84,20 @@ function ProjectActions({ project, onSelectRun, onSelectCIRun }: {
   });
   const [picked, setPicked] = useState('');
   const branch = picked || branches.data?.default || '';
+  const sandboxes = useStickySandboxes();
+  // The sticky sandbox last picked for this project, remembered here; empty is an environment of the run's own.
+  const sandboxKey = `gavel.sticky-sandbox.${project.name}`;
+  const [pickedSandbox, setPickedSandbox] = useState(() => globalThis.localStorage?.getItem(sandboxKey) ?? '');
+  const sandbox = sandboxes.data?.sandboxes.some(s => s.id === pickedSandbox) ? pickedSandbox : '';
+  const pickSandbox = (id: string) => {
+    setPickedSandbox(id);
+    globalThis.localStorage?.setItem(sandboxKey, id);
+  };
   const start = useMutation({
     mutationFn: (action: Action) => mutationJSON<StartedAction>({
-      url: `/api/projects/${name}/actions`, method: 'POST', body: { action, branch }, context: `start ${action} on ${branch}`,
+      url: `/api/projects/${name}/actions`, method: 'POST', body: sandbox ? { action, branch, sandbox } : { action, branch }, context: `start ${action} on ${branch}`,
     }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.stickySandboxes() }),
     onSuccess: started => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.sandboxRuns() });
       onSelectRun(started.runId);
@@ -109,6 +120,20 @@ function ProjectActions({ project, onSelectRun, onSelectCIRun }: {
         >
           {(branches.data?.names ?? []).map(name => <option key={name} value={name}>{name}</option>)}
         </Select>
+        {sandboxes.data && sandboxes.data.sandboxes.length > 0 && (
+          <>
+            <label htmlFor="project-sandbox" className="text-muted-foreground">Sandbox</label>
+            <Select
+              id="project-sandbox"
+              value={sandbox}
+              onChange={event => pickSandbox(event.target.value)}
+              className="rounded border border-border bg-background px-2 py-1 text-xs"
+            >
+              <option value="">A fresh one for the run</option>
+              {sandboxes.data.sandboxes.map(s => <option key={s.id} value={s.id}>{`${s.name} (${sandboxSummary(s)})`}</option>)}
+            </Select>
+          </>
+        )}
         {actions.map(({ action, label }) => (
           <Button key={action} type="button" disabled={!branch || start.isPending} onClick={() => start.mutate(action)}>
             {label}

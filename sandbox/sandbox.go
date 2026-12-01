@@ -37,6 +37,9 @@ type Job struct {
 	// Template is the substrate template the job's environment is created from, its
 	// organization's; empty is the executor's own. Other executors ignore it.
 	Template string
+	// Environment, when set, is the sticky sandbox's substrate environment the job runs in, which
+	// is kept running after it, in place of one created for the job. Other executors ignore it.
+	Environment string
 }
 
 // JobSource is the repository on serve a job's commit is in.

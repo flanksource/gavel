@@ -167,6 +167,8 @@ func startSubstrate(t *testing.T, api http.Handler) (*substratetest.Server, Exec
 	t.Helper()
 	logged := logtest.Capture(t)
 	server := substratetest.Start(t)
+	// The template mounts the egress gateway's CA, which captain adds to what the job trusts.
+	server.ImageFiles = map[string]string{"/run/ate/trust.pem": "the gateway's CA\n"}
 	options := server.Options()
 	options.TrustBundle = "/run/ate/trust.pem"
 	options.Template = "gavel-runner"

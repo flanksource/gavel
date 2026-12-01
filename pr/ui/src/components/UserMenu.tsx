@@ -12,6 +12,7 @@ import { OwnMeasuredUsage } from './platform/MeasuredUsagePanel';
 import { meQuery } from './oneShotQueries';
 import { SSHKeysPanel } from './SSHKeysPanel';
 import { UsagePanel } from './UsagePanel';
+import { StickySandboxesPanel } from './StickySandboxes';
 
 export function UserMenu() {
   if (currentAuthMode() === 'clerk') {
@@ -29,6 +30,7 @@ export function UserMenu() {
               <UsagePanel />
               <OwnMeasuredUsage />
               <OrgBudgets />
+              <StickySandboxesPanel />
             </div>
           </OrganizationSwitcher.OrganizationProfilePage>
         </OrganizationSwitcher>

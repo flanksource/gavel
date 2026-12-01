@@ -90,7 +90,7 @@ func NewSubstrate(options SubstrateOptions) (Executor, error) {
 func (e *substrateExecutor) Name() string { return "substrate" }
 
 // Submit starts job's run on the bash model in captain's substrate sandbox: its command runs in
-// environment JobName(run), in a checkout of its commit, with what its program asks of its run
+// environment JobName(run), or the job's sticky sandbox's, in a checkout of its commit, with what its program asks of its run
 // answered by the executor's run API, as the run, over the run's channel. The environment holds
 // neither the run's token nor a route to serve.
 func (e *substrateExecutor) Submit(ctx context.Context, job Job) (Handle, error) {
@@ -102,8 +102,15 @@ func (e *substrateExecutor) Submit(ctx context.Context, job Job) (Handle, error)
 		return nil, err
 	}
 	timeout := job.Limits.withDefaults().Timeout
+	environment := JobName(job.RunID)
 	options := SubstrateBackend(e.options.Options, e.options.Egress)
-	options["environment"] = JobName(job.RunID)
+	if job.Environment != "" {
+		// A sticky sandbox's environment was created with its own egress policy, and is opened
+		// as it is, its caches kept, and left running.
+		environment = job.Environment
+		options["keepEnvironment"] = true
+	}
+	options["environment"] = environment
 	options["ref"] = job.Source.Commit
 	options["command"] = e.options.Program
 	options["env"] = env
@@ -112,9 +119,9 @@ func (e *substrateExecutor) Submit(ctx context.Context, job Job) (Handle, error)
 	if job.Template != "" {
 		options["template"] = job.Template
 	}
-	logger.Infof("sandbox run %s in substrate environment %s/%s: the egress gateway injects %s", job.RunID, e.options.Atespace, JobName(job.RunID), injections(job.Credentials))
+	logger.Infof("sandbox run %s in substrate environment %s/%s: the egress gateway injects %s", job.RunID, e.options.Atespace, environment, injections(job.Credentials))
 
-	handle := newSubstrateHandle(JobName(job.RunID))
+	handle := newSubstrateHandle(environment)
 	spec := api.Spec{Model: api.Model{Name: "bash"}, Prompt: api.Prompt{User: shellCommand(job.Command)}, Sandbox: &api.SandboxRef{Mode: api.SandboxSubstrate}}
 	// The command runs at the top of the environment's checkout of the repository.
 	spec.SetCwd(job.Source.GitDir)

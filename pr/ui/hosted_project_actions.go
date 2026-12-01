@@ -111,11 +111,26 @@ func (s *Server) startHostedProjectAction(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusInternalServerError, err)
 		return
 	}
+	spec := sandbox.RunSpec{Kind: string(request.Action), RepoID: repo.ID, Ref: "refs/heads/" + request.Branch, SHA: sha}
+	if request.Sandbox != "" {
+		id, err := uuid.Parse(request.Sandbox)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, fmt.Errorf("sticky sandbox ID %q: %w", request.Sandbox, err))
+			return
+		}
+		spec.Sandbox = &id
+	}
 	// The job outlives the request that starts it.
-	run, err := s.agentRuns.Dispatcher.Start(context.WithoutCancel(r.Context()), tenant.FromContext(r.Context()),
-		sandbox.RunSpec{Kind: string(request.Action), RepoID: repo.ID, Ref: "refs/heads/" + request.Branch, SHA: sha}, nil)
-	if errors.Is(err, sandbox.ErrBudgetUsedUp) {
+	run, err := s.agentRuns.Dispatcher.Start(context.WithoutCancel(r.Context()), tenant.FromContext(r.Context()), spec, nil)
+	switch {
+	case errors.Is(err, sandbox.ErrBudgetUsedUp):
 		writeJSONError(w, http.StatusTooManyRequests, err)
+		return
+	case errors.Is(err, sandbox.ErrStickySandboxNotFound):
+		writeJSONError(w, http.StatusNotFound, err)
+		return
+	case errors.Is(err, sandbox.ErrStickyRun):
+		writeJSONError(w, http.StatusBadRequest, err)
 		return
 	}
 	if err != nil {

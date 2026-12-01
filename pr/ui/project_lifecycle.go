@@ -42,6 +42,9 @@ type projectActionRequest struct {
 	Worktree string `json:"worktree,omitempty"`
 	// Branch is the branch a hosted project's test or lint runs on.
 	Branch string `json:"branch,omitempty"`
+	// Sandbox is the ID of the organization's sticky sandbox a hosted project's test or lint
+	// runs in, after the runs ahead of it there; empty runs it in an environment of its own.
+	Sandbox string `json:"sandbox,omitempty"`
 }
 
 type ProjectActionSchema struct {
