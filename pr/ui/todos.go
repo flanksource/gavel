@@ -254,28 +254,28 @@ func (s *Server) todoProviderContext(ctx context.Context, source todoSource) (to
 	if s.workspaces != nil {
 		workspace, err := s.workspaces.Resolve(ctx, s.orgID(), source.Dir)
 		if err != nil {
-			return nil, source, err
+			return nil, todoSource{}, err
 		}
 		provider, err := todoruntime.NewForOrg(ctx, s.orgDB, workspace.Options, tenant.FromContext(ctx))
 		if err != nil {
-			return nil, source, err
+			return nil, todoSource{}, err
 		}
-		source.Dir, source.Hosted = workspace.Options.RootPath, &workspace
-		return provider, source, nil
+		return provider, todoSource{Dir: workspace.Options.RootPath, Hosted: &workspace}, nil
 	}
 	if s.hosted {
-		return nil, source, errNoHostedWorkspaces
+		return nil, todoSource{}, errNoHostedWorkspaces
 	}
+	// The resolved directory replaces the requested one outright: only a
+	// directory resolveTodoDir confined is ever opened.
 	resolved, err := s.resolveTodoDir(source.Dir)
 	if err != nil {
-		return nil, source, err
+		return nil, todoSource{}, err
 	}
-	source.Dir = resolved
-	provider, err := openTodoProvider(ctx, source.Dir)
+	provider, err := openTodoProvider(ctx, resolved)
 	if err != nil {
-		return nil, source, err
+		return nil, todoSource{}, err
 	}
-	return provider, source, nil
+	return provider, todoSource{Dir: resolved}, nil
 }
 
 // todoRuns is the in-flight run registry the dashboard starts and stops runs

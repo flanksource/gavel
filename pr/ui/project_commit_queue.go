@@ -175,15 +175,15 @@ func (s *Server) commitQueueArgs(workDir string, request projectActionRequest) (
 	if err != nil {
 		return commitQueueRequest{}, err
 	}
-	queued := commitQueueRequest{action: action, files: files, options: options, indexPatch: request.indexPatch}
-	if queued.indexPatch == "" {
+	queued := commitQueueRequest{action: action, files: files, options: options}
+	if request.indexPatch == "" {
 		if queued.snapshot, err = stagedCommitPaths(workDir, files); err != nil {
 			return commitQueueRequest{}, err
 		}
 		if queued.indexPatch, err = commit.IndexPatchFile(workDir, uuid.NewString()); err != nil {
 			return commitQueueRequest{}, err
 		}
-	} else if queued.indexPatch, err = commit.QueuedIndexPatchFile(workDir, queued.indexPatch); err != nil {
+	} else if queued.indexPatch, err = commit.QueuedIndexPatchFile(workDir, request.indexPatch); err != nil {
 		return commitQueueRequest{}, err
 	} else if _, err := os.Stat(queued.indexPatch); errors.Is(err, os.ErrNotExist) {
 		// A run deletes its snapshot only once the commit lands, so a failed
