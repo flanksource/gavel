@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 
+	commonsgit "github.com/flanksource/commons-db/git"
+
 	gavelgit "github.com/flanksource/gavel/git"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/pr/model"
@@ -187,8 +189,7 @@ func (s *Server) handleHostedLandingPlan(w http.ResponseWriter, r *http.Request)
 		writeTodoError(w, todoLandStatus(err), err)
 		return
 	}
-	files, err := gavelgit.CommitFiles(s.workspaces.Sources.LocalGitDir(source.Hosted.Repo),
-		gavelgit.CommitDiffOptions{Base: plan.Start, Head: plan.Tip, NoScopes: true})
+	files, err := hostedBranchFiles(r.Context(), s.workspaces.Sources.LocalGitDir(source.Hosted.Repo), plan.Start, plan.Tip)
 	if err != nil {
 		writeTodoError(w, http.StatusInternalServerError, fmt.Errorf("list the files branch %s changed since %s: %w", plan.Branch, plan.Base, err))
 		return
@@ -297,4 +298,36 @@ func hostedLandingBody(todo *types.TODO, subjects, leftOut []string) string {
 		}
 	}
 	return body.String()
+}
+
+// hostedBranchFiles are the files base..head changed in serve's repository at dir, as the land
+// dialog lists them.
+func hostedBranchFiles(ctx context.Context, dir, base, head string) ([]gavelgit.CommitFile, error) {
+	changed, err := (&commonsgit.Bare{Dir: dir}).ChangedFiles(ctx, base, head)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]gavelgit.CommitFile, 0, len(changed))
+	for _, file := range changed {
+		listed := gavelgit.CommitFile{Path: file.Path, Status: commitFileStatus(file.Status), Adds: file.Adds, Dels: file.Dels, Binary: file.Binary}
+		if file.Status == commonsgit.FileRenamed {
+			listed.PreviousPath = file.OldPath
+		}
+		files = append(files, listed)
+	}
+	return files, nil
+}
+
+// commitFileStatus names a change as gavel's commit file lists do.
+func commitFileStatus(status commonsgit.FileStatus) string {
+	switch status {
+	case commonsgit.FileAdded:
+		return "added"
+	case commonsgit.FileDeleted:
+		return "deleted"
+	case commonsgit.FileRenamed:
+		return "renamed"
+	default:
+		return "modified"
+	}
 }
