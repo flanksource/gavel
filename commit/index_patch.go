@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -65,10 +66,14 @@ func validateIndexPatchOptions(opts Options) error {
 	return nil
 }
 
+// indexPatchIDPattern is a commit queue entry id: one path component that is
+// neither "." nor "..".
+var indexPatchIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+
 // IndexPatchFile is where a commit queue entry id keeps its staged snapshot:
 // under the worktree's own git directory, so it never shows as a change.
 func IndexPatchFile(workDir, id string) (string, error) {
-	if id == "" || strings.ContainsAny(id, `/\`) || id == "." || id == ".." {
+	if !indexPatchIDPattern.MatchString(id) {
 		return "", fmt.Errorf("invalid index patch id %q", id)
 	}
 	out, err := realGitOutput(workDir, "rev-parse", "--absolute-git-dir")
@@ -76,6 +81,24 @@ func IndexPatchFile(workDir, id string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(strings.TrimSpace(out), "gavel", "commit-queue", id+".patch"), nil
+}
+
+// QueuedIndexPatchFile re-derives file, a snapshot path recorded by an
+// earlier IndexPatchFile call, refusing any path that is not workDir's commit
+// queue snapshot.
+func QueuedIndexPatchFile(workDir, file string) (string, error) {
+	id, ok := strings.CutSuffix(filepath.Base(file), ".patch")
+	if !ok {
+		return "", fmt.Errorf("index patch %q is not a .patch file", file)
+	}
+	expected, err := IndexPatchFile(workDir, id)
+	if err != nil {
+		return "", err
+	}
+	if expected != file {
+		return "", fmt.Errorf("index patch %q is not a commit queue snapshot of %s", file, workDir)
+	}
+	return expected, nil
 }
 
 // SnapshotOptions name the staged paths to snapshot and the patch file to
@@ -136,7 +159,7 @@ func RestoreStagedPatch(ctx context.Context, workDir, patchFile string) error {
 		return err
 	}
 	ctx = withRealIndex(withGitLockPolicy(ctx, gitLockPolicy{Mode: CheckModeFail}))
-	if out, err := runGitRetryingLocks(ctx, root, "apply", "--cached", "--binary", patchFile); err != nil {
+	if out, err := runGitRetryingLocks(ctx, root, "apply", "--cached", "--binary", "--", patchFile); err != nil {
 		return fmt.Errorf("restage snapshot %s: %w: %s", patchFile, err, strings.TrimSpace(string(out)))
 	}
 	return os.Remove(patchFile)

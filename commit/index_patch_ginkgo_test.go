@@ -110,6 +110,25 @@ var _ = Describe("index-patch commits", func() {
 		Expect(patch).NotTo(BeAnExistingFile())
 	})
 
+	It("re-derives a queued snapshot path from its id", func() {
+		patch, err := IndexPatchFile(repo, "queued")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(QueuedIndexPatchFile(repo, patch)).To(Equal(patch))
+	})
+
+	DescribeTable("refuses a recorded snapshot path outside the commit queue",
+		func(file func() string) {
+			_, err := QueuedIndexPatchFile(repo, file())
+			Expect(err).To(HaveOccurred())
+		},
+		Entry("another directory", func() string { return filepath.Join(repo, "queued.patch") }),
+		Entry("traversal out of the queue", func() string {
+			return filepath.Join(repo, ".git", "gavel", "commit-queue", "..", "..", "config.patch")
+		}),
+		Entry("not a patch file", func() string { return filepath.Join(repo, ".git", "gavel", "commit-queue", "queued") }),
+		Entry("dot id", func() string { return filepath.Join(repo, ".git", "gavel", "commit-queue", "..patch") }),
+	)
+
 	DescribeTable("rejects options that pick their own staging",
 		func(opts Options, message string) {
 			opts.WorkDir, opts.IndexPatch = repo, filepath.Join(repo, ".git", "missing.patch")

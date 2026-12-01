@@ -183,6 +183,8 @@ func (s *Server) commitQueueArgs(workDir string, request projectActionRequest) (
 		if queued.indexPatch, err = commit.IndexPatchFile(workDir, uuid.NewString()); err != nil {
 			return commitQueueRequest{}, err
 		}
+	} else if queued.indexPatch, err = commit.QueuedIndexPatchFile(workDir, queued.indexPatch); err != nil {
+		return commitQueueRequest{}, err
 	} else if _, err := os.Stat(queued.indexPatch); errors.Is(err, os.ErrNotExist) {
 		// A run deletes its snapshot only once the commit lands, so a failed
 		// open-pr without one still owes its push.
