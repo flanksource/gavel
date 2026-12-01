@@ -154,7 +154,8 @@ func continuedRunBranch(spec api.Spec, todo uuid.UUID) string {
 
 // runOptions are the substrate backend's options with the run's own: its environment, the commit
 // it starts from and the branch its commits come back on, gavel's program, the organization's
-// model keys and template, and the run's lifetime.
+// model keys, the repository's GitHub token and the variables they're read with, its template,
+// and the run's lifetime.
 func (r *SubstrateRunner) runOptions(recorded *sandbox.RecordedRun, sha, branch string) map[string]any {
 	options := maps.Clone(r.Backend)
 	options["environment"] = sandbox.JobName(recorded.ID)
@@ -163,7 +164,9 @@ func (r *SubstrateRunner) runOptions(recorded *sandbox.RecordedRun, sha, branch 
 	options["command"] = []string{"gavel", "runner", "run-task"}
 	// The environment holds no run token: the run's program asks serve, its caller, for what it
 	// can't do itself over the run's own channel.
-	options["env"] = map[string]string{"GAVEL_DB": "off", "CI": "1"}
+	env := map[string]string{"GAVEL_DB": "off", "CI": "1"}
+	maps.Copy(env, recorded.Env)
+	options["env"] = env
 	options["credentials"] = sandbox.SubstrateCredentialOptions(recorded.Credentials)
 	options["maxLifetime"] = r.Dispatcher.RunLifetime().String()
 	if recorded.Template != "" {

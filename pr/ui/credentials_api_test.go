@@ -3,6 +3,8 @@
 package ui
 
 import (
+	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -122,4 +124,59 @@ func TestCredentialFetchRefusesAnOrganizationWhoseModelBudgetIsUsedUp(t *testing
 	assert.Equal(t, http.StatusForbidden, status)
 	assert.Contains(t, body, "this organization has used 5000 tokens of its 5000 tokens budget")
 	assert.NotContains(t, body, modelKeysTestAPIKey)
+}
+
+func TestCredentialFetchGivesAGitHubRepositorysRunATokenThatOnlyReads(t *testing.T) {
+	db, _, org := openOrgDB(t)
+	require.NoError(t, db.Exec(`INSERT INTO github_installations (id, org_id, account_login, account_type) VALUES (2, ?, 'acme', 'Organization')`, org).Error)
+	var linked struct{ ID uuid.UUID }
+	require.NoError(t, db.Raw(`INSERT INTO repos (org_id, name, source, github_repo_id, installation_id) VALUES (?, 'acme/app', 'github', 1, 2) RETURNING id`, org).Scan(&linked).Error)
+	pushed := pushedRepo(t, db, org, t.TempDir(), "tool")
+	run := func(spec string) uuid.UUID {
+		id := uuid.New()
+		require.NoError(t, db.Exec(`INSERT INTO sandbox_runs (id, org_id, kind, status, backend, spec, created_at)
+			VALUES (?, ?, 'test', 'running', 'substrate', ?, now())`, id, org, spec).Error)
+		return id
+	}
+	onGitHub := run(`{"kind":"test","repoId":"` + linked.ID.String() + `"}`)
+	onGavel := run(`{"kind":"test","repoId":"` + pushed.String() + `"}`)
+	repoless := run(`{"kind":"agent"}`)
+
+	logged := logtest.Capture(t)
+	var minted []int64
+	api := &CredentialsAPI{DB: db, Keys: modelkeys.Store{DB: db}, Atespace: "ate-env", RunLifetime: 75 * time.Minute, Token: "provider-token",
+		GitHubToken: func(_ context.Context, installation int64) (string, error) {
+			minted = append(minted, installation)
+			return "ghs_reads", nil
+		}}
+	fetch := func(api *CredentialsAPI, run uuid.UUID) (int, string) {
+		t.Helper()
+		body := `{"run":"` + run.String() + `","provider":"github","actor":"` + sandbox.SubstrateActor("ate-env", run) + `"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/credentials/fetch", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer provider-token")
+		rec := httptest.NewRecorder()
+		api.Handler().ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+
+	status, body := fetch(api, onGitHub)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.JSONEq(t, `{"value":"`+base64.StdEncoding.EncodeToString([]byte("x-access-token:ghs_reads"))+`"}`, body,
+		"what git sends GitHub as Authorization: Basic")
+	assert.Equal(t, []int64{2}, minted, "from the installation the run's repository is linked through")
+
+	status, body = fetch(api, onGavel)
+	assert.Equal(t, http.StatusNotFound, status)
+	assert.Contains(t, body, "repository tool was pushed to gavel, not linked from GitHub, so its runs get no GitHub token")
+	status, body = fetch(api, repoless)
+	assert.Equal(t, http.StatusNotFound, status)
+	assert.Contains(t, body, "run "+repoless.String()+" runs no repository, so it gets no GitHub token")
+	appless := *api
+	appless.GitHubToken = nil
+	status, body = fetch(&appless, onGitHub)
+	assert.Equal(t, http.StatusNotFound, status)
+	assert.Contains(t, body, "this gavel has no GitHub App, so its runs get no GitHub token")
+
+	assert.Contains(t, logged.String(), "credential fetch for run "+onGitHub.String()+": a read-only token of acme/app's GitHub App installation 2")
+	assert.NotContains(t, logged.String(), "ghs_reads", "the token is never logged")
 }

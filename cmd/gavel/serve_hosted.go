@@ -280,12 +280,16 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	root := http.NewServeMux()
 	root.Handle("/api/ci/", ciResults.Handler())
 	root.Handle("/api/runs/", runs.Handler())
-	// Substrate's credential provider fetches organizations' model keys for their runs.
+	// Substrate's credential provider fetches organizations' model keys, and GitHub tokens, for
+	// their runs.
 	if dispatcher != nil && opts.Sandbox == "substrate" && opts.credentialProviderToken != "" {
 		credentials := &ui.CredentialsAPI{
 			DB: db, Keys: modelkeys.Store{DB: db}, Atespace: opts.SubstrateAtespace,
 			RunLifetime: dispatcher.RunLifetime(), Token: opts.credentialProviderToken,
 			Budgets: &budget.Store{DB: db},
+		}
+		if app != nil {
+			credentials.GitHubToken = app.ReadOnlyInstallationToken
 		}
 		root.Handle("/api/credentials/", credentials.Handler())
 	}

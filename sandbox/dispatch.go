@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -303,6 +304,7 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 		Limits:      limits,
 		Template:    recorded.template.Name,
 	}
+	maps.Copy(job.Env, recorded.env)
 	lease := recorded.sandbox
 	if lease != nil {
 		job.Environment, job.Template = lease.Sandbox.Environment, lease.Sandbox.Template
@@ -396,13 +398,35 @@ func (d *Dispatcher) jobSource(ctx context.Context, scope tenant.Scope, spec Run
 	return &JobSource{GitDir: dir, Commit: commit}, nil
 }
 
-// recordedRun is what a run is given when it is recorded: its organization's credentials, and
-// the template its environment is created from, which is empty without org templates.
+// recordedRun is what a run is given when it is recorded: its organization's credentials, the
+// variables its environment reads them with, and the template its environment is created from,
+// which is empty without org templates.
 type recordedRun struct {
 	credentials []substrate.Credential
+	env         map[string]string
 	template    OrgTemplate
 	// sandbox is the run's turn in its sticky sandbox, once it has it.
 	sandbox *StickyLease
+}
+
+// withGitHubCredential gives recorded, run id of spec in org, the GitHub credential when
+// CredentialURI is set and spec's repository is linked from GitHub, so the run fetches private
+// dependencies with a read-only token of the repository's installation.
+func (d *Dispatcher) withGitHubCredential(ctx context.Context, id, org uuid.UUID, spec RunSpec, recorded *recordedRun) error {
+	if d.CredentialURI == nil || spec.RepoID == uuid.Nil {
+		return nil
+	}
+	repo, err := LoadRepo(ctx, d.DB, org, spec.RepoID)
+	if err != nil {
+		return err
+	}
+	if repo.Source != "github" || repo.InstallationID == 0 {
+		return nil
+	}
+	owner, _, _ := strings.Cut(repo.Name, "/")
+	recorded.credentials = append(recorded.credentials, GitHubCredential(d.CredentialURI(id, GitHubCredentialProvider)))
+	recorded.env = GitHubCredentialEnv(owner)
+	return nil
 }
 
 // record files run id as queued, with its organization's credentials and template.
@@ -418,6 +442,9 @@ func (d *Dispatcher) record(ctx context.Context, id uuid.UUID, scope tenant.Scop
 		return recordedRun{}, err
 	}
 	recorded := recordedRun{credentials: credentials}
+	if err := d.withGitHubCredential(ctx, id, scope.OrgID, spec, &recorded); err != nil {
+		return recordedRun{}, fmt.Errorf("start sandbox run %s: %w", id, err)
+	}
 	var cpu, memory *int64
 	if d.Templates != nil {
 		if recorded.template, err = d.Templates.Resolve(ctx, scope.OrgID); err != nil {
@@ -482,8 +509,11 @@ type RecordedRun struct {
 	ID uuid.UUID
 	// Token is the run's token, which its program in the environment calls the run API with.
 	Token string
-	// Credentials are its organization's model keys, which substrate's egress gateway injects.
+	// Credentials are its organization's model keys, and its repository's GitHub token, which
+	// substrate's egress gateway injects.
 	Credentials []substrate.Credential
+	// Env are the variables its environment's processes read those credentials with.
+	Env map[string]string
 	// Template is the substrate template its environment is created from, its organization's;
 	// empty is the backend's own.
 	Template string
@@ -547,7 +577,7 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 		stop(reason)
 	})
 	var startOnce sync.Once
-	return &RecordedRun{ID: id, Token: d.runToken(id, scope.OrgID), Credentials: recorded.credentials, Template: recorded.template.Name, Log: writer, ctx: runCtx,
+	return &RecordedRun{ID: id, Token: d.runToken(id, scope.OrgID), Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Log: writer, ctx: runCtx,
 		started: func() {
 			startOnce.Do(func() {
 				stopWatching()

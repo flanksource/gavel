@@ -1,8 +1,10 @@
 // Serves /api/credentials/fetch to the credential provider in substrate's cluster, which asks
-// for an organization's model key on behalf of substrate's egress gateway and a run's environment.
+// for an organization's model key, or a GitHub token, on behalf of substrate's egress gateway and
+// a run's environment.
 package ui
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -32,6 +34,10 @@ type CredentialsAPI struct {
 	// Budgets, when set, refuse an organization's keys once its token or model cost budget is
 	// used up, so a run's model calls stop at the gateway too.
 	Budgets *budget.Store
+	// GitHubToken mints a token of a GitHub App installation that only reads its repositories,
+	// which a run of a repository linked through it fetches private dependencies with; without
+	// it, runs get no GitHub token.
+	GitHubToken func(ctx context.Context, installationID int64) (string, error)
 }
 
 // Handler routes the credential fetch.
@@ -99,6 +105,10 @@ func (a *CredentialsAPI) handleFetch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if body.Provider == sandbox.GitHubCredentialProvider {
+		a.fetchGitHubToken(w, r, run, refuse)
+		return
+	}
 	value, err := a.Keys.Value(r.Context(), run.Org, body.Provider)
 	if errors.Is(err, modelkeys.ErrNotFound) {
 		refuse(http.StatusNotFound, err.Error())
@@ -111,4 +121,39 @@ func (a *CredentialsAPI) handleFetch(w http.ResponseWriter, r *http.Request) {
 	}
 	logger.Infof("credential fetch for run %s: organization %s's %s key", run.ID, run.Org, body.Provider)
 	writeJSON(w, map[string]string{"value": value})
+}
+
+// fetchGitHubToken answers with a read-only token of the GitHub App installation run's
+// repository is linked through, as git's Basic credential.
+func (a *CredentialsAPI) fetchGitHubToken(w http.ResponseWriter, r *http.Request, run sandbox.RunRecord, refuse func(int, string)) {
+	if a.GitHubToken == nil {
+		refuse(http.StatusNotFound, "this gavel has no GitHub App, so its runs get no GitHub token")
+		return
+	}
+	if run.Spec.RepoID == uuid.Nil {
+		refuse(http.StatusNotFound, fmt.Sprintf("run %s runs no repository, so it gets no GitHub token", run.ID))
+		return
+	}
+	repo, err := sandbox.LoadRepo(r.Context(), a.DB, run.Org, run.Spec.RepoID)
+	if errors.Is(err, sandbox.ErrRepoNotFound) {
+		refuse(http.StatusNotFound, err.Error())
+		return
+	}
+	if err != nil {
+		logger.Errorf("credential fetch for run %s: %v", run.ID, err)
+		writeCIError(w, http.StatusInternalServerError, "could not read the run's repository")
+		return
+	}
+	if repo.Source != "github" || repo.InstallationID == 0 {
+		refuse(http.StatusNotFound, fmt.Sprintf("repository %s was pushed to gavel, not linked from GitHub, so its runs get no GitHub token", repo.Name))
+		return
+	}
+	token, err := a.GitHubToken(r.Context(), repo.InstallationID)
+	if err != nil {
+		logger.Errorf("credential fetch for run %s: %v", run.ID, err)
+		writeCIError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	logger.Infof("credential fetch for run %s: a read-only token of %s's GitHub App installation %d", run.ID, repo.Name, repo.InstallationID)
+	writeJSON(w, map[string]string{"value": sandbox.GitHubCredentialValue(token)})
 }

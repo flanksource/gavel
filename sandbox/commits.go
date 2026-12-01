@@ -59,24 +59,43 @@ func (s *Sources) RunBranchTip(ctx context.Context, repo Repo, branch string) (s
 	return strings.TrimSpace(tip), nil
 }
 
-// RunBranchAt is the branch, of those todo's runs put their commits on in repo, whose tip is
-// head: a run's recorded head names its branch.
-func (s *Sources) RunBranchAt(ctx context.Context, repo Repo, todo uuid.UUID, head string) (string, error) {
+// RunBranchCarrying is the branch, of those todo's runs put their commits on in repo, that carries
+// head, a run's recorded head, and the branch's tip: the run's head itself, or a commit on top of
+// it, such as one taking files out of the branch's pull request. A branch whose tip is head is
+// preferred, and two that only carry it are ambiguous.
+func (s *Sources) RunBranchCarrying(ctx context.Context, repo Repo, todo uuid.UUID, head string) (string, string, error) {
+	if !commitSHA.MatchString(head) {
+		return "", "", fmt.Errorf("the run's head %q is not a commit SHA", head)
+	}
 	dir, err := s.sourceDir(ctx, repo)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	refs, err := runGit(ctx, nil, "-C", dir, "for-each-ref", "--format=%(objectname) %(refname:strip=2)",
+	refs, err := runGit(ctx, nil, "-C", dir, "for-each-ref", "--contains="+head, "--format=%(objectname) %(refname:strip=2)",
 		"refs/heads/"+runBranchesOf(todo)+"*")
 	if err != nil {
-		return "", fmt.Errorf("list the run branches of todo %s in %s: %w", todo, repo.label(), err)
+		return "", "", fmt.Errorf("list the run branches of todo %s in %s: %w", todo, repo.label(), err)
 	}
+	var carrying []string
 	for _, line := range strings.Split(strings.TrimSpace(refs), "\n") {
-		if sha, branch, ok := strings.Cut(line, " "); ok && sha == head {
-			return branch, nil
+		sha, branch, ok := strings.Cut(line, " ")
+		if !ok {
+			continue
 		}
+		if sha == head {
+			return branch, sha, nil
+		}
+		carrying = append(carrying, line)
 	}
-	return "", fmt.Errorf("%w: none of todo %s's branches in %s is at %s", ErrNoRunBranch, todo, repo.label(), head)
+	switch len(carrying) {
+	case 0:
+		return "", "", fmt.Errorf("%w: none of todo %s's branches in %s carries %s", ErrNoRunBranch, todo, repo.label(), head)
+	case 1:
+		sha, branch, _ := strings.Cut(carrying[0], " ")
+		return branch, sha, nil
+	default:
+		return "", "", fmt.Errorf("%w: todo %s's branches in %s that carry %s are %d, not one", ErrNoRunBranch, todo, repo.label(), head, len(carrying))
+	}
 }
 
 // CommitSubjects lists the subjects of the commits base..head in repo, oldest first.

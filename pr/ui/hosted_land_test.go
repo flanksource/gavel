@@ -71,8 +71,12 @@ func newHostedLanding(t *testing.T) *hostedLanding {
 
 	// GitHub's API, here a local one.
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "/repos/acme/app/pulls", r.URL.Path)
 		require.Equal(t, "Bearer ghs_app", r.Header.Get("Authorization"), "the organization's App opens it")
+		if r.Method == http.MethodGet && r.URL.Path == "/repos/acme/app" {
+			_, _ = w.Write([]byte(`{"default_branch":"main"}`))
+			return
+		}
+		require.Equal(t, "/repos/acme/app/pulls", r.URL.Path)
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		if r.Method == http.MethodGet {
@@ -103,7 +107,8 @@ func newHostedLanding(t *testing.T) *hostedLanding {
 	t.Setenv("GITHUB_API_URL", api.URL)
 
 	h.dataDir = t.TempDir()
-	srv := &Server{ghOpts: github.Options{TokenSource: func() (string, error) { return "ghs_app", nil }}, githubCache: store}
+	// As serve gives each organization, its GitHub calls use its own cache, never the shared one.
+	srv := &Server{ghOpts: github.Options{TokenSource: func() (string, error) { return "ghs_app", nil }, Cache: store.ForOrg(org)}, githubCache: store}
 	srv.SetOrg(org, db)
 	srv.SetHostedMode(true)
 	srv.SetHostedWorkspaces(HostedWorkspaces{DB: db, Sources: &sandbox.Sources{
@@ -127,9 +132,16 @@ func (h *hostedLanding) run(t *testing.T, title string, files ...string) (uuid.U
 	}
 	head := h.git("rev-parse", "HEAD")
 	branch := sandbox.RunBranch(todo, uuid.New())
+	h.returnCommits()
 	h.git("push", "-q", h.origin, "HEAD:refs/heads/"+branch)
 	h.linkRun(t, todo, h.setup, head)
 	return todo, branch, head
+}
+
+// returnCommits brings the run's commits back into serve's copy of the repository, as a sandbox
+// run's come back before serve puts its branch on GitHub.
+func (h *hostedLanding) returnCommits() {
+	h.git("-C", filepath.Join(h.dataDir, "mirrors", h.org.String(), "1.git"), "fetch", "-q", h.work, "HEAD")
 }
 
 // continueRun makes a run of todo that continued on branch, a run branch at from: it commits
@@ -142,6 +154,7 @@ func (h *hostedLanding) continueRun(t *testing.T, todo uuid.UUID, branch, from s
 		h.git("commit", "-q", "-m", "add "+file)
 	}
 	head := h.git("rev-parse", "HEAD")
+	h.returnCommits()
 	h.git("push", "-q", h.origin, "HEAD:refs/heads/"+branch)
 	h.linkRun(t, todo, from, head)
 	return head
@@ -258,6 +271,12 @@ func TestHostedLandingOfARunThatContinuedOnALandedBranchIsThatBranchsPullRequest
 	require.Equal(t, http.StatusOK, status, landed)
 
 	head := h.continueRun(t, todo, branch, first, "fix_test.go")
+	status, refused := hostedCall(t, h.base, http.MethodPost, "/api/todos/land", h.creator, "org:member",
+		map[string]any{"dir": h.workspace, "ref": todo.String(), "via": "pr", "leaveOut": []string{"fix.go"}})
+	assert.Equal(t, http.StatusBadRequest, status, refused)
+	assert.Equal(t, "pull request #7 from "+branch+" is open and already carries the run's commits, so files come out of it through removing them from the pull request, not by leaving them out of a landing", refused["error"])
+	assert.Equal(t, head, h.git("--git-dir", h.origin, "rev-parse", "refs/heads/"+branch), "the branch is left as it was")
+
 	status, landed = hostedCall(t, h.base, http.MethodPost, "/api/todos/land", h.creator, "org:member", land)
 	require.Equal(t, http.StatusOK, status, landed)
 	landing := landed["landing"].(map[string]any)
@@ -305,6 +324,102 @@ func TestHostedLandingOfARunThatContinuedOnABranchCarriesEveryRunOnIt(t *testing
 	assert.Equal(t, "Lands todo "+todo.String()[:8]+": Rate limit /login\n\n## Commits\n\n- add ratelimit.go\n- add notes.md\n- add ratelimit_test.go\n- Leave out notes.md\n\n## Left out\n\n- notes.md\n", h.opened["body"])
 }
 
+// planPaths is the paths of the files a landing plan lists, in its order.
+func planPaths(plan map[string]any) []string {
+	var paths []string
+	files, _ := plan["files"].([]any)
+	for _, file := range files {
+		paths = append(paths, file.(map[string]any)["path"].(string))
+	}
+	return paths
+}
+
+func TestHostedLandingPlanListsEveryFileOnTheBranchAndItsOpenPullRequest(t *testing.T) {
+	h := newHostedLanding(t)
+	todo, branch, first := h.run(t, "Rate limit /login", "ratelimit.go", "notes.md")
+	head := h.continueRun(t, todo, branch, first, "ratelimit_test.go")
+	planURL := "/api/todos/land/plan?dir=" + h.workspace + "&ref=" + todo.String()
+
+	status, refused := hostedCall(t, h.base, http.MethodGet, planURL, h.member, "org:member", nil)
+	assert.Equal(t, http.StatusForbidden, status, "only who may land the run sees its plan: %v", refused)
+
+	status, plan := hostedCall(t, h.base, http.MethodGet, planURL, h.creator, "org:member", nil)
+	require.Equal(t, http.StatusOK, status, plan)
+	assert.Equal(t, branch, plan["branch"])
+	assert.Equal(t, "main", plan["base"], "the repository's default branch")
+	assert.Equal(t, h.setup, plan["start"])
+	assert.Equal(t, head, plan["head"])
+	assert.Equal(t, []string{"notes.md", "ratelimit.go", "ratelimit_test.go"}, planPaths(plan), "every run's files on the branch")
+	assert.Nil(t, plan["pullRequest"])
+
+	status, landed := hostedCall(t, h.base, http.MethodPost, "/api/todos/land", h.creator, "org:member",
+		map[string]any{"dir": h.workspace, "ref": todo.String(), "via": "pr"})
+	require.Equal(t, http.StatusOK, status, landed)
+	status, plan = hostedCall(t, h.base, http.MethodGet, planURL, h.creator, "org:member", nil)
+	require.Equal(t, http.StatusOK, status, plan)
+	assert.Equal(t, map[string]any{"number": float64(7), "url": "https://github.com/acme/app/pull/7"}, plan["pullRequest"])
+
+	pushed := "repo:" + pushedRepo(t, h.db, h.org, h.dataDir, "tool").String()
+	_, other := hostedCall(t, h.base, http.MethodPost, "/api/todos", h.creator, "org:member", map[string]any{"dir": pushed, "title": "Tool fix"})
+	status, refused = hostedCall(t, h.base, http.MethodGet, "/api/todos/land/plan?dir="+pushed+"&ref="+other["id"].(string), h.creator, "org:member", nil)
+	assert.Equal(t, http.StatusBadRequest, status, refused)
+	assert.Equal(t, "repository tool was pushed to gavel, not linked from GitHub, so its runs can't land as pull requests", refused["error"])
+}
+
+func TestHostedPullRequestsLoseTheFilesRemovedFromThem(t *testing.T) {
+	h := newHostedLanding(t)
+	todo, branch, first := h.run(t, "Rate limit /login", "ratelimit.go", "notes.md")
+	head := h.continueRun(t, todo, branch, first, "ratelimit_test.go")
+	remove := func(user uuid.UUID, paths ...string) (int, map[string]any) {
+		return hostedCall(t, h.base, http.MethodPost, "/api/todos/pr/remove-files", user, "org:member",
+			map[string]any{"dir": h.workspace, "ref": todo.String(), "paths": paths})
+	}
+	plan := func() map[string]any {
+		status, plan := hostedCall(t, h.base, http.MethodGet, "/api/todos/land/plan?dir="+h.workspace+"&ref="+todo.String(), h.creator, "org:member", nil)
+		require.Equal(t, http.StatusOK, status, plan)
+		return plan
+	}
+
+	status, refused := remove(h.creator, "notes.md")
+	assert.Equal(t, http.StatusBadRequest, status, refused)
+	assert.Equal(t, "no pull request is open from "+branch+", so there is none to remove files from: land the run first", refused["error"])
+
+	status, landed := hostedCall(t, h.base, http.MethodPost, "/api/todos/land", h.creator, "org:member",
+		map[string]any{"dir": h.workspace, "ref": todo.String(), "via": "pr"})
+	require.Equal(t, http.StatusOK, status, landed)
+
+	status, refused = remove(h.member, "notes.md")
+	assert.Equal(t, http.StatusForbidden, status, "only who may change the todo changes its pull request: %v", refused)
+	status, refused = remove(h.creator)
+	assert.Equal(t, http.StatusBadRequest, status, refused)
+	assert.Equal(t, "paths is required: name the files to remove from the pull request", refused["error"])
+	status, refused = remove(h.creator, "main.go")
+	assert.Equal(t, http.StatusBadRequest, status, refused)
+	assert.Equal(t, "can't leave those files out: the branch didn't change main.go", refused["error"])
+	assert.Equal(t, head, h.git("--git-dir", h.origin, "rev-parse", "refs/heads/"+branch))
+
+	status, removed := remove(h.creator, "notes.md")
+	require.Equal(t, http.StatusOK, status, removed)
+	tip := h.git("--git-dir", h.origin, "rev-parse", "refs/heads/"+branch)
+	assert.Equal(t, tip, removed["head"])
+	assert.Equal(t, head, h.git("--git-dir", h.origin, "rev-parse", tip+"^"), "on top of the runs' commits, on the pull request's branch")
+	assert.Equal(t, "ratelimit.go\nratelimit_test.go", h.git("--git-dir", h.origin, "diff", "--name-only", h.setup, tip))
+	after := plan()
+	assert.Equal(t, []string{"ratelimit.go", "ratelimit_test.go"}, planPaths(after))
+	assert.Equal(t, tip, after["head"])
+	assert.Equal(t, map[string]any{"number": float64(7), "url": "https://github.com/acme/app/pull/7"}, after["pullRequest"])
+
+	status, removed = remove(h.creator, "ratelimit_test.go")
+	require.Equal(t, http.StatusOK, status, "files come out of a branch an earlier removal moved on: %v", removed)
+	assert.Equal(t, []string{"ratelimit.go"}, planPaths(plan()))
+	status, refused = remove(h.creator, "ratelimit.go")
+	assert.Equal(t, http.StatusBadRequest, status, refused)
+	assert.Equal(t, "can't leave those files out: that is every file the branch changed, leaving nothing to land", refused["error"])
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	assert.Equal(t, 1, h.openedCount, "removing files opens no pull request")
+}
+
 func TestHostedPRTodosFindTheWorkspaceFromThePullRequest(t *testing.T) {
 	h := newHostedLanding(t)
 	const prURL = "https://github.com/acme/app/pull/7"
@@ -340,7 +455,8 @@ func TestHostedPRLinksReadThroughTheOrgsApp(t *testing.T) {
 	}))
 	t.Cleanup(api.Close)
 	t.Setenv("GITHUB_API_URL", api.URL)
-	srv := &Server{ghOpts: github.Options{TokenSource: func() (string, error) { return "ghs_app", nil }}, githubCache: store}
+	// As serve gives each organization, its GitHub calls use its own cache, never the shared one.
+	srv := &Server{ghOpts: github.Options{TokenSource: func() (string, error) { return "ghs_app", nil }, Cache: store.ForOrg(org)}, githubCache: store}
 	srv.SetOrg(org, db)
 	srv.SetHostedMode(true)
 	srv.SetHostedWorkspaces(HostedWorkspaces{DB: db, Sources: &sandbox.Sources{DataDir: dataDir}})

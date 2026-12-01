@@ -61,7 +61,7 @@ var hostedPassThrough = []string{
 	"POST /api/v1/todo/{id}/run", "POST /api/v1/todo/{id}/plan", "POST /api/v1/todo/{id}/triage",
 	"POST /api/todos/verification/fixture", "GET /api/todos/verification/schema", "/api/todos/transfer",
 	"POST /api/todos/github", "POST /api/v1/todo/{id}/push",
-	"GET /api/todos/commits/diff", "GET /api/todos/commits/files", "POST /api/todos/land",
+	"GET /api/todos/commits/diff", "GET /api/todos/commits/files", "POST /api/todos/land", "GET /api/todos/land/plan", "POST /api/todos/pr/remove-files",
 	"GET /api/prs/todos", "GET /api/prs/search", "GET /api/prs/linked",
 }
 

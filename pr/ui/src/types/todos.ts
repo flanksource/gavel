@@ -323,6 +323,17 @@ export interface TodoCommitFilesResponse {
   files: TodoCommitFile[];
 }
 
+// How a hosted todo's newest run lands, or landed (GET /api/todos/land/plan): every file its
+// branch changed since leaving base, start..head, and the pull request open from the branch.
+export interface TodoLandPlan {
+  branch: string;
+  base: string;
+  start: string;
+  head: string;
+  files: TodoCommitFile[];
+  pullRequest: { number: number; url: string } | null;
+}
+
 // A TODO-to-TODO link as /api/todos/links reports it (todos.Link, snake_case).
 // 'blocks' is derived from the other side's depends_on and is read-only.
 export type TodoLinkRelation = 'related_to' | 'depends_on' | 'blocks' | 'duplicates';

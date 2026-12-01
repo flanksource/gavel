@@ -38,6 +38,7 @@ export const todoQueryKeys = {
     ['todos', 'session', 'plan', { dir: queryDir(dir), ref }] as const,
   commitFiles: (dir: string, hash: string, base = '') =>
     ['todos', 'commits', 'files', { dir: queryDir(dir), hash, base }] as const,
+  landPlan: (dir: string, ref: string) => ['todos', 'land', 'plan', { dir: queryDir(dir), ref }] as const,
   commitDiff: (dir: string, hash: string, base: string, file: string) =>
     ['todos', 'commits', 'diff', { dir: queryDir(dir), hash, base, file }] as const,
   verificationSchema: () => ['todos', 'verification', 'schema'] as const,
