@@ -1,6 +1,7 @@
-FROM debian:12-slim
+FROM debian:13-slim
 
-# Hosted gavel serve runs git for pushed repositories, GitHub mirrors and run branches.
+# Hosted gavel serve runs git for pushed repositories, GitHub mirrors and run branches, through
+# commons-db, which needs git 2.42 or newer: debian 13 has 2.47.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
