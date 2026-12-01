@@ -39,6 +39,13 @@ var _ = Describe("todo run context catalog", func() {
 		Expect(recorder.Body.String()).To(ContainSubstring("load run providers from Captain: captain catalog unavailable"))
 	})
 
+	It("refuses a dir that escapes the dashboard's workspace before reading its configuration", func() {
+		recorder := httptest.NewRecorder()
+		(&Server{}).handleTodoRunContext(recorder, httptest.NewRequest(http.MethodGet, "/api/todos/run/context?dir=../outside", nil))
+
+		Expect(recorder.Code).To(Equal(http.StatusBadRequest), recorder.Body.String())
+	})
+
 	It("projects Captain adapters without making their display defaults executable", func() {
 		runCaptainWhoami = func(captaincli.WhoamiOptions) (any, error) {
 			return captaincli.WhoamiResult{

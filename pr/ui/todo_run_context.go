@@ -127,7 +127,13 @@ func (s *Server) handleTodoRunContext(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(context) //nolint:errcheck
 		return
 	}
-	context, err := todoRunContext(r.Context(), dir)
+	// Only a workspace the dashboard serves has its configuration read.
+	resolved, err := s.resolveTodoDir(dir)
+	if err != nil {
+		writeTodoError(w, http.StatusBadRequest, err)
+		return
+	}
+	context, err := todoRunContext(r.Context(), resolved)
 	if err != nil {
 		writeTodoError(w, http.StatusServiceUnavailable, fmt.Errorf("load run providers from Captain: %w", err))
 		return
