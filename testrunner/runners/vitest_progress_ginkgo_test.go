@@ -42,11 +42,17 @@ func findTest(tests []parsers.Test, name string) (parsers.Test, bool) {
 // vitestProgressSpec is a fast test and a slow one that passes only once gavel has streamed the
 // fast test's pass, which writes the marker file at %q. The slow test waits on that signal, so
 // the spec holds however busy the machine is.
+//
+// The slow test annotates itself before it waits, because an annotation first sends every result
+// the worker still holds. vitest before 5.1 can hold a finished test's result until the worker's
+// next update when its 100ms throttle's timer fires exactly 100ms after the last send
+// (vitest-dev/vitest#11795), and here that next update would be the slow test's own end.
 const vitestProgressSpec = `
 import { existsSync } from "node:fs"
 
 test("fast", () => { expect(1 + 1).toBe(2) })
-test("slow", async () => {
+test("slow", async ({ annotate }) => {
+  await annotate("waiting for gavel to stream the fast test's pass")
   const deadline = Date.now() + 30000
   while (!existsSync(%[1]q)) {
     if (Date.now() > deadline) {
