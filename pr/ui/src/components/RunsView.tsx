@@ -50,12 +50,15 @@ export interface SandboxRun {
 }
 
 // RunEvent is one thing that happened to a run. source is gavel, whose kind is the status the run
-// moved to or waiting/stopping, or substrate, whose kind is what it reported of the run's sandbox.
+// moved to, waiting/stopping, or what captain reported of the run's environment (created, deleted,
+// …), or substrate, whose kind is what it reported of the run's sandbox (assigned, suspended, …).
 export interface RunEvent {
   at: string;
   source: string;
   kind: string;
   message: string;
+  // data are the event's details, such as the environment's name or the worker it was placed on.
+  data?: Record<string, unknown>;
 }
 
 export const kindLabels: Record<string, string> = { 'push-check': 'Push check', agent: 'Agent run', test: 'Test', lint: 'Lint' };
@@ -116,11 +119,16 @@ async function fetchRunLog(id: string, signal: AbortSignal): Promise<string> {
   return response.text();
 }
 
-// useSandboxRuns loads the organization's runs, refreshing while any is queued or running.
-export function useSandboxRuns() {
+// useSandboxRuns loads the organization's runs, or only todo's when it is given, refreshing while
+// any is queued or running.
+export function useSandboxRuns(todo?: string) {
   return useQuery({
-    queryKey: queryKeys.sandboxRuns(),
-    queryFn: ({ signal }) => fetchJSON<SandboxRun[]>({ url: '/api/sandbox-runs', signal, context: 'load sandbox runs' }),
+    queryKey: queryKeys.sandboxRuns(todo),
+    queryFn: ({ signal }) => fetchJSON<SandboxRun[]>({
+      url: todo ? `/api/sandbox-runs?todo=${encodeURIComponent(todo)}` : '/api/sandbox-runs',
+      signal,
+      context: todo ? `load the sandbox runs of todo ${todo}` : 'load sandbox runs',
+    }),
     refetchInterval: query => (query.state.data ?? []).some(isActive) ? activeRefreshMs : false,
   });
 }
@@ -267,8 +275,9 @@ const eventDots: Record<string, DotStatus> = { ...statusDots, waiting: 'info', s
 
 // RunEventChain shows what happened to a run as a chain of badges, oldest first, with the time
 // between each; a run still active ends in the time since its last event. Clicking a badge shows
-// its message under the chain; the run's reason line already says how it ended.
-function RunEventChain({ run }: { run: SandboxRun }) {
+// its message under the chain, and its details when it has any; the run's reason line already
+// says how it ended.
+export function RunEventChain({ run }: { run: SandboxRun }) {
   const now = useNow();
   const events = run.events ?? [];
   const [picked, setPicked] = useState<number>();
@@ -304,6 +313,11 @@ function RunEventChain({ run }: { run: SandboxRun }) {
       {event && <p className="text-xs text-muted-foreground">
         <span className="text-foreground">{event.kind}</span> <Timestamp value={event.at} format="short" />: <span className="break-words">{event.message || '—'}</span>
       </p>}
+      {event?.data && Object.keys(event.data).length > 0 && (
+        <section aria-label={`${event.kind} details`} className="text-xs">
+          <JsonView data={event.data} defaultOpenDepth={1} />
+        </section>
+      )}
     </div>
   );
 }

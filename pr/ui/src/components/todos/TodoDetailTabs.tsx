@@ -1,9 +1,9 @@
 import type { ComponentType } from 'react';
 import { Button } from '@flanksource/clicky-ui/components';
 import type { IconProps } from '@flanksource/clicky-ui/icons';
-import { UiComment, UiListDashes, UiListFlat } from '@flanksource/clicky-ui/icons';
+import { UiComment, UiListDashes, UiListFlat, UiServer } from '@flanksource/clicky-ui/icons';
 
-export const TODO_DETAIL_TABS = ['overview', 'verification', 'session', 'plan'] as const;
+export const TODO_DETAIL_TABS = ['overview', 'verification', 'session', 'plan', 'sandbox'] as const;
 export type TodoDetailTabKey = typeof TODO_DETAIL_TABS[number];
 
 export function isTodoDetailTab(value: string): value is TodoDetailTabKey {
@@ -22,12 +22,15 @@ export function TodoDetailTabs({
   onSelect,
   verification,
   sessionAttempts,
+  sandbox = false,
 }: {
   tab: TodoDetailTabKey;
   onSelect: (tab: TodoDetailTabKey) => void;
   verification: TodoDetailBadge;
   /** Every attempt the todo has made — the entries of the Session tab's picker. */
   sessionAttempts: number;
+  /** Offers the Sandbox tab, the todo's sandbox runs: only where runs execute in sandboxes. */
+  sandbox?: boolean;
 }) {
   return (
     <div className="flex shrink-0 flex-nowrap gap-1 overflow-x-auto border-b border-border bg-background px-4 pt-2">
@@ -50,6 +53,7 @@ export function TodoDetailTabs({
         title={`${sessionAttempts} ${sessionAttempts === 1 ? 'attempt' : 'attempts'}`}
       />
       <DetailTab active={tab === 'plan'} onClick={() => onSelect('plan')} icon={UiListDashes} label="Plan" />
+      {sandbox && <DetailTab active={tab === 'sandbox'} onClick={() => onSelect('sandbox')} icon={UiServer} label="Sandbox" />}
     </div>
   );
 }

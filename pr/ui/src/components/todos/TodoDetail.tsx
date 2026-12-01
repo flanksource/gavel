@@ -20,6 +20,7 @@ import { TodoRunStatusStrip } from './TodoRunStatusStrip';
 import { TodoBodyEditor, TodoCommentBox, TodoTitleEditor } from './TodoCompose';
 import { TodoVerification } from './TodoVerification';
 import { TodoDetailTabs } from './TodoDetailTabs';
+import { TodoSandboxRuns } from './TodoSandboxRuns';
 import { TodoReviewBanner } from './planActions';
 import { TodoNavigationControls, type TodoNavigationControlsProps } from './TodoNavigationControls';
 import { TodoTagField } from './TodoTag';
@@ -30,7 +31,7 @@ import { useTodoDetail } from './useTodoDetail';
 import { EditPencil, ExternalIssueLink, PriorityMenu, StatusMenu, TodoSection } from './TodoDetailFields';
 import { VisibilityMenu } from './TodoVisibility';
 import { currentAuthMode } from '../../query';
-import { todoVisibilityVisible } from '../../hostedUI';
+import { sandboxRunsVisible, todoVisibilityVisible } from '../../hostedUI';
 import { HeaderActionsMenu } from './TodoDetailActions';
 import type { TodoDetailView } from '../../routes';
 
@@ -376,7 +377,7 @@ export function TodoDetail(props: TodoDetailProps) {
         <TodoPRStatus key={todo.pr.url} pr={todo.pr} disabled={busy || runBusy || sessionInProgress} />
       </div>}
       <TodoReviewBanner todo={todo} dir={dir} onChanged={onChanged} onLaunch={() => setTab('session')} />
-      <TodoDetailTabs tab={tab} onSelect={setTab} verification={verification} sessionAttempts={sessionAttemptCount} />
+      <TodoDetailTabs tab={tab} onSelect={setTab} verification={verification} sessionAttempts={sessionAttemptCount} sandbox={sandboxRunsVisible(currentAuthMode()) && !!todo.id} />
       <div className="flex min-h-0 flex-1 flex-col bg-muted/30">
         {tab === 'session' ? (
           <TodoSession
@@ -403,6 +404,10 @@ export function TodoDetail(props: TodoDetailProps) {
           />
         ) : tab === 'plan' ? (
           <TodoPlan dir={dir} todo={todo} active={tab === 'plan'} onChanged={onChanged} />
+        ) : tab === 'sandbox' && sandboxRunsVisible(currentAuthMode()) && todo.id ? (
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+            <TodoSandboxRuns todoId={todo.id} />
+          </div>
         ) : tab === 'verification' ? (
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
             <TodoVerification

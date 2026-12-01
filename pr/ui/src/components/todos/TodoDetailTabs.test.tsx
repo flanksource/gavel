@@ -37,3 +37,21 @@ describe('verification failure tab', () => {
     expect(screen.getByRole('button', { name: /Verification/ }).className).not.toContain('bg-red-500/10');
   });
 });
+
+describe('sandbox tab', () => {
+  const verification = { count: 0, failing: false, title: '' };
+
+  it('is offered on a hosted dashboard, where runs execute in sandboxes', () => {
+    const onSelect = vi.fn();
+    render(<TodoDetailTabs tab="overview" onSelect={onSelect} verification={verification} sessionAttempts={0} sandbox />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Sandbox/ }));
+    expect(onSelect).toHaveBeenCalledWith('sandbox');
+  });
+
+  it('is left out where nothing runs in a sandbox', () => {
+    render(<TodoDetailTabs tab="overview" onSelect={vi.fn()} verification={verification} sessionAttempts={0} />);
+
+    expect(screen.queryByRole('button', { name: /Sandbox/ })).toBeNull();
+  });
+});
