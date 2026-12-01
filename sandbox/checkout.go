@@ -4,13 +4,14 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
+
+	commonsgit "github.com/flanksource/commons-db/git"
 )
 
 // checkoutFetchInterval is how long after a GitHub repository's mirror was last fetched a
@@ -33,59 +34,27 @@ func (s *Sources) Checkout(ctx context.Context, repo Repo) (Checkout, error) {
 	if err != nil {
 		return Checkout{}, err
 	}
-	if _, err := runGit(ctx, nil, "-C", source, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err != nil {
+	sha, err := (&commonsgit.Bare{Dir: source}).Resolve(ctx, "HEAD")
+	if errors.Is(err, commonsgit.ErrRevisionNotFound) {
 		return Checkout{}, fmt.Errorf("repository %s has no default branch yet: push a branch to it first", repo.label())
+	}
+	if err != nil {
+		return Checkout{}, fmt.Errorf("resolve the default branch of %s: %w", repo.label(), err)
 	}
 	dir := filepath.Join(s.DataDir, "workspaces", repo.Org.String(), repo.ID.String())
 	lock, _ := s.checkouts.LoadOrStore(dir, &sync.Mutex{})
 	lock.(*sync.Mutex).Lock()
 	defer lock.(*sync.Mutex).Unlock()
 
-	if _, err := os.Stat(dir); os.IsNotExist(err) {
-		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
-			return Checkout{}, fmt.Errorf("create the workspace directory for %s: %w", repo.label(), err)
-		}
-		if err := cloneWhole(ctx, dir, "clone", "--quiet", "--no-checkout", "--config", "core.symlinks=false", source); err != nil {
-			return Checkout{}, fmt.Errorf("clone the workspace of %s: %w", repo.label(), err)
-		}
-	} else {
-		if err := removeGitLocks(filepath.Join(dir, ".git")); err != nil {
-			return Checkout{}, fmt.Errorf("unlock the workspace of %s: %w", repo.label(), err)
-		}
-		if _, err := runGit(ctx, nil, "-C", dir, "fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*"); err != nil {
-			return Checkout{}, fmt.Errorf("refresh the workspace of %s: %w", repo.label(), err)
-		}
+	// Only Checkout runs git in a workspace, holding its mutex, so SyncDetached may clear the
+	// locks a killed git left there.
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return Checkout{}, fmt.Errorf("create the workspace directory for %s: %w", repo.label(), err)
 	}
-	head, err := runGit(ctx, nil, "-C", source, "rev-parse", "HEAD^{commit}")
-	if err != nil {
-		return Checkout{}, fmt.Errorf("resolve the default branch of %s: %w", repo.label(), err)
-	}
-	sha := strings.TrimSpace(head)
-	if _, err := runGit(ctx, nil, "-C", dir, "checkout", "--quiet", "--force", "--detach", sha); err != nil {
+	if err := commonsgit.SyncDetached(ctx, dir, source, sha); err != nil {
 		return Checkout{}, fmt.Errorf("check out the default branch of %s: %w", repo.label(), err)
 	}
 	return Checkout{Dir: dir, SHA: sha}, nil
-}
-
-// removeGitLocks deletes the lock files in gitDir that a git killed mid-command left behind, as
-// one is when serve's pod is replaced or a request is cancelled. Only Checkout runs git in a
-// workspace, holding the workspace's mutex, so no git holds a lock found while it is held. Among
-// the objects git locks only the commit-graph (objects/info) and the multi-pack-index
-// (objects/pack); the loose objects' folders hold no locks and are skipped.
-func removeGitLocks(gitDir string) error {
-	objects := filepath.Join(gitDir, "objects")
-	return filepath.WalkDir(gitDir, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() && filepath.Dir(path) == objects && entry.Name() != "info" && entry.Name() != "pack" {
-			return filepath.SkipDir
-		}
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".lock") {
-			return os.Remove(path)
-		}
-		return nil
-	})
 }
 
 // checkoutSource is the repository a checkout of repo reads: sourceDir's, except that a GitHub
@@ -115,7 +84,7 @@ func (s *Sources) RemoveStaleLocks() error {
 			return fmt.Errorf("find the repositories %s: %w", pattern, err)
 		}
 		for _, dir := range dirs {
-			if err := removeGitLocks(dir); err != nil {
+			if err := commonsgit.RemoveLocks(dir); err != nil {
 				return fmt.Errorf("remove the stale locks in %s: %w", dir, err)
 			}
 		}

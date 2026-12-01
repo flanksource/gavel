@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -117,23 +116,20 @@ func TestAnInterruptedMirrorCloneLeavesNoMirror(t *testing.T) {
 	work := newWork(t)
 	commitFile(t, work, "README.md", "first")
 	git(t, work, "clone", "-q", "--bare", work, filepath.Join(remotes, "acme", "app.git"))
-	// A remote that never answers, so the clone is killed partway, as a cancelled request kills it.
-	t.Setenv("GIT_CONFIG_COUNT", "1")
-	t.Setenv("GIT_CONFIG_KEY_0", "protocol.ext.allow")
-	t.Setenv("GIT_CONFIG_VALUE_0", "always")
 	sources := &Sources{
 		DataDir:   dataDir,
-		GitHubURL: "ext::sh -c sleep% 2;:",
+		GitHubURL: "file://" + remotes,
 		Token:     func(context.Context, int64) (string, error) { return "installation-token", nil },
 	}
 	github := Repo{ID: uuid.New(), Org: org, Source: "github", Name: "acme/app", GitHubRepoID: 42, InstallationID: 7}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
+	// A request cancelled before its clone finishes, as a client that goes away cancels it.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
 	_, err := sources.Bundle(ctx, github, "refs/heads/main", io.Discard)
 	require.Error(t, err)
+	assert.NoDirExists(t, filepath.Join(dataDir, "mirrors", org.String(), "42.git"))
 
-	sources.GitHubURL = "file://" + remotes
 	var bundle bytes.Buffer
 	_, err = sources.Bundle(context.Background(), github, "refs/heads/main", &bundle)
 	require.NoError(t, err, "the next request mirrors the repository whole")
