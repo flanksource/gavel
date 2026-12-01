@@ -1,10 +1,9 @@
-# The editor builds against the local Clicky UI package and its declarations.
+# The editor installs published Clicky UI, page-runtime and facet; Vite resolves the sibling
+# checkouts in dev mode.
 packages:
   - "."
-  - "../../../clicky-ui/packages/ui"
-  - "../../../clicky-ui/packages/page-runtime"
-  - "../../../facet"
 allowBuilds:
+  "@flanksource/clicky-ui": true
   "@parcel/watcher": true
   esbuild: true
   puppeteer: false
@@ -14,7 +13,10 @@ catalog:
   "@types/babel__core": ^7.20.5
   "babel-preset-solid": ^1.9.12
   "solid-js": ^1.9.12
-  "@flanksource/facet": 0.1.74
+  "@flanksource/facet": 0.1.80
+  # Published tarballs, as pr/ui installs clicky-ui: CI has no sibling checkouts.
+  '@flanksource/clicky-ui': 0.3.74
+  '@flanksource/page-runtime': 0.1.7
   "@mdx-js/mdx": ^3.1.1
   "@tailwindcss/node": ^4.3.3
   "@tailwindcss/oxide": ^4.3.3
@@ -125,12 +127,11 @@ catalogMode: prefer
 
 linkWorkspacePackages: true
 preferWorkspacePackages: true
-# Share the global virtual store with the sibling Clicky UI workspace.
+# Link through the global virtual store, like pr/ui and testrunner/ui.
 enableGlobalVirtualStore: true
 
 # Keep shared peer types on React 19; the test-runner workspace uses React 18.
 overrides:
-  "@flanksource/page-runtime": "workspace:*"
   "@types/react": ^19.2.17
   "@types/react-dom": ^19.2.3
   brace-expansion: ^5.0.6
@@ -147,3 +148,10 @@ packageExtensions:
 
 minimumReleaseAgeExclude:
   - '@flanksource/clicky-ui@0.3.74'
+  - '@flanksource/facet-runtime-darwin-arm64@0.1.80'
+  - '@flanksource/facet-runtime-linux-arm64-glibc@0.1.80'
+  - '@flanksource/facet-runtime-linux-arm64-musl@0.1.80'
+  - '@flanksource/facet-runtime-linux-x64-glibc@0.1.80'
+  - '@flanksource/facet-runtime-linux-x64-musl@0.1.80'
+  - '@flanksource/facet@0.1.80'
+  - '@flanksource/page-runtime@0.1.7'
