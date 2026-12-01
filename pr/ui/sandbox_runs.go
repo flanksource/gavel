@@ -102,7 +102,16 @@ func (s *Server) handleSandboxRuns(w http.ResponseWriter, r *http.Request) {
 	if !s.sandboxRunsAvailable(w, r) {
 		return
 	}
+	// ?todo=<id> lists only that todo's runs, as its detail shows them.
 	query, args := s.sandboxRunsQuery(r, "TRUE")
+	if todo := r.URL.Query().Get("todo"); todo != "" {
+		id, err := uuid.Parse(todo)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, fmt.Errorf("%q is not a todo ID", todo))
+			return
+		}
+		query, args = s.sandboxRunsQuery(r, "run.todo_id = ?", id)
+	}
 	runs := []sandboxRun{}
 	if err := s.agentRuns.Dispatcher.DB.WithContext(r.Context()).Raw(query+` ORDER BY run.created_at DESC, run.id LIMIT ?`,
 		append(args, sandboxRunsLimit)...).Scan(&runs).Error; err != nil {
