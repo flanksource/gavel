@@ -335,16 +335,19 @@ func (s *Server) ignoreLint(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !slices.ContainsFunc(s.run.Results, func(result *linters.LinterResult) bool {
+	index := slices.IndexFunc(s.run.Results, func(result *linters.LinterResult) bool {
 		return result != nil && result.WorkDir != "" && result.WorkDir == input.WorkDir
-	}) {
+	})
+	if index < 0 {
 		http.Error(w, fmt.Sprintf("work_dir %q is not part of the current lint run", input.WorkDir), http.StatusBadRequest)
 		return
 	}
+	// The run's own work dir, not the request's spelling of it, names the file written.
+	workDir := s.run.Results[index].WorkDir
 	rule := verify.LintIgnoreRule{Source: input.Source, Rule: input.Rule, File: input.File, Line: input.Line, Fingerprint: input.Fingerprint}
-	count, err := verify.SaveLintIgnore(input.WorkDir, rule)
+	count, err := verify.SaveLintIgnore(workDir, rule)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("save %s/.gavel.yaml: %v", input.WorkDir, err), http.StatusBadRequest)
+		http.Error(w, fmt.Sprintf("save %s/.gavel.yaml: %v", workDir, err), http.StatusBadRequest)
 		return
 	}
 	filtered := linters.FilterIgnoredViolations(s.run.Results, []verify.LintIgnoreRule{rule})

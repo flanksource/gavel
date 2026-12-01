@@ -176,6 +176,12 @@ var _ = Describe("Editor file listing", func() {
 			Expect(files()).To(ConsistOf("README.md", "logo.png"))
 		})
 
+		It("refuses an unauthorized project folder before reading its .gavel.yaml", func() {
+			writeTree(other, map[string]string{".gavel.yaml": "edit: [not a mapping\n"})
+			recorder := serve(localRequest("POST", "/api/edit/project", `{"dir":`+jsonString(other)+`}`))
+			Expect(recorder.Code).To(Equal(http.StatusForbidden), recorder.Body.String())
+		})
+
 		It("switches every edited file to the project, listed by its .gavel.yaml", func() {
 			canonical, err := workspaceaccess.Canonical(other)
 			Expect(err).NotTo(HaveOccurred())
