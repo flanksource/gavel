@@ -18,17 +18,13 @@ import (
 
 func TestFacet(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, "Facet fixture kind") }
 
-// fakeFacet stands in for the facet CLI: it writes "<format> <entry>[ --inline] <data>"
-// to its -o file.
+// fakeFacet stands in for the facet CLI, invoked as
+// `<format> <entry> --data <file> -o <out> [flags...]`: it writes
+// "<format> <entry>[ <flags...>] <data>" to its -o file.
 const fakeFacet = `#!/bin/sh
-format="$1"; entry="$2"; prev=""; out=""; data=""; inline=""
-for a in "$@"; do
-  [ "$prev" = "-o" ] && out="$a"
-  [ "$prev" = "--data" ] && data="$a"
-  [ "$a" = "--inline" ] && inline=" --inline"
-  prev="$a"
-done
-printf '%s %s%s %s' "$format" "$entry" "$inline" "$(cat "$data")" > "$out"
+format="$1"; entry="$2"; data="$4"; out="$6"; shift 6; flags=""
+for a in "$@"; do flags="$flags $a"; done
+printf '%s %s%s %s' "$format" "$entry" "$flags" "$(cat "$data")" > "$out"
 `
 
 func installFakeFacet() {
@@ -51,6 +47,12 @@ func fixtureDir() string {
 	dir := GinkgoT().TempDir()
 	Expect(os.WriteFile(filepath.Join(dir, "Report.tsx"), []byte(reportTemplate), 0o600)).To(Succeed())
 	return dir
+}
+
+func readString(path string) string {
+	content, err := os.ReadFile(path)
+	Expect(err).NotTo(HaveOccurred())
+	return string(content)
 }
 
 func step(dir, config string, opts fixtures.RunOptions) *fixtures.StepContext {
@@ -79,6 +81,10 @@ var _ = Describe("facet kind", func() {
 			"mode runtime renders html only, not pdf"),
 		Entry("runtime mode with options", `{"template":"Report.tsx","format":"html","mode":"runtime","options":{"landscape":true}}`,
 			fixtures.RunOptions{PageExporter: &recordingExporter{}}, "mode runtime takes no options"),
+		Entry("options for a format the step does not render", `{"template":"Report.tsx","format":"html","options":{"pdf":{"pageSize":"A4"}}}`,
+			fixtures.RunOptions{}, "options.pdf sets options for a format the step does not render (formats: html)"),
+		Entry("a format's options that are not a map", `{"template":"Report.tsx","format":"pdf","options":{"pdf":"A4"}}`,
+			fixtures.RunOptions{}, "options.pdf must be a map of pdf-only options, got string"),
 		Entry("runtime mode without a page exporter", `{"template":"Report.tsx","format":"html","mode":"runtime"}`, fixtures.RunOptions{},
 			"mode runtime needs a page runtime host: run with --ui"),
 	)
@@ -109,6 +115,25 @@ var _ = Describe("facet kind", func() {
 		},
 		Entry("by default", ``, `html Report.tsx --inline {"title":"Nightly"}`),
 		Entry("a live export when inline is false", `,"options":{"inline":false}`, `html Report.tsx {"title":"Nightly"}`),
+	)
+
+	DescribeTable("applies shared options to every format and a format's options only to that format",
+		func(options string, expectedHTML, expectedPDF string) {
+			installFakeFacet()
+			dir := fixtureDir()
+			_, err := facet.Kind{}.Execute(context.Background(), step(dir,
+				`{"template":"Report.tsx","formats":["html","pdf"],"data":{"title":"Nightly"},"options":`+options+`}`, fixtures.RunOptions{}))
+			Expect(err).NotTo(HaveOccurred())
+			out := filepath.Join(dir, ".tmp", "facet", "report")
+			Expect([]string{readString(filepath.Join(out, "Report.html")), readString(filepath.Join(out, "Report.pdf"))}).
+				To(Equal([]string{expectedHTML, expectedPDF}))
+		},
+		Entry("a pdf-only page size", `{"landscape":true,"pdf":{"pageSize":"A4"}}`,
+			`html Report.tsx --inline --landscape {"title":"Nightly"}`, `pdf Report.tsx --landscape --page-size A4 {"title":"Nightly"}`),
+		Entry("a pdf scale overriding the shared one", `{"scale":1,"pdf":{"scale":2}}`,
+			`html Report.tsx --inline --scale 1 {"title":"Nightly"}`, `pdf Report.tsx --scale 2 {"title":"Nightly"}`),
+		Entry("an html-only live export", `{"landscape":true,"html":{"inline":false}}`,
+			`html Report.tsx --landscape {"title":"Nightly"}`, `pdf Report.tsx --landscape {"title":"Nightly"}`),
 	)
 
 	It("renders every format through the facet CLI and attaches each output to the step's result", func() {

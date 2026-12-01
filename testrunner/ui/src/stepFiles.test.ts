@@ -1,5 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { stepFileUrl } from './stepFiles';
+import { attachedFiles, stepFileUrl } from './stepFiles';
+
+describe('attachedFiles', () => {
+  const report = { path: '/w/report.pdf', name: 'report.pdf', mime: 'application/pdf', title: 'Report' };
+
+  it("reads the files a step attached from its detail", () => {
+    expect(attachedFiles({ step: { id: 'r' }, files: [report] })).toEqual([report]);
+  });
+
+  it.each([undefined, {}, { files: null }])('has no files for a detail without any (%j)', detail => {
+    expect(attachedFiles(detail)).toEqual([]);
+  });
+
+  it.each([
+    ['a non-array', { files: {} }, 'detail.files must be an array'],
+    ['a non-object entry', { files: ['report.pdf'] }, 'detail.files[0] must be an object'],
+    ['a missing mime', { files: [{ ...report, mime: undefined }] }, 'detail.files[0].mime must be a non-empty string'],
+    ['a non-string title', { files: [{ ...report, title: 3 }] }, 'detail.files[0].title must be a string'],
+  ])('fails loudly on %s', (_name, detail, message) => {
+    expect(() => attachedFiles(detail)).toThrow(message);
+  });
+});
 
 describe('stepFileUrl', () => {
   const path = '/work/out dir/report #1.html';

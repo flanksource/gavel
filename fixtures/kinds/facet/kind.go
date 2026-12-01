@@ -9,8 +9,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,7 +48,11 @@ func (Kind) Schema() json.RawMessage {
  "mode":{"type":"string","enum":["cli","connection","runtime"],"description":"cli runs the local facet binary, connection POSTs to a facet serve connection, runtime exports html in the UI's browser page runtime. Default connection when connection is set, else cli."},
  "connection":{"type":"string","description":"Saved facet connection (name or connection://name) for mode connection."},
  "runtime":{"type":"string","description":"Named facet runtime (name, name@version or a folder) for modes cli and runtime; gavel fixtures --facet-runtime overrides it."},
- "options":{"type":"object","additionalProperties":true,"description":"Extra render options: --<kebab-key> CLI flags, or the server's options JSON."}
+ "options":{"type":"object","additionalProperties":true,
+  "properties":{"html":{"type":"object","description":"Options for the html render only; they override the shared keys."},
+  "pdf":{"type":"object","description":"Options for the pdf render only; they override the shared keys."},
+  "png":{"type":"object","description":"Options for the png render only; they override the shared keys."}},
+  "description":"Extra render options for every format: --<kebab-key> CLI flags, or the server's options JSON. A key naming a format (html, pdf, png) holds options for that format only and must be one the step renders."}
  },"oneOf":[{"required":["format"],"not":{"required":["formats"]}},{"required":["formats"],"not":{"required":["format"]}}]
 }`)
 }
@@ -96,6 +102,7 @@ type render struct {
 	cfg           config
 	mode, runtime string
 	formats       []string
+	options       map[string]map[string]any
 	srcDir, entry string
 	output        string
 	server        facetrender.Server
@@ -114,8 +121,12 @@ func newRender(ctx context.Context, step *fixtures.StepContext, cfg config) (*re
 	if err != nil {
 		return nil, err
 	}
+	options, err := splitOptions(cfg.Options, formats)
+	if err != nil {
+		return nil, err
+	}
 	template := underDir(dir, cfg.Template)
-	r := &render{step: step, cfg: cfg, formats: formats, srcDir: filepath.Dir(template), entry: filepath.Base(template),
+	r := &render{step: step, cfg: cfg, formats: formats, options: options, srcDir: filepath.Dir(template), entry: filepath.Base(template),
 		mode: renderMode(cfg), runtime: firstNonEmpty(step.Opts.FacetRuntime, cfg.Runtime)}
 	if r.output, err = outputDir(dir, step.Spec.ID, cfg.Output); err != nil {
 		return nil, err
@@ -137,6 +148,33 @@ func renderFormats(cfg config) ([]string, error) {
 		}
 	}
 	return formats, nil
+}
+
+// splitOptions resolves the step's options for each rendered format: a key
+// naming a format holds options for that format only, which override the
+// shared keys.
+func splitOptions(options map[string]any, formats []string) (map[string]map[string]any, error) {
+	shared, perFormat := map[string]any{}, map[string]map[string]any{}
+	for key, value := range options {
+		if _, isFormat := mimes[key]; !isFormat {
+			shared[key] = value
+			continue
+		}
+		formatOptions, ok := value.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("options.%s must be a map of %s-only options, got %T", key, key, value)
+		}
+		if !slices.Contains(formats, key) {
+			return nil, fmt.Errorf("options.%s sets options for a format the step does not render (formats: %s)", key, strings.Join(formats, ", "))
+		}
+		perFormat[key] = formatOptions
+	}
+	resolved := make(map[string]map[string]any, len(formats))
+	for _, format := range formats {
+		resolved[format] = maps.Clone(shared)
+		maps.Copy(resolved[format], perFormat[format])
+	}
+	return resolved, nil
 }
 
 func renderMode(cfg config) string {

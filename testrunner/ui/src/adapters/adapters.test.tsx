@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { TestRunner, emptyTestFilters, type Test as ClickyTest } from '@flanksource/clicky-ui/data';
 import { gavelRegistry, type NodeActionsConfig } from '.';
+import { aiPromptCopyItems } from './NodeActions';
 import { recordsSurfaceKey } from './RecordsPanel';
+import { parseRoute } from '../routes';
 import type { ProcessTraceNode, Test, TracesStatus } from '../types';
 
 afterEach(() => {
@@ -203,6 +205,69 @@ describe('retry from here', () => {
     fireEvent.click(screen.getByText('Copy rerun command'));
 
     expect(onCopyRerunCommand).not.toHaveBeenCalled();
+  });
+});
+
+describe('download menu', () => {
+  const nodeRouteState = () => parseRoute({ pathname: '/tests/report-fixture-yaml/report', search: '' });
+  const html = { path: '/w/.tmp/report/Recon.html', name: 'Recon.html', mime: 'text/html', title: 'report html' };
+  const pdf = { path: '/w/.tmp/report/Recon.pdf', name: 'Recon.pdf', mime: 'application/pdf' };
+  const reportStep: Test = { name: 'report', framework: 'fixture', passed: true, detail: { step: { id: 'report', kind: 'facet' }, files: [html, pdf] } };
+
+  const menuItems = async () => {
+    fireEvent.click(screen.getByRole('button', { name: /Download/ }));
+    return (await screen.findAllByRole('menuitem')).map(item => item.textContent?.trim());
+  };
+
+  it("lists the step's attached HTML and PDF after the JSON and Markdown exports, and saves the chosen one from the page's file route", async () => {
+    const clicked: Array<{ href: string; download: string }> = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clicked.push({ href: this.getAttribute('href') ?? '', download: this.download });
+    });
+    renderNode(reportStep, { actions: { nodeRouteState }, base: '/runs/r1' });
+
+    expect(await menuItems()).toEqual(['JSON', 'Markdown', 'report html', 'Recon.pdf']);
+    fireEvent.click(screen.getByRole('menuitem', { name: /Recon\.pdf/ }));
+
+    expect(clicked).toEqual([{ href: `/runs/r1/api/step-files?path=${encodeURIComponent(pdf.path)}`, download: 'Recon.pdf' }]);
+    vi.restoreAllMocks();
+  });
+
+  it('offers only the JSON and Markdown exports for a node without attached files', async () => {
+    renderNode(vitestNode, { actions: { nodeRouteState } });
+    expect(await menuItems()).toEqual(['JSON', 'Markdown']);
+  });
+});
+
+describe('AI prompt copy item', () => {
+  const routeState = () => parseRoute({ pathname: '/tests/report-fixture-yaml/report', search: '' });
+  const config: NodeActionsConfig = { ...idleActions, nodeRouteState: routeState, failingOnlyRouteState: routeState, runFile: '/repo/.gavel/run-1.json' };
+
+  it('has no separate AI prompt button in the node header, not even a disabled one for a node without failures', () => {
+    renderNode({ ...vitestNode, failed: false, passed: true }, { actions: config });
+    expect([...document.querySelectorAll('button')].some(b => /AI prompt/i.test(b.textContent ?? ''))).toBe(false);
+  });
+
+  it("makes a failing node's copy button default to the AI prompt, which loads the failing export framed with the run file", async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('# works\nfailed', { status: 200 })));
+    const [item] = aiPromptCopyItems(vitestNode, config);
+
+    expect(item).toMatchObject({ label: 'Copy AI prompt', primary: true });
+    if (!item || !('value' in item) || typeof item.value !== 'function') throw new Error(`expected a loaded copy item, got ${JSON.stringify(item)}`);
+    const prompt = await item.value();
+    expect(prompt).toContain('Use this gavel test report as context');
+    expect(prompt).toContain('- Full results: /repo/.gavel/run-1.json');
+    expect(prompt).toContain('```md\n# works\nfailed\n```');
+  });
+
+  it('lists it disabled, not as the default, for a node without failures', () => {
+    expect(aiPromptCopyItems({ ...vitestNode, failed: false, passed: true }, config)).toEqual([
+      expect.objectContaining({ label: 'Copy AI prompt', reason: 'No failures to copy' }),
+    ]);
+  });
+
+  it('offers none for a node that cannot be exported', () => {
+    expect(aiPromptCopyItems(vitestNode, idleActions)).toEqual([]);
   });
 });
 

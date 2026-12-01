@@ -129,6 +129,11 @@ func runUIServe(ctx context.Context, opts UIServeOptions) (any, error) {
 		}
 		srv.SetDevProxy(proxy)
 	}
+	pageRuntime, err := pageRuntimeOptions(dirs.Invocation)
+	if err != nil {
+		return nil, errors.Join(err, listener.Close())
+	}
+	srv.SetPageRuntime(pageRuntime)
 
 	addr := listener.Addr().(*net.TCPAddr)
 	url, networkURL := testui.URLs(boundHost(addr, opts.Addr), addr.Port)
@@ -155,7 +160,7 @@ func runUIServe(ctx context.Context, opts UIServeOptions) (any, error) {
 	idleCh := make(chan struct{}, 1)
 	go http.Serve(listener, withIdleTimer(history, idleCh)) //nolint:errcheck
 
-	return nil, errors.Join(serveUntilTimeout(opts.AutoStop, opts.IdleTimeout, idleCh), srv.CloseTraces(), runs.Close(history))
+	return nil, errors.Join(serveUntilTimeout(opts.AutoStop, opts.IdleTimeout, idleCh), srv.CloseTraces(), srv.ClosePageRuntime(), runs.Close(history))
 }
 
 // runIDsOf returns the RunIDs of the per-run snapshots among paths, so the

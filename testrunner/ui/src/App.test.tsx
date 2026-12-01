@@ -182,16 +182,19 @@ describe('App', () => {
     });
   });
 
-  it('copies the AI prompt for a node from the markdown export narrowed to failed and timed-out tests', async () => {
+  it("defaults a failing node's copy button to the AI prompt, from the markdown export narrowed to failed and timed-out tests", async () => {
     const written: string[] = [];
-    vi.stubGlobal('navigator', { clipboard: { writeText: async (text: string) => { written.push(text); } } });
+    // The prompt is fetched after the click, so it is written as a pending ClipboardItem.
+    const read = (blob: Blob) => new Promise<string>(done => { const reader = new FileReader(); reader.onload = () => done(String(reader.result)); reader.readAsText(blob); });
+    vi.stubGlobal('ClipboardItem', class { constructor(readonly blobs: Record<string, Promise<Blob>>) {} });
+    vi.stubGlobal('navigator', { clipboard: { write: async ([item]: Array<{ blobs: Record<string, Promise<Blob>> }>) => { written.push(await read(await item!.blobs['text/plain']!)); } } });
     const calls = serve(snapshot(), {
       // The export uses display labels rather than the view's test-name slugs.
       'GET /tests/pkg/parse.md?status=failed%2Ctimedout':() => new Response('# TestParse\nexpected 3 but got 5'),
     });
     open('/tests/pkg/testparse');
 
-    fireEvent.click(within(await detailHeader()).getByRole('button', { name: /Copy AI Prompt/ }));
+    fireEvent.click(within(await detailHeader()).getByRole('button', { name: 'Copy AI prompt' }));
 
     await waitFor(() => expect(written).toHaveLength(1));
     expect(written[0]).toContain('expected 3 but got 5');

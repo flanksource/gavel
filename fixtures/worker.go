@@ -40,6 +40,9 @@ type workerRequest struct {
 	// RunOptions does not serialize.
 	Prompts    bool
 	NodeParams map[string]any
+	// PageExports reports that the parent has a PageExporter: the worker's
+	// runtime-mode facet steps relay their exports to it.
+	PageExports bool
 }
 
 // WorkerIO are the descriptors of the worker protocol: the request on Input,
@@ -73,6 +76,8 @@ type workerEvent struct {
 	Prompt        *prompt.Prompt     `json:"prompt,omitempty"`
 	LookupID      string             `json:"lookup_id,omitempty"`
 	LookupResult  json.RawMessage    `json:"lookup_result,omitempty"`
+	PageExportID  string             `json:"page_export_id,omitempty"`
+	PageExport    *PageExportRequest `json:"page_export,omitempty"`
 	Error         string             `json:"error,omitempty"`
 	// ErrorCode carries the identity of a sentinel error across the process
 	// boundary, which Error's text alone loses.
@@ -148,13 +153,9 @@ func RunWorker(wio WorkerIO) error {
 		return send(workerEvent{Version: 1, Kind: "progress", Snapshot: &snapshot})
 	}
 	// The result is the last event: no lookup result may follow it.
-	stopLookups := func() {}
-	if request.Prompts {
-		prompter, err := startWorkerPrompter(ctx, send, wio.Answers)
-		if err != nil {
-			return err
-		}
-		request.Options.Prompter, stopLookups = prompter, prompter.stopLookups
+	stopLookups, err := startWorkerRelay(ctx, &request, send, wio.Answers)
+	if err != nil {
+		return err
 	}
 	if request.NodeOptions != nil {
 		event := runWorkerNodes(ctx, request)
@@ -179,14 +180,34 @@ func RunWorker(wio WorkerIO) error {
 	return send(event)
 }
 
-// runWorkerNodes runs a RunNodes request with the worker's runtime, spec and
-// prompt relay over the node options the parent sent.
+// startWorkerRelay installs the relays to the parent's Prompter and
+// PageExporter the request reports, returning what stops their lookups.
+func startWorkerRelay(ctx context.Context, request *workerRequest, send func(workerEvent) error, answers io.Reader) (func(), error) {
+	if !request.Prompts && !request.PageExports {
+		return func() {}, nil
+	}
+	relay, err := startWorkerPrompter(ctx, send, answers)
+	if err != nil {
+		return nil, err
+	}
+	if request.Prompts {
+		request.Options.Prompter = relay
+	}
+	if request.PageExports {
+		request.Options.PageExporter = relay.pageExporter()
+	}
+	return relay.stopLookups, nil
+}
+
+// runWorkerNodes runs a RunNodes request with the worker's runtime, spec,
+// prompt and page export relays over the node options the parent sent.
 func runWorkerNodes(ctx context.Context, request workerRequest) workerEvent {
 	opts := *request.NodeOptions
 	opts.ProcessRuntime = request.Options.ProcessRuntime
 	opts.Context = ctx
 	opts.ResolveSpec = request.Options.ResolveSpec
 	opts.Prompter = request.Options.Prompter
+	opts.PageExporter = request.Options.PageExporter
 	opts.Params = request.NodeParams
 	results, snapshot, runErr := RunNodes(WithProgressSink(ctx, request.Options.ProgressSink), request.Nodes, opts)
 	event := workerEvent{Version: 1, Kind: "result", Results: results, Snapshot: snapshot}
@@ -246,7 +267,7 @@ func (r *Runner) runWorkerRequest(request workerRequest) (*workerEvent, error) {
 	p.WithResourceLimits(limits)
 	done := make(chan error, 1)
 	var result *workerEvent
-	relay := newPromptRelay(ctx, r.options.Prompter, answerWriter)
+	relay := newPromptRelay(ctx, answerWriter, relayHost{Prompter: r.options.Prompter, PageExporter: r.options.PageExporter})
 	go func() { done <- r.readWorkerEvents(ctx, reader, &result, p, relay) }()
 	execution := p.Run().Result()
 	closeErr := errors.Join(writer.Close(), answerReader.Close())
@@ -262,7 +283,8 @@ func (r *Runner) runWorkerRequest(request workerRequest) (*workerEvent, error) {
 }
 
 // workerInput encodes the request with what the worker cannot resolve itself:
-// the resolved spec, the slot limits and whether a prompter answers it.
+// the resolved spec, the slot limits and whether a prompter and a page
+// exporter answer it.
 func (r *Runner) workerInput(ctx context.Context, request workerRequest) ([]byte, error) {
 	if r.options.Spec == nil && r.options.ResolveSpec != nil {
 		spec, err := r.options.ResolveSpec(ctx)
@@ -276,6 +298,7 @@ func (r *Runner) workerInput(ctx context.Context, request workerRequest) ([]byte
 	}
 	request.SlotLimits = r.options.ProcessRuntime.Slots
 	request.Prompts = r.options.Prompter != nil
+	request.PageExports = r.options.PageExporter != nil
 	input, err := json.Marshal(request)
 	if err != nil {
 		return nil, fmt.Errorf("fixture worker options: %w", err)

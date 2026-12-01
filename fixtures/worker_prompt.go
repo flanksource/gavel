@@ -24,17 +24,27 @@ const (
 	workerEventPromptCancel = "prompt_cancel"
 )
 
-var workerEventKinds = []string{"progress", "result", workerEventPrompt, workerEventPromptCancel, workerEventLookupResult}
+var workerEventKinds = []string{"progress", "result", workerEventPrompt, workerEventPromptCancel, workerEventLookupResult,
+	workerEventPageExport, workerEventPageExportCancel}
 
 // workerAnswer is a message on the answer descriptor: the parent's reply to
-// one `prompt` event, or (LookupID set) a lookup the worker resolves.
+// one `prompt` or (PageExportID set) `page_export` event, or (LookupID set) a
+// lookup the worker resolves.
 type workerAnswer struct {
-	Version  int            `json:"version"`
-	PromptID string         `json:"prompt_id,omitempty"`
-	Answer   *prompt.Answer `json:"answer,omitempty"`
-	Error    string         `json:"error,omitempty"`
-	LookupID string         `json:"lookup_id,omitempty"`
-	Lookup   *workerLookup  `json:"lookup,omitempty"`
+	Version      int            `json:"version"`
+	PromptID     string         `json:"prompt_id,omitempty"`
+	Answer       *prompt.Answer `json:"answer,omitempty"`
+	Error        string         `json:"error,omitempty"`
+	LookupID     string         `json:"lookup_id,omitempty"`
+	Lookup       *workerLookup  `json:"lookup,omitempty"`
+	PageExportID string         `json:"page_export_id,omitempty"`
+	PageExport   []byte         `json:"page_export,omitempty"`
+}
+
+// relayHost is what the parent serves its worker's relayed requests with.
+type relayHost struct {
+	Prompter     Prompter
+	PageExporter PageExporter
 }
 
 // workerPrompter is the Prompter a worker's form steps ask through, and what
@@ -56,11 +66,11 @@ func newWorkerPrompter(ctx context.Context, send func(workerEvent) error) *worke
 		lookups: map[string]context.CancelFunc{}}
 }
 
-// startWorkerPrompter relays the worker's prompts over send and reads the
-// parent's answers and lookups from answers.
+// startWorkerPrompter relays the worker's prompts and page exports over send
+// and reads the parent's answers and lookups from answers.
 func startWorkerPrompter(ctx context.Context, send func(workerEvent) error, answers io.Reader) (*workerPrompter, error) {
 	if answers == nil {
-		return nil, fmt.Errorf("fixture worker relays prompts but has no answer descriptor")
+		return nil, fmt.Errorf("fixture worker relays requests to its parent but has no answer descriptor")
 	}
 	relay := newWorkerPrompter(ctx, send)
 	go relay.read(answers)
@@ -68,27 +78,44 @@ func startWorkerPrompter(ctx context.Context, send func(workerEvent) error, answ
 }
 
 func (w *workerPrompter) Ask(ctx context.Context, p prompt.Prompt) (prompt.Answer, error) {
-	id, reply, err := w.register()
+	answer, err := w.call(ctx,
+		func(id string) workerEvent {
+			return workerEvent{Version: 1, Kind: workerEventPrompt, PromptID: id, Prompt: &p}
+		},
+		func(id string) workerEvent {
+			return workerEvent{Version: 1, Kind: workerEventPromptCancel, PromptID: id}
+		})
 	if err != nil {
 		return prompt.Answer{}, err
 	}
-	if err := w.send(workerEvent{Version: 1, Kind: workerEventPrompt, PromptID: id, Prompt: &p}); err != nil {
+	if answer.Answer == nil {
+		return prompt.Answer{}, fmt.Errorf("fixture parent answered prompt %s with neither an answer nor an error", answer.PromptID)
+	}
+	return *answer.Answer, nil
+}
+
+// call sends the request event for a new id and waits for the parent's
+// answer to it; when ctx ends first it sends the cancel event instead.
+func (w *workerPrompter) call(ctx context.Context, request, cancel func(id string) workerEvent) (workerAnswer, error) {
+	id, reply, err := w.register()
+	if err != nil {
+		return workerAnswer{}, err
+	}
+	event := request(id)
+	if err := w.send(event); err != nil {
 		w.abandon(id)
-		return prompt.Answer{}, fmt.Errorf("relay prompt to the fixture parent: %w", err)
+		return workerAnswer{}, fmt.Errorf("relay %s to the fixture parent: %w", event.Kind, err)
 	}
 	select {
 	case answer := <-reply:
 		if answer.Error != "" {
-			return prompt.Answer{}, errors.New(answer.Error)
+			return workerAnswer{}, errors.New(answer.Error)
 		}
-		if answer.Answer == nil {
-			return prompt.Answer{}, fmt.Errorf("fixture parent answered prompt %s with neither an answer nor an error", id)
-		}
-		return *answer.Answer, nil
+		return answer, nil
 	case <-ctx.Done():
 		w.abandon(id)
-		cancelErr := w.send(workerEvent{Version: 1, Kind: workerEventPromptCancel, PromptID: id})
-		return prompt.Answer{}, errors.Join(context.Cause(ctx), cancelErr)
+		cancelErr := w.send(cancel(id))
+		return workerAnswer{}, errors.Join(context.Cause(ctx), cancelErr)
 	}
 }
 
@@ -135,28 +162,31 @@ func (w *workerPrompter) receive(answer workerAnswer) error {
 	if answer.Version != 1 {
 		return fmt.Errorf("fixture parent answer version %d", answer.Version)
 	}
-	if answer.LookupID == "" {
-		return w.deliver(answer)
+	switch {
+	case answer.LookupID != "":
+		if answer.Lookup == nil {
+			return fmt.Errorf("fixture parent sent lookup %s without a request", answer.LookupID)
+		}
+		return w.lookup(answer.LookupID, *answer.Lookup)
+	case answer.PageExportID != "":
+		return w.deliver(answer.PageExportID, answer)
 	}
-	if answer.Lookup == nil {
-		return fmt.Errorf("fixture parent sent lookup %s without a request", answer.LookupID)
-	}
-	return w.lookup(answer.LookupID, *answer.Lookup)
+	return w.deliver(answer.PromptID, answer)
 }
 
-func (w *workerPrompter) deliver(answer workerAnswer) error {
+func (w *workerPrompter) deliver(id string, answer workerAnswer) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if reply, ok := w.pending[answer.PromptID]; ok {
-		delete(w.pending, answer.PromptID)
+	if reply, ok := w.pending[id]; ok {
+		delete(w.pending, id)
 		reply <- answer
 		return nil
 	}
-	if w.abandoned[answer.PromptID] {
-		delete(w.abandoned, answer.PromptID)
+	if w.abandoned[id] {
+		delete(w.abandoned, id)
 		return nil
 	}
-	return fmt.Errorf("fixture parent answered prompt %q, which the worker never asked", answer.PromptID)
+	return fmt.Errorf("fixture parent answered request %q, which the worker never sent", id)
 }
 
 func (w *workerPrompter) close(err error) {
@@ -171,9 +201,10 @@ func (w *workerPrompter) close(err error) {
 
 // promptRelay is the parent's side: it asks the run's Prompter for each prompt
 // its worker relays and writes the answer back, and forwards the lookups of
-// the prompt's fields to the worker while it is open.
+// the prompt's fields to the worker while it is open. It serves the worker's
+// page exports with the run's PageExporter the same way.
 type promptRelay struct {
-	prompter         Prompter
+	host             relayHost
 	answers          io.Writer
 	ctx              context.Context
 	stop             context.CancelFunc
@@ -186,42 +217,59 @@ type promptRelay struct {
 	abandonedLookups map[string]bool
 }
 
-func newPromptRelay(ctx context.Context, prompter Prompter, answers io.Writer) *promptRelay {
+func newPromptRelay(ctx context.Context, answers io.Writer, host relayHost) *promptRelay {
 	ctx, stop := context.WithCancel(ctx)
-	return &promptRelay{prompter: prompter, answers: answers, ctx: ctx, stop: stop, cancels: map[string]context.CancelFunc{},
+	return &promptRelay{host: host, answers: answers, ctx: ctx, stop: stop, cancels: map[string]context.CancelFunc{},
 		lookups: map[string]chan workerEvent{}, abandonedLookups: map[string]bool{}}
 }
 
-// handle routes a prompt, prompt_cancel or lookup_result event; any other
-// kind is not its.
+// handle routes a prompt, page_export, their cancels or a lookup_result
+// event; any other kind is not its.
 func (r *promptRelay) handle(event workerEvent) error {
 	switch event.Kind {
 	case workerEventPrompt:
-		if r.prompter == nil {
-			return fmt.Errorf("fixture worker asked prompt %s, but the run has no prompter", event.PromptID)
-		}
-		if event.Prompt == nil || event.PromptID == "" {
-			return fmt.Errorf("fixture worker sent a prompt event without a prompt or id")
-		}
-		release, err := r.forward(*event.Prompt)
-		if err != nil {
-			return err
-		}
-		r.ask(event.PromptID, *event.Prompt, release)
+		return r.ask(event)
+	case workerEventPageExport:
+		return r.export(event)
 	case workerEventPromptCancel:
-		r.mu.Lock()
-		if cancel, ok := r.cancels[event.PromptID]; ok {
-			cancel()
-		}
-		r.mu.Unlock()
+		r.cancel(event.PromptID)
+	case workerEventPageExportCancel:
+		r.cancel(event.PageExportID)
 	case workerEventLookupResult:
 		return r.deliverLookup(event)
 	}
 	return nil
 }
 
-// ask asks p and writes its answer back, then releases its forwarded lookups.
-func (r *promptRelay) ask(id string, p prompt.Prompt, release func()) {
+// ask asks the event's prompt and writes its answer back, then releases its
+// forwarded lookups.
+func (r *promptRelay) ask(event workerEvent) error {
+	if r.host.Prompter == nil {
+		return fmt.Errorf("fixture worker asked prompt %s, but the run has no prompter", event.PromptID)
+	}
+	if event.Prompt == nil || event.PromptID == "" {
+		return fmt.Errorf("fixture worker sent a prompt event without a prompt or id")
+	}
+	p := *event.Prompt
+	release, err := r.forward(p)
+	if err != nil {
+		return err
+	}
+	r.serve(event.PromptID, func(ctx context.Context) workerAnswer {
+		defer release()
+		reply := workerAnswer{Version: 1, PromptID: event.PromptID}
+		if answer, err := r.host.Prompter.Ask(ctx, p); err != nil {
+			reply.Error = err.Error()
+		} else {
+			reply.Answer = &answer
+		}
+		return reply
+	})
+	return nil
+}
+
+// serve runs request id until the worker cancels it and writes its reply back.
+func (r *promptRelay) serve(id string, run func(ctx context.Context) workerAnswer) {
 	ctx, cancel := context.WithCancel(r.ctx)
 	r.mu.Lock()
 	r.cancels[id] = cancel
@@ -230,22 +278,25 @@ func (r *promptRelay) ask(id string, p prompt.Prompt, release func()) {
 	go func() {
 		defer r.wg.Done()
 		defer cancel()
-		defer release()
-		reply := workerAnswer{Version: 1, PromptID: id}
-		if answer, err := r.prompter.Ask(ctx, p); err != nil {
-			reply.Error = err.Error()
-		} else {
-			reply.Answer = &answer
-		}
+		reply := run(ctx)
 		r.mu.Lock()
 		delete(r.cancels, id)
 		r.mu.Unlock()
 		if err := r.send(reply); err != nil && r.ctx.Err() == nil {
 			r.mu.Lock()
-			r.errs = append(r.errs, fmt.Errorf("answer fixture worker prompt %s: %w", id, err))
+			r.errs = append(r.errs, fmt.Errorf("answer fixture worker request %s: %w", id, err))
 			r.mu.Unlock()
 		}
 	}()
+}
+
+// cancel ends the request id the worker gave up on.
+func (r *promptRelay) cancel(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if cancel, ok := r.cancels[id]; ok {
+		cancel()
+	}
 }
 
 // send writes message to the worker, refusing once the worker has exited.

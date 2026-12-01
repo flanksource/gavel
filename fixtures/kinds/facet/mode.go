@@ -3,6 +3,7 @@ package facet
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 
@@ -85,23 +86,19 @@ func (r *render) renderFormat(ctx context.Context, format string) ([]byte, error
 	}
 }
 
-// formatOptions are the step's options for one format. A CLI html render is a
-// static snapshot (--inline) unless the step sets inline itself: facet's
-// default live export embeds the template source and data and loads its
-// runtime from unpkg, so it neither previews in the UI's sandboxed frame nor
-// opens offline. A facet server already renders html as a snapshot.
+// formatOptions are the step's effective options for one format. A CLI html
+// render is a static snapshot (--inline) unless those options set inline:
+// facet's default live export embeds the template source and data and loads
+// its runtime from unpkg, so it neither previews in the UI's sandboxed frame
+// nor opens offline. A facet server already renders html as a snapshot.
 func (r *render) formatOptions(format string) map[string]any {
-	if r.mode != ModeCLI || format != "html" {
-		return r.cfg.Options
+	options := r.options[format]
+	if _, set := options["inline"]; set || r.mode != ModeCLI || format != "html" {
+		return options
 	}
-	if _, set := r.cfg.Options["inline"]; set {
-		return r.cfg.Options
-	}
-	options := map[string]any{"inline": true}
-	for key, value := range r.cfg.Options {
-		options[key] = value
-	}
-	return options
+	snapshot := maps.Clone(options)
+	snapshot["inline"] = true
+	return snapshot
 }
 
 func (r *render) export(ctx context.Context, req facetrender.Request) ([]byte, error) {

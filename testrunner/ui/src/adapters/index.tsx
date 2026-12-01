@@ -9,7 +9,7 @@ import type { FixtureContext, ProcessTraceNode, Test, TraceResult, TracesStatus 
 import { recordStoreReferences } from './copyReferences';
 import { FixtureFileSource, fixtureFileRef } from './FixtureFileSource';
 import { GavelDetailBody } from './GavelDetailBody';
-import { NodeActions, type NodeActionsConfig } from './NodeActions';
+import { aiPromptCopyItems, NodeActions, type NodeActionsConfig } from './NodeActions';
 import { RecordsPanel, recordsRefOf } from './RecordsPanel';
 import { ResourcesPanel } from './ResourcesPanel';
 import { StepPendingForm } from '../components/StepPendingForm';
@@ -134,11 +134,12 @@ export function copyReferencesAdapter(runFile: string | undefined): TestNodeAdap
 }
 
 /** Download, AI-prompt copy, Skip/Delete source and fixture Retry from here actions in the node's detail header. */
-export function nodeActionsAdapter(config: NodeActionsConfig): TestNodeAdapter {
+export function nodeActionsAdapter(config: NodeActionsConfig, fileUrl: (path: string) => string): TestNodeAdapter {
   return {
     id: 'gavel-actions',
     match: node => asGavel(node).framework !== 'task',
-    nodeActions: ({ node }) => <NodeActions node={asGavel(node)} config={config} />,
+    nodeActions: ({ node }) => <NodeActions node={asGavel(node)} config={config} fileUrl={fileUrl} />,
+    copy: ({ node }) => ({ items: aiPromptCopyItems(asGavel(node), config) }),
   };
 }
 
@@ -162,7 +163,7 @@ export function gavelAdapters({ traces, processes, onOpenProcess, actions, scope
   return [
     detailAdapter(),
     fixtureFileAdapter(scope),
-    nodeActionsAdapter(actions),
+    nodeActionsAdapter(actions, stepFileUrl(base)),
     recordsAdapter(base),
     tracesAdapter(traces),
     processesAdapter({ processes, onOpenProcess }),

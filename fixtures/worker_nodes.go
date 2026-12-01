@@ -16,14 +16,11 @@ func runNodesIsolated(ctx context.Context, nodes []*FixtureNode, opts RunOptions
 	if opts.Connections != nil {
 		return nil, nil, fmt.Errorf("fixture isolation cannot serialize a host connection resolver (RunOptions.Connections); run without process isolation")
 	}
-	if opts.PageExporter != nil {
-		return nil, nil, fmt.Errorf("fixture isolation cannot serialize a page exporter (RunOptions.PageExporter); run without process isolation")
-	}
 	if opts.Runtime != nil {
 		runtime := *opts.Runtime
 		opts.ResolveSpec = func(context.Context) (api.ResolveSpecOptions, error) { return runtime, nil }
 	}
-	carrier := &Runner{options: RunnerOptions{Context: ctx, WorkDir: opts.WorkDir, ExecutablePath: opts.ExecutablePath, ProcessRuntime: opts.ProcessRuntime, Spec: opts.Spec, ResolveSpec: opts.ResolveSpec, ProgressSink: ProgressSinkFromContext(ctx), Prompter: opts.Prompter}}
+	carrier := &Runner{options: RunnerOptions{Context: ctx, WorkDir: opts.WorkDir, ExecutablePath: opts.ExecutablePath, ProcessRuntime: opts.ProcessRuntime, Spec: opts.Spec, ResolveSpec: opts.ResolveSpec, ProgressSink: ProgressSinkFromContext(ctx), Prompter: opts.Prompter, PageExporter: opts.PageExporter}}
 	result, err := carrier.runWorkerRequest(workerRequest{Options: carrier.options, Nodes: nodes, NodeOptions: &opts, NodeParams: opts.Params})
 	if result == nil {
 		return nil, carrier.workerSnapshot, err

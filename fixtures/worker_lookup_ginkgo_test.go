@@ -27,7 +27,7 @@ var _ = Describe("fixture worker lookup relay", func() {
 		}}
 		ctx, cancel := context.WithCancel(context.Background())
 		answers, parent := io.Pipe()
-		relay = newPromptRelay(ctx, nil, parent)
+		relay = newPromptRelay(ctx, parent, relayHost{})
 		var err error
 		prompter, err = startWorkerPrompter(ctx, relay.handle, answers)
 		Expect(err).NotTo(HaveOccurred())

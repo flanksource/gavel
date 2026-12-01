@@ -64,7 +64,16 @@ Each document is attached to the result as a step file with its media type (`tex
 
 Every mode writes HTML as a self-contained snapshot. In mode `cli` that is `--inline`, added unless `options` sets `inline` itself. Facet's own default, a live export, embeds the template source and data and loads its runtime from unpkg when opened, so it neither previews in the UI's sandboxed frame nor opens offline. Set `options: {inline: false}` for a live export.
 
-`options` apply to every format the step renders, so a format-specific flag such as `pageSize` belongs in a step that renders only that format.
+`options` apply to every format the step renders. A key naming a format (`html`, `pdf` or `png`) holds options for that format only, which override the shared keys, so one step can render HTML and a PDF with a PDF-only flag such as `pageSize`:
+
+```yaml
+options:
+  landscape: true       # every format
+  pdf: {pageSize: A4}   # pdf only
+  html: {inline: false} # html only: a live export
+```
+
+A per-format key must name a format the step renders, and its value must be a map; otherwise the step fails before rendering. The `--inline` default for HTML in mode `cli` applies unless the effective HTML options, shared or under `html`, set `inline`.
 
 Mode `runtime` exports a single HTML document in the page runtime the UI hosts, with no multi-page PDF features. It needs that host, so run it with `gavel fixtures --ui`. Without one, the step fails with `mode runtime needs a page runtime host`. A PDF or PNG format, or any `options`, also fails the step: use mode `cli` or `connection` for those.
 

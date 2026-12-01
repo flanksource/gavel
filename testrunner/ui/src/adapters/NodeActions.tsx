@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { sum, type Test as ClickyTest } from '@flanksource/clicky-ui/data';
+import { sum, type CopyItem, type Test as ClickyTest } from '@flanksource/clicky-ui/data';
 import { ConfirmDialog, DropdownMenu, SplitButton } from '@flanksource/clicky-ui/components';
-import { UiCopy, UiFile, UiRestart, UiSkipForward, UiTrash } from '@flanksource/clicky-ui/icons';
-import { CopyAIPromptButton, DownloadMenu } from '../components/ExportControls';
+import { UiCopy, UiFile, UiRestart, UiSkipForward, UiSparkles, UiTrash } from '@flanksource/clicky-ui/icons';
+import { DownloadMenu } from '../components/ExportControls';
+import { buildAgentPrompt } from '../export';
 import type { RouteState } from '../routes';
 import type { Test, TestEditAction, TestEditScope } from '../types';
 import { promptReferences } from './copyReferences';
+import { attachedFiles } from '../stepFiles';
 
 export interface NodeActionsConfig {
   /** The route state that exports one node (the view's filters with the node's path), if the node can be exported. */
@@ -86,14 +88,31 @@ function SourceActions({ node, busy, onEdit }: { node: Test; busy: boolean; onEd
 }
 
 /**
- * The header actions of a test node: download and AI-prompt copy of its export,
- * and, for a Go, Ginkgo or vitest test with a source file, the Skip / Delete
- * source edits, and, for a fixture step, Retry from here.
+ * The node's "Copy AI prompt" entry in the header's copy button: its failing
+ * output and repro steps as a prompt citing the evidence on disk. A node with
+ * failures makes it the button's default; one without lists it disabled.
  */
-export function NodeActions({ node, config }: { node: Test; config: NodeActionsConfig }) {
+export function aiPromptCopyItems(node: Test, config: NodeActionsConfig): CopyItem[] {
+  const failingOnly = node.framework === 'task' || !config.nodeRouteState(node) ? undefined : config.failingOnlyRouteState(node);
+  if (!failingOnly) return [];
+  const label = 'Copy AI prompt';
+  if (!hasFailingContent(node)) return [{ label, icon: UiSparkles, reason: 'No failures to copy' }];
+  return [{
+    label,
+    icon: UiSparkles,
+    primary: true,
+    value: () => buildAgentPrompt(failingOnly, promptReferences(config.runFile, node)),
+  }];
+}
+
+/**
+ * The header actions of a test node: download of its export and of the files
+ * its step attached, and, for a Go, Ginkgo or vitest test with a source file,
+ * the Skip / Delete source edits, and, for a fixture step, Retry from here.
+ */
+export function NodeActions({ node, config, fileUrl }: { node: Test; config: NodeActionsConfig; fileUrl: (path: string) => string }) {
   const nodeRouteState = node.framework === 'task' ? undefined : config.nodeRouteState(node);
-  const failingOnly = config.failingOnlyRouteState(node);
-  const failing = hasFailingContent(node);
+  const files = attachedFiles(node.detail).map(file => ({ ...file, url: fileUrl(file.path) }));
   const stepId = fixtureStepId(node);
   return (
     <>
@@ -115,14 +134,11 @@ export function NodeActions({ node, config }: { node: Test; config: NodeActionsC
           }]}
         />
       )}
-      {nodeRouteState && <DownloadMenu routeState={nodeRouteState} title="Download this node as JSON or Markdown" />}
-      {nodeRouteState && failingOnly && (
-        <CopyAIPromptButton
-          routeState={failingOnly}
-          references={promptReferences(config.runFile, node)}
-          disabled={!failing}
-          disabledTitle="No failures to copy"
-          title="Copy failing output and repro steps as AI prompt"
+      {nodeRouteState && (
+        <DownloadMenu
+          routeState={nodeRouteState}
+          files={files}
+          title={files.length > 0 ? 'Download this node as JSON or Markdown, or the files its step attached' : 'Download this node as JSON or Markdown'}
         />
       )}
       {canEditSource(node, config.testEditSupported) && (
