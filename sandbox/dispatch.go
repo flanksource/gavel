@@ -223,14 +223,14 @@ func (d *Dispatcher) startSticky(ctx context.Context, run *Run, scope tenant.Sco
 	run.stopWaiting = stopWaiting
 	go func() {
 		defer stopWaiting()
-		lease, err := d.Sticky.Acquire(waitCtx, scope.OrgID, place, func(report string) {
+		lease, err := d.Sticky.Acquire(waitCtx, scope.OrgID, place, func(event promptrun.EnvironmentEvent) {
 			if output != nil {
-				fmt.Fprintln(output, report)
+				fmt.Fprintln(output, event.Message)
 			}
-			if strings.HasPrefix(report, "queued: ") {
-				d.setStatusMessage(context.WithoutCancel(ctx), run.ID, "waiting", report)
+			if event.Kind == "waiting" {
+				d.setStatusMessage(context.WithoutCancel(ctx), run.ID, "waiting", event.Message)
 			} else {
-				d.event(context.WithoutCancel(ctx), run.ID, "sandbox", report)
+				d.environmentEvent(ctx, run.ID, event)
 			}
 		})
 		if err != nil {
@@ -250,13 +250,6 @@ func (d *Dispatcher) startSticky(ctx context.Context, run *Run, scope tenant.Sco
 		}
 	}()
 	return nil
-}
-
-// event records what happened to run id as an event of kind.
-func (d *Dispatcher) event(ctx context.Context, id uuid.UUID, kind, message string) {
-	if err := d.DB.WithContext(ctx).Exec(`INSERT INTO sandbox_run_events (run_id, source, kind, message) VALUES (?, 'gavel', ?, ?)`, id, kind, message).Error; err != nil {
-		logger.Warnf("record event %s of sandbox run %s: %v", kind, id, err)
-	}
 }
 
 // RecordSwept records, on each run whose environment is among environments, that the sweep deleted

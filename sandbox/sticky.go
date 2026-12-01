@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/captain/pkg/substrate"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/tenant"
@@ -194,7 +195,7 @@ func (s *StickySandboxes) Delete(ctx context.Context, org, id uuid.UUID) error {
 		return fmt.Errorf("%w: %s", ErrStickySandboxNotFound, id)
 	}
 	s.stopRun(id, errors.New("its sticky sandbox was deleted"))
-	lease, err := s.acquire(ctx, id, func(string) {})
+	lease, err := s.acquire(ctx, id, func(promptrun.EnvironmentEvent) {})
 	if err != nil {
 		return fmt.Errorf("delete sticky sandbox %s: %w", id, err)
 	}
@@ -248,9 +249,9 @@ func (l *StickyLease) OnStop(stop func(reason error)) {
 }
 
 // Acquire waits for the turn of a run at place in org's sticky sandbox, saying through report what
-// it waits for, then brings the sandbox's environment to running, reporting what that took, such as
-// replacing it. The run has the sandbox until it releases the lease.
-func (s *StickySandboxes) Acquire(ctx context.Context, org uuid.UUID, place *StickyPlace, report func(string)) (*StickyLease, error) {
+// it waits for, as a waiting event, then brings the sandbox's environment to running, reporting what
+// that took, such as replacing it, as the run's environment events. The run has the sandbox until it releases the lease.
+func (s *StickySandboxes) Acquire(ctx context.Context, org uuid.UUID, place *StickyPlace, report func(promptrun.EnvironmentEvent)) (*StickyLease, error) {
 	id := place.id
 	lease, err := place.wait(ctx, report)
 	if err != nil {
@@ -301,16 +302,18 @@ func (s *StickySandboxes) Join(id uuid.UUID) *StickyPlace {
 }
 
 // wait waits for the place's turn, reporting that it waits and what for.
-func (p *StickyPlace) wait(ctx context.Context, report func(string)) (*StickyLease, error) {
+func (p *StickyPlace) wait(ctx context.Context, report func(promptrun.EnvironmentEvent)) (*StickyLease, error) {
 	s, id := p.s, p.id
 	lease := &StickyLease{Sandbox: StickySandbox{ID: id}, s: s}
 	if p.turn == nil {
 		return lease, nil
 	}
-	report(fmt.Sprintf("queued: waiting for its sticky sandbox, which runs one run at a time; %d %s ahead of this one", p.ahead, plural(float64(p.ahead), "run")))
+	report(promptrun.EnvironmentEvent{Kind: "waiting",
+		Message: fmt.Sprintf("queued: waiting for its sticky sandbox, which runs one run at a time; %d %s ahead of this one", p.ahead, plural(float64(p.ahead), "run")),
+		Data:    map[string]any{"ahead": p.ahead}})
 	select {
 	case <-p.turn:
-		report("started after waiting for its sticky sandbox")
+		report(promptrun.EnvironmentEvent{Kind: "sandbox", Message: "started after waiting for its sticky sandbox"})
 		return lease, nil
 	case <-ctx.Done():
 		s.mu.Lock()
@@ -327,7 +330,7 @@ func (p *StickyPlace) wait(ctx context.Context, report func(string)) (*StickyLea
 }
 
 // acquire waits for sandbox id's line to come to the caller, first in first out.
-func (s *StickySandboxes) acquire(ctx context.Context, id uuid.UUID, report func(string)) (*StickyLease, error) {
+func (s *StickySandboxes) acquire(ctx context.Context, id uuid.UUID, report func(promptrun.EnvironmentEvent)) (*StickyLease, error) {
 	return s.Join(id).wait(ctx, report)
 }
 
@@ -397,7 +400,7 @@ func (s *StickySandboxes) stopRun(id uuid.UUID, reason error) {
 // off a worker in workers that is draining by suspending it to durable storage first. With
 // periodic, it also suspends and resumes it when its last durable snapshot is older than
 // SnapshotInterval.
-func (s *StickySandboxes) ensure(ctx context.Context, sandbox StickySandbox, workers map[string]string, periodic bool, report func(string)) error {
+func (s *StickySandboxes) ensure(ctx context.Context, sandbox StickySandbox, workers map[string]string, periodic bool, report func(promptrun.EnvironmentEvent)) error {
 	template, err := s.Templates.Resolve(ctx, sandbox.OrgID)
 	if err != nil {
 		return err
@@ -408,14 +411,18 @@ func (s *StickySandboxes) ensure(ctx context.Context, sandbox StickySandbox, wor
 		if err := s.endSpan(ctx, sandbox.ID); err != nil {
 			return err
 		}
-		report(fmt.Sprintf("sticky sandbox %s's environment was gone, so gavel created it again; its caches start empty", sandbox.Name))
+		report(promptrun.EnvironmentEvent{Kind: "created",
+			Message: fmt.Sprintf("sticky sandbox %s's environment was gone, so gavel created it again; its caches start empty", sandbox.Name),
+			Data:    map[string]any{"environment": sandbox.Environment, "template": template.Name, "reason": "its environment was gone"}})
 		return s.start(ctx, sandbox, template, "its environment was gone and was created again")
 	case err != nil:
 		return err
 	}
 	if actor.Template != template.Name {
-		report(fmt.Sprintf("sticky sandbox %s ran template %s, but its organization's is now %s (a new size or runner image), so gavel replaced its environment; its caches start empty",
-			sandbox.Name, actor.Template, template.Name))
+		report(promptrun.EnvironmentEvent{Kind: "replaced",
+			Message: fmt.Sprintf("sticky sandbox %s ran template %s, but its organization's is now %s (a new size or runner image), so gavel replaced its environment; its caches start empty",
+				sandbox.Name, actor.Template, template.Name),
+			Data: map[string]any{"environment": sandbox.Environment, "from": actor.Template, "to": template.Name}})
 		return s.replace(ctx, sandbox, template, "replaced: its organization's template changed from "+actor.Template+" to "+template.Name)
 	}
 	switch actor.State {
@@ -434,15 +441,19 @@ func (s *StickySandboxes) ensure(ctx context.Context, sandbox StickySandbox, wor
 			err = s.resume(ctx, sandbox.Environment)
 		}
 		if err != nil {
-			report(fmt.Sprintf("sticky sandbox %s %s and couldn't be reverted to its last durable snapshot (%v), so gavel replaced its environment; its caches start empty",
-				sandbox.Name, crash, err))
+			report(promptrun.EnvironmentEvent{Kind: "crashed",
+				Message: fmt.Sprintf("sticky sandbox %s %s and couldn't be reverted to its last durable snapshot (%v), so gavel replaced its environment; its caches start empty",
+					sandbox.Name, crash, err),
+				Data: map[string]any{"environment": sandbox.Environment, "reason": actor.Crash, "reverted": false, "error": err.Error()}})
 			return s.replace(ctx, sandbox, template, "replaced after it crashed and couldn't be reverted: "+err.Error())
 		}
-		report(fmt.Sprintf("sticky sandbox %s %s; what its caches gained since then is lost", sandbox.Name, message))
+		report(promptrun.EnvironmentEvent{Kind: "crashed", Message: fmt.Sprintf("sticky sandbox %s %s; what its caches gained since then is lost", sandbox.Name, message),
+			Data: map[string]any{"environment": sandbox.Environment, "reason": actor.Crash, "reverted": true, "snapshotFrom": since}})
 		s.setStatus(ctx, sandbox.ID, "ready", message)
 		return nil
 	case "suspended":
-		report(fmt.Sprintf("resuming sticky sandbox %s, which was suspended", sandbox.Name))
+		report(promptrun.EnvironmentEvent{Kind: "resumed", Message: fmt.Sprintf("resuming sticky sandbox %s, which was suspended", sandbox.Name),
+			Data: map[string]any{"environment": sandbox.Environment}})
 		if err := s.resume(ctx, sandbox.Environment); err != nil {
 			return err
 		}
@@ -460,7 +471,9 @@ func (s *StickySandboxes) ensure(ctx context.Context, sandbox StickySandbox, wor
 	why := "its last durable snapshot is older than " + s.SnapshotInterval.String()
 	if evict {
 		why = "its worker " + actor.Worker + " is shutting down"
-		report(fmt.Sprintf("sticky sandbox %s's worker %s is shutting down, so gavel is suspending it with its caches to move it to another worker", sandbox.Name, actor.Worker))
+		report(promptrun.EnvironmentEvent{Kind: "suspended",
+			Message: fmt.Sprintf("sticky sandbox %s's worker %s is shutting down, so gavel is suspending it with its caches to move it to another worker", sandbox.Name, actor.Worker),
+			Data:    map[string]any{"environment": sandbox.Environment, "worker": actor.Worker, "reason": "its worker is shutting down"}})
 	}
 	return s.snapshot(ctx, sandbox, why)
 }
@@ -651,7 +664,7 @@ func (s *StickySandboxes) Maintain(ctx context.Context) {
 		case "deleting":
 			err = s.remove(ctx, sandbox.ID)
 		default:
-			err = s.ensure(ctx, sandbox, workers, true, func(note string) { logger.Infof("%s", note) })
+			err = s.ensure(ctx, sandbox, workers, true, func(event promptrun.EnvironmentEvent) { logger.Infof("%s", event.Message) })
 		}
 		lease.Release()
 		if err != nil && ctx.Err() == nil {
