@@ -64,7 +64,11 @@ func abortRebase(ctx context.Context, op *Operation) error {
 	if !paused {
 		return idle(ctx, op.Worktree)
 	}
-	_, err = git(ctx, op.Worktree, string(op.Strategy), "--abort")
+	command, err := op.Strategy.command()
+	if err != nil {
+		return err
+	}
+	_, err = git(ctx, op.Worktree, command, "--abort")
 	return err
 }
 

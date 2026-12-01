@@ -34,10 +34,19 @@ const (
 )
 
 func validateStrategy(strategy Strategy) error {
-	if strategy != StrategyRebase && strategy != StrategyMerge {
-		return fmt.Errorf("strategy must be %q or %q, got %q", StrategyRebase, StrategyMerge, strategy)
+	_, err := strategy.command()
+	return err
+}
+
+// command is the git subcommand that runs strategy.
+func (strategy Strategy) command() (string, error) {
+	switch strategy {
+	case StrategyRebase:
+		return "rebase", nil
+	case StrategyMerge:
+		return "merge", nil
 	}
-	return nil
+	return "", fmt.Errorf("strategy must be %q or %q, got %q", StrategyRebase, StrategyMerge, strategy)
 }
 
 type Operation struct {

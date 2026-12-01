@@ -40,13 +40,3 @@ func topLevel(ctx context.Context, dir string) (string, error) {
 	}
 	return call{dir: dir}.trimmed(ctx, "rev-parse", "--show-toplevel")
 }
-
-func checkRef(ctx context.Context, dir, ref string) error {
-	if !strings.HasPrefix(ref, "refs/") {
-		return fmt.Errorf("proposal: invalid ref %q: must start with refs/", ref)
-	}
-	if _, err := (call{dir: dir}).run(ctx, "check-ref-format", ref); err != nil {
-		return fmt.Errorf("proposal: invalid ref %q: %w", ref, err)
-	}
-	return nil
-}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	gavelgit "github.com/flanksource/gavel/git"
 	"github.com/flanksource/gavel/internal/safefs"
 )
 
@@ -52,8 +53,8 @@ func Create(ctx context.Context, opts CreateOptions) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if err := checkRef(ctx, dir, opts.Ref); err != nil {
-		return Result{}, err
+	if err := gavelgit.ValidateRefName(opts.Ref); err != nil {
+		return Result{}, fmt.Errorf("proposal: %w", err)
 	}
 	base, err := resolveBase(ctx, dir, opts.Base)
 	if err != nil {
@@ -132,8 +133,8 @@ func commitChange(ctx context.Context, dir, base, message string, change func(ca
 
 // Delete removes ref.
 func Delete(ctx context.Context, dir, ref string) error {
-	if err := checkRef(ctx, dir, ref); err != nil {
-		return err
+	if err := gavelgit.ValidateRefName(ref); err != nil {
+		return fmt.Errorf("proposal: %w", err)
 	}
 	if _, err := (call{dir: dir}).run(ctx, "update-ref", "-d", ref); err != nil {
 		return fmt.Errorf("proposal: delete %s: %w", ref, err)

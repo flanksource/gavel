@@ -169,4 +169,15 @@ var _ = Describe("Switch", func() {
 			return head("HEAD")
 		}, "is checked out in the worktree"),
 	)
+
+	DescribeTable("refuses a branch name git could read as an option before running git with it",
+		func(branch string) {
+			_, err := checkoutswitch.Inspect(ctx, repo, branch)
+			Expect(err).To(MatchError(checkoutswitch.ErrInvalidOptions))
+		},
+		Entry("an option", "--orphan=main"),
+		Entry("a short option", "-c"),
+		Entry("empty", ""),
+		Entry("a revision expression", "main~1"),
+	)
 })

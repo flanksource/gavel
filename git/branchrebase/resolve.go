@@ -51,12 +51,12 @@ type ConflictFile struct {
 // ReadConflict returns the working file and the three stages of one path the
 // operation has stopped on.
 func ReadConflict(ctx context.Context, req ConflictRequest) (ConflictFile, error) {
-	op, unlock, err := pausedConflict(ctx, req.Worktree, req.Operation, req.Path)
+	op, path, unlock, err := pausedConflict(ctx, req.Worktree, req.Operation, req.Path)
 	if err != nil {
 		return ConflictFile{}, err
 	}
 	defer unlock()
-	content, exists, err := readWorktreeFile(op.Worktree, req.Path)
+	content, exists, err := readWorktreeFile(op.Worktree, path)
 	if err != nil {
 		return ConflictFile{}, err
 	}
@@ -64,10 +64,10 @@ func ReadConflict(ctx context.Context, req ConflictRequest) (ConflictFile, error
 	if err != nil {
 		return ConflictFile{}, err
 	}
-	file := ConflictFile{Path: req.Path, Content: content, Exists: exists}
+	file := ConflictFile{Path: path, Content: content, Exists: exists}
 	for stage, side := range map[int]*ConflictSide{1: &file.Base, 2: &file.Ours, 3: &file.Theirs} {
 		side.Label = map[int]string{1: "common ancestor", 2: ours, 3: theirs}[stage]
-		if side.Content, side.Present, err = stageContent(ctx, op.Worktree, stage, req.Path); err != nil {
+		if side.Content, side.Present, err = stageContent(ctx, op.Worktree, stage, path); err != nil {
 			return ConflictFile{}, err
 		}
 	}
@@ -77,23 +77,23 @@ func ReadConflict(ctx context.Context, req ConflictRequest) (ConflictFile, error
 // Resolve writes (or deletes) a conflicted path and stages it, so the paused
 // operation can continue once no unmerged paths remain.
 func Resolve(ctx context.Context, req ResolveRequest) (*Operation, error) {
-	op, unlock, err := pausedConflict(ctx, req.Worktree, req.Operation, req.Path)
+	op, path, unlock, err := pausedConflict(ctx, req.Worktree, req.Operation, req.Path)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
 	if req.Delete {
-		if _, err := git(ctx, op.Worktree, "rm", "-q", "--", req.Path); err != nil {
+		if _, err := git(ctx, op.Worktree, "rm", "-q", "--", path); err != nil {
 			return op, err
 		}
 	} else {
 		if line := conflictMarkerLine(req.Content); line > 0 {
-			return op, fmt.Errorf("%s still contains conflict markers at line %d", req.Path, line)
+			return op, fmt.Errorf("%s still contains conflict markers at line %d", path, line)
 		}
-		if err := writeWorktreeFile(op.Worktree, req.Path, req.Content); err != nil {
+		if err := writeWorktreeFile(op.Worktree, path, req.Content); err != nil {
 			return op, err
 		}
-		if _, err := git(ctx, op.Worktree, "add", "--", req.Path); err != nil {
+		if _, err := git(ctx, op.Worktree, "add", "--", path); err != nil {
 			return op, err
 		}
 	}
@@ -102,28 +102,33 @@ func Resolve(ctx context.Context, req ResolveRequest) (*Operation, error) {
 }
 
 // pausedConflict locks the worktree and loads req's operation, requiring git
-// to hold that operation's own rebase or merge paused on path.
-func pausedConflict(ctx context.Context, worktree, operation, path string) (*Operation, func(), error) {
+// to hold that operation's own rebase or merge paused on path. It returns the
+// conflicted path as git listed it, so only git's own spelling of the path is
+// ever passed back to git.
+func pausedConflict(ctx context.Context, worktree, operation, path string) (*Operation, string, func(), error) {
 	root, err := git(ctx, worktree, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return nil, nil, err
+		return nil, "", nil, err
 	}
 	unlock, err := lock(ctx, root)
 	if err != nil {
-		return nil, nil, err
+		return nil, "", nil, err
 	}
 	op, err := pausedOperation(ctx, root, operation)
 	if err == nil {
 		op.Conflicts, err = conflicts(ctx, root)
 	}
-	if err == nil && !slices.Contains(op.Conflicts, path) {
-		err = fmt.Errorf("%q is not a conflicted path of operation %s", path, operation)
+	index := -1
+	if err == nil {
+		if index = slices.Index(op.Conflicts, path); index < 0 {
+			err = fmt.Errorf("%q is not a conflicted path of operation %s", path, operation)
+		}
 	}
 	if err != nil {
 		unlock()
-		return nil, nil, err
+		return nil, "", nil, err
 	}
-	return op, unlock, nil
+	return op, op.Conflicts[index], unlock, nil
 }
 
 func pausedOperation(ctx context.Context, root, operation string) (*Operation, error) {
@@ -165,7 +170,11 @@ func continueOperation(ctx context.Context, op *Operation) error {
 		return err
 	}
 	if paused {
-		if _, err := git(ctx, op.Worktree, "-c", "core.editor=true", string(op.Strategy), "--continue"); err != nil {
+		command, err := op.Strategy.command()
+		if err != nil {
+			return err
+		}
+		if _, err := git(ctx, op.Worktree, "-c", "core.editor=true", command, "--continue"); err != nil {
 			return err
 		}
 	}

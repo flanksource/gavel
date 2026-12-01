@@ -92,7 +92,7 @@ func checkEdit(e Edit) error {
 
 // readFile is path's state in base: a regular file, or a file that does not exist.
 func readFile(ctx context.Context, git call, base, path string) (*file, error) {
-	entry, err := git.trimmed(ctx, "ls-tree", "-z", base, "--", path)
+	entry, err := git.trimmed(ctx, []string{"ls-tree", "-z", base, "--", path}...)
 	if err != nil {
 		return nil, fmt.Errorf("proposal: list %s in %s: %w", path, base, err)
 	}
@@ -135,7 +135,7 @@ func (f *file) apply(e Edit) error {
 
 func writeFile(ctx context.Context, git call, path string, f *file) error {
 	if !f.exists {
-		if _, err := git.run(ctx, "update-index", "--force-remove", "--", path); err != nil {
+		if _, err := git.run(ctx, []string{"update-index", "--force-remove", "--", path}...); err != nil {
 			return fmt.Errorf("proposal: remove %s: %w", path, err)
 		}
 		return nil
@@ -146,7 +146,10 @@ func writeFile(ctx context.Context, git call, path string, f *file) error {
 	if err != nil {
 		return fmt.Errorf("proposal: store %s: %w", path, err)
 	}
-	if _, err := git.run(ctx, "update-index", "--add", "--cacheinfo", f.mode+","+sha+","+path); err != nil {
+	// The path goes in on stdin, never on the command line.
+	indexer := git
+	indexer.stdin = []byte(f.mode + " " + sha + "\t" + path + "\x00")
+	if _, err := indexer.run(ctx, "update-index", "-z", "--index-info"); err != nil {
 		return fmt.Errorf("proposal: stage %s: %w", path, err)
 	}
 	return nil

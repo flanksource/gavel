@@ -139,4 +139,12 @@ var _ = Describe("Shared changesets", func() {
 		Expect(selected.Changes).To(Equal([]changeset.Change{{Path: name, Status: "deleted"}}))
 		Expect(selected.CurrentPaths()).To(BeEmpty())
 	})
+	DescribeTable("refuses a since revision git could read as something else",
+		func(since string) {
+			_, err := changeset.Resolve(context.Background(), changeset.Options{Dir: repository(), Since: since, Environment: localEnvironment()})
+			Expect(err).To(MatchError(ContainSubstring("invalid commit reference")))
+		},
+		Entry("an option", "--output=/tmp/owned"),
+		Entry("two revisions", "main HEAD"),
+	)
 })

@@ -15,7 +15,10 @@ var ErrConflict = errors.New("proposal does not apply")
 
 // Stat lists the files base..commit changes with their line counts.
 func Stat(ctx context.Context, dir, base, commit string) ([]FileStat, error) {
-	if err := checkCommits(base, commit); err != nil {
+	if err := checkCommit(base); err != nil {
+		return nil, err
+	}
+	if err := checkCommit(commit); err != nil {
 		return nil, err
 	}
 	out, err := call{dir: dir}.run(ctx, "diff", "--numstat", "-z", "--no-renames", base, commit, "--")
@@ -59,7 +62,10 @@ func parseNumstat(record string) (FileStat, error) {
 // git apply is atomic: a patch that does not apply cleanly changes nothing and
 // is ErrConflict.
 func Apply(ctx context.Context, dir, base, commit string, stage bool) error {
-	if err := checkCommits(base, commit); err != nil {
+	if err := checkCommit(base); err != nil {
+		return err
+	}
+	if err := checkCommit(commit); err != nil {
 		return err
 	}
 	top, err := topLevel(ctx, dir)
@@ -84,12 +90,10 @@ func Apply(ctx context.Context, dir, base, commit string, stage bool) error {
 
 var fullSHA = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 
-// checkCommits accepts only the full object names Create returns.
-func checkCommits(shas ...string) error {
-	for _, sha := range shas {
-		if !fullSHA.MatchString(sha) {
-			return fmt.Errorf("proposal: invalid commit hash %q: want a full object name", sha)
-		}
+// checkCommit accepts only the full object names Create returns.
+func checkCommit(sha string) error {
+	if !fullSHA.MatchString(sha) {
+		return fmt.Errorf("proposal: invalid commit hash %q: want a full object name", sha)
 	}
 	return nil
 }

@@ -61,14 +61,14 @@ type Plan struct {
 // Inspect plans switching the primary checkout of the repository containing
 // repo to branch. It does not fetch.
 func Inspect(ctx context.Context, repo, branch string) (Plan, error) {
+	if err := gavelgit.ValidateBranchName(branch); err != nil {
+		return Plan{}, fmt.Errorf("%w: %w", ErrInvalidOptions, err)
+	}
 	worktrees, err := gavelgit.ListWorktrees(repo)
 	if err != nil {
 		return Plan{}, err
 	}
 	plan := Plan{Repo: worktrees[0].Path, Branch: branch, Unpreserved: []Commit{}}
-	if err := validBranch(ctx, plan.Repo, branch); err != nil {
-		return Plan{}, err
-	}
 	if plan.BranchHead, err = revParse(ctx, plan.Repo, "refs/heads/"+branch); err != nil {
 		return Plan{}, fmt.Errorf("%w: no local branch %q in %s", ErrInvalidOptions, branch, plan.Repo)
 	}
@@ -154,16 +154,6 @@ func (plan *Plan) readUnpreserved(ctx context.Context) error {
 		if !landed[sha] {
 			plan.Unpreserved = append(plan.Unpreserved, Commit{SHA: sha, Subject: subject})
 		}
-	}
-	return nil
-}
-
-func validBranch(ctx context.Context, repo, branch string) error {
-	if branch == "" {
-		return fmt.Errorf("%w: branch is required", ErrInvalidOptions)
-	}
-	if _, err := run(ctx, repo, "check-ref-format", "--branch", branch); err != nil {
-		return fmt.Errorf("%w: %q is not a valid branch name", ErrInvalidOptions, branch)
 	}
 	return nil
 }
