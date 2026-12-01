@@ -27,6 +27,8 @@ var _ = Describe("config snippets", func() {
 		Entry("a yml extension", ".gavel.agents.yml", false),
 		Entry("the schema", "gavel.schema.json", false),
 		Entry("an example without the leading dot", "gavel.yaml.example", false),
+		Entry("a snippet name reaching another directory", ".gavel.../../x.yaml", false),
+		Entry("a path to a layer file", "../.gavel.yaml", false),
 	)
 
 	It("merges a directory's snippets over its .gavel.yaml in name order and traces which file set each field", func() {

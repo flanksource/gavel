@@ -49,7 +49,10 @@ func ResolveWithin(base, name string) (string, error) {
 	}
 	// filepath.IsLocal rejects ".", but base is trivially within base — a
 	// workspace naming its own root is resolving to itself, not escaping.
-	if rel != "." && !filepath.IsLocal(rel) {
+	if rel == "." {
+		return root, nil
+	}
+	if !filepath.IsLocal(rel) {
 		return "", fmt.Errorf("%w: %q resolves outside %s", ErrPathEscapesBase, name, root)
 	}
 	return filepath.Join(root, rel), nil

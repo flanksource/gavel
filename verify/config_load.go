@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -240,16 +241,12 @@ func configLeaves(node any, pointer string) []string {
 // layer's .gavel.yaml, or a snippet .gavel.<name>.yaml splitting the layer's
 // config across several files.
 func IsGavelConfigFile(name string) bool {
-	if name == GavelConfigFileName {
-		return true
-	}
-	middle, ok := strings.CutPrefix(name, ".gavel.")
-	if !ok {
-		return false
-	}
-	middle, ok = strings.CutSuffix(middle, ".yaml")
-	return ok && middle != "" && !strings.ContainsAny(middle, `/\`)
+	return gavelConfigFilePattern.MatchString(name)
 }
+
+// gavelConfigFilePattern is .gavel.yaml or .gavel.<name>.yaml, one path
+// component either way.
+var gavelConfigFilePattern = regexp.MustCompile(`^\.gavel(\.[^/\\]+)?\.yaml$`)
 
 // snippetFiles lists the snippets in dir, by name: they apply after the
 // directory's .gavel.yaml, in this order. A missing directory has none.
