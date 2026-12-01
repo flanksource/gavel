@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -31,6 +32,19 @@ type nativeLinter struct {
 	id     string
 	opts   lint.Options
 	prompt *promptlint.Prepared
+}
+
+// workspaceFiles are a request's lint files, each required to be a path inside
+// the workspace: a run only ever lints its own checkout.
+func workspaceFiles(requested []string) ([]string, error) {
+	files := make([]string, 0, len(requested))
+	for _, file := range requested {
+		if !filepath.IsLocal(file) {
+			return nil, fmt.Errorf("lint file %q must be a relative path inside the workspace", file)
+		}
+		files = append(files, file)
+	}
+	return files, nil
 }
 
 func decodeNative(input any, output any) error {
@@ -79,6 +93,10 @@ func (executor NativeExecutor) Prepare(ctx context.Context, ws PreparedWorkspace
 	if config.Lint == nil {
 		return execution, nil
 	}
+	files, err := workspaceFiles(config.Lint.Files)
+	if err != nil {
+		return nil, err
+	}
 	entries := config.Lint.Linters
 	if len(entries) == 0 {
 		entries = []LinterConfig{{ID: "configured", Options: map[string]any{}}}
@@ -86,7 +104,7 @@ func (executor NativeExecutor) Prepare(ctx context.Context, ws PreparedWorkspace
 	for _, entry := range entries {
 		job := nativeLinter{id: entry.ID}
 		if entry.Linter == "prompt" {
-			scope, empty, err := (lint.Options{Context: ctx, WorkDir: ws.Directory, Files: config.Lint.Files, Changed: config.Lint.Changed, Since: config.Lint.Since}).WithChanges()
+			scope, empty, err := (lint.Options{Context: ctx, WorkDir: ws.Directory, Files: files, Changed: config.Lint.Changed, Since: config.Lint.Since}).WithChanges()
 			if err != nil {
 				return nil, err
 			}
@@ -117,8 +135,8 @@ func (executor NativeExecutor) Prepare(ctx context.Context, ws PreparedWorkspace
 			if _, exists := options["linters"]; exists {
 				return nil, errors.New("linter options cannot override the selected engine")
 			}
-			if len(config.Lint.Files) > 0 {
-				options["files"] = config.Lint.Files
+			if len(files) > 0 {
+				options["files"] = files
 			}
 			if config.Lint.Changed {
 				options["changed"] = true
@@ -134,7 +152,7 @@ func (executor NativeExecutor) Prepare(ctx context.Context, ws PreparedWorkspace
 				return nil, err
 			}
 			job.opts.OptionFields["work-dir"] = true
-			if len(config.Lint.Files) > 0 {
+			if len(files) > 0 {
 				job.opts.OptionFields["files"] = true
 			}
 			if config.Lint.Changed {

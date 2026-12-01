@@ -17,6 +17,15 @@ var _ = Describe("native launch execution", func() {
 		Expect(err).To(MatchError(ContainSubstring("git")))
 	})
 
+	DescribeTable("refuses lint files outside the workspace",
+		func(file string) {
+			_, err := (NativeExecutor{Schemas: schemaFixture{}}).Prepare(context.Background(), PreparedWorkspace{Directory: GinkgoT().TempDir()}, Configuration{Lint: &LintConfig{Files: []string{file}}})
+			Expect(err).To(MatchError(ContainSubstring("must be a relative path inside the workspace")))
+		},
+		Entry("an absolute path", "/etc/passwd"),
+		Entry("a parent traversal", "../outside.go"),
+	)
+
 	It("runs real Go tests with the prepared workspace environment", func() {
 		root := GinkgoT().TempDir()
 		Expect(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/launch-proof\n\ngo 1.24\n"), 0o600)).To(Succeed())
