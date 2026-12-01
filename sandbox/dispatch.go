@@ -265,15 +265,10 @@ func (d *Dispatcher) event(ctx context.Context, id uuid.UUID, kind, message stri
 func (d *Dispatcher) environmentEvent(ctx context.Context, id uuid.UUID, event promptrun.EnvironmentEvent) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	// An event without details has NULL ones.
-	var data *string
-	if len(event.Data) > 0 {
-		encoded, err := json.Marshal(event.Data)
-		if err != nil {
-			logger.Warnf("record event %s of sandbox run %s: encode its details: %v", event.Kind, id, err)
-			return
-		}
-		data = new(string(encoded))
+	data, err := eventData(event)
+	if err != nil {
+		logger.Warnf("record event %s of sandbox run %s: %v", event.Kind, id, err)
+		return
 	}
 	if err := d.DB.WithContext(ctx).Exec(`INSERT INTO sandbox_run_events (run_id, source, kind, message, data) VALUES (?, 'gavel', ?, ?, ?)`,
 		id, event.Kind, event.Message, data).Error; err != nil {
@@ -378,16 +373,22 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 	provisioned, waits := handle.(Provisioned)
 	d.submitted(ctx, run.ID, handle.Ref(), logKey, waits)
 	if waits {
-		// The watcher stops once the job starts or ends, and at the run's lifetime whatever happens.
+		// The watcher stops once the job ends, and at the run's lifetime whatever happens.
 		watchCtx, stopWatching := context.WithTimeout(context.WithoutCancel(ctx), d.RunLifetime())
-		go d.watchActor(watchCtx, run.ID)
+		environment := JobName(run.ID)
+		if job.Environment != "" {
+			environment = job.Environment
+		}
+		go d.watchActor(watchCtx, run.ID, environment, provisioned.Started())
 		go func() {
 			defer stopWatching()
 			select {
 			case <-provisioned.Started():
 				d.started(context.WithoutCancel(ctx), run.ID)
 			case <-run.done:
+				return
 			}
+			<-run.done
 		}()
 	}
 
@@ -600,9 +601,10 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 	}
 	d.submitted(ctx, id, JobName(id), logKey, true)
 	runCtx, stop := context.WithCancelCause(ctx)
-	// The watcher stops once the run starts, ends or is stopped, and at its lifetime whatever happens.
+	// The watcher stops once the run ends or is stopped, and at its lifetime whatever happens.
 	watchCtx, stopWatching := context.WithTimeout(runCtx, d.RunLifetime())
-	go d.watchActor(watchCtx, id)
+	running := make(chan struct{})
+	go d.watchActor(watchCtx, id, JobName(id), running)
 	d.track(id, scope.OrgID, spec.Kind == "agent", func(reason error) {
 		d.setStatusMessage(context.WithoutCancel(ctx), id, "stopping", "stopped: "+reason.Error())
 		stop(reason)
@@ -612,7 +614,7 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 		report: func(event promptrun.EnvironmentEvent) { d.environmentEvent(ctx, id, event) },
 		started: func() {
 			startOnce.Do(func() {
-				stopWatching()
+				close(running)
 				d.started(context.WithoutCancel(ctx), id)
 			})
 		},
