@@ -181,15 +181,15 @@ func (s *Server) resolveTodoReference(ctx context.Context, requested todoSource,
 
 	global, err := s.globalTodoProvider(ctx)
 	if err != nil {
-		return nil, requested, nil, err
+		return nil, todoSource{}, nil, err
 	}
 	todo, err := global.GetGlobal(ctx, ref)
 	if err != nil {
-		return nil, requested, nil, err
+		return nil, todoSource{}, nil, err
 	}
 	ownerDir := strings.TrimSpace(todo.CWD)
 	if ownerDir == "" {
-		return nil, requested, nil, fmt.Errorf("resolved TODO %q has no owning workspace path", ref)
+		return nil, todoSource{}, nil, fmt.Errorf("resolved TODO %q has no owning workspace path", ref)
 	}
 	provider, source, err := s.todoReadProviderContext(ctx, todoSource{Dir: ownerDir})
 	if err != nil {
@@ -303,10 +303,10 @@ func (s *Server) todoReadProviderContext(ctx context.Context, source todoSource)
 			source.Dir = s.todoWorkDir()
 		}
 		provider, err := s.workspaceReadProvider(ctx, source.Dir)
-		if err == nil {
-			source.Dir = provider.Workspace().RootPath
+		if err != nil {
+			return nil, todoSource{}, err
 		}
-		return provider, source, err
+		return provider, todoSource{Dir: provider.Workspace().RootPath, Hosted: source.Hosted}, nil
 	}
 	return s.todoProviderContext(ctx, source)
 }
