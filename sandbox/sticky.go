@@ -508,7 +508,7 @@ func (s *StickySandboxes) settle(ctx context.Context, environment string) (subst
 		select {
 		case <-ctx.Done():
 			return actor, ctx.Err()
-		case <-time.After(actorPollInterval):
+		case <-time.After(actorPollStarting):
 		}
 	}
 }
