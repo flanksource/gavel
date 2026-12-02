@@ -8,6 +8,7 @@ export const queryKeys = {
   usage: (window: string) => ['usage', window] as const,
   budgets: () => ['budgets'] as const,
   stickySandboxes: () => ['sticky-sandboxes'] as const,
+  stickySandboxUtilization: () => ['sticky-sandboxes', 'utilization'] as const,
   sandboxSize: () => ['sandbox-size'] as const,
   sandboxRunLog: (id: string) => ['sandbox-runs', id, 'log'] as const,
   githubApp: () => ['github', 'app'] as const,
