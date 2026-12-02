@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/google/uuid"
 )
 
 // AskToolName is the one way a todo prompt asks a person something. The native
@@ -61,8 +62,12 @@ func ask(ctx context.Context, input map[string]any) (any, error) {
 	if !ok {
 		return nil, fmt.Errorf("todo_ask requires an approval broker")
 	}
+	// The questions are the tool's own request, not an approval of the agent's
+	// tool call, so they carry an id of their own: a durable broker files every
+	// request under one.
 	decision, err := approve(ctx, api.ApprovalRequest{
-		Tool: AskToolName, Input: input, Kind: api.ApprovalKindQuestion, Questions: questions,
+		Tool: AskToolName, Input: input, ToolUseID: "todo-ask-" + uuid.NewString(),
+		Kind: api.ApprovalKindQuestion, Questions: questions,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("todo_ask: %w", err)

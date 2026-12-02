@@ -583,6 +583,80 @@ func TestHostedApprovalsBelongToTheTodosOwner(t *testing.T) {
 	}, 30*time.Second, 50*time.Millisecond, "the stopped run's outcome reached the todo")
 }
 
+// A hosted run's todo_ask, which its program calls back on serve, puts its question to the
+// todo's owner on the dashboard and answers the agent with what they chose.
+func TestHostedTodoAskPutsItsQuestionToTheTodosOwner(t *testing.T) {
+	h := newHostedRuns(t, workingAgent{})
+	db, base, workspace, creator := h.db, h.base, h.workspace, h.ada
+	_, created := hostedCall(t, base, http.MethodPost, "/api/todos", creator, "org:member", map[string]any{"dir": workspace, "title": "Fix the build"})
+	todo := created["id"].(string)
+	status, started := hostedCall(t, base, http.MethodPost, "/api/todos/run", creator, "org:member", map[string]any{"dir": workspace, "ref": todo, "step": "plan"})
+	require.Equal(t, http.StatusOK, status, started)
+	promptRun := uuid.MustParse(started["promptRunId"].(string))
+
+	var handed promptrun.Input
+	var runCtx context.Context
+	require.Eventually(t, func() bool {
+		var ok bool
+		handed, runCtx, ok = h.substrate.handed()
+		return ok
+	}, 30*time.Second, 50*time.Millisecond)
+	var ask api.ToolDefinition
+	for _, definition := range handed.Config.Tools {
+		if definition.Name == "todo_ask" {
+			ask = definition
+		}
+	}
+	require.NotNil(t, ask.Handler, "the plan step's run asks through serve")
+	type answer struct {
+		output any
+		err    error
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		output, err := ask.Handler(runCtx, map[string]any{"questions": []any{
+			map[string]any{"text": "Which database?", "options": []any{"postgres", "sqlite"}},
+		}})
+		answered <- answer{output, err}
+	}()
+
+	captain, err := captaindb.Use(db)
+	require.NoError(t, err)
+	stored, err := captain.GetPromptRun(context.Background(), promptRun)
+	require.NoError(t, err)
+	approvals := "/api/todos/session/approvals?dir=" + workspace + "&sessionId=" + stored.SessionID.String()
+	var pending []any
+	require.Eventually(t, func() bool {
+		select {
+		case got := <-answered:
+			t.Fatalf("todo_ask returned before anyone answered: %v, %v", got.output, got.err)
+		default:
+		}
+		_, listed := hostedCall(t, base, http.MethodGet, approvals, creator, "org:member", nil)
+		pending, _ = listed["approvals"].([]any)
+		return len(pending) == 1
+	}, 30*time.Second, 50*time.Millisecond, "the creator sees the question")
+	approvalID := pending[0].(map[string]any)["approvalId"].(string)
+
+	respond := map[string]any{"approvalId": approvalID, "action": "respond", "input": map[string]any{"answers": map[string]any{"1": "postgres"}}}
+	status, responded := hostedCall(t, base, http.MethodPost, "/api/todos/session/approve?dir="+workspace, creator, "org:member", respond)
+	require.Equal(t, http.StatusOK, status, responded)
+	var got answer
+	select {
+	case got = <-answered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("todo_ask never returned the answer")
+	}
+	require.NoError(t, got.err)
+	data, err := json.Marshal(got.output)
+	require.NoError(t, err)
+	assert.JSONEq(t, `[{"question":"Which database?","answer":["postgres"]}]`, string(data), "the agent gets the creator's answer")
+
+	stop := map[string]any{"ref": todo, "promptRunId": promptRun.String()}
+	status, stopped := hostedCall(t, base, http.MethodPost, "/api/todos/session/stop?dir="+workspace, creator, "org:member", stop)
+	require.Equal(t, http.StatusAccepted, status, stopped)
+}
+
 func TestHostedRunSessionsAreSeenByThoseWhoSeeTheTodo(t *testing.T) {
 	h := newHostedRuns(t, nil)
 	_, created := hostedCall(t, h.base, http.MethodPost, "/api/todos", h.ada, "org:member", map[string]any{"dir": h.workspace, "title": "Fix the build"})
