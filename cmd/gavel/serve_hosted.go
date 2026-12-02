@@ -28,6 +28,7 @@ import (
 	ghcache "github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/github/installations"
 	shared "github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/telemetry"
 	"github.com/flanksource/gavel/missioncontrol"
 	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/platform"
@@ -59,6 +60,11 @@ func githubNotConnected() (string, error) {
 }
 
 func runHostedDashboard(opts DashboardOptions) error {
+	stopTelltale, err := telemetry.StartTelltale(false, version)
+	if err != nil {
+		return err
+	}
+	defer stopTelltale()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	opened, err := shared.Shared(ctx, shared.WithMigrations())
@@ -84,7 +90,7 @@ func runHostedDashboard(opts DashboardOptions) error {
 	if err != nil {
 		return err
 	}
-	go http.Serve(listener, stack.handler) //nolint:errcheck
+	go http.Serve(listener, telemetry.HTTPHandler(stack.handler)) //nolint:errcheck
 	logger.Infof("Hosted dashboard at %s (listening on %s)", opts.PublicURL, listener.Addr())
 
 	if opts.SSHAddr != "" {
