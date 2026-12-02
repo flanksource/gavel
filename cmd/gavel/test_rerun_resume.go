@@ -49,8 +49,14 @@ func resumeFixture(tests []parsers.Test, req fixtureResumeRequest) (fixtureRerun
 	walk = func(nodes []parsers.Test) error {
 		for _, test := range nodes {
 			if test.Framework == parsers.Fixture && test.Detail != nil && absoluteFixtureFile(test.File, req.WorkDir) == file {
-				if err := rerun.reuse(test); err != nil {
+				step, err := rerun.reuse(test)
+				if err != nil {
 					return err
+				}
+				// An authored step's children are evidence, including foreach items
+				// from snapshots made before iterations had their own metadata.
+				if step {
+					continue
 				}
 			}
 			if err := walk(test.Children); err != nil {
@@ -63,29 +69,33 @@ func resumeFixture(tests []parsers.Test, req fixtureResumeRequest) (fixtureRerun
 }
 
 // reuse records what test, a step of the resumed fixture, left behind.
-func (f *fixtureRerun) reuse(test parsers.Test) error {
+func (f *fixtureRerun) reuse(test parsers.Test) (bool, error) {
 	var detail fixtureStepDetail
 	raw, err := json.Marshal(test.Detail)
 	if err == nil {
 		err = json.Unmarshal(raw, &detail)
 	}
 	if err != nil {
-		return fmt.Errorf("read fixture step %q of %s: %w", test.Name, test.File, err)
+		return false, fmt.Errorf("read fixture step %q of %s: %w", test.Name, test.File, err)
 	}
 	switch detail.Step.ID {
 	case "":
+		return false, nil
 	case fixtures.ParamsStepID:
 		if detail.Form != nil && (detail.Form.State == form.FormAnswered || detail.Form.State == form.FormSupplied) {
 			f.Params = detail.Form.Values
 		}
 	default:
+		if len(detail.Exports) == 0 {
+			detail.Exports = nil
+		}
 		f.Resume.Prior[detail.Step.ID] = fixtures.PriorStep{
 			Outputs: detail.Outputs, Exports: detail.Exports, Skipped: test.Skipped,
 			// A reused step warns only when it failed in the run it came from.
 			Failed: !test.Passed && !test.Skipped && (!test.Warned || detail.Reused != nil),
 		}
 	}
-	return nil
+	return true, nil
 }
 
 func absoluteFixtureFile(file, workDir string) string {
