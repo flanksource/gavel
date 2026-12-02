@@ -190,6 +190,7 @@ func TestRerunSuccessAndPayload(t *testing.T) {
 
 func TestRerunFromFixtureStepPayload(t *testing.T) {
 	srv, handler := newTestServer(t)
+	srv.SetGitRoot("/workspace")
 	var got testui.RerunRequest
 	srv.SetRerunFunc(func(req testui.RerunRequest, _ *testui.RerunOutputBuffer) error {
 		got = req

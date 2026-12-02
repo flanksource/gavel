@@ -10,6 +10,7 @@ import (
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/linters"
+	"github.com/flanksource/gavel/utils"
 	"github.com/flanksource/gavel/verify"
 	"github.com/hairyhenderson/toml"
 )
@@ -32,8 +33,9 @@ type configLayer struct {
 // DiscoverConfigs walks the standard gavel config hierarchy layer-by-layer
 // (verify.GavelConfigDirs: home dir → git root's parent → git root → cwd), collecting the native betterleaks/gitleaks
 // config in each directory plus any extra paths declared by that layer's
-// `.gavel.yaml`. Relative `secrets.configs` entries resolve from the
-// directory containing the `.gavel.yaml` that declared them.
+// `.gavel.yaml`. `secrets.configs` entries resolve from the directory
+// containing the `.gavel.yaml` that declared them and must stay inside it; an
+// entry that escapes is logged and skipped.
 //
 // Paths are deduped so the same file referenced twice only appears once.
 // Non-existent paths are silently skipped — the caller treats an empty
@@ -88,7 +90,11 @@ func discoverConfigLayers(workDir string) []configLayer {
 
 func appendConfigsInDir(acc []string, dir string) []string {
 	for _, name := range configFilenames {
-		p := filepath.Join(dir, name)
+		p, err := utils.ResolveWithin(dir, name)
+		if err != nil {
+			logger.Warnf("betterleaks: skipping config %s in %s: %v", name, dir, err)
+			continue
+		}
 		if _, err := os.Stat(p); err == nil {
 			acc = append(acc, p)
 			return acc
@@ -99,9 +105,10 @@ func appendConfigsInDir(acc []string, dir string) []string {
 
 func appendExtraConfigs(acc []string, baseDir string, extras []string) []string {
 	for _, extra := range extras {
-		resolved := extra
-		if !filepath.IsAbs(resolved) {
-			resolved = filepath.Join(baseDir, extra)
+		resolved, err := utils.ResolveWithin(baseDir, extra)
+		if err != nil {
+			logger.Warnf("betterleaks: ignoring secrets.configs entry %q declared in %s: %v", extra, baseDir, err)
+			continue
 		}
 		if _, err := os.Stat(resolved); err == nil {
 			acc = append(acc, resolved)
@@ -193,7 +200,11 @@ const maxExtendDepth = 4
 // then carry useDefault from another layer without also naming a path, which
 // betterleaks rejects, and no relative path outlives the file it was written for.
 func loadTOMLConfig(path string, depth int) (tomlConfig, error) {
-	data, err := os.ReadFile(path)
+	contained, err := utils.ResolveWithin(filepath.Dir(path), filepath.Base(path))
+	if err != nil {
+		return tomlConfig{}, fmt.Errorf("read %s: %w", path, err)
+	}
+	data, err := os.ReadFile(contained)
 	if err != nil {
 		return tomlConfig{}, fmt.Errorf("read %s: %w", path, err)
 	}
@@ -207,11 +218,10 @@ func loadTOMLConfig(path string, depth int) (tomlConfig, error) {
 	if depth == 0 {
 		return tomlConfig{}, fmt.Errorf("%s: extend.path chain deeper than %d", path, maxExtendDepth)
 	}
-	extended := cfg.Extend.Path
-	if !filepath.IsAbs(extended) {
-		extended = filepath.Join(filepath.Dir(path), extended)
+	extended, err := utils.ResolveWithin(filepath.Dir(path), cfg.Extend.Path)
+	if err != nil {
+		return tomlConfig{}, fmt.Errorf("%s extend.path %q: %w", path, cfg.Extend.Path, err)
 	}
-	extended = filepath.Clean(extended)
 	if filepath.Ext(extended) != ".toml" {
 		return tomlConfig{}, fmt.Errorf("%s extend.path %q must be a .toml file", path, cfg.Extend.Path)
 	}
