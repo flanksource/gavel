@@ -125,6 +125,24 @@ func TestResumeFixtureReusesEveryStepHoweverItEnded(t *testing.T) {
 	}
 }
 
+func TestResumeFixtureReusesAForeachStepsItemsNotItsLastItem(t *testing.T) {
+	items := []any{map[string]any{"json": map[string]any{"service": "east"}}, map[string]any{"json": map[string]any{"service": "west"}}}
+	broker := fixtureStepTest(t, resumeFixtureFile, stepDetail("broker", "exec", map[string]any{"outputs": map[string]any{"items": items, "count": len(items)}}), markStepPassed)
+	for _, item := range items {
+		broker.Children = append(broker.Children, fixtureStepTest(t, resumeFixtureFile, stepDetail("broker", "exec", map[string]any{"outputs": item}), markStepPassed))
+	}
+	tests := []parsers.Test{{Name: "recon", Framework: parsers.Fixture, File: resumeFixtureFile, Children: []parsers.Test{broker}}}
+
+	got, err := resumeFixture(tests, fixtureResumeRequest{File: resumeFixtureFile, FromStep: "report"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]fixtures.PriorStep{"broker": {Outputs: map[string]any{"items": items, "count": float64(len(items))}}}
+	if !reflect.DeepEqual(got.Resume.Prior, want) {
+		t.Fatalf("prior = %#v\nwant %#v", got.Resume.Prior, want)
+	}
+}
+
 func TestResumeFixtureKeepsAFailureFailedAcrossResumes(t *testing.T) {
 	detail := stepDetail("lookup", "query", map[string]any{"reused": fixtures.ReusedStep{Step: "lookup", From: "stage"}})
 	for _, tc := range []struct {
