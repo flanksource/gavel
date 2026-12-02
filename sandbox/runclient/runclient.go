@@ -28,12 +28,19 @@ type Client struct {
 // requestTimeout bounds one run API request.
 const requestTimeout = 10 * time.Minute
 
+// socketRun is the run a request over the socket names when the environment names none: the
+// caller answers as its own run, whichever the request names.
+const socketRun = "run"
+
 // FromEnv is the client for the run the job's environment names: through the socket its
-// environment's program serves the run API on, which needs no token, or else over HTTP to serve
-// with the run's token.
+// environment's program serves the run API on, which needs no token and no run id, or else over
+// HTTP to serve with the run's id and token.
 func FromEnv(getenv func(string) string) (*Client, error) {
 	run := getenv("GAVEL_RUN_ID")
-	if socket := getenv(SocketEnv); socket != "" && run != "" {
+	if socket := getenv(SocketEnv); socket != "" {
+		if run == "" {
+			run = socketRun
+		}
 		dialer := &net.Dialer{}
 		transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return dialer.DialContext(ctx, "unix", socket)
@@ -42,7 +49,7 @@ func FromEnv(getenv func(string) string) (*Client, error) {
 	}
 	server, token := getenv("GAVEL_SERVER"), getenv("GAVEL_RUN_TOKEN")
 	if server == "" || token == "" || run == "" {
-		return nil, fmt.Errorf("%w: GAVEL_RUN_ID, and %s or GAVEL_SERVER and GAVEL_RUN_TOKEN, must be set", ErrNotInAJob, SocketEnv)
+		return nil, fmt.Errorf("%w: %s, or GAVEL_SERVER, GAVEL_RUN_TOKEN and GAVEL_RUN_ID, must be set", ErrNotInAJob, SocketEnv)
 	}
 	return &Client{Server: strings.TrimRight(server, "/"), Token: token, Run: run, HTTP: &http.Client{Timeout: requestTimeout}}, nil
 }

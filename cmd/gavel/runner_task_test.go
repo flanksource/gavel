@@ -210,9 +210,11 @@ func (a runAPIAgent) ExecuteStream(ctx context.Context, _ api.Spec) (<-chan capt
 	return ch, nil
 }
 
+// A hosted run's environment names no run: what the run starts reaches the run API through the
+// socket alone.
 func TestRunTaskServesTheRunAPIToWhatRunsUnderIt(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("GAVEL_RUN_ID", "run-1")
+	t.Setenv("GAVEL_RUN_ID", "")
 	t.Setenv(runclient.SocketEnv, "")
 	dir := substrateTaskDir(t, lifecycle.RunHooks{})
 	var socket string
@@ -241,6 +243,72 @@ func TestRunTaskServesTheRunAPIToWhatRunsUnderIt(t *testing.T) {
 	_, err = os.Stat(filepath.Dir(socket))
 	assert.True(t, os.IsNotExist(err), "the socket is gone once the run ends")
 	assert.Empty(t, os.Getenv(runclient.SocketEnv), "and no longer named")
+}
+
+// runAPIChildEnv makes TestRunAPIChildReadsItsPR act as a process a hosted run starts.
+const runAPIChildEnv = "GAVEL_TEST_RUN_API_CHILD"
+
+// TestRunAPIChildReadsItsPR is a process a hosted run starts, such as its verification's
+// `gavel pr status`: it reads the run's PR as gavel's PR client does, which fails without a run API.
+func TestRunAPIChildReadsItsPR(t *testing.T) {
+	if os.Getenv(runAPIChildEnv) == "" {
+		t.Skip("runs only as a process a run starts")
+	}
+	client, err := provider.Resolve(provider.Options{Repo: "acme/app"})
+	require.NoError(t, err)
+	_, err = client.Status(t.Context(), 7, model.StatusOptions{Threads: true})
+	require.NoError(t, err)
+}
+
+// A hosted run's verification, a process Captain starts in the environment, reads the run's PR
+// through the caller, with neither a GitHub token nor a run id in the environment.
+func TestRunTaskVerificationReadsThePRThroughTheCaller(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GAVEL_RUN_ID", "")
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv(runclient.SocketEnv, "")
+	t.Setenv(runAPIChildEnv, "1")
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	dir := substrateTaskDir(t, lifecycle.RunHooks{})
+	task := filepath.Join(dir, substraterun.TaskFile)
+	data, err := os.ReadFile(task)
+	require.NoError(t, err)
+	var decoded substraterun.Task
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	decoded.Job.Resolved.Spec.Workflow = &api.Workflow{Verify: &api.Verify{
+		Commands: []string{fmt.Sprintf("'%s' -test.run '^TestRunAPIChildReadsItsPR$' -test.count=1", exe)},
+	}}
+	data, err = json.Marshal(decoded)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(task, data, 0o644))
+
+	// The caller's run API, as serve answers a run's PR endpoints.
+	asked := 0
+	runAPI := http.NewServeMux()
+	runAPI.HandleFunc("GET /api/runs/run-1/pr/status", func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		assert.Equal(t, "7", r.URL.Query().Get("number"))
+		_ = json.NewEncoder(w).Encode(model.StatusSnapshot{PR: &model.PRInfo{State: "OPEN"}})
+	})
+	stdoutR, stdoutW := io.Pipe()
+	stdinR, stdinW := io.Pipe()
+	ran := make(chan error, 1)
+	go func() {
+		ran <- runnerRunTask(context.Background(), runTaskOptions{Dir: dir, Agent: scriptedRunnerAgent{text: "done"}}, stdoutW, stdinR)
+		_ = stdoutW.Close()
+	}()
+	in := promptrun.Input{HostCalls: map[string]func(context.Context, json.RawMessage) (json.RawMessage, error){
+		runclient.HostCallName: runclient.AnswerHostCall(runAPI, "run-1", "run-token", runclient.PRReach),
+	}}
+	result, err := remoterun.Relay(t.Context(), in, func(api.Spec) error { return nil }, stdoutR, stdinW)
+	_ = stdinW.Close()
+	require.NoError(t, err)
+	require.NoError(t, <-ran)
+	require.NotNil(t, result.Report, "the run's verification ran")
+	assert.True(t, result.Passed, "the verification read the PR: %+v", result.Report)
+	assert.Equal(t, 1, asked, "through the caller's run API")
 }
 
 // The environment has no saved Captain settings, so the run's own model writes its commit

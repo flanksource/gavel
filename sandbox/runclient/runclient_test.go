@@ -28,7 +28,34 @@ func TestFromEnvFindsTheJobsRun(t *testing.T) {
 	delete(env, "GAVEL_RUN_TOKEN")
 	_, err = FromEnv(func(key string) string { return env[key] })
 	require.ErrorIs(t, err, ErrNotInAJob)
-	assert.EqualError(t, err, "not in a sandbox job: GAVEL_RUN_ID, and GAVEL_RUN_API_SOCKET or GAVEL_SERVER and GAVEL_RUN_TOKEN, must be set")
+	assert.EqualError(t, err, "not in a sandbox job: GAVEL_RUN_API_SOCKET, or GAVEL_SERVER, GAVEL_RUN_TOKEN and GAVEL_RUN_ID, must be set")
+}
+
+// What a hosted agent run starts, such as the agent's `gavel pr status` or its verification, is
+// named only the socket: the caller answers through it as its own run, so no run id is needed.
+func TestFromEnvReachesTheRunAPIThroughTheSocketAlone(t *testing.T) {
+	handler := http.NewServeMux()
+	handler.HandleFunc("GET /api/runs/run-1/pr/status", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"number":17}`)
+	})
+	answer := AnswerHostCall(handler, "run-1", "run-token", PRReach)
+	socket := shortSocket(t)
+	stop, err := ServeOverHostCall(socket, func(_ string, data json.RawMessage) (json.RawMessage, error) {
+		return answer(context.Background(), data)
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, stop()) })
+
+	env := map[string]string{"GAVEL_RUN_API_SOCKET": socket}
+	client, err := FromEnv(func(key string) string { return env[key] })
+	require.NoError(t, err)
+
+	resp, err := client.Do(context.Background(), http.MethodGet, "pr/status?number=17", nil)
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.JSONEq(t, `{"number":17}`, string(body), "the caller answered as its own run")
 }
 
 // shortSocket is a socket path in a directory of its own under /tmp: a socket's path must fit in
