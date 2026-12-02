@@ -183,6 +183,19 @@ func TestDashboardOptionsValidate(t *testing.T) {
 			`--substrate-cpu must be a positive Kubernetes quantity such as 2 or 500m, got "two"`,
 			`--substrate-memory must be a positive Kubernetes quantity such as 4Gi, got "-1Gi"`,
 		}},
+		{"organization admins capped at a size", func(o *DashboardOptions) {
+			o.SubstrateCPU, o.SubstrateMemory, o.SubstrateMaxCPU, o.SubstrateMaxMemory = "2", "4Gi", "4", "8Gi"
+		}, nil},
+		{"max size that isn't a quantity", func(o *DashboardOptions) { o.SubstrateMaxCPU, o.SubstrateMaxMemory = "four", "0" }, []string{
+			`--substrate-max-cpu must be a positive Kubernetes quantity such as 4 or 500m, got "four"`,
+			`--substrate-max-memory must be a positive Kubernetes quantity such as 8Gi, got "0"`,
+		}},
+		{"default size above the max", func(o *DashboardOptions) {
+			o.SubstrateCPU, o.SubstrateMemory, o.SubstrateMaxCPU, o.SubstrateMaxMemory = "4", "16Gi", "2", "8Gi"
+		}, []string{
+			`--substrate-cpu "4" is above --substrate-max-cpu "2": an organization's default size must be one its admins could set`,
+			`--substrate-memory "16Gi" is above --substrate-max-memory "8Gi": an organization's default size must be one its admins could set`,
+		}},
 		{"mission control without clerk", func(o *DashboardOptions) {
 			*o = DashboardOptions{Auth: "none", MissionControlURL: "https://mc.example.com/api"}
 		}, []string{"--mission-control-* flags serve the platform dashboard and need --auth clerk"}},
@@ -278,6 +291,12 @@ func TestSubstrateSandboxRefusesSecretsInItsJobs(t *testing.T) {
 	sized, err := newSandboxDispatcher(t.Context(), opts, nil, nil, nil, sources, http.NotFoundHandler())
 	require.NoError(t, err)
 	assert.Equal(t, substrate.Size{CPUMillicores: 500, MemoryBytes: 2 << 30}, sized.Templates.Size)
+	assert.Equal(t, substrate.Size{}, sized.Templates.MaxSize, "without --substrate-max-cpu and --substrate-max-memory organization admins size freely")
+
+	opts.SubstrateMaxCPU, opts.SubstrateMaxMemory = "4", "8Gi"
+	capped, err := newSandboxDispatcher(t.Context(), opts, nil, nil, nil, sources, http.NotFoundHandler())
+	require.NoError(t, err)
+	assert.Equal(t, substrate.Size{CPUMillicores: 4000, MemoryBytes: 8 << 30}, capped.Templates.MaxSize)
 
 	require.NotNil(t, dispatcher.Admission, "each run is admitted within its organization's budgets")
 	assert.Equal(t, 15*time.Minute, dispatcher.Admission.Wait, "sandbox.queue.timeout: a run waits at most 15 minutes for room")

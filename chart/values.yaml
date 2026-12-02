@@ -96,8 +96,13 @@ sandbox:
     template: ""
     # Size of each organization's environments: a copy of the template at this CPU and memory is
     # made for every organization. Empty is the template's own size. A platform admin can give an
-    # organization its own size on the platform dashboard.
+    # organization its own size on the platform dashboard, and its own admins in its settings.
     size:
+      cpu: ""
+      memory: ""
+    # The largest size an organization admin can give their organization's environments in its
+    # settings. Empty caps nothing; platform admins aren't capped. size must not be above it.
+    maxSize:
       cpu: ""
       memory: ""
     # Hosts environments may reach besides the Go, npm and Python registries and GitHub.

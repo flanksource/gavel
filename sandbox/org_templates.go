@@ -29,6 +29,9 @@ type OrgTemplates struct {
 	// Size is an organization's size unless a platform admin set one of its own; a field left
 	// zero is the base template's.
 	Size substrate.Size
+	// MaxSize is the largest size an organization admin may give their organization; a field left
+	// zero caps nothing. Platform admins aren't held to it.
+	MaxSize substrate.Size
 	// Image is the runner image the organizations' copies run in place of the base template's: the
 	// runner of serve's own release, so each release's runs execute its runner without the base
 	// being registered again. Empty runs the base template's image.
@@ -174,6 +177,26 @@ var ErrOrgNotFound = errors.New("organization not found")
 
 // ErrInvalidOrgSize refuses a size without both CPU and memory, which substrate needs.
 var ErrInvalidOrgSize = errors.New("an organization's sandbox size needs both CPU and memory")
+
+// ErrOrgSizeAboveMax refuses an organization admin a size larger than MaxSize.
+var ErrOrgSizeAboveMax = errors.New("above the largest size an organization admin can set")
+
+// WithinMax refuses size for org when it is larger than MaxSize in CPU or memory.
+func (o *OrgTemplates) WithinMax(org uuid.UUID, size substrate.Size) error {
+	cpuOver := o.MaxSize.CPUMillicores > 0 && size.CPUMillicores > o.MaxSize.CPUMillicores
+	memoryOver := o.MaxSize.MemoryBytes > 0 && size.MemoryBytes > o.MaxSize.MemoryBytes
+	if !cpuOver && !memoryOver {
+		return nil
+	}
+	return fmt.Errorf("set the sandbox size of organization %s to %s: %w, %s; a platform admin can set more",
+		org, describeSize(size), ErrOrgSizeAboveMax, describeSize(o.MaxSize))
+}
+
+// describeSize is size in cores and GiB, such as "4 CPU and 8 GiB".
+func describeSize(size substrate.Size) string {
+	return strconv.FormatFloat(float64(size.CPUMillicores)/1000, 'f', -1, 64) + " CPU and " +
+		strconv.FormatFloat(float64(size.MemoryBytes)/(1<<30), 'f', -1, 64) + " GiB"
+}
 
 // OrgSize is the size a platform admin set for org, or nil.
 func OrgSize(ctx context.Context, db *gorm.DB, org uuid.UUID) (*substrate.Size, error) {
