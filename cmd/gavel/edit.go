@@ -20,7 +20,6 @@ import (
 	"github.com/flanksource/gavel/editor"
 	editorui "github.com/flanksource/gavel/editor/ui"
 	"github.com/flanksource/gavel/internal/database"
-	"github.com/flanksource/gavel/internal/vitedev"
 	jsonlint "github.com/flanksource/gavel/linters/json"
 	"github.com/flanksource/gavel/sdk/status"
 	"github.com/flanksource/gavel/verify"
@@ -131,16 +130,6 @@ func runEdit(ctx context.Context, opts EditOptions) (any, error) {
 	if err := editorServer.WatchRuns(cache); err != nil {
 		_ = listener.Close()
 		return nil, err
-	}
-	if opts.Dev && opts.FacetRuntime == "" {
-		sourceDir, err := vitedev.ResolveDir(editorDev, "")
-		if err != nil {
-			_ = listener.Close()
-			return nil, err
-		}
-		siblings := filepath.Clean(filepath.Join(sourceDir, "../../.."))
-		editorServer.PreviewLocal = map[string]string{"@flanksource/facet": filepath.Join(siblings, "facet"), "@flanksource/clicky-ui": filepath.Join(siblings, "clicky-ui/packages/ui")}
-		editorServer.PreviewAssets = os.DirFS(filepath.Join(siblings, "clicky-ui/packages/page-runtime/dist/static"))
 	}
 	closePreview, err := editorServer.StartPreview(ctx, editor.PreviewOptions{
 		HostOrigin: "http://" + listener.Addr().String(), CacheRoot: cache, Directory: dir, Runtime: opts.FacetRuntime,
