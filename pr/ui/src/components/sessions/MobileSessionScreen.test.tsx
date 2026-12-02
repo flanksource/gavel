@@ -173,7 +173,8 @@ describe('MobileSessionScreen', () => {
     reportLoadState({ status: 'ready' });
 
     expect(await screen.findByText('Queued: then run the linter')).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Permission mode'), { target: { value: 'plan' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Permission mode: / }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^Plan/ }));
 
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === `${SESSION_URL}/permission-mode`)).toBe(true));
     const [, init] = fetchMock.mock.calls.find(([url]) => url === `${SESSION_URL}/permission-mode`) as [string, RequestInit];
