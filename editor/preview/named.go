@@ -24,7 +24,9 @@ var runtimeID = regexp.MustCompile(`^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}
 type NamedRuntime struct {
 	Name           string
 	Version        string
+	ID             string
 	Build          BuildInfo
+	Links          []RuntimeLink
 	Packages       map[string]map[string]string
 	Versions       map[string]string
 	BrowserCatalog json.RawMessage
@@ -74,7 +76,16 @@ func runtimeStore(cwd string) (string, error) {
 	return canonical, err
 }
 
-func ListNamedRuntimes(cwd string) ([]string, error) {
+// InstalledRuntime is the current build of an installed name@version.
+type InstalledRuntime struct {
+	Selector string        `json:"selector"`
+	ID       string        `json:"-"`
+	Build    BuildInfo     `json:"build"`
+	Links    []RuntimeLink `json:"links,omitempty"`
+}
+
+// ListNamedRuntimes lists the installed runtime builds, most recently built first.
+func ListNamedRuntimes(cwd string) ([]InstalledRuntime, error) {
 	store, err := runtimeStore(cwd)
 	if err != nil {
 		return nil, err
@@ -86,11 +97,7 @@ func ListNamedRuntimes(cwd string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	type installedBuild struct {
-		selector string
-		builtAt  time.Time
-	}
-	var builds []installedBuild
+	var builds []InstalledRuntime
 	for _, dir := range dirs {
 		if !dir.IsDir() || !runtimeName.MatchString(dir.Name()) {
 			continue
@@ -100,20 +107,66 @@ func ListNamedRuntimes(cwd string) ([]string, error) {
 			return nil, err
 		}
 		for _, entry := range entries {
-			builds = append(builds, installedBuild{selector: dir.Name() + "@" + entry.Version, builtAt: entry.BuiltAt})
+			build, err := readInstalledRuntime(filepath.Join(store, dir.Name(), entry.Version, entry.ID))
+			if err != nil {
+				return nil, err
+			}
+			builds = append(builds, build)
 		}
 	}
-	slices.SortFunc(builds, func(a, b installedBuild) int {
-		if order := b.builtAt.Compare(a.builtAt); order != 0 {
+	slices.SortFunc(builds, func(a, b InstalledRuntime) int {
+		if order := b.Build.BuiltAt.Compare(*a.Build.BuiltAt); order != 0 {
 			return order
 		}
-		return strings.Compare(a.selector, b.selector)
+		return strings.Compare(a.Selector, b.Selector)
 	})
-	selectors := make([]string, 0, len(builds))
-	for _, build := range builds {
-		selectors = append(selectors, build.selector)
+	return builds, nil
+}
+
+func readInstalledRuntime(dir string) (InstalledRuntime, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return InstalledRuntime{}, fmt.Errorf("open installed Facet runtime: %w", err)
 	}
-	return selectors, nil
+	defer root.Close()
+	manifest, err := readRuntimeManifest(root, dir)
+	if err != nil {
+		return InstalledRuntime{}, err
+	}
+	if manifest.BuiltAt == nil {
+		return InstalledRuntime{}, fmt.Errorf("installed Facet runtime in %s has no build time", dir)
+	}
+	return InstalledRuntime{Selector: manifest.Name + "@" + manifest.Version, ID: manifest.ID, Build: manifest.BuildInfo, Links: manifest.Links}, nil
+}
+
+type runtimeManifest struct {
+	BuildInfo
+	Schema          int
+	Name, Version   string
+	ID              string
+	Links           []RuntimeLink
+	BrowserPackages map[string]struct {
+		Name, Version, Path string
+		Direct              bool
+	}
+}
+
+func readRuntimeManifest(root *os.Root, dir string) (runtimeManifest, error) {
+	var manifest runtimeManifest
+	data, err := root.ReadFile("facet-runtime.json")
+	if err != nil {
+		return manifest, fmt.Errorf("read built Facet runtime in %s: %w", dir, err)
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return manifest, fmt.Errorf("decode Facet runtime in %s: %w", dir, err)
+	}
+	if manifest.Schema != 1 || !runtimeName.MatchString(manifest.Name) || !runtimeVersion.MatchString(manifest.Version) || !runtimeID.MatchString(manifest.ID) {
+		return manifest, fmt.Errorf("invalid Facet runtime manifest in %s", dir)
+	}
+	if err := validateLinks(manifest.Links); err != nil {
+		return manifest, fmt.Errorf("facet runtime %s@%s: %w", manifest.Name, manifest.Version, err)
+	}
+	return manifest, nil
 }
 
 func OpenNamedRuntime(ctx context.Context, selector, cwd string) (*NamedRuntime, error) {
@@ -260,27 +313,14 @@ func loadRuntime(dir string, managed []string) (*NamedRuntime, error) {
 		return nil, err
 	}
 	defer root.Close()
-	data, err := root.ReadFile("facet-runtime.json")
+	manifest, err := readRuntimeManifest(root, dir)
 	if err != nil {
-		return nil, fmt.Errorf("read built Facet runtime in %s: %w", dir, err)
+		return nil, err
 	}
-	var manifest struct {
-		BuildInfo
-		Schema          int
-		Name, Version   string
-		ID              string
-		BrowserPackages map[string]struct {
-			Name, Version, Path string
-			Direct              bool
-		}
+	runtime := &NamedRuntime{Name: manifest.Name, Version: manifest.Version, ID: manifest.ID, Build: manifest.BuildInfo, Links: manifest.Links, Packages: map[string]map[string]string{}, Versions: map[string]string{}}
+	if err := checkLinkCheckouts(runtime.Links); err != nil {
+		return nil, fmt.Errorf("facet runtime %s: %w", runtime.Label(), err)
 	}
-	if err := json.Unmarshal(data, &manifest); err != nil {
-		return nil, fmt.Errorf("decode Facet runtime in %s: %w", dir, err)
-	}
-	if manifest.Schema != 1 || !runtimeName.MatchString(manifest.Name) || !runtimeVersion.MatchString(manifest.Version) || !runtimeID.MatchString(manifest.ID) {
-		return nil, fmt.Errorf("invalid Facet runtime manifest in %s", dir)
-	}
-	runtime := &NamedRuntime{Name: manifest.Name, Version: manifest.Version, Build: manifest.BuildInfo, Packages: map[string]map[string]string{}, Versions: map[string]string{}}
 	for key, entry := range manifest.BrowserPackages {
 		if key != entry.Name+"@"+entry.Version || !packageName.MatchString(entry.Name) || !fs.ValidPath(entry.Path) || entry.Path == "." || strings.Contains(entry.Path, `\`) {
 			return nil, fmt.Errorf("invalid browser package %s in Facet runtime %s", key, runtime.Label())

@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,24 +20,6 @@ import (
 func TestPreview(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, "Preview packages") }
 
 var _ = Describe("Npm extraction", func() {
-	It("rejects a stale local build even when its previous generation is cached", func() {
-		local := GinkgoT().TempDir()
-		cache := &Cache{Root: GinkgoT().TempDir()}
-		Expect(os.MkdirAll(filepath.Join(local, "dist/runtime"), 0700)).To(Succeed())
-		content := []byte("export const value = 1;")
-		hash := sha512.Sum384(content)
-		fragment, err := json.Marshal(map[string]any{"integrity": map[string]string{"example-library@1.0.0/dist/index.js": "sha384-" + base64.StdEncoding.EncodeToString(hash[:])}})
-		Expect(err).NotTo(HaveOccurred())
-		for name, data := range map[string][]byte{"package.json": []byte(`{"name":"example-library","version":"1.0.0"}`), "dist/index.js": content, "dist/runtime/importmap.json": fragment, "dist/runtime/barrels.json": []byte(`{}`)} {
-			Expect(os.WriteFile(filepath.Join(local, name), data, 0600)).To(Succeed())
-		}
-		manifest := Manifest{Name: "example-library", Version: "1.0.0"}
-		_, err = cache.snapshot(local, manifest)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(os.WriteFile(filepath.Join(local, "dist/index.js"), []byte("changed"), 0600)).To(Succeed())
-		_, err = cache.snapshot(local, manifest)
-		Expect(err).To(MatchError(ContainSubstring("stale runtime file")))
-	})
 	It("rejects tampered tarball bytes", func() {
 		data := []byte("verified archive")
 		hash := sha512.Sum512(data)

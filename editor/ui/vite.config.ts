@@ -32,9 +32,10 @@ export default defineConfig(({ command }) => {
       dedupe: ["react", "react-dom", "@tanstack/react-query"],
       alias: [
         ...(localRuntime ? [
-          { find: "@flanksource/facet/browser-preview", replacement: resolve(siblings, "facet/src/playground/browser-runtime.tsx") },
-          { find: "@flanksource/page-runtime/host", replacement: resolve(siblings, "clicky-ui/packages/page-runtime/src/host/index.ts") },
-          { find: "@flanksource/page-runtime/styles", replacement: resolve(siblings, "clicky-ui/packages/page-runtime/src/styles.ts") },
+          { find: /^@flanksource\/facet\/browser-preview$/, replacement: resolve(siblings, "facet/src/playground/browser-runtime.tsx") },
+          { find: /^@flanksource\/page-runtime\/host$/, replacement: resolve(siblings, "clicky-ui/packages/page-runtime/src/host/index.ts") },
+          { find: /^@flanksource\/page-runtime\/host\/link$/, replacement: resolve(siblings, "clicky-ui/packages/page-runtime/src/host/link/index.ts") },
+          { find: /^@flanksource\/page-runtime\/styles$/, replacement: resolve(siblings, "clicky-ui/packages/page-runtime/src/styles.ts") },
         ] : []),
         ...clicky.aliases,
         { find: /^react$/, replacement: require.resolve("react") },

@@ -25,6 +25,8 @@ type PreviewContext struct {
 	RuntimeOrigin string             `json:"runtimeOrigin"`
 	Runtime       string             `json:"runtime,omitempty"`
 	RuntimeBuild  *preview.BuildInfo `json:"runtimeBuild,omitempty"`
+	// RuntimeLinks are a linked runtime's developer library links, base first.
+	RuntimeLinks []preview.RuntimeLink `json:"runtimeLinks,omitempty"`
 }
 
 func (s *Store) previewRoot(id string) (string, string, error) {
@@ -119,6 +121,7 @@ func (s *Server) previewContext(w http.ResponseWriter, r *http.Request) {
 	if runtime := host.Cache.Pinned; runtime != nil {
 		result.Runtime = runtime.Label()
 		result.RuntimeBuild = &runtime.Build
+		result.RuntimeLinks = runtime.Links
 	}
 	stop = rpchttp.Track(ctx, "dependencies")
 	err = host.Resolve(ctx, result.Dependencies, query.Get("facet"))

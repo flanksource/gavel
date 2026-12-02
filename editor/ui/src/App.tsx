@@ -61,6 +61,7 @@ import { CurrentUser } from "./CurrentUser";
 import { NewAgentSessionDialog } from "./NewAgentSessionDialog";
 import { PageAgentControl } from "./PageAgentControl";
 import { FacetPreview } from "./FacetPreview";
+import type { SourceLocation } from "./preview-error";
 import { deniedWorkspaceFolder, forgetPreviewFolder, PreviewWorkspaceAccess, rememberedPreviewFolder } from "./preview-workspace-access";
 import { DATA_DOCUMENT } from "./data-preview";
 import { previewExtensionForm } from "./SchemaExtensionForm";
@@ -99,11 +100,12 @@ function recordedLabel(recorded: string): string {
 // The open node is named by its path in the tree (relative to the edited files' common root).
 // `tasks` (present, "" for the list or a run id) shows the full task manager instead;
 // `comments` (present) shows every thread in the edited files' projects, under its filters.
-type Route = { selection: FileTreeSelection | null; view: FileReviewView; line?: number; tasks?: string; comments?: CommentsFilters };
+type Route = { selection: FileTreeSelection | null; view: FileReviewView; line?: number; column?: number; tasks?: string; comments?: CommentsFilters };
 
 function readRoute(): Route {
   const params = new URLSearchParams(location.search);
   const line = Number(params.get("line"));
+  const column = Number(params.get("col"));
   const file = params.get("file");
   const folder = params.get("folder");
   const comments = commentsRouteFrom(params);
@@ -111,6 +113,7 @@ function readRoute(): Route {
     selection: file ? { kind: "file", ref: { file } } : folder !== null ? { kind: "folder", ref: { file: folder } } : null,
     view: params.get("view") ?? "preview",
     ...(line > 0 ? { line } : {}),
+    ...(line > 0 && column > 0 ? { column } : {}),
     ...(params.has("tasks") ? { tasks: params.get("tasks")! } : {}),
     ...(comments ? { comments } : {}),
   };
@@ -141,6 +144,7 @@ function routeHref(route: Route): string {
   if (route.selection) url.searchParams.set(route.selection.kind, route.selection.ref.file);
   url.searchParams.set("view", route.view);
   if (route.line) url.searchParams.set("line", String(route.line));
+  if (route.line && route.column) url.searchParams.set("col", String(route.column));
   return `${url.pathname}${url.search}`;
 }
 
@@ -861,7 +865,8 @@ export function App() {
         selected={route.selection?.kind === "file" && !active ? null : route.selection}
         onSelect={(selection) => navigate({ selection, view: route.view })}
         line={route.line}
-        onLineChange={(line) => navigate({ ...route, ...(line ? { line } : { line: undefined }) })}
+        column={route.column}
+        onLineChange={(line) => navigate({ ...route, line: line || undefined, column: undefined })}
         view={route.view}
         onViewChange={(view) => navigate({ selection: route.selection, view })}
         showPath={false}
@@ -874,13 +879,14 @@ export function App() {
         fileTabs={fileTabs}
         filePreview={(ref) => {
           const id = entryOf(ref).id;
-          if (/\.(tsx|jsx|mdx)$/i.test(ref.file)) return (ctx) => <FacetPreview key={id} id={id} review={ctx} accessClient={accessClient} onManageAccess={manageWorkspaceAccess} />;
+          const openSource = (location: SourceLocation) => navigate({ selection: { kind: "file", ref: { file: location.file } }, view: "source", line: location.line, column: location.column });
+          if (/\.(tsx|jsx|mdx)$/i.test(ref.file)) return (ctx) => <FacetPreview key={id} id={id} path={ref.file} review={ctx} accessClient={accessClient} onManageAccess={manageWorkspaceAccess} onOpenSource={openSource} />;
           if (previewAccess?.id === id) {
             return () => <PreviewWorkspaceAccess key={`${id}:${previewAccess.folder}:${previewAccess.revision}`} fileId={id} folder={previewAccess.folder} client={accessClient} onApproved={() => setPreviewRequestRevision((revision) => revision + 1)} onManage={manageWorkspaceAccess} />;
           }
           if (!DATA_DOCUMENT.test(ref.file) || previewComponent?.id !== id) return undefined;
           const data = { component: previewComponent.component, path: ref.file };
-          return (ctx) => <FacetPreview key={id} id={id} review={ctx} data={data} accessClient={accessClient} onManageAccess={manageWorkspaceAccess} />;
+          return (ctx) => <FacetPreview key={id} id={id} path={ref.file} review={ctx} data={data} accessClient={accessClient} onManageAccess={manageWorkspaceAccess} onOpenSource={openSource} />;
         }}
         getFindingActions={findingActions}
         getFileActions={(ref) => {

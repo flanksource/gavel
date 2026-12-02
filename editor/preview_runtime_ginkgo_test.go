@@ -60,7 +60,9 @@ var _ = Describe("installed editor previews", func() {
 		catalog := httptest.NewRecorder()
 		handler.ServeHTTP(catalog, httptest.NewRequest(http.MethodGet, "/api/preview/runtimes", nil))
 		Expect(catalog.Code).To(Equal(http.StatusOK))
-		Expect(catalog.Body.String()).To(MatchJSON(`{"installed":["reports@1.0.0","facet@2.0.0"]}`))
+		Expect(catalog.Body.String()).To(MatchJSON(`{"installed":[
+			{"selector":"reports@1.0.0","build":{"builtAt":"2026-11-17T10:00:00Z","git":{"commit":"0123456789abcdef0123456789abcdef01234567","dirty":true}}},
+			{"selector":"facet@2.0.0","build":{"builtAt":"2026-11-16T10:00:00Z"}}]}`))
 		endpoint := "/api/file/" + store.Files()[0].ID + "/preview"
 		requestPreview := func(query string) PreviewContext {
 			response := httptest.NewRecorder()

@@ -4,71 +4,104 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 
 	"github.com/flanksource/gavel/editor/preview"
 )
 
-// Sessions are an editor's runtime hosts: a default host (the pinned runtime,
-// else the newest installed named runtime, else the stock runtime) and one
-// host per installed runtime a preview selects, each on its own origin so its
-// browser worker keeps a single package profile.
+// Sessions are an editor's runtime hosts: the pinned runtime's host, else one
+// host per installed runtime a preview selects ("" is the newest installed
+// runtime, else the stock runtime), each on its own origin so its browser
+// worker keeps a single package profile. Installed runtimes are listed afresh
+// on every selection, and a host whose build was reinstalled is replaced.
 type Sessions struct {
 	Options Options
 	// Pinned is the runtime every preview uses (`gavel edit --facet-runtime`).
-	Pinned    string
-	Installed []string
-	Default   *Host
+	Pinned string
+	// Default is the pinned runtime's host.
+	Default *Host
 
 	mu    sync.Mutex
 	hosts map[string]*Host
 }
 
-// StartSessions starts the default host. Without a pinned runtime or local
-// packages it defaults to the newest installed named runtime.
+// StartSessions starts the pinned runtime's host, else the default selection's.
 func StartSessions(ctx context.Context, opts Options, pinned string) (*Sessions, error) {
-	var installed []string
-	selector := pinned
-	if selector == "" && len(opts.Local) == 0 {
-		var err error
-		if installed, err = preview.ListNamedRuntimes(opts.Directory); err != nil {
-			return nil, fmt.Errorf("list installed Facet runtimes: %w", err)
+	sessions := &Sessions{Options: opts, Pinned: pinned, hosts: map[string]*Host{}}
+	if pinned == "" {
+		if _, err := sessions.Select(ctx, ""); err != nil {
+			return nil, err
 		}
-		if len(installed) != 0 {
-			selector = installed[0]
-		}
+		return sessions, nil
 	}
-	host, err := Start(ctx, opts, selector)
+	host, err := Start(ctx, opts, pinned)
 	if err != nil {
 		return nil, err
 	}
-	return &Sessions{Options: opts, Pinned: pinned, Installed: installed, Default: host, hosts: map[string]*Host{selector: host}}, nil
+	sessions.Default, sessions.hosts[pinned] = host, host
+	return sessions, nil
 }
 
-// Select returns the host for an installed runtime, starting it on first use;
-// "" or a pinned session returns the default host.
+// Installed lists the installed named runtimes, newest first.
+func (s *Sessions) Installed() ([]preview.InstalledRuntime, error) {
+	installed, err := preview.ListNamedRuntimes(s.Options.Directory)
+	if err != nil {
+		return nil, fmt.Errorf("list installed Facet runtimes: %w", err)
+	}
+	return installed, nil
+}
+
+// Select returns the host for an installed runtime's current build, starting
+// it on first use or after a reinstall; a pinned session returns Default.
 func (s *Sessions) Select(ctx context.Context, selector string) (*Host, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.hosts == nil {
 		return nil, fmt.Errorf("browser runtime is closed")
 	}
-	if selector == "" || s.Pinned != "" {
+	if s.Pinned != "" {
 		return s.Default, nil
 	}
-	if host, ok := s.hosts[selector]; ok {
-		return host, nil
-	}
-	if !slices.Contains(s.Installed, selector) {
-		return nil, fmt.Errorf("facet runtime %q is unavailable in this editor session", selector)
-	}
-	host, err := Start(ctx, s.Options, selector)
+	installed, err := s.Installed()
 	if err != nil {
 		return nil, err
 	}
-	s.hosts[selector] = host
+	build, err := currentBuild(installed, selector)
+	if err != nil {
+		return nil, err
+	}
+	current, ok := s.hosts[build.Selector]
+	if ok && (current.Cache.Pinned == nil || current.Cache.Pinned.ID == build.ID) {
+		return current, nil
+	}
+	host, err := Start(ctx, s.Options, build.Selector)
+	if err != nil {
+		return nil, err
+	}
+	s.hosts[build.Selector] = host
+	if ok {
+		if err := current.Close(); err != nil {
+			return nil, fmt.Errorf("close the replaced %s runtime host: %w", build.Selector, err)
+		}
+	}
 	return host, nil
+}
+
+// currentBuild is selector's installed build; "" is the newest installed
+// build, or the stock runtime (a zero build) when none is installed.
+func currentBuild(installed []preview.InstalledRuntime, selector string) (preview.InstalledRuntime, error) {
+	if selector == "" {
+		if len(installed) == 0 {
+			return preview.InstalledRuntime{}, nil
+		}
+		return installed[0], nil
+	}
+	for _, build := range installed {
+		if build.Selector == selector {
+			return build, nil
+		}
+	}
+	return preview.InstalledRuntime{}, fmt.Errorf("facet runtime %q is not installed", selector)
 }
 
 func (s *Sessions) Close() error {

@@ -38,8 +38,6 @@ type Options struct {
 	CacheRoot string
 	// Directory resolves named runtime folders and the runtime store.
 	Directory string
-	// Local serves these packages from local checkouts (`gavel edit --dev`).
-	Local map[string]string
 	// Assets are the page-runtime static files (bootstrap.html, sw.js, boot.js…).
 	Assets fs.FS
 	// Sources serves GET /sources/{id}/{path...} for frames' source providers.
@@ -74,15 +72,13 @@ func Start(ctx context.Context, opts Options, selector string) (*Host, error) {
 	if opts.Assets == nil {
 		return nil, fmt.Errorf("page runtime: static assets are not configured")
 	}
-	cache := &preview.Cache{Root: filepath.Join(opts.CacheRoot, "page-runtime"), Local: opts.Local}
+	cache := &preview.Cache{Root: filepath.Join(opts.CacheRoot, "page-runtime")}
 	if selector != "" {
 		runtime, err := preview.OpenNamedRuntime(ctx, selector, opts.Directory)
 		if err != nil {
 			return nil, err
 		}
 		cache.Pinned = runtime
-	} else if err := freezeLocal(ctx, cache); err != nil {
-		return nil, err
 	}
 	host, err := serve(opts, cache)
 	if cache.Pinned != nil {
@@ -93,22 +89,6 @@ func Start(ctx context.Context, opts Options, selector string) (*Host, error) {
 		host.close = func() error { return errors.Join(stop(), cache.Pinned.Close()) }
 	}
 	return host, err
-}
-
-func freezeLocal(ctx context.Context, cache *preview.Cache) error {
-	if len(cache.Local) == 0 {
-		return nil
-	}
-	frozen := map[string]string{}
-	for name := range cache.Local {
-		root, err := cache.Package(ctx, name, "latest")
-		if err != nil {
-			return err
-		}
-		frozen[name] = root
-	}
-	cache.Local, cache.LocalFrozen = frozen, true
-	return nil
 }
 
 // Close stops the origin and releases a named runtime's lease.
@@ -127,8 +107,11 @@ func (h *Host) profile(embedder string) map[string]any {
 	for name, version := range Managed {
 		managed[name] = version
 	}
-	policy := map[string]any{"dependencies": "any"}
+	policy, links := map[string]any{"dependencies": "any"}, "deny"
 	if runtime := h.Cache.Pinned; runtime != nil {
+		if len(runtime.Links) > 0 {
+			links = "allow"
+		}
 		for name := range managed {
 			managed[name] = runtime.Versions[name]
 		}
@@ -145,7 +128,7 @@ func (h *Host) profile(embedder string) map[string]any {
 		"managed": managed, "policy": policy, "minReleaseAgeDays": 0,
 		"network": map[string]any{"allow": []string{"https://fonts.googleapis.com/*", "https://fonts.gstatic.com/*"}},
 		"csp":     map[string]any{"wasm": true, "add": map[string][]string{"style-src": {"https://fonts.googleapis.com"}, "font-src": {"'self'", "data:", "https://fonts.gstatic.com"}}},
-		"links":   "deny", "sources": []string{"host"}, "readinessTimeoutMs": 30000,
+		"links":   links, "sources": []string{"host"}, "readinessTimeoutMs": 30000,
 	}
 	if runtime := h.Cache.Pinned; runtime != nil && len(runtime.BrowserCatalog) > 0 {
 		profile["runtimeExports"] = true
@@ -196,6 +179,9 @@ func (h *Host) mux(opts Options, embedder string) *http.ServeMux {
 	mux.HandleFunc("GET /profile.json", func(w http.ResponseWriter, r *http.Request) { respond(w, profile, nil) })
 	if opts.Sources != nil {
 		mux.Handle("GET /sources/{id}/{path...}", opts.Sources)
+	}
+	if runtime := h.Cache.Pinned; runtime != nil && len(runtime.Links) > 0 {
+		mux.HandleFunc("GET /links/{id}/{path...}", h.serveLink)
 	}
 	for pattern, handler := range opts.Routes {
 		mux.Handle(pattern, handler)

@@ -8,6 +8,10 @@ allowBuilds:
   esbuild: true
   puppeteer: false
 catalog:
+  "@jridgewell/gen-mapping": ^0.3.13
+  "@jridgewell/remapping": ^2.3.5
+  "@jridgewell/trace-mapping": ^0.3.31
+  "magic-string": ^1.4.5
   "@babel/core": ^7.29.0
   "@babel/preset-typescript": ^7.28.5
   "@types/babel__core": ^7.20.5
