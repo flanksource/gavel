@@ -143,6 +143,9 @@ overrides:
   ws: ^8.21.0
 
 packageExtensions:
+  "@flanksource/page-runtime":
+    peerDependencies:
+      "@types/react": "*"
   country-flag-icons:
     peerDependencies:
       react: "*"
