@@ -19,14 +19,14 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/dustin/go-humanize v1.0.1
 	github.com/eko/gocache/lib/v4 v4.2.3
-	github.com/flanksource/captain v0.0.101
+	github.com/flanksource/captain v0.0.104
 	github.com/flanksource/clicky v1.21.102-0.20261129140204-82bb1bf45d4a
 	github.com/flanksource/clicky/aichat v1.21.101
 	github.com/flanksource/commons v1.65.0
-	github.com/flanksource/commons-db v0.1.100
-	github.com/flanksource/commons-db/cmd/query v0.1.100
-	github.com/flanksource/commons-db/recordstore v0.1.100
-	github.com/flanksource/commons-db/tracing v0.1.100
+	github.com/flanksource/commons-db v0.1.102
+	github.com/flanksource/commons-db/cmd/query v0.1.102
+	github.com/flanksource/commons-db/recordstore v0.1.102
+	github.com/flanksource/commons-db/tracing v0.1.102
 	github.com/flanksource/deps v1.0.54
 	github.com/flanksource/deps/start v1.0.53
 	github.com/flanksource/gomplate/v4 v4.0.6
@@ -187,7 +187,7 @@ require (
 	github.com/firebase/genkit/go v1.13.1 // indirect
 	github.com/flanksource/is-healthy v1.0.93 // indirect
 	github.com/flanksource/sandbox-runtime v1.0.2 // indirect
-	github.com/flanksource/sqlglot-go v1.6.3 // indirect
+	github.com/flanksource/sqlglot-go v1.7.4 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
 	github.com/geoffgarside/ber v1.2.0 // indirect
 	github.com/go-faster/city v1.0.1 // indirect
