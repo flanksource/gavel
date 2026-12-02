@@ -66,12 +66,17 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function OrgBudgets() {
-  const queryClient = useQueryClient();
-  const budgets = useQuery({
+// useBudgets loads the organization's budgets with how much of each is used.
+export function useBudgets() {
+  return useQuery({
     queryKey: queryKeys.budgets(),
     queryFn: ({ signal }) => fetchJSON<Budgets>({ url: '/api/budgets', signal, context: 'load the organization\'s budgets' }),
   });
+}
+
+export function OrgBudgets() {
+  const queryClient = useQueryClient();
+  const budgets = useBudgets();
   const remove = useMutation({
     mutationFn: (budget: BudgetStatus) => mutationJSON<unknown>({
       url: `/api/budgets/${budget.resource}/${budget.kind}`, method: 'DELETE', context: `remove the ${budgetName(budget)} budget`,
