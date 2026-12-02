@@ -408,7 +408,7 @@ func handleCommitLintFindings(workDir string, result *commitpkg.Result, assumeYe
 		return lintFindingsBlocked
 	}
 	repoCfg.Lint.Ignore = append(repoCfg.Lint.Ignore, newRules...)
-	if err := verify.SaveGavelConfig(workDir, repoCfg); err != nil {
+	if err := verify.SaveGavelConfig(filepath.Join(workDir, verify.GavelConfigFileName), repoCfg); err != nil {
 		fmt.Fprintf(os.Stderr, "failed to save %s: %v\n", cfgPath, err)
 		return lintFindingsBlocked
 	}

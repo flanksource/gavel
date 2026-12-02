@@ -62,7 +62,7 @@ func (s *Server) handleLintIgnore(w http.ResponseWriter, r *http.Request) {
 	newRule := verify.LintIgnoreRule{Source: req.Source, Rule: req.Rule, File: req.File}
 	if !slices.Contains(repoCfg.Lint.Ignore, newRule) {
 		repoCfg.Lint.Ignore = append(repoCfg.Lint.Ignore, newRule)
-		if err := verify.SaveGavelConfig(root, repoCfg); err != nil {
+		if err := verify.SaveGavelConfig(filepath.Join(root, verify.GavelConfigFileName), repoCfg); err != nil {
 			http.Error(w, fmt.Sprintf("save .gavel.yaml: %v", err), http.StatusInternalServerError)
 			return
 		}
