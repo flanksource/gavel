@@ -1,6 +1,7 @@
 // The organization's sticky sandboxes: environments kept running between test and lint runs so
-// their caches stay warm. Every member sees them and picks one for a run; only an admin creates and
-// deletes them, since each holds its size, and counts towards the budgets, for as long as it runs.
+// their caches stay warm, with how much each ran and was used over the last day, week and month.
+// Every member sees them and picks one for a run; only an admin creates and deletes them, since
+// each holds its size, and counts towards the budgets, for as long as it runs.
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
@@ -24,6 +25,23 @@ export interface StickySandboxes {
   canEdit: boolean;
 }
 
+// UtilizationWindow is how long a sandbox ran in a window, how long runs used it, and how many
+// started in it.
+interface UtilizationWindow {
+  window: string;
+  upSeconds: number;
+  busySeconds: number;
+  runs: number;
+}
+
+interface StickyUtilization {
+  sandbox: string;
+  name: string;
+  windows: UtilizationWindow[];
+}
+
+const windowNames: Record<string, string> = { '1d': 'Last day', '7d': 'Last 7 days', '30d': 'Last 30 days' };
+
 const gib = 2 ** 30;
 const inputClass = 'rounded border border-border bg-background px-2 py-1 text-sm';
 
@@ -33,6 +51,11 @@ function figure(n: number): string {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+// duration shows seconds in minutes under an hour, else in hours.
+function duration(seconds: number): string {
+  return seconds < 3600 ? `${Math.round(seconds / 60)}m` : `${figure(seconds / 3600)}h`;
 }
 
 // useStickySandboxes loads the organization's sticky sandboxes; a dashboard without them answers 404.
@@ -53,9 +76,50 @@ export function sandboxSummary(sandbox: StickySandbox): string {
   return `${size} · ${sandbox.running ? 'running' : 'not running'} · ${state}`;
 }
 
+// UtilizationTable shows how much a sandbox ran and was used in each window.
+function UtilizationTable({ name, windows }: { name: string; windows: UtilizationWindow[] }) {
+  const cell = 'px-2 py-0.5 text-right';
+  return (
+    <table aria-label={`Utilization of sticky sandbox ${name}`} className="text-xs">
+      <thead>
+        <tr>
+          <th />
+          {windows.map(w => <th key={w.window} className={`${cell} font-normal text-muted-foreground`}>{windowNames[w.window] ?? w.window}</th>)}
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th className="pr-2 text-left font-normal text-muted-foreground">Running</th>
+          {windows.map(w => <td key={w.window} className={cell}>{duration(w.upSeconds)}</td>)}
+        </tr>
+        <tr>
+          <th className="pr-2 text-left font-normal text-muted-foreground">In use</th>
+          {windows.map(w => (
+            <td key={w.window} className={cell}>
+              {`${duration(w.busySeconds)}${w.upSeconds > 0 ? ` (${figure((w.busySeconds / w.upSeconds) * 100)}%)` : ''}`}
+            </td>
+          ))}
+        </tr>
+        <tr>
+          <th className="pr-2 text-left font-normal text-muted-foreground">Runs</th>
+          {windows.map(w => <td key={w.window} className={cell}>{w.runs}</td>)}
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
 export function StickySandboxesPanel() {
   const queryClient = useQueryClient();
   const sandboxes = useStickySandboxes();
+  const utilization = useQuery({
+    queryKey: queryKeys.stickySandboxUtilization(),
+    queryFn: ({ signal }) => fetchJSON<{ sandboxes: StickyUtilization[] }>({
+      url: '/api/sticky-sandboxes/utilization', signal, context: 'load how much the sticky sandboxes were used',
+    }),
+    retry: false,
+  });
+  const usedBy = new Map((utilization.data?.sandboxes ?? []).map(u => [u.sandbox, u.windows]));
   const [name, setName] = useState('');
   const refresh = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.stickySandboxes() }),
@@ -88,9 +152,10 @@ export function StickySandboxesPanel() {
       {data && data.sandboxes.length === 0 && <p>No sticky sandboxes: each run gets an environment of its own.</p>}
       {data && data.sandboxes.map(sandbox => (
         <div key={sandbox.id} className="flex items-center justify-between gap-2 rounded border border-border px-3 py-1">
-          <div className="flex flex-col">
+          <div className="flex flex-col gap-1">
             <span><span className="font-mono">{sandbox.name}</span>{` · ${sandboxSummary(sandbox)}`}</span>
             {sandbox.statusMessage && <span className="text-xs text-muted-foreground">{sandbox.statusMessage}</span>}
+            {usedBy.get(sandbox.id) && <UtilizationTable name={sandbox.name} windows={usedBy.get(sandbox.id)!} />}
           </div>
           {data.canEdit && (
             <Button

@@ -152,6 +152,10 @@ created from the runner image. The environment is deleted once the job exits or 
     concurrent CPU and memory budgets count it beside the runs, so a sandbox that doesn't fit is
     refused and the organization's other runs wait for room around it. A used-up cumulative
     budget refuses a run in a sandbox too, but stops no sandbox: an admin deletes it.
+  - The Sandboxes page shows each sandbox's utilization over the last day, 7 days and 30 days
+    (`GET /api/sticky-sandboxes/utilization`): how long its environment ran (its spans), how long
+    runs used it and what share of the running time that is, and how many runs started in it. A
+    run serve left running counts only as long as a run can live.
   - Needs captain's `keepEnvironment` substrate option and its actor suspend, resume and revert
     calls, and serve's identity allowed to suspend, resume and revert actors in the atespace.
 - **Image.** Environments are created from `--substrate-template`, which is required: an image

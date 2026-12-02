@@ -59,6 +59,19 @@ func (s *Server) handleStickySandboxList(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, StickySandboxesResponse{Sandboxes: sandboxes, CanEdit: scope.IsAdmin()})
 }
 
+func (s *Server) handleStickySandboxUtilization(w http.ResponseWriter, r *http.Request) {
+	_, sticky, ok := s.stickySandboxesFor(w, r, false)
+	if !ok {
+		return
+	}
+	utilization, err := sticky.Utilization(r.Context(), s.orgID(), s.agentRuns.Dispatcher.RunLifetime())
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, map[string][]sandbox.StickyUtilization{"sandboxes": utilization})
+}
+
 func (s *Server) handleStickySandboxCreate(w http.ResponseWriter, r *http.Request) {
 	scope, sticky, ok := s.stickySandboxesFor(w, r, true)
 	if !ok {

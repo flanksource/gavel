@@ -1,0 +1,64 @@
+// Tests the organization's sticky sandboxes panel: each sandbox with what it holds and is doing,
+// and how much it ran and was used over the last day, week and month.
+import { render, screen, within } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { queryTestWrapper } from './todos/queryTestWrapper';
+import { StickySandboxesPanel } from './StickySandboxes';
+
+const hours = (h: number) => h * 3600;
+
+// stubServer answers the sticky sandbox routes with one sandbox, cache, and its utilization.
+function stubServer(canEdit: boolean) {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input) === '/api/sticky-sandboxes') {
+      return new Response(JSON.stringify({
+        canEdit,
+        sandboxes: [{ id: 's1', name: 'cache', status: 'ready', cpuMillicores: 2000, memoryBytes: 4 * 2 ** 30, running: true, busy: false, waiting: 0 }],
+      }));
+    }
+    if (String(input) === '/api/sticky-sandboxes/utilization') {
+      return new Response(JSON.stringify({
+        sandboxes: [{
+          sandbox: 's1', name: 'cache', windows: [
+            { window: '1d', upSeconds: hours(24), busySeconds: hours(6), runs: 3 },
+            { window: '7d', upSeconds: hours(100), busySeconds: hours(10), runs: 12 },
+            { window: '30d', upSeconds: hours(100), busySeconds: 1800, runs: 1 },
+          ],
+        }],
+      }));
+    }
+    throw new Error(`unexpected fetch ${String(input)}`);
+  }));
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+it('shows each sandbox with how much it ran and was used in each window', async () => {
+  stubServer(false);
+  render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
+
+  expect(await screen.findByText('· 2 CPU · 4 GiB · running · ready', { exact: false })).toBeTruthy();
+  const table = await screen.findByRole('table', { name: 'Utilization of sticky sandbox cache' });
+  const rows = within(table).getAllByRole('row').map(row => Array.from(row.querySelectorAll('th, td'), cell => cell.textContent));
+  expect(rows).toEqual([
+    ['', 'Last day', 'Last 7 days', 'Last 30 days'],
+    ['Running', '24h', '100h', '100h'],
+    ['In use', '6h (25%)', '10h (10%)', '30m (0.5%)'],
+    ['Runs', '3', '12', '1'],
+  ]);
+});
+
+it('shows no table for a sandbox the utilization has nothing on', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input) === '/api/sticky-sandboxes') {
+      return new Response(JSON.stringify({ canEdit: true, sandboxes: [{ id: 's2', name: 'fresh', status: 'creating', running: false, busy: false, waiting: 0 }] }));
+    }
+    return new Response(JSON.stringify({ sandboxes: [] }));
+  }));
+  render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
+
+  expect(await screen.findByText('fresh')).toBeTruthy();
+  expect(screen.queryByRole('table')).toBeNull();
+});
