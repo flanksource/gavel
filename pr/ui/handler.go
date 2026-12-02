@@ -736,6 +736,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/projects/{name}/branch/delete", s.handleProjectBranchDelete)
 	mux.HandleFunc("GET /api/projects/{name}/checkout/switch", s.handleProjectCheckoutSwitchPlan)
 	mux.HandleFunc("POST /api/projects/{name}/checkout/switch", s.handleProjectCheckoutSwitch)
+	mux.HandleFunc("POST /api/projects/{name}/checkout/switch/resolve", s.handleProjectCheckoutPromoteResolve)
 	mux.HandleFunc("GET /api/git/stream", s.handleGitStream)
 	mux.HandleFunc("POST /api/git/focus", s.handleGitFocus)
 	mux.HandleFunc("GET /api/git/metrics", s.handleGitMetrics)

@@ -29,6 +29,32 @@ func commit(dir, name, contents string) string {
 	return git(dir, "rev-parse", "HEAD")
 }
 
+// cloneWithTopic makes an upstream repo with one commit on main and a clone of
+// it whose checkout is on topic, one commit (topic.txt) ahead of main.
+func cloneWithTopic() (upstream, repo string) {
+	GinkgoT().Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	GinkgoT().Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	GinkgoT().Setenv("GIT_AUTHOR_NAME", "Test")
+	GinkgoT().Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
+	GinkgoT().Setenv("GIT_COMMITTER_NAME", "Test")
+	GinkgoT().Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
+	upstream = GinkgoT().TempDir()
+	git(upstream, "init", "-qb", "main")
+	commit(upstream, "base.txt", "base\n")
+	repo = filepath.Join(GinkgoT().TempDir(), "clone")
+	git(upstream, "clone", "-q", upstream, repo)
+	git(repo, "switch", "-qc", "topic")
+	commit(repo, "topic.txt", "topic\n")
+	return upstream, repo
+}
+
+// deleteUpstreamMain deletes main from the upstream repo, as a remote branch
+// deleted after a merge.
+func deleteUpstreamMain(upstream string) {
+	git(upstream, "switch", "-qc", "elsewhere")
+	git(upstream, "branch", "-qD", "main")
+}
+
 var _ = Describe("Switch", func() {
 	ctx := context.Background()
 	var upstream, repo string
@@ -38,21 +64,7 @@ var _ = Describe("Switch", func() {
 		return checkoutswitch.Switch(ctx, checkoutswitch.Options{Repo: repo, Branch: "main", ExpectedHead: head("HEAD"), Sync: sync})
 	}
 
-	BeforeEach(func() {
-		GinkgoT().Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
-		GinkgoT().Setenv("GIT_CONFIG_NOSYSTEM", "1")
-		GinkgoT().Setenv("GIT_AUTHOR_NAME", "Test")
-		GinkgoT().Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
-		GinkgoT().Setenv("GIT_COMMITTER_NAME", "Test")
-		GinkgoT().Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
-		upstream = GinkgoT().TempDir()
-		git(upstream, "init", "-qb", "main")
-		commit(upstream, "base.txt", "base\n")
-		repo = filepath.Join(GinkgoT().TempDir(), "clone")
-		git(upstream, "clone", "-q", upstream, repo)
-		git(repo, "switch", "-qc", "topic")
-		commit(repo, "topic.txt", "topic\n")
-	})
+	BeforeEach(func() { upstream, repo = cloneWithTopic() })
 
 	It("fast-forwards a branch that is only behind its upstream and checks it out", func() {
 		landed := commit(upstream, "upstream.txt", "new\n")
@@ -135,6 +147,16 @@ var _ = Describe("Switch", func() {
 		Expect(os.WriteFile(filepath.Join(repo, "clash.txt"), []byte("mine\n"), 0600)).To(Succeed())
 		_, err := switchTo(checkoutswitch.SyncFastForward)
 		Expect(err).To(HaveOccurred())
+		Expect(head("main")).To(Equal(before))
+		Expect(git(repo, "branch", "--show-current")).To(Equal("topic"))
+	})
+
+	It("refuses to fast-forward onto an upstream branch deleted from the remote", func() {
+		before := head("main")
+		deleteUpstreamMain(upstream)
+		_, err := switchTo(checkoutswitch.SyncFastForward)
+		Expect(err).To(MatchError(checkoutswitch.ErrRefused))
+		Expect(err.Error()).To(ContainSubstring("the upstream origin/main of main no longer exists"))
 		Expect(head("main")).To(Equal(before))
 		Expect(git(repo, "branch", "--show-current")).To(Equal("topic"))
 	})
