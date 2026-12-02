@@ -23,10 +23,10 @@ require (
 	github.com/flanksource/clicky v1.21.102
 	github.com/flanksource/clicky/aichat v1.21.102
 	github.com/flanksource/commons v1.65.0
-	github.com/flanksource/commons-db v0.1.102
-	github.com/flanksource/commons-db/cmd/query v0.1.102
-	github.com/flanksource/commons-db/recordstore v0.1.102
-	github.com/flanksource/commons-db/tracing v0.1.102
+	github.com/flanksource/commons-db v0.1.103
+	github.com/flanksource/commons-db/cmd/query v0.1.103
+	github.com/flanksource/commons-db/recordstore v0.1.103
+	github.com/flanksource/commons-db/tracing v0.1.103
 	github.com/flanksource/deps v1.0.54
 	github.com/flanksource/deps/start v1.0.53
 	github.com/flanksource/gavel/sdk v0.1.0
