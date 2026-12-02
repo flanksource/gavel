@@ -127,5 +127,6 @@ var _ = Describe("Branch delete", func() {
 		Entry("the base branch", func(o *branchdelete.Options) { o.Branch, o.Worktree = "main", gavelgit.Worktree{} }, "is the base branch"),
 		Entry("the main checkout's branch", func(o *branchdelete.Options) { o.Worktree.Primary = true }, "main checkout"),
 		Entry("an invalid name", func(o *branchdelete.Options) { o.Branch = "--force" }, "branch cannot be deleted"),
+		Entry("an option-like base", func(o *branchdelete.Options) { o.Base = "--upload-pack=x" }, `base: invalid branch name "--upload-pack=x"`),
 	)
 })

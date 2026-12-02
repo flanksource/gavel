@@ -32,7 +32,7 @@ var _ = Describe("Preview project sources", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Page).To(Equal("page.jsx"))
 		Expect(result.Paths).To(ContainElements("title.jsx", "page.css", "page.mdx"))
-		Expect(result.Dependencies).To(HaveKeyWithValue("@flanksource/facet", "^0.1.74"))
+		Expect(result.Dependencies).To(HaveKeyWithValue("@flanksource/facet", "^0.1.75"))
 		Expect(store.Files()).To(HaveLen(1))
 	})
 	It("serves a schema's form extension refs as paths in the document's preview root", func() {

@@ -63,26 +63,30 @@ type Result struct {
 
 // Inspect plans deleting opts.Branch without changing anything.
 func Inspect(ctx context.Context, opts Options) (Plan, error) {
-	if err := gavelgit.ValidateBranchName(opts.Branch); err != nil {
+	branch, base := opts.Branch, opts.Base
+	if err := gavelgit.ValidateBranchName(branch); err != nil {
 		return Plan{}, fmt.Errorf("%w: %w", ErrRefused, err)
 	}
-	if opts.Branch == opts.Base {
-		return Plan{}, fmt.Errorf("%w: %s is the base branch", ErrRefused, opts.Branch)
+	if err := gavelgit.ValidateBranchName(base); err != nil {
+		return Plan{}, fmt.Errorf("%w: base: %w", ErrRefused, err)
+	}
+	if branch == base {
+		return Plan{}, fmt.Errorf("%w: %s is the base branch", ErrRefused, branch)
 	}
 	if opts.Worktree.Primary {
-		return Plan{}, fmt.Errorf("%w: %s is checked out in the main checkout %s; switch it to another branch first", ErrRefused, opts.Branch, opts.Worktree.Path)
+		return Plan{}, fmt.Errorf("%w: %s is checked out in the main checkout %s; switch it to another branch first", ErrRefused, branch, opts.Worktree.Path)
 	}
-	head, err := git(ctx, opts.Repo, "rev-parse", "--verify", "--end-of-options", "refs/heads/"+opts.Branch)
+	head, err := git(ctx, opts.Repo, "rev-parse", "--verify", "--end-of-options", "refs/heads/"+branch)
 	if err != nil {
 		return Plan{}, err
 	}
-	plan := Plan{Branch: opts.Branch, Head: head, Base: opts.Base, Worktree: opts.Worktree.Path, Uncommitted: []string{}, Unmerged: []Commit{}}
+	plan := Plan{Branch: branch, Head: head, Base: base, Worktree: opts.Worktree.Path, Uncommitted: []string{}, Unmerged: []Commit{}}
 	if plan.Worktree != "" && !opts.Worktree.Prunable {
 		if plan.Uncommitted, err = uncommitted(ctx, plan.Worktree); err != nil {
 			return Plan{}, err
 		}
 	}
-	plan.Unmerged, err = unmerged(ctx, opts.Repo, opts.Base, opts.Branch)
+	plan.Unmerged, err = unmerged(ctx, opts.Repo, base, branch)
 	return plan, err
 }
 
@@ -147,9 +151,6 @@ func uncommitted(ctx context.Context, worktree string) ([]string, error) {
 
 // unmerged lists the branch's commits whose patch is not in base (git cherry).
 func unmerged(ctx context.Context, repo, base, branch string) ([]Commit, error) {
-	if err := gavelgit.ValidateBranchName(base); err != nil {
-		return nil, fmt.Errorf("base: %w", err)
-	}
 	out, err := git(ctx, repo, "cherry", "-v", "refs/heads/"+base, "refs/heads/"+branch)
 	if err != nil {
 		return nil, err

@@ -74,7 +74,9 @@ var _ = Describe("Npm extraction", func() {
 		}
 		Expect(writer.Close()).To(Succeed())
 		Expect(gzipWriter.Close()).To(Succeed())
-		root := GinkgoT().TempDir()
+		parent := GinkgoT().TempDir()
+		root := filepath.Join(parent, "staging")
+		Expect(os.Mkdir(root, 0700)).To(Succeed())
 		err := extract(archive.Bytes(), root)
 		if valid {
 			Expect(err).NotTo(HaveOccurred())
@@ -82,11 +84,18 @@ var _ = Describe("Npm extraction", func() {
 				Expect(os.ReadFile(filepath.Join(root, "package.json"))).To(Equal([]byte("example")))
 			}
 		} else {
-			Expect(err).To(HaveOccurred())
+			Expect(err).To(MatchError(ContainSubstring(name)))
 		}
+		entries, err := os.ReadDir(parent)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(entries).To(HaveLen(1), "extraction must never write beside the staging root")
 	}, Entry("regular package", "package/package.json", byte(tar.TypeReg), true),
 		Entry("root directory", "package/", byte(tar.TypeDir), true),
 		Entry("traversal", "package/../secret", byte(tar.TypeReg), false),
+		Entry("bare traversal", "../evil", byte(tar.TypeReg), false),
+		Entry("nested traversal", "package/a/../../evil", byte(tar.TypeReg), false),
+		Entry("current directory", "package/./", byte(tar.TypeDir), false),
 		Entry("absolute path", "/package/package.json", byte(tar.TypeReg), false),
-		Entry("symlink", "package/link", byte(tar.TypeSymlink), false))
+		Entry("symlink", "package/link", byte(tar.TypeSymlink), false),
+		Entry("hardlink", "package/link", byte(tar.TypeLink), false))
 })

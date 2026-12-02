@@ -386,8 +386,18 @@ func decodeGavelConfig(path string, encoded []byte) (GavelConfig, error) {
 // SaveGavelConfig writes cfg to path, a directory's .gavel.yaml or one of its
 // .gavel.<name>.yaml snippets.
 func SaveGavelConfig(path string, cfg GavelConfig) error {
-	if !IsGavelConfigFile(filepath.Base(path)) {
+	name := filepath.Base(path)
+	if !IsGavelConfigFile(name) {
 		return fmt.Errorf("save gavel config: %q is not a %s or .gavel.<name>.yaml file", path, GavelConfigFileName)
+	}
+	dir, err := filepath.Abs(filepath.Dir(path))
+	if err != nil {
+		return fmt.Errorf("save gavel config %q: %w", path, err)
+	}
+	// Rebuild the target from its directory and the validated name, so only that file is written.
+	target := filepath.Join(dir, name)
+	if info, err := os.Stat(target); err == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("save gavel config: %q is not a regular file", target)
 	}
 	// ghodss/yaml encodes via JSON anyway, so the pruned JSON document is written as YAML.
 	encoded, err := MarshalGavelConfig(cfg)
@@ -398,7 +408,7 @@ func SaveGavelConfig(path string, cfg GavelConfig) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
+	return os.WriteFile(target, data, 0o644)
 }
 
 // MarshalGavelConfig is cfg as the JSON document a config file or settings row

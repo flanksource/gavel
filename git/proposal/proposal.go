@@ -82,6 +82,9 @@ func resolveBase(ctx context.Context, dir, base string) (string, error) {
 	if base == "" {
 		base = "HEAD"
 	}
+	if err := gavelgit.ValidateRevision(base); err != nil {
+		return "", fmt.Errorf("proposal: base: %w", err)
+	}
 	sha, err := call{dir: dir}.trimmed(ctx, "rev-parse", "--verify", "--end-of-options", base+"^{commit}")
 	if err != nil {
 		return "", fmt.Errorf("proposal: resolve base %q: %w", base, err)

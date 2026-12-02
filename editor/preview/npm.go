@@ -283,7 +283,7 @@ func extract(data []byte, dir string) error {
 			continue
 		}
 		name, ok := strings.CutPrefix(header.Name, "package/")
-		if !ok || !fs.ValidPath(strings.TrimSuffix(name, "/")) || strings.Contains(name, "\\") {
+		if trimmed := strings.TrimSuffix(name, "/"); !ok || trimmed == "." || !fs.ValidPath(trimmed) || strings.Contains(name, "\\") {
 			return fmt.Errorf("invalid npm archive path %s", header.Name)
 		}
 		target := filepath.FromSlash(strings.TrimSuffix(name, "/"))

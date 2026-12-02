@@ -22,7 +22,7 @@ require (
 	github.com/eko/gocache/lib/v4 v4.2.3
 	github.com/flanksource/captain v0.0.101
 	github.com/flanksource/clicky v1.21.102
-	github.com/flanksource/clicky/aichat v1.21.101
+	github.com/flanksource/clicky/aichat v1.21.102
 	github.com/flanksource/commons v1.65.0
 	github.com/flanksource/commons-db v0.1.101
 	github.com/flanksource/commons-db/cmd/query v0.1.101

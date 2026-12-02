@@ -1,6 +1,7 @@
 package status
 
 import (
+	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/repomap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -226,7 +227,7 @@ func TestGatherListsTrackedFilesBeyondASymlinkedDirectory(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "fixtures", "plan.yaml"), []byte("kind: TestPlan\n"), 0o644))
 	gitRun(t, repo, "add", "fixtures/plan.yaml")
 	gitRun(t, repo, "commit", "-m", "baseline")
-	require.NoError(t, os.RemoveAll(filepath.Join(repo, "fixtures")))
+	require.NoError(t, safefs.SafeRemove(filepath.Join(repo, "fixtures"), safefs.RemoveContext{AllowedRoot: repo}))
 	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(repo, "fixtures")))
 
 	result, err := Gather(repo, Options{NoRepomap: true})

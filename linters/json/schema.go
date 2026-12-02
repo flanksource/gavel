@@ -141,10 +141,14 @@ func (l schemaLoader) Load(location string) (any, error) {
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return nil, fmt.Errorf("unsupported schema URL scheme %q", parsed.Scheme)
 	}
+	if parsed.Hostname() == "" || parsed.User != nil {
+		return nil, fmt.Errorf("remote schema URL %q must name a host and carry no credentials", location)
+	}
 	if !l.remoteSchemas && !slices.Contains(l.allowed, location) {
 		return nil, &RemoteSchemaDisabledError{Location: location}
 	}
-	request, err := http.NewRequestWithContext(l.ctx, http.MethodGet, location, nil)
+	// Non-public destinations are refused at dial time by the defensive transport below.
+	request, err := http.NewRequestWithContext(l.ctx, http.MethodGet, parsed.String(), nil)
 	if err != nil {
 		return nil, err
 	}

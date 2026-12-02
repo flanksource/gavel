@@ -69,18 +69,6 @@ func ValidateBranchName(name string) error {
 	return nil
 }
 
-// ValidateRefName applies the rules of `git check-ref-format` to a full ref
-// name under refs/, without spawning git.
-func ValidateRefName(ref string) error {
-	if !strings.HasPrefix(ref, "refs/") {
-		return fmt.Errorf("invalid ref %q: must start with refs/", ref)
-	}
-	if err := ValidateBranchName(ref); err != nil {
-		return fmt.Errorf("invalid ref %q: %w", ref, err)
-	}
-	return nil
-}
-
 // invalidBranchName is a plain function rather than a closure over name:
 // CodeQL infers ValidateBranchName as a sanitizing guard only while name stays
 // an uncaptured parameter.

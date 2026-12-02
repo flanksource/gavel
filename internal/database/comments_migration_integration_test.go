@@ -88,16 +88,18 @@ func TestCommentsMigrateIntoGavelSchemaAndDropEditorTenant(t *testing.T) {
 	require.NoError(t, database.Migrate(t.Context(), dsn), "migrating twice is a no-op")
 
 	expected := append(before,
+		"comment_agent_sessions.cwd:text:YES",
 		"comment_agent_sessions.group_key:text:NO",
+		"comment_agent_sessions.label:text:YES",
+		"comment_agent_sessions.last_delivered_at:timestamp with time zone:YES",
+		"comment_agent_sessions.model:text:YES",
+		"comment_agent_sessions.prompt:text:YES",
 		"comment_agent_sessions.recorded_at:timestamp with time zone:NO",
+		"comment_agent_sessions.run_options:jsonb:YES",
 		"comment_agent_sessions.scope_uri:text:NO",
 		"comment_agent_sessions.session_id:text:NO",
+		"comment_agent_sessions.source:text:YES",
 		"comment_agent_sessions.tenant_id:text:NO",
-		"comment_routes.id:text:NO",
-		"comment_routes.payload:jsonb:NO",
-		"comment_routes.scope_uri:text:NO",
-		"comment_routes.target_prefix:text:NO",
-		"comment_routes.tenant_id:text:NO",
 	)
 	slices.Sort(expected)
 	require.Equal(t, expected, commentColumns(t, db))

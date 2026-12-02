@@ -31,7 +31,16 @@ var _ = Describe("Remote schema destinations", func() {
 		Entry("unspecified", "http://0.0.0.0/schema.json"),
 		Entry("carrier-grade NAT", "http://100.64.0.1/schema.json"),
 		Entry("multicast", "http://224.0.0.1/schema.json"),
+	)
+
+	DescribeTable("rejects a remote schema URL without a host or with credentials before any request", func(location string) {
+		_, err := (schemaLoader{ctx: context.Background(), remoteSchemas: true}).Load(location)
+		Expect(err).To(MatchError(ContainSubstring("must name a host and carry no credentials")))
+	},
 		Entry("credentials", "https://user:password@example.com/schema.json"),
+		Entry("username only", "https://user@example.com/schema.json"),
+		Entry("empty host", "https:///schema.json"),
+		Entry("port without host", "http://:8080/schema.json"),
 	)
 
 	It("refuses loopback requests without reaching the server", func() {

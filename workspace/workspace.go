@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/sdk/status"
 	"github.com/flanksource/gavel/utils"
 )
@@ -46,9 +47,9 @@ func Resolve(dir string) (Dirs, error) {
 	if dir == "" {
 		return Dirs{}, errors.New("workspace.Resolve: dir is required")
 	}
-	abs, err := filepath.Abs(dir)
+	abs, err := safefs.AbsolutePath(dir)
 	if err != nil {
-		return Dirs{}, fmt.Errorf("resolve %s: %w", dir, err)
+		return Dirs{}, fmt.Errorf("working directory: %w", err)
 	}
 	info, err := os.Stat(abs)
 	if err != nil {
