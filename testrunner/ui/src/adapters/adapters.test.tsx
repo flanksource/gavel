@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { TestRunner, emptyTestFilters, type Test as ClickyTest } from '@flanksource/clicky-ui/data';
 import { gavelRegistry, type NodeActionsConfig } from '.';
+import { aiPromptCopyItems } from './NodeActions';
+import { recordsSurfaceKey } from './RecordsPanel';
+import { parseRoute } from '../routes';
 import type { ProcessTraceNode, Test, TracesStatus } from '../types';
 
 afterEach(() => {
@@ -15,6 +18,10 @@ const idleActions: NodeActionsConfig = {
   testEditSupported: false,
   onTestEdit: async () => {},
   testEditBusy: false,
+  onRetryFromStep: () => {},
+  onCopyRerunCommand: () => {},
+  rerunBusy: false,
+  runInProgress: false,
 };
 
 interface HarnessOptions {
@@ -22,6 +29,7 @@ interface HarnessOptions {
   onOpenProcess?: (key: string) => void;
   actions?: Partial<NodeActionsConfig>;
   traces?: TracesStatus;
+  base?: string;
 }
 
 // renderNode shows one node selected in the real test runner, with gavel's
@@ -32,6 +40,7 @@ function renderNode(node: Test, options: HarnessOptions = {}) {
     processes: options.processes ?? [],
     onOpenProcess: options.onOpenProcess ?? (() => {}),
     actions: { ...idleActions, ...options.actions },
+    base: options.base ?? '',
   });
   return render(
     <TestRunner
@@ -144,6 +153,124 @@ describe('source actions', () => {
   });
 });
 
+describe('retry from here', () => {
+  const stepNode: Test = {
+    name: 'stage', framework: 'fixture', file: '/repo/purge.fixture.yaml', work_dir: '/repo', failed: true,
+    detail: { step: { id: 'stageApproval', kind: 'form' } },
+  };
+
+  it('retries from a fixture step with the step and its file', () => {
+    const onRetryFromStep = vi.fn();
+    renderNode(stepNode, { actions: { onRetryFromStep } });
+
+    fireEvent.click(screen.getByRole('button', { name: /Retry from here/ }));
+
+    expect(onRetryFromStep).toHaveBeenCalledWith(stepNode, 'stageApproval');
+  });
+
+  it.each([
+    ['a node that is not a fixture step', { ...stepNode, framework: 'vitest' }],
+    ['a fixture node without a step id', { ...stepNode, detail: { step: { kind: 'form' } } }],
+    ['a fixture node without step detail', { ...stepNode, detail: undefined }],
+  ])('offers no retry on %s', (_name, node) => {
+    renderNode(node as Test);
+    expect(screen.queryByRole('button', { name: /Retry from here/ })).toBeNull();
+  });
+
+  it('disables the retry while another rerun is running', () => {
+    const onRetryFromStep = vi.fn();
+    renderNode(stepNode, { actions: { onRetryFromStep, rerunBusy: true } });
+
+    const button = screen.getByRole('button', { name: /Retry from here/ }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+  });
+
+  const openMenu = () => fireEvent.click(screen.getByRole('button', { name: /More ways to rerun/ }));
+
+  it('copies the rerun command of the step from its menu, even while another rerun is running', () => {
+    const onCopyRerunCommand = vi.fn();
+    renderNode(stepNode, { actions: { onCopyRerunCommand, rerunBusy: true } });
+    openMenu();
+
+    fireEvent.click(screen.getByText('Copy rerun command'));
+
+    expect(onCopyRerunCommand).toHaveBeenCalledWith(stepNode, 'stageApproval');
+  });
+
+  it('offers no command while the run is in progress', () => {
+    const onCopyRerunCommand = vi.fn();
+    renderNode(stepNode, { actions: { onCopyRerunCommand, runInProgress: true } });
+    openMenu();
+
+    fireEvent.click(screen.getByText('Copy rerun command'));
+
+    expect(onCopyRerunCommand).not.toHaveBeenCalled();
+  });
+});
+
+describe('download menu', () => {
+  const nodeRouteState = () => parseRoute({ pathname: '/tests/report-fixture-yaml/report', search: '' });
+  const html = { path: '/w/.tmp/report/Recon.html', name: 'Recon.html', mime: 'text/html', title: 'report html' };
+  const pdf = { path: '/w/.tmp/report/Recon.pdf', name: 'Recon.pdf', mime: 'application/pdf' };
+  const reportStep: Test = { name: 'report', framework: 'fixture', passed: true, detail: { step: { id: 'report', kind: 'facet' }, files: [html, pdf] } };
+
+  const menuItems = async () => {
+    fireEvent.click(screen.getByRole('button', { name: /Download/ }));
+    return (await screen.findAllByRole('menuitem')).map(item => item.textContent?.trim());
+  };
+
+  it("lists the step's attached HTML and PDF after the JSON and Markdown exports, and saves the chosen one from the page's file route", async () => {
+    const clicked: Array<{ href: string; download: string }> = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clicked.push({ href: this.getAttribute('href') ?? '', download: this.download });
+    });
+    renderNode(reportStep, { actions: { nodeRouteState }, base: '/runs/r1' });
+
+    expect(await menuItems()).toEqual(['JSON', 'Markdown', 'report html', 'Recon.pdf']);
+    fireEvent.click(screen.getByRole('menuitem', { name: /Recon\.pdf/ }));
+
+    expect(clicked).toEqual([{ href: `/runs/r1/api/step-files?path=${encodeURIComponent(pdf.path)}`, download: 'Recon.pdf' }]);
+    vi.restoreAllMocks();
+  });
+
+  it('offers only the JSON and Markdown exports for a node without attached files', async () => {
+    renderNode(vitestNode, { actions: { nodeRouteState } });
+    expect(await menuItems()).toEqual(['JSON', 'Markdown']);
+  });
+});
+
+describe('AI prompt copy item', () => {
+  const routeState = () => parseRoute({ pathname: '/tests/report-fixture-yaml/report', search: '' });
+  const config: NodeActionsConfig = { ...idleActions, nodeRouteState: routeState, failingOnlyRouteState: routeState, runFile: '/repo/.gavel/run-1.json' };
+
+  it('has no separate AI prompt button in the node header, not even a disabled one for a node without failures', () => {
+    renderNode({ ...vitestNode, failed: false, passed: true }, { actions: config });
+    expect([...document.querySelectorAll('button')].some(b => /AI prompt/i.test(b.textContent ?? ''))).toBe(false);
+  });
+
+  it("makes a failing node's copy button default to the AI prompt, which loads the failing export framed with the run file", async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('# works\nfailed', { status: 200 })));
+    const [item] = aiPromptCopyItems(vitestNode, config);
+
+    expect(item).toMatchObject({ label: 'Copy AI prompt', primary: true });
+    if (!item || !('value' in item) || typeof item.value !== 'function') throw new Error(`expected a loaded copy item, got ${JSON.stringify(item)}`);
+    const prompt = await item.value();
+    expect(prompt).toContain('Use this gavel test report as context');
+    expect(prompt).toContain('- Full results: /repo/.gavel/run-1.json');
+    expect(prompt).toContain('```md\n# works\nfailed\n```');
+  });
+
+  it('lists it disabled, not as the default, for a node without failures', () => {
+    expect(aiPromptCopyItems({ ...vitestNode, failed: false, passed: true }, config)).toEqual([
+      expect.objectContaining({ label: 'Copy AI prompt', reason: 'No failures to copy' }),
+    ]);
+  });
+
+  it('offers none for a node that cannot be exported', () => {
+    expect(aiPromptCopyItems(vitestNode, idleActions)).toEqual([]);
+  });
+});
+
 describe('fixture step tabs', () => {
   const traceNode = (key: string, pid: number, command: string): ProcessTraceNode => ({
     key, pid, ppid: 1, name: command.split(' ')[0]!, command, status: 'exited',
@@ -201,6 +328,31 @@ describe('fixture step tabs', () => {
     expect(screen.getByText('3 records')).toBeTruthy();
     expect(screen.getByText('Open in query').getAttribute('href')).toBe('/query/run-1/traces/goprof?stream=g1');
     await waitFor(() => expect(screen.getByText('PPROF').getAttribute('href')).toBe('/query/run-1/api/v1/traces/goprof/export?stream=g1&format=pprof'));
+  });
+
+  const recordedStep: Test = {
+    name: 'sent', framework: 'fixture', passed: true,
+    detail: { step: { id: 'send-1', kind: 'query' }, outputs: { rowCount: 10042, records: { store: 'run-x', path: '/w/.gavel/records/run-x', kind: 'send_1', stream: 'run-x:send_1', rowCount: 10042 } } },
+  };
+
+  it('pages a recorded step from its record store mount, scoped to its stream', async () => {
+    const fetched = vi.fn(async (_url: RequestInfo | URL) => new Response(JSON.stringify({ openapi: '3.0.0', info: { title: 'q', version: '1' }, paths: {} })));
+    vi.stubGlobal('fetch', fetched);
+    renderNode(recordedStep, { base: '/runs/r1' });
+
+    fireEvent.click(screen.getByRole('tab', { name: /Records \(10042\)/ }));
+
+    await waitFor(() => expect(fetched.mock.calls.map(([url]) => String(url))).toContain('/runs/r1/records/run-x/api/openapi.json'));
+  });
+
+  it('has no Records tab for a step that kept its rows', () => {
+    renderNode({ ...recordedStep, detail: { step: { id: 'small', kind: 'query' }, outputs: { rowCount: 3, rows: [{ a: 1 }] } } });
+    expect(screen.queryByRole('tab', { name: /Records/ })).toBeNull();
+  });
+
+  it('names a recorded kind by the surface commons-db publishes its profile under', () => {
+    expect(recordsSurfaceKey('send_1')).toBe('profile-records-send-1');
+    expect(recordsSurfaceKey('Callbacks')).toBe('profile-records-callbacks');
   });
 
   it('shows SQL text and bound parameters for a fixture test', async () => {

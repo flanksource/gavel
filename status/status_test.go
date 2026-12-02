@@ -1,6 +1,7 @@
 package status
 
 import (
+	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/repomap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -167,6 +168,29 @@ func TestGatherFromRepo(t *testing.T) {
 	assert.Equal(t, "go", byPath["staged.go"].FileMap.Language)
 }
 
+func TestGatherListsEachFileOfAnUntrackedDirectory(t *testing.T) {
+	repo := initStatusRepo(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, "notes", "drafts"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "notes", "a.md"), []byte("# a\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "notes", "drafts", "b.md"), []byte("# b\n"), 0o644))
+
+	restore := stubFileMap(func(path, commit string) (*repomap.FileMap, error) {
+		return &repomap.FileMap{Path: path, Language: "markdown"}, nil
+	})
+	defer restore()
+
+	result, err := Gather(repo, Options{})
+	require.NoError(t, err)
+	states := map[string]FileState{}
+	for _, f := range result.Files {
+		states[f.Path] = f.State
+	}
+	assert.Equal(t, map[string]FileState{
+		"notes/a.md":        StateUntracked,
+		"notes/drafts/b.md": StateUntracked,
+	}, states)
+}
+
 func TestGatherHidesGitIgnoredTrackedFiles(t *testing.T) {
 	repo := initStatusRepo(t)
 	gitRun(t, repo, "config", "core.excludesFile", "/dev/null")
@@ -192,6 +216,23 @@ func TestGatherHidesGitIgnoredTrackedFiles(t *testing.T) {
 	assert.NotContains(t, paths, "dist/bundle.js", "force-tracked .gitignore'd file must be hidden")
 	assert.Contains(t, paths, "dist/keep.js", "!-negated file must remain visible")
 	assert.Contains(t, paths, "app.go", "normal tracked modification must remain visible")
+}
+
+// TestGatherListsTrackedFilesBeyondASymlinkedDirectory pins the deletions left
+// when a tracked directory is replaced by a symlink: git refuses their paths
+// ("beyond a symbolic link"), which used to fail the whole status.
+func TestGatherListsTrackedFilesBeyondASymlinkedDirectory(t *testing.T) {
+	repo := initStatusRepo(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, "fixtures"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "fixtures", "plan.yaml"), []byte("kind: TestPlan\n"), 0o644))
+	gitRun(t, repo, "add", "fixtures/plan.yaml")
+	gitRun(t, repo, "commit", "-m", "baseline")
+	require.NoError(t, safefs.SafeRemove(filepath.Join(repo, "fixtures"), safefs.RemoveContext{AllowedRoot: repo}))
+	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(repo, "fixtures")))
+
+	result, err := Gather(repo, Options{NoRepomap: true})
+	require.NoError(t, err)
+	assert.Contains(t, pathsOf(result.Files), "fixtures/plan.yaml")
 }
 
 func TestGatherKeepsStagedGitIgnoredFiles(t *testing.T) {

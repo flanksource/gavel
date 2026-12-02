@@ -1,0 +1,43 @@
+kind: Fixture
+name: Facet report (custom-page form, then html/pdf via the facet CLI and html via the page runtime)
+# Run: gavel fixtures examples/facet-report.fixture.yaml --ui
+# The approval form is a custom TSX page (facet-report/Approve.tsx) rendered in
+# the clicky-ui page runtime; it submits with host.emit("submit", values), and
+# the answer is still validated against schema. The report steps attach their
+# files to the step, so the UI previews them.
+defaults:
+  timeout: 30m
+steps:
+  - id: approval
+    kind: form
+    title: Publish the settlement report?
+    page: facet-report/Approve.tsx
+    schema:
+      type: object
+      required: [count]
+      properties:
+        count: {type: integer, minimum: 1, title: How many to publish}
+    default: {count: 2}
+
+  - id: report
+    kind: facet
+    if: approval.approved
+    template: facet-report/Report.tsx
+    formats: [html, pdf]
+    data:
+      title: Nightly settlement
+      rows:
+        $cel: "[{'country': 'KE', 'messages': 12, 'open': approval.count}, {'country': 'ZW', 'messages': 370, 'open': 3}]"
+    cel: size(files) == 2
+
+  - id: preview
+    kind: facet
+    if: approval.approved
+    mode: runtime
+    runtime: clicky-ui
+    template: facet-report/Report.tsx
+    format: html
+    data:
+      title: Nightly settlement (browser export)
+      rows: [{country: KE, messages: 12, open: 1}]
+    cel: has(files.html)

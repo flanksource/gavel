@@ -105,11 +105,12 @@ func (r *Runner) openTraceHost() error {
 // closeTraces stops the run- and file-scope captures after every file's
 // teardown, so a service stopping is still traced, reads the --profile
 // samples, then closes a host the runner opened itself, copies its store to
-// TraceArchive and prunes old runs' stores. A later call does nothing.
+// TraceArchive and prunes old runs' stores, record stores included. A later
+// call does nothing.
 func (r *Runner) closeTraces() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	errs := []error{r.finishProfile(ctx)}
+	errs := []error{r.finishProfile(ctx), r.pruneRecords()}
 	if r.traceHost == nil {
 		return errors.Join(errs...)
 	}

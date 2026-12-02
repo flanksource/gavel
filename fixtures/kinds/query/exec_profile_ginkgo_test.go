@@ -1,0 +1,94 @@
+package query_test
+
+import (
+	"path/filepath"
+
+	"github.com/flanksource/clicky/task"
+	cdbexec "github.com/flanksource/commons-db/query/providers/exec"
+	"github.com/flanksource/commons/properties"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/flanksource/gavel/fixtures"
+)
+
+// execProfile is a stored profile whose provider prints two rows and needs no connection.
+const execProfile = `profile: p
+provider:
+  type: exec
+  options:
+    command: printf
+    args: ['[{"name":"a"},{"name":"b"}]']
+`
+
+const execRows = `
+kind: Fixture
+steps:
+  - id: rows
+    kind: query
+    query: {profile: p}
+    cel: rowCount == 2 && rows[0].name == 'a' && rows[1].name == 'b' && size(connection) == 0
+`
+
+var _ = Describe("query kind with a connection-less stored profile", func() {
+	It("runs an exec profile in a fixture that declares no connections", func() {
+		GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir())
+		dir := GinkgoT().TempDir()
+		writeFile(filepath.Join(dir, ".profiles", "p.yaml"), execProfile)
+
+		result := runYAML(dir, execRows, fixtures.RunOptions{})
+
+		Expect(result.Status).To(Equal(task.StatusPASS), result.Error+result.CELTrace)
+	})
+
+	It("refuses an exec profile when the host opts out with -P query.exec.enabled=false", func() {
+		properties.Set(cdbexec.EnabledProperty, "false")
+		DeferCleanup(properties.Set, cdbexec.EnabledProperty, "true")
+		GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir())
+		dir := GinkgoT().TempDir()
+		writeFile(filepath.Join(dir, ".profiles", "p.yaml"), execProfile)
+
+		result := runYAML(dir, execRows, fixtures.RunOptions{})
+
+		Expect(result.Status).ToNot(Equal(task.StatusPASS))
+		Expect(result.Error).To(ContainSubstring(cdbexec.EnabledProperty))
+	})
+
+	It("does not hand a non-SQL provider the fixture's declared default connection", func() {
+		dir, _ := fixtureDir()
+		writeFile(filepath.Join(dir, ".profiles", "p.yaml"), execProfile)
+
+		result := runYAML(dir, "connections: [lab]\n"+execRows, fixtures.RunOptions{})
+
+		Expect(result.Status).To(Equal(task.StatusPASS), result.Error+result.CELTrace)
+	})
+
+	It("still needs a connection for SQL text", func() {
+		GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir())
+
+		result := runYAML(GinkgoT().TempDir(), "kind: Fixture\nsteps:\n  - {id: sql, kind: query, query: SELECT 1}\n", fixtures.RunOptions{})
+
+		Expect(result.Status).ToNot(Equal(task.StatusPASS))
+		Expect(result.Error).To(ContainSubstring("no default connection"))
+	})
+
+	It("routes a filter. param to the profile's column filter instead of declaring it as a param", func() {
+		dir, _ := fixtureDir()
+		writeFile(filepath.Join(dir, ".profiles", "by-policy.yaml"), `profile: by-policy
+query: SELECT guid, policy FROM activities ORDER BY guid
+columns: [{name: guid, type: string}, {name: policy, type: string}]
+`)
+
+		result := runYAML(dir, `
+kind: Fixture
+steps:
+  - id: p2
+    kind: query
+    connection: connection://lab
+    query: {profile: by-policy, params: {filter.policy: P2}}
+    cel: rowCount == 1 && row.guid == 'a3'
+`, fixtures.RunOptions{})
+
+		Expect(result.Status).To(Equal(task.StatusPASS), result.Error+result.CELTrace)
+	})
+})

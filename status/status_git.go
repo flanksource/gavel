@@ -10,27 +10,28 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	rpchttp "github.com/flanksource/clicky/rpc/http"
-	"github.com/flanksource/gavel/utils"
+	"github.com/flanksource/commons-db/git"
+	"github.com/flanksource/gavel/internal/linecounts"
 	"github.com/flanksource/gavel/verify"
 )
 
-// withGitConfig prefixes args with the global git options in gitArgs.
-func withGitConfig(gitArgs []string, args ...string) []string {
-	return append(append(make([]string, 0, len(gitArgs)+len(args)), gitArgs...), args...)
+// gitCommand is git run in workDir with opts' global options before args and
+// its extra environment.
+func gitCommand(ctx context.Context, workDir string, opts Options, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", append(append(make([]string, 0, len(opts.GitConfig)+len(args)), opts.GitConfig...), args...)...)
+	cmd.Dir = workDir
+	if len(opts.GitEnv) > 0 {
+		cmd.Env = append(os.Environ(), opts.GitEnv...)
+	}
+	return cmd
 }
 
-func runGitStatus(ctx context.Context, workDir string, gitConfig []string, expandUntracked bool) ([]byte, error) {
+func runGitStatus(ctx context.Context, workDir string, opts Options) ([]byte, error) {
 	stopGit := rpchttp.Track(ctx, "git")
 	defer stopGit()
-	args := withGitConfig(gitConfig, "status", "--porcelain=v1", "-z")
-	if expandUntracked {
-		args = append(args, "--untracked-files=all")
-	}
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = workDir
+	cmd := gitCommand(ctx, workDir, opts, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -40,12 +41,10 @@ func runGitStatus(ctx context.Context, workDir string, gitConfig []string, expan
 	return out, nil
 }
 
-func currentBranch(ctx context.Context, workDir string, gitConfig []string) (string, error) {
+func currentBranch(ctx context.Context, workDir string, opts Options) (string, error) {
 	stopGit := rpchttp.Track(ctx, "git")
 	defer stopGit()
-	cmd := exec.CommandContext(ctx, "git", withGitConfig(gitConfig, "rev-parse", "--abbrev-ref", "HEAD")...)
-	cmd.Dir = workDir
-	out, err := cmd.Output()
+	out, err := gitCommand(ctx, workDir, opts, "rev-parse", "--abbrev-ref", "HEAD").Output()
 	if err != nil {
 		// No HEAD yet (fresh repo) or other transient state — report blank.
 		return "", nil
@@ -130,22 +129,18 @@ func filterByFolder(files []FileStatus, prefix string) []FileStatus {
 // modifications. Staged files are kept regardless: what status shows then
 // matches what `gavel commit` will commit, and a manually `git add`-ed ignored
 // file stays visible. A !-negation in Git's ignore rules re-includes a path.
-func filterGitIgnored(files []FileStatus, workDir string) ([]FileStatus, error) {
-	paths := make([]string, len(files))
+func filterGitIgnored(ctx context.Context, files []FileStatus, workDir string) ([]FileStatus, error) {
+	paths := make([]git.VisibilityPath, len(files))
 	for i, f := range files {
-		paths[i] = filepath.Join(workDir, f.Path)
+		paths[i] = git.VisibilityPath{Path: f.Path}
 	}
-	ignored, err := utils.GitIgnoredPaths(paths, workDir)
+	visibility, err := git.CheckVisibility(ctx, git.VisibilityOptions{Directory: workDir, Paths: paths, IgnoreIndex: true})
 	if err != nil {
 		return nil, fmt.Errorf("check ignored project files: %w", err)
 	}
-	if len(ignored) == 0 {
-		return files, nil
-	}
 	out := files[:0]
 	for i, f := range files {
-		_, isIgnored := ignored[paths[i]]
-		if !isIgnored || f.State == StateStaged || f.State == StateBoth || f.State == StateConflict {
+		if visibility[i].Visible || f.State == StateStaged || f.State == StateBoth || f.State == StateConflict {
 			out = append(out, f)
 		}
 	}
@@ -243,14 +238,14 @@ func isConflictPair(staged, work byte) bool {
 }
 
 // enrichWithLineCounts fills in Adds/Dels for each FileStatus by combining
-// staged and unstaged numstat output, and by counting lines of any untracked
-// file directly (git numstat does not report untracked content).
-func enrichWithLineCounts(ctx context.Context, workDir string, gitConfig []string, files []FileStatus) error {
-	staged, err := numstat(ctx, workDir, gitConfig, true)
+// staged and unstaged numstat output, and by counting untracked text directly.
+// Binary files and non-SLOC assets retain their status without line counts.
+func enrichWithLineCounts(ctx context.Context, workDir string, opts Options, files []FileStatus) error {
+	staged, err := numstat(ctx, workDir, opts, true)
 	if err != nil {
 		return err
 	}
-	unstaged, err := numstat(ctx, workDir, gitConfig, false)
+	unstaged, err := numstat(ctx, workDir, opts, false)
 	if err != nil {
 		return err
 	}
@@ -258,6 +253,9 @@ func enrichWithLineCounts(ctx context.Context, workDir string, gitConfig []strin
 	for i := range files {
 		f := &files[i]
 		key := f.Path
+		if !linecounts.Supported(key) || staged[key].binary || unstaged[key].binary {
+			continue
+		}
 		if s, ok := staged[key]; ok {
 			f.Adds += s.adds
 			f.Dels += s.dels
@@ -268,27 +266,30 @@ func enrichWithLineCounts(ctx context.Context, workDir string, gitConfig []strin
 		}
 		if f.State == StateUntracked && f.Adds == 0 && f.Dels == 0 {
 			stopFile := rpchttp.Track(ctx, "file")
-			f.Adds = countFileLines(filepath.Join(workDir, f.Path))
+			f.Adds, err = countFileLines(filepath.Join(workDir, f.Path))
 			stopFile()
+			if err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
 type numstatEntry struct {
-	adds int
-	dels int
+	adds   int
+	dels   int
+	binary bool
 }
 
-func numstat(ctx context.Context, workDir string, gitConfig []string, cached bool) (map[string]numstatEntry, error) {
-	args := withGitConfig(gitConfig, "diff", "--numstat", "-z", "--find-renames")
+func numstat(ctx context.Context, workDir string, opts Options, cached bool) (map[string]numstatEntry, error) {
+	args := []string{"diff", "--numstat", "-z", "--find-renames"}
 	if cached {
 		args = append(args, "--cached")
 	}
 	stopGit := rpchttp.Track(ctx, "git")
 	defer stopGit()
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = workDir
+	cmd := gitCommand(ctx, workDir, opts, args...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -315,7 +316,7 @@ func numstat(ctx context.Context, workDir string, gitConfig []string, cached boo
 			i++
 			path = records[i]
 		}
-		result[path] = numstatEntry{adds: adds, dels: dels}
+		result[path] = numstatEntry{adds: adds, dels: dels, binary: fields[0] == "-" || fields[1] == "-"}
 	}
 	return result, nil
 }
@@ -334,19 +335,26 @@ func parseNumstatCount(s string) int {
 	return n
 }
 
-func countFileLines(path string) int {
+func countFileLines(path string) (int, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return 0, fmt.Errorf("stat untracked file %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return 0, nil
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return 0
+		return 0, fmt.Errorf("read untracked file %s: %w", path, err)
 	}
-	if len(data) == 0 {
-		return 0
+	if len(data) == 0 || bytes.IndexByte(data, 0) >= 0 {
+		return 0, nil
 	}
-	n := strings.Count(string(data), "\n")
-	if !strings.HasSuffix(string(data), "\n") {
+	n := bytes.Count(data, []byte{'\n'})
+	if data[len(data)-1] != '\n' {
 		n++
 	}
-	return n
+	return n, nil
 }
 
 // enrichWithModTime stats each file's working-tree path and records the
@@ -363,25 +371,6 @@ func enrichWithModTime(workDir string, files []FileStatus) {
 			continue
 		}
 		f.ModifiedAt = info.ModTime()
-	}
-}
-
-// HumanAge returns a Starship-style relative age ("3m", "5h", "2d") for the
-// given duration. Returns "" for zero or negative durations so callers can
-// skip rendering when ModifiedAt is unavailable.
-func HumanAge(d time.Duration) string {
-	if d <= 0 {
-		return ""
-	}
-	switch {
-	case d < time.Minute:
-		return fmt.Sprintf("%ds", int(d.Seconds()))
-	case d < time.Hour:
-		return fmt.Sprintf("%dm", int(d.Minutes()))
-	case d < 24*time.Hour:
-		return fmt.Sprintf("%dh", int(d.Hours()))
-	default:
-		return fmt.Sprintf("%dd", int(d.Hours()/24))
 	}
 }
 

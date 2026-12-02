@@ -7,7 +7,16 @@ import (
 	"maps"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+
+	"github.com/flanksource/gavel/fixtures/records"
 )
+
+// recordsStoreName is a record store's name.
+var recordsStoreName = map[string]any{"type": "string", "pattern": `^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`}
+
+// recordsThreshold is a records threshold: a row count, 0 or -1.
+var recordsThreshold = map[string]any{"type": "integer", "minimum": records.NeverRecord,
+	"description": "How many rows a result reaches before it is recorded into the record store rather than kept as rows: 0 records every result, -1 none."}
 
 // validateKindConfig checks a step's config against its kind's JSON schema.
 func validateKindConfig(kind Kind, config json.RawMessage) error {
@@ -82,11 +91,14 @@ func stepEnvelopeProperties(traces map[string]any) map[string]any {
 		"traces":          traces,
 		"id":              map[string]any{"type": "string", "description": "Step id; later steps read its outputs as steps.<id>."},
 		"name":            map[string]any{"type": "string"},
+		"if":              map[string]any{"type": "string", "description": "CEL gate over env, steps and earlier steps' outputs by id; false skips the step."},
 		"cel":             map[string]any{"type": "string", "description": "CEL verdict over the step's outputs, env and steps."},
 		"export":          map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": `Env vars for later steps: NAME: "{{.outputs.x}}"; "*" exports a map; "" suppresses a kind default.`},
 		"override":        map[string]any{"type": "boolean", "description": "Allow re-exporting a name an earlier step exported."},
 		"background":      map[string]any{"type": "boolean", "description": "Run for the rest of the fixture; the verdict is collected at teardown."},
 		"continueOnError": map[string]any{"type": "boolean", "description": "Report this step's failure without skipping the steps after it, which do not depend on it."},
+		"foreach":         map[string]any{"type": "string", "minLength": 1, "description": "CEL list (over env, steps and earlier steps' outputs by id) the step runs once per item of, each a child node: its templates and CEL read the item as `item` and its 0-based position as `index`. Every item runs; the step fails if any did. Its outputs are {items: [each item's outputs], count}."},
+		"concurrency":     map[string]any{"type": "integer", "minimum": 1, "description": "How many foreach items run at once (default 1)."},
 		"wait":            WaitPolicySchema(),
 		"retry":           RetryPolicySchema(),
 		"timeout":         durationSchema,
@@ -128,9 +140,27 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 			"name":     map[string]any{"type": "string"},
 			"defaults": defaults,
 			"setup":    map[string]any{"type": "object", "description": "Same as the markdown front-matter setup:."},
+			"params":   map[string]any{"type": "object", "description": "JSON Schema of the run parameters, asked as a leading `params` form step unless --param/--params satisfy it."},
 			"env":      map[string]any{"type": "object", "additionalProperties": map[string]any{"type": []string{"string", "number", "boolean"}}},
 			"traces":   traces,
-			"steps":    map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"oneOf": branches}},
+			"connections": map[string]any{
+				"description": "The fixture's connections: a list of default references (one per connection type), or a map of named connections, each a reference or an inline connection spec. `records` is reserved for the record store.",
+				"oneOf": []any{
+					map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1}},
+					map[string]any{"type": "object", "propertyNames": map[string]any{"not": map[string]any{"const": records.ConnectionName}},
+						"additionalProperties": map[string]any{"oneOf": []any{map[string]any{"type": "string", "minLength": 1}, map[string]any{"type": "object"}}}},
+				},
+			},
+			"records": map[string]any{
+				"description": "The record store the query steps record their rows into: a name (.gavel/records/<name>, reopened by every run, each run its own stream; unset records into the run's own store, and `gavel fixtures --records` overrides it), or {name, threshold}. threshold is how many rows a step's result reaches before it is recorded rather than kept as rows: default 100 (-P records.threshold), 0 records every result, -1 none.",
+				"oneOf": []any{
+					recordsStoreName,
+					map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+						"name": recordsStoreName, "threshold": recordsThreshold,
+					}},
+				},
+			},
+			"steps": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"oneOf": branches}},
 		},
 	}, nil
 }
@@ -158,6 +188,14 @@ func stepBranchSchema(name string, raw json.RawMessage, traces map[string]any) (
 		if value, ok := config[key]; ok {
 			branch[key] = value
 		}
+	}
+	if name == "exec" {
+		branch["required"] = required[1:]
+		constraints, _ := branch["allOf"].([]any)
+		branch["allOf"] = append(constraints, map[string]any{"anyOf": []any{
+			map[string]any{"required": []string{"kind"}},
+			map[string]any{"required": []string{"exec"}},
+		}})
 	}
 	if branch["definitions"] != nil || branch["$defs"] != nil {
 		branch["$id"] = "kind://" + name + ".json"

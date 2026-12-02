@@ -23,6 +23,16 @@ func TestFixturesHelpIncludesArgumentAndFlagReference(t *testing.T) {
 		"USAGE",
 		"ARGUMENTS",
 		"fixture-files",
+		"YAML, JSON, and Markdown",
+		"TYPED FIXTURES",
+		"kind: Fixture",
+		"FIXTURE SCHEMA",
+		".document.properties.steps.items.oneOf",
+		"QUERY STEPS",
+		"filter.<column>",
+		"records.threshold",
+		"has_alt_screen(s)",
+		"YAML(stdout)",
 		"daemon:",
 		"{{.port}}",
 		"ai:",
@@ -55,7 +65,7 @@ func TestFixturesHelpIncludesArgumentAndFlagReference(t *testing.T) {
 		"has_color(s)",
 		"SETUP",
 		"setup:",
-		"file-level front-matter only",
+		"top-level fixture setting",
 		"uncommitted: clone",
 		"ignored: clone",
 		"$SETUP_DIR",
@@ -67,15 +77,9 @@ func TestFixturesHelpIncludesArgumentAndFlagReference(t *testing.T) {
 		"--show-stderr",
 		"--update-golden",
 		"--schema",
-		"FLAGS",
-		"--update-golden",
-		"--show-passed",
-		"--show-stdout",
-		"--show-stderr",
-		"--schema",
-		"GLOBAL FLAGS",
+		"Command flags",
 		"--cwd",
-		"-v, --loglevel",
+		globalHelpHint,
 	} {
 		if !strings.Contains(help, want) {
 			t.Fatalf("fixtures help missing %q:\n%s", want, help)
@@ -96,7 +100,7 @@ func TestFixturesSchemaDocumentIncludesRunnerSchemas(t *testing.T) {
 		t.Fatalf("unexpected help command: %#v", help["command"])
 	}
 	helpText := help["text"].(string)
-	for _, want := range []string{"FORMAT 4: TEST / LINT STEPS", "CEL VALIDATION", "CWD RESOLUTION"} {
+	for _, want := range []string{"TYPED FIXTURES", "FIXTURE SCHEMA", "QUERY STEPS", "FORMAT 4: TEST / LINT STEPS", "CEL VALIDATION", "CWD RESOLUTION"} {
 		if !strings.Contains(helpText, want) {
 			t.Fatalf("schema help text missing %q:\n%s", want, helpText)
 		}

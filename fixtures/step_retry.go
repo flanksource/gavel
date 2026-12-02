@@ -30,6 +30,9 @@ type retrier struct {
 	vars   func(outcome StepOutcome, err error) map[string]any
 	clock  stepClock
 	rand   func() float64
+	// report is what an attempt's snapshot carries of its outputs
+	// (reportOutputs); nil carries them whole.
+	report func(outputs map[string]any) map[string]any
 }
 
 func (r retrier) run(ctx context.Context, execute func(context.Context) (StepOutcome, error)) (StepOutcome, []AttemptReport) {
@@ -49,6 +52,9 @@ func (r retrier) run(ctx context.Context, execute func(context.Context) (StepOut
 			recorded.Metadata = map[string]any{}
 		}
 		recorded.Metadata["outputs"] = outcome.Outputs
+		if r.report != nil {
+			recorded.Metadata["outputs"] = r.report(outcome.Outputs)
+		}
 		var snapshotErr error
 		report.Result, snapshotErr = snapshotAttempt(recorded)
 		if snapshotErr != nil {

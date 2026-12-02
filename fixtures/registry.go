@@ -5,6 +5,8 @@ import (
 	"fmt"
 
 	"github.com/flanksource/captain/pkg/api"
+	dbcontext "github.com/flanksource/commons-db/context"
+	"github.com/flanksource/commons-db/query/profilestore"
 
 	"github.com/flanksource/gavel/processruntime"
 )
@@ -85,6 +87,36 @@ type RunOptions struct {
 	// this node runs in: one per fixture file (Runner) or per RunNodes call.
 	// RunNode given none runs the node as a fixture of its own.
 	Scope *StepScope `json:"-" yaml:"-"`
+
+	// Prompter answers `form` steps, including the form a fixture's `params:`
+	// lowers to. Nil means no interactive surface: a form that must ask fails.
+	Prompter Prompter `json:"-" yaml:"-"`
+	// RunID is the Owner of the prompts this run's form steps raise.
+	RunID string
+	// Params are values supplied up front (--param/--params, a UI start
+	// request) for the fixture's `params:` form; satisfying values skip it.
+	Params map[string]any `json:"-" yaml:"-"`
+	// Resume restarts the run at Resume.FromStep, reusing the earlier steps'
+	// prior results instead of running them. Nil runs every step.
+	Resume *Resume `json:"resume,omitempty" yaml:"-"`
+	// Connections resolves connection references ahead of gavel's layered
+	// connection store, so a host (oipa-cli serve) can supply its catalog.
+	Connections dbcontext.ConnectionResolver `json:"-" yaml:"-"`
+	// Profiles is the host's query-profile store, layered under the
+	// fixture directory's `.profiles/` and the user's gavel profiles.
+	Profiles profilestore.Store `json:"-" yaml:"-"`
+	// Records names the record store query steps record into, over the
+	// fixture's own `records:` (`gavel fixtures --records`); empty keeps it.
+	Records string `json:"records,omitempty"`
+	// RecordsRun is the run id the run's record streams are named by, shared
+	// by every file of a run; empty mints one per fixture scope.
+	RecordsRun string `json:"recordsRun,omitempty"`
+	// FacetRuntime overrides every step's `runtime:` selector (`gavel
+	// fixtures --facet-runtime`); empty keeps each step's own.
+	FacetRuntime string `json:"facetRuntime,omitempty"`
+	// PageExporter renders pages in the host's page runtime, for `kind: facet`
+	// steps in `mode: runtime`; nil fails such a step.
+	PageExporter PageExporter `json:"-" yaml:"-"`
 }
 
 // OutputMode controls when captured command output is shown in rendered

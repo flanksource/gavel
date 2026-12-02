@@ -2,6 +2,7 @@ package outline
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	. "github.com/onsi/gomega"
@@ -62,7 +63,7 @@ touch ` + sentinel + `
 	// so pruning has to key off the nested checkout, not the repo .gitignore.
 	It("skips fixtures under gitignored dirs and nested checkouts", func() {
 		workDir := GinkgoT().TempDir()
-		Expect(os.MkdirAll(filepath.Join(workDir, ".git"), 0o700)).To(Succeed())
+		Expect(exec.Command("git", "-C", workDir, "init", "-q").Run()).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(workDir, ".gitignore"), []byte("node_modules/\n"), 0o600)).To(Succeed())
 
 		body := []byte("# Suite\n\n```bash\necho ok\n```\n")

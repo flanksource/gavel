@@ -13,12 +13,22 @@ func fixturesSchemaHelpDocument(cmd *cobra.Command) map[string]any {
 		"command": "gavel fixtures --help",
 		"text":    stripANSI(fixturesHelp(cmd).ANSI()),
 		"sections": []map[string]any{
-			helpSection("Usage", "Run fixture-based tests from markdown tables and command blocks.", []string{
+			helpSection("Usage", cmd.Short+".", []string{
 				"gavel fixtures [flags] <fixture-file-or-glob> [fixture-file-or-glob...]",
 			}),
-			helpSection("Arguments", "One or more markdown fixture files or doublestar glob patterns. Quote globs when Gavel should expand them.", []string{
+			helpSection("Arguments", "Pass YAML, JSON, or Markdown fixture files or quoted doublestar globs.", []string{
 				"gavel fixtures tests.md",
-				"gavel fixtures 'fixtures/**/*.md'",
+				"gavel fixtures 'fixtures/**/*.fixture.yaml'",
+			}),
+			helpSection("Typed fixtures", "YAML and JSON documents use kind: Fixture and ordered steps. Specify kind on each step, or use exec to infer kind: exec.", []string{
+				"gavel fixtures outline checks.fixture.yaml",
+			}),
+			helpSection("Fixture schema", "Extract .document for typed fixtures, .frontmatter for Markdown frontmatter, or .fences.<kind>.schema for Markdown fence config. The document schema includes a branch for each registered step kind.", []string{
+				"gavel fixtures --schema | jq '.document' > fixture-document.schema.json",
+				fixtureQuerySchemaCommand,
+			}),
+			helpSection("Query steps", "Use kind: query or a Markdown table row with a Query cell. Typed steps accept query text, inline profiles, or stored profile references, and can set columns, filters, and a recording threshold.", []string{
+				fixtureQueryHelpExample,
 			}),
 			helpSection("File structure", "Optional YAML frontmatter configures file-wide defaults.", []string{
 				"build: go build -o myapp",
@@ -45,9 +55,15 @@ func fixturesSchemaHelpDocument(cmd *cobra.Command) map[string]any {
 			helpSection("Supported languages", "Executable code fences include bash, sh, shell, python, javascript, typescript, powershell, and go.", []string{
 				"```bash exitCode=1 timeout=30\nexit 1\n```",
 			}),
-			helpSection("CEL validation", "CEL expressions must evaluate to true and can inspect stdout, stderr, exitCode, json, ansi, expectations, and fixture paths.", []string{
+			helpSection("CEL validation", "Assertions pass when true. Typed steps can read their kind's outputs, env, and earlier step outputs by id. A $cel config value returns its result with its CEL type.", []string{
 				`stdout.contains("hello") && exitCode == 0`,
-				`json.score >= 80`,
+				`rows.exists(r, r.status == "ready")`,
+			}),
+			helpSection("CEL functions", "Standard CEL functions and macros are available alongside gomplate extensions and Gavel's ANSI helpers.", []string{
+				`has(json.version)`,
+				`stdout.JSON().status == "ready"`,
+				`YAML(stdout).status == "ready"`,
+				`has_alt_screen(stdout)`,
 			}),
 			helpSection("Template variables", "`exec`, `daemon`, `build`, `args`, and `cwd` support shell-style variables and Go template syntax.", []string{
 				"daemon: go run ./server --port {{.port}}",

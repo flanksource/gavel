@@ -257,12 +257,11 @@ func gavelMCPFormatIgnoredParams() []string {
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == fixtures.WorkerCommand {
-		output := os.NewFile(3, "fixture-worker-protocol")
-		if output == nil {
-			fmt.Fprintln(os.Stderr, "fixture worker protocol descriptor is missing")
-			os.Exit(1)
+		wio, err := fixtures.WorkerProcessIO()
+		if err == nil {
+			err = fixtures.RunWorker(wio)
 		}
-		if err := fixtures.RunWorker(os.Stdin, output); err != nil {
+		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -281,6 +280,10 @@ func execute() int {
 	// Commands register in init() across files, so the tree is only complete
 	// here: wire --interactive (argument forms) over all of it.
 	extensions.CobraExtensions(rootCmd).Interactive()
+	if err := registerFixtureParamFlags(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	err := rootCmd.Execute()
 	flushCommandTelemetry(err)
 	if err != nil {

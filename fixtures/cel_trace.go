@@ -10,8 +10,11 @@ import (
 	celast "cel.dev/cel-go/common/ast"
 	"cel.dev/cel-go/common/operators"
 	"cel.dev/cel-go/common/types/ref"
+	"cel.dev/cel-go/common/types/traits"
 	commonsContext "github.com/flanksource/commons/context"
 	"github.com/flanksource/gomplate/v4"
+
+	"github.com/flanksource/gavel/fixtures/records"
 )
 
 type celFailureKind int
@@ -206,7 +209,19 @@ func fillRunes(values []rune, value rune) {
 	}
 }
 
+// formatCELTraceValue renders one value an expression saw. A list or map is
+// its size alone, and a recorded step's rows their kind and count: copying
+// and printing a whole collection on every false cel, if or wait poll is what
+// a large result cannot afford, and the size is what the trace has room for.
 func formatCELTraceValue(value ref.Val) string {
+	switch collection := value.(type) {
+	case *records.Rows:
+		return collection.String()
+	case traits.Lister:
+		return fmt.Sprintf("list(size=%v)", collection.Size())
+	case traits.Mapper:
+		return fmt.Sprintf("map(size=%v)", collection.Size())
+	}
 	var rendered string
 	switch native := value.Value().(type) {
 	case string:

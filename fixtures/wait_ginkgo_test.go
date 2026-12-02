@@ -145,11 +145,11 @@ var _ = Describe("waiter", func() {
 
 	It("names failWhen as the deciding expression when it cannot be evaluated", func() {
 		statuses = []string{"running"}
-		report, _ := newWaiter(WaitPolicy{Until: "status == 'done'", FailWhen: "missing.field == 'x'",
+		report, _ := newWaiter(WaitPolicy{Until: "status == 'done'", FailWhen: "int('x') == 1",
 			Interval: dur(time.Second), Timeout: dur(time.Minute)}).run(context.Background())
 
-		Expect([]string{report.Outcome, report.Expression}).To(Equal([]string{WaitFailed, "missing.field == 'x'"}))
-		Expect(report.Error).To(ContainSubstring("wait failWhen missing.field"))
+		Expect([]string{report.Outcome, report.Expression}).To(Equal([]string{WaitFailed, "int('x') == 1"}))
+		Expect(report.Error).To(ContainSubstring("wait failWhen int('x') == 1"))
 	})
 
 	It("times out at the deadline carrying the last observed outputs", func() {
@@ -196,11 +196,11 @@ var _ = Describe("waiter", func() {
 
 	It("fails loudly when the until expression cannot be evaluated", func() {
 		statuses = []string{"running"}
-		report, _ := newWaiter(WaitPolicy{Until: "missing.field == 'x'", Interval: dur(time.Second),
+		report, _ := newWaiter(WaitPolicy{Until: "int('x') == 1", Interval: dur(time.Second),
 			Timeout: dur(time.Minute)}).run(context.Background())
 
-		Expect([]string{report.Outcome, report.Expression}).To(Equal([]string{WaitFailed, "missing.field == 'x'"}))
-		Expect(report.Error).To(ContainSubstring("missing.field"))
+		Expect([]string{report.Outcome, report.Expression}).To(Equal([]string{WaitFailed, "int('x') == 1"}))
+		Expect(report.Error).To(ContainSubstring("int('x') == 1"))
 	})
 
 	It("retains the terminal trace when the CEL evaluator supplies one with an error", func() {
