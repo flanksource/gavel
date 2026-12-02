@@ -124,8 +124,8 @@ created from the runner image. The environment is deleted once the job exits or 
   no actor runs that are no longer their organization's (an old size or an old base template),
   or whose organization gavel no longer has. Substrate's access policy must let serve's identity
   list the atespace's actors and templates for this.
-- **Sticky sandboxes.** An organization admin creates a sticky sandbox, by name, on the Usage and
-  budgets page (`POST /api/sticky-sandboxes`): an environment, `gavel-sandbox-<id>`, created from
+- **Sticky sandboxes.** An organization admin creates a sticky sandbox, by name, on the Sandboxes
+  page of its settings (`POST /api/sticky-sandboxes`): an environment, `gavel-sandbox-<id>`, created from
   the organization's template and kept running, outside the `gavel-run-` sweep. A member starting
   a project's test or lint can pick one (`sandbox` in the action); the run then opens it instead
   of creating an environment, and leaves it running. Which projects share one is up to the
@@ -159,12 +159,16 @@ created from the runner image. The environment is deleted once the job exits or 
   <image@sha256:…>`, which sets the image they run and their volumes.
   `--sandbox-image` is refused, since env creates no environment from an image of its own.
 - **Organization templates and sizes.** Each organization's runs, jobs and agent runs alike, are
-  created from its own copy of `--substrate-template`, `gavel-org-<organization>-<hash>`, which
+  created from its own copy of `--substrate-template`, `gavel-<gavel name>-<organization>-<hash>`, which
   gavel makes on the organization's first run. The copy runs what the base template runs at the
   organization's size, the CPU and memory substrate books on a worker and holds each environment
-  to: the size a platform admin set for the organization on the platform dashboard, else
-  `--substrate-cpu` and `--substrate-memory` (chart `sandbox.substrate.size.cpu` and `.memory`),
-  else the base template's own. A copy builds no golden snapshot, so a run starts at once from
+  to: the size set for the organization, else `--substrate-cpu` and `--substrate-memory` (chart
+  `sandbox.substrate.size.cpu` and `.memory`), else the base template's own. A platform admin sets
+  any organization's size on the platform dashboard; an organization admin sets their own on the
+  Sandboxes page of its settings (`PUT /api/sandbox-size`), up to `--substrate-max-cpu` and
+  `--substrate-max-memory` (chart `sandbox.substrate.maxSize`; empty caps nothing), and serve
+  refuses a default above them. A new size rebuilds the organization's sticky sandboxes, their
+  caches empty, before their next run. A copy builds no golden snapshot, so a run starts at once from
   the image, even right after its template was made. A template can't change, so the hash names
   the base template's UID and the size: registering the runner's next image under the same name,
   or a new size, gives each organization a new template on its next run, and the sweep deletes
