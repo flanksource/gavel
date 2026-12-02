@@ -108,6 +108,16 @@ spec:
             - {{ .memory | quote }}
             {{- end }}
             {{- end }}
+            {{- with .maxSize }}
+            {{- if .cpu }}
+            - --substrate-max-cpu
+            - {{ .cpu | quote }}
+            {{- end }}
+            {{- if .memory }}
+            - --substrate-max-memory
+            - {{ .memory | quote }}
+            {{- end }}
+            {{- end }}
             {{- range .egress }}
             - --substrate-egress
             - {{ . | quote }}

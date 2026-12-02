@@ -411,6 +411,16 @@ func TestChartSizesEachOrganizationsSubstrateEnvironments(t *testing.T) {
 	assert.Contains(t, args, " --substrate-cpu 500m --substrate-memory 2Gi")
 }
 
+func TestChartCapsTheSizeOrganizationAdminsSet(t *testing.T) {
+	requireHelm(t)
+	args := strings.Join(serveContainer(t, render(t, substrateSandbox()...)).Args, " ")
+	assert.NotContains(t, args, "--substrate-max-cpu", "by default organization admins size freely")
+	assert.NotContains(t, args, "--substrate-max-memory")
+
+	args = strings.Join(serveContainer(t, render(t, append(substrateSandbox(), "sandbox.substrate.maxSize.cpu=4", "sandbox.substrate.maxSize.memory=8Gi")...)).Args, " ")
+	assert.Contains(t, args, " --substrate-max-cpu 4 --substrate-max-memory 8Gi")
+}
+
 func TestChartReachesSubstrateInAnotherCluster(t *testing.T) {
 	requireHelm(t)
 	m := render(t, append(substrateSandbox(),

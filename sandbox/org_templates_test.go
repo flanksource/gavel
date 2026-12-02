@@ -256,3 +256,24 @@ func TestTheLongestGavelNameStillGivesADNSLabel(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, got.Name, 63)
 }
+
+func TestAnOrganizationAdminSizesWithinTheMax(t *testing.T) {
+	templates, _, org := newOrgTemplates(t, substrate.Size{})
+	templates.MaxSize = substrate.Size{CPUMillicores: 4000, MemoryBytes: 8 << 30}
+
+	assert.NoError(t, templates.WithinMax(org, substrate.Size{CPUMillicores: 4000, MemoryBytes: 8 << 30}), "the max itself is allowed")
+
+	err := templates.WithinMax(org, substrate.Size{CPUMillicores: 8000, MemoryBytes: 8 << 30})
+	require.ErrorIs(t, err, ErrOrgSizeAboveMax)
+	assert.EqualError(t, err, "set the sandbox size of organization "+org.String()+
+		" to 8 CPU and 8 GiB: above the largest size an organization admin can set, 4 CPU and 8 GiB; a platform admin can set more")
+	assert.ErrorIs(t, templates.WithinMax(org, substrate.Size{CPUMillicores: 500, MemoryBytes: 16 << 30}), ErrOrgSizeAboveMax, "memory is capped too")
+}
+
+func TestWithoutAMaxAnOrganizationAdminSizesFreely(t *testing.T) {
+	templates, _, org := newOrgTemplates(t, substrate.Size{})
+	assert.NoError(t, templates.WithinMax(org, substrate.Size{CPUMillicores: 64000, MemoryBytes: 256 << 30}))
+
+	templates.MaxSize = substrate.Size{CPUMillicores: 4000}
+	assert.NoError(t, templates.WithinMax(org, substrate.Size{CPUMillicores: 4000, MemoryBytes: 256 << 30}), "a max left zero caps nothing")
+}

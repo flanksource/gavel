@@ -178,10 +178,11 @@ func sweepSandbox(ctx context.Context, sweeper sandbox.Sweeper, lifetime time.Du
 }
 
 // orgTemplates gives each organization's runs their own copy of --substrate-template, at
-// --substrate-cpu and --substrate-memory unless a platform admin set the organization's size,
-// running --sandbox-image, the runner of serve's release, when it is set.
+// --substrate-cpu and --substrate-memory unless an admin set the organization's size, which its own
+// admins can't set above --substrate-max-cpu and --substrate-max-memory, running --sandbox-image,
+// the runner of serve's release, when it is set.
 func orgTemplates(opts DashboardOptions, db *gorm.DB) (*sandbox.OrgTemplates, error) {
-	size, err := substrateSize(opts)
+	size, max, err := substrateSizes(opts)
 	if err != nil {
 		return nil, err
 	}
@@ -189,29 +190,40 @@ func orgTemplates(opts DashboardOptions, db *gorm.DB) (*sandbox.OrgTemplates, er
 	if err != nil {
 		return nil, fmt.Errorf("--sandbox substrate: %w", err)
 	}
-	return &sandbox.OrgTemplates{DB: db, Client: client, Atespace: opts.SubstrateAtespace, Base: opts.SubstrateTemplate, Size: size, Image: opts.SandboxImage, Gavel: opts.SubstrateGavelName}, nil
+	return &sandbox.OrgTemplates{DB: db, Client: client, Atespace: opts.SubstrateAtespace, Base: opts.SubstrateTemplate, Size: size, MaxSize: max, Image: opts.SandboxImage, Gavel: opts.SubstrateGavelName}, nil
 }
 
-// substrateSize is --substrate-cpu and --substrate-memory; a flag left empty is zero, which the
-// base template's size fills.
-func substrateSize(opts DashboardOptions) (substrate.Size, error) {
-	var size substrate.Size
+// substrateSizes are the default size, --substrate-cpu and --substrate-memory, and the largest an
+// organization admin can set, --substrate-max-cpu and --substrate-max-memory. A flag left empty is
+// zero: the base template's for the default, no cap for the max. A default above the max is
+// refused, since an organization admin returning to the default would get more than they can set.
+func substrateSizes(opts DashboardOptions) (size, max substrate.Size, err error) {
 	var errs []error
-	if opts.SubstrateCPU != "" {
-		cpu, err := resource.ParseQuantity(opts.SubstrateCPU)
-		if err != nil || cpu.Sign() <= 0 {
-			errs = append(errs, fmt.Errorf("--substrate-cpu must be a positive Kubernetes quantity such as 2 or 500m, got %q", opts.SubstrateCPU))
+	quantity := func(flag, value, example string, milli bool) int64 {
+		if value == "" {
+			return 0
 		}
-		size.CPUMillicores = cpu.MilliValue()
-	}
-	if opts.SubstrateMemory != "" {
-		memory, err := resource.ParseQuantity(opts.SubstrateMemory)
-		if err != nil || memory.Sign() <= 0 {
-			errs = append(errs, fmt.Errorf("--substrate-memory must be a positive Kubernetes quantity such as 4Gi, got %q", opts.SubstrateMemory))
+		parsed, err := resource.ParseQuantity(value)
+		if err != nil || parsed.Sign() <= 0 {
+			errs = append(errs, fmt.Errorf("--%s must be a positive Kubernetes quantity such as %s, got %q", flag, example, value))
 		}
-		size.MemoryBytes = memory.Value()
+		if milli {
+			return parsed.MilliValue()
+		}
+		return parsed.Value()
 	}
-	return size, errors.Join(errs...)
+	size.CPUMillicores = quantity("substrate-cpu", opts.SubstrateCPU, "2 or 500m", true)
+	size.MemoryBytes = quantity("substrate-memory", opts.SubstrateMemory, "4Gi", false)
+	max.CPUMillicores = quantity("substrate-max-cpu", opts.SubstrateMaxCPU, "4 or 500m", true)
+	max.MemoryBytes = quantity("substrate-max-memory", opts.SubstrateMaxMemory, "8Gi", false)
+	above := func(flag, value, maxFlag, maxValue string, amount, cap int64) {
+		if amount > 0 && cap > 0 && amount > cap {
+			errs = append(errs, fmt.Errorf("--%s %q is above --%s %q: an organization's default size must be one its admins could set", flag, value, maxFlag, maxValue))
+		}
+	}
+	above("substrate-cpu", opts.SubstrateCPU, "substrate-max-cpu", opts.SubstrateMaxCPU, size.CPUMillicores, max.CPUMillicores)
+	above("substrate-memory", opts.SubstrateMemory, "substrate-max-memory", opts.SubstrateMaxMemory, size.MemoryBytes, max.MemoryBytes)
+	return size, max, errors.Join(errs...)
 }
 
 // substrateOptions is how the --substrate-* flags reach the substrate jobs and agent runs execute
