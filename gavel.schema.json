@@ -1964,7 +1964,7 @@
             "string",
             "object"
           ],
-          "x-prompt-id": "chat.assistant"
+          "x-prompt-id": ""
         }
       },
       "type": "object"
@@ -2474,7 +2474,7 @@
             "string",
             "object"
           ],
-          "x-prompt-id": "commit.fix"
+          "x-prompt-id": ""
         },
         "gitignore": {
           "description": "Extra ignore globs applied when selecting files to commit. Appended and deduped across layers.",
@@ -2795,7 +2795,7 @@
             "string",
             "object"
           ],
-          "x-prompt-id": "commit.squash"
+          "x-prompt-id": ""
         },
         "summary": {
           "additionalProperties": false,
@@ -3054,7 +3054,7 @@
             "string",
             "object"
           ],
-          "x-prompt-id": "git.initConfig"
+          "x-prompt-id": ""
         }
       },
       "type": "object"
@@ -4562,7 +4562,7 @@
             "string",
             "object"
           ],
-          "x-prompt-id": "pr.review"
+          "x-prompt-id": ""
         },
         "steps": {
           "additionalProperties": {
@@ -6696,7 +6696,7 @@
             "string",
             "object"
           ],
-          "x-prompt-id": "todos.verify"
+          "x-prompt-id": ""
         }
       },
       "type": "object"

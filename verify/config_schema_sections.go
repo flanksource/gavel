@@ -102,8 +102,8 @@ func commitSchema() map[string]any {
 			"message": promptSpecSchema(prompts.CommitMessage,
 				"AI spec for commit-message generation. Model/prompt/budget/effort override the base "+
 					"ai: spec field-wise."),
-			"squash": promptSpecSchema(prompts.CommitSquash, "AI spec for consolidating commit messages with gavel commit --since."),
-			"fix":    promptSpecSchema(prompts.CommitFix, "AI repair settings for commit lint findings. Inherits ai and lint.fix, independently of commit.message."),
+			"squash": promptSpecSchema("", "AI spec for consolidating commit messages with gavel commit --since."),
+			"fix":    promptSpecSchema("", "AI repair settings for commit lint findings. Inherits ai and lint.fix, independently of commit.message."),
 			"grouping": promptSpecSchema(prompts.CommitGrouping,
 				"AI spec for AI commit grouping (`gavel commit -G`) that sorts uncommitted changes into "+
 					"logical commits. The output schema (groups[]+ignore[]) is fixed; the prompt changes "+
@@ -170,7 +170,7 @@ func prSchema() map[string]any {
 		map[string]any{
 			"lifecycle": lifecycleSchema(),
 			"steps":     mapObject("Captain spec overrides for named PR lifecycle steps.", promptSpecSchema("", "Spec overrides for this PR lifecycle step.")),
-			"review":    promptSpecSchema("pr.review", "Read-only review of a PR creation or update."),
+			"review":    promptSpecSchema("", "Read-only review of a PR creation or update."),
 			"content": promptSpecSchema(prompts.PRContent,
 				"AI spec for generating the PR title, body, and branch name."),
 			"fix": promptSpecSchema(prompts.PRFix,
@@ -210,7 +210,7 @@ func todosSchema(specSchema map[string]any) map[string]any {
 				"How many definition-of-done checks run at once (`gavel todos check`, and the verification " +
 					"phase after a bulk triage). Each check runs the TODO's fixture, so an unbounded fan-out " +
 					"over a large selection thrashes the machine. Defaults to 4."),
-			"verify": withRuntimePresetSchema(promptSpecSchema(prompts.TodosVerify, "Acceptance-checklist instructions and grader runtime. Criteria and the native verdict schema are fixed.")),
+			"verify": withRuntimePresetSchema(promptSpecSchema("", "Acceptance-checklist instructions and grader runtime. Criteria and the native verdict schema are fixed.")),
 			"steps": mapObject(
 				"Spec layer for lifecycle steps that are not built in, keyed by step name: a `handoff` step "+
 					"added under todos.lifecycle reads its project configuration from todos.steps.handoff, "+
