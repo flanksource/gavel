@@ -60,6 +60,17 @@ var _ = Describe("vite dev server", func() {
 		Expect(err).To(MatchError(ContainSubstring("--dev: example UI source not found")))
 	})
 
+	It("finds the app in the checkout gavel was built from when run outside any gavel repo", func() {
+		checkout, err := filepath.Abs(filepath.Join("..", "..", "testrunner", "ui"))
+		Expect(err).NotTo(HaveOccurred())
+		cwd, err := os.Getwd()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Chdir(GinkgoT().TempDir())).To(Succeed())
+		DeferCleanup(os.Chdir, cwd)
+
+		Expect(ResolveDir(App{Name: "test-runner UI", Dir: "testrunner/ui"}, "")).To(Equal(checkout))
+	})
+
 	It("answers an unreachable dev server with a 502 naming the app", func() {
 		app := App{Name: "example UI", Dir: "example/ui", Port: closedPort(), Entry: entry}
 		rec := httptest.NewRecorder()
