@@ -2,6 +2,7 @@ package verify
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -89,11 +90,34 @@ func assertSchemaCoversType(t *testing.T, typ reflect.Type, node map[string]any,
 		if deref(elem).Kind() == reflect.Struct {
 			value, ok := node["additionalProperties"].(map[string]any)
 			require.Truef(t, ok, "%s.*: schema map is missing additionalProperties value", path)
-			assertSchemaCoversType(t, elem, value, path+".*")
+			assertSchemaCoversType(t, elem, withKeyedProperties(value, node), path+".*")
 		}
 	default:
 		// scalar leaf — nothing to descend into
 	}
+}
+
+// withKeyedProperties is a map's value schema plus the properties its named
+// keys add: a field documented only for the key it applies to (e.g.
+// lint.linters.tsc.engine) still counts as documented for the map's struct.
+func withKeyedProperties(value, mapNode map[string]any) map[string]any {
+	keyed, _ := mapNode["properties"].(map[string]any)
+	base, _ := value["properties"].(map[string]any)
+	if len(keyed) == 0 || base == nil {
+		return value
+	}
+	props := maps.Clone(base)
+	for _, entry := range keyed {
+		entryProps, _ := entry.(map[string]any)["properties"].(map[string]any)
+		for name, prop := range entryProps {
+			if _, ok := props[name]; !ok {
+				props[name] = prop
+			}
+		}
+	}
+	merged := maps.Clone(value)
+	merged["properties"] = props
+	return merged
 }
 
 func deref(typ reflect.Type) reflect.Type {
