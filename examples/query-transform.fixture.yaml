@@ -1,0 +1,28 @@
+kind: Fixture
+name: Query transform writing one file per row
+# Run: ./.bin/gavel fixtures examples/query-transform.fixture.yaml
+# `bodies` is recorded whatever its size, so its transform streams the rows
+# from the record store a page at a time. Each row's body is written to
+# .tmp/query-transform/<guid>.txt (relative to this file's directory), and the
+# step's outputs become the written paths.
+records: {threshold: 0}
+connections:
+  lab: {type: sqlite, url: "file::memory:"}
+steps:
+  - id: bodies
+    kind: query
+    connection: lab
+    query: >-
+      SELECT guid, body FROM (
+        SELECT 'a1' AS guid, 'first' AS body
+        UNION ALL SELECT 'a2', 'second'
+        UNION ALL SELECT 'a3', 'third')
+      ORDER BY guid
+    transform: write('.tmp/query-transform/' + row.guid + '.txt', row.body)
+    cel: rowCount == 3 && rows.all(p, p.endsWith('.txt')) && row.endsWith('/a1.txt')
+
+  - id: written
+    kind: exec
+    exec: cat
+    args: ["{{index .bodies.rows 1}}"]
+    cel: stdout == 'second'

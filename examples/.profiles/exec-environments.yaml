@@ -1,0 +1,6 @@
+profile: exec-environments
+provider:
+  type: exec
+  options:
+    command: printf
+    args: ['[{"name":"dev","title":"Development"},{"name":"staging","title":"Staging"},{"name":"prod","title":"Production"}]']

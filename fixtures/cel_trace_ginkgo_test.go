@@ -130,7 +130,7 @@ var _ = Describe("fixture CEL failure traces", func() {
 		})
 
 		Expect(result.CELTrace).To(ContainSubstring("int(2)"))
-		Expect(result.CELTrace).To(ContainSubstring("list([1 2])"))
+		Expect(result.CELTrace).To(ContainSubstring("list(size=2)"), "a list renders as its size, never its elements")
 		Expect(result.CELTrace).To(ContainSubstring("int(3)"))
 	})
 

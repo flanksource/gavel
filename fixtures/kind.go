@@ -7,6 +7,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/flanksource/gavel/fixtures/records"
 )
 
 // Kind is one typed fixture step: exec, ai, test, lint, services, todo,
@@ -60,6 +62,23 @@ type FailureCauser interface {
 	FailureCause(outputs map[string]any) string
 }
 
+// OutputReporter is implemented by kinds whose outputs can hold more than a
+// report may carry — a query step's rows, once its record store holds every
+// one of them. ReportOutputs is what of outputs (Execute's, or a wait's last
+// observation) the step's report carries: its detail, its wait and the CEL
+// variables a failure records, of this step and of every later one. CEL and
+// templates keep reading outputs whole; a resumed run reuses only the report.
+type OutputReporter interface {
+	ReportOutputs(outputs map[string]any) map[string]any
+}
+
+// OutputRestorer is implemented by kinds whose report leaves out what a
+// resumed run must rebuild from it: a recorded query step's lazy rows, read
+// again from the store its ref names. A resumed step's outputs pass through it.
+type OutputRestorer interface {
+	RestoreOutputs(step *StepContext, outputs map[string]any) (map[string]any, error)
+}
+
 // BackgroundKind is implemented by kinds that can run for the rest of the
 // fixture (`background: true`) — a page watcher, a long-lived browser. Start
 // returns once the step is running; its verdict is collected at teardown.
@@ -98,16 +117,23 @@ type StepSpec struct {
 	ID         string            `yaml:"id,omitempty" json:"id,omitempty"`
 	Name       string            `yaml:"name,omitempty" json:"name,omitempty"`
 	Kind       string            `yaml:"kind" json:"kind"`
+	If         string            `yaml:"if,omitempty" json:"if,omitempty"` // CEL gate: false skips the step, an error fails it
 	CEL        string            `yaml:"cel,omitempty" json:"cel,omitempty"`
 	Export     map[string]string `yaml:"export,omitempty" json:"export,omitempty"`
 	Override   bool              `yaml:"override,omitempty" json:"override,omitempty"`
 	Background bool              `yaml:"background,omitempty" json:"background,omitempty"`
 	// ContinueOnError reports the step's failure without skipping the steps
 	// after it: they do not depend on it.
-	ContinueOnError bool         `yaml:"continueOnError,omitempty" json:"continueOnError,omitempty"`
-	Wait            *WaitPolicy  `yaml:"wait,omitempty" json:"wait,omitempty"`
-	Retry           *RetryPolicy `yaml:"retry,omitempty" json:"retry,omitempty"`
-	Timeout         *Duration    `yaml:"timeout,omitempty" json:"timeout,omitempty"`
+	ContinueOnError bool `yaml:"continueOnError,omitempty" json:"continueOnError,omitempty"`
+	// Foreach is a CEL list the step runs once per item of, each a child node
+	// whose templates and CEL read it as `item` and its position as `index`;
+	// the step's outputs are then {items, count} (runForeach).
+	Foreach string `yaml:"foreach,omitempty" json:"foreach,omitempty"`
+	// Concurrency is how many foreach items run at once: 0 or 1 one at a time.
+	Concurrency int          `yaml:"concurrency,omitempty" json:"concurrency,omitempty"`
+	Wait        *WaitPolicy  `yaml:"wait,omitempty" json:"wait,omitempty"`
+	Retry       *RetryPolicy `yaml:"retry,omitempty" json:"retry,omitempty"`
+	Timeout     *Duration    `yaml:"timeout,omitempty" json:"timeout,omitempty"`
 	// Traces arms traces around this step, replacing the document's.
 	Traces *TraceSpecs     `yaml:"traces,omitempty" json:"traces,omitempty"`
 	Config json.RawMessage `yaml:"-" json:"config,omitempty"`
@@ -124,7 +150,7 @@ type StepDefaults struct {
 }
 
 // StepSpecKeys are the envelope keys; everything else on a step is Config.
-var StepSpecKeys = []string{"id", "name", "kind", "cel", "export", "override", "background", "continueOnError", "wait", "retry", "timeout", "traces"}
+var StepSpecKeys = []string{"id", "name", "kind", "if", "cel", "export", "override", "background", "continueOnError", "foreach", "concurrency", "wait", "retry", "timeout", "traces"}
 
 // EffectiveTimeout is the step's hard cap: its own `timeout:`, else the
 // document default; nil when neither declares one.
@@ -154,7 +180,9 @@ type StepOutcome struct {
 	Cleanup func(context.Context) error
 }
 
-// StepContext is everything a kind sees when it runs.
+// StepContext is everything a kind sees when it runs, and where it records
+// what the run produced (Stdout, Stderr, SetDetail, SetCommand, Progress): the
+// runner folds that into the step's result whether Execute succeeded or not.
 type StepContext struct {
 	Test    FixtureTest
 	Spec    StepSpec
@@ -162,6 +190,26 @@ type StepContext struct {
 	Scope   *StepScope
 	WorkDir string
 	TmpDir  string
+	// Iteration is the foreach item this context runs; nil outside a foreach.
+	Iteration *Iteration
+	// evidence is the current attempt's record; the runner starts a fresh one
+	// before each Execute.
+	evidence *stepEvidence
+}
+
+// Iteration is one item of a step's foreach: its 0-based position and value,
+// the `index` and `item` roots of its templates and CEL.
+type Iteration struct {
+	Index int
+	Value any
+}
+
+// addTo binds the iteration's roots into vars; a nil iteration binds none.
+func (it *Iteration) addTo(vars map[string]any) map[string]any {
+	if it != nil {
+		vars["item"], vars["index"] = it.Value, it.Index
+	}
+	return vars
 }
 
 // Template renders text as a gomplate template against the fixture scope:
@@ -194,8 +242,12 @@ func (s *StepContext) Environ() []string {
 	return pairs
 }
 
+// vars are the template roots: every completed step's outputs under its id
+// (`{{.approval.x}}`), the test's TemplateVars over them, then the reserved
+// roots env, steps, tmp, fixture and records (`{{.records.run}}`, the run's
+// stream prefix in the record store; absent when the run has no work dir).
 func (s *StepContext) vars() map[string]any {
-	vars := map[string]any{}
+	vars := stepIDRoots(s.Scope)
 	for k, v := range s.Test.TemplateVars {
 		vars[k] = v
 	}
@@ -203,7 +255,33 @@ func (s *StepContext) vars() map[string]any {
 	vars["steps"] = s.Scope.StepOutputs()
 	vars["tmp"] = s.TmpDir
 	vars["fixture"] = map[string]any{"dir": s.Test.SourceDir}
-	return vars
+	if location, err := s.RecordsLocation(); err == nil {
+		vars["records"] = map[string]any{"run": location.Run, "store": location.StoreName()}
+	}
+	return s.Iteration.addTo(vars)
+}
+
+// RecordsLocation is where the fixture's record store lives: the run's work
+// dir, the store `--records` (RunOptions.Records) or the fixture's `records:`
+// names, else the run's own, and the run its steps record as.
+func (s *StepContext) RecordsLocation() (records.Location, error) {
+	name := s.Opts.Records
+	if name == "" {
+		name = s.Test.Records.Name
+	}
+	location := records.Location{WorkDir: s.Opts.WorkDir, Name: name,
+		Run: records.RunName(s.Scope.recordsRunID(s.Opts.RecordsRun), s.Scope.recordsFile)}
+	return location, location.Validate()
+}
+
+// Records is the fixture's record store, opened by the first step that
+// records rows into it or reads them from it.
+func (s *StepContext) Records() (*records.Store, error) {
+	location, err := s.RecordsLocation()
+	if err != nil {
+		return nil, err
+	}
+	return s.Scope.Records(location)
 }
 
 // KindConfig decodes the step's kind-specific config into T.
