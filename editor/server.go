@@ -49,8 +49,6 @@ type LintRun struct {
 	Active []ActiveRun `json:"active"`
 }
 type Server struct {
-	PreviewAssets  fs.FS
-	PreviewLocal   map[string]string
 	previews       *pageruntime.Sessions
 	Comments       http.Handler
 	CommentService func(context.Context) (*comments.Service, error)

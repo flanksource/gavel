@@ -13,29 +13,34 @@ func (s *Server) previewCatalog(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, fmt.Errorf("browser runtime is not started"))
 		return
 	}
-	cache := sessions.Default.Cache
 	if sessions.Pinned != "" {
-		respond(w, map[string]string{"pinnedRuntime": cache.Pinned.Label()}, nil)
+		respond(w, map[string]string{"pinnedRuntime": sessions.Default.Cache.Pinned.Label()}, nil)
 		return
 	}
-	if len(sessions.Installed) > 0 {
-		respond(w, struct {
-			Installed []string `json:"installed"`
-		}{sessions.Installed}, nil)
-		return
-	}
-	metadata, err := cache.Metadata(r.Context(), preview.MetadataRequest{Name: "@flanksource/facet", Refresh: r.URL.Query().Has("refresh")})
+	installed, err := sessions.Installed()
 	if err != nil {
 		respond(w, nil, err)
 		return
 	}
-	cached, local := []string{}, []string{}
+	if len(installed) > 0 {
+		respond(w, struct {
+			Installed []preview.InstalledRuntime `json:"installed"`
+		}{installed}, nil)
+		return
+	}
+	host, err := sessions.Select(r.Context(), "")
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	metadata, err := host.Cache.Metadata(r.Context(), preview.MetadataRequest{Name: "@flanksource/facet", Refresh: r.URL.Query().Has("refresh")})
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	cached := []string{}
 	for version, manifest := range metadata.Versions {
-		if _, ok := cache.Local[manifest.Name]; ok {
-			local = append(local, version)
-			continue
-		}
-		hit, err := cache.Cached(manifest)
+		hit, err := host.Cache.Cached(manifest)
 		if err != nil {
 			respond(w, nil, err)
 			return
@@ -47,6 +52,5 @@ func (s *Server) previewCatalog(w http.ResponseWriter, r *http.Request) {
 	respond(w, struct {
 		preview.Metadata
 		Cached []string `json:"cached"`
-		Local  []string `json:"local"`
-	}{metadata, cached, local}, nil)
+	}{metadata, cached}, nil)
 }

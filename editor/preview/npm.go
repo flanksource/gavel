@@ -48,11 +48,9 @@ type Metadata struct {
 	Tags     map[string]string   `json:"dist-tags"`
 }
 type Cache struct {
-	Root        string
-	Local       map[string]string
-	LocalFrozen bool
-	Pinned      *NamedRuntime
-	mu          sync.Mutex
+	Root   string
+	Pinned *NamedRuntime
+	mu     sync.Mutex
 }
 
 var packageName = regexp.MustCompile(`^(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$`)
@@ -91,17 +89,6 @@ func (c *Cache) Metadata(ctx context.Context, request MetadataRequest) (Metadata
 	name := request.Name
 	if c.Pinned != nil {
 		return c.pinnedMetadata(name)
-	}
-	if root, ok := c.Local[name]; ok {
-		data, err := os.ReadFile(filepath.Join(root, "package.json"))
-		if err != nil {
-			return Metadata{}, err
-		}
-		var manifest Manifest
-		if err := json.Unmarshal(data, &manifest); err != nil {
-			return Metadata{}, err
-		}
-		return Metadata{Versions: map[string]Manifest{manifest.Version: manifest}, Time: map[string]string{manifest.Version: "2020-01-01T00:00:00Z"}, Tags: map[string]string{"latest": manifest.Version}}, nil
 	}
 	if !packageName.MatchString(name) {
 		return Metadata{}, fmt.Errorf("invalid package name %q", name)
@@ -147,7 +134,7 @@ func (c *Cache) Metadata(ctx context.Context, request MetadataRequest) (Metadata
 func (c *Cache) Resolve(ctx context.Context, name, constraint string) (Manifest, error) {
 	manifest, err := c.resolve(ctx, MetadataRequest{Name: name}, constraint)
 	var missing *noMatchError
-	if errors.As(err, &missing) && c.Pinned == nil && c.Local[name] == "" {
+	if errors.As(err, &missing) && c.Pinned == nil {
 		return c.resolve(ctx, MetadataRequest{Name: name, Refresh: true}, constraint)
 	}
 	return manifest, err
@@ -197,12 +184,6 @@ func (c *Cache) Package(ctx context.Context, name, version string) (string, erro
 	manifest, err := c.Resolve(ctx, name, version)
 	if err != nil {
 		return "", err
-	}
-	if local, ok := c.Local[name]; ok {
-		if c.LocalFrozen {
-			return local, nil
-		}
-		return c.snapshot(local, manifest)
 	}
 	key := fmt.Sprintf("%x", sha256.Sum256([]byte(name+"@"+manifest.Version+"/"+manifest.Dist.Integrity)))
 	root := filepath.Join(c.Root, "packages", key)
