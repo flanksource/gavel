@@ -42,6 +42,26 @@ var _ = Describe("LoadSingleGavelConfig", func() {
 	})
 })
 
+var _ = Describe("SaveGavelConfig", func() {
+	It("refuses to write a file that is not a .gavel.yaml and leaves it untouched", func() {
+		dir := GinkgoT().TempDir()
+		secret := filepath.Join(dir, "secrets.yaml")
+		Expect(os.WriteFile(secret, []byte("token: x\n"), 0o600)).To(Succeed())
+
+		err := SaveGavelConfig(secret, GavelConfig{})
+
+		Expect(err).To(MatchError(ContainSubstring(secret)))
+		Expect(os.ReadFile(secret)).To(Equal([]byte("token: x\n")))
+	})
+
+	It("refuses a .gavel.yaml that is a directory before writing", func() {
+		target := filepath.Join(GinkgoT().TempDir(), GavelConfigFileName)
+		Expect(os.Mkdir(target, 0o755)).To(Succeed())
+
+		Expect(SaveGavelConfig(target, GavelConfig{})).To(MatchError(ContainSubstring("not a regular file")))
+	})
+})
+
 var _ = Describe("PromptSpec.TemplateSource", func() {
 	const (
 		body     = "---\nmodel: claude\n---\nBody {{diff}}"
