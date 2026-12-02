@@ -50,7 +50,7 @@ func (t *Tracker) Untrack(dir string) error {
 		}
 	}
 	if watcher != nil {
-		errs = append(errs, watcher.remove(repo))
+		watcher.remove(repo)
 	}
 	return errors.Join(errs...)
 }
