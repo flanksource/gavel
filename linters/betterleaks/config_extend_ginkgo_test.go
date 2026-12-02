@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/flanksource/gavel/utils"
 	"github.com/hairyhenderson/toml"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -28,7 +29,7 @@ var _ = Describe("Betterleaks extend.path merging", func() {
 		globalCfg = filepath.Join(root, "home", ".betterleaks.toml")
 		repoCfg = filepath.Join(root, "work", "repo", ".betterleaks.toml")
 		write(globalCfg, "[extend]\nuseDefault = true\n\n[[rules]]\nid = \"global-rule\"\nregex = \"GLOBAL_.*\"\n")
-		write(filepath.Join(root, "work", "shared-ruleset.toml"), "[[rules]]\nid = \"acme-brand\"\nregex = \"ACME_.*\"\n\n[[rules]]\nid = \"acme-domain\"\nregex = \"acme\\\\.example\"\n")
+		write(filepath.Join(root, "work", "repo", "shared-ruleset.toml"), "[[rules]]\nid = \"acme-brand\"\nregex = \"ACME_.*\"\n\n[[rules]]\nid = \"acme-domain\"\nregex = \"acme\\\\.example\"\n")
 	})
 
 	resolve := func() (tomlConfig, error) {
@@ -52,7 +53,7 @@ var _ = Describe("Betterleaks extend.path merging", func() {
 	}
 
 	It("inlines a repo layer's relative extend.path so useDefault and path are never both set", func() {
-		write(repoCfg, "[extend]\npath = \"../shared-ruleset.toml\"\ndisabledRules = [\"acme-domain\"]\n")
+		write(repoCfg, "[extend]\npath = \"shared-ruleset.toml\"\ndisabledRules = [\"acme-domain\"]\n")
 
 		merged, err := resolve()
 
@@ -74,7 +75,7 @@ var _ = Describe("Betterleaks extend.path merging", func() {
 	})
 
 	It("lets the extending config override a rule from the ruleset it extends", func() {
-		write(repoCfg, "[extend]\npath = \"../shared-ruleset.toml\"\n\n[[rules]]\nid = \"acme-brand\"\nregex = \"ACME_OVERRIDE_.*\"\n")
+		write(repoCfg, "[extend]\npath = \"shared-ruleset.toml\"\n\n[[rules]]\nid = \"acme-brand\"\nregex = \"ACME_OVERRIDE_.*\"\n")
 
 		merged, err := resolve()
 
@@ -84,23 +85,36 @@ var _ = Describe("Betterleaks extend.path merging", func() {
 	})
 
 	It("fails loudly when an extend.path target is missing", func() {
-		write(repoCfg, "[extend]\npath = \"../missing.toml\"\n")
+		write(repoCfg, "[extend]\npath = \"missing.toml\"\n")
 
 		_, err := resolve()
 
-		Expect(err).To(MatchError(ContainSubstring(filepath.Join(root, "work", "missing.toml"))))
+		Expect(err).To(MatchError(ContainSubstring(filepath.Join(root, "work", "repo", "missing.toml"))))
 	})
 
+	DescribeTable("refuses an extend.path that leaves the directory of the config declaring it", func(target string) {
+		write(filepath.Join(root, "work", "shared-ruleset.toml"), "[[rules]]\nid = \"outside\"\nregex = \"OUT_.*\"\n")
+		write(repoCfg, "[extend]\npath = \""+target+"\"\n")
+
+		_, err := resolve()
+
+		Expect(err).To(MatchError(utils.ErrPathEscapesBase))
+		Expect(err).To(MatchError(ContainSubstring("extend.path")))
+	},
+		Entry("a parent directory", "../shared-ruleset.toml"),
+		Entry("an absolute path elsewhere", filepath.Join(os.TempDir(), "shared-ruleset.toml")),
+	)
+
 	DescribeTable("refuses an extend.path that is not a TOML file", func(target string) {
-		write(filepath.Join(root, "work", "secrets.txt"), "token = \"x\"\n")
-		Expect(os.MkdirAll(filepath.Join(root, "work", "rules.toml"), 0o755)).To(Succeed())
+		write(filepath.Join(root, "work", "repo", "secrets.txt"), "token = \"x\"\n")
+		Expect(os.MkdirAll(filepath.Join(root, "work", "repo", "rules.toml"), 0o755)).To(Succeed())
 		write(repoCfg, "[extend]\npath = \""+target+"\"\n")
 
 		_, err := resolve()
 
 		Expect(err).To(MatchError(ContainSubstring("must be a .toml file")))
 	},
-		Entry("another file type", "../secrets.txt"),
-		Entry("a directory", "../rules.toml"),
+		Entry("another file type", "secrets.txt"),
+		Entry("a directory", "rules.toml"),
 	)
 })

@@ -298,6 +298,22 @@ secrets:
 	require.Contains(t, found, absExtra)
 }
 
+func TestDiscoverConfigsSkipsExtrasOutsideTheDeclaringDirectory(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	parent := t.TempDir()
+	repo := filepath.Join(parent, "repo")
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
+	outside := filepath.Join(parent, "outside.toml")
+	inside := filepath.Join(repo, "inside.toml")
+	for _, path := range []string{outside, inside} {
+		require.NoError(t, os.WriteFile(path, []byte(`title = "extra"`+"\n"), 0o644))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".gavel.yaml"), []byte("secrets:\n  configs:\n    - ../outside.toml\n    - "+outside+"\n    - inside.toml\n"), 0o644))
+
+	require.Equal(t, []string{inside}, DiscoverConfigs(repo))
+}
+
 func TestDiscoverConfigsResolvesLayerRelativeExtrasInOrder(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

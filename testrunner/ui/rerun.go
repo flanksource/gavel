@@ -109,6 +109,12 @@ func (s *Server) handleRerun(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid json: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	workDir, err := s.authorizeRerunWorkDir(req.WorkDir)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	req.WorkDir = workDir
 	embedded, err := s.lintRerun.claims(req)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
