@@ -42,7 +42,7 @@ func (s *localStore) open() (*os.Root, error) {
 	return root, nil
 }
 
-func (s *localStore) Write(ctx context.Context, key string, r io.Reader) error {
+func (s *localStore) Write(ctx context.Context, key string, r io.Reader) (retErr error) {
 	if err := validateKey(key); err != nil {
 		return err
 	}
@@ -71,7 +71,12 @@ func (s *localStore) Write(ctx context.Context, key string, r io.Reader) error {
 	if err != nil {
 		return fmt.Errorf("write blob %s: %w", key, err)
 	}
-	defer root.Remove(temp)
+	defer func() {
+		// After a successful rename the temp name no longer exists.
+		if err := root.Remove(temp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			retErr = errors.Join(retErr, fmt.Errorf("remove temporary blob %s: %w", temp, err))
+		}
+	}()
 	if existing != nil {
 		if err := file.Chmod(mode); err != nil {
 			_ = file.Close()
