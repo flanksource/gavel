@@ -45,7 +45,7 @@ func readTreePatch(ctx context.Context, root string, file status.FileStatus) (st
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	// --no-index implies --exit-code. A successful comparison with a patch exits 1.
-	if err != nil && !(noIndex && gitExited(err, 1) && len(out) > 0) {
+	if err != nil && (!noIndex || !gitExited(err, 1) || len(out) == 0) {
 		return "", fmt.Errorf("git diff %q: %w: %s", file.Path, err, strings.TrimSpace(stderr.String()))
 	}
 	return string(out), nil

@@ -152,7 +152,7 @@ func (s *Server) saveListing(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	listing, err := input.EditConfig.Normalize()
+	listing, err := input.Normalize()
 	if err != nil {
 		respond(w, nil, err)
 		return

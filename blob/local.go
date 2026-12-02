@@ -71,7 +71,7 @@ func (s *localStore) Write(ctx context.Context, key string, r io.Reader) error {
 	if err != nil {
 		return fmt.Errorf("write blob %s: %w", key, err)
 	}
-	defer root.Remove(temp)
+	defer func() { _ = root.Remove(temp) }()
 	if existing != nil {
 		if err := file.Chmod(mode); err != nil {
 			_ = file.Close()

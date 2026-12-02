@@ -196,7 +196,7 @@ func OpenNamedRuntime(ctx context.Context, selector, cwd string) (*NamedRuntime,
 }
 
 func runtimeMissing(selector string) error {
-	return fmt.Errorf("Facet runtime %s is not installed; run facet runtime build first", selector)
+	return fmt.Errorf("facet runtime %s is not installed; run facet runtime build first", selector)
 }
 
 type runtimeIndexEntry struct {
@@ -326,7 +326,7 @@ func loadRuntime(dir string, managed []string) (*NamedRuntime, error) {
 			return nil, fmt.Errorf("invalid browser package %s in Facet runtime %s", key, runtime.Label())
 		}
 		if err := validateRuntimePackage(root.FS(), entry.Name, entry.Version, entry.Path); err != nil {
-			return nil, fmt.Errorf("Facet runtime %s: %w", runtime.Label(), err)
+			return nil, fmt.Errorf("facet runtime %s: %w", runtime.Label(), err)
 		}
 		path := filepath.Join(dir, filepath.FromSlash(entry.Path))
 		if err := checkRuntimeDirectory(path); err != nil {
@@ -338,13 +338,13 @@ func loadRuntime(dir string, managed []string) (*NamedRuntime, error) {
 		runtime.Packages[entry.Name][entry.Version] = path
 		if entry.Direct {
 			if _, exists := runtime.Versions[entry.Name]; exists {
-				return nil, fmt.Errorf("Facet runtime %s has more than one direct version of %s", runtime.Label(), entry.Name)
+				return nil, fmt.Errorf("facet runtime %s has more than one direct version of %s", runtime.Label(), entry.Name)
 			}
 			runtime.Versions[entry.Name] = entry.Version
 		}
 	}
 	if runtime.Versions[facetPackage] == "" || runtime.Versions[clickyPackage] == "" {
-		return nil, fmt.Errorf("Facet runtime %s is missing Facet or Clicky UI browser packages; rebuild it", runtime.Label())
+		return nil, fmt.Errorf("facet runtime %s is missing Facet or Clicky UI browser packages; rebuild it", runtime.Label())
 	}
 	if err := runtime.loadBrowserCatalog(root); err != nil {
 		return nil, err
@@ -353,7 +353,7 @@ func loadRuntime(dir string, managed []string) (*NamedRuntime, error) {
 		return runtime, nil
 	}
 	if managed[0] != manifest.Name || managed[1] != manifest.Version || managed[2] != manifest.ID {
-		return nil, fmt.Errorf("Facet runtime manifest does not match its cache entry in %s", dir)
+		return nil, fmt.Errorf("facet runtime manifest does not match its cache entry in %s", dir)
 	}
 	return runtime, runtime.createLease(root)
 }
@@ -376,11 +376,11 @@ func (r *NamedRuntime) loadBrowserCatalog(root *os.Root) error {
 		Versions map[string]string
 	}
 	if err := json.Unmarshal(layers.BrowserCatalog, &catalog); err != nil || catalog.Versions == nil {
-		return fmt.Errorf("Facet runtime %s has an invalid browser export catalog", r.Label())
+		return fmt.Errorf("facet runtime %s has an invalid browser export catalog", r.Label())
 	}
 	for name, version := range catalog.Versions {
 		if _, ok := r.Packages[name][version]; !ok {
-			return fmt.Errorf("Facet runtime %s browser exports reference missing package %s@%s", r.Label(), name, version)
+			return fmt.Errorf("facet runtime %s browser exports reference missing package %s@%s", r.Label(), name, version)
 		}
 		r.Versions[name] = version
 	}

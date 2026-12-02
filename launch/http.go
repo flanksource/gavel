@@ -162,7 +162,7 @@ func (s *Service) handleRuns(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		parsed, err := strconv.Atoi(raw)
 		if err != nil || parsed < 1 || parsed > 200 {
-			http.Error(w, "limit must be between 1 and 200", 400)
+			http.Error(w, "limit must be between 1 and 200", http.StatusBadRequest)
 			return
 		}
 		limit = parsed
@@ -209,7 +209,7 @@ func (s *Service) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		http.Error(w, "streaming unsupported", 500)
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
 	run, err := s.Get(r.Context(), r.PathValue("executionId"))

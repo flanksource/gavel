@@ -30,7 +30,7 @@ func (c *Client) reviewerPolicies(ctx context.Context, number int) ([]blame.Poli
 		switch evaluation.Status {
 		case "approved", "rejected", "queued", "running":
 		default:
-			return nil, fmt.Errorf("Azure reviewer policy %d has unusable evaluation status %q", policy.ID, evaluation.Status)
+			return nil, fmt.Errorf("azure reviewer policy %d has unusable evaluation status %q", policy.ID, evaluation.Status)
 		}
 		var settings struct {
 			Reviewers []string `json:"requiredReviewerIds"`
@@ -40,7 +40,7 @@ func (c *Client) reviewerPolicies(ctx context.Context, number int) ([]blame.Poli
 			return nil, fmt.Errorf("decode Azure reviewer policy %d: %w", policy.ID, err)
 		}
 		if policy.ID <= 0 || len(settings.Reviewers) == 0 {
-			return nil, fmt.Errorf("Azure reviewer policy %d requires requiredReviewerIds", policy.ID)
+			return nil, fmt.Errorf("azure reviewer policy %d requires requiredReviewerIds", policy.ID)
 		}
 		if identities == nil {
 			reviewers, err := collection[reviewer](ctx, c, c.repositoryPath()+"/pullrequests/"+strconv.Itoa(number)+"/reviewers", nil)
@@ -55,12 +55,12 @@ func (c *Client) reviewerPolicies(ctx context.Context, number int) ([]blame.Poli
 		for _, id := range settings.Reviewers {
 			reviewer, found := identities[strings.ToLower(id)]
 			if !found || reviewer.ID == "" || reviewer.Name == "" {
-				return nil, fmt.Errorf("Azure reviewer policy %d identity %q is missing from PR reviewers; refresh its policy evaluation", policy.ID, id)
+				return nil, fmt.Errorf("azure reviewer policy %d identity %q is missing from PR reviewers; refresh its policy evaluation", policy.ID, id)
 			}
 			identity := blame.Identity{ID: reviewer.ID, Name: reviewer.Name}
 			if !reviewer.Group {
 				if reviewer.Login == "" {
-					return nil, fmt.Errorf("Azure reviewer %s has no uniqueName", id)
+					return nil, fmt.Errorf("azure reviewer %s has no uniqueName", id)
 				}
 				identity.Email = reviewer.Login
 			}

@@ -142,7 +142,7 @@ func (c *collector) ranked() []Reviewer {
 				return pair[0] > pair[1]
 			}
 		}
-		return a.Identity.key() < b.Identity.key()
+		return a.key() < b.key()
 	})
 	return result
 }

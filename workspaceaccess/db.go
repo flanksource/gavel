@@ -30,7 +30,7 @@ func identity() (string, string, error) {
 	if err = lock.Lock(); err != nil {
 		return "", "", err
 	}
-	defer lock.Unlock()
+	defer func() { _ = lock.Unlock() }()
 	path := filepath.Join(dir, "workspace-machine-id")
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {

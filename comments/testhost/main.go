@@ -151,12 +151,12 @@ func fixtures(db *gorm.DB) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var rows []comments.Comment
 		if err := json.NewDecoder(r.Body).Decode(&rows); err != nil {
-			http.Error(w, err.Error(), 400)
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		tenant := r.Header.Get("X-Gavel-Comment-Scope")
 		if err := db.Transaction(func(tx *gorm.DB) error { return replaceFixtures(r.Context(), tx, tenant, rows) }); err != nil {
-			http.Error(w, err.Error(), 500)
+			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")

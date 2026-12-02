@@ -34,10 +34,10 @@ func Respond(w http.ResponseWriter, value any, err error) {
 	if err != nil {
 		var denied *Denied
 		if errors.As(err, &denied) {
-			w.WriteHeader(403)
+			w.WriteHeader(http.StatusForbidden)
 			value = denied
 		} else {
-			w.WriteHeader(422)
+			w.WriteHeader(http.StatusUnprocessableEntity)
 			value = map[string]string{"error": err.Error()}
 		}
 	}
@@ -80,7 +80,7 @@ func (s *Service) Handler() http.Handler {
 }
 func decode(w http.ResponseWriter, r *http.Request, value any) bool {
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
-		http.Error(w, "application/json required", 415)
+		http.Error(w, "application/json required", http.StatusUnsupportedMediaType)
 		return false
 	}
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))

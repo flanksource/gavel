@@ -99,7 +99,8 @@ func EditorSchema(ctx context.Context, options EditorSchemaOptions) (map[string]
 			}
 			delete(node, "$id")
 			for key, child := range node {
-				if key == "$ref" {
+				switch key {
+				case "$ref":
 					ref, ok := child.(string)
 					if !ok {
 						return nil, fmt.Errorf("$ref must be a string")
@@ -119,15 +120,15 @@ func EditorSchema(ctx context.Context, options EditorSchemaOptions) (map[string]
 						return nil, fmt.Errorf("named schema anchors are not supported by the editor: %s", ref)
 					}
 					node[key] = "#/$defs/" + name + fragment
-				} else if key == "x-clicky-extensions" {
+				case "x-clicky-extensions":
 					if err := resolveExtensionRefs(child, base); err != nil {
 						return nil, err
 					}
-				} else if key == "x-clicky-preview" {
+				case "x-clicky-preview":
 					if err := resolvePreviewRef(child, base); err != nil {
 						return nil, err
 					}
-				} else {
+				default:
 					next, err := rewrite(child, base)
 					if err != nil {
 						return nil, err

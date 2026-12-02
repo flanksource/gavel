@@ -103,11 +103,11 @@ func Analyze(ctx context.Context, opts Options) (*Result, error) {
 		}
 	}
 	for _, candidate := range opts.PolicyReviewers {
-		if candidate.Identity.key() == "" || candidate.Policy.ID <= 0 {
+		if candidate.key() == "" || candidate.Policy.ID <= 0 {
 			return nil, fmt.Errorf("policy reviewer requires an identity and positive policy ID")
 		}
 		candidates.record(candidate.Identity, Evidence{})
-		if reviewer := candidates.reviewers[candidate.Identity.key()]; reviewer != nil {
+		if reviewer := candidates.reviewers[candidate.key()]; reviewer != nil {
 			reviewer.Policies = append(reviewer.Policies, candidate.Policy)
 		}
 	}

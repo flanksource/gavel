@@ -137,7 +137,7 @@ func (s *Store) previewSource(w http.ResponseWriter, r *http.Request) {
 	}
 	name := r.PathValue("path")
 	if !fs.ValidPath(name) || strings.Contains(name, "\\") {
-		http.Error(w, "invalid source path", 400)
+		http.Error(w, "invalid source path", http.StatusBadRequest)
 		return
 	}
 	context, err := s.Preview(r.PathValue("id"))
@@ -153,7 +153,7 @@ func (s *Store) previewSource(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !allowed {
-		http.Error(w, "source outside approved index", 403)
+		http.Error(w, "source outside approved index", http.StatusForbidden)
 		return
 	}
 	dir, err := os.OpenRoot(root)

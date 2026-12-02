@@ -120,7 +120,7 @@ func (s *Store) Roots() []string {
 
 func (s *Server) opened(w http.ResponseWriter, r *http.Request) {
 	if !workspaceaccess.Trusted(r) {
-		http.Error(w, "opening folders requires a local same-origin caller", 403)
+		http.Error(w, "opening folders requires a local same-origin caller", http.StatusForbidden)
 		return
 	}
 	if r.Method == "POST" {

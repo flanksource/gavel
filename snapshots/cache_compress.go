@@ -94,7 +94,7 @@ func putCompressedCacheFile(root *os.Root, target string, source io.Reader, info
 	if err != nil {
 		return err
 	}
-	defer root.Remove(temp)
+	defer func() { _ = root.Remove(temp) }()
 	err = compressSnapshot(file, source, suffix)
 	if err == nil {
 		err = file.Sync()

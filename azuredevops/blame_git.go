@@ -53,7 +53,7 @@ func (c *Client) blameRemote(ctx context.Context, dir string) (string, error) {
 				return "", fmt.Errorf("resolve Azure remote repository: %w", err)
 			}
 			if resolved.ID == "" {
-				return "", fmt.Errorf("Azure remote repository %s has no ID", parsed.Name)
+				return "", fmt.Errorf("azure remote repository %s has no ID", parsed.Name)
 			}
 			if !strings.EqualFold(resolved.ID, c.info.ID) {
 				continue
@@ -86,7 +86,7 @@ func (c *Client) blameCommits(ctx context.Context, checkout blameCheckout) error
 			return err
 		}
 		if _, err := blameGit(ctx, checkout.Dir, "cat-file", "-e", revision.sha+"^{commit}"); err != nil {
-			return fmt.Errorf("Azure PR commit %s is missing after fetching; refresh the PR: %w", revision.sha, err)
+			return fmt.Errorf("azure PR commit %s is missing after fetching; refresh the PR: %w", revision.sha, err)
 		}
 	}
 	return nil

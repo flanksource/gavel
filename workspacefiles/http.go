@@ -79,7 +79,7 @@ func decode(w http.ResponseWriter, r *http.Request, input any) bool {
 		}
 	}
 	if err != nil {
-		w.WriteHeader(422)
+		w.WriteHeader(http.StatusUnprocessableEntity)
 		if err := json.NewEncoder(w).Encode(map[string]string{"error": err.Error()}); err != nil {
 			return false
 		}

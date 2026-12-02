@@ -18,7 +18,7 @@ func (c *Client) RecommendReviewers(input blame.Request) (*blame.Recommendations
 		return nil, fmt.Errorf("reviewer limit and history limit must be positive")
 	}
 	if input.Number < 0 {
-		return nil, fmt.Errorf("Azure PR number must be positive")
+		return nil, fmt.Errorf("azure PR number must be positive")
 	}
 	ctx := input.Context
 	if ctx == nil {
@@ -40,7 +40,7 @@ func (c *Client) RecommendReviewers(input blame.Request) (*blame.Recommendations
 		return nil, err
 	}
 	if info.BaseRefOID == "" || info.HeadRefOID == "" || pr.CreatedBy.ID == "" || pr.CreatedBy.Login == "" {
-		return nil, fmt.Errorf("Azure PR #%d requires base and head commits and an author identity", pr.ID)
+		return nil, fmt.Errorf("azure PR #%d requires base and head commits and an author identity", pr.ID)
 	}
 	if pr.Status == "active" {
 		base, head := info.BaseRefOID, info.HeadRefOID
@@ -49,7 +49,7 @@ func (c *Client) RecommendReviewers(input blame.Request) (*blame.Recommendations
 			return nil, err
 		}
 		if info.HeadRefOID != head || info.BaseRefOID != base {
-			return nil, fmt.Errorf("Azure PR #%d advanced beyond its merge snapshot; wait for merge and policy evaluation to catch up", pr.ID)
+			return nil, fmt.Errorf("azure PR #%d advanced beyond its merge snapshot; wait for merge and policy evaluation to catch up", pr.ID)
 		}
 	}
 	if err := c.blameCommits(ctx, blameCheckout{Dir: input.Dir, Remote: remote, PR: *pr}); err != nil {
@@ -88,7 +88,7 @@ func (c *Client) blamePR(ctx context.Context, input blame.Request) (*pullRequest
 		number = prs[0].ID
 	}
 	if number <= 0 {
-		return nil, fmt.Errorf("Azure PR number must be positive")
+		return nil, fmt.Errorf("azure PR number must be positive")
 	}
 	data, _, err := c.request(ctx, http.MethodGet, c.repositoryPath()+"/pullrequests/"+strconv.Itoa(number), nil, nil)
 	if err != nil {
@@ -99,7 +99,7 @@ func (c *Client) blamePR(ctx context.Context, input blame.Request) (*pullRequest
 		return nil, fmt.Errorf("decode Azure PR: %w", err)
 	}
 	if pr.ID != number || !strings.HasPrefix(pr.Source, "refs/heads/") || !strings.HasPrefix(pr.Target, "refs/heads/") {
-		return nil, fmt.Errorf("Azure PR response has invalid identity or branch refs for #%d", number)
+		return nil, fmt.Errorf("azure PR response has invalid identity or branch refs for #%d", number)
 	}
 	return &pr, nil
 }

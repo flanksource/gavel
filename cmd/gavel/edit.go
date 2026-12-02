@@ -149,7 +149,7 @@ func runEdit(ctx context.Context, opts EditOptions) (any, error) {
 		_ = listener.Close()
 		return nil, err
 	}
-	defer closePreview()
+	defer func() { _ = closePreview() }()
 	if opts.Dev {
 		if editorServer.DevProxy, err = devProxy(editorDev, ""); err != nil {
 			_ = listener.Close()
