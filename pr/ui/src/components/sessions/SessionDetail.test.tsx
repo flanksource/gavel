@@ -37,6 +37,14 @@ vi.mock('@flanksource/clicky-ui/ai', () => ({
     );
   },
 }));
+// The collapse/expand and markdown behaviour is covered in clicky-ui's own
+// ExpandableMarkdown spec; this suite checks how the header wires it.
+vi.mock('@flanksource/clicky-ui/data', async importOriginal => ({
+  ...(await importOriginal<typeof import('@flanksource/clicky-ui/data')>()),
+  ExpandableMarkdown: ({ text, className, expandLabel, collapseLabel }: { text: string; className?: string; expandLabel?: string; collapseLabel?: string }) => (
+    <div data-testid="state-reason" data-expand={expandLabel} data-collapse={collapseLabel} className={className}>{text}</div>
+  ),
+}));
 vi.mock('../BranchLandActions', () => ({ BranchLandActions: () => <div data-testid="land-actions" /> }));
 
 const clean = { staged: 0, unstaged: 0, both: 0, untracked: 0, conflict: 0, adds: 0, dels: 0 };
@@ -86,6 +94,18 @@ describe('SessionDetail', () => {
     expect(screen.queryByTestId('header-context-meter')).toBeNull();
     expect(within(header).queryByText(/gpt-6\.2-sol/)).toBeNull();
     expect(within(header).getByText('$19.09')).toBeTruthy();
+  });
+
+  it('gives the header a collapsible markdown state reason in the warning tone', () => {
+    const reason = '**Result:** the violations are fixed.\n\n- `TestTreeNode.tsx`: split.';
+    renderDetail(session({ stateReason: reason }));
+    const header = screen.getByRole('banner');
+    const block = within(header).getByTestId('state-reason');
+
+    expect(block.textContent).toBe(reason);
+    expect(block.getAttribute('data-expand')).toBe('Show full result');
+    expect(block.getAttribute('data-collapse')).toBe('Collapse result');
+    expect(block.className).toContain('text-amber-700');
   });
 
   it('hides merge and PR actions while nothing is ahead of the base', () => {
