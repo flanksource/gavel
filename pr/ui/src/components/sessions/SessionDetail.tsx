@@ -1,6 +1,7 @@
 import { useId, useState, type ComponentType, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { formatCost } from '@flanksource/clicky-ui/ai';
+import { ExpandableMarkdown } from '@flanksource/clicky-ui/data';
 import { cn } from '@flanksource/clicky-ui/utils';
 import {
   UiChevronDown,
@@ -135,10 +136,15 @@ function SessionHeader({ session, onOpenTodo, workState }: {
           </button>
         </span>
       </div>
-      {session.stateReason || reasons.length > 0 ? (
-        <p className="mt-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">
-          {session.stateReason || reasons.join(' · ')}
-        </p>
+      {session.stateReason ? (
+        <ExpandableMarkdown
+          text={session.stateReason}
+          expandLabel="Show full result"
+          collapseLabel="Collapse result"
+          className="mt-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-400"
+        />
+      ) : reasons.length > 0 ? (
+        <p className="mt-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">{reasons.join(' · ')}</p>
       ) : null}
     </header>
   );
