@@ -24,7 +24,8 @@ function parseFrame<T>(event: Event): T {
  * onSuccess fires once a run succeeds and onSettled after any terminal frame.
  */
 export function usePromptRun({ prompt, label, onSuccess, onSettled }: {
-  prompt: string;
+  // Only `start` needs it; a consumer that `follow`s runs another endpoint launched has none.
+  prompt?: string;
   label: string;
   onSuccess?: () => void;
   onSettled?: () => void;
@@ -92,6 +93,7 @@ export function usePromptRun({ prompt, label, onSuccess, onSettled }: {
 
   // `spec` layers a Captain runtime (model, mode, effort…) over the prompt's frontmatter.
   const start = async (input: Record<string, unknown> | (() => Promise<Record<string, unknown>>), { spec }: { spec?: Record<string, unknown> } = {}) => {
+    if (!prompt) throw new Error(`Could not start the ${label}: usePromptRun was given no prompt`);
     setState({ status: 'starting' });
     try {
       const variables = typeof input === 'function' ? await input() : input;
@@ -108,6 +110,12 @@ export function usePromptRun({ prompt, label, onSuccess, onSettled }: {
     }
   };
 
+  // Follows a run another endpoint already launched; its `run` frame names the session.
+  const follow = (followed: string) => {
+    if (!followed) throw new Error(`Could not follow the ${label}: no run id`);
+    setState({ status: 'running', runId: followed });
+  };
+
   // The run's terminal frame reports the stop; only a refused request lands here.
   const stop = () => mutationJSON<unknown>({
     url: `/api/captain/prompt/runs/${encodeURIComponent(runId)}/stop`,
@@ -118,5 +126,5 @@ export function usePromptRun({ prompt, label, onSuccess, onSettled }: {
   });
 
   const active = state.status === 'starting' || state.status === 'running';
-  return { state, active, start, stop };
+  return { state, active, start, follow, stop };
 }

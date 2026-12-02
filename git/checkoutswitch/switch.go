@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"strings"
 )
 
@@ -19,15 +21,35 @@ const (
 	// SyncReset moves the branch to its upstream when every commit it would
 	// drop is held by another ref or already landed upstream.
 	SyncReset Sync = "reset"
+	// SyncPromote replays the checked-out branch onto the branch and then its
+	// upstream, and renames it to the branch (see promote.go).
+	SyncPromote Sync = "promote"
 )
 
 // Options selects the branch to switch the primary checkout of Repo to.
-// ExpectedHead is the checkout's HEAD the caller planned against.
+// ExpectedHead is the checkout's HEAD the caller planned against. Fallback
+// applies to SyncPromote only.
 type Options struct {
-	Repo         string `json:"repo"`
-	Branch       string `json:"branch"`
-	ExpectedHead string `json:"expectedHead"`
-	Sync         Sync   `json:"sync"`
+	Repo         string   `json:"repo"`
+	Branch       string   `json:"branch"`
+	ExpectedHead string   `json:"expectedHead"`
+	Sync         Sync     `json:"sync"`
+	Fallback     Fallback `json:"fallback,omitempty"`
+}
+
+func (opts Options) validate() error {
+	switch opts.Sync {
+	case SyncNone, SyncFastForward, SyncReset, SyncPromote:
+	default:
+		return fmt.Errorf("%w: sync %q must be %q, %q, %q or %q", ErrInvalidOptions, opts.Sync, SyncNone, SyncFastForward, SyncReset, SyncPromote)
+	}
+	if opts.Fallback != "" && (opts.Fallback != FallbackMerge || opts.Sync != SyncPromote) {
+		return fmt.Errorf("%w: fallback %q is only valid as %q with sync %q", ErrInvalidOptions, opts.Fallback, FallbackMerge, SyncPromote)
+	}
+	if opts.ExpectedHead == "" {
+		return fmt.Errorf("%w: expectedHead is required", ErrInvalidOptions)
+	}
+	return nil
 }
 
 // Result is the checkout after the switch, with what it replaced so the move
@@ -44,11 +66,11 @@ type Result struct {
 // Switch fetches the branch's upstream (unless Sync is none), moves the branch
 // as Sync asks, then checks it out in the primary checkout.
 func Switch(ctx context.Context, opts Options) (Result, error) {
-	if opts.Sync != SyncNone && opts.Sync != SyncFastForward && opts.Sync != SyncReset {
-		return Result{}, fmt.Errorf("%w: sync %q must be %q, %q or %q", ErrInvalidOptions, opts.Sync, SyncNone, SyncFastForward, SyncReset)
+	if err := opts.validate(); err != nil {
+		return Result{}, err
 	}
-	if opts.ExpectedHead == "" {
-		return Result{}, fmt.Errorf("%w: expectedHead is required", ErrInvalidOptions)
+	if opts.Sync == SyncPromote {
+		return promote(ctx, opts)
 	}
 	plan, err := Inspect(ctx, opts.Repo, opts.Branch)
 	if err != nil {
@@ -94,17 +116,17 @@ func refuse(ctx context.Context, plan Plan, expectedHead string) error {
 // fetchUpstream refreshes the branch's remote-tracking upstream and re-plans
 // against it.
 func fetchUpstream(ctx context.Context, plan Plan) (Plan, error) {
-	if plan.Upstream == "" {
-		return plan, fmt.Errorf("%w: %s tracks no upstream to sync with", ErrRefused, plan.Branch)
-	}
-	remote, err := run(ctx, plan.Repo, "config", "--get", "branch."+plan.Branch+".remote")
+	remote, merge, err := upstreamConfig(ctx, plan)
 	if err != nil {
 		return plan, err
 	}
 	if remote != "." {
-		merge, err := run(ctx, plan.Repo, "config", "--get", "branch."+plan.Branch+".merge")
+		exists, err := remoteHasRef(ctx, plan.Repo, remote, merge)
 		if err != nil {
 			return plan, err
+		}
+		if !exists {
+			return plan, upstreamGone(plan)
 		}
 		if _, err := run(ctx, plan.Repo, "fetch", "--no-tags", remote, "+"+merge+":"+plan.upstreamRef); err != nil {
 			return plan, err
@@ -115,9 +137,43 @@ func fetchUpstream(ctx context.Context, plan Plan) (Plan, error) {
 		return plan, err
 	}
 	if refreshed.UpstreamHead == "" {
-		return refreshed, fmt.Errorf("%w: the upstream %s of %s no longer exists", ErrRefused, refreshed.Upstream, refreshed.Branch)
+		return refreshed, upstreamGone(refreshed)
 	}
 	return refreshed, nil
+}
+
+func upstreamGone(plan Plan) error {
+	return fmt.Errorf("%w: the upstream %s of %s no longer exists", ErrRefused, plan.Upstream, plan.Branch)
+}
+
+// remoteHasRef asks the remote whether it still has ref: `git ls-remote
+// --exit-code` exits 2 when nothing matches. Any other failure (network,
+// auth) is an error.
+func remoteHasRef(ctx context.Context, repo, remote, ref string) (bool, error) {
+	cmd := exec.CommandContext(ctx, "git", "-C", repo, "ls-remote", "--exit-code", remote, ref)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 2 {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("git ls-remote --exit-code %s %s in %s: %w: %s", remote, ref, repo, err, strings.TrimSpace(string(out)))
+	}
+	return true, nil
+}
+
+// upstreamConfig reads the branch's tracking config: its remote and the ref
+// it merges from there.
+func upstreamConfig(ctx context.Context, plan Plan) (remote, merge string, err error) {
+	if plan.Upstream == "" {
+		return "", "", fmt.Errorf("%w: %s tracks no upstream to sync with", ErrRefused, plan.Branch)
+	}
+	if remote, err = run(ctx, plan.Repo, "config", "--get", "branch."+plan.Branch+".remote"); err != nil {
+		return "", "", err
+	}
+	merge, err = run(ctx, plan.Repo, "config", "--get", "branch."+plan.Branch+".merge")
+	return remote, merge, err
 }
 
 // syncTarget is the commit the branch should point at after the switch.

@@ -9,9 +9,17 @@ import (
 )
 
 type projectCheckoutSwitchRequest struct {
-	Branch       string              `json:"branch"`
-	ExpectedHead string              `json:"expectedHead"`
-	Sync         checkoutswitch.Sync `json:"sync"`
+	Branch       string                  `json:"branch"`
+	ExpectedHead string                  `json:"expectedHead"`
+	Sync         checkoutswitch.Sync     `json:"sync"`
+	Fallback     checkoutswitch.Fallback `json:"fallback,omitempty"`
+}
+
+// projectCheckoutSwitchConflict is the 409 body of a promote that stopped on
+// conflicting files.
+type projectCheckoutSwitchConflict struct {
+	Error    string                        `json:"error"`
+	Conflict *checkoutswitch.ConflictError `json:"conflict"`
 }
 
 // handleProjectCheckoutSwitchPlan reports what switching the project's primary
@@ -46,7 +54,8 @@ func (s *Server) handleProjectCheckoutSwitch(w http.ResponseWriter, r *http.Requ
 	}
 	dir := project.ResolvedDir()
 	result, err := checkoutswitch.Switch(r.Context(), checkoutswitch.Options{
-		Repo: dir, Branch: strings.TrimSpace(request.Branch), ExpectedHead: strings.TrimSpace(request.ExpectedHead), Sync: request.Sync,
+		Repo: dir, Branch: strings.TrimSpace(request.Branch), ExpectedHead: strings.TrimSpace(request.ExpectedHead),
+		Sync: request.Sync, Fallback: request.Fallback,
 	})
 	s.touchGit(dir)
 	if err != nil {
@@ -58,7 +67,10 @@ func (s *Server) handleProjectCheckoutSwitch(w http.ResponseWriter, r *http.Requ
 }
 
 func respondCheckoutSwitchError(w http.ResponseWriter, err error) {
+	var conflict *checkoutswitch.ConflictError
 	switch {
+	case errors.As(err, &conflict):
+		respondJSON(w, http.StatusConflict, projectCheckoutSwitchConflict{Error: err.Error(), Conflict: conflict})
 	case errors.Is(err, checkoutswitch.ErrInvalidOptions):
 		respondError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, checkoutswitch.ErrRefused):

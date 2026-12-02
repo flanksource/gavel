@@ -41,6 +41,7 @@ func init() {
 	rootCmd.AddCommand(gitCmd)
 	gitCmd.AddCommand(newGitRebaseCommand())
 	gitCmd.AddCommand(newGitMergeCommand())
+	gitCmd.AddCommand(newGitPromoteCommand())
 
 	clicky.AddCommand(gitCmd, git.HistoryOptions{}, func(filter git.HistoryOptions) (any, error) {
 		commits, err := git.GetCommitHistory(filter)

@@ -1,0 +1,114 @@
+---
+name: checkout-promote
+description: Rebase the checked-out branch onto a base branch and its upstream in a fresh worktree, resolve the conflicts, then promote it to replace the base branch in the primary checkout.
+budget:
+  maxTurns: 40
+  timeout: 30m
+setup:
+  # A throwaway worktree of the primary checkout at the head of {{current}}.
+  # The caller fetched {{upstream}} (now {{upstreamSha}}) into {{repo}} before
+  # starting the run; the primary checkout is clean, and ignored content is
+  # copied so the agent can build.
+  checkout:
+    path: "{{repo}}"
+    worktree:
+      mode: new
+      prefix: "gavel/promote-{{branch}}"
+      base: "{{head}}"
+      uncommitted: skip
+      ignored: clone
+prompt:
+  system: >-
+    You are running inside a fresh git worktree of {{repo}} whose HEAD is the
+    tip of branch {{current}}. It will replace {{branch}}. First, only if
+    {{branch}} ({{branchHead}}) has commits the branch lacks, rebase onto
+    {{branchHead}}; then rebase onto {{upstreamSha}}, the current tip of
+    {{upstream}}. Resolve every conflict either rebase stops on, keeping each
+    commit's own intent. Rebase — never merge: the branch must end up linear on
+    top of {{upstream}} with no merge commits. Do not push and do not abort the
+    rebase: once your work verifies, gavel moves {{current}} to your result and
+    renames it to {{branch}} in {{repo}}.
+permissions:
+  # Edits stay in the worktree; git is limited to inspecting, staging and
+  # driving the rebase forward. Patterned Bash rules only bind on Claude.
+  mode: acceptEdits
+  tools:
+    Read: allow
+    Glob: allow
+    Grep: allow
+    Edit: allow
+    Write: allow
+    Bash(git status:*): allow
+    Bash(git diff:*): allow
+    Bash(git log:*): allow
+    Bash(git show:*): allow
+    Bash(git add:*): allow
+    Bash(git rm:*): allow
+    Bash(git commit:*): allow
+    Bash(git commit --amend:*): deny
+    Bash(git rebase:*): allow
+    Bash(git -c core.editor=true rebase:*): allow
+    Bash(gavel test:*): allow
+    Bash(gavel lint:*): allow
+    Bash(make build:*): allow
+    Bash(git rebase --abort:*): deny
+    Bash(git rebase -i:*): deny
+    Bash(git rebase --interactive:*): deny
+    Bash(git rebase --rebase-merges:*): deny
+    Bash(git push:*): deny
+    Bash(git pull:*): deny
+    Bash(git reset:*): deny
+    Bash(git merge:*): deny
+    Bash(git checkout:*): deny
+    Bash(git switch:*): deny
+    Bash(git branch:*): deny
+    Bash(git worktree:*): deny
+workflow:
+  verify:
+    maxIterations: 3
+    # Run in the worktree, after each turn. A failing check is fed back to the
+    # agent with its output tail.
+    commands:
+      # No rebase is still stopped on a commit.
+      - test ! -d "$(git rev-parse --git-path rebase-merge)" && test ! -d "$(git rev-parse --git-path rebase-apply)"
+      # The branch now sits on top of the upstream.
+      - |-
+        git merge-base --is-ancestor {{shq upstreamSha}} HEAD
+      # Rebased, not merged: no merge commit between the upstream and the new head.
+      - |-
+        merges=$(git rev-list --merges {{shq upstreamSha}}..HEAD); [ -z "$merges" ] || { echo "merge commits on the branch — rebase instead of merging: $merges" >&2; exit 1; }
+      # No conflict markers survived into the rebased commits.
+      - |-
+        ! git diff --check {{shq upstreamSha}}...HEAD | grep 'leftover conflict marker'
+      # Every fix is committed: only commits are promoted.
+      - test -z "$(git status --porcelain)"
+  after:
+    # Runs once, in the worktree, only after verify passed. gavel refuses the
+    # promote unless the primary checkout is still clean at {{head}} and
+    # {{branch}} still at {{branchHead}}, so nothing that moved meanwhile is
+    # overwritten. Commands carrying user values are block scalars so the
+    # frontmatter stays valid YAML.
+    - when: onVerify
+      commands:
+        - |-
+          {{shq gavelExecutable}} git promote --repo={{shq repo}} --branch={{shq branch}} --expected-head={{shq head}} --expected-branch-head={{shq branchHead}} --tip="$(git rev-parse HEAD)"
+---
+## Promote `{{current}}` to `{{branch}}`
+
+`{{branch}}` cannot simply be synced with `{{upstream}}`, so `{{current}}` replaces it: rebased onto `{{branch}}`'s own commits and `{{upstream}}`, then renamed to `{{branch}}`.
+
+{{#if branchOnly}}
+1. `{{branch}}` has commits `{{current}}` lacks: run `git rebase {{branchHead}}` first and finish it.
+2. Then run `git rebase {{upstreamSha}}` (the current tip of `{{upstream}}`).
+{{else}}
+1. `{{branch}}` has no commits `{{current}}` lacks: skip straight to the next step.
+2. Run `git rebase {{upstreamSha}}` (the current tip of `{{upstream}}`).
+{{/if}}
+3. Each time a rebase stops on a conflict:
+   - Resolve every `<<<<<<<` / `=======` / `>>>>>>>` hunk so the commit keeps its own intent. Leave no markers behind.
+   - `git add` (or `git rm`) each resolved file.
+   - Continue with `git -c core.editor=true rebase --continue`.
+   - Use `git rebase --skip` only when the commit became empty because the base already contains its change.
+4. Never resolve by merging: a merge commit fails verification.
+5. When the rebases have finished, run the project's build and tests. Fix any breakage the rebase introduced and commit the fix as a new commit with `git commit` — no amending, no squashing.
+6. Finish with a clean, linear history and a clean worktree. Do not push, merge, reset, or switch branches.

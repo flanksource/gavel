@@ -52,6 +52,12 @@ type Plan struct {
 	// or tag reaches and that the upstream does not carry as an equivalent
 	// patch: a reset to the upstream would orphan exactly these.
 	Unpreserved []Commit `json:"unpreserved"`
+	// BranchOnly lists Branch's commits Current does not reach; empty when
+	// detached or on Branch. A promote rebases Current onto them first.
+	BranchOnly []Commit `json:"branchOnly"`
+	// CurrentAhead counts Current's commits not in Branch's upstream; 0 when
+	// detached or without an upstream.
+	CurrentAhead int `json:"currentAhead"`
 	// DirtyCount counts tracked files with uncommitted changes in the checkout.
 	DirtyCount int `json:"dirtyCount"`
 	// CheckedOutIn is the linked worktree that has Branch checked out, if any.
@@ -93,7 +99,48 @@ func Inspect(ctx context.Context, repo, branch string) (Plan, error) {
 	if err := plan.readUpstream(ctx); err != nil {
 		return Plan{}, err
 	}
+	if err := plan.readCurrent(ctx); err != nil {
+		return Plan{}, err
+	}
 	return plan, nil
+}
+
+// readCurrent reads what promoting Current to Branch would replay: Branch's
+// commits Current lacks, and Current's lead over Branch's upstream.
+func (plan *Plan) readCurrent(ctx context.Context) error {
+	plan.BranchOnly = []Commit{}
+	if plan.Current == "" {
+		return nil
+	}
+	if plan.Current != plan.Branch {
+		only, err := run(ctx, plan.Repo, "log", "--format=%H %s", plan.Head+".."+plan.BranchHead)
+		if err != nil {
+			return err
+		}
+		plan.BranchOnly = parseCommits(only)
+	}
+	if plan.UpstreamHead == "" {
+		return nil
+	}
+	ahead, err := run(ctx, plan.Repo, "rev-list", "--count", plan.UpstreamHead+".."+plan.Head)
+	if err != nil {
+		return err
+	}
+	plan.CurrentAhead, err = strconv.Atoi(ahead)
+	return err
+}
+
+// parseCommits reads `git log --format='%H %s'` output.
+func parseCommits(log string) []Commit {
+	commits := []Commit{}
+	if log == "" {
+		return commits
+	}
+	for _, line := range strings.Split(log, "\n") {
+		sha, subject, _ := strings.Cut(line, " ")
+		commits = append(commits, Commit{SHA: sha, Subject: subject})
+	}
+	return commits
 }
 
 func (plan *Plan) readUpstream(ctx context.Context) error {
@@ -149,10 +196,9 @@ func (plan *Plan) readUnpreserved(ctx context.Context) error {
 			}
 		}
 	}
-	for _, line := range strings.Split(only, "\n") {
-		sha, subject, _ := strings.Cut(line, " ")
-		if !landed[sha] {
-			plan.Unpreserved = append(plan.Unpreserved, Commit{SHA: sha, Subject: subject})
+	for _, c := range parseCommits(only) {
+		if !landed[c.SHA] {
+			plan.Unpreserved = append(plan.Unpreserved, c)
 		}
 	}
 	return nil
