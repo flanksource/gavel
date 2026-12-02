@@ -16,8 +16,8 @@ import (
 	"time"
 
 	captainai "github.com/flanksource/captain/pkg/ai"
-	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/api"
+	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/captain/pkg/sandbox/substraterun"
 	"github.com/flanksource/captain/pkg/substrate"

@@ -27,9 +27,9 @@ func TestActorChangesSayWhatHappenedToARunsEnvironmentSinceItWasLastRead(t *test
 	resumed.Worker, resumed.WorkerPod, resumed.Generation, resumed.Snapshots = "worker-b", "worker-b-0", 1, []substrate.Snapshot{snapshot}
 
 	for _, test := range []struct {
-		name           string
-		before, actor  substrate.Actor
-		want           []promptrun.EnvironmentEvent
+		name          string
+		before, actor substrate.Actor
+		want          []promptrun.EnvironmentEvent
 	}{
 		{name: "nothing changed", before: placed, actor: placed},
 		{name: "not placed yet", actor: substrate.Actor{State: "resuming"}},
