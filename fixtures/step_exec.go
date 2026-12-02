@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/flanksource/clicky/task"
+	"github.com/flanksource/gavel/slots"
 )
 
 // StepRef identifies a step on its result: Metadata["step"].
@@ -38,18 +39,30 @@ func runStep(ctx context.Context, test FixtureTest, opts RunOptions) FixtureResu
 		}
 		test.TemplateVars["port"] = strconv.Itoa(opts.DaemonPort)
 	}
+	if test.Step == nil && opts.Scope != nil {
+		test.TemplateVars = withStepRoots(test.TemplateVars, opts.Scope)
+	}
 	step, err := newStepContext(test, spec, opts)
 	if err != nil {
 		return nodeError(test, err.Error())
 	}
-	if test.Step == nil {
-		return runKind(ctx, kind, step)
+	if test.Step != nil && opts.Resume != nil && step.Scope.beforeResume(spec.ID, opts.Resume.FromStep) {
+		return reuseStep(kind, step, *opts.Resume)
 	}
 	// A typed step depends on the ones before it (their services, exports and
 	// todo state), so once one fails the rest are skipped, naming the cause,
-	// instead of each failing on a consequence of it.
+	// instead of each failing on a consequence of it. A markdown node is skipped
+	// too: only a typed step marks the scope failed, and in a markdown file that
+	// is the `params:` form every row reads.
 	if failed := step.Scope.FailedStep(); failed != "" {
-		return normalizeResult(FixtureResult{Type: spec.Kind, Status: task.StatusSKIP, Error: fmt.Sprintf("skipped: step %s failed", failed)}, step)
+		result := normalizeResult(FixtureResult{Type: spec.Kind, Status: task.StatusSKIP, Error: fmt.Sprintf("skipped: step %s failed", failed)}, step)
+		if test.Step != nil {
+			stampStepMetadata(&result, spec, nil, map[string]ExportRecord{}, nil, nil)
+		}
+		return recordSkipped(result, step, "step "+failed+" failed")
+	}
+	if test.Step == nil {
+		return runKind(ctx, kind, step)
 	}
 	result := runKind(ctx, kind, step)
 	if (result.Status == task.StatusFAIL || result.Status == task.StatusERR) && !spec.ContinueOnError {
@@ -65,11 +78,11 @@ var errStepTimeout = errors.New("step timed out")
 // runKind runs the step under its own declared timeout; a step that did not
 // pass once that deadline fired is failed as timed out.
 func runKind(ctx context.Context, kind Kind, step *StepContext) FixtureResult {
-	timeout := step.Test.declaredTimeout()
+	timeout := step.Test.DeclaredTimeout()
 	if timeout == nil {
 		return runKindUntimed(ctx, kind, step)
 	}
-	ctx, cancel := context.WithTimeoutCause(ctx, *timeout, errStepTimeout)
+	ctx, cancel := slots.Timeout(ctx, slots.TimeoutOptions{Limits: step.Opts.ProcessRuntime.Slots, Duration: *timeout, Cause: errStepTimeout})
 	defer cancel()
 	result := runKindUntimed(ctx, kind, step)
 	if isPassingStatus(result.Status) || !errors.Is(context.Cause(ctx), errStepTimeout) {
@@ -87,9 +100,9 @@ func runKind(ctx context.Context, kind Kind, step *StepContext) FixtureResult {
 	return result
 }
 
-// declaredTimeout is the deadline a node declares for itself: a typed step's
+// DeclaredTimeout is the deadline a node declares for itself: a typed step's
 // `timeout:` (or the document default), a markdown fixture's `timeout`.
-func (fixture FixtureTest) declaredTimeout() *time.Duration {
+func (fixture FixtureTest) DeclaredTimeout() *time.Duration {
 	if fixture.Step != nil {
 		if timeout := fixture.Step.EffectiveTimeout(); timeout != nil {
 			d := timeout.Std()
@@ -105,6 +118,35 @@ func (fixture FixtureTest) declaredTimeout() *time.Duration {
 
 func runKindUntimed(ctx context.Context, kind Kind, step *StepContext) FixtureResult {
 	spec := step.Spec
+	// The gate runs before the config renders: a gated step's config may read
+	// outputs of a step that was itself skipped.
+	if spec.If != "" {
+		run, trace, err := evalStepIf(step)
+		if err != nil {
+			result := stepError(step, err)
+			result.CELExpression, result.CELTrace = spec.If, trace
+			return result
+		}
+		if !run {
+			return recordSkipped(skippedByIf(step), step, "if: "+spec.If)
+		}
+	}
+	if spec.Foreach != "" {
+		return runForeach(ctx, kind, step)
+	}
+	if err := renderStepConfig(kind, step); err != nil {
+		return stepError(step, err)
+	}
+	if spec.Background {
+		return startBackground(ctx, kind, step)
+	}
+	return executeStep(ctx, kind, step)
+}
+
+// renderStepConfig renders the step's config (templates and {$cel:} values)
+// against its scope, leaving the keys its kind reads raw.
+func renderStepConfig(kind Kind, step *StepContext) error {
+	spec := step.Spec
 	if _, raw := kind.(SelfTemplating); !raw && len(spec.Config) > 0 {
 		var raw []string
 		if keys, ok := kind.(RawConfigKeys); ok {
@@ -112,14 +154,63 @@ func runKindUntimed(ctx context.Context, kind Kind, step *StepContext) FixtureRe
 		}
 		rendered, err := renderConfig(step, raw)
 		if err != nil {
-			return stepError(step, fmt.Errorf("step %s: %w", stepLabel(step), err))
+			return fmt.Errorf("step %s: %w", stepLabel(step), err)
 		}
 		step.Spec.Config = rendered
 	}
-	if spec.Background {
-		return startBackground(ctx, kind, step)
+	return nil
+}
+
+// withStepRoots gives a markdown node, whose kind templates and evaluates over
+// its TemplateVars, the step-id roots a typed step's template sees: the
+// `params:` form's `{{.params.x}}`. Its own TemplateVars win.
+func withStepRoots(vars map[string]any, scope *StepScope) map[string]any {
+	roots := stepIDRoots(scope)
+	if len(roots) == 0 {
+		return vars
 	}
-	return executeStep(ctx, kind, step)
+	maps.Copy(roots, vars)
+	return roots
+}
+
+// StepIfMetadata is Metadata["if"] on a step its `if:` skipped.
+type StepIfMetadata struct {
+	Expression string `json:"expression"`
+	Value      bool   `json:"value"`
+}
+
+// evalStepIf evaluates the step's `if:` against the roots its `cel:` would
+// see before it has outputs of its own. When it does not evaluate, the trace
+// shows the values it read (e.g. `null && null` over a skipped step).
+func evalStepIf(step *StepContext) (bool, string, error) {
+	run, trace, err := evalStepCEL(step.Spec.If, stepCELVars(nil, step.Scope))
+	if err != nil {
+		return false, trace, fmt.Errorf("step %s: if: %s: %w", stepLabel(step), step.Spec.If, err)
+	}
+	return run, "", nil
+}
+
+// recordSkipped binds a skipped step's id to {skipped: true, reason}, so a
+// later `if:` naming it compiles: `false && approval.approved` short-circuits,
+// while a bare `approval.approved` still fails on the missing key.
+func recordSkipped(result FixtureResult, step *StepContext, reason string) FixtureResult {
+	if err := step.Scope.SetOutputs(step.Spec.ID, map[string]any{"skipped": true, "reason": reason}, nil); err != nil {
+		return result.Errorf(err, "record outputs")
+	}
+	return result
+}
+
+func skippedByIf(step *StepContext) FixtureResult {
+	result := normalizeResult(FixtureResult{Type: step.Spec.Kind, Status: task.StatusSKIP,
+		Error: fmt.Sprintf("skipped (if: %s = false)", step.Spec.If)}, step)
+	if step.Test.Step != nil {
+		stampStepMetadata(&result, step.Spec, nil, map[string]ExportRecord{}, nil, nil)
+	}
+	if result.Metadata == nil {
+		result.Metadata = map[string]interface{}{}
+	}
+	result.Metadata["if"] = StepIfMetadata{Expression: step.Spec.If, Value: false}
+	return result
 }
 
 func newStepContext(test FixtureTest, spec StepSpec, opts RunOptions) (*StepContext, error) {
@@ -143,17 +234,65 @@ func newStepContext(test FixtureTest, spec StepSpec, opts RunOptions) (*StepCont
 
 func executeStep(ctx context.Context, kind Kind, step *StepContext) FixtureResult {
 	scope := step.Scope
-	policy, err := effectiveWait(kind, step.Spec)
+	run, err := runAttempts(ctx, kind, step)
 	if err != nil {
 		return stepError(step, err)
 	}
+	result, outputs, waited := run.result, run.outputs, run.waited
+	reported := reportOutputs(kind, outputs)
+	if err := scope.SetOutputs(step.Spec.ID, outputs, reported); err != nil {
+		result = result.Errorf(err, "record outputs")
+	}
+	if result.CELVars != nil {
+		result.CELVars = scope.reportedVars(result.CELVars, outputs, reported)
+	}
+	exports := map[string]ExportRecord{}
+	if completedStatus(result.Status) {
+		if exports, err = applyExports(step, run.exports, outputs); err != nil {
+			result = result.Errorf(err, "export")
+		}
+	}
+	result = withRecordWarnings(result, scope.takeRecordWarnings())
+	if step.Test.Step != nil {
+		stampStepMetadata(&result, step.Spec, reported, exports, waited, run.attempts)
+		result = recordFinalAttempt(result, run.attempts)
+	}
+	return result
+}
+
+// stepRun is what one run of a step's attempts, wait and cel produced, before
+// it is recorded as the step's outputs and exports: what a step and each of a
+// foreach step's items share.
+type stepRun struct {
+	result   FixtureResult
+	outputs  map[string]any
+	exports  map[string]string
+	waited   *WaitReport
+	attempts []AttemptReport
+}
+
+// runAttempts executes the step under its retry policy, waits on its Observer
+// and judges its `cel:` over its outputs, registering its cleanup. An error is
+// a wait policy the kind cannot honour.
+func runAttempts(ctx context.Context, kind Kind, step *StepContext) (stepRun, error) {
+	scope := step.Scope
+	policy, err := effectiveWait(kind, step.Spec)
+	if err != nil {
+		return stepRun{}, err
+	}
 	retry := retrier{policy: effectiveRetry(step.Spec), check: evalStepCEL, clock: realClock{}, rand: defaultRand,
+		report: func(outputs map[string]any) map[string]any { return reportOutputs(kind, outputs) },
 		vars: func(outcome StepOutcome, err error) map[string]any {
 			vars := retryVarsFor(outcome, err)
 			vars["env"], vars["steps"] = scope.Env.Map(), scope.StepOutputs()
-			return vars
+			return step.Iteration.addTo(vars)
 		}}
-	outcome, attempts := retry.run(ctx, func(ctx context.Context) (StepOutcome, error) { return kind.Execute(ctx, step) })
+	outcome, attempts := retry.run(ctx, func(ctx context.Context) (StepOutcome, error) {
+		step.evidence = newStepEvidence(ctx, step.Opts.Progress)
+		outcome, err := kind.Execute(ctx, step)
+		outcome.Result = step.evidence.fill(outcome.Result)
+		return outcome, err
+	})
 	finalStarted := time.Now()
 	result := normalizeResult(outcome.Result, step)
 	if outcome.Cleanup != nil {
@@ -174,17 +313,11 @@ func executeStep(ctx context.Context, kind Kind, step *StepContext) FixtureResul
 		}
 		result = applyWait(result, report)
 	}
-	if step.Spec.CEL != "" && isPassingStatus(result.Status) {
-		result = applyStepCEL(result, step.Spec.CEL, stepCELVarsWithTraces(outputs, scope, step.Opts.Traces.Collect(ctx).CELVars))
+	if step.Spec.CEL != "" && completedStatus(result.Status) {
+		result = applyStepCEL(result, step.Spec.CEL, stepCELVarsWithTraces(step, outputs, step.Opts.Traces.Collect(ctx).CELVars))
 	}
-	if err := scope.SetOutputs(step.Spec.ID, outputs); err != nil {
-		result = result.Errorf(err, "record outputs")
-	}
-	exports := map[string]ExportRecord{}
-	if isPassingStatus(result.Status) {
-		if exports, err = applyExports(step, outcome.Exports, outputs); err != nil {
-			result = result.Errorf(err, "export")
-		}
+	if waited != nil {
+		waited.Outputs = reportOutputs(kind, waited.Outputs)
 	}
 	if step.Test.Step != nil {
 		for i := range attempts {
@@ -195,10 +328,24 @@ func executeStep(ctx context.Context, kind Kind, step *StepContext) FixtureResul
 		if len(attempts) > 0 {
 			attempts[len(attempts)-1].DurationMs += time.Since(finalStarted).Milliseconds()
 		}
-		stampStepMetadata(&result, step.Spec, outputs, exports, waited, attempts)
-		result = recordFinalAttempt(result, attempts)
 	}
-	return result
+	return stepRun{result: result, outputs: outputs, exports: outcome.Exports, waited: waited, attempts: attempts}, nil
+}
+
+// reportOutputs is what of outputs the step's report carries: what an
+// OutputReporter kind reports of them, else all of them.
+func reportOutputs(kind Kind, outputs map[string]any) map[string]any {
+	if reporter, ok := kind.(OutputReporter); ok && outputs != nil {
+		return reporter.ReportOutputs(outputs)
+	}
+	return outputs
+}
+
+// completedStatus reports whether a step ran to completion: it passed, or it
+// only warned (a query whose findings are all warnings), so its cel: is still
+// judged and its exports still reach the steps after it.
+func completedStatus(status task.Status) bool {
+	return isPassingStatus(status) || status == task.StatusWarning
 }
 
 // effectiveWait merges the step's wait over the document defaults over the
@@ -240,7 +387,7 @@ func waitOn(ctx context.Context, observer Observer, step *StepContext, handle an
 	return waiter{
 		policy:  policy,
 		observe: func(ctx context.Context) (map[string]any, error) { return observer.Observe(ctx, step, handle) },
-		vars:    func(outputs map[string]any) map[string]any { return stepCELVars(outputs, step.Scope) },
+		vars:    step.CELVars,
 		check:   evalStepCEL,
 		clock:   realClock{},
 		rand:    defaultRand,
@@ -266,8 +413,8 @@ func applyWait(result FixtureResult, report WaitReport) FixtureResult {
 
 // stepCELVarsWithTraces are a step's CEL roots with its armed traces' summaries
 // over its outputs, each under its kind (`http_proxy`, `terminal`, …).
-func stepCELVarsWithTraces(outputs map[string]any, scope *StepScope, traceVars map[string]any) map[string]any {
-	vars := stepCELVars(outputs, scope)
+func stepCELVarsWithTraces(step *StepContext, outputs map[string]any, traceVars map[string]any) map[string]any {
+	vars := step.CELVars(outputs)
 	maps.Copy(vars, traceVars)
 	return vars
 }
@@ -294,6 +441,7 @@ func startBackground(ctx context.Context, kind Kind, step *StepContext) FixtureR
 	if !ok {
 		return stepError(step, fmt.Errorf("kind %q cannot run in the background: it does not implement Start", kind.Name()))
 	}
+	step.evidence = newStepEvidence(ctx, step.Opts.Progress)
 	handle, err := background.Start(ctx, step)
 	if err != nil {
 		return stepError(step, fmt.Errorf("start background step %s: %w", stepLabel(step), err))
@@ -367,8 +515,12 @@ func stampStepMetadata(result *FixtureResult, spec StepSpec, outputs map[string]
 // stepLabel names a step in errors, export origins and teardown: its id, else
 // its test name.
 func stepLabel(step *StepContext) string {
+	label := step.Test.Name
 	if step.Spec.ID != "" {
-		return step.Spec.ID
+		label = step.Spec.ID
 	}
-	return step.Test.Name
+	if step.Iteration != nil {
+		label += fmt.Sprintf("[%d]", step.Iteration.Index)
+	}
+	return label
 }

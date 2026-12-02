@@ -1,0 +1,23 @@
+kind: Fixture
+name: Exec-backed environment picker
+# No `connections:`: the stored profile's exec provider runs a command and reads
+# its JSON rows, so neither the lookup nor the query step needs a database.
+params:
+  type: object
+  required: [environment]
+  properties:
+    environment:
+      type: string
+      title: Environment
+      # Options come from .profiles/exec-environments.yaml. The text typed into
+      # the field narrows them by value or label, even though the command
+      # ignores it.
+      x-query:
+        profile: exec-environments
+        columns: {value: name, label: title}
+steps:
+  - id: picked
+    name: Picked environment is one the profile lists
+    kind: query
+    query: {profile: exec-environments}
+    cel: params.environment in rows.map(r, r.name)

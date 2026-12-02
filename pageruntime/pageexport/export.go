@@ -1,0 +1,166 @@
+// Package pageexport renders fixture pages to HTML in the clicky-ui page
+// runtime, driving a headless Chrome against a runtime host
+// (fixtures.PageExporter for `kind: facet` runtime-mode steps).
+package pageexport
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"sync"
+	"time"
+
+	cdpruntime "github.com/chromedp/cdproto/runtime"
+	"github.com/chromedp/chromedp"
+	"github.com/flanksource/gavel/fixtures"
+	"github.com/flanksource/gavel/pageruntime"
+)
+
+//go:embed host.html
+var hostPage []byte
+
+const hostPath = "/gavel-export.html"
+
+// Timeout bounds one export: package resolution, frame boot, readiness and snapshot.
+const Timeout = 2 * time.Minute
+
+// Exporter starts a runtime host per selector and a headless Chrome on its
+// first export, and stops them on Close.
+type Exporter struct {
+	pool    *pageruntime.Pool
+	sources *sourceDirs
+
+	mu      sync.Mutex
+	browser context.Context
+	stop    func()
+	closed  bool
+}
+
+var _ fixtures.PageExporter = (*Exporter)(nil)
+
+// New prepares an exporter over opts (CacheRoot, Directory, Assets, Local);
+// it embeds frames from a page the runtime itself serves, so opts must not
+// set HostOrigin, Sources or Routes.
+func New(opts pageruntime.Options) *Exporter {
+	sources := &sourceDirs{dirs: map[string]sourceDir{}}
+	opts.SameOrigin, opts.Sources = true, sources
+	opts.Routes = map[string]http.Handler{"GET " + hostPath: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(hostPage)
+	})}
+	return &Exporter{pool: &pageruntime.Pool{Options: opts}, sources: sources}
+}
+
+// ExportPage renders req.Entry with req.Data and returns the HTML snapshot.
+func (e *Exporter) ExportPage(ctx context.Context, req fixtures.PageExportRequest) ([]byte, error) {
+	if req.Format != "html" {
+		return nil, fmt.Errorf("page export: format %q is not supported by the browser runtime (only html)", req.Format)
+	}
+	if req.Dir != "" && !filepath.IsAbs(req.Dir) {
+		return nil, fmt.Errorf("page export: dir %q must be absolute", req.Dir)
+	}
+	data, err := json.Marshal(req.Data)
+	if err != nil {
+		return nil, fmt.Errorf("page export: data: %w", err)
+	}
+	host, err := e.pool.Get(ctx, pageruntime.PoolKey{Selector: req.Runtime})
+	if err != nil {
+		return nil, err
+	}
+	open, release, err := e.openMessage(ctx, host, req)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	html, err := e.render(ctx, host.Origin, open, data)
+	if err != nil {
+		return nil, fmt.Errorf("page export %s: %w", req.Entry, err)
+	}
+	return []byte(html), nil
+}
+
+// openMessage is the bridge `open` message for req: its inline files, the
+// runtime's resolved libraries, and req.Dir's other sources through a source
+// provider registered until release.
+func (e *Exporter) openMessage(ctx context.Context, host *pageruntime.Host, req fixtures.PageExportRequest) ([]byte, func(), error) {
+	deps := map[string]string{}
+	if err := host.Resolve(ctx, deps, ""); err != nil {
+		return nil, nil, err
+	}
+	files := req.Files
+	if files == nil {
+		files = map[string]string{}
+	}
+	open := map[string]any{"page": req.Entry, "manifest": map[string]any{"dependencies": deps}, "files": files}
+	release := func() {}
+	if req.Dir != "" {
+		provider, unregister, err := e.sources.register(host.Origin, req.Dir, files)
+		if err != nil {
+			return nil, nil, err
+		}
+		open["sourceProvider"], release = provider, unregister
+	}
+	message, err := json.Marshal(open)
+	if err != nil {
+		release()
+		return nil, nil, fmt.Errorf("page export: open message: %w", err)
+	}
+	return message, release, nil
+}
+
+func (e *Exporter) render(ctx context.Context, origin string, open, data []byte) (string, error) {
+	browser, err := e.startBrowser()
+	if err != nil {
+		return "", err
+	}
+	tab, closeTab := chromedp.NewContext(browser)
+	defer closeTab()
+	tab, cancel := context.WithTimeout(tab, Timeout)
+	defer cancel()
+	defer context.AfterFunc(ctx, cancel)()
+	expression := fmt.Sprintf("window.gavelExport(%s, %s, %d)", open, data, Timeout.Milliseconds())
+	var html string
+	err = chromedp.Run(tab,
+		chromedp.Navigate(origin+hostPath),
+		chromedp.Evaluate(expression, &html, func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams { return p.WithAwaitPromise(true) }),
+	)
+	return html, err
+}
+
+func (e *Exporter) startBrowser() (context.Context, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return nil, fmt.Errorf("page exporter is closed")
+	}
+	if e.browser != nil {
+		return e.browser, nil
+	}
+	allocator, cancelAllocator := chromedp.NewExecAllocator(context.Background(), chromedp.DefaultExecAllocatorOptions[:]...)
+	browser, cancelBrowser := chromedp.NewContext(allocator)
+	if err := chromedp.Run(browser); err != nil {
+		cancelBrowser()
+		cancelAllocator()
+		return nil, fmt.Errorf("page export: start Chrome: %w", err)
+	}
+	e.browser, e.stop = browser, func() { cancelBrowser(); cancelAllocator() }
+	return browser, nil
+}
+
+// Close stops Chrome and every runtime host the exporter started.
+func (e *Exporter) Close() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return errors.New("page exporter is already closed")
+	}
+	e.closed = true
+	if e.stop != nil {
+		e.stop()
+	}
+	return e.pool.Close()
+}

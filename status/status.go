@@ -117,9 +117,12 @@ type Options struct {
 	// e.g. --no-optional-locks and -c core.fsmonitor=true so a background
 	// poller reads status through git's file monitor without taking the
 	// index lock.
-	GitConfig []string        `json:"-"`
-	Context   context.Context `json:"-"`
-	Summary   *SummaryOptions `json:"-"`
+	GitConfig []string `json:"-"`
+	// GitEnv is added to the environment of every git subcommand, e.g.
+	// GIT_INDEX_FILE to read status against a copy of the index.
+	GitEnv  []string        `json:"-"`
+	Context context.Context `json:"-"`
+	Summary *SummaryOptions `json:"-"`
 }
 
 // fetchFileMapFunc is the indirection point for repomap lookups so tests can
@@ -159,12 +162,12 @@ func GatherBase(workDir string, opts Options) (*Result, error) {
 		ctx = context.Background()
 	}
 
-	branch, err := currentBranch(ctx, workDir, opts.GitConfig)
+	branch, err := currentBranch(ctx, workDir, opts)
 	if err != nil {
 		return nil, err
 	}
 
-	raw, err := runGitStatus(ctx, workDir, opts.GitConfig, len(cfg.Commit.GitIgnore) > 0)
+	raw, err := runGitStatus(ctx, workDir, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +179,7 @@ func GatherBase(workDir string, opts Options) (*Result, error) {
 	files = filterGavelCache(files)
 	files = filterByFolder(files, opts.FolderFilter)
 	stopFile := rpchttp.Track(ctx, "file")
-	files, err = filterGitIgnored(files, workDir)
+	files, err = filterGitIgnored(ctx, files, workDir)
 	stopFile()
 	if err != nil {
 		return nil, err
@@ -186,7 +189,7 @@ func GatherBase(workDir string, opts Options) (*Result, error) {
 		return nil, err
 	}
 
-	if err := enrichWithLineCounts(ctx, workDir, opts.GitConfig, files); err != nil {
+	if err := enrichWithLineCounts(ctx, workDir, opts, files); err != nil {
 		return nil, err
 	}
 

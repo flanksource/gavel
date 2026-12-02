@@ -24,22 +24,7 @@ func setupGitRepo(root string) {
 	Expect(cmd.Run()).To(Succeed())
 }
 
-func collectPaths(root string, allowList ...string) ([]string, error) {
-	var paths []string
-	err := WalkGitIgnored(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(root, path)
-		if rel != "." {
-			paths = append(paths, filepath.ToSlash(rel))
-		}
-		return nil
-	}, allowList...)
-	return paths, err
-}
-
-func collectBoundedPaths(root string, allowList ...string) ([]string, error) {
+func collectBoundedPaths(root string) ([]string, error) {
 	var paths []string
 	err := WalkGitIgnoredBounded(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -50,100 +35,9 @@ func collectBoundedPaths(root string, allowList ...string) ([]string, error) {
 			paths = append(paths, filepath.ToSlash(rel))
 		}
 		return nil
-	}, allowList...)
+	})
 	return paths, err
 }
-
-var _ = Describe("WalkGitIgnored", func() {
-	var root string
-
-	BeforeEach(func() {
-		root = GinkgoT().TempDir()
-	})
-
-	It("skips gitignored files and directories", func() {
-		setupGitRepo(root)
-		os.WriteFile(filepath.Join(root, ".gitignore"), []byte("vendor/\n*.log\n"), 0644)
-		os.MkdirAll(filepath.Join(root, "vendor", "lib"), 0755)
-		os.WriteFile(filepath.Join(root, "vendor", "lib", "dep.go"), nil, 0644)
-		os.WriteFile(filepath.Join(root, "main.go"), nil, 0644)
-		os.WriteFile(filepath.Join(root, "debug.log"), nil, 0644)
-
-		paths, err := collectPaths(root)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(paths).To(ContainElement("main.go"))
-		Expect(paths).NotTo(ContainElement("vendor"))
-		Expect(paths).NotTo(ContainElement("vendor/lib"))
-		Expect(paths).NotTo(ContainElement("vendor/lib/dep.go"))
-		Expect(paths).NotTo(ContainElement("debug.log"))
-	})
-
-	It("handles nested gitignore files", func() {
-		setupGitRepo(root)
-		os.WriteFile(filepath.Join(root, ".gitignore"), []byte("*.log\n"), 0644)
-		os.MkdirAll(filepath.Join(root, "sub", "build"), 0755)
-		os.WriteFile(filepath.Join(root, "sub", ".gitignore"), []byte("build/\n"), 0644)
-		os.WriteFile(filepath.Join(root, "sub", "code.go"), nil, 0644)
-		os.WriteFile(filepath.Join(root, "sub", "build", "out.bin"), nil, 0644)
-
-		paths, err := collectPaths(root)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(paths).To(ContainElement("sub/code.go"))
-		Expect(paths).NotTo(ContainElement("sub/build"))
-		Expect(paths).NotTo(ContainElement("sub/build/out.bin"))
-	})
-
-	It("falls back to walking everything when no .git present", func() {
-		os.WriteFile(filepath.Join(root, ".gitignore"), []byte("*.log\n"), 0644)
-		os.WriteFile(filepath.Join(root, "main.go"), nil, 0644)
-		os.WriteFile(filepath.Join(root, "debug.log"), nil, 0644)
-
-		paths, err := collectPaths(root)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(paths).To(ContainElement("main.go"))
-		Expect(paths).To(ContainElement("debug.log"))
-	})
-
-	It("respects .git/info/exclude", func() {
-		setupGitRepo(root)
-		os.WriteFile(filepath.Join(root, ".git", "info", "exclude"), []byte("secret/\n"), 0644)
-		os.MkdirAll(filepath.Join(root, "secret"), 0755)
-		os.WriteFile(filepath.Join(root, "secret", "key.pem"), nil, 0644)
-		os.WriteFile(filepath.Join(root, "main.go"), nil, 0644)
-
-		paths, err := collectPaths(root)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(paths).To(ContainElement("main.go"))
-		Expect(paths).NotTo(ContainElement("secret"))
-		Expect(paths).NotTo(ContainElement("secret/key.pem"))
-	})
-
-	It("allowList overrides gitignore", func() {
-		setupGitRepo(root)
-		os.WriteFile(filepath.Join(root, ".gitignore"), []byte(".todos/\n.codex/\n"), 0644)
-		os.MkdirAll(filepath.Join(root, ".todos"), 0755)
-		os.WriteFile(filepath.Join(root, ".todos", "task.md"), nil, 0644)
-		os.MkdirAll(filepath.Join(root, ".codex"), 0755)
-		os.WriteFile(filepath.Join(root, ".codex", "data.json"), nil, 0644)
-
-		paths, err := collectPaths(root, ".todos", ".codex")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(paths).To(ContainElement(".todos"))
-		Expect(paths).To(ContainElement(".todos/task.md"))
-		Expect(paths).To(ContainElement(".codex"))
-		Expect(paths).To(ContainElement(".codex/data.json"))
-	})
-
-	It("always skips .git directory", func() {
-		setupGitRepo(root)
-		os.WriteFile(filepath.Join(root, "main.go"), nil, 0644)
-
-		paths, err := collectPaths(root)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(paths).To(ContainElement("main.go"))
-		Expect(paths).NotTo(ContainElement(".git"))
-	})
-})
 
 var _ = Describe("WalkGitIgnoredBounded", func() {
 	var root string
@@ -151,6 +45,52 @@ var _ = Describe("WalkGitIgnoredBounded", func() {
 	BeforeEach(func() {
 		root = GinkgoT().TempDir()
 		setupGitRepo(root)
+	})
+
+	Context("user-level excludes", func() {
+		var xdgConfig string
+
+		// Points Git's user-level config at empty temp dirs so the host's own
+		// ~/.gitconfig and ~/.config/git/ignore cannot leak into the spec.
+		BeforeEach(func() {
+			home := GinkgoT().TempDir()
+			xdgConfig = filepath.Join(home, ".config")
+			GinkgoT().Setenv("HOME", home)
+			GinkgoT().Setenv("XDG_CONFIG_HOME", xdgConfig)
+			GinkgoT().Setenv("GIT_CONFIG_NOSYSTEM", "1")
+			Expect(os.MkdirAll(filepath.Join(xdgConfig, "git"), 0o755)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(root, "main.go"), nil, 0o644)).To(Succeed())
+		})
+
+		It("skips a nested module under a directory ignored by the default XDG excludes file", func() {
+			Expect(os.WriteFile(filepath.Join(xdgConfig, "git", "ignore"), []byte(".shell/\n"), 0o644)).To(Succeed())
+			nested := filepath.Join(root, ".shell", "worktrees", "copy")
+			Expect(os.MkdirAll(nested, 0o755)).To(Succeed())
+			Expect(os.WriteFile(filepath.Join(nested, "go.mod"), []byte("module example.com/copy\n"), 0o644)).To(Succeed())
+
+			paths, err := collectBoundedPaths(root)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(paths).To(ContainElement("main.go"))
+			Expect(paths).NotTo(ContainElement(HavePrefix(".shell")))
+		})
+
+		It("uses core.excludesFile instead of the XDG default when it is configured", func() {
+			Expect(os.WriteFile(filepath.Join(xdgConfig, "git", "ignore"), []byte("xdg-only/\n"), 0o644)).To(Succeed())
+			custom := filepath.Join(GinkgoT().TempDir(), "excludes")
+			Expect(os.WriteFile(custom, []byte("scratch/\n"), 0o644)).To(Succeed())
+			cmd := exec.Command("git", "config", "core.excludesFile", custom)
+			cmd.Dir = root
+			Expect(cmd.Run()).To(Succeed())
+			for _, dir := range []string{"scratch", "xdg-only"} {
+				Expect(os.MkdirAll(filepath.Join(root, dir), 0o755)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(root, dir, "file.go"), nil, 0o644)).To(Succeed())
+			}
+
+			paths, err := collectBoundedPaths(root)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(paths).NotTo(ContainElement(HavePrefix("scratch")))
+			Expect(paths).To(ContainElement("xdg-only/file.go"))
+		})
 	})
 
 	It("still traverses the starting root when it contains go.mod and .git", func() {
@@ -370,6 +310,30 @@ var _ = Describe("FindAllProjectRoots", func() {
 		setupGitRepo(root)
 	})
 
+	DescribeTable("excludes fixture projects while keeping ordinary nested projects", func(marker string) {
+		for _, directory := range []string{".", "app", "testdata/example", "app/testdata/example", "testdata-tools"} {
+			project := filepath.Join(root, directory)
+			Expect(os.MkdirAll(project, 0o755)).To(Succeed())
+			if marker == ".uir.d/" {
+				// git lists files, never an empty directory, so the marker holds one.
+				Expect(os.Mkdir(filepath.Join(project, marker), 0o755)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(project, marker, "config.yaml"), nil, 0o644)).To(Succeed())
+			} else {
+				Expect(os.WriteFile(filepath.Join(project, marker), nil, 0o644)).To(Succeed())
+			}
+		}
+		Expect(FindAllProjectRoots(root, []string{marker})).To(ConsistOf(root, filepath.Join(root, "app"), filepath.Join(root, "testdata-tools")))
+	}, Entry("UIR file", ".uir.yaml"), Entry("UIR directory", ".uir.d/"), Entry("Go", "go.mod"), Entry("JavaScript", "package.json"))
+
+	It("discovers projects when testdata itself is explicitly selected as the root", func() {
+		fixture := filepath.Join(root, "testdata")
+		Expect(os.MkdirAll(filepath.Join(fixture, "example"), 0o755)).To(Succeed())
+		for _, directory := range []string{fixture, filepath.Join(fixture, "example")} {
+			Expect(os.WriteFile(filepath.Join(directory, ".uir.yaml"), nil, 0o644)).To(Succeed())
+		}
+		Expect(FindAllProjectRoots(fixture, []string{".uir.yaml"})).To(ConsistOf(fixture, filepath.Join(fixture, "example")))
+	})
+
 	It("finds every outermost package.json under the tree", func() {
 		Expect(os.MkdirAll(filepath.Join(root, "frontend"), 0o755)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(root, "frontend", "package.json"), []byte("{}"), 0o644)).To(Succeed())
@@ -421,149 +385,6 @@ var _ = Describe("FindAllProjectRoots", func() {
 
 	It("returns nil when markers list is empty", func() {
 		Expect(FindAllProjectRoots(root, nil)).To(BeNil())
-	})
-})
-
-var _ = Describe("FilterGitIgnored", func() {
-	var root string
-
-	BeforeEach(func() {
-		root = GinkgoT().TempDir()
-		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
-		GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir())
-		GinkgoT().Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	})
-
-	It("filters paths matching gitignore patterns", func() {
-		setupGitRepo(root)
-		os.WriteFile(filepath.Join(root, ".gitignore"), []byte("vendor/\n*.log\n"), 0644)
-
-		paths := []string{
-			filepath.Join(root, "main.go"),
-			filepath.Join(root, "vendor", "dep.go"),
-			filepath.Join(root, "debug.log"),
-		}
-		result, err := FilterGitIgnored(paths, root)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(result).To(ConsistOf(filepath.Join(root, "main.go")))
-	})
-
-	It("returns all paths when no git root exists", func() {
-		paths := []string{
-			filepath.Join(root, "a.go"),
-			filepath.Join(root, "b.go"),
-		}
-		result, err := FilterGitIgnored(paths, root)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(result).To(Equal(paths))
-	})
-
-	It("handles nested gitignore files", func() {
-		setupGitRepo(root)
-		os.WriteFile(filepath.Join(root, ".gitignore"), []byte("*.log\n"), 0644)
-		os.MkdirAll(filepath.Join(root, "sub"), 0755)
-		os.WriteFile(filepath.Join(root, "sub", ".gitignore"), []byte("build/\n"), 0644)
-
-		paths := []string{
-			filepath.Join(root, "main.go"),
-			filepath.Join(root, "app.log"),
-			filepath.Join(root, "sub", "code.go"),
-			filepath.Join(root, "sub", "build", "out.bin"),
-		}
-		result, err := FilterGitIgnored(paths, root)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(result).To(ConsistOf(
-			filepath.Join(root, "main.go"),
-			filepath.Join(root, "sub", "code.go"),
-		))
-	})
-
-	It("respects .git/info/exclude", func() {
-		setupGitRepo(root)
-		os.WriteFile(filepath.Join(root, ".git", "info", "exclude"), []byte("secret/\n"), 0644)
-
-		paths := []string{
-			filepath.Join(root, "main.go"),
-			filepath.Join(root, "secret", "key.pem"),
-		}
-		result, err := FilterGitIgnored(paths, root)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(result).To(ConsistOf(filepath.Join(root, "main.go")))
-	})
-
-	It("returns empty slice for all-ignored input", func() {
-		setupGitRepo(root)
-		os.WriteFile(filepath.Join(root, ".gitignore"), []byte("*.log\n"), 0644)
-
-		paths := []string{
-			filepath.Join(root, "debug.log"),
-			filepath.Join(root, "error.log"),
-		}
-		result, err := FilterGitIgnored(paths, root)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(result).To(BeEmpty())
-	})
-})
-
-var _ = Describe("PartitionGitIgnored", func() {
-	var root string
-
-	BeforeEach(func() {
-		root = GinkgoT().TempDir()
-		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
-		GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir())
-		GinkgoT().Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	})
-
-	It("splits kept and ignored, honoring !-negation", func() {
-		setupGitRepo(root)
-		os.WriteFile(filepath.Join(root, ".gitignore"), []byte("dist/*\n!dist/keep.js\n"), 0644)
-
-		paths := []string{
-			filepath.Join(root, "src", "main.go"),
-			filepath.Join(root, "dist", "bundle.js"),
-			filepath.Join(root, "dist", "keep.js"),
-		}
-		kept, ignored, err := PartitionGitIgnored(paths, root)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(kept).To(ConsistOf(
-			filepath.Join(root, "src", "main.go"),
-			filepath.Join(root, "dist", "keep.js"),
-		))
-		Expect(ignored).To(ConsistOf(filepath.Join(root, "dist", "bundle.js")))
-	})
-
-	It("uses native Git's global excludes for supplied paths", func() {
-		home := GinkgoT().TempDir()
-		xdg := filepath.Join(home, "xdg")
-		GinkgoT().Setenv("HOME", home)
-		GinkgoT().Setenv("XDG_CONFIG_HOME", xdg)
-		Expect(os.MkdirAll(filepath.Join(xdg, "git"), 0o755)).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(xdg, "git", "ignore"), []byte("*.scratch\n"), 0o644)).To(Succeed())
-		setupGitRepo(root)
-
-		paths := []string{
-			filepath.Join(root, "main.go"),
-			filepath.Join(root, "notes.scratch"),
-		}
-		kept, ignored, err := PartitionGitIgnored(paths, root)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(kept).To(Equal(paths[:1]))
-		Expect(ignored).To(Equal(paths[1:]))
-	})
-
-	It("keeps everything and reports nothing ignored without a git root", func() {
-		paths := []string{filepath.Join(root, "a.go"), filepath.Join(root, "b.go")}
-		kept, ignored, err := PartitionGitIgnored(paths, root)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(kept).To(Equal(paths))
-		Expect(ignored).To(BeEmpty())
-	})
-
-	It("returns native Git errors for an invalid work directory", func() {
-		missing := filepath.Join(root, "missing")
-		_, _, err := PartitionGitIgnored([]string{filepath.Join(missing, "file.go")}, missing)
-		Expect(err).To(HaveOccurred())
 	})
 })
 

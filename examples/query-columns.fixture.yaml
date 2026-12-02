@@ -1,0 +1,27 @@
+kind: Fixture
+name: Query columns and filters
+# Run: ./.bin/gavel fixtures examples/query-columns.fixture.yaml --ui
+# `activities` is recorded whatever its size, so its Records tab shows the
+# declared labels, formats and the Policy filter control.
+records: {threshold: 0}
+connections:
+  lab: {type: sqlite, url: "file::memory:"}
+steps:
+  - id: activities
+    kind: query
+    connection: lab
+    query: >-
+      SELECT guid, size, policy FROM (
+        SELECT 'a1' AS guid, 10240 AS size, 'P1' AS policy
+        UNION ALL SELECT 'a2', 20480, 'P1'
+        UNION ALL SELECT 'a3', 30720, 'P2')
+      ORDER BY guid
+    columns:
+      - {name: guid, label: Activity}
+      - {name: size, label: Size, type: bytes}
+      - {name: owner, label: Policy, cel: "string(row.policy)"}
+    # owner is computed, so a filter.owner param needs the field it selects.
+    filters:
+      owner: {field: policy, kind: terms, options: [P1, P2]}
+    params: {filter.owner: P1}
+    cel: rowCount == 2 && columns == ['guid', 'size', 'owner'] && records.presentation[2].label == 'Policy'

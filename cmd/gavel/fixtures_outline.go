@@ -12,7 +12,7 @@ type fixturesOutlineOptions struct {
 }
 
 func (o fixturesOutlineOptions) Help() api.Textable {
-	return clicky.Text(`Statically outline fixture markdown files without running them.
+	return clicky.Text(`Outline YAML, JSON, or Markdown fixtures without running them.
 
 Renders the parsed fixture file, section, table, and test-step tree with one row
 per fixture. Rows include fixture kind, source location, origin kind, and kind
@@ -33,7 +33,7 @@ func runFixturesOutline(opts fixturesOutlineOptions) (any, error) {
 
 func init() {
 	cmd := clicky.AddNamedCommand("outline", fixturesCmd, fixturesOutlineOptions{}, runFixturesOutline)
-	cmd.Short = "Static outline of fixture markdown without running fixtures"
+	cmd.Short = "Outline YAML, JSON, or Markdown fixtures without running them"
 	cmd.Args = cobra.MinimumNArgs(1)
 	cmd.Flags().SetInterspersed(true)
 }

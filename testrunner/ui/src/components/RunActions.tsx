@@ -5,6 +5,7 @@ import type { RouteState } from '../routes';
 import type { RunMeta } from '../types';
 import { timeoutArgValue } from '../utils';
 import { CopyAIPromptButton, DownloadMenu } from './ExportControls';
+import { promptReferences } from '../adapters/copyReferences';
 
 const TIMEOUT_ARGS = [
   { key: 'timeout', label: 'global', title: 'Global --timeout' },
@@ -66,7 +67,7 @@ export function RunActions({ runMeta, canStop, stopping, onStop, exportState }: 
         </Button>
       )}
       {exportState && <DownloadMenu routeState={exportState} title="Download the whole result as JSON or Markdown" />}
-      {exportState && <CopyAIPromptButton routeState={exportState} />}
+      {exportState && <CopyAIPromptButton routeState={exportState} references={promptReferences(runMeta?.saved_run_path)} />}
     </>
   );
 }

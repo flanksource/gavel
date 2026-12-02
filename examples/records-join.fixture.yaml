@@ -1,0 +1,45 @@
+kind: Fixture
+name: Join two query steps through the record store
+# Each query step records its rows into the fixture's record store as table
+# records_<step id>, one stream per run. `records:` names the store, so a re-run
+# reopens .gavel/records/records-join and adds its own stream beside the
+# earlier ones. The last step reads the store through `connection: records`.
+records: records-join
+steps:
+  - id: sent
+    name: Messages sent
+    kind: query
+    query:
+      provider:
+        type: exec
+        options:
+          command: printf
+          args: ['[{"id":"m1","status":200},{"id":"m2","status":202},{"id":"m3","status":500}]']
+      columns: [{name: id}, {name: status, type: number}]
+    cel: rowCount == 3 && records.rowCount == 3
+
+  - id: acknowledged
+    name: Messages acknowledged
+    kind: query
+    query:
+      provider:
+        type: exec
+        options:
+          command: printf
+          args: ['[{"id":"m2"}]']
+      columns: [{name: id}]
+    cel: records.kind == 'acknowledged'
+
+  - id: unacknowledged
+    name: Accepted but never acknowledged
+    kind: query
+    connection: records
+    params:
+      sent: "{{.sent.records.stream}}"
+      acknowledged: "{{.acknowledged.records.stream}}"
+    query: >-
+      SELECT s.id, s.status FROM records_sent s
+      WHERE s.stream_id = {{.params.sent}} AND s.status BETWEEN 200 AND 299
+        AND NOT EXISTS (SELECT 1 FROM records_acknowledged a
+                        WHERE a.stream_id = {{.params.acknowledged}} AND a.id = s.id)
+    cel: rowCount == 1 && row.id == 'm1'
