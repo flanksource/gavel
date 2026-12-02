@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -140,7 +142,11 @@ func (e *Exporter) startBrowser() (context.Context, error) {
 	if e.browser != nil {
 		return e.browser, nil
 	}
-	allocator, cancelAllocator := chromedp.NewExecAllocator(context.Background(), chromedp.DefaultExecAllocatorOptions[:]...)
+	options := chromedp.DefaultExecAllocatorOptions[:]
+	if !chromeSandboxAvailable() {
+		options = append(options, chromedp.NoSandbox)
+	}
+	allocator, cancelAllocator := chromedp.NewExecAllocator(context.Background(), options...)
 	browser, cancelBrowser := chromedp.NewContext(allocator)
 	if err := chromedp.Run(browser); err != nil {
 		cancelBrowser()
@@ -149,6 +155,17 @@ func (e *Exporter) startBrowser() (context.Context, error) {
 	}
 	e.browser, e.stop = browser, func() { cancelBrowser(); cancelAllocator() }
 	return browser, nil
+}
+
+// chromeSandboxAvailable reports whether Chrome can sandbox its renderers here.
+// Linux CI runners and root shells usually lack the unprivileged user
+// namespaces Chrome needs, and it aborts with "No usable sandbox"; exports
+// render the repository's own pages, so they run unsandboxed there.
+func chromeSandboxAvailable() bool {
+	if runtime.GOOS != "linux" {
+		return true
+	}
+	return os.Getenv("CI") == "" && os.Geteuid() != 0
 }
 
 // Close stops Chrome and every runtime host the exporter started.
