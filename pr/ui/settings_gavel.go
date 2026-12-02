@@ -134,7 +134,7 @@ func (s *Server) handleSettingsGavel(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusBadRequest, "invalid config: "+err.Error())
 			return
 		}
-		if err := verify.SaveGavelConfig(dir, cfg); err != nil {
+		if err := verify.SaveGavelConfig(filepath.Join(dir, verify.GavelConfigFileName), cfg); err != nil {
 			respondError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
