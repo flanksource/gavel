@@ -5,7 +5,6 @@ package remote
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -13,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/flanksource/captain/pkg/api"
-	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/commons-db/shell"
 	"github.com/flanksource/commons/logger"
@@ -137,10 +135,6 @@ func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (res
 	return result, nil
 }
 
-// promptRunUpdateAttempts bounds recordSubstrate's re-reads of a prompt run another writer
-// changed between its read and its write.
-const promptRunUpdateAttempts = 3
-
 // recordSubstrate writes where and how sandbox run id's environment ran, from its events, into the
 // metadata of the prompt run record files, as substrate: the Raw JSON of a hosted step's run. It
 // is written once the run starts and again once it ends. A failure is logged: it never fails the
@@ -155,22 +149,9 @@ func (r *SubstrateRunner) recordSubstrate(ctx context.Context, record *promptrun
 		return
 	}
 	metadata := map[string]any{"substrate": sandbox.SubstrateSummary(id, events)}
-	for range promptRunUpdateAttempts {
-		run, err := record.DB.GetPromptRun(ctx, record.PromptRunID)
-		if err != nil {
-			logger.Warnf("agent run %s: read prompt run %s to record its environment: %v", id, record.PromptRunID, err)
-			return
-		}
-		_, err = record.DB.UpdatePromptRun(ctx, captaindb.UpdatePromptRunInput{ID: run.ID, ExpectedVersion: run.Version, Metadata: &metadata})
-		if errors.Is(err, captaindb.ErrPromptRunConflict) {
-			continue
-		}
-		if err != nil {
-			logger.Warnf("agent run %s: record its environment on prompt run %s: %v", id, record.PromptRunID, err)
-		}
-		return
+	if err := promptrun.RecordHostMetadata(ctx, record.DB, record.PromptRunID, metadata); err != nil {
+		logger.Warnf("agent run %s: record its environment on prompt run %s: %v", id, record.PromptRunID, err)
 	}
-	logger.Warnf("agent run %s: record its environment on prompt run %s: it changed %d times while being written", id, record.PromptRunID, promptRunUpdateAttempts)
 }
 
 // publish makes branch, at head, the repository's: a branch of the run's own is created, and a
