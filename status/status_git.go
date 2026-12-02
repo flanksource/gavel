@@ -132,7 +132,10 @@ func filterByFolder(files []FileStatus, prefix string) []FileStatus {
 func filterGitIgnored(ctx context.Context, files []FileStatus, workDir string) ([]FileStatus, error) {
 	paths := make([]git.VisibilityPath, len(files))
 	for i, f := range files {
-		paths[i] = git.VisibilityPath{Path: f.Path}
+		// git status reports an untracked directory as "dir/"; visibility takes
+		// the clean path and the directory flag instead.
+		trimmed := strings.TrimSuffix(f.Path, "/")
+		paths[i] = git.VisibilityPath{Path: trimmed, Directory: trimmed != f.Path}
 	}
 	visibility, err := git.CheckVisibility(ctx, git.VisibilityOptions{Directory: workDir, Paths: paths, IgnoreIndex: true})
 	if err != nil {
