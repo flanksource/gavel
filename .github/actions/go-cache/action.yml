@@ -3,20 +3,12 @@ description: >
   Restore the Go build and module caches read-only. setup-go's built-in cache
   is disabled everywhere because it lets whichever job finishes first own the
   cache: the Lint job compiles only ./cmd/gavel, so its copy never contains
-  the test binaries the Test job spends minutes compiling, and setup-go only
-  saves on success, so a failing Test job cannot replace it. Instead every
-  job restores through this action and only the Test job saves, with
+  the test binaries the Test workflow spends minutes compiling, and setup-go
+  only saves on success, so a failing run cannot replace it. Instead every
+  job restores through this action and only the Test workflow's Build job,
+  which compiles every test binary, saves, with
   actions/cache/save keyed by the `key` output, so the one copy on the
   default branch is always the most complete one. Must run after setup-go.
-
-inputs:
-  shard:
-    description: >
-      Test shard this cache belongs to. Each Test shard compiles a different
-      slice of the module, so it saves and restores its own copy; jobs that
-      pass no shard share the unsharded key.
-    required: false
-    default: ""
 
 outputs:
   key:
@@ -40,15 +32,10 @@ runs:
         # change gives a new exact key while the prefix still matches the
         # newest cache saved from the default branch (restore-keys below).
         GO_SUM_HASH: ${{ hashFiles('go.mod', 'go.sum') }}
-        SHARD: ${{ inputs.shard }}
       run: |
         set -euo pipefail
-        prefix="go-${RUNNER_OS}-${RUNNER_ARCH}-"
-        if [ -n "$SHARD" ]; then
-          prefix="${prefix}${SHARD}-"
-        fi
-        echo "key=${prefix}${GO_SUM_HASH}" >> "$GITHUB_OUTPUT"
-        echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+        echo "key=go-${RUNNER_OS}-${RUNNER_ARCH}-${GO_SUM_HASH}" >> "$GITHUB_OUTPUT"
+        echo "prefix=go-${RUNNER_OS}-${RUNNER_ARCH}-" >> "$GITHUB_OUTPUT"
         {
           echo 'paths<<EOF'
           go env GOCACHE
