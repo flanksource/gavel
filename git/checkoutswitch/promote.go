@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/flanksource/gavel/internal/safefs"
 )
 
 // Fallback is how a promote integrates when it should not rebase.
@@ -155,7 +157,7 @@ func addScratchWorktree(ctx context.Context, plan Plan) (string, error) {
 		return "", fmt.Errorf("create a scratch worktree directory for %s: %w", plan.Repo, err)
 	}
 	if _, err := run(ctx, plan.Repo, "worktree", "add", "--detach", dir, plan.Head); err != nil {
-		return "", errors.Join(err, os.RemoveAll(dir))
+		return "", errors.Join(err, removeScratchDir(dir))
 	}
 	return dir, nil
 }
@@ -166,7 +168,13 @@ func removeScratchWorktree(ctx context.Context, repo, dir string) error {
 	ctx = context.WithoutCancel(ctx)
 	_, removeErr := run(ctx, repo, "worktree", "remove", "--force", dir)
 	_, pruneErr := run(ctx, repo, "worktree", "prune")
-	return errors.Join(removeErr, pruneErr, os.RemoveAll(dir))
+	return errors.Join(removeErr, pruneErr, removeScratchDir(dir))
+}
+
+// removeScratchDir deletes a scratch worktree directory addScratchWorktree
+// made under the system temp dir, refusing anything outside it.
+func removeScratchDir(dir string) error {
+	return safefs.SafeRemove(dir, safefs.RemoveContext{AllowedRoot: os.TempDir()})
 }
 
 // Land moves the primary checkout's current branch to Tip, renames it to
