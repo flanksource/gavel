@@ -14,6 +14,7 @@ import (
 	"github.com/flanksource/captain/pkg/runtimeprofiles"
 	"github.com/flanksource/gavel/lifecycle"
 	lifecycle1 "github.com/flanksource/gavel/todos/lifecycle"
+	"github.com/flanksource/gavel/todos/run"
 	"github.com/flanksource/gavel/todos/types"
 )
 
@@ -114,8 +115,8 @@ func (s *Server) handleTodoRunContext(w http.ResponseWriter, r *http.Request) {
 	}
 	// The lifecycle and the step defaults are read from the workspace's
 	// .gavel.yaml layers, so the dialog reflects the project the operator is
-	// looking at rather than the process's own directory. An empty dir is the
-	// server's work dir; any other dir has to be one the dashboard can name.
+	// looking at rather than the process's own directory. An unknown dir resolves
+	// against the cwd, matching how the CLI reads configuration.
 	dir := strings.TrimSpace(r.URL.Query().Get("dir"))
 	if s.hosted {
 		context, err := s.hostedRunContext(r.Context(), dir)
@@ -126,12 +127,13 @@ func (s *Server) handleTodoRunContext(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(context) //nolint:errcheck
 		return
 	}
-	workDir, err := s.resolveTodoDir(dir)
+	// Only a workspace the dashboard serves has its configuration read.
+	resolved, err := s.resolveTodoDir(dir)
 	if err != nil {
 		writeTodoError(w, http.StatusBadRequest, err)
 		return
 	}
-	context, err := todoRunContext(r.Context(), workDir)
+	context, err := todoRunContext(r.Context(), resolved)
 	if err != nil {
 		writeTodoError(w, http.StatusServiceUnavailable, fmt.Errorf("load run providers from Captain: %w", err))
 		return
@@ -189,7 +191,7 @@ func todoRunContext(ctx context.Context, workDir string) (todoRunContextResponse
 		Models:          models,
 		Efforts:         todoRunEfforts(),
 		DefaultMode:     promptDefaults["run"].Mode,
-		DefaultProvider: providerKey(promptDefaults["run"].Spec.Model),
+		DefaultProvider: run.ProviderKey(promptDefaults["run"].Spec.Model),
 		Tools:           todoRunToolCatalog(),
 		Lifecycle:       todoRunLifecycleFor(definition),
 		InputSchemas:    inputSchemas,
@@ -201,7 +203,7 @@ func todoRunContext(ctx context.Context, workDir string) (todoRunContextResponse
 // the runtime the repository's configuration resolves it to. Those are the only runtimes its
 // runs use; serve's own agents and credentials aren't what a sandbox offers.
 func (s *Server) hostedRunContext(ctx context.Context, dir string) (todoRunContextResponse, error) {
-	provider, source, err := s.todoProviderContext(ctx, todoSource{Dir: dir})
+	provider, source, err := s.todoReadProviderContext(ctx, todoSource{Dir: dir})
 	if err != nil {
 		return todoRunContextResponse{}, err
 	}
@@ -239,7 +241,7 @@ func (s *Server) hostedRunContext(ctx context.Context, dir string) (todoRunConte
 		Models:          models,
 		Efforts:         todoRunEfforts(),
 		DefaultMode:     promptDefaults["run"].Mode,
-		DefaultProvider: providerKey(promptDefaults["run"].Spec.Model),
+		DefaultProvider: run.ProviderKey(promptDefaults["run"].Spec.Model),
 		Tools:           todoRunToolCatalog(),
 		Lifecycle:       todoRunLifecycleFor(definition),
 		InputSchemas:    inputSchemas,
@@ -258,7 +260,7 @@ func stepDefaultRuntimes(defaults map[string]todoRunPromptDefault) ([]todoRunMod
 	modes, models := []todoRunModeOption{}, []todoRunModelOption{}
 	for _, step := range steps {
 		resolved := defaults[step]
-		provider, ok := api.ProviderByName(providerKey(api.Model{Name: resolved.Model}))
+		provider, ok := api.ProviderByName(run.ProviderKey(api.Model{Name: resolved.Model}))
 		if !ok || resolved.Mode == "" || resolved.Model == "" {
 			continue
 		}
@@ -510,21 +512,6 @@ func todoRunEfforts() []string {
 
 func validTodoRunEffort(effort string) bool {
 	return api.Effort(effort).Valid() && effort != ""
-}
-
-// providerKey names the family a spec's model belongs to. It reads the resolved
-// descriptor when there is one and derives it from the name otherwise — the
-// provider is a resolution result, never something the spec authored, so there
-// is no field to read it from directly.
-func providerKey(model api.Model) string {
-	if model.Provider != nil {
-		return model.Provider.Name
-	}
-	provider, err := api.ProviderFor(model.Name)
-	if err != nil {
-		return ""
-	}
-	return provider.Name
 }
 
 func mechanismLabel(mechanism string) string {
