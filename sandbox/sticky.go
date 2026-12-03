@@ -65,6 +65,10 @@ type StickySandbox struct {
 	CreatedBy     *uuid.UUID `json:"createdBy,omitempty"`
 	CreatedAt     time.Time  `json:"createdAt"`
 	SnapshotAt    *time.Time `json:"snapshotAt,omitempty"`
+	// StorageBytes is the disk its environment holds, as last measured at StorageMeasuredAt while
+	// no run used it; nil until measured since the environment was created.
+	StorageBytes      *int64     `json:"storageBytes,omitempty"`
+	StorageMeasuredAt *time.Time `json:"storageMeasuredAt,omitempty"`
 	// Running is whether its environment runs now, at its size, which usage counts.
 	Running bool `json:"running" gorm:"column:running"`
 	// Busy is whether a run is using it, and Waiting how many runs wait their turn.
@@ -107,7 +111,7 @@ type stickyLine struct {
 
 // stickyColumns are what StickySandbox reads, running being whether a span is open.
 const stickyColumns = `id, org_id, name, environment, template, cpu_millicores, memory_bytes, status, status_message,
-	created_by, created_at, snapshot_at,
+	created_by, created_at, snapshot_at, storage_bytes, storage_measured_at,
 	EXISTS (SELECT 1 FROM sticky_sandbox_spans spans WHERE spans.sandbox_id = sticky_sandboxes.id AND spans.ended_at IS NULL) AS running`
 
 // List is org's sticky sandboxes, by name, deleted ones left out.
@@ -538,7 +542,8 @@ func (s *StickySandboxes) replace(ctx context.Context, sandbox StickySandbox, te
 }
 
 // start creates sandbox's environment from template, with an egress policy that reaches the
-// registries and GitHub and injects no credentials, and records it running at template's size.
+// registries and GitHub and injects no credentials, and records it running at template's size,
+// its disk unmeasured until Maintain next finds it idle.
 func (s *StickySandboxes) start(ctx context.Context, sandbox StickySandbox, template OrgTemplate, message string) error {
 	if _, err := s.Client.Create(ctx, substrate.Environment{ID: sandbox.Environment, Egress: stickyEgress(s.Egress), Template: template.Name}); err != nil {
 		s.setStatus(context.WithoutCancel(ctx), sandbox.ID, "failed", "its environment could not be created, which its next run tries again: "+err.Error())
@@ -552,7 +557,8 @@ func (s *StickySandboxes) start(ctx context.Context, sandbox StickySandbox, temp
 			sandbox.ID, sandbox.OrgID, template.Name, template.Size.CPUMillicores, template.Size.MemoryBytes).Error; err != nil {
 			return fmt.Errorf("record sticky sandbox %s's environment: %w", sandbox.ID, err)
 		}
-		if err := tx.Exec(`UPDATE sticky_sandboxes SET template = ?, cpu_millicores = ?, memory_bytes = ?, status = 'ready', status_message = ?, snapshot_at = NULL WHERE id = ?`,
+		if err := tx.Exec(`UPDATE sticky_sandboxes SET template = ?, cpu_millicores = ?, memory_bytes = ?, status = 'ready', status_message = ?, snapshot_at = NULL,
+			storage_bytes = NULL, storage_measured_at = NULL WHERE id = ?`,
 			template.Name, template.Size.CPUMillicores, template.Size.MemoryBytes, message, sandbox.ID).Error; err != nil {
 			return fmt.Errorf("record sticky sandbox %s's environment: %w", sandbox.ID, err)
 		}
@@ -636,9 +642,9 @@ func (s *StickySandboxes) Watch(ctx context.Context, interval time.Duration) {
 }
 
 // Maintain looks after every sticky sandbox once. One no run uses is brought back to running as a
-// run would find it, and snapshotted when its last snapshot is old; one a run uses whose worker is
-// shutting down has its run stopped once EvictionGrace has passed, so it can be suspended in time;
-// one being deleted whose environment couldn't be is deleted again.
+// run would find it, snapshotted when its last snapshot is old, and has its disk measured; one a
+// run uses whose worker is shutting down has its run stopped once EvictionGrace has passed, so it
+// can be suspended in time; one being deleted whose environment couldn't be is deleted again.
 func (s *StickySandboxes) Maintain(ctx context.Context) {
 	var sandboxes []StickySandbox
 	if err := s.DB.WithContext(ctx).Raw(`SELECT ` + stickyColumns + ` FROM sticky_sandboxes WHERE deleted_at IS NULL`).Scan(&sandboxes).Error; err != nil {
@@ -665,6 +671,9 @@ func (s *StickySandboxes) Maintain(ctx context.Context) {
 			err = s.remove(ctx, sandbox.ID)
 		default:
 			err = s.ensure(ctx, sandbox, workers, true, func(event promptrun.EnvironmentEvent) { logger.Infof("%s", event.Message) })
+			if err == nil {
+				s.measureStorage(ctx, sandbox)
+			}
 		}
 		lease.Release()
 		if err != nil && ctx.Err() == nil {

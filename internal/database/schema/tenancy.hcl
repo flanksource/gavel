@@ -601,6 +601,16 @@ table "sticky_sandboxes" {
     null = true
     type = timestamptz
   }
+  # The disk its environment holds, what df reported used on its root filesystem when last
+  # measured while no run used it, and when; null until measured since the environment was created.
+  column "storage_bytes" {
+    null = true
+    type = bigint
+  }
+  column "storage_measured_at" {
+    null = true
+    type = timestamptz
+  }
   column "deleted_at" {
     null = true
     type = timestamptz

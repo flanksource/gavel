@@ -1,6 +1,6 @@
 // Measures what one organization used in a window, for its usage page and its budgets: the CPU and
-// memory its substrate runs and sticky sandboxes were sized at for as long as they ran, and its
-// model calls' tokens and cost.
+// memory its substrate runs and sticky sandboxes were sized at for as long as they ran, its model
+// calls' tokens and cost, and the disk its sticky sandboxes hold.
 package platform
 
 import (
@@ -23,6 +23,9 @@ type OrgUsage struct {
 	// OtherCurrencyCalls are priced in another currency: their tokens count, their cost doesn't,
 	// since there's no rate to convert it to USD.
 	OtherCurrencyCalls int `json:"otherCurrencyCalls"`
+	// StorageBytes is the disk its sticky sandboxes hold now, as each was last measured: unlike the
+	// rest, what it holds at the end of the window rather than what it used in it.
+	StorageBytes int64 `json:"storageBytes"`
 }
 
 // Compute is the CPU and memory an organization's runs were sized at, times how long each ran in
@@ -125,6 +128,10 @@ func (s Store) OrgUsage(ctx context.Context, org uuid.UUID, since time.Time, run
 	sandboxes.CoreSeconds, sandboxes.GiBSeconds = spent.CoreSeconds, spent.GiBSeconds
 	usage.Compute.CoreSeconds += sandboxes.CoreSeconds
 	usage.Compute.GiBSeconds += sandboxes.GiBSeconds
+	if err := db.Raw(`SELECT COALESCE(sum(storage_bytes), 0) FROM sticky_sandboxes WHERE org_id = ? AND deleted_at IS NULL`,
+		org).Scan(&usage.StorageBytes).Error; err != nil {
+		return OrgUsage{}, fmt.Errorf("read the disk organization %s's sticky sandboxes hold: %w", org, err)
+	}
 	if err := db.Raw(`
 		SELECT count(*) AS runs, COALESCE(sum(cpu_millicores), 0) AS cpu_millicores, COALESCE(sum(memory_bytes), 0) AS memory_bytes
 		FROM sandbox_runs
