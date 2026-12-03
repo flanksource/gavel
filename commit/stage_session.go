@@ -1,12 +1,14 @@
 package commit
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	captaincli "github.com/flanksource/captain/pkg/cli"
+	"github.com/flanksource/commons-db/git"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/verify"
 )
@@ -34,7 +36,7 @@ func resolveEnvSessionID() string {
 // `gavel commit --stage=session|<session-id>` and the todo runner's auto-commit.
 // Files edited outside workDir, no longer present, or matching an ignore rule
 // are skipped (each logged).
-func stageSessionFiles(workDir, sessionID string, cfg verify.CommitConfig) error {
+func stageSessionFiles(ctx context.Context, workDir, sessionID string, cfg verify.CommitConfig) error {
 	value, err := captaincli.RunChanges(captaincli.ChangesOptions{
 		SessionID: sessionID,
 		All:       true,
@@ -84,7 +86,11 @@ func stageSessionFiles(workDir, sessionID string, cfg verify.CommitConfig) error
 			logger.Infof("commit: skipping %s (edited outside %s)", p, absWork)
 			continue
 		}
-		if link := symlinkedParent(absWork, rel); link != "" {
+		link, err := git.SymlinkedParent(absWork, filepath.ToSlash(rel))
+		if err != nil {
+			return fmt.Errorf("stage session %q: %w", sessionID, err)
+		}
+		if link != "" {
 			// git refuses any pathspec that traverses a symlink ("beyond a
 			// symbolic link"), so the file cannot be staged from this repo.
 			logger.Infof("commit: skipping %s (beyond symlink %s)", rel, link)
@@ -114,7 +120,7 @@ func stageSessionFiles(workDir, sessionID string, cfg verify.CommitConfig) error
 		}
 	}
 
-	keep, err := filterIgnoredPaths(absWork, candidates, cfg)
+	keep, err := filterIgnoredPaths(ctx, absWork, candidates, cfg)
 	if err != nil {
 		return err
 	}
@@ -122,45 +128,26 @@ func stageSessionFiles(workDir, sessionID string, cfg verify.CommitConfig) error
 	if len(keep) == 0 {
 		return fmt.Errorf("stage session %q (%d edited, all skipped): %w", sessionID, len(modified), ErrSessionNoFiles)
 	}
-	return addFiles(workDir, keep)
-}
-
-// symlinkedParent returns the first directory of rel (relative to root) that is
-// a symlink, or "" when none is. Directories that no longer exist cannot be
-// symlinks, so the walk stops at the first missing one.
-func symlinkedParent(root, rel string) string {
-	dir := root
-	for _, part := range strings.Split(filepath.Dir(rel), string(filepath.Separator)) {
-		if part == "." {
-			break
-		}
-		dir = filepath.Join(dir, part)
-		info, err := os.Lstat(dir)
-		if err != nil {
-			return ""
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return dir
-		}
-	}
-	return ""
+	return addFiles(ctx, addFilesOptions{WorkDir: workDir, Files: keep})
 }
 
 // filterIgnoredPaths drops paths the repo's .gitignore (naming one to `git add`
 // would error) or .gavel.yaml commit.gitignore excludes, logging each skip.
-func filterIgnoredPaths(workDir string, candidates []string, cfg verify.CommitConfig) ([]string, error) {
+func filterIgnoredPaths(ctx context.Context, workDir string, candidates []string, cfg verify.CommitConfig) ([]string, error) {
 	if len(candidates) == 0 {
 		return nil, nil
 	}
 	ignored := make(map[string]struct{})
 
-	gitIgnored, err := gitCheckIgnore(workDir, candidates)
+	visibility, err := git.CheckVisibility(ctx, git.VisibilityOptions{Directory: workDir, Paths: visibilityPaths(candidates), IgnoreIndex: true})
 	if err != nil {
 		return nil, fmt.Errorf("check .gitignore: %w", err)
 	}
-	for c := range gitIgnored {
-		logger.Infof("commit: skipping %s (matches .gitignore)", c)
-		ignored[c] = struct{}{}
+	for i, c := range candidates {
+		if !visibility[i].Visible {
+			logger.Infof("commit: skipping %s (matches .gitignore)", c)
+			ignored[c] = struct{}{}
+		}
 	}
 
 	violations, err := EvaluateGitIgnoreMatches(candidates, cfg.GitIgnore, cfg.Allow)

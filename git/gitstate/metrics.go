@@ -14,9 +14,7 @@ import (
 const (
 	resultChanged   = "changed"
 	resultUnchanged = "unchanged"
-	// resultSkipped is a background scan another process held the lock for.
-	resultSkipped = "skipped"
-	resultError   = "error"
+	resultError     = "error"
 )
 
 // Scan triggers, the source label of gavel_git_scans_enqueued_total.
@@ -27,6 +25,17 @@ const (
 	sourceFocus   = "focus"
 	// sourceRefs is a ref scan that found changed refs rescanning every worktree.
 	sourceRefs = "refs"
+	// sourceEvents is a file event in a worktree.
+	sourceEvents = "events"
+)
+
+// File event kinds, the kind label of gavel_git_file_events_total: a change in
+// a watched worktree, lost events calling for a rescan, or a change that is no
+// worktree's (under .git, or outside every watched worktree).
+const (
+	eventChange  = "change"
+	eventRescan  = "rescan"
+	eventIgnored = "ignored"
 )
 
 // Worktree cadences, the cadence label of gavel_git_tracked_worktrees: hot
@@ -45,14 +54,14 @@ var scanBuckets = prometheus.ExponentialBuckets(0.002, 2, 15)
 var (
 	refsScanDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "gavel_git_refs_scan_duration_seconds",
-		Help:    "Duration of a repository ref scan, by result (changed, unchanged, skipped, error).",
+		Help:    "Duration of a repository ref scan, by result (changed, unchanged, error).",
 		Buckets: scanBuckets,
 	}, []string{"result"})
 	statusScanDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "gavel_git_status_scan_duration_seconds",
-		Help:    "Duration of a worktree status scan, by result and the git.fsmonitor / git.untrackedCache properties it ran with.",
+		Help:    "Duration of a worktree status scan, by result, the git.fsmonitor / git.untrackedCache properties it ran with, and whether it read a copy of the worktree's index.",
 		Buckets: scanBuckets,
-	}, []string{"result", "fsmonitor", "untracked_cache"})
+	}, []string{"result", "fsmonitor", "untracked_cache", "shadow_index"})
 	gitCommandDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "gavel_git_command_duration_seconds",
 		Help:    "Duration of a git command a scan ran, by subcommand and whether core.fsmonitor was on.",
@@ -65,8 +74,16 @@ var (
 	}, []string{"kind"})
 	scansEnqueued = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "gavel_git_scans_enqueued_total",
-		Help: "Background scans requested, by kind (refs, status) and source (cadence, watch, touch, focus, refs); a request for a scan already queued joins it.",
+		Help: "Background scans requested, by kind (refs, status) and source (cadence, watch, touch, focus, refs, events); a request for a scan already queued joins it.",
 	}, []string{"kind", "source"})
+	fileEventsReceived = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "gavel_git_file_events_total",
+		Help: "File events received from the watched worktrees, by kind (change, rescan, ignored).",
+	}, []string{"kind"})
+	watchedWorktrees = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "gavel_git_watched_worktrees",
+		Help: "Worktrees covered by file events, which are scanned when they change; 0 when every worktree is polled.",
+	})
 	scansInFlight = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "gavel_git_scans_in_flight",
 		Help: "Background scans holding a concurrency slot.",
@@ -101,17 +118,16 @@ func ResetMetrics() {
 	gitCommandDuration.Reset()
 	scanQueueWait.Reset()
 	scansEnqueued.Reset()
+	fileEventsReceived.Reset()
 	rangesComputed.Reset()
 	rangesComputed.WithLabelValues()
 	readDuration.Reset()
 }
 
-func scanResult(ran, changed bool, err error) string {
+func scanResult(changed bool, err error) string {
 	switch {
 	case err != nil:
 		return resultError
-	case !ran:
-		return resultSkipped
 	case changed:
 		return resultChanged
 	default:

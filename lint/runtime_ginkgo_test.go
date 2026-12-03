@@ -88,9 +88,6 @@ var _ = Describe("Shared linter runtime", func() {
 		Expect(err).To(MatchError(ContainSubstring("timed out")))
 	})
 	for _, name := range verify.BuiltinLinterNames {
-		if name == "github" { // split-compat: the github linter is registered by the GitHub backend PR
-			continue
-		}
 		linter, exists := builtinLinterRegistry("").Get(name)
 		Expect(exists).To(BeTrue())
 		if required, ok := linter.(linters.ExecutableRequired); ok && !required.RequiresExecutable() {

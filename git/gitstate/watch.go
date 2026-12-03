@@ -18,8 +18,9 @@ import (
 // metadataWatcher watches the small, non-recursive set of .git metadata that
 // moves when refs or an index change — the common dir (HEAD, packed-refs,
 // index), refs/heads and each linked worktree's admin dir — never the
-// working trees themselves: their content edits are found by fsmonitor-backed
-// status scans.
+// working trees themselves: their content edits are reported by the recursive
+// file-event stream where the build has one (see syncWorktreeEvents), and
+// found by the clock's status scans where it does not.
 type metadataWatcher struct {
 	tracker *Tracker
 	fs      *fsnotify.Watcher
@@ -139,6 +140,8 @@ func (w *metadataWatcher) handle(event fsnotify.Event) {
 // metadataJobs maps a changed path under the common dir to the scans it
 // calls for: a ref or HEAD change rescans refs (and the status of the
 // worktree whose HEAD moved), an index change rescans that worktree's status.
+// Remote refs are not watched; a fetch writing FETCH_HEAD stands in for them,
+// so a moved upstream is noticed.
 func metadataJobs(repo *trackedRepo, rel string) []jobKey {
 	refs := jobKey{root: repo.root}
 	switch {
@@ -146,7 +149,7 @@ func metadataJobs(repo *trackedRepo, rel string) []jobKey {
 		return []jobKey{refs, {root: repo.root, worktree: repo.root}}
 	case rel == "index":
 		return []jobKey{{root: repo.root, worktree: repo.root}}
-	case rel == "packed-refs" || strings.HasPrefix(rel, "refs/heads"):
+	case rel == "packed-refs" || rel == "FETCH_HEAD" || strings.HasPrefix(rel, "refs/heads"):
 		return []jobKey{refs}
 	case strings.HasPrefix(rel, "worktrees/"):
 		parts := strings.Split(rel, "/")

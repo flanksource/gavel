@@ -12,7 +12,6 @@ import (
 	gavelgit "github.com/flanksource/gavel/git"
 	"github.com/flanksource/gavel/git/gitstate"
 	"github.com/flanksource/gavel/internal/database"
-	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"gorm.io/gorm"
@@ -26,6 +25,8 @@ type trackedRepo struct {
 	dsn           string
 	db            *gorm.DB
 	tracker       *gitstate.Tracker
+	// runCtx is the tracker's context, for a second tracker over the same rows.
+	runCtx context.Context
 }
 
 func git(dir string, args ...string) string {
@@ -75,7 +76,7 @@ func newTrackedRepo(ctx context.Context, opts gitstate.Options) *trackedRepo {
 
 	runCtx, cancel := context.WithCancel(context.Background())
 	DeferCleanup(cancel)
-	opts.Store, opts.Context = gitstate.NewStore(r.db), runCtx
+	opts.Store, opts.Context, r.runCtx = gitstate.NewStore(r.db), runCtx, runCtx
 	r.tracker = gitstate.NewTracker(opts)
 	return r
 }
@@ -93,6 +94,24 @@ func (r *trackedRepo) generation() int64 {
 }
 
 var _ = Describe("Tracker", func() {
+	It("loads worktrees and branches against the remote default branch master", func(ctx SpecContext) {
+		r := newTrackedRepo(ctx, gitstate.Options{})
+		git(r.root, "branch", "-m", "main", "master")
+		git(r.root, "remote", "add", "origin", filepath.Join(filepath.Dir(r.root), "origin.git"))
+		git(r.root, "update-ref", "refs/remotes/origin/master", r.base)
+		git(r.root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
+
+		state, err := r.tracker.State(ctx, r.root)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(state.Error).To(BeEmpty())
+		Expect(state.Base).To(Equal("master"))
+		Expect(state.BaseSHA).To(Equal(r.base))
+		Expect(state.BaseCheckedOut).To(BeTrue())
+		Expect(state.Worktrees).To(HaveLen(2))
+		Expect(state.Branches).To(HaveLen(1))
+		Expect(state.Branches[0].Name).To(Equal("feature"))
+	})
+
 	It("scans a repository on first read: base, worktrees with uncommitted changes, and unmerged branches", func(ctx SpecContext) {
 		r := newTrackedRepo(ctx, gitstate.Options{})
 		write(r.feature, "a.txt", "a1\na2\na3\n")
@@ -114,6 +133,32 @@ var _ = Describe("Tracker", func() {
 		Expect(state.Branches[0].Name).To(Equal("feature"))
 		Expect(state.Branches[0].Worktree).To(Equal(r.feature))
 		Expect(state.Branches[0].Diff).To(Equal(gavelgit.DiffStat{Commits: 1, Files: 1, Adds: 2}))
+		Expect(state.Upstream).To(BeEmpty(), "main tracks no upstream")
+	})
+
+	It("counts the primary checkout's commits ahead of and behind its upstream, rescanning when only the remote ref moves", func(ctx SpecContext) {
+		r := newTrackedRepo(ctx, gitstate.Options{})
+		bare := filepath.Join(filepath.Dir(r.root), "origin.git")
+		git(filepath.Dir(r.root), "init", "-q", "--bare", "-b", "main", bare)
+		git(r.root, "remote", "add", "origin", bare)
+		git(r.root, "push", "-q", "-u", "origin", "main")
+		commit(r.root, "local.txt", "l\n", "feat: local")
+		git(r.feature, "push", "-q", "origin", "HEAD:main")
+		git(r.root, "fetch", "-q", "origin")
+
+		state, err := r.tracker.State(ctx, r.root)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect([]any{state.Upstream, state.UpstreamAhead, state.UpstreamBehind}).To(Equal([]any{"origin/main", 1, 1}))
+
+		commit(r.feature, "remote.txt", "r\n", "feat: remote")
+		git(r.feature, "push", "-q", "origin", "HEAD:main")
+		git(r.root, "fetch", "-q", "origin")
+		Expect(r.tracker.Rescan(ctx, r.root)).To(Succeed())
+
+		state, err = r.tracker.State(ctx, r.root)
+		Expect(err).NotTo(HaveOccurred())
+		Expect([]any{state.Upstream, state.UpstreamAhead, state.UpstreamBehind}).To(Equal([]any{"origin/main", 1, 2}))
 	})
 
 	It("computes no comparison and changes nothing when refs and worktrees are unchanged", func(ctx SpecContext) {
@@ -219,6 +264,7 @@ var _ = Describe("Tracker", func() {
 
 	It("tracks a repository whose first scan fails and reports the failure as its state's error", func(ctx SpecContext) {
 		r := newTrackedRepo(ctx, gitstate.Options{})
+		write(r.root, ".gavel.yaml", "pr:\n  base: main\n")
 		git(r.root, "branch", "-m", "main", "trunk")
 
 		_, err := r.tracker.Track(ctx, r.root)
@@ -256,21 +302,27 @@ var _ = Describe("Tracker", func() {
 })
 
 var _ = Describe("Store", func() {
-	It("skips a scan whose lock another session holds", func(ctx SpecContext) {
+	It("writes a scan another process already applied only once", func(ctx SpecContext) {
 		r := newTrackedRepo(ctx, gitstate.Options{})
 		store := gitstate.NewStore(r.db)
-		key := "git_refs:" + uuid.NewString()
-		inner := make(chan bool, 1)
-
-		held, err := store.Locked(ctx, key, false, func(*gitstate.Store) error {
-			ran, err := gitstate.NewStore(r.db).Locked(ctx, key, false, func(*gitstate.Store) error { return nil })
-			inner <- ran
-			return err
-		})
-
+		id, err := store.EnsureRepo(ctx, "/repo", "/repo/.git")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(held).To(BeTrue())
-		Expect(<-inner).To(BeFalse())
+		refs := gitstate.RefsUpdate{
+			Fingerprint: "refs-1", BaseBranch: "main", BaseSHA: "base", CurrentBranch: "main", BaseCheckedOut: true,
+			Worktrees: []gitstate.WorktreeRef{{Worktree: gavelgit.Worktree{Path: "/repo", Branch: "main", Head: "base", Primary: true}}},
+			Branches:  []gavelgit.BranchRef{{Name: "main", Head: "base"}},
+		}
+		status := gitstate.StatusUpdate{Fingerprint: "status-1", Changes: gitstate.Changes{Untracked: 1}}
+
+		Expect(store.ApplyRefs(ctx, id, refs)).To(BeTrue())
+		Expect(store.ApplyStatus(ctx, id, "/repo", status)).To(BeTrue())
+		generation := r.count(`SELECT generation FROM git_repo_overview WHERE repo_id = ?`, id)
+
+		Expect(gitstate.NewStore(r.db).ApplyRefs(ctx, id, refs)).To(BeFalse())
+		Expect(gitstate.NewStore(r.db).ApplyStatus(ctx, id, "/repo", status)).To(BeFalse())
+
+		Expect(r.count(`SELECT generation FROM git_repo_overview WHERE repo_id = ?`, id)).To(Equal(generation),
+			"the second process's identical scan announces nothing")
 	})
 
 	It("stores a range's file list once", func(ctx SpecContext) {
@@ -289,6 +341,93 @@ var _ = Describe("Store", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(stored).To(BeTrue())
 		Expect(files).To(Equal([]gavelgit.CommitFile{{Path: "a.txt", Status: "added", Adds: 2}}))
+	})
+})
+
+// heldStatusCalls counts the `git status` commands heldGitStatus's git has
+// been asked to run.
+func heldStatusCalls() int {
+	GinkgoHelper()
+	calls, err := os.ReadFile(filepath.Join(os.Getenv("GIT_HOLD_DIR"), "calls"))
+	if os.IsNotExist(err) {
+		return 0
+	}
+	Expect(err).NotTo(HaveOccurred())
+	return strings.Count(string(calls), "\n")
+}
+
+// heldGitStatus puts a git on PATH that waits, on every `git status`, until
+// release is called, and reports once one is waiting.
+func heldGitStatus() (waiting func() bool, release func()) {
+	GinkgoHelper()
+	real, err := exec.LookPath("git")
+	Expect(err).NotTo(HaveOccurred())
+	bin, hold := GinkgoT().TempDir(), GinkgoT().TempDir()
+	script := `#!/bin/sh
+case " $* " in
+*" status "*)
+	echo >> "$GIT_HOLD_DIR/calls"
+	: > "$GIT_HOLD_DIR/waiting"
+	while [ ! -e "$GIT_HOLD_DIR/release" ]; do sleep 0.05; done
+	;;
+esac
+exec "$GIT_HOLD_REAL" "$@"
+`
+	Expect(os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755)).To(Succeed())
+	GinkgoT().Setenv("GIT_HOLD_DIR", hold)
+	GinkgoT().Setenv("GIT_HOLD_REAL", real)
+	GinkgoT().Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	waiting = func() bool {
+		_, err := os.Stat(filepath.Join(hold, "waiting"))
+		return err == nil
+	}
+	release = func() {
+		Expect(os.WriteFile(filepath.Join(hold, "release"), nil, 0o644)).To(Succeed())
+	}
+	return waiting, release
+}
+
+var _ = Describe("a repository an earlier process scanned", func() {
+	It("is read from its stored rows without a scan, then rescanned in the background", func(ctx SpecContext) {
+		r := newTrackedRepo(ctx, gitstate.Options{})
+		_, err := r.tracker.State(ctx, r.root)
+		Expect(err).NotTo(HaveOccurred())
+		write(r.feature, "late.txt", "l\n")
+		restarted := gitstate.NewTracker(gitstate.Options{Store: gitstate.NewStore(r.db), Context: r.runCtx})
+		scans := statusScans()
+
+		state, err := restarted.State(ctx, r.root)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(statusScans()).To(Equal(scans), "the read ran no status scan")
+		Expect(state.Worktrees).To(HaveLen(2))
+		Expect(state.Worktrees[1].Changes.Untracked).To(BeZero(), "the stored rows predate the new file")
+
+		Expect(restarted.Start()).To(Succeed())
+		Eventually(func(g Gomega) {
+			state, err := restarted.State(ctx, r.root)
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(state.Worktrees[1].Changes.Untracked).To(Equal(1))
+		}).WithTimeout(10 * time.Second).WithPolling(100 * time.Millisecond).Should(Succeed())
+	})
+})
+
+var _ = Describe("a scan", func() {
+	It("holds no database connection while git runs", func(ctx SpecContext) {
+		r := newTrackedRepo(ctx, gitstate.Options{})
+		_, err := r.tracker.State(ctx, r.root)
+		Expect(err).NotTo(HaveOccurred())
+		pool, err := r.db.DB()
+		Expect(err).NotTo(HaveOccurred())
+		waiting, release := heldGitStatus()
+		done := make(chan error, 1)
+
+		go func() { done <- r.tracker.Rescan(ctx, r.root) }()
+
+		Eventually(waiting).WithTimeout(10 * time.Second).WithPolling(20 * time.Millisecond).Should(BeTrue())
+		Expect(pool.Stats().InUse).To(BeZero())
+		release()
+		Eventually(done).WithTimeout(30 * time.Second).Should(Receive(BeNil()))
 	})
 })
 
