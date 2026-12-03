@@ -123,38 +123,38 @@ func (s *Server) resolveTodoGetReference(
 		return provider, source, todo, "", nil
 	}
 	if strings.TrimSpace(requested.Dir) != "" || !errors.Is(err, native.ErrNotFound) {
-		return nil, source, nil, "", err
+		return nil, todoSource{}, nil, "", err
 	}
 	if _, parseErr := uuid.Parse(strings.TrimSpace(ref)); parseErr != nil {
-		return nil, source, nil, "", err
+		return nil, todoSource{}, nil, "", err
 	}
 
 	global, globalErr := s.globalTodoProvider(ctx)
 	if globalErr != nil {
-		return nil, source, nil, "", err
+		return nil, todoSource{}, nil, "", err
 	}
 	sessions, ok := global.(todos.GlobalSessionReferenceProvider)
 	if !ok {
-		return nil, source, nil, "", err
+		return nil, todoSource{}, nil, "", err
 	}
 	sessionTodo, sessionID, sessionErr := sessions.GetGlobalBySession(ctx, ref)
 	if sessionErr != nil {
 		if errors.Is(sessionErr, native.ErrNotFound) {
-			return nil, source, nil, "", fmt.Errorf("%w: TODO or session UUID %q", native.ErrNotFound, ref)
+			return nil, todoSource{}, nil, "", fmt.Errorf("%w: TODO or session UUID %q", native.ErrNotFound, ref)
 		}
-		return nil, source, nil, "", sessionErr
+		return nil, todoSource{}, nil, "", sessionErr
 	}
 	ownerDir := strings.TrimSpace(sessionTodo.CWD)
 	if ownerDir == "" {
-		return nil, source, nil, "", fmt.Errorf("resolved session %q has no owning workspace path", ref)
+		return nil, todoSource{}, nil, "", fmt.Errorf("resolved session %q has no owning workspace path", ref)
 	}
 	provider, source, err = s.todoProviderContext(ctx, todoSource{Dir: ownerDir})
 	if err != nil {
-		return nil, source, nil, "", err
+		return nil, todoSource{}, nil, "", err
 	}
 	todo, err = provider.Get(ctx, sessionTodo.ID)
 	if err != nil {
-		return nil, source, nil, "", err
+		return nil, todoSource{}, nil, "", err
 	}
 	return provider, source, todo, sessionID, nil
 }
@@ -169,33 +169,36 @@ func (s *Server) resolveTodoReference(ctx context.Context, requested todoSource,
 	if !globalLookup {
 		provider, source, err := s.todoProviderContext(ctx, requested)
 		if err != nil {
-			return nil, source, nil, err
+			return nil, todoSource{}, nil, err
 		}
 		todo, err := provider.Get(ctx, ref)
-		return provider, source, todo, err
+		if err != nil {
+			return nil, todoSource{}, nil, err
+		}
+		return provider, source, todo, nil
 	}
 
 	global, err := s.globalTodoProvider(ctx)
 	if err != nil {
-		return nil, requested, nil, err
+		return nil, todoSource{}, nil, err
 	}
 	todo, err := global.GetGlobal(ctx, ref)
 	if err != nil {
-		return nil, requested, nil, err
+		return nil, todoSource{}, nil, err
 	}
 	ownerDir := strings.TrimSpace(todo.CWD)
 	if ownerDir == "" {
-		return nil, requested, nil, fmt.Errorf("resolved TODO %q has no owning workspace path", ref)
+		return nil, todoSource{}, nil, fmt.Errorf("resolved TODO %q has no owning workspace path", ref)
 	}
 	provider, source, err := s.todoProviderContext(ctx, todoSource{Dir: ownerDir})
 	if err != nil {
-		return nil, source, nil, err
+		return nil, todoSource{}, nil, err
 	}
 	// Re-read through the owning repository so the returned object and provider
 	// share the same optimistic-version and workspace boundary.
 	todo, err = provider.Get(ctx, todo.ID)
 	if err != nil {
-		return nil, source, nil, err
+		return nil, todoSource{}, nil, err
 	}
 	return provider, source, todo, nil
 }
@@ -246,28 +249,26 @@ func (s *Server) todoProviderContext(ctx context.Context, source todoSource) (to
 	if s.workspaces != nil {
 		workspace, err := s.workspaces.Resolve(ctx, s.orgID(), source.Dir)
 		if err != nil {
-			return nil, source, err
+			return nil, todoSource{}, err
 		}
 		provider, err := todoruntime.NewForOrg(ctx, s.orgDB, workspace.Options, tenant.FromContext(ctx))
 		if err != nil {
-			return nil, source, err
+			return nil, todoSource{}, err
 		}
-		source.Dir, source.Hosted = workspace.Options.RootPath, &workspace
-		return provider, source, nil
+		return provider, todoSource{Dir: workspace.Options.RootPath, Hosted: &workspace}, nil
 	}
 	if s.hosted {
-		return nil, source, errNoHostedWorkspaces
+		return nil, todoSource{}, errNoHostedWorkspaces
 	}
 	resolved, err := s.resolveTodoDir(source.Dir)
 	if err != nil {
-		return nil, source, err
+		return nil, todoSource{}, err
 	}
-	source.Dir = resolved
-	provider, err := openTodoProvider(ctx, source.Dir)
+	provider, err := openTodoProvider(ctx, resolved)
 	if err != nil {
-		return nil, source, err
+		return nil, todoSource{}, err
 	}
-	return provider, source, nil
+	return provider, todoSource{Dir: resolved}, nil
 }
 
 // todoRuns is the in-flight run registry the dashboard starts and stops runs

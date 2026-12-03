@@ -186,15 +186,16 @@ func (s *Server) knownWorkDirsLocked() []string {
 	return append(dirs, s.gitRoot, snapshotGitRoot(s.git))
 }
 
-// matchWorkDir returns requested (an absolute, clean path) when it names one
-// of dirs exactly, and "" otherwise.
+// matchWorkDir returns the entry of dirs (as an absolute, clean path) that
+// requested names exactly, and "" otherwise. It hands back the vouched-for
+// entry, never the request's own string.
 func matchWorkDir(dirs []string, requested string) string {
 	for _, dir := range dirs {
 		if dir == "" {
 			continue
 		}
 		if abs, err := filepath.Abs(dir); err == nil && filepath.Clean(abs) == requested {
-			return requested
+			return filepath.Clean(abs)
 		}
 	}
 	return ""
