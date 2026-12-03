@@ -10,6 +10,7 @@ import (
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/runtimeprofiles"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/lifecycle"
 	lifecycle1 "github.com/flanksource/gavel/todos/lifecycle"
 	"github.com/flanksource/gavel/verify"
 )
@@ -40,7 +41,7 @@ func fixtureSpecResolver(cwd string, cfg verify.GavelConfig) func(context.Contex
 				return runtimeprofiles.NewDefaultCatalog(ctx, options)
 			}
 			var layers runtimeprofiles.LayerResult
-			layers, err = host.StepLayers(ctx, lifecycle1.Step{Name: lifecycle1.StepVerify})
+			layers, err = host.StepLayers(ctx, lifecycle.Step{Name: lifecycle1.StepVerify})
 			if err != nil {
 				return
 			}
