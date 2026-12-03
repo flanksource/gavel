@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/models"
@@ -149,6 +150,10 @@ func FilterConfiguredViolations(results []*linters.LinterResult, workDir string)
 			if violation.File != "" {
 				var err error
 				dir, err = configDir(root, filepath.Dir(violation.File))
+				if errors.Is(err, safefs.ErrEscapesWorkspace) {
+					logger.Warnf("Skipping %s violation outside %s: %s", result.Linter, root, violation.File)
+					continue
+				}
 				if err != nil {
 					return err
 				}

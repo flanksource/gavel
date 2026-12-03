@@ -37,7 +37,7 @@ var _ = Describe("Nested lint configuration", func() {
 		}
 	})
 
-	DescribeTable("rejects violation paths escaping the result workspace", func(kind string) {
+	DescribeTable("skips violation paths escaping the result workspace", func(kind string) {
 		outside := GinkgoT().TempDir()
 		path := filepath.Join(outside, "guide.md")
 		switch kind {
@@ -49,8 +49,9 @@ var _ = Describe("Nested lint configuration", func() {
 			Expect(os.Symlink(outside, filepath.Join(root, "escape"))).To(Succeed())
 			path = "escape/guide.md"
 		}
-		results := []*linters.LinterResult{{WorkDir: root, Violations: []models.Violation{{File: path}}}}
-		Expect(FilterConfiguredViolations(results, root)).NotTo(Succeed())
+		results := []*linters.LinterResult{{WorkDir: root, Violations: []models.Violation{{File: path}, {File: "guide.md"}}}}
+		Expect(FilterConfiguredViolations(results, root)).To(Succeed())
+		Expect(results[0].Violations).To(HaveExactElements(WithTransform(func(v models.Violation) string { return v.File }, Equal("guide.md"))))
 	}, Entry("absolute", "absolute"), Entry("relative", "relative"), Entry("symlink", "symlink"))
 
 	It("uses the nearest existing directory for deleted files inside the workspace", func() {

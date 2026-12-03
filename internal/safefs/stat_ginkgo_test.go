@@ -27,7 +27,7 @@ var _ = Describe("Contained stat", func() {
 		Expect(os.Symlink(outside, filepath.Join(root, "link"))).To(Succeed())
 		for _, path := range []string{"../file.txt", root + "-sibling/file.txt", "link/missing/file.txt"} {
 			_, err := Stat(root, path)
-			Expect(err).To(HaveOccurred())
+			Expect(errors.Is(err, ErrEscapesWorkspace)).To(BeTrue(), path)
 			Expect(errors.Is(err, os.ErrNotExist)).To(BeFalse())
 		}
 		_, err := Stat("", "file.txt")
