@@ -139,8 +139,11 @@ func (s *execService) observe(ctx context.Context) map[string]any {
 }
 
 // stop sends SIGTERM to the process group, escalating to SIGKILL after
-// stopGrace. Exits caused by those signals are expected; any other exit
-// status (a crash during the fixture) is reported.
+// stopGrace. An exit caused by the SIGTERM is expected; any other exit status,
+// including SIGKILL, is reported. A SIGKILL we sent ourselves is reported
+// through the forced error, so a SIGKILL exit is never the expected outcome.
+// A service killed from outside can be torn down before its wait goroutine
+// has reaped it, so whether the exit was "requested" cannot tell the two apart.
 func (s *execService) stop() error {
 	pgid := -s.cmd.Process.Pid
 	requested := true
@@ -177,7 +180,7 @@ func (s *execService) stop() error {
 	var exit *exec.ExitError
 	if requested && errors.As(waitErr, &exit) {
 		if status, ok := exit.Sys().(syscall.WaitStatus); ok &&
-			((status.Signaled() && (status.Signal() == syscall.SIGTERM || status.Signal() == syscall.SIGKILL)) || status.ExitStatus() == 128+int(syscall.SIGTERM)) {
+			((status.Signaled() && status.Signal() == syscall.SIGTERM) || status.ExitStatus() == 128+int(syscall.SIGTERM)) {
 			waitErr = nil
 		}
 	}
