@@ -89,6 +89,11 @@ func TestOrgUsageCountsTheTokensAndCostOfItsModelCalls(t *testing.T) {
 	assert.Equal(t, 3, usage.Calls)
 	assert.Equal(t, 1, usage.OtherCurrencyCalls)
 	assert.WithinDuration(t, since, usage.Since, time.Second)
+	require.Len(t, usage.Models, 2)
+	assert.Equal(t, "claude-sonnet", usage.Models[0].Model)
+	assert.Equal(t, int64(100+20+300+10+5), usage.Models[0].Counted)
+	assert.InDelta(t, 0.75, usage.Models[0].CostUSD, 1e-9)
+	assert.Equal(t, platform.ModelSpend{Model: "gpt-5", Counted: 10}, usage.Models[1], "a euro call's tokens count, its cost doesn't")
 }
 
 func TestOrgUsageCountsTheDiskItsStickySandboxesHoldNow(t *testing.T) {

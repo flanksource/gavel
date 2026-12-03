@@ -1,5 +1,5 @@
 // Serves /api/budgets: a hosted organization's budgets for its substrate runs, with how much of each
-// is used, to every member; only its admins set and remove them.
+// is used, to every member; only its admins set and remove them, per model with ?model=.
 package ui
 
 import (
@@ -60,7 +60,8 @@ func (s *Server) handleBudgetSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	set, err := store.Set(r.Context(), s.orgID(), scope.UserID, budget.Budget{
-		Resource: budget.Resource(r.PathValue("resource")), Kind: budget.Kind(r.PathValue("kind")), Amount: body.Amount, Window: body.Window,
+		Resource: budget.Resource(r.PathValue("resource")), Kind: budget.Kind(r.PathValue("kind")), Model: r.URL.Query().Get("model"),
+		Amount: body.Amount, Window: body.Window,
 	})
 	if errors.Is(err, budget.ErrInvalid) {
 		writeJSONError(w, http.StatusBadRequest, err)
@@ -78,7 +79,8 @@ func (s *Server) handleBudgetRemove(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	err := store.Remove(r.Context(), s.orgID(), budget.Resource(r.PathValue("resource")), budget.Kind(r.PathValue("kind")))
+	model := r.URL.Query().Get("model")
+	err := store.Remove(r.Context(), s.orgID(), budget.Resource(r.PathValue("resource")), budget.Kind(r.PathValue("kind")), model)
 	if errors.Is(err, budget.ErrNotFound) {
 		writeJSONError(w, http.StatusNotFound, err)
 		return
@@ -87,5 +89,9 @@ func (s *Server) handleBudgetRemove(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, map[string]string{"removed": r.PathValue("kind") + " " + r.PathValue("resource")})
+	removed := r.PathValue("kind") + " " + r.PathValue("resource")
+	if model != "" {
+		removed += " for " + model
+	}
+	writeJSON(w, map[string]string{"removed": removed})
 }

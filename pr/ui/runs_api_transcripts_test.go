@@ -38,7 +38,9 @@ func TestRunTranscriptsKeepsAndIngestsARunsTranscript(t *testing.T) {
 	transcripts := RunTranscripts{DB: db, DataDir: dataDir}
 
 	name := "-workspace-src/" + sandboxSessionID + ".jsonl"
-	require.NoError(t, transcripts.Keep(t.Context(), run, "claude", name, strings.NewReader(sandboxTranscript)))
+	models, err := transcripts.Keep(t.Context(), run, "claude", name, strings.NewReader(sandboxTranscript))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"claude-sonnet-5"}, models, "the models the transcript called")
 	stored, err := os.ReadFile(filepath.Join(dataDir, "transcripts", org.String(), run.ID.String(), "claude", name))
 	require.NoError(t, err)
 	assert.Equal(t, sandboxTranscript, string(stored))
@@ -62,7 +64,7 @@ func TestRunTranscriptsKeepsAndIngestsARunsTranscript(t *testing.T) {
 		{"claude", "sub/../a.jsonl", `transcript name "sub/../a.jsonl" must be a relative .jsonl path inside the run's transcripts`},
 		{"claude", "notes.txt", `transcript name "notes.txt" must be a relative .jsonl path inside the run's transcripts`},
 	} {
-		err := transcripts.Keep(t.Context(), run, refused.source, refused.name, strings.NewReader(sandboxTranscript))
+		_, err := transcripts.Keep(t.Context(), run, refused.source, refused.name, strings.NewReader(sandboxTranscript))
 		require.ErrorAs(t, err, new(*TranscriptRefusedError), refused.name)
 		assert.EqualError(t, err, refused.want)
 	}

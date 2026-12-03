@@ -14,6 +14,9 @@ type Kind = 'cumulative' | 'concurrent';
 export interface BudgetStatus {
   resource: Resource;
   kind: Kind;
+  // model, on a token or model cost budget, is the pattern of the models whose calls it counts;
+  // absent counts every model.
+  model?: string;
   amount: number;
   window?: string;
   used: number;
@@ -54,7 +57,12 @@ function budgetName(budget: BudgetStatus): string {
   const period = budget.kind === 'concurrent'
     ? 'at once'
     : windows.find(w => w.value === budget.window)?.period ?? `since ${budget.window}`;
-  return `${resourceNames[budget.resource]} ${period}`;
+  return `${resourceNames[budget.resource]}${budget.model ? ` for ${budget.model}` : ''} ${period}`;
+}
+
+// budgetURL is where a budget is set or removed: its model, which may hold a slash, as a parameter.
+function budgetURL(resource: Resource, kind: Kind, model?: string): string {
+  return `/api/budgets/${resource}/${kind}${model ? `?model=${encodeURIComponent(model)}` : ''}`;
 }
 
 function amounts(budget: BudgetStatus): string {
@@ -80,7 +88,7 @@ export function OrgBudgets() {
   const budgets = useBudgets();
   const remove = useMutation({
     mutationFn: (budget: BudgetStatus) => mutationJSON<unknown>({
-      url: `/api/budgets/${budget.resource}/${budget.kind}`, method: 'DELETE', context: `remove the ${budgetName(budget)} budget`,
+      url: budgetURL(budget.resource, budget.kind, budget.model), method: 'DELETE', context: `remove the ${budgetName(budget)} budget`,
     }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.budgets() }),
   });
@@ -98,7 +106,7 @@ export function OrgBudgets() {
       </p>
       {data && data.budgets.length === 0 && <p>No budgets: this organization's runs and model calls are not capped.</p>}
       {data && data.budgets.map(budget => (
-        <div key={`${budget.resource}/${budget.kind}`} className="flex items-center justify-between gap-2 rounded border border-border px-3 py-1">
+        <div key={`${budget.resource}/${budget.kind}/${budget.model ?? ''}`} className="flex items-center justify-between gap-2 rounded border border-border px-3 py-1">
           <span>{`${budgetName(budget)}: ${amounts(budget)}${budget.used >= budget.amount ? ' · used up' : ''}`}</span>
           {data.canEdit && (
             <Button

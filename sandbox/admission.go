@@ -52,6 +52,9 @@ type Demand struct {
 	ModelCalls bool
 	// StickySandbox is a new sticky sandbox, which a used-up storage budget refuses; no run is.
 	StickySandbox bool
+	// Models are the models a run making model calls asks for, which a used-up budget for any of
+	// them refuses; empty when they aren't known before it runs.
+	Models []string
 }
 
 // Ticket is a run's place in its organization's budgets: it holds room once admitted, which
@@ -115,7 +118,7 @@ func (a *Admission) Fits(ctx context.Context, org uuid.UUID, size substrate.Size
 // Check refuses a run that holds no room of its own, as one in a sticky sandbox, when a cumulative
 // budget it counts towards is used up.
 func (a *Admission) Check(ctx context.Context, org uuid.UUID, demand Demand) error {
-	_, err := a.limits(ctx, org, Demand{ModelCalls: demand.ModelCalls})
+	_, err := a.limits(ctx, org, Demand{ModelCalls: demand.ModelCalls, Models: demand.Models})
 	return err
 }
 
@@ -236,6 +239,10 @@ func (a *Admission) limits(ctx context.Context, org uuid.UUID, demand Demand) (l
 	for _, status := range statuses {
 		switch {
 		case isModelBudget(status.Resource) && !demand.ModelCalls:
+		case status.Model != "":
+			if model := firstMatch(status.Budget, demand.Models); model != "" && status.Reached() {
+				refusals = append(refusals, usedUp(status)+", which counts "+model)
+			}
 		case status.Resource == budget.Storage:
 			if demand.StickySandbox && status.Reached() {
 				refusals = append(refusals, fmt.Sprintf("this organization's sticky sandboxes hold %s of its %s storage budget, so it can't have another; deleting one frees what it holds",
@@ -268,10 +275,15 @@ func (a *Admission) limits(ctx context.Context, org uuid.UUID, demand Demand) (l
 	return caps, nil
 }
 
-// usedUp says how much of a used-up cumulative budget the organization used, and since when.
+// usedUp says how much of a used-up cumulative budget, and of which models, the organization used,
+// and since when.
 func usedUp(status budget.Status) string {
-	return fmt.Sprintf("this organization has used %s of its %s budget since %s",
-		amount(status.Budget, status.Used), budgetOf(status.Budget), status.Since.UTC().Format(time.RFC3339))
+	models := ""
+	if status.Model != "" {
+		models = " for " + status.Model
+	}
+	return fmt.Sprintf("this organization has used %s of its %s budget%s since %s",
+		amount(status.Budget, status.Used), budgetOf(status.Budget), models, status.Since.UTC().Format(time.RFC3339))
 }
 
 // budgetOf names b by its amount and what it counts, which a token budget's amount already says.
@@ -280,6 +292,16 @@ func budgetOf(b budget.Budget) string {
 		return amount(b, b.Amount)
 	}
 	return amount(b, b.Amount) + " " + resourceName(b.Resource)
+}
+
+// firstMatch is the first of models b counts the calls of; empty when it counts none of them.
+func firstMatch(b budget.Budget, models []string) string {
+	for _, model := range models {
+		if b.Matches(model) {
+			return model
+		}
+	}
+	return ""
 }
 
 // isModelBudget reports whether a budget counts model calls, which only agent runs make.

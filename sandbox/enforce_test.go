@@ -168,14 +168,14 @@ func TestRemainingModelCostIsWhatTheModelCostBudgetLeaves(t *testing.T) {
 	dispatcher, db, org := newBudgetedDispatcher(t, &holdingExecutor{})
 	ctx := context.Background()
 
-	_, capped, err := dispatcher.RemainingModelCost(ctx, org)
+	_, capped, err := dispatcher.RemainingModelCost(ctx, org, nil)
 	require.NoError(t, err)
 	assert.False(t, capped, "without a model cost budget nothing caps a run's spend")
 
 	spend(t, db, org, 1.25, 10)
 	_, err = dispatcher.Admission.Budgets.Set(ctx, org, nil, budget.Budget{Resource: budget.USD, Kind: budget.Cumulative, Amount: 5, Window: "now/M"})
 	require.NoError(t, err)
-	remaining, capped, err := dispatcher.RemainingModelCost(ctx, org)
+	remaining, capped, err := dispatcher.RemainingModelCost(ctx, org, nil)
 	require.NoError(t, err)
 	assert.True(t, capped)
 	assert.InDelta(t, 3.75, remaining, 1e-9)

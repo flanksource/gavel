@@ -49,11 +49,11 @@ func TestSetListAndRemoveAnOrganizationsBudgets(t *testing.T) {
 	assert.Equal(t, budget.Budget{Resource: budget.CPU, Kind: budget.Cumulative, Amount: 60, Window: "now-30d"}, strip(budgets[0]))
 	assert.Equal(t, budget.Budget{Resource: budget.Memory, Kind: budget.Concurrent, Amount: 16}, strip(budgets[1]))
 
-	require.NoError(t, store.Remove(ctx, org, budget.CPU, budget.Cumulative))
+	require.NoError(t, store.Remove(ctx, org, budget.CPU, budget.Cumulative, ""))
 	budgets, err = store.List(ctx, org)
 	require.NoError(t, err)
 	assert.Len(t, budgets, 1)
-	err = store.Remove(ctx, org, budget.CPU, budget.Cumulative)
+	err = store.Remove(ctx, org, budget.CPU, budget.Cumulative, "")
 	require.ErrorIs(t, err, budget.ErrNotFound)
 	assert.Contains(t, err.Error(), "organization "+org.String()+" has no cumulative cpu budget")
 }

@@ -26,6 +26,16 @@ type OrgUsage struct {
 	// StorageBytes is the disk its sticky sandboxes hold now, as each was last measured: unlike the
 	// rest, what it holds at the end of the window rather than what it used in it.
 	StorageBytes int64 `json:"storageBytes"`
+	// Models are its model calls by model, which Tokens and CostUSD total.
+	Models []ModelSpend `json:"models"`
+}
+
+// ModelSpend is what an organization's calls to one model spent: their counted tokens, and their
+// cost in USD, calls priced in another currency left out.
+type ModelSpend struct {
+	Model   string  `json:"model"`
+	Counted int64   `json:"counted"`
+	CostUSD float64 `json:"costUSD"`
 }
 
 // Compute is the CPU and memory an organization's runs were sized at, times how long each ran in
@@ -158,5 +168,16 @@ func (s Store) OrgUsage(ctx context.Context, org uuid.UUID, since time.Time, run
 	usage.Tokens = calls.Tokens
 	usage.Tokens.Counted = calls.Input + calls.CacheWrite + calls.Output + calls.Reasoning
 	usage.CostUSD, usage.Calls, usage.OtherCurrencyCalls = calls.CostUSD, calls.Calls, calls.OtherCurrencyCalls
+	usage.Models = []ModelSpend{}
+	if err := db.Raw(`
+		SELECT calls.model,
+			COALESCE(sum(calls.input_tokens), 0) + COALESCE(sum(calls.cache_write_tokens), 0) + COALESCE(sum(calls.output_tokens), 0)
+				+ COALESCE(sum(calls.reasoning_tokens), 0) AS counted,
+			COALESCE(sum(`+captaindb.ModelCallCostUSD+`), 0) AS cost_usd
+		FROM `+modelCallOwners+`
+		WHERE `+modelCallOwner+` = ? AND calls.created_at >= ?
+		GROUP BY calls.model ORDER BY calls.model`, org, since).Scan(&usage.Models).Error; err != nil {
+		return OrgUsage{}, fmt.Errorf("read organization %s's model calls by model: %w", org, err)
+	}
 	return usage, nil
 }

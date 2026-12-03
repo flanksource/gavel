@@ -36,8 +36,9 @@ type RunTranscripts struct {
 
 // Keep stores run's transcript file of source (claude or codex) at
 // <data dir>/transcripts/<org>/<run>/<source>/<name>, replacing an earlier copy of it, ingests it,
-// and records the run's organization and user as the session's owner.
-func (t RunTranscripts) Keep(ctx context.Context, run sandbox.RunRecord, source, name string, data io.Reader) error {
+// records the run's organization and user as the session's owner, and returns the models the
+// session's calls went to.
+func (t RunTranscripts) Keep(ctx context.Context, run sandbox.RunRecord, source, name string, data io.Reader) ([]string, error) {
 	// The source names a directory, so it becomes one of the two fixed names rather than the
 	// caller's own string.
 	switch source {
@@ -46,28 +47,28 @@ func (t RunTranscripts) Keep(ctx context.Context, run sandbox.RunRecord, source,
 	case "codex":
 		source = "codex"
 	default:
-		return &TranscriptRefusedError{Reason: fmt.Sprintf("transcript source %q is not claude or codex", source)}
+		return nil, &TranscriptRefusedError{Reason: fmt.Sprintf("transcript source %q is not claude or codex", source)}
 	}
 	// No ".." at all, even one that cleans away: the name is joined under the run's directory.
 	if name == "" || filepath.IsAbs(name) || strings.Contains(name, "..") || filepath.Ext(name) != ".jsonl" {
-		return &TranscriptRefusedError{Reason: fmt.Sprintf("transcript name %q must be a relative .jsonl path inside the run's transcripts", name)}
+		return nil, &TranscriptRefusedError{Reason: fmt.Sprintf("transcript name %q must be a relative .jsonl path inside the run's transcripts", name)}
 	}
 	clean := filepath.Clean(name)
 	path := filepath.Join(TranscriptsDir(t.DataDir), run.Org.String(), run.ID.String(), source, clean)
 	if err := writeFileAtomically(path, data); err != nil {
-		return fmt.Errorf("store transcript %s: %w", clean, err)
+		return nil, fmt.Errorf("store transcript %s: %w", clean, err)
 	}
 	captain, err := captaindb.Use(t.DB)
 	if err != nil {
-		return fmt.Errorf("open Captain's store: %w", err)
+		return nil, fmt.Errorf("open Captain's store: %w", err)
 	}
 	input, err := monitor.BuildIngestInput(ctx, captain, captaindb.LocalHostID(), source, path)
 	if err != nil {
-		return &TranscriptRefusedError{Reason: fmt.Sprintf("read transcript %s of run %s: %v", clean, run.ID, err)}
+		return nil, &TranscriptRefusedError{Reason: fmt.Sprintf("read transcript %s of run %s: %v", clean, run.ID, err)}
 	}
 	session, err := captain.IngestTranscript(ctx, input)
 	if err != nil {
-		return fmt.Errorf("ingest transcript %s: %w", clean, err)
+		return nil, fmt.Errorf("ingest transcript %s: %w", clean, err)
 	}
 	ids := []any{session.ID}
 	if session.RootSessionID != nil {
@@ -76,10 +77,16 @@ func (t RunTranscripts) Keep(ctx context.Context, run sandbox.RunRecord, source,
 	for _, id := range ids {
 		if err := t.DB.WithContext(ctx).Exec(`INSERT INTO session_owners (session_id, org_id, user_id) VALUES (?, ?, ?)
 			ON CONFLICT (session_id) DO NOTHING`, id, run.Org, run.User).Error; err != nil {
-			return fmt.Errorf("record the owner of a session: %w", err)
+			return nil, fmt.Errorf("record the owner of a session: %w", err)
 		}
 	}
-	return nil
+	models := []string{}
+	if err := t.DB.WithContext(ctx).Raw(`SELECT DISTINCT calls.model FROM captain_model_calls calls
+		JOIN captain_turns turns ON turns.id = calls.turn_id WHERE turns.session_id = ? AND calls.model <> '' ORDER BY calls.model`,
+		session.ID).Scan(&models).Error; err != nil {
+		return nil, fmt.Errorf("read the models transcript %s called: %w", clean, err)
+	}
+	return models, nil
 }
 
 // writeFileAtomically replaces path with what r holds, so a reader never sees half an upload.

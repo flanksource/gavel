@@ -35,6 +35,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // exitingExecutor runs nothing: each job exits with exitCode, and a cancelled job is recorded.
@@ -183,11 +184,11 @@ func newHostedRun(t *testing.T, env *environment) *hostedRun {
 		Backend: map[string]any{"envAPI": "env.example:443", "control": "control.example:443", "image": "ghcr.io/flanksource/gavel-runner@sha256:" + strings.Repeat("0", 64)},
 		Scope:   tenant.Scope{OrgID: org}, Repo: repo, SHA: hosted.base, TodoID: hosted.todo,
 		RunAPI: runAPIFor(t, []byte(strings.Repeat("k", 32))),
-		Transcripts: func(_ context.Context, run sandbox.RunRecord, source, name string, data io.Reader) error {
+		Transcripts: func(_ context.Context, run sandbox.RunRecord, source, name string, data io.Reader) ([]string, error) {
 			content, err := io.ReadAll(data)
 			require.NoError(t, err)
 			hosted.transcripts = append(hosted.transcripts, run.Org.String()+" "+source+"/"+name+" "+string(content))
-			return nil
+			return nil, nil
 		},
 	}
 	api.RegisterSandbox(api.SandboxSubstrate, func(config api.SandboxConfig) (api.Sandbox, error) {
@@ -390,7 +391,7 @@ func TestSubstrateRunnerStopsARunOnceItsModelCostBudgetIsUsedUp(t *testing.T) {
 	db := hosted.runner.Dispatcher.DB
 	keep := hosted.runner.Transcripts
 	// Ingesting the run's transcript files the model call that uses the budget up.
-	hosted.runner.Transcripts = func(ctx context.Context, run sandbox.RunRecord, source, name string, data io.Reader) error {
+	hosted.runner.Transcripts = func(ctx context.Context, run sandbox.RunRecord, source, name string, data io.Reader) ([]string, error) {
 		session, turn := uuid.New(), uuid.New()
 		require.NoError(t, db.Exec(`INSERT INTO captain_sessions (id, source) VALUES (?, 'test')`, session).Error)
 		require.NoError(t, db.Exec(`INSERT INTO session_owners (session_id, org_id) VALUES (?, ?)`, session, run.Org).Error)
@@ -407,6 +408,88 @@ func TestSubstrateRunnerStopsARunOnceItsModelCostBudgetIsUsedUp(t *testing.T) {
 	require.NoError(t, db.Raw(`SELECT status, status_message FROM sandbox_runs WHERE org_id = ?`, hosted.org).Scan(&row).Error)
 	assert.Equal(t, "cancelled", row.Status)
 	assert.Contains(t, row.StatusMessage, "stopped: budget used up")
+}
+
+// spendOn files a call of org's to model costing usd with tokens input tokens, now, as ingesting
+// a transcript does.
+func spendOn(t *testing.T, db *gorm.DB, org uuid.UUID, model string, usd float64, tokens int64) {
+	t.Helper()
+	session, turn := uuid.New(), uuid.New()
+	require.NoError(t, db.Exec(`INSERT INTO captain_sessions (id, source) VALUES (?, 'test')`, session).Error)
+	require.NoError(t, db.Exec(`INSERT INTO session_owners (session_id, org_id) VALUES (?, ?)`, session, org).Error)
+	require.NoError(t, db.Exec(`INSERT INTO captain_turns (id, session_id, turn_index, status) VALUES (?, ?, 0, 'ended')`, turn, session).Error)
+	require.NoError(t, db.Exec(`INSERT INTO captain_model_calls (id, turn_id, call_index, model, currency, input_tokens, input_cost, created_at)
+		VALUES (?, ?, 0, ?, 'USD', ?, ?, now())`, uuid.New(), turn, model, tokens, usd).Error)
+}
+
+// onlyRun is the one sandbox run hosted's organization has.
+func onlyRun(t *testing.T, hosted *hostedRun) sandbox.RunRecord {
+	t.Helper()
+	var row struct{ ID uuid.UUID }
+	require.NoError(t, hosted.runner.Dispatcher.DB.Raw(`SELECT id FROM sandbox_runs WHERE org_id = ?`, hosted.org).Scan(&row).Error)
+	record, err := sandbox.LoadRun(t.Context(), hosted.runner.Dispatcher.DB, row.ID)
+	require.NoError(t, err)
+	return record
+}
+
+func TestSubstrateRunnerRecordsTheModelsItsStepAsksFor(t *testing.T) {
+	hosted := newHostedRun(t, &environment{t: t})
+	run := step()
+	run.Input.Resolved.Spec.Model.Name = "sonnet"
+
+	_, err := hosted.runner.Run(t.Context(), run)
+	require.NoError(t, err)
+	record := onlyRun(t, hosted)
+	require.Len(t, record.Spec.Models, 2, "as the spec names it, and as captain resolves it: %v", record.Spec.Models)
+	assert.Equal(t, "sonnet", record.Spec.Models[0])
+	assert.True(t, strings.HasPrefix(record.Spec.Models[1], "claude-sonnet-"), record.Spec.Models[1])
+}
+
+func TestSubstrateRunnerRefusesAStepWhoseModelsBudgetIsUsedUp(t *testing.T) {
+	env := &environment{t: t}
+	hosted := budgetedRun(t, env)
+	db := hosted.runner.Dispatcher.DB
+	spendOn(t, db, hosted.org, "claude-sonnet-5", 0, 200)
+	_, err := hosted.runner.Dispatcher.Admission.Budgets.Set(t.Context(), hosted.org, nil,
+		budget.Budget{Resource: budget.Tokens, Kind: budget.Cumulative, Amount: 100, Window: "now/M", Model: "claude-sonnet-*"})
+	require.NoError(t, err)
+
+	_, err = hosted.runner.Run(t.Context(), step())
+	require.ErrorIs(t, err, sandbox.ErrBudgetUsedUp)
+	assert.Contains(t, err.Error(), "this organization has used 200 tokens of its 100 tokens budget for claude-sonnet-* since ")
+	assert.Contains(t, err.Error(), "which counts claude-sonnet-5")
+	assert.Nil(t, env.in.OnTranscript, "the step never started")
+}
+
+func TestSubstrateRunnerStopsARunOnceItCallsAModelWhoseBudgetIsUsedUp(t *testing.T) {
+	env := &environment{t: t, holds: true}
+	hosted := budgetedRun(t, env)
+	db := hosted.runner.Dispatcher.DB
+	_, err := hosted.runner.Dispatcher.Admission.Budgets.Set(t.Context(), hosted.org, nil,
+		budget.Budget{Resource: budget.Tokens, Kind: budget.Cumulative, Amount: 100, Window: "now/M", Model: "claude-opus-*"})
+	require.NoError(t, err)
+	// The step asks for Sonnet, but its transcript shows a call to Opus that uses Opus's budget up.
+	hosted.runner.Transcripts = func(_ context.Context, run sandbox.RunRecord, _, _ string, _ io.Reader) ([]string, error) {
+		spendOn(t, db, run.Org, "claude-opus-4-1", 0, 200)
+		return []string{"claude-opus-4-1"}, nil
+	}
+
+	_, err = hosted.runner.Run(t.Context(), step())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "budget used up: this organization has used 200 tokens of its 100 tokens budget for claude-opus-*")
+	assert.Contains(t, err.Error(), "which counts claude-opus-4-1")
+}
+
+func TestSubstrateRunnerCapsARunsSpendAtWhatItsModelsCostBudgetLeaves(t *testing.T) {
+	env := &environment{t: t}
+	hosted := budgetedRun(t, env)
+	_, err := hosted.runner.Dispatcher.Admission.Budgets.Set(t.Context(), hosted.org, nil,
+		budget.Budget{Resource: budget.USD, Kind: budget.Cumulative, Amount: 1.5, Window: "now/M", Model: "claude-sonnet-*"})
+	require.NoError(t, err)
+
+	_, err = hosted.runner.Run(t.Context(), step())
+	require.NoError(t, err)
+	assert.Equal(t, 1.5, env.in.Resolved.Spec.Budget.Cost, "less than the organization's $5 leaves")
 }
 
 func TestSubstrateRunnerBoundsARunByTheDispatchersTimeout(t *testing.T) {

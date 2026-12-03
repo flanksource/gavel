@@ -1,10 +1,11 @@
-// Stops an organization's running runs once one of its cumulative budgets is used up, saying why:
-// every run for CPU and memory, the agent runs for tokens and model cost, which only they spend.
+// Stops an organization's running runs once a cumulative budget covering them is used up, saying
+// why: CPU and memory stop every run, tokens and model cost the agent runs of the models they count.
 package sandbox
 
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,20 +18,39 @@ import (
 type activeRun struct {
 	org        uuid.UUID
 	modelCalls bool
-	stop       func(reason error)
+	// models are those its step asked for and those its transcripts show it called, which a
+	// used-up budget for any of them stops it for.
+	models []string
+	stop   func(reason error)
 	// stopped is why the run was stopped; nil while it runs.
 	stopped error
 }
 
-// track keeps run id of org, which makes model calls when modelCalls is set, until it finishes,
-// stopping it with stop.
-func (d *Dispatcher) track(id, org uuid.UUID, modelCalls bool, stop func(reason error)) {
+// track keeps run id of org, which makes model calls when modelCalls is set, of models as far as
+// known, until it finishes, stopping it with stop.
+func (d *Dispatcher) track(id, org uuid.UUID, modelCalls bool, models []string, stop func(reason error)) {
 	d.activeMu.Lock()
 	defer d.activeMu.Unlock()
 	if d.active == nil {
 		d.active = map[uuid.UUID]*activeRun{}
 	}
-	d.active[id] = &activeRun{org: org, modelCalls: modelCalls, stop: stop}
+	d.active[id] = &activeRun{org: org, modelCalls: modelCalls, models: slices.Clone(models), stop: stop}
+}
+
+// Called records that running run id called models, as its transcripts show, so a used-up budget
+// for one of them stops it.
+func (d *Dispatcher) Called(id uuid.UUID, models []string) {
+	d.activeMu.Lock()
+	defer d.activeMu.Unlock()
+	run, ok := d.active[id]
+	if !ok {
+		return
+	}
+	for _, model := range models {
+		if !slices.Contains(run.models, model) {
+			run.models = append(run.models, model)
+		}
+	}
 }
 
 // untrack forgets run id as it finishes, returning why it was stopped: nil when it wasn't.
@@ -59,7 +79,7 @@ func (d *Dispatcher) stop(id uuid.UUID, reason error) {
 }
 
 // Enforce stops org's running runs that one of its used-up cumulative budgets covers, recording
-// why on each.
+// why on each: a budget for some models covers the runs that asked for or called one of them.
 func (d *Dispatcher) Enforce(ctx context.Context, org uuid.UUID) error {
 	if d.Admission == nil {
 		return nil
@@ -68,8 +88,8 @@ func (d *Dispatcher) Enforce(ctx context.Context, org uuid.UUID) error {
 	if err != nil {
 		return fmt.Errorf("enforce the budgets of organization %s: %w", org, err)
 	}
-	every, modelCalls := usedUpBudgets(statuses)
-	if len(every) == 0 && len(modelCalls) == 0 {
+	every, modelCalls, perModel := usedUpBudgets(statuses)
+	if len(every) == 0 && len(modelCalls) == 0 && len(perModel) == 0 {
 		return nil
 	}
 	var stops []func()
@@ -78,6 +98,11 @@ func (d *Dispatcher) Enforce(ctx context.Context, org uuid.UUID) error {
 		reasons := every
 		if run.modelCalls {
 			reasons = append(append([]string{}, every...), modelCalls...)
+			for _, status := range perModel {
+				if model := firstMatch(status.Budget, run.models); model != "" {
+					reasons = append(reasons, usedUp(status)+", which counts "+model)
+				}
+			}
 		}
 		if run.org != org || run.stopped != nil || len(reasons) == 0 {
 			continue
@@ -94,24 +119,28 @@ func (d *Dispatcher) Enforce(ctx context.Context, org uuid.UUID) error {
 }
 
 // usedUpBudgets say which of statuses are used-up cumulative budgets: those that stop every run,
-// and those that stop the runs making model calls.
-func usedUpBudgets(statuses []budget.Status) (every, modelCalls []string) {
+// those that stop the runs making model calls, and those for some models, which stop the runs of
+// those models.
+func usedUpBudgets(statuses []budget.Status) (every, modelCalls []string, perModel []budget.Status) {
 	for _, status := range statuses {
 		switch {
 		case status.Kind != budget.Cumulative || !status.Reached():
+		case status.Model != "":
+			perModel = append(perModel, status)
 		case isModelBudget(status.Resource):
 			modelCalls = append(modelCalls, usedUp(status))
 		default:
 			every = append(every, usedUp(status))
 		}
 	}
-	return every, modelCalls
+	return every, modelCalls, perModel
 }
 
-// UsedUpModelBudgets says which of an organization's token and model cost budgets are used up,
-// and how far; none when its model calls may go on.
+// UsedUpModelBudgets says which of an organization's token and model cost budgets for every model
+// are used up, and how far; none when its model calls may go on. A key serves every model, so a
+// budget for some models never refuses it.
 func UsedUpModelBudgets(statuses []budget.Status) []string {
-	_, modelCalls := usedUpBudgets(statuses)
+	_, modelCalls, _ := usedUpBudgets(statuses)
 	return modelCalls
 }
 
@@ -140,9 +169,9 @@ func (d *Dispatcher) WatchBudgets(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// RemainingModelCost is how much of org's model cost budget is left, in USD; capped is false
-// when it has none.
-func (d *Dispatcher) RemainingModelCost(ctx context.Context, org uuid.UUID) (remaining float64, capped bool, err error) {
+// RemainingModelCost is how much a run of models may spend, in USD: the least that org's model
+// cost budgets for every model, or for one of models, leave. capped is false when none does.
+func (d *Dispatcher) RemainingModelCost(ctx context.Context, org uuid.UUID, models []string) (remaining float64, capped bool, err error) {
 	if d.Admission == nil {
 		return 0, false, nil
 	}
@@ -151,9 +180,13 @@ func (d *Dispatcher) RemainingModelCost(ctx context.Context, org uuid.UUID) (rem
 		return 0, false, fmt.Errorf("read the model cost budget of organization %s: %w", org, err)
 	}
 	for _, status := range statuses {
-		if status.Resource == budget.USD && status.Kind == budget.Cumulative {
-			return max(0, status.Amount-status.Used), true, nil
+		if status.Resource != budget.USD || status.Kind != budget.Cumulative || status.Model != "" && firstMatch(status.Budget, models) == "" {
+			continue
+		}
+		left := max(0, status.Amount-status.Used)
+		if !capped || left < remaining {
+			remaining, capped = left, true
 		}
 	}
-	return 0, false, nil
+	return remaining, capped, nil
 }
