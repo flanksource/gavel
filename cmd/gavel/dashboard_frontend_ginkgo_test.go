@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"time"
 
+	testui "github.com/flanksource/gavel/testrunner/ui"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -20,6 +21,8 @@ var _ = Describe("dashboard browser startup", func() {
 		called := filepath.Join(dir, "browser-url")
 		GinkgoT().Setenv("GAVEL_BROWSER_CALLED", called)
 		GinkgoT().Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		// A test binary never launches a browser unless GAVEL_NO_BROWSER is "0".
+		GinkgoT().Setenv(testui.NoBrowserEnv, "0")
 		for _, name := range []string{"open", "xdg-open"} {
 			Expect(os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$GAVEL_BROWSER_CALLED\"\n"), 0o700)).To(Succeed())
 		}
