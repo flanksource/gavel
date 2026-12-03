@@ -205,7 +205,10 @@ created from the runner image. The environment is deleted once the job exits or 
   organization uses in a window, such as this month (`now/M`): core-hours, GiB-hours, counted
   tokens or USD. A concurrent one caps the cores or GiB its runs hold at once. CPU and memory
   budgets hold back every run; token and model cost budgets hold back agent runs only, as only
-  they call models. Budgets are enforced:
+  they call models. Storage has only a concurrent budget, in GiB, of the disk the organization's
+  sticky sandboxes hold as last measured: once they hold it all, creating another sticky sandbox
+  is refused (429), while the ones it has go on serving runs and none is deleted. Budgets are
+  enforced:
   - A run is refused when a cumulative budget it counts towards is used up, or when it is bigger
     than a concurrent budget on its own. Its record fails saying why, and a project action
     answers 429.

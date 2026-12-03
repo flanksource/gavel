@@ -56,7 +56,7 @@ func TestBudgetsRefuseWhatCantBeABudget(t *testing.T) {
 
 	status, refused := hostedCall(t, h.base, http.MethodPut, "/api/budgets/tokens/concurrent", h.ada, "org:admin", map[string]any{"amount": 8})
 	assert.Equal(t, http.StatusBadRequest, status)
-	assert.Contains(t, refused["error"], "only cpu and memory have concurrent budgets")
+	assert.Contains(t, refused["error"], "only cpu, memory and storage have concurrent budgets")
 	status, refused = hostedCall(t, h.base, http.MethodPut, "/api/budgets/cpu/cumulative", h.ada, "org:admin", "eight")
 	assert.Equal(t, http.StatusBadRequest, status)
 	assert.Contains(t, refused["error"], `a budget is JSON like {"amount": 40, "window": "now/M"}`)

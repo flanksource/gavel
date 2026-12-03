@@ -28,6 +28,8 @@ const (
 	Tokens Resource = "tokens"
 	// USD is the model calls' cost.
 	USD Resource = "usd"
+	// Storage is the disk the sticky sandboxes hold, in GiB at once, as each was last measured.
+	Storage Resource = "storage"
 )
 
 // Kind is how a budget caps its resource.
@@ -41,7 +43,7 @@ const (
 )
 
 var (
-	resources = []Resource{CPU, Memory, Tokens, USD}
+	resources = []Resource{CPU, Memory, Tokens, USD, Storage}
 	kinds     = []Kind{Cumulative, Concurrent}
 )
 
@@ -50,7 +52,7 @@ type Budget struct {
 	Resource Resource `json:"resource"`
 	Kind     Kind     `json:"kind"`
 	// Amount is in core-hours, GiB-hours, tokens or USD for a cumulative budget, and cores or GiB
-	// for a concurrent one.
+	// (of memory or storage) for a concurrent one.
 	Amount float64 `json:"amount"`
 	// Window is datemath relative to now where a cumulative budget's window starts, such as now/M
 	// for this month; empty for a concurrent budget.
@@ -77,8 +79,10 @@ func (b Budget) validate() error {
 		return invalid("kind %q is not one of %s", b.Kind, joined(kinds))
 	case !(b.Amount > 0):
 		return invalid("amount must be more than 0, got %v", b.Amount)
-	case b.Kind == Concurrent && b.Resource != CPU && b.Resource != Memory:
-		return invalid("only cpu and memory have concurrent budgets: %s are spent, not held", b.Resource)
+	case b.Kind == Concurrent && b.Resource != CPU && b.Resource != Memory && b.Resource != Storage:
+		return invalid("only cpu, memory and storage have concurrent budgets: %s are spent, not held", b.Resource)
+	case b.Kind == Cumulative && b.Resource == Storage:
+		return invalid("storage has only a concurrent budget: the GiB the sticky sandboxes hold at once")
 	case b.Kind == Concurrent && b.Window != "":
 		return invalid("a concurrent budget caps what runs hold at once and takes no window, got %q", b.Window)
 	case b.Kind == Cumulative && b.Window == "":
@@ -201,6 +205,8 @@ func used(b Budget, usage platform.OrgUsage) float64 {
 		return float64(usage.Compute.Running.CPUMillicores+usage.Compute.Sandboxes.Running.CPUMillicores) / 1000
 	case b.Kind == Concurrent && b.Resource == Memory:
 		return float64(usage.Compute.Running.MemoryBytes+usage.Compute.Sandboxes.Running.MemoryBytes) / gib
+	case b.Resource == Storage:
+		return float64(usage.StorageBytes) / gib
 	case b.Resource == CPU:
 		return usage.Compute.CoreSeconds / 3600
 	case b.Resource == Memory:

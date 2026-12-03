@@ -86,6 +86,21 @@ it('offers concurrent budgets only for CPU and memory, which take no window', as
   await waitFor(() => expect(requests).toContainEqual({ method: 'PUT', url: '/api/budgets/memory/concurrent', body: { amount: 32 } }));
 });
 
+it('offers a storage budget only at once, in GiB, which refuses new sticky sandboxes', async () => {
+  const requests = stubServer([{ resource: 'storage', kind: 'concurrent', amount: 10, used: 3.5 }], true);
+  render(<OrgBudgets />, { wrapper: queryTestWrapper() });
+
+  expect(await screen.findByText('Storage at once: 3.5 of 10 GiB')).toBeTruthy();
+  expect(screen.getByText(/A storage budget, the disk the sticky sandboxes hold, refuses only new sticky sandboxes/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('Resource'), { target: { value: 'storage' } });
+  expect(screen.queryByLabelText('Kind'), 'storage is held, never spent over a window').toBeNull();
+  expect(screen.queryByLabelText('Budget window')).toBeNull();
+  fireEvent.change(screen.getByLabelText('Amount (GiB)'), { target: { value: '20' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Set budget' }));
+
+  await waitFor(() => expect(requests).toContainEqual({ method: 'PUT', url: '/api/budgets/storage/concurrent', body: { amount: 20 } }));
+});
+
 it('lets an admin remove a budget', async () => {
   const requests = stubServer([monthlyCPU], true);
   render(<OrgBudgets />, { wrapper: queryTestWrapper() });
