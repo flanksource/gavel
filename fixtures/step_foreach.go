@@ -15,6 +15,18 @@ import (
 // foreachNameRunes bounds an item's JSON in its child node's name.
 const foreachNameRunes = 80
 
+type ForeachProgress struct {
+	Completed int `json:"completed"`
+	Count     int `json:"count"`
+}
+
+type foreachItem struct {
+	step              *StepContext
+	node              *FixtureNode
+	input             json.RawMessage
+	outputs, reported map[string]any
+}
+
 // runForeach runs the step once per item of its `foreach:` list, up to
 // `concurrency:` at a time: each item renders the step's config with `item`
 // and `index` in scope and runs its attempts, wait and cel (runAttempts) as a
@@ -27,42 +39,88 @@ func runForeach(ctx context.Context, kind Kind, step *StepContext) FixtureResult
 	if err != nil {
 		return stepError(step, err)
 	}
-	type itemRun struct {
-		result            FixtureResult
-		outputs, reported map[string]any
+	tracked := fixtureExecution(ctx)
+	runs := make([]foreachItem, len(items))
+	for i, value := range items {
+		input, err := json.Marshal(value)
+		if err != nil {
+			return stepError(step, fmt.Errorf("encode foreach item %d: %w", i, err))
+		}
+		item := step.forItem(i, value)
+		child := &FixtureNode{Name: item.Test.Name, Type: TestNode, Test: &item.Test}
+		if tracked != nil {
+			child.Origin = tracked.node.Origin
+		}
+		runs[i] = foreachItem{step: item, node: child, input: input}
 	}
-	runs := make([]itemRun, len(items))
-	limit := max(step.Spec.Concurrency, 1)
+	if tracked != nil {
+		if err := tracked.tracker.addIterations(ctx, tracked.node, runs); err != nil {
+			return stepError(step, err)
+		}
+	}
+	if err := runItems(ctx, kind, tracked, runs, max(step.Spec.Concurrency, 1)); err != nil {
+		return stepError(step, err)
+	}
+	return finishForeach(step, runs)
+}
+
+func runItems(ctx context.Context, kind Kind, tracked *trackedFixture, items []foreachItem, limit int) error {
 	slots := make(chan struct{}, limit)
 	var wg sync.WaitGroup
-	for i, value := range items {
-		item := step.forItem(i, value)
+	errs := make([]error, len(items))
+	for i := range items {
+		item := &items[i]
 		select {
 		case slots <- struct{}{}:
 		case <-ctx.Done():
-		}
-		if ctx.Err() != nil {
-			runs[i].result = foreachCancelled(item, context.Cause(ctx))
+			errs[i] = item.execute(ctx, kind, tracked)
 			continue
 		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			defer func() { <-slots }()
-			result, outputs := runItem(ctx, kind, item)
-			runs[i] = itemRun{result: result, outputs: outputs, reported: reportOutputs(kind, outputs)}
+			errs[i] = item.execute(ctx, kind, tracked)
 		}()
 	}
 	wg.Wait()
+	return errors.Join(errs...)
+}
 
+func (item *foreachItem) execute(ctx context.Context, kind Kind, tracked *trackedFixture) error {
+	var result FixtureResult
+	if ctx.Err() != nil {
+		result = foreachCancelled(item.step, context.Cause(ctx))
+	} else {
+		ctx = withFixtureTask(ctx, nil)
+		if tracked != nil {
+			if err := tracked.tracker.Start(ctx, item.node); err != nil {
+				return err
+			}
+			ctx = tracked.tracker.bindFixture(ctx, item.node)
+			item.step.Opts.Progress = fixtureProgressFromContext(ctx)
+		}
+		result, item.outputs = runItem(ctx, kind, item.step)
+		item.reported = reportOutputs(kind, item.outputs)
+	}
+	result.Metadata["iteration"] = item.step.Iteration.Index
+	result.Metadata["iterationInput"] = item.input
+	item.node.Results = &result
+	if tracked != nil {
+		return tracked.tracker.Complete(context.WithoutCancel(ctx), item.node, result)
+	}
+	return nil
+}
+
+func finishForeach(step *StepContext, runs []foreachItem) FixtureResult {
 	outputs := map[string]any{"items": make([]any, len(runs)), "count": len(runs)}
 	reported := map[string]any{"items": make([]any, len(runs)), "count": len(runs)}
-	children := make([]*FixtureNode, len(runs))
 	results := make([]FixtureResult, len(runs))
+	children := make([]*FixtureNode, len(runs))
 	for i, run := range runs {
 		outputs["items"].([]any)[i], reported["items"].([]any)[i] = run.outputs, run.reported
-		children[i] = &FixtureNode{Name: run.result.Name, Type: TestNode, Results: &runs[i].result}
-		results[i] = run.result
+		results[i] = *run.node.Results
+		children[i] = run.node
 	}
 	result := foreachVerdict(step, results)
 	result.Children = children
@@ -71,6 +129,7 @@ func runForeach(ctx context.Context, kind Kind, step *StepContext) FixtureResult
 	}
 	result = withRecordWarnings(result, step.Scope.takeRecordWarnings())
 	stampStepMetadata(&result, step.Spec, reported, map[string]ExportRecord{}, nil, nil)
+	result.Metadata["foreach"] = ForeachProgress{Completed: len(runs), Count: len(runs)}
 	return result
 }
 

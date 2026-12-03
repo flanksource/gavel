@@ -10,14 +10,14 @@ import (
 )
 
 func (f FixtureResult) PrettyShort() api.Textable {
-	if f.Display != nil && !f.Display.ShowPassed && isPassingStatus(f.Status) {
+	if f.hiddenPassing() {
 		return api.Text{}
 	}
 	return f.fixtureHeader()
 }
 
 func (f FixtureResult) Pretty() api.Text {
-	if f.Display != nil && !f.Display.ShowPassed && isPassingStatus(f.Status) {
+	if f.hiddenPassing() {
 		return api.Text{}
 	}
 
@@ -28,6 +28,12 @@ func (f FixtureResult) Pretty() api.Text {
 		text = text.NewLine().Append("  ").Add(detail)
 	}
 	return text
+}
+
+// hiddenPassing is a passing result the display options leave out; one that
+// attached files still shows, to say where they were written.
+func (f FixtureResult) hiddenPassing() bool {
+	return f.Display != nil && !f.Display.ShowPassed && isPassingStatus(f.Status) && !f.hasAttachedFiles()
 }
 
 func (f FixtureResult) fixtureHeader() api.Text {
@@ -52,6 +58,7 @@ func (f FixtureResult) fixtureDetailLines() []api.Text {
 	} else {
 		lines = appendFixtureDetail(lines, "cel: ", f.CELExpression, "text-red-500 font-mono")
 	}
+	lines = append(lines, f.attachedFileLines()...)
 	if f.Command != "" && f.showCommand() {
 		command := f.Command
 		if f.CWD != "" {

@@ -82,7 +82,7 @@ func reuseStep(kind Kind, step *StepContext, resume Resume) FixtureResult {
 		}
 		outputs = restored
 	}
-	if err := step.Scope.SetOutputs(id, outputs, reportOutputs(kind, outputs)); err != nil {
+	if err := step.Scope.SetOutputs(id, outputs, prior.Outputs); err != nil {
 		return stepError(step, fmt.Errorf("resume: step %q: %w", id, err))
 	}
 	if err := reapplyExports(step, prior.Exports); err != nil {
@@ -119,5 +119,8 @@ func stampReused(result *FixtureResult, step *StepContext, from string, prior Pr
 		exports = map[string]ExportRecord{}
 	}
 	stampStepMetadata(result, step.Spec, prior.Outputs, exports, nil, nil)
+	if items, ok := prior.Outputs["items"].([]any); step.Spec.Foreach != "" && ok {
+		result.Metadata["foreach"] = ForeachProgress{Count: len(items), Completed: len(items)}
+	}
 	result.Metadata["reused"] = ReusedStep{Step: step.Spec.ID, From: from}
 }

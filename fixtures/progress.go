@@ -17,6 +17,8 @@ import (
 
 type executionTracker struct {
 	mu        sync.Mutex
+	publishMu sync.Mutex
+	published int64
 	root      *ExecutionNode
 	fixture   map[*FixtureNode]*ExecutionNode
 	byKey     map[string]*ExecutionNode
@@ -50,6 +52,9 @@ func newExecutionTracker(root *FixtureNode, workDir string, steps []ExecutionSte
 func (t *executionTracker) fromFixture(source *FixtureNode, parentKey, workDir string, ordinal int) *ExecutionNode {
 	key := executionKey(source, parentKey, workDir, ordinal)
 	node := &ExecutionNode{Key: key, Name: source.Name, Kind: executionKind(source), State: ExecutionQueued, Origin: cloneOrigin(source.Origin)}
+	if source.Test != nil && source.Test.Step != nil {
+		node.Step = &StepRef{ID: source.Test.Step.ID, Kind: source.Test.Step.Kind}
+	}
 	if source.Origin != nil {
 		if span := (parsers.SourceRange{File: source.Origin.File, Line: source.Origin.Line, EndLine: source.Origin.EndLine}); span.Valid() {
 			snippet := span.Read()
@@ -80,6 +85,9 @@ func (t *executionTracker) Start(ctx context.Context, fixture *FixtureNode) erro
 		if !ok {
 			return fmt.Errorf("fixture progress node not found: %q", fixture.Name)
 		}
+		if node.Iteration != nil && node.FinishedAt != nil {
+			return nil
+		}
 		startNode(node, now)
 		return nil
 	})
@@ -97,7 +105,19 @@ func (t *executionTracker) complete(ctx context.Context, fixture *FixtureNode, r
 		if !ok {
 			return fmt.Errorf("fixture progress node not found: %q", fixture.Name)
 		}
+		if node.Iteration != nil && node.FinishedAt != nil {
+			return nil
+		}
 		completeNode(node, executionState(result), result.Error, result.Duration, now)
+		if node.Foreach != nil {
+			for _, child := range node.Children {
+				if child.FinishedAt == nil {
+					completeNode(child, ExecutionCancelled, result.Error, 0, now)
+				}
+			}
+			// The iterations already have their own execution nodes and results.
+			result.Children = nil
+		}
 		node.Traces = slices.Clone(result.Traces)
 		node.Result = progressResult(fixture, result)
 		node.Output, node.OutputTruncated, node.Metadata = "", false, nil
@@ -157,6 +177,9 @@ func (t *executionTracker) SetWaiting(ctx context.Context, fixture *FixtureNode,
 		node, ok := t.fixture[fixture]
 		if !ok {
 			return fmt.Errorf("fixture progress node not found: %q", fixture.Name)
+		}
+		if node.Iteration != nil && node.FinishedAt != nil {
+			return nil
 		}
 		if node.State == ExecutionQueued {
 			startNode(node, now)
@@ -255,6 +278,12 @@ func (t *executionTracker) mutateAndPublish(ctx context.Context, mutate func(tim
 	if t.sink == nil {
 		return nil
 	}
+	t.publishMu.Lock()
+	defer t.publishMu.Unlock()
+	if snapshot.Iteration <= t.published {
+		return nil
+	}
+	t.published = snapshot.Iteration
 	return t.sink(ctx, snapshot)
 }
 
@@ -367,6 +396,15 @@ func rollupExecutionNode(node *ExecutionNode) ExecutionState {
 	states := make([]ExecutionState, 0, len(node.Children))
 	for _, child := range node.Children {
 		states = append(states, rollupExecutionNode(child))
+	}
+	if node.Foreach != nil {
+		node.Foreach.Completed = 0
+		for _, child := range node.Children {
+			if child.FinishedAt != nil {
+				node.Foreach.Completed++
+			}
+		}
+		return node.State
 	}
 	node.State = rolledState(states)
 	node.StartedAt, node.FinishedAt = executionBounds(node.Children)
@@ -503,6 +541,10 @@ func cloneExecutionNode(node *ExecutionNode) *ExecutionNode {
 	clone.PIDs = slices.Clone(node.PIDs)
 	clone.Traces = slices.Clone(node.Traces)
 	clone.Metadata = maps.Clone(node.Metadata)
+	if node.Foreach != nil {
+		foreach := *node.Foreach
+		clone.Foreach = &foreach
+	}
 	clone.Children = make([]*ExecutionNode, len(node.Children))
 	for i, child := range node.Children {
 		clone.Children[i] = cloneExecutionNode(child)

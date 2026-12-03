@@ -164,6 +164,9 @@ func (f *form) ask(ctx context.Context) (prompt.Answer, error) {
 		// show the pending form inline on that step.
 		Labels: map[string]string{"fixture": f.step.Test.SourceDir, "step": f.id, "node": f.step.Test.Name},
 	}
+	if key := fixtures.ExecutionNodeKey(ctx); key != "" {
+		p.Labels["task_id"] = key
+	}
 	if err := fixtures.ReportWaiting(ctx, true); err != nil {
 		return prompt.Answer{}, fmt.Errorf("form %q: report waiting: %w", f.id, err)
 	}

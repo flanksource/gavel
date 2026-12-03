@@ -2,6 +2,7 @@ package fixtures
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"time"
@@ -55,17 +56,22 @@ type ExecutionStep struct {
 }
 
 type ExecutionNode struct {
-	Key        string         `json:"key"`
-	Name       string         `json:"name"`
-	Kind       ExecutionKind  `json:"kind"`
-	State      ExecutionState `json:"state"`
-	Origin     *FixtureOrigin `json:"origin,omitempty"`
-	StartedAt  *time.Time     `json:"started_at,omitempty"`
-	FinishedAt *time.Time     `json:"finished_at,omitempty"`
-	Duration   time.Duration  `json:"duration,omitempty"`
-	Done       int            `json:"done,omitempty"`
-	Total      int            `json:"total,omitempty"`
-	Error      string         `json:"error,omitempty"`
+	Key        string           `json:"key"`
+	Name       string           `json:"name"`
+	Kind       ExecutionKind    `json:"kind"`
+	State      ExecutionState   `json:"state"`
+	Origin     *FixtureOrigin   `json:"origin,omitempty"`
+	StartedAt  *time.Time       `json:"started_at,omitempty"`
+	FinishedAt *time.Time       `json:"finished_at,omitempty"`
+	Duration   time.Duration    `json:"duration,omitempty"`
+	Done       int              `json:"done,omitempty"`
+	Total      int              `json:"total,omitempty"`
+	Error      string           `json:"error,omitempty"`
+	Step       *StepRef         `json:"step,omitempty"`
+	Foreach    *ForeachProgress `json:"foreach,omitempty"`
+	Iteration  *int             `json:"iteration,omitempty"`
+	// IterationInput is the evaluated item, including JSON null when the item is null.
+	IterationInput json.RawMessage `json:"iterationInput,omitempty"`
 	// PIDs are the processes the fixture started: its services as they launch,
 	// its commands once they exit.
 	PIDs []int `json:"pids,omitempty"`
@@ -116,6 +122,38 @@ type ExecutionSnapshot struct {
 }
 
 type ProgressSink func(context.Context, ExecutionSnapshot) error
+
+type trackedFixtureKey struct{}
+
+type trackedFixture struct {
+	tracker *executionTracker
+	node    *FixtureNode
+	key     string
+}
+
+func fixtureExecution(ctx context.Context) *trackedFixture {
+	tracked, _ := ctx.Value(trackedFixtureKey{}).(*trackedFixture)
+	return tracked
+}
+
+// ExecutionNodeKey identifies the progress node which owns a prompt or other evidence.
+func ExecutionNodeKey(ctx context.Context) string {
+	if tracked := fixtureExecution(ctx); tracked != nil {
+		return tracked.key
+	}
+	return ""
+}
+
+func (t *executionTracker) bindFixture(ctx context.Context, node *FixtureNode) context.Context {
+	t.mu.Lock()
+	key := t.fixture[node].Key
+	t.mu.Unlock()
+	ctx = context.WithValue(ctx, trackedFixtureKey{}, &trackedFixture{tracker: t, node: node, key: key})
+	ctx = withFixtureProgress(ctx, func(done, total int) error { return t.Update(ctx, node, done, total) })
+	ctx = withFixtureProcess(ctx, func(pid int) error { return t.AddProcess(ctx, node, pid) })
+	ctx = withFixtureWaiting(ctx, func(waiting bool) error { return t.SetWaiting(ctx, node, waiting) })
+	return withFixtureOutput(ctx, t.OutputWriter(ctx, node))
+}
 
 type fixtureProgressKey struct{}
 

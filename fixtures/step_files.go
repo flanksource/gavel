@@ -2,8 +2,11 @@ package fixtures
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
+
+	"github.com/flanksource/clicky/api"
 )
 
 // FilesMetadataKey is the result Metadata key under which a step lists the
@@ -46,6 +49,48 @@ func (s *StepContext) AttachFile(file StepFile) error {
 	e.mu.Unlock()
 	e.publish(FilesMetadataKey, files)
 	return nil
+}
+
+// AttachedFiles decodes the files a step attached (Metadata[FilesMetadataKey]),
+// stored as plain maps live and after a JSON round-trip.
+func (f FixtureResult) AttachedFiles() ([]StepFile, error) {
+	stored, ok := f.Metadata[FilesMetadataKey]
+	if !ok || stored == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(stored)
+	if err != nil {
+		return nil, fmt.Errorf("encode attached files: %w", err)
+	}
+	var files []StepFile
+	if err := json.Unmarshal(raw, &files); err != nil {
+		return nil, fmt.Errorf("decode attached files %s: %w", raw, err)
+	}
+	return files, nil
+}
+
+func (f FixtureResult) hasAttachedFiles() bool {
+	files, err := f.AttachedFiles()
+	return err != nil || len(files) > 0
+}
+
+// attachedFileLines is one line per attached file, always shown so the
+// terminal says where a step's documents were written.
+func (f FixtureResult) attachedFileLines() []api.Text {
+	files, err := f.AttachedFiles()
+	if err != nil {
+		return []api.Text{api.Text{Style: "text-red-600"}.Append("files: " + err.Error())}
+	}
+	lines := make([]api.Text, 0, len(files))
+	for _, file := range files {
+		path := file.Path
+		if rel := relativePath(path); rel != "" && filepath.IsLocal(rel) {
+			path = rel
+		}
+		lines = append(lines, api.Text{Style: "text-cyan-600 font-mono"}.Append("file: "+path).
+			Append(" ("+file.Mime+")", "text-muted"))
+	}
+	return lines
 }
 
 // FixtureRelPath cleans rel, a path a step names relative to the fixture
