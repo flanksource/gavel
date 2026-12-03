@@ -41,6 +41,12 @@ type Options struct {
 	ChangedFiles []string               `flag:"changed-files" yaml:"changed-files,omitempty" help:"Explicit changed files, unioned with --changed or --since when supplied"`
 	UI           bool                   `flag:"ui" yaml:"ui,omitempty" help:"Launch browser UI to view violations"`
 	Addr         string                 `flag:"addr" yaml:"addr,omitempty" help:"Interface to bind --ui HTTP server. Defaults to 0.0.0.0 (all interfaces); set localhost to restrict to this machine." default:"0.0.0.0"`
+	UIListenerFD int                    `flag:"ui-listener-fd" yaml:"-" json:"-" help:"Serve --ui on this inherited listening socket fd instead of binding --addr (internal: set by gavel ssh serve)"`
+	ResultFD     int                    `flag:"result-fd" hidden:"true" yaml:"-" json:"-" help:"Internal (set by gavel ssh serve): write the finished run as a zstd snapshot to this fd"`
+	UIToken      string                 `flag:"ui-token" yaml:"-" json:"-" help:"Require this token (Authorization: Bearer, ?token= or cookie) on every --ui request; defaults to $GAVEL_UI_TOKEN"`
+	NoRemote     bool                   `flag:"no-remote" yaml:"-" json:"-" help:"Run every framework and linter locally, ignoring remote rules in .gavel.yaml"`
+	Prepare      bool                   `flag:"prepare" yaml:"-" json:"-" help:"Provision toolchains with deps use, then run each linter's pre-build steps (go generate, frozen-lockfile node installs, or lint.linters.<name>.prepare) before linting; remote runners pass it"`
+	Remote       string                 `flag:"remote" yaml:"-" json:"-" help:"Offload every selected framework/linter to this named remote runner"`
 	DryRun       bool                   `flag:"dry-run" yaml:"dry-run,omitempty" help:"Print the linter commands that would run without executing them"`
 	Baseline     string                 `flag:"baseline" yaml:"baseline,omitempty" help:"Path to previous results JSON; only report NEW violations not in baseline"`
 	Failed       string                 `flag:"failed" yaml:"failed,omitempty" help:"Path to previous results JSON; re-run only linters/files that had violations"`
@@ -77,6 +83,8 @@ type Options struct {
 	OptionFields  map[string]bool      `json:"-" yaml:"-" flag:"-"`
 	Schema        string               `flag:"schema" json:"schema,omitempty" yaml:"schema,omitempty" help:"For the JSON/YAML linter, use this JSON Schema path or HTTP(S) URL instead of auto-selecting a schema"`
 	RemoteSchemas bool                 `flag:"remote-schemas" json:"remote-schemas,omitempty" yaml:"remote-schemas,omitempty" help:"Allow HTTP(S) schemas and references declared by input files"`
+	// RemoteLinters run on a remote runner for this run; the local run drops them.
+	RemoteLinters []string `flag:"-" json:"-" yaml:"-"`
 }
 
 func (o Options) Pretty() api.Text {

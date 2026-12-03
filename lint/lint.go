@@ -136,6 +136,7 @@ func Execute(opts Options) ([]*linters.LinterResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	requestedLinters = slices.DeleteFunc(requestedLinters, func(name string) bool { return slices.Contains(opts.RemoteLinters, name) })
 	if err := checkPassThrough(requestedLinters, opts.PassThroughArgs); err != nil {
 		return nil, err
 	}
