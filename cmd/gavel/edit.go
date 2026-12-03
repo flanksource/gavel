@@ -33,8 +33,8 @@ type EditOptions struct {
 	Schema         string   `flag:"schema" help:"JSON Schema path or HTTP(S) URL overriding document declarations"`
 	Ext            []string `flag:"ext" help:"File extensions folders list, e.g. .md or .go, instead of the built-in documents and images; repeat for each (overrides .gavel.yaml edit.extensions)"`
 	IncludeIgnored []string `flag:"include-ignored" help:"Folder-relative glob or directory whose files are listed even though .gitignore excludes them; repeat for each (overrides .gavel.yaml edit.includeIgnored)"`
-	Dev            bool     `flag:"dev" help:"Serve the page from the editor/ui Vite dev server, with clicky-ui from the sibling checkout's source when present (requires a source checkout)"`
-	FacetRuntime   string   `flag:"facet-runtime" help:"Pin previews to a built Facet runtime by name, name@version, or folder (defaults to the latest installed build)"`
+	Dev            bool     `flag:"dev" help:"Serve the editor UI from the editor/ui Vite dev server (requires a source checkout); previews of checkout source use a linked runtime from facet runtime install <facet-checkout> --link"`
+	FacetRuntime   string   `flag:"facet-runtime" help:"Pin previews to a built Facet runtime by name, name@version, or folder (defaults to the latest installed build; linked builds serve their checkouts live)"`
 	// Session defaults to the agent session gavel edit runs inside.
 	Session string `flag:"session" help:"Agent session id new comments are assigned and delivered to (default: the Claude/Codex session gavel edit runs in, as captain detects it; \"none\" routes through the files' comment agents)"`
 }
