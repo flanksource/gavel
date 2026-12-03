@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +19,10 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"gopkg.in/yaml.v3"
 )
+
+// remoteSchemaURL is an http(s) URL naming a host (a name or a bracketed IP
+// literal) with an optional port, and no credentials.
+var remoteSchemaURL = regexp.MustCompile(`^https?://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._~%-]+)(:[0-9]+)?([/?#]\S*)?$`)
 
 type validator struct {
 	ctx      context.Context
@@ -141,14 +146,18 @@ func (l schemaLoader) Load(location string) (any, error) {
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return nil, fmt.Errorf("unsupported schema URL scheme %q", parsed.Scheme)
 	}
-	if parsed.Hostname() == "" || parsed.User != nil {
+	if !remoteSchemaURL.MatchString(location) {
 		return nil, fmt.Errorf("remote schema URL %q must name a host and carry no credentials", location)
 	}
 	if !l.remoteSchemas && !slices.Contains(l.allowed, location) {
 		return nil, &RemoteSchemaDisabledError{Location: location}
 	}
+	checked, err := url.Parse(location)
+	if err != nil {
+		return nil, err
+	}
 	// Non-public destinations are refused at dial time by the defensive transport below.
-	request, err := http.NewRequestWithContext(l.ctx, http.MethodGet, parsed.String(), nil)
+	request, err := http.NewRequestWithContext(l.ctx, http.MethodGet, checked.String(), nil)
 	if err != nil {
 		return nil, err
 	}
