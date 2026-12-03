@@ -11,18 +11,18 @@ permissions:
   contents: read
 
 env:
-  # Everything a shard needs to run tests without building or installing
-  # anything: the gavel binary, the UI bundles the Go packages embed, the UI
-  # projects' dependencies, and Go's build and module caches holding every
-  # compiled test binary. Build saves it under this commit's key; each shard
-  # restores exactly that key.
+  # What a shard needs to run tests without building anything: the gavel
+  # binary, the UI bundles the Go packages embed, and Go's build and module
+  # caches holding every compiled test binary. Build saves it under this
+  # commit's key; each shard restores exactly that key. Node dependencies are
+  # not in it: shards that need them install them.
   BUILD_CACHE_KEY: test-build-${{ github.sha }}
 
 jobs:
   # Build compiles once for every shard. It restores the default branch's Go
-  # cache, builds the UIs and gavel, installs the web projects' dependencies,
-  # and compiles (without running) every Go test binary, so the shards' own
-  # compile is a cache hit and their deadlines are spent running tests.
+  # cache, builds the UIs and gavel, and compiles (without running) every Go
+  # test binary, so the shards' own compile is a cache hit and their deadlines
+  # are spent running tests.
   build:
     name: Build
     runs-on: ubuntu-latest
@@ -69,15 +69,6 @@ jobs:
             echo "no editor UI on this branch"
           fi
 
-      - name: Install web project dependencies
-        run: |
-          set -euo pipefail
-          for dir in site docs; do
-            if [ -f "$dir/package.json" ]; then
-              (cd "$dir" && pnpm install --frozen-lockfile)
-            fi
-          done
-
       # Compile and link every Go test binary into the build cache without
       # running it (-exec true replaces the test binary with a no-op), the same
       # way the shards' `gavel test` will build them.
@@ -97,10 +88,7 @@ jobs:
             echo 'paths<<EOF'
             go env GOCACHE
             go env GOMODCACHE
-            (cd testrunner/ui && pnpm store path)
-            for path in .bin testrunner/ui/dist pr/ui/dist editor/ui/dist \
-                        testrunner/ui/node_modules pr/ui/node_modules editor/ui/node_modules \
-                        extension/node_modules site/node_modules docs/node_modules; do
+            for path in .bin testrunner/ui/dist pr/ui/dist editor/ui/dist; do
               if [ -e "$path" ]; then echo "$path"; fi
             done
             echo 'EOF'
@@ -143,9 +131,11 @@ jobs:
           - shard: vitest
             frameworks: vitest,jest
             paths: "."
+            web: true
           - shard: playwright
             frameworks: playwright
             paths: "."
+            web: true
           - shard: fixtures
             paths: "fixtures pageruntime connections examples"
           - shard: testrunner
@@ -200,6 +190,27 @@ jobs:
       - name: Restore embedded PostgreSQL binaries
         id: postgres-cache
         uses: ./.github/actions/embedded-postgres-cache
+
+      # Every shard needs the test runner and PR UI dependencies: the Go tests
+      # drive vitest and playwright through them. The browser shards also need
+      # every other web project the frameworks discover. The pr/ui workspace
+      # installs its members (testrunner/ui, extension) with it.
+      - name: Install Node dependencies
+        env:
+          WEB: ${{ matrix.web && 'true' || '' }}
+        run: |
+          set -euo pipefail
+          dirs=(testrunner/ui pr/ui)
+          if [ -n "$WEB" ]; then
+            dirs+=(editor/ui site docs)
+          fi
+          for dir in "${dirs[@]}"; do
+            [ -f "$dir/package.json" ] || continue
+            case "$dir" in
+              site|docs) (cd "$dir" && pnpm install --frozen-lockfile) ;;
+              *) (cd "$dir" && pnpm install --no-frozen-lockfile) ;;
+            esac
+          done
 
       - name: Run tests
         env:
