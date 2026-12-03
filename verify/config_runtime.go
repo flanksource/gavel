@@ -14,6 +14,26 @@ type TestFrameworkConfig struct {
 	Options runconfig.Test         `yaml:"options,omitempty" json:"options,omitempty"`
 	Args    []string               `yaml:"args,omitempty" json:"args,omitempty"`
 	Runtime processruntime.Options `yaml:"runtime,omitempty" json:"runtime,omitempty"`
+	// Prepare replaces the framework's built-in pre-build steps that
+	// `gavel test --prepare` runs; an empty list runs none. JSON keeps an empty
+	// list (no omitempty) so the config cache does not turn it into "unset".
+	Prepare []HookStep `yaml:"prepare,omitempty" json:"prepare"`
+}
+
+// PrepareFor is the configured prepare steps of a test framework or linter
+// (category "test" or "lint"); set is false when none are configured, so the
+// built-in defaults apply.
+func (c GavelConfig) PrepareFor(category, name string) (steps []HookStep, set bool) {
+	if category == "lint" {
+		steps = c.Lint.Linters[name].Prepare
+		return steps, steps != nil
+	}
+	for configured, framework := range c.Test.Frameworks {
+		if frameworkKey(configured) == frameworkKey(name) && framework.Prepare != nil {
+			return framework.Prepare, true
+		}
+	}
+	return nil, false
 }
 
 type RuntimeLayer struct {
