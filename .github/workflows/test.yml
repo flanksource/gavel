@@ -10,24 +10,141 @@ on:
 permissions:
   contents: read
 
+env:
+  # Everything a shard needs to run tests without building or installing
+  # anything: the gavel binary, the UI bundles the Go packages embed, the UI
+  # projects' dependencies, and Go's build and module caches holding every
+  # compiled test binary. Build saves it under this commit's key; each shard
+  # restores exactly that key.
+  BUILD_CACHE_KEY: test-build-${{ github.sha }}
+
 jobs:
-  # The suite runs as shards so no single job has to compile and run every Go
-  # package inside one gavel deadline: a cold build cache used to push the
-  # whole-repo run past it. `web` runs the browser frameworks; every other
-  # shard runs Go and Ginkgo over one functional area. `core` runs whatever no
-  # other shard claims, by ignoring their paths, so a new package is tested
-  # even before it is given a shard. A path that does not exist yet (an area
-  # that has not landed on this branch) is skipped.
+  # Build compiles once for every shard. It restores the default branch's Go
+  # cache, builds the UIs and gavel, installs the web projects' dependencies,
+  # and compiles (without running) every Go test binary, so the shards' own
+  # compile is a cache hit and their deadlines are spent running tests.
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      paths: ${{ steps.paths.outputs.paths }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Restore Go cache
+        id: go-cache
+        uses: ./.github/actions/go-cache
+
+      - name: Set up Node.js and TypeScript
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Enable corepack (pnpm)
+        run: corepack enable
+
+      - name: Install Task
+        uses: ./.github/actions/setup-task
+
+      # build:prod installs the test runner and PR UI dependencies, builds
+      # their bundles and builds gavel with them embedded.
+      - name: Build gavel and the UI bundles
+        run: task build:prod
+
+      - name: Build the editor UI
+        run: |
+          if task --list-all | grep -q '^\* editor-ui:'; then
+            task editor-ui
+          else
+            echo "no editor UI on this branch"
+          fi
+
+      - name: Install web project dependencies
+        run: |
+          set -euo pipefail
+          for dir in site docs; do
+            if [ -f "$dir/package.json" ]; then
+              (cd "$dir" && pnpm install --frozen-lockfile)
+            fi
+          done
+
+      # Compile and link every Go test binary into the build cache without
+      # running it (-exec true replaces the test binary with a no-op), the same
+      # way the shards' `gavel test` will build them.
+      - name: Compile Go test binaries
+        run: |
+          set -euo pipefail
+          go test -run '^$' -exec true ./... > /dev/null
+          if [ -f sdk/go.mod ]; then
+            (cd sdk && go test -run '^$' -exec true ./... > /dev/null)
+          fi
+
+      - name: List the build outputs
+        id: paths
+        run: |
+          set -euo pipefail
+          {
+            echo 'paths<<EOF'
+            go env GOCACHE
+            go env GOMODCACHE
+            (cd testrunner/ui && pnpm store path)
+            for path in .bin testrunner/ui/dist pr/ui/dist editor/ui/dist \
+                        testrunner/ui/node_modules pr/ui/node_modules editor/ui/node_modules \
+                        extension/node_modules site/node_modules docs/node_modules; do
+              if [ -e "$path" ]; then echo "$path"; fi
+            done
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Save build outputs for the shards
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.paths.outputs.paths }}
+          key: ${{ env.BUILD_CACHE_KEY }}
+
+      # Build is the only writer of the default branch's Go cache. Its copy
+      # holds every test binary, so it is the most complete one; saving only
+      # from the default branch keeps one copy per go.sum instead of one per
+      # PR. An exact hit means the key already exists and cannot be replaced.
+      - name: Save Go cache
+        if: >-
+          github.ref_name == github.event.repository.default_branch
+          && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.go-cache.outputs.paths }}
+          key: ${{ steps.go-cache.outputs.key }}
+
+  # The suite runs as shards so no single job runs every package inside one
+  # gavel deadline. vitest and playwright run the browser frameworks; every
+  # other shard runs Go and Ginkgo over one functional area. `core` runs
+  # whatever no other Go shard claims, by ignoring their paths, so a new package
+  # is tested even before it is given a shard. A path that does not exist yet
+  # (an area that has not landed on this branch) is skipped.
   shard:
     name: "Test: ${{ matrix.shard }}"
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - shard: web
-            frameworks: vitest,playwright,jest
+          - shard: vitest
+            frameworks: vitest,jest
+            paths: "."
+          - shard: playwright
+            frameworks: playwright
             paths: "."
           - shard: fixtures
             paths: "fixtures pageruntime connections examples"
@@ -65,17 +182,7 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - name: Restore Go cache
-        id: go-cache
-        uses: ./.github/actions/go-cache
-        with:
-          shard: ${{ matrix.shard }}
-
-      - name: Restore embedded PostgreSQL binaries
-        id: postgres-cache
-        uses: ./.github/actions/embedded-postgres-cache
-
-      - name: Set up Node.js and TypeScript
+      - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -83,37 +190,23 @@ jobs:
       - name: Enable corepack (pnpm)
         run: corepack enable
 
-      - name: Install Task
-        uses: ./.github/actions/setup-task
+      - name: Restore build outputs
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ needs.build.outputs.paths }}
+          key: ${{ env.BUILD_CACHE_KEY }}
+          fail-on-cache-miss: true
 
-      # Every shard builds gavel: the Go packages embed the UI bundles this
-      # build produces, and the binary is the runner itself.
-      - name: Build gavel
-        run: task build:prod
+      - name: Restore embedded PostgreSQL binaries
+        id: postgres-cache
+        uses: ./.github/actions/embedded-postgres-cache
 
-      # Node + TypeScript for the jest/vitest/playwright test frameworks and
-      # the tsc lint check live in these UI projects' devDependencies.
-      - name: Install test runner dependencies
-        run: pnpm install --no-frozen-lockfile
-        working-directory: testrunner/ui
-
-      - name: Install PR UI dependencies
-        run: pnpm install --no-frozen-lockfile
-        working-directory: pr/ui
-
-      - name: Install site dependencies
-        if: matrix.shard == 'web'
-        run: pnpm install --frozen-lockfile
-        working-directory: site
-
-      # `gavel test` compiles the shard's Go test binaries in a pre-build phase
-      # before the timed per-package run, so a cold build cache does not eat
-      # into the per-package deadline. Disable with --pre-build=false.
       - name: Run tests
         env:
           FRAMEWORKS: ${{ matrix.frameworks || 'go,ginkgo' }}
           PATHS: ${{ matrix.paths }}
           IGNORE: ${{ matrix.ignore }}
+          SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
           # The ignore patterns are globs for gavel, not for this shell.
@@ -132,26 +225,10 @@ jobs:
             fi
           done
           if [ "$found" = 0 ]; then
-            echo "no paths for shard ${{ matrix.shard }} exist on this branch"
+            echo "no paths for shard $SHARD exist on this branch"
             exit 0
           fi
           ./.bin/gavel "${args[@]}"
-
-      # The shards are the only writers of the Go cache, each under its own key
-      # (see the go-cache action): a shard's copy holds exactly the test
-      # binaries it compiles. always() keeps a failing run from throwing that
-      # compile work away, and saving only from the default branch keeps one
-      # copy per go.sum instead of one per PR. An exact hit means the key
-      # already exists and cannot be replaced, so skip it.
-      - name: Save Go cache
-        if: >-
-          always()
-          && github.ref_name == github.event.repository.default_branch
-          && steps.go-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ steps.go-cache.outputs.paths }}
-          key: ${{ steps.go-cache.outputs.key }}
 
       # The PostgreSQL binaries are the same for every shard, so one shard saves
       # them; core holds the database packages that extract them.
@@ -167,20 +244,21 @@ jobs:
           key: ${{ steps.postgres-cache.outputs.key }}
 
   # The branch's required check is named "Test". This job keeps that name and
-  # passes only when every shard passed, so adding or renaming a shard never
-  # changes what branch protection waits for.
+  # passes only when Build and every shard passed, so adding or renaming a
+  # shard never changes what branch protection waits for.
   test:
     name: Test
     if: always()
-    needs: shard
+    needs: [build, shard]
     runs-on: ubuntu-latest
     steps:
-      - name: Require every shard to pass
+      - name: Require the build and every shard to pass
         env:
-          RESULT: ${{ needs.shard.result }}
+          BUILD: ${{ needs.build.result }}
+          SHARDS: ${{ needs.shard.result }}
         run: |
-          if [ "$RESULT" != "success" ]; then
-            echo "a test shard finished as $RESULT"
+          if [ "$BUILD" != "success" ] || [ "$SHARDS" != "success" ]; then
+            echo "build finished as $BUILD, shards as $SHARDS"
             exit 1
           fi
 
