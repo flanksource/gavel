@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 )
 
@@ -53,6 +54,9 @@ func Canonical(path string) (string, error) {
 	return resolved, requireDir(resolved)
 }
 
+// volumeNamePattern is no volume (a Unix path), a drive letter, or a UNC share.
+var volumeNamePattern = regexp.MustCompile(`^(?:[A-Za-z]:|\\\\[^\\/]+\\[^\\/]+)?$`)
+
 // resolve is path with every symlink followed, without checking what it names.
 func resolve(path string) (string, error) {
 	if !filepath.IsAbs(path) {
@@ -62,7 +66,16 @@ func resolve(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Clean(resolved), nil
+	resolved = filepath.Clean(resolved)
+	volume := filepath.VolumeName(resolved)
+	if !volumeNamePattern.MatchString(volume) {
+		return "", fmt.Errorf("folder path %q has an unrecognized volume", path)
+	}
+	rebuilt, ok := within(string(filepath.Separator), resolved[len(volume):])
+	if !ok {
+		return "", fmt.Errorf("folder path %q is not an absolute path", path)
+	}
+	return volume + rebuilt, nil
 }
 
 func requireDir(path string) error {

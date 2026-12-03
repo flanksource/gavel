@@ -246,6 +246,15 @@ func (s *Store) Paths() map[string]string {
 }
 func revision(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
 
+// authorizedDir is dir as the access service names it once a root holds it, or
+// its canonical directory when no access service is enabled.
+func (s *Store) authorizedDir(ctx context.Context, dir string) (string, error) {
+	if s.Access != nil {
+		return s.Access.Authorize(ctx, dir)
+	}
+	return workspaceaccess.Canonical(dir)
+}
+
 // entry looks up id and confirms its selected path still resolves to the file
 // discovered at startup, so a swapped symlink cannot redirect reads.
 func (s *Store) entry(id string) (entry, error) {

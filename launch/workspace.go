@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +18,7 @@ import (
 	"github.com/flanksource/commons/merge"
 	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/resultstore"
+	"github.com/flanksource/gavel/utils"
 	"github.com/flanksource/gavel/workspaceaccess"
 	"github.com/google/uuid"
 )
@@ -129,9 +129,8 @@ func (w *Workspaces) allowed(path string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		rel, err := filepath.Rel(canonical, resolved)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return resolved, nil
+		if contained, err := utils.ResolveWithin(canonical, resolved); err == nil {
+			return contained, nil
 		}
 	}
 	return "", fmt.Errorf("workspace path %q is outside enabled roots", path)

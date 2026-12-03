@@ -74,7 +74,8 @@ func (s *Service) handleLintFilter(w http.ResponseWriter, r *http.Request) {
 		writeError(w, &InputError{Err: errors.New("results must be an array")})
 		return
 	}
-	for _, result := range input.Results {
+	roots := make([]string, len(input.Results))
+	for i, result := range input.Results {
 		if result == nil {
 			writeError(w, &InputError{Err: errors.New("lint results cannot contain null")})
 			return
@@ -82,14 +83,21 @@ func (s *Service) handleLintFilter(w http.ResponseWriter, r *http.Request) {
 		if result.WorkDir == "" {
 			result.WorkDir = ws.Directory
 		}
-		if _, err := s.options.Workspaces.allowed(result.WorkDir); err != nil {
+		allowed, err := s.options.Workspaces.allowed(result.WorkDir)
+		if err != nil {
 			writeError(w, &InputError{Err: err})
 			return
 		}
+		roots[i] = allowed
 	}
-	if err := lint.FilterConfiguredViolations(input.Results, ws.Directory); err != nil {
-		writeError(w, err)
-		return
+	// Each result is filtered under the work dir the workspace policy allowed, not the one it named.
+	for i, result := range input.Results {
+		filtered := &linters.LinterResult{Linter: result.Linter, WorkDir: roots[i], Violations: result.Violations, Ignored: result.Ignored}
+		if err := lint.FilterConfiguredViolations([]*linters.LinterResult{filtered}, ws.Directory); err != nil {
+			writeError(w, err)
+			return
+		}
+		result.Violations, result.Ignored = filtered.Violations, filtered.Ignored
 	}
 	writeJSON(w, http.StatusOK, input.Results)
 }
