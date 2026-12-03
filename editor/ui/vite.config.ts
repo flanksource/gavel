@@ -49,6 +49,8 @@ export default defineConfig(({ command }) => {
     build: { outDir: "dist" },
     // Vitest leaves node_modules unbundled, so floating-ui and radix would import their
     // own React past the aliases above; inlining them resolves the copy the build pins.
-    test: { server: { deps: { inline: [/@floating-ui\//, /@radix-ui\//] } } },
+    // facet and page-runtime ship TypeScript sources behind their ./host exports, which
+    // Node refuses to strip under node_modules, so Vite has to transform them.
+    test: { server: { deps: { inline: [/@floating-ui\//, /@radix-ui\//, /@flanksource\/facet/, /@flanksource\/page-runtime/] } } },
   };
 });
