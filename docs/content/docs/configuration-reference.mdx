@@ -470,6 +470,40 @@ SSH post-receive hook / push backend.
 | --- | --- | --- | --- | --- |
 | `ssh.cmd` | string | `gavel test --lint` | last non-empty wins | Command executed by the SSH post-receive hook. An empty override inherits the parent value. |
 
+## `remote`
+
+Offloads test frameworks and linters from `gavel test` and `gavel lint` to a [`gavel ssh serve` runner](/docs/infrastructure#offload-tests-and-linters-to-a-runner). Each rule claims the frameworks and linters it lists for its runner; the first matching rule wins for each one, and anything no rule claims runs locally. A rule naming an unknown runner, a runner that cannot be reached, or a runner that fails its run fails the whole run: nothing silently falls back to local. `--no-remote` ignores this section; `--remote <runner>` sends every selected framework and linter to that runner. Paths, `--focus`, `--extra-args`, `--bench`, `--failed`/`--pr` and arguments after `--` carry over to the runner, and its result is downloaded into the local run before the runner shuts down.
+
+| Key | Type | Default | Merge | Description |
+| --- | --- | --- | --- | --- |
+| `remote.runners` | map | `{}` | merged by runner name; a later layer replaces a runner wholesale | Runners by name. Usually set in `~/.gavel.yaml`, since they are host-specific. |
+| `remote.runners.<name>.url` | string | — | — | `ssh://[user@]host[:port]/<repo>` or `.../<owner>/<repo>`: the server and the bare repository the run is pushed to. The port defaults to 22 and the user to the local user. |
+| `remote.runners.<name>.identity` | string | ssh-agent | — | Private key file (`~` expands). Passphrase-protected keys must be loaded into `ssh-agent` instead. |
+| `remote.runners.<name>.knownHosts` | string | `~/.ssh/known_hosts` | — | known_hosts file the runner's host key is checked against. An unknown or changed key is an error; add it with `ssh-keyscan -p <port> <host> >> <file>`. |
+| `remote.runners.<name>.uiHost` | string | the SSH host | — | Host used to build the remote UI URL, when the runner's UI is reached under another name. |
+| `remote.rules` | object[] | `[]` | appended in load order | Offload rules, evaluated in order. |
+| `remote.rules[].name` | string | `#<index>` | — | Name used in error messages. |
+| `remote.rules[].runner` | string | — | — | Runner the rule assigns to; must name a `remote.runners` entry. |
+| `remote.rules[].frameworks` | string[] | `[]` | — | Frameworks to offload, in any spelling `--framework` accepts (`go`, `ginkgo`, `vitest`, ...). |
+| `remote.rules[].linters` | string[] | `[]` | — | Linters to offload, by registry name (`golangci-lint`, `eslint`, ...). |
+| `remote.rules[].paths` | string[] | `[]` | — | Doublestar globs; when set, the rule only applies if a changed or selected file matches one. A run with no change selection matches none. |
+| `remote.rules[].when` | string | — | — | CEL condition. Variables: `changed` (repo-relative files), `frameworks` (canonical names such as `"go test"`), `linters`, `os`, `ci` (bool) and `env` (map). |
+
+```yaml
+remote:
+  runners:
+    builder:
+      url: ssh://builder.lan:2222/acme/app
+      identity: ~/.ssh/id_ed25519
+      knownHosts: ~/.gavel/known_hosts
+  rules:
+    - name: heavy-go
+      runner: builder
+      frameworks: [go]
+      linters: [golangci-lint]
+      when: "size(changed) > 20 || env.GAVEL_OFFLOAD == '1'"
+```
+
 ## `pre` / `post`
 
 Top-level hook steps. `pre` runs before the main test/lint pipeline (in
