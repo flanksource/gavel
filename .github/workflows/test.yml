@@ -190,6 +190,11 @@ jobs:
           key: ${{ env.BUILD_CACHE_KEY }}
           fail-on-cache-miss: true
 
+      # Docs specs shell out to `gavel` (e.g. `gavel fixtures outline`), so the
+      # binary under test must be the one on PATH.
+      - name: Put gavel on PATH
+        run: echo "$PWD/.bin" >> "$GITHUB_PATH"
+
       - name: Restore embedded PostgreSQL binaries
         id: postgres-cache
         uses: ./.github/actions/embedded-postgres-cache
@@ -214,6 +219,12 @@ jobs:
               *) (cd "$dir" && pnpm install --no-frozen-lockfile) ;;
             esac
           done
+
+      # The vitest shard runs the editor's tests; its type check runs here.
+      - name: Type-check the editor frontend
+        if: matrix.shard == 'vitest' && hashFiles('editor/ui/package.json') != ''
+        working-directory: editor/ui
+        run: pnpm run check
 
       - name: Run tests
         env:
