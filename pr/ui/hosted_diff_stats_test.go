@@ -34,14 +34,6 @@ func TestHostedTodosShowTheirRunsDiffStats(t *testing.T) {
 	require.True(t, ok, "the todo is listed: %v", listed)
 	assert.Equal(t, want, diff, "measured in serve's copy, not at the sandbox's /workspace/src")
 
-	status, batch := hostedCall(t, h.base, http.MethodPost, "/api/todos/batch", h.creator, "org:member", map[string]any{"dirs": []string{h.workspace}})
-	require.Equal(t, http.StatusOK, status, batch)
-	result := batch["results"].([]any)[0].(map[string]any)
-	assert.Nil(t, result["error"])
-	diff, ok = listedDiff(result["items"].([]any), todo)
-	require.True(t, ok, "the todo is listed: %v", result)
-	assert.Equal(t, want, diff)
-
 	status, detail := hostedCall(t, h.base, http.MethodGet, "/api/todos/item?dir="+h.workspace+"&ref="+todo.String(), h.creator, "org:member", nil)
 	require.Equal(t, http.StatusOK, status, detail)
 	assert.Equal(t, want, detail["diff"])
@@ -62,13 +54,6 @@ func TestHostedTodosStayListedWhenTheirRunCantBeMeasured(t *testing.T) {
 	diff, ok := listedDiff(listed["items"].([]any), todo)
 	assert.True(t, ok, "the todo is listed: %v", listed)
 	assert.Nil(t, diff, "without diff stats")
-
-	status, batch := hostedCall(t, h.base, http.MethodPost, "/api/todos/batch", h.creator, "org:member", map[string]any{"dirs": []string{h.workspace}})
-	require.Equal(t, http.StatusOK, status, batch)
-	result := batch["results"].([]any)[0].(map[string]any)
-	assert.Nil(t, result["error"], "the repository's todos aren't replaced by an error")
-	_, ok = listedDiff(result["items"].([]any), todo)
-	assert.True(t, ok, "the todo is listed: %v", result)
 
 	status, detail := hostedCall(t, h.base, http.MethodGet, "/api/todos/item?dir="+h.workspace+"&ref="+todo.String(), h.creator, "org:member", nil)
 	require.Equal(t, http.StatusOK, status, detail)

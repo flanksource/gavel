@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/gavel/projects"
+
 	"github.com/flanksource/captain/pkg/api"
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/gavel/git/gitstate"
@@ -17,7 +19,11 @@ import (
 // state joined with where its work sits — the worktree it ran in, that
 // worktree's uncommitted and unmerged changes, and the branch's PR.
 type sessionRow struct {
-	ID                string           `json:"id"`
+	ID          string `json:"id"`
+	executionID string
+	// ParentID is the listed session that delegated this one (a subagent);
+	// empty for top-level sessions.
+	ParentID          string           `json:"parentId,omitempty"`
 	ProviderSessionID string           `json:"providerSessionId,omitempty"`
 	Title             string           `json:"title"`
 	Project           string           `json:"project,omitempty"`
@@ -94,7 +100,7 @@ type sessionPR struct {
 // sessionProject is a configured project with its git state; Git is nil when
 // the repository could not be inspected (the error is reported separately).
 type sessionProject struct {
-	Project Project
+	Project projects.Project
 	Git     *gitstate.State
 }
 
@@ -151,6 +157,40 @@ func buildSessionRows(
 	return rows
 }
 
+// attachSubagentRows appends, after the listed rows, the Claude/Codex
+// subagents whose parent is listed — and the subagents those delegated in
+// turn — each carrying its parent's id so the Sessions tab nests it.
+func attachSubagentRows(rows []sessionRow, candidates []captaindb.SessionListSummary, projects []sessionProject) []sessionRow {
+	listed := make(map[string]string, len(rows))
+	for _, row := range rows {
+		listed[row.ID] = row.ID
+		if row.executionID != "" {
+			listed[row.executionID] = row.ID
+		}
+	}
+	for added := true; added; {
+		added = false
+		for _, candidate := range candidates {
+			id := candidate.ID.String()
+			if listed[id] != "" || candidate.ParentRelation != captaindb.SessionParentRelationAgent ||
+				candidate.ParentSessionID == nil ||
+				(candidate.Source != "claude" && candidate.Source != "codex") {
+				continue
+			}
+			parentID := listed[candidate.ParentSessionID.String()]
+			if parentID == "" {
+				continue
+			}
+			row := sessionRowFromOverview(candidate)
+			row.ParentID = parentID
+			attachSessionWork(&row, candidate, projects, nil)
+			rows = append(rows, row)
+			listed[id], added = row.ID, true
+		}
+	}
+	return rows
+}
+
 func sessionNeedsInput(row sessionRow) bool {
 	return row.ActivityState == string(captaindb.SessionActivityAsk) || row.ActivityState == string(captaindb.SessionActivityApproval)
 }
@@ -167,7 +207,8 @@ func sessionRowBefore(a, b sessionRow) bool {
 
 func sessionRowFromOverview(o captaindb.SessionListSummary) sessionRow {
 	row := sessionRow{
-		ID:              o.ID.String(),
+		ID:              o.ParentRelation.CanonicalSessionID(o.ID, o.ParentSessionID).String(),
+		executionID:     o.ID.String(),
 		Title:           sessionTitle(o),
 		Source:          o.Source,
 		Provider:        o.Provider,
