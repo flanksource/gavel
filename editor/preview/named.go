@@ -30,7 +30,7 @@ type NamedRuntime struct {
 	Packages       map[string]map[string]string
 	Versions       map[string]string
 	BrowserCatalog json.RawMessage
-	lease          string
+	leases         []string
 }
 
 type BuildInfo struct {
@@ -46,10 +46,12 @@ type BuildGit struct {
 func (r *NamedRuntime) Label() string { return r.Name + "@" + r.Version }
 
 func (r *NamedRuntime) Close() error {
-	if r.lease == "" {
-		return nil
+	var err error
+	for _, lease := range r.leases {
+		err = errors.Join(err, os.Remove(lease))
 	}
-	return os.Remove(r.lease)
+	r.leases = nil
+	return err
 }
 
 func runtimeStore(cwd string) (string, error) {
@@ -107,11 +109,13 @@ func ListNamedRuntimes(cwd string) ([]InstalledRuntime, error) {
 			return nil, err
 		}
 		for _, entry := range entries {
-			build, err := readInstalledRuntime(filepath.Join(store, dir.Name(), entry.Version, entry.ID))
+			build, library, err := readInstalledRuntime(filepath.Join(store, dir.Name(), entry.Version, entry.ID))
 			if err != nil {
 				return nil, err
 			}
-			builds = append(builds, build)
+			if !library {
+				builds = append(builds, build)
+			}
 		}
 	}
 	slices.SortFunc(builds, func(a, b InstalledRuntime) int {
@@ -123,20 +127,22 @@ func ListNamedRuntimes(cwd string) ([]InstalledRuntime, error) {
 	return builds, nil
 }
 
-func readInstalledRuntime(dir string) (InstalledRuntime, error) {
+// readInstalledRuntime reads an installed build, and whether it is a single
+// library's runtime that only previews as part of the chain.
+func readInstalledRuntime(dir string) (InstalledRuntime, bool, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return InstalledRuntime{}, fmt.Errorf("open installed Facet runtime: %w", err)
+		return InstalledRuntime{}, false, fmt.Errorf("open installed Facet runtime: %w", err)
 	}
 	defer root.Close()
 	manifest, err := readRuntimeManifest(root, dir)
 	if err != nil {
-		return InstalledRuntime{}, err
+		return InstalledRuntime{}, false, err
 	}
 	if manifest.BuiltAt == nil {
-		return InstalledRuntime{}, fmt.Errorf("installed Facet runtime in %s has no build time", dir)
+		return InstalledRuntime{}, false, fmt.Errorf("installed Facet runtime in %s has no build time", dir)
 	}
-	return InstalledRuntime{Selector: manifest.Name + "@" + manifest.Version, ID: manifest.ID, Build: manifest.BuildInfo, Links: manifest.Links}, nil
+	return InstalledRuntime{Selector: manifest.Name + "@" + manifest.Version, ID: manifest.ID, Build: manifest.BuildInfo, Links: manifest.Links}, manifest.isLibraryRuntime(), nil
 }
 
 type runtimeManifest struct {
@@ -145,10 +151,22 @@ type runtimeManifest struct {
 	Name, Version   string
 	ID              string
 	Links           []RuntimeLink
-	BrowserPackages map[string]struct {
-		Name, Version, Path string
-		Direct              bool
+	BrowserPackages map[string]browserPackage
+}
+
+type browserPackage struct {
+	Name, Version, Path string
+	Direct              bool
+}
+
+// isLibraryRuntime reports a runtime that publishes one of Facet and Clicky UI
+// alone: a part of a chain, not a runtime that previews on its own.
+func (m runtimeManifest) isLibraryRuntime() bool {
+	direct := map[string]bool{}
+	for _, entry := range m.BrowserPackages {
+		direct[entry.Name] = direct[entry.Name] || entry.Direct
 	}
+	return direct[facetPackage] != direct[clickyPackage]
 }
 
 func readRuntimeManifest(root *os.Root, dir string) (runtimeManifest, error) {
@@ -169,7 +187,16 @@ func readRuntimeManifest(root *os.Root, dir string) (runtimeManifest, error) {
 	return manifest, nil
 }
 
+// OpenNamedRuntime opens a runtime by name, name@version or folder; the bare
+// ChainSelector is the chain the facet CLI renders with.
 func OpenNamedRuntime(ctx context.Context, selector, cwd string) (*NamedRuntime, error) {
+	if selector == ChainSelector {
+		chain, err := ResolveRuntimeChain(ctx, cwd)
+		if err != nil {
+			return nil, err
+		}
+		return OpenRuntimeChain(chain)
+	}
 	store, err := runtimeStore(cwd)
 	if err != nil {
 		return nil, err
@@ -321,27 +348,8 @@ func loadRuntime(dir string, managed []string) (*NamedRuntime, error) {
 	if err := checkLinkCheckouts(runtime.Links); err != nil {
 		return nil, fmt.Errorf("facet runtime %s: %w", runtime.Label(), err)
 	}
-	for key, entry := range manifest.BrowserPackages {
-		if key != entry.Name+"@"+entry.Version || !packageName.MatchString(entry.Name) || !fs.ValidPath(entry.Path) || entry.Path == "." || strings.Contains(entry.Path, `\`) {
-			return nil, fmt.Errorf("invalid browser package %s in Facet runtime %s", key, runtime.Label())
-		}
-		if err := validateRuntimePackage(root.FS(), entry.Name, entry.Version, entry.Path); err != nil {
-			return nil, fmt.Errorf("facet runtime %s: %w", runtime.Label(), err)
-		}
-		path := filepath.Join(dir, filepath.FromSlash(entry.Path))
-		if err := checkRuntimeDirectory(path); err != nil {
-			return nil, err
-		}
-		if runtime.Packages[entry.Name] == nil {
-			runtime.Packages[entry.Name] = map[string]string{}
-		}
-		runtime.Packages[entry.Name][entry.Version] = path
-		if entry.Direct {
-			if _, exists := runtime.Versions[entry.Name]; exists {
-				return nil, fmt.Errorf("facet runtime %s has more than one direct version of %s", runtime.Label(), entry.Name)
-			}
-			runtime.Versions[entry.Name] = entry.Version
-		}
+	if err := runtime.addBrowserPackages(root, dir, manifest.BrowserPackages, func(browserPackage) bool { return true }); err != nil {
+		return nil, fmt.Errorf("facet runtime %s: %w", runtime.Label(), err)
 	}
 	if runtime.Versions[facetPackage] == "" || runtime.Versions[clickyPackage] == "" {
 		return nil, fmt.Errorf("facet runtime %s is missing Facet or Clicky UI browser packages; rebuild it", runtime.Label())
@@ -356,6 +364,37 @@ func loadRuntime(dir string, managed []string) (*NamedRuntime, error) {
 		return nil, fmt.Errorf("facet runtime manifest does not match its cache entry in %s", dir)
 	}
 	return runtime, runtime.createLease(root)
+}
+
+// addBrowserPackages validates and adds the browser packages of the runtime in
+// dir that accept takes; a direct one sets its package's version.
+func (r *NamedRuntime) addBrowserPackages(root *os.Root, dir string, entries map[string]browserPackage, accept func(browserPackage) bool) error {
+	for key, entry := range entries {
+		if key != entry.Name+"@"+entry.Version || !packageName.MatchString(entry.Name) || !fs.ValidPath(entry.Path) || entry.Path == "." || strings.Contains(entry.Path, `\`) {
+			return fmt.Errorf("invalid browser package %s in %s", key, dir)
+		}
+		if !accept(entry) {
+			continue
+		}
+		if err := validateRuntimePackage(root.FS(), entry.Name, entry.Version, entry.Path); err != nil {
+			return err
+		}
+		path := filepath.Join(dir, filepath.FromSlash(entry.Path))
+		if err := checkRuntimeDirectory(path); err != nil {
+			return err
+		}
+		if r.Packages[entry.Name] == nil {
+			r.Packages[entry.Name] = map[string]string{}
+		}
+		r.Packages[entry.Name][entry.Version] = path
+		if entry.Direct {
+			if _, exists := r.Versions[entry.Name]; exists {
+				return fmt.Errorf("more than one direct version of %s", entry.Name)
+			}
+			r.Versions[entry.Name] = entry.Version
+		}
+	}
+	return nil
 }
 
 func (r *NamedRuntime) loadBrowserCatalog(root *os.Root) error {
@@ -423,7 +462,7 @@ func (r *NamedRuntime) createLease(root *os.Root) error {
 	if err != nil {
 		return err
 	}
-	r.lease = file.Name()
+	r.leases = append(r.leases, file.Name())
 	return file.Close()
 }
 
