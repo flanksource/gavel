@@ -5,9 +5,19 @@ function exportFilename(state: RouteState, format: ExportFormat): string {
   return `${base}.${format}`;
 }
 
+// sameOriginURL resolves a dashboard route against this page, refusing any
+// route that would leave the dashboard's origin.
+export function sameOriginURL(route: string): string {
+  const url = new URL(route, window.location.origin);
+  if (url.origin !== window.location.origin) {
+    throw new Error(`Refusing to leave the dashboard for ${url.origin}`);
+  }
+  return url.href;
+}
+
 export function downloadCurrentView(state: RouteState, format: ExportFormat) {
   const link = document.createElement('a');
-  link.href = buildExportRoute(state, format);
+  link.href = sameOriginURL(buildExportRoute(state, format));
   link.download = exportFilename(state, format);
   document.body.appendChild(link);
   link.click();

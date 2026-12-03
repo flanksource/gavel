@@ -1,14 +1,14 @@
-import { useState, type ReactNode } from 'react';
-import { SessionChatComposer, SessionInspector, type SessionInspectorLoadState } from '@flanksource/clicky-ui/ai';
+import type { ReactNode } from 'react';
+import { SessionInspector } from '@flanksource/clicky-ui/ai';
 import { Button } from '@flanksource/clicky-ui/components';
 import { UiArrowLeft } from '@flanksource/clicky-ui/icons';
-import type { AgentSession } from '../../types';
 import { Spinner } from '../../icons/Spinner';
 import { captainSessionUrl } from '../todos/TodoSessionDetail';
 import { SessionActivityIcon } from './SessionList';
 import type { SessionsQueryView } from './SessionsView';
-import { useSessionMessageComposer } from './sessionChat';
 import { attentionReasons } from './sessionView';
+import { SessionChatInspector } from './SessionChatInspector';
+import { useSessionSelection } from './sessionSelection';
 
 function BackButton({ onBack }: { onBack: () => void }) {
   return (
@@ -35,33 +35,6 @@ function ScreenFrame({ header, children }: { header: ReactNode; children: ReactN
   );
 }
 
-// Why the always-present composer is disabled until the inspector reports the
-// session loaded: messaging a session the user cannot see would be blind.
-const COMPOSER_DISABLED_REASON = {
-  loading: 'Loading session…',
-  error: 'This session cannot be read',
-} as const;
-
-// The composer goes in the inspector's `composer` slot, which pins it (padded by
-// the bottom safe area) below the scrolling transcript in every load state, so
-// the input never disappears: while loading or after a load failure it is
-// rendered disabled with the reason instead.
-function SessionScreenBody({ session }: { session: AgentSession }) {
-  const { follow, send, ...composerProps } = useSessionMessageComposer(session);
-  const [load, setLoad] = useState<SessionInspectorLoadState>({ status: 'loading' });
-  const disabledReason = load.status === 'ready' ? undefined : COMPOSER_DISABLED_REASON[load.status];
-  return (
-    <SessionInspector
-      src={captainSessionUrl(session.id)}
-      follow={follow}
-      layout="compact"
-      className="min-h-0 flex-1 text-xs"
-      onLoadStateChange={setLoad}
-      composer={<SessionChatComposer {...composerProps} {...(disabledReason ? { disabledReason } : {})} onSubmit={send} />}
-    />
-  );
-}
-
 /**
  * The compact layout's full-screen session: a back header (as the PR detail
  * has), then Captain's transcript — followed while the session is live or a
@@ -72,16 +45,17 @@ export function MobileSessionScreen({ query, sessionId, onBack }: {
   sessionId: string;
   onBack: () => void;
 }) {
-  const session = query.data?.sessions.find(candidate => candidate.id === sessionId);
+  const { id, session, resolving, error } = useSessionSelection(query.data?.sessions, sessionId);
   if (!session) {
+    const loadError = query.data ? error : query.error;
     return (
       <ScreenFrame header={<BackButton onBack={onBack} />}>
-        {query.error && !query.data ? (
-          <div role="alert" className="whitespace-pre-wrap p-3 text-xs text-red-600">{query.error.message}</div>
-        ) : !query.data ? (
+        {loadError ? (
+          <div role="alert" className="whitespace-pre-wrap p-3 text-xs text-red-600">{loadError.message}</div>
+        ) : !query.data || resolving ? (
           <div role="status" className="flex items-center gap-2 p-3 text-xs text-muted-foreground"><Spinner /> Loading session…</div>
         ) : (
-          <SessionInspector key={sessionId} src={captainSessionUrl(sessionId)} className="min-h-0 flex-1 text-xs" />
+          <SessionInspector key={id} src={captainSessionUrl(id)} className="min-h-0 flex-1 text-xs" />
         )}
       </ScreenFrame>
     );
@@ -102,7 +76,7 @@ export function MobileSessionScreen({ query, sessionId, onBack }: {
         </>
       )}
     >
-      <SessionScreenBody key={session.id} session={session} />
+      <SessionChatInspector key={session.id} session={session} sessions={query.data?.sessions ?? []} />
     </ScreenFrame>
   );
 }
