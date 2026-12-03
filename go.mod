@@ -31,7 +31,7 @@ require (
 	github.com/flanksource/deps v1.0.54
 	github.com/flanksource/deps/start v1.0.54
 	github.com/flanksource/gavel/sdk v0.1.0
-	github.com/flanksource/gomplate/v4 v4.0.9
+	github.com/flanksource/gomplate/v4 v4.0.10
 	github.com/flanksource/mission-control-sdk/go v0.0.4
 	github.com/flanksource/repomap v0.4.1
 	github.com/flanksource/telltale/sdk v0.0.7

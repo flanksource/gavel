@@ -340,8 +340,8 @@ github.com/flanksource/deps v1.0.54 h1:EkzPoX9uYowqgHePXUqYIo6SZkDA3LC7JMdnBKZr3
 github.com/flanksource/deps v1.0.54/go.mod h1:l3DqkfS6B7Eum/XJbv4lj5zufOJRwgpkEkmnuMEvRSI=
 github.com/flanksource/deps/start v1.0.54 h1:xDifhU3iDKBFMvVCNZtw1qHeHWmbh16KatYtM1mMM9Q=
 github.com/flanksource/deps/start v1.0.54/go.mod h1:RmxKn2SLY7dOPRBSCpArWSh5QcImkdYzcDW9FsSqjfU=
-github.com/flanksource/gomplate/v4 v4.0.9 h1:mbe/WVGo+8WviwzeoWE8SfkrI6i8HQ5SDwqiaKo48O4=
-github.com/flanksource/gomplate/v4 v4.0.9/go.mod h1:4FzhSJuPRXjpNuL8V95o4UUIC2kRPjk7d01Bq2i2vug=
+github.com/flanksource/gomplate/v4 v4.0.10 h1:pNDbWIVpT7fIkCHGokGV09CT2agRLWnrPSNXJjQHZc8=
+github.com/flanksource/gomplate/v4 v4.0.10/go.mod h1:4FzhSJuPRXjpNuL8V95o4UUIC2kRPjk7d01Bq2i2vug=
 github.com/flanksource/is-healthy v1.0.93 h1:hpXkPfMXG+zawNs0HTjc/3ZIjrW7obAPDR/VoTJk59Q=
 github.com/flanksource/is-healthy v1.0.93/go.mod h1:Ee0lzss7zeLlfYOcr4r3eOUJqTD3fjVnxT5cv79UVF8=
 github.com/flanksource/mission-control-sdk/go v0.0.4 h1:NjPh146jCHoQ62nezeSSJ65NCoccWL6djZLh7EqWdrE=
