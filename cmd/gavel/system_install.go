@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/flanksource/clicky"
@@ -93,11 +94,20 @@ func runSystemInstall(opts SystemInstallOptions) (any, error) {
 		return nil, err
 	}
 
-	return nil, service.Install(service.InstallOptions{
+	spec, err := service.SystemSpec()
+	if err != nil {
+		return nil, err
+	}
+	// Restart keeps `gavel system install` restarting the daemon onto the
+	// current binary even when its service file is unchanged.
+	_, err = service.Install(spec, service.InstallOptions{
 		BinaryPath: opts.BinaryPath,
 		DryRun:     opts.DryRun,
+		Out:        os.Stdout,
 		Force:      opts.Force,
+		Restart:    true,
 	})
+	return nil, err
 }
 
 // persistGitHubToken discovers a GitHub token (explicit --token, env vars,

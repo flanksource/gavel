@@ -17,5 +17,9 @@ func init() {
 }
 
 func runSystemUninstall(_ SystemUninstallOptions) (any, error) {
-	return nil, service.Uninstall()
+	spec, err := service.SystemSpec()
+	if err != nil {
+		return nil, err
+	}
+	return nil, service.Uninstall(spec)
 }
