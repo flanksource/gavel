@@ -45,8 +45,14 @@ func MergeGavelConfig(base, override GavelConfig) GavelConfig {
 //
 // The lists that accumulate across layers instead of being replaced say so on the
 // field, with a `merge:"append"` tag.
+//
+// A RemoteRunner is indivisible: its identity and known hosts belong to its url,
+// so a later layer naming a runner replaces it rather than mixing credentials.
 func configPolicy() merge.Policy {
-	return api.MergePolicy().With(merge.Policy{Merger: []any{PromptSpec{}, processruntime.Options{}, runconfig.Test{}, runconfig.Lint{}, LintLinterConfig{}}})
+	return api.MergePolicy().With(merge.Policy{
+		Merger:  []any{PromptSpec{}, processruntime.Options{}, runconfig.Test{}, runconfig.Lint{}, LintLinterConfig{}},
+		Replace: []any{RemoteRunner{}},
+	})
 }
 
 func (c LintLinterConfig) Merge(override LintLinterConfig) LintLinterConfig {
