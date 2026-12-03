@@ -9,7 +9,6 @@ vi.mock('@flanksource/clicky-ui/components', async importOriginal => {
   return {
     ...await importOriginal<typeof import('@flanksource/clicky-ui/components')>(),
     DropdownMenu: doubles.DropdownMenuDouble,
-    ConfirmDialog: doubles.ConfirmDialogDouble,
   };
 });
 
@@ -224,19 +223,19 @@ describe('ProjectFileTree row menu', () => {
     const { onDiscard } = renderTree([file(path, state)]);
     fireEvent.click(row(path).getByRole('menuitem', { name: item }));
     expect(onDiscard).not.toHaveBeenCalled();
-    const dialog = screen.getByRole('alertdialog', { name: title });
+    const dialog = screen.getByRole('dialog', { name: title });
     expect(within(dialog).getByText('This cannot be undone.')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(onDiscard).not.toHaveBeenCalled();
     fireEvent.click(row(path).getByRole('menuitem', { name: item }));
-    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: confirm }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: confirm }));
     expect(onDiscard).toHaveBeenCalledWith(path);
   });
 
   it('asks about the whole folder when discarding a directory', () => {
     renderTree([file('src/x.go', 'unstaged')]);
     fireEvent.click(row('src').getByRole('menuitem', { name: 'Discard changes' }));
-    expect(screen.getByRole('alertdialog', { name: 'Discard changes to src/?' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Discard changes to src/?' })).toBeTruthy();
   });
 
   // The trigger is hidden only where there is a pointer that hovers and room for

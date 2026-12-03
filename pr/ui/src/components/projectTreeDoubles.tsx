@@ -9,7 +9,7 @@ interface MenuItem {
 }
 
 /* oxlint-disable clicky-ui/prefer-clicky-components --
-   Test doubles for clicky-ui's DropdownMenu and ConfirmDialog, shared by the
+   Test double for clicky-ui's DropdownMenu, shared by the
    specs that replace '@flanksource/clicky-ui/components': the real menu mounts
    floating-ui, which jsdom cannot lay out. Every item renders as a menuitem
    button, so a spec can read and press it without opening the menu. */
@@ -25,24 +25,6 @@ export function DropdownMenuDouble({ trigger, items = [], onOpenChange }: { trig
         ))}
       </div>
     </div>
-  );
-}
-
-export function ConfirmDialogDouble({ open, title, warning, confirmLabel, onConfirm, onCancel }: {
-  open: boolean;
-  title: ReactNode;
-  warning?: ReactNode;
-  confirmLabel?: string;
-  onConfirm: () => void;
-  onCancel: () => void;
-}) {
-  if (!open) return null;
-  return (
-    <section role="alertdialog" aria-label={String(title)}>
-      <p>{warning}</p>
-      <button type="button" onClick={onConfirm}>{confirmLabel}</button>
-      <button type="button" onClick={onCancel}>Cancel</button>
-    </section>
   );
 }
 /* oxlint-enable clicky-ui/prefer-clicky-components */
