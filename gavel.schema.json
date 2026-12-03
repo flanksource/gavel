@@ -1964,7 +1964,7 @@
             "string",
             "object"
           ],
-          "x-prompt-id": ""
+          "x-prompt-id": "chat.assistant"
         }
       },
       "type": "object"
@@ -6696,7 +6696,7 @@
             "string",
             "object"
           ],
-          "x-prompt-id": ""
+          "x-prompt-id": "todos.verify"
         }
       },
       "type": "object"
