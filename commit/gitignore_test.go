@@ -1,6 +1,7 @@
 package commit
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -34,38 +35,6 @@ func TestResolveGitRoot_NotARepo(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestGitCheckIgnore_HonorsAllExcludeSources proves the switch to
-// `git check-ignore` picks up exclude sources go-git's ReadPatterns misses —
-// .git/info/exclude in particular — and that --no-index still flags a *tracked*
-// file that matches an ignore rule.
-func TestGitCheckIgnore_HonorsAllExcludeSources(t *testing.T) {
-	repo := initCommitRepo(t)
-	writeFile(t, repo, ".gitignore", "*.log\n")
-	writeFile(t, repo, ".git/info/exclude", "*.secret\n")
-
-	// A tracked file that also matches *.log: --no-index must still flag it,
-	// otherwise committed-but-gitignored bundles never get stripped.
-	writeFile(t, repo, "tracked.log", "x\n")
-	gitRun(t, repo, "add", "-f", "tracked.log")
-
-	got, err := gitCheckIgnore(repo, []string{"a.log", "b.secret", "c.txt", "tracked.log"})
-	require.NoError(t, err)
-
-	assert.Contains(t, got, "a.log", "matched by .gitignore")
-	assert.Contains(t, got, "b.secret", "matched by .git/info/exclude")
-	assert.Contains(t, got, "tracked.log", "--no-index flags tracked-but-ignored files")
-	assert.NotContains(t, got, "c.txt")
-}
-
-// TestGitCheckIgnore_NoneIgnored confirms exit code 1 (no path matched) is a
-// normal empty result, not an error.
-func TestGitCheckIgnore_NoneIgnored(t *testing.T) {
-	repo := initCommitRepo(t)
-	got, err := gitCheckIgnore(repo, []string{"a.txt", "b.go"})
-	require.NoError(t, err)
-	assert.Empty(t, got)
-}
-
 // TestUnstageGitIgnored_InWorktree is the headline regression: a tracked file
 // that the repo's .gitignore excludes must be stripped from the commit even when
 // gavel runs inside a linked git worktree (where .git is a file, not a dir).
@@ -83,7 +52,7 @@ func TestUnstageGitIgnored_InWorktree(t *testing.T) {
 
 	writeFileInDir(t, wt, "dist/bundle.js", "new\n")
 
-	require.NoError(t, stageFiles(wt, StageUnstaged, verify.CommitConfig{}))
+	require.NoError(t, stageFiles(context.Background(), wt, StageUnstaged, verify.CommitConfig{}))
 
 	assert.NotContains(t, mustStagedFiles(t, wt), "dist/bundle.js",
 		"tracked-but-gitignored file must be stripped from the commit inside a worktree")

@@ -113,7 +113,7 @@ func (t *Tracker) rescanRefs(ctx context.Context, dir string) error {
 	t.mu.Lock()
 	repo := t.byDir[filepath.Clean(dir)]
 	t.mu.Unlock()
-	_, err := t.runRefs(ctx, repo, true)
+	_, err := t.runRefs(ctx, repo)
 	return err
 }
 
@@ -154,7 +154,7 @@ func (t *Tracker) Files(ctx context.Context, dir, worktreePath string) ([]status
 	t.mu.Lock()
 	repo := t.byDir[filepath.Clean(dir)]
 	t.mu.Unlock()
-	if err := t.runStatus(ctx, repo, worktreePath, true); err != nil {
+	if err := t.runStatus(ctx, repo, worktreePath); err != nil {
 		return nil, err
 	}
 	files, scanned, err = t.store.WorktreeFiles(ctx, id, worktreePath)

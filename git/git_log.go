@@ -19,16 +19,34 @@ import (
 // custom trailers like Gavel-Issue-Id.
 const commitLogPrettyFormat = "--pretty=format:%x1e%H%x1f%an%x1f%ae%x1f%aI%x1f%cn%x1f%ce%x1f%cI%x1f%s%x1f%b%x1f%(trailers:unfold,separator=%x1d,keyonly)%x1f%(trailers:unfold,separator=%x1d,valueonly)%x00"
 
-// CommitsInRange returns the commits in revision range spec (e.g.
-// "origin/main..HEAD") for the repository at path, newest-first, with trailers
-// parsed into Commit.Trailers. Patches are not included — callers that only
-// need metadata (subject/body/trailers) avoid reading large diffs.
-func CommitsInRange(path, spec string) (models.Commits, error) {
-	cmd := exec.Command("git", "log", "--date=iso-strict", commitLogPrettyFormat, spec)
+// CommitRangeOptions selects the commits CommitsInRange reads.
+type CommitRangeOptions struct {
+	// Spec is a revision or range, e.g. "origin/main..HEAD" or "HEAD".
+	Spec string
+	// Max caps the commits read, newest first; 0 reads them all.
+	Max int
+}
+
+// CommitsInRange returns the commits of opts.Spec for the repository at path,
+// newest-first, with trailers parsed into Commit.Trailers. Patches are not
+// included — callers that only need metadata (subject/body/trailers) avoid
+// reading large diffs.
+func CommitsInRange(path string, opts CommitRangeOptions) (models.Commits, error) {
+	if strings.TrimSpace(opts.Spec) == "" || strings.HasPrefix(opts.Spec, "-") {
+		return nil, fmt.Errorf("git log: invalid revision %q", opts.Spec)
+	}
+	if opts.Max < 0 {
+		return nil, fmt.Errorf("git log %s: max %d must not be negative", opts.Spec, opts.Max)
+	}
+	args := []string{"log", "--date=iso-strict", commitLogPrettyFormat}
+	if opts.Max > 0 {
+		args = append(args, fmt.Sprintf("--max-count=%d", opts.Max))
+	}
+	cmd := exec.Command("git", append(args, "--end-of-options", opts.Spec, "--")...)
 	cmd.Dir = path
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		return nil, fmt.Errorf("git log %s: %w\nOutput: %s", spec, err, string(output))
+		return nil, fmt.Errorf("git log %s: %w\nOutput: %s", opts.Spec, err, string(output))
 	}
 	return ParseGitLogOutput(output)
 }

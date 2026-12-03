@@ -38,7 +38,10 @@ type MetricsSnapshot struct {
 	IdleWorktrees  int  `json:"idleWorktrees"`
 	// BackoffWorktrees are idle worktrees polled less often after scans that
 	// found nothing changed.
-	BackoffWorktrees int           `json:"backoffWorktrees"`
+	BackoffWorktrees int `json:"backoffWorktrees"`
+	// WatchedWorktrees are covered by file events and scanned when they change;
+	// 0 when every worktree is polled.
+	WatchedWorktrees int           `json:"watchedWorktrees"`
 	ScansInFlight    int           `json:"scansInFlight"`
 	RangesComputed   int           `json:"rangesComputed"`
 	ScanTriggers     []CountStat   `json:"scanTriggers"`
@@ -66,6 +69,8 @@ func Metrics(gatherer prometheus.Gatherer) (MetricsSnapshot, error) {
 			snapshot.HotWorktrees = int(gaugeSum(metrics, map[string]string{"cadence": cadenceHot}))
 			snapshot.IdleWorktrees = int(gaugeSum(metrics, map[string]string{"cadence": cadenceIdle}))
 			snapshot.BackoffWorktrees = int(gaugeSum(metrics, map[string]string{"cadence": cadenceBackoff}))
+		case "gavel_git_watched_worktrees":
+			snapshot.WatchedWorktrees = int(gaugeSum(metrics, nil))
 		case "gavel_git_scans_in_flight":
 			snapshot.ScansInFlight = int(gaugeSum(metrics, nil))
 		case "gavel_git_ranges_computed_total":

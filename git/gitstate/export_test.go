@@ -60,8 +60,28 @@ var (
 	Jitter         = jitter
 )
 
+// PollGitArgs are the global git options of a status scan that reads the
+// worktree's own index.
 func PollGitArgs() []string {
-	return currentPollConfig().gitArgs()
+	return currentPollConfig().git("").args
+}
+
+// ShadowIndex is where the copy of worktree's index is kept under dir.
+func ShadowIndex(dir, worktree string) string {
+	return (&shadowIndexes{dir: dir}).index(worktree)
+}
+
+// DueWorktrees lists, sorted, the worktrees whose status the cadence would
+// scan at now.
+func (t *Tracker) DueWorktrees(now time.Time) []string {
+	var paths []string
+	for _, scan := range t.due(now) {
+		if scan.key.worktree != "" {
+			paths = append(paths, scan.key.worktree)
+		}
+	}
+	sort.Strings(paths)
+	return paths
 }
 
 // DueRoots lists, sorted and deduplicated, the repository roots the cadence
@@ -69,12 +89,76 @@ func PollGitArgs() []string {
 func (t *Tracker) DueRoots(now time.Time) []string {
 	seen := map[string]bool{}
 	var roots []string
-	for _, key := range t.due(now) {
-		if !seen[key.root] {
-			seen[key.root] = true
-			roots = append(roots, key.root)
+	for _, scan := range t.due(now) {
+		if !seen[scan.key.root] {
+			seen[scan.key.root] = true
+			roots = append(roots, scan.key.root)
 		}
 	}
 	sort.Strings(roots)
 	return roots
+}
+
+// WorktreeEventsAvailable is whether this build can watch worktrees for file
+// events.
+const WorktreeEventsAvailable = worktreeEventsAvailable
+
+// WatchWorktrees covers every live worktree with file events, as a running
+// stream does, without starting one and without marking any worktree dirty.
+func (t *Tracker) WatchWorktrees() {
+	roots := t.liveRoots()
+	for i := range roots {
+		roots[i].resolved = roots[i].worktree
+	}
+	t.mu.Lock()
+	t.watched = roots
+	t.mu.Unlock()
+}
+
+// UnwatchWorktrees ends the cover WatchWorktrees gave, as a stream that
+// stopped does.
+func (t *Tracker) UnwatchWorktrees() {
+	t.mu.Lock()
+	t.watched = nil
+	t.mu.Unlock()
+}
+
+// FileChanged delivers the file event of a change at path.
+func (t *Tracker) FileChanged(path string) {
+	t.fileEvents([]fileEvent{{path: path}})
+}
+
+// EventsDropped delivers the event sent once the changes at or under path were
+// lost.
+func (t *Tracker) EventsDropped(path string) {
+	t.fileEvents([]fileEvent{{path: path, rescan: true}})
+}
+
+// WatchedWorktrees lists, sorted, the worktrees file events cover.
+func (t *Tracker) WatchedWorktrees() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	paths := make([]string, 0, len(t.watched))
+	for _, root := range t.watched {
+		paths = append(paths, root.worktree)
+	}
+	sort.Strings(paths)
+	return paths
+}
+
+// DirtyWorktrees lists, sorted, the worktrees a file event marked changed
+// since their last scan started.
+func (t *Tracker) DirtyWorktrees() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var paths []string
+	for _, repo := range t.repos {
+		for path, schedule := range repo.status {
+			if schedule.dirty {
+				paths = append(paths, path)
+			}
+		}
+	}
+	sort.Strings(paths)
+	return paths
 }

@@ -65,13 +65,18 @@ type WorktreeRef struct {
 }
 
 // RefsUpdate is the ref-level state of a repository: its base, worktrees and
-// branches.
+// branches. Upstream and UpstreamSHA are the primary checkout's upstream,
+// empty when it has none. Ranges are the comparisons these refs need that were
+// not cached yet.
 type RefsUpdate struct {
+	Ranges         []Range
 	Fingerprint    string
 	BaseBranch     string
 	BaseSHA        string
 	CurrentBranch  string
 	BaseCheckedOut bool
+	Upstream       string
+	UpstreamSHA    string
 	Worktrees      []WorktreeRef
 	Branches       []gavelgit.BranchRef
 }
@@ -109,34 +114,19 @@ func (s *Store) EnsureRepo(ctx context.Context, rootDir, commonDir string) (uuid
 	return row.ID, nil
 }
 
-// errLocked reports that another session holds the repo's scan lock.
-var errLocked = errors.New("git repo scan lock held by another session")
-
-// Locked runs fn in a transaction holding the advisory scan lock named key,
-// so two gavel processes sharing the database never run one scan at once.
-// Unless wait is set it reports false, without running fn, when another
-// session holds the lock.
-func (s *Store) Locked(ctx context.Context, key string, wait bool, fn func(tx *Store) error) (bool, error) {
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if wait {
-			if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, key).Error; err != nil {
-				return fmt.Errorf("lock %s: %w", key, err)
-			}
-			return fn(&Store{db: tx, org: s.org})
-		}
-		var acquired bool
-		if err := tx.Raw(`SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0))`, key).Scan(&acquired).Error; err != nil {
-			return fmt.Errorf("lock %s: %w", key, err)
-		}
-		if !acquired {
-			return errLocked
-		}
-		return fn(&Store{db: tx, org: s.org})
-	})
-	if errors.Is(err, errLocked) {
-		return false, nil
+// LiveWorktrees lists the paths of the repo's worktrees as its last ref scan
+// recorded them, leaving out the removed and the prunable. A repo never
+// scanned successfully has none.
+func (s *Store) LiveWorktrees(ctx context.Context, repoID uuid.UUID) ([]string, error) {
+	var paths []string
+	err := s.db.WithContext(ctx).Raw(`
+		SELECT path FROM git_worktrees
+		WHERE repo_id = ? AND removed_at IS NULL AND NOT prunable AND `+inOrgRepo("repo_id")+`
+		ORDER BY ordinal`, repoID, s.org).Scan(&paths).Error
+	if err != nil {
+		return nil, fmt.Errorf("list worktrees of git repo %s: %w", repoID, err)
 	}
-	return err == nil, err
+	return paths, nil
 }
 
 // MarkRefsUnchanged records a ref scan whose fingerprint equals the one the
@@ -154,18 +144,41 @@ func (s *Store) MarkRefsUnchanged(ctx context.Context, repoID uuid.UUID, fingerp
 	return result.RowsAffected == 1, nil
 }
 
-// ApplyRefs replaces the repo's ref-level rows with update: worktrees missing
-// from it are marked removed, branches missing from it are deleted.
-func (s *Store) ApplyRefs(ctx context.Context, repoID uuid.UUID, update RefsUpdate) error {
-	db := s.db.WithContext(ctx)
-	if err := s.requireRepo(db, repoID); err != nil {
-		return err
-	}
+// ApplyRefs replaces the repo's ref-level rows with update in one transaction,
+// saving the comparisons the scan computed first: worktrees missing from it are
+// marked removed, branches missing from it are deleted. It reports false,
+// writing nothing, when the stored fingerprint already equals update's: two
+// gavel processes sharing the database both scan a change they both watched,
+// and the second to finish has nothing left to announce.
+func (s *Store) ApplyRefs(ctx context.Context, repoID uuid.UUID, update RefsUpdate) (bool, error) {
+	var applied bool
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		store := &Store{db: tx, org: s.org}
+		if err := store.lockRepo(ctx, repoID); err != nil {
+			return err
+		}
+		unchanged, err := store.MarkRefsUnchanged(ctx, repoID, update.Fingerprint)
+		if err != nil || unchanged {
+			return err
+		}
+		applied = true
+		if err := store.SaveRanges(ctx, repoID, update.Ranges); err != nil {
+			return err
+		}
+		return store.replaceRefs(repoID, update)
+	})
+	return applied, err
+}
+
+func (s *Store) replaceRefs(repoID uuid.UUID, update RefsUpdate) error {
+	db := s.db
 	if err := db.Exec(`
 		UPDATE git_repos SET refs_fingerprint = ?, refs_scanned_at = now(), base_branch = ?, base_sha = ?,
-			current_branch = ?, base_checked_out = ?, error = NULL, error_at = NULL
+			current_branch = ?, base_checked_out = ?, upstream_branch = NULLIF(?, ''), upstream_sha = NULLIF(?, ''),
+			error = NULL, error_at = NULL
 		WHERE id = ?`,
-		update.Fingerprint, update.BaseBranch, update.BaseSHA, update.CurrentBranch, update.BaseCheckedOut, repoID).Error; err != nil {
+		update.Fingerprint, update.BaseBranch, update.BaseSHA, update.CurrentBranch, update.BaseCheckedOut,
+		update.Upstream, update.UpstreamSHA, repoID).Error; err != nil {
 		return fmt.Errorf("update refs of git repo %s: %w", repoID, err)
 	}
 	paths := make([]string, 0, len(update.Worktrees))
@@ -279,54 +292,74 @@ func (s *Store) EnsureOverview(ctx context.Context) (bool, error) {
 	return rebuilt, nil
 }
 
-// ApplyStatus replaces the worktree's uncommitted state.
-func (s *Store) ApplyStatus(ctx context.Context, repoID uuid.UUID, path string, update StatusUpdate) error {
+// ApplyStatus replaces the worktree's uncommitted state in one transaction. It
+// reports false, writing nothing, when the stored fingerprint already equals
+// update's, as ApplyRefs does.
+func (s *Store) ApplyStatus(ctx context.Context, repoID uuid.UUID, path string, update StatusUpdate) (bool, error) {
 	files := update.Files
 	if files == nil {
 		files = []status.FileStatus{}
 	}
 	blob, err := json.Marshal(files)
 	if err != nil {
-		return fmt.Errorf("encode files of worktree %s: %w", path, err)
+		return false, fmt.Errorf("encode files of worktree %s: %w", path, err)
 	}
-	// Lock the repo row first: ApplyRefs locks it (and, through the schema/171
-	// triggers, the overview row) before its worktree rows, so a status write
-	// taking them the other way round deadlocks with the refs scan a commit
-	// triggers alongside it. Callers run this inside Locked's transaction.
-	if err := s.lockRepo(ctx, repoID); err != nil {
-		return err
-	}
-	c := update.Changes
-	result := s.db.WithContext(ctx).Exec(`
-		UPDATE git_worktrees SET staged = ?, unstaged = ?, "both" = ?, untracked = ?, conflict = ?, adds = ?, dels = ?,
-			touched_at = ?, files = ?::jsonb, status_fingerprint = ?, status_scanned_at = now(), status_error = NULL
-		WHERE repo_id = ? AND path = ?`,
-		c.Staged, c.Unstaged, c.Both, c.Untracked, c.Conflict, c.Adds, c.Dels,
-		update.TouchedAt, string(blob), update.Fingerprint, repoID, path)
-	if result.Error != nil {
-		return fmt.Errorf("update status of worktree %s: %w", path, result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return fmt.Errorf("update status of worktree %s: not a recorded worktree of git repo %s", path, repoID)
-	}
-	return nil
+	var applied bool
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		store := &Store{db: tx, org: s.org}
+		// Lock the repo row first: ApplyRefs locks it (and, through the schema/171
+		// triggers, the overview row) before its worktree rows, so a status write
+		// taking them the other way round deadlocks with the refs scan a commit
+		// triggers alongside it.
+		if err := store.lockRepo(ctx, repoID); err != nil {
+			return err
+		}
+		unchanged, err := store.MarkStatusUnchanged(ctx, repoID, path, update.Fingerprint)
+		if err != nil || unchanged {
+			return err
+		}
+		c := update.Changes
+		result := tx.Exec(`
+			UPDATE git_worktrees SET staged = ?, unstaged = ?, "both" = ?, untracked = ?, conflict = ?, adds = ?, dels = ?,
+				touched_at = ?, files = ?::jsonb, status_fingerprint = ?, status_scanned_at = now(), status_error = NULL
+			WHERE repo_id = ? AND path = ?`,
+			c.Staged, c.Unstaged, c.Both, c.Untracked, c.Conflict, c.Adds, c.Dels,
+			update.TouchedAt, string(blob), update.Fingerprint, repoID, path)
+		if result.Error != nil {
+			return fmt.Errorf("update status of worktree %s: %w", path, result.Error)
+		}
+		if result.RowsAffected == 0 {
+			return fmt.Errorf("update status of worktree %s: not a recorded worktree of git repo %s", path, repoID)
+		}
+		applied = true
+		return nil
+	})
+	return applied, err
 }
 
 // RecordStatusError records a failed status scan of the worktree, keeping
-// its last good state.
-func (s *Store) RecordStatusError(ctx context.Context, repoID uuid.UUID, path string, scanErr error) error {
+// its last good state. It reports false, writing nothing, when that failure is
+// the one already recorded: a worktree whose directory is gone fails the same
+// way on every scan.
+func (s *Store) RecordStatusError(ctx context.Context, repoID uuid.UUID, path string, scanErr error) (bool, error) {
+	var recorded bool
 	// Repo row before worktree row, as in ApplyStatus, held until the update
 	// commits.
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := (&Store{db: tx, org: s.org}).lockRepo(ctx, repoID); err != nil {
 			return err
 		}
-		if err := tx.Exec(`UPDATE git_worktrees SET status_error = ?, status_scanned_at = now() WHERE repo_id = ? AND path = ?`,
-			scanErr.Error(), repoID, path).Error; err != nil {
-			return fmt.Errorf("record status error of worktree %s: %w", path, err)
+		result := tx.Exec(`
+			UPDATE git_worktrees SET status_error = ?, status_scanned_at = now()
+			WHERE repo_id = ? AND path = ? AND status_error IS DISTINCT FROM ?`,
+			scanErr.Error(), repoID, path, scanErr.Error())
+		if result.Error != nil {
+			return fmt.Errorf("record status error of worktree %s: %w", path, result.Error)
 		}
+		recorded = result.RowsAffected > 0
 		return nil
 	})
+	return recorded, err
 }
 
 // lockRepo takes the repo row lock ApplyRefs' update takes, without writing

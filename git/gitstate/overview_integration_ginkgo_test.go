@@ -76,7 +76,7 @@ var _ = Describe("Worktree overview", func() {
 		var repoID string
 		Expect(r.db.Raw(`SELECT id::text FROM git_repos WHERE root_dir = ?`, r.root).Scan(&repoID).Error).To(Succeed())
 		store := r.tracker.Store()
-		Expect(store.RecordStatusError(ctx, uuid.MustParse(repoID), r.feature, errors.New("status failed"))).To(Succeed())
+		Expect(store.RecordStatusError(ctx, uuid.MustParse(repoID), r.feature, errors.New("status failed"))).To(BeTrue())
 		actual, rebuilt = r.overviewRows()
 		Expect(actual).To(Equal(rebuilt), "after a failed scan")
 		Expect(actual[1].StatusFingerprint).To(BeNil(), "a failed scan forces the next one to be full")
