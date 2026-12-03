@@ -86,7 +86,7 @@ var _ = Describe("unified Go runner", func() {
 	It("maps packages without discovered tests in a recursive run", func() {
 		workDir := GinkgoT().TempDir()
 		Expect(os.WriteFile(filepath.Join(workDir, "go.mod"), []byte("module example.com/service\n\ngo 1.26.1\n"), 0o600)).To(Succeed())
-		paths, err := resolveGoBatchPaths(workDir, []string{"."}, []string{"example.com/service", "example.com/service/empty"}, true)
+		paths, err := resolveGoBatchPaths(workDir, []string{"."}, []string{"example.com/service", "example.com/service/empty"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(paths).To(Equal(map[string]string{
 			"example.com/service":       ".",
@@ -235,7 +235,7 @@ var _ = Describe("unified Go runner", func() {
 
 	It("maps JSON package names without requiring a go.mod", func() {
 		workDir := GinkgoT().TempDir()
-		paths, err := resolveGoBatchPaths(workDir, []string{".", "./pkg"}, []string{"_/tmp/example/pkg", "_/tmp/example"}, false)
+		paths, err := resolveGoBatchPaths(workDir, []string{".", "./pkg"}, []string{"_/tmp/example/pkg", "_/tmp/example"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(paths).To(Equal(map[string]string{
 			"_/tmp/example/pkg": "./pkg",
@@ -244,7 +244,7 @@ var _ = Describe("unified Go runner", func() {
 	})
 
 	It("maps overlapping package suffixes to their longest path", func() {
-		paths, err := resolveGoBatchPaths(GinkgoT().TempDir(), []string{"./pkg", "./nested/pkg"}, []string{"_/tmp/example/nested/pkg", "_/tmp/example/pkg"}, false)
+		paths, err := resolveGoBatchPaths(GinkgoT().TempDir(), []string{"./pkg", "./nested/pkg"}, []string{"_/tmp/example/nested/pkg", "_/tmp/example/pkg"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(paths).To(Equal(map[string]string{
 			"_/tmp/example/nested/pkg": "./nested/pkg",

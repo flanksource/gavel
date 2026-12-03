@@ -120,6 +120,7 @@ type TestOrchestrator struct {
 	registry            *Registry
 	streamer            *TestStreamer
 	selector            *selectorContext
+	remoteFrameworks    []Framework // RemoteFrameworks, parsed by Run
 }
 
 // RunOptions configures test execution behavior.
@@ -192,12 +193,20 @@ type RunOptions struct {
 	UIRSkippable             map[string][]string              `json:"-" yaml:"-"`
 	UIRRunAll                bool                             `json:"-" yaml:"-"`
 	UIRAllowEmpty            bool                             `json:"-" yaml:"-"`
+	UIListenerFD             int                              `json:"-" yaml:"-" flag:"ui-listener-fd" help:"Serve --ui on this inherited listening socket fd instead of binding --addr (internal: set by gavel ssh serve)"`
+	ResultFD                 int                              `json:"-" yaml:"-" flag:"result-fd" hidden:"true" help:"Internal (set by gavel ssh serve): write the finished run as a zstd snapshot to this fd"`
+	UIToken                  string                           `json:"-" yaml:"-" flag:"ui-token" help:"Require this token (Authorization: Bearer, ?token= or cookie) on every --ui request; defaults to $GAVEL_UI_TOKEN"`
+	NoRemote                 bool                             `json:"no_remote,omitempty" yaml:"-" flag:"no-remote" help:"Run every framework and linter locally, ignoring remote rules in .gavel.yaml"`
+	Prepare                  bool                             `json:"prepare,omitempty" yaml:"-" flag:"prepare" help:"Provision toolchains with deps use, then run each framework's pre-build steps (go generate, frozen-lockfile node installs, playwright browsers, or test.frameworks.<name>.prepare) before running; remote runners pass it"`
+	Remote                   string                           `json:"remote,omitempty" yaml:"-" flag:"remote" help:"Offload every selected framework/linter to this named remote runner"`
 
 	PassThroughArgs []string `json:"pass_through_args,omitempty" yaml:"-"`                                                                                                                                                           // CLI-only arguments supplied after --, parsed by every runner into the shared test options; arguments no runner recognises require one framework family.
 	Focus           string   `json:"focus,omitempty" yaml:"focus,omitempty" flag:"focus" help:"Run only tests whose name matches this regexp, in every framework (go test -run, Ginkgo --focus, vitest/jest -t, playwright --grep)"` // Common focus regexp mapped to each framework's name filter.
 
 	Selection    *changeset.Selection `flag:"-" json:"-" yaml:"-"`
 	OptionFields map[string]bool      `json:"-" yaml:"-" flag:"-"`
+	// RemoteFrameworks run on a remote runner for this run; the local run drops them.
+	RemoteFrameworks []string `flag:"-" json:"-" yaml:"-"`
 }
 
 type fixtureOptions = fixtures.RunnerOptions
@@ -825,6 +834,14 @@ func (o *TestOrchestrator) Run() (parsers.TestSuiteResults, error) {
 			return nil, err
 		}
 	}
+	for _, name := range o.RemoteFrameworks {
+		fw, err := parsers.ParseFramework(name)
+		if err != nil {
+			return nil, fmt.Errorf("remote framework: %w", err)
+		}
+		delete(detected, fw)
+		o.remoteFrameworks = append(o.remoteFrameworks, fw)
+	}
 
 	results, err := o.detectAndRun(detected)
 	// Safe as Info again: clicky's task renderer installs a serializing
@@ -896,10 +913,10 @@ func filterFrameworks(detected map[Framework]*runners.TestOptions, requested []s
 	return kept, nil
 }
 
-// loadFailedTests reads the tests --failed names. A duration (1d, 6h) unions
+// LoadFailedTests reads the tests --failed names. A duration (1d, 6h) unions
 // every run recorded under stateRoot that started within it; any other value
 // is a results JSON path. The second result describes the source for errors.
-func loadFailedTests(stateRoot, failed string) ([]parsers.Test, string, error) {
+func LoadFailedTests(stateRoot, failed string) ([]parsers.Test, string, error) {
 	window, err := duration.ParseDuration(failed)
 	if err != nil {
 		snapshot, err := baseline.LoadSnapshot(failed)
@@ -919,18 +936,59 @@ func loadFailedTests(stateRoot, failed string) ([]parsers.Test, string, error) {
 	return tests, source, nil
 }
 
+// FailedTestsByFramework splits the failed tests --failed names by framework,
+// each failed node without its children. With none it fails, as --failed does
+// when there is nothing to re-run.
+func FailedTestsByFramework(stateRoot, failed string) (map[Framework][]parsers.Test, error) {
+	byFramework, _, err := failedTestsByFramework(stateRoot, failed)
+	return byFramework, err
+}
+
+func failedTestsByFramework(stateRoot, failed string) (map[Framework][]parsers.Test, string, error) {
+	tests, source, err := LoadFailedTests(stateRoot, failed)
+	if err != nil {
+		return nil, "", err
+	}
+	byFramework := map[Framework][]parsers.Test{}
+	var walk func([]parsers.Test)
+	walk = func(tests []parsers.Test) {
+		for _, test := range tests {
+			if test.Failed && test.Framework != "" {
+				node := test
+				node.Children = nil
+				byFramework[test.Framework] = append(byFramework[test.Framework], node)
+			}
+			walk(test.Children)
+		}
+	}
+	walk(tests)
+	if len(byFramework) == 0 {
+		return nil, "", fmt.Errorf("--failed: no failed tests found in %s", source)
+	}
+	return byFramework, source, nil
+}
+
 // applyFailedFilter loads the previous failures --failed names and narrows
 // packagesByFramework to only packages that had failures, returning the
 // de-duplicated failed test names per framework for the orchestrator to focus on.
-func applyFailedFilter(packagesByFramework map[Framework][]string, stateRoot, failed string) (map[Framework][]string, map[Framework][]string, error) {
-	tests, source, err := loadFailedTests(stateRoot, failed)
+// Failures of remote frameworks are another runner's to re-run: when only they
+// failed, nothing is left to run locally.
+func applyFailedFilter(packagesByFramework map[Framework][]string, stateRoot, failed string, remote []Framework) (map[Framework][]string, map[Framework][]string, error) {
+	byFramework, source, err := failedTestsByFramework(stateRoot, failed)
 	if err != nil {
 		return nil, nil, err
 	}
-	failedPkgs := baseline.ExtractFailedTestPackages(tests)
-	if len(failedPkgs) == 0 {
-		return nil, nil, fmt.Errorf("--failed: no failed tests found in %s", source)
+	var local []parsers.Test
+	for fw, tests := range byFramework {
+		if !slices.Contains(remote, fw) {
+			local = append(local, tests...)
+		}
 	}
+	if len(local) == 0 {
+		logger.Infof("--failed: every failure in %s is in a remote framework (%v); no local tests to re-run", source, remote)
+		return map[Framework][]string{}, nil, nil
+	}
+	failedPkgs := baseline.ExtractFailedTestPackages(local)
 
 	filtered := make(map[Framework][]string)
 	namesByFramework := make(map[Framework][]string)
@@ -1054,9 +1112,12 @@ func (o *TestOrchestrator) detectAndRun(detected map[Framework]*runners.TestOpti
 	// Narrow to previously-failed packages/tests when --failed is set.
 	if o.Failed != "" {
 		var failedNames map[Framework][]string
-		packagesByFramework, failedNames, err = applyFailedFilter(packagesByFramework, o.Dirs.StateRoot, o.Failed)
+		packagesByFramework, failedNames, err = applyFailedFilter(packagesByFramework, o.Dirs.StateRoot, o.Failed, o.remoteFrameworks)
 		if err != nil {
 			return nil, err
+		}
+		if len(packagesByFramework) == 0 {
+			return nil, nil
 		}
 		failedFocus := failedTestOptions(failedNames)
 		for fw, names := range failedNames {
