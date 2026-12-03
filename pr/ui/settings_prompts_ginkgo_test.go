@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/flanksource/gavel/projects"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -26,10 +28,8 @@ const malformedPrompt = "---\nmodel: [broken\n---\nbody\n"
 func newProjectDir(name, repo string) string {
 	t := GinkgoT()
 	dir := t.TempDir()
-	orig := projectsPath
-	projectsPath = filepath.Join(t.TempDir(), "projects.json")
-	DeferCleanup(func() { projectsPath = orig })
-	Expect(SaveProjects([]Project{{Name: name, Dir: dir, Repos: []string{repo}}})).To(Succeed())
+	useProjectsFile(filepath.Join(t.TempDir(), "projects.json"))
+	Expect(seedProjects([]projects.Project{{Name: name, Dir: dir, Repos: []string{repo}}})).To(Succeed())
 	return dir
 }
 

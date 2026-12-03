@@ -71,7 +71,8 @@ function composerDisabledReason(): string | undefined {
 
 const SESSION_URL = '/api/captain/sessions/sess-1';
 
-let fetchMock: ReturnType<typeof vi.fn>;
+type FetchSession = (url: string, init?: RequestInit) => Promise<Response>;
+let fetchMock: ReturnType<typeof vi.fn<FetchSession>>;
 
 function jsonResponse(body: unknown, status: number) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -89,7 +90,7 @@ function routeFetch(routes: Partial<Record<'/chat' | '/message' | '/permission-m
 
 beforeEach(() => {
   inspector.props = null;
-  fetchMock = vi.fn();
+  fetchMock = vi.fn<FetchSession>();
   routeFetch();
   vi.stubGlobal('fetch', fetchMock);
 });
@@ -105,7 +106,21 @@ describe('MobileSessionScreen', () => {
     expect(screen.getByText('Refactor parser')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back to sessions' }));
     expect(onBack).toHaveBeenCalledOnce();
-    expect(inspector.props).toMatchObject({ src: '/api/captain/sessions/sess-1', layout: 'compact', follow: false });
+    expect(inspector.props).toMatchObject({ layout: 'compact', follow: false });
+    expect(inspector.props?.session).toMatchObject({
+      currentSessionId: 'sess-1',
+      sessions: [{ id: 'sess-1', src: '/api/captain/sessions/sess-1' }],
+    });
+  });
+
+  it("offers the session's sub-sessions through the inspector's menu", () => {
+    const sub = session({ id: 'sub-1', parentId: 'sess-1', title: 'Helper' });
+    renderScreen({ sessions: [session(), sub] });
+
+    expect(inspector.props?.session).toMatchObject({
+      currentSessionId: 'sess-1',
+      sessions: [{ id: 'sess-1' }, { id: 'sub-1', parentId: 'sess-1', src: '/api/captain/sessions/sub-1' }],
+    });
   });
 
   it('follows a live session', () => {
@@ -136,7 +151,7 @@ describe('MobileSessionScreen', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
-  it('renders a composer that posts to the session message route and keeps following the run it starts', async () => {
+  it.each(['sess-1', 'provider-id', 'transcript-id'])('posts from the %s link to the canonical session and follows the run', async (sessionId) => {
     routeFetch({
       '/message': () => jsonResponse({
         runId: 'run-1',
@@ -145,7 +160,12 @@ describe('MobileSessionScreen', () => {
         capabilities: { interrupt: true, steer: false, followUp: true, resume: true },
       }, 202),
     });
-    renderScreen();
+    const next = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => url === `/api/captain/sessions/${sessionId}?tail=1` && sessionId !== 'sess-1'
+      ? Promise.resolve(jsonResponse({ id: 'sess-1' }, 200))
+      : next(url, init));
+    renderScreen({ sessionId });
+    await waitFor(() => expect(inspector.props?.session).toMatchObject({ currentSessionId: 'sess-1' }));
     reportLoadState({ status: 'ready' });
 
     const input = screen.getByPlaceholderText(COMPOSER_PLACEHOLDER);
@@ -186,7 +206,7 @@ describe('MobileSessionScreen', () => {
     reportLoadState({ status: 'ready' });
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === `${SESSION_URL}/chat`)).toBe(true));
 
-    expect(screen.queryByLabelText('Permission mode')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Permission mode: / })).toBeNull();
     expect(screen.queryByText(/^Queued:/)).toBeNull();
   });
 
@@ -200,6 +220,30 @@ describe('MobileSessionScreen', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
 
     expect(await screen.findByText('Send session message: session id is ambiguous')).toBeTruthy();
+  });
+
+  it('asks how to recreate a removed worktree above the composer and resends on the chosen recovery', async () => {
+    const refusal = 'session worktree /repo/wt was removed and cannot be recreated: branch shell/1 no longer exists in /repo';
+    const sent: unknown[] = [];
+    routeFetch({
+      '/message': init => {
+        sent.push(JSON.parse(init?.body as string));
+        return sent.length === 1
+          ? jsonResponse({ error: refusal, worktree: { path: '/repo/wt', branch: 'shell/1', head: 'abc1234def', recoveries: ['new', 'head'] } }, 409)
+          : jsonResponse({ runId: 'run-1', messageId: 'm-1', status: 'running', capabilities: { interrupt: true, steer: false, followUp: true, resume: true } }, 202);
+      },
+    });
+    renderScreen();
+    reportLoadState({ status: 'ready' });
+
+    const input = screen.getByPlaceholderText(COMPOSER_PLACEHOLDER);
+    fireEvent.change(input, { target: { value: 'hello' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('button', { name: 'New worktree from HEAD' }));
+
+    await waitFor(() => expect(inspector.props).toMatchObject({ follow: true }));
+    expect(sent).toMatchObject([{ text: 'hello' }, { text: 'hello', worktree: 'new' }]);
+    expect(screen.queryByRole('button', { name: 'New worktree from HEAD' })).toBeNull();
   });
 
   it('keeps the inspector and the composer mounted, disabled with the reason, when the session cannot be read', () => {
