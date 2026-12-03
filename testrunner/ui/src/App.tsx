@@ -222,6 +222,9 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
   const [route, setRoute] = useState<RouteState>(() => parseRoute(window.location));
   const [expandAll, setExpandAll] = useState<boolean | null>(null);
   const [rerunBusy, setRerunBusy] = useState(false);
+  // The attempt picked in the selected node's header; none shows the latest,
+  // which a retry's new attempt becomes, so the view follows the retry.
+  const [attemptChoice, setAttemptChoice] = useState<{ path: string; id: number } | null>(null);
   const [ignoreBusy, setIgnoreBusy] = useState(false);
   const [testEditBusy, setTestEditBusy] = useState(false);
   const [stopBusyKey, setStopBusyKey] = useState<string | null>(null);
@@ -422,9 +425,14 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
       return;
     }
     const request = rerunBody(node);
-    if ('error' in request) say(request.error);
-    else void startRerun({ fixture: node.file, from_step: stepId, work_dir: request.body.work_dir ?? '' }, `${node.name} from step ${stepId}`);
+    if ('error' in request) {
+      say(request.error);
+      return;
+    }
+    setAttemptChoice(null);
+    void startRerun({ fixture: node.file, from_step: stepId, work_dir: request.body.work_dir ?? '' }, `${node.name} from step ${stepId}`);
   }, [startRerun, say]);
+  const onAttemptChange = useCallback((id: number) => setAttemptChoice({ path: route.selectedPath, id }), [route.selectedPath]);
 
   const onCopyRerunCommand = useCallback(async (node: Test, stepId: string) => {
     try {
@@ -639,6 +647,8 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
             onExpandAllChange={setExpandAll}
             onRerun={onRerun}
             onStop={onStop}
+            {...(attemptChoice?.path === route.selectedPath ? { activeAttempt: attemptChoice.id } : {})}
+            onAttemptChange={onAttemptChange}
             fetchProcessMetrics={fetchProcessMetrics}
             adapters={registry}
             onOpenFile={onOpenFile}

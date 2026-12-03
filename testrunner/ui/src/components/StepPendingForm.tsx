@@ -6,7 +6,7 @@ import { RuntimePromptForm } from './RuntimePromptForm';
 
 export interface StepPendingFormProps {
   /** The fixture step waiting on its form; gavel labels the step's prompt `node` with this name. */
-  node: Pick<Test, 'name'>;
+  node: Pick<Test, 'name' | 'task_id'>;
   /** The run's prompt owner (metadata.prompt_owner). */
   owner: string | undefined;
   scope?: { runId?: string };
@@ -22,7 +22,8 @@ export interface StepPendingFormProps {
 export function StepPendingForm({ node, owner, scope = {} }: StepPendingFormProps) {
   const lookupFetcher = useMemo(() => connectionLookupFetcher(scope), [scope.runId]);
   const basePath = promptsBase(scope);
-  const { pending } = usePrompts({ basePath, owner, labels: { node: node.name }, state: 'pending', enabled: !!owner });
+  const labels: Record<string, string> = node.task_id ? { task_id: node.task_id } : { node: node.name };
+  const { pending } = usePrompts({ basePath, owner, labels, state: 'pending', enabled: !!owner });
   if (!owner) return <p className="text-xs text-muted-foreground">No pending form for this step: the run publishes no prompts</p>;
   if (pending.length === 0) return <p className="text-xs text-muted-foreground">No pending form for this step</p>;
   return (

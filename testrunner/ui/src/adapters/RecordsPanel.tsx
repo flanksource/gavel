@@ -7,6 +7,7 @@ export interface RecordsRef {
   kind: string;
   stream: string;
   rowCount?: number;
+  path?: string;
 }
 
 /** The server serves each record store read-only at RecordsMount/<store> (testrunner/ui/records.go). */
@@ -23,10 +24,18 @@ export function recordsSurfaceKey(kind: string): string {
 
 /** The ref a fixture step's detail carries under outputs.records, undefined for a rows-mode step. */
 export function recordsRefOf(detail: unknown): RecordsRef | undefined {
-  const outputs = (detail as { outputs?: { records?: unknown } } | undefined)?.outputs;
-  const ref = outputs?.records as Partial<RecordsRef> | null | undefined;
+  const evidence = detail as { outputs?: { records?: unknown }; query?: { sourceRecords?: unknown } } | undefined;
+  return readRecordsRef(evidence?.outputs?.records ?? evidence?.query?.sourceRecords);
+}
+
+function readRecordsRef(value: unknown): RecordsRef | undefined {
+  const ref = value as Partial<RecordsRef> | null | undefined;
   if (!ref || typeof ref.store !== 'string' || typeof ref.kind !== 'string' || typeof ref.stream !== 'string') return undefined;
-  return { store: ref.store, kind: ref.kind, stream: ref.stream, ...(typeof ref.rowCount === 'number' ? { rowCount: ref.rowCount } : {}) };
+  return {
+    store: ref.store, kind: ref.kind, stream: ref.stream,
+    ...(typeof ref.rowCount === 'number' ? { rowCount: ref.rowCount } : {}),
+    ...(typeof ref.path === 'string' ? { path: ref.path } : {}),
+  };
 }
 
 const renderLink: RenderLink = ({ to, className, children, title }) => (
