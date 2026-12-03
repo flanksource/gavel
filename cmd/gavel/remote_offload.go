@@ -17,6 +17,7 @@ import (
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/verify"
+	"github.com/spf13/cobra"
 )
 
 // remoteOffload runs the frameworks and linters that .gavel.yaml remote rules
@@ -65,6 +66,15 @@ type offloadRequest struct {
 	LintJob    remote.Job
 	// Failed is the --failed tests by framework, nil without --failed.
 	Failed map[parsers.Framework][]parsers.Test
+}
+
+// allowBareRemote lets --remote go without a value, which picks the only
+// configured runner; a named runner then needs --remote=<runner>.
+func allowBareRemote(cmd *cobra.Command) {
+	if f := cmd.Flags().Lookup("remote"); f != nil {
+		f.NoOptDefVal = remote.AnyRunner
+		f.Usage = "Offload every selected framework/linter to a remote runner: --remote=<runner> names one from remote.runners, a bare --remote uses the only one configured"
+	}
 }
 
 func offloadConfigured(noRemote bool, force string, cfg verify.RemoteConfig) bool {

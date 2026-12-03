@@ -22,8 +22,11 @@ type PlanInput struct {
 	Changed    []string // repo-relative changed/selected files (may be empty)
 	Env        map[string]string
 	CI         bool
-	Force      string // --remote <runner>: assign everything to it
+	Force      string // --remote=<runner>: assign everything to it; AnyRunner picks the only configured one
 }
+
+// AnyRunner is a bare --remote: the only configured runner takes everything.
+const AnyRunner = "*"
 
 // Assignment is the work one runner takes over.
 type Assignment struct {
@@ -84,8 +87,19 @@ func Plan(cfg verify.RemoteConfig, in PlanInput) ([]Assignment, error) {
 }
 
 func forcedPlan(cfg verify.RemoteConfig, in PlanInput) ([]Assignment, error) {
-	if len(cfg.Runners) == 0 {
-		return nil, fmt.Errorf("--remote %q: no remote.runners are configured in .gavel.yaml", in.Force)
+	flag := fmt.Sprintf("--remote %q", in.Force)
+	if in.Force == AnyRunner {
+		flag = "--remote"
+	}
+	switch {
+	case len(cfg.Runners) == 0:
+		return nil, fmt.Errorf("%s: no remote.runners are configured in .gavel.yaml (add one with gavel remote add)", flag)
+	case in.Force == AnyRunner && len(cfg.Runners) > 1:
+		return nil, fmt.Errorf("--remote: %d runners are configured (%s): name one with --remote=<runner>", len(cfg.Runners), knownRunners(cfg))
+	case in.Force == AnyRunner:
+		for name := range cfg.Runners {
+			in.Force = name
+		}
 	}
 	runner, ok := cfg.Runners[in.Force]
 	if !ok {

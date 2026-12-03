@@ -73,6 +73,14 @@ var _ = Describe("Plan", func() {
 			[]Assignment{{Runner: "mac", Config: mac, Frameworks: []string{"go"}, Linters: []string{"eslint"}}}),
 	)
 
+	It("assigns everything to the only configured runner for a bare --remote", func() {
+		cfg := verify.RemoteConfig{Runners: map[string]verify.RemoteRunner{"mac": mac},
+			Rules: []verify.RemoteRule{{Runner: "mac", Frameworks: []string{"vitest"}}}}
+		got, err := Plan(cfg, PlanInput{Frameworks: []string{"go"}, Linters: []string{"eslint"}, Force: AnyRunner})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(Equal([]Assignment{{Runner: "mac", Config: mac, Frameworks: []string{"go"}, Linters: []string{"eslint"}}}))
+	})
+
 	DescribeTable("rejects plans that cannot be honoured",
 		func(cfg verify.RemoteConfig, in PlanInput, wantErr string) {
 			_, err := Plan(cfg, in)
@@ -85,6 +93,10 @@ var _ = Describe("Plan", func() {
 			`--remote "windows": unknown runner (known: linux, mac)`),
 		Entry("force with no runners configured", verify.RemoteConfig{}, PlanInput{Force: "linux"},
 			"no remote.runners are configured"),
+		Entry("a bare --remote with several runners", remoteConfig(), PlanInput{Force: AnyRunner},
+			"--remote: 2 runners are configured (linux, mac): name one with --remote=<runner>"),
+		Entry("a bare --remote with no runners configured", verify.RemoteConfig{}, PlanInput{Force: AnyRunner},
+			"--remote: no remote.runners are configured"),
 		Entry("when does not compile",
 			remoteConfig(verify.RemoteRule{Name: "broken", Runner: "linux", Frameworks: []string{"go"}, When: `ci &&`}), input,
 			`rule "broken"`),

@@ -1,6 +1,7 @@
 package snapshots
 
 import (
+	"bytes"
 	"compress/gzip"
 	"errors"
 	"fmt"
@@ -131,6 +132,16 @@ func decodeReader(name string, source io.ReadCloser) (io.ReadCloser, error) {
 		return source, nil
 	}
 	return nil, errors.Join(fmt.Errorf("open compressed snapshot %s: %w", name, err), source.Close())
+}
+
+// EncodeZstd writes data to dst zstd-compressed, the way snapshot files are.
+func EncodeZstd(dst io.Writer, data []byte) error {
+	return compressSnapshot(dst, bytes.NewReader(data), zstdSuffix)
+}
+
+// DecodeZstd returns the decoded stream of zstd-compressed snapshot data.
+func DecodeZstd(src io.Reader) (io.ReadCloser, error) {
+	return decodeReader(zstdSuffix, io.NopCloser(src))
 }
 
 func compressSnapshot(dst io.Writer, source io.Reader, suffix string) error {
