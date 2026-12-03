@@ -3,6 +3,7 @@ package gitstate
 import (
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -30,6 +31,7 @@ type watchedRoot struct {
 	repo     *trackedRepo
 	worktree string
 	resolved string
+	info     os.FileInfo // the directory at resolved when the stream started
 }
 
 // worktreeStream is the running file-event stream, the worktrees it was started
@@ -114,6 +116,9 @@ func watchableRoots(roots []watchedRoot) ([]watchedRoot, []string) {
 		if err == nil {
 			local, err = localVolume(resolved)
 		}
+		if err == nil {
+			root.info, err = os.Stat(resolved)
+		}
 		if err != nil {
 			logger.Warnf("git state: no file events for worktree %s, which is polled: %v", root.worktree, err)
 			continue
@@ -126,6 +131,28 @@ func watchableRoots(roots []watchedRoot) ([]watchedRoot, []string) {
 		paths = append(paths, resolved)
 	}
 	return watched, paths
+}
+
+// movedRoots reports, as root changes, the watched worktrees whose directory
+// is no longer the one the stream started on: moved, renamed, replaced, or with
+// an ancestor moved. The stream is not asked to watch the roots itself
+// (FSEvents' WatchRoot), which holds a descriptor on every ancestor of every
+// watched path.
+func (t *Tracker) movedRoots() []fileEvent {
+	t.mu.Lock()
+	watched := slices.Clone(t.watched)
+	t.mu.Unlock()
+	var moved []fileEvent
+	for _, root := range watched {
+		info, err := os.Stat(root.resolved)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			logger.Warnf("git state: stat watched worktree %s: %v", root.worktree, err)
+		}
+		if err != nil || !os.SameFile(info, root.info) {
+			moved = append(moved, fileEvent{path: root.resolved, rootChanged: true})
+		}
+	}
+	return moved
 }
 
 // setWatched records the worktrees the stream now covers. One it did not cover
