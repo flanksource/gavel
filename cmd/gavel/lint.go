@@ -44,6 +44,7 @@ func init() {
 		f.NoOptDefVal = failedAutoSentinel
 		f.Usage = "Path to previous results JSON; re-run only linters/files that had violations. Pass without a value to use .gavel/last.json."
 	}
+	allowBareRemote(lintCmd)
 }
 
 // splitLintPassThroughArgs moves the arguments after -- from Files to the
@@ -90,6 +91,13 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 	}
 	opts.WorkDir = opts.Dirs.Invocation
 	runStarted := time.Now().UTC()
+	if err := checkRunnerFlags(opts.UI, opts.UIListenerFD, opts.ResultFD); err != nil {
+		return nil, err
+	}
+	resultPipe, err := openResultFD(opts.ResultFD)
+	if err != nil {
+		return nil, err
+	}
 	if opts.Failed == failedAutoSentinel {
 		resolved, err := snapshots.ResolveLast(opts.Dirs.StateRoot)
 		if err != nil {
@@ -106,7 +114,9 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 		opts.PR = ""
 	}
 	clicky.ClearGlobalTasks()
-	runCtx, cancelRun := newStopContext(opts.Context, 0)
+	stop, stopSignals := notifyStopSignals(opts.Context)
+	defer stopSignals()
+	runCtx, cancelRun := newStopContext(stop, 0)
 	defer cancelRun()
 	opts.Context = runCtx
 	opts.Selection = opts.ChangeSelection()
@@ -117,6 +127,18 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 		}
 		return nil, nil
 	}
+	// Narrow --failed before planning the offload, so the selection reaches the
+	// runner as explicit linters and files.
+	if opts.Failed != "" {
+		opts, err = lint.NarrowToFailed(opts)
+		if err != nil {
+			return nil, err
+		}
+	}
+	offload, err := planLintOffload(opts)
+	if err != nil {
+		return nil, err
+	}
 	reporter, err := startRunStatus(opts.Dirs)
 	if err != nil {
 		return nil, err
@@ -126,6 +148,7 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 	if opts.UI {
 		var err error
 		uiServer, err = startLintUI(lintUIOptions{Addr: opts.Addr, Context: opts.Context, Cancel: cancelRun,
+			ListenerFD: opts.UIListenerFD, Token: uiToken(opts.UIToken),
 			PersistRerun: func(snapshot *testui.Snapshot) error {
 				_, err := lint.SaveSnapshot(opts.Dirs.StateRoot, snapshot)
 				return err
@@ -144,18 +167,12 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 		}
 	}
 
-	// Narrow --failed and establish the effective git root the same way
-	// lint.Run does internally, so the post-run triage and snapshot
-	// blocks below operate on the git root of the (narrowed) first file.
+	// Establish the effective git root the same way lint.Run does
+	// internally, so the post-run triage and snapshot blocks below operate
+	// on the git root of the (narrowed) first file.
 	// runOpts keeps the full (un-collapsed) file set so lint.Run fans out
 	// across every git root; opts collapses to the first group for the log line
 	// and the post-run bookkeeping.
-	if opts.Failed != "" {
-		opts, err = lint.NarrowToFailed(opts)
-		if err != nil {
-			return nil, err
-		}
-	}
 	runOpts := opts
 	groups := lint.GroupFilesByGitRoot(opts)
 	opts.WorkDir = groups[0].GitRoot
@@ -165,8 +182,20 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 	}
 	logger.Infof("Running linters %s", opts.Pretty().ANSI())
 
-	allResults, err := lint.Run(runCtx, runOpts)
+	if runOpts.Prepare {
+		if err := prepareLintRun(runOpts, offload); err != nil {
+			return nil, err
+		}
+	}
+	if err := offload.start(runCtx, uiServer); err != nil {
+		return nil, err
+	}
+	finished := lintResultOptions{Server: uiServer, Options: opts, Files: lintScope(groups), Started: runStarted, ResultPipe: resultPipe, Stop: stop}
+	allResults, err := offload.runLocalLint(runCtx, runOpts)
+	err = errors.Join(err, offload.mergeFinal(offloadMerge{Lint: &allResults, Baseline: opts.Baseline}))
 	if err != nil {
+		finished.Results = allResults
+		err = errors.Join(err, emitLintError(finished, err))
 		// Same contract as a failed test run: serialized formats still get a
 		// document, so `--format json=FILE` never silently produces nothing.
 		return nil, testRunFailureValue(
@@ -193,12 +222,14 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 			},
 		}, allResults)
 		if fixErr != nil {
-			return nil, fmt.Errorf("ai-fix: %w", fixErr)
+			fixErr = fmt.Errorf("ai-fix: %w", fixErr)
+			finished.Results = allResults
+			return nil, errors.Join(fixErr, emitLintError(finished, fixErr))
 		}
 		allResults = fixed.FinalResults
 	}
 
-	finished := lintResultOptions{Server: uiServer, Options: opts, Files: lintScope(groups), Results: allResults, Started: runStarted}
+	finished.Results = allResults
 	if uiServer != nil {
 		return serveLintResults(finished)
 	}
@@ -246,6 +277,8 @@ func lintScope(groups []lint.Group) []string {
 
 type lintUIOptions struct {
 	Addr         string
+	ListenerFD   int
+	Token        string
 	Context      context.Context
 	Cancel       context.CancelFunc
 	Writer       io.Writer
@@ -260,7 +293,7 @@ type lintUIOptions struct {
 // startLintUI starts the browser UI for a lint run, marking the initial run in
 // progress and wiring the UI's stop and rerun controls.
 func startLintUI(opts lintUIOptions) (*testui.Server, error) {
-	srv, _, err := startTestUI(testUIOptions{Addr: opts.Addr, Writer: opts.Writer})
+	srv, _, err := startTestUI(testUIOptions{Addr: opts.Addr, Writer: opts.Writer, ListenerFD: opts.ListenerFD, Token: opts.Token})
 	if err != nil {
 		return nil, err
 	}
@@ -324,13 +357,17 @@ func finishLintUIRun(srv *testui.Server, persist func(*testui.Snapshot) error, r
 }
 
 // lintResultOptions is a finished `gavel lint` run: Files are the absolute
-// files and folders it was limited to (nil for the whole tree).
+// files and folders it was limited to (nil for the whole tree). ResultPipe is
+// the --result-fd pipe the finished run is also written to (nil when unset).
 type lintResultOptions struct {
-	Server  *testui.Server
-	Options LintOptions
-	Files   []string
-	Results []*linters.LinterResult
-	Started time.Time
+	Server     *testui.Server
+	Options    LintOptions
+	Files      []string
+	Results    []*linters.LinterResult
+	Started    time.Time
+	ResultPipe *os.File
+	// Stop is the run's stop context (notifyStopSignals): the UI is held until it ends.
+	Stop context.Context
 }
 
 // serveLintResults saves the completed run before waiting for shutdown, then
@@ -339,8 +376,9 @@ func serveLintResults(opts lintResultOptions) (any, error) {
 	if _, err := finishLint(opts); err != nil {
 		return nil, err
 	}
-	// The run's context ends on the UI's Stop button; only a signal ends the UI.
-	snapshot, err := lint.Serve(context.Background(), lint.ServeOptions{Server: opts.Server, Results: opts.Results})
+	// The run's context also ends on the UI's Stop button, which keeps the UI;
+	// only a stop signal ends it, at once when one already stopped the run.
+	snapshot, err := lint.Serve(opts.Stop, lint.ServeOptions{Server: opts.Server, Results: opts.Results})
 	if err != nil {
 		return nil, err
 	}
@@ -353,17 +391,33 @@ func serveLintResults(opts lintResultOptions) (any, error) {
 
 func finishLint(run lintResultOptions) (any, error) {
 	opts := run.Options
-	snap := lint.Snapshot(lint.SnapshotOptions{
-		WorkDir: opts.WorkDir, Version: version, Started: run.Started, Files: run.Files,
-		Changes: opts.Selection.Snapshot(), Results: run.Results,
-	})
+	snap := lintSnapshot(run)
 	if _, err := lint.SaveSnapshot(opts.Dirs.StateRoot, snap); err != nil {
+		return nil, err
+	}
+	if err := emitResult(run.ResultPipe, snap); err != nil {
 		return nil, err
 	}
 	if linters.HasFailures(run.Results) {
 		exitCode = 1
 	}
 	return lintRunReturnValue(snap, opts), nil
+}
+
+// emitLintError writes a run that failed before it finished to the
+// --result-fd pipe: what completed, with runErr as its error.
+func emitLintError(run lintResultOptions, runErr error) error {
+	snap := lintSnapshot(run)
+	snap.Error = runErr.Error()
+	return emitResult(run.ResultPipe, snap)
+}
+
+func lintSnapshot(run lintResultOptions) *testui.Snapshot {
+	opts := run.Options
+	return lint.Snapshot(lint.SnapshotOptions{
+		WorkDir: opts.WorkDir, Version: version, Started: run.Started, Files: run.Files,
+		Changes: opts.Selection.Snapshot(), Results: run.Results,
+	})
 }
 
 func lintRunReturnValue(snap *testui.Snapshot, opts LintOptions) any {
