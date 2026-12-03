@@ -50,7 +50,7 @@ vi.mock('@flanksource/clicky-ui/components', async () => ({
     <section aria-label={typeof title === 'string' ? title : undefined}>{children}{footer}</section>
   ) : null,
   DropdownMenu: (await import('./projectTreeDoubles')).DropdownMenuDouble,
-  ConfirmDialog: (await import('./projectTreeDoubles')).ConfirmDialogDouble,
+  ConfirmDialog: (await vi.importActual<typeof import('@flanksource/clicky-ui/components')>('@flanksource/clicky-ui/components')).ConfirmDialog,
   JsonSchemaForm: ({ value, onChange }: { value: Record<string, unknown>; onChange: (value: Record<string, unknown>) => void }) => (
     <div>
       <output data-testid="advanced-options">{JSON.stringify(value)}</output>
@@ -404,7 +404,7 @@ describe('ProjectStatusView', () => {
 
       fireEvent.click((await (await row('one.go')).findByRole('menuitem', { name: 'Discard changes' })));
       expect(postCalls(fetchMock)).toHaveLength(0);
-      const dialog = screen.getByRole('alertdialog', { name: 'Discard changes to one.go?' });
+      const dialog = screen.getByRole('dialog', { name: 'Discard changes to one.go?' });
       expect(within(dialog).getByText('This cannot be undone.')).toBeTruthy();
       fireEvent.click(within(dialog).getByRole('button', { name: 'Discard changes' }));
 
@@ -418,7 +418,7 @@ describe('ProjectStatusView', () => {
       renderStatus(<ProjectStatusView project={statusResponse.project} />);
 
       fireEvent.click((await (await row('generated/output.log')).findByRole('menuitem', { name: 'Delete' })));
-      fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Delete generated/output.log?' })).getByRole('button', { name: 'Delete' }));
+      fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete generated/output.log?' })).getByRole('button', { name: 'Delete' }));
 
       await waitFor(() => expect(postCalls(fetchMock)).toHaveLength(1));
       expect(postCalls(fetchMock)[0]).toEqual(['/api/projects/gavel/discard', { paths: ['generated/output.log'] }]);
@@ -463,7 +463,7 @@ describe('ProjectStatusView', () => {
       renderStatus(<ProjectStatusView project={statusResponse.project} />);
 
       fireEvent.click((await (await row('one.go')).findByRole('menuitem', { name: 'Discard changes' })));
-      fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard changes' }));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Discard changes' }));
 
       expect((await screen.findByRole('alert')).textContent).toBe('Failed to discard one.go in gavel: permission denied');
     });

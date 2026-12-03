@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_INBOX_FILTERS, projectScope, type NativeListItem } from '@flanksource/clicky-ui/comments/gavel';
 import { CommentsDetailPane } from './CommentsView';
 import { CommentsSidebar } from './CommentsSidebar';
-import { CommentSession } from './CommentSession';
 import { useCommentListings } from './queries';
 
 const { openEventStream } = vi.hoisted(() => ({ openEventStream: vi.fn() }));

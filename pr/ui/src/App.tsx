@@ -32,7 +32,7 @@ import { meQuery } from './components/oneShotQueries';
 import { useQuery } from '@tanstack/react-query';
 import { CommandPalette, SearchTrigger } from './components/CommandPalette';
 import { flattenTodos, type TodoEntry } from './components/todos/todoGroup';
-import { computeCounts, collectRepos, collectAuthors, filterPRs, prKey } from './utils';
+import { computeCounts, collectRepos, collectAuthors, filterPRs } from './utils';
 import { useCopyFeedback } from './useCopyFeedback';
 import {
   annotateRoutePaths,

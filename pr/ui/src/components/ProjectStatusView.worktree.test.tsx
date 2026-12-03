@@ -21,7 +21,7 @@ vi.mock('@flanksource/clicky-ui/components', async () => ({
   ),
   Modal: () => null,
   DropdownMenu: (await import('./projectTreeDoubles')).DropdownMenuDouble,
-  ConfirmDialog: (await import('./projectTreeDoubles')).ConfirmDialogDouble,
+  ConfirmDialog: (await vi.importActual<typeof import('@flanksource/clicky-ui/components')>('@flanksource/clicky-ui/components')).ConfirmDialog,
   JsonSchemaForm: () => null,
   SplitPane: ({ left, right }: { left: ReactNode; right: ReactNode }) => <div>{left}{right}</div>,
   FilterBar: () => null,
