@@ -1,6 +1,6 @@
 import { branchRef, worktreeRef } from '../projectRef';
 import type { GitWorktree, GitWorktreeChanges, ProjectGit } from '../types';
-import { ageShort, timeAgoShort } from '../utils';
+import { ageShort, timeAgo } from '../utils';
 
 export function dirtyFileCount({ staged, unstaged, both, untracked, conflict }: GitWorktreeChanges): number {
   return staged + unstaged + both + untracked + conflict;
@@ -13,12 +13,15 @@ function basename(path: string): string {
 /**
  * What an entry holds beyond its base: commits ahead, uncommitted files, and
  * the line counts — of the uncommitted files for a checkout, of the commits
- * for a branch. lines is absent when there is nothing to count.
+ * for a branch. lines is absent when there is nothing to count. upstream is
+ * the main checkout's commits ahead of and behind the ref it tracks, absent
+ * for every other entry and when it tracks none.
  */
 export interface ProjectRefStats {
   commits: number;
   uncommitted: number;
   lines?: { adds: number; dels: number };
+  upstream?: { name: string; ahead: number; behind: number };
 }
 
 function worktreeStats(changes: GitWorktreeChanges, commits: number): ProjectRefStats {
@@ -58,20 +61,28 @@ function worktreeEntry(worktree: GitWorktree): ProjectRefEntry {
  * worktree, then each local branch that has commits past the base and is not
  * checked out anywhere.
  */
+// Most recently committed first; a branch without a date (Go's zero time) sorts last.
+const commitTime = (iso: string) => {
+  const ms = Date.parse(iso);
+  return ms > 0 ? ms : -Infinity;
+};
+const byLastCommitDesc = (a: { lastCommitAt: string }, b: { lastCommitAt: string }) => commitTime(b.lastCommitAt) - commitTime(a.lastCommitAt);
+
 export function projectRefEntries(git: ProjectGit): ProjectRefEntry[] {
   const main = git.worktrees.find(worktree => worktree.primary);
+  const mainStats = main ? worktreeStats(main.changes, 0) : { commits: 0, uncommitted: 0 };
   return [
     {
       value: '',
       group: 'Checkout',
       label: git.currentBranch || '(detached)',
       title: main?.path ?? '',
-      stats: main ? worktreeStats(main.changes, 0) : { commits: 0, uncommitted: 0 },
+      stats: git.upstream ? { ...mainStats, upstream: { name: git.upstream, ahead: git.upstreamAhead, behind: git.upstreamBehind } } : mainStats,
       lastCommitAt: main?.lastCommitAt ?? '',
       touchedAt: main?.touchedAt,
     },
     ...git.worktrees.filter(worktree => !worktree.primary).map(worktreeEntry),
-    ...git.branches.filter(branch => branch.worktree === '').map((branch): ProjectRefEntry => ({
+    ...git.branches.filter(branch => branch.worktree === '').sort(byLastCommitDesc).map((branch): ProjectRefEntry => ({
       value: branchRef(branch.name),
       group: 'Branches',
       label: branch.name,
@@ -93,7 +104,7 @@ export function projectRefAges({ lastCommitAt, touchedAt }: { lastCommitAt: stri
 
 /** How old the git state a pane shows is, e.g. "git state 8s ago". */
 export function gitStateAge(scannedAt: string): string {
-  return `git state ${timeAgoShort(scannedAt)}`;
+  return `git state ${timeAgo(scannedAt)}`;
 }
 
 /**

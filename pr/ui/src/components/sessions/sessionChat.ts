@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { SessionChatCapabilities, SpecPermissionMode } from '@flanksource/clicky-ui/ai';
 import type { AgentSession } from '../../types';
-import { mutationJSON, queryKeys } from '../../query';
+import { HttpError, mutationJSON, queryKeys } from '../../query';
 import { captainSessionUrl } from '../todos/TodoSessionDetail';
-import { fetchSessionChat, postSessionInterrupt, postSessionPermissionMode } from './sessionChatApi';
+import { fetchSessionChat, fetchSessionResume, postSessionInterrupt, postSessionPermissionMode } from './sessionChatApi';
 
 // While a run this view started is in flight the sessions list and the live
 // chat are polled at this cadence, so the live indicator (and with it `follow`)
@@ -45,19 +45,59 @@ function parseSessionMessageResponse(payload: unknown): SessionMessageResponse {
   return response as SessionMessageResponse;
 }
 
-/** Sends to the live session, or resumes a finished one; Captain decides which. */
-export async function postSessionMessage({ sessionId, text, messageId }: {
+/** How Captain recreates a session worktree whose branch is gone
+ *  (pkg/cli/prompt_chat_types.go WorktreeRecovery). */
+export const WORKTREE_RECOVERIES = ['new', 'head'] as const;
+export type WorktreeRecovery = (typeof WORKTREE_RECOVERIES)[number];
+
+/** Captain's WorktreeUnavailable: the `worktree` field of the 409 a resume
+ *  answers when its worktree and branch are both gone. */
+export interface WorktreeUnavailable {
+  path: string;
+  branch: string;
+  head?: string;
+  recoveries: WorktreeRecovery[];
+}
+
+/** The recovery offer a refused send carries; undefined for any other failure. */
+function worktreeUnavailableOf(error: Error): WorktreeUnavailable | undefined {
+  if (!(error instanceof HttpError) || error.status !== 409) return undefined;
+  const body = error.body as { worktree?: unknown } | null;
+  if (body?.worktree === undefined) return undefined;
+  const offer = body.worktree as Partial<WorktreeUnavailable> | null;
+  const recoveries = offer?.recoveries;
+  if (typeof offer?.path !== 'string' || typeof offer.branch !== 'string' || !offer.branch
+    || (offer.head !== undefined && typeof offer.head !== 'string')
+    || !Array.isArray(recoveries) || recoveries.length === 0
+    || !recoveries.every(recovery => (WORKTREE_RECOVERIES as readonly unknown[]).includes(recovery))) {
+    throw new Error(`${SEND_CONTEXT}: invalid response ${JSON.stringify(error.body)}, expected worktree {path, branch, head?, recoveries: (${WORKTREE_RECOVERIES.join('|')})[]}`);
+  }
+  return offer as WorktreeUnavailable;
+}
+
+/** Sends to the live session, or resumes a finished one; Captain decides which.
+ *  `permissionMode` is the posture a resumed run starts in; `worktree` how it
+ *  recreates a worktree whose branch is gone. */
+export async function postSessionMessage({ sessionId, text, permissionMode, worktree }: {
   sessionId: string;
   text: string;
-  messageId: string;
+  permissionMode?: SpecPermissionMode;
+  worktree?: WorktreeRecovery;
 }): Promise<SessionMessageResponse> {
   const payload = await mutationJSON<unknown>({
     url: sessionMessageUrl(sessionId),
     method: 'POST',
-    body: { text, messageId },
+    body: { text, ...(permissionMode ? { permissionMode } : {}), ...(worktree ? { worktree } : {}) },
     context: SEND_CONTEXT,
   });
   return parseSessionMessageResponse(payload);
+}
+
+/** The posture a resume starts selected on: the one asked for while the
+ *  runtime still offers it, else "default" when offered, else the first offered. */
+export function selectResumePermissionMode(wanted: SpecPermissionMode | undefined, modes: SpecPermissionMode[]): SpecPermissionMode | undefined {
+  if (wanted && modes.includes(wanted)) return wanted;
+  return modes.includes('default') ? 'default' : modes[0];
 }
 
 /**
@@ -94,10 +134,47 @@ export function useSessionMessageComposer(session: AgentSession, { startTimeoutM
     refetchInterval: live ? RUN_POLL_MS : false,
   });
   const chat = chatQuery.data ?? undefined;
+  // An ended session can choose the posture it resumes in.
+  const resumeQuery = useQuery({
+    queryKey: queryKeys.agentSessionResume(session.id),
+    queryFn: ({ signal }) => fetchSessionResume({ sessionId: session.id, signal }),
+    enabled: !processActive && chatQuery.isSuccess && chatQuery.data === null,
+    retry: false,
+  });
+  const [chosenMode, setChosenMode] = useState<{ sessionId: string; mode: SpecPermissionMode }>();
+  const livePermissionMode = chat?.permissionMode;
+  // A resume after the live chat ends continues in the posture it ended on.
+  useEffect(() => {
+    if (livePermissionMode) setChosenMode({ sessionId: session.id, mode: livePermissionMode });
+  }, [livePermissionMode, session.id]);
+  const resumeModes = (!processActive && !chat && resumeQuery.data?.permissionModes) || [];
+  const resumeMode = selectResumePermissionMode(
+    chosenMode?.sessionId === session.id ? chosenMode.mode : resumeQuery.data?.permissionMode,
+    resumeModes,
+  );
 
+  // A resume refused because its worktree is gone, with the message that
+  // resends on the recovery the user picks.
+  const [worktreeRefusal, setWorktreeRefusal] = useState<{ text: string; message: string; offer: WorktreeUnavailable }>();
   const send = useMutation({
-    mutationFn: (text: string) => postSessionMessage({ sessionId: session.id, text, messageId: crypto.randomUUID() }),
-    ...action,
+    mutationFn: ({ text, worktree }: { text: string; worktree?: WorktreeRecovery }) => postSessionMessage({
+      sessionId: session.id, text, ...(chat ? {} : { permissionMode: resumeMode }), ...(worktree ? { worktree } : {}),
+    }),
+    onMutate: () => {
+      setActionError(undefined);
+      setWorktreeRefusal(undefined);
+    },
+    onError: (error: Error, { text }) => {
+      let offer: WorktreeUnavailable | undefined;
+      try {
+        offer = worktreeUnavailableOf(error);
+      } catch (invalid) {
+        setActionError((invalid as Error).message);
+        return;
+      }
+      if (offer) setWorktreeRefusal({ text, message: error.message, offer });
+      else setActionError(error.message);
+    },
     onSuccess: response => {
       sawLive.current = processActive;
       setCapabilities(response.channel === undefined ? response.capabilities : undefined);
@@ -152,13 +229,21 @@ export function useSessionMessageComposer(session: AgentSession, { startTimeoutM
       resume: !processActive,
     },
     queued: chat?.queued ?? [],
-    error: actionError ?? chatQuery.error?.message,
+    error: actionError ?? chatQuery.error?.message ?? resumeQuery.error?.message,
     follow: live,
-    send: (text: string) => send.mutate(text),
+    send: (text: string) => send.mutate({ text }),
+    worktreeRecovery: worktreeRefusal && {
+      message: worktreeRefusal.message,
+      offer: worktreeRefusal.offer,
+      recover: (worktree: WorktreeRecovery) => send.mutate({ text: worktreeRefusal.text, worktree }),
+      dismiss: () => setWorktreeRefusal(undefined),
+    },
     onInterrupt: chat?.capabilities.interrupt ? () => interrupt.mutate() : undefined,
-    permissionMode: canSetPermissionMode ? chat.permissionMode : undefined,
-    permissionModes: canSetPermissionMode ? chat.permissionModes : undefined,
+    permissionMode: canSetPermissionMode ? chat.permissionMode : resumeMode,
+    permissionModes: canSetPermissionMode ? chat.permissionModes : resumeMode ? resumeModes : undefined,
     permissionFamily: session.source,
-    onPermissionModeChange: canSetPermissionMode ? (mode: SpecPermissionMode) => permissionMode.mutate(mode) : undefined,
+    onPermissionModeChange: canSetPermissionMode
+      ? (mode: SpecPermissionMode) => permissionMode.mutate(mode)
+      : resumeMode ? (mode: SpecPermissionMode) => setChosenMode({ sessionId: session.id, mode }) : undefined,
   };
 }

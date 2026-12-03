@@ -1,11 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
+import { buildRoute, emptyRouteState } from '../routes';
 import { StatusIcon } from './todos/format';
 import { TodoRouteLink } from './todos/TodoChildren';
 import { prLinkedTodosQueryOptions } from './todos/todoLinkQueries';
 
+const TITLE_CLASS = 'min-w-0 flex-1 basis-40 truncate text-sm font-medium text-foreground hover:underline';
+
 // The todos that point at this pull request, whether they implement it or only
 // relate to it, and who linked them. Draws nothing when there are none, so a PR
-// nobody tracks keeps its page unchanged.
+// nobody tracks keeps its page unchanged. A todo that has run opens its agent
+// session; one that never ran opens the todo itself.
 export function PRLinkedTodos({ prUrl, onOpenTodo }: { prUrl: string; onOpenTodo?: (ref: string) => void }) {
   const { data: todos = [], error } = useQuery(prLinkedTodosQueryOptions(prUrl));
   if (error) return <p className="mt-4 text-xs text-red-600">{error.message}</p>;
@@ -16,21 +20,35 @@ export function PRLinkedTodos({ prUrl, onOpenTodo }: { prUrl: string; onOpenTodo
         <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Linked TODOs</h3>
       </div>
       <ul className="divide-y divide-border">
-        {todos.map(todo => (
-          <li key={todo.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 text-xs">
-            <StatusIcon status={todo.status} />
-            <TodoRouteLink
-              todoRef={todo.shortId || todo.id}
-              onOpen={onOpenTodo}
-              title={todo.title}
-              className="min-w-0 flex-1 basis-40 truncate text-sm font-medium text-foreground hover:underline"
-            >
-              {todo.title}
-            </TodoRouteLink>
-            <span className="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">{todo.relation}</span>
-            <span className="text-[11px] text-muted-foreground" title={`Linked by ${todo.source}`}>{todo.source}</span>
-          </li>
-        ))}
+        {todos.map(todo => {
+          const todoRef = todo.shortId || todo.id;
+          return (
+            <li key={todo.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 text-xs">
+              <StatusIcon status={todo.status} />
+              {todo.sessionId ? (
+                <>
+                  <a
+                    href={buildRoute({ ...emptyRouteState(), tab: 'sessions', selectedPath: todo.sessionId })}
+                    data-app-link=""
+                    className={TITLE_CLASS}
+                    title={`Open the session for ${todo.title}`}
+                  >
+                    {todo.title}
+                  </a>
+                  <TodoRouteLink todoRef={todoRef} onOpen={onOpenTodo} title={`Open todo ${todoRef}`} className="shrink-0 font-mono text-[11px] text-muted-foreground hover:underline">
+                    {todoRef}
+                  </TodoRouteLink>
+                </>
+              ) : (
+                <TodoRouteLink todoRef={todoRef} onOpen={onOpenTodo} title={todo.title} className={TITLE_CLASS}>
+                  {todo.title}
+                </TodoRouteLink>
+              )}
+              <span className="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">{todo.relation}</span>
+              <span className="text-[11px] text-muted-foreground" title={`Linked by ${todo.source}`}>{todo.source}</span>
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
