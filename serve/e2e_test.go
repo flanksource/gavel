@@ -38,6 +38,10 @@ var _ = Describe("SSH Git Serve E2E", func() {
 		Expect(err).NotTo(HaveOccurred())
 		sshKeyPath := filepath.Join(GinkgoT().TempDir(), "id_ed25519")
 		Expect(os.WriteFile(sshKeyPath, pem.EncodeToMemory(pemBlock), 0o600)).To(Succeed())
+		signer, err := gossh.NewSignerFromKey(priv)
+		Expect(err).NotTo(HaveOccurred())
+		authorizedKeys := filepath.Join(GinkgoT().TempDir(), "authorized_keys")
+		Expect(os.WriteFile(authorizedKeys, gossh.MarshalAuthorizedKey(signer.PublicKey()), 0o600)).To(Succeed())
 
 		// Custom hook that records worktree contents instead of running gavel
 		hookWriter := func(bareRepo, _ string) error {
@@ -69,10 +73,12 @@ done
 		}
 
 		server, err = NewServer(Options{
-			Host:        "127.0.0.1",
-			RepoDir:     repoDir,
-			HookWriter:  hookWriter,
-			HostKeyPath: filepath.Join(GinkgoT().TempDir(), "ssh_host_key"),
+			Host:           "127.0.0.1",
+			RepoDir:        repoDir,
+			HookWriter:     hookWriter,
+			HostKeyPath:    filepath.Join(GinkgoT().TempDir(), "ssh_host_key"),
+			AuthorizedKeys: authorizedKeys,
+			Version:        testVersion,
 		})
 		Expect(err).NotTo(HaveOccurred())
 
@@ -105,7 +111,7 @@ done
 		git("add", ".")
 		git("commit", "-m", "initial")
 
-		sshCmd = fmt.Sprintf("ssh -i %s -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p %d", sshKeyPath, port)
+		sshCmd = fmt.Sprintf("ssh -i %s -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p %d", sshKeyPath, port)
 		git("remote", "add", "gavel", "ssh://127.0.0.1/test-project")
 	})
 
