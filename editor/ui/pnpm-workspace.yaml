@@ -17,7 +17,7 @@ catalog:
   "@types/babel__core": ^7.20.5
   "babel-preset-solid": ^1.9.12
   "solid-js": ^1.9.12
-  "@flanksource/facet": 0.1.80
+  "@flanksource/facet": 0.1.81
   # Published tarballs, as pr/ui installs clicky-ui: CI has no sibling checkouts.
   '@flanksource/clicky-ui': 0.3.74
   '@flanksource/page-runtime': 0.1.7
@@ -152,10 +152,10 @@ packageExtensions:
 
 minimumReleaseAgeExclude:
   - '@flanksource/clicky-ui@0.3.74'
-  - '@flanksource/facet-runtime-darwin-arm64@0.1.80'
-  - '@flanksource/facet-runtime-linux-arm64-glibc@0.1.80'
-  - '@flanksource/facet-runtime-linux-arm64-musl@0.1.80'
-  - '@flanksource/facet-runtime-linux-x64-glibc@0.1.80'
-  - '@flanksource/facet-runtime-linux-x64-musl@0.1.80'
-  - '@flanksource/facet@0.1.80'
+  - '@flanksource/facet-runtime-darwin-arm64@0.1.81'
+  - '@flanksource/facet-runtime-linux-arm64-glibc@0.1.81'
+  - '@flanksource/facet-runtime-linux-arm64-musl@0.1.81'
+  - '@flanksource/facet-runtime-linux-x64-glibc@0.1.81'
+  - '@flanksource/facet-runtime-linux-x64-musl@0.1.81'
+  - '@flanksource/facet@0.1.81'
   - '@flanksource/page-runtime@0.1.7'
