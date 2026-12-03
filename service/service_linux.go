@@ -16,21 +16,13 @@ import (
 	"github.com/flanksource/commons/logger"
 )
 
-// unitPath returns ~/.config/systemd/user/<ServiceName>.service — a user-level
-// systemd unit so install doesn't require root. Users need linger enabled
-// (`loginctl enable-linger`) to keep it running after logout; noted in the
-// install output.
-func unitPath() (string, error) {
-	return userUnitPathFor(ServiceName)
-}
+// needsLinger is true: systemd stops --user services at logout unless linger
+// is enabled for the user.
+const needsLinger = true
 
-// legacyUnitPath returns the unit path for the pre-rename service name,
-// used during upgrade cleanup.
-func legacyUnitPath() (string, error) {
-	return userUnitPathFor(legacyServiceName)
-}
-
-func userUnitPathFor(name string) (string, error) {
+// userUnitPath returns ~/.config/systemd/user/<name>.service — a user-level
+// systemd unit so install doesn't require root.
+func userUnitPath(name string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("resolve home dir: %w", err)
@@ -38,11 +30,14 @@ func userUnitPathFor(name string) (string, error) {
 	return filepath.Join(home, ".config", "systemd", "user", name+".service"), nil
 }
 
-// cleanupLegacyService disables and removes the pre-rename systemd unit if
+// cleanupLegacyService disables and removes spec's pre-rename unit if
 // present. Swallows errors — an upgraded machine with a half-removed legacy
 // unit is still better off than one where install hard-fails.
-func cleanupLegacyService() {
-	path, err := legacyUnitPath()
+func cleanupLegacyService(spec Spec) {
+	if spec.LegacyName == "" {
+		return
+	}
+	path, err := userUnitPath(spec.LegacyName)
 	if err != nil {
 		return
 	}
@@ -50,7 +45,7 @@ func cleanupLegacyService() {
 		return
 	}
 	logger.Infof("Removing legacy systemd unit %s", path)
-	if err := systemctlUser("disable", "--now", legacyServiceName+".service"); err != nil {
+	if err := systemctlUser("disable", "--now", spec.LegacyName+".service"); err != nil {
 		logger.Warnf("systemctl --user disable legacy unit: %v", err)
 	}
 	if err := os.Remove(path); err != nil {
@@ -59,82 +54,63 @@ func cleanupLegacyService() {
 	_ = systemctlUser("daemon-reload")
 }
 
-// Install writes the user-level systemd unit, reloads the user daemon, and
-// enables + starts the service.
-func Install(opts InstallOptions) error {
-	bin := opts.BinaryPath
-	if bin == "" {
-		b, err := BinaryPath()
-		if err != nil {
+func installService(spec Spec, inv invocation, opts InstallOptions) (InstallResult, error) {
+	unit, err := renderUserUnit(spec, inv)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	path, err := userUnitPath(spec.Name)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	unitName := spec.Name + ".service"
+	if opts.DryRun {
+		return InstallResult{}, printDryRun(opts.Out, []string{
+			"would write user unit " + path + " when it differs, then run: systemctl --user daemon-reload && systemctl --user enable " + unitName,
+			"would run: systemctl --user restart " + unitName + " when the unit was written, it is not running or --restart is set",
+		}, unit)
+	}
+	status, err := serviceStatus(spec)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	result, err := PlanInstall(path, unit, status.Running, opts)
+	if err != nil || opts.Check {
+		return result, err
+	}
+	cleanupLegacyService(spec)
+	return result, applyUserUnit(path, unit, unitName, result)
+}
+
+// applyUserUnit writes, reloads and enables a changed unit, then restarts it
+// (not enable --now, so an active unit picks up a new file and binary) when
+// the plan says to.
+func applyUserUnit(path, unit, unitName string, result InstallResult) error {
+	var commands [][]string
+	if result.Wrote {
+		if err := writeServiceFile(path, unit); err != nil {
 			return err
 		}
-		bin = b
+		logger.Infof("Wrote systemd user unit to %s", path)
+		commands = append(commands, []string{"daemon-reload"}, []string{"enable", unitName})
 	}
-	shell, err := userShellPath()
-	if err != nil {
-		return err
+	if result.Restarted {
+		commands = append(commands, []string{"restart", unitName})
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return fmt.Errorf("resolve home dir: %w", err)
+	for _, args := range commands {
+		if err := systemctlUser(args...); err != nil {
+			return err
+		}
 	}
-	unit, err := renderUserUnit(shell, bin, home)
-	if err != nil {
-		return err
-	}
-	path, err := unitPath()
-	if err != nil {
-		return err
-	}
-
-	if opts.DryRun {
-		logger.Infof("[dry-run] would remove legacy unit %s.service if present", legacyServiceName)
-		logger.Infof("[dry-run] would write user unit %s", path)
-		logger.Infof("[dry-run] would run: systemctl --user daemon-reload && systemctl --user enable --now %s.service", ServiceName)
-		fmt.Println("---")
-		fmt.Println(unit)
-		fmt.Println("---")
-		return nil
-	}
-
-	// Clean up the pre-rename unit before writing the new one — otherwise
-	// an upgraded machine ends up with two units both trying to bind
-	// localhost:9092.
-	cleanupLegacyService()
-
-	if _, err := os.Stat(path); err == nil && !opts.Force {
-		return fmt.Errorf("unit %s already exists (use --force to overwrite)", path)
-	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("stat %s: %w", path, err)
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("create unit dir: %w", err)
-	}
-	if err := os.WriteFile(path, []byte(unit), 0o644); err != nil {
-		return fmt.Errorf("write unit %s: %w", path, err)
-	}
-	logger.Infof("Wrote systemd user unit to %s", path)
-
-	if err := systemctlUser("daemon-reload"); err != nil {
-		return err
-	}
-	if err := systemctlUser("enable", "--now", ServiceName+".service"); err != nil {
-		return err
-	}
-
-	logger.Infof("Enabled and started %s.service (user scope)", ServiceName)
-	logger.Infof("To keep it running after logout, enable linger: loginctl enable-linger $USER")
-	logger.Infof("Check status with: systemctl --user status %s.service", ServiceName)
+	logger.Infof("%s is installed and running (user scope); check it with: systemctl --user status %s", unitName, unitName)
 	return nil
 }
 
-// Uninstall stops + disables the unit and removes the unit file. Also
-// cleans up the legacy (pre-rename) unit so `gavel system uninstall` is a
-// reliable "remove everything" button after upgrades.
-func Uninstall() error {
-	cleanupLegacyService()
-
-	path, err := unitPath()
+// Uninstall stops + disables spec's unit and removes the unit file, along
+// with spec's legacy (pre-rename) unit.
+func Uninstall(spec Spec) error {
+	cleanupLegacyService(spec)
+	path, err := userUnitPath(spec.Name)
 	if err != nil {
 		return err
 	}
@@ -142,7 +118,7 @@ func Uninstall() error {
 		logger.Infof("No unit at %s; nothing to uninstall", path)
 		return nil
 	}
-	if err := systemctlUser("disable", "--now", ServiceName+".service"); err != nil {
+	if err := systemctlUser("disable", "--now", spec.Name+".service"); err != nil {
 		logger.Warnf("systemctl --user disable: %v", err)
 	}
 	if err := os.Remove(path); err != nil {
@@ -182,11 +158,12 @@ func systemctlUserOutput(args ...string) (string, error) {
 	return stdout.String(), nil
 }
 
-// IsInstalled reports whether the user-level systemd unit file exists on disk.
-// A unit file on disk is sufficient evidence that the service dispatch should
-// be used; whether the unit is currently enabled/active is a separate query.
-func IsInstalled() (bool, error) {
-	path, err := unitPath()
+// IsInstalled reports whether spec's user-level systemd unit file exists on
+// disk. A unit file on disk is sufficient evidence that the service dispatch
+// should be used; whether the unit is currently enabled/active is a separate
+// query.
+func IsInstalled(spec Spec) (bool, error) {
+	path, err := userUnitPath(spec.Name)
 	if err != nil {
 		return false, err
 	}
@@ -202,40 +179,27 @@ func IsInstalled() (bool, error) {
 
 // serviceStart asks systemd to (re)start the unit. `restart` stops any running
 // copy first, matching Start()'s "tear down then spawn" contract.
-func serviceStart() error {
-	return systemctlUser("restart", ServiceName+".service")
+func serviceStart(spec Spec) error {
+	return systemctlUser("restart", spec.Name+".service")
 }
 
 // serviceStop stops the unit without disabling it (uninstall is what removes
 // the unit file and disables autostart).
-func serviceStop() error {
-	return systemctlUser("stop", ServiceName+".service")
+func serviceStop(spec Spec) error {
+	return systemctlUser("stop", spec.Name+".service")
 }
 
 // serviceStatus queries systemd for the unit's state. `systemctl show` with
 // explicit properties emits deterministic KEY=VALUE lines, so we don't need
 // to parse the verbose `status` output.
-func serviceStatus() (Status, error) {
-	st := Status{}
-	pf, err := PidFile()
+func serviceStatus(spec Spec) (Status, error) {
+	st := Status{LogFile: spec.LogPath}
+	out, err := systemctlUserOutput("show", spec.Name+".service", "--property=ActiveState,MainPID")
 	if err != nil {
-		return st, err
-	}
-	lf, err := LogFile()
-	if err != nil {
-		return st, err
-	}
-	st.PidFile = pf
-	st.LogFile = lf
-
-	out, err := systemctlUserOutput("show", ServiceName+".service", "--property=ActiveState,MainPID")
-	if err != nil {
-		logger.V(1).Infof("systemctl show %s: %v", ServiceName, err)
+		logger.V(1).Infof("systemctl show %s: %v", spec.Name, err)
 		return st, nil
 	}
-	running, pid := parseSystemctlShow(out)
-	st.Running = running
-	st.PID = pid
+	st.Running, st.PID = parseSystemctlShow(out)
 	return st, nil
 }
 

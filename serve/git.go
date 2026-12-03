@@ -11,9 +11,15 @@ import (
 	"github.com/gliderlabs/ssh"
 )
 
+// HookOptions writes a bare repository's post-receive hook for the gavel binary at GavelPath.
+type HookOptions struct {
+	Writer    func(bareRepo, gavelPath string) error
+	GavelPath string
+}
+
 // HandleGitReceive handles a git-receive-pack session with a cached bare repo.
 // Returns the exit code for the SSH session.
-func HandleGitReceive(sess ssh.Session, repoPath, repoDir string, hookWriter func(string, string) error) int {
+func HandleGitReceive(sess ssh.Session, repoPath, repoDir string, hook HookOptions) int {
 	bareRepo := filepath.Join(repoDir, repoPath+".git")
 	logger.V(2).Infof("Bare repo path: %s", bareRepo)
 	// cleanRepoPath already refuses "..", but the bare repository must stay inside
@@ -28,13 +34,8 @@ func HandleGitReceive(sess ssh.Session, repoPath, repoDir string, hookWriter fun
 		return 1
 	}
 
-	gavelPath, err := os.Executable()
-	if err != nil {
-		gavelPath = "gavel"
-	}
-	logger.V(3).Infof("Writing hook with gavel path: %s", gavelPath)
-
-	if err := hookWriter(bareRepo, gavelPath); err != nil {
+	logger.V(3).Infof("Writing hook with gavel path: %s", hook.GavelPath)
+	if err := hook.Writer(bareRepo, hook.GavelPath); err != nil {
 		fmt.Fprintf(sess.Stderr(), "failed to write hook: %v\n", err)
 		return 1
 	}
