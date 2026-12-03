@@ -9,7 +9,15 @@ const monthlyCPU: BudgetStatus = { resource: 'cpu', kind: 'cumulative', amount: 
 const memoryAtOnce: BudgetStatus = { resource: 'memory', kind: 'concurrent', amount: 16, used: 16 };
 const monthlyUSD: BudgetStatus = { resource: 'usd', kind: 'cumulative', amount: 50, window: 'now-30d', used: 4.5, since: '2026-10-20T00:00:00Z' };
 
-// stubServer answers /api/budgets from budgets, recording every request.
+const models = [
+  { id: 'claude-opus-5', label: 'Claude Opus 5', provider: 'anthropic' },
+  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', provider: 'anthropic' },
+  { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', provider: 'openai', aliases: ['sol'] },
+  { id: 'acme/fine-tune', used: true },
+];
+
+// stubServer answers /api/budgets from budgets, and /api/models from models matched by prefix,
+// recording every request.
 function stubServer(budgets: BudgetStatus[], canEdit: boolean, refusal?: string) {
   const requests: { method: string; url: string; body?: unknown }[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -17,9 +25,14 @@ function stubServer(budgets: BudgetStatus[], canEdit: boolean, refusal?: string)
     const method = init?.method ?? 'GET';
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     requests.push({ method, url, body });
+    if (url.startsWith('/api/models')) {
+      const pattern = new URL(url, 'http://gavel').searchParams.get('pattern');
+      const matches = pattern === null ? null : models.filter(model => model.id.startsWith(pattern.replace('*', '')) && (pattern.includes('*') || model.id === pattern)).map(model => model.id);
+      return new Response(JSON.stringify({ models, matches }));
+    }
     if (method === 'PUT' && refusal) return new Response(JSON.stringify({ error: refusal }), { status: 400 });
     if (method === 'PUT') {
-      const [, , , resource, kind] = url.split('/');
+      const [, , , resource, kind] = url.split('?')[0].split('/');
       budgets.push({ resource, kind, amount: body.amount, window: body.window, used: 0 } as BudgetStatus);
       return new Response(JSON.stringify(budgets[budgets.length - 1]));
     }
@@ -68,6 +81,34 @@ it('lets an admin set a cumulative budget with its window', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Set budget' }));
 
   await waitFor(() => expect(requests).toContainEqual({ method: 'PUT', url: '/api/budgets/tokens/cumulative', body: { amount: 2000000, window: 'now/w' } }));
+});
+
+it('lets an admin set a token or model cost budget for the models a pattern matches, previewing them', async () => {
+  const requests = stubServer([], true);
+  render(<OrgBudgets />, { wrapper: queryTestWrapper() });
+  await screen.findByRole('button', { name: 'Set budget' });
+  expect(screen.queryByLabelText('Models'), 'model calls spend no CPU').toBeNull();
+
+  fireEvent.change(screen.getByLabelText('Resource'), { target: { value: 'usd' } });
+  expect(screen.getByText('Counts every model\'s calls.')).toBeTruthy();
+  const options = await waitFor(() => {
+    const listed = Array.from(document.querySelectorAll('datalist#budget-models option')).map(option => (option as HTMLOptionElement).value);
+    expect(listed.length).toBeGreaterThan(0);
+    return listed;
+  });
+  expect(options).toEqual(['claude-opus-5', 'claude-opus-5-5', 'gpt-6.2-sol', 'acme/fine-tune']);
+
+  fireEvent.change(screen.getByLabelText('Models'), { target: { value: 'claude-opus-*' } });
+  expect(await screen.findByText('Counts the calls of claude-opus-5, claude-opus-5-5.')).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('Models'), { target: { value: 'claude-opus-4' } });
+  expect(await screen.findByText('Matches no model known yet; it counts the calls of one that matches once one is made.')).toBeTruthy();
+
+  fireEvent.change(screen.getByLabelText('Models'), { target: { value: 'acme/fine-tune' } });
+  fireEvent.change(screen.getByLabelText('Amount (USD)'), { target: { value: '20' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Set budget' }));
+  await waitFor(() => expect(requests).toContainEqual({
+    method: 'PUT', url: '/api/budgets/usd/cumulative?model=acme%2Ffine-tune', body: { amount: 20, window: 'now/M' },
+  }));
 });
 
 it('offers concurrent budgets only for CPU and memory, which take no window', async () => {
