@@ -42,6 +42,7 @@ func gavelConfigSchema() map[string]any {
 			"git":            object("Git analysis settings.", map[string]any{"initConfig": promptSpecSchema(prompts.GitInitConfig, "Repository configuration recommendations.")}),
 			"fixtures":       fixturesSchema(),
 			"ssh":            sshSchema(),
+			"remote":         remoteSchema(),
 			"pre":            hookStepsSchema("Top-level hooks run before the main test/lint pipeline, in declaration order. Appended across layers."),
 			"post":           hookStepsSchema("Top-level hooks run after the main pipeline as non-blocking cleanup/reporting. Appended across layers."),
 			"secrets":        secretsSchema(),

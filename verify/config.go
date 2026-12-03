@@ -365,6 +365,7 @@ type GavelConfig struct {
 	Commit   CommitConfig   `yaml:"commit,omitempty" json:"commit,omitempty"`
 	Fixtures FixturesConfig `yaml:"fixtures,omitempty" json:"fixtures,omitempty"`
 	SSH      SSHConfig      `yaml:"ssh,omitempty" json:"ssh,omitempty"`
+	Remote   RemoteConfig   `yaml:"remote,omitempty" json:"remote,omitempty"`
 	// Pre and Post accumulate across config layers, in execution order: a repo
 	// config adds its steps to the home config's rather than replacing them.
 	Pre      []HookStep     `yaml:"pre,omitempty" json:"pre,omitempty" merge:"append"`
