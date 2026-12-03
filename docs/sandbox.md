@@ -207,7 +207,11 @@ created from the runner image. The environment is deleted once the job exits or 
   budgets hold back every run; token and model cost budgets hold back agent runs only, as only
   they call models. Storage has only a concurrent budget, in GiB, of the disk the organization's
   sticky sandboxes hold as last measured: once they hold it all, creating another sticky sandbox
-  is refused (429), while the ones it has go on serving runs and none is deleted. Budgets are
+  is refused (429), while the ones it has go on serving runs and none is deleted. A token or
+  model cost budget can also count the calls of some models only, beside the one for every model:
+  its model (`?model=` on `PUT`/`DELETE /api/budgets/{resource}/{kind}`, as model IDs can hold
+  `/`) is a pattern matched as `collections.MatchItems` does, whatever its case: `claude*` every
+  Claude model, `claude-opus-*` every Opus, and one without `*` that model alone. Budgets are
   enforced:
   - A run is refused when a cumulative budget it counts towards is used up, or when it is bigger
     than a concurrent budget on its own. Its record fails saying why, and a project action
@@ -221,8 +225,12 @@ created from the runner image. The environment is deleted once the job exits or 
     `stopped: <why>`: serve checks every organization with a running run each
     `sandbox.budget.interval` (a property, 30 seconds), and an agent run's organization after each
     of its transcripts is ingested. An agent run's spend is also capped at what the model cost
-    budget leaves, and the credential provider is refused the organization's model keys once its
-    token or model cost budget is used up.
+    budgets for its step's model leave, and the credential provider is refused the organization's
+    model keys once its token or model cost budget for every model is used up: a key serves every
+    model, so a budget for some models never refuses it.
+  - A budget for some models refuses a hosted step up front when the step's model, as its spec
+    names it (an alias such as `opus`) or as captain resolves it, matches it. Otherwise it stops
+    the runs that called a model it matches, as their ingested transcripts show, and no other.
   - Lowering a concurrent budget below what runs hold stops none of them; new runs wait.
   - What runs hold at once is counted in serve's memory, so serve runs as one replica.
 - **Versions.** gavel speaks Substrate 1.0.0-rc.2 and env `56424de` or later.

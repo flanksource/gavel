@@ -42,6 +42,9 @@ type RunSpec struct {
 	// Sandbox is the sticky sandbox a test or lint run runs in, after the runs ahead of it there;
 	// nil runs it in an environment of its own.
 	Sandbox *uuid.UUID `json:"sandbox,omitempty"`
+	// Models are the models an agent run's step asks for, as its spec names one and as captain
+	// resolves it: a used-up budget for any of them refuses the run before it starts.
+	Models []string `json:"models,omitempty"`
 }
 
 // Dispatcher starts sandbox runs on an Executor.
@@ -181,7 +184,7 @@ func (d *Dispatcher) StartRun(ctx context.Context, id uuid.UUID, scope tenant.Sc
 	if spec.Sandbox != nil {
 		return run, d.startSticky(ctx, run, scope, spec, recorded, output)
 	}
-	ticket, err := d.admit(ctx, id, scope.OrgID, Demand{Size: recorded.template.Size, ModelCalls: spec.Kind == "agent"})
+	ticket, err := d.admit(ctx, id, scope.OrgID, Demand{Size: recorded.template.Size, ModelCalls: spec.Kind == "agent", Models: spec.Models})
 	if err != nil {
 		return run, err
 	}
@@ -371,7 +374,7 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 	run.mu.Lock()
 	run.handle = handle
 	run.mu.Unlock()
-	d.track(run.ID, scope.OrgID, spec.Kind == "agent", func(reason error) {
+	d.track(run.ID, scope.OrgID, spec.Kind == "agent", spec.Models, func(reason error) {
 		d.setStatusMessage(context.WithoutCancel(ctx), run.ID, "stopping", "stopped: "+reason.Error())
 		if err := handle.Cancel(context.WithoutCancel(ctx)); err != nil {
 			logger.Warnf("stop sandbox run %s: %v", run.ID, err)
@@ -586,7 +589,7 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 	if err != nil {
 		return nil, err
 	}
-	ticket, err := d.admit(ctx, id, scope.OrgID, Demand{Size: recorded.template.Size, ModelCalls: spec.Kind == "agent"})
+	ticket, err := d.admit(ctx, id, scope.OrgID, Demand{Size: recorded.template.Size, ModelCalls: spec.Kind == "agent", Models: spec.Models})
 	if err != nil {
 		return nil, err
 	}
@@ -615,7 +618,7 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 	watchCtx, stopWatching := context.WithTimeout(runCtx, d.RunLifetime())
 	running := make(chan struct{})
 	go d.watchActor(watchCtx, id, JobName(id), running)
-	d.track(id, scope.OrgID, spec.Kind == "agent", func(reason error) {
+	d.track(id, scope.OrgID, spec.Kind == "agent", spec.Models, func(reason error) {
 		d.setStatusMessage(context.WithoutCancel(ctx), id, "stopping", "stopped: "+reason.Error())
 		stop(reason)
 	})

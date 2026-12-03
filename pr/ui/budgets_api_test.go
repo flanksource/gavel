@@ -5,6 +5,7 @@ package ui
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"testing"
 
 	"github.com/flanksource/gavel/budget"
@@ -60,4 +61,32 @@ func TestBudgetsRefuseWhatCantBeABudget(t *testing.T) {
 	status, refused = hostedCall(t, h.base, http.MethodPut, "/api/budgets/cpu/cumulative", h.ada, "org:admin", "eight")
 	assert.Equal(t, http.StatusBadRequest, status)
 	assert.Contains(t, refused["error"], `a budget is JSON like {"amount": 40, "window": "now/M"}`)
+}
+
+func TestAdminsSetAndRemoveABudgetPerModelByQueryParameter(t *testing.T) {
+	h := newHostedRuns(t, nil)
+	model := url.QueryEscape("openai/gpt-5")
+
+	status, set := hostedCall(t, h.base, http.MethodPut, "/api/budgets/tokens/cumulative", h.ada, "org:admin", map[string]any{"amount": 5000, "window": "now/M"})
+	require.Equal(t, http.StatusOK, status, set)
+	status, set = hostedCall(t, h.base, http.MethodPut, "/api/budgets/tokens/cumulative?model="+model, h.ada, "org:admin", map[string]any{"amount": 1000, "window": "now/M"})
+	require.Equal(t, http.StatusOK, status, set)
+	assert.Equal(t, "openai/gpt-5", set["model"])
+
+	status, body := hostedGet(t, h.base, "/api/budgets", h.grace)
+	require.Equal(t, http.StatusOK, status, body)
+	var got BudgetsResponse
+	require.NoError(t, json.Unmarshal([]byte(body), &got))
+	require.Len(t, got.Budgets, 2)
+	assert.Empty(t, got.Budgets[0].Model)
+	assert.Equal(t, "openai/gpt-5", got.Budgets[1].Model)
+
+	status, removed := hostedCall(t, h.base, http.MethodDelete, "/api/budgets/tokens/cumulative?model="+model, h.ada, "org:admin", nil)
+	require.Equal(t, http.StatusOK, status, removed)
+	assert.Equal(t, "cumulative tokens for openai/gpt-5", removed["removed"])
+	status, body = hostedGet(t, h.base, "/api/budgets", h.grace)
+	require.Equal(t, http.StatusOK, status, body)
+	require.NoError(t, json.Unmarshal([]byte(body), &got))
+	require.Len(t, got.Budgets, 1, "the organization-wide budget stays")
+	assert.Empty(t, got.Budgets[0].Model)
 }

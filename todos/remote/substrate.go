@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/flanksource/captain/pkg/api"
@@ -36,8 +37,8 @@ type SubstrateRunner struct {
 	// SHA is the commit of the repository's default branch the run was resolved from.
 	SHA    string
 	TodoID uuid.UUID
-	// Transcripts keeps a run's transcript files.
-	Transcripts func(ctx context.Context, run sandbox.RunRecord, source, name string, data io.Reader) error
+	// Transcripts keeps a run's transcript files, returning the models the transcript's calls went to.
+	Transcripts func(ctx context.Context, run sandbox.RunRecord, source, name string, data io.Reader) ([]string, error)
 	// RunAPI is serve's run API, which answers what a run's program asks of its PR, as the run.
 	RunAPI http.Handler
 	// Author is who the run's commits are by, the user who started it; nil makes gavel their
@@ -54,7 +55,7 @@ type SubstrateRunner struct {
 func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (result promptrun.Result, err error) {
 	id := uuid.New()
 	todo := r.TodoID
-	spec := sandbox.RunSpec{Kind: "agent", RepoID: r.Repo.ID, Ref: "HEAD", SHA: r.SHA, TodoID: &todo}
+	spec := sandbox.RunSpec{Kind: "agent", RepoID: r.Repo.ID, Ref: "HEAD", SHA: r.SHA, TodoID: &todo, Models: stepModels(run.Input.Resolved.Spec.Model)}
 	if pr := run.Hooks.PR; pr != nil {
 		// A step on a linked PR starts from the PR's head, which the base repository has under
 		// the PR's own ref, and serve acts on that PR alone for it.
@@ -96,17 +97,20 @@ func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (res
 		runclient.HostCallName: runclient.AnswerHostCall(r.RunAPI, id.String(), recorded.Token, runclient.PRReach),
 	}
 	in.OnTranscript = func(source, name string, data []byte) {
-		if err := r.Transcripts(context.WithoutCancel(ctx), record, source, name, strings.NewReader(string(data))); err != nil {
+		models, err := r.Transcripts(context.WithoutCancel(ctx), record, source, name, strings.NewReader(string(data)))
+		if err != nil {
 			logger.Warnf("keep transcript %s of agent run %s: %v", name, id, err)
 		}
-		// The transcript's model calls count towards the organization's budgets at once.
+		// The transcript's model calls count towards the organization's budgets at once, and a
+		// budget for one of the models it called stops the run.
+		r.Dispatcher.Called(id, models)
 		if err := r.Dispatcher.Enforce(context.WithoutCancel(ctx), r.Scope.OrgID); err != nil {
 			logger.Warnf("agent run %s: %v", id, err)
 		}
 	}
-	// The run's spend stops at what the organization's model cost budget leaves, or its step's
-	// own ceiling when that is lower.
-	if remaining, capped, err := r.Dispatcher.RemainingModelCost(ctx, r.Scope.OrgID); err != nil {
+	// The run's spend stops at what the organization's model cost budgets for its step's model
+	// leave, or its step's own ceiling when that is lower.
+	if remaining, capped, err := r.Dispatcher.RemainingModelCost(ctx, r.Scope.OrgID, spec.Models); err != nil {
 		return promptrun.Result{}, err
 	} else if capped && (in.Resolved.Spec.Budget.Cost == 0 || remaining < in.Resolved.Spec.Budget.Cost) {
 		in.Resolved.Spec.Budget.Cost = remaining
@@ -133,6 +137,23 @@ func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (res
 		}
 	}
 	return result, nil
+}
+
+// stepModels are the models a step asks for: its model as its spec names it, an alias such as
+// opus included, and as captain resolves it; none when it names none.
+func stepModels(model api.Model) []string {
+	var models []string
+	add := func(name string) {
+		if name = strings.TrimSpace(name); name != "" && !slices.Contains(models, name) {
+			models = append(models, name)
+		}
+	}
+	add(model.Name)
+	if resolved, err := api.ResolveModel(model); err == nil {
+		add(resolved.Name)
+		add(resolved.ID)
+	}
+	return models
 }
 
 // recordSubstrate writes where and how sandbox run id's environment ran, from its events, into the

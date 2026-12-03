@@ -283,7 +283,7 @@ table "org_model_keys" {
 }
 
 # Each org's budgets for its substrate runs, set by its admins (package budget): at most one per
-# resource and kind. A cumulative budget caps what the org uses in a window (datemath relative to
+# resource, kind and model. A cumulative budget caps what the org uses in a window (datemath relative to
 # now, such as now/M); a concurrent one caps what its runs hold at once. Storage has only a
 # concurrent budget, the disk its sticky sandboxes hold, which refuses new ones. Amounts are in
 # core-hours, GiB-hours, tokens or USD for cumulative budgets, cores or GiB for concurrent ones.
@@ -300,6 +300,13 @@ table "org_budgets" {
   column "kind" {
     null = false
     type = text
+  }
+  # The models a token or model cost budget counts the calls of, as a pattern (claude-opus-*); empty
+  # counts every model.
+  column "model" {
+    null    = false
+    type    = text
+    default = ""
   }
   column "amount" {
     null = false
@@ -319,7 +326,7 @@ table "org_budgets" {
     type = timestamptz
     default = sql("now()")
   }
-  primary_key { columns = [column.org_id, column.resource, column.kind] }
+  primary_key { columns = [column.org_id, column.resource, column.kind, column.model] }
   foreign_key "org_budgets_org_id_fkey" {
     columns = [column.org_id]
     ref_columns = [table.orgs.column.id]
@@ -335,6 +342,7 @@ table "org_budgets" {
   check "org_budgets_resource_valid" { expr = "resource IN ('cpu', 'memory', 'tokens', 'usd', 'storage')" }
   check "org_budgets_kind_valid" { expr = "kind IN ('cumulative', 'concurrent')" }
   check "org_budgets_amount_positive" { expr = "amount > 0" }
+  check "org_budgets_model_spends" { expr = "model = '' OR resource IN ('tokens', 'usd')" }
   check "org_budgets_window_matches_kind" { expr = "(kind = 'cumulative') = (\"window\" <> '') AND (kind = 'cumulative' OR resource IN ('cpu', 'memory', 'storage')) AND (kind = 'concurrent' OR resource <> 'storage')" }
 }
 

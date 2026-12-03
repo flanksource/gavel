@@ -11,6 +11,7 @@ import (
 	"time"
 
 	captainbudgets "github.com/flanksource/captain/pkg/budgets"
+	"github.com/flanksource/commons/collections"
 	"github.com/flanksource/gavel/platform"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -47,10 +48,14 @@ var (
 	kinds     = []Kind{Cumulative, Concurrent}
 )
 
-// Budget is one of an organization's budgets: at most one per resource and kind.
+// Budget is one of an organization's budgets: at most one per resource, kind and model.
 type Budget struct {
 	Resource Resource `json:"resource"`
 	Kind     Kind     `json:"kind"`
+	// Model, on a token or model cost budget, is the pattern of the models whose calls it counts,
+	// matched as collections.MatchItems does, whatever their case: claude* every Claude model,
+	// claude-opus-* every Opus, and one without * that model alone. Empty counts every model.
+	Model string `json:"model,omitempty"`
 	// Amount is in core-hours, GiB-hours, tokens or USD for a cumulative budget, and cores or GiB
 	// (of memory or storage) for a concurrent one.
 	Amount float64 `json:"amount"`
@@ -83,6 +88,8 @@ func (b Budget) validate() error {
 		return invalid("only cpu, memory and storage have concurrent budgets: %s are spent, not held", b.Resource)
 	case b.Kind == Cumulative && b.Resource == Storage:
 		return invalid("storage has only a concurrent budget: the GiB the sticky sandboxes hold at once")
+	case b.Model != "" && b.Resource != Tokens && b.Resource != USD:
+		return invalid("only token and model cost budgets can be per model: model calls don't spend %s", b.Resource)
 	case b.Kind == Concurrent && b.Window != "":
 		return invalid("a concurrent budget caps what runs hold at once and takes no window, got %q", b.Window)
 	case b.Kind == Cumulative && b.Window == "":
@@ -93,6 +100,20 @@ func (b Budget) validate() error {
 		}
 	}
 	return nil
+}
+
+// name names b by its kind, resource and model, as "cumulative tokens budget for claude-opus-*".
+func (b Budget) name() string {
+	name := fmt.Sprintf("%s %s budget", b.Kind, b.Resource)
+	if b.Model != "" {
+		name += " for " + b.Model
+	}
+	return name
+}
+
+// Matches reports whether b counts the calls to model: every model's, or those its pattern matches.
+func (b Budget) Matches(model string) bool {
+	return b.Model == "" || collections.MatchItems(model, b.Model)
 }
 
 func joined[T ~string](values []T) string {
@@ -108,43 +129,45 @@ type Store struct {
 	DB *gorm.DB
 }
 
-// Set sets org's budget for b's resource and kind, replacing the one it had, as set by user, and
-// returns it as stored.
+// Set sets org's budget for b's resource, kind and model, replacing the one it had, as set by
+// user, and returns it as stored.
 func (s Store) Set(ctx context.Context, org uuid.UUID, user *uuid.UUID, b Budget) (Budget, error) {
-	b.Window = strings.TrimSpace(b.Window)
+	b.Window, b.Model = strings.TrimSpace(b.Window), strings.TrimSpace(b.Model)
 	if err := b.validate(); err != nil {
-		return Budget{}, fmt.Errorf("set organization %s's %s %s budget: %w", org, b.Kind, b.Resource, err)
+		return Budget{}, fmt.Errorf("set organization %s's %s: %w", org, b.name(), err)
 	}
 	var stored Budget
-	if err := s.DB.WithContext(ctx).Raw(`INSERT INTO org_budgets (org_id, resource, kind, amount, "window", updated_by, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, now())
-		ON CONFLICT (org_id, resource, kind) DO UPDATE SET amount = EXCLUDED.amount, "window" = EXCLUDED."window",
+	if err := s.DB.WithContext(ctx).Raw(`INSERT INTO org_budgets (org_id, resource, kind, model, amount, "window", updated_by, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, now())
+		ON CONFLICT (org_id, resource, kind, model) DO UPDATE SET amount = EXCLUDED.amount, "window" = EXCLUDED."window",
 			updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at
-		RETURNING resource, kind, amount, "window", updated_by, updated_at`,
-		org, b.Resource, b.Kind, b.Amount, b.Window, user).Scan(&stored).Error; err != nil {
-		return Budget{}, fmt.Errorf("set organization %s's %s %s budget: %w", org, b.Kind, b.Resource, err)
+		RETURNING resource, kind, model, amount, "window", updated_by, updated_at`,
+		org, b.Resource, b.Kind, b.Model, b.Amount, b.Window, user).Scan(&stored).Error; err != nil {
+		return Budget{}, fmt.Errorf("set organization %s's %s: %w", org, b.name(), err)
 	}
 	return stored, nil
 }
 
-// List is org's budgets by resource and kind.
+// List is org's budgets by resource, kind and model, the organization-wide one first.
 func (s Store) List(ctx context.Context, org uuid.UUID) ([]Budget, error) {
 	budgets := []Budget{}
-	if err := s.DB.WithContext(ctx).Raw(`SELECT resource, kind, amount, "window", updated_by, updated_at FROM org_budgets
-		WHERE org_id = ? ORDER BY resource, kind`, org).Scan(&budgets).Error; err != nil {
+	if err := s.DB.WithContext(ctx).Raw(`SELECT resource, kind, model, amount, "window", updated_by, updated_at FROM org_budgets
+		WHERE org_id = ? ORDER BY resource, kind, model`, org).Scan(&budgets).Error; err != nil {
 		return nil, fmt.Errorf("list organization %s's budgets: %w", org, err)
 	}
 	return budgets, nil
 }
 
-// Remove removes org's budget for resource and kind.
-func (s Store) Remove(ctx context.Context, org uuid.UUID, resource Resource, kind Kind) error {
-	result := s.DB.WithContext(ctx).Exec(`DELETE FROM org_budgets WHERE org_id = ? AND resource = ? AND kind = ?`, org, resource, kind)
+// Remove removes org's budget for resource, kind and model; an empty model is the
+// organization-wide one.
+func (s Store) Remove(ctx context.Context, org uuid.UUID, resource Resource, kind Kind, model string) error {
+	b := Budget{Resource: resource, Kind: kind, Model: strings.TrimSpace(model)}
+	result := s.DB.WithContext(ctx).Exec(`DELETE FROM org_budgets WHERE org_id = ? AND resource = ? AND kind = ? AND model = ?`, org, b.Resource, b.Kind, b.Model)
 	if result.Error != nil {
-		return fmt.Errorf("remove organization %s's %s %s budget: %w", org, kind, resource, result.Error)
+		return fmt.Errorf("remove organization %s's %s: %w", org, b.name(), result.Error)
 	}
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("%w: organization %s has no %s %s budget", ErrNotFound, org, kind, resource)
+		return fmt.Errorf("%w: organization %s has no %s", ErrNotFound, org, b.name())
 	}
 	return nil
 }
@@ -175,7 +198,7 @@ func (s Store) Status(ctx context.Context, org uuid.UUID, runLifetime time.Durat
 		since := now
 		if b.Kind == Cumulative {
 			if since, err = captainbudgets.WindowStart(b.Window, now); err != nil {
-				return nil, fmt.Errorf("organization %s's %s %s budget: %w", org, b.Kind, b.Resource, err)
+				return nil, fmt.Errorf("organization %s's %s: %w", org, b.name(), err)
 			}
 		}
 		usage, ok := usages[b.Window]
@@ -211,6 +234,18 @@ func used(b Budget, usage platform.OrgUsage) float64 {
 		return usage.Compute.CoreSeconds / 3600
 	case b.Resource == Memory:
 		return usage.Compute.GiBSeconds / 3600
+	case b.Model != "":
+		var spent float64
+		for _, model := range usage.Models {
+			switch {
+			case !b.Matches(model.Model):
+			case b.Resource == Tokens:
+				spent += float64(model.Counted)
+			default:
+				spent += model.CostUSD
+			}
+		}
+		return spent
 	case b.Resource == Tokens:
 		return float64(usage.Tokens.Counted)
 	default:

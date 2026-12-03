@@ -110,6 +110,16 @@ it('lets an admin remove a budget', async () => {
   expect(await screen.findByText('No budgets: this organization\'s runs and model calls are not capped.')).toBeTruthy();
 });
 
+it('names the models a budget counts, and removes that budget alone', async () => {
+  const opus: BudgetStatus = { resource: 'tokens', kind: 'cumulative', amount: 1000, window: 'now/M', model: 'openai/gpt-5', used: 250, since: '2026-11-01T00:00:00Z' };
+  const requests = stubServer([opus], true);
+  render(<OrgBudgets />, { wrapper: queryTestWrapper() });
+
+  expect(await screen.findByText('Tokens for openai/gpt-5 this month: 250 of 1,000 tokens')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove the Tokens for openai/gpt-5 this month budget' }));
+  await waitFor(() => expect(requests).toContainEqual({ method: 'DELETE', url: '/api/budgets/tokens/cumulative?model=openai%2Fgpt-5', body: undefined }));
+});
+
 it('says why a budget wasn\'t set', async () => {
   stubServer([], true, 'invalid budget: amount must be more than 0, got 0');
   render(<OrgBudgets />, { wrapper: queryTestWrapper() });
