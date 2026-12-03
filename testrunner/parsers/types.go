@@ -245,6 +245,9 @@ type TestAttempt struct {
 	// SharedProcess marks an attempt whose PID, CPU and RSS belong to a go test
 	// batch that ran several packages in one process, not to this test alone.
 	SharedProcess bool `json:"shared_process,omitempty"`
+	// Detail is the test's provider-owned Detail as this attempt left it, kept
+	// for a fixture step a rerun replaced so its earlier evidence stays viewable.
+	Detail any `json:"detail,omitempty"`
 }
 
 type GoTestContext struct {
