@@ -181,3 +181,13 @@ func (s Store) OrgUsage(ctx context.Context, org uuid.UUID, since time.Time, run
 	}
 	return usage, nil
 }
+
+// UsedModels are the models org's calls ever went to, by name, once each.
+func (s Store) UsedModels(ctx context.Context, org uuid.UUID) ([]string, error) {
+	models := []string{}
+	if err := s.DB.WithContext(ctx).Raw(`SELECT DISTINCT calls.model FROM `+modelCallOwners+`
+		WHERE `+modelCallOwner+` = ? AND calls.model <> '' ORDER BY calls.model`, org).Scan(&models).Error; err != nil {
+		return nil, fmt.Errorf("read the models organization %s called: %w", org, err)
+	}
+	return models, nil
+}

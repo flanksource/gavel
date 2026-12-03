@@ -670,6 +670,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/budgets", s.handleBudgetList)
 	mux.HandleFunc("PUT /api/budgets/{resource}/{kind}", s.handleBudgetSet)
 	mux.HandleFunc("DELETE /api/budgets/{resource}/{kind}", s.handleBudgetRemove)
+	mux.HandleFunc("GET /api/models", s.handleModels)
 	mux.HandleFunc("GET /api/sandbox-size", s.handleSandboxSize)
 	mux.HandleFunc("PUT /api/sandbox-size", s.handleSandboxSizeSet)
 	mux.HandleFunc("DELETE /api/sandbox-size", s.handleSandboxSizeReset)

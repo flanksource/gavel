@@ -28,6 +28,13 @@ interface Budgets {
   canEdit: boolean;
 }
 
+// Models are those a budget can name, captain's catalog and those the organization called, and,
+// for a pattern, which of them it matches.
+interface Models {
+  models: { id: string; label?: string; provider?: string; aliases?: string[]; used?: boolean }[];
+  matches: string[] | null;
+}
+
 const resourceNames: Record<Resource, string> = { cpu: 'CPU', memory: 'Memory', tokens: 'Tokens', usd: 'Model cost', storage: 'Storage' };
 
 const windows = [
@@ -73,6 +80,16 @@ function amounts(budget: BudgetStatus): string {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+// useModels loads the models a budget can name and, for pattern, which of them it matches.
+function useModels(pattern: string) {
+  return useQuery({
+    queryKey: queryKeys.models(pattern),
+    queryFn: ({ signal }) => fetchJSON<Models>({
+      url: pattern ? `/api/models?pattern=${encodeURIComponent(pattern)}` : '/api/models', signal, context: 'load the models a budget can name',
+    }),
+  });
 }
 
 // useBudgets loads the organization's budgets with how much of each is used.
@@ -135,12 +152,15 @@ function BudgetForm() {
   const [chosenKind, setKind] = useState<Kind>('cumulative');
   const [amount, setAmount] = useState('');
   const [budgetWindow, setBudgetWindow] = useState(windows[0].value);
+  const [model, setModel] = useState('');
   // CPU and memory are held at once or spent over a window, storage only held, tokens and cost only spent.
   const eitherKind = resource === 'cpu' || resource === 'memory';
   const kind: Kind = eitherKind ? chosenKind : resource === 'storage' ? 'concurrent' : 'cumulative';
+  // Only model calls spend tokens and cost, so only those budgets can count some models' calls.
+  const perModel = resource === 'tokens' || resource === 'usd';
   const set = useMutation({
     mutationFn: () => mutationJSON<BudgetStatus>({
-      url: `/api/budgets/${resource}/${kind}`, method: 'PUT', context: 'set the budget',
+      url: budgetURL(resource, kind, perModel ? model.trim() : undefined), method: 'PUT', context: 'set the budget',
       body: kind === 'cumulative' ? { amount: Number(amount), window: budgetWindow } : { amount: Number(amount) },
     }),
     onSuccess: () => {
@@ -184,6 +204,7 @@ function BudgetForm() {
           onChange={event => setAmount(event.target.value)}
         />
       </label>
+      {perModel && <ModelPattern pattern={model} onChange={setModel} />}
       {kind === 'cumulative' && (
         <label className="flex flex-col gap-1">
           <span>Window</span>
@@ -195,5 +216,34 @@ function BudgetForm() {
       <Button type="submit" disabled={set.isPending || amount === ''}>Set budget</Button>
       {set.error && <p role="alert" className="w-full text-destructive">{errorText(set.error)}</p>}
     </form>
+  );
+}
+
+// ModelPattern is the models a token or model cost budget counts the calls of: a pattern such as
+// claude-opus-*, picked from the models a budget can name, with the ones it matches; empty is every model.
+function ModelPattern({ pattern, onChange }: { pattern: string; onChange: (pattern: string) => void }) {
+  const models = useModels('');
+  const preview = useModels(pattern.trim());
+  const matches = pattern.trim() ? preview.data?.matches : undefined;
+  return (
+    <label className="flex flex-col gap-1">
+      <span>Models</span>
+      <input
+        className={`${inputClass} w-56`}
+        aria-label="Models"
+        list="budget-models"
+        placeholder="every model, or claude-opus-*"
+        value={pattern}
+        onChange={event => onChange(event.target.value)}
+      />
+      <datalist id="budget-models">
+        {models.data?.models.map(model => <option key={model.id} value={model.id}>{model.label ?? model.id}</option>)}
+      </datalist>
+      <span className="max-w-xs text-xs text-muted-foreground">
+        {!pattern.trim() && 'Counts every model\'s calls.'}
+        {matches && matches.length > 0 && `Counts the calls of ${matches.join(', ')}.`}
+        {matches && matches.length === 0 && 'Matches no model known yet; it counts the calls of one that matches once one is made.'}
+      </span>
+    </label>
   );
 }

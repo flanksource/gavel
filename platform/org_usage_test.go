@@ -121,3 +121,19 @@ func TestOrgUsageCountsTheDiskItsStickySandboxesHoldNow(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 4*gib, usage.StorageBytes)
 }
+
+func TestUsedModelsAreEveryModelTheOrganizationCalled(t *testing.T) {
+	db := openDB(t)
+	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
+	beta := addOrg(t, db, issuer, "org_beta", "beta", "Beta")
+	owned := addSession(t, db, nil, &alpha)
+	other := addSession(t, db, nil, &beta)
+	addCall(t, db, owned, modelCall{model: "claude-sonnet-5", provider: "anthropic", currency: "USD", input: 1, at: time.Now()})
+	addCall(t, db, owned, modelCall{model: "claude-sonnet-5", provider: "anthropic", currency: "USD", input: 1, at: time.Now().Add(-400 * 24 * time.Hour)})
+	addCall(t, db, owned, modelCall{model: "acme/fine-tune", provider: "openai", currency: "USD", input: 1, at: time.Now()})
+	addCall(t, db, other, modelCall{model: "gpt-5", provider: "openai", currency: "USD", input: 1, at: time.Now()})
+
+	models, err := platform.Store{DB: db, Issuer: issuer}.UsedModels(t.Context(), alpha)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"acme/fine-tune", "claude-sonnet-5"}, models, "by name, once each, another organization's left out")
+}

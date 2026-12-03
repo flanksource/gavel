@@ -7,6 +7,7 @@ export const queryKeys = {
   sandboxRuns: (todo?: string) => (todo ? ['sandbox-runs', todo] : ['sandbox-runs']) as readonly string[],
   usage: (window: string) => ['usage', window] as const,
   budgets: () => ['budgets'] as const,
+  models: (pattern = '') => ['models', pattern] as const,
   stickySandboxes: () => ['sticky-sandboxes'] as const,
   stickySandboxUtilization: () => ['sticky-sandboxes', 'utilization'] as const,
   sandboxSize: () => ['sandbox-size'] as const,

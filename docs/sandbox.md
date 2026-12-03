@@ -211,8 +211,10 @@ created from the runner image. The environment is deleted once the job exits or 
   model cost budget can also count the calls of some models only, beside the one for every model:
   its model (`?model=` on `PUT`/`DELETE /api/budgets/{resource}/{kind}`, as model IDs can hold
   `/`) is a pattern matched as `collections.MatchItems` does, whatever its case: `claude*` every
-  Claude model, `claude-opus-*` every Opus, and one without `*` that model alone. Budgets are
-  enforced:
+  Claude model, `claude-opus-*` every Opus, and one without `*` that model alone. `GET
+  /api/models` lists the models a budget can name, captain's catalog and those the organization
+  called, and with `?pattern=` which of them the pattern matches, as the budget form previews.
+  Budgets are enforced:
   - A run is refused when a cumulative budget it counts towards is used up, or when it is bigger
     than a concurrent budget on its own. Its record fails saying why, and a project action
     answers 429.
