@@ -128,13 +128,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The browser shards name their web projects instead of ".": from
+          # "." gavel also runs the separate sdk Go module, where these
+          # frameworks are not detected, and that fails the whole command.
           - shard: vitest
-            frameworks: vitest,jest
-            paths: "."
+            frameworks: vitest
+            paths: "testrunner/ui pr/ui editor/ui extension site docs"
             web: true
           - shard: playwright
             frameworks: playwright
-            paths: "."
+            paths: "pr/ui"
             web: true
           - shard: fixtures
             paths: "fixtures pageruntime connections examples"
