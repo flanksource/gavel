@@ -7,10 +7,8 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"syscall"
 	"time"
 
@@ -23,6 +21,7 @@ import (
 	"github.com/flanksource/gavel/internal/database"
 	jsonlint "github.com/flanksource/gavel/linters/json"
 	"github.com/flanksource/gavel/sdk/status"
+	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/verify"
 )
 
@@ -165,7 +164,7 @@ func runEdit(ctx context.Context, opts EditOptions) (any, error) {
 		fmt.Println("Comments go to " + sessionLabel)
 	}
 	if !opts.NoOpen {
-		if err := openEditorBrowser(url); err != nil {
+		if err := testui.OpenBrowser(url); err != nil {
 			cancel()
 			_ = server.Close()
 			return nil, err
@@ -183,15 +182,4 @@ func runEdit(ctx context.Context, opts EditOptions) (any, error) {
 	shutdown, stop := context.WithTimeout(context.Background(), 5*time.Second)
 	defer stop()
 	return nil, server.Shutdown(shutdown)
-}
-func openEditorBrowser(url string) error {
-	command, args := "xdg-open", []string{url}
-	switch runtime.GOOS {
-	case "darwin":
-		command = "open"
-	case "windows":
-		command = "cmd"
-		args = []string{"/c", "start", "", url}
-	}
-	return exec.Command(command, args...).Run()
 }
