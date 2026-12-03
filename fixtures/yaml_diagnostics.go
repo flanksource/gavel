@@ -7,7 +7,7 @@ import (
 	"io"
 
 	"github.com/flanksource/gavel/internal/yamldiag"
-	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/flanksource/gavel/third_party/jsonschema"
 	"gopkg.in/yaml.v3"
 )
 
