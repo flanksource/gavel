@@ -19,27 +19,27 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/dustin/go-humanize v1.0.1
 	github.com/eko/gocache/lib/v4 v4.2.3
-	github.com/flanksource/captain v0.0.104
+	github.com/flanksource/captain v0.0.105
 	github.com/flanksource/clicky v1.21.102
 	github.com/flanksource/clicky/aichat v1.21.102
-	github.com/flanksource/commons v1.65.0
-	github.com/flanksource/commons-db v0.1.103
-	github.com/flanksource/commons-db/cmd/query v0.1.103
-	github.com/flanksource/commons-db/recordstore v0.1.103
-	github.com/flanksource/commons-db/tracing v0.1.103
+	github.com/flanksource/commons v1.65.2
+	github.com/flanksource/commons-db v0.1.105
+	github.com/flanksource/commons-db/cmd/query v0.1.105
+	github.com/flanksource/commons-db/recordstore v0.1.105
+	github.com/flanksource/commons-db/tracing v0.1.105
 	github.com/flanksource/deps v1.0.54
-	github.com/flanksource/deps/start v1.0.53
+	github.com/flanksource/deps/start v1.0.54
 	github.com/flanksource/gavel/sdk v0.1.0
-	github.com/flanksource/gomplate/v4 v4.0.6
-	github.com/flanksource/mission-control-sdk/go v0.0.2
+	github.com/flanksource/gomplate/v4 v4.0.9
+	github.com/flanksource/mission-control-sdk/go v0.0.4
 	github.com/flanksource/repomap v0.4.1
-	github.com/flanksource/telltale/sdk v0.0.6
-	github.com/flanksource/telltale/sdk/captain v0.0.6
-	github.com/flanksource/telltale/sdk/clicky v0.0.6
-	github.com/flanksource/telltale/sdk/commonsdb v0.0.6
-	github.com/flanksource/telltale/sdk/commonslog v0.0.6
-	github.com/flanksource/telltale/sdk/otel v0.0.6
-	github.com/flanksource/uir v1.16.0
+	github.com/flanksource/telltale/sdk v0.0.7
+	github.com/flanksource/telltale/sdk/captain v0.0.7
+	github.com/flanksource/telltale/sdk/clicky v0.0.7
+	github.com/flanksource/telltale/sdk/commonsdb v0.0.7
+	github.com/flanksource/telltale/sdk/commonslog v0.0.7
+	github.com/flanksource/telltale/sdk/otel v0.0.7
+	github.com/flanksource/uir v1.17.0
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/ghodss/yaml v1.0.0
 	github.com/gliderlabs/ssh v0.3.8
@@ -72,7 +72,7 @@ require (
 	github.com/timberio/go-datemath v0.1.0
 	github.com/wailsapp/wails/v3 v3.0.0-beta.16
 	github.com/xuri/excelize/v2 v2.11.1
-	github.com/yuin/goldmark v1.7.17
+	github.com/yuin/goldmark v1.8.7
 	github.com/zclconf/go-cty v1.18.1
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.70.0
 	go.opentelemetry.io/otel v1.47.0
@@ -364,7 +364,6 @@ require (
 	github.com/tj/go-naturaldate v1.3.0 // indirect
 	github.com/tklauser/go-sysconf v0.3.16 // indirect
 	github.com/tklauser/numcpus v0.11.0 // indirect
-	github.com/ugorji/go/codec v1.3.2 // indirect
 	github.com/ulikunitz/xz v0.5.15 // indirect
 	github.com/valkey-io/valkey-go v1.0.79 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
