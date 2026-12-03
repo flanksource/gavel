@@ -25,8 +25,9 @@ type recorderTee struct {
 // runner and any downstream consumer of opts.Updates. Each batch of test
 // results from the runner is funneled into a fresh Snapshot
 // (Status.Running=true) and fed to the recorder and the CI stream, and its
-// counts to the reporter. The batch is also forwarded unchanged to downstream
-// so the UI server (when --ui) keeps receiving its updates.
+// counts to the reporter, with the run's extra tests (hooks, remote runners)
+// prepended. The merged batch is also forwarded to downstream so the UI
+// server (when --ui) keeps receiving its updates.
 //
 // Returns the new send channel that should replace opts.Updates. When the
 // runner closes the new channel (single-root via Done(); multi-root via the
@@ -41,6 +42,7 @@ func attachRecorderTee(t recorderTee) chan<- []parsers.Test {
 			}
 		}()
 		for batch := range tee {
+			batch = extraTests.merge(batch)
 			snap := buildRunningSnapshot(t.Options, batch, t.Started)
 			t.Recorder.Update(snap)
 			t.Stream.Update(snap)

@@ -1,6 +1,10 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
 	"slices"
 	"time"
 
@@ -72,6 +76,23 @@ func persistRunSnapshot(stateRoot string, snapshot *testui.Snapshot, started tim
 	} else {
 		logger.V(1).Infof("wrote snapshot to %s", path)
 	}
+}
+
+// emitResult writes snap zstd-compressed to the --result-fd pipe and closes
+// it, handing a `gavel ssh serve` runner the finished run. A nil pipe (no
+// --result-fd) writes nothing.
+func emitResult(pipe *os.File, snap *testui.Snapshot) error {
+	if pipe == nil {
+		return nil
+	}
+	data, err := json.Marshal(snap)
+	if err != nil {
+		return errors.Join(fmt.Errorf("--result-fd: marshal snapshot: %w", err), pipe.Close())
+	}
+	if err := errors.Join(snapshots.EncodeZstd(pipe, data), pipe.Close()); err != nil {
+		return fmt.Errorf("--result-fd: %w", err)
+	}
+	return nil
 }
 
 func persistPerRunSnapshot(stateRoot string, snapshot *testui.Snapshot, started time.Time) {

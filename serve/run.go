@@ -278,7 +278,7 @@ func childArgs(opts Options, job remote.Job, src, failed string) []string {
 	args := []string{opts.GavelPath, job.Kind,
 		"--work-dir", src, "--no-remote",
 		"--ui", "--ui-listener-fd", fmt.Sprint(uiListenerFD), "--result-fd", fmt.Sprint(resultFD),
-		"--no-progress",
+		"--no-progress", "--prepare",
 	}
 	if job.Kind == remote.KindTest {
 		args = append(args, "--skip-hooks")

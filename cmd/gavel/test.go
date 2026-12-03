@@ -9,11 +9,9 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/flanksource/clicky"
@@ -38,18 +36,18 @@ import (
 var (
 	uiServer   *testui.Server
 	uiListener net.Listener
-
-	// hookTestsMu protects hookTests, which is the slice of pseudo-tests
-	// rendered from pre/post hook state. The stream-forward goroutine
-	// prepends it to every testrunner update so hooks stay visible once
-	// real tests start streaming.
-	hookTestsMu sync.Mutex
-	hookTests   []parsers.Test
 )
 
 func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error) {
 	if opts.Dev && !opts.UI {
 		return nil, fmt.Errorf("--dev serves the --ui dashboard from Vite; it needs --ui")
+	}
+	if err := checkRunnerFlags(opts.UI, opts.UIListenerFD, opts.ResultFD); err != nil {
+		return nil, err
+	}
+	resultPipe, pipeErr := openResultFD(opts.ResultFD)
+	if pipeErr != nil {
+		return nil, pipeErr
 	}
 	if opts.UIRTestCoverage && opts.UIRExport == "" {
 		return nil, fmt.Errorf("--uir-test-coverage adds per-test coverage to the --uir-export file; it needs --uir-export")
@@ -70,7 +68,9 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 		}
 	}
 	diagnostics := newRunDiagnosticsReporter(runDiagnosticsOptions{Output: logger.GetOutput()})
-	runCtx, cancelRun := newMonitoredStopContext(opts.Context, monitoredStopOptions{
+	stop, stopSignals := notifyStopSignals(opts.Context)
+	defer stopSignals()
+	runCtx, cancelRun := newMonitoredStopContext(stop, monitoredStopOptions{
 		Timeout:  opts.Timeout,
 		Interval: 10 * time.Minute,
 		Report:   diagnostics.Capture,
@@ -185,6 +185,10 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 		runSucceeded = true
 		return nil, nil
 	}
+	offload, err := planTestOffload(opts, gavelCfg.Remote)
+	if err != nil {
+		return nil, err
+	}
 
 	// Start the UI BEFORE running pre-hooks so their status/output renders
 	// live instead of streaming past a pusher who only sees the UI URL at
@@ -196,7 +200,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 	)
 	if opts.UI {
 		var err error
-		if uiServer, uiListener, err = startTestUI(testUIOptions{Addr: opts.Addr, Dev: opts.Dev}); err != nil {
+		if uiServer, uiListener, err = startTestUI(testUIOptions{Addr: opts.Addr, Dev: opts.Dev, ListenerFD: opts.UIListenerFD, Token: uiToken(opts.UIToken)}); err != nil {
 			return nil, err
 		}
 		uiServer.SetVersion(version)
@@ -214,29 +218,17 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 		if len(opts.Frameworks) > 0 {
 			uiServer.SetRunFrameworks(opts.Frameworks)
 		}
+		// The recorder tee in front of the initial run prepends the extra
+		// tests; a rerun merges into the tree, which already holds them.
 		attachUIUpdates = func() chan []parsers.Test {
-			testrunnerUpdates := make(chan []parsers.Test, 16)
 			uiUpdates := make(chan []parsers.Test, 16)
 			uiServer.StreamFrom(uiUpdates)
-			go func() {
-				for batch := range testrunnerUpdates {
-					uiUpdates <- mergeHooksWithTests(batch)
-				}
-				close(uiUpdates)
-			}()
-			return testrunnerUpdates
+			return uiUpdates
 		}
 		attachUIRerunUpdates := func() chan []parsers.Test {
-			testrunnerUpdates := make(chan []parsers.Test, 16)
 			uiUpdates := make(chan []parsers.Test, 16)
 			uiServer.StreamRerunFrom(uiUpdates)
-			go func() {
-				for batch := range testrunnerUpdates {
-					uiUpdates <- mergeHooksWithTests(batch)
-				}
-				close(uiUpdates)
-			}()
-			return testrunnerUpdates
+			return uiUpdates
 		}
 		attachSafetyRerunUpdates = func(rerunOpts testrunner.RunOptions) chan<- []parsers.Test {
 			uiServer.BeginRun("rerun")
@@ -330,6 +322,13 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 		return attachRecorderTee(recorderTee{Recorder: recorder, Reporter: reporter, Stream: stream, Options: rerunOpts, Started: runStarted})
 	}
 
+	if opts.Prepare {
+		if err := prepareTestRun(opts, gavelCfg, offload); err != nil {
+			publishHookSnapshotToUI()
+			return nil, err
+		}
+	}
+
 	if !opts.SkipHooks && len(gavelCfg.Pre) > 0 {
 		if err := runPushHooksReportingUI(opts.WorkDir, gavelCfg.Pre, "pre"); err != nil {
 			if opts.UI {
@@ -340,11 +339,16 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 		}
 	}
 
+	if err := offload.start(opts.Context, uiServer); err != nil {
+		return nil, err
+	}
+	opts.Updates = offload.relay(opts.Updates)
+
 	// When --lint is set, run linters in parallel with tests
 	var lintResults []*linters.LinterResult
 	var lintErr error
 	var wg sync.WaitGroup
-	if opts.Lint {
+	if opts.Lint && !offload.skipsLocalLint() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -352,17 +356,10 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 			if workDir == "" {
 				workDir, _ = os.Getwd()
 			}
-			lintTimeout := opts.LintTimeout
-			lintTimeoutValue := ""
-			if lintTimeout > 0 {
-				lintTimeoutValue = lintTimeout.String()
-			}
 			for _, dir := range lintWorkDirs(workDir, opts.StartingPaths) {
-				results, err := lint.Execute(LintOptions{
-					WorkDir: dir, Selection: opts.Selection, Tags: opts.Tags,
-					Timeout: lintTimeoutValue, Runtime: opts.Runtime, ConfigDir: opts.WorkDir,
-					Context: opts.Context,
-				})
+				lintOpts := testLintOptions(opts, dir)
+				lintOpts.RemoteLinters = offload.remoteLinters()
+				results, err := lint.Execute(lintOpts)
 				if err != nil {
 					lintErr = err
 					break
@@ -472,7 +469,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 		}()
 		runOpts.CoverDir, runOpts.ResultsOut = coverDir, &uirTests
 	}
-	result, err := testrunner.Run(runOpts)
+	result, err := offload.runLocalTests(runOpts)
 	testsFinished := time.Now().UTC()
 	if opts.UIRSkip && uirPlanValid && uirExportReady {
 		current, identityErr := uirexport.CaptureProvenance(opts.WorkDir, opts.UIRExport)
@@ -523,6 +520,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 
 	// Wait for lint to finish
 	wg.Wait()
+	err = errors.Join(err, offload.mergeFinal(offloadMerge{Result: &result, Summary: &fullSummary, Lint: &lintResults}))
 
 	if opts.UIRExport != "" && !uirExportReady {
 		logger.Warnf("--uir-export: safe input identity was unavailable; %s not written", opts.UIRExport)
@@ -576,17 +574,18 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 		failedSnapshot := saveFinishedRun(finishedRun{
 			Opts: opts, Tests: tests, Lint: lintResults, Started: runStarted, Trace: trace, Performance: fixturePerformance, Err: err,
 		})
+		err = errors.Join(err, emitResult(resultPipe, &failedSnapshot))
 		if uiServer != nil {
 			uiServer.SetSavedRun(failedSnapshot.Metadata.SavedRun, failedSnapshot.Metadata.SavedRunPath)
 		}
-		holdFailedRunUI(uiServer, err, func() {
+		holdFailedRunUI(uiServer, stop, err, func() {
 			if detach {
 				if handoffErr := handoffDetachedUI(uiListener, failedSnapshot, detachedUIOptions{AutoStop: opts.AutoStop, IdleTimeout: opts.IdleTimeout, Dev: opts.Dev}); handoffErr != nil {
 					logger.Warnf("Detached UI handoff failed: %v", handoffErr)
 				}
 				return
 			}
-			waitForStopSignal()
+			<-stop.Done()
 		})
 		failure := testRunFailureValue(opts, tests, lintResults, runStarted, err)
 		if envelope, ok := failure.(testRunFailure); ok {
@@ -612,12 +611,17 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 				snapshot := buildTestSnapshot(opts, tests, lintResults, runStarted, time.Now().UTC(), trace)
 				snapshot.Performance = fixturePerformance
 				persistRunSnapshot(opts.Dirs.StateRoot, &snapshot, runStarted)
+				if err := emitResult(resultPipe, &snapshot); err != nil {
+					return nil, err
+				}
 				runSucceeded = true
 				clicky.CancelAllGlobalTasks()
 				// WaitForGlobalCompletion (not -Silent) so the final task
 				// pane prints before our details + summary below.
 				clicky.WaitForGlobalCompletion()
-				if err := handoffDetachedUI(uiListener, snapshot, detachedUIOptions{AutoStop: opts.AutoStop, IdleTimeout: opts.IdleTimeout, Dev: opts.Dev}); err != nil {
+				if stop.Err() != nil {
+					logger.Infof("Run stopped; not detaching its UI")
+				} else if err := handoffDetachedUI(uiListener, snapshot, detachedUIOptions{AutoStop: opts.AutoStop, IdleTimeout: opts.IdleTimeout, Dev: opts.Dev}); err != nil {
 					logger.Warnf("Detached UI handoff failed: %v", err)
 				}
 				clicky.StopCapturingOutput()
@@ -640,14 +644,21 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 			snapshot := buildTestSnapshot(opts, tests, lintResults, runStarted, time.Now().UTC(), trace)
 			snapshot.Performance = fixturePerformance
 			persistRunSnapshot(opts.Dirs.StateRoot, &snapshot, runStarted)
+			if err := emitResult(resultPipe, &snapshot); err != nil {
+				return nil, err
+			}
 			uiServer.SetSavedRun(snapshot.Metadata.SavedRun, snapshot.Metadata.SavedRunPath)
 			runSucceeded = true
-			waitForStopSignal()
+			// Returns at once for a run that was itself stopped.
+			<-stop.Done()
 			return nil, nil
 		}
 		snapshot := buildTestSnapshot(opts, tests, lintResults, runStarted, time.Now().UTC(), trace)
 		snapshot.Performance = fixturePerformance
 		persistRunSnapshot(opts.Dirs.StateRoot, &snapshot, runStarted)
+		if err := emitResult(resultPipe, &snapshot); err != nil {
+			return nil, err
+		}
 		runSucceeded = true
 		// Release the stdout/stderr capture started at the top of runTests
 		// before printing so the details + summary show up on the terminal
@@ -673,21 +684,19 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 // holdFailedRunUI keeps a failed run's --ui dashboard up, like a passing
 // run's: it publishes the run error, marks the run done and holds (serves
 // until stopped, or detaches) so the run can be inspected and rerun. Without
-// a UI it returns at once; the run's non-zero exit is the caller's.
-func holdFailedRunUI(server *testui.Server, runErr error, hold func()) {
+// a UI, or when stop already ended (the run failed because it was stopped),
+// it returns at once; the run's non-zero exit is the caller's.
+func holdFailedRunUI(server *testui.Server, stop context.Context, runErr error, hold func()) {
 	if server == nil {
 		return
 	}
 	server.SetRunError(runErr)
 	server.MarkDone()
+	if stop.Err() != nil {
+		logger.Infof("Run stopped; not holding its UI")
+		return
+	}
 	hold()
-}
-
-// waitForStopSignal blocks until SIGINT or SIGTERM.
-func waitForStopSignal() {
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	<-sig
 }
 
 // writeUIRExport writes the run's flat results, with the coverage its go test batches profiled into
@@ -822,15 +831,10 @@ func lintWorkDirs(fallback string, startingPaths []string) []string {
 // it falls back to the plain verify.RunPushHooks path so non-UI push
 // output is unchanged.
 //
-// The pseudo-tests live in the package-level `hookTests` slice and are
-// merged into every testrunner stream update by the adapter goroutine in
-// runTests, so they stay visible once real tests start appearing.
+// The pseudo-tests live in the package-level extraTests slot and are merged
+// into every testrunner stream update by the recorder tee, so they stay
+// visible once real tests start appearing.
 func runPushHooksReportingUI(workDir string, hooks []verify.HookStep, phase string) error {
-	if uiServer == nil {
-		// Non-UI path: keep the old streaming-to-stderr behavior unchanged.
-		return verify.RunPushHooks(workDir, hooks, phase)
-	}
-
 	for _, step := range hooks {
 		if step.Run == "" {
 			continue
@@ -839,65 +843,35 @@ func runPushHooksReportingUI(workDir string, hooks []verify.HookStep, phase stri
 		if name == "" {
 			name = phase
 		}
-		logger.Infof("===== %s: %s =====", phase, name)
-
-		idx := appendRunningHookTest(phase, name, step.Run)
-		publishHookSnapshotToUI()
-
-		start := time.Now()
-		// Capture stdout/stderr into a buffer for the UI AND tee to the
-		// user's stderr so a non-UI observer (e.g. ssh push output) still
-		// sees it streaming in real time.
-		var buf bytes.Buffer
-		cmd := exec.Command("sh", "-c", step.Run)
-		cmd.Dir = workDir
-		cmd.Stdout = io.MultiWriter(&buf, os.Stderr)
-		cmd.Stderr = io.MultiWriter(&buf, os.Stderr)
-		runErr := cmd.Run()
-		finishHookTest(idx, time.Since(start), buf.String(), runErr)
-		publishHookSnapshotToUI()
-
-		if runErr != nil {
-			return fmt.Errorf("%s hook %q failed: %w", phase, name, runErr)
+		err := reportStep(phase, name, step.Run, func(out io.Writer) error {
+			cmd := exec.Command("sh", "-c", step.Run)
+			cmd.Dir, cmd.Stdout, cmd.Stderr = workDir, out, out
+			return cmd.Run()
+		})
+		if err != nil {
+			return fmt.Errorf("%s hook %q failed: %w", phase, name, err)
 		}
 	}
 	return nil
 }
 
-// appendRunningHookTest adds a hook pseudo-test to the hookTests slice in
-// the "running" (Pending) state and returns its index so the caller can
-// flip it to passed/failed when the command completes.
-func appendRunningHookTest(phase, name, run string) int {
-	hookTestsMu.Lock()
-	defer hookTestsMu.Unlock()
-	hookTests = append(hookTests, parsers.Test{
-		Name:      name,
-		Package:   "hook:" + phase,
-		Framework: parsers.Framework("hook"),
-		Command:   run,
-		Pending:   true,
-	})
-	return len(hookTests) - 1
-}
-
-// finishHookTest flips the hook at idx from Pending to Passed or Failed,
-// records its duration and captured output.
-func finishHookTest(idx int, dur time.Duration, output string, runErr error) {
-	hookTestsMu.Lock()
-	defer hookTestsMu.Unlock()
-	if idx < 0 || idx >= len(hookTests) {
-		return
+// reportStep runs one hook or prepare step, streaming its output to stderr so
+// a non-UI observer (ssh push output, a remote client) sees it live. With the
+// test UI up, the step also shows as a pseudo-test that keeps its output in
+// the live and in-flight snapshots.
+func reportStep(phase, name, command string, run func(out io.Writer) error) error {
+	logger.Infof("===== %s: %s =====", phase, name)
+	if uiServer == nil {
+		return run(os.Stderr)
 	}
-	t := &hookTests[idx]
-	t.Pending = false
-	t.Duration = dur
-	t.Stdout = output
-	if runErr != nil {
-		t.Failed = true
-		t.Message = runErr.Error()
-	} else {
-		t.Passed = true
-	}
+	idx := extraTests.appendRunningHook(phase, name, command)
+	publishHookSnapshotToUI()
+	start := time.Now()
+	var buf bytes.Buffer
+	runErr := run(io.MultiWriter(&buf, os.Stderr))
+	extraTests.finishHook(idx, time.Since(start), buf.String(), runErr)
+	publishHookSnapshotToUI()
+	return runErr
 }
 
 // printTestRunDetails writes a three-section breakdown of everything the
@@ -1103,37 +1077,6 @@ func printTestRunResults(tests []parsers.Test, opts testrunner.RunOptions, summa
 	printTestRunSummary(summary, lintResults)
 }
 
-// publishHookSnapshotToUI flushes the current hookTests slice to the UI
-// directly via SetResults. This is used before testrunner.Run starts
-// streaming (when no real tests have arrived yet) and as a last-ditch
-// flush on hook failure.
-func publishHookSnapshotToUI() {
-	if uiServer == nil {
-		return
-	}
-	hookTestsMu.Lock()
-	snapshot := make([]parsers.Test, len(hookTests))
-	copy(snapshot, hookTests)
-	hookTestsMu.Unlock()
-	uiServer.SetResults(snapshot)
-}
-
-// mergeHooksWithTests returns a new slice that puts the current hook
-// snapshot before the given testrunner batch. Called by the adapter
-// goroutine for every testrunner update so hooks stay visible after real
-// tests start streaming.
-func mergeHooksWithTests(batch []parsers.Test) []parsers.Test {
-	hookTestsMu.Lock()
-	defer hookTestsMu.Unlock()
-	if len(hookTests) == 0 {
-		return batch
-	}
-	merged := make([]parsers.Test, 0, len(hookTests)+len(batch))
-	merged = append(merged, hookTests...)
-	merged = append(merged, batch...)
-	return merged
-}
-
 // detachedUIOptions are what the detached `ui serve` child is started with:
 // its wall-clock and idle deadlines, and whether it serves the dev UI.
 type detachedUIOptions struct {
@@ -1143,23 +1086,35 @@ type detachedUIOptions struct {
 }
 
 // testUIOptions configures startTestUI: Addr is the interface to bind, and
-// Dev serves the page from the testrunner/ui Vite dev server.
+// Dev serves the page from the testrunner/ui Vite dev server. ListenerFD,
+// when set, serves the inherited socket instead of binding Addr (and leaves
+// the browser closed: the parent that bound it announces the URL); Token is
+// required on every request when set.
 type testUIOptions struct {
-	Addr   string
-	Dev    bool
-	Writer io.Writer
+	Addr       string
+	Dev        bool
+	Writer     io.Writer
+	ListenerFD int
+	Token      string
 }
 
 // startTestUI serves the test UI (testui.Listen) and opens it, returning the
 // listener so handoffDetachedUI can pass it to a detached child process.
 func startTestUI(opts testUIOptions) (*testui.Server, net.Listener, error) {
-	listen := testui.ListenOptions{Addr: opts.Addr, Title: "Test UI", Writer: opts.Writer, Open: true}
+	listen := testui.ListenOptions{Addr: opts.Addr, Title: "Test UI", Writer: opts.Writer, Open: opts.ListenerFD == 0, Token: opts.Token}
 	if opts.Dev {
 		proxy, err := devProxy(testRunnerDev, "")
 		if err != nil {
 			return nil, nil, err
 		}
 		listen.DevProxy = proxy
+	}
+	if opts.ListenerFD > 0 {
+		inherited, err := testui.InheritListener(opts.ListenerFD)
+		if err != nil {
+			return nil, nil, err
+		}
+		listen.Listener = inherited
 	}
 	srv, listener, _, err := testui.Listen(listen)
 	if err != nil {
@@ -1328,6 +1283,7 @@ func bindTestCommandFlags(cmd *cobra.Command, flags *testCommandFlags) {
 	if pr := cmd.Flags().Lookup("pr"); pr != nil {
 		pr.Usage = "PR reference (12, #12, owner/repo#12, or a PR URL); re-run only the tests that failed in that PR's gavel CI artifacts."
 	}
+	allowBareRemote(cmd)
 }
 
 // splitTestPassThroughArgs separates positional package paths from the raw

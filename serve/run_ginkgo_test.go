@@ -206,7 +206,7 @@ var _ = Describe("gavel-run", func() {
 		Expect(checkout).To(Equal(source))
 		Expect(spec.Args).To(Equal([]string{gavelPath, "test",
 			"--work-dir", spec.Dir, "--no-remote",
-			"--ui", "--ui-listener-fd", "3", "--result-fd", "4", "--no-progress",
+			"--ui", "--ui-listener-fd", "3", "--result-fd", "4", "--no-progress", "--prepare",
 			"--skip-hooks", "--framework=go", "--tags=integration", "--timeout=5m",
 			"--focus=TestA,dd", "--extra-args=-race", "--bench=.", "--failed=" + filepath.Join(filepath.Dir(spec.Dir), "failed.json"),
 			"pkg/sub", "--", "-run", "TestAdd",
@@ -237,6 +237,11 @@ var _ = Describe("gavel-run", func() {
 		Expect(err).To(MatchError(ContainSubstring("cannot store the result")))
 		Eventually(child.stopped).Should(BeClosed(), "closing the session stops the child")
 		spec, _, _ := child.recorded()
+		Expect(spec.Args).To(Equal([]string{gavelPath, "lint",
+			"--work-dir", spec.Dir, "--no-remote",
+			"--ui", "--ui-listener-fd", "3", "--result-fd", "4", "--no-progress", "--prepare",
+			"--linters=golangci-lint",
+		}), "a lint job prepares its environment but has no hooks to skip")
 		Eventually(filepath.Dir(spec.Dir)).ShouldNot(BeADirectory())
 	})
 

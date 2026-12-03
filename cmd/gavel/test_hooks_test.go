@@ -94,30 +94,23 @@ func TestRunPushHooks_EmptyRunIsSkipped(t *testing.T) {
 	require.NoError(t, verify.RunPushHooks(dir, hooks, "pre"))
 }
 
-// resetHookTestsState clears the package-level hookTests slice between
+// resetHookTestsState clears the package-level extraTests slot between
 // tests so one test's state can't leak into another. Mirrors t.Cleanup
 // for the other package globals.
 func resetHookTestsState(t *testing.T) {
 	t.Helper()
-	hookTestsMu.Lock()
-	hookTests = nil
-	hookTestsMu.Unlock()
-	t.Cleanup(func() {
-		hookTestsMu.Lock()
-		hookTests = nil
-		hookTestsMu.Unlock()
-	})
+	extraTests.reset()
+	t.Cleanup(extraTests.reset)
 }
 
 func TestAppendRunningHookTest_StartsPending(t *testing.T) {
 	resetHookTestsState(t)
-	idx := appendRunningHookTest("pre", "deps", "make deps")
+	idx := extraTests.appendRunningHook("pre", "deps", "make deps")
 	assert.Equal(t, 0, idx)
 
-	hookTestsMu.Lock()
-	defer hookTestsMu.Unlock()
-	require.Len(t, hookTests, 1)
-	ht := hookTests[0]
+	hooks := extraTests.merge(nil)
+	require.Len(t, hooks, 1)
+	ht := hooks[0]
 	assert.Equal(t, "deps", ht.Name)
 	assert.Equal(t, "hook:pre", ht.Package)
 	assert.Equal(t, "make deps", ht.Command)
@@ -128,12 +121,10 @@ func TestAppendRunningHookTest_StartsPending(t *testing.T) {
 
 func TestFinishHookTest_Success(t *testing.T) {
 	resetHookTestsState(t)
-	idx := appendRunningHookTest("pre", "deps", "make deps")
-	finishHookTest(idx, 42*time.Millisecond, "hello\n", nil)
+	idx := extraTests.appendRunningHook("pre", "deps", "make deps")
+	extraTests.finishHook(idx, 42*time.Millisecond, "hello\n", nil)
 
-	hookTestsMu.Lock()
-	defer hookTestsMu.Unlock()
-	ht := hookTests[0]
+	ht := extraTests.merge(nil)[0]
 	assert.False(t, ht.Pending)
 	assert.True(t, ht.Passed)
 	assert.False(t, ht.Failed)
@@ -144,12 +135,10 @@ func TestFinishHookTest_Success(t *testing.T) {
 
 func TestFinishHookTest_Failure(t *testing.T) {
 	resetHookTestsState(t)
-	idx := appendRunningHookTest("post", "notify", "curl webhook")
-	finishHookTest(idx, 100*time.Millisecond, "err: 500\n", fmt.Errorf("exit status 1"))
+	idx := extraTests.appendRunningHook("post", "notify", "curl webhook")
+	extraTests.finishHook(idx, 100*time.Millisecond, "err: 500\n", fmt.Errorf("exit status 1"))
 
-	hookTestsMu.Lock()
-	defer hookTestsMu.Unlock()
-	ht := hookTests[0]
+	ht := extraTests.merge(nil)[0]
 	assert.False(t, ht.Pending)
 	assert.False(t, ht.Passed)
 	assert.True(t, ht.Failed)
@@ -162,14 +151,14 @@ func TestMergeHooksWithTests_PrependsHooks(t *testing.T) {
 	// Simulate a running pre hook plus two real tests arriving from the
 	// testrunner. The merged view must put hooks first so they stay
 	// visible at the top of the UI.
-	appendRunningHookTest("pre", "deps", "make deps")
-	finishHookTest(0, time.Second, "", nil)
+	extraTests.appendRunningHook("pre", "deps", "make deps")
+	extraTests.finishHook(0, time.Second, "", nil)
 
 	batch := []parsers.Test{
 		{Name: "TestA", Package: "pkg/a", Passed: true},
 		{Name: "TestB", Package: "pkg/b", Failed: true},
 	}
-	merged := mergeHooksWithTests(batch)
+	merged := extraTests.merge(batch)
 	require.Len(t, merged, 3)
 	assert.Equal(t, "deps", merged[0].Name)
 	assert.Equal(t, "hook:pre", merged[0].Package)
@@ -180,7 +169,7 @@ func TestMergeHooksWithTests_PrependsHooks(t *testing.T) {
 func TestMergeHooksWithTests_EmptyHooksReturnsBatchUnchanged(t *testing.T) {
 	resetHookTestsState(t)
 	batch := []parsers.Test{{Name: "TestA", Passed: true}}
-	merged := mergeHooksWithTests(batch)
+	merged := extraTests.merge(batch)
 	require.Len(t, merged, 1)
 	assert.Equal(t, "TestA", merged[0].Name)
 }
