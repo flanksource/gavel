@@ -67,7 +67,8 @@ type Plan struct {
 // Inspect plans switching the primary checkout of the repository containing
 // repo to branch. It does not fetch.
 func Inspect(ctx context.Context, repo, branch string) (Plan, error) {
-	if err := gavelgit.ValidateBranchName(branch); err != nil {
+	branch, err := gavelgit.CheckedBranchName(branch)
+	if err != nil {
 		return Plan{}, fmt.Errorf("%w: %w", ErrInvalidOptions, err)
 	}
 	worktrees, err := gavelgit.ListWorktrees(repo)

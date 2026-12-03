@@ -28,7 +28,8 @@ func gitText(ctx context.Context, dir string, args ...string) (string, error) {
 }
 
 func commit(ctx context.Context, dir, ref string) (string, error) {
-	if err := gavelgit.ValidateRevision(ref); err != nil {
+	ref, err := gavelgit.CheckedRevision(ref)
+	if err != nil {
 		return "", fmt.Errorf("invalid commit reference: %w", err)
 	}
 	return gitText(ctx, dir, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
