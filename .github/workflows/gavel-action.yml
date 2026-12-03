@@ -40,7 +40,7 @@ jobs:
       - uses: ./.github/actions/setup-task
 
       - name: Install site dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
         working-directory: site
 
       - name: Install golangci-lint
