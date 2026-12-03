@@ -5,12 +5,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 
 	captainai "github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/api"
 	captaincli "github.com/flanksource/captain/pkg/cli"
+	"github.com/flanksource/gavel/github"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -37,6 +39,27 @@ var _ = Describe("todo run context catalog", func() {
 
 		Expect(recorder.Code).To(Equal(http.StatusServiceUnavailable))
 		Expect(recorder.Body.String()).To(ContainSubstring("load run providers from Captain: captain catalog unavailable"))
+	})
+
+	It("refuses a dir outside the workspace and the project catalog with 400 before reading its configuration", func() {
+		workspace, outside := GinkgoT().TempDir(), GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(outside, ".gavel.yaml"), []byte("todos:\n  run:\n    model: agent:sonnet\n"), 0o600)).To(Succeed())
+		previousAuthorize := authorizeTodoDir
+		DeferCleanup(func() { authorizeTodoDir = previousAuthorize })
+		authorizeTodoDir = func(dir string) (string, error) { return "", errors.New("no configured project contains " + dir) }
+		whoamiCalls := 0
+		runCaptainWhoami = func(captaincli.WhoamiOptions) (any, error) {
+			whoamiCalls++
+			return nil, errors.New("must not be reached")
+		}
+
+		recorder := httptest.NewRecorder()
+		server := &Server{ghOpts: github.Options{WorkDir: workspace}}
+		server.handleTodoRunContext(recorder, httptest.NewRequest(http.MethodGet, "/api/todos/run/context?dir="+url.QueryEscape(outside), nil))
+
+		Expect(recorder.Code).To(Equal(http.StatusBadRequest), recorder.Body.String())
+		Expect(recorder.Body.String()).To(ContainSubstring("is not inside " + workspace + " or a configured project"))
+		Expect(whoamiCalls).To(BeZero())
 	})
 
 	It("projects Captain adapters without making their display defaults executable", func() {

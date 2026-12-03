@@ -113,8 +113,8 @@ func (s *Server) handleTodoRunContext(w http.ResponseWriter, r *http.Request) {
 	}
 	// The lifecycle and the step defaults are read from the workspace's
 	// .gavel.yaml layers, so the dialog reflects the project the operator is
-	// looking at rather than the process's own directory. An unknown dir resolves
-	// against the cwd, matching how the CLI reads configuration.
+	// looking at rather than the process's own directory. An empty dir is the
+	// server's work dir; any other dir has to be one the dashboard can name.
 	dir := strings.TrimSpace(r.URL.Query().Get("dir"))
 	if s.hosted {
 		context, err := s.hostedRunContext(r.Context(), dir)
@@ -125,7 +125,12 @@ func (s *Server) handleTodoRunContext(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(context) //nolint:errcheck
 		return
 	}
-	context, err := todoRunContext(r.Context(), dir)
+	workDir, err := s.resolveTodoDir(dir)
+	if err != nil {
+		writeTodoError(w, http.StatusBadRequest, err)
+		return
+	}
+	context, err := todoRunContext(r.Context(), workDir)
 	if err != nil {
 		writeTodoError(w, http.StatusServiceUnavailable, fmt.Errorf("load run providers from Captain: %w", err))
 		return

@@ -166,12 +166,12 @@ func (s *Server) resolveTodoRunPayload(
 		source.Dir = payload.Dir
 	}
 	if err := validateTodoRunCardinality(len(refs)); err != nil {
-		return nil, source, nil, todoRunOptions{}, http.StatusBadRequest, err
+		return nil, todoSource{}, nil, todoRunOptions{}, http.StatusBadRequest, err
 	}
 
 	provider, source, todoList, status, err := s.loadTodoRunTargets(ctx, source, refs)
 	if err != nil {
-		return provider, source, nil, todoRunOptions{}, status, err
+		return nil, todoSource{}, nil, todoRunOptions{}, status, err
 	}
 	for _, todo := range todoList {
 		todo.MarkdownBody = todos.AbsolutizeAttachmentURLs(todo.MarkdownBody, origin)
@@ -191,19 +191,19 @@ func (s *Server) loadTodoRunTargets(
 	if strings.TrimSpace(source.Dir) == "" {
 		provider, owningSource, todo, err := s.resolveTodoReference(ctx, source, refs[0])
 		if err != nil {
-			return provider, owningSource, nil, http.StatusNotFound, err
+			return nil, todoSource{}, nil, http.StatusNotFound, err
 		}
 		return provider, owningSource, []*types.TODO{todo}, http.StatusOK, nil
 	}
 	provider, resolvedSource, err := s.todoProviderContext(ctx, source)
 	if err != nil {
-		return nil, resolvedSource, nil, http.StatusBadRequest, err
+		return nil, todoSource{}, nil, http.StatusBadRequest, err
 	}
 	todoList := make([]*types.TODO, 0, len(refs))
 	for _, ref := range refs {
 		todo, err := provider.Get(ctx, ref)
 		if err != nil {
-			return provider, resolvedSource, nil, http.StatusNotFound, err
+			return nil, todoSource{}, nil, http.StatusNotFound, err
 		}
 		todoList = append(todoList, todo)
 	}
