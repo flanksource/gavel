@@ -156,6 +156,12 @@ created from the runner image. The environment is deleted once the job exits or 
     (`GET /api/sticky-sandboxes/utilization`): how long its environment ran (its spans), how long
     runs used it and what share of the running time that is, and how many runs started in it. A
     run serve left running counts only as long as a run can live.
+  - Each sandbox's disk is measured while no run uses it, when serve looks after the sandboxes
+    each minute: `df -B1 -P /` in its environment, recorded as `sticky_sandboxes.storage_bytes`. On
+    gVisor the root filesystem is an overlay over the image, so it counts only what the sandbox
+    wrote since its environment was created; `/tmp` is a tmpfs and counts as memory. A rebuilt
+    environment is unmeasured until its next idle turn. The Sandboxes page shows each sandbox's,
+    and Usage the organization's total, what its sandboxes hold now rather than over the window.
   - Needs captain's `keepEnvironment` substrate option and its actor suspend, resume and revert
     calls, and serve's identity allowed to suspend, resume and revert actors in the atespace.
 - **Image.** Environments are created from `--substrate-template`, which is required: an image
@@ -307,8 +313,11 @@ Then run:
 
 ```sh
 GAVEL_SANDBOX_SUBSTRATE_TEST=1 GAVEL_SUBSTRATE_TOKEN_FILE=gavel.token go test ./sandbox ./pr/ui \
-  -run 'TestSubstrateExecutorAgainstACluster|TestPushChecksRunOnSubstrate|TestHostedTodoRunsOnSubstrate|TestOrgBudgetsHoldOnSubstrate|TestOrgTokenBudgetsHoldAgentRunsOnSubstrate'
+  -run 'TestSubstrateExecutorAgainstACluster|TestPushChecksRunOnSubstrate|TestHostedTodoRunsOnSubstrate|TestOrgBudgetsHoldOnSubstrate|TestOrgTokenBudgetsHoldAgentRunsOnSubstrate|TestStickySandboxStorageOnSubstrate'
 ```
+
+`TestStickySandboxStorageOnSubstrate` (`sandbox`) measures a sticky sandbox's disk with the guest's
+own `df`: 64 MiB written to its home count, 32 MiB written to `/tmp`, memory, don't.
 
 `TestOrgBudgetsHoldOnSubstrate` (`pr/ui`) holds an organization's push checks to its budgets: they
 run from its own copy of the runner template at its size (1 core, 1 GiB, read from

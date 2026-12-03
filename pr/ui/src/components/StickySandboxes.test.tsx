@@ -1,5 +1,5 @@
-// Tests the organization's sticky sandboxes panel: each sandbox with what it holds and is doing,
-// and how much it ran and was used over the last day, week and month.
+// Tests the organization's sticky sandboxes panel: each sandbox with its size, the disk it holds and
+// what it is doing, and how much it ran and was used over the last day, week and month.
 import { render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { queryTestWrapper } from './todos/queryTestWrapper';
@@ -39,7 +39,7 @@ it('shows each sandbox with how much it ran and was used in each window', async 
   stubServer(false);
   render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
 
-  expect(await screen.findByText('· 2 CPU · 4 GiB · running · ready', { exact: false })).toBeTruthy();
+  expect(await screen.findByText('· 2 CPU · 4 GiB · storage not measured yet · running · ready', { exact: false })).toBeTruthy();
   const table = await screen.findByRole('table', { name: 'Utilization of sticky sandbox cache' });
   const rows = within(table).getAllByRole('row').map(row => Array.from(row.querySelectorAll('th, td'), cell => cell.textContent));
   expect(rows).toEqual([
@@ -48,6 +48,25 @@ it('shows each sandbox with how much it ran and was used in each window', async 
     ['In use', '6h (25%)', '10h (10%)', '30m (0.5%)'],
     ['Runs', '3', '12', '1'],
   ]);
+});
+
+it('shows the disk each sandbox holds, once measured', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input) === '/api/sticky-sandboxes') {
+      return new Response(JSON.stringify({
+        canEdit: false,
+        sandboxes: [
+          { id: 's1', name: 'cache', status: 'ready', cpuMillicores: 2000, memoryBytes: 4 * 2 ** 30, storageBytes: 1.5 * 2 ** 30, running: true, busy: false, waiting: 0 },
+          { id: 's2', name: 'fresh', status: 'ready', cpuMillicores: 2000, memoryBytes: 4 * 2 ** 30, running: true, busy: false, waiting: 0 },
+        ],
+      }));
+    }
+    return new Response(JSON.stringify({ sandboxes: [] }));
+  }));
+  render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
+
+  expect(await screen.findByText('· 2 CPU · 4 GiB · 1.5 GiB stored · running · ready', { exact: false })).toBeTruthy();
+  expect(screen.getByText('· 2 CPU · 4 GiB · storage not measured yet · running · ready', { exact: false })).toBeTruthy();
 });
 
 it('shows no table for a sandbox the utilization has nothing on', async () => {

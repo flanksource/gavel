@@ -1,5 +1,5 @@
-// Tests the organization's usage page: its sandbox runs' CPU and memory, what runs now, its model
-// calls' tokens by bucket and cost, how the cost is computed, and the window it covers.
+// Tests the organization's usage page: its sandbox runs' CPU and memory, what runs now, the disk its
+// sticky sandboxes hold, its model calls' tokens by bucket and cost, and the window it covers.
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { queryTestWrapper } from './todos/queryTestWrapper';
@@ -17,6 +17,7 @@ function usage(window: string, otherCurrencyCalls = 0): UsageResponse {
       costUSD: 4.5,
       calls: 40,
       otherCurrencyCalls,
+      storageBytes: 2.5 * gib,
     },
   };
 }
@@ -46,6 +47,15 @@ it('shows the CPU and memory the organization\'s runs held, and what runs now', 
   expect(screen.getByText('12 runs')).toBeTruthy();
   expect(screen.getByText('2 running · 3 CPU · 6 GiB')).toBeTruthy();
   expect(screen.getByText(/for as long as it ran, whatever it used of it/)).toBeTruthy();
+});
+
+it('shows the disk the organization\'s sticky sandboxes hold now, and how it is measured', async () => {
+  stubServer();
+  render(<UsagePanel />, { wrapper: queryTestWrapper() });
+
+  const storage = await screen.findByRole('region', { name: 'Storage' });
+  expect(within(storage).getByText('2.5 GiB held by sticky sandboxes now')).toBeTruthy();
+  expect(within(storage).getByText(/what each wrote to disk since its environment was created/)).toBeTruthy();
 });
 
 it('shows every token bucket and which ones count', async () => {

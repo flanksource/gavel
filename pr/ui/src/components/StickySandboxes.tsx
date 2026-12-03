@@ -15,6 +15,9 @@ export interface StickySandbox {
   statusMessage?: string;
   cpuMillicores?: number;
   memoryBytes?: number;
+  // storageBytes is the disk it holds, what it wrote since its environment was created, measured
+  // while no run uses it; absent until first measured.
+  storageBytes?: number;
   running: boolean;
   busy: boolean;
   waiting: number;
@@ -72,8 +75,9 @@ export function sandboxSummary(sandbox: StickySandbox): string {
   const size = sandbox.cpuMillicores && sandbox.memoryBytes
     ? `${figure(sandbox.cpuMillicores / 1000)} CPU · ${figure(sandbox.memoryBytes / gib)} GiB`
     : 'size unknown';
+  const stored = sandbox.storageBytes === undefined ? 'storage not measured yet' : `${figure(sandbox.storageBytes / gib)} GiB stored`;
   const state = sandbox.busy ? `in use${sandbox.waiting > 0 ? `, ${sandbox.waiting} waiting` : ''}` : sandbox.status;
-  return `${size} · ${sandbox.running ? 'running' : 'not running'} · ${state}`;
+  return `${size} · ${stored} · ${sandbox.running ? 'running' : 'not running'} · ${state}`;
 }
 
 // UtilizationTable shows how much a sandbox ran and was used in each window.

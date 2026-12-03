@@ -90,3 +90,29 @@ func TestOrgUsageCountsTheTokensAndCostOfItsModelCalls(t *testing.T) {
 	assert.Equal(t, 1, usage.OtherCurrencyCalls)
 	assert.WithinDuration(t, since, usage.Since, time.Second)
 }
+
+func TestOrgUsageCountsTheDiskItsStickySandboxesHoldNow(t *testing.T) {
+	db := openDB(t)
+	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
+	beta := addOrg(t, db, issuer, "org_beta", "beta", "Beta")
+	gib := int64(1 << 30)
+	sandbox := func(org uuid.UUID, name string, storage *int64, status string) {
+		id := uuid.New()
+		var deleted *time.Time
+		if status == "deleted" {
+			deleted = at(time.Now())
+		}
+		require.NoError(t, db.Exec(`INSERT INTO sticky_sandboxes (id, org_id, name, environment, status, storage_bytes, storage_measured_at, deleted_at)
+			VALUES (?, ?, ?, ?, ?, ?, now(), ?)`, id, org, name, "gavel-sandbox-"+id.String(), status, storage, deleted).Error)
+	}
+	sandbox(alpha, "cache", n(3*gib), "ready")
+	sandbox(alpha, "builds", n(gib), "ready")
+	// Not counted: one not measured yet, one deleted, and another organization's.
+	sandbox(alpha, "fresh", nil, "creating")
+	sandbox(alpha, "gone", n(5*gib), "deleted")
+	sandbox(beta, "cache", n(7*gib), "ready")
+
+	usage, err := platform.Store{DB: db, Issuer: issuer}.OrgUsage(t.Context(), alpha, time.Now().Add(-time.Hour), time.Hour)
+	require.NoError(t, err)
+	assert.Equal(t, 4*gib, usage.StorageBytes)
+}

@@ -1,5 +1,5 @@
 // Shows the organization what it used in a window: the CPU and memory its sandbox runs held, what
-// runs now, and its model calls' tokens by kind and cost. Shown as a page in Clerk's organization profile.
+// runs now, the disk its sticky sandboxes hold, and its model calls' tokens by kind and cost. Shown as a page in Clerk's organization profile.
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchJSON, queryKeys } from '../query';
@@ -21,6 +21,7 @@ export interface Usage {
   costUSD: number;
   calls: number;
   otherCurrencyCalls: number;
+  storageBytes: number;
 }
 
 export interface UsageResponse {
@@ -64,6 +65,7 @@ export function UsagePanel() {
         </select>
       </label>
       {data && <Compute usage={data} />}
+      {data && <Storage usage={data} />}
       {data && <ModelCalls usage={data} />}
       {usage.error && <p role="alert" className="text-destructive">{errorText(usage.error)}</p>}
     </div>
@@ -93,6 +95,20 @@ function Compute({ usage }: { usage: Usage }) {
         Each run counts the CPU and memory its sandbox environment was given, for as long as it ran, whatever it used of it:
         an hour at 2 CPU is 2 core-hours. A sticky sandbox counts its size for as long as it runs, whether or not a run uses
         it, and the runs in it count nothing of their own.
+      </p>
+    </section>
+  );
+}
+
+function Storage({ usage }: { usage: Usage }) {
+  return (
+    <section aria-labelledby="usage-storage" className="flex flex-col gap-1">
+      <h3 id="usage-storage" className="font-medium">Storage</h3>
+      <div>{`${figure(usage.storageBytes / gib)} GiB held by sticky sandboxes now`}</div>
+      <p className="text-xs text-muted-foreground">
+        Measured on each sticky sandbox while no run uses it: what each wrote to disk since its environment was created.
+        Unlike the rest of this page, it is what they hold now, whatever the window. A run's own sandbox is deleted when the
+        run ends, so it holds none, and /tmp is memory, not disk.
       </p>
     </section>
   );
