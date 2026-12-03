@@ -19,8 +19,8 @@ catalog:
   "solid-js": ^1.9.12
   "@flanksource/facet": 0.1.81
   # Published tarballs, as pr/ui installs clicky-ui: CI has no sibling checkouts.
-  '@flanksource/clicky-ui': 0.3.74
-  '@flanksource/page-runtime': 0.1.7
+  '@flanksource/clicky-ui': 0.3.91
+  '@flanksource/page-runtime': 0.1.18
   "@mdx-js/mdx": ^3.1.1
   "@tailwindcss/node": ^4.3.3
   "@tailwindcss/oxide": ^4.3.3
@@ -151,11 +151,11 @@ packageExtensions:
         optional: true
 
 minimumReleaseAgeExclude:
-  - '@flanksource/clicky-ui@0.3.74'
+  - '@flanksource/clicky-ui@0.3.91'
   - '@flanksource/facet-runtime-darwin-arm64@0.1.81'
   - '@flanksource/facet-runtime-linux-arm64-glibc@0.1.81'
   - '@flanksource/facet-runtime-linux-arm64-musl@0.1.81'
   - '@flanksource/facet-runtime-linux-x64-glibc@0.1.81'
   - '@flanksource/facet-runtime-linux-x64-musl@0.1.81'
   - '@flanksource/facet@0.1.81'
-  - '@flanksource/page-runtime@0.1.7'
+  - '@flanksource/page-runtime@0.1.18'
