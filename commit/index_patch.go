@@ -89,7 +89,7 @@ func IndexPatchFile(workDir, id string) (string, error) {
 func QueuedIndexPatchFile(workDir, file string) (string, error) {
 	id, ok := strings.CutSuffix(filepath.Base(file), ".patch")
 	if !ok {
-		return "", fmt.Errorf("index patch %q is not a .patch file", file)
+		return "", fmt.Errorf("index patch %q is not a commit queue snapshot of %s: not a .patch file", file, workDir)
 	}
 	expected, err := IndexPatchFile(workDir, id)
 	if err != nil {
