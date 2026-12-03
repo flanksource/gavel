@@ -35,6 +35,7 @@ var _ = Describe("project branch delete", func() {
 	})
 
 	It("refuses to delete the branch the main checkout has out", func() {
+		pgGit(f.repo, "checkout", "-q", "solo")
 		response := serveProjectGit(server, http.MethodGet, "/api/projects/acme/branch/delete?branch=solo", nil)
 		Expect(response.Code).To(Equal(http.StatusBadRequest), response.Body.String())
 	})
