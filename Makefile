@@ -5,7 +5,7 @@ GOBIN := $(shell if command -v go >/dev/null 2>&1; then gobin=$$(go env GOBIN); 
 TASK := PATH="$(if $(GOBIN),$(GOBIN):)$(PATH)" task
 UI_DIRS := testrunner/ui pr/ui editor/ui
 
-.PHONY: build lint test install restart fmt tidy clean all ensure-task deps runner-image extension
+.PHONY: build build-cross lint test install restart fmt tidy clean all ensure-task deps runner-image extension
 
 extension:
 	$(MAKE) -C extension build
@@ -30,6 +30,12 @@ deps: ensure-task
 
 build: deps
 	@$(TASK) build
+
+# Cross-compile .bin/gavel_<GOOS>_<GOARCH>: make build-cross GOOS=linux GOARCH=arm64
+build-cross: deps
+	@test -n "$(GOOS)" || { echo "build-cross: GOOS is required (e.g. make build-cross GOOS=linux GOARCH=amd64)"; exit 1; }
+	@test -n "$(GOARCH)" || { echo "build-cross: GOARCH is required (e.g. make build-cross GOOS=linux GOARCH=amd64)"; exit 1; }
+	@$(TASK) build:cross GOOS=$(GOOS) GOARCH=$(GOARCH)
 
 RUNNER_IMAGE ?= gavel-runner:dev
 

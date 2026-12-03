@@ -96,7 +96,11 @@ type systemStatusReport struct {
 }
 
 func runSystemStatus(opts SystemStatusOptions) (any, error) {
-	installed, err := service.IsInstalled()
+	spec, err := service.SystemSpec()
+	if err != nil {
+		return nil, err
+	}
+	installed, err := service.IsInstalled(spec)
 	if err != nil {
 		return nil, err
 	}
