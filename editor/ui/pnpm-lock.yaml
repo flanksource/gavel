@@ -10,8 +10,8 @@ catalogs:
       specifier: 0.3.74
       version: 0.3.74
     '@flanksource/facet':
-      specifier: 0.1.80
-      version: 0.1.80
+      specifier: 0.1.81
+      version: 0.1.81
     '@flanksource/page-runtime':
       specifier: 0.1.7
       version: 0.1.7
@@ -67,7 +67,7 @@ importers:
         version: 0.3.74(@ai-sdk/react@3.0.326(react@19.3.1)(zod@4.6.7))(@babel/core@7.29.13(supports-color@8.1.1))(@babel/template@7.29.7)(@mdxeditor/editor@4.5.0(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@8.1.1)(typescript@5.9.3)(yjs@13.6.33))(@shikijs/langs@1.29.2)(@shikijs/themes@1.29.2)(@shikijs/transformers@1.29.2)(@tanstack/react-query@5.106.1(@types/react@19.3.0)(react@19.3.1))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(ai@6.0.323(zod@4.6.7))(marked@15.0.12)(monaco-editor@0.48.0)(react-dom@19.3.1(react@19.3.1))(react-rnd@10.5.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(recharts@3.10.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1))(shiki@1.29.2)(streamdown@2.7.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@8.1.1))(tailwindcss@4.3.4)(yjs@13.6.33)
       '@flanksource/facet':
         specifier: 'catalog:'
-        version: 0.1.80(547db5511e7f31184788ce22f70e8772)
+        version: 0.1.81(547db5511e7f31184788ce22f70e8772)
       '@flanksource/page-runtime':
         specifier: 'catalog:'
         version: 0.1.7(400662904be289462d5f80a31c7183ca)
@@ -543,40 +543,40 @@ packages:
       streamdown:
         optional: true
 
-  '@flanksource/facet-runtime-darwin-arm64@0.1.80':
-    resolution: {integrity: sha512-p/YpcvihrkUgyfslk3/zcwY7M04ZB0wS+kI9SQNu7DzoHSgsLtL07rl9VvbhQSjLiY0QzQ3qKqd5LbHLKvxCOA==}
+  '@flanksource/facet-runtime-darwin-arm64@0.1.81':
+    resolution: {integrity: sha512-V61kbEAucARA9eSSfFTo7m8jDi0s7uxzbFgW9F3uul6u/zyl+RJC86cfdodgcqQFqvsveFW2bHKUSmWHJGhCOw==}
     cpu: [arm64]
     os: [darwin]
 
-  '@flanksource/facet-runtime-linux-arm64-glibc@0.1.80':
-    resolution: {integrity: sha512-WcgkBM6VYeQDpwEUD+z9d0oNSOBZS7/NqOMVFhKjUcL/yIZIDWOcsRG0Sr3f+SXx7n9JYzZzdX97Z1EDT6Hq6w==}
+  '@flanksource/facet-runtime-linux-arm64-glibc@0.1.81':
+    resolution: {integrity: sha512-h9pcB8jGDhb8iThAcE5nLCoX4l537JfCScmgOAoFezKVJXj7LV+9t47in94g+7AsSP3BV250seZ9CR6LLtKkyA==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@flanksource/facet-runtime-linux-arm64-musl@0.1.80':
-    resolution: {integrity: sha512-dz+KbuBPinzGhDEXpzBvCey8gigA8/8MdspCB5TLvg2UtCdhFKeg+8es4JF5G2QnA1hpZ62CkkR1/8NWvnkCug==}
+  '@flanksource/facet-runtime-linux-arm64-musl@0.1.81':
+    resolution: {integrity: sha512-4Q1xZzziZWQbIv0QwaSaUZoYLADTLCbQgGfIp+CbA02Tx18fbNzAM/4EU/c2H7xGWPIPIGmpDfdbYeVDlSjJSg==}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@flanksource/facet-runtime-linux-x64-glibc@0.1.80':
-    resolution: {integrity: sha512-SO4ci0pOmm+KkHm6GHJdQnCjgJtyVCuECrnQzPV2+EMkofVQM80ZfRNHw2BFUL77lOf7n6ATptB8dagzXxgr6g==}
+  '@flanksource/facet-runtime-linux-x64-glibc@0.1.81':
+    resolution: {integrity: sha512-AUk4TMFdxQ/igCtYDnZDfWEenK3+ojiHLkAZjNtU0TqdABcZJaeYabrGIQPuOh8tH1Ir2+QVoeaTsivizTBmXQ==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@flanksource/facet-runtime-linux-x64-musl@0.1.80':
-    resolution: {integrity: sha512-qpj2Kg0EqFmxOlP8fRSR0kaPUrhWOPVOv1ogaYoLKlTnwaLLLlUdFlMlhPkq0dhe5kTsNZQ97stGi6GdCksNVg==}
+  '@flanksource/facet-runtime-linux-x64-musl@0.1.81':
+    resolution: {integrity: sha512-9GuL5qTyHj6Lnk6WdQRao8YYgpu1bzVDxMUj9mQTLHxPLoeDRyvsfDen4E3OFb0vVF4IMJCnnHsFChnaENhKfA==}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@flanksource/facet@0.1.80':
-    resolution: {integrity: sha512-4KiOpuRcfgXcdtm2/r1sf/YjZ2R0WBTfgjflkE3HYOcf7DLFV+hWNY5770opJ09oiXSH4tB8kg4fKae1pao5HA==}
+  '@flanksource/facet@0.1.81':
+    resolution: {integrity: sha512-thQ201auMKbPg5oGiGzYPlFw4WH3n9aAvX6WjMJ/XKBASeeQjc9XCSw3JW0q0lEE4A3HhU6/c8gKFDoVfe7BvQ==}
     engines: {node: '>=24'}
     peerDependencies:
-      '@flanksource/clicky-ui': 0.3.74
+      '@flanksource/clicky-ui': ^0.3.82
       '@flanksource/page-runtime': ^0.1.0
       '@tanstack/react-query': ^5.66.8
       jotai: ^2.20.1
@@ -4070,22 +4070,22 @@ snapshots:
       - '@babel/template'
       - yjs
 
-  '@flanksource/facet-runtime-darwin-arm64@0.1.80':
+  '@flanksource/facet-runtime-darwin-arm64@0.1.81':
     optional: true
 
-  '@flanksource/facet-runtime-linux-arm64-glibc@0.1.80':
+  '@flanksource/facet-runtime-linux-arm64-glibc@0.1.81':
     optional: true
 
-  '@flanksource/facet-runtime-linux-arm64-musl@0.1.80':
+  '@flanksource/facet-runtime-linux-arm64-musl@0.1.81':
     optional: true
 
-  '@flanksource/facet-runtime-linux-x64-glibc@0.1.80':
+  '@flanksource/facet-runtime-linux-x64-glibc@0.1.81':
     optional: true
 
-  '@flanksource/facet-runtime-linux-x64-musl@0.1.80':
+  '@flanksource/facet-runtime-linux-x64-musl@0.1.81':
     optional: true
 
-  '@flanksource/facet@0.1.80(547db5511e7f31184788ce22f70e8772)':
+  '@flanksource/facet@0.1.81(547db5511e7f31184788ce22f70e8772)':
     dependencies:
       '@codemirror/autocomplete': 6.20.4
       '@codemirror/commands': 6.11.1
@@ -4133,11 +4133,11 @@ snapshots:
       tailwind-merge: 2.6.2
       yaml: 2.9.1
     optionalDependencies:
-      '@flanksource/facet-runtime-darwin-arm64': 0.1.80
-      '@flanksource/facet-runtime-linux-arm64-glibc': 0.1.80
-      '@flanksource/facet-runtime-linux-arm64-musl': 0.1.80
-      '@flanksource/facet-runtime-linux-x64-glibc': 0.1.80
-      '@flanksource/facet-runtime-linux-x64-musl': 0.1.80
+      '@flanksource/facet-runtime-darwin-arm64': 0.1.81
+      '@flanksource/facet-runtime-linux-arm64-glibc': 0.1.81
+      '@flanksource/facet-runtime-linux-arm64-musl': 0.1.81
+      '@flanksource/facet-runtime-linux-x64-glibc': 0.1.81
+      '@flanksource/facet-runtime-linux-x64-musl': 0.1.81
       '@flanksource/page-runtime': 0.1.7(400662904be289462d5f80a31c7183ca)
     transitivePeerDependencies:
       - '@types/react'
