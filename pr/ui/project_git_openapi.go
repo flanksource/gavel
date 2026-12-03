@@ -34,10 +34,22 @@ func jsonRequestBody(schema string) map[string]any {
 func projectGitOpenAPIPaths() map[string]any {
 	summary := projectLifecycleOp("projects_git_summary", "Get every project's unmerged line counts, worktrees, unmerged branches and branches with uncommitted files", "200", "ProjectGitSummaries")
 	delete(summary, "parameters")
+	merge := projectLifecycleOp("projects_branch_merge", "Merge a branch with autostash, then remove its worktree and branch", "200", "ProjectBranchMergeResponse", jsonRequestBody("ProjectBranchMergeRequest"))
+	merge["responses"].(map[string]any)["409"] = map[string]any{
+		"description": "Merge refused or aborted",
+		"content":     map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/ProjectBranchMergeError"}}},
+	}
 	return map[string]any{
 		"/api/projects/git-summary": map[string]any{"get": summary},
 		"/api/projects/{name}/git": map[string]any{
 			"get": projectLifecycleOp("projects_git", "Get a project's worktrees and unmerged branches", "200", "ProjectGit"),
+		},
+		"/api/projects/{name}/commits": map[string]any{
+			"get": projectLifecycleOp("projects_commits", "List the newest commits of a checkout's HEAD", "200", "ProjectCommits", map[string]any{"parameters": append(nameParam()["parameters"].([]any), worktreeParam(), map[string]any{
+				"name": "limit", "in": "query", "required": false,
+				"description": "How many commits to list, newest first; 1 to 500, default 50",
+				"schema":      map[string]any{"type": "integer", "minimum": 1, "maximum": maxProjectCommitLimit},
+			})}),
 		},
 		"/api/projects/{name}/branch/files": map[string]any{
 			"get": projectLifecycleOp("projects_branch_files", "List the files a branch changed since it forked from base", "200", "ProjectBranchFiles", branchQueryParams(false)),
@@ -46,10 +58,21 @@ func projectGitOpenAPIPaths() map[string]any {
 			"get": projectLifecycleOp("projects_branch_diff", "Get a branch's diff since it forked from base", "200", "ProjectBranchDiff", branchQueryParams(true)),
 		},
 		"/api/projects/{name}/branch/merge": map[string]any{
-			"post": projectLifecycleOp("projects_branch_merge", "Merge a branch into the base branch, then remove its worktree and branch", "200", "ProjectBranchMergeResponse", jsonRequestBody("ProjectBranchMergeRequest")),
+			"post": merge,
+		},
+		"/api/projects/{name}/branch/merge/prepare": map[string]any{
+			"post": projectLifecycleOp("projects_branch_merge_prepare", "Prepare the source worktree for an AI merge", "200", "PreparedBranchAIMerge", jsonRequestBody("PrepareBranchAIMergeRequest")),
 		},
 		"/api/projects/{name}/branch/pr": map[string]any{
 			"post": projectLifecycleOp("projects_branch_pr", "Open a pull request carrying a branch's commits", "200", "ProjectBranchPRResponse", jsonRequestBody("ProjectBranchPRRequest")),
+		},
+		"/api/projects/{name}/branch/rebase": map[string]any{
+			"get":  projectLifecycleOp("projects_branch_rebase_context", "Get rebase targets and a worktree's recoverable operation", "200", "ProjectRebaseContext", map[string]any{"parameters": append(nameParam()["parameters"].([]any), worktreeParam())}),
+			"post": projectLifecycleOp("projects_branch_rebase", "Rebase a checked-out branch and restore its saved local edits", "200", "ProjectRebaseOperation", jsonRequestBody("ProjectRebaseRequest")),
+		},
+		"/api/projects/{name}/branch/delete": projectBranchDeleteOpenAPIPath(),
+		"/api/projects/{name}/branch/rebase/abort": map[string]any{
+			"post": projectLifecycleOp("projects_branch_rebase_abort", "Abort an owned rebase and restore its saved local edits", "200", "ProjectRebaseOperation", jsonRequestBody("ProjectRebaseRequest")),
 		},
 		"/api/git/stream": map[string]any{"get": map[string]any{
 			"operationId": "git_stream",
@@ -95,18 +118,25 @@ func projectGitOpenAPISchemas() map[string]any {
 		"worktree": typed("string"), "diff": diffStat, "lastCommitAt": dateTime,
 	})
 	summary := objectSchema([]string{"name", "base", "adds", "dels", "worktrees", "branches", "uncommittedBranches"}, map[string]any{
-		"name": typed("string"), "base": typed("string"), "adds": typed("integer"), "dels": typed("integer"),
+		"name": typed("string"), "base": typed("string"),
+		"adds":      map[string]any{"type": "integer", "description": "Lines added by the primary checkout's uncommitted changes"},
+		"dels":      map[string]any{"type": "integer", "description": "Lines removed by the primary checkout's uncommitted changes"},
 		"worktrees": map[string]any{"type": "integer", "description": "Linked worktrees, the primary checkout excluded"},
 		"branches":  typed("integer"), "error": typed("string"),
 		"uncommittedBranches": map[string]any{"type": "integer", "minimum": 0, "description": "Distinct named branches with uncommitted files in live worktrees, including the primary checkout and base branch; detached and prunable worktrees excluded"},
+		"branch":              map[string]any{"type": "string", "description": "The primary checkout's current branch"},
+		"lastActivityAt":      map[string]any{"type": "string", "format": "date-time", "description": "Newest commit or uncommitted edit across the live worktrees; absent when none is dated"},
 	})
-	return map[string]any{
+	schemas := map[string]any{
 		"ProjectGitSummaries": map[string]any{"type": "array", "items": summary},
-		"ProjectGit": objectSchema([]string{"base", "baseSha", "currentBranch", "baseCheckedOut", "worktrees", "branches", "computedAt", "generation"}, map[string]any{
+		"ProjectGit": objectSchema([]string{"base", "baseSha", "currentBranch", "baseCheckedOut", "upstreamAhead", "upstreamBehind", "worktrees", "branches", "computedAt", "generation"}, map[string]any{
 			"base": typed("string"), "baseSha": typed("string"), "currentBranch": typed("string"), "baseCheckedOut": typed("boolean"),
-			"worktrees":  map[string]any{"type": "array", "items": worktree},
-			"branches":   map[string]any{"type": "array", "items": branch},
-			"computedAt": dateTime, "generation": typed("integer"), "error": typed("string"),
+			"upstream":       map[string]any{"type": "string", "description": "Ref the primary checkout tracks (e.g. origin/main); absent when it tracks none"},
+			"upstreamAhead":  map[string]any{"type": "integer", "description": "Primary checkout commits not in its upstream"},
+			"upstreamBehind": map[string]any{"type": "integer", "description": "Upstream commits not in the primary checkout"},
+			"worktrees":      map[string]any{"type": "array", "items": worktree},
+			"branches":       map[string]any{"type": "array", "items": branch},
+			"computedAt":     dateTime, "generation": typed("integer"), "error": typed("string"),
 		}),
 		"ProjectGitGenerations": map[string]any{"type": "object", "additionalProperties": typed("integer")},
 		"GitFocusRequest": objectSchema([]string{"project"}, map[string]any{
@@ -116,6 +146,10 @@ func projectGitOpenAPISchemas() map[string]any {
 				"description": "Absolute path of one of the project's git worktrees; defaults to the project directory",
 			},
 		}),
+		"ProjectCommits": map[string]any{"type": "array", "items": objectSchema([]string{"hash", "subject", "authorName", "authorEmail", "authorDate"}, map[string]any{
+			"hash": typed("string"), "subject": typed("string"), "body": typed("string"),
+			"authorName": typed("string"), "authorEmail": typed("string"), "authorDate": map[string]any{"type": "string", "format": "date-time"},
+		})},
 		"ProjectBranchFiles": objectSchema([]string{"hash", "files"}, map[string]any{
 			"hash": typed("string"), "base": typed("string"), "files": map[string]any{"type": "array", "items": typed("object")},
 		}),
@@ -125,10 +159,23 @@ func projectGitOpenAPISchemas() map[string]any {
 		"ProjectBranchMergeRequest": objectSchema([]string{"branch", "mode"}, map[string]any{
 			"branch": typed("string"), "mode": map[string]any{"type": "string", "enum": []string{"squash", "incremental"}},
 			"message": map[string]any{"type": "string", "description": "Squash commit message; generated from the branch's commits when empty"},
+			"target":  map[string]any{"type": "string", "description": "Local branch to land onto; defaults to the base branch in the primary checkout. Any other target must be checked out in one of the project's checkouts"},
 		}),
 		"ProjectBranchMergeResponse": objectSchema([]string{"targetBranch", "landedSha", "mode", "commits", "worktreeRemoved", "branchDeleted"}, map[string]any{
 			"targetBranch": typed("string"), "landedSha": typed("string"), "mode": typed("string"), "commits": typed("integer"),
 			"worktreeRemoved": typed("boolean"), "branchDeleted": typed("boolean"),
+		}),
+		"ProjectBranchMergeError": objectSchema([]string{"error"}, map[string]any{
+			"error":     typed("string"),
+			"aborted":   map[string]any{"type": "boolean", "description": "The attempted merge was rolled back and saved local changes were restored"},
+			"conflicts": map[string]any{"type": "array", "items": typed("string")},
+		}),
+		"PrepareBranchAIMergeRequest": objectSchema([]string{"branch", "target", "source"}, map[string]any{
+			"branch": typed("string"), "target": typed("string"),
+			"source": map[string]any{"type": "string", "enum": []string{"existing", "new"}},
+		}),
+		"PreparedBranchAIMerge": objectSchema([]string{"repo", "worktree", "executable"}, map[string]any{
+			"repo": typed("string"), "worktree": typed("string"), "executable": typed("string"),
 		}),
 		"ProjectBranchPRRequest": objectSchema([]string{"branch"}, map[string]any{
 			"branch": typed("string"), "draft": typed("boolean"),
@@ -137,4 +184,11 @@ func projectGitOpenAPISchemas() map[string]any {
 			"number": typed("integer"), "url": typed("string"), "topicBranch": typed("string"),
 		}),
 	}
+	for name, schema := range projectRebaseOpenAPISchemas() {
+		schemas[name] = schema
+	}
+	for name, schema := range projectBranchDeleteOpenAPISchemas() {
+		schemas[name] = schema
+	}
+	return schemas
 }

@@ -13,7 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/gavel/projects"
+
 	clickytask "github.com/flanksource/clicky/task"
+	"github.com/flanksource/gavel/commit"
 	gavelctx "github.com/flanksource/gavel/context"
 	"github.com/flanksource/gavel/git/gitstate"
 	. "github.com/onsi/ginkgo/v2"
@@ -75,10 +78,8 @@ func newProjectGitFixture() *projectGitFixture {
 	f.soloHead = pgCommit(f.repo, "README.md", "HELLO\n", "fix: shout hello")
 	pgGit(f.repo, "checkout", "-q", "main")
 
-	originalProjectsPath := projectsPath
-	projectsPath = filepath.Join(GinkgoT().TempDir(), "projects.json")
-	DeferCleanup(func() { projectsPath = originalProjectsPath })
-	Expect(SaveProjects([]Project{{Name: "acme", Dir: f.repo}})).To(Succeed())
+	useProjectsFile(filepath.Join(GinkgoT().TempDir(), "projects.json"))
+	Expect(seedProjects([]projects.Project{{Name: "acme", Dir: f.repo}})).To(Succeed())
 	return f
 }
 
@@ -148,7 +149,7 @@ var _ = Describe("project git", func() {
 
 		It("counts only the primary checkout's uncommitted lines, isolating a failing project", func() {
 			Expect(os.WriteFile(filepath.Join(f.repo, "README.md"), []byte("hello\nworld\n"), 0o644)).To(Succeed())
-			Expect(SaveProjects([]Project{{Name: "acme", Dir: f.repo}, {Name: "broken", Dir: GinkgoT().TempDir()}})).To(Succeed())
+			Expect(seedProjects([]projects.Project{{Name: "acme", Dir: f.repo}, {Name: "broken", Dir: GinkgoT().TempDir()}})).To(Succeed())
 
 			recorder := serveProjectGit(server, http.MethodGet, "/api/projects/git-summary", nil)
 
@@ -186,6 +187,7 @@ var _ = Describe("project git", func() {
 				paths = append(paths, wt.Path)
 			}
 			Expect(paths).To(Equal([]string{f.repo, f.worktree}))
+			Expect([]any{state.Upstream, state.UpstreamAhead, state.UpstreamBehind}).To(Equal([]any{"origin/main", 0, 0}))
 		})
 	})
 
@@ -272,17 +274,21 @@ var _ = Describe("project git", func() {
 		)
 
 		It("queues a worktree commit in the worktree, on its own queue, and replays it there on retry", func() {
-			project, err := GetProject("acme")
+			project, err := getProject(context.Background(), "acme")
 			Expect(err).NotTo(HaveOccurred())
+			runDiffGit(f.worktree, "add", "b.txt")
 
 			queued, err := server.commitQueueActionArgs(project, projectActionRequest{
 				Action: projectActionCommit, Files: []string{"b.txt"}, Worktree: f.worktree,
 			})
 
 			Expect(err).NotTo(HaveOccurred())
+			worktreeGitDir := strings.TrimSpace(gitText(f.worktree, "rev-parse", "--absolute-git-dir"))
+			Expect(queued.indexPatch).To(HavePrefix(filepath.Join(worktreeGitDir, "gavel", "commit-queue") + string(filepath.Separator)))
 			Expect(queued).To(Equal(commitQueueRequest{
 				action: projectActionCommit, files: []string{"b.txt"}, worktree: f.worktree, workDir: f.worktree,
-				args: []string{"commit", "--work-dir", f.worktree, "--precommit=fail", "b.txt"},
+				args:       []string{"commit", "--work-dir", f.worktree, "--index-patch", queued.indexPatch},
+				indexPatch: queued.indexPatch, snapshot: []string{"b.txt"},
 			}))
 			worktreeQueue, primaryQueue := server.projectCommitQueue(project, f.worktree), server.projectCommitQueue(project, f.repo)
 			Expect(worktreeQueue).NotTo(BeIdenticalTo(primaryQueue))
@@ -294,6 +300,30 @@ var _ = Describe("project git", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(retried).To(Equal([]projectActionRequest{{Action: projectActionCommit, Files: []string{"b.txt"}, Worktree: f.worktree}}))
 		})
+
+		DescribeTable("refuses a retried staged snapshot outside the worktree's commit queue", func(indexPatch func() string) {
+			project, err := getProject(context.Background(), "acme")
+			Expect(err).NotTo(HaveOccurred())
+			runDiffGit(f.worktree, "add", "b.txt")
+
+			_, err = server.commitQueueActionArgs(project, projectActionRequest{
+				Action: projectActionCommit, Files: []string{"b.txt"}, Worktree: f.worktree, indexPatch: indexPatch(),
+			})
+
+			Expect(err).To(MatchError(ContainSubstring("is not a commit queue snapshot")))
+		},
+			Entry("a file elsewhere", func() string { return filepath.Join(f.worktree, "b.txt") }),
+			Entry("the primary checkout's queue", func() string {
+				patch, err := commit.IndexPatchFile(f.repo, "other")
+				Expect(err).NotTo(HaveOccurred())
+				return patch
+			}),
+			Entry("a traversal out of the queue", func() string {
+				patch, err := commit.IndexPatchFile(f.worktree, "other")
+				Expect(err).NotTo(HaveOccurred())
+				return filepath.Join(filepath.Dir(patch), "..", "..", "config.patch")
+			}),
+		)
 	})
 
 	Describe("branch review", func() {
