@@ -20,6 +20,7 @@ var _ = Describe("dashboard browser startup", func() {
 		dir := GinkgoT().TempDir()
 		called := filepath.Join(dir, "browser-url")
 		GinkgoT().Setenv("GAVEL_BROWSER_CALLED", called)
+		GinkgoT().Setenv(testui.NoBrowserEnv, "0")
 		GinkgoT().Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 		// A test binary never launches a browser unless GAVEL_NO_BROWSER is "0".
 		GinkgoT().Setenv(testui.NoBrowserEnv, "0")
