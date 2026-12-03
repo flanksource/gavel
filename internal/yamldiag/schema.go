@@ -7,38 +7,47 @@ import (
 	"strings"
 
 	"github.com/flanksource/gavel/models"
-	"github.com/santhosh-tekuri/jsonschema/v6"
-	"github.com/santhosh-tekuri/jsonschema/v6/kind"
+	"github.com/flanksource/gavel/third_party/jsonschema"
+	"github.com/flanksource/gavel/third_party/jsonschema/kind"
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
 	"gopkg.in/yaml.v3"
 )
 
-// Violations resolves schema leaves against the authored document, not decoded JSON.
+// Violations resolves schema leaves against the authored document, not decoded JSON. A refused property name is its
+// own leaf, at the refused key: its causes judge the name as a string, located at the name, not in the document.
 func Violations(path string, data []byte, node *yaml.Node, offset int, invalid *jsonschema.ValidationError) []models.Violation {
 	var out []models.Violation
-	if len(invalid.Causes) > 0 {
+	refused, isName := invalid.ErrorKind.(*kind.PropertyNames)
+	if len(invalid.Causes) > 0 && !isName {
 		for _, cause := range invalid.Causes {
 			out = append(out, Violations(path, data, node, offset, cause)...)
 		}
 		return out
 	}
 	locations := [][]string{invalid.InstanceLocation}
-	if extra, ok := invalid.ErrorKind.(*kind.AdditionalProperties); ok {
+	extra, isExtra := invalid.ErrorKind.(*kind.AdditionalProperties)
+	if isExtra {
 		locations = nil
 		for _, property := range slices.Sorted(slices.Values(extra.Properties)) {
 			locations = append(locations, append(slices.Clone(invalid.InstanceLocation), property))
 		}
 	}
+	if isName {
+		locations = [][]string{append(slices.Clone(invalid.InstanceLocation), refused.Property)}
+	}
+	printer := message.NewPrinter(language.English)
 	for _, location := range locations {
-		_, key := invalid.ErrorKind.(*kind.AdditionalProperties)
-		source := SourceNode(node, location, key)
+		source := SourceNode(node, location, isExtra || isName)
 		line, column := max(1, source.Line)+offset, max(1, source.Column)
 		pointer := ""
 		for _, part := range location {
 			pointer += "/" + strings.ReplaceAll(strings.ReplaceAll(part, "~", "~0"), "/", "~1")
 		}
-		text := invalid.ErrorKind.LocalizedString(message.NewPrinter(language.English))
+		text := invalid.ErrorKind.LocalizedString(printer)
+		if isName {
+			text = fmt.Sprintf("%s: %s", text, strings.Join(leafMessages(invalid.Causes, printer), "; "))
+		}
 		if pointer != "" {
 			text = fmt.Sprintf("%s: %s", pointer, text)
 		}
@@ -50,6 +59,18 @@ func Violations(path string, data []byte, node *yaml.Node, offset int, invalid *
 		v.Excerpt.StartLine += offset
 		v.Excerpt.Line += offset
 		out = append(out, v)
+	}
+	return out
+}
+
+func leafMessages(causes []*jsonschema.ValidationError, printer *message.Printer) []string {
+	var out []string
+	for _, cause := range causes {
+		if len(cause.Causes) > 0 {
+			out = append(out, leafMessages(cause.Causes, printer)...)
+		} else {
+			out = append(out, cause.ErrorKind.LocalizedString(printer))
+		}
 	}
 	return out
 }

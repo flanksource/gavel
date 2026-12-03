@@ -10,9 +10,9 @@ import (
 	"sync"
 
 	"github.com/bmatcuk/doublestar/v4"
+	"github.com/flanksource/gavel/third_party/jsonschema"
 	"github.com/flanksource/gavel/utils"
 	"github.com/flanksource/gavel/verify"
-	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // BuiltinScheme names a schema gavel itself provides: gavel:<name>.

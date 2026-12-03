@@ -15,7 +15,7 @@ import (
 	"time"
 
 	commonshttp "github.com/flanksource/commons/http"
-	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/flanksource/gavel/third_party/jsonschema"
 	"gopkg.in/yaml.v3"
 )
 
