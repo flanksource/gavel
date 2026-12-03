@@ -104,6 +104,7 @@ type WorkspacePath struct {
 // Issue is durable Gavel-owned state. Captain-owned execution details are
 // referenced by ID and are not duplicated here.
 type Issue struct {
+	Overview          IssueOverview  `json:"-"`
 	ID                uuid.UUID      `json:"id"`
 	WorkspaceID       uuid.UUID      `json:"workspaceId"`
 	Title             string         `json:"title"`
@@ -176,15 +177,17 @@ type IssuePhaseRun struct {
 	DurationSeconds *float64 `json:"durationSeconds,omitempty"`
 	// Iterations/Succeeded/Failed are the progress of a plan, run or triage
 	// pass. Verification counts its own fixture results instead, from
-	// VerificationResult.
+	// VerificationSummary.
 	Iterations int `json:"iterations"`
 	Succeeded  int `json:"succeeded"`
 	Failed     int `json:"failed"`
-	// VerificationResult is captain's stored api.VerifyReport for the run's
-	// newest verified iteration, as JSON — the ONE record of a verification.
-	// Empty means the run has produced no verdict.
-	VerificationResult string  `json:"verificationResult,omitempty"`
-	CostUSD            float64 `json:"costUsd"`
+	// VerificationSummary is the summary (an api.VerifySummary, as JSON) of
+	// captain's stored api.VerifyReport for the run's newest verified iteration
+	// — the ONE record of a verification. It is set on verify rows only, and
+	// empty means the run has produced no verdict. The report's body stays in
+	// captain: it holds every check's output, tens of megabytes for some runs.
+	VerificationSummary string  `json:"verificationSummary,omitempty"`
+	CostUSD             float64 `json:"costUsd"`
 	// Active marks the run the issue currently points at, so a caller can tell a
 	// phase that is running now from one that merely ran last.
 	Active bool `json:"active"`
