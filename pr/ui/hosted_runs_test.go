@@ -634,8 +634,12 @@ func TestHostedTodoAskPutsItsQuestionToTheTodosOwner(t *testing.T) {
 		}
 		_, listed := hostedCall(t, base, http.MethodGet, approvals, creator, "org:member", nil)
 		pending, _ = listed["approvals"].([]any)
-		return len(pending) == 1
-	}, 30*time.Second, 50*time.Millisecond, "the creator sees the question")
+		// The broker records the question before it holds the run waiting on it, and a
+		// question is answerable only once its run waits.
+		run, err := captain.GetPromptRun(context.Background(), promptRun)
+		require.NoError(t, err)
+		return len(pending) == 1 && run.State == captaindb.PromptRunStateWaiting
+	}, 30*time.Second, 50*time.Millisecond, "the creator sees the question, and the run waits on it")
 	approvalID := pending[0].(map[string]any)["approvalId"].(string)
 
 	respond := map[string]any{"approvalId": approvalID, "action": "respond", "input": map[string]any{"answers": map[string]any{"1": "postgres"}}}
