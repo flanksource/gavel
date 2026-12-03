@@ -23,7 +23,7 @@ func FetchBranchRules(opts Options, branch string) ([]json.RawMessage, error) {
 	var rules []json.RawMessage
 	for page := 1; ; page++ {
 		path := fmt.Sprintf("/repos/%s/rules/branches/%s?per_page=100&page=%d", repo, url.PathEscape(branch), page)
-		response, err := cachedGet(context.Background(), opts.cacheStore(), token, path, nil)
+		response, err := cachedGet(context.Background(), opts.cacheStore(), token, path, cachedGetOptions{})
 		if err != nil {
 			return nil, err
 		}
