@@ -14,6 +14,7 @@ window.gavelExport = (open, data, timeoutMs) => new Promise((resolve, reject) =>
   frame.style.cssText = "width:1280px;height:1800px;border:0";
   let opened = false;
   let exportId;
+  let lastState = "none";
   const finish = (settle, value) => { clearTimeout(timer); removeEventListener("message", receive); frame.remove(); settle(value); };
   const timer = setTimeout(() => finish(reject, new Error(`page export timed out after ${timeoutMs}ms`)), timeoutMs);
   const send = (message, id) => frame.contentWindow.postMessage({ bridge: "page-runtime-v1", session, ...(id ? { id } : {}), message }, origin);
@@ -22,9 +23,10 @@ window.gavelExport = (open, data, timeoutMs) => new Promise((resolve, reject) =>
     const envelope = event.data;
     if (!envelope || envelope.bridge !== "page-runtime-v1" || envelope.session !== session) return;
     const message = envelope.message;
+    if (message.type === "status") lastState = message.state;
     if (message.type === "error") {
       const { phase, message: text, file, line } = message.error;
-      finish(reject, new Error(`${phase}: ${text} (${file}${line ? ":" + line : ""})`));
+      finish(reject, new Error(`${phase}: ${text} (${file}${line ? ":" + line : ""}; last frame status: ${lastState})`));
     } else if (message.type === "status" && (message.state === "connecting" || (message.state === "booting" && !opened))) {
       opened = true;
       send({ type: "open", ...open });
