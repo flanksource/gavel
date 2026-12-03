@@ -144,6 +144,9 @@ export interface TestAttempt {
   stdout?: string;
   stderr?: string;
   log?: string;
+  // detail is the step's detail as this attempt left it, kept for a fixture
+  // step a retry replaced.
+  detail?: unknown;
   stack_trace?: string;
   cpu_percent?: number;
   rss?: number;

@@ -1,4 +1,5 @@
 import type { Test } from '../types';
+import { recordsRefOf } from './RecordsPanel';
 
 /** One place on disk holding a node's evidence, as a copied brief or AI prompt cites it. */
 export interface CopyReference {
@@ -8,11 +9,9 @@ export interface CopyReference {
 
 /** The record store a step recorded into, read from its outputs.records ref; undefined for a step without one. */
 function recordStoreReference(node: Test): CopyReference | undefined {
-  const ref = (node.detail as { outputs?: { records?: { store?: unknown; path?: unknown; kind?: unknown; stream?: unknown } | null } } | undefined)?.outputs?.records;
-  if (!ref || typeof ref.path !== 'string' || ref.path === '') return undefined;
-  const scope = [typeof ref.kind === 'string' ? ref.kind : undefined, typeof ref.stream === 'string' ? `stream ${ref.stream}` : undefined].filter(Boolean).join(', ');
-  const store = typeof ref.store === 'string' && ref.store ? ref.store : 'records';
-  return { label: `Record store ${store}${scope ? ` (${scope})` : ''}`, value: ref.path };
+  const ref = recordsRefOf(node.detail);
+  if (!ref?.path) return undefined;
+  return { label: `Record store ${ref.store} (${ref.kind}, stream ${ref.stream})`, value: ref.path };
 }
 
 /**

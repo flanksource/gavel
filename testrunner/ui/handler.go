@@ -62,6 +62,8 @@ type Server struct {
 	// (SetBasePath).
 	basePath string
 	queryApp http.Handler
+	// token, when set, is required on every request Handler serves (SetToken).
+	token string
 
 	rerunMu       sync.Mutex
 	lintFixFn     LintFixFunc
@@ -390,10 +392,18 @@ func (s *Server) streamFrom(ch <-chan []parsers.Test, mergeAttempts bool) <-chan
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		// Each update is the rerun's whole tree so far, so it merges over the
+		// tree the rerun started from: merging over the previous update would
+		// record the attempts it replaced once per update.
+		var base []parsers.Test
+		started := false
 		for tests := range ch {
 			s.mu.Lock()
 			if mergeAttempts {
-				s.tests = MergeRerunTests(s.tests, tests)
+				if !started {
+					base, started = s.tests, true
+				}
+				s.tests = MergeRerunTests(base, tests)
 			} else {
 				s.tests = tests
 			}
@@ -445,7 +455,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/captain/sessions/", http.StripPrefix("/api/captain/sessions", captaincli.SessionHandler()))
 	mux.Handle("/api/captain/prompt/runs/", http.StripPrefix("/api/captain/prompt/runs", captaincli.PromptRunHandler()))
 	mux.HandleFunc(AssetsMount+"/", handleAssets)
-	return mux
+	return s.requireToken(mux)
 }
 
 func (s *Server) handleBenchJSON(w http.ResponseWriter, _ *http.Request) {

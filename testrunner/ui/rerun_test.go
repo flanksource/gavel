@@ -102,6 +102,34 @@ func TestSnapshotIncludesRunMetadata(t *testing.T) {
 	}
 }
 
+// A rerun streams its whole tree so far on every update; the step it replaced
+// is kept as one earlier attempt however many updates the rerun sends.
+func TestStreamRerunFromKeepsOneReplacedAttemptPerRerun(t *testing.T) {
+	srv, _ := newTestServer(t)
+	srv.SetResults([]parsers.Test{{Framework: parsers.Fixture, Name: "stage", Failed: true, Message: "first try"}})
+	updates := make(chan []parsers.Test, 3)
+	updates <- []parsers.Test{{Framework: parsers.Fixture, Name: "stage", Pending: true}}
+	updates <- []parsers.Test{{Framework: parsers.Fixture, Name: "stage", Running: true}}
+	updates <- []parsers.Test{{Framework: parsers.Fixture, Name: "stage", Passed: true, Message: "second try"}}
+	close(updates)
+
+	srv.StreamRerunFrom(updates)
+	deadline := time.Now().Add(5 * time.Second)
+	stage := srv.Snapshot().Tests[0]
+	for !stage.Passed || !srv.Done() {
+		if time.Now().After(deadline) {
+			t.Fatalf("rerun stream did not finish: %+v", stage)
+		}
+		time.Sleep(10 * time.Millisecond)
+		stage = srv.Snapshot().Tests[0]
+	}
+
+	got := []any{stage.Passed, stage.Message, len(stage.Attempts), stage.Attempts[0].Failed, stage.Attempts[0].Message}
+	if want := []any{true, "second try", 1, true, "first try"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("stage = %v, want %v", got, want)
+	}
+}
+
 func TestRerunRequiresPOST(t *testing.T) {
 	_, handler := newTestServer(t)
 	resp := doRequest(t, handler, http.MethodGet, "/api/rerun", nil)

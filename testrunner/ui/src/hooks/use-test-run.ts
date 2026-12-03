@@ -124,8 +124,9 @@ export function deriveStatusText(snap: Snapshot): string {
   if (snap.metadata?.kind === 'rerun') {
     return `Running rerun #${snap.metadata.sequence || 1}...`;
   }
-  // A fixture benchmark or profile run has no lint phase.
-  if (snap.performance) return 'Running fixtures...';
+  if (snap.performance || tests.some(test => test.framework === 'fixture' && (test.running || test.waiting || test.pending))) {
+    return 'Running fixtures...';
+  }
   if (isLintOnlyPhase(tests, status.running)) {
     if (!snap.lint?.length) return 'Running linters...';
     const { running, done, failed } = lintStatusCounts(snap.lint);

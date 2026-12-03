@@ -151,6 +151,24 @@ describe('App', () => {
       expect(JSON.parse(rerun.init!.body as string)).toEqual({ fixture: fixtureFile, from_step: 'stage', work_dir: '/repo' });
     });
 
+    it('follows the retry: an earlier attempt picked in the header gives way to the latest', async () => {
+      const retried = fixtureStep('stage', {
+        passed: false, failed: true,
+        attempts: [{ sequence: 1, framework: 'fixture', passed: true, detail: { step: { id: 'stage', kind: 'exec' } } }],
+      });
+      serve(fixtureRun([fixtureStep('seed'), retried]), { 'POST /api/rerun': () => new Response(null, { status: 202 }) });
+      open('/');
+      fireEvent.click(await screen.findByText('stage'));
+      const attempt = () => within(document.querySelector<HTMLElement>('[data-detail-header]')!).getByRole('combobox', { name: 'Attempt' }) as HTMLSelectElement;
+      await detailHeader();
+      fireEvent.change(attempt(), { target: { value: '1' } });
+      expect(attempt().value).toBe('1');
+
+      fireEvent.click(within(await detailHeader()).getByRole('button', { name: /Retry from here/ }));
+
+      await waitFor(() => expect(attempt().value).toBe('2'));
+    });
+
     it.each([
       ['copies the server\'s command', () => Response.json({ shell: 'cd /repo && gavel fixtures --from-step=stage' }), ['cd /repo && gavel fixtures --from-step=stage'], /Rerun command copied/],
       ['shows why there is no command', () => new Response('the run is not saved yet\n', { status: 409 }), [], /Cannot copy the rerun command: the run is not saved yet/],

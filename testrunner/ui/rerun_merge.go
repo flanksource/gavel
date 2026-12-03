@@ -1,6 +1,8 @@
 package testui
 
 import (
+	"encoding/json"
+
 	"github.com/flanksource/gavel/testrunner/parsers"
 )
 
@@ -44,7 +46,7 @@ func MergeRerunTests(existing, incoming []parsers.Test) []parsers.Test {
 // history survives.
 func mergeTestNode(existing, incoming parsers.Test) parsers.Test {
 	merged := existing
-	merged.Attempts = append(append([]parsers.TestAttempt(nil), existing.Attempts...), incoming.Attempts...)
+	merged.Attempts = append(append(append([]parsers.TestAttempt(nil), existing.Attempts...), replacedFixtureAttempt(existing, incoming)...), incoming.Attempts...)
 	// Renumber so Sequence is globally monotonic across the merged history.
 	// The runner stamps each attempt with len(existing.Attempts)+1 locally,
 	// but a rerun ships a fresh Test whose local count starts from 0, so
@@ -86,6 +88,42 @@ func mergeTestNode(existing, incoming parsers.Test) parsers.Test {
 	// Children: recurse with the same key-based merge.
 	merged.Children = MergeRerunTests(existing.Children, incoming.Children)
 	return merged
+}
+
+// replacedFixtureAttempt is the state a rerun replaces on a fixture node, as
+// an attempt: fixture steps stamp no attempts of their own, so without it a
+// retry would lose the run it replaced. A node that never ran, or one the
+// retry reused instead of running, replaces nothing.
+func replacedFixtureAttempt(existing, incoming parsers.Test) []parsers.TestAttempt {
+	ran := existing.Passed || existing.Failed || existing.Skipped || existing.TimedOut
+	if existing.Framework != parsers.Fixture || !ran || reusedFixtureStep(incoming.Detail) {
+		return nil
+	}
+	attempt := parsers.TestAttempt{
+		Duration: existing.Duration, Command: existing.Command, Framework: existing.Framework,
+		Passed: existing.Passed, Failed: existing.Failed, Skipped: existing.Skipped, TimedOut: existing.TimedOut,
+		Message: existing.Message, Stdout: existing.Stdout, Stderr: existing.Stderr, Log: existing.Log, Detail: existing.Detail,
+	}
+	if existing.Started != nil {
+		attempt.Started = *existing.Started
+	}
+	return []parsers.TestAttempt{attempt}
+}
+
+// reusedFixtureStep reports whether detail, a fixture step's, records that a
+// resumed run reused the step instead of running it.
+func reusedFixtureStep(detail any) bool {
+	if detail == nil {
+		return false
+	}
+	raw, err := json.Marshal(detail)
+	if err != nil {
+		return false
+	}
+	var step struct {
+		Reused json.RawMessage `json:"reused"`
+	}
+	return json.Unmarshal(raw, &step) == nil && len(step.Reused) > 0 && string(step.Reused) != "null"
 }
 
 func testMergeKey(t parsers.Test) string {

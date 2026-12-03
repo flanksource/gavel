@@ -1,5 +1,7 @@
 import {
+  CodeBlock,
   createTestRunnerRegistry,
+  StepOutputs,
   verificationAdapters,
   type Test as ClickyTest,
   type TestNodeAdapter,
@@ -12,6 +14,7 @@ import { GavelDetailBody } from './GavelDetailBody';
 import { aiPromptCopyItems, NodeActions, type NodeActionsConfig } from './NodeActions';
 import { RecordsPanel, recordsRefOf } from './RecordsPanel';
 import { ResourcesPanel } from './ResourcesPanel';
+import { rerunAttemptsAdapter } from './rerunAttempts';
 import { StepPendingForm } from '../components/StepPendingForm';
 import { stepFileUrl } from '../stepFiles';
 import { StepProcesses } from './StepProcesses';
@@ -86,7 +89,64 @@ export function recordsAdapter(base: string): TestNodeAdapter {
     detailTabs: ({ node }) => {
       const records = recordsRefOf(asGavel(node).detail);
       if (!records) return [];
-      return [{ id: 'records', label: `Records (${records.rowCount ?? '?'})`, render: () => <RecordsPanel base={base} records={records} /> }];
+      const label = transformOf(node.detail) ? 'Source records' : 'Records';
+      return [{
+        id: 'records', label: records.rowCount === undefined ? label : `${label} (${records.rowCount})`,
+        render: () => <RecordsPanel base={base} records={records} />,
+      }];
+    },
+  };
+}
+
+function transformOf(detail: unknown): string | undefined {
+  const transform = (detail as { query?: { transform?: unknown } } | undefined)?.query?.transform;
+  return typeof transform === 'string' && transform !== '' ? transform : undefined;
+}
+
+function iterationInput(detail: unknown): unknown {
+  return (detail as { iterationInput?: unknown } | undefined)?.iterationInput;
+}
+
+function iterationInputAdapter(verification: TestNodeAdapterRegistry): TestNodeAdapter {
+  return {
+    id: 'gavel-iteration-input',
+    match: node => iterationInput(node.detail) !== undefined,
+    detailAttempts: ({ node, runner }) => verification.resolveAttempts(node, runner).map(attempt => ({
+      ...attempt,
+      node: { ...attempt.node, detail: { ...(attempt.node.detail as Record<string, unknown> | undefined), iterationInput: iterationInput(node.detail) } },
+    })),
+    detailTabs: ({ node }) => [{
+      id: 'input', label: 'Input', render: () => (
+        <div className="p-density-4">
+          <CodeBlock source={JSON.stringify(iterationInput(node.detail), null, 2)} copyable />
+        </div>
+      ),
+    }],
+  };
+}
+
+function transformAdapter(): TestNodeAdapter {
+  return {
+    id: 'gavel-query-transform',
+    match: node => transformOf(node.detail) !== undefined,
+    detailTabs: ({ node }) => {
+      const expression = transformOf(node.detail);
+      if (!expression) return [];
+      const outputs = (node.detail as { outputs?: { rows?: unknown[]; rowCount?: number } }).outputs;
+      const count = outputs?.rowCount;
+      return [{ id: 'outputs', label: 'Transform outputs', render: () => (
+        <div className="min-w-0 space-y-density-3 p-density-4">
+          <CodeBlock language="text" source={expression} copyable />
+          {typeof count === 'number' ? (
+            <>
+              <p className="text-sm text-muted-foreground">{count} {count === 1 ? 'row' : 'rows'}</p>
+              {count > 0 && <StepOutputs outputs={outputs?.rows} />}
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">{node.running ? 'Waiting for transform results' : 'No transform outputs'}</p>
+          )}
+        </div>
+      ) }];
     },
   };
 }
@@ -138,6 +198,9 @@ export function nodeActionsAdapter(config: NodeActionsConfig, fileUrl: (path: st
   return {
     id: 'gavel-actions',
     match: node => asGavel(node).framework !== 'task',
+    frameworkBadge: ({ node }) => node.framework === 'fixture'
+      ? (node.detail as { step?: { kind?: string } } | undefined)?.step?.kind
+      : undefined,
     nodeActions: ({ node }) => <NodeActions node={asGavel(node)} config={config} fileUrl={fileUrl} />,
     copy: ({ node }) => ({ items: aiPromptCopyItems(asGavel(node), config) }),
   };
@@ -165,6 +228,7 @@ export function gavelAdapters({ traces, processes, onOpenProcess, actions, scope
     fixtureFileAdapter(scope),
     nodeActionsAdapter(actions, stepFileUrl(base)),
     recordsAdapter(base),
+    transformAdapter(),
     tracesAdapter(traces),
     processesAdapter({ processes, onOpenProcess }),
     resourcesAdapter(),
@@ -183,5 +247,10 @@ export function gavelRegistry(options: GavelAdapterOptions): TestNodeAdapterRegi
     fileUrl: stepFileUrl(base),
     renderPendingPrompt: node => <StepPendingForm node={node} owner={promptOwner} {...(scope ? { scope } : {})} />,
   });
-  return createTestRunnerRegistry([...gavelAdapters(options), ...verification.adapters]);
+  return createTestRunnerRegistry([
+    rerunAttemptsAdapter(createTestRunnerRegistry(verification.adapters)),
+    iterationInputAdapter(verification),
+    ...gavelAdapters(options),
+    ...verification.adapters,
+  ]);
 }

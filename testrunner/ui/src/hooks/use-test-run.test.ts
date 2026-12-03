@@ -297,6 +297,12 @@ describe('deriveStatusText', () => {
     expect(deriveStatusText(snapshot({ status: { running: true, lint_run: true }, tests: lintTasks }))).toBe('Running linters...');
   });
 
+  it('reports running fixtures when a loop is waiting on its items', () => {
+    expect(deriveStatusText(snapshot({ status: { running: true }, tests: [
+      { name: 'regions.fixture.yaml', framework: 'fixture', running: true, children: [{ name: '0: East', framework: 'fixture', waiting: true }] },
+    ] }))).toBe('Running fixtures...');
+  });
+
   it('reports a finished lint-only run with its done and failed counts', () => {
     expect(deriveStatusText(snapshot({
       status: { running: false, lint_run: true },

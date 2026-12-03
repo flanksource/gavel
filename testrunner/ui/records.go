@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 
 	"github.com/flanksource/commons-db/cmd/query/recordserve"
+	cdbquery "github.com/flanksource/commons-db/query"
 
 	"github.com/flanksource/gavel/fixtures/records"
 	"github.com/flanksource/gavel/testrunner/parsers"
@@ -31,6 +33,8 @@ type servedRecords struct {
 	handler     http.Handler
 	unavailable string
 	close       func() error
+	present     func([]records.Ref) error
+	revision    uint64
 }
 
 // recordsStatusLocked is every record store a request opened, nil when none.
@@ -78,16 +82,24 @@ func (s *Server) recordStore(name string) *servedRecords {
 func (s *Server) openedRecordStore(name string) (*servedRecords, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if served, ok := s.recordStores[name]; ok && served.handler != nil {
-		return served, false
+	revision := s.revision.Load()
+	loaded := s.recordStores[name]
+	if loaded != nil && loaded.handler != nil && loaded.revision == revision {
+		return loaded, false
 	}
 	refs, err := recordRefsIn(s.tests)
-	served := &servedRecords{}
 	if err != nil {
-		served.unavailable = err.Error()
-	} else {
-		served = openRecordStore(name, refs)
+		return &servedRecords{unavailable: err.Error()}, false
 	}
+	if loaded != nil && loaded.handler != nil {
+		if err := loaded.present(refs); err != nil {
+			return &servedRecords{unavailable: err.Error()}, false
+		}
+		loaded.revision = revision
+		return loaded, false
+	}
+	served := openRecordStore(name, refs)
+	served.revision = revision
 	if s.recordStores == nil {
 		s.recordStores = map[string]*servedRecords{}
 	}
@@ -110,21 +122,33 @@ func openRecordStore(name string, refs []records.Ref) *servedRecords {
 	if err != nil {
 		return &servedRecords{unavailable: err.Error()}
 	}
-	// The store knows its kinds' names and types alone: each step's ref holds
-	// how its profile presented the columns, the run's last ref of a kind last.
-	for _, ref := range refs {
-		if ref.Store != name || len(ref.Presentation) == 0 {
-			continue
+	presented := map[string][]cdbquery.ColumnDef{}
+	present := func(refs []records.Ref) error {
+		latest := map[string]records.Ref{}
+		for _, ref := range refs {
+			if ref.Store == name && len(ref.Presentation) > 0 {
+				latest[ref.Kind] = ref
+			}
 		}
-		if err := store.Registry.PresentKind(context.Background(), ref.Kind, ref.Presentation); err != nil {
-			return &servedRecords{unavailable: errors.Join(fmt.Errorf("present the columns of step kind %q: %w", ref.Kind, err), store.Close()).Error()}
+		for kind, ref := range latest {
+			if reflect.DeepEqual(presented[kind], ref.Presentation) {
+				continue
+			}
+			if err := store.Registry.PresentKind(context.Background(), kind, ref.Presentation); err != nil {
+				return fmt.Errorf("present the columns of step kind %q: %w", kind, err)
+			}
+			presented[kind] = ref.Presentation
 		}
+		return nil
+	}
+	if err := present(refs); err != nil {
+		return &servedRecords{unavailable: errors.Join(err, store.Close()).Error()}
 	}
 	handler, err := recordserve.Handler(store.Registry)
 	if err != nil {
 		return &servedRecords{unavailable: errors.Join(err, store.Close()).Error()}
 	}
-	return &servedRecords{handler: handler, close: store.Close}
+	return &servedRecords{handler: handler, close: store.Close, present: present}
 }
 
 // recordRefsIn are the record refs the steps of tests carry in their outputs.
@@ -147,8 +171,7 @@ func recordRefsIn(tests []parsers.Test) ([]records.Ref, error) {
 	return refs, nil
 }
 
-// recordRefOf is the ref a step's detail carries under outputs.records, nil
-// for a detail with none.
+// recordRefOf reads the records a step reported as outputs or as transform input.
 func recordRefOf(detail any) (*records.Ref, error) {
 	if detail == nil {
 		return nil, nil
@@ -159,12 +182,18 @@ func recordRefOf(detail any) (*records.Ref, error) {
 	}
 	var step struct {
 		Outputs map[string]json.RawMessage `json:"outputs"`
+		Query   struct {
+			SourceRecords json.RawMessage `json:"sourceRecords"`
+		} `json:"query"`
 	}
 	if json.Unmarshal(raw, &step) != nil {
 		return nil, nil // a detail that is not an object holds no outputs
 	}
-	held, ok := step.Outputs["records"]
-	if !ok || string(held) == "null" {
+	held := step.Outputs["records"]
+	if len(held) == 0 || string(held) == "null" {
+		held = step.Query.SourceRecords
+	}
+	if len(held) == 0 || string(held) == "null" {
 		return nil, nil
 	}
 	ref, err := records.RefFrom(held)

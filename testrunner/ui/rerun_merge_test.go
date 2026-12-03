@@ -1,6 +1,7 @@
 package testui
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 	"time"
@@ -144,8 +145,41 @@ func TestMergeRerunTestsTakesTheLatestAttemptsStateAndDetail(t *testing.T) {
 		Detail: map[string]any{"outputs": "old"}, Context: "old", FailureDetail: &parsers.FailureDetail{}, Progress: &parsers.TestProgress{},
 	}}
 	incoming := parsers.Test{Framework: parsers.Fixture, Name: "summary", Warned: true, Detail: map[string]any{"outputs": "new"}, Context: "new"}
+	want := incoming
+	want.Attempts = []parsers.TestAttempt{{Sequence: 1, Started: started, Framework: parsers.Fixture, Failed: true, Detail: map[string]any{"outputs": "old"}}}
 
-	if got := MergeRerunTests(existing, []parsers.Test{incoming}); !reflect.DeepEqual(got, []parsers.Test{incoming}) {
-		t.Fatalf("merged = %#v\nwant %#v", got, incoming)
+	if got := MergeRerunTests(existing, []parsers.Test{incoming}); !reflect.DeepEqual(got, []parsers.Test{want}) {
+		t.Fatalf("merged = %#v\nwant %#v", got, want)
+	}
+}
+
+// A fixture step records no attempts of its own, so a retry keeps the state it
+// replaces — verdict, output and detail — as an earlier attempt, once per
+// rerun. A step the retry reused, or one that never ran, adds none.
+func TestMergeRerunTestsKeepsAFixtureStepsReplacedStateAsAnAttempt(t *testing.T) {
+	step := func(name string, detail any, failed, passed bool) parsers.Test {
+		return parsers.Test{Framework: parsers.Fixture, Name: name, Failed: failed, Passed: passed, Message: name + " message", Log: name + " log", Detail: detail}
+	}
+	ran := step("ran", map[string]any{"outputs": "first"}, true, false)
+	reused := step("reused", map[string]any{"outputs": "kept"}, false, true)
+	notRun := step("not-run", nil, false, false)
+	notRun.Pending = true
+	existing := []parsers.Test{ran, reused, notRun}
+	incoming := []parsers.Test{
+		{Framework: parsers.Fixture, Name: "ran", Running: true, Detail: map[string]any{"outputs": "second"}},
+		{Framework: parsers.Fixture, Name: "reused", Passed: true, Detail: json.RawMessage(`{"outputs":"kept","reused":{"step":"reused","from":"ran"}}`)},
+		{Framework: parsers.Fixture, Name: "not-run", Running: true},
+	}
+
+	merged := MergeRerunTests(existing, incoming)
+
+	attempts := [][]parsers.TestAttempt{merged[0].Attempts, merged[1].Attempts, merged[2].Attempts}
+	want := [][]parsers.TestAttempt{
+		{{Sequence: 1, Framework: parsers.Fixture, Failed: true, Message: "ran message", Log: "ran log", Detail: map[string]any{"outputs": "first"}}},
+		nil,
+		nil,
+	}
+	if !reflect.DeepEqual(attempts, want) {
+		t.Fatalf("attempts = %#v\nwant %#v", attempts, want)
 	}
 }

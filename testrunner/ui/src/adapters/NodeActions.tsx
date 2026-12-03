@@ -35,7 +35,9 @@ const EDITABLE_FRAMEWORKS = new Set(['go test', 'ginkgo', 'vitest']);
 /** The id of the typed fixture step a node is, or undefined for any other node. */
 export function fixtureStepId(node: Test): string | undefined {
   if (node.framework !== 'fixture') return undefined;
-  const id = (node.detail as { step?: { id?: unknown } } | undefined)?.step?.id;
+  const detail = node.detail as { step?: { id?: unknown }; iteration?: number } | undefined;
+  if (detail?.iteration !== undefined || node.pending || node.running || node.waiting) return undefined;
+  const id = detail?.step?.id;
   return typeof id === 'string' && id !== '' ? id : undefined;
 }
 
@@ -114,8 +116,14 @@ export function NodeActions({ node, config, fileUrl }: { node: Test; config: Nod
   const nodeRouteState = node.framework === 'task' ? undefined : config.nodeRouteState(node);
   const files = attachedFiles(node.detail).map(file => ({ ...file, url: fileUrl(file.path) }));
   const stepId = fixtureStepId(node);
+  const loop = (node.detail as { foreach?: { count: number; completed: number } } | undefined)?.foreach;
   return (
     <>
+      {loop && (
+        <span className="text-xs text-muted-foreground tabular-nums" role="status">
+          {loop.count === 0 ? '0 items' : `${loop.completed} of ${loop.count} items complete`}
+        </span>
+      )}
       {stepId && (
         <SplitButton
           label="Retry from here"

@@ -159,6 +159,22 @@ describe('retry from here', () => {
     detail: { step: { id: 'stageApproval', kind: 'form' } },
   };
 
+  it('shows loop progress on the authored step and omits retry on an iteration', () => {
+    const parent = renderNode({ ...stepNode, detail: { step: { id: 'stageApproval', kind: 'form' }, foreach: { count: 0, completed: 0 } } });
+    expect(screen.getByText('0 items')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Retry from here' })).toBeTruthy();
+    parent.unmount();
+
+    renderNode({ ...stepNode, name: '0: first', detail: { step: { id: 'stageApproval', kind: 'form' }, iteration: 0 } });
+    expect(screen.queryByRole('button', { name: 'Retry from here' })).toBeNull();
+  });
+
+  it('labels a queued fixture step with its registered kind', () => {
+    renderNode({ ...stepNode, name: 'Report', pending: true, failed: false, detail: { step: { id: 'report', kind: 'facet' } } });
+    expect(document.querySelector('[data-framework-badge]')?.textContent).toMatch(/fixture.*facet/);
+    expect(screen.queryByRole('button', { name: 'Retry from here' })).toBeNull();
+  });
+
   it('retries from a fixture step with the step and its file', () => {
     const onRetryFromStep = vi.fn();
     renderNode(stepNode, { actions: { onRetryFromStep } });
@@ -205,6 +221,94 @@ describe('retry from here', () => {
     fireEvent.click(screen.getByText('Copy rerun command'));
 
     expect(onCopyRerunCommand).not.toHaveBeenCalled();
+  });
+});
+
+describe('retried fixture step attempts', () => {
+  const step = { id: 'stage', kind: 'exec' };
+  const retried: Test = {
+    name: 'stage', framework: 'fixture', file: 'stage.fixture.yaml', running: true,
+    message: 'second try running',
+    detail: { step },
+    attempts: [{ sequence: 1, framework: 'fixture', failed: true, message: 'first try refused', detail: { step } }],
+  };
+  const attemptSelect = () => screen.getByRole('combobox', { name: 'Attempt' }) as HTMLSelectElement;
+
+  it('lists the replaced attempt and the running retry, showing the retry by default', () => {
+    renderNode(retried);
+
+    expect([[...attemptSelect().options].map(option => option.textContent), attemptSelect().value])
+      .toEqual([['Attempt 1/2 · failed', 'Attempt 2/2 · running'], '2']);
+  });
+
+  it('shows the replaced attempt\'s own verdict and message when it is picked', () => {
+    renderNode(retried);
+
+    fireEvent.change(attemptSelect(), { target: { value: '1' } });
+
+    expect([screen.queryByText('first try refused') !== null, screen.queryByText('second try running') !== null]).toEqual([true, false]);
+  });
+
+  it('counts the attempts on the step\'s tree row', () => {
+    const { container } = renderNode(retried);
+
+    expect(container.querySelector('[data-rerun-attempts]')?.textContent).toBe('×2');
+  });
+
+  it('adds no chooser or count to a step that was never retried', () => {
+    const { container } = renderNode({ ...retried, attempts: undefined });
+
+    expect([screen.queryByRole('combobox', { name: 'Attempt' }), container.querySelector('[data-rerun-attempts]')]).toEqual([null, null]);
+  });
+});
+
+describe('query transform evidence', () => {
+  it('shows transformed values separately from the recorded source and preserves the outputs tab identity', () => {
+    const expression = "{'value': row.name}";
+    renderNode({
+      name: 'transform', framework: 'fixture', passed: true,
+      detail: {
+        step: { id: 'transform', kind: 'query' },
+        query: { template: 'SELECT name', transform: expression, sourceRecords: { store: 'run-local', kind: 'transform', stream: 'run-local:transform', rowCount: 2 } },
+        outputs: { rows: [{ value: 'alpha' }], rowCount: 1 },
+      },
+    });
+    expect(screen.getByRole('tab', { name: 'Source records (2)' })).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: 'Outputs', exact: true })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Transform outputs' }));
+    expect(screen.getByText(expression)).toBeTruthy();
+    expect(screen.getByText('1 row')).toBeTruthy();
+    expect(screen.getByText(/alpha/)).toBeTruthy();
+  });
+});
+
+describe('foreach input', () => {
+  it('shows the full item when an iteration has multiple attempts', () => {
+    const step = { id: 'load', kind: 'exec' };
+    const input = { summary: 'a'.repeat(120), region: 'west', options: { enabled: false } };
+    const { container } = renderNode({
+      name: `0: ${input.summary.slice(0, 76)}…`, framework: 'fixture', passed: true,
+      detail: {
+        step, iteration: 0, iterationInput: input,
+        attempts: [{ attempt: 1, status: 'failed' }, { attempt: 2, status: 'passed' }],
+      },
+    });
+    fireEvent.click(screen.getByRole('tab', { name: 'Input' }));
+    expect(container.querySelector('pre')?.textContent).toBe(JSON.stringify(input, null, 2));
+  });
+
+  it.each([null, false, 0])('shows a queued iteration whose input is %s', (value) => {
+    renderNode({
+      name: `1: ${value}`, framework: 'fixture', pending: true,
+      detail: { step: { id: 'load', kind: 'exec' }, iteration: 1, iterationInput: value },
+    });
+    fireEvent.click(screen.getByRole('tab', { name: 'Input' }));
+    expect(screen.getByText(String(value), { exact: true })).toBeTruthy();
+  });
+
+  it('opens saved iterations without an input field', () => {
+    renderNode({ name: '0: saved', framework: 'fixture', passed: true, detail: { iteration: 0 } });
+    expect(screen.queryByRole('tab', { name: 'Input' })).toBeNull();
   });
 });
 
