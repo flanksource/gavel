@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strconv"
+	"testing"
 	"time"
 
 	"github.com/flanksource/commons/logger"
@@ -57,13 +58,29 @@ func Listen(opts ListenOptions) (*Server, net.Listener, string, error) {
 		return nil, nil, "", fmt.Errorf("announce %s: %w", opts.Title, err)
 	}
 	if opts.Open {
-		OpenBrowser(url)
+		if err := OpenBrowser(url); err != nil {
+			logger.Warnf("open %s in a browser: %v", opts.Title, err)
+		}
 	}
 	return srv, listener, url, nil
 }
 
-// OpenBrowser opens url in the desktop's browser, best effort.
-func OpenBrowser(url string) {
+// NoBrowserEnv, when true, stops OpenBrowser launching a browser. Unset, a
+// test binary never launches one; "0" re-enables it there. gavel test sets it
+// on every test process it starts so a gavel those tests run inherits it.
+const NoBrowserEnv = "GAVEL_NO_BROWSER"
+
+// OpenBrowser opens url in the desktop's browser, unless NoBrowserEnv or a
+// test run suppresses it.
+func OpenBrowser(url string) error {
+	suppressed, err := browserSuppressed()
+	if err != nil {
+		return err
+	}
+	if suppressed {
+		logger.Infof("not opening browser for %s (%s or test run)", url, NoBrowserEnv)
+		return nil
+	}
 	var cmd string
 	var args []string
 	switch runtime.GOOS {
@@ -76,7 +93,22 @@ func OpenBrowser(url string) {
 		cmd = "xdg-open"
 	}
 	args = append(args, url)
-	_ = exec.Command(cmd, args...).Start()
+	if err := exec.Command(cmd, args...).Start(); err != nil {
+		return fmt.Errorf("open %s with %s: %w", url, cmd, err)
+	}
+	return nil
+}
+
+func browserSuppressed() (bool, error) {
+	value := os.Getenv(NoBrowserEnv)
+	if value == "" {
+		return testing.Testing(), nil
+	}
+	suppressed, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("%s=%q: want true or false: %w", NoBrowserEnv, value, err)
+	}
+	return suppressed, nil
 }
 
 // URLs are the URLs a server bound to host:port answers on: local, for a

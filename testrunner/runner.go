@@ -36,6 +36,7 @@ import (
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	"github.com/flanksource/gavel/testrunner/runners"
+	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/traces"
 	"github.com/flanksource/gavel/utils"
 	"github.com/flanksource/gavel/verify"
@@ -47,6 +48,9 @@ var (
 	exitStatusRe = regexp.MustCompile(`(?m)^exit status \d+\s*$`)
 	// ErrNoTestsExecuted reports a completed non-dry run with no test results.
 	ErrNoTestsExecuted = errors.New("no tests were executed")
+	// testProcessEnv is set on every test process: a gavel a test starts with
+	// --ui (or any other opener) must not pop browser tabs.
+	testProcessEnv = map[string]string{testui.NoBrowserEnv: "1"}
 )
 
 func stripExitStatus(s string) string {
@@ -1228,7 +1232,7 @@ func (o *TestOrchestrator) runPackageTest(
 			logger.Errorf("release test slots: %v", err)
 		}
 	}()
-	process.WithEnv(lease.Env())
+	process.WithEnv(lease.Env()).WithEnv(testProcessEnv)
 	pkgCtx, cancelPkg, supervision := o.supervisePackage(ctx, process, pkgPath)
 	defer cancelPkg()
 	process.WithContext(pkgCtx)

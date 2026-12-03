@@ -14,7 +14,7 @@ import (
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/gavel/api"
 	"github.com/flanksource/gavel/internal/database"
-	"github.com/pkg/browser"
+	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -95,8 +95,8 @@ func init() {
 				if target == "" {
 					target = device.VerificationURI
 				}
-				if err := browser.OpenURL(target); err != nil {
-					fmt.Fprintln(cmd.ErrOrStderr(), "Could not open a browser. Open the URL above manually.")
+				if err := testui.OpenBrowser(target); err != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "Could not open a browser (%v). Open the URL above manually.\n", err)
 				}
 			}
 			session, identity, err := client.CompleteLogin(ctx, device)

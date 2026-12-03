@@ -50,7 +50,9 @@ func runMenuBar(srv *ui.Server, dashboardURL string) error {
 			switch msg.Type {
 			case menubarOpenExternalMessage:
 				if target, ok := parseMenubarExternalTarget(msg.URL); ok {
-					testui.OpenBrowser(target)
+					if err := testui.OpenBrowser(target); err != nil {
+						logger.Warnf("menu bar: %v", err)
+					}
 				}
 			case menubarPointerEnterMessage:
 				hideController.cancel()
@@ -118,7 +120,9 @@ func runMenuBar(srv *ui.Server, dashboardURL string) error {
 
 	menu := app.NewMenu()
 	menu.Add("Open Dashboard").OnClick(func(ctx *application.Context) {
-		testui.OpenBrowser(dashboardURL)
+		if err := testui.OpenBrowser(dashboardURL); err != nil {
+			logger.Warnf("menu bar: %v", err)
+		}
 	})
 	menu.Add("Refresh").OnClick(func(ctx *application.Context) {
 		select {

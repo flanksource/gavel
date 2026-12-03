@@ -213,7 +213,7 @@ func (o *TestOrchestrator) runGoBatch(ctx commonsCtx.Context, t *task.Task, plan
 		process.Stream(o.OutputTee, o.OutputTee)
 	}
 	t.SetName(formatRunningCommand(process.Cmd, process.Args))
-	process.WithEnv(lease.Env())
+	process.WithEnv(lease.Env()).WithEnv(testProcessEnv)
 	started := time.Now()
 	// --test-timeout bounds each package, not the batch: the process itself
 	// is held only to the run's --timeout.
