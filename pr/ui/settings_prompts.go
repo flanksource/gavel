@@ -15,6 +15,7 @@ import (
 	"github.com/flanksource/gavel/prompts"
 	promptregistry "github.com/flanksource/gavel/prompts/registry"
 	"github.com/flanksource/gavel/verify"
+	"gopkg.in/yaml.v3"
 )
 
 // promptWrite is a validated override ready to persist for one layer. Default
@@ -257,10 +258,7 @@ func mergeStructuredPrompt(dir string, desc prompts.Prompt, ov *verify.PromptSpe
 	if err != nil {
 		return "", http.StatusBadRequest, fmt.Errorf("base prompt: %w", err)
 	}
-	newText, err := (&dotprompt.Document{
-		Frontmatter: mergeFrontmatter(baseDoc.Frontmatter, *req.Spec),
-		Body:        *req.Body,
-	}).String()
+	newText, err := serializePromptDocument(mergeFrontmatter(baseDoc.Frontmatter, *req.Spec), *req.Body)
 	if err != nil {
 		return "", http.StatusInternalServerError, err
 	}
@@ -268,6 +266,39 @@ func mergeStructuredPrompt(dir string, desc prompts.Prompt, ov *verify.PromptSpe
 		return "", http.StatusBadRequest, err
 	}
 	return newText, http.StatusOK, nil
+}
+
+// serializePromptDocument writes frontmatter and body as .prompt text. Frontmatter
+// expressions render before the YAML is parsed, and a shell-quoted value such as
+// {{shq base}} contains single quotes, which end a single-quoted YAML scalar. So
+// every string holding an expression is emitted as a literal block (keys as
+// double-quoted), the styles whose content needs no escaping.
+func serializePromptDocument(frontmatter map[string]any, body string) (string, error) {
+	if len(frontmatter) == 0 {
+		return body, nil
+	}
+	var node yaml.Node
+	if err := node.Encode(frontmatter); err != nil {
+		return "", fmt.Errorf("encode prompt frontmatter: %w", err)
+	}
+	styleTemplateScalars(&node, false)
+	encoded, err := yaml.Marshal(&node)
+	if err != nil {
+		return "", fmt.Errorf("marshal prompt frontmatter: %w", err)
+	}
+	return "---\n" + string(encoded) + "---\n" + body, nil
+}
+
+func styleTemplateScalars(node *yaml.Node, isKey bool) {
+	if node.Kind == yaml.ScalarNode && node.Tag == "!!str" && strings.Contains(node.Value, "{{") {
+		node.Style = yaml.LiteralStyle
+		if isKey {
+			node.Style = yaml.DoubleQuotedStyle
+		}
+	}
+	for i, child := range node.Content {
+		styleTemplateScalars(child, node.Kind == yaml.MappingNode && i%2 == 0)
+	}
 }
 
 // findRegisteredPrompt looks up a prompt descriptor by its stable id.
