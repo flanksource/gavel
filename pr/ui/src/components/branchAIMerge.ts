@@ -1,39 +1,34 @@
 import { useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { queryKeys } from '../query';
+import { compactAISpecRuntime, type AISpecRuntimeValue } from '@flanksource/clicky-ui/ai';
+import { mutationJSON, queryKeys } from '../query';
 import type { BranchMergeMode, BranchMergeResult } from '../types';
 import { projectDiffQueryKey } from './projectMutations';
 import { usePromptRun } from './promptRun';
 
 /** The runtime-discovered prompt (prompts/library/branch-merge.prompt) that rebases, resolves and lands. */
-export const BRANCH_MERGE_PROMPT = 'branch-merge';
+const BRANCH_MERGE_PROMPT = 'branch-merge';
 
-export interface BranchAIMergeInput {
-  /** The primary checkout the branch lands into. */
+type AIMergeSource = 'existing' | 'new';
+
+interface PreparedBranchAIMerge {
   repo: string;
-  /** The linked worktree the branch is checked out in; the agent works there. */
   worktree: string;
+  executable: string;
+}
+
+interface BranchAIMergeInput {
   branch: string;
   base: string;
+  source: AIMergeSource;
   mode: BranchMergeMode;
-  /** Squash commit message; empty keeps git's squash message. */
+  /** Optional squash commit message. */
   message: string;
   /** Paths the failed land conflicted on, listed for the agent. */
   conflicts: string[];
+  failure?: string;
   /** Commits ahead of base when the run started, reported once it lands. */
   ahead: number;
-}
-
-export function branchAIMergeVariables(input: BranchAIMergeInput) {
-  return {
-    repo: input.repo,
-    worktree: input.worktree,
-    branch: input.branch,
-    base: input.base,
-    mode: input.mode,
-    message: input.message.trim(),
-    conflicts: input.conflicts,
-  };
 }
 
 /**
@@ -67,10 +62,20 @@ export function useBranchAIMerge({ projectName, onMerged }: {
     ]),
   });
 
-  const start = (next: BranchAIMergeInput) => {
+  const start = (next: BranchAIMergeInput, runtime: AISpecRuntimeValue) => {
     input.current = next;
-    return run.start(branchAIMergeVariables(next));
+    const { branch, base, source, mode, message, conflicts, failure } = next;
+    return run.start(async () => {
+      const { repo, worktree, executable } = await mutationJSON<PreparedBranchAIMerge>({
+        url: `/api/projects/${encodeURIComponent(projectName)}/branch/merge/prepare`,
+        method: 'POST',
+        body: { branch, target: base, source },
+        context: 'Could not prepare the AI merge worktree',
+      });
+      if (!repo || !worktree || !executable) throw new Error('AI merge preparation did not report a target checkout, source worktree and executable.');
+      return { repo, worktree, gavelExecutable: executable, branch, base, mode, message: message.trim(), conflicts, ...(failure && { failure }) };
+    }, { spec: compactAISpecRuntime(runtime) });
   };
 
-  return { state: run.state, start, stop: run.stop };
+  return { state: run.state, active: run.active, start, stop: run.stop };
 }

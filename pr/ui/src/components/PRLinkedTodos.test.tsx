@@ -5,9 +5,10 @@ import { PRLinkedTodos } from './PRLinkedTodos';
 import { queryTestWrapper } from './todos/queryTestWrapper';
 
 const PR_URL = 'https://github.com/acme/ledger/pull/42';
+const SESSION_ID = '2bb92956-bffb-4d29-a71e-62a7c57e15f3';
 
 const linked: PRLinkedTodo[] = [
-  { id: 'full-1', shortId: 'ab12', title: 'Fix ledger rounding', status: 'in_progress', priority: 'high', relation: 'implements', source: 'manual' },
+  { id: 'full-1', shortId: 'ab12', title: 'Fix ledger rounding', status: 'in_progress', priority: 'high', relation: 'implements', source: 'manual', sessionId: SESSION_ID },
   { id: 'full-2', shortId: 'cd34', title: 'Audit precision', status: 'completed', priority: 'low', relation: 'related', source: 'triage' },
 ];
 
@@ -44,12 +45,17 @@ describe('PRLinkedTodos', () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({ url: PR_URL });
   });
 
-  it('lists each linked todo with its status, relation and a link to the todo route', async () => {
+  it('links a todo that has run to its session, keeping its id linked to the todo', async () => {
+    await renderLinked();
+
+    expect(screen.getByRole('link', { name: 'Fix ledger rounding' }).getAttribute('href')).toBe(`/sessions/${SESSION_ID}`);
+    expect(screen.getByRole('link', { name: 'ab12' }).getAttribute('href')).toBe('/todos/ab12');
+  });
+
+  it('lists each linked todo with its status, relation, and a never-run todo linked to its route', async () => {
     await renderLinked();
 
     const section = screen.getByRole('heading', { name: 'Linked TODOs' }).closest('section')!;
-    const first = screen.getByRole('link', { name: 'Fix ledger rounding' });
-    expect(first.getAttribute('href')).toBe('/todos/ab12');
     expect(screen.getByRole('link', { name: 'Audit precision' }).getAttribute('href')).toBe('/todos/cd34');
     const rows = within(section).getAllByRole('listitem');
     expect(rows).toHaveLength(2);

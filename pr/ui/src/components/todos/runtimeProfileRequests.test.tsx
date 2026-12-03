@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useTodoRun } from './run';
 import { useTodoVerificationRun } from './todoMutations';
 import { usePlanActions } from './planActions';
-import { queryTestWrapper } from './queryTestWrapper';
+import { queryTestWrapper, queryToastTestWrapper } from './queryTestWrapper';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -20,7 +20,7 @@ describe('runtime preset request serialization', () => {
 
   it('sends ordered presets with the ordinary named-step run', async () => {
     const body = captureRequest();
-    const { result } = renderHook(() => useTodoRun('/repo'), { wrapper: queryTestWrapper() });
+    const { result } = renderHook(() => useTodoRun('/repo'), { wrapper: queryToastTestWrapper() });
     await act(async () => { await result.current.run('example-todo', { ...options, step: 'plan' }); });
     expect(body()).toEqual({ ref: 'example-todo', step: 'plan', ...options });
   });

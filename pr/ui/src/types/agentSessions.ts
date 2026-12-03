@@ -14,7 +14,10 @@ export interface AgentSessionsResponse {
 export type AgentSessionActivity = 'idle' | 'thinking' | 'working' | 'ask' | 'approval';
 
 export interface AgentSession {
+  // Captain's canonical session UUID.
   id: string;
+  // The listed session that delegated this one (a subagent); absent at the top level.
+  parentId?: string;
   providerSessionId?: string;
   title: string;
   // The gavel project the session's directory or run belongs to; absent when
