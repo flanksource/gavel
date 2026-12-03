@@ -102,8 +102,8 @@ func commitSchema() map[string]any {
 			"message": promptSpecSchema(prompts.CommitMessage,
 				"AI spec for commit-message generation. Model/prompt/budget/effort override the base "+
 					"ai: spec field-wise."),
-			"squash": promptSpecSchema("", "AI spec for consolidating commit messages with gavel commit --since."),
-			"fix":    promptSpecSchema("", "AI repair settings for commit lint findings. Inherits ai and lint.fix, independently of commit.message."),
+			"squash": promptSpecSchema(prompts.CommitSquash, "AI spec for consolidating commit messages with gavel commit --since."),
+			"fix":    promptSpecSchema(prompts.CommitFix, "AI repair settings for commit lint findings. Inherits ai and lint.fix, independently of commit.message."),
 			"grouping": promptSpecSchema(prompts.CommitGrouping,
 				"AI spec for AI commit grouping (`gavel commit -G`) that sorts uncommitted changes into "+
 					"logical commits. The output schema (groups[]+ignore[]) is fixed; the prompt changes "+
@@ -170,7 +170,7 @@ func prSchema() map[string]any {
 		map[string]any{
 			"lifecycle": lifecycleSchema(),
 			"steps":     mapObject("Captain spec overrides for named PR lifecycle steps.", promptSpecSchema("", "Spec overrides for this PR lifecycle step.")),
-			"review":    promptSpecSchema("", "Read-only review of a PR creation or update."),
+			"review":    promptSpecSchema(prompts.PRReview, "Read-only review of a PR creation or update."),
 			"content": promptSpecSchema(prompts.PRContent,
 				"AI spec for generating the PR title, body, and branch name."),
 			"fix": promptSpecSchema(prompts.PRFix,
