@@ -64,6 +64,7 @@ func lintSchema() map[string]any {
 							"the argv of a command printing one gavel LinterResult as a JSON array, run with --format json " +
 							"and the files to lint appended, exiting 0 without failures and 1 with them."),
 						"includes": stringArray("Globs of the files a command linter lints. Empty lints every file."),
+						"prepare":  prepareStepsSchema("linter"),
 					},
 				),
 			),
@@ -314,6 +315,7 @@ func testSchema() map[string]any {
 				"options": runconfig.Schema(runconfig.Test{}, true),
 				"runtime": RuntimeSchema(),
 				"args":    stringArray("Native runner arguments. Nonempty lists replace inherited arguments. Fixture arguments are passed to exec steps."),
+				"prepare": prepareStepsSchema("framework"),
 			})),
 			"outlineSummary": promptSpecSchema(prompts.TestOutlineSummary,
 				"AI spec for the per-test summary prompt (`gavel test outline --ai-summary`). Variables: "+
@@ -572,6 +574,12 @@ func hookStepsSchema(desc string) map[string]any {
 			"run":  stringProp("Shell command to execute."),
 		},
 	))
+}
+
+func prepareStepsSchema(kind string) map[string]any {
+	return hookStepsSchema("Shell steps `--prepare` runs in the work directory before this " + kind + ", after `deps use` " +
+		"provisions the toolchains. Replaces the built-in steps (go generate where //go:generate is used, the " +
+		"frozen-lockfile node install, playwright browsers); an empty list runs none.")
 }
 
 func storageSchema() map[string]any {

@@ -691,10 +691,18 @@
       "type": "object"
     },
     "MatchPatterns": {
-      "items": {
-        "type": "string"
-      },
-      "type": "array"
+      "description": "Pattern or list of patterns; `!` negates, `*` wildcards, commas separate alternatives.",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ]
     },
     "Memory": {
       "additionalProperties": false,
@@ -3358,6 +3366,25 @@
                 },
                 "type": "object"
               },
+              "prepare": {
+                "description": "Shell steps `--prepare` runs in the work directory before this linter, after `deps use` provisions the toolchains. Replaces the built-in steps (go generate where //go:generate is used, the frozen-lockfile node install, playwright browsers); an empty list runs none.",
+                "items": {
+                  "additionalProperties": false,
+                  "description": "A hook step.",
+                  "properties": {
+                    "name": {
+                      "description": "Optional display name for the step.",
+                      "type": "string"
+                    },
+                    "run": {
+                      "description": "Shell command to execute.",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "runtime": {
                 "additionalProperties": false,
                 "description": "Process settings inherited by all linter and test types. Within each config file, global defaults precede category and type overrides; later files and explicit caller options win.",
@@ -3620,6 +3647,25 @@
                   },
                   "type": "object"
                 },
+                "prepare": {
+                  "description": "Shell steps `--prepare` runs in the work directory before this linter, after `deps use` provisions the toolchains. Replaces the built-in steps (go generate where //go:generate is used, the frozen-lockfile node install, playwright browsers); an empty list runs none.",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "A hook step.",
+                    "properties": {
+                      "name": {
+                        "description": "Optional display name for the step.",
+                        "type": "string"
+                      },
+                      "run": {
+                        "description": "Shell command to execute.",
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
                 "runtime": {
                   "additionalProperties": false,
                   "description": "Process settings inherited by all linter and test types. Within each config file, global defaults precede category and type overrides; later files and explicit caller options win.",
@@ -3851,6 +3897,25 @@
                     }
                   },
                   "type": "object"
+                },
+                "prepare": {
+                  "description": "Shell steps `--prepare` runs in the work directory before this linter, after `deps use` provisions the toolchains. Replaces the built-in steps (go generate where //go:generate is used, the frozen-lockfile node install, playwright browsers); an empty list runs none.",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "A hook step.",
+                    "properties": {
+                      "name": {
+                        "description": "Optional display name for the step.",
+                        "type": "string"
+                      },
+                      "run": {
+                        "description": "Shell command to execute.",
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
                 },
                 "runtime": {
                   "additionalProperties": false,
@@ -4715,6 +4780,91 @@
       },
       "type": "object"
     },
+    "remote": {
+      "additionalProperties": false,
+      "description": "Offload test frameworks and linters to remote `gavel ssh serve` runners.",
+      "properties": {
+        "rules": {
+          "description": "Offload rules, appended across layers in layer order.",
+          "items": {
+            "additionalProperties": false,
+            "description": "Assigns the frameworks and linters it lists to a runner when its paths and when conditions pass. Rules are evaluated in order; the first matching rule wins.",
+            "properties": {
+              "frameworks": {
+                "description": "Test frameworks this rule offloads (e.g. go, vitest).",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "linters": {
+                "description": "Linters this rule offloads (e.g. golangci-lint, eslint).",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "description": "Label used in errors and run output.",
+                "type": "string"
+              },
+              "paths": {
+                "description": "Doublestar globs; at least one changed file must match. A rule with paths never matches a run with no changed files.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "runner": {
+                "description": "Name of a runner under remote.runners.",
+                "type": "string"
+              },
+              "when": {
+                "description": "CEL boolean over changed (list\u003cstring\u003e), frameworks (list\u003cstring\u003e), linters (list\u003cstring\u003e), os (string), ci (bool) and env (map\u003cstring,string\u003e).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "runner"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "runners": {
+          "additionalProperties": {
+            "additionalProperties": false,
+            "description": "A `gavel ssh serve` endpoint that runs offloaded frameworks and linters.",
+            "properties": {
+              "identity": {
+                "description": "Private key path used to authenticate. Defaults to the keys offered by ssh-agent.",
+                "type": "string"
+              },
+              "knownHosts": {
+                "default": "~/.ssh/known_hosts",
+                "description": "known_hosts file used to verify the runner's host key.",
+                "type": "string"
+              },
+              "uiHost": {
+                "description": "Host used to build the remote run's UI URL. Defaults to the ssh host.",
+                "type": "string"
+              },
+              "url": {
+                "description": "ssh://host[:port]/\u003crepo\u003e or ssh://host[:port]/\u003cowner\u003e/\u003crepo\u003e. The port defaults to 22.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "type": "object"
+          },
+          "description": "Runners by name. A later layer naming a runner replaces it wholesale.",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "runtime": {
       "additionalProperties": false,
       "description": "Process settings inherited by all linter and test types. Within each config file, global defaults precede category and type overrides; later files and explicit caller options win.",
@@ -5426,6 +5576,25 @@
                   }
                 },
                 "type": "object"
+              },
+              "prepare": {
+                "description": "Shell steps `--prepare` runs in the work directory before this framework, after `deps use` provisions the toolchains. Replaces the built-in steps (go generate where //go:generate is used, the frozen-lockfile node install, playwright browsers); an empty list runs none.",
+                "items": {
+                  "additionalProperties": false,
+                  "description": "A hook step.",
+                  "properties": {
+                    "name": {
+                      "description": "Optional display name for the step.",
+                      "type": "string"
+                    },
+                    "run": {
+                      "description": "Shell command to execute.",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
               },
               "runtime": {
                 "additionalProperties": false,

@@ -72,10 +72,17 @@ gavel
 |   |-- list
 |   |-- unhide
 |   `-- update
+|-- remote
+|   |-- add
+|   |-- rm
+|   |-- status
+|   `-- update
 |-- repomap
 |   |-- get
 |   `-- view
 |-- ssh
+|   |-- authorize
+|   |-- host-key
 |   |-- install
 |   `-- serve
 |-- summary
@@ -146,6 +153,7 @@ UI-related tips:
 - The test and lint UIs share the same underlying server, so lint results can appear alongside test results when you run `gavel test --lint --ui`.
 - `--dev` serves a UI from its Vite dev server instead of the bundle embedded in the binary, so source edits show up on a browser refresh. `gavel test --ui --dev`, `gavel fixtures --ui --dev` and `gavel ui serve --dev` start `pnpm dev` in `testrunner/ui` on port 5275, and `gavel pr list --ui --dev` / `gavel serve --dev` do the same in `pr/ui` on port 5273. A dev server already running on the port is reused. The Go server keeps every `/api/*` route and proxies everything else to Vite. It needs a source checkout of gavel, run from inside it, with the UI's `pnpm install` done.
 - In dev mode, `@flanksource/clicky-ui` resolves from the sibling checkout's source (`../clicky-ui/packages/ui/src`) when that checkout exists, so clicky-ui edits show up on a refresh too. The aliases follow the sibling's `package.json` exports. Its stylesheets come from the sibling's `dist/`, so build it once (`task clicky-ui:build`). `GAVEL_UI_WATCH_CLICKY=0` keeps resolving the sibling's source but stops watching it.
+- `gavel edit --dev` only serves the editor UI from Vite (`editor/ui`, port 5276); previews always run on an installed Facet runtime. To preview against Facet and Clicky UI checkout source, run `facet runtime install <facet-checkout> --link`, then pick `facet-link@<version>` (marked *linked*, with the checkout's commit) in `gavel edit`'s preview menu. The runtime origin serves each linked checkout at `/links/<id>/`, and the editor re-lists installed runtimes on each request, so a reinstall is picked up on reload.
 
 ### TODO Flows
 
@@ -1090,12 +1098,68 @@ The `ssh` group turns Gavel into a git-push backend. Developers push to a Gavel 
 Use `ssh serve` when you want to host that flow in the foreground:
 
 ```bash
-gavel ssh serve --port 2222
+gavel ssh authorize ~/.ssh/id_ed25519.pub
+gavel ssh serve --port 2222 --authorized-keys ~/.gavel/authorized_keys
 git remote add gavel ssh://localhost:2222/myproject
 git push gavel HEAD:main
 ```
 
-Use `ssh install` on Linux when you want the same backend managed by systemd:
+The same server can run part of a local `gavel test` or `gavel lint`. Rules in the `remote` section of `.gavel.yaml` pick frameworks and linters, optionally gated by changed-file `paths` or a CEL `when`, and send them to a named runner; everything else still runs locally, at the same time:
+
+```yaml
+remote:
+  runners:                                   # usually in ~/.gavel.yaml
+    builder:
+      url: ssh://builder.lan:2222/acme/app
+      knownHosts: ~/.gavel/known_hosts
+  rules:
+    - runner: builder
+      frameworks: [go]
+      linters: [golangci-lint]
+```
+
+```bash
+gavel remote add builder me@builder.lan                  # install, authorize, trust and register the runner over ssh
+gavel test --lint                                        # go tests and golangci-lint run on builder
+gavel test --remote builder                              # send everything to builder
+gavel test --no-remote                                   # run everything locally
+```
+
+Gavel snapshots the working tree, uncommitted and untracked files included, as a commit pushed to `refs/gavel/offload/<id>`, and runs it on the runner with `--no-remote`. The runner's progress shows as a `remote:<runner>` task, and Gavel prints its test UI as `Remote UI (builder): http://builder.lan:<port>/?token=<token>`. That UI and its `/api/tests` API need the token (`Authorization: Bearer` or `?token=`). When the run completes, the runner sends its result back as a zstd-compressed snapshot, which Gavel saves as a local run labelled `remote-<runner>`, then tells the runner to shut down; the remote UI closes and the local run serves the merged results from then on. Remote results land under a `remote:<runner>` node and count toward the exit code, `--format` outputs, `.gavel/last.json` and the local `--ui`. An unreachable or failing runner fails the run; nothing falls back to local. Paths, `--focus`, `--extra-args`, `--bench` and arguments after `--` are carried to the runner; `--failed` and `--pr` resolve locally first. Only `--uir-export`, `--fix` and `--ai-fix`/`--yes` need `--no-remote`. See `docs/content/docs/infrastructure.mdx` for the full flow.
+
+The runner's checkout starts clean, so every offloaded `gavel test` and `gavel lint` runs with `--prepare`, which prepares it before any framework or linter starts:
+
+1. **Toolchains.** `deps use` installs the Go, Node, Java or Python versions the project's manifests ask for (`go.mod`, `package.json`, `pom.xml`, `pyproject.toml`, …) under the runner's `~/.cache/gavel/deps`, downloads module dependencies, and puts those toolchains first on `PATH` for the run.
+2. **Pre-build steps of each framework and linter that will run.**
+   - `go test`, `ginkgo`, `golangci-lint` and `uir`: `go generate ./...` in each module that declares `//go:generate`.
+   - vitest, jest, playwright, eslint, oxlint, react-doctor and tsc: a frozen-lockfile install of every lockfile, using corepack pnpm/yarn, `npm ci` or bun.
+   - playwright: also `playwright install` for its browsers.
+
+   A step shared by several of them runs once, and installs run before builds. Set `test.frameworks.<name>.prepare` or `lint.linters.<name>.prepare` to replace a framework's or linter's built-in steps with your own shell steps; `prepare: []` runs none:
+
+```yaml
+test:
+  frameworks:
+    go:
+      prepare:
+        - name: ui
+          run: task ui:build              # fill the go:embed dist directories before go test
+```
+
+While the run is live, each step shows as a `prepare` entry beside the hooks in the test UI, and its output streams to your terminal (prefixed `[<runner>]` for a remote run). A failing step fails the run. `--prepare` also works on a local or CI run, for example `gavel test --prepare` in a fresh clone.
+
+`gavel remote` sets up and maintains runners from your machine. It uses your own `ssh`/`scp` (so `~/.ssh/config`, the agent and jump hosts apply, and the target may be a config alias), uploads a gavel binary (built from a gavel checkout, or downloaded from the release matching this gavel and verified against `checksums.txt`), authorizes your key, trusts the runner's host key without `ssh-keyscan`, installs a user-level service (`--system` for a root systemd unit on Linux), saves `remote.runners.<name>` in `~/.gavel.yaml` keeping its comments, and handshakes. It prints an example rule to paste into the repository's `.gavel.yaml`. `add` and `update` converge: each step (`binary`, `authorize`, `host-key`, `install`, `config`) checks first and changes only what differs, reporting it `changed`, `unchanged` or `skipped`, so re-running `add` repairs a runner and leaves a healthy one untouched. `--only`/`--skip` pick steps, and `--dry-run` runs only the read-only checks and reports what would change:
+
+```bash
+gavel remote add builder me@builder.lan   # flags: --port 2222 --repo --system --identity --binary --version --ssh-config --only --skip --dry-run
+gavel remote update builder               # upload a binary that differs, restart the service onto it, handshake (steps: binary, install, config)
+gavel remote status                       # reachable, authorized, version, protocol, OS/arch and whether it matches this client
+gavel remote rm builder --uninstall       # stop and remove the runner's service, then drop it from ~/.gavel.yaml
+```
+
+A local `ssh serve` runs pushed code, so it only accepts the keys in its `--authorized-keys` file, which it re-reads on every connection; it refuses to start without that file, unless `--insecure-accept-any-key` (trusted networks only) is given. On the runner, `gavel ssh authorize <pubkey-file|->` appends a key to `<data-dir>/authorized_keys` (mode `0600`, once per key), and `gavel ssh host-key` prints the runner's host public key; both take `--data-dir` (default `~/.gavel`, `/var/lib/gavel` with `--system`). With `--system` they create the data dir and files owned by the service user (`--user`, default `gavel`, created when missing) so the service can read them. Before each offloaded run Gavel handshakes with the runner's `gavel-version` command: a runner of another protocol fails the run before anything is pushed, naming `gavel remote update <runner>`; a version-only difference is a warning. A rejected key fails with `not authorized`.
+
+Use `ssh install` when you want the same backend managed by the OS service manager: a user-level service by default (LaunchAgent `com.flanksource.gavel-ssh` on macOS, systemd `--user` unit `gavel-ssh` on Linux) or a root systemd unit with `--system`. It fails fast when `<data-dir>/authorized_keys` is missing; run `gavel ssh authorize` first.
 
 ```bash
 gavel ssh install

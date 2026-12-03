@@ -214,6 +214,10 @@ type LintLinterConfig struct {
 	Command []string `yaml:"command,omitempty" json:"command,omitempty"`
 	// Includes are the globs of the files Command lints; empty is every file.
 	Includes []string `yaml:"includes,omitempty" json:"includes,omitempty"`
+	// Prepare replaces the linter's built-in pre-build steps that
+	// `gavel lint --prepare` runs; an empty list runs none. JSON keeps an empty
+	// list (no omitempty) so the config cache does not turn it into "unset".
+	Prepare []HookStep `yaml:"prepare,omitempty" json:"prepare"`
 }
 
 func (c LintConfig) IsLinterEnabled(name string, defaultEnabled bool) bool {
