@@ -2474,7 +2474,7 @@
             "string",
             "object"
           ],
-          "x-prompt-id": ""
+          "x-prompt-id": "commit.fix"
         },
         "gitignore": {
           "description": "Extra ignore globs applied when selecting files to commit. Appended and deduped across layers.",
@@ -2795,7 +2795,7 @@
             "string",
             "object"
           ],
-          "x-prompt-id": ""
+          "x-prompt-id": "commit.squash"
         },
         "summary": {
           "additionalProperties": false,
@@ -3054,7 +3054,7 @@
             "string",
             "object"
           ],
-          "x-prompt-id": ""
+          "x-prompt-id": "git.initConfig"
         }
       },
       "type": "object"
@@ -4562,7 +4562,7 @@
             "string",
             "object"
           ],
-          "x-prompt-id": ""
+          "x-prompt-id": "pr.review"
         },
         "steps": {
           "additionalProperties": {

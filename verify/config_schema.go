@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 
 	"github.com/flanksource/captain/pkg/api"
+
+	"github.com/flanksource/gavel/prompts"
 )
 
 // ConfigSchemaID is the canonical URL editors fetch to validate .gavel.yaml.
@@ -38,7 +40,7 @@ func gavelConfigSchema() map[string]any {
 			"lint":           lintSchema(),
 			"commit":         commitSchema(),
 			"chat":           object("Dashboard chat settings.", map[string]any{"assistant": promptSpecSchema("", "System instructions and runtime for the dashboard assistant.")}),
-			"git":            object("Git analysis settings.", map[string]any{"initConfig": promptSpecSchema("", "Repository configuration recommendations.")}),
+			"git":            object("Git analysis settings.", map[string]any{"initConfig": promptSpecSchema(prompts.GitInitConfig, "Repository configuration recommendations.")}),
 			"fixtures":       fixturesSchema(),
 			"ssh":            sshSchema(),
 			"pre":            hookStepsSchema("Top-level hooks run before the main test/lint pipeline, in declaration order. Appended across layers."),
