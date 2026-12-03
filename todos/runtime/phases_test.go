@@ -12,10 +12,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// verifyReportJSON is a report as captain stores it in
+// verifySummaryJSON is the summary of a report as captain stores it in
 // captain_prompt_run_iterations.verification_result and surfaces through
 // captain_prompt_run_overview.latest_verification_result.
-func verifyReportJSON(t *testing.T, passed, failed int) string {
+func verifySummaryJSON(t *testing.T, passed, failed int) string {
 	t.Helper()
 	tests := make([]capapi.VerifyNode, 0, passed+failed)
 	for i := 0; i < passed; i++ {
@@ -24,15 +24,7 @@ func verifyReportJSON(t *testing.T, passed, failed int) string {
 	for i := 0; i < failed; i++ {
 		tests = append(tests, capapi.VerifyNode{Name: "failing", Framework: "test", Failed: true})
 	}
-	report := capapi.VerifyReport{Kind: "fixture", Ran: true, Tests: tests}
-	report.Summary = capapi.SummarizeNodes(report.Tests)
-	report.State = capapi.VerifyStatePassed
-	if failed > 0 {
-		report.State = capapi.VerifyStateFailed
-	}
-	report.Passed = failed == 0
-	require.NoError(t, report.Validate())
-	data, err := json.Marshal(report)
+	data, err := json.Marshal(capapi.SummarizeNodes(tests))
 	require.NoError(t, err)
 	return string(data)
 }
@@ -44,7 +36,7 @@ func verifyReportJSON(t *testing.T, passed, failed int) string {
 func TestVerifyPhaseProgressComesFromCaptainVerificationResult(t *testing.T) {
 	run, err := phaseRunFromNative(native.IssuePhaseRun{
 		Phase: native.StepVerify, State: "failed",
-		VerificationResult: verifyReportJSON(t, 3, 2),
+		VerificationSummary: verifySummaryJSON(t, 3, 2),
 		// The iteration counters describe agent turns, not checks: a verify phase
 		// that reported them would show "1/1" for a five-check fixture.
 		Iterations: 1, Succeeded: 0, Failed: 1,
@@ -64,7 +56,7 @@ func TestVerifyPhaseWithNoCaptainReportShowsNoProgress(t *testing.T) {
 }
 
 func TestVerifyPhaseFailsLoudlyOnACorruptCaptainReport(t *testing.T) {
-	_, err := verificationProgress(`{"summary":`)
+	_, err := verificationProgress(`{"passed":`)
 
 	require.Error(t, err, "a corrupt verification result must not read as an empty pass")
 }
@@ -86,7 +78,7 @@ func TestPhaseRunCarriesItsPromptRunID(t *testing.T) {
 func TestAgentPhaseProgressCountsIterations(t *testing.T) {
 	run, err := phaseRunFromNative(native.IssuePhaseRun{
 		Phase: native.StepRun, State: "succeeded", Iterations: 4, Succeeded: 3, Failed: 1,
-		VerificationResult: verifyReportJSON(t, 9, 0),
+		VerificationSummary: verifySummaryJSON(t, 9, 0),
 	})
 
 	require.NoError(t, err)
