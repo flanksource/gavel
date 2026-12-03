@@ -11,9 +11,48 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Test
+  # The suite runs as shards so no single job has to compile and run every Go
+  # package inside one gavel deadline: a cold build cache used to push the
+  # whole-repo run past it. `web` runs the browser frameworks; every other
+  # shard runs Go and Ginkgo over one functional area. `core` runs whatever no
+  # other shard claims, by ignoring their paths, so a new package is tested
+  # even before it is given a shard. A path that does not exist yet (an area
+  # that has not landed on this branch) is skipped.
+  shard:
+    name: "Test: ${{ matrix.shard }}"
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: web
+            frameworks: vitest,playwright,jest
+            paths: "."
+          - shard: fixtures
+            paths: "fixtures pageruntime connections examples"
+          - shard: testrunner
+            paths: "testrunner lint linters resultstore snapshots baseline status report"
+          - shard: git
+            paths: "git commit github azuredevops prwatch pr"
+            ignore: "pr/ui/**"
+          - shard: dashboard
+            paths: "pr/ui"
+          - shard: comments
+            paths: "comments editor launch workspaceaccess workspacefiles"
+          - shard: todos
+            paths: "todos ai prompts projects settings workflows lifecycle filters todosync externalissues"
+          - shard: cmd
+            paths: "cmd"
+          - shard: core
+            paths: "."
+            ignore: >-
+              fixtures/** pageruntime/** connections/** examples/**
+              testrunner/** lint/** linters/** resultstore/** snapshots/** baseline/** status/** report/**
+              git/** commit/** github/** azuredevops/** prwatch/** pr/**
+              comments/** editor/** launch/** workspaceaccess/** workspacefiles/**
+              todos/** ai/** prompts/** projects/** settings/** workflows/** lifecycle/** filters/** todosync/** externalissues/**
+              cmd/**
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -29,6 +68,8 @@ jobs:
       - name: Restore Go cache
         id: go-cache
         uses: ./.github/actions/go-cache
+        with:
+          shard: ${{ matrix.shard }}
 
       - name: Restore embedded PostgreSQL binaries
         id: postgres-cache
@@ -45,6 +86,8 @@ jobs:
       - name: Install Task
         uses: ./.github/actions/setup-task
 
+      # Every shard builds gavel: the Go packages embed the UI bundles this
+      # build produces, and the binary is the runner itself.
       - name: Build gavel
         run: task build:prod
 
@@ -59,22 +102,47 @@ jobs:
         working-directory: pr/ui
 
       - name: Install site dependencies
+        if: matrix.shard == 'web'
         run: pnpm install --frozen-lockfile
         working-directory: site
 
-      # `gavel test` compiles all Go test binaries in a pre-build phase before
-      # the timed per-package run, so a cold build cache no longer eats into the
-      # per-package deadline. Disable with --pre-build=false.
+      # `gavel test` compiles the shard's Go test binaries in a pre-build phase
+      # before the timed per-package run, so a cold build cache does not eat
+      # into the per-package deadline. Disable with --pre-build=false.
       - name: Run tests
-        run: ./.bin/gavel test
+        env:
+          FRAMEWORKS: ${{ matrix.frameworks || 'go,ginkgo' }}
+          PATHS: ${{ matrix.paths }}
+          IGNORE: ${{ matrix.ignore }}
+        run: |
+          set -euo pipefail
+          # The ignore patterns are globs for gavel, not for this shell.
+          set -f
+          args=(test --framework "$FRAMEWORKS")
+          for pattern in $IGNORE; do
+            args+=(--ignore "$pattern")
+          done
+          found=0
+          for path in $PATHS; do
+            if [ -e "$path" ]; then
+              args+=("./${path#./}")
+              found=1
+            else
+              echo "skipping $path: not on this branch"
+            fi
+          done
+          if [ "$found" = 0 ]; then
+            echo "no paths for shard ${{ matrix.shard }} exist on this branch"
+            exit 0
+          fi
+          ./.bin/gavel "${args[@]}"
 
-      # The Test job is the only writer of the Go cache: it compiles every
-      # test binary on top of the gavel build, so its copy is a superset of
-      # what Lint or the action self-test would save. always() keeps a failing
-      # test run from throwing that compile work away, and saving only from
-      # the default branch keeps one copy per go.sum instead of one per PR
-      # (PR-branch caches are invisible to other branches anyway). An exact
-      # hit means the key already exists and cannot be replaced, so skip it.
+      # The shards are the only writers of the Go cache, each under its own key
+      # (see the go-cache action): a shard's copy holds exactly the test
+      # binaries it compiles. always() keeps a failing run from throwing that
+      # compile work away, and saving only from the default branch keeps one
+      # copy per go.sum instead of one per PR. An exact hit means the key
+      # already exists and cannot be replaced, so skip it.
       - name: Save Go cache
         if: >-
           always()
@@ -85,18 +153,36 @@ jobs:
           path: ${{ steps.go-cache.outputs.paths }}
           key: ${{ steps.go-cache.outputs.key }}
 
-      # The Test job writes the PostgreSQL binaries' cache the same way. The
-      # first database test extracts them, so they are there to save even when
-      # a later test fails.
+      # The PostgreSQL binaries are the same for every shard, so one shard saves
+      # them; core holds the database packages that extract them.
       - name: Save embedded PostgreSQL binaries
         if: >-
           always()
+          && matrix.shard == 'core'
           && github.ref_name == github.event.repository.default_branch
           && steps.postgres-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ steps.postgres-cache.outputs.path }}
           key: ${{ steps.postgres-cache.outputs.key }}
+
+  # The branch's required check is named "Test". This job keeps that name and
+  # passes only when every shard passed, so adding or renaming a shard never
+  # changes what branch protection waits for.
+  test:
+    name: Test
+    if: always()
+    needs: shard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every shard to pass
+        env:
+          RESULT: ${{ needs.shard.result }}
+        run: |
+          if [ "$RESULT" != "success" ]; then
+            echo "a test shard finished as $RESULT"
+            exit 1
+          fi
 
   gavel-npm:
     name: "@flanksource/gavel library"

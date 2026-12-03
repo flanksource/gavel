@@ -9,6 +9,15 @@ description: >
   actions/cache/save keyed by the `key` output, so the one copy on the
   default branch is always the most complete one. Must run after setup-go.
 
+inputs:
+  shard:
+    description: >
+      Test shard this cache belongs to. Each Test shard compiles a different
+      slice of the module, so it saves and restores its own copy; jobs that
+      pass no shard share the unsharded key.
+    required: false
+    default: ""
+
 outputs:
   key:
     description: Exact cache key for this go.mod/go.sum; pass to actions/cache/save.
@@ -31,10 +40,15 @@ runs:
         # change gives a new exact key while the prefix still matches the
         # newest cache saved from the default branch (restore-keys below).
         GO_SUM_HASH: ${{ hashFiles('go.mod', 'go.sum') }}
+        SHARD: ${{ inputs.shard }}
       run: |
         set -euo pipefail
-        echo "key=go-${RUNNER_OS}-${RUNNER_ARCH}-${GO_SUM_HASH}" >> "$GITHUB_OUTPUT"
-        echo "prefix=go-${RUNNER_OS}-${RUNNER_ARCH}-" >> "$GITHUB_OUTPUT"
+        prefix="go-${RUNNER_OS}-${RUNNER_ARCH}-"
+        if [ -n "$SHARD" ]; then
+          prefix="${prefix}${SHARD}-"
+        fi
+        echo "key=${prefix}${GO_SUM_HASH}" >> "$GITHUB_OUTPUT"
+        echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
         {
           echo 'paths<<EOF'
           go env GOCACHE
