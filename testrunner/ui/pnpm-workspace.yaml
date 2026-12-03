@@ -86,10 +86,10 @@ catalog:
   vite-plugin-dts: ^4.5.4
   vitest: ^5.0.5
   yaml: ^2.8.3
-  '@flanksource/clicky-ui': ^0.3.85
+  '@flanksource/clicky-ui': ^0.3.88
   '@tailwindcss/vite': ^4.3.3
   '@vitejs/plugin-react': ^6.1.2
-  '@flanksource/page-runtime': ^0.1.8
+  '@flanksource/page-runtime': ^0.1.14
 
 allowBuilds:
   "@flanksource/clicky-ui": true
@@ -97,8 +97,8 @@ allowBuilds:
   esbuild: true
 
 minimumReleaseAgeExclude:
-  - '@flanksource/clicky-ui@0.3.62 || 0.3.75 || 0.3.80 || 0.3.84 || 0.3.85'
-  - '@flanksource/page-runtime@0.1.8'
+  - '@flanksource/clicky-ui@0.3.62 || 0.3.75 || 0.3.80 || 0.3.84 || 0.3.85 || 0.3.87 || 0.3.88'
+  - '@flanksource/page-runtime@0.1.8 || 0.1.14'
 
 # The global virtual store links each package in isolation, so undeclared
 # imports no longer resolve through hoisting. country-flag-icons/react/* (used
