@@ -56,6 +56,8 @@ func renderHookScript(bareRepo, gavelPath string) string {
 	fmt.Fprintln(&buf, `command -v yq >/dev/null || { echo "error: yq not found on $PATH (needed to parse .gavel.yaml)" >&2; exit 1; }`)
 	fmt.Fprintln(&buf)
 	fmt.Fprintln(&buf, `while read oldrev newrev refname; do`)
+	// refs/gavel/* carry gavel-run offload commits; gavel-run runs those itself.
+	fmt.Fprintln(&buf, `  case "$refname" in refs/gavel/*) continue;; esac`)
 	fmt.Fprintln(&buf, `  WORKDIR=$(mktemp -d)`)
 	fmt.Fprintln(&buf, `  trap "rm -rf $WORKDIR" EXIT`)
 	fmt.Fprintln(&buf)

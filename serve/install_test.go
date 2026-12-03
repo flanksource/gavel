@@ -1,18 +1,16 @@
-//go:build linux
-
 package serve
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
-	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
 var _ = Describe("renderUnit", func() {
-	It("renders all placeholders from options", func() {
+	It("renders the root systemd unit with the shared serve argv and the non-interactive environment", func() {
 		unit, err := renderUnit(InstallOptions{
 			Port:       2222,
 			Host:       "0.0.0.0",
@@ -21,120 +19,75 @@ var _ = Describe("renderUnit", func() {
 			BinaryPath: "/usr/local/bin/gavel",
 		})
 		Expect(err).ToNot(HaveOccurred())
+		Expect(unit).To(Equal(`[Unit]
+Description=Gavel SSH git-push backend
+After=network.target
+Wants=network.target
 
-		expectedFragments := []string{
-			"Description=Gavel SSH git-push backend",
-			"After=network.target",
-			"User=gavel",
-			"Group=gavel",
-			"WorkingDirectory=/var/lib/gavel",
-			"ExecStart=/usr/local/bin/gavel ssh serve --host 0.0.0.0 --port 2222 --host-key /var/lib/gavel/ssh_host_key --repo-dir /var/lib/gavel/repos",
-			"Restart=on-failure",
-			"WantedBy=multi-user.target",
-		}
-		for _, fragment := range expectedFragments {
-			Expect(unit).To(ContainSubstring(fragment))
-		}
+[Service]
+Type=simple
+User=gavel
+Group=gavel
+WorkingDirectory=/var/lib/gavel
+Environment="TERM=dumb"
+ExecStart=/usr/local/bin/gavel ssh serve --host 0.0.0.0 --port 2222 --host-key /var/lib/gavel/ssh_host_key --repo-dir /var/lib/gavel/repos --authorized-keys /var/lib/gavel/authorized_keys
+Restart=on-failure
+RestartSec=5s
 
-		// Hardening directives must be absent: they break gavel's subprocess
-		// workload (go build, go test, $HOME module cache, real /tmp).
-		forbidden := []string{
-			"NoNewPrivileges",
-			"ProtectSystem",
-			"ProtectHome",
-			"ReadWritePaths",
-			"PrivateTmp",
-		}
-		for _, line := range forbidden {
-			Expect(unit).NotTo(ContainSubstring(line),
-				"unit must not contain %s — it blocks go subprocesses", line)
-		}
-	})
-
-	It("substitutes custom user, port and paths", func() {
-		unit, err := renderUnit(InstallOptions{
-			Port:       9000,
-			Host:       "127.0.0.1",
-			User:       "ci",
-			DataDir:    "/opt/gavel",
-			BinaryPath: "/opt/gavel/bin/gavel",
-		})
-		Expect(err).ToNot(HaveOccurred())
-		Expect(unit).To(ContainSubstring("User=ci"))
-		Expect(unit).To(ContainSubstring("Group=ci"))
-		Expect(unit).To(ContainSubstring("--host 127.0.0.1 --port 9000"))
-		Expect(unit).To(ContainSubstring("--host-key /opt/gavel/ssh_host_key"))
-		Expect(unit).To(ContainSubstring("--repo-dir /opt/gavel/repos"))
-		Expect(unit).To(ContainSubstring("ExecStart=/opt/gavel/bin/gavel ssh serve"))
-	})
-})
-
-var _ = Describe("writeUnit", func() {
-	var unitPath string
-
-	BeforeEach(func() {
-		unitPath = filepath.Join(GinkgoT().TempDir(), "gavel-ssh.service")
-	})
-
-	It("writes the file when it does not exist", func() {
-		Expect(writeUnit(unitPath, "hello", false)).To(Succeed())
-		data, err := os.ReadFile(unitPath)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(string(data)).To(Equal("hello"))
-	})
-
-	It("refuses to overwrite without force", func() {
-		Expect(os.WriteFile(unitPath, []byte("existing"), 0o644)).To(Succeed())
-		err := writeUnit(unitPath, "new", false)
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("already exists"))
-		data, _ := os.ReadFile(unitPath)
-		Expect(string(data)).To(Equal("existing"))
-	})
-
-	It("overwrites with force", func() {
-		Expect(os.WriteFile(unitPath, []byte("existing"), 0o644)).To(Succeed())
-		Expect(writeUnit(unitPath, "new", true)).To(Succeed())
-		data, _ := os.ReadFile(unitPath)
-		Expect(string(data)).To(Equal("new"))
-	})
-
-	It("creates parent directories if missing", func() {
-		nested := filepath.Join(GinkgoT().TempDir(), "a", "b", "gavel-ssh.service")
-		Expect(writeUnit(nested, "hi", false)).To(Succeed())
-		data, err := os.ReadFile(nested)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(strings.TrimSpace(string(data))).To(Equal("hi"))
+[Install]
+WantedBy=multi-user.target
+`))
 	})
 })
 
 var _ = Describe("InstallOptions.applyDefaults", func() {
-	It("fills in defaults when fields are zero", func() {
-		opts := InstallOptions{}
+	It("puts a user-level install's data under ~/.gavel", func() {
+		home := GinkgoT().TempDir()
+		GinkgoT().Setenv("HOME", home)
+		opts := InstallOptions{BinaryPath: "/opt/gavel"}
 		Expect(opts.applyDefaults()).To(Succeed())
-		Expect(opts.Port).To(Equal(2222))
-		Expect(opts.Host).To(Equal("0.0.0.0"))
-		Expect(opts.User).To(Equal("gavel"))
-		Expect(opts.UnitPath).To(Equal("/etc/systemd/system/gavel-ssh.service"))
-		Expect(opts.DataDir).To(Equal("/var/lib/gavel"))
-		Expect(opts.BinaryPath).ToNot(BeEmpty())
+		Expect(opts).To(Equal(InstallOptions{Port: 2222, Host: "0.0.0.0", DataDir: filepath.Join(home, ".gavel"), BinaryPath: "/opt/gavel"}))
 	})
 
-	It("preserves explicitly set values", func() {
-		opts := InstallOptions{
-			Port:       9000,
-			Host:       "127.0.0.1",
-			User:       "ci",
-			UnitPath:   "/tmp/unit.service",
-			DataDir:    "/opt/gavel",
-			BinaryPath: "/opt/gavel/bin/gavel",
-		}
+	It("puts a --system install's data under /var/lib/gavel, run as the gavel user", func() {
+		opts := InstallOptions{System: true, BinaryPath: "/opt/gavel"}
 		Expect(opts.applyDefaults()).To(Succeed())
-		Expect(opts.Port).To(Equal(9000))
-		Expect(opts.Host).To(Equal("127.0.0.1"))
-		Expect(opts.User).To(Equal("ci"))
-		Expect(opts.UnitPath).To(Equal("/tmp/unit.service"))
-		Expect(opts.DataDir).To(Equal("/opt/gavel"))
-		Expect(opts.BinaryPath).To(Equal("/opt/gavel/bin/gavel"))
+		Expect(opts).To(Equal(InstallOptions{Port: 2222, Host: "0.0.0.0", System: true, User: "gavel", UnitPath: "/etc/systemd/system/gavel-ssh.service", DataDir: "/var/lib/gavel", BinaryPath: "/opt/gavel"}))
+	})
+
+	It("rejects --user without --system", func() {
+		opts := InstallOptions{User: "ci"}
+		Expect(opts.applyDefaults()).To(MatchError("--user and --unit-path only apply with --system"))
+	})
+
+	It("rejects --force without --system, since a user-level service file always converges", func() {
+		opts := InstallOptions{Force: true}
+		Expect(opts.applyDefaults()).To(MatchError("--force only applies with --system: a user-level service file is rewritten whenever it differs"))
+	})
+})
+
+var _ = Describe("Install without authorized keys", func() {
+	It("fails before installing the service, naming the file and gavel ssh authorize", func() {
+		dataDir := GinkgoT().TempDir()
+		_, err := Install(InstallOptions{DataDir: dataDir, BinaryPath: "/opt/gavel"})
+		Expect(err).To(MatchError(And(ContainSubstring(filepath.Join(dataDir, "authorized_keys")), ContainSubstring("gavel ssh authorize"))))
+	})
+})
+
+var _ = Describe("Install --dry-run", func() {
+	It("prints the user-level service argv and a service file that sets TERM=dumb, without touching disk", func() {
+		home := GinkgoT().TempDir()
+		GinkgoT().Setenv("HOME", home)
+		executable, err := os.Executable()
+		Expect(err).NotTo(HaveOccurred())
+		GinkgoT().Setenv("SHELL", executable)
+		var out bytes.Buffer
+
+		Expect(Install(InstallOptions{Port: 2299, BinaryPath: "/opt/gavel", DryRun: true, Out: &out})).To(BeZero())
+
+		data := filepath.Join(home, ".gavel")
+		Expect(out.String()).To(HavePrefix("[dry-run] argv: /opt/gavel ssh serve --host 0.0.0.0 --port 2299 --host-key " + data + "/ssh_host_key --repo-dir " + data + "/repos --authorized-keys " + data + "/authorized_keys\n"))
+		Expect(out.String()).To(MatchRegexp(`TERM(</key><string>|=)dumb`))
+		Expect(data).NotTo(BeADirectory())
 	})
 })
