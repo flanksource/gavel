@@ -1,0 +1,82 @@
+---
+title: Facet
+description: Render a facet TSX template to HTML, PDF or PNG reports and attach them to the step's result.
+parent: fixture-step-reference
+order: 14
+---
+
+import FixtureKindReference from "../../src/components/site/FixtureKindReference";
+
+The `facet` step renders a [facet](https://github.com/flanksource/facet) TSX template with the step's data to HTML, PDF or PNG. Each document is written under the step's output directory and attached to the step's result. The gavel UI previews attached HTML, PDF and PNG files and offers them for download.
+
+## Example
+
+```yaml
+kind: Fixture
+name: Nightly report
+steps:
+  - id: counts
+    kind: query
+    connection: {type: sqlite, url: "file::memory:"}
+    query: SELECT 'pending' AS status, 3 AS n UNION ALL SELECT 'done', 12
+  - id: report
+    kind: facet
+    template: reports/Nightly.tsx
+    formats: [html, pdf]
+    data:
+      title: Nightly activity
+      rows: {$cel: "counts.rows"}
+    cel: files.pdf.endsWith("Nightly.pdf")
+```
+
+Save it as `nightly.fixture.yaml` beside `reports/Nightly.tsx` and run `gavel fixtures nightly.fixture.yaml`. The step writes `.tmp/facet/report/Nightly.html` and `.tmp/facet/report/Nightly.pdf` under the fixture's directory.
+
+## Templates and data
+
+`template` is the entry file, relative to the fixture file's directory. Its directory is the render's source directory, so sibling components and a `package.json` beside it are part of the render.
+
+`data` is any value. Like every step config it is templated, and `{$cel: <expr>}` computes a typed value from earlier steps, such as an earlier query's rows.
+
+Set exactly one of `format` and `formats`. Each format is `html`, `pdf` or `png`.
+
+## Output
+
+`output` is the directory the documents are written to, relative to the fixture file's directory. It defaults to `.tmp/facet/<step id>`. Each document is named after the template with the format's extension: `reports/Nightly.tsx` renders to `Nightly.pdf`.
+
+Outputs:
+
+- `files`: a map from each format to the document's absolute path, such as `report.files.pdf`.
+- `dir`: the absolute output directory.
+
+Each document is attached to the result as a step file with its media type (`text/html`, `application/pdf` or `image/png`).
+
+## Modes
+
+| `mode` | Renders through | Formats | `runtime` | `options` |
+| --- | --- | --- | --- | --- |
+| `cli` (default without `connection`) | The local `facet` binary (`npm install -g @flanksource/facet-cli`) | html, pdf, png | Named facet runtime | `--<kebab-key>` flags |
+| `connection` (default with `connection`) | A `facet serve` instance's `/render` | html, pdf, png | Not allowed: the server uses its own | Merged into the server's options |
+| `runtime` | The gavel UI's browser page runtime | html only | Page runtime (default `facet`) | Not allowed |
+
+`connection` names a saved connection of type `facet`, by name or `connection://<name>`, resolved through the fixture's `connections:` and the gavel connection catalog. Its URL is the server, and its password is sent as the bearer token.
+
+`runtime` selects a named runtime: `name`, `name@version` or a runtime folder. `gavel fixtures --facet-runtime <selector>` overrides it in modes `cli` and `runtime`.
+
+Every mode writes HTML as a self-contained snapshot. In mode `cli` that is `--inline`, added unless `options` sets `inline` itself. Facet's own default, a live export, embeds the template source and data and loads its runtime from unpkg when opened, so it neither previews in the UI's sandboxed frame nor opens offline. Set `options: {inline: false}` for a live export.
+
+`options` apply to every format the step renders. A key naming a format (`html`, `pdf` or `png`) holds options for that format only, which override the shared keys, so one step can render HTML and a PDF with a PDF-only flag such as `pageSize`:
+
+```yaml
+options:
+  landscape: true       # every format
+  pdf: {pageSize: A4}   # pdf only
+  html: {inline: false} # html only: a live export
+```
+
+A per-format key must name a format the step renders, and its value must be a map; otherwise the step fails before rendering. The `--inline` default for HTML in mode `cli` applies unless the effective HTML options, shared or under `html`, set `inline`.
+
+Mode `runtime` exports a single HTML document in the page runtime the UI hosts, with no multi-page PDF features. It needs that host, so run it with `gavel fixtures --ui`. Without one, the step fails with `mode runtime needs a page runtime host`. A PDF or PNG format, or any `options`, also fails the step: use mode `cli` or `connection` for those.
+
+## Complete step reference
+
+<FixtureKindReference kind="facet" />
