@@ -8,6 +8,7 @@ import (
 
 	"github.com/flanksource/captain/pkg/aiflags"
 	"github.com/flanksource/clicky"
+	"github.com/flanksource/commons/logger"
 	commitpkg "github.com/flanksource/gavel/commit"
 	prcreate "github.com/flanksource/gavel/pr/create"
 	"github.com/flanksource/gavel/pr/model"
@@ -88,7 +89,9 @@ func runPRCreate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	printPRCreateSummary(res.PR, res.Content)
-	testui.OpenBrowser(res.PR.URL)
+	if err := testui.OpenBrowser(res.PR.URL); err != nil {
+		logger.Warnf("open the new PR in a browser: %v", err)
+	}
 	return nil
 }
 

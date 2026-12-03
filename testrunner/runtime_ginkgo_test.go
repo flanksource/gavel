@@ -5,6 +5,7 @@ import (
 	"github.com/flanksource/gavel/processruntime"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	"github.com/flanksource/gavel/testrunner/runners"
+	testui "github.com/flanksource/gavel/testrunner/ui"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"os"
@@ -27,6 +28,20 @@ var _ = Describe("Shared test runtime", func() {
 		result, err := Run(RunOptions{WorkDir: pkg, StartingPaths: []string{"."}, Frameworks: []string{"go"}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(parsers.Tests(result.([]parsers.Test)).Sum().Failed).To(BeZero())
+	})
+	It("stops the test processes it starts from opening a browser", func() {
+		root := GinkgoT().TempDir()
+		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		GinkgoT().Setenv("GOWORK", "off")
+		GinkgoT().Setenv(testui.NoBrowserEnv, "")
+		Expect(os.MkdirAll(filepath.Join(root, ".git"), 0o755)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/nobrowser\n\ngo 1.22\n"), 0o600)).To(Succeed())
+		code := "package sample\nimport (\"os\"; \"testing\")\nfunc TestNoBrowser(t *testing.T) { if got := os.Getenv(\"" + testui.NoBrowserEnv + "\"); got != \"1\" { t.Fatalf(\"" + testui.NoBrowserEnv + "=%q\", got) } }\n"
+		Expect(os.WriteFile(filepath.Join(root, "sample_test.go"), []byte(code), 0o600)).To(Succeed())
+		result, err := Run(RunOptions{WorkDir: root, StartingPaths: []string{"."}, Frameworks: []string{"go"}})
+		Expect(err).NotTo(HaveOccurred())
+		sum := parsers.Tests(result.([]parsers.Test)).Sum()
+		Expect([]int{sum.Passed, sum.Failed}).To(Equal([]int{1, 0}))
 	})
 	DescribeTable("previews fixtures without executing build or commands", func(direct bool) {
 		dir := GinkgoT().TempDir()

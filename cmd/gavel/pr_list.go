@@ -418,7 +418,9 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 		logger.Infof("%s", testui.Banner("PR Dashboard", dashboardURL, networkURL))
 		logger.Infof("React Grab → todo: install the bookmarklet at %s/react-grab", dashboardURL)
 		if opts.UI {
-			testui.OpenBrowser(dashboardURL)
+			if err := testui.OpenBrowser(dashboardURL); err != nil {
+				logger.Warnf("open the dashboard in a browser: %v", err)
+			}
 		}
 	}
 
