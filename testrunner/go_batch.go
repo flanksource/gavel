@@ -259,7 +259,7 @@ func (o *TestOrchestrator) runGoBatch(ctx commonsCtx.Context, t *task.Task, plan
 	for importPath := range parsed {
 		importPaths = append(importPaths, importPath)
 	}
-	paths, err := resolveGoBatchPaths(o.WorkDir, plan.packages, importPaths, len(plan.targets) == 1 && (plan.targets[0] == "./..." || plan.targets[0] == "."))
+	paths, err := resolveGoBatchPaths(o.WorkDir, plan.packages, importPaths)
 	if err != nil {
 		return packageResult{}, err
 	}
@@ -340,7 +340,7 @@ func emptyGoPackage(suites parsers.TestSuiteResults) bool {
 	return test.Skipped && (test.Name == "No test files" || test.Name == "No tests to run")
 }
 
-func resolveGoBatchPaths(workDir string, packages, importPaths []string, allowExtras bool) (map[string]string, error) {
+func resolveGoBatchPaths(workDir string, packages, importPaths []string) (map[string]string, error) {
 	module, _ := parsers.GoModuleName(workDir)
 	rels := make(map[string]string, len(packages))
 	for _, pkg := range packages {
@@ -405,21 +405,17 @@ func resolveGoBatchPaths(workDir string, packages, importPaths []string, allowEx
 		if err != nil {
 			return nil, err
 		}
-		var unmapped []string
 		for _, importPath := range remainingImports {
 			rel, ok := strings.CutPrefix(importPath, prefix+"/")
 			if !ok || rel == "" || filepath.Clean(rel) != rel || strings.HasPrefix(rel, "..") {
 				// A dependency outside the module only reaches here when its
 				// build failed without go test naming the package it broke.
 				paths[importPath] = "build-failure:" + importPath
-			} else if allowExtras {
-				paths[importPath] = "./" + rel
 			} else {
-				unmapped = append(unmapped, importPath)
+				// A module package nobody requested is one ./... matched or a
+				// dependency whose build failed (a go:embed of an unbuilt dir).
+				paths[importPath] = "./" + rel
 			}
-		}
-		if len(unmapped) > 0 {
-			return nil, fmt.Errorf("cannot map go test packages %v to requested paths %v", unmapped, remainingPackages)
 		}
 	}
 	for _, pkg := range remainingPackages {
