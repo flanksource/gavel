@@ -32,6 +32,26 @@ type runDiffStatProvider interface {
 // stats. A hosted workspace's runs are measured in serve's copy of its
 // repository.
 func (s *Server) runDiffStats(ctx context.Context, provider todos.Provider, hosted *HostedWorkspace) (map[string]gavelgit.DiffStat, error) {
+	if s.workspaceData != nil && hosted == nil {
+		if source, ok := provider.(runDiffStatProvider); ok && source.Workspace() != nil {
+			d := s.workspaceData
+			d.mu.RLock()
+			defer d.mu.RUnlock()
+			id := source.Workspace().ID
+			if err := d.diffErrors[id]; err != nil {
+				return nil, err
+			}
+			stats, ok := d.diffs[id]
+			if !ok {
+				return nil, fmt.Errorf("diff metadata for workspace %s is not prepared", id)
+			}
+			return stats, nil
+		}
+	}
+	return s.prepareRunDiffStats(ctx, provider, hosted)
+}
+
+func (s *Server) prepareRunDiffStats(ctx context.Context, provider todos.Provider, hosted *HostedWorkspace) (map[string]gavelgit.DiffStat, error) {
 	source, ok := provider.(runDiffStatProvider)
 	if !ok || source.Captain() == nil || source.Repository() == nil || source.Workspace() == nil {
 		return map[string]gavelgit.DiffStat{}, nil
