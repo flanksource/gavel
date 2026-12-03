@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/flanksource/clicky"
+	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/comments/agents"
 	commentapi "github.com/flanksource/gavel/comments/clicky"
 	"github.com/flanksource/gavel/editor"
@@ -138,7 +139,11 @@ func runEdit(ctx context.Context, opts EditOptions) (any, error) {
 		_ = listener.Close()
 		return nil, err
 	}
-	defer closePreview()
+	defer func() {
+		if err := closePreview(); err != nil {
+			logger.Warnf("closing the preview sessions: %v", err)
+		}
+	}()
 	if opts.Dev {
 		if editorServer.DevProxy, err = devProxy(editorDev, ""); err != nil {
 			_ = listener.Close()

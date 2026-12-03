@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/internal/database"
 	"github.com/gofrs/flock"
 	"github.com/google/uuid"
@@ -30,7 +31,11 @@ func identity() (string, string, error) {
 	if err = lock.Lock(); err != nil {
 		return "", "", err
 	}
-	defer lock.Unlock()
+	defer func() {
+		if err := lock.Unlock(); err != nil {
+			logger.Warnf("releasing the workspace machine lock: %v", err)
+		}
+	}()
 	path := filepath.Join(dir, "workspace-machine-id")
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {

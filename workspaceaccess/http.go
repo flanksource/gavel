@@ -80,7 +80,7 @@ func (s *Service) Handler() http.Handler {
 }
 func decode(w http.ResponseWriter, r *http.Request, value any) bool {
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
-		http.Error(w, "application/json required", 415)
+		http.Error(w, "application/json required", http.StatusUnsupportedMediaType)
 		return false
 	}
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
