@@ -142,6 +142,7 @@ type run struct {
 	limit int
 	// transform is the step's `transform:`; empty keeps the query's outputs.
 	transform string
+	live      *liveQuery
 }
 
 // Execute records the query on the step as it runs — the record under
@@ -158,25 +159,23 @@ func (Kind) Execute(ctx context.Context, step *fixtures.StepContext) (fixtures.S
 	}
 	step.SetCommand(command, "")
 	live := r.startLive(step)
+	r.live = live
 	diagnostics := cdbquery.NewDiagnostics(cdbquery.DiagnosticOptions{Provider: r.profile.Provider.Type, Walk: true, OnRequest: live.issued,
 		AutoDiagnose: r.autoDiagnose, OnSession: live.session, OnSample: live.sample, OnSampleError: live.sampleError})
 	outputs, violations, response, err := r.execute(cdbquery.WithDiagnosticSink(cdbquery.WithBatchObserver(r.resolved.Context, live.batch), diagnostics), step)
 	record, finalErr := live.final(diagnostics)
+	result := findingsResult(step, violations)
+	result.Metadata = map[string]any{}
+	if response != nil && !response.Recorded {
+		result.Metadata[fixtures.ViewMetadataKey] = formatters.NewClickyDocument(responseView(r.profile, response))
+	}
 	if err = errors.Join(err, finalErr); err != nil {
-		return fixtures.StepOutcome{}, fmt.Errorf("query step %s: %w", stepName(step), err)
+		return fixtures.StepOutcome{Result: result}, fmt.Errorf("query step %s: %w", stepName(step), err)
 	}
 	if session, ok := record["session"]; ok {
 		if outputs["session"], err = fixtures.PlainValue(session); err != nil {
 			return fixtures.StepOutcome{}, fmt.Errorf("query step %s: %w", stepName(step), err)
 		}
-	}
-	result := findingsResult(step, violations)
-	result.Metadata = map[string]any{}
-	// A recorded step's rows are paged from its record store; a response view
-	// would copy them into the report. The view is the query's response, so a
-	// transformed step is judged by its query, not its transformed outputs.
-	if !response.Recorded {
-		result.Metadata[fixtures.ViewMetadataKey] = formatters.NewClickyDocument(responseView(r.profile, response))
 	}
 	if step.Test.Step == nil && step.Test.Expected.CEL != "" && result.Status != task.StatusFAIL {
 		result = applyRowCEL(result, step, outputs)
@@ -373,8 +372,11 @@ func (r *run) execute(ctx dbcontext.Context, step *fixtures.StepContext) (map[st
 		return nil, nil, nil, err
 	}
 	if r.transform != "" {
+		if r.live != nil {
+			r.live.sourceRecords(outputs, result.Recorded)
+		}
 		if outputs, err = applyTransform(step, r.transform, outputs); err != nil {
-			return nil, nil, nil, err
+			return nil, nil, result, err
 		}
 	}
 	violations, err := r.addFindings(step, outputs)

@@ -101,6 +101,28 @@ const reconcile = `
 `
 
 var _ = Describe("query kind record store", func() {
+	It("keeps concurrent foreach queries in separate streams", func() {
+		dir, _ := fixtureDir()
+		results := runFixture(dir, `kind: Fixture
+steps:
+  - id: lookup
+    kind: query
+    foreach: "['a1', 'a3']"
+    concurrency: 2
+    connection: lab
+    records: {threshold: 0}
+    params: {guid: "{{.item}}"}
+    query: SELECT guid FROM activities WHERE guid = {{.params.guid}}
+  - id: check
+    kind: query
+    connection: lab
+    records: {threshold: -1}
+    query: SELECT 1 AS checked
+    cel: lookup.items[0].rows[0].guid == 'a1' && lookup.items[1].rows[0].guid == 'a3' && lookup.items[0].records.stream != lookup.items[1].records.stream
+`, fixtures.RunOptions{})
+		Expect(statusesOf(results)).To(Equal([]task.Status{task.StatusPASS, task.StatusPASS}), failures(results))
+	})
+
 	It("keeps a result one row short of the default threshold as rows, opening no store", func() {
 		dir := recordsDir()
 

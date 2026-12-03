@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -756,7 +757,7 @@ func (f FixtureResult) String() string {
 }
 
 func (f FixtureResult) PrettyFull() api.Textable {
-	if f.Display != nil && !f.Display.ShowPassed && isPassingStatus(f.Status) {
+	if f.hiddenPassing() {
 		return clicky.Text("")
 	}
 
@@ -787,6 +788,10 @@ func (f FixtureResult) PrettyFull() api.Textable {
 			Label:   "variables",
 			Content: clicky.Map(f.CELVars, "max-w-[100ch]"),
 		})
+	}
+
+	for _, line := range f.attachedFileLines() {
+		t = t.NewLine().Append("  ").Add(line)
 	}
 
 	isFailed := f.Status == task.StatusFAIL || f.Status == task.StatusERR || f.Status == task.StatusFailed
@@ -866,16 +871,14 @@ func (f FixtureResult) compactLine() api.Text {
 	if f.Duration > 0 {
 		t = t.Space().Append(fmt.Sprintf("(%s)", f.Duration), "text-muted")
 	}
-	if !isFailed {
-		// Passing/skipped fixtures: return the header only, no details.
-		return t
+	if isFailed {
+		// Strip ANSI and pick the first non-blank line so the failure fits on one line.
+		if detail := fixtureFailureSnippet(f); detail != "" {
+			t = t.Space().Append(detail, "text-red-600")
+		}
 	}
-
-	// Failing: append the best available failure snippet. Strip ANSI and
-	// pick the first non-blank line so the whole render fits on one line.
-	detail := fixtureFailureSnippet(f)
-	if detail != "" {
-		t = t.Space().Append(detail, "text-red-600")
+	for _, line := range f.attachedFileLines() {
+		t = t.NewLine().Append("  ").Add(line)
 	}
 	return t
 }
@@ -1226,7 +1229,7 @@ func (fn *FixtureNode) ApplyDisplayOptions(opts DisplayOptions) {
 	for _, child := range fn.Children {
 		child.ApplyDisplayOptions(opts)
 		if child.Results != nil {
-			if !opts.ShowPassed && isPassingStatus(child.Results.Status) && !child.GetStats().HasFailures() {
+			if !opts.ShowPassed && isPassingStatus(child.Results.Status) && !child.GetStats().HasFailures() && !child.hasAttachedFiles() {
 				continue
 			}
 			child.Results.Display = &opts
@@ -1237,6 +1240,14 @@ func (fn *FixtureNode) ApplyDisplayOptions(opts DisplayOptions) {
 	if fn.Results != nil {
 		fn.Results.Display = &opts
 	}
+}
+
+// hasAttachedFiles reports whether the node or any descendant attached files.
+func (fn *FixtureNode) hasAttachedFiles() bool {
+	if fn.Results != nil && fn.Results.hasAttachedFiles() {
+		return true
+	}
+	return slices.ContainsFunc(fn.Children, (*FixtureNode).hasAttachedFiles)
 }
 
 func isPassingStatus(status task.Status) bool {

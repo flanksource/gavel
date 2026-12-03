@@ -311,6 +311,14 @@ func runAttempts(ctx context.Context, kind Kind, step *StepContext) (stepRun, er
 		if last != nil {
 			outputs = last
 		}
+		step.evidence.mu.Lock()
+		if len(step.evidence.details) > 0 {
+			if result.Metadata == nil {
+				result.Metadata = map[string]any{}
+			}
+			maps.Copy(result.Metadata, step.evidence.details)
+		}
+		step.evidence.mu.Unlock()
 		result = applyWait(result, report)
 	}
 	if step.Spec.CEL != "" && completedStatus(result.Status) {

@@ -2,8 +2,10 @@ package query
 
 import (
 	gocontext "context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 
 	cdbquery "github.com/flanksource/commons-db/query"
 	"github.com/flanksource/commons-db/recordstore/recordresults"
@@ -36,6 +38,10 @@ func newStoreSink(step *fixtures.StepContext) (*storeSink, error) {
 	id := step.Spec.ID
 	if id == "" {
 		id = stepName(step)
+	}
+	if step.Iteration != nil {
+		digest := sha256.Sum256([]byte(id))
+		id = fmt.Sprintf("foreach_%x_%d", digest[:12], step.Iteration.Index)
 	}
 	kind, err := records.KindFor(id)
 	if err != nil {
@@ -109,7 +115,27 @@ func (r *run) recordedOutputs(sink *storeSink, result *cdbquery.Result) (map[str
 
 // RestoreOutputs gives a resumed recorded step its lazy `.rows` back from the
 // ref its report kept, refusing a ref into another store than this run's.
-func (Kind) RestoreOutputs(step *fixtures.StepContext, outputs map[string]any) (map[string]any, error) {
+func (k Kind) RestoreOutputs(step *fixtures.StepContext, outputs map[string]any) (map[string]any, error) {
+	if items, ok := outputs["items"].([]any); step.Spec.Foreach != "" && ok {
+		restored := maps.Clone(outputs)
+		rows := make([]any, len(items))
+		for i, item := range items {
+			if item == nil {
+				continue
+			}
+			entry, ok := item.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("foreach item %d outputs must be an object", i)
+			}
+			output, err := k.RestoreOutputs(step, entry)
+			if err != nil {
+				return nil, fmt.Errorf("restore foreach item %d: %w", i, err)
+			}
+			rows[i] = output
+		}
+		restored["items"] = rows
+		return restored, nil
+	}
 	held, ok := outputs["records"]
 	if !ok || held == nil {
 		return outputs, nil
@@ -126,10 +152,7 @@ func (Kind) RestoreOutputs(step *fixtures.StepContext, outputs map[string]any) (
 	if err != nil {
 		return nil, err
 	}
-	restored := make(map[string]any, len(outputs)+1)
-	for key, value := range outputs {
-		restored[key] = value
-	}
+	restored := maps.Clone(outputs)
 	restored["rows"] = rows
 	return restored, nil
 }

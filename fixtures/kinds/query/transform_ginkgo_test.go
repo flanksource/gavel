@@ -49,6 +49,10 @@ steps:
 		}))
 		Expect(readFiles(filepath.Join(dir, "out", "a1.txt"), filepath.Join(dir, "out", "a2.txt"), filepath.Join(dir, "out", "a3.txt"))).
 			To(Equal([]string{"P1", "P1", "P2"}))
+		Expect(result.Metadata[fixtures.QueryMetadataKey]).To(And(
+			HaveKeyWithValue("transform", "write('out/' + row.guid + '.txt', row.policy)"),
+			HaveKeyWithValue("sourceRecords", And(HaveKeyWithValue("kind", "export"), HaveKeyWithValue("rowCount", BeEquivalentTo(3)))),
+		))
 	})
 
 	It("writes bytes from a rows-mode result, creating every parent directory", func() {
