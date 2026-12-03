@@ -177,10 +177,11 @@ func prepare(ctx context.Context, opts Options) (*Operation, error) {
 	if head != opts.ExpectedHead {
 		return nil, errors.New("HEAD changed; refresh before rebasing")
 	}
-	if err := validateTarget(opts.Target); err != nil {
+	target, err := checkedTarget(opts.Target)
+	if err != nil {
 		return nil, err
 	}
-	if opts.Target == "refs/heads/"+branch {
+	if target == "refs/heads/"+branch {
 		return nil, errors.New("cannot rebase a branch onto itself")
 	}
 	if opts.Strategy == "" {
@@ -198,7 +199,7 @@ func prepare(ctx context.Context, opts Options) (*Operation, error) {
 	op := &Operation{
 		ID: uuid.NewString(), Worktree: opts.Worktree, Branch: branch, Strategy: opts.Strategy,
 		RebaseMerges: opts.RebaseMerges, NoFastForward: opts.NoFastForward,
-		Target: opts.Target, OriginalHead: head, Phase: "fetch", Conflicts: []string{},
+		Target: target, OriginalHead: head, Phase: "fetch", Conflicts: []string{},
 	}
 	return op, save(op)
 }

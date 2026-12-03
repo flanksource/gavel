@@ -63,11 +63,12 @@ type Result struct {
 
 // Inspect plans deleting opts.Branch without changing anything.
 func Inspect(ctx context.Context, opts Options) (Plan, error) {
-	branch, base := opts.Branch, opts.Base
-	if err := gavelgit.ValidateBranchName(branch); err != nil {
+	branch, err := gavelgit.CheckedBranchName(opts.Branch)
+	if err != nil {
 		return Plan{}, fmt.Errorf("%w: %w", ErrRefused, err)
 	}
-	if err := gavelgit.ValidateBranchName(base); err != nil {
+	base, err := gavelgit.CheckedBranchName(opts.Base)
+	if err != nil {
 		return Plan{}, fmt.Errorf("%w: base: %w", ErrRefused, err)
 	}
 	if branch == base {

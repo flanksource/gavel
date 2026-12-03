@@ -17,14 +17,21 @@ import (
 
 var commitIDPattern = regexp.MustCompile(`^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$`)
 
-func validateTarget(ref string) error {
+// checkedTarget is ref once it is origin/main or a local branch ref; a local
+// branch ref is rebuilt from its checked name.
+func checkedTarget(ref string) (string, error) {
 	if ref == "refs/remotes/origin/main" {
-		return nil
+		return "refs/remotes/origin/main", nil
 	}
-	if !strings.HasPrefix(ref, "refs/heads/") {
-		return errors.New("target must be origin/main or a local branch ref")
+	name, ok := strings.CutPrefix(ref, "refs/heads/")
+	if !ok {
+		return "", errors.New("target must be origin/main or a local branch ref")
 	}
-	return gavelgit.ValidateBranchName(strings.TrimPrefix(ref, "refs/heads/"))
+	name, err := gavelgit.CheckedBranchName(name)
+	if err != nil {
+		return "", err
+	}
+	return "refs/heads/" + name, nil
 }
 
 func validateCommitID(sha string) error {
@@ -85,9 +92,11 @@ func load(dir string) (*Operation, error) {
 	if op.ID == "" || op.Worktree != dir {
 		return nil, errors.New("invalid rebase recovery metadata")
 	}
-	if err := validateTarget(op.Target); err != nil {
+	target, err := checkedTarget(op.Target)
+	if err != nil {
 		return nil, fmt.Errorf("invalid rebase recovery target: %w", err)
 	}
+	op.Target = target
 	// Operations recorded before strategies existed were all rebases.
 	if op.Strategy == "" {
 		op.Strategy = StrategyRebase
