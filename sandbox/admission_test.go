@@ -209,3 +209,26 @@ func TestAUsedUpModelBudgetRefusesAgentRunsOnly(t *testing.T) {
 	assert.Contains(t, err.Error(), "this organization has used $5.00 of its $5.00 model cost budget")
 	assert.Contains(t, err.Error(), "this organization has used 1000 tokens of its 1000 tokens budget")
 }
+
+func TestAUsedUpStorageBudgetRefusesNewStickySandboxesOnly(t *testing.T) {
+	a, db, org := newAdmission(t)
+	sandbox := uuid.New()
+	require.NoError(t, db.Exec(`INSERT INTO sticky_sandboxes (id, org_id, name, environment, status, storage_bytes) VALUES (?, ?, 'cache', ?, 'ready', ?)`,
+		sandbox, org, StickyEnvironment(sandbox), 3<<30).Error)
+	setBudget(t, a, org, budget.Budget{Resource: budget.Storage, Kind: budget.Concurrent, Amount: 2})
+
+	ticket, err := a.Enter(context.Background(), org, Demand{Size: cores(8)})
+	require.NoError(t, err, "runs, in a sticky sandbox or not, go on: a storage budget caps no run")
+	queued, _ := ticket.Queued()
+	assert.False(t, queued)
+	ticket.Release()
+	require.NoError(t, a.Check(context.Background(), org, Demand{}))
+
+	err = a.Fits(context.Background(), org, cores(1))
+	require.ErrorIs(t, err, ErrBudgetUsedUp)
+	assert.Contains(t, err.Error(), "this organization's sticky sandboxes hold 3 GiB of its 2 GiB storage budget, so it can't have another")
+	assert.Contains(t, err.Error(), "an organization admin can raise it")
+
+	setBudget(t, a, org, budget.Budget{Resource: budget.Storage, Kind: budget.Concurrent, Amount: 4})
+	require.NoError(t, a.Fits(context.Background(), org, cores(1)), "room left under the storage budget")
+}

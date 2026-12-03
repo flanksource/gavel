@@ -70,13 +70,14 @@ func TestSetRefusesWhatCantBeABudget(t *testing.T) {
 		budget budget.Budget
 		want   string
 	}{
-		{budget.Budget{Resource: "gpu", Kind: budget.Cumulative, Amount: 1, Window: "now/M"}, `resource "gpu" is not one of cpu, memory, tokens, usd`},
+		{budget.Budget{Resource: "gpu", Kind: budget.Cumulative, Amount: 1, Window: "now/M"}, `resource "gpu" is not one of cpu, memory, tokens, usd, storage`},
 		{budget.Budget{Resource: budget.CPU, Kind: "daily", Amount: 1, Window: "now/M"}, `kind "daily" is not one of cumulative, concurrent`},
 		{budget.Budget{Resource: budget.CPU, Kind: budget.Cumulative, Amount: 0, Window: "now/M"}, "amount must be more than 0, got 0"},
 		{budget.Budget{Resource: budget.CPU, Kind: budget.Cumulative, Amount: 1}, "a cumulative budget needs a window, such as now/M"},
 		{budget.Budget{Resource: budget.CPU, Kind: budget.Cumulative, Amount: 1, Window: "2026-11-01"}, `budget window "2026-11-01" must be relative to now`},
 		{budget.Budget{Resource: budget.CPU, Kind: budget.Concurrent, Amount: 1, Window: "now/M"}, "a concurrent budget caps what runs hold at once and takes no window"},
-		{budget.Budget{Resource: budget.Tokens, Kind: budget.Concurrent, Amount: 1}, "only cpu and memory have concurrent budgets: tokens are spent, not held"},
+		{budget.Budget{Resource: budget.Tokens, Kind: budget.Concurrent, Amount: 1}, "only cpu, memory and storage have concurrent budgets: tokens are spent, not held"},
+		{budget.Budget{Resource: budget.Storage, Kind: budget.Cumulative, Amount: 1, Window: "now/M"}, "storage has only a concurrent budget: the GiB the sticky sandboxes hold at once"},
 	} {
 		_, err := store.Set(t.Context(), org, nil, test.budget)
 		require.ErrorIs(t, err, budget.ErrInvalid, test.want)
@@ -103,6 +104,9 @@ func TestStatusIsEachBudgetsUseInItsWindow(t *testing.T) {
 	require.NoError(t, db.Exec(`INSERT INTO captain_turns (id, session_id, turn_index, status) VALUES (?, ?, 0, 'ended')`, turn, session).Error)
 	require.NoError(t, db.Exec(`INSERT INTO captain_model_calls (id, turn_id, call_index, model, currency, input_tokens, output_tokens, cache_read_tokens, input_cost, created_at)
 		VALUES (?, ?, 0, 'claude-sonnet', 'USD', 900, 100, 50000, 2.5, now())`, uuid.New(), turn).Error)
+	sandbox := uuid.New()
+	require.NoError(t, db.Exec(`INSERT INTO sticky_sandboxes (id, org_id, name, environment, status, storage_bytes) VALUES (?, ?, 'cache', ?, 'ready', ?)`,
+		sandbox, org, "gavel-sandbox-"+sandbox.String(), 3*gib+gib/2).Error)
 	for _, b := range []budget.Budget{
 		{Resource: budget.CPU, Kind: budget.Cumulative, Amount: 2, Window: "now-1d"},
 		{Resource: budget.Memory, Kind: budget.Cumulative, Amount: 10, Window: "now-1d"},
@@ -110,6 +114,7 @@ func TestStatusIsEachBudgetsUseInItsWindow(t *testing.T) {
 		{Resource: budget.Memory, Kind: budget.Concurrent, Amount: 2},
 		{Resource: budget.Tokens, Kind: budget.Cumulative, Amount: 5000, Window: "now-1d"},
 		{Resource: budget.USD, Kind: budget.Cumulative, Amount: 2, Window: "now-1d"},
+		{Resource: budget.Storage, Kind: budget.Concurrent, Amount: 10},
 	} {
 		_, err := store.Set(ctx, org, nil, b)
 		require.NoError(t, err)
@@ -133,6 +138,7 @@ func TestStatusIsEachBudgetsUseInItsWindow(t *testing.T) {
 	assert.Equal(t, 2.0, used["concurrent memory"], "the GiB running now")
 	assert.Equal(t, 1000.0, used["cumulative tokens"], "cache reads don't count")
 	assert.Equal(t, 2.5, used["cumulative usd"])
+	assert.Equal(t, 3.5, used["concurrent storage"], "the GiB the sticky sandboxes hold, as last measured")
 	for _, s := range statuses {
 		assert.Equal(t, s.Used >= s.Amount, s.Reached(), "%s %s", s.Kind, s.Resource)
 	}

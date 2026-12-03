@@ -284,8 +284,9 @@ table "org_model_keys" {
 
 # Each org's budgets for its substrate runs, set by its admins (package budget): at most one per
 # resource and kind. A cumulative budget caps what the org uses in a window (datemath relative to
-# now, such as now/M); a concurrent one caps what its runs hold at once. Amounts are in core-hours,
-# GiB-hours, tokens or USD for cumulative budgets, cores or GiB for concurrent ones.
+# now, such as now/M); a concurrent one caps what its runs hold at once. Storage has only a
+# concurrent budget, the disk its sticky sandboxes hold, which refuses new ones. Amounts are in
+# core-hours, GiB-hours, tokens or USD for cumulative budgets, cores or GiB for concurrent ones.
 table "org_budgets" {
   schema = schema.public
   column "org_id" {
@@ -331,10 +332,10 @@ table "org_budgets" {
     on_delete = SET_NULL
     on_update = NO_ACTION
   }
-  check "org_budgets_resource_valid" { expr = "resource IN ('cpu', 'memory', 'tokens', 'usd')" }
+  check "org_budgets_resource_valid" { expr = "resource IN ('cpu', 'memory', 'tokens', 'usd', 'storage')" }
   check "org_budgets_kind_valid" { expr = "kind IN ('cumulative', 'concurrent')" }
   check "org_budgets_amount_positive" { expr = "amount > 0" }
-  check "org_budgets_window_matches_kind" { expr = "(kind = 'cumulative') = (\"window\" <> '') AND (kind = 'cumulative' OR resource IN ('cpu', 'memory'))" }
+  check "org_budgets_window_matches_kind" { expr = "(kind = 'cumulative') = (\"window\" <> '') AND (kind = 'cumulative' OR resource IN ('cpu', 'memory', 'storage')) AND (kind = 'concurrent' OR resource <> 'storage')" }
 }
 
 # Runs executed in a Kubernetes Job or container. The run reports back through the run API.

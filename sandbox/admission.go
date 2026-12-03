@@ -50,6 +50,8 @@ type Admission struct {
 type Demand struct {
 	Size       substrate.Size
 	ModelCalls bool
+	// StickySandbox is a new sticky sandbox, which a used-up storage budget refuses; no run is.
+	StickySandbox bool
 }
 
 // Ticket is a run's place in its organization's budgets: it holds room once admitted, which
@@ -96,7 +98,7 @@ func (a *Admission) Enter(ctx context.Context, org uuid.UUID, demand Demand) (*T
 // memory budget, or a concurrent one, beside what its runs and sticky sandboxes hold now. A sticky
 // sandbox holds its room for as long as it runs, so it doesn't wait for room.
 func (a *Admission) Fits(ctx context.Context, org uuid.UUID, size substrate.Size) error {
-	caps, err := a.limits(ctx, org, Demand{Size: size})
+	caps, err := a.limits(ctx, org, Demand{Size: size, StickySandbox: true})
 	if err != nil {
 		return err
 	}
@@ -222,7 +224,7 @@ func (a *Admission) changeLocked(org uuid.UUID) {
 
 // limits are org's concurrent budgets, refusing a run demanding what its cumulative budgets have
 // no room for, or bigger than a concurrent budget on its own. Token and model cost budgets hold
-// back only runs that make model calls.
+// back only runs that make model calls; a storage budget only new sticky sandboxes.
 func (a *Admission) limits(ctx context.Context, org uuid.UUID, demand Demand) (limits, error) {
 	size := demand.Size
 	statuses, err := a.Budgets.Status(ctx, org, a.RunLifetime)
@@ -234,6 +236,11 @@ func (a *Admission) limits(ctx context.Context, org uuid.UUID, demand Demand) (l
 	for _, status := range statuses {
 		switch {
 		case isModelBudget(status.Resource) && !demand.ModelCalls:
+		case status.Resource == budget.Storage:
+			if demand.StickySandbox && status.Reached() {
+				refusals = append(refusals, fmt.Sprintf("this organization's sticky sandboxes hold %s of its %s storage budget, so it can't have another; deleting one frees what it holds",
+					amount(status.Budget, status.Used), amount(status.Budget, status.Amount)))
+			}
 		case status.Kind == budget.Cumulative && status.Reached():
 			refusals = append(refusals, usedUp(status))
 		case status.Kind == budget.Concurrent:

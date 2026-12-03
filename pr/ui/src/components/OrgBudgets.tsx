@@ -6,7 +6,7 @@ import { Button } from '@flanksource/clicky-ui/components';
 import { UiTrash } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
 
-type Resource = 'cpu' | 'memory' | 'tokens' | 'usd';
+type Resource = 'cpu' | 'memory' | 'tokens' | 'usd' | 'storage';
 type Kind = 'cumulative' | 'concurrent';
 
 // BudgetStatus is a budget and how much of it is used: since its window started for a cumulative
@@ -25,7 +25,7 @@ interface Budgets {
   canEdit: boolean;
 }
 
-const resourceNames: Record<Resource, string> = { cpu: 'CPU', memory: 'Memory', tokens: 'Tokens', usd: 'Model cost' };
+const resourceNames: Record<Resource, string> = { cpu: 'CPU', memory: 'Memory', tokens: 'Tokens', usd: 'Model cost', storage: 'Storage' };
 
 const windows = [
   { value: 'now/M', label: 'This month', period: 'this month' },
@@ -46,6 +46,7 @@ function figure(n: number): string {
 function unit(resource: Resource, kind: Kind): string {
   if (resource === 'cpu') return kind === 'concurrent' ? 'cores' : 'core-hours';
   if (resource === 'memory') return kind === 'concurrent' ? 'GiB' : 'GiB-hours';
+  if (resource === 'storage') return 'GiB';
   return resource === 'tokens' ? 'tokens' : 'USD';
 }
 
@@ -92,7 +93,8 @@ export function OrgBudgets() {
       <p className="text-xs text-muted-foreground">
         A used-up budget refuses new runs and stops the ones running, saying why. CPU and memory budgets hold back every
         run; token and model cost budgets hold back agent runs only, as only they call models. A run that would take the
-        organization over a budget at once waits its turn for room, and fails if none comes in time.
+        organization over a budget at once waits its turn for room, and fails if none comes in time. A storage budget, the
+        disk the sticky sandboxes hold, refuses only new sticky sandboxes: the ones there go on serving runs.
       </p>
       {data && data.budgets.length === 0 && <p>No budgets: this organization's runs and model calls are not capped.</p>}
       {data && data.budgets.map(budget => (
@@ -125,8 +127,9 @@ function BudgetForm() {
   const [chosenKind, setKind] = useState<Kind>('cumulative');
   const [amount, setAmount] = useState('');
   const [budgetWindow, setBudgetWindow] = useState(windows[0].value);
-  const held = resource === 'cpu' || resource === 'memory';
-  const kind: Kind = held ? chosenKind : 'cumulative';
+  // CPU and memory are held at once or spent over a window, storage only held, tokens and cost only spent.
+  const eitherKind = resource === 'cpu' || resource === 'memory';
+  const kind: Kind = eitherKind ? chosenKind : resource === 'storage' ? 'concurrent' : 'cumulative';
   const set = useMutation({
     mutationFn: () => mutationJSON<BudgetStatus>({
       url: `/api/budgets/${resource}/${kind}`, method: 'PUT', context: 'set the budget',
@@ -152,7 +155,7 @@ function BudgetForm() {
           {(Object.keys(resourceNames) as Resource[]).map(r => <option key={r} value={r}>{resourceNames[r]}</option>)}
         </select>
       </label>
-      {held && (
+      {eitherKind && (
         <label className="flex flex-col gap-1">
           <span>Kind</span>
           <select className={inputClass} aria-label="Kind" value={kind} onChange={event => setKind(event.target.value as Kind)}>
