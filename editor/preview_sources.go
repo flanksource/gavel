@@ -153,7 +153,7 @@ func (s *Store) previewSource(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !allowed {
-		http.Error(w, "source outside approved index", 403)
+		http.Error(w, "source outside approved index", http.StatusForbidden)
 		return
 	}
 	dir, err := os.OpenRoot(root)
