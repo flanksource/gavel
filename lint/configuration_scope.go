@@ -191,7 +191,7 @@ func configDir(root, dir string) (string, error) {
 			if !info.IsDir() {
 				return "", fmt.Errorf("lint configuration path %q is not a directory", dir)
 			}
-			return filepath.Join(root, local), nil
+			return utils.ResolveWithin(root, local)
 		}
 		if !errors.Is(err, os.ErrNotExist) || local == "." {
 			return "", err

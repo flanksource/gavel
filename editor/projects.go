@@ -95,14 +95,10 @@ func (s *Server) switchProject(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("project dir must be absolute: %q", input.Dir), http.StatusBadRequest)
 		return
 	}
-	dir := input.Dir
-	if s.Store.Access != nil {
-		authorized, err := s.Store.Access.Authorize(r.Context(), dir)
-		if err != nil {
-			workspaceaccess.Respond(w, nil, err)
-			return
-		}
-		dir = authorized
+	dir, err := s.Store.authorizedDir(r.Context(), input.Dir)
+	if err != nil {
+		workspaceaccess.Respond(w, nil, err)
+		return
 	}
 	// The folder's own .gavel.yaml is read only once access to it is granted.
 	listing, err := s.ListingFor(dir)
