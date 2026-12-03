@@ -59,7 +59,7 @@ func commitAuthor(ctx context.Context, opts Options, sha string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	response, err := cachedGet(ctx, opts.cacheStore(), token, "/repos/"+repoPath+"/commits/"+url.PathEscape(sha), nil)
+	response, err := cachedGet(ctx, opts.cacheStore(), token, "/repos/"+repoPath+"/commits/"+url.PathEscape(sha), cachedGetOptions{})
 	if err != nil {
 		return "", err
 	}

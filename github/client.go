@@ -291,7 +291,7 @@ func FetchRunJobs(opts Options, runID int64, logOpts RunLogOptions) (*model.Work
 	}
 
 	runPath := fmt.Sprintf("/repos/%s/actions/runs/%d", repo, runID)
-	runResp, err := cachedGet(opts.context(), opts.cacheStore(), token, runPath, nil)
+	runResp, err := cachedGet(opts.context(), opts.cacheStore(), token, runPath, cachedGetOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -392,7 +392,7 @@ func fetchRunJobs(opts Options, runID, jobID int64) (jobs []model.Job, stale str
 		return nil, "", err
 	}
 	if jobID != 0 {
-		response, err := cachedGet(opts.context(), opts.cacheStore(), token, fmt.Sprintf("/repos/%s/actions/jobs/%d", repo, jobID), nil)
+		response, err := cachedGet(opts.context(), opts.cacheStore(), token, fmt.Sprintf("/repos/%s/actions/jobs/%d", repo, jobID), cachedGetOptions{})
 		if err != nil {
 			return nil, "", err
 		}
@@ -407,7 +407,7 @@ func fetchRunJobs(opts Options, runID, jobID int64) (jobs []model.Job, stale str
 	}
 	for page := 1; ; page++ {
 		path := fmt.Sprintf("/repos/%s/actions/runs/%d/jobs?per_page=100&page=%d", repo, runID, page)
-		response, err := cachedGet(opts.context(), opts.cacheStore(), token, path, nil)
+		response, err := cachedGet(opts.context(), opts.cacheStore(), token, path, cachedGetOptions{})
 		if err != nil {
 			return nil, "", err
 		}
@@ -471,7 +471,7 @@ func FetchJobLogs(opts Options, job *model.Job, tailLines int) error {
 	}
 
 	path := fmt.Sprintf("/repos/%s/actions/jobs/%d/logs", repo, job.DatabaseID)
-	result, err := cachedGet(opts.context(), opts.cacheStore(), token, path, nil)
+	result, err := cachedGet(opts.context(), opts.cacheStore(), token, path, cachedGetOptions{})
 	if err != nil {
 		return err
 	}
@@ -519,7 +519,7 @@ func FetchWorkflowDefinition(opts Options, run *model.WorkflowRun) (string, erro
 	ctx := context.Background()
 
 	wfPath := fmt.Sprintf("/repos/%s/actions/workflows/%d", repo, run.WorkflowID)
-	wfResp, err := cachedGet(ctx, opts.cacheStore(), token, wfPath, nil)
+	wfResp, err := cachedGet(ctx, opts.cacheStore(), token, wfPath, cachedGetOptions{})
 	if err != nil {
 		return "", err
 	}
@@ -534,9 +534,9 @@ func FetchWorkflowDefinition(opts Options, run *model.WorkflowRun) (string, erro
 		ref = "HEAD"
 	}
 	contentPath := fmt.Sprintf("/repos/%s/contents/%s?ref=%s", repo, wf.Path, ref)
-	contentResp, err := cachedGet(ctx, opts.cacheStore(), token, contentPath, map[string]string{
+	contentResp, err := cachedGet(ctx, opts.cacheStore(), token, contentPath, cachedGetOptions{Headers: map[string]string{
 		"Accept": "application/vnd.github.raw+json",
-	})
+	}})
 	if err != nil {
 		return "", err
 	}

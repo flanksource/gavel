@@ -189,10 +189,7 @@ func (t *Tracker) Start() error {
 	if rebuilt {
 		logger.Infof("git state: rebuilt the worktree overview after crash recovery emptied it")
 	}
-	watcher, err := newMetadataWatcher(t)
-	if err != nil {
-		return err
-	}
+	watcher := newMetadataWatcher(t)
 	t.mu.Lock()
 	t.watcher, t.started = watcher, true
 	repos := make([]*trackedRepo, 0, len(t.repos))
@@ -595,6 +592,9 @@ func (t *Tracker) cadence() {
 			}
 			return
 		case now := <-ticker.C:
+			if moved := t.movedRoots(); len(moved) > 0 {
+				t.fileEvents(moved)
+			}
 			t.syncWorktreeEvents(now)
 			for _, scan := range t.due(now) {
 				t.enqueue(scan.key, scan.source)
