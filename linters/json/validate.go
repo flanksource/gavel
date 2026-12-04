@@ -6,7 +6,7 @@ import (
 
 	"github.com/flanksource/gavel/internal/yamldiag"
 	"github.com/flanksource/gavel/models"
-	"github.com/flanksource/gavel/third_party/jsonschema"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 func (v *validator) validate(input fileInput, doc document) ([]models.Violation, error) {
