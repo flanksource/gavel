@@ -248,11 +248,14 @@ runs:
           echo "[View full results](${ARTIFACT_URL})"
         } >> "$GITHUB_STEP_SUMMARY"
 
+    # A pull_request run from a fork gets a read-only token, so the comment
+    # cannot be written there; the job summary and artifact still carry the results.
     - name: Post / update sticky PR comment
       if: >-
         always() &&
         inputs.comment == 'true' &&
-        github.event_name == 'pull_request'
+        github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
