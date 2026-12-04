@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/gavel/todos/types"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
@@ -101,7 +102,13 @@ func (r *Repository) RecordLanding(ctx context.Context, issueID uuid.UUID, landi
 		if result.Error != nil {
 			return mapLandingError(result.Error, issueID, landing.PromptRunID)
 		}
-		_, err = recordMutation(tx, issue.lockedIssue(), EventInput{
+		locked := issue.lockedIssue()
+		if landing.Via == LandingPR {
+			if err := linkLandedPR(tx, r.org, locked, landing, actor); err != nil {
+				return err
+			}
+		}
+		_, err = recordMutation(tx, locked, EventInput{
 			Kind: "run_landed", Actor: actor, Payload: landingPayload(landing),
 		})
 		return err
@@ -110,6 +117,31 @@ func (r *Repository) RecordLanding(ctx context.Context, issueID uuid.UUID, landi
 		return nil, err
 	}
 	return &recorded, nil
+}
+
+// linkLandedPR makes the pull request a landing opened the issue's PR when the issue names none,
+// as linking it by hand does, so the issue's later runs work on that pull request. An issue that
+// already names a PR keeps it.
+func linkLandedPR(tx *gorm.DB, org uuid.UUID, issue *lockedIssue, landing RunLanding, actor string) error {
+	current, err := getIssue(tx, org, `id = ?`, issue.ID)
+	if err != nil {
+		return err
+	}
+	if current.PR != nil {
+		return nil
+	}
+	pr := &types.PR{Number: *landing.PRNumber, URL: landing.PRURL}
+	if err := pr.Validate(); err != nil {
+		return fmt.Errorf("%w: landed pull request of run %s: %w", ErrInvalidInput, landing.PromptRunID, err)
+	}
+	if err := tx.Table("todo_issues").Where("id = ?", issue.ID).Update("pr", pr).Error; err != nil {
+		return err
+	}
+	if err := syncPrimaryPRLink(tx, issue.WorkspaceID, issue.ID, nil, pr); err != nil {
+		return err
+	}
+	_, err = recordMutation(tx, issue, EventInput{Kind: "updated", Actor: actor, Payload: map[string]any{"pr": pr}})
+	return err
 }
 
 // ListLandings returns the issue's run landings, oldest first. Another org's

@@ -6,6 +6,7 @@ import (
 	"github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/todos/native"
+	"github.com/flanksource/gavel/todos/types"
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -73,6 +74,62 @@ var _ = Describe("run landings", func() {
 			"prNumber":  float64(prNumber), "prUrl": "https://github.com/acme/landings/pull/42",
 			"commitCount": float64(3),
 		}))
+	})
+
+	// A todo whose run was landed as a pull request works on that pull request from then on: its
+	// later runs start from the PR's head, as if someone had linked it by hand.
+	It("a PR landing makes the pull request the todo's PR, linked as implements, when it names none", func(ctx SpecContext) {
+		prNumber := 42
+		_, err := repository.RecordLanding(ctx, issue.ID, native.RunLanding{
+			PromptRunID: runID, Via: native.LandingPR, TargetBranch: "main", LandedSHA: "abc1234",
+			PRNumber: &prNumber, PRURL: "https://github.com/acme/landings/pull/42", CommitCount: 1,
+		}, "tester")
+		Expect(err).NotTo(HaveOccurred())
+
+		landed, err := repository.GetIssue(ctx, issue.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(landed.PR).To(Equal(&types.PR{Number: 42, URL: "https://github.com/acme/landings/pull/42"}))
+		links, err := repository.ListIssuePRLinks(ctx, issue.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(links).To(HaveLen(1))
+		Expect(links[0].Number).To(Equal(42))
+		Expect(links[0].Relation).To(Equal(types.PRRelationImplements))
+
+		events, err := repository.ListEvents(ctx, issue.ID)
+		Expect(err).NotTo(HaveOccurred())
+		linked := events[len(events)-2]
+		Expect(linked.Kind).To(Equal("updated"), "the PR is set as an edit is, before the landing's own event")
+		Expect(linked.Actor).To(Equal("tester"))
+	})
+
+	It("a PR landing leaves the PR a todo already names, and a merge landing names none", func(ctx SpecContext) {
+		named := &types.PR{Number: 7, URL: "https://github.com/acme/landings/pull/7"}
+		current, err := repository.GetIssue(ctx, issue.ID)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = repository.UpdateIssue(ctx, issue.ID, current.Version, native.IssuePatch{PR: &named})
+		Expect(err).NotTo(HaveOccurred())
+		prNumber := 42
+		_, err = repository.RecordLanding(ctx, issue.ID, native.RunLanding{
+			PromptRunID: runID, Via: native.LandingPR, TargetBranch: "main", LandedSHA: "abc1234",
+			PRNumber: &prNumber, PRURL: "https://github.com/acme/landings/pull/42", CommitCount: 1,
+		}, "tester")
+		Expect(err).NotTo(HaveOccurred())
+		landed, err := repository.GetIssue(ctx, issue.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(landed.PR).To(Equal(named))
+
+		other, err := repository.CreateIssue(ctx, native.CreateIssueInput{WorkspaceID: issue.WorkspaceID, Title: "Merge the run"})
+		Expect(err).NotTo(HaveOccurred())
+		merged := uuid.New()
+		_, err = repository.LinkPromptRun(ctx, other.ID, merged, native.StepRun, 0, other.Version, "test")
+		Expect(err).NotTo(HaveOccurred())
+		_, err = repository.RecordLanding(ctx, other.ID, native.RunLanding{
+			PromptRunID: merged, Via: native.LandingMerge, TargetBranch: "main", LandedSHA: "abc1234", CommitCount: 1,
+		}, "tester")
+		Expect(err).NotTo(HaveOccurred())
+		mergedIssue, err := repository.GetIssue(ctx, other.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(mergedIssue.PR).To(BeNil())
 	})
 
 	It("ListLandingsForRuns returns only the named runs' landings, keyed by run", func(ctx SpecContext) {
