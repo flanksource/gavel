@@ -27,6 +27,7 @@ import (
 // repository here, with a GitHub API that records the pull requests it opens.
 type hostedLanding struct {
 	db                *gorm.DB
+	srv               *Server
 	org               uuid.UUID
 	creator, member   uuid.UUID
 	base, workspace   string
@@ -115,6 +116,7 @@ func newHostedLanding(t *testing.T) *hostedLanding {
 		DataDir: h.dataDir, GitHubURL: githubDir,
 		Token: func(context.Context, int64) (string, error) { return "ghs_install", nil },
 	}})
+	h.srv = srv
 	h.base = serveActingAs(t, srv, org)
 	return h
 }

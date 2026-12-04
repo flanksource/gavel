@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/tenant"
 	todoruntime "github.com/flanksource/gavel/todos/runtime"
 	"github.com/google/uuid"
@@ -160,7 +161,15 @@ func (s *Server) prepareWorkspaceDiffs(ctx context.Context, workspaceIDs ...uuid
 		if err != nil {
 			return err
 		}
-		stats, readErr := s.prepareRunDiffStats(ctx, provider, nil)
+		var hosted *sandbox.Repo
+		if s.workspaces != nil {
+			repo, err := s.workspaces.repo(ctx, s.orgID(), entry.Project.Dir)
+			if err != nil {
+				return err
+			}
+			hosted = &repo
+		}
+		stats, readErr := s.prepareRunDiffStats(ctx, provider, hosted)
 		encoded, err := json.Marshal(stats)
 		if err != nil {
 			return err

@@ -14,6 +14,7 @@ import (
 	"github.com/flanksource/commons/logger"
 	gavelgit "github.com/flanksource/gavel/git"
 	"github.com/flanksource/gavel/git/gitstate"
+	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/todos"
 	"github.com/flanksource/gavel/todos/native"
 	"github.com/google/uuid"
@@ -48,10 +49,16 @@ func (s *Server) runDiffStats(ctx context.Context, provider todos.Provider, host
 			return stats, nil
 		}
 	}
-	return s.prepareRunDiffStats(ctx, provider, hosted)
+	var repo *sandbox.Repo
+	if hosted != nil {
+		repo = &hosted.Repo
+	}
+	return s.prepareRunDiffStats(ctx, provider, repo)
 }
 
-func (s *Server) prepareRunDiffStats(ctx context.Context, provider todos.Provider, hosted *HostedWorkspace) (map[string]gavelgit.DiffStat, error) {
+// prepareRunDiffStats measures provider's runs: in serve's copy of hosted, the organization's
+// repository the runs are of, or with the local git tracker when hosted is nil.
+func (s *Server) prepareRunDiffStats(ctx context.Context, provider todos.Provider, hosted *sandbox.Repo) (map[string]gavelgit.DiffStat, error) {
 	source, ok := provider.(runDiffStatProvider)
 	if !ok || source.Captain() == nil || source.Repository() == nil || source.Workspace() == nil {
 		return map[string]gavelgit.DiffStat{}, nil
@@ -80,7 +87,7 @@ func (s *Server) prepareRunDiffStats(ctx context.Context, provider todos.Provide
 		return nil, fmt.Errorf("load run landings for diff stats: %w", err)
 	}
 	if hosted != nil {
-		return hostedRunDiffStats(ctx, s.workspaces.Sources.LocalGitDir(hosted.Repo), links, overviews, landings)
+		return hostedRunDiffStats(ctx, s.workspaces.Sources.LocalGitDir(*hosted), links, overviews, landings)
 	}
 	tracker, err := s.context().GitTracker()
 	if err != nil {
