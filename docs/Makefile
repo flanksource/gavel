@@ -1,13 +1,13 @@
 .PHONY: build lint test diagrams
 
 build:
-	npm run build
+	pnpm run build
 
 lint:
-	npm run lint
+	pnpm run lint
 
 test:
-	npm test
+	pnpm test
 
 # Re-render the landing page's facet diagrams into content/public/diagrams.
 # diagrams/landing is its own facet consumer root, so facet resolves its own

@@ -4,14 +4,14 @@ This directory contains the Rspress application for the landing page, blog, and 
 
 ```bash
 cd docs
-npm ci
-npm test
-npm run dev
+pnpm install --frozen-lockfile
+pnpm test
+pnpm run dev
 ```
 
 Public guides live in `content/docs/`; reusable examples and migration bundles are served from `content/public/examples/services/`. `rspress.config.ts` configures the site, search, and navigation. Sidebar groups come from frontmatter `parent` and `order`; service guides retain their filename-based `/docs/service-*` URLs. Rspress builds static HTML into `dist/`, including a search index and Markdown downloads for AI tools.
 
-Run `make test`, `make lint`, and `make build` from this directory to verify the application. Use `npm run preview` to serve the production build at `http://localhost:5190`.
+Run `make test`, `make lint`, and `make build` from this directory to verify the application. Use `pnpm run preview` to serve the production build at `http://localhost:5190`.
 
 Fixture example tests require the `gavel` CLI from this checkout on `PATH`. They parse both example tabs with `gavel fixtures outline` and check that they contain the same number of runnable checks; they do not execute the examples.
 
