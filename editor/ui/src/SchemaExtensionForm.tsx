@@ -6,13 +6,16 @@ import { PageForm } from "@flanksource/page-runtime/host";
 import type { JsonValue } from "@flanksource/page-runtime/schema";
 import { request } from "./api";
 
-type PreviewContext = { paths: string[]; dependencies: Record<string, string>; runtimeOrigin: string };
+type PreviewContext = { paths: string[]; dependencies: Record<string, string>; runtimeOrigin: string; connectionApiBase?: string };
 
 /**
  * The document form for file `id`. A schema that declares `x-clicky-extensions`
  * renders through the page runtime, which compiles the extensions from the
  * file's preview root (the server rewrites each `ref` into that root); any
- * other schema renders as a plain `JsonSchemaForm`.
+ * other schema renders as a plain `JsonSchemaForm`. The runtime form gets the
+ * schema's title, so an extension's Title slot renders, and the connections
+ * service the runtime origin serves, so its lookups and proxied requests reach
+ * the editor's connection store.
  */
 export function previewExtensionForm(id: string): ComponentType<DocumentSchemaFormProps> {
   return function PreviewExtensionForm(props: DocumentSchemaFormProps) {
@@ -46,7 +49,11 @@ function RuntimeForm({ id, schema, value, onChange, ...formProps }: DocumentSche
       value={value as JsonValue}
       onChange={(next) => onChange(next as Record<string, unknown>)}
       extensions={[]}
-      formProps={formProps}
+      formProps={{
+        ...formProps,
+        ...(typeof schema.title === "string" ? { title: schema.title } : {}),
+        ...(context.connectionApiBase ? { connectionApiBase: context.connectionApiBase } : {}),
+      }}
       manifest={{ dependencies: context.dependencies }}
       sourceProvider={{ url: `${context.runtimeOrigin}/sources/${id}`, paths: context.paths }}
       onError={setError}

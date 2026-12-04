@@ -18,6 +18,7 @@ import (
 	rpchttp "github.com/flanksource/clicky/rpc/http"
 	"github.com/flanksource/clicky/sse"
 	clickytask "github.com/flanksource/clicky/task"
+	"github.com/flanksource/commons-db/cmd/query/connections"
 	"github.com/flanksource/gavel/comments"
 	"github.com/flanksource/gavel/comments/agents"
 	"github.com/flanksource/gavel/internal/fileread"
@@ -67,6 +68,9 @@ type Server struct {
 	Session string
 	// Version is the gavel version recorded on the lint runs the editor saves.
 	Version string
+	// Connections, when set, is served under ConnectionAPIPrefix on the
+	// preview runtime origin, the connectionApiBase extension forms fetch from.
+	Connections *connections.Service
 	// ListingFlags are the gavel edit --ext/--include-ignored values; each set
 	// key overrides a switched-to project's .gavel.yaml edit section.
 	ListingFlags verify.EditConfig

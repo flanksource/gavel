@@ -19,12 +19,15 @@ import (
 )
 
 type PreviewContext struct {
-	Page          string             `json:"page"`
-	Paths         []string           `json:"paths"`
-	Dependencies  map[string]string  `json:"dependencies"`
-	RuntimeOrigin string             `json:"runtimeOrigin"`
-	Runtime       string             `json:"runtime,omitempty"`
-	RuntimeBuild  *preview.BuildInfo `json:"runtimeBuild,omitempty"`
+	Page          string            `json:"page"`
+	Paths         []string          `json:"paths"`
+	Dependencies  map[string]string `json:"dependencies"`
+	RuntimeOrigin string            `json:"runtimeOrigin"`
+	// ConnectionAPIBase is where RuntimeOrigin serves the connections service,
+	// empty when the editor has none.
+	ConnectionAPIBase string             `json:"connectionApiBase,omitempty"`
+	Runtime           string             `json:"runtime,omitempty"`
+	RuntimeBuild      *preview.BuildInfo `json:"runtimeBuild,omitempty"`
 	// RuntimeLinks are a linked runtime's developer library links, base first.
 	RuntimeLinks []preview.RuntimeLink `json:"runtimeLinks,omitempty"`
 }
@@ -118,6 +121,9 @@ func (s *Server) previewContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result.RuntimeOrigin = host.Origin
+	if s.Connections != nil {
+		result.ConnectionAPIBase = host.Origin + ConnectionAPIPrefix
+	}
 	if runtime := host.Cache.Pinned; runtime != nil {
 		result.Runtime = runtime.Label()
 		result.RuntimeBuild = &runtime.Build
