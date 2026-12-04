@@ -127,15 +127,15 @@ func (s *Server) handleSession(sess ssh.Session) {
 		sess.Exit(s.replyVersion(sess)) //nolint:errcheck
 		return
 	}
-	if len(cmd) != 2 || (cmd[0] != "git-receive-pack" && cmd[0] != "gavel-run") {
+	if len(cmd) != 2 || (cmd[0] != "git-receive-pack" && cmd[0] != "gavel-run" && cmd[0] != remote.DoctorCommand) {
 		logger.Infof("Rejected unsupported command from %s: %v", sess.RemoteAddr(), cmd)
 		fmt.Fprintf(sess.Stderr(), "unsupported command: %v\n", cmd)
 		sess.Exit(1) //nolint:errcheck
 		return
 	}
-	if cmd[0] == "gavel-run" && s.opts.Authorizer != nil {
-		logger.Infof("Rejected gavel-run from %s: hosted mode never runs pushed code", sess.RemoteAddr())
-		fmt.Fprintln(sess.Stderr(), "gavel-run is not available on a hosted push server: it never runs pushed code; point the runner at a local `gavel ssh serve`")
+	if cmd[0] != "git-receive-pack" && s.opts.Authorizer != nil {
+		logger.Infof("Rejected %s from %s: hosted mode never runs pushed code", cmd[0], sess.RemoteAddr())
+		fmt.Fprintln(sess.Stderr(), cmd[0]+" is not available on a hosted push server: it never runs pushed code; point the runner at a local `gavel ssh serve`")
 		sess.Exit(1) //nolint:errcheck
 		return
 	}
@@ -152,6 +152,8 @@ func (s *Server) handleSession(sess ssh.Session) {
 	switch {
 	case cmd[0] == "gavel-run":
 		exitCode = HandleRun(sess, repoPath, s.opts)
+	case cmd[0] == remote.DoctorCommand:
+		exitCode = HandleDoctor(sess, repoPath, s.opts)
 	case s.opts.Authorizer != nil:
 		exitCode = s.receiveAuthorized(sess, repoPath)
 	default:

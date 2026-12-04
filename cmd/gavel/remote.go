@@ -74,6 +74,8 @@ func init() {
 	update.Short, update.Example = "Rebuild or download gavel and converge a runner onto it", remoteUpdateExample
 	status := clicky.AddNamedCommandWithContext("status", remoteCmd, RemoteStatusOptions{}, runRemoteStatus)
 	status.Short, status.Example = "Handshake with runners and compare their version with this gavel", remoteStatusExample
+	doctorCmd := clicky.AddNamedCommandWithContext("doctor", remoteCmd, RemoteDoctorOptions{}, runRemoteDoctor)
+	doctorCmd.Short, doctorCmd.Example = "Check that runners can run this checkout's test frameworks and linters", remoteDoctorExample
 	rm := clicky.AddNamedCommandWithContext("rm", remoteCmd, RemoteRemoveOptions{}, runRemoteRemove)
 	rm.Short, rm.Example = "Remove a runner, optionally uninstalling its service", remoteRemoveExample
 	// Colours help on a terminal and strips the styled Long text otherwise; subcommands inherit it.
