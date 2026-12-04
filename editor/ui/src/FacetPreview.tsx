@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   BrowserRuntimeError,
   type BrowserExports,
@@ -88,7 +88,7 @@ export function FacetPreview({
 }) {
   const source = review.source;
   const latest = useRef(review);
-  latest.current = review;
+  useLayoutEffect(() => { latest.current = review; }, [review]);
   const bridge =
     useRef<Parameters<NonNullable<RenderOptions["onBridge"]>>[0]>(null);
   const agentReady = useRef(false);
