@@ -167,11 +167,15 @@ runs:
           test) extra_flags=("--show-passed" "${extra_flags[@]}") ;;
         esac
 
+        # $GAVEL_ARGS is split on whitespace only: patterns in it, like
+        # `--ignore pr/ui/**`, are gavel's globs and must not expand here.
+        set -f
         # shellcheck disable=SC2086
         gavel action-watchdog --timeout "${GAVEL_TIMEOUT_MINUTES}m" -- \
           $GAVEL_ARGS "${extra_flags[@]}" \
           2> >(tee "${GAVEL_LOG_FILE}" >&2)
         code=$?
+        set +f
         set -e
 
         # gavel writes its own crash envelope when it fails, so this only
