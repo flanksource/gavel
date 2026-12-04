@@ -277,11 +277,13 @@ export function useTodoLandMutation(dir: string, ref: string) {
       via === 'merge' ? `Could not merge the run of todo ${ref}` : `Could not open a PR for the run of todo ${ref}`,
     ),
     // Landing moves the checkout and removes the run's worktree, so every
-    // project's git state shown elsewhere is refetched too.
+    // project's git state shown elsewhere is refetched too. A pull request it
+    // opens becomes the todo's PR when it has none, so its PR links change.
     onSettled: () => Promise.all([
       invalidateTodoCaches(client, dir, ref),
       client.invalidateQueries({ queryKey: todoQueryKeys.sessionDetail(dir, ref) }),
       client.invalidateQueries({ queryKey: todoQueryKeys.landPlan(dir, ref) }),
+      client.invalidateQueries({ queryKey: queryKeys.todoPRLinks(dir, ref) }),
       client.invalidateQueries({ queryKey: queryKeys.projectGitSummary() }),
       client.invalidateQueries({ predicate: query => isProjectGitKey(query.queryKey) }),
     ]),

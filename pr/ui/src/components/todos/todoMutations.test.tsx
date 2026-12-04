@@ -8,8 +8,10 @@ import {
   todoMutationJSON,
   useCreateTodoMutation,
   useDeleteTodoMutation,
+  useTodoLandMutation,
   useUpdateTodoMutation,
 } from './todoMutations';
+import { queryKeys } from '../../query';
 import { HIDDEN_PROJECTS_FILTER, todoQueryKeys } from './todoQueries';
 
 const workspaceList = todoQueryKeys.workspaceList(HIDDEN_PROJECTS_FILTER);
@@ -152,6 +154,20 @@ describe('todo mutations', () => {
 
       expect(queryClient.getQueryState(workspaceList)?.isInvalidated).toBe(true);
     });
+  });
+
+  it('refreshes the todo\'s pull request links once a run lands, since a landed PR becomes its PR', async () => {
+    const queryClient = client();
+    queryClient.setQueryData(queryKeys.todoPRLinks('/repo', 'todo-1'), []);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ via: 'pr' }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })));
+
+    const hook = renderHook(() => useTodoLandMutation('/repo', 'todo-1'), { wrapper: wrapper(queryClient) });
+    await act(() => hook.result.current.mutateAsync({ via: 'pr' }));
+
+    expect(queryClient.getQueryState(queryKeys.todoPRLinks('/repo', 'todo-1'))?.isInvalidated).toBe(true);
   });
 
   it('adds context to JSON server, non-JSON, and network failures', async () => {
