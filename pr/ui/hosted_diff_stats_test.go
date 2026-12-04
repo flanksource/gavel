@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -37,6 +38,22 @@ func TestHostedTodosShowTheirRunsDiffStats(t *testing.T) {
 	status, detail := hostedCall(t, h.base, http.MethodGet, "/api/todos/item?dir="+h.workspace+"&ref="+todo.String(), h.creator, "org:member", nil)
 	require.Equal(t, http.StatusOK, status, detail)
 	assert.Equal(t, want, detail["diff"])
+}
+
+// The todos page lists the organization's todos with the diff stats serve prepares for each of
+// its repositories as it starts, which measure a run in serve's copy of the repository too.
+func TestHostedOrgTodoListShowsItsRunsDiffStats(t *testing.T) {
+	h := newHostedLanding(t)
+	todo, _, _ := h.run(t, "Fix the build", "fix.go", "fix_test.go")
+	ctx, cancel := context.WithCancel(context.Background())
+	require.NoError(t, h.srv.StartWorkspaceData(ctx, h.db))
+	t.Cleanup(func() { cancel(); h.srv.workspaceData.workers.Wait() })
+
+	status, listed := hostedCall(t, h.base, http.MethodGet, "/api/todos?exclude=hidden-projects", h.creator, "org:member", nil)
+	require.Equal(t, http.StatusOK, status, listed)
+	diff, ok := listedDiff(listed["items"].([]any), todo)
+	require.True(t, ok, "the todo is listed: %v", listed)
+	assert.Equal(t, map[string]any{"commits": float64(2), "files": float64(2), "adds": float64(2), "dels": float64(0)}, diff)
 }
 
 func TestHostedTodosStayListedWhenTheirRunCantBeMeasured(t *testing.T) {
