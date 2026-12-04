@@ -274,7 +274,7 @@ describe('query transform evidence', () => {
       },
     });
     expect(screen.getByRole('tab', { name: 'Source records (2)' })).toBeTruthy();
-    expect(screen.queryByRole('tab', { name: 'Outputs', exact: true })).toBeNull();
+    expect(screen.queryByRole('tab', { name: /^Outputs$/ })).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: 'Transform outputs' }));
     expect(screen.getByText(expression)).toBeTruthy();
     expect(screen.getByText('1 row')).toBeTruthy();
