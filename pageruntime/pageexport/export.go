@@ -148,19 +148,59 @@ func (e *Exporter) startBrowser() (context.Context, error) {
 	if e.browser != nil {
 		return e.browser, nil
 	}
-	options := chromedp.DefaultExecAllocatorOptions[:]
+	output := &outputTail{limit: launchOutputLimit}
+	options := append(chromedp.DefaultExecAllocatorOptions[:],
+		chromedp.CombinedOutput(output), chromedp.WSURLReadTimeout(launchTimeout))
 	if !chromeSandboxAvailable() {
 		options = append(options, chromedp.NoSandbox)
 	}
 	allocator, cancelAllocator := chromedp.NewExecAllocator(context.Background(), options...)
 	browser, cancelBrowser := chromedp.NewContext(allocator)
+	started := time.Now()
 	if err := chromedp.Run(browser); err != nil {
 		cancelBrowser()
 		cancelAllocator()
-		return nil, fmt.Errorf("page export: start Chrome: %w", err)
+		printed := output.String()
+		if printed == "" {
+			printed = "(Chrome printed nothing)"
+		}
+		return nil, fmt.Errorf("page export: start Chrome: %w after %s; Chrome printed:\n%s",
+			err, time.Since(started).Round(100*time.Millisecond), printed)
 	}
 	e.browser, e.stop = browser, func() { cancelBrowser(); cancelAllocator() }
 	return browser, nil
+}
+
+// launchTimeout is how long Chrome has to report its DevTools address once started; it is
+// chromedp's own default.
+var launchTimeout = 20 * time.Second
+
+// launchOutputLimit is how much of Chrome's latest output an exporter keeps: Chrome writes to it
+// for as long as it runs, and a launch that fails needs only its end.
+const launchOutputLimit = 16 << 10
+
+// outputTail keeps the last limit bytes written to it, so a launch that fails can say what
+// Chrome printed.
+type outputTail struct {
+	limit int
+	mu    sync.Mutex
+	data  []byte
+}
+
+func (t *outputTail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.data = append(t.data, p...)
+	if extra := len(t.data) - t.limit; extra > 0 {
+		t.data = append(t.data[:0], t.data[extra:]...)
+	}
+	return len(p), nil
+}
+
+func (t *outputTail) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.data)
 }
 
 // chromeSandboxAvailable reports whether Chrome can sandbox its renderers here.
