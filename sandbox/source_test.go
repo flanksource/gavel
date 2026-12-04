@@ -104,7 +104,7 @@ func TestBundleAGitHubRepositoryFromItsMirror(t *testing.T) {
 	assert.Equal(t, "second", unbundle(t, bundle.Bytes(), "README.md"))
 
 	assert.Equal(t, []int64{7, 7}, tokens, "every fetch uses a fresh installation token")
-	mirror := filepath.Join(dataDir, "mirrors", org.String(), "42.git")
+	mirror := filepath.Join(dataDir, "mirrors", org.String(), repo.String()+".git")
 	config, err := os.ReadFile(filepath.Join(mirror, "config"))
 	require.NoError(t, err)
 	assert.NotContains(t, string(config), "installation-token", "the token is never written to the mirror's config")
@@ -153,5 +153,5 @@ func TestBundleRefusesOptionLikeRefsAndUnknownRefs(t *testing.T) {
 	assert.Contains(t, err.Error(), `resolve refs/heads/missing in `+repo.String())
 
 	_, err = sources.Bundle(context.Background(), Repo{ID: repo, Org: org, Source: "svn"}, "refs/heads/main", &bytes.Buffer{})
-	require.EqualError(t, err, `repository `+repo.String()+` has source "svn", not push or github`)
+	require.EqualError(t, err, `repository `+repo.String()+` has source "svn", not push, github, gitlab, azure_devops or git`)
 }

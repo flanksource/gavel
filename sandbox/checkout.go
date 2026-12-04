@@ -104,10 +104,10 @@ func (s *Sources) sourceDir(ctx context.Context, repo Repo) (string, error) {
 	switch repo.Source {
 	case "push":
 		return s.LocalGitDir(repo), nil
-	case "github":
+	case "github", "gitlab", "azure_devops", "git":
 		return s.updateMirror(ctx, repo)
 	default:
-		return "", fmt.Errorf("repository %s has source %q, not push or github", repo.ID, repo.Source)
+		return "", fmt.Errorf("repository %s has source %q, not push, github, gitlab, azure_devops or git", repo.ID, repo.Source)
 	}
 }
 

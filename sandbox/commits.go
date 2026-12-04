@@ -204,7 +204,7 @@ func validRunBranch(branch, sha string) error {
 // pushNewBranch creates branch at sha on GitHub, from source, repo's mirror. A branch GitHub has
 // already is never moved: it's ErrBranchExists.
 func (s *Sources) pushNewBranch(ctx context.Context, repo Repo, source, branch, sha string) error {
-	remote, err := s.remote(ctx, repo, s.githubURL(repo))
+	remote, err := s.remote(ctx, repo)
 	if err != nil {
 		return err
 	}
@@ -285,7 +285,7 @@ func (s *Sources) ResetRunBranch(ctx context.Context, repo Repo, branch, tip, he
 // moveBranch pushes branch of repo on GitHub from one commit to another, from dir, the
 // repository's mirror. A branch that isn't at from is left where it is.
 func (s *Sources) moveBranch(ctx context.Context, repo Repo, dir, branch, from, to string) error {
-	remote, err := s.remote(ctx, repo, s.githubURL(repo))
+	remote, err := s.remote(ctx, repo)
 	if err != nil {
 		return err
 	}
@@ -317,7 +317,7 @@ func (s *Sources) PushPRHead(ctx context.Context, repo Repo, headURL, branch, ba
 		return "", err
 	}
 	defer done()
-	remote, err := s.remote(ctx, repo, headURL)
+	remote, err := s.forkRemote(ctx, repo, headURL)
 	if err != nil {
 		return "", err
 	}
