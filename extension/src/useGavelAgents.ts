@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Comment } from "@flanksource/clicky-ui";
 import { ownLayerOf } from "@flanksource/clicky-ui/comments/gavel";
 import type { CommentAgentPatch } from "../comments/gavel-delivery";
@@ -92,9 +92,11 @@ export function useAdoptRunSession(options: { comments: Pick<Comment, "id" | "ag
   const { comments } = options;
   const [watched, setWatched] = useState<WatchedThread[]>([]);
   const latest = useRef(comments);
-  latest.current = comments;
   const adopt = useRef(options.adopt);
-  adopt.current = options.adopt;
+  useLayoutEffect(() => {
+    latest.current = comments;
+    adopt.current = options.adopt;
+  }, [comments, options.adopt]);
 
   useEffect(() => {
     if (watched.length === 0) return;

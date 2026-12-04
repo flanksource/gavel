@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Button,
   CommentProvider,
@@ -100,7 +100,7 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
   const pageUrl = page?.url;
   const queue = useCommentQueue(pageUrl);
   const pageRef = useRef(pageUrl);
-  pageRef.current = pageUrl;
+  useLayoutEffect(() => { pageRef.current = pageUrl; }, [pageUrl]);
   const selectionRevision = useRef(0);
   const pendingAdoption = useRef<{ page: string; revision: number } | undefined>(undefined);
   const queuedAdoption = useRef<{ id: string; page: string; revision: number } | undefined>(undefined);

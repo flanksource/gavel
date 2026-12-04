@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@flanksource/clicky-ui";
 import type { CommentReceipt, CommentSubmission } from "./comment-sync";
 import { requestBackground } from "./messages";
@@ -10,7 +10,7 @@ export function useCommentQueue(pageUrl: string | undefined) {
   const [snapshot, setSnapshot] = useState<{ url: string; rows: CommentReceipt[] }>();
   const [failure, setFailure] = useState<{ url: string; message: string }>();
   const current = useRef(pageUrl);
-  current.current = pageUrl;
+  useLayoutEffect(() => { current.current = pageUrl; }, [pageUrl]);
   const generation = useRef(0);
   const refresh = useCallback(async () => {
     if (!pageUrl || pageUrl !== current.current) return;
