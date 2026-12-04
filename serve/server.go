@@ -4,16 +4,19 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
-	"crypto/x509"
-
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/remote"
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/gliderlabs/ssh"
@@ -26,10 +29,23 @@ type Options struct {
 	RepoDir     string
 	HookWriter  func(bareRepo, gavelPath string) error
 	// Authorizer, when set, decides which keys and repositories a push may use, and
-	// pushes are received without running any hook. nil accepts every key (local mode).
+	// pushes are received without running any hook. nil is local mode, where
+	// AuthorizedKeys or InsecureAcceptAnyKey decides which keys may connect.
 	Authorizer Authorizer
+	// AuthorizedKeys is the local mode allowlist, re-read on every connection.
+	AuthorizedKeys string
+	// InsecureAcceptAnyKey lets any key connect in local mode.
+	InsecureAcceptAnyKey bool
+	// Version, Commit and Built are this gavel's build, reported to gavel-version.
+	// Version is required in local mode.
+	Version, Commit, Built string
 	// OnPushed is called after an authorized push with the refs it changed.
 	OnPushed func(ctx context.Context, push Push)
+	// GavelPath is the gavel binary the post-receive hook and `gavel-run` children
+	// use. Empty means this executable.
+	GavelPath string
+	// RunCommand runs a `gavel-run` child. nil runs it with os/exec.
+	RunCommand func(ctx context.Context, spec RunCommandSpec) (exitCode int, err error)
 }
 
 type Server struct {
@@ -47,7 +63,18 @@ func NewServer(opts Options) (*Server, error) {
 		return nil, fmt.Errorf("create repo dir: %w", err)
 	}
 
-	hostKey, err := loadOrGenerateHostKey(opts.HostKeyPath)
+	if opts.GavelPath == "" {
+		path, err := os.Executable()
+		if err != nil {
+			return nil, fmt.Errorf("resolve gavel binary (set --gavel-path): %w", err)
+		}
+		opts.GavelPath = path
+	}
+	if opts.RunCommand == nil {
+		opts.RunCommand = runCommand
+	}
+
+	hostKey, err := LoadOrGenerateHostKey(opts.HostKeyPath)
 	if err != nil {
 		return nil, fmt.Errorf("host key: %w", err)
 	}
@@ -56,18 +83,23 @@ func NewServer(opts Options) (*Server, error) {
 	if s.hookWriter == nil {
 		s.hookWriter = writePostReceiveHook
 	}
-	s.srv = &ssh.Server{
-		Addr:    fmt.Sprintf("%s:%d", opts.Host, opts.Port),
-		Handler: s.handleSession,
-		PublicKeyHandler: func(ctx ssh.Context, key ssh.PublicKey) bool {
-			return true // accept all keys for local dev
-		},
-	}
-	if opts.Authorizer != nil {
-		s.srv.PublicKeyHandler = s.authorizeKey
+	s.srv = &ssh.Server{Addr: fmt.Sprintf("%s:%d", opts.Host, opts.Port), Handler: s.handleSession}
+	if s.srv.PublicKeyHandler, err = s.keyHandler(); err != nil {
+		return nil, err
 	}
 	s.srv.AddHostKey(hostKey)
 	return s, nil
+}
+
+// keyHandler is the hosted Authorizer's key check, or local mode's policy.
+func (s *Server) keyHandler() (ssh.PublicKeyHandler, error) {
+	if s.opts.Authorizer != nil {
+		return s.authorizeKey, nil
+	}
+	if s.opts.Version == "" {
+		return nil, errors.New("serve.Options.Version is required in local mode: gavel-version reports it")
+	}
+	return localKeyHandler(s.opts.AuthorizedKeys, s.opts.InsecureAcceptAnyKey)
 }
 
 func (s *Server) ListenAndServe() error {
@@ -91,32 +123,60 @@ func (s *Server) Close() error {
 func (s *Server) handleSession(sess ssh.Session) {
 	cmd := sess.Command()
 	logger.V(1).Infof("SSH session from %s, command: %v", sess.RemoteAddr(), cmd)
-	if len(cmd) < 2 || cmd[0] != "git-receive-pack" {
+	if len(cmd) == 1 && cmd[0] == remote.VersionCommand && s.opts.Authorizer == nil {
+		sess.Exit(s.replyVersion(sess)) //nolint:errcheck
+		return
+	}
+	if len(cmd) != 2 || (cmd[0] != "git-receive-pack" && cmd[0] != "gavel-run") {
 		logger.Infof("Rejected unsupported command from %s: %v", sess.RemoteAddr(), cmd)
 		fmt.Fprintf(sess.Stderr(), "unsupported command: %v\n", cmd)
+		sess.Exit(1) //nolint:errcheck
+		return
+	}
+	if cmd[0] == "gavel-run" && s.opts.Authorizer != nil {
+		logger.Infof("Rejected gavel-run from %s: hosted mode never runs pushed code", sess.RemoteAddr())
+		fmt.Fprintln(sess.Stderr(), "gavel-run is not available on a hosted push server: it never runs pushed code; point the runner at a local `gavel ssh serve`")
 		sess.Exit(1) //nolint:errcheck
 		return
 	}
 
 	repoPath, err := cleanRepoPath(cmd[1])
 	if err != nil {
-		logger.Infof("Rejected push from %s: %v", sess.RemoteAddr(), err)
+		logger.Infof("Rejected %s from %s: %v", cmd[0], sess.RemoteAddr(), err)
 		fmt.Fprintln(sess.Stderr(), err)
 		sess.Exit(1) //nolint:errcheck
 		return
 	}
-	logger.Infof("Receiving push for %s from %s", repoPath, sess.RemoteAddr())
+	logger.Infof("%s for %s from %s", cmd[0], repoPath, sess.RemoteAddr())
 	var exitCode int
-	if s.opts.Authorizer != nil {
+	switch {
+	case cmd[0] == "gavel-run":
+		exitCode = HandleRun(sess, repoPath, s.opts)
+	case s.opts.Authorizer != nil:
 		exitCode = s.receiveAuthorized(sess, repoPath)
-	} else {
-		exitCode = HandleGitReceive(sess, repoPath, s.opts.RepoDir, s.hookWriter)
+	default:
+		exitCode = HandleGitReceive(sess, repoPath, s.opts.RepoDir, HookOptions{Writer: s.hookWriter, GavelPath: s.opts.GavelPath})
 	}
-	logger.V(1).Infof("Push for %s completed with exit code %d", repoPath, exitCode)
+	logger.V(1).Infof("%s for %s completed with exit code %d", cmd[0], repoPath, exitCode)
 	sess.Exit(exitCode) //nolint:errcheck
 }
 
-func loadOrGenerateHostKey(path string) (gossh.Signer, error) {
+// runnerInfo is this server's gavel-version reply.
+func runnerInfo(opts Options) remote.RunnerInfo {
+	return remote.RunnerInfo{Version: opts.Version, Commit: opts.Commit, Built: opts.Built, Protocol: remote.ProtocolVersion, OS: runtime.GOOS, Arch: runtime.GOARCH}
+}
+
+func (s *Server) replyVersion(sess ssh.Session) int {
+	if err := json.NewEncoder(sess).Encode(runnerInfo(s.opts)); err != nil {
+		logger.Infof("%s: send reply to %s: %v", remote.VersionCommand, sess.RemoteAddr(), err)
+		return 1
+	}
+	return 0
+}
+
+// LoadOrGenerateHostKey loads the host key at path (default
+// ~/.gavel/ssh_host_key), generating an ed25519 key when it is missing.
+func LoadOrGenerateHostKey(path string) (gossh.Signer, error) {
 	if path == "" {
 		home, _ := os.UserHomeDir()
 		path = filepath.Join(home, ".gavel", "ssh_host_key")
@@ -125,6 +185,8 @@ func loadOrGenerateHostKey(path string) (gossh.Signer, error) {
 	if data, err := os.ReadFile(path); err == nil {
 		logger.V(1).Infof("Loaded SSH host key from %s", path)
 		return gossh.ParsePrivateKey(data)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("read host key: %w", err)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

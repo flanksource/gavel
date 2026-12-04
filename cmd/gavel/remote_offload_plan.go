@@ -1,0 +1,338 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/flanksource/gavel/git/changeset"
+	"github.com/flanksource/gavel/lint"
+	"github.com/flanksource/gavel/linters"
+	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/testrunner"
+	"github.com/flanksource/gavel/testrunner/parsers"
+	testui "github.com/flanksource/gavel/testrunner/ui"
+	"github.com/flanksource/gavel/verify"
+)
+
+// planTestOffload plans a `gavel test` run's remote share: its detected
+// frameworks, and its linters under --lint. Detection only runs when remote
+// rules or --remote are configured.
+func planTestOffload(opts testrunner.RunOptions, cfg verify.RemoteConfig) (*remoteOffload, error) {
+	if !offloadConfigured(opts.NoRemote, opts.Remote, cfg) {
+		return nil, nil
+	}
+	detected, err := testrunner.DetectFrameworks(opts)
+	if err != nil {
+		return nil, fmt.Errorf("remote offload: %w", err)
+	}
+	linterNames, err := detectTestLinters(opts)
+	if err != nil {
+		return nil, err
+	}
+	changed, noWork, err := offloadChangedFiles(opts.Context, opts.Selection, opts.WorkDir)
+	if err != nil || noWork {
+		return nil, err
+	}
+	testJob, lintJob, err := testOffloadJobs(opts)
+	if err != nil {
+		return nil, err
+	}
+	var failed map[parsers.Framework][]parsers.Test
+	if opts.Failed != "" {
+		if failed, err = testrunner.FailedTestsByFramework(opts.Dirs.StateRoot, opts.Failed); err != nil {
+			return nil, err
+		}
+	}
+	o, err := planOffload(offloadRequest{Config: cfg, Force: opts.Remote, GitRoot: opts.Dirs.GitRoot, StateRoot: opts.Dirs.StateRoot,
+		Frameworks: frameworkNames(detected), Linters: linterNames, Changed: changed, TestJob: testJob, LintJob: lintJob, Failed: failed})
+	if err != nil || o == nil {
+		return nil, err
+	}
+	return o, rejectUnsupported(unsupportedTestSelectors(opts))
+}
+
+// testOffloadJobs are the selectors a `gavel test` run's remote jobs carry:
+// the test job's paths, focus and arguments, and the --lint job's lint work
+// dirs. planOffload gives each test job its own --failed tests.
+func testOffloadJobs(opts testrunner.RunOptions) (testJob, lintJob remote.Job, err error) {
+	root := opts.Dirs.GitRoot
+	testJob = remote.Job{Tags: opts.Tags, PassThrough: opts.PassThroughArgs, Focus: opts.Focus, ExtraArgs: opts.ExtraArgs, Bench: opts.Bench}
+	if opts.Timeout > 0 {
+		testJob.Timeout = opts.Timeout.String()
+	}
+	if testJob.Paths, err = offloadRelPaths(root, opts.WorkDir, opts.StartingPaths); err != nil {
+		return testJob, lintJob, err
+	}
+	lintJob = remote.Job{Tags: opts.Tags, Timeout: testLintOptions(opts, opts.WorkDir).Timeout}
+	if len(opts.StartingPaths) > 0 {
+		dirs, err := offloadRelPaths(root, opts.WorkDir, lintWorkDirs(opts.WorkDir, opts.StartingPaths))
+		lintJob.Paths = slices.DeleteFunc(dirs, func(dir string) bool { return dir == "." })
+		return testJob, lintJob, err
+	}
+	return testJob, lintJob, nil
+}
+
+// planLintOffload plans a `gavel lint` run's remote share. --failed must
+// already be narrowed (lint.NarrowToFailed) into explicit linters and files,
+// which reach the runner as its linters and paths.
+func planLintOffload(opts LintOptions) (*remoteOffload, error) {
+	cfg, err := verify.LoadGavelConfig(opts.WorkDir)
+	if err != nil {
+		return nil, fmt.Errorf("load .gavel.yaml: %w", err)
+	}
+	if !offloadConfigured(opts.NoRemote, opts.Remote, cfg.Remote) {
+		return nil, nil
+	}
+	if opts.Failed != "" {
+		return nil, fmt.Errorf("remote offload: --failed %s was not narrowed to linters and files before planning", opts.Failed)
+	}
+	detected, err := lint.DetectLinters(opts)
+	if err != nil {
+		return nil, fmt.Errorf("remote offload: %w", err)
+	}
+	changed, noWork, err := offloadChangedFiles(opts.Context, opts.Selection, opts.WorkDir)
+	if err != nil || noWork {
+		return nil, err
+	}
+	paths, err := offloadRelPaths(opts.Dirs.GitRoot, opts.WorkDir, opts.Files)
+	if err != nil {
+		return nil, err
+	}
+	o, err := planOffload(offloadRequest{Config: cfg.Remote, Force: opts.Remote, GitRoot: opts.Dirs.GitRoot, StateRoot: opts.Dirs.StateRoot,
+		Linters: detected, Changed: changed,
+		LintJob: remote.Job{Tags: opts.Tags, Timeout: opts.Timeout, Paths: paths, PassThrough: opts.PassThroughArgs}})
+	if err != nil || o == nil {
+		return nil, err
+	}
+	return o, rejectUnsupported(unsupportedLintSelectors(opts))
+}
+
+// offloadRelPaths turns paths, relative to dir unless absolute, into the
+// slash-separated paths relative to the offload git root a runner's checkout
+// resolves them against. A path outside the root fails.
+func offloadRelPaths(gitRoot, dir string, paths []string) ([]string, error) {
+	var rel []string
+	for _, p := range paths {
+		abs := p
+		if !filepath.IsAbs(p) {
+			abs = filepath.Join(dir, p)
+		}
+		r, err := filepath.Rel(gitRoot, abs)
+		if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+			return nil, fmt.Errorf("remote offload: path %s is outside %s; pass --no-remote to run it locally", p, gitRoot)
+		}
+		rel = append(rel, filepath.ToSlash(r))
+	}
+	return rel, nil
+}
+
+// withFailedTests gives a test job the --failed tests of its frameworks (failed
+// is nil without --failed; the runner has none of this checkout's run
+// history). ok is false when none of them failed: the job has nothing to re-run.
+func withFailedTests(job *remote.Job, failed map[parsers.Framework][]parsers.Test) (ok bool, err error) {
+	if failed == nil {
+		return true, nil
+	}
+	var tests []parsers.Test
+	for _, name := range job.Frameworks {
+		framework, err := parsers.ParseFramework(name)
+		if err != nil {
+			return false, fmt.Errorf("remote offload: %w", err)
+		}
+		tests = append(tests, failed[framework]...)
+	}
+	if len(tests) == 0 {
+		return false, nil
+	}
+	job.Failed, err = json.Marshal(testui.Snapshot{Tests: tests})
+	return err == nil, err
+}
+
+// detectTestLinters is the linters `gavel test --lint` would run across its
+// lint work dirs; none without --lint.
+func detectTestLinters(opts testrunner.RunOptions) ([]string, error) {
+	var names []string
+	if !opts.Lint {
+		return nil, nil
+	}
+	for _, dir := range lintWorkDirs(opts.WorkDir, opts.StartingPaths) {
+		detected, err := lint.DetectLinters(testLintOptions(opts, dir))
+		if err != nil {
+			return nil, fmt.Errorf("remote offload: %w", err)
+		}
+		names = appendNew(names, detected...)
+	}
+	return names, nil
+}
+
+// testLintOptions are the lint options `gavel test --lint` runs each lint
+// work dir with.
+func testLintOptions(opts testrunner.RunOptions, dir string) LintOptions {
+	timeout := ""
+	if opts.LintTimeout > 0 {
+		timeout = opts.LintTimeout.String()
+	}
+	return LintOptions{
+		WorkDir: dir, Selection: opts.Selection, Tags: opts.Tags,
+		Timeout: timeout, Runtime: opts.Runtime, ConfigDir: opts.WorkDir,
+		Context: opts.Context,
+	}
+}
+
+// offloadChangedFiles resolves an active change selection to the repo-relative
+// files a remote run is limited to. noWork reports a selection with no files:
+// the local run then reports there is nothing to do and nothing is offloaded.
+func offloadChangedFiles(ctx context.Context, selection *changeset.Selection, dir string) (files []string, noWork bool, err error) {
+	if !selection.Active() {
+		return nil, false, nil
+	}
+	selected, err := selection.Resolve(ctx, dir)
+	if err != nil {
+		return nil, false, fmt.Errorf("remote offload: %w", err)
+	}
+	files = selected.Paths(selected.Root)
+	return files, len(files) == 0, nil
+}
+
+// unsupportedTestSelectors are the options a remote job cannot carry because
+// they write local files or local outputs.
+func unsupportedTestSelectors(opts testrunner.RunOptions) []string {
+	if opts.UIRExport != "" {
+		return []string{"--uir-export"}
+	}
+	return nil
+}
+
+func unsupportedLintSelectors(opts LintOptions) []string {
+	var out []string
+	add := func(set bool, name string) {
+		if set {
+			out = append(out, name)
+		}
+	}
+	add(opts.Fix, "--fix")
+	add(resolveAIFix(opts), "--ai-fix/--yes")
+	return out
+}
+
+func rejectUnsupported(selectors []string) error {
+	if len(selectors) == 0 {
+		return nil
+	}
+	return fmt.Errorf("remote offload cannot carry %s to a runner; pass --no-remote to run locally", strings.Join(selectors, ", "))
+}
+
+func frameworkNames(frameworks []parsers.Framework) []string {
+	names := make([]string, len(frameworks))
+	for i, framework := range frameworks {
+		names[i] = string(framework)
+	}
+	return names
+}
+
+// subtractNames returns the names in detected that remote does not hold.
+func subtractNames(detected, remote []string) []string {
+	return slices.DeleteFunc(slices.Clone(detected), func(name string) bool { return slices.Contains(remote, name) })
+}
+
+func appendNew(into []string, names ...string) []string {
+	for _, name := range names {
+		if !slices.Contains(into, name) {
+			into = append(into, name)
+		}
+	}
+	return into
+}
+
+func remoteNodeName(runner string) string { return "remote:" + runner }
+
+// remoteTestTree puts a runner's tests under one remote:<runner> node whose
+// status rolls up its children, dropping the remote UI's live task
+// pseudo-tests.
+func remoteTestTree(runner string, tests []parsers.Test) parsers.Test {
+	node := parsers.Test{Name: remoteNodeName(runner), Package: remoteNodeName(runner)}
+	for _, test := range tests {
+		if test.Framework != parsers.Framework("task") {
+			node.Children = append(node.Children, test)
+		}
+	}
+	sum := node.Sum()
+	switch {
+	case sum.Pending+sum.Running > 0:
+		node.Pending = true
+	case sum.Failed > 0:
+		node.Failed = true
+	case sum.Passed > 0:
+		node.Passed = true
+	case sum.Skipped > 0:
+		node.Skipped = true
+	}
+	return node
+}
+
+// checkRemoteResult fails a job whose runner reported an error, ran no tests
+// for a test job that selected none by change, or exited non-zero without a
+// failing result to show for it.
+func checkRemoteResult(job remote.Job, result remoteJobResult) error {
+	snapshot := result.snapshot
+	if snapshot.Error != "" {
+		return errors.New(snapshot.Error)
+	}
+	failed := parsers.Tests(snapshot.Tests).Sum().Failed > 0 || linters.HasFailures(snapshot.Lint)
+	if job.Kind == remote.KindTest && len(job.ChangedFiles) == 0 && len(remoteTestTree("", snapshot.Tests).Children) == 0 {
+		return errors.New("ran no tests")
+	}
+	if result.exitCode > 0 && !failed {
+		return fmt.Errorf("exited %d without a failing result", result.exitCode)
+	}
+	return nil
+}
+
+func lintProgress(results []*linters.LinterResult) (done, total int) {
+	for _, result := range results {
+		if !result.InFlight() {
+			done++
+		}
+	}
+	return done, len(results)
+}
+
+// rebaseRemotePaths rewrites the runner's checkout paths in a snapshot's tests
+// and lint results to the local git root, so failures point at local files.
+func rebaseRemotePaths(snapshot *testui.Snapshot, localRoot string) {
+	if snapshot.Git == nil || snapshot.Git.Root == "" || localRoot == "" || snapshot.Git.Root == localRoot {
+		return
+	}
+	from := snapshot.Git.Root
+	rebaseTestPaths(snapshot.Tests, from, localRoot)
+	for _, result := range snapshot.Lint {
+		result.WorkDir = rebasePath(result.WorkDir, from, localRoot)
+		for i := range result.Violations {
+			result.Violations[i].File = rebasePath(result.Violations[i].File, from, localRoot)
+		}
+	}
+	snapshot.Git.Root = localRoot
+}
+
+func rebaseTestPaths(tests []parsers.Test, from, to string) {
+	for i := range tests {
+		tests[i].WorkDir = rebasePath(tests[i].WorkDir, from, to)
+		tests[i].File = rebasePath(tests[i].File, from, to)
+		rebaseTestPaths(tests[i].Children, from, to)
+	}
+}
+
+func rebasePath(path, from, to string) string {
+	if path == from {
+		return to
+	}
+	if rest, ok := strings.CutPrefix(path, from+string(filepath.Separator)); ok {
+		return filepath.Join(to, rest)
+	}
+	return path
+}

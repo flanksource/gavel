@@ -1,0 +1,89 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/flanksource/gavel/linters"
+	"github.com/flanksource/gavel/models"
+	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/testrunner"
+	"github.com/flanksource/gavel/testrunner/parsers"
+	testui "github.com/flanksource/gavel/testrunner/ui"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+var _ = Describe("remote offload selectors", func() {
+	const root = "/work/app"
+
+	DescribeTable("carries paths as git-root-relative paths",
+		func(dir string, paths, want []string) {
+			got, err := offloadRelPaths(root, dir, paths)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got).To(Equal(want))
+		},
+		Entry("relative to a subdirectory", root+"/pkg", []string{"sub", "./...", "."}, []string{"pkg/sub", "pkg/...", "pkg"}),
+		Entry("absolute inside the root", root, []string{root + "/lint/a.go"}, []string{"lint/a.go"}),
+		Entry("the root itself", root, []string{"."}, []string{"."}),
+	)
+
+	It("fails on a path outside the offload git root", func() {
+		_, err := offloadRelPaths(root, root+"/pkg", []string{"../../other"})
+		Expect(err).To(MatchError(ContainSubstring("path ../../other is outside /work/app")))
+	})
+
+	It("rejects a lint plan whose --failed was not narrowed to linters and files first", func() {
+		dir := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(dir, ".gavel.yaml"), []byte("remote:\n  runners:\n    builder:\n      url: ssh://builder.lan:2222/app\n"), 0o600)).To(Succeed())
+		_, err := planLintOffload(LintOptions{WorkDir: dir, Remote: "builder", Failed: filepath.Join(dir, "last.json")})
+		Expect(err).To(MatchError(ContainSubstring("was not narrowed")))
+	})
+
+	It("rejects only the options that write local files or outputs", func() {
+		Expect(unsupportedTestSelectors(testrunner.RunOptions{StartingPaths: []string{"./pkg"}, Focus: "TestAdd", Failed: "last.json",
+			PassThroughArgs: []string{"-run", "X"}, ExtraArgs: []string{"-race"}, Bench: "."})).To(BeEmpty())
+		Expect(unsupportedTestSelectors(testrunner.RunOptions{UIRExport: "tests.json"})).To(Equal([]string{"--uir-export"}))
+		Expect(unsupportedLintSelectors(LintOptions{Files: []string{"a.go"}, Failed: "last.json", PassThroughArgs: []string{"--fast"}})).To(BeEmpty())
+		Expect(unsupportedLintSelectors(LintOptions{Fix: true, Yes: true})).To(Equal([]string{"--fix", "--ai-fix/--yes"}))
+	})
+})
+
+var _ = Describe("--result-fd", func() {
+	readResult := func(write func(*os.File) error) *testui.Snapshot {
+		reader, writer, err := os.Pipe()
+		Expect(err).NotTo(HaveOccurred())
+		defer reader.Close()
+		Expect(write(writer)).To(Succeed())
+		data, err := io.ReadAll(reader)
+		Expect(err).NotTo(HaveOccurred(), "the pipe is closed once the result is written")
+		snapshot, err := remote.DecodeResult(remote.Event{Event: remote.EventResult, Encoding: remote.EncodingZstd, Data: data})
+		Expect(err).NotTo(HaveOccurred())
+		return snapshot
+	}
+
+	It("writes a finished test run as a decodable zstd snapshot", func() {
+		run := &testui.Snapshot{Tests: []parsers.Test{{Name: "TestAdd", Passed: true}}}
+		Expect(readResult(func(pipe *os.File) error { return emitResult(pipe, run) })).To(Equal(run))
+	})
+
+	It("writes a lint run that failed before finishing, with what completed and its error", func() {
+		partial := []*linters.LinterResult{{Linter: "golangci-lint", Violations: []models.Violation{{File: "a.go"}}}}
+		run := lintResultOptions{Options: LintOptions{WorkDir: GinkgoT().TempDir()}, Results: partial, Started: time.Now().UTC()}
+		got := readResult(func(pipe *os.File) error {
+			run.ResultPipe = pipe
+			return emitLintError(run, errors.New("remote:builder (ruff): host key mismatch"))
+		})
+		Expect([]any{got.Error, got.Lint[0].Linter, got.Metadata.Kind}).To(Equal([]any{"remote:builder (ruff): host key mismatch", "golangci-lint", "lint"}))
+	})
+})
+
+func decodeFailed(data []byte) []parsers.Test {
+	var snapshot testui.Snapshot
+	Expect(json.Unmarshal(data, &snapshot)).To(Succeed())
+	return snapshot.Tests
+}

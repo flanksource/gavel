@@ -1,232 +1,275 @@
-//go:build linux
-
 package serve
 
 import (
-	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
-	"io/fs"
+	"io"
+	"net"
 	"os"
-	"os/exec"
-	"os/user"
 	"path/filepath"
+	"runtime"
 	"strconv"
-	"text/template"
+	"strings"
+	"syscall"
 
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/service"
 )
 
 const (
-	defaultUnitName = "gavel-ssh.service"
+	// UserServiceName is the systemd --user unit stem of the runner service.
+	UserServiceName = "gavel-ssh"
+	// UserServiceLabel is the launchd label of the runner service.
+	UserServiceLabel = "com.flanksource.gavel-ssh"
+
+	defaultPort     = 2222
+	defaultHost     = "0.0.0.0"
+	defaultUnitName = UserServiceName + ".service"
 	defaultUnitPath = "/etc/systemd/system/" + defaultUnitName
 	defaultDataDir  = "/var/lib/gavel"
 	defaultUser     = "gavel"
 )
 
+// InstallOptions configures `gavel ssh install`. The default is a user-level
+// service (launchd on macOS, systemd --user on Linux) with its data in
+// ~/.gavel; System installs a root systemd unit with its data in
+// /var/lib/gavel instead.
 type InstallOptions struct {
 	Port       int
 	Host       string
-	User       string
-	UnitPath   string
 	DataDir    string
 	BinaryPath string
-	DryRun     bool
-	Force      bool
+	// System installs the root systemd unit (Linux only).
+	System bool
+	// User and UnitPath only apply with System.
+	User     string
+	UnitPath string
+	// EnableLinger runs `sudo loginctl enable-linger` when a Linux user-level
+	// install finds linger off.
+	EnableLinger bool
+	DryRun       bool
+	// Out receives the dry-run plan.
+	Out io.Writer
+	// Force overwrites a --system unit file with different content; a
+	// user-level service file is rewritten whenever it differs.
+	Force bool
+	// Restart restarts the service even when its file is unchanged and it is
+	// running, so a new binary at the same path takes effect.
+	Restart bool
+	// Check reports what an install would do, changing nothing.
+	Check bool
+	// Dependencies upgrades this host's git first when it is older than the
+	// release commons-db recommends (Debian and Ubuntu, via apt-get).
+	Dependencies bool
 }
 
 func (o *InstallOptions) applyDefaults() error {
 	if o.Port == 0 {
-		o.Port = 2222
+		o.Port = defaultPort
 	}
 	if o.Host == "" {
-		o.Host = "0.0.0.0"
+		o.Host = defaultHost
 	}
-	if o.User == "" {
-		o.User = defaultUser
+	if !o.System && (o.User != "" || o.UnitPath != "") {
+		return errors.New("--user and --unit-path only apply with --system")
 	}
-	if o.UnitPath == "" {
-		o.UnitPath = defaultUnitPath
+	if !o.System && o.Force {
+		return errors.New("--force only applies with --system: a user-level service file is rewritten whenever it differs")
 	}
-	if o.DataDir == "" {
-		o.DataDir = defaultDataDir
+	if err := o.applyModeDefaults(); err != nil {
+		return err
 	}
 	if o.BinaryPath == "" {
 		exe, err := os.Executable()
 		if err != nil {
 			return fmt.Errorf("resolve current executable: %w", err)
 		}
-		abs, err := filepath.Abs(exe)
-		if err != nil {
+		if o.BinaryPath, err = filepath.Abs(exe); err != nil {
 			return fmt.Errorf("resolve absolute path of %s: %w", exe, err)
 		}
-		o.BinaryPath = abs
 	}
 	return nil
 }
 
-func Install(opts InstallOptions) error {
+func (o *InstallOptions) applyModeDefaults() error {
+	dataDir, err := runnerDataDir(o.DataDir, o.System)
+	if err != nil {
+		return err
+	}
+	o.DataDir = dataDir
+	if o.System {
+		o.User = cmp.Or(o.User, defaultUser)
+		o.UnitPath = cmp.Or(o.UnitPath, defaultUnitPath)
+	}
+	return nil
+}
+
+// runnerDataDir is the runner's data dir: dataDir when set, else
+// /var/lib/gavel for a --system runner, else ~/.gavel.
+func runnerDataDir(dataDir string, system bool) (string, error) {
+	switch {
+	case dataDir != "":
+		return dataDir, nil
+	case system:
+		return defaultDataDir, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve home dir for the runner data dir (set --data-dir): %w", err)
+	}
+	return filepath.Join(home, ".gavel"), nil
+}
+
+// requireAuthorizedKeys fails when the service would start without the
+// authorized keys file its argv names.
+func requireAuthorizedKeys(dataDir string) error {
+	path := filepath.Join(dataDir, AuthorizedKeysFile)
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("the runner service needs %s: %w (create it first with `gavel ssh authorize <pubkey-file>`)", path, err)
+	}
+	return nil
+}
+
+// serveArgs is the `gavel ssh serve` argv (after the binary) both service
+// flavours run.
+func serveArgs(opts InstallOptions) []string {
+	return []string{"ssh", "serve",
+		"--host", opts.Host,
+		"--port", strconv.Itoa(opts.Port),
+		"--host-key", filepath.Join(opts.DataDir, HostKeyFile),
+		"--repo-dir", filepath.Join(opts.DataDir, "repos"),
+		"--authorized-keys", filepath.Join(opts.DataDir, AuthorizedKeysFile),
+	}
+}
+
+// userSpec is the user-level runner service for opts.
+func userSpec(opts InstallOptions) service.Spec {
+	return service.Spec{
+		Name:        UserServiceName,
+		Label:       UserServiceLabel,
+		Description: "Gavel SSH git-push backend",
+		Args:        serveArgs(opts),
+		LogPath:     filepath.Join(opts.DataDir, UserServiceName+".log"),
+		Env:         service.NonInteractiveEnv(),
+	}
+}
+
+// Install converges the runner service: it writes the service file only when
+// it differs and restarts the service only when the file changed, it is not
+// running, or Restart is set (how a new binary takes effect). With Check it
+// reports what it would do; with DryRun it prints the plan and returns a zero result.
+func Install(opts InstallOptions) (service.InstallResult, error) {
+	if err := opts.applyDefaults(); err != nil {
+		return service.InstallResult{}, err
+	}
+	switch {
+	case opts.DryRun:
+		if opts.Out == nil {
+			return service.InstallResult{}, errors.New("gavel ssh install: dry-run needs an output writer")
+		}
+		argv := append([]string{opts.BinaryPath}, serveArgs(opts)...)
+		if _, err := fmt.Fprintf(opts.Out, "[dry-run] argv: %s\n", strings.Join(argv, " ")); err != nil {
+			return service.InstallResult{}, err
+		}
+	case !opts.Check:
+		if err := requireAuthorizedKeys(opts.DataDir); err != nil {
+			return service.InstallResult{}, err
+		}
+	}
+	var dependencies []string
+	if opts.Dependencies {
+		var err error
+		if dependencies, err = ensureDependencies(opts.Check || opts.DryRun); err != nil {
+			return service.InstallResult{}, err
+		}
+		if opts.DryRun {
+			for _, change := range dependencies {
+				if _, err := fmt.Fprintf(opts.Out, "[dry-run] would %s\n", change); err != nil {
+					return service.InstallResult{}, err
+				}
+			}
+		}
+	}
+	install := installUser
+	if opts.System {
+		install = installSystem
+	}
+	result, err := install(opts)
+	result.Dependencies = dependencies
+	return result, err
+}
+
+func installUser(opts InstallOptions) (service.InstallResult, error) {
+	if !opts.DryRun && !opts.Check {
+		if err := os.MkdirAll(opts.DataDir, 0o700); err != nil {
+			return service.InstallResult{}, fmt.Errorf("create runner data dir %s: %w", opts.DataDir, err)
+		}
+	}
+	if !opts.DryRun {
+		running, err := service.Running(userSpec(opts))
+		if err != nil {
+			return service.InstallResult{}, err
+		}
+		if err := requirePortFree(opts, running); err != nil {
+			return service.InstallResult{}, err
+		}
+	}
+	// The user-level service file belongs to gavel ssh install, so a file that
+	// differs is rewritten (converged) rather than refused.
+	result, err := service.Install(userSpec(opts), service.InstallOptions{
+		BinaryPath:    opts.BinaryPath,
+		DryRun:        opts.DryRun,
+		Out:           opts.Out,
+		Force:         true,
+		Restart:       opts.Restart,
+		Check:         opts.Check,
+		RequireLinger: true,
+		EnableLinger:  opts.EnableLinger,
+	})
+	if err == nil && !opts.DryRun && !opts.Check {
+		logger.Infof("gavel ssh runner listening on %s:%d (data in %s)", opts.Host, opts.Port, opts.DataDir)
+	}
+	return result, err
+}
+
+// requirePortFree fails when the service is not running yet another process
+// listens on its port: the (re)started service could never bind it and would
+// exit at once, while clients reach the other listener instead.
+func requirePortFree(opts InstallOptions, running bool) error {
+	if running {
+		return nil
+	}
+	listener, err := net.Listen("tcp", net.JoinHostPort(opts.Host, strconv.Itoa(opts.Port)))
+	switch {
+	case err == nil:
+		return listener.Close()
+	case !errors.Is(err, syscall.EADDRINUSE):
+		return fmt.Errorf("check that port %d is free: %w", opts.Port, err)
+	}
+	hint := "stop it, or install on another port with --port"
+	if !opts.System && runtime.GOOS == "linux" {
+		if active, err := systemUnitActive(); err == nil && active {
+			hint = "the system " + defaultUnitName + " is active and serves it: use that with --system (gavel remote add --system from a client), or install on another port with --port"
+		}
+	}
+	return fmt.Errorf("port %d is already in use by another process, so the %s service could not listen on it: %s", opts.Port, UserServiceName, hint)
+}
+
+// Uninstall stops and removes the runner service installed by Install.
+func Uninstall(opts InstallOptions) error {
 	if err := opts.applyDefaults(); err != nil {
 		return err
 	}
-
-	unit, err := renderUnit(opts)
-	if err != nil {
-		return err
-	}
-
 	if opts.DryRun {
-		logger.Infof("[dry-run] would ensure system user %q", opts.User)
-		logger.Infof("[dry-run] would ensure data dir %s (owned by %s)", opts.DataDir, opts.User)
-		logger.Infof("[dry-run] would write unit file %s", opts.UnitPath)
-		logger.Infof("[dry-run] would run: systemctl daemon-reload && systemctl enable %s && systemctl restart %s",
-			defaultUnitName, defaultUnitName)
-		fmt.Println("---")
-		fmt.Println(unit)
-		fmt.Println("---")
-		return nil
-	}
-
-	if err := ensureRoot(); err != nil {
+		if opts.Out == nil {
+			return errors.New("gavel ssh install --uninstall: dry-run needs an output writer")
+		}
+		_, err := fmt.Fprintf(opts.Out, "[dry-run] would stop and remove the %s service (system=%t)\n", UserServiceName, opts.System)
 		return err
 	}
-	if err := ensureSystemUser(opts.User, opts.DataDir); err != nil {
-		return err
+	if opts.System {
+		return uninstallSystem(opts)
 	}
-	if err := ensureDataDir(opts.DataDir, opts.User); err != nil {
-		return err
-	}
-	if err := writeUnit(opts.UnitPath, unit, opts.Force); err != nil {
-		return err
-	}
-	if err := systemctl("daemon-reload"); err != nil {
-		return err
-	}
-	if err := systemctl("enable", defaultUnitName); err != nil {
-		return err
-	}
-	// Always restart: `enable --now` is a no-op when the service is
-	// already active, which leaves a freshly-deployed binary / unit
-	// running the OLD process. `restart` starts an inactive service
-	// and cycles an active one, so it's the right primitive for both
-	// first-time installs and `--force` redeploys.
-	if err := systemctl("restart", defaultUnitName); err != nil {
-		return err
-	}
-
-	logger.Infof("Installed and started %s (listening on %s:%d)", defaultUnitName, opts.Host, opts.Port)
-	logger.Infof("Check status with: systemctl status %s", defaultUnitName)
-	return nil
-}
-
-func ensureRoot() error {
-	if os.Geteuid() != 0 {
-		return errors.New("gavel ssh install must be run as root (try sudo)")
-	}
-	return nil
-}
-
-func ensureSystemUser(name, homeDir string) error {
-	if _, err := user.Lookup(name); err == nil {
-		logger.V(1).Infof("system user %q already exists", name)
-		return nil
-	}
-	logger.Infof("Creating system user %q", name)
-	cmd := exec.Command("useradd",
-		"--system",
-		"--home-dir", homeDir,
-		"--shell", "/usr/sbin/nologin",
-		"--user-group",
-		name,
-	)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("useradd failed: %w: %s", err, bytes.TrimSpace(out))
-	}
-	return nil
-}
-
-func ensureDataDir(path, owner string) error {
-	if err := os.MkdirAll(path, 0o750); err != nil {
-		return fmt.Errorf("create data dir %s: %w", path, err)
-	}
-	u, err := user.Lookup(owner)
-	if err != nil {
-		return fmt.Errorf("lookup user %q after creation: %w", owner, err)
-	}
-	uid, err := strconv.Atoi(u.Uid)
-	if err != nil {
-		return fmt.Errorf("parse uid %q: %w", u.Uid, err)
-	}
-	gid, err := strconv.Atoi(u.Gid)
-	if err != nil {
-		return fmt.Errorf("parse gid %q: %w", u.Gid, err)
-	}
-	if err := os.Chown(path, uid, gid); err != nil {
-		return fmt.Errorf("chown %s: %w", path, err)
-	}
-	return nil
-}
-
-// unitTemplate intentionally omits systemd hardening directives
-// (NoNewPrivileges, ProtectSystem, ProtectHome, ReadWritePaths, PrivateTmp).
-// Gavel's post-receive hook spawns go build / go test subprocesses that
-// need a real /tmp and read/write access to $HOME/go/pkg/mod and
-// $HOME/.cache/go-build. User-level isolation via the dedicated `gavel`
-// system user is still in place.
-const unitTemplate = `[Unit]
-Description=Gavel SSH git-push backend
-After=network.target
-Wants=network.target
-
-[Service]
-Type=simple
-User={{.User}}
-Group={{.User}}
-WorkingDirectory={{.DataDir}}
-ExecStart={{.BinaryPath}} ssh serve --host {{.Host}} --port {{.Port}} --host-key {{.DataDir}}/ssh_host_key --repo-dir {{.DataDir}}/repos
-Restart=on-failure
-RestartSec=5s
-
-[Install]
-WantedBy=multi-user.target
-`
-
-func renderUnit(opts InstallOptions) (string, error) {
-	tmpl, err := template.New("unit").Parse(unitTemplate)
-	if err != nil {
-		return "", fmt.Errorf("parse unit template: %w", err)
-	}
-	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, opts); err != nil {
-		return "", fmt.Errorf("render unit template: %w", err)
-	}
-	return buf.String(), nil
-}
-
-func writeUnit(path, contents string, force bool) error {
-	if _, err := os.Stat(path); err == nil && !force {
-		return fmt.Errorf("unit file %s already exists (use --force to overwrite)", path)
-	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("stat %s: %w", path, err)
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("create unit dir: %w", err)
-	}
-	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
-		return fmt.Errorf("write unit %s: %w", path, err)
-	}
-	logger.Infof("Wrote systemd unit to %s", path)
-	return nil
-}
-
-func systemctl(args ...string) error {
-	cmd := exec.Command("systemctl", args...)
-	cmd.Stdout = os.Stderr
-	cmd.Stderr = os.Stderr
-	logger.V(1).Infof("running: systemctl %v", args)
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("systemctl %v: %w", args, err)
-	}
-	return nil
+	return service.Uninstall(userSpec(opts))
 }

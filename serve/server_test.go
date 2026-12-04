@@ -143,14 +143,14 @@ var _ = Describe("ensureBareRepo", func() {
 	})
 })
 
-var _ = Describe("loadOrGenerateHostKey", func() {
+var _ = Describe("LoadOrGenerateHostKey", func() {
 	It("generates and persists a host key", func() {
 		tmpDir, err := os.MkdirTemp("", "gavel-key-*")
 		Expect(err).NotTo(HaveOccurred())
 		defer safefs.SafeRemove(tmpDir, safefs.RemoveContext{AllowedRoot: os.TempDir()})
 
 		keyPath := filepath.Join(tmpDir, "host_key")
-		signer, err := loadOrGenerateHostKey(keyPath)
+		signer, err := LoadOrGenerateHostKey(keyPath)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(signer).NotTo(BeNil())
 
@@ -159,7 +159,7 @@ var _ = Describe("loadOrGenerateHostKey", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		// Loading again should return the same key type
-		signer2, err := loadOrGenerateHostKey(keyPath)
+		signer2, err := LoadOrGenerateHostKey(keyPath)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(signer2.PublicKey().Type()).To(Equal(signer.PublicKey().Type()))
 	})
