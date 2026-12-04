@@ -248,6 +248,20 @@ jobs:
           install -m 0755 "$tmp/golangci-lint-${version#v}-linux-amd64/golangci-lint" "$HOME/.local/bin/golangci-lint"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      # .uir.yaml enables the uir linter, which runs the uir CLI. It is installed
+      # at the version go.mod requires, so the linter matches the library.
+      - name: Resolve the uir version
+        if: matrix.shard == 'lint'
+        id: uir
+        run: echo "version=$(go list -m -f '{{.Version}}' github.com/flanksource/uir)" >> "$GITHUB_OUTPUT"
+
+      - name: Install uir
+        if: matrix.shard == 'lint'
+        uses: flanksource/deps@v1.0.54
+        with:
+          tools: uir@${{ steps.uir.outputs.version }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       # Builds the gavel arguments for this shard. Paths that are not on the
       # branch are dropped; a shard left with none has nothing to run.
       - name: Resolve gavel arguments
