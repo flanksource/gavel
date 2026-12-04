@@ -13,42 +13,74 @@ import (
 	"github.com/flanksource/gavel/verify"
 )
 
-// prepareTestRun prepares the frameworks, and with --lint the linters, that
-// `gavel test` runs locally; offloaded ones are prepared on their runner.
 func prepareTestRun(opts testrunner.RunOptions, cfg verify.GavelConfig, offload *remoteOffload) error {
-	detected, err := testrunner.DetectFrameworks(opts)
+	prepared, err := prepareTestOptions(opts, cfg, offload)
 	if err != nil {
-		return fmt.Errorf("prepare: %w", err)
+		return err
 	}
-	linterNames, err := detectTestLinters(opts)
-	if err != nil {
-		return fmt.Errorf("prepare: %w", err)
-	}
-	return runPrepare(opts.Context, prepare.Options{
-		WorkDir:    opts.WorkDir,
-		Frameworks: subtractNames(frameworkNames(detected), offload.remoteFrameworks()),
-		Linters:    subtractNames(linterNames, offload.remoteLinters()),
-		Config:     cfg,
-	}, true)
+	return runPrepare(opts.Context, prepared, true)
 }
 
-// prepareLintRun prepares the linters `gavel lint` runs locally.
+// prepareTestOptions scopes `gavel test --prepare` to every framework, and with
+// --lint every linter, discovered in the work dir, whatever --framework and
+// the starting paths select: a selected framework's tests can need another's
+// setup (go tests that drive a vitest package need its node_modules). Nothing
+// is prepared when every selected framework and linter runs remotely; their
+// runner prepares its own checkout.
+func prepareTestOptions(opts testrunner.RunOptions, cfg verify.GavelConfig, offload *remoteOffload) (prepare.Options, error) {
+	prepared := prepare.Options{WorkDir: opts.WorkDir, Config: cfg}
+	if offload.skipsLocalTests() && (!opts.Lint || offload.skipsLocalLint()) {
+		return prepared, nil
+	}
+	all := opts
+	all.Frameworks, all.StartingPaths = nil, nil
+	detected, err := testrunner.DetectFrameworks(all)
+	if err != nil {
+		return prepared, fmt.Errorf("prepare: %w", err)
+	}
+	prepared.Frameworks = frameworkNames(detected)
+	if opts.Lint {
+		all.Selection = nil
+		if prepared.Linters, err = lint.DetectLinters(testLintOptions(all, opts.WorkDir)); err != nil {
+			return prepared, fmt.Errorf("prepare: %w", err)
+		}
+	}
+	return prepared, nil
+}
+
 func prepareLintRun(opts LintOptions, offload *remoteOffload) error {
 	cfg, err := verify.LoadGavelConfig(opts.WorkDir)
 	if err != nil {
 		return fmt.Errorf("load .gavel.yaml: %w", err)
 	}
-	detected, err := lint.DetectLinters(opts)
+	prepared, err := prepareLintOptions(opts, cfg, offload)
 	if err != nil {
-		return fmt.Errorf("prepare: %w", err)
+		return err
 	}
-	return runPrepare(opts.Context, prepare.Options{
-		WorkDir: opts.WorkDir, Linters: subtractNames(detected, offload.remoteLinters()), Config: cfg,
-	}, false)
+	return runPrepare(opts.Context, prepared, false)
+}
+
+// prepareLintOptions scopes `gavel lint --prepare` to every linter discovered
+// in the work dir, whatever --linters, the files and the change selection
+// select. Nothing is prepared when every selected linter runs remotely.
+func prepareLintOptions(opts LintOptions, cfg verify.GavelConfig, offload *remoteOffload) (prepare.Options, error) {
+	prepared := prepare.Options{WorkDir: opts.WorkDir, Config: cfg}
+	if offload.skipsLocalLint() {
+		return prepared, nil
+	}
+	detected, err := lint.DetectLinters(LintOptions{
+		WorkDir: opts.WorkDir, ConfigDir: opts.ConfigDir, Dirs: opts.Dirs, Runtime: opts.Runtime,
+		Tags: opts.Tags, Ignore: opts.Ignore, Context: opts.Context,
+	})
+	if err != nil {
+		return prepared, fmt.Errorf("prepare: %w", err)
+	}
+	prepared.Linters = detected
+	return prepared, nil
 }
 
 // runPrepare provisions toolchains and runs the pre-build steps of the
-// frameworks and linters about to run (--prepare). Any failing step fails the
+// discovered frameworks and linters (--prepare). Any failing step fails the
 // run. testUI reports each step as a hook pseudo-test in the test UI; lint
 // runs only stream it to stderr.
 func runPrepare(ctx context.Context, opts prepare.Options, testUI bool) error {

@@ -1130,7 +1130,7 @@ Gavel snapshots the working tree, uncommitted and untracked files included, as a
 The runner's checkout starts clean, so every offloaded `gavel test` and `gavel lint` runs with `--prepare`, which prepares it before any framework or linter starts:
 
 1. **Toolchains.** `deps use` installs the Go, Node, Java or Python versions the project's manifests ask for (`go.mod`, `package.json`, `pom.xml`, `pyproject.toml`, …) under the runner's `~/.cache/gavel/deps`, downloads module dependencies, and puts those toolchains first on `PATH` for the run.
-2. **Pre-build steps of each framework and linter that will run.**
+2. **Pre-build steps of every framework and linter discovered in the checkout**, not only the ones selected to run, because one framework's tests can need another's setup (Go tests that drive a vitest package need its `node_modules`). `gavel test` prepares the discovered frameworks, plus the discovered linters with `--lint`; `gavel lint` prepares the discovered linters. A run whose frameworks and linters all run remotely prepares nothing locally.
    - `go test`, `ginkgo`, `golangci-lint` and `uir`: `go generate ./...` in each module that declares `//go:generate`.
    - vitest, jest, playwright, eslint, oxlint, react-doctor and tsc: a frozen-lockfile install of every lockfile, using corepack pnpm/yarn, `npm ci` or bun.
    - playwright: also `playwright install` for its browsers.

@@ -319,9 +319,10 @@ ssh:
 #       when: "size(changed) > 20 || env.GAVEL_OFFLOAD == '1'"   # optional CEL
 #
 # Runners prepare their clean checkout with --prepare: `deps use` provisions
-# the toolchains, then each framework's and linter's built-in pre-build steps
-# run (go generate where //go:generate is declared, frozen-lockfile node
-# installs, playwright browsers). A `prepare:` list replaces them; [] runs none:
+# the toolchains, then the built-in pre-build steps of every framework and
+# linter discovered in the checkout, not only the selected ones, run (go
+# generate where //go:generate is declared, frozen-lockfile node installs,
+# playwright browsers). A `prepare:` list replaces them; [] runs none:
 #
 # test:
 #   frameworks:
