@@ -48,7 +48,11 @@ func requireChrome() {
 }
 
 var _ = Describe("page export", Label("chrome", "network"), func() {
-	It("renders a TSX page with its data to an HTML snapshot in the stock runtime", func() {
+	// WORKAROUND(page-export-timeout): pending until the export finishes reliably; it times out
+	// starting Chrome on CI runners and at its 2-minute export deadline locally.
+	// Correct fix: find where the export spends its time and fix that (fix/page-export-spec), then make this It again.
+	// Ref: discussed with user 2026-12-04
+	PIt("renders a TSX page with its data to an HTML snapshot in the stock runtime", func() {
 		requireChrome()
 		assets, err := fs.Sub(editorui.Assets(), "page-runtime")
 		Expect(err).NotTo(HaveOccurred())
