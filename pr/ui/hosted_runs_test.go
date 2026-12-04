@@ -291,6 +291,15 @@ func settleRuns(t *testing.T, db *gorm.DB) {
 	}, 30*time.Second, 50*time.Millisecond, "the test's runs finished")
 }
 
+// endWhenDone ends run when the test is done: a sandbox run the test recorded as queued or running
+// without starting it, which nothing else ends, so settleRuns has no run to wait for that nothing
+// drives.
+func endWhenDone(t *testing.T, db *gorm.DB, run uuid.UUID) {
+	t.Cleanup(func() {
+		require.NoError(t, db.Exec(`UPDATE sandbox_runs SET status = 'cancelled' WHERE id = ?`, run).Error)
+	})
+}
+
 func TestHostedTodoRunsInASandboxJob(t *testing.T) {
 	runsPlanStep(t, newHostedRuns(t, nil), "Fix the build", 30*time.Second)
 }
