@@ -66,4 +66,11 @@ describe("previewExtensionForm", () => {
       },
     });
   });
+
+  it("hands the form the runtime origin's connections service and the schema title its Title slot renders under", async () => {
+    const connectionApiBase = "http://127.0.0.1:9100/api/v1";
+    request.mockResolvedValue({ runtimeOrigin: "http://127.0.0.1:9100", connectionApiBase, paths: [], dependencies: {} });
+    await mount({ type: "object", title: "Group product conditions", "x-clicky-extensions": [{ ref: "pickers.tsx" }] });
+    expect(pageForm.mock.calls.at(-1)?.[0]?.formProps).toEqual({ size: "sm", title: "Group product conditions", connectionApiBase });
+  });
 });

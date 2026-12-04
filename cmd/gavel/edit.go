@@ -18,6 +18,7 @@ import (
 	commentapi "github.com/flanksource/gavel/comments/clicky"
 	"github.com/flanksource/gavel/editor"
 	editorui "github.com/flanksource/gavel/editor/ui"
+	"github.com/flanksource/gavel/fixtures/kinds/dbconn"
 	"github.com/flanksource/gavel/internal/database"
 	jsonlint "github.com/flanksource/gavel/linters/json"
 	"github.com/flanksource/gavel/sdk/status"
@@ -118,6 +119,10 @@ func runEdit(ctx context.Context, opts EditOptions) (any, error) {
 	}
 	editorServer.Store, editorServer.Schema, editorServer.Assets, editorServer.Context = store, opts.Schema, editorui.Assets(), ctx
 	editorServer.Agents, editorServer.Session, editorServer.Version = agents.Captain{}, session, version
+	if editorServer.Connections, err = dbconn.Service(ctx, dir, dbconn.Options{}); err != nil {
+		_ = listener.Close()
+		return nil, fmt.Errorf("open the connection store for extension forms: %w", err)
+	}
 	if err := editorServer.Reload(); err != nil {
 		_ = listener.Close()
 		return nil, err

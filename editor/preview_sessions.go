@@ -9,6 +9,12 @@ import (
 	"github.com/flanksource/gavel/pageruntime"
 )
 
+// ConnectionAPIPrefix is where a runtime origin serves Server.Connections: a
+// frame's CSP allows fetches only to its own origin, so the connections
+// service is mounted there rather than on the editor's, for reads only
+// (lookups and the read-only proxy).
+const ConnectionAPIPrefix = "/api/v1"
+
 type PreviewOptions struct {
 	HostOrigin string
 	CacheRoot  string
@@ -21,10 +27,14 @@ func (s *Server) StartPreview(ctx context.Context, opts PreviewOptions) (func() 
 	if err != nil {
 		return nil, fmt.Errorf("embedded browser runtime missing: %w", err)
 	}
-	sessions, err := pageruntime.StartSessions(ctx, pageruntime.Options{
+	options := pageruntime.Options{
 		HostOrigin: opts.HostOrigin, CacheRoot: opts.CacheRoot, Directory: opts.Directory,
 		Assets: assets, Sources: http.HandlerFunc(s.Store.previewSource),
-	}, opts.Runtime)
+	}
+	if s.Connections != nil {
+		options.Routes = map[string]http.Handler{"GET " + ConnectionAPIPrefix + "/": s.Connections.Handler(ConnectionAPIPrefix, http.NotFoundHandler())}
+	}
+	sessions, err := pageruntime.StartSessions(ctx, options, opts.Runtime)
 	if err != nil {
 		return nil, err
 	}
