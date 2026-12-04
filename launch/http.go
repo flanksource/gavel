@@ -13,7 +13,7 @@ import (
 	captaincli "github.com/flanksource/captain/pkg/cli"
 	"github.com/flanksource/commons-db/shell"
 	"github.com/flanksource/gavel/resultstore"
-	validator "github.com/santhosh-tekuri/jsonschema/v6"
+	validator "github.com/flanksource/gavel/third_party/jsonschema"
 )
 
 func (s *Service) Handler() http.Handler {
