@@ -5,17 +5,11 @@ import (
 	"fmt"
 	"strings"
 
+	commonsdbjira "github.com/flanksource/commons-db/jira"
 	"github.com/flanksource/gavel/externalissues"
 )
 
-type FieldDefinition struct {
-	ID            string          `json:"id"`
-	Name          string          `json:"name"`
-	Schema        json.RawMessage `json:"schema,omitempty"`
-	Required      *bool           `json:"required,omitempty"`
-	Operations    []string        `json:"operations,omitempty"`
-	AllowedValues json.RawMessage `json:"allowedValues,omitempty"`
-}
+type FieldDefinition = commonsdbjira.FieldDefinition
 
 func MapFields(fields map[string]json.RawMessage, catalog map[string]FieldDefinition) (map[string]externalissues.Field, error) {
 	result := make(map[string]externalissues.Field, len(fields))

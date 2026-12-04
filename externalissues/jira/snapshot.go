@@ -22,13 +22,38 @@ type issueSnapshot struct {
 	IgnoreFields []string                 `json:"ignoreFields"`
 }
 
-func saveSnapshot(issue Issue, ignores []string, stage string, doc *syncdoc.Document) (string, error) {
+// encodeSnapshot is the issue as a versioned snapshot: the parsed issue with
+// each field's schema kept (externalissues.Field drops it from JSON) and the
+// ignored fields it was read with.
+func encodeSnapshot(issue Issue, ignores []string) ([]byte, error) {
 	snapshot := issueSnapshot{Version: 1, Issue: issue.Issue, Fields: map[string]snapshotField{}, IgnoreFields: ignores}
 	snapshot.Issue.Fields = nil
 	for id, field := range issue.Fields {
 		snapshot.Fields[id] = snapshotField{Field: field, Schema: field.Schema}
 	}
-	data, err := json.Marshal(snapshot)
+	return json.Marshal(snapshot)
+}
+
+// decodeSnapshot reads what encodeSnapshot wrote; any other version is an error.
+func decodeSnapshot(data []byte) (*Issue, error) {
+	var snapshot issueSnapshot
+	if err := json.Unmarshal(data, &snapshot); err != nil {
+		return nil, err
+	}
+	if snapshot.Version != 1 {
+		return nil, fmt.Errorf("unsupported issue snapshot version %d", snapshot.Version)
+	}
+	issue := &Issue{Issue: snapshot.Issue, cachedIgnoreFields: snapshot.IgnoreFields}
+	issue.Fields = make(externalissues.Fields, len(snapshot.Fields))
+	for id, field := range snapshot.Fields {
+		field.Field.Schema = field.Schema
+		issue.Fields[id] = field.Field
+	}
+	return issue, nil
+}
+
+func saveSnapshot(issue Issue, ignores []string, stage string, doc *syncdoc.Document) (string, error) {
+	data, err := encodeSnapshot(issue, ignores)
 	if err != nil {
 		return "", err
 	}
@@ -56,19 +81,14 @@ func readSnapshot(path string, doc *syncdoc.Document) (*Issue, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read issue snapshot %s: %w", path, err)
 	}
-	var snapshot issueSnapshot
-	if err := json.Unmarshal(data, &snapshot); err != nil {
-		return nil, err
+	issue, err := decodeSnapshot(data)
+	if err != nil {
+		return nil, fmt.Errorf("invalid issue snapshot for %s: %w", path, err)
 	}
-	if snapshot.Version != 1 || snapshot.Issue.Site != doc.Metadata.Source.Site || snapshot.Issue.Key != doc.Metadata.Source.Key || snapshot.Issue.ID != doc.Metadata.Source.ID {
+	if issue.Site != doc.Metadata.Source.Site || issue.Key != doc.Metadata.Source.Key || issue.ID != doc.Metadata.Source.ID {
 		return nil, fmt.Errorf("invalid issue snapshot for %s", path)
 	}
-	issue := &Issue{Issue: snapshot.Issue, cachedIgnoreFields: snapshot.IgnoreFields, savedPath: path, savedMarkdown: doc.Body()}
-	issue.Fields = make(externalissues.Fields, len(snapshot.Fields))
-	for id, field := range snapshot.Fields {
-		field.Field.Schema = field.Schema
-		issue.Fields[id] = field.Field
-	}
+	issue.savedPath, issue.savedMarkdown = path, doc.Body()
 	return issue, nil
 }
 

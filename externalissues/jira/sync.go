@@ -224,7 +224,7 @@ func (c *Client) syncIssue(ctx context.Context, options syncIssueOptions) (resul
 		if err := prepareSyncMetadata(doc, issue, options.SyncOptions); err != nil {
 			return result, err
 		}
-		doc.Metadata.Source.CloudID = c.credentials.CloudID
+		doc.Metadata.Source.CloudID = c.CloudID()
 		snapshotPath, err := saveSnapshot(issue, c.ignoreFields, stage, doc)
 		if err != nil {
 			return result, err

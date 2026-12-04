@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/clicky/task"
+	commonsdbjira "github.com/flanksource/commons-db/jira"
 )
 
 type GetOptions struct {
@@ -34,8 +35,8 @@ func (c *Client) fetchIssue(ctx context.Context, options GetOptions) (Issue, err
 		}
 		progress.SetProgress(0, 4)
 		progress.SetDescription("Fetching issue")
-		var raw json.RawMessage
-		if err := c.json(ctx, requestOptions{Path: "/issue/" + url.PathEscape(options.Key), Query: url.Values{"fields": {"*all"}, "updateHistory": {"false"}}}, &raw); err != nil {
+		raw, err := c.api.GetIssue(ctx, commonsdbjira.GetIssueOptions{Key: options.Key})
+		if err != nil {
 			return Issue{}, err
 		}
 		progress.SetProgress(1, 4)
@@ -88,12 +89,9 @@ func (c *Client) fetchIssue(ctx context.Context, options GetOptions) (Issue, err
 }
 
 func (c *Client) loadRemoteLinks(ctx context.Context, issue *Issue) error {
-	var links []json.RawMessage
-	if err := c.json(ctx, requestOptions{Path: "/issue/" + url.PathEscape(issue.Key) + "/remotelink"}, &links); err != nil {
+	links, err := c.api.RemoteLinks(ctx, issue.Key)
+	if err != nil {
 		return err
-	}
-	if links == nil {
-		return fmt.Errorf("jira remote links response requires an array")
 	}
 	value, err := json.Marshal(links)
 	if err != nil {
@@ -124,9 +122,9 @@ func (c *Client) List(ctx context.Context, options SearchOptions) ([]Issue, erro
 		if err != nil {
 			return nil, err
 		}
-		issues := make([]Issue, 0, len(*response.Issues))
-		progress.SetProgress(0, len(*response.Issues))
-		if len(*response.Issues) == 0 && !options.NoCache {
+		issues := make([]Issue, 0, len(response.Issues))
+		progress.SetProgress(0, len(response.Issues))
+		if len(response.Issues) == 0 && !options.NoCache {
 			progress.SetDescription("No issues found")
 			return issues, nil
 		}
@@ -135,14 +133,14 @@ func (c *Client) List(ctx context.Context, options SearchOptions) ([]Issue, erro
 		if err != nil {
 			return nil, err
 		}
-		for _, raw := range *response.Issues {
+		for _, raw := range response.Issues {
 			issue, err := c.parseIssue(raw, catalog)
 			if err != nil {
 				return nil, err
 			}
 			issues = append(issues, issue)
-			progress.SetProgress(len(issues), len(*response.Issues))
-			progress.SetDescription(fmt.Sprintf("Loaded %d/%d issues", len(issues), len(*response.Issues)))
+			progress.SetProgress(len(issues), len(response.Issues))
+			progress.SetDescription(fmt.Sprintf("Loaded %d/%d issues", len(issues), len(response.Issues)))
 		}
 		return issues, nil
 	})

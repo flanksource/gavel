@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/flanksource/clicky/task"
+	commonsdbjira "github.com/flanksource/commons-db/jira"
 	"github.com/flanksource/gavel/externalissues"
 )
 
@@ -23,7 +24,7 @@ func (c *Client) Comments(ctx context.Context, key string) (Comments, error) {
 				Total    *int               `json:"total"`
 				Comments *[]json.RawMessage `json:"comments"`
 			}
-			if err := c.json(ctx, requestOptions{Path: "/issue/" + url.PathEscape(key) + "/comment", Query: url.Values{"startAt": {strconv.Itoa(start)}, "maxResults": {"100"}}}, &page); err != nil {
+			if err := c.api.JSON(ctx, commonsdbjira.RequestOptions{Path: "/issue/" + url.PathEscape(key) + "/comment", Query: url.Values{"startAt": {strconv.Itoa(start)}, "maxResults": {"100"}}}, &page); err != nil {
 				return nil, err
 			}
 			if page.Total == nil || page.Comments == nil || *page.Total < 0 {
@@ -62,10 +63,8 @@ func (c *Client) CreateComment(ctx context.Context, options CommentOptions) (ext
 	if options.Key == "" {
 		return externalissues.Comment{}, fmt.Errorf("jira issue key is required")
 	}
-	var raw json.RawMessage
-	if err := c.json(ctx, requestOptions{Method: "POST", Path: "/issue/" + url.PathEscape(options.Key) + "/comment", Body: struct {
-		Body ADFNode `json:"body"`
-	}{body}}, &raw); err != nil {
+	raw, err := c.api.CreateComment(ctx, options.Key, body)
+	if err != nil {
 		return externalissues.Comment{}, err
 	}
 	return parseComment(raw)

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	clickycache "github.com/flanksource/clicky/cache"
+	"github.com/flanksource/commons-db/connection"
 	"github.com/flanksource/gavel/externalissues/syncdoc"
 )
 
@@ -21,8 +23,15 @@ type ReadOptions struct {
 	Full    bool
 	NoCache bool
 	Client  ClientOptions
-	Store   CatalogStore
-	Now     func() time.Time
+	// Connection is an already hydrated Jira connection; it supplies the site and
+	// credentials, so neither the environment nor twg is consulted.
+	Connection *connection.JiraConnection
+	Store      CatalogStore
+	// Cache, when set, keeps issues in this store (a service's shared
+	// Redis/Valkey) for TTL instead of the sync directory: Dir is not used and
+	// no Markdown is written.
+	Cache clickycache.Store
+	Now   func() time.Time
 }
 
 func SyncDir(dir string) (string, error) {
@@ -62,19 +71,19 @@ func Read(ctx context.Context, options ReadOptions) (Issue, error) {
 	if strings.TrimSpace(options.Key) == "" || options.TTL < 0 {
 		return Issue{}, fmt.Errorf("jira get requires an issue key and a nonnegative TTL")
 	}
-	dir, err := SyncDir(options.Dir)
+	site, err := readSite(&options)
 	if err != nil {
 		return Issue{}, err
 	}
-	site := options.Client.Site
-	if site == "" {
-		site = firstEnv(os.Getenv, "JIRA_URL", "JIRA_BASE_URL", "JIRA_SITE", "ATLASSIAN_SITE", "ATLASSIAN_URL", "TWG_SITE", "TWG_DOMAIN")
-	}
-	if site != "" {
-		site, err = normalizeSite(site)
-		if err != nil {
-			return Issue{}, err
+	if options.Cache != nil {
+		if options.Dir != "" {
+			return Issue{}, fmt.Errorf("jira read takes a cache store or a sync directory, not both")
 		}
+		return readFromStore(ctx, options, site)
+	}
+	dir, err := SyncDir(options.Dir)
+	if err != nil {
+		return Issue{}, err
 	}
 	path, doc, err := findSavedIssue(dir, site, options.Key)
 	if err != nil {
@@ -98,9 +107,11 @@ func Read(ctx context.Context, options ReadOptions) (Issue, error) {
 			site = doc.Metadata.Source.Site
 		}
 	}
-	options.Client.Site = site
-	if doc != nil {
-		options.Client.Credentials.CloudID = doc.Metadata.Source.CloudID
+	if options.Client.Connection == nil {
+		options.Client.Site = site
+		if doc != nil {
+			options.Client.Credentials.CloudID = doc.Metadata.Source.CloudID
+		}
 	}
 	client, err := NewClient(ctx, options.Client)
 	if err != nil {
@@ -115,6 +126,32 @@ func Read(ctx context.Context, options ReadOptions) (Issue, error) {
 		return Issue{}, err
 	}
 	return loadSavedIssue(results[0].Path, options.Full)
+}
+
+// readSite is the normalized site a cached read is scoped to, empty when it is
+// not yet known. A connection supplies it; only without one is the environment
+// consulted. It moves options.Connection into options.Client.
+func readSite(options *ReadOptions) (string, error) {
+	if options.Connection != nil {
+		if options.Client.Connection != nil {
+			return "", fmt.Errorf("jira read takes one connection: set ReadOptions.Connection or Client.Connection, not both")
+		}
+		options.Client.Connection = options.Connection
+	}
+	if conn := options.Client.Connection; conn != nil {
+		if conn.URL == "" {
+			return "", nil
+		}
+		return conn.Site()
+	}
+	site := options.Client.Site
+	if site == "" {
+		site = firstEnv(os.Getenv, "JIRA_URL", "JIRA_BASE_URL", "JIRA_SITE", "ATLASSIAN_SITE", "ATLASSIAN_URL", "TWG_SITE", "TWG_DOMAIN")
+	}
+	if site == "" {
+		return "", nil
+	}
+	return normalizeSite(site)
 }
 
 func findSavedIssue(dir, site, key string) (path string, doc *syncdoc.Document, returnErr error) {
