@@ -151,7 +151,7 @@ var _ = Describe("Add without a client key the runner accepts", func() {
 
 		Expect(slices.ContainsFunc(f.runner.calls, func(call []string) bool { return call[0] == "ssh-keygen" })).To(BeFalse())
 		Expect(f.defaultKey()).NotTo(BeAnExistingFile())
-		Expect(result.Steps[1].Reason).To(HavePrefix("would create ~/.ssh/id_ed25519"))
+		Expect(result.Steps[2].Reason).To(HavePrefix("would create ~/.ssh/id_ed25519"))
 		Expect(result.Runner.Identity).To(Equal(f.defaultKey()))
 	})
 

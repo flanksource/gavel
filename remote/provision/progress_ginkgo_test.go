@@ -3,6 +3,7 @@ package provision
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -70,6 +71,7 @@ var _ = Describe("step tasks", func() {
 		},
 		Entry("a fresh runner: every step changed", func(*provisionFixture, *AddOptions) {}, []taskLine{
 			{"probe me@builder.lan", success},
+			{"build ↻ changed", success},
 			{"binary ↻ changed", success},
 			{"authorize ↻ changed", success},
 			{"host-key ↻ changed", success},
@@ -81,6 +83,7 @@ var _ = Describe("step tasks", func() {
 			f.arrange(runnerState{runnerHash: sameHash, authorized: true, trusted: true, configured: true, install: convergedInstall})
 		}, []taskLine{
 			{"probe me@builder.lan", success},
+			{"build ↻ changed", success},
 			{"binary ✓ unchanged", success},
 			{"authorize ✓ unchanged", success},
 			{"host-key ✓ unchanged", success},
@@ -92,6 +95,7 @@ var _ = Describe("step tasks", func() {
 			opts.DryRun, opts.Only = true, []string{StepConfig}
 		}, []taskLine{
 			{"probe me@builder.lan", success},
+			{"build – skipped", skipped},
 			{"binary – skipped", skipped},
 			{"authorize – skipped", skipped},
 			{"host-key – skipped", skipped},
@@ -105,8 +109,9 @@ var _ = Describe("step tasks", func() {
 		f := newProvisionFixture(linuxSudoProbe)
 		_, err := f.p.Add(ctx(), addOpts(false))
 		Expect(err).NotTo(HaveOccurred())
+		Expect(logMessages(groupTask(addGroup, "build ↻ changed"))).To(ContainElement("$ make -C " + f.root + " build-cross GOOS=linux GOARCH=amd64"))
+		Expect(groupTask(addGroup, "build ↻ changed").Description).To(Equal("built " + filepath.Join(f.root, ".bin", "gavel_linux_amd64") + " for linux/amd64"))
 		Expect(logMessages(groupTask(addGroup, "binary ↻ changed"))).To(ContainElements(
-			"$ make -C "+f.root+" build-cross GOOS=linux GOARCH=amd64",
 			"$ ssh -o BatchMode=yes me@builder.lan mkdir -p /home/me/.gavel/bin",
 		))
 		Expect(groupTask(addGroup, "install ↻ changed").Description).To(Equal("wrote /home/me/.config/systemd/user/gavel-ssh.service, started the service"))
@@ -117,7 +122,7 @@ var _ = Describe("step tasks", func() {
 		f.runner.errs = map[string]error{"ssh install": errors.New("systemctl: unit failed")}
 		_, err := f.p.Add(ctx(), addOpts(false))
 		Expect(err).To(MatchError(ContainSubstring("install the gavel ssh service on port 2222: systemctl: unit failed")))
-		Expect(groupTasks(addGroup)[4:]).To(Equal([]taskLine{
+		Expect(groupTasks(addGroup)[5:]).To(Equal([]taskLine{
 			{"install the gavel ssh service on port 2222", failed},
 			{"save runner builder to ~/.gavel.yaml", cancelled},
 			{"handshake with runner builder", cancelled},

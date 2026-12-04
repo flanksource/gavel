@@ -52,6 +52,10 @@ func allStates(state StepState, overrides map[string]StepState) map[string]StepS
 	for name, s := range overrides {
 		out[name] = s
 	}
+	out[StepBuild] = StateChanged // the fixtures cross-build from a checkout whenever the binary step runs
+	if out[StepBinary] == StateSkipped {
+		out[StepBuild] = StateSkipped
+	}
 	return out
 }
 
@@ -91,6 +95,7 @@ var _ = Describe("Add", func() {
 			got = append(got, reported{step.Step, string(step.State), step.Reason})
 		}
 		Expect(got).To(Equal([]reported{
+			{StepBuild, "changed", "built " + filepath.Join(f.root, ".bin", "gavel_linux_amd64") + " for linux/amd64"},
 			{StepBinary, "changed", "the runner has no gavel at " + userBin},
 			{StepAuthorize, "changed", "authorized " + fingerprint(f.pubKey) + " me@laptop from " + filepath.Join(f.home, ".ssh", "id_ed25519.pub")},
 			{StepHostKey, "changed", "trusted [builder.lan]:2222 " + fingerprint(f.hostKey) + " in " + f.knownHosts()},
@@ -120,7 +125,7 @@ var _ = Describe("Add", func() {
 		Expect(os.SameFile(before, after)).To(BeTrue(), "known_hosts was rewritten")
 		Expect(f.store.upserted).To(BeEmpty())
 		Expect(states(result.Steps)).To(Equal(allStates(StateUnchanged, nil)))
-		Expect(result.Steps[3].Reason).To(Equal("/home/me/.config/systemd/user/gavel-ssh.service is up to date and the service is running"))
+		Expect(result.Steps[4].Reason).To(Equal("/home/me/.config/systemd/user/gavel-ssh.service is up to date and the service is running"))
 	})
 
 	DescribeTable("acts only on the steps whose state differs",
@@ -198,7 +203,7 @@ var _ = Describe("Add", func() {
 		Expect(err).NotTo(HaveOccurred())
 		out, err := json.Marshal(result.Steps[:2])
 		Expect(err).NotTo(HaveOccurred())
-		Expect(out).To(MatchJSON(`[{"step": "binary", "title": "upload gavel to me@builder.lan", "state": "skipped", "reason": "not selected"},
-			{"step": "authorize", "title": "authorize the client key", "state": "skipped", "reason": "not selected"}]`))
+		Expect(out).To(MatchJSON(`[{"step": "build", "title": "build gavel for the runner", "state": "skipped", "reason": "not selected"},
+			{"step": "binary", "title": "upload gavel to me@builder.lan", "state": "skipped", "reason": "not selected"}]`))
 	})
 })

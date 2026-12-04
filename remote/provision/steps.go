@@ -71,6 +71,8 @@ const systemBinary = "/usr/local/bin/gavel"
 
 // The steps add and update converge, in order, selectable with --only and --skip.
 const (
+	// StepBuild obtains the binary; it runs whenever StepBinary is selected and is not selectable itself.
+	StepBuild     = "build"
 	StepBinary    = "binary"
 	StepAuthorize = "authorize"
 	StepHostKey   = "host-key"
@@ -182,6 +184,7 @@ type session struct {
 }
 
 func (p *Provisioner) newSession(bootstrap SSH, system, dryRun bool, selected map[string]bool) *session {
+	selected[StepBuild] = selected[StepBinary]
 	s := &session{p: p, read: bootstrap, ssh: bootstrap, system: system, dryRun: dryRun, selected: selected}
 	s.read.Runner = p.Runner
 	next := p.Runner

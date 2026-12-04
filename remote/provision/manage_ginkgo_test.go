@@ -47,7 +47,7 @@ var _ = Describe("Update", func() {
 		}))
 		Expect(f.handshaker.runners).To(Equal([]verify.RemoteRunner{runner, runner}))
 		Expect(result.After.OS).To(Equal("linux"))
-		Expect(states(result.Steps)).To(Equal(map[string]StepState{StepBinary: StateChanged, StepAuthorize: StateSkipped, StepHostKey: StateSkipped,
+		Expect(states(result.Steps)).To(Equal(map[string]StepState{StepBuild: StateChanged, StepBinary: StateChanged, StepAuthorize: StateSkipped, StepHostKey: StateSkipped,
 			StepInstall: StateChanged, StepConfig: StateUnchanged}))
 		Expect(f.store.upserted).To(BeEmpty())
 	})
@@ -98,7 +98,7 @@ var _ = Describe("Update", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(uploaded(f)).To(BeFalse())
 		Expect(f.runner.calls[len(f.runner.calls)-1]).To(Equal(ssh22(userBin + " ssh install --port 2222 --enable-linger --format json")))
-		Expect([]any{result.Steps[3].State, result.Steps[3].Reason}).To(Equal([]any{StateChanged, "/home/me/.config/systemd/user/gavel-ssh.service is up to date, started the service"}))
+		Expect([]any{result.Steps[4].State, result.Steps[4].Reason}).To(Equal([]any{StateChanged, "/home/me/.config/systemd/user/gavel-ssh.service is up to date, started the service"}))
 	})
 
 	It("fails on runner sha256 output it cannot read", func() {

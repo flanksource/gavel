@@ -90,7 +90,8 @@ func (p *Provisioner) Add(ctx context.Context, opts AddOptions) (*AddResult, err
 	// The service reads authorized_keys and the host key at start, so both exist before it is installed.
 	err = s.run(ctx, fmt.Sprintf("remote add %s (%s)", opts.Name, opts.Target), []step{
 		s.probeStep(),
-		s.binaryStep(opts.Binary),
+		s.buildStep(opts.Binary),
+		s.binaryStep(),
 		s.authorizeStep(key),
 		s.hostKeyStep(resolved.Host, opts.Port, p.KnownHostsPath()),
 		s.installStep(opts.Port),

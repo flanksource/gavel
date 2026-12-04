@@ -29,7 +29,8 @@ func remoteHelpPad(s string, width int) string {
 }
 
 var remoteSteps = [][2]string{
-	{"binary", "build (gavel checkout) or download gavel for the runner's os/arch; upload only when its sha256 differs"},
+	{"build", "build (gavel checkout), download, or take --binary for the runner's os/arch; runs with the binary step"},
+	{"binary", "upload the built gavel only when its sha256 differs from the runner's"},
 	{"authorize", "add this client's public key to the runner's authorized_keys"},
 	{"host-key", "trust the runner's host key in ~/.gavel/known_hosts (read over your own ssh, no ssh-keyscan)"},
 	{"install", "write the gavel ssh service; restart only when it or the binary changed, or it isn't running"},
