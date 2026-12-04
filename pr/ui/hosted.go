@@ -31,6 +31,7 @@ var hostedPassThrough = []string{
 	"GET /api/sandbox-runs", "GET /api/sandbox-runs/{id}/log", "GET /api/usage", "GET /api/usage/measured",
 	"GET /api/budgets", "PUT /api/budgets/{resource}/{kind}", "DELETE /api/budgets/{resource}/{kind}",
 	"GET /api/models",
+	"GET /api/sandbox-template",
 	"GET /api/sticky-sandboxes", "POST /api/sticky-sandboxes", "DELETE /api/sticky-sandboxes/{id}",
 	"GET /api/sticky-sandboxes/utilization",
 	"GET /api/sandbox-size", "PUT /api/sandbox-size", "DELETE /api/sandbox-size",

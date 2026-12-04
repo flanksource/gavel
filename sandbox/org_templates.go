@@ -15,6 +15,8 @@ import (
 
 	"github.com/flanksource/captain/pkg/substrate"
 	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"gorm.io/gorm"
 )
 
@@ -77,6 +79,27 @@ func (o *OrgTemplates) Resolve(ctx context.Context, org uuid.UUID) (OrgTemplate,
 		return OrgTemplate{}, fmt.Errorf("give organization %s its substrate template: %w", org, err)
 	}
 	return template, nil
+}
+
+// Current is the template org's runs are created from now, read without making it, and its UID:
+// empty until a run or sticky sandbox makes it.
+func (o *OrgTemplates) Current(ctx context.Context, org uuid.UUID) (template OrgTemplate, uid string, err error) {
+	base, err := o.Client.Template(ctx, o.Base)
+	if err != nil {
+		return OrgTemplate{}, "", fmt.Errorf("read organization %s's substrate template: %w", org, err)
+	}
+	template, err = o.wanted(ctx, org, base)
+	if err != nil {
+		return OrgTemplate{}, "", err
+	}
+	made, err := o.Client.Template(ctx, template.Name)
+	if status.Code(err) == codes.NotFound {
+		return template, "", nil
+	}
+	if err != nil {
+		return OrgTemplate{}, "", fmt.Errorf("read organization %s's substrate template: %w", org, err)
+	}
+	return template, made.UID, nil
 }
 
 // DefaultSize is the size of an organization without one of its own: Size, with what it leaves

@@ -53,11 +53,13 @@ interface SandboxSizeEditorProps<T extends PlatformSandboxSize> {
   // hideWithoutSizes shows nothing on a dashboard without sandbox sizes, which answers 404,
   // rather than saying why.
   hideWithoutSizes?: boolean;
+  // changes are the queries a saved size makes stale, such as the template it makes.
+  changes?: QueryKey[];
 }
 
 // SandboxSizeEditor is a section showing the size url answers and, to whoever may, a form to set
 // or reset it.
-export function SandboxSizeEditor<T extends PlatformSandboxSize>({ className, header, url, queryKey, canEdit, notes, hideWithoutSizes }: SandboxSizeEditorProps<T>) {
+export function SandboxSizeEditor<T extends PlatformSandboxSize>({ className, header, url, queryKey, canEdit, notes, hideWithoutSizes, changes = [] }: SandboxSizeEditorProps<T>) {
   const queryClient = useQueryClient();
   const sandboxSize = useQuery({
     queryKey,
@@ -66,7 +68,10 @@ export function SandboxSizeEditor<T extends PlatformSandboxSize>({ className, he
   });
   const [cpu, setCPU] = useState('');
   const [memory, setMemory] = useState('');
-  const stored = (data: T) => queryClient.setQueryData(queryKey, data);
+  const stored = (data: T) => {
+    queryClient.setQueryData(queryKey, data);
+    return Promise.all(changes.map(key => queryClient.invalidateQueries({ queryKey: key })));
+  };
   const save = useMutation({
     mutationFn: () => mutationJSON<T>({
       url, method: 'PUT', context: 'save the sandbox size',

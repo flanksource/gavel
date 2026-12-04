@@ -7,12 +7,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
 import { UiTrash } from '@flanksource/clicky-ui/icons';
 import { HttpError, fetchJSON, mutationJSON, queryKeys } from '../query';
+import { useSandboxTemplate } from './OrgSandboxTemplate';
 
 export interface StickySandbox {
   id: string;
   name: string;
   status: string;
   statusMessage?: string;
+  // template is the substrate template its environment runs.
+  template?: string;
   cpuMillicores?: number;
   memoryBytes?: number;
   // storageBytes is the disk it holds, what it wrote since its environment was created, measured
@@ -124,6 +127,7 @@ export function StickySandboxesPanel() {
     retry: false,
   });
   const usedBy = new Map((utilization.data?.sandboxes ?? []).map(u => [u.sandbox, u.windows]));
+  const current = useSandboxTemplate().data?.name;
   const [name, setName] = useState('');
   const refresh = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.stickySandboxes() }),
@@ -159,6 +163,11 @@ export function StickySandboxesPanel() {
           <div className="flex flex-col gap-1">
             <span><span className="font-mono">{sandbox.name}</span>{` · ${sandboxSummary(sandbox)}`}</span>
             {sandbox.statusMessage && <span className="text-xs text-muted-foreground">{sandbox.statusMessage}</span>}
+            {current && sandbox.template && sandbox.template !== current && (
+              <span className="text-xs text-amber-600">
+                {`Runs template ${sandbox.template}, not the organization's ${current}: gavel rebuilds it from that once no run uses it, its caches starting empty.`}
+              </span>
+            )}
             {usedBy.get(sandbox.id) && <UtilizationTable name={sandbox.name} windows={usedBy.get(sandbox.id)!} />}
           </div>
           {data.canEdit && (

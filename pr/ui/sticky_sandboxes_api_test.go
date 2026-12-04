@@ -28,7 +28,7 @@ func stickyHostedRuns(t *testing.T) hostedRuns {
 	return serveHostedRuns(t, nil, func(d *sandbox.Dispatcher) {
 		d.Templates = &sandbox.OrgTemplates{DB: d.DB, Client: client, Atespace: "ate-env", Base: "gavel-runner"}
 		d.Admission = &sandbox.Admission{Budgets: budget.Store{DB: d.DB}, RunLifetime: d.RunLifetime(), Wait: time.Minute, Recheck: time.Minute}
-		d.Sticky = &sandbox.StickySandboxes{DB: d.DB, Client: client, Templates: d.Templates, Admission: d.Admission}
+		d.Sticky = &sandbox.StickySandboxes{DB: d.DB, Client: client, Templates: d.Templates, Admission: d.Admission, Egress: []string{"proxy.example.com"}}
 	})
 }
 

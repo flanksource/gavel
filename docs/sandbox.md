@@ -187,7 +187,11 @@ created from the runner image. The environment is deleted once the job exits or 
   environment's template, so an organization's actual CPU and memory show under its template's
   name. Serve's identity must be allowed to get, create, list and delete actor templates in the
   atespace, which its `editor` role allows. A run whose organization can't get its template
-  fails without being recorded, saying why.
+  fails without being recorded, saying why. Every member sees the template on the Sandboxes page,
+  read-only (`GET /api/sandbox-template`): its name and UID (none until a run or sticky sandbox
+  makes it; reading it makes nothing), the base template and size it was copied at, the runner
+  image, and the hosts runs reach besides their model APIs (`DefaultSubstrateEgress` and
+  `--substrate-egress`). A sticky sandbox still on an older template says so until it is rebuilt.
 - **Usage.** Every member sees what the organization used, this month, the last 30 days or this
   week, on the Usage and budgets page of its profile (`GET /api/usage?window=now/M`). Its runs'
   CPU and memory count what each was sized at for as long as it ran, whatever it used of it:
