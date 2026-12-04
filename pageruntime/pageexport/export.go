@@ -32,6 +32,35 @@ const hostPath = "/gavel-export.html"
 // Timeout bounds one export: package resolution, frame boot, readiness and snapshot.
 const Timeout = 2 * time.Minute
 
+// ChromeStartTimeout bounds how long Chrome may take to print its DevTools URL
+// (chromedp's default is 20s); a loaded CI runner compiling and testing in
+// parallel can starve the launch, and the export Timeout still bounds the render.
+const ChromeStartTimeout = time.Minute
+
+// tailBuffer keeps the last limit bytes written to it, so a failed Chrome start
+// reports what Chrome printed.
+type tailBuffer struct {
+	mu    sync.Mutex
+	limit int
+	data  []byte
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.data = append(b.data, p...)
+	if len(b.data) > b.limit {
+		b.data = b.data[len(b.data)-b.limit:]
+	}
+	return len(p), nil
+}
+
+func (b *tailBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(b.data)
+}
+
 // Exporter starts a runtime host per selector and a headless Chrome on its
 // first export, and stops them on Close.
 type Exporter struct {
@@ -126,7 +155,7 @@ func (e *Exporter) render(ctx context.Context, origin string, open, data []byte)
 	tab, cancel := context.WithTimeout(tab, Timeout)
 	defer cancel()
 	defer context.AfterFunc(ctx, cancel)()
-	expression := fmt.Sprintf("window.gavelExport(%s, %s, %d)", open, data, Timeout.Milliseconds())
+	expression := fmt.Sprintf("window.gavelExport(%s, %s, %d)", open, data, (Timeout - 10*time.Second).Milliseconds())
 	var html string
 	err = chromedp.Run(tab,
 		// A tab Chrome does not consider visible and focused stops delivering animation
@@ -152,12 +181,15 @@ func (e *Exporter) startBrowser() (context.Context, error) {
 	if !chromeSandboxAvailable() {
 		options = append(options, chromedp.NoSandbox)
 	}
+	output := &tailBuffer{limit: 4096}
+	options = append(options, chromedp.WSURLReadTimeout(ChromeStartTimeout), chromedp.CombinedOutput(output))
 	allocator, cancelAllocator := chromedp.NewExecAllocator(context.Background(), options...)
 	browser, cancelBrowser := chromedp.NewContext(allocator)
+	started := time.Now()
 	if err := chromedp.Run(browser); err != nil {
 		cancelBrowser()
 		cancelAllocator()
-		return nil, fmt.Errorf("page export: start Chrome: %w", err)
+		return nil, fmt.Errorf("page export: start Chrome (after %s): %w; chrome output: %q", time.Since(started).Round(time.Millisecond), err, output.String())
 	}
 	e.browser, e.stop = browser, func() { cancelBrowser(); cancelAllocator() }
 	return browser, nil
