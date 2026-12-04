@@ -16,8 +16,9 @@ const models = [
   { id: 'acme/fine-tune', used: true },
 ];
 
-// stubServer answers /api/budgets from budgets, and /api/models from models matched by prefix,
-// recording every request.
+// stubServer answers /api/budgets from budgets, a PUT replacing the budget of the same resource,
+// kind and model, and /api/models from models matched as a budget matches them, recording every
+// request.
 function stubServer(budgets: BudgetStatus[], canEdit: boolean, refusal?: string) {
   const requests: { method: string; url: string; body?: unknown }[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -27,14 +28,17 @@ function stubServer(budgets: BudgetStatus[], canEdit: boolean, refusal?: string)
     requests.push({ method, url, body });
     if (url.startsWith('/api/models')) {
       const pattern = new URL(url, 'http://gavel').searchParams.get('pattern');
-      const matches = pattern === null ? null : models.filter(model => model.id.startsWith(pattern.replace('*', '')) && (pattern.includes('*') || model.id === pattern)).map(model => model.id);
+      const matches = pattern === null ? null : models.filter(model => pattern.endsWith('*') ? model.id.startsWith(pattern.slice(0, -1)) : model.id === pattern).map(model => model.id);
       return new Response(JSON.stringify({ models, matches }));
     }
     if (method === 'PUT' && refusal) return new Response(JSON.stringify({ error: refusal }), { status: 400 });
     if (method === 'PUT') {
       const [, , , resource, kind] = url.split('?')[0].split('/');
-      budgets.push({ resource, kind, amount: body.amount, window: body.window, used: 0 } as BudgetStatus);
-      return new Response(JSON.stringify(budgets[budgets.length - 1]));
+      const model = new URL(url, 'http://gavel').searchParams.get('model') ?? undefined;
+      const set = { resource, kind, amount: body.amount, window: body.window, model, used: 0 } as BudgetStatus;
+      const same = budgets.findIndex(b => b.resource === resource && b.kind === kind && b.model === model);
+      budgets.splice(same === -1 ? budgets.length : same, same === -1 ? 0 : 1, set);
+      return new Response(JSON.stringify(set));
     }
     if (method === 'DELETE') {
       budgets.splice(0, 1);
