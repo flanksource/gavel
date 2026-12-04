@@ -5,6 +5,7 @@ import { UiBoxes, UiChartBar, UiKey } from '@flanksource/clicky-ui/icons';
 import { ModelKeysPanel } from './ModelKeysPanel';
 import { OrgBudgets } from './OrgBudgets';
 import { OrgSandboxSizePanel } from './OrgSandboxSize';
+import { OrgSandboxTemplatePanel } from './OrgSandboxTemplate';
 import { OwnMeasuredUsage } from './platform/MeasuredUsagePanel';
 import { StickySandboxesPanel } from './StickySandboxes';
 import { UsagePanel } from './UsagePanel';
@@ -38,6 +39,7 @@ export function OrganizationSettings() {
         <OrganizationProfile.Page label="Sandboxes" url="sandboxes" labelIcon={<UiBoxes />}>
           <div className="flex flex-col gap-6">
             <OrgSandboxSizePanel />
+            <OrgSandboxTemplatePanel />
             <StickySandboxesPanel />
           </div>
         </OrganizationProfile.Page>

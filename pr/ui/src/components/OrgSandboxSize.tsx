@@ -45,6 +45,7 @@ export function OrgSandboxSizePanel() {
       queryKey={queryKeys.sandboxSize()}
       canEdit={data => data.canEdit}
       hideWithoutSizes
+      changes={[queryKeys.sandboxTemplate()]}
       notes={(data, entered) => (
         <>
           {data.max && <p className="text-muted-foreground">{`An organization admin can set up to ${sizeName(data.max)}.`}</p>}

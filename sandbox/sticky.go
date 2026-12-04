@@ -571,7 +571,7 @@ func (s *StickySandboxes) start(ctx context.Context, sandbox StickySandbox, temp
 // no model keys.
 func stickyEgress(hosts []string) substrate.Egress {
 	var egress substrate.Egress
-	for _, host := range append(slices.Clone(DefaultSubstrateEgress), hosts...) {
+	for _, host := range EgressHosts(hosts) {
 		egress.Passthrough = append(egress.Passthrough, substrate.HostPort{Host: host, Port: 443})
 	}
 	return egress

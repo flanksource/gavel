@@ -277,3 +277,44 @@ func TestWithoutAMaxAnOrganizationAdminSizesFreely(t *testing.T) {
 	templates.MaxSize = substrate.Size{CPUMillicores: 4000}
 	assert.NoError(t, templates.WithinMax(org, substrate.Size{CPUMillicores: 4000, MemoryBytes: 256 << 30}), "a max left zero caps nothing")
 }
+
+func TestCurrentIsTheOrganizationsTemplateWithoutMakingIt(t *testing.T) {
+	templates, server, org := newOrgTemplates(t, substrate.Size{})
+	ctx := context.Background()
+
+	current, uid, err := templates.Current(ctx, org)
+	require.NoError(t, err)
+	assert.Empty(t, uid, "not made until a run or sticky sandbox needs it")
+	_, made := server.Template("ate-env", current.Name)
+	assert.False(t, made, "reading it makes nothing")
+
+	resolved, err := templates.Resolve(ctx, org)
+	require.NoError(t, err)
+	assert.Equal(t, resolved, current, "it is the template the next run is created from")
+	_, uid, err = templates.Current(ctx, org)
+	require.NoError(t, err)
+	madeTemplate, _ := server.Template("ate-env", current.Name)
+	assert.Equal(t, madeTemplate.GetMetadata().GetUid(), uid)
+	assert.NotEmpty(t, uid)
+
+	require.NoError(t, SetOrgSize(ctx, templates.DB, org, &substrate.Size{CPUMillicores: 4000, MemoryBytes: 8 << 30}))
+	resized, uid, err := templates.Current(ctx, org)
+	require.NoError(t, err)
+	assert.NotEqual(t, current.Name, resized.Name)
+	assert.Equal(t, substrate.Size{CPUMillicores: 4000, MemoryBytes: 8 << 30}, resized.Size)
+	assert.Empty(t, uid, "a new size's template is made on the next run")
+}
+
+func TestCurrentSaysWhichBaseTemplateIsMissing(t *testing.T) {
+	templates, _, org := newOrgTemplates(t, substrate.Size{})
+	templates.Base = "gone"
+
+	_, _, err := templates.Current(context.Background(), org)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "read organization "+org.String()+"'s substrate template: read actor template ate-env/gone")
+}
+
+func TestEgressHostsAreTheDefaultsAndTheConfiguredOnes(t *testing.T) {
+	assert.Equal(t, append(append([]string{}, DefaultSubstrateEgress...), "proxy.example.com"), EgressHosts([]string{"proxy.example.com", "github.com"}),
+		"a configured host the defaults have is listed once")
+}

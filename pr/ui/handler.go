@@ -674,6 +674,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sandbox-size", s.handleSandboxSize)
 	mux.HandleFunc("PUT /api/sandbox-size", s.handleSandboxSizeSet)
 	mux.HandleFunc("DELETE /api/sandbox-size", s.handleSandboxSizeReset)
+	mux.HandleFunc("GET /api/sandbox-template", s.handleSandboxTemplate)
 	mux.HandleFunc("GET /api/sticky-sandboxes", s.handleStickySandboxList)
 	mux.HandleFunc("GET /api/sticky-sandboxes/utilization", s.handleStickySandboxUtilization)
 	mux.HandleFunc("POST /api/sticky-sandboxes", s.handleStickySandboxCreate)

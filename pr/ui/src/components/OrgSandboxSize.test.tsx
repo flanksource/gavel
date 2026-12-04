@@ -1,9 +1,10 @@
 // Tests the organization's own sandbox size panel: every member sees the size and the most its
 // admins may set; an admin sets it within that, warned of what a new size does.
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { queryTestWrapper } from './todos/queryTestWrapper';
 import { OrgSandboxSizePanel, type OrgSandboxSize } from './OrgSandboxSize';
+import { OrgSandboxTemplatePanel } from './OrgSandboxTemplate';
 import type { BudgetStatus } from './OrgBudgets';
 
 const gib = 2 ** 30;
@@ -16,6 +17,10 @@ function stubServer(state: OrgSandboxSize, budgets: BudgetStatus[] = [], refusal
   const requests: { method: string; body?: unknown }[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input) === '/api/budgets') return new Response(JSON.stringify({ budgets, canEdit: state.canEdit }));
+    if (String(input) === '/api/sandbox-template') {
+      const size = state.size ?? state.default!;
+      return new Response(JSON.stringify({ name: `gavel-beta-org-${size.cpuMillicores}`, size, base: 'gavel-runner', egress: [] }));
+    }
     if (String(input) !== '/api/sandbox-size') throw new Error(`unexpected fetch ${String(input)}`);
     const method = init?.method ?? 'GET';
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
@@ -56,6 +61,18 @@ it('lets an admin set the size and says a new one rebuilds the sticky sandboxes'
   expect(requests).toContainEqual({ method: 'PUT', body: { cpuMillicores: 3000, memoryBytes: 6 * gib } });
 });
 
+it('shows the template a saved size makes', async () => {
+  stubServer({ size: null, default: defaults, max, canEdit: true });
+  render(<><OrgSandboxSizePanel /><OrgSandboxTemplatePanel /></>, { wrapper: queryTestWrapper() });
+  expect(await screen.findByText('gavel-beta-org-2000')).toBeTruthy();
+
+  fireEvent.change(screen.getByLabelText('CPU (cores)'), { target: { value: '3' } });
+  fireEvent.change(screen.getByLabelText('Memory (GiB)'), { target: { value: '6' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save size' }));
+
+  expect(await screen.findByText('gavel-beta-org-3000')).toBeTruthy();
+});
+
 it('shows why a size above the max was refused', async () => {
   stubServer({ size: null, default: defaults, max, canEdit: true }, [], {
     status: 400, error: 'above the largest size an organization admin can set, 4 CPU and 8 GiB; a platform admin can set more',
@@ -89,7 +106,7 @@ it('shows nothing on a dashboard without substrate', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'serve runs without --sandbox substrate' }), { status: 404 })));
   const { container } = render(<OrgSandboxSizePanel />, { wrapper: queryTestWrapper() });
 
-  await new Promise(resolve => setTimeout(resolve, 50));
+  await act(() => new Promise(resolve => setTimeout(resolve, 50)));
   expect(screen.queryByRole('alert')).toBeNull();
   expect(container.textContent, 'not even its heading').toBe('');
 });

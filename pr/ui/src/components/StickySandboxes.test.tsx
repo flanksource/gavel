@@ -7,13 +7,17 @@ import { StickySandboxesPanel } from './StickySandboxes';
 
 const hours = (h: number) => h * 3600;
 
-// stubServer answers the sticky sandbox routes with one sandbox, cache, and its utilization.
-function stubServer(canEdit: boolean) {
+// stubServer answers the sticky sandbox routes with one sandbox, cache, on template, and its
+// utilization, and the organization's template, gavel-beta-current.
+function stubServer(canEdit: boolean, template = 'gavel-beta-current') {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input) === '/api/sandbox-template') {
+      return new Response(JSON.stringify({ name: 'gavel-beta-current', size: { cpuMillicores: 2000, memoryBytes: 4 * 2 ** 30 }, base: 'gavel-runner', egress: [] }));
+    }
     if (String(input) === '/api/sticky-sandboxes') {
       return new Response(JSON.stringify({
         canEdit,
-        sandboxes: [{ id: 's1', name: 'cache', status: 'ready', cpuMillicores: 2000, memoryBytes: 4 * 2 ** 30, running: true, busy: false, waiting: 0 }],
+        sandboxes: [{ id: 's1', name: 'cache', status: 'ready', template, cpuMillicores: 2000, memoryBytes: 4 * 2 ** 30, running: true, busy: false, waiting: 0 }],
       }));
     }
     if (String(input) === '/api/sticky-sandboxes/utilization') {
@@ -80,4 +84,21 @@ it('shows no table for a sandbox the utilization has nothing on', async () => {
 
   expect(await screen.findByText('fresh')).toBeTruthy();
   expect(screen.queryByRole('table')).toBeNull();
+});
+
+it('says when a sandbox runs an older template, and that it is rebuilt from the organization\'s', async () => {
+  stubServer(false, 'gavel-beta-older');
+  render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
+
+  expect(await screen.findByText(
+    'Runs template gavel-beta-older, not the organization\'s gavel-beta-current: gavel rebuilds it from that once no run uses it, its caches starting empty.',
+  )).toBeTruthy();
+});
+
+it('says nothing of the template of a sandbox on the organization\'s', async () => {
+  stubServer(false);
+  render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
+
+  await screen.findByRole('table', { name: 'Utilization of sticky sandbox cache' });
+  expect(screen.queryByText(/Runs template/)).toBeNull();
 });

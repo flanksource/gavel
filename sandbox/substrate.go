@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +46,18 @@ var DefaultSubstrateEgress = []string{
 	"release-assets.githubusercontent.com",
 	// Tool installers, such as gavel's golangci-lint, resolve versions from GitHub's releases API.
 	"api.github.com",
+}
+
+// EgressHosts are the hosts a run or sticky sandbox reaches besides its model APIs:
+// DefaultSubstrateEgress and hosts, each once.
+func EgressHosts(hosts []string) []string {
+	egress := slices.Clone(DefaultSubstrateEgress)
+	for _, host := range hosts {
+		if !slices.Contains(egress, host) {
+			egress = append(egress, host)
+		}
+	}
+	return egress
 }
 
 // SubstrateOptions configures the agent-substrate executor: the substrate it reaches, what jobs may
@@ -225,8 +238,8 @@ func substrateJobEnv(job Job) (map[string]string, string, error) {
 // besides its model APIs, DefaultSubstrateEgress and hosts, over TLS on 443, passed through. A run
 // doesn't reach serve: it asks serve over its own channel. Each run adds its own options.
 func SubstrateBackend(options substrate.Options, hosts []string) map[string]any {
-	egress := make([]string, 0, len(DefaultSubstrateEgress)+len(hosts))
-	for _, host := range append(append([]string{}, DefaultSubstrateEgress...), hosts...) {
+	var egress []string
+	for _, host := range EgressHosts(hosts) {
 		egress = append(egress, net.JoinHostPort(host, "443"))
 	}
 	backend := map[string]any{"egress": egress}
