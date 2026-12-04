@@ -124,6 +124,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      # The composite action keeps a sticky results comment on the PR.
+      pull-requests: write
     strategy:
       fail-fast: false
       matrix:
@@ -154,6 +158,11 @@ jobs:
             paths: "todos ai prompts projects settings workflows lifecycle filters todosync externalissues"
           - shard: cmd
             paths: "cmd"
+          # gavel lint over the whole repository; it needs every web project's
+          # dependencies for tsc and the browser linters.
+          - shard: lint
+            command: lint
+            web: true
           - shard: core
             paths: "."
             ignore: >-
@@ -226,8 +235,25 @@ jobs:
         working-directory: editor/ui
         run: pnpm run check
 
-      - name: Run tests
+      - name: Install golangci-lint
+        if: matrix.shard == 'lint'
+        run: |
+          set -euo pipefail
+          version=v2.15.0
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsSL "https://github.com/golangci/golangci-lint/releases/download/${version}/golangci-lint-${version#v}-linux-amd64.tar.gz" -o "$tmp/golangci-lint.tar.gz"
+          tar -xzf "$tmp/golangci-lint.tar.gz" -C "$tmp"
+          mkdir -p "$HOME/.local/bin"
+          install -m 0755 "$tmp/golangci-lint-${version#v}-linux-amd64/golangci-lint" "$HOME/.local/bin/golangci-lint"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # Builds the gavel arguments for this shard. Paths that are not on the
+      # branch are dropped; a shard left with none has nothing to run.
+      - name: Resolve gavel arguments
+        id: args
         env:
+          COMMAND: ${{ matrix.command || 'test' }}
           FRAMEWORKS: ${{ matrix.frameworks || 'go,ginkgo' }}
           PATHS: ${{ matrix.paths }}
           IGNORE: ${{ matrix.ignore }}
@@ -236,14 +262,18 @@ jobs:
           set -euo pipefail
           # The ignore patterns are globs for gavel, not for this shell.
           set -f
-          args=(test --framework "$FRAMEWORKS")
+          if [ "$COMMAND" = lint ]; then
+            echo "args=lint --timeout 10m" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          args="test --framework $FRAMEWORKS"
           for pattern in $IGNORE; do
-            args+=(--ignore "$pattern")
+            args="$args --ignore $pattern"
           done
           found=0
           for path in $PATHS; do
             if [ -e "$path" ]; then
-              args+=("./${path#./}")
+              args="$args ./${path#./}"
               found=1
             else
               echo "skipping $path: not on this branch"
@@ -251,9 +281,24 @@ jobs:
           done
           if [ "$found" = 0 ]; then
             echo "no paths for shard $SHARD exist on this branch"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          ./.bin/gavel "${args[@]}"
+          echo "args=$args" >> "$GITHUB_OUTPUT"
+
+      # The shard runs through the repository's own composite action, so every
+      # run exercises it: each shard uploads its results artifact and keeps its
+      # own sticky PR comment.
+      - name: Run gavel
+        if: steps.args.outputs.skip != 'true'
+        uses: ./
+        with:
+          args: ${{ steps.args.outputs.args }}
+          version: source
+          timeout-minutes: "30"
+          artifact-name: gavel-results-${{ matrix.shard }}
+          comment-header: gavel-${{ matrix.shard }}
+          fail-on-error: "true"
 
       # The PostgreSQL binaries are the same for every shard, so one shard saves
       # them; core holds the database packages that extract them.
