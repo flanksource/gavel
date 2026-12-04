@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 // facet renders a diagram at a fixed canvas width with its arrows baked in, so
 // the page scales the whole iframe to the column rather than reflowing it.
@@ -13,18 +13,17 @@ export function DiagramFrame({ src, width, title, className }: { src: string; wi
   const [scale, setScale] = useState(1);
   const [height, setHeight] = useState(0);
 
-  const loaded = () => {
-    const document = frameRef.current?.contentDocument;
-    return document?.readyState === "complete" && Boolean(document.body?.childElementCount);
-  };
-
-  const measure = () => {
-    const document = frameRef.current?.contentDocument;
-    const root = document?.getElementById("facet-root");
-    if (!document?.body || !root) throw new Error(`diagram ${src} has no #facet-root; re-render it with facet html`);
-    document.body.style.margin = "0";
-    setHeight(Math.ceil(root.getBoundingClientRect().height));
-  };
+  const measureIfLoaded = useCallback(
+    (requireLoaded: boolean) => {
+      const document = frameRef.current?.contentDocument;
+      if (requireLoaded && !(document?.readyState === "complete" && document.body?.childElementCount)) return;
+      const root = document?.getElementById("facet-root");
+      if (!document?.body || !root) throw new Error(`diagram ${src} has no #facet-root; re-render it with facet html`);
+      document.body.style.margin = "0";
+      setHeight(Math.ceil(root.getBoundingClientRect().height));
+    },
+    [src],
+  );
 
   useEffect(() => {
     const wrapper = wrapperRef.current;
@@ -32,17 +31,17 @@ export function DiagramFrame({ src, width, title, className }: { src: string; wi
     const observer = new ResizeObserver(([entry]) => {
       const columnWidth = entry!.contentRect.width;
       setScale(Math.min(1, columnWidth / width));
-      if (columnWidth > 0 && loaded()) measure();
+      if (columnWidth > 0) measureIfLoaded(true);
     });
     observer.observe(wrapper);
     return () => observer.disconnect();
-  }, [width]);
+  }, [width, measureIfLoaded]);
 
   // A statically rendered page can finish loading the iframe before React
   // hydrates and attaches onLoad, so measure now if it is already complete.
   useEffect(() => {
-    if (loaded()) measure();
-  }, []);
+    measureIfLoaded(true);
+  }, [measureIfLoaded]);
 
   return (
     <div
@@ -54,7 +53,9 @@ export function DiagramFrame({ src, width, title, className }: { src: string; wi
         ref={frameRef}
         src={src}
         title={title}
-        onLoad={measure}
+        onLoad={() => measureIfLoaded(false)}
+        // Static diagram HTML: same origin so the frame can be measured, no scripts.
+        sandbox="allow-same-origin"
         scrolling="no"
         className="block border-0"
         style={{ width, height: height || 600, transform: `scale(${scale})`, transformOrigin: "0 0" }}

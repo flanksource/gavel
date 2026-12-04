@@ -54,7 +54,7 @@ func ResolveRuntimeChain(ctx context.Context, cwd string) (RuntimeChain, error) 
 func OpenRuntimeChain(chain RuntimeChain) (*NamedRuntime, error) {
 	runtime := &NamedRuntime{Name: ChainSelector, ID: chain.ID, Packages: map[string]map[string]string{}, Versions: map[string]string{}}
 	fail := func(err error) (*NamedRuntime, error) {
-		return nil, errors.Join(fmt.Errorf("Facet runtime chain %s: %w", chain.Label, err), runtime.Close())
+		return nil, errors.Join(fmt.Errorf("facet runtime chain %s: %w", chain.Label, err), runtime.Close())
 	}
 	for _, chained := range chain.Roots {
 		if err := runtime.addRoot(chained); err != nil {

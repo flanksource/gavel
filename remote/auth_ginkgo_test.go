@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/flanksource/gavel/internal/safefs"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"golang.org/x/crypto/ssh"
@@ -32,7 +33,7 @@ func serveAgent(keys ...agent.AddedKey) {
 	// A short directory: a unix socket path is limited to ~104 bytes on darwin.
 	dir, err := os.MkdirTemp("", "agent")
 	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(os.RemoveAll, dir)
+	DeferCleanup(func() error { return safefs.SafeRemove(dir, safefs.RemoveContext{AllowedRoot: os.TempDir()}) })
 	sock := filepath.Join(dir, "sock")
 	listener, err := net.Listen("unix", sock)
 	Expect(err).NotTo(HaveOccurred())
