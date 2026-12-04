@@ -5,29 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	commonsdbjira "github.com/flanksource/commons-db/jira"
 )
 
-type searchPage struct {
-	Issues *[]json.RawMessage `json:"issues"`
-	Next   string             `json:"nextPageToken"`
-	Last   *bool              `json:"isLast"`
-}
-
-func (c *Client) searchPage(ctx context.Context, options SearchOptions) (searchPage, error) {
-	var page searchPage
-	body := struct {
-		JQL           string   `json:"jql"`
-		Fields        []string `json:"fields"`
-		MaxResults    int      `json:"maxResults,omitempty"`
-		NextPageToken string   `json:"nextPageToken,omitempty"`
-	}{options.JQL, options.Fields, options.Limit, options.After}
-	if err := c.json(ctx, requestOptions{Method: "POST", Path: "/search/jql", Body: body}, &page); err != nil {
-		return page, err
-	}
-	if page.Issues == nil {
-		return page, fmt.Errorf("jira search response has no issues array")
-	}
-	return page, nil
+func (c *Client) searchPage(ctx context.Context, options SearchOptions) (commonsdbjira.SearchPage, error) {
+	return c.api.SearchPage(ctx, commonsdbjira.SearchOptions{JQL: options.JQL, Fields: options.Fields, Limit: options.Limit, After: options.After})
 }
 
 func (c *Client) syncKeys(ctx context.Context, options SyncOptions, selection *syncSelection) ([]string, error) {
@@ -52,7 +35,7 @@ func (c *Client) syncKeys(ctx context.Context, options SyncOptions, selection *s
 			if err != nil {
 				return nil, fmt.Errorf("discover Jira target %s: %w", target, err)
 			}
-			for _, raw := range *page.Issues {
+			for _, raw := range page.Issues {
 				var issue struct {
 					Key string `json:"key"`
 				}
@@ -64,17 +47,17 @@ func (c *Client) syncKeys(ctx context.Context, options SyncOptions, selection *s
 				}
 				keys = append(keys, issue.Key)
 			}
-			if page.Last != nil && *page.Last {
-				if page.Next != "" {
+			if page.IsLast != nil && *page.IsLast {
+				if page.NextPageToken != "" {
 					return nil, fmt.Errorf("jira search final page has a continuation token")
 				}
 				break
 			}
-			if page.Next == "" || seen[page.Next] || len(*page.Issues) == 0 {
+			if page.NextPageToken == "" || seen[page.NextPageToken] || len(page.Issues) == 0 {
 				return nil, fmt.Errorf("jira search pagination stalled for %s", target)
 			}
-			seen[page.Next] = true
-			cursor = page.Next
+			seen[page.NextPageToken] = true
+			cursor = page.NextPageToken
 		}
 	}
 	return keys, nil

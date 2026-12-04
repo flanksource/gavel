@@ -1,15 +1,11 @@
 package jira
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"mime/multipart"
-	"net/url"
 	"os"
 	"path/filepath"
 
@@ -17,21 +13,11 @@ import (
 )
 
 func (c *Client) Attachments(ctx context.Context, key string) ([]Attachment, error) {
-	if key == "" {
-		return nil, fmt.Errorf("jira issue key is required")
-	}
-	var issue struct {
-		Fields struct {
-			Attachments json.RawMessage `json:"attachment"`
-		} `json:"fields"`
-	}
-	if err := c.json(ctx, requestOptions{Path: "/issue/" + url.PathEscape(key), Query: url.Values{"fields": {"attachment"}}}, &issue); err != nil {
+	raw, err := c.api.Attachments(ctx, key)
+	if err != nil {
 		return nil, err
 	}
-	if len(issue.Fields.Attachments) == 0 || string(issue.Fields.Attachments) == "null" {
-		return nil, fmt.Errorf("jira issue response has no attachment array")
-	}
-	return ParseAttachments(issue.Fields.Attachments)
+	return ParseAttachments(raw)
 }
 
 type UploadOptions struct {
@@ -40,30 +26,8 @@ type UploadOptions struct {
 }
 
 func (c *Client) UploadAttachments(ctx context.Context, options UploadOptions) ([]Attachment, error) {
-	if options.Key == "" || len(options.Files) == 0 {
-		return nil, fmt.Errorf("attachment upload requires an issue key and files")
-	}
-	var body bytes.Buffer
-	writer := multipart.NewWriter(&body)
-	for _, path := range options.Files {
-		file, err := os.Open(path)
-		if err != nil {
-			return nil, err
-		}
-		part, err := writer.CreateFormFile("file", filepath.Base(path))
-		if err != nil {
-			return nil, errors.Join(err, file.Close())
-		}
-		_, copyErr := io.Copy(part, file)
-		if err := errors.Join(copyErr, file.Close()); err != nil {
-			return nil, err
-		}
-	}
-	if err := writer.Close(); err != nil {
-		return nil, err
-	}
-	var raw json.RawMessage
-	if err := c.json(ctx, requestOptions{Method: "POST", Path: "/issue/" + url.PathEscape(options.Key) + "/attachments", Body: body.Bytes(), Headers: map[string]string{"Content-Type": writer.FormDataContentType(), "X-Atlassian-Token": "no-check"}}, &raw); err != nil {
+	raw, err := c.api.UploadAttachments(ctx, options.Key, options.Files)
+	if err != nil {
 		return nil, err
 	}
 	return ParseAttachments(raw)
@@ -85,7 +49,7 @@ func (c *Client) DownloadAttachment(ctx context.Context, options DownloadOptions
 	}
 	return runJiraTask(ctx, "Download Jira attachment "+options.ID, func(ctx context.Context, progress *task.Task) (_ DownloadResult, returnErr error) {
 		progress.SetDescription("Downloading " + filepath.Base(options.Output))
-		response, err := c.request(ctx, requestOptions{Path: "/attachment/content/" + url.PathEscape(options.ID), Query: url.Values{"redirect": {"false"}}})
+		response, err := c.api.OpenAttachment(ctx, options.ID)
 		if err != nil {
 			return DownloadResult{}, err
 		}
@@ -125,8 +89,5 @@ func (w *attachmentProgressWriter) Write(data []byte) (int, error) {
 }
 
 func (c *Client) DeleteAttachment(ctx context.Context, id string) error {
-	if id == "" {
-		return fmt.Errorf("jira attachment ID is required")
-	}
-	return c.json(ctx, requestOptions{Method: "DELETE", Path: "/attachment/" + url.PathEscape(id)}, nil)
+	return c.api.DeleteAttachment(ctx, id)
 }
