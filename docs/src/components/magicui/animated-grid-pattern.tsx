@@ -46,13 +46,9 @@ export function AnimatedGridPattern({
   const updateSquarePosition = useCallback(
     (squareId: number) => {
       const pos = getPos();
-      setSquares((current) => {
-        const square = current[squareId];
-        if (!square || square.id !== squareId) return current;
-        const next = current.slice();
-        next[squareId] = { ...square, pos, iteration: square.iteration + 1 };
-        return next;
-      });
+      setSquares((current) =>
+        current.map((square) => (square.id === squareId ? { ...square, pos, iteration: square.iteration + 1 } : square)),
+      );
     },
     [getPos],
   );
