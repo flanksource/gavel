@@ -130,22 +130,28 @@ function ProjectActionFormDialog({ projectName, repos, action, stagedFiles, onCl
     setRunError('');
   }, [action, definition, projectName]);
 
-  useEffect(() => {
-    if (!action || !takesStagedFiles(action) || !definition) return;
-    setValue(current => {
-      const next = { ...current };
-      delete next.files;
-      if (stagedFiles.length > 0) next.files = [...stagedFiles].sort();
-      return next;
-    });
-  }, [action, definition, projectName, stagedFiles]);
+  // The staged files are derived from props on every render rather than stored in
+  // the form state, so a whole-value form write can never drop them. Only a file
+  // list the user edited away from the staged set is kept in state.
+  const stagedSorted = useMemo(() => [...stagedFiles].sort(), [stagedFiles]);
+  const formValue = useMemo(() => {
+    if (!action || !takesStagedFiles(action) || stagedSorted.length === 0 || value.files !== undefined) return value;
+    return { ...value, files: stagedSorted };
+  }, [action, value, stagedSorted]);
+  const updateValue = (next: Record<string, unknown>) => {
+    const files = next.files;
+    const unedited = Array.isArray(files) && files.length === stagedSorted.length && files.every((file, i) => file === stagedSorted[i]);
+    if (!unedited) return setValue(next);
+    const { files: _files, ...rest } = next;
+    setValue(rest);
+  };
 
   const run = async () => {
     if (!action || !definition) return;
     setRunning(true);
     setRunError('');
     try {
-      const sparse = Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined));
+      const sparse = Object.fromEntries(Object.entries(formValue).filter(([, entry]) => entry !== undefined));
       const options = action === 'commit' ? withoutRemovedAIOptions(sparse) : sparse;
       await onRun(action, options);
       const remembered = { ...options };
@@ -178,11 +184,11 @@ function ProjectActionFormDialog({ projectName, repos, action, stagedFiles, onCl
       {loading && <div className="py-8 text-center text-sm text-muted-foreground">Loading options…</div>}
       {!loading && definition && (
         <fieldset disabled={running} className="min-w-0 space-y-4">
-          {action === 'commit' && <RuntimeOptions value={value} onChange={setValue} />}
+          {action === 'commit' && <RuntimeOptions value={formValue} onChange={updateValue} />}
           <JsonSchemaForm
             schema={definition.schema}
-            value={value}
-            onChange={setValue}
+            value={formValue}
+            onChange={updateValue}
             applyDefaults={false}
             pre={action === 'open-pr' ? [...commitExtensions, targets.extension] : action === 'commit' ? commitExtensions : formExtensions}
             size="sm"
