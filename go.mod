@@ -440,7 +440,7 @@ replace github.com/flanksource/gavel/sdk => ./sdk
 // WORKAROUND(jsonschema-276): jsonschema v6.0.3 reports propertyNames and contentSchema errors at a
 // reused instance location, so they point at the wrong value; third_party/jsonschema is v6.0.3 patched.
 // A module depending on gavel gets the patch with its own replace:
-//   github.com/santhosh-tekuri/jsonschema/v6 => github.com/flanksource/gavel/third_party/jsonschema <version>
+//   github.com/santhosh-tekuri/jsonschema/v6 => github.com/flanksource/gavel/third_party/jsonschema/v6 v6.0.0-<date>-<commit>
 // Correct fix: require the upstream release carrying the fix and delete this replace and the copy.
 // Ref: https://github.com/santhosh-tekuri/jsonschema/issues/276
 replace github.com/santhosh-tekuri/jsonschema/v6 => ./third_party/jsonschema
