@@ -452,7 +452,11 @@ func TestHostedGitHubThroughTheGHCLI(t *testing.T) {
 	require.NoError(t, f.db.Gorm().Raw(`SELECT name FROM repos WHERE source = 'github' AND installation_id IS NULL`).Scan(&held).Error)
 	assert.Equal(t, []string{"acme/api"}, held, "the org holds the named repository for sandbox runs and todos")
 
-	assert.Equal(t, http.StatusNotFound, call(http.MethodPost, "/api/github/install").StatusCode, "there is no App to install")
+	install := call(http.MethodPost, "/api/github/install")
+	assert.Equal(t, http.StatusServiceUnavailable, install.StatusCode, "there is no App to install")
+	var refused struct{ Code string }
+	require.NoError(t, json.NewDecoder(install.Body).Decode(&refused))
+	assert.Equal(t, "github_app_not_configured", refused.Code, "the dashboard says the gavel has no GitHub App")
 }
 
 func TestAHostedOrgSyncsASavedConnectionThroughPublicAddressesOnly(t *testing.T) {
