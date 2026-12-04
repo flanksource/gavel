@@ -32,12 +32,12 @@ corepack pnpm --dir editor/ui run build
 
 ```bash
 cd docs
-npm ci
-npm run dev          # http://localhost:5190
-npm run build        # type-check + production build into dist/
-npm run preview      # serve static pages at http://localhost:5190
-npm run test         # vitest unit tests
-npm run lint         # TypeScript checks
+pnpm install --frozen-lockfile
+pnpm run dev         # http://localhost:5190
+pnpm run build       # type-check + production build into dist/
+pnpm run preview     # serve static pages at http://localhost:5190
+pnpm run test        # vitest unit tests
+pnpm run lint        # TypeScript checks
 ```
 
 The documentation application uses Rspress 2 and requires Node.js 22.12 or newer. `docs/rspress.config.ts` owns site configuration, search, and routing. Documentation lives in `docs/content/docs/**/*.mdx`; frontmatter `parent` creates the sidebar hierarchy and `order` sorts siblings. Service guides retain filename-based `/docs/service-*` URLs despite their nested source directory. Parents must name an existing doc slug; missing parents, duplicates, and cycles fail validation. Parent pages list their children through Rspress page metadata. Dedicated pages cover every framework, linter, and registered fixture kind. The configuration reference imports the canonical root `gavel.schema.json`, and fixture references use `docs/src/data/fixtures.schema.json`; service-entry definitions are included in the generated fixture bundle. Rspress emits schema downloads from the same imports. `SchemaViewer` from `@flanksource/clicky-ui/data` renders expandable objects, array items, maps, variants, constraints, and referenced types.
@@ -56,7 +56,7 @@ The downloadable Markdown, YAML, and JSON smoke fixtures under `docs/content/pub
 gavel fixtures docs/content/public/examples/smoke.fixture.md docs/content/public/examples/smoke.fixture.yaml docs/content/public/examples/smoke.fixture.json
 ```
 
-From `docs/`, run `npm run test` and `npm run build` to validate the documentation loader, schema rendering, TypeScript, and MDX compilation. Use `agent-browser` against the local development or preview server to check navigation, schema links/downloads, and table layout.
+From `docs/`, run `pnpm run test` and `pnpm run build` to validate the documentation loader, schema rendering, TypeScript, and MDX compilation. Use `agent-browser` against the local development or preview server to check navigation, schema links/downloads, and table layout.
 
 Documentation screenshots and screencasts live in `docs/content/public/media/`. Capture browser UI with `agent-browser`, use a replayed run for stable examples, and inspect the output for machine-specific paths or credentials before linking it from MDX.
 
