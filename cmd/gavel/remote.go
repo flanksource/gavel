@@ -162,15 +162,21 @@ func configuredRunner(name string) (verify.RemoteRunner, error) {
 }
 
 func configuredRunners() (map[string]verify.RemoteRunner, error) {
+	cfg, err := configuredRemote()
+	return cfg.Runners, err
+}
+
+// configuredRemote is the remote section of the working directory's resolved config.
+func configuredRemote() (verify.RemoteConfig, error) {
 	wd, err := os.Getwd()
 	if err != nil {
-		return nil, err
+		return verify.RemoteConfig{}, err
 	}
 	cfg, err := verify.LoadGavelConfig(wd)
 	if err != nil {
-		return nil, err
+		return verify.RemoteConfig{}, err
 	}
-	return cfg.Remote.Runners, nil
+	return cfg.Remote, nil
 }
 
 func runRemoteUpdate(ctx context.Context, opts RemoteUpdateOptions) (any, error) {

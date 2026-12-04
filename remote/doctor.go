@@ -20,7 +20,10 @@ type DoctorOptions struct {
 	ClientVersion string
 	GitRoot       string
 	// Job's SHA is set by the caller; an empty Ref gets a fresh offload ref.
+	// Job.EnvNames is derived from Env.
 	Job DoctorJob
+	// Env is RunOptions.Env.
+	Env map[string]string
 	// Stderr receives the remote doctor's log, and its prepare output under Fix.
 	Stderr  io.Writer
 	OnPhase func(phase Phase)
@@ -31,7 +34,7 @@ type DoctorOptions struct {
 // the doctor's exit code, which is non-zero while the report has problems.
 func Doctor(ctx context.Context, opts DoctorOptions) (json.RawMessage, int, error) {
 	run := RunOptions{Runner: opts.Runner, Name: opts.Name, ClientVersion: opts.ClientVersion, GitRoot: opts.GitRoot,
-		Job: Job{SHA: opts.Job.SHA, Ref: opts.Job.Ref}, Stderr: opts.Stderr, OnPhase: opts.OnPhase}
+		Job: Job{SHA: opts.Job.SHA, Ref: opts.Job.Ref}, Env: opts.Env, Stderr: opts.Stderr, OnPhase: opts.OnPhase}
 	if run.Stderr == nil || run.ClientVersion == "" {
 		return nil, 0, fmt.Errorf("runner %s: DoctorOptions.Stderr and ClientVersion are required", opts.Name)
 	}
@@ -47,6 +50,9 @@ func Doctor(ctx context.Context, opts DoctorOptions) (json.RawMessage, int, erro
 		run.Job.Ref = OffloadRefPrefix + id
 	}
 	opts.Job.Ref, opts.Job.Protocol = run.Job.Ref, ProtocolVersion
+	if opts.Job.EnvNames, err = envNames(opts.Env); err != nil {
+		return nil, 0, fmt.Errorf("runner %s: %w", opts.Name, err)
+	}
 	if err := opts.Job.Validate(); err != nil {
 		return nil, 0, fmt.Errorf("runner %s: %w", opts.Name, err)
 	}

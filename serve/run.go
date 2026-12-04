@@ -116,17 +116,22 @@ func HandleRun(sess ssh.Session, repoPath string, opts Options) int {
 		return runFailed(events, err)
 	}
 	bareRepo := filepath.Join(opts.RepoDir, repoPath+".git")
+	defer deleteOffloadEnv(sess.Stderr(), bareRepo, job.Ref)
 	if err := verifyOffloadRef(bareRepo, job.Ref, job.SHA); err != nil {
 		return runFailed(events, err)
 	}
 	defer deleteOffloadRef(sess.Stderr(), bareRepo, job.Ref)
+	env, err := readOffloadEnv(bareRepo, job.Ref, job.EnvNames)
+	if err != nil {
+		return runFailed(events, err)
+	}
 
 	tmp, err := os.MkdirTemp("", "gavel-run-*")
 	if err != nil {
 		return runFailed(events, fmt.Errorf("create run directory: %w", err))
 	}
 	defer removeRunDir(sess.Stderr(), tmp)
-	in := runJobInput{sess: sess, events: events, commands: commands, job: job, src: filepath.Join(tmp, "src"), opts: opts}
+	in := runJobInput{sess: sess, events: events, commands: commands, job: job, src: filepath.Join(tmp, "src"), env: env, opts: opts}
 	if err := checkoutJob(bareRepo, in.src, job.Ref, job.SHA); err != nil {
 		return runFailed(events, err)
 	}
@@ -145,7 +150,8 @@ type runJobInput struct {
 	commands *json.Decoder
 	job      remote.Job
 	src      string
-	failed   string // --failed snapshot file, when the job carries one
+	failed   string   // --failed snapshot file, when the job carries one
+	env      []string // the environment the offload push carried
 	opts     Options
 }
 
@@ -176,7 +182,7 @@ func runJob(in runJobInput) int {
 	exited := make(chan childExit, 1)
 	go func() {
 		code, err := in.opts.RunCommand(childCtx, RunCommandSpec{
-			Dir: in.src, Args: childArgs(in.opts, in.job, in.src, in.failed), Env: append(os.Environ(), testui.TokenEnv+"="+token),
+			Dir: in.src, Args: childArgs(in.opts, in.job, in.src, in.failed), Env: childEnv(in.env, testui.TokenEnv+"="+token),
 			ExtraFiles: []*os.File{listener, resultWriter}, Stdout: in.sess.Stderr(), Stderr: in.sess.Stderr(),
 		})
 		exited <- childExit{code: code, err: err}
@@ -304,6 +310,12 @@ func childArgs(opts Options, job remote.Job, src, failed string) []string {
 		args = append(append(args, "--"), job.PassThrough...)
 	}
 	return args
+}
+
+// childEnv is a child's environment: the runner's own, then the job's, which
+// overrides it, then the runner-owned extra variables, which nothing overrides.
+func childEnv(job []string, runner ...string) []string {
+	return append(append(os.Environ(), job...), runner...)
 }
 
 // runFailed reports err as the session's error event and returns exit code 1.

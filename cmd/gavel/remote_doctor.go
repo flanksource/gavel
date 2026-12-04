@@ -33,10 +33,11 @@ func runRemoteDoctor(ctx context.Context, opts RemoteDoctorOptions) (any, error)
 	if len(opts.Args) > 1 {
 		return nil, fmt.Errorf("usage: gavel remote doctor [name], got %d arguments", len(opts.Args))
 	}
-	runners, err := configuredRunners()
+	config, err := configuredRemote()
 	if err != nil {
 		return nil, err
 	}
+	runners := config.Runners
 	if len(runners) == 0 {
 		return nil, fmt.Errorf("no remote runners are configured: add one with gavel remote add <name> <[user@]host[:sshport]>")
 	}
@@ -61,16 +62,22 @@ func runRemoteDoctor(ctx context.Context, opts RemoteDoctorOptions) (any, error)
 	}
 	reports := make(doctor.RunnerReports, len(names))
 	for i, name := range names {
-		reports[i] = remoteDoctor(ctx, name, runners[name], gitRoot, remote.DoctorJob{SHA: sha, Fix: opts.Fix, Frameworks: opts.Frameworks, Linters: opts.Linters})
+		reports[i] = remoteDoctor(ctx, name, config, gitRoot, remote.DoctorJob{SHA: sha, Fix: opts.Fix, Frameworks: opts.Frameworks, Linters: opts.Linters})
 	}
 	return reports, reports.Err()
 }
 
-func remoteDoctor(ctx context.Context, name string, runner verify.RemoteRunner, gitRoot string, job remote.DoctorJob) doctor.RunnerReport {
+func remoteDoctor(ctx context.Context, name string, config verify.RemoteConfig, gitRoot string, job remote.DoctorJob) doctor.RunnerReport {
+	runner := config.Runners[name]
 	out := doctor.RunnerReport{Runner: name, URL: runner.URL}
 	fmt.Fprintf(os.Stderr, "===== remote doctor: %s =====\n", name)
+	env, err := config.ResolveEnv(name, os.LookupEnv, os.Environ())
+	if err != nil {
+		out.Error = err.Error()
+		return out
+	}
 	raw, _, err := remote.Doctor(ctx, remote.DoctorOptions{
-		Runner: runner, Name: name, ClientVersion: version, GitRoot: gitRoot, Job: job, Stderr: os.Stderr,
+		Runner: runner, Name: name, ClientVersion: version, GitRoot: gitRoot, Job: job, Env: env, Stderr: os.Stderr,
 	})
 	if err != nil {
 		out.Error = err.Error()

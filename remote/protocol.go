@@ -7,13 +7,16 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/flanksource/gavel/snapshots"
 	testui "github.com/flanksource/gavel/testrunner/ui"
+	"github.com/flanksource/gavel/verify"
 )
 
 // OffloadRefPrefix holds the refs a client pushes for one run; the server
@@ -21,8 +24,14 @@ import (
 const OffloadRefPrefix = "refs/gavel/offload/"
 
 // ProtocolVersion is the version of this wire contract. A client and a runner
-// that speak different protocols refuse to run a job together.
-const ProtocolVersion = 1
+// that speak different protocols refuse to run a job together. Version 2 adds
+// the EnvPushOption on the offload push.
+const ProtocolVersion = 2
+
+// EnvPushOption prefixes the offload push's one git push option that carries
+// the job's environment as compact single-line JSON: gavel.env={"K":"V"}.
+// The runner's post-receive hook stores it beside the offload ref.
+const EnvPushOption = "gavel.env="
 
 // VersionCommand is the session command a runner answers with its RunnerInfo.
 const VersionCommand = "gavel-version"
@@ -76,6 +85,9 @@ type Job struct {
 	// Failed is the snapshot JSON of the tests to re-run, resolved by the
 	// client (test only); the child gets it as --failed=<file>.
 	Failed json.RawMessage `json:"failed,omitempty"`
+	// EnvNames are the variables the offload push's EnvPushOption carries,
+	// sorted; the runner refuses a job whose stored environment differs.
+	EnvNames []string `json:"envNames,omitempty"`
 }
 
 // Command is one NDJSON line the client writes on the session's stdin after the Job.
@@ -101,6 +113,8 @@ type DoctorJob struct {
 	Fix        bool     `json:"fix,omitempty"`
 	Frameworks []string `json:"frameworks,omitempty"`
 	Linters    []string `json:"linters,omitempty"`
+	// EnvNames is Job.EnvNames.
+	EnvNames []string `json:"envNames,omitempty"`
 }
 
 // Validate rejects a malformed sha or ref, or a selector that could be read as a flag.
@@ -108,7 +122,58 @@ func (j DoctorJob) Validate() error {
 	if err := validateCommit(j.SHA, j.Ref); err != nil {
 		return err
 	}
+	if err := validateEnvNames(j.EnvNames); err != nil {
+		return err
+	}
 	return validateListValues(Job{Frameworks: j.Frameworks, Linters: j.Linters})
+}
+
+// validateEnvNames refuses a name a runner may not take from a client.
+func validateEnvNames(names []string) error {
+	for _, name := range names {
+		if err := verify.ValidateRemoteEnvName(name); err != nil {
+			return fmt.Errorf("job envNames: %w", err)
+		}
+	}
+	return nil
+}
+
+// EncodeEnv is the EnvPushOption for env: compact, single-line JSON with
+// sorted keys. It returns the sorted names the job lists as EnvNames.
+func EncodeEnv(env map[string]string) (option string, names []string, err error) {
+	for name := range env {
+		if err := verify.ValidateRemoteEnvName(name); err != nil {
+			return "", nil, err
+		}
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	data, err := json.Marshal(env)
+	if err != nil {
+		return "", nil, fmt.Errorf("encode job env: %w", err)
+	}
+	return EnvPushOption + string(data), names, nil
+}
+
+// DecodeEnv reads an EnvPushOption value (without its prefix) as KEY=VALUE
+// pairs, refusing any name not in want, a missing one, or a reserved one.
+func DecodeEnv(data []byte, want []string) ([]string, error) {
+	var env map[string]string
+	if err := json.Unmarshal(data, &env); err != nil {
+		return nil, fmt.Errorf("decode job env: %w", err)
+	}
+	got := slices.Sorted(maps.Keys(env))
+	if !slices.Equal(got, slices.Sorted(slices.Values(want))) {
+		return nil, fmt.Errorf("job env carries %v; the job lists %v", got, want)
+	}
+	pairs := make([]string, 0, len(got))
+	for _, name := range got {
+		if err := verify.ValidateRemoteEnvName(name); err != nil {
+			return nil, err
+		}
+		pairs = append(pairs, name+"="+env[name])
+	}
+	return pairs, nil
 }
 
 // validateCommit checks a job's sha and its offload ref.
@@ -193,6 +258,9 @@ func (j Job) Validate() error {
 		}
 	}
 	if err := validatePaths(j.Paths); err != nil {
+		return err
+	}
+	if err := validateEnvNames(j.EnvNames); err != nil {
 		return err
 	}
 	return validateListValues(j)

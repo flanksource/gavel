@@ -310,6 +310,11 @@ ssh:
 #       identity: ~/.ssh/id_ed25519            # optional; default ssh-agent
 #       knownHosts: ~/.gavel/known_hosts       # optional; default ~/.ssh/known_hosts (strict)
 #       uiHost: builder.lan                    # optional; host in the remote UI URL
+#       env:                                   # optional; this runner only, added to remote.env
+#         forward: [GITHUB_TOKEN]
+#   env:                                       # every runner's jobs; nothing else crosses over
+#     forward: [NPM_TOKEN, "AWS_*"]            # copy these client variables by name ('*' = prefix)
+#     set: {GOFLAGS: "-mod=mod"}               # literal values; a name is forwarded or set, not both
 #   rules:
 #     - name: heavy-go
 #       runner: builder
