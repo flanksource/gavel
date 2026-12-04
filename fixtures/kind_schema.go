@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"maps"
 
-	"github.com/flanksource/gavel/third_party/jsonschema"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/flanksource/gavel/fixtures/records"
 )

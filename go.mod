@@ -437,6 +437,14 @@ replace github.com/glebarez/sqlite => github.com/clarkmcc/gorm-sqlite v0.0.0-202
 // resolve its sdk/vX tag instead.
 replace github.com/flanksource/gavel/sdk => ./sdk
 
+// WORKAROUND(jsonschema-276): jsonschema v6.0.3 reports propertyNames and contentSchema errors at a
+// reused instance location, so they point at the wrong value; third_party/jsonschema is v6.0.3 patched.
+// A module depending on gavel gets the patch with its own replace:
+//   github.com/santhosh-tekuri/jsonschema/v6 => github.com/flanksource/gavel/third_party/jsonschema <version>
+// Correct fix: require the upstream release carrying the fix and delete this replace and the copy.
+// Ref: https://github.com/santhosh-tekuri/jsonschema/issues/276
+replace github.com/santhosh-tekuri/jsonschema/v6 => ./third_party/jsonschema
+
 // incident-commander v0.0.2051 requires plugin/api v0.0.0 and satisfies it with an
 // in-repo replace that does not apply to dependents; pin the submodule to the same commit.
 replace github.com/flanksource/incident-commander/plugin/api => github.com/flanksource/incident-commander/plugin/api v0.0.7-0.20261030092334-f5593102d63d

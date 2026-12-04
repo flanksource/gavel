@@ -7,8 +7,8 @@ import (
 	"fmt"
 
 	"github.com/flanksource/commons-db/shell"
-	validator "github.com/flanksource/gavel/third_party/jsonschema"
 	"github.com/invopop/jsonschema"
+	validator "github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 func object(properties map[string]any, required ...string) map[string]any {

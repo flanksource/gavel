@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/gavel/models"
-	"github.com/flanksource/gavel/third_party/jsonschema"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 	"gopkg.in/yaml.v3"
 )
 

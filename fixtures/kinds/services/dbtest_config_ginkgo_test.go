@@ -5,9 +5,9 @@ import (
 	"fmt"
 
 	"github.com/flanksource/gavel/fixtures"
-	"github.com/flanksource/gavel/third_party/jsonschema"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 var _ = Describe("services kind: database configuration", func() {
