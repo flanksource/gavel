@@ -17,11 +17,16 @@ window.gavelExport = (open, data, timeoutMs) => new Promise((resolve, reject) =>
   let lastState = "none";
   let lastMutation = "none";
   let mutations = 0;
-  const watchMutations = () => new frame.contentWindow.MutationObserver((records) => {
-    mutations += records.length;
-    const last = records[records.length - 1];
-    lastMutation = `${last.type} ${last.target.nodeName}#${last.target.id || ""}.${String(last.target.className || "").slice(0, 60)} ${last.attributeName || ""} at ${Math.round(performance.now())}ms`;
-  }).observe(frame.contentDocument.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+  let frames = 0;
+  const countFrames = () => frame.contentWindow.requestAnimationFrame(() => { frames++; countFrames(); });
+  const watchMutations = () => {
+    countFrames();
+    new frame.contentWindow.MutationObserver((records) => {
+      mutations += records.length;
+      const last = records[records.length - 1];
+      lastMutation = `${last.type} ${last.target.nodeName}#${last.target.id || ""}.${String(last.target.className || "").slice(0, 60)} ${last.attributeName || ""} at ${Math.round(performance.now())}ms`;
+    }).observe(frame.contentDocument.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+  };
   // What readiness waits on, read from the same-origin frame when it fails, so a timeout names the resource that never settled.
   const frameState = () => {
     const doc = frame.contentDocument;
@@ -29,7 +34,7 @@ window.gavelExport = (open, data, timeoutMs) => new Promise((resolve, reject) =>
     const fonts = [...doc.fonts].map((font) => `${font.family}:${font.status}`);
     const images = [...doc.images].map((image) => `${image.src}:${image.complete}:${image.naturalWidth}`);
     const links = [...doc.querySelectorAll('link[rel="stylesheet"]')].map((link) => `${link.href}:${link.dataset.pageRuntime}`);
-    return `fonts ${doc.fonts.status} [${fonts}]; images [${images}]; stylesheets [${links}]; diagrams pending ${doc.querySelectorAll('[data-facet-diagram]:not([data-facet-ready="true"])').length}; ${mutations} mutations since mount, last: ${lastMutation}, now ${Math.round(performance.now())}ms`;
+    return `fonts ${doc.fonts.status} [${fonts}]; images [${images}]; stylesheets [${links}]; diagrams pending ${doc.querySelectorAll('[data-facet-diagram]:not([data-facet-ready="true"])').length}; ${frames} animation frames and ${mutations} mutations since mount, last: ${lastMutation}, now ${Math.round(performance.now())}ms`;
   };
   const finish = (settle, value) => { clearTimeout(timer); removeEventListener("message", receive); frame.remove(); settle(value); };
   const timer = setTimeout(() => finish(reject, new Error(`page export timed out after ${timeoutMs}ms`)), timeoutMs);

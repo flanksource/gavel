@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/page"
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	"github.com/flanksource/gavel/fixtures"
@@ -127,7 +129,11 @@ func (e *Exporter) render(ctx context.Context, origin string, open, data []byte)
 	expression := fmt.Sprintf("window.gavelExport(%s, %s, %d)", open, data, Timeout.Milliseconds())
 	var html string
 	err = chromedp.Run(tab,
+		// A tab Chrome does not consider visible and focused stops delivering animation
+		// frames, and the frame's readiness waits on them to see the page go quiet.
+		emulation.SetFocusEmulationEnabled(true),
 		chromedp.Navigate(origin+hostPath),
+		page.BringToFront(),
 		chromedp.Evaluate(expression, &html, func(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams { return p.WithAwaitPromise(true) }),
 	)
 	return html, err
