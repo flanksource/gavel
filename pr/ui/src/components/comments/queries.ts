@@ -31,6 +31,19 @@ export function commentSessionsQuery(scope: string) {
   });
 }
 
+function subscribeCommentEvents(scope: string, handlers: { onError: (event: Event) => void; onOpen: (event: Event) => void; onComment: (event: Event) => void }) {
+  const stream = openEventStream(`${eventsPath}?${new URLSearchParams({ scope })}`);
+  stream.addEventListener('error', handlers.onError);
+  stream.addEventListener('open', handlers.onOpen);
+  stream.addEventListener('comment', handlers.onComment);
+  return () => {
+    stream.removeEventListener('error', handlers.onError);
+    stream.removeEventListener('open', handlers.onOpen);
+    stream.removeEventListener('comment', handlers.onComment);
+    stream.close();
+  };
+}
+
 export function useCommentListings(projects: Project[], enabled: boolean, visible: boolean) {
   const query = useQueryClient();
   const [eventErrors, setEventErrors] = useState<Record<string, string>>({});
@@ -45,26 +58,26 @@ export function useCommentListings(projects: Project[], enabled: boolean, visibl
     if (!enabled || !visible) return;
     const cursors = new Map<string, number>();
     const stops = sources.map(({ scope }) => {
-      const stream = openEventStream(`${eventsPath}?${new URLSearchParams({ scope })}`);
       let timer: ReturnType<typeof setTimeout> | undefined;
       const invalidate = () => {
         clearTimeout(timer);
         timer = setTimeout(() => void query.invalidateQueries({ queryKey: commentListKey(scope) }), 200);
       };
-      const onError = (event: Event) => setEventErrors(previous => ({ ...previous, [scope]: event instanceof ErrorEvent ? event.message : 'Event connection lost' }));
-      stream.addEventListener('error', onError);
-      stream.addEventListener('open', () => {
-        setEventErrors(previous => ({ ...previous, [scope]: '' }));
-        invalidate();
-      });
-      stream.addEventListener('comment', (event) => {
-        const sequence = Number((event as MessageEvent).lastEventId);
-        if (sequence > (cursors.get(scope) ?? 0)) {
-          cursors.set(scope, sequence);
+      const unsubscribe = subscribeCommentEvents(scope, {
+        onError: event => setEventErrors(previous => ({ ...previous, [scope]: event instanceof ErrorEvent ? event.message : 'Event connection lost' })),
+        onOpen: () => {
+          setEventErrors(previous => ({ ...previous, [scope]: '' }));
           invalidate();
-        }
+        },
+        onComment: event => {
+          const sequence = Number((event as MessageEvent).lastEventId);
+          if (sequence > (cursors.get(scope) ?? 0)) {
+            cursors.set(scope, sequence);
+            invalidate();
+          }
+        },
       });
-      return () => { clearTimeout(timer); stream.close(); };
+      return () => { clearTimeout(timer); unsubscribe(); };
     });
     return () => stops.forEach(stop => stop());
   }, [enabled, query, sources, visible]);

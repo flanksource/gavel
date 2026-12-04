@@ -16,17 +16,14 @@ export function usePRDetailStream(pr: PRItem | null): PRDetailStreamState {
   const queryClient = useQueryClient();
   const streamRef = useRef<EventSourceLike | null>(null);
   const [loading, setLoading] = useState(false);
-  const [revision, setRevision] = useState(0);
-  // forcedRef names the PR + revision a refresh asked to re-fetch, so that
+  // forced names the PR + revision a refresh asked to re-fetch, so that
   // stream bypasses the server's detail cache while opening a PR still serves
   // the cached detail. A key (not a consume-once flag) survives effect re-runs.
-  const forcedRef = useRef('');
+  const [request, setRequest] = useState({ revision: 0, forced: '' });
+  const { revision, forced } = request;
   const streamKey = `${pr?.repo ?? ''}#${pr?.number ?? 0}`;
   const refresh = useCallback(() => {
-    setRevision(current => {
-      forcedRef.current = `${streamKey}@${current + 1}`;
-      return current + 1;
-    });
+    setRequest(current => ({ revision: current.revision + 1, forced: `${streamKey}@${current.revision + 1}` }));
     // An open job log may still be growing.
     void queryClient.invalidateQueries({ queryKey: jobLogsKey(pr?.repo ?? '') });
   }, [pr?.repo, queryClient, streamKey]);
@@ -45,7 +42,7 @@ export function usePRDetailStream(pr: PRItem | null): PRDetailStreamState {
       return;
     }
     const key = queryKeys.prDetail(pr.repo, pr.number);
-    const force = forcedRef.current === `${pr.repo}#${pr.number}@${revision}`;
+    const force = forced === `${pr.repo}#${pr.number}@${revision}`;
     const stream = openEventStream(`/api/prs/detail?repo=${encodeURIComponent(pr.repo)}&number=${pr.number}${force ? '&refresh=1' : ''}`);
     streamRef.current = stream;
     setLoading(true);
@@ -135,7 +132,7 @@ export function usePRDetailStream(pr: PRItem | null): PRDetailStreamState {
       stream.close();
       streamRef.current = null;
     };
-  }, [pr?.number, pr?.repo, queryClient, revision]);
+  }, [forced, pr?.number, pr?.repo, queryClient, revision]);
 
   return {
     detail: pr ? detailQuery.data ?? null : null,
