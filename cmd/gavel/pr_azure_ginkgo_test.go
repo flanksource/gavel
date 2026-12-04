@@ -1,3 +1,5 @@
+// Tests gavel pr status on Azure DevOps: the PR URL and repository forms it accepts, the flags it
+// refuses, and the author, comments and reviewer votes it shows, read through commons-db.
 package main
 
 import (
@@ -34,12 +36,15 @@ var _ = Describe("Azure PR status targets", func() {
 var _ = Describe("Azure PR status output", func() {
 	BeforeEach(func() {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			reviewers := `[{"id":"alice-id","uniqueName":"alice@example.com","displayName":"Alice","vote":10,"isRequired":true},{"id":"bob-id","displayName":"Bob","vote":0}]`
 			switch r.URL.Path {
-			case "/acme/product/_apis/git/repositories/service":
-				fmt.Fprint(w, `{"id":"repo-id","name":"service","project":{"id":"project-id","name":"product"}}`)
-			case "/acme/product/_apis/git/repositories/repo-id/pullrequests/27":
-				fmt.Fprint(w, `{"pullRequestId":27,"title":"Update parser","status":"active","sourceRefName":"refs/heads/feature","targetRefName":"refs/heads/main","mergeStatus":"succeeded","lastMergeSourceCommit":{"commitId":"head-sha"},"createdBy":{"displayName":"Casey Author","uniqueName":"casey@example.com"},"reviewers":[{"id":"alice-id","uniqueName":"alice@example.com","displayName":"Alice","vote":10,"isRequired":true},{"id":"bob-id","displayName":"Bob","vote":0}]}`)
-			case "/acme/product/_apis/git/repositories/repo-id/pullrequests/27/threads":
+			case "/acme/_apis/projects/product":
+				fmt.Fprint(w, `{"id":"project-id","name":"product"}`)
+			case "/acme/product/_apis/git/repositories/service/pullrequests/27":
+				fmt.Fprint(w, `{"pullRequestId":27,"title":"Update parser","status":"active","sourceRefName":"refs/heads/feature","targetRefName":"refs/heads/main","mergeStatus":"succeeded","lastMergeSourceCommit":{"commitId":"head-sha"},"createdBy":{"displayName":"Casey Author","uniqueName":"casey@example.com"},"repository":{"id":"repo-id","name":"service","project":{"id":"project-id","name":"product"}},"reviewers":`+reviewers+`}`)
+			case "/acme/product/_apis/git/repositories/service/pullrequests/27/reviewers":
+				fmt.Fprint(w, `{"value":`+reviewers+`}`)
+			case "/acme/product/_apis/git/repositories/service/pullrequests/27/threads":
 				fmt.Fprint(w, `{"value":[
 					{"id":7,"status":"active","comments":[
 						{"id":1,"commentType":"text","content":"Check the parser","author":{"displayName":"Alice Reviewer","uniqueName":"alice@example.com"}},
@@ -51,7 +56,7 @@ var _ = Describe("Azure PR status output", func() {
 				]}`)
 			case "/acme/product/_apis/git/repositories/repo-id/refs":
 				fmt.Fprint(w, `{"value":[{"name":"refs/heads/feature","objectId":"head-sha"}]}`)
-			case "/acme/product/_apis/policy/evaluations", "/acme/product/_apis/build/builds":
+			case "/acme/product/_apis/policy/evaluations", "/acme/product/_apis/build/builds", "/acme/product/_apis/git/repositories/service/pullrequests/27/statuses":
 				fmt.Fprint(w, `{"value":[]}`)
 			default:
 				http.NotFound(w, r)
