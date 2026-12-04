@@ -112,7 +112,8 @@ func FindGavelArtifacts(comments []model.PRComment) []GavelArtifact {
 
 // DownloadArtifact downloads a GitHub Actions artifact ZIP and extracts
 // gavel-results.json from it. The opts.Repo field must be set to the
-// owner/repo that owns the artifact.
+// owner/repo that owns the artifact. An artifact never changes once uploaded,
+// so a cached zip is served without asking GitHub again.
 func DownloadArtifact(opts Options, artifactID int64) ([]byte, error) {
 	token, err := opts.token()
 	if err != nil {
@@ -124,7 +125,7 @@ func DownloadArtifact(opts Options, artifactID int64) ([]byte, error) {
 	}
 
 	path := fmt.Sprintf("/repos/%s/actions/artifacts/%d/zip", repo, artifactID)
-	result, err := cachedGet(opts.context(), opts.cacheStore(), token, path, nil)
+	result, err := cachedGet(opts.context(), opts.cacheStore(), token, path, cachedGetOptions{Immutable: true})
 	if err != nil {
 		return nil, fmt.Errorf("download artifact %d: %w", artifactID, err)
 	}

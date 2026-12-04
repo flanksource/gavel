@@ -20,7 +20,7 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/dustin/go-humanize v1.0.1
 	github.com/eko/gocache/lib/v4 v4.2.3
-	github.com/flanksource/captain v0.0.105
+	github.com/flanksource/captain v0.0.106
 	github.com/flanksource/clicky v1.21.102
 	github.com/flanksource/clicky/aichat v1.21.102
 	github.com/flanksource/commons v1.65.2
@@ -28,8 +28,8 @@ require (
 	github.com/flanksource/commons-db/cmd/query v0.1.105
 	github.com/flanksource/commons-db/recordstore v0.1.105
 	github.com/flanksource/commons-db/tracing v0.1.105
-	github.com/flanksource/deps v1.0.54
-	github.com/flanksource/deps/start v1.0.54
+	github.com/flanksource/deps v1.0.55
+	github.com/flanksource/deps/start v1.0.55
 	github.com/flanksource/gavel/sdk v0.1.0
 	github.com/flanksource/gomplate/v4 v4.0.10
 	github.com/flanksource/mission-control-sdk/go v0.0.4

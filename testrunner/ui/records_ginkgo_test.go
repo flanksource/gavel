@@ -87,6 +87,25 @@ var _ = Describe("the record stores mount", func() {
 		Expect(response.Body.String()).To(ContainSubstring("Message number"))
 	})
 
+	It("serves recorded transform inputs alongside inline outputs", func() {
+		server := testui.NewServer()
+		test := recordedStep(3)
+		detail := test.Detail.(map[string]any)
+		ref := detail["outputs"].(map[string]any)["records"]
+		detail["outputs"] = map[string]any{"rows": []string{"processed"}, "rowCount": 1}
+		detail["query"] = map[string]any{"sourceRecords": ref, "transform": "string(row.id)"}
+		server.SetResults([]parsers.Test{test})
+		DeferCleanup(server.CloseTraces)
+
+		path := testui.RecordsMount + "/run-ui/api/v1/profile/" + url.PathEscape("records/sent") +
+			"?stream=" + url.QueryEscape("run-ui:sent")
+		response := get(server, path)
+		Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
+		var rows []map[string]any
+		Expect(json.Unmarshal(response.Body.Bytes(), &rows)).To(Succeed())
+		Expect(rows).To(HaveLen(3))
+	})
+
 	It("refuses to serve a store whose ref presents a column the step did not record", func() {
 		server := testui.NewServer()
 		server.SetResults([]parsers.Test{presentedStep(1, []cdbquery.ColumnDef{{Name: "latency", Label: "Latency"}})})

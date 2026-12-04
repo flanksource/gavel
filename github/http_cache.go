@@ -21,13 +21,21 @@ type cachedGetResult struct {
 	Stale string
 }
 
+type cachedGetOptions struct {
+	// Headers are applied to the outgoing request; an Accept header here takes
+	// precedence over the default.
+	Headers map[string]string
+	// Immutable marks a resource that never changes once created, such as an
+	// artifact zip: a cached copy is served without revalidating it.
+	Immutable bool
+}
+
 // cachedGet performs a GET against the GitHub API with ETag-aware caching.
 // path is the API-relative path (e.g. "/repos/owner/name/actions/runs/42").
-// extraHeaders are applied to the outgoing request; caller-supplied Accept
-// headers take precedence over the default.
 //
 // The flow:
-//  1. Look up the (absolute URL, GET) in the cache.
+//  1. Look up the (absolute URL, GET) in the cache; an Immutable hit is
+//     returned as is.
 //  2. If a cached entry with a validator (ETag or Last-Modified) exists,
 //     attach If-None-Match / If-Modified-Since.
 //  3. Issue the request.
@@ -36,13 +44,21 @@ type cachedGetResult struct {
 //  6. On a network error or 5xx with a cached body, log a warning and return
 //     that body marked Stale so the caller can degrade gracefully. A cancelled
 //     ctx is an error, never a stale body.
-func cachedGet(ctx context.Context, store *cache.Store, token, path string, extraHeaders map[string]string) (*cachedGetResult, error) {
+func cachedGet(ctx context.Context, store *cache.Store, token, path string, options cachedGetOptions) (*cachedGetResult, error) {
 	absURL := githubAPIBase() + path
 	entry := store.LookupHTTP(absURL, "GET")
+	if entry != nil && options.Immutable {
+		logger.Tracef("cachedGet: immutable hit served from cache: %s", path)
+		activity.Shared().Record(activity.Entry{
+			Method: "GET", URL: path, Kind: activity.KindREST,
+			StatusCode: entry.StatusCode, SizeBytes: len(entry.Body), FromCache: true,
+		})
+		return &cachedGetResult{Body: entry.Body, FromCache: true}, nil
+	}
 
 	client := newClient(token)
 	req := client.R(ctx)
-	for k, v := range extraHeaders {
+	for k, v := range options.Headers {
 		req = req.Header(k, v)
 	}
 	if entry != nil && entry.HasValidator() {

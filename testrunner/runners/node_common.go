@@ -103,23 +103,38 @@ func hasNpmDep(pkg *pkgJSON, name string) bool {
 //   - bun.lockb         → ("bun", ["x"])
 //   - none              → ("npx", nil)
 func DetectPackageManager(dir string) (string, []string) {
+	manager, _ := findLockfile(dir)
+	switch manager {
+	case "pnpm":
+		return "pnpm", []string{"exec"}
+	case "yarn":
+		return "yarn", nil
+	case "bun":
+		return "bun", []string{"x"}
+	case "npm":
+		return "npm", []string{"exec", "--"}
+	}
+	return "npx", nil
+}
+
+// lockfiles maps each lockfile to its package manager, in precedence order.
+var lockfiles = []struct{ file, manager string }{
+	{"pnpm-lock.yaml", "pnpm"}, {"yarn.lock", "yarn"}, {"bun.lockb", "bun"}, {"package-lock.json", "npm"},
+}
+
+// findLockfile walks up from dir to the nearest lockfile: its package
+// manager and directory, or "" for both when there is none.
+func findLockfile(dir string) (manager, lockDir string) {
 	cur, _ := filepath.Abs(dir)
 	for {
-		if _, err := os.Stat(filepath.Join(cur, "pnpm-lock.yaml")); err == nil {
-			return "pnpm", []string{"exec"}
-		}
-		if _, err := os.Stat(filepath.Join(cur, "yarn.lock")); err == nil {
-			return "yarn", nil
-		}
-		if _, err := os.Stat(filepath.Join(cur, "bun.lockb")); err == nil {
-			return "bun", []string{"x"}
-		}
-		if _, err := os.Stat(filepath.Join(cur, "package-lock.json")); err == nil {
-			return "npm", []string{"exec", "--"}
+		for _, lock := range lockfiles {
+			if _, err := os.Stat(filepath.Join(cur, lock.file)); err == nil {
+				return lock.manager, cur
+			}
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			return "npx", nil
+			return "", ""
 		}
 		cur = parent
 	}

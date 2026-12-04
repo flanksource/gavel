@@ -111,14 +111,36 @@ type Status struct {
 // manager (launchctl print / systemctl show). Otherwise we fall back to the
 // pidfile-based check — a stale pidfile is reported Running=false, Stale=true.
 func ReadStatus() (Status, error) {
-	installed, err := IsInstalled()
+	spec, installed, err := installedSystemSpec()
 	if err != nil {
 		return Status{}, err
 	}
-	if installed {
-		return serviceStatus()
+	if !installed {
+		return readPidStatus()
 	}
-	return readPidStatus()
+	st, err := serviceStatus(spec)
+	if err != nil {
+		return st, err
+	}
+	st.PidFile, err = PidFile()
+	return st, err
+}
+
+// Running reports whether spec's user-level launchd / systemd service is running.
+func Running(spec Spec) (bool, error) {
+	st, err := serviceStatus(spec)
+	return st.Running, err
+}
+
+// installedSystemSpec returns the pr UI daemon's Spec and whether its
+// launchd / systemd user service is installed.
+func installedSystemSpec() (Spec, bool, error) {
+	spec, err := SystemSpec()
+	if err != nil {
+		return Spec{}, false, err
+	}
+	installed, err := IsInstalled(spec)
+	return spec, installed, err
 }
 
 // readPidStatus is the pidfile-based status check. Extracted so ReadStatus can
@@ -196,7 +218,7 @@ type StartOptions struct {
 // is fully detached: Setsid so it survives the parent's shell, and Release
 // so we don't keep a zombie-holding handle on it.
 func Start(opts StartOptions) (int, error) {
-	installed, err := IsInstalled()
+	spec, installed, err := installedSystemSpec()
 	if err != nil {
 		return 0, err
 	}
@@ -210,10 +232,10 @@ func Start(opts StartOptions) (int, error) {
 		if err := truncateLogFile(); err != nil {
 			logger.Warnf("truncate log before service start: %v", err)
 		}
-		if err := serviceStart(); err != nil {
+		if err := serviceStart(spec); err != nil {
 			return 0, err
 		}
-		st, err := serviceStatus()
+		st, err := serviceStatus(spec)
 		if err != nil {
 			return 0, err
 		}
@@ -427,7 +449,7 @@ func startDetached(opts StartOptions) (int, error) {
 
 	args := opts.Extra
 	if len(args) == 0 {
-		args = []string{"pr", "list", "--all", "--ui", "--menu-bar", "--port=0", "--persist-port"}
+		args = systemSpec("").Args
 	}
 
 	logPath, err := LogFile()
@@ -478,12 +500,12 @@ func startDetached(opts StartOptions) (int, error) {
 // for it to exit, escalating to SIGKILL on timeout. Returns nil when no
 // process is running (nothing to do).
 func Stop(timeout time.Duration) error {
-	installed, err := IsInstalled()
+	spec, installed, err := installedSystemSpec()
 	if err != nil {
 		return err
 	}
 	if installed {
-		return serviceStop()
+		return serviceStop(spec)
 	}
 	return stopDetached(timeout)
 }

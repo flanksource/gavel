@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	testui "github.com/flanksource/gavel/testrunner/ui"
 	"golang.org/x/sys/unix"
 )
 
@@ -25,14 +26,7 @@ const lockfileEnv = "GAVEL_UI_LOCKFILE"
 // the user, so silently picking a different port would result in a dead URL.
 func openListener(opts UIServeOptions) (net.Listener, error) {
 	if opts.ListenerFD > 0 {
-		f := os.NewFile(uintptr(opts.ListenerFD), fmt.Sprintf("gavel-ui-listener-fd-%d", opts.ListenerFD))
-		l, err := net.FileListener(f)
-		if err != nil {
-			return nil, fmt.Errorf("adopt inherited listener fd=%d: %w", opts.ListenerFD, err)
-		}
-		// net.FileListener dup's the fd; we can close our copy now.
-		_ = f.Close()
-		return l, nil
+		return testui.InheritListener(opts.ListenerFD)
 	}
 	host := opts.Addr
 	if host == "" {

@@ -39,8 +39,10 @@ func startWorktreeStream(roots []string, deliver func([]fileEvent)) (func(), err
 	stream := &fsevents.EventStream{
 		Paths:   roots,
 		Latency: worktreeEventLatency,
-		Flags:   fsevents.NoDefer | fsevents.WatchRoot,
-		Events:  make(chan []fsevents.Event, streamBuffer),
+		// No WatchRoot: it holds a descriptor on every ancestor of every path.
+		// A moved worktree is found by movedRoots instead.
+		Flags:  fsevents.NoDefer,
+		Events: make(chan []fsevents.Event, streamBuffer),
 	}
 	if err := stream.Start(); err != nil {
 		return nil, fmt.Errorf("start the worktree file-event stream: %w", err)
@@ -87,9 +89,8 @@ func fileEventsOf(batch []fsevents.Event) []fileEvent {
 			logger.Debugf("git state: file events lost under %s (flags %#x)", event.Path, uint32(event.Flags))
 		}
 		events = append(events, fileEvent{
-			path:        filepath.Join(string(filepath.Separator), event.Path),
-			rescan:      event.Flags&lost != 0,
-			rootChanged: event.Flags&fsevents.RootChanged != 0,
+			path:   filepath.Join(string(filepath.Separator), event.Path),
+			rescan: event.Flags&lost != 0,
 		})
 	}
 	return events

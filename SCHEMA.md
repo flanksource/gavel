@@ -100,6 +100,8 @@ Exclusive OS file locks live under the user cache directory at `gavel/slots/glob
 
 Type settings live in `lint.linters.<name>` and `test.frameworks.<name>`. Test names are `go`, `ginkgo`, `jest`, `vitest`, `playwright`, and `fixture`. Each accepts `args` and `runtime`; nonempty argument lists replace inherited lists. Native arguments control tool concurrency and soft budgets, while runtime CPU/memory/deadline settings terminate processes that exceed caps. Sampling can permit short bursts beyond a cap.
 
+Each type also accepts `prepare`: a list of `{name, run}` shell steps that `--prepare` (passed by every remote runner) runs in the work directory after `deps use` has provisioned the toolchains. A list replaces the type's built-in steps: `go generate ./...` in modules that declare `//go:generate` (go, ginkgo, golangci-lint, uir), frozen-lockfile node installs (vitest, jest, playwright, eslint, oxlint, react-doctor, tsc), and `playwright install`. `prepare: []` runs none. Unset keeps the built-in steps.
+
 Fixtures run in process unless an explicit CPU, memory, or timeout cap is active. Capped invocations run in a supervised worker, including their setup, build, daemons, traces, and profiling. With slots enabled, timeout budgets apply to commands, while CPU and memory caps still use the worker. Environment and niceness settings alone apply to child commands without changing the parent. Fixture native arguments append to each exec step's argv. Built-in per-test deadlines alone do not trigger worker isolation.
 
 ```yaml
@@ -376,6 +378,18 @@ SSH post-receive hook / push backend.
 | Key | Type | Default | Merge | Description |
 | --- | --- | --- | --- | --- |
 | `ssh.cmd` | string | `gavel test --lint` | last non-empty wins | Command executed by the SSH post-receive hook. An empty override inherits the parent value. |
+
+## `remote`
+
+Offload test frameworks and linters to remote `gavel ssh serve` runners. Rules are evaluated in order: each framework or linter goes to the runner of the first rule that lists it and whose `paths` and `when` pass; anything no rule claims runs locally. `--remote <runner>` sends everything to one runner. An unknown runner, an invalid glob, or a `when` that fails to compile, evaluate, or yield a bool fails the run.
+
+| Key | Type | Default | Merge | Description |
+| --- | --- | --- | --- | --- |
+| `remote.runners.<name>.url` | string | — | runner replaced wholesale per name | `ssh://host[:port]/<repo>` or `ssh://host[:port]/<owner>/<repo>`; port defaults to 22. |
+| `remote.runners.<name>.identity` | string | ssh-agent | runner replaced wholesale per name | Private key path used to authenticate. |
+| `remote.runners.<name>.knownHosts` | string | `~/.ssh/known_hosts` | runner replaced wholesale per name | known_hosts file used to verify the host key. |
+| `remote.runners.<name>.uiHost` | string | the ssh host | runner replaced wholesale per name | Host used to build the remote run's UI URL. |
+| `remote.rules[]` | list | `[]` | appended | Each rule: `name`, `runner` (required), `frameworks`, `linters`, `paths` (doublestar globs; at least one changed file must match, so a rule with paths never matches a run with no changed files), `when` (CEL bool over `changed`, `frameworks`, `linters`, `os`, `ci`, `env`). |
 
 ## `pre` / `post`
 

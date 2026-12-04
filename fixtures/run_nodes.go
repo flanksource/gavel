@@ -117,12 +117,8 @@ func runNodeTree(ctx context.Context, nodes []*FixtureNode, opts RunOptions, rep
 			}
 			nodeOpts := opts
 			nodeOpts.PreviousResults = *previous
-			nodeOpts.Progress = func(done, total int) error {
-				return reporter.UpdateFixture(ctx, node, done, total)
-			}
-			nodeCtx := withFixtureOutput(withFixtureWaiting(ctx, func(waiting bool) error {
-				return reporter.SetFixtureWaiting(ctx, node, waiting)
-			}), reporter.OutputWriter(ctx, node))
+			nodeCtx := reporter.tracker.bindFixture(ctx, node)
+			nodeOpts.Progress = fixtureProgressFromContext(nodeCtx)
 			result := setup.run(nodeCtx, *node.Test, nodeOpts)
 			results = append(results, result)
 			*previous = append(*previous, result)

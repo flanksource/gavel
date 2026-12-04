@@ -27,12 +27,25 @@ type liveQuery struct {
 
 func (r *run) startLive(step *fixtures.StepContext) *liveQuery {
 	record := map[string]any{"template": r.profile.Query, "params": r.params, "connection": r.connectionOutput()}
+	if r.transform != "" {
+		record["transform"] = r.transform
+	}
 	if r.profile.QueryFile != "" {
 		record["queryFile"] = r.profile.QueryFile
 	}
 	live := &liveQuery{step: step, record: record}
 	live.update(func(map[string]any) {})
 	return live
+}
+
+func (l *liveQuery) sourceRecords(outputs map[string]any, recorded bool) {
+	l.update(func(record map[string]any) {
+		if recorded {
+			record["sourceRecords"] = outputs["records"]
+		} else {
+			delete(record, "sourceRecords")
+		}
+	})
 }
 
 // update applies change to the record and records it; SetDetail copies it,

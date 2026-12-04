@@ -182,7 +182,7 @@ var _ = Describe("--failed", func() {
 			parsers.Vitest:     {"./web"},
 			parsers.Jest:       {"./jest"},
 			parsers.Playwright: {"./e2e"},
-		}, "", path)
+		}, "", path, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(filtered).To(Equal(map[Framework][]string{
 			parsers.GoTest: {"./go"}, parsers.Ginkgo: {"./ginkgo"}, parsers.Vitest: {"./web"}, parsers.Jest: {"./jest"}, parsers.Playwright: {"./e2e"},
@@ -198,7 +198,7 @@ var _ = Describe("--failed", func() {
 
 	It("rejects failed packages missing from discovery", func() {
 		path := writeSnapshot(parsers.Test{Name: "fails in CI", PackagePath: "./ci-only", Framework: parsers.Ginkgo, Failed: true})
-		_, _, err := applyFailedFilter(map[Framework][]string{parsers.Ginkgo: {"./local"}}, "", path)
+		_, _, err := applyFailedFilter(map[Framework][]string{parsers.Ginkgo: {"./local"}}, "", path, nil)
 		Expect(err).To(MatchError(ContainSubstring("did not match any detected packages")))
 	})
 
@@ -216,14 +216,33 @@ var _ = Describe("--failed", func() {
 		record(3*time.Hour, web("times out under load", true), web("renders map", true))
 		record(time.Hour, web("renders map", true), web("times out under load", false))
 
-		filtered, names, err := applyFailedFilter(map[Framework][]string{parsers.Vitest: {"./web", "./other"}}, stateRoot, "1d")
+		filtered, names, err := applyFailedFilter(map[Framework][]string{parsers.Vitest: {"./web", "./other"}}, stateRoot, "1d", nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(filtered).To(Equal(map[Framework][]string{parsers.Vitest: {"./web"}}))
 		Expect(names).To(Equal(map[Framework][]string{parsers.Vitest: {"renders map", "times out under load"}}))
 	})
 
+	It("ignores the failures of remote frameworks, leaving nothing to run locally when only they failed", func() {
+		path := writeSnapshot(
+			parsers.Test{Name: "TestAdd", PackagePath: "./pkg", Framework: parsers.GoTest, Failed: true},
+			parsers.Test{Name: "renders map", PackagePath: "./web", Framework: parsers.Vitest, Passed: true},
+		)
+		filtered, names, err := applyFailedFilter(map[Framework][]string{parsers.Vitest: {"./web"}}, "", path, []Framework{parsers.GoTest})
+		Expect(err).NotTo(HaveOccurred())
+		Expect([]any{filtered, names}).To(Equal([]any{map[Framework][]string{}, map[Framework][]string(nil)}))
+	})
+
+	It("splits the failed tests by framework, each failed node without its children", func() {
+		add := parsers.Test{Name: "TestAdd", PackagePath: "./pkg", Framework: parsers.GoTest, Failed: true}
+		pkg := parsers.Test{Name: "./pkg", PackagePath: "./pkg", Failed: true, Children: []parsers.Test{add, {Name: "TestSub", Framework: parsers.GoTest, Passed: true}}}
+		web := parsers.Test{Name: "renders map", PackagePath: "./web", Framework: parsers.Vitest, Failed: true}
+		failed, err := FailedTestsByFramework("", writeSnapshot(pkg, web))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(failed).To(Equal(map[Framework][]parsers.Test{parsers.GoTest: {add}, parsers.Vitest: {web}}))
+	})
+
 	It("rejects a duration window with no failed runs", func() {
-		_, _, err := applyFailedFilter(map[Framework][]string{parsers.Vitest: {"./web"}}, GinkgoT().TempDir(), "1d")
+		_, _, err := applyFailedFilter(map[Framework][]string{parsers.Vitest: {"./web"}}, GinkgoT().TempDir(), "1d", nil)
 		Expect(err).To(MatchError(ContainSubstring("no failed tests found in runs started within 1d")))
 	})
 })

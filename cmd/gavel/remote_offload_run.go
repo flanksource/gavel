@@ -1,0 +1,252 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/flanksource/clicky"
+	clickytask "github.com/flanksource/clicky/task"
+	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/lint"
+	"github.com/flanksource/gavel/linters"
+	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/snapshots"
+	"github.com/flanksource/gavel/testrunner"
+	"github.com/flanksource/gavel/testrunner/parsers"
+	testui "github.com/flanksource/gavel/testrunner/ui"
+)
+
+// runJob runs one job on its runner and settles on the runner's result or
+// error event only. The downloaded result is saved as a local run before the
+// runner is told to shut down. The remote UI stream is followed for live progress
+// alone; it is stopped before the final result is published so a late
+// stream snapshot cannot overwrite it.
+func (o *remoteOffload) runJob(t *clickytask.Task, j *remoteJob) (remoteJobResult, error) {
+	watchCtx, stopWatch := context.WithCancel(o.ctx)
+	defer stopWatch()
+	var watching sync.WaitGroup
+	log := newRemoteLog(t, j.runner)
+	progress := &jobProgress{job: j, task: t}
+	onUI := func(url, token string) {
+		logRemoteUI(j.runner, url, token)
+		watching.Add(1)
+		go func() {
+			defer watching.Done()
+			o.watch(watchCtx, progress, url, token)
+		}()
+	}
+	snapshot, code, err := remote.Run(o.ctx, remote.RunOptions{
+		Runner: j.config, Name: j.runner, ClientVersion: version, GitRoot: o.gitRoot, Job: j.job, Env: j.env, Stderr: log, OnUI: onUI,
+		OnResult: func(snapshot *testui.Snapshot) error { return o.saveRemoteRun(j.runner, snapshot) },
+		OnPhase:  progress.onPhase,
+	})
+	log.Flush()
+	stopWatch()
+	watching.Wait()
+	result := remoteJobResult{snapshot: snapshot, exitCode: code}
+	if err != nil {
+		t.SetName(progress.failedName())
+		return result, fmt.Errorf("%s: %w", j.label(), err)
+	}
+	o.publish(progress, snapshot)
+	progress.finish(snapshot)
+	if err := checkRemoteResult(j.job, result); err != nil {
+		return result, fmt.Errorf("%s: %w", j.label(), err)
+	}
+	return result, nil
+}
+
+// jobProgress shows an offloaded job's phases on its one task: the
+// description names the current phase, and while the job runs, the counts
+// the runner's UI streams. Its final name is the job's counts, or the phase it failed in.
+type jobProgress struct {
+	job   *remoteJob
+	task  *clickytask.Task
+	mu    sync.Mutex
+	phase remote.Phase
+}
+
+func (p *jobProgress) onPhase(phase remote.Phase) {
+	p.mu.Lock()
+	p.phase = phase
+	p.mu.Unlock()
+	p.task.SetDescription(phase.String())
+}
+
+// running shows streamed progress; the description shows it only while the
+// job is in its running phase, so a late stream snapshot cannot hide a later phase.
+func (p *jobProgress) running(done, total int) {
+	p.task.SetProgress(done, total)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.phase.Name == remote.PhaseRunning && total > 0 {
+		p.task.SetDescription(fmt.Sprintf("running: %d/%d", done, total))
+	}
+}
+
+// failedName is the task name of a job that failed, e.g. "remote:builder (go test) ✗ push failed".
+func (p *jobProgress) failedName() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	phase := p.phase.Name
+	if phase == "" {
+		phase = "start"
+	}
+	return p.job.label() + " ✗ " + phase + " failed"
+}
+
+// outcomeName is the task name of a finished job: passed/total tests and
+// the failures, e.g. "remote:builder (go test) 12/14 ✗2", or the lint violations.
+func (p *jobProgress) outcomeName(snapshot *testui.Snapshot) string {
+	if p.job.job.Kind == remote.KindLint {
+		violations := 0
+		for _, result := range snapshot.Lint {
+			violations += len(result.Violations)
+		}
+		return fmt.Sprintf("%s %d violations", p.job.label(), violations)
+	}
+	node := remoteTestTree(p.job.runner, snapshot.Tests)
+	sum := parsers.Tests(collectLeaves(node.Children, func(parsers.Test) bool { return true })).Sum()
+	name := fmt.Sprintf("%s %d/%d", p.job.label(), sum.Passed, sum.Total)
+	if sum.Failed > 0 {
+		name += fmt.Sprintf(" ✗%d", sum.Failed)
+	}
+	return name
+}
+
+// finish leaves the outcome as the task's whole line.
+func (p *jobProgress) finish(snapshot *testui.Snapshot) {
+	p.task.SetName(p.outcomeName(snapshot))
+	p.task.SetDescription("")
+	p.task.SetProgress(0, 0)
+}
+
+// saveRemoteRun saves a runner's downloaded result, its paths rebased onto
+// the local checkout, as a local per-run snapshot labelled remote-<runner>,
+// so `gavel ui serve` and run history list it.
+func (o *remoteOffload) saveRemoteRun(runner string, snapshot *testui.Snapshot) error {
+	rebaseRemotePaths(snapshot, o.gitRoot)
+	var started time.Time
+	if snapshot.Metadata != nil {
+		started = snapshot.Metadata.Started
+	}
+	path, err := snapshots.SavePerRun(o.stateRoot, snapshot, started, "remote-"+runner)
+	if err != nil {
+		return fmt.Errorf("save remote result: %w", err)
+	}
+	logger.V(1).Infof("saved %s result to %s", remoteNodeName(runner), path)
+	return nil
+}
+
+// watch follows the remote UI, publishing every snapshot as live progress.
+// A stream that fails while the job still runs is worth a warning; one cut
+// short because the job settled is not.
+func (o *remoteOffload) watch(ctx context.Context, progress *jobProgress, url, token string) {
+	snapshots, errs := remote.Watch(ctx, url, token)
+	for snapshot := range snapshots {
+		o.publish(progress, &snapshot)
+	}
+	if err := <-errs; err != nil && ctx.Err() == nil {
+		progress.task.Warnf("remote UI stream (live progress only): %v", err)
+	}
+}
+
+// publish shows a remote snapshot as task progress, in the run's extra
+// tests (test jobs) or the local UI's lint results (lint jobs).
+func (o *remoteOffload) publish(progress *jobProgress, snapshot *testui.Snapshot) {
+	rebaseRemotePaths(snapshot, o.gitRoot)
+	j := progress.job
+	if j.job.Kind == remote.KindLint {
+		progress.running(lintProgress(snapshot.Lint))
+		if o.ui != nil {
+			for _, result := range snapshot.Lint {
+				o.ui.UpsertLintResult(result)
+			}
+		}
+		return
+	}
+	node := remoteTestTree(j.runner, snapshot.Tests)
+	sum := parsers.Tests(collectLeaves(node.Children, func(parsers.Test) bool { return true })).Sum()
+	progress.running(sum.Total-sum.Pending-sum.Running, sum.Total)
+	extraTests.setRemote(node)
+	select {
+	case o.pokes <- struct{}{}:
+	default:
+	}
+}
+
+// relay sits between the local test runner and downstream (the recorder
+// tee). It forwards each local batch, re-sends the last one whenever a remote
+// snapshot lands so the tee re-merges the remote trees, and closes
+// downstream only once the local updates are closed and every remote job
+// has finished.
+func (o *remoteOffload) relay(downstream chan<- []parsers.Test) chan<- []parsers.Test {
+	if o == nil {
+		return downstream
+	}
+	in := make(chan []parsers.Test, 16)
+	go func() {
+		defer close(downstream)
+		var last []parsers.Test
+		local, finished := (<-chan []parsers.Test)(in), (<-chan struct{})(o.finished)
+		for local != nil || finished != nil {
+			select {
+			case batch, ok := <-local:
+				if !ok {
+					local = nil
+					continue
+				}
+				last = batch
+			case <-o.pokes:
+			case <-finished:
+				finished = nil
+			}
+			downstream <- last
+		}
+	}()
+	return in
+}
+
+// runLocalTests runs the local share of a test run. When every detected
+// framework runs remotely it runs nothing and closes the update channel the
+// runner would have; a local share with no tests is fine when remote
+// frameworks carry the run.
+func (o *remoteOffload) runLocalTests(opts testrunner.RunOptions) (any, error) {
+	if o.skipsLocalTests() {
+		logger.Infof("Every detected framework runs remotely (%v); no local tests", o.frameworks)
+		if opts.Updates != nil {
+			close(opts.Updates)
+		}
+		return []parsers.Test{}, nil
+	}
+	opts.RemoteFrameworks = o.remoteFrameworks()
+	result, err := testrunner.Run(opts)
+	if o != nil && len(o.frameworks) > 0 && errors.Is(err, testrunner.ErrNoTestsExecuted) {
+		return result, nil
+	}
+	return result, err
+}
+
+// runLocalLint runs the local share of a `gavel lint` run.
+func (o *remoteOffload) runLocalLint(ctx context.Context, opts LintOptions) ([]*linters.LinterResult, error) {
+	if o.skipsLocalLint() {
+		logger.Infof("Every detected linter runs remotely (%v); no local linters", o.linters)
+		return nil, nil
+	}
+	opts.RemoteLinters = o.remoteLinters()
+	return lint.Run(ctx, opts)
+}
+
+// newRemoteLog writes a runner's log line by line to its task, or to the log
+// output prefixed [<runner>] when progress display is off.
+func newRemoteLog(t *clickytask.Task, runner string) *remote.LineWriter {
+	emit := func(line string) { t.Infof("%s", line) }
+	if clicky.Flags.NoProgress {
+		out := logger.GetOutput()
+		emit = func(line string) { fmt.Fprintf(out, "[%s] %s\n", runner, line) }
+	}
+	return &remote.LineWriter{Emit: emit}
+}

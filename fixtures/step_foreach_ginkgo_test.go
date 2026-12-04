@@ -155,5 +155,6 @@ var _ = Describe("step foreach", func() {
 		Expect(statuses[0]).To(Equal(task.StatusPASS))
 		Expect(statuses[3]).To(Equal(task.StatusSKIP))
 		Expect(results[0].Children[3].Results.Error).To(ContainSubstring("foreach cancelled"))
+		Expect(results[0].Children[3].Results.Metadata).To(HaveKeyWithValue("iteration", 3))
 	})
 })

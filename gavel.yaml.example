@@ -22,9 +22,10 @@
 #       pr.base, ssh.cmd, procfile.profile/autoRestart/maxRestarts/mem/cpu
 #   - Appended lists:
 #       lint.ignore, commit.hooks, commit.gitignore, commit.allow, pre, post,
-#       secrets.configs
+#       secrets.configs, remote.rules
 #   - Keyed-map overrides:
-#       lint.linters.<name>.enabled and procfile.env merge by key
+#       lint.linters.<name>.enabled and procfile.env merge by key; remote.runners
+#       merge by runner name (a later layer replaces a runner wholesale)
 #   - Sticky booleans:
 #       fixtures.enabled, secrets.disabled, and pr.draft stay true once enabled
 #   - Replacement values:
@@ -290,6 +291,50 @@ ssh:
   # Overrides the command executed by the SSH post-receive hook / push backend.
   # If omitted, the fallback is `gavel test --lint`.
   cmd: gavel test --lint --verify --fixtures
+
+# Offload frameworks and linters to a `gavel ssh serve` runner. Left commented
+# so this example runs everything locally; uncomment it once a runner is up:
+#
+#   gavel ssh serve --port 2222                              # on builder.lan
+#   ssh-keyscan -p 2222 builder.lan >> ~/.gavel/known_hosts  # here, once
+#
+# Runners usually live in ~/.gavel.yaml (they are host-specific) and merge by
+# name; rules append across layers and the first matching rule wins for each
+# framework or linter. Anything no rule claims runs locally. Pass --no-remote
+# to run everything locally, or --remote <runner> to send everything to one.
+#
+# remote:
+#   runners:
+#     builder:
+#       url: ssh://builder.lan:2222/acme/app   # host:port + bare repo (<repo> or <owner>/<repo>)
+#       identity: ~/.ssh/id_ed25519            # optional; default ssh-agent
+#       knownHosts: ~/.gavel/known_hosts       # optional; default ~/.ssh/known_hosts (strict)
+#       uiHost: builder.lan                    # optional; host in the remote UI URL
+#       env:                                   # optional; this runner only, added to remote.env
+#         forward: [GITHUB_TOKEN]
+#   env:                                       # every runner's jobs; nothing else crosses over
+#     forward: [NPM_TOKEN, "AWS_*"]            # copy these client variables by name ('*' = prefix)
+#     set: {GOFLAGS: "-mod=mod"}               # literal values; a name is forwarded or set, not both
+#   rules:
+#     - name: heavy-go
+#       runner: builder
+#       frameworks: [go]                       # any --framework spelling
+#       linters: [golangci-lint]
+#       paths: ["services/**"]                 # optional: only when a changed file matches
+#       when: "size(changed) > 20 || env.GAVEL_OFFLOAD == '1'"   # optional CEL
+#
+# Runners prepare their clean checkout with --prepare: `deps use` provisions
+# the toolchains, then the built-in pre-build steps of every framework and
+# linter discovered in the checkout, not only the selected ones, run (go
+# generate where //go:generate is declared, frozen-lockfile node installs,
+# playwright browsers). A `prepare:` list replaces them; [] runs none:
+#
+# test:
+#   frameworks:
+#     go:
+#       prepare:
+#         - name: ui
+#           run: task ui:build                 # go:embed inputs for go test
 
 pre:
   # Top-level pre hooks run before the main test/lint pipeline.

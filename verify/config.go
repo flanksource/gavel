@@ -214,6 +214,10 @@ type LintLinterConfig struct {
 	Command []string `yaml:"command,omitempty" json:"command,omitempty"`
 	// Includes are the globs of the files Command lints; empty is every file.
 	Includes []string `yaml:"includes,omitempty" json:"includes,omitempty"`
+	// Prepare replaces the linter's built-in pre-build steps that
+	// `gavel lint --prepare` runs; an empty list runs none. JSON keeps an empty
+	// list (no omitempty) so the config cache does not turn it into "unset".
+	Prepare []HookStep `yaml:"prepare,omitempty" json:"prepare"`
 }
 
 func (c LintConfig) IsLinterEnabled(name string, defaultEnabled bool) bool {
@@ -365,6 +369,7 @@ type GavelConfig struct {
 	Commit   CommitConfig   `yaml:"commit,omitempty" json:"commit,omitempty"`
 	Fixtures FixturesConfig `yaml:"fixtures,omitempty" json:"fixtures,omitempty"`
 	SSH      SSHConfig      `yaml:"ssh,omitempty" json:"ssh,omitempty"`
+	Remote   RemoteConfig   `yaml:"remote,omitempty" json:"remote,omitempty"`
 	// Pre and Post accumulate across config layers, in execution order: a repo
 	// config adds its steps to the home config's rather than replacing them.
 	Pre      []HookStep     `yaml:"pre,omitempty" json:"pre,omitempty" merge:"append"`

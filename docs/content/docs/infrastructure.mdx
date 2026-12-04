@@ -12,31 +12,195 @@ The `ssh` group turns Gavel into a git-push backend. Developers push to a Gavel 
 Use `ssh serve` when you want to host that flow in the foreground:
 
 ```bash
-gavel ssh serve --port 2222
+gavel ssh authorize ~/.ssh/id_ed25519.pub
+gavel ssh serve --port 2222 --authorized-keys ~/.gavel/authorized_keys
 git remote add gavel ssh://localhost:2222/myproject
 git push gavel HEAD:main
 ```
 
-## Install the SSH command
+## Offload tests and linters to a runner
 
-Install and enable a systemd unit for the SSH server (Linux only).
+The same server runs part of a local `gavel test` or `gavel lint` for you. Rules in the [`remote` section of `.gavel.yaml`](/docs/configuration-reference#remote) pick frameworks and linters, optionally only when changed files match `paths` or a CEL `when` holds, and send them to a named runner. Everything no rule claims still runs locally, at the same time.
+
+Runners are host-specific, so they live in `~/.gavel.yaml`, written by `gavel remote add`; rules live in the repository's `.gavel.yaml`:
+
+```yaml
+# <repo>/.gavel.yaml
+remote:
+  rules:
+    - runner: builder
+      frameworks: [go]
+      linters: [golangci-lint]
+```
+
+### Set up a runner with gavel remote
+
+`gavel remote` installs, updates, checks and removes runners from your machine, so nothing is started or trusted by hand on the runner:
 
 ```bash
-gavel ssh install                    # install and enable service
-gavel ssh install --dry-run          # preview without making changes
-gavel ssh install --port 3333 --user gavel
+gavel remote add builder me@builder.lan   # set up a runner named builder
+gavel remote update builder               # ship a new gavel to it
+gavel remote status                       # handshake with every configured runner
+gavel remote doctor builder --fix         # check (and provision) its toolchains and linters
+gavel remote rm builder --uninstall       # remove the service and the config entry
+```
+
+`gavel remote add <name> <[user@]host[:sshport]>` bootstraps over your own `ssh` and `scp` in batch mode, so `~/.ssh/config`, your agent and jump hosts apply. The target may be an `~/.ssh/config` alias: `add` resolves it with `ssh -G` and stores the real hostname and user in the runner url, which Gavel's own ssh client dials, while the bootstrap commands keep going through the alias.
+
+`add` converges the runner: every step first checks the current state and changes only what differs, so re-running it repairs a runner and leaves a healthy one untouched. It resolves the target with `ssh -G` and probes the runner (OS and architecture, `$HOME`, that `git` is installed, systemd or launchd, and whether passwordless `sudo` works), then runs these steps in order, each a task:
+
+| Step | Checks | Changes, only when it differs |
+|------|--------|-------------------------------|
+| `build` | Runs whenever `binary` is selected; it is not itself selectable. Obtains a gavel binary for the runner's OS and architecture (see below). | Cross-builds the checkout with `make build-cross`, or downloads the release. `--binary`, or a release already in the cache, is reported unchanged. |
+| `binary` | Compares the sha256 of the binary `build` obtained with the runner's installed gavel (`sha256sum`, or `shasum -a 256` on macOS). | Uploads it to `~/.gavel/bin/gavel.new`, checks `gavel.new version`, then moves it to `~/.gavel/bin/gavel`. With `--system` it is installed with `sudo install` to `/usr/local/bin/gavel` instead. |
+| `authorize` | Pipes your client public key into `gavel ssh authorize --format json -` on the runner, which reports whether the key was already listed. | Appends the key to `<data-dir>/authorized_keys`, in the same single ssh call. |
+| `host-key` | Runs `gavel ssh host-key` on the runner over the already trusted bootstrap ssh, and compares it with `~/.gavel/known_hosts`. | Writes `[host]:<port> <key>`, replacing any older entry for that host and port. An identical entry is not rewritten. There is no `ssh-keyscan` trust on first use. |
+| `install` | Runs `gavel ssh install --port <port> --format json`, which converges the service (see [Install the SSH command](#install-the-ssh-command)). | Writes the service file only when its content differs, and restarts the service only when the file changed, the service is not running, or the binary changed (`add` then passes `--restart`). |
+| `config` | Compares `remote.runners.<name>` in `~/.gavel.yaml` with the new entry. | Saves the entry, keeping the file's comments and other keys. |
+
+It then handshakes with the runner. Probing and the handshake always run, since they only read. Each step reports `changed`, `unchanged` (already converged) or `skipped` (not selected) with the reason, and the output ends with the counts:
+
+```
+  ↻ binary     changed: the runner's gavel at /home/me/.gavel/bin/gavel differs from .bin/gavel_linux_amd64 (sha256 0a1b2c3d4e5f, local 9f8e7d6c5b4a)
+      scp -o BatchMode=yes .bin/gavel_linux_amd64 me@builder.lan:/home/me/.gavel/bin/gavel.new
+      …
+  ✓ authorize  unchanged: SHA256:… is already authorized in /home/me/.gavel/authorized_keys
+  ✓ host-key   unchanged: [builder.lan]:2222 is already trusted in ~/.gavel/known_hosts
+  ↻ install    changed: /home/me/.config/systemd/user/gavel-ssh.service is up to date, restarted the service
+  ✓ config     unchanged: remote.runners.builder in ~/.gavel.yaml is up to date
+2 changed, 3 unchanged, 0 skipped
+```
+
+The commands appear only under the steps that changed. `--format json` prints the same `steps`, each with its `step`, `state`, `reason` and `commands`.
+
+Pick steps with `--only <steps>` or `--skip <steps>`, comma-separated from `binary`, `authorize`, `host-key`, `install` and `config`. The two cannot be combined, and an unknown step name is an error. A selected step that needs the runner's gavel fails fast when the `binary` step is not selected and the runner has none: `runner has no gavel at <path>; include the binary step`. For example `gavel remote add builder me@builder.lan --only config` only saves the runner entry, and `--skip install` leaves a hand-managed service alone.
+
+`--dry-run` runs only the read-only checks and changes nothing on the runner or this client: the probe, the runner's sha256, `gavel ssh authorize --check`, `gavel ssh host-key --check` (which never generates a key), `gavel ssh install --check` and the `~/.gavel.yaml` comparison. Each step is reported as `would change`, with the commands it would run, or `unchanged`. A dry run neither builds nor downloads, so it compares the runner's gavel with the binary already at the path the build or download would use. When the runner is unreachable, has no gavel yet, or would get a new binary, the steps that need its gavel cannot be checked, so they show the static plan instead and say why, for example `(not checked: the runner has no gavel at /home/me/.gavel/bin/gavel yet)`.
+
+Authorizing comes before installing because the service refuses to start without `<data-dir>/authorized_keys`. The runner entry that `add` writes looks like this:
+
+```yaml
+# ~/.gavel.yaml
+remote:
+  runners:
+    builder:
+      url: ssh://me@builder.lan:2222/acme/app
+      identity: ~/.ssh/id_ed25519
+      knownHosts: ~/.gavel/known_hosts
+```
+
+It then prints a one-line example rule, `remote: {rules: [{runner: builder, frameworks: [go]}]}`, to paste into the repository's `.gavel.yaml`. Re-running `add` repairs a runner and reports the steps that were already converged as unchanged.
+
+| Flag | Description |
+|------|-------------|
+| `--port` | The runner's gavel ssh port (default: `2222`) |
+| `--repo` | Repository name in the runner url (default: `<owner>/<repo>` from `origin`, else the directory name) |
+| `--system` | Install a system-wide service instead of a user-level one |
+| `--identity` | Client private key (default: `~/.ssh/id_ed25519`, else the first ssh-agent key) |
+| `--binary` | Gavel binary to upload, used as is |
+| `--version` | Release to download (default: this gavel's own version) |
+| `--ssh-config` | `ssh -F` config file for the bootstrap `ssh` and `scp` (default: `~/.ssh/config`) |
+| `--dry-run` | Run only the read-only checks and report what would change, changing nothing |
+| `--only` | Run only these comma-separated steps: `binary`, `authorize`, `host-key`, `install`, `config` |
+| `--skip` | Skip these comma-separated steps |
+
+The binary comes from the first of these that applies:
+
+- `--binary <path>` is uploaded as is.
+- When the working directory is a gavel checkout (module `github.com/flanksource/gavel`), `make build-cross GOOS=<os> GOARCH=<arch>` builds `.bin/gavel_<os>_<arch>`.
+- Otherwise `gavel_<os>_<arch>.tar.gz` is downloaded from the GitHub release `--version`, verified against the release's `checksums.txt` (sha256), cached under `~/.cache/gavel/runner-bin/<tag>/<os>_<arch>/gavel` and uploaded, so the runner needs no internet access. Only an exact `vX.Y.Z` version is a release. A dev build (`vX.Y.Z-N-gHASH`, `-dirty`, a bare hash or `dev`) without `--version` fails with `local gavel is a dev build; run from a gavel checkout to build, or pass --version`.
+
+By default the service is user-level with its data in `~/.gavel`: LaunchAgent `com.flanksource.gavel-ssh` on macOS, systemd `--user` unit `gavel-ssh` on Linux. Linux user services need linger. `gavel ssh install` fails with the exact `sudo loginctl enable-linger <user>` command when it is off, and `remote add` passes `--enable-linger` when the runner has passwordless `sudo`. `--system` (Linux, needs passwordless `sudo`) installs a root systemd unit, `/etc/systemd/system/gavel-ssh.service`, that runs as the `gavel` system user with data in `/var/lib/gavel`.
+
+`gavel remote update <name>` runs the same converge pipeline as `add` on a configured runner, by default with only the `binary`, `install` and `config` steps; `authorize` and `host-key` run only when selected with `--only`. It rebuilds or downloads the binary and uploads it only when its sha256 differs from the runner's installed gavel, then passes `--restart` to `gavel ssh install` so the service restarts onto it. An identical binary is not uploaded, and the service is restarted only when its file changed or it is not running. When nothing changed the runner is reported as already up to date. Otherwise it reports the runner's version, commit and build date before and after, and when the binary was replaced it fails if the runner still reports the old commit and build date, since that means the service did not restart onto it. The `config` step compares `remote.runners.<name>` in `~/.gavel.yaml` with the configured runner. The bootstrap target is the runner url's user and host plus `--ssh-port`. It takes `--ssh-port` (bootstrap ssh port, default `22`), `--ssh-config`, `--system`, `--binary`, `--version`, `--only`, `--skip` and `--dry-run`, with the same meaning as for `add`.
+
+`gavel remote status [name]` handshakes with each configured runner, or just the named one, and shows a table of each runner's status, version, commit, build date, protocol, OS and architecture, then each runner's url with the fix to run or the handshake error. The status is one of `match`, `version-mismatch`, `protocol-mismatch` (run `gavel remote update <name>`), `not-authorized` (the runner refused this client's key) or `unreachable`. `--format json` prints the same fields.
+
+`gavel remote doctor [name]` checks whether each configured runner, or just the named one, can run this checkout's test frameworks and linters. It snapshots the working tree and pushes it to an offload ref, as an offloaded run does, then opens a `gavel-doctor` SSH session. The runner checks the commit out into a temporary directory, runs `gavel doctor` there, and sends the report back as JSON. The runner's log streams to stderr. `gavel doctor` runs the same checks on this host. Both detect the frameworks and linters the way `gavel test` and `gavel lint` do, then report:
+
+- **toolchains**: `git` (it fails when git is older than the release Gavel recommends), plus whatever the detected frameworks and linters need. Go frameworks, golangci-lint and uir need `go`. Node frameworks and node linters need `node` and the package manager each lockfile pins (`pnpm`, `yarn`, `bun` or `npm`). ruff and pyright need `uv` and `python3`. Each row shows the version, the path and what needs it.
+- **linters**: the executable each linter resolves to in each project root, exactly as a lint run resolves it, or why none was found.
+
+`--fix` first runs the steps `gavel test|lint --prepare` runs: `deps use`, frozen-lockfile node installs, playwright browsers and `go generate`. It then installs linters that install on demand (golangci-lint when a config file is present) and checks again. A check that was missing before and passes now is reported as `fixed`. `--framework` and `--linters` narrow what is checked. The command exits non-zero while any check is `missing` or `failed`; a missing tool's row says whether `--fix` provisions it or it must be installed on the host. A runner older than the client answers `gavel-doctor` with `unsupported command`; run `gavel remote update <name>` first. `--format json` prints the reports.
+
+`gavel remote rm <name>` removes `remote.runners.<name>` from `~/.gavel.yaml`, keeping its comments. With `--uninstall` it first stops and removes the runner's service over ssh; a failed uninstall keeps the config so you can retry. It takes `--ssh-port`, `--ssh-config`, `--system` and `--dry-run`.
+
+### How an offloaded run works
+
+A run works like this:
+
+1. Gavel snapshots the working tree as a commit on top of `HEAD`: staged and unstaged edits, untracked files that are not ignored, and deletions. Your index and working tree are not touched.
+2. It pushes the snapshot to `refs/gavel/offload/<id>` in the runner's bare repository. These refs never trigger the push pipeline, and the server deletes each one when its run ends. When `remote.env` or the runner's `env` allows client variables (`forward` by name, `set` to a literal), the push carries them as one push option, `gavel.env=<compact one-line JSON>`. That option is passed through git's config environment, so its values stay out of the process list. The runner stores it owner-only next to the ref, applies it to the job, and deletes it with the ref. Nothing else from the client environment reaches the runner. See [`remote`](/docs/configuration-reference#remote) for the allowlist and the reserved names.
+3. It opens a `gavel-run` SSH session per runner and job. The server checks the commit out into a temporary directory and runs `gavel test` (or `gavel lint`) there with `--no-remote`, so a runner never offloads again. The job carries only structured fields: frameworks or linters, `--tags`, the changed files of a `--changed`/`--since` selection, the timeout, and the run's selectors: paths (made relative to the git root), `--focus`, `--extra-args`, `--bench` and the arguments after `--`. `--failed` and `--pr` resolve locally, since the runner has no run history: a test job carries the failed tests themselves, and a lint run is first narrowed to the linters and files that had violations, which travel as linters and paths.
+4. The runner's output streams into the `remote:<runner> (go test)` task, or to stderr prefixed `[<runner>]` with `--no-progress`. Gavel prints the runner's own test UI as `Remote UI (<runner>): http://builder.lan:<port>/?token=<token>` and follows it for live progress until the result arrives.
+5. When its run completes, the runner sends the result back over the same session as a zstd-compressed snapshot. Gavel saves it as a local run labelled `remote-<runner>` (listed by `gavel ui serve` and run history), then tells the runner to shut down: the server stops the runner's `gavel test`/`gavel lint`, which closes the remote UI, deletes the offload ref and removes the checkout.
+6. The runner's tests appear under a `remote:<runner>` node, and its lint results beside the local ones. They count toward the exit code, the summary, `--format` outputs, `.gavel/last.json` and the local `--ui` as if they had run locally.
+
+The remote UI requires its token on every request: as `Authorization: Bearer <token>`, or as `?token=<token>`, which also sets a cookie so the page's own API calls work. Without it the UI answers 401. The remote UI stays up only until the local run has the result; from then on the local run serves the merged results, with `--ui` and `.gavel/last.json`. Interrupting the local run closes the session, which stops the runner's run too.
+
+Flags on `gavel test` and `gavel lint`:
+
+| Flag | Description |
+|------|-------------|
+| `--no-remote` | Run everything locally and ignore `remote` rules. |
+| `--remote <runner>` | Send every selected framework and linter to this runner, whatever the rules say. |
+
+A runner that cannot be reached, rejects its host key, reports an error, or exits non-zero without a failing result fails the run with the runner's name; nothing falls back to running locally. Options that write local files or outputs cannot be offloaded and fail fast: `--uir-export` for tests, and `--fix`, `--ai-fix` and `--yes` for lint. Pass `--no-remote` for those runs. A path outside the git root fails the same way. A push server started with an authorizer (hosted mode) refuses `gavel-run`, since it never runs pushed code.
+
+### Runner keys and version handshake
+
+A local `gavel ssh serve` runs the code pushed to it, so it only lets in the SSH keys listed in its `--authorized-keys` file. It refuses to start when the file is missing, or when neither `--authorized-keys` nor `--insecure-accept-any-key` is given. `--insecure-accept-any-key` lets any key push and run code, so use it only on a network you trust. A hosted push server (started with an authorizer) checks keys against its database instead, and takes neither flag.
+
+The server re-reads the file on every connection, so a newly authorized key works without a restart. The file uses the `authorized_keys` format: one `ssh-ed25519`, `ecdsa-sha2-*` or `ssh-rsa` (3072 bits or more) key per line. Blank lines and `#` comments are skipped. A line that is not such a key is logged with its file and line number, and skipped; the other keys still work.
+
+`gavel remote add` runs both commands below for you. Run them yourself only for a hand-managed runner. Both take `--data-dir`, which defaults to `~/.gavel`, or to `/var/lib/gavel` with `--system`. With `--system` they create the data directory and files owned by the service user (`--user`, default `gavel`, created when missing), so the service can read them:
+
+```bash
+gavel ssh authorize ~/.ssh/id_ed25519.pub                      # or: ssh builder.lan gavel ssh authorize - < key.pub
+gavel ssh host-key                                             # prints <data-dir>/ssh_host_key's public key
+```
+
+- `gavel ssh authorize <pubkey-file|->` reads one public key line from the file, or from stdin with `-`, and appends it to `<data-dir>/authorized_keys`. It creates the file with mode `0600` and its directory with `0700`. The line is commented `gavel remote add <source> <RFC3339 date>`, where the source is the key's own comment, else the address of the ssh client that piped it in. A key that is already listed is not added again, whatever its comment. `--check` only reports whether the key is listed, writing nothing. With `--format json` it prints `{"path", "fingerprint", "authorized", "added"}`.
+- `gavel ssh host-key` prints the public key of `<data-dir>/ssh_host_key` in `authorized_keys` format, generating the key when it is missing. Add it to the client's known hosts as `[builder.lan]:2222 <key>`. `--check` never generates the key: it prints nothing when there is none yet.
+
+Before every offloaded run, and on `gavel remote status`, Gavel asks the runner for its version with the `gavel-version` session command. The runner replies with its version, commit, build date, protocol number, OS and architecture as JSON. If the runner speaks another protocol, the run fails before anything is pushed:
+
+```
+runner builder runs gavel v1.1.0 (protocol 2); this client is v1.0.0 (protocol 1) — run: gavel remote update builder
+```
+
+If only the versions differ, Gavel logs a warning in the runner's output and runs the job. A runner too old to know `gavel-version` fails the handshake with its `unsupported command` error and the same update hint. Each job also carries the client's protocol, so a runner refuses a job from an older client that skips the handshake with the same kind of message. A runner that rejects the client's key fails with `not authorized`, naming `gavel remote add` and `gavel ssh authorize`; an unreachable runner fails with the connection error instead.
+
+## Install the SSH command
+
+Install and enable a service for the SSH server. The default is a user-level service with its data in `~/.gavel`: a LaunchAgent `com.flanksource.gavel-ssh` on macOS, a systemd `--user` unit `gavel-ssh` on Linux. `--system` installs a root systemd unit instead (Linux only, needs passwordless `sudo`), running as the `gavel` system user with data in `/var/lib/gavel`. The user-level service runs through your login shell with `TERM=dumb`, because launchd and systemd set no `TERM` and shell rc files that call `tput` would otherwise fill the service log with `No value for $TERM`.
+
+Install fails fast when `<data-dir>/authorized_keys` is missing, naming `gavel ssh authorize`. Authorize a key first; `gavel remote add` does this for you.
+
+Install converges, so running it again is safe. It writes the service file only when its content differs, and restarts the service only when the file changed, the service is not running, or `--restart` is given. Pass `--restart` after replacing the binary at the same path; `gavel remote add` and `update` do this when they upload a new binary. A user-level service file is rewritten whenever it differs. A `--system` unit file with different content is converged the same way, but needs `--force`, because it is a system file that may have been edited by hand. It prints what it did, such as `wrote <path>; restarted the service` or `<path> is up to date; the service is running`. `--format json` prints `{"path", "wrote", "wasRunning", "restarted"}`, and `--check` prints what it would do without changing anything.
+
+```bash
+gavel ssh authorize ~/.ssh/id_ed25519.pub
+gavel ssh install                    # install and start the service, or leave a running one alone
+gavel ssh install --restart          # restart onto a replaced binary
+gavel ssh install --check            # report what would change, changing nothing
+gavel ssh install --dry-run          # print the rendered service file
+gavel ssh install --port 3333 --system --user gavel
 ```
 
 | Flag | Description |
 |------|-------------|
 | `--port` | SSH server port (default: `2222`) |
 | `--host` | Listen address (default: `0.0.0.0`) |
-| `--user` | System user to run the service as (default: `gavel`) |
-| `--unit-path` | Path to write the systemd unit (default: `/etc/systemd/system/gavel-ssh.service`) |
-| `--data-dir` | Directory for host key and cached repos (default: `/var/lib/gavel`) |
+| `--system` | Install a root systemd unit instead of a user-level service (Linux only) |
+| `--user` | System user to run the `--system` service as (default: `gavel`) |
+| `--unit-path` | Path to write the systemd unit (default: `/etc/systemd/system/gavel-ssh.service` with `--system`) |
+| `--data-dir` | Directory for host key, authorized keys and cached repos (default: `~/.gavel`, `/var/lib/gavel` with `--system`) |
 | `--binary` | Path to the gavel binary (default: current executable) |
-| `--dry-run` | Print actions without writing |
-| `--force` | Overwrite an existing unit file |
+| `--dry-run` | Print the rendered service file and actions without writing |
+| `--check` | Report whether the service file would be written and the service restarted, changing nothing |
+| `--restart` | Restart the service even when its file is unchanged and it is running |
+| `--force` | With `--system`, overwrite an existing unit file with different content |
 
 ## Background service
 
@@ -70,3 +234,6 @@ Command intent:
 | `--host` | Listen address (default: `0.0.0.0`) |
 | `--host-key` | Path to SSH host key (default: `~/.gavel/ssh_host_key`) |
 | `--repo-dir` | Directory for cached bare repos (default: `~/.gavel/repos`) |
+| `--gavel-path` | gavel binary that push hooks and offloaded runs execute (default: this executable) |
+| `--authorized-keys` | File of SSH public keys allowed to connect, re-read on every connection; must exist at startup (see [Runner keys and version handshake](#runner-keys-and-version-handshake)) |
+| `--insecure-accept-any-key` | Let any SSH key connect, push and run code; trusted networks only. A local server needs this or `--authorized-keys` |

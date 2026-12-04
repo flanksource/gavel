@@ -79,10 +79,10 @@ func TestClientUsesOnlyItsOrganizationsCache(t *testing.T) {
 		t.Setenv("GITHUB_API_URL", down.URL)
 		local.StoreHTTP(down.URL+"/repos/owner/repo", "GET", 200, []byte(`{"private":true}`), http.Header{"Etag": {`"v1"`}}, nil)
 
-		_, err := cachedGet(context.Background(), other, "org-token", "/repos/owner/repo", nil)
+		_, err := cachedGet(context.Background(), other, "org-token", "/repos/owner/repo", cachedGetOptions{})
 		require.Error(t, err, "the other org gets the network error, not the owner's stale body")
 
-		result, err := cachedGet(context.Background(), local, "org-token", "/repos/owner/repo", nil)
+		result, err := cachedGet(context.Background(), local, "org-token", "/repos/owner/repo", cachedGetOptions{})
 		require.NoError(t, err)
 		assert.True(t, result.FromCache)
 	})

@@ -35,6 +35,7 @@ gavel --cwd ../service config --json
 | `gavel serve` / `projects` | Serve the development dashboard and manage its projects |
 | `gavel repomap` | Inspect repository mapping configuration |
 | `gavel ssh` / `system` | Configure the push backend and background service |
+| `gavel remote` | Install, update, check, and remove offload runners; `add` and `update` converge each step (`binary`, `authorize`, `host-key`, `install`, `config`), changing only what differs, with `--only`/`--skip` to pick steps and `--dry-run` to run only the read-only checks |
 | `gavel mcp` | Manage MCP server integration |
 | `gavel completion` | Generate shell completion scripts |
 

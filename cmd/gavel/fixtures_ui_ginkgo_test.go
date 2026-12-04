@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -68,7 +69,7 @@ var _ = Describe("fixtures UI command", func() {
 		DeferCleanup(served.Close)
 		held := false
 
-		holdFailedRunUI(server, runErr, func() {
+		holdFailedRunUI(server, context.Background(), runErr, func() {
 			held = true
 			var snapshot testui.Snapshot
 			response, err := served.Client().Get(served.URL + "/api/tests")

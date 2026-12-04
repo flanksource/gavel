@@ -1,6 +1,7 @@
 package testui
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -19,32 +20,35 @@ import (
 // Addr names an interface only (the port is always picked, default 0.0.0.0);
 // Title starts the banner line Writer gets (default os.Stdout); Open opens the
 // page in a browser; DevProxy serves the page from a Vite dev server.
+// Listener, when set, is served instead of binding Addr (an inherited socket,
+// see InheritListener); Token, when set, is required on every request and
+// appended to the announced URLs as ?token=.
 type ListenOptions struct {
 	Addr     string
 	Title    string
 	Writer   io.Writer
 	Open     bool
 	DevProxy http.Handler
+	Listener net.Listener
+	Token    string
 }
 
-// Listen binds an ephemeral TCP listener and serves a new Server on it. It
-// returns the listener so a caller can hand it off to a detached child
-// process instead of tearing the connection down and rebinding, and the
-// local URL it announced.
+// Listen binds an ephemeral TCP listener (or adopts opts.Listener) and serves
+// a new Server on it. It returns the listener so a caller can hand it off to
+// a detached child process instead of tearing the connection down and
+// rebinding, and the local URL it announced.
 func Listen(opts ListenOptions) (*Server, net.Listener, string, error) {
 	srv := NewServer()
 	if opts.DevProxy != nil {
 		srv.SetDevProxy(opts.DevProxy)
 	}
-	addr := opts.Addr
-	if addr == "" {
-		addr = "0.0.0.0"
-	}
-	listener, err := net.Listen("tcp", net.JoinHostPort(addr, "0"))
+	srv.SetToken(opts.Token)
+	listener, addr, err := listenerFor(opts)
 	if err != nil {
-		return nil, nil, "", fmt.Errorf("start %s on --addr %q (an interface, without a port): %w", opts.Title, addr, err)
+		return nil, nil, "", err
 	}
 	url, networkURL := URLs(addr, listener.Addr().(*net.TCPAddr).Port)
+	url, networkURL = WithToken(url, opts.Token), WithToken(networkURL, opts.Token)
 
 	go http.Serve(listener, srv.Handler()) //nolint:errcheck
 
@@ -63,6 +67,52 @@ func Listen(opts ListenOptions) (*Server, net.Listener, string, error) {
 		}
 	}
 	return srv, listener, url, nil
+}
+
+// listenerFor is the listener Listen serves and the interface its URLs name:
+// opts.Listener as bound, else a new ephemeral one on opts.Addr.
+func listenerFor(opts ListenOptions) (net.Listener, string, error) {
+	if opts.Listener != nil {
+		tcp, ok := opts.Listener.Addr().(*net.TCPAddr)
+		if !ok {
+			return nil, "", errors.Join(fmt.Errorf("start %s: inherited listener %s is not TCP", opts.Title, opts.Listener.Addr()), opts.Listener.Close())
+		}
+		if tcp.IP.IsUnspecified() {
+			return opts.Listener, "0.0.0.0", nil
+		}
+		return opts.Listener, tcp.IP.String(), nil
+	}
+	addr := opts.Addr
+	if addr == "" {
+		addr = "0.0.0.0"
+	}
+	listener, err := net.Listen("tcp", net.JoinHostPort(addr, "0"))
+	if err != nil {
+		return nil, "", fmt.Errorf("start %s on --addr %q (an interface, without a port): %w", opts.Title, addr, err)
+	}
+	return listener, addr, nil
+}
+
+// InheritListener adopts the listening socket a parent process passed as fd
+// (e.g. fd 3 via exec.Cmd.ExtraFiles). It fails loud: the parent has already
+// announced this socket's URL, so binding another would leave it dead.
+func InheritListener(fd int) (net.Listener, error) {
+	if fd <= 0 {
+		return nil, fmt.Errorf("adopt inherited listener: invalid fd %d", fd)
+	}
+	f := os.NewFile(uintptr(fd), fmt.Sprintf("gavel-ui-listener-fd-%d", fd))
+	if f == nil {
+		return nil, fmt.Errorf("adopt inherited listener fd=%d: not an open file", fd)
+	}
+	l, err := net.FileListener(f)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("adopt inherited listener fd=%d: %w", fd, err), f.Close())
+	}
+	// net.FileListener dup's the fd; our copy is no longer needed.
+	if err := f.Close(); err != nil {
+		return nil, errors.Join(fmt.Errorf("close inherited fd=%d after adopting it: %w", fd, err), l.Close())
+	}
+	return l, nil
 }
 
 // NoBrowserEnv, when true, stops OpenBrowser launching a browser. Unset, a

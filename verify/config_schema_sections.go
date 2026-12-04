@@ -64,6 +64,7 @@ func lintSchema() map[string]any {
 							"the argv of a command printing one gavel LinterResult as a JSON array, run with --format json " +
 							"and the files to lint appended, exiting 0 without failures and 1 with them."),
 						"includes": stringArray("Globs of the files a command linter lints. Empty lints every file."),
+						"prepare":  prepareStepsSchema("linter"),
 					},
 				),
 			),
@@ -314,6 +315,7 @@ func testSchema() map[string]any {
 				"options": runconfig.Schema(runconfig.Test{}, true),
 				"runtime": RuntimeSchema(),
 				"args":    stringArray("Native runner arguments. Nonempty lists replace inherited arguments. Fixture arguments are passed to exec steps."),
+				"prepare": prepareStepsSchema("framework"),
 			})),
 			"outlineSummary": promptSpecSchema(prompts.TestOutlineSummary,
 				"AI spec for the per-test summary prompt (`gavel test outline --ai-summary`). Variables: "+
@@ -484,6 +486,46 @@ func sshSchema() map[string]any {
 	)
 }
 
+func remoteEnvSchema(desc string) map[string]any {
+	return object(desc+" Sent to the runner as one compact JSON git push option on the offload push. "+
+		"PATH, HOME, USER, SHELL, CI, GAVEL_UI_TOKEN and LD_*, DYLD_*, GIT_*, SSH_* are reserved by the runner.", map[string]any{
+		"forward": stringArray("Client environment variables forwarded by name. A trailing '*' forwards every " +
+			"variable with that prefix; an exact name must be set on the client. Appended and deduped across layers."),
+		"set": mapObject("Variables set to literal values on the runner. A name may not be both forwarded and set; "+
+			"merged by key across layers.", map[string]any{"type": "string"}),
+	})
+}
+
+func remoteSchema() map[string]any {
+	runner := object("A `gavel ssh serve` endpoint that runs offloaded frameworks and linters.", map[string]any{
+		"url": stringProp("ssh://host[:port]/<repo> or ssh://host[:port]/<owner>/<repo>. The port defaults to 22."),
+		"identity": stringProp("Private key path used to authenticate. Defaults to the keys offered by " +
+			"ssh-agent."),
+		"knownHosts": stringWithDefault("known_hosts file used to verify the runner's host key.",
+			"~/.ssh/known_hosts"),
+		"uiHost": stringProp("Host used to build the remote run's UI URL. Defaults to the ssh host."),
+		"env":    remoteEnvSchema("Environment for this runner's jobs, added to remote.env; its set values win."),
+	})
+	runner["required"] = []any{"url"}
+	rule := object("Assigns the frameworks and linters it lists to a runner when its paths and when "+
+		"conditions pass. Rules are evaluated in order; the first matching rule wins.", map[string]any{
+		"name":       stringProp("Label used in errors and run output."),
+		"runner":     stringProp("Name of a runner under remote.runners."),
+		"frameworks": stringArray("Test frameworks this rule offloads (e.g. go, vitest)."),
+		"linters":    stringArray("Linters this rule offloads (e.g. golangci-lint, eslint)."),
+		"paths": stringArray("Doublestar globs; at least one changed file must match. A rule with paths " +
+			"never matches a run with no changed files."),
+		"when": stringProp("CEL boolean over changed (list<string>), frameworks (list<string>), " +
+			"linters (list<string>), os (string), ci (bool) and env (map<string,string>)."),
+	})
+	rule["required"] = []any{"runner"}
+	return object("Offload test frameworks and linters to remote `gavel ssh serve` runners.", map[string]any{
+		"runners": mapObject("Runners by name. A later layer naming a runner replaces it wholesale.", runner),
+		"rules":   arrayOf("Offload rules, appended across layers in layer order.", rule),
+		"env":     remoteEnvSchema("Environment for every runner's offloaded jobs."),
+	})
+}
+
 func secretsSchema() map[string]any {
 	return object(
 		"betterleaks / gitleaks secret-scanning orchestration. Rule authoring lives in the TOML files "+
@@ -544,6 +586,12 @@ func hookStepsSchema(desc string) map[string]any {
 			"run":  stringProp("Shell command to execute."),
 		},
 	))
+}
+
+func prepareStepsSchema(kind string) map[string]any {
+	return hookStepsSchema("Shell steps `--prepare` runs in the work directory before this " + kind + ", after `deps use` " +
+		"provisions the toolchains. Replaces the built-in steps (go generate where //go:generate is used, the " +
+		"frozen-lockfile node install, playwright browsers); an empty list runs none.")
 }
 
 func storageSchema() map[string]any {

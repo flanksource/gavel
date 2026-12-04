@@ -12,32 +12,15 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"text/template"
 
 	"github.com/flanksource/commons/logger"
 )
 
-// launchdLabel is the reverse-DNS identifier used for the LaunchAgent. It
-// must match the plist Label key and the filename stem (minus .plist).
-const launchdLabel = "com.flanksource." + ServiceName
+// needsLinger is false: launchd LaunchAgents have no linger setting.
+const needsLinger = false
 
-// legacyLaunchdLabel is the pre-rename identifier. Install/Uninstall clean
-// up plists written under this name so upgraders don't end up with two
-// LaunchAgents running the same binary side by side.
-const legacyLaunchdLabel = "com.flanksource." + legacyServiceName
-
-// plistPath returns ~/Library/LaunchAgents/<label>.plist — the per-user
+// launchAgentPath returns ~/Library/LaunchAgents/<label>.plist — the per-user
 // LaunchAgents directory, which doesn't require root and loads at login.
-func plistPath() (string, error) {
-	return launchAgentPath(launchdLabel)
-}
-
-// legacyPlistPath returns the plist path for the pre-rename service name,
-// used during upgrade cleanup.
-func legacyPlistPath() (string, error) {
-	return launchAgentPath(legacyLaunchdLabel)
-}
-
 func launchAgentPath(label string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -46,12 +29,14 @@ func launchAgentPath(label string) (string, error) {
 	return filepath.Join(home, "Library", "LaunchAgents", label+".plist"), nil
 }
 
-// cleanupLegacyService removes the pre-rename LaunchAgent if present.
-// Safe to call when nothing legacy exists — returns nil in that case.
+// cleanupLegacyService removes spec's pre-rename LaunchAgent if present.
 // Failures are logged but not returned: a half-removed legacy agent is
 // better than a failed install.
-func cleanupLegacyService() {
-	path, err := legacyPlistPath()
+func cleanupLegacyService(spec Spec) {
+	if spec.LegacyName == "" {
+		return
+	}
+	path, err := launchAgentPath("com.flanksource." + spec.LegacyName)
 	if err != nil {
 		return
 	}
@@ -59,145 +44,73 @@ func cleanupLegacyService() {
 		return
 	}
 	logger.Infof("Removing legacy LaunchAgent %s", path)
-	// bootout is more reliable than unload on modern macOS but either way
-	// we swallow errors — the file removal below is what actually matters.
 	_ = launchctl("unload", path)
 	if err := os.Remove(path); err != nil {
 		logger.Warnf("remove legacy plist %s: %v", path, err)
 	}
 }
 
-type plistData struct {
-	Label            string
-	ProgramArguments []string
-	WorkingDirectory string
-	LogFile          string
-}
-
-// launchdTemplate is kept minimal on purpose. KeepAlive w/ SuccessfulExit=false
-// restarts the service only when it crashes, not when it exits cleanly from a
-// subsequent `system stop`. RunAtLoad makes it start on launchctl load and at
-// login.
-const launchdTemplate = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>{{.Label}}</string>
-  <key>ProgramArguments</key>
-  <array>
-  {{- range .ProgramArguments}}
-    <string>{{.}}</string>
-  {{- end}}
-  </array>
-  <key>WorkingDirectory</key><string>{{.WorkingDirectory}}</string>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key>
-  <dict>
-    <key>SuccessfulExit</key><false/>
-  </dict>
-  <key>StandardOutPath</key><string>{{.LogFile}}</string>
-  <key>StandardErrorPath</key><string>{{.LogFile}}</string>
-  <key>ProcessType</key><string>Background</string>
-</dict>
-</plist>
-`
-
-func renderPlist(shell, bin, home, logPath string) (string, error) {
-	t, err := template.New("plist").Parse(launchdTemplate)
+func installService(spec Spec, inv invocation, opts InstallOptions) (InstallResult, error) {
+	plist, err := renderPlist(spec, inv)
 	if err != nil {
-		return "", fmt.Errorf("parse plist template: %w", err)
+		return InstallResult{}, err
 	}
-	var buf bytes.Buffer
-	if err := t.Execute(&buf, plistData{
-		Label:            launchdLabel,
-		ProgramArguments: userShellInvocation(shell, bin),
-		WorkingDirectory: home,
-		LogFile:          logPath,
-	}); err != nil {
-		return "", fmt.Errorf("render plist template: %w", err)
+	path, err := launchAgentPath(spec.Label)
+	if err != nil {
+		return InstallResult{}, err
 	}
-	return buf.String(), nil
+	if opts.DryRun {
+		return InstallResult{}, printDryRun(opts.Out, []string{
+			"would write LaunchAgent " + path + " when it differs",
+			"would run: launchctl unload " + path + " && launchctl load -w " + path + " when it was written",
+			"would run: launchctl kickstart -k " + serviceTarget(spec) + " when it is not running or --restart is set",
+		}, plist)
+	}
+	status, err := serviceStatus(spec)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	result, err := PlanInstall(path, plist, status.Running, opts)
+	if err != nil || opts.Check {
+		return result, err
+	}
+	cleanupLegacyService(spec)
+	return result, applyLaunchAgent(spec, path, plist, result)
 }
 
-// Install writes the LaunchAgent plist and loads it via launchctl.
-func Install(opts InstallOptions) error {
-	bin := opts.BinaryPath
-	if bin == "" {
-		b, err := BinaryPath()
-		if err != nil {
+// applyLaunchAgent writes and reloads a changed plist, which restarts the
+// agent, or else restarts it in place when the plan says to.
+func applyLaunchAgent(spec Spec, path, plist string, result InstallResult) error {
+	if result.Wrote {
+		if err := writeServiceFile(path, plist); err != nil {
 			return err
 		}
-		bin = b
-	}
-	shell, err := userShellPath()
-	if err != nil {
-		return err
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return fmt.Errorf("resolve home dir: %w", err)
-	}
-	logPath, err := LogFile()
-	if err != nil {
-		return err
-	}
-	plist, err := renderPlist(shell, bin, home, logPath)
-	if err != nil {
-		return err
-	}
-	path, err := plistPath()
-	if err != nil {
-		return err
-	}
-
-	if opts.DryRun {
-		logger.Infof("[dry-run] would remove legacy LaunchAgent %s if present", legacyLaunchdLabel)
-		logger.Infof("[dry-run] would write LaunchAgent %s", path)
-		logger.Infof("[dry-run] would run: launchctl unload %s (ignored on first install)", path)
-		logger.Infof("[dry-run] would run: launchctl load -w %s", path)
-		fmt.Println("---")
-		fmt.Println(plist)
-		fmt.Println("---")
+		logger.Infof("Wrote LaunchAgent to %s", path)
+		// Unloading stops a running copy, so the load below restarts the agent
+		// with the new plist and binary.
+		_ = launchctl("unload", path)
+		if err := launchctl("load", "-w", path); err != nil {
+			return err
+		}
+		logger.Infof("Loaded LaunchAgent %s; it will start now and at each login", spec.Label)
 		return nil
 	}
-
-	// Clean up the pre-rename LaunchAgent before writing the new one —
-	// otherwise an upgraded machine ends up with two competing agents both
-	// trying to bind localhost:9092.
-	cleanupLegacyService()
-
-	if _, err := os.Stat(path); err == nil && !opts.Force {
-		return fmt.Errorf("LaunchAgent %s already exists (use --force to overwrite)", path)
-	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("stat %s: %w", path, err)
+	if !result.Restarted {
+		logger.Infof("LaunchAgent %s is up to date and running", spec.Label)
+		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("create LaunchAgents dir: %w", err)
-	}
-
-	// If a previous plist exists, unload it first so the new one takes effect.
-	_ = launchctl("unload", path)
-
-	if err := os.WriteFile(path, []byte(plist), 0o644); err != nil {
-		return fmt.Errorf("write plist %s: %w", path, err)
-	}
-	logger.Infof("Wrote LaunchAgent to %s", path)
-
-	if err := launchctl("load", "-w", path); err != nil {
+	if err := serviceStart(spec); err != nil {
 		return err
 	}
-	logger.Infof("Loaded LaunchAgent %s; it will start now and at each login", launchdLabel)
-	logger.Infof("Check status with: launchctl list | grep %s", launchdLabel)
+	logger.Infof("Restarted LaunchAgent %s", spec.Label)
 	return nil
 }
 
-// Uninstall stops the LaunchAgent and removes the plist file. Also cleans
-// up the legacy (pre-rename) plist so `gavel system uninstall` is a reliable
-// "remove everything" button after upgrades.
-func Uninstall() error {
-	cleanupLegacyService()
-
-	path, err := plistPath()
+// Uninstall stops the LaunchAgent and removes the plist file, along with
+// spec's legacy (pre-rename) plist.
+func Uninstall(spec Spec) error {
+	cleanupLegacyService(spec)
+	path, err := launchAgentPath(spec.Label)
 	if err != nil {
 		return err
 	}
@@ -243,15 +156,15 @@ func launchctlOutput(args ...string) (string, error) {
 // serviceTarget is the launchctl domain target for the user-level agent. The
 // gui/<uid>/<label> form is the modern launchctl addressing scheme — the older
 // "<label>" alone works with list/load/unload but not with kickstart/bootout.
-func serviceTarget() string {
-	return fmt.Sprintf("gui/%d/%s", os.Getuid(), launchdLabel)
+func serviceTarget(spec Spec) string {
+	return fmt.Sprintf("gui/%d/%s", os.Getuid(), spec.Label)
 }
 
-// IsInstalled reports whether the user-level LaunchAgent plist exists on disk.
-// It does not check whether launchd has the agent currently loaded — a plist
-// on disk is sufficient evidence that the service dispatch should be used.
-func IsInstalled() (bool, error) {
-	path, err := plistPath()
+// IsInstalled reports whether spec's LaunchAgent plist exists on disk. It
+// does not check whether launchd has the agent currently loaded — a plist on
+// disk is sufficient evidence that the service dispatch should be used.
+func IsInstalled(spec Spec) (bool, error) {
+	path, err := launchAgentPath(spec.Label)
 	if err != nil {
 		return false, err
 	}
@@ -268,9 +181,9 @@ func IsInstalled() (bool, error) {
 // serviceStart asks launchd to (re)start the agent. `kickstart -k` terminates
 // any running copy first, matching Start()'s "tear down then spawn" contract.
 // If the agent isn't bootstrapped yet we fall back to `launchctl load -w`.
-func serviceStart() error {
-	if err := launchctl("kickstart", "-k", serviceTarget()); err != nil {
-		path, perr := plistPath()
+func serviceStart(spec Spec) error {
+	if err := launchctl("kickstart", "-k", serviceTarget(spec)); err != nil {
+		path, perr := launchAgentPath(spec.Label)
 		if perr != nil {
 			return err
 		}
@@ -285,13 +198,13 @@ func serviceStart() error {
 
 // serviceStop removes the agent from launchd. `bootout` is the modern verb
 // and stops the running process; treat a "not bootstrapped" exit as success.
-func serviceStop() error {
-	if err := launchctl("bootout", serviceTarget()); err != nil {
+func serviceStop(spec Spec) error {
+	if err := launchctl("bootout", serviceTarget(spec)); err != nil {
 		// bootout exits non-zero when the service is not bootstrapped. We
 		// can't reliably distinguish that from other failures by exit code
 		// alone, so log and swallow — the effect we want (no running agent)
 		// is already the state.
-		logger.V(1).Infof("launchctl bootout %s: %v (treating as already-stopped)", serviceTarget(), err)
+		logger.V(1).Infof("launchctl bootout %s: %v (treating as already-stopped)", serviceTarget(spec), err)
 	}
 	return nil
 }
@@ -304,29 +217,16 @@ func serviceStop() error {
 //
 // Missing `pid = N` (or pid = 0) means launchd knows about the service but it
 // isn't currently running.
-func serviceStatus() (Status, error) {
-	st := Status{}
-	pf, err := PidFile()
-	if err != nil {
-		return st, err
-	}
-	lf, err := LogFile()
-	if err != nil {
-		return st, err
-	}
-	st.PidFile = pf
-	st.LogFile = lf
-
-	out, err := launchctlOutput("print", serviceTarget())
+func serviceStatus(spec Spec) (Status, error) {
+	st := Status{LogFile: spec.LogPath}
+	out, err := launchctlOutput("print", serviceTarget(spec))
 	if err != nil {
 		// print exits non-zero when the service isn't bootstrapped; that's a
 		// valid "not running" answer, not an error to propagate.
-		logger.V(1).Infof("launchctl print %s: %v", serviceTarget(), err)
+		logger.V(1).Infof("launchctl print %s: %v", serviceTarget(spec), err)
 		return st, nil
 	}
-	running, pid := parseLaunchctlPrint(out)
-	st.Running = running
-	st.PID = pid
+	st.Running, st.PID = parseLaunchctlPrint(out)
 	return st, nil
 }
 
