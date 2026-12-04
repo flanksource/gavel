@@ -545,6 +545,8 @@ func runMultiRoot(base RunOptions, groups []testGroup) (any, error) {
 	}
 	var allTree []parsers.Test
 	var streamedTree []parsers.Test
+	var skipErr error
+	ranRoots := 0
 	for _, g := range groups {
 		opts := base
 		opts.WorkDir = g.workDir
@@ -582,9 +584,16 @@ func runMultiRoot(base RunOptions, groups []testGroup) (any, error) {
 		} else {
 			result, err = runSingleRootWithUpdateOwnership(opts, false)
 		}
+		var notDetected frameworkNotDetectedError
+		if errors.As(err, &notDetected) {
+			logger.Infof("Skipping %s: %v", g.workDir, err)
+			skipErr = err
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
+		ranRoots++
 		if streamedRoot != nil {
 			streamedTree = append(streamedTree, *streamedRoot)
 			sendTestUpdate(base.Updates, append([]parsers.Test(nil), streamedTree...))
@@ -592,6 +601,9 @@ func runMultiRoot(base RunOptions, groups []testGroup) (any, error) {
 		if tests, ok := result.([]parsers.Test); ok && len(tests) > 0 {
 			allTree = append(allTree, wrapExecutionRootTree(baseWorkDir, g.workDir, tests))
 		}
+	}
+	if ranRoots == 0 && skipErr != nil {
+		return nil, skipErr
 	}
 	return allTree, nil
 }
@@ -860,6 +872,14 @@ func (o *TestOrchestrator) packageConcurrency() int {
 	return 4
 }
 
+// frameworkNotDetectedError marks a requested framework absent from one work dir.
+// A run spanning several work dirs skips such a dir unless none detects it.
+type frameworkNotDetectedError struct{ framework Framework }
+
+func (e frameworkNotDetectedError) Error() string {
+	return fmt.Sprintf("framework %q not detected in workdir", e.framework)
+}
+
 // filterFrameworks rejects unknown or undetected frameworks before execution.
 func filterFrameworks(detected map[Framework]*runners.TestOptions, requested []string) (map[Framework]*runners.TestOptions, error) {
 	kept := map[Framework]*runners.TestOptions{}
@@ -869,7 +889,7 @@ func filterFrameworks(detected map[Framework]*runners.TestOptions, requested []s
 			return nil, err
 		}
 		if detected[fw] == nil {
-			return nil, fmt.Errorf("framework %q not detected in workdir", fw)
+			return nil, frameworkNotDetectedError{framework: fw}
 		}
 		kept[fw] = detected[fw]
 	}
