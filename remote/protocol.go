@@ -87,7 +87,42 @@ type Command struct {
 // and ends the session with the child's exit code.
 const CmdShutdown = "shutdown"
 
-// Event is one NDJSON line on the `gavel-run` session's stdout.
+// DoctorCommand is the session command, `gavel-doctor <repo>`, that runs
+// `gavel doctor` on a pushed commit. The client writes one DoctorJob on its
+// stdin; the runner answers with one EventDoctor or EventError on stdout and
+// streams the child's log on stderr.
+const DoctorCommand = "gavel-doctor"
+
+// DoctorJob is the request a client writes on the `gavel-doctor` session's stdin.
+type DoctorJob struct {
+	Protocol   int      `json:"protocol"`
+	SHA        string   `json:"sha"`
+	Ref        string   `json:"ref"`
+	Fix        bool     `json:"fix,omitempty"`
+	Frameworks []string `json:"frameworks,omitempty"`
+	Linters    []string `json:"linters,omitempty"`
+}
+
+// Validate rejects a malformed sha or ref, or a selector that could be read as a flag.
+func (j DoctorJob) Validate() error {
+	if err := validateCommit(j.SHA, j.Ref); err != nil {
+		return err
+	}
+	return validateListValues(Job{Frameworks: j.Frameworks, Linters: j.Linters})
+}
+
+// validateCommit checks a job's sha and its offload ref.
+func validateCommit(sha, ref string) error {
+	switch {
+	case !shaPattern.MatchString(sha):
+		return fmt.Errorf("job sha %q: must be a full 40 or 64 character lowercase hex object id", sha)
+	case !refPattern.MatchString(ref):
+		return fmt.Errorf("job ref %q: must be %s<id> with letters, digits, '_' or '-'", ref, OffloadRefPrefix)
+	}
+	return nil
+}
+
+// Event is one NDJSON line on the `gavel-run` or `gavel-doctor` session's stdout.
 type Event struct {
 	Event string `json:"event"`
 	Port  int    `json:"port,omitempty"`
@@ -95,12 +130,15 @@ type Event struct {
 	// Encoding and Data are the result event's snapshot JSON, compressed.
 	Encoding string `json:"encoding,omitempty"`
 	Data     []byte `json:"data,omitempty"`
-	Error    string `json:"error,omitempty"`
+	// Report is the doctor event's `gavel doctor` report JSON.
+	Report json.RawMessage `json:"report,omitempty"`
+	Error  string          `json:"error,omitempty"`
 }
 
 const (
 	EventUI     = "ui"
 	EventResult = "result"
+	EventDoctor = "doctor"
 	EventError  = "error"
 )
 
@@ -133,13 +171,13 @@ var (
 // malformed sha or ref, a selector for the other kind, or a value that could
 // be read as a flag.
 func (j Job) Validate() error {
-	switch {
-	case j.Kind != KindTest && j.Kind != KindLint:
+	if j.Kind != KindTest && j.Kind != KindLint {
 		return fmt.Errorf("job kind %q: must be %q or %q", j.Kind, KindTest, KindLint)
-	case !shaPattern.MatchString(j.SHA):
-		return fmt.Errorf("job sha %q: must be a full 40 or 64 character lowercase hex object id", j.SHA)
-	case !refPattern.MatchString(j.Ref):
-		return fmt.Errorf("job ref %q: must be %s<id> with letters, digits, '_' or '-'", j.Ref, OffloadRefPrefix)
+	}
+	if err := validateCommit(j.SHA, j.Ref); err != nil {
+		return err
+	}
+	switch {
 	case j.Kind == KindTest && len(j.Linters) > 0:
 		return fmt.Errorf("test job lists linters %v: send them as a lint job", j.Linters)
 	case j.Kind == KindLint && len(j.Frameworks) > 0:

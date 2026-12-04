@@ -111,6 +111,27 @@ func subjectsOf(opts Options) ([]subject, error) {
 	return subjects, nil
 }
 
+// The toolchain families Toolchain names.
+const (
+	ToolchainGo     = "go"
+	ToolchainNode   = "node"
+	ToolchainPython = "python"
+)
+
+// Toolchain is the family whose toolchain `deps use` provisions for a
+// framework or linter, by its canonical name, or "" when it needs none.
+func Toolchain(name string) string {
+	switch {
+	case slices.Contains(goFamily, name):
+		return ToolchainGo
+	case slices.Contains(nodeFamily, name):
+		return ToolchainNode
+	case slices.Contains(pythonFamily, name):
+		return ToolchainPython
+	}
+	return ""
+}
+
 func inFamily(name string, families ...[]string) bool {
 	for _, family := range families {
 		if slices.Contains(family, name) {

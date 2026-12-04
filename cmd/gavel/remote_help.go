@@ -73,7 +73,10 @@ gavel test --no-remote             # run everything locally
 
 # Keep it current and check it
 gavel remote update builder
-gavel remote status`
+gavel remote status
+
+# Check it can run this checkout's frameworks and linters, provisioning what it can
+gavel remote doctor builder --fix`
 
 func (RemoteAddOptions) Help() api.Textable {
 	doc := clicky.Text("Install gavel on ").Append("<[user@]host[:sshport]>", remoteHelpValue).

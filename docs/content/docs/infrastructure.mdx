@@ -41,6 +41,7 @@ remote:
 gavel remote add builder me@builder.lan   # set up a runner named builder
 gavel remote update builder               # ship a new gavel to it
 gavel remote status                       # handshake with every configured runner
+gavel remote doctor builder --fix         # check (and provision) its toolchains and linters
 gavel remote rm builder --uninstall       # remove the service and the config entry
 ```
 
@@ -114,6 +115,13 @@ By default the service is user-level with its data in `~/.gavel`: LaunchAgent `c
 `gavel remote update <name>` runs the same converge pipeline as `add` on a configured runner, by default with only the `binary`, `install` and `config` steps; `authorize` and `host-key` run only when selected with `--only`. It rebuilds or downloads the binary and uploads it only when its sha256 differs from the runner's installed gavel, then passes `--restart` to `gavel ssh install` so the service restarts onto it. An identical binary is not uploaded, and the service is restarted only when its file changed or it is not running. When nothing changed the runner is reported as already up to date. Otherwise it reports the runner's version, commit and build date before and after, and when the binary was replaced it fails if the runner still reports the old commit and build date, since that means the service did not restart onto it. The `config` step compares `remote.runners.<name>` in `~/.gavel.yaml` with the configured runner. The bootstrap target is the runner url's user and host plus `--ssh-port`. It takes `--ssh-port` (bootstrap ssh port, default `22`), `--ssh-config`, `--system`, `--binary`, `--version`, `--only`, `--skip` and `--dry-run`, with the same meaning as for `add`.
 
 `gavel remote status [name]` handshakes with each configured runner, or just the named one, and shows a table of each runner's status, version, commit, build date, protocol, OS and architecture, then each runner's url with the fix to run or the handshake error. The status is one of `match`, `version-mismatch`, `protocol-mismatch` (run `gavel remote update <name>`), `not-authorized` (the runner refused this client's key) or `unreachable`. `--format json` prints the same fields.
+
+`gavel remote doctor [name]` checks whether each configured runner, or just the named one, can run this checkout's test frameworks and linters. It snapshots the working tree and pushes it to an offload ref, as an offloaded run does, then opens a `gavel-doctor` SSH session. The runner checks the commit out into a temporary directory, runs `gavel doctor` there, and sends the report back as JSON. The runner's log streams to stderr. `gavel doctor` runs the same checks on this host. Both detect the frameworks and linters the way `gavel test` and `gavel lint` do, then report:
+
+- **toolchains**: `git` (it fails when git is older than the release Gavel recommends), plus whatever the detected frameworks and linters need. Go frameworks, golangci-lint and uir need `go`. Node frameworks and node linters need `node` and the package manager each lockfile pins (`pnpm`, `yarn`, `bun` or `npm`). ruff and pyright need `uv` and `python3`. Each row shows the version, the path and what needs it.
+- **linters**: the executable each linter resolves to in each project root, exactly as a lint run resolves it, or why none was found.
+
+`--fix` first runs the steps `gavel test|lint --prepare` runs: `deps use`, frozen-lockfile node installs, playwright browsers and `go generate`. It then installs linters that install on demand (golangci-lint when a config file is present) and checks again. A check that was missing before and passes now is reported as `fixed`. `--framework` and `--linters` narrow what is checked. The command exits non-zero while any check is `missing` or `failed`; a missing tool's row says whether `--fix` provisions it or it must be installed on the host. A runner older than the client answers `gavel-doctor` with `unsupported command`; run `gavel remote update <name>` first. `--format json` prints the reports.
 
 `gavel remote rm <name>` removes `remote.runners.<name>` from `~/.gavel.yaml`, keeping its comments. With `--uninstall` it first stops and removes the runner's service over ssh; a failed uninstall keeps the config so you can retry. It takes `--ssh-port`, `--ssh-config`, `--system` and `--dry-run`.
 

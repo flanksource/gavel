@@ -116,7 +116,7 @@ func HandleRun(sess ssh.Session, repoPath string, opts Options) int {
 		return runFailed(events, err)
 	}
 	bareRepo := filepath.Join(opts.RepoDir, repoPath+".git")
-	if err := verifyOffloadRef(bareRepo, job); err != nil {
+	if err := verifyOffloadRef(bareRepo, job.Ref, job.SHA); err != nil {
 		return runFailed(events, err)
 	}
 	defer deleteOffloadRef(sess.Stderr(), bareRepo, job.Ref)
@@ -127,7 +127,7 @@ func HandleRun(sess ssh.Session, repoPath string, opts Options) int {
 	}
 	defer removeRunDir(sess.Stderr(), tmp)
 	in := runJobInput{sess: sess, events: events, commands: commands, job: job, src: filepath.Join(tmp, "src"), opts: opts}
-	if err := checkoutJob(bareRepo, in.src, job); err != nil {
+	if err := checkoutJob(bareRepo, in.src, job.Ref, job.SHA); err != nil {
 		return runFailed(events, err)
 	}
 	if len(job.Failed) > 0 {
@@ -315,25 +315,25 @@ func runFailed(events *json.Encoder, err error) int {
 	return 1
 }
 
-// verifyOffloadRef checks the bare repository exists and job.Ref points at job.SHA.
-func verifyOffloadRef(bareRepo string, job remote.Job) error {
-	out, err := exec.Command("git", "--git-dir", bareRepo, "rev-parse", "--verify", "--quiet", job.Ref).Output()
+// verifyOffloadRef checks the bare repository exists and ref points at sha.
+func verifyOffloadRef(bareRepo, ref, sha string) error {
+	out, err := exec.Command("git", "--git-dir", bareRepo, "rev-parse", "--verify", "--quiet", ref).Output()
 	if err != nil {
-		return fmt.Errorf("ref %s not found in %s: push it before gavel-run", job.Ref, filepath.Base(bareRepo))
+		return fmt.Errorf("ref %s not found in %s: push it first", ref, filepath.Base(bareRepo))
 	}
-	if got := strings.TrimSpace(string(out)); got != job.SHA {
-		return fmt.Errorf("ref %s points at %s, not the job's sha %s", job.Ref, got, job.SHA)
+	if got := strings.TrimSpace(string(out)); got != sha {
+		return fmt.Errorf("ref %s points at %s, not the job's sha %s", ref, got, sha)
 	}
 	return nil
 }
 
 // checkoutJob fetches the offload ref into a fresh repository at src and
 // detaches it at the job's sha. A plain clone would not fetch refs/gavel/*.
-func checkoutJob(bareRepo, src string, job remote.Job) error {
+func checkoutJob(bareRepo, src, ref, sha string) error {
 	for _, args := range [][]string{
 		{"init", "--quiet", src},
-		{"-C", src, "fetch", "--quiet", "--no-tags", bareRepo, job.Ref},
-		{"-C", src, "checkout", "--quiet", "--detach", job.SHA},
+		{"-C", src, "fetch", "--quiet", "--no-tags", bareRepo, ref},
+		{"-C", src, "checkout", "--quiet", "--detach", sha},
 	} {
 		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
 			return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
