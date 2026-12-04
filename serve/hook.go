@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/remote"
 )
 
 // writePostReceiveHook generates the bash post-receive hook script for a
@@ -55,9 +56,28 @@ func renderHookScript(bareRepo, gavelPath string) string {
 	// main command. yq is used to extract ssh.cmd from .gavel.yaml.
 	fmt.Fprintln(&buf, `command -v yq >/dev/null || { echo "error: yq not found on $PATH (needed to parse .gavel.yaml)" >&2; exit 1; }`)
 	fmt.Fprintln(&buf)
+	fmt.Fprintln(&buf, `GAVEL_GIT_DIR=$(cd "${GIT_DIR:-.}" && pwd)`)
 	fmt.Fprintln(&buf, `while read oldrev newrev refname; do`)
 	// refs/gavel/* carry gavel-run offload commits; gavel-run runs those itself.
-	fmt.Fprintln(&buf, `  case "$refname" in refs/gavel/*) continue;; esac`)
+	// An offload push's environment option is stored beside the bare repository
+	// for gavel-run to read (offloadEnvPath); its values are never printed.
+	fmt.Fprintln(&buf, `  case "$refname" in`)
+	fmt.Fprintln(&buf, `    `+remote.OffloadRefPrefix+`*)`)
+	fmt.Fprintln(&buf, `      ID=${refname#`+remote.OffloadRefPrefix+`}`)
+	fmt.Fprintln(&buf, `      case "$ID" in ''|*[!A-Za-z0-9_-]*) continue;; esac`)
+	fmt.Fprintf(&buf, "      ENV_FILE=\"$GAVEL_GIT_DIR/%s/$ID.env.json\"\n", offloadEnvDir)
+	fmt.Fprintln(&buf, `      rm -f "$ENV_FILE"`)
+	fmt.Fprintln(&buf, `      I=0`)
+	fmt.Fprintln(&buf, `      while [ "$I" -lt "${GIT_PUSH_OPTION_COUNT:-0}" ]; do`)
+	fmt.Fprintln(&buf, `        OPT_VAR="GIT_PUSH_OPTION_$I"`)
+	fmt.Fprintln(&buf, `        OPT=${!OPT_VAR}`)
+	fmt.Fprintf(&buf, "        case \"$OPT\" in %s*) (umask 077 && mkdir -p \"${ENV_FILE%%/*}\" && printf '%%s' \"${OPT#%s}\" > \"$ENV_FILE\");; esac\n",
+		remote.EnvPushOption, remote.EnvPushOption)
+	fmt.Fprintln(&buf, `        I=$((I+1))`)
+	fmt.Fprintln(&buf, `      done`)
+	fmt.Fprintln(&buf, `      continue;;`)
+	fmt.Fprintln(&buf, `    refs/gavel/*) continue;;`)
+	fmt.Fprintln(&buf, `  esac`)
 	fmt.Fprintln(&buf, `  WORKDIR=$(mktemp -d)`)
 	fmt.Fprintln(&buf, `  trap "rm -rf $WORKDIR" EXIT`)
 	fmt.Fprintln(&buf)

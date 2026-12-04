@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 )
 
@@ -25,7 +26,7 @@ func UpsertHomeRunner(name string, r RemoteRunner) error {
 	return editHomeConfig(
 		func(data []byte) ([]byte, error) { return upsertYAMLEntry(data, runnerPath(name), r) },
 		func(cfg GavelConfig) error {
-			if got, ok := cfg.Remote.Runners[name]; !ok || got != r {
+			if got, ok := cfg.Remote.Runners[name]; !ok || !reflect.DeepEqual(got, r) {
 				return fmt.Errorf("remote runner %q reads back as %+v, want %+v", name, got, r)
 			}
 			return nil

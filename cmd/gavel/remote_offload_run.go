@@ -39,7 +39,7 @@ func (o *remoteOffload) runJob(t *clickytask.Task, j *remoteJob) (remoteJobResul
 		}()
 	}
 	snapshot, code, err := remote.Run(o.ctx, remote.RunOptions{
-		Runner: j.config, Name: j.runner, ClientVersion: version, GitRoot: o.gitRoot, Job: j.job, Stderr: log, OnUI: onUI,
+		Runner: j.config, Name: j.runner, ClientVersion: version, GitRoot: o.gitRoot, Job: j.job, Env: j.env, Stderr: log, OnUI: onUI,
 		OnResult: func(snapshot *testui.Snapshot) error { return o.saveRemoteRun(j.runner, snapshot) },
 		OnPhase:  progress.onPhase,
 	})

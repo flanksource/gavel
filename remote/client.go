@@ -16,6 +16,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -35,7 +36,11 @@ type RunOptions struct {
 	ClientVersion string
 	GitRoot       string
 	// Job's SHA is set by the caller; an empty Ref gets a fresh offload ref.
+	// Job.EnvNames is derived from Env.
 	Job Job
+	// Env is the job's environment on the runner (verify.RemoteConfig.ResolveEnv),
+	// sent as the offload push's EnvPushOption.
+	Env map[string]string
 	// Stderr receives the remote run's human-readable log.
 	Stderr io.Writer
 	// OnUI is called once the remote UI is bound, with its URL and token.
@@ -105,6 +110,9 @@ func Run(ctx context.Context, opts RunOptions) (*testui.Snapshot, int, error) {
 		opts.Job.Ref = OffloadRefPrefix + id
 	}
 	opts.Job.Protocol = ProtocolVersion
+	if opts.Job.EnvNames, err = envNames(opts.Env); err != nil {
+		return nil, 0, fmt.Errorf("runner %s: %w", opts.Name, err)
+	}
 	if err := opts.Job.Validate(); err != nil {
 		return nil, 0, fmt.Errorf("runner %s: %w", opts.Name, err)
 	}
@@ -207,6 +215,15 @@ func parseEndpoint(runner verify.RemoteRunner) (runnerEndpoint, error) {
 	return endpoint, nil
 }
 
+// envNames are the sorted names of env, the job's EnvNames.
+func envNames(env map[string]string) ([]string, error) {
+	if len(env) == 0 {
+		return nil, nil
+	}
+	_, names, err := EncodeEnv(env)
+	return names, err
+}
+
 // pushOffloadRef pushes the job's commit to its offload ref with the system git.
 func pushOffloadRef(ctx context.Context, opts RunOptions) error {
 	sshCommand, err := gitSSHCommand(opts.Runner)
@@ -215,11 +232,49 @@ func pushOffloadRef(ctx context.Context, opts RunOptions) error {
 	}
 	cmd := exec.CommandContext(ctx, "git", "push", "--quiet", "--no-verify", "--force", opts.Runner.URL, opts.Job.SHA+":"+opts.Job.Ref)
 	cmd.Dir = opts.GitRoot
-	cmd.Env = append(os.Environ(), "GIT_SSH_COMMAND="+sshCommand)
+	if cmd.Env, err = pushEnv(os.Environ(), sshCommand, opts.Env); err != nil {
+		return err
+	}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git push %s to %s: %w: %s", opts.Job.SHA, opts.Runner.URL, err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// pushEnv is the git push's environment. A job environment goes as the
+// push.pushOption config through GIT_CONFIG_* rather than a -o argument, so
+// its values never appear in the process list; it is appended after any
+// GIT_CONFIG_* entries already in environ.
+func pushEnv(environ []string, sshCommand string, env map[string]string) ([]string, error) {
+	out := append(slices.Clone(environ), "GIT_SSH_COMMAND="+sshCommand)
+	if len(env) == 0 {
+		return out, nil
+	}
+	option, _, err := EncodeEnv(env)
+	if err != nil {
+		return nil, err
+	}
+	count := 0
+	if raw, ok := lookupEnviron(environ, "GIT_CONFIG_COUNT"); ok && raw != "" {
+		if count, err = strconv.Atoi(raw); err != nil || count < 0 {
+			return nil, fmt.Errorf("GIT_CONFIG_COUNT %q: not a count", raw)
+		}
+	}
+	return append(out,
+		fmt.Sprintf("GIT_CONFIG_KEY_%d=push.pushOption", count),
+		fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", count, option),
+		fmt.Sprintf("GIT_CONFIG_COUNT=%d", count+1),
+	), nil
+}
+
+// lookupEnviron is the last value of name in environ, as exec uses it.
+func lookupEnviron(environ []string, name string) (string, bool) {
+	for i := len(environ) - 1; i >= 0; i-- {
+		if value, ok := strings.CutPrefix(environ[i], name+"="); ok {
+			return value, true
+		}
+	}
+	return "", false
 }
 
 // gitSSHCommand is the GIT_SSH_COMMAND for the push, with strict host key

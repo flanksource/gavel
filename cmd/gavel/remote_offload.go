@@ -42,6 +42,7 @@ type remoteOffload struct {
 type remoteJob struct {
 	runner string
 	config verify.RemoteRunner
+	env    map[string]string // remote.RunOptions.Env
 	job    remote.Job
 	task   clickytask.TypedTask[remoteJobResult]
 }
@@ -97,8 +98,12 @@ func planOffload(req offloadRequest) (*remoteOffload, error) {
 	for _, a := range assignments {
 		o.frameworks = append(o.frameworks, a.Frameworks...)
 		o.linters = append(o.linters, a.Linters...)
+		env, err := req.Config.ResolveEnv(a.Runner, os.LookupEnv, os.Environ())
+		if err != nil {
+			return nil, err
+		}
 		if len(a.Frameworks) > 0 {
-			j := &remoteJob{runner: a.Runner, config: a.Config, job: req.TestJob}
+			j := &remoteJob{runner: a.Runner, config: a.Config, env: env, job: req.TestJob}
 			j.job.Kind, j.job.Frameworks, j.job.ChangedFiles = remote.KindTest, a.Frameworks, req.Changed
 			ok, err := withFailedTests(&j.job, req.Failed)
 			if err != nil {
@@ -113,7 +118,7 @@ func planOffload(req offloadRequest) (*remoteOffload, error) {
 		if len(a.Linters) > 0 {
 			job := req.LintJob
 			job.Kind, job.Linters, job.ChangedFiles = remote.KindLint, a.Linters, req.Changed
-			o.jobs = append(o.jobs, &remoteJob{runner: a.Runner, config: a.Config, job: job})
+			o.jobs = append(o.jobs, &remoteJob{runner: a.Runner, config: a.Config, env: env, job: job})
 		}
 	}
 	o.localFrameworks = subtractNames(req.Frameworks, o.frameworks)

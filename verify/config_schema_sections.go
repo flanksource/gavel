@@ -486,6 +486,16 @@ func sshSchema() map[string]any {
 	)
 }
 
+func remoteEnvSchema(desc string) map[string]any {
+	return object(desc+" Sent to the runner as one compact JSON git push option on the offload push. "+
+		"PATH, HOME, USER, SHELL, CI, GAVEL_UI_TOKEN and LD_*, DYLD_*, GIT_*, SSH_* are reserved by the runner.", map[string]any{
+		"forward": stringArray("Client environment variables forwarded by name. A trailing '*' forwards every " +
+			"variable with that prefix; an exact name must be set on the client. Appended and deduped across layers."),
+		"set": mapObject("Variables set to literal values on the runner. A name may not be both forwarded and set; "+
+			"merged by key across layers.", map[string]any{"type": "string"}),
+	})
+}
+
 func remoteSchema() map[string]any {
 	runner := object("A `gavel ssh serve` endpoint that runs offloaded frameworks and linters.", map[string]any{
 		"url": stringProp("ssh://host[:port]/<repo> or ssh://host[:port]/<owner>/<repo>. The port defaults to 22."),
@@ -494,6 +504,7 @@ func remoteSchema() map[string]any {
 		"knownHosts": stringWithDefault("known_hosts file used to verify the runner's host key.",
 			"~/.ssh/known_hosts"),
 		"uiHost": stringProp("Host used to build the remote run's UI URL. Defaults to the ssh host."),
+		"env":    remoteEnvSchema("Environment for this runner's jobs, added to remote.env; its set values win."),
 	})
 	runner["required"] = []any{"url"}
 	rule := object("Assigns the frameworks and linters it lists to a runner when its paths and when "+
@@ -511,6 +522,7 @@ func remoteSchema() map[string]any {
 	return object("Offload test frameworks and linters to remote `gavel ssh serve` runners.", map[string]any{
 		"runners": mapObject("Runners by name. A later layer naming a runner replaces it wholesale.", runner),
 		"rules":   arrayOf("Offload rules, appended across layers in layer order.", rule),
+		"env":     remoteEnvSchema("Environment for every runner's offloaded jobs."),
 	})
 }
 

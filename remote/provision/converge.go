@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -219,7 +220,11 @@ func (s *session) configStep(name string, runner *verify.RemoteRunner) step {
 		if err != nil {
 			return err
 		}
-		if found && got == *runner {
+		if found {
+			// Provisioning owns the connection fields; env is hand-written config.
+			runner.Env = got.Env
+		}
+		if found && reflect.DeepEqual(got, *runner) {
 			return res.unchanged("remote.runners." + name + " in ~/.gavel.yaml is up to date")
 		}
 		if !s.dryRun {

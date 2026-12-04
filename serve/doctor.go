@@ -30,10 +30,15 @@ func HandleDoctor(sess ssh.Session, repoPath string, opts Options) int {
 		return runFailed(events, err)
 	}
 	bareRepo := filepath.Join(opts.RepoDir, repoPath+".git")
+	defer deleteOffloadEnv(sess.Stderr(), bareRepo, job.Ref)
 	if err := verifyOffloadRef(bareRepo, job.Ref, job.SHA); err != nil {
 		return runFailed(events, err)
 	}
 	defer deleteOffloadRef(sess.Stderr(), bareRepo, job.Ref)
+	env, err := readOffloadEnv(bareRepo, job.Ref, job.EnvNames)
+	if err != nil {
+		return runFailed(events, err)
+	}
 	tmp, err := os.MkdirTemp("", "gavel-run-*")
 	if err != nil {
 		return runFailed(events, fmt.Errorf("create doctor directory: %w", err))
@@ -45,7 +50,7 @@ func HandleDoctor(sess ssh.Session, repoPath string, opts Options) int {
 	}
 	var report bytes.Buffer
 	code, err := opts.RunCommand(sess.Context(), RunCommandSpec{
-		Dir: src, Args: doctorArgs(opts, job, src), Env: os.Environ(), Stdout: &report, Stderr: sess.Stderr(),
+		Dir: src, Args: doctorArgs(opts, job, src), Env: childEnv(env), Stdout: &report, Stderr: sess.Stderr(),
 	})
 	if err != nil {
 		return runFailed(events, err)

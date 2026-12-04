@@ -128,6 +128,26 @@ var _ = Describe("Add", func() {
 		Expect(result.Steps[4].Reason).To(Equal("/home/me/.config/systemd/user/gavel-ssh.service is up to date and the service is running"))
 	})
 
+	It("keeps a runner's hand-written env when it re-saves the runner, and leaves it alone when converged", func() {
+		env := verify.RemoteEnv{Forward: []string{"NPM_TOKEN"}, Set: map[string]string{"CI_FLAG": "1"}}
+		f := newProvisionFixture(linuxSudoProbe)
+		f.arrange(runnerState{runnerHash: sameHash, authorized: true, trusted: true, configured: true, install: convergedInstall})
+		stale := f.addedRunner()
+		stale.Identity, stale.Env = "~/.ssh/old", env
+		f.store.home["builder"] = stale
+
+		_, err := f.p.Add(ctx(), addOpts(false))
+		Expect(err).NotTo(HaveOccurred())
+		want := f.addedRunner()
+		want.Env = env
+		Expect(f.store.upserted).To(Equal(map[string]verify.RemoteRunner{"builder": want}))
+
+		f.store.home["builder"], f.store.upserted = want, nil
+		_, err = f.p.Add(ctx(), addOpts(false))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.store.upserted).To(BeEmpty())
+	})
+
 	DescribeTable("acts only on the steps whose state differs",
 		func(state runnerState) {
 			f := newProvisionFixture(linuxSudoProbe)
