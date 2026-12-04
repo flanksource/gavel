@@ -1,7 +1,7 @@
 // Ported from Magic UI (MIT): https://magicui.design/docs/components/magic-card
 // Gradient mode only; the surface is night-card and the resting border night-edge.
 import { useCallback, useEffect, useRef, type PointerEvent, type ReactNode } from "react";
-import { motion, useMotionTemplate, useMotionValue } from "motion/react";
+import { LazyMotion, domAnimation, m, useMotionTemplate, useMotionValue } from "motion/react";
 import { cn } from "@/lib/utils";
 
 interface MagicCardProps {
@@ -63,37 +63,37 @@ export function MagicCard({
     };
   }, [reset]);
 
+  const borderBackground = useMotionTemplate`
+    linear-gradient(var(--color-night-card) 0 0) padding-box,
+    radial-gradient(${gradientSize}px circle at ${mouseX}px ${mouseY}px,
+      ${gradientFrom},
+      ${gradientTo},
+      var(--color-night-edge) 100%
+    ) border-box
+  `;
+  const glowBackground = useMotionTemplate`
+    radial-gradient(${gradientSize}px circle at ${mouseX}px ${mouseY}px,
+      ${gradientColor},
+      transparent 100%
+    )
+  `;
+
   return (
-    <motion.div
-      className={cn("group relative isolate overflow-hidden rounded-[inherit] border border-transparent", className)}
-      onPointerMove={handlePointerMove}
-      onPointerLeave={reset}
-      style={{
-        background: useMotionTemplate`
-          linear-gradient(var(--color-night-card) 0 0) padding-box,
-          radial-gradient(${gradientSize}px circle at ${mouseX}px ${mouseY}px,
-            ${gradientFrom},
-            ${gradientTo},
-            var(--color-night-edge) 100%
-          ) border-box
-        `,
-      }}
-    >
-      <div className="absolute inset-px z-20 rounded-[inherit] bg-night-card" />
-      <motion.div
-        suppressHydrationWarning
-        className="pointer-events-none absolute inset-px z-30 rounded-[inherit] opacity-0 transition-opacity duration-200 group-hover:opacity-100"
-        style={{
-          background: useMotionTemplate`
-            radial-gradient(${gradientSize}px circle at ${mouseX}px ${mouseY}px,
-              ${gradientColor},
-              transparent 100%
-            )
-          `,
-          opacity: gradientOpacity,
-        }}
-      />
-      <div className="relative z-40 h-full">{children}</div>
-    </motion.div>
+    <LazyMotion features={domAnimation}>
+      <m.div
+        className={cn("group relative isolate overflow-hidden rounded-[inherit] border border-transparent", className)}
+        onPointerMove={handlePointerMove}
+        onPointerLeave={reset}
+        style={{ background: borderBackground }}
+      >
+        <div className="absolute inset-px z-20 rounded-[inherit] bg-night-card" />
+        <m.div
+          suppressHydrationWarning
+          className="pointer-events-none absolute inset-px z-30 rounded-[inherit] opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+          style={{ background: glowBackground, opacity: gradientOpacity }}
+        />
+        <div className="relative z-40 h-full">{children}</div>
+      </m.div>
+    </LazyMotion>
   );
 }

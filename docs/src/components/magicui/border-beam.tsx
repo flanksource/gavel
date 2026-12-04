@@ -1,6 +1,6 @@
 // Ported from Magic UI (MIT): https://magicui.design/docs/components/border-beam
 import type { CSSProperties } from "react";
-import { motion, type MotionStyle, type Transition } from "motion/react";
+import { LazyMotion, domAnimation, m, type MotionStyle, type Transition } from "motion/react";
 import { cn } from "@/lib/utils";
 
 interface BorderBeamProps {
@@ -36,25 +36,27 @@ export function BorderBeam({
       className="pointer-events-none absolute inset-0 rounded-[inherit] border-(length:--border-beam-width) border-transparent mask-[linear-gradient(transparent,transparent),linear-gradient(#000,#000)] mask-intersect [mask-clip:padding-box,border-box]"
       style={{ "--border-beam-width": `${borderWidth}px` } as CSSProperties}
     >
-      <motion.div
-        className={cn("absolute aspect-square", "bg-linear-to-l from-(--color-from) via-(--color-to) to-transparent", className)}
-        style={
-          {
-            width: size,
-            offsetPath: `rect(0 auto auto 0 round ${size}px)`,
-            "--color-from": colorFrom,
-            "--color-to": colorTo,
-            ...style,
-          } as MotionStyle
-        }
-        initial={{ offsetDistance: `${initialOffset}%` }}
-        animate={{
-          offsetDistance: reverse
-            ? [`${100 - initialOffset}%`, `${-initialOffset}%`]
-            : [`${initialOffset}%`, `${100 + initialOffset}%`],
-        }}
-        transition={{ repeat: Infinity, ease: "linear", duration, delay: -delay, ...transition }}
-      />
+      <LazyMotion features={domAnimation}>
+        <m.div
+          className={cn("absolute aspect-square", "bg-linear-to-l from-(--color-from) via-(--color-to) to-transparent", className)}
+          style={
+            {
+              width: size,
+              offsetPath: `rect(0 auto auto 0 round ${size}px)`,
+              "--color-from": colorFrom,
+              "--color-to": colorTo,
+              ...style,
+            } as MotionStyle
+          }
+          initial={{ offsetDistance: `${initialOffset}%` }}
+          animate={{
+            offsetDistance: reverse
+              ? [`${100 - initialOffset}%`, `${-initialOffset}%`]
+              : [`${initialOffset}%`, `${100 + initialOffset}%`],
+          }}
+          transition={{ repeat: Infinity, ease: "linear", duration, delay: -delay, ...transition }}
+        />
+      </LazyMotion>
     </div>
   );
 }
