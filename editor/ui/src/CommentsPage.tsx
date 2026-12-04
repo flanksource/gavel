@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import {
   buildThreadListHandlers,
   CommentProvider,
@@ -133,7 +133,7 @@ export function CommentsView({ listings, error, filters, onFiltersChange, callba
   const projects = (listings ?? []).map(({ project }) => project);
   // FilterBar's "Clear all" clears each filter in turn within one event, so patches merge onto the latest filters.
   const latest = useRef(filters);
-  latest.current = filters;
+  useLayoutEffect(() => { latest.current = filters; }, [filters]);
   const set = (patch: Partial<CommentsFilters>) => {
     latest.current = { ...latest.current, ...patch };
     onFiltersChange(latest.current);
