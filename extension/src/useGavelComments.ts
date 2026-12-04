@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   DEFAULT_COMMENT_STATUSES,
   type CommentAuthor,
@@ -27,6 +27,11 @@ function describe(cause: unknown): string {
 
 // The event cursor only spares replaying the project's whole history on every
 // open; storage that is unavailable just means starting from the beginning.
+function listenForComments(feed: EventSourceLike, onComment: (frame: Event) => void): () => void {
+  feed.addEventListener("comment", onComment);
+  return () => feed.removeEventListener("comment", onComment);
+}
+
 function readCursor(key: string): number {
   try {
     const stored = window.localStorage.getItem(key);
@@ -83,9 +88,11 @@ export function useGavelComments(options: { client: GavelClient; page: PageRef |
   const [error, setError] = useState<string | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   const latest = useRef(stored);
-  latest.current = stored;
   const pageRef = useRef(page);
-  pageRef.current = page;
+  useLayoutEffect(() => {
+    latest.current = stored;
+    pageRef.current = page;
+  }, [stored, page]);
 
   const refresh = useCallback(async () => {
     const current = pageRef.current;
@@ -116,24 +123,27 @@ export function useGavelComments(options: { client: GavelClient; page: PageRef |
     let refreshTimer: number | undefined;
     let reconnectTimer: number | undefined;
     let feed: EventSourceLike | undefined;
+    let unlisten: (() => void) | undefined;
+    const onComment = (frame: Event) => {
+      try {
+        after = parseEvent((frame as MessageEvent<string>).data).sequence;
+      } catch (cause) {
+        setStreamError(`Live updates stopped: ${describe(cause)}`);
+        return;
+      }
+      writeCursor(cursorKey, after);
+      window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => void refresh(), REFRESH_DEBOUNCE_MS);
+    };
     const open = () => {
       const current = streams(client.eventsUrl(after));
       feed = current;
       current.onopen = () => setStreamError(null);
-      current.addEventListener("comment", frame => {
-        try {
-          after = parseEvent((frame as MessageEvent<string>).data).sequence;
-        } catch (cause) {
-          setStreamError(`Live updates stopped: ${describe(cause)}`);
-          return;
-        }
-        writeCursor(cursorKey, after);
-        window.clearTimeout(refreshTimer);
-        refreshTimer = window.setTimeout(() => void refresh(), REFRESH_DEBOUNCE_MS);
-      });
+      unlisten = listenForComments(current, onComment);
       current.onerror = frame => {
         if (feed !== current) return;
         setStreamError(`Live updates stopped: ${frame instanceof ErrorEvent && frame.message ? frame.message : "the connection to gavel dropped"}; reconnecting`);
+        unlisten?.();
         current.close();
         feed = undefined;
         reconnectTimer = window.setTimeout(open, RECONNECT_MS);
@@ -141,6 +151,7 @@ export function useGavelComments(options: { client: GavelClient; page: PageRef |
     };
     open();
     return () => {
+      unlisten?.();
       feed?.close();
       feed = undefined;
       window.clearTimeout(refreshTimer);
