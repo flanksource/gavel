@@ -4,6 +4,9 @@
 FROM golang:1.27.4-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
+# go.mod replaces these modules with directories of the repository, whose go.mod download reads.
+COPY sdk/go.mod sdk/
+COPY third_party/jsonschema/go.mod third_party/jsonschema/
 RUN go mod download
 COPY . .
 # The UI bundles gavel embeds are committed, so no Node build is needed here.
