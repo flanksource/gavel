@@ -137,8 +137,10 @@ var _ = Describe("Add --dry-run", func() {
 		ssh := "ssh -o BatchMode=yes me@builder.lan "
 		notChecked := " (not checked: the runner has no gavel at " + userBin + " yet)"
 		Expect(result.Steps).To(Equal([]StepResult{
+			{Step: StepBuild, Title: "build gavel for the runner", State: StateChanged,
+				Reason:   "build " + filepath.Join(f.root, ".bin", "gavel_linux_amd64") + " for linux/amd64",
+				Commands: []string{"make -C " + f.root + " build-cross GOOS=linux GOARCH=amd64"}},
 			{Step: StepBinary, Title: "upload gavel to me@builder.lan", State: StateChanged, Reason: "the runner has no gavel at " + userBin, Commands: []string{
-				"make -C " + f.root + " build-cross GOOS=linux GOARCH=amd64",
 				ssh + "mkdir -p /home/me/.gavel/bin",
 				"scp -o BatchMode=yes " + filepath.Join(f.root, ".bin", "gavel_linux_amd64") + " me@builder.lan:/home/me/.gavel/bin/gavel.new",
 				ssh + "/home/me/.gavel/bin/gavel.new version",
@@ -162,7 +164,7 @@ var _ = Describe("Add --dry-run", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(f.runner.calls).To(HaveLen(3))
-		for _, step := range result.Steps[1:4] {
+		for _, step := range result.Steps[2:5] {
 			Expect(step.Reason).To(HaveSuffix("(not checked: the runner is unreachable: probe me@builder.lan: ssh: connect to host builder.lan port 22: Connection refused)"))
 		}
 		Expect(result.Steps[0].Commands[0]).To(Equal("make -C " + f.root + " build-cross 'GOOS=<os>' 'GOARCH=<arch>'"))

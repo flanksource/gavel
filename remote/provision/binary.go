@@ -58,6 +58,8 @@ type Binary struct {
 	Source string `json:"source"`
 	Tag    string `json:"tag,omitempty"` // the release tag, for SourceRelease
 	URL    string `json:"url,omitempty"` // the release asset URL, for SourceRelease
+	// Cached is a release already downloaded by an earlier run.
+	Cached bool `json:"cached,omitempty"`
 }
 
 // Obtain returns the gavel binary for platform: --binary, else a cross-build
@@ -157,6 +159,7 @@ func downloadRelease(ctx context.Context, tag string, platform Platform, opts Bi
 		return bin, nil
 	}
 	if _, err := os.Stat(bin.Path); err == nil {
+		bin.Cached = true
 		return bin, nil
 	}
 	opts.Task.SetDescription("download checksums.txt")

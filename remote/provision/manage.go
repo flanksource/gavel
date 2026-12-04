@@ -104,7 +104,8 @@ func (p *Provisioner) Update(ctx context.Context, opts UpdateOptions) (*UpdateRe
 	err = s.run(ctx, fmt.Sprintf("remote update %s (%s)", opts.Name, bootstrap.Target), []step{
 		s.currentBuildStep(opts.Name, opts.Runner, result),
 		s.probeStep(),
-		s.binaryStep(opts.Binary),
+		s.buildStep(opts.Binary),
+		s.binaryStep(),
 		s.authorizeStep(key),
 		s.hostKeyStep(bootstrap.Target.Host, port, expandHome(p.LocalHome, opts.Runner.KnownHosts)),
 		s.installStep(port),

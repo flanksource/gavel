@@ -72,25 +72,36 @@ func (s *session) localSHA256() (string, error) {
 	return fileSHA256(s.binary.Path)
 }
 
-func (s *session) obtain(ctx context.Context, opts BinaryOptions) error {
-	opts.WorkDir, opts.CacheDir, opts.BaseURL = s.p.WorkDir, filepath.Join(s.p.LocalHome, ".cache", "gavel", "runner-bin"), s.p.BaseURL
-	opts.LocalVersion, opts.HTTPClient, opts.Runner, opts.DryRun = s.p.LocalVersion, s.p.HTTPClient, s.ssh.Runner, s.dryRun
-	opts.Task = s.task
-	binary, err := Obtain(ctx, s.platform, opts)
-	if err != nil {
-		return err
-	}
-	s.binary = binary
-	return nil
-}
-
-// binaryStep obtains gavel for the runner and uploads it only when the
-// runner's installed gavel is not byte-identical.
-func (s *session) binaryStep(opts BinaryOptions) step {
-	return step{name: StepBinary, title: "upload gavel to " + s.ssh.Target.String(), run: func(ctx context.Context, res *StepResult) error {
-		if err := s.obtain(ctx, opts); err != nil {
+// buildStep obtains the gavel binary for the runner's platform: --binary as
+// is, a cross-build of the gavel checkout, or the release download. It runs
+// whenever the binary step does, which uploads what it obtained.
+func (s *session) buildStep(opts BinaryOptions) step {
+	return step{name: StepBuild, title: "build gavel for the runner", run: func(ctx context.Context, res *StepResult) error {
+		opts.WorkDir, opts.CacheDir, opts.BaseURL = s.p.WorkDir, filepath.Join(s.p.LocalHome, ".cache", "gavel", "runner-bin"), s.p.BaseURL
+		opts.LocalVersion, opts.HTTPClient, opts.Runner, opts.DryRun = s.p.LocalVersion, s.p.HTTPClient, s.ssh.Runner, s.dryRun
+		opts.Task = s.task
+		binary, err := Obtain(ctx, s.platform, opts)
+		if err != nil {
 			return err
 		}
+		s.binary = binary
+		platform := s.platform.OS + "/" + s.platform.Arch
+		switch {
+		case binary.Source == SourceFlag:
+			return res.unchanged("using --binary " + binary.Path)
+		case binary.Source == SourceRelease && binary.Cached:
+			return res.unchanged("release " + binary.Tag + " for " + platform + " is cached at " + binary.Path)
+		case binary.Source == SourceRelease:
+			return res.changed(s.did("downloaded ", "download ") + binary.URL + " to " + binary.Path)
+		}
+		return res.changed(s.did("built ", "build ") + binary.Path + " for " + platform)
+	}}
+}
+
+// binaryStep uploads the binary the build step obtained, only when the
+// runner's installed gavel is not byte-identical.
+func (s *session) binaryStep() step {
+	return step{name: StepBinary, title: "upload gavel to " + s.ssh.Target.String(), run: func(ctx context.Context, res *StepResult) error {
 		if s.unchecked != "" {
 			return s.upload(ctx, res, "upload "+s.binary.Path+s.notChecked())
 		}
