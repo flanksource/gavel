@@ -762,7 +762,8 @@ func TestHostedDashboardRefusesAnIncompleteStorageConfig(t *testing.T) {
 
 func TestHostedDashboardRemovesTheLocksOfGitsKilledWithTheLastServe(t *testing.T) {
 	dataDir := t.TempDir()
-	lock := filepath.Join(dataDir, "mirrors", uuid.NewString(), "1.git", "packed-refs.lock")
+	// A mirror is named by its repository's ID; one named by a GitHub repository ID is removed whole.
+	lock := filepath.Join(dataDir, "mirrors", uuid.NewString(), uuid.NewString()+".git", "packed-refs.lock")
 	require.NoError(t, os.MkdirAll(filepath.Dir(lock), 0o755))
 	require.NoError(t, os.WriteFile(lock, nil, 0o644))
 
