@@ -67,7 +67,8 @@ func (d *defaultSteps) goGenerate() ([]phased, error) {
 	return steps, nil
 }
 
-// nodeInstalls installs each lockfile under workDir exactly as it pins.
+// nodeInstalls installs each yarn and bun lockfile under workDir exactly as it
+// pins; the toolchain step's `deps use` installs the npm and pnpm ones.
 func (d *defaultSteps) nodeInstalls() ([]phased, error) {
 	dirs, err := runners.NodeLockfileDirs(d.workDir)
 	if err != nil {
@@ -75,6 +76,9 @@ func (d *defaultSteps) nodeInstalls() ([]phased, error) {
 	}
 	var steps []phased
 	for _, dir := range dirs {
+		if depsInstalls(dir) {
+			continue
+		}
 		manager, _ := runners.DetectPackageManager(dir)
 		steps = append(steps, phased{installPhase, Step{
 			Name: "node install " + d.rel(dir), Command: strings.Join(runners.NodeInstallArgs(manager), " "),
