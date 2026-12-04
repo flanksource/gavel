@@ -45,7 +45,7 @@ type Options struct {
 	ResultFD     int                    `flag:"result-fd" hidden:"true" yaml:"-" json:"-" help:"Internal (set by gavel ssh serve): write the finished run as a zstd snapshot to this fd"`
 	UIToken      string                 `flag:"ui-token" yaml:"-" json:"-" help:"Require this token (Authorization: Bearer, ?token= or cookie) on every --ui request; defaults to $GAVEL_UI_TOKEN"`
 	NoRemote     bool                   `flag:"no-remote" yaml:"-" json:"-" help:"Run every framework and linter locally, ignoring remote rules in .gavel.yaml"`
-	Prepare      bool                   `flag:"prepare" yaml:"-" json:"-" help:"Provision toolchains with deps use, then run each linter's pre-build steps (go generate, frozen-lockfile node installs, or lint.linters.<name>.prepare) before linting; remote runners pass it"`
+	Prepare      bool                   `flag:"prepare" yaml:"-" json:"-" help:"Provision toolchains with deps use, then run the pre-build steps of every linter discovered in the work dir, selected or not (go generate, frozen-lockfile node installs, or lint.linters.<name>.prepare) before linting; remote runners pass it"`
 	Remote       string                 `flag:"remote" yaml:"-" json:"-" help:"Offload every selected framework/linter to this named remote runner"`
 	DryRun       bool                   `flag:"dry-run" yaml:"dry-run,omitempty" help:"Print the linter commands that would run without executing them"`
 	Baseline     string                 `flag:"baseline" yaml:"baseline,omitempty" help:"Path to previous results JSON; only report NEW violations not in baseline"`
