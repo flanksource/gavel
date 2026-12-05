@@ -152,7 +152,7 @@ created from the runner image. The environment is deleted once the job exits or 
     concurrent CPU and memory budgets count it beside the runs, so a sandbox that doesn't fit is
     refused and the organization's other runs wait for room around it. A used-up cumulative
     budget refuses a run in a sandbox too, but stops no sandbox: an admin deletes it.
-  - The Sandboxes page shows each sandbox's utilization over the last day, 7 days and 30 days
+  - The Sticky sandboxes page shows each sandbox's utilization over the last day, 7 days and 30 days
     (`GET /api/sticky-sandboxes/utilization`): how long its environment ran (its spans), how long
     runs used it and what share of the running time that is, and how many runs started in it. A
     run serve left running counts only as long as a run can live.
@@ -165,7 +165,7 @@ created from the runner image. The environment is deleted once the job exits or 
     (400 days). On
     gVisor the root filesystem is an overlay over the image, so it counts only what the sandbox
     wrote since its environment was created; `/tmp` is a tmpfs and counts as memory. A rebuilt
-    environment is unmeasured until its next idle turn. The Sandboxes page shows each sandbox's,
+    environment is unmeasured until its next idle turn. The Sticky sandboxes page shows each sandbox's,
     and Usage the organization's total, what its sandboxes hold now rather than over the window.
   - Needs captain's `keepEnvironment` substrate option and its actor suspend, resume and revert
     calls, and serve's identity allowed to suspend, resume and revert actors in the atespace.
@@ -180,7 +180,7 @@ created from the runner image. The environment is deleted once the job exits or 
   to: the size set for the organization, else `--substrate-cpu` and `--substrate-memory` (chart
   `sandbox.substrate.size.cpu` and `.memory`), else the base template's own. A platform admin sets
   any organization's size on the platform dashboard; an organization admin sets their own on the
-  Sandboxes page of its settings (`PUT /api/sandbox-size`), up to `--substrate-max-cpu` and
+  Sandbox size page of its settings (`PUT /api/sandbox-size`), up to `--substrate-max-cpu` and
   `--substrate-max-memory` (chart `sandbox.substrate.maxSize`; empty caps nothing), and serve
   refuses a default above them. A new size rebuilds the organization's sticky sandboxes, their
   caches empty, before their next run. A copy builds no golden snapshot, so a run starts at once from
@@ -192,7 +192,7 @@ created from the runner image. The environment is deleted once the job exits or 
   environment's template, so an organization's actual CPU and memory show under its template's
   name. Serve's identity must be allowed to get, create, list and delete actor templates in the
   atespace, which its `editor` role allows. A run whose organization can't get its template
-  fails without being recorded, saying why. Every member sees the template on the Sandboxes page,
+  fails without being recorded, saying why. Every member sees the template on the Sandbox size page,
   read-only (`GET /api/sandbox-template`): its name and UID (none until a run or sticky sandbox
   makes it; reading it makes nothing), the base template and size it was copied at, the runner
   image, and the hosts runs reach besides their model APIs (`DefaultSubstrateEgress` and
