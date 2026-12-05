@@ -4,13 +4,11 @@
 import { OrganizationProfile } from '@clerk/react';
 import { UiBoxes, UiChartBar, UiKey, UiPlug, UiServer } from '@flanksource/clicky-ui/icons';
 import { ModelKeysPanel } from './ModelKeysPanel';
-import { OrgBudgets } from './OrgBudgets';
 import { OrgSandboxSizePanel } from './OrgSandboxSize';
 import { OrgSandboxTemplatePanel } from './OrgSandboxTemplate';
-import { OwnMeasuredUsage } from './platform/MeasuredUsagePanel';
 import { ConnectionsPanel } from './settings/ConnectionsPanel';
 import { StickySandboxesPanel } from './StickySandboxes';
-import { UsagePanel } from './UsagePanel';
+import { UsageBudgets } from './usage/UsageBudgets';
 
 // settingsPath is where the page is. Clerk routes its sections below it.
 export const settingsPath = '/settings';
@@ -35,11 +33,7 @@ export function OrganizationSettings() {
           <ConnectionsPanel />
         </OrganizationProfile.Page>
         <OrganizationProfile.Page label="Usage and budgets" url="usage" labelIcon={<UiChartBar />}>
-          <div className="flex flex-col gap-6">
-            <UsagePanel />
-            <OwnMeasuredUsage />
-            <OrgBudgets />
-          </div>
+          <UsageBudgets />
         </OrganizationProfile.Page>
         <OrganizationProfile.Page label="Sandbox size" url="sandbox-size" labelIcon={<UiServer />}>
           <div className="flex flex-col gap-6">
