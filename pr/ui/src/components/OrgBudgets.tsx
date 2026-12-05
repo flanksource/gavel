@@ -3,11 +3,12 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
-import { UiTrash } from '@flanksource/clicky-ui/icons';
+import { UiEdit, UiTrash } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
-import { amounts, budgetName, budgetWindows as windows, errorText, resourceNames, unit, type BudgetStatus, type Kind } from './usage/format';
+import { BudgetDialog, budgetURL } from './usage/BudgetDialog';
+import { amounts, budgetName, errorText, type BudgetStatus } from './usage/format';
 import { standing } from './usage/ResourceCards';
-import { windowEnd, type Resource } from './usage/series';
+import { windowEnd } from './usage/series';
 import { utcDate } from './usage/UsageChart';
 
 export type { BudgetStatus } from './usage/format';
@@ -16,15 +17,6 @@ interface Budgets {
   budgets: BudgetStatus[];
   canEdit: boolean;
 }
-
-// Models are those a budget can name, captain's catalog and those the organization called, and,
-// for a pattern, which of them it matches.
-interface Models {
-  models: { id: string; label?: string; provider?: string; aliases?: string[]; used?: boolean }[];
-  matches: string[] | null;
-}
-
-const inputClass = 'rounded border border-border bg-background px-2 py-1 text-sm';
 
 // scope is what a budget counts: every run's CPU or memory, the sticky sandboxes' disk, or the
 // calls of every model or of those its pattern matches.
@@ -40,21 +32,6 @@ function resets(budget: BudgetStatus): string {
   if (budget.kind === 'concurrent') return 'Held, not spent';
   const end = budget.window ? windowEnd(budget.window, new Date()) : undefined;
   return end ? utcDate(end.getTime()) : 'Rolling';
-}
-
-// budgetURL is where a budget is set or removed: its model, which may hold a slash, as a parameter.
-function budgetURL(resource: Resource, kind: Kind, model?: string): string {
-  return `/api/budgets/${resource}/${kind}${model ? `?model=${encodeURIComponent(model)}` : ''}`;
-}
-
-// useModels loads the models a budget can name and, for pattern, which of them it matches.
-function useModels(pattern: string) {
-  return useQuery({
-    queryKey: queryKeys.models(pattern),
-    queryFn: ({ signal }) => fetchJSON<Models>({
-      url: pattern ? `/api/models?pattern=${encodeURIComponent(pattern)}` : '/api/models', signal, context: 'load the models a budget can name',
-    }),
-  });
 }
 
 // useBudgets loads the organization's budgets with how much of each is used.
@@ -76,10 +53,15 @@ export function OrgBudgets() {
   });
   const data = budgets.data;
   const error = budgets.error ?? remove.error;
+  // editing is the budget the dialog edits, null while it adds one, undefined while it is closed.
+  const [editing, setEditing] = useState<BudgetStatus | null | undefined>(undefined);
 
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="font-medium">Budgets</h3>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="font-medium">Budgets</h3>
+        {data?.canEdit && <Button type="button" onClick={() => setEditing(null)}>Add budget</Button>}
+      </div>
       <p className="text-xs text-muted-foreground">
         A used-up budget refuses new runs and stops the ones running, saying why. CPU and memory budgets hold back every
         run; token and model cost budgets hold back agent runs only, as only they call models. A run that would take the
@@ -116,6 +98,11 @@ export function OrgBudgets() {
                     <td className="px-3 py-3"><span className="rounded-full px-2 py-0.5 text-xs font-semibold" style={{ color: state.color }}>{state.label}</span></td>
                     <td className="px-3 py-3 text-right">
                       {data.canEdit && (
+                        <Button variant="ghost" size="icon" type="button" aria-label={`Edit the ${budgetName(budget)} budget`} onClick={() => setEditing(budget)}>
+                          <UiEdit />
+                        </Button>
+                      )}
+                      {data.canEdit && (
                         <Button
                           variant="ghost"
                           size="icon"
@@ -136,110 +123,8 @@ export function OrgBudgets() {
         </div>
       )}
       {data && !data.canEdit && <p className="text-muted-foreground">Only an organization admin can change budgets; ask one to set them.</p>}
-      {data?.canEdit && <BudgetForm />}
+      {editing !== undefined && <BudgetDialog budget={editing ?? undefined} onClose={() => setEditing(undefined)} />}
       {error && <p role="alert" className="text-destructive">{errorText(error)}</p>}
     </section>
-  );
-}
-
-function BudgetForm() {
-  const queryClient = useQueryClient();
-  const [resource, setResource] = useState<Resource>('cpu');
-  const [chosenKind, setKind] = useState<Kind>('cumulative');
-  const [amount, setAmount] = useState('');
-  const [budgetWindow, setBudgetWindow] = useState(windows[0].value);
-  const [model, setModel] = useState('');
-  // CPU and memory are held at once or spent over a window, storage only held, tokens and cost only spent.
-  const eitherKind = resource === 'cpu' || resource === 'memory';
-  const kind: Kind = eitherKind ? chosenKind : resource === 'storage' ? 'concurrent' : 'cumulative';
-  // Only model calls spend tokens and cost, so only those budgets can count some models' calls.
-  const perModel = resource === 'tokens' || resource === 'usd';
-  const set = useMutation({
-    mutationFn: () => mutationJSON<BudgetStatus>({
-      url: budgetURL(resource, kind, perModel ? model.trim() : undefined), method: 'PUT', context: 'set the budget',
-      body: kind === 'cumulative' ? { amount: Number(amount), window: budgetWindow } : { amount: Number(amount) },
-    }),
-    onSuccess: () => {
-      setAmount('');
-      return queryClient.invalidateQueries({ queryKey: queryKeys.budgets() });
-    },
-  });
-
-  return (
-    <form
-      className="flex flex-wrap items-end gap-3"
-      onSubmit={event => {
-        event.preventDefault();
-        set.mutate();
-      }}
-    >
-      <label className="flex flex-col gap-1">
-        <span>Resource</span>
-        <select className={inputClass} aria-label="Resource" value={resource} onChange={event => setResource(event.target.value as Resource)}>
-          {(Object.keys(resourceNames) as Resource[]).map(r => <option key={r} value={r}>{resourceNames[r]}</option>)}
-        </select>
-      </label>
-      {eitherKind && (
-        <label className="flex flex-col gap-1">
-          <span>Kind</span>
-          <select className={inputClass} aria-label="Kind" value={kind} onChange={event => setKind(event.target.value as Kind)}>
-            <option value="cumulative">Over a window</option>
-            <option value="concurrent">At once</option>
-          </select>
-        </label>
-      )}
-      <label className="flex flex-col gap-1">
-        <span>{`Amount (${unit(resource, kind)})`}</span>
-        <input
-          className={`${inputClass} w-32`}
-          type="number"
-          min="0"
-          step="any"
-          aria-label={`Amount (${unit(resource, kind)})`}
-          value={amount}
-          onChange={event => setAmount(event.target.value)}
-        />
-      </label>
-      {perModel && <ModelPattern pattern={model} onChange={setModel} />}
-      {kind === 'cumulative' && (
-        <label className="flex flex-col gap-1">
-          <span>Window</span>
-          <select className={inputClass} aria-label="Budget window" value={budgetWindow} onChange={event => setBudgetWindow(event.target.value)}>
-            {windows.map(w => <option key={w.value} value={w.value}>{w.label}</option>)}
-          </select>
-        </label>
-      )}
-      <Button type="submit" disabled={set.isPending || amount === ''}>Set budget</Button>
-      {set.error && <p role="alert" className="w-full text-destructive">{errorText(set.error)}</p>}
-    </form>
-  );
-}
-
-// ModelPattern is the models a token or model cost budget counts the calls of: a pattern such as
-// claude-opus-*, picked from the models a budget can name, with the ones it matches; empty is every model.
-function ModelPattern({ pattern, onChange }: { pattern: string; onChange: (pattern: string) => void }) {
-  const models = useModels('');
-  const preview = useModels(pattern.trim());
-  const matches = pattern.trim() ? preview.data?.matches : undefined;
-  return (
-    <label className="flex flex-col gap-1">
-      <span>Models</span>
-      <input
-        className={`${inputClass} w-56`}
-        aria-label="Models"
-        list="budget-models"
-        placeholder="every model, or claude-opus-*"
-        value={pattern}
-        onChange={event => onChange(event.target.value)}
-      />
-      <datalist id="budget-models">
-        {models.data?.models.map(model => <option key={model.id} value={model.id}>{model.label ?? model.id}</option>)}
-      </datalist>
-      <span className="max-w-xs text-xs text-muted-foreground">
-        {!pattern.trim() && 'Counts every model\'s calls.'}
-        {matches && matches.length > 0 && `Counts the calls of ${matches.join(', ')}.`}
-        {matches && matches.length === 0 && 'Matches no model known yet; it counts the calls of one that matches once one is made.'}
-      </span>
-    </label>
   );
 }
