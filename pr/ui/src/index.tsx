@@ -12,6 +12,7 @@ import { AuthGate } from "./components/AuthGate";
 import { PRDialogProvider } from "./components/PRDialogProvider";
 import { GitHubSetupPage } from "./components/GitHubConnect";
 import { setAuthMode } from "./query";
+import { clerkPush, clerkReplace } from "./clerkNavigation";
 import { ChatLayer, chatLayerEnabled } from "./components/ChatLayer";
 import { openEventStream } from "./eventHub";
 import { registerIconifyFallback } from "./icons/iconifyFallback";
@@ -76,7 +77,7 @@ function render(auth: AuthConfig) {
   );
   root.render(
     hosted ? (
-      <ClerkProvider publishableKey={auth.publishableKey ?? ""} afterSignOutUrl="/">
+      <ClerkProvider publishableKey={auth.publishableKey ?? ""} afterSignOutUrl="/" routerPush={clerkPush} routerReplace={clerkReplace}>
         {app}
       </ClerkProvider>
     ) : (
