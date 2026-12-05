@@ -1,9 +1,11 @@
-// Tests the organization's budgets section: each budget with how much of it is used, in its unit,
-// and an admin setting and removing budgets, which members only see.
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+// Tests the organization's budgets table: each budget with how much of it is used, in its unit, when
+// it resets and how near its limit it is, and an admin setting and removing budgets, which members only see.
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { queryTestWrapper } from './todos/queryTestWrapper';
 import { OrgBudgets, type BudgetStatus } from './OrgBudgets';
+import { windowEnd } from './usage/series';
+import { utcDate } from './usage/UsageChart';
 
 const monthlyCPU: BudgetStatus = { resource: 'cpu', kind: 'cumulative', amount: 40, window: 'now/M', used: 12.25, since: '2026-11-01T00:00:00Z' };
 const memoryAtOnce: BudgetStatus = { resource: 'memory', kind: 'concurrent', amount: 16, used: 16 };
@@ -53,13 +55,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// budgetRow is the budgets table's row for the budget named name: its scope, use, when it resets
+// and how near its limit it is.
+async function budgetRow(name: string) {
+  const row = await screen.findByRole('row', { name: new RegExp(`^${name.replace(/[*/]/g, '\\$&')}`) });
+  const [budget, used, , resets, status] = within(row).getAllByRole('cell').map(cell => cell.textContent);
+  return { budget, used, resets, status };
+}
+
 it('shows each budget\'s use in its unit, and the ones used up', async () => {
   stubServer([monthlyCPU, memoryAtOnce, monthlyUSD], false);
   render(<OrgBudgets />, { wrapper: queryTestWrapper() });
 
-  expect(await screen.findByText('CPU this month: 12.3 of 40 core-hours')).toBeTruthy();
-  expect(screen.getByText('Memory at once: 16 of 16 GiB · used up')).toBeTruthy();
-  expect(screen.getByText('Model cost in the last 30 days: $4.50 of $50.00')).toBeTruthy();
+  expect(await budgetRow('CPU this month')).toEqual({ budget: 'CPU this monthEvery run', used: '12.3 of 40 core-hours',
+    resets: utcDate(windowEnd('now/M', new Date())!.getTime()), status: 'Within budget' });
+  expect(await budgetRow('Memory at once')).toEqual({ budget: 'Memory at onceEvery run', used: '16 of 16 GiB', resets: 'Held, not spent', status: 'Used up' });
+  expect(await budgetRow('Model cost in the last 30 days')).toEqual({ budget: 'Model cost in the last 30 daysEvery model', used: '$4.50 of $50.00',
+    resets: 'Rolling', status: 'Within budget' });
   expect(screen.getByText(/Only an organization admin can change budgets/)).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Set budget' })).toBeNull();
   expect(screen.getByText(/A used-up budget refuses new runs and stops the ones running/)).toBeTruthy();
@@ -135,7 +147,7 @@ it('offers a storage budget only at once, in GiB, which refuses new sticky sandb
   const requests = stubServer([{ resource: 'storage', kind: 'concurrent', amount: 10, used: 3.5 }], true);
   render(<OrgBudgets />, { wrapper: queryTestWrapper() });
 
-  expect(await screen.findByText('Storage at once: 3.5 of 10 GiB')).toBeTruthy();
+  expect(await budgetRow('Storage at once')).toEqual({ budget: 'Storage at onceSticky sandboxes', used: '3.5 of 10 GiB', resets: 'Held, not spent', status: 'Within budget' });
   expect(screen.getByText(/A storage budget, the disk the sticky sandboxes hold, refuses only new sticky sandboxes/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Resource'), { target: { value: 'storage' } });
   expect(screen.queryByLabelText('Kind'), 'storage is held, never spent over a window').toBeNull();
@@ -160,7 +172,8 @@ it('names the models a budget counts, and removes that budget alone', async () =
   const requests = stubServer([opus], true);
   render(<OrgBudgets />, { wrapper: queryTestWrapper() });
 
-  expect(await screen.findByText('Tokens for openai/gpt-5 this month: 250 of 1,000 tokens')).toBeTruthy();
+  expect((await budgetRow('Tokens for openai/gpt-5 this month')).budget).toBe('Tokens for openai/gpt-5 this monthModels matching openai/gpt-5');
+  expect((await budgetRow('Tokens for openai/gpt-5 this month')).used).toBe('250 of 1,000 tokens');
   fireEvent.click(screen.getByRole('button', { name: 'Remove the Tokens for openai/gpt-5 this month budget' }));
   await waitFor(() => expect(requests).toContainEqual({ method: 'DELETE', url: '/api/budgets/tokens/cumulative?model=openai%2Fgpt-5', body: undefined }));
 });
