@@ -19,6 +19,11 @@ function utcDateTime(at: number): string {
   return `${utcDate(at)} ${two(date.getUTCHours())}:${two(date.getUTCMinutes())}`;
 }
 
+// lastMeasured is the latest point with a value, skipping trailing gaps.
+function lastMeasured(points: ChartPoint[]): ChartPoint | undefined {
+  return [...points].reverse().find(p => p.value !== null);
+}
+
 export interface UsageChartProps {
   title: string;
   resource: Resource;
@@ -34,7 +39,7 @@ const colors = { used: 'var(--color-primary, #2563eb)', budget: '#b91c1c' };
 
 function Chart({ resource, kind, points, budget, pace }: UsageChartProps) {
   const { Area, ComposedChart, CartesianGrid, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } = use(loadRecharts());
-  const last = points.findLast(p => p.value !== null);
+  const last = lastMeasured(points);
   // The pace line runs from the latest point to the window's end, on the same time axis.
   const paceData = pace && last ? [{ at: last.at, pace: last.value }, { at: pace.at, pace: pace.value }] : [];
   const data = [...points.map(p => ({ at: p.at, value: p.value })), ...paceData.map(p => ({ at: p.at, pace: p.pace }))]
@@ -61,7 +66,7 @@ function Chart({ resource, kind, points, budget, pace }: UsageChartProps) {
 export function UsageChart(props: UsageChartProps) {
   const { title, resource, kind, points, budget, pace } = props;
   const held = resource === 'storage';
-  const last = points.findLast(p => p.value !== null)?.value ?? 0;
+  const last = lastMeasured(points)?.value ?? 0;
   const amount = (v: number) => formatAmount(resource, kind, v);
   return (
     <figure className="flex flex-col gap-2">
