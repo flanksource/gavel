@@ -525,6 +525,9 @@ table "sandbox_runs" {
       desc   = true
     }
   }
+  index "sandbox_runs_org_started_idx" {
+    columns = [column.org_id, column.started_at]
+  }
   check "sandbox_runs_kind_valid" { expr = "kind IN ('test', 'lint', 'push-check', 'agent')" }
   check "sandbox_runs_status_valid" { expr = "status IN ('queued', 'provisioning', 'running', 'succeeded', 'failed', 'cancelled')" }
 }

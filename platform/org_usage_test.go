@@ -3,6 +3,7 @@
 package platform_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -136,4 +137,22 @@ func TestUsedModelsAreEveryModelTheOrganizationCalled(t *testing.T) {
 	models, err := platform.Store{DB: db, Issuer: issuer}.UsedModels(t.Context(), alpha)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"acme/fine-tune", "claude-sonnet-5"}, models, "by name, once each, another organization's left out")
+}
+
+func TestOrgUsageReadsOnlyTheRunsThatCanReachItsWindow(t *testing.T) {
+	db := openDB(t)
+	org := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
+	// A long history: 5000 runs over the last 50 days, of which the window can reach a handful.
+	require.NoError(t, db.Exec(`INSERT INTO sandbox_runs (id, org_id, kind, status, backend, template, cpu_millicores, memory_bytes, created_at, started_at, finished_at)
+		SELECT gen_random_uuid(), ?, 'agent', 'succeeded', 'substrate', 'gavel-org-x', 1000, 1073741824,
+			now() - i * interval '15 minutes', now() - i * interval '15 minutes', now() - i * interval '15 minutes' + interval '5 minutes'
+		FROM generate_series(1, 5000) AS i`, org).Error)
+	require.NoError(t, db.Exec(`ANALYZE sandbox_runs`).Error)
+	var plan []string
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		return tx.Raw(`EXPLAIN `+platform.OrgRunsQuery, platform.OrgRunsArgs(org, time.Now().Add(-time.Hour), time.Hour)).Scan(&plan).Error
+	}))
+	joined := strings.Join(plan, "\n")
+	assert.Contains(t, joined, "sandbox_runs_org_started_idx", "a run lasts at most the run lifetime, so only runs started since the window's start less it can count:\n%s", joined)
+	assert.Contains(t, joined, "started_at >", joined)
 }
