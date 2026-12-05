@@ -218,3 +218,23 @@ func TestRunReportsAMissingBlobStore(t *testing.T) {
 	assert.Contains(t, err.Error(), "no blob store for organization "+tenant.LocalOrgID.String())
 	assert.Equal(t, 1, countRows(t, db, `SELECT count(*) FROM job_log_caches`), "the row stays with its blob")
 }
+
+func TestRunKeepsStorageHoursAMonthAndStorageDaysOverAYear(t *testing.T) {
+	db := openRetentionDB(t)
+	now := time.Now().UTC()
+	peak := func(table string, age time.Duration) {
+		require.NoError(t, db.Exec(`INSERT INTO `+table+` (org_id, start, max_bytes) VALUES (?, ?, 1)`, tenant.LocalOrgID, now.Add(-age)).Error)
+	}
+	day := 24 * time.Hour
+	peak("org_storage_hours", 36*day)
+	peak("org_storage_hours", 34*day)
+	peak("org_storage_days", 401*day)
+	peak("org_storage_days", 399*day)
+
+	report, err := Run(context.Background(), db, Stores{}, now)
+	require.NoError(t, err)
+	assert.Equal(t, 1, report.StorageHours)
+	assert.Equal(t, 1, report.StorageDays)
+	assert.Equal(t, 1, countRows(t, db, `SELECT count(*) FROM org_storage_hours`), "hours chart windows up to a month")
+	assert.Equal(t, 1, countRows(t, db, `SELECT count(*) FROM org_storage_days`), "days chart longer windows, up to a year")
+}

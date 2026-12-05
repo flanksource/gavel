@@ -157,7 +157,12 @@ created from the runner image. The environment is deleted once the job exits or 
     runs used it and what share of the running time that is, and how many runs started in it. A
     run serve left running counts only as long as a run can live.
   - Each sandbox's disk is measured while no run uses it, when serve looks after the sandboxes
-    each minute: `df -B1 -P /` in its environment, recorded as `sticky_sandboxes.storage_bytes`. On
+    each minute and the last measurement is older than `sandbox.sticky.storage` (a property, 15
+    minutes): `df -B1 -P /` in its environment, recorded as `sticky_sandboxes.storage_bytes`. Each
+    measurement also keeps the most its organization's sandboxes held together in the UTC hour and
+    day (`org_storage_hours`, `org_storage_days`), the storage chart's history; retention deletes
+    hours after `retention.org_storage_hours` (35 days) and days after `retention.org_storage_days`
+    (400 days). On
     gVisor the root filesystem is an overlay over the image, so it counts only what the sandbox
     wrote since its environment was created; `/tmp` is a tmpfs and counts as memory. A rebuilt
     environment is unmeasured until its next idle turn. The Sandboxes page shows each sandbox's,

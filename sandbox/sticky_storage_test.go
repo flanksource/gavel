@@ -1,5 +1,6 @@
 // Tests how much disk each sticky sandbox holds: what df reports used on its environment's root
-// filesystem, measured on Maintain's idle turn, and forgotten when the environment is rebuilt.
+// filesystem, measured on Maintain's idle turn at most every StorageInterval, kept as its
+// organization's largest per hour and day, and forgotten when the environment is rebuilt.
 package sandbox
 
 import (
@@ -7,9 +8,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/flanksource/captain/pkg/substrate"
 	"github.com/flanksource/gavel/internal/logtest"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -88,4 +91,51 @@ func TestARebuiltStickySandboxIsUnmeasuredUntilItsNextIdleTurn(t *testing.T) {
 	require.NotEqual(t, sandbox.Template, got.Template, "rebuilt from the organization's template at its new size")
 	assert.Nil(t, got.StorageBytes, "the rebuilt environment's caches start empty, and it hasn't been measured since")
 	assert.Nil(t, got.StorageMeasuredAt)
+}
+
+func TestMaintainMeasuresAStickySandboxAtMostEveryStorageInterval(t *testing.T) {
+	setUsed := stubDF(t)
+	sticky, _, sandbox := stickySandboxOn(t)
+	sticky.StorageInterval = 15 * time.Minute
+	setUsed(3 << 30)
+	sticky.Maintain(t.Context())
+
+	setUsed(4 << 30)
+	sticky.Maintain(t.Context())
+	got, err := sticky.Get(t.Context(), sandbox.OrgID, sandbox.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got.StorageBytes)
+	assert.Equal(t, int64(3<<30), *got.StorageBytes, "measured less than the interval ago, so not again: an exec in every sandbox every minute doesn't scale")
+
+	require.NoError(t, sticky.DB.Exec(`UPDATE sticky_sandboxes SET storage_measured_at = now() - interval '16 minutes' WHERE id = ?`, sandbox.ID).Error)
+	sticky.Maintain(t.Context())
+	got, err = sticky.Get(t.Context(), sandbox.OrgID, sandbox.ID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(4<<30), *got.StorageBytes, "measured again once the interval has passed")
+}
+
+func TestEachMeasurementKeepsItsOrganizationsLargestStorageOfTheHourAndDay(t *testing.T) {
+	setUsed := stubDF(t)
+	sticky, _, sandbox := stickySandboxOn(t)
+	other := uuid.New()
+	require.NoError(t, sticky.DB.Exec(`INSERT INTO sticky_sandboxes (id, org_id, name, environment, status)
+		VALUES (?, ?, 'builds', ?, 'ready')`, other, sandbox.OrgID, "gavel-sandbox-"+other.String()).Error)
+	peak := func(table, unit string) int64 {
+		t.Helper()
+		var bytes int64
+		require.NoError(t, sticky.DB.Raw(`SELECT max_bytes FROM `+table+` WHERE org_id = ? AND start = date_trunc('`+unit+`', now(), 'UTC')`,
+			sandbox.OrgID).Scan(&bytes).Error)
+		return bytes
+	}
+
+	// Maintain measures both sandboxes, each reporting what the stubbed df says.
+	setUsed(5 << 30)
+	sticky.Maintain(t.Context())
+	assert.Equal(t, int64(10<<30), peak("org_storage_hours", "hour"), "the organization's sandboxes together, as last measured")
+	assert.Equal(t, int64(10<<30), peak("org_storage_days", "day"))
+
+	setUsed(2 << 30)
+	sticky.Maintain(t.Context())
+	assert.Equal(t, int64(10<<30), peak("org_storage_hours", "hour"), "the hour's largest, which an at-once budget compares with")
+	assert.Equal(t, int64(10<<30), peak("org_storage_days", "day"))
 }
