@@ -9,6 +9,7 @@ import { OrgSandboxTemplatePanel } from './OrgSandboxTemplate';
 import { OwnMeasuredUsage } from './platform/MeasuredUsagePanel';
 import { ConnectionsPanel } from './settings/ConnectionsPanel';
 import { StickySandboxesPanel } from './StickySandboxes';
+import { StickyStorage } from './usage/StickyStorage';
 import { UsageBudgets } from './usage/UsageBudgets';
 
 // settingsPath is where the page is. Clerk routes its sections below it.
@@ -46,7 +47,10 @@ export function OrganizationSettings() {
           </div>
         </OrganizationProfile.Page>
         <OrganizationProfile.Page label="Sticky sandboxes" url="sticky-sandboxes" labelIcon={<UiBoxes />}>
-          <StickySandboxesPanel />
+          <div className="flex flex-col gap-6">
+            <StickyStorage />
+            <StickySandboxesPanel />
+          </div>
         </OrganizationProfile.Page>
       </OrganizationProfile>
     </div>
