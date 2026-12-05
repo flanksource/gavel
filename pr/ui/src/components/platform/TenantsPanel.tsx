@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { fetchJSON, queryKeys } from '../../query';
 import { PanelHeading } from './PanelHeading';
 import { formatDate, formatDateTime } from './dates';
+import { figure } from '../usage/format';
 
 export interface PlatformTenant {
   id?: string;
@@ -17,6 +18,8 @@ export interface PlatformTenant {
   githubInstallations: number;
   sandboxRuns: number;
   lastRunAt?: string;
+  // storageBytes is the disk its sticky sandboxes hold now; absent for an organization only Clerk has.
+  storageBytes?: number;
   inGavel: boolean;
   clerkMembers?: number;
 }
@@ -69,7 +72,7 @@ export function TenantsPanel({ onSelect }: { onSelect?: (org: string) => void } 
         <table className="w-full border-collapse text-left text-xs">
           <thead className="text-muted-foreground">
             <tr>
-              {['Organization', 'Members (gavel of Clerk)', 'Repositories', 'GitHub installs', `Runs (${tenantWindowDays}d)`, 'Last run', 'Created', ''].map(heading => (
+              {['Organization', 'Members (gavel of Clerk)', 'Repositories', 'GitHub installs', `Runs (${tenantWindowDays}d)`, 'Last run', 'Storage', 'Created', ''].map(heading => (
                 <th key={heading} className="border-b border-border px-2 py-1.5 font-medium">{heading}</th>
               ))}
             </tr>
@@ -90,6 +93,7 @@ export function TenantsPanel({ onSelect }: { onSelect?: (org: string) => void } 
                 <td className="px-2 py-1.5">{tenant.githubInstallations}</td>
                 <td className="px-2 py-1.5">{tenant.sandboxRuns}</td>
                 <td className="px-2 py-1.5 text-muted-foreground">{tenant.lastRunAt ? formatDateTime(tenant.lastRunAt) : '—'}</td>
+                <td className="px-2 py-1.5">{tenant.storageBytes === undefined ? '—' : `${figure(tenant.storageBytes / 2 ** 30)} GiB`}</td>
                 <td className="px-2 py-1.5 text-muted-foreground">{formatDate(tenant.createdAt)}</td>
                 <td className="px-2 py-1.5 text-muted-foreground">{presence(tenant, clerkListed)}</td>
               </tr>
