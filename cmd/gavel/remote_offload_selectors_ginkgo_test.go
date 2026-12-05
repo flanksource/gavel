@@ -71,14 +71,28 @@ var _ = Describe("--result-fd", func() {
 		Expect(readResult(func(pipe *os.File) error { return emitResult(pipe, run) })).To(Equal(run))
 	})
 
-	It("writes a lint run that failed before finishing, with what completed and its error", func() {
+	It("saves and writes a lint run that failed before finishing, with what completed and its error", func() {
 		partial := []*linters.LinterResult{{Linter: "golangci-lint", Violations: []models.Violation{{File: "a.go"}}}}
-		run := lintResultOptions{Options: LintOptions{WorkDir: GinkgoT().TempDir()}, Results: partial, Started: time.Now().UTC()}
+		stateRoot := GinkgoT().TempDir()
+		options := LintOptions{WorkDir: GinkgoT().TempDir()}
+		options.Dirs.StateRoot = stateRoot
+		run := lintResultOptions{Options: options, Results: partial, Started: time.Now().UTC()}
+		const runErr = "remote:builder (ruff): host key mismatch"
 		got := readResult(func(pipe *os.File) error {
 			run.ResultPipe = pipe
-			return emitLintError(run, errors.New("remote:builder (ruff): host key mismatch"))
+			return recordLintError(run, errors.New(runErr))
 		})
-		Expect([]any{got.Error, got.Lint[0].Linter, got.Metadata.Kind}).To(Equal([]any{"remote:builder (ruff): host key mismatch", "golangci-lint", "lint"}))
+		Expect([]any{got.Error, got.Lint[0].Linter, got.Metadata.Kind}).To(Equal([]any{runErr, "golangci-lint", "lint"}))
+
+		saved, err := filepath.Glob(filepath.Join(stateRoot, ".gavel", "run-*.json"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(saved).To(HaveLen(1), "the failed run is kept as a run of its own")
+		data, err := os.ReadFile(saved[0])
+		Expect(err).NotTo(HaveOccurred())
+		var snapshot testui.Snapshot
+		Expect(json.Unmarshal(data, &snapshot)).To(Succeed())
+		Expect([]any{snapshot.Error, snapshot.Lint[0].Linter}).To(Equal([]any{runErr, "golangci-lint"}))
+		Expect(filepath.Join(stateRoot, ".gavel", "last.json")).NotTo(BeAnExistingFile(), "--failed keeps the last finished run")
 	})
 })
 

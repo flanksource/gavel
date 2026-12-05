@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestProviderNativeLifecycleIntegration(t *testing.T) {
@@ -52,12 +53,6 @@ func TestProviderNativeLifecycleIntegration(t *testing.T) {
 		RepoKey: "github.com/example/runtime-target", RootPath: targetRoot, DisplayName: "Runtime target",
 	})
 	require.NoError(t, err)
-	repoFallbackRoot := filepath.Join(t.TempDir(), "repo-fallback-primary")
-	require.NoError(t, os.MkdirAll(repoFallbackRoot, 0o755))
-	repoFallbackWorkspace, err := repository.CreateWorkspace(t.Context(), native.CreateWorkspaceInput{
-		RepoKey: "github.com/flanksource/gavel", RootPath: repoFallbackRoot, DisplayName: "Repo fallback",
-	})
-	require.NoError(t, err)
 
 	provider, err := New(t.Context(), opened.Gorm(), WorkspaceOptions{
 		Name: "Runtime source", RootPath: oldRoot, Repositories: []string{"example/runtime-source"},
@@ -72,9 +67,45 @@ func TestProviderNativeLifecycleIntegration(t *testing.T) {
 	assert.NotNil(t, provider.Repository())
 	assert.NotNil(t, provider.Captain())
 	assert.NotNil(t, provider.Coordinator())
+	t.Run("workspace resolution", func(t *testing.T) {
+		testProviderWorkspaceResolution(t, opened.Gorm(), repository)
+	})
+	t.Run("issue storage and workspace moves", func(t *testing.T) {
+		testProviderIssueStorage(t, providerIssueStorage{provider: provider, targetProvider: targetProvider, repository: repository, oldRoot: oldRoot, newRoot: newRoot})
+	})
+	t.Run("successful run without verification", func(t *testing.T) {
+		testProviderRunWithoutFixture(t, provider, repository)
+	})
+	t.Run("cancelling an active run", func(t *testing.T) {
+		testProviderCancelledRun(t, provider, repository)
+	})
+	t.Run("rendered prompt at admission", func(t *testing.T) {
+		testProviderRenderedPrompt(t, provider)
+	})
+	t.Run("concurrent admission", func(t *testing.T) {
+		testProviderConcurrentAdmission(t, provider, opened.Gorm(), oldRoot)
+	})
+	t.Run("resuming a different mode", func(t *testing.T) {
+		testProviderResumeModeMismatch(t, provider, repository)
+	})
+	t.Run("failed planning run", func(t *testing.T) {
+		testProviderFailedPlan(t, provider, repository)
+	})
+	t.Run("plan revision, approval and implementation", func(t *testing.T) {
+		testProviderPlanReview(t, provider, repository)
+	})
+}
+
+func testProviderWorkspaceResolution(t *testing.T, db *gorm.DB, repository *native.Repository) {
+	repoFallbackRoot := filepath.Join(t.TempDir(), "repo-fallback-primary")
+	require.NoError(t, os.MkdirAll(repoFallbackRoot, 0o755))
+	repoFallbackWorkspace, err := repository.CreateWorkspace(t.Context(), native.CreateWorkspaceInput{
+		RepoKey: "github.com/flanksource/gavel", RootPath: repoFallbackRoot, DisplayName: "Repo fallback",
+	})
+	require.NoError(t, err)
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	require.NoError(t, err)
-	repoFallbackProvider, err := New(t.Context(), opened.Gorm(), WorkspaceOptions{
+	repoFallbackProvider, err := New(t.Context(), db, WorkspaceOptions{
 		Name: "Repo fallback", RootPath: repoRoot, Repositories: []string{"flanksource/gavel"},
 	})
 	require.NoError(t, err, "GitHub repository identity must resolve after path lookup misses")
@@ -83,18 +114,26 @@ func TestProviderNativeLifecycleIntegration(t *testing.T) {
 	missingRoot := filepath.Join(t.TempDir(), "missing-workspace")
 	require.NoError(t, os.MkdirAll(missingRoot, 0o755))
 	var workspaceCountBefore int64
-	require.NoError(t, opened.Gorm().Table("todo_workspaces").Count(&workspaceCountBefore).Error)
-	initialized, err := New(t.Context(), opened.Gorm(), WorkspaceOptions{
+	require.NoError(t, db.Table("todo_workspaces").Count(&workspaceCountBefore).Error)
+	initialized, err := New(t.Context(), db, WorkspaceOptions{
 		Name: "Initialized", RootPath: missingRoot, Repositories: []string{"example/initialized"},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, missingRoot, initialized.Workspace().RootPath)
 	var workspaceCountAfter int64
-	require.NoError(t, opened.Gorm().Table("todo_workspaces").Count(&workspaceCountAfter).Error)
+	require.NoError(t, db.Table("todo_workspaces").Count(&workspaceCountAfter).Error)
 	assert.Equal(t, workspaceCountBefore+1, workspaceCountAfter, "opening a configured project must initialize one workspace")
+}
 
+type providerIssueStorage struct {
+	provider, targetProvider *Provider
+	repository               *native.Repository
+	oldRoot, newRoot         string
+}
+
+func testProviderIssueStorage(t *testing.T, f providerIssueStorage) {
 	body := "Description\n\n## Verification\n\n```bash\ntrue\n```\n"
-	created, err := provider.Create(t.Context(), todos.CreateRequest{
+	created, err := f.provider.Create(t.Context(), todos.CreateRequest{
 		Title: "Runtime issue", Body: body, Priority: types.PriorityHigh,
 		Status: types.StatusPending, Labels: []string{"Todos", "database", "todos"},
 	})
@@ -103,7 +142,7 @@ func TestProviderNativeLifecycleIntegration(t *testing.T) {
 	assert.Equal(t, int64(1), created.Version)
 	assert.Equal(t, []string{"database", "todos"}, created.Labels)
 
-	stored, err := repository.GetIssue(t.Context(), mustUUID(t, created.ID))
+	stored, err := f.repository.GetIssue(t.Context(), mustUUID(t, created.ID))
 	require.NoError(t, err)
 	assert.Equal(t, "Description", stored.Body)
 	assert.Equal(t, "```bash\ntrue\n```", stored.Verification)
@@ -111,19 +150,19 @@ func TestProviderNativeLifecycleIntegration(t *testing.T) {
 	assert.Equal(t, "```bash\ntrue\n```", created.VerificationMarkdown)
 
 	alias := "e2a3b8c2d0f7c9a98b400dc78e8a94a5"
-	stored, err = repository.SetAliases(t.Context(), stored.ID, stored.Version, []native.AliasInput{{
+	stored, err = f.repository.SetAliases(t.Context(), stored.ID, stored.Version, []native.AliasInput{{
 		Alias: alias, Kind: "external",
 	}}, "integration-test")
 	require.NoError(t, err)
-	created, err = provider.Get(t.Context(), alias[:8])
+	created, err = f.provider.Get(t.Context(), alias[:8])
 	require.NoError(t, err)
 	assert.Equal(t, stored.ID.String(), created.ID)
 
 	updatedBody := "Edited\n\n## Verification\n\n```bash\nmake test\n```\n"
 	versionBeforeEdit := created.Version
-	require.NoError(t, provider.Edit(t.Context(), created, todos.EditRequest{Body: &updatedBody}))
+	require.NoError(t, f.provider.Edit(t.Context(), created, todos.EditRequest{Body: &updatedBody}))
 	assert.Equal(t, versionBeforeEdit+1, created.Version, "body and verification must share one mutation")
-	stored, err = repository.GetIssue(t.Context(), mustUUID(t, created.ID))
+	stored, err = f.repository.GetIssue(t.Context(), mustUUID(t, created.ID))
 	require.NoError(t, err)
 	assert.Equal(t, "Edited", stored.Body)
 	assert.Equal(t, "```bash\nmake test\n```", stored.Verification)
@@ -132,32 +171,54 @@ func TestProviderNativeLifecycleIntegration(t *testing.T) {
 
 	versionBeforeTransient := created.Version
 	failed := types.StatusFailed
-	require.NoError(t, provider.UpdateState(t.Context(), created, todos.StateUpdate{Status: &failed}))
+	require.NoError(t, f.provider.UpdateState(t.Context(), created, todos.StateUpdate{Status: &failed}))
 	assert.Equal(t, types.StatusFailed, created.Status, "legacy executor may retain its in-memory status")
-	stored, err = repository.GetIssue(t.Context(), mustUUID(t, created.ID))
+	stored, err = f.repository.GetIssue(t.Context(), mustUUID(t, created.ID))
 	require.NoError(t, err)
 	assert.Equal(t, versionBeforeTransient, stored.Version)
 	assert.Equal(t, native.StatusOpen, stored.Status)
 	assert.Equal(t, native.ExecutionIdle, stored.ExecutionState)
 
-	created, err = provider.Get(t.Context(), alias)
+	created, err = f.provider.Get(t.Context(), alias)
 	require.NoError(t, err)
-	require.NoError(t, provider.Comment(t.Context(), created, todos.CommentRequest{Body: "Native comment"}))
+	require.NoError(t, f.provider.Comment(t.Context(), created, todos.CommentRequest{Body: "Native comment"}))
 	created.Attempts = 2
-	require.NoError(t, provider.SaveAttempt(t.Context(), created, &todos.ExecutionResult{
+	require.NoError(t, f.provider.SaveAttempt(t.Context(), created, &todos.ExecutionResult{
 		Success: true, ExecutorName: "codex", Duration: 2 * time.Second,
 		TokensUsed: 42, CostUSD: 0.25,
 		Workspace: &api.WorkspaceRecord{Commits: []api.CommitRecord{{SHA: "abc123", Message: "feat: native"}}},
 	}))
-	require.NoError(t, provider.UpdateLatestFailure(t.Context(), created, &types.TestResultInfo{
-		Command: "go test ./...", CWD: oldRoot, Output: "failed", Duration: time.Second,
+	require.NoError(t, f.provider.UpdateLatestFailure(t.Context(), created, &types.TestResultInfo{
+		Command: "go test ./...", CWD: f.oldRoot, Output: "failed", Duration: time.Second,
 	}))
 	verified := types.StatusVerified
-	require.NoError(t, provider.UpdateState(t.Context(), created, todos.StateUpdate{Status: &verified}))
-	stored, err = repository.GetIssue(t.Context(), mustUUID(t, created.ID))
+	require.NoError(t, f.provider.UpdateState(t.Context(), created, todos.StateUpdate{Status: &verified}))
+	stored, err = f.repository.GetIssue(t.Context(), mustUUID(t, created.ID))
 	require.NoError(t, err)
 	assert.Equal(t, native.StatusVerified, stored.Status)
 
+	global, cwd, err := f.provider.GlobalGet(t.Context(), alias)
+	require.NoError(t, err)
+	assert.Equal(t, created.ID, global.ID)
+	assert.Equal(t, f.newRoot, cwd, "global lookup returns the owning primary CWD")
+
+	moved, err := f.provider.MoveTo(t.Context(), created, f.targetProvider)
+	require.NoError(t, err)
+	assert.Equal(t, f.targetProvider.Workspace().ID.String(), moved.WorkspaceID)
+	assert.Equal(t, created.ID, moved.ID)
+	_, err = f.provider.Get(t.Context(), alias)
+	assert.True(t, errors.Is(err, native.ErrNotFound))
+	byAlias, err := f.targetProvider.Get(t.Context(), alias)
+	require.NoError(t, err)
+	assert.Equal(t, moved.ID, byAlias.ID)
+
+	require.NoError(t, f.targetProvider.Delete(t.Context(), byAlias))
+	stored, err = f.repository.GetIssue(t.Context(), mustUUID(t, byAlias.ID))
+	require.NoError(t, err)
+	assert.Equal(t, native.StatusCancelled, stored.Status, "delete must preserve the issue and history")
+}
+
+func testProviderRunWithoutFixture(t *testing.T, provider *Provider, repository *native.Repository) {
 	runTodo, err := provider.Create(t.Context(), todos.CreateRequest{
 		Title: "Runtime no-fixture run", Body: "Implement the runtime cutover", Status: types.StatusPending,
 	})
@@ -210,14 +271,16 @@ func TestProviderNativeLifecycleIntegration(t *testing.T) {
 	admissionSession, err = provider.Captain().GetSession(t.Context(), admissionSession.ID)
 	require.NoError(t, err)
 	assert.Equal(t, captaindb.SessionLifecycleCreated, admissionSession.LifecycleStatus)
+}
 
+func testProviderCancelledRun(t *testing.T, provider *Provider, repository *native.Repository) {
 	cancelledTodo, err := provider.Create(t.Context(), todos.CreateRequest{
 		Title: "Runtime cancelled run", Body: "Stop without recording a failure", Status: types.StatusPending,
 	})
 	require.NoError(t, err)
 	// A run still in flight when its attempt is applied cancelled — a stop no
 	// promptrun.Run is left to file — is cancelled through Captain.
-	preparation, err = runtimetest.Admit(t.Context(), provider, cancelledTodo, todos.RunPreparation{
+	preparation, err := runtimetest.Admit(t.Context(), provider, cancelledTodo, todos.RunPreparation{
 		Mode: types.ModeRun, ExecutorName: "headless-codex",
 	}, runtimetest.Started("runtime-cancelled-1"))
 	require.NoError(t, err)
@@ -240,7 +303,9 @@ func TestProviderNativeLifecycleIntegration(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, captaindb.PromptRunStateCancelled, cancelledRun.State)
 	assert.Equal(t, todos.ErrExecutionCancelled.Error(), cancelledRun.Error)
+}
 
+func testProviderRenderedPrompt(t *testing.T, provider *Provider) {
 	tracingTodo, err := provider.Create(t.Context(), todos.CreateRequest{
 		Title: "Runtime exact prompt", Body: "The issue body is not the rendered agent prompt", Status: types.StatusPending,
 	})
@@ -261,14 +326,16 @@ func TestProviderNativeLifecycleIntegration(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, exactPrompt, tracingRun.PromptMarkdown, "Captain prompt run must be populated before external dispatch")
 	assert.Equal(t, exactPrompt, tracingSession.InitialPrompt, "Captain session must retain the exact initial prompt")
+}
 
+func testProviderConcurrentAdmission(t *testing.T, provider *Provider, db *gorm.DB, oldRoot string) {
 	raceTodo, err := provider.Create(t.Context(), todos.CreateRequest{
 		Title: "Runtime admission race", Body: "Only one caller may dispatch", Status: types.StatusPending,
 	})
 	require.NoError(t, err)
 	raceA, err := provider.Get(t.Context(), raceTodo.ID)
 	require.NoError(t, err)
-	contenderProvider, err := New(t.Context(), opened.Gorm(), WorkspaceOptions{
+	contenderProvider, err := New(t.Context(), db, WorkspaceOptions{
 		Name: "Runtime source", RootPath: oldRoot, Repositories: []string{"example/runtime-source"},
 	})
 	require.NoError(t, err)
@@ -299,15 +366,17 @@ func TestProviderNativeLifecycleIntegration(t *testing.T) {
 		errors.Is(firstRaceErr, todos.ErrRunDispatchAlreadyClaimed) || errors.Is(firstRaceErr, native.ErrVersionConflict) || errors.Is(firstRaceErr, native.ErrLinkConflict),
 		errors.Is(secondRaceErr, todos.ErrRunDispatchAlreadyClaimed) || errors.Is(secondRaceErr, native.ErrVersionConflict) || errors.Is(secondRaceErr, native.ErrLinkConflict),
 	), "race errors: %v, %v", firstRaceErr, secondRaceErr)
-	raceLinks, err := repository.ListPromptRuns(t.Context(), mustUUID(t, raceTodo.ID))
+	raceLinks, err := provider.Repository().ListPromptRuns(t.Context(), mustUUID(t, raceTodo.ID))
 	require.NoError(t, err)
 	assert.Len(t, raceLinks, 1)
+}
 
+func testProviderResumeModeMismatch(t *testing.T, provider *Provider, repository *native.Repository) {
 	resumeTodo, err := provider.Create(t.Context(), todos.CreateRequest{
 		Title: "Runtime resume mode", Body: "Do not cross step kinds", Status: types.StatusPending,
 	})
 	require.NoError(t, err)
-	preparation, err = runtimetest.Admit(t.Context(), provider, resumeTodo,
+	preparation, err := runtimetest.Admit(t.Context(), provider, resumeTodo,
 		todos.RunPreparation{Mode: types.ModePlan, ExecutorName: "claude"}, runtimetest.Started(""))
 	require.NoError(t, err)
 	require.NotEmpty(t, preparation.SessionID)
@@ -321,7 +390,9 @@ func TestProviderNativeLifecycleIntegration(t *testing.T) {
 	resumeAfter, err := repository.GetIssue(t.Context(), mustUUID(t, resumeTodo.ID))
 	require.NoError(t, err)
 	assert.Equal(t, resumeBefore.ActivePromptRunID, resumeAfter.ActivePromptRunID)
+}
 
+func testProviderFailedPlan(t *testing.T, provider *Provider, repository *native.Repository) {
 	failedPlanTodo, err := provider.Create(t.Context(), todos.CreateRequest{
 		Title: "Runtime failed plan", Body: "A failed result must not become executable", Status: types.StatusPending,
 	})
@@ -330,7 +401,7 @@ func TestProviderNativeLifecycleIntegration(t *testing.T) {
 		Success: false, ExecutorName: "claude", ErrorMessage: "planning failed",
 		Plan: &types.PlanResult{Status: types.PlanNew, Content: "# Partial and invalid plan"},
 	}
-	preparation, err = runtimetest.Admit(t.Context(), provider, failedPlanTodo,
+	preparation, err := runtimetest.Admit(t.Context(), provider, failedPlanTodo,
 		todos.RunPreparation{Mode: types.ModePlan, ExecutorName: "claude"},
 		promptrun.Completed{Outcome: lifecycle.RunOutcome(failedPlanResult, false)})
 	require.NoError(t, err)
@@ -342,7 +413,9 @@ func TestProviderNativeLifecycleIntegration(t *testing.T) {
 	failedPlanLinks, err := repository.ListPlans(t.Context(), failedPlanIssue.ID)
 	require.NoError(t, err)
 	assert.Empty(t, failedPlanLinks)
+}
 
+func testProviderPlanReview(t *testing.T, provider *Provider, repository *native.Repository) {
 	planTodo, err := provider.Create(t.Context(), todos.CreateRequest{
 		Title: "Runtime plan review", Body: "Design and implement the database plan flow", Status: types.StatusPending,
 	})
@@ -353,7 +426,7 @@ func TestProviderNativeLifecycleIntegration(t *testing.T) {
 		Summary: "plan ready for review",
 		Plan:    &types.PlanResult{Status: types.PlanNew, Content: planMarkdown},
 	}
-	preparation, err = runtimetest.Admit(t.Context(), provider, planTodo, todos.RunPreparation{
+	preparation, err := runtimetest.Admit(t.Context(), provider, planTodo, todos.RunPreparation{
 		Mode: types.ModePlan, ExecutorName: "claude",
 	}, finishedRun("runtime-plan-1", planResult))
 	require.NoError(t, err)
@@ -397,8 +470,12 @@ func TestProviderNativeLifecycleIntegration(t *testing.T) {
 	assert.Equal(t, initialPlanRun.SessionID, revisedPlanRun.SessionID, "resume reuses the Captain session but creates a new prompt run")
 	require.NoError(t, provider.SaveAttempt(t.Context(), planTodo, revisedResult))
 	assert.Equal(t, types.StatusReview, planTodo.Status)
+	assertApprovedPlanImplementation(t, provider, planTodo, revisedMarkdown)
+}
 
-	planTodo, err = provider.ApprovePlan(t.Context(), planTodo, "reviewer", "looks good")
+func assertApprovedPlanImplementation(t *testing.T, provider *Provider, planTodo *types.TODO, revisedMarkdown string) {
+	t.Helper()
+	planTodo, err := provider.ApprovePlan(t.Context(), planTodo, "reviewer", "looks good")
 	require.NoError(t, err)
 	assert.Equal(t, types.StatusPending, planTodo.Status)
 	approvedPlan, err := provider.PlanMarkdown(t.Context(), planTodo, types.ModeRun)
@@ -419,12 +496,12 @@ func TestProviderNativeLifecycleIntegration(t *testing.T) {
 		Success: true, ExecutorName: "claude",
 		Summary: "implemented approved plan",
 	}
-	preparation, err = runtimetest.Admit(t.Context(), provider, planTodo, todos.RunPreparation{
+	preparation, err := runtimetest.Admit(t.Context(), provider, planTodo, todos.RunPreparation{
 		Mode: types.ModeRun, ExecutorName: "claude",
 	}, finishedRun("runtime-implement-1", implementResult))
 	require.NoError(t, err)
 	require.NotEmpty(t, preparation.SessionID)
-	currentPlanIssue, err := repository.GetIssue(t.Context(), mustUUID(t, planTodo.ID))
+	currentPlanIssue, err := provider.Repository().GetIssue(t.Context(), mustUUID(t, planTodo.ID))
 	require.NoError(t, err)
 	require.NotNil(t, currentPlanIssue.ActivePromptRunID)
 	implementationRun, err := provider.Captain().GetPromptRun(t.Context(), *currentPlanIssue.ActivePromptRunID)
@@ -437,26 +514,6 @@ func TestProviderNativeLifecycleIntegration(t *testing.T) {
 	planTodo, err = provider.RejectPlan(t.Context(), planTodo, "reviewer", "superseded")
 	require.NoError(t, err)
 	assert.Equal(t, types.StatusPending, planTodo.Status)
-
-	global, cwd, err := provider.GlobalGet(t.Context(), alias)
-	require.NoError(t, err)
-	assert.Equal(t, created.ID, global.ID)
-	assert.Equal(t, newRoot, cwd, "global lookup returns the owning primary CWD")
-
-	moved, err := provider.MoveTo(t.Context(), created, targetProvider)
-	require.NoError(t, err)
-	assert.Equal(t, targetWorkspace.ID.String(), moved.WorkspaceID)
-	assert.Equal(t, created.ID, moved.ID)
-	_, err = provider.Get(t.Context(), alias)
-	assert.True(t, errors.Is(err, native.ErrNotFound))
-	byAlias, err := targetProvider.Get(t.Context(), alias)
-	require.NoError(t, err)
-	assert.Equal(t, moved.ID, byAlias.ID)
-
-	require.NoError(t, targetProvider.Delete(t.Context(), byAlias))
-	stored, err = repository.GetIssue(t.Context(), mustUUID(t, byAlias.ID))
-	require.NoError(t, err)
-	assert.Equal(t, native.StatusCancelled, stored.Status, "delete must preserve the issue and history")
 }
 
 // codexAgent is the runtime the integration's runs are filed under.
