@@ -34,17 +34,18 @@ function resets(budget: BudgetStatus): string {
   return end ? utcDate(end.getTime()) : 'Rolling';
 }
 
-// useBudgets loads the organization's budgets with how much of each is used.
-export function useBudgets() {
+// useBudgets loads the organization's budgets with how much of each is used, from api: /api for
+// the member's own organization, or a platform org's prefix.
+export function useBudgets(api = '/api') {
   return useQuery({
-    queryKey: queryKeys.budgets(),
-    queryFn: ({ signal }) => fetchJSON<Budgets>({ url: '/api/budgets', signal, context: 'load the organization\'s budgets' }),
+    queryKey: queryKeys.budgets(api),
+    queryFn: ({ signal }) => fetchJSON<Budgets>({ url: `${api}/budgets`, signal, context: 'load the organization\'s budgets' }),
   });
 }
 
-export function OrgBudgets() {
+export function OrgBudgets({ api = '/api' }: { api?: string }) {
   const queryClient = useQueryClient();
-  const budgets = useBudgets();
+  const budgets = useBudgets(api);
   const remove = useMutation({
     mutationFn: (budget: BudgetStatus) => mutationJSON<unknown>({
       url: budgetURL(budget.resource, budget.kind, budget.model), method: 'DELETE', context: `remove the ${budgetName(budget)} budget`,

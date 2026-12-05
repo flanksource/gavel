@@ -1,5 +1,5 @@
 // One organization's view of the platform dashboard: its summary from the tenant list, its sandbox
-// size, its measured CPU and memory, and the panels that can show one organization, each with only
+// size, its usage and budgets, its measured CPU and memory, and the panels that can show one organization, each with only
 // that organization's rows.
 import { StatStrip } from '@flanksource/clicky-ui/data';
 import { CaptainHistoryPanel } from './CaptainHistoryPanel';
@@ -11,6 +11,7 @@ import { SandboxSizePanel } from './SandboxSizePanel';
 import { SandboxUsagePanel } from './SandboxUsagePanel';
 import { SubstrateInventoryPanel } from './SubstrateInventoryPanel';
 import { tenantWindowDays, useTenants } from './TenantsPanel';
+import { UsageBudgets } from '../usage/UsageBudgets';
 import { formatDateTime } from './dates';
 
 export function OrganizationView({ org, onBack }: { org: string; onBack: () => void }) {
@@ -46,6 +47,7 @@ export function OrganizationView({ org, onBack }: { org: string; onBack: () => v
         ? [
             { id: 'summary', label: tenant.name || tenant.clerkOrgId, content: summary },
             { id: 'sandbox-size', label: 'Sandbox size', content: <SandboxSizePanel org={org} /> },
+            { id: 'usage-budgets', label: 'Usage and budgets', content: <UsageBudgets api={`/api/platform/orgs/${encodeURIComponent(org)}`} /> },
             { id: 'sandbox-usage', label: 'Sandbox usage', content: <SandboxUsagePanel org={org} /> },
             { id: 'measured-usage', label: 'Measured CPU and memory', content: <MeasuredUsagePanel org={org} /> },
             { id: 'model-usage', label: 'Model usage', content: <ModelUsagePanel org={org} /> },

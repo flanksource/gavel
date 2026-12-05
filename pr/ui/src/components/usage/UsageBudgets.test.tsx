@@ -13,12 +13,14 @@ const budgets: BudgetStatus[] = [
   { resource: 'storage', kind: 'concurrent', amount: 20, used: 3 },
 ];
 
-function stubServer() {
+// stubServer answers the page's reads under api, /api for a member or a platform org's prefix.
+function stubServer(api = '/api') {
   const urls: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://gavel.test');
     urls.push(url.pathname + url.search);
-    switch (url.pathname) {
+    const path = url.pathname === '/api/me' ? url.pathname : url.pathname.startsWith(api) ? `/api${url.pathname.slice(api.length)}` : `unstubbed ${url.pathname}`;
+    switch (path) {
       case '/api/budgets': return new Response(JSON.stringify({ budgets, canEdit: false }));
       case '/api/me': return new Response(JSON.stringify({ org: { role: 'org:member' } }));
       case '/api/usage': return new Response(JSON.stringify({
@@ -65,4 +67,15 @@ it('lists the budgets, and keeps the breakdown of the month behind a disclosure'
   expect(await screen.findByRole('table', { name: 'Budgets' })).toBeTruthy();
   const breakdown = screen.getByText('Breakdown: runs, storage and tokens by kind').closest('details');
   expect(breakdown?.open).toBe(false);
+});
+
+it("shows a platform admin an organization's page from the platform's routes, which they only read", async () => {
+  const api = '/api/platform/orgs/org-1';
+  const urls = stubServer(api);
+  render(<UsageBudgets api={api} />, { wrapper: queryTestWrapper() });
+
+  expect(await screen.findByRole('heading', { name: 'CPU this month' })).toBeTruthy();
+  expect(await screen.findByRole('table', { name: 'Budgets' })).toBeTruthy();
+  expect(urls.filter(u => !u.startsWith('/api/me')).every(u => u.startsWith(api)), urls.join(', ')).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Add budget' })).toBeNull();
 });
