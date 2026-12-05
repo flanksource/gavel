@@ -7,3 +7,9 @@ const OrgRunsQuery = orgRunsQuery
 
 // OrgRunsArgs are OrgRunsQuery's arguments.
 var OrgRunsArgs = orgRunsArgs
+
+// OrgSpansSeriesQuery is the query OrgUsageSeries reads an organization's runs and sticky sandboxes with.
+const OrgSpansSeriesQuery = orgSpansSeriesQuery
+
+// EdgesArray is how OrgUsageSeries passes its bucket edges.
+var EdgesArray = edgesArray
