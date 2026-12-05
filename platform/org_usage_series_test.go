@@ -4,6 +4,7 @@
 package platform_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -152,4 +153,26 @@ func TestEachBucketHoldsTheMostStorageItsOrganizationHeldInIt(t *testing.T) {
 	assert.Equal(t, platform.Day, days.Step)
 	require.NotNil(t, days.Buckets[2].StorageBytes)
 	assert.Equal(t, 7*gib, *days.Buckets[2].StorageBytes)
+}
+
+func TestTheSeriesReadsOnlyTheRunsThatCanReachItsWindow(t *testing.T) {
+	db := openDB(t)
+	org := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
+	other := addOrg(t, db, issuer, "org_beta", "beta", "Beta")
+	// Long histories: 20000 runs each over the last 70 days, of which a day's window reaches a few hundred.
+	for _, o := range []uuid.UUID{org, other} {
+		require.NoError(t, db.Exec(`INSERT INTO sandbox_runs (id, org_id, kind, status, backend, template, cpu_millicores, memory_bytes, created_at, started_at, finished_at)
+			SELECT gen_random_uuid(), ?, 'agent', 'succeeded', 'substrate', 'gavel-org-x', 1000, 1073741824,
+				now() - i * interval '5 minutes', now() - i * interval '5 minutes', now() - i * interval '5 minutes' + interval '2 minutes'
+			FROM generate_series(1, 20000) AS i`, o).Error)
+	}
+	require.NoError(t, db.Exec(`ANALYZE sandbox_runs`).Error)
+	from, to := time.Now().Add(-24*time.Hour), time.Now()
+	args := map[string]any{"org": org, "from": from, "edges": platform.EdgesArray(platform.SeriesEdges(from, to, platform.Hour)), "lifetime": 3600.0}
+	var plan []string
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		return tx.Raw(`EXPLAIN `+platform.OrgSpansSeriesQuery, args).Scan(&plan).Error
+	}))
+	joined := strings.Join(plan, "\n")
+	assert.Contains(t, joined, "sandbox_runs_org_started_idx", "only runs started since the window's start less a run's lifetime can count:\n%s", joined)
 }
