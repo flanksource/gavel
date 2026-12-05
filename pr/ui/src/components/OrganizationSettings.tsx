@@ -6,6 +6,7 @@ import { UiBoxes, UiChartBar, UiKey, UiPlug, UiServer } from '@flanksource/click
 import { ModelKeysPanel } from './ModelKeysPanel';
 import { OrgSandboxSizePanel } from './OrgSandboxSize';
 import { OrgSandboxTemplatePanel } from './OrgSandboxTemplate';
+import { OwnMeasuredUsage } from './platform/MeasuredUsagePanel';
 import { ConnectionsPanel } from './settings/ConnectionsPanel';
 import { StickySandboxesPanel } from './StickySandboxes';
 import { UsageBudgets } from './usage/UsageBudgets';
@@ -33,7 +34,10 @@ export function OrganizationSettings() {
           <ConnectionsPanel />
         </OrganizationProfile.Page>
         <OrganizationProfile.Page label="Usage and budgets" url="usage" labelIcon={<UiChartBar />}>
-          <UsageBudgets />
+          <div className="flex flex-col gap-6">
+            <UsageBudgets />
+            <OwnMeasuredUsage />
+          </div>
         </OrganizationProfile.Page>
         <OrganizationProfile.Page label="Sandbox size" url="sandbox-size" labelIcon={<UiServer />}>
           <div className="flex flex-col gap-6">

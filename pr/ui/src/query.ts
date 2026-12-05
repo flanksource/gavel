@@ -5,9 +5,10 @@ export const queryKeys = {
   commitIdentity: () => ['commit-identity'] as const,
   modelKeys: () => ['model-keys'] as const,
   sandboxRuns: (todo?: string) => (todo ? ['sandbox-runs', todo] : ['sandbox-runs']) as readonly string[],
-  usage: (window: string) => ['usage', window] as const,
+  // api is where an organization's routes are: /api for the member's own, or a platform org's prefix.
+  usage: (window: string, api = '/api') => ['usage', window, api] as const,
   usageSeries: (url: string, query: string) => ['usage', 'series', url, query] as const,
-  budgets: () => ['budgets'] as const,
+  budgets: (api = '/api') => ['budgets', api] as const,
   models: (pattern = '') => ['models', pattern] as const,
   stickySandboxes: () => ['sticky-sandboxes'] as const,
   stickySandboxUtilization: () => ['sticky-sandboxes', 'utilization'] as const,

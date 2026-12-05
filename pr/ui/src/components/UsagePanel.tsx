@@ -48,11 +48,12 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function UsagePanel() {
+// UsagePanel reads the organization's usage from api: /api for the member's own, or a platform org's prefix.
+export function UsagePanel({ api = '/api' }: { api?: string }) {
   const [selected, setSelected] = useState(windows[0].value);
   const usage = useQuery({
-    queryKey: queryKeys.usage(selected),
-    queryFn: ({ signal }) => fetchJSON<UsageResponse>({ url: `/api/usage?window=${encodeURIComponent(selected)}`, signal, context: 'load the organization\'s usage' }),
+    queryKey: queryKeys.usage(selected, api),
+    queryFn: ({ signal }) => fetchJSON<UsageResponse>({ url: `${api}/usage?window=${encodeURIComponent(selected)}`, signal, context: 'load the organization\'s usage' }),
   });
   const data = usage.data?.usage;
 
