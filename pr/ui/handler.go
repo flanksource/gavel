@@ -705,6 +705,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sandbox-runs/{id}/log", s.handleSandboxRunLog)
 	mux.HandleFunc("GET /api/usage", s.handleUsage)
 	mux.HandleFunc("GET /api/usage/measured", s.handleMeasuredUsage)
+	mux.HandleFunc("GET /api/usage/series", s.handleUsageSeries)
 	mux.HandleFunc("GET /api/budgets", s.handleBudgetList)
 	mux.HandleFunc("PUT /api/budgets/{resource}/{kind}", s.handleBudgetSet)
 	mux.HandleFunc("DELETE /api/budgets/{resource}/{kind}", s.handleBudgetRemove)

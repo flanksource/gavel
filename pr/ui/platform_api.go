@@ -44,6 +44,9 @@ type PlatformAPI struct {
 	// Sizes are the organizations' substrate templates, whose size platform admins set; nil when
 	// serve runs without --sandbox substrate.
 	Sizes *sandbox.OrgTemplates
+	// RunLifetime is the longest a run can last, which an organization's usage counts a run left
+	// running for; zero when serve runs without a sandbox.
+	RunLifetime time.Duration
 
 	now        func() time.Time
 	clerkMu    sync.Mutex
@@ -81,6 +84,7 @@ func (p *PlatformAPI) Handler() http.Handler {
 	mux.HandleFunc("GET /api/platform/substrate/inventory", p.substrateInventory)
 	mux.HandleFunc("GET /api/platform/orgs/{id}/sandbox-size", p.sandboxSize)
 	mux.HandleFunc("GET /api/platform/orgs/{id}/measured-usage", p.orgMeasuredUsage)
+	mux.HandleFunc("GET /api/platform/orgs/{id}/usage/series", p.orgUsageSeries)
 	mux.HandleFunc("PUT /api/platform/orgs/{id}/sandbox-size", p.setSandboxSize)
 	mux.HandleFunc("DELETE /api/platform/orgs/{id}/sandbox-size", p.resetSandboxSize)
 	return platformAdminsOnly(mux)

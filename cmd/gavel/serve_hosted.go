@@ -296,6 +296,9 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 			platformAPI.Substrate = inventory
 		}
 	}
+	if dispatcher != nil {
+		platformAPI.RunLifetime = dispatcher.RunLifetime()
+	}
 	if dispatcher != nil && dispatcher.Templates != nil {
 		platformAPI.Sizes = dispatcher.Templates
 	}

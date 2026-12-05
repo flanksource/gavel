@@ -37,7 +37,7 @@ var hostedPassThrough = []string{
 	"GET /api/catalog/connection", "POST /api/catalog/connection", "GET /api/catalog/connection/{reference}",
 	"PUT /api/catalog/connection/{reference}", "DELETE /api/catalog/connection/{reference}", "GET /api/catalog/connections/dashboard",
 	"POST /api/catalog/connection/test", "POST /api/catalog/connection/resolve", "POST /api/catalog/connections/health",
-	"GET /api/sandbox-runs", "GET /api/sandbox-runs/{id}/log", "GET /api/usage", "GET /api/usage/measured",
+	"GET /api/sandbox-runs", "GET /api/sandbox-runs/{id}/log", "GET /api/usage", "GET /api/usage/measured", "GET /api/usage/series",
 	"GET /api/budgets", "PUT /api/budgets/{resource}/{kind}", "DELETE /api/budgets/{resource}/{kind}",
 	"GET /api/models",
 	"GET /api/sandbox-template",
