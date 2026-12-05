@@ -26,8 +26,9 @@ export function UserMenu() {
 }
 
 function ClerkUserMenu({ onGrabber }: { onGrabber: () => void }) {
-  // Switching organizations reloads the page (Clerk navigates to "/" without a
-  // router), which clears cached queries and reopens event streams for the new org.
+  // Switching organizations reloads the page (Clerk's navigation loads the page for
+  // anywhere outside the settings, see clerkNavigation), which clears cached queries
+  // and reopens event streams for the new org.
   return (
     <div className="flex items-center gap-2">
       <ConnectGitHubButton />
