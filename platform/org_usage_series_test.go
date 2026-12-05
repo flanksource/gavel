@@ -121,3 +121,35 @@ func TestTheSeriesSplitsUseAtItsBucketsEdgesAndAddsUpToTheWindowsUsage(t *testin
 		assert.InDelta(t, model.CostUSD, cost[model.Model], 1e-9, model.Model)
 	}
 }
+
+func TestEachBucketHoldsTheMostStorageItsOrganizationHeldInIt(t *testing.T) {
+	db := openDB(t)
+	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
+	beta := addOrg(t, db, issuer, "org_beta", "beta", "Beta")
+	gib := int64(1 << 30)
+	peak := func(table string, org uuid.UUID, start time.Time, bytes int64) {
+		require.NoError(t, db.Exec(`INSERT INTO `+table+` (org_id, start, max_bytes) VALUES (?, ?, ?)`, org, start, bytes).Error)
+	}
+	hour := time.Now().UTC().Truncate(time.Hour)
+	peak("org_storage_hours", alpha, hour.Add(-2*time.Hour), 3*gib)
+	peak("org_storage_hours", alpha, hour, 5*gib)
+	peak("org_storage_hours", beta, hour.Add(-time.Hour), 9*gib)
+	today := time.Date(hour.Year(), hour.Month(), hour.Day(), 0, 0, 0, 0, time.UTC)
+	peak("org_storage_days", alpha, today.AddDate(0, 0, -3), 7*gib)
+
+	store := platform.Store{DB: db, Issuer: issuer}
+	hours, err := store.OrgUsageSeries(t.Context(), alpha, hour.Add(-2*time.Hour-30*time.Minute), time.Now(), time.Hour)
+	require.NoError(t, err)
+	require.Len(t, hours.Buckets, 4)
+	var held []*int64
+	for _, bucket := range hours.Buckets {
+		held = append(held, bucket.StorageBytes)
+	}
+	assert.Equal(t, []*int64{nil, n(3 * gib), nil, n(5 * gib)}, held, "an hour nothing was measured in holds none, not zero")
+
+	days, err := store.OrgUsageSeries(t.Context(), alpha, today.AddDate(0, 0, -5), time.Now(), time.Hour)
+	require.NoError(t, err)
+	assert.Equal(t, platform.Day, days.Step)
+	require.NotNil(t, days.Buckets[2].StorageBytes)
+	assert.Equal(t, 7*gib, *days.Buckets[2].StorageBytes)
+}
