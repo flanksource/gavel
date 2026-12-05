@@ -96,6 +96,8 @@ func newSandboxDispatcher(ctx context.Context, opts DashboardOptions, db *gorm.D
 		dispatcher.Sources = sources
 		dispatcher.Sticky = &sandbox.StickySandboxes{
 			DB: db, Client: templates.Client, Templates: templates, Admission: dispatcher.Admission, Egress: opts.SubstrateEgress,
+			// Measuring a sandbox's disk runs df in it, so not on every idle turn of every sandbox.
+			StorageInterval: properties.Duration(15*time.Minute, "sandbox.sticky.storage"),
 			// A crash loses what a sandbox gained since its last durable snapshot.
 			SnapshotInterval: properties.Duration(6*time.Hour, "sandbox.sticky.snapshot"),
 			// Substrate kills an actor still running 30 minutes after its worker is told to shut

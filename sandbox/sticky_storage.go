@@ -1,5 +1,5 @@
 // Measures the disk each sticky sandbox holds: what df reports used on its environment's root
-// filesystem, while no run uses it.
+// filesystem, while no run uses it, and keeps its organization's largest total per hour and day.
 package sandbox
 
 import (
@@ -23,9 +23,13 @@ var diskUsedCommand = []string{"df", "-B1", "-P", "/"}
 // diskUsedTimeout bounds measuring an environment's disk, which runs one df.
 const diskUsedTimeout = time.Minute
 
-// measureStorage records the disk sandbox's environment holds, what df reports used. A failed
-// measurement keeps the last one, and is logged.
+// measureStorage records the disk sandbox's environment holds, what df reports used, unless it was
+// measured less than StorageInterval ago, and keeps its organization's largest total of the hour
+// and day. A failed measurement keeps the last one, and is logged.
 func (s *StickySandboxes) measureStorage(ctx context.Context, sandbox StickySandbox) {
+	if sandbox.StorageMeasuredAt != nil && time.Since(*sandbox.StorageMeasuredAt) < s.StorageInterval {
+		return
+	}
 	used, err := s.diskUsed(ctx, sandbox.Environment)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -36,7 +40,23 @@ func (s *StickySandboxes) measureStorage(ctx context.Context, sandbox StickySand
 	if err := s.DB.WithContext(ctx).Exec(`UPDATE sticky_sandboxes SET storage_bytes = ?, storage_measured_at = now() WHERE id = ?`,
 		used, sandbox.ID).Error; err != nil {
 		logger.Warnf("record the disk sticky sandbox %s (%s) holds: %v", sandbox.Name, sandbox.ID, err)
+		return
 	}
+	for _, peak := range []struct{ table, unit string }{{"org_storage_hours", "hour"}, {"org_storage_days", "day"}} {
+		if err := s.DB.WithContext(ctx).Exec(orgStoragePeak(peak.table, peak.unit), sandbox.OrgID).Error; err != nil {
+			logger.Warnf("record the disk organization %s's sticky sandboxes hold this %s: %v", sandbox.OrgID, peak.unit, err)
+		}
+	}
+}
+
+// orgStoragePeak keeps in table the most disk an organization's sticky sandboxes hold together, as
+// last measured, in the UTC unit (hour or day) now falls in. It writes only a new largest, so a
+// measurement that changes nothing leaves no dead row behind.
+func orgStoragePeak(table, unit string) string {
+	return `INSERT INTO ` + table + ` (org_id, start, max_bytes)
+		SELECT org_id, date_trunc('` + unit + `', now(), 'UTC'), sum(storage_bytes) FROM sticky_sandboxes
+		WHERE org_id = ? AND deleted_at IS NULL AND storage_bytes IS NOT NULL GROUP BY org_id
+		ON CONFLICT (org_id, start) DO UPDATE SET max_bytes = EXCLUDED.max_bytes WHERE ` + table + `.max_bytes < EXCLUDED.max_bytes`
 }
 
 // diskUsed is the bytes df reports used on environment's root filesystem.

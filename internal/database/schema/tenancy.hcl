@@ -750,3 +750,52 @@ table "sticky_sandbox_spans" {
     where = "ended_at IS NULL"
   }
 }
+
+# The most disk an organization's sticky sandboxes held together in each UTC hour (start),
+# as measured: the storage chart's history, kept 35 days.
+table "org_storage_hours" {
+  schema = schema.public
+  column "org_id" {
+    null = false
+    type = uuid
+  }
+  column "start" {
+    null = false
+    type = timestamptz
+  }
+  column "max_bytes" {
+    null = false
+    type = bigint
+  }
+  primary_key { columns = [column.org_id, column.start] }
+  foreign_key "org_storage_hours_org_id_fkey" {
+    columns = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete = CASCADE
+    on_update = NO_ACTION
+  }
+}
+
+# The same per UTC day, kept 400 days for longer windows.
+table "org_storage_days" {
+  schema = schema.public
+  column "org_id" {
+    null = false
+    type = uuid
+  }
+  column "start" {
+    null = false
+    type = timestamptz
+  }
+  column "max_bytes" {
+    null = false
+    type = bigint
+  }
+  primary_key { columns = [column.org_id, column.start] }
+  foreign_key "org_storage_days_org_id_fkey" {
+    columns = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete = CASCADE
+    on_update = NO_ACTION
+  }
+}

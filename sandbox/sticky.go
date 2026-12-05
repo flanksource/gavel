@@ -88,6 +88,9 @@ type StickySandboxes struct {
 	// Egress are hosts a sandbox reaches besides DefaultSubstrateEgress. It holds no model keys,
 	// so its policy injects none.
 	Egress []string
+	// StorageInterval is the least time between two measurements of a sandbox's disk; zero
+	// measures it on every idle turn.
+	StorageInterval time.Duration
 	// SnapshotInterval is how often an idle sandbox is suspended to durable storage and resumed,
 	// bounding what a crash loses; zero never.
 	SnapshotInterval time.Duration

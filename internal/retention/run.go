@@ -1,5 +1,5 @@
-// Deletes run data older than its window across every organization: job logs, test and lint
-// runs, archived trace stores, linter executions and sandbox runs, each blob before the row naming it.
+// Deletes run data older than its window across every organization: job logs, test and lint runs,
+// archived trace stores, linter executions, sandbox runs and storage peaks, each blob before the row naming it.
 package retention
 
 import (
@@ -48,14 +48,22 @@ type Report struct {
 	Traces           int
 	LinterExecutions int
 	SandboxRuns      int
+	StorageHours     int
+	StorageDays      int
 }
 
 // Run deletes everything older than its retention.<category> window, measured back from now.
 func Run(ctx context.Context, db *gorm.DB, stores Stores, now time.Time) (Report, error) {
 	var report Report
 	windows := map[string]time.Duration{}
-	for _, key := range []string{"job_logs", "test_runs", "lint_runs", "traces", "linter_executions", "sandbox_runs"} {
-		window, err := Window("retention."+key, defaultWindow)
+	defaults := map[string]time.Duration{
+		"job_logs": defaultWindow, "test_runs": defaultWindow, "lint_runs": defaultWindow, "traces": defaultWindow,
+		"linter_executions": defaultWindow, "sandbox_runs": defaultWindow,
+		// The usage chart draws a window of up to a month in hours, and longer ones, up to a year, in days.
+		"org_storage_hours": 35 * 24 * time.Hour, "org_storage_days": 400 * 24 * time.Hour,
+	}
+	for key, def := range defaults {
+		window, err := Window("retention."+key, def)
 		if err != nil {
 			return report, err
 		}
@@ -83,8 +91,14 @@ func Run(ctx context.Context, db *gorm.DB, stores Stores, now time.Time) (Report
 	if report.SandboxRuns, err = deleteSandboxRuns(ctx, db, stores, cutoff("sandbox_runs")); err != nil {
 		return report, err
 	}
-	logger.Infof("retention: deleted %d job logs, %d test runs, %d lint runs, %d trace stores, %d linter executions, %d sandbox runs",
-		report.JobLogs, report.TestRuns, report.LintRuns, report.Traces, report.LinterExecutions, report.SandboxRuns)
+	if report.StorageHours, err = deleteStoragePeaks(db, "org_storage_hours", cutoff("org_storage_hours")); err != nil {
+		return report, err
+	}
+	if report.StorageDays, err = deleteStoragePeaks(db, "org_storage_days", cutoff("org_storage_days")); err != nil {
+		return report, err
+	}
+	logger.Infof("retention: deleted %d job logs, %d test runs, %d lint runs, %d trace stores, %d linter executions, %d sandbox runs, %d storage hours, %d storage days",
+		report.JobLogs, report.TestRuns, report.LintRuns, report.Traces, report.LinterExecutions, report.SandboxRuns, report.StorageHours, report.StorageDays)
 	return report, nil
 }
 
@@ -236,6 +250,22 @@ func deleteLinterExecutions(db *gorm.DB, cutoff time.Time) (int, error) {
 		result := db.Exec(`DELETE FROM linter_executions WHERE id IN (SELECT id FROM linter_executions WHERE executed_at < ? LIMIT ?)`, cutoff, batchSize)
 		if result.Error != nil {
 			return deleted, fmt.Errorf("delete linter executions older than %s: %w", cutoff.Format(time.RFC3339), result.Error)
+		}
+		deleted += int(result.RowsAffected)
+		if result.RowsAffected < batchSize {
+			return deleted, nil
+		}
+	}
+}
+
+// deleteStoragePeaks deletes table's organization storage peaks of hours or days that started
+// before cutoff.
+func deleteStoragePeaks(db *gorm.DB, table string, cutoff time.Time) (int, error) {
+	deleted := 0
+	for {
+		result := db.Exec(`DELETE FROM `+table+` WHERE ctid IN (SELECT ctid FROM `+table+` WHERE start < ? LIMIT ?)`, cutoff, batchSize)
+		if result.Error != nil {
+			return deleted, fmt.Errorf("delete %s older than %s: %w", table, cutoff.Format(time.RFC3339), result.Error)
 		}
 		deleted += int(result.RowsAffected)
 		if result.RowsAffected < batchSize {
