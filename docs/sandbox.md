@@ -166,7 +166,8 @@ created from the runner image. The environment is deleted once the job exits or 
     gVisor the root filesystem is an overlay over the image, so it counts only what the sandbox
     wrote since its environment was created; `/tmp` is a tmpfs and counts as memory. A rebuilt
     environment is unmeasured until its next idle turn. The Sticky sandboxes page shows each sandbox's,
-    and Usage the organization's total, what its sandboxes hold now rather than over the window.
+    and above them the organization's total held now against its storage budget and charted over
+    time from the hourly and daily peaks; the Usage storage card shows the total held now.
   - Needs captain's `keepEnvironment` substrate option and its actor suspend, resume and revert
     calls, and serve's identity allowed to suspend, resume and revert actors in the atespace.
 - **Image.** Environments are created from `--substrate-template`, which is required: an image
@@ -197,8 +198,19 @@ created from the runner image. The environment is deleted once the job exits or 
   makes it; reading it makes nothing), the base template and size it was copied at, the runner
   image, and the hosts runs reach besides their model APIs (`DefaultSubstrateEgress` and
   `--substrate-egress`). A sticky sandbox still on an older template says so until it is rebuilt.
-- **Usage.** Every member sees what the organization used, this month, the last 30 days or this
-  week, on the Usage and budgets page of its profile (`GET /api/usage?window=now/M`). Its runs'
+- **Usage.** Every member sees what the organization used on the Usage and budgets page of its
+  profile. A card per resource (CPU, memory, storage, tokens, model cost) sets its use against the
+  budget that caps it (its budget over a window before one at once, never one for some models
+  only), or shows this month's use when none does; picking a card charts that resource: what it
+  came to so far over a window, the budget's own by default, or the last 7, 30 or 90 days, or a
+  custom range of UTC days. The budget is a horizontal line where it counts the window drawn
+  (storage's in any window), and for a calendar window (this month, week or day) a dashed line
+  runs at the pace so far to where it resets. Windows run in UTC, weeks from Monday, as budget
+  windows do. The chart reads `GET /api/usage/series` (`?window=` datemath, or `?from=&to=` RFC
+  3339, at most 400 days; `?model=` keeps the calls of the models a budget pattern matches): hour
+  buckets for windows up to two days, else UTC days, which add up to what the budgets count;
+  storage is the most the sticky sandboxes held in each. The month's breakdown (`GET
+  /api/usage?window=now/M`) waits behind a disclosure below the budgets. Its runs'
   CPU and memory count what each was sized at for as long as it ran, whatever it used of it:
   core-hours and GiB-hours, and the cores and GiB its runs hold now. A run serve left running when
   it stopped counts only as long as a run can live. Its model calls count their tokens by kind
@@ -209,7 +221,10 @@ created from the runner image. The environment is deleted once the job exits or 
   Its admins also see its measured CPU and memory there, sampled from substrate's Prometheus
   through Mission Control (`--mission-control-org-view`, see
   [platform-dashboard.md](platform-dashboard.md#measured-cpu-and-memory)).
-- **Budgets.** An organization admin sets its budgets on the same page (`/api/budgets`), at most
+- **Budgets.** An organization admin adds and edits its budgets on the same page, in a dialog that
+  previews the amount against what the organization used in the window or holds now and says
+  what happens once it is reached (`/api/budgets`); the budgets table shows each one's scope, use,
+  progress, when it resets and how near its limit it is. At most
   one per resource and kind; without one, nothing is capped. A cumulative budget caps what the
   organization uses in a window, such as this month (`now/M`): core-hours, GiB-hours, counted
   tokens or USD. A concurrent one caps the cores or GiB its runs hold at once. CPU and memory
@@ -222,7 +237,7 @@ created from the runner image. The environment is deleted once the job exits or 
   `/`) is a pattern matched as `collections.MatchItems` does, whatever its case: `claude*` every
   Claude model, `claude-opus-*` every Opus, and one without `*` that model alone. `GET
   /api/models` lists the models a budget can name, captain's catalog and those the organization
-  called, and with `?pattern=` which of them the pattern matches, as the budget form previews.
+  called, and with `?pattern=` which of them the pattern matches, as the budget dialog previews.
   Budgets are enforced:
   - A run is refused when a cumulative budget it counts towards is used up, or when it is bigger
     than a concurrent budget on its own. Its record fails saying why, and a project action
