@@ -92,13 +92,8 @@ func (s *Server) handleUsageSeries(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *PlatformAPI) orgUsageSeries(w http.ResponseWriter, r *http.Request) {
-	org, err := uuid.Parse(r.PathValue("id"))
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, fmt.Errorf("organization ID %q is not a UUID", r.PathValue("id")))
-		return
-	}
-	if p.RunLifetime == 0 {
-		writeJSONError(w, http.StatusNotFound, errors.New("an organization's usage counts its sandbox runs, and serve runs without a sandbox"))
+	org, ok := p.orgWithRuns(w, r)
+	if !ok {
 		return
 	}
 	serveUsageSeries(w, r, p.Store, org, p.RunLifetime)

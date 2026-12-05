@@ -84,6 +84,8 @@ func (p *PlatformAPI) Handler() http.Handler {
 	mux.HandleFunc("GET /api/platform/substrate/inventory", p.substrateInventory)
 	mux.HandleFunc("GET /api/platform/orgs/{id}/sandbox-size", p.sandboxSize)
 	mux.HandleFunc("GET /api/platform/orgs/{id}/measured-usage", p.orgMeasuredUsage)
+	mux.HandleFunc("GET /api/platform/orgs/{id}/usage", p.orgUsage)
+	mux.HandleFunc("GET /api/platform/orgs/{id}/budgets", p.orgBudgets)
 	mux.HandleFunc("GET /api/platform/orgs/{id}/usage/series", p.orgUsageSeries)
 	mux.HandleFunc("PUT /api/platform/orgs/{id}/sandbox-size", p.setSandboxSize)
 	mux.HandleFunc("DELETE /api/platform/orgs/{id}/sandbox-size", p.resetSandboxSize)
