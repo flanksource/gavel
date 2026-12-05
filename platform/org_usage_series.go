@@ -1,5 +1,5 @@
-// Splits what one organization used in a window into hour or day buckets, for the usage chart:
-// each bucket's share of the CPU and memory its runs and sticky sandboxes held, and its model calls.
+// Splits what one organization used in a window into hour or day buckets for the usage chart: the
+// CPU and memory its runs and sticky sandboxes held, its model calls, and its most storage held.
 package platform
 
 import (
@@ -38,6 +38,9 @@ type UsageBucket struct {
 	// SandboxCoreSeconds and SandboxGiBSeconds are its sticky sandboxes' share of them.
 	SandboxCoreSeconds float64 `json:"sandboxCoreSeconds"`
 	SandboxGiBSeconds  float64 `json:"sandboxGibSeconds"`
+	// StorageBytes is the most disk its sticky sandboxes held together in the bucket's hour or day,
+	// as measured; nil when none was measured in it.
+	StorageBytes *int64 `json:"storageBytes,omitempty"`
 	// Models are its model calls by model, filed in the bucket.
 	Models []ModelSpend `json:"models"`
 }
@@ -51,6 +54,14 @@ func SeriesStep(from, to time.Time) Step {
 		return Hour
 	}
 	return Day
+}
+
+// stepLength is how long a whole bucket of step lasts.
+func stepLength(step Step) time.Duration {
+	if step == Hour {
+		return time.Hour
+	}
+	return 24 * time.Hour
 }
 
 // SeriesEdges are where the buckets of a window from from until to start, in UTC as budget windows
@@ -121,6 +132,9 @@ const orgModelsSeriesQuery = `
 		WHERE ` + modelCallOwner + ` = @org AND edges.bucket_end IS NOT NULL
 		GROUP BY edges.bucket_start, calls.model ORDER BY edges.bucket_start, calls.model`
 
+// storagePeaks are the tables keeping an organization's most storage per hour and per day.
+var storagePeaks = map[Step]string{Hour: "org_storage_hours", Day: "org_storage_days"}
+
 // OrgUsageSeries is what org used from from until to, bucket by bucket, at SeriesStep's step.
 // runLifetime is the longest a run can last.
 func (s Store) OrgUsageSeries(ctx context.Context, org uuid.UUID, from, to time.Time, runLifetime time.Duration) (UsageSeries, error) {
@@ -161,6 +175,23 @@ func (s Store) OrgUsageSeries(ctx context.Context, org uuid.UUID, from, to time.
 	for _, row := range calls {
 		bucket := &series.Buckets[index[row.BucketStart.UTC()]]
 		bucket.Models = append(bucket.Models, row.ModelSpend)
+	}
+
+	// The first bucket starts within the hour or day its peak is kept for.
+	var peaks []struct {
+		Start    time.Time
+		MaxBytes int64
+	}
+	if err := db.Raw(`SELECT start, max_bytes FROM `+storagePeaks[step]+` WHERE org_id = ? AND start > ? AND start < ?`,
+		org, from.Add(-stepLength(step)), to).Scan(&peaks).Error; err != nil {
+		return UsageSeries{}, fmt.Errorf("read the most storage organization %s held, %s by %s: %w", org, step, step, err)
+	}
+	for _, row := range peaks {
+		start := row.Start.UTC()
+		if start.Before(series.From) {
+			start = series.From
+		}
+		series.Buckets[index[start]].StorageBytes = &row.MaxBytes
 	}
 	return series, nil
 }
