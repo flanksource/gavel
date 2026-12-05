@@ -6,7 +6,7 @@ the panel says why and the other panels still load.
 
 | Panel | Source |
 |---|---|
-| Tenants | gavel's organizations, with their members, repositories, GitHub installs and recent runs, merged with Clerk's organization list |
+| Tenants | gavel's organizations, with their members, repositories, GitHub installs, recent runs and the disk their sticky sandboxes hold, merged with Clerk's organization list |
 | Sandbox usage | gavel's sandbox runs: runs and sandbox minutes per day by kind, failures, active runs, and each organization's share. Each chart can be shown as a table |
 | GitHub App | The App's installations on GitHub, the organization each is linked to, its repositories, core rate limit, and whether it is suspended or was uninstalled from GitHub |
 | Substrate inventory | Substrate's workers with their capacity against what their actors are allocated, and every atespace's actors by the organization whose run each is |
@@ -22,11 +22,13 @@ starts at UTC midnight, so every day on a chart is a whole day.
 Click an organization on the Tenants panel to open its own view at `/platform/<organization ID>`:
 its members, repositories, GitHub installations and last run, its sandbox size (the CPU and memory
 each of its substrate environments gets, which a platform admin sets there or returns to serve's
-default, `--substrate-cpu` and `--substrate-memory`), its measured CPU and memory (below), then
-the sandbox usage, model usage,
-Captain history, substrate actors and GitHub installations panels with only its rows. Budgets,
-substrate's workers, its metrics and gavel's infrastructure belong to no one organization, so they
-show only on the dashboard of every organization.
+default, `--substrate-cpu` and `--substrate-memory`), its usage and budgets as its members see
+them (the cards, chart and budgets table of [sandbox.md](sandbox.md), read-only, from
+`GET /api/platform/orgs/{id}/usage`, `/budgets` and `/usage/series`), its measured CPU and memory
+(below), then the sandbox usage, model usage,
+Captain history, substrate actors and GitHub installations panels with only its rows. Captain's
+budget rules, substrate's workers, its metrics and gavel's infrastructure belong to no one
+organization, so they show only on the dashboard of every organization.
 
 ## Platform admins
 
