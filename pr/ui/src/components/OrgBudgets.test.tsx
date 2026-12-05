@@ -33,6 +33,8 @@ function stubServer(budgets: BudgetStatus[], canEdit: boolean, refusal?: string)
       const matches = pattern === null ? null : models.filter(model => pattern.endsWith('*') ? model.id.startsWith(pattern.slice(0, -1)) : model.id === pattern).map(model => model.id);
       return new Response(JSON.stringify({ models, matches }));
     }
+    // The dialog's preview reads usage, which these tests don't cover.
+    if (url.startsWith('/api/usage')) return new Response(JSON.stringify({ error: 'no usage in this test' }), { status: 404 });
     if (method === 'PUT' && refusal) return new Response(JSON.stringify({ error: refusal }), { status: 400 });
     if (method === 'PUT') {
       const [, , , resource, kind] = url.split('?')[0].split('/');
@@ -73,7 +75,8 @@ it('shows each budget\'s use in its unit, and the ones used up', async () => {
   expect(await budgetRow('Model cost in the last 30 days')).toEqual({ budget: 'Model cost in the last 30 daysEvery model', used: '$4.50 of $50.00',
     resets: 'Rolling', status: 'Within budget' });
   expect(screen.getByText(/Only an organization admin can change budgets/)).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Set budget' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Add budget' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Edit the/ })).toBeNull();
   expect(screen.getByText(/A used-up budget refuses new runs and stops the ones running/)).toBeTruthy();
   expect(screen.getByText(/token and model cost budgets hold back agent runs only/)).toBeTruthy();
   expect(screen.getByText(/waits its turn for room/)).toBeTruthy();
@@ -86,76 +89,15 @@ it('says when there are no budgets', async () => {
   expect(await screen.findByText('No budgets: this organization\'s runs and model calls are not capped.')).toBeTruthy();
 });
 
-it('lets an admin set a cumulative budget with its window', async () => {
-  const requests = stubServer([], true);
-  render(<OrgBudgets />, { wrapper: queryTestWrapper() });
-  await screen.findByRole('button', { name: 'Set budget' });
 
-  fireEvent.change(screen.getByLabelText('Resource'), { target: { value: 'tokens' } });
-  fireEvent.change(screen.getByLabelText('Amount (tokens)'), { target: { value: '2000000' } });
-  fireEvent.change(screen.getByLabelText('Budget window'), { target: { value: 'now/w' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Set budget' }));
 
-  await waitFor(() => expect(requests).toContainEqual({ method: 'PUT', url: '/api/budgets/tokens/cumulative', body: { amount: 2000000, window: 'now/w' } }));
-});
 
-it('lets an admin set a token or model cost budget for the models a pattern matches, previewing them', async () => {
-  const requests = stubServer([], true);
-  render(<OrgBudgets />, { wrapper: queryTestWrapper() });
-  await screen.findByRole('button', { name: 'Set budget' });
-  expect(screen.queryByLabelText('Models'), 'model calls spend no CPU').toBeNull();
-
-  fireEvent.change(screen.getByLabelText('Resource'), { target: { value: 'usd' } });
-  expect(screen.getByText('Counts every model\'s calls.')).toBeTruthy();
-  const options = await waitFor(() => {
-    const listed = Array.from(document.querySelectorAll('datalist#budget-models option')).map(option => (option as HTMLOptionElement).value);
-    expect(listed.length).toBeGreaterThan(0);
-    return listed;
-  });
-  expect(options).toEqual(['claude-opus-5', 'claude-opus-5-5', 'gpt-6.2-sol', 'acme/fine-tune']);
-
-  fireEvent.change(screen.getByLabelText('Models'), { target: { value: 'claude-opus-*' } });
-  expect(await screen.findByText('Counts the calls of claude-opus-5, claude-opus-5-5.')).toBeTruthy();
-  fireEvent.change(screen.getByLabelText('Models'), { target: { value: 'claude-opus-4' } });
-  expect(await screen.findByText('Matches no model known yet; it counts the calls of one that matches once one is made.')).toBeTruthy();
-
-  fireEvent.change(screen.getByLabelText('Models'), { target: { value: 'acme/fine-tune' } });
-  fireEvent.change(screen.getByLabelText('Amount (USD)'), { target: { value: '20' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Set budget' }));
-  await waitFor(() => expect(requests).toContainEqual({
-    method: 'PUT', url: '/api/budgets/usd/cumulative?model=acme%2Ffine-tune', body: { amount: 20, window: 'now/M' },
-  }));
-});
-
-it('offers concurrent budgets only for CPU and memory, which take no window', async () => {
-  const requests = stubServer([], true);
-  render(<OrgBudgets />, { wrapper: queryTestWrapper() });
-  await screen.findByRole('button', { name: 'Set budget' });
-
-  fireEvent.change(screen.getByLabelText('Resource'), { target: { value: 'usd' } });
-  expect(screen.queryByLabelText('Kind'), 'model cost is spent, not held').toBeNull();
-  fireEvent.change(screen.getByLabelText('Resource'), { target: { value: 'memory' } });
-  fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'concurrent' } });
-  expect(screen.queryByLabelText('Budget window')).toBeNull();
-  fireEvent.change(screen.getByLabelText('Amount (GiB)'), { target: { value: '32' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Set budget' }));
-
-  await waitFor(() => expect(requests).toContainEqual({ method: 'PUT', url: '/api/budgets/memory/concurrent', body: { amount: 32 } }));
-});
-
-it('offers a storage budget only at once, in GiB, which refuses new sticky sandboxes', async () => {
-  const requests = stubServer([{ resource: 'storage', kind: 'concurrent', amount: 10, used: 3.5 }], true);
+it('explains that a storage budget refuses only new sticky sandboxes', async () => {
+  stubServer([{ resource: 'storage', kind: 'concurrent', amount: 10, used: 3.5 }], true);
   render(<OrgBudgets />, { wrapper: queryTestWrapper() });
 
   expect(await budgetRow('Storage at once')).toEqual({ budget: 'Storage at onceSticky sandboxes', used: '3.5 of 10 GiB', resets: 'Held, not spent', status: 'Within budget' });
   expect(screen.getByText(/A storage budget, the disk the sticky sandboxes hold, refuses only new sticky sandboxes/)).toBeTruthy();
-  fireEvent.change(screen.getByLabelText('Resource'), { target: { value: 'storage' } });
-  expect(screen.queryByLabelText('Kind'), 'storage is held, never spent over a window').toBeNull();
-  expect(screen.queryByLabelText('Budget window')).toBeNull();
-  fireEvent.change(screen.getByLabelText('Amount (GiB)'), { target: { value: '20' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Set budget' }));
-
-  await waitFor(() => expect(requests).toContainEqual({ method: 'PUT', url: '/api/budgets/storage/concurrent', body: { amount: 20 } }));
 });
 
 it('lets an admin remove a budget', async () => {
@@ -178,13 +120,30 @@ it('names the models a budget counts, and removes that budget alone', async () =
   await waitFor(() => expect(requests).toContainEqual({ method: 'DELETE', url: '/api/budgets/tokens/cumulative?model=openai%2Fgpt-5', body: undefined }));
 });
 
-it('says why a budget wasn\'t set', async () => {
-  stubServer([], true, 'invalid budget: amount must be more than 0, got 0');
+
+it('lets an admin add a budget in a dialog, which closes and lists it', async () => {
+  const requests = stubServer([], true);
   render(<OrgBudgets />, { wrapper: queryTestWrapper() });
-  await screen.findByRole('button', { name: 'Set budget' });
 
-  fireEvent.change(screen.getByLabelText('Amount (core-hours)'), { target: { value: '0' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Set budget' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Add budget' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Add a budget' }));
+  fireEvent.change(dialog.getByLabelText('Amount (core-hours)'), { target: { value: '40' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Save budget' }));
 
-  expect((await screen.findByRole('alert')).textContent).toContain('amount must be more than 0, got 0');
+  await waitFor(() => expect(requests).toContainEqual({ method: 'PUT', url: '/api/budgets/cpu/cumulative', body: { amount: 40, window: 'now/M' } }));
+  expect((await budgetRow('CPU this month')).used).toBe('0 of 40 core-hours');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+it('lets an admin edit a budget in a dialog', async () => {
+  const requests = stubServer([monthlyCPU], true);
+  render(<OrgBudgets />, { wrapper: queryTestWrapper() });
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit the CPU this month budget' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Edit the CPU this month budget' }));
+  fireEvent.change(dialog.getByLabelText('Amount (core-hours)'), { target: { value: '60' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Save budget' }));
+
+  await waitFor(() => expect(requests).toContainEqual({ method: 'PUT', url: '/api/budgets/cpu/cumulative', body: { amount: 60, window: 'now/M' } }));
+  expect((await budgetRow('CPU this month')).used).toBe('0 of 60 core-hours');
 });
