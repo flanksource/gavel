@@ -92,6 +92,27 @@ const (
 	modelCallOwner = `COALESCE(own.org_id, root.org_id)`
 )
 
+// orgRunsQuery totals the CPU and memory organization @org's sized runs held from @since until
+// now, a run left running counting at most @lifetime seconds. A run lasts at most that long, so
+// only runs started after @since less it can reach the window, which an index finds.
+const orgRunsQuery = `
+		WITH spans AS (
+			SELECT cpu_millicores, memory_bytes, GREATEST(started_at, @since) AS span_start,
+				LEAST(COALESCE(finished_at, now()), started_at + @lifetime * interval '1 second') AS span_end
+			FROM sandbox_runs
+			WHERE org_id = @org AND started_at > CAST(@since AS timestamptz) - @lifetime * interval '1 second'
+				AND cpu_millicores IS NOT NULL AND memory_bytes IS NOT NULL
+		)
+		SELECT COALESCE(sum(cpu_millicores / 1000.0 * EXTRACT(EPOCH FROM span_end - span_start)), 0) AS core_seconds,
+			COALESCE(sum(memory_bytes / 1073741824.0 * EXTRACT(EPOCH FROM span_end - span_start)), 0) AS gib_seconds,
+			count(*) AS runs
+		FROM spans WHERE span_end > span_start`
+
+// orgRunsArgs are orgRunsQuery's arguments.
+func orgRunsArgs(org uuid.UUID, since time.Time, runLifetime time.Duration) map[string]any {
+	return map[string]any{"org": org, "since": since, "lifetime": runLifetime.Seconds()}
+}
+
 // OrgUsage is what org used from since until now. runLifetime is the longest a run can last.
 func (s Store) OrgUsage(ctx context.Context, org uuid.UUID, since time.Time, runLifetime time.Duration) (OrgUsage, error) {
 	usage := OrgUsage{Since: since}
@@ -101,17 +122,7 @@ func (s Store) OrgUsage(ctx context.Context, org uuid.UUID, since time.Time, run
 		GiBSeconds  float64 `gorm:"column:gib_seconds"`
 		Runs        int     `gorm:"column:runs"`
 	}
-	if err := db.Raw(`
-		WITH spans AS (
-			SELECT cpu_millicores, memory_bytes, GREATEST(started_at, ?) AS span_start,
-				LEAST(COALESCE(finished_at, now()), started_at + ? * interval '1 second') AS span_end
-			FROM sandbox_runs
-			WHERE org_id = ? AND cpu_millicores IS NOT NULL AND memory_bytes IS NOT NULL AND started_at IS NOT NULL
-		)
-		SELECT COALESCE(sum(cpu_millicores / 1000.0 * EXTRACT(EPOCH FROM span_end - span_start)), 0) AS core_seconds,
-			COALESCE(sum(memory_bytes / 1073741824.0 * EXTRACT(EPOCH FROM span_end - span_start)), 0) AS gib_seconds,
-			count(*) AS runs
-		FROM spans WHERE span_end > span_start`, since, runLifetime.Seconds(), org).Scan(&compute).Error; err != nil {
+	if err := db.Raw(orgRunsQuery, orgRunsArgs(org, since, runLifetime)).Scan(&compute).Error; err != nil {
 		return OrgUsage{}, fmt.Errorf("read the CPU and memory organization %s's runs used: %w", org, err)
 	}
 	usage.Compute.CoreSeconds, usage.Compute.GiBSeconds, usage.Compute.Runs = compute.CoreSeconds, compute.GiBSeconds, compute.Runs
