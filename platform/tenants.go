@@ -24,6 +24,8 @@ type Tenant struct {
 	// SandboxRuns counts the runs created since the window Tenants was asked for.
 	SandboxRuns int        `json:"sandboxRuns"`
 	LastRunAt   *time.Time `json:"lastRunAt,omitempty"`
+	// StorageBytes is the disk its sticky sandboxes hold now, as last measured.
+	StorageBytes int64 `json:"storageBytes"`
 }
 
 // Tenants lists the Clerk instance's organizations by name, counting runs created since since.
@@ -36,7 +38,8 @@ func (s Store) Tenants(ctx context.Context, since time.Time) ([]Tenant, error) {
 			(SELECT count(*) FROM repos r WHERE r.org_id = o.id AND r.source = 'push') AS pushed_repos,
 			(SELECT count(*) FROM github_installations gi WHERE gi.org_id = o.id) AS github_installations,
 			(SELECT count(*) FROM sandbox_runs run WHERE run.org_id = o.id AND run.created_at >= ?) AS sandbox_runs,
-			(SELECT max(run.created_at) FROM sandbox_runs run WHERE run.org_id = o.id) AS last_run_at
+			(SELECT max(run.created_at) FROM sandbox_runs run WHERE run.org_id = o.id) AS last_run_at,
+			(SELECT COALESCE(sum(ss.storage_bytes), 0) FROM sticky_sandboxes ss WHERE ss.org_id = o.id AND ss.deleted_at IS NULL) AS storage_bytes
 		FROM orgs o WHERE o.issuer = ? ORDER BY o.name, o.clerk_org_id`, since, s.Issuer).Scan(&tenants).Error
 	if err != nil {
 		return nil, fmt.Errorf("read the platform's organizations: %w", err)

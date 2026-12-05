@@ -25,7 +25,7 @@ const usage = { members: 0, repos: 0, pushedRepos: 0, githubInstallations: 0, sa
 it('lists every organization with what it uses', async () => {
   const tenants: PlatformTenants = {
     tenants: [
-      { ...usage, id: 'o-alpha', clerkOrgId: 'org_alpha', slug: 'alpha', name: 'Alpha', members: 2, repos: 3, pushedRepos: 1, githubInstallations: 1, sandboxRuns: 12, lastRunAt: '2026-11-09T10:00:00Z', inGavel: true, clerkMembers: 4 },
+      { ...usage, id: 'o-alpha', clerkOrgId: 'org_alpha', slug: 'alpha', name: 'Alpha', members: 2, repos: 3, pushedRepos: 1, githubInstallations: 1, sandboxRuns: 12, lastRunAt: '2026-11-09T10:00:00Z', storageBytes: 3.5 * 2 ** 30, inGavel: true, clerkMembers: 4 },
       { ...usage, clerkOrgId: 'org_beta', slug: 'beta', name: 'Beta', inGavel: false, clerkMembers: 1 },
       { ...usage, id: 'o-gamma', clerkOrgId: 'org_gamma', slug: 'gamma', name: 'Gamma', members: 1, inGavel: true },
     ],
@@ -38,6 +38,7 @@ it('lists every organization with what it uses', async () => {
   expect(within(alpha).getByText('3 (1 pushed)')).toBeTruthy();
   expect(within(alpha).getByText('12')).toBeTruthy();
   expect(within(alpha).getByText(formatDateTime('2026-11-09T10:00:00Z')), 'its last run').toBeTruthy();
+  expect(within(alpha).getByText('3.5 GiB'), 'the disk its sticky sandboxes hold now').toBeTruthy();
   expect(within(alpha).getByText('01/10/2026'), 'and the day it was created, day first').toBeTruthy();
   expect(within(screen.getByRole('row', { name: /Beta/ })).getByText('Clerk only')).toBeTruthy();
   expect(within(screen.getByRole('row', { name: /Gamma/ })).getByText('Not in Clerk')).toBeTruthy();

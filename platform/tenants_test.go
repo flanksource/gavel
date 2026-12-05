@@ -85,3 +85,28 @@ func TestTenants(t *testing.T) {
 	assert.Equal(t, platform.Tenant{ID: beta, ClerkOrgID: "org_beta", Slug: "beta", Name: "Beta", CreatedAt: tenants[1].CreatedAt, Members: 1}, tenants[1],
 		"an organization with nothing but a member")
 }
+
+func TestTenantsCountTheStorageTheirStickySandboxesHoldNow(t *testing.T) {
+	db := openDB(t)
+	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
+	addOrg(t, db, issuer, "org_beta", "beta", "Beta")
+	gib := int64(1 << 30)
+	for _, sandbox := range []struct {
+		storage *int64
+		deleted bool
+	}{{n(3 * gib), false}, {n(gib), false}, {nil, false}, {n(5 * gib), true}} {
+		id := uuid.New()
+		var deleted *time.Time
+		if sandbox.deleted {
+			deleted = at(time.Now())
+		}
+		require.NoError(t, db.Exec(`INSERT INTO sticky_sandboxes (id, org_id, name, environment, status, storage_bytes, deleted_at)
+			VALUES (?, ?, ?, ?, 'ready', ?, ?)`, id, alpha, "s-"+id.String()[:8], "gavel-sandbox-"+id.String(), sandbox.storage, deleted).Error)
+	}
+
+	tenants, err := platform.Store{DB: db, Issuer: issuer}.Tenants(t.Context(), time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	require.Len(t, tenants, 2)
+	assert.Equal(t, 4*gib, tenants[0].StorageBytes, "measured and not deleted")
+	assert.Equal(t, int64(0), tenants[1].StorageBytes)
+}
