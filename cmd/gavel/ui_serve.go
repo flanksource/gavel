@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -353,7 +354,12 @@ func mergeSnapshotMetadata(dst, src *testui.SnapshotMetadata) *testui.SnapshotMe
 		dst.Sequence = src.Sequence
 	}
 	if src.RunID != "" {
-		dst.RunID, dst.ProcessTrace = src.RunID, src.ProcessTrace
+		dst.RunID, dst.ProcessTrace, dst.StateRoot, dst.Runner = src.RunID, src.ProcessTrace, src.StateRoot, src.Runner
+	}
+	for _, source := range src.RemoteRuns {
+		if !slices.ContainsFunc(dst.RemoteRuns, func(existing testui.RemoteRunRef) bool { return existing.ID == source.ID }) {
+			dst.RemoteRuns = append(dst.RemoteRuns, source)
+		}
 	}
 	if src.Args != nil {
 		dst.Args = make(map[string]any, len(src.Args))

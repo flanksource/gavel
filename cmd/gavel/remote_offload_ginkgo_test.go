@@ -13,12 +13,38 @@ import (
 	"github.com/flanksource/gavel/testrunner"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
+	"github.com/flanksource/gavel/traces"
 	"github.com/flanksource/gavel/verify"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
 var _ = Describe("remote offload", func() {
+	It("unions HTTPS builder task and process sources without adding test results", func() {
+		server := testui.NewServer()
+		offload := &remoteOffload{ui: server}
+		ids := []string{"000000000000000000000001", "000000000000000000000002"}
+		for i, id := range ids {
+			kind := []string{remote.KindTest, remote.KindLint}[i]
+			job := &remoteJob{view: testui.RemoteRunRef{ID: id, Runner: "builder", Kind: kind, URL: "https://builder.example" + remote.HTTPRunPrefix + id}}
+			progress := &jobProgress{job: job, token: "fixture-token"}
+			offload.publishRemoteView(progress, &testui.Snapshot{
+				Status: testui.SnapshotStatus{Running: true, Traces: &testui.TracesStatus{ProcessRun: "same-run-id", Process: &traces.ProcessRefs{}}},
+				Tests:  []parsers.Test{{Framework: "task", TaskID: "task-1", Name: "compile", Passed: true, CanStop: true}},
+			})
+		}
+		snapshot := server.Snapshot()
+		Expect(snapshot.Tests).To(BeEmpty())
+		Expect(snapshot.Status.RemoteTasks).To(HaveExactElements(
+			HaveField("Children", ConsistOf(SatisfyAll(HaveField("TaskID", ids[1]+":task-1"), HaveField("CanStop", false)))),
+			HaveField("Children", ConsistOf(SatisfyAll(HaveField("TaskID", ids[0]+":task-1"), HaveField("CanStop", false)))),
+		))
+		Expect(snapshot.Status.Traces.ProcessSources).To(HaveExactElements(
+			SatisfyAll(HaveField("Run", "remote-"+ids[1]), HaveField("Label", "builder · lint")),
+			SatisfyAll(HaveField("Run", "remote-"+ids[0]), HaveField("Label", "builder · test")),
+		))
+	})
+
 	builder := verify.RemoteRunner{URL: "ssh://builder.lan:2222/acme/app"}
 	cfg := verify.RemoteConfig{
 		Runners: map[string]verify.RemoteRunner{"builder": builder},

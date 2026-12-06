@@ -52,7 +52,8 @@ type Options struct {
 	// on this address (local mode only), for a proxy that authenticates pushers.
 	HTTPListen string
 	// HTTPToken is the bearer token every HTTP request must carry; required with HTTPListen.
-	HTTPToken string
+	HTTPToken     string
+	HTTPPublicURL string
 	// DisableSSH serves only HTTPListen, as a sidecar behind an HTTP proxy does.
 	DisableSSH bool
 	// PushConfig is a push config file (LoadPushConfig) whose commands replace
@@ -64,6 +65,7 @@ type Server struct {
 	opts       Options
 	srv        *ssh.Server
 	http       *http.Server
+	httpRuns   *httpRunServer
 	hookWriter func(bareRepo string, shim HookShim) error
 }
 
@@ -72,6 +74,11 @@ func NewServer(opts Options) (*Server, error) {
 		home, _ := os.UserHomeDir()
 		opts.RepoDir = filepath.Join(home, ".gavel", "repos")
 	}
+	repoDir, err := filepath.Abs(opts.RepoDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve repository directory: %w", err)
+	}
+	opts.RepoDir = repoDir
 	if err := os.MkdirAll(opts.RepoDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create repo dir: %w", err)
 	}
@@ -85,11 +92,6 @@ func NewServer(opts Options) (*Server, error) {
 	}
 	if opts.RunCommand == nil {
 		opts.RunCommand = runCommand
-	}
-
-	hostKey, err := LoadOrGenerateHostKey(opts.HostKeyPath)
-	if err != nil {
-		return nil, fmt.Errorf("host key: %w", err)
 	}
 
 	if opts.PushConfig != "" {
@@ -114,6 +116,10 @@ func NewServer(opts Options) (*Server, error) {
 	if opts.DisableSSH {
 		return s, nil
 	}
+	hostKey, err := LoadOrGenerateHostKey(opts.HostKeyPath)
+	if err != nil {
+		return nil, fmt.Errorf("host key: %w", err)
+	}
 	s.srv = &ssh.Server{Addr: fmt.Sprintf("%s:%d", opts.Host, opts.Port), Handler: s.handleSession}
 	if s.srv.PublicKeyHandler, err = s.keyHandler(); err != nil {
 		return nil, err
@@ -133,6 +139,9 @@ func (s *Server) setupHTTP() error {
 	case s.opts.HTTPListen == "" && s.opts.DisableSSH:
 		return errors.New("serve.Options.DisableSSH leaves nothing to serve: set HTTPListen")
 	case s.opts.HTTPListen == "":
+		if s.opts.HTTPPublicURL != "" {
+			return errors.New("--public-url requires --http-listen")
+		}
 		return nil
 	case s.opts.Authorizer != nil:
 		return errors.New("serve.Options.HTTPListen is local mode only: a hosted push server receives over SSH")
@@ -215,6 +224,9 @@ func (s *Server) Close() error {
 	}
 	if s.http != nil {
 		errs = append(errs, s.http.Close())
+	}
+	if s.httpRuns != nil {
+		errs = append(errs, s.httpRuns.replays.CloseTraces())
 	}
 	return errors.Join(errs...)
 }

@@ -3,6 +3,13 @@ import { buildExportRoute, buildRoute, parseRoute, type RouteState } from './rou
 
 const at = (url: string) => parseRoute(new URL(`http://example.test${url}`));
 
+it('round trips the selected runner and process key', () => {
+  const url = '/processes/123%402026-12-06T12%3A00%3A00Z?source=remote-builder';
+  const route = at(url);
+  expect(route.processSource).toBe('remote-builder');
+  expect(buildRoute(route)).toBe(url);
+});
+
 describe('lint route grouping', () => {
   it('defaults lint routes to linter-rule-file grouping', () => {
     const route = at('/lint');

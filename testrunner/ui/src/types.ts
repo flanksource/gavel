@@ -365,6 +365,8 @@ export interface SnapshotGit {
 }
 
 export interface SnapshotStatus {
+  remote_tasks?: Test[];
+  read_only?: boolean;
   running: boolean;
   lint_run?: boolean;
   // traces is the run's trace store as the UI reaches it; absent when the run kept none.
@@ -446,6 +448,13 @@ export interface TracesStatus {
   // absent once the run has ended (and for a stored run), when nothing can be
   // checkpointed any more.
   sessions?: ProcessTraceSessions;
+  process_sources?: ProcessSource[];
+}
+
+export interface ProcessSource {
+  run: string;
+  label: string;
+  process?: ProcessTraceRefs;
 }
 
 export interface BenchDelta {
@@ -497,6 +506,7 @@ export interface GinkgoReportEntry {
 // TaskContext mirrors the shape emitted by the Go server for virtual
 // clicky-task pseudo-tests (testrunner/ui/handler.go: taskSnapshotToTest).
 export interface TaskContext {
+  kind?: 'test' | 'lint';
   status?: string;
   type?: string;
   duration?: number;

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -34,7 +35,9 @@ type RunOptions struct {
 	Name   string // runner name, for messages
 	// ClientVersion is this gavel's version, compared with the runner's in the handshake.
 	ClientVersion string
-	GitRoot       string
+	// HTTPClient supplies the HTTPS run API transport. Git obtains its own credentials.
+	HTTPClient *http.Client
+	GitRoot    string
 	// Job's SHA is set by the caller; an empty Ref gets a fresh offload ref.
 	// Job.EnvNames is derived from Env.
 	Job Job
@@ -97,6 +100,9 @@ var ErrNotAuthorized = errors.New("this client's key is not authorized on the ru
 func Run(ctx context.Context, opts RunOptions) (*testui.Snapshot, int, error) {
 	if opts.Stderr == nil || opts.ClientVersion == "" {
 		return nil, 0, fmt.Errorf("runner %s: RunOptions.Stderr and ClientVersion are required", opts.Name)
+	}
+	if strings.HasPrefix(opts.Runner.URL, "https://") {
+		return runHTTPS(ctx, opts)
 	}
 	endpoint, err := parseEndpoint(opts.Runner)
 	if err != nil {
@@ -246,7 +252,10 @@ func pushOffloadRef(ctx context.Context, opts RunOptions) error {
 // its values never appear in the process list; it is appended after any
 // GIT_CONFIG_* entries already in environ.
 func pushEnv(environ []string, sshCommand string, env map[string]string) ([]string, error) {
-	out := append(slices.Clone(environ), "GIT_SSH_COMMAND="+sshCommand)
+	return pushEnvOption(append(slices.Clone(environ), "GIT_SSH_COMMAND="+sshCommand), env)
+}
+
+func pushEnvOption(out []string, env map[string]string) ([]string, error) {
 	if len(env) == 0 {
 		return out, nil
 	}
@@ -255,7 +264,7 @@ func pushEnv(environ []string, sshCommand string, env map[string]string) ([]stri
 		return nil, err
 	}
 	count := 0
-	if raw, ok := lookupEnviron(environ, "GIT_CONFIG_COUNT"); ok && raw != "" {
+	if raw, ok := lookupEnviron(out, "GIT_CONFIG_COUNT"); ok && raw != "" {
 		if count, err = strconv.Atoi(raw); err != nil || count < 0 {
 			return nil, fmt.Errorf("GIT_CONFIG_COUNT %q: not a count", raw)
 		}

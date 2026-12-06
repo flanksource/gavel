@@ -66,7 +66,7 @@ import {
   type RouteState,
   type TabKey,
 } from './routes';
-import { rebaseTraces, processMount } from './traces';
+import { rebaseTraces, processMount, processSources, withProcessSource } from './traces';
 import type { RerunRequest, Test, TestEditAction, TestEditScope } from './types';
 import { withExportPaths } from './exportPaths';
 import { isLintOnlyPhase, processLinksByPid, stripTestTaskGroup, type ProcessStepLink } from './utils';
@@ -287,6 +287,8 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
     () => (route.tab === 'tests' && route.selectedPath ? findNodeByRoutePath(filteredTests, route.selectedPath) : null),
     [route.tab, route.selectedPath, filteredTests],
   );
+  const selectedRemoteTest = !!selectedTest && filteredTests.some(root =>
+    root.name.startsWith('remote:') && !!findNodeByRoutePath([root], route.selectedPath));
 
   const lintTree = useMemo(
     () => buildLintTree({ results: lint ?? [], grouping: route.lintGrouping, filters: route.lintFilters }),
@@ -320,12 +322,23 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
 
   const traces = useMemo(() => rebaseTraces(snapshotStatus.traces, base), [snapshotStatus.traces, base]);
   const processTraceAvailable = !!processMount(snapshotStatus.traces);
-  const trace = useProcessTrace({
+  const sources = useMemo(() => processSources(snapshotStatus.traces), [snapshotStatus.traces]);
+  const source = sources.find(item => item.run === route.processSource) ?? sources[0];
+  const remoteSource = !!source && source.run !== snapshotStatus.traces?.process_run;
+  const localTrace = useProcessTrace({
     traces: snapshotStatus.traces,
     done,
     base,
-    ...(route.tab === 'processes' && route.selectedPath ? { selectedKey: route.selectedPath } : {}),
+    ...(!remoteSource && route.tab === 'processes' && route.selectedPath ? { selectedKey: route.selectedPath } : {}),
   });
+  const remoteTrace = useProcessTrace({
+    traces: remoteSource && route.tab === 'processes' ? withProcessSource(snapshotStatus.traces, source) : undefined,
+    done,
+    base,
+    ...(remoteSource && route.tab === 'processes' && route.selectedPath ? { selectedKey: route.selectedPath } : {}),
+  });
+  const trace = remoteSource ? remoteTrace : localTrace;
+  const processUnavailable = source && snapshotStatus.traces?.runs[source.run]?.unavailable;
   const processCount = useMemo(() => trace.nodes.filter(node => !isProcessExited(node)).length, [trace.nodes]);
   const rootProcess = useMemo(() => trace.nodes.find(node => node.isRoot) ?? null, [trace.nodes]);
   const selectedProcess = route.tab === 'processes' ? trace.nodes.find(node => node.key === route.selectedPath) ?? null : null;
@@ -333,7 +346,7 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
   // Route paths for step links come from the unfiltered tree so a link never
   // lands on a test the active status filter would hide.
   const processLinks = useMemo(
-    () => (processTraceAvailable ? processLinksByPid(asGavel(annotateRoutePaths(collapseSingleChildChains(displayedTests)))) : new Map<number, ProcessStepLink>()),
+    () => (processTraceAvailable ? processLinksByPid(asGavel(annotateRoutePaths(collapseSingleChildChains(displayedTests.filter(test => !test.package?.startsWith('remote:')))))) : new Map<number, ProcessStepLink>()),
     [processTraceAvailable, displayedTests],
   );
 
@@ -365,6 +378,7 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
   const onLintGroupingChange = useCallback((lintGrouping: LintGrouping) => commitRoute({ ...route, tab: 'lint', lintGrouping, selectedPath: '' }), [route, commitRoute]);
   const onSelectLint = useCallback((selectedPath: string | null) => commitRoute({ ...route, selectedPath: selectedPath ?? '' }), [route, commitRoute]);
   const onSelectProcess = useCallback((key: string) => commitRoute({ ...route, tab: 'processes', selectedPath: key }), [route, commitRoute]);
+  const onOpenLocalProcess = useCallback((key: string) => commitRoute({ ...route, tab: 'processes', processSource: snapshotStatus.traces?.process_run, selectedPath: key }), [route, commitRoute, snapshotStatus.traces?.process_run]);
   const onHideExitedChange = useCallback((hideExited: boolean) => commitRoute({ ...route, tab: 'processes', hideExited }, 'replace'), [route, commitRoute]);
   const openFileNode = useCallback((selection: FileTreeSelection, line?: number) => {
     const { workDir: _workDir, line: _line, folder: _folder, ...rest } = route;
@@ -551,18 +565,19 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
   }), [route, snapshotStatus.test_edit_supported, snapshotStatus.running, onTestEdit, testEditBusy, onRetryFromStep, onCopyRerunCommand, rerunBusy, runMeta?.saved_run_path]);
 
   const registry = useMemo(
-    () => gavelRegistry({ traces, processes: trace.nodes, onOpenProcess: onSelectProcess, actions, scope, promptOwner: runMeta?.prompt_owner, base }),
-    [traces, trace.nodes, onSelectProcess, actions, scope, runMeta?.prompt_owner, base],
+    () => gavelRegistry({ traces, processes: selectedRemoteTest ? [] : localTrace.nodes, onOpenProcess: onOpenLocalProcess, actions, scope, promptOwner: runMeta?.prompt_owner, base }),
+    [traces, selectedRemoteTest, localTrace.nodes, onOpenLocalProcess, actions, scope, runMeta?.prompt_owner, base],
   );
   const fetchProcessMetrics = useMemo(
-    () => fetchProcessMetricsFromSamples({ samples: trace.samples, nodes: trace.nodes }),
-    [trace.samples, trace.nodes],
+    () => fetchProcessMetricsFromSamples({ samples: localTrace.samples, nodes: localTrace.nodes }),
+    [localTrace.samples, localTrace.nodes],
   );
 
   const showLintTab = lintRun;
   const showFilesTab = findings.length > 0 || route.tab === 'files';
   const showBenchTab = !!run.bench || !!performance;
-  const showProcessesTab = processTraceAvailable;
+  const showProcessesTab = sources.length > 0;
+  const remoteTasks = snapshotStatus.remote_tasks ?? [];
   const benchRegressions = run.bench?.deltas?.filter(d => d.significant && d.delta_pct > run.bench!.threshold).length || 0;
   const canExport = (route.tab === 'tests' && displayedTests.length > 0) || (route.tab === 'lint' && lintRun) || (route.tab === 'bench' && showBenchTab);
   const canGlobalStop = snapshotStatus.running && !!snapshotStatus.stop_supported;
@@ -622,7 +637,9 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
       )}
 
       <div className="min-h-0 flex-1">
-        {route.tab === 'tests' && (displayedTests.length === 0 ? (
+        {route.tab === 'tests' && <div className="flex h-full flex-col">
+          <LintTasks tests={[]} remote={remoteTasks.filter(task => task.context && 'kind' in task.context && task.context.kind === 'test')} />
+          <div className="min-h-0 flex-1">{displayedTests.length === 0 ? (
           <div className="flex h-full flex-col">
             <PageHeader icon={UiBeaker} title="Test Results" status={status} actions={runActions} />
             <div className="min-h-0 flex-1"><Waiting done={done} /></div>
@@ -645,20 +662,20 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
             onSelect={onSelectTest}
             onFiltersChange={onFiltersChange}
             onExpandAllChange={setExpandAll}
-            onRerun={onRerun}
-            onStop={onStop}
+            {...(!snapshotStatus.read_only ? { onRerun } : {})}
+            {...(!snapshotStatus.read_only ? { onStop } : {})}
             {...(attemptChoice?.path === route.selectedPath ? { activeAttempt: attemptChoice.id } : {})}
             onAttemptChange={onAttemptChange}
-            fetchProcessMetrics={fetchProcessMetrics}
+            {...(!selectedRemoteTest ? { fetchProcessMetrics } : {})}
             adapters={registry}
             onOpenFile={onOpenFile}
             headerSlot={runActions}
           />
-        ))}
+        )}</div></div>}
 
         {route.tab === 'lint' && (
           <div className="flex h-full flex-col">
-            <LintTasks tests={tests} />
+            <LintTasks tests={tests} remote={remoteTasks.filter(task => task.context && 'kind' in task.context && task.context.kind === 'lint')} />
             <div className="min-h-0 flex-1">
               <LintResults
                 results={lint ?? []}
@@ -678,10 +695,10 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
                 headerSlot={(
                   <>
                     <span className="truncate text-sm text-muted-foreground">{status}</span>
-                    <Button type="button" size="sm" disabled={rerunBusy} onClick={onRerunLint} title={selectedLint ? 'Rerun the linters for this selection' : 'Rerun the linters'}>
+                    {!snapshotStatus.read_only && <Button type="button" size="sm" disabled={rerunBusy} onClick={onRerunLint} title={selectedLint ? 'Rerun the linters for this selection' : 'Rerun the linters'}>
                       <UiRefresh className="mr-1" />
                       {rerunBusy ? 'Running...' : 'Rerun'}
-                    </Button>
+                    </Button>}
                     {runActions}
                   </>
                 )}
@@ -736,16 +753,25 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
         {route.tab === 'processes' && (
           <div className="flex h-full flex-col">
             <PageHeader icon={UiServerProcess} title="Processes" status={status} actions={runActions} />
+            {sources.length > 1 ? (
+              <label className="flex shrink-0 items-center gap-2 px-density-4 py-density-2 text-sm">
+                Runner
+                <select className="rounded border border-border bg-background px-2 py-1" value={source?.run ?? ''} onChange={event =>
+                  commitRoute({ ...route, processSource: event.target.value, selectedPath: '' })}>
+                  {sources.map(item => <option key={item.run} value={item.run}>{item.label}</option>)}
+                </select>
+              </label>
+            ) : source && source.label !== 'Local' ? <div className="px-density-4 py-density-2 text-sm">{source.label}</div> : null}
             <div className="min-h-0 flex-1">
               <RunProcesses
-                trace={trace}
+                trace={processUnavailable ? { ...trace, error: processUnavailable } : trace}
                 selectedKey={selectedProcess?.key ?? null}
                 onSelect={onSelectProcess}
                 hideExited={!!route.hideExited}
                 onHideExitedChange={onHideExitedChange}
                 expandAll={expandAll}
                 onExpandAllChange={setExpandAll}
-                stepLinks={processLinks}
+                {...(!remoteSource ? { stepLinks: processLinks } : {})}
                 onOpenStep={onOpenStep}
               />
             </div>

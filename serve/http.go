@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/remote"
 )
 
 // The smart-HTTP endpoints a push uses: the ref advertisement and the pack upload.
@@ -39,7 +40,15 @@ func (s *Server) httpHandler() (http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("git http-backend: %w", err)
 	}
+	s.httpRuns, err = newHTTPRunServer(s.opts.RepoDir, s.opts.HTTPPublicURL)
+	if err != nil {
+		return nil, err
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, remote.HTTPRunPrefix) {
+			s.httpRuns.ServeHTTP(w, r)
+			return
+		}
 		if !bearerMatches(r.Header.Get("Authorization"), s.opts.HTTPToken) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="gavel"`)
 			http.Error(w, "missing or wrong bearer token", http.StatusUnauthorized)
@@ -48,6 +57,11 @@ func (s *Server) httpHandler() (http.Handler, error) {
 		repo, suffix, err := receivePackRequest(r)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		origin, err := s.httpRuns.publicOrigin(r)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		repoPath, err := cleanRepoPath(repo)
@@ -78,6 +92,9 @@ func (s *Server) httpHandler() (http.Handler, error) {
 				"REMOTE_USER="+user, "GAVEL_PUSH_USER="+user, PushEnvironmentEnv+"="+environment,
 			),
 			Stderr: logWriter{},
+		}
+		if r.Method == http.MethodPost && origin != "" {
+			backend.Env = append(backend.Env, httpPushRunDirEnv+"="+s.httpRuns.root, httpPushRunURLEnv+"="+origin)
 		}
 		r = r.Clone(r.Context())
 		r.URL.Path = "/" + repoPath + ".git" + suffix

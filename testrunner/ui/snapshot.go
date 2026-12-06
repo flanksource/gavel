@@ -35,6 +35,8 @@ type SnapshotMetadata struct {
 	// ProcessTrace names the run's process capture in its trace store; nil
 	// when the run was not watched.
 	ProcessTrace *traces.ProcessRefs `json:"process_trace,omitempty"`
+	RemoteRuns   []RemoteRunRef      `json:"remote_runs,omitempty"`
+	Runner       string              `json:"runner,omitempty"`
 	// SavedRun is the id the run was saved under (snapshots.SavePerRun), which
 	// --from-run reads; empty until it is.
 	SavedRun string `json:"saved_run,omitempty"`
@@ -57,7 +59,9 @@ type SnapshotStatus struct {
 	LintRun bool `json:"lint_run,omitempty"`
 	// Traces is the run's trace store as the UI reaches it; nil when the run
 	// kept none.
-	Traces *TracesStatus `json:"traces,omitempty"`
+	Traces      *TracesStatus  `json:"traces,omitempty"`
+	RemoteTasks []parsers.Test `json:"remote_tasks,omitempty"`
+	ReadOnly    bool           `json:"read_only,omitempty"`
 	// Records are the record stores a step's detail pane opened, by name,
 	// each served read-only at RecordsMount/<store>.
 	Records           map[string]RecordStore `json:"records,omitempty"`

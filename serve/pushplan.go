@@ -12,9 +12,10 @@ import (
 // pushStep is one command a push runs on its checkout.
 type pushStep struct {
 	// Kind is the job the step runs, or "cmd" for ssh.cmd.
-	Kind  string
-	Label string
-	Args  []string
+	Kind   string
+	Label  string
+	Args   []string
+	Native bool
 }
 
 // pushPlan is what a push's commands are built from.
@@ -52,7 +53,7 @@ func planPush(plan pushPlan) ([]pushStep, error) {
 		}
 		if tmpl == "" {
 			args := append([]string{plan.GavelPath, job.Kind, "--work-dir", plan.Dir, "--no-progress"}, selectorArgs(job)...)
-			steps = append(steps, pushStep{Kind: job.Kind, Label: "gavel " + job.Kind, Args: append(args, job.Paths...)})
+			steps = append(steps, pushStep{Kind: job.Kind, Label: "gavel " + job.Kind, Args: append(args, job.Paths...), Native: true})
 			continue
 		}
 		command, err := renderPushCommand(source, tmpl, pushTemplateData(job, plan.Dir, plan.Environment))

@@ -86,8 +86,7 @@ function message(e: unknown): string {
 }
 
 function usePolled<T>(enabled: boolean, poll: boolean, load: () => Promise<T>, key: string) {
-  const [value, setValue] = useState<T | null>(null);
-  const [error, setError] = useState<string | undefined>(undefined);
+  const [result, setResult] = useState<{ key: string; value: T | null; error?: string }>();
   const loadRef = useRef(load);
   useEffect(() => {
     loadRef.current = load;
@@ -95,12 +94,11 @@ function usePolled<T>(enabled: boolean, poll: boolean, load: () => Promise<T>, k
 
   const reload = useCallback(async () => {
     try {
-      setValue(await loadRef.current());
-      setError(undefined);
+      setResult({ key, value: await loadRef.current() });
     } catch (e: unknown) {
-      setError(message(e));
+      setResult(current => ({ key, value: current?.key === key ? current.value : null, error: message(e) }));
     }
-  }, []);
+  }, [key]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -108,10 +106,9 @@ function usePolled<T>(enabled: boolean, poll: boolean, load: () => Promise<T>, k
     const run = () => {
       loadRef.current().then(next => {
         if (cancelled) return;
-        setValue(next);
-        setError(undefined);
+        setResult({ key, value: next });
       }).catch((e: unknown) => {
-        if (!cancelled) setError(message(e));
+        if (!cancelled) setResult(current => ({ key, value: current?.key === key ? current.value : null, error: message(e) }));
       });
     };
     run();
@@ -127,7 +124,8 @@ function usePolled<T>(enabled: boolean, poll: boolean, load: () => Promise<T>, k
     };
   }, [enabled, poll, key]);
 
-  return { value, error, reload };
+  const current = enabled && result?.key === key ? result : undefined;
+  return { value: current?.value ?? null, error: current?.error, reload };
 }
 
 // useCheckpoint posts checkpoint params to a running session, then re-reads the

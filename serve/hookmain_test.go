@@ -18,6 +18,9 @@ const testJobGavelEnv = "GAVEL_TEST_JOB_GAVEL"
 // (`<test binary> ssh hook <phase>`), so pushes in these tests run the real
 // shims and RunHook; the jobs themselves run the fake gavel testJobGavelEnv names.
 func TestMain(m *testing.M) {
+	if len(os.Args) >= 2 && os.Getenv("GAVEL_TEST_HTTPS_CHILD") == "1" && (os.Args[1] == "test" || os.Args[1] == "lint") {
+		os.Exit(runHTTPSFixtureChild(os.Args[1]))
+	}
 	if len(os.Args) >= 4 && os.Args[1] == "ssh" && os.Args[2] == "hook" {
 		shim := HookShim{GavelPath: os.Getenv(testJobGavelEnv)}
 		if len(os.Args) == 6 && os.Args[4] == "--push-config" {
