@@ -5004,7 +5004,15 @@
       "properties": {
         "cmd": {
           "default": "gavel test --lint",
-          "description": "Command executed by the SSH post-receive hook. Last-write-wins; an empty override inherits the parent value.",
+          "description": "Command executed by the SSH post-receive hook in place of the push's test and lint jobs; a push that sets gavel.* selector options to it is refused. Last-write-wins; an empty override inherits the parent value.",
+          "type": "string"
+        },
+        "lint": {
+          "description": "Shell command template run for a push's lint job in place of `gavel lint`; same fields as ssh.test. Last-write-wins.",
+          "type": "string"
+        },
+        "test": {
+          "description": "Shell command template run for a push's test job in place of `gavel test`, e.g. `oipa-cli test --deploy-tree {{.Dir}} {{with .Tags}}--labels {{.}}{{end}} {{.Paths}}`. Fields: Dir, Kind, Frameworks, Linters, Tags, ChangedFiles (comma-joined), Paths (space-separated), Focus, Timeout; every value is shell-quoted and empty when the push did not set it. Last-write-wins.",
           "type": "string"
         }
       },

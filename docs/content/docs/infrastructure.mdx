@@ -18,6 +18,47 @@ git remote add gavel ssh://localhost:2222/myproject
 git push gavel HEAD:main
 ```
 
+### Steer a push with push options
+
+Push options choose what a push runs. Each one mirrors a field of a remote job and may be repeated, one value per option. Without any, a push runs `gavel test` and then `gavel lint`. An unknown `gavel.*` option, a repeated single-valued one, or a selector for a kind the push does not run rejects the push before it lands.
+
+```bash
+git push -o gavel.kind=test -o gavel.tags=smoke -o gavel.paths=pkg/api gavel HEAD:main
+git push -o gavel.kind=lint -o gavel.linters=golangci-lint gavel HEAD:main
+```
+
+| Option | Applies to | Passed as |
+|--------|-----------|-----------|
+| `gavel.kind=test\|lint` | — | the jobs to run, in the order named (default: test, then lint) |
+| `gavel.frameworks` | test | `--framework` |
+| `gavel.focus`, `gavel.extraArgs`, `gavel.bench` | test | `--focus`, `--extra-args`, `--bench` |
+| `gavel.linters` | lint | `--linters` |
+| `gavel.tags`, `gavel.changedFiles`, `gavel.timeout` | both | `--tags`, `--changed-files`, `--timeout` |
+| `gavel.paths` | both | positional paths (clean, relative to the repository) |
+| `gavel.gate=true` | both | run before accepting the push, and reject it when a job fails |
+
+Without `gavel.gate=true` the push lands first and a failing job does not fail `git push`. With it, the jobs run in the pre-receive hook on the quarantined commit, `git push` holds the connection until they finish, and a failure leaves the branch where it was.
+
+### Replace gavel test and gavel lint per repository
+
+The pushed repository's `.gavel.yaml` can replace either job with a shell command template. The template sees the job's selectors, each already shell-quoted, and empty when the push did not set it:
+
+```yaml
+ssh:
+  test: oipa-cli test --deploy-tree {{.Dir}} {{with .Tags}}--labels {{.}}{{end}} {{.Paths}}
+```
+
+Fields: `Dir` (the checkout), `Kind`, `Frameworks`, `Linters`, `Tags`, `ChangedFiles` (comma-joined), `Paths` (one quoted word per path), `Focus`, `Timeout`. The commands run in the checkout with `CI=1`, `GAVEL_PUSH_REF` and `GAVEL_PUSH_SHA`. `ssh.cmd` still replaces the whole run, but it takes no options, so a push that sets selectors against it is refused.
+
+### Push over HTTP behind a proxy
+
+`--http-listen` also accepts pushes over git's smart-HTTP protocol. Every request must carry the `--http-token-file` token as a bearer token, and fetches are refused. `--no-ssh` serves only HTTP. That suits a sidecar whose pushes arrive through a proxy that authenticates the pusher, injects the token, and names the pusher in `X-Gavel-User`, which reaches the hooks as `GAVEL_PUSH_USER`:
+
+```bash
+gavel ssh serve --no-ssh --http-listen 127.0.0.1:8022 --http-token-file /var/run/gavel/token
+git -c http.extraHeader="Authorization: Bearer $TOKEN" push http://127.0.0.1:8022/rules.git HEAD:main
+```
+
 ## Offload tests and linters to a runner
 
 The same server runs part of a local `gavel test` or `gavel lint` for you. Rules in the [`remote` section of `.gavel.yaml`](/docs/configuration-reference#remote) pick frameworks and linters, optionally only when changed files match `paths` or a CEL `when` holds, and send them to a named runner. Everything no rule claims still runs locally, at the same time.
@@ -237,3 +278,6 @@ Command intent:
 | `--gavel-path` | gavel binary that push hooks and offloaded runs execute (default: this executable) |
 | `--authorized-keys` | File of SSH public keys allowed to connect, re-read on every connection; must exist at startup (see [Runner keys and version handshake](#runner-keys-and-version-handshake)) |
 | `--insecure-accept-any-key` | Let any SSH key connect, push and run code; trusted networks only. A local server needs this or `--authorized-keys` |
+| `--http-listen` | Also serve pushes over smart HTTP on this address, for an authenticating proxy (see [Push over HTTP behind a proxy](#push-over-http-behind-a-proxy)) |
+| `--http-token-file` | File holding the bearer token every HTTP push must carry; required with `--http-listen` |
+| `--no-ssh` | Serve only `--http-listen` |

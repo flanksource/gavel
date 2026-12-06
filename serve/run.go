@@ -289,6 +289,25 @@ func childArgs(opts Options, job remote.Job, src, failed string) []string {
 	if job.Kind == remote.KindTest {
 		args = append(args, "--skip-hooks")
 	}
+	args = append(args, selectorArgs(job)...)
+	add := func(flag string, values ...string) {
+		for _, value := range values {
+			if value != "" {
+				args = append(args, "--"+flag+"="+value)
+			}
+		}
+	}
+	add("failed", failed)
+	args = append(args, job.Paths...)
+	if len(job.PassThrough) > 0 {
+		args = append(append(args, "--"), job.PassThrough...)
+	}
+	return args
+}
+
+// selectorArgs are a validated job's selectors as --flag=value arguments.
+func selectorArgs(job remote.Job) []string {
+	var args []string
 	add := func(flag string, values ...string) {
 		for _, value := range values {
 			if value != "" {
@@ -304,11 +323,6 @@ func childArgs(opts Options, job remote.Job, src, failed string) []string {
 	add("focus", job.Focus)
 	add("extra-args", job.ExtraArgs...)
 	add("bench", job.Bench)
-	add("failed", failed)
-	args = append(args, job.Paths...)
-	if len(job.PassThrough) > 0 {
-		args = append(append(args, "--"), job.PassThrough...)
-	}
 	return args
 }
 
