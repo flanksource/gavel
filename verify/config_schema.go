@@ -211,6 +211,16 @@ func captainSpecSchema() map[string]any {
 	if err := json.Unmarshal(raw, &schema); err != nil {
 		panic("decode Captain spec schema: " + err.Error())
 	}
+	// MatchPatterns decodes either spelling in YAML and JSON. Document both
+	// inputs even when the dependency's reflector only sees the Go slice.
+	defs := schema["$defs"].(map[string]any)
+	defs["MatchPatterns"] = map[string]any{
+		"description": "Pattern or list of patterns; `!` negates, `*` wildcards, commas separate alternatives.",
+		"oneOf": []any{
+			map[string]any{"type": "string"},
+			map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		},
+	}
 	return schema
 }
 

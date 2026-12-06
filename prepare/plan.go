@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/gavel/testrunner/parsers"
+	"github.com/flanksource/gavel/testrunner/runners"
 	"github.com/flanksource/gavel/verify"
 )
 
@@ -65,10 +66,11 @@ func Plan(opts Options) ([]Step, error) {
 	}
 	defaults := &defaultSteps{workDir: opts.WorkDir}
 	var planned []phased
-	toolchains := false
+	toolchains, node := false, false
 	for _, s := range subjects {
 		configured, set := opts.Config.PrepareFor(s.category, s.name)
 		toolchains = toolchains || set || inFamily(s.name, goFamily, nodeFamily, pythonFamily)
+		node = node || inFamily(s.name, nodeFamily)
 		if set {
 			for _, hook := range configured {
 				planned = append(planned, phased{buildPhase, shellStep(opts.WorkDir, s.name, hook)})
@@ -84,7 +86,22 @@ func Plan(opts Options) ([]Step, error) {
 	slices.SortStableFunc(planned, func(a, b phased) int { return int(a.phase) - int(b.phase) })
 	var out []Step
 	if toolchains {
-		out = append(out, toolchainStep(opts.WorkDir))
+		dirs := []string{opts.WorkDir}
+		if node {
+			// A node project below the root that is not one of its workspace
+			// members is a project of its own, which `deps use` on the root
+			// does not provision.
+			lockDirs, err := runners.NodeLockfileDirs(opts.WorkDir)
+			if err != nil {
+				return nil, err
+			}
+			lockDirs = slices.DeleteFunc(lockDirs, func(dir string) bool { return dir == opts.WorkDir || !depsInstalls(dir) })
+			if lockDirs, err = pinnedFirst(lockDirs); err != nil {
+				return nil, err
+			}
+			dirs = append(dirs, lockDirs...)
+		}
+		out = append(out, toolchainStep(dirs))
 	}
 	seen := map[string]bool{}
 	for _, p := range planned {

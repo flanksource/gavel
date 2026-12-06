@@ -691,10 +691,18 @@
       "type": "object"
     },
     "MatchPatterns": {
-      "items": {
-        "type": "string"
-      },
-      "type": "array"
+      "description": "Pattern or list of patterns; `!` negates, `*` wildcards, commas separate alternatives.",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ]
     },
     "Memory": {
       "additionalProperties": false,

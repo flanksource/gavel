@@ -239,13 +239,13 @@ func TestResolveLinterExecutableReinstallsInvalidGolangciBinary(t *testing.T) {
 	}
 }
 
-func TestResolveLinterExecutableReactDoctorPrefersPNPXForPNPMLock(t *testing.T) {
+func TestResolveLinterExecutableReactDoctorPrefersPNPMForPNPMLock(t *testing.T) {
 	repo := t.TempDir()
 	if err := os.WriteFile(filepath.Join(repo, "pnpm-lock.yaml"), nil, 0o644); err != nil {
 		t.Fatalf("write pnpm lock: %v", err)
 	}
 	binDir := t.TempDir()
-	pnpx := writeExecutable(t, binDir, "pnpx")
+	pnpm := writeExecutable(t, binDir, "pnpm")
 	writeExecutable(t, binDir, "npx")
 	writeExecutable(t, binDir, "react-doctor")
 	t.Setenv("PATH", binDir)
@@ -257,8 +257,8 @@ func TestResolveLinterExecutableReactDoctorPrefersPNPXForPNPMLock(t *testing.T) 
 	if reason != "" {
 		t.Fatalf("unexpected skip reason: %q", reason)
 	}
-	if got != pnpx {
-		t.Fatalf("command = %q, want %q", got, pnpx)
+	if got != pnpm {
+		t.Fatalf("command = %q, want %q", got, pnpm)
 	}
 }
 
