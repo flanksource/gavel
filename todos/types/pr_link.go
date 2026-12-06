@@ -51,19 +51,22 @@ func PRRefFromURL(raw string) (PRRef, error) {
 	return ref, nil
 }
 
-// azureRepoKey is the organization, optional project and repository of an Azure
-// PR path already validated by azuredevops.ParsePRURL: [org/][project/]_git/repo/pullrequest/N.
+// azureRepoKey identifies a cloud repository by organization, project and name.
+// Server repositories also need the host to distinguish independent deployments.
 func azureRepoKey(host string, parts []string) []string {
 	git := len(parts) - 4
 	scope := parts[:git]
 	var org string
-	if host == "dev.azure.com" {
+	switch {
+	case strings.EqualFold(host, "dev.azure.com"):
 		org, scope = scope[0], scope[1:]
-	} else {
-		org = strings.TrimSuffix(host, ".visualstudio.com")
+	case isAzureCloudHost(host):
+		org = strings.TrimSuffix(strings.ToLower(host), ".visualstudio.com")
 		if len(scope) > 0 && strings.EqualFold(scope[0], "DefaultCollection") {
 			scope = scope[1:]
 		}
+	default:
+		org = host
 	}
 	return append(append([]string{org}, scope...), parts[git+1])
 }

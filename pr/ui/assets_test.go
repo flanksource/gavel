@@ -69,25 +69,38 @@ func TestPageHTMLHomeScreenTags(t *testing.T) {
 // The bundle starts its Monaco workers (the editor's, JSON's and YAML's) from URLs Vite builds
 // from its base; each must be served there, as JavaScript, or the YAML tab has no editor.
 func TestTheBundlesMonacoWorkersAreServedWhereItLoadsThem(t *testing.T) {
-	entry, err := fs.ReadFile(distFS, "dist/prui.js")
+	chunks, err := fs.Glob(distFS, "dist/chunks/*.js")
 	if err != nil {
 		t.Fatal(err)
 	}
-	workers := regexp.MustCompile(`new Worker\("([^"]+)"`).FindAllStringSubmatch(string(entry), -1)
-	if len(workers) != 3 {
-		t.Fatalf("got %d workers in prui.js, want the editor's, JSON's and YAML's", len(workers))
-	}
+	workerCall := regexp.MustCompile(`new\s+Worker\(\s*["']([^"']*/(editor|json|yaml)\.worker-[^"'/]+\.js)["']`)
+	workers := map[string]bool{}
+	languages := map[string]bool{}
 	s := NewServer(gavelctx.New(t.Context()), 0, github.Options{}, SearchConfig{})
-	for _, worker := range workers {
-		url := worker[1]
+	for _, name := range append([]string{"dist/prui.js"}, chunks...) {
+		chunk, err := fs.ReadFile(distFS, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, match := range workerCall.FindAllStringSubmatch(string(chunk), -1) {
+			workers[match[1]] = true
+			languages[match[2]] = true
+		}
+	}
+	for _, language := range []string{"editor", "json", "yaml"} {
+		if !languages[language] {
+			t.Errorf("no %s worker URL found in the PR UI bundle", language)
+		}
+	}
+	for url := range workers {
 		t.Run(url, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, url, nil))
 			if rec.Code != http.StatusOK {
-				t.Fatalf("status: got %d want 200", rec.Code)
+				t.Fatalf("%s: status %d, want 200", url, rec.Code)
 			}
-			if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
-				t.Fatalf("content-type: got %q want javascript", ct)
+			if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") || rec.Body.Len() == 0 {
+				t.Fatalf("%s: got content-type %q and %d bytes, want nonempty JavaScript", url, ct, rec.Body.Len())
 			}
 		})
 	}

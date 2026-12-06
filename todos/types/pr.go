@@ -19,17 +19,19 @@ func PRFromURL(ref string) (*PR, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid PR URL: %w", err)
 	}
-	if u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return nil, fmt.Errorf("PR link requires an HTTPS pull request URL without credentials, query or fragment")
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	valid := u.Host == "github.com" && len(parts) == 4 && parts[0] != "" && parts[1] != "" && parts[2] == "pull"
-	if u.Host == "dev.azure.com" || strings.HasSuffix(u.Host, ".visualstudio.com") {
+	var valid bool
+	switch {
+	case u.Host == "github.com":
+		valid = len(parts) == 4 && parts[0] != "" && parts[1] != "" && parts[2] == "pull"
+	case isAzureCloudHost(u.Hostname()):
 		_, _, err := azuredevops.ParsePRURL(strings.TrimSuffix(u.String(), "/"))
 		valid = err == nil
-	}
-	if isGitLabMR(parts) {
-		valid = true
+	default:
+		valid = isGitLabMR(parts) || isAzureServerPR(strings.Split(strings.Trim(u.EscapedPath(), "/"), "/"))
 	}
 	if !valid {
 		return nil, fmt.Errorf("unsupported PR URL %q", ref)
@@ -39,6 +41,22 @@ func PRFromURL(ref string) (*PR, error) {
 		return nil, fmt.Errorf("invalid PR number in URL %q", ref)
 	}
 	return &PR{Number: number, URL: strings.TrimSuffix(u.String(), "/")}, nil
+}
+
+func isAzureCloudHost(host string) bool {
+	host = strings.ToLower(host)
+	return host == "dev.azure.com" || strings.HasSuffix(host, ".visualstudio.com")
+}
+
+func isAzureServerPR(parts []string) bool {
+	n := len(parts)
+	if n < 6 || parts[n-4] != "_git" || parts[n-2] != "pullrequest" {
+		return false
+	}
+	return !slices.ContainsFunc(parts[:n-1], func(part string) bool {
+		decoded, err := url.PathUnescape(part)
+		return err != nil || decoded == "" || decoded == "." || decoded == ".." || strings.ContainsAny(decoded, "/\\")
+	})
 }
 
 func (p *PR) Validate() error {

@@ -163,6 +163,7 @@ var _ = Describe("unified Go runner", func() {
 		Entry("space-separated -ginkgo.focus", []string{"-ginkgo.focus", "reports metadata"}),
 		Entry("-race with a Ginkgo focus", []string{"-race", "--ginkgo.focus=reports metadata"}),
 		Entry("vitest-style -t", []string{"-t", "reports metadata"}),
+		Entry("go-style -run", []string{"-run=reports metadata"}),
 	)
 
 	It("puts the packages before the user's flags in the go test argv", func() {
@@ -285,8 +286,8 @@ var _ = Describe("unified Go runner", func() {
 			Expect(process.Args).NotTo(ContainElement("-ginkgo.focus=^TestOrdinary$"))
 		},
 		Entry("defaults to the suite bootstrap", nil, "-run=^TestSuite$"),
-		Entry("honors an explicit selector", []string{"-run=^TestOrdinary$"}, "-run=^TestOrdinary$"),
-		Entry("honors a separate flag value", []string{"-run", "^TestOrdinary$"}, "-run=^TestOrdinary$"),
+		Entry("honors an explicit selector", []string{"-test.run=^TestOrdinary$"}, "-run=^TestOrdinary$"),
+		Entry("honors a separate flag value", []string{"-test.run", "^TestOrdinary$"}, "-run=^TestOrdinary$"),
 	)
 
 	DescribeTable("keeps distinct Ginkgo runtime arguments on the test binary", func(configured, override, wantRun string) {
@@ -321,6 +322,6 @@ var _ = Describe("unified Go runner", func() {
 	},
 		Entry("uses the bootstrap when only a spec focus is configured", "", "", "-run=^TestSample$"),
 		Entry("keeps a configured Go selector", ", -run, ^$", "", "-run=^$"),
-		Entry("uses a pass-through selector ahead of configuration", ", -run=^$", "-run=^TestSample$", "-run=^TestSample$"),
+		Entry("uses a pass-through selector ahead of configuration", ", -run=^$", "-test.run=^TestSample$", "-run=^TestSample$"),
 	)
 })

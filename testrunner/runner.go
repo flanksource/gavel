@@ -317,6 +317,7 @@ After "--", every runner parses the arguments: the focus spellings of go test
 (-run), Ginkgo (--focus, --ginkgo.focus) and vitest/jest (-t,
 --testNamePattern) are accepted anywhere and mean the same, as do the skip
 (-skip, --ginkgo.skip) and fail-fast (-failfast, --fail-fast, --bail) flags.
+Use -test.run to select Go test functions independently of Ginkgo spec focus.
 go test and Ginkgo count as one framework, so -race or -count reach both.
 Arguments no runner recognises need a single framework family.
 
