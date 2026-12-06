@@ -59,6 +59,30 @@ gavel ssh serve --no-ssh --http-listen 127.0.0.1:8022 --http-token-file /var/run
 git -c http.extraHeader="Authorization: Bearer $TOKEN" push http://127.0.0.1:8022/rules.git HEAD:main
 ```
 
+The proxy can also name the environment it authorized the push for in `X-Gavel-Environment`. Jobs get it as `GAVEL_PUSH_ENVIRONMENT`, and templates get it shell-quoted as `{{.Environment}}`.
+
+### Server-owned commands
+
+`--push-config <file>` replaces the pushed repository's commands with the server's own. Use it when the pushed tree is not trusted to choose what runs, such as a developer's local folder pushed for deployment:
+
+```yaml
+kinds:
+  deploy: oipa-cli deploy {{.Dir}} --context {{.Environment}}
+  test: oipa-cli test --deploy-tree {{.Dir}} --context {{.Environment}} {{.Paths}}
+```
+
+With a push config, the server ignores the pushed `.gavel.yaml` `ssh` section and runs only the kinds the config defines. A push must name one with `-o gavel.kind`, and an unknown kind rejects it. The templates take the same shell-quoted fields as `ssh.test`, plus `Environment`. The server checks the file at start and reads it again on every push.
+
+### Result lines
+
+Each job prints one machine-readable line when it ends. A client reads it from git's `remote:` output:
+
+```
+remote: gavel-result {"kind":"deploy","ref":"refs/heads/x","sha":"…","status":"passed","exitCode":0,"durationMs":1234,"detail":{"runId":"r1"}}
+```
+
+`status` is `passed` or `failed`. It is `rejected` for a push refused before any job ran, such as one with an invalid option or a missing kind, and that line carries `error`. A job can write one JSON object, at most 32 KiB, to the file named by `$GAVEL_RESULT_FILE`. The line carries it as `detail`; a result file that is not a single object fails the job. Only a gated push (`-o gavel.gate=true`) makes `git push` itself fail when a job fails.
+
 ## Offload tests and linters to a runner
 
 The same server runs part of a local `gavel test` or `gavel lint` for you. Rules in the [`remote` section of `.gavel.yaml`](/docs/configuration-reference#remote) pick frameworks and linters, optionally only when changed files match `paths` or a CEL `when` holds, and send them to a named runner. Everything no rule claims still runs locally, at the same time.

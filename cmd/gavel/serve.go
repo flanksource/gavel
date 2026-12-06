@@ -33,6 +33,7 @@ type ServeOptions struct {
 	HTTPListen           string `flag:"http-listen" help:"Also serve git pushes over smart HTTP on this address (e.g. 127.0.0.1:8022), for an authenticating proxy in front of it"`
 	HTTPTokenFile        string `flag:"http-token-file" help:"File holding the bearer token every HTTP push must carry (required with --http-listen)"`
 	NoSSH                bool   `flag:"no-ssh" help:"Serve only --http-listen, as a sidecar behind an HTTP proxy"`
+	PushConfig           string `flag:"push-config" help:"YAML file of kinds: {<kind>: <command template>} that replace the pushed repository's .gavel.yaml ssh commands; a push must name one with -o gavel.kind"`
 }
 
 func (o ServeOptions) Help() api.Textable {
@@ -75,6 +76,25 @@ only HTTP, as a sidecar behind an authenticating proxy does:
   gavel ssh serve --no-ssh --http-listen 127.0.0.1:8022 --http-token-file /var/run/gavel/token
   git -c http.extraHeader="Authorization: Bearer $TOKEN" push http://127.0.0.1:8022/rules.git HEAD:main
 
+The proxy may name the pusher (X-Gavel-User) and the environment it
+authorized the push for (X-Gavel-Environment); jobs get them as
+GAVEL_PUSH_USER and GAVEL_PUSH_ENVIRONMENT, and templates as {{.Environment}}.
+
+--push-config replaces the pushed repository's commands with the server's
+own, one shell template per kind; a push must then name a kind:
+
+  kinds:
+    deploy: oipa-cli deploy {{.Dir}} --context {{.Environment}}
+
+Each job prints one machine-readable line when it ends, which a client reads
+from git's "remote: " output:
+
+  gavel-result {"kind":"deploy","ref":"refs/heads/x","sha":"…","status":"passed","exitCode":0,"durationMs":1234}
+
+status is passed, failed, or rejected for a push refused before any job ran.
+A job may write one JSON object (at most 32KiB) to $GAVEL_RESULT_FILE; it is
+the line's "detail".
+
 The same server is the runner for .gavel.yaml remote rules: gavel test and
 gavel lint push a snapshot commit to refs/gavel/offload/<id> and run it here
 through the gavel-run command. Those refs never trigger the push pipeline.
@@ -107,6 +127,7 @@ func runServe(opts ServeOptions) (any, error) {
 		HTTPListen: opts.HTTPListen,
 		HTTPToken:  httpToken,
 		DisableSSH: opts.NoSSH,
+		PushConfig: opts.PushConfig,
 		Host:        opts.Host,
 		Port:        opts.Port,
 		HostKeyPath: opts.HostKeyPath,

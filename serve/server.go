@@ -29,7 +29,7 @@ type Options struct {
 	Port        int
 	HostKeyPath string
 	RepoDir     string
-	HookWriter  func(bareRepo, gavelPath string) error
+	HookWriter  func(bareRepo string, shim HookShim) error
 	// Authorizer, when set, decides which keys and repositories a push may use, and
 	// pushes are received without running any hook. nil is local mode, where
 	// AuthorizedKeys or InsecureAcceptAnyKey decides which keys may connect.
@@ -55,13 +55,16 @@ type Options struct {
 	HTTPToken string
 	// DisableSSH serves only HTTPListen, as a sidecar behind an HTTP proxy does.
 	DisableSSH bool
+	// PushConfig is a push config file (LoadPushConfig) whose commands replace
+	// the pushed repository's; checked at start and read again by every push.
+	PushConfig string
 }
 
 type Server struct {
 	opts       Options
 	srv        *ssh.Server
 	http       *http.Server
-	hookWriter func(bareRepo, gavelPath string) error
+	hookWriter func(bareRepo string, shim HookShim) error
 }
 
 func NewServer(opts Options) (*Server, error) {
@@ -89,6 +92,18 @@ func NewServer(opts Options) (*Server, error) {
 		return nil, fmt.Errorf("host key: %w", err)
 	}
 
+	if opts.PushConfig != "" {
+		if opts.Authorizer != nil {
+			return nil, errors.New("serve.Options.PushConfig is local mode only: a hosted push server runs no hooks")
+		}
+		// Hooks run in the bare repository: they need the file's absolute path.
+		if opts.PushConfig, err = filepath.Abs(opts.PushConfig); err != nil {
+			return nil, fmt.Errorf("push config: %w", err)
+		}
+		if _, err := LoadPushConfig(opts.PushConfig); err != nil {
+			return nil, err
+		}
+	}
 	s := &Server{opts: opts, hookWriter: opts.HookWriter}
 	if s.hookWriter == nil {
 		s.hookWriter = writeHooks
@@ -105,6 +120,11 @@ func NewServer(opts Options) (*Server, error) {
 	}
 	s.srv.AddHostKey(hostKey)
 	return s, nil
+}
+
+// hookOptions writes a pushed repository's hooks for this server.
+func (s *Server) hookOptions() HookOptions {
+	return HookOptions{Writer: s.hookWriter, Shim: HookShim{GavelPath: s.opts.GavelPath, PushConfig: s.opts.PushConfig}}
 }
 
 // setupHTTP builds the smart-HTTP transport when HTTPListen asks for one.
@@ -236,7 +256,7 @@ func (s *Server) handleSession(sess ssh.Session) {
 	case s.opts.Authorizer != nil:
 		exitCode = s.receiveAuthorized(sess, repoPath)
 	default:
-		exitCode = HandleGitReceive(sess, repoPath, s.opts.RepoDir, HookOptions{Writer: s.hookWriter, GavelPath: s.opts.GavelPath})
+		exitCode = HandleGitReceive(sess, repoPath, s.opts.RepoDir, s.hookOptions())
 	}
 	logger.V(1).Infof("%s for %s completed with exit code %d", cmd[0], repoPath, exitCode)
 	sess.Exit(exitCode) //nolint:errcheck

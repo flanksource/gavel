@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/flanksource/gavel/remote"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	gossh "golang.org/x/crypto/ssh"
@@ -30,11 +31,14 @@ type pushFixture struct {
 
 const httpTestToken = "test-token"
 
-func newPushFixture(transport string) *pushFixture {
+// newPushFixture serves pushes over transport; pushConfig, when set, is the
+// server's --push-config file.
+func newPushFixture(transport, pushConfig string) *pushFixture {
 	f := &pushFixture{repoDir: GinkgoT().TempDir(), clientRepo: GinkgoT().TempDir(), artifacts: GinkgoT().TempDir()}
 	fakeJobGavel(f.artifacts)
 	opts := Options{Host: "127.0.0.1", RepoDir: f.repoDir, HookWriter: testHookWriter, Version: testVersion,
 		HostKeyPath: filepath.Join(GinkgoT().TempDir(), "ssh_host_key")}
+	opts.PushConfig = pushConfig
 	switch transport {
 	case "ssh":
 		key, authorizedKeys := sshClientKey()
@@ -140,7 +144,7 @@ var _ = Describe("git push to gavel ssh serve", func() {
 	for _, transport := range []string{"ssh", "http"} {
 		Context("over "+transport, func() {
 			var f *pushFixture
-			BeforeEach(func() { f = newPushFixture(transport) })
+			BeforeEach(func() { f = newPushFixture(transport, "") })
 
 			It("runs gavel test then gavel lint on a checkout of the pushed commit", func() {
 				out, ok := f.push()
@@ -206,7 +210,7 @@ var _ = Describe("git push to gavel ssh serve", func() {
 
 	Describe("the HTTP transport", func() {
 		var f *pushFixture
-		BeforeEach(func() { f = newPushFixture("http") })
+		BeforeEach(func() { f = newPushFixture("http", "") })
 
 		It("refuses a push without the bearer token", func() {
 			f.gitEnv = nil
@@ -223,6 +227,70 @@ var _ = Describe("git push to gavel ssh serve", func() {
 			Expect(err).NotTo(HaveOccurred())
 			defer resp.Body.Close()
 			Expect(resp.StatusCode).To(Equal(http.StatusForbidden))
+		})
+	})
+
+	Describe("a server push config over HTTP, behind a proxy that names the environment", func() {
+		const environment = "oipa:oipa"
+		var f *pushFixture
+		BeforeEach(func() {
+			artifacts := GinkgoT().TempDir()
+			config := filepath.Join(GinkgoT().TempDir(), "push.yaml")
+			Expect(os.WriteFile(config, []byte(`kinds:
+  deploy: 'printf "%s\n" "$GAVEL_PUSH_ENVIRONMENT" {{.Environment}} {{.Paths}} > `+artifacts+`/deploy.out; printf "{\"runId\": \"r1\"}" > "$GAVEL_RESULT_FILE"; test "$FAIL" != 1'
+`), 0o600)).To(Succeed())
+			f = newPushFixture("http", config)
+			f.artifacts = artifacts
+			f.gitEnv = []string{"GIT_CONFIG_COUNT=2",
+				"GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Bearer " + httpTestToken,
+				"GIT_CONFIG_KEY_1=http.extraHeader", "GIT_CONFIG_VALUE_1=" + HTTPEnvironmentHeader + ": " + environment}
+		})
+
+		results := func(out string) []remote.PushResult {
+			var results []remote.PushResult
+			for _, line := range strings.Split(out, "\n") {
+				result, ok, err := remote.ParsePushResult(line)
+				Expect(err).NotTo(HaveOccurred())
+				if ok {
+					results = append(results, result)
+				}
+			}
+			return results
+		}
+		code := func(c int) *int { return &c }
+
+		It("runs the server's kind with the environment and reports its result line, ignoring the pushed .gavel.yaml", func() {
+			f.write(".gavel.yaml", "ssh:\n  cmd: touch "+filepath.Join(f.artifacts, "pushed-config-ran")+"\n")
+			f.commit("pushed config")
+			out, ok := f.push("gavel.kind=deploy", "gavel.gate=true", "gavel.paths=subdir")
+			Expect(ok).To(BeTrue(), out)
+			Expect(f.artifact("deploy.out")).To(Equal(environment + "\n" + environment + "\nsubdir\n"))
+			Expect(filepath.Join(f.artifacts, "pushed-config-ran")).NotTo(BeAnExistingFile())
+			got := results(out)
+			Expect(got).To(HaveLen(1), out)
+			Expect(got[0].DurationMs).To(BeNumerically(">=", 0))
+			got[0].DurationMs = 0
+			Expect(got[0]).To(Equal(remote.PushResult{Kind: "deploy", Ref: "refs/heads/main", SHA: f.git("rev-parse", "HEAD"),
+				Status: remote.PushPassed, ExitCode: code(0), Detail: []byte(`{"runId":"r1"}`)}))
+		})
+
+		It("rejects a failing gated push and reports the job failed", func() {
+			GinkgoT().Setenv("FAIL", "1")
+			out, ok := f.push("gavel.kind=deploy", "gavel.gate=true")
+			Expect(ok).To(BeFalse(), out)
+			Expect(f.landed()).To(BeEmpty())
+			got := results(out)
+			Expect(got).To(HaveLen(1), out)
+			Expect(got[0].Status).To(Equal(remote.PushFailed))
+			Expect(got[0].ExitCode).To(Equal(code(1)))
+		})
+
+		It("rejects a push that names no kind, saying which the server runs", func() {
+			out, ok := f.push("gavel.gate=true")
+			Expect(ok).To(BeFalse(), out)
+			Expect(f.landed()).To(BeEmpty())
+			Expect(results(out)).To(Equal([]remote.PushResult{{Status: remote.PushRejected,
+				Error: "push option gavel.kind is required: this server runs deploy"}}))
 		})
 	})
 })

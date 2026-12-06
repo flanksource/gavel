@@ -30,9 +30,23 @@ const (
 	PushOptionGate = "gavel.gate"
 )
 
+// PushKinds are the job kinds a push server runs: the ones a push may name
+// with gavel.kind, and the ones it runs for a push that names none.
+type PushKinds struct {
+	Known []string
+	// Default runs when the push names no kind; empty makes gavel.kind required.
+	Default []string
+}
+
+// BuiltinPushKinds runs gavel test then gavel lint.
+var BuiltinPushKinds = PushKinds{Known: []string{KindTest, KindLint}, Default: []string{KindTest, KindLint}}
+
+// isBuiltinKind is whether gavel itself knows which selectors kind reads.
+func isBuiltinKind(kind string) bool { return kind == KindTest || kind == KindLint }
+
 // PushRequest is what a push's gavel.* options ask the push server to run.
 type PushRequest struct {
-	// Kinds are the jobs to run, in order: KindTest then KindLint unless the
+	// Kinds are the jobs to run, in order: the server's defaults unless the
 	// push names them with gavel.kind.
 	Kinds []string
 	// Gate runs the jobs in pre-receive, rejecting the push when one fails.
@@ -43,10 +57,11 @@ type PushRequest struct {
 	selectors Job
 }
 
-// ParsePushOptions reads a push's options. An unknown gavel.* option, a
-// repeated single-valued one, or a selector for a kind the push does not run
-// fails, so a typo never runs a broader job than the pusher asked for.
-func ParsePushOptions(options []string) (PushRequest, error) {
+// ParsePushOptions reads a push's options against the kinds the server runs.
+// An unknown gavel.* option or kind, a repeated single-valued option, or a
+// selector for a kind the push does not run fails, so a typo never runs a
+// broader job than the pusher asked for.
+func ParsePushOptions(options []string, kinds PushKinds) (PushRequest, error) {
 	var req PushRequest
 	scalars := map[string]bool{}
 	setOnce := func(name string, target *string, value string) error {
@@ -71,8 +86,8 @@ func ParsePushOptions(options []string) (PushRequest, error) {
 		case strings.TrimSuffix(EnvPushOption, "="):
 			continue // the offload push's environment, read by the offload hook
 		case PushOptionKind:
-			if value != KindTest && value != KindLint {
-				return PushRequest{}, fmt.Errorf("push option %s=%q: must be %q or %q", name, value, KindTest, KindLint)
+			if !slices.Contains(kinds.Known, value) {
+				return PushRequest{}, fmt.Errorf("push option %s=%q: this server runs %s", name, value, strings.Join(kinds.Known, ", "))
 			}
 			if !slices.Contains(req.Kinds, value) {
 				req.Kinds = append(req.Kinds, value)
@@ -113,10 +128,17 @@ func ParsePushOptions(options []string) (PushRequest, error) {
 		req.Steered = true
 	}
 	if len(req.Kinds) == 0 {
-		req.Kinds = []string{KindTest, KindLint}
+		if len(kinds.Default) == 0 {
+			return PushRequest{}, fmt.Errorf("push option %s is required: this server runs %s", PushOptionKind, strings.Join(kinds.Known, ", "))
+		}
+		req.Kinds = slices.Clone(kinds.Default)
 	}
 	for _, job := range req.Jobs() {
-		if err := job.validateSelectors(); err != nil {
+		validate := job.validateValues
+		if isBuiltinKind(job.Kind) {
+			validate = job.validateSelectors
+		}
+		if err := validate(); err != nil {
 			return PushRequest{}, fmt.Errorf("push options: %w", err)
 		}
 	}
@@ -138,10 +160,11 @@ func parsePushBool(name, value string) (bool, error) {
 	return false, fmt.Errorf("push option %s=%q: must be true or false", name, value)
 }
 
-// checkKindSelectors refuses a selector that only the kind the push does not run reads.
+// checkKindSelectors refuses a selector that only the kind the push does not
+// run reads. A server-defined kind gets every selector, so it reads them all.
 func (r PushRequest) checkKindSelectors() error {
 	s := r.selectors
-	runs := func(kind string) bool { return slices.Contains(r.Kinds, kind) }
+	runs := func(kind string) bool { return slices.ContainsFunc(r.Kinds, func(k string) bool { return k == kind || !isBuiltinKind(k) }) }
 	switch {
 	case !runs(KindTest) && (len(s.Frameworks) > 0 || s.Focus != "" || len(s.ExtraArgs) > 0 || s.Bench != ""):
 		return fmt.Errorf("push options %s, %s, %s and %s select tests, but the push runs only %v: add -o %s=%s",
@@ -154,15 +177,17 @@ func (r PushRequest) checkKindSelectors() error {
 }
 
 // Jobs are the push's jobs in Kinds order, each with the selectors its kind
-// reads. Their SHA and Ref are unset: the push server fills in each ref update.
+// reads: a server-defined kind gets them all. Their SHA and Ref are unset: the
+// push server fills in each ref update.
 func (r PushRequest) Jobs() []Job {
 	s := r.selectors
 	jobs := make([]Job, 0, len(r.Kinds))
 	for _, kind := range r.Kinds {
 		job := Job{Kind: kind, Tags: s.Tags, ChangedFiles: s.ChangedFiles, Paths: s.Paths, Timeout: s.Timeout}
-		if kind == KindTest {
+		if kind != KindLint {
 			job.Frameworks, job.Focus, job.ExtraArgs, job.Bench = s.Frameworks, s.Focus, s.ExtraArgs, s.Bench
-		} else {
+		}
+		if kind != KindTest {
 			job.Linters = s.Linters
 		}
 		jobs = append(jobs, job)
