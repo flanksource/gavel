@@ -19,3 +19,9 @@ var ChangedCallsBatch = &changedCallsBatch
 
 // RollHoursQuery is the query RollClosedHours rolls every organization's hours with.
 const RollHoursQuery = rollHoursQuery
+
+// OrgRangeQuery and UnrolledRunsQuery are the raw reads RolledUpOrgUsage adds to the rollups.
+const (
+	OrgRangeQuery     = orgRangeQuery
+	UnrolledRunsQuery = unrolledRunsQuery
+)
