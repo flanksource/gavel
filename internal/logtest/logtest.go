@@ -30,6 +30,12 @@ func (l *Lines) String() string {
 	return l.buf.String()
 }
 
+func (l *Lines) Reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.buf.Reset()
+}
+
 // Capture sends the global logger to the returned Lines for the rest of t.
 func Capture(t testing.TB) *Lines {
 	t.Helper()
