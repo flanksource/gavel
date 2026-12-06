@@ -152,3 +152,25 @@ func TestRecountingLeavesCallsOlderThanBudgetsReachAlone(t *testing.T) {
 	assert.Empty(t, modelRollup(t, db, "org_model_usage_hours", alpha),
 		"retention may already have deleted that hour's turn rows, so recounting it could count it twice")
 }
+
+// The change feed recounts every turn changed in its overlap again, so an unchanged turn's recount
+// must only read.
+func TestRecountingAnUnchangedTurnWritesNothing(t *testing.T) {
+	db := openDB(t)
+	store := platform.Store{DB: db, Issuer: issuer}
+	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
+	session := addSession(t, db, nil, &alpha)
+	hour := time.Now().UTC().Truncate(time.Hour)
+	turn := turnOf(t, db, addCall(t, db, session, modelCall{model: "claude-sonnet", provider: "anthropic", currency: "USD", input: 100, listCost: 1, at: hour}))
+	require.NoError(t, store.RecountTurns(t.Context(), []uuid.UUID{turn}))
+	versions := func() []string {
+		var xmins []string
+		require.NoError(t, db.Raw(`SELECT xmin::text FROM org_model_turn_usage UNION ALL SELECT xmin::text FROM org_model_usage_hours
+			UNION ALL SELECT xmin::text FROM org_model_usage_days`).Scan(&xmins).Error)
+		return xmins
+	}
+	before := versions()
+
+	require.NoError(t, store.RecountTurns(t.Context(), []uuid.UUID{turn}))
+	assert.Equal(t, before, versions())
+}
