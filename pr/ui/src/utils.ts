@@ -289,6 +289,22 @@ export function failedTestsLabel(counts: FailedCounts): string {
   return `${counts.testsFailed} failed${timedOutNote(counts)}`;
 }
 
+const NS_PER_MS = 1_000_000;
+
+// testDuration formats a gavel duration in nanoseconds, keeping sub-second
+// precision since most tests finish well under a second.
+export function testDuration(ns: number): string {
+  const ms = ns / NS_PER_MS;
+  if (ms < 1) return ms > 0 ? '<1ms' : '0ms';
+  if (ms < 999.5) return `${Math.round(ms)}ms`;
+  if (ms < 59_950) return `${(ms / 1000).toFixed(1)}s`;
+  const totalSec = Math.round(ms / 1000);
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m ${String(s).padStart(2, '0')}s`;
+}
+
 // aggregateGavelShards rolls per-shard artifact summaries into one. Used by the
 // sidebar badge and by the detail card header; artifactId/artifactUrl are left
 // empty because an aggregate has no single artifact to deep-link to — that

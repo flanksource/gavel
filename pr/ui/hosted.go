@@ -104,16 +104,17 @@ var (
 // hostedPassThrough: todo actions that would run code on serve or touch its files,
 // and project writes, since projects come from the org's repositories.
 var hostedAnswers = map[string]hostedAnswer{
-	"POST /api/v1/todo/{id}/check":           runsOnServe,
-	"POST /api/v1/todo/{id}/merge":           runsOnServe,
-	"POST /api/v1/todo/sync":                 readsHostFiles,
-	"POST /api/v1/todo/import":               readsHostFiles,
-	"POST /api/v1/todo/{id}/export":          readsHostFiles,
-	"POST /api/projects":                     projectsAreRepos,
-	"PUT /api/projects/{name}":               projectsAreRepos,
-	"DELETE /api/projects/{name}":            projectsAreRepos,
-	"POST /api/projects/{name}/commit-queue": commitsFromAgentRuns,
-	"POST /api/projects/{name}/branch/pr":    commitsFromAgentRuns,
+	"POST /api/v1/todo/{id}/check":                 runsOnServe,
+	"POST /api/v1/todo/{id}/merge":                 runsOnServe,
+	"POST /api/v1/todo/sync":                       readsHostFiles,
+	"POST /api/v1/todo/import":                     readsHostFiles,
+	"POST /api/v1/todo/{id}/export":                readsHostFiles,
+	"POST /api/projects":                           projectsAreRepos,
+	"PUT /api/projects/{name}":                     projectsAreRepos,
+	"DELETE /api/projects/{name}":                  projectsAreRepos,
+	"POST /api/projects/{name}/commit-queue":       commitsFromAgentRuns,
+	"POST /api/projects/{name}/branch/pr":          commitsFromAgentRuns,
+	"POST /api/projects/{name}/branch/cherry-pick": commitsFromAgentRuns,
 }
 
 // SetHostedMode restricts the dashboard to the hosted route allowlist. Call it

@@ -140,6 +140,25 @@ describe('Gavel Results section', () => {
     expect(screen.getByText('From an earlier run, not the head commit: gavel-e2e')).toBeTruthy();
   });
 
+  it('shows the total test time in the overview and on every shard row', () => {
+    const SECOND = 1_000_000_000;
+    renderPRDetail(
+      <PRDetailPanel
+        pr={makePR()}
+        detail={{ gavelResults: [
+          makeGavelShard({ stickyId: 'gavel-unit', testsTotal: 3, testsPassed: 3, duration: 42 * SECOND }),
+          makeGavelShard({ stickyId: 'gavel-playwright', artifactId: 2, testsTotal: 1, testsSkipped: 1, duration: 0.25 * SECOND }),
+        ] }}
+        loading={false}
+      />,
+    );
+
+    expect(screen.getByText('Duration').parentElement?.textContent).toContain('42.3s');
+    fireEvent.click(screen.getByRole('button', { name: /Per-shard breakdown/ }));
+    expect(['gavel-unit', 'gavel-playwright'].map(name => screen.getByRole('button', { name: new RegExp(name) }).querySelector('[title="Total test time"]')?.textContent))
+      .toEqual(['42.0s', '250ms']);
+  });
+
   it('reports workflow runs that could not be loaded', () => {
     renderPRDetail(<PRDetailPanel pr={makePR()} detail={{ runs: {}, runsError: 'load workflow run 42: status 403' }} loading={false} />);
 

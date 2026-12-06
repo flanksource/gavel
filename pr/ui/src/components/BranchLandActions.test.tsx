@@ -22,6 +22,11 @@ vi.mock('@flanksource/clicky-ui/components', async (importOriginal) => ({
   Button: ({ children, variant: _variant, size: _size, loading, disabled, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: string; size?: string; loading?: boolean }) => (
     <button type="button" disabled={disabled || loading} {...props}>{children}</button>
   ),
+  Combobox: ({ ariaLabel, value, onChange, options }: { ariaLabel: string; value: string; onChange: (value: string) => void; options: { value: string; label: string }[] }) => (
+    <select aria-label={ariaLabel} value={value} onChange={event => onChange(event.currentTarget.value)}>
+      {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </select>
+  ),
   InputField: ({ value, onChange, disabled, ...props }: { value?: string; onChange?: (value: string) => void; disabled?: boolean; 'aria-label'?: string; placeholder?: string }) => (
     <input value={value} disabled={disabled} onChange={event => onChange?.(event.currentTarget.value)} {...props} />
   ),
@@ -462,5 +467,80 @@ describe('BranchLandActions AI merge', () => {
 
     expect((await screen.findByRole('alert')).textContent).toContain('The branch is already checked out');
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('BranchLandActions cherry pick', () => {
+  const NEWER = 'b'.repeat(40);
+  const OLDER = 'a'.repeat(40);
+  const commit = (hash: string, subject: string) => ({ hash, subject, authorName: 'Ada', authorEmail: 'ada@example.com', authorDate: '2026-10-13T00:00:00Z' });
+  const candidates = (url: URL) => ({
+    target: url.searchParams.get('target') ?? 'main',
+    remote: url.searchParams.get('remote') === 'true',
+    targets: url.searchParams.get('remote') === 'true' ? ['main', 'release'] : ['main', 'hotfix'],
+    commits: [commit(NEWER, 'feat: add b'), commit(OLDER, 'feat: add a')],
+  });
+
+  // GETs answer the candidates for the asked target; the POST answers result.
+  function stubCherryPick(result: unknown) {
+    const gets: URL[] = [];
+    const post = vi.fn(async (_init?: RequestInit) => json(200, result));
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === `/api/projects/${PROJECT}/git`) return json(200, projectGit);
+      const parsed = new URL(url, 'http://dashboard');
+      if (parsed.pathname !== `/api/projects/${PROJECT}/branch/cherry-pick`) throw new Error(`unexpected ${url}`);
+      if (init?.method === 'POST') return post(init);
+      gets.push(parsed);
+      return json(200, candidates(parsed));
+    }));
+    return { gets, post };
+  }
+
+  const openCherryPick = async () => {
+    fireEvent.click(screen.getByRole('button', { name: /Cherry pick…/ }));
+    return screen.findByRole('dialog', { name: `Cherry-pick from ${BRANCH}` });
+  };
+
+  it('opens a PR against origin carrying only the chosen commit', async () => {
+    const { gets, post } = stubCherryPick({ targetBranch: 'main', commits: 1, number: 9, url: 'https://example.com/acme/pull/9', topicBranch: 'feat/b' });
+    const { invalidate } = renderActions();
+
+    await openCherryPick();
+    fireEvent.click(await screen.findByRole('checkbox', { name: /feat: add b/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Open PR with 1 commit$/ }));
+
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(gets[0]?.search).toBe(`?branch=${encodeURIComponent(BRANCH)}&remote=true`);
+    expect(JSON.parse(String(post.mock.calls[0]![0]!.body))).toEqual({ branch: BRANCH, target: 'main', remote: true, commits: [NEWER] });
+    expect((await screen.findByRole('status')).textContent).toBe('Opened #9 from feat/b with 1 commit.');
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.projectGit(PROJECT) });
+  });
+
+  it('cherry-picks onto a chosen local branch, listing the commits in history order', async () => {
+    const { gets, post } = stubCherryPick({ targetBranch: 'hotfix', commits: 2, landedSha: 'c'.repeat(40) });
+    renderActions();
+
+    await openCherryPick();
+    fireEvent.click(screen.getByRole('radio', { name: /Local/ }));
+    await waitFor(() => expect(gets.at(-1)?.searchParams.get('remote')).toBe('false'));
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Target branch' }), { target: { value: 'hotfix' } });
+    await waitFor(() => expect(gets.at(-1)?.searchParams.get('target')).toBe('hotfix'));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /feat: add a/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /feat: add b/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Cherry-pick 2 commits onto hotfix$/ }));
+
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(String(post.mock.calls[0]![0]!.body))).toEqual({ branch: BRANCH, target: 'hotfix', remote: false, commits: [NEWER, OLDER] });
+    expect((await screen.findByRole('status')).textContent).toBe(`Cherry-picked 2 commits onto hotfix at ${'c'.repeat(8)}.`);
+  });
+
+  it('keeps the submit disabled until a commit is chosen', async () => {
+    stubCherryPick({});
+    renderActions();
+
+    await openCherryPick();
+    await screen.findByRole('checkbox', { name: /feat: add b/ });
+
+    expect((screen.getByRole('button', { name: /^Open PR with 0 commits$/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

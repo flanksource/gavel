@@ -66,6 +66,13 @@ func projectGitOpenAPIPaths() map[string]any {
 		"/api/projects/{name}/branch/pr": map[string]any{
 			"post": projectLifecycleOp("projects_branch_pr", "Open a pull request carrying a branch's commits", "200", "ProjectBranchPRResponse", jsonRequestBody("ProjectBranchPRRequest")),
 		},
+		"/api/projects/{name}/branch/cherry-pick": map[string]any{
+			"get": projectLifecycleOp("projects_branch_cherry_pick_candidates", "List a branch's commits not on a cherry-pick target and the targets it can be picked onto", "200", "ProjectBranchCherryPickCandidates", map[string]any{"parameters": append(branchQueryParams(false)["parameters"].([]any),
+				map[string]any{"name": "remote", "in": "query", "required": false, "description": "Target an origin branch (true) or a checked-out local branch (false, default)", "schema": typed("boolean")},
+				map[string]any{"name": "target", "in": "query", "required": false, "description": "Target branch; defaults to the PR base for origin, the project's base branch for local", "schema": typed("string")},
+			)}),
+			"post": projectLifecycleOp("projects_branch_cherry_pick", "Cherry-pick chosen commits of a branch onto an origin branch through a pull request, or onto a checked-out local branch", "200", "ProjectBranchCherryPickResponse", jsonRequestBody("ProjectBranchCherryPickRequest")),
+		},
 		"/api/projects/{name}/branch/rebase": map[string]any{
 			"get":  projectLifecycleOp("projects_branch_rebase_context", "Get rebase targets and a worktree's recoverable operation", "200", "ProjectRebaseContext", map[string]any{"parameters": append(nameParam()["parameters"].([]any), worktreeParam())}),
 			"post": projectLifecycleOp("projects_branch_rebase", "Rebase a checked-out branch and restore its saved local edits", "200", "ProjectRebaseOperation", jsonRequestBody("ProjectRebaseRequest")),
@@ -149,6 +156,14 @@ func projectGitOpenAPISchemas() map[string]any {
 		"ProjectCommits": map[string]any{"type": "array", "items": objectSchema([]string{"hash", "subject", "authorName", "authorEmail", "authorDate"}, map[string]any{
 			"hash": typed("string"), "subject": typed("string"), "body": typed("string"),
 			"authorName": typed("string"), "authorEmail": typed("string"), "authorDate": map[string]any{"type": "string", "format": "date-time"},
+			"refs": map[string]any{
+				"type": "array", "description": "Refs decorating the commit, as git log --decorate shows them",
+				"items": objectSchema([]string{"name", "kind"}, map[string]any{
+					"name":    typed("string"),
+					"kind":    map[string]any{"type": "string", "enum": []string{"head", "branch", "remote", "tag", "other"}},
+					"current": map[string]any{"type": "boolean", "description": "HEAD is on this local branch"},
+				}),
+			},
 		})},
 		"ProjectBranchFiles": objectSchema([]string{"hash", "files"}, map[string]any{
 			"hash": typed("string"), "base": typed("string"), "files": map[string]any{"type": "array", "items": typed("object")},
@@ -182,6 +197,21 @@ func projectGitOpenAPISchemas() map[string]any {
 		}),
 		"ProjectBranchPRResponse": objectSchema([]string{"number", "url", "topicBranch"}, map[string]any{
 			"number": typed("integer"), "url": typed("string"), "topicBranch": typed("string"),
+		}),
+		"ProjectBranchCherryPickCandidates": objectSchema([]string{"target", "remote", "targets", "commits"}, map[string]any{
+			"target": typed("string"), "remote": typed("boolean"),
+			"targets": map[string]any{"type": "array", "items": typed("string"), "description": "Origin branches, or the local branches checked out in a project checkout"},
+			"commits": map[string]any{"$ref": "#/components/schemas/ProjectCommits"},
+		}),
+		"ProjectBranchCherryPickRequest": objectSchema([]string{"branch", "target", "remote", "commits"}, map[string]any{
+			"branch": typed("string"), "target": typed("string"), "remote": typed("boolean"),
+			"commits": map[string]any{"type": "array", "items": typed("string"), "description": "Full shas, applied oldest first"},
+			"draft":   map[string]any{"type": "boolean", "description": "Open the pull request as a draft (origin targets only)"},
+		}),
+		"ProjectBranchCherryPickResponse": objectSchema([]string{"targetBranch", "commits"}, map[string]any{
+			"targetBranch": typed("string"), "commits": typed("integer"),
+			"landedSha": map[string]any{"type": "string", "description": "Target tip after a local cherry-pick"},
+			"number":    typed("integer"), "url": typed("string"), "topicBranch": typed("string"),
 		}),
 	}
 	for name, schema := range projectRebaseOpenAPISchemas() {

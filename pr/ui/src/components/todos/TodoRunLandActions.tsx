@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, InputField, SplitButton } from '@flanksource/clicky-ui/components';
-import { UiGitMerge, UiGitPr } from '@flanksource/clicky-ui/icons';
+import { SessionTail } from '@flanksource/clicky-ui/ai';
+import { UiGitMerge, UiGitPr, UiSparkles } from '@flanksource/clicky-ui/icons';
+import { useProjectGit } from '../../projectGitQueries';
+import { useBranchAIMerge } from '../branchAIMerge';
 import type { TodoCommitFile, TodoLandPlan } from '../../types';
 import type { LatestRunWorkspace } from './runWorkspace';
 import { TodoRunLandingSummary } from './TodoRunLandingSummary';
@@ -62,6 +65,19 @@ export interface TodoRunLandActionsProps {
   /** The PR title a hosted landing starts from. */
   todoTitle: string;
   latest: LatestRunWorkspace;
+  /** The project the todo's workspace is; a failed merge offers the AI merge prompt only with it. */
+  projectName?: string;
+}
+
+/**
+ * Why a failed merge cannot be handed to the AI merge prompt, which needs the
+ * project to prepare a worktree in and the branch its checkout has checked out.
+ */
+export function aiMergeBlockedReason({ projectName, target, branch }: { projectName?: string; target?: string; branch?: string }): string {
+  if (!projectName) return 'The todo\'s workspace is not a registered project.';
+  if (!branch) return 'The run has no branch to merge.';
+  if (!target) return 'The project\'s checkout is not on a branch.';
+  return '';
 }
 
 /**
@@ -73,8 +89,9 @@ export interface TodoRunLandActionsProps {
  * it is, and files come out of that PR once landed. Server refusals (409) and a
  * recorded landing whose cleanup failed (500) render inline.
  */
-export function TodoRunLandActions({ dir, todoRef, todoTitle, latest }: TodoRunLandActionsProps) {
+export function TodoRunLandActions({ dir, todoRef, todoTitle, latest, projectName }: TodoRunLandActionsProps) {
   const land = useTodoLandMutation(dir, todoRef);
+  const ai = useBranchAIMerge({ projectName: projectName ?? '' });
   const landing = latest.attempt.landing ?? land.data?.landing;
   const hosted = !hostControlsVisible(currentAuthMode());
   // The edited PR title belongs to one todo; until edited (or after switching
@@ -86,7 +103,21 @@ export function TodoRunLandActions({ dir, todoRef, todoTitle, latest }: TodoRunL
   const branchFiles = plan.data?.files ?? [];
   const openPR = plan.data?.pullRequest ?? null;
   const blocked = landBlockedReason(latest) || (hosted ? hostedLandBlockedReason() : '');
-  const disabled = !!blocked || land.isPending;
+  const worktree = latest.workspace.worktree;
+  const disabled = !!blocked || land.isPending || ai.active;
+  const mergeFailed = !hosted && !!land.error && land.variables?.via === 'merge';
+  const git = useProjectGit(projectName ?? '', { enabled: mergeFailed && !!projectName });
+  const aiTarget = git.data?.currentBranch;
+  const aiBlocked = aiMergeBlockedReason({ projectName, target: aiTarget, branch: worktree?.branch });
+  const fixWithAI = () => {
+    if (aiBlocked || !worktree?.branch || !aiTarget || !land.error) return;
+    const failure = land.error.message;
+    land.reset();
+    void ai.start({
+      branch: worktree.branch, base: aiTarget, source: worktree.path && !worktree.removed ? 'existing' : 'new',
+      mode: 'incremental', message: '', conflicts: [], failure, ahead: latest.workspace.commits?.length ?? 0,
+    }, {});
+  };
   const submit = (request: TodoLandRequest) => land.mutate(hosted && !openPR
     ? {
       ...request,
@@ -104,7 +135,10 @@ export function TodoRunLandActions({ dir, todoRef, todoTitle, latest }: TodoRunL
     return '';
   }
 
+  const alertClass = 'basis-full whitespace-pre-wrap break-words rounded border border-red-500/30 bg-red-500/5 px-2 py-1.5 text-[11px] text-red-600';
+
   return (
+    <>
     <span className="flex min-w-0 flex-col items-end gap-1">
       {landing ? (
         <TodoRunLandingSummary landing={landing} />
@@ -188,17 +222,33 @@ export function TodoRunLandActions({ dir, todoRef, todoTitle, latest }: TodoRunL
       {hosted && landing && openPR && (
         <RemovePullRequestFiles dir={dir} todoRef={todoRef} pullRequest={openPR} files={branchFiles} />
       )}
-      {hosted && plan.isError && !landing && (
-        <span role="alert" className="max-w-md whitespace-pre-wrap text-right text-[11px] text-red-600">
-          {plan.error.message}
-        </span>
-      )}
-      {land.error && (
-        <span role="alert" className="max-w-md whitespace-pre-wrap text-right text-[11px] text-red-600">
-          {land.error.message}
-        </span>
-      )}
     </span>
+    {hosted && plan.isError && !landing && <div role="alert" className={alertClass}>{plan.error.message}</div>}
+    {land.error && (
+      <div role="alert" className={alertClass}>
+        {land.error.message}
+        {mergeFailed && (
+          <div className="mt-1.5 flex items-center gap-2">
+            <span className="inline-flex" title={aiBlocked || `Rebase ${worktree?.branch} onto ${aiTarget} with an agent, resolve conflicts and land it`}>
+              <Button variant="outline" size="sm" className="h-7 text-xs" disabled={!!aiBlocked || git.isLoading} onClick={fixWithAI}>
+                <UiSparkles />Fix with AI
+              </Button>
+            </span>
+            {aiBlocked && !git.isLoading &&<span className="text-muted-foreground">{aiBlocked}</span>}
+          </div>
+        )}
+      </div>
+    )}
+    {ai.active && (
+      <div className="flex basis-full items-center gap-2 text-xs">
+        {ai.state.status === 'running' && ai.state.sessionId
+          ? <SessionTail src={`/api/captain/sessions/${encodeURIComponent(ai.state.sessionId)}`} className="min-w-0 flex-1" />
+          : <span className="min-w-0 flex-1 text-muted-foreground">Starting the AI merge…</span>}
+        {ai.state.status === 'running' && <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => { void ai.stop(); }}>Stop</Button>}
+      </div>
+    )}
+    {ai.state.status === 'failed' && <div role="alert" className={alertClass}>AI merge failed: {ai.state.error}</div>}
+    </>
   );
 }
 

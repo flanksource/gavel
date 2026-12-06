@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
 import type { ComboboxOption } from '@flanksource/clicky-ui/components';
@@ -10,6 +10,7 @@ import type { ProjectBranchChangesProps } from './ProjectBranchChanges';
 import { ProjectRefPane } from './ProjectRefPane';
 import { queryTestWrapper } from './todos/queryTestWrapper';
 import { useCommitStatusSlot } from './commitStatusSlot';
+import { GitScanContext } from './gitScanStatus';
 import { useRebaseAction } from './rebaseAction';
 import { queryKeys } from '../query';
 
@@ -116,8 +117,11 @@ function stubGit(response: () => Response = () => Response.json(git)) {
 
 function renderPane(projectRef = '', overrides: Partial<React.ComponentProps<typeof ProjectRefPane>> = {}) {
   const onRefChange = vi.fn();
+  // The scans the pane reports to the dashboard shell's health dropdown.
+  const onGitScan = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
   render(
+    <GitScanContext.Provider value={onGitScan}>
     <ProjectRefPane
       project={project}
       projectRef={projectRef}
@@ -127,10 +131,11 @@ function renderPane(projectRef = '', overrides: Partial<React.ComponentProps<typ
       onDiffPathChange={() => {}}
       onChanged={() => {}}
       {...overrides}
-    />,
+    />
+    </GitScanContext.Provider>,
     { wrapper: queryTestWrapper(client) },
   );
-  return { client, onRefChange };
+  return { client, onRefChange, onGitScan };
 }
 
 beforeEach(() => {
@@ -182,7 +187,7 @@ describe('ProjectRefPane', () => {
 
     const list = await screen.findByRole('list', { name: 'Commit history' });
     const rows = within(list).getAllByRole('listitem');
-    expect(rows.map(row => [within(row).getByText(/on branch|on main/).textContent, within(row).queryByText('ahead') !== null])).toEqual([
+    expect(rows.map(row => [within(row).getByText(/on branch|on main/).textContent, within(row).queryByRole('img', { name: 'Not on main yet' }) !== null])).toEqual([
       ['fix: second on branch', true],
       ['feat: first on branch', true],
       ['chore: already on main', false],
@@ -281,22 +286,32 @@ describe('ProjectRefPane', () => {
     expect(Array.from(picker.nextElementSibling?.children ?? []).map(part => part.textContent)).toEqual(['2 commits', '2 uncommitted', '+3−1', '3h', '5m']);
   });
 
-  it('shows how old the memoized git state is', async () => {
+  it('reports when the shown git state was scanned to the health dropdown instead of showing its age', async () => {
     stubGit();
 
-    renderPane('');
+    const { onGitScan } = renderPane('');
 
-    expect(await screen.findByText('git state 8s ago')).toBeTruthy();
+    await waitFor(() => expect(onGitScan).toHaveBeenLastCalledWith({ project: project.name, scannedAt: git.computedAt }));
+    expect(screen.queryByText(/git state/)).toBeNull();
   });
 
-  it('shows the failed ref scan next to the git state age while the rest stays stale', async () => {
+  it('clears the reported scan when the pane goes away', async () => {
+    stubGit();
+    const { onGitScan } = renderPane('');
+    await waitFor(() => expect(onGitScan).toHaveBeenCalledWith(expect.objectContaining({ project: project.name })));
+
+    cleanup();
+
+    expect(onGitScan).toHaveBeenLastCalledWith(null);
+  });
+
+  it('shows the failed ref scan in the ref bar while the rest stays stale', async () => {
     stubGit(() => Response.json({ ...git, error: 'git for-each-ref: exit status 128' }));
 
     renderPane('');
 
     const notice = await screen.findByRole('alert');
     expect(notice.textContent).toContain('git for-each-ref: exit status 128');
-    expect(notice.parentElement?.textContent).toContain('git state 8s ago');
   });
 
   it('shows the failed status scan of the worktree on screen only', async () => {
@@ -470,7 +485,7 @@ describe('ProjectRefPane', () => {
     beforeEach(() => { viewport.mobile = true; });
     afterEach(() => { viewport.mobile = false; });
 
-    it('puts the picker on one line, and the stats and age on a single small line below', async () => {
+    it('puts the picker on one line, and the stats on a single small line below', async () => {
       stubGit();
       renderPane('wt:/work/gavel-feat');
 
@@ -480,10 +495,9 @@ describe('ProjectRefPane', () => {
 
       const summary = pickerRow.nextElementSibling as HTMLElement;
       expect(summary.getAttribute('data-slot')).toBe('ref-bar-summary');
-      expect(summary.textContent).toMatch(/^2 commits2 uncommitted\+3−1.*git state 8s ago$/);
-      expect(summary.lastElementChild?.textContent).toBe('git state 8s ago');
+      expect(summary.textContent).toMatch(/^2 commits2 uncommitted\+3−1/);
       expect(Array.from(summary.querySelectorAll('.hidden')).map(part => part.textContent)).toEqual(['3h', '5m']);
-      expect(within(pickerRow).queryByText(/git state/)).toBeNull();
+      expect(screen.queryByText(/git state/)).toBeNull();
     });
 
     it('hosts a finished commit run chip beside the picker', async () => {

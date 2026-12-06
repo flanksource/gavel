@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/pr/model"
@@ -145,6 +146,74 @@ var _ = Describe("PR snapshot download", func() {
 			func(github.Options, int64) ([]byte, error) { return payload, nil })
 
 		Expect(err).To(MatchError(ContainSubstring("outside git root")))
+	})
+
+	DescribeTable("keeps a test file outside the repository resolvable from the git root",
+		func(file, want string) {
+			const gitRoot = "/home/runner/work/widgets/widgets"
+			payload, err := json.Marshal(testui.Snapshot{
+				Git: &testui.SnapshotGit{Repo: "widgets", Root: gitRoot},
+				Tests: []parsers.Test{{
+					Name:        "testing_t_proxy.go",
+					PackagePath: "./.",
+					WorkDir:     gitRoot + "/query/www",
+					File:        file,
+					Failed:      true,
+				}},
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			snap, err := downloadPRSnapshot(github.Options{}, 12,
+				prWith(stickyComment(10, "gavel", 1)),
+				func(github.Options, int64) ([]byte, error) { return payload, nil })
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(snap.Tests[0].WorkDir).To(Equal(gitRoot))
+			Expect(snap.Tests[0].PackagePath).To(Equal("./query/www"))
+			Expect(snap.Tests[0].File).To(Equal(want))
+		},
+		Entry("relative path into the module cache",
+			"../../../../../go/pkg/mod/github.com/onsi/ginkgo/v2@v2.33.1/internal/testingtproxy/testing_t_proxy.go",
+			"../../../go/pkg/mod/github.com/onsi/ginkgo/v2@v2.33.1/internal/testingtproxy/testing_t_proxy.go"),
+		Entry("absolute path into the module cache",
+			"/home/runner/go/pkg/mod/github.com/onsi/ginkgo/v2@v2.33.1/internal/testingtproxy/testing_t_proxy.go",
+			"/home/runner/go/pkg/mod/github.com/onsi/ginkgo/v2@v2.33.1/internal/testingtproxy/testing_t_proxy.go"),
+	)
+
+	It("downloads every shard concurrently and merges them in artifact order", func() {
+		const shards = 3
+		started := make(chan struct{}, shards)
+		release := make(chan struct{})
+		download := func(_ github.Options, artifactID int64) ([]byte, error) {
+			started <- struct{}{}
+			<-release
+			return []byte(fmt.Sprintf(`{"tests":[{"name":"shard-%d","passed":true}]}`, artifactID)), nil
+		}
+		concurrent := make(chan bool, 1)
+		go func() {
+			defer close(release)
+			for range shards {
+				select {
+				case <-started:
+				case <-time.After(5 * time.Second):
+					concurrent <- false
+					return
+				}
+			}
+			concurrent <- true
+		}()
+
+		snap, err := downloadPRSnapshot(github.Options{}, 12,
+			prWith(stickyComment(10, "gavel-a", 1), stickyComment(20, "gavel-b", 2), stickyComment(30, "gavel-c", 3)),
+			download)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(<-concurrent).To(BeTrue(), "every download starts before any finishes")
+		names := []string{}
+		for _, test := range snap.Tests {
+			names = append(names, test.Name)
+		}
+		Expect(names).To(Equal([]string{"shard-1", "shard-2", "shard-3"}))
 	})
 
 	It("merges sticky shards from different commits without claiming one SHA", func() {

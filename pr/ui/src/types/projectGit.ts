@@ -129,3 +129,42 @@ export interface BranchPRResult {
   url: string;
   topicBranch: string;
 }
+
+/** A commit offered for cherry-picking: one of a branch's commits not on the target. */
+export interface BranchCherryPickCommit {
+  hash: string;
+  subject: string;
+  body?: string;
+  authorName: string;
+  authorEmail: string;
+  authorDate: string;
+}
+
+// GET /api/projects/{name}/branch/cherry-pick?branch=&remote=&target=
+export interface BranchCherryPickCandidates {
+  /** The resolved target: the PR base (origin) or the project's base branch (local) when none was asked for. */
+  target: string;
+  remote: boolean;
+  /** Origin branches, or the local branches checked out in a project checkout. */
+  targets: string[];
+  /** Newest first. */
+  commits: BranchCherryPickCommit[];
+}
+
+export interface BranchCherryPickRequest {
+  branch: string;
+  target: string;
+  remote: boolean;
+  commits: string[];
+  draft?: boolean;
+}
+
+// POST /api/projects/{name}/branch/cherry-pick: landedSha for a local target, the PR otherwise.
+export interface BranchCherryPickResult {
+  targetBranch: string;
+  commits: number;
+  landedSha?: string;
+  number?: number;
+  url?: string;
+  topicBranch?: string;
+}

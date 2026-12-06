@@ -24,7 +24,10 @@ function KeptWorktreeWarning({ path, reason, dirty }: { path?: string; reason?: 
 export interface TodoRunBranchProps {
   dir: string;
   todoRef: string;
-  /** Actions for the run's branch (e.g. landing it), rendered in the header. */
+  /**
+   * Actions for the run's branch (e.g. landing it), rendered as items of the
+   * header's wrapping row: an item with `basis-full` takes a full-width line.
+   */
   renderActions?: (latest: LatestRunWorkspace) => ReactNode;
   /** The todo's events; with `onPatch`, enables line comments on the run's diffs. */
   events?: TodoEvent[];
@@ -71,10 +74,8 @@ export function TodoRunBranch({ dir, todoRef, renderActions, events, onPatch }: 
         )}
         {worktree?.branchDeleted && <span className="text-[11px] text-muted-foreground">branch deleted</span>}
         {latest && <span className="text-[11px] text-muted-foreground">Attempt #{latest.attempt.ordinal}</span>}
-        <span className="ml-auto flex items-center gap-2">
-          <span className="text-[11px] tabular-nums text-muted-foreground">{commits.length} {commits.length === 1 ? 'commit' : 'commits'}</span>
-          {latest && renderActions?.(latest)}
-        </span>
+        <span className="ml-auto text-[11px] tabular-nums text-muted-foreground">{commits.length} {commits.length === 1 ? 'commit' : 'commits'}</span>
+        {latest && renderActions?.(latest)}
       </div>
       {error && <div className="whitespace-pre-wrap px-3 py-2 text-xs text-red-600">{error}</div>}
       {worktree && <TodoWorktreeStatus dir={dir} worktree={worktree} />}

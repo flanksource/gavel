@@ -56,6 +56,23 @@ function deferredResponse() {
   return { promise, resolve };
 }
 
+describe('StatusIndicator git state', () => {
+  it.each([
+    ['shows the shown project\'s git scan age', { project: 'gavel', scannedAt: '2026-08-02T07:59:52Z' }, 'gavelgit state 8s ago'],
+    ['omits the section off a project page', null, undefined],
+  ])('%s', (_name, gitScan, want) => {
+    vi.useFakeTimers({ now: new Date('2026-08-02T08:00:00Z'), toFake: ['Date'] });
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(health)));
+    const { getByText, queryByText } = render(
+      <QueryClientProvider client={createClient()}>
+        <StatusIndicator fetchedAt="" nextFetchIn={30} paused={false} onRefresh={() => undefined} onPause={() => undefined} gitScan={gitScan} />
+      </QueryClientProvider>,
+    );
+
+    expect(want === undefined ? queryByText('Git state') : getByText('Git state').nextElementSibling?.textContent).toEqual(want ?? null);
+  });
+});
+
 describe('StatusIndicator health query', () => {
   it('deduplicates concurrent consumers', async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify(health), {
