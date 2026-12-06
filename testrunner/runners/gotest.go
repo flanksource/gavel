@@ -43,6 +43,7 @@ func (r *GoTest) Parser() parsers.ResultParser {
 
 // GoFlags are go test's own flags that map onto TestOptions.
 var GoFlags = []FlagSpec{
+	{Names: []string{"run"}, Kind: GoRunFlag},
 	{Names: []string{"tags"}, Kind: TagsFlag},
 	{Names: []string{"bench"}, Kind: BenchFlag},
 	{Names: []string{"p"}, Kind: ParallelFlag},

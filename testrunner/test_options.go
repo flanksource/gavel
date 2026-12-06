@@ -168,7 +168,7 @@ func (o *TestOrchestrator) benchOptions(pkg string, opts runners.TestOptions) ru
 		return opts
 	}
 	opts.Bench = pattern
-	if !gt.PackageHasRunnableTests(pkg) && opts.Focus.Empty() {
+	if !gt.PackageHasRunnableTests(pkg) && opts.Focus.Empty() && opts.GoRun == "" {
 		opts.Focus = runners.FileSelection{Regex: []string{"^$"}}
 	}
 	return opts

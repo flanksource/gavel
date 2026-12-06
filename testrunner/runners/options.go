@@ -25,6 +25,8 @@ type TestOptions struct {
 	SkipFiles FileSelection `json:"skip_files,omitempty"` // packages and files to leave out, Cwd-relative
 
 	LabelFilter  string        `json:"label_filter,omitempty"`  // Ginkgo label filter
+	GoRun        string        `json:"go_run,omitempty"`        // native go test -run, independent of Ginkgo spec focus
+	GinkgoOnly   bool          `json:"ginkgo_only,omitempty"`   // only execute the RunSpecs bootstrap in this package
 	Recursive    bool          `json:"recursive,omitempty"`     // discover packages below each path
 	Tags         []string      `json:"tags,omitempty"`          // Go build tags
 	Parallel     int           `json:"parallel,omitempty"`      // workers inside one runner process; 0 = the runner's default
@@ -48,6 +50,7 @@ const (
 	TagsFlag
 	BenchFlag
 	ParallelFlag
+	GoRunFlag
 	// NodesFlag is Ginkgo's --nodes: the unified go test runner runs one node.
 	NodesFlag
 )
@@ -74,7 +77,7 @@ var SharedFlags = []FlagSpec{
 // else is kept in ExtraArgs.
 func ParseTestArgs(cwd string, argv []string, native ...FlagSpec) (*TestOptions, error) {
 	opts := &TestOptions{Cwd: cwd, Args: slices.Clone(argv), consumed: make([]bool, len(argv))}
-	specs := append(slices.Clone(SharedFlags), native...)
+	specs := append(slices.Clone(native), SharedFlags...)
 	runnerArgs := false
 	for i := 0; i < len(argv); i++ {
 		arg := argv[i]
@@ -144,6 +147,8 @@ func (o *TestOptions) set(kind FlagKind, flag, value string) error {
 	switch kind {
 	case FocusFlag:
 		o.Focus = o.Focus.Merge(FileSelection{Regex: []string{value}})
+	case GoRunFlag:
+		o.GoRun = value
 	case SkipFlag:
 		o.Skip = o.Skip.Merge(FileSelection{Regex: []string{value}})
 	case LabelFilterFlag:
@@ -259,6 +264,10 @@ func (o TestOptions) Merge(other TestOptions) (TestOptions, error) {
 	out.Tags = unionStrings(o.Tags, other.Tags)
 	out.Focus, out.Skip = o.Focus.Merge(other.Focus), o.Skip.Merge(other.Skip)
 	out.Files, out.SkipFiles = o.Files.Merge(other.Files), o.SkipFiles.Merge(other.SkipFiles)
+	if other.GoRun != "" {
+		out.GoRun = other.GoRun
+	}
+	out.GinkgoOnly = o.GinkgoOnly || other.GinkgoOnly
 	out.Recursive = o.Recursive || other.Recursive
 	out.FailFast = o.FailFast || other.FailFast
 	var err error

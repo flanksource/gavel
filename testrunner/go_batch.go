@@ -80,7 +80,7 @@ func goBatchKey(framework Framework, pkg string, opts runners.TestOptions) (stri
 	if !opts.Focus.Empty() || !opts.Skip.Empty() || !opts.Files.Empty() || opts.LabelFilter != "" || ginkgoExtra {
 		key += "|" + string(framework)
 	}
-	if len(files) > 0 {
+	if len(files) > 0 || opts.GinkgoOnly && opts.GoRun == "" {
 		key += "|" + pkg + ":" + strings.Join(files, ",")
 	}
 	return key, nil
@@ -133,6 +133,7 @@ func (o *TestOrchestrator) planGoBatches(packagesByFramework map[Framework][]str
 			framework, opts := parsers.GoTest, base.opts
 			if slices.Contains(base.ginkgo, pkg) {
 				framework = parsers.Ginkgo
+				opts.GinkgoOnly = base.framework == parsers.Ginkgo
 			} else {
 				opts = o.benchOptions(pkg, opts)
 			}
@@ -341,7 +342,7 @@ func emptyGoPackage(suites parsers.TestSuiteResults) bool {
 }
 
 func resolveGoBatchPaths(workDir string, packages, importPaths []string) (map[string]string, error) {
-	module, _ := parsers.GoModuleName(workDir)
+	prefix, prefixErr := goImportPrefix(workDir)
 	rels := make(map[string]string, len(packages))
 	for _, pkg := range packages {
 		rel := filepath.Clean(pkg)
@@ -367,7 +368,7 @@ func resolveGoBatchPaths(workDir string, packages, importPaths []string) (map[st
 			if used[pkg] {
 				continue
 			}
-			if rel == "." && importPath == module || rel != "." && (importPath == module+"/"+rel || module == "" && strings.HasSuffix(importPath, "/"+rel)) {
+			if rel == "." && importPath == prefix || rel != "." && (importPath == prefix+"/"+rel || prefixErr != nil && strings.HasSuffix(importPath, "/"+rel)) {
 				if len(rel) > longest {
 					matches = nil
 					longest = len(rel)
@@ -396,14 +397,13 @@ func resolveGoBatchPaths(workDir string, packages, importPaths []string) (map[st
 			remainingPackages = append(remainingPackages, pkg)
 		}
 	}
-	if module == "" && len(remainingImports) == 1 && len(remainingPackages) == 1 {
+	if prefixErr != nil && len(remainingImports) == 1 && len(remainingPackages) == 1 {
 		paths[remainingImports[0]] = remainingPackages[0]
 		return paths, nil
 	}
 	if len(remainingImports) > 0 {
-		prefix, err := goImportPrefix(workDir)
-		if err != nil {
-			return nil, err
+		if prefixErr != nil {
+			return nil, prefixErr
 		}
 		for _, importPath := range remainingImports {
 			rel, ok := strings.CutPrefix(importPath, prefix+"/")
