@@ -145,18 +145,19 @@ func (s *Sources) PublishRunBranch(ctx context.Context, repo Repo, branch, sha s
 			return fmt.Errorf("put branch %s of %s at %s: %w", branch, repo.label(), sha, err)
 		}
 		return nil
-	case "github":
-		return s.pushNewBranch(ctx, repo, s.mirrorDir(repo), branch, sha)
 	default:
-		return fmt.Errorf("repository %s has source %q, not push or github", repo.ID, repo.Source)
+		if !landsPRs(repo.Source) {
+			return fmt.Errorf("repository %s has source %q, which has no pull requests to land a run as", repo.ID, repo.Source)
+		}
+		return s.pushNewBranch(ctx, repo, s.mirrorDir(repo), branch, sha)
 	}
 }
 
 // ContinueRunBranch moves branch, a run's branch a later run continued on from from, forward to
 // sha, the later run's head, whose commits came back to repo's git directory on the branch: a
-// pushed repository's bare repository has it at sha, and a GitHub repository's is pushed from from
-// to sha, never over a branch that moved on GitHub since. A head that doesn't build on from is
-// refused: a run's branch only moves forward.
+// pushed repository's bare repository has it at sha, and a pull request repository's is pushed from
+// from to sha on its remote, never over a branch that moved there since. A head that doesn't build
+// on from is refused: a run's branch only moves forward.
 func (s *Sources) ContinueRunBranch(ctx context.Context, repo Repo, branch, from, sha string) error {
 	if err := validRunBranch(branch, sha); err != nil {
 		return err
@@ -179,14 +180,15 @@ func (s *Sources) ContinueRunBranch(ctx context.Context, repo Repo, branch, from
 			return fmt.Errorf("put branch %s of %s at %s: %w", branch, repo.label(), sha, err)
 		}
 		return nil
-	case "github":
+	default:
+		if !landsPRs(repo.Source) {
+			return fmt.Errorf("repository %s has source %q, which has no pull requests to land a run as", repo.ID, repo.Source)
+		}
 		if err := s.moveBranch(ctx, repo, dir, branch, from, sha); err != nil {
-			return fmt.Errorf("move branch %s of %s on GitHub from %s to %s (if the branch moved on GitHub since the run started, run the todo on a new branch): %w",
+			return fmt.Errorf("move branch %s of %s on its remote from %s to %s (if the branch moved on its remote since the run started, run the todo on a new branch): %w",
 				branch, repo.label(), from, sha, err)
 		}
 		return nil
-	default:
-		return fmt.Errorf("repository %s has source %q, not push or github", repo.ID, repo.Source)
 	}
 }
 
@@ -201,24 +203,30 @@ func validRunBranch(branch, sha string) error {
 	return nil
 }
 
-// pushNewBranch creates branch at sha on GitHub, from source, repo's mirror. A branch GitHub has
-// already is never moved: it's ErrBranchExists.
+// landsPRs reports whether a repository from source has pull requests a run lands as: one GitHub,
+// GitLab or Azure DevOps keeps, not one pushed to gavel or reached as plain git.
+func landsPRs(source string) bool {
+	return source == "github" || source == "gitlab" || source == "azure_devops"
+}
+
+// pushNewBranch creates branch at sha on repo's remote, from source, its mirror. A branch the
+// remote has already is never moved: it's ErrBranchExists.
 func (s *Sources) pushNewBranch(ctx context.Context, repo Repo, source, branch, sha string) error {
-	remote, err := s.remote(ctx, repo, s.githubURL(repo))
+	remote, err := s.remote(ctx, repo)
 	if err != nil {
 		return err
 	}
 	err = (&commonsgit.Bare{Dir: source}).CreateBranch(ctx, remote, branch, sha)
 	if errors.Is(err, commonsgit.ErrBranchExists) {
-		return fmt.Errorf("create branch %s of %s on GitHub: %w", branch, repo.label(), ErrBranchExists)
+		return fmt.Errorf("create branch %s of %s on its remote: %w", branch, repo.label(), ErrBranchExists)
 	}
 	if err != nil {
-		return fmt.Errorf("create branch %s of %s on GitHub: %w", branch, repo.label(), err)
+		return fmt.Errorf("create branch %s of %s on its remote: %w", branch, repo.label(), err)
 	}
 	return nil
 }
 
-// LeaveOut adds a commit to branch, a GitHub repository's run branch at head, that puts paths
+// LeaveOut adds a commit to branch, a pull request repository's run branch at head, that puts paths
 // back as they were at base, the commit the branch's pull request starts from, so a landing from
 // branch leaves them out. Each path must be one the branch changed, and at least one changed file
 // must stay. It returns the branch's new tip.
@@ -228,8 +236,8 @@ func (s *Sources) LeaveOut(ctx context.Context, repo Repo, branch, base, head st
 			return "", fmt.Errorf("%q can't start with \"-\"", arg)
 		}
 	}
-	if repo.Source != "github" {
-		return "", fmt.Errorf("repository %s has source %q; only a GitHub repository's runs land", repo.label(), repo.Source)
+	if !landsPRs(repo.Source) {
+		return "", fmt.Errorf("repository %s has source %q, which has no pull requests to land a run as", repo.label(), repo.Source)
 	}
 	dir, err := s.sourceDir(ctx, repo)
 	if err != nil {
@@ -264,7 +272,7 @@ func (s *Sources) LeaveOut(ctx context.Context, repo Repo, branch, base, head st
 	return tip, nil
 }
 
-// ResetRunBranch moves branch, a GitHub repository's run branch at tip, back to head, undoing
+// ResetRunBranch moves branch, a pull request repository's run branch at tip, back to head, undoing
 // a LeaveOut whose landing failed.
 func (s *Sources) ResetRunBranch(ctx context.Context, repo Repo, branch, tip, head string) error {
 	for _, arg := range []string{branch, tip, head} {
@@ -282,10 +290,10 @@ func (s *Sources) ResetRunBranch(ctx context.Context, repo Repo, branch, tip, he
 	return nil
 }
 
-// moveBranch pushes branch of repo on GitHub from one commit to another, from dir, the
+// moveBranch pushes branch of repo on its remote from one commit to another, from dir, the
 // repository's mirror. A branch that isn't at from is left where it is.
 func (s *Sources) moveBranch(ctx context.Context, repo Repo, dir, branch, from, to string) error {
-	remote, err := s.remote(ctx, repo, s.githubURL(repo))
+	remote, err := s.remote(ctx, repo)
 	if err != nil {
 		return err
 	}
@@ -305,8 +313,8 @@ func (s *Sources) PushPRHead(ctx context.Context, repo Repo, headURL, branch, ba
 	if !commitSHA.MatchString(base) {
 		return "", fmt.Errorf("the PR's base %q is not a commit SHA", base)
 	}
-	if repo.Source != "github" {
-		return "", fmt.Errorf("repository %s has source %q; only GitHub repositories have PRs", repo.label(), repo.Source)
+	if !landsPRs(repo.Source) {
+		return "", fmt.Errorf("repository %s has source %q, which has no pull requests", repo.label(), repo.Source)
 	}
 	source, err := s.sourceDir(ctx, repo)
 	if err != nil {
@@ -317,7 +325,7 @@ func (s *Sources) PushPRHead(ctx context.Context, repo Repo, headURL, branch, ba
 		return "", err
 	}
 	defer done()
-	remote, err := s.remote(ctx, repo, headURL)
+	remote, err := s.forkRemote(ctx, repo, headURL)
 	if err != nil {
 		return "", err
 	}

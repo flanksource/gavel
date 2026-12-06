@@ -55,7 +55,7 @@ func newWorkspaceSet(values []string) workspaceSet {
 func (w workspaceSet) has(dir string) bool { return w[filepath.Clean(dir)] }
 
 // hiddenProjects is the seam the project surfaces read the caller's hidden-projects
-// filter through. Package tests that don't exercise hiding swap it to skip PostgreSQL.
+// filter through, with a hosted caller's hidden owners' repositories. Package tests that don't exercise hiding swap it to skip PostgreSQL.
 var hiddenProjects = func(ctx context.Context, s *Server) (workspaceSet, error) {
 	store, err := s.filterStore(ctx)
 	if err != nil {
@@ -65,7 +65,12 @@ var hiddenProjects = func(ctx context.Context, s *Server) (workspaceSet, error) 
 	if err != nil {
 		return nil, err
 	}
-	return newWorkspaceSet(filter.Values), nil
+	set := newWorkspaceSet(filter.Values)
+	byOwner, err := s.ownerHiddenWorkspaces(ctx, tenant.FromContext(ctx))
+	for _, dir := range byOwner {
+		set[dir] = true
+	}
+	return set, err
 }
 
 // visibleProjects is the project catalog without the projects the caller hides.
@@ -179,7 +184,8 @@ func (s *Server) handleFilterRemove(w http.ResponseWriter, r *http.Request) {
 type filterEdit func(*filters.Store, context.Context, tenant.Scope, string, string) (filters.Filter, error)
 
 // editFilter applies {"value": "..."} to the {name} filter. Hiding a local project also
-// stops the git tracker scanning its directory.
+// stops the git tracker scanning its directory; a hosted member's hidden repositories and owners
+// reach their PR streams.
 func (s *Server) editFilter(w http.ResponseWriter, r *http.Request, edit filterEdit) {
 	var body struct {
 		Value string `json:"value"`
@@ -204,6 +210,11 @@ func (s *Server) editFilter(w http.ResponseWriter, r *http.Request, edit filterE
 			writeJSONError(w, http.StatusInternalServerError, err)
 			return
 		}
+	}
+	if s.hosted && (name == filters.HiddenProjects || name == filters.HiddenRepoOwners) {
+		// The member's open PR streams leave out what they now hide.
+		s.hiddenReposEdits.Add(1)
+		s.notify()
 	}
 	writeJSON(w, filter)
 }

@@ -1,10 +1,11 @@
 // Tests the CI results endpoint: a GitHub Actions OIDC token for a linked repository stores the
-// snapshot in that organization's blob store and indexes it; anything else is refused.
+// snapshot in the blob store of every organization holding it and indexes it; anything else is refused.
 package ui
 
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -23,26 +24,43 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 const ciAudience = "https://gavel.example"
 
-func TestCIResults(t *testing.T) {
+// openCIResults is a migrated database, whose connection catalog has a key, and the cache CI
+// results are stored in.
+func openCIResults(t *testing.T) (*gorm.DB, *ghcache.Store) {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
+	t.Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
 	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_ci_results"}).DSN())
 	t.Setenv(database.EnvDisable, "")
 	opened, err := database.Open(t.Context(), database.WithMigrations())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, opened.Close()) })
-	db := opened.Gorm()
 	cache, err := ghcache.Open()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, cache.Close()) })
+	return opened.Gorm(), cache
+}
 
+// ciOrg is a new organization's ID.
+func ciOrg(t *testing.T, db *gorm.DB, name string) uuid.UUID {
+	t.Helper()
 	org := uuid.New()
-	require.NoError(t, db.Exec(`INSERT INTO orgs (id, issuer, clerk_org_id, name) VALUES (?, 'https://clerk.example', ?, 'Acme')`, org, org.String()).Error)
+	require.NoError(t, db.Exec(`INSERT INTO orgs (id, issuer, clerk_org_id, name) VALUES (?, 'https://clerk.example', ?, ?)`, org, org.String(), name).Error)
+	return org
+}
+
+func TestCIResults(t *testing.T) {
+	db, cache := openCIResults(t)
+	org := ciOrg(t, db, "Acme")
 	var repo struct{ ID uuid.UUID }
 	require.NoError(t, db.Raw(`INSERT INTO repos (org_id, name, source, github_repo_id) VALUES (?, 'acme/app', 'github', 123456) RETURNING id`, org).Scan(&repo).Error)
 	repoID := repo.ID
@@ -105,6 +123,34 @@ func TestCIResults(t *testing.T) {
 		body, _ := io.ReadAll(resp.Body)
 		require.Equal(t, http.StatusCreated, resp.StatusCode, string(body))
 		assert.Contains(t, string(body), "run-2026-10-15T09-00-00Z-2")
+	})
+
+	t.Run("a repository two organizations hold gets the results in both, under one run ID", func(t *testing.T) {
+		shared := map[uuid.UUID]uuid.UUID{}
+		for _, name := range []string{"Initech", "Hooli"} {
+			holder := uuid.New()
+			require.NoError(t, db.Exec(`INSERT INTO orgs (id, issuer, clerk_org_id, name) VALUES (?, 'https://clerk.example', ?, ?)`, holder, holder.String(), name).Error)
+			var held struct{ ID uuid.UUID }
+			require.NoError(t, db.Raw(`INSERT INTO repos (org_id, name, source, github_repo_id) VALUES (?, 'acme/app', 'github', 555) RETURNING id`, holder).Scan(&held).Error)
+			shared[holder] = held.ID
+		}
+		resp := post(token("555"), snapshot)
+		body, _ := io.ReadAll(resp.Body)
+		require.Equal(t, http.StatusCreated, resp.StatusCode, string(body))
+		var created struct{ RunID string }
+		require.NoError(t, json.Unmarshal(body, &created))
+		for holder, held := range shared {
+			row, err := cache.ForOrg(holder).GetTestRun(context.Background(), "repo:"+held.String(), created.RunID)
+			require.NoError(t, err)
+			require.NotNil(t, row, "org %s has run %s", holder, created.RunID)
+			assert.Equal(t, 1, row.Failed)
+		}
+	})
+
+	t.Run("one organization can't hold a GitHub repository twice", func(t *testing.T) {
+		quiet := db.Session(&gorm.Session{Logger: gormlogger.Discard})
+		err := quiet.Exec(`INSERT INTO repos (org_id, name, source, github_repo_id) VALUES (?, 'acme/app-renamed', 'github', 123456)`, org).Error
+		require.ErrorContains(t, err, "repos_org_github_repo_id_key")
 	})
 
 	for name, tc := range map[string]struct {

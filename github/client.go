@@ -26,13 +26,20 @@ type Options struct {
 	Context context.Context `json:"-"`
 	WorkDir string
 	Repo    string // owner/repo
-	Token   string // optional; falls back to GITHUB_TOKEN then GH_TOKEN env
+	Token   string // optional; falls back to the owning git connection, then GITHUB_TOKEN, then GH_TOKEN env
 	// TokenSource, when set, is the only credential: no fallback to Token, the
 	// environment or auth.json, so a hosted organization never uses the host's token.
 	TokenSource func() (string, error)
+	// RepoTokenSource, when set, is asked first for the token of the call's Repo: a hosted
+	// organization's repository reached through its own App installation or the git connection
+	// that brings it. "" leaves the call to TokenSource.
+	RepoTokenSource func(repo string) (string, error)
 	// Cache is the GitHub response cache of the organization this client acts for;
 	// nil is the shared local-org cache.
 	Cache *cache.Store
+	// owner is the organization a search across its repositories acts in, whose git
+	// connection supplies the token.
+	owner string
 }
 
 func (o Options) context() context.Context {
@@ -55,6 +62,15 @@ func (o Options) cacheStore() *cache.Store {
 var ErrNoToken = errors.New("no GitHub token")
 
 func (o Options) token() (string, error) {
+	if o.RepoTokenSource != nil && o.Repo != "" {
+		token, err := o.RepoTokenSource(o.Repo)
+		if err != nil {
+			return "", fmt.Errorf("token for %s: %w", o.Repo, err)
+		}
+		if token != "" {
+			return token, nil
+		}
+	}
 	if o.TokenSource != nil {
 		token, err := o.TokenSource()
 		if err == nil && token == "" {
@@ -64,6 +80,9 @@ func (o Options) token() (string, error) {
 	}
 	if o.Token != "" {
 		return o.Token, nil
+	}
+	if token, err := o.connectionToken(); err != nil || token != "" {
+		return token, err
 	}
 	if t := os.Getenv("GITHUB_TOKEN"); t != "" {
 		return t, nil
@@ -81,7 +100,7 @@ func (o Options) token() (string, error) {
 	if cfg.Token != "" {
 		return cfg.Token, nil
 	}
-	return "", fmt.Errorf("%w: set Options.Token, GITHUB_TOKEN, GH_TOKEN, or run `gavel system install` to persist one", ErrNoToken)
+	return "", fmt.Errorf("%w: set Options.Token, add a github connection with `gavel connections add`, set GITHUB_TOKEN or GH_TOKEN, or run `gavel system install` to persist one", ErrNoToken)
 }
 
 func (o Options) resolveRepo() (string, error) {

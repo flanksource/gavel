@@ -52,18 +52,21 @@ function commitMessage({ messageHeadline, messageBody = '' }: PRCommitInfo) {
   return { headline: messageHeadline.slice(0, -1) + rest, body: body.join('\n').trim() };
 }
 
+// prProviders are the hosts a PR action's draft can name its pull request's provider as.
+const prProviders = ['github', 'azuredevops', 'gitlab'];
+
 export function readPRActionDraft(saved: unknown) {
   if (!saved || typeof saved !== 'object') throw new Error('Invalid PR action draft');
-  const { repo, number, url, base, nodeId, headSha, azure, pending, comment, commitTitle, commitBody } = saved as ModalDraft;
+  const { repo, number, url, base, nodeId, headSha, provider, pending, comment, commitTitle, commitBody } = saved as ModalDraft;
   if (typeof repo !== 'string' || typeof number !== 'number' || !Number.isSafeInteger(number) || number < 1 ||
       typeof url !== 'string' || typeof base !== 'string' || typeof nodeId !== 'string' || typeof headSha !== 'string' ||
-      typeof azure !== 'boolean' || typeof comment !== 'string' || typeof commitTitle !== 'string' || typeof commitBody !== 'string' ||
+      typeof provider !== 'string' || !prProviders.includes(provider) || typeof comment !== 'string' || typeof commitTitle !== 'string' || typeof commitBody !== 'string' ||
       !pending || typeof pending !== 'object' || !('type' in pending)) {
     throw new Error('Invalid PR action draft');
   }
   const target = new URL(url);
   if (!['https:', 'http:'].includes(target.protocol) || target.username || target.password) throw new Error('Invalid PR URL');
-  return { repo, number, url, base, nodeId, headSha, azure, pending: readPendingAction(pending), comment, commitTitle, commitBody };
+  return { repo, number, url, base, nodeId, headSha, provider, pending: readPendingAction(pending), comment, commitTitle, commitBody };
 }
 
 function readPendingAction(saved: object & { type: unknown }): PendingPRAction {

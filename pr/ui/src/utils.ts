@@ -1,6 +1,18 @@
-import type { PRItem, PRComment, CheckSummary, GavelResultsSummary, Project, ProcStatus, ProcProcess } from './types';
+// Helpers the dashboard shares over pull requests, their checks and projects: keys, grouping,
+// counts, filters and provider links.
+import type { PRItem, PRComment, CheckSummary, GavelResultsSummary, Project, ProcStatus, ProcProcess, Snapshot } from './types';
 import type { Filters } from './components/FilterBar';
 import { prAgeBucket } from './prAge';
+
+/**
+ * Whether the server has yet to finish its first fetch of pull requests (it reports
+ * Go's zero time until then) with none failing, so the list is still loading.
+ */
+export function prsAwaitingFirstFetch(snapshot: Pick<Snapshot, 'fetchedAt' | 'error'>): boolean {
+  if (snapshot.error) return false;
+  const fetched = Date.parse(snapshot.fetchedAt);
+  return !Number.isFinite(fetched) || new Date(fetched).getUTCFullYear() <= 1;
+}
 
 // prKey mirrors the Go-side poller.prKey() so the unread map keys match.
 export function prKey(pr: { repo: string; number: number }): string {
@@ -76,14 +88,46 @@ export interface RepoGroup {
   repoShort: string;
   repoAvatarUrl?: string;
   repoHomepageUrl?: string;
+  provider?: string;
+  // webUrl is the repository's page on its host, which host names.
+  webUrl: string;
+  host: string;
   items: PRItem[];
 }
 
 export interface OrgGroup {
   org: string;
   orgAvatarUrl?: string;
+  // orgUrl is the owner's page on GitHub; other hosts have none the dashboard links to.
+  orgUrl?: string;
   repos: RepoGroup[];
   itemCount: number;
+}
+
+const prHosts: Record<string, string> = { azure: 'Azure DevOps', gitlab: 'GitLab' };
+
+// isGitHubPR reports whether pr is on GitHub, the host of a PR without a provider.
+function isGitHubPR(pr: Pick<PRItem, 'provider'>): boolean {
+  return !pr.provider || pr.provider === 'github';
+}
+
+// repoWebURL is the page of pr's repository: on GitHub by name, elsewhere the PR's own URL
+// without its pull request path.
+export function repoWebURL(pr: PRItem): string {
+  if (isGitHubPR(pr)) return `https://github.com/${pr.repo}`;
+  return pr.url.replace(/\/(pullrequest|-\/merge_requests)\/\d+\/?$/, '');
+}
+
+// commitWebURL is the page of commit sha in pr's repository: {repository}/commit/{sha} on GitHub
+// and Azure DevOps, {repository}/-/commit/{sha} on GitLab.
+export function commitWebURL(pr: PRItem, sha: string): string {
+  return `${repoWebURL(pr)}${pr.provider === 'gitlab' ? '/-' : ''}/commit/${sha}`;
+}
+
+// authorProfileURL is the GitHub profile of login, pr's author unless named, who wrote on pr; on
+// another host there is none to link.
+export function authorProfileURL(pr: PRItem, login = pr.author): string | undefined {
+  return isGitHubPR(pr) ? `https://github.com/${login}` : undefined;
 }
 
 export function groupByRepo(prs: PRItem[]): RepoGroup[] {
@@ -106,28 +150,34 @@ export function groupByRepo(prs: PRItem[]): RepoGroup[] {
       repoShort: slash >= 0 ? repo.slice(slash + 1) : repo,
       repoAvatarUrl: items.find(p => p.repoAvatarUrl)?.repoAvatarUrl,
       repoHomepageUrl: items.find(p => p.repoHomepageUrl)?.repoHomepageUrl,
+      provider: items[0].provider,
+      webUrl: repoWebURL(items[0]),
+      host: prHosts[items[0].provider ?? ''] ?? 'GitHub',
       items,
     };
   });
 }
 
+// groupByOrg groups prs by their repositories' owner; owners of one name on two hosts are two.
 export function groupByOrg(prs: PRItem[]): OrgGroup[] {
   const repoGroups = groupByRepo(prs);
   const order: string[] = [];
   const byOrg = new Map<string, RepoGroup[]>();
   for (const rg of repoGroups) {
-    const org = rg.repoOwner || '';
-    if (!byOrg.has(org)) {
-      order.push(org);
-      byOrg.set(org, []);
+    const key = `${rg.provider ?? ''}\u0000${rg.repoOwner}`;
+    if (!byOrg.has(key)) {
+      order.push(key);
+      byOrg.set(key, []);
     }
-    byOrg.get(org)!.push(rg);
+    byOrg.get(key)!.push(rg);
   }
-  return order.map(org => {
-    const repos = byOrg.get(org)!;
+  return order.map(key => {
+    const repos = byOrg.get(key)!;
+    const org = repos[0].repoOwner;
     return {
       org,
       orgAvatarUrl: repos.find(r => r.repoAvatarUrl)?.repoAvatarUrl,
+      orgUrl: org && isGitHubPR(repos[0]) ? `https://github.com/${org}` : undefined,
       repos,
       itemCount: repos.reduce((n, r) => n + r.items.length, 0),
     };

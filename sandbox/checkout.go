@@ -104,17 +104,18 @@ func (s *Sources) sourceDir(ctx context.Context, repo Repo) (string, error) {
 	switch repo.Source {
 	case "push":
 		return s.LocalGitDir(repo), nil
-	case "github":
+	case "github", "gitlab", "azure_devops", "git":
 		return s.updateMirror(ctx, repo)
 	default:
-		return "", fmt.Errorf("repository %s has source %q, not push or github", repo.ID, repo.Source)
+		return "", fmt.Errorf("repository %s has source %q, not push, github, gitlab, azure_devops or git", repo.ID, repo.Source)
 	}
 }
 
 // LocalGitDir is repo's git directory on serve as it was last brought up to date, without
-// fetching: a pushed repository's bare repository, or a GitHub repository's mirror.
+// fetching: a pushed repository's bare repository, or the mirror of one from GitHub or a git
+// connection.
 func (s *Sources) LocalGitDir(repo Repo) string {
-	if repo.Source == "github" {
+	if repo.Source != "push" {
 		return s.mirrorDir(repo)
 	}
 	return filepath.Join(s.DataDir, "repos", repo.Org.String(), repo.ID.String()+".git")

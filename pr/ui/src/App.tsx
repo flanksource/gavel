@@ -1,6 +1,9 @@
+// The PR dashboard's root: loads pull requests, projects and todos, and lays out the sidebar list,
+// filters and the selected pull request's detail for the desktop, mobile and menu-bar views.
 import { lazy, Suspense, useState, useEffect, useEffectEvent, useMemo, useCallback, useRef } from 'react';
 import type { PRItem, PRInfo, SearchConfig, Project } from './types';
 import { PRList } from './components/PRList';
+import { RepoVisibilityPicker } from './components/RepoVisibilityPicker';
 import { PRDetailPanel } from './components/PRDetail';
 import { FilterBar, emptyFilters, type Filters } from './components/FilterBar';
 import { AppShell, Button, SplitButton } from '@flanksource/clicky-ui/components';
@@ -32,7 +35,7 @@ import { meQuery } from './components/oneShotQueries';
 import { useQuery } from '@tanstack/react-query';
 import { CommandPalette, SearchTrigger } from './components/CommandPalette';
 import { flattenTodos, type TodoEntry } from './components/todos/todoGroup';
-import { computeCounts, collectRepos, collectAuthors, filterPRs } from './utils';
+import { computeCounts, collectRepos, collectAuthors, filterPRs, prsAwaitingFirstFetch } from './utils';
 import { useCopyFeedback } from './useCopyFeedback';
 import {
   annotateRoutePaths,
@@ -200,6 +203,7 @@ export function App() {
     setShowClosed,
     setProjectHidden,
     setOrgHidden,
+    setOwnerHidden,
   } = useAppMutations();
   const { detail, loading: detailLoading, refresh: refreshDetail } = usePRDetailStream(selected);
   const rawPrs = snapshot.prs;
@@ -741,8 +745,14 @@ export function App() {
       {!overflow && chatButton}
       {hostControls && <TaskManagerButton basePath="/api/v1" />}
       {hostControls && <ProcessManager projects={scopedProjects} onProcChanged={onProcChanged} />}
-      {githubScopeVisible(authMode) && (
+      {githubScopeVisible(authMode) ? (
         <OrgChooser config={{ ...config, project: scopeProject }} projects={allProjects} onChange={updateScopeConfig} onSetProjectHidden={hideProject} onSetOrgHidden={hideOrg} />
+      ) : (
+        <RepoVisibilityPicker
+          projects={allProjects}
+          onSetRepoHidden={(dir, hidden) => setProjectHidden({ dir, hidden })}
+          onSetOwnerHidden={(owner, hidden) => setOwnerHidden({ owner, hidden })}
+        />
       )}
       <StatusIndicator
         onOpenChange={setStatusOpen}
@@ -787,7 +797,7 @@ export function App() {
   // The PR filters, count and exports describe the list, so a phone showing a
   // PR's detail page leaves them out.
   const prListChrome = activeTab === 'prs' && !(isMobile && selected);
-  const prListProps = { prs: filtered, selected, onSelect: handleSelect, unread, syncStatus, gavelResults: gavelResultsMap, projectsByRepo, onProcChanged, viewer };
+  const prListProps = { prs: filtered, selected, onSelect: handleSelect, unread, syncStatus, gavelResults: gavelResultsMap, projectsByRepo, onProcChanged, viewer, loading: prsAwaitingFirstFetch(snapshot) };
   const prCount = prListChrome && isMobile ? (
     <span className="whitespace-nowrap text-xs text-muted-foreground">
       {filtered.length} pull request{filtered.length !== 1 ? 's' : ''}

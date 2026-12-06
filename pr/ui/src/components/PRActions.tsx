@@ -1,3 +1,5 @@
+// A pull request's actions: approve, merge with a strategy or auto-merge (GitHub auto-merge or Azure
+// DevOps auto-complete), and update-branch, each confirmed in a dialog first.
 import { useCallback, useLayoutEffect, useMemo } from 'react';
 import { useIsMutating } from '@tanstack/react-query';
 import { Button, DropdownMenu, useModal, type DropdownMenuItem } from '@flanksource/clicky-ui/components';
@@ -61,7 +63,12 @@ export function PRActions({
     availability.changes.dispatchEvent(new Event('change'));
   }, [availability]);
   const info = detail?.pr;
-  const azure = info?.provider === 'azuredevops';
+  // A pull request a git connection brings (Azure DevOps, GitLab) has no GitHub node ID or
+  // update-branch; Azure DevOps auto-merges through auto-complete, GitLab not at all. GitLab
+  // rebases in a request of its own, so it merges with a merge commit.
+  const provider = info?.provider || 'github';
+  const connection = provider !== 'github';
+  const defaultMethod = provider === 'gitlab' ? 'merge' : 'rebase';
   const nodeId = info?.nodeId;
   const state = (info?.state || pr.state || '').toUpperCase();
   const isDraft = info?.isDraft ?? pr.isDraft ?? false;
@@ -71,7 +78,7 @@ export function PRActions({
   // Only OPEN PRs are actionable; merged/closed ones have nothing to merge or
   // approve, but callers may still pass extras (e.g. New todo) to render.
   const isOpen = state === 'OPEN';
-  const loading = disabled || actionBusy || !info || (!azure && !nodeId) || (azure && !info.headRefOid);
+  const loading = disabled || actionBusy || !info || (!connection && !nodeId) || (connection && !info.headRefOid);
   useLayoutEffect(() => {
     availability.disabled = disabled;
     availability.changes.dispatchEvent(new Event('change'));
@@ -88,8 +95,9 @@ export function PRActions({
         ? 'Resolve merge conflicts before merging'
         : undefined;
 
-  // Merging opens one confirmation that picks the method; rebase is the default.
-  const openMerge = () => open({ type: 'merge', method: 'rebase', auto: false });
+  // Merging opens one confirmation that picks the method; rebase is the default, and a GitLab
+  // merge request's is a merge commit.
+  const openMerge = () => open({ type: 'merge', method: defaultMethod, auto: false });
 
   const extraItems: DropdownMenuItem[] = extras.map(x => ({
     label: menuLabel(x.icon, x.label),
@@ -102,19 +110,19 @@ export function PRActions({
   const menuItems: DropdownMenuItem[] = [
     ...(isOpen
       ? [
-          ...(!azure ? [{
+          {
             label: menuLabel(UiCheck, 'Approve'),
             title: 'Submit an approving review',
             disabled: loading,
             onSelect: () => open({ type: 'approve' as const }),
-          }] : []),
+          },
           {
             label: menuLabel(UiGitMerge, 'Merge'),
             title: mergeDisabledReason ?? 'Merge options',
             disabled: mergeDisabled,
             onSelect: openMerge,
           },
-          ...(!azure && behind > 0
+          ...(!connection && behind > 0
             ? [
                 {
                   label: menuLabel(UiSync, 'Update branch'),
@@ -137,7 +145,7 @@ export function PRActions({
     };
     openModal(prActionFormKey(pending.type), {
       repo: pr.repo, number: pr.number, url: pr.url, base,
-      nodeId: nodeId ?? '', headSha: info?.headRefOid ?? '', azure,
+      nodeId: nodeId ?? '', headSha: info?.headRefOid ?? '', provider,
       pending, comment: '', commitTitle: '', commitBody: '', availability, mergeSource, onChanged,
     });
   }
@@ -174,7 +182,7 @@ export function PRActions({
     <>
       {isOpen && (
         <>
-          {!azure && <Button
+          <Button
             variant="outline"
             size="sm"
             className="h-7 shrink-0 gap-1 px-2 text-xs"
@@ -184,7 +192,7 @@ export function PRActions({
           >
             <UiCheck className="text-xs" />
             Approve
-          </Button>}
+          </Button>
 
           <span title={mergeDisabledReason}>
             <Button
@@ -199,7 +207,7 @@ export function PRActions({
             </Button>
           </span>
 
-          {!azure && behind > 0 && (
+          {!connection && behind > 0 && (
             <Button
               variant="outline"
               size="sm"

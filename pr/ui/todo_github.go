@@ -10,6 +10,7 @@ import (
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github"
+	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/todos/githubpush"
 	"github.com/flanksource/gavel/todos/types"
 	"github.com/flanksource/gavel/verify"
@@ -57,7 +58,23 @@ func (s *Server) todoGitHub(ctx context.Context, source todoSource, todo *types.
 		return github.Options{}, fmt.Errorf("repository %s was pushed to gavel, not linked from GitHub, so its todos have no GitHub issues", repo.Name)
 	}
 	opts.Repo = repo.Name
+	opts.TokenSource = s.repoToken(repo)
 	return opts, nil
+}
+
+// repoToken mints tokens for a hosted GitHub repository with the server's GitHub account: the
+// installation that grants it, which need not be the organization's first, or the gh CLI's login.
+func (s *Server) repoToken(repo sandbox.Repo) func() (string, error) {
+	return func() (string, error) {
+		if s.workspaces.Sources.Token == nil {
+			return "", fmt.Errorf("this server has no GitHub account to reach %s with", repo.Name)
+		}
+		token, err := s.workspaces.Sources.Token(context.Background(), repo.InstallationID)
+		if err != nil {
+			return "", fmt.Errorf("get a GitHub token for %s: %w", repo.Name, err)
+		}
+		return token, nil
+	}
 }
 
 func (s *Server) handleTodoGitHubPush(w http.ResponseWriter, r *http.Request) {

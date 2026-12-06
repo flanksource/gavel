@@ -102,6 +102,7 @@ func TestSandboxRunsSayWhyARunWaitsOrWasRefused(t *testing.T) {
 	id := uuid.New()
 	require.NoError(t, h.db.Exec(`INSERT INTO sandbox_runs (id, org_id, kind, status, status_message, backend, spec)
 		VALUES (?, ?, 'push-check', 'queued', 'queued: this organization''s runs hold 8 of its 8 concurrent cores, and no run is ahead of this one', 'substrate', '{}')`, id, h.org).Error)
+	endWhenDone(t, h.db, id)
 
 	status, body := hostedGet(t, h.base, "/api/sandbox-runs", h.ada)
 	require.Equal(t, http.StatusOK, status, body)
@@ -112,6 +113,7 @@ func TestSandboxRunsShowEachEventsDetails(t *testing.T) {
 	h := newHostedRuns(t, nil)
 	id := uuid.New()
 	require.NoError(t, h.db.Exec(`INSERT INTO sandbox_runs (id, org_id, kind, status, backend, spec) VALUES (?, ?, 'agent', 'running', 'substrate', '{}')`, id, h.org).Error)
+	endWhenDone(t, h.db, id)
 	require.NoError(t, h.db.Exec(`INSERT INTO sandbox_run_events (run_id, source, kind, message) VALUES (?, 'gavel', 'queued', 'queued')`, id).Error)
 	require.NoError(t, h.db.Exec(`INSERT INTO sandbox_run_events (run_id, source, kind, message, data) VALUES (?, 'gavel', 'created', 'created environment gavel-run-1', ?)`,
 		id, `{"environment":"gavel-run-1","atespace":"ate-env"}`).Error)

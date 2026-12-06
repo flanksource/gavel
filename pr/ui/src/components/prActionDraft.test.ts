@@ -47,7 +47,7 @@ describe('defaultMergeMessage', () => {
 describe('readPRActionDraft', () => {
   const saved = {
     repo: 'acme/service', number: 27, url: 'https://github.com/acme/service/pull/27', base: 'main', nodeId: 'PR_27',
-    headSha: 'abc', azure: false, comment: '', pending: { type: 'merge', method: 'squash', auto: false },
+    headSha: 'abc', provider: 'github', comment: '', pending: { type: 'merge', method: 'squash', auto: false },
     commitTitle: 'Add widgets (#27)', commitBody: '* feat: add widget',
   };
 
