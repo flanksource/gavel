@@ -124,22 +124,24 @@ func (s *Server) startWorkspaceFiles(ctx context.Context) error {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if err := s.pollWorkspaceFiles(ctx, home); err != nil {
-					d.fail(err)
-				}
+				s.pollWorkspaceFiles(ctx, home)
 			}
 		}
 	}()
 	return nil
 }
 
-func (s *Server) pollWorkspaceFiles(ctx context.Context, home string) error {
-	changed, err := s.workspaceData.configFiles.changed()
-	errs := []error{err}
+func (s *Server) pollWorkspaceFiles(ctx context.Context, home string) {
+	d := s.workspaceData
+	changed, pollErr := d.configFiles.changed()
+	var errs []error
 	for _, path := range changed {
 		errs = append(errs, s.workspaceFileChanged(ctx, path, home))
 	}
-	return errors.Join(errs...)
+	if err := errors.Join(errs...); err != nil {
+		d.fail(err)
+	}
+	d.setPollError(pollErr)
 }
 
 func (s *Server) workspaceFileChanged(ctx context.Context, path, home string) error {

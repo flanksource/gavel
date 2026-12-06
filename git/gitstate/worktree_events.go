@@ -38,9 +38,10 @@ type watchedRoot struct {
 // for, and when a start that failed may be tried again. Only the cadence
 // goroutine touches it.
 type worktreeStream struct {
-	wanted  []string
-	stop    func()
-	retryAt time.Time
+	wanted   []string
+	stop     func()
+	retryAt  time.Time
+	observed map[string]os.FileInfo // last reported identity, nil when the root was missing
 }
 
 // liveRoots lists the live worktrees of every tracked repository, by path.
@@ -133,9 +134,9 @@ func watchableRoots(roots []watchedRoot) ([]watchedRoot, []string) {
 	return watched, paths
 }
 
-// movedRoots reports, as root changes, the watched worktrees whose directory
-// is no longer the one the stream started on: moved, renamed, replaced, or with
-// an ancestor moved. The stream is not asked to watch the roots itself
+// movedRoots reports changes to the identity of watched worktree directories,
+// including disappearance and return while the stream is being restarted. The
+// stream is not asked to watch the roots itself
 // (FSEvents' WatchRoot), which holds a descriptor on every ancestor of every
 // watched path.
 func (t *Tracker) movedRoots() []fileEvent {
@@ -148,9 +149,18 @@ func (t *Tracker) movedRoots() []fileEvent {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			logger.Warnf("git state: stat watched worktree %s: %v", root.worktree, err)
 		}
-		if err != nil || !os.SameFile(info, root.info) {
-			moved = append(moved, fileEvent{path: root.resolved, rootChanged: true})
+		previous, reported := t.stream.observed[root.worktree]
+		if !reported {
+			previous = root.info
 		}
+		if (previous == nil && info == nil) || os.SameFile(previous, info) {
+			continue
+		}
+		if t.stream.observed == nil {
+			t.stream.observed = make(map[string]os.FileInfo)
+		}
+		t.stream.observed[root.worktree] = info
+		moved = append(moved, fileEvent{path: root.resolved, rootChanged: true})
 	}
 	return moved
 }

@@ -2,9 +2,11 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -36,4 +38,41 @@ var _ = Describe("workspace configuration watch", func() {
 
 		Expect(openDescriptors() - before).To(BeNumerically("<", 4))
 	})
+
+	DescribeTable("recovers from a configuration stat error with unchanged stamps",
+		func(catalogFailure string) {
+			home := GinkgoT().TempDir()
+			GinkgoT().Setenv("HOME", home)
+			useProjectsFile(filepath.Join(home, "projects.json"))
+			server := &Server{workspaceData: &workspaceData{ready: make(chan struct{}), listenerError: "listener error"}}
+			ctx, cancel := context.WithCancel(context.Background())
+			Expect(server.startWorkspaceFiles(ctx)).To(Succeed())
+			DeferCleanup(func() { cancel(); server.workspaceData.workers.Wait() })
+			config := filepath.Join(home, ".gavel.yaml")
+			Expect(os.Symlink(config, config)).To(Succeed())
+			close(server.workspaceData.ready)
+			snapshotError := func() string { return server.workspaceData.snapshotCopy().Error }
+			Eventually(snapshotError, 4*time.Second).Should(ContainSubstring("stat workspace configuration"))
+			_, err := server.catalogProjects()
+			Expect(err).To(MatchError(ContainSubstring("stat workspace configuration")))
+			_, err = server.workspaceReadProvider(ctx, home)
+			Expect(err).To(MatchError(ContainSubstring("stat workspace configuration")))
+
+			Expect(os.Remove(config)).To(Succeed())
+			if catalogFailure != "" {
+				server.workspaceData.fail(errors.New(catalogFailure))
+				Consistently(snapshotError, 2*workspaceConfigPollInterval).Should(Equal(catalogFailure))
+				_, err = server.catalogProjects()
+				Expect(err).To(MatchError(ContainSubstring(catalogFailure)))
+				return
+			}
+			Eventually(snapshotError, 4*time.Second).Should(Equal("listener error"))
+			_, err = server.catalogProjects()
+			Expect(err).NotTo(HaveOccurred())
+			_, err = server.workspaceReadProvider(ctx, home)
+			Expect(err).To(MatchError(ContainSubstring("is not configured")))
+		},
+		Entry("and leaves the listener error visible", ""),
+		Entry("and preserves a catalog error", "catalog error"),
+	)
 })

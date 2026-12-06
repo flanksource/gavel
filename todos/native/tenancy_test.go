@@ -47,11 +47,40 @@ func openTenancyRepositories(t *testing.T) (local, other *native.Repository, db 
 	return local, local.ForOrg(otherOrg), opened.Gorm(), otherOrg
 }
 
+const (
+	tenancyActor      = "tenancy-test"
+	tenancyPRURL      = "https://github.com/a/b/pull/1"
+	tenancyWriteTitle = "Hijacked"
+)
+
+type tenancyFixture struct {
+	local, other              *native.Repository
+	db                        *gorm.DB
+	workspace, otherWorkspace *native.Workspace
+	issue, target, otherIssue *native.Issue
+	promptRunID, planID       uuid.UUID
+	sessionID                 string
+	comment                   *native.Event
+	owner                     native.RunOwner
+	otherCoordinator          *native.LaunchCoordinator
+}
+
 func TestRepositoryIsolatesOrganizations(t *testing.T) {
+	f := newTenancyFixture(t)
+	t.Run("reads", func(t *testing.T) {
+		checkTenancyReads(t, f)
+	})
+	t.Run("writes", func(t *testing.T) {
+		checkTenancyIssueWrites(t, f)
+		checkTenancyExecutionWrites(t, f)
+		checkTenancyWriteEffects(t, f)
+	})
+}
+
+func newTenancyFixture(t *testing.T) tenancyFixture {
+	t.Helper()
 	local, other, db, _ := openTenancyRepositories(t)
 	ctx := t.Context()
-	const actor = "tenancy-test"
-
 	// The local org's state: a workspace with two related issues, an alias, a
 	// workspace label and a global label, and a linked prompt run and plan.
 	workspace, err := local.CreateWorkspace(ctx, native.CreateWorkspaceInput{RepoKey: "github.com/a/b", RootPath: "/src/local"})
@@ -61,7 +90,7 @@ func TestRepositoryIsolatesOrganizations(t *testing.T) {
 	target := createIssue(t, local, workspace.ID, "Local dependency")
 	issue, err = local.GetIssue(ctx, issue.ID)
 	require.NoError(t, err)
-	_, err = local.AddRelationship(ctx, issue.ID, target.ID, native.RelationshipDependsOn, issue.Version, actor)
+	_, err = local.AddRelationship(ctx, issue.ID, target.ID, native.RelationshipDependsOn, issue.Version, tenancyActor)
 	require.NoError(t, err)
 	_, err = local.SetLabelDefinition(ctx, native.LabelDefinitionInput{WorkspaceID: &workspace.ID, Name: "bug", Color: "red"})
 	require.NoError(t, err)
@@ -70,12 +99,12 @@ func TestRepositoryIsolatesOrganizations(t *testing.T) {
 	promptRunID := insertCaptainPromptRun(t, db)
 	issue, err = local.GetIssue(ctx, issue.ID)
 	require.NoError(t, err)
-	_, err = local.LinkPromptRun(ctx, issue.ID, promptRunID, native.StepRun, 0, issue.Version, actor)
+	_, err = local.LinkPromptRun(ctx, issue.ID, promptRunID, native.StepRun, 0, issue.Version, tenancyActor)
 	require.NoError(t, err)
 	planID := insertCaptainPlan(t, db, promptRunID)
 	issue, err = local.GetIssue(ctx, issue.ID)
 	require.NoError(t, err)
-	_, err = local.LinkPlan(ctx, issue.ID, planID, 0, issue.Version, actor)
+	_, err = local.LinkPlan(ctx, issue.ID, planID, 0, issue.Version, tenancyActor)
 	require.NoError(t, err)
 	owner, err := native.LocalOwner()
 	require.NoError(t, err)
@@ -84,14 +113,13 @@ func TestRepositoryIsolatesOrganizations(t *testing.T) {
 	require.NoError(t, err)
 	var sessionID string
 	require.NoError(t, db.Raw(`SELECT session_id FROM captain_prompt_runs WHERE id = ?`, promptRunID).Scan(&sessionID).Error)
-	comment, err := local.AddComment(ctx, issue.ID, issue.Version, native.CommentInput{Actor: actor, Body: "a comment"})
+	comment, err := local.AddComment(ctx, issue.ID, issue.Version, native.CommentInput{Actor: tenancyActor, Body: "a comment"})
 	require.NoError(t, err)
-	_, err = local.RecordLanding(ctx, issue.ID, native.RunLanding{PromptRunID: promptRunID, Via: native.LandingMerge, TargetBranch: "main", LandedSHA: "abc123", CommitCount: 1}, actor)
+	_, err = local.RecordLanding(ctx, issue.ID, native.RunLanding{PromptRunID: promptRunID, Via: native.LandingMerge, TargetBranch: "main", LandedSHA: "abc123", CommitCount: 1}, tenancyActor)
 	require.NoError(t, err)
 	issue, err = local.GetIssue(ctx, issue.ID)
 	require.NoError(t, err)
-	const prURL = "https://github.com/a/b/pull/1"
-	_, err = local.LinkIssuePR(ctx, issue.ID, issue.Version, native.PRLinkInput{URL: prURL, Relation: types.PRRelationRelated, Source: types.PRLinkSourceManual, Actor: actor})
+	_, err = local.LinkIssuePR(ctx, issue.ID, issue.Version, native.PRLinkInput{URL: tenancyPRURL, Relation: types.PRRelationRelated, Source: types.PRLinkSourceManual, Actor: tenancyActor})
 	require.NoError(t, err)
 	issue, err = local.GetIssue(ctx, issue.ID)
 	require.NoError(t, err)
@@ -106,281 +134,314 @@ func TestRepositoryIsolatesOrganizations(t *testing.T) {
 	otherIssue := createIssue(t, other, otherWorkspace.ID, "Other issue")
 	_, err = other.SetLabelDefinition(ctx, native.LabelDefinitionInput{Name: "shared", Color: "blue"})
 	require.NoError(t, err)
+	return tenancyFixture{
+		local: local, other: other, db: db,
+		workspace: workspace, otherWorkspace: otherWorkspace, issue: issue, target: target, otherIssue: otherIssue,
+		promptRunID: promptRunID, planID: planID, sessionID: sessionID, comment: comment, owner: owner,
+		otherCoordinator: otherCoordinator,
+	}
+}
 
-	t.Run("reads", func(t *testing.T) {
-		_, err := other.GetWorkspace(ctx, workspace.ID)
-		require.ErrorIs(t, err, native.ErrNotFound)
-		byKey, err := other.GetWorkspaceByRepoKey(ctx, "github.com/a/b")
-		require.NoError(t, err)
-		assert.Equal(t, otherWorkspace.ID, byKey.ID)
-		_, err = other.GetWorkspaceByPath(ctx, "/src/local")
-		require.ErrorIs(t, err, native.ErrNotFound)
-		paths, err := other.ListWorkspacePaths(ctx, workspace.ID)
-		requireHidden(t, paths, err, "ListWorkspacePaths")
-		lookup, err := other.LookupWorkspaces(ctx, []string{"/src/local"}, []string{"github.com/a/b"})
-		require.NoError(t, err)
-		_, err = lookup.GetWorkspaceByPath(ctx, "/src/local")
-		require.ErrorIs(t, err, native.ErrNotFound)
-		byKey, err = lookup.GetWorkspaceByRepoKey(ctx, "github.com/a/b")
-		require.NoError(t, err)
-		assert.Equal(t, otherWorkspace.ID, byKey.ID)
+func checkTenancyReads(t *testing.T, f tenancyFixture) {
+	t.Helper()
+	ctx := t.Context()
+	other, workspace, otherWorkspace := f.other, f.workspace, f.otherWorkspace
+	issue, target := f.issue, f.target
+	sessionID, promptRunID := f.sessionID, f.promptRunID
+	_, err := other.GetWorkspace(ctx, workspace.ID)
+	require.ErrorIs(t, err, native.ErrNotFound)
+	byKey, err := other.GetWorkspaceByRepoKey(ctx, "github.com/a/b")
+	require.NoError(t, err)
+	assert.Equal(t, otherWorkspace.ID, byKey.ID)
+	_, err = other.GetWorkspaceByPath(ctx, "/src/local")
+	require.ErrorIs(t, err, native.ErrNotFound)
+	paths, err := other.ListWorkspacePaths(ctx, workspace.ID)
+	requireHidden(t, paths, err, "ListWorkspacePaths")
+	lookup, err := other.LookupWorkspaces(ctx, []string{"/src/local"}, []string{"github.com/a/b"})
+	require.NoError(t, err)
+	_, err = lookup.GetWorkspaceByPath(ctx, "/src/local")
+	require.ErrorIs(t, err, native.ErrNotFound)
+	byKey, err = lookup.GetWorkspaceByRepoKey(ctx, "github.com/a/b")
+	require.NoError(t, err)
+	assert.Equal(t, otherWorkspace.ID, byKey.ID)
 
-		_, err = other.GetIssue(ctx, issue.ID)
-		require.ErrorIs(t, err, native.ErrNotFound)
-		issues, err := other.ListIssues(ctx, workspace.ID)
-		requireHidden(t, issues, err, "ListIssues")
-		_, err = other.GetIssueByRef(ctx, workspace.ID, "alpha-ticket-1")
-		require.ErrorIs(t, err, native.ErrNotFound)
-		for _, ref := range []string{"alpha-ticket-1", issue.ID.String(), issue.ID.String()[:8]} {
-			_, err = other.GetIssueByGlobalRef(ctx, ref)
-			require.ErrorIs(t, err, native.ErrNotFound, ref)
-		}
-		_, _, err = other.GetIssueBySessionRef(ctx, sessionID)
-		require.ErrorIs(t, err, native.ErrNotFound)
-		counts, err := other.CountIssuesByStatus(ctx, []uuid.UUID{workspace.ID})
-		requireHidden(t, counts, err, "CountIssuesByStatus")
-		phaseRuns, err := other.ListIssuePhaseRuns(ctx, workspace.ID)
-		requireHidden(t, phaseRuns, err, "ListIssuePhaseRuns")
+	_, err = other.GetIssue(ctx, issue.ID)
+	require.ErrorIs(t, err, native.ErrNotFound)
+	issues, err := other.ListIssues(ctx, workspace.ID)
+	requireHidden(t, issues, err, "ListIssues")
+	_, err = other.GetIssueByRef(ctx, workspace.ID, "alpha-ticket-1")
+	require.ErrorIs(t, err, native.ErrNotFound)
+	for _, ref := range []string{"alpha-ticket-1", issue.ID.String(), issue.ID.String()[:8]} {
+		_, err = other.GetIssueByGlobalRef(ctx, ref)
+		require.ErrorIs(t, err, native.ErrNotFound, ref)
+	}
+	_, _, err = other.GetIssueBySessionRef(ctx, sessionID)
+	require.ErrorIs(t, err, native.ErrNotFound)
+	counts, err := other.CountIssuesByStatus(ctx, []uuid.UUID{workspace.ID})
+	requireHidden(t, counts, err, "CountIssuesByStatus")
+	phaseRuns, err := other.ListIssuePhaseRuns(ctx, workspace.ID)
+	requireHidden(t, phaseRuns, err, "ListIssuePhaseRuns")
 
-		aliases, err := other.ListAliases(ctx, issue.ID)
-		requireHidden(t, aliases, err, "ListAliases")
-		byKind, err := other.ListAliasesByKind(ctx, []uuid.UUID{workspace.ID}, "ticket")
-		if !errors.Is(err, native.ErrNotFound) {
-			require.NoError(t, err)
-			assert.Empty(t, byKind)
-		}
-		events, err := other.ListEvents(ctx, issue.ID)
-		requireHidden(t, events, err, "ListEvents")
+	aliases, err := other.ListAliases(ctx, issue.ID)
+	requireHidden(t, aliases, err, "ListAliases")
+	byKind, err := other.ListAliasesByKind(ctx, []uuid.UUID{workspace.ID}, "ticket")
+	if !errors.Is(err, native.ErrNotFound) {
+		require.NoError(t, err)
+		assert.Empty(t, byKind)
+	}
+	events, err := other.ListEvents(ctx, issue.ID)
+	requireHidden(t, events, err, "ListEvents")
 
-		labels, err := other.ListLabelDefinitions(ctx, workspace.ID)
-		if !errors.Is(err, native.ErrNotFound) {
-			require.NoError(t, err)
-			for _, label := range labels {
-				assert.Nil(t, label.WorkspaceID, "only the org's own global labels: %s", label.Name)
-				assert.Equal(t, "blue", label.Color, label.Name)
-			}
-		}
-		globals, err := other.ListGlobalLabelDefinitions(ctx)
+	labels, err := other.ListLabelDefinitions(ctx, workspace.ID)
+	if !errors.Is(err, native.ErrNotFound) {
 		require.NoError(t, err)
-		require.Len(t, globals, 1)
-		assert.Equal(t, "blue", globals[0].Color)
-		byLabel, err := other.CountIssuesByLabel(ctx, workspace.ID)
-		if !errors.Is(err, native.ErrNotFound) {
-			require.NoError(t, err)
-			assert.Empty(t, byLabel)
-		}
-
-		relationships, err := other.ListRelationships(ctx, issue.ID)
-		requireHidden(t, relationships, err, "ListRelationships")
-		dependents, err := other.ListDependents(ctx, target.ID)
-		requireHidden(t, dependents, err, "ListDependents")
-		unsatisfied, err := other.ListUnsatisfiedDependencies(ctx, issue.ID)
-		requireHidden(t, unsatisfied, err, "ListUnsatisfiedDependencies")
-
-		runs, err := other.ListPromptRuns(ctx, issue.ID)
-		requireHidden(t, runs, err, "ListPromptRuns")
-		runLinks, err := other.ListPromptRunLinks(ctx, workspace.ID)
-		if !errors.Is(err, native.ErrNotFound) {
-			require.NoError(t, err)
-			assert.Empty(t, runLinks)
-		}
-		plans, err := other.ListPlans(ctx, issue.ID)
-		requireHidden(t, plans, err, "ListPlans")
-		history, err := other.ListIssueRunHistory(ctx, issue.ID, "run_outcome")
-		requireHidden(t, history, err, "ListIssueRunHistory")
-		_, err = other.PromptRunOwner(ctx, promptRunID)
-		require.ErrorIs(t, err, native.ErrNotFound)
-		landings, err := other.ListLandings(ctx, issue.ID)
-		requireHidden(t, landings, err, "ListLandings")
-		byRun, err := other.ListLandingsForRuns(ctx, []uuid.UUID{promptRunID})
-		require.NoError(t, err)
-		assert.Empty(t, byRun, "ListLandingsForRuns")
-		prLinks, err := other.ListIssuePRLinks(ctx, issue.ID)
-		requireHidden(t, prLinks, err, "ListIssuePRLinks")
-		linkedIssues, err := other.ListPRLinkedIssues(ctx, native.PRLinkedIssuesQuery{URL: prURL, WorkspaceID: workspace.ID})
-		requireHidden(t, linkedIssues, err, "ListPRLinkedIssues")
-		allLinkedIssues, err := other.ListPRLinkedIssues(ctx, native.PRLinkedIssuesQuery{URL: prURL})
-		requireHidden(t, allLinkedIssues, err, "ListPRLinkedIssues across workspaces")
-	})
-
-	t.Run("writes", func(t *testing.T) {
-		title := "Hijacked"
-		displayName := "Hijacked"
-		for name, write := range map[string]func() error{
-			"UpdateWorkspace": func() error {
-				_, err := other.UpdateWorkspace(ctx, workspace.ID, native.UpdateWorkspaceInput{DisplayName: &displayName})
-				return err
-			},
-			"DeleteWorkspace": func() error { return other.DeleteWorkspace(ctx, workspace.ID) },
-			"CreateIssue": func() error {
-				_, err := other.CreateIssue(ctx, native.CreateIssueInput{WorkspaceID: workspace.ID, Title: title})
-				return err
-			},
-			"MoveIssueWorkspace out": func() error {
-				_, err := other.MoveIssueWorkspace(ctx, issue.ID, otherWorkspace.ID, issue.Version, actor)
-				return err
-			},
-			"MoveIssueWorkspace in": func() error {
-				_, err := other.MoveIssueWorkspace(ctx, otherIssue.ID, workspace.ID, otherIssue.Version, actor)
-				return err
-			},
-			"UpdateIssue": func() error {
-				_, err := other.UpdateIssue(ctx, issue.ID, issue.Version, native.IssuePatch{Title: &title})
-				return err
-			},
-			"DeleteIssue": func() error { return other.DeleteIssue(ctx, target.ID, target.Version) },
-			"SetAliases": func() error {
-				_, err := other.SetAliases(ctx, issue.ID, issue.Version, []native.AliasInput{{Alias: "stolen"}}, actor)
-				return err
-			},
-			"AppendEvent": func() error {
-				_, err := other.AppendEvent(ctx, issue.ID, issue.Version, native.EventInput{Kind: "comment", Body: title})
-				return err
-			},
-			"AddComment": func() error {
-				_, err := other.AddComment(ctx, issue.ID, issue.Version, native.CommentInput{Actor: actor, Body: title})
-				return err
-			},
-			"ResolveComment": func() error {
-				_, err := other.ResolveComment(ctx, issue.ID, issue.Version, actor, comment.ID, true)
-				return err
-			},
-			"SetIssueParent": func() error {
-				_, err := other.SetIssueParent(ctx, target.ID, &issue.ID, target.Version, actor)
-				return err
-			},
-			"SetIssueParent to another org's issue": func() error {
-				_, err := other.SetIssueParent(ctx, otherIssue.ID, &issue.ID, otherIssue.Version, actor)
-				return err
-			},
-			"CreateIssue under another org's parent": func() error {
-				_, err := other.CreateIssue(ctx, native.CreateIssueInput{WorkspaceID: otherWorkspace.ID, Title: title, ParentID: &issue.ID})
-				return err
-			},
-			"RecordLanding": func() error {
-				_, err := other.RecordLanding(ctx, issue.ID, native.RunLanding{PromptRunID: insertCaptainPromptRun(t, db), Via: native.LandingMerge, TargetBranch: "main", LandedSHA: "def456", CommitCount: 1}, actor)
-				return err
-			},
-			"RecordAskAnswer": func() error {
-				_, err := otherCoordinator.RecordAskAnswer(ctx, native.AskAnswerInput{IssueID: issue.ID, PromptRunID: promptRunID, ExpectedRunVersion: 1, Source: "test", Body: title})
-				return err
-			},
-			"PersistAndSelectPlan": func() error {
-				_, err := otherCoordinator.PersistAndSelectPlan(ctx, native.PersistPlanInput{
-					Plan:       captaindb.CreatePlanInput{SourceSessionID: uuid.MustParse(sessionID), Title: title},
-					Revision:   captaindb.AppendPlanRevisionInput{PlanMarkdown: "# Hijacked"},
-					Attachment: native.PlanSelectionAttachment{IssueID: issue.ID, Ordinal: 1, ExpectedIssueVersion: issue.Version, Actor: actor},
-				})
-				return err
-			},
-			"ReviewPlan": func() error {
-				_, err := otherCoordinator.ReviewPlan(ctx,
-					captaindb.SetPlanReviewStateInput{PlanID: planID, State: captaindb.PlanApprovalRejected, Actor: actor},
-					native.PlanSelectionAttachment{IssueID: issue.ID, ExpectedIssueVersion: issue.Version, Actor: actor})
-				return err
-			},
-			"SetLabelDefinition": func() error {
-				_, err := other.SetLabelDefinition(ctx, native.LabelDefinitionInput{WorkspaceID: &workspace.ID, Name: "bug", Color: "blue"})
-				return err
-			},
-			"DeleteLabelDefinition": func() error {
-				_, err := other.DeleteLabelDefinition(ctx, &workspace.ID, "bug")
-				return err
-			},
-			"AddRelationship": func() error {
-				_, err := other.AddRelationship(ctx, target.ID, issue.ID, native.RelationshipRelatedTo, target.Version, actor)
-				return err
-			},
-			"AddRelationship across orgs": func() error {
-				_, err := other.AddRelationship(ctx, otherIssue.ID, issue.ID, native.RelationshipRelatedTo, otherIssue.Version, actor)
-				return err
-			},
-			"DeleteRelationship": func() error {
-				return other.DeleteRelationship(ctx, issue.ID, target.ID, native.RelationshipDependsOn, issue.Version, actor)
-			},
-			"LinkPromptRun": func() error {
-				_, err := other.LinkPromptRun(ctx, issue.ID, insertCaptainPromptRun(t, db), native.StepRun, 1, issue.Version, actor)
-				return err
-			},
-			"SetActivePromptRun": func() error {
-				_, err := other.SetActivePromptRun(ctx, issue.ID, &promptRunID, issue.Version, actor)
-				return err
-			},
-			"UnlinkPromptRun": func() error {
-				_, err := other.UnlinkPromptRun(ctx, issue.ID, promptRunID, issue.Version, actor)
-				return err
-			},
-			"LinkPlan": func() error {
-				_, err := other.LinkPlan(ctx, issue.ID, insertCaptainPlan(t, db, promptRunID), 1, issue.Version, actor)
-				return err
-			},
-			"SelectPlan": func() error {
-				_, err := other.SelectPlan(ctx, issue.ID, &planID, issue.Version, actor)
-				return err
-			},
-			"UnlinkPlan": func() error {
-				_, err := other.UnlinkPlan(ctx, issue.ID, planID, issue.Version, actor)
-				return err
-			},
-			"ClaimPromptRunOwner": func() error {
-				return other.ClaimPromptRunOwner(ctx, promptRunID, native.RunOwner{HostID: "other", PID: 1, StartedAt: time.Now(), Token: uuid.New()})
-			},
-			"ActivatePromptRun": func() error {
-				execution, err := native.NewExecutionIntegration(other)
-				require.NoError(t, err)
-				_, err = execution.ActivatePromptRun(ctx, native.PromptRunAttachment{IssueID: issue.ID, PromptRunID: insertCaptainPromptRun(t, db), StepKind: native.StepRun, Ordinal: 2, ExpectedIssueVersion: issue.Version, Actor: actor})
-				return err
-			},
-			"LinkIssuePR": func() error {
-				_, err := other.LinkIssuePR(ctx, issue.ID, issue.Version, native.PRLinkInput{URL: "https://github.com/a/b/pull/2", Relation: types.PRRelationRelated, Source: types.PRLinkSourceManual, Actor: actor})
-				return err
-			},
-			"UnlinkIssuePR": func() error {
-				return other.UnlinkIssuePR(ctx, issue.ID, issue.Version, prURL, actor)
-			},
-			"ExecutionSelectPlan": func() error {
-				execution, err := native.NewExecutionIntegration(other)
-				require.NoError(t, err)
-				_, err = execution.SelectPlan(ctx, native.PlanAttachment{IssueID: issue.ID, PlanID: planID, ExpectedIssueVersion: issue.Version, Actor: actor})
-				return err
-			},
-		} {
-			require.ErrorIs(t, write(), native.ErrNotFound, name)
-		}
-		touched, err := other.TouchPromptRunOwner(ctx, promptRunID, owner.Token)
-		require.NoError(t, err)
-		assert.False(t, touched, "another org cannot refresh this org's claim")
-		require.NoError(t, other.ReleasePromptRunOwner(ctx, promptRunID, owner.Token))
-
-		after, err := local.GetIssue(ctx, issue.ID)
-		require.NoError(t, err)
-		assert.Equal(t, issue.Version, after.Version, "another org's writes left the issue untouched")
-		assert.Equal(t, "Local issue", after.Title)
-		assert.Nil(t, after.ParentID)
-		var hijackedPlans int64
-		require.NoError(t, db.Raw(`SELECT COUNT(*) FROM captain_plans WHERE title = ?`, title).Scan(&hijackedPlans).Error)
-		assert.Zero(t, hijackedPlans, "a rejected link rolls back Captain's plan write")
-		var planState string
-		require.NoError(t, db.Raw(`SELECT approval_state::text FROM captain_plans WHERE id = ?`, planID).Scan(&planState).Error)
-		assert.NotEqual(t, string(captaindb.PlanApprovalRejected), planState, "a rejected link rolls back Captain's review")
-		claim, err := local.PromptRunOwner(ctx, promptRunID)
-		require.NoError(t, err)
-		require.NotNil(t, claim, "another org cannot release this org's claim")
-		assert.Equal(t, owner.Token, claim.Token)
-		got, err := local.GetWorkspace(ctx, workspace.ID)
-		require.NoError(t, err)
-		assert.NotEqual(t, displayName, got.DisplayName)
-		labels, err := local.ListLabelDefinitions(ctx, workspace.ID)
-		require.NoError(t, err)
-		require.Len(t, labels, 2, "the workspace label plus this org's global label")
 		for _, label := range labels {
-			assert.Equal(t, "red", label.Color, label.Name)
+			assert.Nil(t, label.WorkspaceID, "only the org's own global labels: %s", label.Name)
+			assert.Equal(t, "blue", label.Color, label.Name)
 		}
-		globals, err := local.ListGlobalLabelDefinitions(ctx)
+	}
+	globals, err := other.ListGlobalLabelDefinitions(ctx)
+	require.NoError(t, err)
+	require.Len(t, globals, 1)
+	assert.Equal(t, "blue", globals[0].Color)
+	byLabel, err := other.CountIssuesByLabel(ctx, workspace.ID)
+	if !errors.Is(err, native.ErrNotFound) {
 		require.NoError(t, err)
-		require.Len(t, globals, 1)
-		assert.Equal(t, "red", globals[0].Color)
-	})
+		assert.Empty(t, byLabel)
+	}
+
+	relationships, err := other.ListRelationships(ctx, issue.ID)
+	requireHidden(t, relationships, err, "ListRelationships")
+	dependents, err := other.ListDependents(ctx, target.ID)
+	requireHidden(t, dependents, err, "ListDependents")
+	unsatisfied, err := other.ListUnsatisfiedDependencies(ctx, issue.ID)
+	requireHidden(t, unsatisfied, err, "ListUnsatisfiedDependencies")
+
+	runs, err := other.ListPromptRuns(ctx, issue.ID)
+	requireHidden(t, runs, err, "ListPromptRuns")
+	runLinks, err := other.ListPromptRunLinks(ctx, workspace.ID)
+	if !errors.Is(err, native.ErrNotFound) {
+		require.NoError(t, err)
+		assert.Empty(t, runLinks)
+	}
+	plans, err := other.ListPlans(ctx, issue.ID)
+	requireHidden(t, plans, err, "ListPlans")
+	history, err := other.ListIssueRunHistory(ctx, issue.ID, "run_outcome")
+	requireHidden(t, history, err, "ListIssueRunHistory")
+	_, err = other.PromptRunOwner(ctx, promptRunID)
+	require.ErrorIs(t, err, native.ErrNotFound)
+	landings, err := other.ListLandings(ctx, issue.ID)
+	requireHidden(t, landings, err, "ListLandings")
+	byRun, err := other.ListLandingsForRuns(ctx, []uuid.UUID{promptRunID})
+	require.NoError(t, err)
+	assert.Empty(t, byRun, "ListLandingsForRuns")
+	prLinks, err := other.ListIssuePRLinks(ctx, issue.ID)
+	requireHidden(t, prLinks, err, "ListIssuePRLinks")
+	linkedIssues, err := other.ListPRLinkedIssues(ctx, native.PRLinkedIssuesQuery{URL: tenancyPRURL, WorkspaceID: workspace.ID})
+	requireHidden(t, linkedIssues, err, "ListPRLinkedIssues")
+	allLinkedIssues, err := other.ListPRLinkedIssues(ctx, native.PRLinkedIssuesQuery{URL: tenancyPRURL})
+	requireHidden(t, allLinkedIssues, err, "ListPRLinkedIssues across workspaces")
+}
+
+func checkTenancyIssueWrites(t *testing.T, f tenancyFixture) {
+	t.Helper()
+	ctx := t.Context()
+	other, workspace, otherWorkspace := f.other, f.workspace, f.otherWorkspace
+	issue, target, otherIssue := f.issue, f.target, f.otherIssue
+	title := tenancyWriteTitle
+	for name, write := range map[string]func() error{
+		"UpdateWorkspace": func() error {
+			_, err := other.UpdateWorkspace(ctx, workspace.ID, native.UpdateWorkspaceInput{DisplayName: &title})
+			return err
+		},
+		"DeleteWorkspace": func() error { return other.DeleteWorkspace(ctx, workspace.ID) },
+		"CreateIssue": func() error {
+			_, err := other.CreateIssue(ctx, native.CreateIssueInput{WorkspaceID: workspace.ID, Title: title})
+			return err
+		},
+		"MoveIssueWorkspace out": func() error {
+			_, err := other.MoveIssueWorkspace(ctx, issue.ID, otherWorkspace.ID, issue.Version, tenancyActor)
+			return err
+		},
+		"MoveIssueWorkspace in": func() error {
+			_, err := other.MoveIssueWorkspace(ctx, otherIssue.ID, workspace.ID, otherIssue.Version, tenancyActor)
+			return err
+		},
+		"UpdateIssue": func() error {
+			_, err := other.UpdateIssue(ctx, issue.ID, issue.Version, native.IssuePatch{Title: &title})
+			return err
+		},
+		"DeleteIssue": func() error { return other.DeleteIssue(ctx, target.ID, target.Version) },
+		"SetAliases": func() error {
+			_, err := other.SetAliases(ctx, issue.ID, issue.Version, []native.AliasInput{{Alias: "stolen"}}, tenancyActor)
+			return err
+		},
+		"AppendEvent": func() error {
+			_, err := other.AppendEvent(ctx, issue.ID, issue.Version, native.EventInput{Kind: "comment", Body: title})
+			return err
+		},
+		"AddComment": func() error {
+			_, err := other.AddComment(ctx, issue.ID, issue.Version, native.CommentInput{Actor: tenancyActor, Body: title})
+			return err
+		},
+		"ResolveComment": func() error {
+			_, err := other.ResolveComment(ctx, issue.ID, issue.Version, tenancyActor, f.comment.ID, true)
+			return err
+		},
+		"SetIssueParent": func() error {
+			_, err := other.SetIssueParent(ctx, target.ID, &issue.ID, target.Version, tenancyActor)
+			return err
+		},
+		"SetIssueParent to another org's issue": func() error {
+			_, err := other.SetIssueParent(ctx, otherIssue.ID, &issue.ID, otherIssue.Version, tenancyActor)
+			return err
+		},
+		"CreateIssue under another org's parent": func() error {
+			_, err := other.CreateIssue(ctx, native.CreateIssueInput{WorkspaceID: otherWorkspace.ID, Title: title, ParentID: &issue.ID})
+			return err
+		},
+		"SetLabelDefinition": func() error {
+			_, err := other.SetLabelDefinition(ctx, native.LabelDefinitionInput{WorkspaceID: &workspace.ID, Name: "bug", Color: "blue"})
+			return err
+		},
+		"DeleteLabelDefinition": func() error {
+			_, err := other.DeleteLabelDefinition(ctx, &workspace.ID, "bug")
+			return err
+		},
+		"AddRelationship": func() error {
+			_, err := other.AddRelationship(ctx, target.ID, issue.ID, native.RelationshipRelatedTo, target.Version, tenancyActor)
+			return err
+		},
+		"AddRelationship across orgs": func() error {
+			_, err := other.AddRelationship(ctx, otherIssue.ID, issue.ID, native.RelationshipRelatedTo, otherIssue.Version, tenancyActor)
+			return err
+		},
+		"DeleteRelationship": func() error {
+			return other.DeleteRelationship(ctx, issue.ID, target.ID, native.RelationshipDependsOn, issue.Version, tenancyActor)
+		},
+		"LinkIssuePR": func() error {
+			_, err := other.LinkIssuePR(ctx, issue.ID, issue.Version, native.PRLinkInput{URL: "https://github.com/a/b/pull/2", Relation: types.PRRelationRelated, Source: types.PRLinkSourceManual, Actor: tenancyActor})
+			return err
+		},
+		"UnlinkIssuePR": func() error {
+			return other.UnlinkIssuePR(ctx, issue.ID, issue.Version, tenancyPRURL, tenancyActor)
+		},
+	} {
+		require.ErrorIs(t, write(), native.ErrNotFound, name)
+	}
+}
+
+func checkTenancyExecutionWrites(t *testing.T, f tenancyFixture) {
+	t.Helper()
+	ctx := t.Context()
+	other, issue, db := f.other, f.issue, f.db
+	promptRunID, planID := f.promptRunID, f.planID
+	for name, write := range map[string]func() error{
+		"RecordLanding": func() error {
+			_, err := other.RecordLanding(ctx, issue.ID, native.RunLanding{PromptRunID: insertCaptainPromptRun(t, db), Via: native.LandingMerge, TargetBranch: "main", LandedSHA: "def456", CommitCount: 1}, tenancyActor)
+			return err
+		},
+		"RecordAskAnswer": func() error {
+			_, err := f.otherCoordinator.RecordAskAnswer(ctx, native.AskAnswerInput{IssueID: issue.ID, PromptRunID: promptRunID, ExpectedRunVersion: 1, Source: "test", Body: tenancyWriteTitle})
+			return err
+		},
+		"PersistAndSelectPlan": func() error {
+			_, err := f.otherCoordinator.PersistAndSelectPlan(ctx, native.PersistPlanInput{
+				Plan:       captaindb.CreatePlanInput{SourceSessionID: uuid.MustParse(f.sessionID), Title: tenancyWriteTitle},
+				Revision:   captaindb.AppendPlanRevisionInput{PlanMarkdown: "# Hijacked"},
+				Attachment: native.PlanSelectionAttachment{IssueID: issue.ID, Ordinal: 1, ExpectedIssueVersion: issue.Version, Actor: tenancyActor},
+			})
+			return err
+		},
+		"ReviewPlan": func() error {
+			_, err := f.otherCoordinator.ReviewPlan(ctx,
+				captaindb.SetPlanReviewStateInput{PlanID: planID, State: captaindb.PlanApprovalRejected, Actor: tenancyActor},
+				native.PlanSelectionAttachment{IssueID: issue.ID, ExpectedIssueVersion: issue.Version, Actor: tenancyActor})
+			return err
+		},
+		"LinkPromptRun": func() error {
+			_, err := other.LinkPromptRun(ctx, issue.ID, insertCaptainPromptRun(t, db), native.StepRun, 1, issue.Version, tenancyActor)
+			return err
+		},
+		"SetActivePromptRun": func() error {
+			_, err := other.SetActivePromptRun(ctx, issue.ID, &promptRunID, issue.Version, tenancyActor)
+			return err
+		},
+		"UnlinkPromptRun": func() error {
+			_, err := other.UnlinkPromptRun(ctx, issue.ID, promptRunID, issue.Version, tenancyActor)
+			return err
+		},
+		"LinkPlan": func() error {
+			_, err := other.LinkPlan(ctx, issue.ID, insertCaptainPlan(t, db, promptRunID), 1, issue.Version, tenancyActor)
+			return err
+		},
+		"SelectPlan": func() error {
+			_, err := other.SelectPlan(ctx, issue.ID, &planID, issue.Version, tenancyActor)
+			return err
+		},
+		"UnlinkPlan": func() error {
+			_, err := other.UnlinkPlan(ctx, issue.ID, planID, issue.Version, tenancyActor)
+			return err
+		},
+		"ClaimPromptRunOwner": func() error {
+			return other.ClaimPromptRunOwner(ctx, promptRunID, native.RunOwner{HostID: "other", PID: 1, StartedAt: time.Now(), Token: uuid.New()})
+		},
+		"ActivatePromptRun": func() error {
+			execution, err := native.NewExecutionIntegration(other)
+			require.NoError(t, err)
+			_, err = execution.ActivatePromptRun(ctx, native.PromptRunAttachment{IssueID: issue.ID, PromptRunID: insertCaptainPromptRun(t, db), StepKind: native.StepRun, Ordinal: 2, ExpectedIssueVersion: issue.Version, Actor: tenancyActor})
+			return err
+		},
+		"ExecutionSelectPlan": func() error {
+			execution, err := native.NewExecutionIntegration(other)
+			require.NoError(t, err)
+			_, err = execution.SelectPlan(ctx, native.PlanAttachment{IssueID: issue.ID, PlanID: planID, ExpectedIssueVersion: issue.Version, Actor: tenancyActor})
+			return err
+		},
+	} {
+		require.ErrorIs(t, write(), native.ErrNotFound, name)
+	}
+}
+
+func checkTenancyWriteEffects(t *testing.T, f tenancyFixture) {
+	t.Helper()
+	ctx := t.Context()
+	local, other, db := f.local, f.other, f.db
+	promptRunID, planID, owner := f.promptRunID, f.planID, f.owner
+	issue, workspace := f.issue, f.workspace
+	touched, err := other.TouchPromptRunOwner(ctx, promptRunID, owner.Token)
+	require.NoError(t, err)
+	assert.False(t, touched, "another org cannot refresh this org's claim")
+	require.NoError(t, other.ReleasePromptRunOwner(ctx, promptRunID, owner.Token))
+
+	after, err := local.GetIssue(ctx, issue.ID)
+	require.NoError(t, err)
+	assert.Equal(t, issue.Version, after.Version, "another org's writes left the issue untouched")
+	assert.Equal(t, "Local issue", after.Title)
+	assert.Nil(t, after.ParentID)
+	var hijackedPlans int64
+	require.NoError(t, db.Raw(`SELECT COUNT(*) FROM captain_plans WHERE title = ?`, tenancyWriteTitle).Scan(&hijackedPlans).Error)
+	assert.Zero(t, hijackedPlans, "a rejected link rolls back Captain's plan write")
+	var planState string
+	require.NoError(t, db.Raw(`SELECT approval_state::text FROM captain_plans WHERE id = ?`, planID).Scan(&planState).Error)
+	assert.NotEqual(t, string(captaindb.PlanApprovalRejected), planState, "a rejected link rolls back Captain's review")
+	claim, err := local.PromptRunOwner(ctx, promptRunID)
+	require.NoError(t, err)
+	require.NotNil(t, claim, "another org cannot release this org's claim")
+	assert.Equal(t, owner.Token, claim.Token)
+	got, err := local.GetWorkspace(ctx, workspace.ID)
+	require.NoError(t, err)
+	assert.NotEqual(t, tenancyWriteTitle, got.DisplayName)
+	labels, err := local.ListLabelDefinitions(ctx, workspace.ID)
+	require.NoError(t, err)
+	require.Len(t, labels, 2, "the workspace label plus this org's global label")
+	for _, label := range labels {
+		assert.Equal(t, "red", label.Color, label.Name)
+	}
+	globals, err := local.ListGlobalLabelDefinitions(ctx)
+	require.NoError(t, err)
+	require.Len(t, globals, 1)
+	assert.Equal(t, "red", globals[0].Color)
 }
 
 func TestRepositoryAttributesWritesToTheRequestUser(t *testing.T) {
