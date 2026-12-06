@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +24,7 @@ type ConfigOptions struct {
 	Args    []string `json:"-" args:"true"`
 	Resolve bool     `json:"resolve,omitempty" flag:"resolve" short:"r" help:"Resolve registered AI prompts with saved defaults and field provenance"`
 	Runtime bool     `json:"runtime,omitempty" flag:"runtime" help:"Show effective linter and test runtime settings, with environment names only"`
+	Schema  bool     `json:"schema,omitempty" flag:"schema" help:"Print the .gavel.yaml JSON Schema and exit"`
 }
 
 type ConfigResult struct {
@@ -50,6 +52,9 @@ func init() {
 }
 
 func runConfig(opts ConfigOptions) (any, error) {
+	if opts.Schema {
+		return nil, writeConfigSchema(os.Stdout)
+	}
 	workDir, err := getWorkingDir()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get working directory: %w", err)
@@ -93,6 +98,15 @@ func runConfig(opts ConfigOptions) (any, error) {
 		Sources:    trace.Sources,
 		Merged:     trace.Merged,
 	}, nil
+}
+
+func writeConfigSchema(w io.Writer) error {
+	schema, err := verify.ConfigJSONSchema()
+	if err != nil {
+		return fmt.Errorf("render .gavel.yaml schema: %w", err)
+	}
+	_, err = io.WriteString(w, schema)
+	return err
 }
 
 type RuntimeConfigResult struct {
@@ -149,6 +163,7 @@ func configHelp(cmd *cobra.Command) api.Text {
 		Append("  ").Append("gavel config ./cmd/gavel/main.go", code).Append("   inspect config for a specific file path", muted).NewLine().
 		Append("  ").Append("gavel config --yaml", code).Append("                 emit merged config as YAML", muted).NewLine().
 		Append("  ").Append("gavel config --resolve", code).Append("              inspect resolved prompts, specs, and origins", muted).NewLine().
+		Append("  ").Append("gavel config --schema", code).Append("               print the .gavel.yaml JSON Schema", muted).NewLine().
 		Append("  ").Append("gavel config > merged.gavel.yaml", code).Append("      write merged YAML without source comments", muted).NewLine().
 		Append("  ").Append("gavel --cwd ../repo config src/app.ts", code).Append("  resolve a relative path from another working tree", muted).NewLine().NewLine().
 		Append("UBER EXAMPLE", heading).NewLine().

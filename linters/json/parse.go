@@ -51,14 +51,21 @@ func (v *validator) lintFile(input fileInput) ([]models.Violation, error) {
 		return []models.Violation{warning}, nil
 	}
 	var uncompilable *uncompilableSchemaError
-	if !errors.As(err, &uncompilable) {
-		return violations, err
+	if errors.As(err, &uncompilable) {
+		warning := schemaViolation(input.path, "cannot be compiled", uncompilable.location, uncompilable.err)
+		warning.Severity = models.SeverityWarning
+		return append(violations, warning), nil
 	}
-	cause := strings.SplitN(uncompilable.err.Error(), "\n", 2)[0]
-	warning := violation(input.path, 1, 1, "schema",
-		fmt.Sprintf("schema %s cannot be compiled, so this file is not validated: %s", uncompilable.location, cause))
-	warning.Severity = models.SeverityWarning
-	return append(violations, warning), nil
+	var unloadable *unloadableSchemaError
+	if errors.As(err, &unloadable) {
+		return append(violations, schemaViolation(input.path, "cannot be loaded", unloadable.location, unloadable.err)), nil
+	}
+	return violations, err
+}
+
+func schemaViolation(path, problem, location string, err error) models.Violation {
+	cause := strings.SplitN(err.Error(), "\n", 2)[0]
+	return violation(path, 1, 1, "schema", fmt.Sprintf("schema %s %s, so this file is not validated: %s", location, problem, cause))
 }
 
 func (v *validator) lintFileContents(input fileInput) ([]models.Violation, error) {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	commonsContext "github.com/flanksource/commons/context"
+	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/models"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -172,15 +173,24 @@ var _ = Describe("JSON linter", func() {
 			"{\"$schema\":\"schema.json\",\"path\":\"/x\"}\n{\"$schema\":\"schema.json\",\"path\":\"/y\"}\n"),
 	)
 
-	It("fails on a missing declared schema", func() {
-		_, err := run("data.yaml", "# yaml-language-server: $schema=missing.json\nname: value\n")
-		Expect(err).To(MatchError(ContainSubstring("missing.json")))
-	})
-
-	It("loads the declared schema even for a YAML file containing only a header", func() {
-		_, err := run("data.yaml", "# yaml-language-server: $schema=missing.json\n")
-		Expect(err).To(MatchError(ContainSubstring("missing.json")))
-	})
+	DescribeTable("reports a missing declared schema as an error on that file only", func(name, contents string) {
+		write("ref.json", `{"$ref":"missing.json"}`)
+		adapter.Files = []string{write(name, contents), write("other.json", `{"enabled":}`)}
+		violations, err := adapter.Run(commonsContext.NewContext(context.Background()), nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(adapter.GetFileCount()).To(Equal(2))
+		Expect(violations).To(HaveExactElements(
+			And(HaveField("File", ContainSubstring(name)), HaveField("Severity", models.SeverityError), HaveField("Rule.Method", "schema"), HaveField("Line", 1),
+				HaveField("Message", HaveValue(And(ContainSubstring("missing.json"), ContainSubstring("not validated"))))),
+			And(HaveField("File", ContainSubstring("other.json")), HaveField("Rule.Method", "syntax")),
+		))
+	},
+		Entry("YAML header", "data.yaml", "# yaml-language-server: $schema=missing.json\nname: value\n"),
+		Entry("YAML file containing only a header", "data.yaml", "# yaml-language-server: $schema=missing.json\n"),
+		Entry("JSON $schema", "data.json", `{"$schema":"missing.json"}`),
+		Entry("every NDJSON record", "data.ndjson", "{\"$schema\":\"missing.json\"}\n{\"$schema\":\"missing.json\"}\n"),
+		Entry("missing reference inside the schema", "data.json", `{"$schema":"ref.json"}`),
+	)
 
 	DescribeTable("rejects empty YAML schema declarations", func(reference string) {
 		_, err := run("data.yaml", "# yaml-language-server: $schema="+reference+"\nname: example\n")
@@ -207,6 +217,38 @@ var _ = Describe("JSON linter", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(violations).To(HaveLen(2))
 		Expect(requests.Load()).To(Equal(int32(2)))
+	})
+
+	It("logs each schema load once per unique location: local at debug, remote at info", func() {
+		server := jsonlinttest.ServePublicSchema(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, err := w.Write([]byte(`{"type":"object"}`))
+			Expect(err).NotTo(HaveOccurred())
+		}))
+		DeferCleanup(server.Close)
+		var logged strings.Builder
+		previous := logger.StandardLogger()
+		logger.Use(&logged)
+		logger.StandardLogger().SetLogLevel("debug")
+		DeferCleanup(func() { logger.SetLogger(previous) })
+
+		remote := server.URL + "/remote.json"
+		write("local.json", `{"$ref":"`+remote+`"}`)
+		adapter.RemoteSchemas = true
+		adapter.Files = []string{
+			write("a.json", `{"$schema":"local.json"}`), write("b.json", `{"$schema":"local.json"}`),
+			write("c.json", `{"$schema":"missing.json"}`), write("d.json", `{"$schema":"missing.json"}`),
+		}
+		_, err := adapter.Run(commonsContext.NewContext(context.Background()), nil)
+		Expect(err).NotTo(HaveOccurred())
+
+		lines := strings.Split(strings.TrimSpace(logged.String()), "\n")
+		local := "file://" + filepath.ToSlash(filepath.Join(adapter.WorkDir, "local.json"))
+		missing := "file://" + filepath.ToSlash(filepath.Join(adapter.WorkDir, "missing.json"))
+		Expect(lines).To(ConsistOf(
+			And(ContainSubstring("DBG"), ContainSubstring("loading schema "+local)),
+			And(ContainSubstring("INF"), ContainSubstring("fetching remote schema "+remote)),
+			And(ContainSubstring("DBG"), ContainSubstring("loading schema "+missing)),
+		))
 	})
 
 	DescribeTable("warns once without fetching remote declarations or references by default", func(name, contents string, local bool) {
