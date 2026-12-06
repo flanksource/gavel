@@ -239,23 +239,28 @@ func applyNodeResult(test *parsers.Test, node *fixtures.ExecutionNode) error {
 // but its key, which is already the test's TaskID, and its children, which are
 // already the test's own.
 type executionDetail struct {
-	Name       string                  `json:"name"`
-	Kind       fixtures.ExecutionKind  `json:"kind"`
-	State      fixtures.ExecutionState `json:"state"`
-	Origin     *fixtures.FixtureOrigin `json:"origin,omitempty"`
-	StartedAt  *time.Time              `json:"started_at,omitempty"`
-	FinishedAt *time.Time              `json:"finished_at,omitempty"`
-	Duration   time.Duration           `json:"duration,omitempty"`
-	Done       int                     `json:"done,omitempty"`
-	Total      int                     `json:"total,omitempty"`
-	Error      string                  `json:"error,omitempty"`
-	PIDs       []int                   `json:"pids,omitempty"`
-	Traces     []parsers.TraceResult   `json:"traces,omitempty"`
-	Source     *parsers.SourceSnippet  `json:"source,omitempty"`
+	Name           string                    `json:"name"`
+	Kind           fixtures.ExecutionKind    `json:"kind"`
+	State          fixtures.ExecutionState   `json:"state"`
+	Origin         *fixtures.FixtureOrigin   `json:"origin,omitempty"`
+	StartedAt      *time.Time                `json:"started_at,omitempty"`
+	FinishedAt     *time.Time                `json:"finished_at,omitempty"`
+	Duration       time.Duration             `json:"duration,omitempty"`
+	Done           int                       `json:"done,omitempty"`
+	Total          int                       `json:"total,omitempty"`
+	Error          string                    `json:"error,omitempty"`
+	Step           *fixtures.StepRef         `json:"step,omitempty"`
+	Foreach        *fixtures.ForeachProgress `json:"foreach,omitempty"`
+	Iteration      *int                      `json:"iteration,omitempty"`
+	PIDs           []int                     `json:"pids,omitempty"`
+	Traces         []parsers.TraceResult     `json:"traces,omitempty"`
+	Source         *parsers.SourceSnippet    `json:"source,omitempty"`
+	IterationInput json.RawMessage           `json:"iterationInput,omitempty"`
 	// Query is a running query step's live record (ExecutionNode.Metadata),
 	// under the key a finished step's detail carries it, so the UI renders the
 	// same Query section while the step runs and updates it in place.
 	Query any `json:"query,omitempty"`
+	Files any `json:"files,omitempty"`
 	// Description and Status are what a running step last reported with its
 	// `::description` and `::status` workflow commands.
 	Description any `json:"description,omitempty"`
@@ -285,6 +290,10 @@ func liveFindings(node *fixtures.ExecutionNode) (parsers.Tests, error) {
 }
 
 func executionNodeToTest(node *fixtures.ExecutionNode) (parsers.Test, error) {
+	kind := node.Kind
+	if node.Step != nil {
+		kind = fixtures.ExecutionKind(node.Step.Kind)
+	}
 	test := parsers.Test{
 		Name:      node.Name,
 		Framework: parsers.Fixture,
@@ -293,14 +302,16 @@ func executionNodeToTest(node *fixtures.ExecutionNode) (parsers.Test, error) {
 		Duration:  node.Duration,
 		Message:   node.Error,
 		Detail: executionDetail{
-			Name: node.Name, Kind: node.Kind, State: node.State, Origin: node.Origin,
+			Name: node.Name, Kind: kind, State: node.State, Origin: node.Origin,
 			StartedAt: node.StartedAt, FinishedAt: node.FinishedAt, Duration: node.Duration,
 			Done: node.Done, Total: node.Total, Error: node.Error, PIDs: node.PIDs, Traces: node.Traces, Source: node.Source,
+			Step: node.Step, Foreach: node.Foreach, Iteration: node.Iteration, IterationInput: node.IterationInput,
 			Query:       node.Metadata[fixtures.QueryMetadataKey],
+			Files:       node.Metadata[fixtures.FilesMetadataKey],
 			Description: node.Metadata["description"], Status: node.Metadata["status"],
 		},
 	}
-	phase, reported := string(node.Kind), false
+	phase, reported := string(kind), false
 	for _, key := range []string{"status", "description"} {
 		if text, ok := node.Metadata[key].(string); ok && text != "" {
 			phase, reported = text, true
@@ -333,8 +344,16 @@ func executionNodeToTest(node *fixtures.ExecutionNode) (parsers.Test, error) {
 	applyExecutionState(&test, node.State)
 	if len(node.Children) > 0 {
 		summary := parsers.Tests(test.Children).Sum()
+		if node.Foreach != nil && test.Failed && summary.Failed+summary.TimedOut == 0 {
+			summary.Total++
+			summary.Failed++
+			if test.TimedOut {
+				summary.TimedOut++
+			}
+		}
 		test.Summary = &summary
-	} else if node.Kind != fixtures.ExecutionKindFile && node.Kind != fixtures.ExecutionKindSection && node.Kind != fixtures.ExecutionKindTable {
+	}
+	if node.Step != nil || len(node.Children) == 0 && node.Kind != fixtures.ExecutionKindFile && node.Kind != fixtures.ExecutionKindSection && node.Kind != fixtures.ExecutionKindTable {
 		test.Fixture = &parsers.FixtureExecution{Key: node.Key, Kind: string(node.Kind), State: string(node.State), PIDs: node.PIDs}
 	}
 	if node.Total > 0 || reported {

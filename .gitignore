@@ -106,3 +106,4 @@ pr/ui/test-results/
 go.work*
 /.telltale/
 /.connections/
+/test-results/

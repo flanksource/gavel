@@ -16,6 +16,7 @@ import (
 	"time"
 
 	commonshttp "github.com/flanksource/commons/http"
+	"github.com/flanksource/commons/logger"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"gopkg.in/yaml.v3"
 )
@@ -30,7 +31,7 @@ type validator struct {
 	schemas  map[string]*jsonschema.Schema
 }
 
-func newValidator(loader schemaLoader) *validator {
+func newValidator(loader *schemaLoader) *validator {
 	compiler := jsonschema.NewCompiler()
 	compiler.UseLoader(loader)
 	return &validator{ctx: loader.ctx, compiler: compiler, schemas: map[string]*jsonschema.Schema{}}
@@ -79,11 +80,29 @@ func (v *validator) compile(reference, directory string) (*jsonschema.Schema, er
 		if errors.As(err, &invalid) || errors.As(err, &regex) {
 			return nil, &uncompilableSchemaError{location: location, err: err}
 		}
+		if errors.As(err, &load) && v.ctx.Err() == nil {
+			return nil, &unloadableSchemaError{location: location, err: err}
+		}
 		return nil, fmt.Errorf("load schema %s: %w", location, err)
 	}
 	v.schemas[location] = schema
 	return schema, nil
 }
+
+// unloadableSchemaError is a schema, or a schema it references, that could not
+// be read (missing file, HTTP failure, unparseable document). It belongs to the
+// file declaring it, which lintFile reports as an error on that file instead of
+// aborting the whole run.
+type unloadableSchemaError struct {
+	location string
+	err      error
+}
+
+func (e *unloadableSchemaError) Error() string {
+	return fmt.Sprintf("load schema %s: %v", e.location, e.err)
+}
+
+func (e *unloadableSchemaError) Unwrap() error { return e.err }
 
 // uncompilableSchemaError is a schema that loaded but is itself invalid: it
 // fails its own metaschema or uses a pattern Go's regexp cannot compile (e.g.
@@ -118,15 +137,29 @@ type schemaLoader struct {
 	remoteSchemas bool
 	// allowed lists remote schema URLs fetched even when remoteSchemas is off.
 	allowed []string
+	// seen holds the locations already logged, so each is logged once per run.
+	seen map[string]bool
 }
 
-func (l schemaLoader) Load(location string) (any, error) {
+func (l *schemaLoader) Load(location string) (any, error) {
 	if err := l.ctx.Err(); err != nil {
 		return nil, err
 	}
 	parsed, err := url.Parse(location)
 	if err != nil {
 		return nil, err
+	}
+	remote := parsed.Scheme == "http" || parsed.Scheme == "https"
+	if !l.seen[location] && (!remote || l.remoteSchemas || slices.Contains(l.allowed, location)) {
+		if l.seen == nil {
+			l.seen = map[string]bool{}
+		}
+		l.seen[location] = true
+		if remote {
+			logger.Infof("json: fetching remote schema %s", location)
+		} else {
+			logger.Debugf("json: loading schema %s", location)
+		}
 	}
 	if parsed.Scheme == "file" {
 		path, err := (jsonschema.FileLoader{}).ToFile(location)

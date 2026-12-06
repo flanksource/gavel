@@ -104,3 +104,25 @@ func TestRunConfigResolveReturnsResolvedResult(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteConfigSchemaMatchesPublishedSchema(t *testing.T) {
+	cmd, _, err := rootCmd.Find([]string{"config"})
+	if err != nil {
+		t.Fatalf("find config command: %v", err)
+	}
+	if cmd.Flags().Lookup("schema") == nil {
+		t.Fatal("gavel config has no --schema flag")
+	}
+
+	published, err := os.ReadFile(filepath.Join("..", "..", "gavel.schema.json"))
+	if err != nil {
+		t.Fatalf("read published schema: %v", err)
+	}
+	var out strings.Builder
+	if err := writeConfigSchema(&out); err != nil {
+		t.Fatalf("writeConfigSchema: %v", err)
+	}
+	if out.String() != string(published) {
+		t.Fatal("gavel config --schema differs from the published gavel.schema.json; run `go generate .`")
+	}
+}
