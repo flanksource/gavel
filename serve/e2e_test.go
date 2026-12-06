@@ -219,6 +219,21 @@ var _ = Describe("git push to gavel ssh serve", func() {
 			Expect(f.landed()).To(BeEmpty())
 		})
 
+		It("accepts a pack larger than git's post buffer, which git sends chunked", func() {
+			const postBuffer = 64 << 10
+			blob := make([]byte, 4*postBuffer)
+			_, err := rand.Read(blob)
+			Expect(err).NotTo(HaveOccurred())
+			f.write("rules.bin", string(blob))
+			f.commit("a pack over the post buffer")
+			f.gitEnv = []string{"GIT_CONFIG_COUNT=2",
+				"GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Bearer " + httpTestToken,
+				"GIT_CONFIG_KEY_1=http.postBuffer", fmt.Sprintf("GIT_CONFIG_VALUE_1=%d", postBuffer)}
+			out, ok := f.push("gavel.kind=test")
+			Expect(ok).To(BeTrue(), out)
+			Expect(f.landed()).To(Equal(f.git("rev-parse", "HEAD")))
+		})
+
 		It("refuses fetches: it serves pushes only", func() {
 			req, err := http.NewRequest(http.MethodGet, f.remoteURL+"/info/refs?service=git-upload-pack", nil)
 			Expect(err).NotTo(HaveOccurred())
