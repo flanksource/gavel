@@ -164,7 +164,9 @@ func parsePushBool(name, value string) (bool, error) {
 // run reads. A server-defined kind gets every selector, so it reads them all.
 func (r PushRequest) checkKindSelectors() error {
 	s := r.selectors
-	runs := func(kind string) bool { return slices.ContainsFunc(r.Kinds, func(k string) bool { return k == kind || !isBuiltinKind(k) }) }
+	runs := func(kind string) bool {
+		return slices.ContainsFunc(r.Kinds, func(k string) bool { return k == kind || !isBuiltinKind(k) })
+	}
 	switch {
 	case !runs(KindTest) && (len(s.Frameworks) > 0 || s.Focus != "" || len(s.ExtraArgs) > 0 || s.Bench != ""):
 		return fmt.Errorf("push options %s, %s, %s and %s select tests, but the push runs only %v: add -o %s=%s",
