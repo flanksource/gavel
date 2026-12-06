@@ -34,21 +34,19 @@ var _ = Describe("--prepare scope", func() {
 		}
 	})
 
-	stepNames := func(opts prepare.Options) []string {
+	expectWebPrepared := func(opts prepare.Options) {
 		steps, err := prepare.Plan(opts)
 		Expect(err).NotTo(HaveOccurred())
-		var names []string
-		for _, step := range steps {
-			names = append(names, step.Name)
-		}
-		return names
+		Expect(steps).To(HaveLen(1))
+		Expect(steps[0].Name).To(Equal("toolchains"))
+		Expect(steps[0].Command).To(Equal("deps use " + dir + " && deps use " + filepath.Join(dir, "web")))
 	}
 
 	It("prepares every framework discovered in the work dir, not only the one selected to run", func() {
 		opts, err := prepareTestOptions(testrunner.RunOptions{WorkDir: dir, Frameworks: []string{"go"}, StartingPaths: []string{"."}}, verify.GavelConfig{}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(opts.Frameworks).To(ContainElements(string(parsers.GoTest), string(parsers.Vitest)))
-		Expect(stepNames(opts)).To(ContainElement("node install web"))
+		expectWebPrepared(opts)
 	})
 
 	It("prepares nothing locally when every selected framework runs remotely", func() {
@@ -62,6 +60,6 @@ var _ = Describe("--prepare scope", func() {
 		opts, err := prepareLintOptions(LintOptions{WorkDir: dir, Linters: []string{"golangci-lint"}, Files: []string{"app_test.go"}}, verify.GavelConfig{}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(opts.Linters).To(ContainElements("golangci-lint", "eslint"))
-		Expect(stepNames(opts)).To(ContainElement("node install web"))
+		expectWebPrepared(opts)
 	})
 })

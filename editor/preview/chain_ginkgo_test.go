@@ -98,7 +98,7 @@ var _ = Describe("Facet runtime chains", func() {
 
 		_, err := OpenRuntimeChain(chain)
 
-		Expect(err).To(MatchError("Facet runtime chain facet@2.0.0 + clicky-ui@1.3.0: no runtime in it provides @flanksource/clicky-ui"))
+		Expect(err).To(MatchError("facet runtime chain facet@2.0.0 + clicky-ui@1.3.0: no runtime in it provides @flanksource/clicky-ui"))
 	})
 
 	It("opens the bare facet selector as the chain facet runtime resolve reports", func() {
