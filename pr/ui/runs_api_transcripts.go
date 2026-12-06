@@ -12,7 +12,9 @@ import (
 
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/monitor"
+	"github.com/flanksource/gavel/platform"
 	"github.com/flanksource/gavel/sandbox"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -80,6 +82,16 @@ func (t RunTranscripts) Keep(ctx context.Context, run sandbox.RunRecord, source,
 			return nil, fmt.Errorf("record the owner of a session: %w", err)
 		}
 	}
+	// Recounted here rather than at the next rollup pass, so the run's budgets see its calls at
+	// once, and so a call a replay pruned, which leaves Captain's change feed nothing to read, is
+	// taken off.
+	turns, err := sessionTurns(ctx, t.DB, session.ID)
+	if err != nil {
+		return nil, fmt.Errorf("read the turns of transcript %s: %w", clean, err)
+	}
+	if err := (platform.Store{DB: t.DB}).RecountTurns(ctx, turns); err != nil {
+		return nil, fmt.Errorf("count transcript %s's model calls towards the organization's usage: %w", clean, err)
+	}
 	models := []string{}
 	if err := t.DB.WithContext(ctx).Raw(`SELECT DISTINCT calls.model FROM captain_model_calls calls
 		JOIN captain_turns turns ON turns.id = calls.turn_id WHERE turns.session_id = ? AND calls.model <> '' ORDER BY calls.model`,
@@ -87,6 +99,24 @@ func (t RunTranscripts) Keep(ctx context.Context, run sandbox.RunRecord, source,
 		return nil, fmt.Errorf("read the models transcript %s called: %w", clean, err)
 	}
 	return models, nil
+}
+
+// sessionTurns are the IDs of session's turns.
+func sessionTurns(ctx context.Context, db *gorm.DB, session uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := db.WithContext(ctx).Raw(`SELECT id FROM captain_turns WHERE session_id = ?`, session).Rows()
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var turns []uuid.UUID
+	for rows.Next() {
+		var turn uuid.UUID
+		if err := rows.Scan(&turn); err != nil {
+			return nil, err
+		}
+		turns = append(turns, turn)
+	}
+	return turns, rows.Err()
 }
 
 // writeFileAtomically replaces path with what r holds, so a reader never sees half an upload.

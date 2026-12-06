@@ -56,6 +56,9 @@ func TestRunTranscriptsKeepsAndIngestsARunsTranscript(t *testing.T) {
 	assert.Equal(t, 2, session.MessageCount, "the transcript was ingested")
 	assert.Equal(t, org, session.OrgID)
 	assert.Equal(t, user, session.UserID)
+	var counted int64
+	require.NoError(t, db.Raw(`SELECT COALESCE(sum(input), 0) FROM org_model_usage_hours WHERE org_id = ?`, org).Scan(&counted).Error)
+	assert.Equal(t, int64(100), counted, "its calls count towards the organization's budgets at once, not at the next rollup pass")
 
 	for _, refused := range []struct{ source, name, want string }{
 		{"gemini", "a.jsonl", `transcript source "gemini" is not claude or codex`},
