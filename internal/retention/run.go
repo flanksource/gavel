@@ -14,6 +14,7 @@ import (
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/internal/safefs"
+	"github.com/flanksource/gavel/platform"
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -64,9 +65,8 @@ func Run(ctx context.Context, db *gorm.DB, stores Stores, now time.Time) (Report
 		"linter_executions": defaultWindow, "sandbox_runs": defaultWindow,
 		// The usage chart draws windows of up to two days in hours, and longer ones, up to a year, in days.
 		"org_storage_hours": 3 * 24 * time.Hour, "org_storage_days": 400 * 24 * time.Hour,
-		// A budget reaches back at most 31 days (budget.MaxWindow); a day more covers a window's
-		// first hour, counted whole, and a run of retention between.
-		"org_model_turn_usage": usageHoursWindow, "org_model_usage_hours": usageHoursWindow, "org_usage_hours": usageHoursWindow,
+		// As far back as a budget reaches.
+		"org_model_turn_usage": platform.UsageHoursWindow, "org_model_usage_hours": platform.UsageHoursWindow, "org_usage_hours": platform.UsageHoursWindow,
 		"org_model_usage_days": 400 * 24 * time.Hour, "org_usage_days": 400 * 24 * time.Hour,
 	}
 	for key, def := range defaults {
@@ -274,9 +274,6 @@ func deleteLinterExecutions(db *gorm.DB, cutoff time.Time) (int, error) {
 		}
 	}
 }
-
-// usageHoursWindow is how long the usage rollups keep hours, and each turn's share of them.
-const usageHoursWindow = 32 * 24 * time.Hour
 
 // deleteByStart deletes table's rows of hours or days that started before cutoff, by its index on
 // start: the storage peaks and usage rollups.
