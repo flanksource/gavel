@@ -68,6 +68,22 @@ func (s Store) RecountTurns(ctx context.Context, turns []uuid.UUID) error {
 			FROM unnest(CAST(@turns AS uuid[])) AS turn ORDER BY turn`, args).Error; err != nil {
 			return fmt.Errorf("lock the turns: %w", err)
 		}
+		// Only the turns whose count differs are written: the change feed recounts many unchanged.
+		var changed []string
+		if err := tx.Raw(`
+			WITH fresh AS (`+turnUsageQuery+`),
+			old AS (SELECT * FROM org_model_turn_usage WHERE turn_id = ANY(CAST(@turns AS uuid[])) AND start >= @from)
+			SELECT DISTINCT turn_id::text FROM (
+				SELECT turn_id FROM (SELECT turn_id, org_id, start, model, `+measures+` FROM fresh
+					UNION ALL SELECT turn_id, org_id, start, model, `+strings.Join(negated, ", ")+` FROM old) changes
+				GROUP BY turn_id, org_id, start, model
+				HAVING `+strings.Join(nonZero, " OR ")+`) differing`, args).Scan(&changed).Error; err != nil {
+			return fmt.Errorf("compare the turns with what they counted: %w", err)
+		}
+		if len(changed) == 0 {
+			return nil
+		}
+		args["turns"] = "{" + strings.Join(changed, ",") + "}"
 		if err := tx.Exec(`
 			WITH fresh AS (`+turnUsageQuery+`),
 			old AS (SELECT * FROM org_model_turn_usage WHERE turn_id = ANY(CAST(@turns AS uuid[])) AND start >= @from),
