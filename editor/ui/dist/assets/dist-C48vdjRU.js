@@ -1,0 +1,1 @@
+export{a as markdown}from"./dist-1O8zXPTs.js";
