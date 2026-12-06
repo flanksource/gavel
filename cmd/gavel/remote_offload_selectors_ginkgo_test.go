@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	clickytask "github.com/flanksource/clicky/task"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/models"
 	"github.com/flanksource/gavel/remote"
@@ -68,7 +69,27 @@ var _ = Describe("--result-fd", func() {
 
 	It("writes a finished test run as a decodable zstd snapshot", func() {
 		run := &testui.Snapshot{Tests: []parsers.Test{{Name: "TestAdd", Passed: true}}}
-		Expect(readResult(func(pipe *os.File) error { return emitResult(pipe, run) })).To(Equal(run))
+		Expect(readResult(func(pipe *os.File) error { return emitResult(pipe, run, nil) })).To(Equal(run))
+	})
+
+	It("writes completed task states into the HTTPS result as well as test results", func() {
+		GinkgoT().Setenv(remote.PushRunBaseEnv, remote.HTTPRunPrefix+"builder-run")
+		srv := testui.NewServer()
+		srv.SetTaskSource(func() []clickytask.TaskSnapshot {
+			return []clickytask.TaskSnapshot{
+				{ID: "build", GroupID: "build", Type: "group", Status: "failed"},
+				{ID: "compile", GroupID: "build", Type: "task", Status: "failed"},
+			}
+		})
+		result := parsers.Test{Name: "TestAdd", Passed: true}
+		run := &testui.Snapshot{Tests: []parsers.Test{result}}
+		saved := readResult(func(pipe *os.File) error { return emitResult(pipe, run, srv) })
+		Expect(saved.Tests).To(HaveExactElements(
+			SatisfyAll(HaveField("Framework", parsers.Framework("task")), HaveField("Children", ConsistOf(
+				SatisfyAll(HaveField("TaskID", "compile"), HaveField("Failed", true))))),
+			result,
+		))
+		Expect(run.Tests).To(Equal([]parsers.Test{result}))
 	})
 
 	It("writes a lint run that failed before finishing, with what completed and its error", func() {

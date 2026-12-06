@@ -2,6 +2,7 @@ package serve
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -67,6 +68,7 @@ var _ = Describe("HTTPS push run serving", func() {
 		GinkgoT().Setenv("GAVEL_TEST_HTTPS_CHILD", "1")
 		GinkgoT().Setenv("GAVEL_TEST_HTTPS_FINISH", gate)
 		GinkgoT().Setenv("GAVEL_TEST_HTTPS_EXIT", "1")
+		GinkgoT().Setenv("GAVEL_TEST_HTTPS_DETAIL", `{"build":"123"}`)
 		tls, opts, cert := httpsRunFixture(false)
 		clientDir, sha := committedRepo("package main\n")
 		push := exec.CommandContext(ctx, "git", "-c", "http.sslCAInfo="+cert, "-c", "http.extraHeader=Authorization: Bearer "+httpTestToken,
@@ -132,7 +134,8 @@ var _ = Describe("HTTPS push run serving", func() {
 
 		Expect(os.WriteFile(gate, []byte("done"), 0o600)).To(Succeed())
 		Eventually(results).WithTimeout(15 * time.Second).Should(Receive(SatisfyAll(
-			HaveField("RunID", announcement.ID), HaveField("Status", remote.PushFailed), HaveField("SHA", sha))))
+			HaveField("RunID", announcement.ID), HaveField("Status", remote.PushFailed), HaveField("SHA", sha),
+			HaveField("Detail", Equal(json.RawMessage(`{"build":"123"}`))))))
 		Expect(push.Wait()).NotTo(Succeed(), "a gated failure declines the Git update")
 		restarted, err := NewServer(opts)
 		Expect(err).NotTo(HaveOccurred())
@@ -145,17 +148,20 @@ var _ = Describe("HTTPS push run serving", func() {
 		var replay testui.Snapshot
 		Expect(json.Unmarshal(w.Body.Bytes(), &replay)).To(Succeed())
 		Expect(replay.Status.Running).To(BeFalse())
-		Expect(replay.Tests).To(ConsistOf(HaveField("Name", "TestOnBuilder")))
+		Expect(replay.Metadata.ExitCode).To(HaveValue(Equal(1)))
+		Expect(replay.Tests).To(ConsistOf(SatisfyAll(HaveField("Name", "TestOnBuilder"), HaveField("Passed", true))))
 		Expect(replay.Status.Traces.Process).NotTo(BeNil())
 	}, SpecTimeout(time.Minute))
 
-	It("executes the lint job carried by a private HTTPS push and removes only its temporary ref", func(ctx SpecContext) {
+	It("executes a private HTTPS push with Git tag following enabled and removes its temporary ref", func(ctx SpecContext) {
 		gate := filepath.Join(GinkgoT().TempDir(), "finish")
 		Expect(os.WriteFile(gate, []byte("done"), 0o600)).To(Succeed())
 		GinkgoT().Setenv("GAVEL_TEST_HTTPS_CHILD", "1")
 		GinkgoT().Setenv("GAVEL_TEST_HTTPS_FINISH", gate)
 		tls, opts, cert := httpsRunFixture(true)
 		clientDir, sha := committedRepo("package main\n")
+		gitIn(clientDir, "config", "push.followTags", "true")
+		gitIn(clientDir, "-c", "tag.gpgsign=false", "tag", "-a", "v1.0.0", "-m", "release")
 		GinkgoT().Setenv("GIT_CONFIG_COUNT", "2")
 		GinkgoT().Setenv("GIT_CONFIG_KEY_0", "http.sslCAInfo")
 		GinkgoT().Setenv("GIT_CONFIG_VALUE_0", cert)
@@ -176,6 +182,46 @@ var _ = Describe("HTTPS push run serving", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(left)).To(BeEmpty())
 	}, SpecTimeout(time.Minute))
+
+	DescribeTable("keeps child diagnostics separate from control records and persists the finalized result",
+		func(ctx SpecContext, detail, wantError string, wantCode int) {
+			gate := filepath.Join(GinkgoT().TempDir(), "finish")
+			Expect(os.WriteFile(gate, nil, 0o600)).To(Succeed())
+			GinkgoT().Setenv("GAVEL_TEST_HTTPS_CHILD", "1")
+			GinkgoT().Setenv("GAVEL_TEST_HTTPS_FINISH", gate)
+			GinkgoT().Setenv("GAVEL_TEST_HTTPS_LOG", "gavel-run stdout diagnostic\r gavel-result progress diagnostic\n")
+			GinkgoT().Setenv("GAVEL_TEST_HTTPS_DETAIL", detail)
+			tls, _, cert := httpsRunFixture(false)
+			clientDir, sha := committedRepo("package main\n")
+			GinkgoT().Setenv("GIT_CONFIG_COUNT", "2")
+			GinkgoT().Setenv("GIT_CONFIG_KEY_0", "http.sslCAInfo")
+			GinkgoT().Setenv("GIT_CONFIG_VALUE_0", cert)
+			GinkgoT().Setenv("GIT_CONFIG_KEY_1", "http.extraHeader")
+			GinkgoT().Setenv("GIT_CONFIG_VALUE_1", "Authorization: Bearer "+httpTestToken)
+			var log bytes.Buffer
+			var saved *testui.Snapshot
+			snap, code, err := remote.Run(ctx, remote.RunOptions{ClientVersion: testVersion, Name: "builder", GitRoot: clientDir,
+				Runner: verify.RemoteRunner{URL: tls.URL + "/project.git"}, Stderr: &log, HTTPClient: tls.Client(),
+				Job:      remote.Job{Kind: remote.KindTest, SHA: sha},
+				OnResult: func(snap *testui.Snapshot) error { saved = snap; return nil },
+			})
+			Expect(err).NotTo(HaveOccurred(), log.String())
+			Expect(code).To(Equal(wantCode))
+			Expect(saved).To(BeIdenticalTo(snap))
+			Expect(log.String()).To(And(ContainSubstring("gavel-run stdout diagnostic"), ContainSubstring("gavel-result progress diagnostic"),
+				ContainSubstring("gavel-result stderr diagnostic")))
+			if wantError == "" {
+				Expect(snap.Error).To(BeEmpty())
+				Expect(snap.Metadata.ExitCode).To(BeNil())
+			} else {
+				Expect(snap.Error).To(ContainSubstring(wantError))
+				Expect(snap.Metadata.ExitCode).To(HaveValue(Equal(wantCode)))
+			}
+		},
+		Entry("missing result file", "", "", 0, SpecTimeout(time.Minute)),
+		Entry("malformed result file", "[1]", "result file is not one JSON object", 1, SpecTimeout(time.Minute)),
+		Entry("null result file", "null", "result file is not one JSON object", 1, SpecTimeout(time.Minute)),
+	)
 })
 
 func httpsRunFixture(throughProxy bool) (*httptest.Server, Options, string) {
@@ -229,6 +275,19 @@ func runHTTPSFixtureChild(kind string) int {
 func serveHTTPSFixtureChild(kind string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()
+	if logs := os.Getenv("GAVEL_TEST_HTTPS_LOG"); logs != "" {
+		if _, err := fmt.Fprint(os.Stdout, logs); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprint(os.Stderr, "gavel-result stderr diagnostic"); err != nil {
+			return err
+		}
+	}
+	if detail := os.Getenv("GAVEL_TEST_HTTPS_DETAIL"); detail != "" {
+		if err := os.WriteFile(os.Getenv(remote.PushResultFileEnv), []byte(detail), 0o600); err != nil {
+			return err
+		}
+	}
 	state := os.Getenv(remote.PushRunStateEnv)
 	started := time.Now().UTC()
 	host, err := traces.Open(state, traces.RunID(started))
@@ -250,7 +309,7 @@ func serveHTTPSFixtureChild(kind string) error {
 	}
 	srv.BeginRun(kind)
 	refs := process.Refs()
-	srv.SetTraceRun(host.RunID(), &refs)
+	srv.SetTraceRun(testui.TraceRun{RunID: host.RunID(), WorkDir: state}, &refs)
 	srv.ServeTraces(host.RunID(), http.NotFoundHandler(), nil)
 	gate := os.Getenv("GAVEL_TEST_HTTPS_FINISH")
 	for ctx.Err() == nil {
@@ -263,7 +322,7 @@ func serveHTTPSFixtureChild(kind string) error {
 		return err
 	}
 	snap := testui.Snapshot{Metadata: &testui.SnapshotMetadata{RunID: host.RunID(), ProcessTrace: &refs, StateRoot: state, Kind: kind, Started: started},
-		Tests: []parsers.Test{{Name: "TestOnBuilder", Failed: true}}}
+		Tests: []parsers.Test{{Name: "TestOnBuilder", Passed: true}}}
 	if _, err := snapshots.SavePerRun(state, &snap, started, ""); err != nil {
 		return err
 	}

@@ -357,7 +357,8 @@ var _ = Describe("Test UI E2E", func() {
 	})
 
 	It("shows the processes tab and collects the root's stack at a checkpoint", func() {
-		host, err := traces.Open(GinkgoT().TempDir(), traces.RunID(time.Now()))
+		workDir := GinkgoT().TempDir()
+		host, err := traces.Open(workDir, traces.RunID(time.Now()))
 		Expect(err).ToNot(HaveOccurred())
 		DeferCleanup(func() { Expect(host.Close(context.Background())).To(Succeed()) })
 		trace, err := host.StartProcessTrace(traces.ProcessTraceOptions{RootPID: os.Getpid(), Facets: true})
@@ -366,7 +367,7 @@ var _ = Describe("Test UI E2E", func() {
 		handler, err := traceserve.Handler(traceserve.Options{Runtime: host.Runtime(), Authorize: traceserve.ReadOnly})
 		Expect(err).ToNot(HaveOccurred())
 		refs, sessions := trace.Refs(), trace.Sessions()
-		srv.SetTraceRun(host.RunID(), &refs)
+		srv.SetTraceRun(testui.TraceRun{RunID: host.RunID(), WorkDir: workDir}, &refs)
 		srv.ServeTraces(host.RunID(), handler, &sessions)
 		// A capture takes checkpoints only while its run is live: the UI offers
 		// collect and refresh for a running run, never for a finished one.
@@ -374,7 +375,7 @@ var _ = Describe("Test UI E2E", func() {
 		DeferCleanup(func() {
 			srv.MarkDone()
 			srv.TracesUnavailable(host.RunID(), "spec ended")
-			srv.SetTraceRun("", nil)
+			srv.SetTraceRun(testui.TraceRun{}, nil)
 		})
 		// Wait until the capture's periodic commit (which, unlike a checkpoint,
 		// collects no stack) has put this process in the stream — a 200 alone can

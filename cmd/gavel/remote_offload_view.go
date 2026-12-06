@@ -18,13 +18,14 @@ func (o *remoteOffload) publishRemoteView(progress *jobProgress, snap *testui.Sn
 		job.view.ProcessRun, job.view.Process = status.ProcessRun, status.Process
 	}
 	var rows []parsers.Test
-	if snap.Status.Running {
-		for _, test := range snap.Tests {
-			if test.Framework == "task" {
-				rows = append(rows, remoteTaskRows(job.view.ID, test)...)
-			}
+	for _, test := range snap.Tests {
+		if test.Framework == "task" {
+			rows = append(rows, remoteTaskRows(job.view.ID, test)...)
 		}
-		progress.showRemoteTasks(rows)
+	}
+	progress.showRemoteTasks(rows)
+	if !snap.Status.Running {
+		rows = nil
 	}
 	if o.ui != nil {
 		o.ui.SetRemoteRun(job.view, progress.token, rows)
@@ -33,12 +34,14 @@ func (o *remoteOffload) publishRemoteView(progress *jobProgress, snap *testui.Sn
 
 func remoteTaskRows(runID string, group parsers.Test) []parsers.Test {
 	var rows []parsers.Test
+	children := group.Children
 	if group.TaskID != "" {
 		group.TaskID = runID + ":" + group.TaskID
 		group.CanStop = false
+		group.Children = nil
 		rows = append(rows, group)
 	}
-	for _, child := range group.Children {
+	for _, child := range children {
 		rows = append(rows, remoteTaskRows(runID, child)...)
 	}
 	return rows
@@ -64,7 +67,10 @@ func (p *jobProgress) showRemoteTasks(rows []parsers.Test) {
 		if row.Progress != nil {
 			observed.Task().SetProgress(row.Progress.Done, row.Progress.Total)
 		}
+		taskContext, _ := row.Context.(map[string]any)
 		switch {
+		case taskContext["status"] == string(clickytask.StatusCancelled):
+			observed.Finish(clickytask.StatusCancelled, nil)
 		case row.Passed || row.Skipped:
 			observed.Finish(clickytask.StatusSuccess, nil)
 		case row.Failed:

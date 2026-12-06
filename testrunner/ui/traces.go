@@ -78,11 +78,12 @@ func TraceRunOf(meta *SnapshotMetadata) (*TraceRun, error) {
 
 // SetTraceRun records the run's trace store and its process capture, which
 // a saved snapshot keeps so the store can be reopened.
-func (s *Server) SetTraceRun(runID string, process *traces.ProcessRefs) {
+func (s *Server) SetTraceRun(run TraceRun, process *traces.ProcessRefs) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	meta := s.ensureMetadataLocked()
-	meta.RunID = runID
+	meta.RunID = run.RunID
+	meta.StateRoot = run.WorkDir
 	meta.ProcessTrace = process
 }
 

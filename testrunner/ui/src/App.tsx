@@ -557,12 +557,12 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
     testEditSupported: snapshotStatus.test_edit_supported === true,
     onTestEdit,
     testEditBusy,
-    onRetryFromStep,
+    onRetryFromStep: snapshotStatus.read_only ? undefined : onRetryFromStep,
     onCopyRerunCommand: (node: Test, stepId: string) => void onCopyRerunCommand(node, stepId),
     rerunBusy,
     runInProgress: snapshotStatus.running,
     runFile: runMeta?.saved_run_path,
-  }), [route, snapshotStatus.test_edit_supported, snapshotStatus.running, onTestEdit, testEditBusy, onRetryFromStep, onCopyRerunCommand, rerunBusy, runMeta?.saved_run_path]);
+  }), [route, snapshotStatus.test_edit_supported, snapshotStatus.read_only, snapshotStatus.running, onTestEdit, testEditBusy, onRetryFromStep, onCopyRerunCommand, rerunBusy, runMeta?.saved_run_path]);
 
   const registry = useMemo(
     () => gavelRegistry({ traces, processes: selectedRemoteTest ? [] : localTrace.nodes, onOpenProcess: onOpenLocalProcess, actions, scope, promptOwner: runMeta?.prompt_owner, base }),

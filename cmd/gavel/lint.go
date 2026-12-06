@@ -411,7 +411,7 @@ func finishLint(run lintResultOptions) (any, error) {
 	if _, err := lint.SaveSnapshot(opts.Dirs.StateRoot, snap); err != nil {
 		return nil, err
 	}
-	if err := emitResult(run.ResultPipe, snap); err != nil {
+	if err := emitResult(run.ResultPipe, snap, run.Server); err != nil {
 		return nil, err
 	}
 	if linters.HasFailures(run.Results) {
@@ -425,7 +425,7 @@ func finishLint(run lintResultOptions) (any, error) {
 func emitLintError(run lintResultOptions, runErr error) error {
 	snap := lintSnapshot(run)
 	snap.Error = runErr.Error()
-	return emitResult(run.ResultPipe, snap)
+	return emitResult(run.ResultPipe, snap, run.Server)
 }
 
 func lintSnapshot(run lintResultOptions) *testui.Snapshot {
