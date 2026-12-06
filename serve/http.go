@@ -1,10 +1,8 @@
 package serve
 
 import (
-	"context"
 	"crypto/subtle"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/cgi"
 	"os"
@@ -83,10 +81,11 @@ func (s *Server) httpHandler() (http.Handler, error) {
 		}
 		r = r.Clone(r.Context())
 		r.URL.Path = "/" + repoPath + ".git" + suffix
-		if err := spoolChunkedBody(r); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
+		// git sends a pack larger than its http.postBuffer chunked, and
+		// net/http/cgi answers 400 to a chunked request. Without the marker
+		// it streams the body of unknown length to stdin and leaves
+		// CONTENT_LENGTH unset, and git http-backend reads to EOF.
+		r.TransferEncoding = nil
 		backend.ServeHTTP(flushingWriter{w}, r)
 	}), nil
 }
@@ -107,33 +106,6 @@ func receivePackRequest(r *http.Request) (repo, suffix string, err error) {
 		return "", "", fmt.Errorf("only pushes are served: %s %s is not a git-receive-pack request", r.Method, path)
 	}
 	return strings.TrimSuffix(strings.TrimSuffix(path, suffix), ".git"), suffix, nil
-}
-
-// spoolChunkedBody gives a chunked request body a length: net/http/cgi answers
-// 400 to chunked bodies, and git sends every pack larger than its
-// http.postBuffer (1 MiB by default) chunked. The body goes to a temporary
-// file, removed when the request ends.
-func spoolChunkedBody(r *http.Request) error {
-	if r.ContentLength >= 0 {
-		return nil
-	}
-	file, err := os.CreateTemp("", "gavel-push-*.pack")
-	if err != nil {
-		return fmt.Errorf("spool the chunked push body: %w", err)
-	}
-	context.AfterFunc(r.Context(), func() {
-		_ = file.Close()
-		_ = os.Remove(file.Name())
-	})
-	size, err := io.Copy(file, r.Body)
-	if err != nil {
-		return fmt.Errorf("spool the chunked push body: %w", err)
-	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return fmt.Errorf("spool the chunked push body: %w", err)
-	}
-	r.Body, r.ContentLength, r.TransferEncoding = file, size, nil
-	return nil
 }
 
 func bearerMatches(header, token string) bool {
