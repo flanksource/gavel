@@ -1,5 +1,5 @@
 // Runs the usage rollups from gavel serve: recounts Captain's model calls changed since the last pass
-// into the hourly and daily rollups, at startup and every usage.rollup.interval.
+// and rolls closed hours of runs and sticky sandboxes, at startup and every usage.rollup.interval.
 package main
 
 import (
@@ -14,7 +14,8 @@ import (
 
 // startUsageRollups runs a pass now and then every usage.rollup.interval (15s by default) until ctx
 // ends: how soon a call Captain files itself, rather than through gavel, reaches the budgets.
-func startUsageRollups(ctx context.Context, db *gorm.DB) error {
+// runLifetime is the longest a run can last; zero without a sandbox, which leaves no runs to roll.
+func startUsageRollups(ctx context.Context, db *gorm.DB, runLifetime time.Duration) error {
 	interval, err := retention.Window("usage.rollup.interval", 15*time.Second)
 	if err != nil {
 		return err
@@ -26,6 +27,11 @@ func startUsageRollups(ctx context.Context, db *gorm.DB) error {
 		for {
 			if _, err := store.RecountChangedCalls(ctx); err != nil && ctx.Err() == nil {
 				logger.Warnf("usage rollups: %v", err)
+			}
+			if runLifetime > 0 {
+				if _, err := store.RollClosedHours(ctx, runLifetime); err != nil && ctx.Err() == nil {
+					logger.Warnf("usage rollups: %v", err)
+				}
 			}
 			select {
 			case <-ctx.Done():
