@@ -34,7 +34,7 @@ var _ = Describe("Remote schema destinations", func() {
 	)
 
 	DescribeTable("rejects a remote schema URL without a host or with credentials before any request", func(location string) {
-		_, err := (schemaLoader{ctx: context.Background(), remoteSchemas: true}).Load(location)
+		_, err := (&schemaLoader{ctx: context.Background(), remoteSchemas: true}).Load(location)
 		Expect(err).To(MatchError(ContainSubstring("must name a host and carry no credentials")))
 	},
 		Entry("credentials", "https://user:password@example.com/schema.json"),
