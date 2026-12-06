@@ -3,6 +3,7 @@
 package platform_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -230,4 +231,25 @@ func TestRecountChangedCallsRereadsCallsCommittedAfterItsLastRead(t *testing.T) 
 	_, err = store.RecountChangedCalls(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, int64(10), modelRollup(t, db, "org_model_usage_hours", alpha)[0].Input)
+}
+
+func TestRecountChangedCallsReadsOnlyTheCallsChangedSinceItsLastRead(t *testing.T) {
+	db := openDB(t)
+	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
+	session := addSession(t, db, nil, &alpha)
+	turn := uuid.New()
+	require.NoError(t, db.Exec(`INSERT INTO captain_turns (id, session_id, turn_index, status) VALUES (?, ?, 0, 'ended')`, turn, session).Error)
+	// A long history: 50000 calls over the last 35 days, of which the last read's overlap reaches a handful.
+	require.NoError(t, db.Exec(`INSERT INTO captain_model_calls (id, turn_id, call_index, model, currency, input_tokens, created_at, updated_at)
+		SELECT gen_random_uuid(), ?, i, 'claude-sonnet', 'USD', 1, now() - i * interval '1 minute', now() - i * interval '1 minute'
+		FROM generate_series(1, 50000) AS i`, turn).Error)
+	require.NoError(t, db.Exec(`ANALYZE captain_model_calls`).Error)
+	var plan []string
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		return tx.Raw(`EXPLAIN `+platform.ChangedCallsQuery, map[string]any{
+			"until": time.Now(), "after": time.Now().Add(-platform.ModelCallsOverlap), "afterID": uuid.Nil, "batch": 1000}).Scan(&plan).Error
+	}))
+	joined := strings.Join(plan, "\n")
+	assert.Contains(t, joined, "captain_model_calls_updated_at_idx", "Captain indexes its calls by when they last changed:\n%s", joined)
+	assert.NotContains(t, joined, "Seq Scan", joined)
 }
