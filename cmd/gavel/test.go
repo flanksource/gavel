@@ -115,7 +115,8 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 	var trace *runTrace
 	if wantsRunTrace(opts) && !opts.DryRun {
 		var err error
-		if trace, err = startRunTrace(opts, runStarted); err != nil {
+		traceOpts := runTraceOptions{Context: opts.Context, StateRoot: opts.Dirs.StateRoot, UI: opts.UI, Diagnostics: opts.Diagnostics, ProcessFacets: opts.ProcessFacets}
+		if trace, err = startRunTrace(traceOpts, runStarted); err != nil {
 			return nil, err
 		}
 		opts.TraceHost = trace.host
