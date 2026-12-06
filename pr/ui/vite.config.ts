@@ -68,6 +68,10 @@ export default defineConfig(({ command }) => {
       hmr: false,
       ...clicky.server,
     },
+    worker: {
+      // Keep emitted workers with the hashed chunks served and packaged by Gavel.
+      rolldownOptions: { output: { entryFileNames: 'chunks/[name]-[hash].js' } },
+    },
     build: {
       // ES-module library build: the stable `prui.js` entry is loaded as
       // `<script type="module">` and lazy imports (e.g. the heavy MDX editor)

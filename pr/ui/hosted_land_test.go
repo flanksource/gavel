@@ -500,8 +500,7 @@ func TestHostedPRLinksReadThroughTheOrgsApp(t *testing.T) {
 
 func TestAHostedRunOfAnAzureRepositoryLandsThroughItsConnection(t *testing.T) {
 	db, store, org := openOrgDB(t)
-	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
-	t.Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("h"), 32)))
+	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "local_kms://"+base64.URLEncoding.EncodeToString(bytes.Repeat([]byte("h"), 32)))
 	h := &hostedLanding{db: db, org: org, creator: uuid.New(), member: uuid.New(), work: t.TempDir()}
 	for name, id := range map[string]uuid.UUID{"ada": h.creator, "grace": h.member} {
 		require.NoError(t, db.Exec(`INSERT INTO users (id, issuer, clerk_user_id) VALUES (?, 'https://clerk.example', ?)`, id, "user_"+name).Error)
@@ -586,6 +585,7 @@ func TestAHostedRunOfAnAzureRepositoryLandsThroughItsConnection(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, landed)
 	landing := landed["landing"].(map[string]any)
 	assert.Equal(t, float64(12), landing["prNumber"])
+	assert.Equal(t, azure.URL+"/acme/Platform/_git/app/pullrequest/12", landing["prUrl"])
 	assert.Equal(t, "main", landing["targetBranch"], "onto the default branch its sync recorded")
 	assert.Equal(t, head, landing["landedSha"])
 	h.mu.Lock()

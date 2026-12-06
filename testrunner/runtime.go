@@ -107,7 +107,12 @@ func (o *TestOrchestrator) configuredTestOptions(framework parsers.Framework, ar
 	if !ok {
 		return runners.TestOptions{}, fmt.Errorf("no runner registered for framework %s", framework)
 	}
-	opts, err := runners.ParseTestArgs(cwd, append([]string{"--"}, args...), runner.Flags()...)
+	flags := runner.Flags()
+	if framework == parsers.Ginkgo {
+		// A Go selector in the Ginkgo runner's config targets the test binary.
+		flags = append([]runners.FlagSpec{{Names: []string{"run"}, Kind: runners.GoRunFlag}}, flags...)
+	}
+	opts, err := runners.ParseTestArgs(cwd, append([]string{"--"}, args...), flags...)
 	if err != nil {
 		return runners.TestOptions{}, fmt.Errorf(".gavel.yaml %s arguments %q: %w", framework, args, err)
 	}
