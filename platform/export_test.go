@@ -13,3 +13,6 @@ const OrgSpansSeriesQuery = orgSpansSeriesQuery
 
 // EdgesArray is how OrgUsageSeries passes its bucket edges.
 var EdgesArray = edgesArray
+
+// ChangedCallsBatch is how many changed calls RecountChangedCalls reads at a time, which tests shrink.
+var ChangedCallsBatch = &changedCallsBatch
