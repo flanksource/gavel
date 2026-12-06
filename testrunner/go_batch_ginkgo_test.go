@@ -252,13 +252,59 @@ var _ = Describe("unified Go runner", func() {
 		}))
 	})
 
-	It("keeps distinct Ginkgo runtime arguments on the test binary", func() {
+	It("maps nested module-relative import paths without taking another package's suffix", func() {
+		root := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/service\n"), 0o600)).To(Succeed())
+		workDir := filepath.Join(root, "sub")
+		Expect(os.Mkdir(workDir, 0o700)).To(Succeed())
+		paths, err := resolveGoBatchPaths(workDir, []string{"./har"}, []string{"example.com/service/sub/examples/har", "example.com/service/sub/har"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(paths).To(Equal(map[string]string{
+			"example.com/service/sub/har":          "./har",
+			"example.com/service/sub/examples/har": "./examples/har",
+		}))
+	})
+
+	DescribeTable("preserves the Go selector for a Ginkgo-only batch",
+		func(args []string, want string) {
+			workDir, err := filepath.Abs("..")
+			Expect(err).NotTo(HaveOccurred())
+			GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+			o := &TestOrchestrator{RunOptions: RunOptions{WorkDir: workDir, StartingPaths: []string{overlayFixture}, PassThroughArgs: args}}
+			packages := map[Framework][]string{parsers.Ginkgo: {overlayFixture}}
+			detected, err := parsedTestOptions(o, parsers.Ginkgo)
+			Expect(err).NotTo(HaveOccurred())
+			opts, err := o.resolveTestOptions(detected, packages)
+			Expect(err).NotTo(HaveOccurred())
+			plans, err := o.planGoBatches(packages, opts, false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(plans).To(HaveLen(1))
+			process, err := o.buildGoBatchCommand(plans[0], 0)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(process.Args).To(ContainElement(want))
+			Expect(process.Args).NotTo(ContainElement("-ginkgo.focus=^TestOrdinary$"))
+		},
+		Entry("defaults to the suite bootstrap", nil, "-run=^TestSuite$"),
+		Entry("honors an explicit selector", []string{"-run=^TestOrdinary$"}, "-run=^TestOrdinary$"),
+		Entry("honors a separate flag value", []string{"-run", "^TestOrdinary$"}, "-run=^TestOrdinary$"),
+	)
+
+	DescribeTable("keeps distinct Ginkgo runtime arguments on the test binary", func(configured, override, wantRun string) {
 		workDir := GinkgoT().TempDir()
 		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
-		Expect(os.WriteFile(filepath.Join(workDir, ".gavel.yaml"), []byte("test: {frameworks: {ginkgo: {args: [--focus=selected]}}}\n"), 0o600)).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(workDir, "sample_test.go"), []byte("package sample\nimport \"github.com/onsi/ginkgo/v2\"\n"), 0o600)).To(Succeed())
+		config := "test: {frameworks: {ginkgo: {args: [--focus=selected" + configured + "]}}}\n"
+		Expect(os.WriteFile(filepath.Join(workDir, ".gavel.yaml"), []byte(config), 0o600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(workDir, "sample_test.go"), []byte("package sample\nimport (\"testing\"; . \"github.com/onsi/ginkgo/v2\")\nfunc TestSample(t *testing.T) { RunSpecs(t, \"sample\") }\n"), 0o600)).To(Succeed())
 		o := &TestOrchestrator{RunOptions: RunOptions{WorkDir: workDir}}
-		plans, err := o.planGoBatches(map[Framework][]string{parsers.GoTest: {"."}, parsers.Ginkgo: {"."}}, nil, false)
+		if override != "" {
+			o.PassThroughArgs = []string{override}
+		}
+		packages := map[Framework][]string{parsers.GoTest: {"."}, parsers.Ginkgo: {"."}}
+		detected, err := parsedTestOptions(o, parsers.GoTest, parsers.Ginkgo)
+		Expect(err).NotTo(HaveOccurred())
+		opts, err := o.resolveTestOptions(detected, packages)
+		Expect(err).NotTo(HaveOccurred())
+		plans, err := o.planGoBatches(packages, opts, false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(plans).To(HaveLen(2))
 		var ginkgoPlan goBatchPlan
@@ -270,6 +316,11 @@ var _ = Describe("unified Go runner", func() {
 		process, err := o.buildGoBatchCommand(ginkgoPlan, 0)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(process.Args).To(ContainElement("-ginkgo.focus=selected"))
+		Expect(process.Args).To(ContainElement(wantRun))
 		Expect(process.Args).NotTo(ContainElement("-args"))
-	})
+	},
+		Entry("uses the bootstrap when only a spec focus is configured", "", "", "-run=^TestSample$"),
+		Entry("keeps a configured Go selector", ", -run, ^$", "", "-run=^$"),
+		Entry("uses a pass-through selector ahead of configuration", ", -run=^$", "-run=^TestSample$", "-run=^TestSample$"),
+	)
 })

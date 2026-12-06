@@ -90,15 +90,17 @@ func isGinkgoFlag(arg string) bool {
 	return strings.HasPrefix(strings.TrimLeft(arg, "-"), "ginkgo.")
 }
 
-// goTestFilters renders -run/-skip. A Ginkgo run gets -run only to pick the
-// suite bootstrap of a file selection; its names go through ginkgoFilters.
+// goTestFilters renders Go test selectors independently of Ginkgo spec filters.
 func goTestFilters(opts TestOptions, asGinkgo bool) ([]string, error) {
 	if asGinkgo {
-		if opts.Files.Empty() || len(opts.Packages) != 1 {
+		if opts.GoRun != "" {
+			return []string{"-run=" + opts.GoRun}, nil
+		}
+		if len(opts.Packages) != 1 || opts.Files.Empty() && !opts.GinkgoOnly {
 			return nil, nil
 		}
 		files, err := opts.PackageFiles(opts.Packages[0], false)
-		if err != nil || len(files) == 0 {
+		if err != nil || len(files) == 0 && !opts.GinkgoOnly {
 			return nil, err
 		}
 		suite, err := ginkgoSuiteFunc(filepath.Join(opts.Cwd, opts.Packages[0]))
@@ -109,6 +111,9 @@ func goTestFilters(opts TestOptions, asGinkgo bool) ([]string, error) {
 	}
 	if opts.LabelFilter != "" {
 		return nil, UnsupportedOptionError{Framework: "go test", Option: "label filters"}
+	}
+	if opts.GoRun != "" {
+		opts.Focus = opts.Focus.Merge(FileSelection{Regex: []string{opts.GoRun}})
 	}
 	var args []string
 	run, err := goRunPattern(opts)
