@@ -31,6 +31,7 @@ type goPackageDeadlines struct {
 	partial  []byte
 	timers   map[string]*time.Timer
 	timedOut map[string]bool
+	disarmed bool
 	dumped   []goTestBinary
 	pending  sync.WaitGroup
 }
@@ -42,6 +43,9 @@ func newGoPackageDeadlines(budget time.Duration, process *exec.Process, killAll 
 func (d *goPackageDeadlines) Write(p []byte) (int, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.disarmed {
+		return len(p), nil
+	}
 	d.partial = append(d.partial, p...)
 	for {
 		i := bytes.IndexByte(d.partial, '\n')
@@ -79,6 +83,10 @@ func (d *goPackageDeadlines) observe(line []byte) {
 
 func (d *goPackageDeadlines) expire(pkg string) {
 	d.mu.Lock()
+	if d.disarmed {
+		d.mu.Unlock()
+		return
+	}
 	d.timedOut[pkg] = true
 	d.mu.Unlock()
 	logger.Warnf("test package %s exceeded deadline %s — capturing diagnostics before killing its test binary", pkg, d.budget)
@@ -120,14 +128,19 @@ func (d *goPackageDeadlines) expire(pkg string) {
 // stop disarms the deadlines of packages still running and waits for any
 // expiry in flight, so the results read after it are final.
 func (d *goPackageDeadlines) stop() {
+	d.disarm()
+	d.pending.Wait()
+}
+
+func (d *goPackageDeadlines) disarm() {
 	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.disarmed = true
 	for _, timer := range d.timers {
 		if timer.Stop() {
 			d.pending.Done()
 		}
 	}
-	d.mu.Unlock()
-	d.pending.Wait()
 }
 
 // TimedOut reports whether package importPath ran past its deadline; call it

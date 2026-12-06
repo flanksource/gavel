@@ -49,6 +49,17 @@ func untrack(ids ...int) {
 	}
 }
 
+func updateLeaseReason(reason string, ids ...int) {
+	tracked.Lock()
+	defer tracked.Unlock()
+	for _, id := range ids {
+		if lease, exists := tracked.leases[id]; exists {
+			lease.Reason = reason
+			tracked.leases[id] = lease
+		}
+	}
+}
+
 func (p pool) lease(state string, index int, command string) status.Lease {
 	return status.Lease{Pool: p.name, Project: p.project, Limit: p.limit, Index: index, State: state, Since: time.Now().UTC(), Command: command}
 }
@@ -64,10 +75,12 @@ type queue struct {
 // the same pool.
 func (q *queue) wait(p pool) {
 	if q.id != 0 && q.pool == p.name {
+		updateLeaseReason(p.waitReason, q.id)
 		return
 	}
 	q.leave()
 	q.pool, q.id = p.name, track(p.lease(status.LeaseWaiting, -1, q.command))
+	updateLeaseReason(p.waitReason, q.id)
 }
 
 func (q *queue) leave() {

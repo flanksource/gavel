@@ -130,7 +130,7 @@ func ParseGoTestBatch(output io.Reader, workDir string, ginkgoPackages map[strin
 			suites = append(suites, TestResults{Framework: GoTest, Tests: Tests{{Name: "Package failed", Package: pkg, Failed: true, Message: stream.packageFailureMessage()}}})
 		}
 		if !stream.finished {
-			suites = append(suites, TestResults{Framework: GoTest, Tests: Tests{{Name: "Package incomplete", Package: pkg, Failed: true, Message: "go test did not emit a terminal package event"}}})
+			suites = append(suites, TestResults{Framework: GoTest, Incomplete: true, Tests: Tests{{Name: "Package incomplete", Package: pkg, Failed: true, Message: "go test did not emit a terminal package event"}}})
 		}
 		for i := range suites {
 			suites[i].Stdout = stream.goOutput.String()

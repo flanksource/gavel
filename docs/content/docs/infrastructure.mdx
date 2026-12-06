@@ -67,6 +67,8 @@ Git prints a `remote: gavel-run` line with the run ID and a tokenized browser UR
 
 To offload `gavel test` or `gavel lint` over HTTPS, set `remote.runners.<name>.url` to the HTTPS repository URL and configure Git credentials for it. The local run shows builder tasks and labels process sources by builder and job. Run history retains links to the builder’s process captures.
 
+For both SSH and HTTPS offload, configure [adaptive slots](/docs/configuration-reference#adaptive-slots) in the runner service user's `~/.gavel.yaml`. Give the server and its native job children the same local Gavel cache directory and runner cgroup. Upgrade the runner and its child Gavel binary before enabling adaptation. Inspect active admissions and swap rates on the runner with `gavel slots`.
+
 ### Server-owned commands
 
 `--push-config <file>` replaces the pushed repository's commands with the server's own. Use it when the pushed tree is not trusted to choose what runs, such as a developer's local folder pushed for deployment:

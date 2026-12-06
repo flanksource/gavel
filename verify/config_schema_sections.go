@@ -495,7 +495,7 @@ func sshSchema() map[string]any {
 
 func remoteEnvSchema(desc string) map[string]any {
 	return object(desc+" Sent to the runner as one compact JSON git push option on the offload push. "+
-		"PATH, HOME, USER, SHELL, CI, GAVEL_UI_TOKEN and LD_*, DYLD_*, GIT_*, SSH_* are reserved by the runner.", map[string]any{
+		"PATH, HOME, XDG_CACHE_HOME, USER, SHELL, CI, GAVEL_SLOT_HELD, GAVEL_UI_TOKEN, GAVEL_PUSH_*, GAVEL_HTTP_PUSH_*, GAVEL_RESULT_FILE and LD_*, DYLD_*, GIT_*, SSH_* are reserved by the runner.", map[string]any{
 		"forward": stringArray("Client environment variables forwarded by name. A trailing '*' forwards every " +
 			"variable with that prefix; an exact name must be set on the client. Appended and deduped across layers."),
 		"set": mapObject("Variables set to literal values on the runner. A name may not be both forwarded and set; "+

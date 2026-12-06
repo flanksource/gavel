@@ -3,6 +3,7 @@ package testrunner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"time"
 
@@ -23,9 +24,12 @@ type packageSupervision struct {
 	timedOut atomic.Bool
 	// settled closes once the supervisor is done with the process: a binary
 	// that exits on its SIGQUIT can end go test before the dump wait does.
-	settled chan struct{}
-	dumped  []goTestBinary
+	settled     chan struct{}
+	dumped      []goTestBinary
+	interrupted error
 }
+
+type testPressureWatch func(context.Context, func() bool) error
 
 func (s *packageSupervision) TimedOut() bool { return s.timedOut.Load() }
 
@@ -43,8 +47,8 @@ func (s *packageSupervision) Dumped() []goTestBinary {
 // dump (SIGQUIT) and waits for it, then kills the tree. The process is run
 // under a context the supervisor cancels only after that, and with no timer of
 // its own, so nothing kills it before its dump is taken.
-func (o *TestOrchestrator) supervisePackage(parent commonsCtx.Context, process *exec.Process, label string) (commonsCtx.Context, context.CancelFunc, *packageSupervision) {
-	return o.superviseProcess(parent, process, label, o.packageTimeout(process))
+func (o *TestOrchestrator) supervisePackage(parent commonsCtx.Context, process *exec.Process, label string, watch testPressureWatch) (commonsCtx.Context, context.CancelFunc, *packageSupervision) {
+	return o.superviseProcess(parent, process, label, o.packageTimeout(process), watch)
 }
 
 // packageTimeout is the deadline one test package gets: --test-timeout, else
@@ -59,7 +63,7 @@ func (o *TestOrchestrator) packageTimeout(process *exec.Process) time.Duration {
 // superviseProcess is supervisePackage with an explicit deadline; 0 leaves
 // only the run's --timeout. A go test batch passes 0 and holds each of its
 // packages to its own deadline instead (goPackageDeadlines).
-func (o *TestOrchestrator) superviseProcess(parent commonsCtx.Context, process *exec.Process, label string, timeout time.Duration) (commonsCtx.Context, context.CancelFunc, *packageSupervision) {
+func (o *TestOrchestrator) superviseProcess(parent commonsCtx.Context, process *exec.Process, label string, timeout time.Duration, watch testPressureWatch) (commonsCtx.Context, context.CancelFunc, *packageSupervision) {
 	supervision := &packageSupervision{settled: make(chan struct{})}
 	process.WithTimeout(0)
 
@@ -83,25 +87,54 @@ func (o *TestOrchestrator) superviseProcess(parent commonsCtx.Context, process *
 	}
 	runCtx, cancelRun := context.WithCancel(context.Background())
 
+	pressure := startPressureWatch(pkgCtx, process, watch)
 	go func() {
-		<-pkgCtx.Done()
 		defer close(supervision.settled)
 		defer cancelRun()
-		if !process.IsRunning() {
-			return
+		select {
+		case <-pkgCtx.Done():
+		case stopErr := <-pressure:
+			if pkgCtx.Err() == nil && process.IsRunning() {
+				supervision.interrupted = stopErr
+				logger.Warnf("Stopping test package %s: %v", label, stopErr)
+				if err := process.KillTree(); err != nil {
+					supervision.interrupted = errors.Join(stopErr, fmt.Errorf("stop test tree: %w", err))
+				}
+				return
+			}
 		}
-		supervision.timedOut.Store(true)
-		logger.Warnf("test package %s exceeded deadline — capturing diagnostics before killing tree", label)
-		captureGlobalDiagnostics(PackageTimeoutReason(label))
-		if o.deadlineExceeded(pkgCtx) {
-			supervision.dumped = quitGoTestBinaries(process.Pid(), goroutineDumpWait)
-		}
-		if err := process.KillTree(); err != nil {
-			logger.Warnf("kill-tree failed for %s: %v", label, err)
-		}
+		o.stopPackage(pkgCtx, process, label, supervision)
 	}()
 
-	return commonsCtx.NewContext(runCtx), func() { cancelPkg(); cancelRun() }, supervision
+	return commonsCtx.NewContext(runCtx), func() { cancelPkg(); <-supervision.settled }, supervision
+}
+
+func startPressureWatch(ctx context.Context, process *exec.Process, watch testPressureWatch) <-chan error {
+	if watch == nil {
+		return nil
+	}
+	stopping := make(chan error, 1)
+	go func() {
+		if err := watch(ctx, process.IsRunning); err != nil && ctx.Err() == nil {
+			stopping <- err
+		}
+	}()
+	return stopping
+}
+
+func (o *TestOrchestrator) stopPackage(ctx context.Context, process *exec.Process, label string, supervision *packageSupervision) {
+	if !process.IsRunning() {
+		return
+	}
+	supervision.timedOut.Store(true)
+	logger.Warnf("test package %s exceeded deadline — capturing diagnostics before killing tree", label)
+	captureGlobalDiagnostics(PackageTimeoutReason(label))
+	if o.deadlineExceeded(ctx) {
+		supervision.dumped = quitGoTestBinaries(process.Pid(), goroutineDumpWait)
+	}
+	if err := process.KillTree(); err != nil {
+		logger.Warnf("kill-tree failed for %s: %v", label, err)
+	}
 }
 
 // deadlineExceeded tells a deadline (the package's or the run's --timeout)
@@ -139,7 +172,19 @@ func (o *TestOrchestrator) acquireSlots(ctx commonsCtx.Context, request slots.Re
 	}
 	parent, cancel := mergeParentContext(ctx, o.Context)
 	defer cancel()
-	return slots.Acquire(parent, request)
+	for {
+		lease, err := slots.Acquire(parent, request)
+		if err != nil {
+			return nil, err
+		}
+		ready, err := lease.CanStart()
+		if ready {
+			return lease, nil
+		}
+		if err := errors.Join(err, lease.Close()); err != nil {
+			return nil, err
+		}
+	}
 }
 
 // SetCaptureGlobalDiagnostics installs the diagnostics hook invoked by the

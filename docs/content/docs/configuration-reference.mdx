@@ -72,9 +72,23 @@ Set `slots: {project: 2}` in a repository's `.gavel.yaml` to cap that project at
 
 OS file locks under `slots/global/` and `slots/projects/<repo-id>/` in gavel's user cache directory record holder PIDs, commands, projects and limits. The cache directory is `$XDG_CACHE_HOME/gavel` when `XDG_CACHE_HOME` is set (on every platform), otherwise the OS user cache directory's `gavel`; on macOS that is `~/Library/Caches/gavel`. Exits, crashes and timeouts release slots automatically, and a new holder replaces stale PID records. Waiting logs identify the pool and holders, and waiting time is excluded from command timeouts. Whole-run deadlines and cancellation remain active. With slots enabled, fixture timeout budgets apply to commands; CPU and memory caps still use a supervised worker.
 
+### Adaptive slots
+
+Enable `slots.adaptive` in the execution user's `~/.gavel.yaml` on Linux or macOS. It defaults to off. With adaptation enabled, `slots.global` sets the ceiling or defaults to the runner's effective CPU count when omitted.
+
+```yaml
+slots:
+  adaptive: true
+  global: 75%
+```
+
+Every two seconds, Gavel samples CPU and memory pressure and swap activity in the shared slot cache. Sustained CPU or memory pressure reduces new admissions. Active swap-out, or swap-in with memory pressure, pauses admissions. Two consecutive intervals trigger a stop of one supervised test process group at a time, starting with the largest slot grant. A Go batch stops as a unit. Interrupted work is reported as `host-swapping` and remains eligible for rerun. After 20 healthy seconds, Gavel admits one slot and restores more capacity gradually.
+
 ### Seeing who holds slots
 
 `gavel slots` lists every pool with the processes holding a slot and those queued for one. `--project` keeps only the global pool and the current repository's, and `--format json` suits scripts.
+
+Adaptive pools also show the current slot limit, configured ceiling, pressure reason, sample age and swap rates.
 
 ```bash
 gavel slots

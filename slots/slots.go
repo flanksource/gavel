@@ -18,6 +18,7 @@ import (
 	"github.com/flanksource/gavel/sdk/status"
 	"github.com/flanksource/gavel/workspace"
 	"github.com/gofrs/flock"
+	"github.com/google/uuid"
 )
 
 type Request struct {
@@ -31,12 +32,14 @@ type Request struct {
 }
 
 type Lease struct {
-	locks     []*flock.Flock
-	tracked   []int
-	count     int
-	inherited bool
-	once      sync.Once
-	err       error
+	locks      []*flock.Flock
+	tracked    []int
+	count      int
+	inherited  bool
+	once       sync.Once
+	err        error
+	controller *controller
+	id         string
 }
 
 // Env is the environment a subprocess started under this lease must carry.
@@ -65,8 +68,9 @@ const HeldEnv = "GAVEL_SLOT_HELD"
 type pool struct {
 	name, dir string
 	// project is the canonical git common directory of a project pool.
-	project string
-	limit   int
+	project    string
+	limit      int
+	waitReason string
 }
 
 // Owner is the record a holder writes into the slot file it locked. It
@@ -77,14 +81,22 @@ type Owner struct {
 	Project string    `json:"project,omitempty"`
 	Limit   int       `json:"limit,omitempty"`
 	Started time.Time `json:"started,omitzero"`
+	LeaseID string    `json:"lease_id,omitempty"`
 }
 
 func Acquire(ctx context.Context, request Request) (*Lease, error) {
+	return acquire(ctx, request, newController)
+}
+
+func acquire(ctx context.Context, request Request, control func(pool) *controller) (*Lease, error) {
 	if request.Limits.Global < 0 || request.Limits.Project < 0 {
 		return nil, fmt.Errorf("slots: negative limits")
 	}
 	if request.Count < 0 {
 		return nil, fmt.Errorf("slots: negative count %d", request.Count)
+	}
+	if request.Limits.Adaptive && request.Limits.Global == 0 {
+		return nil, fmt.Errorf("slots.adaptive: global ceiling must be positive")
 	}
 	count := max(request.Count, 1)
 	if !request.Limits.Enabled() {
@@ -97,23 +109,37 @@ func Acquire(ctx context.Context, request Request) (*Lease, error) {
 	if err != nil {
 		return nil, err
 	}
+	owner := Owner{PID: os.Getpid(), Command: request.Command}
+	var adaptive *controller
+	if request.Limits.Adaptive {
+		owner.LeaseID = uuid.NewString()
+		adaptive = control(pools[len(pools)-1])
+	}
 	resume := pauseTimeouts(ctx)
 	defer resume()
-	logged := map[string]bool{}
+	logged := map[string]string{}
 	queued := &queue{command: request.Command}
 	defer queued.leave()
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		lease, waiting, holders, err := tryPools(pools, request.Command, count)
+		owner.Started = time.Now().UTC()
+		var lease *Lease
+		var waiting *pool
+		var holders []string
+		if adaptive != nil {
+			lease, waiting, holders, err = adaptive.try(ctx, pools, owner, count)
+		} else {
+			lease, waiting, holders, err = tryPools(pools, owner, count)
+		}
 		if err != nil || waiting == nil {
 			return lease, err
 		}
 		queued.wait(*waiting)
-		if !logged[waiting.name] {
+		if previous, ok := logged[waiting.name]; !ok || previous != waiting.waitReason {
 			logger.Infof("Waiting for slots pool %s; holders: %s", waiting.name, strings.Join(holders, "; "))
-			logged[waiting.name] = true
+			logged[waiting.name] = waiting.waitReason
 		}
 		timer := time.NewTimer(50 * time.Millisecond)
 		select {
@@ -181,11 +207,11 @@ func ProjectDir(ctx context.Context, dir string) (string, string, error) {
 // Each pool grants up to what the pools before it granted, and earlier pools
 // give back their surplus, so every pool ends up holding the same count.
 // It returns the pool it must wait for, if any.
-func tryPools(pools []pool, command string, count int) (*Lease, *pool, []string, error) {
+func tryPools(pools []pool, owner Owner, count int) (*Lease, *pool, []string, error) {
 	taken := make([][]*flock.Flock, 0, len(pools))
 	indexes := make([][]int, 0, len(pools))
 	for _, p := range pools {
-		locks, index, holders, err := p.tryLock(command, count)
+		locks, index, holders, err := p.tryLock(owner, count)
 		if err != nil || len(locks) == 0 {
 			for _, held := range taken {
 				err = errors.Join(err, closeLocks(held))
@@ -201,7 +227,7 @@ func tryPools(pools []pool, command string, count int) (*Lease, *pool, []string,
 		err = errors.Join(err, closeLocks(taken[i][count:]))
 		lease.locks = append(lease.locks, taken[i][:count]...)
 		for _, index := range indexes[i][:count] {
-			lease.tracked = append(lease.tracked, track(p.lease(status.LeaseHeld, index, command)))
+			lease.tracked = append(lease.tracked, track(p.lease(status.LeaseHeld, index, owner.Command)))
 		}
 	}
 	if err != nil {
@@ -220,10 +246,11 @@ func closeLocks(locks []*flock.Flock) error {
 
 // tryLock takes up to count free slots of p, returning the holders of the
 // busy ones it skipped.
-func (p pool) tryLock(command string, count int) ([]*flock.Flock, []int, []string, error) {
+func (p pool) tryLock(owner Owner, count int) ([]*flock.Flock, []int, []string, error) {
 	var locks []*flock.Flock
 	var indexes []int
 	var holders []string
+	owner.Project, owner.Limit = p.project, p.limit
 	for i := 0; i < p.limit && len(locks) < count; i++ {
 		path := filepath.Join(p.dir, fmt.Sprintf("%d.lock", i))
 		lock := flock.New(path)
@@ -232,7 +259,7 @@ func (p pool) tryLock(command string, count int) ([]*flock.Flock, []int, []strin
 			return nil, nil, nil, errors.Join(err, lock.Close(), closeLocks(locks))
 		}
 		if locked {
-			data, err := json.Marshal(Owner{PID: os.Getpid(), Command: command, Project: p.project, Limit: p.limit, Started: time.Now().UTC()})
+			data, err := json.Marshal(owner)
 			if err == nil {
 				err = os.WriteFile(path, data, 0o600)
 			}

@@ -163,7 +163,7 @@ function rerunBody(node: Test): { body: RerunRequest } | { error: string } {
     body: {
       package_paths: Array.from(paths),
       work_dir: workDirs.size === 1 ? Array.from(workDirs)[0] : '',
-      test_name: isLeaf ? node.own_name ?? node.name : '',
+      test_name: isLeaf && !node.package_interruption ? node.own_name ?? node.name : '',
       suite: node.suite || [],
       framework: node.framework || '',
     },
