@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,138 +17,212 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 )
 
-var _ = Describe("SSH Git Serve E2E", func() {
-	var (
-		server       *Server
-		listener     net.Listener
-		clientRepo   string
-		artifactsDir string
-		sshCmd       string
-	)
+// pushFixture is a client repository and a server it pushes to, with the
+// real hook shims and a fake gavel recording each job in artifacts.
+type pushFixture struct {
+	server     *Server
+	repoDir    string
+	clientRepo string
+	artifacts  string
+	remoteURL  string
+	gitEnv     []string // what the client's git needs to reach the server
+}
 
-	BeforeEach(func() {
-		repoDir := GinkgoT().TempDir()
-		clientRepo = GinkgoT().TempDir()
-		artifactsDir = GinkgoT().TempDir()
+const httpTestToken = "test-token"
 
-		// Generate ephemeral SSH key in OpenSSH format — the OpenSSH client
-		// (used by `git push` via GIT_SSH_COMMAND) rejects PKCS#8 PEM blocks.
-		_, priv, err := ed25519.GenerateKey(rand.Reader)
-		Expect(err).NotTo(HaveOccurred())
-		pemBlock, err := gossh.MarshalPrivateKey(priv, "")
-		Expect(err).NotTo(HaveOccurred())
-		sshKeyPath := filepath.Join(GinkgoT().TempDir(), "id_ed25519")
-		Expect(os.WriteFile(sshKeyPath, pem.EncodeToMemory(pemBlock), 0o600)).To(Succeed())
-		signer, err := gossh.NewSignerFromKey(priv)
-		Expect(err).NotTo(HaveOccurred())
-		authorizedKeys := filepath.Join(GinkgoT().TempDir(), "authorized_keys")
-		Expect(os.WriteFile(authorizedKeys, gossh.MarshalAuthorizedKey(signer.PublicKey()), 0o600)).To(Succeed())
+func newPushFixture(transport string) *pushFixture {
+	f := &pushFixture{repoDir: GinkgoT().TempDir(), clientRepo: GinkgoT().TempDir(), artifacts: GinkgoT().TempDir()}
+	fakeJobGavel(f.artifacts)
+	opts := Options{Host: "127.0.0.1", RepoDir: f.repoDir, HookWriter: testHookWriter, Version: testVersion,
+		HostKeyPath: filepath.Join(GinkgoT().TempDir(), "ssh_host_key")}
+	switch transport {
+	case "ssh":
+		key, authorizedKeys := sshClientKey()
+		opts.AuthorizedKeys = authorizedKeys
+		ln := f.start(opts)
+		f.remoteURL = "ssh://127.0.0.1/test-project"
+		f.gitEnv = []string{fmt.Sprintf("GIT_SSH_COMMAND=ssh -i %s -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p %d",
+			key, ln.Addr().(*net.TCPAddr).Port)}
+		go func() { _ = f.server.Serve(ln) }()
+	case "http":
+		opts.HTTPListen, opts.HTTPToken, opts.DisableSSH = "127.0.0.1:0", httpTestToken, true
+		ln := f.start(opts)
+		f.remoteURL = fmt.Sprintf("http://%s/test-project.git", ln.Addr())
+		f.gitEnv = []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Bearer " + httpTestToken}
+		go func() { _ = f.server.ServeHTTP(ln) }()
+	default:
+		Fail("unknown transport " + transport)
+	}
+	f.git("init", "-q", "-b", "main")
+	f.git("config", "user.email", "test@test.com")
+	f.git("config", "user.name", "Test")
+	f.git("config", "commit.gpgsign", "false")
+	f.write("README.md", "# Test\n")
+	f.write("subdir/config.yaml", "key: value\n")
+	f.commit("initial")
+	return f
+}
 
-		// Custom hook that records worktree contents instead of running gavel
-		hookWriter := func(bareRepo, _ string) error {
-			hooksDir := filepath.Join(bareRepo, "hooks")
-			if err := os.MkdirAll(hooksDir, 0o755); err != nil {
-				return err
-			}
-			ad := artifactsDir
-			script := fmt.Sprintf(`#!/bin/bash
-set -euo pipefail
-ARTIFACTS="%s"
-BARE="%s"
-while read oldrev newrev refname; do
-  WORKDIR=$(mktemp -d)
-  trap "rm -rf $WORKDIR" EXIT
-  unset GIT_DIR
-  git clone "$BARE" "$WORKDIR" 2>/dev/null
-  git -C "$WORKDIR" checkout "$newrev" 2>/dev/null
-  cd "$WORKDIR"
-  find . -not -path './.git/*' -type f | sort > "$ARTIFACTS/files.txt"
-  echo "LINT_RAN=true" > "$ARTIFACTS/lint_marker.txt"
-  echo "FILE_COUNT=$(find . -not -path './.git/*' -type f | wc -l | tr -d ' ')" >> "$ARTIFACTS/lint_marker.txt"
-  test -d "$WORKDIR/.git" && echo "HAS_GIT=true" >> "$ARTIFACTS/lint_marker.txt"
-  rm -rf "$WORKDIR"
-  trap - EXIT
-done
-`, ad, bareRepo)
-			return os.WriteFile(filepath.Join(hooksDir, "post-receive"), []byte(script), 0o755)
-		}
+func (f *pushFixture) start(opts Options) net.Listener {
+	var err error
+	f.server, err = NewServer(opts)
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(f.server.Close)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	Expect(err).NotTo(HaveOccurred())
+	return ln
+}
 
-		server, err = NewServer(Options{
-			Host:           "127.0.0.1",
-			RepoDir:        repoDir,
-			HookWriter:     hookWriter,
-			HostKeyPath:    filepath.Join(GinkgoT().TempDir(), "ssh_host_key"),
-			AuthorizedKeys: authorizedKeys,
-			Version:        testVersion,
+// sshClientKey writes an OpenSSH-format client key, which the ssh client
+// accepts where it rejects PKCS#8, and an authorized_keys file listing it.
+func sshClientKey() (keyPath, authorizedKeys string) {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	Expect(err).NotTo(HaveOccurred())
+	block, err := gossh.MarshalPrivateKey(priv, "")
+	Expect(err).NotTo(HaveOccurred())
+	keyPath = filepath.Join(GinkgoT().TempDir(), "id_ed25519")
+	Expect(os.WriteFile(keyPath, pem.EncodeToMemory(block), 0o600)).To(Succeed())
+	signer, err := gossh.NewSignerFromKey(priv)
+	Expect(err).NotTo(HaveOccurred())
+	authorizedKeys = filepath.Join(GinkgoT().TempDir(), "authorized_keys")
+	Expect(os.WriteFile(authorizedKeys, gossh.MarshalAuthorizedKey(signer.PublicKey()), 0o600)).To(Succeed())
+	return keyPath, authorizedKeys
+}
+
+func (f *pushFixture) git(args ...string) string {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = f.clientRepo
+	out, err := cmd.CombinedOutput()
+	Expect(err).NotTo(HaveOccurred(), "git %v: %s", args, out)
+	return strings.TrimSpace(string(out))
+}
+
+func (f *pushFixture) write(name, content string) {
+	path := filepath.Join(f.clientRepo, name)
+	Expect(os.MkdirAll(filepath.Dir(path), 0o755)).To(Succeed())
+	Expect(os.WriteFile(path, []byte(content), 0o644)).To(Succeed())
+}
+
+func (f *pushFixture) commit(message string) {
+	f.git("add", "-A")
+	f.git("commit", "-q", "-m", message)
+}
+
+// push pushes main with the given -o options, returning git's output and whether it succeeded.
+func (f *pushFixture) push(options ...string) (string, bool) {
+	args := []string{"push", f.remoteURL, "main"}
+	for _, option := range options {
+		args = append(args, "-o", option)
+	}
+	cmd := exec.Command("git", args...)
+	cmd.Dir = f.clientRepo
+	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true"), f.gitEnv...)
+	out, err := cmd.CombinedOutput()
+	return string(out), err == nil
+}
+
+// landed is the commit the server's main points at, or "" when it has none.
+func (f *pushFixture) landed() string {
+	out, err := exec.Command("git", "--git-dir", filepath.Join(f.repoDir, "test-project.git"), "rev-parse", "--verify", "--quiet", "refs/heads/main").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func (f *pushFixture) artifact(name string) string {
+	data, err := os.ReadFile(filepath.Join(f.artifacts, name))
+	Expect(err).NotTo(HaveOccurred(), "artifact %s", name)
+	return string(data)
+}
+
+var _ = Describe("git push to gavel ssh serve", func() {
+	for _, transport := range []string{"ssh", "http"} {
+		Context("over "+transport, func() {
+			var f *pushFixture
+			BeforeEach(func() { f = newPushFixture(transport) })
+
+			It("runs gavel test then gavel lint on a checkout of the pushed commit", func() {
+				out, ok := f.push()
+				Expect(ok).To(BeTrue(), out)
+				Expect(f.landed()).To(Equal(f.git("rev-parse", "HEAD")))
+				Expect(f.artifact("test.files")).To(Equal("./README.md\n./subdir/config.yaml\n"))
+				Expect(f.artifact("test.env")).To(Equal("CI=1 REF=refs/heads/main GIT_DIR=\n"), "jobs run outside the bare repository's git environment")
+				Expect(strings.Fields(f.artifact("lint.args"))).To(HaveExactElements("lint", "--work-dir", Not(BeEmpty()), "--no-progress"))
+				Expect(out).To(ContainSubstring("PASSED refs/heads/main"))
+			})
+
+			It("runs only the jobs and selectors the push options ask for", func() {
+				out, ok := f.push("gavel.kind=lint", "gavel.linters=golangci-lint", "gavel.tags=smoke", "gavel.paths=subdir")
+				Expect(ok).To(BeTrue(), out)
+				Expect(filepath.Join(f.artifacts, "test.args")).NotTo(BeAnExistingFile())
+				args := strings.Fields(f.artifact("lint.args"))
+				Expect(args).To(HaveLen(7))
+				Expect(args[0]).To(Equal("lint"))
+				Expect(args[3:]).To(Equal([]string{"--no-progress", "--linters=golangci-lint", "--tags=smoke", "subdir"}))
+			})
+
+			It("rejects a push with an unknown gavel option before it lands", func() {
+				out, ok := f.push("gavel.tag=smoke")
+				Expect(ok).To(BeFalse(), out)
+				Expect(out).To(ContainSubstring("unknown push option gavel.tag"))
+				Expect(f.landed()).To(BeEmpty())
+			})
+
+			It("lands a failing ungated push and reports the failure", func() {
+				GinkgoT().Setenv("GAVEL_TEST_EXIT", "3")
+				out, ok := f.push("gavel.kind=test")
+				Expect(ok).To(BeTrue(), out)
+				Expect(f.landed()).NotTo(BeEmpty())
+				Expect(out).To(ContainSubstring("FAILED refs/heads/main"))
+			})
+
+			It("rejects a failing gated push, running its jobs on the quarantined commit", func() {
+				GinkgoT().Setenv("GAVEL_TEST_EXIT", "3")
+				out, ok := f.push("gavel.gate=true", "gavel.kind=test")
+				Expect(ok).To(BeFalse(), out)
+				Expect(out).To(ContainSubstring("pre-receive hook declined"))
+				Expect(f.landed()).To(BeEmpty())
+				Expect(f.artifact("test.files")).To(ContainSubstring("./README.md"))
+			})
+
+			It("lands a passing gated push without running its jobs again", func() {
+				out, ok := f.push("gavel.gate=true", "gavel.kind=test")
+				Expect(ok).To(BeTrue(), out)
+				Expect(f.landed()).NotTo(BeEmpty())
+				Expect(strings.Count(out, "PASSED refs/heads/main")).To(Equal(1))
+			})
+
+			It("runs the pushed repository's ssh.test template with the push's selectors shell-quoted", func() {
+				f.write(".gavel.yaml", "ssh:\n  test: printf '[%s]\\n' {{.Tags}} {{.Paths}} {{.Focus}} > "+filepath.Join(f.artifacts, "template.out")+"\n")
+				f.commit("ssh.test")
+				out, ok := f.push("gavel.kind=test", "gavel.tags=it's;rm", "gavel.paths=subdir")
+				Expect(ok).To(BeTrue(), out)
+				Expect(f.artifact("template.out")).To(Equal("[it's;rm]\n[subdir]\n"))
+				Expect(filepath.Join(f.artifacts, "test.args")).NotTo(BeAnExistingFile())
+			})
 		})
-		Expect(err).NotTo(HaveOccurred())
-
-		listener, err = net.Listen("tcp", "127.0.0.1:0")
-		Expect(err).NotTo(HaveOccurred())
-		port := listener.Addr().(*net.TCPAddr).Port
-
-		go func() {
-			defer GinkgoRecover()
-			_ = server.Serve(listener)
-		}()
-
-		// Init client repo with known files
-		git := func(args ...string) {
-			cmd := exec.Command("git", args...)
-			cmd.Dir = clientRepo
-			out, err := cmd.CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), "git %v: %s", args, out)
-		}
-		git("init", "-b", "main")
-		git("config", "user.email", "test@test.com")
-		git("config", "user.name", "Test")
-		git("config", "commit.gpgsign", "false")
-
-		Expect(os.WriteFile(filepath.Join(clientRepo, "README.md"), []byte("# Test\n"), 0o644)).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(clientRepo, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644)).To(Succeed())
-		Expect(os.MkdirAll(filepath.Join(clientRepo, "subdir"), 0o755)).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(clientRepo, "subdir", "config.yaml"), []byte("key: value\n"), 0o644)).To(Succeed())
-
-		git("add", ".")
-		git("commit", "-m", "initial")
-
-		sshCmd = fmt.Sprintf("ssh -i %s -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p %d", sshKeyPath, port)
-		git("remote", "add", "gavel", "ssh://127.0.0.1/test-project")
-	})
-
-	AfterEach(func() {
-		if server != nil {
-			server.Close()
-		}
-	})
-
-	push := func() {
-		cmd := exec.Command("git", "push", "gavel", "main")
-		cmd.Dir = clientRepo
-		cmd.Env = append(os.Environ(), "GIT_SSH_COMMAND="+sshCmd)
-		out, err := cmd.CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), "git push failed: %s", out)
 	}
 
-	It("receives all git tree contents into a worktree", func() {
-		push()
+	Describe("the HTTP transport", func() {
+		var f *pushFixture
+		BeforeEach(func() { f = newPushFixture("http") })
 
-		content, err := os.ReadFile(filepath.Join(artifactsDir, "files.txt"))
-		Expect(err).NotTo(HaveOccurred())
-		files := strings.TrimSpace(string(content))
-		Expect(files).To(ContainSubstring("./README.md"))
-		Expect(files).To(ContainSubstring("./main.go"))
-		Expect(files).To(ContainSubstring("./subdir/config.yaml"))
-	})
+		It("refuses a push without the bearer token", func() {
+			f.gitEnv = nil
+			out, ok := f.push()
+			Expect(ok).To(BeFalse(), out)
+			Expect(f.landed()).To(BeEmpty())
+		})
 
-	It("runs linting on the pushed code", func() {
-		push()
-
-		content, err := os.ReadFile(filepath.Join(artifactsDir, "lint_marker.txt"))
-		Expect(err).NotTo(HaveOccurred())
-		marker := string(content)
-		Expect(marker).To(ContainSubstring("LINT_RAN=true"))
-		Expect(marker).To(ContainSubstring("FILE_COUNT=3"))
-		Expect(marker).To(ContainSubstring("HAS_GIT=true"))
+		It("refuses fetches: it serves pushes only", func() {
+			req, err := http.NewRequest(http.MethodGet, f.remoteURL+"/info/refs?service=git-upload-pack", nil)
+			Expect(err).NotTo(HaveOccurred())
+			req.Header.Set("Authorization", "Bearer "+httpTestToken)
+			resp, err := http.DefaultClient.Do(req)
+			Expect(err).NotTo(HaveOccurred())
+			defer resp.Body.Close()
+			Expect(resp.StatusCode).To(Equal(http.StatusForbidden))
+		})
 	})
 })

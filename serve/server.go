@@ -10,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/remote"
@@ -46,11 +48,19 @@ type Options struct {
 	GavelPath string
 	// RunCommand runs a `gavel-run` child. nil runs it with os/exec.
 	RunCommand func(ctx context.Context, spec RunCommandSpec) (exitCode int, err error)
+	// HTTPListen, when set, also serves pushes over git's smart-HTTP protocol
+	// on this address (local mode only), for a proxy that authenticates pushers.
+	HTTPListen string
+	// HTTPToken is the bearer token every HTTP request must carry; required with HTTPListen.
+	HTTPToken string
+	// DisableSSH serves only HTTPListen, as a sidecar behind an HTTP proxy does.
+	DisableSSH bool
 }
 
 type Server struct {
 	opts       Options
 	srv        *ssh.Server
+	http       *http.Server
 	hookWriter func(bareRepo, gavelPath string) error
 }
 
@@ -81,7 +91,13 @@ func NewServer(opts Options) (*Server, error) {
 
 	s := &Server{opts: opts, hookWriter: opts.HookWriter}
 	if s.hookWriter == nil {
-		s.hookWriter = writePostReceiveHook
+		s.hookWriter = writeHooks
+	}
+	if err := s.setupHTTP(); err != nil {
+		return nil, err
+	}
+	if opts.DisableSSH {
+		return s, nil
 	}
 	s.srv = &ssh.Server{Addr: fmt.Sprintf("%s:%d", opts.Host, opts.Port), Handler: s.handleSession}
 	if s.srv.PublicKeyHandler, err = s.keyHandler(); err != nil {
@@ -89,6 +105,26 @@ func NewServer(opts Options) (*Server, error) {
 	}
 	s.srv.AddHostKey(hostKey)
 	return s, nil
+}
+
+// setupHTTP builds the smart-HTTP transport when HTTPListen asks for one.
+func (s *Server) setupHTTP() error {
+	switch {
+	case s.opts.HTTPListen == "" && s.opts.DisableSSH:
+		return errors.New("serve.Options.DisableSSH leaves nothing to serve: set HTTPListen")
+	case s.opts.HTTPListen == "":
+		return nil
+	case s.opts.Authorizer != nil:
+		return errors.New("serve.Options.HTTPListen is local mode only: a hosted push server receives over SSH")
+	case s.opts.HTTPToken == "":
+		return errors.New("serve.Options.HTTPToken is required with HTTPListen: every HTTP push must carry it as a bearer token")
+	}
+	handler, err := s.httpHandler()
+	if err != nil {
+		return err
+	}
+	s.http = &http.Server{Addr: s.opts.HTTPListen, Handler: handler, ReadHeaderTimeout: 30 * time.Second}
+	return nil
 }
 
 // keyHandler is the hosted Authorizer's key check, or local mode's policy.
@@ -102,22 +138,65 @@ func (s *Server) keyHandler() (ssh.PublicKeyHandler, error) {
 	return localKeyHandler(s.opts.AuthorizedKeys, s.opts.InsecureAcceptAnyKey)
 }
 
+// ListenAndServe serves SSH on Host:Port and, with HTTPListen, smart HTTP,
+// until one of them stops.
 func (s *Server) ListenAndServe() error {
-	addr := fmt.Sprintf("%s:%d", s.opts.Host, s.opts.Port)
-	logger.Infof("SSH server listening on %s", addr)
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return fmt.Errorf("listen: %w", err)
+	var sshLn, httpLn net.Listener
+	var err error
+	if s.srv != nil {
+		if sshLn, err = net.Listen("tcp", fmt.Sprintf("%s:%d", s.opts.Host, s.opts.Port)); err != nil {
+			return fmt.Errorf("listen: %w", err)
+		}
+		logger.Infof("SSH server listening on %s", sshLn.Addr())
+	}
+	if s.http != nil {
+		if httpLn, err = net.Listen("tcp", s.opts.HTTPListen); err != nil {
+			return errors.Join(fmt.Errorf("listen http: %w", err), closeListener(sshLn))
+		}
+		logger.Infof("git smart-HTTP push server listening on %s", httpLn.Addr())
+	}
+	stopped := make(chan error, 2)
+	if sshLn != nil {
+		go func() { stopped <- s.srv.Serve(sshLn) }()
+	}
+	if httpLn != nil {
+		go func() { stopped <- s.ServeHTTP(httpLn) }()
+	}
+	return <-stopped
+}
+
+func closeListener(ln net.Listener) error {
+	if ln == nil {
+		return nil
+	}
+	return ln.Close()
+}
+
+// Serve serves SSH on ln.
+func (s *Server) Serve(ln net.Listener) error {
+	if s.srv == nil {
+		return errors.New("SSH is disabled on this server")
 	}
 	return s.srv.Serve(ln)
 }
 
-func (s *Server) Serve(ln net.Listener) error {
-	return s.srv.Serve(ln)
+// ServeHTTP serves smart-HTTP pushes on ln.
+func (s *Server) ServeHTTP(ln net.Listener) error {
+	if s.http == nil {
+		return errors.New("HTTP is not enabled on this server: set HTTPListen")
+	}
+	return s.http.Serve(ln)
 }
 
 func (s *Server) Close() error {
-	return s.srv.Close()
+	var errs []error
+	if s.srv != nil {
+		errs = append(errs, s.srv.Close())
+	}
+	if s.http != nil {
+		errs = append(errs, s.http.Close())
+	}
+	return errors.Join(errs...)
 }
 
 func (s *Server) handleSession(sess ssh.Session) {

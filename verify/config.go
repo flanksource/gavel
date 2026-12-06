@@ -332,10 +332,16 @@ type HookStep struct {
 	Run  string `yaml:"run" json:"run"`
 }
 
-// SSHConfig overrides the main command run by the SSH post-receive hook.
-// When Cmd is empty, the hook falls back to `gavel test --lint`.
+// SSHConfig overrides the commands a push to `gavel ssh serve` runs. Cmd
+// replaces the whole run and takes no push options. Test and Lint replace
+// `gavel test` and `gavel lint` for the push's test and lint jobs: they are
+// text/template shell commands over the job's push-option selectors, each
+// value shell-quoted (see serve.PushTemplateData). With none set, each job
+// runs `gavel test` or `gavel lint`.
 type SSHConfig struct {
-	Cmd string `yaml:"cmd,omitempty" json:"cmd,omitempty"`
+	Cmd  string `yaml:"cmd,omitempty" json:"cmd,omitempty"`
+	Test string `yaml:"test,omitempty" json:"test,omitempty"`
+	Lint string `yaml:"lint,omitempty" json:"lint,omitempty"`
 }
 
 // DefaultFixturesGlob is the default glob pattern used to discover fixture

@@ -236,10 +236,27 @@ var (
 // malformed sha or ref, a selector for the other kind, or a value that could
 // be read as a flag.
 func (j Job) Validate() error {
+	if err := j.validateKind(); err != nil {
+		return err
+	}
+	if err := validateCommit(j.SHA, j.Ref); err != nil {
+		return err
+	}
+	return j.validateSelectors()
+}
+
+func (j Job) validateKind() error {
 	if j.Kind != KindTest && j.Kind != KindLint {
 		return fmt.Errorf("job kind %q: must be %q or %q", j.Kind, KindTest, KindLint)
 	}
-	if err := validateCommit(j.SHA, j.Ref); err != nil {
+	return nil
+}
+
+// validateSelectors checks everything but the commit: the selectors must fit
+// the kind and no value may be read as a flag. Push options are checked with
+// it, since a push names its commit through its ref updates instead.
+func (j Job) validateSelectors() error {
+	if err := j.validateKind(); err != nil {
 		return err
 	}
 	switch {

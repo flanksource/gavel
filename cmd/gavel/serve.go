@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"syscall"
 
 	"github.com/flanksource/clicky"
@@ -29,6 +30,9 @@ type ServeOptions struct {
 	GavelPath            string `flag:"gavel-path" help:"gavel binary that push hooks and offloaded runs execute (default: this executable)"`
 	AuthorizedKeys       string `flag:"authorized-keys" help:"File of SSH public keys allowed to connect, re-read on every connection (add keys with gavel ssh authorize)"`
 	InsecureAcceptAnyKey bool   `flag:"insecure-accept-any-key" help:"Let any SSH key push and run code (trusted networks only)"`
+	HTTPListen           string `flag:"http-listen" help:"Also serve git pushes over smart HTTP on this address (e.g. 127.0.0.1:8022), for an authenticating proxy in front of it"`
+	HTTPTokenFile        string `flag:"http-token-file" help:"File holding the bearer token every HTTP push must carry (required with --http-listen)"`
+	NoSSH                bool   `flag:"no-ssh" help:"Serve only --http-listen, as a sidecar behind an HTTP proxy"`
 }
 
 func (o ServeOptions) Help() api.Textable {
@@ -46,6 +50,30 @@ Then from any project:
 Results stream back in real-time. The run happens after the push is
 accepted, so a failing run does not reject the push; git push still exits 0.
 Repos are cached for fast incremental pushes.
+
+Push options steer the run, mirroring the fields of a remote job; each may be
+repeated, one value per option, and an unknown gavel.* option fails the push:
+
+  git push -o gavel.kind=test -o gavel.tags=smoke -o gavel.paths=pkg/a gavel HEAD:main
+  git push -o gavel.kind=lint -o gavel.linters=golangci-lint gavel HEAD:main
+  git push -o gavel.gate=true gavel HEAD:main   # run before accepting; reject on failure
+
+  gavel.kind=test|lint  gavel.frameworks  gavel.linters  gavel.tags  gavel.paths
+  gavel.changedFiles  gavel.focus  gavel.timeout  gavel.extraArgs  gavel.bench  gavel.gate
+
+The pushed repository's .gavel.yaml may replace gavel test and gavel lint with
+ssh.test and ssh.lint shell templates over those selectors, each value
+shell-quoted, e.g.:
+
+  ssh:
+    test: oipa-cli test --deploy-tree {{.Dir}} {{with .Tags}}--labels {{.}}{{end}} {{.Paths}}
+
+--http-listen also accepts pushes over git's smart-HTTP protocol (push only),
+each carrying the --http-token-file token as a bearer token; --no-ssh serves
+only HTTP, as a sidecar behind an authenticating proxy does:
+
+  gavel ssh serve --no-ssh --http-listen 127.0.0.1:8022 --http-token-file /var/run/gavel/token
+  git -c http.extraHeader="Authorization: Bearer $TOKEN" push http://127.0.0.1:8022/rules.git HEAD:main
 
 The same server is the runner for .gavel.yaml remote rules: gavel test and
 gavel lint push a snapshot commit to refs/gavel/offload/<id> and run it here
@@ -65,7 +93,20 @@ func init() {
 func runServe(opts ServeOptions) (any, error) {
 	logger.Infof("gavel %s", gavelVersionBanner())
 
+	var httpToken string
+	if opts.HTTPTokenFile != "" {
+		data, err := os.ReadFile(opts.HTTPTokenFile)
+		if err != nil {
+			return nil, fmt.Errorf("--http-token-file: %w", err)
+		}
+		if httpToken = strings.TrimSpace(string(data)); httpToken == "" {
+			return nil, fmt.Errorf("--http-token-file %s is empty", opts.HTTPTokenFile)
+		}
+	}
 	srv, err := serve.NewServer(serve.Options{
+		HTTPListen: opts.HTTPListen,
+		HTTPToken:  httpToken,
+		DisableSSH: opts.NoSSH,
 		Host:        opts.Host,
 		Port:        opts.Port,
 		HostKeyPath: opts.HostKeyPath,
