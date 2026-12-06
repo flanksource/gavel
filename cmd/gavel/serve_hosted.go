@@ -89,7 +89,11 @@ func runHostedDashboard(opts DashboardOptions) error {
 	if err := startRetention(ctx, db, ghcache.Shared(), ui.TranscriptsDir(opts.DataDir)); err != nil {
 		return err
 	}
-	if err := startUsageRollups(ctx, db); err != nil {
+	var runLifetime time.Duration
+	if stack.dispatcher != nil {
+		runLifetime = stack.dispatcher.RunLifetime()
+	}
+	if err := startUsageRollups(ctx, db, runLifetime); err != nil {
 		return err
 	}
 	ui.Build = ui.BuildInfo{Version: version, Commit: commit, Date: date}
