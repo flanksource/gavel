@@ -68,6 +68,28 @@ steps:
 		Expect(rerun.Resume.Prior["broken"].Failed).To(BeTrue())
 	})
 
+	It("resumes a saved foreach step with its aggregate outputs in item order", func() {
+		Expect(os.WriteFile(file, []byte(`kind: Fixture
+steps:
+  - id: lookup
+    kind: exec
+    foreach: "['north', 'south']"
+    script: printf %s '{{.item}}'
+  - id: apply
+    kind: exec
+    script: "true"
+    cel: lookup.count == 2 && lookup.items.map(i, i.stdout) == ['north', 'south']
+`), 0o600)).To(Succeed())
+		original := runAndSave(time.Now().Add(-time.Minute), nil)
+		rerun, err := flags(original).resume()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rerun.Resume.Prior["lookup"].Outputs).To(HaveKeyWithValue("count", BeEquivalentTo(2)))
+		runner, err := fixtures.NewRunner(fixtures.RunnerOptions{Paths: []string{file}, WorkDir: workDir, Resume: rerun.Resume})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = runner.Run()
+		Expect(err).NotTo(HaveOccurred())
+	})
+
 	DescribeTable("finds the run it resumes",
 		func(fromRun func(older string) string, stdout string) {
 			older := runAndSave(time.Now().Add(-time.Hour), nil)

@@ -15,7 +15,8 @@ import (
 // service's Redis/Valkey) instead of the sync directory, so every replica
 // reads one copy of an issue and nothing is written to local disk. An entry
 // lives for the read's TTL; a TTL of zero or NoCache always fetches and keeps
-// nothing. A store failure other than a miss fails the read.
+// nothing, and Refresh always fetches and keeps the result. A store failure
+// other than a miss fails the read.
 func readFromStore(ctx context.Context, options ReadOptions, site string) (Issue, error) {
 	var client *Client
 	if site == "" {
@@ -30,7 +31,7 @@ func readFromStore(ctx context.Context, options ReadOptions, site string) (Issue
 		return Issue{}, err
 	}
 	cacheable := !options.NoCache && options.TTL > 0
-	if cacheable {
+	if cacheable && !options.Refresh {
 		data, err := options.Cache.Get(ctx, key)
 		switch {
 		case err == nil:
