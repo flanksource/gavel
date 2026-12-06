@@ -13,6 +13,7 @@ import (
 
 	captainbudgets "github.com/flanksource/captain/pkg/budgets"
 	"github.com/flanksource/commons/collections"
+	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/platform"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -210,7 +211,8 @@ type Status struct {
 func (s Status) Reached() bool { return s.Used >= s.Amount }
 
 // Status is each of org's budgets with how much of it is used. runLifetime is the longest a run
-// can last.
+// can last. Each window's use is read from the raw tables and from the usage rollups too, and a
+// budget the two disagree on is logged, so the rollups can be checked before budgets rely on them.
 func (s Store) Status(ctx context.Context, org uuid.UUID, runLifetime time.Duration) ([]Status, error) {
 	budgets, err := s.List(ctx, org)
 	if err != nil {
@@ -218,6 +220,7 @@ func (s Store) Status(ctx context.Context, org uuid.UUID, runLifetime time.Durat
 	}
 	now := time.Now()
 	usages := map[string]platform.OrgUsage{}
+	rolledUp := map[string]*platform.OrgUsage{}
 	statuses := make([]Status, 0, len(budgets))
 	for _, b := range budgets {
 		since := now
@@ -232,8 +235,19 @@ func (s Store) Status(ctx context.Context, org uuid.UUID, runLifetime time.Durat
 				return nil, err
 			}
 			usages[b.Window] = usage
+			if read, err := (platform.Store{DB: s.DB}).RolledUpOrgUsage(ctx, org, since, runLifetime); err != nil {
+				logger.Warnf("budgets: %v", err)
+			} else {
+				rolledUp[b.Window] = &read
+			}
 		}
 		status := Status{Budget: b, Used: used(b, usage)}
+		if read := rolledUp[b.Window]; read != nil {
+			if byRollups := used(b, *read); math.Abs(byRollups-status.Used) > b.Amount/1000 {
+				logger.Warnf("organization %s's %s uses %g since %s by the raw tables, but %g by the usage rollups",
+					org, b.name(), status.Used, since.UTC().Format(time.RFC3339), byRollups)
+			}
+		}
 		if b.Kind == Cumulative {
 			status.Since = &since
 		}
