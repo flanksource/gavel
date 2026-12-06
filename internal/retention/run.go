@@ -60,7 +60,7 @@ func Run(ctx context.Context, db *gorm.DB, stores Stores, now time.Time) (Report
 		"job_logs": defaultWindow, "test_runs": defaultWindow, "lint_runs": defaultWindow, "traces": defaultWindow,
 		"linter_executions": defaultWindow, "sandbox_runs": defaultWindow,
 		// The usage chart draws a window of up to a month in hours, and longer ones, up to a year, in days.
-		"org_storage_hours": 35 * 24 * time.Hour, "org_storage_days": 400 * 24 * time.Hour,
+		"org_storage_hours": 3 * 24 * time.Hour, "org_storage_days": 400 * 24 * time.Hour,
 	}
 	for key, def := range defaults {
 		window, err := Window("retention."+key, def)

@@ -161,8 +161,8 @@ created from the runner image. The environment is deleted once the job exits or 
     minutes): `df -B1 -P /` in its environment, recorded as `sticky_sandboxes.storage_bytes`. Each
     measurement also keeps the most its organization's sandboxes held together in the UTC hour and
     day (`org_storage_hours`, `org_storage_days`), the storage chart's history; retention deletes
-    hours after `retention.org_storage_hours` (35 days) and days after `retention.org_storage_days`
-    (400 days). On
+    hours after `retention.org_storage_hours` (3 days, as only charts of up to two days read
+    hours) and days after `retention.org_storage_days` (400 days). On
     gVisor the root filesystem is an overlay over the image, so it counts only what the sandbox
     wrote since its environment was created; `/tmp` is a tmpfs and counts as memory. A rebuilt
     environment is unmeasured until its next idle turn. The Sticky sandboxes page shows each sandbox's,
