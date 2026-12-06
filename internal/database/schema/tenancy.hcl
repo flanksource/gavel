@@ -528,6 +528,10 @@ table "sandbox_runs" {
   index "sandbox_runs_org_started_idx" {
     columns = [column.org_id, column.started_at]
   }
+  # The compute rollups read every organization's runs that started in or just before an hour.
+  index "sandbox_runs_started_idx" {
+    columns = [column.started_at]
+  }
   check "sandbox_runs_kind_valid" { expr = "kind IN ('test', 'lint', 'push-check', 'agent')" }
   check "sandbox_runs_status_valid" { expr = "status IN ('queued', 'provisioning', 'running', 'succeeded', 'failed', 'cancelled')" }
 }
@@ -748,6 +752,11 @@ table "sticky_sandbox_spans" {
     unique = true
     columns = [column.sandbox_id]
     where = "ended_at IS NULL"
+  }
+  # The compute rollups read every organization's spans that ended in or after an hour, and the
+  # open ones, which the key above finds.
+  index "sticky_sandbox_spans_ended_idx" {
+    columns = [column.ended_at]
   }
 }
 
