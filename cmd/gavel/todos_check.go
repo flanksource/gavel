@@ -11,6 +11,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/internal/statecache"
 	"github.com/flanksource/gavel/pr/ui"
 	"github.com/flanksource/gavel/projects"
 	"github.com/flanksource/gavel/todos"
@@ -55,7 +56,7 @@ func runTodosList(opts TodosListOptions) (any, error) {
 		filters.ExcludeStatuses = []types.Status{types.StatusVerified, types.StatusCompleted}
 	}
 
-	todoList, err := listTodos(context.Background(), workDir, opts, filters)
+	todoList, err := listTodos(statecache.ReportCLI(context.Background()), workDir, opts, filters)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +133,7 @@ func runTodosGet(opts TodosGetOptions) error {
 	if err != nil {
 		return err
 	}
-	ctx := context.Background()
+	ctx := statecache.ReportCLI(context.Background())
 	todo, err := provider.Get(ctx, ref)
 	if err != nil {
 		return err

@@ -150,7 +150,7 @@ func (s *Server) handleProjectBranchDiff(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	result, err := gavelgit.CommitDiff(ref.dir, opts)
+	result, err := gavelgit.ReadCommitDiff(r.Context(), ref.dir, opts)
 	if err != nil {
 		respondError(w, todoCommitDiffErrorStatus(err), err.Error())
 		return

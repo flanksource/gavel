@@ -1,10 +1,14 @@
 package git
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
+
+	"github.com/flanksource/gavel/internal/statecache"
 )
 
 // CommitDiffOptions selects the changes CommitDiff and CommitFiles read. An
@@ -73,6 +77,46 @@ func CommitDiff(dir string, opts CommitDiffOptions) (CommitDiffResult, error) {
 	}
 	diff, truncated := TruncateDiff(out)
 	return CommitDiffResult{Diff: diff, Truncated: truncated, Binary: IsBinaryDiff(out)}, nil
+}
+
+// ReadCommitDiff shares a diff between readers of the same resolved Git objects.
+func ReadCommitDiff(ctx context.Context, dir string, opts CommitDiffOptions) (CommitDiffResult, error) {
+	if !statecache.IsReader(ctx) {
+		return CommitDiff(dir, opts)
+	}
+	opts, err := opts.normalize()
+	if err != nil {
+		return CommitDiffResult{}, err
+	}
+	if opts.Head, err = resolveDiffCommit(dir, opts.Head); err != nil {
+		return CommitDiffResult{}, err
+	}
+	if opts.Base != "" {
+		if opts.Base, err = resolveDiffCommit(dir, opts.Base); err != nil {
+			return CommitDiffResult{}, err
+		}
+	}
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		return CommitDiffResult{}, err
+	}
+	key := statecache.Identity(opts)
+	return statecache.ReadOne(statecache.CLI(ctx, nil), statecache.SingleRequest[CommitDiffResult]{
+		Domain: statecache.Terminal, Group: "git-diff:" + root, Key: key,
+		Load: func(context.Context) (CommitDiffResult, string, error) {
+			result, err := CommitDiff(dir, opts)
+			return result, key, err
+		},
+	})
+}
+
+func resolveDiffCommit(dir, sha string) (string, error) {
+	out, err := gitOutput(dir, "rev-parse", "-q", "--verify", "--end-of-options", sha+"^{commit}")
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return "", fmt.Errorf("%w: %s in %s", ErrCommitNotFound, sha, dir)
+	}
+	return strings.TrimSpace(string(out)), err
 }
 
 // commitDiffOutput validates opts, confirms every named commit exists, then runs

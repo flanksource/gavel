@@ -13,6 +13,7 @@ import (
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github"
+	"github.com/flanksource/gavel/internal/statecache"
 	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/prwatch"
 )
@@ -128,8 +129,10 @@ func (s *Server) handleDetail(w http.ResponseWriter, r *http.Request) {
 	refresh := r.URL.Query().Get("refresh") == "1"
 	cacheKey := SyncStatusKey(repo, prNumber)
 	if refresh {
-		s.requestPoll()
-	} else if entry, ok := s.detailCache.Get(cacheKey); ok {
+		if !statecache.IsReader(r.Context()) {
+			s.requestPoll()
+		}
+	} else if entry, ok := s.detailCache.Get(cacheKey); ok && !statecache.IsReader(r.Context()) {
 		emit("pr", prFrame(entry.Detail.PR, entry.Detail.Comments))
 		emit.emitRuns(entry.Detail.Runs, entry.Detail.RunsError)
 		emit.emitGavel(entry.Detail.GavelResults)
@@ -182,7 +185,7 @@ func (s *Server) fetchPRDetail(ctx context.Context, repo string, number int, fet
 	opts.Repo = repo
 	opts.Context = ctx
 
-	pr, err := github.FetchPR(opts, number)
+	pr, err := github.ReadPRDetail(opts, number, fetch.Revalidate)
 	if err != nil {
 		if ctx.Err() == nil {
 			logger.Warnf("failed to fetch PR %s#%d: %v", repo, number, err)
@@ -202,7 +205,7 @@ func (s *Server) fetchPRDetail(ctx context.Context, repo string, number int, fet
 		detail.GavelResults = fetchGavelArtifacts(opts, artifacts)
 	}()
 
-	runs, err := fetchHeadRuns(opts, runIDs, github.RunLogOptions{Checks: pr.StatusCheckRollup, Revalidate: fetch.Revalidate})
+	runs, err := fetchHeadRuns(opts, runIDs, github.RunLogOptions{PRNodeID: pr.NodeID, Checks: pr.StatusCheckRollup, Revalidate: fetch.Revalidate})
 	if err != nil {
 		if ctx.Err() == nil {
 			logger.Warnf("PR %s#%d: %v", repo, number, err)

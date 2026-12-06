@@ -38,7 +38,7 @@ gavel external-issues jira get EXAMPLE-42 --site example --profile work --markdo
 
 `get` defaults to the complete document, including description and comment bodies. Use `--full=false` for a compact view: issue link and title, status, priority, assignee, project, a description preview of up to 240 characters, labels, populated extension fields, attachment links and known counts. Unknown fields use their native IDs; duplicate labels include the field ID. Nulls and empty arrays are omitted recursively from human-readable output; zero and false remain visible. JSON and YAML retain complete values regardless of `--full`.
 
-`get` reuses synced issues for 24 hours after their last successful sync. Missing or expired issues sync first, then read from disk. Fresh reads require no Jira requests or credentials. Use `--ttl 1h` to change the duration or `--ttl=0` to always sync; negative durations fail. Refresh failures return an error and preserve the saved document. Changed `ignoreFields` settings also trigger refresh. Existing attachment/extraction settings apply on refresh; new issues use sync defaults without downloading attachments.
+In disk mode, `get` reuses synced issues for 24 hours after their last successful sync. Missing or expired issues sync first, then read from disk. Fresh disk reads require no Jira requests or credentials. Use `--ttl 1h` to change the maximum age or `--ttl=0` to force a source read. Negative durations fail. Refresh failures in disk mode preserve the saved document. Changed `ignoreFields` settings also trigger refresh. Existing attachment and extraction settings apply on refresh.
 
 ```bash
 gavel external-issues jira get EXAMPLE-42
@@ -92,6 +92,26 @@ Exclusions apply to issue `get`, `list`, and `sync` in every output format, incl
 After adding a field to `ignoreFields`, sync that issue again by key or with `sync --from` to remove its previously generated field names and values. The current exclusions apply even when Jira data has not changed and the field catalog is cached; neither `--force` nor `--no-cache` is required. Only the issues selected by the sync command are regenerated.
 
 Ignoring `comment` omits comments and their count and skips comment requests. Ignoring `remoteLinks` or `Remote links` skips remote links. Ignoring `attachment` omits attachments and their count and skips sync downloads and extraction, even with `--attachments`, `--extract`, or saved settings. Resync removes historical attachment records and extracted content from the generated document while leaving local files on disk. Explicit `comment` and `attachment` commands and the cached field catalog are unaffected.
+
+## Shared state cache
+
+Set `GAVEL_STATE_CACHE_URL` to a Redis or Valkey connection URL, `GAVEL_STATE_CACHE_NAMESPACE` to a deployment name, and `GAVEL_STATE_CACHE_KEY_SECRET` to a base64-encoded 32-byte secret. Use the same settings in the dashboard process and CLI to share entries. For a local installation, also set `GAVEL_STATE_CACHE_LOCAL_ID` to a stable, unique installation UUID. Hosted deployments scope entries to the authenticated organization and viewer. Use `rediss://` for a TLS connection.
+
+With the cache enabled, Jira `get` and `list` check visibility in Jira before serving cached issue fields. `get` reads comments, attachments, and remote links from Jira. A miss can load the requested issue or page. CLI commands use the cache on demand and can request a background refresh of a stale entry. To run an explicit local file sync, use `sync` or `--sync-dir`.
+
+Configure Jira warming in the dashboard process's global `.gavel.yaml`. `tenant` accepts `local` for a local dashboard or the organization UUID for a hosted dashboard. `connection` is the Jira connection name in that tenant's connection catalog. `jql` selects the issues to warm and `fields` optionally limits cached fields. A matching credential and projection can reuse the warmed data. The scheduler hydrates bounded pages, checks for updates every two minutes, and reconciles the full scope daily.
+
+```yaml
+externalIssues:
+  jira:
+    cacheScopes:
+      - tenant: local
+        connection: team-jira
+        jql: project = EXAMPLE
+        fields: [status, priority, description]
+```
+
+TODO, Jira and PR snapshots start with a 72-hour stale window and can stay available for up to 30 days in Valkey when their source revisions change infrequently. Session summaries have a 72-hour stale window. The in-process Otter tier holds data for at most two hours from its most recent validation. Exact Git and completed workflow-attempt snapshots are retained for 72 hours.
 
 ## Sync to local Markdown
 

@@ -20,6 +20,7 @@ import (
 	"github.com/flanksource/gavel/filters"
 	"github.com/flanksource/gavel/github"
 	ghcache "github.com/flanksource/gavel/github/cache"
+	"github.com/flanksource/gavel/internal/statecache"
 	"github.com/flanksource/gavel/internal/telemetry"
 	"github.com/flanksource/gavel/pr/ui"
 	"github.com/flanksource/gavel/service"
@@ -225,7 +226,8 @@ func runPRList(opts PRListOptions) (any, error) {
 		return nil, err
 	}
 
-	results, _, err := github.SearchPRs(ghOpts, searchOpts)
+	ghOpts.Context = statecache.ReportCLI(context.Background())
+	results, err := github.ReadPRList(ghOpts, searchOpts)
 	if err != nil {
 		return nil, err
 	}
@@ -485,6 +487,9 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 
 	if runtime.IngestStats != nil {
 		srv.SetIngestStats(runtime.IngestStats)
+	}
+	if err := startJiraStateCache(ctx, runtime.DB, false); err != nil {
+		return err
 	}
 	if runtime.DB != nil {
 		if err := srv.StartWorkspaceData(ctx, runtime.DB); err != nil {

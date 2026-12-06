@@ -12,6 +12,7 @@ import (
 	"time"
 
 	captaindb "github.com/flanksource/captain/pkg/database"
+	"github.com/flanksource/gavel/internal/statecache"
 	"github.com/google/uuid"
 )
 
@@ -232,6 +233,15 @@ func (s *Server) startWorkspaceChanges(ctx context.Context) error {
 				}
 				if err != nil {
 					d.fail(err)
+				} else if s.stateWorker != nil {
+					prefixes := make([]string, len(ids))
+					for i, id := range ids {
+						prefixes[i] = id.String() + "/"
+					}
+					s.stateWorker.Changed(ctx, statecache.Todo, prefixes)
+					if change.Resync || len(change.SessionIDs)+len(change.RunIDs) > 0 {
+						s.stateWorker.Changed(ctx, statecache.Session, nil)
+					}
 				}
 				d.changed.Notify()
 			}

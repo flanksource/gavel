@@ -10,6 +10,7 @@ import (
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/formatters/excel"
 	"github.com/flanksource/gavel/externalissues/jira"
+	"github.com/flanksource/gavel/internal/statecache"
 	"github.com/spf13/cobra"
 )
 
@@ -34,7 +35,7 @@ type externalIssueList struct {
 type externalIssueGet struct {
 	externalIssueRef
 	Full    bool   `flag:"full" default:"true" help:"Render the complete description, attachments and comments"`
-	TTL     string `flag:"ttl" default:"24h" help:"Reuse synced issues for this duration; zero always syncs"`
+	TTL     string `flag:"ttl" help:"Maximum cache age (disk default 24h, shared default 720h); zero bypasses cached reads"`
 	SyncDir string `flag:"sync-dir" help:"Cache base directory containing domain/project-code folders"`
 }
 
@@ -139,15 +140,21 @@ func Register(rootCmd *cobra.Command) {
 		if err != nil {
 			return jira.Issue{}, err
 		}
-		ttl, err := time.ParseDuration(opts.TTL)
-		if err != nil {
-			return jira.Issue{}, fmt.Errorf("invalid --ttl %q: %w", opts.TTL, err)
+		ttl := 24 * time.Hour
+		if statecache.Enabled() && opts.SyncDir == "" {
+			ttl = 30 * 24 * time.Hour
+		}
+		if opts.TTL != "" {
+			ttl, err = time.ParseDuration(opts.TTL)
+			if err != nil {
+				return jira.Issue{}, fmt.Errorf("invalid --ttl %q: %w", opts.TTL, err)
+			}
 		}
 		options, err := jiraClientOptions(ctx, jira.ClientOptions{Site: site, Profile: profile})
 		if err != nil {
 			return jira.Issue{}, err
 		}
-		return jira.Read(ctx, jira.ReadOptions{Key: id, Full: opts.Full, TTL: ttl, Dir: opts.SyncDir, NoCache: noCache, Store: store(), Client: options})
+		return jira.Read(statecache.ReportCLI(ctx), jira.ReadOptions{Key: id, Full: opts.Full, TTL: ttl, Dir: opts.SyncDir, NoCache: noCache, Store: store(), Client: options})
 	})
 	clicky.AddNamedCommandWithContext("list", provider, externalIssueList{}, func(ctx context.Context, opts externalIssueList) ([]jira.Issue, error) {
 		c, err := client(ctx)
@@ -158,7 +165,7 @@ func Register(rootCmd *cobra.Command) {
 		if opts.Fields != "" {
 			fields = strings.Split(opts.Fields, ",")
 		}
-		return c.List(ctx, jira.SearchOptions{JQL: opts.JQL, Limit: opts.Limit, After: opts.After, Fields: fields, NoCache: noCache, Store: store()})
+		return c.List(statecache.ReportCLI(ctx), jira.SearchOptions{JQL: opts.JQL, Limit: opts.Limit, After: opts.After, Fields: fields, NoCache: noCache, Store: store()})
 	})
 	comments := &cobra.Command{Use: "comment", Short: "Read or create issue comments"}
 	provider.AddCommand(comments)

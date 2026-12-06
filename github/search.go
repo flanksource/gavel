@@ -21,6 +21,7 @@ const prSearchQuery = `query($query: String!, $first: Int!) {
     issueCount
     nodes {
       ... on PullRequest {
+        id
         number
         title
         author { login avatarUrl __typename }
@@ -48,6 +49,7 @@ const prSearchQueryWithStatus = `query($query: String!, $first: Int!) {
     issueCount
     nodes {
       ... on PullRequest {
+        id
         number
         title
         author { login avatarUrl __typename }
@@ -211,6 +213,7 @@ type searchResult struct {
 }
 
 type searchPRNode struct {
+	ID             string        `json:"id"`
 	Number         int           `json:"number"`
 	Title          string        `json:"title"`
 	Author         graphQLAuthor `json:"author"`
@@ -238,6 +241,7 @@ type searchPRNode struct {
 type PRListItem struct {
 	// Provider is the PR's host, a todos/types PRProvider; empty is GitHub, which search finds.
 	Provider        string `json:"provider,omitempty"`
+	NodeID          string `json:"-"`
 	Number          int    `json:"number"`
 	Title           string `json:"title"`
 	Author          string `json:"author"`
@@ -446,6 +450,7 @@ func executeSearch(token, queryString string, searchOpts PRSearchOptions) (PRSea
 	var items PRSearchResults
 	for _, node := range result.Data.Search.Nodes {
 		item := PRListItem{
+			NodeID:            node.ID,
 			Number:            node.Number,
 			Title:             node.Title,
 			Author:            node.Author.Login,

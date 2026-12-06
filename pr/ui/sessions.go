@@ -8,11 +8,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/flanksource/gavel/projects"
-
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/gavel/git/gitstate"
 	"github.com/flanksource/gavel/github"
+	"github.com/flanksource/gavel/internal/statecache"
+	"github.com/flanksource/gavel/projects"
 	"github.com/flanksource/gavel/todos/native"
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
@@ -77,12 +77,11 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusServiceUnavailable, "captain session store unavailable: no configured project has a native todo provider")
 		return
 	}
-	page, err := captain.ListSessionSummaries(r.Context(), captaindb.SessionListFilter{ExcludeSubagents: true, ExcludeInactiveEmpty: true, Limit: sessionSummaryScan})
+	overviews, err := recentSessionSummaries(r.Context(), captain)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	overviews := page.Rows
 	runs, err := sessionRuns(r.Context(), captain, overviews, sources, limit)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
@@ -110,6 +109,28 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, response)
 }
 
+func recentSessionSummaries(ctx context.Context, captain *captaindb.DB) ([]captaindb.SessionListSummary, error) {
+	filter := captaindb.SessionListFilter{ExcludeSubagents: true, ExcludeInactiveEmpty: true, Limit: sessionSummaryScan}
+	if !statecache.IsReader(ctx) {
+		page, err := captain.ListSessionSummaries(ctx, filter)
+		return page.Rows, err
+	}
+	rows := make([]captaindb.SessionListSummary, 0, sessionSummaryScan)
+	for remaining := sessionSummaryScan; remaining > 0; remaining -= filter.Limit {
+		filter.Limit = min(statecache.SessionPageSize, remaining)
+		page, err := statecache.SessionSummaries(ctx, captain, filter)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, page.Rows...)
+		if page.NextCursor == "" || page.NextCursor == filter.Cursor {
+			break
+		}
+		filter.Cursor = page.NextCursor
+	}
+	return rows, nil
+}
+
 // sessionSubagentCandidates reads every session active since the earliest
 // listed session started: a subagent runs inside its parent's lifetime, so
 // this window holds every subagent of a listed session.
@@ -130,7 +151,7 @@ func sessionSubagentCandidates(ctx context.Context, captain *captaindb.DB, rows 
 	var candidates []captaindb.SessionListSummary
 	filter := captaindb.SessionListFilter{ExcludeInactiveEmpty: true, ActivityFrom: &from, Limit: sessionSummaryScan}
 	for {
-		page, err := captain.ListSessionSummaries(ctx, filter)
+		page, err := statecache.SessionSummaries(ctx, captain, filter)
 		if err != nil {
 			return nil, fmt.Errorf("subagents of listed sessions: %w", err)
 		}

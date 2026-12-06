@@ -134,10 +134,14 @@ func lockIssue(tx *gorm.DB, org, id uuid.UUID, expectedVersion int64) (*lockedIs
 // getIssue reads one issue of org matching condition. Another org's issue, and
 // one the context's user can't see, is ErrNotFound.
 func getIssue(db *gorm.DB, org uuid.UUID, condition string, args ...any) (*Issue, error) {
+	return getIssueColumns(db, org, issueColumns, condition, args...)
+}
+
+func getIssueColumns(db *gorm.DB, org uuid.UUID, columns, condition string, args ...any) (*Issue, error) {
 	var record issueRecord
 	visible, visibleArgs := visibleIssue(db.Statement.Context, "issue")
 	query := append(append([]any{org}, visibleArgs...), args...)
-	result := db.Raw(`SELECT `+issueColumns+` FROM `+issueFrom+` WHERE `+inOrgWorkspace("issue.workspace_id")+` AND `+visible+` AND (`+condition+`)`,
+	result := db.Raw(`SELECT `+columns+` FROM `+issueFrom+` WHERE `+inOrgWorkspace("issue.workspace_id")+` AND `+visible+` AND (`+condition+`)`,
 		query...).Scan(&record)
 	if result.Error != nil {
 		return nil, result.Error

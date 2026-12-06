@@ -188,6 +188,9 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	// Organizations' model keys are encrypted with a local key derived from the secret.
 	commonssecret.KMSConnection = modelkeys.KeeperConnection(secret)
 	commonssecret.InvalidateKeeper()
+	if err := startJiraStateCache(ctx, db, true); err != nil {
+		return hostedStack{}, err
+	}
 	// Sandbox jobs authenticate with their run token; runs on substrate reach it through serve,
 	// as their run.
 	runs := &ui.RunsAPI{DB: db, TokenKey: runTokenKey(secret), Cache: cache, Sources: sources}

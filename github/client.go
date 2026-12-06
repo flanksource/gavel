@@ -203,6 +203,7 @@ func ParseRateLimit(header nethttp.Header) *RateLimit {
 
 type restRun struct {
 	ID         int64  `json:"id"`
+	RunAttempt int64  `json:"run_attempt"`
 	Name       string `json:"name"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
@@ -215,6 +216,7 @@ type restRun struct {
 func (r restRun) toWorkflowRun(jobs []model.Job) *model.WorkflowRun {
 	return &model.WorkflowRun{
 		DatabaseID:   r.ID,
+		RunAttempt:   r.RunAttempt,
 		Name:         r.Name,
 		Status:       r.Status,
 		Conclusion:   r.Conclusion,
@@ -278,6 +280,7 @@ func (s restStep) toStep() model.Step {
 
 // RunLogOptions selects an exact job and controls which log tail to attach.
 type RunLogOptions struct {
+	PRNodeID  string
 	JobID     int64
 	FetchLogs bool
 	TailLines int
@@ -298,10 +301,11 @@ func FetchRunJobs(opts Options, runID int64, logOpts RunLogOptions) (*model.Work
 		return nil, err
 	}
 	var cached *model.WorkflowRun
-	if logOpts.JobID == 0 {
+	exact := useExactRunCache(opts, logOpts)
+	if logOpts.JobID == 0 && !exact {
 		cached = loadCompletedRun(opts.cacheStore(), runID)
 	}
-	if cached != nil && !logOpts.Revalidate && !contradictedByChecks(cached, logOpts.Checks) {
+	if !exact && cached != nil && !logOpts.Revalidate && !contradictedByChecks(cached, logOpts.Checks) {
 		logger.Tracef("github cache hit for completed run %d", runID)
 		if logOpts.FetchLogs {
 			FetchAndAttachLogs(opts, cached, logOpts.TailLines)
@@ -318,8 +322,20 @@ func FetchRunJobs(opts Options, runID int64, logOpts RunLogOptions) (*model.Work
 	if err := json.Unmarshal(runResp.Body, &run); err != nil {
 		return nil, fmt.Errorf("parse run response: %w", err)
 	}
+	if exact && runResp.Stale == "" && run.ID == runID && run.Status == "completed" && run.RunAttempt > 0 && run.HeadSHA != "" {
+		if checks := terminalCheckIDs(logOpts.Checks, runID); len(checks) > 0 {
+			result, err := cachedRunAttempt(opts, repo, token, run, logOpts, checks)
+			if err != nil {
+				return nil, err
+			}
+			if logOpts.FetchLogs {
+				FetchAndAttachLogs(opts, result, logOpts.TailLines)
+			}
+			return result, nil
+		}
+	}
 
-	jobs, staleJobs, err := fetchRunJobs(opts, runID, logOpts.JobID)
+	jobs, staleJobs, err := fetchRunJobs(opts, jobLookup{RunID: runID, JobID: logOpts.JobID})
 	if err != nil {
 		return nil, err
 	}
@@ -330,7 +346,7 @@ func FetchRunJobs(opts Options, runID int64, logOpts RunLogOptions) (*model.Work
 		result.DatabaseID, result.Name, result.Status, result.Conclusion, len(result.Jobs), result.Stale)
 
 	// Cache the run metadata before attaching request-specific tails from raw job logs.
-	if logOpts.JobID == 0 {
+	if logOpts.JobID == 0 && !exact {
 		switch {
 		case runSettled(result):
 			persistCompletedRun(opts.cacheStore(), repo, runID, result)
@@ -401,7 +417,14 @@ func contradictedByChecks(run *model.WorkflowRun, checks model.StatusChecks) boo
 
 // fetchRunJobs returns the run's latest jobs, or only jobID's when it is set,
 // and why they are stale when GitHub could not confirm them.
-func fetchRunJobs(opts Options, runID, jobID int64) (jobs []model.Job, stale string, err error) {
+type jobLookup struct {
+	RunID   int64
+	JobID   int64
+	Attempt int64
+}
+
+func fetchRunJobs(opts Options, lookup jobLookup) (jobs []model.Job, stale string, err error) {
+	runID, jobID := lookup.RunID, lookup.JobID
 	token, err := opts.token()
 	if err != nil {
 		return nil, "", err
@@ -424,8 +447,12 @@ func fetchRunJobs(opts Options, runID, jobID int64) (jobs []model.Job, stale str
 		}
 		return []model.Job{job.toJob()}, response.Stale, nil
 	}
+	basePath := fmt.Sprintf("/repos/%s/actions/runs/%d", repo, runID)
+	if lookup.Attempt > 0 {
+		basePath += fmt.Sprintf("/attempts/%d", lookup.Attempt)
+	}
 	for page := 1; ; page++ {
-		path := fmt.Sprintf("/repos/%s/actions/runs/%d/jobs?per_page=100&page=%d", repo, runID, page)
+		path := fmt.Sprintf("%s/jobs?per_page=100&page=%d", basePath, page)
 		response, err := cachedGet(opts.context(), opts.cacheStore(), token, path, cachedGetOptions{})
 		if err != nil {
 			return nil, "", err

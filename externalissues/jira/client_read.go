@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/clicky/task"
+	"github.com/flanksource/gavel/internal/statecache"
 )
 
 type GetOptions struct {
@@ -112,6 +113,9 @@ func (c *Client) List(ctx context.Context, options SearchOptions) ([]Issue, erro
 		progress.SetDescription("Searching Jira")
 		if strings.TrimSpace(options.JQL) == "" || options.Limit < 0 {
 			return nil, fmt.Errorf("jira search requires JQL and a nonnegative limit")
+		}
+		if !options.NoCache && statecache.IsReader(ctx) {
+			return c.readSharedList(ctx, options)
 		}
 		fields := options.Fields
 		if len(fields) == 0 {

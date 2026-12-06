@@ -156,7 +156,7 @@ func (r *Repository) ListWorkspaceIssues(ctx context.Context, workspaceIDs []uui
 	var records []issueRecord
 	visible, visibleArgs := visibleIssue(ctx, "issue")
 	result := r.db.WithContext(ctx).Raw(
-		`SELECT `+issueColumns+` FROM `+issueFrom+` WHERE issue.workspace_id IN ? AND `+inOrgWorkspace("issue.workspace_id")+` AND `+visible+` ORDER BY issue.updated_at DESC, issue.id`,
+		`SELECT `+readColumns(ctx)+` FROM `+issueFrom+` WHERE issue.workspace_id IN ? AND `+inOrgWorkspace("issue.workspace_id")+` AND `+visible+` ORDER BY issue.updated_at DESC, issue.id`,
 		append([]any{workspaceIDs, r.org}, visibleArgs...)...,
 	).Scan(&records)
 	if result.Error != nil {
@@ -166,7 +166,7 @@ func (r *Repository) ListWorkspaceIssues(ctx context.Context, workspaceIDs []uui
 	for _, record := range records {
 		issues = append(issues, *record.issue())
 	}
-	return issues, nil
+	return issues, r.readIssueContents(ctx, issues)
 }
 
 // ListOrgWorkspaces returns the organization's workspaces whose primary path is
@@ -212,11 +212,11 @@ func (r *Repository) GetIssueByRef(ctx context.Context, workspaceID uuid.UUID, r
 		return nil, aliasResult.Error
 	}
 	if aliasResult.RowsAffected > 0 {
-		return getIssue(r.db.WithContext(ctx), r.org, `workspace_id = ? AND id = ?`, workspaceID, exactAlias.IssueID)
+		return r.readIssue(ctx, `workspace_id = ? AND id = ?`, workspaceID, exactAlias.IssueID)
 	}
 
 	if id, err := uuid.Parse(ref); err == nil {
-		issue, err := getIssue(r.db.WithContext(ctx), r.org, `workspace_id = ? AND id = ?`, workspaceID, id)
+		issue, err := r.readIssue(ctx, `workspace_id = ? AND id = ?`, workspaceID, id)
 		if err == nil || !errors.Is(err, ErrNotFound) {
 			return issue, err
 		}
@@ -251,7 +251,7 @@ func (r *Repository) GetIssueByRef(ctx context.Context, workspaceID uuid.UUID, r
 	case 0:
 		return nil, fmt.Errorf("%w: issue reference %q", ErrNotFound, ref)
 	case 1:
-		return getIssue(r.db.WithContext(ctx), r.org, `workspace_id = ? AND id = ?`, workspaceID, matches[0].IssueID)
+		return r.readIssue(ctx, `workspace_id = ? AND id = ?`, workspaceID, matches[0].IssueID)
 	default:
 		return nil, fmt.Errorf("%w: issue reference %q", ErrAmbiguousReference, ref)
 	}

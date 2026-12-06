@@ -7,6 +7,7 @@ import (
 	"time"
 
 	gavelgit "github.com/flanksource/gavel/git"
+	"github.com/flanksource/gavel/internal/statecache"
 	"github.com/flanksource/gavel/status"
 	"github.com/google/uuid"
 )
@@ -68,6 +69,13 @@ type branchRow struct {
 // Load assembles the State of each repo in repoIDs. A repo that was never
 // scanned successfully has no entry.
 func (s *Store) Load(ctx context.Context, repoIDs []uuid.UUID) (map[uuid.UUID]State, error) {
+	if statecache.IsReader(ctx) && len(repoIDs) > 0 {
+		return s.loadCached(ctx, repoIDs)
+	}
+	return s.load(ctx, repoIDs)
+}
+
+func (s *Store) load(ctx context.Context, repoIDs []uuid.UUID) (map[uuid.UUID]State, error) {
 	states := map[uuid.UUID]State{}
 	if len(repoIDs) == 0 {
 		return states, nil

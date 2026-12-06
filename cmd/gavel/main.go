@@ -17,6 +17,7 @@ import (
 	"github.com/flanksource/commons/properties"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/statecache"
 	"github.com/flanksource/gavel/workspace"
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
@@ -277,6 +278,10 @@ func main() {
 
 func execute() int {
 	defer shutdown.RecoverAndShutdown()
+	if err := statecache.Validate(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	// Commands register in init() across files, so the tree is only complete
 	// here: wire --interactive (argument forms) over all of it.
 	extensions.CobraExtensions(rootCmd).Interactive()
