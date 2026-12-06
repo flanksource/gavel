@@ -726,6 +726,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/projects/{name}/branch/merge", s.handleProjectBranchMerge)
 	mux.HandleFunc("POST /api/projects/{name}/branch/merge/prepare", s.handlePrepareBranchAIMerge)
 	mux.HandleFunc("POST /api/projects/{name}/branch/pr", s.handleProjectBranchPR)
+	mux.HandleFunc("GET /api/projects/{name}/branch/cherry-pick", s.handleProjectBranchCherryPickCandidates)
+	mux.HandleFunc("POST /api/projects/{name}/branch/cherry-pick", s.handleProjectBranchCherryPick)
 	mux.HandleFunc("GET /api/projects/{name}/branch/rebase", s.handleProjectRebaseContext)
 	mux.HandleFunc("POST /api/projects/{name}/branch/rebase", s.handleProjectRebase)
 	mux.HandleFunc("POST /api/projects/{name}/branch/rebase/abort", s.handleProjectRebaseAbort)

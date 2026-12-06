@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { buildRoute, emptyRouteState, parseRoute } from './routes';
 
 describe('comments routes', () => {
-  it('restores a thread, project scope and inbox filters after a reload', () => {
-    const location = new URL('http://localhost:9092/comments?project=My+project&thread=thread-1&q=retry+logic&status=resolved&phase=awaiting_outcome&author=ada&kind=file&unread=true&review=true');
+  it('restores a thread, project scope and include/exclude inbox filters after a reload', () => {
+    const location = new URL('http://localhost:9092/comments?project=My+project&thread=thread-1&q=retry+logic&status=resolved%2C-closed&phase=awaiting_outcome&author=-ada&kind=file%2Cimage&projects=-API&unread=true&review=true');
     const route = parseRoute(location as unknown as Location);
-    expect(route).toMatchObject({ tab: 'comments', selectedPath: 'thread-1', scopeProject: 'My project', commentFilters: { q: 'retry logic', status: 'resolved', phase: 'awaiting_outcome', author: 'ada', kind: 'file', unread: true, review: true } });
+    expect(route).toMatchObject({ tab: 'comments', selectedPath: 'thread-1', scopeProject: 'My project', commentFilters: {
+      q: 'retry logic', status: { resolved: 'include', closed: 'exclude' }, phase: { awaiting_outcome: 'include' },
+      author: { ada: 'exclude' }, kind: { file: 'include', image: 'include' }, project: { API: 'exclude' }, unread: true, review: true,
+    } });
     expect(buildRoute(route)).toBe(location.pathname + location.search);
   });
 });

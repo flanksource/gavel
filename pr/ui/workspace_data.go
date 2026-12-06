@@ -17,7 +17,6 @@ import (
 	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/todos/native"
 	todoruntime "github.com/flanksource/gavel/todos/runtime"
-	"github.com/fsnotify/fsnotify"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -55,7 +54,7 @@ type workspaceData struct {
 	org                uuid.UUID
 	workers            sync.WaitGroup
 	ready              chan struct{}
-	watcher            *fsnotify.Watcher
+	configFiles        *configFileStamps
 	catalogFingerprint string
 	listenerError      string
 	configChanges      map[string]string

@@ -1,7 +1,7 @@
 import { useState, useMemo, useRef, useCallback, type ReactNode, type ComponentType } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { PRItem, PRDetail, PRComment, PRFileInfo, GavelResultsSummary, Project } from '../types';
-import { aggregateGavelShards, failedTestsLabel, timedOutNote, stateColor, reviewColor, severityIcon, extractCommentTitle, isDeploymentComment } from '../utils';
+import { aggregateGavelShards, failedTestsLabel, testDuration, timedOutNote, stateColor, reviewColor, severityIcon, extractCommentTitle, isDeploymentComment } from '../utils';
 import { PREVIEW_LIMIT, ShardLintFindings, ShardTestFailures } from './ShardFindings';
 import { newPRTodoFormKey } from './todos/prTodoDraft';
 import { PRLinkedTodos } from './PRLinkedTodos';
@@ -1045,6 +1045,16 @@ function buildMetricCards(
         tone: 'warn',
       });
     }
+    if ((results.duration ?? 0) > 0) {
+      cards.push({
+        href: href('tests'),
+        icon: UiClock,
+        label: 'Duration',
+        value: testDuration(results.duration!),
+        sub: 'total test time',
+        tone: 'neutral',
+      });
+    }
   }
 
   if (results.lintLinters > 0) {
@@ -1253,6 +1263,11 @@ function GavelShardRow({ results, pr }: { results: GavelResultsSummary; pr: PRIt
           : <UiChevronRight className="text-muted-foreground text-[12px] shrink-0" />}
         <span className="text-xs font-mono text-foreground truncate">{label}</span>
         <ShardSummaryBadges g={results} />
+        {(results.duration ?? 0) > 0 && (
+          <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-muted-foreground" title="Total test time">
+            <UiClock className="text-[12px]" />{testDuration(results.duration!)}
+          </span>
+        )}
       </Button>
       {open && (
         <div className="px-2 pb-3 pt-1">

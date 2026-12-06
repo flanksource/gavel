@@ -1,8 +1,6 @@
 ---
 name: pr-rebase
 description: Rebase a pull request's branch onto its base in a fresh worktree, resolve the conflicts, then force-push it — never a merge commit.
-model: claude
-effort: high
 budget:
   maxTurns: 40
   timeout: 30m
