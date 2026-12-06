@@ -99,10 +99,9 @@ func (s Store) SyncRepos(ctx context.Context, org uuid.UUID, installationID int6
 			if err := tx.Exec(`
 				INSERT INTO repos (org_id, name, source, github_repo_id, installation_id, default_branch)
 				VALUES (?, ?, 'github', ?, ?, ?)
-				ON CONFLICT (github_repo_id) WHERE github_repo_id IS NOT NULL DO UPDATE SET
+				ON CONFLICT (org_id, github_repo_id) WHERE github_repo_id IS NOT NULL DO UPDATE SET
 					name = EXCLUDED.name, installation_id = EXCLUDED.installation_id,
-					default_branch = EXCLUDED.default_branch, updated_at = now()
-				WHERE repos.org_id = EXCLUDED.org_id`,
+					default_branch = EXCLUDED.default_branch, updated_at = now()`,
 				org, repo.FullName, repo.ID, installationID, repo.DefaultBranch).Error; err != nil {
 				return fmt.Errorf("record repository %s: %w", repo.FullName, err)
 			}
@@ -111,7 +110,9 @@ func (s Store) SyncRepos(ctx context.Context, org uuid.UUID, installationID int6
 		if len(ids) > 0 {
 			gone = gone.Where("github_repo_id NOT IN ?", ids)
 		}
-		if err := gone.Session(&gorm.Session{}).
+		// A repository a sandbox run refers to, or a git connection also brings, is kept,
+		// without its installation.
+		if err := gone.Session(&gorm.Session{}).Where("connection_id IS NULL").
 			Where("NOT EXISTS (SELECT 1 FROM sandbox_runs WHERE sandbox_runs.repo_id = repos.id)").
 			Delete(&repoRow{}).Error; err != nil {
 			return fmt.Errorf("remove repositories the installation no longer grants: %w", err)
@@ -187,6 +188,32 @@ func (s Store) ReposByInstallation(ctx context.Context, org uuid.UUID) ([]Instal
 		last.Repos = append(last.Repos, row.Name)
 	}
 	return groups, nil
+}
+
+// SearchGroups is org's repositories grouped by the installation that grants them, each with
+// that installation's token, for the PR poller.
+func (s Store) SearchGroups(ctx context.Context, org uuid.UUID) ([]github.RepoGroup, error) {
+	byInstallation, err := s.ReposByInstallation(ctx, org)
+	if err != nil {
+		return nil, err
+	}
+	groups := make([]github.RepoGroup, 0, len(byInstallation))
+	for _, group := range byInstallation {
+		groups = append(groups, github.RepoGroup{
+			Name: fmt.Sprintf("GitHub App installation %d", group.Installation), Repos: group.Repos,
+			Token: s.InstallationTokenSource(group.Installation),
+		})
+	}
+	return groups, nil
+}
+
+// RepoToken mints a token for a repository from installationID, the installation recorded on
+// it; zero is a repository no installation grants any more.
+func (s Store) RepoToken(ctx context.Context, installationID int64) (string, error) {
+	if installationID == 0 {
+		return "", errors.New("no GitHub App installation grants the repository any more; link one that does")
+	}
+	return s.App.InstallationToken(ctx, installationID)
 }
 
 // InstallationTokenSource mints tokens for one installation, for github.Options.TokenSource.

@@ -7,9 +7,11 @@ import { RelativeTime } from './RelativeTime';
 
 // PRCommitList lists a PR's commits with each commit's diff loaded on expand —
 // the PR's Commits tab and the commits a merge lands.
-export function PRCommitList({ commits, repo, className, diffMaxHeightClassName }: {
+export function PRCommitList({ commits, repo, commitURL, className, diffMaxHeightClassName }: {
   commits: PRCommitInfo[];
   repo: string;
+  /** The page of a commit on the PR's host; without it, the commit's page on GitHub. */
+  commitURL?: (sha: string) => string;
   className?: string;
   diffMaxHeightClassName?: string;
 }) {
@@ -27,8 +29,8 @@ export function PRCommitList({ commits, repo, className, diffMaxHeightClassName 
     additions: commit.additions,
     deletions: commit.deletions,
     changedFiles: commit.changedFiles,
-    href: `https://github.com/${repo}/commit/${commit.oid}`,
-  })), [commits, repo]);
+    href: commitURL ? commitURL(commit.oid) : `https://github.com/${repo}/commit/${commit.oid}`,
+  })), [commits, repo, commitURL]);
 
   const loadDiff = useCallback(
     (commit: GitCommitItem) => queryClient.fetchQuery(prCommitDiffQuery(repo, commit.sha)),

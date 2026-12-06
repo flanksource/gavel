@@ -175,8 +175,9 @@ function PRActionDialog({ initialDraft, modalProps, submit }: HostedModalProps) 
           )}
           {pending.type === 'merge' && (
             <div className="space-y-2">
-              <SegmentedControl aria-label="Merge method" size="sm" value={pending.method} options={methods} onChange={chooseMethod} />
-              {!draft.azure && (
+              <SegmentedControl aria-label="Merge method" size="sm" value={pending.method}
+                options={draft.provider === 'gitlab' ? methods.filter(method => method.id !== 'rebase') : methods} onChange={chooseMethod} />
+              {draft.provider !== 'gitlab' && (
                 <Switch checked={pending.auto} disabled={busy} onChange={auto => setDraft({ ...draft, pending: { ...pending, auto } })}
                   label={<span className="inline-flex items-center gap-1.5 text-sm"><UiRocket className="text-xs" />Auto-merge</span>} />
               )}
@@ -232,7 +233,9 @@ function sendAction({ pending, repo, number, nodeId, headSha, url, comment, comm
   const method = 'POST';
   switch (pending.type) {
     case 'approve':
-      return mutationJSON({ url: '/api/prs/approve', method, body: { repo, number, nodeId, body: comment.trim() }, context: titles.approve });
+      // A pull request from a git connection (Azure DevOps) is approved by repo and number, without
+      // the GraphQL node ID a GitHub one needs.
+      return mutationJSON({ url: '/api/prs/approve', method, body: { repo, number, nodeId: nodeId || undefined, body: comment.trim() }, context: titles.approve });
     case 'update-branch':
       return mutationJSON({ url: '/api/prs/update-branch', method, body: { repo, number, nodeId, headSha: headSha || undefined }, context: 'Update pull request branch' });
     case 'merge': {
@@ -242,14 +245,15 @@ function sendAction({ pending, repo, number, nodeId, headSha, url, comment, comm
   }
 }
 
-function actionCopy({ pending, repo, number, base }: Draft) {
+function actionCopy({ pending, repo, number, base, provider }: Draft) {
   const ref = `${repo}#${number}`;
   switch (pending.type) {
     case 'merge':
       return {
         label: pending.auto ? 'Enable auto-merge' : 'Merge',
+        // Azure DevOps auto-completes a pull request once its branch policies pass.
         description: pending.auto
-          ? `Once all required checks pass, ${ref} merges: it ${effects[pending.method]} ${base}.`
+          ? `${provider === 'azuredevops' ? 'Once its branch policies pass' : 'Once all required checks pass'}, ${ref} merges: it ${effects[pending.method]} ${base}.`
           : `Merge ${ref}: it ${effects[pending.method]} ${base}. This cannot be undone.`,
       };
     case 'approve':

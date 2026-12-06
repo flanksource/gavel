@@ -34,11 +34,11 @@ describe('OrganizationSettings', () => {
     expect(elements.cardBox).toMatchObject({ width: '100%', maxWidth: 'none', height: '100%', maxHeight: 'none', boxShadow: 'none', borderRadius: 0 });
   });
 
-  it("adds gavel's model keys, usage and sandboxes sections to Clerk's", () => {
+  it("adds gavel's model keys, connections, usage and sandboxes sections to Clerk's", () => {
     render(<OrganizationSettings />);
     const pages = screen.getAllByTestId('organization-profile-page');
     expect(pages.map(page => [page.dataset.label, page.dataset.url])).toEqual([
-      ['Model keys', 'model-keys'], ['Usage and budgets', 'usage'], ['Sandboxes', 'sandboxes'],
+      ['Model keys', 'model-keys'], ['Connections', 'connections'], ['Usage and budgets', 'usage'], ['Sandboxes', 'sandboxes'],
     ]);
   });
 });

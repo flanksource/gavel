@@ -15,18 +15,23 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
+	"github.com/flanksource/commons-db/git"
 	commonssecret "github.com/flanksource/commons-db/secret"
+	commonshttp "github.com/flanksource/commons/http"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/commons/properties"
 	"github.com/flanksource/gavel/api"
 	"github.com/flanksource/gavel/budget"
 	gavelctx "github.com/flanksource/gavel/context"
+	"github.com/flanksource/gavel/forge"
 	"github.com/flanksource/gavel/github"
 	ghcache "github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/github/installations"
+	"github.com/flanksource/gavel/github/sharedaccount"
 	shared "github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/internal/telemetry"
 	"github.com/flanksource/gavel/missioncontrol"
@@ -127,6 +132,9 @@ type hostedStack struct {
 // hostedDashboard builds the handler --auth clerk serves: the Authenticator in front of
 // one dashboard Server per organization, and an org-less Server for page loads.
 func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, cache *ghcache.Store) (hostedStack, error) {
+	// Each organization reaches its repositories with its own credentials, never the host's
+	// connection files or local catalog.
+	useLocalConnections(false)
 	interval, err := time.ParseDuration(opts.Interval)
 	if err != nil {
 		return hostedStack{}, fmt.Errorf("invalid interval %q: %w", opts.Interval, err)
@@ -143,7 +151,14 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	}
 
 	var app *github.App
-	if opts.GitHubAppID != "" {
+	var account hostedGitHub
+	switch {
+	case opts.GitHubAuth == githubAuthGH:
+		if _, err := sharedaccount.GHToken(); err != nil {
+			return hostedStack{}, fmt.Errorf("--github-auth gh: %w", err)
+		}
+		account = sharedaccount.New(db, opts.GitHubRepos, sharedaccount.GHToken)
+	case opts.GitHubAppID != "":
 		id, err := opts.gitHubAppID()
 		if err != nil {
 			return hostedStack{}, fmt.Errorf("--github-app-id %q: %w", opts.GitHubAppID, err)
@@ -151,18 +166,16 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		if app, err = github.LoadApp(id, opts.GitHubAppSlug, opts.GitHubAppPrivateKey); err != nil {
 			return hostedStack{}, err
 		}
+		account = installations.Store{DB: db, App: app}
 	}
-	store := installations.Store{DB: db, App: app}
-	// Sandbox jobs and hosted todo workspaces read repositories from the pushed ones and
-	// from GitHub mirrors.
-	sources := &sandbox.Sources{DataDir: opts.DataDir}
+	sources, err := hostedSources(opts.DataDir, db, account)
+	if err != nil {
+		return hostedStack{}, err
+	}
 	// Before anything here runs git: a lock found now was left by a git killed with the
 	// previous serve, as the chart replaces serve only once the old one has stopped.
 	if err := sources.RemoveStaleLocks(); err != nil {
 		return hostedStack{}, err
-	}
-	if app != nil {
-		sources.Token = app.InstallationToken
 	}
 	blobs, err := verify.OpenGlobalStorage(ctx)
 	if err != nil {
@@ -178,10 +191,13 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	// Sandbox jobs authenticate with their run token; runs on substrate reach it through serve,
 	// as their run.
 	runs := &ui.RunsAPI{DB: db, TokenKey: runTokenKey(secret), Cache: cache, Sources: sources}
-	if app != nil {
-		runs.PRs = func(ctx context.Context, org uuid.UUID, url string) (provider.Client, int, error) {
-			return ui.OrganizationPRs(store.TokenSource(org), cache.ForOrg(org))(ctx, url)
+	runs.PRs = func(ctx context.Context, org uuid.UUID, url string) (provider.Client, int, error) {
+		var token func() (string, error)
+		if account != nil {
+			token = account.TokenSource(org)
 		}
+		return ui.OrganizationPRs(token, cache.ForOrg(org), ui.OrgConnections{DB: db, Scope: tenant.Scope{OrgID: org},
+			Options: git.ClientOptions{Defensive: true}})(ctx, url)
 	}
 	dispatcher, err := newSandboxDispatcher(ctx, opts, db, cache, secret, sources, runs.Handler())
 	if err != nil {
@@ -219,20 +235,27 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	}
 	measured := ui.MeasuredUsage{MissionControl: missionControl, View: opts.MissionControlOrgView}
 
+	// stop waits for the organizations' PR polls and repository syncs, which it never cancels
+	// partway through.
+	var orgWork sync.WaitGroup
 	orgs := ui.NewOrgServers(func(ctx context.Context, scope tenant.Scope) (*ui.Server, error) {
 		cfg, err := ui.LoadOrgSearchConfig(ctx, db, scope.OrgID)
 		if err != nil {
 			return nil, err
 		}
-		ghOpts := github.Options{TokenSource: githubNotConnected, Cache: cache.ForOrg(scope.OrgID)}
-		if app != nil {
-			ghOpts.TokenSource = store.TokenSource(scope.OrgID)
+		ghOpts := github.Options{TokenSource: githubNotConnected, Cache: cache.ForOrg(scope.OrgID),
+			RepoTokenSource: hostedRepoToken(db, account, scope)}
+		if account != nil {
+			ghOpts.TokenSource = account.TokenSource(scope.OrgID)
 		}
 		srv := ui.NewServer(gavelctx.New(ctx), interval, ghOpts, cfg)
 		srv.SetOrg(scope.OrgID, db)
 		srv.SetBlobStore(blobs)
 		srv.SetHostedMode(true)
 		srv.SetHostedWorkspaces(ui.HostedWorkspaces{DB: db, Sources: sources})
+		// Each org keeps its own git cache: a cache serves a commit it already holds without fetching
+		// it again, so a cache two orgs shared would let one read the other's repository.
+		srv.SetGitCache(&git.Cache{Root: filepath.Join(sources.DataDir, "git-cache", scope.OrgID.String())})
 		srv.SetFixtureSchemaProvider(func() (any, error) { return fixturesSchemaDocument() })
 		srv.SetMeasuredUsage(measured)
 		if dispatcher != nil {
@@ -245,10 +268,20 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		if err := srv.StartWorkspaceData(ctx, db); err != nil {
 			return nil, err
 		}
-		if app != nil {
-			ui.NewPoller(srv, orgPRSearch(srv, store, cache, scope.OrgID), interval).Start(ctx)
-			go syncReposEvery(ctx, store, scope.OrgID, repoSyncInterval)
-		}
+		srv.SetPRRemote(func(ctx context.Context, pr github.PRListItem) (*git.Repository, error) {
+			return forge.PullRequestRemote(ctx, db, scope, pr.URL, git.ClientOptions{Defensive: true})
+		})
+		poller := ui.NewPoller(srv, orgPRSearch(srv, account, cache, db, scope.OrgID), interval)
+		orgWork.Go(func() { poller.Run(ctx) })
+		changed := make(chan struct{}, 1)
+		srv.SetConnectionsChanged(func() {
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		})
+		sync := orgRepoSync(db, account, scope.OrgID)
+		orgWork.Go(func() { syncReposEvery(ctx, sync, srv, scope.OrgID, changed, repoSyncInterval) })
 		return srv, nil
 	}, orgIdleTTL)
 	// The platform dashboard reads across organizations, so it is served beside the
@@ -269,7 +302,7 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	mux := http.NewServeMux()
 	mux.Handle("/api/platform/", platformAPI.Handler())
 	if app != nil {
-		link := &ui.GitHubLink{App: app, Store: store, Clerk: backend, SecretKey: secret}
+		link := &ui.GitHubLink{App: app, Store: installations.Store{DB: db, App: app}, Clerk: backend, SecretKey: secret}
 		mux.Handle("/api/github/", link.Handler())
 	} else {
 		mux.Handle("/api/github/", ui.GitHubWithoutApp())
@@ -284,12 +317,21 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	stop := func() {
 		orgs.Close()
 		stopShell()
+		orgWork.Wait()
 	}
-	// CI jobs authenticate with their GitHub Actions OIDC token, not a Clerk session.
+	// CI jobs authenticate with their own credential, not a Clerk session: a GitHub Actions OIDC
+	// token, a GitLab CI ID token, or an Azure Pipelines job's access token. GitLab keys come only
+	// from public addresses.
+	gitlabKeys := api.NewJWKSCaches(&http.Client{Timeout: 10 * time.Second,
+		Transport: commonshttp.Defensive(commonshttp.DefensiveOptions{Public: true})(http.DefaultTransport)}, 10*time.Minute)
 	ciResults := &ui.CIResults{
-		DB:    db,
-		OIDC:  api.GitHubOIDCVerifier{Audience: opts.PublicURL, JWKS: api.NewJWKSCache(api.GitHubOIDCJWKSURL, &http.Client{Timeout: 10 * time.Second}, 10*time.Minute)},
-		Cache: cache,
+		DB:   db,
+		OIDC: api.GitHubOIDCVerifier{Audience: opts.PublicURL, JWKS: api.NewJWKSCache(api.GitHubOIDCJWKSURL, &http.Client{Timeout: 10 * time.Second}, 10*time.Minute)},
+		GitLab: api.GitLabOIDCVerifier{Audience: opts.PublicURL, JWKS: func(issuer string) *api.JWKSCache {
+			return gitlabKeys.For(strings.TrimRight(issuer, "/") + api.GitLabJWKSPath)
+		}},
+		ClientOptions: git.ClientOptions{Defensive: true},
+		Cache:         cache,
 	}
 	root := http.NewServeMux()
 	root.Handle("/api/ci/", ciResults.Handler())
@@ -311,12 +353,75 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	return hostedStack{handler: root, members: auth.Members, stop: stop, dispatcher: dispatcher}, nil
 }
 
+// hostedSources is where sandbox jobs and hosted todo workspaces read repositories from: the
+// pushed ones, and mirrors of the rest, fetched with the GitHub account's tokens or the
+// repository's own git connection, whose remote is reached only at public addresses since the
+// organization, not the operator, chose it. Mirrors named by GitHub repository id are removed.
+func hostedSources(dataDir string, db *gorm.DB, account hostedGitHub) (*sandbox.Sources, error) {
+	sources := &sandbox.Sources{DataDir: dataDir}
+	if account != nil {
+		sources.Token = account.RepoToken
+	}
+	sources.Connection = func(ctx context.Context, repo sandbox.Repo) (*git.Repository, error) {
+		return forge.Remote(ctx, db, tenant.Scope{OrgID: repo.Org}, *repo.ConnectionID, repo.RemoteURL, git.ClientOptions{Defensive: true})
+	}
+	if err := sources.RemoveGitHubIDMirrors(); err != nil {
+		return nil, err
+	}
+	return sources, nil
+}
+
+// hostedGitHub is how hosted orgs reach GitHub: their GitHub App installations
+// (installations.Store), or one gh CLI login every org shares (sharedaccount.Account).
+type hostedGitHub interface {
+	// TokenSource is org's token for its PR dashboard and runs.
+	TokenSource(org uuid.UUID) func() (string, error)
+	// RepoToken is a token for a repository recorded with installationID.
+	RepoToken(ctx context.Context, installationID int64) (string, error)
+	// SearchGroups is org's repositories, grouped by the token they are searched with.
+	SearchGroups(ctx context.Context, org uuid.UUID) ([]github.RepoGroup, error)
+	// SyncAll re-reads org's repositories from GitHub.
+	SyncAll(ctx context.Context, org uuid.UUID) error
+}
+
 // repoSyncInterval is how often an active organization's repositories are re-read from
-// its GitHub App installations.
+// GitHub.
 const repoSyncInterval = 10 * time.Minute
 
-// syncReposEvery re-reads org's installation repositories until ctx ends.
-func syncReposEvery(ctx context.Context, store installations.Store, org uuid.UUID, every time.Duration) {
+// repoSyncTimeout bounds one sync of an organization's repositories, which is also how long
+// stopping the organization's dashboard can wait for it.
+const repoSyncTimeout = 2 * time.Minute
+
+// orgRepoSync re-reads org's repositories: from the server's GitHub account, when it has one,
+// and from org's git connections, whose clients reach only public addresses since the
+// organization, not the operator, chose them.
+func orgRepoSync(db *gorm.DB, account hostedGitHub, org uuid.UUID) func(context.Context) error {
+	return func(ctx context.Context) error {
+		var errs []error
+		if account != nil {
+			errs = append(errs, account.SyncAll(ctx, org))
+		}
+		errs = append(errs, forge.SyncRepos(ctx, db, tenant.Scope{OrgID: org}, git.ClientOptions{Defensive: true}))
+		return errors.Join(errs...)
+	}
+}
+
+// syncReposEvery re-reads org's repositories with sync now, refreshing srv's PRs from them,
+// then whenever changed signals and every interval until ctx ends. A sync in flight when ctx
+// ends runs to completion rather than being cancelled partway through its queries.
+func syncReposEvery(ctx context.Context, sync func(context.Context) error, srv *ui.Server, org uuid.UUID, changed <-chan struct{}, every time.Duration) {
+	syncRepos := func() {
+		syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), repoSyncTimeout)
+		defer cancel()
+		if err := sync(syncCtx); err != nil {
+			logger.Warnf("sync the repositories of org %s: %v", org, err)
+		}
+	}
+	syncRepos()
+	select {
+	case srv.RefreshCh() <- struct{}{}:
+	default:
+	}
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -324,45 +429,83 @@ func syncReposEvery(ctx context.Context, store installations.Store, org uuid.UUI
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := store.SyncAll(ctx, org); err != nil && ctx.Err() == nil {
-				logger.Warnf("sync the repositories of org %s: %v", org, err)
-			}
+			syncRepos()
+		case <-changed:
+			syncRepos()
 		}
 	}
 }
 
-// orgPRSearch is an org's PR poller search: each installation's repositories, searched
-// with that installation's token, merged. An org without repositories has no PRs.
-func orgPRSearch(srv *ui.Server, store installations.Store, cache *ghcache.Store, org uuid.UUID) func(time.Time) (github.PRSearchResults, *github.RateLimit, error) {
+// connectionPRsTimeout bounds one listing of an org's pull requests from its git connections.
+const connectionPRsTimeout = 2 * time.Minute
+
+// orgPRSearch is an org's PR poller search: each group of its GitHub repositories, searched with
+// that group's token, then the open pull requests of the repositories its git connections bring,
+// each listed through its connection with public addresses only. The GitHub repositories only a
+// github.com connection brings are searched with that connection's token. An org without a GitHub
+// account or such connections searches no GitHub repositories, and one without repositories has
+// no PRs.
+func orgPRSearch(srv *ui.Server, account hostedGitHub, cache *ghcache.Store, db *gorm.DB, org uuid.UUID) func(time.Time) (github.PRSearchResults, *github.RateLimit, error) {
 	return func(since time.Time) (github.PRSearchResults, *github.RateLimit, error) {
-		groups, err := store.ReposByInstallation(context.Background(), org)
+		ctx, cancel := context.WithTimeout(context.Background(), connectionPRsTimeout)
+		defer cancel()
+		var groups []github.RepoGroup
+		if account != nil {
+			var err error
+			if groups, err = account.SearchGroups(ctx, org); err != nil {
+				return nil, nil, err
+			}
+		}
+		connectionGroups, err := forge.GitHubConnectionRepos(ctx, db, tenant.Scope{OrgID: org})
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("list the GitHub repositories of the organization's git connections: %w", err)
 		}
-		search := github.PRSearchOptions{State: "open", Since: since, Status: true, ShowAuthor: true}
-		if srv.ShowClosed() {
-			search.State = "all"
-			if since.IsZero() {
-				search.Since = time.Now().Add(-closedPRLookback)
-			}
+		for _, group := range connectionGroups {
+			token := group.Token
+			groups = append(groups, github.RepoGroup{Name: fmt.Sprintf("git connection %q", group.Connection), Repos: group.Repos,
+				Token: func() (string, error) { return token, nil }})
 		}
-		if !srv.IncludeBots() {
-			search.ExcludeAuthors = srv.KnownBots()
+		all, rateLimit, err := searchGitHubPRs(srv, groups, cache, org, since)
+		if err != nil {
+			return all, rateLimit, err
 		}
-		var all github.PRSearchResults
-		var rateLimit *github.RateLimit
-		for _, group := range groups {
-			search.Repos = group.Repos
-			opts := github.Options{TokenSource: store.InstallationTokenSource(group.Installation), Cache: cache.ForOrg(org)}
-			results, rl, err := github.SearchPRs(opts, search)
-			if err != nil {
-				return all, rl, fmt.Errorf("search the pull requests of installation %d: %w", group.Installation, err)
-			}
-			all = append(all, results...)
-			rateLimit = rl
+		listed, err := forge.PullRequests(ctx, db, tenant.Scope{OrgID: org}, git.ClientOptions{Defensive: true})
+		all = append(all, ui.ConnectionPRItems(listed)...)
+		if err != nil {
+			return all, rateLimit, fmt.Errorf("list the pull requests of the organization's git connections: %w", err)
 		}
 		return all, rateLimit, nil
 	}
+}
+
+// searchGitHubPRs searches each group of org's GitHub repositories with that group's token.
+func searchGitHubPRs(srv *ui.Server, groups []github.RepoGroup, cache *ghcache.Store, org uuid.UUID, since time.Time) (github.PRSearchResults, *github.RateLimit, error) {
+	if len(groups) == 0 {
+		return nil, nil, nil
+	}
+	search := github.PRSearchOptions{State: "open", Since: since, Status: true, ShowAuthor: true}
+	if srv.ShowClosed() {
+		search.State = "all"
+		if since.IsZero() {
+			search.Since = time.Now().Add(-closedPRLookback)
+		}
+	}
+	if !srv.IncludeBots() {
+		search.ExcludeAuthors = srv.KnownBots()
+	}
+	var all github.PRSearchResults
+	var rateLimit *github.RateLimit
+	for _, group := range groups {
+		search.Repos = group.Repos
+		opts := github.Options{TokenSource: group.Token, Cache: cache.ForOrg(org)}
+		results, rl, err := github.SearchPRs(opts, search)
+		if err != nil {
+			return all, rl, fmt.Errorf("search the pull requests of %s: %w", group.Name, err)
+		}
+		all = append(all, results...)
+		rateLimit = rl
+	}
+	return all, rateLimit, nil
 }
 
 // hostedPushServer is the git push server for --auth clerk: registered SSH keys only,
@@ -386,4 +529,23 @@ func runTokenKey(secret []byte) []byte {
 	mac := hmac.New(sha256.New, secret)
 	mac.Write([]byte("gavel-run-token"))
 	return mac.Sum(nil)
+}
+
+// hostedRepoToken is a hosted org's token for one of its GitHub repositories: the App
+// installation that grants it, else the git connection that brings it; "" for a repository it
+// holds neither way, which the org's own token answers for.
+func hostedRepoToken(db *gorm.DB, account hostedGitHub, scope tenant.Scope) func(string) (string, error) {
+	return func(repo string) (string, error) {
+		access, err := forge.GitHubRepo(context.Background(), db, scope, repo)
+		if err != nil {
+			return "", err
+		}
+		if access.InstallationID == 0 {
+			return access.ConnectionToken, nil
+		}
+		if account == nil {
+			return "", fmt.Errorf("a GitHub App installation grants %s, but this server has no GitHub App", repo)
+		}
+		return account.RepoToken(context.Background(), access.InstallationID)
+	}
 }

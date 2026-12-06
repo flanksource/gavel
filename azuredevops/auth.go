@@ -1,8 +1,9 @@
+// The az CLI login a local gavel reaches Azure DevOps with when no git connection or
+// AZURE_DEVOPS_EXT_PAT does: its access token, fetched again once it nears expiry.
 package azuredevops
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os/exec"
@@ -16,18 +17,16 @@ type accessToken struct {
 	Expires time.Time
 }
 
+// authenticator caches the az CLI login's access token until it nears expiry.
 type authenticator struct {
 	mu     sync.Mutex
-	pat    string
 	fetch  func(context.Context) (accessToken, error)
 	now    func() time.Time
 	cached accessToken
 }
 
-func (a *authenticator) authorization(ctx context.Context) (string, error) {
-	if a.pat != "" {
-		return "Basic " + base64.StdEncoding.EncodeToString([]byte(":"+a.pat)), nil
-	}
+// cliToken is the az CLI login's access token, fetched again once it nears expiry.
+func (a *authenticator) cliToken(ctx context.Context) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.fetch == nil || a.now == nil {
@@ -43,7 +42,7 @@ func (a *authenticator) authorization(ctx context.Context) (string, error) {
 		}
 		a.cached = token
 	}
-	return "Bearer " + a.cached.Token, nil
+	return a.cached.Token, nil
 }
 
 func cliAccessToken(ctx context.Context) (accessToken, error) {

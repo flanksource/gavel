@@ -161,12 +161,22 @@ func (s *Server) loadPRDetail(ctx context.Context, repo string, number int, fetc
 }
 
 // fetchPRDetail loads full PR metadata, workflow runs, and comments from
-// GitHub. Returns a prDetail with Error set on failure rather than an error
-// value so callers (handleDetail, export) can embed it directly.
+// GitHub, or for a listed PR a git connection brings, through that connection.
+// Returns a prDetail with Error set on failure rather than an error value so
+// callers (handleDetail, export) can embed it directly.
 func (s *Server) fetchPRDetail(ctx context.Context, repo string, number int, fetch prDetailFetch) prDetail {
 	emit := fetch.Emit
 	if emit == nil {
 		emit = func(string, any) {}
+	}
+	if listed, ok := s.connectionPR(repo, number); ok {
+		detail := s.fetchConnectionPRDetail(ctx, listed)
+		if detail.Error == "" {
+			emit("pr", prFrame(detail.PR, detail.Comments))
+			emit.emitRuns(detail.Runs, detail.RunsError)
+			emit.emitGavel(detail.GavelResults)
+		}
+		return detail
 	}
 	opts := s.ghOpts
 	opts.Repo = repo

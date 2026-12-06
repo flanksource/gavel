@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	captaincli "github.com/flanksource/captain/pkg/cli"
@@ -22,6 +23,7 @@ import (
 	rpchttp "github.com/flanksource/clicky/rpc/http"
 	"github.com/flanksource/clicky/sse"
 	clickytask "github.com/flanksource/clicky/task"
+	"github.com/flanksource/commons-db/git"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/blob"
 	gavelctx "github.com/flanksource/gavel/context"
@@ -163,12 +165,28 @@ type Server struct {
 
 	// org owns every row this Server reads and writes; uuid.Nil is the local
 	// org. orgDB holds an organization's settings. githubCache is the GitHub
-	// cache those rows live in; nil is the shared cache.
+	// cache those rows live in, the one its GitHub options name; nil is the
+	// shared cache.
 	org         uuid.UUID
 	orgDB       *gorm.DB
 	githubCache *cache.Store
 	// filters holds the callers' named filters (see filters.go).
 	filters *filters.Store
+	// catalogDB holds a local dashboard's encrypted connections; a hosted one's are in orgDB.
+	catalogDB *gorm.DB
+	// connectionsChanged, when set, is told the organization's connections changed.
+	connectionsChanged func()
+	// hiddenReposEdits counts edits of members' hidden repositories and owners, so a PR stream
+	// re-reads what its member hides only after one.
+	hiddenReposEdits atomic.Uint64
+	// connectionClientOptions, when set, configures the provider client a hosted organization's
+	// connection is tested with; unset, it reaches only public addresses (Defensive).
+	connectionClientOptions *git.ClientOptions
+	// prRemote, when set, reaches the repository of a listed pull request a git connection
+	// brings; without it such a pull request has no detail.
+	prRemote PRRemote
+	// gitCache, when set, reads the commits and patches of pull requests from git connections.
+	gitCache *git.Cache
 
 	// blobs is the storage: store from ~/.gavel.yaml; nil keeps attachments in
 	// attachmentsDir.
@@ -191,6 +209,20 @@ type Server struct {
 func (s *Server) SetOrg(org uuid.UUID, db *gorm.DB) {
 	s.org, s.orgDB, s.filters = org, db, filters.NewStore(db)
 }
+
+// SetConnectionsChanged has changed run after an admin creates, changes or deletes one of the
+// organization's connections, so the repositories they bring are re-read.
+func (s *Server) SetConnectionsChanged(changed func()) { s.connectionsChanged = changed }
+
+// SetConnectionClientOptions configures the provider client a hosted organization's connection is
+// tested with, in place of one that reaches only public addresses.
+func (s *Server) SetConnectionClientOptions(options git.ClientOptions) {
+	s.connectionClientOptions = &options
+}
+
+// SetConnectionCatalog keeps a local dashboard's encrypted connections in db. Call it before
+// serving.
+func (s *Server) SetConnectionCatalog(db *gorm.DB) { s.catalogDB = db }
 
 // SetHostedWorkspaces serves the organization's repositories as its todo workspaces.
 // Call it before serving.
@@ -274,6 +306,7 @@ func NewServer(ctx gavelctx.Context, interval time.Duration, ghOpts github.Optio
 		ctx:               ctx,
 		interval:          interval,
 		ghOpts:            ghOpts,
+		githubCache:       ghOpts.Cache,
 		config:            config,
 		refreshCh:         make(chan struct{}, 1),
 		detailCache:       NewDetailCache(),
@@ -557,8 +590,13 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/todos/changes", s.handleWorkspaceChanges)
 	mux.HandleFunc("GET /api/connections/storage", s.handleConnectionStorage)
-	for _, pattern := range []string{"GET /api/connections", "POST /api/connections", "GET /api/connections/{reference}", "PATCH /api/connections/{reference}", "DELETE /api/connections/{reference}", "POST /api/connections/{reference}/validate"} {
+	for _, pattern := range []string{"GET /api/connections", "POST /api/connections", "GET /api/connections/{reference}", "PATCH /api/connections/{reference}", "DELETE /api/connections/{reference}", "POST /api/connections/{reference}/validate",
+		"POST " + catalogBase + "/connection", "GET " + catalogBase + "/connection/{reference}", "PUT " + catalogBase + "/connection/{reference}", "DELETE " + catalogBase + "/connection/{reference}"} {
 		mux.HandleFunc(pattern, s.handleConnections)
+	}
+	for _, pattern := range []string{"GET " + catalogBase + "/connection", "GET " + catalogBase + "/connections/dashboard",
+		"POST " + catalogBase + "/connection/test", "POST " + catalogBase + "/connection/resolve", "POST " + catalogBase + "/connections/health"} {
+		mux.HandleFunc(pattern, s.handleConnectionCatalog)
 	}
 	if s.launchService != nil {
 		for _, path := range []string{"/api/launch", "/api/launch/", "/api/runs", "/api/runs/", "/api/workspace/"} {
@@ -1080,9 +1118,15 @@ func (s *Server) withSyncStatus(snap snapshot) snapshot {
 }
 
 func (s *Server) handleJSON(w http.ResponseWriter, r *http.Request) {
+	visibility, err := s.repoVisibility(r.Context(), tenant.FromContext(r.Context()))
+	if err != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, err)
+		return
+	}
 	s.mu.RLock()
 	data := s.snapshotLocked()
 	s.mu.RUnlock()
+	data = visibility.visible(data)
 	data = s.withUnread(data)
 	data = s.withSyncStatus(data)
 	data = withViewer(data, r)
@@ -1103,14 +1147,25 @@ var prStreamInterval = 2 * time.Second
 func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	wake, unsubscribe := s.updated.Subscribe()
 	defer unsubscribe()
+	// The member's hidden repositories are read once, then again only after an edit of them.
+	var visibility repoVisibility
+	var readAfter uint64
+	read := false
 	err := sse.ServeSnapshot(w, r, sse.SnapshotOptions{
 		Interval: prStreamInterval,
 		Wake:     wake,
-		Load: func(context.Context) (any, error) {
+		Load: func(ctx context.Context) (any, error) {
+			if edits := s.hiddenReposEdits.Load(); !read || edits != readAfter {
+				hidden, err := s.repoVisibility(ctx, tenant.FromContext(r.Context()))
+				if err != nil {
+					return nil, err
+				}
+				visibility, readAfter, read = hidden, edits, true
+			}
 			s.mu.RLock()
 			data := s.snapshotLocked()
 			s.mu.RUnlock()
-			return withViewer(s.withSyncStatus(s.withUnread(data)), r), nil
+			return withViewer(s.withSyncStatus(s.withUnread(visibility.visible(data))), r), nil
 		},
 	})
 	if err != nil {
@@ -1414,7 +1469,7 @@ func (s *Server) handleRepoFavicon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	store := cache.Shared()
+	store := s.cacheStore()
 	data, mime, hit, err := store.GetFavicon(homepage)
 	if err != nil {
 		logger.Warnf("favicon cache read %s: %v", homepage, err)

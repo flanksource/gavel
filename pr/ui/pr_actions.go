@@ -11,7 +11,6 @@ import (
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/pr/model"
-	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/projects"
 	"github.com/flanksource/gavel/todos/types"
 )
@@ -33,6 +32,12 @@ type prActionRequest struct {
 // endpoint. It writes the error response itself and returns ok=false when the
 // request is malformed, so callers can `if !ok { return }`.
 func decodePRAction(w http.ResponseWriter, r *http.Request) (prActionRequest, bool) {
+	body, ok := decodePRActionBody(w, r)
+	return body, ok && requireNodeID(w, body)
+}
+
+// decodePRActionBody decodes a PR action's request, which a GitHub action also needs a node ID in.
+func decodePRActionBody(w http.ResponseWriter, r *http.Request) (prActionRequest, bool) {
 	var body prActionRequest
 	if r.Method != http.MethodPost {
 		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
@@ -42,11 +47,16 @@ func decodePRAction(w http.ResponseWriter, r *http.Request) (prActionRequest, bo
 		http.Error(w, `{"error":"invalid json"}`, http.StatusBadRequest)
 		return body, false
 	}
+	return body, true
+}
+
+// requireNodeID refuses a GitHub PR action without the GraphQL node ID it acts on.
+func requireNodeID(w http.ResponseWriter, body prActionRequest) bool {
 	if strings.TrimSpace(body.NodeID) == "" {
 		http.Error(w, `{"error":"nodeId is required"}`, http.StatusBadRequest)
-		return body, false
+		return false
 	}
-	return body, true
+	return true
 }
 
 // afterPRAction drops the stale cached detail for the PR and requests an
@@ -92,6 +102,10 @@ func (s *Server) handlePRMerge(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err)
 		return
 	}
+	if listed, ok := s.connectionPRAt(body.URL); ok {
+		s.mergeConnectionPR(w, r, listed, body.MergeInput)
+		return
+	}
 	link, err := types.PRFromURL(body.URL)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err)
@@ -106,7 +120,7 @@ func (s *Server) handlePRMerge(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err)
 		return
 	}
-	client, number, err := provider.ResolveURL(provider.Options{WorkDir: s.ghOpts.WorkDir, Token: s.ghOpts.Token}, link.URL)
+	client, number, err := s.linkedPRClient(r.Context(), link.URL)
 	if err == nil {
 		err = client.MergePR(r.Context(), number, body.MergeInput)
 	}
@@ -136,8 +150,15 @@ func (s *Server) handlePRMerge(w http.ResponseWriter, r *http.Request) {
 
 // handlePRApprove submits an APPROVE review on the PR with an optional comment.
 func (s *Server) handlePRApprove(w http.ResponseWriter, r *http.Request) {
-	body, ok := decodePRAction(w, r)
+	body, ok := decodePRActionBody(w, r)
 	if !ok {
+		return
+	}
+	if listed, ok := s.connectionPR(body.Repo, body.Number); ok {
+		s.approveConnectionPR(w, r, listed, body.Body)
+		return
+	}
+	if !requireNodeID(w, body) {
 		return
 	}
 	opts := s.ghOpts

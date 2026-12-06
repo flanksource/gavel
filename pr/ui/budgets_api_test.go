@@ -9,14 +9,17 @@ import (
 	"testing"
 
 	"github.com/flanksource/gavel/budget"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestAdminsSetAndRemoveBudgetsEveryMemberSees(t *testing.T) {
 	h := newHostedRuns(t, nil)
+	running := uuid.New()
 	require.NoError(t, h.db.Exec(`INSERT INTO sandbox_runs (id, org_id, kind, status, backend, cpu_millicores, memory_bytes, started_at)
-		VALUES (gen_random_uuid(), ?, 'agent', 'running', 'substrate', 2000, ?, now())`, h.org, int64(4<<30)).Error)
+		VALUES (?, ?, 'agent', 'running', 'substrate', 2000, ?, now())`, running, h.org, int64(4<<30)).Error)
+	endWhenDone(t, h.db, running)
 
 	status, set := hostedCall(t, h.base, http.MethodPut, "/api/budgets/cpu/concurrent", h.ada, "org:admin", map[string]any{"amount": 8})
 	require.Equal(t, http.StatusOK, status, set)

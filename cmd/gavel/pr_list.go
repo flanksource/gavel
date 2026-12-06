@@ -15,6 +15,7 @@ import (
 	captaincli "github.com/flanksource/captain/pkg/cli"
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
+	"github.com/flanksource/commons-db/git"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/filters"
 	"github.com/flanksource/gavel/github"
@@ -133,7 +134,14 @@ func bindUIListener(host string, requested int) (int, net.Listener, error) {
 	return requested, l, nil
 }
 
+// resolveRepoArg is the repository a command argument names: a GitHub owner/name, or the URL of an
+// Azure DevOps or GitLab repository, which the search config names it by.
 func resolveRepoArg(arg string) (string, error) {
+	if _, connectionRepos, err := splitConnectionRepos(context.Background(), []string{arg}); err != nil {
+		return "", err
+	} else if len(connectionRepos) == 1 {
+		return arg, nil
+	}
 	if strings.HasPrefix(arg, "https://") || strings.HasPrefix(arg, "http://") || strings.HasPrefix(arg, "github.com/") {
 		return github.ParseRepoURL(arg)
 	}
@@ -378,6 +386,10 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 	if err != nil {
 		return err
 	}
+	if tracker != nil {
+		// No scan starts once the dashboard exits, and one running finishes first.
+		defer tracker.Close()
+	}
 	if opts.retention && runtime.DB != nil {
 		if err := startRetention(ctx, runtime.DB, ghcache.Shared(), ""); err != nil {
 			return err
@@ -396,6 +408,12 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 	srv.SetBlobStore(blobs)
 	if filterStore != nil {
 		srv.SetFilterStore(filterStore)
+	}
+	// The catalog lives in the migrated database `gavel serve` opens; `pr list --ui` doesn't
+	// migrate, so its database may predate the catalog.
+	if databaseMode == serveDatabaseWithMigrations && runtime.DB != nil {
+		srv.SetConnectionCatalog(runtime.DB)
+		useConnectionCatalog(runtime.DB)
 	}
 	srv.SetFixtureSchemaProvider(func() (any, error) {
 		return fixturesSchemaDocument()
@@ -448,6 +466,12 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 		if err != nil {
 			return github.PRSearchResults{}, nil, err
 		}
+		// Azure DevOps and GitLab repositories named by URL are listed through their
+		// connections; a config naming only those searches no GitHub repositories.
+		var connectionRepos []connectionRepo
+		if cfg.Repos, connectionRepos, err = splitConnectionRepos(ctx, cfg.Repos); err != nil {
+			return github.PRSearchResults{}, nil, err
+		}
 		so = scopePRSearch(so, cfg, hiddenOrgs)
 		so.ShowAuthor = true
 		// Drop known bots at the source unless the user asked to see them via
@@ -456,7 +480,7 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 		if !srv.IncludeBots() {
 			so.ExcludeAuthors = srv.KnownBots()
 		}
-		return github.SearchPRs(ghOpts, so)
+		return searchConfiguredPRs(ctx, ghOpts, so, connectionRepos)
 	}
 
 	if runtime.IngestStats != nil {
@@ -469,6 +493,12 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 	}
 	if err := startGitChangeFeed(ctx, srv, tracker, runtime.DB); err != nil {
 		return err
+	}
+	srv.SetPRRemote(localPRRemote)
+	if cacheDir, err := os.UserCacheDir(); err == nil {
+		srv.SetGitCache(&git.Cache{Root: filepath.Join(cacheDir, "gavel", "git-cache")})
+	} else {
+		logger.Warnf("no git cache for the commits and patches of Azure DevOps pull requests: %v", err)
 	}
 	poller := ui.NewPoller(srv, searchFn, interval)
 	poller.Start(ctx)

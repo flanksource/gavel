@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -19,14 +20,17 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/flanksource/captain/pkg/substrate"
 	"github.com/flanksource/captain/pkg/substrate/substratetest"
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
+	"github.com/flanksource/commons-db/models"
 	"github.com/flanksource/commons-db/secret"
 	"github.com/flanksource/gavel/api/clerktest"
+	"github.com/flanksource/gavel/connections"
 	"github.com/flanksource/gavel/github"
 	ghcache "github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/github/githubtest"
@@ -35,7 +39,9 @@ import (
 	"github.com/flanksource/gavel/missioncontrol/missioncontroltest"
 	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/pr/ui"
+	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/sshkeys"
+	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/mission-control-sdk/go/clientapi"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -92,6 +98,7 @@ func newHostedFixture(t *testing.T, configure ...func(*DashboardOptions)) hosted
 		change(&opts)
 	}
 	require.NoError(t, opts.Validate())
+	t.Cleanup(func() { useLocalConnections(true) })
 	stack, err := hostedDashboard(t.Context(), opts, opened.Gorm(), cache)
 	require.NoError(t, err)
 	t.Cleanup(stack.stop)
@@ -400,6 +407,341 @@ func TestHostedGitHub(t *testing.T) {
 	assert.True(t, searched, "searched with the installation's token: %+v", gh.Searches())
 }
 
+func TestHostedGitHubThroughTheGHCLI(t *testing.T) {
+	gh := githubtest.New(t)
+	bin := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n[ \"$1 $2\" = 'auth token' ] && echo gho_cli\n"), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	gh.GrantUserRepos("gho_cli", github.InstallationRepo{ID: 1, FullName: "acme/api", DefaultBranch: "main"},
+		github.InstallationRepo{ID: 2, FullName: "acme/web", DefaultBranch: "main"})
+	gh.AddPullRequest(githubtest.PullRequest{Repo: "acme/api", Number: 7, Title: "Add login", Author: "ada"})
+	gh.AddPullRequest(githubtest.PullRequest{Repo: "acme/web", Number: 8, Title: "Not served", Author: "ada"})
+	f := newHostedFixture(t, func(o *DashboardOptions) { o.GitHubAuth, o.GitHubRepos = githubAuthGH, []string{"acme/api"} })
+
+	cookie := "__session=" + f.clerk.SessionToken(hostedPublicURL, time.Now().Add(time.Hour))
+	call := func(method, path string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(method, f.server.URL+path, nil)
+		require.NoError(t, err)
+		req.Header.Set("Cookie", cookie)
+		req.Header.Set("Origin", hostedPublicURL)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		t.Cleanup(func() { resp.Body.Close() })
+		return resp
+	}
+
+	var snapshot struct {
+		PRs []struct {
+			Repo   string
+			Number int
+		} `json:"prs"`
+	}
+	require.Eventually(t, func() bool {
+		resp := call(http.MethodGet, "/api/prs")
+		return json.NewDecoder(resp.Body).Decode(&snapshot) == nil && len(snapshot.PRs) == 1
+	}, 10*time.Second, 50*time.Millisecond, "the org's poller fetches the named repository's PRs without any installation")
+	assert.Equal(t, "acme/api", snapshot.PRs[0].Repo)
+	assert.Equal(t, 7, snapshot.PRs[0].Number)
+
+	for _, search := range gh.Searches() {
+		assert.Equal(t, "gho_cli", search.Token, "searched with the gh CLI's login")
+		assert.NotContains(t, search.Query, "acme/web", "only the named repositories are searched")
+	}
+	var held []string
+	require.NoError(t, f.db.Gorm().Raw(`SELECT name FROM repos WHERE source = 'github' AND installation_id IS NULL`).Scan(&held).Error)
+	assert.Equal(t, []string{"acme/api"}, held, "the org holds the named repository for sandbox runs and todos")
+
+	install := call(http.MethodPost, "/api/github/install")
+	assert.Equal(t, http.StatusServiceUnavailable, install.StatusCode, "there is no App to install")
+	var refused struct{ Code string }
+	require.NoError(t, json.NewDecoder(install.Body).Decode(&refused))
+	assert.Equal(t, "github_app_not_configured", refused.Code, "the dashboard says the gavel has no GitHub App")
+}
+
+func TestAHostedOrgSyncsASavedConnectionThroughPublicAddressesOnly(t *testing.T) {
+	logged := logtest.Capture(t)
+	f := newHostedFixture(t)
+	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
+	t.Setenv("GAVEL_SECRET_KEY", f.opts.secretKey)
+	var reached atomic.Int64
+	gitlab := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached.Add(1)
+		_, _ = w.Write([]byte("[]"))
+	}))
+	t.Cleanup(gitlab.Close)
+
+	body := `{"name":"acme-gitlab","type":"gitlab","url":"` + gitlab.URL + `","password":"glpat","properties":{"group":"acme"}}`
+	req, err := http.NewRequest(http.MethodPost, f.server.URL+"/api/connections", strings.NewReader(body))
+	require.NoError(t, err)
+	req.Header.Set("Cookie", "__session="+f.clerk.SessionToken(hostedPublicURL, time.Now().Add(time.Hour)))
+	req.Header.Set("Origin", hostedPublicURL)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, readAll(t, resp))
+	require.NoError(t, resp.Body.Close())
+
+	assert.Eventually(t, func() bool {
+		lines := logged.String()
+		return strings.Contains(lines, `list the repositories of connection "acme-gitlab"`) && strings.Contains(lines, "refuses localhost address 127.0.0.1")
+	}, 10*time.Second, 20*time.Millisecond, "saving the connection syncs it, refusing an address that isn't public: %s", logged.String())
+	assert.Zero(t, reached.Load(), "nothing reached the loopback API")
+}
+
+func TestAHostedOrgListsThePullRequestsOfGitHubRepositoriesItsConnectionsBringWithTheirTokens(t *testing.T) {
+	gh := githubtest.New(t)
+	gh.AddPullRequest(githubtest.PullRequest{Repo: "acme/api", Number: 7, Title: "Add login", Author: "ada"})
+	f := newHostedFixture(t)
+	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
+	t.Setenv("GAVEL_SECRET_KEY", f.opts.secretKey)
+	call := func(method, path string) string {
+		t.Helper()
+		req, err := http.NewRequest(method, f.server.URL+path, nil)
+		require.NoError(t, err)
+		req.Header.Set("Cookie", "__session="+f.clerk.SessionToken(hostedPublicURL, time.Now().Add(time.Hour)))
+		req.Header.Set("Origin", hostedPublicURL)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		data := readAll(t, resp)
+		require.NoError(t, resp.Body.Close())
+		require.Less(t, resp.StatusCode, 300, data)
+		return data
+	}
+	// The org's dashboard starts before its connection exists, so no sync lists the
+	// connection's repositories from github.com; the test records the one it brings.
+	call(http.MethodGet, "/api/prs")
+	var org struct{ ID uuid.UUID }
+	require.NoError(t, f.db.Gorm().Raw(`SELECT id FROM orgs WHERE clerk_org_id = 'org_a'`).Scan(&org).Error)
+	store, closeStore, err := connections.OpenStore(t.Context(), connections.Options{DB: f.db.Gorm(), Scope: tenant.Scope{OrgID: org.ID}})
+	require.NoError(t, err)
+	saved, err := store.SaveConnection(t.Context(), &models.Connection{Name: "acme-gh", Type: models.ConnectionTypeGithub, Password: "ghp_acme",
+		Properties: map[string]string{"organization": "acme"}})
+	require.NoError(t, err)
+	require.NoError(t, closeStore())
+	require.NoError(t, f.db.Gorm().Exec(`INSERT INTO repos (org_id, name, source, github_repo_id, connection_id, provider_repo_id, remote_url, default_branch)
+		VALUES (?, 'acme/api', 'github', 101, ?, '101', 'https://github.com/acme/api.git', 'main')`, org.ID, saved.ID).Error)
+	call(http.MethodPost, "/api/prs/refresh")
+
+	assert.Eventually(t, func() bool {
+		var listed struct {
+			PRs []github.PRListItem `json:"prs"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(call(http.MethodGet, "/api/prs")), &listed))
+		return len(listed.PRs) == 1 && listed.PRs[0].Repo == "acme/api" && listed.PRs[0].Number == 7
+	}, 10*time.Second, 50*time.Millisecond, "the org's poller lists the connection's repository's pull request")
+	var tokens []string
+	for _, search := range gh.Searches() {
+		if strings.Contains(search.Query, "repo:acme/api") {
+			tokens = append(tokens, search.Token)
+		}
+	}
+	require.NotEmpty(t, tokens)
+	assert.Equal(t, "ghp_acme", tokens[len(tokens)-1], "searched with the connection's token")
+}
+
+func TestAHostedOrgReachesEachGitHubRepositoryWithItsOwnToken(t *testing.T) {
+	f := newHostedFixture(t)
+	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
+	t.Setenv("GAVEL_SECRET_KEY", f.opts.secretKey)
+	db := f.db.Gorm()
+	org := uuid.New()
+	require.NoError(t, db.Exec(`INSERT INTO orgs (id, issuer, clerk_org_id, name) VALUES (?, 'https://clerk.example', ?, 'Acme')`, org, org.String()).Error)
+	scope := tenant.Scope{OrgID: org}
+	store, closeStore, err := connections.OpenStore(t.Context(), connections.Options{DB: db, Scope: scope})
+	require.NoError(t, err)
+	saved, err := store.SaveConnection(t.Context(), &models.Connection{Name: "acme-gh", Type: models.ConnectionTypeGithub, Password: "ghp_acme",
+		Properties: map[string]string{"organization": "acme"}})
+	require.NoError(t, err)
+	require.NoError(t, closeStore())
+	require.NoError(t, db.Exec(`INSERT INTO github_installations (id, org_id, account_login, account_type) VALUES (42, ?, 'acme', 'Organization')`, org).Error)
+	require.NoError(t, db.Exec(`INSERT INTO repos (org_id, name, source, github_repo_id, connection_id, provider_repo_id) VALUES (?, 'acme/api', 'github', 101, ?, '101')`, org, saved.ID).Error)
+	require.NoError(t, db.Exec(`INSERT INTO repos (org_id, name, source, github_repo_id, installation_id) VALUES (?, 'acme/web', 'github', 102, 42)`, org).Error)
+
+	token := hostedRepoToken(db, nil, scope)
+	got, err := token("acme/api")
+	require.NoError(t, err)
+	assert.Equal(t, "ghp_acme", got, "a repository only the connection brings")
+	got, err = token("acme/unknown")
+	require.NoError(t, err)
+	assert.Empty(t, got, "the organization's own token answers for a repository it doesn't hold")
+	_, err = token("acme/web")
+	require.EqualError(t, err, "a GitHub App installation grants acme/web, but this server has no GitHub App")
+
+	installed := hostedRepoToken(db, fakeInstallations{42: "ghs_web"}, scope)
+	got, err = installed("acme/web")
+	require.NoError(t, err)
+	assert.Equal(t, "ghs_web", got, "the installation that grants the repository, not the organization's first")
+}
+
+// fakeInstallations is a GitHub account minting a fixed token per installation.
+type fakeInstallations map[int64]string
+
+func (f fakeInstallations) TokenSource(uuid.UUID) func() (string, error) {
+	return func() (string, error) { return "org-token", nil }
+}
+func (f fakeInstallations) RepoToken(_ context.Context, installation int64) (string, error) {
+	return f[installation], nil
+}
+func (f fakeInstallations) SearchGroups(context.Context, uuid.UUID) ([]github.RepoGroup, error) {
+	return nil, nil
+}
+func (f fakeInstallations) SyncAll(context.Context, uuid.UUID) error { return nil }
+
+func TestAHostedOrgWithoutTheGitHubAppListsItsAzurePullRequestsThroughPublicAddressesOnly(t *testing.T) {
+	logged := logtest.Capture(t)
+	f := newHostedFixture(t)
+	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
+	t.Setenv("GAVEL_SECRET_KEY", f.opts.secretKey)
+	var reached atomic.Int64
+	azure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached.Add(1)
+		_, _ = w.Write([]byte(`{"value":[]}`))
+	}))
+	t.Cleanup(azure.Close)
+	call := func(method, path, body string) string {
+		t.Helper()
+		req, err := http.NewRequest(method, f.server.URL+path, strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Cookie", "__session="+f.clerk.SessionToken(hostedPublicURL, time.Now().Add(time.Hour)))
+		req.Header.Set("Origin", hostedPublicURL)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		data := readAll(t, resp)
+		require.NoError(t, resp.Body.Close())
+		require.Less(t, resp.StatusCode, 300, data)
+		return data
+	}
+
+	call(http.MethodPost, "/api/connections", `{"name":"acme-azure","type":"azure_devops","url":"`+azure.URL+`/acme","password":"azure-pat"}`)
+	var org, connection struct{ ID uuid.UUID }
+	require.NoError(t, f.db.Gorm().Raw(`SELECT id FROM orgs WHERE clerk_org_id = 'org_a'`).Scan(&org).Error)
+	require.NoError(t, f.db.Gorm().Raw(`SELECT id FROM connections WHERE org_id = ? AND name = 'acme-azure'`, org.ID).Scan(&connection).Error)
+	require.NoError(t, f.db.Gorm().Exec(`INSERT INTO repos (org_id, name, source, connection_id, remote_url, provider_repo_id, default_branch)
+		VALUES (?, 'Platform/rules', 'azure_devops', ?, ?, 'rules-id', 'main')`, org.ID, connection.ID, azure.URL+"/acme/Platform/_git/rules").Error)
+	call(http.MethodPost, "/api/prs/refresh", "")
+
+	assert.Eventually(t, func() bool {
+		var listed struct{ Error string }
+		require.NoError(t, json.Unmarshal([]byte(call(http.MethodGet, "/api/prs", "")), &listed))
+		return strings.Contains(listed.Error, "list the pull requests of Platform/rules") && strings.Contains(listed.Error, "refuses localhost address 127.0.0.1")
+	}, 10*time.Second, 50*time.Millisecond, "the org's poller lists the repository's pull requests, refusing an address that isn't public: %s", logged.String())
+	assert.Zero(t, reached.Load(), "nothing reached the loopback API")
+}
+
+func TestHostedSourcesDropGitHubIDMirrorsAndReachConnectionsDefensively(t *testing.T) {
+	dataDir := t.TempDir()
+	byGitHubID := filepath.Join(dataDir, "mirrors", uuid.NewString(), "42.git")
+	require.NoError(t, os.MkdirAll(filepath.Join(byGitHubID, "objects"), 0o755))
+	f := newHostedFixture(t, func(o *DashboardOptions) { o.DataDir = dataDir })
+	assert.NoDirExists(t, byGitHubID, "a mirror named by GitHub repository id is mirrored again under its repository")
+
+	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
+	t.Setenv("GAVEL_SECRET_KEY", f.opts.secretKey)
+	org := uuid.New()
+	require.NoError(t, f.db.Gorm().Exec(`INSERT INTO orgs (id, issuer, clerk_org_id, name) VALUES (?, 'https://clerk.example', ?, 'Acme')`, org, org.String()).Error)
+	store, closeStore, err := connections.OpenStore(t.Context(), connections.Options{DB: f.db.Gorm(), Scope: tenant.Scope{OrgID: org}})
+	require.NoError(t, err)
+	remote := "https://127.0.0.1:9/acme/app.git"
+	saved, err := store.SaveConnection(t.Context(), &models.Connection{Name: "app", Type: models.ConnectionTypeGit, URL: remote, Password: "secret"})
+	require.NoError(t, err)
+	require.NoError(t, closeStore())
+
+	sources, err := hostedSources(dataDir, f.db.Gorm(), nil)
+	require.NoError(t, err)
+	_, err = sources.Bundle(t.Context(), sandbox.Repo{ID: uuid.New(), Org: org, Source: "git", Name: "acme/app", ConnectionID: &saved.ID, RemoteURL: remote},
+		"refs/heads/main", io.Discard)
+	require.ErrorContains(t, err, "refuses localhost address 127.0.0.1", "a connection's remote is reached only at a public address")
+}
+
+func TestStoppingTheHostedStackLetsARepositorySyncFinish(t *testing.T) {
+	gh := githubtest.New(t)
+	f := newHostedFixture(t, func(o *DashboardOptions) {
+		o.GitHubAppID, o.GitHubAppSlug, o.GitHubAppPrivateKey = strconv.Itoa(githubtest.AppID), "gavel-test", gh.KeyPath
+	})
+	// The org's first repository sync waits on this lock.
+	lock := f.db.Gorm().Begin()
+	require.NoError(t, lock.Exec(`LOCK TABLE github_installations IN ACCESS EXCLUSIVE MODE`).Error)
+	t.Cleanup(func() { lock.Rollback() })
+
+	req, err := http.NewRequest(http.MethodGet, f.server.URL+"/api/prs", nil)
+	require.NoError(t, err)
+	req.Header.Set("Cookie", "__session="+f.clerk.SessionToken(hostedPublicURL, time.Now().Add(time.Hour)))
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, readAll(t, resp))
+	require.NoError(t, resp.Body.Close())
+	require.Eventually(t, func() bool {
+		var waiting int
+		require.NoError(t, f.db.Gorm().Raw(`SELECT count(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid()
+			AND wait_event_type = 'Lock' AND query LIKE '%SELECT id FROM github_installations WHERE org_id%'`).Scan(&waiting).Error)
+		return waiting > 0
+	}, 10*time.Second, 20*time.Millisecond, "the org's repository sync reads its installations")
+
+	stopped := make(chan struct{})
+	go func() {
+		f.stack.stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+		t.Fatal("stopping returned while the org's repository sync was still in flight")
+	case <-time.After(300 * time.Millisecond):
+	}
+	require.NoError(t, lock.Commit().Error)
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		t.Fatal("stopping never returned after the org's repository sync could finish")
+	}
+}
+
+func TestStoppingTheHostedStackLetsAPRPollFinish(t *testing.T) {
+	gh := githubtest.New(t)
+	bin := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n[ \"$1 $2\" = 'auth token' ] && echo gho_cli\n"), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	gh.GrantUserRepos("gho_cli", github.InstallationRepo{ID: 1, FullName: "acme/api", DefaultBranch: "main"})
+	gh.AddPullRequest(githubtest.PullRequest{Repo: "acme/api", Number: 7, Title: "Add login", Author: "ada"})
+	f := newHostedFixture(t, func(o *DashboardOptions) { o.GitHubAuth, o.GitHubRepos = githubAuthGH, []string{"acme/api"} })
+	// The org's poller indexes the PR it finds; indexing it waits on this lock.
+	lock := f.db.Gorm().Begin()
+	require.NoError(t, lock.Exec(`LOCK TABLE pull_requests IN SHARE MODE`).Error)
+	t.Cleanup(func() { lock.Rollback() })
+
+	req, err := http.NewRequest(http.MethodGet, f.server.URL+"/api/prs", nil)
+	require.NoError(t, err)
+	req.Header.Set("Cookie", "__session="+f.clerk.SessionToken(hostedPublicURL, time.Now().Add(time.Hour)))
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, readAll(t, resp))
+	require.NoError(t, resp.Body.Close())
+	require.Eventually(t, func() bool {
+		var waiting int
+		require.NoError(t, f.db.Gorm().Raw(`SELECT count(*) FROM pg_stat_activity WHERE pid <> pg_backend_pid()
+			AND wait_event_type = 'Lock' AND query LIKE '%INSERT INTO "pull_requests"%'`).Scan(&waiting).Error)
+		return waiting > 0
+	}, 10*time.Second, 20*time.Millisecond, "the org's poller indexes the PR it found")
+
+	stopped := make(chan struct{})
+	go func() {
+		f.stack.stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+		t.Fatal("stopping returned while the org's PR poll was still in flight")
+	case <-time.After(300 * time.Millisecond):
+	}
+	require.NoError(t, lock.Commit().Error)
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		t.Fatal("stopping never returned after the org's PR poll could finish")
+	}
+}
+
 func readAll(t *testing.T, resp *http.Response) string {
 	t.Helper()
 	data, err := io.ReadAll(resp.Body)
@@ -420,7 +762,8 @@ func TestHostedDashboardRefusesAnIncompleteStorageConfig(t *testing.T) {
 
 func TestHostedDashboardRemovesTheLocksOfGitsKilledWithTheLastServe(t *testing.T) {
 	dataDir := t.TempDir()
-	lock := filepath.Join(dataDir, "mirrors", uuid.NewString(), "1.git", "packed-refs.lock")
+	// A mirror is named by its repository's ID; one named by a GitHub repository ID is removed whole.
+	lock := filepath.Join(dataDir, "mirrors", uuid.NewString(), uuid.NewString()+".git", "packed-refs.lock")
 	require.NoError(t, os.MkdirAll(filepath.Dir(lock), 0o755))
 	require.NoError(t, os.WriteFile(lock, nil, 0o644))
 
@@ -457,6 +800,7 @@ func TestHostedDashboardServesTheCredentialFetchWithoutClerk(t *testing.T) {
 		body, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, string(body)
 	}
+	logged := logtest.Capture(t)
 	substrate := newHostedFixture(t, func(o *DashboardOptions) {
 		o.Sandbox, o.SubstrateTemplate = "substrate", "gavel-runner"
 		o.SubstrateEnvAPI, o.SubstrateControl = "ate-env-api.example:443", "substrate-api.example:443"
@@ -465,6 +809,10 @@ func TestHostedDashboardServesTheCredentialFetchWithoutClerk(t *testing.T) {
 	status, body := fetch(substrate)
 	assert.Equal(t, http.StatusUnauthorized, status)
 	assert.Contains(t, body, "credential provider's token", "answered by the credential fetch, not the Clerk middleware")
+	// The substrate the fixture names does not exist, so the sweep the server starts with fails.
+	assert.Eventually(t, func() bool {
+		return strings.Contains(logged.String(), "sweep the sandbox environments runs left behind: list the actors of atespace")
+	}, 10*time.Second, 20*time.Millisecond, "the failed sweep is a warning")
 
 	status, body = fetch(newHostedFixture(t))
 	assert.NotContains(t, body, "credential provider", "not served without substrate and a provider token (%d)", status)

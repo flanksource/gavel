@@ -273,7 +273,31 @@ func serveHostedRuns(t *testing.T, backend map[string]any, configure func(*sandb
 		Substrate: backend,
 	})
 	h.base = serveActingAs(t, srv, org)
+	t.Cleanup(func() { settleRuns(t, db) })
 	return h
+}
+
+// settleRuns waits until the runs a test started have finished: every sandbox run recorded as
+// ended, every todo run's ownership claim released, and every run this process drives returned,
+// so none queries the database after the test closes it. A run persists its outcome after it
+// releases its ownership claim, and leaves the run registry only once it has.
+func settleRuns(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	assert.Eventually(t, func() bool {
+		var live int64
+		require.NoError(t, db.Raw(`SELECT (SELECT count(*) FROM sandbox_runs WHERE status IN ('queued', 'running'))
+			+ (SELECT count(*) FROM todo_issue_prompt_runs WHERE owner_token IS NOT NULL)`).Scan(&live).Error)
+		return live == 0 && todoRuns().Idle()
+	}, 30*time.Second, 50*time.Millisecond, "the test's runs finished")
+}
+
+// endWhenDone ends run when the test is done: a sandbox run the test recorded as queued or running
+// without starting it, which nothing else ends, so settleRuns has no run to wait for that nothing
+// drives.
+func endWhenDone(t *testing.T, db *gorm.DB, run uuid.UUID) {
+	t.Cleanup(func() {
+		require.NoError(t, db.Exec(`UPDATE sandbox_runs SET status = 'cancelled' WHERE id = ?`, run).Error)
+	})
 }
 
 func TestHostedTodoRunsInASandboxJob(t *testing.T) {
@@ -377,9 +401,9 @@ func TestEveryHostedRunGoesToASandbox(t *testing.T) {
 	req, err := withSandbox.continuationRequest(context.Background(), hosted, continuation)
 	require.NoError(t, err)
 	assert.NotNil(t, req.Remote, "a hosted continuation runs in a sandbox")
-	require.NotNil(t, req.PRs, "and reads linked PRs with the organization's GitHub App")
+	require.NotNil(t, req.PRs, "and reads linked PRs with the organization's GitHub App or git connections")
 	_, _, err = req.PRs(context.Background(), "https://dev.azure.com/acme/app/_git/app/pullrequest/7")
-	require.EqualError(t, err, "hosted todos work on GitHub PRs; https://dev.azure.com/acme/app/_git/app/pullrequest/7 isn't one")
+	require.EqualError(t, err, "this organization has no git connections to read https://dev.azure.com/acme/app/_git/app/pullrequest/7 through")
 	assert.True(t, req.Approvals, "a sandboxed run asks serve for approvals")
 
 	_, err = (&Server{}).continuationRequest(context.Background(), hosted, continuation)

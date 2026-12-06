@@ -33,13 +33,16 @@ const (
 	DefaultDebounce = 250 * time.Millisecond
 	// DefaultConcurrency bounds the scans running at once.
 	DefaultConcurrency = 4
+	// scanTimeout bounds one background scan, which is also how long Close can wait for it.
+	scanTimeout = 2 * time.Minute
 )
 
 // Options configures a Tracker. Zero durations and concurrency take the
 // defaults.
 type Options struct {
 	Store *Store
-	// Context bounds every background scan: the process's root context.
+	// Context schedules background scans while it lasts: the process's root context. A scan
+	// running when it ends finishes; Close waits for it.
 	Context     context.Context
 	Hot         time.Duration
 	Idle        time.Duration
@@ -81,6 +84,8 @@ type Tracker struct {
 	watcher            *metadataWatcher
 	stream             worktreeStream
 	shadow             *shadowIndexes // nil without Options.ShadowDir
+	// background holds the background scans enqueue started.
+	background sync.WaitGroup
 
 	mu      sync.Mutex
 	repos   map[string]*trackedRepo // by root dir
@@ -92,6 +97,8 @@ type Tracker struct {
 	watched []watchedRoot            // worktrees file events cover
 	rewatch bool                     // a watched worktree moved: the stream must be restarted
 	started bool
+	// closed stops enqueue from starting background scans.
+	closed bool
 	// unlocatable remembers directories that are not in a git repository.
 	unlocatable map[string]locateFailure
 }
@@ -505,6 +512,10 @@ func (t *Tracker) runStatus(ctx context.Context, repo *trackedRepo, path string)
 func (t *Tracker) enqueue(key jobKey, source string) {
 	scansEnqueued.WithLabelValues(jobKind(key), source).Inc()
 	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return
+	}
 	state := t.jobs[key]
 	if state == nil {
 		state = &jobState{}
@@ -516,8 +527,20 @@ func (t *Tracker) enqueue(key jobKey, source string) {
 		return
 	}
 	state.running = true
+	t.background.Add(1)
 	t.mu.Unlock()
-	go t.drain(key, state)
+	go func() {
+		defer t.background.Done()
+		t.drain(key, state)
+	}()
+}
+
+// Close stops starting background scans and returns once those running have finished.
+func (t *Tracker) Close() {
+	t.mu.Lock()
+	t.closed = true
+	t.mu.Unlock()
+	t.background.Wait()
 }
 
 func (t *Tracker) drain(key jobKey, state *jobState) {
@@ -526,6 +549,11 @@ func (t *Tracker) drain(key jobKey, state *jobState) {
 		select {
 		case t.sem <- struct{}{}:
 		case <-t.ctx.Done():
+			return
+		}
+		if t.ctx.Err() != nil {
+			// The slot and the context's end were both ready.
+			<-t.sem
 			return
 		}
 		observeSince(scanQueueWait.WithLabelValues(jobKind(key)), queued)
@@ -555,10 +583,14 @@ func (t *Tracker) run(key jobKey) {
 	if repo == nil {
 		return
 	}
+	// The scan finishes even if the tracker's context ends meanwhile, rather than being
+	// cancelled partway through its queries.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.ctx), scanTimeout)
+	defer cancel()
 	var err error
 	if key.worktree == "" {
 		var changed bool
-		if changed, err = t.runRefs(t.ctx, repo); changed {
+		if changed, err = t.runRefs(ctx, repo); changed {
 			// A moved HEAD changes what is uncommitted; a new worktree has no
 			// status yet.
 			for _, path := range t.worktreesOf(repo) {
@@ -568,7 +600,7 @@ func (t *Tracker) run(key jobKey) {
 	} else if slices.Contains(t.worktreesOf(repo), key.worktree) {
 		// A worktree that left the repository while its scan was queued has no
 		// status to keep.
-		err = t.runStatus(t.ctx, repo, key.worktree)
+		err = t.runStatus(ctx, repo, key.worktree)
 	}
 	switch {
 	case err == nil || errors.Is(err, context.Canceled):

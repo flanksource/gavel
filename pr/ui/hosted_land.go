@@ -1,5 +1,5 @@
-// Hosted landing: a hosted run's commits are already on a branch of the organization's GitHub
-// repository, so landing opens a pull request from it through the organization's GitHub App.
+// Hosted landing: a hosted run's commits are already on a branch of the organization's repository,
+// so landing opens a pull request from it through the GitHub App or git connection that brings it.
 package ui
 
 import (
@@ -14,6 +14,7 @@ import (
 	gavelgit "github.com/flanksource/gavel/git"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/pr/model"
+	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/todos/land"
 	"github.com/flanksource/gavel/todos/native"
 	"github.com/flanksource/gavel/todos/types"
@@ -27,7 +28,7 @@ type hostedLandingRefusal string
 func (r hostedLandingRefusal) Error() string { return string(r) }
 
 // landHostedRun lands todo's newest run step as a pull request from the branch serve put its
-// commits on, through the organization's GitHub App, titled as the user asks (the todo's title by
+// commits on, on its repository's forge, titled as the user asks (the todo's title by
 // default) and described from the branch's commits, so no model runs on serve. A run that
 // continued on a branch whose pull request is open lands as that pull request, which already
 // carries its commits, and so leaves nothing out of it. Files the user leaves out of a new PR are
@@ -67,7 +68,7 @@ func (s *Server) landHostedRun(ctx context.Context, provider land.Provider, sour
 		if title == "" {
 			title = todo.Title
 		}
-		pr, err = github.CreatePR(plan.Account, model.CreatePRInput{
+		pr, err = plan.PRs.CreatePR(ctx, model.CreatePRInput{
 			Title: title, Body: hostedLandingBody(todo, subjects, opts.LeaveOut), Head: plan.Branch, Base: plan.Base, Draft: opts.Draft,
 		})
 	}
@@ -91,11 +92,11 @@ func (s *Server) landHostedRun(ctx context.Context, provider land.Provider, sour
 // hostedLandingPlan is how todo's newest run lands as a pull request, or landed as one: Branch,
 // the run branch carrying its commits, is at Tip; Open is the pull request open from it, if any;
 // Base is the branch that pull request goes to; and Start is where Branch left Base, so the pull
-// request carries every run on the branch, not only this one.
+// request carries every run on the branch, not only this one. PRs is where the pull request is.
 type hostedLandingPlan struct {
 	IssueID uuid.UUID
 	Run     *native.RunWorktree
-	Account github.Options
+	PRs     hostedPRs
 	Branch  string
 	Tip     string
 	Open    *model.CreatePRResult
@@ -104,14 +105,10 @@ type hostedLandingPlan struct {
 }
 
 // planHostedLanding plans the landing of todo's newest run onto base, or onto the base of the pull
-// request already open from the run's branch. Only those who may change todo plan it, through the
-// organization's GitHub App.
+// request already open from the run's branch. Only those who may change todo plan it.
 func (s *Server) planHostedLanding(ctx context.Context, provider land.Provider, source todoSource, todo *types.TODO, base string) (hostedLandingPlan, error) {
 	repo := source.Hosted.Repo
-	if repo.Source != "github" {
-		return hostedLandingPlan{}, hostedLandingRefusal(fmt.Sprintf("repository %s was pushed to gavel, not linked from GitHub, so its runs can't land as pull requests", repo.Name))
-	}
-	account, err := s.todoGitHub(ctx, source, todo)
+	prs, err := s.hostedPRsOf(ctx, source, todo)
 	if err != nil {
 		return hostedLandingPlan{}, err
 	}
@@ -129,11 +126,11 @@ func (s *Server) planHostedLanding(ctx context.Context, provider land.Provider, 
 		return hostedLandingPlan{}, fmt.Errorf("land run %s: %w", run.PromptRunID, err)
 	}
 	// A run that continued on a branch already landed has its commits on that branch's PR.
-	open, err := github.OpenPRFrom(account, branch)
+	open, err := prs.OpenFrom(ctx, branch)
 	if err != nil {
 		return hostedLandingPlan{}, fmt.Errorf("land run %s: %w", run.PromptRunID, err)
 	}
-	if base, err = hostedLandingBase(account, source, open, base); err != nil {
+	if base, err = hostedLandingBase(ctx, prs, source, open, base); err != nil {
 		return hostedLandingPlan{}, err
 	}
 	start, err := sources.ForkPoint(ctx, repo, base, tip)
@@ -141,8 +138,68 @@ func (s *Server) planHostedLanding(ctx context.Context, provider land.Provider, 
 		return hostedLandingPlan{}, fmt.Errorf("land run %s: %w", run.PromptRunID, err)
 	}
 	return hostedLandingPlan{
-		IssueID: issueID, Run: run, Account: account, Branch: branch, Tip: tip, Open: open, Base: base, Start: start,
+		IssueID: issueID, Run: run, PRs: prs, Branch: branch, Tip: tip, Open: open, Base: base, Start: start,
 	}, nil
+}
+
+// hostedPRs is the pull requests of a hosted run's repository, on the forge that keeps them.
+type hostedPRs interface {
+	// OpenFrom is the pull request open from branch, or nil when none is.
+	OpenFrom(ctx context.Context, branch string) (*model.CreatePRResult, error)
+	DefaultBranch(ctx context.Context) (string, error)
+	CreatePR(ctx context.Context, input model.CreatePRInput) (*model.CreatePRResult, error)
+}
+
+// hostedPRsOf reaches the pull requests of todo's hosted repository: a GitHub one's through the
+// organization's GitHub App, those of one a git connection brings through that connection, which
+// knows the default branch the repository's sync recorded. A repository pushed to gavel has no
+// pull requests. Only those who may change todo reach them.
+func (s *Server) hostedPRsOf(ctx context.Context, source todoSource, todo *types.TODO) (hostedPRs, error) {
+	repo := source.Hosted.Repo
+	if repo.InstallationID != 0 || (repo.Source == "github" && repo.ConnectionID == nil) {
+		account, err := s.todoGitHub(ctx, source, todo)
+		if err != nil {
+			return nil, err
+		}
+		return appPRs{account: account}, nil
+	}
+	if repo.ConnectionID == nil || s.workspaces.Sources == nil || s.workspaces.Sources.Connection == nil {
+		return nil, hostedLandingRefusal(fmt.Sprintf("repository %s was pushed to gavel, not linked from GitHub or a git connection, so its runs can't land as pull requests", repo.Name))
+	}
+	if err := requireTodoChangeable(ctx, todo); err != nil {
+		return nil, err
+	}
+	remote, err := s.workspaces.Sources.Connection(ctx, repo)
+	if err != nil {
+		return nil, fmt.Errorf("reach repository %s through its connection: %w", repo.Name, err)
+	}
+	return connectionPRs{Client: provider.NewConnectionClient(remote, repo.DefaultBranch), remote: remote}, nil
+}
+
+// appPRs is a GitHub repository's pull requests, through the organization's GitHub App.
+type appPRs struct{ account github.Options }
+
+func (a appPRs) OpenFrom(_ context.Context, branch string) (*model.CreatePRResult, error) {
+	return github.OpenPRFrom(a.account, branch)
+}
+
+func (a appPRs) DefaultBranch(context.Context) (string, error) {
+	return github.DefaultBranch(a.account)
+}
+
+func (a appPRs) CreatePR(_ context.Context, input model.CreatePRInput) (*model.CreatePRResult, error) {
+	return github.CreatePR(a.account, input)
+}
+
+// connectionPRs is the pull requests of remote, a repository a git connection brings, through
+// that connection.
+type connectionPRs struct {
+	provider.Client
+	remote *commonsgit.Repository
+}
+
+func (c connectionPRs) OpenFrom(ctx context.Context, branch string) (*model.CreatePRResult, error) {
+	return provider.OpenPRFrom(ctx, c.remote, branch)
 }
 
 // hostedLandingPlanResponse is a landing plan as the land dialog shows it: the files the pull
@@ -262,7 +319,7 @@ func (s *Server) handleHostedRemoveFiles(w http.ResponseWriter, r *http.Request)
 
 // hostedLandingBase is the branch a landing's pull request goes to: the open PR's, else the one
 // the user asks for, else the repository's .gavel.yaml PR base, else its default branch.
-func hostedLandingBase(account github.Options, source todoSource, open *model.CreatePRResult, asked string) (string, error) {
+func hostedLandingBase(ctx context.Context, prs hostedPRs, source todoSource, open *model.CreatePRResult, asked string) (string, error) {
 	if open != nil {
 		return open.Base, nil
 	}
@@ -276,7 +333,7 @@ func hostedLandingBase(account github.Options, source todoSource, open *model.Cr
 	if base := strings.TrimSpace(cfg.PR.Base); base != "" {
 		return base, nil
 	}
-	base, err := github.DefaultBranch(account)
+	base, err := prs.DefaultBranch(ctx)
 	if err != nil {
 		return "", fmt.Errorf("resolve the default branch of %s: %w", source.Hosted.Repo.Name, err)
 	}

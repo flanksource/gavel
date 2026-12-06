@@ -144,7 +144,7 @@ var _ = Describe("commit push target", func() {
 	It("validates the provider of the selected remote before fetching or committing", func() {
 		runGit(workDir, "remote", "set-url", "zim", "https://dev.azure.com/acme/product/_git/service")
 		mockAzurePush(func(w http.ResponseWriter, r *http.Request) {
-			Expect(r.URL.Path).To(Equal("/acme/product/_apis/git/repositories/service"))
+			Expect(r.URL.Path).To(Equal("/acme/_apis/projects"))
 			w.WriteHeader(http.StatusForbidden)
 		})
 		_, err := Run(context.Background(), Options{WorkDir: workDir, Push: true, Target: "zim/stable", AutoMerge: true})

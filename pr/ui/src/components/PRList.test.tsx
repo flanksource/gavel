@@ -1,3 +1,5 @@
+// Tests the sidebar list of pull requests: collapsing a repository, and what it says while the
+// first fetch is loading or once it finds none.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ComponentProps } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
@@ -139,5 +141,17 @@ describe('PRList', () => {
     expect(expand.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(expand);
     expect(screen.getByText('Add login')).toBeTruthy();
+  });
+
+  it('says it is loading, not that there are none, until the first fetch finishes', () => {
+    renderList([], { loading: true });
+    expect(screen.getByRole('status').textContent).toContain('Loading pull requests');
+    expect(screen.queryByText('No pull requests found')).toBeNull();
+  });
+
+  it('says there are none once a fetch found none', () => {
+    renderList([], { loading: false });
+    expect(screen.getByText('No pull requests found')).toBeTruthy();
+    expect(screen.queryByRole('status')).toBeNull();
   });
 });

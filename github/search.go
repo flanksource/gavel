@@ -236,6 +236,8 @@ type searchPRNode struct {
 }
 
 type PRListItem struct {
+	// Provider is the PR's host, a todos/types PRProvider; empty is GitHub, which search finds.
+	Provider        string `json:"provider,omitempty"`
 	Number          int    `json:"number"`
 	Title           string `json:"title"`
 	Author          string `json:"author"`
@@ -337,6 +339,9 @@ func buildSearchQueryForRepos(repos []string, searchOpts PRSearchOptions) string
 }
 
 func SearchPRs(opts Options, searchOpts PRSearchOptions) (PRSearchResults, *RateLimit, error) {
+	if searchOpts.All && len(searchOpts.Repos) == 0 {
+		opts.owner = searchOpts.Org
+	}
 	token, err := opts.token()
 	if err != nil {
 		return nil, nil, err
