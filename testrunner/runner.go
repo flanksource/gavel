@@ -980,9 +980,11 @@ func applyFailedFilter(packagesByFramework map[Framework][]string, stateRoot, fa
 		return nil, nil, err
 	}
 	var local []parsers.Test
+	wholePackage := map[Framework]bool{}
 	for fw, tests := range byFramework {
 		if !slices.Contains(remote, fw) {
 			local = append(local, tests...)
+			wholePackage[fw] = slices.ContainsFunc(tests, func(test parsers.Test) bool { return test.PackageInterruption })
 		}
 	}
 	if len(local) == 0 {
@@ -1006,7 +1008,9 @@ func applyFailedFilter(packagesByFramework map[Framework][]string, stateRoot, fa
 		for _, pkg := range pkgs {
 			if names, exists := failedForFW[pkg]; exists {
 				filtered[fw] = append(filtered[fw], pkg)
-				namesByFramework[fw] = append(namesByFramework[fw], names...)
+				if !wholePackage[fw] {
+					namesByFramework[fw] = append(namesByFramework[fw], names...)
+				}
 			}
 		}
 	}
@@ -1295,7 +1299,11 @@ func (o *TestOrchestrator) runPackageTest(
 	// Tap stdout into a streaming parser so the UI reflects per-test progress
 	// while the subprocess is still running. The final authoritative result
 	// still comes from the framework's report once the run finishes.
-	progressStream := o.newProgressStream(framework, pkgPath)
+	var progress *packageProgress
+	if testRun.Slots.Adaptive {
+		progress = &packageProgress{streamer: o.streamer}
+	}
+	progressStream := o.newProgressStream(framework, pkgPath, progress)
 	if progressStream != nil {
 		testRun.Process.Stream(progressStream, io.Discard)
 	}
@@ -1315,7 +1323,11 @@ func (o *TestOrchestrator) runPackageTest(
 		}
 	}()
 	process.WithEnv(lease.Env()).WithEnv(testProcessEnv)
-	pkgCtx, cancelPkg, supervision := o.supervisePackage(ctx, process, pkgPath)
+	var watch testPressureWatch
+	if testRun.Slots.Adaptive {
+		watch = lease.WatchTest
+	}
+	pkgCtx, cancelPkg, supervision := o.supervisePackage(ctx, process, pkgPath, watch)
 	defer cancelPkg()
 	process.WithContext(pkgCtx)
 
@@ -1325,11 +1337,11 @@ func (o *TestOrchestrator) runPackageTest(
 	}
 	runStart := time.Now()
 	result := clearOrphanedPipeError(process.WithContext(pkgCtx).Run().Result(), pkgPath)
+	cancelPkg()
 	if err := lease.Close(); err != nil {
 		return packageResult{}, err
 	}
 	runDuration := time.Since(runStart)
-	cancelPkg()
 	timedOut := supervision.TimedOut()
 	if progressStream != nil {
 		progressStream.Flush()
@@ -1343,7 +1355,13 @@ func (o *TestOrchestrator) runPackageTest(
 	// Always attempt to parse test results first, even if there was an execution error
 	// This handles cases like `go test -json` which outputs valid JSON even when tests fail
 	testResults, parseErr := o.parseTestResults(testRun, result, pkgPath)
-	if result.Error != nil && len(testResults.All()) > 0 {
+	if supervision.interrupted != nil {
+		if len(testResults.All()) == 0 && progress != nil && len(progress.tests) != 0 {
+			testResults = parsers.TestSuiteResults{{Framework: framework, Tests: cloneProgress(progress.tests)}}
+		}
+		testResults = (interruptedPackage{framework: framework, path: pkgPath, result: result, cause: supervision.interrupted}).apply(testResults)
+		parseErr = nil
+	} else if result.Error != nil && len(testResults.All()) > 0 {
 		testResults = append(testResults, parsers.TestResults{Framework: framework, Tests: parsers.Tests{{Name: fmt.Sprintf("%s Runtime", framework), Failed: true, TimedOut: timedOut, Message: result.Error.Error()}}})
 	}
 
@@ -1566,23 +1584,9 @@ func (o *TestOrchestrator) parseReportFile(testRun *runners.TestRun) (parsers.Te
 	if o.WorkDir != "" && !filepath.IsAbs(reportPath) {
 		reportPath = filepath.Join(o.WorkDir, reportPath)
 	}
-	execName := fmt.Sprintf("%s Execution", testRun.Framework)
-	if _, err := os.Stat(reportPath); err != nil {
-		absPath, _ := filepath.Abs(reportPath)
-		return parsers.Tests{{
-			Name:    execName,
-			Failed:  true,
-			Message: fmt.Sprintf("'%s' not found", absPath),
-		}}, nil
-	}
-
 	reportFile, err := os.Open(reportPath)
 	if err != nil {
-		return parsers.Tests{{
-			Name:    execName,
-			Failed:  true,
-			Message: fmt.Sprintf("Failed to open %s report: %v", testRun.Framework, err),
-		}}, nil
+		return nil, fmt.Errorf("open %s report: %w", testRun.Framework, err)
 	}
 	defer reportFile.Close()
 

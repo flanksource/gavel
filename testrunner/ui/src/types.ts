@@ -46,6 +46,8 @@ export interface Test {
   // waiting marks a running fixture blocked on a person answering a form.
   waiting?: boolean;
   timed_out?: boolean;
+  interruption?: string;
+  package_interruption?: boolean;
   cached?: boolean;
   task_id?: string;
   can_stop?: boolean;
@@ -140,6 +142,7 @@ export interface TestAttempt {
   skipped?: boolean;
   pending?: boolean;
   timed_out?: boolean;
+  interruption?: string;
   message?: string;
   stdout?: string;
   stderr?: string;

@@ -19,6 +19,7 @@ import (
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/slots"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/gliderlabs/ssh"
 )
@@ -329,7 +330,13 @@ func selectorArgs(job remote.Job) []string {
 // childEnv is a child's environment: the runner's own, then the job's, which
 // overrides it, then the runner-owned extra variables, which nothing overrides.
 func childEnv(job []string, runner ...string) []string {
-	return append(append(os.Environ(), job...), runner...)
+	return independentJobEnv(slices.Concat(os.Environ(), job, runner))
+}
+
+func independentJobEnv(env []string) []string {
+	return slices.DeleteFunc(env, func(entry string) bool {
+		return strings.HasPrefix(entry, slots.HeldEnv+"=")
+	})
 }
 
 // runFailed reports err as the session's error event and returns exit code 1.

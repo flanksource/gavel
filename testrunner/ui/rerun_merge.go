@@ -2,6 +2,7 @@ package testui
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/flanksource/gavel/testrunner/parsers"
 )
@@ -21,11 +22,17 @@ func MergeRerunTests(existing, incoming []parsers.Test) []parsers.Test {
 	}
 
 	byKey := make(map[string]int, len(existing))
-	for i, t := range existing {
-		byKey[testMergeKey(t)] = i
+	merged := make([]parsers.Test, 0, len(existing))
+	for _, t := range existing {
+		if t.PackageInterruption && slices.ContainsFunc(incoming, func(next parsers.Test) bool {
+			return next.Framework == t.Framework && next.PackagePath == t.PackagePath && next.Interruption == "" &&
+				(next.Passed || next.Failed || next.Skipped || next.Warned)
+		}) {
+			continue
+		}
+		byKey[testMergeKey(t)] = len(merged)
+		merged = append(merged, t)
 	}
-	merged := make([]parsers.Test, len(existing))
-	copy(merged, existing)
 	for _, in := range incoming {
 		key := testMergeKey(in)
 		if idx, ok := byKey[key]; ok {
@@ -70,6 +77,8 @@ func mergeTestNode(existing, incoming parsers.Test) parsers.Test {
 	merged.TimedOut = incoming.TimedOut
 	merged.Warned = incoming.Warned
 	merged.Aborted = incoming.Aborted
+	merged.Interruption = incoming.Interruption
+	merged.PackageInterruption = incoming.PackageInterruption
 	merged.Running = incoming.Running
 	merged.Waiting = incoming.Waiting
 	merged.Started = incoming.Started

@@ -96,6 +96,7 @@ type Lease struct {
 	State   string    `json:"state"`
 	Since   time.Time `json:"since"`
 	Command string    `json:"command"`
+	Reason  string    `json:"reason,omitempty"`
 }
 
 // CacheDir is gavel's user cache directory: $XDG_CACHE_HOME/gavel when set, on

@@ -40,9 +40,6 @@ func runSlots(ctx context.Context, opts SlotsOptions) (any, error) {
 		}
 		pools = projectPools(pools, "project/"+id)
 	}
-	if len(pools) > 0 {
-		return slotRows(pools, time.Now()), nil
-	}
 	config, err := verify.LoadGavelConfig(dirs.Invocation)
 	if err != nil {
 		return nil, err
@@ -50,6 +47,14 @@ func runSlots(ctx context.Context, opts SlotsOptions) (any, error) {
 	limits, err := config.SlotLimits()
 	if err != nil {
 		return nil, err
+	}
+	for i := range pools {
+		if !limits.Adaptive {
+			pools[i].Pressure = nil
+		}
+	}
+	if len(pools) > 0 {
+		return slotRows(pools, time.Now()), nil
 	}
 	if !limits.Enabled() {
 		return clicky.Text("No slots configured; see slots in ~/.gavel.yaml"), nil
@@ -69,19 +74,21 @@ func projectPools(pools []slots.PoolStatus, project string) []slots.PoolStatus {
 
 // slotRow is one held slot, one queued process, or an idle pool.
 type slotRow struct {
-	Pool    string `json:"pool"`
-	Use     string `json:"use"`
-	Project string `json:"project,omitempty"`
-	Slot    string `json:"slot"`
-	State   string `json:"state"`
-	PID     int    `json:"pid,omitempty"`
-	Age     string `json:"age,omitempty"`
-	Command string `json:"command,omitempty"`
+	Pool     string                `json:"pool"`
+	Use      string                `json:"use"`
+	Project  string                `json:"project,omitempty"`
+	Slot     string                `json:"slot"`
+	State    string                `json:"state"`
+	PID      int                   `json:"pid,omitempty"`
+	Age      string                `json:"age,omitempty"`
+	Command  string                `json:"command,omitempty"`
+	Pressure *slots.PressureStatus `json:"pressure,omitempty"`
+	Reason   string                `json:"reason,omitempty"`
 }
 
 func (slotRow) Columns() []api.ColumnDef {
 	var columns []api.ColumnDef
-	for _, name := range []string{"Pool", "Use", "Project", "Slot", "State", "PID", "Age", "Command"} {
+	for _, name := range []string{"Pool", "Use", "Project", "Slot", "State", "PID", "Age", "Pressure", "Command"} {
 		columns = append(columns, clicky.Column(name).Label(name).Build())
 	}
 	return columns
@@ -93,6 +100,14 @@ func (r slotRow) Row() map[string]any {
 		// A string, or the table abbreviates it as a quantity (70K).
 		row["PID"] = strconv.Itoa(r.PID)
 	}
+	row["Pressure"] = r.Reason
+	if r.Pressure != nil {
+		p := r.Pressure
+		row["Pressure"] = fmt.Sprintf("%s · ↑%.0f ↓%.0f B/s · %s", p.Reason, p.SwapOut, p.SwapIn, p.SampleAge)
+		if p.Error != "" {
+			row["Pressure"] = p.Error
+		}
+	}
 	return row
 }
 
@@ -100,6 +115,10 @@ func slotRows(pools []slots.PoolStatus, now time.Time) []slotRow {
 	var rows []slotRow
 	for _, pool := range pools {
 		base := slotRow{Pool: pool.Name, Use: fmt.Sprintf("%d/%d", len(pool.Held), pool.Limit), Project: repoOf(pool.Project)}
+		if p := pool.Pressure; p != nil {
+			base.Use = fmt.Sprintf("%d/%d (max %d)", len(pool.Held), p.Effective, p.Ceiling)
+			base.Pressure = p
+		}
 		if len(pool.Waiting) > 0 {
 			base.Use += fmt.Sprintf(" +%d waiting", len(pool.Waiting))
 		}
@@ -107,12 +126,17 @@ func slotRows(pools []slots.PoolStatus, now time.Time) []slotRow {
 			row := base
 			row.Slot, row.State, row.PID, row.Command = fmt.Sprint(held.Index), "held", held.Owner.PID, held.Owner.Command
 			row.Age = age(now, held.Owner.Started)
+			if p := pool.Pressure; p != nil && p.Stopping != "" && held.Owner.LeaseID == p.Stopping {
+				row.State = "stopping"
+				row.Reason = slots.HostSwapping
+			}
 			rows = append(rows, row)
 		}
 		for _, waiter := range pool.Waiting {
 			row := base
 			row.Slot, row.State, row.PID, row.Command = "-", "waiting", waiter.PID, waiter.Lease.Command
 			row.Age = age(now, waiter.Lease.Since)
+			row.Reason = waiter.Lease.Reason
 			rows = append(rows, row)
 		}
 		if len(pool.Held)+len(pool.Waiting) == 0 {

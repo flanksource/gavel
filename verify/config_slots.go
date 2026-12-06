@@ -1,20 +1,25 @@
 package verify
 
 import (
+	"fmt"
 	"runtime"
 
 	"github.com/flanksource/gavel/slots"
 )
 
 func (c GavelConfig) SlotLimits() (slots.Limits, error) {
-	if c.Slots == (slots.Config{}) {
-		return slots.Limits{}, nil
-	}
 	global, err := LoadGlobalGavelConfig()
 	if err != nil {
 		return slots.Limits{}, err
 	}
-	return slots.Resolve(global.Slots, c.Slots, runtime.NumCPU())
+	cores := runtime.NumCPU()
+	if global.Slots.Adaptive {
+		cores, err = slots.EffectiveCPUs()
+		if err != nil {
+			return slots.Limits{}, fmt.Errorf("resolve adaptive slot CPU capacity: %w", err)
+		}
+	}
+	return slots.Resolve(global.Slots, c.Slots, cores)
 }
 
 func slotsSchema() map[string]any {
@@ -31,5 +36,6 @@ func slotsSchema() map[string]any {
 		"global":         value("Maximum across all projects; read only from ~/.gavel.yaml. Project configuration cannot override it."),
 		"projectDefault": value("Default maximum per repository; read only from ~/.gavel.yaml."),
 		"project":        value("Project's maximum, overriding the home projectDefault; it never bypasses the global pool."),
+		"adaptive":       map[string]any{"type": "boolean", "description": "Enable CPU and memory pressure scheduling and terminate supervised tests during sustained swap activity. Read only from ~/.gavel.yaml. When global is omitted, the effective CPU count is the ceiling."},
 	})
 }

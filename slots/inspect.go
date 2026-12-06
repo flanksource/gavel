@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/flanksource/gavel/sdk/status"
 	"github.com/gofrs/flock"
@@ -22,9 +23,21 @@ type PoolStatus struct {
 	Project string `json:"project,omitempty"`
 	// Limit is the largest limit a current holder or waiter took the pool
 	// with, else the number of slot files it has.
-	Limit   int      `json:"limit"`
-	Held    []Slot   `json:"held"`
-	Waiting []Waiter `json:"waiting"`
+	Limit    int             `json:"limit"`
+	Held     []Slot          `json:"held"`
+	Waiting  []Waiter        `json:"waiting"`
+	Pressure *PressureStatus `json:"pressure,omitempty"`
+}
+
+type PressureStatus struct {
+	Ceiling   int     `json:"ceiling"`
+	Effective int     `json:"effective"`
+	Reason    string  `json:"reason,omitempty"`
+	SampleAge string  `json:"sample_age,omitempty"`
+	SwapIn    float64 `json:"swap_in_bytes_per_second"`
+	SwapOut   float64 `json:"swap_out_bytes_per_second"`
+	Error     string  `json:"error,omitempty"`
+	Stopping  string  `json:"stopping_lease,omitempty"`
 }
 
 type Slot struct {
@@ -59,6 +72,15 @@ func Inspect(cache string) ([]PoolStatus, error) {
 		}
 		pools[name] = &pool
 	}
+	if global, ok := pools["global"]; ok {
+		pressure, err := readPressureState(dirs["global"])
+		if err != nil {
+			return nil, err
+		}
+		if !pressure.Checked.IsZero() {
+			global.Pressure = pressure.status(time.Now())
+		}
+	}
 	for _, s := range statuses {
 		for _, lease := range s.Slots {
 			if lease.State != status.LeaseWaiting {
@@ -75,6 +97,17 @@ func Inspect(cache string) ([]PoolStatus, error) {
 		}
 	}
 	return sortPools(pools), nil
+}
+
+func (s adaptiveState) status(now time.Time) *PressureStatus {
+	report := &PressureStatus{Ceiling: s.Ceiling, Reason: s.reason(now), Error: s.ProbeError, Stopping: s.Stopping}
+	if !s.Sample.At.IsZero() {
+		report.SampleAge = now.Sub(s.Sample.At).Round(time.Second).String()
+	}
+	if s.fresh(now) {
+		report.Effective, report.SwapIn, report.SwapOut = s.admission(), s.SwapIn, s.SwapOut
+	}
+	return report
 }
 
 func poolDirs(cache string) (map[string]string, error) {

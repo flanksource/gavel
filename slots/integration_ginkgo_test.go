@@ -22,10 +22,11 @@ import (
 
 type holderRequest struct {
 	Request
-	Events  string
-	Ready   string
-	Hold    time.Duration
-	Timeout time.Duration
+	Events        string
+	Ready         string
+	Hold          time.Duration
+	Timeout       time.Duration
+	PressureClock time.Time
 }
 
 type holderEvent struct {
@@ -49,7 +50,13 @@ func runHolder(raw string) (err error) {
 	if err := json.Unmarshal([]byte(raw), &request); err != nil {
 		return err
 	}
-	lease, err := Acquire(context.Background(), request.Request)
+	lease, err := acquire(context.Background(), request.Request, func(global pool) *controller {
+		c := newController(global)
+		if !request.PressureClock.IsZero() {
+			c.now = func() time.Time { return request.PressureClock }
+		}
+		return c
+	})
 	if err != nil {
 		return err
 	}
@@ -102,10 +109,10 @@ var _ = Describe("Slot subprocess integration", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(second).To(Equal(first))
 		Expect(secondDir).To(Equal(firstDir))
-		assertHolderConcurrency(root, cache, []string{repo, worktree}, Limits{Global: 5, Project: 2}, 2)
+		assertHolderConcurrency(root, cache, []string{repo, worktree}, Limits{Global: 5, Project: 2}, 2, time.Time{})
 	})
 	It("enforces the global limit across repositories", func() {
-		assertHolderConcurrency(root, cache, []string{slotRepo(root, "one"), slotRepo(root, "two")}, Limits{Global: 2, Project: 4}, 2)
+		assertHolderConcurrency(root, cache, []string{slotRepo(root, "one"), slotRepo(root, "two")}, Limits{Global: 2, Project: 4}, 2, time.Time{})
 	})
 	It("reclaims a SIGKILLed holder and its stale PID record", func() {
 		request := holderRequest{Request: Request{Limits: Limits{Global: 1}, WorkDir: root, CacheDir: cache, Command: "killed holder"}, Ready: filepath.Join(root, "ready"), Hold: time.Minute}
@@ -171,7 +178,7 @@ func startHolder(request holderRequest) (*exec.Cmd, *bytes.Buffer) {
 	cmd := exec.Command(executable)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Dir = request.WorkDir
-	cmd.Env = append(os.Environ(), "GAVEL_SLOT_TEST_HOLDER="+string(encoded))
+	cmd.Env = append(os.Environ(), HeldEnv+"=", "GAVEL_SLOT_TEST_HOLDER="+string(encoded))
 	output := &bytes.Buffer{}
 	cmd.Stdout, cmd.Stderr = output, output
 	Expect(cmd.Start()).To(Succeed())
@@ -179,12 +186,12 @@ func startHolder(request holderRequest) (*exec.Cmd, *bytes.Buffer) {
 	return cmd, output
 }
 
-func assertHolderConcurrency(root, cache string, repos []string, limits Limits, expected int) {
+func assertHolderConcurrency(root, cache string, repos []string, limits Limits, expected int, clock time.Time) {
 	var commands []*exec.Cmd
 	var outputs []*bytes.Buffer
 	events := filepath.Join(root, "events.jsonl")
 	for i := range 8 {
-		cmd, output := startHolder(holderRequest{Request: Request{Limits: limits, WorkDir: repos[i%len(repos)], CacheDir: cache, Command: "concurrent holder"}, Events: events, Ready: filepath.Join(root, fmt.Sprint(i)), Hold: 200 * time.Millisecond})
+		cmd, output := startHolder(holderRequest{Request: Request{Limits: limits, WorkDir: repos[i%len(repos)], CacheDir: cache, Command: "concurrent holder"}, Events: events, Ready: filepath.Join(root, fmt.Sprint(i)), Hold: 200 * time.Millisecond, PressureClock: clock})
 		commands, outputs = append(commands, cmd), append(outputs, output)
 	}
 	for i, cmd := range commands {

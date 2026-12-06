@@ -29,7 +29,7 @@ func TestSupervisePackageKillsOnTimeout(t *testing.T) {
 			TestTimeout: 150 * time.Millisecond,
 		},
 	}
-	ctx, cancel, timedOutPtr := orch.supervisePackage(commonsCtx.NewContext(context.Background()), process, "fake/pkg")
+	ctx, cancel, timedOutPtr := orch.supervisePackage(commonsCtx.NewContext(context.Background()), process, "fake/pkg", nil)
 	defer cancel()
 
 	result := process.Run().Result()
@@ -48,7 +48,7 @@ func TestSupervisePackageLetsFastCommandsFinish(t *testing.T) {
 	orch := &TestOrchestrator{
 		RunOptions: RunOptions{TestTimeout: 5 * time.Second},
 	}
-	_, cancel, timedOutPtr := orch.supervisePackage(commonsCtx.NewContext(context.Background()), process, "fake/pkg")
+	_, cancel, timedOutPtr := orch.supervisePackage(commonsCtx.NewContext(context.Background()), process, "fake/pkg", nil)
 	defer cancel()
 
 	_ = process.Run().Result()
@@ -70,7 +70,7 @@ func TestSupervisePackageRespectsGlobalContext(t *testing.T) {
 			TestTimeout: 10 * time.Second, // per-package won't fire
 		},
 	}
-	_, cancel, timedOutPtr := orch.supervisePackage(commonsCtx.NewContext(context.Background()), process, "fake/pkg")
+	_, cancel, timedOutPtr := orch.supervisePackage(commonsCtx.NewContext(context.Background()), process, "fake/pkg", nil)
 	defer cancel()
 
 	// Cancel globally after the process has started.
@@ -103,7 +103,7 @@ func TestSupervisePackageForceKillsSignalTrappingProcess(t *testing.T) {
 	orch := &TestOrchestrator{
 		RunOptions: RunOptions{TestTimeout: 150 * time.Millisecond},
 	}
-	_, cancel, timedOutPtr := orch.supervisePackage(commonsCtx.NewContext(context.Background()), process, "stubborn/pkg")
+	_, cancel, timedOutPtr := orch.supervisePackage(commonsCtx.NewContext(context.Background()), process, "stubborn/pkg", nil)
 	defer cancel()
 
 	runDone := make(chan struct{})
@@ -148,7 +148,7 @@ func TestSupervisePackageReapsGrandchildren(t *testing.T) {
 	orch := &TestOrchestrator{
 		RunOptions: RunOptions{TestTimeout: 200 * time.Millisecond},
 	}
-	_, cancel, timedOutPtr := orch.supervisePackage(commonsCtx.NewContext(context.Background()), process, "stubborn/tree")
+	_, cancel, timedOutPtr := orch.supervisePackage(commonsCtx.NewContext(context.Background()), process, "stubborn/tree", nil)
 	defer cancel()
 
 	runDone := make(chan struct{})

@@ -21,14 +21,16 @@ type Config struct {
 	Global         *Value `json:"global,omitempty" yaml:"global,omitempty"`
 	ProjectDefault *Value `json:"projectDefault,omitempty" yaml:"projectDefault,omitempty"`
 	Project        *Value `json:"project,omitempty" yaml:"project,omitempty"`
+	Adaptive       bool   `json:"adaptive,omitempty" yaml:"adaptive,omitempty"`
 }
 
 type Limits struct {
-	Global  int `json:"global,omitempty"`
-	Project int `json:"project,omitempty"`
+	Global   int  `json:"global,omitempty"`
+	Project  int  `json:"project,omitempty"`
+	Adaptive bool `json:"adaptive,omitempty"`
 }
 
-func (l Limits) Enabled() bool { return l.Global > 0 || l.Project > 0 }
+func (l Limits) Enabled() bool { return l.Global > 0 || l.Project > 0 || l.Adaptive }
 
 func Parse(key string, value Value, cores int) (int, error) {
 	raw := string(value)
@@ -75,7 +77,13 @@ func Resolve(global, project Config, cores int) (Limits, error) {
 	if err := project.Validate(cores); err != nil {
 		return Limits{}, err
 	}
-	var limits Limits
+	limits := Limits{Adaptive: global.Adaptive}
+	if limits.Adaptive {
+		if cores < 1 {
+			return Limits{}, fmt.Errorf("slots.adaptive: effective CPU count must be positive, got %d", cores)
+		}
+		limits.Global = cores
+	}
 	var err error
 	if global.Global != nil {
 		limits.Global, err = Parse("slots.global", *global.Global, cores)

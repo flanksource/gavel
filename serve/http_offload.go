@@ -51,7 +51,7 @@ func runHTTPSOffload(ctx context.Context, req HookRequest, updates []RefUpdate, 
 	args := childArgs(Options{GavelPath: req.GavelPath}, job, dir, failed)
 	runnerEnv := []string{"CI=1", "GAVEL_PUSH_REF=" + update.Name, "GAVEL_PUSH_SHA=" + job.SHA}
 	return runHTTPPushStep(ctx, req.Out, pushStep{Kind: job.Kind, Label: "gavel " + job.Kind, Args: args, Native: true}, pushStepRun{
-		Dir: dir, Env: slices.Concat(withoutGitEnv(req.Env), env, runnerEnv),
+		Dir: dir, Env: independentJobEnv(slices.Concat(withoutGitEnv(req.Env), env, runnerEnv)),
 		Update: update, ResultFile: filepath.Join(root, "result.json"),
 	})
 }

@@ -1,13 +1,58 @@
 package main
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"time"
 
+	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/sdk/status"
 	"github.com/flanksource/gavel/slots"
+	"github.com/flanksource/gavel/verify"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+var _ = Describe("Adaptive slots", func() {
+	It("uses only the execution user's adaptive configuration", func() {
+		home, repo := GinkgoT().TempDir(), GinkgoT().TempDir()
+		GinkgoT().Setenv("HOME", home)
+		GinkgoT().Setenv("XDG_CACHE_HOME", GinkgoT().TempDir())
+		Expect(os.WriteFile(filepath.Join(home, ".gavel.yaml"), []byte("slots: {adaptive: true, global: 8}\n"), 0o600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(repo, ".gavel.yaml"), []byte("slots: {adaptive: false, global: 99, project: 3}\n"), 0o600)).To(Succeed())
+		config, err := verify.LoadGavelConfig(repo)
+		Expect(err).NotTo(HaveOccurred())
+		limits, err := config.SlotLimits()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(limits).To(Equal(slots.Limits{Adaptive: true, Global: 8, Project: 3}))
+	})
+
+	It("reserves the runner's home, cache and inherited lease values in the shared transport decoder", func() {
+		for _, name := range []string{"HOME", "XDG_CACHE_HOME", slots.HeldEnv} {
+			payload, err := json.Marshal(map[string]string{name: "/client"})
+			Expect(err).NotTo(HaveOccurred())
+			_, err = remote.DecodeEnv(payload, []string{name})
+			Expect(err).To(MatchError(ContainSubstring("reserved by the runner")))
+		}
+	})
+
+	It("reports effective capacity and the stopping lease", func() {
+		pressure := &slots.PressureStatus{Ceiling: 8, Effective: 0, Reason: slots.HostSwapping, SampleAge: "1s", SwapOut: 4096, Stopping: "victim"}
+		pool := slots.PoolStatus{Name: "global", Pressure: pressure, Held: []slots.Slot{
+			{Index: 1, Owner: slots.Owner{LeaseID: "victim"}},
+			{Index: 2, Owner: slots.Owner{LeaseID: "peer"}},
+		}}
+		rows := slotRows([]slots.PoolStatus{pool}, time.Now())
+		Expect(rows).To(HaveExactElements(
+			And(HaveField("Use", "2/0 (max 8)"), HaveField("State", "stopping"), HaveField("Reason", slots.HostSwapping)),
+			HaveField("State", "held"),
+		))
+		report, err := json.Marshal(rows)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(report)).To(ContainSubstring(`"swap_out_bytes_per_second":4096`))
+	})
+})
 
 var _ = Describe("gavel slots rows", func() {
 	now := time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)

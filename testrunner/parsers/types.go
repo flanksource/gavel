@@ -115,12 +115,14 @@ type Test struct {
 	// provider sets Running when it begins a node and clears it on the
 	// terminal Passed/Failed/Skipped transition; renderers show Running with
 	// an active spinner and Pending with a static hollow icon.
-	Running  bool   `json:"running,omitempty"`
-	Waiting  bool   `json:"waiting,omitempty"`   // A running node blocked on a person answering a form (a fixture form step); renderers show it amber
-	Cached   bool   `json:"cached,omitempty"`    // True when this result came from gavel's run-cache, not a fresh run
-	TimedOut bool   `json:"timed_out,omitempty"` // True when the test package subprocess was killed by the --test-timeout or --timeout supervisor
-	TaskID   string `json:"task_id,omitempty"`
-	CanStop  bool   `json:"can_stop,omitempty"`
+	Running             bool   `json:"running,omitempty"`
+	Waiting             bool   `json:"waiting,omitempty"`   // A running node blocked on a person answering a form (a fixture form step); renderers show it amber
+	Cached              bool   `json:"cached,omitempty"`    // True when this result came from gavel's run-cache, not a fresh run
+	TimedOut            bool   `json:"timed_out,omitempty"` // True when the test package subprocess was killed by the --test-timeout or --timeout supervisor
+	Interruption        string `json:"interruption,omitempty"`
+	PackageInterruption bool   `json:"package_interruption,omitempty"`
+	TaskID              string `json:"task_id,omitempty"`
+	CanStop             bool   `json:"can_stop,omitempty"`
 	// IsGinkgoBootstrap marks a Go test function whose body only invokes ginkgo's RunSpecs.
 	// These wrappers still carry pass/fail/duration for the whole suite when a Ginkgo
 	// JSON report file is unavailable, but are deduped against real specs from the
@@ -225,23 +227,24 @@ type TestAttempt struct {
 	PID      int           `json:"pid,omitempty"`
 	// ProcessKey is the process's key in the run's process_tree, whose
 	// process_samples the CPU and RSS peaks were read from.
-	ProcessKey  string    `json:"process_key,omitempty"`
-	Command     string    `json:"command,omitempty"`
-	Framework   Framework `json:"framework,omitempty"`
-	ExitCode    *int      `json:"exit_code,omitempty"`
-	Passed      bool      `json:"passed,omitempty"`
-	Failed      bool      `json:"failed,omitempty"`
-	Skipped     bool      `json:"skipped,omitempty"`
-	Pending     bool      `json:"pending,omitempty"`
-	TimedOut    bool      `json:"timed_out,omitempty"`
-	Message     string    `json:"message,omitempty"`
-	Stdout      string    `json:"stdout,omitempty"`
-	Stderr      string    `json:"stderr,omitempty"`
-	Log         string    `json:"log,omitempty"`
-	StackTrace  string    `json:"stack_trace,omitempty"`
-	CPUPercent  float64   `json:"cpu_percent,omitempty"`
-	RSS         uint64    `json:"rss,omitempty"`
-	GoroutineCt int       `json:"goroutine_count,omitempty"`
+	ProcessKey   string    `json:"process_key,omitempty"`
+	Command      string    `json:"command,omitempty"`
+	Framework    Framework `json:"framework,omitempty"`
+	ExitCode     *int      `json:"exit_code,omitempty"`
+	Passed       bool      `json:"passed,omitempty"`
+	Failed       bool      `json:"failed,omitempty"`
+	Skipped      bool      `json:"skipped,omitempty"`
+	Pending      bool      `json:"pending,omitempty"`
+	TimedOut     bool      `json:"timed_out,omitempty"`
+	Interruption string    `json:"interruption,omitempty"`
+	Message      string    `json:"message,omitempty"`
+	Stdout       string    `json:"stdout,omitempty"`
+	Stderr       string    `json:"stderr,omitempty"`
+	Log          string    `json:"log,omitempty"`
+	StackTrace   string    `json:"stack_trace,omitempty"`
+	CPUPercent   float64   `json:"cpu_percent,omitempty"`
+	RSS          uint64    `json:"rss,omitempty"`
+	GoroutineCt  int       `json:"goroutine_count,omitempty"`
 	// SharedProcess marks an attempt whose PID, CPU and RSS belong to a go test
 	// batch that ran several packages in one process, not to this test alone.
 	SharedProcess bool `json:"shared_process,omitempty"`
@@ -682,12 +685,13 @@ func (tsr TestSuiteResults) Failed() Tests {
 }
 
 type TestResults struct {
-	Command   string    `json:"command,omitempty"`
-	Framework Framework `json:"framework,omitempty"`
-	Tests     Tests     `json:"tests,omitempty"`
-	Stdout    string    `json:"stdout,omitempty"`
-	Stderr    string    `json:"stderr,omitempty"`
-	ExitCode  int       `json:"exit_code,omitempty"`
+	Command    string    `json:"command,omitempty"`
+	Framework  Framework `json:"framework,omitempty"`
+	Tests      Tests     `json:"tests,omitempty"`
+	Stdout     string    `json:"stdout,omitempty"`
+	Stderr     string    `json:"stderr,omitempty"`
+	ExitCode   int       `json:"exit_code,omitempty"`
+	Incomplete bool      `json:"-"`
 }
 
 func (tr TestResults) Pretty() api.Text {
