@@ -3,6 +3,7 @@ package main
 import (
 	"net"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -54,4 +55,10 @@ func TestBindUIListener_FixedPortConflictIsSurfaced(t *testing.T) {
 
 	_, _, err = bindUIListener("127.0.0.1", port)
 	assert.Error(t, err, "binding an occupied fixed port must error")
+}
+
+func TestParseSinceStartsAWeekOnItsMondayOnSundaysToo(t *testing.T) {
+	got, err := parseSince("2026-12-06||/w")
+	require.NoError(t, err)
+	assert.Equal(t, time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC), got.UTC(), "Sunday 6 December is in the week of Monday 30 November")
 }

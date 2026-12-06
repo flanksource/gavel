@@ -13,6 +13,7 @@ import (
 	"time"
 
 	captaincli "github.com/flanksource/captain/pkg/cli"
+	"github.com/flanksource/captain/pkg/timeexpr"
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/commons-db/git"
@@ -26,7 +27,6 @@ import (
 	"github.com/flanksource/gavel/tenant"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/verify"
-	"github.com/timberio/go-datemath"
 )
 
 type PRListOptions struct {
@@ -99,7 +99,7 @@ func parseSince(s string) (parsed time.Time, err error) {
 	if bareDurationRe.MatchString(s) {
 		s = "now-" + s
 	}
-	expr, err := datemath.Parse(s)
+	parsed, err = timeexpr.Evaluate(s, time.Now())
 	if err != nil {
 		t, err2 := time.Parse("2006-01-02", s)
 		if err2 != nil {
@@ -107,7 +107,7 @@ func parseSince(s string) (parsed time.Time, err error) {
 		}
 		return t, nil
 	}
-	return expr.Time(datemath.WithNow(time.Now())), nil
+	return parsed, nil
 }
 
 // bindUIListener opens the TCP listener for the PR UI on the given interface
