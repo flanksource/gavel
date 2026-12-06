@@ -460,17 +460,3 @@ replace github.com/santhosh-tekuri/jsonschema/v6 => ./third_party/jsonschema
 // incident-commander v0.0.2051 requires plugin/api v0.0.0 and satisfies it with an
 // in-repo replace that does not apply to dependents; pin the submodule to the same commit.
 replace github.com/flanksource/incident-commander/plugin/api => github.com/flanksource/incident-commander/plugin/api v0.0.7-0.20261030092334-f5593102d63d
-
-// WORKAROUND(telltale-sdk-unreleased): telltale sdk v0.0.6 calls captain middleware.ObserveProvider and
-// commons-db connection.ObserveSQL, both removed; telltale main (a8f0931) carries the ports but its CI is
-// red (Java integration tests, webapp vs unreleased clicky-ui), so no sdk tag past v0.0.6 exists.
-// Correct fix: once telltale tags its sdk modules past v0.0.6, require that tag and delete these replaces.
-// Ref: discussed with user 2026-12-01
-replace (
-	github.com/flanksource/telltale/sdk => github.com/flanksource/telltale/sdk v0.0.0-20261201112128-a8f093197546
-	github.com/flanksource/telltale/sdk/captain => github.com/flanksource/telltale/sdk/captain v0.0.0-20261201112128-a8f093197546
-	github.com/flanksource/telltale/sdk/clicky => github.com/flanksource/telltale/sdk/clicky v0.0.0-20261201112128-a8f093197546
-	github.com/flanksource/telltale/sdk/commonsdb => github.com/flanksource/telltale/sdk/commonsdb v0.0.0-20261201112128-a8f093197546
-	github.com/flanksource/telltale/sdk/commonslog => github.com/flanksource/telltale/sdk/commonslog v0.0.0-20261201112128-a8f093197546
-	github.com/flanksource/telltale/sdk/otel => github.com/flanksource/telltale/sdk/otel v0.0.0-20261201112128-a8f093197546
-)
