@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/flanksource/gavel/third_party/jsonschema"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 type Document struct {
