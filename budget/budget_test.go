@@ -78,6 +78,10 @@ func TestSetRefusesWhatCantBeABudget(t *testing.T) {
 		{budget.Budget{Resource: budget.CPU, Kind: budget.Concurrent, Amount: 1, Window: "now/M"}, "a concurrent budget caps what runs hold at once and takes no window"},
 		{budget.Budget{Resource: budget.Tokens, Kind: budget.Concurrent, Amount: 1}, "only cpu, memory and storage have concurrent budgets: tokens are spent, not held"},
 		{budget.Budget{Resource: budget.Storage, Kind: budget.Cumulative, Amount: 1, Window: "now/M"}, "storage has only a concurrent budget: the GiB the sticky sandboxes hold at once"},
+		{budget.Budget{Resource: budget.CPU, Kind: budget.Cumulative, Amount: 1, Window: "now-32d"}, `budget window "now-32d" reaches back up to 32 days: a budget counts at most the last 31 days, such as now/M or now-30d`},
+		{budget.Budget{Resource: budget.CPU, Kind: budget.Cumulative, Amount: 1, Window: "now/y"}, `budget window "now/y" reaches back up to 366 days`},
+		// Just past 31 days late in the day, as it rounds back to the start of the day 31 days ago.
+		{budget.Budget{Resource: budget.CPU, Kind: budget.Cumulative, Amount: 1, Window: "now-31d/d"}, `budget window "now-31d/d" reaches back up to 32 days`},
 	} {
 		_, err := store.Set(t.Context(), org, nil, test.budget)
 		require.ErrorIs(t, err, budget.ErrInvalid, test.want)
@@ -86,6 +90,15 @@ func TestSetRefusesWhatCantBeABudget(t *testing.T) {
 	budgets, err := store.List(t.Context(), org)
 	require.NoError(t, err)
 	assert.Empty(t, budgets)
+}
+
+func TestSetAcceptsWindowsOfUpToThirtyOneDays(t *testing.T) {
+	db, org, _ := openDB(t)
+	store := budget.Store{DB: db}
+	for _, window := range []string{"now/M", "now-31d", "now-30d", "now/w", "now/d"} {
+		_, err := store.Set(t.Context(), org, nil, budget.Budget{Resource: budget.CPU, Kind: budget.Cumulative, Amount: 1, Window: window})
+		assert.NoError(t, err, window)
+	}
 }
 
 func TestStatusIsEachBudgetsUseInItsWindow(t *testing.T) {
