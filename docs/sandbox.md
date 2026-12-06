@@ -227,7 +227,8 @@ created from the runner image. The environment is deleted once the job exits or 
   progress, when it resets and how near its limit it is. At most
   one per resource and kind; without one, nothing is capped. A cumulative budget caps what the
   organization uses in a window, such as this month (`now/M`): core-hours, GiB-hours, counted
-  tokens or USD. A concurrent one caps the cores or GiB its runs hold at once. CPU and memory
+  tokens or USD. A window reaches back at most 31 days on any day: `now/M`, `now-30d`, `now/w`
+  and `now/d` do, while `now/y` or `now-90d` are refused. A concurrent one caps the cores or GiB its runs hold at once. CPU and memory
   budgets hold back every run; token and model cost budgets hold back agent runs only, as only
   they call models. Storage has only a concurrent budget, in GiB, of the disk the organization's
   sticky sandboxes hold as last measured: once they hold it all, creating another sticky sandbox

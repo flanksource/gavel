@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -95,11 +96,35 @@ func (b Budget) validate() error {
 	case b.Kind == Cumulative && b.Window == "":
 		return invalid("a cumulative budget needs a window, such as now/M for this month")
 	case b.Kind == Cumulative:
-		if _, err := captainbudgets.WindowStart(b.Window, time.Now()); err != nil {
+		reach, err := windowReach(b.Window)
+		if err != nil {
 			return invalid("%v", err)
+		}
+		if reach > MaxWindow {
+			return invalid("budget window %q reaches back up to %d days: a budget counts at most the last %d days, such as now/M or now-30d",
+				b.Window, int(math.Ceil(reach.Hours()/24)), int(MaxWindow.Hours()/24))
 		}
 	}
 	return nil
+}
+
+// MaxWindow is the furthest back a cumulative budget's window can start. The usage rollups keep
+// what they need to stay exact for that long, so a longer window would count figures frozen in
+// the past.
+const MaxWindow = 31 * 24 * time.Hour
+
+// windowReach is the furthest back window starts on any day: evaluated at the last second of every
+// day of a leap year, which covers each weekday, month end and year end it can round to.
+func windowReach(window string) (time.Duration, error) {
+	var reach time.Duration
+	for day := time.Date(2024, 1, 1, 23, 59, 59, 0, time.UTC); day.Year() == 2024; day = day.AddDate(0, 0, 1) {
+		start, err := captainbudgets.WindowStart(window, day)
+		if err != nil {
+			return 0, err
+		}
+		reach = max(reach, day.Sub(start))
+	}
+	return reach, nil
 }
 
 // name names b by its kind, resource and model, as "cumulative tokens budget for claude-opus-*".
