@@ -204,13 +204,14 @@ func (s *Server) startWorkspaceChanges(ctx context.Context) error {
 				if change.Resync {
 					d.snapshot.Epoch = uuid.NewString()
 				}
+				reload := change.Catalog || change.Resync || d.snapshot.Error != ""
 				d.mu.Unlock()
 				if change.Err != nil {
 					d.changed.Notify()
 					continue
 				}
 				var err error
-				if change.Catalog || change.Resync || d.snapshotCopy().Error != "" {
+				if reload {
 					err = s.reloadWorkspaceData(ctx)
 				}
 				var ids []uuid.UUID

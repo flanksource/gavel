@@ -17,7 +17,6 @@ import (
 	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/todos/native"
 	todoruntime "github.com/flanksource/gavel/todos/runtime"
-	"github.com/fsnotify/fsnotify"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -55,9 +54,10 @@ type workspaceData struct {
 	org                uuid.UUID
 	workers            sync.WaitGroup
 	ready              chan struct{}
-	watcher            *fsnotify.Watcher
+	configFiles        *configFileStamps
 	catalogFingerprint string
 	listenerError      string
+	pollError          string
 	configChanges      map[string]string
 	diffs              map[uuid.UUID]map[string]gavelgit.DiffStat
 	diffErrors         map[uuid.UUID]error
@@ -188,11 +188,33 @@ func (d *workspaceData) fail(err error) {
 	d.changed.Notify()
 }
 
+func (d *workspaceData) setPollError(err error) {
+	var message string
+	if err != nil {
+		message = err.Error()
+	}
+	d.mu.Lock()
+	changed := d.pollError != message
+	d.pollError = message
+	d.mu.Unlock()
+	if changed {
+		d.changed.Notify()
+	}
+}
+
+func (d *workspaceData) readErrorLocked() string {
+	if d.snapshot.Error != "" {
+		return d.snapshot.Error
+	}
+	return d.pollError
+}
+
 func (d *workspaceData) snapshotCopy() workspaceSnapshot {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	snapshot := d.snapshot
 	snapshot.Workspaces = make(map[string]workspaceRevision, len(d.snapshot.Workspaces))
+	snapshot.Error = d.readErrorLocked()
 	if snapshot.Error == "" {
 		snapshot.Error = d.listenerError
 	}
@@ -206,8 +228,8 @@ func (s *Server) catalogProjects() ([]projectInfo, error) {
 	d := s.workspaceData
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	if d.snapshot.Error != "" {
-		return nil, fmt.Errorf("workspace catalog: %s", d.snapshot.Error)
+	if failure := d.readErrorLocked(); failure != "" {
+		return nil, fmt.Errorf("workspace catalog: %s", failure)
 	}
 	rows := make([]projectInfo, 0, len(d.entries))
 	for _, entry := range d.entries {
@@ -233,7 +255,7 @@ func (s *Server) workspaceReadProvider(ctx context.Context, dir string) (*todoru
 			}
 		}
 	}
-	failure := data.snapshot.Error
+	failure := data.readErrorLocked()
 	data.mu.RUnlock()
 	if failure != "" {
 		return nil, fmt.Errorf("workspace catalog: %s", failure)
