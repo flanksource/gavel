@@ -147,6 +147,12 @@ func TestOrgUsageReadsOnlyTheRunsThatCanReachItsWindow(t *testing.T) {
 		SELECT gen_random_uuid(), ?, 'agent', 'succeeded', 'substrate', 'gavel-org-x', 1000, 1073741824,
 			now() - i * interval '15 minutes', now() - i * interval '15 minutes', now() - i * interval '15 minutes' + interval '5 minutes'
 		FROM generate_series(1, 5000) AS i`, org).Error)
+	// And a busier organization's in the same window, which another organization's usage must not read.
+	busy := addOrg(t, db, issuer, "org_busy", "busy", "Busy")
+	require.NoError(t, db.Exec(`INSERT INTO sandbox_runs (id, org_id, kind, status, backend, template, cpu_millicores, memory_bytes, created_at, started_at, finished_at)
+		SELECT gen_random_uuid(), ?, 'agent', 'succeeded', 'substrate', 'gavel-org-x', 1000, 1073741824,
+			now() - i * interval '10 seconds', now() - i * interval '10 seconds', now() - i * interval '10 seconds' + interval '5 minutes'
+		FROM generate_series(1, 20000) AS i`, busy).Error)
 	require.NoError(t, db.Exec(`ANALYZE sandbox_runs`).Error)
 	var plan []string
 	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {

@@ -16,3 +16,6 @@ var EdgesArray = edgesArray
 
 // ChangedCallsBatch is how many changed calls RecountChangedCalls reads at a time, which tests shrink.
 var ChangedCallsBatch = &changedCallsBatch
+
+// RollHoursQuery is the query RollClosedHours rolls every organization's hours with.
+const RollHoursQuery = rollHoursQuery
