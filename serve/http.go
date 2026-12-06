@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"unicode"
 
 	"github.com/flanksource/commons/logger"
 )
@@ -21,6 +22,13 @@ const (
 // HTTPUserHeader names the pusher, set by the authenticating proxy in front of
 // the HTTP transport. It is logged and passed to hooks as GAVEL_PUSH_USER.
 const HTTPUserHeader = "X-Gavel-User"
+
+// HTTPEnvironmentHeader names the environment the proxy authorized the push
+// for. Hooks get it as PushEnvironmentEnv, and templates as {{.Environment}}.
+const HTTPEnvironmentHeader = "X-Gavel-Environment"
+
+// PushEnvironmentEnv is the hook variable HTTPEnvironmentHeader sets.
+const PushEnvironmentEnv = "GAVEL_PUSH_ENVIRONMENT"
 
 // httpHandler serves pushes over git's smart-HTTP protocol through `git
 // http-backend`, with the same repositories and hooks as SSH pushes. It is
@@ -47,9 +55,13 @@ func (s *Server) httpHandler() (http.Handler, error) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		user := r.Header.Get(HTTPUserHeader)
-		logger.Infof("http %s %s for %s from %s (user %q)", r.Method, suffix, repoPath, r.RemoteAddr, user)
-		if _, err := prepareReceiveRepo(repoPath, s.opts.RepoDir, HookOptions{Writer: s.hookWriter, GavelPath: s.opts.GavelPath}); err != nil {
+		user, environment := r.Header.Get(HTTPUserHeader), r.Header.Get(HTTPEnvironmentHeader)
+		if strings.IndexFunc(user+environment, unicode.IsControl) >= 0 {
+			http.Error(w, HTTPUserHeader+" and "+HTTPEnvironmentHeader+" may not contain control characters", http.StatusBadRequest)
+			return
+		}
+		logger.Infof("http %s %s for %s from %s (user %q, environment %q)", r.Method, suffix, repoPath, r.RemoteAddr, user, environment)
+		if _, err := prepareReceiveRepo(repoPath, s.opts.RepoDir, s.hookOptions()); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -63,7 +75,7 @@ func (s *Server) httpHandler() (http.Handler, error) {
 				"GIT_CONFIG_KEY_0=http.receivepack", "GIT_CONFIG_VALUE_0=true",
 				"GIT_CONFIG_KEY_1=http.uploadpack", "GIT_CONFIG_VALUE_1=false",
 				"GIT_CONFIG_KEY_2=receive.advertisePushOptions", "GIT_CONFIG_VALUE_2=true",
-				"REMOTE_USER="+user, "GAVEL_PUSH_USER="+user,
+				"REMOTE_USER="+user, "GAVEL_PUSH_USER="+user, PushEnvironmentEnv+"="+environment,
 			),
 			Stderr: logWriter{},
 		}

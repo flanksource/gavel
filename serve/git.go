@@ -11,10 +11,10 @@ import (
 	"github.com/gliderlabs/ssh"
 )
 
-// HookOptions writes a bare repository's post-receive hook for the gavel binary at GavelPath.
+// HookOptions writes a bare repository's receive hooks: shims that exec Shim.
 type HookOptions struct {
-	Writer    func(bareRepo, gavelPath string) error
-	GavelPath string
+	Writer func(bareRepo string, shim HookShim) error
+	Shim   HookShim
 }
 
 // HandleGitReceive handles a git-receive-pack session with a cached bare repo.
@@ -57,8 +57,8 @@ func prepareReceiveRepo(repoPath, repoDir string, hook HookOptions) (string, err
 	if err := ensureBareRepo(bareRepo); err != nil {
 		return "", fmt.Errorf("failed to init repo: %w", err)
 	}
-	logger.V(3).Infof("Writing hooks with gavel path: %s", hook.GavelPath)
-	if err := hook.Writer(bareRepo, hook.GavelPath); err != nil {
+	logger.V(3).Infof("Writing hooks with gavel path: %s, push config: %q", hook.Shim.GavelPath, hook.Shim.PushConfig)
+	if err := hook.Writer(bareRepo, hook.Shim); err != nil {
 		return "", fmt.Errorf("failed to write hooks: %w", err)
 	}
 	return bareRepo, nil

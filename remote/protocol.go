@@ -266,7 +266,14 @@ func (j Job) validateSelectors() error {
 		return fmt.Errorf("lint job lists frameworks %v: send them as a test job", j.Frameworks)
 	case j.Kind == KindLint && (j.Focus != "" || len(j.ExtraArgs) > 0 || j.Bench != "" || len(j.Failed) > 0):
 		return fmt.Errorf("lint job sets a test selector (focus, extraArgs, bench or failed)")
-	case len(j.Failed) > 0 && !json.Valid(j.Failed):
+	}
+	return j.validateValues()
+}
+
+// validateValues checks every selector value whatever the kind: none may be
+// read as a flag, split by the child, or leave the checkout.
+func (j Job) validateValues() error {
+	if len(j.Failed) > 0 && !json.Valid(j.Failed) {
 		return fmt.Errorf("job failed: not valid JSON")
 	}
 	if j.Timeout != "" {
