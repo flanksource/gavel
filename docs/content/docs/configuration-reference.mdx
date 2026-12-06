@@ -468,7 +468,9 @@ SSH post-receive hook / push backend.
 
 | Key | Type | Default | Merge | Description |
 | --- | --- | --- | --- | --- |
-| `ssh.cmd` | string | `gavel test --lint` | last non-empty wins | Command executed by the SSH post-receive hook. An empty override inherits the parent value. |
+| `ssh.cmd` | string | `gavel test --lint` | last non-empty wins | Command run by the push hook in place of the push's test and lint jobs. It takes no push options: a push that sets `gavel.*` selectors against it is refused. An empty override inherits the parent value. |
+| `ssh.test` | string | `gavel test` | last non-empty wins | Shell command template run for a push's test job, e.g. `oipa-cli test --deploy-tree {{.Dir}} {{with .Tags}}--labels {{.}}{{end}}`. Fields `Dir`, `Kind`, `Frameworks`, `Linters`, `Tags`, `ChangedFiles`, `Paths`, `Focus`, `Timeout` are shell-quoted, and empty when the push did not set them. |
+| `ssh.lint` | string | `gavel lint` | last non-empty wins | Shell command template run for a push's lint job; same fields as `ssh.test`. |
 
 ## `remote`
 

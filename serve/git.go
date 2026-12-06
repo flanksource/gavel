@@ -20,23 +20,9 @@ type HookOptions struct {
 // HandleGitReceive handles a git-receive-pack session with a cached bare repo.
 // Returns the exit code for the SSH session.
 func HandleGitReceive(sess ssh.Session, repoPath, repoDir string, hook HookOptions) int {
-	bareRepo := filepath.Join(repoDir, repoPath+".git")
-	logger.V(2).Infof("Bare repo path: %s", bareRepo)
-	// cleanRepoPath already refuses "..", but the bare repository must stay inside
-	// repoDir whatever the caller passed.
-	if rel, err := filepath.Rel(repoDir, bareRepo); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		fmt.Fprintf(sess.Stderr(), "repository path %q is outside the repository directory\n", repoPath)
-		return 1
-	}
-
-	if err := ensureBareRepo(bareRepo); err != nil {
-		fmt.Fprintf(sess.Stderr(), "failed to init repo: %v\n", err)
-		return 1
-	}
-
-	logger.V(3).Infof("Writing hook with gavel path: %s", hook.GavelPath)
-	if err := hook.Writer(bareRepo, hook.GavelPath); err != nil {
-		fmt.Fprintf(sess.Stderr(), "failed to write hook: %v\n", err)
+	bareRepo, err := prepareReceiveRepo(repoPath, repoDir, hook)
+	if err != nil {
+		fmt.Fprintln(sess.Stderr(), err)
 		return 1
 	}
 
@@ -56,6 +42,26 @@ func HandleGitReceive(sess ssh.Session, repoPath, repoDir string, hook HookOptio
 		return 1
 	}
 	return 0
+}
+
+// prepareReceiveRepo is the bare repository a push to repoPath lands in,
+// initialized and with its hooks written for this server's gavel.
+func prepareReceiveRepo(repoPath, repoDir string, hook HookOptions) (string, error) {
+	bareRepo := filepath.Join(repoDir, repoPath+".git")
+	logger.V(2).Infof("Bare repo path: %s", bareRepo)
+	// cleanRepoPath already refuses "..", but the bare repository must stay inside
+	// repoDir whatever the caller passed.
+	if rel, err := filepath.Rel(repoDir, bareRepo); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("repository path %q is outside the repository directory", repoPath)
+	}
+	if err := ensureBareRepo(bareRepo); err != nil {
+		return "", fmt.Errorf("failed to init repo: %w", err)
+	}
+	logger.V(3).Infof("Writing hooks with gavel path: %s", hook.GavelPath)
+	if err := hook.Writer(bareRepo, hook.GavelPath); err != nil {
+		return "", fmt.Errorf("failed to write hooks: %w", err)
+	}
+	return bareRepo, nil
 }
 
 func ensureBareRepo(path string) error {

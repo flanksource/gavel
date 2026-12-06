@@ -14,7 +14,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -77,6 +76,10 @@ func (f runFixture) newServer(opts Options) *Server {
 	}
 	if opts.Version == "" {
 		opts.Version = testVersion
+	}
+	if opts.HookWriter == nil {
+		// The real hooks, run by this test binary: GavelPath is a fake binary.
+		opts.HookWriter = testHookWriter
 	}
 	server, err := NewServer(opts)
 	Expect(err).NotTo(HaveOccurred())
@@ -171,15 +174,11 @@ var _ = Describe("gavel-run", func() {
 	It("downloads the result while the child still runs, stops it on shutdown and returns its exit code", func() {
 		f := newRunFixture()
 		repoDir := GinkgoT().TempDir()
-		hookMarker := filepath.Join(GinkgoT().TempDir(), "hook-ran")
+		pipelineArtifacts := GinkgoT().TempDir()
+		// The real hooks, with a job gavel that records any job the push pipeline runs.
+		fakeJobGavel(pipelineArtifacts)
 		child := newFakeChild(&canned, remoteExit)
-		f.serve(Options{
-			RepoDir: repoDir, GavelPath: gavelPath, RunCommand: child.run,
-			// The real hook, with a gavel that would leave a marker if the push pipeline ran.
-			HookWriter: func(bareRepo, _ string) error {
-				return writePostReceiveHook(bareRepo, "touch "+hookMarker+"; true")
-			},
-		})
+		f.serve(Options{RepoDir: repoDir, GavelPath: gavelPath, RunCommand: child.run})
 		gitRoot, sha := committedRepo(source)
 		failed := []byte(`{"tests":[{"name":"TestAdd","failed":true}]}`)
 
@@ -219,7 +218,7 @@ var _ = Describe("gavel-run", func() {
 		bareRepo := filepath.Join(repoDir, repoName+".git")
 		Expect(strings.TrimSpace(gitIn(bareRepo, "for-each-ref", "refs/gavel"))).To(BeEmpty(), "offload ref must be deleted after the run")
 		Expect(filepath.Dir(spec.Dir)).NotTo(BeADirectory(), "run directory must be removed after the run")
-		Expect(hookMarker).NotTo(BeAnExistingFile(), "an offload push must not run the push pipeline")
+		Expect(os.ReadDir(pipelineArtifacts)).To(BeEmpty(), "an offload push must not run the push pipeline")
 	})
 
 	It("stops the child when the client goes away after the result", func() {
@@ -377,24 +376,3 @@ func isClosed(ch chan struct{}) bool {
 		return false
 	}
 }
-
-var _ = Describe("post-receive hook", func() {
-	It("skips refs/gavel/* updates without running the push pipeline", func() {
-		dir := GinkgoT().TempDir()
-		marker := filepath.Join(dir, "pipeline-ran")
-		fakeBin := filepath.Join(dir, "bin")
-		Expect(os.MkdirAll(fakeBin, 0o755)).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(fakeBin, "yq"), []byte("#!/bin/sh\necho ''\n"), 0o755)).To(Succeed())
-		// The bare repository does not exist, so any ref that reaches the clone fails the hook.
-		script := filepath.Join(dir, "post-receive")
-		Expect(os.WriteFile(script, []byte(renderHookScript(filepath.Join(dir, "missing.git"), "touch "+marker+"; true")), 0o755)).To(Succeed())
-
-		cmd := exec.Command("bash", script)
-		cmd.Stdin = strings.NewReader(strings.Repeat("0", 40) + " " + strings.Repeat("a", 40) + " " + remote.OffloadRefPrefix + "run-1\n")
-		cmd.Env = append(os.Environ(), "PATH="+fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
-		out, err := cmd.CombinedOutput()
-
-		Expect(err).NotTo(HaveOccurred(), "hook output: %s", out)
-		Expect(marker).NotTo(BeAnExistingFile())
-	})
-})

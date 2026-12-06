@@ -5,7 +5,6 @@ import (
 	"context"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -80,21 +79,20 @@ var _ = Describe("offloaded job environment", func() {
 	)
 
 	Describe("post-receive hook", func() {
+		// The bare repository holds no objects, so a ref that reached a checkout would fail the hook.
 		runHook := func(gitDir, ref string, options ...string) {
-			script := filepath.Join(GinkgoT().TempDir(), "post-receive")
-			Expect(os.WriteFile(script, []byte(renderHookScript(filepath.Join(gitDir, "missing.git"), "false")), 0o755)).To(Succeed())
-			cmd := exec.Command("bash", script)
-			cmd.Stdin = strings.NewReader(strings.Repeat("0", 40) + " " + strings.Repeat("a", 40) + " " + ref + "\n")
-			fakeBin := GinkgoT().TempDir()
-			Expect(os.WriteFile(filepath.Join(fakeBin, "yq"), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
-			cmd.Env = append(os.Environ(), "PATH="+fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"), "GIT_DIR="+gitDir,
-				"GIT_PUSH_OPTION_COUNT="+strconv.Itoa(len(options)))
+			env := []string{"GIT_PUSH_OPTION_COUNT=" + strconv.Itoa(len(options))}
 			for i, option := range options {
-				cmd.Env = append(cmd.Env, "GIT_PUSH_OPTION_"+strconv.Itoa(i)+"="+option)
+				env = append(env, "GIT_PUSH_OPTION_"+strconv.Itoa(i)+"="+option)
 			}
-			out, err := cmd.CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), "hook output: %s", out)
-			Expect(string(out)).To(BeEmpty(), "the hook prints nothing for an offload ref")
+			var out bytes.Buffer
+			code, err := RunHook(context.Background(), HookRequest{
+				Phase: HookPostReceive, GitDir: gitDir, Env: env, Out: &out, GavelPath: "false",
+				Updates: strings.NewReader(strings.Repeat("0", 40) + " " + strings.Repeat("a", 40) + " " + ref + "\n"),
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(code).To(BeZero(), "hook output: %s", out.String())
+			Expect(out.String()).To(BeEmpty(), "the hook prints nothing for an offload ref")
 		}
 
 		It("stores the gavel.env option of an offload push, owner-only", func() {
