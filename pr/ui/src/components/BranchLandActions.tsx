@@ -6,6 +6,7 @@ import { UiGitBranch, UiGitCommit, UiGitMerge, UiGitPr, UiSparkles } from '@flan
 import { useProjectGit } from '../projectGitQueries';
 import type { BranchMergeMode, BranchMergeResult, GitWorktree } from '../types';
 import { useBranchAIMerge } from './branchAIMerge';
+import { BranchCherryPickDialog } from './BranchCherryPickDialog';
 import { chatModelsQuery, chatRuntimesQuery } from './oneShotQueries';
 import { landFailure, useBranchLandMutation, type BranchLandRequest } from './projectGitMutations';
 import { useRebaseAction } from './rebaseAction';
@@ -92,6 +93,7 @@ export function BranchLandActions({ projectName, branch, onMerged, ...reasonInpu
   const targets = mergeTargets({ worktrees, base, branch });
   const rebaseAction = useRebaseAction();
   const [open, setOpen] = useState(false);
+  const [cherryPickOpen, setCherryPickOpen] = useState(false);
   const ai = useBranchAIMerge({ projectName, onMerged });
   const [target, setTarget] = useState(base);
   const [method, setMethod] = useState<LandMethod>('squash');
@@ -249,6 +251,11 @@ export function BranchLandActions({ projectName, branch, onMerged, ...reasonInpu
               label: <span className="flex items-center gap-2"><UiGitPr />Create draft PR</span>,
               disabled: !!reasons.pr || busy,
               onSelect: () => submit({ via: 'pr', branch, draft: true }),
+            }, {
+              label: <span className="flex items-center gap-2"><UiGitCommit />Cherry pick…</span>,
+              title: `Pick commits of ${branch} onto an origin or local branch`,
+              disabled: busy,
+              onSelect: () => setCherryPickOpen(true),
             }, ...(rebaseAction ? [rebaseAction] : [])]}
           />
         </span>
@@ -269,6 +276,7 @@ export function BranchLandActions({ projectName, branch, onMerged, ...reasonInpu
         </span>
       )}
       {dialog}
+      {cherryPickOpen && <BranchCherryPickDialog projectName={projectName} branch={branch} onClose={() => setCherryPickOpen(false)} />}
     </span>
   );
 }

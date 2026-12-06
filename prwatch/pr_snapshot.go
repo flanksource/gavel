@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"sync"
 
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/pr/model"
@@ -74,11 +75,38 @@ func MergeArtifactSnapshots(opts github.Options, artifacts []github.GavelArtifac
 	return mergeArtifactSnapshots(opts, artifacts, github.DownloadArtifact)
 }
 
+type artifactDownload struct {
+	body []byte
+	err  error
+}
+
+// downloadArtifacts fetches every artifact concurrently, returning each one's
+// result at its index so callers merge in artifact order.
+func downloadArtifacts(opts github.Options, artifacts []github.GavelArtifact, download artifactDownloader) []artifactDownload {
+	const maxConcurrent = 4
+	out := make([]artifactDownload, len(artifacts))
+	semaphore := make(chan struct{}, maxConcurrent)
+	var group sync.WaitGroup
+	for i, artifact := range artifacts {
+		group.Add(1)
+		semaphore <- struct{}{}
+		go func() {
+			defer group.Done()
+			defer func() { <-semaphore }()
+			body, err := download(opts, artifact.ArtifactID)
+			out[i] = artifactDownload{body: body, err: err}
+		}()
+	}
+	group.Wait()
+	return out
+}
+
 func mergeArtifactSnapshots(opts github.Options, artifacts []github.GavelArtifact, download artifactDownloader) (*testui.Snapshot, error) {
 	merged := &testui.Snapshot{}
 	found := 0
-	for _, artifact := range artifacts {
-		jsonBytes, err := download(opts, artifact.ArtifactID)
+	downloads := downloadArtifacts(opts, artifacts, download)
+	for i, artifact := range artifacts {
+		jsonBytes, err := downloads[i].body, downloads[i].err
 		if errors.Is(err, github.ErrArtifactResultsNotFound) {
 			continue
 		}
@@ -119,14 +147,14 @@ func normalizeArtifactTests(tests []parsers.Test, gitRoot string) error {
 		workDir := test.WorkDir
 		if workDir != "" {
 			if test.PackagePath != "" {
-				packagePath, err := artifactRelativePath(gitRoot, workDir, test.PackagePath)
+				packagePath, err := artifactRelativePath(gitRoot, workDir, test.PackagePath, false)
 				if err != nil {
 					return fmt.Errorf("normalize package for test %q: %w", test.Name, err)
 				}
 				test.PackagePath = "./" + packagePath
 			}
 			if test.File != "" {
-				file, err := artifactRelativePath(gitRoot, workDir, test.File)
+				file, err := artifactRelativePath(gitRoot, workDir, test.File, true)
 				if err != nil {
 					return fmt.Errorf("normalize file for test %q: %w", test.Name, err)
 				}
@@ -141,7 +169,12 @@ func normalizeArtifactTests(tests []parsers.Test, gitRoot string) error {
 	return nil
 }
 
-func artifactRelativePath(gitRoot, workDir, value string) (string, error) {
+// artifactRelativePath rewrites value, relative to workDir, as a path relative
+// to gitRoot. A package lies in the repository, but a test's file can lie
+// outside it — a frame in the Go module cache. With outsideRoot such a path
+// stays absolute, or relative with a leading ../, resolving to the same file
+// from gitRoot.
+func artifactRelativePath(gitRoot, workDir, value string, outsideRoot bool) (string, error) {
 	root := portableArtifactPath(gitRoot)
 	if !portableArtifactPathIsAbs(root) {
 		return "", fmt.Errorf("git root %q is not absolute", gitRoot)
@@ -153,17 +186,15 @@ func artifactRelativePath(gitRoot, workDir, value string) (string, error) {
 	}
 
 	value = portableArtifactPath(value)
-	var relative string
 	if portableArtifactPathIsAbs(value) {
-		relative, err = portableArtifactPathRel(root, value)
-		if err != nil {
-			return "", err
+		if outsideRoot && !portableArtifactPathWithin(root, value) {
+			return value, nil
 		}
-	} else {
-		relative = path.Clean(path.Join(workDirRel, value))
-		if relative == ".." || strings.HasPrefix(relative, "../") {
-			return "", fmt.Errorf("path %q escapes git root %q", value, gitRoot)
-		}
+		return portableArtifactPathRel(root, value)
+	}
+	relative := path.Clean(path.Join(workDirRel, value))
+	if !outsideRoot && (relative == ".." || strings.HasPrefix(relative, "../")) {
+		return "", fmt.Errorf("path %q escapes git root %q", value, gitRoot)
 	}
 	return relative, nil
 }
@@ -176,13 +207,16 @@ func portableArtifactPathIsAbs(value string) bool {
 	return strings.HasPrefix(value, "/") || (len(value) >= 3 && value[1] == ':' && value[2] == '/')
 }
 
+func portableArtifactPathWithin(root, value string) bool {
+	return value == root || strings.HasPrefix(value, strings.TrimSuffix(root, "/")+"/")
+}
+
 func portableArtifactPathRel(root, value string) (string, error) {
 	if value == root {
 		return ".", nil
 	}
-	prefix := strings.TrimSuffix(root, "/") + "/"
-	if strings.HasPrefix(value, prefix) {
-		return strings.TrimPrefix(value, prefix), nil
+	if portableArtifactPathWithin(root, value) {
+		return strings.TrimPrefix(value, strings.TrimSuffix(root, "/")+"/"), nil
 	}
 	return "", fmt.Errorf("path %q is outside git root %q", value, root)
 }
