@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { queryOptions, useQueries, useQueryClient } from '@tanstack/react-query';
-import { createGavelCommentsClient, inboxItems, projectScope } from '@flanksource/clicky-ui/comments/gavel';
+import {
+  createGavelCommentsClient, facetValues, inboxItems, matchesFacet, projectScope,
+  type InboxFilters, type ListFilter,
+} from '@flanksource/clicky-ui/comments/gavel';
 import { openEventStream } from '../../eventHub';
 import { dashboardFetch, fetchJSON } from '../../query';
 import type { Project } from '../../types';
@@ -44,13 +47,30 @@ function subscribeCommentEvents(scope: string, handlers: { onError: (event: Even
   };
 }
 
-export function useCommentListings(projects: Project[], enabled: boolean, visible: boolean) {
+/** The filters the comments list route applies itself: the include/exclude facets and unread. */
+export function serverListFilter(filters: InboxFilters): ListFilter {
+  const facets = (['status', 'phase', 'author', 'kind'] as const).flatMap(key => {
+    const values = facetValues(filters[key]);
+    return values.length ? [[key, values] as const] : [];
+  });
+  return { ...Object.fromEntries(facets), ...(filters.unread ? { unread: true } : {}) };
+}
+
+/**
+ * Each project's threads the server lists under filters' facets; a project
+ * the project facet leaves out is not asked at all.
+ */
+export function useCommentListings({ projects, filters, enabled, visible }: { projects: Project[]; filters: InboxFilters; enabled: boolean; visible: boolean }) {
   const query = useQueryClient();
   const [eventErrors, setEventErrors] = useState<Record<string, string>>({});
-  const sources = useMemo(() => enabled ? projects.map(({ name }) => ({ scope: projectScope(name), project: name })) : [], [projects, enabled]);
+  const sources = useMemo(
+    () => enabled ? projects.filter(({ name }) => matchesFacet(name, filters.project)).map(({ name }) => ({ scope: projectScope(name), project: name })) : [],
+    [projects, filters.project, enabled],
+  );
+  const listFilter = useMemo(() => serverListFilter(filters), [filters]);
   const results = useQueries({ queries: sources.map(source => ({
-    queryKey: commentListKey(source.scope),
-    queryFn: async ({ signal }) => ({ ...source, threads: await commentClient(source.scope, signal).list() }),
+    queryKey: [...commentListKey(source.scope), listFilter] as const,
+    queryFn: async ({ signal }: { signal: AbortSignal }) => ({ ...source, threads: await commentClient(source.scope, signal).list(listFilter) }),
     staleTime: 15_000,
   })) });
 
