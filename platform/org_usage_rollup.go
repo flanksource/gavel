@@ -20,7 +20,8 @@ const rollHoursChunk = 24
 
 // rollHoursQuery rolls hours @from to @to of every organization: each sized run and sticky sandbox
 // span clipped to the hour, counted as orgSpansSeriesQuery counts one organization's, a run left
-// running counting at most @lifetime seconds. Each hour's row replaces any rolled before.
+// running counting at most @lifetime seconds, and the runs that started in it and ran, as OrgUsage
+// counts runs. Each hour's row replaces any rolled before.
 const rollHoursQuery = `
 	WITH hours AS (
 		SELECT start, start + interval '1 hour' AS "end"
@@ -46,6 +47,7 @@ const rollHoursQuery = `
 		SELECT org_id, date_trunc('hour', started_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS start, count(*) AS runs_started
 		FROM sandbox_runs
 		WHERE started_at >= @from AND started_at < @to AND cpu_millicores IS NOT NULL AND memory_bytes IS NOT NULL
+			AND LEAST(COALESCE(finished_at, now()), started_at + @lifetime * interval '1 second') > started_at
 		GROUP BY 1, 2
 	)
 	INSERT INTO org_usage_hours (org_id, start, core_seconds, gib_seconds, sandbox_core_seconds, sandbox_gib_seconds, runs_started)

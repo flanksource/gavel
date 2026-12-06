@@ -131,3 +131,20 @@ func TestRollingAnHourReadsOnlyTheRunsThatCanReachIt(t *testing.T) {
 	assert.NotContains(t, joined, "Seq Scan on sandbox_runs", "only runs started since the hour less a run's lifetime can reach it:\n%s", joined)
 	assert.NotContains(t, joined, "Seq Scan on sticky_sandbox_spans", "only spans running or ended since the hour can reach it:\n%s", joined)
 }
+
+func TestRollClosedHoursCountsOnlyRunsThatRanAsOrgUsageDoes(t *testing.T) {
+	db := openDB(t)
+	store := platform.Store{DB: db, Issuer: issuer}
+	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
+	hour := time.Now().UTC().Add(-platform.ComputeSettle).Truncate(time.Hour).Add(-time.Hour)
+	// Refused or failed as it started: it held nothing, so OrgUsage doesn't count it as a run.
+	addSizedRun(t, db, alpha, sizedRun{status: "failed", cpuMillicores: n(1000), memory: n(1 << 30), started: at(hour.Add(time.Minute)), finished: at(hour.Add(time.Minute))})
+	addSizedRun(t, db, alpha, sizedRun{status: "succeeded", cpuMillicores: n(1000), memory: n(1 << 30), started: at(hour.Add(2 * time.Minute)), finished: at(hour.Add(3 * time.Minute))})
+	require.NoError(t, db.Exec(`INSERT INTO usage_rollup_progress (name, at) VALUES ('compute_hours', ?)`, hour).Error)
+
+	_, err := store.RollClosedHours(t.Context(), time.Hour)
+	require.NoError(t, err)
+	usage, err := store.OrgUsage(t.Context(), alpha, hour, time.Hour)
+	require.NoError(t, err)
+	assert.Equal(t, usage.Compute.Runs, computeRollup(t, db, "org_usage_hours", alpha)[hour].RunsStarted)
+}
