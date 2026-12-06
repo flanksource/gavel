@@ -89,6 +89,9 @@ func runHostedDashboard(opts DashboardOptions) error {
 	if err := startRetention(ctx, db, ghcache.Shared(), ui.TranscriptsDir(opts.DataDir)); err != nil {
 		return err
 	}
+	if err := startUsageRollups(ctx, db); err != nil {
+		return err
+	}
 	ui.Build = ui.BuildInfo{Version: version, Commit: commit, Date: date}
 
 	_, listener, err := bindUIListener(opts.Addr, opts.Port)
