@@ -20,6 +20,34 @@ import (
 )
 
 var _ = Describe("remote offload", func() {
+	It("flattens nested task rows without retaining unprefixed or stoppable children", func() {
+		parent := parsers.Test{Name: "compile", TaskID: "parent", CanStop: true, Children: []parsers.Test{
+			{Children: []parsers.Test{{Name: "link", TaskID: "child", CanStop: true}}},
+		}}
+		Expect(remoteTaskRows("run", parent)).To(Equal([]parsers.Test{
+			{Name: "compile", TaskID: "run:parent"}, {Name: "link", TaskID: "run:child"},
+		}))
+	})
+
+	It("settles an observed task that fails in the final snapshot and clears its live row", func() {
+		previous := clicky.Flags.NoProgress
+		clicky.Flags.NoProgress = false
+		DeferCleanup(func() { clicky.Flags.NoProgress = previous })
+		const id = "000000000000000000000001"
+		job := &remoteJob{view: testui.RemoteRunRef{ID: id, Runner: "builder", Kind: remote.KindTest, URL: "https://builder.example" + remote.HTTPRunPrefix + id}}
+		progress := &jobProgress{job: job, token: "fixture-token"}
+		DeferCleanup(progress.finishRemoteTasks, false)
+		offload := &remoteOffload{ui: testui.NewServer()}
+		offload.publishRemoteView(progress, &testui.Snapshot{Status: testui.SnapshotStatus{Running: true},
+			Tests: []parsers.Test{{Framework: "task", TaskID: "compile", Running: true}}})
+		Expect(offload.ui.Snapshot().Status.RemoteTasks).To(HaveLen(1))
+		offload.publishRemoteView(progress, &testui.Snapshot{
+			Tests: []parsers.Test{{Framework: "task", TaskID: "compile", Failed: true}}})
+		progress.finishRemoteTasks(false)
+		Expect(progress.children[id+":compile"].Task().Status()).To(Equal(clickytask.StatusFailed))
+		Expect(offload.ui.Snapshot().Status.RemoteTasks).To(BeEmpty())
+	})
+
 	It("unions HTTPS builder task and process sources without adding test results", func() {
 		server := testui.NewServer()
 		offload := &remoteOffload{ui: server}

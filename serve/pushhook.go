@@ -286,18 +286,29 @@ func runPushStep(ctx context.Context, out io.Writer, step pushStep, run pushStep
 	}
 	result := remote.PushResult{Kind: step.Kind, Ref: run.Update.Name, SHA: run.Update.New, Status: remote.PushPassed,
 		DurationMs: time.Since(started).Milliseconds()}
-	if data, err := os.ReadFile(run.ResultFile); err == nil {
-		if result.Detail, err = remote.DecodePushResultDetail(data); err != nil {
-			result.Error, code = err.Error(), max(code, 1)
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return 0, fmt.Errorf("%s: read result file: %w", step.Label, err)
+	if err := loadPushResultDetail(&result, run.ResultFile); err != nil {
+		return 0, fmt.Errorf("%s: %w", step.Label, err)
 	}
-	if code != 0 {
+	if result.Error != "" || code != 0 {
+		code = max(code, 1)
 		result.Status = remote.PushFailed
 	}
 	result.ExitCode = &code
 	return code, printResult(out, result)
+}
+
+func loadPushResultDetail(result *remote.PushResult, path string) error {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read result file: %w", err)
+	}
+	if result.Detail, err = remote.DecodePushResultDetail(data); err != nil {
+		result.Error = err.Error()
+	}
+	return nil
 }
 
 // reject reports a push refused before any job ran, failing the hook.

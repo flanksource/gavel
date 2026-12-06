@@ -84,9 +84,23 @@ func persistRunSnapshot(stateRoot string, snapshot *testui.Snapshot, started tim
 // emitResult writes snap zstd-compressed to the --result-fd pipe and closes
 // it, handing a `gavel ssh serve` runner the finished run. A nil pipe (no
 // --result-fd) writes nothing.
-func emitResult(pipe *os.File, snap *testui.Snapshot) error {
+func emitResult(pipe *os.File, snap *testui.Snapshot, srv *testui.Server) error {
 	if pipe == nil {
 		return nil
+	}
+	if srv != nil && os.Getenv(remote.PushRunBaseEnv) != "" {
+		// The final result must settle tasks that changed after the last live update.
+		var tasks []parsers.Test
+		for _, test := range srv.Snapshot().Tests {
+			if test.Framework == "task" {
+				tasks = append(tasks, test)
+			}
+		}
+		if len(tasks) > 0 {
+			finished := *snap
+			finished.Tests = slices.Concat(tasks, snap.Tests)
+			snap = &finished
+		}
 	}
 	data, err := json.Marshal(snap)
 	if err != nil {

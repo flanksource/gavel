@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -16,6 +17,24 @@ import (
 )
 
 var _ = Describe("Standalone lint output", func() {
+	It("keeps the trace store location in the snapshot saved by a lint UI rerun", func() {
+		stateRoot := GinkgoT().TempDir()
+		trace, err := startRunTrace(runTraceOptions{StateRoot: stateRoot}, time.Now())
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(trace.host.Close, context.Background())
+		srv := testui.NewServer()
+		Expect(trace.serveOn(srv)).To(Succeed())
+		srv.BeginRun("lint")
+		var saved *testui.Snapshot
+		Expect(finishLintUIRun(srv, func(snap *testui.Snapshot) error {
+			saved = snap
+			return nil
+		}, nil, nil)).To(Succeed())
+		run, err := testui.TraceRunOf(saved.Metadata)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(run).To(Equal(&testui.TraceRun{RunID: trace.runID(), WorkDir: stateRoot}))
+	})
+
 	It("returns a persistence error when the history directory cannot be created", func() {
 		dir := GinkgoT().TempDir()
 		Expect(os.WriteFile(filepath.Join(dir, ".gavel"), []byte("blocked"), 0o600)).To(Succeed())

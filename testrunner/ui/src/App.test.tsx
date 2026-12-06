@@ -190,6 +190,7 @@ describe('App', () => {
     it.each([
       ['a node that is not a fixture step', fixtureRun([fixtureStep('seed'), fixtureStep('plain', { framework: 'go test' })]), 'plain'],
       ['a fixture node without a step id', fixtureRun([fixtureStep('seed'), fixtureStep('stage', { detail: { step: { kind: 'exec' } } })]), 'stage'],
+      ['a fixture step in a read-only snapshot', { ...fixtureRun([fixtureStep('seed'), fixtureStep('stage')]), status: { running: false, read_only: true } }, 'stage'],
     ])('offers no retry on %s', async (_name, snap, label) => {
       serve(snap);
       open('/');

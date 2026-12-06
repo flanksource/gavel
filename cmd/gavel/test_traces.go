@@ -21,8 +21,9 @@ import (
 // the fixtures it runs, and, under --ui or --diagnostics, the process capture
 // rooted at gavel itself that the Processes tab reads.
 type runTrace struct {
-	host    *traces.Host
-	process *traces.ProcessTrace
+	host      *traces.Host
+	process   *traces.ProcessTrace
+	stateRoot string
 	// sigquit is the stack transport of the Go test binaries the run
 	// supervises, registered on the host for the process capture's stacks.
 	sigquit *testrunner.SigquitDumper
@@ -68,7 +69,7 @@ func startRunTrace(opts runTraceOptions, started time.Time) (*runTrace, error) {
 	if err != nil {
 		return nil, err
 	}
-	trace := &runTrace{host: host, archive: archive}
+	trace := &runTrace{host: host, stateRoot: opts.StateRoot, archive: archive}
 	if !opts.UI && !opts.Diagnostics {
 		return trace, nil
 	}
@@ -95,7 +96,7 @@ func (t *runTrace) serveOn(srv *testui.Server) error {
 		running := t.process.Sessions()
 		sessions = &running
 	}
-	srv.SetTraceRun(t.host.RunID(), t.processRefs())
+	srv.SetTraceRun(testui.TraceRun{RunID: t.host.RunID(), WorkDir: t.stateRoot}, t.processRefs())
 	srv.ServeTraces(t.host.RunID(), handler, sessions)
 	return nil
 }

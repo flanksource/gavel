@@ -70,7 +70,7 @@ func (p *httpsPushOutput) run(ctx context.Context, commit string) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "git", "push", "--no-verify", "--", p.opts.Runner.URL, commit+":"+p.ref)
+	cmd := exec.CommandContext(ctx, "git", "push", "--no-verify", "--no-follow-tags", "--", p.opts.Runner.URL, commit+":"+p.ref)
 	lines := &LineWriter{Emit: p.line}
 	cmd.Dir, cmd.Env, cmd.Stderr = p.opts.GitRoot, env, lines
 	p.opts.phase(PhasePush, "")

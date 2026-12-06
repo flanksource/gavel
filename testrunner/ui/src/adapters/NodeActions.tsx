@@ -19,7 +19,7 @@ export interface NodeActionsConfig {
   onTestEdit: (node: Test, action: TestEditAction, scope: TestEditScope) => Promise<void>;
   testEditBusy: boolean;
   /** Reruns a fixture file from the given step, reusing the last run's earlier steps. */
-  onRetryFromStep: (node: Test, stepId: string) => void;
+  onRetryFromStep?: ((node: Test, stepId: string) => void) | undefined;
   /** Copies the command that does the same from a terminal. */
   onCopyRerunCommand: (node: Test, stepId: string) => void;
   /** A rerun is already running: the server accepts one at a time. */
@@ -116,6 +116,7 @@ export function NodeActions({ node, config, fileUrl }: { node: Test; config: Nod
   const nodeRouteState = node.framework === 'task' ? undefined : config.nodeRouteState(node);
   const files = attachedFiles(node.detail).map(file => ({ ...file, url: fileUrl(file.path) }));
   const stepId = fixtureStepId(node);
+  const retry = config.onRetryFromStep;
   const loop = (node.detail as { foreach?: { count: number; completed: number } } | undefined)?.foreach;
   return (
     <>
@@ -124,14 +125,14 @@ export function NodeActions({ node, config, fileUrl }: { node: Test; config: Nod
           {loop.count === 0 ? '0 items' : `${loop.completed} of ${loop.count} items complete`}
         </span>
       )}
-      {stepId && (
+      {stepId && retry && (
         <SplitButton
           label="Retry from here"
           icon={UiRestart}
           variant="outline"
           size="sm"
           primaryDisabled={config.rerunBusy}
-          onClick={() => config.onRetryFromStep(node, stepId)}
+          onClick={() => retry(node, stepId)}
           title="More ways to rerun this fixture from this step"
           items={[{
             label: 'Copy rerun command',

@@ -70,8 +70,8 @@ var _ = Describe("planPush", func() {
 		steps, err := planPush(pushPlan{Push: builtin("gavel.frameworks=go", "gavel.linters=ruff", "gavel.paths=pkg"), GavelPath: gavel, Dir: dir})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(steps).To(Equal([]pushStep{
-			{Kind: "test", Label: "gavel test", Args: []string{gavel, "test", "--work-dir", dir, "--no-progress", "--framework=go", "pkg"}},
-			{Kind: "lint", Label: "gavel lint", Args: []string{gavel, "lint", "--work-dir", dir, "--no-progress", "--linters=ruff", "pkg"}},
+			{Kind: "test", Label: "gavel test", Args: []string{gavel, "test", "--work-dir", dir, "--no-progress", "--framework=go", "pkg"}, Native: true},
+			{Kind: "lint", Label: "gavel lint", Args: []string{gavel, "lint", "--work-dir", dir, "--no-progress", "--linters=ruff", "pkg"}, Native: true},
 		}))
 	})
 
@@ -82,7 +82,7 @@ var _ = Describe("planPush", func() {
 		command := `oipa-cli test --deploy-tree '/work/it'\''s' --labels 'smoke,gl' 'a b.yaml' 'c.yaml'`
 		Expect(steps).To(Equal([]pushStep{
 			{Kind: "test", Label: "ssh.test: " + command, Args: []string{"bash", "-c", command}},
-			{Kind: "lint", Label: "gavel lint", Args: []string{gavel, "lint", "--work-dir", dir, "--no-progress", "--tags=smoke", "--tags=gl", "a b.yaml", "c.yaml"}},
+			{Kind: "lint", Label: "gavel lint", Args: []string{gavel, "lint", "--work-dir", dir, "--no-progress", "--tags=smoke", "--tags=gl", "a b.yaml", "c.yaml"}, Native: true},
 		}))
 	})
 

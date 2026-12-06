@@ -71,6 +71,9 @@ func DecodePushResultDetail(data []byte) (json.RawMessage, error) {
 	if err := json.Unmarshal(data, &object); err != nil {
 		return nil, fmt.Errorf("result file is not one JSON object: %w", err)
 	}
+	if object == nil {
+		return nil, fmt.Errorf("result file is not one JSON object: got null")
+	}
 	compact, err := json.Marshal(object)
 	if err != nil {
 		return nil, fmt.Errorf("compact result file: %w", err)
