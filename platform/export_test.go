@@ -25,3 +25,6 @@ const (
 	OrgRangeQuery     = orgRangeQuery
 	UnrolledRunsQuery = unrolledRunsQuery
 )
+
+// ChangedCallsQuery is the change feed RecountChangedCalls reads Captain's model calls with.
+const ChangedCallsQuery = changedCallsQuery

@@ -130,6 +130,12 @@ func uuidArray(ids []uuid.UUID) string {
 // a call's updated_at is when its transaction began, so one that commits after a read lands behind it.
 const ModelCallsOverlap = 5 * time.Minute
 
+// changedCallsQuery reads the next batch of Captain's model calls changed after the call at
+// @after and @afterID and by @until, in the order they changed.
+const changedCallsQuery = `SELECT id::text, turn_id::text, updated_at FROM captain_model_calls
+	WHERE updated_at <= @until AND (updated_at, id) > (CAST(@after AS timestamptz), CAST(@afterID AS uuid))
+	ORDER BY updated_at, id LIMIT @batch`
+
 // changedCallsBatch is how many changed calls RecountChangedCalls reads at a time.
 var changedCallsBatch = 1000
 
@@ -160,9 +166,8 @@ func (s Store) RecountChangedCalls(ctx context.Context) (int, error) {
 			TurnID    string
 			UpdatedAt time.Time
 		}
-		if err := db.Raw(`SELECT id::text, turn_id::text, updated_at FROM captain_model_calls
-			WHERE updated_at <= ? AND (updated_at, id) > (?, CAST(? AS uuid))
-			ORDER BY updated_at, id LIMIT ?`, read.Until, after, afterID, changedCallsBatch).Scan(&calls).Error; err != nil {
+		if err := db.Raw(changedCallsQuery, map[string]any{"until": read.Until, "after": after, "afterID": afterID, "batch": changedCallsBatch}).
+			Scan(&calls).Error; err != nil {
 			return recounted, fmt.Errorf("read Captain's model calls changed since %s: %w", after.Format(time.RFC3339), err)
 		}
 		if len(calls) == 0 {
