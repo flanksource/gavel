@@ -12,8 +12,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/remote"
@@ -41,21 +43,42 @@ type HookRequest struct {
 	Out io.Writer
 	// GavelPath is the gavel binary the push's jobs run.
 	GavelPath string
+	// PushConfig is the server's own commands; nil reads the pushed repository's.
+	PushConfig *PushConfig
+}
+
+// HookShim is what a repository's hook shims exec: `<GavelPath> ssh hook
+// <phase> [--push-config <PushConfig>]`.
+type HookShim struct {
+	GavelPath string
+	// PushConfig is the server's --push-config file; empty when it has none.
+	PushConfig string
 }
 
 // HookMain runs the phase hook as git invokes it, in the bare repository with
-// the ref updates on stdin, and returns its exit code. Jobs run gavelPath.
-func HookMain(ctx context.Context, phase, gavelPath string) int {
+// the ref updates on stdin, and returns its exit code. Jobs run shim.GavelPath.
+func HookMain(ctx context.Context, phase string, shim HookShim) int {
+	code, err := hookMain(ctx, phase, shim)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "gavel %s hook: %v\n", phase, err)
+		return 1
+	}
+	return code
+}
+
+func hookMain(ctx context.Context, phase string, shim HookShim) (int, error) {
 	gitDir, err := filepath.Abs(cmp.Or(os.Getenv("GIT_DIR"), "."))
-	if err == nil {
-		var code int
-		code, err = RunHook(ctx, HookRequest{Phase: phase, GitDir: gitDir, Updates: os.Stdin, Env: os.Environ(), Out: os.Stderr, GavelPath: gavelPath})
-		if err == nil {
-			return code
+	if err != nil {
+		return 0, err
+	}
+	var config *PushConfig
+	if shim.PushConfig != "" {
+		if config, err = LoadPushConfig(shim.PushConfig); err != nil {
+			return 0, err
 		}
 	}
-	fmt.Fprintf(os.Stderr, "gavel %s hook: %v\n", phase, err)
-	return 1
+	return RunHook(ctx, HookRequest{Phase: phase, GitDir: gitDir, Updates: os.Stdin, Env: os.Environ(), Out: os.Stderr,
+		GavelPath: shim.GavelPath, PushConfig: config})
 }
 
 // RunHook runs a push's jobs. Pre-receive refuses invalid gavel.* push
@@ -79,19 +102,21 @@ func RunHook(ctx context.Context, req HookRequest) (int, error) {
 			return 0, err
 		}
 	}
-	push, err := remote.ParsePushOptions(options)
+	updates = slices.DeleteFunc(updates, func(u RefUpdate) bool {
+		return strings.HasPrefix(u.Name, "refs/gavel/") || isZeroOID(u.New)
+	})
+	if len(updates) == 0 {
+		return 0, nil // offload refs and deletions run nothing
+	}
+	push, err := remote.ParsePushOptions(options, req.PushConfig.pushKinds())
 	if err != nil {
-		fmt.Fprintf(req.Out, "gavel: %v\n", err)
-		return 1, nil
+		return reject(req.Out, err)
 	}
 	if push.Gate != (req.Phase == HookPreReceive) {
 		return 0, nil
 	}
 	code := 0
 	for _, update := range updates {
-		if strings.HasPrefix(update.Name, "refs/gavel/") || isZeroOID(update.New) {
-			continue
-		}
 		updateCode, err := runPushUpdate(ctx, req, push, update)
 		if err != nil {
 			return 0, fmt.Errorf("%s: %w", update.Name, err)
@@ -189,36 +214,36 @@ func isZeroOID(oid string) bool {
 // runPushUpdate checks one pushed ref out and runs the push's jobs on it,
 // returning the first failing job's exit code.
 func runPushUpdate(ctx context.Context, req HookRequest, push remote.PushRequest, update RefUpdate) (int, error) {
-	dir, err := os.MkdirTemp("", "gavel-push-*")
+	root, err := os.MkdirTemp("", "gavel-push-*")
 	if err != nil {
 		return 0, fmt.Errorf("create checkout directory: %w", err)
 	}
 	defer func() {
-		if err := safefs.SafeRemove(dir, safefs.RemoveContext{AllowedRoot: os.TempDir()}); err != nil {
-			fmt.Fprintf(req.Out, "gavel: remove push checkout %s: %v\n", dir, err)
+		if err := safefs.SafeRemove(root, safefs.RemoveContext{AllowedRoot: os.TempDir()}); err != nil {
+			fmt.Fprintf(req.Out, "gavel: remove push checkout %s: %v\n", root, err)
 		}
 	}()
+	dir := filepath.Join(root, "src")
 	if err := checkoutPush(req.GitDir, dir, update.New, req.Env); err != nil {
 		return 0, err
 	}
-	ssh, err := readPushSSHConfig(dir)
-	if err != nil {
-		return 0, err
+	plan := pushPlan{Push: push, Server: req.PushConfig, GavelPath: req.GavelPath, Dir: dir, Environment: envValue(req.Env, PushEnvironmentEnv)}
+	if req.PushConfig == nil {
+		if plan.SSH, err = readPushSSHConfig(dir); err != nil {
+			return 0, err
+		}
 	}
-	steps, err := planPush(push, ssh, req.GavelPath, dir)
+	steps, err := planPush(plan)
 	if err != nil {
-		fmt.Fprintf(req.Out, "gavel: %v\n", err)
-		return 1, nil
+		return reject(req.Out, err)
 	}
 	env := append(withoutGitEnv(req.Env), "CI=1", "GAVEL_PUSH_REF="+update.Name, "GAVEL_PUSH_SHA="+update.New)
 	code := 0
-	for _, step := range steps {
-		banner(req.Out, step.Label)
-		cmd := exec.CommandContext(ctx, step.Args[0], step.Args[1:]...)
-		cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, env, req.Out, req.Out
-		stepCode, err := exitCode(cmd.Run())
+	for i, step := range steps {
+		stepCode, err := runPushStep(ctx, req.Out, step, pushStepRun{Dir: dir, Env: env, Update: update,
+			ResultFile: filepath.Join(root, fmt.Sprintf("result-%d.json", i))})
 		if err != nil {
-			return 0, fmt.Errorf("%s: %w", step.Label, err)
+			return 0, err
 		}
 		if code == 0 {
 			code = stepCode
@@ -230,6 +255,57 @@ func runPushUpdate(ctx context.Context, req HookRequest, push remote.PushRequest
 	}
 	banner(req.Out, result+" "+update.Name)
 	return code, nil
+}
+
+// pushStepRun is where and on what a step runs.
+type pushStepRun struct {
+	Dir, ResultFile string
+	Env             []string
+	Update          RefUpdate
+}
+
+// runPushStep runs one step and prints its result line: passed or failed by
+// its exit code, with the detail it wrote to its result file. A result file
+// that is not one small JSON object fails the step.
+func runPushStep(ctx context.Context, out io.Writer, step pushStep, run pushStepRun) (int, error) {
+	banner(out, step.Label)
+	cmd := exec.CommandContext(ctx, step.Args[0], step.Args[1:]...)
+	cmd.Dir, cmd.Stdout, cmd.Stderr = run.Dir, out, out
+	cmd.Env = slices.Concat(run.Env, []string{remote.PushResultFileEnv + "=" + run.ResultFile})
+	started := time.Now()
+	code, err := exitCode(cmd.Run())
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", step.Label, err)
+	}
+	result := remote.PushResult{Kind: step.Kind, Ref: run.Update.Name, SHA: run.Update.New, Status: remote.PushPassed,
+		DurationMs: time.Since(started).Milliseconds()}
+	if data, err := os.ReadFile(run.ResultFile); err == nil {
+		if result.Detail, err = remote.DecodePushResultDetail(data); err != nil {
+			result.Error, code = err.Error(), max(code, 1)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return 0, fmt.Errorf("%s: read result file: %w", step.Label, err)
+	}
+	if code != 0 {
+		result.Status = remote.PushFailed
+	}
+	result.ExitCode = &code
+	return code, printResult(out, result)
+}
+
+// reject reports a push refused before any job ran, failing the hook.
+func reject(out io.Writer, cause error) (int, error) {
+	fmt.Fprintf(out, "gavel: %v\n", cause)
+	return 1, printResult(out, remote.PushResult{Status: remote.PushRejected, Error: cause.Error()})
+}
+
+func printResult(out io.Writer, result remote.PushResult) error {
+	line, err := result.Line()
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(out, line)
+	return err
 }
 
 func banner(out io.Writer, text string) {

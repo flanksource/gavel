@@ -18,19 +18,23 @@ const testJobGavelEnv = "GAVEL_TEST_JOB_GAVEL"
 // (`<test binary> ssh hook <phase>`), so pushes in these tests run the real
 // shims and RunHook; the jobs themselves run the fake gavel testJobGavelEnv names.
 func TestMain(m *testing.M) {
-	if len(os.Args) == 4 && os.Args[1] == "ssh" && os.Args[2] == "hook" {
-		os.Exit(HookMain(context.Background(), os.Args[3], os.Getenv(testJobGavelEnv)))
+	if len(os.Args) >= 4 && os.Args[1] == "ssh" && os.Args[2] == "hook" {
+		shim := HookShim{GavelPath: os.Getenv(testJobGavelEnv)}
+		if len(os.Args) == 6 && os.Args[4] == "--push-config" {
+			shim.PushConfig = os.Args[5]
+		}
+		os.Exit(HookMain(context.Background(), os.Args[3], shim))
 	}
 	os.Exit(m.Run())
 }
 
 // testHookWriter writes the real hook shims, pointing at this test binary.
-func testHookWriter(bareRepo, _ string) error {
+func testHookWriter(bareRepo string, shim HookShim) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	return writeHooks(bareRepo, self)
+	return writeHooks(bareRepo, HookShim{GavelPath: self, PushConfig: shim.PushConfig})
 }
 
 // fakeJobGavel installs a gavel that records each job in artifacts —

@@ -40,11 +40,15 @@ jobs of an ungated push after it lands.`,
 			fmt.Fprintf(os.Stderr, "gavel %s hook: resolve gavel binary: %v\n", args[0], err)
 			os.Exit(1)
 		}
-		os.Exit(serve.HookMain(cmd.Context(), args[0], self))
+		os.Exit(serve.HookMain(cmd.Context(), args[0], serve.HookShim{GavelPath: self, PushConfig: sshHookPushConfig}))
 	},
 }
 
+// sshHookPushConfig is the server's --push-config, which the hook shim passes on.
+var sshHookPushConfig string
+
 func init() {
 	rootCmd.AddCommand(sshCmd)
+	sshHookCmd.Flags().StringVar(&sshHookPushConfig, "push-config", "", "the server's push config file")
 	sshCmd.AddCommand(sshHookCmd)
 }
