@@ -63,18 +63,38 @@ var _ = Describe("Plan", func() {
 		}))
 	})
 
-	It("installs node lockfiles before building, and fetches playwright browsers", func() {
+	It("provisions and installs npm and pnpm projects with deps use, installs yarn ones before building, and fetches playwright browsers", func() {
 		writeTree(root, map[string]string{
 			"go.mod": goMod, "acme.go": generator,
 			"ui/package.json": `{"devDependencies":{"@playwright/test":"1.0.0"}}`, "ui/pnpm-lock.yaml": "",
 			"ui/playwright.config.ts": "",
+			"legacy/package.json":     `{}`, "legacy/yarn.lock": "",
 		})
 		Expect(planOf(Options{WorkDir: root, Frameworks: []string{"go test", "playwright"}, Linters: []string{"eslint"}})).To(Equal([]shown{
-			toolchains(),
-			{"node install ui", "pnpm install --frozen-lockfile"},
+			{"toolchains", "deps use " + root + " && deps use " + filepath.Join(root, "ui")},
+			{"node install legacy", "yarn install --frozen-lockfile"},
 			{"go generate .", "go generate ./..."},
 			{"playwright browsers ui", "pnpm exec playwright install"},
 		}))
+	})
+
+	It("provisions node projects that pin their toolchain before those that reuse whatever is on PATH", func() {
+		writeTree(root, map[string]string{
+			"go.mod":            goMod,
+			"docs/package.json": `{"name":"docs"}`, "docs/pnpm-lock.yaml": "",
+			"editor/package.json": `{"packageManager":"pnpm@11.22.0"}`, "editor/pnpm-lock.yaml": "",
+			"site/package.json": `{"engines":{"node":">=22"}}`, "site/package-lock.json": "{}",
+			"web/package.json": `{"name":"web"}`, "web/.nvmrc": "24\n", "web/pnpm-lock.yaml": "",
+		})
+		steps, err := Plan(Options{WorkDir: root, Linters: []string{"tsc"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(steps[0].Command).To(Equal(strings.Join([]string{
+			"deps use " + root,
+			"deps use " + filepath.Join(root, "editor"),
+			"deps use " + filepath.Join(root, "site"),
+			"deps use " + filepath.Join(root, "web"),
+			"deps use " + filepath.Join(root, "docs"),
+		}, " && ")))
 	})
 
 	It("replaces a framework's defaults with its configured steps, and an empty list runs none", func() {
@@ -112,6 +132,43 @@ var _ = Describe("Plan", func() {
 		Expect(steps).To(HaveLen(2))
 		Expect(steps[1].Run(context.Background(), io.Discard)).To(Succeed())
 		Expect(os.ReadFile(filepath.Join(root, "generated.txt"))).To(Equal([]byte("generated\n")))
+	})
+})
+
+var _ = Describe("sharedToolchain", func() {
+	tool := func(name, version string) projectenv.Tool {
+		return projectenv.Tool{Name: name, Version: version, Path: "/opt/" + name + "/" + version + "/bin/" + name}
+	}
+	result := func(dir string, env projectenv.Environment, tools ...projectenv.Tool) projectenv.Result {
+		return projectenv.Result{ProjectDir: dir, Tools: tools, Environment: env}
+	}
+
+	It("lists each tool the projects share once, and accepts a variable they set alike", func() {
+		tools, err := sharedToolchain([]projectenv.Result{
+			result("/src", projectenv.Environment{Set: map[string]string{"GOWORK": "off"}}, tool("go", "1.27.4")),
+			result("/src/ui", projectenv.Environment{Set: map[string]string{"COREPACK_ENABLE_STRICT": "0"}},
+				tool("node", "24.1.0"), tool("pnpm", "11.22.0")),
+			result("/src/docs", projectenv.Environment{Set: map[string]string{"COREPACK_ENABLE_STRICT": "0"}},
+				tool("node", "24.1.0"), tool("pnpm", "11.22.0")),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tools).To(Equal([]projectenv.Tool{tool("go", "1.27.4"), tool("node", "24.1.0"), tool("pnpm", "11.22.0")}))
+	})
+
+	It("refuses projects that need different versions of one tool, since every step shares one PATH", func() {
+		_, err := sharedToolchain([]projectenv.Result{
+			result("/src/ui", projectenv.Environment{}, tool("node", "24.1.0")),
+			result("/src/docs", projectenv.Environment{}, tool("node", "22.3.0")),
+		})
+		Expect(err).To(MatchError("deps use: /src/docs needs node 22.3.0 but /src/ui needs 24.1.0; every prepare step and run shares one PATH"))
+	})
+
+	It("refuses projects that set one variable to different values", func() {
+		_, err := sharedToolchain([]projectenv.Result{
+			result("/src", projectenv.Environment{Set: map[string]string{"GOTOOLCHAIN": "local"}}),
+			result("/src/ui", projectenv.Environment{Set: map[string]string{"GOTOOLCHAIN": "auto"}}),
+		})
+		Expect(err).To(MatchError("deps use: /src/ui sets GOTOOLCHAIN=auto but /src sets GOTOOLCHAIN=local"))
 	})
 })
 

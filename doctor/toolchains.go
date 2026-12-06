@@ -124,7 +124,7 @@ func probe(ctx context.Context, t tool) Check {
 
 // linterChecks is one check per linter and project root; a root other than
 // workDir is named after the linter. The path is the executable the lint run
-// starts, which may be a runner (node, pnpx) rather than the linter itself.
+// starts, which may be a runner (node, pnpm) rather than the linter itself.
 func linterChecks(workDir string, executables []lint.LinterExecutable) []Check {
 	checks := make([]Check, 0, len(executables))
 	for _, e := range executables {
