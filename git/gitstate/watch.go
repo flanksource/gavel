@@ -19,7 +19,7 @@ const metadataPollInterval = 500 * time.Millisecond
 
 // metadataWatcher polls the small set of .git metadata that moves when refs or
 // an index change — the common dir's HEAD, index, packed-refs and FETCH_HEAD,
-// the refs/heads directories, the worktrees directory and each linked
+// the loose refs and directories under refs/heads, the worktrees directory and each linked
 // worktree's HEAD and index — never the working trees themselves: their content
 // edits are reported by the recursive file-event stream where the build has
 // one (see syncWorktreeEvents), and found by the clock's status scans where it
@@ -71,13 +71,14 @@ func metadataPaths(repo *trackedRepo) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() {
-			rel, err := filepath.Rel(repo.commonDir, path)
-			if err != nil {
-				return err
-			}
-			paths = append(paths, filepath.ToSlash(rel))
+		if !d.IsDir() && strings.HasSuffix(d.Name(), ".lock") {
+			return nil
 		}
+		rel, err := filepath.Rel(repo.commonDir, path)
+		if err != nil {
+			return err
+		}
+		paths = append(paths, filepath.ToSlash(rel))
 		return nil
 	})
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
