@@ -174,3 +174,60 @@ func TestRecountingAnUnchangedTurnWritesNothing(t *testing.T) {
 	require.NoError(t, store.RecountTurns(t.Context(), []uuid.UUID{turn}))
 	assert.Equal(t, before, versions())
 }
+
+// progress is where the change feed has read Captain's model calls up to.
+func progress(t *testing.T, db *gorm.DB) time.Time {
+	t.Helper()
+	var at time.Time
+	require.NoError(t, db.Raw(`SELECT at FROM usage_rollup_progress WHERE name = 'captain_model_calls'`).Row().Scan(&at))
+	return at
+}
+
+func TestRecountChangedCallsCountsWhatCaptainFiledOrChangedSinceItsLastRead(t *testing.T) {
+	db := openDB(t)
+	store := platform.Store{DB: db, Issuer: issuer}
+	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
+	session := addSession(t, db, nil, &alpha)
+	hour := time.Now().UTC().Truncate(time.Hour)
+	batch := *platform.ChangedCallsBatch
+	*platform.ChangedCallsBatch = 2
+	t.Cleanup(func() { *platform.ChangedCallsBatch = batch })
+	var calls []uuid.UUID
+	for range 5 {
+		calls = append(calls, addCall(t, db, session, modelCall{model: "claude-sonnet", provider: "anthropic", currency: "USD", input: 10, listCost: 1, at: hour}))
+	}
+
+	turns, err := store.RecountChangedCalls(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 5, turns, "every turn, read two calls at a time")
+	assert.Equal(t, int64(50), modelRollup(t, db, "org_model_usage_hours", alpha)[0].Input)
+	read := progress(t, db)
+
+	// Captain's trigger stamps updated_at when a replay changes a call.
+	require.NoError(t, db.Exec(`UPDATE captain_model_calls SET input_tokens = 30 WHERE id = ?`, calls[0]).Error)
+	_, err = store.RecountChangedCalls(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, int64(70), modelRollup(t, db, "org_model_usage_hours", alpha)[0].Input)
+	assert.True(t, progress(t, db).After(read))
+}
+
+func TestRecountChangedCallsRereadsCallsCommittedAfterItsLastRead(t *testing.T) {
+	db := openDB(t)
+	store := platform.Store{DB: db, Issuer: issuer}
+	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
+	session := addSession(t, db, nil, &alpha)
+	_, err := store.RecountChangedCalls(t.Context())
+	require.NoError(t, err)
+
+	// A call's updated_at is when its transaction began: one that began before the last read and
+	// committed after it lands behind where that read ended.
+	// Inserted with it set, as Captain's trigger restamps it on every update.
+	turn := uuid.New()
+	require.NoError(t, db.Exec(`INSERT INTO captain_turns (id, session_id, turn_index, status) VALUES (?, ?, 0, 'ended')`, turn, session).Error)
+	require.NoError(t, db.Exec(`INSERT INTO captain_model_calls (turn_id, call_index, model, provider, currency, input_tokens, input_cost, created_at, updated_at)
+		VALUES (?, 0, 'claude-sonnet', 'anthropic', 'USD', 10, 1, now(), ?)`, turn, progress(t, db).Add(-time.Minute)).Error)
+
+	_, err = store.RecountChangedCalls(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, int64(10), modelRollup(t, db, "org_model_usage_hours", alpha)[0].Input)
+}

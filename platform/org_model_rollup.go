@@ -43,9 +43,7 @@ func (s Store) RecountTurns(ctx context.Context, turns []uuid.UUID) error {
 	if len(turns) == 0 {
 		return nil
 	}
-	turns = slices.Clone(turns)
-	slices.SortFunc(turns, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
-	turns = slices.Compact(turns)
+	turns = slices.Compact(sortedTurns(slices.Clone(turns)))
 	args := map[string]any{
 		"turns": uuidArray(turns),
 		// The first whole hour retention, deleting what started before now less the window, keeps.
@@ -126,4 +124,80 @@ func uuidArray(ids []uuid.UUID) string {
 		formatted[i] = id.String()
 	}
 	return "{" + strings.Join(formatted, ",") + "}"
+}
+
+// ModelCallsOverlap is how far before where the last read ended each read of the change feed starts:
+// a call's updated_at is when its transaction began, so one that commits after a read lands behind it.
+const ModelCallsOverlap = 5 * time.Minute
+
+// changedCallsBatch is how many changed calls RecountChangedCalls reads at a time.
+var changedCallsBatch = 1000
+
+// RecountChangedCalls recounts the turns of Captain's model calls inserted or updated since its last
+// read, less ModelCallsOverlap, and returns how many turns it recounted. Every writer of model calls
+// changes updated_at, Captain's own included. The first read starts UsageHoursWindow back, as a
+// call's updated_at is never before it was filed. Where it read up to is kept only once every turn
+// is recounted, so a failure repeats the read rather than skipping calls.
+func (s Store) RecountChangedCalls(ctx context.Context) (int, error) {
+	db := s.DB.WithContext(ctx)
+	var read struct {
+		Until time.Time
+		From  *time.Time
+	}
+	if err := db.Raw(`SELECT now() AS until,
+		(SELECT at FROM usage_rollup_progress WHERE name = 'captain_model_calls') AS "from"`).Scan(&read).Error; err != nil {
+		return 0, fmt.Errorf("read where the model usage rollups read Captain's calls up to: %w", err)
+	}
+	after := read.Until.Add(-UsageHoursWindow)
+	if read.From != nil {
+		after = read.From.Add(-ModelCallsOverlap)
+	}
+	afterID := uuid.Nil
+	recounted := 0
+	for {
+		var calls []struct {
+			ID        string
+			TurnID    string
+			UpdatedAt time.Time
+		}
+		if err := db.Raw(`SELECT id::text, turn_id::text, updated_at FROM captain_model_calls
+			WHERE updated_at <= ? AND (updated_at, id) > (?, CAST(? AS uuid))
+			ORDER BY updated_at, id LIMIT ?`, read.Until, after, afterID, changedCallsBatch).Scan(&calls).Error; err != nil {
+			return recounted, fmt.Errorf("read Captain's model calls changed since %s: %w", after.Format(time.RFC3339), err)
+		}
+		if len(calls) == 0 {
+			break
+		}
+		turns := make([]uuid.UUID, 0, len(calls))
+		for _, call := range calls {
+			turn, err := uuid.Parse(call.TurnID)
+			if err != nil {
+				return recounted, fmt.Errorf("read Captain model call %s's turn %q: %w", call.ID, call.TurnID, err)
+			}
+			turns = append(turns, turn)
+		}
+		turns = slices.Compact(sortedTurns(turns))
+		if err := s.RecountTurns(ctx, turns); err != nil {
+			return recounted, err
+		}
+		recounted += len(turns)
+		last := calls[len(calls)-1]
+		after = last.UpdatedAt
+		parsed, err := uuid.Parse(last.ID)
+		if err != nil {
+			return recounted, fmt.Errorf("read Captain model call ID %q: %w", last.ID, err)
+		}
+		afterID = parsed
+	}
+	if err := db.Exec(`INSERT INTO usage_rollup_progress (name, at) VALUES ('captain_model_calls', ?)
+		ON CONFLICT (name) DO UPDATE SET at = EXCLUDED.at`, read.Until).Error; err != nil {
+		return recounted, fmt.Errorf("record that the model usage rollups read Captain's calls up to %s: %w", read.Until.Format(time.RFC3339), err)
+	}
+	return recounted, nil
+}
+
+// sortedTurns sorts turns in place, in the order their locks are taken, and returns them.
+func sortedTurns(turns []uuid.UUID) []uuid.UUID {
+	slices.SortFunc(turns, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	return turns
 }
