@@ -260,6 +260,22 @@ created from the runner image. The environment is deleted once the job exits or 
     the runs that called a model it matches, as their ingested transcripts show, and no other.
   - Lowering a concurrent budget below what runs hold stops none of them; new runs wait.
   - What runs hold at once is counted in serve's memory, so serve runs as one replica.
+  - Usage is also rolled up. Each `usage.rollup.interval` (a property, 15 seconds) serve recounts
+    the turns whose model calls captain filed or changed since its last pass
+    (`captain_model_calls.updated_at`, reading the last 5 minutes again for writes that committed
+    late) into each organization's model use by hour and day (`org_model_turn_usage`,
+    `org_model_usage_hours`, `org_model_usage_days`), and rolls each UTC hour once it has been
+    closed 5 minutes into the CPU, memory and runs started of every organization
+    (`org_usage_hours`, `org_usage_days`); an agent run's transcripts are recounted as they are
+    kept. `usage_rollup_progress` records how far each has read. Budgets read each window's use
+    from the rollups beside the raw tables, which decide, and log where the two differ by more
+    than a thousandth of the budget: `organization <id>'s <budget> uses <n> since <start> by the
+    raw tables, but <n> by the usage rollups`. The rollups count the model calls of a window's
+    first hour whole, and a call captain files itself up to an interval late. Retention deletes
+    per-turn rows and hours after `retention.org_model_turn_usage`,
+    `retention.org_model_usage_hours` and `retention.org_usage_hours` (32 days, a day more than a
+    budget reaches) and days after `retention.org_model_usage_days` and
+    `retention.org_usage_days` (400 days).
 - **Versions.** gavel speaks Substrate 1.0.0-rc.2 and env `56424de` or later.
 - **Egress.** Substrate denies every destination an actor's egress policy doesn't allow. gavel
   gives each environment, a job's or an agent run's, a policy that allows proxy.golang.org,
