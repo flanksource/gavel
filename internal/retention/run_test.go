@@ -238,3 +238,45 @@ func TestRunKeepsStorageHoursThreeDaysAndStorageDaysOverAYear(t *testing.T) {
 	assert.Equal(t, 1, countRows(t, db, `SELECT count(*) FROM org_storage_hours`), "hours chart windows of up to two days")
 	assert.Equal(t, 1, countRows(t, db, `SELECT count(*) FROM org_storage_days`), "days chart longer windows, up to a year")
 }
+
+func TestRunKeepsUsageRollupsAsFarBackAsBudgetsReachAndDaysOverAYear(t *testing.T) {
+	db := openRetentionDB(t)
+	now := time.Now().UTC()
+	day := 24 * time.Hour
+	row := func(table string, age time.Duration, keys string, args ...any) {
+		require.NoError(t, db.Exec(`INSERT INTO `+table+` (`+keys+`, start) VALUES (`+strings.Repeat("?, ", len(args))+`?)`,
+			append(args, now.Add(-age))...).Error)
+	}
+	for _, age := range []time.Duration{33 * day, 31 * day} {
+		row("org_model_turn_usage", age, "turn_id, model, org_id", uuid.New(), "claude", tenant.LocalOrgID)
+		row("org_model_usage_hours", age, "org_id, model", tenant.LocalOrgID, "claude")
+		row("org_usage_hours", age, "org_id", tenant.LocalOrgID)
+	}
+	for _, age := range []time.Duration{401 * day, 399 * day} {
+		row("org_model_usage_days", age, "org_id, model", tenant.LocalOrgID, "claude")
+		row("org_usage_days", age, "org_id", tenant.LocalOrgID)
+	}
+
+	report, err := Run(context.Background(), db, Stores{}, now)
+	require.NoError(t, err)
+	assert.Equal(t, 1, report.TurnUsage)
+	assert.Equal(t, 2, report.UsageHours, "model and compute hours")
+	assert.Equal(t, 2, report.UsageDays, "model and compute days")
+	for _, table := range []string{"org_model_turn_usage", "org_model_usage_hours", "org_usage_hours"} {
+		assert.Equal(t, 1, countRows(t, db, `SELECT count(*) FROM `+table), "%s: a budget reaches back up to 31 days", table)
+	}
+	for _, table := range []string{"org_model_usage_days", "org_usage_days"} {
+		assert.Equal(t, 1, countRows(t, db, `SELECT count(*) FROM `+table), "%s: the chart's longest windows", table)
+	}
+}
+
+// Retention deletes each of these by start in batches; without an index on it, each batch would
+// scan the whole table.
+func TestUsageTablesAreIndexedByWhenTheyStart(t *testing.T) {
+	db := openRetentionDB(t)
+	for _, table := range []string{"org_model_turn_usage", "org_model_usage_hours", "org_model_usage_days",
+		"org_usage_hours", "org_usage_days", "org_storage_hours", "org_storage_days"} {
+		assert.Equal(t, 1, countRows(t, db, `SELECT count(*) FROM pg_indexes WHERE tablename = ? AND indexdef LIKE '%USING btree (start)'`, table),
+			"%s is indexed by start", table)
+	}
+}

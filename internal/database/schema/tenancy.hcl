@@ -752,7 +752,7 @@ table "sticky_sandbox_spans" {
 }
 
 # The most disk an organization's sticky sandboxes held together in each UTC hour (start),
-# as measured: the storage chart's history, kept 35 days.
+# as measured: the storage chart's history for windows of up to two days, kept 3 days.
 table "org_storage_hours" {
   schema = schema.public
   column "org_id" {
@@ -773,6 +773,9 @@ table "org_storage_hours" {
     ref_columns = [table.orgs.column.id]
     on_delete = CASCADE
     on_update = NO_ACTION
+  }
+  index "org_storage_hours_start_idx" {
+    columns = [column.start]
   }
 }
 
@@ -798,4 +801,329 @@ table "org_storage_days" {
     on_delete = CASCADE
     on_update = NO_ACTION
   }
+  index "org_storage_days_start_idx" {
+    columns = [column.start]
+  }
+}
+
+# What each of Captain's turns' model calls spent, by UTC hour (start) and model, and the organization
+# it was counted for: when a turn's calls change, its rows are replaced and the difference applied to
+# org_model_usage_hours and _days, so a turn rewritten is never counted twice. No foreign key to
+# captain_turns, as deleting a turn must not drop what was counted without taking it off the hours.
+# Kept as long as a budget reaches back; calls older than that are no longer recounted.
+table "org_model_turn_usage" {
+  schema = schema.public
+  column "turn_id" {
+    null = false
+    type = uuid
+  }
+  column "start" {
+    null = false
+    type = timestamptz
+  }
+  column "model" {
+    null = false
+    type = text
+  }
+  column "org_id" {
+    null = false
+    type = uuid
+  }
+  column "input" {
+    null = false
+    type = bigint
+    default = 0
+  }
+  column "output" {
+    null = false
+    type = bigint
+    default = 0
+  }
+  column "reasoning" {
+    null = false
+    type = bigint
+    default = 0
+  }
+  column "cache_read" {
+    null = false
+    type = bigint
+    default = 0
+  }
+  column "cache_write" {
+    null = false
+    type = bigint
+    default = 0
+  }
+  column "cost_usd" {
+    null = false
+    type = numeric(24, 8)
+    default = 0
+  }
+  column "calls" {
+    null = false
+    type = integer
+    default = 0
+  }
+  column "other_currency_calls" {
+    null = false
+    type = integer
+    default = 0
+  }
+  primary_key { columns = [column.turn_id, column.start, column.model] }
+  foreign_key "org_model_turn_usage_org_id_fkey" {
+    columns = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete = CASCADE
+    on_update = NO_ACTION
+  }
+  index "org_model_turn_usage_start_idx" {
+    columns = [column.start]
+  }
+}
+
+# An organization's model calls by UTC hour (start) and model: the sum of org_model_turn_usage,
+# kept as long as a budget reaches back.
+table "org_model_usage_hours" {
+  schema = schema.public
+  column "org_id" {
+    null = false
+    type = uuid
+  }
+  column "start" {
+    null = false
+    type = timestamptz
+  }
+  column "model" {
+    null = false
+    type = text
+  }
+  column "input" {
+    null = false
+    type = bigint
+    default = 0
+  }
+  column "output" {
+    null = false
+    type = bigint
+    default = 0
+  }
+  column "reasoning" {
+    null = false
+    type = bigint
+    default = 0
+  }
+  column "cache_read" {
+    null = false
+    type = bigint
+    default = 0
+  }
+  column "cache_write" {
+    null = false
+    type = bigint
+    default = 0
+  }
+  column "cost_usd" {
+    null = false
+    type = numeric(24, 8)
+    default = 0
+  }
+  column "calls" {
+    null = false
+    type = integer
+    default = 0
+  }
+  column "other_currency_calls" {
+    null = false
+    type = integer
+    default = 0
+  }
+  primary_key { columns = [column.org_id, column.start, column.model] }
+  foreign_key "org_model_usage_hours_org_id_fkey" {
+    columns = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete = CASCADE
+    on_update = NO_ACTION
+  }
+  index "org_model_usage_hours_start_idx" {
+    columns = [column.start]
+  }
+}
+
+# The same per UTC day, kept 400 days for the chart's longer windows.
+table "org_model_usage_days" {
+  schema = schema.public
+  column "org_id" {
+    null = false
+    type = uuid
+  }
+  column "start" {
+    null = false
+    type = timestamptz
+  }
+  column "model" {
+    null = false
+    type = text
+  }
+  column "input" {
+    null = false
+    type = bigint
+    default = 0
+  }
+  column "output" {
+    null = false
+    type = bigint
+    default = 0
+  }
+  column "reasoning" {
+    null = false
+    type = bigint
+    default = 0
+  }
+  column "cache_read" {
+    null = false
+    type = bigint
+    default = 0
+  }
+  column "cache_write" {
+    null = false
+    type = bigint
+    default = 0
+  }
+  column "cost_usd" {
+    null = false
+    type = numeric(24, 8)
+    default = 0
+  }
+  column "calls" {
+    null = false
+    type = integer
+    default = 0
+  }
+  column "other_currency_calls" {
+    null = false
+    type = integer
+    default = 0
+  }
+  primary_key { columns = [column.org_id, column.start, column.model] }
+  foreign_key "org_model_usage_days_org_id_fkey" {
+    columns = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete = CASCADE
+    on_update = NO_ACTION
+  }
+  index "org_model_usage_days_start_idx" {
+    columns = [column.start]
+  }
+}
+
+# The CPU and memory an organization's runs and sticky sandboxes held in each closed UTC hour (start),
+# and the runs that started in it; kept as long as a budget reaches back.
+table "org_usage_hours" {
+  schema = schema.public
+  column "org_id" {
+    null = false
+    type = uuid
+  }
+  column "start" {
+    null = false
+    type = timestamptz
+  }
+  column "core_seconds" {
+    null = false
+    type = double_precision
+    default = 0
+  }
+  column "gib_seconds" {
+    null = false
+    type = double_precision
+    default = 0
+  }
+  column "sandbox_core_seconds" {
+    null = false
+    type = double_precision
+    default = 0
+  }
+  column "sandbox_gib_seconds" {
+    null = false
+    type = double_precision
+    default = 0
+  }
+  column "runs_started" {
+    null = false
+    type = integer
+    default = 0
+  }
+  primary_key { columns = [column.org_id, column.start] }
+  foreign_key "org_usage_hours_org_id_fkey" {
+    columns = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete = CASCADE
+    on_update = NO_ACTION
+  }
+  index "org_usage_hours_start_idx" {
+    columns = [column.start]
+  }
+}
+
+# The same per UTC day, kept 400 days for the chart's longer windows.
+table "org_usage_days" {
+  schema = schema.public
+  column "org_id" {
+    null = false
+    type = uuid
+  }
+  column "start" {
+    null = false
+    type = timestamptz
+  }
+  column "core_seconds" {
+    null = false
+    type = double_precision
+    default = 0
+  }
+  column "gib_seconds" {
+    null = false
+    type = double_precision
+    default = 0
+  }
+  column "sandbox_core_seconds" {
+    null = false
+    type = double_precision
+    default = 0
+  }
+  column "sandbox_gib_seconds" {
+    null = false
+    type = double_precision
+    default = 0
+  }
+  column "runs_started" {
+    null = false
+    type = integer
+    default = 0
+  }
+  primary_key { columns = [column.org_id, column.start] }
+  foreign_key "org_usage_days_org_id_fkey" {
+    columns = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete = CASCADE
+    on_update = NO_ACTION
+  }
+  index "org_usage_days_start_idx" {
+    columns = [column.start]
+  }
+}
+
+# How far the usage rollups have read: the end of the last UTC hour rolled into org_usage_hours, and
+# the updated_at of Captain's model calls read so far.
+table "usage_rollup_progress" {
+  schema = schema.public
+  column "name" {
+    null = false
+    type = text
+  }
+  column "at" {
+    null = false
+    type = timestamptz
+  }
+  primary_key { columns = [column.name] }
 }
