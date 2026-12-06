@@ -1,0 +1,283 @@
+package serve
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/snapshots"
+	"github.com/flanksource/gavel/testrunner/parsers"
+	testui "github.com/flanksource/gavel/testrunner/ui"
+	"github.com/flanksource/gavel/traces"
+	"github.com/flanksource/gavel/verify"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+var _ = Describe("HTTPS push origin", func() {
+	DescribeTable("selects the origin for a push run",
+		func(configured, host, forwardedProto, want string, directTLS bool) {
+			server, err := newHTTPRunServer(GinkgoT().TempDir(), configured)
+			Expect(err).NotTo(HaveOccurred())
+			request := httptest.NewRequest(http.MethodPost, "/project.git/git-receive-pack", nil)
+			request.Host = host
+			request.Header.Set("X-Forwarded-Proto", forwardedProto)
+			request.Header.Set("X-Forwarded-Host", "ignored.example.com")
+			if directTLS {
+				request.TLS = &tls.ConnectionState{}
+			}
+			Expect(server.publicOrigin(request)).To(Equal(want))
+		},
+		Entry("uses the TLS request host and port", "", "builder.example.com:8443", "", "https://builder.example.com:8443", true),
+		Entry("uses the preserved host behind a TLS proxy", "", "builder.example.com", "https", "https://builder.example.com", false),
+		Entry("keeps plain HTTP pushes without a run origin", "", "builder.example.com", "http", "", false),
+		Entry("prefers a configured origin", "https://runs.example.com/", "builder.example.com", "https", "https://runs.example.com", false),
+	)
+
+	It("rejects a Host containing credentials or a path", func() {
+		server, err := newHTTPRunServer(GinkgoT().TempDir(), "")
+		Expect(err).NotTo(HaveOccurred())
+		request := httptest.NewRequest(http.MethodPost, "https://builder.example.com/project.git/git-receive-pack", nil)
+		for _, host := range []string{"", "builder.example.com@other.example.com", "builder.example.com/path"} {
+			request.Host = host
+			_, err := server.publicOrigin(request)
+			Expect(err).To(MatchError("invalid Host for HTTPS push run URL"))
+		}
+	})
+})
+
+var _ = Describe("HTTPS push run serving", func() {
+	It("announces a live test URL through Git, authorizes SSE, and reopens the trace store after gated failure", func(ctx SpecContext) {
+		gate := filepath.Join(GinkgoT().TempDir(), "finish")
+		GinkgoT().Setenv("GAVEL_TEST_HTTPS_CHILD", "1")
+		GinkgoT().Setenv("GAVEL_TEST_HTTPS_FINISH", gate)
+		GinkgoT().Setenv("GAVEL_TEST_HTTPS_EXIT", "1")
+		tls, opts, cert := httpsRunFixture(false)
+		clientDir, sha := committedRepo("package main\n")
+		push := exec.CommandContext(ctx, "git", "-c", "http.sslCAInfo="+cert, "-c", "http.extraHeader=Authorization: Bearer "+httpTestToken,
+			"push", "-o", "gavel.kind=test", "-o", "gavel.gate=true", tls.URL+"/project.git", "HEAD:main")
+		push.Dir = clientDir
+		stderr, err := push.StderrPipe()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(push.Start()).To(Succeed())
+		lines, results := make(chan remote.PushRun, 1), make(chan remote.PushResult, 1)
+		go func() {
+			scan := bufio.NewScanner(stderr)
+			for scan.Scan() {
+				if run, ok, err := remote.ParsePushRun(scan.Text()); ok && err == nil {
+					lines <- run
+				}
+				if result, ok, err := remote.ParsePushResult(scan.Text()); ok && err == nil {
+					results <- result
+				}
+			}
+			close(lines)
+			close(results)
+		}()
+		DeferCleanup(func() {
+			if push.ProcessState == nil {
+				_ = push.Process.Kill()
+				_ = push.Wait()
+			}
+		})
+
+		var announcement remote.PushRun
+		Eventually(lines).WithTimeout(15 * time.Second).Should(Receive(&announcement))
+		base, token, err := announcement.Endpoint()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(base).To(HavePrefix(tls.URL + remote.HTTPRunPrefix))
+		Expect(announcement.Kind).To(Equal(remote.KindTest))
+		Eventually(func(g Gomega) {
+			response := getHTTPSRun(ctx, tls.Client(), base+"/api/tests", token)
+			defer response.Body.Close()
+			g.Expect(response.StatusCode).To(Equal(http.StatusOK))
+			var live testui.Snapshot
+			g.Expect(json.NewDecoder(response.Body).Decode(&live)).To(Succeed())
+			g.Expect(live.Status.Running).To(BeTrue())
+			g.Expect(live.Status.Traces).NotTo(BeNil())
+			g.Expect(live.Status.Traces.Process).NotTo(BeNil())
+		}).WithTimeout(10 * time.Second).Should(Succeed())
+		response := getHTTPSRun(ctx, tls.Client(), base+"/api/tests", "unrelated-token")
+		Expect(response.StatusCode).To(Equal(http.StatusUnauthorized))
+		Expect(response.Body.Close()).To(Succeed())
+
+		browser := *tls.Client()
+		browser.Jar, err = cookiejar.New(nil)
+		Expect(err).NotTo(HaveOccurred())
+		response = getHTTPSRun(ctx, &browser, announcement.URL, "")
+		Expect(response.StatusCode).To(Equal(http.StatusOK))
+		Expect(response.Request.URL.RawQuery).To(BeEmpty())
+		Expect(response.Body.Close()).To(Succeed())
+		response = getHTTPSRun(ctx, &browser, base+"/api/tests/stream", "")
+		Expect(response.StatusCode).To(Equal(http.StatusOK))
+		line, err := bufio.NewReader(response.Body).ReadString('\n')
+		Expect(err).NotTo(HaveOccurred())
+		Expect(line).To(ContainSubstring(`"running":true`))
+		Expect(response.Body.Close()).To(Succeed())
+
+		Expect(os.WriteFile(gate, []byte("done"), 0o600)).To(Succeed())
+		Eventually(results).WithTimeout(15 * time.Second).Should(Receive(SatisfyAll(
+			HaveField("RunID", announcement.ID), HaveField("Status", remote.PushFailed), HaveField("SHA", sha))))
+		Expect(push.Wait()).NotTo(Succeed(), "a gated failure declines the Git update")
+		restarted, err := NewServer(opts)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(restarted.Close)
+		r := httptest.NewRequest(http.MethodGet, strings.TrimPrefix(base, tls.URL)+"/api/tests", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		restarted.http.Handler.ServeHTTP(w, r)
+		Expect(w.Code).To(Equal(http.StatusOK))
+		var replay testui.Snapshot
+		Expect(json.Unmarshal(w.Body.Bytes(), &replay)).To(Succeed())
+		Expect(replay.Status.Running).To(BeFalse())
+		Expect(replay.Tests).To(ConsistOf(HaveField("Name", "TestOnBuilder")))
+		Expect(replay.Status.Traces.Process).NotTo(BeNil())
+	}, SpecTimeout(time.Minute))
+
+	It("executes the lint job carried by a private HTTPS push and removes only its temporary ref", func(ctx SpecContext) {
+		gate := filepath.Join(GinkgoT().TempDir(), "finish")
+		Expect(os.WriteFile(gate, []byte("done"), 0o600)).To(Succeed())
+		GinkgoT().Setenv("GAVEL_TEST_HTTPS_CHILD", "1")
+		GinkgoT().Setenv("GAVEL_TEST_HTTPS_FINISH", gate)
+		tls, opts, cert := httpsRunFixture(true)
+		clientDir, sha := committedRepo("package main\n")
+		GinkgoT().Setenv("GIT_CONFIG_COUNT", "2")
+		GinkgoT().Setenv("GIT_CONFIG_KEY_0", "http.sslCAInfo")
+		GinkgoT().Setenv("GIT_CONFIG_VALUE_0", cert)
+		GinkgoT().Setenv("GIT_CONFIG_KEY_1", "http.extraHeader")
+		GinkgoT().Setenv("GIT_CONFIG_VALUE_1", "Authorization: Bearer "+httpTestToken)
+		var announced string
+		snapshot, code, err := remote.Run(ctx, remote.RunOptions{ClientVersion: testVersion, Name: "builder", GitRoot: clientDir,
+			Runner: verify.RemoteRunner{URL: tls.URL + "/project.git"}, Stderr: GinkgoWriter, HTTPClient: tls.Client(),
+			Job:  remote.Job{Kind: remote.KindLint, SHA: sha, Linters: []string{"yaml"}},
+			OnUI: func(base, _ string) { announced = base },
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(code).To(BeZero())
+		Expect(announced).To(HavePrefix(tls.URL + remote.HTTPRunPrefix))
+		Expect(snapshot.Metadata.Kind).To(Equal(remote.KindLint))
+		refs := exec.CommandContext(ctx, "git", "--git-dir", filepath.Join(opts.RepoDir, "project.git"), "for-each-ref", "--format=%(refname)")
+		left, err := refs.Output()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(left)).To(BeEmpty())
+	}, SpecTimeout(time.Minute))
+})
+
+func httpsRunFixture(throughProxy bool) (*httptest.Server, Options, string) {
+	self, err := os.Executable()
+	Expect(err).NotTo(HaveOccurred())
+	GinkgoT().Setenv(testJobGavelEnv, self)
+	tls := httptest.NewUnstartedServer(nil)
+	opts := Options{RepoDir: GinkgoT().TempDir(), DisableSSH: true, HTTPListen: "127.0.0.1:0", HTTPToken: httpTestToken,
+		HookWriter: testHookWriter}
+	server, err := NewServer(opts)
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(server.Close)
+	tls.Config.Handler = server.http.Handler
+	if throughProxy {
+		tls.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r = r.Clone(r.Context())
+			r.TLS = nil
+			r.Header.Set("X-Forwarded-Proto", "https")
+			server.http.Handler.ServeHTTP(w, r)
+		})
+	}
+	tls.StartTLS()
+	DeferCleanup(tls.Close)
+	cert := filepath.Join(GinkgoT().TempDir(), "ca.pem")
+	Expect(os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tls.Certificate().Raw}), 0o600)).To(Succeed())
+	return tls, opts, cert
+}
+
+func getHTTPSRun(ctx context.Context, client *http.Client, endpoint, token string) *http.Response {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	Expect(err).NotTo(HaveOccurred())
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	response, err := client.Do(request)
+	Expect(err).NotTo(HaveOccurred())
+	return response
+}
+
+func runHTTPSFixtureChild(kind string) int {
+	if err := serveHTTPSFixtureChild(kind); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	if os.Getenv("GAVEL_TEST_HTTPS_EXIT") == "1" {
+		return 1
+	}
+	return 0
+}
+
+func serveHTTPSFixtureChild(kind string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer stop()
+	state := os.Getenv(remote.PushRunStateEnv)
+	started := time.Now().UTC()
+	host, err := traces.Open(state, traces.RunID(started))
+	if err != nil {
+		return err
+	}
+	defer host.Close(context.Background())
+	process, err := host.StartProcessTrace(traces.ProcessTraceOptions{RootPID: os.Getpid()})
+	if err != nil {
+		return err
+	}
+	listener, err := testui.InheritListener(uiListenerFD)
+	if err != nil {
+		return err
+	}
+	srv, _, _, err := testui.Listen(testui.ListenOptions{Listener: listener, Writer: io.Discard, ReadOnly: true, BasePath: os.Getenv(remote.PushRunBaseEnv), Token: os.Getenv(testui.TokenEnv)})
+	if err != nil {
+		return err
+	}
+	srv.BeginRun(kind)
+	refs := process.Refs()
+	srv.SetTraceRun(host.RunID(), &refs)
+	srv.ServeTraces(host.RunID(), http.NotFoundHandler(), nil)
+	gate := os.Getenv("GAVEL_TEST_HTTPS_FINISH")
+	for ctx.Err() == nil {
+		if _, err := os.Stat(gate); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := process.CheckpointTree(ctx); err != nil {
+		return err
+	}
+	snap := testui.Snapshot{Metadata: &testui.SnapshotMetadata{RunID: host.RunID(), ProcessTrace: &refs, StateRoot: state, Kind: kind, Started: started},
+		Tests: []parsers.Test{{Name: "TestOnBuilder", Failed: true}}}
+	if _, err := snapshots.SavePerRun(state, &snap, started, ""); err != nil {
+		return err
+	}
+	data, err := json.Marshal(snap)
+	if err != nil {
+		return err
+	}
+	result := os.NewFile(resultFD, "result")
+	if err := snapshots.EncodeZstd(result, data); err != nil {
+		return err
+	}
+	if err := result.Close(); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return nil
+}

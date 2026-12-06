@@ -34,6 +34,7 @@ export interface RouteState {
   lintFilters: LintFilters;
   sampleIndex?: number;
   hideExited?: boolean;
+  processSource?: string;
 }
 
 export type ExportFormat = 'json' | 'md' | 'pdf';
@@ -68,6 +69,7 @@ export function parseRoute(location: Pick<Location, 'pathname' | 'search'>): Rou
   const sample = params.get('sample');
   const line = params.get('line');
   const dir = params.get('dir');
+  const processSource = params.get('source');
   return {
     tab,
     selectedPath,
@@ -86,6 +88,7 @@ export function parseRoute(location: Pick<Location, 'pathname' | 'search'>): Rou
     },
     sampleIndex: sample !== null && /^\d+$/.test(sample) ? Number(sample) : undefined,
     hideExited: params.get('hideExited') === '1',
+    ...(tab === 'processes' && processSource ? { processSource } : {}),
     ...(dir ? { workDir: dir } : {}),
     ...(tab === 'files' && params.get('kind') === 'folder' ? { folder: true } : {}),
     view: parseView(params.get('view')),
@@ -117,6 +120,7 @@ export function buildRoute(state: RouteState): string {
   }
   if (state.tab === 'bench' && state.sampleIndex !== undefined) params.set('sample', String(state.sampleIndex));
   if (state.tab === 'processes' && state.hideExited) params.set('hideExited', '1');
+  if (state.tab === 'processes' && state.processSource) params.set('source', state.processSource);
 
   const query = params.toString();
   return `${basePath}/${segments.join('/')}${query ? `?${query}` : ''}`;

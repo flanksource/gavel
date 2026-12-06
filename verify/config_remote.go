@@ -22,7 +22,7 @@ type RemoteConfig struct {
 
 // RemoteRunner is one `gavel ssh serve` endpoint.
 type RemoteRunner struct {
-	URL        string `yaml:"url" json:"url"`                                   // ssh://host:port/<repo> or <owner>/<repo>
+	URL        string `yaml:"url" json:"url"`                                   // ssh:// or https:// runner repository URL
 	Identity   string `yaml:"identity,omitempty" json:"identity,omitempty"`     // private key path; default ssh-agent
 	KnownHosts string `yaml:"knownHosts,omitempty" json:"knownHosts,omitempty"` // default ~/.ssh/known_hosts
 	UIHost     string `yaml:"uiHost,omitempty" json:"uiHost,omitempty"`         // host for the remote UI URL; default the ssh host
@@ -108,7 +108,7 @@ var envNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // reservedRemoteEnv are the variables a runner keeps its own values for: its
 // toolchain lookup, identity, git plumbing and the remote UI token. A name
 // ending in '*' reserves the prefix.
-var reservedRemoteEnv = []string{"PATH", "HOME", "USER", "SHELL", "CI", "GAVEL_UI_TOKEN", "LD_*", "DYLD_*", "GIT_*", "SSH_*"}
+var reservedRemoteEnv = []string{"PATH", "HOME", "USER", "SHELL", "CI", "GAVEL_UI_TOKEN", "GAVEL_PUSH_*", "GAVEL_HTTP_PUSH_*", "GAVEL_RESULT_FILE", "LD_*", "DYLD_*", "GIT_*", "SSH_*"}
 
 // ValidateRemoteEnvName refuses a name that is not a plain variable name or
 // that a runner reserves.

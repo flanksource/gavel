@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/flanksource/clicky/task"
 	"github.com/flanksource/commons/logger"
 )
 
@@ -31,6 +32,9 @@ type ListenOptions struct {
 	DevProxy http.Handler
 	Listener net.Listener
 	Token    string
+	BasePath string
+	ReadOnly bool
+	Runner   string
 }
 
 // Listen binds an ephemeral TCP listener (or adopts opts.Listener) and serves
@@ -43,6 +47,16 @@ func Listen(opts ListenOptions) (*Server, net.Listener, string, error) {
 		srv.SetDevProxy(opts.DevProxy)
 	}
 	srv.SetToken(opts.Token)
+	if opts.BasePath != "" {
+		srv.SetBasePath(opts.BasePath)
+	}
+	if opts.ReadOnly {
+		srv.SetReadOnly()
+		srv.SetTaskSource(func() []task.TaskSnapshot { return task.SnapshotAll() })
+	}
+	if opts.Runner != "" {
+		srv.ensureMetadataLocked().Runner = opts.Runner
+	}
 	listener, addr, err := listenerFor(opts)
 	if err != nil {
 		return nil, nil, "", err

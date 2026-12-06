@@ -22,6 +22,7 @@ import (
 	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/lint"
 	"github.com/flanksource/gavel/linters"
+	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner"
 	"github.com/flanksource/gavel/testrunner/parsers"
@@ -43,6 +44,9 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 		return nil, fmt.Errorf("--dev serves the --ui dashboard from Vite; it needs --ui")
 	}
 	if err := checkRunnerFlags(opts.UI, opts.UIListenerFD, opts.ResultFD); err != nil {
+		return nil, err
+	}
+	if err := pushRunDirs(&opts.Dirs, opts.UIListenerFD, opts.ResultFD); err != nil {
 		return nil, err
 	}
 	resultPipe, pipeErr := openResultFD(opts.ResultFD)
@@ -522,6 +526,9 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 	// Wait for lint to finish
 	wg.Wait()
 	err = errors.Join(err, offload.mergeFinal(offloadMerge{Result: &result, Summary: &fullSummary, Lint: &lintResults}))
+	if uiServer != nil && opts.Lint {
+		uiServer.SetLintResults(lintResults)
+	}
 
 	if opts.UIRExport != "" && !uirExportReady {
 		logger.Warnf("--uir-export: safe input identity was unavailable; %s not written", opts.UIRExport)
@@ -573,7 +580,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 		// Persisted on every runner failure so `gavel ui serve` still lists
 		// the tests that completed and why the run failed.
 		failedSnapshot := saveFinishedRun(finishedRun{
-			Opts: opts, Tests: tests, Lint: lintResults, Started: runStarted, Trace: trace, Performance: fixturePerformance, Err: err,
+			Opts: opts, Tests: tests, Lint: lintResults, Started: runStarted, Trace: trace, Offload: offload, Performance: fixturePerformance, Err: err,
 		})
 		err = errors.Join(err, emitResult(resultPipe, &failedSnapshot))
 		if uiServer != nil {
@@ -610,6 +617,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 		if uiServer != nil {
 			if detach {
 				snapshot := buildTestSnapshot(opts, tests, lintResults, runStarted, time.Now().UTC(), trace)
+				offload.attachRemoteRuns(&snapshot)
 				snapshot.Performance = fixturePerformance
 				persistRunSnapshot(opts.Dirs.StateRoot, &snapshot, runStarted)
 				if err := emitResult(resultPipe, &snapshot); err != nil {
@@ -643,6 +651,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 			// flooded unless the user opts in.
 			printTestRunResults(tests, opts, fullSummary, lintResults)
 			snapshot := buildTestSnapshot(opts, tests, lintResults, runStarted, time.Now().UTC(), trace)
+			offload.attachRemoteRuns(&snapshot)
 			snapshot.Performance = fixturePerformance
 			persistRunSnapshot(opts.Dirs.StateRoot, &snapshot, runStarted)
 			if err := emitResult(resultPipe, &snapshot); err != nil {
@@ -655,6 +664,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 			return nil, nil
 		}
 		snapshot := buildTestSnapshot(opts, tests, lintResults, runStarted, time.Now().UTC(), trace)
+		offload.attachRemoteRuns(&snapshot)
 		snapshot.Performance = fixturePerformance
 		persistRunSnapshot(opts.Dirs.StateRoot, &snapshot, runStarted)
 		if err := emitResult(resultPipe, &snapshot); err != nil {
@@ -1111,6 +1121,10 @@ func startTestUI(opts testUIOptions) (*testui.Server, net.Listener, error) {
 		listen.DevProxy = proxy
 	}
 	if opts.ListenerFD > 0 {
+		if base := os.Getenv(remote.PushRunBaseEnv); base != "" {
+			listen.BasePath, listen.ReadOnly, listen.Writer = base, true, io.Discard
+			listen.Runner = os.Getenv(remote.PushRunRunnerEnv)
+		}
 		inherited, err := testui.InheritListener(opts.ListenerFD)
 		if err != nil {
 			return nil, nil, err

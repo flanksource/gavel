@@ -10,6 +10,7 @@ import (
 	"github.com/flanksource/commons-db/cmd/query/traceserve"
 	"github.com/flanksource/commons-db/tracing/stacks"
 	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/testrunner"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/traces"
@@ -75,7 +76,7 @@ func startRunTrace(opts runTraceOptions, started time.Time) (*runTrace, error) {
 	if err := host.RegisterDumper(trace.sigquit); err != nil {
 		return nil, errors.Join(err, host.Close(context.Background()))
 	}
-	options := traces.ProcessTraceOptions{RootPID: os.Getpid(), Facets: opts.UI || opts.ProcessFacets}
+	options := traces.ProcessTraceOptions{RootPID: os.Getpid(), Facets: opts.UI || opts.ProcessFacets, OmitEnvironment: os.Getenv(remote.PushRunBaseEnv) != ""}
 	if trace.process, err = host.StartProcessTrace(options); err != nil {
 		return nil, errors.Join(fmt.Errorf("process trace: %w", err), host.Close(context.Background()))
 	}

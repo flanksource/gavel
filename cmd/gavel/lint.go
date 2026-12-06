@@ -13,6 +13,7 @@ import (
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/lint"
 	"github.com/flanksource/gavel/linters"
+	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/runconfig"
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner"
@@ -92,6 +93,9 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 	opts.WorkDir = opts.Dirs.Invocation
 	runStarted := time.Now().UTC()
 	if err := checkRunnerFlags(opts.UI, opts.UIListenerFD, opts.ResultFD); err != nil {
+		return nil, err
+	}
+	if err := pushRunDirs(&opts.Dirs, opts.UIListenerFD, opts.ResultFD); err != nil {
 		return nil, err
 	}
 	resultPipe, err := openResultFD(opts.ResultFD)
@@ -191,7 +195,7 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 	}
 	logger.Infof("Running linters %s", opts.Pretty().ANSI())
 
-	finished := lintResultOptions{Server: uiServer, Options: opts, Files: lintScope(groups), Started: runStarted, ResultPipe: resultPipe, Stop: stop, Trace: trace}
+	finished := lintResultOptions{Server: uiServer, Options: opts, Files: lintScope(groups), Started: runStarted, ResultPipe: resultPipe, Stop: stop, Trace: trace, Offload: offload}
 	if runOpts.Prepare {
 		if err := prepareLintRun(runOpts, offload); err != nil {
 			return nil, errors.Join(err, recordLintError(finished, err))
@@ -378,7 +382,8 @@ type lintResultOptions struct {
 	// Stop is the run's stop context (notifyStopSignals): the UI is held until it ends.
 	Stop context.Context
 	// Trace is the run's trace store and process capture, nil without --ui.
-	Trace *runTrace
+	Trace   *runTrace
+	Offload *remoteOffload
 }
 
 // serveLintResults saves the completed run before waiting for shutdown, then
@@ -439,6 +444,8 @@ func lintSnapshot(run lintResultOptions) *testui.Snapshot {
 	if run.Trace != nil {
 		snap.Metadata.RunID, snap.Metadata.StateRoot, snap.Metadata.ProcessTrace = run.Trace.runID(), opts.Dirs.StateRoot, run.Trace.processRefs()
 	}
+	snap.Metadata.Runner = os.Getenv(remote.PushRunRunnerEnv)
+	run.Offload.attachRemoteRuns(snap)
 	return snap
 }
 

@@ -27,6 +27,7 @@ const MaxPushResultDetail = 32 << 10
 
 // PushResult is one job's outcome on one pushed ref.
 type PushResult struct {
+	RunID      string          `json:"runId,omitempty"`
 	Kind       string          `json:"kind,omitempty"`
 	Ref        string          `json:"ref,omitempty"`
 	SHA        string          `json:"sha,omitempty"`

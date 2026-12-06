@@ -49,7 +49,8 @@ func watch(ctx context.Context, baseURL, token string, snapshots chan<- testui.S
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	client := http.Client{CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("watch %s: %w", streamURL, err)
 	}

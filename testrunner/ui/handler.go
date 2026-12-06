@@ -45,12 +45,14 @@ type Server struct {
 	// replayed marks a server hydrated from a static JSON snapshot
 	// (LoadSnapshot). Its results are fixed, so snapshot() must not consult
 	// the process-global clicky task registry — there is no live run behind it.
-	replayed  bool
-	metadata  *SnapshotMetadata
-	git       *SnapshotGit
-	updated   sse.Notifier
-	gitRoot   string
-	traceRuns map[string]*servedTraces
+	replayed   bool
+	readOnly   bool
+	metadata   *SnapshotMetadata
+	git        *SnapshotGit
+	updated    sse.Notifier
+	gitRoot    string
+	traceRuns  map[string]*servedTraces
+	remoteRuns map[string]remoteRunView
 	// recordStores are the record stores served at RecordsMount, by name.
 	recordStores map[string]*servedRecords
 	// processSessions are the running process capture's sessions, nil once
@@ -216,6 +218,7 @@ func (s *Server) SetGitInfo(git *SnapshotGit) {
 }
 
 func (s *Server) LoadSnapshot(snapshot Snapshot) {
+	remoteRuns := restoreRemoteRuns(snapshot.Metadata)
 	s.mu.Lock()
 	s.tests = snapshot.Tests
 	s.lint = snapshot.Lint
@@ -227,6 +230,7 @@ func (s *Server) LoadSnapshot(snapshot Snapshot) {
 	s.runError = snapshot.Error
 	s.logTail = snapshot.LogTail
 	s.metadata = cloneSnapshotMetadata(snapshot.Metadata)
+	s.remoteRuns = remoteRuns
 	s.git = cloneSnapshotGit(snapshot.Git)
 	s.done = !snapshot.Status.Running
 	s.replayed = true
@@ -455,7 +459,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/captain/sessions/", http.StripPrefix("/api/captain/sessions", captaincli.SessionHandler()))
 	mux.Handle("/api/captain/prompt/runs/", http.StripPrefix("/api/captain/prompt/runs", captaincli.PromptRunHandler()))
 	mux.HandleFunc(AssetsMount+"/", handleAssets)
-	return s.requireToken(mux)
+	return s.requireToken(s.restrictRun(mux))
 }
 
 func (s *Server) handleBenchJSON(w http.ResponseWriter, _ *http.Request) {
@@ -632,10 +636,12 @@ func (s *Server) snapshotWithTasks(taskTests []parsers.Test, taskRunning bool) S
 			Running:           running,
 			LintRun:           s.lintRun,
 			Traces:            s.tracesStatusLocked(),
+			RemoteTasks:       s.remoteTasksLocked(),
+			ReadOnly:          s.readOnly,
 			Records:           s.recordsStatusLocked(),
-			StopSupported:     s.stopFn != nil,
-			LintFixSupported:  s.lintFixFn != nil,
-			TestEditSupported: s.testEditSupportedLocked(),
+			StopSupported:     !s.readOnly && s.stopFn != nil,
+			LintFixSupported:  !s.readOnly && s.lintFixFn != nil,
+			TestEditSupported: !s.readOnly && s.testEditSupportedLocked(),
 			Stopped:           stopped,
 			StopMessage:       stopMessage,
 		},

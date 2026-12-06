@@ -1,4 +1,4 @@
-import type { RunTraces, TraceRef, TracesStatus } from './types';
+import type { ProcessSource, RunTraces, TraceRef, TracesStatus } from './types';
 
 // The run's trace store is served through commons-db query at status.traces.mount:
 // its result profiles, trace exports and session checkpoints under /api/
@@ -36,6 +36,17 @@ export function runTraces(status: TracesStatus | undefined, runId: string): RunT
 export function processMount(status: TracesStatus | undefined): string | undefined {
   if (!status?.process_run || !status.process) return undefined;
   return status.runs[status.process_run]?.mount;
+}
+
+export function processSources(status?: TracesStatus): ProcessSource[] {
+  if (status?.process_sources) return status.process_sources;
+  return status?.process_run && status.process ? [{ run: status.process_run, label: 'Local', process: status.process }] : [];
+}
+
+export function withProcessSource(status: TracesStatus | undefined, source: ProcessSource | undefined): TracesStatus | undefined {
+  if (!status || !source) return status;
+  if (source.run === status.process_run) return status;
+  return { runs: status.runs, process_run: source.run, ...(source.process ? { process: source.process } : {}) };
 }
 
 /**
