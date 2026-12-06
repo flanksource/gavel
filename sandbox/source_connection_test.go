@@ -1,6 +1,6 @@
 // Tests the mirrors of repositories git connections bring: each is cloned and fetched with its
-// connection's remote, kept under the repository's id, and replaces the mirrors once named by
-// GitHub repository id.
+// connection's remote wherever it moved, kept under the repository's id, and replaces the mirrors
+// once named by GitHub repository id.
 package sandbox
 
 import (
@@ -45,6 +45,19 @@ func TestAConnectionsRepositoryIsMirroredThroughItsConnection(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, second, got)
 	assert.Equal(t, []string{gitlab.RemoteURL, gitlab.RemoteURL}, asked, "the clone and the fetch each reach the remote through the connection")
+
+	// The project is renamed: the mirror fetches from where the connection now lists it.
+	before := gitlab.RemoteURL
+	renamed := filepath.Join(remotes, "api-v2.git")
+	require.NoError(t, os.Rename(filepath.Join(remotes, "api.git"), renamed))
+	third := commitFile(t, work, "README.md", "third")
+	git(t, work, "push", "-q", renamed, "main")
+	gitlab.RemoteURL = "file://" + renamed
+	bundle.Reset()
+	got, err = sources.Bundle(context.Background(), gitlab, "refs/heads/main", &bundle)
+	require.NoError(t, err)
+	assert.Equal(t, third, got)
+	assert.Equal(t, []string{before, before, gitlab.RemoteURL}, asked)
 }
 
 func TestARepositoryWithoutItsConnectionIsNotMirrored(t *testing.T) {
