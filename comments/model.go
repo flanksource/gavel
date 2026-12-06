@@ -81,9 +81,14 @@ type Event struct {
 type Filter struct {
 	ScopeURI  string `json:"scopeUri,omitempty" flag:"scope"`
 	TargetURI string `json:"targetUri,omitempty" flag:"target"`
-	Phase     Phase  `json:"phase,omitempty" flag:"phase"`
-	Limit     int    `json:"limit" flag:"limit" default:"50"`
-	Offset    int    `json:"offset" flag:"offset"`
+	// Phase, Status, Author and Kind each list the values a thread must have
+	// one of; a value prefixed with "-" excludes threads that have it instead.
+	Phase  []string `json:"phase,omitempty" flag:"phase" help:"Phases to list (active, awaiting_outcome, final); prefix one with - to exclude it"`
+	Status []string `json:"status,omitempty" flag:"status" help:"Workflow statuses to list; prefix one with - to exclude it"`
+	Author []string `json:"author,omitempty" flag:"author" help:"Author actor ids to list; prefix one with - to exclude it"`
+	Kind   []string `json:"kind,omitempty" flag:"kind" help:"Target kinds to list (file, page, image); prefix one with - to exclude it"`
+	Limit  int      `json:"limit" flag:"limit" default:"50"`
+	Offset int      `json:"offset" flag:"offset"`
 	// After pages by id instead of offset: only threads whose id sorts after
 	// it, so a thread deleted or added mid-way neither skips nor repeats
 	// another. Total then counts the threads after it. Exclusive with Offset.

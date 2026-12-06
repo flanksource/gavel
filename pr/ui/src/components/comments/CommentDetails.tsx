@@ -5,6 +5,7 @@ import { CommentCapture, CommentThread, DEFAULT_COMMENT_STATUSES, type CommentCo
 import { commentAgentAssignmentItems, commentCaptureOf, projectNative, type InboxItem } from '@flanksource/clicky-ui/comments/gavel';
 import { DropdownMenu } from '@flanksource/clicky-ui/components';
 import { ActionError } from '@flanksource/clicky-ui/data';
+import { buildRoute, emptyRouteState } from '../../routes';
 import { capabilitiesQuery, commentClient, commentSessionsQuery } from './queries';
 import { SendCommentDialog, type SendCommentChoice } from './SendCommentDialog';
 import { CommentSession } from './CommentSession';
@@ -25,10 +26,18 @@ export function CommentDetails({ item, local, refresh }: { item: InboxItem; loca
   };
   const transition = phase === 'active' ? 'resolve' : 'reopen';
   const run = content?.agentRun;
-  const canSend = local && phase === 'active' && run?.state !== 'queued';
+  // A delivered thread, queued or sent, can be redelivered to another session
+  // or a new agent; the new delivery replaces its agentRun.
+  const canSend = local && phase === 'active';
+  const sendLabel = run?.state === 'error' ? 'Retry agent delivery' : run ? 'Redeliver to another agent' : 'Send to agent';
   const sessions = useQuery({ ...commentSessionsQuery(item.scope), enabled: local && (canSend || Boolean(run?.sessionId)) });
   const capture = commentCaptureOf(item.thread, client.attachmentUrl);
-  const identities = Object.fromEntries((sessions.data ?? []).map(session => [session.id, { sessionName: session.title, ...(session.model ? { model: session.model } : { provider: session.source }) }]));
+  // Each session, and the thread's own even when the session list lacks it, opens on the Sessions tab.
+  const sessionHref = (sessionId: string) => buildRoute({ ...emptyRouteState(), tab: 'sessions', selectedPath: sessionId });
+  const identities = Object.fromEntries([
+    ...(run?.sessionId ? [[run.sessionId, { href: sessionHref(run.sessionId) }] as const] : []),
+    ...(sessions.data ?? []).map(session => [session.id, { sessionName: session.title, href: sessionHref(session.id), ...(session.model ? { model: session.model } : { provider: session.source }) }] as const),
+  ]);
   const deliveryItems = commentAgentAssignmentItems({
     sessions: sessions.data ?? [],
     currentSessionId: run?.state === 'error' ? undefined : run?.sessionId,
@@ -38,7 +47,7 @@ export function CommentDetails({ item, local, refresh }: { item: InboxItem; loca
     onAdvanced: () => setSending({ kind: 'run', fresh: true, advanced: true }),
   });
   const sendToAgent = canSend
-    ? <DropdownMenu size="sm" variant="outline" label={run?.state === 'error' ? 'Retry agent delivery' : 'Send to agent'} items={deliveryItems} />
+    ? <DropdownMenu size="sm" variant="outline" label={sendLabel} items={deliveryItems} />
     : undefined;
 
   return <div className="space-y-2">

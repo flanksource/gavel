@@ -110,8 +110,10 @@ export function CommentsSidebar({ query, projects, projectsLoaded, projectError,
   const unresolved = items.filter(item => statuses.get(item.thread.status)?.unresolved).length;
   const unreadTargets = new Set(items.filter(item => item.thread.unread).map(targetKey));
   const error = [projectError, ...errors].filter(Boolean).join(' · ');
+  // A selected value the listing no longer holds (the server filtered it out) keeps an option, so it can be cleared.
   const choice = (key: 'project' | 'status' | 'phase' | 'author' | 'kind', label: string, options: InboxOption[]): FilterBarFilter => ({
-    key, kind: 'enum', label, value: filters[key], options, onChange: value => set({ [key]: value }),
+    key, kind: 'multi', label, value: filters[key], onChange: value => set({ [key]: value }),
+    options: [...options, ...Object.keys(filters[key]).filter(value => !options.some(option => option.value === value)).map(value => ({ value, label: value }))],
   });
   return (
     <section aria-label="Comment inbox" className="@container flex h-full min-h-0 min-w-0 flex-col">

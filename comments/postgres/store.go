@@ -222,18 +222,16 @@ func (s *Store) Mutate(ctx context.Context, tenant, id string, expected int64, f
 	return out, err
 }
 func (s *Store) List(ctx context.Context, tenant string, f comments.Filter) ([]comments.Comment, error) {
-	q := s.db.WithContext(ctx).Table("comments").Select("payload").Where("tenant_id = ? AND scope_uri = ? AND payload->>'deletedAt' IS NULL", tenant, f.ScopeURI)
+	q := s.db.WithContext(ctx).Table("comments c").Select("c.payload").Where("c.tenant_id = ? AND c.scope_uri = ? AND c.payload->>'deletedAt' IS NULL", tenant, f.ScopeURI)
 	if f.TargetURI != "" {
-		q = q.Where("target_uri = ?", f.TargetURI)
+		q = q.Where("c.target_uri = ?", f.TargetURI)
 	}
 	if f.TargetPrefix != "" {
-		q = q.Where("starts_with(target_uri, ?)", f.TargetPrefix)
+		q = q.Where("starts_with(c.target_uri, ?)", f.TargetPrefix)
 	}
-	if f.Phase != "" {
-		q = q.Where("phase = ?", f.Phase)
-	}
+	q = whereFacets(q, f)
 	var rows []struct{ Payload json.RawMessage }
-	if err := q.Order("id").Limit(f.Limit).Offset(f.Offset).Find(&rows).Error; err != nil {
+	if err := q.Order("c.id").Limit(f.Limit).Offset(f.Offset).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]comments.Comment, 0, len(rows))

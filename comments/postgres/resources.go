@@ -44,9 +44,7 @@ func (s *Store) Page(ctx context.Context, p comments.Principal, f comments.Filte
 		if f.TargetPrefix != "" {
 			q = q.Where("starts_with(c.target_uri, ?)", f.TargetPrefix)
 		}
-		if f.Phase != "" {
-			q = q.Where("c.phase=?", f.Phase)
-		}
+		q = whereFacets(q, f)
 		if f.After != "" {
 			q = q.Where("c.id > ?", f.After)
 		}
