@@ -1,5 +1,5 @@
-// Deletes run data older than its window across every organization: job logs, test and lint runs,
-// archived trace stores, linter executions, sandbox runs and storage peaks, each blob before the row naming it.
+// Deletes run data older than its window across every organization: job logs, test and lint runs, archived
+// trace stores, linter executions, sandbox runs, storage peaks and usage rollups, each blob before its row.
 package retention
 
 import (
@@ -50,6 +50,9 @@ type Report struct {
 	SandboxRuns      int
 	StorageHours     int
 	StorageDays      int
+	TurnUsage        int
+	UsageHours       int
+	UsageDays        int
 }
 
 // Run deletes everything older than its retention.<category> window, measured back from now.
@@ -59,8 +62,12 @@ func Run(ctx context.Context, db *gorm.DB, stores Stores, now time.Time) (Report
 	defaults := map[string]time.Duration{
 		"job_logs": defaultWindow, "test_runs": defaultWindow, "lint_runs": defaultWindow, "traces": defaultWindow,
 		"linter_executions": defaultWindow, "sandbox_runs": defaultWindow,
-		// The usage chart draws a window of up to a month in hours, and longer ones, up to a year, in days.
+		// The usage chart draws windows of up to two days in hours, and longer ones, up to a year, in days.
 		"org_storage_hours": 3 * 24 * time.Hour, "org_storage_days": 400 * 24 * time.Hour,
+		// A budget reaches back at most 31 days (budget.MaxWindow); a day more covers a window's
+		// first hour, counted whole, and a run of retention between.
+		"org_model_turn_usage": usageHoursWindow, "org_model_usage_hours": usageHoursWindow, "org_usage_hours": usageHoursWindow,
+		"org_model_usage_days": 400 * 24 * time.Hour, "org_usage_days": 400 * 24 * time.Hour,
 	}
 	for key, def := range defaults {
 		window, err := Window("retention."+key, def)
@@ -91,14 +98,24 @@ func Run(ctx context.Context, db *gorm.DB, stores Stores, now time.Time) (Report
 	if report.SandboxRuns, err = deleteSandboxRuns(ctx, db, stores, cutoff("sandbox_runs")); err != nil {
 		return report, err
 	}
-	if report.StorageHours, err = deleteStoragePeaks(db, "org_storage_hours", cutoff("org_storage_hours")); err != nil {
-		return report, err
+	for _, rollup := range []struct {
+		table   string
+		deleted *int
+	}{
+		{"org_storage_hours", &report.StorageHours}, {"org_storage_days", &report.StorageDays},
+		{"org_model_turn_usage", &report.TurnUsage},
+		{"org_model_usage_hours", &report.UsageHours}, {"org_usage_hours", &report.UsageHours},
+		{"org_model_usage_days", &report.UsageDays}, {"org_usage_days", &report.UsageDays},
+	} {
+		deleted, err := deleteByStart(db, rollup.table, cutoff(rollup.table))
+		*rollup.deleted += deleted
+		if err != nil {
+			return report, err
+		}
 	}
-	if report.StorageDays, err = deleteStoragePeaks(db, "org_storage_days", cutoff("org_storage_days")); err != nil {
-		return report, err
-	}
-	logger.Infof("retention: deleted %d job logs, %d test runs, %d lint runs, %d trace stores, %d linter executions, %d sandbox runs, %d storage hours, %d storage days",
-		report.JobLogs, report.TestRuns, report.LintRuns, report.Traces, report.LinterExecutions, report.SandboxRuns, report.StorageHours, report.StorageDays)
+	logger.Infof("retention: deleted %d job logs, %d test runs, %d lint runs, %d trace stores, %d linter executions, %d sandbox runs, %d storage hours, %d storage days, %d turn usages, %d usage hours, %d usage days",
+		report.JobLogs, report.TestRuns, report.LintRuns, report.Traces, report.LinterExecutions, report.SandboxRuns, report.StorageHours, report.StorageDays,
+		report.TurnUsage, report.UsageHours, report.UsageDays)
 	return report, nil
 }
 
@@ -258,9 +275,12 @@ func deleteLinterExecutions(db *gorm.DB, cutoff time.Time) (int, error) {
 	}
 }
 
-// deleteStoragePeaks deletes table's organization storage peaks of hours or days that started
-// before cutoff.
-func deleteStoragePeaks(db *gorm.DB, table string, cutoff time.Time) (int, error) {
+// usageHoursWindow is how long the usage rollups keep hours, and each turn's share of them.
+const usageHoursWindow = 32 * 24 * time.Hour
+
+// deleteByStart deletes table's rows of hours or days that started before cutoff, by its index on
+// start: the storage peaks and usage rollups.
+func deleteByStart(db *gorm.DB, table string, cutoff time.Time) (int, error) {
 	deleted := 0
 	for {
 		result := db.Exec(`DELETE FROM `+table+` WHERE ctid IN (SELECT ctid FROM `+table+` WHERE start < ? LIMIT ?)`, cutoff, batchSize)
