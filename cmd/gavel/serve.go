@@ -32,6 +32,7 @@ type ServeOptions struct {
 	InsecureAcceptAnyKey bool   `flag:"insecure-accept-any-key" help:"Let any SSH key push and run code (trusted networks only)"`
 	HTTPListen           string `flag:"http-listen" help:"Also serve git pushes over smart HTTP on this address (e.g. 127.0.0.1:8022), for an authenticating proxy in front of it"`
 	HTTPTokenFile        string `flag:"http-token-file" help:"File holding the bearer token every HTTP push must carry (required with --http-listen)"`
+	HTTPPublicURL        string `flag:"public-url" help:"Override the HTTPS origin used for authenticated push run URLs"`
 	NoSSH                bool   `flag:"no-ssh" help:"Serve only --http-listen, as a sidecar behind an HTTP proxy"`
 	PushConfig           string `flag:"push-config" help:"YAML file of kinds: {<kind>: <command template>} that replace the pushed repository's .gavel.yaml ssh commands; a push must name one with -o gavel.kind"`
 }
@@ -124,15 +125,16 @@ func runServe(opts ServeOptions) (any, error) {
 		}
 	}
 	srv, err := serve.NewServer(serve.Options{
-		HTTPListen:  opts.HTTPListen,
-		HTTPToken:   httpToken,
-		DisableSSH:  opts.NoSSH,
-		PushConfig:  opts.PushConfig,
-		Host:        opts.Host,
-		Port:        opts.Port,
-		HostKeyPath: opts.HostKeyPath,
-		RepoDir:     opts.RepoDir,
-		GavelPath:   opts.GavelPath,
+		HTTPListen:    opts.HTTPListen,
+		HTTPToken:     httpToken,
+		HTTPPublicURL: opts.HTTPPublicURL,
+		DisableSSH:    opts.NoSSH,
+		PushConfig:    opts.PushConfig,
+		Host:          opts.Host,
+		Port:          opts.Port,
+		HostKeyPath:   opts.HostKeyPath,
+		RepoDir:       opts.RepoDir,
+		GavelPath:     opts.GavelPath,
 
 		AuthorizedKeys:       opts.AuthorizedKeys,
 		InsecureAcceptAnyKey: opts.InsecureAcceptAnyKey,

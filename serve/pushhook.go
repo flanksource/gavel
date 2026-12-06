@@ -97,6 +97,9 @@ func RunHook(ctx context.Context, req HookRequest) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	if slices.ContainsFunc(updates, func(u RefUpdate) bool { return strings.HasPrefix(u.Name, remote.HTTPSRunRefPrefix) }) {
+		return runHTTPSOffload(ctx, req, updates, options)
+	}
 	if req.Phase == HookPostReceive {
 		if err := storeOffloadEnvs(req.GitDir, updates, options); err != nil {
 			return 0, err
@@ -240,8 +243,12 @@ func runPushUpdate(ctx context.Context, req HookRequest, push remote.PushRequest
 	env := append(withoutGitEnv(req.Env), "CI=1", "GAVEL_PUSH_REF="+update.Name, "GAVEL_PUSH_SHA="+update.New)
 	code := 0
 	for i, step := range steps {
-		stepCode, err := runPushStep(ctx, req.Out, step, pushStepRun{Dir: dir, Env: env, Update: update,
-			ResultFile: filepath.Join(root, fmt.Sprintf("result-%d.json", i))})
+		run := pushStepRun{Dir: dir, Env: env, Update: update, ResultFile: filepath.Join(root, fmt.Sprintf("result-%d.json", i))}
+		runner := runPushStep
+		if step.Native && envValue(req.Env, httpPushRunURLEnv) != "" {
+			runner = runHTTPPushStep
+		}
+		stepCode, err := runner(ctx, req.Out, step, run)
 		if err != nil {
 			return 0, err
 		}

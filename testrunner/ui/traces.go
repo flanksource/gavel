@@ -32,7 +32,8 @@ type TracesStatus struct {
 	// checkpoint names (POST {mount}/api/v1/sessions/{id}/checkpoint): stacks
 	// to collect a process's stacks, samples to refresh its facets. Nil once
 	// the run has ended.
-	Sessions *traces.ProcessSessions `json:"sessions,omitempty"`
+	Sessions       *traces.ProcessSessions `json:"sessions,omitempty"`
+	ProcessSources []ProcessSource         `json:"process_sources,omitempty"`
 }
 
 // RunTraces is one run's store as the UI reaches it.
@@ -171,7 +172,7 @@ func (s *Server) tracesStatusLocked() *TracesStatus {
 	if s.metadata != nil {
 		primary = s.metadata.RunID
 	}
-	if primary == "" && len(s.traceRuns) == 0 {
+	if primary == "" && len(s.traceRuns) == 0 && len(s.remoteRuns) == 0 {
 		return nil
 	}
 	status := &TracesStatus{Runs: map[string]RunTraces{}}
@@ -186,7 +187,27 @@ func (s *Server) tracesStatusLocked() *TracesStatus {
 		status.Runs[runID] = run
 	}
 	if status.Runs[primary].Mount != "" && s.metadata.ProcessTrace != nil {
-		status.ProcessRun, status.Process, status.Sessions = primary, s.metadata.ProcessTrace, s.processSessions
+		status.ProcessRun, status.Process = primary, s.metadata.ProcessTrace
+		if !s.readOnly {
+			status.Sessions = s.processSessions
+		}
+		if len(s.remoteRuns) > 0 || s.metadata.Runner != "" {
+			label := s.metadata.Runner
+			if label == "" {
+				label = "Local"
+			}
+			status.ProcessSources = append(status.ProcessSources, ProcessSource{Run: primary, Label: label, Process: status.Process})
+		}
+	}
+	for _, id := range sortedRemoteRuns(s.remoteRuns) {
+		view := s.remoteRuns[id]
+		runID := view.ref.mountID()
+		served := RunTraces{Unavailable: view.unavailable}
+		if view.handler != nil {
+			served.Mount = QueryMount + "/" + runID
+		}
+		status.Runs[runID] = served
+		status.ProcessSources = append(status.ProcessSources, ProcessSource{Run: runID, Label: view.ref.label(), Process: view.ref.Process})
 	}
 	return status
 }
@@ -196,7 +217,16 @@ func (s *Server) handleTraces(w http.ResponseWriter, r *http.Request) {
 	runID, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, QueryMount+"/"), "/")
 	s.mu.RLock()
 	served, app := s.traceRuns[runID], s.queryApp
+	remote, isRemote := s.remoteRuns[strings.TrimPrefix(runID, "remote-")]
 	s.mu.RUnlock()
+	if isRemote && runID == remote.ref.mountID() {
+		if remote.handler == nil {
+			http.Error(w, remote.unavailable, http.StatusNotFound)
+			return
+		}
+		http.StripPrefix(QueryMount+"/"+runID, remote.handler).ServeHTTP(w, r)
+		return
+	}
 	if runID == "" || served == nil || served.handler == nil {
 		http.Error(w, tracesNotServed(runID, served), http.StatusNotFound)
 		return

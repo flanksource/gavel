@@ -13,6 +13,7 @@ import (
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/lint"
 	"github.com/flanksource/gavel/linters"
+	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/runconfig"
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner"
@@ -94,6 +95,9 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 	if err := checkRunnerFlags(opts.UI, opts.UIListenerFD, opts.ResultFD); err != nil {
 		return nil, err
 	}
+	if err := pushRunDirs(&opts.Dirs, opts.UIListenerFD, opts.ResultFD); err != nil {
+		return nil, err
+	}
 	resultPipe, err := openResultFD(opts.ResultFD)
 	if err != nil {
 		return nil, err
@@ -145,6 +149,8 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 	}
 	defer func() { runErr = errors.Join(runErr, reporter.Stop()) }()
 
+	// trace captures the linters' processes for the UI's Processes tab; nil without --ui.
+	var trace *runTrace
 	if opts.UI {
 		var err error
 		uiServer, err = startLintUI(lintUIOptions{Addr: opts.Addr, Context: opts.Context, Cancel: cancelRun,
@@ -163,6 +169,13 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 				return runScopedAIFix(fctx, opts, req, output, current)
 			}})
 		if err != nil {
+			return nil, err
+		}
+		if trace, err = startRunTrace(runTraceOptions{Context: runCtx, StateRoot: opts.Dirs.StateRoot, UI: true}, runStarted); err != nil {
+			return nil, err
+		}
+		defer func() { runErr = errors.Join(runErr, trace.close(opts.Dirs.StateRoot)) }()
+		if err := trace.serveOn(uiServer); err != nil {
 			return nil, err
 		}
 	}
@@ -190,7 +203,7 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 	if err := offload.start(runCtx, uiServer); err != nil {
 		return nil, err
 	}
-	finished := lintResultOptions{Server: uiServer, Options: opts, Files: lintScope(groups), Started: runStarted, ResultPipe: resultPipe, Stop: stop}
+	finished := lintResultOptions{Server: uiServer, Options: opts, Files: lintScope(groups), Started: runStarted, ResultPipe: resultPipe, Stop: stop, Trace: trace, Offload: offload}
 	allResults, err := offload.runLocalLint(runCtx, runOpts)
 	err = errors.Join(err, offload.mergeFinal(offloadMerge{Lint: &allResults, Baseline: opts.Baseline}))
 	if err != nil {
@@ -368,6 +381,9 @@ type lintResultOptions struct {
 	ResultPipe *os.File
 	// Stop is the run's stop context (notifyStopSignals): the UI is held until it ends.
 	Stop context.Context
+	// Trace is the run's trace store and process capture, nil without --ui.
+	Trace   *runTrace
+	Offload *remoteOffload
 }
 
 // serveLintResults saves the completed run before waiting for shutdown, then
@@ -414,10 +430,16 @@ func emitLintError(run lintResultOptions, runErr error) error {
 
 func lintSnapshot(run lintResultOptions) *testui.Snapshot {
 	opts := run.Options
-	return lint.Snapshot(lint.SnapshotOptions{
+	snap := lint.Snapshot(lint.SnapshotOptions{
 		WorkDir: opts.WorkDir, Version: version, Started: run.Started, Files: run.Files,
 		Changes: opts.Selection.Snapshot(), Results: run.Results,
 	})
+	if run.Trace != nil {
+		snap.Metadata.RunID, snap.Metadata.StateRoot, snap.Metadata.ProcessTrace = run.Trace.runID(), opts.Dirs.StateRoot, run.Trace.processRefs()
+	}
+	snap.Metadata.Runner = os.Getenv(remote.PushRunRunnerEnv)
+	run.Offload.attachRemoteRuns(snap)
+	return snap
 }
 
 func lintRunReturnValue(snap *testui.Snapshot, opts LintOptions) any {

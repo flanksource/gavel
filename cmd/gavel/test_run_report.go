@@ -72,7 +72,7 @@ func (r *testCommandRun) finishFailure(result testCommandResult) error {
 	// Persisted on every runner failure so `gavel ui serve` still lists
 	// the tests that completed and why the run failed.
 	failedSnapshot := saveFinishedRun(finishedRun{
-		Opts: opts, Tests: tests, Lint: lintResults, Started: r.started, Trace: r.trace, Performance: r.performance, Err: err,
+		Opts: opts, Tests: tests, Lint: lintResults, Started: r.started, Trace: r.trace, Offload: r.offload, Performance: r.performance, Err: err,
 	})
 	err = errors.Join(err, emitResult(r.resultPipe, &failedSnapshot))
 	if uiServer != nil {
@@ -95,6 +95,7 @@ func (r *testCommandRun) finishTests(tests []parsers.Test, result testCommandRes
 		printTestRunResults(tests, opts, fullSummary, lintResults)
 	}
 	snapshot := buildTestSnapshot(opts, tests, lintResults, r.started, time.Now().UTC(), r.trace)
+	r.offload.attachRemoteRuns(&snapshot)
 	snapshot.Performance = r.performance
 	persistRunSnapshot(opts.Dirs.StateRoot, &snapshot, r.started)
 	if err := emitResult(r.resultPipe, &snapshot); err != nil {

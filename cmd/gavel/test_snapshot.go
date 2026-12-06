@@ -11,6 +11,7 @@ import (
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/linters"
+	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner"
 	"github.com/flanksource/gavel/testrunner/parsers"
@@ -26,6 +27,7 @@ type finishedRun struct {
 	Lint        []*linters.LinterResult
 	Started     time.Time
 	Trace       *runTrace
+	Offload     *remoteOffload
 	Performance *fixtures.BenchmarkPerformance
 	Err         error
 }
@@ -34,6 +36,7 @@ type finishedRun struct {
 // code 1 when it has one, and returns it.
 func saveFinishedRun(run finishedRun) testui.Snapshot {
 	snapshot := buildTestSnapshot(run.Opts, run.Tests, run.Lint, run.Started, time.Now().UTC(), run.Trace)
+	run.Offload.attachRemoteRuns(&snapshot)
 	snapshot.Performance = run.Performance
 	if run.Opts.RunKind != "" {
 		snapshot.Metadata.Kind = run.Opts.RunKind
@@ -129,6 +132,7 @@ func buildTestSnapshot(
 			RunID:        trace.runID(),
 			StateRoot:    opts.Dirs.StateRoot,
 			ProcessTrace: trace.processRefs(),
+			Runner:       os.Getenv(remote.PushRunRunnerEnv),
 			Rerun:        opts.FixtureCommand,
 		},
 		Git: snapshots.GitInfo(opts.WorkDir),

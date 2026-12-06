@@ -61,6 +61,12 @@ git -c http.extraHeader="Authorization: Bearer $TOKEN" push http://127.0.0.1:802
 
 The proxy can also name the environment it authorized the push for in `X-Gavel-Environment`. Jobs get it as `GAVEL_PUSH_ENVIRONMENT`, and templates get it shell-quoted as `{{.Environment}}`.
 
+HTTPS pushes that run Gavel’s built-in test or lint jobs use the request’s `Host` header to build the authenticated run URL. If a proxy terminates TLS, preserve the original `Host` and set `X-Forwarded-Proto: https` on Git requests. Set `--public-url https://gavel.example.com` to override the inferred origin. Forward the Git push paths and `/_gavel/runs/` to Gavel and disable response buffering for both. Inject the Git push token on Git requests and pass through the run’s own authorization on run requests.
+
+Git prints a `remote: gavel-run` line with the run ID and a tokenized browser URL while the job is running. Open that URL to view the run, or use its token in `Authorization: Bearer` to read `/api/tests` and subscribe to `/api/tests/stream` under the same run path. The final `gavel-result` line carries the run ID. The URL continues to show stored results and process traces after the temporary checkout is removed.
+
+To offload `gavel test` or `gavel lint` over HTTPS, set `remote.runners.<name>.url` to the HTTPS repository URL and configure Git credentials for it. The local run shows builder tasks and labels process sources by builder and job. Run history retains links to the builder’s process captures.
+
 ### Server-owned commands
 
 `--push-config <file>` replaces the pushed repository's commands with the server's own. Use it when the pushed tree is not trusted to choose what runs, such as a developer's local folder pushed for deployment:

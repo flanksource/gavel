@@ -17,6 +17,7 @@ import (
 	"github.com/flanksource/commons/logger"
 	_ "github.com/flanksource/gavel/fixtures/kinds/all"
 	"github.com/flanksource/gavel/linters"
+	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/testrunner"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
@@ -374,6 +375,10 @@ func startTestUI(opts testUIOptions) (*testui.Server, net.Listener, error) {
 		listen.DevProxy = proxy
 	}
 	if opts.ListenerFD > 0 {
+		if base := os.Getenv(remote.PushRunBaseEnv); base != "" {
+			listen.BasePath, listen.ReadOnly, listen.Writer = base, true, io.Discard
+			listen.Runner = os.Getenv(remote.PushRunRunnerEnv)
+		}
 		inherited, err := testui.InheritListener(opts.ListenerFD)
 		if err != nil {
 			return nil, nil, err

@@ -31,7 +31,8 @@ type ProcessTraceOptions struct {
 	Interval time.Duration
 	// Facets arms every process_samples facet and reads each process's whole
 	// environment onto its node, as a run watched in a UI does.
-	Facets bool
+	Facets          bool
+	OmitEnvironment bool
 }
 
 // ProcessRefs name the process capture's streams in the run's store.
@@ -59,7 +60,10 @@ func (h *Host) StartProcessTrace(options ProcessTraceOptions) (*ProcessTrace, er
 	base := process.Params{RootPID: options.RootPID, Interval: options.Interval.String()}
 	tree, samples := process.TreeParams{Params: base}, process.SampleParams{Params: base}
 	if options.Facets {
-		tree.Environment, samples.Facets = &process.EnvironmentParams{}, process.Facets
+		samples.Facets = process.Facets
+		if !options.OmitEnvironment {
+			tree.Environment = &process.EnvironmentParams{}
+		}
 	}
 	trace := &ProcessTrace{host: h, interval: options.Interval}
 	var err error

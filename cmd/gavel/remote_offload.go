@@ -45,6 +45,7 @@ type remoteJob struct {
 	env    map[string]string // remote.RunOptions.Env
 	job    remote.Job
 	task   clickytask.TypedTask[remoteJobResult]
+	view   testui.RemoteRunRef
 }
 
 type remoteJobResult struct {

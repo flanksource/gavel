@@ -10,6 +10,7 @@ import (
 	"github.com/flanksource/commons-db/cmd/query/traceserve"
 	"github.com/flanksource/commons-db/tracing/stacks"
 	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/testrunner"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/traces"
@@ -36,12 +37,22 @@ func wantsRunTrace(opts testrunner.RunOptions) bool {
 	return opts.UI || opts.Diagnostics || opts.Fixtures || opts.FixtureRunner != nil
 }
 
+// runTraceOptions are what startRunTrace reads from a `gavel test` or
+// `gavel lint` run: where its store lives and whether it is watched.
+type runTraceOptions struct {
+	Context       context.Context
+	StateRoot     string
+	UI            bool
+	Diagnostics   bool
+	ProcessFacets bool
+}
+
 // startRunTrace opens the run's store and, when the run is watched, starts the
-// process capture of gavel's own tree, its stacks dumped over gavel's sigquit
-// besides the host's transports. A run watched in a UI (--ui, or
-// --process-facets as pr/ui's project runs pass) reads every facet and
-// environment; others read none.
-func startRunTrace(opts testrunner.RunOptions, started time.Time) (*runTrace, error) {
+// process capture of gavel's own tree (its test binaries, linters and other
+// children), its stacks dumped over gavel's sigquit besides the host's
+// transports. A run watched in a UI (--ui, or --process-facets as pr/ui's
+// project runs pass) reads every facet and environment; others read none.
+func startRunTrace(opts runTraceOptions, started time.Time) (*runTrace, error) {
 	if opts.ProcessFacets && !opts.UI && !opts.Diagnostics {
 		return nil, errors.New("--process-facets needs a process trace: pass --ui or --diagnostics")
 	}
@@ -49,11 +60,11 @@ func startRunTrace(opts testrunner.RunOptions, started time.Time) (*runTrace, er
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	archive, err := verify.OpenWorkspaceStorage(ctx, opts.Dirs.StateRoot)
+	archive, err := verify.OpenWorkspaceStorage(ctx, opts.StateRoot)
 	if err != nil {
 		return nil, err
 	}
-	host, err := traces.Open(opts.Dirs.StateRoot, traces.RunID(started))
+	host, err := traces.Open(opts.StateRoot, traces.RunID(started))
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +76,7 @@ func startRunTrace(opts testrunner.RunOptions, started time.Time) (*runTrace, er
 	if err := host.RegisterDumper(trace.sigquit); err != nil {
 		return nil, errors.Join(err, host.Close(context.Background()))
 	}
-	options := traces.ProcessTraceOptions{RootPID: os.Getpid(), Facets: opts.UI || opts.ProcessFacets}
+	options := traces.ProcessTraceOptions{RootPID: os.Getpid(), Facets: opts.UI || opts.ProcessFacets, OmitEnvironment: os.Getenv(remote.PushRunBaseEnv) != ""}
 	if trace.process, err = host.StartProcessTrace(options); err != nil {
 		return nil, errors.Join(fmt.Errorf("process trace: %w", err), host.Close(context.Background()))
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,6 +33,14 @@ func (o *remoteOffload) runJob(t *clickytask.Task, j *remoteJob) (remoteJobResul
 	progress := &jobProgress{job: j, task: t}
 	onUI := func(url, token string) {
 		logRemoteUI(j.runner, url, token)
+		if strings.HasPrefix(url, "https://") {
+			_, id, _ := strings.Cut(url, remote.HTTPRunPrefix)
+			j.view = testui.RemoteRunRef{ID: id, Runner: j.runner, Kind: j.job.Kind, URL: url}
+			progress.token = token
+			if err := testui.SaveRemoteRunCredential(j.view, token); err != nil {
+				t.Warnf("save remote run credential: %v", err)
+			}
+		}
 		watching.Add(1)
 		go func() {
 			defer watching.Done()
@@ -40,12 +49,21 @@ func (o *remoteOffload) runJob(t *clickytask.Task, j *remoteJob) (remoteJobResul
 	}
 	snapshot, code, err := remote.Run(o.ctx, remote.RunOptions{
 		Runner: j.config, Name: j.runner, ClientVersion: version, GitRoot: o.gitRoot, Job: j.job, Env: j.env, Stderr: log, OnUI: onUI,
-		OnResult: func(snapshot *testui.Snapshot) error { return o.saveRemoteRun(j.runner, snapshot) },
-		OnPhase:  progress.onPhase,
+		OnResult: func(snapshot *testui.Snapshot) error {
+			stopWatch()
+			watching.Wait()
+			o.publishRemoteView(progress, snapshot)
+			return o.saveRemoteRun(j, snapshot)
+		},
+		OnPhase: progress.onPhase,
 	})
 	log.Flush()
 	stopWatch()
 	watching.Wait()
+	progress.finishRemoteTasks(err == nil && code == 0)
+	if err != nil && j.view.ID != "" && o.ui != nil {
+		o.ui.SetRemoteRun(j.view, progress.token, nil)
+	}
 	result := remoteJobResult{snapshot: snapshot, exitCode: code}
 	if err != nil {
 		t.SetName(progress.failedName())
@@ -63,10 +81,12 @@ func (o *remoteOffload) runJob(t *clickytask.Task, j *remoteJob) (remoteJobResul
 // description names the current phase, and while the job runs, the counts
 // the runner's UI streams. Its final name is the job's counts, or the phase it failed in.
 type jobProgress struct {
-	job   *remoteJob
-	task  *clickytask.Task
-	mu    sync.Mutex
-	phase remote.Phase
+	job      *remoteJob
+	task     *clickytask.Task
+	mu       sync.Mutex
+	phase    remote.Phase
+	token    string
+	children map[string]*clickytask.ManagedRun
 }
 
 func (p *jobProgress) onPhase(phase remote.Phase) {
@@ -127,17 +147,22 @@ func (p *jobProgress) finish(snapshot *testui.Snapshot) {
 // saveRemoteRun saves a runner's downloaded result, its paths rebased onto
 // the local checkout, as a local per-run snapshot labelled remote-<runner>,
 // so `gavel ui serve` and run history list it.
-func (o *remoteOffload) saveRemoteRun(runner string, snapshot *testui.Snapshot) error {
+func (o *remoteOffload) saveRemoteRun(job *remoteJob, snapshot *testui.Snapshot) error {
 	rebaseRemotePaths(snapshot, o.gitRoot)
 	var started time.Time
 	if snapshot.Metadata != nil {
 		started = snapshot.Metadata.Started
+		if job.view.ID != "" {
+			snapshot.Metadata.RunID, snapshot.Metadata.ProcessTrace, snapshot.Metadata.StateRoot = "", nil, o.stateRoot
+			snapshot.Metadata.RemoteRuns = []testui.RemoteRunRef{job.view}
+			snapshot.Status.Traces = nil
+		}
 	}
-	path, err := snapshots.SavePerRun(o.stateRoot, snapshot, started, "remote-"+runner)
+	path, err := snapshots.SavePerRun(o.stateRoot, snapshot, started, "remote-"+job.runner)
 	if err != nil {
 		return fmt.Errorf("save remote result: %w", err)
 	}
-	logger.V(1).Infof("saved %s result to %s", remoteNodeName(runner), path)
+	logger.V(1).Infof("saved %s result to %s", remoteNodeName(job.runner), path)
 	return nil
 }
 
@@ -147,6 +172,7 @@ func (o *remoteOffload) saveRemoteRun(runner string, snapshot *testui.Snapshot) 
 func (o *remoteOffload) watch(ctx context.Context, progress *jobProgress, url, token string) {
 	snapshots, errs := remote.Watch(ctx, url, token)
 	for snapshot := range snapshots {
+		o.publishRemoteView(progress, &snapshot)
 		o.publish(progress, &snapshot)
 	}
 	if err := <-errs; err != nil && ctx.Err() == nil {

@@ -12,8 +12,8 @@ function statusOf(test: Test): string {
  * under the `lint prompt` group, with each task's own status text (thinking,
  * tool: read_file). Renders nothing while no task is running or pending.
  */
-export function LintTasks({ tests }: { tests: Test[] }) {
-  const groups = liveTaskGroups(tests);
+export function LintTasks({ tests, remote = [] }: { tests: Test[]; remote?: Test[] }) {
+  const groups = [...liveTaskGroups(tests), ...remote];
   if (groups.length === 0) return null;
   return (
     <section aria-label="Tasks" className="flex flex-col gap-1 border-b border-border px-density-3 py-density-2 text-xs">
@@ -21,7 +21,7 @@ export function LintTasks({ tests }: { tests: Test[] }) {
       {groups.map(group => {
         const rows = group.children?.length ? group.children : [group];
         return (
-          <div key={group.name} className="flex flex-col gap-0.5">
+          <div key={group.task_id ?? group.name} className="flex flex-col gap-0.5">
             <span className="text-muted-foreground">{group.name}</span>
             <ul className="flex flex-col gap-0.5">
               {rows.map(row => {

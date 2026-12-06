@@ -25,6 +25,7 @@ type testCommandRun struct {
 	started     time.Time
 	stop        context.Context
 	trace       *runTrace
+	offload     *remoteOffload
 	resultPipe  *os.File
 	detach      bool
 	succeeded   bool
@@ -44,6 +45,9 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 		return nil, fmt.Errorf("--dev serves the --ui dashboard from Vite; it needs --ui")
 	}
 	if err := checkRunnerFlags(opts.UI, opts.UIListenerFD, opts.ResultFD); err != nil {
+		return nil, err
+	}
+	if err := pushRunDirs(&opts.Dirs, opts.UIListenerFD, opts.ResultFD); err != nil {
 		return nil, err
 	}
 	resultPipe, pipeErr := openResultFD(opts.ResultFD)
@@ -111,7 +115,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 		run.succeeded = err == nil
 		return nil, err
 	}
-	offload, err := planTestOffload(run.opts, cfg.Remote)
+	run.offload, err = planTestOffload(run.opts, cfg.Remote)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +128,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 		defer func() { runErr = errors.Join(runErr, uiServer.ClosePageRuntime()) }()
 	}
 	run.attachUpdates(tee)
-	return run.execute(cfg, offload, tee)
+	return run.execute(cfg, tee)
 }
 
 func validateUIRTestFlags(opts testrunner.RunOptions) error {
@@ -175,7 +179,8 @@ func (r *testCommandRun) startTrace(diagnostics *runDiagnosticsReporter) error {
 	if !wantsRunTrace(r.opts) || r.opts.DryRun {
 		return nil
 	}
-	trace, err := startRunTrace(r.opts, r.started)
+	traceOpts := runTraceOptions{Context: r.opts.Context, StateRoot: r.opts.Dirs.StateRoot, UI: r.opts.UI, Diagnostics: r.opts.Diagnostics, ProcessFacets: r.opts.ProcessFacets}
+	trace, err := startRunTrace(traceOpts, r.started)
 	if err != nil {
 		return err
 	}
@@ -234,8 +239,8 @@ func (r *testCommandRun) attachUpdates(tee recorderTee) {
 	}
 }
 
-func (r *testCommandRun) execute(gavelCfg verify.GavelConfig, offload *remoteOffload, tee recorderTee) (any, error) {
-	opts := r.opts
+func (r *testCommandRun) execute(gavelCfg verify.GavelConfig, tee recorderTee) (any, error) {
+	opts, offload := r.opts, r.offload
 	if opts.Prepare {
 		if err := prepareTestRun(opts, gavelCfg, offload); err != nil {
 			publishHookSnapshotToUI()
@@ -291,6 +296,9 @@ func (r *testCommandRun) execute(gavelCfg verify.GavelConfig, offload *remoteOff
 	var lintErr error
 	result.lint, lintErr = waitForLint()
 	result.err = errors.Join(result.err, offload.mergeFinal(offloadMerge{Result: &result.value, Summary: &result.summary, Lint: &result.lint}))
+	if uiServer != nil && opts.Lint {
+		uiServer.SetLintResults(result.lint)
+	}
 
 	if exportErr := export.writeUnplanned(runOpts, result.finished); exportErr != nil {
 		if result.err == nil {
