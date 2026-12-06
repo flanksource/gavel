@@ -52,6 +52,9 @@ func (s *Service) Page(ctx context.Context, f Filter) (Page, error) {
 	case f.After != "" && f.Offset != 0:
 		return Page{}, fmt.Errorf("%w: after and offset are exclusive", ErrInvalid)
 	}
+	if err = validateFacets(f); err != nil {
+		return Page{}, err
+	}
 	if err = s.access.Authorize(ctx, p, "list", Target{ScopeURI: f.ScopeURI, URI: f.TargetURI}); err != nil {
 		return Page{}, err
 	}
