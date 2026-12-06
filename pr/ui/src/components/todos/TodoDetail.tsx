@@ -482,7 +482,7 @@ export function TodoDetail(props: TodoDetailProps) {
                 <TodoRunBranch
                   dir={dir}
                   todoRef={todo.ref}
-                  renderActions={todo.pr ? undefined : latest => <TodoRunLandActions dir={dir} todoRef={todo.ref} todoTitle={todo.title} latest={latest} />}
+                  renderActions={todo.pr ? undefined : latest => <TodoRunLandActions dir={dir} todoRef={todo.ref} todoTitle={todo.title} latest={latest} projectName={props.workspaces?.find(project => project.dir === dir)?.name} />}
                   events={events}
                   onPatch={patch}
                 />

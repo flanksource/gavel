@@ -17,7 +17,7 @@ var _ = Describe("Remote schema destinations", func() {
 	DescribeTable("refuses non-public destinations even with remote schemas enabled", func(location string) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		DeferCleanup(cancel)
-		_, err := (schemaLoader{ctx: ctx, remoteSchemas: true}).Load(location)
+		_, err := (&schemaLoader{ctx: ctx, remoteSchemas: true}).Load(location)
 		Expect(err).To(MatchError(ContainSubstring("defensive HTTP client refuses")))
 	},
 		Entry("loopback IPv4", "http://127.0.0.1/schema.json"),
@@ -34,7 +34,7 @@ var _ = Describe("Remote schema destinations", func() {
 	)
 
 	DescribeTable("rejects a remote schema URL without a host or with credentials before any request", func(location string) {
-		_, err := (schemaLoader{ctx: context.Background(), remoteSchemas: true}).Load(location)
+		_, err := (&schemaLoader{ctx: context.Background(), remoteSchemas: true}).Load(location)
 		Expect(err).To(MatchError(ContainSubstring("must name a host and carry no credentials")))
 	},
 		Entry("credentials", "https://user:password@example.com/schema.json"),
@@ -51,7 +51,7 @@ var _ = Describe("Remote schema destinations", func() {
 			Expect(err).NotTo(HaveOccurred())
 		}))
 		DeferCleanup(server.Close)
-		_, err := (schemaLoader{ctx: context.Background(), remoteSchemas: true}).Load(server.URL)
+		_, err := (&schemaLoader{ctx: context.Background(), remoteSchemas: true}).Load(server.URL)
 		Expect(err).To(HaveOccurred())
 		Expect(requests.Load()).To(BeZero())
 	})
@@ -68,7 +68,7 @@ var _ = Describe("Remote schema destinations", func() {
 			Expect(err).NotTo(HaveOccurred())
 		}))
 		DeferCleanup(server.Close)
-		value, err := (schemaLoader{ctx: context.Background(), remoteSchemas: true}).Load(server.URL + "/redirect")
+		value, err := (&schemaLoader{ctx: context.Background(), remoteSchemas: true}).Load(server.URL + "/redirect")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(value).To(BeTrue())
 		Expect(requests.Load()).To(Equal(int32(2)))
@@ -91,7 +91,7 @@ var _ = Describe("Remote schema destinations", func() {
 			Expect(err).NotTo(HaveOccurred())
 		}))
 		DeferCleanup(server.Close)
-		_, err := newValidator(schemaLoader{ctx: context.Background(), remoteSchemas: true}).compile(server.URL+"/schema.json", ".")
+		_, err := newValidator(&schemaLoader{ctx: context.Background(), remoteSchemas: true}).compile(server.URL+"/schema.json", ".")
 		Expect(err).To(MatchError(ContainSubstring("defensive HTTP client refuses")))
 		Expect(requests.Load()).To(BeZero())
 	}, Entry("redirect", true), Entry("reference", false))
@@ -107,7 +107,7 @@ var _ = Describe("Remote schema destinations", func() {
 			proxies.Add(1)
 			return url.Parse("http://127.0.0.1:1")
 		}
-		value, err := (schemaLoader{ctx: context.Background(), remoteSchemas: true}).Load(server.URL)
+		value, err := (&schemaLoader{ctx: context.Background(), remoteSchemas: true}).Load(server.URL)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(value).To(BeTrue())
 		Expect(proxies.Load()).To(BeZero())

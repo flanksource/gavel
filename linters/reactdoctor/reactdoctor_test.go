@@ -168,7 +168,7 @@ func TestExecutableCandidatesDetectPackageManager(t *testing.T) {
 		repo, app := reactDoctorFixtureProject(t)
 		require.NoError(t, os.WriteFile(filepath.Join(repo, "pnpm-lock.yaml"), nil, 0o644))
 
-		require.Equal(t, []string{"pnpx", linterName}, NewReactDoctor(app).ExecutableCandidates(app))
+		require.Equal(t, []string{"pnpm", linterName}, NewReactDoctor(app).ExecutableCandidates(app))
 	})
 
 	t.Run("npm lock", func(t *testing.T) {
@@ -192,7 +192,7 @@ func TestExecutableCandidatesDetectPackageManager(t *testing.T) {
 	})
 }
 
-func TestDryRunCommandUsesPNPXWithLatestPackage(t *testing.T) {
+func TestDryRunCommandUsesPNPMDlxWithLatestPackage(t *testing.T) {
 	workDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(workDir, "pnpm-lock.yaml"), nil, 0o644))
 
@@ -200,8 +200,8 @@ func TestDryRunCommandUsesPNPXWithLatestPackage(t *testing.T) {
 	r.SetOptions(linters.RunOptions{WorkDir: workDir, ForceJSON: true})
 
 	cmd, args := r.DryRunCommand()
-	require.Equal(t, "pnpx", cmd)
-	require.Equal(t, packageSpec, args[0])
+	require.Equal(t, "pnpm", cmd)
+	require.Equal(t, []string{"dlx", packageSpec}, args[:2])
 	require.Contains(t, args, ".")
 	require.Contains(t, args, "--json")
 	require.Contains(t, args, "--json-compact")

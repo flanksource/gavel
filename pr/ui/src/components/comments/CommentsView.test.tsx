@@ -27,12 +27,12 @@ function thread(id: string, scope: string): NativeListItem {
   };
 }
 
-function show({ local = false, selectedId = '', visible = false } = {}) {
+function show({ local = false, selectedId = '', visible = false, initialFilters = EMPTY_INBOX_FILTERS } = {}) {
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   function DashboardComments() {
     const [selection, setSelection] = useState(selectedId);
-    const [filters, setFilters] = useState(EMPTY_INBOX_FILTERS);
-    const comments = useCommentListings(projects, true, visible);
+    const [filters, setFilters] = useState(initialFilters);
+    const comments = useCommentListings({ projects, filters, enabled: true, visible });
     return <>
       <CommentsSidebar query={comments} projects={projects} projectsLoaded projectError=""
         filters={filters} selectedId={selection} onSelect={setSelection} onFiltersChange={setFilters} />
@@ -109,6 +109,22 @@ describe('dashboard comments', () => {
     expect(card.getByTestId('comment-edit-input').textContent).toBe(original);
   });
 
+  it('asks the server for the included and excluded facet values, and only the projects the project facet admits', async () => {
+    const asked: Array<Record<string, string>> = [];
+    vi.stubGlobal('fetch', (input: string) => {
+      const { searchParams } = new URL(input, 'http://localhost');
+      asked.push(Object.fromEntries(['scope', 'status', 'phase', 'author', 'kind', 'unread'].flatMap(key => searchParams.has(key) ? [[key, searchParams.get(key)!]] : [])));
+      return Response.json({ data: [] });
+    });
+    show({ initialFilters: {
+      ...EMPTY_INBOX_FILTERS,
+      status: { open: 'include', in_progress: 'include' }, phase: { final: 'exclude' }, author: { ada: 'exclude' },
+      kind: { page: 'exclude', image: 'exclude' }, project: { API: 'exclude' }, unread: true,
+    } });
+
+    await waitFor(() => expect(asked).toEqual([{ scope: uiScope, status: 'open,in_progress', phase: '-final', author: '-ada', kind: '-page,-image', unread: 'true' }]));
+  });
+
   it('loads each project scope and continues through later pages', async () => {
     const fetcher = vi.fn((input: string) => {
       const url = new URL(input, 'http://localhost');
@@ -169,6 +185,41 @@ describe('dashboard comments', () => {
     await waitFor(() => expect(acknowledge).toHaveBeenCalledWith({ path: '/api/v1/comments/ui/acknowledge', body: { expectedVersion: 7 } }));
     expect(screen.queryByRole('button', { name: 'Send to agent' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Open README.md' })).toBeNull();
+  });
+
+  it('redelivers a thread still queued for one session to another session or a new agent', async () => {
+    const queued = { ...thread('ui', uiScope), content: { agentRun: { state: 'queued', sessionId: 'stuck', requestedAt: '2026-11-01T10:00:00Z', target: { label: 'Stuck review' } } } };
+    vi.stubGlobal('fetch', (input: string) => {
+      const url = new URL(input, 'http://localhost');
+      if (url.pathname.endsWith('/capabilities')) return Response.json({ actions: [] });
+      if (url.pathname.endsWith('/agent-sessions')) return Response.json([
+        { id: 'stuck', title: 'Stuck review', source: 'claude', inCmux: false, status: 'running', resumable: false },
+        { id: 'other', title: 'Docs review', source: 'claude', inCmux: false, status: 'running', resumable: false },
+      ]);
+      return Response.json({ data: url.searchParams.get('scope') === uiScope ? [queued] : [] });
+    });
+    show({ selectedId: 'ui', local: true });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Redeliver to another agent' }));
+    await screen.findByRole('menuitem', { name: /Docs review/ });
+
+    expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      expect.stringContaining('Docs review'), "New session (Gavel's default)", 'Advanced…',
+    ]);
+  });
+
+  it('links the thread\'s delivery chip to its session on the Sessions tab', async () => {
+    const queued = { ...thread('ui', uiScope), status: 'in_progress', assignee: { kind: 'agent', id: 'claude:stuck' }, content: { agentRun: { state: 'queued', sessionId: 'stuck', requestedAt: '2026-11-01T10:00:00Z' } } };
+    vi.stubGlobal('fetch', (input: string) => {
+      const url = new URL(input, 'http://localhost');
+      if (url.pathname.endsWith('/capabilities')) return Response.json({ actions: [] });
+      if (url.pathname.endsWith('/agent-sessions')) return Response.json([{ id: 'stuck', title: 'Stuck review', source: 'claude', inCmux: false, status: 'running', resumable: false }]);
+      return Response.json({ data: url.searchParams.get('scope') === uiScope ? [queued] : [] });
+    });
+    show({ selectedId: 'ui', local: true });
+
+    const chip = await screen.findByRole('link', { name: 'Open session @Stuck review' });
+    expect(chip.getAttribute('href')).toBe('/sessions/stuck');
   });
 
   it('previews a proposal-only run before delivering the displayed version', async () => {
@@ -259,7 +310,7 @@ describe('dashboard comments', () => {
     expect(dialog.getByRole('img', { name: 'Captured screenshot' }).getAttribute('src')).toBe('/api/v1/comments/ui/attachments/image-1');
     fireEvent.click(dialog.getByText('Session'));
     expect(dialog.getByTestId('comment-session').getAttribute('data-src')).toBe('/api/captain/sessions/captain-123');
-    fireEvent.click(dialog.getByRole('button', { name: 'Send to agent' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Redeliver to another agent' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Docs review · resumes' }));
     const send = within(await screen.findByRole('dialog', { name: 'Send comment to agent' }));
     expect(send.getByRole('button', { name: 'Use session Docs review' }).getAttribute('aria-pressed')).toBe('true');

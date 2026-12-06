@@ -128,7 +128,8 @@ func (r *ReactDoctor) HasDefaultActivation(workDir string) bool {
 func (r *ReactDoctor) ExecutableCandidates(workDir string) []string {
 	switch detectPackageManager(workDir) {
 	case packageManagerPN:
-		return []string{"pnpx", linterName}
+		// pnpm dlx, not pnpx: a standalone pnpm release ships no pnpx.
+		return []string{"pnpm", linterName}
 	case packageManagerNM:
 		return []string{"npx", linterName}
 	default:
@@ -189,7 +190,7 @@ func (r *ReactDoctor) commandKind() string {
 	base := filepath.Base(r.commandName())
 	base = strings.TrimSuffix(base, filepath.Ext(base))
 	switch base {
-	case "pnpx", "npx":
+	case "pnpm", "npx":
 		return base
 	default:
 		return linterName
@@ -197,16 +198,21 @@ func (r *ReactDoctor) commandKind() string {
 }
 
 func (r *ReactDoctor) buildArgs() []string {
-	var args []string
-	if kind := r.commandKind(); kind == "pnpx" || kind == "npx" {
-		args = append(args, packageSpec)
+	var runner []string
+	switch r.commandKind() {
+	case "pnpm":
+		runner = []string{"dlx", packageSpec}
+	case "npx":
+		runner = []string{packageSpec}
 	}
+	var args []string
 	if r.Config != nil {
 		args = append(args, r.Config.Args...)
 	}
 	if !hasPathArg(args) {
 		args = append(args, ".")
 	}
+	args = append(runner, args...)
 	if r.ForceJSON && !hasFlag(args, "--json") {
 		args = append(args, "--json")
 	}
@@ -496,13 +502,9 @@ func detectPackageManager(workDir string) string {
 
 func hasPathArg(args []string) bool {
 	for _, arg := range args {
-		if strings.HasPrefix(arg, "-") {
-			continue
+		if !strings.HasPrefix(arg, "-") {
+			return true
 		}
-		if arg == packageSpec {
-			continue
-		}
-		return true
 	}
 	return false
 }

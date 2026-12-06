@@ -11,6 +11,8 @@ import { timeAgo } from '../utils';
 import { useNow } from '../useNow';
 import { Spinner } from '../icons/Spinner';
 import { RelativeTime } from './RelativeTime';
+import type { GitScan } from './gitScanStatus';
+import { gitStateAge } from './projectGitView';
 
 // Colored dot in the PR UI header. The dropdown owns the operational status,
 // PR poller controls, GitHub rate-limit details, and build versions so the app
@@ -40,6 +42,8 @@ interface Props {
   onRefresh: () => void;
   onPause: () => void;
   networkBusy?: boolean;
+  /** When the shown project's git state was scanned; absent off a project page. */
+  gitScan?: GitScan | null;
 }
 
 // Backend build metadata injected by the Go server (see pr/ui/handler.go),
@@ -47,7 +51,7 @@ interface Props {
 const backend = typeof window !== 'undefined' ? window.__GAVEL__ : undefined;
 const frontend = { version: __GAVEL_UI_VERSION__, commit: __GAVEL_UI_COMMIT__ };
 
-export function StatusIndicator({ onOpenChange, fetchedAt, nextFetchIn, paused, rateLimit, error, onRefresh, onPause, networkBusy }: Props) {
+export function StatusIndicator({ onOpenChange, fetchedAt, nextFetchIn, paused, rateLimit, error, onRefresh, onPause, networkBusy, gitScan }: Props) {
   const visible = useDocumentVisible();
   const healthQuery = useQuery({
     queryKey: queryKeys.health(),
@@ -110,6 +114,12 @@ export function StatusIndicator({ onOpenChange, fetchedAt, nextFetchIn, paused, 
             )}
           </Section>
 
+          {gitScan && (
+            <Section title="Git state">
+              <GitScanAge scan={gitScan} />
+            </Section>
+          )}
+
           <Section title="Rate limit">
             <RateLimitStatus rateLimit={rateLimit} />
           </Section>
@@ -160,6 +170,16 @@ function Section({ title, children, last }: { title: string; children: ReactNode
         {title}
       </div>
       {children}
+    </div>
+  );
+}
+
+function GitScanAge({ scan }: { scan: GitScan }) {
+  useNow();
+  return (
+    <div className="flex items-center justify-between gap-3" title={`Git state scanned ${new Date(scan.scannedAt).toLocaleString()}`}>
+      <span className="min-w-0 truncate font-medium">{scan.project}</span>
+      <span className="shrink-0 text-muted-foreground">{gitStateAge(scan.scannedAt)}</span>
     </div>
   );
 }

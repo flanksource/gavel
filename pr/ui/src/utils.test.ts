@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { aggregateGavelShards, failedTestsLabel, timeAgo } from './utils';
+import { aggregateGavelShards, failedTestsLabel, testDuration, timeAgo } from './utils';
 import type { GavelResultsSummary } from './types';
 
 function makeShard(overrides: Partial<GavelResultsSummary> = {}): GavelResultsSummary {
@@ -35,6 +35,23 @@ describe('aggregateGavelShards testsTimedOut', () => {
     ])!;
 
     expect(agg.testsTimedOut).toBeLessThanOrEqual(agg.testsFailed);
+  });
+});
+
+describe('testDuration', () => {
+  const MS = 1_000_000;
+  it.each([
+    [0, '0ms'],
+    [500_000, '<1ms'],
+    [42 * MS, '42ms'],
+    [999.6 * MS, '1.0s'],
+    [59_960 * MS, '1m 00s'],
+    [1_250 * MS, '1.3s'],
+    [59_900 * MS, '59.9s'],
+    [62_000 * MS, '1m 02s'],
+    [3_725_000 * MS, '1h 02m'],
+  ])('formats %d ns as %s', (ns, want) => {
+    expect(testDuration(ns)).toBe(want);
   });
 });
 

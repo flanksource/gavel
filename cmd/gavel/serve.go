@@ -124,10 +124,10 @@ func runServe(opts ServeOptions) (any, error) {
 		}
 	}
 	srv, err := serve.NewServer(serve.Options{
-		HTTPListen: opts.HTTPListen,
-		HTTPToken:  httpToken,
-		DisableSSH: opts.NoSSH,
-		PushConfig: opts.PushConfig,
+		HTTPListen:  opts.HTTPListen,
+		HTTPToken:   httpToken,
+		DisableSSH:  opts.NoSSH,
+		PushConfig:  opts.PushConfig,
 		Host:        opts.Host,
 		Port:        opts.Port,
 		HostKeyPath: opts.HostKeyPath,

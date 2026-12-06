@@ -12,11 +12,12 @@ import (
 
 	"github.com/flanksource/commons/collections"
 	"github.com/flanksource/commons/duration"
+	"github.com/flanksource/gavel/externalissues"
 )
 
-var projectTarget = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
-var issueTarget = regexp.MustCompile(`^([A-Z][A-Z0-9_]*)-([1-9][0-9]*)$`)
-var numericTarget = regexp.MustCompile(`^[1-9][0-9]*$`)
+var projectTarget = regexp.MustCompile(`^` + externalissues.ProjectKeyPattern + `$`)
+var issueTarget = regexp.MustCompile(`^(` + externalissues.ProjectKeyPattern + `)-(` + externalissues.IssueNumberPattern + `)$`)
+var numericTarget = regexp.MustCompile(`^` + externalissues.IssueNumberPattern + `$`)
 
 type issuePredicate func(json.RawMessage, map[string]FieldDefinition) (bool, error)
 

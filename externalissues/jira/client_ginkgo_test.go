@@ -18,19 +18,21 @@ func TestJira(t *testing.T) {
 	RunSpecs(t, "Jira Suite")
 }
 
+var testCredentials = Credentials{Username: "api@example.test", APIToken: "test-api-token"}
+
 func testClient(handler http.HandlerFunc) *Client {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer GinkgoRecover()
 		user, password, ok := r.BasicAuth()
 		Expect(ok).To(BeTrue())
-		Expect(user).To(Equal("api@example.test"))
-		Expect(password).To(Equal("test-api-token"))
+		Expect(user).To(Equal(testCredentials.Username))
+		Expect(password).To(Equal(testCredentials.APIToken))
 		w.Header().Set("Content-Type", "application/json")
 		handler(w, r)
 	}))
 	DeferCleanup(server.Close)
 	GinkgoT().Setenv("GAVEL_TEST_JIRA_SITE", server.URL)
-	client, err := NewClient(context.Background(), ClientOptions{Site: server.URL, Credentials: Credentials{Username: "api@example.test", APIToken: "test-api-token"}})
+	client, err := NewClient(context.Background(), ClientOptions{Site: server.URL, Credentials: testCredentials})
 	Expect(err).NotTo(HaveOccurred())
 	return client
 }

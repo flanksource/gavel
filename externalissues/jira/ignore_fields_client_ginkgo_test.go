@@ -44,7 +44,7 @@ var _ = Describe("Jira client ignored fields", func() {
 		})
 		patterns := []string{"Internal*", "Discussion", "Remote links", "Files", "Description", "updated"}
 		var err error
-		client, err = NewClient(context.Background(), ClientOptions{Site: unfiltered.Site, Credentials: unfiltered.credentials, IgnoreFields: patterns})
+		client, err = NewClient(context.Background(), ClientOptions{Site: unfiltered.Site, Credentials: testCredentials, IgnoreFields: patterns})
 		Expect(err).NotTo(HaveOccurred())
 		patterns[0] = "Public*"
 	})

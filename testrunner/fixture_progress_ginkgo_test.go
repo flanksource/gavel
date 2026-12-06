@@ -11,14 +11,22 @@ import (
 	"sync"
 	"time"
 
+	"github.com/flanksource/clicky/prompt"
 	"github.com/flanksource/clicky/task"
 	"github.com/flanksource/commons-db/tracing"
 	"github.com/flanksource/gavel/fixtures"
+	_ "github.com/flanksource/gavel/fixtures/kinds/form"
 	_ "github.com/flanksource/gavel/fixtures/kinds/query"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+type fixturePromptFunc func(context.Context, prompt.Prompt) (prompt.Answer, error)
+
+func (f fixturePromptFunc) Ask(ctx context.Context, p prompt.Prompt) (prompt.Answer, error) {
+	return f(ctx, p)
+}
 
 var _ = Describe("fixture progress adapter", func() {
 	It("groups lifecycle steps ahead of the typed execution hierarchy and preserves their states", func() {
@@ -209,6 +217,124 @@ var _ = Describe("live fixture step results", func() {
 		}
 		return nil
 	}
+
+	It("shows foreach iterations in input order with independent live output and final verdicts", func() {
+		dir := GinkgoT().TempDir()
+		path := filepath.Join(dir, "loop.fixture.yaml")
+		writeTestFile(path, `kind: Fixture
+steps:
+  - id: repeat
+    foreach: "['slow', 'fast']"
+    concurrency: 2
+    kind: exec
+    timeout: 10s
+    script: |
+      echo {{.item}}
+      if [ {{.index}} = 0 ]; then
+        while [ ! -f release ]; do sleep 0.05; done
+      fi
+  - id: empty
+    foreach: '[]'
+    kind: exec
+    script: exit 1
+`)
+		var mu sync.Mutex
+		var key string
+		var liveInput json.RawMessage
+		runner, err := fixtures.NewRunner(fixtures.RunnerOptions{
+			Paths: []string{path}, WorkDir: dir,
+			ProgressSink: func(_ context.Context, snapshot fixtures.ExecutionSnapshot) error {
+				tests, err := executionSnapshotToTests(snapshot)
+				if err != nil {
+					return err
+				}
+				loop := testOf(tests, "repeat")
+				if loop != nil && loop.Running && len(loop.Children) == 2 && loop.Children[0].Running && loop.Children[1].Passed {
+					mu.Lock()
+					defer mu.Unlock()
+					if loop.Children[0].Stdout == "slow\n" && loop.Children[1].Stdout == "fast\n" && loop.Stdout == "" {
+						key = loop.Children[1].TaskID
+						var detail map[string]json.RawMessage
+						raw, err := json.Marshal(loop.Children[0].Detail)
+						if err == nil {
+							err = json.Unmarshal(raw, &detail)
+						}
+						if err != nil {
+							return err
+						}
+						liveInput = detail["iterationInput"]
+						return os.WriteFile(filepath.Join(dir, "release"), nil, 0o600)
+					}
+				}
+				return nil
+			},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		tree, err := runner.Run()
+		Expect(err).NotTo(HaveOccurred())
+		tests, err := FixtureRunTests(runner, tree, dir)
+		Expect(err).NotTo(HaveOccurred())
+		mu.Lock()
+		defer mu.Unlock()
+		Expect(key).NotTo(BeEmpty())
+		Expect(string(liveInput)).To(Equal(`"slow"`))
+		loop := testOf(tests, "repeat")
+		Expect(loop.Children).To(HaveLen(2))
+		Expect(loop.Children[1].TaskID).To(Equal(key))
+		Expect(json.Marshal(loop.Children[1].Detail)).To(ContainSubstring(`"iterationInput":"fast"`))
+		Expect(loop.Sum().Passed).To(Equal(2))
+		empty := testOf(tests, "empty")
+		Expect(empty.Passed).To(BeTrue())
+		Expect(json.Marshal(empty.Detail)).To(ContainSubstring(`"foreach":{"completed":0,"count":0}`))
+	})
+
+	It("addresses each pending foreach form to its own waiting row", func() {
+		dir := GinkgoT().TempDir()
+		path := filepath.Join(dir, "prompts.fixture.yaml")
+		writeTestFile(path, `kind: Fixture
+steps:
+  - id: review
+    foreach: "['east', 'west']"
+    concurrency: 2
+    kind: form
+    title: "Review {{.item}}"
+    schema: {type: object, properties: {answer: {type: string}}}
+`)
+		var mu sync.Mutex
+		waiting, prompts := map[string]string{}, map[string]string{}
+		runner, err := fixtures.NewRunner(fixtures.RunnerOptions{
+			Paths: []string{path}, WorkDir: dir,
+			Prompter: fixturePromptFunc(func(_ context.Context, p prompt.Prompt) (prompt.Answer, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				prompts[p.Labels["node"]] = p.Labels["task_id"]
+				return prompt.Answer{Values: map[string]any{"answer": p.Title}}, nil
+			}),
+			ProgressSink: func(_ context.Context, snapshot fixtures.ExecutionSnapshot) error {
+				tests, err := executionSnapshotToTests(snapshot)
+				if err != nil {
+					return err
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if parent := testOf(tests, "review"); parent != nil {
+					for _, child := range parent.Children {
+						if child.Waiting {
+							waiting[child.Name] = child.TaskID
+						}
+					}
+				}
+				return nil
+			},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = runner.Run()
+		Expect(err).NotTo(HaveOccurred())
+		mu.Lock()
+		defer mu.Unlock()
+		Expect(prompts).To(Equal(waiting))
+		Expect(waiting).To(And(HaveLen(2), HaveKeyWithValue("0: east", HaveSuffix("/iteration:0")), HaveKeyWithValue("1: west", HaveSuffix("/iteration:1"))))
+	})
 
 	It("shows a finished step's detail and findings while the next step still runs", func() {
 		GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir())

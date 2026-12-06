@@ -64,7 +64,7 @@ var _ = Describe("Jira saved issue reads", func() {
 				fmt.Fprintf(w, `{"id":"123","key":"EXAMPLE-1","fields":{"summary":"Version %d","project":{"id":"10001","key":"EXAMPLE"},"description":"Saved description","customfield_1":false}}`, reads)
 			}
 		})
-		opts := ReadOptions{Key: "EXAMPLE-1", TTL: 24 * time.Hour, Full: true, Client: ClientOptions{Site: client.Site, Credentials: client.credentials}, Store: CatalogStore{Dir: GinkgoT().TempDir()}}
+		opts := ReadOptions{Key: "EXAMPLE-1", TTL: 24 * time.Hour, Full: true, Client: ClientOptions{Site: client.Site, Credentials: testCredentials}, Store: CatalogStore{Dir: GinkgoT().TempDir()}}
 		issue, err := Read(context.Background(), opts)
 		Expect(err).NotTo(HaveOccurred())
 		site, err := url.Parse(client.Site)
@@ -85,7 +85,7 @@ var _ = Describe("Jira saved issue reads", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(issue.Title).To(Equal("Version 1"))
 		Expect(reads).To(Equal(1))
-		opts.Client.Credentials = client.credentials
+		opts.Client.Credentials = testCredentials
 		cacheDir, err := SyncDir("")
 		Expect(err).NotTo(HaveOccurred())
 		path, doc, err := findSavedIssue(cacheDir, client.Site, "EXAMPLE-1")
