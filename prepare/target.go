@@ -1,0 +1,133 @@
+package prepare
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/flanksource/gavel/testrunner/parsers"
+	"github.com/flanksource/gavel/testrunner/runners"
+	"github.com/flanksource/gavel/utils"
+	"github.com/flanksource/gavel/verify"
+)
+
+// Target is an actual test package or linter invocation selected for execution.
+type Target struct {
+	Category string
+	Name     string
+	WorkDir  string
+	Root     string
+	Config   verify.GavelConfig
+}
+
+func (t Target) plan() ([]Step, error) {
+	family := Toolchain(t.Name)
+	dir, err := t.projectDir(family)
+	if err != nil {
+		return nil, err
+	}
+	return t.planProject(family, dir)
+}
+
+func (t Target) planProject(family, dir string) ([]Step, error) {
+	configured, set := t.Config.PrepareFor(t.Category, t.Name)
+	var steps []Step
+	if family == ToolchainNode {
+		var err error
+		steps, err = t.nodeToolchainSteps(dir)
+		if err != nil {
+			return nil, err
+		}
+	} else if family != "" || len(configured) > 0 {
+		steps = append(steps, t.toolchain(dir, family))
+	}
+	if set {
+		for _, hook := range configured {
+			steps = append(steps, shellStep(dir, t.Name, hook))
+		}
+		return steps, nil
+	}
+	return t.defaultSteps(family, dir, steps)
+}
+
+func (t Target) defaultSteps(family, dir string, steps []Step) ([]Step, error) {
+	switch family {
+	case ToolchainGo:
+		found, projects, err := goGeneratorProjects(dir)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			for _, project := range projects {
+				if project != dir {
+					prerequisites, err := t.nodeToolchainSteps(project)
+					if err != nil {
+						return nil, err
+					}
+					steps = append(steps, prerequisites...)
+				}
+			}
+			steps = append(steps, commandStep(t.label("go generate", dir), dir, "go", "generate", "./..."))
+		}
+	case ToolchainNode:
+		if manager, _ := runners.DetectPackageManager(dir); manager == "yarn" || manager == "bun" {
+			steps = append(steps, commandStep(t.label("node install", dir), dir, runners.NodeInstallArgs(manager)...))
+		}
+		if t.Name == string(parsers.Playwright) {
+			cmd, prefix := runners.DetectPackageManager(t.WorkDir)
+			step := commandStep(t.label("playwright browsers", t.WorkDir), t.WorkDir, append(append([]string{cmd}, prefix...), "playwright", "install")...)
+			step.ready = playwrightInstalled
+			steps = append(steps, step)
+		}
+	}
+	return steps, nil
+}
+
+func (t Target) nodeToolchainSteps(dir string) ([]Step, error) {
+	step := t.toolchain(dir, ToolchainNode)
+	parent, err := nodeToolchainParent(t.Root, dir)
+	if err != nil {
+		return nil, err
+	}
+	if parent == "" {
+		return []Step{step}, nil
+	}
+	step.inherits = true
+	return []Step{t.toolchain(parent, ""), step}, nil
+}
+
+func (t Target) toolchain(dir, family string) Step {
+	return Step{Name: t.label("toolchains", dir), Command: "deps use " + dir, dir: dir, provision: true, family: family}
+}
+
+func (t Target) label(name, dir string) string {
+	if rel, err := filepath.Rel(t.Root, dir); err == nil && filepath.IsLocal(rel) {
+		return name + " " + rel
+	}
+	return name + " " + dir
+}
+
+func (t Target) projectDir(family string) (string, error) {
+	switch family {
+	case ToolchainGo:
+		if dir := utils.FindNearestGoModRoot(t.WorkDir); dir != "" {
+			return dir, nil
+		}
+	case ToolchainNode:
+		if dir := runners.NodeLockfileDir(t.WorkDir); dir != "" && within(t.Root, dir) {
+			return dir, nil
+		}
+		for dir := t.WorkDir; within(t.Root, dir); dir = filepath.Dir(dir) {
+			if info, err := os.Stat(filepath.Join(dir, "package.json")); err == nil && !info.IsDir() {
+				return dir, nil
+			}
+			if dir == filepath.Dir(dir) {
+				break
+			}
+		}
+	}
+	if !filepath.IsAbs(t.WorkDir) {
+		return "", fmt.Errorf("invalid preparation work directory %q", t.WorkDir)
+	}
+	return t.WorkDir, nil
+}

@@ -25,6 +25,7 @@ import (
 	"github.com/flanksource/gavel/linters/tsc"
 	"github.com/flanksource/gavel/linters/uir"
 	"github.com/flanksource/gavel/linters/vale"
+	"github.com/flanksource/gavel/prepare"
 	"github.com/flanksource/gavel/utils"
 	"github.com/flanksource/gavel/verify"
 )
@@ -108,6 +109,7 @@ type linterInvocation struct {
 	linter      linters.Linter
 	projectRoot string   // absolute; WorkDir the linter runs from
 	files       []string // relative to projectRoot (may be empty = whole root)
+	environment prepare.Environment
 }
 
 // resolveLinterInvocations splits one linter across the project roots it

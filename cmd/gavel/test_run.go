@@ -242,10 +242,7 @@ func (r *testCommandRun) attachUpdates(tee recorderTee) {
 func (r *testCommandRun) execute(gavelCfg verify.GavelConfig, tee recorderTee) (any, error) {
 	opts, offload := r.opts, r.offload
 	if opts.Prepare {
-		if err := prepareTestRun(opts, gavelCfg, offload); err != nil {
-			publishHookSnapshotToUI()
-			return nil, err
-		}
+		opts.Preparation = preparationSession()
 	}
 
 	if !opts.SkipHooks && len(gavelCfg.Pre) > 0 {

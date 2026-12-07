@@ -7,6 +7,7 @@ import { useProjectGit } from '../projectGitQueries';
 import type { BranchMergeMode, BranchMergeResult, GitWorktree } from '../types';
 import { useBranchAIMerge } from './branchAIMerge';
 import { BranchCherryPickDialog } from './BranchCherryPickDialog';
+import { UncommittedChangesPrompt, type LandIntent } from './UncommittedChangesPrompt';
 import { chatModelsQuery, chatRuntimesQuery } from './oneShotQueries';
 import { landFailure, useBranchLandMutation, type BranchLandRequest } from './projectGitMutations';
 import { useRebaseAction } from './rebaseAction';
@@ -21,15 +22,17 @@ export interface BranchLandReasonInput {
 
 /**
  * Why the branch cannot be merged into the base branch or turned into a PR
- * yet, mirroring the server's refusals: nothing ahead of the base, a worktree
- * holding uncommitted changes, and (merge only) a main checkout that is not on
- * the base branch. An empty string means the action may be attempted.
+ * yet, mirroring the server's refusals: nothing ahead of the base, uncommitted
+ * changes in an unknown worktree, and (merge only) a main checkout that is not
+ * on the base branch. Uncommitted changes in a known worktree do not block:
+ * landing asks what to do with them first (UncommittedChangesPrompt). An empty
+ * string means the action may be attempted.
  */
 export function branchLandBlockedReasons({ base, ahead, dirtyCount, baseCheckedOut, worktreePath }: BranchLandReasonInput): { merge: string; pr: string } {
   const common = ahead === 0
     ? `The branch has no commits ahead of ${base}.`
-    : dirtyCount > 0
-      ? `${dirtyCount} uncommitted change${dirtyCount === 1 ? '' : 's'} in ${worktreePath || 'the worktree'}: commit or discard them before landing.`
+    : dirtyCount > 0 && !worktreePath
+      ? `${dirtyCount} uncommitted change${dirtyCount === 1 ? '' : 's'} in the worktree: commit or discard them before landing.`
       : '';
   const merge = common || (baseCheckedOut ? '' : `The main checkout is not on ${base}: check out ${base} there before merging.`);
   return { merge, pr: common };
@@ -109,10 +112,16 @@ export function BranchLandActions({ projectName, branch, onMerged, ...reasonInpu
   // The base needs the primary checkout on it; any other target is offered only
   // because a checkout already has it, so only the branch's own state can block it.
   const mergeReason = target === base ? reasons.merge : reasons.pr;
-  const openMerge = (next: string) => { setTarget(next); land.reset(); setOpen(true); };
+  const [uncommitted, setUncommitted] = useState<{ intent: LandIntent; proceed: () => void } | null>(null);
+  // Landing a worktree with uncommitted files first asks what to do with them.
+  const guard = (intent: LandIntent, proceed: () => void) => {
+    if (reasonInput.dirtyCount > 0 && reasonInput.worktreePath) setUncommitted({ intent, proceed });
+    else proceed();
+  };
+  const openMerge = (next: string) => guard('merge', () => { setTarget(next); land.reset(); setOpen(true); });
   const aiActive = ai.active;
   const busy = land.isPending || aiActive;
-  const submit = (request: BranchLandRequest) => land.mutate(request);
+  const submit = (request: BranchLandRequest) => (request.via === 'pr' ? guard('pr', () => land.mutate(request)) : land.mutate(request));
   const failedRequest = land.error && land.variables?.via === 'merge' ? land.variables : undefined;
   const failure = failedRequest ? landFailure(land.error) : undefined;
   const mergeWithAI = (retry?: typeof failedRequest) => {
@@ -276,7 +285,17 @@ export function BranchLandActions({ projectName, branch, onMerged, ...reasonInpu
         </span>
       )}
       {dialog}
-      {cherryPickOpen && <BranchCherryPickDialog projectName={projectName} branch={branch} onClose={() => setCherryPickOpen(false)} />}
+      {uncommitted && reasonInput.worktreePath && (
+        <UncommittedChangesPrompt
+          projectName={projectName}
+          worktree={reasonInput.worktreePath}
+          branch={branch}
+          intent={uncommitted.intent}
+          onClose={() => setUncommitted(null)}
+          onContinue={() => { setUncommitted(null); uncommitted.proceed(); }}
+        />
+      )}
+      {cherryPickOpen &&<BranchCherryPickDialog projectName={projectName} branch={branch} onClose={() => setCherryPickOpen(false)} />}
     </span>
   );
 }

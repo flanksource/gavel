@@ -2,11 +2,13 @@ import type React from 'react';
 import type { ReactNode } from 'react';
 import type { SpecRuntimeBarProps } from '@flanksource/clicky-ui/ai';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../query';
 import type { BranchMergeResult, GitWorktree } from '../types';
 import { BranchLandActions, branchLandBlockedReasons, mergeTargets, type BranchLandActionsProps } from './BranchLandActions';
+import type { ProjectFileStatus } from './ProjectStatusView';
+import { uncommittedPlan, type UncommittedChoice } from './UncommittedChangesPrompt';
 
 /* oxlint-disable clicky-ui/prefer-clicky-components --
    These raw elements ARE the test doubles for clicky-ui's Button/SplitButton/InputField:
@@ -45,6 +47,14 @@ vi.mock('@flanksource/clicky-ui/components', async (importOriginal) => ({
       {items.map((item, index) => <button key={index} type="button" title={item.title} onClick={item.onSelect} disabled={disabled || item.disabled}>{item.label}</button>)}
     </div>
   ),
+}));
+// A commit queued from the uncommitted-changes prompt finishes at once.
+vi.mock('@flanksource/clicky-ui/hooks', async importOriginal => ({
+  ...await importOriginal<typeof import('@flanksource/clicky-ui/hooks')>(),
+  usePrompts: () => ({ pending: [] }),
+  useTaskRun: ({ id }: { id: string }) => (id
+    ? { isComplete: true, status: 'complete', snapshots: [{ type: 'group', status: 'success' }] }
+    : { isComplete: false, status: '', snapshots: [] }),
 }));
 // SessionTail is clicky-ui's (tested there); the double records which session it follows.
 vi.mock('@flanksource/clicky-ui/ai', async importOriginal => ({
@@ -156,7 +166,9 @@ afterEach(() => {
 describe('branchLandBlockedReasons', () => {
   it.each([
     ['a branch with nothing past main', { ahead: 0 }, { merge: /no commits ahead of main/, pr: /no commits ahead of main/ }],
-    ['a worktree with uncommitted changes', { dirtyCount: 2, worktreePath: '/work/gavel-feat' }, { merge: /2 uncommitted changes.*\/work\/gavel-feat/, pr: /2 uncommitted changes/ }],
+    // A known worktree's uncommitted files are settled in the prompt, not refused.
+    ['a known worktree with uncommitted changes', { dirtyCount: 2, worktreePath: '/work/gavel-feat' }, { merge: '', pr: '' }],
+    ['uncommitted changes in an unknown worktree', { dirtyCount: 2 }, { merge: /2 uncommitted changes in the worktree/, pr: /2 uncommitted changes/ }],
     ['a main checkout that is off the base branch', { baseCheckedOut: false }, { merge: /not on main/, pr: '' }],
     ['a branch ready to land', {}, { merge: '', pr: '' }],
   ])('explains %s', (_label, overrides, expected) => {
@@ -467,6 +479,96 @@ describe('BranchLandActions AI merge', () => {
 
     expect((await screen.findByRole('alert')).textContent).toContain('The branch is already checked out');
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('uncommittedPlan', () => {
+  const file = (path: string, state: ProjectFileStatus['state']) => ({ path, state } as ProjectFileStatus);
+  const files = [file('notes.md', 'untracked'), file('a.go', 'unstaged'), file('b.go', 'conflict')];
+
+  it.each([
+    ['defaults untracked files to ignore and changed files to commit', {}, 'pr', { ignore: ['notes.md'], commit: ['a.go', 'b.go'], leave: [], blocked: /Resolve the conflicts in b\.go/ }],
+    ['leaves files out of a PR', { 'b.go': 'leave' }, 'pr', { ignore: ['notes.md'], commit: ['a.go'], leave: ['b.go'], blocked: /^$/ }],
+    ['refuses to leave files behind a merge', { 'b.go': 'leave' }, 'merge', { ignore: ['notes.md'], commit: ['a.go'], leave: ['b.go'], blocked: /removes the worktree/ }],
+  ] as const)('%s', (_label, choices, intent, want) => {
+    const plan = uncommittedPlan({ files, choices: choices as Record<string, UncommittedChoice>, intent });
+    expect({ ignore: plan.ignore, commit: plan.commit, leave: plan.leave }).toEqual({ ignore: want.ignore, commit: want.commit, leave: want.leave });
+    expect(plan.blocked).toMatch(want.blocked);
+  });
+});
+
+describe('BranchLandActions uncommitted changes prompt', () => {
+  const statusUrl = `/api/projects/${PROJECT}/status?worktree=${encodeURIComponent(WORKTREE)}`;
+  const dirtyFiles = [{ path: 'notes.md', state: 'untracked' }, { path: 'a.go', state: 'unstaged' }];
+
+  // The worktree is dirty until the prompt applies its choices; every POST is recorded.
+  function stubWorktree() {
+    const posts: { url: string; body: unknown }[] = [];
+    let applied = false;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === `/api/projects/${PROJECT}/git`) return json(200, projectGit);
+      if (url === statusUrl) return json(200, { workDir: WORKTREE, branch: BRANCH, files: applied ? [] : dirtyFiles });
+      if (init?.method !== 'POST') throw new Error(`unexpected ${url}`);
+      posts.push({ url, body: JSON.parse(String(init.body)) });
+      if (url.startsWith(`/api/projects/${PROJECT}/commit-queue`)) { applied = true; return json(202, { runId: 'commit-1' }); }
+      if (url.endsWith('/branch/pr')) return json(200, { number: 5, url: 'https://example.com/acme/pull/5', topicBranch: 'feat/x' });
+      return json(200, {});
+    }));
+    return posts;
+  }
+
+  it('asks what to do with each uncommitted file before a PR, applies it, then opens the PR', async () => {
+    const posts = stubWorktree();
+    renderActions({ dirtyCount: 2, worktreePath: WORKTREE });
+
+    fireEvent.click(screen.getByRole('button', { name: /^Create PR$/ }));
+    const dialog = await screen.findByRole('dialog', { name: `Uncommitted changes in ${BRANCH}` });
+    await within(dialog).findByText('notes.md');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Commit 1, ignore 1' }));
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Continue to PR' }));
+
+    await waitFor(() => expect(posts.map(post => post.url.split('?')[0])).toEqual([
+      `/api/projects/${PROJECT}/ignore`,
+      `/api/projects/${PROJECT}/stage`,
+      `/api/projects/${PROJECT}/commit-queue`,
+      `/api/projects/${PROJECT}/branch/pr`,
+    ]));
+    expect(posts.map(post => post.body)).toEqual([
+      { path: 'notes.md' },
+      { paths: ['a.go'], unstage: false },
+      { action: 'commit', files: ['a.go'], worktree: WORKTREE },
+      { branch: BRANCH, draft: false },
+    ]);
+    expect(posts[0]!.url).toContain(`worktree=${encodeURIComponent(WORKTREE)}`);
+  });
+
+  it('opens a PR without the files the user leaves out, committing nothing', async () => {
+    const posts = stubWorktree();
+    renderActions({ dirtyCount: 2, worktreePath: WORKTREE });
+
+    fireEvent.click(screen.getByRole('button', { name: /Create draft PR/ }));
+    const dialog = await screen.findByRole('dialog', { name: `Uncommitted changes in ${BRANCH}` });
+    await within(dialog).findByText('notes.md');
+    for (const path of ['notes.md', 'a.go']) {
+      fireEvent.click(within(within(dialog).getByRole('radiogroup', { name: `What to do with ${path}` })).getByRole('radio', { name: /Leave/ }));
+    }
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Continue to PR without 2 files' }));
+
+    await waitFor(() => expect(posts).toEqual([{ url: `/api/projects/${PROJECT}/branch/pr`, body: { branch: BRANCH, draft: true } }]));
+  });
+
+  it('offers a merge only commit or ignore, then opens the merge dialog once the worktree is clean', async () => {
+    stubWorktree();
+    renderActions({ dirtyCount: 2, worktreePath: WORKTREE });
+
+    fireEvent.click(screen.getByRole('button', { name: /Merge into main/ }));
+    const dialog = await screen.findByRole('dialog', { name: `Uncommitted changes in ${BRANCH}` });
+    await within(dialog).findByText('notes.md');
+    expect(within(dialog).queryByRole('radio', { name: /Leave/ })).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Commit 1, ignore 1' }));
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Continue to merge' }));
+
+    expect(await screen.findByRole('dialog', { name: `Merge ${BRANCH} into main` })).toBeTruthy();
   });
 });
 

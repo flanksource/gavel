@@ -8,28 +8,63 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/flanksource/gavel/testrunner/parsers"
-	"github.com/flanksource/gavel/testrunner/runners"
 	"github.com/flanksource/gavel/verify"
 )
 
 // Step is one preparation step, run in order before any framework or linter.
 type Step struct {
-	Name    string // shown in logs and the UI
-	Command string // what it runs, for display
-	Run     func(ctx context.Context, out io.Writer) error
+	Name      string // shown in logs and the UI
+	Command   string // what it runs, for display
+	Run       func(ctx context.Context, out io.Writer) error
+	dir       string
+	argv      []string
+	cache     *artifactSpec
+	toolID    []string
+	provision bool
+	family    string
+	inherits  bool
+	ready     func(context.Context, Step, []string) (bool, error)
 }
 
-// Options are the frameworks and linters a run is about to execute in WorkDir.
-type Options struct {
-	WorkDir    string
-	Frameworks []string // any spelling --framework accepts
-	Linters    []string
-	Config     verify.GavelConfig
+func (s Step) run(ctx context.Context, environment []string, out io.Writer) error {
+	if len(s.argv) == 0 || environment == nil {
+		return s.Run(ctx, out)
+	}
+	argv := slices.Clone(s.argv)
+	argv[0] = executable(argv[0], environment)
+	return runCommand(ctx, s.dir, argv, environment, out)
+}
+
+func executable(name string, environment []string) string {
+	for _, pair := range environment {
+		if path, ok := strings.CutPrefix(pair, "PATH="); ok {
+			return ResolveExecutable(name, path)
+		}
+	}
+	return name
+}
+
+func ResolveExecutable(name, path string) string {
+	if strings.ContainsRune(name, os.PathSeparator) {
+		return name
+	}
+	for _, dir := range filepath.SplitList(path) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		candidate := filepath.Join(dir, name)
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode().Perm()&0o111 != 0 {
+			return candidate
+		}
+	}
+	return name
 }
 
 // The families whose toolchains `deps use` provisions, and whose built-in
@@ -39,94 +74,6 @@ var (
 	nodeFamily   = []string{string(parsers.Vitest), string(parsers.Jest), string(parsers.Playwright), "eslint", "oxlint", "react-doctor", "tsc"}
 	pythonFamily = []string{"ruff", "pyright"}
 )
-
-// phase orders the steps: dependency installs before the builds that use them.
-type phase int
-
-const (
-	installPhase phase = iota
-	buildPhase
-)
-
-type phased struct {
-	phase phase
-	step  Step
-}
-
-type subject struct{ category, name string }
-
-// Plan lists the steps for opts: the toolchains first, then each framework's
-// and linter's configured steps or, when none are configured, its built-in
-// ones. A step shared by several frameworks (go generate for go test and
-// golangci-lint) runs once.
-func Plan(opts Options) ([]Step, error) {
-	subjects, err := subjectsOf(opts)
-	if err != nil {
-		return nil, err
-	}
-	defaults := &defaultSteps{workDir: opts.WorkDir}
-	var planned []phased
-	toolchains, node := false, false
-	for _, s := range subjects {
-		configured, set := opts.Config.PrepareFor(s.category, s.name)
-		toolchains = toolchains || set || inFamily(s.name, goFamily, nodeFamily, pythonFamily)
-		node = node || inFamily(s.name, nodeFamily)
-		if set {
-			for _, hook := range configured {
-				planned = append(planned, phased{buildPhase, shellStep(opts.WorkDir, s.name, hook)})
-			}
-			continue
-		}
-		steps, err := defaults.forSubject(s.name)
-		if err != nil {
-			return nil, err
-		}
-		planned = append(planned, steps...)
-	}
-	slices.SortStableFunc(planned, func(a, b phased) int { return int(a.phase) - int(b.phase) })
-	var out []Step
-	if toolchains {
-		dirs := []string{opts.WorkDir}
-		if node {
-			// A node project below the root that is not one of its workspace
-			// members is a project of its own, which `deps use` on the root
-			// does not provision.
-			lockDirs, err := runners.NodeLockfileDirs(opts.WorkDir)
-			if err != nil {
-				return nil, err
-			}
-			lockDirs = slices.DeleteFunc(lockDirs, func(dir string) bool { return dir == opts.WorkDir || !depsInstalls(dir) })
-			if lockDirs, err = pinnedFirst(lockDirs); err != nil {
-				return nil, err
-			}
-			dirs = append(dirs, lockDirs...)
-		}
-		out = append(out, toolchainStep(dirs))
-	}
-	seen := map[string]bool{}
-	for _, p := range planned {
-		if key := p.step.Name + "\x00" + p.step.Command; !seen[key] {
-			seen[key] = true
-			out = append(out, p.step)
-		}
-	}
-	return out, nil
-}
-
-func subjectsOf(opts Options) ([]subject, error) {
-	var subjects []subject
-	for _, name := range opts.Frameworks {
-		framework, err := parsers.ParseFramework(name)
-		if err != nil {
-			return nil, fmt.Errorf("prepare: %w", err)
-		}
-		subjects = append(subjects, subject{"test", string(framework)})
-	}
-	for _, name := range opts.Linters {
-		subjects = append(subjects, subject{"lint", name})
-	}
-	return subjects, nil
-}
 
 // The toolchain families Toolchain names.
 const (
@@ -149,34 +96,32 @@ func Toolchain(name string) string {
 	return ""
 }
 
-func inFamily(name string, families ...[]string) bool {
-	for _, family := range families {
-		if slices.Contains(family, name) {
-			return true
-		}
-	}
-	return false
-}
-
 // shellStep runs a configured hook with `sh -c` in workDir.
-func shellStep(workDir, owner string, hook verify.HookStep) Step {
+func shellStep(workDir, owner string, hook verify.PrepareStep) Step {
 	name := hook.Name
 	if name == "" {
 		name = owner + " prepare"
 	}
 	step := commandStep(name, workDir, "sh", "-c", hook.Run)
 	step.Command = hook.Run
+	if len(hook.Inputs) > 0 || len(hook.Outputs) > 0 || len(hook.Env) > 0 {
+		step.cache = &artifactSpec{Inputs: hook.Inputs, Outputs: hook.Outputs, Env: hook.Env}
+	}
 	return step
 }
 
 // commandStep runs argv in dir.
 func commandStep(name, dir string, argv ...string) Step {
-	return Step{Name: name, Command: strings.Join(argv, " "), Run: func(ctx context.Context, out io.Writer) error {
-		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-		cmd.Dir, cmd.Stdout, cmd.Stderr = dir, out, out
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("%s in %s: %w", strings.Join(argv, " "), dir, err)
-		}
-		return nil
+	return Step{Name: name, Command: strings.Join(argv, " "), dir: dir, argv: argv, Run: func(ctx context.Context, out io.Writer) error {
+		return runCommand(ctx, dir, argv, nil, out)
 	}}
+}
+
+func runCommand(ctx context.Context, dir string, argv, env []string, out io.Writer) error {
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, env, out, out
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s in %s: %w", strings.Join(argv, " "), dir, err)
+	}
+	return nil
 }
