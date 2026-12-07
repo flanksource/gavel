@@ -31,7 +31,10 @@ type ReadOptions struct {
 	// Redis/Valkey) for TTL instead of the sync directory: Dir is not used and
 	// no Markdown is written.
 	Cache clickycache.Store
-	Now   func() time.Time
+	// Refresh fetches the issue even when a cached copy is fresh, and caches
+	// the result (unlike NoCache, which caches nothing): a manual sync.
+	Refresh bool
+	Now     func() time.Time
 }
 
 func SyncDir(dir string) (string, error) {
@@ -99,7 +102,7 @@ func Read(ctx context.Context, options ReadOptions) (Issue, error) {
 			return Issue{}, err
 		}
 		at := doc.Metadata.Sync.SyncedAt
-		if issue != nil && !options.NoCache && options.TTL > 0 && !at.IsZero() && !now.Before(at) && now.Sub(at) < options.TTL && slices.Equal(issue.cachedIgnoreFields, options.Client.IgnoreFields) {
+		if issue != nil && !options.NoCache && !options.Refresh && options.TTL > 0 && !at.IsZero() && !now.Before(at) && now.Sub(at) < options.TTL && slices.Equal(issue.cachedIgnoreFields, options.Client.IgnoreFields) {
 			issue.Full = options.Full
 			return *issue, nil
 		}
