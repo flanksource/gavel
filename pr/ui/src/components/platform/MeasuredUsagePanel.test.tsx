@@ -1,6 +1,7 @@
 // Tests an organization's measured CPU and memory: platform admins see any organization's, its
-// admins their own on the usage page, members nothing, and every viewer is told the figures are sampled.
-import { render, screen } from '@testing-library/react';
+// admins their own on the usage page behind a disclosure, members nothing, and every viewer is told
+// the figures are sampled.
+import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { queryTestWrapper } from '../todos/queryTestWrapper';
 import { MeasuredUsagePanel, OwnMeasuredUsage } from './MeasuredUsagePanel';
@@ -42,10 +43,15 @@ it('shows a platform admin the organization\'s measured use, saying it is sample
   expect(urls).toEqual(['/api/platform/orgs/org-2/measured-usage']);
 });
 
-it('shows an organization admin their own organization\'s measured use', async () => {
+it('shows an organization admin their own organization\'s measured use once they open it', async () => {
   const urls = stubServer('org:admin');
   render(<OwnMeasuredUsage />, { wrapper: queryTestWrapper() });
 
+  const summary = await screen.findByText('Measured by substrate: CPU and memory sampled every 15 seconds');
+  expect(summary.closest('details')?.open).toBe(false);
+  expect(urls).not.toContain('/api/usage/measured');
+
+  fireEvent.click(summary);
   expect(await screen.findByText('2')).toBeTruthy();
   expect(urls).toContain('/api/usage/measured');
 });
