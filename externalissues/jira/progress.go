@@ -21,7 +21,11 @@ func runJiraTask[T any](ctx context.Context, name string, run func(context.Conte
 	if !nested {
 		surface := entity.OperationSurfaceFromContext(ctx)
 		options := []task.TaskGroupOption{task.WithKind("external-issues"), task.WithLabels(map[string]string{"provider": "jira"}), task.WithConcurrency(1)}
-		if surface != "" && surface != "cli" {
+		// Called from a caller's task (a service syncing issues in the background), the Jira work joins that
+		// task's group, so its progress shows in the caller's run rather than as a separate top-level run.
+		if parent := task.GroupFromContext(ctx); parent != nil {
+			options = append(options, task.WithParentGroup(parent), task.WithGroupContext(ctx), task.WithNoRender())
+		} else if surface != "" && surface != "cli" {
 			options = append(options, task.WithNoRender())
 		}
 		group := clicky.StartGroup[jiraTaskResult[T]](name, options...)
