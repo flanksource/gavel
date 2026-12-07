@@ -2,7 +2,7 @@
 // a preview of it against what the organization uses, and what happens once it is reached.
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, Modal } from '@flanksource/clicky-ui/components';
+import { Button, Modal, Select } from '@flanksource/clicky-ui/components';
 import { fetchJSON, mutationJSON, queryKeys } from '../../query';
 import type { UsageResponse } from '../UsagePanel';
 import { budgetName, budgetWindows, errorText, formatAmount, resourceNames, unit, type BudgetStatus, type Kind } from './format';
@@ -116,16 +116,17 @@ export function BudgetDialog({ budget, onClose }: Props) {
             <legend className="mb-2 font-semibold">How it caps</legend>
             <div className="grid grid-cols-2 gap-2">
               {([['cumulative', 'Total over a window', `${unit(resource, 'cumulative')} spent in a window`], ['concurrent', 'At once', `${unit(resource, 'concurrent')} across running runs`]] as const).map(([value, label, hint]) => (
-                <button
+                <Button
                   key={value}
+                  variant="outline"
                   type="button"
                   aria-pressed={kind === value}
                   onClick={() => setKind(value)}
-                  className={`rounded-lg p-3 text-left ${kind === value ? 'border-2 border-primary' : 'border border-border'}`}
+                  className={`h-auto flex-col items-start justify-start gap-0.5 whitespace-normal rounded-lg p-3 text-left font-normal ${kind === value ? 'border-2 border-primary' : 'border-border'}`}
                 >
                   <span className="block font-semibold">{label}</span>
                   <span className="text-xs text-muted-foreground">{hint}</span>
-                </button>
+                </Button>
               ))}
             </div>
           </fieldset>
@@ -138,9 +139,9 @@ export function BudgetDialog({ budget, onClose }: Props) {
           {kind === 'cumulative' && (
             <label className="flex flex-1 basis-44 flex-col gap-1.5">
               <span className="font-semibold">Window</span>
-              <select className={inputClass} aria-label="Budget window" value={budgetWindow} onChange={event => setBudgetWindow(event.target.value)}>
+              <Select aria-label="Budget window" value={budgetWindow} onChange={event => setBudgetWindow(event.target.value)}>
                 {budgetWindows.map(w => <option key={w.value} value={w.value}>{w.label}</option>)}
-              </select>
+              </Select>
             </label>
           )}
         </div>
