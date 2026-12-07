@@ -2,6 +2,7 @@
 // as a line where the budget counts the window drawn and the pace to where a calendar window resets.
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Select } from '@flanksource/clicky-ui/components';
 import { fetchJSON, queryKeys } from '../../query';
 import { errorText, figure, resourceNames, type BudgetStatus } from './format';
 import { period } from './ResourceCards';
@@ -92,10 +93,10 @@ export function UsageChartSection({ url, resource, budget, model }: Props) {
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <label className="flex items-center gap-2">
             <span>Window</span>
-            <select className="rounded border border-border bg-background px-2 py-1 text-sm" aria-label="Window" value={choice} onChange={event => setChoice(event.target.value)}>
+            <Select className="w-auto" aria-label="Window" value={choice} onChange={event => setChoice(event.target.value)}>
               {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
               <option value="custom">Custom range…</option>
-            </select>
+            </Select>
           </label>
           {custom && (
             <>
