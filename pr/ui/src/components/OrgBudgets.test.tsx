@@ -1,5 +1,6 @@
 // Tests the organization's budgets table: each budget with how much of it is used, in its unit, when
-// it resets and how near its limit it is, and an admin setting and removing budgets, which members only see.
+// it resets and how near its limit it is, and an admin opening budgets to edit and removing them,
+// which members only see.
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { queryTestWrapper } from './todos/queryTestWrapper';
@@ -11,39 +12,14 @@ const monthlyCPU: BudgetStatus = { resource: 'cpu', kind: 'cumulative', amount: 
 const memoryAtOnce: BudgetStatus = { resource: 'memory', kind: 'concurrent', amount: 16, used: 16 };
 const monthlyUSD: BudgetStatus = { resource: 'usd', kind: 'cumulative', amount: 50, window: 'now-30d', used: 4.5, since: '2026-10-20T00:00:00Z' };
 
-const models = [
-  { id: 'claude-opus-5', label: 'Claude Opus 5', provider: 'anthropic' },
-  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', provider: 'anthropic' },
-  { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', provider: 'openai', aliases: ['sol'] },
-  { id: 'acme/fine-tune', used: true },
-];
-
-// stubServer answers /api/budgets from budgets, a PUT replacing the budget of the same resource,
-// kind and model, and /api/models from models matched as a budget matches them, recording every
-// request.
-function stubServer(budgets: BudgetStatus[], canEdit: boolean, refusal?: string) {
+// stubServer answers /api/budgets from budgets, a DELETE removing the first, recording every request.
+function stubServer(budgets: BudgetStatus[], canEdit: boolean) {
   const requests: { method: string; url: string; body?: unknown }[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     requests.push({ method, url, body });
-    if (url.startsWith('/api/models')) {
-      const pattern = new URL(url, 'http://gavel').searchParams.get('pattern');
-      const matches = pattern === null ? null : models.filter(model => pattern.endsWith('*') ? model.id.startsWith(pattern.slice(0, -1)) : model.id === pattern).map(model => model.id);
-      return new Response(JSON.stringify({ models, matches }));
-    }
-    // The dialog's preview reads usage, which these tests don't cover.
-    if (url.startsWith('/api/usage')) return new Response(JSON.stringify({ error: 'no usage in this test' }), { status: 404 });
-    if (method === 'PUT' && refusal) return new Response(JSON.stringify({ error: refusal }), { status: 400 });
-    if (method === 'PUT') {
-      const [, , , resource, kind] = url.split('?')[0].split('/');
-      const model = new URL(url, 'http://gavel').searchParams.get('model') ?? undefined;
-      const set = { resource, kind, amount: body.amount, window: body.window, model, used: 0 } as BudgetStatus;
-      const same = budgets.findIndex(b => b.resource === resource && b.kind === kind && b.model === model);
-      budgets.splice(same === -1 ? budgets.length : same, same === -1 ? 0 : 1, set);
-      return new Response(JSON.stringify(set));
-    }
     if (method === 'DELETE') {
       budgets.splice(0, 1);
       return new Response(JSON.stringify({}));
@@ -75,7 +51,6 @@ it('shows each budget\'s use in its unit, and the ones used up', async () => {
   expect(await budgetRow('Model cost in the last 30 days')).toEqual({ budget: 'Model cost in the last 30 daysEvery model', used: '$4.50 of $50.00',
     resets: 'Rolling', status: 'Within budget' });
   expect(screen.getByText(/Only an organization admin can change budgets/)).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Add budget' })).toBeNull();
   expect(screen.queryByRole('button', { name: /^Edit the/ })).toBeNull();
   expect(screen.getByText(/A used-up budget refuses new runs and stops the ones running/)).toBeTruthy();
   expect(screen.getByText(/token and model cost budgets hold back agent runs only/)).toBeTruthy();
@@ -120,30 +95,11 @@ it('names the models a budget counts, and removes that budget alone', async () =
   await waitFor(() => expect(requests).toContainEqual({ method: 'DELETE', url: '/api/budgets/tokens/cumulative?model=openai%2Fgpt-5', body: undefined }));
 });
 
-
-it('lets an admin add a budget in a dialog, which closes and lists it', async () => {
-  const requests = stubServer([], true);
-  render(<OrgBudgets />, { wrapper: queryTestWrapper() });
-
-  fireEvent.click(await screen.findByRole('button', { name: 'Add budget' }));
-  const dialog = within(screen.getByRole('dialog', { name: 'Add a budget' }));
-  fireEvent.change(dialog.getByLabelText('Amount (core-hours)'), { target: { value: '40' } });
-  fireEvent.click(dialog.getByRole('button', { name: 'Save budget' }));
-
-  await waitFor(() => expect(requests).toContainEqual({ method: 'PUT', url: '/api/budgets/cpu/cumulative', body: { amount: 40, window: 'now/M' } }));
-  expect((await budgetRow('CPU this month')).used).toBe('0 of 40 core-hours');
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-});
-
-it('lets an admin edit a budget in a dialog', async () => {
-  const requests = stubServer([monthlyCPU], true);
-  render(<OrgBudgets />, { wrapper: queryTestWrapper() });
+it('opens a budget to an admin to edit from its row', async () => {
+  stubServer([monthlyCPU], true);
+  const onEdit = vi.fn();
+  render(<OrgBudgets onEdit={onEdit} />, { wrapper: queryTestWrapper() });
 
   fireEvent.click(await screen.findByRole('button', { name: 'Edit the CPU this month budget' }));
-  const dialog = within(screen.getByRole('dialog', { name: 'Edit the CPU this month budget' }));
-  fireEvent.change(dialog.getByLabelText('Amount (core-hours)'), { target: { value: '60' } });
-  fireEvent.click(dialog.getByRole('button', { name: 'Save budget' }));
-
-  await waitFor(() => expect(requests).toContainEqual({ method: 'PUT', url: '/api/budgets/cpu/cumulative', body: { amount: 60, window: 'now/M' } }));
-  expect((await budgetRow('CPU this month')).used).toBe('0 of 60 core-hours');
+  expect(onEdit).toHaveBeenCalledWith(monthlyCPU);
 });

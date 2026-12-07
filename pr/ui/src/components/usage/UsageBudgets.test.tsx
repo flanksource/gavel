@@ -1,6 +1,7 @@
-// Tests the usage and budgets page: the resource cards pick what the chart draws, the budgets table
-// sits below them, and the detailed breakdown of the month waits behind a disclosure.
-import { fireEvent, render, screen, within } from '@testing-library/react';
+// Tests the usage and budgets page: its header, where an admin adds a budget, the resource cards
+// picking what the chart draws, the budgets table below them, which an admin edits, and the detailed
+// breakdown of the month behind a disclosure.
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { queryTestWrapper } from '../todos/queryTestWrapper';
 import type { BudgetStatus } from './format';
@@ -14,15 +15,27 @@ const defaultBudgets: BudgetStatus[] = [
 ];
 
 // stubServer answers the page's reads under api, /api for a member or a platform org's prefix,
-// with budgets as the organization's.
-function stubServer(api = '/api', budgets = defaultBudgets) {
+// with budgets as the organization's, which a PUT sets when canEdit, recording each request's
+// method and URL.
+function stubServer(api = '/api', budgets = defaultBudgets, canEdit = false) {
   const urls: string[] = [];
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  const requests: { method: string; url: string; body?: unknown }[] = [];
+  budgets = [...budgets];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://gavel.test');
     urls.push(url.pathname + url.search);
+    const method = init?.method ?? 'GET';
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    requests.push({ method, url: url.pathname + url.search, body });
     const path = url.pathname === '/api/me' ? url.pathname : url.pathname.startsWith(api) ? `/api${url.pathname.slice(api.length)}` : `unstubbed ${url.pathname}`;
+    if (method === 'PUT' && canEdit && path.startsWith('/api/budgets/')) {
+      const [, , , resource, kind] = path.split('/');
+      const set = { resource, kind, amount: body.amount, window: body.window, used: 0 } as BudgetStatus;
+      budgets = [...budgets.filter(b => b.resource !== resource || b.kind !== kind || b.model), set];
+      return new Response(JSON.stringify(set));
+    }
     switch (path) {
-      case '/api/budgets': return new Response(JSON.stringify({ budgets, canEdit: false }));
+      case '/api/budgets': return new Response(JSON.stringify({ budgets, canEdit }));
       case '/api/me': return new Response(JSON.stringify({ org: { role: 'org:member' } }));
       case '/api/usage': return new Response(JSON.stringify({
         window: 'now/M',
@@ -42,11 +55,50 @@ function stubServer(api = '/api', budgets = defaultBudgets) {
       default: return new Response(JSON.stringify({ error: `no stub for ${url.pathname}` }), { status: 404 });
     }
   }));
-  return urls;
+  return Object.assign(urls, { requests });
 }
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it('heads the page with what it shows, and offers a member no budget to add', async () => {
+  stubServer();
+  render(<UsageBudgets />, { wrapper: queryTestWrapper() });
+
+  expect(await screen.findByRole('heading', { level: 2, name: 'Usage and budgets' })).toBeTruthy();
+  expect(screen.getByText('What this organization\'s runs and model calls use, and the budgets that cap them.')).toBeTruthy();
+  expect(await screen.findByRole('table', { name: 'Budgets' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Add budget' })).toBeNull();
+});
+
+it("lets an admin add a budget from the page's header, in a dialog that closes and lists it", async () => {
+  const { requests } = stubServer('/api', [], true);
+  render(<UsageBudgets />, { wrapper: queryTestWrapper() });
+
+  const header = (await screen.findByRole('heading', { level: 2, name: 'Usage and budgets' })).closest('header')!;
+  fireEvent.click(await within(header).findByRole('button', { name: 'Add budget' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Add a budget' }));
+  fireEvent.change(dialog.getByLabelText('Amount (core-hours)'), { target: { value: '40' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Save budget' }));
+
+  await waitFor(() => expect(requests).toContainEqual({ method: 'PUT', url: '/api/budgets/cpu/cumulative', body: { amount: 40, window: 'now/M' } }));
+  expect(await screen.findByRole('row', { name: accessibleName => accessibleName.startsWith('CPU this month') })).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+it('lets an admin edit a budget from its row, in a dialog', async () => {
+  const { requests } = stubServer('/api', defaultBudgets, true);
+  render(<UsageBudgets />, { wrapper: queryTestWrapper() });
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit the CPU this month budget' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Edit the CPU this month budget' }));
+  fireEvent.change(dialog.getByLabelText('Amount (core-hours)'), { target: { value: '60' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Save budget' }));
+
+  await waitFor(() => expect(requests).toContainEqual({ method: 'PUT', url: '/api/budgets/cpu/cumulative', body: { amount: 60, window: 'now/M' } }));
+  const row = await screen.findByRole('row', { name: accessibleName => accessibleName.startsWith('CPU this month') });
+  await waitFor(() => expect(within(row).getAllByRole('cell')[1].textContent).toBe('0 of 60 core-hours'));
 });
 
 it('draws the resource whose card is picked, CPU first', async () => {

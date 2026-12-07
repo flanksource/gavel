@@ -1,10 +1,13 @@
 // The usage and budgets page, of the member's own organization or one a platform admin opens: a card
-// per resource against its budget, a chart of the picked one, the budgets table and the month's breakdown.
+// per resource against its budget, a chart of the picked one, the budgets table, which an admin adds
+// to and edits in a dialog, and the month's breakdown.
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Button } from '@flanksource/clicky-ui/components';
 import { fetchJSON, queryKeys } from '../../query';
 import { OrgBudgets, useBudgets } from '../OrgBudgets';
 import { UsagePanel, type UsageResponse } from '../UsagePanel';
+import { BudgetDialog } from './BudgetDialog';
 import { errorText, sameBudget, type BudgetStatus } from './format';
 import { mainBudget, ResourceCards } from './ResourceCards';
 import type { Resource } from './series';
@@ -19,6 +22,8 @@ export function UsageBudgets({ api = '/api' }: { api?: string }) {
   const [resource, setResource] = useState<Resource>('cpu');
   // charted is a per-model budget picked in the table, which the chart draws instead of the card's.
   const [charted, setCharted] = useState<BudgetStatus>();
+  // editing is the budget the dialog edits, null while it adds one, undefined while it is closed.
+  const [editing, setEditing] = useState<BudgetStatus | null | undefined>(undefined);
   const budgets = useBudgets(api);
   const usage = useQuery({
     queryKey: queryKeys.usage(cardWindow, api),
@@ -34,6 +39,13 @@ export function UsageBudgets({ api = '/api' }: { api?: string }) {
 
   return (
     <div className="flex flex-col gap-6 text-sm">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <h2 className="text-xl font-semibold">Usage and budgets</h2>
+          <p className="text-muted-foreground">What this organization's runs and model calls use, and the budgets that cap them.</p>
+        </div>
+        {budgets.data?.canEdit && <Button type="button" onClick={() => setEditing(null)}>Add budget</Button>}
+      </header>
       {budgets.data && usage.data && (
         <ResourceCards budgets={budgets.data.budgets} usage={usage.data.usage} selected={drawn} onPick={pickCard} />
       )}
@@ -48,11 +60,12 @@ export function UsageBudgets({ api = '/api' }: { api?: string }) {
           model={picked?.model}
         />
       )}
-      <OrgBudgets api={api} charted={picked} onChart={setCharted} />
+      <OrgBudgets api={api} charted={picked} onChart={setCharted} onEdit={setEditing} />
       <details className="rounded-lg border border-border px-5 py-3">
         <summary className="cursor-pointer font-semibold">Breakdown: runs, storage and tokens by kind</summary>
         <div className="mt-3"><UsagePanel api={api} /></div>
       </details>
+      {editing !== undefined && <BudgetDialog budget={editing ?? undefined} onClose={() => setEditing(undefined)} />}
     </div>
   );
 }
