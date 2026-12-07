@@ -101,7 +101,10 @@ export function OrgBudgets({ api = '/api', charted, onChart, onEdit }: Props) {
                       </div>
                     </td>
                     <td className="px-3 py-3 text-muted-foreground">{resets(budget)}</td>
-                    <td className="px-3 py-3"><span className="rounded-full px-2 py-0.5 text-xs font-semibold" style={{ color: state.color }}>{state.label}</span></td>
+                    <td className="px-3 py-3">
+                      {/* The status color at an eighth of its strength tints the pill in either theme. */}
+                      <span className="rounded-full px-2 py-0.5 text-xs font-semibold" style={{ color: state.color, background: `${state.color}20` }}>{state.label}</span>
+                    </td>
                     <td className="px-3 py-3 text-right">
                       {onChart && budget.model && (
                         <Button
