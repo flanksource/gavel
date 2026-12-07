@@ -68,6 +68,25 @@ it("leaves the budget out of a window it doesn't count, and the pace out of a ro
   expect(await screen.findByRole('heading', { name: 'CPU in the last 7 days' })).toBeTruthy();
   expect(urls.at(-1)?.searchParams.get('window')).toBe('now-7d');
   expect(await legend()).toEqual(['Used: 10 core-hours']);
+  expect(screen.getByText("The budget counts this month, so it isn't drawn in the last 7 days. Pick \u201cThe budget's window\u201d to see it.")).toBeTruthy();
+
+  fireEvent.change(screen.getByLabelText('Window'), { target: { value: 'custom' } });
+  fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-01' } });
+  fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-11-15' } });
+  expect(await screen.findByText("The budget counts this month, so it isn't drawn over a custom range. Pick \u201cThe budget's window\u201d to see it.")).toBeTruthy();
+
+  fireEvent.change(screen.getByLabelText('Window'), { target: { value: 'now/M' } });
+  await screen.findByText('Budget: 40 core-hours');
+  expect(screen.queryByText(/so it isn't drawn/)).toBeNull();
+});
+
+it('says nothing of a budget when none caps the resource', async () => {
+  stubServer();
+  render(<UsageChartSection url="/api/usage/series" resource="cpu" />, { wrapper: queryTestWrapper() });
+  fireEvent.change(await screen.findByLabelText('Window'), { target: { value: 'now-7d' } });
+  await screen.findByRole('heading', { name: 'CPU in the last 7 days' });
+  await screen.findByText('Used: 10 core-hours');
+  expect(screen.queryByText(/so it isn't drawn/)).toBeNull();
 });
 
 it('draws a custom range from one UTC day to another', async () => {
@@ -98,4 +117,12 @@ it("says why the chart didn't load", async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'a window spans at most 400 days' }), { status: 400 })));
   render(<UsageChartSection url="/api/usage/series" resource="cpu" />, { wrapper: queryTestWrapper() });
   expect((await screen.findByRole('alert')).textContent).toContain('a window spans at most 400 days');
+});
+
+it('says an at-once budget caps what runs hold, not their use over time', async () => {
+  stubServer();
+  const atOnce: BudgetStatus = { resource: 'cpu', kind: 'concurrent', amount: 8, used: 2 };
+  render(<UsageChartSection url="/api/usage/series" resource="cpu" budget={atOnce} />, { wrapper: queryTestWrapper() });
+  await screen.findByText('Used: 10 core-hours');
+  expect(screen.getByText("The budget caps what runs hold at once, not what they use over time, so it isn't drawn.")).toBeTruthy();
 });

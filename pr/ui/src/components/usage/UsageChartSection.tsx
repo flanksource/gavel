@@ -28,6 +28,13 @@ function windowOptions(budget?: BudgetStatus): WindowOption[] {
   return [first, ...rolling.filter(w => w.value !== first.value)];
 }
 
+// missingLine says why budget, which caps the resource, has no line on a chart of drawn, the
+// period the chart covers; undefined when the line is drawn.
+function missingLine(budget: BudgetStatus, drawn: string): string | undefined {
+  if (budget.kind === 'concurrent') return 'The budget caps what runs hold at once, not what they use over time, so it isn\'t drawn.';
+  return `The budget counts ${period(budget)}, so it isn't drawn ${drawn}. Pick \u201cThe budget's window\u201d to see it.`;
+}
+
 // nextDay is the UTC midnight after day (YYYY-MM-DD), so a range's last day counts whole.
 function nextDay(day: string): string {
   const date = new Date(`${day}T00:00:00Z`);
@@ -64,6 +71,7 @@ export function UsageChartSection({ url, resource, budget }: Props) {
     : `${resourceNames[resource]} ${option?.period ?? ''}`;
   // A budget over a window counts only that window; storage's is held, so it caps any window.
   const budgetLine = budget && (held || (budget.kind === 'cumulative' && budget.window === choice)) ? budget.amount : undefined;
+  const noLine = budget && budgetLine === undefined ? missingLine(budget, custom ? 'over a custom range' : option?.period ?? '') : undefined;
   const data = series.data?.series;
   const points = data ? chartPoints(data, resource) : [];
   const end = !held && !custom && data ? windowEnd(choice, new Date(data.to)) : undefined;
@@ -97,6 +105,7 @@ export function UsageChartSection({ url, resource, budget }: Props) {
       {sandboxShare !== undefined && sandboxShare > 0 && (
         <p className="text-xs text-muted-foreground">{`Of which sticky sandboxes: ${figure(sandboxShare)} ${resource === 'cpu' ? 'core-hours' : 'GiB-hours'}.`}</p>
       )}
+      {data && noLine && <p className="text-xs text-muted-foreground">{noLine}</p>}
       {held && <p className="text-xs text-muted-foreground">The most disk the sticky sandboxes held together, measured while no run uses them: what they hold, not what they spend.</p>}
       {series.error && <p role="alert" className="text-destructive">{errorText(series.error)}</p>}
     </section>
