@@ -50,6 +50,11 @@ export function formatAmount(resource: Resource, kind: Kind, value: number): str
   return `${figure(value)} ${unit(resource, kind)}`;
 }
 
+// sameBudget reports whether a and b are the same budget: a budget is its resource, kind and models.
+export function sameBudget(a: BudgetStatus, b?: BudgetStatus): boolean {
+  return b !== undefined && a.resource === b.resource && a.kind === b.kind && (a.model ?? '') === (b.model ?? '');
+}
+
 export function budgetName(budget: BudgetStatus): string {
   const period = budget.kind === 'concurrent'
     ? 'at once'

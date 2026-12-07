@@ -3,10 +3,10 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
-import { UiEdit, UiTrash } from '@flanksource/clicky-ui/icons';
+import { UiChartBar, UiEdit, UiTrash } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
 import { BudgetDialog, budgetURL } from './usage/BudgetDialog';
-import { amounts, budgetName, errorText, type BudgetStatus } from './usage/format';
+import { amounts, budgetName, errorText, sameBudget, type BudgetStatus } from './usage/format';
 import { standing } from './usage/ResourceCards';
 import { windowEnd } from './usage/series';
 import { utcDate } from './usage/UsageChart';
@@ -43,7 +43,16 @@ export function useBudgets(api = '/api') {
   });
 }
 
-export function OrgBudgets({ api = '/api' }: { api?: string }) {
+interface Props {
+  // api is where the budgets are read: /api for the member's own organization, or a platform org's prefix.
+  api?: string;
+  // charted is the per-model budget the usage chart draws, if one is.
+  charted?: BudgetStatus;
+  // onChart draws a per-model budget on the usage chart; without it the table offers none.
+  onChart?: (budget: BudgetStatus) => void;
+}
+
+export function OrgBudgets({ api = '/api', charted, onChart }: Props) {
   const queryClient = useQueryClient();
   const budgets = useBudgets(api);
   const remove = useMutation({
@@ -98,6 +107,18 @@ export function OrgBudgets({ api = '/api' }: { api?: string }) {
                     <td className="px-3 py-3 text-muted-foreground">{resets(budget)}</td>
                     <td className="px-3 py-3"><span className="rounded-full px-2 py-0.5 text-xs font-semibold" style={{ color: state.color }}>{state.label}</span></td>
                     <td className="px-3 py-3 text-right">
+                      {onChart && budget.model && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          type="button"
+                          aria-label={`Chart the ${budgetName(budget)} budget`}
+                          aria-pressed={sameBudget(budget, charted)}
+                          onClick={() => onChart(budget)}
+                        >
+                          <UiChartBar />
+                        </Button>
+                      )}
                       {data.canEdit && (
                         <Button variant="ghost" size="icon" type="button" aria-label={`Edit the ${budgetName(budget)} budget`} onClick={() => setEditing(budget)}>
                           <UiEdit />
