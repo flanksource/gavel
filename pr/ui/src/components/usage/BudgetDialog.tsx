@@ -6,7 +6,7 @@ import { Button, Modal } from '@flanksource/clicky-ui/components';
 import { fetchJSON, mutationJSON, queryKeys } from '../../query';
 import type { UsageResponse } from '../UsagePanel';
 import { budgetName, budgetWindows, errorText, formatAmount, resourceNames, unit, type BudgetStatus, type Kind } from './format';
-import { chartPoints, type Resource, type UsageSeriesResponse } from './series';
+import { chartPoints, previousWindow, type Resource, type UsageSeriesResponse } from './series';
 
 // Models are those a budget can name, captain's catalog and those the organization called, and,
 // for a pattern, which of them it matches.
@@ -154,14 +154,26 @@ export function BudgetDialog({ budget, onClose }: Props) {
   );
 }
 
-// Preview sets a budget's amount against what the organization uses: in its window for one over a
-// window, held now for one at once.
+// share says how much of amount used, what the organization used as what says, comes to.
+function share(resource: Resource, kind: Kind, used: number, amount: number, what: string): string {
+  return `${formatAmount(resource, kind, used)} ${what}: ${Math.round((used / amount) * 100)}% of this budget.`;
+}
+
+// Preview sets a budget's amount against what the organization uses: in its window, and in the
+// window before, for one over a window, held now for one at once.
 function Preview({ resource, kind, amount, window, pattern }: { resource: Resource; kind: Kind; amount: number; window: string; pattern: string }) {
   const query = `window=${encodeURIComponent(window)}${pattern ? `&model=${encodeURIComponent(pattern)}` : ''}`;
   const series = useQuery({
     queryKey: queryKeys.usageSeries('/api/usage/series', query),
     queryFn: ({ signal }) => fetchJSON<UsageSeriesResponse>({ url: `/api/usage/series?${query}`, signal, context: 'load what the organization used in the window' }),
     enabled: kind === 'cumulative',
+  });
+  const before = kind === 'cumulative' ? previousWindow(window, new Date()) : undefined;
+  const beforeQuery = before ? `from=${encodeURIComponent(before.from)}&to=${encodeURIComponent(before.to)}${pattern ? `&model=${encodeURIComponent(pattern)}` : ''}` : '';
+  const lastWindow = useQuery({
+    queryKey: queryKeys.usageSeries('/api/usage/series', beforeQuery),
+    queryFn: ({ signal }) => fetchJSON<UsageSeriesResponse>({ url: `/api/usage/series?${beforeQuery}`, signal, context: 'load what the organization used in the window before' }),
+    enabled: beforeQuery !== '',
   });
   const now = useQuery({
     queryKey: queryKeys.usage('now/M'),
@@ -190,7 +202,8 @@ function Preview({ resource, kind, amount, window, pattern }: { resource: Resour
       <div aria-hidden className="h-2.5 overflow-hidden rounded bg-muted">
         <div className="h-2.5" style={{ width: `${Math.min(100, (used / amount) * 100)}%`, background: state.color }} />
       </div>
-      <span>{`${formatAmount(resource, kind, used)} ${what}: ${Math.round((used / amount) * 100)}% of this budget.`}</span>
+      <span>{share(resource, kind, used, amount, what)}</span>
+      {before && lastWindow.data && <span>{share(resource, kind, chartPoints(lastWindow.data.series, resource).at(-1)?.value ?? 0, amount, `used ${before.period}`)}</span>}
       <span style={{ color: state.color }}>{state.text}</span>
     </section>
   );
