@@ -219,6 +219,38 @@ tasks:
     cmds:
       - go build -tags "{{.GO_TAGS}}" -ldflags "{{.LDFLAGS}}" -o {{.BINARY_NAME}} {{.MAIN_PACKAGE}}
 
+  build:module:
+    desc: Compile all root module packages against the release go.mod (requires built UI bundles)
+    env:
+      GOWORK: 'off'
+    cmds:
+      - go build -mod=readonly ./...
+
+  sdk:release-tag:
+    desc: Print the SDK tag for the current commit without creating it
+    silent: true
+    cmds:
+      - |
+        set -eu
+        pattern='sdk/v*'
+        sdk_tree=$(git rev-parse --verify HEAD:sdk)
+        reachable=$(git tag --merged HEAD --list "$pattern")
+        if [ -n "$reachable" ]; then
+          previous=$(svu current --tag.mode current --tag.pattern "$pattern" --tag.prefix sdk/v)
+          previous_tree=$(git rev-parse --verify "refs/tags/$previous:sdk")
+          if [ "$sdk_tree" = "$previous_tree" ]; then
+            printf '%s\n' "$previous"
+            exit 0
+          fi
+        fi
+
+        tags=$(git tag --list "$pattern")
+        if [ -n "$tags" ]; then
+          svu patch --tag.mode all --tag.pattern "$pattern" --tag.prefix sdk/v
+        else
+          printf '%s\n' 'sdk/v0.1.0'
+        fi
+
   build:cross:
     desc: |
       Cross-compile the binary for a given GOOS/GOARCH.
