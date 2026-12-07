@@ -60,7 +60,7 @@ afterEach(() => {
 // budgetRow is the budgets table's row for the budget named name: its scope, use, when it resets
 // and how near its limit it is.
 async function budgetRow(name: string) {
-  const row = await screen.findByRole('row', { name: new RegExp(`^${name.replace(/[*/]/g, '\\$&')}`) });
+  const row = await screen.findByRole('row', { name: accessibleName => accessibleName.startsWith(name) });
   const [budget, used, , resets, status] = within(row).getAllByRole('cell').map(cell => cell.textContent);
   return { budget, used, resets, status };
 }
