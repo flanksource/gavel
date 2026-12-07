@@ -16,8 +16,8 @@ const models = [
 ];
 
 // stubServer answers the models a budget can name, the organization's usage series (30 core-hours
-// and $3 of claude-opus-5 in any window) and its running runs (6 GiB), and a budget PUT, recording
-// every request.
+// and $3 of claude-opus-5 in any window, 50 core-hours in any range from one time to another) and its
+// running runs (6 GiB), and a budget PUT, recording every request.
 function stubServer(refusal?: string) {
   const requests: { method: string; url: string; body?: unknown }[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -37,7 +37,7 @@ function stubServer(refusal?: string) {
       case '/api/usage/series': return new Response(JSON.stringify({
         window: url.searchParams.get('window'),
         series: { from: '2026-12-01T00:00:00Z', to: '2026-12-05T00:00:00Z', step: 'day', buckets: [
-          { start: '2026-12-01T00:00:00Z', coreSeconds: 30 * 3600, gibSeconds: 0, sandboxCoreSeconds: 0, sandboxGibSeconds: 0, models: [{ model: 'claude-opus-5', counted: 1000, costUSD: 3 }] },
+          { start: '2026-12-01T00:00:00Z', coreSeconds: (url.searchParams.has('from') ? 50 : 30) * 3600, gibSeconds: 0, sandboxCoreSeconds: 0, sandboxGibSeconds: 0, models: [{ model: 'claude-opus-5', counted: 1000, costUSD: 3 }] },
         ] },
       }));
       case '/api/usage': return new Response(JSON.stringify({
@@ -175,4 +175,41 @@ it("says why a budget wasn't set, and stays open", async () => {
 
   expect((await dialog().findByRole('alert')).textContent).toContain('amount must be more than 0, got 0');
   expect(onClose).not.toHaveBeenCalled();
+});
+
+// utc is a UTC time as the series API takes it.
+function utc(ms: number): string {
+  return new Date(ms).toISOString().replace('.000Z', 'Z');
+}
+
+it('sets the budget against the window before its own too', async () => {
+  const requests = stubServer();
+  render(<BudgetDialog onClose={() => {}} />, { wrapper: queryTestWrapper() });
+  const previous = () => new URL(requests.filter(r => r.url.startsWith('/api/usage/series?from=')).at(-1)!.url, 'http://gavel.test').searchParams;
+  const now = new Date();
+  const [y, m, d] = [now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()];
+
+  fireEvent.change(dialog().getByLabelText('Amount (core-hours)'), { target: { value: '40' } });
+  expect(await dialog().findByText('50 core-hours used last month: 125% of this budget.')).toBeTruthy();
+  expect([previous().get('from'), previous().get('to')]).toEqual([utc(Date.UTC(y, m - 1, 1)), utc(Date.UTC(y, m, 1))]);
+
+  fireEvent.change(dialog().getByLabelText('Budget window'), { target: { value: 'now/w' } });
+  expect(await dialog().findByText('50 core-hours used last week: 125% of this budget.')).toBeTruthy();
+  const monday = Date.UTC(y, m, d - ((now.getUTCDay() + 6) % 7));
+  expect([previous().get('from'), previous().get('to')]).toEqual([utc(monday - 7 * 86400000), utc(monday)]);
+
+  fireEvent.change(dialog().getByLabelText('Budget window'), { target: { value: 'now/d' } });
+  expect(await dialog().findByText('50 core-hours used yesterday: 125% of this budget.')).toBeTruthy();
+  expect([previous().get('from'), previous().get('to')]).toEqual([utc(Date.UTC(y, m, d - 1)), utc(Date.UTC(y, m, d))]);
+
+  fireEvent.change(dialog().getByLabelText('Budget window'), { target: { value: 'now-30d' } });
+  expect(await dialog().findByText('50 core-hours used in the 30 days before: 125% of this budget.')).toBeTruthy();
+  const [from, to] = [Date.parse(previous().get('from')!), Date.parse(previous().get('to')!)];
+  expect(to - from).toBe(30 * 86400000);
+  expect(Math.abs(to - (now.getTime() - 30 * 86400000))).toBeLessThanOrEqual(3600000);
+
+  fireEvent.click(dialog().getByRole('button', { name: /^At once/ }));
+  fireEvent.change(dialog().getByLabelText('Amount (cores)'), { target: { value: '4' } });
+  await dialog().findByText(/held by running runs now/);
+  expect(dialog().queryByText(/used last|used yesterday|used in the 30 days before/)).toBeNull();
 });

@@ -73,6 +73,28 @@ export function windowEnd(window: string, now: Date): Date | undefined {
   }
 }
 
+// previousWindow is the window before a budget window's own at now, as the series API takes it, and
+// what to call it: last month, last week, yesterday, or the 30 days before the last 30 days, whose
+// end is now's hour so it reads the same range all hour. Undefined for any other window.
+export function previousWindow(window: string, now: Date): { from: string; to: string; period: string } | undefined {
+  const y = now.getUTCFullYear(), m = now.getUTCMonth(), d = now.getUTCDate();
+  const day = 86400000;
+  const utc = (ms: number) => new Date(ms).toISOString().replace('.000Z', 'Z');
+  switch (window.trim()) {
+    case 'now/M': return { from: utc(Date.UTC(y, m - 1, 1)), to: utc(Date.UTC(y, m, 1)), period: 'last month' };
+    case 'now/w': {
+      const monday = Date.UTC(y, m, d - ((now.getUTCDay() + 6) % 7));
+      return { from: utc(monday - 7 * day), to: utc(monday), period: 'last week' };
+    }
+    case 'now/d': return { from: utc(Date.UTC(y, m, d - 1)), to: utc(Date.UTC(y, m, d)), period: 'yesterday' };
+    case 'now-30d': {
+      const end = Date.UTC(y, m, d, now.getUTCHours()) - 30 * day;
+      return { from: utc(end - 30 * day), to: utc(end), period: 'in the 30 days before' };
+    }
+    default: return undefined;
+  }
+}
+
 // pace is what used, spent from `from` until now, comes to at end at the same rate.
 export function pace(used: number, from: number, now: number, end: number): number {
   return now > from ? used * (end - from) / (now - from) : used;
