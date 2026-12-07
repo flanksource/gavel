@@ -57,6 +57,16 @@ it('shows each budget\'s use in its unit, and the ones used up', async () => {
   expect(screen.getByText(/waits its turn for room/)).toBeTruthy();
 });
 
+it("shows each budget's status as a pill tinted its color", async () => {
+  stubServer([monthlyCPU, memoryAtOnce], false);
+  render(<OrgBudgets />, { wrapper: queryTestWrapper() });
+
+  const fine = await screen.findByText('Within budget');
+  expect(fine.style.color).toBe('rgb(21, 128, 61)');
+  expect(fine.style.backgroundColor).toMatch(/^rgba\(21, 128, 61, 0\.1\d*\)$/);
+  expect(screen.getByText('Used up').style.backgroundColor).toMatch(/^rgba\(185, 28, 28, 0\.1\d*\)$/);
+});
+
 it('says when there are no budgets', async () => {
   stubServer([], false);
   render(<OrgBudgets />, { wrapper: queryTestWrapper() });
