@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/flanksource/gavel/externalissues/syncdoc"
+	"github.com/flanksource/gavel/internal/statecache"
 )
 
 type ReadOptions struct {
@@ -61,6 +62,9 @@ func Read(ctx context.Context, options ReadOptions) (Issue, error) {
 	}
 	if strings.TrimSpace(options.Key) == "" || options.TTL < 0 {
 		return Issue{}, fmt.Errorf("jira get requires an issue key and a nonnegative TTL")
+	}
+	if options.Dir == "" && !options.NoCache && options.TTL > 0 && statecache.IsReader(ctx) {
+		return readSharedIssue(ctx, options)
 	}
 	dir, err := SyncDir(options.Dir)
 	if err != nil {

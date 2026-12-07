@@ -2948,6 +2948,36 @@
           "additionalProperties": false,
           "description": "Jira issue settings.",
           "properties": {
+            "cacheScopes": {
+              "description": "Tenant-scoped Jira searches refreshed in the background by gavel serve. Read from the global configuration.",
+              "items": {
+                "additionalProperties": false,
+                "description": "A Jira cache refresh scope.",
+                "properties": {
+                  "connection": {
+                    "description": "Name or ID of the tenant's saved Jira connection.",
+                    "type": "string"
+                  },
+                  "fields": {
+                    "description": "Issue fields to load. Empty selects all issue metadata fields.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "jql": {
+                    "description": "Jira query that selects issues to warm and refresh.",
+                    "type": "string"
+                  },
+                  "tenant": {
+                    "description": "Organization UUID or local for an unauthenticated dashboard.",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "array"
+            },
             "ignoreFields": {
               "description": "Field IDs or Jira display names omitted from issue get, list and sync outputs. Matches either value using commons MatchItems: case-insensitive exact, prefix*, *suffix or *contains*. Patterns accumulate uniquely across configuration layers. Empty leaves all fields unchanged. Identity fields id, key, summary, url and project are always retained. Exclusions override list --fields; comment and attachment exclusions omit their counts, and attachment exclusions disable sync downloads and extraction. Explicit comment and attachment operations are unaffected.",
               "items": {

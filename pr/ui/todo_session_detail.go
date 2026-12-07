@@ -12,6 +12,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/promptrun"
+	"github.com/flanksource/gavel/internal/statecache"
 	"github.com/flanksource/gavel/todos/lifecycle"
 	"github.com/flanksource/gavel/todos/native"
 	"github.com/flanksource/gavel/todos/types"
@@ -80,12 +81,12 @@ func (s *Server) handleTodoSessionDetail(w http.ResponseWriter, r *http.Request)
 		writeTodoError(w, http.StatusInternalServerError, fmt.Errorf("native TODO has invalid ID %q: %w", todo.ID, err))
 		return
 	}
-	attempts, err := listTodoAttempts(r.Context(), detailProvider, issueID)
+	issue, err := detailProvider.Repository().GetIssue(r.Context(), issueID)
 	if err != nil {
 		writeTodoError(w, http.StatusInternalServerError, err)
 		return
 	}
-	issue, err := detailProvider.Repository().GetIssue(r.Context(), issueID)
+	attempts, err := readTodoAttempts(r.Context(), detailProvider, issue)
 	if err != nil {
 		writeTodoError(w, http.StatusInternalServerError, err)
 		return
@@ -102,6 +103,31 @@ func (s *Server) handleTodoSessionDetail(w http.ResponseWriter, r *http.Request)
 	if err := json.NewEncoder(w).Encode(todoSessionDetailResponse{Attempts: attempts}); err != nil {
 		panic(fmt.Errorf("encode TODO session detail: %w", err))
 	}
+}
+
+func readTodoAttempts(ctx context.Context, provider sessionDetailProvider, issue *native.Issue) ([]todoAttemptDetail, error) {
+	if issue.ActivePromptRunID != nil || !statecache.IsReader(ctx) {
+		return listTodoAttempts(ctx, provider, issue.ID)
+	}
+	return statecache.ReadOne(ctx, statecache.SingleRequest[[]todoAttemptDetail]{
+		Domain: statecache.Session, Group: "todo-attempts:" + issue.WorkspaceID.String(), Key: issue.ID.String(),
+		Load: func(ctx context.Context) ([]todoAttemptDetail, string, error) {
+			attempts, err := listTodoAttempts(ctx, provider, issue.ID)
+			if err != nil {
+				return nil, "", err
+			}
+			for _, attempt := range attempts {
+				switch attempt.State {
+				case captaindb.PromptRunStateSucceeded, captaindb.PromptRunStateFailed, captaindb.PromptRunStateCancelled:
+					if attempt.FinishedAt != nil {
+						continue
+					}
+				}
+				return attempts, "", nil
+			}
+			return attempts, statecache.Identity(attempts), nil
+		},
+	})
 }
 
 // listTodoAttempts returns the TODO's prompt runs, newest first, each with its

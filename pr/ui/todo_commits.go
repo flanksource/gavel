@@ -41,7 +41,7 @@ func (s *Server) handleTodoCommitDiff(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	result, err := gavelgit.CommitDiff(dir, opts)
+	result, err := gavelgit.ReadCommitDiff(r.Context(), dir, opts)
 	if err != nil {
 		writeTodoError(w, todoCommitDiffErrorStatus(err), err)
 		return

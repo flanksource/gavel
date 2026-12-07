@@ -23,8 +23,9 @@ require (
 	github.com/flanksource/captain v0.0.106
 	github.com/flanksource/clicky v1.21.102
 	github.com/flanksource/clicky/aichat v1.21.102
+	github.com/flanksource/clicky/valkey v1.21.101
 	github.com/flanksource/commons v1.65.2
-	github.com/flanksource/commons-db v0.1.105
+	github.com/flanksource/commons-db v0.1.113
 	github.com/flanksource/commons-db/cmd/query v0.1.105
 	github.com/flanksource/commons-db/recordstore v0.1.105
 	github.com/flanksource/commons-db/tracing v0.1.105
@@ -74,6 +75,7 @@ require (
 	github.com/spf13/pflag v1.0.10
 	github.com/stretchr/testify v1.12.1
 	github.com/timberio/go-datemath v0.1.0
+	github.com/valkey-io/valkey-go v1.0.79
 	github.com/wailsapp/wails/v3 v3.0.0-beta.16
 	github.com/xuri/excelize/v2 v2.11.1
 	github.com/yuin/goldmark v1.8.7
@@ -207,7 +209,6 @@ require (
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/fergusstrange/embedded-postgres v1.34.0 // indirect
 	github.com/firebase/genkit/go v1.13.1 // indirect
-	github.com/flanksource/clicky/valkey v1.21.101 // indirect
 	github.com/flanksource/is-healthy v1.0.93 // indirect
 	github.com/flanksource/sandbox-runtime v1.0.2 // indirect
 	github.com/flanksource/sqlglot-go v1.7.4 // indirect
@@ -369,7 +370,6 @@ require (
 	github.com/tklauser/go-sysconf v0.3.16 // indirect
 	github.com/tklauser/numcpus v0.11.0 // indirect
 	github.com/ulikunitz/xz v0.5.15 // indirect
-	github.com/valkey-io/valkey-go v1.0.79 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
 	github.com/valyala/fasttemplate v1.2.2 // indirect
 	github.com/woodsbury/decimal128 v1.4.1 // indirect

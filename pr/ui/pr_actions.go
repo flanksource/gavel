@@ -10,6 +10,7 @@ import (
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github"
+	"github.com/flanksource/gavel/internal/statecache"
 	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/projects"
 	"github.com/flanksource/gavel/todos/types"
@@ -65,6 +66,10 @@ func requireNodeID(w http.ResponseWriter, body prActionRequest) bool {
 func (s *Server) afterPRAction(repo string, number int) {
 	if s.detailCache != nil && repo != "" && number != 0 {
 		s.detailCache.Invalidate(SyncStatusKey(repo, number))
+	}
+	if s.stateWorker != nil && repo != "" && number != 0 {
+		s.stateWorker.Changed(s.context(), statecache.PR, []string{github.PRDetailCachePrefix(repo, number)})
+		return
 	}
 	s.requestPoll()
 }

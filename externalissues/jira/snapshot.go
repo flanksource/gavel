@@ -22,13 +22,27 @@ type issueSnapshot struct {
 	IgnoreFields []string                 `json:"ignoreFields"`
 }
 
-func saveSnapshot(issue Issue, ignores []string, stage string, doc *syncdoc.Document) (string, error) {
+func issueSnapshotFrom(issue Issue, ignores []string) issueSnapshot {
 	snapshot := issueSnapshot{Version: 1, Issue: issue.Issue, Fields: map[string]snapshotField{}, IgnoreFields: ignores}
 	snapshot.Issue.Fields = nil
 	for id, field := range issue.Fields {
 		snapshot.Fields[id] = snapshotField{Field: field, Schema: field.Schema}
 	}
-	data, err := json.Marshal(snapshot)
+	return snapshot
+}
+
+func (snapshot issueSnapshot) issue() Issue {
+	issue := Issue{Issue: snapshot.Issue, cachedIgnoreFields: snapshot.IgnoreFields}
+	issue.Fields = make(externalissues.Fields, len(snapshot.Fields))
+	for id, field := range snapshot.Fields {
+		field.Field.Schema = field.Schema
+		issue.Fields[id] = field.Field
+	}
+	return issue
+}
+
+func saveSnapshot(issue Issue, ignores []string, stage string, doc *syncdoc.Document) (string, error) {
+	data, err := json.Marshal(issueSnapshotFrom(issue, ignores))
 	if err != nil {
 		return "", err
 	}
@@ -63,13 +77,9 @@ func readSnapshot(path string, doc *syncdoc.Document) (*Issue, error) {
 	if snapshot.Version != 1 || snapshot.Issue.Site != doc.Metadata.Source.Site || snapshot.Issue.Key != doc.Metadata.Source.Key || snapshot.Issue.ID != doc.Metadata.Source.ID {
 		return nil, fmt.Errorf("invalid issue snapshot for %s", path)
 	}
-	issue := &Issue{Issue: snapshot.Issue, cachedIgnoreFields: snapshot.IgnoreFields, savedPath: path, savedMarkdown: doc.Body()}
-	issue.Fields = make(externalissues.Fields, len(snapshot.Fields))
-	for id, field := range snapshot.Fields {
-		field.Field.Schema = field.Schema
-		issue.Fields[id] = field.Field
-	}
-	return issue, nil
+	issue := snapshot.issue()
+	issue.savedPath, issue.savedMarkdown = path, doc.Body()
+	return &issue, nil
 }
 
 func loadSavedIssue(path string, full bool) (Issue, error) {

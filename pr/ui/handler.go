@@ -30,6 +30,7 @@ import (
 	"github.com/flanksource/gavel/filters"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/github/cache"
+	"github.com/flanksource/gavel/internal/statecache"
 	"github.com/flanksource/gavel/launch"
 	prcreate "github.com/flanksource/gavel/pr/create"
 	"github.com/flanksource/gavel/pr/model"
@@ -54,6 +55,7 @@ type repoInfo struct {
 }
 
 type Server struct {
+	stateWorker   *statecache.Worker
 	workspaceData *workspaceData
 	// ctx is the process root context carrying the shared services; reach it
 	// through context(), which gives a zero-value Server its own.
@@ -303,6 +305,7 @@ type snapshot struct {
 
 func NewServer(ctx gavelctx.Context, interval time.Duration, ghOpts github.Options, config SearchConfig) *Server {
 	s := &Server{
+		stateWorker:       statecache.StartWorker(ctx),
 		ctx:               ctx,
 		interval:          interval,
 		ghOpts:            ghOpts,
@@ -818,6 +821,15 @@ func (s *Server) Handler() http.Handler {
 	// Captain prompt operation, alongside Captain's configured sources.
 	prompts := captaincli.PromptSources{FS: []captaincli.PromptFS{{Label: promptlibrary.Label, FS: promptlibrary.FS}}}
 	var served http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			switch r.URL.Path {
+			case "/api/todos", "/api/todos/item", "/api/todos/session/detail", "/api/todos/commits/diff", "/api/sessions", "/api/prs/detail", "/api/projects/git-summary":
+				r = r.WithContext(s.stateWorker.Context(r.Context()))
+			}
+			if strings.HasPrefix(r.URL.Path, "/api/projects/") && (strings.HasSuffix(r.URL.Path, "/git") || strings.HasSuffix(r.URL.Path, "/branch/diff")) {
+				r = r.WithContext(s.stateWorker.Context(r.Context()))
+			}
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/v1/comments") {
 			r = r.WithContext(withEntityServer(r.Context(), s))
 		}
