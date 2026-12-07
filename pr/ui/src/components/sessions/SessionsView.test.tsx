@@ -16,7 +16,7 @@ vi.mock('./SessionList', () => ({
 }));
 
 const selectedId = 'metadata-only';
-const actions = { onOpenTodo: vi.fn(), onOpenWorktree: vi.fn() };
+const actions = { onOpenTodo: vi.fn(), onOpenProject: vi.fn() };
 const listed: AgentSession = {
   id: selectedId, title: 'Session with activity', source: 'claude', lifecycleStatus: 'running',
   activityState: 'working', processActive: true, lastActivityAt: '2026-10-11T12:00:00Z',

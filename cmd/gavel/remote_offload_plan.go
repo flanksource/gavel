@@ -180,7 +180,7 @@ func testLintOptions(opts testrunner.RunOptions, dir string) LintOptions {
 	return LintOptions{
 		WorkDir: dir, Selection: opts.Selection, Tags: opts.Tags,
 		Timeout: timeout, Runtime: opts.Runtime, ConfigDir: opts.WorkDir,
-		Context: opts.Context,
+		Context: opts.Context, Prepare: opts.Prepare, Preparation: opts.Preparation,
 	}
 }
 

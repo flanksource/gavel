@@ -691,10 +691,18 @@
       "type": "object"
     },
     "MatchPatterns": {
-      "items": {
-        "type": "string"
-      },
-      "type": "array"
+      "description": "Pattern or list of patterns; `!` negates, `*` wildcards, commas separate alternatives.",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ]
     },
     "Memory": {
       "additionalProperties": false,
@@ -3359,17 +3367,38 @@
                 "type": "object"
               },
               "prepare": {
-                "description": "Shell steps `--prepare` runs in the work directory before this linter, after `deps use` provisions the toolchains. Replaces the built-in steps (go generate where //go:generate is used, the frozen-lockfile node install, playwright browsers); an empty list runs none.",
+                "description": "Shell steps for the selected linter after toolchain provisioning. These replace the default build steps. An empty list disables those steps.",
                 "items": {
                   "additionalProperties": false,
-                  "description": "A hook step.",
+                  "description": "A preparation command.",
                   "properties": {
+                    "env": {
+                      "description": "Names of environment variables that affect the prepared output.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "inputs": {
+                      "description": "Project-relative globs covering the inputs to the command. Declare with outputs to enable reuse.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
                     "name": {
                       "description": "Optional display name for the step.",
                       "type": "string"
                     },
+                    "outputs": {
+                      "description": "Project-relative files or directories the command produces. Declared outputs must be portable between checkouts on the same host.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
                     "run": {
-                      "description": "Shell command to execute.",
+                      "description": "Shell command to execute in the selected project.",
                       "type": "string"
                     }
                   },
@@ -3640,17 +3669,38 @@
                   "type": "object"
                 },
                 "prepare": {
-                  "description": "Shell steps `--prepare` runs in the work directory before this linter, after `deps use` provisions the toolchains. Replaces the built-in steps (go generate where //go:generate is used, the frozen-lockfile node install, playwright browsers); an empty list runs none.",
+                  "description": "Shell steps for the selected linter after toolchain provisioning. These replace the default build steps. An empty list disables those steps.",
                   "items": {
                     "additionalProperties": false,
-                    "description": "A hook step.",
+                    "description": "A preparation command.",
                     "properties": {
+                      "env": {
+                        "description": "Names of environment variables that affect the prepared output.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "inputs": {
+                        "description": "Project-relative globs covering the inputs to the command. Declare with outputs to enable reuse.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
                       "name": {
                         "description": "Optional display name for the step.",
                         "type": "string"
                       },
+                      "outputs": {
+                        "description": "Project-relative files or directories the command produces. Declared outputs must be portable between checkouts on the same host.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
                       "run": {
-                        "description": "Shell command to execute.",
+                        "description": "Shell command to execute in the selected project.",
                         "type": "string"
                       }
                     },
@@ -3891,17 +3941,38 @@
                   "type": "object"
                 },
                 "prepare": {
-                  "description": "Shell steps `--prepare` runs in the work directory before this linter, after `deps use` provisions the toolchains. Replaces the built-in steps (go generate where //go:generate is used, the frozen-lockfile node install, playwright browsers); an empty list runs none.",
+                  "description": "Shell steps for the selected linter after toolchain provisioning. These replace the default build steps. An empty list disables those steps.",
                   "items": {
                     "additionalProperties": false,
-                    "description": "A hook step.",
+                    "description": "A preparation command.",
                     "properties": {
+                      "env": {
+                        "description": "Names of environment variables that affect the prepared output.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "inputs": {
+                        "description": "Project-relative globs covering the inputs to the command. Declare with outputs to enable reuse.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
                       "name": {
                         "description": "Optional display name for the step.",
                         "type": "string"
                       },
+                      "outputs": {
+                        "description": "Project-relative files or directories the command produces. Declared outputs must be portable between checkouts on the same host.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
                       "run": {
-                        "description": "Shell command to execute.",
+                        "description": "Shell command to execute in the selected project.",
                         "type": "string"
                       }
                     },
@@ -5620,17 +5691,38 @@
                 "type": "object"
               },
               "prepare": {
-                "description": "Shell steps `--prepare` runs in the work directory before this framework, after `deps use` provisions the toolchains. Replaces the built-in steps (go generate where //go:generate is used, the frozen-lockfile node install, playwright browsers); an empty list runs none.",
+                "description": "Shell steps for the selected framework after toolchain provisioning. These replace the default build steps. An empty list disables those steps.",
                 "items": {
                   "additionalProperties": false,
-                  "description": "A hook step.",
+                  "description": "A preparation command.",
                   "properties": {
+                    "env": {
+                      "description": "Names of environment variables that affect the prepared output.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "inputs": {
+                      "description": "Project-relative globs covering the inputs to the command. Declare with outputs to enable reuse.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
                     "name": {
                       "description": "Optional display name for the step.",
                       "type": "string"
                     },
+                    "outputs": {
+                      "description": "Project-relative files or directories the command produces. Declared outputs must be portable between checkouts on the same host.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
                     "run": {
-                      "description": "Shell command to execute.",
+                      "description": "Shell command to execute in the selected project.",
                       "type": "string"
                     }
                   },

@@ -29,6 +29,12 @@ func NodeLockfileDirs(root string) ([]string, error) {
 	return dirs, nil
 }
 
+// NodeLockfileDir returns the install root used by this package's runner.
+func NodeLockfileDir(dir string) string {
+	_, root := findLockfile(dir)
+	return root
+}
+
 // PlaywrightPackageDirs are the playwright packages under root.
 func PlaywrightPackageDirs(root string) ([]string, error) {
 	return walkNodePackages(root, detectPlaywright)
@@ -85,25 +91,34 @@ func enableCorepack() error {
 }
 
 func enableCorepackShims() error {
-	binary, err := corepackBinary()
+	shims, err := CorepackShims()
 	if err != nil {
 		return err
-	}
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return fmt.Errorf("corepack shims: %w", err)
-	}
-	shims := filepath.Join(cache, "gavel", "corepack", "bin")
-	if err := os.MkdirAll(shims, 0o755); err != nil {
-		return fmt.Errorf("corepack shims: %w", err)
-	}
-	if out, err := osexec.Command(binary, "enable", "--install-directory", shims, "pnpm", "yarn").CombinedOutput(); err != nil {
-		return fmt.Errorf("corepack enable --install-directory %s: %w: %s", shims, err, strings.TrimSpace(string(out)))
 	}
 	if err := os.Setenv("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0"); err != nil {
 		return err
 	}
 	return os.Setenv("PATH", shims+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// CorepackShims installs the package manager shims without changing the caller's environment.
+func CorepackShims() (string, error) {
+	binary, err := corepackBinary()
+	if err != nil {
+		return "", err
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return "", fmt.Errorf("corepack shims: %w", err)
+	}
+	shims := filepath.Join(cache, "gavel", "corepack", "bin")
+	if err := os.MkdirAll(shims, 0o755); err != nil {
+		return "", fmt.Errorf("corepack shims: %w", err)
+	}
+	if out, err := osexec.Command(binary, "enable", "--install-directory", shims, "pnpm", "yarn").CombinedOutput(); err != nil {
+		return "", fmt.Errorf("corepack enable --install-directory %s: %w: %s", shims, err, strings.TrimSpace(string(out)))
+	}
+	return shims, nil
 }
 
 // corepackBinary is corepack on PATH, else the one installed beside node.

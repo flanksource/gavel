@@ -284,6 +284,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 					Runtime: opts.Runtime, ConfigDir: opts.WorkDir,
 					Context:   rerunCtx,
 					OutputTee: output.StdoutWriter(),
+					Prepare:   opts.Prepare,
 				}, req)
 				if err != nil {
 					return err
@@ -296,6 +297,9 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 			rerunOpts.FixtureRunID = uiServer.PromptOwner()
 			rerunOpts.Context = rerunCtx
 			rerunOpts.OutputTee = output.StdoutWriter()
+			if rerunOpts.Prepare {
+				rerunOpts.Preparation = preparationSession()
+			}
 			result, err := testrunner.Run(rerunOpts)
 			tests, _ := result.([]parsers.Test)
 			uiServer.SetSavedRun(saveFixtureRerun(before.Tests, finishedRun{Opts: rerunOpts, Tests: tests, Started: rerunStarted, Trace: trace, Err: err}))
@@ -328,10 +332,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 	}
 
 	if opts.Prepare {
-		if err := prepareTestRun(opts, gavelCfg, offload); err != nil {
-			publishHookSnapshotToUI()
-			return nil, err
-		}
+		opts.Preparation = preparationSession()
 	}
 
 	if !opts.SkipHooks && len(gavelCfg.Pre) > 0 {

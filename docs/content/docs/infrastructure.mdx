@@ -194,6 +194,23 @@ By default the service is user-level with its data in `~/.gavel`: LaunchAgent `c
 
 `--fix` first runs the steps `gavel test|lint --prepare` runs: `deps use`, frozen-lockfile node installs, playwright browsers and `go generate`. It then installs linters that install on demand (golangci-lint when a config file is present) and checks again. A check that was missing before and passes now is reported as `fixed`. `--framework` and `--linters` narrow what is checked. The command exits non-zero while any check is `missing` or `failed`; a missing tool's row says whether `--fix` provisions it or it must be installed on the host. A runner older than the client answers `gavel-doctor` with `unsupported command`; run `gavel remote update <name>` first. `--format json` prints the reports.
 
+### Preparation on test and lint runs
+
+`--prepare` readies the frameworks and linters that will execute. Remote jobs enable it automatically. A Playwright run installs dependencies for its selected workspace and checks Playwright's browser revisions. A Go run prepares its selected modules and runs their generators. With `--failed`, Gavel prepares the projects needed to rerun the failures. Top-level `pre` hooks run before dispatch. Put commands that consume prepared outputs in the framework's preparation list.
+
+For a custom build, declare every input and the files or directories it produces. Use project-relative paths and outputs that work at different checkout locations. Gavel checks whether the current output matches a previous successful build and can restore it from the runner's cache when the checkout needs a copy. Include the names of any environment variables that affect the output. Steps that omit `inputs` and `outputs` run every time.
+
+```yaml
+test:
+  frameworks:
+    go:
+      prepare:
+        - name: Generate parser
+          run: go generate ./query
+          inputs: [query/grammar.peg, query/generate.go, "cmd/genquery/**/*.go", go.mod, go.sum]
+          outputs: [query/grammar.peg.go]
+```
+
 `gavel remote rm <name>` removes `remote.runners.<name>` from `~/.gavel.yaml`, keeping its comments. With `--uninstall` it first stops and removes the runner's service over ssh; a failed uninstall keeps the config so you can retry. It takes `--ssh-port`, `--ssh-config`, `--system` and `--dry-run`.
 
 ### How an offloaded run works

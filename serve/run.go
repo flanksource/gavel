@@ -18,9 +18,11 @@ import (
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/internal/safefs"
+	"github.com/flanksource/gavel/prepare"
 	"github.com/flanksource/gavel/remote"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/gliderlabs/ssh"
+	gossh "golang.org/x/crypto/ssh"
 )
 
 // The child's inherited file descriptors: exec.Cmd.ExtraFiles start at 3.
@@ -124,6 +126,9 @@ func HandleRun(sess ssh.Session, repoPath string, opts Options) int {
 	env, err := readOffloadEnv(bareRepo, job.Ref, job.EnvNames)
 	if err != nil {
 		return runFailed(events, err)
+	}
+	if key := sess.PublicKey(); key != nil {
+		env = append(env, prepare.CacheScopeEnv+"="+bareRepo+":"+gossh.FingerprintSHA256(key))
 	}
 
 	tmp, err := os.MkdirTemp("", "gavel-run-*")

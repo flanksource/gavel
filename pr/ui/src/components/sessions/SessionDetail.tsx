@@ -1,4 +1,4 @@
-import { useId, useState, type ComponentType, type ReactNode } from 'react';
+import { useId, useState, type ComponentType, type MouseEvent, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { formatCost } from '@flanksource/clicky-ui/ai';
 import { ExpandableMarkdown } from '@flanksource/clicky-ui/data';
@@ -17,6 +17,8 @@ import {
 import type { AgentSession } from '../../types';
 import { queryKeys } from '../../query';
 import { useProjectGit } from '../../projectGitQueries';
+import { branchRef, worktreeRef } from '../../projectRef';
+import { buildRoute, emptyRouteState } from '../../routes';
 import { BranchLandActions } from '../BranchLandActions';
 import { CommitRangeChanges } from '../CommitRangeChanges';
 import { branchRangeRequests, branchRangeSummary } from '../ProjectBranchChanges';
@@ -29,7 +31,19 @@ export interface SessionDetailProps {
   /** Every listed session, so the inspector can offer this one's sub-sessions. */
   sessions: AgentSession[];
   onOpenTodo: (id: string) => void;
-  onOpenWorktree: (project: string, path: string) => void;
+  /** Opens the project page on a ref (`?ref=wt:<path>` or `br:<name>`, see projectRef). */
+  onOpenProject: (project: string, projectRef: string) => void;
+}
+
+/**
+ * Where the session's checkout opens on the Projects page: its worktree while
+ * that still exists, else its branch, else the project itself.
+ */
+export function sessionCheckoutRef(session: AgentSession): string {
+  const { worktree, git } = session;
+  if (!worktree) return '';
+  if (!worktree.primary && (!git || git.worktreeLive)) return worktreeRef(worktree.path);
+  return worktree.branch ? branchRef(worktree.branch) : '';
 }
 
 function activityLabel(session: AgentSession): string {
@@ -155,8 +169,16 @@ function SessionHeader({ session, onOpenTodo, workState }: {
  * commits ahead/behind the base, and the PR. It carries the work-state warnings
  * (conflicts, changes left behind, failing checks) the header leaves out.
  */
-function WorkStateLine({ session, onOpenWorktree }: { session: AgentSession; onOpenWorktree: SessionDetailProps['onOpenWorktree'] }) {
+function WorkStateLine({ session, onOpenProject }: { session: AgentSession; onOpenProject: SessionDetailProps['onOpenProject'] }) {
   const { worktree, git, pr, project } = session;
+  const checkoutRef = sessionCheckoutRef(session);
+  const checkoutHref = project ? buildRoute({ ...emptyRouteState(), tab: 'projects', selectedPath: project, projectRef: checkoutRef }) : undefined;
+  // A plain click routes in place; modified clicks keep the href's new-tab behaviour.
+  const openCheckout = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (!project || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    onOpenProject(project, checkoutRef);
+  };
   const base = worktree?.base || 'base';
   const dirty = sessionDirtyCount(session);
   const linked = worktree && !worktree.primary ? (git && !git.worktreeLive ? 'worktree removed' : 'worktree') : undefined;
@@ -166,14 +188,13 @@ function WorkStateLine({ session, onOpenWorktree }: { session: AgentSession; onO
       <WorkItem icon={linked ? UiFolderGit2 : UiGitBranch} label="Checkout" title={worktree?.path ?? session.cwd}>
         {worktree ? (
           <>
-            <span className="font-medium text-foreground">{worktree.branch || 'detached'}</span>
+            {checkoutHref ? (
+              <a href={checkoutHref} onClick={openCheckout} className="font-medium text-primary hover:underline" title={`Open ${worktree.branch || worktree.path} in Projects`}>
+                {worktree.branch || 'detached'}
+              </a>
+            ) : <span className="font-medium text-foreground">{worktree.branch || 'detached'}</span>}
             <span>→ {base}</span>
             {linked ? <span className="rounded border border-border px-1 text-[10px]">{linked}</span> : null}
-            {project && (!git || git.worktreeLive) ? (
-              <button type="button" className="text-primary hover:underline" title="Open in Projects" onClick={() => onOpenWorktree(project, worktree.path)}>
-                Open
-              </button>
-            ) : null}
           </>
         ) : (
           <span className="font-mono">{session.cwd || 'unknown directory'}</span>
@@ -246,7 +267,7 @@ function BranchChanges({ project, branch }: { project: string; branch: string })
  * followed from Captain's session handler, with a message bar at the bottom
  * to continue it — and the branch's changes.
  */
-export function SessionDetail({ session, sessions, onOpenTodo, onOpenWorktree }: SessionDetailProps) {
+export function SessionDetail({ session, sessions, onOpenTodo, onOpenProject }: SessionDetailProps) {
   const [workOpen, setWorkOpen] = useState(false);
   const workStateId = useId();
   const branch = session.worktree?.branch;
@@ -273,7 +294,7 @@ export function SessionDetail({ session, sessions, onOpenTodo, onOpenWorktree }:
           !workOpen && 'max-md:hidden',
         )}
       >
-        <WorkStateLine session={session} onOpenWorktree={onOpenWorktree} />
+        <WorkStateLine session={session} onOpenProject={onOpenProject} />
       </div>
       {/* The transcript scrolls inside the inspector, so the message bar stays pinned at the bottom. */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">

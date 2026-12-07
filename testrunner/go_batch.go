@@ -17,6 +17,7 @@ import (
 	"github.com/flanksource/clicky/task"
 	commonsCtx "github.com/flanksource/commons/context"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/prepare"
 	"github.com/flanksource/gavel/processruntime"
 	"github.com/flanksource/gavel/slots"
 	"github.com/flanksource/gavel/testrunner/parsers"
@@ -58,6 +59,9 @@ func (o *TestOrchestrator) goPackageOptions(framework Framework, pkg string, opt
 	}
 	if skippable := o.UIRSkippable[pkg]; framework == parsers.GoTest && len(skippable) > 0 {
 		opts.Skip = opts.Skip.Merge(runners.FileSelection{Exact: skippable})
+	}
+	if environment, ok := o.prepared[preparedPackage{framework, pkg}]; ok {
+		runtime = (processruntime.Options{Env: environment.Variables()}).Merge(runtime)
 	}
 	return runtime, opts, nil
 }
@@ -472,6 +476,7 @@ func (o *TestOrchestrator) buildGoBatchCommand(plan goBatchPlan, parallel int) (
 	if err != nil {
 		return nil, err
 	}
+	process.Cmd = prepare.ResolveExecutable(process.Cmd, plan.runtime.Env["PATH"])
 	if err := plan.runtime.Apply(process); err != nil {
 		return nil, err
 	}

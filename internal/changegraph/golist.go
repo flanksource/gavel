@@ -65,8 +65,13 @@ type Graph struct {
 	reverseDeps map[string]map[string]struct{}
 }
 
+type GoToolchain struct {
+	Executable string
+	Env        []string
+}
+
 // Load runs `go list -json -deps ./...` in workDir and decodes the result.
-func Load(workDir string, tags []string) (*Graph, error) {
+func Load(workDir string, tags []string, toolchains ...GoToolchain) (*Graph, error) {
 	absWork, err := filepath.Abs(workDir)
 	if err != nil {
 		return nil, fmt.Errorf("abs workDir: %w", err)
@@ -77,8 +82,12 @@ func Load(workDir string, tags []string) (*Graph, error) {
 		args = append(args, "-tags="+strings.Join(tags, ","))
 	}
 	args = append(args, "./...")
-	cmd := exec.Command("go", args...)
-	cmd.Dir = absWork
+	toolchain := GoToolchain{Executable: "go"}
+	if len(toolchains) > 0 {
+		toolchain = toolchains[0]
+	}
+	cmd := exec.Command(toolchain.Executable, args...)
+	cmd.Dir, cmd.Env = absWork, toolchain.Env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

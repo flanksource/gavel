@@ -61,7 +61,6 @@ import { MobilePRList } from './components/mobile/MobilePRList';
 import { ProcessesPage } from './components/ProcessesPage';
 import type { MobileTab } from './mobileTabs';
 import { useAgentSessions } from './components/sessions/sessionQueries';
-import { worktreeRef } from './projectRef';
 import { PromptsView } from './components/prompts/PromptsView';
 import type { IconProps } from '@flanksource/clicky-ui/icons';
 import type { ComponentType, ReactNode } from 'react';
@@ -296,8 +295,8 @@ export function App() {
   }, [commitRoute, filters, scopeProject]);
 
   // A session's worktree opens in its project's detail pane on that ref.
-  const navigateSessionWorktree = useCallback((project: string, path: string) => {
-    commitRoute({ tab: 'projects', selectedPath: project, scopeProject, projectDiffPath: '', projectRunId: '', projectHistory: false, projectResults: false, projectRef: worktreeRef(path), todoView: {}, filters });
+  const navigateSessionProject = useCallback((project: string, projectRef: string) => {
+    commitRoute({ tab: 'projects', selectedPath: project, scopeProject, projectDiffPath: '', projectRunId: '', projectHistory: false, projectResults: false, projectRef, todoView: {}, filters });
   }, [commitRoute, filters, scopeProject]);
 
   const navigateTask = useCallback((id: string | null) => {
@@ -929,7 +928,7 @@ export function App() {
         ) : activeTab === 'comments' ? (
           <CommentsDetailPane query={comments} selectedId={selectedPath} local={hostControls} projectsLoaded={projectsLoaded} projectError={projectError} />
         ) : activeTab === 'sessions' ? (
-          <SessionsDetailPane query={agentSessions} selectedId={selectedPath} onOpenTodo={navigateTodo} onOpenWorktree={navigateSessionWorktree} />
+          <SessionsDetailPane query={agentSessions} selectedId={selectedPath} onOpenTodo={navigateTodo} onOpenProject={navigateSessionProject} />
         ) : activeTab === 'tasks' ? (
           <div className="h-full overflow-y-auto p-4">
             <TaskManager
