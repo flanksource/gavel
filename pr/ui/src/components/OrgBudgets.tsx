@@ -1,11 +1,10 @@
 // The organization's budgets as a table: each with how much of it is used, in its window or held
-// now, when it resets and how near its limit it is, which every member sees and only an admin sets or removes.
-import { useState } from 'react';
+// now, when it resets and how near its limit it is, which every member sees and only an admin edits or removes.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
 import { UiChartBar, UiEdit, UiTrash } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
-import { BudgetDialog, budgetURL } from './usage/BudgetDialog';
+import { budgetURL } from './usage/BudgetDialog';
 import { amounts, budgetName, errorText, sameBudget, type BudgetStatus } from './usage/format';
 import { standing } from './usage/ResourceCards';
 import { windowEnd } from './usage/series';
@@ -50,9 +49,11 @@ interface Props {
   charted?: BudgetStatus;
   // onChart draws a per-model budget on the usage chart; without it the table offers none.
   onChart?: (budget: BudgetStatus) => void;
+  // onEdit opens a budget to an admin to edit; without it the table offers no editing.
+  onEdit?: (budget: BudgetStatus) => void;
 }
 
-export function OrgBudgets({ api = '/api', charted, onChart }: Props) {
+export function OrgBudgets({ api = '/api', charted, onChart, onEdit }: Props) {
   const queryClient = useQueryClient();
   const budgets = useBudgets(api);
   const remove = useMutation({
@@ -63,15 +64,10 @@ export function OrgBudgets({ api = '/api', charted, onChart }: Props) {
   });
   const data = budgets.data;
   const error = budgets.error ?? remove.error;
-  // editing is the budget the dialog edits, null while it adds one, undefined while it is closed.
-  const [editing, setEditing] = useState<BudgetStatus | null | undefined>(undefined);
 
   return (
     <section className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="font-medium">Budgets</h3>
-        {data?.canEdit && <Button type="button" onClick={() => setEditing(null)}>Add budget</Button>}
-      </div>
+      <h3 className="font-medium">Budgets</h3>
       <p className="text-xs text-muted-foreground">
         A used-up budget refuses new runs and stops the ones running, saying why. CPU and memory budgets hold back every
         run; token and model cost budgets hold back agent runs only, as only they call models. A run that would take the
@@ -119,8 +115,8 @@ export function OrgBudgets({ api = '/api', charted, onChart }: Props) {
                           <UiChartBar />
                         </Button>
                       )}
-                      {data.canEdit && (
-                        <Button variant="ghost" size="icon" type="button" aria-label={`Edit the ${budgetName(budget)} budget`} onClick={() => setEditing(budget)}>
+                      {data.canEdit && onEdit && (
+                        <Button variant="ghost" size="icon" type="button" aria-label={`Edit the ${budgetName(budget)} budget`} onClick={() => onEdit(budget)}>
                           <UiEdit />
                         </Button>
                       )}
@@ -145,7 +141,6 @@ export function OrgBudgets({ api = '/api', charted, onChart }: Props) {
         </div>
       )}
       {data && !data.canEdit && <p className="text-muted-foreground">Only an organization admin can change budgets; ask one to set them.</p>}
-      {editing !== undefined && <BudgetDialog budget={editing ?? undefined} onClose={() => setEditing(undefined)} />}
       {error && <p role="alert" className="text-destructive">{errorText(error)}</p>}
     </section>
   );
