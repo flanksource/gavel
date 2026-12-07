@@ -350,8 +350,8 @@ github.com/flanksource/repomap v0.4.1 h1:Cl5CiwYJX/NKes9qy0U3fKshO4jR0+wzND8+VfB
 github.com/flanksource/repomap v0.4.1/go.mod h1:cEV1sJNWhOruzSU65LtH/k6kkjZSZW4rOUwl86DrO7w=
 github.com/flanksource/sandbox-runtime v1.0.2 h1:dEaVyUpeaCAn3GOiWcNDrPguaey1Gx9eTsPAc27W3Eg=
 github.com/flanksource/sandbox-runtime v1.0.2/go.mod h1:x5Ywc1MrP3lTgmj0VUCeFJzrDZ3mBhBV4Gdc/ioV76M=
-github.com/flanksource/sqlglot-go v1.7.4 h1:uJch/rGt3QXkMTXFUIQ69vHkoSajFGd9pAWiZdYUTec=
-github.com/flanksource/sqlglot-go v1.7.4/go.mod h1:eHZBFZINPqBROY0UGUaf5GMA+uuQD6kkAt/inxlOxNI=
+github.com/flanksource/sqlglot-go v1.7.11 h1:VUMYJQSIBmNNSY7RGTNqg1Zknvmnwil4USka2TWxmnk=
+github.com/flanksource/sqlglot-go v1.7.11/go.mod h1:eHZBFZINPqBROY0UGUaf5GMA+uuQD6kkAt/inxlOxNI=
 github.com/flanksource/telltale/sdk v0.0.0-20261201112128-a8f093197546 h1:DvhynmXsteHPF+7ae0NMdYKe7LBjQz87lfadrYFRnCs=
 github.com/flanksource/telltale/sdk v0.0.0-20261201112128-a8f093197546/go.mod h1:E2M8f1AtnZ26/7FnNjJxFQ3cTmg7xc3WSZNurzX8Ue0=
 github.com/flanksource/telltale/sdk/captain v0.0.0-20261201112128-a8f093197546 h1:gFG1Wy5zdb9vdrCvZjPhxy9Qz6AP8avg7cCwL7IAp/I=
