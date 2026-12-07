@@ -67,7 +67,7 @@ var _ = Describe("Jira authentication boundaries", func() {
 			paths = append(paths, r.URL.Path)
 			switch r.URL.Path {
 			case "/oauth/token/accessible-resources":
-				fmt.Fprint(w, `[{"id":"other","url":"https://other.atlassian.net"},{"id":"cloud-id","url":"https://example.atlassian.net"}]`)
+				fmt.Fprint(w, `[{"id":"other","url":"https://other.atlassian.net","scopes":["read:jira-work"]},{"id":"cloud-id","url":"https://example.atlassian.net","scopes":["read:jira-work"]}]`)
 			case "/ex/jira/cloud-id/rest/api/3/field":
 				fmt.Fprint(w, `[]`)
 			case "/ex/jira/cloud-id/rest/api/3/myself":
@@ -89,6 +89,7 @@ var _ = Describe("Jira authentication boundaries", func() {
 		})
 		client, err := NewClient(context.Background(), ClientOptions{Site: "example", Credentials: Credentials{AccessToken: "oauth-test-token"}, HTTP: httpClient})
 		Expect(err).NotTo(HaveOccurred())
+		Expect(client.Site).To(Equal("https://example.atlassian.net"))
 		_, err = client.Catalog(context.Background(), CatalogOptions{Store: CatalogStore{Dir: GinkgoT().TempDir()}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(paths).To(Equal([]string{"/oauth/token/accessible-resources", "/ex/jira/cloud-id/rest/api/3/myself", "/ex/jira/cloud-id/rest/api/3/field"}))

@@ -37,7 +37,7 @@ var _ = Describe("Jira HTTP observability", func() {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			if r.URL.Path == "/oauth/token/accessible-resources" {
-				_, _ = io.WriteString(w, `[{"id":"cloud","url":"https://example.atlassian.net"}]`)
+				_, _ = io.WriteString(w, `[{"id":"cloud","url":"https://example.atlassian.net","scopes":["read:issue:jira"]}]`)
 				return
 			}
 			w.WriteHeader(http.StatusForbidden)
