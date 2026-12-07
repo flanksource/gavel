@@ -46,11 +46,13 @@ interface Props {
   // url is where the organization's usage series is read: /api/usage/series, or a platform org's.
   url: string;
   resource: Resource;
-  // budget is the budget the resource's card follows, if one caps it.
+  // budget is the budget the resource's card follows, if one caps it, or the per-model budget charted.
   budget?: BudgetStatus;
+  // model is the pattern of the models whose calls the chart counts; every model's without it.
+  model?: string;
 }
 
-export function UsageChartSection({ url, resource, budget }: Props) {
+export function UsageChartSection({ url, resource, budget, model }: Props) {
   const options = windowOptions(budget);
   const [choice, setChoice] = useState(options[0].value);
   const [range, setRange] = useState({ from: '', to: '' });
@@ -58,17 +60,19 @@ export function UsageChartSection({ url, resource, budget }: Props) {
   const query = custom
     ? range.from && range.to ? `from=${encodeURIComponent(`${range.from}T00:00:00Z`)}&to=${encodeURIComponent(nextDay(range.to))}` : ''
     : `window=${encodeURIComponent(choice)}`;
+  const filtered = query && model ? `${query}&model=${encodeURIComponent(model)}` : query;
   const series = useQuery({
-    queryKey: queryKeys.usageSeries(url, query),
-    queryFn: ({ signal }) => fetchJSON<UsageSeriesResponse>({ url: `${url}?${query}`, signal, context: 'load the organization\'s usage over the window' }),
-    enabled: query !== '',
+    queryKey: queryKeys.usageSeries(url, filtered),
+    queryFn: ({ signal }) => fetchJSON<UsageSeriesResponse>({ url: `${url}?${filtered}`, signal, context: 'load the organization\'s usage over the window' }),
+    enabled: filtered !== '',
   });
 
   const held = resource === 'storage';
   const option = options.find(o => o.value === choice);
+  const name = model ? `${resourceNames[resource]} for ${model}` : resourceNames[resource];
   const title = custom
-    ? range.from && range.to ? `${resourceNames[resource]} from ${utcDate(Date.parse(`${range.from}T00:00:00Z`))} to ${utcDate(Date.parse(`${range.to}T00:00:00Z`))}` : resourceNames[resource]
-    : `${resourceNames[resource]} ${option?.period ?? ''}`;
+    ? range.from && range.to ? `${name} from ${utcDate(Date.parse(`${range.from}T00:00:00Z`))} to ${utcDate(Date.parse(`${range.to}T00:00:00Z`))}` : name
+    : `${name} ${option?.period ?? ''}`;
   // A budget over a window counts only that window; storage's is held, so it caps any window.
   const budgetLine = budget && (held || (budget.kind === 'cumulative' && budget.window === choice)) ? budget.amount : undefined;
   const noLine = budget && budgetLine === undefined ? missingLine(budget, custom ? 'over a custom range' : option?.period ?? '') : undefined;

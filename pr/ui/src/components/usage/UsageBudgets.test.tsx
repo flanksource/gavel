@@ -8,13 +8,14 @@ import { UsageBudgets } from './UsageBudgets';
 
 const gib = 2 ** 30;
 
-const budgets: BudgetStatus[] = [
+const defaultBudgets: BudgetStatus[] = [
   { resource: 'cpu', kind: 'cumulative', amount: 40, window: 'now/M', used: 12.3 },
   { resource: 'storage', kind: 'concurrent', amount: 20, used: 3 },
 ];
 
-// stubServer answers the page's reads under api, /api for a member or a platform org's prefix.
-function stubServer(api = '/api') {
+// stubServer answers the page's reads under api, /api for a member or a platform org's prefix,
+// with budgets as the organization's.
+function stubServer(api = '/api', budgets = defaultBudgets) {
   const urls: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://gavel.test');
@@ -78,4 +79,26 @@ it("shows a platform admin an organization's page from the platform's routes, wh
   expect(await screen.findByRole('table', { name: 'Budgets' })).toBeTruthy();
   expect(urls.filter(u => !u.startsWith('/api/me')).every(u => u.startsWith(api)), urls.join(', ')).toBe(true);
   expect(screen.queryByRole('button', { name: 'Add budget' })).toBeNull();
+});
+
+it("charts a per-model budget picked in the table: its models' use and its line, until a card is picked", async () => {
+  const opus: BudgetStatus = { resource: 'tokens', kind: 'cumulative', amount: 1000, window: 'now/M', model: 'claude-opus-*', used: 250 };
+  const urls = stubServer('/api', [...defaultBudgets, opus]);
+  render(<UsageBudgets />, { wrapper: queryTestWrapper() });
+  expect(await screen.findByRole('heading', { name: 'CPU this month' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Chart the CPU this month budget' })).toBeNull();
+
+  const chart = await screen.findByRole('button', { name: 'Chart the Tokens for claude-opus-* this month budget' });
+  expect(chart.getAttribute('aria-pressed')).toBe('false');
+  fireEvent.click(chart);
+  expect(await screen.findByRole('heading', { name: 'Tokens for claude-opus-* this month' })).toBeTruthy();
+  const series = new URL(urls.filter(u => u.startsWith('/api/usage/series')).at(-1)!, 'http://gavel.test');
+  expect(series.searchParams.get('model')).toBe('claude-opus-*');
+  expect(series.searchParams.get('window')).toBe('now/M');
+  expect(within(await screen.findByRole('list', { name: 'Legend' })).getByText('Budget: 1,000 tokens')).toBeTruthy();
+  expect(chart.getAttribute('aria-pressed')).toBe('true');
+
+  fireEvent.click(screen.getByRole('button', { name: /^CPU/ }));
+  expect(await screen.findByRole('heading', { name: 'CPU this month' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Chart the Tokens for claude-opus-* this month budget' }).getAttribute('aria-pressed')).toBe('false');
 });
