@@ -114,7 +114,7 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		return Report{}, fmt.Errorf("doctor: %w", err)
 	}
 	opts.WorkDir = workDir
-	cfg, err := verify.LoadGavelConfig(opts.WorkDir)
+	_, err = verify.LoadGavelConfig(opts.WorkDir)
 	if err != nil {
 		return Report{}, fmt.Errorf("doctor: load .gavel.yaml: %w", err)
 	}
@@ -127,11 +127,10 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		report.Checks = before
 		return report, err
 	}
-	steps, err := prepare.Plan(prepare.Options{WorkDir: opts.WorkDir, Frameworks: report.Frameworks, Linters: report.Linters, Config: cfg})
+	report.Checks, err = prepareProjects(ctx, opts, report)
 	if err != nil {
 		return Report{}, err
 	}
-	report.Checks = runSteps(ctx, steps, opts.Output)
 	after, err := check(ctx, opts.WorkDir, report, true)
 	if err != nil {
 		return Report{}, err
@@ -167,20 +166,43 @@ func check(ctx context.Context, workDir string, report Report, install bool) ([]
 	return append(toolchains, linterChecks(workDir, executables)...), nil
 }
 
-// runSteps runs the prepare steps in order, stopping at the first failure
-// as a prepared run would.
-func runSteps(ctx context.Context, steps []prepare.Step, out io.Writer) []Check {
-	checks := make([]Check, 0, len(steps))
-	for _, step := range steps {
-		fmt.Fprintf(out, "===== prepare: %s =====\n", step.Name)
+func prepareProjects(ctx context.Context, opts Options, report Report) ([]Check, error) {
+	tests, err := testrunner.PreparationTargets(testrunner.RunOptions{WorkDir: opts.WorkDir, Frameworks: report.Frameworks})
+	if err != nil {
+		return nil, err
+	}
+	linters, err := lint.PreparationTargets(lint.Options{WorkDir: opts.WorkDir, Linters: report.Linters, Context: ctx})
+	if err != nil {
+		return nil, err
+	}
+	var checks []Check
+	session := prepare.NewSession(func(step prepare.Step, run func(io.Writer) error) error {
+		fmt.Fprintf(opts.Output, "===== prepare: %s =====\n", step.Name)
 		c := Check{Kind: KindPrepare, Name: step.Name, Status: StatusOK, Detail: step.Command}
-		if err := step.Run(ctx, out); err != nil {
+		err := run(opts.Output)
+		if err != nil {
 			c.Status, c.Detail = StatusFailed, err.Error()
-			return append(checks, c)
 		}
 		checks = append(checks, c)
+		return err
+	})
+	var environments []prepare.Environment
+	for _, target := range append(tests, linters...) {
+		env, err := session.Ensure(ctx, target)
+		if err != nil {
+			if len(checks) == 0 || checks[len(checks)-1].Status != StatusFailed {
+				return checks, err
+			}
+			break
+		}
+		environments = append(environments, env)
 	}
-	return checks
+	for _, env := range environments {
+		if err := env.ApplyProcess(); err != nil {
+			return checks, err
+		}
+	}
+	return checks, nil
 }
 
 // markFixed marks each check that was not ok before Fix and is ok after it.

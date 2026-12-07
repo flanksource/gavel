@@ -88,6 +88,7 @@ func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
 				Runtime: opts.Runtime, ConfigDir: opts.WorkDir,
 				Context:   rerunCtx,
 				OutputTee: output.StdoutWriter(),
+				Prepare:   opts.Prepare,
 			}, req)
 			if err != nil {
 				return err
@@ -100,6 +101,9 @@ func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
 		rerunOpts.FixtureRunID = uiServer.PromptOwner()
 		rerunOpts.Context = rerunCtx
 		rerunOpts.OutputTee = output.StdoutWriter()
+		if rerunOpts.Prepare {
+			rerunOpts.Preparation = preparationSession()
+		}
 		result, err := testrunner.Run(rerunOpts)
 		tests, _ := result.([]parsers.Test)
 		uiServer.SetSavedRun(saveFixtureRerun(before.Tests, finishedRun{Opts: rerunOpts, Tests: tests, Started: rerunStarted, Trace: trace, Err: err}))

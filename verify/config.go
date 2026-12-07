@@ -217,7 +217,7 @@ type LintLinterConfig struct {
 	// Prepare replaces the linter's built-in pre-build steps that
 	// `gavel lint --prepare` runs; an empty list runs none. JSON keeps an empty
 	// list (no omitempty) so the config cache does not turn it into "unset".
-	Prepare []HookStep `yaml:"prepare,omitempty" json:"prepare"`
+	Prepare []PrepareStep `yaml:"prepare,omitempty" json:"prepare"`
 }
 
 func (c LintConfig) IsLinterEnabled(name string, defaultEnabled bool) bool {
@@ -330,6 +330,14 @@ type PrecommitConfig struct {
 type HookStep struct {
 	Name string `yaml:"name,omitempty" json:"name,omitempty"`
 	Run  string `yaml:"run" json:"run"`
+}
+
+type PrepareStep struct {
+	Name    string   `yaml:"name,omitempty" json:"name,omitempty"`
+	Run     string   `yaml:"run" json:"run"`
+	Inputs  []string `yaml:"inputs,omitempty" json:"inputs,omitempty"`
+	Outputs []string `yaml:"outputs,omitempty" json:"outputs,omitempty"`
+	Env     []string `yaml:"env,omitempty" json:"env,omitempty"`
 }
 
 // SSHConfig overrides the commands a push to `gavel ssh serve` runs. Cmd

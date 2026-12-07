@@ -3,9 +3,11 @@ package testrunner
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/git/changeset"
+	"github.com/flanksource/gavel/internal/changegraph"
 	"github.com/flanksource/gavel/testrunner/parsers"
 )
 
@@ -41,7 +43,11 @@ func (o *TestOrchestrator) selectChanges(packages map[Framework][]string) error 
 		}
 	}
 	if (selected != nil || o.Cache) && (len(packages[parsers.GoTest]) > 0 || len(packages[parsers.Ginkgo]) > 0) {
-		o.selector, err = newSelectorContext(o.WorkDir, o.Tags)
+		toolchain, needed, err := o.selectionToolchain(packages)
+		if err != nil || !needed {
+			return err
+		}
+		o.selector, err = newSelectorContext(o.WorkDir, o.Tags, toolchain)
 		if err != nil {
 			return fmt.Errorf("initialize selector: %w", err)
 		}
@@ -57,4 +63,29 @@ func (o *TestOrchestrator) selectChanges(packages map[Framework][]string) error 
 		}
 	}
 	return nil
+}
+
+func (o *TestOrchestrator) selectionToolchain(packages map[Framework][]string) (changegraph.GoToolchain, bool, error) {
+	toolchain := changegraph.GoToolchain{Executable: "go"}
+	if !o.Prepare || o.DryRun {
+		return toolchain, true, nil
+	}
+	goFrameworks := []Framework{parsers.GoTest, parsers.Ginkgo}
+	if o.Failed != "" {
+		failed, err := FailedTestsByFramework(o.Dirs.StateRoot, o.Failed)
+		if err != nil {
+			return toolchain, false, err
+		}
+		goFrameworks = slices.DeleteFunc(goFrameworks, func(fw Framework) bool { return len(failed[fw]) == 0 })
+	}
+	if err := o.preparePackages(goFrameworks, packages); err != nil {
+		return toolchain, false, err
+	}
+	for _, framework := range goFrameworks {
+		if pkgs := packages[framework]; len(pkgs) > 0 {
+			env := o.prepared[preparedPackage{framework, pkgs[0]}]
+			return changegraph.GoToolchain{Executable: env.Executable("go"), Env: env.Environ()}, true, nil
+		}
+	}
+	return toolchain, false, nil
 }

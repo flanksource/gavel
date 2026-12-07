@@ -197,9 +197,7 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 
 	finished := lintResultOptions{Server: uiServer, Options: opts, Files: lintScope(groups), Started: runStarted, ResultPipe: resultPipe, Stop: stop, Trace: trace, Offload: offload}
 	if runOpts.Prepare {
-		if err := prepareLintRun(runOpts, offload); err != nil {
-			return nil, errors.Join(err, recordLintError(finished, err))
-		}
+		runOpts.Preparation = preparationSession()
 	}
 	if err := offload.start(runCtx, uiServer); err != nil {
 		return nil, errors.Join(err, recordLintError(finished, err))
@@ -231,6 +229,9 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 				rerunOpts.Selection = opts.Selection.Fresh()
 				rerunOpts.Context = rctx
 				rerunOpts.AIFix = false
+				if rerunOpts.Prepare {
+					rerunOpts.Preparation = preparationSession()
+				}
 				return lint.Run(rctx, rerunOpts)
 			},
 		}, allResults)
@@ -474,6 +475,11 @@ func executeLintRerun(base LintOptions, req testui.RerunRequest) ([]*linters.Lin
 		Tags:         append([]string(nil), base.Tags...),
 		Files:        append([]string(nil), req.LintFiles...),
 		OutputTee:    base.OutputTee,
+		Context:      base.Context,
+		Prepare:      base.Prepare,
+	}
+	if rerunOpts.Prepare {
+		rerunOpts.Preparation = preparationSession()
 	}
 	if len(req.LintLinters) > 0 {
 		rerunOpts.Linters = append([]string(nil), req.LintLinters...)

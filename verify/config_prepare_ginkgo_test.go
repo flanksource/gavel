@@ -19,7 +19,12 @@ var _ = Describe("Prepare steps configuration", func() {
 test:
   frameworks:
     go:
-      prepare: [{name: ui, run: task ui:build}]
+      prepare:
+        - name: ui
+          run: task ui:build
+          inputs: [web/package.json, web/src/**]
+          outputs: [web/dist]
+          env: [PUBLIC_URL]
     vitest:
       prepare: []
 lint:
@@ -30,7 +35,7 @@ lint:
 	})
 
 	type lookup struct {
-		Steps []HookStep
+		Steps []PrepareStep
 		Set   bool
 	}
 	prepareOf := func(cfg GavelConfig, category, name string) lookup {
@@ -45,10 +50,11 @@ lint:
 			"eslint":        prepareOf(cfg, "lint", "eslint"),
 			"golangci-lint": prepareOf(cfg, "lint", "golangci-lint"),
 		}).To(Equal(map[string]lookup{
-			"go test":       {Steps: []HookStep{{Name: "ui", Run: "task ui:build"}}, Set: true},
-			"vitest":        {Steps: []HookStep{}, Set: true},
+			"go test": {Steps: []PrepareStep{{Name: "ui", Run: "task ui:build", Inputs: []string{"web/package.json", "web/src/**"},
+				Outputs: []string{"web/dist"}, Env: []string{"PUBLIC_URL"}}}, Set: true},
+			"vitest":        {Steps: []PrepareStep{}, Set: true},
 			"jest":          {},
-			"eslint":        {Steps: []HookStep{}, Set: true},
+			"eslint":        {Steps: []PrepareStep{}, Set: true},
 			"golangci-lint": {},
 		}))
 	}

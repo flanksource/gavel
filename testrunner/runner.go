@@ -31,6 +31,7 @@ import (
 	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/git/changeset"
+	"github.com/flanksource/gavel/prepare"
 	"github.com/flanksource/gavel/processruntime"
 	"github.com/flanksource/gavel/slots"
 	"github.com/flanksource/gavel/snapshots"
@@ -121,6 +122,7 @@ type TestOrchestrator struct {
 	streamer            *TestStreamer
 	selector            *selectorContext
 	remoteFrameworks    []Framework // RemoteFrameworks, parsed by Run
+	prepared            map[preparedPackage]prepare.Environment
 }
 
 // RunOptions configures test execution behavior.
@@ -197,7 +199,8 @@ type RunOptions struct {
 	ResultFD                 int                              `json:"-" yaml:"-" flag:"result-fd" hidden:"true" help:"Internal (set by gavel ssh serve): write the finished run as a zstd snapshot to this fd"`
 	UIToken                  string                           `json:"-" yaml:"-" flag:"ui-token" help:"Require this token (Authorization: Bearer, ?token= or cookie) on every --ui request; defaults to $GAVEL_UI_TOKEN"`
 	NoRemote                 bool                             `json:"no_remote,omitempty" yaml:"-" flag:"no-remote" help:"Run every framework and linter locally, ignoring remote rules in .gavel.yaml"`
-	Prepare                  bool                             `json:"prepare,omitempty" yaml:"-" flag:"prepare" help:"Provision toolchains with deps use, then run the pre-build steps of every framework discovered in the work dir, selected or not (go generate, frozen-lockfile node installs, playwright browsers, or test.frameworks.<name>.prepare) before running; remote runners pass it"`
+	Prepare                  bool                             `json:"prepare,omitempty" yaml:"-" flag:"prepare" help:"Prepare the selected test frameworks and lint invocations; remote runners enable this automatically"`
+	Preparation              *prepare.Session                 `json:"-" yaml:"-" flag:"-"`
 	Remote                   string                           `json:"remote,omitempty" yaml:"-" flag:"remote" help:"Offload every selected framework/linter to this named remote runner"`
 
 	PassThroughArgs []string `json:"pass_through_args,omitempty" yaml:"-"`                                                                                                                                                           // CLI-only arguments supplied after --, parsed by every runner into the shared test options; arguments no runner recognises require one framework family.
@@ -1034,32 +1037,9 @@ func (o *TestOrchestrator) detectAndRun(detected map[Framework]*runners.TestOpti
 	if o.Nodes != 0 && o.Nodes != 1 {
 		return nil, fmt.Errorf("--nodes=%d is unsupported by the unified go test runner", o.Nodes)
 	}
-	base, err := o.baseTestOptions()
+	packagesByFramework, err := o.discoverPackages(detected)
 	if err != nil {
 		return nil, err
-	}
-
-	// Discover each detected framework's packages under its starting paths
-	// and test files.
-	packagesByFramework := make(map[Framework][]string)
-	for fw, opts := range detected {
-		merged, err := base.Merge(*opts)
-		if err != nil {
-			return nil, err
-		}
-		detected[fw] = &merged
-		runner, ok := o.registry.Get(fw)
-		if !ok {
-			return nil, fmt.Errorf("no runner registered for framework %s, registry = %s", fw, renderText(o.registry.Pretty()))
-		}
-		packages, err := runner.DiscoverPackages(merged)
-		if err != nil {
-			return nil, fmt.Errorf("failed to discover packages for %s: %w", fw, err)
-		}
-		packagesByFramework[fw], err = o.configuredPackages(fw, packages)
-		if err != nil {
-			return nil, err
-		}
 	}
 
 	for framework, items := range packagesByFramework {
@@ -1152,6 +1132,9 @@ func (o *TestOrchestrator) detectAndRun(detected map[Framework]*runners.TestOpti
 	// If dry-run mode, display what would be executed and return early
 	if o.DryRun {
 		return o.displayDryRun(packagesByFramework, optsByFramework, o.unfocusedGoRun())
+	}
+	if err := o.preparePackages(frameworks, packagesByFramework); err != nil {
+		return nil, err
 	}
 
 	// Send pending package outline to UI before execution

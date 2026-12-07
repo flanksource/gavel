@@ -28,8 +28,8 @@ type selectorContext struct {
 
 // newSelectorContext initializes the graph and hasher. The cache store is
 // opened lazily on first cache hit/miss.
-func newSelectorContext(workDir string, tags []string) (*selectorContext, error) {
-	graph, err := changegraph.Load(workDir, tags)
+func newSelectorContext(workDir string, tags []string, tools ...changegraph.GoToolchain) (*selectorContext, error) {
+	graph, err := changegraph.Load(workDir, tags, tools...)
 	if err != nil {
 		return nil, fmt.Errorf("load package graph: %w", err)
 	}

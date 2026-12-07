@@ -15,6 +15,8 @@ import (
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/baseline"
 	"github.com/flanksource/gavel/linters"
+	"github.com/flanksource/gavel/prepare"
+	"github.com/flanksource/gavel/processruntime"
 	"github.com/flanksource/gavel/testrunner"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/utils"
@@ -159,6 +161,9 @@ func Execute(opts Options) ([]*linters.LinterResult, error) {
 	}
 	groupGitRoot := lintGitRoot(opts.WorkDir)
 	progress := &lintProgress{report: opts.Progress}
+	if opts.Prepare && opts.Preparation == nil {
+		opts.Preparation = prepare.NewSession(nil)
+	}
 	for _, name := range requestedLinters {
 		linter, ok := registry.Get(name)
 		if !ok {
@@ -208,6 +213,12 @@ func Execute(opts Options) ([]*linters.LinterResult, error) {
 				logger.V(2).Infof("Skipping %s at %s: no requested file matches its includes", linter.Name(), inv.projectRoot)
 				continue
 			}
+			if opts.Prepare {
+				inv.environment, err = opts.Preparation.Ensure(ctx, prepare.Target{Category: "lint", Name: linter.Name(), WorkDir: inv.projectRoot, Root: groupGitRoot, Config: projectCfg})
+				if err != nil {
+					return nil, err
+				}
+			}
 			executable, reason, err := inv.resolveExecutable(ctx, groupGitRoot, projectCfg, false)
 			if err != nil {
 				allResults = append(allResults, &linters.LinterResult{Linter: linter.Name(), WorkDir: inv.projectRoot, Error: err.Error()})
@@ -232,7 +243,7 @@ func Execute(opts Options) ([]*linters.LinterResult, error) {
 				Ignores:    opts.Ignore, Generated: opts.Generated, Tags: opts.Tags,
 				Fix:     opts.Fix,
 				NoCache: opts.NoCache,
-				Timeout: timeout, Runtime: opts.Runtime,
+				Timeout: timeout, Runtime: (processruntime.Options{Env: inv.environment.Variables()}).Merge(opts.Runtime),
 				ForceJSON: true,
 				ExtraArgs: opts.PassThroughArgs,
 				OutputTee: opts.OutputTee,
