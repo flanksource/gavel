@@ -21,7 +21,7 @@ env:
   GO_VERSION: "1.27"
   NODE_VERSION: "22"
   REGISTRY: ghcr.io/${{ github.repository_owner }}
-  REMOTE_RUNNER_IMAGE: docker.io/flanksource/gavel-runner
+  REMOTE_RUNNER_IMAGE: ghcr.io/${{ github.repository_owner }}/gavel-runner
 
 jobs:
   tag:
@@ -285,12 +285,13 @@ jobs:
           docker buildx imagetools inspect "${{ env.REGISTRY }}/${{ matrix.image }}:${{ needs.tag.outputs.tag }}"
 
   build-remote-runner:
-    name: Build Docker Hub remote runner (linux/${{ matrix.goarch }})
+    name: Build remote runner (linux/${{ matrix.goarch }})
     needs: [tag, build-binaries]
     if: needs.tag.outputs.created == 'true'
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -321,9 +322,9 @@ jobs:
 
       - uses: docker/login-action@v3
         with:
-          registry: docker.io
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_PASSWORD }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push by digest
         id: build
@@ -380,12 +381,14 @@ jobs:
           retention-days: 1
 
   publish-remote-runner:
-    name: Publish Docker Hub remote runner
+    name: Publish GHCR remote runner
     needs: [tag, build-remote-runner]
     if: needs.tag.outputs.created == 'true'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -397,24 +400,27 @@ jobs:
 
       - uses: docker/login-action@v3
         with:
-          registry: docker.io
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_PASSWORD }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Docker Hub tags
+      - name: GHCR remote runner tags
         id: meta
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REMOTE_RUNNER_IMAGE }}
+          # Unprefixed GHCR tags identify the sandbox runner.
+          flavor: latest=false
           tags: |
-            type=raw,value=${{ needs.tag.outputs.tag }}
-            type=raw,value=latest
-            type=semver,pattern={{version}},value=${{ needs.tag.outputs.tag }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ needs.tag.outputs.tag }}
+            type=raw,value=remote-${{ needs.tag.outputs.tag }}
+            type=raw,value=remote
+            type=semver,prefix=remote-,pattern={{version}},value=${{ needs.tag.outputs.tag }}
+            type=semver,prefix=remote-,pattern={{major}}.{{minor}},value=${{ needs.tag.outputs.tag }}
 
       - name: Publish and verify the multi-arch manifest
+        id: publish
         env:
-          TAG: ${{ needs.tag.outputs.tag }}
+          TAG: remote-${{ needs.tag.outputs.tag }}
           IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           tag_args=()
@@ -427,6 +433,66 @@ jobs:
             "$REMOTE_RUNNER_IMAGE@$amd64" "$REMOTE_RUNNER_IMAGE@$arm64"
           docker buildx imagetools inspect --raw "$REMOTE_RUNNER_IMAGE:$TAG" \
             | jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64", "arm64"]'
+          digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$REMOTE_RUNNER_IMAGE:$TAG")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  mirror-remote-runner:
+    name: Mirror remote runner to Docker Hub
+    needs: [tag, publish-remote-runner]
+    if: needs.tag.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    permissions: {}
+    env:
+      DOCKERHUB_RUNNER_IMAGE: docker.io/flanksource/gavel-runner
+    steps:
+      - name: Check Docker Hub credentials
+        id: credentials
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+        run: |
+          if [[ -z "$DOCKER_USERNAME" || -z "$DOCKER_PASSWORD" ]]; then
+            echo "::warning::Docker Hub mirror skipped. Configure DOCKER_USERNAME and DOCKER_PASSWORD to enable it."
+            exit 0
+          fi
+          echo "available=true" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+        if: steps.credentials.outputs.available == 'true'
+
+      - uses: docker/login-action@v3
+        if: steps.credentials.outputs.available == 'true'
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Docker Hub tags
+        if: steps.credentials.outputs.available == 'true'
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.DOCKERHUB_RUNNER_IMAGE }}
+          tags: |
+            type=raw,value=${{ needs.tag.outputs.tag }}
+            type=raw,value=latest
+            type=semver,pattern={{version}},value=${{ needs.tag.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.tag.outputs.tag }}
+
+      - name: Copy the release manifest to Docker Hub
+        if: steps.credentials.outputs.available == 'true'
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+          DIGEST: ${{ needs.publish-remote-runner.outputs.digest }}
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          tag_args=()
+          while IFS= read -r tag; do
+            tag_args+=(--tag "$tag")
+          done <<< "$IMAGE_TAGS"
+          docker buildx imagetools create "${tag_args[@]}" "$REMOTE_RUNNER_IMAGE@$DIGEST"
+          mirrored=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$DOCKERHUB_RUNNER_IMAGE:$TAG")
+          test "$mirrored" = "$DIGEST"
 
   # Packages chart/ at the release's version, with the release's images: gavel by tag and the
   # sandbox runner by digest, since substrate runs images only by digest.

@@ -18,9 +18,11 @@ git remote add gavel ssh://localhost:2222/myproject
 git push gavel HEAD:main
 ```
 
-### Run the Docker Hub image
+### Run the remote runner container
 
-Gavel releases publish [`flanksource/gavel-runner`](https://hub.docker.com/r/flanksource/gavel-runner/tags) for Linux amd64 and arm64. The image includes the release's Gavel executable and the toolchains used to prepare remote jobs. Use the tag matching your Gavel client to pin the runner version.
+Gavel releases publish [`ghcr.io/flanksource/gavel-runner:remote`](https://github.com/orgs/flanksource/packages/container/package/gavel-runner) for Linux amd64 and arm64. The image includes the release's Gavel executable and the toolchains used to prepare remote jobs. Use `remote-vX.Y.Z` to pin the version matching your Gavel client.
+
+When Docker Hub credentials are configured for the release workflow, it mirrors the same image to [`flanksource/gavel-runner`](https://hub.docker.com/r/flanksource/gavel-runner/tags).
 
 Save your clients' public keys in an `authorized_keys` file readable by the container's UID 1000. Use a named volume for the runner's SSH host key, cached repositories, and toolchain caches.
 
@@ -28,7 +30,7 @@ Save your clients' public keys in an `authorized_keys` file readable by the cont
 docker run --init --detach --name gavel-runner --publish 2222:2222 \
   --mount type=volume,source=gavel-runner-state,target=/home/gavel \
   --mount "type=bind,source=$PWD/authorized_keys,target=/run/gavel/authorized_keys,readonly" \
-  flanksource/gavel-runner:latest
+  ghcr.io/flanksource/gavel-runner:remote
 docker logs gavel-runner
 ```
 
