@@ -39,7 +39,7 @@ var _ = Describe("the persisted PR index", Ordered, func() {
 		DeferCleanup(func() { Expect(opened.Close()).To(Succeed()) })
 		store = newStore(opened)
 
-		Expect(store.UpsertPRs([]PullRequest{
+		Expect(store.UpsertPRs(GinkgoT().Context(), []PullRequest{
 			indexedPR("Acme/Widgets", 12, "Fix parser panic on unterminated string", "OPEN", base.Add(3*time.Hour)),
 			indexedPR("acme/gadgets", 7, "Parser speedup", "MERGED", base.Add(2*time.Hour)),
 			indexedPR("acme/widgets", 30, "Add dark mode", "CLOSED", base.Add(1*time.Hour)),
@@ -96,7 +96,7 @@ var _ = Describe("the persisted PR index", Ordered, func() {
 	})
 
 	It("refreshes a re-synced PR in place", func() {
-		Expect(store.UpsertPRs([]PullRequest{
+		Expect(store.UpsertPRs(GinkgoT().Context(), []PullRequest{
 			indexedPR("acme/gadgets", 7, "Parser speedup v2", "CLOSED", base.Add(4*time.Hour)),
 		})).To(Succeed())
 		rows, err := store.SearchPRs(PRQuery{Text: "#7", Limit: 10})
@@ -119,7 +119,7 @@ var _ = Describe("the persisted PR index", Ordered, func() {
 
 	It("refuses reads but accepts writes on a disabled store", func() {
 		disabled := &Store{disabled: true}
-		Expect(disabled.UpsertPRs([]PullRequest{indexedPR("acme/widgets", 1, "x", "OPEN", base)})).To(Succeed())
+		Expect(disabled.UpsertPRs(GinkgoT().Context(), []PullRequest{indexedPR("acme/widgets", 1, "x", "OPEN", base)})).To(Succeed())
 		_, err := disabled.SearchPRs(PRQuery{Limit: 1})
 		Expect(err).To(MatchError(ErrPRIndexUnavailable))
 		_, err = disabled.GetPRs(nil)

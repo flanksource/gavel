@@ -107,7 +107,7 @@ func (o Options) resolveRepo() (string, error) {
 	if o.Repo != "" {
 		return o.Repo, nil
 	}
-	cmd := exec.Command("git", "remote", "get-url", "origin")
+	cmd := exec.CommandContext(o.context(), "git", "remote", "get-url", "origin")
 	if o.WorkDir != "" {
 		cmd.Dir = o.WorkDir
 	}
@@ -119,7 +119,7 @@ func (o Options) resolveRepo() (string, error) {
 }
 
 func (o Options) currentBranch() (string, error) {
-	cmd := exec.Command("git", "branch", "--show-current")
+	cmd := exec.CommandContext(o.context(), "git", "branch", "--show-current")
 	if o.WorkDir != "" {
 		cmd.Dir = o.WorkDir
 	}

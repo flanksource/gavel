@@ -121,7 +121,7 @@ func TestTheDashboardServesAnAzurePullRequestsPatchesFromGit(t *testing.T) {
 	server := fakeAzureWithGit(t, diffRoutes(), root)
 	s := NewServer(gavelctx.New(t.Context()), 0, github.Options{}, SearchConfig{})
 	s.publishResults(github.PRSearchResults{{Provider: types.PRProviderAzure, Repo: "acme/Platform/rules", Number: 9,
-		Source: "tighten", Target: "main", URL: server.URL + "/acme/Platform/_git/rules/pullrequest/9"}})
+		Source: "tighten", Target: "main", URL: server.URL + "/acme/Platform/_git/rules/pullrequest/9"}}, false)
 	s.SetPRRemote(func(context.Context, github.PRListItem) (*git.Repository, error) { return azureRemote(t, server), nil })
 	s.SetGitCache(&git.Cache{Root: t.TempDir()})
 	diff := func(handler http.HandlerFunc, query string) prDiffResponse {

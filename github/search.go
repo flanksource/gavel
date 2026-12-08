@@ -339,6 +339,10 @@ func buildSearchQueryForRepos(repos []string, searchOpts PRSearchOptions) string
 }
 
 func SearchPRs(opts Options, searchOpts PRSearchOptions) (PRSearchResults, *RateLimit, error) {
+	ctx := opts.context()
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	if searchOpts.All && len(searchOpts.Repos) == 0 {
 		opts.owner = searchOpts.Org
 	}
@@ -348,7 +352,7 @@ func SearchPRs(opts Options, searchOpts PRSearchOptions) (PRSearchResults, *Rate
 	}
 
 	if len(searchOpts.Repos) > 0 {
-		return searchMultipleRepos(token, searchOpts)
+		return searchMultipleRepos(ctx, token, searchOpts)
 	}
 
 	queryString, err := buildSearchQuery(opts, searchOpts, githubAPIBase())
@@ -356,7 +360,7 @@ func SearchPRs(opts Options, searchOpts PRSearchOptions) (PRSearchResults, *Rate
 		return nil, nil, err
 	}
 
-	items, rl, err := executeSearch(token, queryString, searchOpts)
+	items, rl, err := executeSearch(ctx, token, queryString, searchOpts)
 	if err != nil {
 		return nil, rl, err
 	}
@@ -377,7 +381,7 @@ func SearchPRs(opts Options, searchOpts PRSearchOptions) (PRSearchResults, *Rate
 // GitHub's search API accepts any number of repo qualifiers; to stay within
 // practical URL/query length limits we chunk into batches of maxReposPerQuery.
 // Per-repo result limit is enforced client-side since `first:` is shared.
-func searchMultipleRepos(token string, searchOpts PRSearchOptions) (PRSearchResults, *RateLimit, error) {
+func searchMultipleRepos(ctx context.Context, token string, searchOpts PRSearchOptions) (PRSearchResults, *RateLimit, error) {
 	const maxReposPerQuery = 20
 	var all PRSearchResults
 	var lastRL *RateLimit
@@ -393,15 +397,14 @@ func searchMultipleRepos(token string, searchOpts PRSearchOptions) (PRSearchResu
 		}
 		chunkOpts.Limit = min(100, baseLimit*len(chunk))
 
-		items, rl, err := executeSearch(token, queryString, chunkOpts)
-		if err != nil {
-			logger.Warnf("failed to search repos %v: %v", chunk, err)
-			continue
-		}
-		all = append(all, items...)
+		items, rl, err := executeSearch(ctx, token, queryString, chunkOpts)
 		if rl != nil {
 			lastRL = rl
 		}
+		if err != nil {
+			return nil, lastRL, fmt.Errorf("search pull requests in %v: %w", chunk, err)
+		}
+		all = append(all, items...)
 	}
 	return all, lastRL, nil
 }
@@ -418,7 +421,7 @@ func chunkRepos(repos []string, size int) [][]string {
 	return chunks
 }
 
-func executeSearch(token, queryString string, searchOpts PRSearchOptions) (PRSearchResults, *RateLimit, error) {
+func executeSearch(ctx context.Context, token, queryString string, searchOpts PRSearchOptions) (PRSearchResults, *RateLimit, error) {
 	limit := searchOpts.Limit
 	if limit <= 0 || limit > 100 {
 		limit = 50
@@ -430,7 +433,7 @@ func executeSearch(token, queryString string, searchOpts PRSearchOptions) (PRSea
 	}
 
 	logger.Tracef("searching PRs via GraphQL: %s", queryString)
-	respBody, rl, err := postGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindSearch, query, map[string]any{
+	respBody, rl, err := postGraphQL(ctx, token, graphqlEndpoint(), activity.KindSearch, query, map[string]any{
 		"query": queryString,
 		"first": limit,
 	})

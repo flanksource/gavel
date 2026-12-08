@@ -54,7 +54,7 @@ func TestServerIndexesPRsUnderItsOrg(t *testing.T) {
 	db, store, org := openOrgDB(t)
 	other := &Server{githubCache: store, knownBots: map[string]struct{}{}}
 	other.SetOrg(org, db)
-	require.NoError(t, other.SetResults(github.PRSearchResults{{
+	require.NoError(t, other.SetResults(t.Context(), github.PRSearchResults{{
 		Repo: "acme/app", Number: 1, URL: "https://github.com/acme/app/pull/1", Title: "Fix", UpdatedAt: time.Now(),
 	}}, false))
 
@@ -74,7 +74,7 @@ func TestServerIndexesPRsInTheCacheItsGitHubOptionsName(t *testing.T) {
 	t.Setenv(database.EnvDSN, "")
 	srv := NewServer(gavelctx.New(t.Context()), time.Minute, github.Options{Cache: store.ForOrg(org)}, SearchConfig{})
 	srv.SetOrg(org, db)
-	require.NoError(t, srv.SetResults(github.PRSearchResults{{
+	require.NoError(t, srv.SetResults(t.Context(), github.PRSearchResults{{
 		Repo: "acme/app", Number: 1, URL: "https://github.com/acme/app/pull/1", Title: "Fix", UpdatedAt: time.Now(),
 	}}, false))
 
@@ -93,7 +93,7 @@ func TestServerServesRepoFaviconsFromTheCacheItsGitHubOptionsName(t *testing.T) 
 		Homepage: "https://acme.example", Data: []byte("icon"), MimeType: "image/png", FetchedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour),
 	}).Error)
 	srv := NewServer(gavelctx.New(t.Context()), time.Minute, github.Options{Cache: store.ForOrg(org)}, SearchConfig{})
-	srv.publishResults(github.PRSearchResults{{Repo: "acme/app", Number: 1, RepoHomepageURL: "https://acme.example"}})
+	srv.publishResults(github.PRSearchResults{{Repo: "acme/app", Number: 1, RepoHomepageURL: "https://acme.example"}}, false)
 
 	response := httptest.NewRecorder()
 	srv.handleRepoFavicon(response, httptest.NewRequest(http.MethodGet, "/api/repos/favicon?homepage=https://acme.example", nil))

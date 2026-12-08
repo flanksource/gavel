@@ -208,6 +208,7 @@ export interface PRSyncStatus {
 
 export interface PRInfo {
   provider?: string;
+  updatedAt?: string;
   headRefOid?: string;
   mergeStateStatus?: string;
   mergeReadiness?: { state: string; reasons?: string[] };
@@ -358,6 +359,7 @@ export interface GavelResultsSummary {
 }
 
 export interface PRDetail {
+  fetchedAt?: string;
   pr?: PRInfo;
   runs?: Record<string, WorkflowRun>;
   // runsError says which workflow runs could not be loaded.
@@ -473,6 +475,8 @@ export interface HealthStatus {
   overall: Severity;
   database: ComponentStatus;
   github: ComponentStatus;
+  prPolling?: ComponentStatus;
+  logOutput?: ComponentStatus;
   checkedAt: string;
 }
 

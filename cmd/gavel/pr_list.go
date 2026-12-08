@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -333,7 +334,12 @@ func localHiddenOrgs(ctx context.Context) ([]string, error) {
 	return filter.Values, nil
 }
 
-func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
+func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) (runErr error) {
+	logOutput, err := startDashboardLogOutput()
+	if err != nil {
+		return err
+	}
+	defer func() { runErr = errors.Join(runErr, logOutput.close()) }()
 	ghOpts, searchOpts, err := buildPRSearchOpts(opts)
 	if err != nil {
 		return err
@@ -342,6 +348,9 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 	interval, err := time.ParseDuration(opts.Interval)
 	if err != nil {
 		return fmt.Errorf("invalid interval %q: %w", opts.Interval, err)
+	}
+	if interval <= 0 {
+		return fmt.Errorf("poll interval must be positive: %s", opts.Interval)
 	}
 	stopTelltale, err := telemetry.StartTelltale(true, version)
 	if err != nil {
@@ -401,6 +410,7 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 		Org:     searchOpts.Org,
 		Project: saved.Project,
 	})
+	srv.SetLogOutputStatus(logOutput.status)
 	blobs, err := verify.OpenGlobalStorage(ctx)
 	if err != nil {
 		return err
@@ -446,7 +456,7 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 		return results, err
 	}
 
-	searchFn := func(since time.Time) (github.PRSearchResults, *github.RateLimit, error) {
+	searchFn := func(ctx context.Context, since time.Time) (github.PRSearchResults, *github.RateLimit, error) {
 		cfg := srv.GetConfig()
 		so := searchOpts
 		if !since.IsZero() {

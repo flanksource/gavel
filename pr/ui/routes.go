@@ -9,7 +9,6 @@ import (
 
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
-	"github.com/flanksource/clicky/formatters"
 	_ "github.com/flanksource/clicky/formatters/html"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/pr/model"
@@ -486,15 +485,4 @@ func toSet(values []string) map[string]bool {
 		set[v] = true
 	}
 	return set
-}
-
-func writeExportResponse(w http.ResponseWriter, _ *http.Request, report *exportReport, format string) {
-	manager := formatters.NewFormatManager()
-	output, err := manager.FormatWithOptions(formatters.FormatOptions{Format: format}, report)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to format export: %v", err), http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", clicky.FormatToContentType(format))
-	_, _ = w.Write([]byte(output))
 }

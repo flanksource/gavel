@@ -143,7 +143,7 @@ func TestTheDashboardServesAnAzurePullRequestsDetailThroughItsRemote(t *testing.
 	s := NewServer(gavelctx.New(t.Context()), 0, github.Options{}, SearchConfig{})
 	listed := github.PRListItem{Provider: types.PRProviderAzure, Repo: "acme/Platform/rules", Number: 9,
 		URL: server.URL + "/acme/Platform/_git/rules/pullrequest/9"}
-	s.publishResults(github.PRSearchResults{listed})
+	s.publishResults(github.PRSearchResults{listed}, false)
 
 	detail := s.fetchPRDetail(t.Context(), "acme/Platform/rules", 9, prDetailFetch{})
 	assert.Equal(t, "this dashboard has no connection to read azure pull request acme/Platform/rules#9 through", detail.Error)
@@ -193,7 +193,7 @@ func TestTheDashboardMergesAnAzurePullRequestThroughItsRemote(t *testing.T) {
 	t.Cleanup(server.Close)
 	s := NewServer(gavelctx.New(t.Context()), 0, github.Options{}, SearchConfig{})
 	prURL := server.URL + "/acme/Platform/_git/rules/pullrequest/9"
-	s.publishResults(github.PRSearchResults{{Provider: types.PRProviderAzure, Repo: "acme/Platform/rules", Number: 9, URL: prURL}})
+	s.publishResults(github.PRSearchResults{{Provider: types.PRProviderAzure, Repo: "acme/Platform/rules", Number: 9, URL: prURL}}, false)
 	s.SetPRRemote(func(context.Context, github.PRListItem) (*git.Repository, error) { return azureRemote(t, server), nil })
 
 	recorder := httptest.NewRecorder()
@@ -236,7 +236,7 @@ func TestTheDashboardApprovesAnAzurePullRequestAsItsConnection(t *testing.T) {
 	t.Cleanup(server.Close)
 	s := NewServer(gavelctx.New(t.Context()), 0, github.Options{}, SearchConfig{})
 	s.publishResults(github.PRSearchResults{{Provider: types.PRProviderAzure, Repo: "acme/Platform/rules", Number: 9,
-		URL: server.URL + "/acme/Platform/_git/rules/pullrequest/9"}})
+		URL: server.URL + "/acme/Platform/_git/rules/pullrequest/9"}}, false)
 	s.SetPRRemote(func(context.Context, github.PRListItem) (*git.Repository, error) { return azureRemote(t, server), nil })
 
 	recorder := httptest.NewRecorder()
@@ -345,7 +345,7 @@ func TestTheDashboardMergesAGitLabMergeRequestThroughItsRemote(t *testing.T) {
 	require.NoError(t, err)
 	s := NewServer(gavelctx.New(t.Context()), 0, github.Options{}, SearchConfig{})
 	mrURL := server.URL + "/acme/api/-/merge_requests/5"
-	s.publishResults(github.PRSearchResults{{Provider: types.PRProviderGitLab, Repo: "acme/api", Number: 5, URL: mrURL}})
+	s.publishResults(github.PRSearchResults{{Provider: types.PRProviderGitLab, Repo: "acme/api", Number: 5, URL: mrURL}}, false)
 	s.SetPRRemote(func(context.Context, github.PRListItem) (*git.Repository, error) { return remote, nil })
 
 	recorder := httptest.NewRecorder()

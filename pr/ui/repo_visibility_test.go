@@ -74,7 +74,7 @@ func TestAHostedMembersPRListLeavesOutWhatTheyHide(t *testing.T) {
 		{Provider: types.PRProviderGitLab, Repo: "platform/sub/svc", Number: 3, URL: "https://gitlab.example.com/platform/sub/svc/-/merge_requests/3"},
 		{Provider: types.PRProviderAzure, Repo: "acme/Platform/rules", Number: 4, URL: "https://dev.azure.com/acme/Platform/_git/rules/pullrequest/4"},
 		{Repo: "globex/app", Number: 5, URL: "https://github.com/globex/app/pull/5"},
-	})
+	}, false)
 	base := serveActingAs(t, srv, org)
 	call := func(user uuid.UUID, method, path string, body any) string {
 		t.Helper()

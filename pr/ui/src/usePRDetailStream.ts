@@ -12,9 +12,10 @@ export interface PRDetailStreamState {
   refresh: () => void;
 }
 
-export function usePRDetailStream(pr: PRItem | null): PRDetailStreamState {
+export function usePRDetailStream(pr: PRItem | null, { listUpdatedAt, revalidateMs }: { listUpdatedAt?: string; revalidateMs?: number } = {}): PRDetailStreamState {
   const queryClient = useQueryClient();
   const streamRef = useRef<EventSourceLike | null>(null);
+  const lastListRefresh = useRef('');
   const [loading, setLoading] = useState(false);
   // forced names the PR + revision a refresh asked to re-fetch, so that
   // stream bypasses the server's detail cache while opening a PR still serves
@@ -27,6 +28,10 @@ export function usePRDetailStream(pr: PRItem | null): PRDetailStreamState {
     // An open job log may still be growing.
     void queryClient.invalidateQueries({ queryKey: jobLogsKey(pr?.repo ?? '') });
   }, [pr?.repo, queryClient, streamKey]);
+  const revalidate = useCallback(() => {
+    if (streamRef.current || document.hidden) return;
+    setRequest(current => ({ revision: current.revision + 1, forced: '' }));
+  }, []);
   const detailKey = queryKeys.prDetail(pr?.repo ?? '', pr?.number ?? 0);
   const detailQuery = useQuery<PRDetail>({
     queryKey: detailKey,
@@ -54,6 +59,7 @@ export function usePRDetailStream(pr: PRItem | null): PRDetailStreamState {
     };
 
     const onPR = (event: Event) => {
+      if (streamRef.current !== stream) return;
       try {
         const data = frame((event as MessageEvent<string>).data);
         if (!data.pr || typeof data.pr !== 'object') throw new Error('invalid PR frame');
@@ -65,12 +71,14 @@ export function usePRDetailStream(pr: PRItem | null): PRDetailStreamState {
           error: undefined,
           pr: data.pr as PRInfo | undefined,
           comments: (data.comments ?? []) as PRComment[],
+          ...(typeof data.fetchedAt === 'string' ? { fetchedAt: data.fetchedAt } : {}),
         }));
       } catch {
         failFrame(queryClient, key, 'Pull request detail stream received an invalid PR update.');
       }
     };
     const onRuns = (event: Event) => {
+      if (streamRef.current !== stream) return;
       try {
         const data = frame((event as MessageEvent<string>).data);
         if (!data.runs || typeof data.runs !== 'object' || Array.isArray(data.runs)) throw new Error('invalid runs frame');
@@ -84,6 +92,7 @@ export function usePRDetailStream(pr: PRItem | null): PRDetailStreamState {
       }
     };
     const onGavel = (event: Event) => {
+      if (streamRef.current !== stream) return;
       try {
         const data = frame((event as MessageEvent<string>).data);
         if (!Array.isArray(data.gavelResults)) throw new Error('invalid Gavel frame');
@@ -96,6 +105,7 @@ export function usePRDetailStream(pr: PRItem | null): PRDetailStreamState {
       }
     };
     const onErrorFrame = (event: Event) => {
+      if (streamRef.current !== stream) return;
       const messageEvent = event as MessageEvent<string>;
       if (!messageEvent.data) return;
       try {
@@ -133,6 +143,44 @@ export function usePRDetailStream(pr: PRItem | null): PRDetailStreamState {
       streamRef.current = null;
     };
   }, [forced, pr?.number, pr?.repo, queryClient, revision]);
+
+  const repo = pr?.repo;
+  const number = pr?.number;
+  const refreshListRevision = useCallback(() => {
+    if (loading || streamRef.current || document.hidden || repo === undefined || number === undefined || !listUpdatedAt) return false;
+    const requested = `${streamKey}@${listUpdatedAt}`;
+    if (lastListRefresh.current === requested) return false;
+    const loadedAt = queryClient.getQueryData<PRDetail>(queryKeys.prDetail(repo, number))?.pr?.updatedAt;
+    if (!loadedAt || !(Date.parse(listUpdatedAt) > Date.parse(loadedAt))) return false;
+    lastListRefresh.current = requested;
+    revalidate();
+    return true;
+  }, [listUpdatedAt, loading, number, queryClient, repo, revalidate, streamKey]);
+
+  useEffect(() => {
+    refreshListRevision();
+  }, [refreshListRevision]);
+
+  useEffect(() => {
+    if (loading || repo === undefined || number === undefined || !revalidateMs) return;
+    const key = queryKeys.prDetail(repo, number);
+    const cached = queryClient.getQueryData<PRDetail>(key);
+    const remaining = Date.parse(cached?.fetchedAt ?? '') + revalidateMs - Date.now();
+    const delay = !cached?.error && remaining > 0 ? Math.min(remaining, revalidateMs) : revalidateMs;
+    const onFocus = () => {
+      if (refreshListRevision()) return;
+      const fetchedAt = queryClient.getQueryData<PRDetail>(key)?.fetchedAt;
+      if (!fetchedAt || Date.now() - Date.parse(fetchedAt) >= revalidateMs) revalidate();
+    };
+    const timer = window.setTimeout(revalidate, delay);
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [loading, number, queryClient, refreshListRevision, repo, revalidate, revalidateMs]);
 
   return {
     detail: pr ? detailQuery.data ?? null : null,

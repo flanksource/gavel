@@ -63,8 +63,11 @@ type Server struct {
 	mu          sync.RWMutex
 	prs         github.PRSearchResults
 	fetchedAt   time.Time
+	pollAttempt time.Time
+	incremental bool
 	interval    time.Duration
 	err         error
+	indexErr    error
 	paused      bool
 	rateLimit   *github.RateLimit
 	updated     sse.Notifier
@@ -73,8 +76,10 @@ type Server struct {
 	ghOpts      github.Options
 	config      SearchConfig
 
-	detailCache  *DetailCache
-	detailSyncer *DetailSyncer
+	detailCache     *DetailCache
+	detailSyncer    *DetailSyncer
+	detailFlights   sync.Map
+	logOutputStatus func() ComponentStatus
 
 	// testRunSyncer scans registered workspaces' .gavel/run-*.json files into
 	// the DB cache that the Projects tree is served from. nil until wired by the
@@ -267,6 +272,8 @@ const noTokenMessage = "GitHub token not configured: set GITHUB_TOKEN or GH_TOKE
 type snapshot struct {
 	PRs         github.PRSearchResults `json:"prs"`
 	FetchedAt   time.Time              `json:"fetchedAt"`
+	PollAttempt *time.Time             `json:"pollAttempt,omitempty"`
+	IndexError  string                 `json:"indexError,omitempty"`
 	NextFetchIn int                    `json:"nextFetchIn"`
 	Incremental bool                   `json:"incremental"`
 	Paused      bool                   `json:"paused"`
@@ -504,22 +511,32 @@ func (s *Server) SetShowClosed(show bool) {
 // The dashboard is updated first, so a database failure costs the index, not the
 // live list; the failure is still returned for the poller to surface. A disabled
 // database is a no-op, as for every other cache write.
-func (s *Server) SetResults(prs github.PRSearchResults, incremental bool) error {
-	s.publishResults(prs)
+func (s *Server) SetResults(ctx context.Context, prs github.PRSearchResults, incremental bool) error {
+	if err := ctx.Err(); err != nil {
+		s.SetError(err)
+		return err
+	}
+	s.publishResults(prs, incremental)
 	rows := make([]cache.PullRequest, len(prs))
 	for i, pr := range prs {
 		rows[i] = prIndexRow(pr)
 	}
-	if err := s.cacheStore().UpsertPRs(rows); err != nil {
-		return fmt.Errorf("persist PR index: %w", err)
+	err := s.cacheStore().UpsertPRs(ctx, rows)
+	if err != nil {
+		err = fmt.Errorf("persist PR index: %w", err)
 	}
-	return nil
+	s.mu.Lock()
+	s.indexErr = err
+	s.mu.Unlock()
+	s.notify()
+	return err
 }
 
-func (s *Server) publishResults(prs github.PRSearchResults) {
+func (s *Server) publishResults(prs github.PRSearchResults, incremental bool) {
 	s.mu.Lock()
 	s.prs = prs
 	s.fetchedAt = time.Now()
+	s.incremental = incremental
 	s.err = nil
 	// Learn bot authors from whatever came back so subsequent fetches can
 	// exclude them at the source via a search-compatible `-author:` qualifier.
@@ -539,6 +556,13 @@ func (s *Server) publishResults(prs github.PRSearchResults) {
 		default:
 		}
 	}
+}
+
+func (s *Server) markPollAttempt(started time.Time) {
+	s.mu.Lock()
+	s.pollAttempt = started
+	s.mu.Unlock()
+	s.notify()
 }
 
 func (s *Server) Subscribe() chan github.PRSearchResults {
@@ -981,6 +1005,7 @@ func (s *Server) snapshotLocked() snapshot {
 	snap := snapshot{
 		PRs:           prs,
 		FetchedAt:     s.fetchedAt,
+		Incremental:   s.incremental,
 		NextFetchIn:   int(s.interval.Seconds()),
 		Paused:        s.paused,
 		Config:        config,
@@ -989,6 +1014,13 @@ func (s *Server) snapshotLocked() snapshot {
 		IncludeBots:   s.includeBots,
 		ShowClosed:    s.showClosed,
 		RateLimit:     s.rateLimit,
+	}
+	if !s.pollAttempt.IsZero() {
+		attempt := s.pollAttempt
+		snap.PollAttempt = &attempt
+	}
+	if s.indexErr != nil {
+		snap.IndexError = s.indexErr.Error()
 	}
 	if errors.Is(s.err, github.ErrNoToken) {
 		snap.Error, snap.ErrorKind = noTokenMessage, github.AuthStateNoToken

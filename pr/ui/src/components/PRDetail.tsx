@@ -258,6 +258,9 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
         <div className="mt-3 p-2 bg-red-50 border border-red-100 rounded text-xs text-red-700">
           <UiError className="mr-1" />
           {detail.error}
+          {detail.fetchedAt && (
+            <span className="ml-2">Last loaded <time dateTime={detail.fetchedAt}>{new Date(detail.fetchedAt).toLocaleTimeString()}</time></span>
+          )}
         </div>
       )}
 

@@ -42,6 +42,7 @@ func splitConnectionRepos(ctx context.Context, repos []string) (githubRepos []st
 // searchConfiguredPRs searches GitHub with so, then lists the pull requests of connectionRepos. A
 // search scoped to no GitHub repositories while it names connection ones searches no GitHub.
 func searchConfiguredPRs(ctx context.Context, ghOpts github.Options, so github.PRSearchOptions, connectionRepos []connectionRepo) (github.PRSearchResults, *github.RateLimit, error) {
+	ghOpts.Context = ctx
 	var results github.PRSearchResults
 	var rateLimit *github.RateLimit
 	if len(so.Repos) > 0 || len(connectionRepos) == 0 {

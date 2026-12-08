@@ -55,8 +55,8 @@ class FakeEventSource {
   }
 }
 
-function Probe({ selected }: { selected: PRItem | null }) {
-  const stream = usePRDetailStream(selected);
+function Probe({ selected, listUpdatedAt, revalidateMs }: { selected: PRItem | null; listUpdatedAt?: string; revalidateMs?: number }) {
+  const stream = usePRDetailStream(selected, { listUpdatedAt, revalidateMs });
   return (
     <>
       <div data-testid="detail" data-loading={stream.loading}>
@@ -75,6 +75,58 @@ afterEach(() => {
   FakeEventSource.instances = [];
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+describe('PR detail automatic refresh', () => {
+  it('refreshes a loaded panel when its list revision advances', () => {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    const client = new QueryClient();
+    const view = render(<Provider client={client}><Probe selected={firstPR} listUpdatedAt={firstPR.updatedAt} /></Provider>);
+    act(() => {
+      FakeEventSource.instances[0].emit('pr', { pr: { title: 'Loaded', updatedAt: firstPR.updatedAt }, comments: [{ id: 1 }] });
+      FakeEventSource.instances[0].emit('done', null);
+    });
+    view.rerender(<Provider client={client}><Probe selected={firstPR} listUpdatedAt="2026-08-02T10:00:00Z" /></Provider>);
+    expect(FakeEventSource.instances).toHaveLength(2);
+    expect(FakeEventSource.instances[1].url).toBe(FakeEventSource.instances[0].url);
+    expect(client.getQueryData(queryKeys.prDetail(firstPR.repo, firstPR.number))).toMatchObject({ comments: [{ id: 1 }] });
+  });
+
+  it('revalidates a list revision received while the previous detail stream is in flight', () => {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    const client = new QueryClient();
+    const view = render(<Provider client={client}><Probe selected={firstPR} listUpdatedAt={firstPR.updatedAt} /></Provider>);
+    const firstStream = FakeEventSource.instances[0];
+    act(() => firstStream.emit('pr', { pr: { title: 'Loaded', updatedAt: firstPR.updatedAt }, comments: [{ id: 1 }] }));
+    view.rerender(<Provider client={client}><Probe selected={firstPR} listUpdatedAt="2026-08-02T10:00:00Z" /></Provider>);
+    expect(FakeEventSource.instances).toHaveLength(1);
+    act(() => firstStream.emit('done', null));
+    expect(FakeEventSource.instances).toHaveLength(2);
+    act(() => FakeEventSource.instances[1].fail());
+    expect(FakeEventSource.instances).toHaveLength(2);
+  });
+
+  it('revalidates on the age interval without stacking requests or retaining a timer after closing', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('EventSource', FakeEventSource);
+    const client = new QueryClient();
+    const interval = 30_000;
+    const view = render(<Provider client={client}><Probe selected={firstPR} revalidateMs={interval} /></Provider>);
+    act(() => vi.advanceTimersByTime(interval / 2));
+    act(() => {
+      FakeEventSource.instances[0].emit('pr', { pr: { title: 'Loaded' }, fetchedAt: new Date().toISOString(), comments: [{ id: 1 }] });
+      FakeEventSource.instances[0].emit('done', null);
+    });
+    act(() => vi.advanceTimersByTime(interval));
+    expect(FakeEventSource.instances).toHaveLength(2);
+    act(() => vi.advanceTimersByTime(interval));
+    expect(FakeEventSource.instances).toHaveLength(2);
+    view.unmount();
+    act(() => vi.advanceTimersByTime(interval));
+    expect(FakeEventSource.instances).toHaveLength(2);
+    expect(FakeEventSource.instances[1].close).toHaveBeenCalledOnce();
+  });
 });
 
 describe('usePRDetailStream', () => {

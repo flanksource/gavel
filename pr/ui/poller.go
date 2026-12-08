@@ -10,16 +10,19 @@ import (
 )
 
 type Poller struct {
-	srv         *Server
-	searchFn    func(since time.Time) (github.PRSearchResults, *github.RateLimit, error)
-	interval    time.Duration
-	fullRefresh time.Duration
-	known       map[string]github.PRListItem
-	lastFetch   time.Time
-	lastFull    time.Time
+	srv              *Server
+	searchFn         PRSearch
+	interval         time.Duration
+	fullRefresh      time.Duration
+	known            map[string]github.PRListItem
+	lastFetch        time.Time
+	lastFull         time.Time
+	rateLimitedUntil time.Time
 }
 
-func NewPoller(srv *Server, searchFn func(since time.Time) (github.PRSearchResults, *github.RateLimit, error), interval time.Duration) *Poller {
+type PRSearch func(ctx context.Context, since time.Time) (github.PRSearchResults, *github.RateLimit, error)
+
+func NewPoller(srv *Server, searchFn PRSearch, interval time.Duration) *Poller {
 	return &Poller{
 		srv:         srv,
 		searchFn:    searchFn,
@@ -38,9 +41,9 @@ func (p *Poller) Start(ctx context.Context) {
 	go p.Run(ctx)
 }
 
-// Run polls until ctx ends. A fetch in flight when ctx ends finishes first.
+// Run polls until ctx ends.
 func (p *Poller) Run(ctx context.Context) {
-	p.fetchFull()
+	p.fetch(ctx, true)
 
 	ticker := time.NewTicker(p.interval)
 	defer ticker.Stop()
@@ -50,67 +53,53 @@ func (p *Poller) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-p.srv.RefreshCh():
-			p.fetchFull()
+			p.fetch(ctx, true)
 		case <-ticker.C:
 			if p.srv.IsPaused() {
 				continue
 			}
-			if time.Since(p.lastFull) >= p.fullRefresh {
-				p.fetchFull()
-			} else {
-				p.fetchIncremental()
-			}
+			p.fetch(ctx, time.Since(p.lastFull) >= p.fullRefresh)
 		}
 	}
 }
 
-func (p *Poller) fetchFull() {
-	logger.Debugf("pr poller: full fetch")
-	results, rl, err := p.searchFn(time.Time{})
-	p.srv.SetRateLimit(rl)
-	if err != nil {
-		logger.Warnf("pr poller: full fetch failed: %v", err)
-		p.srv.SetError(err)
+func (p *Poller) fetch(parent context.Context, full bool) {
+	started := time.Now()
+	if started.Before(p.rateLimitedUntil) {
 		return
 	}
-
-	p.known = make(map[string]github.PRListItem, len(results))
+	ctx, cancel := context.WithTimeout(parent, min(p.interval, 30*time.Second))
+	defer cancel()
+	p.srv.markPollAttempt(started)
+	var since time.Time
+	if !full {
+		since = p.lastFetch.Add(-30 * time.Second)
+	}
+	results, rl, err := p.searchFn(ctx, since)
+	p.srv.SetRateLimit(rl)
+	if rl != nil && rl.Limit > 0 && rl.Remaining == 0 {
+		p.rateLimitedUntil = time.Unix(rl.Reset, 0)
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		p.srv.SetError(err)
+		logger.Warnf("pr poller: %v", err)
+		return
+	}
+	if full {
+		p.known = make(map[string]github.PRListItem, len(results))
+		p.lastFull = started
+	}
 	for _, item := range results {
 		p.known[prKey(item)] = item
 	}
-	p.lastFetch = time.Now()
-	p.lastFull = time.Now()
-	p.publish(false)
+	p.lastFetch = started
+	err = p.srv.SetResults(ctx, p.knownAsList(), !full)
 	p.srv.notifyDetailSyncer()
-}
-
-func (p *Poller) fetchIncremental() {
-	since := p.lastFetch.Add(-30 * time.Second)
-	logger.Debugf("pr poller: incremental fetch since %s", since.Format(time.RFC3339))
-
-	results, rl, err := p.searchFn(since)
-	p.srv.SetRateLimit(rl)
 	if err != nil {
-		logger.Warnf("pr poller: incremental fetch failed: %v", err)
-		p.srv.SetError(err)
-		return
-	}
-
-	for _, item := range results {
-		p.known[prKey(item)] = item
-	}
-	p.lastFetch = time.Now()
-	p.publish(true)
-	p.srv.notifyDetailSyncer()
-}
-
-// publish hands the known PRs to the server. A PR index that could not be
-// persisted is reported as the dashboard's error, so it is seen rather than
-// only logged; the live list itself was already published.
-func (p *Poller) publish(incremental bool) {
-	if err := p.srv.SetResults(p.knownAsList(), incremental); err != nil {
-		logger.Errorf("pr poller: %v", err)
-		p.srv.SetError(err)
+		logger.Warnf("pr poller: %v", err)
 	}
 }
 
