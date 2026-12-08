@@ -386,6 +386,7 @@ jobs:
     if: needs.tag.outputs.created == 'true'
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       packages: write
     outputs:
       digest: ${{ steps.publish.outputs.digest }}
@@ -441,7 +442,8 @@ jobs:
     needs: [tag, publish-remote-runner]
     if: needs.tag.outputs.created == 'true'
     runs-on: ubuntu-latest
-    permissions: {}
+    permissions:
+      contents: read
     env:
       DOCKERHUB_RUNNER_IMAGE: docker.io/flanksource/gavel-runner
     steps:
@@ -473,6 +475,7 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.DOCKERHUB_RUNNER_IMAGE }}
+          flavor: latest=false
           tags: |
             type=raw,value=${{ needs.tag.outputs.tag }}
             type=raw,value=latest
