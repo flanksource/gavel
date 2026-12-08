@@ -18,6 +18,22 @@ git remote add gavel ssh://localhost:2222/myproject
 git push gavel HEAD:main
 ```
 
+### Run the Docker Hub image
+
+Gavel releases publish [`flanksource/gavel-runner`](https://hub.docker.com/r/flanksource/gavel-runner/tags) for Linux amd64 and arm64. The image includes the release's Gavel executable and the toolchains used to prepare remote jobs. Use the tag matching your Gavel client to pin the runner version.
+
+Save your clients' public keys in an `authorized_keys` file readable by the container's UID 1000. Use a named volume for the runner's SSH host key, cached repositories, and toolchain caches.
+
+```bash
+docker run --init --detach --name gavel-runner --publish 2222:2222 \
+  --mount type=volume,source=gavel-runner-state,target=/home/gavel \
+  --mount "type=bind,source=$PWD/authorized_keys,target=/run/gavel/authorized_keys,readonly" \
+  flanksource/gavel-runner:latest
+docker exec gavel-runner gavel ssh host-key
+```
+
+Add the printed host key to the client's `~/.ssh/known_hosts` with the prefix `[runner-host]:2222`. For HTTP-only operation, pass the `ssh serve --no-ssh` arguments shown below, listen on `0.0.0.0:8022` within the container, and mount the bearer-token file where `--http-token-file` points.
+
 ### Steer a push with push options
 
 Push options choose what a push runs. Each one mirrors a field of a remote job and may be repeated, one value per option. Without any, a push runs `gavel test` and then `gavel lint`. An unknown `gavel.*` option, a repeated single-valued one, or a selector for a kind the push does not run rejects the push before it lands.
