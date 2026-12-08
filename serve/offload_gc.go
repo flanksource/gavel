@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ const (
 	offloadGCInterval   = 24 * time.Hour
 	offloadRefLifetime  = 48 * time.Hour
 	offloadBaseLifetime = 14 * 24 * time.Hour
+	offloadGCStateFile  = "gavel-offload-gc.json"
 )
 
 type offloadGCState struct {
@@ -83,10 +85,14 @@ func releaseOffloadRepo(lock *flock.Flock) {
 }
 
 func collectOffloadRefs(ctx context.Context, repo string, now time.Time, maxBytes int64) error {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	bare := &commonsgit.Bare{Dir: repo}
-	path := filepath.Join(repo, "gavel-offload-gc.json")
 	var previous offloadGCState
-	data, err := os.ReadFile(path)
+	data, err := root.ReadFile(offloadGCStateFile)
 	switch {
 	case err == nil:
 		if err := json.Unmarshal(data, &previous); err != nil {
@@ -128,7 +134,7 @@ func collectOffloadRefs(ctx context.Context, repo string, now time.Time, maxByte
 		plan.expired = append(plan.expired, victims...)
 		gc.PruneBefore = now.Add(-offloadMinimumAge)
 	}
-	if err := expireOffloadRefs(ctx, bare, plan.expired, &state); err != nil {
+	if err := expireOffloadRefs(ctx, root, plan.expired, &state); err != nil {
 		return err
 	}
 	if err := bare.GC(ctx, gc); err != nil {
@@ -143,7 +149,7 @@ func collectOffloadRefs(ctx context.Context, repo string, now time.Time, maxByte
 			logger.Warnf("offload cache in %s: Git GC left %d bytes (started at %d, target %d)", repo, remaining, used, policy.targetBytes)
 		}
 	}
-	return writeOffloadGCState(repo, path, state)
+	return writeOffloadGCState(root, state)
 }
 
 func planOffloadRefs(refs []commonsgit.BareRef, previous offloadGCState, state *offloadGCState, policy offloadGCPolicy) offloadRefPlan {
@@ -194,7 +200,7 @@ func (p *offloadRefPlan) add(ref offloadRef, policy offloadGCPolicy, protected, 
 	}
 }
 
-func expireOffloadRefs(ctx context.Context, bare *commonsgit.Bare, expired []offloadRef, state *offloadGCState) error {
+func expireOffloadRefs(ctx context.Context, root *os.Root, expired []offloadRef, state *offloadGCState) error {
 	if len(expired) == 0 {
 		return nil
 	}
@@ -202,13 +208,13 @@ func expireOffloadRefs(ctx context.Context, bare *commonsgit.Bare, expired []off
 	for i, ref := range expired {
 		deletes[i] = commonsgit.BareRef{Name: ref.name, SHA: ref.sha}
 	}
-	if err := bare.DeleteRefs(ctx, deletes); err != nil {
+	if err := (&commonsgit.Bare{Dir: root.Name()}).DeleteRefs(ctx, deletes); err != nil {
 		return fmt.Errorf("expire offload refs: %w", err)
 	}
 	for _, ref := range expired {
 		delete(state.Ephemeral, ref.name)
 		if strings.HasPrefix(ref.name, remote.OffloadRefPrefix) {
-			if err := os.Remove(offloadEnvPath(bare.Dir, ref.name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err := root.Remove(offloadEnvPath(".", ref.name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return fmt.Errorf("remove expired %s environment: %w", ref.name, err)
 			}
 		}
@@ -237,13 +243,14 @@ func ephemeralOffloadRef(ref string) bool {
 	return ok && httpRunID.MatchString(id)
 }
 
-func writeOffloadGCState(repo, path string, state offloadGCState) error {
-	file, err := os.CreateTemp(repo, ".gavel-offload-gc-*")
+func writeOffloadGCState(root *os.Root, state offloadGCState) error {
+	name := ".gavel-offload-gc-" + rand.Text()
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		if err := os.Remove(file.Name()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			logger.Warnf("remove temporary offload maintenance state: %v", err)
 		}
 	}()
@@ -251,5 +258,5 @@ func writeOffloadGCState(repo, path string, state offloadGCState) error {
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), path)
+	return root.Rename(name, offloadGCStateFile)
 }
