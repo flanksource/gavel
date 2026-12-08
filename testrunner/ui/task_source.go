@@ -65,9 +65,6 @@ func scopedTaskTest(snapshot task.TaskSnapshot, byID map[string]task.TaskSnapsho
 	if snapshot.Error == "" && snapshot.Description != "" {
 		node.Message = snapshot.Description
 	}
-	if snapshot.MaxValue > 0 {
-		node.Progress = &parsers.TestProgress{Phase: snapshot.Description, Done: snapshot.Progress, Total: snapshot.MaxValue}
-	}
 	var waiting []string
 	for _, id := range snapshot.DependencyIDs {
 		dependency, ok := byID[id]

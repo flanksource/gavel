@@ -171,7 +171,39 @@ var _ = Describe("gavel-run", func() {
 	)
 	canned := testui.Snapshot{Tests: []parsers.Test{{Name: "TestOffloaded", Package: "example.com/acme", Failed: true}}}
 
+	It("reuses the retained base pack only on the same push target", func() {
+		GinkgoT().Setenv("LC_ALL", "C")
+		f := newRunFixture()
+		f.serve(Options{RepoDir: GinkgoT().TempDir(), GavelPath: gavelPath, RunCommand: func(ctx context.Context, spec RunCommandSpec) (int, error) {
+			return newFakeChild(&canned, remoteExit).run(ctx, spec)
+		}})
+		gitRoot, sha := committedRepo(source)
+		var gitLog bytes.Buffer
+		options := remote.RunOptions{
+			Runner: f.runner(), Name: "local", ClientVersion: testVersion, GitRoot: gitRoot, Stderr: GinkgoWriter, GitOutput: &gitLog,
+			Job: remote.Job{Kind: remote.KindTest, SHA: sha, Base: &remote.SourceBase{SHA: sha, Main: sha}, Frameworks: []string{"go"}},
+		}
+		_, code, err := remote.Run(GinkgoT().Context(), options)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(code).To(Equal(remoteExit))
+		Expect(gitLog.String()).To(ContainSubstring("Writing objects:"))
+
+		gitLog.Reset()
+		_, code, err = remote.Run(GinkgoT().Context(), options)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(code).To(Equal(remoteExit))
+		Expect(gitLog.String()).NotTo(ContainSubstring("Writing objects:"))
+
+		gitLog.Reset()
+		options.Runner.URL = strings.TrimSuffix(options.Runner.URL, "/"+repoName) + "/another"
+		_, code, err = remote.Run(GinkgoT().Context(), options)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(code).To(Equal(remoteExit))
+		Expect(gitLog.String()).To(ContainSubstring("Writing objects:"))
+	})
+
 	It("downloads the result while the child still runs, stops it on shutdown and returns its exit code", func() {
+		GinkgoT().Setenv("LC_ALL", "C")
 		f := newRunFixture()
 		repoDir := GinkgoT().TempDir()
 		pipelineArtifacts := GinkgoT().TempDir()
@@ -183,20 +215,29 @@ var _ = Describe("gavel-run", func() {
 		failed := []byte(`{"tests":[{"name":"TestAdd","failed":true}]}`)
 
 		var uiURL, uiToken string
-		var stderr bytes.Buffer
+		var stderr, gitLog bytes.Buffer
+		var pushResults []error
 		childRunningAtResult := false
 		snapshot, exitCode, err := remote.Run(context.Background(), remote.RunOptions{
-			Runner: f.runner(), Name: "local", ClientVersion: testVersion, GitRoot: gitRoot, Stderr: &stderr,
-			Job: remote.Job{Kind: remote.KindTest, SHA: sha, Frameworks: []string{"go"}, Tags: []string{"integration"}, Timeout: "5m",
+			Runner: f.runner(), Name: "local", ClientVersion: testVersion, GitRoot: gitRoot, Stderr: &stderr, GitOutput: &gitLog,
+			Job: remote.Job{Kind: remote.KindTest, SHA: sha, Base: &remote.SourceBase{SHA: sha, Main: sha}, Frameworks: []string{"go"}, Tags: []string{"integration"}, Timeout: "5m",
 				Paths: []string{"pkg/sub"}, PassThrough: []string{"-run", "TestAdd"}, Focus: "TestA,dd", ExtraArgs: []string{"-race"}, Bench: ".", Failed: failed},
-			OnUI: func(url, token string) { uiURL, uiToken = url, token },
+			OnPhase: func(phase remote.Phase) {
+				if phase.Name == remote.PhaseRunning {
+					Expect(gitLog.String()).To(ContainSubstring("Writing objects:"))
+					Expect(pushResults).To(Equal([]error{nil}))
+				}
+			},
+			OnPushDone: func(err error) { pushResults = append(pushResults, err) },
+			OnUI:       func(url, token string) { uiURL, uiToken = url, token },
 			OnResult: func(got *testui.Snapshot) error {
 				Expect(got.Tests).To(Equal(canned.Tests))
 				childRunningAtResult = !isClosed(child.stopped)
 				return nil
 			},
 		})
-		Expect(err).NotTo(HaveOccurred(), "remote stderr: %s", stderr.String())
+		Expect(err).NotTo(HaveOccurred(), "Git output: %s\nremote stderr: %s", gitLog.String(), stderr.String())
+		Expect(stderr.String()).NotTo(ContainSubstring("Writing objects:"))
 		Expect(childRunningAtResult).To(BeTrue(), "the result arrives before the child is stopped")
 		Expect(exitCode).To(Equal(remoteExit))
 		Expect(snapshot.Tests).To(Equal(canned.Tests))
@@ -216,7 +257,8 @@ var _ = Describe("gavel-run", func() {
 		Expect(uiURL).To(HavePrefix("http://127.0.0.1:"))
 
 		bareRepo := filepath.Join(repoDir, repoName+".git")
-		Expect(strings.TrimSpace(gitIn(bareRepo, "for-each-ref", "refs/gavel"))).To(BeEmpty(), "offload ref must be deleted after the run")
+		Expect(strings.TrimSpace(gitIn(bareRepo, "for-each-ref", remote.OffloadRefPrefix))).To(BeEmpty(), "offload ref must be deleted after the run")
+		Expect(strings.Fields(gitIn(bareRepo, "for-each-ref", "--format=%(objectname)", remote.BaseRefPrefix+"main"))).To(Equal([]string{sha}))
 		Expect(filepath.Dir(spec.Dir)).NotTo(BeADirectory(), "run directory must be removed after the run")
 		Expect(os.ReadDir(pipelineArtifacts)).To(BeEmpty(), "an offload push must not run the push pipeline")
 	})

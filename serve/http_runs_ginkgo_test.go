@@ -153,7 +153,8 @@ var _ = Describe("HTTPS push run serving", func() {
 		Expect(replay.Status.Traces.Process).NotTo(BeNil())
 	}, SpecTimeout(time.Minute))
 
-	It("executes a private HTTPS push with Git tag following enabled and removes its temporary ref", func(ctx SpecContext) {
+	It("runs a private HTTPS lint push with tag following enabled and removes only its temporary ref", func(ctx SpecContext) {
+		GinkgoT().Setenv("LC_ALL", "C")
 		gate := filepath.Join(GinkgoT().TempDir(), "finish")
 		Expect(os.WriteFile(gate, []byte("done"), 0o600)).To(Succeed())
 		GinkgoT().Setenv("GAVEL_TEST_HTTPS_CHILD", "1")
@@ -167,20 +168,38 @@ var _ = Describe("HTTPS push run serving", func() {
 		GinkgoT().Setenv("GIT_CONFIG_VALUE_0", cert)
 		GinkgoT().Setenv("GIT_CONFIG_KEY_1", "http.extraHeader")
 		GinkgoT().Setenv("GIT_CONFIG_VALUE_1", "Authorization: Bearer "+httpTestToken)
-		var announced string
+		var announced, runToken string
+		var gitLog strings.Builder
+		var sawProgressWhilePushing bool
+		var pushResults []error
 		snapshot, code, err := remote.Run(ctx, remote.RunOptions{ClientVersion: testVersion, Name: "builder", GitRoot: clientDir,
-			Runner: verify.RemoteRunner{URL: tls.URL + "/project.git"}, Stderr: GinkgoWriter, HTTPClient: tls.Client(),
-			Job:  remote.Job{Kind: remote.KindLint, SHA: sha, Linters: []string{"yaml"}},
-			OnUI: func(base, _ string) { announced = base },
+			Runner: verify.RemoteRunner{URL: tls.URL + "/project.git"}, Stderr: &gitLog, HTTPClient: tls.Client(),
+			Job: remote.Job{Kind: remote.KindLint, SHA: sha, Base: &remote.SourceBase{SHA: sha, Main: sha}, Linters: []string{"yaml"}},
+			OnUI: func(base, token string) {
+				announced, runToken = base, token
+				sawProgressWhilePushing = len(pushResults) == 0 && strings.Contains(gitLog.String(), "Writing objects:")
+			},
+			OnPushDone: func(err error) { pushResults = append(pushResults, err) },
+			OnResult: func(*testui.Snapshot) error {
+				Expect(pushResults).To(Equal([]error{nil}))
+				return nil
+			},
 		})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(code).To(BeZero())
+		Expect(err).NotTo(HaveOccurred(), "%s", gitLog.String())
+		Expect(code).To(BeZero(), "%s", gitLog.String())
+		Expect(sawProgressWhilePushing).To(BeTrue(), "%s", gitLog.String())
+		Expect(gitLog.String()).NotTo(ContainSubstring("remote: gavel-run "))
+		Expect(gitLog.String()).NotTo(ContainSubstring("remote: gavel-result "))
+		Expect(runToken).NotTo(BeEmpty())
+		Expect(gitLog.String()).NotTo(ContainSubstring(runToken))
 		Expect(announced).To(HavePrefix(tls.URL + remote.HTTPRunPrefix))
 		Expect(snapshot.Metadata.Kind).To(Equal(remote.KindLint))
-		refs := exec.CommandContext(ctx, "git", "--git-dir", filepath.Join(opts.RepoDir, "project.git"), "for-each-ref", "--format=%(refname)")
+		bareRepo := filepath.Join(opts.RepoDir, "project.git")
+		refs := exec.CommandContext(ctx, "git", "--git-dir", bareRepo, "for-each-ref", "--format=%(refname)", remote.HTTPSRunRefPrefix)
 		left, err := refs.Output()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(left)).To(BeEmpty())
+		Expect(strings.Fields(gitIn(bareRepo, "for-each-ref", "--format=%(objectname)", remote.BaseRefPrefix+"main"))).To(Equal([]string{sha}))
 	}, SpecTimeout(time.Minute))
 
 	DescribeTable("keeps child diagnostics separate from control records and persists the finalized result",

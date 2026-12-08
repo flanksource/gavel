@@ -29,7 +29,9 @@ type Options struct {
 	Port        int
 	HostKeyPath string
 	RepoDir     string
-	HookWriter  func(bareRepo string, shim HookShim) error
+	// RepoCacheMaxBytes sets the Git object cache target of each offload repository. Zero uses age-based cleanup.
+	RepoCacheMaxBytes int64
+	HookWriter        func(bareRepo string, shim HookShim) error
 	// Authorizer, when set, decides which keys and repositories a push may use, and
 	// pushes are received without running any hook. nil is local mode, where
 	// AuthorizedKeys or InsecureAcceptAnyKey decides which keys may connect.
@@ -70,6 +72,9 @@ type Server struct {
 }
 
 func NewServer(opts Options) (*Server, error) {
+	if opts.RepoCacheMaxBytes < 0 {
+		return nil, errors.New("repository cache max size cannot be negative")
+	}
 	if opts.RepoDir == "" {
 		home, _ := os.UserHomeDir()
 		opts.RepoDir = filepath.Join(home, ".gavel", "repos")
@@ -268,7 +273,7 @@ func (s *Server) handleSession(sess ssh.Session) {
 	case s.opts.Authorizer != nil:
 		exitCode = s.receiveAuthorized(sess, repoPath)
 	default:
-		exitCode = HandleGitReceive(sess, repoPath, s.opts.RepoDir, s.hookOptions())
+		exitCode = HandleGitReceive(sess, repoPath, s.opts, s.hookOptions())
 	}
 	logger.V(1).Infof("%s for %s completed with exit code %d", cmd[0], repoPath, exitCode)
 	sess.Exit(exitCode) //nolint:errcheck

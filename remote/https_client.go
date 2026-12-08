@@ -65,15 +65,17 @@ type httpsPushOutput struct {
 	err    error
 }
 
-func (p *httpsPushOutput) run(ctx context.Context, commit string) error {
+func (p *httpsPushOutput) run(ctx context.Context, commit string) (pushErr error) {
 	env, err := pushEnvOption(os.Environ(), p.opts.Env)
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "git", "push", "--no-verify", "--no-follow-tags", "--", p.opts.Runner.URL, commit+":"+p.ref)
+	cmd := exec.CommandContext(ctx, "git", "push", "--progress", "--no-verify", "--no-follow-tags", "--", p.opts.Runner.URL, commit+":"+p.ref)
 	lines := &LineWriter{Emit: p.line}
-	cmd.Dir, cmd.Env, cmd.Stderr = p.opts.GitRoot, env, lines
+	cmd.Dir, cmd.Env = p.opts.GitRoot, append(env, "LC_ALL=C")
+	cmd.Stdout, cmd.Stderr = lines, lines
 	p.opts.phase(PhasePush, "")
+	defer func() { p.opts.finishPush(pushErr) }()
 	err = cmd.Run()
 	lines.Flush()
 	if err != nil || p.err != nil {
@@ -103,7 +105,9 @@ func (p *httpsPushOutput) line(line string) {
 		}
 		return
 	}
-	_, _ = fmt.Fprintln(p.opts.Stderr, line)
+	if _, err := fmt.Fprintln(p.opts.gitOutput(), line); err != nil {
+		p.err = errors.Join(p.err, fmt.Errorf("write Git push output: %w", err))
+	}
 }
 
 func (p *httpsPushOutput) announce(run PushRun) error {

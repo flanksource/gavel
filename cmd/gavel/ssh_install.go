@@ -12,20 +12,21 @@ import (
 )
 
 type SSHInstallOptions struct {
-	Port         int    `flag:"port" help:"SSH server port" default:"2222"`
-	Host         string `flag:"host" help:"Listen address" default:"0.0.0.0"`
-	System       bool   `flag:"system" help:"Install a root systemd unit (Linux only) instead of a user-level service"`
-	User         string `flag:"user" help:"System user to run the --system service as (default: gavel)"`
-	UnitPath     string `flag:"unit-path" help:"Path of the --system unit (default: /etc/systemd/system/gavel-ssh.service)"`
-	DataDir      string `flag:"data-dir" help:"Directory for the host key, authorized_keys and cached repos (default: ~/.gavel, or /var/lib/gavel with --system)"`
-	BinaryPath   string `flag:"binary" help:"Path to the gavel binary (defaults to the current executable)"`
-	EnableLinger bool   `flag:"enable-linger" help:"Run 'sudo loginctl enable-linger $USER' when linger is off (Linux user-level service)"`
-	Uninstall    bool   `flag:"uninstall" help:"Stop and remove the service instead of installing it"`
-	DryRun       bool   `flag:"dry-run" help:"Print actions and the rendered service file without writing anything"`
-	Force        bool   `flag:"force" help:"With --system, overwrite an existing unit file with different content (a user-level service file is always converged)"`
-	Restart      bool   `flag:"restart" help:"Restart the service even when its file is unchanged and it is running, so a new binary takes effect"`
-	Check        bool   `flag:"check" help:"Report whether the service file would be written and the service restarted, changing nothing"`
-	Dependencies bool   `flag:"dependencies" help:"First upgrade this host's git when it is older than gavel needs (Debian and Ubuntu: git-core PPA or backports via sudo apt-get)"`
+	Port             int    `flag:"port" help:"SSH server port" default:"2222"`
+	Host             string `flag:"host" help:"Listen address" default:"0.0.0.0"`
+	System           bool   `flag:"system" help:"Install a root systemd unit (Linux only) instead of a user-level service"`
+	User             string `flag:"user" help:"System user to run the --system service as (default: gavel)"`
+	UnitPath         string `flag:"unit-path" help:"Path of the --system unit (default: /etc/systemd/system/gavel-ssh.service)"`
+	DataDir          string `flag:"data-dir" help:"Directory for the host key, authorized_keys and cached repos (default: ~/.gavel, or /var/lib/gavel with --system)"`
+	RepoCacheMaxSize string `flag:"repo-cache-max-size" help:"Git object cache size target per offload repository (e.g. 1GiB, 0 uses age-based cleanup)"`
+	BinaryPath       string `flag:"binary" help:"Path to the gavel binary (defaults to the current executable)"`
+	EnableLinger     bool   `flag:"enable-linger" help:"Run 'sudo loginctl enable-linger $USER' when linger is off (Linux user-level service)"`
+	Uninstall        bool   `flag:"uninstall" help:"Stop and remove the service instead of installing it"`
+	DryRun           bool   `flag:"dry-run" help:"Print actions and the rendered service file without writing anything"`
+	Force            bool   `flag:"force" help:"With --system, overwrite an existing unit file with different content (a user-level service file is always converged)"`
+	Restart          bool   `flag:"restart" help:"Restart the service even when its file is unchanged and it is running, so a new binary takes effect"`
+	Check            bool   `flag:"check" help:"Report whether the service file would be written and the service restarted, changing nothing"`
+	Dependencies     bool   `flag:"dependencies" help:"First upgrade this host's git when it is older than gavel needs (Debian and Ubuntu: git-core PPA or backports via sudo apt-get)"`
 }
 
 // sshInstallOutput prints what the install did (or with --check would do),
@@ -83,21 +84,26 @@ func init() {
 }
 
 func runSSHInstall(opts SSHInstallOptions) (any, error) {
+	maxBytes, err := parseRepoCacheMaxSize(opts.RepoCacheMaxSize)
+	if err != nil {
+		return nil, err
+	}
 	install := serve.InstallOptions{
-		Port:         opts.Port,
-		Host:         opts.Host,
-		DataDir:      opts.DataDir,
-		BinaryPath:   opts.BinaryPath,
-		System:       opts.System,
-		User:         opts.User,
-		UnitPath:     opts.UnitPath,
-		EnableLinger: opts.EnableLinger,
-		DryRun:       opts.DryRun,
-		Out:          os.Stdout,
-		Force:        opts.Force,
-		Restart:      opts.Restart,
-		Check:        opts.Check,
-		Dependencies: opts.Dependencies,
+		Port:              opts.Port,
+		Host:              opts.Host,
+		DataDir:           opts.DataDir,
+		RepoCacheMaxBytes: maxBytes,
+		BinaryPath:        opts.BinaryPath,
+		System:            opts.System,
+		User:              opts.User,
+		UnitPath:          opts.UnitPath,
+		EnableLinger:      opts.EnableLinger,
+		DryRun:            opts.DryRun,
+		Out:               os.Stdout,
+		Force:             opts.Force,
+		Restart:           opts.Restart,
+		Check:             opts.Check,
+		Dependencies:      opts.Dependencies,
 	}
 	if opts.Uninstall {
 		return nil, serve.Uninstall(install)

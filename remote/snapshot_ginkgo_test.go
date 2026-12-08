@@ -39,9 +39,22 @@ var _ = Describe("SnapshotCommit", func() {
 	})
 
 	It("returns HEAD for a clean tree", func() {
-		sha, err := SnapshotCommit(context.Background(), repo)
+		snapshot, err := SnapshotCommit(context.Background(), repo)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(sha).To(Equal(git("rev-parse", "HEAD")))
+		head := git("rev-parse", "HEAD")
+		Expect(snapshot).To(Equal(WorkingTreeSnapshot{SHA: head, Base: SourceBase{SHA: head, Main: head}}))
+	})
+
+	It("carries the reachable main commit separately from a feature branch base", func() {
+		main := git("rev-parse", "HEAD")
+		git("checkout", "-q", "-b", "feature")
+		write("modified.txt", "feature\n")
+		git("commit", "-qam", "feature")
+		head := git("rev-parse", "HEAD")
+
+		snapshot, err := SnapshotCommit(context.Background(), repo)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(snapshot).To(Equal(WorkingTreeSnapshot{SHA: head, Base: SourceBase{SHA: head, Main: main}}))
 	})
 
 	It("commits the whole working tree on HEAD without touching the index or working tree", func() {
@@ -53,10 +66,13 @@ var _ = Describe("SnapshotCommit", func() {
 		Expect(os.Remove(filepath.Join(repo, "deleted.txt"))).To(Succeed())
 		statusBefore, cachedBefore := git("status", "--porcelain"), git("diff", "--cached", "--name-status")
 
-		sha, err := SnapshotCommit(context.Background(), repo)
+		snapshot, err := SnapshotCommit(context.Background(), repo)
 
 		Expect(err).NotTo(HaveOccurred())
-		Expect(git("rev-parse", sha+"^")).To(Equal(git("rev-parse", "HEAD")))
+		sha := snapshot.SHA
+		head := git("rev-parse", "HEAD")
+		Expect(snapshot.Base).To(Equal(SourceBase{SHA: head, Main: head}))
+		Expect(git("rev-parse", sha+"^")).To(Equal(head))
 		Expect(strings.Fields(git("ls-tree", "-r", "--name-only", sha))).To(ConsistOf(".gitignore", "modified.txt", "staged.txt", "untracked.txt"))
 		Expect(git("show", sha+":modified.txt")).To(Equal("v2 unstaged"))
 		Expect(git("show", sha+":staged.txt")).To(Equal("v2 staged"))

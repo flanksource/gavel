@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/flanksource/gavel/remote"
 )
@@ -31,6 +32,9 @@ func runHTTPSOffload(ctx context.Context, req HookRequest, updates []RefUpdate, 
 		return 0, nil
 	}
 	defer deleteOffloadRef(req.Out, req.GitDir, update.Name)
+	if err := retainOffloadBase(ctx, req.GitDir, job.SHA, job.Base, time.Now()); err != nil {
+		return 0, err
+	}
 	root, err := os.MkdirTemp("", "gavel-push-*")
 	if err != nil {
 		return 0, err

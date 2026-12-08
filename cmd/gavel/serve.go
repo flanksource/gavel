@@ -11,6 +11,7 @@ import (
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/commons/properties"
 	"github.com/flanksource/gavel/serve"
 )
 
@@ -27,6 +28,7 @@ type ServeOptions struct {
 	Host                 string `flag:"host" help:"Listen address" default:"0.0.0.0"`
 	HostKeyPath          string `flag:"host-key" help:"Path to SSH host key (default: ~/.gavel/ssh_host_key)"`
 	RepoDir              string `flag:"repo-dir" help:"Directory for cached bare repos (default: ~/.gavel/repos)"`
+	RepoCacheMaxSize     string `flag:"repo-cache-max-size" help:"Git object cache size target per offload repository (e.g. 1GiB, 0 uses age-based cleanup)"`
 	GavelPath            string `flag:"gavel-path" help:"gavel binary that push hooks and offloaded runs execute (default: this executable)"`
 	AuthorizedKeys       string `flag:"authorized-keys" help:"File of SSH public keys allowed to connect, re-read on every connection (add keys with gavel ssh authorize)"`
 	InsecureAcceptAnyKey bool   `flag:"insecure-accept-any-key" help:"Let any SSH key push and run code (trusted networks only)"`
@@ -113,6 +115,10 @@ func init() {
 
 func runServe(opts ServeOptions) (any, error) {
 	logger.Infof("gavel %s", gavelVersionBanner())
+	maxBytes, err := parseRepoCacheMaxSize(opts.RepoCacheMaxSize)
+	if err != nil {
+		return nil, err
+	}
 
 	var httpToken string
 	if opts.HTTPTokenFile != "" {
@@ -125,16 +131,17 @@ func runServe(opts ServeOptions) (any, error) {
 		}
 	}
 	srv, err := serve.NewServer(serve.Options{
-		HTTPListen:    opts.HTTPListen,
-		HTTPToken:     httpToken,
-		HTTPPublicURL: opts.HTTPPublicURL,
-		DisableSSH:    opts.NoSSH,
-		PushConfig:    opts.PushConfig,
-		Host:          opts.Host,
-		Port:          opts.Port,
-		HostKeyPath:   opts.HostKeyPath,
-		RepoDir:       opts.RepoDir,
-		GavelPath:     opts.GavelPath,
+		HTTPListen:        opts.HTTPListen,
+		HTTPToken:         httpToken,
+		HTTPPublicURL:     opts.HTTPPublicURL,
+		DisableSSH:        opts.NoSSH,
+		PushConfig:        opts.PushConfig,
+		Host:              opts.Host,
+		Port:              opts.Port,
+		HostKeyPath:       opts.HostKeyPath,
+		RepoDir:           opts.RepoDir,
+		RepoCacheMaxBytes: maxBytes,
+		GavelPath:         opts.GavelPath,
 
 		AuthorizedKeys:       opts.AuthorizedKeys,
 		InsecureAcceptAnyKey: opts.InsecureAcceptAnyKey,
@@ -156,4 +163,18 @@ func runServe(opts ServeOptions) (any, error) {
 	}()
 
 	return nil, srv.ListenAndServe()
+}
+
+func parseRepoCacheMaxSize(value string) (int64, error) {
+	if value == "" {
+		return 0, nil
+	}
+	bytes, err := properties.ParseBytes(value)
+	if err != nil {
+		return 0, fmt.Errorf("--repo-cache-max-size: %w", err)
+	}
+	if bytes < 0 {
+		return 0, fmt.Errorf("--repo-cache-max-size must be nonnegative")
+	}
+	return bytes, nil
 }

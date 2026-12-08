@@ -93,6 +93,11 @@ func RunHook(ctx context.Context, req HookRequest) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	if req.Phase == HookPreReceive && slices.ContainsFunc(updates, func(u RefUpdate) bool {
+		return u.Name == strings.TrimSuffix(remote.BaseRefPrefix, "/") || strings.HasPrefix(u.Name, remote.BaseRefPrefix)
+	}) {
+		return reject(req.Out, errors.New("offload base refs are managed by the runner"))
+	}
 	options, err := pushOptions(req.Env)
 	if err != nil {
 		return 0, err
