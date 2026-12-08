@@ -29,10 +29,18 @@ docker run --init --detach --name gavel-runner --publish 2222:2222 \
   --mount type=volume,source=gavel-runner-state,target=/home/gavel \
   --mount "type=bind,source=$PWD/authorized_keys,target=/run/gavel/authorized_keys,readonly" \
   flanksource/gavel-runner:latest
-docker exec gavel-runner gavel ssh host-key
+docker logs gavel-runner
 ```
 
-Add the printed host key to the client's `~/.ssh/known_hosts` with the prefix `[runner-host]:2222`. For HTTP-only operation, pass the `ssh serve --no-ssh` arguments shown below, listen on `0.0.0.0:8022` within the container, and mount the bearer-token file where `--http-token-file` points.
+Once the logs show `SSH server listening on`, read the runner's public host key.
+
+```bash
+docker exec gavel-runner gavel ssh host-key --check
+```
+
+Add the printed host key to the client's `~/.ssh/known_hosts` with the prefix `[runner-host]:2222`.
+
+For an HTTP-only runner behind a proxy on the Docker host, publish `127.0.0.1:8022:8022` in place of `2222:2222`. Pass the `ssh serve --no-ssh` arguments shown below, set `--http-listen 0.0.0.0:8022` inside the container, and mount the bearer-token file where `--http-token-file` points. The proxy can then reach the runner at `http://127.0.0.1:8022`.
 
 ### Steer a push with push options
 
