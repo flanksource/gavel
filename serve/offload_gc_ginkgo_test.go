@@ -15,6 +15,25 @@ import (
 )
 
 var _ = Describe("Offload repository maintenance", func() {
+	It("publishes state in the opened directory after it moves", func() {
+		parent := GinkgoT().TempDir()
+		repo := filepath.Join(parent, "runner.git")
+		Expect(os.Mkdir(repo, 0o700)).To(Succeed())
+		root, err := os.OpenRoot(repo)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(root.Close)
+		moved := filepath.Join(parent, "moved.git")
+		Expect(os.Rename(repo, moved)).To(Succeed())
+
+		state := offloadGCState{Swept: time.Now().UTC().Truncate(time.Second), Pressure: true}
+		Expect(writeOffloadGCState(root, state)).To(Succeed())
+		data, err := os.ReadFile(filepath.Join(moved, offloadGCStateFile))
+		Expect(err).NotTo(HaveOccurred())
+		var stored offloadGCState
+		Expect(json.Unmarshal(data, &stored)).To(Succeed())
+		Expect(stored).To(Equal(state))
+	})
+
 	It("preserves active transfers, expires abandoned refs and keeps the newest bases", func() {
 		repo, main := committedRepo("package main\n")
 		Expect(os.WriteFile(filepath.Join(repo, "local.go"), []byte("package main\n"), 0o600)).To(Succeed())
@@ -54,7 +73,7 @@ var _ = Describe("Offload repository maintenance", func() {
 			remote.BaseRefPrefix+"main/"+now.Format(time.DateOnly)+"/"+main))
 		Expect(envPath).NotTo(BeAnExistingFile())
 		var state offloadGCState
-		data, err := os.ReadFile(filepath.Join(gitDir, "gavel-offload-gc.json"))
+		data, err := os.ReadFile(filepath.Join(gitDir, offloadGCStateFile))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(json.Unmarshal(data, &state)).To(Succeed())
 		Expect(state.Ephemeral).To(Equal(map[string]offloadRefFirstSeen{freshRef: {SHA: snapshot.SHA, At: now}}))
@@ -93,7 +112,10 @@ var _ = Describe("Offload repository maintenance", func() {
 		bare := &commonsgit.Bare{Dir: filepath.Join(GinkgoT().TempDir(), "runner.git")}
 		gitIn(repo, "clone", "--quiet", "--mirror", "--no-hardlinks", repo, bare.Dir)
 		repo, gitDir = bare.Dir, bare.Dir
-		Expect(writeOffloadGCState(gitDir, filepath.Join(gitDir, "gavel-offload-gc.json"), offloadGCState{Swept: now.Add(-time.Minute)})).To(Succeed())
+		root, err := os.OpenRoot(gitDir)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(root.Close)
+		Expect(writeOffloadGCState(root, offloadGCState{Swept: now.Add(-time.Minute)})).To(Succeed())
 
 		before, err := bare.ObjectBytes(ctx)
 		Expect(err).NotTo(HaveOccurred())
