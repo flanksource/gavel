@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 
@@ -63,7 +62,7 @@ func defaultPushDeps(ctx context.Context, opts Options) pushDeps {
 		createPR:      github.CreatePR,
 		isAncestor:    gitIsAncestor,
 		gitPush: func(workDir, refspec string) error {
-			return runGitPush(remoteRef{WorkDir: workDir, Remote: opts.target.remoteName(), Ref: refspec})
+			return runGitPush(ctx, remoteRef{WorkDir: workDir, Remote: opts.target.remoteName(), Ref: refspec})
 		},
 		rebaseOnto: func(workDir, branch string) error {
 			return rebaseOnto(ctx, remoteRef{WorkDir: workDir, Remote: opts.target.remoteName(), Ref: branch})
@@ -484,16 +483,6 @@ func gitIsAncestor(workDir, ref, head string) bool {
 	}
 	logger.V(2).Infof("git merge-base --is-ancestor %s %s: %v", ref, head, err)
 	return false
-}
-
-func runGitPush(opts remoteRef) error {
-	cmd := exec.Command("git", "push", opts.Remote, opts.Ref)
-	if opts.WorkDir != "" {
-		cmd.Dir = opts.WorkDir
-	}
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
 }
 
 // --- PR picker ---
