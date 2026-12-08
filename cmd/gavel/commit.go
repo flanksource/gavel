@@ -145,6 +145,11 @@ opened (or pushed to a matching open PR). When neither staged changes nor
 ahead-of-upstream commits exist, gavel exits non-zero with "nothing to
 commit and no local commits ahead of upstream".
 
+A non-fast-forward push rejection offers a retry with --force-with-lease
+when the destination has a local tracking ref. The retry requires explicit
+confirmation, even with --yes, and checks that the remote tip still matches
+the commit shown in the prompt.
+
 --push=branch publishes the whole branch instead: commits are counted from
 the default branch rather than the branch's upstream, and every commit on the
 branch seeds the PR title/body. Use it to open a PR for a branch that is
