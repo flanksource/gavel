@@ -205,8 +205,12 @@ export function App() {
     setOrgHidden,
     setOwnerHidden,
   } = useAppMutations();
-  const { detail, loading: detailLoading, refresh: refreshDetail } = usePRDetailStream(selected);
   const rawPrs = snapshot.prs;
+  const listUpdatedAt = rawPrs.find(pr => pr.repo === selected?.repo && pr.number === selected?.number)?.updatedAt;
+  const { detail, loading: detailLoading, refresh: refreshDetail } = usePRDetailStream(selected, {
+    listUpdatedAt,
+    revalidateMs: Math.min(snapshot.nextFetchIn > 0 ? snapshot.nextFetchIn : 60, 60) * 1000,
+  });
   const viewer = snapshot.viewer ?? '';
   const botsAvailable = !!snapshot.botsAvailable;
   const includeBotsServer = !!snapshot.includeBots;

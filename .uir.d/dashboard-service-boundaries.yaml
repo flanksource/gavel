@@ -1,0 +1,72 @@
+version: 1
+lint:
+  rules:
+    - id: server-terminal-formatting
+      severity: error
+      message: "Use the dashboard's terminal-free export renderer instead of {{.name}}."
+      query: |
+        SELECT path, line, column, symbol.name AS name
+        FROM references(func:github.com/flanksource/clicky/formatters.NewFormatManager)
+        WHERE path MATCH 'pr/ui/**/*.go'
+          AND path NOT MATCH '**/*_test.go'
+          AND path != 'pr/ui/pr_export_render.go'
+
+    - id: server-terminal-theme
+      severity: error
+      message: "Resolve {{.name}} outside dashboard service code. Use explicit server rendering options."
+      query: |
+        SELECT path, line, column, symbol.name AS name
+        FROM references(func:github.com/flanksource/clicky/api.AutoTheme)
+        WHERE path MATCH 'pr/ui/**/*.go' AND path NOT MATCH '**/*_test.go'
+
+    - id: server-terminal-probe
+      severity: error
+      message: "Dashboard services must not probe the terminal through {{.name}}."
+      query: |
+        SELECT path, line, column, symbol.name AS name
+        FROM references(pkg:github.com/muesli/termenv)
+        WHERE (symbol.name = 'BackgroundColor' OR symbol.name = 'HasDarkBackground' OR symbol.name = 'ForegroundColor')
+          AND path MATCH 'pr/ui/**/*.go' AND path NOT MATCH '**/*_test.go'
+
+    - id: server-stdio-writes
+      severity: error
+      message: "Use the managed service log or the HTTP response writer instead of os.{{.name}}."
+      query: |
+        SELECT path, line, column, symbol.name AS name
+        FROM references(pkg:os)
+        WHERE (symbol.name = 'Stdout' OR symbol.name = 'Stderr')
+          AND (path MATCH 'pr/ui/**/*.go' OR path = 'cmd/gavel/serve_hosted.go' OR path = 'cmd/gavel/pr_list_connections.go')
+          AND path NOT MATCH '**/*_test.go'
+
+    - id: server-implicit-stdout
+      severity: error
+      message: "Use the managed service log or the HTTP response writer instead of fmt.{{.name}}."
+      query: |
+        SELECT path, line, column, symbol.name AS name
+        FROM references(pkg:fmt)
+        WHERE (symbol.name = 'Print' OR symbol.name = 'Printf' OR symbol.name = 'Println')
+          AND (path MATCH 'pr/ui/**/*.go' OR path = 'cmd/gavel/serve_hosted.go' OR path = 'cmd/gavel/pr_list_connections.go')
+          AND path NOT MATCH '**/*_test.go'
+
+    - id: server-log-sink-ownership
+      severity: error
+      message: "Create or replace the service log sink only at dashboard startup, not via {{.name}} here."
+      query: |
+        SELECT path, line, column, symbol.name AS name
+        FROM references(pkg:github.com/flanksource/commons/logger)
+        WHERE (symbol.name = 'SetOutput' OR symbol.name = 'NewWithWriter' OR symbol.name = 'NewAsyncOutput')
+          AND (path MATCH 'pr/ui/**/*.go' OR path = 'cmd/gavel/pr_list.go'
+            OR path = 'cmd/gavel/serve_dashboard.go' OR path = 'cmd/gavel/serve_hosted.go'
+            OR path = 'cmd/gavel/pr_list_connections.go')
+          AND path NOT MATCH '**/*_test.go'
+
+    - id: pr-poll-context
+      severity: error
+      message: "Preserve the PR poll or request context instead of calling context.{{.name}}."
+      query: |
+        SELECT path, line, column, symbol.name AS name
+        FROM references(pkg:context)
+        WHERE (symbol.name = 'Background' OR symbol.name = 'TODO')
+          AND (path = 'pr/ui/poller.go' OR path = 'pr/ui/pr_detail.go'
+            OR path = 'pr/ui/detail_syncer.go' OR path = 'pr/ui/pr_detail_flight.go' OR path = 'github/search.go'
+            OR path = 'github/orgs.go' OR path = 'cmd/gavel/pr_list_connections.go')

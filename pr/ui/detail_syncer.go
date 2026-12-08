@@ -112,7 +112,7 @@ func (ds *DetailSyncer) syncPR(ctx context.Context, pr github.PRListItem) {
 	ds.cache.SetStatus(key, PRSyncStatus{State: SyncSyncing, Phase: "metadata"})
 	ds.srv.notify()
 
-	ds.srv.loadPRDetail(ctx, pr.Repo, pr.Number, prDetailFetch{})
+	ds.srv.loadSharedPRDetail(ctx, pr.Repo, pr.Number, nil)
 }
 
 func (ds *DetailSyncer) checkRateLimit() bool {

@@ -28,7 +28,7 @@ var _ = Describe("gavel pr search", func() {
 		store, err := cache.Open()
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { Expect(store.Close()).To(Succeed()) })
-		Expect(store.UpsertPRs([]cache.PullRequest{
+		Expect(store.UpsertPRs(GinkgoT().Context(), []cache.PullRequest{
 			{Provider: "github", Repo: "acme/widgets", Number: 4, URL: "https://github.com/acme/widgets/pull/4", Title: "Parser panic fix", State: "OPEN", UpdatedAt: time.Now()},
 			{Provider: "github", Repo: "acme/widgets", Number: 5, URL: "https://github.com/acme/widgets/pull/5", Title: "Dark mode", State: "OPEN", UpdatedAt: time.Now()},
 		})).To(Succeed())

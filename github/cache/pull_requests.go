@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -74,7 +75,7 @@ type PRQuery struct {
 
 // UpsertPRs writes the poller's current results. A disabled store is a no-op:
 // without a database the dashboard keeps its in-memory list, as it always has.
-func (s *Store) UpsertPRs(prs []PullRequest) error {
+func (s *Store) UpsertPRs(ctx context.Context, prs []PullRequest) error {
 	if s.Disabled() || len(prs) == 0 {
 		return nil
 	}
@@ -88,13 +89,12 @@ func (s *Store) UpsertPRs(prs []PullRequest) error {
 		pr.SyncedAt = now
 		rows[i] = pr
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	err := s.gorm().Clauses(clause.OnConflict{
+	err := s.gorm().WithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "org_id"}, {Name: "provider"}, {Name: "repo"}, {Name: "number"}},
 		DoUpdates: clause.AssignmentColumns([]string{
 			"url", "title", "author", "state", "is_draft", "head", "base", "updated_at", "synced_at",
 		}),
+		Where: clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "excluded.updated_at >= pull_requests.updated_at"}}},
 	}).Create(&rows).Error
 	if err != nil {
 		return fmt.Errorf("index %d PRs: %w", len(rows), err)

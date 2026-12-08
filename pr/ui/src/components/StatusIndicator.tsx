@@ -101,6 +101,8 @@ export function StatusIndicator({ onOpenChange, fetchedAt, nextFetchIn, paused, 
                 <ComponentLine label="Overall" c={{ severity: health.overall, message: DOT_LABEL[health.overall] }} />
                 <ComponentLine label="Database" c={health.database} />
                 <ComponentLine label="GitHub" c={health.github} />
+                {health.prPolling && <ComponentLine label="PR polling" c={health.prPolling} />}
+                {health.logOutput && <ComponentLine label="Service logs" c={health.logOutput} />}
                 <div className="text-[11px] text-muted-foreground">
                   Checked <RelativeTime iso={health.checkedAt} />
                 </div>

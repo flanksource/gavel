@@ -74,7 +74,7 @@ var _ = Describe("PR detail stream", func() {
 
 	It("follows a stale cached detail with the current one", func() {
 		cacheDetail(prDetail{PR: &model.PRInfo{Number: number, Title: oldTitle, UpdatedAt: updatedAt.Add(-time.Minute)}})
-		srv.publishResults(github.PRSearchResults{{Repo: repo, Number: number, UpdatedAt: updatedAt}})
+		srv.publishResults(github.PRSearchResults{{Repo: repo, Number: number, UpdatedAt: updatedAt}}, false)
 		Expect(titles(stream(GinkgoT().Context(), ""))).To(Equal([]string{oldTitle, newTitle}))
 	})
 
@@ -113,7 +113,7 @@ var _ = Describe("PR detail stream", func() {
 	It("stays stale when the PR changes after it was fetched", func() {
 		later := updatedAt.Add(time.Minute)
 		gh.onPR = func(int) {
-			srv.publishResults(github.PRSearchResults{{Repo: repo, Number: number, UpdatedAt: later}})
+			srv.publishResults(github.PRSearchResults{{Repo: repo, Number: number, UpdatedAt: later}}, false)
 		}
 		stream(GinkgoT().Context(), "&refresh=1")
 		Expect(srv.detailCache.IsStale(key, later)).To(BeTrue())

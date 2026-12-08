@@ -40,10 +40,12 @@ type StatusResponse struct {
 	// Overall is the worst of the component severities — if any component
 	// is `down` the overall is `down`; if any is `degraded` the overall is
 	// `degraded`; otherwise `ok`.
-	Overall   Severity        `json:"overall"`
-	Database  ComponentStatus `json:"database"`
-	GitHub    ComponentStatus `json:"github"`
-	CheckedAt time.Time       `json:"checkedAt"`
+	Overall   Severity         `json:"overall"`
+	Database  ComponentStatus  `json:"database"`
+	GitHub    ComponentStatus  `json:"github"`
+	PRPolling ComponentStatus  `json:"prPolling"`
+	LogOutput *ComponentStatus `json:"logOutput,omitempty"`
+	CheckedAt time.Time        `json:"checkedAt"`
 }
 
 func (s *Server) handleStatus(w nethttp.ResponseWriter, _ *nethttp.Request) {
@@ -56,18 +58,32 @@ func (s *Server) handleStatus(w nethttp.ResponseWriter, _ *nethttp.Request) {
 // the already-cached rateLimit + fetch error on the Server and the cache
 // Store's row counts. Safe to call on every /api/status hit.
 func (s *Server) buildStatus() StatusResponse {
-	return StatusResponse{
+	status := StatusResponse{
 		Overall:   SeverityOK, // overwritten below
 		Database:  statusFromCache(s.cacheStore().Status()),
 		GitHub:    s.statusFromGitHub(),
+		PRPolling: s.statusFromPRPolling(time.Now()),
 		CheckedAt: time.Now(),
-	}.withOverall()
+	}
+	if s.logOutputStatus != nil {
+		logOutput := s.logOutputStatus()
+		status.LogOutput = &logOutput
+	}
+	return status.withOverall()
+}
+
+func (s *Server) SetLogOutputStatus(status func() ComponentStatus) {
+	s.logOutputStatus = status
 }
 
 // withOverall computes the Overall severity from the component severities.
 func (r StatusResponse) withOverall() StatusResponse {
 	worst := SeverityOK
-	for _, c := range []ComponentStatus{r.Database, r.GitHub} {
+	components := []ComponentStatus{r.Database, r.GitHub, r.PRPolling}
+	if r.LogOutput != nil {
+		components = append(components, *r.LogOutput)
+	}
+	for _, c := range components {
 		if c.Severity == SeverityDown {
 			worst = SeverityDown
 			break
@@ -78,6 +94,36 @@ func (r StatusResponse) withOverall() StatusResponse {
 	}
 	r.Overall = worst
 	return r
+}
+
+func (s *Server) statusFromPRPolling(now time.Time) ComponentStatus {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	detail := map[string]any{"lastAttempt": s.pollAttempt, "lastSuccess": s.fetchedAt}
+	if s.err != nil {
+		detail["lastFailure"] = s.err.Error()
+	}
+	if s.indexErr != nil {
+		detail["indexError"] = s.indexErr.Error()
+	}
+	status := ComponentStatus{Severity: SeverityOK, Detail: detail}
+	switch {
+	case s.interval <= 0:
+		status.Message = "PR polling disabled"
+	case s.paused:
+		status.Message = "PR polling paused"
+	case s.err != nil:
+		status.Severity, status.Message = SeverityDegraded, "PR poll failed"
+	case s.fetchedAt.IsZero():
+		status.Severity, status.Message = SeverityDegraded, "Waiting for first PR poll"
+	case now.Sub(s.fetchedAt) > 2*s.interval:
+		status.Severity, status.Message = SeverityDegraded, "PR list is stale"
+	case s.indexErr != nil:
+		status.Severity, status.Message = SeverityDegraded, "PR index is behind the live list"
+	default:
+		status.Message = "PR list is current"
+	}
+	return status
 }
 
 // statusFromCache translates a cache.Status into a ComponentStatus. Down

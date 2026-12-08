@@ -119,7 +119,7 @@ func TestCacheIsolatesOrganizations(t *testing.T) {
 		row := func(title string) PullRequest {
 			return PullRequest{Provider: "github", Repo: "a/b", Number: 3, URL: "https://github.com/a/b/pull/3", Title: title}
 		}
-		require.NoError(t, local.UpsertPRs([]PullRequest{row("local title")}))
+		require.NoError(t, local.UpsertPRs(t.Context(), []PullRequest{row("local title")}))
 		found, err := other.GetPRs([]PRKey{key})
 		require.NoError(t, err)
 		assert.Empty(t, found)
@@ -127,7 +127,7 @@ func TestCacheIsolatesOrganizations(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, searched)
 
-		require.NoError(t, other.UpsertPRs([]PullRequest{row("other title")}))
+		require.NoError(t, other.UpsertPRs(t.Context(), []PullRequest{row("other title")}))
 		found, err = other.GetPRs([]PRKey{key})
 		require.NoError(t, err)
 		assert.Equal(t, "other title", found[key].Title)

@@ -29,10 +29,12 @@ type componentStatus struct {
 }
 
 type healthStatus struct {
-	Overall   string          `json:"overall"`
-	Database  componentStatus `json:"database"`
-	GitHub    componentStatus `json:"github"`
-	CheckedAt time.Time       `json:"checkedAt"`
+	Overall   string           `json:"overall"`
+	Database  componentStatus  `json:"database"`
+	GitHub    componentStatus  `json:"github"`
+	PRPolling componentStatus  `json:"prPolling"`
+	LogOutput *componentStatus `json:"logOutput,omitempty"`
+	CheckedAt time.Time        `json:"checkedAt"`
 }
 
 // cacheDetail is what componentStatus.Detail carries for the database
@@ -200,6 +202,12 @@ func (r systemStatusReport) Pretty() api.Text {
 		t = appendDBHealthSection(t, r.Health.Database)
 		t = t.NewLine().Append("== github ==", "font-bold").NewLine()
 		t = appendGitHubSection(t, r.Health.GitHub)
+		if r.Health.PRPolling.Message != "" {
+			t = t.Append(kv("PR polling", "")).Add(severityText(r.Health.PRPolling)).NewLine()
+		}
+		if r.Health.LogOutput != nil {
+			t = t.Append(kv("Service logs", "")).Add(severityText(*r.Health.LogOutput)).NewLine()
+		}
 	}
 
 	if r.LogWanted > 0 {

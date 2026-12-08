@@ -62,11 +62,17 @@ type detailEmitter func(event string, data any)
 // prFrame builds the SSE `pr` payload. Comments are normalized to a non-nil
 // slice: a PR with no actionable comments would otherwise marshal as
 // `"comments":null`, which the UI rejects as a malformed frame.
-func prFrame(pr *model.PRInfo, comments []model.PRComment) map[string]any {
+func prFrame(pr *model.PRInfo, comments []model.PRComment, fetchedAt time.Time) map[string]any {
 	if comments == nil {
 		comments = []model.PRComment{}
 	}
-	return map[string]any{"pr": pr, "comments": comments}
+	return map[string]any{"pr": pr, "comments": comments, "fetchedAt": fetchedAt}
+}
+
+func (emit detailEmitter) emitDetail(detail prDetail, fetchedAt time.Time) {
+	emit("pr", prFrame(detail.PR, detail.Comments, fetchedAt))
+	emit.emitRuns(detail.Runs, detail.RunsError)
+	emit.emitGavel(detail.GavelResults)
 }
 
 // emitRuns and emitGavel always send their section, empty ones included: the UI
@@ -130,15 +136,25 @@ func (s *Server) handleDetail(w http.ResponseWriter, r *http.Request) {
 	if refresh {
 		s.requestPoll()
 	} else if entry, ok := s.detailCache.Get(cacheKey); ok {
-		emit("pr", prFrame(entry.Detail.PR, entry.Detail.Comments))
-		emit.emitRuns(entry.Detail.Runs, entry.Detail.RunsError)
-		emit.emitGavel(entry.Detail.GavelResults)
-		if entry.Detail.problem() == "" && !s.detailCache.IsStale(cacheKey, s.prUpdatedAt(repo, prNumber)) {
+		emit.emitDetail(entry.Detail, entry.FetchedAt)
+		maxAge := time.Minute
+		if s.interval > 0 {
+			maxAge = min(maxAge, s.interval)
+		}
+		if entry.Detail.problem() == "" && time.Since(entry.FetchedAt) < maxAge &&
+			!s.detailCache.IsStale(cacheKey, s.prUpdatedAt(repo, prNumber)) {
 			return
 		}
 	}
 
-	detail := s.loadPRDetail(r.Context(), repo, prNumber, prDetailFetch{Revalidate: refresh, Emit: emit})
+	var detail prDetail
+	if refresh {
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		detail = s.loadPRDetail(ctx, repo, prNumber, prDetailFetch{Revalidate: true, Emit: emit})
+	} else {
+		detail = s.loadSharedPRDetail(r.Context(), repo, prNumber, emit)
+	}
 	if detail.Error != "" {
 		emit("error", map[string]string{"error": detail.Error})
 	}
@@ -150,8 +166,14 @@ func (s *Server) loadPRDetail(ctx context.Context, repo string, number int, fetc
 	key := SyncStatusKey(repo, number)
 	ticket := s.detailCache.Begin()
 	detail := s.fetchPRDetail(ctx, repo, number, fetch)
-	if ctx.Err() != nil || !s.detailCache.Put(key, ticket, detail) {
-		return detail
+	if err := ctx.Err(); err != nil {
+		return prDetail{Error: err.Error()}
+	}
+	if !s.detailCache.Put(key, ticket, detail) {
+		if entry, ok := s.detailCache.Get(key); ok {
+			return entry.Detail
+		}
+		return prDetail{Error: "pull request detail was invalidated during refresh"}
 	}
 	if detail.Error == "" {
 		s.setGavelSummary(repo, number, aggregateGavelSummaries(detail.GavelResults))
@@ -172,7 +194,7 @@ func (s *Server) fetchPRDetail(ctx context.Context, repo string, number int, fet
 	if listed, ok := s.connectionPR(repo, number); ok {
 		detail := s.fetchConnectionPRDetail(ctx, listed)
 		if detail.Error == "" {
-			emit("pr", prFrame(detail.PR, detail.Comments))
+			emit("pr", prFrame(detail.PR, detail.Comments, time.Now()))
 			emit.emitRuns(detail.Runs, detail.RunsError)
 			emit.emitGavel(detail.GavelResults)
 		}
@@ -190,16 +212,20 @@ func (s *Server) fetchPRDetail(ctx context.Context, repo string, number int, fet
 		return prDetail{Error: err.Error()}
 	}
 	detail := prDetail{PR: pr, Comments: prwatch.MergeAndFilter(pr.Comments, pr.ReviewThreads)}
-	emit("pr", prFrame(pr, detail.Comments))
+	emit("pr", prFrame(pr, detail.Comments, time.Now()))
 
 	// Scan all comments (including general issue comments, not just review
 	// threads) for gavel sticky comments — one per matrix shard.
 	artifacts := github.FindGavelArtifacts(slices.Concat(pr.Comments, pr.ReviewThreads))
 	runIDs := headRunIDs(pr)
+	var last *detailCacheEntry
+	if s.detailCache != nil {
+		last, _ = s.detailCache.Get(SyncStatusKey(repo, number))
+	}
 	gavelDone := make(chan struct{})
 	go func() {
 		defer close(gavelDone)
-		detail.GavelResults = fetchGavelArtifacts(opts, artifacts)
+		detail.GavelResults = loadDetailArtifacts(opts, artifacts, last, fetch.Revalidate)
 	}()
 
 	runs, err := fetchHeadRuns(opts, runIDs, github.RunLogOptions{Checks: pr.StatusCheckRollup, Revalidate: fetch.Revalidate})
@@ -213,11 +239,29 @@ func (s *Server) fetchPRDetail(ctx context.Context, repo string, number int, fet
 	emit.emitRuns(detail.Runs, detail.RunsError)
 
 	<-gavelDone
-	for _, summary := range detail.GavelResults {
-		summary.Outdated = !slices.Contains(runIDs, summary.RunID)
+	for i, summary := range detail.GavelResults {
+		if outdated := !slices.Contains(runIDs, summary.RunID); outdated != summary.Outdated {
+			updated := *summary
+			updated.Outdated = outdated
+			detail.GavelResults[i] = &updated
+		}
 	}
 	emit.emitGavel(detail.GavelResults)
 	return detail
+}
+
+func loadDetailArtifacts(opts github.Options, artifacts []github.GavelArtifact, last *detailCacheEntry, revalidate bool) []*GavelResultsSummary {
+	if revalidate || last == nil || len(artifacts) != len(last.Detail.GavelResults) {
+		return fetchGavelArtifacts(opts, artifacts)
+	}
+	for i, artifact := range artifacts {
+		previous := last.Detail.GavelResults[i]
+		if previous.Error != "" || previous.ArtifactID != artifact.ArtifactID || previous.ArtifactURL != artifact.ArtifactURL ||
+			previous.RunID != artifact.RunID || previous.CommentID != artifact.CommentID || previous.StickyID != artifact.StickyID {
+			return fetchGavelArtifacts(opts, artifacts)
+		}
+	}
+	return slices.Clone(last.Detail.GavelResults)
 }
 
 // headRunIDs lists the workflow runs behind the checks of the PR's head commit.

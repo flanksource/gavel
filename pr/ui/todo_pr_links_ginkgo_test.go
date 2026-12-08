@@ -71,7 +71,7 @@ var _ = Describe("TODO PR links over HTTP", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		server = &Server{ghOpts: github.Options{WorkDir: workDir}, knownBots: map[string]struct{}{}, githubCache: store}
-		Expect(server.SetResults(github.PRSearchResults{{
+		Expect(server.SetResults(GinkgoT().Context(), github.PRSearchResults{{
 			Number: 30, Repo: "Acme/Widgets", Title: "Speed up the parser", Author: "octocat", State: "OPEN",
 			URL: linkedURL, UpdatedAt: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC),
 		}}, false)).To(Succeed())
