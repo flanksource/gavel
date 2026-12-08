@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/remote"
@@ -30,11 +31,19 @@ func HandleDoctor(sess ssh.Session, repoPath string, opts Options) int {
 		return runFailed(events, err)
 	}
 	bareRepo := filepath.Join(opts.RepoDir, repoPath+".git")
+	lease, err := leaseOffloadRepo(sess.Context(), bareRepo, false, 0)
+	if err != nil {
+		return runFailed(events, err)
+	}
+	defer releaseOffloadRepo(lease)
 	defer deleteOffloadEnv(sess.Stderr(), bareRepo, job.Ref)
 	if err := verifyOffloadRef(bareRepo, job.Ref, job.SHA); err != nil {
 		return runFailed(events, err)
 	}
 	defer deleteOffloadRef(sess.Stderr(), bareRepo, job.Ref)
+	if err := retainOffloadBase(sess.Context(), bareRepo, job.SHA, job.Base, time.Now()); err != nil {
+		return runFailed(events, err)
+	}
 	env, err := readOffloadEnv(bareRepo, job.Ref, job.EnvNames)
 	if err != nil {
 		return runFailed(events, err)

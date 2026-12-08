@@ -142,6 +142,16 @@ var _ = Describe("RunHook", func() {
 		Expect(code).To(BeZero(), out)
 	})
 
+	DescribeTable("guards the runner's offload base namespace",
+		func(ref string) {
+			code, out := run(HookPreReceive, zero+" "+sha+" "+ref+"\n", nil)
+			Expect(code).To(Equal(1))
+			Expect(out).To(ContainSubstring("offload base refs are managed by the runner"))
+		},
+		Entry("the namespace root", strings.TrimSuffix(remote.BaseRefPrefix, "/")),
+		Entry("a cached commit", remote.BaseRefPrefix+"main/2026-12-08/"+sha),
+	)
+
 	It("lets an ungated push through pre-receive without running it", func() {
 		code, out := run(HookPreReceive, main, nil, "gavel.kind=test")
 		Expect(code).To(BeZero(), out)

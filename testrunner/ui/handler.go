@@ -708,6 +708,11 @@ func taskSnapshotToTest(snap clickytask.TaskSnapshot) parsers.Test {
 		t.Message = snap.Message
 	} else if snap.Error != "" {
 		t.Message = snap.Error
+	} else {
+		t.Message = snap.Description
+	}
+	if snap.MaxValue > 0 {
+		t.Progress = &parsers.TestProgress{Phase: snap.Description, Done: snap.Progress, Total: snap.MaxValue}
 	}
 	if len(snap.Logs) > 0 {
 		lines := make([]string, 0, len(snap.Logs))

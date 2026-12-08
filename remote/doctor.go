@@ -67,7 +67,6 @@ func Doctor(ctx context.Context, opts DoctorOptions) (json.RawMessage, int, erro
 	if err := checkRunner(client, run); err != nil {
 		return nil, 0, err
 	}
-	run.phase(PhasePush, "")
 	if err := pushOffloadRef(ctx, run); err != nil {
 		return nil, 0, fmt.Errorf("runner %s: %w", opts.Name, err)
 	}

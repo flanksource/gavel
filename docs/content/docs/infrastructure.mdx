@@ -235,6 +235,10 @@ A run works like this:
 5. When its run completes, the runner sends the result back over the same session as a zstd-compressed snapshot. Gavel saves it as a local run labelled `remote-<runner>` (listed by `gavel ui serve` and run history), then tells the runner to shut down: the server stops the runner's `gavel test`/`gavel lint`, which closes the remote UI, deletes the offload ref and removes the checkout.
 6. The runner's tests appear under a `remote:<runner>` node, and its lint results beside the local ones. They count toward the exit code, the summary, `--format` outputs, `.gavel/last.json` and the local `--ui` as if they had run locally.
 
+Both SSH and HTTPS runners retain the committed base of each snapshot in their bare repository for that push target. They also retain a reachable `main` or `master` when the client has one. Git advertises these refs on later pushes so clients can send just the objects the runner is missing. With the default age policy, maintenance runs at most once a day when an idle target receives a push. It removes abandoned job refs after 48 hours of observation and older base refs after 14 days, and keeps the latest day of checkout and main bases. Active pushes and jobs hold a repository lease that prevents maintenance.
+
+Set `--repo-cache-max-size=1GiB` on `gavel ssh serve` or `gavel ssh install` to set a Git object cache target per push repository. Between 80% and 100% of that size, maintenance intervals shorten from 24 hours to 5 minutes, abandoned ref retention from 48 to 24 hours, and older base retention from 14 to 7 days. On reaching the limit, a sweep protects the newest checkout and main bases and evicts the oldest eligible refs until the estimated object usage reaches 80%, counting shared Git objects once. Job refs need an hour of observation before pressure eviction, and Git retains unreachable objects with mtimes from the past hour. Regular refs and the newest bases may keep a repository above its target. A value of `0` selects age-based cleanup with Git's normal object grace period.
+
 The remote UI requires its token on every request: as `Authorization: Bearer <token>`, or as `?token=<token>`, which also sets a cookie so the page's own API calls work. Without it the UI answers 401. The remote UI stays up only until the local run has the result; from then on the local run serves the merged results, with `--ui` and `.gavel/last.json`. Interrupting the local run closes the session, which stops the runner's run too.
 
 Flags on `gavel test` and `gavel lint`:
@@ -333,6 +337,7 @@ Command intent:
 | `--host` | Listen address (default: `0.0.0.0`) |
 | `--host-key` | Path to SSH host key (default: `~/.gavel/ssh_host_key`) |
 | `--repo-dir` | Directory for cached bare repos (default: `~/.gavel/repos`) |
+| `--repo-cache-max-size` | Git object cache size target per push repository (default: `0`, age-based cleanup) |
 | `--gavel-path` | gavel binary that push hooks and offloaded runs execute (default: this executable) |
 | `--authorized-keys` | File of SSH public keys allowed to connect, re-read on every connection; must exist at startup (see [Runner keys and version handshake](#runner-keys-and-version-handshake)) |
 | `--insecure-accept-any-key` | Let any SSH key connect, push and run code; trusted networks only. A local server needs this or `--authorized-keys` |

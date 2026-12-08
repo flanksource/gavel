@@ -5,13 +5,13 @@ import (
 	"sync"
 )
 
-// LineWriter hands each complete line written to it to Emit, without its
-// line ending; Flush emits a final unterminated line. Writes are serialized,
-// but it holds one stream's partial line: give each stream its own writer.
+// LineWriter emits lines delimited by LF, CRLF, or a progress update's CR.
+// Flush emits a final unterminated line. Writes are serialized.
 type LineWriter struct {
-	mu   sync.Mutex
-	buf  []byte
-	Emit func(line string)
+	mu      sync.Mutex
+	buf     []byte
+	afterCR bool
+	Emit    func(line string)
 }
 
 func (w *LineWriter) Write(p []byte) (int, error) {
@@ -19,11 +19,18 @@ func (w *LineWriter) Write(p []byte) (int, error) {
 	defer w.mu.Unlock()
 	w.buf = append(w.buf, p...)
 	for {
-		i := bytes.IndexByte(w.buf, '\n')
+		if w.afterCR && len(w.buf) > 0 {
+			if w.buf[0] == '\n' {
+				w.buf = w.buf[1:]
+			}
+			w.afterCR = false
+		}
+		i := bytes.IndexAny(w.buf, "\r\n")
 		if i < 0 {
 			return len(p), nil
 		}
-		w.Emit(string(bytes.TrimRight(w.buf[:i], "\r")))
+		w.Emit(string(w.buf[:i]))
+		w.afterCR = w.buf[i] == '\r'
 		w.buf = w.buf[i+1:]
 	}
 }
@@ -32,6 +39,7 @@ func (w *LineWriter) Write(p []byte) (int, error) {
 func (w *LineWriter) Flush() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.afterCR = false
 	if len(w.buf) > 0 {
 		w.Emit(string(w.buf))
 		w.buf = nil

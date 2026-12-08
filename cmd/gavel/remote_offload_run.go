@@ -11,6 +11,7 @@ import (
 	"github.com/flanksource/clicky"
 	clickytask "github.com/flanksource/clicky/task"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/git"
 	"github.com/flanksource/gavel/lint"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/remote"
@@ -25,12 +26,19 @@ import (
 // runner is told to shut down. The remote UI stream is followed for live progress
 // alone; it is stopped before the final result is published so a late
 // stream snapshot cannot overwrite it.
-func (o *remoteOffload) runJob(t *clickytask.Task, j *remoteJob) (remoteJobResult, error) {
-	watchCtx, stopWatch := context.WithCancel(o.ctx)
+func (o *remoteOffload) runJob(progress *jobProgress) (remoteJobResult, error) {
+	j, t := progress.job, progress.task
+	runCtx, cancelRun := context.WithCancel(o.ctx)
+	defer cancelRun()
+	watchCtx, stopWatch := context.WithCancel(runCtx)
 	defer stopWatch()
 	var watching sync.WaitGroup
 	log := newRemoteLog(t, j.runner)
-	progress := &jobProgress{job: j, task: t}
+	gitLog := &remote.LineWriter{Emit: func(line string) {
+		if !progress.updatePush(line) {
+			writeRunnerLog(j.runner, line)
+		}
+	}}
 	onUI := func(url, token string) {
 		logRemoteUI(j.runner, url, token)
 		if strings.HasPrefix(url, "https://") {
@@ -47,15 +55,23 @@ func (o *remoteOffload) runJob(t *clickytask.Task, j *remoteJob) (remoteJobResul
 			o.watch(watchCtx, progress, url, token)
 		}()
 	}
-	snapshot, code, err := remote.Run(o.ctx, remote.RunOptions{
-		Runner: j.config, Name: j.runner, ClientVersion: version, GitRoot: o.gitRoot, Job: j.job, Env: j.env, Stderr: log, OnUI: onUI,
+	snapshot, code, err := remote.Run(runCtx, remote.RunOptions{
+		Runner: j.config, Name: j.runner, ClientVersion: version, GitRoot: o.gitRoot, Job: j.job, Env: j.env,
+		Stderr: log, GitOutput: gitLog, OnUI: onUI,
+		OnPushDone: func(err error) {
+			gitLog.Flush()
+			if err != nil && runCtx.Err() != nil {
+				err = errors.Join(err, runCtx.Err())
+			}
+			progress.finishPush(err)
+		},
 		OnResult: func(snapshot *testui.Snapshot) error {
 			stopWatch()
 			watching.Wait()
 			o.publishRemoteView(progress, snapshot)
 			return o.saveRemoteRun(j, snapshot)
 		},
-		OnPhase: progress.onPhase,
+		OnPhase: func(phase remote.Phase) { progress.onPhase(phase, cancelRun) },
 	})
 	log.Flush()
 	stopWatch()
@@ -77,19 +93,56 @@ func (o *remoteOffload) runJob(t *clickytask.Task, j *remoteJob) (remoteJobResul
 	return result, nil
 }
 
-// jobProgress shows an offloaded job's phases on its one task: the
-// description names the current phase, and while the job runs, the counts
-// the runner's UI streams. Its final name is the job's counts, or the phase it failed in.
+// jobProgress updates the offloaded job and its Git push step in the same group.
 type jobProgress struct {
-	job      *remoteJob
-	task     *clickytask.Task
-	mu       sync.Mutex
-	phase    remote.Phase
-	token    string
-	children map[string]*clickytask.ManagedRun
+	job                  *remoteJob
+	task                 *clickytask.Task
+	group                *clickytask.Group
+	push                 *clickytask.Step
+	stopPushCancellation func() bool
+	mu                   sync.Mutex
+	phase                remote.Phase
+	token                string
+	children             map[string]*clickytask.ManagedRun
 }
 
-func (p *jobProgress) onPhase(phase remote.Phase) {
+func (p *jobProgress) updatePush(line string) bool {
+	if p.push == nil {
+		return false
+	}
+	progress, ok := git.ParseTransferProgress(line)
+	if !ok {
+		return false
+	}
+	step := p.push.Task()
+	step.SetDescription(progress.Description)
+	step.SetProgress(progress.Done, progress.Total)
+	return true
+}
+
+func (p *jobProgress) finishPush(err error) {
+	if p.push == nil {
+		return
+	}
+	p.stopPushCancellation()
+	if err == nil {
+		p.push.Task().SetDescription("")
+		p.push.Task().SetProgress(0, 0)
+	}
+	p.push.Finish(err)
+}
+
+func (p *jobProgress) onPhase(phase remote.Phase, cancelRun context.CancelFunc) {
+	switch {
+	case phase.Name == remote.PhasePush && !clicky.Flags.NoProgress:
+		p.push = p.group.StartStep(fmt.Sprintf("git push · %s (%s)", p.job.runner, p.job.job.Kind))
+		p.push.Task().SetDescription("Uploading snapshot")
+		p.stopPushCancellation = context.AfterFunc(p.push.Task().Context(), cancelRun)
+	case phase.Name == remote.PhaseRunning && p.push != nil && p.push.Task().Status() == clickytask.StatusRunning:
+		// HTTPS keeps the push open while the runner executes the job.
+		p.push.Task().SetDescription("Waiting for remote job")
+		p.push.Task().SetProgress(0, 0)
+	}
 	p.mu.Lock()
 	p.phase = phase
 	p.mu.Unlock()
@@ -269,10 +322,18 @@ func (o *remoteOffload) runLocalLint(ctx context.Context, opts LintOptions) ([]*
 // newRemoteLog writes a runner's log line by line to its task, or to the log
 // output prefixed [<runner>] when progress display is off.
 func newRemoteLog(t *clickytask.Task, runner string) *remote.LineWriter {
-	emit := func(line string) { t.Infof("%s", line) }
 	if clicky.Flags.NoProgress {
-		out := logger.GetOutput()
-		emit = func(line string) { fmt.Fprintf(out, "[%s] %s\n", runner, line) }
+		return newRunnerLog(runner)
 	}
-	return &remote.LineWriter{Emit: emit}
+	return &remote.LineWriter{Emit: func(line string) { t.Infof("%s", line) }}
+}
+
+func newRunnerLog(runner string) *remote.LineWriter {
+	return &remote.LineWriter{Emit: func(line string) {
+		writeRunnerLog(runner, line)
+	}}
+}
+
+func writeRunnerLog(runner, line string) {
+	fmt.Fprintf(logger.GetOutput(), "[%s] %s\n", runner, line)
 }

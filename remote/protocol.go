@@ -23,6 +23,9 @@ import (
 // deletes the ref once the run ends.
 const OffloadRefPrefix = "refs/gavel/offload/"
 
+// BaseRefPrefix holds the runner's advertised, reusable source commits.
+const BaseRefPrefix = "refs/gavel/bases/"
+
 // ProtocolVersion is the version of this wire contract. A client and a runner
 // that speak different protocols refuse to run a job together. Version 2 adds
 // the EnvPushOption on the offload push.
@@ -66,15 +69,16 @@ const (
 // server builds the child argv from these structured fields only.
 type Job struct {
 	// Protocol is the client's ProtocolVersion; the server refuses another.
-	Protocol     int      `json:"protocol"`
-	Kind         string   `json:"kind"`
-	SHA          string   `json:"sha"`
-	Ref          string   `json:"ref"`
-	Frameworks   []string `json:"frameworks,omitempty"`
-	Linters      []string `json:"linters,omitempty"`
-	Tags         []string `json:"tags,omitempty"`
-	ChangedFiles []string `json:"changedFiles,omitempty"`
-	Timeout      string   `json:"timeout,omitempty"`
+	Protocol     int         `json:"protocol"`
+	Kind         string      `json:"kind"`
+	SHA          string      `json:"sha"`
+	Ref          string      `json:"ref"`
+	Base         *SourceBase `json:"base,omitempty"`
+	Frameworks   []string    `json:"frameworks,omitempty"`
+	Linters      []string    `json:"linters,omitempty"`
+	Tags         []string    `json:"tags,omitempty"`
+	ChangedFiles []string    `json:"changedFiles,omitempty"`
+	Timeout      string      `json:"timeout,omitempty"`
 	// Paths are git-root-relative test paths or lint files, passed positionally.
 	Paths []string `json:"paths,omitempty"`
 	// PassThrough are the arguments after --.
@@ -107,12 +111,13 @@ const DoctorCommand = "gavel-doctor"
 
 // DoctorJob is the request a client writes on the `gavel-doctor` session's stdin.
 type DoctorJob struct {
-	Protocol   int      `json:"protocol"`
-	SHA        string   `json:"sha"`
-	Ref        string   `json:"ref"`
-	Fix        bool     `json:"fix,omitempty"`
-	Frameworks []string `json:"frameworks,omitempty"`
-	Linters    []string `json:"linters,omitempty"`
+	Protocol   int         `json:"protocol"`
+	SHA        string      `json:"sha"`
+	Ref        string      `json:"ref"`
+	Base       *SourceBase `json:"base,omitempty"`
+	Fix        bool        `json:"fix,omitempty"`
+	Frameworks []string    `json:"frameworks,omitempty"`
+	Linters    []string    `json:"linters,omitempty"`
 	// EnvNames is Job.EnvNames.
 	EnvNames []string `json:"envNames,omitempty"`
 }
@@ -120,6 +125,9 @@ type DoctorJob struct {
 // Validate rejects a malformed sha or ref, or a selector that could be read as a flag.
 func (j DoctorJob) Validate() error {
 	if err := validateCommit(j.SHA, j.Ref); err != nil {
+		return err
+	}
+	if err := j.Base.validate(); err != nil {
 		return err
 	}
 	if err := validateEnvNames(j.EnvNames); err != nil {
@@ -232,6 +240,13 @@ var (
 	refPattern = regexp.MustCompile(`^` + OffloadRefPrefix + `[A-Za-z0-9_-]+$`)
 )
 
+func (b *SourceBase) validate() error {
+	if b != nil && (!shaPattern.MatchString(b.SHA) || (b.Main != "" && !shaPattern.MatchString(b.Main))) {
+		return fmt.Errorf("job source base must use full lowercase commit IDs")
+	}
+	return nil
+}
+
 // Validate rejects a job the server must not run: an unknown kind, a
 // malformed sha or ref, a selector for the other kind, or a value that could
 // be read as a flag.
@@ -240,6 +255,9 @@ func (j Job) Validate() error {
 		return err
 	}
 	if err := validateCommit(j.SHA, j.Ref); err != nil {
+		return err
+	}
+	if err := j.Base.validate(); err != nil {
 		return err
 	}
 	return j.validateSelectors()

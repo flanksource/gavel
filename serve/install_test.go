@@ -83,10 +83,10 @@ var _ = Describe("Install --dry-run", func() {
 		GinkgoT().Setenv("SHELL", executable)
 		var out bytes.Buffer
 
-		Expect(Install(InstallOptions{Port: 2299, BinaryPath: "/opt/gavel", DryRun: true, Out: &out})).To(BeZero())
+		Expect(Install(InstallOptions{Port: 2299, BinaryPath: "/opt/gavel", DryRun: true, Out: &out, RepoCacheMaxBytes: 1 << 30})).To(BeZero())
 
 		data := filepath.Join(home, ".gavel")
-		Expect(out.String()).To(HavePrefix("[dry-run] argv: /opt/gavel ssh serve --host 0.0.0.0 --port 2299 --host-key " + data + "/ssh_host_key --repo-dir " + data + "/repos --authorized-keys " + data + "/authorized_keys\n"))
+		Expect(out.String()).To(HavePrefix("[dry-run] argv: /opt/gavel ssh serve --host 0.0.0.0 --port 2299 --host-key " + data + "/ssh_host_key --repo-dir " + data + "/repos --authorized-keys " + data + "/authorized_keys --repo-cache-max-size 1073741824\n"))
 		Expect(out.String()).To(MatchRegexp(`TERM(</key><string>|=)dumb`))
 		Expect(data).NotTo(BeADirectory())
 	})

@@ -46,6 +46,12 @@ type RunOptions struct {
 	Env map[string]string
 	// Stderr receives the remote run's human-readable log.
 	Stderr io.Writer
+	// GitOutput receives the push output, including job logs carried by HTTPS.
+	// It defaults to Stderr.
+	GitOutput io.Writer
+	// OnPushDone is called after Git's output has been delivered and before
+	// the SSH job starts or the HTTPS result is fetched.
+	OnPushDone func(error)
 	// OnUI is called once the remote UI is bound, with its URL and token.
 	OnUI func(url, token string)
 	// OnResult is called with the downloaded snapshot before the runner is
@@ -82,6 +88,19 @@ func (p Phase) String() string {
 func (o RunOptions) phase(name, detail string) {
 	if o.OnPhase != nil {
 		o.OnPhase(Phase{Name: name, Detail: detail})
+	}
+}
+
+func (o RunOptions) gitOutput() io.Writer {
+	if o.GitOutput != nil {
+		return o.GitOutput
+	}
+	return o.Stderr
+}
+
+func (o RunOptions) finishPush(err error) {
+	if o.OnPushDone != nil {
+		o.OnPushDone(err)
 	}
 }
 
@@ -133,7 +152,6 @@ func Run(ctx context.Context, opts RunOptions) (*testui.Snapshot, int, error) {
 	if err := checkRunner(client, opts); err != nil {
 		return nil, 0, err
 	}
-	opts.phase(PhasePush, "")
 	if err := pushOffloadRef(ctx, opts); err != nil {
 		return nil, 0, fmt.Errorf("runner %s: %w", opts.Name, err)
 	}
@@ -231,18 +249,23 @@ func envNames(env map[string]string) ([]string, error) {
 }
 
 // pushOffloadRef pushes the job's commit to its offload ref with the system git.
-func pushOffloadRef(ctx context.Context, opts RunOptions) error {
+func pushOffloadRef(ctx context.Context, opts RunOptions) (pushErr error) {
+	opts.phase(PhasePush, "")
+	defer func() { opts.finishPush(pushErr) }()
 	sshCommand, err := gitSSHCommand(opts.Runner)
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "git", "push", "--quiet", "--no-verify", "--force", opts.Runner.URL, opts.Job.SHA+":"+opts.Job.Ref)
+	cmd := exec.CommandContext(ctx, "git", "push", "--progress", "--no-verify", "--force", "--", opts.Runner.URL, opts.Job.SHA+":"+opts.Job.Ref)
 	cmd.Dir = opts.GitRoot
 	if cmd.Env, err = pushEnv(os.Environ(), sshCommand, opts.Env); err != nil {
 		return err
 	}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("git push %s to %s: %w: %s", opts.Job.SHA, opts.Runner.URL, err, strings.TrimSpace(string(out)))
+	cmd.Env = append(cmd.Env, "LC_ALL=C")
+	out := opts.gitOutput()
+	cmd.Stdout, cmd.Stderr = out, out
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("git push %s to %s: %w", opts.Job.SHA, opts.Runner.URL, err)
 	}
 	return nil
 }

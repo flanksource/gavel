@@ -24,7 +24,7 @@ require (
 	github.com/flanksource/clicky v1.21.102
 	github.com/flanksource/clicky/aichat v1.21.102
 	github.com/flanksource/commons v1.65.2
-	github.com/flanksource/commons-db v0.1.113
+	github.com/flanksource/commons-db v0.1.114
 	github.com/flanksource/commons-db/cmd/query v0.1.113
 	github.com/flanksource/commons-db/recordstore v0.1.113
 	github.com/flanksource/commons-db/tracing v0.1.113
