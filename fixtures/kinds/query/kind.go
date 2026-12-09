@@ -16,7 +16,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -87,8 +86,7 @@ type Config struct {
 	// field a filter.<column> param selects, and its control — onto the
 	// profile's declared columns (after Columns).
 	Filters map[string]cdbquery.ColumnFilterDef `json:"filters,omitempty"`
-	// Records decides when the result is recorded into the fixture's record
-	// store, kind = the step id, rather than kept as rows (records.Threshold).
+	// Records sets the threshold and optional shared kind for recorded rows.
 	Records *stepRecords `json:"records,omitempty"`
 	// AutoDiagnose is how long a statement runs before its server session is
 	// sampled for CPU, IO, waits and blocking — an OpenSearch search for its
@@ -137,7 +135,8 @@ type run struct {
 	autoDiagnose time.Duration
 	// threshold is how many rows a result reaches before it is recorded into
 	// the fixture's record store; records.NeverRecord keeps every one as rows.
-	threshold int
+	threshold  int
+	recordKind string
 	// limit is the step's `limit:`, the most rows it reads, held or recorded.
 	limit int
 	// transform is the step's `transform:`; empty keeps the query's outputs.
@@ -170,7 +169,7 @@ func (Kind) Execute(ctx context.Context, step *fixtures.StepContext) (fixtures.S
 		result.Metadata[fixtures.ViewMetadataKey] = formatters.NewClickyDocument(responseView(r.profile, response))
 	}
 	if err = errors.Join(err, finalErr); err != nil {
-		return fixtures.StepOutcome{Result: result}, fmt.Errorf("query step %s: %w", stepName(step), err)
+		return fixtures.StepOutcome{Result: result, Outputs: outputs}, fmt.Errorf("query step %s: %w", stepName(step), err)
 	}
 	if session, ok := record["session"]; ok {
 		if outputs["session"], err = fixtures.PlainValue(session); err != nil {
@@ -188,19 +187,7 @@ func (Kind) Execute(ctx context.Context, step *fixtures.StepContext) (fixtures.S
 // rowCount and columns. CEL and templates still read `.rows`. A rows-mode
 // step reports its rows and no records.
 func (Kind) ReportOutputs(outputs map[string]any) map[string]any {
-	reported := maps.Clone(outputs)
-	if recorded(outputs) {
-		delete(reported, "rows")
-	} else if _, absent := outputs["records"].(records.Absent); absent {
-		delete(reported, "records")
-	}
-	return reported
-}
-
-// recorded reports whether outputs are a recorded step's.
-func recorded(outputs map[string]any) bool {
-	_, ok := outputs["rows"].(*records.Rows)
-	return ok
+	return fixtures.ReportRecordOutputs(outputs)
 }
 
 // stepRef is how a step is named to an expression: its id, else its name.
@@ -214,12 +201,16 @@ func stepRef(step *fixtures.StepContext) string {
 // Observe re-runs the query, so `wait.until` polls the state it reads. A poll
 // does not stream its batches: Execute's run already did, and a wait polling
 // every interval would repeat the same lines for as long as it waits.
-func (Kind) Observe(_ context.Context, step *fixtures.StepContext, handle any) (map[string]any, error) {
+func (Kind) Observe(ctx context.Context, step *fixtures.StepContext, handle any) (map[string]any, error) {
 	r, ok := handle.(*run)
 	if !ok {
 		return nil, fmt.Errorf("query: Observe got a %T handle, want the one Execute returned", handle)
 	}
-	outputs, _, _, err := r.execute(r.resolved.Context, step)
+	observe, cancel := context.WithCancel(r.resolved.Context)
+	defer cancel()
+	stop := context.AfterFunc(ctx, cancel)
+	defer stop()
+	outputs, _, _, err := r.execute(r.resolved.Context.Wrap(observe), step)
 	return outputs, err
 }
 
@@ -258,15 +249,17 @@ func prepare(ctx context.Context, step *fixtures.StepContext) (*run, error) {
 		autoDiagnose = time.Duration(*cfg.AutoDiagnose)
 	}
 	var stepThreshold *int
+	var recordKind string
 	if cfg.Records != nil {
 		stepThreshold = cfg.Records.Threshold
+		recordKind = cfg.Records.Kind
 	}
 	threshold, err := records.Threshold(stepThreshold, step.Test.Records.Threshold)
 	if err != nil {
 		return nil, err
 	}
 	return &run{profile: profile, params: params, resolved: resolved, findings: findings, target: target, autoDiagnose: autoDiagnose,
-		threshold: threshold, limit: cfg.Limit, transform: cfg.Transform}, nil
+		threshold: threshold, recordKind: recordKind, limit: cfg.Limit, transform: cfg.Transform}, nil
 }
 
 // resolveConnection is the step's connection, else the profile's
@@ -347,17 +340,26 @@ func loadConfig(step *fixtures.StepContext) (Config, error) {
 // lazy `.rows` over the store (recordedOutputs), and no row stays in memory.
 // A smaller one stays rows, and opens no store.
 func (r *run) execute(ctx dbcontext.Context, step *fixtures.StepContext) (map[string]any, []models.Violation, *cdbquery.Result, error) {
+	execProvider := r.profile.Provider.Type == "exec"
+	if execProvider {
+		ctx = cdbexec.WithStderr(ctx, step.Stderr())
+	}
 	var sink *storeSink
 	if r.threshold != records.NeverRecord {
 		var err error
-		if sink, err = newStoreSink(step); err != nil {
+		perAttempt := execProvider && r.profile.Provider.Options["format"] == "ndjson"
+		if sink, err = newStoreSink(step, r.recordKind, perAttempt); err != nil {
 			return nil, nil, nil, err
 		}
 		ctx = cdbquery.WithRowSink(ctx, sink, cdbquery.RowSinkOptions{Threshold: r.threshold, Limit: r.limit})
 	}
 	result, err := cdbquery.Execute(ctx, r.profile, r.params)
 	if err != nil {
-		return nil, nil, nil, err
+		if result == nil || !result.Recorded {
+			return nil, nil, nil, err
+		}
+		outputs, outputErr := r.recordedOutputs(sink, result)
+		return outputs, nil, result, errors.Join(err, outputErr)
 	}
 	var outputs map[string]any
 	if result.Recorded {

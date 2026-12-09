@@ -41,6 +41,44 @@ var _ = Describe("query kind with a connection-less stored profile", func() {
 		Expect(result.Status).To(Equal(task.StatusPASS), result.Error+result.CELTrace)
 	})
 
+	It("forwards exec diagnostics and retains recorded rows when the command fails", func() {
+		dir := recordsDir()
+		writeFile(filepath.Join(dir, ".profiles", "bad-stream.yaml"), `
+profile: bad-stream
+provider:
+  type: exec
+  options:
+    command: sh
+    format: ndjson
+    args:
+      - -c
+      - |
+        printf '%s\n' '::progress::1/2' 'diagnostic' >&2
+        printf '%s\n' '{"id":"accepted"}'
+        exit 3
+`)
+		results := runFixture(dir, `
+kind: Fixture
+steps:
+  - id: emit
+    kind: query
+    query: {profile: bad-stream}
+    records: {threshold: 0}
+    continueOnError: true
+  - id: check
+    kind: query
+    connection: records
+    query: SELECT id FROM records_emit
+    cel: emit.truncated && emit.rowCount == 1 && row.id == 'accepted'
+`, fixtures.RunOptions{})
+		Expect(results).To(HaveLen(2))
+		Expect(results[0].Status).To(Equal(task.StatusERR), results[0].Error)
+		Expect(results[0].Error).To(ContainSubstring("exit code 3"))
+		Expect(results[0].Log).To(ContainSubstring("::progress::1/2"))
+		Expect(results[0].Stderr).To(ContainSubstring("diagnostic"))
+		Expect(results[1].Status).To(Equal(task.StatusPASS), results[1].Error+results[1].CELTrace)
+	})
+
 	It("refuses an exec profile when the host opts out with -P query.exec.enabled=false", func() {
 		properties.Set(cdbexec.EnabledProperty, "false")
 		DeferCleanup(properties.Set, cdbexec.EnabledProperty, "true")
