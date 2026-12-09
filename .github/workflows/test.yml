@@ -61,6 +61,7 @@ jobs:
         run: |
           task build:prod
           task ui:bundle
+          install -m 0755 "$(command -v task)" .bin/task
 
       - name: Verify embedded asset routes
         run: |
@@ -196,9 +197,9 @@ jobs:
           key: ${{ env.BUILD_CACHE_KEY }}
           fail-on-cache-miss: true
 
-      # Docs specs shell out to `gavel` (e.g. `gavel fixtures outline`), so the
-      # binary under test must be the one on PATH.
-      - name: Put gavel on PATH
+      # Docs specs shell out to gavel and the deps hook runs Task. Both use
+      # the binaries restored from the build job.
+      - name: Put cached tools on PATH
         run: echo "$PWD/.bin" >> "$GITHUB_PATH"
 
       - name: Restore embedded PostgreSQL binaries
