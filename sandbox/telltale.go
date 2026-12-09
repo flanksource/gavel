@@ -12,12 +12,14 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/flanksource/captain/pkg/substrate"
 	"github.com/golang-jwt/jwt/v5"
@@ -52,8 +54,8 @@ func LoadTelltale(proxy, caFile, keyDir, placeholder string, egress []string) (*
 	if err != nil {
 		return nil, err
 	}
-	if placeholder == "" {
-		return nil, errors.New("telltale needs the placeholder runs send as their GitHub token")
+	if placeholder == "" || strings.ContainsFunc(placeholder, unicode.IsSpace) {
+		return nil, errors.New("telltale needs the placeholder runs send as their GitHub token, without whitespace, as telltale requires")
 	}
 	ca, err := os.ReadFile(caFile)
 	if err != nil {
@@ -93,8 +95,8 @@ func LoadTelltale(proxy, caFile, keyDir, placeholder string, egress []string) (*
 	if t.Key, _ = key.(*ecdsa.PrivateKey); t.Key == nil || t.Key.Curve.Params().Name != "P-256" {
 		return nil, errors.New("telltale's signing key must be an ECDSA P-256 key, which signs ES256")
 	}
-	for _, host := range EgressHosts(egress) {
-		if !gitHubHost(host) {
+	for _, entry := range EgressHosts(egress) {
+		if host := egressHost(entry); !gitHubHost(host) && !slices.Contains(t.Direct, host) {
 			t.Direct = append(t.Direct, host)
 		}
 	}
@@ -155,9 +157,19 @@ func (t *Telltale) Env(repo string, credentials []substrate.Credential, now, exp
 		// git asks for credentials only when GitHub asks for them, and then gets the placeholder.
 		"GIT_CONFIG_COUNT":   "1",
 		"GIT_CONFIG_KEY_0":   "credential.https://github.com.helper",
-		"GIT_CONFIG_VALUE_0": `!f() { test "$1" = get && echo username=x-access-token && echo password=` + t.Placeholder + `; }; f`,
+		"GIT_CONFIG_VALUE_0": `!f() { test "$1" = get && echo username=x-access-token && echo ` + shellCommand([]string{"password=" + t.Placeholder}) + `; }; f`,
 		TelltaleCAEnv:        t.CA,
 	}, nil
+}
+
+// egressHost is the host an egress entry names, host, host:port or http://host[:port], as
+// NO_PROXY matches it.
+func egressHost(entry string) string {
+	entry = strings.TrimPrefix(entry, "http://")
+	if host, _, err := net.SplitHostPort(entry); err == nil {
+		return host
+	}
+	return entry
 }
 
 // gitHubHost is whether host is GitHub's, which runs reach through telltale.
@@ -183,8 +195,8 @@ var systemCABundles = []string{
 // TrustTelltale, in a run's environment, has this process and what it starts trust telltale's CA,
 // from TelltaleCAEnv, besides the CAs they trust already: the bundle SSL_CERT_FILE names, which
 // captain points at the image's CAs and the egress gateway's, or the image's own. It does nothing
-// for a run that doesn't reach GitHub through telltale. It must run before the run starts
-// anything, since captain sets the same variables on this process.
+// for a run that doesn't reach GitHub through telltale, or once it has run. It must run before
+// the run starts anything, since captain sets the same variables on this process.
 func TrustTelltale() error {
 	ca := os.Getenv(TelltaleCAEnv)
 	if ca == "" {
@@ -244,6 +256,11 @@ func TrustTelltale() error {
 		if err := os.Setenv(name, value); err != nil {
 			return fmt.Errorf("trust telltale's CA: %w", err)
 		}
+	}
+	// What this process starts inherits the bundles; were the CA left set, a gavel runner run-task
+	// among them would build its bundles on top of these, the CA in them twice.
+	if err := os.Unsetenv(TelltaleCAEnv); err != nil {
+		return fmt.Errorf("trust telltale's CA: %w", err)
 	}
 	return nil
 }

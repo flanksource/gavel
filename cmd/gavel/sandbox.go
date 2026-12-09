@@ -62,9 +62,12 @@ func newSandboxDispatcher(ctx context.Context, opts DashboardOptions, db *gorm.D
 		if len(opts.SandboxSecretEnv) > 0 {
 			return nil, fmt.Errorf("--sandbox substrate keeps secrets out of its jobs: drop --sandbox-secret-env; organizations set their own model keys, which substrate's egress gateway injects")
 		}
-		var err error
+		egress, err := runEgress(opts)
+		if err != nil {
+			return nil, err
+		}
 		executor, err = sandbox.NewSubstrate(sandbox.SubstrateOptions{
-			Options: substrateOptions(opts), Egress: runEgress(opts), RunAPI: runAPI,
+			Options: substrateOptions(opts), Egress: egress, RunAPI: runAPI,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("--sandbox substrate: %w", err)
@@ -123,14 +126,16 @@ func newSandboxDispatcher(ctx context.Context, opts DashboardOptions, db *gorm.D
 // runEgress are the hosts a run's environment may reach besides the defaults and its model APIs:
 // --substrate-egress and, with --telltale-proxy, telltale. Sticky sandboxes reach no telltale:
 // their runs get no token for it.
-func runEgress(opts DashboardOptions) []string {
+func runEgress(opts DashboardOptions) ([]string, error) {
 	egress := slices.Clone(opts.SubstrateEgress)
 	if opts.TelltaleProxy != "" {
-		// Validate checked the proxy, so it parses.
-		proxy, _ := sandbox.ParseTelltaleProxy(opts.TelltaleProxy)
+		proxy, err := sandbox.ParseTelltaleProxy(opts.TelltaleProxy)
+		if err != nil {
+			return nil, fmt.Errorf("--telltale-proxy: %w", err)
+		}
 		egress = append(egress, (&sandbox.Telltale{Proxy: proxy}).Egress())
 	}
-	return egress
+	return egress, nil
 }
 
 // stickyInterval is how often serve looks after the sticky sandboxes: often enough to find one on
@@ -266,7 +271,11 @@ func substrateAgentBackend(opts DashboardOptions) (map[string]any, error) {
 	if opts.Sandbox != "substrate" {
 		return nil, nil
 	}
-	return sandbox.SubstrateBackend(substrateOptions(opts), runEgress(opts)), nil
+	egress, err := runEgress(opts)
+	if err != nil {
+		return nil, err
+	}
+	return sandbox.SubstrateBackend(substrateOptions(opts), egress), nil
 }
 
 // sandboxKeysWarning says which model keys a container or Kubernetes sandbox's runs use: serve's
