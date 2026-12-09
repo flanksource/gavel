@@ -139,6 +139,20 @@ spec:
             - /etc/gavel/substrate-client/tls.key
             {{- end }}
             {{- end }}
+            {{- with .Values.sandbox.telltale }}
+            {{- if .enabled }}
+            - --telltale-proxy
+            - {{ .proxyURL | quote }}
+            - --telltale-ca-file
+            - /etc/gavel/telltale-ca/ca.crt
+            - --telltale-signing-key
+            - /etc/gavel/telltale-signing-key
+            {{- range $name, $placeholder := .env }}
+            - --telltale-env
+            - {{ printf "%s=%s" $name $placeholder | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- with .Values.extraArgs }}
             {{- toYaml . | nindent 12 }}
@@ -268,6 +282,14 @@ spec:
               mountPath: /etc/gavel/substrate-client
               readOnly: true
             {{- end }}
+            {{- if .Values.sandbox.telltale.enabled }}
+            - name: telltale-ca
+              mountPath: /etc/gavel/telltale-ca
+              readOnly: true
+            - name: telltale-signing-key
+              mountPath: /etc/gavel/telltale-signing-key
+              readOnly: true
+            {{- end }}
             {{- end }}
       volumes:
         - name: data
@@ -317,6 +339,17 @@ spec:
         - name: substrate-client
           secret:
             secretName: {{ .Values.sandbox.substrate.clientCert.secretName }}
+        {{- end }}
+        {{- if .Values.sandbox.telltale.enabled }}
+        - name: telltale-ca
+          configMap:
+            name: {{ include "gavel.fullname" . }}
+            items:
+              - key: telltale-ca.crt
+                path: ca.crt
+        - name: telltale-signing-key
+          secret:
+            secretName: {{ .Values.sandbox.telltale.signingKey.secretName }}
         {{- end }}
         {{- end }}
       {{- with .Values.nodeSelector }}

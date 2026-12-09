@@ -16,6 +16,7 @@ import (
 	"github.com/flanksource/captain/pkg/sandbox/substraterun"
 	"github.com/flanksource/gavel/commitauthor"
 	"github.com/flanksource/gavel/pr/provider"
+	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/sandbox/runclient"
 	"github.com/flanksource/gavel/todos/lifecycle"
 )
@@ -33,6 +34,10 @@ type runTaskOptions struct {
 // process reaches itself, and what the run starts, such as a job's `gavel runner exec`, reaches
 // it through the run API's socket, which the run's environment names.
 func runnerRunTask(ctx context.Context, opts runTaskOptions, out io.Writer, in io.Reader) (err error) {
+	// Before the run starts anything, so its agent, git and jobs trust telltale's CA.
+	if err := sandbox.TrustTelltale(); err != nil {
+		return err
+	}
 	// The step's PR, if it has one, is reached through the run's caller, which has the credentials
 	// the environment never holds.
 	defer provider.UseRunAPI(nil)

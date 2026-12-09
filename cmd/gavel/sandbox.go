@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,9 +62,12 @@ func newSandboxDispatcher(ctx context.Context, opts DashboardOptions, db *gorm.D
 		if len(opts.SandboxSecretEnv) > 0 {
 			return nil, fmt.Errorf("--sandbox substrate keeps secrets out of its jobs: drop --sandbox-secret-env; organizations set their own model keys, which substrate's egress gateway injects")
 		}
-		var err error
+		egress, err := runEgress(opts)
+		if err != nil {
+			return nil, err
+		}
 		executor, err = sandbox.NewSubstrate(sandbox.SubstrateOptions{
-			Options: substrateOptions(opts), Egress: opts.SubstrateEgress, RunAPI: runAPI,
+			Options: substrateOptions(opts), Egress: egress, RunAPI: runAPI,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("--sandbox substrate: %w", err)
@@ -110,8 +114,28 @@ func newSandboxDispatcher(ctx context.Context, opts DashboardOptions, db *gorm.D
 		dispatcher.CredentialURI = func(run uuid.UUID, provider string) string {
 			return "ate-secret://gavel/" + opts.SubstrateGavelName + "/" + run.String() + "/" + provider
 		}
+		if opts.TelltaleProxy != "" {
+			if dispatcher.Telltale, err = sandbox.LoadTelltale(opts.TelltaleProxy, opts.TelltaleCAFile, opts.TelltaleSigningKey, opts.TelltaleEnv, opts.SubstrateEgress); err != nil {
+				return nil, fmt.Errorf("--telltale-proxy: %w", err)
+			}
+		}
 	}
 	return dispatcher, nil
+}
+
+// runEgress are the hosts a run's environment may reach besides the defaults and its model APIs:
+// --substrate-egress and, with --telltale-proxy, telltale. Sticky sandboxes reach no telltale:
+// their runs get no token for it.
+func runEgress(opts DashboardOptions) ([]string, error) {
+	egress := slices.Clone(opts.SubstrateEgress)
+	if opts.TelltaleProxy != "" {
+		proxy, err := sandbox.ParseTelltaleProxy(opts.TelltaleProxy)
+		if err != nil {
+			return nil, fmt.Errorf("--telltale-proxy: %w", err)
+		}
+		egress = append(egress, (&sandbox.Telltale{Proxy: proxy}).Egress())
+	}
+	return egress, nil
 }
 
 // stickyInterval is how often serve looks after the sticky sandboxes: often enough to find one on
@@ -247,7 +271,11 @@ func substrateAgentBackend(opts DashboardOptions) (map[string]any, error) {
 	if opts.Sandbox != "substrate" {
 		return nil, nil
 	}
-	return sandbox.SubstrateBackend(substrateOptions(opts), opts.SubstrateEgress), nil
+	egress, err := runEgress(opts)
+	if err != nil {
+		return nil, err
+	}
+	return sandbox.SubstrateBackend(substrateOptions(opts), egress), nil
 }
 
 // sandboxKeysWarning says which model keys a container or Kubernetes sandbox's runs use: serve's
