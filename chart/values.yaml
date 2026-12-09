@@ -149,8 +149,11 @@ sandbox:
     # issuer and audience; telltale trusts the key's public half for that issuer.
     signingKey:
       secretName: ""
-    # The placeholder credential runs hold, which must match the placeholder of telltale's endpoint.
-    placeholder: ghp_telltale_placeholder_gavel_sandbox
+    # Variables a run's clients read their credentials from, each set to the placeholder of the
+    # telltale endpoint it stands for, which telltale swaps for the real credential.
+    env: {}
+    #   GH_TOKEN: ghp_telltale_placeholder_gavel_sandbox
+    #   GITHUB_TOKEN: ghp_telltale_placeholder_gavel_sandbox
 
 # Blob storage for run and job logs, attachments, test runs and traces: local, s3 or gcs. String
 # settings are templates, such as bucket: "{{ .Release.Name }}-blobs" or credentials: "{{ .Values.gcsKey }}".

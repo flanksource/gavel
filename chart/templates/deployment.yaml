@@ -147,8 +147,10 @@ spec:
             - /etc/gavel/telltale-ca/ca.crt
             - --telltale-signing-key
             - /etc/gavel/telltale-signing-key
-            - --telltale-placeholder
-            - {{ .placeholder | quote }}
+            {{- range $name, $placeholder := .env }}
+            - --telltale-env
+            - {{ printf "%s=%s" $name $placeholder | quote }}
+            {{- end }}
             {{- end }}
             {{- end }}
             {{- end }}

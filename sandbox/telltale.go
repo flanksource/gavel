@@ -12,10 +12,12 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -39,23 +41,26 @@ type Telltale struct {
 	// Key signs each run's JWT, which telltale verifies against the JWKS it has for Issuer.
 	Key                     *ecdsa.PrivateKey
 	KeyID, Issuer, Audience string
-	// Placeholder is the credential the run's processes hold, which telltale swaps for the real
-	// one. telltale refuses a request carrying it anywhere but the endpoint's credential header.
-	Placeholder string
+	// Placeholders are the variables the run's clients read their credentials from, each holding the
+	// placeholder telltale swaps for the real credential. telltale refuses a request carrying a
+	// placeholder anywhere but its endpoint's credential header.
+	Placeholders map[string]string
 	// Direct are the hosts a run reaches without telltale: its egress hosts telltale doesn't front.
 	Direct []string
 }
 
 // LoadTelltale reads telltale's CA from caFile and gavel's signing key from keyDir, a mounted
-// Secret with key.pem (PKCS#8 ECDSA P-256), kid, issuer and audience. Runs reach the egress
-// hosts directly, except the ones telltale fronts, which they reach through proxy.
-func LoadTelltale(proxy, caFile, keyDir, placeholder string, egress []string) (*Telltale, error) {
+// Secret with key.pem (PKCS#8 ECDSA P-256), kid, issuer and audience. env are NAME=placeholder
+// pairs the run's environment gets. Runs reach the egress hosts directly, except the ones
+// telltale fronts, which they reach through proxy.
+func LoadTelltale(proxy, caFile, keyDir string, env, egress []string) (*Telltale, error) {
 	proxyURL, err := ParseTelltaleProxy(proxy)
 	if err != nil {
 		return nil, err
 	}
-	if placeholder == "" || strings.ContainsFunc(placeholder, unicode.IsSpace) {
-		return nil, errors.New("telltale needs the placeholder runs send as their credential, without whitespace, as telltale requires")
+	placeholders, err := ParseTelltaleEnv(env)
+	if err != nil {
+		return nil, err
 	}
 	ca, err := os.ReadFile(caFile)
 	if err != nil {
@@ -74,7 +79,7 @@ func LoadTelltale(proxy, caFile, keyDir, placeholder string, egress []string) (*
 		}
 		return "", fmt.Errorf("telltale's signing key %s is empty", filepath.Join(keyDir, name))
 	}
-	t := &Telltale{Proxy: proxyURL, CA: string(ca), Placeholder: placeholder}
+	t := &Telltale{Proxy: proxyURL, CA: string(ca), Placeholders: placeholders}
 	for name, value := range map[string]*string{"kid": &t.KeyID, "issuer": &t.Issuer, "audience": &t.Audience} {
 		if *value, err = read(name); err != nil {
 			return nil, err
@@ -102,6 +107,33 @@ func LoadTelltale(proxy, caFile, keyDir, placeholder string, egress []string) (*
 	}
 	return t, nil
 }
+
+// ParseTelltaleEnv is env, NAME=placeholder pairs, as a map, refusing what telltale would refuse
+// or a run's environment couldn't hold: none, a name that isn't a variable's or is gavel's own, a
+// name set twice, and an empty placeholder or one with whitespace.
+func ParseTelltaleEnv(env []string) (map[string]string, error) {
+	if len(env) == 0 {
+		return nil, errors.New("telltale needs at least one NAME=placeholder for the run's clients to send")
+	}
+	placeholders := make(map[string]string, len(env))
+	var errs []error
+	for _, pair := range env {
+		name, placeholder, _ := strings.Cut(pair, "=")
+		switch {
+		case !envName.MatchString(name) || strings.HasPrefix(name, "GAVEL_"):
+			errs = append(errs, fmt.Errorf("telltale env %q: %q is not a variable a run's clients read", pair, name))
+		case placeholder == "" || strings.ContainsFunc(placeholder, unicode.IsSpace):
+			errs = append(errs, fmt.Errorf("telltale env %s needs a placeholder without whitespace, as telltale requires", name))
+		case placeholders[name] != "":
+			errs = append(errs, fmt.Errorf("telltale env %s is set twice", name))
+		}
+		placeholders[name] = placeholder
+	}
+	return placeholders, errors.Join(errs...)
+}
+
+// envName is an environment variable's name.
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // ParseTelltaleProxy is telltale's proxy as http:// or https://host:port, and nothing else.
 func ParseTelltaleProxy(proxy string) (*url.URL, error) {
@@ -134,8 +166,8 @@ func (t *Telltale) Token(repo string, now, exp time.Time) (string, error) {
 }
 
 // Env has a run of repo reach the hosts telltale fronts through it with a token good until exp,
-// its clients holding the placeholder as their credential, and reach its other hosts and its model
-// APIs, the hosts of credentials, directly.
+// its clients holding the placeholders as their credentials, and reach its other hosts and its
+// model APIs, the hosts of credentials, directly.
 func (t *Telltale) Env(repo string, credentials []substrate.Credential, now, exp time.Time) (map[string]string, error) {
 	token, err := t.Token(repo, now, exp)
 	if err != nil {
@@ -150,16 +182,13 @@ func (t *Telltale) Env(repo string, credentials []substrate.Credential, now, exp
 		}
 	}
 	noProxy := strings.Join(direct, ",")
-	return map[string]string{
+	env := maps.Clone(t.Placeholders)
+	maps.Copy(env, map[string]string{
 		"HTTPS_PROXY": proxy.String(), "https_proxy": proxy.String(),
 		"NO_PROXY": noProxy, "no_proxy": noProxy,
-		"GH_TOKEN": t.Placeholder, "GITHUB_TOKEN": t.Placeholder,
-		// git asks for credentials only when GitHub asks for them, and then gets the placeholder.
-		"GIT_CONFIG_COUNT":   "1",
-		"GIT_CONFIG_KEY_0":   "credential.https://github.com.helper",
-		"GIT_CONFIG_VALUE_0": `!f() { test "$1" = get && echo username=x-access-token && echo ` + shellCommand([]string{"password=" + t.Placeholder}) + `; }; f`,
-		TelltaleCAEnv:        t.CA,
-	}, nil
+		TelltaleCAEnv: t.CA,
+	})
+	return env, nil
 }
 
 // egressHost is the host an egress entry names, host, host:port or http://host[:port], as

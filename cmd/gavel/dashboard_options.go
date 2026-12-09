@@ -72,7 +72,7 @@ type DashboardOptions struct {
 	TelltaleProxy               string   `flag:"telltale-proxy" help:"telltale's proxy, http:// or https://host:port, the egress credential proxy runs reach the services it fronts through, with a JWT gavel signs and a placeholder credential; empty uses none (substrate)"`
 	TelltaleCAFile              string   `flag:"telltale-ca-file" help:"telltale's MITM CA certificate, which runs trust besides their own CAs (--telltale-proxy)"`
 	TelltaleSigningKey          string   `flag:"telltale-signing-key" help:"Directory with the key runs' telltale JWTs are signed with: key.pem (PKCS#8 ECDSA P-256), kid, issuer and audience (--telltale-proxy)"`
-	TelltalePlaceholder         string   `flag:"telltale-placeholder" help:"The placeholder credential runs hold, which telltale swaps for the real one (--telltale-proxy)"`
+	TelltaleEnv                 []string `flag:"telltale-env" help:"NAME=placeholder a run's clients read as their credential, which telltale swaps for the real one; repeat for each (--telltale-proxy)"`
 	MissionControlURL           string   `flag:"mission-control-url" help:"Mission Control backend the platform dashboard reads gavel's infrastructure from, e.g. https://mc.example.com/api (or GAVEL_MISSION_CONTROL_URL; its token is GAVEL_MISSION_CONTROL_TOKEN; --auth clerk)"`
 	MissionControlInfra         string   `flag:"mission-control-infra" help:"Mission Control resource search selecting gavel's infrastructure for the platform dashboard, e.g. namespace=gavel"`
 	MissionControlSubstrateView string   `flag:"mission-control-substrate-view" help:"Mission Control View, as namespace/name, whose panels graph substrate's metrics on the platform dashboard"`
@@ -253,8 +253,8 @@ func (o DashboardOptions) Validate() error {
 		}
 		switch {
 		case o.TelltaleProxy == "":
-			if o.TelltaleCAFile != "" || o.TelltaleSigningKey != "" || o.TelltalePlaceholder != "" {
-				add("--telltale-ca-file, --telltale-signing-key and --telltale-placeholder need --telltale-proxy")
+			if o.TelltaleCAFile != "" || o.TelltaleSigningKey != "" || len(o.TelltaleEnv) > 0 {
+				add("--telltale-ca-file, --telltale-signing-key and --telltale-env need --telltale-proxy")
 			}
 		case o.Sandbox != "substrate":
 			add("--telltale-proxy is reached from substrate's environments and needs --sandbox substrate")
@@ -262,8 +262,8 @@ func (o DashboardOptions) Validate() error {
 			if _, err := sandbox.ParseTelltaleProxy(o.TelltaleProxy); err != nil {
 				add("--telltale-proxy: %v", err)
 			}
-			if o.TelltaleCAFile == "" || o.TelltaleSigningKey == "" || o.TelltalePlaceholder == "" {
-				add("--telltale-proxy requires --telltale-ca-file, --telltale-signing-key and --telltale-placeholder")
+			if o.TelltaleCAFile == "" || o.TelltaleSigningKey == "" || len(o.TelltaleEnv) == 0 {
+				add("--telltale-proxy requires --telltale-ca-file, --telltale-signing-key and --telltale-env")
 			}
 		}
 		if len(o.SandboxSecretEnv) > 0 && o.Sandbox == "" {

@@ -115,7 +115,7 @@ func newSandboxDispatcher(ctx context.Context, opts DashboardOptions, db *gorm.D
 			return "ate-secret://gavel/" + opts.SubstrateGavelName + "/" + run.String() + "/" + provider
 		}
 		if opts.TelltaleProxy != "" {
-			if dispatcher.Telltale, err = sandbox.LoadTelltale(opts.TelltaleProxy, opts.TelltaleCAFile, opts.TelltaleSigningKey, opts.TelltalePlaceholder, opts.SubstrateEgress); err != nil {
+			if dispatcher.Telltale, err = sandbox.LoadTelltale(opts.TelltaleProxy, opts.TelltaleCAFile, opts.TelltaleSigningKey, opts.TelltaleEnv, opts.SubstrateEgress); err != nil {
 				return nil, fmt.Errorf("--telltale-proxy: %w", err)
 			}
 		}
