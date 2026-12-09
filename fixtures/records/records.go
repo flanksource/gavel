@@ -1,6 +1,6 @@
 // Package records is a fixture's record store: a commons-db sqlite record
 // store that every `kind: query` step streams its rows into (commons-db
-// query.WithRowSink), one dynamic kind per step, and that a later query step
+// query.WithRowSink), using a derived or explicit kind, and that a later query step
 // reads back as the read-only sqlite connection `records`.
 //
 // A fixture file's steps share one store. By default it is the run's own, at
@@ -11,6 +11,7 @@
 package records
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -121,10 +122,8 @@ type Store struct {
 	path    string
 	results *recordresults.Results
 
-	mu sync.Mutex
-	// claims is the step each kind records, so two steps whose ids sanitise
-	// to one kind fail instead of replacing each other's rows.
-	claims map[string]string
+	mu     sync.Mutex
+	claims map[string]SinkOptions
 }
 
 // Open opens the store at location, creating it the first time; another
@@ -142,7 +141,7 @@ func Open(location Location) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{location: location, path: path, results: results, claims: map[string]string{}}, nil
+	return &Store{location: location, path: path, results: results, claims: map[string]SinkOptions{}}, nil
 }
 
 // Served is a store opened to serve the kinds its steps recorded, for as long
@@ -252,19 +251,42 @@ func (s *Store) Rows(step string, ref Ref) (*Rows, error) {
 	return NewRows(step, ref, s.results.Backend), nil
 }
 
-// Stream is the stream this run records kind under.
-func (s *Store) Stream(kind string) string { return s.location.Run + ":" + kind }
+// Stream prefixes a recording key with the run identity.
+func (s *Store) Stream(key string) string { return s.location.Run + ":" + key }
 
-// Sink is the commons-db row sink step's rows stream into, as kind, replacing
-// what this run recorded for it before.
-func (s *Store) Sink(step, kind string) (*recordresults.RecordSink, error) {
+type SinkOptions struct {
+	Step    string
+	Kind    string
+	Shared  bool
+	Attempt int
+}
+
+// Sink opens a destination that replaces only this execution's stream.
+func (s *Store) Sink(opts SinkOptions) (*recordresults.RecordSink, error) {
+	key := opts.Kind
+	if opts.Shared || opts.Attempt > 0 {
+		execution := opts.Step
+		if opts.Attempt > 0 {
+			execution = fmt.Sprintf("%s/attempt/%d", execution, opts.Attempt)
+		}
+		digest := sha256.Sum256([]byte(opts.Kind + ":" + execution))
+		key = fmt.Sprintf("query:%x", digest[:12])
+	}
+	sink, err := s.results.RecordSink(opts.Kind, s.Stream(key))
+	if err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if claimed, ok := s.claims[kind]; ok && claimed != step {
-		return nil, fmt.Errorf("steps %q and %q both record their rows as kind %q: give one of them another id", claimed, step, kind)
+	table := strings.ToLower(opts.Kind)
+	claim := opts
+	claim.Attempt = 0
+	if claimed, ok := s.claims[table]; ok && claimed != claim &&
+		(claimed.Kind != claim.Kind || !claimed.Shared || !claim.Shared) {
+		return nil, fmt.Errorf("steps %q and %q both record their rows as kind %q: use distinct kinds or explicitly share the same kind", claimed.Step, claim.Step, claim.Kind)
 	}
-	s.claims[kind] = step
-	return s.results.RecordSink(kind, s.Stream(kind))
+	s.claims[table] = claim
+	return sink, nil
 }
 
 // Reference is the store's connection:// reference.
