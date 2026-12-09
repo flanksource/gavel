@@ -461,6 +461,11 @@ replace github.com/santhosh-tekuri/jsonschema/v6 => ./third_party/jsonschema
 // in-repo replace that does not apply to dependents; pin the submodule to the same commit.
 replace github.com/flanksource/incident-commander/plugin/api => github.com/flanksource/incident-commander/plugin/api v0.0.7-0.20261030092334-f5593102d63d
 
+// WORKAROUND(commons-db-unreleased): Pin WithStderr to its source commit. Go orders that pseudo-version below the released versions that submodules require.
+// Correct fix: Require the commons-db release containing WithStderr and remove this replacement.
+// Ref: https://github.com/flanksource/commons-db/pull/188
+replace github.com/flanksource/commons-db v0.1.114 => github.com/flanksource/commons-db v0.1.72-0.20261209172835-b27ea29f9c10
+
 // WORKAROUND(telltale-sdk-unreleased): telltale sdk v0.0.6 calls captain middleware.ObserveProvider and
 // commons-db connection.ObserveSQL, both removed; telltale main (a8f0931) carries the ports but its CI is
 // red (Java integration tests, webapp vs unreleased clicky-ui), so no sdk tag past v0.0.6 exists.
