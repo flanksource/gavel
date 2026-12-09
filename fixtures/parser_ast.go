@@ -22,7 +22,6 @@ type commandBlockBuilder struct {
 	language    string
 	frontmatter string
 	validations []string
-	isComplete  bool
 	origin      *FixtureOrigin
 	config      *executableFenceConfig
 }
@@ -51,273 +50,215 @@ type executableFenceConfig struct {
 
 // parseMarkdownWithGoldmarkTree parses markdown content using goldmark AST parser and returns a tree structure
 func parseMarkdownWithGoldmarkTree(content string, frontMatter *FrontMatter, sourceDir string) (*FixtureNode, error) {
-	rootNode := &FixtureNode{
-		Name:     "Content",
-		Type:     SectionNode,
-		Level:    0,
-		Children: make([]*FixtureNode, 0),
+	root := &FixtureNode{
+		Name: "Content", Type: SectionNode, Children: make([]*FixtureNode, 0),
 	}
-
-	// Create goldmark parser with table extension
-	md := goldmark.New(
-		goldmark.WithExtensions(extension.Table),
-		goldmark.WithParserOptions(
-			parser.WithAutoHeadingID(),
-		),
-	)
-
-	source := []byte(content)
-	reader := text.NewReader(source)
-	doc := md.Parser().Parse(reader)
-
-	// State for parsing
-	var currentCommand *commandBlockBuilder
-	var inCommandBlock bool
-	var sectionStack []*FixtureNode
-	var currentSection = rootNode
-	var standaloneCodeBlock *commandBlockBuilder // For standalone code blocks without "command:" prefix
-	var parentHeading string                     // For generating test names from context
-	var tableIndex int
-
-	// Walk the AST
-	err := ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-		if !entering {
-			return ast.WalkContinue, nil
-		}
-
-		switch node := n.(type) {
-		case *ast.Heading:
-			headingText := extractNodeText(node, source)
-			level := node.Level
-
-			// Complete any pending standalone code block
-			if standaloneCodeBlock != nil && !standaloneCodeBlock.isComplete {
-				if err := appendCommandFixture(currentSection, standaloneCodeBlock, frontMatter, sourceDir); err != nil {
-					return ast.WalkStop, err
-				}
-				standaloneCodeBlock = nil
-			}
-
-			// Check if this is a command heading (starts with "command:")
-			isCommandHeading := strings.HasPrefix(strings.ToLower(headingText), "command:")
-
-			// Complete previous command block if exists
-			if currentCommand != nil && !currentCommand.isComplete {
-				if err := appendCommandFixture(currentSection, currentCommand, frontMatter, sourceDir); err != nil {
-					return ast.WalkStop, err
-				}
-				currentCommand = nil
-			}
-
-			if isCommandHeading {
-				// Start new command block
-				commandName := strings.TrimSpace(strings.TrimPrefix(headingText, "command:"))
-				if commandName == "" {
-					commandName = strings.TrimSpace(strings.TrimPrefix(strings.ToLower(headingText), "command:"))
-				}
-
-				currentCommand = &commandBlockBuilder{
-					name:        commandName,
-					validations: make([]string, 0),
-					origin: &FixtureOrigin{
-						Kind:        "command",
-						SectionPath: currentSection.GetSectionPath(),
-						Line:        nodeStartLine(node, source),
-					},
-				}
-				inCommandBlock = true
-				// Don't create a section node for command headings
-			} else {
-				// Not a command heading - exit command block mode
-				inCommandBlock = false
-
-				// Track parent heading for standalone code blocks
-				parentHeading = headingText
-
-				// Adjust section stack based on heading level
-				adjustSectionStack(&sectionStack, level-1)
-
-				// Create section node for regular headings
-				sectionNode := &FixtureNode{
-					Name:  headingText,
-					Type:  SectionNode,
-					Level: level,
-					Origin: &FixtureOrigin{
-						Kind:        "section",
-						SectionPath: currentSection.GetSectionPath(),
-						Line:        nodeStartLine(node, source),
-					},
-					Children: make([]*FixtureNode, 0),
-				}
-
-				// Add to parent (root or parent section)
-				parent := rootNode
-				if len(sectionStack) > 0 {
-					parent = sectionStack[len(sectionStack)-1]
-				}
-				parent.AddChild(sectionNode)
-
-				// Update stack
-				if len(sectionStack) >= level-1 {
-					sectionStack = sectionStack[:level-1]
-				}
-				sectionStack = append(sectionStack, sectionNode)
-				currentSection = sectionNode
-			}
-
-		case *ast.FencedCodeBlock:
-			var infoString string
-			if node.Info != nil {
-				infoString = string(node.Info.Segment.Value(source))
-			}
-			lang := strings.ToLower(extractLanguage(infoString))
-			codeContent := extractCodeBlockContent(&node.BaseBlock, source)
-
-			if kind := runnerStepKind(infoString); kind != "" {
-				// `yaml test` / `yaml lint` (or bare `test`/`lint`): the body is
-				// engine options, run by the registered `test` / `lint` kind.
-				name := parentHeading
-				if name == "" {
-					name = kind + "-step"
-				}
-				test := &FixtureTest{
-					Name:       name,
-					SourceDir:  sourceDir,
-					RunnerStep: &RunnerStepSpec{Kind: kind, Config: codeContent},
-				}
-				if frontMatter != nil {
-					test.FrontMatter = *frontMatter
-				}
-				currentSection.AddChild(&FixtureNode{
-					Name: name,
-					Type: TestNode,
-					Test: test,
-					Origin: &FixtureOrigin{
-						Kind:        "runner-step",
-						SectionPath: currentSection.GetSectionPath(),
-						Line:        nodeStartLine(node, source),
-					},
-					Children: make([]*FixtureNode, 0),
-				})
-			} else if inCommandBlock && currentCommand != nil {
-				// Handle code blocks within command blocks (existing behavior)
-				// Get allowed code blocks from frontmatter
-				allowedBlocks := getCodeBlocksOrDefault(frontMatter)
-
-				// Check if this language should be executed
-				if shouldExecuteCodeBlock(lang, allowedBlocks) {
-					currentCommand.language = lang
-					currentCommand.content = codeContent
-					if cfg, ok := parseExecutableFenceConfig(codeContent); ok {
-						currentCommand.content = cfg.Content
-						currentCommand.config = &cfg
-					}
-				} else if strings.ToLower(lang) == "frontmatter" || strings.ToLower(lang) == "yaml" {
-					// Always parse frontmatter/yaml blocks regardless of codeBlocks filter
-					currentCommand.frontmatter = codeContent
-				} else {
-					logger.V(4).Infof("Skipping code block '%s' not in allowed %v", lang, allowedBlocks)
-				}
-			} else if !inCommandBlock && isExecutableLanguage(lang) {
-				// Handle standalone code blocks (new behavior)
-				// Complete any pending standalone code block first
-				if standaloneCodeBlock != nil && !standaloneCodeBlock.isComplete {
-					if err := appendCommandFixture(currentSection, standaloneCodeBlock, frontMatter, sourceDir); err != nil {
-						return ast.WalkStop, err
-					}
-					standaloneCodeBlock = nil
-				}
-
-				// Generate test name from parent heading or default
-				testName := parentHeading
-				if testName == "" {
-					testName = fmt.Sprintf("%s-block", lang)
-				}
-
-				// Create new standalone code block
-				standaloneCodeBlock = &commandBlockBuilder{
-					name:        testName,
-					language:    lang,
-					content:     codeContent,
-					validations: make([]string, 0),
-					origin: &FixtureOrigin{
-						Kind:        "standalone-code",
-						SectionPath: currentSection.GetSectionPath(),
-						Line:        nodeStartLine(node, source),
-					},
-				}
-				if cfg, ok := parseExecutableFenceConfig(codeContent); ok {
-					standaloneCodeBlock.content = cfg.Content
-					standaloneCodeBlock.config = &cfg
-				}
-
-			} else if !inCommandBlock && standaloneCodeBlock != nil {
-				// Handle frontmatter/yaml blocks for standalone code blocks
-				if strings.ToLower(lang) == "frontmatter" || strings.ToLower(lang) == "yaml" {
-					standaloneCodeBlock.frontmatter = codeContent
-				}
-			}
-
-		case *ast.List:
-			// Check if this is a validation list
-			listText := extractNodeText(node, source)
-			isValidationList := strings.Contains(strings.ToLower(listText), "validation") ||
-				strings.Contains(listText, "cel:") ||
-				strings.Contains(listText, "regex:") ||
-				strings.Contains(listText, "contains:")
-
-			if inCommandBlock && currentCommand != nil && isValidationList {
-				// Handle validations for command blocks (existing behavior)
-				validations := extractValidationsFromList(node, source)
-				currentCommand.validations = append(currentCommand.validations, validations...)
-			} else if !inCommandBlock && standaloneCodeBlock != nil && isValidationList {
-				// Handle validations for standalone code blocks (new behavior)
-				validations := extractValidationsFromList(node, source)
-				standaloneCodeBlock.validations = append(standaloneCodeBlock.validations, validations...)
-
-				// Complete the standalone code block now that we have validations
-				if err := appendCommandFixture(currentSection, standaloneCodeBlock, frontMatter, sourceDir); err != nil {
-					return ast.WalkStop, err
-				}
-				standaloneCodeBlock = nil
-			}
-
-		case *extast.Table:
-			// Handle existing table format - add tests to current section
-			if !inCommandBlock {
-				tableIndex++
-				tableNode, err := parseTableFromAST(node, source, frontMatter, sourceDir, tableIndex, currentSection.GetSectionPath())
-				if err != nil {
-					return ast.WalkStop, err
-				}
-				if tableNode != nil {
-					currentSection.AddChild(tableNode)
-				}
-			}
-		}
-
-		return ast.WalkContinue, nil
-	})
-
-	if err != nil {
+	tree := markdownFixtureTree{
+		root: root, section: root, source: []byte(content),
+		frontMatter: frontMatter, sourceDir: sourceDir,
+	}
+	md := goldmark.New(goldmark.WithExtensions(extension.Table), goldmark.WithParserOptions(parser.WithAutoHeadingID()))
+	doc := md.Parser().Parse(text.NewReader(tree.source))
+	if err := ast.Walk(doc, tree.walk); err != nil {
 		return nil, fmt.Errorf("error walking AST: %w", err)
 	}
+	if err := tree.finishCommand(); err != nil {
+		return nil, err
+	}
+	return root, nil
+}
 
-	// Complete final standalone code block if exists
-	if standaloneCodeBlock != nil && !standaloneCodeBlock.isComplete {
-		if err := appendCommandFixture(currentSection, standaloneCodeBlock, frontMatter, sourceDir); err != nil {
-			return nil, err
-		}
+type markdownFixtureTree struct {
+	root, section *FixtureNode
+	source        []byte
+	frontMatter   *FrontMatter
+	sourceDir     string
+
+	sectionStack   []*FixtureNode
+	parentHeading  string
+	tableIndex     int
+	inCommandBlock bool
+	command        *commandBlockBuilder
+}
+
+func (t *markdownFixtureTree) walk(n ast.Node, entering bool) (ast.WalkStatus, error) {
+	if !entering {
+		return ast.WalkContinue, nil
+	}
+	var err error
+	switch node := n.(type) {
+	case *ast.Heading:
+		err = t.heading(node)
+	case *ast.FencedCodeBlock:
+		err = t.fence(node)
+	case *ast.List:
+		err = t.validationList(node)
+	case *extast.Table:
+		err = t.table(node)
+	}
+	if err != nil {
+		return ast.WalkStop, err
+	}
+	return ast.WalkContinue, nil
+}
+
+func (t *markdownFixtureTree) finishCommand() error {
+	if t.command == nil {
+		return nil
+	}
+	if err := appendCommandFixture(t.section, t.command, t.frontMatter, t.sourceDir); err != nil {
+		return err
+	}
+	t.command = nil
+	return nil
+}
+
+func (t *markdownFixtureTree) heading(node *ast.Heading) error {
+	heading := extractNodeText(node, t.source)
+	if err := t.finishCommand(); err != nil {
+		return err
 	}
 
-	// Complete final command block if exists
-	if currentCommand != nil && !currentCommand.isComplete {
-		if err := appendCommandFixture(currentSection, currentCommand, frontMatter, sourceDir); err != nil {
-			return nil, err
+	t.inCommandBlock = strings.HasPrefix(strings.ToLower(heading), "command:")
+	if t.inCommandBlock {
+		name := strings.TrimSpace(strings.TrimPrefix(heading, "command:"))
+		if name == "" {
+			name = strings.TrimSpace(strings.TrimPrefix(strings.ToLower(heading), "command:"))
 		}
+		t.command = &commandBlockBuilder{
+			name: name, validations: make([]string, 0), origin: t.origin("command", node),
+		}
+		return nil
 	}
 
-	return rootNode, nil
+	t.parentHeading = heading
+	level := node.Level
+	adjustSectionStack(&t.sectionStack, level-1)
+	section := &FixtureNode{
+		Name: heading, Type: SectionNode, Level: level,
+		Origin: t.origin("section", node), Children: make([]*FixtureNode, 0),
+	}
+	parent := t.root
+	if len(t.sectionStack) > 0 {
+		parent = t.sectionStack[len(t.sectionStack)-1]
+	}
+	parent.AddChild(section)
+	if len(t.sectionStack) >= level-1 {
+		t.sectionStack = t.sectionStack[:level-1]
+	}
+	t.sectionStack = append(t.sectionStack, section)
+	t.section = section
+	return nil
+}
+
+func (t *markdownFixtureTree) fence(node *ast.FencedCodeBlock) error {
+	var info string
+	if node.Info != nil {
+		info = string(node.Info.Segment.Value(t.source))
+	}
+	lang := strings.ToLower(extractLanguage(info))
+	content := extractCodeBlockContent(&node.BaseBlock, t.source)
+	if kind := runnerStepKind(info); kind != "" {
+		t.addRunnerStep(kind, content, node)
+		return nil
+	}
+	if t.inCommandBlock {
+		if t.command != nil {
+			allowed := getCodeBlocksOrDefault(t.frontMatter)
+			switch {
+			case shouldExecuteCodeBlock(lang, allowed):
+				t.command.setFence(lang, content)
+			case lang == "frontmatter" || lang == "yaml":
+				t.command.frontmatter = content
+			default:
+				logger.V(4).Infof("Skipping code block '%s' not in allowed %v", lang, allowed)
+			}
+		}
+		return nil
+	}
+	if isExecutableLanguage(lang) {
+		if err := t.finishCommand(); err != nil {
+			return err
+		}
+		name := t.parentHeading
+		if name == "" {
+			name = lang + "-block"
+		}
+		t.command = &commandBlockBuilder{
+			name: name, validations: make([]string, 0), origin: t.origin("standalone-code", node),
+		}
+		t.command.setFence(lang, content)
+	} else if t.command != nil && (lang == "frontmatter" || lang == "yaml") {
+		t.command.frontmatter = content
+	}
+	return nil
+}
+
+func (cmd *commandBlockBuilder) setFence(lang, content string) {
+	cmd.language = lang
+	cmd.content = content
+	if cfg, ok := parseExecutableFenceConfig(content); ok {
+		cmd.content = cfg.Content
+		cmd.config = &cfg
+	}
+}
+
+func (t *markdownFixtureTree) addRunnerStep(kind, content string, node *ast.FencedCodeBlock) {
+	name := t.parentHeading
+	if name == "" {
+		name = kind + "-step"
+	}
+	test := &FixtureTest{
+		Name: name, SourceDir: t.sourceDir,
+		RunnerStep: &RunnerStepSpec{Kind: kind, Config: content},
+	}
+	if t.frontMatter != nil {
+		test.FrontMatter = *t.frontMatter
+	}
+	t.section.AddChild(&FixtureNode{
+		Name: name, Type: TestNode, Test: test,
+		Origin: t.origin("runner-step", node), Children: make([]*FixtureNode, 0),
+	})
+}
+
+func (t *markdownFixtureTree) origin(kind string, node ast.Node) *FixtureOrigin {
+	return &FixtureOrigin{
+		Kind: kind, SectionPath: t.section.GetSectionPath(), Line: nodeStartLine(node, t.source),
+	}
+}
+
+func (t *markdownFixtureTree) validationList(node *ast.List) error {
+	if t.command == nil {
+		return nil
+	}
+	listText := extractNodeText(node, t.source)
+	isValidationList := strings.Contains(strings.ToLower(listText), "validation") ||
+		strings.Contains(listText, "cel:") ||
+		strings.Contains(listText, "regex:") ||
+		strings.Contains(listText, "contains:")
+	if !isValidationList {
+		return nil
+	}
+	t.command.validations = append(t.command.validations, extractValidationsFromList(node, t.source)...)
+	if !t.inCommandBlock {
+		return t.finishCommand()
+	}
+	return nil
+}
+
+func (t *markdownFixtureTree) table(node *extast.Table) error {
+	if t.inCommandBlock {
+		return nil
+	}
+	t.tableIndex++
+	table, err := parseTableFromAST(node, t.source, t.frontMatter, t.sourceDir, t.tableIndex, t.section.GetSectionPath())
+	if err != nil {
+		return err
+	}
+	if table != nil {
+		t.section.AddChild(table)
+	}
+	return nil
 }
 
 // parseMarkdownWithGoldmark provides backwards compatibility by converting tree to flat list
@@ -483,92 +424,8 @@ func buildFixtureFromCommand(cmd *commandBlockBuilder, frontMatter *FrontMatter,
 		},
 	}
 
-	// Apply frontmatter from command block if present
-	if cmd.frontmatter != "" {
-		var cmdFrontMatter struct {
-			CWD      string         `yaml:"cwd"`
-			ExitCode *int           `yaml:"exitCode"`
-			Env      map[string]any `yaml:"env"`
-			Terminal string         `yaml:"terminal"`
-			OS       string         `yaml:"os"`
-			Arch     string         `yaml:"arch"`
-			Skip     string         `yaml:"skip"`
-			// Setup is bound only so it can be rejected. A setup is prepared once
-			// per file and shared by every test in it, so a per-test block cannot be
-			// honoured — and unknown keys here are otherwise dropped silently.
-			Setup map[string]any `yaml:"setup"`
-		}
-
-		// `traces:` is decoded on its own, ahead of the tolerant decode below that
-		// drops every key when any one of them fails: a mistyped trace must be a
-		// red parse, not a fixture that silently traces nothing.
-		var tracesOnly struct {
-			Traces *TraceSpecs `yaml:"traces"`
-		}
-		if err := yaml.Unmarshal([]byte(cmd.frontmatter), &tracesOnly); err != nil {
-			return nil, fmt.Errorf("%s: %w", cmd.name, err)
-		}
-		if tracesOnly.Traces != nil {
-			fixture.Traces = tracesOnly.Traces
-		}
-		var profilesOnly struct {
-			GoProfiles map[string]GoProfileOutput `yaml:"goProfiles"`
-		}
-		if err := yaml.Unmarshal([]byte(cmd.frontmatter), &profilesOnly); err != nil {
-			return nil, fmt.Errorf("%s: goProfiles: %w", cmd.name, err)
-		}
-		if profilesOnly.GoProfiles != nil {
-			fixture.GoProfiles = profilesOnly.GoProfiles
-		}
-		// Timeout must not disappear when the legacy tolerant decode below
-		// rejects another field.
-		var timeoutOnly struct {
-			Timeout string `yaml:"timeout"`
-		}
-		if err := yaml.Unmarshal([]byte(cmd.frontmatter), &timeoutOnly); err != nil {
-			return nil, fmt.Errorf("%s: invalid timeout configuration: %w", cmd.name, err)
-		}
-		var ifOnly struct {
-			If string `yaml:"if"`
-		}
-		if err := yaml.Unmarshal([]byte(cmd.frontmatter), &ifOnly); err != nil {
-			return nil, fmt.Errorf("%s: if: %w", cmd.name, err)
-		}
-		fixture.If = ifOnly.If
-		if timeoutOnly.Timeout != "" {
-			timeout, err := parseFixtureDuration(timeoutOnly.Timeout)
-			if err != nil {
-				return nil, fmt.Errorf("command %q: invalid timeout %q: %w", cmd.name, timeoutOnly.Timeout, err)
-			}
-			fixture.Expected.Timeout = &timeout
-		}
-
-		if err := yaml.Unmarshal([]byte(cmd.frontmatter), &cmdFrontMatter); err == nil {
-			if cmdFrontMatter.Setup != nil {
-				return nil, fmt.Errorf("%s: setup: is file-level frontmatter only, it cannot be set per-test", cmd.name)
-			}
-			if cmdFrontMatter.CWD != "" {
-				fixture.CWD = cmdFrontMatter.CWD
-			}
-			if cmdFrontMatter.ExitCode != nil {
-				fixture.Expected.ExitCode = cmdFrontMatter.ExitCode
-			}
-			if cmdFrontMatter.Env != nil {
-				fixture.Env = cmdFrontMatter.Env
-			}
-			if cmdFrontMatter.Terminal != "" {
-				fixture.Terminal = cmdFrontMatter.Terminal
-			}
-			if cmdFrontMatter.OS != "" {
-				fixture.TestOS = cmdFrontMatter.OS
-			}
-			if cmdFrontMatter.Arch != "" {
-				fixture.TestArch = cmdFrontMatter.Arch
-			}
-			if cmdFrontMatter.Skip != "" {
-				fixture.TestSkip = cmdFrontMatter.Skip
-			}
-		}
+	if err := cmd.applyFrontMatter(&fixture); err != nil {
+		return nil, err
 	}
 
 	if cmd.config != nil {
@@ -607,13 +464,103 @@ func buildFixtureFromCommand(cmd *commandBlockBuilder, frontMatter *FrontMatter,
 		}
 	}
 
-	cmd.isComplete = true
-
 	return &FixtureNode{
 		Type:   TestNode,
 		Test:   &fixture,
 		Origin: cmd.origin,
 	}, nil
+}
+
+func (cmd *commandBlockBuilder) applyFrontMatter(fixture *FixtureTest) error {
+	if cmd.frontmatter == "" {
+		return nil
+	}
+
+	var cmdFrontMatter struct {
+		CWD      string         `yaml:"cwd"`
+		ExitCode *int           `yaml:"exitCode"`
+		Env      map[string]any `yaml:"env"`
+		Terminal string         `yaml:"terminal"`
+		OS       string         `yaml:"os"`
+		Arch     string         `yaml:"arch"`
+		Skip     string         `yaml:"skip"`
+		// Setup is bound only so it can be rejected. A setup is prepared once
+		// per file and shared by every test in it, so a per-test block cannot be
+		// honoured — and unknown keys here are otherwise dropped silently.
+		Setup map[string]any `yaml:"setup"`
+	}
+
+	// `traces:` is decoded on its own, ahead of the tolerant decode below that
+	// drops every key when any one of them fails: a mistyped trace must be a
+	// red parse, not a fixture that silently traces nothing.
+	var tracesOnly struct {
+		Traces *TraceSpecs `yaml:"traces"`
+	}
+	if err := yaml.Unmarshal([]byte(cmd.frontmatter), &tracesOnly); err != nil {
+		return fmt.Errorf("%s: %w", cmd.name, err)
+	}
+	if tracesOnly.Traces != nil {
+		fixture.Traces = tracesOnly.Traces
+	}
+	var profilesOnly struct {
+		GoProfiles map[string]GoProfileOutput `yaml:"goProfiles"`
+	}
+	if err := yaml.Unmarshal([]byte(cmd.frontmatter), &profilesOnly); err != nil {
+		return fmt.Errorf("%s: goProfiles: %w", cmd.name, err)
+	}
+	if profilesOnly.GoProfiles != nil {
+		fixture.GoProfiles = profilesOnly.GoProfiles
+	}
+	// Timeout must not disappear when the legacy tolerant decode below
+	// rejects another field.
+	var timeoutOnly struct {
+		Timeout string `yaml:"timeout"`
+	}
+	if err := yaml.Unmarshal([]byte(cmd.frontmatter), &timeoutOnly); err != nil {
+		return fmt.Errorf("%s: invalid timeout configuration: %w", cmd.name, err)
+	}
+	var ifOnly struct {
+		If string `yaml:"if"`
+	}
+	if err := yaml.Unmarshal([]byte(cmd.frontmatter), &ifOnly); err != nil {
+		return fmt.Errorf("%s: if: %w", cmd.name, err)
+	}
+	fixture.If = ifOnly.If
+	if timeoutOnly.Timeout != "" {
+		timeout, err := parseFixtureDuration(timeoutOnly.Timeout)
+		if err != nil {
+			return fmt.Errorf("command %q: invalid timeout %q: %w", cmd.name, timeoutOnly.Timeout, err)
+		}
+		fixture.Expected.Timeout = &timeout
+	}
+
+	if err := yaml.Unmarshal([]byte(cmd.frontmatter), &cmdFrontMatter); err == nil {
+		if cmdFrontMatter.Setup != nil {
+			return fmt.Errorf("%s: setup: is file-level frontmatter only, it cannot be set per-test", cmd.name)
+		}
+		if cmdFrontMatter.CWD != "" {
+			fixture.CWD = cmdFrontMatter.CWD
+		}
+		if cmdFrontMatter.ExitCode != nil {
+			fixture.Expected.ExitCode = cmdFrontMatter.ExitCode
+		}
+		if cmdFrontMatter.Env != nil {
+			fixture.Env = cmdFrontMatter.Env
+		}
+		if cmdFrontMatter.Terminal != "" {
+			fixture.Terminal = cmdFrontMatter.Terminal
+		}
+		if cmdFrontMatter.OS != "" {
+			fixture.TestOS = cmdFrontMatter.OS
+		}
+		if cmdFrontMatter.Arch != "" {
+			fixture.TestArch = cmdFrontMatter.Arch
+		}
+		if cmdFrontMatter.Skip != "" {
+			fixture.TestSkip = cmdFrontMatter.Skip
+		}
+	}
+	return nil
 }
 
 func parseExecutableFenceConfig(content string) (executableFenceConfig, bool) {
