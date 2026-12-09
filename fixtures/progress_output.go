@@ -219,9 +219,10 @@ func (t *executionTracker) closeLive(ctx context.Context) error {
 	}
 	pending := len(t.livePending) > 0
 	t.liveMu.Unlock()
-	var err error
 	if pending {
-		err = t.publishLocked(context.WithoutCancel(ctx), nil)
+		if err := t.publishLocked(context.WithoutCancel(ctx), nil); err != nil {
+			t.liveErr = errors.Join(t.liveErr, err)
+		}
 	}
 	t.liveMu.Lock()
 	for _, stream := range t.liveStreams {
@@ -229,5 +230,5 @@ func (t *executionTracker) closeLive(ctx context.Context) error {
 	}
 	clear(t.liveStreams)
 	t.liveMu.Unlock()
-	return errors.Join(t.liveErr, err)
+	return t.liveErr
 }

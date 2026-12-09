@@ -187,242 +187,265 @@ func (p *GoTestJSON) updateTaskStatus(t *task.Task, passed, failed, total int) {
 
 // Parse reads test output and returns all test results (pass, fail, skip).
 func (p *GoTestJSON) Parse(output io.Reader) ([]Test, error) {
-	tests := make(map[string]*Test)
-	testOutputs := make(map[string]*strings.Builder)
-	buildErrors := make(map[string]*strings.Builder)
-	packageOutputs := make(map[string]*strings.Builder)
-	packagesWithTests := make(map[string]bool)
+	run := goTestJSONRun{
+		parser:            p,
+		tests:             make(map[string]*Test),
+		testOutputs:       make(map[string]*strings.Builder),
+		buildErrors:       make(map[string]*strings.Builder),
+		packageOutputs:    make(map[string]*strings.Builder),
+		packagesWithTests: make(map[string]bool),
+		timeoutPanics:     make(map[string]string),
+	}
 	scanner := bufio.NewScanner(output)
 	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
-
-	timeoutPanics := make(map[string]string)
-
 	for scanner.Scan() {
-		line := scanner.Text()
 		var event goTestEvent
-
-		if err := json.Unmarshal([]byte(line), &event); err != nil {
+		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
 			return nil, fmt.Errorf("failed to parse go test json line: %w", err)
 		}
 		if event.Action == "output" && strings.HasPrefix(event.Output, goTimeoutPanicPrefix) {
-			timeoutPanics[event.getPackage()] = strings.TrimSpace(event.Output)
+			run.timeoutPanics[event.getPackage()] = strings.TrimSpace(event.Output)
 		}
-
-		// Handle package-level events (no test name)
 		if event.Test == "" {
-			pkg := event.getPackage()
-			switch event.Action {
-			case "build-output":
-				if _, exists := buildErrors[pkg]; !exists {
-					buildErrors[pkg] = &strings.Builder{}
-				}
-				buildErrors[pkg].WriteString(event.Output)
-			case "build-fail":
-				testKey := pkg + "::build-failed"
-				buildMsg := ""
-				if builder, exists := buildErrors[pkg]; exists {
-					buildMsg = builder.String()
-					delete(buildErrors, pkg)
-				}
-				tests[testKey] = &Test{
-					Name:      "Build Failed",
-					Package:   pkg,
-					Framework: GoTest,
-					Failed:    true,
-					Message:   buildMsg,
-				}
-			case "output":
-				// Collect package-level output for benchmark parsing
-				if _, exists := packageOutputs[pkg]; !exists {
-					packageOutputs[pkg] = &strings.Builder{}
-				}
-				packageOutputs[pkg].WriteString(event.Output)
-			case "pass":
-				// Package-level pass — check for benchmark results in collected output
-				benchmarksFound := false
-				if builder, exists := packageOutputs[pkg]; exists {
-					for _, outputLine := range strings.Split(builder.String(), "\n") {
-						if name, br := parseBenchmarkLine(outputLine); br != nil {
-							benchmarksFound = true
-							testKey := pkg + "::" + name
-							if existing, ok := tests[testKey]; ok && existing.Benchmark != nil {
-								existing.Benchmark.Samples = append(existing.Benchmark.Samples, br.NsPerOp)
-								existing.Benchmark.Iterations = br.Iterations
-								existing.Benchmark.NsPerOp = br.NsPerOp
-								continue
-							}
-							br.Samples = []float64{br.NsPerOp}
-							tests[testKey] = &Test{
-								Name:      name,
-								Package:   pkg,
-								Framework: GoTest,
-								Passed:    true,
-								Duration:  time.Duration(event.Elapsed * float64(time.Second)),
-								Benchmark: br,
-							}
-						}
-					}
-				}
-				// Nothing ran in this package: no per-test events and no
-				// benchmark lines. Surface a wrapper entry so the captured
-				// setup/teardown logs aren't silently lost.
-				if !benchmarksFound && !packagesWithTests[pkg] {
-					if builder, exists := packageOutputs[pkg]; exists && strings.TrimSpace(builder.String()) != "" {
-						testKey := pkg + "::package-output"
-						tests[testKey] = &Test{
-							Name:      "No tests to run",
-							Package:   pkg,
-							Framework: GoTest,
-							Skipped:   true,
-							Message:   "[no tests to run]",
-						}
-						cleaned := ansiRe.ReplaceAllString(builder.String(), "")
-						b := &strings.Builder{}
-						b.WriteString(cleaned)
-						testOutputs[testKey] = b
-					}
-				}
-			case "skip":
-				testKey := pkg + "::package-skipped"
-				tests[testKey] = &Test{
-					Name:      "No test files",
-					Package:   pkg,
-					Framework: GoTest,
-					Skipped:   true,
-					Message:   "[no test files]",
-				}
-			}
-			continue
-		}
-
-		packagesWithTests[event.Package] = true
-		testKey := event.Package + "::" + event.Test
-
-		// Collect output for each test (skip header/footer lines)
-		if event.Action == "output" && event.Output != "" {
-			// Skip test header/footer lines
-			trimmed := strings.TrimSpace(event.Output)
-			if strings.HasPrefix(trimmed, "=== RUN") || strings.HasPrefix(trimmed, "--- PASS") ||
-				strings.HasPrefix(trimmed, "--- FAIL") || strings.HasPrefix(trimmed, "--- SKIP") ||
-				strings.HasPrefix(trimmed, "=== PAUSE") || strings.HasPrefix(trimmed, "=== CONT") {
-				continue
-			}
-
-			// Parse benchmark result lines from test-level output
-			if name, br := parseBenchmarkLine(trimmed); br != nil {
-				benchKey := event.Package + "::" + name
-				if t, exists := tests[benchKey]; exists && t.Benchmark != nil {
-					t.Benchmark.Samples = append(t.Benchmark.Samples, br.NsPerOp)
-					t.Benchmark.Iterations = br.Iterations
-					t.Benchmark.NsPerOp = br.NsPerOp
-				} else if exists {
-					br.Samples = []float64{br.NsPerOp}
-					t.Benchmark = br
-				} else {
-					br.Samples = []float64{br.NsPerOp}
-					tests[benchKey] = &Test{
-						Name:      name,
-						Package:   event.Package,
-						Framework: GoTest,
-						Benchmark: br,
-					}
-				}
-			}
-
-			if _, exists := testOutputs[testKey]; !exists {
-				testOutputs[testKey] = &strings.Builder{}
-			}
-			testOutputs[testKey].WriteString(event.Output)
-		}
-
-		switch event.Action {
-		case "run":
-			// Initialize test entry on first run
-			if _, exists := tests[testKey]; !exists {
-				tests[testKey] = &Test{
-					Name:      event.Test,
-					Package:   event.Package,
-					Framework: GoTest,
-				}
-			}
-
-		case "pass", "bench":
-			duration := time.Duration(event.Elapsed * float64(time.Second))
-			if test, exists := tests[testKey]; exists {
-				test.Passed = true
-				test.Failed = false
-				test.Skipped = false
-				test.Duration = duration
-			} else {
-				tests[testKey] = &Test{
-					Name:      event.Test,
-					Package:   event.Package,
-					Framework: GoTest,
-					Passed:    true,
-					Duration:  duration,
-				}
-			}
-
-		case "fail":
-			// Parse failure details and mark as failed
-			test := p.parseTestOutput(event.Test, event.Package, event.Output)
-			test.Duration = time.Duration(event.Elapsed * float64(time.Second))
-			tests[testKey] = test
-
-		case "skip":
-			// Mark test as skipped
-			duration := time.Duration(event.Elapsed * float64(time.Second))
-			if test, exists := tests[testKey]; exists {
-				test.Skipped = true
-				test.Failed = false
-				test.Duration = duration
-			} else {
-				tests[testKey] = &Test{
-					Name:      event.Test,
-					Package:   event.Package,
-					Framework: GoTest,
-					Skipped:   true,
-					Duration:  duration,
-				}
-			}
+			run.packageEvent(event)
+		} else {
+			run.testEvent(event)
 		}
 	}
-
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
-	markGoTimeoutPanics(tests, timeoutPanics)
+	return run.results(), nil
+}
+
+type goTestJSONRun struct {
+	parser            *GoTestJSON
+	tests             map[string]*Test
+	testOutputs       map[string]*strings.Builder
+	buildErrors       map[string]*strings.Builder
+	packageOutputs    map[string]*strings.Builder
+	packagesWithTests map[string]bool
+	timeoutPanics     map[string]string
+}
+
+func (run *goTestJSONRun) packageEvent(event goTestEvent) {
+	pkg := event.getPackage()
+	switch event.Action {
+	case "build-output":
+		if _, exists := run.buildErrors[pkg]; !exists {
+			run.buildErrors[pkg] = &strings.Builder{}
+		}
+		run.buildErrors[pkg].WriteString(event.Output)
+	case "build-fail":
+		testKey := pkg + "::build-failed"
+		buildMsg := ""
+		if builder, exists := run.buildErrors[pkg]; exists {
+			buildMsg = builder.String()
+			delete(run.buildErrors, pkg)
+		}
+		run.tests[testKey] = &Test{
+			Name:      "Build Failed",
+			Package:   pkg,
+			Framework: GoTest,
+			Failed:    true,
+			Message:   buildMsg,
+		}
+	case "output":
+		// Collect package-level output for benchmark parsing
+		if _, exists := run.packageOutputs[pkg]; !exists {
+			run.packageOutputs[pkg] = &strings.Builder{}
+		}
+		run.packageOutputs[pkg].WriteString(event.Output)
+	case "pass":
+		run.packagePassed(pkg, time.Duration(event.Elapsed*float64(time.Second)))
+	case "skip":
+		testKey := pkg + "::package-skipped"
+		run.tests[testKey] = &Test{
+			Name:      "No test files",
+			Package:   pkg,
+			Framework: GoTest,
+			Skipped:   true,
+			Message:   "[no test files]",
+		}
+	}
+}
+
+func (run *goTestJSONRun) packagePassed(pkg string, duration time.Duration) {
+	// Package-level pass — check for benchmark results in collected output
+	benchmarksFound := false
+	if builder, exists := run.packageOutputs[pkg]; exists {
+		for _, outputLine := range strings.Split(builder.String(), "\n") {
+			if name, br := parseBenchmarkLine(outputLine); br != nil {
+				benchmarksFound = true
+				testKey := pkg + "::" + name
+				if existing, ok := run.tests[testKey]; ok && existing.Benchmark != nil {
+					existing.Benchmark.Samples = append(existing.Benchmark.Samples, br.NsPerOp)
+					existing.Benchmark.Iterations = br.Iterations
+					existing.Benchmark.NsPerOp = br.NsPerOp
+					continue
+				}
+				br.Samples = []float64{br.NsPerOp}
+				run.tests[testKey] = &Test{
+					Name:      name,
+					Package:   pkg,
+					Framework: GoTest,
+					Passed:    true,
+					Duration:  duration,
+					Benchmark: br,
+				}
+			}
+		}
+	}
+	// Nothing ran in this package: no per-test events and no
+	// benchmark lines. Surface a wrapper entry so the captured
+	// setup/teardown logs aren't silently lost.
+	if !benchmarksFound && !run.packagesWithTests[pkg] {
+		if builder, exists := run.packageOutputs[pkg]; exists && strings.TrimSpace(builder.String()) != "" {
+			testKey := pkg + "::package-output"
+			run.tests[testKey] = &Test{
+				Name:      "No tests to run",
+				Package:   pkg,
+				Framework: GoTest,
+				Skipped:   true,
+				Message:   "[no tests to run]",
+			}
+			cleaned := ansiRe.ReplaceAllString(builder.String(), "")
+			b := &strings.Builder{}
+			b.WriteString(cleaned)
+			run.testOutputs[testKey] = b
+		}
+	}
+}
+
+func (run *goTestJSONRun) testEvent(event goTestEvent) {
+	run.packagesWithTests[event.Package] = true
+	testKey := event.Package + "::" + event.Test
+
+	if event.Action == "output" && event.Output != "" {
+		run.testOutput(event, testKey)
+	}
+	switch event.Action {
+	case "run":
+		// Initialize test entry on first run
+		if _, exists := run.tests[testKey]; !exists {
+			run.tests[testKey] = &Test{
+				Name:      event.Test,
+				Package:   event.Package,
+				Framework: GoTest,
+			}
+		}
+
+	case "pass", "bench":
+		duration := time.Duration(event.Elapsed * float64(time.Second))
+		if test, exists := run.tests[testKey]; exists {
+			test.Passed = true
+			test.Failed = false
+			test.Skipped = false
+			test.Duration = duration
+		} else {
+			run.tests[testKey] = &Test{
+				Name:      event.Test,
+				Package:   event.Package,
+				Framework: GoTest,
+				Passed:    true,
+				Duration:  duration,
+			}
+		}
+
+	case "fail":
+		// Parse failure details and mark as failed
+		test := run.parser.parseTestOutput(event.Test, event.Package, event.Output)
+		test.Duration = time.Duration(event.Elapsed * float64(time.Second))
+		run.tests[testKey] = test
+
+	case "skip":
+		// Mark test as skipped
+		duration := time.Duration(event.Elapsed * float64(time.Second))
+		if test, exists := run.tests[testKey]; exists {
+			test.Skipped = true
+			test.Failed = false
+			test.Duration = duration
+		} else {
+			run.tests[testKey] = &Test{
+				Name:      event.Test,
+				Package:   event.Package,
+				Framework: GoTest,
+				Skipped:   true,
+				Duration:  duration,
+			}
+		}
+	}
+}
+
+func (run *goTestJSONRun) testOutput(event goTestEvent, testKey string) {
+	// Skip test header/footer lines
+	trimmed := strings.TrimSpace(event.Output)
+	if strings.HasPrefix(trimmed, "=== RUN") || strings.HasPrefix(trimmed, "--- PASS") ||
+		strings.HasPrefix(trimmed, "--- FAIL") || strings.HasPrefix(trimmed, "--- SKIP") ||
+		strings.HasPrefix(trimmed, "=== PAUSE") || strings.HasPrefix(trimmed, "=== CONT") {
+		return
+	}
+
+	// Parse benchmark result lines from test-level output
+	if name, br := parseBenchmarkLine(trimmed); br != nil {
+		benchKey := event.Package + "::" + name
+		if t, exists := run.tests[benchKey]; exists && t.Benchmark != nil {
+			t.Benchmark.Samples = append(t.Benchmark.Samples, br.NsPerOp)
+			t.Benchmark.Iterations = br.Iterations
+			t.Benchmark.NsPerOp = br.NsPerOp
+		} else if exists {
+			br.Samples = []float64{br.NsPerOp}
+			t.Benchmark = br
+		} else {
+			br.Samples = []float64{br.NsPerOp}
+			run.tests[benchKey] = &Test{
+				Name:      name,
+				Package:   event.Package,
+				Framework: GoTest,
+				Benchmark: br,
+			}
+		}
+	}
+
+	if _, exists := run.testOutputs[testKey]; !exists {
+		run.testOutputs[testKey] = &strings.Builder{}
+	}
+	run.testOutputs[testKey].WriteString(event.Output)
+}
+
+func (run *goTestJSONRun) results() []Test {
+	markGoTimeoutPanics(run.tests, run.timeoutPanics)
 
 	// Convert map to slice and attach individual test output and locations.
 	// Ginkgo bootstrap tests (functions whose body calls RunSpecs) are kept here
 	// and tagged via IsGinkgoBootstrap; dedupe against real Ginkgo specs happens
 	// in runner.parseTestResults where both sources are known.
-	results := make([]Test, 0, len(tests))
-	for testKey, test := range tests {
-		if p.isGinkgoBootstrap(test.Name) {
+	results := make([]Test, 0, len(run.tests))
+	for testKey, test := range run.tests {
+		if run.parser.isGinkgoBootstrap(test.Name) {
 			test.IsGinkgoBootstrap = true
 			// Fold package-level output (log lines emitted before any test
 			// `run` event, plus the trailing `ok pkg 0.xs` summary) into the
 			// wrapper test's stdout so it actually surfaces in the UI.
-			if pkgOut, exists := packageOutputs[test.Package]; exists {
-				if existing, ok := testOutputs[testKey]; ok {
+			if pkgOut, exists := run.packageOutputs[test.Package]; exists {
+				if existing, ok := run.testOutputs[testKey]; ok {
 					merged := existing.String() + pkgOut.String()
-					testOutputs[testKey] = &strings.Builder{}
-					testOutputs[testKey].WriteString(merged)
+					run.testOutputs[testKey] = &strings.Builder{}
+					run.testOutputs[testKey].WriteString(merged)
 				} else {
-					testOutputs[testKey] = pkgOut
+					run.testOutputs[testKey] = pkgOut
 				}
 			}
 		}
-		if output, exists := testOutputs[testKey]; exists {
+		if output, exists := run.testOutputs[testKey]; exists {
 			test.Stdout = strings.TrimSpace(output.String())
 		}
-		p.applyLocationFromMap(test)
-		p.applyContext(test)
+		run.parser.applyLocationFromMap(test)
+		run.parser.applyContext(test)
 		results = append(results, *test)
 	}
 
-	return results, nil
+	return results
 }
 
 // goTimeoutPanicPrefix starts the output line the testing package's alarm

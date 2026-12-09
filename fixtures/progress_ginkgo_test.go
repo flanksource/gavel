@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/flanksource/clicky/task"
 	. "github.com/onsi/ginkgo/v2"
@@ -284,14 +285,12 @@ var _ = Describe("fixture execution progress", func() {
 		Expect(output.OutputTruncated).To(BeTrue())
 	})
 
-	It("reports a live sink error separately and delivers the terminal snapshot after cancellation", func() {
-		root := &FixtureNode{Name: "Fixtures", Type: SectionNode}
+	It("returns a live sink error when closing a reporter after terminal publication", func() {
 		node := &FixtureNode{Name: "cancelled", Type: TestNode, Test: &FixtureTest{Name: "cancelled"}}
-		root.AddChild(node)
 		sinkErr := errors.New("live snapshot rejected")
 		observed := make(chan struct{})
 		var terminal *ExecutionNode
-		tracker := newExecutionTracker(root, "", nil, func(ctx context.Context, snapshot ExecutionSnapshot) error {
+		reporter := NewExecutionReporter([]*FixtureNode{node}, "", nil, func(ctx context.Context, snapshot ExecutionSnapshot) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -305,16 +304,65 @@ var _ = Describe("fixture execution progress", func() {
 		})
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		Expect(tracker.Start(ctx, node)).To(Succeed())
-		writer := tracker.OutputWriter(ctx, node)
+		Expect(reporter.StartFixture(ctx, node)).To(Succeed())
+		writer := reporter.OutputWriter(ctx, node)
 		_, err := io.WriteString(writer, "working")
 		Expect(err).NotTo(HaveOccurred())
 		Eventually(observed).Should(BeClosed())
 		cancel()
 		result := FixtureResult{Name: node.Name, Status: task.StatusFAIL, Error: context.Canceled.Error()}
-		Expect(tracker.Complete(ctx, node, result)).To(Succeed())
-		Expect(tracker.closeLive(ctx)).To(MatchError(sinkErr))
+		Expect(reporter.CompleteFixture(ctx, node, result)).To(Succeed())
 		Expect(terminal.Result.Error).To(Equal(context.Canceled.Error()))
+		Expect(reporter.Close(ctx)).To(MatchError(sinkErr))
+	})
+
+	It("records a live publication failure in the saved benchmark status", func() {
+		const kind = "benchmark-live-output"
+		published := make(chan struct{})
+		var signal sync.Once
+		useKind(fakeKind{name: kind, execute: func(ctx context.Context, step *StepContext) (StepOutcome, error) {
+			if _, err := io.WriteString(step.Stdout(), "running\n"); err != nil {
+				return StepOutcome{}, err
+			}
+			select {
+			case <-published:
+				return StepOutcome{Result: FixtureResult{Status: task.StatusPASS}}, nil
+			case <-ctx.Done():
+				return StepOutcome{}, ctx.Err()
+			}
+		}})
+		workDir := GinkgoT().TempDir()
+		path := filepath.Join(workDir, "progress.fixture.yaml")
+		Expect(os.WriteFile(path, []byte("kind: Fixture\nsteps:\n  - id: publish\n    kind: "+kind+"\n"), 0o600)).To(Succeed())
+		sinkErr := errors.New("live snapshot rejected")
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var last ExecutionSnapshot
+		runner, err := NewRunner(RunnerOptions{
+			Context: ctx, Paths: []string{path}, WorkDir: workDir, Benchmark: true,
+			ProgressSink: func(_ context.Context, snapshot ExecutionSnapshot) error {
+				last = snapshot
+				var hasLiveOutput bool
+				walkExecution(snapshot.Root, func(node *ExecutionNode) {
+					hasLiveOutput = hasLiveOutput || node.Output != ""
+				})
+				if hasLiveOutput {
+					signal.Do(func() { close(published) })
+					return sinkErr
+				}
+				return nil
+			},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = runner.Run()
+		Expect(err).To(MatchError(sinkErr))
+		Expect(last.State).To(Equal(ExecutionPassed))
+		report := runner.BenchmarkReport()
+		Expect(report).NotTo(BeNil())
+		Expect(report.Status).To(Equal(ExecutionErrored))
+		saved, err := LoadBenchmarkReport(report.Path)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(saved.Status).To(Equal(ExecutionErrored))
 	})
 
 	It("carries a finished node's result across the worker's JSON pipe", func() {

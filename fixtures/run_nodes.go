@@ -60,7 +60,7 @@ func RunNodes(ctx context.Context, nodes []*FixtureNode, opts RunOptions) (_ []F
 	}
 
 	reporter := NewExecutionReporter(nodes, opts.WorkDir, nil, ProgressSinkFromContext(ctx))
-	defer func() { runErr = errors.Join(runErr, reporter.tracker.closeLive(ctx)) }()
+	defer func() { runErr = errors.Join(runErr, reporter.Close(ctx)) }()
 	if err := reporter.Publish(ctx); err != nil {
 		return nil, nil, fmt.Errorf("fixtures: publish queued fixture progress: %w", err)
 	}
