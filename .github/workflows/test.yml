@@ -256,7 +256,7 @@ jobs:
 
       - name: Install uir
         if: matrix.shard == 'lint'
-        uses: flanksource/deps@v1.0.54
+        uses: flanksource/deps@v1.0.58
         with:
           tools: uir@${{ steps.uir.outputs.version }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

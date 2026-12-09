@@ -48,7 +48,7 @@ jobs:
           task pr-ui
           task editor-ui
 
-      - uses: flanksource/deps@v1.0.54
+      - uses: flanksource/deps@v1.0.58
         with:
           tools: |
             svu
