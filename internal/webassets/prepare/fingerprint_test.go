@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -16,6 +17,17 @@ func TestFingerprints(t *testing.T) {
 }
 
 var _ = Describe("Gavel frontend fingerprints", func() {
+	DescribeTable("uses published dependencies when preparing static bundles", func(ci, profile string) {
+		GinkgoT().Setenv("CI", ci)
+		command := frontends[0].buildCommand(profile)
+		Expect(slices.Contains(command.Environ(), "CI=true")).To(BeTrue(), "static bundles must use CI dependency resolution")
+		Expect(command.Args).To(ContainElement("UI_PROFILE=" + profile))
+	},
+		Entry("local production bundle", "", "production"),
+		Entry("local debug bundle", "false", "debug"),
+		Entry("CI production bundle", "true", "production"),
+	)
+
 	It("retains the fingerprint after backend-only edits and changes it after frontend edits", func() {
 		root := GinkgoT().TempDir()
 		write := func(file, text string) {

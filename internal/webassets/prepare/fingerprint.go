@@ -14,7 +14,7 @@ import (
 
 func (app frontend) fingerprint(profile string) (string, error) {
 	sum := sha256.New()
-	fmt.Fprintf(sum, "gavel-assets-v1 %s %s\n", app.name, profile)
+	fmt.Fprintf(sum, "gavel-assets-v2 published %s %s\n", app.name, profile)
 	for _, argv := range [][]string{{"node", "--version"}, {"corepack", "pnpm", "--version"}} {
 		command := exec.Command(argv[0], argv[1:]...)
 		command.Dir = app.directory
@@ -24,21 +24,12 @@ func (app frontend) fingerprint(profile string) (string, error) {
 		}
 		fmt.Fprintln(sum, strings.TrimSpace(string(version)))
 	}
-	inputs := append([]string{"pnpm-lock.yaml"}, app.inputs...)
+	inputs := append([]string{"Taskfile.yaml", "pnpm-lock.yaml"}, app.inputs...)
 	for _, config := range []string{"package.json", "pnpm-workspace.yaml", ".npmrc"} {
 		if _, err := os.Stat(config); err == nil {
 			inputs = append(inputs, config)
 		} else if !os.IsNotExist(err) {
 			return "", err
-		}
-	}
-	if os.Getenv("CI") == "" {
-		for _, sibling := range []string{"../clicky-ui/packages/ui", "../clicky-ui/packages/page-runtime"} {
-			if _, err := os.Stat(sibling); err == nil {
-				inputs = append(inputs, sibling)
-			} else if !os.IsNotExist(err) {
-				return "", err
-			}
 		}
 	}
 	for _, name := range inputs {
