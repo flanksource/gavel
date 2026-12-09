@@ -31,7 +31,7 @@ var _ = Describe("pr/ui security hardening", func() {
 				Date:    "2026-01-01",
 			}
 
-			html := pageHTML()
+			html := pageHTML(pageData{Build: Build})
 
 			Expect(html).ToNot(ContainSubstring("<script>alert(1)</script>"))
 			Expect(html).ToNot(ContainSubstring(`1.0"</script>`))

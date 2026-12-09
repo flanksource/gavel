@@ -22,7 +22,7 @@ func TestPageHTMLInjectsBuildGlobal(t *testing.T) {
 	t.Cleanup(func() { Build = prev })
 
 	Build = BuildInfo{Version: "v1.2.3", Commit: "abc1234", Date: "2026-01-02T03:04:05Z"}
-	html := pageHTML()
+	html := pageHTML(pageData{Build: Build})
 
 	want := `window.__GAVEL__={"version":"v1.2.3","commit":"abc1234","date":"2026-01-02T03:04:05Z"};`
 	if !strings.Contains(html, want) {

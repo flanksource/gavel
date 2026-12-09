@@ -19,6 +19,8 @@ go install github.com/flanksource/gavel/cmd/gavel@latest
 
 Prefer a prebuilt binary? Download a release from [the releases page](https://github.com/flanksource/gavel/releases) and drop it in your `$PATH`.
 
+Official release binaries include the dashboard, test-runner UI, and editor for offline use. A `go install` build fetches the pinned web bundle the first time it needs a UI. Set `NODE_AUTH_TOKEN` to a credential with GitHub Packages read access or configure your user-level npm credentials. Headless commands can run without fetching UI assets.
+
 <Callout variant="tip" title="Shell completion">
   Run `gavel completion --help` to generate completion scripts for bash, zsh, fish, or PowerShell.
 </Callout>

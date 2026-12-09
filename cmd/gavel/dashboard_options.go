@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/gavel/github/sharedaccount"
+	"github.com/flanksource/gavel/pr/ui"
 	"github.com/flanksource/gavel/sandbox"
 )
 
@@ -30,6 +31,7 @@ const (
 // DashboardOptions configures `gavel serve`. Secrets are read from the environment
 // only (withEnv), so they never appear in flags, shell history or process lists.
 type DashboardOptions struct {
+	prepareHostedAssets func(*ui.Server) error
 	PRListOptions
 	Auth                        string   `flag:"auth" help:"Authentication: none (local, single user) or clerk (hosted, one dashboard per Clerk organization)" default:"none"`
 	PublicURL                   string   `flag:"public-url" help:"Origin users reach the dashboard at, e.g. https://gavel.example.com (required with --auth clerk)"`

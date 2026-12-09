@@ -14,12 +14,14 @@ import (
 
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/deps"
 	"github.com/flanksource/gavel/comments/agents"
 	commentapi "github.com/flanksource/gavel/comments/clicky"
 	"github.com/flanksource/gavel/editor"
 	editorui "github.com/flanksource/gavel/editor/ui"
 	"github.com/flanksource/gavel/fixtures/kinds/dbconn"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/webassets"
 	jsonlint "github.com/flanksource/gavel/linters/json"
 	"github.com/flanksource/gavel/sdk/status"
 	testui "github.com/flanksource/gavel/testrunner/ui"
@@ -77,6 +79,15 @@ func runEdit(ctx context.Context, opts EditOptions) (any, error) {
 		}
 	}
 	editorServer := &editor.Server{ListingFlags: verify.EditConfig{Extensions: opts.Ext, IncludeIgnored: opts.IncludeIgnored}}
+	if !opts.Dev {
+		if _, err := webassets.Resolve(); err != nil {
+			return nil, err
+		}
+		editorServer.AssetHandler, err = deps.Serve(deps.AssetPackage{}, deps.ServeOptions{Embedded: editorui.Assets()})
+		if err != nil {
+			return nil, err
+		}
+	}
 	listingDir := dir
 	if len(opts.Paths) > 0 {
 		listingDir = opts.Paths[0]
@@ -136,6 +147,16 @@ func runEdit(ctx context.Context, opts EditOptions) (any, error) {
 		_ = listener.Close()
 		return nil, err
 	}
+	if opts.Dev {
+		if editorServer.DevProxy, err = devProxy(ctx, editorDev, ""); err != nil {
+			_ = listener.Close()
+			return nil, err
+		}
+		if editorServer.RuntimeAssets, err = devPageRuntime(editorDev); err != nil {
+			_ = listener.Close()
+			return nil, err
+		}
+	}
 	closePreview, err := editorServer.StartPreview(ctx, editor.PreviewOptions{
 		HostOrigin: "http://" + listener.Addr().String(), CacheRoot: cache, Directory: dir, Runtime: opts.FacetRuntime,
 	})
@@ -148,12 +169,6 @@ func runEdit(ctx context.Context, opts EditOptions) (any, error) {
 			logger.Warnf("closing the preview sessions: %v", err)
 		}
 	}()
-	if opts.Dev {
-		if editorServer.DevProxy, err = devProxy(editorDev, ""); err != nil {
-			_ = listener.Close()
-			return nil, err
-		}
-	}
 	you, err := commentapi.LocalUser()
 	if err != nil {
 		_ = listener.Close()

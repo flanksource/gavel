@@ -51,28 +51,27 @@ jobs:
 
       - uses: ./.github/actions/setup-task
 
-      - name: Build embedded UI bundles
-        run: |
-          task test-ui
-          task pr-ui
-          task editor-ui
-
       - uses: flanksource/deps@v1.0.54
         with:
           tools: |
             svu
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # The tag must carry the embedded UI bundles (testui.js, prui.js, prui.css and their chunks):
-      # without them a downstream `go get` by tag fails with
-      # `//go:embed dist/*.js`: "no matching files found". The bundles are
-      # committed on a release-only commit because main requires status checks.
-      # Count root tags on all branches to include these packaging commits.
+      - name: Install the pinned deps CLI
+        env:
+          GOWORK: 'off'
+        run: |
+          set -euo pipefail
+          version=$(go list -m -f '{{.Version}}' github.com/flanksource/deps)
+          go install "github.com/flanksource/deps/cmd/deps@$version"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
       - name: Publish SDK, verify the root module, and tag the release
         id: tag
         shell: bash
         env:
           GOWORK: 'off'
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           source_commit=$(git rev-parse HEAD)
@@ -84,6 +83,31 @@ jobs:
             exit 0
           fi
           next=$(svu patch --tag.mode all --tag.pattern 'v*')
+
+          manifest=internal/webassets/assets-release.json
+          mkdir -p .bin
+          previous=""
+          if git cat-file -e "refs/tags/$current:$manifest" 2>/dev/null; then
+            previous=.bin/previous-web-assets
+            mkdir "$previous"
+            git show "refs/tags/$current:$manifest" > "$previous/release.json"
+            jq '.inputs' "$previous/release.json" > "$previous/inputs.json"
+            jq '.asset' "$previous/release.json" > "$previous/pin.json"
+            deps serve fetch "$previous/pin.json" --dir "$previous/dist"
+          fi
+          task ui:bundle UI_PREVIOUS="$previous"
+          bundle_source_commit="$source_commit"
+          if [ -n "$previous" ] && jq -e --slurpfile inputs .bin/web-assets/inputs.json '.inputs == $inputs[0]' "$previous/release.json" >/dev/null; then
+            cp "$previous/pin.json" .bin/web-assets-pin.json
+            bundle_source_commit=$(jq -r '.bundle_source_commit // .source_commit' "$previous/release.json")
+          else
+            deps serve publish @flanksource/gavel-web-assets --dir .bin/web-assets/dist \
+              --registry https://npm.pkg.github.com --repository https://github.com/flanksource/gavel.git > .bin/web-assets-pin.json
+          fi
+          jq -n --arg version "$next" --arg source_commit "$source_commit" --arg bundle_source_commit "$bundle_source_commit" \
+            --slurpfile asset .bin/web-assets-pin.json --slurpfile inputs .bin/web-assets/inputs.json \
+            '{version: $version, source_commit: $source_commit, bundle_source_commit: $bundle_source_commit, asset: $asset[0], inputs: $inputs[0]}' > "$manifest"
+          deps serve fetch .bin/web-assets-pin.json --dir .bin/verified-web-assets
 
           # Tag the release's source commit so the next main build can find it.
           # A retry after publishing the SDK reuses that tag if its tree matches.
@@ -101,8 +125,7 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add go.mod go.sum
-          git add -f testrunner/ui/dist/testui.js testrunner/ui/dist/chunks pr/ui/dist/prui.js pr/ui/dist/prui.css pr/ui/dist/chunks editor/ui/dist
+          git add go.mod go.sum "$manifest"
           if ! git diff --cached --quiet; then
             git commit -m "chore(release): prepare $next"
           fi
@@ -110,6 +133,15 @@ jobs:
           git push origin "refs/tags/$next"
           echo "tag=$next" >> "$GITHUB_OUTPUT"
           echo "created=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the verified web bundle
+        if: steps.tag.outputs.created == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gavel-web-assets
+          path: .bin/verified-web-assets/
+          if-no-files-found: error
+          retention-days: 1
 
   build-binaries:
     name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
@@ -138,17 +170,16 @@ jobs:
       - name: Restore Go cache
         uses: ./.github/actions/go-cache
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Enable corepack (pnpm)
-        run: corepack enable
-
       - uses: ./.github/actions/setup-task
 
+      - name: Stage release web assets
+        uses: actions/download-artifact@v4
+        with:
+          name: gavel-web-assets
+          path: internal/webassets/dist
+
       - name: Build binary
-        run: task build:cross GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} GO_TAGS=gavel_menubar
+        run: task build:cross GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} GO_TAGS=gavel_menubar,gavel_embed_assets
 
       - name: Archive binary
         id: archive

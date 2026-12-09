@@ -26,9 +26,9 @@ tasks:
       - ../clicky-ui/packages/ui/dist/index.js
     cmds:
       - cmd: |
-          if [ -d ../clicky-ui/packages/ui ]; then
+          if [ "${CI:-}" != true ] && [ -d ../clicky-ui/packages/ui ]; then
             echo "Rebuilding local @flanksource/clicky-ui sibling..."
-            (cd ../clicky-ui && pnpm --filter @flanksource/clicky-ui run build)
+            (cd ../clicky-ui && corepack pnpm --filter @flanksource/clicky-ui run build)
           else
             echo "No local clicky-ui sibling; using published @flanksource/clicky-ui from npm"
           fi
@@ -42,9 +42,9 @@ tasks:
     deps:
       - clicky-ui:build
     cmds:
-      - cd testrunner/ui && CI=true corepack pnpm install --no-frozen-lockfile
-      - cd pr/ui && CI=true corepack pnpm install --no-frozen-lockfile
-      - cd editor/ui && CI=true corepack pnpm install --no-frozen-lockfile
+      - cd testrunner/ui && CI=true corepack pnpm install {{if eq .CI "true"}}--frozen-lockfile{{else}}--no-frozen-lockfile{{end}}
+      - cd pr/ui && CI=true corepack pnpm install {{if eq .CI "true"}}--frozen-lockfile{{else}}--no-frozen-lockfile{{end}}
+      - cd editor/ui && CI=true corepack pnpm install {{if eq .CI "true"}}--frozen-lockfile{{else}}--no-frozen-lockfile{{end}}
     sources:
       - testrunner/ui/package.json
       - testrunner/ui/pnpm-workspace.yaml
@@ -67,7 +67,7 @@ tasks:
     deps:
       - ui-install
     cmds:
-      - corepack pnpm run build
+      - corepack pnpm run build {{if eq .UI_PROFILE "debug"}}--sourcemap{{end}}
     sources:
       - testrunner/ui/src/**/*
       - testrunner/ui/package.json
@@ -103,7 +103,7 @@ tasks:
       - ui-install
       - gavel-lib
     cmds:
-      - corepack pnpm run build
+      - corepack pnpm run build {{if eq .UI_PROFILE "debug"}}--sourcemap{{end}}
     sources:
       - pr/ui/src/**/*
       - pr/ui/package.json
@@ -147,7 +147,7 @@ tasks:
     dir: editor/ui
     deps: [ui-install]
     cmds:
-      - corepack pnpm run build
+      - corepack pnpm run build {{if eq .UI_PROFILE "debug"}}--sourcemap{{end}}
     sources:
       - editor/ui/src/**/*
       - editor/ui/index.html
@@ -166,10 +166,6 @@ tasks:
 
   build:
     desc: Build the binary
-    deps:
-      - test-ui
-      - pr-ui
-      - editor-ui
     vars:
       VERSION:
         sh: git describe --tags --always --match 'v[0-9]*' 2>/dev/null || echo "dev"
@@ -191,22 +187,34 @@ tasks:
       - ./**/*.go
       - go.mod
       - go.sum
-      # Both UIs are //go:embed-ed, so a frontend-only change still changes the
-      # binary. Without them here Task calls the build up to date after the
-      # bundles are rebuilt, and `make build` silently ships the previous UI —
-      # which looks exactly like the fix not working.
-      - ./pr/ui/dist/**
-      - ./testrunner/ui/dist/**
-      - ./editor/ui/dist/**
+      - ./internal/webassets/assets-release.json
     generates:
       - ./{{.BINARY_NAME}}
 
+  ui:bundle:
+    desc: Prepare Gavel's web asset bundle with per-frontend reuse
+    vars:
+      UI_PROFILE: '{{.UI_PROFILE | default "production"}}'
+      UI_PREVIOUS: '{{.UI_PREVIOUS | default ""}}'
+      UI_OUT: '{{if eq .UI_PROFILE "debug"}}.bin/web-assets-debug{{else}}.bin/web-assets{{end}}'
+    cmds:
+      - go run ./internal/webassets/prepare --out '{{.UI_OUT}}' --profile {{.UI_PROFILE}} --previous '{{.UI_PREVIOUS}}'
+
+  ui:embed:
+    desc: Stage a verified web bundle for the release build tag
+    requires:
+      vars: [UI_ASSETS]
+    cmds:
+      - install -d internal/webassets/dist
+      - rsync -a --delete '{{.UI_ASSETS}}/' internal/webassets/dist/
+
+  ui:verify-assets:
+    desc: Exercise Vite reuse and dashboard bundle routing
+    cmds:
+      - gavel test --framework go,ginkgo ./internal/webassets ./internal/vitedev
+
   build:prod:
     desc: Build the production binary with optional native integrations
-    deps:
-      - test-ui
-      - pr-ui
-      - editor-ui
     vars:
       VERSION:
         sh: git describe --tags --always --match 'v[0-9]*' 2>/dev/null || echo "dev"
@@ -214,13 +222,13 @@ tasks:
         sh: git rev-parse --short HEAD 2>/dev/null || echo "unknown"
       DATE:
         sh: "if [ -z \"$(git status --porcelain 2>/dev/null)\" ]; then TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd; else date -u +%Y-%m-%dT%H:%M:%SZ; fi"
-      GO_TAGS: gavel_menubar
+      GO_TAGS: '{{.GO_TAGS | default "gavel_menubar"}}'
       LDFLAGS: -s -w -X main.version={{.VERSION}} -X main.commit={{.COMMIT}} -X main.date={{.DATE}}
     cmds:
       - go build -tags "{{.GO_TAGS}}" -ldflags "{{.LDFLAGS}}" -o {{.BINARY_NAME}} {{.MAIN_PACKAGE}}
 
   build:module:
-    desc: Compile all root module packages against the release go.mod (requires built UI bundles)
+    desc: Compile all root module packages against the release go.mod
     env:
       GOWORK: 'off'
     cmds:
@@ -256,10 +264,6 @@ tasks:
       Cross-compile the binary for a given GOOS/GOARCH.
       Pass the target via CLI vars: `task build:cross GOOS=darwin GOARCH=arm64`.
       Defaults to linux/amd64. Output: {{.BINARY_NAME}}_<goos>_<goarch>.
-    deps:
-      - test-ui
-      - pr-ui
-      - editor-ui
     vars:
       GOOS: '{{.GOOS | default "linux"}}'
       GOARCH: '{{.GOARCH | default "amd64"}}'

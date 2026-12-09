@@ -35,20 +35,6 @@ jobs:
       - name: Restore Go cache
         uses: ./.github/actions/go-cache
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: Enable corepack (pnpm)
-        run: corepack enable
-
-      - name: Install Task
-        uses: ./.github/actions/setup-task
-
-      - name: Build UIs
-        run: task test-ui pr-ui
-
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:

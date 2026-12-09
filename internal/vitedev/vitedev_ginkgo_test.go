@@ -41,13 +41,14 @@ var _ = Describe("vite dev server", func() {
 	It("reuses a dev server already serving the app's entry, without starting another", func() {
 		app := serveOnFreePort(`<script type="module" src="` + entry + `"></script>`)
 
-		Expect(Ensure(app, "/nonexistent")).To(Succeed())
+		Expect(Existing(app)).To(Equal(app.URL()))
 	})
 
 	It("refuses a port held by a server that is not the app", func() {
 		app := serveOnFreePort("some other service")
 
-		Expect(Ensure(app, "/nonexistent")).To(MatchError(
+		_, err := Existing(app)
+		Expect(err).To(MatchError(
 			"localhost:" + strconv.Itoa(app.Port) + " is in use but is not the example UI Vite dev server — free the port and retry"))
 	})
 
@@ -71,14 +72,9 @@ var _ = Describe("vite dev server", func() {
 		Expect(ResolveDir(App{Name: "test-runner UI", Dir: "testrunner/ui"}, "")).To(Equal(checkout))
 	})
 
-	It("answers an unreachable dev server with a 502 naming the app", func() {
+	It("requests a new dev server when the configured port is free", func() {
 		app := App{Name: "example UI", Dir: "example/ui", Port: closedPort(), Entry: entry}
-		rec := httptest.NewRecorder()
-
-		Proxy(app).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-
-		Expect(rec.Code).To(Equal(http.StatusBadGateway))
-		Expect(rec.Body.String()).To(ContainSubstring("the example UI vite dev server is unreachable"))
+		Expect(Existing(app)).To(BeEmpty())
 	})
 })
 

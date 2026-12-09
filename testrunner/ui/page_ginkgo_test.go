@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"testing/fstest"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -32,6 +33,10 @@ var _ = Describe("the test UI page", func() {
 
 	It("serves the entry and the chunks it imports", func() {
 		server := testui.NewServer()
+		server.Assets = fstest.MapFS{
+			"testui.js":     {Data: []byte(`import "./chunks/tab.js"`)},
+			"chunks/tab.js": {Data: []byte("export default {}")},
+		}
 		entry := get(server, testui.BundlePath)
 		Expect(entry.Code).To(Equal(http.StatusOK))
 		Expect(entry.Header().Get("Content-Type")).To(ContainSubstring("javascript"))

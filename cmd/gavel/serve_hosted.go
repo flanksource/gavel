@@ -34,6 +34,7 @@ import (
 	"github.com/flanksource/gavel/github/sharedaccount"
 	shared "github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/internal/telemetry"
+	"github.com/flanksource/gavel/internal/webassets"
 	"github.com/flanksource/gavel/missioncontrol"
 	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/platform"
@@ -65,6 +66,9 @@ func githubNotConnected() (string, error) {
 }
 
 func runHostedDashboard(opts DashboardOptions) error {
+	if _, err := webassets.Resolve(); err != nil {
+		return err
+	}
 	stopTelltale, err := telemetry.StartTelltale(false, version)
 	if err != nil {
 		return err
@@ -81,6 +85,7 @@ func runHostedDashboard(opts DashboardOptions) error {
 		return err
 	}
 	logger.Infof("%s", serveDatabaseStartupMessage(opened, 0))
+	opts.prepareHostedAssets = (*ui.Server).PrepareAssets
 	stack, err := hostedDashboard(ctx, opts, db, ghcache.Shared())
 	if err != nil {
 		return err
@@ -256,6 +261,11 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 			ghOpts.TokenSource = account.TokenSource(scope.OrgID)
 		}
 		srv := ui.NewServer(gavelctx.New(ctx), interval, ghOpts, cfg)
+		if opts.prepareHostedAssets != nil {
+			if err := opts.prepareHostedAssets(srv); err != nil {
+				return nil, err
+			}
+		}
 		srv.SetOrg(scope.OrgID, db)
 		srv.SetBlobStore(blobs)
 		srv.SetHostedMode(true)
@@ -321,6 +331,13 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 
 	shellCtx, stopShell := context.WithCancel(ctx)
 	shell := ui.NewServer(gavelctx.New(shellCtx), interval, github.Options{TokenSource: githubNotConnected}, ui.SearchConfig{})
+	if opts.prepareHostedAssets != nil {
+		if err := opts.prepareHostedAssets(shell); err != nil {
+			stopShell()
+			orgs.Close()
+			return hostedStack{}, err
+		}
+	}
 	shell.SetHostedMode(true)
 	shell.SetAuthConfig(authConfig)
 

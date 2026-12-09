@@ -22,6 +22,7 @@ import (
 	"github.com/flanksource/gavel/github"
 	ghcache "github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/internal/telemetry"
+	"github.com/flanksource/gavel/internal/webassets"
 	"github.com/flanksource/gavel/pr/ui"
 	"github.com/flanksource/gavel/service"
 	"github.com/flanksource/gavel/tenant"
@@ -334,6 +335,11 @@ func localHiddenOrgs(ctx context.Context) ([]string, error) {
 }
 
 func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
+	if !opts.Dev {
+		if _, err := webassets.Resolve(); err != nil {
+			return err
+		}
+	}
 	ghOpts, searchOpts, err := buildPRSearchOpts(opts)
 	if err != nil {
 		return err
@@ -512,11 +518,13 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 	testRunSyncer.Start(ctx)
 
 	if opts.Dev {
-		proxy, err := devProxy(prDashboardDev, opts.DevDir)
+		proxy, err := devProxy(ctx, prDashboardDev, opts.DevDir)
 		if err != nil {
 			return err
 		}
 		srv.SetDevProxy(proxy)
+	} else if err := srv.PrepareAssets(); err != nil {
+		return err
 	}
 
 	var dashboardURL, networkURL string

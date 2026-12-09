@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"net/http"
 	"slices"
@@ -142,6 +141,7 @@ type Server struct {
 	// a running Vite dev server so `pr list --ui --dev` serves HMR'd modules
 	// instead of the embedded bundle. nil in production. See devproxy.go.
 	devProxy http.Handler
+	site     *dashboardAssets
 
 	// fixtureSchemaProvider returns the same schema document printed by
 	// `gavel fixtures --schema`, injected by cmd/gavel so pr/ui does not
@@ -610,7 +610,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("/", s.handleRoute)
 		// The ES-module bundle entry + code-split chunks (production only; in dev
 		// the bundle is served by the proxied Vite server).
-		mux.Handle("/_assets/", assetsHandler())
+		mux.Handle("/_assets/", s.assetsHandler())
 	}
 	mux.HandleFunc("/api/prs", s.handleJSON)
 	mux.HandleFunc("/api/prs/stream", s.handleSSE)
@@ -845,19 +845,18 @@ func handleFavicon(w http.ResponseWriter, r *http.Request) {
 // assetsHandler serves the embedded ES-module bundle (prui.js + chunks/*.js)
 // under /_assets/. Hashed chunks are immutable; the stable entry gets a short
 // cache so a new build is picked up promptly.
-func assetsHandler() http.Handler {
-	sub, err := fs.Sub(distFS, "dist")
-	if err != nil {
-		panic("ui: embedded dist FS: " + err.Error()) // static embed; failure is a build error
-	}
-	fileServer := http.FileServer(http.FS(sub))
+func (s *Server) assetsHandler() http.Handler {
 	return http.StripPrefix("/_assets", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.site == nil {
+			http.NotFound(w, r)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/chunks/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
 			w.Header().Set("Cache-Control", "public, max-age=300")
 		}
-		fileServer.ServeHTTP(w, r)
+		http.FileServerFS(s.site.files).ServeHTTP(w, r)
 	}))
 }
 
@@ -920,14 +919,12 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if (r.URL.Path == "/menubar" || r.URL.Path == "/processes") && r.URL.RawQuery == "" {
-		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprint(w, pageHTML())
+		s.renderDashboard(w)
 		return
 	}
 	// GitHub returns a hosted dashboard's user here after they install the App.
 	if s.hosted && r.URL.Path == "/github/setup" {
-		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprint(w, pageHTML())
+		s.renderDashboard(w)
 		return
 	}
 	req, ok := parseRouteRequest(r)
@@ -939,8 +936,16 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 		s.handleExport(w, r, req)
 		return
 	}
+	s.renderDashboard(w)
+}
+
+func (s *Server) renderDashboard(w http.ResponseWriter) {
+	if s.site == nil {
+		http.Error(w, "PR dashboard assets are unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html")
-	fmt.Fprint(w, pageHTML())
+	fmt.Fprint(w, pageHTML(pageData{BundleCSS: s.site.css, Build: Build, Frontend: s.site.frontend, UIBuild: s.site.id}))
 }
 
 func (s *Server) handleExport(w http.ResponseWriter, r *http.Request, req routeRequest) {

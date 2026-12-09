@@ -17,6 +17,7 @@ import (
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/fixtures"
+	"github.com/flanksource/gavel/internal/webassets"
 	"github.com/flanksource/gavel/snapshots"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/testrunner/ui/queryapp"
@@ -88,6 +89,13 @@ func init() {
 
 func runUIServe(ctx context.Context, opts UIServeOptions) (any, error) {
 	defer keepTasksOffTerminal()()
+	ctx, stopDev := context.WithCancel(ctx)
+	defer stopDev()
+	if !opts.Dev {
+		if _, err := webassets.Resolve(); err != nil {
+			return nil, err
+		}
+	}
 	// Pull duration values from the imperative flag shim when opts don't
 	// already supply them. In-process tests can set opts.AutoStop/IdleTimeout
 	// directly to avoid touching the global flag state.
@@ -123,14 +131,14 @@ func runUIServe(ctx context.Context, opts UIServeOptions) (any, error) {
 		return nil, fmt.Errorf("load results %v: %w", opts.ResultsFiles, err)
 	}
 	if opts.Dev {
-		proxy, err := devProxy(testRunnerDev, "")
+		proxy, err := devProxy(ctx, testRunnerDev, "")
 		if err != nil {
 			listener.Close() //nolint:errcheck
 			return nil, err
 		}
 		srv.SetDevProxy(proxy)
 	}
-	pageRuntime, err := pageRuntimeOptions(dirs.Invocation)
+	pageRuntime, err := pageRuntimeOptions(dirs.Invocation, opts.Dev)
 	if err != nil {
 		return nil, errors.Join(err, listener.Close())
 	}

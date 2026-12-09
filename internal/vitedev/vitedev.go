@@ -1,24 +1,16 @@
-// Package vitedev runs a gavel UI from its Vite dev server: it finds the UI's
-// source directory, reuses or starts `pnpm dev` there, and builds the reverse
-// proxy the Go server puts in front of it. Each UI is an App; the PR dashboard
-// and the test-runner UI share everything but their directory and port.
+// Package vitedev locates Gavel's Vite projects and recognizes an app already running.
 package vitedev
 
 import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
-	"github.com/flanksource/clicky"
-	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/internal/httpx"
 )
 
@@ -35,9 +27,6 @@ type App struct {
 	// page confirms the server on Port is this UI and not another process.
 	Entry string
 }
-
-// WaitFor bounds how long Ensure waits for a dev server it started.
-var WaitFor = 60 * time.Second
 
 // URL is where the app's dev server listens.
 func (a App) URL() string { return "http://" + a.host() }
@@ -121,31 +110,15 @@ func findGavelRoot() string {
 	}
 }
 
-// Ensure makes the app's dev server reachable at app.URL(): it reuses one
-// already serving the app, fails when the port is held by anything else, and
-// otherwise starts `pnpm dev` in dir — tied to this process's lifetime by
-// clicky.Exec — and waits for it.
-func Ensure(app App, dir string) error {
-	if portOccupied(app.host()) {
-		if Serving(app) {
-			logger.Infof("dev mode: reusing the %s Vite dev server at %s", app.Name, app.URL())
-			return nil
-		}
-		return fmt.Errorf("%s is in use but is not the %s Vite dev server — free the port and retry", app.host(), app.Name)
+// Existing returns the URL when the configured port already serves this UI.
+func Existing(app App) (string, error) {
+	if !portOccupied(app.host()) {
+		return "", nil
 	}
-
-	logger.Infof("dev mode: starting Vite (pnpm dev) for the %s in %s", app.Name, dir)
-	if err := clicky.Exec("pnpm", "dev").WithCwd(dir).Stream(os.Stdout, os.Stderr).Start(); err != nil {
-		return fmt.Errorf("start the %s vite dev server: %w", app.Name, err)
+	if Serving(app) {
+		return app.URL(), nil
 	}
-	deadline := time.Now().Add(WaitFor)
-	for time.Now().Before(deadline) {
-		if Serving(app) {
-			return nil
-		}
-		time.Sleep(250 * time.Millisecond)
-	}
-	return fmt.Errorf("the %s vite dev server did not become reachable at %s within %s", app.Name, app.URL(), WaitFor)
+	return "", fmt.Errorf("%s is in use but is not the %s Vite dev server — free the port and retry", app.host(), app.Name)
 }
 
 func portOccupied(host string) bool {
@@ -170,16 +143,4 @@ func Serving(app App) bool {
 		return false
 	}
 	return strings.Contains(string(body), app.Entry)
-}
-
-// Proxy is the reverse proxy to the app's dev server. A failed upstream is a
-// 502 naming the app and where `pnpm dev` runs.
-func Proxy(app App) http.Handler {
-	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: app.host()})
-	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-		logger.Warnf("dev proxy %s%s: %v", app.URL(), r.URL.Path, err)
-		w.WriteHeader(http.StatusBadGateway)
-		fmt.Fprintf(w, "the %s vite dev server is unreachable at %s — is `pnpm dev` running in %s?\n", app.Name, app.URL(), app.Dir)
-	}
-	return proxy
 }

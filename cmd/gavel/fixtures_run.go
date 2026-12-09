@@ -138,7 +138,7 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 			ShowStderr: fixtures.ParseOutputMode(fixturesShowStderr),
 		}, cmd.Flags().Changed("show-stdout"), cmd.Flags().Changed("show-stderr"))),
 	}
-	pageRuntime, err := pageRuntimeOptions(wd)
+	pageRuntime, err := pageRuntimeOptions(wd, false)
 	if err != nil {
 		return err
 	}
