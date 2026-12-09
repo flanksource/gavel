@@ -2348,6 +2348,49 @@
                   "description": "Allow re-exporting a name an earlier step exported.",
                   "type": "boolean"
                 },
+                "records": {
+                  "additionalProperties": false,
+                  "description": "Record stdout as NDJSON rows. Stderr keeps its live workflow commands and diagnostics.",
+                  "properties": {
+                    "columns": {
+                      "items": {
+                        "properties": {
+                          "hidden": {
+                            "type": "boolean"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          },
+                          "width": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "format": {
+                      "const": "ndjson"
+                    },
+                    "kind": {
+                      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,62}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "format"
+                  ],
+                  "type": "object"
+                },
                 "retry": {
                   "additionalProperties": false,
                   "description": "Re-run Execute while `when` holds over the failed result.",
@@ -6849,8 +6892,13 @@
                 },
                 "records": {
                   "additionalProperties": false,
-                  "description": "When the step's result is recorded into the fixture's record store (table records_\u003cstep id\u003e, non-alphanumerics becoming _, stream \u003crun\u003e:\u003cstep id\u003e, replaced on each execution) rather than kept as rows. A result smaller than threshold stays in memory as rows/row; one reaching it is recorded page by page, and the step's outputs then carry only the ref records: {store, path, kind, stream, rowCount, columns, truncated} — `.rows` reads the store lazily, and a later step reads it in SQL with connection: records.",
+                  "description": "When the step's result is recorded in the fixture's record store rather than kept as rows. A result reaching the threshold is recorded page by page, and its outputs carry the records reference with the table kind and execution stream. Read it in SQL with connection: records.",
                   "properties": {
+                    "kind": {
+                      "description": "Explicit table kind (records_\u003ckind\u003e). Steps and foreach iterations declaring the same kind share the table and retain separate streams.",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,62}$",
+                      "type": "string"
+                    },
                     "threshold": {
                       "description": "How many rows the result reaches before it is recorded: default the fixture's records.threshold, else -P records.threshold, else 100; 0 records every result, -1 none.",
                       "minimum": -1,

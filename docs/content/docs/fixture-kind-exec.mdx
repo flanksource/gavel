@@ -80,6 +80,25 @@ Outputs include `stdout`, `stderr`, and `exitCode`. A wait re-executes the comma
   cleanup: kubectl scale deploy/app --replicas="$(cat "$STATE")"
 ```
 
+## Record NDJSON stdout
+
+Set `records.format: ndjson` to store one JSON object per row as the command runs. Write progress markers and diagnostics to stderr, which Gavel streams live.
+
+```yaml
+- id: events
+  kind: exec
+  records:
+    format: ndjson
+    kind: command_events
+    columns: [{name: id, label: Event ID}]
+  script: |
+    printf '%s\n' '{"id":"first"}' '{"id":"second"}'
+    printf '%s\n' '::progress::2/2' >&2
+  cel: rowCount == 2 && !truncated
+```
+
+Use the step's `rows` in CEL or its `records.stream` to query `records_command_events` through `connection: records`. Foreach iterations with the same kind share the table and each attempt has its own stream. A failed or interrupted command keeps its recorded rows with `truncated: true`. Declare columns if an empty stream needs named columns. Records mode requires separate stdout and stderr pipes. Use row assertions in place of stdout golden files.
+
 ## Standard input
 
 `stdin` pipes text to the command's standard input, for `script` and `exec` + `args` alike. It is sent as written: no template pass runs over it after the step's config is rendered, so a JSON document containing `{{` arrives intact. It never goes through `argv` or the environment, so megabytes are fine. Compute it from earlier steps with `{$cel: …}`, which must yield a string; a map or list is an error rather than a guess at how to print it. gomplate's `toJSON` is a member function in CEL:
