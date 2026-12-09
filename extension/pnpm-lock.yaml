@@ -12,11 +12,11 @@ importers:
         specifier: ^3.0.201
         version: 3.0.333(react@19.3.1)(zod@4.6.7)
       '@flanksource/clicky-ui':
-        specifier: ^0.3.80
-        version: 0.3.80(@ai-sdk/react@3.0.333(react@19.3.1)(zod@4.6.7))(@mdxeditor/editor@4.5.0(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3)(yjs@13.6.33))(@shikijs/langs@1.29.2)(@shikijs/themes@1.29.2)(@tanstack/react-query@5.107.1(@types/react@19.3.0)(react@19.3.1))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(ai@6.0.330(zod@4.6.7))(marked@15.0.12)(monaco-editor@0.48.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(recharts@3.10.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1))(shiki@1.29.2)(streamdown@2.7.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(tailwindcss@4.3.5)(yjs@13.6.33)
+        specifier: ^0.3.95
+        version: 0.3.95(@ai-sdk/react@3.0.333(react@19.3.1)(zod@4.6.7))(@mdxeditor/editor@4.5.0(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3)(yjs@13.6.33))(@shikijs/langs@1.29.2)(@shikijs/themes@1.29.2)(@tanstack/react-query@5.107.1(@types/react@19.3.0)(react@19.3.1))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(ai@6.0.330(zod@4.6.7))(marked@15.0.12)(monaco-editor@0.48.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(recharts@3.10.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1))(shiki@1.29.2)(streamdown@2.7.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(tailwindcss@4.3.5)(yjs@13.6.33)
       '@flanksource/page-runtime':
-        specifier: 0.1.1
-        version: 0.1.1(@flanksource/clicky-ui@0.3.80(@ai-sdk/react@3.0.333(react@19.3.1)(zod@4.6.7))(@mdxeditor/editor@4.5.0(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3)(yjs@13.6.33))(@shikijs/langs@1.29.2)(@shikijs/themes@1.29.2)(@tanstack/react-query@5.107.1(@types/react@19.3.0)(react@19.3.1))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(ai@6.0.330(zod@4.6.7))(marked@15.0.12)(monaco-editor@0.48.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(recharts@3.10.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1))(shiki@1.29.2)(streamdown@2.7.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(tailwindcss@4.3.5)(yjs@13.6.33))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: 0.1.22
+        version: 0.1.22(@flanksource/clicky-ui@0.3.95(@ai-sdk/react@3.0.333(react@19.3.1)(zod@4.6.7))(@mdxeditor/editor@4.5.0(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3)(yjs@13.6.33))(@shikijs/langs@1.29.2)(@shikijs/themes@1.29.2)(@tanstack/react-query@5.107.1(@types/react@19.3.0)(react@19.3.1))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(ai@6.0.330(zod@4.6.7))(marked@15.0.12)(monaco-editor@0.48.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(recharts@3.10.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1))(shiki@1.29.2)(streamdown@2.7.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(tailwindcss@4.3.5)(yjs@13.6.33))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@iconify-icons/ph':
         specifier: 1.2.5
         version: 1.2.5
@@ -431,8 +431,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@flanksource/clicky-ui@0.3.80':
-    resolution: {integrity: sha512-jNL6FTkTJ4E5ynQjh5qL2ZssfdB7HGKVr+nam/cPN8CsVKSFJzoIPzUPfrNt34S2KiL/VJhwYg9eHumQwO0rXg==}
+  '@flanksource/clicky-ui@0.3.95':
+    resolution: {integrity: sha512-H8SbRAWtuMvBCP3l5wUg7thxMQlN+AIYWQw5/KgEYjhIWOVfzaXbWi9dvduqvu7k7nShFQvO8zgnMdX5eMGNPw==}
     peerDependencies:
       '@ai-sdk/react': ^3.0.0
       '@mdxeditor/editor': ^4.0.4
@@ -483,8 +483,8 @@ packages:
     peerDependencies:
       react: '*'
 
-  '@flanksource/page-runtime@0.1.1':
-    resolution: {integrity: sha512-raq3Amq9DhL1N1E3cAam9von1cb8WZqywABq8QKzwKCUsbliNkIYs1zxkND71nagCPMcz5o7Y9qXCHAMJnB2LQ==}
+  '@flanksource/page-runtime@0.1.22':
+    resolution: {integrity: sha512-KKtpbqTC+acUtkdkesCQuxIUZklNW7KhKAPm95OdtHAp21Kh3gISihtYgbhTwjRyPxF+UJmJqYw97rz2wwujLQ==}
     peerDependencies:
       '@flanksource/clicky-ui': ^0.3.66
       react: ^18.3.1 || ^19.0.0
@@ -3862,7 +3862,7 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@flanksource/clicky-ui@0.3.80(@ai-sdk/react@3.0.333(react@19.3.1)(zod@4.6.7))(@mdxeditor/editor@4.5.0(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3)(yjs@13.6.33))(@shikijs/langs@1.29.2)(@shikijs/themes@1.29.2)(@tanstack/react-query@5.107.1(@types/react@19.3.0)(react@19.3.1))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(ai@6.0.330(zod@4.6.7))(marked@15.0.12)(monaco-editor@0.48.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(recharts@3.10.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1))(shiki@1.29.2)(streamdown@2.7.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(tailwindcss@4.3.5)(yjs@13.6.33)':
+  '@flanksource/clicky-ui@0.3.95(@ai-sdk/react@3.0.333(react@19.3.1)(zod@4.6.7))(@mdxeditor/editor@4.5.0(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3)(yjs@13.6.33))(@shikijs/langs@1.29.2)(@shikijs/themes@1.29.2)(@tanstack/react-query@5.107.1(@types/react@19.3.0)(react@19.3.1))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(ai@6.0.330(zod@4.6.7))(marked@15.0.12)(monaco-editor@0.48.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(recharts@3.10.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1))(shiki@1.29.2)(streamdown@2.7.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(tailwindcss@4.3.5)(yjs@13.6.33)':
     dependencies:
       '@codemirror/autocomplete': 6.20.4
       '@codemirror/commands': 6.11.1
@@ -3919,13 +3919,17 @@ snapshots:
     dependencies:
       react: 19.3.1
 
-  '@flanksource/page-runtime@0.1.1(@flanksource/clicky-ui@0.3.80(@ai-sdk/react@3.0.333(react@19.3.1)(zod@4.6.7))(@mdxeditor/editor@4.5.0(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3)(yjs@13.6.33))(@shikijs/langs@1.29.2)(@shikijs/themes@1.29.2)(@tanstack/react-query@5.107.1(@types/react@19.3.0)(react@19.3.1))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(ai@6.0.330(zod@4.6.7))(marked@15.0.12)(monaco-editor@0.48.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(recharts@3.10.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1))(shiki@1.29.2)(streamdown@2.7.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(tailwindcss@4.3.5)(yjs@13.6.33))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@flanksource/page-runtime@0.1.22(@flanksource/clicky-ui@0.3.95(@ai-sdk/react@3.0.333(react@19.3.1)(zod@4.6.7))(@mdxeditor/editor@4.5.0(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3)(yjs@13.6.33))(@shikijs/langs@1.29.2)(@shikijs/themes@1.29.2)(@tanstack/react-query@5.107.1(@types/react@19.3.0)(react@19.3.1))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(ai@6.0.330(zod@4.6.7))(marked@15.0.12)(monaco-editor@0.48.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(recharts@3.10.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1))(shiki@1.29.2)(streamdown@2.7.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(tailwindcss@4.3.5)(yjs@13.6.33))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@flanksource/clicky-ui': 0.3.80(@ai-sdk/react@3.0.333(react@19.3.1)(zod@4.6.7))(@mdxeditor/editor@4.5.0(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3)(yjs@13.6.33))(@shikijs/langs@1.29.2)(@shikijs/themes@1.29.2)(@tanstack/react-query@5.107.1(@types/react@19.3.0)(react@19.3.1))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(ai@6.0.330(zod@4.6.7))(marked@15.0.12)(monaco-editor@0.48.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(recharts@3.10.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1))(shiki@1.29.2)(streamdown@2.7.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(tailwindcss@4.3.5)(yjs@13.6.33)
+      '@flanksource/clicky-ui': 0.3.95(@ai-sdk/react@3.0.333(react@19.3.1)(zod@4.6.7))(@mdxeditor/editor@4.5.0(@codemirror/language@6.13.1)(@lezer/highlight@1.2.5)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3)(yjs@13.6.33))(@shikijs/langs@1.29.2)(@shikijs/themes@1.29.2)(@tanstack/react-query@5.107.1(@types/react@19.3.0)(react@19.3.1))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(ai@6.0.330(zod@4.6.7))(marked@15.0.12)(monaco-editor@0.48.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(recharts@3.10.1(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react-is@17.0.2)(react@19.3.1)(redux@5.0.1))(shiki@1.29.2)(streamdown@2.7.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(tailwindcss@4.3.5)(yjs@13.6.33)
+      '@jridgewell/gen-mapping': 0.3.13
+      '@jridgewell/remapping': 2.3.5
+      '@jridgewell/trace-mapping': 0.3.31
       '@mdx-js/mdx': 3.1.1
       autoprefixer: 10.7.0(postcss@8.5.32)
       bippy: 0.6.1(react@19.3.1)
       es-module-lexer: 3.0.5
+      magic-string: 1.4.5
       postcss: 8.5.32
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
