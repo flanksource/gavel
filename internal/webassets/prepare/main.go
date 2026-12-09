@@ -26,7 +26,7 @@ type frontend struct {
 var frontends = []frontend{
 	{"testrunner", "testrunner/ui", "test-ui", []string{"testrunner/ui"}, []string{"testui.js"}},
 	{"pr", "pr/ui", "pr-ui", []string{"pr/ui", "testrunner/ui"}, []string{"prui.js", "prui.css"}},
-	{"editor", "editor/ui", "editor-ui", []string{"editor/ui"}, []string{"index.html", "page-runtime/sw.js"}},
+	{"editor", "editor/ui", "editor-ui", []string{"editor/ui", "testrunner/ui/vite.clicky.ts"}, []string{"index.html", "page-runtime/sw.js"}},
 }
 
 type options struct {
@@ -119,7 +119,7 @@ func (app frontend) prepare(destination, previous string, reuse bool, profile st
 	}
 	source := previous
 	if !reuse {
-		command := exec.Command("task", "--force", app.task, "UI_PROFILE="+profile)
+		command := app.buildCommand(profile)
 		command.Stdout, command.Stderr = os.Stdout, os.Stderr
 		if err := command.Run(); err != nil {
 			return fmt.Errorf("build %s web assets: %w", app.name, err)
@@ -134,6 +134,12 @@ func (app frontend) prepare(destination, previous string, reuse bool, profile st
 		}
 	}
 	return os.CopyFS(destination, buildFiles{FS: os.DirFS(source), debug: profile == "debug"})
+}
+
+func (app frontend) buildCommand(profile string) *exec.Cmd {
+	command := exec.Command("task", "--force", app.task, "UI_PROFILE="+profile)
+	command.Env = append(command.Environ(), "CI=true")
+	return command
 }
 
 type buildFiles struct {

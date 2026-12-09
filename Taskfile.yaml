@@ -192,7 +192,7 @@ tasks:
       - ./{{.BINARY_NAME}}
 
   ui:bundle:
-    desc: Prepare Gavel's web asset bundle with per-frontend reuse
+    desc: Prepare Gavel's web asset bundle from published dependencies with per-frontend reuse
     vars:
       UI_PROFILE: '{{.UI_PROFILE | default "production"}}'
       UI_PREVIOUS: '{{.UI_PREVIOUS | default ""}}'
