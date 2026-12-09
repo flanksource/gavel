@@ -476,15 +476,21 @@ func (d *Dispatcher) withGitHubCredential(ctx context.Context, id, org uuid.UUID
 	if err != nil {
 		return err
 	}
-	if repo.Source != "github" {
+	if repo.Source != "github" || repo.InstallationID == 0 {
 		return nil
 	}
 	if d.Telltale != nil {
+		// The token's sub is what telltale's policies grant by, so it must be a name GitHub gave
+		// the installation. A git connection's listing also writes the row's name, and can name
+		// any repository, so a row a connection brings gets no token.
+		if repo.ConnectionID != nil {
+			return nil
+		}
 		now := time.Now()
 		recorded.env, err = d.Telltale.Env(repo.Name, recorded.credentials, now, now.Add(d.telltaleLifetime()))
 		return err
 	}
-	if d.CredentialURI == nil || repo.InstallationID == 0 {
+	if d.CredentialURI == nil {
 		return nil
 	}
 	owner, _, _ := strings.Cut(repo.Name, "/")
