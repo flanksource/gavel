@@ -65,7 +65,7 @@ type Dispatcher struct {
 	// run, and an agent run without one is refused.
 	Keys          modelkeys.Store
 	CredentialURI func(run uuid.UUID, provider string) string
-	// Telltale, when set, has each run of a GitHub repository reach GitHub through telltale.
+	// Telltale, when set, has each run reach the services telltale fronts through it.
 	Telltale *Telltale
 	// Sources, when set, gives each job the repository its commit is in, for an executor that
 	// brings the source into the job, and has the job's runner clone it from the checkout the job

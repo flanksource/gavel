@@ -1,7 +1,7 @@
-// Telltale, the egress credential proxy in substrate's cluster: a run of a GitHub repository
-// reaches GitHub through it, presenting a JWT gavel signs for the repository and a placeholder
-// telltale swaps for the real token, so no GitHub token enters the environment. telltale checks
-// each request against the repository's EgressPolicies and records it. Everything else the run
+// Telltale, the egress credential proxy in substrate's cluster: a run reaches the services
+// telltale fronts through it, presenting a JWT gavel signs for the run's repository and a
+// placeholder telltale swaps for the real credential, so no credential enters the environment.
+// telltale checks each request against the EgressPolicies for the token's subject and records it. Everything else the run
 // reaches goes around telltale: a request through it leaves from telltale's pod, missing the
 // model keys substrate's egress gateway injects into the environment's own connections.
 package sandbox
@@ -29,7 +29,7 @@ import (
 // it to the CAs the run's processes trust.
 const TelltaleCAEnv = "GAVEL_TELLTALE_CA"
 
-// Telltale is how runs reach GitHub through telltale.
+// Telltale is how runs reach the services telltale fronts.
 type Telltale struct {
 	// Proxy is telltale's proxy as scheme://host:port. Its scheme is the one telltale serves:
 	// substrate's egress gateway passes https through, but refuses a cleartext CONNECT.
@@ -39,23 +39,23 @@ type Telltale struct {
 	// Key signs each run's JWT, which telltale verifies against the JWKS it has for Issuer.
 	Key                     *ecdsa.PrivateKey
 	KeyID, Issuer, Audience string
-	// Placeholder is the GitHub token the run's processes hold, which telltale swaps for the
-	// real one. telltale refuses a request carrying it anywhere but the Authorization header.
+	// Placeholder is the credential the run's processes hold, which telltale swaps for the real
+	// one. telltale refuses a request carrying it anywhere but the endpoint's credential header.
 	Placeholder string
-	// Direct are the hosts a run reaches without telltale: its egress hosts that aren't GitHub's.
+	// Direct are the hosts a run reaches without telltale: its egress hosts telltale doesn't front.
 	Direct []string
 }
 
 // LoadTelltale reads telltale's CA from caFile and gavel's signing key from keyDir, a mounted
 // Secret with key.pem (PKCS#8 ECDSA P-256), kid, issuer and audience. Runs reach the egress
-// hosts directly, except GitHub's, which they reach through proxy.
+// hosts directly, except the ones telltale fronts, which they reach through proxy.
 func LoadTelltale(proxy, caFile, keyDir, placeholder string, egress []string) (*Telltale, error) {
 	proxyURL, err := ParseTelltaleProxy(proxy)
 	if err != nil {
 		return nil, err
 	}
 	if placeholder == "" || strings.ContainsFunc(placeholder, unicode.IsSpace) {
-		return nil, errors.New("telltale needs the placeholder runs send as their GitHub token, without whitespace, as telltale requires")
+		return nil, errors.New("telltale needs the placeholder runs send as their credential, without whitespace, as telltale requires")
 	}
 	ca, err := os.ReadFile(caFile)
 	if err != nil {
@@ -133,9 +133,9 @@ func (t *Telltale) Token(repo string, now, exp time.Time) (string, error) {
 	return token.SignedString(t.Key)
 }
 
-// Env has a run of repo reach GitHub through telltale with a token good until exp, holding the
-// placeholder as its GitHub token, and reach its other hosts and its model APIs, the hosts of
-// credentials, directly.
+// Env has a run of repo reach the hosts telltale fronts through it with a token good until exp,
+// its clients holding the placeholder as their credential, and reach its other hosts and its model
+// APIs, the hosts of credentials, directly.
 func (t *Telltale) Env(repo string, credentials []substrate.Credential, now, exp time.Time) (map[string]string, error) {
 	token, err := t.Token(repo, now, exp)
 	if err != nil {
@@ -172,7 +172,7 @@ func egressHost(entry string) string {
 	return entry
 }
 
-// gitHubHost is whether host is GitHub's, which runs reach through telltale.
+// gitHubHost is whether host is GitHub's, which telltale fronts.
 func gitHubHost(host string) bool {
 	return host == "github.com" || strings.HasSuffix(host, ".github.com") || strings.HasSuffix(host, ".githubusercontent.com")
 }
@@ -195,7 +195,7 @@ var systemCABundles = []string{
 // TrustTelltale, in a run's environment, has this process and what it starts trust telltale's CA,
 // from TelltaleCAEnv, besides the CAs they trust already: the bundle SSL_CERT_FILE names, which
 // captain points at the image's CAs and the egress gateway's, or the image's own. It does nothing
-// for a run that doesn't reach GitHub through telltale, or once it has run. It must run before
+// for a run that doesn't use telltale, or once it has run. It must run before
 // the run starts anything, since captain sets the same variables on this process.
 func TrustTelltale() error {
 	ca := os.Getenv(TelltaleCAEnv)
