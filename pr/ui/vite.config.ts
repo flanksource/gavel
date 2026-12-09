@@ -31,13 +31,9 @@ export default defineConfig(({ command }) => {
         { find: /^@tanstack\/react-query$/, replacement: require.resolve('@tanstack/react-query') },
       ],
     },
-    define: {
-      // Lib/IIFE builds don't auto-replace process.env.NODE_ENV, which React and
-      // @tanstack/react-query reference at runtime — define it for `build` so the
-      // bundle has no bare `process` reference. NOT for `serve`: forcing
-      // 'production' there changes React's development behavior.
-      ...(command === 'build' ? { 'process.env.NODE_ENV': JSON.stringify('production') } : {}),
-    },
+    // Define NODE_ENV for library builds so the bundle can run without a bare
+    // process reference. Vite sets NODE_ENV for dev serving.
+    define: command === 'build' ? { 'process.env.NODE_ENV': JSON.stringify('production') } : {},
     // Dev server for `pr list --ui --dev`. The Go server reverse-proxies the page
     // to this port. Dedicated (non-default) ports avoid
     // colliding with the Vite default 5173 that sibling UIs (e.g. clicky-ui)

@@ -12,7 +12,7 @@ import (
 )
 
 func hostedTestServer() string {
-	srv := &Server{}
+	srv := setFixtureDashboard(GinkgoT(), &Server{})
 	srv.SetHostedMode(true)
 	return newDashboardTestServer(srv).URL
 }

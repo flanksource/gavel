@@ -23,26 +23,32 @@ var _ = Describe("pr/ui security hardening", func() {
 		// A build stamped with a quote must not be able to terminate the JSON
 		// string or the <script> element it is embedded in.
 		It("escapes quotes and script terminators in the build metadata", func() {
-			saved := Build
-			DeferCleanup(func() { Build = saved })
-			Build = BuildInfo{
+			backend := BuildInfo{
 				Version: `1.0"</script><script>alert(1)</script>`,
 				Commit:  `de"ad`,
 				Date:    "2026-01-01",
 			}
 
-			html := pageHTML(pageData{Build: Build})
+			frontend := BuildInfo{Version: "1.1", Commit: "frontend", Date: "2026-01-02"}
+			html := pageHTML(pageData{Build: backend, Frontend: frontend})
 
 			Expect(html).ToNot(ContainSubstring("<script>alert(1)</script>"))
 			Expect(html).ToNot(ContainSubstring(`1.0"</script>`))
 			Expect(strings.Count(html, "</script>")).To(Equal(2), "one per legitimate script element")
 
-			raw := html[strings.Index(html, "window.__GAVEL__=")+len("window.__GAVEL__="):]
-			raw = raw[:strings.Index(raw, ";</script>")]
-			var decoded BuildInfo
-			Expect(json.Unmarshal([]byte(raw), &decoded)).To(Succeed())
-			Expect(decoded.Version).To(Equal(Build.Version), "the value must round-trip, not be mangled")
-			Expect(decoded.Commit).To(Equal(Build.Commit))
+			for _, metadata := range []struct {
+				assignment string
+				want       BuildInfo
+			}{
+				{"window.__GAVEL__=", backend},
+				{"window.__GAVEL_UI__=", frontend},
+			} {
+				_, raw, found := strings.Cut(html, metadata.assignment)
+				Expect(found).To(BeTrue(), "missing %s", metadata.assignment)
+				var decoded BuildInfo
+				Expect(json.NewDecoder(strings.NewReader(raw)).Decode(&decoded)).To(Succeed(), metadata.assignment)
+				Expect(decoded).To(Equal(metadata.want), metadata.assignment)
+			}
 		})
 	})
 
