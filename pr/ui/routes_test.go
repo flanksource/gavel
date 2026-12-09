@@ -193,6 +193,7 @@ func TestParseRouteRequestTabs(t *testing.T) {
 
 func TestHandleRouteTabsServeShell(t *testing.T) {
 	s := NewServer(gavelctx.New(t.Context()), 0, github.Options{}, SearchConfig{})
+	setFixtureDashboard(t, s)
 	for _, path := range []string{"/prs", "/projects/gavel/runs/run-2026-07-21T10-59-33Z", "/todos", "/activity", "/prompts/commit.message", "/sessions/0199f0aa-0000-7000-8000-00000000c0de", "/platform", "/settings/usage"} {
 		t.Run(path, func(t *testing.T) {
 			rec := httptest.NewRecorder()
@@ -254,6 +255,7 @@ func TestHandleRouteTodosNewServesShell(t *testing.T) {
 
 func TestHandleRouteMenubar(t *testing.T) {
 	s := NewServer(gavelctx.New(t.Context()), 0, github.Options{}, SearchConfig{})
+	setFixtureDashboard(t, s)
 	for _, path := range []string{"/menubar", "/processes"} {
 		t.Run(path, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, path, nil)

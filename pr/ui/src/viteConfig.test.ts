@@ -2,7 +2,7 @@
 import { dirname, resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigEnv } from 'vite';
 import config from '../vite.config';
 
@@ -33,7 +33,11 @@ async function aliases(command: ConfigEnv['command']) {
 }
 
 describe('Clicky UI dependency resolution', () => {
-  afterEach(() => vi.mocked(existsSync).mockReturnValue(true));
+  beforeEach(() => vi.stubEnv('CI', 'false'));
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.mocked(existsSync).mockReturnValue(true);
+  });
 
   it('uses local JavaScript and generated CSS when serving the dev UI', async () => {
     const localPackage = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../clicky-ui/packages/ui');
@@ -49,13 +53,16 @@ describe('Clicky UI dependency resolution', () => {
     expect(await aliases('build')).toEqual(await aliases('serve'));
   });
 
-  it('serves the published package when the sibling checkout is absent', async () => {
-    vi.mocked(existsSync).mockReturnValue(false);
-    expect(await aliases('serve')).not.toEqual(expect.arrayContaining([
+  it.each([
+    { condition: 'when the sibling checkout is absent', ci: 'false', siblingExists: false },
+    { condition: 'in CI even with a sibling checkout', ci: 'true', siblingExists: true },
+  ])('uses the published package $condition', async ({ ci, siblingExists }) => {
+    vi.stubEnv('CI', ci);
+    vi.mocked(existsSync).mockReturnValue(siblingExists);
+    const localAliases = expect.arrayContaining([
       expect.objectContaining({ replacement: expect.stringContaining('clicky-ui/packages/ui') }),
-    ]));
-    expect(await aliases('build')).not.toEqual(expect.arrayContaining([
-      expect.objectContaining({ replacement: expect.stringContaining('clicky-ui/packages/ui') }),
-    ]));
+    ]);
+    expect(await aliases('serve')).not.toEqual(localAliases);
+    expect(await aliases('build')).not.toEqual(localAliases);
   });
 });
