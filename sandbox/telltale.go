@@ -170,6 +170,8 @@ func gitHubHost(host string) bool {
 const (
 	telltaleBundle     = "/tmp/gavel-telltale-ca-bundle.pem"
 	telltaleNodeBundle = "/tmp/gavel-telltale-node-extra-ca.pem"
+	// telltaleCurlHome is the CURL_HOME whose .curlrc has curl trust telltale as its proxy.
+	telltaleCurlHome = "/tmp/gavel-telltale-curl"
 )
 
 // systemCABundles are where images keep their CAs, in the order Go looks for them on Linux.
@@ -197,7 +199,8 @@ func TrustTelltale() error {
 			}
 		}
 	}
-	write := func(path, base string) error {
+	// write writes path as base's content, when base is set, followed by added.
+	write := func(path, base, added string) error {
 		var bundle []byte
 		if base != "" {
 			existing, err := os.ReadFile(base)
@@ -206,18 +209,33 @@ func TrustTelltale() error {
 			}
 			bundle = append(existing, '\n')
 		}
-		if err := os.WriteFile(path, append(bundle, ca+"\n"...), 0o644); err != nil { //nolint:gosec // CAs are public
+		if err := os.WriteFile(path, append(bundle, added+"\n"...), 0o644); err != nil { //nolint:gosec // CAs and curl settings are public
 			return fmt.Errorf("trust telltale's CA: %w", err)
 		}
 		return nil
 	}
-	if err := write(telltaleBundle, roots); err != nil {
+	if err := write(telltaleBundle, roots, ca); err != nil {
 		return err
 	}
-	if err := write(telltaleNodeBundle, os.Getenv("NODE_EXTRA_CA_CERTS")); err != nil {
+	if err := write(telltaleNodeBundle, os.Getenv("NODE_EXTRA_CA_CERTS"), ca); err != nil {
 		return err
 	}
-	env := map[string]string{"NODE_EXTRA_CA_CERTS": telltaleNodeBundle}
+	// curl trusts an https proxy only by its proxy-cacert setting, never CURL_CA_BUNDLE or
+	// SSL_CERT_FILE, so it reads one from a .curlrc that keeps the image's own settings.
+	curlrc := filepath.Join(os.Getenv("HOME"), ".curlrc")
+	if home := os.Getenv("CURL_HOME"); home != "" {
+		curlrc = filepath.Join(home, ".curlrc")
+	}
+	if _, err := os.Stat(curlrc); err != nil {
+		curlrc = ""
+	}
+	if err := os.MkdirAll(telltaleCurlHome, 0o755); err != nil {
+		return fmt.Errorf("trust telltale's CA: %w", err)
+	}
+	if err := write(filepath.Join(telltaleCurlHome, ".curlrc"), curlrc, fmt.Sprintf("proxy-cacert = %q", telltaleBundle)); err != nil {
+		return err
+	}
+	env := map[string]string{"NODE_EXTRA_CA_CERTS": telltaleNodeBundle, "CURL_HOME": telltaleCurlHome}
 	// GIT_PROXY_SSL_CAINFO verifies an https proxy, which git checks apart from its hosts.
 	for _, name := range []string{"SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "GIT_SSL_CAINFO", "GIT_PROXY_SSL_CAINFO"} {
 		env[name] = telltaleBundle
