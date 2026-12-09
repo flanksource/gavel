@@ -14,6 +14,7 @@ import (
 	"time"
 
 	clickyExec "github.com/flanksource/clicky/exec"
+	"github.com/flanksource/clicky/task"
 	"github.com/flanksource/commons-db/tracing/terminal"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/fixtures"
@@ -30,6 +31,7 @@ type ExecFixture struct {
 	// (a step's StepContext.Stdout/Stderr, which keep it and stream it live);
 	// a PTY run, whose output is one terminal stream, streams to neither.
 	Stdout, Stderr io.Writer
+	RecordStdout   bool
 }
 
 // Run executes the command test with gomplate template support
@@ -184,6 +186,9 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 	if len(exec.Input) > 0 && exec.Terminal != "pty" && terminalTrace == nil {
 		return result.Errorf(fmt.Errorf("input needs terminal: pty"), "prepare terminal input")
 	}
+	if e.RecordStdout && (exec.Terminal == "pty" || terminalTrace != nil) {
+		return result.Errorf(fmt.Errorf("exec records require separate stdout and stderr"), "prepare exec records")
+	}
 	if exec.Stdin != "" && (exec.Terminal == "pty" || terminalTrace != nil) {
 		return result.Errorf(fmt.Errorf("stdin cannot be combined with a pty or an armed terminal trace"), "prepare stdin")
 	}
@@ -211,6 +216,9 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 		if err := opts.ProcessRuntime.Apply(process); err != nil {
 			return result.Errorf(err, "fixture runtime")
 		}
+		if e.RecordStdout {
+			process.WithCaptureLimit(task.SnapshotStreamLimit)
+		}
 		p = process.WithEnv(stringEnv(exec.Env)).WithContext(ctx).Run().Result()
 	}
 	if err := lease.Close(); err != nil {
@@ -220,6 +228,9 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 	// command printed, its expectations and CEL see without them.
 	if p != nil {
 		p.Stdout, p.Stderr = fixtures.StripWorkflowCommands(p.Stdout), fixtures.StripWorkflowCommands(p.Stderr)
+		if e.RecordStdout {
+			p.Stdout = ""
+		}
 	}
 
 	result.Actual = p

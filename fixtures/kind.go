@@ -194,7 +194,8 @@ type StepContext struct {
 	Iteration *Iteration
 	// evidence is the current attempt's record; the runner starts a fresh one
 	// before each Execute.
-	evidence *stepEvidence
+	evidence         *stepEvidence
+	recordingAttempt int
 }
 
 // Iteration is one item of a step's foreach: its 0-based position and value,
