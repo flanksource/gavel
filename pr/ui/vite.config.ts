@@ -1,4 +1,3 @@
-import { execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,21 +8,6 @@ import { localClicky } from '../../testrunner/ui/vite.clicky.ts';
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
-
-// Frontend build version, baked in so the Settings panel can show which UI
-// bundle is embedded — and reveal drift from the Go binary's own version.
-function git(args: string, fallback: string): string {
-  try {
-    return (
-      execSync(`git ${args}`, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || fallback
-    );
-  } catch {
-    return fallback;
-  }
-}
-const uiVersion = git('describe --tags --always', 'dev');
-const uiCommit = git('rev-parse --short HEAD', 'unknown');
-const uiDate = new Date().toISOString();
 
 const gavelTestRunnerHooks = resolve(here, '../../testrunner/ui/src/hooks.ts');
 
@@ -53,9 +37,6 @@ export default defineConfig(({ command }) => {
       // bundle has no bare `process` reference. NOT for `serve`: forcing
       // 'production' there changes React's development behavior.
       ...(command === 'build' ? { 'process.env.NODE_ENV': JSON.stringify('production') } : {}),
-      __GAVEL_UI_VERSION__: JSON.stringify(uiVersion),
-      __GAVEL_UI_COMMIT__: JSON.stringify(uiCommit),
-      __GAVEL_UI_DATE__: JSON.stringify(uiDate),
     },
     // Dev server for `pr list --ui --dev`. The Go server reverse-proxies the page
     // to this port. Dedicated (non-default) ports avoid

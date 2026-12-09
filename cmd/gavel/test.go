@@ -16,6 +16,7 @@ import (
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/commons/logger"
 	_ "github.com/flanksource/gavel/fixtures/kinds/all"
+	"github.com/flanksource/gavel/internal/webassets"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/testrunner"
@@ -356,6 +357,7 @@ type detachedUIOptions struct {
 // the browser closed: the parent that bound it announces the URL); Token is
 // required on every request when set.
 type testUIOptions struct {
+	Context    context.Context
 	Addr       string
 	Dev        bool
 	Writer     io.Writer
@@ -368,11 +370,13 @@ type testUIOptions struct {
 func startTestUI(opts testUIOptions) (*testui.Server, net.Listener, error) {
 	listen := testui.ListenOptions{Addr: opts.Addr, Title: "Test UI", Writer: opts.Writer, Open: opts.ListenerFD == 0, Token: opts.Token}
 	if opts.Dev {
-		proxy, err := devProxy(testRunnerDev, "")
+		proxy, err := devProxy(opts.Context, testRunnerDev, "")
 		if err != nil {
 			return nil, nil, err
 		}
 		listen.DevProxy = proxy
+	} else if _, err := webassets.Resolve(); err != nil {
+		return nil, nil, err
 	}
 	if opts.ListenerFD > 0 {
 		if base := os.Getenv(remote.PushRunBaseEnv); base != "" {

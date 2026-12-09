@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"io/fs"
 	"net/http"
 	"slices"
 	"strings"
@@ -27,6 +28,7 @@ import (
 )
 
 type Server struct {
+	Assets   fs.FS
 	mu       sync.RWMutex
 	revision atomic.Uint64
 	encoding snapshotEncodingCache
@@ -458,7 +460,7 @@ func (s *Server) Handler() http.Handler {
 	// its transcript are Captain's to serve and follow.
 	mux.Handle("/api/captain/sessions/", http.StripPrefix("/api/captain/sessions", captaincli.SessionHandler()))
 	mux.Handle("/api/captain/prompt/runs/", http.StripPrefix("/api/captain/prompt/runs", captaincli.PromptRunHandler()))
-	mux.HandleFunc(AssetsMount+"/", handleAssets)
+	mux.HandleFunc(AssetsMount+"/", s.handleAssets)
 	return s.requireToken(s.restrictRun(mux))
 }
 

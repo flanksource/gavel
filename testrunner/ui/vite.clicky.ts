@@ -21,7 +21,7 @@ export interface LocalClicky {
 export function localClicky(gavelRoot: string, label: string): LocalClicky {
   const pkgDir = resolve(gavelRoot, '../clicky-ui/packages/ui');
   const src = resolve(pkgDir, 'src');
-  if (!existsSync(src)) {
+  if (process.env.CI === 'true' || !existsSync(src)) {
     return { enabled: false, aliases: [], server: {} };
   }
   console.log(`[${label}] resolving @flanksource/clicky-ui from local source (${src})`);

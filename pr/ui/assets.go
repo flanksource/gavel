@@ -1,16 +1,6 @@
 package ui
 
-import "embed"
-
-// distFS holds the built ES-module bundle (the prui.js entry plus the code-split
-// chunks/*.js). It is served from /_assets/ so the entry's relative chunk imports
-// resolve over HTTP; an inlined <script> could not load split chunks.
-//
-//go:embed all:dist
-var distFS embed.FS
-
-//go:embed dist/prui.css
-var bundleCSS string
+import _ "embed"
 
 //go:embed brand/gavel-icon.svg
 var faviconSVG string

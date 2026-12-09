@@ -58,8 +58,10 @@ type Server struct {
 	Assets         fs.FS
 	// DevProxy, when set, serves the page and its modules from the editor's
 	// Vite dev server (`gavel edit --dev`) instead of Assets; /api/* stays here.
-	DevProxy http.Handler
-	Context  context.Context
+	DevProxy      http.Handler
+	AssetHandler  http.Handler
+	RuntimeAssets fs.FS
+	Context       context.Context
 	// Agents reaches the live agent sessions threads are sent to.
 	Agents agents.Bridge
 	// Session is the live agent session `gavel edit` was started from: every
@@ -146,6 +148,8 @@ func (s *Server) Handler() http.Handler {
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "no API route for " + r.Method + " " + r.URL.Path})
 		})
 		mux.Handle("/", s.DevProxy)
+	} else if s.AssetHandler != nil {
+		mux.Handle("/", s.AssetHandler)
 	} else {
 		mux.Handle("/", http.FileServerFS(s.Assets))
 	}

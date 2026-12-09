@@ -108,14 +108,12 @@ func (e dashboardEvents) nextDataFrame() streamFrame {
 	}
 }
 
-// expectedUIBuildID hashes the bundle files straight off disk, independently of
-// the embed the server hashes, so the two can only agree on the same bytes.
+// expectedUIBuildID independently hashes the fixture bundle the server loads.
 func expectedUIBuildID() string {
 	hash := sha256.New()
-	for _, name := range []string{"dist/prui.js", "dist/prui.css"} {
-		data, err := os.ReadFile(name)
-		Expect(err).NotTo(HaveOccurred())
-		hash.Write(data)
+	files := fixtureDashboardFiles()
+	for _, name := range []string{"prui.js", "prui.css"} {
+		hash.Write(files[name].Data)
 	}
 	return hex.EncodeToString(hash.Sum(nil))[:12]
 }
@@ -195,15 +193,15 @@ var _ = Describe("dashboard stream routes behind the events hub", func() {
 var _ = Describe("dashboard UI build identity", func() {
 	metaPattern := regexp.MustCompile(`<meta name="gavel-ui-build" content="([^"]*)">`)
 
-	It("stamps the embedded bundle hash into the events hello frame", func() {
-		server := newDashboardTestServer(&Server{})
+	It("stamps the bundle hash into the events hello frame", func() {
+		server := newDashboardTestServer(setFixtureDashboard(GinkgoT(), &Server{}))
 
 		Expect(openDashboardEvents(server.URL).build).To(Equal(expectedUIBuildID()))
 	})
 
 	DescribeTable("stamps the same hash into every served SPA page's head",
 		func(path string) {
-			server := newDashboardTestServer(&Server{})
+			server := newDashboardTestServer(setFixtureDashboard(GinkgoT(), &Server{}))
 			header := http.Header{"Accept": {"text/html"}, "Sec-Fetch-Mode": {"navigate"}}
 
 			resp := doRequest(newRequest(http.MethodGet, server.URL+path, header, nil))

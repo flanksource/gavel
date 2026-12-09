@@ -22,7 +22,7 @@ func newDevHandler(t *testing.T) http.Handler {
 
 	target, err := url.Parse(upstream.URL)
 	require.NoError(t, err)
-	s := &Server{}
+	s := setFixtureDashboard(t, &Server{})
 	s.SetDevProxy(httputil.NewSingleHostReverseProxy(target))
 	return s.Handler()
 }

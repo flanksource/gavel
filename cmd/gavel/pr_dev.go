@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"net/http"
+	"os"
 
-	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/deps"
 	"github.com/flanksource/gavel/internal/vitedev"
 )
 
@@ -19,14 +22,20 @@ var (
 // devProxy is the proxy a `--dev` server puts in front of app: it finds the
 // app's source (override first), reuses or starts its Vite dev server, and
 // proxies to it.
-func devProxy(app vitedev.App, override string) (http.Handler, error) {
+func devProxy(ctx context.Context, app vitedev.App, override string) (http.Handler, error) {
 	dir, err := vitedev.ResolveDir(app, override)
 	if err != nil {
 		return nil, err
 	}
-	if err := vitedev.Ensure(app, dir); err != nil {
+	upstream, err := vitedev.Existing(app)
+	if err != nil {
 		return nil, err
 	}
-	logger.Infof("dev mode: reverse-proxying the %s to %s", app.Name, app.URL())
-	return vitedev.Proxy(app), nil
+	handler, err := deps.Serve(deps.AssetPackage{}, deps.ServeOptions{
+		Context: ctx, Dev: true, Directory: dir, ViteURL: upstream, Output: os.Stderr,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("start %s development UI: %w", app.Name, err)
+	}
+	return handler, nil
 }

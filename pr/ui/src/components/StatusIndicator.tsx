@@ -42,10 +42,9 @@ interface Props {
   networkBusy?: boolean;
 }
 
-// Backend build metadata injected by the Go server (see pr/ui/handler.go),
-// frontend metadata baked in by Vite (see pr/ui/vite.config.ts).
+// The Go-rendered dashboard page provides the binary and bundle identities.
 const backend = typeof window !== 'undefined' ? window.__GAVEL__ : undefined;
-const frontend = { version: __GAVEL_UI_VERSION__, commit: __GAVEL_UI_COMMIT__ };
+const frontend = typeof window !== 'undefined' ? window.__GAVEL_UI__ : undefined;
 
 export function StatusIndicator({ onOpenChange, fetchedAt, nextFetchIn, paused, rateLimit, error, onRefresh, onPause, networkBusy }: Props) {
   const visible = useDocumentVisible();
@@ -140,8 +139,8 @@ export function StatusIndicator({ onOpenChange, fetchedAt, nextFetchIn, paused, 
                 )}
               </VersionRow>
               <VersionRow label="gavel frontend">
-                {frontend.version}
-                {frontend.commit !== 'unknown' && (
+                {frontend?.version || 'dev'}
+                {frontend?.commit && (
                   <span className="text-muted-foreground"> · {frontend.commit}</span>
                 )}
               </VersionRow>

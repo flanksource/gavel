@@ -42,7 +42,7 @@ const pageTemplateSource = `<!DOCTYPE html>
 </head>
 <body class="bg-background text-foreground">
     <div id="root"></div>
-    <script>window.__GAVEL__={{.Build}};</script>
+    <script>window.__GAVEL__={{.Build}}; window.__GAVEL_UI__={{.Frontend}};</script>
     <script type="module" src="/_assets/prui.js"></script>
 </body>
 </html>`
@@ -57,6 +57,7 @@ var pageTemplate = template.Must(template.New("page").Parse(pageTemplateSource))
 type pageData struct {
 	BundleCSS template.CSS
 	Build     BuildInfo
+	Frontend  BuildInfo
 	UIBuild   string
 }
 
@@ -65,9 +66,9 @@ type pageData struct {
 // execution failure can only be a programming error in this file — it panics
 // rather than serving a truncated page, matching assetsHandler's treatment of a
 // broken embed.
-func pageHTML() string {
+func pageHTML(data pageData) string {
 	var buf strings.Builder
-	if err := pageTemplate.Execute(&buf, pageData{BundleCSS: template.CSS(bundleCSS), Build: Build, UIBuild: uiBuildID}); err != nil {
+	if err := pageTemplate.Execute(&buf, data); err != nil {
 		panic("ui: render dashboard page: " + err.Error())
 	}
 	return buf.String()

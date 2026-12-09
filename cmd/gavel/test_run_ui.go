@@ -17,7 +17,7 @@ import (
 func (r *testCommandRun) startUI(cancelRun context.CancelFunc, gitInfo *testui.SnapshotGit) error {
 	opts := &r.opts
 	var err error
-	if uiServer, uiListener, err = startTestUI(testUIOptions{Addr: opts.Addr, Dev: opts.Dev, ListenerFD: opts.UIListenerFD, Token: uiToken(opts.UIToken)}); err != nil {
+	if uiServer, uiListener, err = startTestUI(testUIOptions{Context: r.stop, Addr: opts.Addr, Dev: opts.Dev, ListenerFD: opts.UIListenerFD, Token: uiToken(opts.UIToken)}); err != nil {
 		return err
 	}
 	uiServer.SetVersion(version)
@@ -38,7 +38,7 @@ func (r *testCommandRun) startUI(cancelRun context.CancelFunc, gitInfo *testui.S
 	uiServer.BeginRun("initial")
 	opts.FixturePrompter, opts.FixtureRunID = uiServer.Prompter(), uiServer.PromptOwner()
 	uiServer.SetConnectionCatalog(opts.WorkDir)
-	pageRuntime, err := pageRuntimeOptions(opts.WorkDir)
+	pageRuntime, err := pageRuntimeOptions(opts.WorkDir, opts.Dev)
 	if err != nil {
 		return err
 	}

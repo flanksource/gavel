@@ -211,6 +211,7 @@ func TestHandleRouteTabsServeShell(t *testing.T) {
 // the page loads it as a module — not inlined — so the lazy editor chunk can load.
 func TestServesESModuleBundle(t *testing.T) {
 	s := NewServer(gavelctx.New(t.Context()), 0, github.Options{}, SearchConfig{})
+	setFixtureDashboard(t, s)
 
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/_assets/prui.js", nil))
@@ -237,6 +238,7 @@ func TestServesESModuleBundle(t *testing.T) {
 // method/path coexistence is exercised, not just handleRoute.
 func TestHandleRouteTodosNewServesShell(t *testing.T) {
 	s := NewServer(gavelctx.New(t.Context()), 0, github.Options{}, SearchConfig{})
+	setFixtureDashboard(t, s)
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/todos/new", nil))
 	if rec.Code != http.StatusOK {

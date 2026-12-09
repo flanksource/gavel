@@ -11,6 +11,7 @@ permissions:
   contents: read
 
 env:
+  GAVEL_WEB_ASSET_DIR: ${{ github.workspace }}/.bin/web-assets/dist
   # What a shard needs to run tests without building anything: the gavel
   # binary, the UI bundles the Go packages embed, and Go's build and module
   # caches holding every compiled test binary. Build saves it under this
@@ -56,18 +57,15 @@ jobs:
       - name: Install Task
         uses: ./.github/actions/setup-task
 
-      # build:prod installs the test runner and PR UI dependencies, builds
-      # their bundles and builds gavel with them embedded.
       - name: Build gavel and the UI bundles
-        run: task build:prod
-
-      - name: Build the editor UI
         run: |
-          if task --list-all | grep -q '^\* editor-ui:'; then
-            task editor-ui
-          else
-            echo "no editor UI on this branch"
-          fi
+          task build:prod
+          task ui:bundle
+
+      - name: Verify embedded asset routes
+        run: |
+          task ui:embed UI_ASSETS=.bin/web-assets/dist
+          env -u GAVEL_WEB_ASSET_DIR .bin/gavel test --framework go --tags gavel_embed_assets ./internal/webassets/assetembedtest
 
       # Compile and link every Go test binary into the build cache without
       # running it (-exec true replaces the test binary with a no-op), the same

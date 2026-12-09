@@ -17,7 +17,9 @@ task ci          # fmt + lint + test + build
 
 The editor uses `@flanksource/clicky-ui` from the sibling `../clicky-ui/packages/ui` checkout through a `workspace:*` dependency. Vite and TypeScript resolve the package's built exports. Build Clicky UI after changing its source.
 
-From the Gavel repository root, `make build` builds the local Clicky UI package, installs frontend dependencies, and embeds the editor assets in `.bin/gavel`. The sibling checkout is required; installation fails when it is absent.
+Use `make build` for the Go binary. Run `go run ./cmd/gavel serve --dev` or `go run ./cmd/gavel edit --dev` to start a frontend from source. Deps prepares the Node and pnpm workspace when it starts Vite.
+
+Use `task ui:bundle` to build or reuse the local static assets. Set `GAVEL_WEB_ASSET_DIR=.bin/web-assets/dist` to serve this tree. `task ui:bundle UI_PROFILE=debug` includes source maps and writes to `.bin/web-assets-debug`.
 
 For frontend-only checks after Clicky UI has been built:
 
@@ -145,15 +147,13 @@ field is left undocumented.
 - Prefer the `StatusCounts` helpers (`emptyCounts`/`addCounts`/`countsFromSummary`/`countsFromLeaf`)
   in `testrunner/ui/src/utils.ts` over re-inlining count literals.
 
-## Embedded UI and consumers
+## Web assets and Go consumers
 
-- **Both embedded bundles are committed despite being gitignored.** `testrunner/ui/dist/testui.js`
-  and `pr/ui/dist/prui.js` are `//go:embed`-ed; since c7f713a1 (first tag v0.0.38) they are tracked so
-  a module fetched by tag/SHA satisfies the embed, and `release.yml` rebuilds and `git add -f`s them
-  before tagging. `.gitignore` still lists them but has no effect on tracked files, so every local
-  `make build` (Taskfile `pr-ui`/`test-ui` regenerate them) shows them modified — that diff is
-  build noise: leave it out of feature commits and let release CI refresh it. Refs older than v0.0.38
-  lack the bundles and fail with `pattern dist/testui.js: no matching files found`.
+Release CI builds changed frontends, publishes one package to GitHub Packages, and stages the verified files before compiling official binaries with `gavel_embed_assets`. A release tag stores the package pin and input fingerprints in `internal/webassets/assets-release.json`.
+
+From a source checkout, Gavel uses Deps to select the latest asset release from the checkout's Git history. Set `GAVEL_WEB_ASSET_PIN` to a specific pin file or `GAVEL_WEB_ASSET_TAG=bundle` to resolve the current registry tag. Asset loading reports the version used.
+
+When the local build tree is no longer needed, remove `.bin/web-assets`. Deps keeps resolved packages under `deps-assets` next to the pnpm store. Remove unused unpacked entries there independently of `pnpm store prune`. Keep versions referenced by supported release tags available for reinstall and rollback. To roll back a release's assets, publish a release manifest that uses the earlier verified pin.
 - **The frontend has two builds — `build` ≠ `build:lib`.** `pnpm run build` emits only the embed
   bundle (`dist/testui.js`); the consumable library (`dist/lib/testrunner.{js,cjs,d.ts}`, used via the
   `./testrunner` subpath) comes from `pnpm run build:lib` (`vite -c vite.lib.config.ts`, ESM +

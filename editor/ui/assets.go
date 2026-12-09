@@ -1,17 +1,11 @@
 package editorui
 
 import (
-	"embed"
 	"io/fs"
+
+	"github.com/flanksource/gavel/internal/webassets"
 )
 
-//go:embed all:dist
-var dist embed.FS
-
 func Assets() fs.FS {
-	sub, err := fs.Sub(dist, "dist")
-	if err != nil {
-		panic(err)
-	}
-	return sub
+	return webassets.Files("editor")
 }

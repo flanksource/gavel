@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/flanksource/captain/pkg/substrate"
@@ -84,6 +85,12 @@ func newHostedFixture(t *testing.T, configure ...func(*DashboardOptions)) hosted
 	t.Cleanup(func() { authHTTPClient, clerkBackendHTTPClient = originalAuth, originalBackend })
 
 	opts := DashboardOptions{
+		prepareHostedAssets: func(server *ui.Server) error {
+			return server.SetAssets(fstest.MapFS{
+				"prui.js":  {Data: []byte("export default {}")},
+				"prui.css": {Data: []byte(".app { display: block }")},
+			})
+		},
 		PRListOptions:       PRListOptions{Interval: "60s"},
 		Auth:                authClerk,
 		PublicURL:           hostedPublicURL,

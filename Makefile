@@ -3,8 +3,6 @@
 TASK_PACKAGE := github.com/go-task/task/v3/cmd/task@latest
 GOBIN := $(shell if command -v go >/dev/null 2>&1; then gobin=$$(go env GOBIN); if [ -n "$$gobin" ]; then printf '%s' "$$gobin"; else printf '%s' "$$(go env GOPATH)/bin"; fi; fi)
 TASK := PATH="$(if $(GOBIN),$(GOBIN):)$(PATH)" task
-UI_DIRS := testrunner/ui pr/ui editor/ui
-
 .PHONY: build build-cross lint test install restart fmt tidy clean all ensure-task deps runner-image extension
 
 extension:
@@ -20,13 +18,6 @@ ensure-task:
 deps: ensure-task
 	@echo "Ensuring Go module dependencies are available"
 	@go mod download
-	@command -v corepack >/dev/null 2>&1 || { echo "corepack (bundled with Node.js >= 16.9) is required to install UI dependencies"; exit 1; }
-	@for dir in $(UI_DIRS); do \
-		if [ ! -d "$$dir/node_modules" ]; then \
-			echo "Installing $$dir dependencies"; \
-			( cd "$$dir" && CI=true corepack pnpm install --no-frozen-lockfile ); \
-		fi; \
-	done
 
 build: deps
 	@$(TASK) build

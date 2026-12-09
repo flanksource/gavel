@@ -6,8 +6,6 @@ import (
 	"strings"
 )
 
-var embeddedDevAssets = assetsHandler()
-
 // SetDevProxy switches the "/" catch-all to proxy, the reverse proxy to a
 // running Vite dev server (vitedev.Proxy), so `pr list --ui --dev` serves the
 // source modules instead of the embedded production bundle. /api/* stays on
@@ -32,7 +30,7 @@ func (s *Server) handleDevRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/_assets/") {
-		embeddedDevAssets.ServeHTTP(w, r)
+		s.assetsHandler().ServeHTTP(w, r)
 		return
 	}
 	if req, ok := parseRouteRequest(r); ok && req.IsExport {

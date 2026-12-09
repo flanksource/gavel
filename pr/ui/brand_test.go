@@ -91,7 +91,7 @@ func TestMenubarIconsDiffer(t *testing.T) {
 }
 
 func TestPageHTMLReferencesFavicon(t *testing.T) {
-	html := pageHTML()
+	html := pageHTML(pageData{Build: Build})
 	if !strings.Contains(html, `href="/favicon.svg"`) {
 		t.Errorf("pageHTML missing favicon link")
 	}

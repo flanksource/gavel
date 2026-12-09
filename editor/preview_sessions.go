@@ -23,9 +23,13 @@ type PreviewOptions struct {
 }
 
 func (s *Server) StartPreview(ctx context.Context, opts PreviewOptions) (func() error, error) {
-	assets, err := fs.Sub(s.Assets, "page-runtime")
-	if err != nil {
-		return nil, fmt.Errorf("embedded browser runtime missing: %w", err)
+	assets := s.RuntimeAssets
+	if assets == nil {
+		var err error
+		assets, err = fs.Sub(s.Assets, "page-runtime")
+		if err != nil {
+			return nil, fmt.Errorf("browser runtime assets: %w", err)
+		}
 	}
 	options := pageruntime.Options{
 		HostOrigin: opts.HostOrigin, CacheRoot: opts.CacheRoot, Directory: opts.Directory,
