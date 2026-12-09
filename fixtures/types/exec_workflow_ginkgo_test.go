@@ -2,6 +2,10 @@ package types
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
 
 	"github.com/flanksource/clicky/task"
 	. "github.com/onsi/ginkgo/v2"
@@ -78,5 +82,77 @@ steps:
 `)
 		Expect(result.Status).To(Equal(task.StatusPASS), result.Error+result.CELTrace)
 		Expect(children(result)).To(Equal([]string{string(task.StatusPASS) + " ::notice: from a terminal"}))
+	})
+
+	It("drains a fixture command while live progress publication is blocked", func() {
+		workDir := GinkgoT().TempDir()
+		path := filepath.Join(workDir, "stage.fixture.yaml")
+		Expect(os.WriteFile(path, []byte(`
+kind: Fixture
+steps:
+  - id: stage
+    kind: exec
+    foreach: "['malawi', 'kenya', 'botswana', 'uganda']"
+    concurrency: 4
+    timeout: 15s
+    script: |
+      printf '%s\n' '::description::Reading saved result' '::progress::1/2' >&2
+      while [ ! -f publisher-ready ]; do sleep 0.01; done
+      printf '%s\n' '{"status":"staged"}'
+      printf '%s\n' '::progress::2/2' '::status::Staged' >&2
+    cel: json.status == 'staged'
+`), 0o600)).To(Succeed())
+		file, err := fixtures.ParseFixtureFile(path)
+		Expect(err).NotTo(HaveOccurred())
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		unblock := func() { releaseOnce.Do(func() { close(release) }) }
+		DeferCleanup(unblock)
+		blocked := make(chan struct{})
+		var sinkBlocked bool
+		var published []fixtures.ExecutionSnapshot
+		sink := func(_ context.Context, snapshot fixtures.ExecutionSnapshot) error {
+			published = append(published, snapshot)
+			for _, item := range snapshot.Root.Children[0].Children[0].Children {
+				if len(item.Output) > 0 && !sinkBlocked {
+					if err := os.WriteFile(filepath.Join(workDir, "publisher-ready"), nil, 0o600); err != nil {
+						return err
+					}
+					sinkBlocked = true
+					close(blocked)
+					<-release
+					break
+				}
+			}
+			return nil
+		}
+		type outcome struct {
+			results []fixtures.FixtureResult
+			err     error
+		}
+		finished := make(chan outcome, 1)
+		go func() {
+			results, _, err := fixtures.RunNodes(fixtures.WithProgressSink(context.Background(), sink), []*fixtures.FixtureNode{file}, fixtures.RunOptions{WorkDir: workDir})
+			finished <- outcome{results, err}
+		}()
+		Eventually(blocked, 5*time.Second).Should(BeClosed())
+		Consistently(finished, 2500*time.Millisecond).ShouldNot(Receive())
+		unblock()
+		var run outcome
+		Eventually(finished, 8*time.Second).Should(Receive(&run))
+		Expect(run.err).NotTo(HaveOccurred())
+		Expect(run.results).To(HaveLen(1))
+		Expect(run.results[0].Children).To(HaveLen(4))
+		for _, child := range run.results[0].Children {
+			result := child.Results
+			Expect(result.Status).To(Equal(task.StatusPASS), result.Error)
+			Expect(result.CELResult).To(BeTrue())
+			Expect(result.Stdout).To(Equal("{\"status\":\"staged\"}\n"))
+			Expect(result.Log).To(ContainSubstring("::status::Staged"))
+		}
+		Expect(published[len(published)-1].Summary.Passed).To(Equal(4))
+		for i := 1; i < len(published); i++ {
+			Expect(published[i].Iteration).To(BeNumerically(">", published[i-1].Iteration))
+		}
 	})
 })

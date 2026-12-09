@@ -37,7 +37,7 @@ func withRunSecrets(ctx context.Context) context.Context {
 // dropped node: the caller's verdict has to see it. An error return means the
 // walk itself could not continue (a progress sink that failed), and the results
 // collected so far are returned with it.
-func RunNodes(ctx context.Context, nodes []*FixtureNode, opts RunOptions) ([]FixtureResult, *ExecutionSnapshot, error) {
+func RunNodes(ctx context.Context, nodes []*FixtureNode, opts RunOptions) (_ []FixtureResult, _ *ExecutionSnapshot, runErr error) {
 	if ctx == nil {
 		return nil, nil, fmt.Errorf("fixtures: RunNodes requires a context")
 	}
@@ -60,6 +60,7 @@ func RunNodes(ctx context.Context, nodes []*FixtureNode, opts RunOptions) ([]Fix
 	}
 
 	reporter := NewExecutionReporter(nodes, opts.WorkDir, nil, ProgressSinkFromContext(ctx))
+	defer func() { runErr = errors.Join(runErr, reporter.tracker.closeLive(ctx)) }()
 	if err := reporter.Publish(ctx); err != nil {
 		return nil, nil, fmt.Errorf("fixtures: publish queued fixture progress: %w", err)
 	}

@@ -213,7 +213,7 @@ func NewRunner(opts RunnerOptions) (*Runner, error) {
 
 // Run executes the fixture tests and returns the result tree.
 // The caller is responsible for formatting/printing the output.
-func (r *Runner) Run() (*FixtureNode, error) {
+func (r *Runner) Run() (_ *FixtureNode, runErr error) {
 	if r.options.ProcessRuntime.Isolated() && !r.options.worker {
 		return r.runIsolated()
 	}
@@ -223,6 +223,7 @@ func (r *Runner) Run() (*FixtureNode, error) {
 		return nil, err
 	}
 	r.progress = newExecutionTracker(r.tree, r.options.WorkDir, r.executionSteps(), r.options.ProgressSink)
+	defer func() { runErr = errors.Join(runErr, r.progress.closeLive(context.Background())) }()
 	if err := r.progress.Publish(context.Background()); err != nil {
 		return nil, fmt.Errorf("publish queued fixture progress: %w", err)
 	}

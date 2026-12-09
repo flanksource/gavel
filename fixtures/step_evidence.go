@@ -88,7 +88,11 @@ func (s *StepContext) SetDetail(key string, value any) error {
 	if err != nil {
 		return fmt.Errorf("step detail %q: %w", key, err)
 	}
-	s.recorder().setDetail(key, plain)
+	evidence := s.recorder()
+	evidence.setDetail(key, plain)
+	if stream, ok := evidence.live.(*outputStream); ok {
+		stream.publishInitialDetail()
+	}
 	return nil
 }
 
@@ -122,6 +126,10 @@ func (s *StepContext) Progress(done, total int) error {
 }
 
 func (e *stepEvidence) reportProgress(done, total int) error {
+	if stream, ok := e.live.(*outputStream); ok {
+		stream.setProgress(done, total, e.task)
+		return nil
+	}
 	if e.task != nil {
 		e.task.SetProgress(done, total)
 	}
@@ -358,7 +366,11 @@ func (e *stepEvidence) apply(cmd workflowCommand) {
 		}
 	case "description":
 		if e.task != nil {
-			e.task.SetDescription(cmd.Message)
+			if stream, ok := e.live.(*outputStream); ok {
+				stream.record(func(update *liveUpdate) { update.task, update.description = e.task, &cmd.Message })
+			} else {
+				e.task.SetDescription(cmd.Message)
+			}
 		}
 		e.setDetail("description", cmd.Message)
 	case "status":
