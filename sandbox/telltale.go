@@ -1,0 +1,231 @@
+// Telltale, the egress credential proxy in substrate's cluster: a run of a GitHub repository
+// reaches GitHub through it, presenting a JWT gavel signs for the repository and a placeholder
+// telltale swaps for the real token, so no GitHub token enters the environment. telltale checks
+// each request against the repository's EgressPolicies and records it. Everything else the run
+// reaches goes around telltale: a request through it leaves from telltale's pod, missing the
+// model keys substrate's egress gateway injects into the environment's own connections.
+package sandbox
+
+import (
+	"crypto/ecdsa"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/flanksource/captain/pkg/substrate"
+	"github.com/golang-jwt/jwt/v5"
+)
+
+// TelltaleCAEnv carries telltale's MITM CA, PEM, into the environment, where TrustTelltale adds
+// it to the CAs the run's processes trust.
+const TelltaleCAEnv = "GAVEL_TELLTALE_CA"
+
+// Telltale is how runs reach GitHub through telltale.
+type Telltale struct {
+	// Proxy is telltale's proxy as scheme://host:port. Its scheme is the one telltale serves:
+	// substrate's egress gateway passes https through, but refuses a cleartext CONNECT.
+	Proxy *url.URL
+	// CA is telltale's MITM CA, PEM, which the environment trusts beside its own CAs.
+	CA string
+	// Key signs each run's JWT, which telltale verifies against the JWKS it has for Issuer.
+	Key                     *ecdsa.PrivateKey
+	KeyID, Issuer, Audience string
+	// Placeholder is the GitHub token the run's processes hold, which telltale swaps for the
+	// real one. telltale refuses a request carrying it anywhere but the Authorization header.
+	Placeholder string
+	// Direct are the hosts a run reaches without telltale: its egress hosts that aren't GitHub's.
+	Direct []string
+}
+
+// LoadTelltale reads telltale's CA from caFile and gavel's signing key from keyDir, a mounted
+// Secret with key.pem (PKCS#8 ECDSA P-256), kid, issuer and audience. Runs reach the egress
+// hosts directly, except GitHub's, which they reach through proxy.
+func LoadTelltale(proxy, caFile, keyDir, placeholder string, egress []string) (*Telltale, error) {
+	proxyURL, err := ParseTelltaleProxy(proxy)
+	if err != nil {
+		return nil, err
+	}
+	if placeholder == "" {
+		return nil, errors.New("telltale needs the placeholder runs send as their GitHub token")
+	}
+	ca, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, fmt.Errorf("read telltale's CA: %w", err)
+	}
+	if block, _ := pem.Decode(ca); block == nil || block.Type != "CERTIFICATE" {
+		return nil, fmt.Errorf("telltale's CA %s is not a PEM certificate", caFile)
+	}
+	read := func(name string) (string, error) {
+		data, err := os.ReadFile(filepath.Join(keyDir, name))
+		if err != nil {
+			return "", fmt.Errorf("read telltale's signing key: %w", err)
+		}
+		if value := strings.TrimSpace(string(data)); value != "" {
+			return value, nil
+		}
+		return "", fmt.Errorf("telltale's signing key %s is empty", filepath.Join(keyDir, name))
+	}
+	t := &Telltale{Proxy: proxyURL, CA: string(ca), Placeholder: placeholder}
+	for name, value := range map[string]*string{"kid": &t.KeyID, "issuer": &t.Issuer, "audience": &t.Audience} {
+		if *value, err = read(name); err != nil {
+			return nil, err
+		}
+	}
+	keyPEM, err := read("key.pem")
+	if err != nil {
+		return nil, err
+	}
+	block, _ := pem.Decode([]byte(keyPEM))
+	if block == nil {
+		return nil, fmt.Errorf("telltale's signing key %s is not PEM", filepath.Join(keyDir, "key.pem"))
+	}
+	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("telltale's signing key: %w", err)
+	}
+	if t.Key, _ = key.(*ecdsa.PrivateKey); t.Key == nil || t.Key.Curve.Params().Name != "P-256" {
+		return nil, errors.New("telltale's signing key must be an ECDSA P-256 key, which signs ES256")
+	}
+	for _, host := range EgressHosts(egress) {
+		if !gitHubHost(host) {
+			t.Direct = append(t.Direct, host)
+		}
+	}
+	return t, nil
+}
+
+// ParseTelltaleProxy is telltale's proxy as http:// or https://host:port, and nothing else.
+func ParseTelltaleProxy(proxy string) (*url.URL, error) {
+	u, err := url.Parse(proxy)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.Port() == "" ||
+		u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" {
+		return nil, fmt.Errorf("telltale's proxy must be http:// or https://host:port, got %q", proxy)
+	}
+	return &url.URL{Scheme: u.Scheme, Host: u.Host}, nil
+}
+
+// Egress is the entry that lets a run reach telltale: its host and port over TLS, passed
+// through, for an https proxy; in cleartext for an http one.
+func (t *Telltale) Egress() string {
+	if t.Proxy.Scheme == "http" {
+		return "http://" + t.Proxy.Host
+	}
+	return t.Proxy.Host
+}
+
+// Token is the JWT a run of repo, owner/name, presents to telltale, whose policies match it by
+// sub. telltale verifies it once per CONNECT, so it must last as long as the run may open one.
+func (t *Telltale) Token(repo string, now, exp time.Time) (string, error) {
+	token := jwt.NewWithClaims(jwt.SigningMethodES256, jwt.RegisteredClaims{
+		Issuer: t.Issuer, Audience: jwt.ClaimStrings{t.Audience}, Subject: repo,
+		IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(exp),
+	})
+	token.Header["kid"] = t.KeyID
+	return token.SignedString(t.Key)
+}
+
+// Env has a run of repo reach GitHub through telltale with a token good until exp, holding the
+// placeholder as its GitHub token, and reach its other hosts and its model APIs, the hosts of
+// credentials, directly.
+func (t *Telltale) Env(repo string, credentials []substrate.Credential, now, exp time.Time) (map[string]string, error) {
+	token, err := t.Token(repo, now, exp)
+	if err != nil {
+		return nil, fmt.Errorf("sign the run's telltale token: %w", err)
+	}
+	proxy := *t.Proxy
+	proxy.User = url.UserPassword("sandbox", token)
+	direct := append([]string{"localhost", "127.0.0.1", "::1"}, t.Direct...)
+	for _, credential := range credentials {
+		if !slices.Contains(direct, credential.Host) && !gitHubHost(credential.Host) {
+			direct = append(direct, credential.Host)
+		}
+	}
+	noProxy := strings.Join(direct, ",")
+	return map[string]string{
+		"HTTPS_PROXY": proxy.String(), "https_proxy": proxy.String(),
+		"NO_PROXY": noProxy, "no_proxy": noProxy,
+		"GH_TOKEN": t.Placeholder, "GITHUB_TOKEN": t.Placeholder,
+		// git asks for credentials only when GitHub asks for them, and then gets the placeholder.
+		"GIT_CONFIG_COUNT":   "1",
+		"GIT_CONFIG_KEY_0":   "credential.https://github.com.helper",
+		"GIT_CONFIG_VALUE_0": `!f() { test "$1" = get && echo username=x-access-token && echo password=` + t.Placeholder + `; }; f`,
+		TelltaleCAEnv:        t.CA,
+	}, nil
+}
+
+// gitHubHost is whether host is GitHub's, which runs reach through telltale.
+func gitHubHost(host string) bool {
+	return host == "github.com" || strings.HasSuffix(host, ".github.com") || strings.HasSuffix(host, ".githubusercontent.com")
+}
+
+// telltaleBundles are where TrustTelltale writes the CAs the run's processes trust: the whole set,
+// for the variables that replace the system's, and the extra ones Node adds to its own.
+const (
+	telltaleBundle     = "/tmp/gavel-telltale-ca-bundle.pem"
+	telltaleNodeBundle = "/tmp/gavel-telltale-node-extra-ca.pem"
+)
+
+// systemCABundles are where images keep their CAs, in the order Go looks for them on Linux.
+var systemCABundles = []string{
+	"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem",
+	"/etc/pki/tls/cacert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/ssl/cert.pem",
+}
+
+// TrustTelltale, in a run's environment, has this process and what it starts trust telltale's CA,
+// from TelltaleCAEnv, besides the CAs they trust already: the bundle SSL_CERT_FILE names, which
+// captain points at the image's CAs and the egress gateway's, or the image's own. It does nothing
+// for a run that doesn't reach GitHub through telltale. It must run before the run starts
+// anything, since captain sets the same variables on this process.
+func TrustTelltale() error {
+	ca := os.Getenv(TelltaleCAEnv)
+	if ca == "" {
+		return nil
+	}
+	roots := os.Getenv("SSL_CERT_FILE")
+	if roots == "" {
+		for _, path := range systemCABundles {
+			if _, err := os.Stat(path); err == nil {
+				roots = path
+				break
+			}
+		}
+	}
+	write := func(path, base string) error {
+		var bundle []byte
+		if base != "" {
+			existing, err := os.ReadFile(base)
+			if err != nil {
+				return fmt.Errorf("trust telltale's CA: read %s: %w", base, err)
+			}
+			bundle = append(existing, '\n')
+		}
+		if err := os.WriteFile(path, append(bundle, ca+"\n"...), 0o644); err != nil { //nolint:gosec // CAs are public
+			return fmt.Errorf("trust telltale's CA: %w", err)
+		}
+		return nil
+	}
+	if err := write(telltaleBundle, roots); err != nil {
+		return err
+	}
+	if err := write(telltaleNodeBundle, os.Getenv("NODE_EXTRA_CA_CERTS")); err != nil {
+		return err
+	}
+	env := map[string]string{"NODE_EXTRA_CA_CERTS": telltaleNodeBundle}
+	// GIT_PROXY_SSL_CAINFO verifies an https proxy, which git checks apart from its hosts.
+	for _, name := range []string{"SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "GIT_SSL_CAINFO", "GIT_PROXY_SSL_CAINFO"} {
+		env[name] = telltaleBundle
+	}
+	for name, value := range env {
+		if err := os.Setenv(name, value); err != nil {
+			return fmt.Errorf("trust telltale's CA: %w", err)
+		}
+	}
+	return nil
+}

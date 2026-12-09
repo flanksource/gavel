@@ -69,6 +69,10 @@ type DashboardOptions struct {
 	SubstrateEgress             []string `flag:"substrate-egress" help:"More hosts sandbox environments may reach besides the Go, npm and Python registries and GitHub; repeat for each (substrate)"`
 	SubstrateGavelName          string   `flag:"substrate-gavel-name" help:"The name substrate's credential provider knows this gavel by, in each run's model key URI, e.g. beta (substrate)"`
 	SubstrateTrustBundle        string   `flag:"substrate-trust-bundle" help:"Path in the environment of the egress gateway's CA, which jobs trust for hosts with an injected credential (substrate)"`
+	TelltaleProxy               string   `flag:"telltale-proxy" help:"telltale's proxy, http:// or https://host:port, which runs of GitHub repositories reach GitHub through with a JWT gavel signs and a placeholder token; empty reaches GitHub directly (substrate)"`
+	TelltaleCAFile              string   `flag:"telltale-ca-file" help:"telltale's MITM CA certificate, which runs trust besides their own CAs (--telltale-proxy)"`
+	TelltaleSigningKey          string   `flag:"telltale-signing-key" help:"Directory with the key runs' telltale JWTs are signed with: key.pem (PKCS#8 ECDSA P-256), kid, issuer and audience (--telltale-proxy)"`
+	TelltalePlaceholder         string   `flag:"telltale-placeholder" help:"The GitHub token runs hold, which telltale swaps for the real one (--telltale-proxy)"`
 	MissionControlURL           string   `flag:"mission-control-url" help:"Mission Control backend the platform dashboard reads gavel's infrastructure from, e.g. https://mc.example.com/api (or GAVEL_MISSION_CONTROL_URL; its token is GAVEL_MISSION_CONTROL_TOKEN; --auth clerk)"`
 	MissionControlInfra         string   `flag:"mission-control-infra" help:"Mission Control resource search selecting gavel's infrastructure for the platform dashboard, e.g. namespace=gavel"`
 	MissionControlSubstrateView string   `flag:"mission-control-substrate-view" help:"Mission Control View, as namespace/name, whose panels graph substrate's metrics on the platform dashboard"`
@@ -245,6 +249,21 @@ func (o DashboardOptions) Validate() error {
 			}
 			if o.credentialProviderToken == "" {
 				add("--sandbox substrate requires the GAVEL_CREDENTIAL_PROVIDER_TOKEN environment variable, the token substrate's credential provider fetches model keys with")
+			}
+		}
+		switch {
+		case o.TelltaleProxy == "":
+			if o.TelltaleCAFile != "" || o.TelltaleSigningKey != "" || o.TelltalePlaceholder != "" {
+				add("--telltale-ca-file, --telltale-signing-key and --telltale-placeholder need --telltale-proxy")
+			}
+		case o.Sandbox != "substrate":
+			add("--telltale-proxy is reached from substrate's environments and needs --sandbox substrate")
+		default:
+			if _, err := sandbox.ParseTelltaleProxy(o.TelltaleProxy); err != nil {
+				add("--telltale-proxy: %v", err)
+			}
+			if o.TelltaleCAFile == "" || o.TelltaleSigningKey == "" || o.TelltalePlaceholder == "" {
+				add("--telltale-proxy requires --telltale-ca-file, --telltale-signing-key and --telltale-placeholder")
 			}
 		}
 		if len(o.SandboxSecretEnv) > 0 && o.Sandbox == "" {

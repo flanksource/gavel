@@ -62,6 +62,15 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- $_ := required "sandbox.substrate.gavelName is required with sandbox.enabled: the name substrate's credential provider knows this gavel by, e.g. beta" .Values.sandbox.substrate.gavelName }}
 {{- $_ := required "sandbox.substrate.credentialProviderToken.secretName is required with sandbox.enabled: the Secret holding the token substrate's credential provider fetches model keys with" .Values.sandbox.substrate.credentialProviderToken.secretName }}
 {{- end }}
+{{- if .Values.sandbox.telltale.enabled }}
+{{- if not .Values.sandbox.enabled }}
+{{- fail "sandbox.telltale.enabled needs sandbox.enabled: runs reach telltale from substrate's environments" }}
+{{- end }}
+{{- $_ := required "sandbox.telltale.proxyURL is required with sandbox.telltale.enabled: telltale's proxy, http:// or https://host:port" .Values.sandbox.telltale.proxyURL }}
+{{- $_ := required "sandbox.telltale.caCert is required with sandbox.telltale.enabled: telltale's MITM CA certificate, PEM" .Values.sandbox.telltale.caCert }}
+{{- $_ := required "sandbox.telltale.signingKey.secretName is required with sandbox.telltale.enabled: the Secret with the key runs' JWTs are signed with" .Values.sandbox.telltale.signingKey.secretName }}
+{{- $_ := required "sandbox.telltale.placeholder is required with sandbox.telltale.enabled: the GitHub token runs hold" .Values.sandbox.telltale.placeholder }}
+{{- end }}
 {{- if and (eq .Values.storage.type "gcs") (not .Values.storage.existingSecret) }}
 {{- $_ := required "storage.gcs.credentials is required for gcs storage: the service-account key JSON" .Values.storage.gcs.credentials }}
 {{- end }}

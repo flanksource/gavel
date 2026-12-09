@@ -133,6 +133,24 @@ sandbox:
     # roots, or ca when set.
     clientCert:
       secretName: ""
+  # Runs of GitHub repositories reach GitHub through telltale, the egress credential proxy in
+  # substrate's cluster, presenting a JWT gavel signs for the repository and holding a placeholder
+  # GitHub token, which telltale swaps for the real one where the repository's EgressPolicies allow
+  # it. Everything else, model APIs included, goes around telltale. Off unless enabled.
+  telltale:
+    enabled: false
+    # telltale's proxy, as http:// or https://host:port, such as
+    # https://telltale.telltale.svc.cluster.local:8080. Its scheme is the one telltale serves:
+    # substrate's egress gateway passes https through, but refuses a cleartext CONNECT.
+    proxyURL: ""
+    # telltale's MITM CA certificate, PEM, which runs trust besides their own CAs. It is public.
+    caCert: ""
+    # Secret holding the key runs' JWTs are signed with, under key.pem (PKCS#8 ECDSA P-256), kid,
+    # issuer and audience; telltale trusts the key's public half for that issuer.
+    signingKey:
+      secretName: ""
+    # The GitHub token runs hold, which must be telltale's placeholder for its GitHub endpoint.
+    placeholder: ghp_telltale_placeholder_gavel_sandbox
 
 # Blob storage for run and job logs, attachments, test runs and traces: local, s3 or gcs. String
 # settings are templates, such as bucket: "{{ .Release.Name }}-blobs" or credentials: "{{ .Values.gcsKey }}".

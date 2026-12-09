@@ -65,6 +65,8 @@ type Dispatcher struct {
 	// run, and an agent run without one is refused.
 	Keys          modelkeys.Store
 	CredentialURI func(run uuid.UUID, provider string) string
+	// Telltale, when set, has each run of a GitHub repository reach GitHub through telltale.
+	Telltale *Telltale
 	// Sources, when set, gives each job the repository its commit is in, for an executor that
 	// brings the source into the job, and has the job's runner clone it from the checkout the job
 	// starts in.
@@ -123,6 +125,18 @@ const reportTime = 15 * time.Minute
 // RunLifetime is how long a run's token, and so the run, may last: its timeout plus reportTime.
 func (d *Dispatcher) RunLifetime() time.Duration {
 	return d.RunTimeout() + reportTime
+}
+
+// telltaleLifetime is how long a run's telltale token lasts from when the run is recorded: the
+// longest it may wait for room and then its lifetime. telltale checks the token once per tunnel,
+// and the run opens tunnels until it ends, so a shorter token fails the run's later GitHub calls;
+// past its lifetime the run is failed and its environment swept, so none outlives it.
+func (d *Dispatcher) telltaleLifetime() time.Duration {
+	lifetime := d.RunLifetime()
+	if d.Admission != nil {
+		lifetime += d.Admission.Wait
+	}
+	return lifetime
 }
 
 // Run is a dispatched run.
@@ -449,18 +463,28 @@ type recordedRun struct {
 	sandbox *StickyLease
 }
 
-// withGitHubCredential gives recorded, run id of spec in org, the GitHub credential when
-// CredentialURI is set and spec's repository is linked from GitHub, so the run fetches private
-// dependencies with a read-only token of the repository's installation.
+// withGitHubCredential gives recorded, run id of spec in org, its way to GitHub when spec's
+// repository is linked from GitHub: through telltale when Telltale is set, or else, when
+// CredentialURI is set, the GitHub credential, so the run fetches private dependencies with a
+// read-only token of the repository's installation. Through telltale, GitHub's hosts never see
+// the environment's own connections, so the gateway would have nothing to inject into.
 func (d *Dispatcher) withGitHubCredential(ctx context.Context, id, org uuid.UUID, spec RunSpec, recorded *recordedRun) error {
-	if d.CredentialURI == nil || spec.RepoID == uuid.Nil {
+	if (d.CredentialURI == nil && d.Telltale == nil) || spec.RepoID == uuid.Nil {
 		return nil
 	}
 	repo, err := LoadRepo(ctx, d.DB, org, spec.RepoID)
 	if err != nil {
 		return err
 	}
-	if repo.Source != "github" || repo.InstallationID == 0 {
+	if repo.Source != "github" {
+		return nil
+	}
+	if d.Telltale != nil {
+		now := time.Now()
+		recorded.env, err = d.Telltale.Env(repo.Name, recorded.credentials, now, now.Add(d.telltaleLifetime()))
+		return err
+	}
+	if d.CredentialURI == nil || repo.InstallationID == 0 {
 		return nil
 	}
 	owner, _, _ := strings.Cut(repo.Name, "/")

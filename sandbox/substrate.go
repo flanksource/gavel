@@ -235,11 +235,16 @@ func substrateJobEnv(job Job) (map[string]string, string, error) {
 
 // SubstrateBackend is the substrate backend runs execute on through captain's substrate sandbox, as
 // its options spell it: how to reach the substrate, the image template, and what a run may reach
-// besides its model APIs, DefaultSubstrateEgress and hosts, over TLS on 443, passed through. A run
+// besides its model APIs, DefaultSubstrateEgress and hosts, over TLS on 443, passed through. A host
+// that names its port, or http:// for cleartext, as telltale's does, is taken as it is. A run
 // doesn't reach serve: it asks serve over its own channel. Each run adds its own options.
 func SubstrateBackend(options substrate.Options, hosts []string) map[string]any {
 	var egress []string
 	for _, host := range EgressHosts(hosts) {
+		if _, _, err := net.SplitHostPort(host); err == nil || strings.HasPrefix(host, "http://") {
+			egress = append(egress, host)
+			continue
+		}
 		egress = append(egress, net.JoinHostPort(host, "443"))
 	}
 	backend := map[string]any{"egress": egress}

@@ -49,3 +49,6 @@ metadata:
 {{- end }}
 data:
   gavel.properties: {{ $properties | quote }}
+  {{- if .Values.sandbox.telltale.enabled }}
+  telltale-ca.crt: {{ .Values.sandbox.telltale.caCert | quote }}
+  {{- end }}
