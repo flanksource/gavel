@@ -48,6 +48,8 @@ Save it as `purge.fixture.yaml` and run `gavel fixtures purge.fixture.yaml --ui 
 
 `title` and `description` are templates over the run's roots. `schema` is an object JSON Schema, and `default` pre-fills it. The answer is validated against the schema: an invalid one is refused and the form stays pending.
 
+Rerunning from the `--ui` run view asks each form again, pre-filled with what the previous run answered or was supplied, over `default`. You can still change any value before you submit. An earlier answer to a property the form no longer declares, or no longer of its type, is dropped. A rejected or unanswered form starts from `default` again.
+
 Outputs:
 
 - `approved`: true when the form is submitted, false when it is cancelled or rejected. A rejection does not fail the step.
@@ -172,7 +174,7 @@ A terminal cannot run a page runtime. There, a form with only `x-clicky-extensio
 
 ## Params
 
-Front-matter, or a YAML fixture's top level, may declare `params:` as an object JSON Schema. It becomes a leading form step with the id `params`, so `{{.params.x}}` and CEL `params.x` read its answers. Values come from `--param key=value` (repeatable), `--params file.yaml`, or a UI rerun request's `params`. They are typed by the schema and filled with its defaults. When they satisfy the schema the step resolves without asking. Otherwise it asks with the gathered values pre-filled. A run [resumed from a step](/docs/fixture-step-policies#rerun-from-a-step) starts from the earlier run's answers.
+Front-matter, or a YAML fixture's top level, may declare `params:` as an object JSON Schema. It becomes a leading form step with the id `params`, so `{{.params.x}}` and CEL `params.x` read its answers. Values come from `--param key=value` (repeatable), `--params file.yaml`, or a UI rerun request's `params`. They are typed by the schema and filled with its defaults. When they satisfy the schema the step resolves without asking. Otherwise it asks with the gathered values pre-filled. A UI rerun pre-fills the form with the previous run's answers, but still asks, so you can change them. A run [resumed from a step](/docs/fixture-step-policies#rerun-from-a-step) starts from the earlier run's answers.
 
 ## Connections
 

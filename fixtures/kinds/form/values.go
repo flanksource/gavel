@@ -79,14 +79,15 @@ func parseFormSchema(schema json.RawMessage) (formSchema, error) {
 	return doc, nil
 }
 
-// prefill builds the values a form starts from: supplied over the step's
-// `default:`, strings typed by the schema (a `--param n=5` or a rendered
+// prefill builds the values a form starts from: each layer over the ones
+// before it (supplied params over a previous answer over the step's
+// `default:`), strings typed by the schema (a `--param n=5` or a rendered
 // `{{…}}` default is an integer when n is one), then the schema's own defaults
 // for what is still unset — a branch's once the values selecting it are set.
-func (s formSchema) prefill(defaults, supplied map[string]any) (map[string]any, error) {
+func (s formSchema) prefill(layers ...map[string]any) (map[string]any, error) {
 	values := map[string]any{}
 	props := s.declared()
-	for _, layer := range []map[string]any{defaults, supplied} {
+	for _, layer := range layers {
 		for key, value := range layer {
 			prop, declared := props[key]
 			if !declared && len(props) > 0 {
@@ -100,6 +101,24 @@ func (s formSchema) prefill(defaults, supplied map[string]any) (map[string]any, 
 		}
 	}
 	return s.prune(s.integers(schemaform.ApplyDefaults(s.parsed, values))), nil
+}
+
+// current keeps the previous answers the form still asks for as it declares
+// them: an answer to a property since removed, or no longer of its type, is
+// stale, not an error in the rerun.
+func (s formSchema) current(answers map[string]any) map[string]any {
+	props := s.declared()
+	kept := map[string]any{}
+	for key, value := range answers {
+		prop, declared := props[key]
+		if !declared && len(props) > 0 {
+			continue
+		}
+		if _, err := coerce(prop, value); err == nil {
+			kept[key] = value
+		}
+	}
+	return kept
 }
 
 // coerce types a string value by its property's type; any other value is

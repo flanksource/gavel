@@ -243,6 +243,53 @@ var _ = Describe("form kind", func() {
 		}))
 	})
 
+	Describe("a rerun prefilled with the previous run's answers", func() {
+		DescribeTable("still asks the form, starting from the previous answers under what was supplied",
+			func(document string, opts fixtures.RunOptions, prefill map[string]any) {
+				prompter := answering(map[string]any{"db": "lab", "n": float64(5), "expected": float64(5)}, false)
+				opts.Prompter = prompter
+
+				runDocument(context.Background(), document, opts)
+
+				Expect(prompter.asked).To(HaveLen(1))
+				Expect(prompter.asked[0].Default).To(Equal(prefill))
+			},
+			Entry("params answered last run", paramsDocument,
+				fixtures.RunOptions{Prefill: fixtures.FormPrefill{"params": {"db": "uat", "n": float64(7), "dry": false}}},
+				map[string]any{"db": "uat", "n": int64(7), "dry": false}),
+			Entry("a supplied param over the previous answer", paramsDocument,
+				fixtures.RunOptions{Params: map[string]any{"n": "5"}, Prefill: fixtures.FormPrefill{"params": {"db": "uat", "n": float64(7)}}},
+				map[string]any{"db": "uat", "n": int64(5), "dry": true}),
+			Entry("an answer to a property the form no longer declares", paramsDocument,
+				fixtures.RunOptions{Prefill: fixtures.FormPrefill{"params": {"db": "uat", "removed": "x"}}},
+				map[string]any{"db": "uat", "dry": true}),
+			Entry("an approval form", approvalDocument,
+				fixtures.RunOptions{Prefill: fixtures.FormPrefill{"approval": {"expected": float64(3), "reload": true}}},
+				map[string]any{"expected": int64(3), "reload": true}),
+		)
+
+		It("hands each file of a runner only its own previous answers", func() {
+			dir := GinkgoT().TempDir()
+			path := filepath.Join(dir, "form.fixture.yaml")
+			Expect(os.WriteFile(path, []byte(approvalDocument), 0o600)).To(Succeed())
+			prompter := answering(map[string]any{"expected": float64(5)}, false)
+			runner, err := fixtures.NewRunner(fixtures.RunnerOptions{
+				Paths: []string{path}, WorkDir: dir, Prompter: prompter,
+				Prefill: map[string]fixtures.FormPrefill{
+					path:                                     {"approval": {"expected": float64(3)}},
+					filepath.Join(dir, "other.fixture.yaml"): {"approval": {"expected": float64(9)}},
+				},
+			})
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = runner.Run()
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(prompter.asked).To(HaveLen(1))
+			Expect(prompter.asked[0].Default).To(Equal(map[string]any{"expected": int64(3), "reload": false}))
+		})
+	})
+
 	It("fails params: naming the missing keys before any other step runs when nothing can ask", func() {
 		results := runDocument(context.Background(), paramsDocument, fixtures.RunOptions{Params: map[string]any{"dry": "false"}})
 
@@ -335,6 +382,7 @@ steps:
 
 		results, _, err := fixtures.RunNodes(context.Background(), tree.Children, fixtures.RunOptions{
 			WorkDir: dir, ExecutablePath: executable, Prompter: prompter, RunID: "run-2",
+			Prefill:        fixtures.FormPrefill{fixtures.ParamsStepID: {"name": "previous"}},
 			ProcessRuntime: processruntime.Options{Timeout: &timeout},
 		})
 
@@ -346,5 +394,6 @@ steps:
 		Expect(prompter.asked).To(HaveLen(1))
 		Expect(prompter.asked[0].Owner).To(Equal("run-2"))
 		Expect(prompter.asked[0].Title).To(Equal("greeting"))
+		Expect(prompter.asked[0].Default).To(Equal(map[string]any{"name": "previous"}))
 	})
 })
