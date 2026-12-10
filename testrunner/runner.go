@@ -175,6 +175,7 @@ type RunOptions struct {
 	FixturePrompter          fixtures.Prompter                `json:"-" yaml:"-"`                                                                                                                                   // Answers the fixtures' form steps (the --ui server's prompts); overrides the fixture runner's own.
 	FixtureRunID             string                           `json:"-" yaml:"-"`                                                                                                                                   // The prompt owner FixturePrompter files the fixtures' forms under.
 	FixtureParams            map[string]any                   `json:"-" yaml:"-"`                                                                                                                                   // Pre-supplied values for the fixtures' params: forms (a UI run request's params); overrides the fixture runner's own.
+	FixturePrefill           map[string]fixtures.FormPrefill  `json:"-" yaml:"-"`                                                                                                                                   // A previous run's form answers, by absolute fixture file then step id, that a UI rerun asks its forms prefilled with.
 	FixtureResume            *fixtures.Resume                 `json:"-" yaml:"-"`                                                                                                                                   // Restarts the fixture run at a step, reusing the earlier steps' results (--from-step, a UI "retry from here" rerun).
 	FixtureCommand           *fixtures.RerunBase              `json:"-" yaml:"-"`                                                                                                                                   // The command a copied rerun of the run's fixtures starts with.
 	Frameworks               []string                         `json:"frameworks,omitempty" yaml:"framework,omitempty" flag:"framework" help:"Select one or more frameworks (go, ginkgo, jest, vitest, playwright)"` // Restrict execution to these frameworks (e.g. jest, vitest, playwright, go, ginkgo). Empty = run every detected framework. Unknown names hard-fail.
@@ -214,14 +215,17 @@ type RunOptions struct {
 
 type fixtureOptions = fixtures.RunnerOptions
 
-// withFixtureForms hands runner the run's form prompter, prompt owner and
-// pre-supplied params, where the run has them.
+// withFixtureForms hands runner the run's form prompter, prompt owner,
+// pre-supplied params and form prefill, where the run has them.
 func (opts RunOptions) withFixtureForms(runner fixtures.RunnerOptions) fixtures.RunnerOptions {
 	if opts.FixturePrompter != nil {
 		runner.Prompter, runner.RunID = opts.FixturePrompter, opts.FixtureRunID
 	}
 	if opts.FixtureParams != nil {
 		runner.Params = opts.FixtureParams
+	}
+	if opts.FixturePrefill != nil {
+		runner.Prefill = opts.FixturePrefill
 	}
 	if opts.FixtureResume != nil {
 		runner.Resume = opts.FixtureResume

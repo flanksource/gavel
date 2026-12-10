@@ -36,10 +36,11 @@ type workerRequest struct {
 	Nodes       []*FixtureNode
 	NodeOptions *RunOptions
 	// Prompts reports that the parent has a Prompter: the worker's form steps
-	// relay their prompts to it. NodeParams are NodeOptions.Params, which
-	// RunOptions does not serialize.
-	Prompts    bool
-	NodeParams map[string]any
+	// relay their prompts to it. NodeParams and NodePrefill are
+	// NodeOptions.Params and Prefill, which RunOptions does not serialize.
+	Prompts     bool
+	NodeParams  map[string]any
+	NodePrefill FormPrefill
 	// PageExports reports that the parent has a PageExporter: the worker's
 	// runtime-mode facet steps relay their exports to it.
 	PageExports bool
@@ -209,6 +210,7 @@ func runWorkerNodes(ctx context.Context, request workerRequest) workerEvent {
 	opts.Prompter = request.Options.Prompter
 	opts.PageExporter = request.Options.PageExporter
 	opts.Params = request.NodeParams
+	opts.Prefill = request.NodePrefill
 	results, snapshot, runErr := RunNodes(WithProgressSink(ctx, request.Options.ProgressSink), request.Nodes, opts)
 	event := workerEvent{Version: 1, Kind: "result", Results: results, Snapshot: snapshot}
 	event.setError(runErr)
