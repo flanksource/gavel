@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/flanksource/clicky"
@@ -139,9 +140,30 @@ func (g *GolangciLint) buildArgs() []string {
 	args = g.excludeEnabledOnly(args)
 
 	if len(g.Files) > 0 {
-		args = append(args, g.Files...)
+		args = append(args, packageArgs(g.Files)...)
 	} else if !g.hasPathArg(args) {
 		args = append(args, ".")
+	}
+	return args
+}
+
+// packageArgs replaces each .go file with its package directory, because
+// golangci-lint rejects named files spread across more than one directory.
+// The run's scopes still limit violations to the requested files. Relative
+// directories get a ./ prefix, since golangci-lint reads one starting with a
+// dot, such as .github/scripts, as an import path.
+func packageArgs(files []string) []string {
+	var args []string
+	for _, file := range files {
+		if strings.HasSuffix(file, ".go") {
+			file = filepath.Dir(file)
+			if !filepath.IsAbs(file) && file != "." {
+				file = "." + string(filepath.Separator) + file
+			}
+		}
+		if !slices.Contains(args, file) {
+			args = append(args, file)
+		}
 	}
 	return args
 }
