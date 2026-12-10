@@ -256,8 +256,8 @@ func gavelMCPFormatIgnoredParams() []string {
 }
 
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == fixtures.WorkerCommand {
-		wio, err := fixtures.WorkerProcessIO()
+	if len(os.Args) >= 2 && len(os.Args) <= 3 && os.Args[1] == fixtures.WorkerCommand {
+		wio, err := fixtureWorkerIO(os.Args[2:])
 		if err == nil {
 			err = fixtures.RunWorker(wio)
 		}
@@ -273,6 +273,29 @@ func main() {
 	code := execute()
 	shutdown.Shutdown()
 	os.Exit(code)
+}
+
+// fixtureWorkerIO is the protocol of the hidden fixture worker command: fds 3
+// and 4 by default, stdio with --stdio (a worker on a remote target). The
+// local worker resolves its steps' runsOn targets itself, as the run that
+// started it would have.
+func fixtureWorkerIO(args []string) (fixtures.WorkerIO, error) {
+	switch {
+	case len(args) == 0:
+		wio, err := fixtures.WorkerProcessIO()
+		if err != nil {
+			return wio, err
+		}
+		resolver, err := newTargetResolver()
+		if err != nil {
+			return wio, fmt.Errorf("remote targets: %w", err)
+		}
+		wio.Targets = resolver
+		return wio, nil
+	case len(args) == 1 && args[0] == fixtures.WorkerStdioFlag:
+		return fixtures.WorkerStdIO()
+	}
+	return fixtures.WorkerIO{}, fmt.Errorf("%s: unknown arguments %q; want none or %s", fixtures.WorkerCommand, args, fixtures.WorkerStdioFlag)
 }
 
 func execute() int {

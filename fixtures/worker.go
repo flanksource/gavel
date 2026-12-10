@@ -1,7 +1,6 @@
 package fixtures
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,12 +11,11 @@ import (
 	"slices"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/captainconfig"
-	cexec "github.com/flanksource/clicky/exec"
 	"github.com/flanksource/clicky/prompt"
+	"github.com/flanksource/gavel/remote/targetapi"
 	"github.com/flanksource/gavel/slots"
 )
 
@@ -44,14 +42,30 @@ type workerRequest struct {
 	// PageExports reports that the parent has a PageExporter: the worker's
 	// runtime-mode facet steps relay their exports to it.
 	PageExports bool
+	// ScopeSeed is the parent's fixture scope a remote step runs in: the
+	// worker runs the nodes in a scope holding it and returns what they added.
+	ScopeSeed *ScopeSeed
+	// Traces are the test-scope traces the parent armed for a remote step:
+	// the worker arms them on its own trace host and returns their rows.
+	Traces *remoteTraceRequest
 }
 
+// workerProtocolVersion is the version every worker event and answer carries;
+// either side refuses any other.
+const workerProtocolVersion = 3
+
 // WorkerIO are the descriptors of the worker protocol: the request on Input,
-// events on Output, and the parent's prompt answers on Answers.
+// events on Output, and the parent's prompt answers on Answers — or, with
+// Stdio, on Input after the request.
 type WorkerIO struct {
 	Input   io.Reader
 	Output  io.Writer
 	Answers io.Reader
+	Stdio   bool
+	// Targets resolves the runsOn targets of the steps this worker runs, which
+	// RunOptions.Targets cannot carry across the process boundary: set for a
+	// local isolated worker, nil for one on a target (its steps run there).
+	Targets targetapi.Resolver
 }
 
 // WorkerProcessIO is the worker protocol of a process started as
@@ -83,6 +97,17 @@ type workerEvent struct {
 	// ErrorCode carries the identity of a sentinel error across the process
 	// boundary, which Error's text alone loses.
 	ErrorCode string `json:"error_code,omitempty"`
+	// Outputs and Exports are what a seeded run (ScopeSeed) added to its
+	// scope: the outputs of its steps by id, and the variables they exported.
+	Outputs map[string]map[string]any `json:"outputs,omitempty"`
+	Exports map[string]ExportRecord   `json:"exports,omitempty"`
+	// StepID, Stream and Chunk are an `output` event: what the remote step
+	// wrote to its stdout or stderr since the last one.
+	StepID string `json:"step_id,omitempty"`
+	Stream string `json:"stream,omitempty"`
+	Chunk  []byte `json:"chunk,omitempty"`
+	// Traces are the windows and rows of the traces a seeded run armed.
+	Traces *remoteTraceHarvest `json:"traces,omitempty"`
 }
 
 const workerErrorNoFixtures = "no_fixtures"
@@ -107,28 +132,40 @@ func (e *workerEvent) err() error {
 	return nil
 }
 
-func readWorkerRequest(input io.Reader) (workerRequest, error) {
-	var request workerRequest
+// readWorkerRequest decodes the request, the first JSON value on input. With
+// stdio the parent's answers follow it on input, returned as rest; otherwise
+// the request must be all of input.
+func readWorkerRequest(input io.Reader, stdio bool) (request workerRequest, rest io.Reader, err error) {
 	decoder := json.NewDecoder(input)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&request); err != nil {
-		return request, fmt.Errorf("fixture worker input: %w", err)
+		return request, nil, fmt.Errorf("fixture worker input: %w", err)
+	}
+	if stdio {
+		return request, io.MultiReader(decoder.Buffered(), input), nil
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return request, fmt.Errorf("fixture worker input must contain exactly one request")
+		return request, nil, fmt.Errorf("fixture worker input must contain exactly one request")
 	}
-	return request, nil
+	return request, nil, nil
 }
 
 func RunWorker(wio WorkerIO) error {
-	request, err := readWorkerRequest(wio.Input)
+	request, rest, err := readWorkerRequest(wio.Input, wio.Stdio)
 	if err != nil {
 		return err
+	}
+	if wio.Stdio {
+		wio.Answers = rest
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	request.Options.Context = ctx
+	request.Options.Targets = wio.Targets
+	if request.NodeOptions != nil {
+		request.NodeOptions.Targets = wio.Targets
+	}
 	request.Options.worker = true
 	request.Options.ProcessRuntime.Slots = request.SlotLimits
 	request.Options.ProcessRuntime.CPU = nil
@@ -151,16 +188,16 @@ func RunWorker(wio WorkerIO) error {
 		return encoder.Encode(event)
 	}
 	request.Options.ProgressSink = func(_ context.Context, snapshot ExecutionSnapshot) error {
-		return send(workerEvent{Version: 1, Kind: "progress", Snapshot: &snapshot})
+		return send(workerEvent{Version: workerProtocolVersion, Kind: "progress", Snapshot: &snapshot})
 	}
 	// The result is the last event: no lookup result may follow it.
-	stopLookups, err := startWorkerRelay(ctx, &request, send, wio.Answers)
+	relay, err := startWorkerRelay(ctx, &request, send, wio.Answers)
 	if err != nil {
 		return err
 	}
 	if request.NodeOptions != nil {
-		event := runWorkerNodes(ctx, request)
-		stopLookups()
+		event := runWorkerNodes(ctx, request, send, relay)
+		relay.stopLookups()
 		return send(event)
 	}
 	runner, err := NewRunner(request.Options)
@@ -168,8 +205,8 @@ func RunWorker(wio WorkerIO) error {
 		return err
 	}
 	tree, runErr := runner.Run()
-	stopLookups()
-	event := workerEvent{Version: 1, Kind: "result", Tree: tree, Benchmark: runner.BenchmarkReport()}
+	relay.stopLookups()
+	event := workerEvent{Version: workerProtocolVersion, Kind: "result", Tree: tree, Benchmark: runner.BenchmarkReport()}
 	if event.Benchmark != nil {
 		event.BenchmarkPath = event.Benchmark.Path
 	}
@@ -182,10 +219,12 @@ func RunWorker(wio WorkerIO) error {
 }
 
 // startWorkerRelay installs the relays to the parent's Prompter and
-// PageExporter the request reports, returning what stops their lookups.
-func startWorkerRelay(ctx context.Context, request *workerRequest, send func(workerEvent) error, answers io.Reader) (func(), error) {
-	if !request.Prompts && !request.PageExports {
-		return func() {}, nil
+// PageExporter the request reports. A seeded (remote step) request always
+// reads the parent's answers: its Stop ends a background step. Nil when the
+// request reads no answers; a nil relay's stopLookups does nothing.
+func startWorkerRelay(ctx context.Context, request *workerRequest, send func(workerEvent) error, answers io.Reader) (*workerPrompter, error) {
+	if !request.Prompts && !request.PageExports && request.ScopeSeed == nil {
+		return nil, nil
 	}
 	relay, err := startWorkerPrompter(ctx, send, answers)
 	if err != nil {
@@ -197,12 +236,12 @@ func startWorkerRelay(ctx context.Context, request *workerRequest, send func(wor
 	if request.PageExports {
 		request.Options.PageExporter = relay.pageExporter()
 	}
-	return relay.stopLookups, nil
+	return relay, nil
 }
 
 // runWorkerNodes runs a RunNodes request with the worker's runtime, spec,
 // prompt and page export relays over the node options the parent sent.
-func runWorkerNodes(ctx context.Context, request workerRequest) workerEvent {
+func runWorkerNodes(ctx context.Context, request workerRequest, send func(workerEvent) error, relay *workerPrompter) workerEvent {
 	opts := *request.NodeOptions
 	opts.ProcessRuntime = request.Options.ProcessRuntime
 	opts.Context = ctx
@@ -211,10 +250,13 @@ func runWorkerNodes(ctx context.Context, request workerRequest) workerEvent {
 	opts.PageExporter = request.Options.PageExporter
 	opts.Params = request.NodeParams
 	opts.Prefill = request.NodePrefill
-	results, snapshot, runErr := RunNodes(WithProgressSink(ctx, request.Options.ProgressSink), request.Nodes, opts)
-	event := workerEvent{Version: 1, Kind: "result", Results: results, Snapshot: snapshot}
-	event.setError(runErr)
-	return event
+	if request.ScopeSeed == nil {
+		results, snapshot, runErr := RunNodes(WithProgressSink(ctx, request.Options.ProgressSink), request.Nodes, opts)
+		event := workerEvent{Version: workerProtocolVersion, Kind: "result", Results: results, Snapshot: snapshot}
+		event.setError(runErr)
+		return event
+	}
+	return runSeededNodes(ctx, request, opts, send, relay)
 }
 
 func (r *Runner) runIsolated() (*FixtureNode, error) {
@@ -244,6 +286,13 @@ func (r *Runner) runWorkerRequest(request workerRequest) (*workerEvent, error) {
 	if r.options.ExecutablePath == "" {
 		return nil, fmt.Errorf("fixture isolation requires a worker-capable executable")
 	}
+	return r.runWorker(ctx, input, &processWorker{options: r.options, slots: request.SlotLimits})
+}
+
+// runWorker runs one worker over transport: it relays the worker's prompts
+// and page exports to the run's host, forwards its progress, and returns its
+// result event once it exited.
+func (r *Runner) runWorker(ctx context.Context, input []byte, transport workerTransport) (*workerEvent, error) {
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		return nil, fmt.Errorf("fixture worker protocol pipe: %w", err)
@@ -254,29 +303,26 @@ func (r *Runner) runWorkerRequest(request workerRequest) (*workerEvent, error) {
 		_ = writer.Close()
 		return nil, fmt.Errorf("fixture worker answer pipe: %w", err)
 	}
-	defer answerWriter.Close()
-	p := cexec.NewExec(r.options.ExecutablePath, WorkerCommand).WithCwd(r.options.WorkDir).WithContext(ctx).WithProcessGroup().WithStdin(bytes.NewReader(input)).WithExtraFiles([]*os.File{writer, answerReader})
-	if err := r.options.ProcessRuntime.Apply(p); err != nil {
-		_ = writer.Close()
-		_ = answerReader.Close()
-		return nil, err
-	}
-	if request.SlotLimits.Enabled() {
-		p.WithTimeout(0)
-	}
-	limits := p.ResourceLimits()
-	limits.StopGrace = 5 * time.Second
-	p.WithResourceLimits(limits)
+	// The result is the worker's last event: once it arrived nothing is
+	// answered, and a transport that waits for its input to end may return.
+	var closeAnswers sync.Once
+	finish := func() { closeAnswers.Do(func() { _ = answerWriter.Close() }) }
+	defer finish()
 	done := make(chan error, 1)
 	var result *workerEvent
 	relay := newPromptRelay(ctx, answerWriter, relayHost{Prompter: r.options.Prompter, PageExporter: r.options.PageExporter})
-	go func() { done <- r.readWorkerEvents(ctx, reader, &result, p, relay) }()
-	execution := p.Run().Result()
+	if r.workerHooks != nil {
+		r.workerHooks.attach(relay)
+	}
+	go func() {
+		done <- r.readWorkerEvents(ctx, reader, &result, workerEvents{kill: transport.kill, finish: finish}, relay)
+	}()
+	runErr := transport.run(ctx, workerWire{input: input, events: writer, answers: answerReader})
 	closeErr := errors.Join(writer.Close(), answerReader.Close())
 	protocolErr := <-done
 	relayErr := relay.close()
-	if execution.Error != nil || protocolErr != nil || closeErr != nil || relayErr != nil {
-		return result, fmt.Errorf("fixture worker: %w", errors.Join(execution.Error, protocolErr, closeErr, relayErr))
+	if runErr != nil || protocolErr != nil || closeErr != nil || relayErr != nil {
+		return result, fmt.Errorf("fixture worker: %w", errors.Join(runErr, protocolErr, closeErr, relayErr))
 	}
 	if result == nil {
 		return nil, fmt.Errorf("fixture worker exited without a result")
@@ -308,7 +354,14 @@ func (r *Runner) workerInput(ctx context.Context, request workerRequest) ([]byte
 	return input, nil
 }
 
-func (r *Runner) readWorkerEvents(ctx context.Context, reader io.Reader, result **workerEvent, process *cexec.Process, relay *promptRelay) error {
+// workerEvents is what the event loop calls on its worker: kill when its
+// stream is malformed or a relay fails, finish once its result arrived.
+type workerEvents struct {
+	kill   func() error
+	finish func()
+}
+
+func (r *Runner) readWorkerEvents(ctx context.Context, reader io.Reader, result **workerEvent, worker workerEvents, relay *promptRelay) error {
 	decoder := json.NewDecoder(reader)
 	for {
 		var event workerEvent
@@ -316,15 +369,19 @@ func (r *Runner) readWorkerEvents(ctx context.Context, reader io.Reader, result 
 			if errors.Is(err, io.EOF) {
 				return nil
 			}
-			_ = process.KillTree()
+			_ = worker.kill()
 			return fmt.Errorf("malformed fixture worker response: %w", err)
 		}
-		if event.Version != 1 || !slices.Contains(workerEventKinds, event.Kind) || *result != nil {
-			_ = process.KillTree()
-			return fmt.Errorf("invalid fixture worker event version %d kind %q", event.Version, event.Kind)
+		if event.Version != workerProtocolVersion || !slices.Contains(workerEventKinds, event.Kind) || *result != nil {
+			_ = worker.kill()
+			return fmt.Errorf("invalid fixture worker event version %d kind %q (want version %d)", event.Version, event.Kind, workerProtocolVersion)
 		}
 		if err := relay.handle(event); err != nil {
-			_ = process.KillTree()
+			_ = worker.kill()
+			return err
+		}
+		if err := r.workerHooks.handle(event); err != nil {
+			_ = worker.kill()
 			return err
 		}
 		if event.Snapshot != nil {
@@ -333,13 +390,14 @@ func (r *Runner) readWorkerEvents(ctx context.Context, reader io.Reader, result 
 			r.resultMu.Unlock()
 			if r.options.ProgressSink != nil {
 				if err := r.options.ProgressSink(ctx, *event.Snapshot); err != nil {
-					_ = process.KillTree()
+					_ = worker.kill()
 					return err
 				}
 			}
 		}
 		if event.Kind == "result" {
 			*result = &event
+			worker.finish()
 		}
 	}
 }

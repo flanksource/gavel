@@ -170,9 +170,12 @@ func (s *fileSetups) afterParams(ctx flanksourceContext.Context, test FixtureTes
 
 // exportSetupEnv exports a setup prepared after the scope was seeded into it,
 // so the steps that follow see its environment.
+// setupExportStep is the step a prepared setup's environment is exported as.
+const setupExportStep = "setup"
+
 func exportSetupEnv(scope *StepScope, prepared *PreparedSetup) error {
 	for name, value := range prepared.Env {
-		if err := scope.Env.Export("setup", name, value, true); err != nil {
+		if err := scope.Env.Export(setupExportStep, name, value, true); err != nil {
 			return err
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/flanksource/commons-db/query/profilestore"
 
 	"github.com/flanksource/gavel/processruntime"
+	"github.com/flanksource/gavel/remote/targetapi"
 )
 
 // ChildEnv is the environment every process a fixture starts inherits: the
@@ -120,6 +121,9 @@ type RunOptions struct {
 	// PageExporter renders pages in the host's page runtime, for `kind: facet`
 	// steps in `mode: runtime`; nil fails such a step.
 	PageExporter PageExporter `json:"-" yaml:"-"`
+	// Targets resolves the remote targets steps name in runsOn; nil fails
+	// every remote step. A worker never receives it: it runs its steps itself.
+	Targets targetapi.Resolver `json:"-" yaml:"-"`
 }
 
 // OutputMode controls when captured command output is shown in rendered

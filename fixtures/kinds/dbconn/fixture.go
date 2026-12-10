@@ -154,10 +154,17 @@ func namedLayer(named map[string]any, inline map[string]*models.Connection, next
 	}
 }
 
+// resolveDefaults resolves the list form's entries, skipping runsOn: remote
+// ones: those are a remote step's target's to resolve, and reach it without
+// their runsOn.
 func (c *Connections) resolveDefaults() error {
 	var errs []error
-	for i, ref := range c.set.Defaults {
-		resolved, err := c.Resolve(ref)
+	for i, entry := range c.set.Defaults {
+		if entry.RemoteResolved() {
+			continue
+		}
+		ref := entry.Label()
+		resolved, err := c.Resolve(entry.Connection)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("connections[%d] %q: %w", i, ref, err))
 			continue
