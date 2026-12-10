@@ -96,6 +96,9 @@ type RunOptions struct {
 	// Params are values supplied up front (--param/--params, a UI start
 	// request) for the fixture's `params:` form; satisfying values skip it.
 	Params map[string]any `json:"-" yaml:"-"`
+	// Prefill is what each form step starts from beyond its `default:`, by step
+	// id: a previous run's answers. Unlike Params it never skips a form.
+	Prefill FormPrefill `json:"-" yaml:"-"`
 	// Resume restarts the run at Resume.FromStep, reusing the earlier steps'
 	// prior results instead of running them. Nil runs every step.
 	Resume *Resume `json:"resume,omitempty" yaml:"-"`

@@ -21,7 +21,7 @@ func runNodesIsolated(ctx context.Context, nodes []*FixtureNode, opts RunOptions
 		opts.ResolveSpec = func(context.Context) (api.ResolveSpecOptions, error) { return runtime, nil }
 	}
 	carrier := &Runner{options: RunnerOptions{Context: ctx, WorkDir: opts.WorkDir, ExecutablePath: opts.ExecutablePath, ProcessRuntime: opts.ProcessRuntime, Spec: opts.Spec, ResolveSpec: opts.ResolveSpec, ProgressSink: ProgressSinkFromContext(ctx), Prompter: opts.Prompter, PageExporter: opts.PageExporter}}
-	result, err := carrier.runWorkerRequest(workerRequest{Options: carrier.options, Nodes: nodes, NodeOptions: &opts, NodeParams: opts.Params})
+	result, err := carrier.runWorkerRequest(workerRequest{Options: carrier.options, Nodes: nodes, NodeOptions: &opts, NodeParams: opts.Params, NodePrefill: opts.Prefill})
 	if result == nil {
 		return nil, carrier.workerSnapshot, err
 	}

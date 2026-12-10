@@ -13,6 +13,10 @@ const ParamsStepID = "params"
 // FormKind is the kind name of the JSON-schema form step `params:` lowers to.
 const FormKind = "form"
 
+// FormPrefill is the values form steps start from, by step id: what a previous
+// run answered them with, so a rerun asks them prefilled rather than blank.
+type FormPrefill map[string]map[string]any
+
 // ParamsStep is the synthetic first step a fixture's `params:` JSON Schema
 // lowers to: a form titled after the fixture.
 func ParamsStep(title string, schema json.RawMessage) (StepSpec, error) {

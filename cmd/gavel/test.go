@@ -1174,6 +1174,7 @@ func prepareRerunOptions(base testrunner.RunOptions, req testui.RerunRequest, fi
 	rerunOpts.StartingPaths = req.PackagePaths
 	rerunOpts.ExtraArgs = buildRerunArgs(req)
 	rerunOpts.FixtureResume = nil
+	rerunOpts.FixturePrefill = fixture.Prefill
 	if fixture.Resume != nil {
 		rerunOpts = fixture.scope(rerunOpts, req.Fixture)
 	}

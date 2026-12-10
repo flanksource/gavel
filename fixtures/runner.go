@@ -79,6 +79,9 @@ type RunnerOptions struct {
 	Prompter Prompter `json:"-" yaml:"-"`
 	// Params pre-supply the fixture's `params:` form (RunOptions.Params).
 	Params map[string]any
+	// Prefill is each fixture file's form prefill (RunOptions.Prefill), by the
+	// file's absolute path.
+	Prefill map[string]FormPrefill
 	// Resume restarts the run mid-file (RunOptions.Resume).
 	Resume *Resume `json:"resume,omitempty" yaml:"-"`
 	// Records names the record store every file's query steps record into
@@ -623,6 +626,10 @@ func (r *Runner) executeFixture(ctx flanksourceContext.Context, fixture FixtureT
 		r.options.WorkDir, _ = os.Getwd()
 	}
 	ctx.Logger.V(5).Infof("Using CWD: %s", r.options.WorkDir)
+	prefill, err := r.formPrefill(env.file)
+	if err != nil {
+		return nodeError(fixture, err.Error()), nil
+	}
 
 	opts := RunOptions{
 		ProcessRuntime: r.options.ProcessRuntime,
@@ -644,6 +651,7 @@ func (r *Runner) executeFixture(ctx flanksourceContext.Context, fixture FixtureT
 		RunID:          r.options.RunID,
 		Prompter:       r.options.Prompter,
 		Params:         r.options.Params,
+		Prefill:        prefill,
 		Resume:         r.options.Resume,
 		Records:        r.options.Records,
 		RecordsRun:     r.recordsRun,
@@ -666,4 +674,17 @@ func (r *Runner) executeFixture(ctx flanksourceContext.Context, fixture FixtureT
 		result.Display = r.options.Display
 	}
 	return result, nil
+}
+
+// formPrefill is the form prefill the run has for file, a node's origin as
+// parsed: relative to the process's directory, like the Paths it came from.
+func (r *Runner) formPrefill(file string) (FormPrefill, error) {
+	if len(r.options.Prefill) == 0 || file == "" {
+		return nil, nil
+	}
+	abs, err := filepath.Abs(file)
+	if err != nil {
+		return nil, fmt.Errorf("form prefill for %s: %w", file, err)
+	}
+	return r.options.Prefill[abs], nil
 }
