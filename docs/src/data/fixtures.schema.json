@@ -196,6 +196,11 @@
           }
         ]
       },
+      "runsOn": {
+        "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+        "minLength": 1,
+        "type": "string"
+      },
       "setup": {
         "description": "Same as the markdown front-matter setup:.",
         "type": "object"
@@ -319,6 +324,11 @@
                     }
                   },
                   "type": "object"
+                },
+                "runsOn": {
+                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "minLength": 1,
+                  "type": "string"
                 },
                 "session": {
                   "description": "agent-browser session (default $BROWSER_SESSION)",
@@ -983,6 +993,11 @@
                   },
                   "type": "object"
                 },
+                "runsOn": {
+                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "minLength": 1,
+                  "type": "string"
+                },
                 "spec": {
                   "description": "Complete Captain runtime spec; replaces runner defaults.",
                   "type": "object"
@@ -1640,6 +1655,11 @@
                     }
                   },
                   "type": "object"
+                },
+                "runsOn": {
+                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "minLength": 1,
+                  "type": "string"
                 },
                 "session": {
                   "description": "BROWSER_SESSION name for agent-browser (default: generated)",
@@ -2348,6 +2368,49 @@
                   "description": "Allow re-exporting a name an earlier step exported.",
                   "type": "boolean"
                 },
+                "records": {
+                  "additionalProperties": false,
+                  "description": "Record stdout as NDJSON rows. Stderr keeps its live workflow commands and diagnostics.",
+                  "properties": {
+                    "columns": {
+                      "items": {
+                        "properties": {
+                          "hidden": {
+                            "type": "boolean"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          },
+                          "width": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "format": {
+                      "const": "ndjson"
+                    },
+                    "kind": {
+                      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,62}$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "format"
+                  ],
+                  "type": "object"
+                },
                 "retry": {
                   "additionalProperties": false,
                   "description": "Re-run Execute while `when` holds over the failed result.",
@@ -2394,6 +2457,11 @@
                     }
                   },
                   "type": "object"
+                },
+                "runsOn": {
+                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "minLength": 1,
+                  "type": "string"
                 },
                 "script": {
                   "description": "Shell script run with bash -c (or exec -c).",
@@ -3134,6 +3202,11 @@
                   },
                   "type": "object"
                 },
+                "runsOn": {
+                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "minLength": 1,
+                  "type": "string"
+                },
                 "runtime": {
                   "description": "Named facet runtime (name, name@version or a folder) for modes cli and runtime; gavel fixtures --facet-runtime overrides it.",
                   "type": "string"
@@ -3774,6 +3847,11 @@
                   },
                   "type": "object"
                 },
+                "runsOn": {
+                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "minLength": 1,
+                  "type": "string"
+                },
                 "runtime": {
                   "description": "Page runtime the form renders in: clicky-ui (default), facet, facet@\u003cversion\u003e or a runtime folder; gavel fixtures --facet-runtime overrides it. A form with a page or schema x-clicky-extensions always renders in a runtime.",
                   "type": "string"
@@ -4310,6 +4388,665 @@
             },
             {
               "additionalProperties": false,
+              "description": "Builds a Go package on the host. With a remote runsOn it cross-compiles for the target's platform and copies the binary into the target's source directory; otherwise it is a plain local go build.",
+              "properties": {
+                "background": {
+                  "description": "Run for the rest of the fixture; the verdict is collected at teardown.",
+                  "type": "boolean"
+                },
+                "build": {
+                  "description": "The package to build: an import path, or a ./relative path from the step's work dir. go runs from the module root that contains the work dir.",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "cel": {
+                  "description": "CEL verdict over the step's outputs, env and steps.",
+                  "type": "string"
+                },
+                "concurrency": {
+                  "description": "How many foreach items run at once (default 1).",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "continueOnError": {
+                  "description": "Report this step's failure without skipping the steps after it, which do not depend on it.",
+                  "type": "boolean"
+                },
+                "env": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Environment for go build, over the step's environment. With a remote runsOn, GOOS and GOARCH are the target's and CGO_ENABLED defaults to 0; set them here to override.",
+                  "type": "object"
+                },
+                "export": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Env vars for later steps: NAME: \"{{.outputs.x}}\"; \"*\" exports a map; \"\" suppresses a kind default.",
+                  "type": "object"
+                },
+                "foreach": {
+                  "description": "CEL list (over env, steps and earlier steps' outputs by id) the step runs once per item of, each a child node: its templates and CEL read the item as `item` and its 0-based position as `index`. Every item runs; the step fails if any did. Its outputs are {items: [each item's outputs], count}.",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "id": {
+                  "description": "Step id; later steps read its outputs as steps.\u003cid\u003e.",
+                  "type": "string"
+                },
+                "if": {
+                  "description": "CEL gate over env, steps and earlier steps' outputs by id; false skips the step.",
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "go"
+                },
+                "ldflags": {
+                  "description": "Linker flags, passed as -ldflags.",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "output": {
+                  "description": "Where the binary lands, relative to the step's work dir locally, or to the target's source directory with a remote runsOn.",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "override": {
+                  "description": "Allow re-exporting a name an earlier step exported.",
+                  "type": "boolean"
+                },
+                "retry": {
+                  "additionalProperties": false,
+                  "description": "Re-run Execute while `when` holds over the failed result.",
+                  "properties": {
+                    "attempts": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "backoff": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "factor": {
+                          "minimum": 1,
+                          "type": "number"
+                        },
+                        "max": {
+                          "examples": [
+                            "500ms",
+                            "2s",
+                            "3m"
+                          ],
+                          "format": "duration",
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "delay": {
+                      "examples": [
+                        "500ms",
+                        "2s",
+                        "3m"
+                      ],
+                      "format": "duration",
+                      "type": "string"
+                    },
+                    "jitter": {
+                      "description": "A percentage (\"20%\") or an absolute duration (\"500ms\").",
+                      "type": "string"
+                    },
+                    "when": {
+                      "description": "CEL over error, exitCode, outputs, status (and the outputs as roots).",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "runsOn": {
+                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "tags": {
+                  "description": "Build tags, passed as -tags.",
+                  "items": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "timeout": {
+                  "examples": [
+                    "500ms",
+                    "2s",
+                    "3m"
+                  ],
+                  "format": "duration",
+                  "type": "string"
+                },
+                "traces": {
+                  "anyOf": [
+                    {
+                      "examples": [
+                        "http_proxy",
+                        "http_proxy,terminal",
+                        "none"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "goprof",
+                              "http",
+                              "http_proxy",
+                              "pg_proxy",
+                              "process_samples",
+                              "process_tree",
+                              "sql_statements",
+                              "stacks",
+                              "terminal"
+                            ]
+                          },
+                          {
+                            "additionalProperties": false,
+                            "allOf": [
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "goprof"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "rootPid": {
+                                          "type": "integer",
+                                          "title": "Root PID",
+                                          "format": "int32"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "http"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "dedupWindow": {
+                                          "type": "string",
+                                          "title": "Dedup window"
+                                        },
+                                        "features": {
+                                          "type": "array",
+                                          "title": "Features",
+                                          "default": [
+                                            "gavel"
+                                          ],
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "features"
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "http_proxy"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "bodies": {
+                                          "type": "string",
+                                          "title": "Bodies",
+                                          "default": "256KiB"
+                                        },
+                                        "hosts": {
+                                          "type": "array",
+                                          "title": "Hosts",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "mode": {
+                                          "type": "string",
+                                          "title": "Mode",
+                                          "default": "connect"
+                                        },
+                                        "noProxy": {
+                                          "type": "array",
+                                          "title": "No proxy",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "paths": {
+                                          "type": "array",
+                                          "title": "Paths",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "redact": {
+                                          "type": "array",
+                                          "title": "Redact headers",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "upstreamCA": {
+                                          "type": "string",
+                                          "title": "Upstream CA file"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "pg_proxy"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "connection": {
+                                          "type": "string",
+                                          "title": "Connection label",
+                                          "default": "pg_proxy"
+                                        },
+                                        "dsn": {
+                                          "type": "string",
+                                          "title": "Upstream DSN"
+                                        },
+                                        "env": {
+                                          "type": "string",
+                                          "title": "DSN variable"
+                                        },
+                                        "maxStatements": {
+                                          "type": "integer",
+                                          "title": "Maximum statements",
+                                          "format": "int32",
+                                          "default": 20000
+                                        },
+                                        "params": {
+                                          "type": "boolean",
+                                          "title": "Capture bind values"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "process_samples"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "facets": {
+                                          "type": "array",
+                                          "title": "Facets",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "interval": {
+                                          "type": "string",
+                                          "title": "Interval"
+                                        },
+                                        "rootPid": {
+                                          "type": "integer",
+                                          "title": "Root PID",
+                                          "format": "int32"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "process_tree"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "environment": {
+                                          "type": "object",
+                                          "title": "Environment",
+                                          "properties": {
+                                            "keys": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "prefixes": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string"
+                                              }
+                                            }
+                                          },
+                                          "nullable": true
+                                        },
+                                        "interval": {
+                                          "type": "string",
+                                          "title": "Interval"
+                                        },
+                                        "rootPid": {
+                                          "type": "integer",
+                                          "title": "Root PID",
+                                          "format": "int32"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "sql_statements"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "connections": {
+                                          "type": "array",
+                                          "title": "Connections",
+                                          "default": [
+                                            "self"
+                                          ],
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "minDuration": {
+                                          "type": "string",
+                                          "title": "Minimum duration"
+                                        }
+                                      },
+                                      "required": [
+                                        "connections"
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "stacks"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "rootPid": {
+                                          "type": "integer",
+                                          "title": "Root PID",
+                                          "format": "int32"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "if": {
+                                  "properties": {
+                                    "kind": {
+                                      "const": "terminal"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ]
+                                },
+                                "then": {
+                                  "properties": {
+                                    "params": {
+                                      "type": "object",
+                                      "properties": {
+                                        "command": {
+                                          "type": "array",
+                                          "title": "Command",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "height": {
+                                          "type": "integer",
+                                          "title": "Height",
+                                          "format": "int32",
+                                          "default": 40
+                                        },
+                                        "maxBytes": {
+                                          "type": "string",
+                                          "title": "Max bytes",
+                                          "default": "4MiB"
+                                        },
+                                        "snapshotInterval": {
+                                          "type": "string",
+                                          "title": "Snapshot interval",
+                                          "default": "100ms"
+                                        },
+                                        "width": {
+                                          "type": "integer",
+                                          "title": "Width",
+                                          "format": "int32",
+                                          "default": 120
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            ],
+                            "properties": {
+                              "kind": {
+                                "description": "A trace kind the run's trace host serves.",
+                                "enum": [
+                                  "goprof",
+                                  "http",
+                                  "http_proxy",
+                                  "pg_proxy",
+                                  "process_samples",
+                                  "process_tree",
+                                  "sql_statements",
+                                  "stacks",
+                                  "terminal"
+                                ]
+                              },
+                              "params": {
+                                "description": "The kind's params; omitted keys take the kind's defaults.",
+                                "type": "object"
+                              },
+                              "require": {
+                                "description": "CEL over the kind's summary of the fixture's window (its keys, and the root `trace`); false fails a fixture that otherwise passed.",
+                                "examples": [
+                                  "count \u003e 0"
+                                ],
+                                "type": "string"
+                              },
+                              "scope": {
+                                "default": "test",
+                                "description": "test: around this fixture; file: the file's steps share one capture, windowed per fixture; run: the whole run shares one.",
+                                "enum": [
+                                  "test",
+                                  "file",
+                                  "run"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    }
+                  ],
+                  "description": "Traces armed around the fixture; each kind's summary of the fixture's window is the CEL root named by the kind. A comma-separated list of kinds is the compact form, and [] (or none) opts out of a --traces default."
+                },
+                "trimpath": {
+                  "description": "Pass -trimpath.",
+                  "type": "boolean"
+                },
+                "wait": {
+                  "additionalProperties": false,
+                  "description": "Poll the step's observable state until a CEL verdict.",
+                  "properties": {
+                    "backoff": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "factor": {
+                          "minimum": 1,
+                          "type": "number"
+                        },
+                        "max": {
+                          "examples": [
+                            "500ms",
+                            "2s",
+                            "3m"
+                          ],
+                          "format": "duration",
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "failWhen": {
+                      "description": "CEL that ends the wait early, loudly.",
+                      "type": "string"
+                    },
+                    "interval": {
+                      "examples": [
+                        "500ms",
+                        "2s",
+                        "3m"
+                      ],
+                      "format": "duration",
+                      "type": "string"
+                    },
+                    "jitter": {
+                      "description": "A percentage (\"20%\") or an absolute duration (\"500ms\").",
+                      "type": "string"
+                    },
+                    "timeout": {
+                      "examples": [
+                        "500ms",
+                        "2s",
+                        "3m"
+                      ],
+                      "format": "duration",
+                      "type": "string"
+                    },
+                    "until": {
+                      "description": "CEL over the step's outputs (+ env, steps); success when true.",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "kind",
+                "build",
+                "output"
+              ],
+              "title": "go",
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
               "description": "Fixture lint step. YAML body maps to `gavel lint` options; each violation becomes a child node.",
               "properties": {
                 "access": {
@@ -4649,6 +5386,13 @@
                   "type": "boolean",
                   "x-cli-group": "Tasks"
                 },
+                "no-remote": {
+                  "default": false,
+                  "description": "Run every framework and linter locally, ignoring remote rules in .gavel.yaml",
+                  "title": "No Remote",
+                  "type": "boolean",
+                  "x-cli-group": "Command flags"
+                },
                 "otel-collector": {
                   "description": "OpenTelemetry collector to export traces to: http(s)://host:4318 for OTLP/HTTP or host:4317 for OTLP/gRPC (default: $OTEL_EXPORTER_OTLP_ENDPOINT; spans are only kept for Telltale when neither is set)",
                   "title": "Otel Collector",
@@ -4681,6 +5425,13 @@
                   "type": "string",
                   "x-cli-group": "Command flags"
                 },
+                "prepare": {
+                  "default": false,
+                  "description": "Prepare the selected lint invocations; remote runners enable this automatically",
+                  "title": "Prepare",
+                  "type": "boolean",
+                  "x-cli-group": "Command flags"
+                },
                 "pretty": {
                   "default": false,
                   "description": "Output in pretty format (default)",
@@ -4693,6 +5444,12 @@
                   "title": "Properties",
                   "type": "string",
                   "x-cli-group": "Global flags"
+                },
+                "remote": {
+                  "description": "Offload every selected framework/linter to a remote runner: --remote=\u003crunner\u003e names one from remote.runners, a bare --remote uses the only one configured",
+                  "title": "Remote",
+                  "type": "string",
+                  "x-cli-group": "Command flags"
                 },
                 "remote-schemas": {
                   "default": false,
@@ -4761,6 +5518,11 @@
                   "title": "Retry Delay",
                   "type": "string",
                   "x-cli-group": "Tasks"
+                },
+                "runsOn": {
+                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "minLength": 1,
+                  "type": "string"
                 },
                 "runtime": {
                   "additionalProperties": false,
@@ -5325,6 +6087,19 @@
                   "type": "boolean",
                   "x-cli-group": "Formatting"
                 },
+                "ui-listener-fd": {
+                  "default": 0,
+                  "description": "Serve --ui on this inherited listening socket fd instead of binding --addr (internal: set by gavel ssh serve)",
+                  "title": "Ui Listener Fd",
+                  "type": "integer",
+                  "x-cli-group": "Command flags"
+                },
+                "ui-token": {
+                  "description": "Require this token (Authorization: Bearer, ?token= or cookie) on every --ui request; defaults to $GAVEL_UI_TOKEN",
+                  "title": "Ui Token",
+                  "type": "string",
+                  "x-cli-group": "Command flags"
+                },
                 "wait": {
                   "additionalProperties": false,
                   "description": "Poll the step's observable state until a CEL verdict.",
@@ -5516,6 +6291,11 @@
                     }
                   },
                   "type": "object"
+                },
+                "runsOn": {
+                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "minLength": 1,
+                  "type": "string"
                 },
                 "script": {
                   "description": "Inline TypeScript spec/watcher; written under \u003ccwd\u003e/e2e/.generated and never templated",
@@ -6849,8 +7629,13 @@
                 },
                 "records": {
                   "additionalProperties": false,
-                  "description": "When the step's result is recorded into the fixture's record store (table records_\u003cstep id\u003e, non-alphanumerics becoming _, stream \u003crun\u003e:\u003cstep id\u003e, replaced on each execution) rather than kept as rows. A result smaller than threshold stays in memory as rows/row; one reaching it is recorded page by page, and the step's outputs then carry only the ref records: {store, path, kind, stream, rowCount, columns, truncated} — `.rows` reads the store lazily, and a later step reads it in SQL with connection: records.",
+                  "description": "When the step's result is recorded in the fixture's record store rather than kept as rows. A result reaching the threshold is recorded page by page, and its outputs carry the records reference with the table kind and execution stream. Read it in SQL with connection: records.",
                   "properties": {
+                    "kind": {
+                      "description": "Explicit table kind (records_\u003ckind\u003e). Steps and foreach iterations declaring the same kind share the table and retain separate streams.",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,62}$",
+                      "type": "string"
+                    },
                     "threshold": {
                       "description": "How many rows the result reaches before it is recorded: default the fixture's records.threshold, else -P records.threshold, else 100; 0 records every result, -1 none.",
                       "minimum": -1,
@@ -6905,6 +7690,11 @@
                     }
                   },
                   "type": "object"
+                },
+                "runsOn": {
+                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "minLength": 1,
+                  "type": "string"
                 },
                 "timeout": {
                   "examples": [
@@ -7761,6 +8551,11 @@
                   },
                   "type": "object"
                 },
+                "runsOn": {
+                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "minLength": 1,
+                  "type": "string"
+                },
                 "services": {
                   "description": "A mapping of name to entry (declaration order is kept), or a list of entries each carrying a name.",
                   "oneOf": [
@@ -8486,6 +9281,11 @@
                     }
                   },
                   "type": "object"
+                },
+                "runsOn": {
+                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "minLength": 1,
+                  "type": "string"
                 },
                 "server": {
                   "description": "Telltale HTTP server; defaults to TELLTALE_URL.",
@@ -9343,6 +10143,13 @@
                   "type": "boolean",
                   "x-cli-group": "Tasks"
                 },
+                "no-remote": {
+                  "default": false,
+                  "description": "Run every framework and linter locally, ignoring remote rules in .gavel.yaml",
+                  "title": "No Remote",
+                  "type": "boolean",
+                  "x-cli-group": "Command flags"
+                },
                 "nodes": {
                   "default": 0,
                   "description": "Node count accepted by the unified Go test runner (0 or 1)",
@@ -9394,6 +10201,13 @@
                   "type": "string",
                   "x-cli-group": "Command flags"
                 },
+                "prepare": {
+                  "default": false,
+                  "description": "Prepare the selected test frameworks and lint invocations; remote runners enable this automatically",
+                  "title": "Prepare",
+                  "type": "boolean",
+                  "x-cli-group": "Command flags"
+                },
                 "pretty": {
                   "default": false,
                   "description": "Output in pretty format (default)",
@@ -9419,6 +10233,12 @@
                   "description": "Discover test packages below each starting path; --recursive=false tests only the named directories",
                   "title": "Recursive",
                   "type": "boolean",
+                  "x-cli-group": "Command flags"
+                },
+                "remote": {
+                  "description": "Offload every selected framework/linter to a remote runner: --remote=\u003crunner\u003e names one from remote.runners, a bare --remote uses the only one configured",
+                  "title": "Remote",
+                  "type": "string",
                   "x-cli-group": "Command flags"
                 },
                 "report-caller": {
@@ -9481,6 +10301,11 @@
                   "title": "Retry Delay",
                   "type": "string",
                   "x-cli-group": "Tasks"
+                },
+                "runsOn": {
+                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "minLength": 1,
+                  "type": "string"
                 },
                 "runtime": {
                   "additionalProperties": false,
@@ -10105,6 +10930,19 @@
                   "type": "boolean",
                   "x-cli-group": "Formatting"
                 },
+                "ui-listener-fd": {
+                  "default": 0,
+                  "description": "Serve --ui on this inherited listening socket fd instead of binding --addr (internal: set by gavel ssh serve)",
+                  "title": "Ui Listener Fd",
+                  "type": "integer",
+                  "x-cli-group": "Command flags"
+                },
+                "ui-token": {
+                  "description": "Require this token (Authorization: Bearer, ?token= or cookie) on every --ui request; defaults to $GAVEL_UI_TOKEN",
+                  "title": "Ui Token",
+                  "type": "string",
+                  "x-cli-group": "Command flags"
+                },
                 "uir-binary": {
                   "default": "uir",
                   "description": "UIR executable used by --uir-skip",
@@ -10362,6 +11200,11 @@
                     }
                   },
                   "type": "object"
+                },
+                "runsOn": {
+                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "minLength": 1,
+                  "type": "string"
                 },
                 "server": {
                   "description": "Base URL of the gavel dashboard; defaults to $GAVEL_URL from the fixture env.",
@@ -11001,6 +11844,11 @@
                 "reuseBranch": {
                   "description": "Continue on the branch the previous run left behind.",
                   "type": "boolean"
+                },
+                "runsOn": {
+                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "minLength": 1,
+                  "type": "string"
                 },
                 "server": {
                   "description": "Base URL of the gavel dashboard; defaults to $GAVEL_URL from the fixture env.",
@@ -13025,6 +13873,13 @@
             "type": "boolean",
             "x-cli-group": "Tasks"
           },
+          "no-remote": {
+            "default": false,
+            "description": "Run every framework and linter locally, ignoring remote rules in .gavel.yaml",
+            "title": "No Remote",
+            "type": "boolean",
+            "x-cli-group": "Command flags"
+          },
           "otel-collector": {
             "description": "OpenTelemetry collector to export traces to: http(s)://host:4318 for OTLP/HTTP or host:4317 for OTLP/gRPC (default: $OTEL_EXPORTER_OTLP_ENDPOINT; spans are only kept for Telltale when neither is set)",
             "title": "Otel Collector",
@@ -13053,6 +13908,13 @@
             "type": "string",
             "x-cli-group": "Command flags"
           },
+          "prepare": {
+            "default": false,
+            "description": "Prepare the selected lint invocations; remote runners enable this automatically",
+            "title": "Prepare",
+            "type": "boolean",
+            "x-cli-group": "Command flags"
+          },
           "pretty": {
             "default": false,
             "description": "Output in pretty format (default)",
@@ -13065,6 +13927,12 @@
             "title": "Properties",
             "type": "string",
             "x-cli-group": "Global flags"
+          },
+          "remote": {
+            "description": "Offload every selected framework/linter to a remote runner: --remote=\u003crunner\u003e names one from remote.runners, a bare --remote uses the only one configured",
+            "title": "Remote",
+            "type": "string",
+            "x-cli-group": "Command flags"
           },
           "remote-schemas": {
             "default": false,
@@ -13201,6 +14069,19 @@
             "type": "boolean",
             "x-cli-group": "Formatting"
           },
+          "ui-listener-fd": {
+            "default": 0,
+            "description": "Serve --ui on this inherited listening socket fd instead of binding --addr (internal: set by gavel ssh serve)",
+            "title": "Ui Listener Fd",
+            "type": "integer",
+            "x-cli-group": "Command flags"
+          },
+          "ui-token": {
+            "description": "Require this token (Authorization: Bearer, ?token= or cookie) on every --ui request; defaults to $GAVEL_UI_TOKEN",
+            "title": "Ui Token",
+            "type": "string",
+            "x-cli-group": "Command flags"
+          },
           "work-dir": {
             "description": "Working directory",
             "title": "Work Dir",
@@ -13257,12 +14138,15 @@
           "no-color",
           "no-lint-cache",
           "no-progress",
+          "no-remote",
           "otel-collector",
           "pdf",
           "perms",
           "pr",
+          "prepare",
           "pretty",
           "properties",
+          "remote",
           "remote-schemas",
           "report-caller",
           "retry-delay",
@@ -13274,6 +14158,8 @@
           "timeout",
           "timings",
           "tree",
+          "ui-listener-fd",
+          "ui-token",
           "work-dir",
           "yaml",
           "show-failed",
@@ -13578,6 +14464,13 @@
             "type": "boolean",
             "x-cli-group": "Tasks"
           },
+          "no-remote": {
+            "default": false,
+            "description": "Run every framework and linter locally, ignoring remote rules in .gavel.yaml",
+            "title": "No Remote",
+            "type": "boolean",
+            "x-cli-group": "Command flags"
+          },
           "nodes": {
             "default": 0,
             "description": "Node count accepted by the unified Go test runner (0 or 1)",
@@ -13625,6 +14518,13 @@
             "type": "string",
             "x-cli-group": "Command flags"
           },
+          "prepare": {
+            "default": false,
+            "description": "Prepare the selected test frameworks and lint invocations; remote runners enable this automatically",
+            "title": "Prepare",
+            "type": "boolean",
+            "x-cli-group": "Command flags"
+          },
           "pretty": {
             "default": false,
             "description": "Output in pretty format (default)",
@@ -13650,6 +14550,12 @@
             "description": "Discover test packages below each starting path; --recursive=false tests only the named directories",
             "title": "Recursive",
             "type": "boolean",
+            "x-cli-group": "Command flags"
+          },
+          "remote": {
+            "description": "Offload every selected framework/linter to a remote runner: --remote=\u003crunner\u003e names one from remote.runners, a bare --remote uses the only one configured",
+            "title": "Remote",
+            "type": "string",
             "x-cli-group": "Command flags"
           },
           "report-caller": {
@@ -13840,6 +14746,19 @@
             "type": "boolean",
             "x-cli-group": "Formatting"
           },
+          "ui-listener-fd": {
+            "default": 0,
+            "description": "Serve --ui on this inherited listening socket fd instead of binding --addr (internal: set by gavel ssh serve)",
+            "title": "Ui Listener Fd",
+            "type": "integer",
+            "x-cli-group": "Command flags"
+          },
+          "ui-token": {
+            "description": "Require this token (Authorization: Bearer, ?token= or cookie) on every --ui request; defaults to $GAVEL_UI_TOKEN",
+            "title": "Ui Token",
+            "type": "string",
+            "x-cli-group": "Command flags"
+          },
           "uir-binary": {
             "default": "uir",
             "description": "UIR executable used by --uir-skip",
@@ -13930,14 +14849,17 @@
           "max-retries",
           "no-color",
           "no-progress",
+          "no-remote",
           "nodes",
           "otel-collector",
           "pdf",
           "pr",
+          "prepare",
           "pretty",
           "process-facets",
           "properties",
           "recursive",
+          "remote",
           "report-caller",
           "retry-delay",
           "show-passed",
@@ -13951,6 +14873,8 @@
           "timeout",
           "timings",
           "tree",
+          "ui-listener-fd",
+          "ui-token",
           "uir-binary",
           "uir-export",
           "uir-input-context",
@@ -14650,10 +15574,18 @@
         "description": "Model-Context-Protocol server controls."
       },
       "MatchPatterns": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        ],
+        "description": "Pattern or list of patterns; `!` negates, `*` wildcards, commas separate alternatives."
       },
       "Memory": {
         "properties": {
@@ -15982,7 +16914,10 @@
         "examples": [
           [
             "connection://pg/main",
-            "sqlserver-dev"
+            {
+              "connection": "connection://pg/box",
+              "runsOn": "remote"
+            }
           ],
           {
             "scratch": {
@@ -15995,7 +16930,33 @@
         "oneOf": [
           {
             "items": {
-              "type": "string"
+              "oneOf": [
+                {
+                  "title": "Reference",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "connection": {
+                      "type": "string"
+                    },
+                    "runsOn": {
+                      "description": "Where a remote step resolves the connection: local (the default) on the host, sent to the target resolved; remote by the target's gavel.",
+                      "enum": [
+                        "local",
+                        "remote"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "connection"
+                  ],
+                  "title": "Placed reference",
+                  "type": "object"
+                }
+              ]
             },
             "title": "Defaults",
             "type": "array"
@@ -16008,8 +16969,38 @@
                   "type": "string"
                 },
                 {
+                  "additionalProperties": false,
+                  "properties": {
+                    "connection": {
+                      "type": "string"
+                    },
+                    "runsOn": {
+                      "description": "Where a remote step resolves the connection: local (the default) on the host, sent to the target resolved; remote by the target's gavel.",
+                      "enum": [
+                        "local",
+                        "remote"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "connection",
+                    "runsOn"
+                  ],
+                  "title": "Placed reference",
+                  "type": "object"
+                },
+                {
                   "additionalProperties": true,
                   "properties": {
+                    "runsOn": {
+                      "description": "Where a remote step resolves the connection: local (the default) on the host, sent to the target resolved; remote by the target's gavel.",
+                      "enum": [
+                        "local",
+                        "remote"
+                      ],
+                      "type": "string"
+                    },
                     "type": {
                       "type": "string"
                     },
@@ -16031,7 +17022,7 @@
         ],
         "title": "Connections",
         "x-help": {
-          "body": "List entries become the default of their resolved type: a query step or `x-query` without `connection` uses the single default, and a `format: connection` picker of that type is prefilled with it. Two defaults of one type are an error. Map entries are named connections, resolved by name ahead of the catalog; inline credentials stay on the server and never reach the browser. Replaces the deprecated `connection:` key.",
+          "body": "List entries become the default of their resolved type: a query step or `x-query` without `connection` uses the single default, and a `format: connection` picker of that type is prefilled with it. Two defaults of one type are an error. Map entries are named connections, resolved by name ahead of the catalog; inline credentials stay on the server and never reach the browser. An entry's `runsOn` says where a remote step resolves it: `local` (the default) on the host, sent to the target resolved; `remote` by the target's gavel, as `{connection: \u003cref\u003e, runsOn: remote}` for a reference, in either form. A host step leaves a `runsOn: remote` list entry unresolved. Replaces the deprecated `connection:` key.",
           "section": "Connections",
           "source": "fixtures --help"
         }
@@ -16204,6 +17195,20 @@
         "x-help": {
           "body": "Lowered to a leading `params` form step. Values from `--param k=v`, `--params file.yaml` or the UI start request skip the form when they satisfy the schema. A `format: connection` property (with `x-connection-types`) is a connection picker, prefilled with the declared default of its type. An `x-query: {connection, sql}` property takes its options from a query: `connection` names a sibling `format: connection` property (the query runs once it is chosen) or a named/catalog connection, `@q` binds the search text, and the `value`, `label`, `description`, `icon`, `badges` and `tone` columns shape each option (`x-query.columns` renames them). `x-query: {profile, params}` reads a stored profile instead of `sql` (one of the two): `connection` is optional, a profile whose provider reads no SQL database (such as `exec`) needs none, `params` bind beside `q`, and the options are always narrowed by `q` on value or label.",
           "section": "Params",
+          "source": "fixtures --help"
+        }
+      },
+      "runsOn": {
+        "description": "Remote target (remote.targets in .gavel.yaml) every fixture in the file runs on; `local` runs on the host.",
+        "examples": [
+          "linux",
+          "local"
+        ],
+        "title": "Runs on",
+        "type": "string",
+        "x-help": {
+          "body": "The workspace syncs up to the target, each fixture runs in the target's gavel worker, and its outputs, exports and the target's down paths come back. A YAML step's own `runsOn` overrides it. A `background: true` step keeps running on the target until teardown.",
+          "section": "Execution",
           "source": "fixtures --help"
         }
       },
@@ -16479,7 +17484,7 @@
             "description": "Cloud and Kubernetes connections whose credentials are injected into the fixture environment.",
             "type": "object",
             "x-help": {
-              "body": "Named connections (aws, azure, gcp, kubernetes, …). Each accepts inline credentials or a `connection://namespace/name` reference, which requires a configured database.",
+              "body": "Named connections (aws, azure, gcp, kubernetes, …). Each accepts inline credentials or a `connection://namespace/name` reference, resolved against the configured database or, without one, the fixture directory's `.connections` catalog. A connection's `runsOn: remote` leaves it for a remote step's target to prepare, from its database or the `.connections` catalog synced to it; `local` (the default) prepares it on the host and copies its credential files to the target. An Azure connection needs `runsOn: remote` for a remote step.",
               "section": "Setup",
               "source": "fixtures --help"
             }
@@ -17142,6 +18147,7 @@
       "timeout",
       "os",
       "arch",
+      "runsOn",
       "skip",
       "ai",
       "verify"
@@ -17271,7 +18277,7 @@
         "title": "Output options"
       }
     ],
-    "text": "Run fixture-based tests from YAML, JSON, and Markdown\nYAML and JSON define ordered steps. Markdown uses tables and code fences\nwith optional YAML frontmatter for file-wide defaults.\n\nUSAGE\n  gavel fixtures [flags] \u003cfixture-file-or-glob\u003e [fixture-file-or-glob...]\n  gavel fixtures --ui checks.fixture.md  # stream the typed execution tree in the test UI\n  gavel fixtures --from-step deploy checks.fixture.yaml  # rerun from a step, reusing the newest run's earlier results\n\nARGUMENTS\n    fixture-files  One or more YAML, JSON, or Markdown files or doublestar glob patterns.\n    Quote globs so Gavel expands them. --schema takes no fixture files.\n    A fixture's params: are also flags (--\u003cname\u003e \u003cvalue\u003e); gavel fixtures \u003cfile\u003e --help lists them.\n\nTYPED FIXTURES\n  YAML and JSON files declare kind: Fixture and a nonempty steps list. Gavel\n  runs those steps in author order. Each step selects its kind with kind:.\n  A step declaring exec: can omit kind: exec.\n  Registered kinds\n    agent-browser, ai, browser, exec, facet, form, lint, playwright, query, services, telltale, test, todo, todo_prompt\n  Common step fields include id, if, cel, wait, retry, timeout, and export.\n  A top-level params: JSON Schema collects input for the fixture.\n  Use gavel fixtures outline \u003cfile\u003e to inspect the parsed steps and kinds.\n\nFIXTURE SCHEMA\n  --schema prints the JSON schema bundle without a fixture path and exits.\n  Extract .document for a YAML/JSON fixture, .frontmatter for a Markdown YAML\n  header, or .fences.\u003ckind\u003e.schema for a supported Markdown fence.\n  Each registered step kind has a branch in .document.properties.steps.items.oneOf.\n    gavel fixtures --schema | jq '.document' \u003e fixture-document.schema.json\n    gavel fixtures --schema | jq '.document.properties.steps.items.oneOf[] | select(.properties.kind.const == \"query\")'\n\nQUERY STEPS\n  Set kind: query in YAML or JSON. The query field accepts text, an inline\n  commons-db profile, or {profile: \u003cname\u003e, params: {...}} for a stored profile.\n  Use connection: for a name, connection:// reference or inline connection.\n  A provider that needs a connection can use the fixture's single default.\n  The provider binds step params at {{.params.\u003cname\u003e}} or $(.params.\u003cname\u003e).\n  Step params override values on a stored profile reference.\n\n  A nonempty columns list replaces the profile's columns. filters replaces\n  filter settings by declared column name. A filter.\u003ccolumn\u003e param selects\n  against the provider. Use filter.field (or filters.\u003ccolumn\u003e.field) to bind a\n  computed column to its backend field.\n\n  Assert on rowCount, rows, row (the first row when present), columns and\n  truncated. findings can produce lint violations from rows. At the\n  records.threshold (default 100), Gavel records the rows and exposes a\n  records reference and lazy rows. Use 0 to always record and -1 to keep rows.\n\n  A Markdown row with a nonempty Query cell runs the same kind. Add an optional\n  Connection cell, Findings CEL expression and CEL assertion.\n\n    kind: Fixture\n    steps:\n      - id: ready\n        kind: query\n        connection: {type: sqlite, url: \"file::memory:\"}\n        query: SELECT 1 AS n WHERE 1 = {{.params.expected}}\n        params: {expected: 1}\n        cel: rowCount == 1 \u0026\u0026 row.n == 1\n\nMARKDOWN FRONTMATTER\n  ---\n  build: go build -o myapp           # Shell command run once before all tests\n  daemon: go run ./server --port {{.port}}  # Background command run before tests; stopped after\n  exec: ./myapp                      # Default executable (default: bash)\n  args: [--verbose]                  # Default arguments for exec\n  env:                               # Environment variables for all tests\n    LOG_LEVEL: debug\n  cwd: ./testdir                     # Default working directory\n  terminal: pty                      # Use pseudo-terminal (merges stdout/stderr)\n  setup:                             # Environment prepared once per file (see SETUP)\n    dotenv: [.env.test]\n    checkout: {mode: local, worktree: {mode: new}}\n  traces: [http_proxy]               # Arm trace kinds around each fixture (see TRACES)\n  files: \"**/*.go\"                   # Glob pattern: replicate tests per matching file\n  codeBlocks: [bash, python]         # Languages to execute (default: [bash])\n  timeout: 30s                       # Total timeout for test execution\n  os: linux                          # Skip on other OSes (prefix ! to negate: !darwin)\n  arch: amd64                        # Skip on other architectures\n  skip: \"! command -v docker\"        # Skip if command exits 0\n  ai:                                # AI verification fixture config\n    model: \"provider/model\"\n    temperature: 0\n    maxTokens: 10000\n    maxConcurrent: 4\n    cacheTTL: 10m\n    noCache: false\n  verify:                            # AI verification scoring options\n    scope: diff\n    threshold: 80\n    disabled: [style]\n  ---\n\nFORMAT 1: MARKDOWN TABLES\n  Each row defines a test. Column headers map to fixture fields:\n\n  | Name | CLI        | Args     | Exit Code | CEL               |\n  |------|------------|----------|-----------|-------------------|\n  | test | ./myapp    | --help   | 0         | stdout.contains() |\n\n  Input columns\n    name, test name  Test name (required)\n    cli, command, exec  Executable to run\n    cli args, args, arguments  Arguments (space-separated)\n    cwd, dir, working directory  Working directory\n    terminal, term  Terminal mode (\"pty\" for pseudo-terminal)\n    os  OS constraint (e.g. \"linux\", \"!darwin\")\n    arch  Architecture constraint (e.g. \"amd64\")\n    skip  Bash command; exit 0 = skip test\n    traces, trace  Trace kinds for this row (comma-separated), or none\n    query, connection, findings  SQL/query text, named connection and CEL findings (see QUERY STEPS)\n\n  Expectation columns\n    exit code, exitcode  Expected exit code (default: 0, \"-\" to skip)\n    expected output, output, stdout  Expected stdout (literal or @file reference)\n    stderr  Expected stderr (literal or @file reference)\n    expected error, error  Expected stderr substring (implies non-zero exit)\n    expected format, format  Output format validation (json, yaml)\n    expected count, count  Expected result count for fixture types that expose counts\n    expected matches, matches  Expected output/result matcher value\n    expected results, results  Expected structured result value\n    expected files, files  Expected file result value\n    template output  Expected templated output value\n    cel, validation, expr  CEL validation expression\n\n  Unrecognized columns become Properties available in CEL.\n\nFORMAT 2: COMMAND BLOCKS\n  Use heading ### command: \u003ctest name\u003e followed by code blocks:\n\n  ### command: my test\n  ```yaml\n  cwd: ./testdir\n  exitCode: 0\n  terminal: pty\n  os: linux\n  env:\n    KEY: value\n  ```\n  ```bash\n  echo \"hello world\"\n  ```\n\n  YAML fields: cwd, exitCode, env, timeout, terminal, os, arch, skip, traces\n\n  Validations\n    * cel: stdout.contains(\"hello\")\n    * contains: hello\n    * regex: .*world.*\n    * not: contains: error\n\nFORMAT 3: AI VERIFICATION FIXTURES\n  Add ai: front-matter to turn the markdown document into one AI verification step.\n  The first ```prompt or ```ai block becomes reviewer instructions.\n  GitHub task-list items become scored acceptance criteria.\n\n  Example\n  ---\n  ai:\n    model: \"claude-code-sonnet\"\n  verify:\n    threshold: 80\n  ---\n\n  # Verify feature X\n\n  Some prose describing the expected change.\n\n  ```prompt\n  Focus on the new parser path and acceptance criteria.\n  ```\n\n  ## Acceptance Criteria\n  - [ ] Parser errors are actionable\n  - [ ] Existing fixture formats still pass\n\n  - cel: json.score \u003e= 80\n\n  AI options\n    model  Agent model name (falls back to the default model)\n    temperature  Sampling temperature\n    maxTokens  Maximum response tokens\n    maxConcurrent  Maximum concurrent AI checks\n    cacheTTL  Cache duration for AI calls\n    noCache  Disable AI response cache\n\n  Verify options\n    scope  Review scope, defaulting to the working-tree diff\n    threshold  Minimum passing score, defaulting to 80\n    disabled  Check IDs to disable for this fixture\n\n\nFORMAT 4: TEST / LINT STEPS\n  A ```yaml test or ```yaml lint fence (bare ```test / ```lint also work; the\n  leading yaml is optional and only there for editor highlighting) runs the test / lint\n  engine. The YAML body is unmarshalled directly onto the gavel test / gavel lint options, so\n  every CLI flag is available as a key (kebab-case). Each test / violation becomes a child node.\n\n  Example\n  ## Run the engine tests\n  ```yaml test\n  paths: [./testrunner/...]\n  framework: [go]\n  test-timeout: 2m\n  show-passed: true\n  ```\n\n  ## Lint the changed files\n  ```lint\n  linters: [golangci-lint, ruff]\n  changed: true\n  fix: false\n  ```\n\n  Common test keys\n    (full list: gavel test --help)\n    paths  Package paths to test (empty = discover all)\n    framework  Restrict to jest, vitest, playwright, go, ginkgo\n    changed, since, failed, baseline  Narrow to changed / prior-failed / new-vs-baseline packages\n    extra-args  Arguments forwarded to the underlying runner\n    test-timeout, timeout  Per-package / whole-run deadline (e.g. 2m)\n    lint  Also run linters in parallel with the tests\n\n  Common lint keys\n    (full list: gavel lint --help)\n    linters  Only run these linters (empty = every detected linter)\n    files  Target paths to lint\n    ignore  Glob patterns to exclude\n    fix  Apply auto-fixes\n    changed, since, baseline, failed  Only report new / prior violations\n    timeout  Per-linter timeout (e.g. 5m)\n\n  Rendering\n    show-passed  Add passing tests / clean linters as child nodes (default: only failures)\n    show-failed  Add failing tests / violations as child nodes (default: true)\n\n  UI / detach options (ui, addr, detach) are ignored, and a test step never\n  recurses into fixture discovery.\n\nSUPPORTED LANGUAGES\n    bash, sh, shell  bash -c \u003ccontent\u003e\n    python, py, python3  python -c \u003ccontent\u003e\n    typescript, ts  ts-node -e \u003ccontent\u003e\n    javascript, js  node -e \u003ccontent\u003e\n    pwsh, powershell  pwsh -Command \u003ccontent\u003e\n    go  go \u003ccontent\u003e\n    test, lint (or yaml test/yaml lint)  Run the test / lint engine (see FORMAT 4)\n\n  Non-executable labels (parsed as config): yaml, frontmatter, json\n\nINLINE CODE FENCE ATTRIBUTES\n  Attributes on the opening fence override YAML block values:\n\n    ```bash exitCode=1 timeout=30\n    exit 1\n    ```\n\n  Supported: exitCode=N (integer), timeout=N (seconds).\n\nVALIDATION SHORTHAND\n  Bullet lists after a code block define validations (joined with \u0026\u0026):\n\n    cel: \u003cexpr\u003e  Raw CEL expression\n    contains: \u003ctext\u003e  stdout.contains(\"\u003ctext\u003e\")\n    regex: \u003cpattern\u003e  stdout.matches(\"\u003cpattern\u003e\")\n    not: contains: \u003ctext\u003e  !stdout.contains(\"\u003ctext\u003e\")\n    not: \u003cexpr\u003e  !(\u003cexpr\u003e)\n\n\nCEL VALIDATION\n  Assertions must evaluate to true. Use CEL for if, wait, and retry predicates.\n  A {$cel: \"...\"} config value keeps the expression's result type.\n\n  Typed step scope\n    outputs, env, steps  Current step outputs, fixture environment, and earlier outputs by id\n    Current outputs and identifier-safe step ids also bind at the top level.\n    For other ids, use steps['read-orders'].rowCount.\n\n  Command variables\n    stdout  string    Process stdout\n    output  string    Alias for process stdout\n    stderr  string    Process stderr\n    exitCode  int       Process exit code\n    json  any       Auto-parsed JSON (when stdout starts with { or [)\n    name  string    Test name\n    sourceDir  string    Directory containing the fixture file\n    expectations  object    Expected values and custom table properties\n    workDir  string    Working directory\n    executablePath  string    Path to the gavel binary\n\n  Auto-injected variables (use as $VAR or {{.VAR}})\n    GIT_ROOT_DIR  string    Nearest parent with .git\n    GO_ROOT_DIR  string    Nearest parent with go.mod\n    ROOT_DIR  string    GIT_ROOT_DIR \u003e GO_ROOT_DIR \u003e workDir\n    CWD  string    Resolved working directory\n    GOOS  string    Go runtime OS (linux, darwin, ...)\n    GOARCH  string    Go runtime arch (amd64, arm64, ...)\n    GOPATH  string    Go workspace path\n\n  ANSI detection\n    ansi.has_color  bool   Output contains ANSI color codes\n    ansi.has_any  bool   Output contains any ANSI escape sequences\n    ansi.has_updates  bool   Output contains cursor movement codes\n\n    ansi.has_cursor_hide  bool   Output hides the cursor\n    ansi.has_cursor_show  bool   Output shows the cursor\n    ansi.has_reset  bool   Output contains an SGR reset\n    ansi.alt_screen  bool   Output switches the alternate screen buffer\n    ansi.stray_controls  bool   Output contains unexpected control bytes\n    ansi.final_text  string Final settled terminal text\n    ansi.duplicate_lines  list   Duplicate settled terminal lines\n    ansi.has_duplicates  bool   Duplicate settled terminal lines were found\n\n  File expansion variables\n    file  string    Relative path to matched file\n    filename  string    Filename without extension\n    dir  string    Directory containing the file\n    absfile  string    Absolute file path\n    absdir  string    Absolute directory\n    basename  string    Full filename with extension\n    ext  string    File extension\n\n  Temp file variables\n  (when temp_files configured)\n    \u003cname\u003e.path  string    Path to temp file\n    \u003cname\u003e.content  string    File content\n    \u003cname\u003e.ext  string    File extension\n    \u003cname\u003e.detected  string    Detected type (text, json, xml, yaml)\n    \u003cname\u003e.json  any       Parsed JSON (if content is JSON)\n\n  Built-in CEL functions\n    string.contains(s)  startsWith(s)  endsWith(s)  matches(regex)\n    has(obj.key)  size(list)  int(value)  string(value)  duration(s)\n    list.all(x, pred)  list.exists(x, pred)  list.exists_one(x, pred)\n    list.filter(x, pred)  list.map(x, expr)\n  ANSI functions\n    has_color(s)  has_ansi(s)  has_cursor_updates(s)  has_alt_screen(s)\n  Extended gomplate functions\n    stdout.JSON()  stdout.JSONArray()  YAML(stdout)  YAMLArray(stdout)\n    stdout.findAll(regex)  list.sortBy(x, key)  math.Abs(n)\n\nTEMPLATE VARIABLES\n  The exec, daemon, build, args, and cwd fields support shell-style $VAR and Go template syntax:\n\n    exec: $executablePath\n    daemon: go run ./server --port {{.port}}\n    args: [--file, \"$file\"]\n    build: go build -o $workDir/myapp\n    cwd: $GIT_ROOT_DIR/testdata\n    port  Free TCP port available to daemon commands and fixture templates\n\n\nFILE EXPANSION\n  Set files in front-matter to replicate each test per matching file:\n\n  ---\n  files: \"**/*.go\"\n  exec: golint\n  args: [\"{{.file}}\"]\n  ---\n\nSETUP\n  setup: declares the environment a file's tests need — dotenv files, environment\n  variables, cloud/Kubernetes connections, and a git checkout or worktree to run in.\n\n  It is a top-level fixture setting (Markdown frontmatter or YAML/JSON document),\n  prepared once, shared by every test or step in the file, and torn down after the\n  last one finishes. A per-test setup: is an error. The worktree is shared within the file.\n\n  Example\n  ---\n  setup:\n    dotenv: [.env.test]\n    envVars:\n      - name: LOG_LEVEL\n        value: debug\n    checkout:\n      mode: local          # none | local | remote\n      worktree:\n        mode: new          # none | new | existing\n        base: HEAD         # commit-ish to branch from\n        uncommitted: clone # clone | skip — staged + unstaged + untracked\n        ignored: clone     # clone | skip — gitignored content\n        keep: false\n    connections:\n      aws: {connection: \"connection://aws/sandbox\", region: us-east-1}\n  build: go build -o ./bin/app\n  exec: ./bin/app\n  ---\n\n  Options\n    cwd  Where the file's commands run (default: the markdown file's directory)\n    baseDir  Where clones and worktrees land (default: a per-file dir under the user cache)\n    dotenv  Dotenv files to load, resolved relative to the markdown file\n    envVars  Explicit name/value (or valueFrom) environment entries\n    checkout  Git checkout: mode none|local|remote, url, ref, path, connection, since\n    checkout.worktree  Disposable worktree: mode none|new|existing, base, uncommitted, ignored, prefix, keep\n    connections  Named cloud/Kubernetes connections; connection:// refs need a database\n\n  Guarantees\n    * The source repository is never mutated — nothing is stashed, moved, or restored.\n    * Ordering is setup → build → daemon → tests → daemon stop → setup cleanup, so\n      build: compiles the same tree the tests exercise.\n    * worktree.uncommitted defaults to clone only when base is HEAD; branching\n      elsewhere degrades it to skip with a warning, because uncommitted work is a diff\n      against your HEAD. worktree.ignored defaults to clone so node_modules, .env and\n      build caches come along; set ignored: skip when that tree is large.\n    * $SETUP_DIR (template var and child env var) is the prepared directory, and\n      GIT_ROOT_DIR/ROOT_DIR are re-rooted onto it. {{.setup}} carries commit,\n      worktree, path and dirtyFiles.\n    * Golden @file expectations still resolve next to the markdown, never inside the\n      worktree — the commands move, their expectations do not.\n    * Environment precedence, highest first: fixture env: \u003e setup env \u003e injected roots \u003e\n      the inherited process environment. Setup env is additive, not hermetic.\n\nTRACES\n  traces: arms commons-db trace kinds around a fixture and keeps their records in the\n  run's store, .gavel/traces/\u003crun\u003e (the newest 20 runs are kept). Each kind's summary of the\n  fixture's window is the CEL root named by the kind. Nothing starts unless a fixture asks.\n\n  Surfaces\n  traces: http_proxy                  # one kind, default params, test scope\n  traces: [http_proxy, terminal]      # several\n  traces: []                          # opt out of a file-level or --traces default\n  traces:                             # full form\n    - kind: http_proxy\n      params: {mode: mitm, hosts: [\"*.github.com\"]}\n      scope: test                     # test (default) | file | run\n      require: count \u003e 0              # CEL over the summary; false fails a passing fixture\n\n  Also settable per test (command-block YAML, a Traces table column with the compact form or\n  none, a fixture document or one of its steps) and run-wide with --traces. A per-test value\n  replaces the file's outright. An unknown kind or params the kind refuses fail the parse.\n\n  Kinds\n    http_proxy  Recording proxy every child is pointed at (HTTP(S)_PROXY, CA trust vars under mitm)\n    pg_proxy  Postgres wire proxy in front of dsn (DATABASE_URL, PG* rewritten for children)\n    terminal  Runs the command under a PTY and records it; exports as an asciinema cast\n    http  gavel's own outbound HTTP (feature gavel)\n    sql_statements  gavel's own SQL (connections: [self])\n    process_tree, process_samples  Processes under a root and their CPU/memory\n\n  Scopes\n    * test starts a capture around the fixture; its window is the whole stream.\n    * file and run share one capture across the file or run; each fixture's window is\n      marked before and after it, so overlapping rows of one file see each other's records.\n    * Every process a fixture starts — exec, services, browser — inherits the exports; a\n      variable the setup, front matter or a step sets itself wins.\n\n  Asserting\n  cel: http_proxy.entries == 2 \u0026\u0026 http_proxy.errors == 0\n  cel: http_proxy.requests.filter(r, r.host == \"api.github.com\").size() == 2\n  cel: terminal.exit_code == 0 \u0026\u0026 terminal.duplicates.size() == 0\n  cel: pg_proxy.by_op[\"INSERT\"] == 1 \u0026\u0026 pg_proxy.errors == 0\n\n  A trace's root exists only when it was armed; its result (kind, stream, window, count,\n  summary) rides on the fixture result under traces.\n\n  The store also holds kinds gavel fills itself, which a fixture does not arm: stacks\n  (goroutine/native stack dumps) and goprof (the goProfiles: a command wrote under --profile,\n  listed with the fixture's traces but not a CEL root).\n\nPROFILING AND BENCHMARKS\n  --profile\n  Reads the fixture process tree's CPU, memory and disk I/O from the run's process_tree and\n  process_samples: each step's peaks over its own time, its disk I/O as the delta of the counters.\n  It also hands each command the destinations its goProfiles: declare and ingests what it wrote:\n\n  goProfiles:\n    cpu:\n      file: cpu.pprof                # or directory: — every file written under it\n      env: CPU_PROFILE               # and/or args: [\"-cpuprofile={{.path}}\"]\n\n    * Paths are relative to a per-fixture dir under .gavel/profiles/fixtures/.\n    * The name (cpu, heap, allocs, mutex, block, goroutine) says which profile it is; any\n      other name is read from the profile's sample types. A file not written is logged and skipped;\n      one that is not a Go pprof profile fails the fixture.\n    * Each file is one goprof window; download it as pprof (.pb.gz) for go tool pprof.\n    * SQL_PROFILE_FILE (also set by any --max-sql-* limit) is passed to every command for\n      commons-db's GORM SQL logger to write one JSON line per statement.\n\n  --benchmark\n  Records each fixture's and prerequisite's (setup, build, daemon) duration, with its profile and\n  SQL totals, into .gavel/benchmarks/fixtures/run-\u003ctimestamp\u003e.json. Pass a saved report as\n  --baseline to compare against it. Limits fail individual fixtures:\n\n    --max-time  Duration\n    --max-memory  Peak RSS byte size (512MiB)\n    --max-io-read, --max-io-write  Observed disk byte sizes\n    --max-sql-time, --max-sql-query  Total SQL time, slowest statement\n    --max-sql-queries, --max-slow-sql  Statement counts (zero allowed)\n    --max-deviation-pct  Regression vs --baseline: time, peak RSS, disk I/O, SQL\n\n\nCWD RESOLUTION\n  Working directory is resolved with the following priority:\n\n    1. Test-level CWD (per-test frontmatter or table column)\n    2. File-level CWD (YAML front-matter at top of file)\n    3. Prepared setup (the checkout or worktree from setup:)\n    4. SourceDir (directory containing the fixture file)\n    5. --cwd flag or current working directory\n\n  Relative CWD paths are resolved from the prepared setup when the file declared one,\n  otherwise from SourceDir.\n\nEXECUTION\n  Typed steps run in order. Markdown tests can run in parallel.\n  Gavel uses a 2-minute default timeout per test\n  and 5-minute timeout for the build step. Each file's setup: is prepared\n  first, so the build command — which runs once before any tests —\n  compiles inside the prepared tree. A daemon command, when configured,\n  starts after build, waits for its free port to accept connections, and\n  is stopped after all fixtures finish; setups are torn down last.\n\nOUTPUT OPTIONS\n    -v  Show passed fixture results\n    -vv  Also show executed commands\n    -vvv  Also show CEL variables and stdout/stderr by default\n    --show-passed  Show passed fixture results without increasing log verbosity\n    --show-stdout  When to show stdout: Never, OnFailure, Always\n    --show-stderr  When to show stderr: Never, OnFailure, Always\n    --update-golden  Rewrite mismatched @file stdout/stderr expectations\n\n\nEXAMPLES\n  gavel fixtures tests.md                  # Run a single fixture file\n  gavel fixtures 'fixtures/**/*.fixture.yaml'  # Run with a quoted glob\n  gavel fixtures -v tests.md               # Show passed fixtures\n  gavel fixtures -vv tests.md              # Also show commands\n  gavel fixtures -vvv tests.md             # Also show stdout/stderr\n  gavel fixtures --benchmark tests.md  # Save and show stage durations\n  gavel fixtures --benchmark --baseline .gavel/benchmarks/fixtures/run-...json tests.md\n  gavel fixtures --benchmark --max-time 2s --max-memory 512MiB tests.md\n  gavel fixtures --benchmark --baseline base.json --max-deviation-pct 15 tests.md\n  gavel fixtures --profile --ui tests.md  # Process metrics and declared Go pprof files\n  gavel fixtures --traces http_proxy tests.md  # Record every HTTP exchange; assert http_proxy.*\n  gavel fixtures --no-progress tests.md    # Disable progress display\n  gavel fixtures outline tests.md          # Parse and outline without running fixtures\n  gavel fixtures --schema                  # Print the fixture schema bundle and exit\nCommand flags\n  --addr string  Interface to bind the fixture UI HTTP server (default 0.0.0.0)\n  --auto-stop duration  With --ui --detach, hard deadline for the detached UI server (default 0s)\n  --baseline string  Compare benchmark metrics with a saved fixture benchmark JSON report (see --max-deviation-pct)\n  --benchmark  Record and show fixture and prerequisite durations in .gavel/benchmarks/fixtures/run-\u003ctimestamp\u003e.json\n  --detach  With --ui, keep serving the completed fixture run in a detached process\n  --dev  With --ui, serve the UI from the testrunner/ui Vite dev server, with clicky-ui from the sibling checkout's source (requires a source checkout)\n  --facet-runtime string  Page runtime for every form page and facet runtime-mode step, over each step's runtime: (clicky-ui, facet, facet@\u003cversion\u003e or a runtime folder)\n  --from-run string  The run --from-step reuses: a saved run id (run-…) or a snapshot file such as .gavel/running.json (default the newest saved run of the file)\n  --from-step string  Rerun one fixture file from this step id, reusing what the earlier steps left in --from-run instead of running them\n  -h, --help  help for fixtures\n  --idle-timeout duration  With --ui --detach, stop serving after this long without HTTP requests (default 0s)\n  --max-deviation-pct float64  Fail fixtures whose measured metrics regress beyond this percentage from --baseline (default 0)\n  --max-io-read string  Fail fixtures exceeding this observed disk read byte size\n  --max-io-write string  Fail fixtures exceeding this observed disk write byte size\n  --max-memory string  Fail fixtures exceeding this peak RSS byte size (for example 512MiB)\n  --max-slow-sql int  Fail fixtures exceeding this slow SQL statement count (default 0)\n  --max-sql-queries int  Fail fixtures exceeding this SQL statement count (default 0)\n  --max-sql-query duration  Fail fixtures exceeding this longest SQL query duration (default 0s)\n  --max-sql-time duration  Fail fixtures exceeding this total SQL duration (default 0s)\n  --max-time duration  Fail fixtures taking longer than this duration (default 0s)\n  --param stringArray  Supply a value for the fixture's params: form as key=value (repeatable; typed by the params schema) (default [])\n  --params string  Supply the fixture's params: form from a YAML or JSON file; --param values override it\n  --profile  Record the fixture process tree's CPU, memory and disk I/O, and ingest declared goProfiles pprof files into the run's goprof trace\n  --records string  Record query steps' rows into the named record store .gavel/records/\u003cname\u003e, over each fixture's records:, so a re-run reopens it (default each run's own store)\n  --schema  Print the YAML/JSON document and Markdown frontmatter and fence schema bundle and exit\n  --show-passed  Show passed fixture results in output\n  --show-stderr string  When to show stderr: Never, OnFailure, Always (default OnFailure)\n  --show-stdout string  When to show stdout: Never, OnFailure, Always (default OnFailure)\n  --traces string  Trace kinds armed, test-scoped with default params, for fixtures that declare no `traces:` of their own: http_proxy, pg_proxy, terminal, http, sql_statements, process_tree, process_samples (comma-separated)\n  --ui  Launch a browser with the live fixture execution tree\n  --update-golden  Rewrite @file stdout/stderr expectations with actual output instead of failing on mismatch\n\nUse gavel --help to show arguments available to all commands."
+    "text": "Run fixture-based tests from YAML, JSON, and Markdown\nYAML and JSON define ordered steps. Markdown uses tables and code fences\nwith optional YAML frontmatter for file-wide defaults.\n\nUSAGE\n  gavel fixtures [flags] \u003cfixture-file-or-glob\u003e [fixture-file-or-glob...]\n  gavel fixtures --ui checks.fixture.md  # stream the typed execution tree in the test UI\n  gavel fixtures --from-step deploy checks.fixture.yaml  # rerun from a step, reusing the newest run's earlier results\n\nARGUMENTS\n    fixture-files  One or more YAML, JSON, or Markdown files or doublestar glob patterns.\n    Quote globs so Gavel expands them. --schema takes no fixture files.\n    A fixture's params: are also flags (--\u003cname\u003e \u003cvalue\u003e); gavel fixtures \u003cfile\u003e --help lists them.\n\nTYPED FIXTURES\n  YAML and JSON files declare kind: Fixture and a nonempty steps list. Gavel\n  runs those steps in author order. Each step selects its kind with kind:.\n  A step declaring exec: can omit kind: exec.\n  Registered kinds\n    agent-browser, ai, browser, exec, facet, form, go, lint, playwright, query, services, telltale, test, todo, todo_prompt\n  Common step fields include id, if, cel, wait, retry, timeout, and export.\n  A top-level params: JSON Schema collects input for the fixture.\n  Use gavel fixtures outline \u003cfile\u003e to inspect the parsed steps and kinds.\n\nFIXTURE SCHEMA\n  --schema prints the JSON schema bundle without a fixture path and exits.\n  Extract .document for a YAML/JSON fixture, .frontmatter for a Markdown YAML\n  header, or .fences.\u003ckind\u003e.schema for a supported Markdown fence.\n  Each registered step kind has a branch in .document.properties.steps.items.oneOf.\n    gavel fixtures --schema | jq '.document' \u003e fixture-document.schema.json\n    gavel fixtures --schema | jq '.document.properties.steps.items.oneOf[] | select(.properties.kind.const == \"query\")'\n\nQUERY STEPS\n  Set kind: query in YAML or JSON. The query field accepts text, an inline\n  commons-db profile, or {profile: \u003cname\u003e, params: {...}} for a stored profile.\n  Use connection: for a name, connection:// reference or inline connection.\n  A provider that needs a connection can use the fixture's single default.\n  The provider binds step params at {{.params.\u003cname\u003e}} or $(.params.\u003cname\u003e).\n  Step params override values on a stored profile reference.\n\n  A nonempty columns list replaces the profile's columns. filters replaces\n  filter settings by declared column name. A filter.\u003ccolumn\u003e param selects\n  against the provider. Use filter.field (or filters.\u003ccolumn\u003e.field) to bind a\n  computed column to its backend field.\n\n  Assert on rowCount, rows, row (the first row when present), columns and\n  truncated. findings can produce lint violations from rows. At the\n  records.threshold (default 100), Gavel records the rows and exposes a\n  records reference and lazy rows. Use 0 to always record and -1 to keep rows.\n  Set records.kind to share a table across steps or foreach iterations. Filter\n  that table by stream_id using each step or iteration's records.stream.\n\n  A Markdown row with a nonempty Query cell runs the same kind. Add an optional\n  Connection cell, Findings CEL expression and CEL assertion.\n\n    kind: Fixture\n    steps:\n      - id: ready\n        kind: query\n        connection: {type: sqlite, url: \"file::memory:\"}\n        query: SELECT 1 AS n WHERE 1 = {{.params.expected}}\n        params: {expected: 1}\n        cel: rowCount == 1 \u0026\u0026 row.n == 1\n\nWORKFLOW COMMANDS\n  Print each marker at the start of its own line on stdout or stderr. Gavel reads it as the step runs.\n\n    ::progress::3/10  Set the live progress bar to 3 of 10\n    ::progress done=3,total=10::  Set progress using done and total properties\n    ::description::Applying migrations  Set the live step description\n    ::status::Migration 3 complete  Set the live status line\n    ::group::Name and ::endgroup::  Open and close a collapsible log group\n    ::notice::message  Add an informational finding\n    ::warning::message  Add a warning and mark a passing step as warned\n    ::error::message  Add an error and fail the step even if the command exits 0\n    ::debug::message  Write a debug log entry\n    ::stop-commands::token and ::token::  Pause and resume marker parsing\n\n  Markers appear in the raw step log. Only group markers also appear in stdout and stderr assertions.\n  printf '%s\\n' '::progress::3/10' \u003e\u00262\n\nMARKDOWN FRONTMATTER\n  ---\n  build: go build -o myapp           # Shell command run once before all tests\n  daemon: go run ./server --port {{.port}}  # Background command run before tests; stopped after\n  exec: ./myapp                      # Default executable (default: bash)\n  args: [--verbose]                  # Default arguments for exec\n  env:                               # Environment variables for all tests\n    LOG_LEVEL: debug\n  cwd: ./testdir                     # Default working directory\n  terminal: pty                      # Use pseudo-terminal (merges stdout/stderr)\n  setup:                             # Environment prepared once per file (see SETUP)\n    dotenv: [.env.test]\n    checkout: {mode: local, worktree: {mode: new}}\n  traces: [http_proxy]               # Arm trace kinds around each fixture (see TRACES)\n  files: \"**/*.go\"                   # Glob pattern: replicate tests per matching file\n  codeBlocks: [bash, python]         # Languages to execute (default: [bash])\n  timeout: 30s                       # Total timeout for test execution\n  os: linux                          # Skip on other OSes (prefix ! to negate: !darwin)\n  arch: amd64                        # Skip on other architectures\n  skip: \"! command -v docker\"        # Skip if command exits 0\n  ai:                                # AI verification fixture config\n    model: \"provider/model\"\n    temperature: 0\n    maxTokens: 10000\n    maxConcurrent: 4\n    cacheTTL: 10m\n    noCache: false\n  verify:                            # AI verification scoring options\n    scope: diff\n    threshold: 80\n    disabled: [style]\n  ---\n\nFORMAT 1: MARKDOWN TABLES\n  Each row defines a test. Column headers map to fixture fields:\n\n  | Name | CLI        | Args     | Exit Code | CEL               |\n  |------|------------|----------|-----------|-------------------|\n  | test | ./myapp    | --help   | 0         | stdout.contains() |\n\n  Input columns\n    name, test name  Test name (required)\n    cli, command, exec  Executable to run\n    cli args, args, arguments  Arguments (space-separated)\n    cwd, dir, working directory  Working directory\n    terminal, term  Terminal mode (\"pty\" for pseudo-terminal)\n    os  OS constraint (e.g. \"linux\", \"!darwin\")\n    arch  Architecture constraint (e.g. \"amd64\")\n    skip  Bash command; exit 0 = skip test\n    traces, trace  Trace kinds for this row (comma-separated), or none\n    query, connection, findings  SQL/query text, named connection and CEL findings (see QUERY STEPS)\n\n  Expectation columns\n    exit code, exitcode  Expected exit code (default: 0, \"-\" to skip)\n    expected output, output, stdout  Expected stdout (literal or @file reference)\n    stderr  Expected stderr (literal or @file reference)\n    expected error, error  Expected stderr substring (implies non-zero exit)\n    expected format, format  Output format validation (json, yaml)\n    expected count, count  Expected result count for fixture types that expose counts\n    expected matches, matches  Expected output/result matcher value\n    expected results, results  Expected structured result value\n    expected files, files  Expected file result value\n    template output  Expected templated output value\n    cel, validation, expr  CEL validation expression\n\n  Unrecognized columns become Properties available in CEL.\n\nFORMAT 2: COMMAND BLOCKS\n  Use heading ### command: \u003ctest name\u003e followed by code blocks:\n\n  ### command: my test\n  ```yaml\n  cwd: ./testdir\n  exitCode: 0\n  terminal: pty\n  os: linux\n  env:\n    KEY: value\n  ```\n  ```bash\n  echo \"hello world\"\n  ```\n\n  YAML fields: cwd, exitCode, env, timeout, terminal, os, arch, skip, traces\n\n  Validations\n    * cel: stdout.contains(\"hello\")\n    * contains: hello\n    * regex: .*world.*\n    * not: contains: error\n\nFORMAT 3: AI VERIFICATION FIXTURES\n  Add ai: front-matter to turn the markdown document into one AI verification step.\n  The first ```prompt or ```ai block becomes reviewer instructions.\n  GitHub task-list items become scored acceptance criteria.\n\n  Example\n  ---\n  ai:\n    model: \"claude-code-sonnet\"\n  verify:\n    threshold: 80\n  ---\n\n  # Verify feature X\n\n  Some prose describing the expected change.\n\n  ```prompt\n  Focus on the new parser path and acceptance criteria.\n  ```\n\n  ## Acceptance Criteria\n  - [ ] Parser errors are actionable\n  - [ ] Existing fixture formats still pass\n\n  - cel: json.score \u003e= 80\n\n  AI options\n    model  Agent model name (falls back to the default model)\n    temperature  Sampling temperature\n    maxTokens  Maximum response tokens\n    maxConcurrent  Maximum concurrent AI checks\n    cacheTTL  Cache duration for AI calls\n    noCache  Disable AI response cache\n\n  Verify options\n    scope  Review scope, defaulting to the working-tree diff\n    threshold  Minimum passing score, defaulting to 80\n    disabled  Check IDs to disable for this fixture\n\n\nFORMAT 4: TEST / LINT STEPS\n  A ```yaml test or ```yaml lint fence (bare ```test / ```lint also work; the\n  leading yaml is optional and only there for editor highlighting) runs the test / lint\n  engine. The YAML body is unmarshalled directly onto the gavel test / gavel lint options, so\n  every CLI flag is available as a key (kebab-case). Each test / violation becomes a child node.\n\n  Example\n  ## Run the engine tests\n  ```yaml test\n  paths: [./testrunner/...]\n  framework: [go]\n  test-timeout: 2m\n  show-passed: true\n  ```\n\n  ## Lint the changed files\n  ```lint\n  linters: [golangci-lint, ruff]\n  changed: true\n  fix: false\n  ```\n\n  Common test keys\n    (full list: gavel test --help)\n    paths  Package paths to test (empty = discover all)\n    framework  Restrict to jest, vitest, playwright, go, ginkgo\n    changed, since, failed, baseline  Narrow to changed / prior-failed / new-vs-baseline packages\n    extra-args  Arguments forwarded to the underlying runner\n    test-timeout, timeout  Per-package / whole-run deadline (e.g. 2m)\n    lint  Also run linters in parallel with the tests\n\n  Common lint keys\n    (full list: gavel lint --help)\n    linters  Only run these linters (empty = every detected linter)\n    files  Target paths to lint\n    ignore  Glob patterns to exclude\n    fix  Apply auto-fixes\n    changed, since, baseline, failed  Only report new / prior violations\n    timeout  Per-linter timeout (e.g. 5m)\n\n  Rendering\n    show-passed  Add passing tests / clean linters as child nodes (default: only failures)\n    show-failed  Add failing tests / violations as child nodes (default: true)\n\n  UI / detach options (ui, addr, detach) are ignored, and a test step never\n  recurses into fixture discovery.\n\nSUPPORTED LANGUAGES\n    bash, sh, shell  bash -c \u003ccontent\u003e\n    python, py, python3  python -c \u003ccontent\u003e\n    typescript, ts  ts-node -e \u003ccontent\u003e\n    javascript, js  node -e \u003ccontent\u003e\n    pwsh, powershell  pwsh -Command \u003ccontent\u003e\n    go  go \u003ccontent\u003e\n    test, lint (or yaml test/yaml lint)  Run the test / lint engine (see FORMAT 4)\n\n  Non-executable labels (parsed as config): yaml, frontmatter, json\n\nINLINE CODE FENCE ATTRIBUTES\n  Attributes on the opening fence override YAML block values:\n\n    ```bash exitCode=1 timeout=30\n    exit 1\n    ```\n\n  Supported: exitCode=N (integer), timeout=N (seconds).\n\nVALIDATION SHORTHAND\n  Bullet lists after a code block define validations (joined with \u0026\u0026):\n\n    cel: \u003cexpr\u003e  Raw CEL expression\n    contains: \u003ctext\u003e  stdout.contains(\"\u003ctext\u003e\")\n    regex: \u003cpattern\u003e  stdout.matches(\"\u003cpattern\u003e\")\n    not: contains: \u003ctext\u003e  !stdout.contains(\"\u003ctext\u003e\")\n    not: \u003cexpr\u003e  !(\u003cexpr\u003e)\n\n\nCEL VALIDATION\n  Assertions must evaluate to true. Use CEL for if, wait, and retry predicates.\n  A {$cel: \"...\"} config value keeps the expression's result type.\n\n  Typed step scope\n    outputs, env, steps  Current step outputs, fixture environment, and earlier outputs by id\n    Current outputs and identifier-safe step ids also bind at the top level.\n    For other ids, use steps['read-orders'].rowCount.\n\n  Command variables\n    stdout  string    Process stdout\n    output  string    Alias for process stdout\n    stderr  string    Process stderr\n    exitCode  int       Process exit code\n    json  any       Auto-parsed JSON (when stdout starts with { or [)\n    name  string    Test name\n    sourceDir  string    Directory containing the fixture file\n    expectations  object    Expected values and custom table properties\n    workDir  string    Working directory\n    executablePath  string    Path to the gavel binary\n\n  Auto-injected variables (use as $VAR or {{.VAR}})\n    GIT_ROOT_DIR  string    Nearest parent with .git\n    GO_ROOT_DIR  string    Nearest parent with go.mod\n    ROOT_DIR  string    GIT_ROOT_DIR \u003e GO_ROOT_DIR \u003e workDir\n    CWD  string    Resolved working directory\n    GOOS  string    Go runtime OS (linux, darwin, ...)\n    GOARCH  string    Go runtime arch (amd64, arm64, ...)\n    GOPATH  string    Go workspace path\n\n  ANSI detection\n    ansi.has_color  bool   Output contains ANSI color codes\n    ansi.has_any  bool   Output contains any ANSI escape sequences\n    ansi.has_updates  bool   Output contains cursor movement codes\n\n    ansi.has_cursor_hide  bool   Output hides the cursor\n    ansi.has_cursor_show  bool   Output shows the cursor\n    ansi.has_reset  bool   Output contains an SGR reset\n    ansi.alt_screen  bool   Output switches the alternate screen buffer\n    ansi.stray_controls  bool   Output contains unexpected control bytes\n    ansi.final_text  string Final settled terminal text\n    ansi.duplicate_lines  list   Duplicate settled terminal lines\n    ansi.has_duplicates  bool   Duplicate settled terminal lines were found\n\n  File expansion variables\n    file  string    Relative path to matched file\n    filename  string    Filename without extension\n    dir  string    Directory containing the file\n    absfile  string    Absolute file path\n    absdir  string    Absolute directory\n    basename  string    Full filename with extension\n    ext  string    File extension\n\n  Temp file variables\n  (when temp_files configured)\n    \u003cname\u003e.path  string    Path to temp file\n    \u003cname\u003e.content  string    File content\n    \u003cname\u003e.ext  string    File extension\n    \u003cname\u003e.detected  string    Detected type (text, json, xml, yaml)\n    \u003cname\u003e.json  any       Parsed JSON (if content is JSON)\n\n  Built-in CEL functions\n    string.contains(s)  startsWith(s)  endsWith(s)  matches(regex)\n    has(obj.key)  size(list)  int(value)  string(value)  duration(s)\n    list.all(x, pred)  list.exists(x, pred)  list.exists_one(x, pred)\n    list.filter(x, pred)  list.map(x, expr)\n  ANSI functions\n    has_color(s)  has_ansi(s)  has_cursor_updates(s)  has_alt_screen(s)\n  Extended gomplate functions\n    stdout.JSON()  stdout.JSONArray()  YAML(stdout)  YAMLArray(stdout)\n    stdout.findAll(regex)  list.sortBy(x, key)  math.Abs(n)\n\nTEMPLATE VARIABLES\n  The exec, daemon, build, args, and cwd fields support shell-style $VAR and Go template syntax:\n\n    exec: $executablePath\n    daemon: go run ./server --port {{.port}}\n    args: [--file, \"$file\"]\n    build: go build -o $workDir/myapp\n    cwd: $GIT_ROOT_DIR/testdata\n    port  Free TCP port available to daemon commands and fixture templates\n\n\nFILE EXPANSION\n  Set files in front-matter to replicate each test per matching file:\n\n  ---\n  files: \"**/*.go\"\n  exec: golint\n  args: [\"{{.file}}\"]\n  ---\n\nSETUP\n  setup: declares the environment a file's tests need — dotenv files, environment\n  variables, cloud/Kubernetes connections, and a git checkout or worktree to run in.\n\n  It is a top-level fixture setting (Markdown frontmatter or YAML/JSON document),\n  prepared once, shared by every test or step in the file, and torn down after the\n  last one finishes. A per-test setup: is an error. The worktree is shared within the file.\n\n  Example\n  ---\n  setup:\n    dotenv: [.env.test]\n    envVars:\n      - name: LOG_LEVEL\n        value: debug\n    checkout:\n      mode: local          # none | local | remote\n      worktree:\n        mode: new          # none | new | existing\n        base: HEAD         # commit-ish to branch from\n        uncommitted: clone # clone | skip — staged + unstaged + untracked\n        ignored: clone     # clone | skip — gitignored content\n        keep: false\n    connections:\n      aws: {connection: \"connection://aws/sandbox\", region: us-east-1}\n  build: go build -o ./bin/app\n  exec: ./bin/app\n  ---\n\n  Options\n    cwd  Where the file's commands run (default: the markdown file's directory)\n    baseDir  Where clones and worktrees land (default: a per-file dir under the user cache)\n    dotenv  Dotenv files to load, resolved relative to the markdown file\n    envVars  Explicit name/value (or valueFrom) environment entries\n    checkout  Git checkout: mode none|local|remote, url, ref, path, connection, since\n    checkout.worktree  Disposable worktree: mode none|new|existing, base, uncommitted, ignored, prefix, keep\n    connections  Named cloud/Kubernetes connections; connection:// refs need a database\n\n  Guarantees\n    * The source repository is never mutated — nothing is stashed, moved, or restored.\n    * Ordering is setup → build → daemon → tests → daemon stop → setup cleanup, so\n      build: compiles the same tree the tests exercise.\n    * worktree.uncommitted defaults to clone only when base is HEAD; branching\n      elsewhere degrades it to skip with a warning, because uncommitted work is a diff\n      against your HEAD. worktree.ignored defaults to clone so node_modules, .env and\n      build caches come along; set ignored: skip when that tree is large.\n    * $SETUP_DIR (template var and child env var) is the prepared directory, and\n      GIT_ROOT_DIR/ROOT_DIR are re-rooted onto it. {{.setup}} carries commit,\n      worktree, path and dirtyFiles.\n    * Golden @file expectations still resolve next to the markdown, never inside the\n      worktree — the commands move, their expectations do not.\n    * Environment precedence, highest first: fixture env: \u003e setup env \u003e injected roots \u003e\n      the inherited process environment. Setup env is additive, not hermetic.\n\nTRACES\n  traces: arms commons-db trace kinds around a fixture and keeps their records in the\n  run's store, .gavel/traces/\u003crun\u003e (the newest 20 runs are kept). Each kind's summary of the\n  fixture's window is the CEL root named by the kind. Nothing starts unless a fixture asks.\n\n  Surfaces\n  traces: http_proxy                  # one kind, default params, test scope\n  traces: [http_proxy, terminal]      # several\n  traces: []                          # opt out of a file-level or --traces default\n  traces:                             # full form\n    - kind: http_proxy\n      params: {mode: mitm, hosts: [\"*.github.com\"]}\n      scope: test                     # test (default) | file | run\n      require: count \u003e 0              # CEL over the summary; false fails a passing fixture\n\n  Also settable per test (command-block YAML, a Traces table column with the compact form or\n  none, a fixture document or one of its steps) and run-wide with --traces. A per-test value\n  replaces the file's outright. An unknown kind or params the kind refuses fail the parse.\n\n  Kinds\n    http_proxy  Recording proxy every child is pointed at (HTTP(S)_PROXY, CA trust vars under mitm)\n    pg_proxy  Postgres wire proxy in front of dsn (DATABASE_URL, PG* rewritten for children)\n    terminal  Runs the command under a PTY and records it; exports as an asciinema cast\n    http  gavel's own outbound HTTP (feature gavel)\n    sql_statements  gavel's own SQL (connections: [self])\n    process_tree, process_samples  Processes under a root and their CPU/memory\n\n  Scopes\n    * test starts a capture around the fixture; its window is the whole stream.\n    * file and run share one capture across the file or run; each fixture's window is\n      marked before and after it, so overlapping rows of one file see each other's records.\n    * Every process a fixture starts — exec, services, browser — inherits the exports; a\n      variable the setup, front matter or a step sets itself wins.\n\n  Asserting\n  cel: http_proxy.entries == 2 \u0026\u0026 http_proxy.errors == 0\n  cel: http_proxy.requests.filter(r, r.host == \"api.github.com\").size() == 2\n  cel: terminal.exit_code == 0 \u0026\u0026 terminal.duplicates.size() == 0\n  cel: pg_proxy.by_op[\"INSERT\"] == 1 \u0026\u0026 pg_proxy.errors == 0\n\n  A trace's root exists only when it was armed; its result (kind, stream, window, count,\n  summary) rides on the fixture result under traces.\n\n  The store also holds kinds gavel fills itself, which a fixture does not arm: stacks\n  (goroutine/native stack dumps) and goprof (the goProfiles: a command wrote under --profile,\n  listed with the fixture's traces but not a CEL root).\n\nPROFILING AND BENCHMARKS\n  --profile\n  Reads the fixture process tree's CPU, memory and disk I/O from the run's process_tree and\n  process_samples: each step's peaks over its own time, its disk I/O as the delta of the counters.\n  It also hands each command the destinations its goProfiles: declare and ingests what it wrote:\n\n  goProfiles:\n    cpu:\n      file: cpu.pprof                # or directory: — every file written under it\n      env: CPU_PROFILE               # and/or args: [\"-cpuprofile={{.path}}\"]\n\n    * Paths are relative to a per-fixture dir under .gavel/profiles/fixtures/.\n    * The name (cpu, heap, allocs, mutex, block, goroutine) says which profile it is; any\n      other name is read from the profile's sample types. A file not written is logged and skipped;\n      one that is not a Go pprof profile fails the fixture.\n    * Each file is one goprof window; download it as pprof (.pb.gz) for go tool pprof.\n    * SQL_PROFILE_FILE (also set by any --max-sql-* limit) is passed to every command for\n      commons-db's GORM SQL logger to write one JSON line per statement.\n\n  --benchmark\n  Records each fixture's and prerequisite's (setup, build, daemon) duration, with its profile and\n  SQL totals, into .gavel/benchmarks/fixtures/run-\u003ctimestamp\u003e.json. Pass a saved report as\n  --baseline to compare against it. Limits fail individual fixtures:\n\n    --max-time  Duration\n    --max-memory  Peak RSS byte size (512MiB)\n    --max-io-read, --max-io-write  Observed disk byte sizes\n    --max-sql-time, --max-sql-query  Total SQL time, slowest statement\n    --max-sql-queries, --max-slow-sql  Statement counts (zero allowed)\n    --max-deviation-pct  Regression vs --baseline: time, peak RSS, disk I/O, SQL\n\n\nCWD RESOLUTION\n  Working directory is resolved with the following priority:\n\n    1. Test-level CWD (per-test frontmatter or table column)\n    2. File-level CWD (YAML front-matter at top of file)\n    3. Prepared setup (the checkout or worktree from setup:)\n    4. SourceDir (directory containing the fixture file)\n    5. --cwd flag or current working directory\n\n  Relative CWD paths are resolved from the prepared setup when the file declared one,\n  otherwise from SourceDir.\n\nEXECUTION\n  Typed steps run in order. Markdown tests can run in parallel.\n  Gavel uses a 2-minute default timeout per test\n  and 5-minute timeout for the build step. Each file's setup: is prepared\n  first, so the build command — which runs once before any tests —\n  compiles inside the prepared tree. A daemon command, when configured,\n  starts after build, waits for its free port to accept connections, and\n  is stopped after all fixtures finish; setups are torn down last.\n\nOUTPUT OPTIONS\n    -v  Show passed fixture results\n    -vv  Also show executed commands\n    -vvv  Also show CEL variables and stdout/stderr by default\n    --show-passed  Show passed fixture results without increasing log verbosity\n    --show-stdout  When to show stdout: Never, OnFailure, Always\n    --show-stderr  When to show stderr: Never, OnFailure, Always\n    --update-golden  Rewrite mismatched @file stdout/stderr expectations\n\n\nEXAMPLES\n  gavel fixtures tests.md                  # Run a single fixture file\n  gavel fixtures 'fixtures/**/*.fixture.yaml'  # Run with a quoted glob\n  gavel fixtures -v tests.md               # Show passed fixtures\n  gavel fixtures -vv tests.md              # Also show commands\n  gavel fixtures -vvv tests.md             # Also show stdout/stderr\n  gavel fixtures --benchmark tests.md  # Save and show stage durations\n  gavel fixtures --benchmark --baseline .gavel/benchmarks/fixtures/run-...json tests.md\n  gavel fixtures --benchmark --max-time 2s --max-memory 512MiB tests.md\n  gavel fixtures --benchmark --baseline base.json --max-deviation-pct 15 tests.md\n  gavel fixtures --profile --ui tests.md  # Process metrics and declared Go pprof files\n  gavel fixtures --traces http_proxy tests.md  # Record every HTTP exchange; assert http_proxy.*\n  gavel fixtures --no-progress tests.md    # Disable progress display\n  gavel fixtures outline tests.md          # Parse and outline without running fixtures\n  gavel fixtures --schema                  # Print the fixture schema bundle and exit\nCommand flags\n  --addr string  Interface to bind the fixture UI HTTP server (default 0.0.0.0)\n  --auto-stop duration  With --ui --detach, hard deadline for the detached UI server (default 0s)\n  --baseline string  Compare benchmark metrics with a saved fixture benchmark JSON report (see --max-deviation-pct)\n  --benchmark  Record and show fixture and prerequisite durations in .gavel/benchmarks/fixtures/run-\u003ctimestamp\u003e.json\n  --detach  With --ui, keep serving the completed fixture run in a detached process\n  --dev  With --ui, serve the UI from the testrunner/ui Vite dev server, with clicky-ui from the sibling checkout's source (requires a source checkout)\n  --facet-runtime string  Page runtime for every form page and facet runtime-mode step, over each step's runtime: (clicky-ui, facet, facet@\u003cversion\u003e or a runtime folder)\n  --from-run string  The run --from-step reuses: a saved run id (run-…) or a snapshot file such as .gavel/running.json (default the newest saved run of the file)\n  --from-step string  Rerun one fixture file from this step id, reusing what the earlier steps left in --from-run instead of running them\n  -h, --help  help for fixtures\n  --idle-timeout duration  With --ui --detach, stop serving after this long without HTTP requests (default 0s)\n  --max-deviation-pct float64  Fail fixtures whose measured metrics regress beyond this percentage from --baseline (default 0)\n  --max-io-read string  Fail fixtures exceeding this observed disk read byte size\n  --max-io-write string  Fail fixtures exceeding this observed disk write byte size\n  --max-memory string  Fail fixtures exceeding this peak RSS byte size (for example 512MiB)\n  --max-slow-sql int  Fail fixtures exceeding this slow SQL statement count (default 0)\n  --max-sql-queries int  Fail fixtures exceeding this SQL statement count (default 0)\n  --max-sql-query duration  Fail fixtures exceeding this longest SQL query duration (default 0s)\n  --max-sql-time duration  Fail fixtures exceeding this total SQL duration (default 0s)\n  --max-time duration  Fail fixtures taking longer than this duration (default 0s)\n  --param stringArray  Supply a value for the fixture's params: form as key=value (repeatable; typed by the params schema) (default [])\n  --params string  Supply the fixture's params: form from a YAML or JSON file; --param values override it\n  --profile  Record the fixture process tree's CPU, memory and disk I/O, and ingest declared goProfiles pprof files into the run's goprof trace\n  --records string  Record query steps' rows into the named record store .gavel/records/\u003cname\u003e, over each fixture's records:, so a re-run reopens it (default each run's own store)\n  --schema  Print the YAML/JSON document and Markdown frontmatter and fence schema bundle and exit\n  --show-passed  Show passed fixture results in output\n  --show-stderr string  When to show stderr: Never, OnFailure, Always (default OnFailure)\n  --show-stdout string  When to show stdout: Never, OnFailure, Always (default OnFailure)\n  --traces string  Trace kinds armed, test-scoped with default params, for fixtures that declare no `traces:` of their own: http_proxy, pg_proxy, terminal, http, sql_statements, process_tree, process_samples (comma-separated)\n  --ui  Launch a browser with the live fixture execution tree\n  --update-golden  Rewrite @file stdout/stderr expectations with actual output instead of failing on mismatch\n\nUse gavel --help to show arguments available to all commands."
   },
   "schemaVersion": 1,
   "source": "gavel fixtures --schema"

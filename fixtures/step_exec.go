@@ -131,16 +131,28 @@ func runKindUntimed(ctx context.Context, kind Kind, step *StepContext) FixtureRe
 			return recordSkipped(skippedByIf(step), step, "if: "+spec.If)
 		}
 	}
+	remote, err := placeStep(ctx, kind, step)
+	if err != nil {
+		return stepError(step, err)
+	}
+	if remote != "" {
+		return runRemoteStep(ctx, kind, step, remote)
+	}
 	if spec.Foreach != "" {
 		return runForeach(ctx, kind, step)
 	}
 	if err := renderStepConfig(kind, step); err != nil {
 		return stepError(step, err)
 	}
+	resolved := step.resolveSource(ctx)
+	var result FixtureResult
 	if spec.Background {
-		return startBackground(ctx, kind, step)
+		result = startBackground(ctx, kind, step)
+	} else {
+		result = executeStep(ctx, kind, step)
 	}
-	return executeStep(ctx, kind, step)
+	result.ResolvedSource = resolved
+	return result
 }
 
 // renderStepConfig renders the step's config (templates and {$cel:} values)
@@ -449,6 +461,10 @@ func startBackground(ctx context.Context, kind Kind, step *StepContext) FixtureR
 	if !ok {
 		return stepError(step, fmt.Errorf("kind %q cannot run in the background: it does not implement Start", kind.Name()))
 	}
+	policy, err := effectiveWait(kind, step.Spec)
+	if err != nil {
+		return stepError(step, err)
+	}
 	step.evidence = newStepEvidence(ctx, step.Opts.Progress)
 	handle, err := background.Start(ctx, step)
 	if err != nil {
@@ -458,7 +474,15 @@ func startBackground(ctx context.Context, kind Kind, step *StepContext) FixtureR
 		return stepError(step, fmt.Errorf("background step %s started after fixture teardown: %s", stepLabel(step), stopped.Error))
 	}
 	result := normalizeResult(FixtureResult{Status: task.StatusPASS}, step)
-	stampStepMetadata(&result, step.Spec, nil, map[string]ExportRecord{}, nil, nil)
+	// A wait holds the step until the running work is ready; teardown stops
+	// it whatever the wait concluded.
+	var waited *WaitReport
+	if policy != nil {
+		report, _ := waitOn(ctx, kind.(Observer), step, handle, *policy)
+		waited = &report
+		result = applyWait(result, report)
+	}
+	stampStepMetadata(&result, step.Spec, nil, map[string]ExportRecord{}, waited, nil)
 	return result
 }
 

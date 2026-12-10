@@ -21,6 +21,7 @@ import (
 	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/internal/yamldiag"
 	"github.com/flanksource/gavel/processruntime"
+	"github.com/flanksource/gavel/remote/targetapi"
 	"github.com/flanksource/gavel/traces"
 )
 
@@ -91,6 +92,8 @@ type RunnerOptions struct {
 	FacetRuntime string
 	// PageExporter serves `kind: facet` runtime-mode exports (RunOptions.PageExporter).
 	PageExporter PageExporter `json:"-" yaml:"-"`
+	// Targets resolves the steps' runsOn targets (RunOptions.Targets).
+	Targets targetapi.Resolver `json:"-" yaml:"-"`
 }
 
 // Runner manages fixture test execution using typed tasks
@@ -122,7 +125,10 @@ type Runner struct {
 	resultMu         sync.Mutex
 	benchmark        *BenchmarkReport
 	workerSnapshot   *ExecutionSnapshot
-	baseline         *BenchmarkReport
+	// workerHooks receive the remote step events (`started`, `output`) of
+	// the worker this runner carries; nil refuses them.
+	workerHooks *workerHooks
+	baseline    *BenchmarkReport
 	// backstopGrace is how long a fixture task's deadline outlasts a declared
 	// timeout (declaredTimeoutGrace outside tests).
 	backstopGrace time.Duration
@@ -216,7 +222,7 @@ func NewRunner(opts RunnerOptions) (*Runner, error) {
 
 // Run executes the fixture tests and returns the result tree.
 // The caller is responsible for formatting/printing the output.
-func (r *Runner) Run() (*FixtureNode, error) {
+func (r *Runner) Run() (_ *FixtureNode, runErr error) {
 	if r.options.ProcessRuntime.Isolated() && !r.options.worker {
 		return r.runIsolated()
 	}
@@ -226,6 +232,7 @@ func (r *Runner) Run() (*FixtureNode, error) {
 		return nil, err
 	}
 	r.progress = newExecutionTracker(r.tree, r.options.WorkDir, r.executionSteps(), r.options.ProgressSink)
+	defer func() { runErr = errors.Join(runErr, r.progress.closeLive(context.Background())) }()
 	if err := r.progress.Publish(context.Background()); err != nil {
 		return nil, fmt.Errorf("publish queued fixture progress: %w", err)
 	}
@@ -657,6 +664,7 @@ func (r *Runner) executeFixture(ctx flanksourceContext.Context, fixture FixtureT
 		RecordsRun:     r.recordsRun,
 		FacetRuntime:   r.options.FacetRuntime,
 		PageExporter:   r.options.PageExporter,
+		Targets:        r.options.Targets,
 		ExtraArgs: map[string]interface{}{
 			"flanksource_context": ctx,
 		},

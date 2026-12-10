@@ -78,6 +78,8 @@ func init() {
 	doctorCmd.Short, doctorCmd.Example = "Check that runners can run this checkout's test frameworks and linters", remoteDoctorExample
 	rm := clicky.AddNamedCommandWithContext("rm", remoteCmd, RemoteRemoveOptions{}, runRemoteRemove)
 	rm.Short, rm.Example = "Remove a runner, optionally uninstalling its service", remoteRemoveExample
+	remoteCmd.AddCommand(newRemoteTargetCommand())
+	rootCmd.AddCommand(newRemoteTargetRSHCommand(), newRemoteTargetGlobCommand())
 	// Colours help on a terminal and strips the styled Long text otherwise; subcommands inherit it.
 	clicky.SetColoredHelp(remoteCmd, clicky.DefaultHelpTheme())
 }

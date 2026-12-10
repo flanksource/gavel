@@ -16,13 +16,10 @@ var _ = Describe("RemoteConfig.ResolveEnv", func() {
 		return out
 	}
 	lookup := func(name string) (string, bool) { value, ok := clientEnv[name]; return value, ok }
-	config := func(global, own RemoteEnv) RemoteConfig {
-		return RemoteConfig{Env: global, Runners: map[string]RemoteRunner{runner: {URL: "ssh://builder.lan/acme/app", Env: own}}}
-	}
 
 	DescribeTable("resolves forwarded and set variables",
 		func(global, own RemoteEnv, want map[string]string) {
-			Expect(config(global, own).ResolveEnv(runner, lookup, environ())).To(Equal(want))
+			Expect(RemoteConfig{Env: global}.ResolveEnv("remote runner "+runner, own, lookup, environ())).To(Equal(want))
 		},
 		Entry("nothing configured", RemoteEnv{}, RemoteEnv{}, map[string]string(nil)),
 		Entry("global and runner forwards are unioned",
@@ -40,7 +37,7 @@ var _ = Describe("RemoteConfig.ResolveEnv", func() {
 
 	DescribeTable("refuses an ambiguous or unsafe environment",
 		func(global, own RemoteEnv, wantErr string) {
-			_, err := config(global, own).ResolveEnv(runner, lookup, environ())
+			_, err := RemoteConfig{Env: global}.ResolveEnv("remote runner "+runner, own, lookup, environ())
 			Expect(err).To(MatchError(ContainSubstring(wantErr)))
 		},
 		Entry("an unset exact name", RemoteEnv{Forward: []string{"MISSING_TOKEN"}}, RemoteEnv{}, "MISSING_TOKEN is not set"),
@@ -54,14 +51,14 @@ var _ = Describe("RemoteConfig.ResolveEnv", func() {
 	)
 
 	It("skips reserved variables a glob matches", func() {
-		env, err := config(RemoteEnv{Forward: []string{"P*"}}, RemoteEnv{}).ResolveEnv(runner, lookup, environ())
+		env, err := RemoteConfig{Env: RemoteEnv{Forward: []string{"P*"}}}.ResolveEnv("remote runner "+runner, RemoteEnv{}, lookup, environ())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(env).To(BeNil())
 	})
 
-	It("fails for an unknown runner", func() {
-		_, err := config(RemoteEnv{}, RemoteEnv{}).ResolveEnv("missing", lookup, environ())
-		Expect(err).To(MatchError(ContainSubstring(`remote runner "missing" is not configured`)))
+	It("names the runner or target in its errors", func() {
+		_, err := RemoteConfig{}.ResolveEnv("remote target linux", RemoteEnv{Forward: []string{"MISSING_TOKEN"}}, lookup, environ())
+		Expect(err).To(MatchError("remote target linux env.forward: MISSING_TOKEN is not set in this environment"))
 	})
 
 	It("appends forwards and merges set values by key across layers", func() {

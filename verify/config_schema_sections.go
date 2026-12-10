@@ -526,10 +526,48 @@ func remoteSchema() map[string]any {
 			"linters (list<string>), os (string), ci (bool) and env (map<string,string>)."),
 	})
 	rule["required"] = []any{"runner"}
-	return object("Offload test frameworks and linters to remote `gavel ssh serve` runners.", map[string]any{
+	return object("Offload test frameworks and linters to remote `gavel ssh serve` runners, and run fixture steps on remote targets.", map[string]any{
 		"runners": mapObject("Runners by name. A later layer naming a runner replaces it wholesale.", runner),
 		"rules":   arrayOf("Offload rules, appended across layers in layer order.", rule),
-		"env":     remoteEnvSchema("Environment for every runner's offloaded jobs."),
+		"env":     remoteEnvSchema("Environment for every runner's offloaded jobs and every target's steps."),
+		"targets": mapObject("Long-lived docker containers or kubernetes pods that fixture steps run on with "+
+			"`runsOn: <name>`. A later layer naming a target replaces it wholesale.", remoteTargetSchema()),
+	})
+}
+
+func remoteTargetSchema() map[string]any {
+	docker := object("Run the target as a docker or podman container.", map[string]any{
+		"image":   stringProp("Container image. Its entrypoint is replaced with `sleep infinity`."),
+		"binary":  map[string]any{"type": "string", "enum": []any{"docker", "podman"}, "default": "docker", "description": "Container CLI."},
+		"network": stringProp("Network the container joins (docker run --network)."),
+		"volumes": stringArray("Volume mounts (docker run -v)."),
+	})
+	docker["required"] = []any{"image"}
+	kubernetes := object("Run the target as a bare kubernetes pod.", map[string]any{
+		"connection":     stringProp("connection:// ref to a kubernetes connection. Defaults to the local kubeconfig."),
+		"context":        stringProp("Context of the local kubeconfig. Defaults to its current context; cannot be set with connection."),
+		"namespace":      stringProp("Pod namespace. Defaults to the kubeconfig context's namespace."),
+		"image":          stringProp("Container image. Its command is replaced with `sleep infinity`."),
+		"serviceAccount": stringProp("Service account the pod runs as."),
+		"resources": object("CPU and memory requested, and used as limits.", map[string]any{
+			"cpu":    stringProp("CPU quantity, e.g. \"2\" or \"500m\"."),
+			"memory": stringProp("Memory quantity, e.g. \"4Gi\"."),
+		}),
+		"nodeSelector": mapObject("Node labels the pod must schedule on.", map[string]any{"type": "string"}),
+	})
+	kubernetes["required"] = []any{"image"}
+	sync := object("How the workspace reaches the target and what comes back after each step.", map[string]any{
+		"mode": map[string]any{"type": "string", "enum": []any{"auto", "git", "rsync"}, "default": "auto",
+			"description": "auto uses rsync when both ends have it, else git when the target has git and the workspace is a git repository."},
+		"exclude": stringArray("Extra rsync excludes, on top of .gitignore filtering."),
+		"down":    stringArrayWithDefault("Source-relative paths copied back after each step.", []string{".gavel/"}),
+	})
+	return object("A remote target: set exactly one of docker or kubernetes.", map[string]any{
+		"docker":     docker,
+		"kubernetes": kubernetes,
+		"workdir":    stringWithDefault("Absolute remote root; the workspace syncs to <workdir>/src.", "/workspace"),
+		"sync":       sync,
+		"env":        remoteEnvSchema("Environment for this target's steps, added to remote.env; its set values win."),
 	})
 }
 

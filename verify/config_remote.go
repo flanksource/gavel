@@ -1,13 +1,17 @@
 package verify
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/bmatcuk/doublestar/v4"
 )
 
 // RemoteConfig offloads test frameworks and linters to `gavel ssh serve`
@@ -18,6 +22,164 @@ type RemoteConfig struct {
 	Rules   []RemoteRule            `yaml:"rules,omitempty" json:"rules,omitempty" merge:"append"`
 	// Env is the environment every runner's jobs get, on top of the runner's own.
 	Env RemoteEnv `yaml:"env,omitempty" json:"env,omitempty"`
+	// Targets are long-lived docker containers or kubernetes pods fixture steps
+	// run on. A later layer naming a target replaces it wholesale.
+	Targets map[string]RemoteTarget `yaml:"targets,omitempty" json:"targets,omitempty"`
+}
+
+// Sync modes for RemoteTargetSync.Mode.
+const (
+	SyncAuto  = "auto"
+	SyncGit   = "git"
+	SyncRsync = "rsync"
+)
+
+// RemoteTarget is one long-lived gavel container or pod. Exactly one of Docker
+// or Kubernetes is set.
+type RemoteTarget struct {
+	Docker     *DockerTarget     `yaml:"docker,omitempty" json:"docker,omitempty"`
+	Kubernetes *KubernetesTarget `yaml:"kubernetes,omitempty" json:"kubernetes,omitempty"`
+	// WorkDir is the remote root; the workspace syncs to <workdir>/src.
+	WorkDir string           `yaml:"workdir,omitempty" json:"workdir,omitempty"`
+	Sync    RemoteTargetSync `yaml:"sync,omitempty" json:"sync,omitempty"`
+	// Env is this target's environment, added to remote.env.
+	Env RemoteEnv `yaml:"env,omitempty" json:"env,omitempty"`
+}
+
+// DockerTarget runs the target as a docker or podman container.
+type DockerTarget struct {
+	Image   string   `yaml:"image" json:"image"`
+	Binary  string   `yaml:"binary,omitempty" json:"binary,omitempty"` // docker (default) or podman
+	Network string   `yaml:"network,omitempty" json:"network,omitempty"`
+	Volumes []string `yaml:"volumes,omitempty" json:"volumes,omitempty"`
+}
+
+// KubernetesTarget runs the target as a bare pod.
+type KubernetesTarget struct {
+	// Connection is a connection:// ref to a kubernetes connection; empty uses
+	// the local kubeconfig.
+	Connection string `yaml:"connection,omitempty" json:"connection,omitempty"`
+	// Context is a context of the local kubeconfig; empty is its current
+	// context. It cannot be set together with Connection.
+	Context        string            `yaml:"context,omitempty" json:"context,omitempty"`
+	Namespace      string            `yaml:"namespace,omitempty" json:"namespace,omitempty"`
+	Image          string            `yaml:"image" json:"image"`
+	ServiceAccount string            `yaml:"serviceAccount,omitempty" json:"serviceAccount,omitempty"`
+	Resources      TargetResources   `yaml:"resources,omitempty" json:"resources,omitempty"`
+	NodeSelector   map[string]string `yaml:"nodeSelector,omitempty" json:"nodeSelector,omitempty"`
+}
+
+// TargetResources are a pod's requests, used as its limits too.
+type TargetResources struct {
+	CPU    string `yaml:"cpu,omitempty" json:"cpu,omitempty"`
+	Memory string `yaml:"memory,omitempty" json:"memory,omitempty"`
+}
+
+// RemoteTargetSync chooses how the workspace reaches the target and which
+// paths come back after each step.
+type RemoteTargetSync struct {
+	Mode    string   `yaml:"mode,omitempty" json:"mode,omitempty"`       // auto (default), git or rsync
+	Exclude []string `yaml:"exclude,omitempty" json:"exclude,omitempty"` // rsync only, on top of .gitignore
+	Down    []string `yaml:"down,omitempty" json:"down,omitempty"`       // default [.gavel/]
+}
+
+const defaultTargetRoot = "/workspace"
+
+// Root is the remote root directory.
+func (t RemoteTarget) Root() string {
+	if t.WorkDir == "" {
+		return defaultTargetRoot
+	}
+	return t.WorkDir
+}
+
+// SourceDir is where the workspace syncs to.
+func (t RemoteTarget) SourceDir() string { return path.Join(t.Root(), "src") }
+
+// SyncMode is the configured sync mode, auto when unset.
+func (t RemoteTarget) SyncMode() string {
+	if t.Sync.Mode == "" {
+		return SyncAuto
+	}
+	return t.Sync.Mode
+}
+
+// DownPaths are the source-relative paths pulled back after each step:
+// .gavel/ when sync.down is unset, nothing when it is an explicit [].
+func (t RemoteTarget) DownPaths() []string {
+	if t.Sync.Down == nil {
+		return []string{".gavel/"}
+	}
+	return t.Sync.Down
+}
+
+// Validate refuses a target gavel cannot start or sync.
+func (t RemoteTarget) Validate() error {
+	if (t.Docker == nil) == (t.Kubernetes == nil) {
+		return errors.New("set exactly one of docker or kubernetes")
+	}
+	if err := t.validateRuntime(); err != nil {
+		return err
+	}
+	if !slices.Contains([]string{SyncAuto, SyncGit, SyncRsync}, t.SyncMode()) {
+		return fmt.Errorf("sync.mode %q: want auto, git or rsync", t.Sync.Mode)
+	}
+	if !path.IsAbs(t.Root()) {
+		return fmt.Errorf("workdir %q must be an absolute path", t.WorkDir)
+	}
+	for _, down := range t.Sync.Down {
+		if err := ValidateDownPattern(down); err != nil {
+			return err
+		}
+	}
+	for name := range t.Env.Set {
+		if err := ValidateRemoteEnvName(name); err != nil {
+			return fmt.Errorf("env.set: %w", err)
+		}
+	}
+	return nil
+}
+
+func (t RemoteTarget) validateRuntime() error {
+	if t.Docker != nil {
+		if t.Docker.Image == "" {
+			return errors.New("docker.image is required")
+		}
+		if !slices.Contains([]string{"", "docker", "podman"}, t.Docker.Binary) {
+			return fmt.Errorf("docker.binary %q: want docker or podman", t.Docker.Binary)
+		}
+		return nil
+	}
+	if t.Kubernetes.Image == "" {
+		return errors.New("kubernetes.image is required")
+	}
+	if t.Kubernetes.Context != "" && t.Kubernetes.Connection != "" {
+		return errors.New("kubernetes: set one of context and connection, not both")
+	}
+	return nil
+}
+
+// ValidateDownPattern refuses a sync.down entry that is not a path or
+// doublestar glob inside the source directory.
+func ValidateDownPattern(down string) error {
+	if clean := path.Clean(down); down == "" || path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") {
+		return fmt.Errorf("sync.down %q must be a path inside the source directory", down)
+	}
+	if !doublestar.ValidatePattern(down) {
+		return fmt.Errorf("sync.down %q is not a valid glob", down)
+	}
+	return nil
+}
+
+var targetNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+
+// ValidateTargetName refuses a target name that cannot name a container or
+// pod: lowercase letters, digits and '-', at most 50 characters.
+func ValidateTargetName(name string) error {
+	if !targetNamePattern.MatchString(name) || len(name) > 50 {
+		return fmt.Errorf("remote target %q: a name is lowercase letters, digits and '-', at most 50 characters", name)
+	}
+	return nil
 }
 
 // RemoteRunner is one `gavel ssh serve` endpoint.
@@ -42,31 +204,28 @@ type RemoteEnv struct {
 	Set map[string]string `yaml:"set,omitempty" json:"set,omitempty"`
 }
 
-// ResolveEnv is the environment runner's jobs get: remote.env and the runner's
-// env, the runner's set values winning. lookup and environ read the client's
-// environment (os.LookupEnv and os.Environ).
-func (c RemoteConfig) ResolveEnv(runner string, lookup func(string) (string, bool), environ []string) (map[string]string, error) {
-	config, ok := c.Runners[runner]
-	if !ok {
-		return nil, fmt.Errorf("remote runner %q is not configured", runner)
-	}
+// ResolveEnv is the environment a runner's jobs or a target's steps get:
+// remote.env and own, own's set values winning. scope names the runner or
+// target in errors ("remote runner builder"). lookup and environ read the
+// client's environment (os.LookupEnv and os.Environ).
+func (c RemoteConfig) ResolveEnv(scope string, own RemoteEnv, lookup func(string) (string, bool), environ []string) (map[string]string, error) {
 	env := map[string]string{}
-	for _, pattern := range append(slices.Clone(c.Env.Forward), config.Env.Forward...) {
+	for _, pattern := range append(slices.Clone(c.Env.Forward), own.Forward...) {
 		if err := forwardEnv(env, pattern, lookup, environ); err != nil {
-			return nil, fmt.Errorf("remote runner %s env.forward: %w", runner, err)
+			return nil, fmt.Errorf("%s env.forward: %w", scope, err)
 		}
 	}
 	set := maps.Clone(c.Env.Set)
 	if set == nil {
 		set = map[string]string{}
 	}
-	maps.Copy(set, config.Env.Set)
+	maps.Copy(set, own.Set)
 	for name, value := range set {
 		if err := ValidateRemoteEnvName(name); err != nil {
-			return nil, fmt.Errorf("remote runner %s env.set: %w", runner, err)
+			return nil, fmt.Errorf("%s env.set: %w", scope, err)
 		}
 		if _, forwarded := env[name]; forwarded {
-			return nil, fmt.Errorf("remote runner %s: %s is both forwarded and set; keep it in one of env.forward or env.set", runner, name)
+			return nil, fmt.Errorf("%s: %s is both forwarded and set; keep it in one of env.forward or env.set", scope, name)
 		}
 		env[name] = value
 	}

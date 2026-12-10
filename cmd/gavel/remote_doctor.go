@@ -56,13 +56,13 @@ func runRemoteDoctor(ctx context.Context, opts RemoteDoctorOptions) (any, error)
 	if gitRoot == "" {
 		return nil, fmt.Errorf("gavel remote doctor runs in a git checkout; %s is not in one", wd)
 	}
-	sha, err := remote.SnapshotCommit(ctx, gitRoot)
+	snapshot, err := remote.SnapshotCommit(ctx, gitRoot)
 	if err != nil {
 		return nil, err
 	}
 	reports := make(doctor.RunnerReports, len(names))
 	for i, name := range names {
-		reports[i] = remoteDoctor(ctx, name, config, gitRoot, remote.DoctorJob{SHA: sha, Fix: opts.Fix, Frameworks: opts.Frameworks, Linters: opts.Linters})
+		reports[i] = remoteDoctor(ctx, name, config, gitRoot, remote.DoctorJob{SHA: snapshot.SHA, Base: &snapshot.Base, Fix: opts.Fix, Frameworks: opts.Frameworks, Linters: opts.Linters})
 	}
 	return reports, reports.Err()
 }
@@ -71,7 +71,7 @@ func remoteDoctor(ctx context.Context, name string, config verify.RemoteConfig, 
 	runner := config.Runners[name]
 	out := doctor.RunnerReport{Runner: name, URL: runner.URL}
 	fmt.Fprintf(os.Stderr, "===== remote doctor: %s =====\n", name)
-	env, err := config.ResolveEnv(name, os.LookupEnv, os.Environ())
+	env, err := config.ResolveEnv("remote runner "+name, runner.Env, os.LookupEnv, os.Environ())
 	if err != nil {
 		out.Error = err.Error()
 		return out

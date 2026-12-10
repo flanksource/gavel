@@ -99,7 +99,7 @@ func planOffload(req offloadRequest) (*remoteOffload, error) {
 	for _, a := range assignments {
 		o.frameworks = append(o.frameworks, a.Frameworks...)
 		o.linters = append(o.linters, a.Linters...)
-		env, err := req.Config.ResolveEnv(a.Runner, os.LookupEnv, os.Environ())
+		env, err := req.Config.ResolveEnv("remote runner "+a.Runner, a.Config.Env, os.LookupEnv, os.Environ())
 		if err != nil {
 			return nil, err
 		}
@@ -175,21 +175,21 @@ func (o *remoteOffload) start(ctx context.Context, ui *testui.Server) error {
 	if o.gitRoot == "" {
 		return errors.New("remote offload needs a git work tree to snapshot; run inside one or pass --no-remote")
 	}
-	sha, err := remote.SnapshotCommit(ctx, o.gitRoot)
+	snapshot, err := remote.SnapshotCommit(ctx, o.gitRoot)
 	if err != nil {
 		return fmt.Errorf("remote offload: %w", err)
 	}
 	o.ctx, o.ui = ctx, ui
 	groups := map[string]clickytask.TypedGroup[remoteJobResult]{}
 	for _, j := range o.jobs {
-		j.job.SHA = sha
+		j.job.SHA, j.job.Base = snapshot.SHA, &snapshot.Base
 		group, ok := groups[j.job.Kind]
 		if !ok {
 			group = clicky.StartGroup[remoteJobResult](remoteTaskGroupName(j.job.Kind))
 			groups[j.job.Kind] = group
 		}
 		j.task = group.Add(j.label(), func(_ commonsContext.Context, t *clickytask.Task) (remoteJobResult, error) {
-			return o.runJob(t, j)
+			return o.runJob(&jobProgress{job: j, task: t, group: group.Group})
 		}, clickytask.WithRetryConfig(clickytask.RetryConfig{Retryable: func(error) bool { return false }}))
 	}
 	go func() {

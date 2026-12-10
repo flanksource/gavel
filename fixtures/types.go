@@ -512,7 +512,21 @@ type FrontMatter struct {
 	// (records.Threshold). File-level only.
 	Records records.Spec `yaml:"records,omitempty" json:"records,omitzero"`
 
+	// RunsOn is the remote target every test of the file runs on (a YAML
+	// document's `runsOn:`); a typed step's own runsOn overrides it.
+	// File-level only.
+	RunsOn string `yaml:"runsOn,omitempty" json:"runsOn,omitempty"`
+
 	Metadata map[string]interface{} `yaml:",inline" json:"metadata,omitempty"`
+}
+
+// EffectiveRunsOn is where the test runs: its typed step's runsOn, else the
+// file's; empty or "local" is the host.
+func (fixture FixtureTest) EffectiveRunsOn() string {
+	if fixture.Step != nil && fixture.Step.RunsOn != "" {
+		return fixture.Step.RunsOn
+	}
+	return fixture.RunsOn
 }
 
 // CleanMetadata removes keys from Metadata that match struct field yaml tags.
@@ -543,6 +557,7 @@ func (f *FrontMatter) CleanMetadata() {
 	delete(f.Metadata, "params")
 	delete(f.Metadata, "connections")
 	delete(f.Metadata, "records")
+	delete(f.Metadata, "runsOn")
 }
 
 // ShouldSkip returns a non-empty reason string if the fixture should be skipped
@@ -646,6 +661,10 @@ type FixtureResult struct {
 	Metadata map[string]interface{} `json:"metadata,omitempty" pretty:"label=Metadata,omitempty"`
 	Start    *time.Time             `json:"start,omitempty" pretty:"label=Start Time,omitempty"`
 	Display  *DisplayOptions        `json:"-"`
+	// ResolvedSource is a typed step's source lines rendered over the
+	// variables its config rendered against; stampSource lands it on the
+	// source snippet.
+	ResolvedSource *ResolvedSource `json:"-"`
 
 	// Children are per-item nodes produced by a runner step (one per test or
 	// lint violation). The runner appends them under the step's tree node so the
@@ -1202,7 +1221,11 @@ func stampSource(node *FixtureNode, result *FixtureResult) {
 	if result.Metadata == nil {
 		result.Metadata = map[string]any{}
 	}
-	result.Metadata["source"] = source.Read()
+	snippet := source.Read()
+	if resolved := result.ResolvedSource; resolved != nil && snippet.Error == "" {
+		snippet.Resolved, snippet.ResolvedError = resolved.Text, resolved.Error
+	}
+	result.Metadata["source"] = snippet
 }
 
 func (f FixtureNode) GetChildren() []api.TreeNode {

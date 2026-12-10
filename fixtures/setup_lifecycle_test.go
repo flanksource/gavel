@@ -209,10 +209,11 @@ args: ["-c", "true"]
 	assert.NoDirExists(t, filepath.Join(dir, ".shell"), "commons-db's .shell fallback leaked into the fixture's repo")
 }
 
-// Without a database a `connection://` reference fails deep inside commons-db
-// as a bare "db is not configured" with nothing tying it to a fixture. Name the
-// file and say what is missing.
+// Without a database a `connection://` reference resolves through the
+// fixture directory's .connections catalog; one it does not define fails
+// naming the file, the reference and the ways to provide it.
 func TestPrepareSetupsRejectsConnectionRefWithoutDatabase(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	dir := t.TempDir()
 	runner := newRunnerForFixture(t, dir, `
 ---
@@ -231,7 +232,8 @@ args: ["-c", "true"]
 
 	err := runner.setups.prepare(testContext(), runner.tree.Children)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "needs a database")
+	assert.Contains(t, err.Error(), `connection "connection://kubernetes/sandbox"`)
+	assert.Contains(t, err.Error(), "ship a .connections catalog file")
 	assert.Contains(t, err.Error(), "lifecycle.fixture.md", "the error does not name the offending file")
 }
 

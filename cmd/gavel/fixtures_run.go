@@ -138,6 +138,9 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 			ShowStderr: fixtures.ParseOutputMode(fixturesShowStderr),
 		}, cmd.Flags().Changed("show-stdout"), cmd.Flags().Changed("show-stderr"))),
 	}
+	if runnerOpts.Targets, err = newTargetResolver(); err != nil {
+		return fmt.Errorf("remote targets: %w", err)
+	}
 	pageRuntime, err := pageRuntimeOptions(wd)
 	if err != nil {
 		return err

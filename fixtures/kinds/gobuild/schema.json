@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "go step",
+  "description": "Builds a Go package on the host. With a remote runsOn it cross-compiles for the target's platform and copies the binary into the target's source directory; otherwise it is a plain local go build.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["build", "output"],
+  "properties": {
+    "build": {
+      "description": "The package to build: an import path, or a ./relative path from the step's work dir. go runs from the module root that contains the work dir.",
+      "type": "string",
+      "minLength": 1
+    },
+    "output": {
+      "description": "Where the binary lands, relative to the step's work dir locally, or to the target's source directory with a remote runsOn.",
+      "type": "string",
+      "minLength": 1
+    },
+    "tags": {
+      "description": "Build tags, passed as -tags.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "ldflags": {
+      "description": "Linker flags, passed as -ldflags.",
+      "type": "string"
+    },
+    "env": {
+      "description": "Environment for go build, over the step's environment. With a remote runsOn, GOOS and GOARCH are the target's and CGO_ENABLED defaults to 0; set them here to override.",
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "trimpath": {
+      "description": "Pass -trimpath.",
+      "type": "boolean"
+    }
+  }
+}
