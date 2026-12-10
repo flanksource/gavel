@@ -17,6 +17,7 @@ FROM node:22.23.3-bookworm-slim AS node
 
 FROM python:3.12.15-slim-bookworm
 ARG YQ_VERSION=v4.54.1
+ARG GH_VERSION=2.106.1
 ARG PNPM_VERSION=11.22.0
 ARG CLAUDE_CODE_VERSION=2.1.300
 ARG CODEX_VERSION=0.162.1
@@ -37,6 +38,10 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 RUN arch="$(dpkg --print-architecture)" \
  && curl -fsSL -o /usr/local/bin/yq "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_${arch}" \
  && chmod 0755 /usr/local/bin/yq
+
+RUN arch="$(dpkg --print-architecture)" \
+ && curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${arch}.tar.gz" \
+  | tar -xz -C /usr/local/bin --strip-components=2 "gh_${GH_VERSION}_linux_${arch}/bin/gh"
 
 RUN npm install -g "pnpm@${PNPM_VERSION}" "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" "tsx@${TSX_VERSION}" \
  && npm cache clean --force
