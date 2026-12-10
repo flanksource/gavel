@@ -73,6 +73,7 @@ func (p *Provider) todoFromIssue(
 	todo.ExecutionState = string(issue.ExecutionState)
 	todo.Provider = todos.ProviderDB
 	todo.ProviderState = string(issue.Status)
+	todo.ArchivedAt = issue.ArchivedAt
 	todo.Visibility = string(issue.Visibility)
 	if issue.CreatedBy != nil {
 		todo.CreatedBy = issue.CreatedBy.String()

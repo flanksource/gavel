@@ -123,6 +123,9 @@ type TODO struct {
 	Provider       string                `json:"provider,omitempty"`
 	Workspace      string                `json:"workspace,omitempty"`
 	ProviderState  string                `json:"provider_state,omitempty"`
+	// ArchivedAt is when the TODO was archived, or nil. An archived TODO keeps
+	// its status; lists hide it unless asked.
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
 	// CreatedBy is the ID of the user who created the TODO; empty in local mode.
 	CreatedBy string `json:"created_by,omitempty"`
 	// Visibility is private (seen only by its creator) or public (seen by the

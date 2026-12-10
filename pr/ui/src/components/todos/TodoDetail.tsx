@@ -81,7 +81,7 @@ export function TodoDetail(props: TodoDetailProps) {
     tagIndex, tagCounts, viewSessionId, viewingHistoricalSession, sessionInProgress,
     awaitingHumanAction, phaseOptions, runningPhaseLabel, changePhaseOptions, patch, comment,
     startEditTitle, startEditBody, saveTitle, saveBody, transferTo, pushToGithub,
-    archiveTodo, archivePrompt, chooseArchiveChildren, cancelArchive,
+    archived, archiveTodo, unarchiveTodo, archivePrompt, chooseArchiveChildren, cancelArchive,
     copyFullId, runPhase, stopRun, runTodo, submitAdvanced,
   } = useTodoDetail(props);
   const reusableBranch = useReusableRunBranch(dir, todo?.ref ?? '', events);
@@ -237,6 +237,8 @@ export function TodoDetail(props: TodoDetailProps) {
               onVerify={() => patch({ status: 'verified' })}
               onToggleClosed={() => patch({ status: closed ? 'pending' : 'completed' })}
               onArchive={archiveTodo}
+              archived={archived}
+              onUnarchive={unarchiveTodo}
               onPushToGithub={pushToGithub}
               cmuxSession={cmuxSession}
             />}
@@ -306,6 +308,8 @@ export function TodoDetail(props: TodoDetailProps) {
                 onVerify={() => patch({ status: 'verified' })}
                 onToggleClosed={() => patch({ status: closed ? 'pending' : 'completed' })}
                 onArchive={archiveTodo}
+                archived={archived}
+                onUnarchive={unarchiveTodo}
                 onPushToGithub={pushToGithub}
                 cmuxSession={cmuxSession}
               />
@@ -362,6 +366,14 @@ export function TodoDetail(props: TodoDetailProps) {
               {copyState === 'error' && <span className="hidden text-red-600 md:block">Copy failed</span>}
             </div>
           </div>
+          {archived && (
+            <div className="mt-2 flex items-center gap-2 rounded border border-border bg-muted/50 px-2 py-1 text-xs text-muted-foreground">
+              <span className="min-w-0 flex-1">Archived. Lists hide this todo; its status is kept.</span>
+              <Button variant="outline" size="sm" className="h-6 px-2 text-xs" disabled={busy} onClick={unarchiveTodo}>
+                Unarchive
+              </Button>
+            </div>
+          )}
           {(error || runError) && <div className="mt-2 text-xs text-red-600">{error || runError}</div>}
         </div>
       </div>

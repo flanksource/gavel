@@ -215,7 +215,8 @@ func testProviderIssueStorage(t *testing.T, f providerIssueStorage) {
 	require.NoError(t, f.targetProvider.Delete(t.Context(), byAlias))
 	stored, err = f.repository.GetIssue(t.Context(), mustUUID(t, byAlias.ID))
 	require.NoError(t, err)
-	assert.Equal(t, native.StatusCancelled, stored.Status, "delete must preserve the issue and history")
+	assert.Equal(t, native.StatusVerified, stored.Status, "delete archives without touching the status")
+	assert.NotNil(t, stored.ArchivedAt, "delete must preserve the issue and history, archived")
 }
 
 func testProviderRunWithoutFixture(t *testing.T, provider *Provider, repository *native.Repository) {

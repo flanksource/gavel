@@ -39,6 +39,8 @@ type EditFlags struct {
 	NoParent bool
 	PRURL    string
 	ClearPR  bool
+	// Unarchive brings an archived TODO back into lists with its status as it was.
+	Unarchive bool
 }
 
 // EditChanges is an edit split by the provider call that applies it. They are
@@ -121,6 +123,11 @@ func BuildEdit(flags EditFlags) (EditChanges, error) {
 		changes.State.Priority = &priority
 	}
 
+	if flags.Unarchive {
+		archived := false
+		changes.Content.Archived = &archived
+	}
+
 	parent := strings.TrimSpace(flags.Parent)
 	if err := ValidateParentFlags(parent, flags.NoParent); err != nil {
 		return changes, err
@@ -130,7 +137,7 @@ func BuildEdit(flags EditFlags) (EditChanges, error) {
 	}
 
 	if changes.Content.IsEmpty() && changes.Plan == nil && changes.Parent == nil && changes.State.Status == nil && changes.State.Priority == nil {
-		return changes, fmt.Errorf("nothing to edit: provide --title, --body, --plan, --verification, --status, --priority, --label, --clear-labels, --parent, --no-parent, --pr, and/or --clear-pr")
+		return changes, fmt.Errorf("nothing to edit: provide --title, --body, --plan, --verification, --status, --priority, --label, --clear-labels, --parent, --no-parent, --pr, --clear-pr, and/or --unarchive")
 	}
 	return changes, nil
 }

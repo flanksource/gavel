@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -97,8 +98,9 @@ func requireTopLevelParent(tx *gorm.DB, org, workspaceID, parentID uuid.UUID) er
 		WorkspaceID   uuid.UUID
 		ParentIssueID *uuid.UUID
 		Status        IssueStatus
+		ArchivedAt    *time.Time
 	}
-	result := tx.Raw(`SELECT workspace_id, parent_issue_id, status FROM todo_issues WHERE id = ? AND `+inOrgWorkspace("workspace_id"), parentID, org).Scan(&parent)
+	result := tx.Raw(`SELECT workspace_id, parent_issue_id, status, archived_at FROM todo_issues WHERE id = ? AND `+inOrgWorkspace("workspace_id"), parentID, org).Scan(&parent)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -117,14 +119,20 @@ func requireTopLevelParent(tx *gorm.DB, org, workspaceID, parentID uuid.UUID) er
 		return fmt.Errorf("%w: issue %s is %s, and a closed issue cannot take children",
 			ErrInvalidParent, parentID, parent.Status)
 	}
+	if parent.ArchivedAt != nil {
+		return fmt.Errorf("%w: issue %s is archived, and an archived issue cannot take children",
+			ErrInvalidParent, parentID)
+	}
 	return nil
 }
 
-// lockIssueForPatch locks an issue for UpdateIssue. Cancelling is how an issue
-// is deleted, and it must not take open children out of sight with it, so that
-// one change is decided under the hierarchy lock.
+// lockIssueForPatch locks an issue for UpdateIssue. Archiving or cancelling an
+// issue hides it, and it must not take open children out of sight with it, so
+// that one change is decided under the hierarchy lock.
 func lockIssueForPatch(tx *gorm.DB, org, issueID uuid.UUID, expectedVersion int64, patch IssuePatch) (*lockedIssue, error) {
-	if patch.Status == nil || *patch.Status != StatusCancelled {
+	archiving := patch.Archived != nil && *patch.Archived
+	cancelling := patch.Status != nil && *patch.Status == StatusCancelled
+	if !archiving && !cancelling {
 		return lockIssue(tx, org, issueID, expectedVersion)
 	}
 	locked, err := lockIssueHierarchy(tx, org, issueID, expectedVersion)
@@ -134,14 +142,15 @@ func lockIssueForPatch(tx *gorm.DB, org, issueID uuid.UUID, expectedVersion int6
 	return locked, requireNoOpenChildren(tx, issueID)
 }
 
-// requireNoOpenChildren refuses to cancel an issue that would take open
-// children out of sight with it. Closed children are left attached. The caller
-// holds the workspace relationship lock, so no child can attach in between.
+// requireNoOpenChildren refuses to archive or cancel an issue that would take
+// open children out of sight with it. Closed and archived children are left
+// attached. The caller holds the workspace relationship lock, so no child can
+// attach in between.
 func requireNoOpenChildren(tx *gorm.DB, issueID uuid.UUID) error {
 	var open int64
 	err := tx.Raw(`
 		SELECT COUNT(*) FROM todo_issues
-		WHERE parent_issue_id = ? AND status NOT IN (?, ?)`, issueID, StatusClosed, StatusCancelled).Scan(&open).Error
+		WHERE parent_issue_id = ? AND status NOT IN (?, ?) AND archived_at IS NULL`, issueID, StatusClosed, StatusCancelled).Scan(&open).Error
 	if err != nil {
 		return err
 	}

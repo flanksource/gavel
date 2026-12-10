@@ -28,6 +28,7 @@ type issueRecord struct {
 	Labels            pq.StringArray `gorm:"type:text[]"`
 	Priority          string
 	Status            string
+	ArchivedAt        *time.Time
 	ExecutionState    string
 	ActivePromptRunID *uuid.UUID
 	SelectedPlanID    *uuid.UUID
@@ -55,6 +56,7 @@ func (r issueRecord) issue() *Issue {
 		Labels:            labels,
 		Priority:          Priority(r.Priority),
 		Status:            IssueStatus(r.Status),
+		ArchivedAt:        r.ArchivedAt,
 		ExecutionState:    ExecutionState(r.ExecutionState),
 		ActivePromptRunID: r.ActivePromptRunID,
 		SelectedPlanID:    r.SelectedPlanID,
@@ -69,7 +71,7 @@ func (r issueRecord) issue() *Issue {
 
 const issueColumns = `
 	issue.id, issue.workspace_id, issue.title, issue.body, issue.verification, issue.pr,
-	issue.labels, issue.priority, issue.status,
+	issue.labels, issue.priority, issue.status, issue.archived_at,
 	COALESCE(runtime.execution_state, 'idle') AS execution_state,
 	issue.active_prompt_run_id, issue.selected_plan_id, issue.parent_issue_id,
 	issue.version, issue.created_at, issue.updated_at, issue.created_by_user_id, issue.visibility,
@@ -349,6 +351,14 @@ func (r *Repository) UpdateIssue(ctx context.Context, id uuid.UUID, expectedVers
 		updates["status"] = *patch.Status
 		payload["status"] = *patch.Status
 	}
+	if patch.Archived != nil {
+		if *patch.Archived {
+			updates["archived_at"] = time.Now().UTC()
+		} else {
+			updates["archived_at"] = nil
+		}
+		payload["archived"] = *patch.Archived
+	}
 	if patch.Visibility != nil {
 		visibility, err := normalizeVisibility(*patch.Visibility)
 		if err != nil {
@@ -424,6 +434,11 @@ func pruneUnchangedIssueUpdates(current *Issue, updates, payload map[string]any)
 		delete(updates, "status")
 		delete(payload, "status")
 	}
+	// Archiving an archived issue keeps its original archive time.
+	if archived, ok := payload["archived"].(bool); ok && archived == (current.ArchivedAt != nil) {
+		delete(updates, "archived_at")
+		delete(payload, "archived")
+	}
 	if value, ok := updates["visibility"].(Visibility); ok && current.Visibility == value {
 		delete(updates, "visibility")
 		delete(payload, "visibility")
@@ -431,7 +446,7 @@ func pruneUnchangedIssueUpdates(current *Issue, updates, payload map[string]any)
 }
 
 // DeleteIssue performs an explicit hard delete. Normal workflow deletion
-// should use StatusCancelled so append-only history remains available.
+// archives the issue instead, so append-only history remains available.
 func (r *Repository) DeleteIssue(ctx context.Context, id uuid.UUID, expectedVersion int64) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if _, err := lockIssue(tx, r.org, id, expectedVersion); err != nil {

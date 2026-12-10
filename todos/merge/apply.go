@@ -109,9 +109,9 @@ func Apply(ctx context.Context, targets []bulk.Target, selection *Selection, pro
 }
 
 // retire records why this TODO is part of the merged one, links it to the
-// survivor, and soft-deletes it. Provider.Delete transitions the issue to
-// cancelled and keeps its history — the TODO is recoverable, its comments and
-// runs intact.
+// survivor, and soft-deletes it. Provider.Delete archives the issue and keeps
+// its status and history — the TODO is recoverable, its comments and runs
+// intact.
 //
 // A merge cannot ask what to do with the TODO's open children, so they follow
 // the work to the survivor, or become top-level TODOs when there is no open one

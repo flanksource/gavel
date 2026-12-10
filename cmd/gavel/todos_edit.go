@@ -27,6 +27,7 @@ type TodosEditOptions struct {
 	Parent       string   `flag:"parent" help:"Make the TODO a child of this TODO (ID or alias)"`
 	NoParent     bool     `flag:"no-parent" help:"Detach the TODO from its parent"`
 	ClearPR      bool     `flag:"clear-pr" help:"Remove the PR link"`
+	Unarchive    bool     `flag:"unarchive" help:"Bring an archived TODO back into lists"`
 	PRURL        string   `flag:"pr" help:"Link this TODO to an existing PR URL"`
 }
 
@@ -89,7 +90,7 @@ func runTodosEdit(opts TodosEditOptions, changed map[string]bool) error {
 
 	flags := ops.EditFlags{
 		Status: opts.Status, Priority: opts.Priority, ClearLabels: opts.ClearLabels,
-		Parent: opts.Parent, NoParent: opts.NoParent, PRURL: opts.PRURL, ClearPR: opts.ClearPR,
+		Parent: opts.Parent, NoParent: opts.NoParent, PRURL: opts.PRURL, ClearPR: opts.ClearPR, Unarchive: opts.Unarchive,
 	}
 	if changed["title"] || opts.Title != "" {
 		flags.Title = &opts.Title

@@ -408,11 +408,14 @@ type EditRequest struct {
 	Metadata   map[string]any
 	PR         **types.PR
 	Visibility *string
+	// Archived false unarchives the TODO. Archiving goes through Archive, which
+	// settles open children first; Edit refuses an archive with open children.
+	Archived *bool
 }
 
 // IsEmpty reports whether the edit would change nothing.
 func (e EditRequest) IsEmpty() bool {
-	return e.Title == nil && e.Body == nil && e.Verification == nil && e.Path == nil && e.Labels == nil && e.PR == nil && e.Visibility == nil && len(e.Metadata) == 0
+	return e.Title == nil && e.Body == nil && e.Verification == nil && e.Path == nil && e.Labels == nil && e.PR == nil && e.Visibility == nil && e.Archived == nil && len(e.Metadata) == 0
 }
 
 func TODOReference(todo *types.TODO) string {
