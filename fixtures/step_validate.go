@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/flanksource/gavel/remote/targetapi"
 )
 
 // stepRefPatterns find `steps.<id>` references in templates and CEL:
@@ -99,6 +101,21 @@ func validateStep(step parsedStep, seen map[string]bool, exporters map[string]st
 			return fmt.Errorf("%s is already exported by step %q; set override: true to replace it", name, prior)
 		}
 		exporters[name] = owner
+	}
+	return nil
+}
+
+// validateRunsOn checks a step's effective runsOn against the run's targets
+// before it is dispatched: a remote runsOn needs a resolver that knows it.
+func validateRunsOn(runsOn string, targets targetapi.Resolver) error {
+	if !targetapi.IsRemote(runsOn) {
+		return nil
+	}
+	if targets == nil {
+		return fmt.Errorf("runsOn: %s needs a remote target, but this run has no remote targets (RunOptions.Targets); declare remote.targets in .gavel.yaml and run through gavel fixtures", runsOn)
+	}
+	if !targets.Has(runsOn) {
+		return fmt.Errorf("runsOn: unknown remote target %q; declare it under remote.targets in .gavel.yaml", runsOn)
 	}
 	return nil
 }

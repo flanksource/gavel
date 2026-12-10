@@ -291,6 +291,101 @@ runner builder runs gavel v1.1.0 (protocol 2); this client is v1.0.0 (protocol 1
 
 If only the versions differ, Gavel logs a warning in the runner's output and runs the job. A runner too old to know `gavel-version` fails the handshake with its `unsupported command` error and the same update hint. Each job also carries the client's protocol, so a runner refuses a job from an older client that skips the handshake with the same kind of message. A runner that rejects the client's key fails with `not authorized`, naming `gavel remote add` and `gavel ssh authorize`; an unreachable runner fails with the connection error instead.
 
+## Remote targets
+
+A remote target is a long-lived docker container or kubernetes pod that fixture steps run on, selected by `runsOn`. Targets are declared under `remote.targets` in `.gavel.yaml`; they are separate from the SSH runners above. Exactly one of `docker` or `kubernetes` is set per target:
+
+```yaml
+# <repo>/.gavel.yaml
+remote:
+  targets:
+    linux:
+      docker:
+        image: golang:1.24
+        binary: docker
+      workdir: /workspace
+      sync:
+        mode: auto
+        exclude: [node_modules/]
+        down: [.gavel/, reports/]
+      env:
+        set:
+          CI: "true"
+    cluster:
+      kubernetes:
+        namespace: gavel-targets
+        image: golang:1.24
+        resources: {cpu: "2", memory: 4Gi}
+```
+
+`docker.binary` is `docker` (the default) or `podman`; `docker` also takes `network` and `volumes`. `kubernetes` takes `connection` (a `connection://` reference) or `context` (a context of the local kubeconfig; both empty use its current context), `namespace`, `serviceAccount`, `resources` (requests, also used as limits) and `nodeSelector`. `workdir` is an absolute path and defaults to `/workspace`; the workspace syncs to `<workdir>/src`. `env` has the same shape as `remote.env` and is added to it. A later config layer that names a target replaces it wholesale.
+
+### Configure a target
+
+```bash
+gavel remote target add                       # asks for everything on a terminal
+gavel remote target add linux --start         # asks, writes, then starts and provisions it
+gavel remote target add linux --runtime docker --image golang:1.24 --sync-down .gavel/ --sync-down 'reports/**/*.xml' --yes
+gavel remote target add pods --runtime kubernetes --context kind-dev --namespace ci --image golang:1.24 --project --yes
+gavel remote target edit linux                # the form starts from the configured target
+gavel remote target edit linux --image golang:1.25 --yes
+gavel remote target rm linux
+```
+
+`add` (alias `create`) and `edit` write the target to `~/.gavel.yaml`, or with `--project` to the `.gavel.yaml` at the repository's git root. Only the target's lines change; every other key, comment and blank line in the file stays as it was. On a terminal they open a form: the runtime (`docker`, `podman` or `kubernetes`) decides which fields show, `network` and `volumes` for a container, the cluster and `namespace` for a pod. The form offers the docker and podman runtimes it finds on `PATH` with a reachable server, the contexts of the default kubeconfig and the kubernetes connections of the connection catalog, and starts from the image `ghcr.io/flanksource/gavel-runner:latest`, workdir `/workspace`, sync mode `auto` and `sync.down` `[.gavel/]`. It then shows the YAML it writes and asks before writing it.
+
+Every field is also a flag: `--runtime`, `--image`, `--network`, `--volume`, `--context`, `--connection`, `--namespace`, `--workdir`, `--sync-mode`, `--sync-down`, `--sync-exclude`, `--env-forward` and `--env-set NAME=value`; the list flags repeat. With `--yes`, or without a terminal, nothing is asked: `add` needs `--runtime` and `--image`, and `edit` changes only the flags given. Values equal to the defaults are not written. The target is validated before the file changes. `add` refuses a name that is already configured in that file; `--force` replaces it. `edit` keeps the fields the form does not show, such as `serviceAccount` and `resources`. `--start` then starts, probes and provisions the target and prints its platform and syncer; it fails when another config layer overrides the target it wrote. `rm` removes the target from the file and leaves its container or pod alone, so stop it first.
+
+### Lifecycle commands
+
+```bash
+gavel remote target list
+gavel remote target start linux
+gavel remote target start linux --recreate
+gavel remote target status
+gavel remote target sync linux
+gavel remote target sync linux --down
+gavel remote target exec linux -- go version
+gavel remote target exec linux -t -- htop
+gavel remote target shell linux
+gavel remote target stop linux
+```
+
+`start` creates the container or pod, and `--recreate` replaces one whose declared spec changed. `stop` stops a container and deletes a pod. `status` shows each target's state, platform and chosen syncer. `sync` pushes the workspace up, or with `--down` pulls the `sync.down` paths back, provisioning gavel on the target first to expand them. `exec` runs a command in the target's source directory; `-t` runs it on a terminal. `shell` opens an interactive bash (else sh) there on a terminal: the local terminal switches to raw mode until the shell exits, and the remote one follows its size. `shell` and `exec -t` fail when stdin or stdout is not a terminal; use `exec` without `-t` there.
+
+The target's environment never appears on a command line. A docker or podman exec reads it from a temporary `--env-file` that only you can read and that is removed when the command exits; a value holding a newline cannot go through an env file, so it fails. A pod exec first writes it to a new `0600` file in the pod's `/tmp` over stdin; the shell that runs the command sources and deletes that file before starting the command.
+
+### Adaptive sync
+
+`sync.mode` is `auto` (the default), `git` or `rsync`. Gavel probes the host and the target for `rsync`, `git` and `tar` and picks a syncer:
+
+| `sync.mode` | Condition | Syncer |
+| --- | --- | --- |
+| `auto` | rsync on the host and the target | rsync |
+| `auto` | rsync missing on either end, git on both, and the workspace is a git repository | git |
+| `auto` | neither of the above | Fails, naming what is missing |
+| `rsync` | rsync on the host and the target | rsync |
+| `rsync` | rsync missing on either end | Fails |
+| `git` | git on the host and the target | git |
+| `git` | git missing on either end | Fails |
+| `git` | `sync.down` is set and the target lacks `tar` | Fails |
+
+An explicit mode that the host and target cannot satisfy fails; it never falls back to the other syncer. The rsync syncer mirrors the workspace, honours `.gitignore` and adds `sync.exclude` (rsync only). The git syncer keeps a bare repository at `<workdir>/repo.git` and checks it out into the source directory. The git syncer copies `sync.down` back with `tar`, so it fails when the target lacks `tar` unless `sync.down` is `[]`.
+
+`sync.down` lists paths and doublestar globs relative to the source directory, pulled back after each step. It defaults to `.gavel/`. A glob such as `out/**`, `*.xml` or `reports/**/junit-*.xml` brings back what it matches; a path or glob that matches nothing is skipped. A matched directory comes back with its contents. Absolute paths, patterns that escape the source directory and malformed globs are rejected. The target's provisioned gavel expands the entries with the hidden command `gavel __target-glob <root> <pattern...>`, which prints the matched paths NUL-separated; rsync then copies them with `--files-from`, and the git syncer's `tar` with `-T`, so a matched name holding a newline fails. Files already in the workspace that a step did not write are never deleted. rsync and git both reach the target through the hidden command `gavel __target-rsh <target> <command...>`, which runs the command in the target the way `ssh` would. It exists only for those tools and is not meant to be run by hand.
+
+### Gavel binary provisioning
+
+A step that runs the fixture engine on the target needs gavel there. Gavel obtains a gavel binary for the target's platform, uploads it to `<workdir>/.gavel/bin/gavel` when its sha256 differs from the one installed, and runs `gavel version` there to confirm it executes. The image does not need gavel preinstalled.
+
+### Limitations
+
+- A remote step's traces must have `scope: test`. A `file` or `run` scope trace is one capture on the host, which cannot record a step on a target, so the step fails.
+- The live view of a remote step streams the first 4 MiB of its output. The step's result always has all of it.
+- A docker or podman target cannot carry an environment value that holds a newline.
+
+See [fixture runsOn](/docs/fixture-step-reference#run-steps-on-a-remote-target) for how steps choose a target.
+
 ## Install the SSH command
 
 Install and enable a service for the SSH server. The default is a user-level service with its data in `~/.gavel`: a LaunchAgent `com.flanksource.gavel-ssh` on macOS, a systemd `--user` unit `gavel-ssh` on Linux. `--system` installs a root systemd unit instead (Linux only, needs passwordless `sudo`), running as the `gavel` system user with data in `/var/lib/gavel`. The user-level service runs through your login shell with `TERM=dumb`, because launchd and systemd set no `TERM` and shell rc files that call `tput` would otherwise fill the service log with `No value for $TERM`.

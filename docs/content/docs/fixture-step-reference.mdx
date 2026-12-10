@@ -103,6 +103,51 @@ A `$cel` beside another key, or an expression that fails, fails the step and nam
 
 `retry` reruns execution according to `attempts`, `when`, delay, backoff, and jitter. This is distinct from polling an already-running resource. `defaults` supplies document-wide timeout, wait, and retry settings; steps can refine those settings. `background: true` keeps a supported step running for the fixture lifetime and collects its verdict at teardown.
 
+## Run steps on a remote target
+
+`runsOn` names a target declared under `remote.targets` in `.gavel.yaml` (see [Remote targets](/docs/infrastructure#remote-targets)). Set it on a step, or once at the top of the document to make it the default for every step. A step's own `runsOn` overrides the document's, and `runsOn: local` brings one step back to the host. A Markdown fixture sets the same default in its front matter:
+
+```markdown
+---
+runsOn: linux
+---
+```
+
+A remote step syncs the workspace to the target, runs there with the scope of the earlier steps, and brings its outputs, exports and the `sync.down` paths back, so later steps and CEL read `steps.<id>` as usual. A `runsOn` that is not a declared target is rejected. A `kind: go` step always builds on the host: with a remote `runsOn` it cross-compiles for the target and copies the binary into the target's source directory (see [Go build](/docs/fixture-kind-go)).
+
+This document builds locally, runs the binary on the `linux` target, and checks the result back on the host. Requires a `linux` target in `.gavel.yaml`:
+
+```yaml
+kind: Fixture
+name: Mixed local and remote
+steps:
+  - id: prepare
+    exec: echo
+    args: ["prepare on the host"]
+  - id: tool
+    kind: go
+    runsOn: linux
+    build: ./cmd/foo
+    output: bin/foo
+  - id: run
+    runsOn: linux
+    exec: ./bin/foo --version
+    cel: exitCode == 0
+  - id: verify
+    runsOn: local
+    exec: echo
+    args: ["checked on the host"]
+    cel: steps.run.exitCode == 0 && exitCode == 0
+```
+
+While a remote step runs, its stdout and stderr stream to the step's live output on the host, together with the names of the steps the target is running. The step's result carries its whole output once, whatever was streamed. The live view streams the first 4 MiB.
+
+A remote step can set `background: true`. Its target keeps the step running after it starts, and the later steps of the fixture run while it does, on the host or on a target. A `wait:` runs on the target before the step counts as started. At teardown, gavel stops the step on the target, syncs the `sync.down` paths back and reports the step's verdict, as for a local background step. Teardown always stops the remote step, including when the run is cancelled. A target worker that dies before teardown fails the step's verdict.
+
+A remote step's `traces:` run on its target: a proxy listens on the target, and a process trace samples the target's processes. Once the step ran, its trace windows are copied into the host's trace store, so they show, summarize and download like a local step's, and its `cel:` reads them as usual. A remote step's traces must have `scope: test`. A `file` or `run` scope trace is one capture on the host, which cannot record a step on a target, so the step fails.
+
+A named database connection under `connections:` has its own `runsOn`. See [Fixture connections on remote steps](/docs/connections#fixture-connections-on-remote-steps).
+
 ## Document reference
 
 The document-level fields are below; `steps` contains the typed kinds indexed above. Use [Step policies](/docs/fixture-step-policies) for shared waits, retries, exports, and lifetime controls. Regenerate the downloadable bundle using `gavel fixtures --schema` when your installed version differs.

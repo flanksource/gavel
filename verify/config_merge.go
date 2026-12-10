@@ -48,10 +48,12 @@ func MergeGavelConfig(base, override GavelConfig) GavelConfig {
 //
 // A RemoteRunner is indivisible: its identity and known hosts belong to its url,
 // so a later layer naming a runner replaces it rather than mixing credentials.
+// A RemoteTarget is too: mixing a docker image from one layer with a
+// kubernetes runtime from another would make a target no layer described.
 func configPolicy() merge.Policy {
 	return api.MergePolicy().With(merge.Policy{
 		Merger:  []any{PromptSpec{}, processruntime.Options{}, runconfig.Test{}, runconfig.Lint{}, LintLinterConfig{}},
-		Replace: []any{RemoteRunner{}},
+		Replace: []any{RemoteRunner{}, RemoteTarget{}},
 	})
 }
 

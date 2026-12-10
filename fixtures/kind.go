@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/flanksource/gavel/fixtures/records"
+	"github.com/flanksource/gavel/remote/targetapi"
 )
 
 // Kind is one typed fixture step: exec, ai, test, lint, services, todo,
@@ -105,6 +106,14 @@ type RawConfigKeys interface {
 	RawConfigKeys() []string
 }
 
+// HostKind is implemented by kinds that always execute on the host, even in a
+// step whose runsOn names a remote target (a `kind: go` build for that
+// target's platform). Such a step reads the resolved target from
+// StepContext.Target instead of being dispatched to it.
+type HostKind interface {
+	RunsOnHost()
+}
+
 // BackgroundHandle is a running background step. Stop ends it and returns its
 // verdict, which is reported as that step's result.
 type BackgroundHandle interface {
@@ -122,6 +131,9 @@ type StepSpec struct {
 	Export     map[string]string `yaml:"export,omitempty" json:"export,omitempty"`
 	Override   bool              `yaml:"override,omitempty" json:"override,omitempty"`
 	Background bool              `yaml:"background,omitempty" json:"background,omitempty"`
+	// RunsOn names the remote target the step runs on; empty takes the
+	// document's runsOn, and "local" runs it on the host (EffectiveRunsOn).
+	RunsOn string `yaml:"runsOn,omitempty" json:"runsOn,omitempty"`
 	// ContinueOnError reports the step's failure without skipping the steps
 	// after it: they do not depend on it.
 	ContinueOnError bool `yaml:"continueOnError,omitempty" json:"continueOnError,omitempty"`
@@ -150,7 +162,7 @@ type StepDefaults struct {
 }
 
 // StepSpecKeys are the envelope keys; everything else on a step is Config.
-var StepSpecKeys = []string{"id", "name", "kind", "if", "cel", "export", "override", "background", "continueOnError", "foreach", "concurrency", "wait", "retry", "timeout", "traces"}
+var StepSpecKeys = []string{"id", "name", "kind", "if", "cel", "export", "override", "background", "runsOn", "continueOnError", "foreach", "concurrency", "wait", "retry", "timeout", "traces"}
 
 // EffectiveTimeout is the step's hard cap: its own `timeout:`, else the
 // document default; nil when neither declares one.
@@ -196,6 +208,15 @@ type StepContext struct {
 	// before each Execute.
 	evidence         *stepEvidence
 	recordingAttempt int
+	// target is the remote target a HostKind step's runsOn names; nil when it
+	// runs for the host.
+	target targetapi.Target
+}
+
+// Target is the remote target a HostKind step's runsOn resolved to; false
+// when the step's runsOn is empty or local.
+func (s *StepContext) Target() (targetapi.Target, bool) {
+	return s.target, s.target != nil
 }
 
 // Iteration is one item of a step's foreach: its 0-based position and value,
