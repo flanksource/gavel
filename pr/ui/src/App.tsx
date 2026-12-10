@@ -897,11 +897,13 @@ export function App() {
         // A narrow body pages between the list and the selected item instead
         // of stacking them; the back bar clears the selection.
         {...(bodyBack ? { bodyPane: bodyBack.selected ? 'main' : 'sidebar', ...(headerBack ? {} : { onBodyBack: bodyBack.onBack, bodyBackLabel: bodyBack.label }) } as const : {})}
-        // Only the full-width todos layout opts out of AppShell's default: the
-        // table wants the whole viewport, but the detail wants the contained
-        // measure so markdown and session logs stay readable. Every other tab
-        // passes a body sidebar, which AppShell already forces to full width.
-        contentWidth={settingsPage ? 'full' : todosFullWidth ? (todos.selected ? 'contained' : 'full') : undefined}
+        // The full-width todos layout and the organization settings page opt out
+        // of AppShell's default: the todos table and the settings page, which
+        // draws its own section nav, want the whole viewport, but the todo detail
+        // wants the contained measure so markdown and session logs stay readable.
+        // Every other tab passes a body sidebar, which AppShell already forces to
+        // full width.
+        contentWidth={settingsPage || activeTab === 'settings' ? 'full' : todosFullWidth ? (todos.selected ? 'contained' : 'full') : undefined}
         contentClassName="overflow-hidden"
       >
         {settingsPage ? settingsPage : activeTab === 'prs' ? (

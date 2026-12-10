@@ -16,11 +16,13 @@ import { UsageBudgets } from './usage/UsageBudgets';
 export const settingsPath = '/settings';
 
 // pageAppearance spreads Clerk's profile over the whole page, as the platform page fills it, rather
-// than leaving it the fixed-size, shadowed card Clerk draws in its dialog.
+// than leaving it the fixed-size, shadowed card Clerk draws in its dialog. Clerk splits that card
+// 1fr 3fr, which leaves an empty band beside its fixed-width nav once the card is wider, so the
+// nav keeps its own width and the section takes the rest.
 const pageAppearance = {
   elements: {
     rootBox: { width: '100%', height: '100%' },
-    cardBox: { width: '100%', maxWidth: 'none', height: '100%', maxHeight: 'none', boxShadow: 'none', borderRadius: 0, border: 'none' },
+    cardBox: { width: '100%', maxWidth: 'none', height: '100%', maxHeight: 'none', gridTemplateColumns: 'auto 1fr', boxShadow: 'none', borderRadius: 0, border: 'none' },
   },
 };
 
