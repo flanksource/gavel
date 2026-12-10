@@ -81,7 +81,7 @@ func (w *workerPrompter) lookup(id string, message workerLookup) error {
 	go func() {
 		defer w.lookupWG.Done()
 		defer cancel()
-		event := workerEvent{Version: 1, Kind: workerEventLookupResult, LookupID: id}
+		event := workerEvent{Version: workerProtocolVersion, Kind: workerEventLookupResult, LookupID: id}
 		if WorkerLookups.Resolve == nil {
 			event.Error = "fixture worker has no lookup relay to resolve lookup " + id
 		} else if result, err := WorkerLookups.Resolve(ctx, message.Request); err != nil {
@@ -105,6 +105,9 @@ func (w *workerPrompter) lookup(id string, message workerLookup) error {
 // stopLookups ends every lookup still running and waits for their results to
 // be sent, so none follows the worker's result event.
 func (w *workerPrompter) stopLookups() {
+	if w == nil {
+		return
+	}
 	w.mu.Lock()
 	for _, cancel := range w.lookups {
 		cancel()
@@ -133,7 +136,7 @@ func (r *promptRelay) lookup(ctx context.Context, request json.RawMessage) (json
 	reply := make(chan workerEvent, 1)
 	r.lookups[id] = reply
 	r.mu.Unlock()
-	if err := r.send(workerAnswer{Version: 1, LookupID: id, Lookup: &workerLookup{Request: request}}); err != nil {
+	if err := r.send(workerAnswer{Version: workerProtocolVersion, LookupID: id, Lookup: &workerLookup{Request: request}}); err != nil {
 		r.abandonLookup(id)
 		return nil, err
 	}
@@ -148,7 +151,7 @@ func (r *promptRelay) lookup(ctx context.Context, request json.RawMessage) (json
 		return event.LookupResult, nil
 	case <-ctx.Done():
 		r.abandonLookup(id)
-		cancelErr := r.send(workerAnswer{Version: 1, LookupID: id, Lookup: &workerLookup{Cancel: true}})
+		cancelErr := r.send(workerAnswer{Version: workerProtocolVersion, LookupID: id, Lookup: &workerLookup{Cancel: true}})
 		return nil, errors.Join(context.Cause(ctx), cancelErr)
 	case <-r.ctx.Done():
 		return nil, fmt.Errorf("lookup %s: the fixture worker has exited", id)

@@ -85,6 +85,13 @@ func RetryPolicySchema() map[string]any {
 	}
 }
 
+// RunsOnSchema is the JSON schema of a step's, document's or front matter's
+// `runsOn:`.
+func RunsOnSchema() map[string]any {
+	return map[string]any{"type": "string", "minLength": 1,
+		"description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's."}
+}
+
 // stepEnvelopeProperties are the schema properties every step accepts.
 func stepEnvelopeProperties(traces map[string]any) map[string]any {
 	return map[string]any{
@@ -96,6 +103,7 @@ func stepEnvelopeProperties(traces map[string]any) map[string]any {
 		"export":          map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": `Env vars for later steps: NAME: "{{.outputs.x}}"; "*" exports a map; "" suppresses a kind default.`},
 		"override":        map[string]any{"type": "boolean", "description": "Allow re-exporting a name an earlier step exported."},
 		"background":      map[string]any{"type": "boolean", "description": "Run for the rest of the fixture; the verdict is collected at teardown."},
+		"runsOn":          RunsOnSchema(),
 		"continueOnError": map[string]any{"type": "boolean", "description": "Report this step's failure without skipping the steps after it, which do not depend on it."},
 		"foreach":         map[string]any{"type": "string", "minLength": 1, "description": "CEL list (over env, steps and earlier steps' outputs by id) the step runs once per item of, each a child node: its templates and CEL read the item as `item` and its 0-based position as `index`. Every item runs; the step fails if any did. Its outputs are {items: [each item's outputs], count}."},
 		"concurrency":     map[string]any{"type": "integer", "minimum": 1, "description": "How many foreach items run at once (default 1)."},
@@ -143,6 +151,7 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 			"params":   map[string]any{"type": "object", "description": "JSON Schema of the run parameters, asked as a leading `params` form step unless --param/--params satisfy it."},
 			"env":      map[string]any{"type": "object", "additionalProperties": map[string]any{"type": []string{"string", "number", "boolean"}}},
 			"traces":   traces,
+			"runsOn":   RunsOnSchema(),
 			"connections": map[string]any{
 				"description": "The fixture's connections: a list of default references (one per connection type), or a map of named connections, each a reference or an inline connection spec. `records` is reserved for the record store.",
 				"oneOf": []any{

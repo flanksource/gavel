@@ -11,6 +11,8 @@ import (
 	_ "github.com/flanksource/gavel/fixtures/kinds/browser"
 	// facet (html/pdf/png reports)
 	_ "github.com/flanksource/gavel/fixtures/kinds/facet"
+	// go (a host build, cross-compiled for a remote runsOn)
+	_ "github.com/flanksource/gavel/fixtures/kinds/gobuild"
 	// form (and the fixture-level params: form)
 	_ "github.com/flanksource/gavel/fixtures/kinds/form"
 	// query

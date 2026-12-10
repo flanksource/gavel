@@ -19,6 +19,7 @@ Every typed step has a common envelope alongside its kind-specific fields. These
 | `export` | Environment names mapped to templates over outputs |
 | `override` | Explicitly permit replacing an earlier export |
 | `background` | Keep a supported kind running through fixture teardown |
+| `runsOn` | Remote target the step runs on, declared under `remote.targets`. Empty takes the document's `runsOn`; `local` runs the step on the host. See [Run steps on a remote target](/docs/fixture-step-reference#run-steps-on-a-remote-target). A remote step cannot be `background` |
 | `continueOnError` | Report the step's failure without skipping later steps. By default a failed step skips every step after it, because each may depend on it; set this on steps nothing later depends on, such as independent renders after a shared setup |
 | `foreach` | Run the step once per item of a CEL list, each item a child node. Templates and CEL read the item as `item` and its 0-based position as `index`; the step's outputs are `{items, count}` |
 | `concurrency` | How many `foreach` items run at once; default 1 |

@@ -21,6 +21,7 @@ import (
 	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/internal/yamldiag"
 	"github.com/flanksource/gavel/processruntime"
+	"github.com/flanksource/gavel/remote/targetapi"
 	"github.com/flanksource/gavel/traces"
 )
 
@@ -91,6 +92,8 @@ type RunnerOptions struct {
 	FacetRuntime string
 	// PageExporter serves `kind: facet` runtime-mode exports (RunOptions.PageExporter).
 	PageExporter PageExporter `json:"-" yaml:"-"`
+	// Targets resolves the steps' runsOn targets (RunOptions.Targets).
+	Targets targetapi.Resolver `json:"-" yaml:"-"`
 }
 
 // Runner manages fixture test execution using typed tasks
@@ -122,7 +125,10 @@ type Runner struct {
 	resultMu         sync.Mutex
 	benchmark        *BenchmarkReport
 	workerSnapshot   *ExecutionSnapshot
-	baseline         *BenchmarkReport
+	// workerHooks receive the remote step events (`started`, `output`) of
+	// the worker this runner carries; nil refuses them.
+	workerHooks *workerHooks
+	baseline    *BenchmarkReport
 	// backstopGrace is how long a fixture task's deadline outlasts a declared
 	// timeout (declaredTimeoutGrace outside tests).
 	backstopGrace time.Duration
@@ -674,6 +680,7 @@ func (r *Runner) executeFixture(ctx flanksourceContext.Context, fixture FixtureT
 		RecordsRun:     r.recordsRun,
 		FacetRuntime:   r.options.FacetRuntime,
 		PageExporter:   r.options.PageExporter,
+		Targets:        r.options.Targets,
 		ExtraArgs: map[string]interface{}{
 			"flanksource_context": ctx,
 		},

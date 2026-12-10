@@ -1,0 +1,3 @@
+# Target image for the docker-labelled remote/target specs: git and tar, no rsync.
+FROM alpine:3.20
+RUN apk add --no-cache git tar
