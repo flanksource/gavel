@@ -19,12 +19,16 @@ type DiscoveryFilters struct {
 	ParentID string
 	// TopLevelOnly drops every TODO that has a parent.
 	TopLevelOnly bool
+	// ExcludeArchived drops archived TODOs. It is opt-in because resolving a
+	// reference, unarchiving, or deduplicating synced TODOs must still find
+	// them; the lists people read set it unless asked for archived TODOs.
+	ExcludeArchived bool
 }
 
 // IsEmpty returns true if no filters are configured.
 func (filter DiscoveryFilters) IsEmpty() bool {
 	return len(filter.IncludeStatuses) == 0 && len(filter.ExcludeStatuses) == 0 && len(filter.IncludeLabels) == 0 &&
-		filter.ParentID == "" && !filter.TopLevelOnly
+		filter.ParentID == "" && !filter.TopLevelOnly && !filter.ExcludeArchived
 }
 
 // Matches returns true if the given TODO matches the filter criteria.
@@ -55,6 +59,9 @@ func (filters DiscoveryFilters) Matches(todo *types.TODO) bool {
 	}
 
 	if filters.TopLevelOnly && todo.ParentID != "" {
+		return false
+	}
+	if filters.ExcludeArchived && todo.ArchivedAt != nil {
 		return false
 	}
 	if filters.ParentID != "" && todo.ParentID != filters.ParentID {

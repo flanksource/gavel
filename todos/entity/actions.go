@@ -231,6 +231,7 @@ type EditFlags struct {
 	Parent       string   `flag:"parent" help:"Make the TODO a child of this TODO (ID or alias)"`
 	NoParent     bool     `flag:"no-parent" help:"Detach the TODO from its parent"`
 	ClearPR      bool     `flag:"clear-pr" help:"Remove the PR link"`
+	Unarchive    bool     `flag:"unarchive" help:"Bring an archived TODO back into lists"`
 	PRURL        string   `flag:"pr" help:"Link this TODO to an existing PR URL"`
 }
 
@@ -247,7 +248,7 @@ func (d Deps) edit(ctx context.Context, ref string, flags EditFlags) (*types.TOD
 	}
 	edits := ops.EditFlags{
 		Status: flags.Status, Priority: flags.Priority, ClearLabels: flags.ClearLabels,
-		Parent: flags.Parent, NoParent: flags.NoParent, PRURL: flags.PRURL, ClearPR: flags.ClearPR,
+		Parent: flags.Parent, NoParent: flags.NoParent, PRURL: flags.PRURL, ClearPR: flags.ClearPR, Unarchive: flags.Unarchive,
 	}
 	if flags.Title != "" {
 		edits.Title = &flags.Title

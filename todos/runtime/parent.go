@@ -78,9 +78,9 @@ func (p *Provider) applyLineage(ctx context.Context, request todos.CreateRequest
 			return fmt.Errorf("resolve the parent of origin TODO %s: %w", running.ID, err)
 		}
 	}
-	// A closed TODO takes no children, and a run that outlived it must still be
-	// able to file what it found.
-	if !top.Status.IsClosed() {
+	// A closed or archived TODO takes no children, and a run that outlived it
+	// must still be able to file what it found.
+	if !top.Status.IsClosed() && top.ArchivedAt == nil {
 		input.ParentID = &top.ID
 	}
 	return nil
@@ -119,6 +119,10 @@ func (p *Provider) parentIssue(ctx context.Context, ref string) (*native.Issue, 
 	}
 	if parent.Status.IsClosed() {
 		return nil, fmt.Errorf("%w: %s (%q) is closed, and a closed TODO cannot take children; reopen it first",
+			native.ErrInvalidParent, short, parent.Title)
+	}
+	if parent.ArchivedAt != nil {
+		return nil, fmt.Errorf("%w: %s (%q) is archived, and an archived TODO cannot take children; unarchive it first",
 			native.ErrInvalidParent, short, parent.Title)
 	}
 	return parent, nil

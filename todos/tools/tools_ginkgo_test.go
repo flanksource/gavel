@@ -173,7 +173,8 @@ var _ = Describe("todo tools on the native runtime", Ordered, func() {
 		links, err := provider.Links(ctx, duplicate)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(todos.HasLink(links, types.RelationDuplicates, survivor.ID)).To(BeTrue())
-		Expect(reread(ctx, duplicate).Status).To(Equal(types.StatusCompleted), "a closed duplicate is soft-deleted, keeping its history")
+		Expect(reread(ctx, duplicate).ArchivedAt).NotTo(BeNil(), "a closed duplicate is archived, keeping its history")
+		Expect(reread(ctx, duplicate).Status).To(Equal(types.StatusPending), "archiving leaves the duplicate's status alone")
 		Expect(reread(ctx, survivor).Status).To(Equal(types.StatusPending), "the survivor is untouched")
 	})
 
@@ -188,7 +189,7 @@ var _ = Describe("todo tools on the native runtime", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(reread(ctx, subject).MarkdownBody).To(ContainSubstring("Parse and lex widgets"))
-		Expect(reread(ctx, source).Status).To(Equal(types.StatusCompleted), "the source is closed into the subject")
+		Expect(reread(ctx, source).ArchivedAt).NotTo(BeNil(), "the source is archived into the subject")
 		Expect(run.Writes()).To(Equal([]todos.ToolWrite{
 			{Name: "todo_merge", Ref: subject.ShortID}, {Name: "todo_merge", Ref: source.ShortID},
 		}))

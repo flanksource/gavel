@@ -26,9 +26,12 @@ type todoUpdatePayload struct {
 	Body  *string `json:"body,omitempty"`
 	// Visibility makes the todo private (only its creator sees it) or public
 	// (the whole organization sees it). Local mode shows every todo.
-	Visibility *string   `json:"visibility,omitempty"`
-	PR         *types.PR `json:"pr,omitempty"`
-	ClearPR    bool      `json:"clearPR,omitempty"`
+	Visibility *string `json:"visibility,omitempty"`
+	// Archived false unarchives the TODO. Archiving is DELETE, which settles
+	// open children first.
+	Archived *bool     `json:"archived,omitempty"`
+	PR       *types.PR `json:"pr,omitempty"`
+	ClearPR  bool      `json:"clearPR,omitempty"`
 	// Comment, when set, appends a comment. Combined with status it reopens (or
 	// closes) the TODO with a comment in one request.
 	Comment string `json:"comment,omitempty"`
@@ -128,6 +131,12 @@ func todoUpdateChanges(payload todoUpdatePayload, attachments []todoAttachmentSu
 		changes.State.Priority = &payload.Priority
 	}
 	changes.Content.Visibility = payload.Visibility
+	if payload.Archived != nil {
+		if *payload.Archived {
+			return changes, todoPatchComments{}, fmt.Errorf("archive a todo with DELETE, which decides what happens to its open children")
+		}
+		changes.Content.Archived = payload.Archived
+	}
 	if payload.Title != nil {
 		title := strings.TrimSpace(*payload.Title)
 		if title == "" {
@@ -150,7 +159,7 @@ func todoUpdateChanges(payload todoUpdatePayload, attachments []todoAttachmentSu
 		return changes, todoPatchComments{}, err
 	}
 	if changes.Parent == nil && changes.State.Status == nil && changes.State.Priority == nil && changes.Content.IsEmpty() && comments.empty() {
-		return changes, todoPatchComments{}, fmt.Errorf("status, priority, title, body, pr, clearPR, labels, parent, comment, lineComment, or resolveComment is required")
+		return changes, todoPatchComments{}, fmt.Errorf("status, priority, title, body, pr, clearPR, labels, archived, parent, comment, lineComment, or resolveComment is required")
 	}
 	return changes, comments, nil
 }

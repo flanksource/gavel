@@ -63,6 +63,9 @@ export interface TodoItem {
   executionState?: string;
   title: string;
   status: TodoStatus;
+  // ISO timestamp the todo was archived; absent while it is not. Archiving
+  // keeps the status, and lists hide archived todos unless asked.
+  archivedAt?: string;
   priority: TodoPriority;
   cwd?: string;
   // Root of the workspace the todo belongs to. Set on every item of the flat

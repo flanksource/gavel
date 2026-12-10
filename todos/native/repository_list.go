@@ -16,6 +16,7 @@ import (
 //
 // Children are left out: a backlog counts the work it lists, and a child is
 // listed under its parent rather than beside it. ListIssues still returns them.
+// Archived issues are left out too: lists hide them unless asked.
 func (r *Repository) CountIssuesByStatus(ctx context.Context, workspaceIDs []uuid.UUID) ([]IssueStatusCount, error) {
 	if len(workspaceIDs) == 0 {
 		return nil, fmt.Errorf("%w: at least one workspace ID is required to count issues", ErrInvalidInput)
@@ -31,7 +32,7 @@ func (r *Repository) CountIssuesByStatus(ctx context.Context, workspaceIDs []uui
 		       COUNT(*)                                  AS count
 		FROM `+issueFrom+`
 		WHERE issue.workspace_id IN ? AND `+inOrgWorkspace("issue.workspace_id")+` AND `+visible+`
-		  AND issue.parent_issue_id IS NULL
+		  AND issue.parent_issue_id IS NULL AND issue.archived_at IS NULL
 		GROUP BY 1, 2, 3, 4, 5`,
 		append([]any{workspaceIDs, r.org}, visibleArgs...)...,
 	).Scan(&counts)

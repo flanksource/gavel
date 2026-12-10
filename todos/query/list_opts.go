@@ -26,6 +26,7 @@ type ListOpts struct {
 
 	Status        []string `flag:"status" help:"Only TODOs in these statuses"`
 	ExcludeStatus []string `flag:"exclude-status" help:"Skip TODOs in these statuses"`
+	Archived      bool     `flag:"archived" help:"Include archived TODOs, which are otherwise left out"`
 	Priority      []string `flag:"priority" help:"Only TODOs at these severities" enum:"high,medium,low"`
 	Label         []string `flag:"label" help:"Only TODOs carrying all of these labels"`
 	ExcludeLabel  []string `flag:"exclude-label" help:"Skip TODOs carrying any of these labels"`
@@ -66,12 +67,12 @@ func (o ListOpts) Page(matched types.TODOS) (types.TODOS, error) {
 }
 
 // Discovery projects the options onto the filter the provider can push down.
-// Status and labels are the only facets the store understands; severity, recency
+// Status, labels and archival are the facets the store understands; severity, recency
 // and title matching are applied by Match afterwards. Keeping the projection
 // explicit is what stops a caller assuming the returned rows are already fully
 // filtered.
 func (o ListOpts) Discovery() (todos.DiscoveryFilters, error) {
-	filters := todos.DiscoveryFilters{IncludeLabels: trimAll(o.Label)}
+	filters := todos.DiscoveryFilters{IncludeLabels: trimAll(o.Label), ExcludeArchived: !o.Archived}
 	include, err := parseStatuses(o.Status)
 	if err != nil {
 		return filters, err

@@ -104,15 +104,18 @@ type WorkspacePath struct {
 // Issue is durable Gavel-owned state. Captain-owned execution details are
 // referenced by ID and are not duplicated here.
 type Issue struct {
-	Overview          IssueOverview  `json:"-"`
-	ID                uuid.UUID      `json:"id"`
-	WorkspaceID       uuid.UUID      `json:"workspaceId"`
-	Title             string         `json:"title"`
-	Body              string         `json:"body"`
-	Verification      string         `json:"verification"`
-	Labels            []string       `json:"labels"`
-	Priority          Priority       `json:"priority"`
-	Status            IssueStatus    `json:"status"`
+	Overview     IssueOverview `json:"-"`
+	ID           uuid.UUID     `json:"id"`
+	WorkspaceID  uuid.UUID     `json:"workspaceId"`
+	Title        string        `json:"title"`
+	Body         string        `json:"body"`
+	Verification string        `json:"verification"`
+	Labels       []string      `json:"labels"`
+	Priority     Priority      `json:"priority"`
+	Status       IssueStatus   `json:"status"`
+	// ArchivedAt is when the issue was archived, or nil. Archiving is separate
+	// from Status so the status an issue ended in survives it.
+	ArchivedAt        *time.Time     `json:"archivedAt,omitempty"`
 	ExecutionState    ExecutionState `json:"executionState"`
 	ActivePromptRunID *uuid.UUID     `json:"activePromptRunId,omitempty"`
 	SelectedPlanID    *uuid.UUID     `json:"selectedPlanId,omitempty"`
@@ -324,9 +327,11 @@ type IssuePatch struct {
 	Labels       *[]string
 	Priority     *Priority
 	Status       *IssueStatus
-	Actor        string
-	PR           **types.PR
-	Visibility   *Visibility
+	// Archived archives (true) or unarchives (false) the issue; nil leaves it.
+	Archived   *bool
+	Actor      string
+	PR         **types.PR
+	Visibility *Visibility
 }
 
 type EventInput struct {

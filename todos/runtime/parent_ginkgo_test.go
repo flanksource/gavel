@@ -226,7 +226,7 @@ var _ = Describe("TODO parents", Ordered, func() {
 			_, err := provider.Create(ctx, todos.CreateRequest{Title: "Filed under a closed parent", Parent: parent.ID})
 
 			Expect(err).To(MatchError(native.ErrInvalidParent))
-			Expect(err).To(MatchError(ContainSubstring(parent.ShortID + ` ("Closed before the create") is closed`)))
+			Expect(err).To(MatchError(ContainSubstring(parent.ShortID + ` ("Closed before the create") is archived`)))
 		})
 
 		It("cannot adopt an existing TODO", func(ctx SpecContext) {
@@ -296,9 +296,10 @@ var _ = Describe("TODO parents", Ordered, func() {
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(outcome.String()).To(Equal("open children archived too: " + open.ShortID))
-			Expect(parent.Status).To(Equal(types.StatusCompleted))
+			Expect(parent.ArchivedAt).NotTo(BeNil())
+			Expect(parent.Status).To(Equal(types.StatusPending), "archiving leaves the status alone")
 			Expect(current(ctx, open)).To(SatisfyAll(
-				HaveField("Status", types.StatusCompleted), HaveField("ParentID", parent.ID)))
+				HaveField("ArchivedAt", Not(BeNil())), HaveField("Status", types.StatusPending), HaveField("ParentID", parent.ID)))
 			Expect(current(ctx, done).ParentID).To(Equal(parent.ID))
 		})
 
@@ -307,7 +308,7 @@ var _ = Describe("TODO parents", Ordered, func() {
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(outcome.String()).To(Equal("open children made top-level TODOs: " + open.ShortID))
-			Expect(parent.Status).To(Equal(types.StatusCompleted))
+			Expect(parent.ArchivedAt).NotTo(BeNil())
 			Expect(current(ctx, open)).To(SatisfyAll(
 				HaveField("Status", types.StatusPending), HaveField("ParentID", BeEmpty())))
 			Expect(current(ctx, done).ParentID).To(Equal(parent.ID))
@@ -322,7 +323,7 @@ var _ = Describe("TODO parents", Ordered, func() {
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(outcome.String()).To(Equal("open children moved to " + survivor.ShortID + ": " + open.ShortID))
-			Expect(parent.Status).To(Equal(types.StatusCompleted))
+			Expect(parent.ArchivedAt).NotTo(BeNil())
 			Expect(current(ctx, open).ParentID).To(Equal(survivor.ID))
 		})
 
@@ -330,7 +331,7 @@ var _ = Describe("TODO parents", Ordered, func() {
 			Expect(provider.Delete(ctx, open)).To(Succeed())
 
 			Expect(provider.Delete(ctx, parent)).To(Succeed())
-			Expect(parent.Status).To(Equal(types.StatusCompleted))
+			Expect(parent.ArchivedAt).NotTo(BeNil())
 		})
 	})
 

@@ -25,8 +25,14 @@ export function useTodoFilterBar(todos: WorkspaceTodos): { facets: FilterBarFilt
     const external: Record<string, number> = {};
     const tags: Record<string, number> = {};
     const dirs: Record<string, number> = {};
+    let archived = 0;
     for (const { todo, workspace } of flattenTodos(workspaces, byDir)) {
       if (isChildTodo(todo)) continue;
+      if (todo.archivedAt) {
+        archived++;
+        // Hidden archived todos are not part of the list the facets count.
+        if (!filters.showArchived) continue;
+      }
       priorities[priorityKey(todo)] = (priorities[priorityKey(todo)] ?? 0) + 1;
       external[externalKey(todo)] = (external[externalKey(todo)] ?? 0) + 1;
       dirs[workspace.dir] = (dirs[workspace.dir] ?? 0) + 1;
@@ -34,8 +40,8 @@ export function useTodoFilterBar(todos: WorkspaceTodos): { facets: FilterBarFilt
         tags[token] = (tags[token] ?? 0) + 1;
       }
     }
-    return { priorities, external, tags, dirs };
-  }, [workspaces, byDir]);
+    return { priorities, external, tags, dirs, archived };
+  }, [workspaces, byDir, filters.showArchived]);
 
   const setFacet = (key: 'statuses' | 'priorities' | 'external' | 'tags' | 'workspaces', value: FacetModes) =>
     setFilters({ ...filters, [key]: value });
@@ -108,6 +114,17 @@ export function useTodoFilterBar(todos: WorkspaceTodos): { facets: FilterBarFilt
     facets.push({
       key: 'tags', kind: 'multi', label: 'Labels', options: tagOptions,
       value: filters.tags ?? {}, onChange: value => setFacet('tags', value),
+    });
+  }
+
+  // Archived todos keep their status, so hiding them is a switch of its own
+  // rather than a status option. It stays out of the way until there is
+  // something archived to show, or while it is on.
+  if (derived.archived > 0 || filters.showArchived) {
+    facets.push({
+      key: 'archived', kind: 'boolean', label: `Show archived (${derived.archived})`,
+      value: !!filters.showArchived,
+      onChange: show => setFilters({ ...filters, showArchived: show || undefined }),
     });
   }
 

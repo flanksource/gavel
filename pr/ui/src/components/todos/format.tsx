@@ -71,10 +71,12 @@ export function addCounts(a: TodoCounts, b: TodoCounts): TodoCounts {
 
 // countsFromItems tallies a TodoCounts from a list of todos, mirroring the
 // server's summarizeTodos so severity/age bucket headers read the same as the
-// per-workspace counts the list endpoint returns.
+// per-workspace counts the list endpoint returns. Archived todos are left out,
+// as the server leaves them out.
 export function countsFromItems(items: TodoItem[]): TodoCounts {
   const counts: TodoCounts = { ...emptyCounts };
   for (const item of items) {
+    if (item.archivedAt) continue;
     counts.total++;
     switch (item.status) {
       case 'completed': counts.completed++; break;
