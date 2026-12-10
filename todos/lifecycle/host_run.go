@@ -400,6 +400,7 @@ func (h *Host) render(ctx context.Context, todo *types.TODO, step lifecycle.Step
 func (h *Host) backlog(ctx context.Context, todo *types.TODO, batch []string) (string, error) {
 	candidates, err := h.Provider.List(ctx, todos.DiscoveryFilters{
 		ExcludeStatuses: []types.Status{types.StatusCompleted},
+		ExcludeArchived: true,
 	})
 	if err != nil {
 		return "", fmt.Errorf("list the backlog: %w", err)

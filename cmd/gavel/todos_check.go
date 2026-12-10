@@ -48,7 +48,10 @@ func runTodosList(opts TodosListOptions) (any, error) {
 		}
 	}
 
-	filters := todos.DiscoveryFilters{TopLevelOnly: !opts.Children && strings.TrimSpace(opts.Parent) == ""}
+	filters := todos.DiscoveryFilters{
+		TopLevelOnly:    !opts.Children && strings.TrimSpace(opts.Parent) == "",
+		ExcludeArchived: !opts.Archived,
+	}
 	if opts.Status != "" {
 		filters.IncludeStatuses = []types.Status{types.Status(opts.Status)}
 	} else if !opts.Done {

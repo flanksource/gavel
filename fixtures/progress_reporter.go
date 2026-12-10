@@ -81,6 +81,15 @@ func (r *ExecutionReporter) CompleteFixture(ctx context.Context, node *FixtureNo
 	return r.tracker.Complete(ctx, node, result)
 }
 
+// Close stops live updates, flushes pending output, and returns live publication
+// errors. Call it after completing the final fixture or when abandoning a run.
+func (r *ExecutionReporter) Close(ctx context.Context) error {
+	if r == nil {
+		return nil
+	}
+	return r.tracker.closeLive(ctx)
+}
+
 func (r *ExecutionReporter) StartStep(ctx context.Context, key string) error {
 	if r == nil {
 		return nil

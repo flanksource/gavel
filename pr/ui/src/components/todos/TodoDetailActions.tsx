@@ -45,6 +45,8 @@ export function HeaderActionsMenu({
   onVerify,
   onToggleClosed,
   onArchive,
+  archived,
+  onUnarchive,
   onPushToGithub,
   onSetParent,
   onRemoveParent,
@@ -85,6 +87,9 @@ export function HeaderActionsMenu({
   onVerify: () => void;
   onToggleClosed: () => void;
   onArchive: () => void;
+  /** The todo is archived: the menu offers Unarchive in place of Archive. */
+  archived?: boolean;
+  onUnarchive?: () => void;
   /** Open a GitHub issue for this todo and link the two. */
   onPushToGithub: () => void;
   onSetParent: (ref: string) => void;
@@ -307,16 +312,28 @@ export function HeaderActionsMenu({
                 onPushToGithub();
               }}
             />
-            <MobileMenuItem
-              icon={UiTrash}
-              label="Archive todo"
-              disabled={busy}
-              danger
-              onClick={() => {
-                close();
-                onArchive();
-              }}
-            />
+            {archived ? (
+              <MobileMenuItem
+                icon={UiRestart}
+                label="Unarchive todo"
+                disabled={busy}
+                onClick={() => {
+                  close();
+                  onUnarchive?.();
+                }}
+              />
+            ) : (
+              <MobileMenuItem
+                icon={UiTrash}
+                label="Archive todo"
+                disabled={busy}
+                danger
+                onClick={() => {
+                  close();
+                  onArchive();
+                }}
+              />
+            )}
           </MobileMenuSection>
 
           {showLabels && labels.length > 0 && (

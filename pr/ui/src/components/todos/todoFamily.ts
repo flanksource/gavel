@@ -17,10 +17,9 @@ export function childrenOf(items: TodoItem[], id: string | undefined): TodoItem[
   return items.filter(item => item.parentId === id);
 }
 
-// A child still open when its parent is archived: an archived child reads as
-// completed, so completed is the only closed state that matters here.
+// A child archiving its parent would hide: neither completed nor archived.
 export function openChildrenOf(children: TodoItem[]): TodoItem[] {
-  return children.filter(child => child.status !== 'completed');
+  return children.filter(child => child.status !== 'completed' && !child.archivedAt);
 }
 
 export function parentOf(items: TodoItem[], todo: TodoItem): TodoItem | null {
@@ -31,7 +30,7 @@ export function parentOf(items: TodoItem[], todo: TodoItem): TodoItem | null {
 // Only a top-level todo can be a parent, and never of itself. `items` is one
 // workspace's list, which is what keeps a child in the same workspace as its parent.
 export function parentCandidates(items: TodoItem[], todo: TodoItem): TodoItem[] {
-  return items.filter(item => !!item.id && !isChildTodo(item) && item.ref !== todo.ref && item.status !== 'completed');
+  return items.filter(item => !!item.id && !isChildTodo(item) && item.ref !== todo.ref && item.status !== 'completed' && !item.archivedAt);
 }
 
 export interface ChildCount {
@@ -47,7 +46,7 @@ export function childCountsById(items: TodoItem[]): Map<string, ChildCount> {
     if (!item.parentId) continue;
     const count = counts.get(item.parentId) ?? { done: 0, total: 0 };
     count.total++;
-    if (DONE_STATUSES.has(item.status)) count.done++;
+    if (DONE_STATUSES.has(item.status) || item.archivedAt) count.done++;
     counts.set(item.parentId, count);
   }
   return counts;
@@ -102,7 +101,7 @@ export function childPhaseTotals(child: TodoItem, nowMs: number): { durationMs: 
 export function childRollup(children: TodoItem[], nowMs: number): ChildRollup {
   const rollup: ChildRollup = { done: 0, total: children.length, durationMs: 0, costUsd: 0 };
   for (const child of children) {
-    if (DONE_STATUSES.has(child.status)) rollup.done++;
+    if (DONE_STATUSES.has(child.status) || child.archivedAt) rollup.done++;
     const totals = childPhaseTotals(child, nowMs);
     rollup.durationMs += totals.durationMs;
     rollup.costUsd += totals.costUsd;

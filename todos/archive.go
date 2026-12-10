@@ -106,7 +106,7 @@ func SettleChildren(ctx context.Context, provider Provider, todo *types.TODO, op
 		return ChildrenOutcome{}, fmt.Errorf("%s has no id to look its children up by", RefOf(todo))
 	}
 	children, err := provider.List(ctx, DiscoveryFilters{
-		ParentID: todo.ID, ExcludeStatuses: []types.Status{types.StatusCompleted},
+		ParentID: todo.ID, ExcludeStatuses: []types.Status{types.StatusCompleted}, ExcludeArchived: true,
 	})
 	if err != nil {
 		return ChildrenOutcome{}, fmt.Errorf("list the open children of %s: %w", RefOf(todo), err)

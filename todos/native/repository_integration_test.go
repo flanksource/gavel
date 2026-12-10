@@ -16,6 +16,16 @@ import (
 
 func TestRepositoryLifecycle(t *testing.T) {
 	repo, db := openRepository(t)
+	workspace := checkWorkspaceLifecycle(t, repo)
+	issue, target := checkIssueLifecycle(t, repo, workspace.ID)
+	issue, target = checkRelationshipLifecycle(t, repo, issue, target)
+	issue = checkIssueRunLinks(t, repo, db, issue)
+	checkIssueEvents(t, repo, issue, target)
+	checkRepositoryDeletion(t, repo, workspace.ID)
+}
+
+func checkWorkspaceLifecycle(t *testing.T, repo *native.Repository) *native.Workspace {
+	t.Helper()
 	ctx := t.Context()
 
 	workspace, err := repo.CreateWorkspace(ctx, native.CreateWorkspaceInput{
@@ -75,10 +85,16 @@ func TestRepositoryLifecycle(t *testing.T) {
 		RootPath: "/workspace/non-git",
 	})
 	require.ErrorIs(t, err, native.ErrWorkspaceConflict)
+	return workspace
+}
+
+func checkIssueLifecycle(t *testing.T, repo *native.Repository, workspaceID uuid.UUID) (*native.Issue, *native.Issue) {
+	t.Helper()
+	ctx := t.Context()
 
 	legacyRef := "E2A3B8C2D0F7C9A98B400DC78E8A94A5"
 	issue, err := repo.CreateIssue(ctx, native.CreateIssueInput{
-		WorkspaceID:  workspace.ID,
+		WorkspaceID:  workspaceID,
 		Aliases:      []native.AliasInput{{Alias: legacyRef, Kind: "EXTERNAL"}},
 		Title:        " Native issue ",
 		Body:         "## Acceptance Criteria\n- [ ] works",
@@ -101,7 +117,7 @@ func TestRepositoryLifecycle(t *testing.T) {
 		"legacy short": legacyRef[:8],
 	} {
 		t.Run("lookup "+name, func(t *testing.T) {
-			resolved, err := repo.GetIssueByRef(ctx, workspace.ID, ref)
+			resolved, err := repo.GetIssueByRef(ctx, workspaceID, ref)
 			require.NoError(t, err)
 			assert.Equal(t, issue.ID, resolved.ID)
 		})
@@ -140,8 +156,8 @@ func TestRepositoryLifecycle(t *testing.T) {
 	require.Len(t, aliases, 2)
 	assert.Equal(t, "jira-42", aliases[1].Alias)
 
-	target := createIssue(t, repo, workspace.ID, "Dependency target")
-	issues, err := repo.ListIssues(ctx, workspace.ID)
+	target := createIssue(t, repo, workspaceID, "Dependency target")
+	issues, err := repo.ListIssues(ctx, workspaceID)
 	require.NoError(t, err)
 	require.Len(t, issues, 2)
 	_, err = repo.SetAliases(ctx, target.ID, target.Version, []native.AliasInput{{Alias: "jira-42"}}, "integration-test")
@@ -149,14 +165,20 @@ func TestRepositoryLifecycle(t *testing.T) {
 	unchangedTarget, err := repo.GetIssue(ctx, target.ID)
 	require.NoError(t, err)
 	assert.Equal(t, target.Version, unchangedTarget.Version, "alias conflict must roll back the version increment")
+	return issue, target
+}
 
-	_, err = repo.AddRelationship(ctx, issue.ID, target.ID, native.RelationshipDependsOn, issue.Version, "integration-test")
+func checkRelationshipLifecycle(t *testing.T, repo *native.Repository, issue, target *native.Issue) (*native.Issue, *native.Issue) {
+	t.Helper()
+	ctx := t.Context()
+
+	_, err := repo.AddRelationship(ctx, issue.ID, target.ID, native.RelationshipDependsOn, issue.Version, "integration-test")
 	require.NoError(t, err)
 	issue, err = repo.GetIssue(ctx, issue.ID)
 	require.NoError(t, err)
 	assert.Equal(t, int64(5), issue.Version)
 	require.ErrorIs(t, repo.DeleteIssue(ctx, target.ID, target.Version), native.ErrIssueHasRelationships)
-	unchangedTarget, err = repo.GetIssue(ctx, target.ID)
+	unchangedTarget, err := repo.GetIssue(ctx, target.ID)
 	require.NoError(t, err)
 	assert.Equal(t, target.Version, unchangedTarget.Version)
 
@@ -216,10 +238,16 @@ func TestRepositoryLifecycle(t *testing.T) {
 	issue, err = repo.GetIssue(ctx, issue.ID)
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), issue.Version)
+	return issue, target
+}
+
+func checkIssueRunLinks(t *testing.T, repo *native.Repository, db *gorm.DB, issue *native.Issue) *native.Issue {
+	t.Helper()
+	ctx := t.Context()
 
 	planSourceRunID := insertCaptainPromptRun(t, db)
 	planID := insertCaptainPlan(t, db, planSourceRunID)
-	_, err = repo.LinkPlan(ctx, issue.ID, planID, 0, issue.Version, "integration-test")
+	_, err := repo.LinkPlan(ctx, issue.ID, planID, 0, issue.Version, "integration-test")
 	require.NoError(t, err)
 	issue, err = repo.GetIssue(ctx, issue.ID)
 	require.NoError(t, err)
@@ -272,6 +300,12 @@ func TestRepositoryLifecycle(t *testing.T) {
 	issue, err = repo.UnlinkPlan(ctx, issue.ID, planID, issue.Version, "integration-test")
 	require.NoError(t, err)
 	assert.Nil(t, issue.SelectedPlanID)
+	return issue
+}
+
+func checkIssueEvents(t *testing.T, repo *native.Repository, issue, target *native.Issue) {
+	t.Helper()
+	ctx := t.Context()
 
 	events, err := repo.ListEvents(ctx, issue.ID)
 	require.NoError(t, err)
@@ -299,10 +333,15 @@ func TestRepositoryLifecycle(t *testing.T) {
 	afterConflict, err := repo.GetIssue(ctx, target.ID)
 	require.NoError(t, err)
 	assert.Equal(t, target.Version, afterConflict.Version, "duplicate source event must roll back the version increment")
+}
 
-	temporary := createIssue(t, repo, workspace.ID, "Temporary")
+func checkRepositoryDeletion(t *testing.T, repo *native.Repository, workspaceID uuid.UUID) {
+	t.Helper()
+	ctx := t.Context()
+
+	temporary := createIssue(t, repo, workspaceID, "Temporary")
 	require.NoError(t, repo.DeleteIssue(ctx, temporary.ID, temporary.Version))
-	_, err = repo.GetIssue(ctx, temporary.ID)
+	_, err := repo.GetIssue(ctx, temporary.ID)
 	require.ErrorIs(t, err, native.ErrNotFound)
 
 	temporaryWorkspace, err := repo.CreateWorkspace(ctx, native.CreateWorkspaceInput{RepoKey: "github.com/example/temporary"})

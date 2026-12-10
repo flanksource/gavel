@@ -41,6 +41,7 @@ export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = []
   // Projects this todo can move to: every configured workspace except its own.
   const transferTargets = workspaces.filter(ws => !!ws.dir && ws.dir !== dir);
   const closed = todo?.status === 'completed';
+  const archived = !!todo?.archivedAt;
   const body = todo?.body?.trim() ?? '';
   const events = todo?.events ?? [];
   const { detail: verificationDetail, error: verificationError } = useTodoSessionDetail(
@@ -138,6 +139,8 @@ export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = []
     pr?: TodoItem['pr'];
     clearPR?: boolean;
     visibility?: TodoVisibility;
+    // false unarchives; archiving is a DELETE, which settles open children.
+    archived?: false;
   } & LineCommentPatch): Promise<boolean> {
     if (!todo || busy) return false;
     setError('');
@@ -254,6 +257,11 @@ export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = []
     await sendArchive();
   }
 
+  // Unarchiving brings the todo back with the status it had when archived.
+  async function unarchiveTodo() {
+    await patch({ archived: false });
+  }
+
   async function chooseArchiveChildren(children: TodoChildDisposition) {
     setArchivePrompt(null);
     await sendArchive(children);
@@ -355,7 +363,7 @@ export function useTodoDetail({ todo, dir, onChanged, onDeleted, workspaces = []
     tagIndex, tagCounts, viewSessionId, viewingHistoricalSession, sessionInProgress,
     awaitingHumanAction, phaseOptions, runningPhaseLabel, changePhaseOptions, patch, comment,
     startEditTitle, startEditBody, saveTitle, saveBody, transferTo, pushToGithub,
-    archiveTodo, archivePrompt, chooseArchiveChildren, cancelArchive: () => setArchivePrompt(null),
+    archived, archiveTodo, unarchiveTodo, archivePrompt, chooseArchiveChildren, cancelArchive: () => setArchivePrompt(null),
     copyFullId, runPhase, stopRun, runTodo, submitAdvanced,
   };
 }

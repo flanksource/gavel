@@ -277,6 +277,12 @@ table "todo_issues" {
     type    = text
     default = "open"
   }
+  # When the issue was archived; NULL while it is not. Archiving hides an issue
+  # from lists without touching its status, so unarchiving restores it as it was.
+  column "archived_at" {
+    null = true
+    type = timestamptz
+  }
   column "active_prompt_run_id" {
     null = true
     type = uuid

@@ -189,7 +189,7 @@ func (t *toolset) lookup(ctx context.Context, ref string) (*types.TODO, error) {
 }
 
 func closed(todo *types.TODO) bool {
-	return todo.Status == types.StatusCompleted || todo.Status == types.StatusVerified || todo.Status == types.StatusSkipped
+	return todo.ArchivedAt != nil || todo.Status == types.StatusCompleted || todo.Status == types.StatusVerified || todo.Status == types.StatusSkipped
 }
 
 // decode reads a tool call's arguments into target, refusing an argument the

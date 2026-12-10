@@ -59,6 +59,9 @@ export interface TodoFilters {
   // API use. Not the display name: two checkouts of the same repo share a name
   // but are separate workspaces.
   workspaces: FacetModes;
+  // Show archived todos. Absent is off: archived todos are hidden by default,
+  // whatever their status.
+  showArchived?: boolean;
 }
 
 export const TODO_FILTERS_KEY = 'gavel.pr-ui.todoFilters.v3';
@@ -111,6 +114,7 @@ export function externalKey(item: TodoItem): TodoExternalKey {
 // together. The workspace facet is deliberately not here: it is keyed on where a
 // todo lives, which only its TodoEntry knows (see isEntryVisible).
 export function isTodoVisible(item: TodoItem, filters: TodoFilters, range?: ResolvedRange | null): boolean {
+  if (item.archivedAt && !filters.showArchived) return false;
   if (!passFacet(filters.statuses, [item.status])) return false;
   if (!passFacet(filters.priorities, [priorityKey(item)])) return false;
   if (!passFacet(filters.external, [externalKey(item)])) return false;
@@ -205,17 +209,18 @@ export function loadTodoFilters(): TodoFilters {
     if (raw) {
       const parsed: unknown = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
-        const { statuses, priorities, external, tags, workspaces } = parsed as Partial<TodoFilters>;
+        const { statuses, priorities, external, tags, workspaces, showArchived } = parsed as Partial<TodoFilters>;
         if (isFacetModes(statuses) && isFacetModes(priorities) && isFacetModes(external)) {
-          // tags and workspaces widen in place rather than behind a key bump: a
-          // payload written before either facet existed simply has no such key,
-          // and reading it as neutral loses nothing the user had selected.
+          // tags, workspaces and showArchived widen in place rather than behind
+          // a key bump: a payload written before they existed simply has no such
+          // key, and reading it as neutral loses nothing the user had selected.
           return {
             statuses,
             priorities,
             external,
             tags: isFacetModes(tags) ? tags : {},
             workspaces: isFacetModes(workspaces) ? workspaces : {},
+            ...(showArchived === true ? { showArchived } : {}),
           };
         }
       }

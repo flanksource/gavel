@@ -36,54 +36,7 @@ type ExecFixture struct {
 
 // Run executes the command test with gomplate template support
 func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opts fixtures.RunOptions) fixtures.FixtureResult {
-	// Two directories, deliberately distinct. sourceDir is where the markdown
-	// lives — golden files resolve against it. execBase is where commands run:
-	// a `setup:` with a checkout moves it into the prepared worktree, and
-	// without one the two are the same directory.
-	sourceDir := ResolveSourceDir(fixture, opts)
-	execBase := opts.Setup.Dir(sourceDir)
-
-	// Compute root dirs from the exec base, not the markdown's directory: a
-	// worktree fixture that kept GIT_ROOT_DIR pointing at the original repo
-	// would silently exercise the tree it was trying to isolate itself from.
-	// The CWD itself may reference these auto-injected vars, so they must be
-	// resolved before the final working directory.
-	gitRoot := repomap.FindGitRoot(execBase)
-	goRoot := findGoModRoot(execBase)
-	rootDir := gitRoot
-	if rootDir == "" {
-		rootDir = goRoot
-	}
-	if rootDir == "" {
-		rootDir = execBase
-	}
-
-	if gitRoot != goRoot {
-		logger.V(3).Infof("Directories: source=%s exec=%s git=%s go=%s root=%s", sourceDir, execBase, gitRoot, goRoot, rootDir)
-	}
-
-	// Inject auto-injected vars into TemplateVars so they're available
-	// in both Template() expansion and CEL evaluation via AsMap()
-	if fixture.TemplateVars == nil {
-		fixture.TemplateVars = make(map[string]any)
-	}
-	fixture.TemplateVars["workDir"] = execBase
-	fixture.TemplateVars["executablePath"] = opts.ExecutablePath
-	fixture.TemplateVars["GIT_ROOT_DIR"] = gitRoot
-	fixture.TemplateVars["GO_ROOT_DIR"] = goRoot
-	fixture.TemplateVars["ROOT_DIR"] = rootDir
-	fixture.TemplateVars["SETUP_DIR"] = execBase
-	fixture.TemplateVars["GOOS"] = runtime.GOOS
-	fixture.TemplateVars["GOARCH"] = runtime.GOARCH
-	fixture.TemplateVars["GOPATH"] = os.Getenv("GOPATH")
-	fixture.TemplateVars["CWD"] = execBase
-	// `setup` carries what the prepared tree turned out to be — commit,
-	// worktree, path, dirtyFiles. Absent rather than empty when no setup ran,
-	// so `{{.setup.commit}}` in a fixture without one fails instead of
-	// templating a blank.
-	if opts.Setup != nil {
-		fixture.TemplateVars["setup"] = opts.Setup.Extra
-	}
+	execBase := setExecTemplateVars(&fixture, opts)
 
 	result := fixtures.FixtureResult{
 		Test:     fixture,
@@ -127,27 +80,7 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 	exec.Args = append(exec.Args, opts.Args...)
 
 	result.CWD = workDir
-
-	if exec.Env == nil {
-		exec.Env = make(map[string]any)
-	}
-	for name := range opts.Scope.Env.Exported() {
-		if _, ok := exec.Env[name]; !ok {
-			exec.Env[name], _ = opts.Scope.Env.Get(name)
-		}
-	}
-	if opts.Setup != nil {
-		for k, v := range opts.Setup.Env {
-			if _, ok := exec.Env[k]; !ok {
-				exec.Env[k] = v
-			}
-		}
-	}
-	for _, k := range []string{"GIT_ROOT_DIR", "GO_ROOT_DIR", "ROOT_DIR", "SETUP_DIR", "GOOS", "GOARCH", "GOPATH"} {
-		if _, ok := exec.Env[k]; !ok {
-			exec.Env[k] = templateData[k]
-		}
-	}
+	setExecEnvironment(&exec, opts, templateData)
 	var profiles *preparedGoProfiles
 	if opts.Profile || opts.SQLProfile {
 		if opts.WorkDir == "" {
@@ -175,7 +108,92 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 		}
 		exec.Env["SQL_PROFILE_FILE"] = filepath.Join(profiles.Root, "sqlprofile.jsonl")
 	}
+	return e.execute(ctx, result, execCommand{spec: exec, env: childEnv, profiles: profiles}, opts)
+}
 
+func setExecTemplateVars(fixture *fixtures.FixtureTest, opts fixtures.RunOptions) string {
+	// Two directories, deliberately distinct. sourceDir is where the markdown
+	// lives — golden files resolve against it. execBase is where commands run:
+	// a `setup:` with a checkout moves it into the prepared worktree, and
+	// without one the two are the same directory.
+	sourceDir := ResolveSourceDir(*fixture, opts)
+	execBase := opts.Setup.Dir(sourceDir)
+
+	// Compute root dirs from the exec base, not the markdown's directory: a
+	// worktree fixture that kept GIT_ROOT_DIR pointing at the original repo
+	// would silently exercise the tree it was trying to isolate itself from.
+	// The CWD itself may reference these auto-injected vars, so they must be
+	// resolved before the final working directory.
+	gitRoot := repomap.FindGitRoot(execBase)
+	goRoot := findGoModRoot(execBase)
+	rootDir := gitRoot
+	if rootDir == "" {
+		rootDir = goRoot
+	}
+	if rootDir == "" {
+		rootDir = execBase
+	}
+
+	if gitRoot != goRoot {
+		logger.V(3).Infof("Directories: source=%s exec=%s git=%s go=%s root=%s", sourceDir, execBase, gitRoot, goRoot, rootDir)
+	}
+
+	// Inject auto-injected vars into TemplateVars so they're available
+	// in both Template() expansion and CEL evaluation via AsMap()
+	if fixture.TemplateVars == nil {
+		fixture.TemplateVars = make(map[string]any)
+	}
+	fixture.TemplateVars["workDir"] = execBase
+	fixture.TemplateVars["executablePath"] = opts.ExecutablePath
+	fixture.TemplateVars["GIT_ROOT_DIR"] = gitRoot
+	fixture.TemplateVars["GO_ROOT_DIR"] = goRoot
+	fixture.TemplateVars["ROOT_DIR"] = rootDir
+	fixture.TemplateVars["SETUP_DIR"] = execBase
+	fixture.TemplateVars["GOOS"] = runtime.GOOS
+	fixture.TemplateVars["GOARCH"] = runtime.GOARCH
+	fixture.TemplateVars["GOPATH"] = os.Getenv("GOPATH")
+	fixture.TemplateVars["CWD"] = execBase
+	// `setup` carries what the prepared tree turned out to be — commit,
+	// worktree, path, dirtyFiles. Absent rather than empty when no setup ran,
+	// so `{{.setup.commit}}` in a fixture without one fails instead of
+	// templating a blank.
+	if opts.Setup != nil {
+		fixture.TemplateVars["setup"] = opts.Setup.Extra
+	}
+	return execBase
+}
+
+func setExecEnvironment(exec *fixtures.ExecFixtureBase, opts fixtures.RunOptions, templateData map[string]any) {
+	if exec.Env == nil {
+		exec.Env = make(map[string]any)
+	}
+	for name := range opts.Scope.Env.Exported() {
+		if _, ok := exec.Env[name]; !ok {
+			exec.Env[name], _ = opts.Scope.Env.Get(name)
+		}
+	}
+	if opts.Setup != nil {
+		for k, v := range opts.Setup.Env {
+			if _, ok := exec.Env[k]; !ok {
+				exec.Env[k] = v
+			}
+		}
+	}
+	for _, k := range []string{"GIT_ROOT_DIR", "GO_ROOT_DIR", "ROOT_DIR", "SETUP_DIR", "GOOS", "GOARCH", "GOPATH"} {
+		if _, ok := exec.Env[k]; !ok {
+			exec.Env[k] = templateData[k]
+		}
+	}
+}
+
+type execCommand struct {
+	spec     fixtures.ExecFixtureBase
+	env      map[string]string
+	profiles *preparedGoProfiles
+}
+
+func (e *ExecFixture) execute(ctx context.Context, result fixtures.FixtureResult, command execCommand, opts fixtures.RunOptions) fixtures.FixtureResult {
+	exec, childEnv, workDir := command.spec, command.env, result.CWD
 	if exec.Exec == "" {
 		return result.Errorf(fmt.Errorf("no command specified"), "no command specified")
 	}
@@ -226,44 +244,49 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 	}
 	// The step's StepContext streams applied the workflow commands; what the
 	// command printed, its expectations and CEL see without them.
+	result.Actual = p
+	pid := 0
 	if p != nil {
 		p.Stdout, p.Stderr = fixtures.StripWorkflowCommands(p.Stdout), fixtures.StripWorkflowCommands(p.Stderr)
 		if e.RecordStdout {
 			p.Stdout = ""
 		}
-	}
-
-	result.Actual = p
-	if p != nil {
 		result.CommandDuration = p.Duration
+		pid = p.PID
 		if p.PID > 0 {
 			if err := fixtures.ReportProcess(ctx, p.PID); err != nil {
 				return result.Errorf(err, "report command process")
 			}
 		}
 	}
-	var profileErr error
-	if profiles != nil {
-		if len(profiles.Paths) > 0 {
-			pid := 0
-			if p != nil {
-				pid = p.PID
-			}
-			profileErr = ingestGoProfiles(ctx, opts.Traces, profiles, pid)
-		}
-		sqlPath := filepath.Join(profiles.Root, "sqlprofile.jsonl")
-		if info, err := os.Lstat(sqlPath); err == nil {
-			if !info.Mode().IsRegular() {
-				profileErr = errors.Join(profileErr, fmt.Errorf("SQL profile %s is not a regular file", sqlPath))
-			} else {
-				result.SQLProfile, err = fixtures.ReadSQLProfile(sqlPath)
-				profileErr = errors.Join(profileErr, err)
-			}
-		} else if !os.IsNotExist(err) {
-			profileErr = errors.Join(profileErr, fmt.Errorf("inspect SQL profile %s: %w", sqlPath, err))
-		}
-	}
+	profileErr := command.collectProfiles(ctx, &result, opts.Traces, pid)
+	return evaluateExec(result, p, execEvaluationOptions(ctx, result.Test, opts), profileErr)
+}
 
+func (command execCommand) collectProfiles(ctx context.Context, result *fixtures.FixtureResult, traces *fixtures.FixtureTraces, pid int) error {
+	profiles := command.profiles
+	if profiles == nil {
+		return nil
+	}
+	var profileErr error
+	if len(profiles.Paths) > 0 {
+		profileErr = ingestGoProfiles(ctx, traces, profiles, pid)
+	}
+	sqlPath := filepath.Join(profiles.Root, "sqlprofile.jsonl")
+	if info, err := os.Lstat(sqlPath); err == nil {
+		if !info.Mode().IsRegular() {
+			profileErr = errors.Join(profileErr, fmt.Errorf("SQL profile %s is not a regular file", sqlPath))
+		} else {
+			result.SQLProfile, err = fixtures.ReadSQLProfile(sqlPath)
+			profileErr = errors.Join(profileErr, err)
+		}
+	} else if !os.IsNotExist(err) {
+		profileErr = errors.Join(profileErr, fmt.Errorf("inspect SQL profile %s: %w", sqlPath, err))
+	}
+	return profileErr
+}
+
+func execEvaluationOptions(ctx context.Context, fixture fixtures.FixtureTest, opts fixtures.RunOptions) fixtures.EvaluateOptions {
 	// A markdown command's traces are collected here rather than by the runner
 	// because the CEL roots — one per armed trace, named by its kind — have to
 	// exist before Evaluate runs its expression; the runner lands the same
@@ -282,25 +305,30 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 		}
 		evaluate.CELVars["changed_files"] = opts.Changed
 	}
+	return evaluate
+}
 
+func evaluateExec(result fixtures.FixtureResult, p *clickyExec.ExecResult, evaluate fixtures.EvaluateOptions, profileErr error) fixtures.FixtureResult {
 	// Deliberately fixture.SourceDir, not execBase: `@golden` files belong next
 	// to the markdown that asserts them. A worktree is disposable, so writing
 	// an updated golden into one would discard it on cleanup. The command moves;
 	// its expectations do not.
 	if err := processError(p); err != nil {
-		result.Stdout = p.Stdout
-		result.Stderr = p.Stderr
-		result.ExitCode = p.ExitCode
-		if p.Command != "" {
-			if len(p.Args) > 0 {
-				result.Command = p.Command + " " + strings.Join(p.Args, " ")
-			} else {
-				result.Command = p.Command
+		if p != nil {
+			result.Stdout = p.Stdout
+			result.Stderr = p.Stderr
+			result.ExitCode = p.ExitCode
+			if p.Command != "" {
+				if len(p.Args) > 0 {
+					result.Command = p.Command + " " + strings.Join(p.Args, " ")
+				} else {
+					result.Command = p.Command
+				}
 			}
 		}
 		return result.Errorf(errors.Join(err, profileErr), "command execution failed")
 	}
-	evaluated := fixture.Expected.Evaluate(result, *p, evaluate)
+	evaluated := result.Test.Expected.Evaluate(result, *p, evaluate)
 	evaluated.SQLProfile = result.SQLProfile
 	if profileErr != nil {
 		if evaluated.Error != "" {

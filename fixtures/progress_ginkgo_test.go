@@ -3,6 +3,7 @@ package fixtures
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -206,7 +207,7 @@ var _ = Describe("fixture execution progress", func() {
 		Expect(finished.Result.Stdout).To(Equal("first\nsecond\n"))
 	})
 
-	It("coalesces a burst of output into one snapshot and flushes the rest after the interval", func() {
+	It("coalesces each burst of live output into one snapshot", func() {
 		root := &FixtureNode{Name: "Fixtures", Type: SectionNode}
 		node := &FixtureNode{Name: "chatty", Type: TestNode, Test: &FixtureTest{Name: "chatty"}}
 		root.AddChild(node)
@@ -221,17 +222,19 @@ var _ = Describe("fixture execution progress", func() {
 		ctx := context.Background()
 		Expect(tracker.Start(ctx, node)).To(Succeed())
 		writer := tracker.OutputWriter(ctx, node)
-		for _, line := range []string{"a\n", "b\n", "c\n"} {
-			_, err := io.WriteString(writer, line)
-			Expect(err).NotTo(HaveOccurred())
-		}
 		read := func() []string {
 			mu.Lock()
 			defer mu.Unlock()
 			return slices.Clone(outputs)
 		}
-		Expect(read()).To(Equal([]string{"", "a\n"}), "the start, then only the first write of the burst")
-		Eventually(read).WithTimeout(2 * time.Second).Should(Equal([]string{"", "a\n", "a\nb\nc\n"}))
+		for _, line := range []string{"a\n", "b\n"} {
+			_, err := io.WriteString(writer, line)
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Eventually(read).Should(Equal([]string{"", "a\nb\n"}))
+		_, err := io.WriteString(writer, "c\n")
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(read).Should(Equal([]string{"", "a\nb\n", "a\nb\nc\n"}))
 		Consistently(read).WithTimeout(2 * outputPublishInterval).Should(HaveLen(3))
 	})
 
@@ -254,11 +257,12 @@ var _ = Describe("fixture execution progress", func() {
 		Expect(step.SetDetail(QueryMetadataKey, record)).To(Succeed())
 		record["sql"] = "SELECT 1"
 
-		mu.Lock()
-		first := live[len(live)-1]
-		mu.Unlock()
-		Expect(first).To(Equal(map[string]any{QueryMetadataKey: map[string]any{"template": "SELECT 1",
-			"connection": map[string]any{"name": "lab", "host": "db.example.com"}}}), "the first change publishes at once, as reported then")
+		Eventually(func() map[string]any {
+			mu.Lock()
+			defer mu.Unlock()
+			return live[len(live)-1]
+		}).Should(Equal(map[string]any{QueryMetadataKey: map[string]any{"template": "SELECT 1",
+			"connection": map[string]any{"name": "lab", "host": "db.example.com"}}}))
 
 		Expect(tracker.Complete(ctx, node, FixtureResult{Name: "inspect", Status: task.StatusPASS})).To(Succeed())
 		Expect(tracker.Snapshot().Root.Children[0].Metadata).To(BeNil(), "a finished node's detail is its result's")
@@ -279,6 +283,86 @@ var _ = Describe("fixture execution progress", func() {
 		Expect(output.Output).To(HaveLen(MaxExecutionOutput))
 		Expect(output.Output).To(HaveSuffix("xtail"))
 		Expect(output.OutputTruncated).To(BeTrue())
+	})
+
+	It("returns a live sink error when closing a reporter after terminal publication", func() {
+		node := &FixtureNode{Name: "cancelled", Type: TestNode, Test: &FixtureTest{Name: "cancelled"}}
+		sinkErr := errors.New("live snapshot rejected")
+		observed := make(chan struct{})
+		var terminal *ExecutionNode
+		reporter := NewExecutionReporter([]*FixtureNode{node}, "", nil, func(ctx context.Context, snapshot ExecutionSnapshot) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			frame := snapshot.Root.Children[0]
+			if frame.Output != "" {
+				close(observed)
+				return sinkErr
+			}
+			terminal = frame
+			return nil
+		})
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		Expect(reporter.StartFixture(ctx, node)).To(Succeed())
+		writer := reporter.OutputWriter(ctx, node)
+		_, err := io.WriteString(writer, "working")
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(observed).Should(BeClosed())
+		cancel()
+		result := FixtureResult{Name: node.Name, Status: task.StatusFAIL, Error: context.Canceled.Error()}
+		Expect(reporter.CompleteFixture(ctx, node, result)).To(Succeed())
+		Expect(terminal.Result.Error).To(Equal(context.Canceled.Error()))
+		Expect(reporter.Close(ctx)).To(MatchError(sinkErr))
+	})
+
+	It("records a live publication failure in the saved benchmark status", func() {
+		const kind = "benchmark-live-output"
+		published := make(chan struct{})
+		var signal sync.Once
+		useKind(fakeKind{name: kind, execute: func(ctx context.Context, step *StepContext) (StepOutcome, error) {
+			if _, err := io.WriteString(step.Stdout(), "running\n"); err != nil {
+				return StepOutcome{}, err
+			}
+			select {
+			case <-published:
+				return StepOutcome{Result: FixtureResult{Status: task.StatusPASS}}, nil
+			case <-ctx.Done():
+				return StepOutcome{}, ctx.Err()
+			}
+		}})
+		workDir := GinkgoT().TempDir()
+		path := filepath.Join(workDir, "progress.fixture.yaml")
+		Expect(os.WriteFile(path, []byte("kind: Fixture\nsteps:\n  - id: publish\n    kind: "+kind+"\n"), 0o600)).To(Succeed())
+		sinkErr := errors.New("live snapshot rejected")
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var last ExecutionSnapshot
+		runner, err := NewRunner(RunnerOptions{
+			Context: ctx, Paths: []string{path}, WorkDir: workDir, Benchmark: true,
+			ProgressSink: func(_ context.Context, snapshot ExecutionSnapshot) error {
+				last = snapshot
+				var hasLiveOutput bool
+				walkExecution(snapshot.Root, func(node *ExecutionNode) {
+					hasLiveOutput = hasLiveOutput || node.Output != ""
+				})
+				if hasLiveOutput {
+					signal.Do(func() { close(published) })
+					return sinkErr
+				}
+				return nil
+			},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = runner.Run()
+		Expect(err).To(MatchError(sinkErr))
+		Expect(last.State).To(Equal(ExecutionPassed))
+		report := runner.BenchmarkReport()
+		Expect(report).NotTo(BeNil())
+		Expect(report.Status).To(Equal(ExecutionErrored))
+		saved, err := LoadBenchmarkReport(report.Path)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(saved.Status).To(Equal(ExecutionErrored))
 	})
 
 	It("carries a finished node's result across the worker's JSON pipe", func() {

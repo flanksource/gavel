@@ -14,19 +14,20 @@ import (
 	"github.com/google/uuid"
 )
 
-// Delete preserves the issue and its history by transitioning it to cancelled.
+// Delete archives the issue: it is kept with its history and status, and lists
+// hide it until it is unarchived.
 //
-// A TODO with open children is refused: closing it would hide them. The caller
+// A TODO with open children is refused: archiving it would hide them. The caller
 // decides what happens to them first, through todos.Archive.
 func (p *Provider) Delete(ctx context.Context, todo *types.TODO) error {
 	id, version, err := p.mutationIdentity(todo)
 	if err != nil {
 		return err
 	}
-	status := native.StatusCancelled
+	archived := true
 	issue, err := p.repository.UpdateIssue(ctx, id, version, native.IssuePatch{
-		Status: &status,
-		Actor:  mutationActor,
+		Archived: &archived,
+		Actor:    mutationActor,
 	})
 	if errors.Is(err, native.ErrOpenChildren) {
 		return fmt.Errorf("%w; %s", err, todos.ChildrenChoice)
@@ -81,6 +82,10 @@ func (p *Provider) Edit(ctx context.Context, todo *types.TODO, edit todos.EditRe
 	if edit.Labels != nil {
 		labels := append([]string(nil), *edit.Labels...)
 		patch.Labels = &labels
+		hasNativeChange = true
+	}
+	if edit.Archived != nil {
+		patch.Archived = edit.Archived
 		hasNativeChange = true
 	}
 	if !hasNativeChange {

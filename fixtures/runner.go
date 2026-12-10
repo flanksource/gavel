@@ -213,7 +213,7 @@ func NewRunner(opts RunnerOptions) (*Runner, error) {
 
 // Run executes the fixture tests and returns the result tree.
 // The caller is responsible for formatting/printing the output.
-func (r *Runner) Run() (*FixtureNode, error) {
+func (r *Runner) Run() (_ *FixtureNode, runErr error) {
 	if r.options.ProcessRuntime.Isolated() && !r.options.worker {
 		return r.runIsolated()
 	}
@@ -222,8 +222,16 @@ func (r *Runner) Run() (*FixtureNode, error) {
 	if _, err := r.prepareFixtureTree(); err != nil {
 		return nil, err
 	}
-	r.progress = newExecutionTracker(r.tree, r.options.WorkDir, r.executionSteps(), r.options.ProgressSink)
-	if err := r.progress.Publish(context.Background()); err != nil {
+	ctx := context.Background()
+	progress := newExecutionTracker(r.tree, r.options.WorkDir, r.executionSteps(), r.options.ProgressSink)
+	r.progress = progress
+	var progressClosed bool
+	defer func() {
+		if !progressClosed {
+			runErr = errors.Join(runErr, progress.closeLive(ctx))
+		}
+	}()
+	if err := progress.Publish(ctx); err != nil {
 		return nil, fmt.Errorf("publish queued fixture progress: %w", err)
 	}
 
@@ -239,6 +247,8 @@ func (r *Runner) Run() (*FixtureNode, error) {
 	if err == nil {
 		clicky.WaitForGlobalCompletion()
 	}
+	err = errors.Join(err, progress.closeLive(ctx))
+	progressClosed = true
 	if r.options.Benchmark || r.options.Profile {
 		if reportErr := r.saveBenchmarkReport(started, time.Now(), r.profile, err); reportErr != nil {
 			err = errors.Join(err, reportErr)
@@ -426,38 +436,8 @@ func (r *Runner) executeFixtures() (results *FixtureGroup, runErr error) {
 		}()
 	}
 
-	// Setup runs before the build: it can relocate a file's tests into a
-	// worktree, and a build that ran in the original repo would build tree A
-	// while the tests exercise tree B — and pass.
-	if err := r.startProgressStep(ctx, ExecutionKindSetup); err != nil {
+	if err := r.prepareFixtures(ctx); err != nil {
 		return nil, err
-	}
-	if err := r.setups.prepare(ctx, r.tree.Children); err != nil {
-		if progressErr := r.failPrerequisite(ctx, ExecutionKindSetup, err); progressErr != nil {
-			return nil, errors.Join(err, progressErr)
-		}
-		return nil, err
-	}
-	if err := r.completeProgressStep(ctx, ExecutionKindSetup); err != nil {
-		return nil, err
-	}
-	// Run build command synchronously before any fixtures
-	buildCmd, buildSetup := r.getBuildCommand()
-	if buildCmd != "" {
-		if err := r.startProgressStep(ctx, ExecutionKindBuild); err != nil {
-			return nil, err
-		}
-		logger.V(2).Infof("Running build command: %s", buildCmd)
-		if err := r.executeBuildCommand(ctx, buildCmd, buildSetup); err != nil {
-			if progressErr := r.failPrerequisite(ctx, ExecutionKindBuild, err); progressErr != nil {
-				return nil, errors.Join(err, progressErr)
-			}
-			return nil, fmt.Errorf("build failed, skipping all fixtures: %w", err)
-		}
-		if err := r.completeProgressStep(ctx, ExecutionKindBuild); err != nil {
-			return nil, err
-		}
-		logger.V(2).Infof("Build completed successfully")
 	}
 
 	// Start daemon if configured
@@ -521,6 +501,43 @@ func (r *Runner) executeFixtures() (results *FixtureGroup, runErr error) {
 	r.tree.PruneEmptySections()
 
 	return results, collectErr
+}
+
+func (r *Runner) prepareFixtures(ctx flanksourceContext.Context) error {
+	// Setup runs before the build: it can relocate a file's tests into a
+	// worktree, and a build that ran in the original repo would build tree A
+	// while the tests exercise tree B — and pass.
+	if err := r.startProgressStep(ctx, ExecutionKindSetup); err != nil {
+		return err
+	}
+	if err := r.setups.prepare(ctx, r.tree.Children); err != nil {
+		if progressErr := r.failPrerequisite(ctx, ExecutionKindSetup, err); progressErr != nil {
+			return errors.Join(err, progressErr)
+		}
+		return err
+	}
+	if err := r.completeProgressStep(ctx, ExecutionKindSetup); err != nil {
+		return err
+	}
+	// Run build command synchronously before any fixtures
+	buildCmd, buildSetup := r.getBuildCommand()
+	if buildCmd != "" {
+		if err := r.startProgressStep(ctx, ExecutionKindBuild); err != nil {
+			return err
+		}
+		logger.V(2).Infof("Running build command: %s", buildCmd)
+		if err := r.executeBuildCommand(ctx, buildCmd, buildSetup); err != nil {
+			if progressErr := r.failPrerequisite(ctx, ExecutionKindBuild, err); progressErr != nil {
+				return errors.Join(err, progressErr)
+			}
+			return fmt.Errorf("build failed, skipping all fixtures: %w", err)
+		}
+		if err := r.completeProgressStep(ctx, ExecutionKindBuild); err != nil {
+			return err
+		}
+		logger.V(2).Infof("Build completed successfully")
+	}
+	return nil
 }
 
 // fixtureTimeout is a fixture's task deadline. A declared timeout is enforced by
