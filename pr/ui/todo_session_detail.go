@@ -120,6 +120,9 @@ func listTodoAttempts(ctx context.Context, provider sessionDetailProvider, issue
 		return nil, err
 	}
 	for index := range overviews {
+		if runsInSubstrate(overviews[index].PromptRun.RenderedSpec) {
+			continue
+		}
 		if err := promptrun.ReconcileWorkspace(ctx, provider.Captain(), &overviews[index].PromptRun); err != nil {
 			return nil, err
 		}
@@ -229,4 +232,18 @@ func assembleTodoAttempts(records todoAttemptRecords) ([]todoAttemptDetail, erro
 		return nil, fmt.Errorf("%w: landing of prompt run %s, which is not linked to the TODO", native.ErrLinkConflict, runID)
 	}
 	return attempts, nil
+}
+
+// runsInSubstrate reports whether a run's spec ran it in a substrate sandbox. Its working
+// directory exists only inside that sandbox, so serve can't inspect it to reconcile the
+// run's workspace.
+func runsInSubstrate(rendered map[string]any) bool {
+	raw, err := json.Marshal(rendered)
+	if err != nil {
+		return false
+	}
+	var spec struct {
+		Sandbox *api.SandboxRef `json:"sandbox"`
+	}
+	return json.Unmarshal(raw, &spec) == nil && spec.Sandbox != nil && spec.Sandbox.Mode == api.SandboxSubstrate
 }
