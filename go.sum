@@ -356,6 +356,8 @@ github.com/flanksource/deps v1.0.58-0.20261209073223-3852506732b7 h1:0a2cOBbN97S
 github.com/flanksource/deps v1.0.58-0.20261209073223-3852506732b7/go.mod h1:2+MwLoOnk+HIRhFcT7o2oCAvaM3iyH2f1vZBYwxUvv4=
 github.com/flanksource/deps/start v1.0.55 h1:L4iHoz8k1LNr9Bb4O8Ae2JLkMlBjtkXp3oTHd0nRyCM=
 github.com/flanksource/deps/start v1.0.55/go.mod h1:RmxKn2SLY7dOPRBSCpArWSh5QcImkdYzcDW9FsSqjfU=
+github.com/flanksource/gavel/sdk v0.1.1 h1:r3q9YH9ZVn68YvTfOUfUuu4KCRYXALcxMiAPU4eNGs8=
+github.com/flanksource/gavel/sdk v0.1.1/go.mod h1:R//Jn0ncVHrgwR3rEKM8NHqk5lkEcj8hqMsYs/r85eY=
 github.com/flanksource/gomplate/v4 v4.0.10 h1:pNDbWIVpT7fIkCHGokGV09CT2agRLWnrPSNXJjQHZc8=
 github.com/flanksource/gomplate/v4 v4.0.10/go.mod h1:4FzhSJuPRXjpNuL8V95o4UUIC2kRPjk7d01Bq2i2vug=
 github.com/flanksource/is-healthy v1.0.93 h1:hpXkPfMXG+zawNs0HTjc/3ZIjrW7obAPDR/VoTJk59Q=
