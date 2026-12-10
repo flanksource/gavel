@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,7 +15,9 @@ import (
 	"sync"
 
 	"github.com/flanksource/clicky/shutdown"
+	"github.com/flanksource/commons-db/connection"
 	dbcontext "github.com/flanksource/commons-db/context"
+	"github.com/flanksource/commons-db/models"
 	"github.com/flanksource/commons-db/shell"
 	flanksourceContext "github.com/flanksource/commons/context"
 	"github.com/flanksource/commons/logger"
@@ -39,10 +42,14 @@ import (
 // A setup that reads `{{.params.…}}` or holds a `{$cel: …}` value is also kept
 // as authored (raw): it is rendered once the params form answered. Under
 // `connections:`, a string names that connection kind's reference
-// (`kubernetes: connection://acme`), and a null leaves it unconfigured.
+// (`kubernetes: connection://acme`), and a null leaves it unconfigured. A
+// connection's `runsOn: remote` leaves it for a remote step's target to
+// prepare: the host's setup goes without it.
 type SetupSpec struct {
 	shell.Setup `json:",inline" yaml:",inline"`
 	raw         json.RawMessage
+	// connectionRunsOn is the runsOn the connections declare, by kind.
+	connectionRunsOn map[string]string
 }
 
 // UnmarshalYAML implements goccy's BytesUnmarshaler.
@@ -71,19 +78,24 @@ func (s *SetupSpec) UnmarshalJSON(data []byte) error {
 		s.raw = encoded
 		shape = withoutDeferredValues(tree)
 	}
-	if s.Setup, err = decodeSetup(shape); err != nil {
+	if s.Setup, s.connectionRunsOn, err = decodeSetup(shape); err != nil {
 		return fmt.Errorf("setup: %w", err)
 	}
 	return nil
 }
 
 // MarshalJSON is the setup as authored when it is rendered from the params
-// form, so a worker it is handed to renders the same setup.
+// form, so a worker it is handed to renders the same setup; otherwise the
+// setup with its connections' runsOn.
 func (s SetupSpec) MarshalJSON() ([]byte, error) {
 	if s.raw != nil {
 		return s.raw, nil
 	}
-	return json.Marshal(s.Setup)
+	encoded, err := json.Marshal(s.Setup)
+	if err != nil {
+		return nil, err
+	}
+	return withConnectionRunsOn(encoded, s.connectionRunsOn)
 }
 
 // MarshalYAML implements goccy's BytesMarshaler.
@@ -140,6 +152,12 @@ type PreparedSetup struct {
 	Env   map[string]string // prepared environment, split on the first '='
 	Extra map[string]any    // commit, worktree, path, dirtyFiles
 
+	// remoteConnections are the setup's runsOn: remote connections, rendered
+	// when the setup reads params: a remote step's target prepares them.
+	remoteConnections connection.ExecConnections
+	// hostAzure reports whether the host prepared an Azure connection.
+	hostAzure bool
+
 	cleanup func() error
 	once    sync.Once
 }
@@ -191,9 +209,10 @@ func (p *PreparedSetup) Cleanup() error {
 var SetupDBProvider func(context.Context) *gorm.DB
 
 // prepareSetup resolves one file's setup against the directory its markdown
-// lives in and hands it to commons-db. A non-nil catalog resolves the setup's
+// lives in and hands it to commons-db, keeping its runsOn: remote connections
+// aside for a remote step's target. A non-nil catalog resolves the setup's
 // connection references (a params-reading setup, see StepConnectionCatalog);
-// nil resolves them against the process database.
+// nil resolves them against the process database (setupContext).
 func prepareSetup(ctx flanksourceContext.Context, mdPath, sourceDir string, spec *SetupSpec, catalog *dbcontext.Context) (*PreparedSetup, error) {
 	resolved, err := spec.Resolve(sourceDir)
 	if err != nil {
@@ -206,6 +225,9 @@ func prepareSetup(ctx flanksourceContext.Context, mdPath, sourceDir string, spec
 	if resolved.Cwd == "" {
 		resolved.Cwd = sourceDir
 	}
+	// A runsOn: remote connection is the target's to prepare, never the host's.
+	var remote connection.ExecConnections
+	resolved.Connections, remote = splitConnections(resolved.Connections, spec.connectionRunsOn)
 	if spec.BaseDir == "" {
 		base, err := setupBaseDir(mdPath)
 		if err != nil {
@@ -217,8 +239,26 @@ func prepareSetup(ctx flanksourceContext.Context, mdPath, sourceDir string, spec
 		logger.Warnf("%s: setup: %s", mdPath, warning)
 	}
 
+	dbCtx, err := setupContext(ctx, sourceDir, &resolved, catalog)
+	if err != nil {
+		return nil, fmt.Errorf("%s: setup: %w", mdPath, err)
+	}
+	prepared, err := finishSetup(mdPath, &resolved, dbCtx)
+	if err != nil {
+		return nil, err
+	}
+	prepared.remoteConnections, prepared.hostAzure = remote, resolved.Connections.Azure != nil
+	return prepared, nil
+}
+
+// setupContext is the context a setup's connection references resolve in:
+// catalog when given, else the process database. Without a database they
+// resolve through the step connection catalog of sourceDir (its .connections
+// files), as a remote step's target, which has none, resolves its runsOn:
+// remote connections.
+func setupContext(ctx flanksourceContext.Context, sourceDir string, resolved *shell.Setup, catalog *dbcontext.Context) (dbcontext.Context, error) {
 	if catalog != nil {
-		return finishSetup(mdPath, &resolved, *catalog)
+		return *catalog, nil
 	}
 	dbCtx := dbcontext.NewContext(ctx)
 	var db *gorm.DB
@@ -227,14 +267,36 @@ func prepareSetup(ctx flanksourceContext.Context, mdPath, sourceDir string, spec
 			dbCtx = dbCtx.WithDB(db, nil)
 		}
 	}
-	if db == nil && setupReferencesConnection(&resolved) {
-		return nil, fmt.Errorf("%s: setup: resolving a connection:// reference needs a database, but none is configured", mdPath)
+	if db == nil && setupReferencesConnection(resolved) {
+		if StepConnectionCatalog == nil {
+			return dbcontext.Context{}, errors.New("resolving a connection:// reference needs a database or the step connection catalog (import fixtures/kinds/dbconn), but neither is configured")
+		}
+		files, err := StepConnectionCatalog(ctx, sourceDir, nil, nil)
+		if err != nil {
+			return dbcontext.Context{}, fmt.Errorf("open the connection catalog of %s: %w", sourceDir, err)
+		}
+		return explainUnresolved(files, sourceDir), nil
 	}
-
 	if SetupConnectionResolver != nil {
 		dbCtx = dbCtx.WithConnectionResolver(SetupConnectionResolver)
 	}
-	return finishSetup(mdPath, &resolved, dbCtx)
+	return dbCtx, nil
+}
+
+// explainUnresolved is catalog failing a reference it does not define with
+// the reference named and the two ways to provide it.
+func explainUnresolved(catalog dbcontext.Context, sourceDir string) dbcontext.Context {
+	next := catalog.ConnectionResolver()
+	return catalog.WithConnectionResolver(func(ctx dbcontext.Context, reference string) (*models.Connection, error) {
+		found, err := next(ctx, reference)
+		if err == nil && found != nil {
+			return found, nil
+		}
+		if err == nil {
+			err = errors.New("not found")
+		}
+		return nil, fmt.Errorf("connection %q: %w: no database is configured and no .connections catalog under %s defines it; ship a .connections catalog file defining it in the tree synced to the target, or declare the setup connection runsOn: local so the host resolves it", reference, err, sourceDir)
+	})
 }
 
 // finishSetup prepares a resolved setup in dbCtx and registers its teardown.

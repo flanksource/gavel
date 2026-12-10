@@ -99,7 +99,7 @@ func planOffload(req offloadRequest) (*remoteOffload, error) {
 	for _, a := range assignments {
 		o.frameworks = append(o.frameworks, a.Frameworks...)
 		o.linters = append(o.linters, a.Linters...)
-		env, err := req.Config.ResolveEnv(a.Runner, os.LookupEnv, os.Environ())
+		env, err := req.Config.ResolveEnv("remote runner "+a.Runner, a.Config.Env, os.LookupEnv, os.Environ())
 		if err != nil {
 			return nil, err
 		}

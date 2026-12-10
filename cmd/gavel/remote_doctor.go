@@ -71,7 +71,7 @@ func remoteDoctor(ctx context.Context, name string, config verify.RemoteConfig, 
 	runner := config.Runners[name]
 	out := doctor.RunnerReport{Runner: name, URL: runner.URL}
 	fmt.Fprintf(os.Stderr, "===== remote doctor: %s =====\n", name)
-	env, err := config.ResolveEnv(name, os.LookupEnv, os.Environ())
+	env, err := config.ResolveEnv("remote runner "+name, runner.Env, os.LookupEnv, os.Environ())
 	if err != nil {
 		out.Error = err.Error()
 		return out
