@@ -120,7 +120,7 @@ func listTodoAttempts(ctx context.Context, provider sessionDetailProvider, issue
 		return nil, err
 	}
 	for index := range overviews {
-		if runsInSubstrate(overviews[index].PromptRun.RenderedSpec) {
+		if runsInSubstrate(overviews[index].RenderedSpec) {
 			continue
 		}
 		if err := promptrun.ReconcileWorkspace(ctx, provider.Captain(), &overviews[index].PromptRun); err != nil {
