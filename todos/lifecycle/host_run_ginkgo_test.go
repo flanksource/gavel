@@ -140,7 +140,7 @@ var _ = Describe("RunStep through a scripted provider", func() {
 	})
 
 	// A verify-only step runs no agent turn — captain's loop never starts — so
-	// its verdict is the report alone. This is the `gavel todos check` path;
+	// its verdict is the report alone. This is the `gavel todo check` path;
 	// Captain files that report as the run's first iteration.
 	It("reaches a verify-only step's verdict without a generate turn", func() {
 		agent := &scriptedProvider{}

@@ -37,7 +37,7 @@ type Definition struct {
 	// Override is the .gavel.yaml layer for this prompt: its own spec fields and
 	// an optional `file:` template.
 	Override verify.PromptSpec
-	// Origin says where the effective template comes from, for `gavel todos
+	// Origin says where the effective template comes from, for `gavel todo
 	// prompts` and the settings UI.
 	Origin string
 }
@@ -68,7 +68,7 @@ func builtins() []Definition {
 	return []Definition{
 		{
 			Name: "run", ConfigKey: "run", Class: types.ModeRun, Title: "Todo run prompt",
-			Description: "The agent prompt for `gavel todos run`: framing, the TODO items, and instructions.",
+			Description: "The agent prompt for `gavel todo run --follow`: framing, the TODO items, and instructions.",
 			Builtin:     runTemplate,
 		},
 		{

@@ -85,7 +85,7 @@ var _ = Describe("Listing TODOs across registered projects", func() {
 	})
 
 	It("reads every registered project when the request names no scope", func() {
-		page, err := deps.list(context.Background(), query.ListOpts{Limit: 50})
+		page, err := deps.list(context.Background(), ListOpts{ListOpts: query.ListOpts{Limit: 50}})
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(page.Data).To(ConsistOf(
@@ -97,7 +97,7 @@ var _ = Describe("Listing TODOs across registered projects", func() {
 	})
 
 	It("returns each row as its short id, title, status, priority, labels and short project name only", func() {
-		page, err := deps.list(context.Background(), query.ListOpts{Project: "gavel", Search: "chat picker", Limit: 50})
+		page, err := deps.list(context.Background(), ListOpts{ListOpts: query.ListOpts{Project: "gavel", Search: "chat picker", Limit: 50}})
 		Expect(err).NotTo(HaveOccurred())
 
 		encoded, err := json.Marshal(page.Data)
@@ -114,27 +114,27 @@ var _ = Describe("Listing TODOs across registered projects", func() {
 	})
 
 	It("reads only the project named by its short name", func() {
-		page, err := deps.list(context.Background(), query.ListOpts{Project: "clicky-ui", Limit: 50})
+		page, err := deps.list(context.Background(), ListOpts{ListOpts: query.ListOpts{Project: "clicky-ui", Limit: 50}})
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(titles(page)).To(Equal([]string{"Document route.Router"}))
 	})
 
 	It("does not accept a project's full name in place of its short name", func() {
-		_, err := deps.list(context.Background(), query.ListOpts{Project: "Clicky UI", Limit: 50})
+		_, err := deps.list(context.Background(), ListOpts{ListOpts: query.ListOpts{Project: "Clicky UI", Limit: 50}})
 
 		expectBadRequest(err, `unknown project "Clicky UI"; registered projects: gavel, clicky-ui`)
 	})
 
 	It("reads only the named directory, registered or not", func() {
-		page, err := deps.list(context.Background(), query.ListOpts{Dir: looseDir, Limit: 50})
+		page, err := deps.list(context.Background(), ListOpts{ListOpts: query.ListOpts{Dir: looseDir, Limit: 50}})
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(titles(page)).To(Equal([]string{"Loose checkout work"}))
 	})
 
 	It("rejects naming both a directory and a project", func() {
-		_, err := deps.list(context.Background(), query.ListOpts{Dir: gavelDir, Project: "gavel", Limit: 50})
+		_, err := deps.list(context.Background(), ListOpts{ListOpts: query.ListOpts{Dir: gavelDir, Project: "gavel", Limit: 50}})
 
 		expectBadRequest(err, "either dir or project")
 	})
@@ -142,20 +142,20 @@ var _ = Describe("Listing TODOs across registered projects", func() {
 	It("refuses to list when two projects share a short name", func() {
 		registered = append(registered, query.Workspace{Name: "clicky-ui", Dir: looseDir})
 
-		_, err := deps.list(context.Background(), query.ListOpts{Limit: 50})
+		_, err := deps.list(context.Background(), ListOpts{ListOpts: query.ListOpts{Limit: 50}})
 
 		Expect(err).To(MatchError(ContainSubstring(`projects "Clicky UI" and "clicky-ui" share the short name "clicky-ui"`)))
 	})
 
 	It("still narrows by severity and title after reading every project", func() {
-		page, err := deps.list(context.Background(), query.ListOpts{Priority: []string{"high", "medium"}, Search: "o", Limit: 50})
+		page, err := deps.list(context.Background(), ListOpts{ListOpts: query.ListOpts{Priority: []string{"high", "medium"}, Search: "o", Limit: 50}})
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(titles(page)).To(ConsistOf("Document route.Router"))
 	})
 
 	It("windows the matches and reports how many matched in total", func() {
-		page, err := deps.list(context.Background(), query.ListOpts{Limit: 1, Offset: 1})
+		page, err := deps.list(context.Background(), ListOpts{ListOpts: query.ListOpts{Limit: 1, Offset: 1}})
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(page.Data).To(HaveLen(1))
@@ -165,7 +165,7 @@ var _ = Describe("Listing TODOs across registered projects", func() {
 	})
 
 	It("returns an empty window past the last match", func() {
-		page, err := deps.list(context.Background(), query.ListOpts{Limit: 10, Offset: 10})
+		page, err := deps.list(context.Background(), ListOpts{ListOpts: query.ListOpts{Limit: 10, Offset: 10}})
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(page.Data).To(BeEmpty())
@@ -173,7 +173,7 @@ var _ = Describe("Listing TODOs across registered projects", func() {
 	})
 
 	It("rejects a window that cannot hold a row", func() {
-		_, err := deps.list(context.Background(), query.ListOpts{Limit: 0})
+		_, err := deps.list(context.Background(), ListOpts{ListOpts: query.ListOpts{Limit: 0}})
 
 		expectBadRequest(err, "limit must be at least 1")
 	})

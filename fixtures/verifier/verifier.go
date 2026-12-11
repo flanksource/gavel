@@ -4,7 +4,7 @@
 // api.VerifyReport.
 //
 // It deliberately imports only fixtures and its step runners, never todos: the
-// same verifier serves an agent loop, `gavel todos check`, and the
+// same verifier serves an agent loop, `gavel todo check`, and the
 // `gavel fixtures run --format captain-verify-report` external-runner contract,
 // none of which should need a TODO to exist.
 package verifier
@@ -63,7 +63,7 @@ type Verifier struct {
 	// runtime, so a document dispatched through the registry says how it wants to
 	// be graded in its own `ai:` front matter — which is also the only channel
 	// that survives the external-runner contract. Callers that drive the verifier
-	// directly (`gavel todos check`, `gavel fixtures run`) set it from the
+	// directly (`gavel todo check`, `gavel fixtures run`) set it from the
 	// resolved verification chain.
 	Spec        *api.Spec
 	ResolveSpec func(context.Context) (api.ResolveSpecOptions, error) `json:"-" yaml:"-"`

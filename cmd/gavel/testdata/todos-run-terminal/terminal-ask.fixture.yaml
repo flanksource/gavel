@@ -1,4 +1,4 @@
-# `gavel todos run` at a real terminal: the plan step's agent (the real
+# `gavel todo run --follow` at a real terminal: the plan step's agent (the real
 # `claude` CLI, against captain's scripted Anthropic mock) calls todo_ask, the
 # CLI's terminal broker puts the question as a huh Select on the pty, and the
 # fixture answers it by keystroke. The run then saves its plan through
@@ -9,7 +9,7 @@
 # `gavel serve` is only here to migrate the embedded Postgres and to create the
 # todo the way the dashboard does; the run under test is the CLI's.
 kind: Fixture
-name: todos run answers todo_ask at the terminal (claude cli, aimock)
+name: todo run --follow answers todo_ask at the terminal (claude cli, aimock)
 defaults:
   wait: { interval: 1s, backoff: { factor: 1.5, max: 5s }, jitter: 20%, timeout: 2m }
   timeout: 6m
@@ -83,7 +83,7 @@ steps:
         Persist greetings between runs. Which database is still open.
     # default exports: TODO_ID, TODO_URL
 
-  # The run under test. stdin is the pty, so `todos run` attaches captain's
+  # The run under test. stdin is the pty, so `todo run --follow` attaches captain's
   # terminal broker rather than the dashboard's; the agent's todo_ask question
   # is a Select of [postgres, sqlite] plus "Other": Down, Enter picks sqlite.
   - id: ask
@@ -91,7 +91,7 @@ steps:
     terminal: pty
     timeout: 8m
     cwd: "{{.fixture.dir}}/../../../.."
-    script: go run ./cmd/gavel --cwd "$WORKSPACE" todos run "$TODO_ID" --step plan
+    script: go run ./cmd/gavel --cwd "$WORKSPACE" todo run "$TODO_ID" --step plan --follow
     env:
       HOME: "{{.env.FAKE_HOME}}"
       GAVEL_DB_DSN: "{{.env.POSTGRES_URL}}"

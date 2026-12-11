@@ -18,7 +18,7 @@ var _ todos.MergeProvider = (*Provider)(nil)
 var mergeAttachmentURLs = regexp.MustCompile(regexp.QuoteMeta(todos.AttachmentURLPrefix) + `[^\s)<>"']+`)
 
 // MergeInto folds request.Retired into request.Survivor through merge.Apply, the
-// write path `gavel todos merge` uses. Everything that could make the merge
+// write path `gavel todo merge` uses. Everything that could make the merge
 // lose work is checked first and refuses it as a whole: TODOs linked to
 // different PRs, a dropped acceptance criterion or attachment, and a fixture
 // or plan one of the sources had.

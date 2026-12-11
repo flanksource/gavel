@@ -160,7 +160,7 @@ func (e *Engine) Next(c Context) (Step, bool, error) {
 }
 
 // Explain reports, per step, whether it applies — the reasons a CLI prints next
-// to `gavel todos steps`.
+// to `gavel todo steps`.
 func (e *Engine) Explain(c Context) (map[string]bool, error) {
 	vars, err := e.whenVars(c)
 	if err != nil {

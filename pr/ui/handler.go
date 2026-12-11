@@ -15,7 +15,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/flanksource/captain/pkg/aichat"
 	"github.com/flanksource/captain/pkg/monitor"
 	"github.com/flanksource/clicky/metrics"
 	"github.com/flanksource/clicky/sse"
@@ -158,7 +157,7 @@ type Server struct {
 	// toolCatalog is the host's CLI tool catalog (SetToolCatalog): the chat
 	// session's tools beside the entity operations, and the "gavel" catalog
 	// prompt runs select from. Nil in hosted mode.
-	toolCatalog aichat.ToolProvider
+	toolCatalog ToolCatalog
 
 	// hosted restricts Handler to the hosted route allowlist (see hosted.go).
 	hosted bool

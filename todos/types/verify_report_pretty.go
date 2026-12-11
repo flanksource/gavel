@@ -15,7 +15,7 @@ import (
 // criteria. indent prefixes the whole block so a caller can nest it under a
 // TODO row.
 //
-// A passing node is shown as well as a failing one: `gavel todos check` is
+// A passing node is shown as well as a failing one: `gavel todo check` is
 // answering "is this done?", and a tree that lists only what broke leaves the
 // reader unable to tell a thorough green run from an empty one.
 func VerifyReportText(report captainapi.VerifyReport, indent string) api.Text {

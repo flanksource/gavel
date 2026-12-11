@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"path"
 	"regexp"
 	"strings"
@@ -19,6 +20,17 @@ import (
 // the directory its call runs in (clicky.WorkingDirFromContext).
 const toolCatalogWorkingDirFlag = "cwd"
 
+// dashboardToolCatalog is the catalog the local dashboard serves: rootCmd, with
+// the user's home directory as the tree a call's cwd must lie in. A dashboard
+// that cannot say where home is refuses to start rather than accept any path.
+func dashboardToolCatalog() (*gavelToolCatalog, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("resolve the home directory the tool catalog's working directories must lie in: %w", err)
+	}
+	return newGavelToolCatalog(rootCmd, home)
+}
+
 // gavelToolCatalog is gavel's CLI as an in-process tool catalog: the commands
 // and parameters `gavel mcp` exposes, run inside the serving process, each
 // call in the directory its `cwd` names. The dashboard's chat and the prompt
@@ -28,16 +40,11 @@ type gavelToolCatalog struct {
 	ignored []mcp.IgnoredParamRule
 }
 
-// dashboardEntityCommands are the command groups the dashboard already serves
-// as entity tools (pr/ui entityCommandRoot): the same operations under the same
-// tool names. The catalog leaves them to the entity tree, so the chat's
-// combined tool set holds each once; any other shared name still fails it.
-func dashboardEntityCommands() []string {
-	return []string{"^comments$", "^comments ", "^comment-lint$", "^comment-lint "}
-}
-
-func newGavelToolCatalog(root *cobra.Command) (*gavelToolCatalog, error) {
-	excluded, err := compileCommandPatterns(append(gavelMCPExcludedCommands(), dashboardEntityCommands()...))
+// newGavelToolCatalog projects root — the process tree, entity operations and
+// plain commands alike — through the exclusions `gavel mcp` applies. A call's
+// `cwd` must lie beneath workingDirRoot.
+func newGavelToolCatalog(root *cobra.Command, workingDirRoot string) (*gavelToolCatalog, error) {
+	excluded, err := compileCommandPatterns(gavelMCPExcludedCommands())
 	if err != nil {
 		return nil, err
 	}
@@ -48,6 +55,7 @@ func newGavelToolCatalog(root *cobra.Command) (*gavelToolCatalog, error) {
 		},
 		Strategies:     ui.ChatToolStrategies(),
 		WorkingDirFlag: toolCatalogWorkingDirFlag,
+		WorkingDirRoot: workingDirRoot,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create the gavel tool catalog: %w", err)

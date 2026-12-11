@@ -426,7 +426,7 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 	})
 	srv.SetProjectActionOptionsProvider(projectActionCommandProvider{})
 	srv.SetProjectCommitRunner(runDashboardCommit)
-	catalog, err := newGavelToolCatalog(rootCmd)
+	catalog, err := dashboardToolCatalog()
 	if err != nil {
 		return err
 	}

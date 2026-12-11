@@ -39,7 +39,9 @@ var rootCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		ctx, err := clicky.ContextWithWorkingDir(cmd.Context(), dir)
+		// The CLI's own working directory is its trusted root: the call runs
+		// exactly there, never beneath some other tree.
+		ctx, err := clicky.ContextWithWorkingDir(cmd.Context(), dir, dir)
 		if err != nil {
 			return err
 		}
@@ -151,6 +153,12 @@ func init() {
 }
 
 func newGavelMCPCommand() *cobra.Command {
+	return gavelMCPBuilder().Command()
+}
+
+// gavelMCPBuilder is `gavel mcp`'s configuration over rootCmd: the exclusions
+// and ignored parameters the in-process tool catalog shares.
+func gavelMCPBuilder() *mcp.Builder {
 	cfg := mcp.DefaultConfig()
 	cfg.Name = "gavel"
 	cfg.Description = "Gavel CLI as an MCP server - lint, test, commit, pr, fixtures, status, and repository workflows"
@@ -165,7 +173,7 @@ func newGavelMCPCommand() *cobra.Command {
 	for _, rule := range gavelMCPIgnoredParams() {
 		server = server.IgnoreParams(rule.ToolGlob, rule.Params...)
 	}
-	return server.WithFormat(formatters.FormatOptions{Markdown: true, NoColor: true}).Command()
+	return server.WithFormat(formatters.FormatOptions{Markdown: true, NoColor: true})
 }
 
 // gavelMCPIgnoredParams are the parameters hidden from each tool, keyed by a
@@ -201,7 +209,13 @@ func gavelMCPExcludedCommands() []string {
 		// needs a GitHub Actions job's OIDC token, or a sandbox job's run token
 		"^ci$", "^ci ", "^runner$", "^runner ",
 		// long-running servers that would block the MCP request indefinitely
-		"^edit$",
+		"^edit$", "^credential-provider$",
+		// hidden branch-landing internals (the dashboard's checkout flows run them);
+		// the in-process catalog never offers a hidden command, so neither does MCP
+		"^git merge$", "^git promote$",
+		// an entity's `list` subcommand is the same operation as the entity
+		// command itself, which is the list tool; the catalog offers it once
+		"^comments list$", "^comment-lint list$", "^todo list$", "^project list$", "^prompt list$",
 		"^ssh$", "^ssh ",
 		"^ui$", "^ui ",
 		// top-level lint/test are enough; framework/linter aliases duplicate the same options
@@ -209,8 +223,11 @@ func gavelMCPExcludedCommands() []string {
 		"^test ",
 		// OS-level daemon/service installers
 		"^system$", "^system ",
-		// expensive AI, history-rewriting, or large-analysis workflows
-		"^todos$", "^todos ",
+		// expensive AI, history-rewriting, or large-analysis workflows. The todo
+		// entity's own operations are tools, permissioned by their hints; the
+		// plain commands under it that run an agent in the foreground or merge
+		// branches are not.
+		"^todo plan ", "^todo land$",
 		"^bench$", "^bench ",
 		"^git amend-commits$",
 		"^git analyze$",
@@ -324,7 +341,12 @@ func main() {
 func execute() int {
 	defer shutdown.RecoverAndShutdown()
 	// Commands register in init() across files, so the tree is only complete
-	// here: wire --interactive (argument forms) over all of it.
+	// here: generate the entities into it, then wire --interactive (argument
+	// forms) over all of it.
+	if err := mountEntityTree(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	extensions.CobraExtensions(rootCmd).Interactive()
 	if err := registerFixtureParamFlags(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)

@@ -61,7 +61,7 @@ func priorityOrder(p Priority) int {
 //
 // It exists because folding TODOs together must never lower how urgent the work
 // was: absorbing a high-priority TODO into a medium one leaves a high-priority
-// survivor. Both `gavel todos merge` and a triage merge-into verdict need that
+// survivor. Both `gavel todo merge` and a triage merge-into verdict need that
 // rule, and a second ranking table is how the two would drift apart.
 func HighestPriority(priorities ...Priority) Priority {
 	highest := Priority("")

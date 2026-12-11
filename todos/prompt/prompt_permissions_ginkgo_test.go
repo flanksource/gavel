@@ -62,7 +62,7 @@ var _ = Describe("the triage prompt permission posture", func() {
 
 	It("reads backlog candidates through the todo tools, not the gavel CLI", func() {
 		for _, allowed := range permissions.Tools.AllowList() {
-			gomega.Expect(allowed).NotTo(gomega.ContainSubstring("gavel todos"))
+			gomega.Expect(allowed).NotTo(gomega.ContainSubstring("gavel todo"))
 		}
 	})
 
@@ -76,10 +76,10 @@ var _ = Describe("the triage prompt permission posture", func() {
 	It("never allows a TODO- or PR-mutating command", func() {
 		for _, allowed := range permissions.Tools.AllowList() {
 			gomega.Expect(allowed).NotTo(gomega.SatisfyAny(
-				gomega.ContainSubstring("todos edit"),
-				gomega.ContainSubstring("todos delete"),
-				gomega.ContainSubstring("todos run"),
-				gomega.Equal("Bash(gavel todos:*)"),
+				gomega.ContainSubstring("todo edit"),
+				gomega.ContainSubstring("todo delete"),
+				gomega.ContainSubstring("todo run"),
+				gomega.Equal("Bash(gavel todo:*)"),
 				gomega.Equal("Bash(gavel pr:*)"),
 				gomega.ContainSubstring("pr create"),
 				gomega.ContainSubstring("pr close"),

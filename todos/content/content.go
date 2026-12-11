@@ -90,7 +90,7 @@ type Create struct {
 }
 
 // ResolveCreate expands every set field and folds an inline verification
-// fixture out of the body, so `gavel todos create --body ./issue.md` picks up a
+// fixture out of the body, so `gavel todo create --body ./issue.md` picks up a
 // definition of done written in the same document.
 func ResolveCreate(workDir string, opts CreateOptions) (Create, error) {
 	var content Create

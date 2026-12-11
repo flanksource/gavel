@@ -191,7 +191,7 @@ func (p *Provider) selectedPlan(ctx context.Context, todo *types.TODO) (*native.
 	}
 	if plan == nil {
 		return nil, nil, 0, fmt.Errorf(
-			"native TODO %s has no selected Captain plan; run it in plan mode or set one with 'gavel todos edit --plan'",
+			"native TODO %s has no selected Captain plan; run it in plan mode or set one with 'gavel todo edit --plan'",
 			issue.ID,
 		)
 	}

@@ -38,7 +38,7 @@ type todoAttemptDetail struct {
 	// reader can tell "the server knows there is none" from "not sent".
 	Verification *api.VerifyReport `json:"verification"`
 	// Landing is how the attempt's worktree commits reached a branch; absent
-	// until `todos land` records one.
+	// until `todo land` records one.
 	Landing *native.RunLanding `json:"landing,omitempty"`
 	// OutcomeError is why gavel could not persist the outcome of a run Captain
 	// had finished. Such an attempt failed: its status reads failed and its

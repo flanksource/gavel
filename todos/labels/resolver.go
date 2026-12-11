@@ -101,7 +101,7 @@ func (r *Resolver) ResolveAll(labels []string) Definitions {
 
 // All returns every stored and built-in definition after shadowing, sorted by
 // name. It is the payload of the definitions endpoint and the rows of
-// `gavel todos labels list`. Derived presentations are absent by construction —
+// `gavel todo labels list`. Derived presentations are absent by construction —
 // nothing is stored for them, so there is nothing to list or edit.
 func (r *Resolver) All() Definitions {
 	merged := make(map[string]Definition, len(builtins)+len(r.global)+len(r.workspace))

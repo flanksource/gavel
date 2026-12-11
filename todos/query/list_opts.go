@@ -21,8 +21,8 @@ type ListOpts struct {
 	// project's short name. Naming neither lists every registered project;
 	// resolving either is the caller's job — the selector does not know about
 	// projects.
-	Dir     string `flag:"dir" help:"Only this workspace directory; by default every registered project is listed"`
-	Project string `flag:"project" help:"Only this registered project, by its short name (a project list id, e.g. clicky-ui); by default every registered project is listed"`
+	Dir     string `flag:"dir" help:"Only this workspace directory (default: the current workspace on the CLI, every registered project over HTTP and MCP)"`
+	Project string `flag:"project" help:"Only this registered project, by its short name (a project list id, e.g. clicky-ui)"`
 
 	Status        []string `flag:"status" help:"Only TODOs in these statuses"`
 	ExcludeStatus []string `flag:"exclude-status" help:"Skip TODOs in these statuses"`

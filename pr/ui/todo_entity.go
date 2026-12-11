@@ -80,7 +80,7 @@ func registerTodoEntity() error {
 				if entityServer(ctx) != nil {
 					return nil, errEntityHostFiles
 				}
-				return database.Require(ctx, "gavel todos")
+				return database.Require(ctx, "gavel todo")
 			},
 			AttachRun:      todoEntityAttachRun,
 			LifecycleHost:  todoEntityLifecycleHost,
@@ -247,11 +247,13 @@ func resolveBulkRunOptions(_ context.Context, req bulk.RunRequest) (run.Options,
 		presets = []string{}
 	}
 	return buildTodoRunOptions(todoRunPayload{
-		Presets: presets,
-		Dir:     req.Dir,
-		Ref:     todos.TODOReference(req.Todo),
-		Step:    req.Step,
-		Spec:    req.Flags.Spec(),
-		Resume:  req.Flags.Resume,
+		Presets:     presets,
+		Dir:         req.Dir,
+		Ref:         todos.TODOReference(req.Todo),
+		Step:        req.Step,
+		Spec:        req.Flags.Spec(),
+		Resume:      req.Flags.Resume,
+		Force:       req.Flags.Force,
+		ReuseBranch: req.Flags.ReuseBranch,
 	}, nil)
 }

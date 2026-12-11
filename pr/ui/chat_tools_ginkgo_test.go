@@ -17,7 +17,7 @@ var _ = Describe("assistant tool schemas", func() {
 	It("publishes every tool input schema valid against JSON Schema 2020-12", func() {
 		root, err := entityCommandRoot()
 		Expect(err).NotTo(HaveOccurred())
-		provider, err := newGavelChatTools(root)
+		provider, err := newEntityChatTools(root)
 		Expect(err).NotTo(HaveOccurred())
 		tools, err := provider.ToolSet(GinkgoT().Context())
 		Expect(err).NotTo(HaveOccurred())

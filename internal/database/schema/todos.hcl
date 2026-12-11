@@ -836,7 +836,7 @@ table "todo_issue_plans" {
 
 # How a run step's worktree commits reached a branch: cherry-picked onto the
 # checkout's branch (merge) or opened as a pull request (pr). One row per run,
-# written by `gavel todos land` together with a run_landed event.
+# written by `gavel todo land` together with a run_landed event.
 table "todo_run_landings" {
   schema = schema.public
 

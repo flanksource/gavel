@@ -57,7 +57,7 @@ type CommitOptions struct {
 	WorkDir            string `flag:"work-dir" help:"Working directory"`
 	IndexPatch         string `flag:"index-patch" help:"Commit exactly this staged snapshot (an absolute patch path written by the dashboard commit queue) from a private index, leaving the rest of the index untouched; deletes the patch once committed. Not valid with file arguments, -i, --fixup or --since."`
 	Yes                bool   `flag:"yes" short:"y" help:"Assume yes: auto-unstage linked-dep replacements and auto-AI-fix lint findings instead of prompting."`
-	AddMetadata        bool   `flag:"add-metadata" default:"true" help:"Append Gavel-Issue-Id / Claude-Session-Id trailers to commit messages, sourced from GAVEL_ISSUE_ID / GAVEL_SESSION_ID (set by 'gavel todos run')."`
+	AddMetadata        bool   `flag:"add-metadata" default:"true" help:"Append Gavel-Issue-Id / Claude-Session-Id trailers to commit messages, sourced from GAVEL_ISSUE_ID / GAVEL_SESSION_ID (set by 'gavel todo run')."`
 
 	// push and pushMode are Push parsed by runCommit.
 	push     bool

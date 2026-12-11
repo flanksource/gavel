@@ -7,10 +7,8 @@ import (
 	"github.com/flanksource/clicky"
 	clickyentity "github.com/flanksource/clicky/entity"
 	"github.com/flanksource/gavel/todos/bulk"
-	"github.com/flanksource/gavel/todos/query"
 	"github.com/flanksource/gavel/todos/run"
 	todoruntime "github.com/flanksource/gavel/todos/runtime"
-	"github.com/flanksource/gavel/todos/types"
 	"gorm.io/gorm"
 )
 
@@ -18,9 +16,9 @@ import (
 // the published catalog back. Going through registration rather than inspecting
 // the specs directly is the point: what a front end, the OpenAPI document and an
 // MCP client see is the registered form, not the builder's input.
-func declared(t *testing.T, name string, deps Deps) clickyentity.EntityInfo {
+func declared(t testing.TB, name string, deps Deps) clickyentity.EntityInfo {
 	t.Helper()
-	builder := clicky.NewEntity[Summary, query.ListOpts, *types.TODO](name).
+	builder := clicky.NewEntity[Summary, ListOpts, *Detail](name).
 		ListPagedWithContext(deps.list).
 		GetWithContext(deps.get)
 	for _, action := range deps.itemActions() {

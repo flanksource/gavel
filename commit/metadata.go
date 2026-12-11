@@ -9,7 +9,7 @@ import (
 
 const (
 	// EnvIssueID carries the gavel todo issue id into a `gavel commit`
-	// subprocess. `gavel todos run` exports it so an agent that runs
+	// subprocess. `gavel todo run` exports it so an agent that runs
 	// `gavel commit` itself records which issue the commit belongs to.
 	EnvIssueID = "GAVEL_ISSUE_ID"
 	// EnvSessionID carries the agent (claude) session id the same way.
@@ -24,7 +24,7 @@ const (
 // applyCommitMetadata appends git trailers identifying the gavel todo issue and
 // the agent session that produced a commit. Values come from Options (set when
 // gavel drives the commit in-process after a todo run) or, failing that, the
-// GAVEL_ISSUE_ID / GAVEL_SESSION_ID env vars `gavel todos run` exports for an
+// GAVEL_ISSUE_ID / GAVEL_SESSION_ID env vars `gavel todo run` exports for an
 // agent that runs `gavel commit` itself. Returns msg unchanged when metadata is
 // disabled or no values are available, and never duplicates a trailer already
 // present in msg.

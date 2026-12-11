@@ -230,7 +230,7 @@ func (h *Host) VerifyDocument(ctx context.Context, todo *types.TODO) (todos.Defi
 }
 
 // graderSpec is the verification chain resolved on its own, the way `gavel
-// todos check` resolves it: no prompt frontmatter and no step declaration, only
+// todo check` resolves it: no prompt frontmatter and no step declaration, only
 // the project's configuration and the host.
 //
 // The chain has to name a runnable model only when there is something for it to
