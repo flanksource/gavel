@@ -176,6 +176,13 @@ func (g *GolangciLint) DryRunCommand() (string, []string) {
 // Run executes golangci-lint and returns violations
 func (g *GolangciLint) Run(ctx commonsContext.Context, task *clicky.Task) ([]models.Violation, error) {
 	args := g.buildArgs()
+	args, cleanup, err := g.scopeArgs(ctx, args)
+	if err != nil {
+		return nil, fmt.Errorf("scope golangci-lint: %w", err)
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
 	cmdName := g.commandName()
 
 	// Execute command — capture stdout (JSON) separately from stderr (text)
@@ -187,7 +194,7 @@ func (g *GolangciLint) Run(ctx commonsContext.Context, task *clicky.Task) ([]mod
 	cmd.Stdout = g.WrapWriter(&stdout)
 	cmd.Stderr = g.WrapWriter(&stderr)
 
-	err := cmd.Run()
+	err = cmd.Run()
 
 	// Handle golangci-lint specific exit codes
 	if err != nil {
