@@ -8,6 +8,9 @@ import { ModelUsagePanel, costPerDay, type ModelUsageDay } from './ModelUsagePan
 let response: { status: number; body: unknown };
 
 beforeEach(() => {
+  // The panel's window ends today; pin today to the fixtures' day so they stay inside it.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-11-10T12:00:00Z'));
   vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url !== '/api/platform/model-usage?days=30') throw new Error(`unexpected fetch ${url}`);
@@ -16,6 +19,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
