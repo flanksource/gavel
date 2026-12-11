@@ -29,7 +29,7 @@ type TodosPlanReviseOptions struct {
 // dispatches the plan step; these act on the plan it produced. They are plain
 // commands, not entity operations: they follow their run in this terminal.
 func init() {
-	clicky.RegisterSubCommandFn("todo/plan", addTodoPlanCommands)
+	clicky.RegisterSubCommandFn("todo/plan", addTodoPlanCommands, clicky.SubCommandOptions{Plain: true})
 }
 
 func addTodoPlanCommands(plan *cobra.Command) {
@@ -44,13 +44,13 @@ latest terminal plan-step run; to write one yourself use 'gavel todo edit --plan
   gavel todo plan reject 3f2a1b
   gavel todo plan revise 3f2a1b --feedback "split the migration into two steps"
   gavel todo plan recover 3f2a1b`
-	plainSubCommand(plan, "approve", TodosPlanApproveOptions{}, func(opts TodosPlanApproveOptions) (any, error) { return nil, runTodosPlanApprove(opts) }).
+	clicky.AddNamedCommand("approve", plan, TodosPlanApproveOptions{}, func(opts TodosPlanApproveOptions) (any, error) { return nil, runTodosPlanApprove(opts) }).
 		Short = "Approve a plan awaiting review, optionally implementing it with --run"
-	plainSubCommand(plan, "reject", TodoTargetOptions{}, func(opts TodoTargetOptions) (any, error) { return nil, runTodosPlanReject(opts) }).
+	clicky.AddNamedCommand("reject", plan, TodoTargetOptions{}, func(opts TodoTargetOptions) (any, error) { return nil, runTodosPlanReject(opts) }).
 		Short = "Reject a plan awaiting review; the TODO returns to pending"
-	plainSubCommand(plan, "revise", TodosPlanReviseOptions{}, func(opts TodosPlanReviseOptions) (any, error) { return nil, runTodosPlanRevise(opts) }).
+	clicky.AddNamedCommand("revise", plan, TodosPlanReviseOptions{}, func(opts TodosPlanReviseOptions) (any, error) { return nil, runTodosPlanRevise(opts) }).
 		Short = "Have the agent fold --feedback into a plan awaiting review"
-	plainSubCommand(plan, "recover", TodoTargetOptions{}, func(opts TodoTargetOptions) (any, error) { return nil, runTodosPlanRecover(opts) }).
+	clicky.AddNamedCommand("recover", plan, TodoTargetOptions{}, func(opts TodoTargetOptions) (any, error) { return nil, runTodosPlanRecover(opts) }).
 		Short = "Backfill a TODO's plan from its latest terminal plan-step run"
 }
 

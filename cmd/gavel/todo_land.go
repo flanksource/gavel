@@ -24,11 +24,11 @@ type TodosLandOptions struct {
 // land is a plain command under the todo entity: it works on this checkout's
 // branches, so it is not offered over HTTP.
 func init() {
-	clicky.RegisterSubCommandFn("todo", addTodoLandCommand)
+	clicky.RegisterSubCommandFn("todo", addTodoLandCommand, clicky.SubCommandOptions{Plain: true})
 }
 
 func addTodoLandCommand(todo *cobra.Command) {
-	land := plainSubCommand(todo, "land", TodosLandOptions{}, func(opts TodosLandOptions) (any, error) {
+	land := clicky.AddNamedCommand("land", todo, TodosLandOptions{}, func(opts TodosLandOptions) (any, error) {
 		return nil, runTodosLand(opts)
 	})
 	land.Use = "land <id> --merge|--pr"

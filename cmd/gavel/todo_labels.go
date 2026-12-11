@@ -37,7 +37,7 @@ type TodosLabelsListOptions struct {
 // which adds and removes labels on TODOs; these edit how a label renders. They
 // are plain commands, not entity operations, and stay off HTTP.
 func init() {
-	clicky.RegisterSubCommandFn("todo/labels", addTodoLabelsCommands)
+	clicky.RegisterSubCommandFn("todo/labels", addTodoLabelsCommands, clicky.SubCommandOptions{Plain: true})
 }
 
 func addTodoLabelsCommands(labelsCmd *cobra.Command) {
@@ -49,14 +49,14 @@ A definition is global (every workspace) or scoped to this workspace, which shad
 the global one. Well-known names (bug, security, docs, …) have built-in defaults, and
 anything still undefined gets a stable colour derived from its name — so labels are
 never colourless, and defining one is always an override rather than a repaint.`
-	plainSubCommand(labelsCmd, "set", TodosLabelsSetOptions{}, func(opts TodosLabelsSetOptions) (any, error) { return nil, runTodosLabelsSet(opts) }).
+	clicky.AddNamedCommand("set", labelsCmd, TodosLabelsSetOptions{}, func(opts TodosLabelsSetOptions) (any, error) { return nil, runTodosLabelsSet(opts) }).
 		Short = "Define or update a label's colour, icon, and description"
-	remove := plainSubCommand(labelsCmd, "rm", TodosLabelsRemoveOptions{}, func(opts TodosLabelsRemoveOptions) (any, error) { return nil, runTodosLabelsRemove(opts) })
+	remove := clicky.AddNamedCommand("rm", labelsCmd, TodosLabelsRemoveOptions{}, func(opts TodosLabelsRemoveOptions) (any, error) { return nil, runTodosLabelsRemove(opts) })
 	remove.Aliases = []string{"remove", "delete"}
 	remove.Short = "Retire a label from this project, stripping it from every TODO"
 	// AddNamedCommand, not AddCommand: the latter derives the subcommand name
 	// from the handler ("todos-labels-list"), which reads wrong under `labels`.
-	list := plainSubCommand(labelsCmd, "list", TodosLabelsListOptions{}, runTodosLabelsList)
+	list := clicky.AddNamedCommand("list", labelsCmd, TodosLabelsListOptions{}, runTodosLabelsList)
 	list.Aliases = []string{"ls"}
 	list.Short = "List label definitions and how many TODOs use each"
 }

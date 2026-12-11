@@ -90,5 +90,5 @@ func init() {
 	// annotated as entity operations, so they stay off /api/v1.
 	clicky.RegisterSubCommandFn("comments", func(parent *cobra.Command) {
 		parent.AddCommand(commentsDeliverCommand(), commentsAgentsCommand(), commentsDispatchCommand())
-	})
+	}, clicky.SubCommandOptions{Plain: true})
 }

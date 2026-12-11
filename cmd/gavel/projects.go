@@ -123,20 +123,20 @@ func setProjectHidden(hidden bool) func(ProjectsHiddenOptions) (filters.Filter, 
 
 // addProjectCatalogCommands builds the plain catalog commands under one
 // generated `project` command; it runs once per generated root. They are
-// built with plainSubCommand (see its WORKAROUND) so they stay off /api/v1.
+// registered Plain so they stay off /api/v1.
 func addProjectCatalogCommands(parent *cobra.Command) {
-	add := plainSubCommand(parent, "add", ProjectsAddOptions{}, runProjectsAdd)
+	add := clicky.AddNamedCommand("add", parent, ProjectsAddOptions{}, runProjectsAdd)
 	add.Aliases, add.Short = []string{"create"}, "Register a directory as a project"
-	plainSubCommand(parent, "update", ProjectsUpdateOptions{}, runProjectsUpdate).Short =
+	clicky.AddNamedCommand("update", parent, ProjectsUpdateOptions{}, runProjectsUpdate).Short =
 		"Change a project's directory or repos"
-	remove := plainSubCommand(parent, "delete", ProjectsDeleteOptions{}, runProjectsDelete)
+	remove := clicky.AddNamedCommand("delete", parent, ProjectsDeleteOptions{}, runProjectsDelete)
 	remove.Aliases, remove.Short = []string{"rm"}, "Unregister a project"
-	plainSubCommand(parent, "hide", ProjectsHiddenOptions{}, setProjectHidden(true)).Short =
+	clicky.AddNamedCommand("hide", parent, ProjectsHiddenOptions{}, setProjectHidden(true)).Short =
 		"Hide a project from the dashboard's lists and git tracking"
-	plainSubCommand(parent, "unhide", ProjectsHiddenOptions{}, setProjectHidden(false)).Short =
+	clicky.AddNamedCommand("unhide", parent, ProjectsHiddenOptions{}, setProjectHidden(false)).Short =
 		"Show a hidden project again"
 }
 
 func init() {
-	clicky.RegisterSubCommandFn("project", addProjectCatalogCommands)
+	clicky.RegisterSubCommandFn("project", addProjectCatalogCommands, clicky.SubCommandOptions{Plain: true})
 }
