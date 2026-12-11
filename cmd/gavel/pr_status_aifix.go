@@ -56,7 +56,7 @@ func runPRStatusAIFix(ctx context.Context, opts PRStatusOptions, ghOpts github.O
 		return fmt.Errorf("rendered status was empty")
 	}
 
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return fmt.Errorf("get working directory: %w", err)
 	}

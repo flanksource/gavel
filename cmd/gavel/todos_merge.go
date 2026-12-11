@@ -39,7 +39,7 @@ func runTodosMerge(opts TodosMergeOptions) error {
 		return err
 	}
 	ctx := context.Background()
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return fmt.Errorf("failed to get working directory: %w", err)
 	}

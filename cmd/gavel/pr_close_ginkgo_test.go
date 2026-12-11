@@ -82,7 +82,7 @@ var _ = Describe("gavel pr close", func() {
 	It("closes an open PR and reports its new state", func() {
 		newStub("OPEN")
 
-		result, err := runPRClose(PRCloseOptions{Repo: "acme/widgets", Args: []string{"7"}})
+		result, err := runPRClose(GinkgoT().Context(), PRCloseOptions{Repo: "acme/widgets", Args: []string{"7"}})
 		Expect(err).ToNot(HaveOccurred())
 
 		Expect(stub.closeCalls).To(Equal(1))
@@ -99,7 +99,7 @@ var _ = Describe("gavel pr close", func() {
 	It("accepts a full PR URL in place of a number", func() {
 		newStub("OPEN")
 
-		_, err := runPRClose(PRCloseOptions{Args: []string{"https://github.com/acme/widgets/pull/7"}})
+		_, err := runPRClose(GinkgoT().Context(), PRCloseOptions{Args: []string{"https://github.com/acme/widgets/pull/7"}})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(stub.closeCalls).To(Equal(1))
 	})
@@ -107,7 +107,7 @@ var _ = Describe("gavel pr close", func() {
 	It("refuses to close a merged PR without calling the mutation", func() {
 		newStub("MERGED")
 
-		_, err := runPRClose(PRCloseOptions{Repo: "acme/widgets", Args: []string{"7"}})
+		_, err := runPRClose(GinkgoT().Context(), PRCloseOptions{Repo: "acme/widgets", Args: []string{"7"}})
 		Expect(err).To(MatchError(ContainSubstring("already merged")))
 		Expect(stub.closeCalls).To(BeZero())
 	})
@@ -115,7 +115,7 @@ var _ = Describe("gavel pr close", func() {
 	It("refuses to close an already-closed PR without calling the mutation", func() {
 		newStub("CLOSED")
 
-		_, err := runPRClose(PRCloseOptions{Repo: "acme/widgets", Args: []string{"7"}})
+		_, err := runPRClose(GinkgoT().Context(), PRCloseOptions{Repo: "acme/widgets", Args: []string{"7"}})
 		Expect(err).To(MatchError(ContainSubstring("already closed")))
 		Expect(stub.closeCalls).To(BeZero())
 	})
@@ -124,11 +124,8 @@ var _ = Describe("gavel pr close", func() {
 		It("posts the comment before closing and reports it", func() {
 			newStub("OPEN")
 
-			result, err := runPRClose(PRCloseOptions{
-				Repo:    "acme/widgets",
-				Args:    []string{"7"},
-				Comment: "superseded by #9",
-			})
+			result, err := runPRClose(GinkgoT().Context(), PRCloseOptions{Repo: "acme/widgets", Args: []string{"7"}, Comment: "superseded by #9"})
+
 			Expect(err).ToNot(HaveOccurred())
 
 			Expect(stub.commentVars["subjectId"]).To(Equal("PR_node_7"))
@@ -141,7 +138,7 @@ var _ = Describe("gavel pr close", func() {
 		It("does not comment when the flag is unset", func() {
 			newStub("OPEN")
 
-			_, err := runPRClose(PRCloseOptions{Repo: "acme/widgets", Args: []string{"7"}})
+			_, err := runPRClose(GinkgoT().Context(), PRCloseOptions{Repo: "acme/widgets", Args: []string{"7"}})
 			Expect(err).ToNot(HaveOccurred())
 			Expect(stub.commentCalls).To(BeZero())
 			Expect(stub.mutations).To(Equal([]string{"closePullRequest"}))
@@ -151,11 +148,8 @@ var _ = Describe("gavel pr close", func() {
 			newStub("OPEN")
 			stub.commentFails = true
 
-			_, err := runPRClose(PRCloseOptions{
-				Repo:    "acme/widgets",
-				Args:    []string{"7"},
-				Comment: "superseded by #9",
-			})
+			_, err := runPRClose(GinkgoT().Context(), PRCloseOptions{Repo: "acme/widgets", Args: []string{"7"}, Comment: "superseded by #9"})
+
 			Expect(err).To(MatchError(ContainSubstring("Resource not accessible by integration")))
 			Expect(stub.closeCalls).To(BeZero())
 		})
@@ -163,11 +157,8 @@ var _ = Describe("gavel pr close", func() {
 		It("rejects a blank comment before touching the PR", func() {
 			newStub("OPEN")
 
-			_, err := runPRClose(PRCloseOptions{
-				Repo:    "acme/widgets",
-				Args:    []string{"7"},
-				Comment: "   ",
-			})
+			_, err := runPRClose(GinkgoT().Context(), PRCloseOptions{Repo: "acme/widgets", Args: []string{"7"}, Comment: "   "})
+
 			Expect(err).To(MatchError(ContainSubstring("--comment")))
 			Expect(stub.commentCalls).To(BeZero())
 			Expect(stub.closeCalls).To(BeZero())

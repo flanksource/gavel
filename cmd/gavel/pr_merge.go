@@ -15,14 +15,13 @@ import (
 )
 
 type PRMergeOptions struct {
-	Repo    string          `flag:"repo" short:"R" help:"GitHub owner/repo or hosted Azure DevOps repository URL"`
-	Method  string          `flag:"method" help:"Merge method: rebase, squash or merge" default:"rebase"`
-	Auto    bool            `flag:"auto" help:"Enable auto-merge instead of merging now; on a PR that already has auto-merge it updates the method"`
-	HeadSHA string          `flag:"head-sha" help:"Refuse to merge unless the PR head is this SHA (HEAD resolves the local checkout revision)"`
-	Title   string          `flag:"title" help:"Squash or merge commit title (ignored by rebase)"`
-	Body    string          `flag:"body" help:"Squash or merge commit body (ignored by rebase)"`
-	Args    []string        `args:"true"`
-	Context context.Context `json:"-"`
+	Repo    string   `flag:"repo" short:"R" help:"GitHub owner/repo or hosted Azure DevOps repository URL"`
+	Method  string   `flag:"method" help:"Merge method: rebase, squash or merge" default:"rebase"`
+	Auto    bool     `flag:"auto" help:"Enable auto-merge instead of merging now; on a PR that already has auto-merge it updates the method"`
+	HeadSHA string   `flag:"head-sha" help:"Refuse to merge unless the PR head is this SHA (HEAD resolves the local checkout revision)"`
+	Title   string   `flag:"title" help:"Squash or merge commit title (ignored by rebase)"`
+	Body    string   `flag:"body" help:"Squash or merge commit body (ignored by rebase)"`
+	Args    []string `args:"true"`
 }
 
 func (o PRMergeOptions) Help() api.Textable {
@@ -67,11 +66,10 @@ type PRMergeResult struct {
 	Status  string `json:"status"`
 }
 
-func runPRMerge(opts PRMergeOptions) (any, error) {
+func runPRMerge(ctx context.Context, opts PRMergeOptions) (any, error) {
 	if _, err := github.MergeMethodFor(opts.Method); err != nil {
 		return nil, fmt.Errorf("--method: %w", err)
 	}
-	ctx := prCommandContext(opts.Context)
 	client, number, workDir, err := resolvePRClient(ctx, opts.Args, opts.Repo)
 	if err != nil {
 		return nil, err
@@ -117,7 +115,7 @@ func resolvePRClient(ctx context.Context, args []string, flagRepo string) (provi
 	if err != nil {
 		return nil, 0, "", err
 	}
-	workDir, err := getWorkingDir()
+	workDir, err := getWorkingDir(ctx)
 	if err != nil {
 		return nil, 0, "", err
 	}
@@ -133,13 +131,6 @@ func resolvePRClient(ctx context.Context, args []string, flagRepo string) (provi
 	return client, number, workDir, nil
 }
 
-func prCommandContext(ctx context.Context) context.Context {
-	if ctx == nil {
-		return context.Background()
-	}
-	return ctx
-}
-
 func init() {
-	clicky.AddNamedCommand("merge", prCmd, PRMergeOptions{}, runPRMerge)
+	clicky.AddNamedCommandWithContext("merge", prCmd, PRMergeOptions{}, runPRMerge)
 }

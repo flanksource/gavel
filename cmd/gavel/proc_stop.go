@@ -29,7 +29,7 @@ func init() {
 }
 
 func runProcStop(opts ProcStopOptions) (any, error) {
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return nil, err
 	}

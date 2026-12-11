@@ -60,7 +60,7 @@ var benchCompareCmd = &cobra.Command{
 }
 
 func runBenchRun(cmd *cobra.Command, args []string) error {
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return err
 	}

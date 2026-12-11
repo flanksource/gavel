@@ -21,7 +21,7 @@ daemons, exec fixtures, test/lint runner steps, skip commands, or AI checks.`)
 }
 
 func runFixturesOutline(opts fixturesOutlineOptions) (any, error) {
-	wd, err := getWorkingDir()
+	wd, err := processWorkingDir()
 	if err != nil {
 		return nil, err
 	}

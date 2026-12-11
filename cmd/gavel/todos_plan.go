@@ -52,7 +52,7 @@ func init() {
 }
 
 func resolvePlanTODO(ctx context.Context, args []string) (string, todos.Provider, *types.TODO, error) {
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return "", nil, nil, fmt.Errorf("failed to get working directory: %w", err)
 	}

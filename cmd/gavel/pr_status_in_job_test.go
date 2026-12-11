@@ -32,7 +32,7 @@ func TestPRStatusInsideASandboxJobAsksServe(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Chdir(t.TempDir())
 
-	result, err := runPRStatus(PRStatusOptions{Args: []string{"https://github.com/acme/app/pull/7"}, Interval: "1s", TailLogs: 100, Context: context.Background()})
+	result, err := runPRStatus(context.Background(), PRStatusOptions{Args: []string{"https://github.com/acme/app/pull/7"}, Interval: "1s", TailLogs: 100})
 	require.NoError(t, err)
 	watched, ok := result.(*prwatch.PRWatchResult)
 	require.True(t, ok, "%T", result)

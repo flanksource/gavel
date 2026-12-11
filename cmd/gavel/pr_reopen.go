@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"strings"
 
@@ -48,7 +49,7 @@ type PRReopenResult struct {
 	Comment string `json:"comment,omitempty"`
 }
 
-func runPRReopen(opts PRReopenOptions) (any, error) {
+func runPRReopen(ctx context.Context, opts PRReopenOptions) (any, error) {
 	if opts.Comment != "" && strings.TrimSpace(opts.Comment) == "" {
 		return nil, fmt.Errorf("--comment is blank; pass a non-empty comment or omit the flag")
 	}
@@ -56,10 +57,10 @@ func runPRReopen(opts PRReopenOptions) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := requireGitHubRepo(cmp.Or(repo, opts.Repo), "pr reopen"); err != nil {
+	if err := requireGitHubRepo(ctx, cmp.Or(repo, opts.Repo), "pr reopen"); err != nil {
 		return nil, err
 	}
-	ghOpts, err := prGitHubOptions(repo, opts.Repo)
+	ghOpts, err := prGitHubOptions(ctx, repo, opts.Repo)
 	if err != nil {
 		return nil, err
 	}
@@ -89,9 +90,9 @@ func runPRReopen(opts PRReopenOptions) (any, error) {
 
 // requireGitHubRepo refuses a GitHub-only command on an Azure DevOps
 // repository: repo when given, else the working directory's origin.
-func requireGitHubRepo(repo, command string) error {
+func requireGitHubRepo(ctx context.Context, repo, command string) error {
 	if repo == "" {
-		workDir, err := getWorkingDir()
+		workDir, err := getWorkingDir(ctx)
 		if err != nil {
 			return err
 		}
@@ -106,5 +107,5 @@ func requireGitHubRepo(repo, command string) error {
 }
 
 func init() {
-	clicky.AddNamedCommand("reopen", prCmd, PRReopenOptions{}, runPRReopen)
+	clicky.AddNamedCommandWithContext("reopen", prCmd, PRReopenOptions{}, runPRReopen)
 }

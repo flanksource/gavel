@@ -37,19 +37,19 @@ var _ = Describe("gavel pr resolve", func() {
 	})
 
 	It("resolves the selected thread after verifying it belongs to the PR", func() {
-		_, err := runPRResolve(PRResolveOptions{Repo: "acme/widgets", Args: []string{"7"}, Thread: "thread-7"})
+		_, err := runPRResolve(GinkgoT().Context(), PRResolveOptions{Repo: "acme/widgets", Args: []string{"7"}, Thread: "thread-7"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(mutations).To(Equal(1))
 	})
 
 	It("rejects a thread from another PR without sending a mutation", func() {
-		_, err := runPRResolve(PRResolveOptions{Repo: "acme/widgets", Args: []string{"7"}, Thread: "foreign-thread"})
+		_, err := runPRResolve(GinkgoT().Context(), PRResolveOptions{Repo: "acme/widgets", Args: []string{"7"}, Thread: "foreign-thread"})
 		Expect(err).To(MatchError(ContainSubstring("does not belong")))
 		Expect(mutations).To(BeZero())
 	})
 
 	It("requires an explicit thread before contacting the provider", func() {
-		_, err := runPRResolve(PRResolveOptions{Repo: "acme/widgets", Args: []string{"7"}})
+		_, err := runPRResolve(GinkgoT().Context(), PRResolveOptions{Repo: "acme/widgets", Args: []string{"7"}})
 		Expect(err).To(MatchError(ContainSubstring("--thread")))
 		Expect(mutations).To(BeZero())
 	})

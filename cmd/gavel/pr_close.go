@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -48,7 +49,7 @@ type PRCloseResult struct {
 	Comment string `json:"comment,omitempty"`
 }
 
-func runPRClose(opts PRCloseOptions) (any, error) {
+func runPRClose(ctx context.Context, opts PRCloseOptions) (any, error) {
 	// A --comment that is present but blank is a mistake worth catching before
 	// any PR is touched, rather than silently closing without the note.
 	if opts.Comment != "" && strings.TrimSpace(opts.Comment) == "" {
@@ -60,7 +61,7 @@ func runPRClose(opts PRCloseOptions) (any, error) {
 		return nil, err
 	}
 
-	ghOpts, err := prGitHubOptions(repo, opts.Repo)
+	ghOpts, err := prGitHubOptions(ctx, repo, opts.Repo)
 	if err != nil {
 		return nil, err
 	}
@@ -104,5 +105,5 @@ func runPRClose(opts PRCloseOptions) (any, error) {
 }
 
 func init() {
-	clicky.AddNamedCommand("close", prCmd, PRCloseOptions{}, runPRClose)
+	clicky.AddNamedCommandWithContext("close", prCmd, PRCloseOptions{}, runPRClose)
 }

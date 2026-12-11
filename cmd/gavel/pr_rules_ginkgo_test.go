@@ -28,7 +28,7 @@ var _ = Describe("PR status merge rules", func() {
 		GinkgoT().Setenv("GITHUB_TOKEN", "test-token")
 		GinkgoT().Setenv("GAVEL_DB", "off")
 		DeferCleanup(func() { exitCode = 0 })
-		result, err := runPRStatus(PRStatusOptions{Repo: "acme/widgets", Args: []string{"7"}, Rules: true, Interval: "1s"})
+		result, err := runPRStatus(GinkgoT().Context(), PRStatusOptions{Repo: "acme/widgets", Args: []string{"7"}, Rules: true, Interval: "1s"})
 		Expect(err).NotTo(HaveOccurred())
 		rules := result.(*prwatch.PRWatchResult).PR.MergeRules
 		Expect(rules).To(HaveLen(1))

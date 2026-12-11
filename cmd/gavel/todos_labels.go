@@ -188,7 +188,7 @@ func runTodosLabelsRemove(opts TodosLabelsRemoveOptions) error {
 // presentation lives in PostgreSQL, so a provider without it says so rather
 // than reporting an empty taxonomy.
 func todoLabelStore() (todos.LabelDefinitionProvider, error) {
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get working directory: %w", err)
 	}

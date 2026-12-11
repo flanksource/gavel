@@ -456,9 +456,9 @@ type testCommandFlags struct {
 	Detach      bool
 }
 
-func finalizeTestCommandOptions(cmd *cobra.Command, opts testrunner.RunOptions, flags testCommandFlags) (testrunner.RunOptions, bool, error) {
+func finalizeTestCommandOptions(ctx context.Context, cmd *cobra.Command, opts testrunner.RunOptions, flags testCommandFlags) (testrunner.RunOptions, bool, error) {
 	opts.OptionFields = configuredFlagFields(cmd)
-	dirs, err := commandDirs(cmd.Context(), opts.WorkDir)
+	dirs, err := commandDirs(ctx, opts.WorkDir)
 	if err != nil {
 		return opts, false, err
 	}
@@ -489,7 +489,7 @@ func finalizeTestCommandOptions(cmd *cobra.Command, opts testrunner.RunOptions, 
 	if err := opts.Configure(); err != nil {
 		return opts, false, err
 	}
-	dirs, err = commandDirs(cmd.Context(), opts.WorkDir)
+	dirs, err = commandDirs(ctx, opts.WorkDir)
 	if err != nil {
 		return opts, false, err
 	}
@@ -506,7 +506,7 @@ func applyConfiguredTimeouts(cmd *cobra.Command, opts *testrunner.RunOptions) er
 	dir := opts.WorkDir
 	if dir == "" {
 		var err error
-		dir, err = getWorkingDir()
+		dir, err = processWorkingDir()
 		if err != nil {
 			return err
 		}
@@ -573,8 +573,9 @@ func splitTestPassThroughArgs(cmd *cobra.Command, opts *testrunner.RunOptions) e
 
 func init() {
 	var flags testCommandFlags
-	testCmd = clicky.AddNamedCommand("test", rootCmd, testrunner.RunOptions{}, func(opts testrunner.RunOptions) (any, error) {
-		opts, detach, err := finalizeTestCommandOptions(testCmd, opts, flags)
+	testCmd = clicky.AddNamedCommandWithContext("test", rootCmd, testrunner.RunOptions{}, func(ctx context.Context, opts testrunner.RunOptions) (any, error) {
+		opts.Context = ctx
+		opts, detach, err := finalizeTestCommandOptions(ctx, testCmd, opts, flags)
 		if err != nil {
 			return nil, err
 		}

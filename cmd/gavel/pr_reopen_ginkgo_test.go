@@ -11,7 +11,7 @@ var _ = Describe("gavel pr reopen", func() {
 	It("reopens a closed PR and reports its new state", func() {
 		stub := usePRMutationStub("CLOSED")
 
-		result, err := runPRReopen(PRReopenOptions{Repo: repo, Args: []string{"7"}})
+		result, err := runPRReopen(GinkgoT().Context(), PRReopenOptions{Repo: repo, Args: []string{"7"}})
 		Expect(err).ToNot(HaveOccurred())
 
 		Expect(stub.mutations).To(Equal([]string{"reopenPullRequest"}))
@@ -25,7 +25,7 @@ var _ = Describe("gavel pr reopen", func() {
 		func(state, message string) {
 			stub := usePRMutationStub(state)
 
-			_, err := runPRReopen(PRReopenOptions{Repo: repo, Args: []string{"7"}})
+			_, err := runPRReopen(GinkgoT().Context(), PRReopenOptions{Repo: repo, Args: []string{"7"}})
 			Expect(err).To(MatchError(ContainSubstring(message)))
 			Expect(stub.mutations).To(BeEmpty())
 		},
@@ -36,7 +36,7 @@ var _ = Describe("gavel pr reopen", func() {
 	It("comments after reopening so the note lands on the open PR", func() {
 		stub := usePRMutationStub("CLOSED")
 
-		result, err := runPRReopen(PRReopenOptions{Repo: repo, Comment: "picking this back up", Args: []string{"7"}})
+		result, err := runPRReopen(GinkgoT().Context(), PRReopenOptions{Repo: repo, Comment: "picking this back up", Args: []string{"7"}})
 		Expect(err).ToNot(HaveOccurred())
 
 		Expect(stub.mutations).To(Equal([]string{"reopenPullRequest", "addComment"}))
@@ -48,13 +48,13 @@ var _ = Describe("gavel pr reopen", func() {
 		stub := usePRMutationStub("CLOSED")
 		stub.failures["addComment"] = "Resource not accessible by integration"
 
-		_, err := runPRReopen(PRReopenOptions{Repo: repo, Comment: "picking this back up", Args: []string{"7"}})
+		_, err := runPRReopen(GinkgoT().Context(), PRReopenOptions{Repo: repo, Comment: "picking this back up", Args: []string{"7"}})
 		Expect(err).To(MatchError(And(ContainSubstring("was reopened"), ContainSubstring("Resource not accessible by integration"))))
 		Expect(stub.mutations).To(Equal([]string{"reopenPullRequest", "addComment"}))
 	})
 
 	It("refuses an Azure DevOps repository as unsupported", func() {
-		_, err := runPRReopen(PRReopenOptions{Repo: "https://dev.azure.com/acme/product/_git/service", Args: []string{"7"}})
+		_, err := runPRReopen(GinkgoT().Context(), PRReopenOptions{Repo: "https://dev.azure.com/acme/product/_git/service", Args: []string{"7"}})
 		Expect(err).To(MatchError(ContainSubstring("not supported")))
 	})
 })

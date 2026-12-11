@@ -267,8 +267,8 @@ func buildCommitOptions(opts CommitOptions, workDir string, cfg verify.GavelConf
 	}
 }
 
-func runCommit(opts CommitOptions) (any, error) {
-	result, err := executeCommit(context.Background(), opts, os.Stderr)
+func runCommit(ctx context.Context, opts CommitOptions) (any, error) {
+	result, err := executeCommit(ctx, opts, os.Stderr)
 	for _, handled := range []error{
 		commitpkg.ErrNothingStaged, commitpkg.ErrSessionNoFiles, commitpkg.ErrGitIgnoreCancelled,
 		commitpkg.ErrLinkedDepsCancelled, commitpkg.ErrNothingToPush, commitpkg.ErrInteractiveWithCommitAll,
@@ -292,7 +292,7 @@ func runCommit(opts CommitOptions) (any, error) {
 func executeCommit(ctx context.Context, opts CommitOptions, output io.Writer) (*commitpkg.Result, error) {
 	baseDir := opts.WorkDir
 	if baseDir == "" {
-		wd, err := getWorkingDir()
+		wd, err := getWorkingDir(ctx)
 		if err != nil {
 			return nil, err
 		}

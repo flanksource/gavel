@@ -25,7 +25,7 @@ func runTodosTransfer(opts TodosTransferOptions) error {
 	if opts.To == "" {
 		return fmt.Errorf("--to <project> is required")
 	}
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return fmt.Errorf("failed to get working directory: %w", err)
 	}

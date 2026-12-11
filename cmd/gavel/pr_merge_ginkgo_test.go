@@ -74,7 +74,7 @@ var _ = Describe("gavel pr merge", func() {
 	It("merges an open PR now with the chosen method, pinned to its head", func() {
 		stub := usePRMutationStub("OPEN")
 
-		result, err := runPRMerge(PRMergeOptions{Repo: repo, Method: "squash", Title: "feat: cache", Args: []string{"7"}})
+		result, err := runPRMerge(GinkgoT().Context(), PRMergeOptions{Repo: repo, Method: "squash", Title: "feat: cache", Args: []string{"7"}})
 		Expect(err).ToNot(HaveOccurred())
 
 		Expect(stub.mutations).To(Equal([]string{"mergePullRequest"}))
@@ -90,7 +90,7 @@ var _ = Describe("gavel pr merge", func() {
 	It("enables auto-merge instead of merging with --auto", func() {
 		stub := usePRMutationStub("OPEN")
 
-		result, err := runPRMerge(PRMergeOptions{Repo: repo, Method: "rebase", Auto: true, Args: []string{"7"}})
+		result, err := runPRMerge(GinkgoT().Context(), PRMergeOptions{Repo: repo, Method: "rebase", Auto: true, Args: []string{"7"}})
 		Expect(err).ToNot(HaveOccurred())
 
 		Expect(stub.mutations).To(Equal([]string{"enablePullRequestAutoMerge"}))
@@ -102,7 +102,7 @@ var _ = Describe("gavel pr merge", func() {
 		func(state, message string) {
 			stub := usePRMutationStub(state)
 
-			_, err := runPRMerge(PRMergeOptions{Repo: repo, Method: "rebase", Args: []string{"7"}})
+			_, err := runPRMerge(GinkgoT().Context(), PRMergeOptions{Repo: repo, Method: "rebase", Args: []string{"7"}})
 			Expect(err).To(MatchError(ContainSubstring(message)))
 			Expect(stub.mutations).To(BeEmpty())
 		},
@@ -113,7 +113,7 @@ var _ = Describe("gavel pr merge", func() {
 	It("rejects an unknown --method before contacting GitHub", func() {
 		stub := usePRMutationStub("OPEN")
 
-		_, err := runPRMerge(PRMergeOptions{Repo: repo, Method: "fast-forward", Args: []string{"7"}})
+		_, err := runPRMerge(GinkgoT().Context(), PRMergeOptions{Repo: repo, Method: "fast-forward", Args: []string{"7"}})
 		Expect(err).To(MatchError(ContainSubstring("want rebase, squash, or merge")))
 		Expect(stub.mutations).To(BeEmpty())
 	})
@@ -121,7 +121,7 @@ var _ = Describe("gavel pr merge", func() {
 	It("refuses a PR whose head moved from --head-sha", func() {
 		stub := usePRMutationStub("OPEN")
 
-		_, err := runPRMerge(PRMergeOptions{Repo: repo, Method: "rebase", HeadSHA: "0123456789abcdef0123456789abcdef01234567", Args: []string{"7"}})
+		_, err := runPRMerge(GinkgoT().Context(), PRMergeOptions{Repo: repo, Method: "rebase", HeadSHA: "0123456789abcdef0123456789abcdef01234567", Args: []string{"7"}})
 		Expect(err).To(MatchError(ContainSubstring("PR head changed")))
 		Expect(stub.mutations).To(BeEmpty())
 	})
@@ -130,7 +130,7 @@ var _ = Describe("gavel pr merge", func() {
 		stub := usePRMutationStub("OPEN")
 		stub.failures["mergePullRequest"] = "This branch can't be rebased"
 
-		_, err := runPRMerge(PRMergeOptions{Repo: repo, Method: "rebase", Args: []string{"7"}})
+		_, err := runPRMerge(GinkgoT().Context(), PRMergeOptions{Repo: repo, Method: "rebase", Args: []string{"7"}})
 		Expect(errors.Is(err, github.ErrRebaseNotAllowed)).To(BeTrue(), "error: %v", err)
 		Expect(err).To(MatchError(ContainSubstring("--method squash")))
 	})

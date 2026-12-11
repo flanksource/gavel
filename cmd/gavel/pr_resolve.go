@@ -26,7 +26,7 @@ Example:
   gavel pr resolve 123 --thread PRRT_example --repo acme/widgets`)
 }
 
-func runPRResolve(opts PRResolveOptions) (any, error) {
+func runPRResolve(ctx context.Context, opts PRResolveOptions) (any, error) {
 	if strings.TrimSpace(opts.Thread) == "" {
 		return nil, fmt.Errorf("--thread is required")
 	}
@@ -37,7 +37,7 @@ func runPRResolve(opts PRResolveOptions) (any, error) {
 	if target.PR <= 0 || target.RunID != 0 {
 		return nil, fmt.Errorf("an explicit PR number or URL is required")
 	}
-	optsGH, err := prGitHubOptions(target.Repo, opts.Repo)
+	optsGH, err := prGitHubOptions(ctx, target.Repo, opts.Repo)
 	if err != nil {
 		return nil, err
 	}
@@ -45,12 +45,12 @@ func runPRResolve(opts PRResolveOptions) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := client.ResolveThread(context.Background(), target.PR, opts.Thread); err != nil {
+	if err := client.ResolveThread(ctx, target.PR, opts.Thread); err != nil {
 		return nil, err
 	}
 	return clicky.Text(fmt.Sprintf("Resolved review thread %s on PR #%d", opts.Thread, target.PR)), nil
 }
 
 func init() {
-	clicky.AddNamedCommand("resolve", prCmd, PRResolveOptions{}, runPRResolve)
+	clicky.AddNamedCommandWithContext("resolve", prCmd, PRResolveOptions{}, runPRResolve)
 }

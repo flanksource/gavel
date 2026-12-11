@@ -46,7 +46,7 @@ func defaultFlags() testCommandFlags {
 var _ = Describe("test timeouts from .gavel.yaml", func() {
 	It("honors the invocation directory before applying command defaults", func() {
 		writeGavelConfig("test: {options: {concurrency: 2}}\n")
-		opts, _, err := finalizeTestCommandOptions(timeoutCommand(), testrunner.RunOptions{}, defaultFlags())
+		opts, _, err := finalizeTestCommandOptions(GinkgoT().Context(), timeoutCommand(), testrunner.RunOptions{}, defaultFlags())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(opts.WorkDir).To(Equal(workingDir))
 		Expect(opts.Concurrency).To(Equal(2))
@@ -54,7 +54,7 @@ var _ = Describe("test timeouts from .gavel.yaml", func() {
 	It("applies configured timeouts when no flag was passed", func() {
 		writeGavelConfig("test:\n  timeout: 45m\n  testTimeout: 20m\n  lintTimeout: 8m\n")
 
-		opts, _, err := finalizeTestCommandOptions(timeoutCommand(), testrunner.RunOptions{}, defaultFlags())
+		opts, _, err := finalizeTestCommandOptions(GinkgoT().Context(), timeoutCommand(), testrunner.RunOptions{}, defaultFlags())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(opts.Timeout).To(Equal(45 * time.Minute))
 		Expect(opts.TestTimeout).To(BeZero())
@@ -78,7 +78,7 @@ var _ = Describe("test timeouts from .gavel.yaml", func() {
 
 		flags := defaultFlags()
 		flags.TestTimeout = 90 * time.Second
-		opts, _, err := finalizeTestCommandOptions(command, testrunner.RunOptions{}, flags)
+		opts, _, err := finalizeTestCommandOptions(GinkgoT().Context(), command, testrunner.RunOptions{}, flags)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(opts.TestTimeout).To(Equal(90 * time.Second))
 	})
@@ -86,7 +86,7 @@ var _ = Describe("test timeouts from .gavel.yaml", func() {
 	It("defers per-invocation defaults to runtime resolution", func() {
 		writeGavelConfig("test:\n  outlineSummary: {}\n")
 
-		opts, _, err := finalizeTestCommandOptions(timeoutCommand(), testrunner.RunOptions{}, defaultFlags())
+		opts, _, err := finalizeTestCommandOptions(GinkgoT().Context(), timeoutCommand(), testrunner.RunOptions{}, defaultFlags())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(opts.Timeout).To(Equal(10 * time.Minute))
 		Expect(opts.TestTimeout).To(BeZero())
@@ -96,7 +96,7 @@ var _ = Describe("test timeouts from .gavel.yaml", func() {
 	It("reports a malformed duration instead of silently using the default", func() {
 		writeGavelConfig("test:\n  testTimeout: twenty-minutes\n")
 
-		_, _, err := finalizeTestCommandOptions(timeoutCommand(), testrunner.RunOptions{}, defaultFlags())
+		_, _, err := finalizeTestCommandOptions(GinkgoT().Context(), timeoutCommand(), testrunner.RunOptions{}, defaultFlags())
 		Expect(err).To(MatchError(ContainSubstring("test.testTimeout")))
 		Expect(err).To(MatchError(ContainSubstring("twenty-minutes")))
 	})

@@ -33,7 +33,7 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 		return writeFixturesSchema(os.Stdout)
 	}
 
-	wd, err := getWorkingDir()
+	wd, err := processWorkingDir()
 	if err != nil {
 		return fmt.Errorf("failed to get working directory: %w", err)
 	}

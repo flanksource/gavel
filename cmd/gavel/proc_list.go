@@ -20,7 +20,7 @@ func init() {
 }
 
 func runProcList(opts ProcListOptions) (any, error) {
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return nil, err
 	}

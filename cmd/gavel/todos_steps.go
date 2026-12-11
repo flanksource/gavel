@@ -26,7 +26,7 @@ func runTodosSteps(args []string) error {
 	if len(args) > 1 {
 		return fmt.Errorf("steps accepts at most one TODO ID or alias")
 	}
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return fmt.Errorf("failed to get working directory: %w", err)
 	}

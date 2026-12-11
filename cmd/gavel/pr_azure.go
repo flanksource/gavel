@@ -14,7 +14,7 @@ import (
 
 // runClientPRStatus watches a PR through client alone, for Azure DevOps and inside a sandbox job,
 // where serve answers for the job's PR. where names it in what isn't supported there.
-func runClientPRStatus(opts PRStatusOptions, target statusTarget, client provider.Client, workDir, where string) (any, error) {
+func runClientPRStatus(ctx context.Context, opts PRStatusOptions, target statusTarget, client provider.Client, workDir, where string) (any, error) {
 	if opts.AIFix {
 		return nil, fmt.Errorf("--ai-fix is not supported in %s", where)
 	}
@@ -27,10 +27,6 @@ func runClientPRStatus(opts PRStatusOptions, target statusTarget, client provide
 	}
 	if opts.TailLogs < 0 {
 		return nil, fmt.Errorf("--tail-logs must not be negative")
-	}
-	ctx := opts.Context
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	number := target.PR
 	if number == 0 {

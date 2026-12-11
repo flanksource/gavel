@@ -36,7 +36,7 @@ var openRuntimeTodosProvider = func(ctx context.Context, workDir string) (todos.
 }
 
 func runTodosList(opts TodosListOptions) (any, error) {
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get working directory: %w", err)
 	}
@@ -126,7 +126,7 @@ func runTodosGet(opts TodosGetOptions) error {
 	if err != nil {
 		return err
 	}
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return fmt.Errorf("failed to get working directory: %w", err)
 	}
@@ -179,7 +179,7 @@ func runTodosCheck(opts TodosCheckOptions) error {
 	if err != nil {
 		return err
 	}
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return fmt.Errorf("failed to get working directory: %w", err)
 	}

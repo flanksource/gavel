@@ -62,19 +62,18 @@ Examples:
 }
 
 type PRStatusOptions struct {
-	Rules    bool            `flag:"rules" help:"Include effective GitHub branch rulesets in PR JSON output"`
-	HeadSHA  string          `flag:"head-sha" help:"Require this PR or workflow head SHA (HEAD resolves the local checkout revision)"`
-	WholePR  bool            `flag:"whole-pr" help:"Require all checks and actionable review threads to be green"`
-	Repo     string          `flag:"repo" short:"R" help:"GitHub owner/repo or hosted Azure DevOps repository URL"`
-	Follow   bool            `flag:"follow" help:"Keep watching until the checks and comments you filtered on are settled"`
-	FailFast bool            `flag:"fail-fast" help:"With --follow, stop as soon as any check or job fails definitively instead of waiting for the rest"`
-	Interval string          `flag:"interval" help:"Poll interval (e.g. 30s, 1m)" default:"30s"`
-	Logs     bool            `flag:"logs" help:"Fetch and include the logs of failed, timed out and cancelled jobs (uses extra API quota)"`
-	TailLogs int             `flag:"tail-logs" help:"Last N output lines per job log or step excerpt (0 for all, with --logs)" default:"100"`
-	Comments []string        `flag:"comments" help:"Filter review comments by MatchItem patterns over comment ID and @author/@bot tokens, e.g. '1,2,!3,*,!@coderabbit'"`
-	Actions  []string        `flag:"actions" help:"Filter workflow actions by MatchItem patterns over run ID, workflow ID, workflow YAML path, workflow name, job ID, and job/check name"`
-	Args     []string        `args:"true"`
-	Context  context.Context `json:"-"`
+	Rules    bool     `flag:"rules" help:"Include effective GitHub branch rulesets in PR JSON output"`
+	HeadSHA  string   `flag:"head-sha" help:"Require this PR or workflow head SHA (HEAD resolves the local checkout revision)"`
+	WholePR  bool     `flag:"whole-pr" help:"Require all checks and actionable review threads to be green"`
+	Repo     string   `flag:"repo" short:"R" help:"GitHub owner/repo or hosted Azure DevOps repository URL"`
+	Follow   bool     `flag:"follow" help:"Keep watching until the checks and comments you filtered on are settled"`
+	FailFast bool     `flag:"fail-fast" help:"With --follow, stop as soon as any check or job fails definitively instead of waiting for the rest"`
+	Interval string   `flag:"interval" help:"Poll interval (e.g. 30s, 1m)" default:"30s"`
+	Logs     bool     `flag:"logs" help:"Fetch and include the logs of failed, timed out and cancelled jobs (uses extra API quota)"`
+	TailLogs int      `flag:"tail-logs" help:"Last N output lines per job log or step excerpt (0 for all, with --logs)" default:"100"`
+	Comments []string `flag:"comments" help:"Filter review comments by MatchItem patterns over comment ID and @author/@bot tokens, e.g. '1,2,!3,*,!@coderabbit'"`
+	Actions  []string `flag:"actions" help:"Filter workflow actions by MatchItem patterns over run ID, workflow ID, workflow YAML path, workflow name, job ID, and job/check name"`
+	Args     []string `args:"true"`
 
 	AIFix         bool `flag:"ai-fix" help:"Fix failing checks/comments with AI: each turn is committed and pushed, then the PR status is re-polled until it is green"`
 	AIFixMaxIters int  `flag:"ai-fix-max-iterations" help:"Max fix→push→re-poll rounds; 0 uses the pr.fix prompt's workflow.verify.maxIterations"`
@@ -175,7 +174,7 @@ func (o PRStatusOptions) validate() error {
 	return nil
 }
 
-func runPRStatus(opts PRStatusOptions) (any, error) {
+func runPRStatus(ctx context.Context, opts PRStatusOptions) (any, error) {
 	if err := opts.validate(); err != nil {
 		return nil, err
 	}
@@ -192,12 +191,12 @@ func runPRStatus(opts PRStatusOptions) (any, error) {
 			return nil, fmt.Errorf("actions URLs are not supported inside a sandbox job; specify its PR target")
 		}
 	}
-	workDir, err := getWorkingDir()
+	workDir, err := getWorkingDir(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if opts.HeadSHA != "" {
-		opts.HeadSHA, err = provider.Revision(opts.Context, workDir, opts.HeadSHA)
+		opts.HeadSHA, err = provider.Revision(ctx, workDir, opts.HeadSHA)
 		if err != nil {
 			return nil, err
 		}
@@ -214,16 +213,16 @@ func runPRStatus(opts PRStatusOptions) (any, error) {
 		if opts.Rules {
 			return nil, fmt.Errorf("--rules is only supported for GitHub PRs")
 		}
-		return runClientPRStatus(opts, target, client, workDir, provider.Name(client))
+		return runClientPRStatus(ctx, opts, target, client, workDir, provider.Name(client))
 	}
 	if provider.InJob() {
 		if opts.Rules {
 			return nil, fmt.Errorf("--rules is not supported inside a sandbox job")
 		}
-		return runClientPRStatus(opts, target, client, workDir, "a sandbox job")
+		return runClientPRStatus(ctx, opts, target, client, workDir, "a sandbox job")
 	}
 
-	ghOpts, err := prGitHubOptions(target.Repo, opts.Repo)
+	ghOpts, err := prGitHubOptions(ctx, target.Repo, opts.Repo)
 	if err != nil {
 		return nil, err
 	}
@@ -242,7 +241,7 @@ func runPRStatus(opts PRStatusOptions) (any, error) {
 		return nil, fmt.Errorf("--tail-logs must not be negative")
 	}
 	watchOpts := prwatch.WatchOptions{
-		Context:      opts.Context,
+		Context:      ctx,
 		Options:      ghOpts,
 		PRNumber:     prNumber,
 		RunID:        target.RunID,
@@ -280,11 +279,7 @@ func runPRStatus(opts PRStatusOptions) (any, error) {
 		// meaningful tail in this mode.
 		clicky.MustPrint(result, clicky.FormatOptions{})
 
-		ctx := opts.Context
-		if ctx == nil {
-			ctx = commonsContext.NewContext(context.Background())
-		}
-		if aiErr := runPRStatusAIFix(ctx, opts, ghOpts, result); aiErr != nil {
+		if aiErr := runPRStatusAIFix(commonsContext.NewContext(ctx), opts, ghOpts, result); aiErr != nil {
 			return nil, fmt.Errorf("ai-fix: %w", aiErr)
 		}
 		// The exit code captured above describes the pre-fix PR, which the fix
@@ -301,14 +296,14 @@ func runPRStatus(opts PRStatusOptions) (any, error) {
 // prGitHubOptions resolves which repo a pr subcommand targets: a repo parsed
 // from the positional ref wins, then --repo, and otherwise the working
 // directory's git remote.
-func prGitHubOptions(argRepo, flagRepo string) (github.Options, error) {
+func prGitHubOptions(ctx context.Context, argRepo, flagRepo string) (github.Options, error) {
 	switch {
 	case argRepo != "":
 		return github.Options{Repo: argRepo}, nil
 	case flagRepo != "":
 		return github.Options{Repo: flagRepo}, nil
 	}
-	workDir, err := getWorkingDir()
+	workDir, err := getWorkingDir(ctx)
 	if err != nil {
 		return github.Options{}, fmt.Errorf("failed to get working directory: %w", err)
 	}
@@ -397,5 +392,5 @@ func resolveOrFallbackPR(ghOpts github.Options) int {
 
 func init() {
 	rootCmd.AddCommand(prCmd)
-	clicky.AddNamedCommand("status", prCmd, PRStatusOptions{}, runPRStatus)
+	clicky.AddNamedCommandWithContext("status", prCmd, PRStatusOptions{}, runPRStatus)
 }

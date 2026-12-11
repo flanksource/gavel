@@ -31,7 +31,7 @@ func registerTestFrameworkSubcommands() {
 		var flags testCommandFlags
 		var sub *cobra.Command
 		sub = clicky.AddNamedCommand(name, testCmd, testrunner.RunOptions{}, func(opts testrunner.RunOptions) (any, error) {
-			opts, detach, err := finalizeTestCommandOptions(sub, opts, flags)
+			opts, detach, err := finalizeTestCommandOptions(sub.Context(), sub, opts, flags)
 			if err != nil {
 				return nil, err
 			}

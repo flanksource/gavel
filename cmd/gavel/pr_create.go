@@ -71,7 +71,7 @@ func runPRCreate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return fmt.Errorf("resolve working directory: %w", err)
 	}

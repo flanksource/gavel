@@ -29,7 +29,7 @@ func init() {
 }
 
 func runProcLogs(opts ProcLogsOptions) (any, error) {
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return nil, err
 	}

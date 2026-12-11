@@ -103,7 +103,7 @@ func runTodosLinks(opts TodosGetOptions) error {
 // openTodoLinker opens the workspace provider, asserts relationship support,
 // and loads the source TODO.
 func openTodoLinker(ref string) (todos.RelationshipProvider, *types.TODO, error) {
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to get working directory: %w", err)
 	}

@@ -58,7 +58,7 @@ func runTodosLand(opts TodosLandOptions) error {
 		return err
 	}
 	ctx := context.Background()
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return fmt.Errorf("failed to get working directory: %w", err)
 	}

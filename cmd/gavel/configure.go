@@ -139,7 +139,7 @@ func configureTargetDir(opts ConfigureOptions) (string, error) {
 	if len(opts.Args) > 0 && opts.Args[0] != "" {
 		return filepath.Abs(opts.Args[0])
 	}
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return "", err
 	}

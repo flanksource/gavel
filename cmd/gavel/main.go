@@ -35,7 +35,11 @@ var rootCmd = &cobra.Command{
 	Short: "Gavel CLI",
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		clicky.Flags.UseFlags()
-		dir, err := getWorkingDir()
+		dir, err := processWorkingDir()
+		if err != nil {
+			return err
+		}
+		ctx, err := clicky.ContextWithWorkingDir(cmd.Context(), dir)
 		if err != nil {
 			return err
 		}
@@ -43,12 +47,26 @@ var rootCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		cmd.SetContext(workspace.With(cmd.Context(), dirs))
+		cmd.SetContext(workspace.With(ctx, dirs))
 		return startCommandTelemetry(cmd)
 	},
 }
 
-func getWorkingDir() (string, error) {
+// getWorkingDir is the directory one command call runs in: the per-call
+// directory on ctx (set by the root pre-run on the CLI, or by the in-process
+// tool executor from a call's `cwd`), else the process's --cwd or cwd — the
+// same answer the pre-run gives a tool call that pinned none.
+func getWorkingDir(ctx context.Context) (string, error) {
+	if dir := clicky.WorkingDirFromContext(ctx); dir != "" {
+		return dir, nil
+	}
+	return processWorkingDir()
+}
+
+// processWorkingDir resolves the process-wide --cwd flag, else the process
+// working directory. Only the root pre-run and commands that take no context
+// (and so can never run in a per-call directory) read it directly.
+func processWorkingDir() (string, error) {
 	if workingDir != "" {
 		if workingDir == "~" {
 			home, err := os.UserHomeDir()
@@ -74,12 +92,27 @@ func getWorkingDir() (string, error) {
 }
 
 // commandDirs is the command's resolved Dirs: re-resolved from its own
-// --work-dir when set, else the ones the root command resolved from --cwd.
+// --work-dir when set, else the call's (see contextDirs).
 func commandDirs(ctx context.Context, workDir string) (workspace.Dirs, error) {
 	if workDir != "" {
 		return workspace.Resolve(workDir)
 	}
-	return workspace.From(ctx)
+	return contextDirs(ctx)
+}
+
+// contextDirs is the workspace of the call's working directory. The Dirs on
+// ctx are reused only when they were resolved for that directory: an
+// in-process tool call skips the root pre-run, so ctx can carry the serving
+// process's workspace while the call is pinned to another worktree.
+func contextDirs(ctx context.Context) (workspace.Dirs, error) {
+	dir, err := getWorkingDir(ctx)
+	if err != nil {
+		return workspace.Dirs{}, err
+	}
+	if dirs, err := workspace.From(ctx); err == nil && dirs.Invocation == dir {
+		return dirs, nil
+	}
+	return workspace.Resolve(dir)
 }
 
 func init() {
@@ -125,29 +158,43 @@ func newGavelMCPCommand() *cobra.Command {
 	cfg.Security.TimeoutSeconds = 600
 	cfg.Security.RequireConfirmation = false
 
-	return mcp.NewMcpServer(rootCmd).
+	server := mcp.NewMcpServer(rootCmd).
 		WithConfig(cfg).
 		AutoExpose().
-		WithExclude(gavelMCPExcludedCommands()...).
-		IgnoreParams("*", gavelMCPGlobalIgnoredParams()...).
-		IgnoreParams("test", gavelMCPTestIgnoredParams()...).
-		IgnoreParams("commit", gavelMCPCommitIgnoredParams()...).
-		IgnoreParams("pr create", "base").
-		IgnoreParams("pr list", gavelMCPPRListIgnoredParams()...).
-		IgnoreParams("pr status", gavelMCPPRStatusIgnoredParams()...).
-		IgnoreParams("pr logs", gavelMCPFormatIgnoredParams()...).
-		IgnoreParams("repomap get", "args").
-		IgnoreParams("repomap view", "args").
-		WithFormat(formatters.FormatOptions{Markdown: true, NoColor: true}).
-		Command()
+		WithExclude(gavelMCPExcludedCommands()...)
+	for _, rule := range gavelMCPIgnoredParams() {
+		server = server.IgnoreParams(rule.ToolGlob, rule.Params...)
+	}
+	return server.WithFormat(formatters.FormatOptions{Markdown: true, NoColor: true}).Command()
+}
+
+// gavelMCPIgnoredParams are the parameters hidden from each tool, keyed by a
+// glob over the space-joined command path. `gavel mcp` and the dashboard's
+// in-process tool catalog (newGavelToolCatalog) both read them.
+func gavelMCPIgnoredParams() []mcp.IgnoredParamRule {
+	return []mcp.IgnoredParamRule{
+		{ToolGlob: "*", Params: gavelMCPGlobalIgnoredParams()},
+		{ToolGlob: "test", Params: gavelMCPTestIgnoredParams()},
+		{ToolGlob: "commit", Params: gavelMCPCommitIgnoredParams()},
+		{ToolGlob: "pr create", Params: []string{"base"}},
+		{ToolGlob: "pr list", Params: gavelMCPPRListIgnoredParams()},
+		{ToolGlob: "pr status", Params: gavelMCPPRStatusIgnoredParams()},
+		{ToolGlob: "pr logs", Params: gavelMCPFormatIgnoredParams()},
+		{ToolGlob: "repomap get", Params: []string{"args"}},
+		{ToolGlob: "repomap view", Params: []string{"args"}},
+	}
 }
 
 // gavelMCPExcludedCommands returns regexp patterns matched against the
 // space-joined cobra command path, e.g. "git amend-commits". Anchor with ^...$
-// so "^git$" does not match "git summary".
+// so "^git$" does not match "git summary". `gavel mcp` and the dashboard's
+// in-process tool catalog both read them.
 func gavelMCPExcludedCommands() []string {
 	return []string{
 		"^action-watchdog$",
+		// The MCP server itself and the dashboard server: clicky's MCP builder
+		// skips mcp and version on its own, the in-process catalog does not.
+		"^mcp$", "^mcp ", "^version$", "^serve$",
 		// Interactive authentication and credential mutation are not agent tools.
 		"^login$", "^logout$", "^whoami$", "^org$", "^org ", "^ssh-key$", "^ssh-key ",
 		"^connections$", "^connections ",
@@ -169,7 +216,6 @@ func gavelMCPExcludedCommands() []string {
 		"^git analyze$",
 		"^git history$",
 		"^git init-config$",
-		"^status$",
 	}
 }
 
@@ -218,7 +264,6 @@ func gavelMCPCommitIgnoredParams() []string {
 		"lint-secrets",
 		"model",
 		"precommit",
-		"push",
 		"tree",
 	}
 }

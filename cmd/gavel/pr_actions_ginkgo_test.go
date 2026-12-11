@@ -74,7 +74,7 @@ cleanup output
 	It("follows a main-branch job without resolving a PR or waiting for siblings", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		result, err := runPRStatus(PRStatusOptions{Context: ctx, Args: []string{"https://github.com/acme/widgets/actions/runs/101/job/7"}, Follow: true, Interval: "1ms"})
+		result, err := runPRStatus(ctx, PRStatusOptions{Args: []string{"https://github.com/acme/widgets/actions/runs/101/job/7"}, Follow: true, Interval: "1ms"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result).NotTo(BeNil())
 		status := result.(*prwatch.PRWatchResult)
@@ -89,21 +89,21 @@ cleanup output
 	})
 
 	It("reports failure for a run URL containing a failed job", func() {
-		result, err := runPRStatus(PRStatusOptions{Args: []string{"https://github.com/acme/widgets/actions/runs/101"}, Interval: "1ms"})
+		result, err := runPRStatus(GinkgoT().Context(), PRStatusOptions{Args: []string{"https://github.com/acme/widgets/actions/runs/101"}, Interval: "1ms"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result).NotTo(BeNil())
 		Expect(exitCode).To(Equal(1))
 	})
 
 	It("fails when the URL's job is absent from the run", func() {
-		result, err := runPRStatus(PRStatusOptions{Args: []string{"https://github.com/acme/widgets/actions/runs/101/job/999"}, Interval: "1ms"})
+		result, err := runPRStatus(GinkgoT().Context(), PRStatusOptions{Args: []string{"https://github.com/acme/widgets/actions/runs/101/job/999"}, Interval: "1ms"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result).To(BeNil())
 		Expect(exitCode).To(Equal(1))
 	})
 
 	It("fetches and renders the linked job's logs", func() {
-		result, err := runPRStatus(PRStatusOptions{Args: []string{"https://github.com/acme/widgets/actions/runs/101/job/8"}, Logs: true, TailLogs: 10, Interval: "1ms"})
+		result, err := runPRStatus(GinkgoT().Context(), PRStatusOptions{Args: []string{"https://github.com/acme/widgets/actions/runs/101/job/8"}, Logs: true, TailLogs: 10, Interval: "1ms"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result).NotTo(BeNil())
 		Expect(result.(*prwatch.PRWatchResult).Pretty().String()).To(ContainSubstring("lint failed: invalid configuration"))
@@ -112,7 +112,7 @@ cleanup output
 	})
 
 	DescribeTable("renders grouped step and job tails independently", func(limit int, stepLog string) {
-		result, err := runPRStatus(PRStatusOptions{Args: []string{"https://github.com/acme/widgets/actions/runs/101/job/8"}, Logs: true, TailLogs: limit, Interval: "1ms"})
+		result, err := runPRStatus(GinkgoT().Context(), PRStatusOptions{Args: []string{"https://github.com/acme/widgets/actions/runs/101/job/8"}, Logs: true, TailLogs: limit, Interval: "1ms"})
 		Expect(err).NotTo(HaveOccurred())
 		status := result.(*prwatch.PRWatchResult)
 		Expect(status.Runs[101].Jobs[0].Steps[0].Logs).To(Equal(stepLog))
@@ -127,13 +127,13 @@ cleanup output
 	)
 
 	It("does not fetch logs of jobs outside the URL's scope", func() {
-		_, err := runPRStatus(PRStatusOptions{Args: []string{"https://github.com/acme/widgets/actions/runs/101/job/7"}, Logs: true, Interval: "1ms"})
+		_, err := runPRStatus(GinkgoT().Context(), PRStatusOptions{Args: []string{"https://github.com/acme/widgets/actions/runs/101/job/7"}, Logs: true, Interval: "1ms"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(requests).NotTo(ContainElement(ContainSubstring("/logs")))
 	})
 
 	It("checks the run's commit against --head-sha", func() {
-		result, err := runPRStatus(PRStatusOptions{Args: []string{"https://github.com/acme/widgets/actions/runs/101"}, HeadSHA: "HEAD", Interval: "1ms"})
+		result, err := runPRStatus(GinkgoT().Context(), PRStatusOptions{Args: []string{"https://github.com/acme/widgets/actions/runs/101"}, HeadSHA: "HEAD", Interval: "1ms"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result).To(BeNil())
 		Expect(exitCode).To(Equal(1))
@@ -141,7 +141,7 @@ cleanup output
 
 	DescribeTable("rejects PR-only options before fetching a run", func(opts PRStatusOptions, flag string) {
 		opts.Args = []string{"https://github.com/acme/widgets/actions/runs/101/job/7"}
-		_, err := runPRStatus(opts)
+		_, err := runPRStatus(GinkgoT().Context(), opts)
 		Expect(err).To(MatchError(ContainSubstring(flag)))
 		Expect(requests).To(BeEmpty())
 	},

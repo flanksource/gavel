@@ -46,7 +46,7 @@ func TestCommitPushFlagParsesBareAndBranchValues(t *testing.T) {
 	}
 	for want, args := range cases {
 		var got string
-		cmd := registerCommitCommand(&cobra.Command{Use: "gavel"}, func(opts CommitOptions) (any, error) {
+		cmd := registerCommitCommand(&cobra.Command{Use: "gavel"}, func(_ context.Context, opts CommitOptions) (any, error) {
 			got = opts.Push
 			return nil, nil
 		})

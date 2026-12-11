@@ -55,7 +55,7 @@ func runConfig(opts ConfigOptions) (any, error) {
 	if opts.Schema {
 		return nil, writeConfigSchema(os.Stdout)
 	}
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get working directory: %w", err)
 	}

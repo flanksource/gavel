@@ -72,7 +72,7 @@ func runPRBlame(opts PRBlameOptions) (any, error) {
 	if target.RunID != 0 {
 		return nil, fmt.Errorf("pr blame requires a pull request, not an Actions run or job")
 	}
-	dir, err := getWorkingDir()
+	dir, err := processWorkingDir()
 	if err != nil {
 		return nil, err
 	}

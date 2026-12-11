@@ -32,7 +32,7 @@ func init() {
 }
 
 func runProcRestart(opts ProcRestartOptions) (any, error) {
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return nil, err
 	}

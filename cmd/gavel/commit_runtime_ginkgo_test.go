@@ -14,7 +14,7 @@ import (
 var _ = Describe("commit runtime flag presence", func() {
 	It("preserves an explicitly empty group model through the actual command binder", func() {
 		var captured CommitOptions
-		cmd := registerCommitCommand(&cobra.Command{Use: "gavel"}, func(opts CommitOptions) (any, error) {
+		cmd := registerCommitCommand(&cobra.Command{Use: "gavel"}, func(_ context.Context, opts CommitOptions) (any, error) {
 			captured = opts
 			return nil, nil
 		})
@@ -36,7 +36,7 @@ var _ = Describe("commit runtime flag presence", func() {
 
 	It("keeps an explicit empty effort above saved provider effort through the actual command binder", func() {
 		var captured CommitOptions
-		cmd := registerCommitCommand(&cobra.Command{Use: "gavel"}, func(opts CommitOptions) (any, error) {
+		cmd := registerCommitCommand(&cobra.Command{Use: "gavel"}, func(_ context.Context, opts CommitOptions) (any, error) {
 			captured = opts
 			return nil, nil
 		})
@@ -58,7 +58,7 @@ var _ = Describe("commit runtime flag presence", func() {
 
 	It("keeps explicit false and an empty fallback above configured values through the actual command binder", func() {
 		var captured CommitOptions
-		cmd := registerCommitCommand(&cobra.Command{Use: "gavel"}, func(opts CommitOptions) (any, error) {
+		cmd := registerCommitCommand(&cobra.Command{Use: "gavel"}, func(_ context.Context, opts CommitOptions) (any, error) {
 			captured = opts
 			return nil, nil
 		})

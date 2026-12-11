@@ -74,7 +74,7 @@ func runTodosEdit(opts TodosEditOptions, changed map[string]bool) error {
 	if err != nil {
 		return err
 	}
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return fmt.Errorf("failed to get working directory: %w", err)
 	}
@@ -137,7 +137,7 @@ func runTodosComment(opts TodosCommentOptions, bodyChanged bool) error {
 	if err != nil {
 		return err
 	}
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return fmt.Errorf("failed to get working directory: %w", err)
 	}
@@ -174,7 +174,7 @@ func runTodosReopen(opts TodosReopenOptions) error {
 	if err != nil {
 		return err
 	}
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return fmt.Errorf("failed to get working directory: %w", err)
 	}

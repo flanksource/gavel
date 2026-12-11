@@ -48,7 +48,7 @@ func runRemoteDoctor(ctx context.Context, opts RemoteDoctorOptions) (any, error)
 		}
 		names = opts.Args
 	}
-	wd, err := getWorkingDir()
+	wd, err := processWorkingDir()
 	if err != nil {
 		return nil, err
 	}

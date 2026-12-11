@@ -151,7 +151,7 @@ func runTodosRun(opts TodosRunOptions) error {
 	if err := validateTodosRunOptions(opts); err != nil {
 		return err
 	}
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return fmt.Errorf("failed to get working directory: %w", err)
 	}

@@ -20,12 +20,11 @@ import (
 )
 
 type PRLogsOptions struct {
-	Repo    string          `flag:"repo" short:"R" help:"GitHub owner/repo or hosted Azure DevOps repository URL"`
-	Actions []string        `flag:"actions" help:"Filter workflow actions by MatchItem patterns over run ID, workflow ID, workflow YAML path, workflow name, job ID, and job/check name"`
-	Tail    int             `flag:"tail" help:"Last N lines of each job log to print (0 prints the whole log)" default:"100"`
-	Dir     string          `flag:"dir" help:"Directory the full logs are written under, relative to the repository root" default:".gavel/pr-logs"`
-	Args    []string        `args:"true"`
-	Context context.Context `json:"-"`
+	Repo    string   `flag:"repo" short:"R" help:"GitHub owner/repo or hosted Azure DevOps repository URL"`
+	Actions []string `flag:"actions" help:"Filter workflow actions by MatchItem patterns over run ID, workflow ID, workflow YAML path, workflow name, job ID, and job/check name"`
+	Tail    int      `flag:"tail" help:"Last N lines of each job log to print (0 prints the whole log)" default:"100"`
+	Dir     string   `flag:"dir" help:"Directory the full logs are written under, relative to the repository root" default:".gavel/pr-logs"`
+	Args    []string `args:"true"`
 }
 
 func (o PRLogsOptions) Help() api.Textable {
@@ -96,11 +95,10 @@ func (r PRLogsResult) Pretty() api.Text {
 	return text
 }
 
-func runPRLogs(opts PRLogsOptions) (any, error) {
+func runPRLogs(ctx context.Context, opts PRLogsOptions) (any, error) {
 	if opts.Tail < 0 {
 		return nil, fmt.Errorf("--tail must not be negative")
 	}
-	ctx := prCommandContext(opts.Context)
 	client, number, workDir, err := resolvePRClient(ctx, opts.Args, opts.Repo)
 	if err != nil {
 		return nil, err
@@ -202,5 +200,5 @@ func tailLines(logs string, n int) string {
 }
 
 func init() {
-	clicky.AddNamedCommand("logs", prCmd, PRLogsOptions{}, runPRLogs)
+	clicky.AddNamedCommandWithContext("logs", prCmd, PRLogsOptions{}, runPRLogs)
 }

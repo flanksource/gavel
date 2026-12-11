@@ -37,7 +37,7 @@ func init() {
 }
 
 func runTodosImport(ctx context.Context, opts TodosImportOptions) error {
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return fmt.Errorf("resolve portable TODO import workspace: %w", err)
 	}
@@ -59,7 +59,7 @@ func runTodosImport(ctx context.Context, opts TodosImportOptions) error {
 }
 
 func runTodosExport(ctx context.Context, opts TodosExportOptions) error {
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return fmt.Errorf("resolve portable TODO export workspace: %w", err)
 	}
