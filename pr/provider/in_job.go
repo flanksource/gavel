@@ -104,6 +104,22 @@ func (c jobClient) MergePR(context.Context, int, model.MergeInput) error {
 	return errInJob("merging a PR")
 }
 
+func (c jobClient) ClosePR(context.Context, int, string) error {
+	return errInJob("closing a PR")
+}
+
+func (c jobClient) ReopenPR(context.Context, int, string) error {
+	return errInJob("reopening a PR")
+}
+
+func (c jobClient) ApprovePR(context.Context, int, string) error {
+	return errInJob("approving a PR")
+}
+
+func (c jobClient) UpdateBranch(context.Context, int, string) error {
+	return errInJob("updating a PR's branch")
+}
+
 func errInJob(what string) error {
 	return fmt.Errorf("%s isn't available inside a sandbox job", what)
 }

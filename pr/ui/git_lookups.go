@@ -1,11 +1,8 @@
 package ui
 
 import (
-	"context"
 	"errors"
-	"fmt"
 	"net/http"
-	"path/filepath"
 	"strings"
 
 	"github.com/flanksource/clicky/schemaform"
@@ -24,7 +21,7 @@ const (
 )
 
 func (s *Server) handleGitWorktreesLookup(w http.ResponseWriter, r *http.Request) {
-	repo, err := lookupRepo(r.Context(), r.URL.Query().Get("repo"))
+	repo, err := projects.RegisteredCheckout(r.Context(), r.URL.Query().Get("repo"))
 	if err != nil {
 		respondLookupError(w, err)
 		return
@@ -50,7 +47,7 @@ func (s *Server) handleGitWorktreesLookup(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleGitBranchesLookup(w http.ResponseWriter, r *http.Request) {
-	repo, err := lookupRepo(r.Context(), r.URL.Query().Get("repo"))
+	repo, err := projects.RegisteredCheckout(r.Context(), r.URL.Query().Get("repo"))
 	if err != nil {
 		respondLookupError(w, err)
 		return
@@ -83,43 +80,9 @@ func worktreeDescription(wt gavelgit.Worktree) string {
 	return wt.Branch
 }
 
-// errLookupRepo marks a repo the git lookups refuse to read.
-var errLookupRepo = errors.New("git lookup repo")
-
-// lookupRepo resolves repo to the registered project checkout that owns it:
-// the checkout itself, or a worktree git lists for it. It returns the
-// project's checkout, where every git command then runs.
-func lookupRepo(ctx context.Context, repo string) (string, error) {
-	if repo == "" || !filepath.IsAbs(repo) {
-		return "", fmt.Errorf("%w: repo must be an absolute directory, got %q", errLookupRepo, repo)
-	}
-	want := canonicalDir(repo)
-	project, err := projectForDir(ctx, repo)
-	if errors.Is(err, projects.ErrNotFound) {
-		return "", fmt.Errorf("%w: %s is not a registered project checkout or one of its worktrees", errLookupRepo, repo)
-	}
-	if err != nil {
-		return "", err
-	}
-	checkout := project.ResolvedDir()
-	if canonicalDir(checkout) == want {
-		return checkout, nil
-	}
-	worktrees, err := gavelgit.ListWorktrees(checkout)
-	if err != nil {
-		return "", err
-	}
-	for _, wt := range worktrees {
-		if canonicalDir(wt.Path) == want {
-			return checkout, nil
-		}
-	}
-	return "", fmt.Errorf("%w: %s is inside project %s but is neither its checkout nor one of its worktrees", errLookupRepo, repo, project.Name)
-}
-
 func respondLookupError(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
-	if errors.Is(err, errLookupRepo) {
+	if errors.Is(err, projects.ErrUnregisteredCheckout) {
 		status = http.StatusBadRequest
 	}
 	respondError(w, status, err.Error())

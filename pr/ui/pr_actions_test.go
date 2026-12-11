@@ -3,9 +3,11 @@ package ui
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/flanksource/gavel/github"
@@ -81,7 +83,8 @@ func TestPRApproveEndpointValidation(t *testing.T) {
 	}{
 		{"wrong method", "GET", `{}`, 405},
 		{"malformed json", "POST", `{nope`, 400},
-		{"missing nodeId", "POST", `{"repo":"owner/name","number":42}`, 400},
+		{"missing number", "POST", `{"repo":"owner/name"}`, 400},
+		{"missing repo", "POST", `{"number":42}`, 400},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -113,6 +116,11 @@ func TestAfterPRActionTriggersRefresh(t *testing.T) {
 // unavailable instead of its variables.
 func TestPRUpdateBranchConflictSaysWhyAIRebaseCannotRun(t *testing.T) {
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		request, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(request), "updatePullRequestBranch") {
+			_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"id":"PR_node_7","number":7,"state":"OPEN"}}}}`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"errors":[{"message":"Cannot update PR branch due to conflicts"}]}`))
 	}))
 	t.Cleanup(gh.Close)
@@ -120,7 +128,7 @@ func TestPRUpdateBranchConflictSaysWhyAIRebaseCannotRun(t *testing.T) {
 	useProjectsFileT(t, filepath.Join(t.TempDir(), "projects.json"))
 
 	s := &Server{refreshCh: make(chan struct{}, 1), ghOpts: github.Options{Token: "tok"}}
-	req := httptest.NewRequest("POST", "/api/prs/update-branch", bytes.NewBufferString(`{"repo":"acme/widget","number":7,"nodeId":"PR_node_7","headSha":"abc"}`))
+	req := httptest.NewRequest("POST", "/api/prs/update-branch", bytes.NewBufferString(`{"repo":"acme/widget","number":7,"headSha":"abc"}`))
 	rec := httptest.NewRecorder()
 	s.handlePRUpdateBranch(rec, req)
 

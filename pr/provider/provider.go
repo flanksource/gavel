@@ -35,6 +35,16 @@ type Client interface {
 	Status(context.Context, int, model.StatusOptions) (*model.StatusSnapshot, error)
 	ResolveThread(context.Context, int, string) error
 	MergePR(context.Context, int, model.MergeInput) error
+	// ClosePR closes PR number without merging it, leaving comment on it first when set, so a
+	// comment that cannot be posted leaves the PR open.
+	ClosePR(ctx context.Context, number int, comment string) error
+	// ReopenPR reopens closed PR number, then leaves comment on the open PR when set.
+	ReopenPR(ctx context.Context, number int, comment string) error
+	// ApprovePR approves PR number as the client's identity, with body as the review comment.
+	ApprovePR(ctx context.Context, number int, body string) error
+	// UpdateBranch rebases PR number's head branch onto its base, refusing a head that moved
+	// from headSHA when it is set.
+	UpdateBranch(ctx context.Context, number int, headSHA string) error
 	RecommendReviewers(blame.Request) (*blame.Recommendations, error)
 }
 
