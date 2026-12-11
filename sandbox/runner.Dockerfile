@@ -24,7 +24,7 @@ ARG CODEX_VERSION=0.162.1
 ARG TSX_VERSION=4.23.15
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git ca-certificates curl make \
+ && apt-get install -y --no-install-recommends git ca-certificates curl make rsync \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=go /usr/local/go /usr/local/go

@@ -124,6 +124,10 @@ func (r *Resolver) resolve(ctx context.Context, name string) (targetapi.Target, 
 	if err != nil {
 		return nil, err
 	}
+	if target.cfg.Kubernetes != nil {
+		target.gavel = "gavel"
+		return target, nil
+	}
 	provisioned := clicky.StartTask("provision gavel on target "+name, func(_ flanksourceContext.Context, task *clickytask.Task) (string, error) {
 		opts := r.opts.Binary
 		opts.WorkDir, opts.Task = r.opts.WorkDir, task
@@ -164,12 +168,18 @@ func (t *Remote) SourceDir() string            { return t.cfg.SourceDir() }
 func (t *Remote) GavelPath() string            { return t.gavel }
 func (t *Remote) Syncer() string               { return t.syncer.Name() }
 
-func (t *Remote) SyncUp(ctx context.Context, localRoot string) error {
-	return t.syncer.Up(ctx, SyncUp{LocalRoot: localRoot, RemoteRoot: t.SourceDir(), Exclude: t.cfg.Sync.Exclude})
+func (t *Remote) SyncUp(ctx context.Context, localRoot string, extra []string) error {
+	if err := t.syncer.Up(ctx, SyncUp{LocalRoot: localRoot, RemoteRoot: t.SourceDir(), Exclude: t.cfg.Sync.Exclude}); err != nil {
+		return err
+	}
+	return t.uploadExtra(ctx, localRoot, extra)
 }
 
-func (t *Remote) SyncDown(ctx context.Context, localRoot string) error {
-	return t.syncer.Down(ctx, SyncDown{RemoteRoot: t.SourceDir(), LocalRoot: localRoot, Paths: t.cfg.DownPaths(), Gavel: t.gavel})
+func (t *Remote) SyncDown(ctx context.Context, localRoot string, paths []string) error {
+	if paths == nil {
+		paths = t.cfg.DownPaths()
+	}
+	return t.syncer.Down(ctx, SyncDown{RemoteRoot: t.SourceDir(), LocalRoot: localRoot, Paths: paths, Gavel: t.gavel})
 }
 
 func (t *Remote) CopyFile(ctx context.Context, local, remote string, mode os.FileMode) error {

@@ -348,7 +348,7 @@ An explicit mode that the host and target cannot satisfy fails; it never falls b
 
 ### Gavel binary provisioning
 
-A step that runs the fixture engine on the target needs gavel there. Gavel obtains a gavel binary for the target's platform, uploads it to `<workdir>/.gavel/bin/gavel` when its sha256 differs from the one installed, and runs `gavel version` there to confirm it executes. The image does not need gavel preinstalled.
+Kubernetes targets use the `gavel` executable in their image to launch the fixture worker. The standard runner image includes rsync. For Docker and Podman targets, Gavel obtains a binary for the target's platform and uploads it to `<workdir>/.gavel/bin/gavel` when its SHA-256 differs from the installed file.
 
 ### Limitations
 

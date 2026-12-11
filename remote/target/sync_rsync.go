@@ -3,10 +3,12 @@ package target
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -58,8 +60,35 @@ func (s rsyncSyncer) Down(ctx context.Context, down SyncDown) error {
 	return s.rsync(ctx, down.LocalRoot, rsyncDownArgs(s.t, down), pathList(paths))
 }
 
-func (s rsyncSyncer) CopyFile(ctx context.Context, local, remote string, mode os.FileMode) error {
-	return streamCopy(ctx, s.t, local, remote, mode)
+func (s rsyncSyncer) CopyFile(ctx context.Context, local, remote string, mode os.FileMode) (copyErr error) {
+	if !path.IsAbs(remote) {
+		return fmt.Errorf("remote target %s: copy to %q: want an absolute path", s.t.Target, remote)
+	}
+	output, err := run(ctx, s.t.Exec, []string{"mktemp", "-d", "/tmp/gavel-rsync.XXXXXXXX"}, nil)
+	if err != nil {
+		return err
+	}
+	staging := strings.TrimSuffix(output, "\n")
+	if path.Dir(staging) != "/tmp" || !strings.HasPrefix(path.Base(staging), "gavel-rsync.") {
+		return fmt.Errorf("remote target %s: unexpected rsync staging directory %q", s.t.Target, staging)
+	}
+	defer func() {
+		copyErr = errors.Join(copyErr, s.RemoveAll(context.WithoutCancel(ctx), staging))
+	}()
+
+	staged := path.Join(staging, "file")
+	args := []string{"-z", "-e", utils.ShellJoin(s.t.RSH), "--", "./" + filepath.Base(local), s.t.Target + ":" + staged}
+	if err := s.rsync(ctx, filepath.Dir(local), args, nil); err != nil {
+		return err
+	}
+	parent := path.Dir(remote)
+	script := fmt.Sprintf(`mkdir -p -- %s && dest=$(mktemp %s) &&
+trap 'rm -f -- "$dest"' EXIT &&
+cp -- %s "$dest" && chmod %04o "$dest" && mv -f -- "$dest" %s`,
+		utils.ShellQuote(parent), utils.ShellQuote(path.Join(parent, ".gavel-copy.XXXXXXXX")),
+		utils.ShellQuote(staged), mode.Perm(), utils.ShellQuote(remote))
+	_, err = runScript(ctx, s.t.Exec, script, nil)
+	return err
 }
 
 func (s rsyncSyncer) rsync(ctx context.Context, dir string, args []string, stdin io.Reader) error {

@@ -31,10 +31,13 @@ type RunsOnReport struct {
 // the step's node in a scope seeded from this one, and its outputs, exports
 // and down paths come back.
 type remoteStep struct {
-	step      *StepContext
-	kind      Kind
-	target    targetapi.Target
-	localRoot string
+	step        *StepContext
+	kind        Kind
+	target      targetapi.Target
+	localRoot   string
+	syncUp      []string
+	syncDown    []string
+	syncPrivate string
 }
 
 // placeStep decides where the step runs from its effective runsOn: it returns
@@ -43,13 +46,17 @@ type remoteStep struct {
 // StepContext (Target).
 func placeStep(ctx context.Context, kind Kind, step *StepContext) (string, error) {
 	runsOn := step.Test.EffectiveRunsOn()
+	_, host := kind.(HostKind)
+	if step.Spec.Sync != nil && (host || !targetapi.IsRemote(runsOn)) {
+		return "", fmt.Errorf("sync requires a step that executes on a remote target")
+	}
 	if err := validateRunsOn(runsOn, step.Opts.Targets); err != nil {
 		return "", err
 	}
 	if !targetapi.IsRemote(runsOn) {
 		return "", nil
 	}
-	if _, host := kind.(HostKind); !host {
+	if !host {
 		return runsOn, nil
 	}
 	target, err := step.Opts.Targets.Resolve(ctx, runsOn)
@@ -92,22 +99,44 @@ func newRemoteStep(ctx context.Context, kind Kind, step *StepContext, runsOn str
 	if err != nil {
 		return nil, fmt.Errorf("runsOn: %s: %w", runsOn, err)
 	}
-	return &remoteStep{step: step, kind: kind, target: target, localRoot: localRoot}, nil
+	remote := &remoteStep{step: step, kind: kind, target: target, localRoot: localRoot}
+	if spec := step.Spec.Sync; spec != nil {
+		if remote.syncUp, err = remote.syncPaths("up", spec.Up); err != nil {
+			return nil, err
+		}
+		if remote.syncDown, err = remote.syncPaths("down", spec.Down); err != nil {
+			return nil, err
+		}
+		if spec.Private != "" {
+			if remote.syncPrivate, err = remote.privateSyncPath(spec.Private); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return remote, nil
 }
 
 // run syncs the workspace up, runs the step in the target's worker, syncs its
 // down paths back and lands its result, outputs and exports here.
 func (r *remoteStep) run(ctx context.Context) (FixtureResult, error) {
-	if err := r.target.SyncUp(ctx, r.localRoot); err != nil {
+	if err := r.target.SyncUp(ctx, r.localRoot, r.syncUp); err != nil {
 		return FixtureResult{}, fmt.Errorf("sync %s up with %s: %w", r.localRoot, r.target.Syncer(), err)
 	}
 	request, err := r.request(ctx)
 	if err != nil {
 		return FixtureResult{}, err
 	}
-	cleanup, err := r.materializeConnections(ctx, &request)
+	cleanupProgram, err := prepareExecutable(ctx, r.kind, r.step, r.target)
 	if err != nil {
 		return FixtureResult{}, err
+	}
+	request.NodeOptions.PreparedExecutable = r.step.Opts.PreparedExecutable
+	cleanupConnections, err := r.materializeConnections(ctx, &request)
+	if err != nil {
+		return FixtureResult{}, errors.Join(err, cleanupProgram(context.WithoutCancel(ctx)))
+	}
+	cleanup := func(ctx context.Context) error {
+		return errors.Join(cleanupConnections(ctx), cleanupProgram(ctx))
 	}
 	session, err := r.startSession(ctx, request)
 	if err != nil {
@@ -127,7 +156,7 @@ func (r *remoteStep) finish(ctx context.Context, event *workerEvent, runErr erro
 	if event == nil {
 		return FixtureResult{}, errors.Join(fmt.Errorf("the remote worker returned no result"), runErr)
 	}
-	if err := r.target.SyncDown(ctx, r.localRoot); err != nil {
+	if err := r.target.SyncDown(ctx, r.localRoot, r.syncDown); err != nil {
 		return FixtureResult{}, errors.Join(runErr, fmt.Errorf("sync down with %s: %w", r.target.Syncer(), err))
 	}
 	result, err := land(*event)
@@ -170,6 +199,7 @@ func (r *remoteStep) node(ctx context.Context) (*FixtureNode, error) {
 	if test.Step != nil {
 		spec := *test.Step
 		spec.RunsOn = ""
+		spec.Sync = nil
 		test.Step = &spec
 	}
 	test.RunsOn = ""

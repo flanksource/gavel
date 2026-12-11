@@ -4388,16 +4388,18 @@
             },
             {
               "additionalProperties": false,
-              "description": "Builds a Go package on the host. With a remote runsOn it cross-compiles for the target's platform and copies the binary into the target's source directory; otherwise it is a plain local go build.",
+              "description": "Runs a Go package. With a remote runsOn, Go compiles on the host for the runner's platform and ships the temporary executable once for the step.",
               "properties": {
+                "args": {
+                  "description": "Program arguments, rendered for each foreach item.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "background": {
                   "description": "Run for the rest of the fixture; the verdict is collected at teardown.",
                   "type": "boolean"
-                },
-                "build": {
-                  "description": "The package to build: an import path, or a ./relative path from the step's work dir. go runs from the module root that contains the work dir.",
-                  "minLength": 1,
-                  "type": "string"
                 },
                 "cel": {
                   "description": "CEL verdict over the step's outputs, env and steps.",
@@ -4413,10 +4415,7 @@
                   "type": "boolean"
                 },
                 "env": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "description": "Environment for go build, over the step's environment. With a remote runsOn, GOOS and GOARCH are the target's and CGO_ENABLED defaults to 0; set them here to override.",
+                  "description": "Program environment rendered for each foreach item.",
                   "type": "object"
                 },
                 "export": {
@@ -4447,11 +4446,6 @@
                   "type": "string"
                 },
                 "name": {
-                  "type": "string"
-                },
-                "output": {
-                  "description": "Where the binary lands, relative to the step's work dir locally, or to the target's source directory with a remote runsOn.",
-                  "minLength": 1,
                   "type": "string"
                 },
                 "override": {
@@ -4505,10 +4499,40 @@
                   },
                   "type": "object"
                 },
+                "run": {
+                  "description": "The main package passed to go run, such as . or ./cmd/tool.",
+                  "minLength": 1,
+                  "type": "string"
+                },
                 "runsOn": {
                   "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
                   "minLength": 1,
                   "type": "string"
+                },
+                "script": {
+                  "description": "Optional Bash wrapper. The temporary program is $1 and args follow it. Use exec \"$@\" to invoke the program with its arguments.",
+                  "type": "string"
+                },
+                "sync": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "down": {
+                      "description": "Fixture-relative paths or globs to download. Overrides the runner default. An empty list disables downloads.",
+                      "items": {"minLength": 1, "type": "string"},
+                      "type": "array"
+                    },
+                    "private": {
+                      "description": "Host directory staged privately for this step. Its runner path is GAVEL_SYNC_PRIVATE, and the runner copy is removed at teardown.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "up": {
+                      "description": "Extra fixture-relative files or directories to upload, including ignored paths.",
+                      "items": {"minLength": 1, "type": "string"},
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
                 },
                 "tags": {
                   "description": "Build tags, passed as -tags.",
@@ -5039,8 +5063,7 @@
               },
               "required": [
                 "kind",
-                "build",
-                "output"
+                "run"
               ],
               "title": "go",
               "type": "object"

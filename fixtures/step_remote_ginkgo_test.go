@@ -73,11 +73,11 @@ func (t *inProcessTarget) Platform() targetapi.Platform {
 func (t *inProcessTarget) SourceDir() string { return t.root }
 func (t *inProcessTarget) GavelPath() string { return "/opt/gavel" }
 func (t *inProcessTarget) Syncer() string    { return "inprocess" }
-func (t *inProcessTarget) SyncUp(_ context.Context, local string) error {
+func (t *inProcessTarget) SyncUp(_ context.Context, local string, _ []string) error {
 	t.calls = append(t.calls, "up:"+local)
 	return nil
 }
-func (t *inProcessTarget) SyncDown(_ context.Context, local string) error {
+func (t *inProcessTarget) SyncDown(_ context.Context, local string, _ []string) error {
 	t.calls = append(t.calls, "down:"+local)
 	return nil
 }

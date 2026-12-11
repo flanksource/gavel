@@ -36,13 +36,13 @@ func (t copyTarget) Platform() targetapi.Platform {
 func (t copyTarget) SourceDir() string { return t.root }
 func (t copyTarget) GavelPath() string { return "gavel" }
 func (t copyTarget) Syncer() string    { return "copy" }
-func (t copyTarget) SyncUp(_ context.Context, local string) error {
+func (t copyTarget) SyncUp(_ context.Context, local string, _ []string) error {
 	if err := copyTree(local, t.root); err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(t.root, ".target"), []byte("on-box"), 0o600)
 }
-func (t copyTarget) SyncDown(_ context.Context, local string) error {
+func (t copyTarget) SyncDown(_ context.Context, local string, _ []string) error {
 	return copyTree(filepath.Join(t.root, "out"), filepath.Join(local, "out"))
 }
 func (t copyTarget) CopyFile(_ context.Context, local, remote string, mode os.FileMode) error {

@@ -10,6 +10,9 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/flanksource/gavel/remote/targetapi"
+	"github.com/flanksource/gavel/verify"
 )
 
 func writeFiles(root string, files map[string]string) {
@@ -97,6 +100,29 @@ var _ = Describe("streams over Exec", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect([]any{readFiles(remoteRoot, ".gavel/bin/gavel")[".gavel/bin/gavel"], info.Mode().Perm()}).
 			To(Equal([]any{"#!/bin/sh\necho gavel\n", os.FileMode(0o755)}))
+	})
+
+	It("uploads an individual file through rsync and preserves its requested mode", func() {
+		writeFiles(localRoot, map[string]string{"a program": "bytes"})
+		transport.RSH = testRSH("local")
+		transport.Exec = execFunc(func(ctx context.Context, req targetapi.ExecRequest) (int, error) {
+			Expect(req.Stdin).To(BeNil())
+			return localExec{}.Exec(ctx, req)
+		})
+		remote := filepath.Join(remoteRoot, "program files", "my program")
+		Expect(rsyncSyncer{transport}.CopyFile(context.Background(), filepath.Join(localRoot, "a program"), remote, 0o755)).To(Succeed())
+		info, err := os.Stat(remote)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o755)))
+		Expect(os.ReadFile(remote)).To(Equal([]byte("bytes")))
+	})
+
+	It("overlays a selected directory and rejects paths outside the workspace", func() {
+		writeFiles(localRoot, map[string]string{"ignored/one": "input"})
+		remote := &Remote{cfg: verify.RemoteTarget{WorkDir: remoteRoot}, transport: transport, syncer: gitSyncer{transport}}
+		Expect(remote.uploadExtra(context.Background(), localRoot, []string{"ignored"})).To(Succeed())
+		Expect(os.ReadFile(filepath.Join(remote.SourceDir(), "ignored", "one"))).To(Equal([]byte("input")))
+		Expect(remote.uploadExtra(context.Background(), localRoot, []string{"../outside"})).To(MatchError(ContainSubstring("inside the workspace")))
 	})
 
 	DescribeTable("refuses a tar entry that leaves the workspace", func(header tar.Header) {

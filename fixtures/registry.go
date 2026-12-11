@@ -54,6 +54,9 @@ type RunOptions struct {
 	SQLProfile     bool
 	Progress       func(done, total int) error `json:"-" yaml:"-"`
 
+	// PreparedExecutable is the program staged for this step on its execution host.
+	PreparedExecutable string `json:",omitempty" yaml:"-"`
+
 	// Setup is the environment prepared for the markdown file this fixture came
 	// from, or nil when that file declared no `setup:`. It lives here rather than
 	// on FixtureTest because RunOptions is the runtime-environment carrier and

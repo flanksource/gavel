@@ -60,11 +60,10 @@ type Target interface {
 	GavelPath() string
 	// Syncer names the sync strategy chosen for this target: "rsync" or "git".
 	Syncer() string
-	// SyncUp mirrors localRoot into SourceDir.
-	SyncUp(ctx context.Context, localRoot string) error
-	// SyncDown copies the target's configured down paths from SourceDir into
-	// localRoot.
-	SyncDown(ctx context.Context, localRoot string) error
+	// SyncUp mirrors localRoot into SourceDir, then uploads any extra paths.
+	SyncUp(ctx context.Context, localRoot string, extra []string) error
+	// SyncDown copies paths from SourceDir into localRoot. Nil uses the target defaults.
+	SyncDown(ctx context.Context, localRoot string, paths []string) error
 	// CopyFile writes one local file to an absolute remote path with mode.
 	CopyFile(ctx context.Context, local, remote string, mode os.FileMode) error
 	// RemoveAll deletes a remote path.

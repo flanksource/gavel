@@ -214,10 +214,20 @@ func (r *remoteStep) copyCredentials(ctx context.Context, seed *ScopeSeed) (func
 			return nil, errors.Join(cleanup(ctx), fmt.Errorf("%s (%s): %w", name, local, err))
 		}
 		remote := path.Join(dir, name, filepath.Base(local))
-		if err := r.copyPath(ctx, local, remote); err != nil {
+		if err := r.copyPath(ctx, local, remote, false); err != nil {
 			return nil, errors.Join(cleanup(ctx), fmt.Errorf("copy %s (%s) to target %s: %w", name, local, r.target.Name(), err))
 		}
 		seed.Env[name], copied = remote, true
+	}
+	if r.syncPrivate != "" {
+		private := path.Join(dir, "private")
+		if err := r.copyPath(ctx, r.syncPrivate, private, true); err != nil {
+			return nil, errors.Join(cleanup(context.WithoutCancel(ctx)), fmt.Errorf("sync.private: %w", err))
+		}
+		if seed.Env == nil {
+			seed.Env = map[string]string{}
+		}
+		seed.Env["GAVEL_SYNC_PRIVATE"], copied = private, true
 	}
 	if !copied {
 		return noop, nil
@@ -227,17 +237,26 @@ func (r *remoteStep) copyCredentials(ctx context.Context, seed *ScopeSeed) (func
 
 // copyPath copies the file, or every file under the directory, local to
 // remote with mode 0600.
-func (r *remoteStep) copyPath(ctx context.Context, local, remote string) error {
-	return filepath.WalkDir(local, func(file string, entry fs.DirEntry, err error) error {
+func (r *remoteStep) copyPath(ctx context.Context, local, remote string, private bool) error {
+	copied := false
+	err := filepath.WalkDir(local, func(file string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
+		}
+		if private && (file == local || !entry.Type().IsRegular()) {
+			return fmt.Errorf("expected a directory containing regular files, got %s", file)
 		}
 		rel, err := filepath.Rel(local, file)
 		if err != nil {
 			return err
 		}
+		copied = true
 		return r.target.CopyFile(ctx, file, path.Join(remote, filepath.ToSlash(rel)), 0o600)
 	})
+	if private && err == nil && !copied {
+		return fmt.Errorf("private directory %s contains no files", local)
+	}
+	return err
 }
 
 func credentialsRunID() (string, error) {

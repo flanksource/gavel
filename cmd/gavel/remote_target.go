@@ -309,10 +309,10 @@ func runRemoteTargetSync(ctx context.Context, opts RemoteTargetSyncOptions) (any
 	if opts.Down {
 		// Down expands sync.down with the target's gavel, so it is provisioned.
 		if remote, err = resolver.Resolve(ctx, name); err == nil {
-			direction, err = "down", remote.SyncDown(ctx, root)
+			direction, err = "down", remote.SyncDown(ctx, root, nil)
 		}
 	} else if remote, err = resolver.Prepare(ctx, name); err == nil {
-		err = remote.SyncUp(ctx, root)
+		err = remote.SyncUp(ctx, root, nil)
 	}
 	if err != nil {
 		return nil, err

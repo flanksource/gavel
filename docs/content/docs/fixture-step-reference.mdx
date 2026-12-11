@@ -113,7 +113,9 @@ runsOn: linux
 ---
 ```
 
-A remote step syncs the workspace to the target, runs there with the scope of the earlier steps, and brings its outputs, exports and the `sync.down` paths back, so later steps and CEL read `steps.<id>` as usual. A `runsOn` that is not a declared target is rejected. A `kind: go` step always builds on the host: with a remote `runsOn` it cross-compiles for the target and copies the binary into the target's source directory (see [Go build](/docs/fixture-kind-go)).
+A remote step syncs the workspace to the target, runs there with the scope of the earlier steps, and brings its outputs, exports and the `sync.down` paths back, so later steps and CEL read `steps.<id>` as usual. A `kind: go` step compiles on the host and transfers one temporary executable for all iterations. See [Go run](/docs/fixture-kind-go).
+
+Use `sync.up` to upload extra fixture-relative files or directories, including ignored paths, and `sync.down` to override the target's download paths. An empty `sync.down` list disables downloads. For temporary configuration files, `sync.private` copies the contents of a host directory privately for the step and exposes the target path through `GAVEL_SYNC_PRIVATE`.
 
 This document builds locally, runs the binary on the `linux` target, and checks the result back on the host. Requires a `linux` target in `.gavel.yaml`:
 
@@ -124,14 +126,11 @@ steps:
   - id: prepare
     exec: echo
     args: ["prepare on the host"]
-  - id: tool
+  - id: run
     kind: go
     runsOn: linux
-    build: ./cmd/foo
-    output: bin/foo
-  - id: run
-    runsOn: linux
-    exec: ./bin/foo --version
+    run: ./cmd/foo
+    args: [--version]
     cel: exitCode == 0
   - id: verify
     runsOn: local
