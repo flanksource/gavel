@@ -295,8 +295,4 @@ func (s *Server) registerProjectRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/projects/{name}/checkout/switch", s.handleProjectCheckoutSwitchPlan)
 	mux.HandleFunc("POST /api/projects/{name}/checkout/switch", s.handleProjectCheckoutSwitch)
 	mux.HandleFunc("POST /api/projects/{name}/checkout/switch/resolve", s.handleProjectCheckoutPromoteResolve)
-	// Local-only `x-clicky-lookup` pickers over a registered project's git
-	// checkout (hosted mode serves neither: they are off its allowlist).
-	mux.HandleFunc("GET /api/lookups/git/worktrees", s.handleGitWorktreesLookup)
-	mux.HandleFunc("GET /api/lookups/git/branches", s.handleGitBranchesLookup)
 }

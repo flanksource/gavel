@@ -19,7 +19,7 @@ input:
         title: Worktree
         description: Absolute path of the git worktree to ship from. The run works only inside it.
         x-clicky-lookup:
-          url: /api/lookups/git/worktrees
+          url: /api/v1/worktree
           filter: path
           scope: {param: repo, from: repo}
       branch:
@@ -27,7 +27,7 @@ input:
         title: Branch
         description: The branch checked out in the worktree; it becomes the pull request's head.
         x-clicky-lookup:
-          url: /api/lookups/git/branches
+          url: /api/v1/branch
           filter: name
           scope: {param: repo, from: repo}
       base:
@@ -35,7 +35,7 @@ input:
         title: Base branch
         description: The branch the pull request targets and the run rebases onto. Empty uses origin's default branch.
         x-clicky-lookup:
-          url: /api/lookups/git/branches
+          url: /api/v1/branch
           filter: name
           scope: {param: repo, from: repo}
       land:
@@ -176,13 +176,25 @@ mcp:
       pr_close: ask
       pr_reopen: ask
       git_rebase_start:
-        tool: git_rebase_start
-        set: {branch: "{{branch}}"}
+        tool: worktree_rebase-start
+        set: {id: "{{worktree}}", branch: "{{branch}}"}
         permission: allow
         description: Start rebasing the branch onto target (refs/remotes/origin/<base>, freshly fetched), keeping local edits. Pass expected-head (git rev-parse HEAD). Returns the operation id continue, check and finish take.
-      git_rebase_continue: allow
-      git_rebase_check: allow
-      git_rebase_finish: allow
+      git_rebase_continue:
+        tool: worktree_rebase-continue
+        set: {id: "{{worktree}}"}
+        permission: allow
+        description: Continue the rebase operation once every conflict it stopped on is resolved and staged.
+      git_rebase_check:
+        tool: worktree_rebase-check
+        set: {id: "{{worktree}}"}
+        permission: allow
+        description: Report the rebase operation's phase and remaining conflicts.
+      git_rebase_finish:
+        tool: worktree_rebase-finish
+        set: {id: "{{worktree}}"}
+        permission: allow
+        description: Finish the completed rebase operation, restoring the saved local edits.
 workflow:
   verify:
     maxIterations: 5

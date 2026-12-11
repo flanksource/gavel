@@ -109,8 +109,10 @@ var _ = Describe("ship.prompt", func() {
 				"pr_merge":          alias("pr_merge", ask, map[string]any{"head-sha": "HEAD"}),
 				"pr_auto_merge":     alias("pr_merge", allow, map[string]any{"auto": true, "method": "squash"}),
 				"pr_close":          {Permission: ask}, "pr_reopen": {Permission: ask},
-				"git_rebase_start":    alias("git_rebase_start", allow, map[string]any{"branch": branch}),
-				"git_rebase_continue": {Permission: allow}, "git_rebase_check": {Permission: allow}, "git_rebase_finish": {Permission: allow},
+				"git_rebase_start":    alias("worktree_rebase-start", allow, map[string]any{"id": worktree, "branch": branch}),
+				"git_rebase_continue": alias("worktree_rebase-continue", allow, map[string]any{"id": worktree}),
+				"git_rebase_check":    alias("worktree_rebase-check", allow, map[string]any{"id": worktree}),
+				"git_rebase_finish":   alias("worktree_rebase-finish", allow, map[string]any{"id": worktree}),
 			},
 		}))
 	})
@@ -145,6 +147,10 @@ var _ = Describe("ship.prompt", func() {
 	})
 
 	It("declares its caller fields as a JSON Schema with git pickers, in authored order", func() {
+		// The user's captain prompt directory can hold another ship.prompt (a
+		// symlinked checkout of this library); only the embedded one is under test.
+		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir())
 		dir := GinkgoT().TempDir()
 		ctx, err := library.Context(context.Background(), dir)
 		Expect(err).NotTo(HaveOccurred())
@@ -163,9 +169,9 @@ var _ = Describe("ship.prompt", func() {
 		Expect(ok).To(BeTrue(), "properties: %#v", schema)
 		Expect(props).NotTo(HaveKey("gavelExecutable"), "the host sets gavelExecutable; it is no caller field")
 		Expect(props["worktree"]).To(HaveKeyWithValue("x-clicky-lookup", map[string]any{
-			"url": "/api/lookups/git/worktrees", "filter": "path", "scope": map[string]any{"param": "repo", "from": "repo"},
+			"url": "/api/v1/worktree", "filter": "path", "scope": map[string]any{"param": "repo", "from": "repo"},
 		}))
-		Expect(props["branch"]).To(HaveKeyWithValue("x-clicky-lookup", HaveKeyWithValue("url", "/api/lookups/git/branches")))
+		Expect(props["branch"]).To(HaveKeyWithValue("x-clicky-lookup", HaveKeyWithValue("url", "/api/v1/branch")))
 		Expect(props["land"]).To(HaveKeyWithValue("enum", []any{"auto", "none", "rebase", "squash", "merge"}))
 		Expect(props["intent"]).To(HaveKeyWithValue("format", "textarea"))
 	})
