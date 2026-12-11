@@ -29,10 +29,15 @@ build-cross: deps
 	@$(TASK) build:cross GOOS=$(GOOS) GOARCH=$(GOARCH)
 
 RUNNER_IMAGE ?= gavel-runner:dev
+RUNNER_GOARCH ?= $(shell go env GOARCH)
 
-# The image sandbox jobs run in (see docs/sandbox.md).
+# The image remote and sandbox jobs run in (see docs/sandbox.md): this tree's linux binary on
+# flanksource/base-image-gavel-runner.
 runner-image:
-	docker build -f sandbox/runner.Dockerfile -t $(RUNNER_IMAGE) .
+	@$(MAKE) build-cross GOOS=linux GOARCH=$(RUNNER_GOARCH)
+	@mkdir -p .bin/runner-image
+	cp .bin/gavel_linux_$(RUNNER_GOARCH) .bin/runner-image/gavel
+	docker build --platform linux/$(RUNNER_GOARCH) -f remote/runner.Dockerfile -t $(RUNNER_IMAGE) .bin/runner-image
 
 lint: deps
 	@$(TASK) lint
