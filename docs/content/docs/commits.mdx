@@ -47,8 +47,9 @@ gavel commit --force
 | `--force` | Skip pre-commit hooks |
 | `-p` / `--push[=branch]` | Push to a matching open PR or open a new one. `branch` includes every commit ahead of the default base, including commits already pushed |
 | `--target [remote/]base[:topic]` | With `--push`, choose the PR base, optional remote (default `origin`), and optional remote topic branch name. Without a topic override, use the current branch, or generate a topic when on a protected branch or the selected base |
-| `--auto-merge` | With `--push`, enable automatic completion of a new GitHub or Azure DevOps PR once required checks and approvals pass |
+| `--auto-merge` | With `--push`, enable automatic completion of the GitHub or Azure DevOps PR — newly opened or the existing one pushed to — once required checks and approvals pass |
 | `--merge-type` | Set the auto-merge method to `rebase` (default), `squash`, or `merge` |
+| `--force-with-lease` | With `--push`, retry a rejected (rewritten-history) push with `--force-with-lease` pinned to the remote-tracking tip seen before the push, without prompting; a push someone made meanwhile still fails |
 | `--no-cache` | Bypass the LLM response cache |
 | `--precommit` | How to handle gitignore + linked-dependency precommit checks: `prompt`, `fail`, `skip`, or `false` |
 | `--ai-fix[=true\|false]` | Override automatic AI repair for commit lint findings |

@@ -135,6 +135,7 @@ func newGavelMCPCommand() *cobra.Command {
 		IgnoreParams("pr create", "base").
 		IgnoreParams("pr list", gavelMCPPRListIgnoredParams()...).
 		IgnoreParams("pr status", gavelMCPPRStatusIgnoredParams()...).
+		IgnoreParams("pr logs", gavelMCPFormatIgnoredParams()...).
 		IgnoreParams("repomap get", "args").
 		IgnoreParams("repomap view", "args").
 		WithFormat(formatters.FormatOptions{Markdown: true, NoColor: true}).
