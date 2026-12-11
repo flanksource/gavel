@@ -198,7 +198,7 @@ export function App() {
     },
     [byRef],
   );
-  const relativePath = (entry: FileEntry) => entry.path.slice(root.length);
+  const relativePath = useCallback((entry: FileEntry) => entry.path.slice(root.length), [root]);
   const openFile = (entry: FileEntry, view: FileReviewView) =>
     navigate({ selection: { kind: "file", ref: { file: relativePath(entry) } }, view });
   const active = route.selection?.kind === "file" ? byRef.get(fileRefKey(route.selection.ref)) : undefined;
@@ -277,7 +277,7 @@ export function App() {
   const [commentFilter, setCommentFilter] = useState<CommentFilter>(readCommentFilter);
   const commentCounts = useMemo(
     () => new Map(files.flatMap((file) => (summary.files[file.id] ? [[relativePath(file), summary.files[file.id]!] as const] : []))),
-    [files, root, summary],
+    [files, relativePath, summary],
   );
   const unreadComments = Object.values(summary.files).reduce((sum, counts) => sum + counts.unread, 0);
   const commentProjects = useCommentProjects(useMemo(() => files.map((file) => file.id).join("\n"), [files]));
@@ -348,19 +348,22 @@ export function App() {
     [entryOf],
   );
 
+  const activeId = active?.id;
+  const activeFile = activeRef?.file;
+  const activeRevision = draft?.revision;
   const fileUrl = useCallback(
     (ref: FileRef) => {
       const entry = byRef.get(fileRefKey(ref));
       if (entry) {
         // An svg's source is editable; its saved revision busts the cached preview.
-        const revision = queues.current.get(entry.id)?.state().revision;
+        const revision = entry.id === activeId ? activeRevision : queues.current.get(entry.id)?.state().revision;
         return `/api/file/${entry.id}/image${revision ? `?revision=${revision}` : ""}`;
       }
-      if (!active || !activeRef)
+      if (!activeId || activeFile === undefined)
         throw new Error(`${ref.file} is not an edited file and no document is open`);
-      return `/api/file/${active.id}/image?path=${encodeURIComponent(relativeToFile(activeRef.file, ref.file))}`;
+      return `/api/file/${activeId}/image?path=${encodeURIComponent(relativeToFile(activeFile, ref.file))}`;
     },
-    [byRef, active?.id, activeRef?.file, draft?.revision],
+    [byRef, activeId, activeFile, activeRevision],
   );
 
   useEffect(() => {
@@ -371,14 +374,16 @@ export function App() {
     setPreviewAccess(null);
     setPreviewError("");
   }, [active?.id]);
+  const activeKind = active?.kind;
+  const activeSource = draft?.source;
   useEffect(() => {
-    if (!active || !draft || active.kind !== "document" || /\.[jt]sx$/i.test(active.path)) return;
+    if (!activeId || !activePath || activeSource === undefined || activeKind !== "document" || /\.[jt]sx$/i.test(activePath)) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       try {
-        const parts = documentParts(draft.source, active.path);
+        const parts = documentParts(activeSource, activePath);
         const allowed = allowedRemoteSchemas();
-        void request<JsonSchemaObject | null>(`/api/schema/${active.id}`, { source: parts.data, allowedRemoteSchemas: allowed })
+        void request<JsonSchemaObject | null>(`/api/schema/${activeId}`, { source: parts.data, allowedRemoteSchemas: allowed })
           .then((next) => {
             if (!cancelled) {
               setSchema(next);
@@ -392,11 +397,11 @@ export function App() {
             setRemoteSchema((current) => (location ? { location, declined: current?.location === location && current.declined } : null));
             setSchemaError(location ? "" : `Form schema unavailable: ${apiErrorText(cause)}`);
           });
-        if (DATA_DOCUMENT.test(active.path))
-          void request<{ component: string }>(`/api/file/${active.id}/preview/component`, { source: draft.source, allowedRemoteSchemas: allowed })
+        if (DATA_DOCUMENT.test(activePath))
+          void request<{ component: string }>(`/api/file/${activeId}/preview/component`, { source: activeSource, allowedRemoteSchemas: allowed })
             .then(({ component }) => {
               if (!cancelled) {
-                setPreviewComponent(component ? { id: active.id, component } : null);
+                setPreviewComponent(component ? { id: activeId, component } : null);
                 setPreviewAccess(null);
                 setPreviewError("");
               }
@@ -405,8 +410,8 @@ export function App() {
               if (cancelled) return;
               const folder = deniedWorkspaceFolder(cause);
               if (folder) {
-                forgetPreviewFolder(active.id, folder);
-                setPreviewAccess({ id: active.id, folder, revision: previewRequestRevision });
+                forgetPreviewFolder(activeId, folder);
+                setPreviewAccess({ id: activeId, folder, revision: previewRequestRevision });
                 setPreviewError("");
               } else {
                 setPreviewAccess(null);
@@ -422,7 +427,7 @@ export function App() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [active?.id, draft?.source, active?.path, previewRequestRevision]);
+  }, [activeId, activeKind, activePath, activeSource, previewRequestRevision]);
 
   const openStream = useEventSourceFactory();
   useEffect(() => {
