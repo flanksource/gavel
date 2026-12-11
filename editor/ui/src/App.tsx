@@ -66,6 +66,7 @@ import { deniedWorkspaceFolder, forgetPreviewFolder, PreviewWorkspaceAccess, rem
 import { DATA_DOCUMENT } from "./data-preview";
 import { previewExtensionForm } from "./SchemaExtensionForm";
 import { FileOperationDialog, type FileOperation, type FileOperationHandlers } from "./FileOperationDialog";
+import { problemsStreamError } from "./problems-stream";
 
 // The problems shown for the edited files: recorded lint violations and failed tests
 // (GET /api/lint, streamed from /api/lint/stream), and gavel runs in progress.
@@ -432,10 +433,26 @@ export function App() {
   const openStream = useEventSourceFactory();
   useEffect(() => {
     const stream = openStream("/api/lint/stream");
-    stream.onmessage = (event) => setRun(JSON.parse(event.data) as Run);
+    const origin = window.location.origin;
+    stream.onmessage = (event) => {
+      if (event.origin !== origin) return;
+      try {
+        const snapshot: unknown = JSON.parse(event.data);
+        if (!snapshot || typeof snapshot !== "object" || !("running" in snapshot) || typeof snapshot.running !== "boolean") {
+          throw new Error("invalid snapshot payload");
+        }
+        setRun(snapshot as Run);
+      } catch (cause) {
+        setError(`problems stream: ${apiErrorText(cause)}`);
+      }
+    };
     const failed = (event: Event) => {
-      const data = (event as MessageEvent).data;
-      if (typeof data === "string") setError(`problems stream: ${(JSON.parse(data) as { error: string }).error}`);
+      try {
+        const message = problemsStreamError(event, origin);
+        if (message !== undefined) setError(`problems stream: ${message}`);
+      } catch (cause) {
+        setError(`problems stream: ${apiErrorText(cause)}`);
+      }
     };
     stream.addEventListener("error", failed);
     return () => {
