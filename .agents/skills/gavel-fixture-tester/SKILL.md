@@ -26,12 +26,12 @@ For running tests and linters outside fixtures, see [`gavel-runner`](../gavel-ru
 When authoring persisted TODO Verification content, treat it as the TODO's **executable definition of done**:
 
 - Put the fixture under `## Verification` when embedding it in a TODO body or portable `.todos` Markdown.
-- Omit the outer `## Verification` heading in a standalone file passed to `gavel todos create --verification @verification.md`.
+- Omit the outer `## Verification` heading in a standalone file passed to `gavel todo create --verification @verification.md`.
 - Combine deterministic command, table, test, or lint steps with CEL assertions and acceptance checklists as the task requires.
 - Require observable executable evidence; prose-only claims are not a definition of done.
 - Do not hard-wrap Markdown at 80 columns. Use 160 characters as the line-length limit.
 - Run `gavel fixtures outline .tmp/verification.md` to inspect parsing, then `gavel fixtures .tmp/verification.md` to execute it before attaching it.
-- Use `gavel todos check <todo>` after implementation to execute the persisted definition of done and record its lifecycle result.
+- Use `gavel todo check <todo>` after implementation to execute the persisted definition of done and record its lifecycle result.
 
 ## When to Use
 

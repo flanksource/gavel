@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// TodosConfig configures `gavel todos run`.
+// TodosConfig configures `gavel todo run --follow`.
 type TodosConfig struct {
 	// Presets are the ordered runtime layers used when neither the step nor the
 	// request selects them.
@@ -23,16 +23,16 @@ type TodosConfig struct {
 	Triage    PromptSpec `yaml:"triage,omitempty" json:"triage,omitempty"`
 	TriageNew PromptSpec `yaml:"triageNew,omitempty" json:"triageNew,omitempty"`
 	// Merge is the AI spec for the merge prompt: the one-shot pass behind
-	// `gavel todos merge` that folds several TODOs into one body, one fixture and
+	// `gavel todo merge` that folds several TODOs into one body, one fixture and
 	// one plan. It is not a lifecycle step — no run is recorded — so it is
 	// configured here rather than under todos.steps. See prompts.TodosMerge.
 	Merge PromptSpec `yaml:"merge,omitempty" json:"merge,omitempty"`
 	// CheckConcurrency bounds how many definition-of-done checks run at once
-	// (`gavel todos check`, and the verification phase after a bulk triage).
+	// (`gavel todo check`, and the verification phase after a bulk triage).
 	// Zero uses the built-in default; running one test suite per TODO unbounded
 	// thrashes the machine.
 	CheckConcurrency int `yaml:"checkConcurrency,omitempty" json:"checkConcurrency,omitempty"`
-	// Verify is the spec a verification run executes as: `gavel todos check`, the
+	// Verify is the spec a verification run executes as: `gavel todo check`, the
 	// dashboard's verify action, and the acceptance-criteria grader inside a run's
 	// definition-of-done loop. It overrides the base ai: spec field-wise and is
 	// itself overridden by the request.

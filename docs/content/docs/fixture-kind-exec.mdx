@@ -120,7 +120,7 @@ With `terminal: pty`, `input` answers an interactive command the way a person at
 - id: pick
   kind: exec
   terminal: pty
-  script: gavel todos run "$TODO_ID" --step plan
+  script: gavel todo run --follow "$TODO_ID" --step plan
   input:
     - { expect: "Question from the agent" }
     - { expect: "Other (type an answer)", keys: [down, enter] }

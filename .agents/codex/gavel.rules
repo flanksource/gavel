@@ -7,7 +7,7 @@ prefix_rule(
     match = [
         "gavel lint",
         "gavel test",
-        "gavel todos list",
+        "gavel todo list",
         "gavel proc logs api",
     ],
     not_match = [
@@ -18,35 +18,35 @@ prefix_rule(
 # Portable TODO import/export and cross-project transfer write files or mutate
 # persistent TODO data.
 prefix_rule(
-    pattern = ["gavel", "todos", ["import", "export", "transfer"]],
+    pattern = ["gavel", ["todo", "todos"], ["import", "export", "transfer"]],
     decision = "prompt",
     justification = "Confirm TODO import, export, and cross-project transfer operations",
     match = [
-        "gavel todos import",
-        "gavel todos export --dir ./backup/todos",
-        "gavel todos transfer abc123 --to platform",
+        "gavel todo import",
+        "gavel todo export --dir ./backup/todos",
+        "gavel todo transfer abc123 --to platform",
     ],
     not_match = [
-        "gavel todos list",
-        "gavel todos get abc123",
+        "gavel todo list",
+        "gavel todo get abc123",
     ],
 )
 
 # Project registry writes affect the shared dashboard configuration. Include
-# Cobra's singular group alias and create/rm action aliases.
+# the plural group alias and create/rm action aliases.
 prefix_rule(
     pattern = ["gavel", ["projects", "project"], ["add", "create", "update", "delete", "rm"]],
     decision = "prompt",
     justification = "Confirm changes to the shared Gavel project registry",
     match = [
-        "gavel projects add platform /workspace/platform",
+        "gavel project add platform /workspace/platform",
         "gavel project create platform /workspace/platform",
-        "gavel projects update platform /workspace/platform-v2",
-        "gavel projects delete platform",
+        "gavel project update platform /workspace/platform-v2",
+        "gavel project delete platform",
         "gavel project rm platform",
     ],
     not_match = [
-        "gavel projects list",
+        "gavel project list",
         "gavel project get platform",
     ],
 )

@@ -81,7 +81,7 @@ After manual changes, reload with `/reload-plugins`.
 | [gavel-fixture-tester](gavel-fixture-tester/SKILL.md) | Author fixture tests and TODO executable definitions of done |
 | [gavel-runner](gavel-runner/SKILL.md) | Run gavel test and lint, focus on a subset, re-run only failures, filter noise with baselines, and pull JSON/markdown results from finished or live runs |
 | [gavel-git](gavel-git/SKILL.md) | Use gavel instead of gh/git for pull requests, CI status, and commits — inspect checks with `gavel pr status`, open PRs with AI-generated content, and commit with `gavel commit` |
-| [gavel-todos](gavel-todos/SKILL.md) | Manage TODO content and lifecycle, then execute the persisted definition of done with `gavel todos check` |
+| [gavel-todos](gavel-todos/SKILL.md) | Manage TODO content and lifecycle, then execute the persisted definition of done with `gavel todo check` |
 | [gavel-triage](gavel-triage/SKILL.md) | Shape a TODO backlog for external execution with scope, criteria, and executable definitions of done |
 | [gavel-ci-migrator](gavel-ci-migrator/SKILL.md) | Migrate a repo's GitHub Actions lint/test workflows to the `flanksource/gavel` composite action — discover existing jobs, ask the user per-workflow whether to replace or add alongside, rewrite YAML, and verify with actionlint |
 
@@ -143,12 +143,12 @@ See [gavel-git/SKILL.md](gavel-git/SKILL.md) for the full intent→command cheat
 Manage the TODO lifecycle without starting implementation:
 
 - **Prepare** — create and shape TODOs, attach plans, and manage plan review for the external executor
-- **Check** — `gavel todos check` executes the persisted Verification content as the executable definition of done
-- **Feed** — `gavel todos sync` for source comments, `gavel todos create` for explicit work
+- **Check** — `gavel todo check` executes the persisted Verification content as the executable definition of done
+- **Feed** — `gavel todo sync` for source comments, `gavel todo create` for explicit work
 
 ```bash
-gavel todos check 3f2a1b
-gavel todos list
+gavel todo check 3f2a1b
+gavel todo list
 ```
 
 See [gavel-todos/SKILL.md](gavel-todos/SKILL.md) for the TODO model, external-execution boundary, plan review, and definition-of-done checks.
@@ -157,18 +157,18 @@ See [gavel-todos/SKILL.md](gavel-todos/SKILL.md) for the TODO model, external-ex
 
 Turn a pile of titles into a queue that is ready for the external executor:
 
-- **Sweep** — `gavel todos list --format json` carries `markdown_body`, `acceptance_criteria`, and `verification` per item, so `jq` finds title-only, unprovable, and repeatedly-failing work directly
+- **Sweep** — `gavel todo list --format json` carries `markdown_body`, `acceptance_criteria`, and `verification` per item, so `jq` finds title-only, unprovable, and repeatedly-failing work directly
 - **Verdict** — every TODO leaves triage as ready, shape, investigate, already-done, retire, merge-into, or duplicate-of
-- **Prove, don't guess** — `gavel todos check` decides "already done" from the fixture, never from reading the code
+- **Prove, don't guess** — `gavel todo check` decides "already done" from the fixture, never from reading the code
 - **Shape** — rewrite the body with problem statement, scope, acceptance criteria, and an executable `## Verification` definition of done
-- **Retire** — comment the rationale, link the survivor, then close; a duplicate is linked and closed, and overlapping work is folded with `gavel todos merge` or a triage `merge-into` verdict
+- **Retire** — comment the rationale, link the survivor, then close; a duplicate is linked and closed, and overlapping work is folded with `gavel todo merge` or a triage `merge-into` verdict
 
 ```bash
-gavel todos list --format json > .tmp/todos.json
-gavel todos check 3f2a1b
-gavel todos edit <id> --body @.tmp/body.md
-gavel todos edit <id> --status completed --priority low
-gavel todos link <duplicate> <survivor>
+gavel todo list --format json > .tmp/todos.json
+gavel todo check 3f2a1b
+gavel todo edit <id> --body @.tmp/body.md
+gavel todo edit <id> --status completed --priority low
+gavel todo link <duplicate> --to <survivor>
 ```
 
 See [gavel-triage/SKILL.md](gavel-triage/SKILL.md) for the readiness rubric, the durable-vs-projected status model (projected statuses are refused, not silently dropped), and the `depends_on` / `related_to` / derived `blocks` relations.

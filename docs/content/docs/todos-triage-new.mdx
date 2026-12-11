@@ -16,7 +16,7 @@ The TODO, attachments and PR verification are saved before the step starts. Clos
 `triage.new` is an auxiliary lifecycle step and can also be selected manually:
 
 ```bash
-gavel todos run <todo-id> --step triage.new
+gavel todo run --follow <todo-id> --step triage.new
 ```
 
 The built-in prompt defaults to `api:luna:high`. Override it independently of bulk triage:

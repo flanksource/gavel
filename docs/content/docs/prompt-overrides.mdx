@@ -54,7 +54,7 @@ Gavel validates the parsed output and fails loudly on a shape mismatch (no zero-
 | `todos.plan` | Todo plan | `{{body}}`, `{{count}}`, `{{existingPlan}}` | **fixed** (plan envelope) |
 | `todos.triage` | Todo triage | `{{body}}`, `{{count}}`, `{{multiple}}`, `{{backlog}}` | **fixed** (triage envelope) |
 | `todos.triageNew` | New todo triage (`triage.new`) | `{{body}}`, `{{count}}`, `{{backlog}}`, `{{labels}}` | **fixed** (triage.new envelope; title and labels required) |
-| `todos.merge` | Todo merge (`todos merge`) | `{{body}}` (fixtures verbatim), `{{count}}`, `{{plans}}` | frontmatter (`{title, body, verification, plan, …}`) |
+| `todos.merge` | Todo merge (`todo merge`) | `{{body}}` (fixtures verbatim), `{{count}}`, `{{plans}}` | frontmatter (`{title, body, verification, plan, …}`) |
 | `todos.verify` | Acceptance checklist | `{{repoPath}}`, `{{changed}}`, `{{description}}`, `{{instructions}}`, `{{previous}}`, `{{criteria}}` | **fixed** (checklist verdicts) |
 | `status.summary` | Per-file summary (`status --ai`) | `{{details}}` | frontmatter (`{summary}`) |
 | `test.outlineSummary` | Per-test summary (`test outline --ai-summary`) | `{{ids}}`, `{{file}}`, `{{source}}` | frontmatter (`tests[]`) |
@@ -111,7 +111,7 @@ The verification prompt (`todos.verify`) accepts file and inline instruction ove
 
 ### One-shot todo prompts
 
-`todos.merge` is a todo prompt that is **not** a lifecycle step: `gavel todos merge <id> <id>...` asks once for the combined title, body, verification fixture and plan of several TODOs, and gavel writes the result — the survivor is rewritten, the rest are commented, linked and soft-deleted. It records no run and starts no session, so it has no `when` predicate and no outcomes, and its output schema lives in the prompt's own frontmatter rather than in a Go envelope. The same action is on the dashboard's todo selection toolbar.
+`todos.merge` is a todo prompt that is **not** a lifecycle step: `gavel todo merge <id> <id>...` asks once for the combined title, body, verification fixture and plan of several TODOs, and gavel writes the result — the survivor is rewritten, the rest are commented, linked and soft-deleted. It records no run and starts no session, so it has no `when` predicate and no outcomes, and its output schema lives in the prompt's own frontmatter rather than in a Go envelope. The same action is on the dashboard's todo selection toolbar.
 
 ### Custom lifecycle steps
 
@@ -131,7 +131,7 @@ todos:
           - { status: pending, when: "true" }
 ```
 
-Run it with `gavel todos run <ref> --step security-review`, and list every step the lifecycle declares with `gavel todos steps`.
+Run it with `gavel todo run --follow <ref> --step security-review`, and list every step the lifecycle declares with `gavel todo steps`.
 
 The three built-in steps' names (`run`, `plan`, `triage`) may be redeclared under `todos.run` / `todos.plan` / `todos.triage` to replace their template wholesale, but each carries a fixed envelope — the run loop parses against it.
 

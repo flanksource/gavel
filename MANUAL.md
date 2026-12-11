@@ -157,16 +157,16 @@ UI-related tips:
 
 ### TODO Flows
 
-Native PostgreSQL is the only runtime TODO store. Use `gavel todos` to create,
+Native PostgreSQL is the only runtime TODO store. Use `gavel todo` to create,
 sync, inspect, run, and verify issues in the current registered workspace:
 
-- `gavel todos create "Describe the work"`
-- `gavel todos sync` to scan source `TODO`/`FIXME` comments into PostgreSQL
-- `gavel todos list`, `get`, `run`, and `verify` for the native queue
+- `gavel todo create --title "Describe the work"`
+- `gavel todo sync` to scan source `TODO`/`FIXME` comments into PostgreSQL
+- `gavel todo list`, `get`, `run`, and `verify` for the native queue
 
 Repository-local `.todos` Markdown is an explicit interchange format, not a
-runtime provider. Use `gavel todos import [files...]` to load it into PostgreSQL
-and `gavel todos export [refs...]` to write portable snapshots.
+runtime provider. Use `gavel todo import [--file f ...]` to load it into PostgreSQL
+and `gavel todo export [refs...]` to write portable snapshots.
 
 ### `.gavel.yaml`
 
@@ -650,16 +650,16 @@ This is the command to reach for when someone hands you `gavel-results.json` and
 
 This part of the CLI is about turning diffs and failure reports into actionable next steps: review findings, generated commit messages, and TODO execution loops.
 
-### `gavel todos check`
+### `gavel todo check`
 
-Use `todos check` to run a TODO's complete fixture-backed definition of done
+Use `todo check` to run a TODO's complete fixture-backed definition of done
 without starting an implementation agent. It executes configured test/lint
 checks, the persisted `## Verification` fixture, and any acceptance-criteria
-checklist step through the same CEL verdict used inside `todos run`.
+checklist step through the same CEL verdict used inside `todo run --follow`.
 
 ```bash
-gavel todos check 3f2a1b                 # check one TODO
-gavel todos check 3f2a1b --timeout 10m   # bound this verification run
+gavel todo check 3f2a1b                 # check one TODO
+gavel todo check 3f2a1b --timeout 10m   # bound this verification run
 ```
 
 ### `gavel commit`
@@ -690,7 +690,7 @@ gavel commit --stage all --dry-run
 gavel commit --force
 ```
 
-### `gavel todos`
+### `gavel todo`
 
 `todos` is the task-execution side of Gavel's failure-to-fix loop. Its runtime
 queue is stored in native PostgreSQL and shared by the CLI and UI.
@@ -708,25 +708,25 @@ Use it when you want to:
 Common workflows:
 
 ```bash
-gavel todos list
-gavel todos list --status pending
-gavel todos get 3f2a1b
-gavel todos create "Fix the parser race"
-gavel todos sync ./pkg/parser
-gavel todos steps 3f2a1b                   # which lifecycle steps apply to this todo now
-gavel todos check 3f2a1b
-gavel todos run 3f2a1b
-gavel todos run 3f2a1b --step plan         # propose a plan; the TODO parks in `review`
-gavel todos plan approve 3f2a1b --run      # accept the plan and implement it
-gavel todos plan revise 3f2a1b --feedback "split the migration in two"
-gavel todos plan reject 3f2a1b             # discard the plan; the TODO returns to pending
-gavel todos merge 3f2a1b 9c4d2e --dry-run  # preview folding two TODOs into one
-gavel todos merge 3f2a1b 9c4d2e            # write the merge
-gavel todos import --dir ./archive/todos   # explicit Markdown → PostgreSQL
-gavel todos export 3f2a1b --dir ./backup   # explicit PostgreSQL → Markdown
+gavel todo list
+gavel todo list --status pending
+gavel todo get 3f2a1b
+gavel todo create --title "Fix the parser race"
+gavel todo sync --path ./pkg/parser
+gavel todo steps 3f2a1b                   # which lifecycle steps apply to this todo now
+gavel todo check 3f2a1b
+gavel todo run --follow 3f2a1b
+gavel todo run --follow 3f2a1b --step plan         # propose a plan; the TODO parks in `review`
+gavel todo plan approve 3f2a1b --run      # accept the plan and implement it
+gavel todo plan revise 3f2a1b --feedback "split the migration in two"
+gavel todo plan reject 3f2a1b             # discard the plan; the TODO returns to pending
+gavel todo merge 3f2a1b 9c4d2e --dry-run  # preview folding two TODOs into one
+gavel todo merge 3f2a1b 9c4d2e            # write the merge
+gavel todo import --dir ./archive/todos   # explicit Markdown → PostgreSQL
+gavel todo export 3f2a1b --dir ./backup   # explicit PostgreSQL → Markdown
 ```
 
-#### `gavel todos merge <id> <id>...`
+#### `gavel todo merge <id> <id>...`
 
 Folds several TODOs into one. A single AI pass (the `todos.merge` prompt, see
 [SCHEMA.md](SCHEMA.md#prompt-overrides)) reads every selected TODO — body,
@@ -737,7 +737,7 @@ returns one of each. Gavel performs the writes:
   verification fixture, labels and severity replaced by the merged versions, and
   the merged plan saved as a new *unapproved* revision — merging changed the
   scope the previous approval was given for, so the plan goes back through
-  `gavel todos plan approve|revise`;
+  `gavel todo plan approve|revise`;
 - every other TODO gets a comment saying why it is part of the merged work, a
   `related_to` link to the survivor, and is then **soft-deleted** (cancelled):
   its history, comments and runs stay intact;
@@ -779,17 +779,17 @@ A step changes TODOs only through the tools it declares, and each tool writes wh
 | `ask` | `todo_ask` | allow; it raises its own question through the run's approval broker |
 | `pr` | `pr_thread_addressed` (only on a run that pushes to the todo's PR) | allow |
 
-`gavel todos run --preview` runs the agent, but `todo_merge` and `todo_close` report what they would do and write nothing. Each finished run records one `lifecycle_outcome` event: its body is the comment plus a verification line, and its payload carries `envelope: {success, event}` and `tools: [{name, ref}]`, every write the run's tools made. Todo prompts deny the native `AskUserQuestion`; a question goes through `todo_ask`, which blocks inside the run until the answer arrives. `gavel todos run` from a terminal answers approvals and `todo_ask` questions at that terminal; with stdin redirected, or from the dashboard, they go to Captain's durable broker and are answered on the dashboard. Caller tools are exposed on the `agent`, `api`, `cli` and `cmux` runtimes (claude and codex); preflight refuses a step that declares tools on a runtime that cannot expose them.
+`gavel todo run --follow --preview` runs the agent, but `todo_merge` and `todo_close` report what they would do and write nothing. Each finished run records one `lifecycle_outcome` event: its body is the comment plus a verification line, and its payload carries `envelope: {success, event}` and `tools: [{name, ref}]`, every write the run's tools made. Todo prompts deny the native `AskUserQuestion`; a question goes through `todo_ask`, which blocks inside the run until the answer arrives. `gavel todo run --follow` from a terminal answers approvals and `todo_ask` questions at that terminal; with stdin redirected, or from the dashboard, they go to Captain's durable broker and are answered on the dashboard. Caller tools are exposed on the `agent`, `api`, `cli` and `cmux` runtimes (claude and codex); preflight refuses a step that declares tools on a runtime that cannot expose them.
 
-The built-in lifecycle's steps, in the order `gavel todos run` considers them,
+The built-in lifecycle's steps, in the order `gavel todo run --follow` considers them,
 are `triage` (auxiliary — never picked automatically, only run by name),
 `plan`, `verify`, and `run`. `review` and `ask` are **human-facing statuses**,
-not steps: a todo in `review` is waiting for `gavel todos plan
+not steps: a todo in `review` is waiting for `gavel todo plan
 approve|reject|revise`, and one in `ask` has a run waiting on an approval
 or a `todo_ask` question — nothing in the lifecycle is "next" for either
 until a person acts.
 
-`gavel todos run [--step <name>]` runs one lifecycle step for each selected
+`gavel todo run --follow [--step <name>]` runs one lifecycle step for each selected
 todo. With no `--step`, the host picks the first non-auxiliary step whose
 `when` predicate holds (`Next` in `todos/lifecycle/engine.go`) and prints that
 step's name and its reason next to it before dispatching. Passing `--step
@@ -799,13 +799,13 @@ automatically. Pass `--dry-run` to print the rendered prompt, the resolved spec
 layer stack (lowest precedence first), and the resolved Captain spec, without
 dispatching anything.
 
-`gavel todos steps [todo]` lists the lifecycle itself when given no argument
+`gavel todo steps [todo]` lists the lifecycle itself when given no argument
 (every step, its prompt reference, whether it is auxiliary, and its `when`
 predicate), or — given a todo — reports where that todo stands: whether each
-step applies to it now and why, which one `gavel todos run` would pick next,
+step applies to it now and why, which one `gavel todo run --follow` would pick next,
 and how that step's last run ended.
 
-`gavel todos check [ids...] [--concurrency N]` **is** the lifecycle's `verify`
+`gavel todo check [ids...] [--concurrency N]` **is** the lifecycle's `verify`
 step, run standalone: the same fixture/CEL definition of done a `run` step's
 in-loop check performs, dispatched by name instead of by the lifecycle picking
 it. `--concurrency` bounds how many todos are checked at once (0 uses
@@ -842,11 +842,11 @@ keys no longer exist:
 
 | Retired | Replacement |
 | --- | --- |
-| `todos run --driver` | the compact model form, e.g. `--model cli:opus:high` |
-| `todos run --mode` | `--step` (a run is one lifecycle step for one todo) |
-| `todos run --prompt` | `--step` |
-| `todos run --group-by` | `--step` (grouping is gone; runs dispatch per todo) |
-| `todos run --check` | `.gavel.yaml checks.enabled` (the checks are part of the definition of done, rendered from configuration; the loop budget is `todos.run.workflow.verify.maxIterations`) |
+| `todo run --driver` | the compact model form, e.g. `--model cli:opus:high` |
+| `todo run --mode` | `--step` (a run is one lifecycle step for one todo) |
+| `todo run --prompt` | `--step` |
+| `todo run --group-by` | `--step` (grouping is gone; runs dispatch per todo) |
+| `todo run --check` | `.gavel.yaml checks.enabled` (the checks are part of the definition of done, rendered from configuration; the loop budget is `todos.run.workflow.verify.maxIterations`) |
 | `todos.driver` | `ai.model` with the compact `mode:model:effort` form, e.g. `ai.model: "cli:opus:high"` |
 | `todos.prompts` | a lifecycle step under `todos.<step>` |
 | `todos.groupBy` | nothing — grouping was removed; runs dispatch per todo |
@@ -867,8 +867,8 @@ closes the loop: the agent doesn't just claim it's finished, it has to leave the
 suite green.
 
 ```bash
-gavel todos run 3f2a1b
-gavel todos run 3f2a1b --model cmux:opus   # primary path: resumes the live agent REPL
+gavel todo run --follow 3f2a1b
+gavel todo run --follow 3f2a1b --model cmux:opus   # primary path: resumes the live agent REPL
 ```
 
 The loop is **opt-in**: it is part of the todo's definition of done only when
@@ -1007,17 +1007,17 @@ gavel pr list --menu-bar
 
 If you want the UI-first version of PR operations, this is it. `--ui` is for an explicit browser dashboard; `--menu-bar` is for ambient status on macOS.
 
-### `gavel projects`
+### `gavel project`
 
 `projects` manages the workspace projects the dashboard shows: named local directories, each backing zero or more GitHub repos, stored in `~/.config/gavel/projects.json`. The dashboard's `/api/projects` serves the same store.
 
 ```bash
-gavel projects list
-gavel projects add acme ~/src/acme --repo acme/acme
-gavel projects update acme --repo acme/acme --repo acme/acme-ui
-gavel projects hide acme
-gavel projects unhide acme
-gavel projects delete acme
+gavel project list
+gavel project add acme ~/src/acme --repo acme/acme
+gavel project update acme --repo acme/acme --repo acme/acme-ui
+gavel project hide acme
+gavel project unhide acme
+gavel project delete acme
 ```
 
 #### Hiding a project
@@ -1025,7 +1025,7 @@ gavel projects delete acme
 A hidden project stays registered but drops out of the dashboard: the project picker, the Projects sidebar, processes, sessions, TODO lists and the git summary all leave it out, and the git state tracker stops scanning its repository. Its stored git rows are kept but no longer read.
 
 - In the dashboard, hover a project in the project picker and click the hide (closed eye) button. Hidden projects are listed under **Manage hidden** in the same picker, where the eye button shows them again.
-- From the CLI, `gavel projects hide <name>` and `gavel projects unhide <name>` set the same flag. `gavel projects list` lists every project, hidden ones included, with a `hidden` column.
+- From the CLI, `gavel project hide <name>` and `gavel project unhide <name>` set the same flag. `gavel project list` lists every project, hidden ones included, with a `hidden` column.
 
 Hiding from the dashboard stops git tracking immediately. Hiding from the CLI only takes effect for a running dashboard's tracker when it restarts, because the tracker lives in the dashboard process. Editing a project in the dashboard's form keeps its hidden flag.
 
@@ -1260,9 +1260,9 @@ gavel ui serve gavel-results.json
 
 ```bash
 gavel pr status --logs
-gavel todos create "Fix the failing PR check" --body "Paste the relevant failure details"
-gavel todos list
-gavel todos run 3f2a1b
+gavel todo create --title "Fix the failing PR check" --body "Paste the relevant failure details"
+gavel todo list
+gavel todo run --follow 3f2a1b
 ```
 
 ### Stand up a persistent PR dashboard
@@ -1282,13 +1282,13 @@ If you only remember a few entrypoints, use this map:
 | Run tests across the repo | `gavel test` |
 | Run linters across the repo | `gavel lint` |
 | Run declarative Markdown tests | `gavel fixtures` |
-| Re-run a TODO's definition of done | `gavel todos check` |
+| Re-run a TODO's definition of done | `gavel todo check` |
 | Generate a commit message | `gavel commit` |
 | Check PR status | `gavel pr status` |
 | Browse many PRs | `gavel pr list` |
 | Analyze commit history semantically | `gavel git analyze` |
 | Understand file/scope classification | `gavel repomap` |
-| Work through native TODOs | `gavel todos` |
+| Work through native TODOs | `gavel todo` |
 | Replay a saved UI snapshot | `gavel ui serve` |
 | Run a background PR dashboard | `gavel system` |
 | Turn pushes into local CI | `gavel ssh` |

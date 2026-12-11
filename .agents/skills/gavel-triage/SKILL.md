@@ -26,7 +26,7 @@ that bar.
 ## When to use
 
 - "Triage the backlog", "clean up the todos", "what's actionable here", "what should I pick up".
-- A backlog has accumulated bare titles from `gavel todos sync` (source `TODO`/`FIXME` comments) or
+- A backlog has accumulated bare titles from `gavel todo sync` (source `TODO`/`FIXME` comments) or
   quick captures.
 - Items sit in `failed` / `unverified` and nobody knows whether they are broken, stale, or already
   fixed on main.
@@ -35,12 +35,12 @@ that bar.
 ## 1. Pull the backlog
 
 ```bash
-gavel todos list                          # pending work in this workspace
-gavel todos list --all                    # every registered project
-gavel todos list --done                   # include verified + completed
-gavel todos list --status failed          # one status
-gavel todos list --since 30d              # created or updated in a window
-gavel todos list --group-by directory     # file | directory | repo | all | none
+gavel todo list                          # pending work in this workspace
+gavel todo list --all                    # every registered project
+gavel todo list --done                   # include verified + completed
+gavel todo list --status failed          # one status
+gavel todo list --since 30d              # created or updated in a window
+gavel todo list --group-by directory     # file | directory | repo | all | none
 ```
 
 `--format json` (identical to `--json`) is the machine-readable form and carries the triage signals
@@ -63,14 +63,14 @@ directly. Per-item fields:
 The global `--filter` takes a CEL expression over those fields:
 
 ```bash
-gavel todos list --filter 'priority == "high"'
-gavel todos list --filter 'attempts > 2'
+gavel todo list --filter 'priority == "high"'
+gavel todo list --filter 'attempts > 2'
 ```
 
 ### Readiness sweep
 
 ```bash
-gavel todos list --format json > .tmp/todos.json
+gavel todo list --format json > .tmp/todos.json
 
 jq 'length' .tmp/todos.json                                          # backlog size
 jq '[.[] | select(has("markdown_body") | not)] | length'   .tmp/todos.json   # title-only
@@ -95,7 +95,7 @@ jq -r --arg cut "$(date -v-30d +%Y-%m-%d 2>/dev/null || date -d '30 days ago' +%
 ## 2. Read one TODO
 
 ```bash
-gavel todos get 1b495fb9        # short id, full id, title, or alias
+gavel todo get 1b495fb9        # short id, full id, title, or alias
 ```
 
 `get` renders body, event history, plan, and verification as pretty text. **It ignores `--format
@@ -123,26 +123,26 @@ Every TODO leaves triage with exactly one of these:
 | **Ready** | Body, scope, criteria, and fixture all present and still accurate | Leave `pending`; correct the priority if wrong |
 | **Shape** | Real work, under-specified (title-only, no criteria, no fixture) | Rewrite the body — [§4](#4-shape-a-todo-for-external-execution) |
 | **Investigate** | Real problem, solution genuinely unknown | Leave pending and hand it to the external planner |
-| **Already done** | Suspect the code has moved on | `gavel todos check <ref>` — let the fixture decide |
+| **Already done** | Suspect the code has moved on | `gavel todo check <ref>` — let the fixture decide |
 | **Retire** | Obsolete or won't-fix, and NOT a duplicate | Comment the reason, then close — [§6](#6-retire-and-dedupe) |
 | **Merge into** | Several TODOs are one piece of work and this one should survive | Write the combined body, then close the others into it — [§6](#6-retire-and-dedupe) |
 | **Duplicate of** | Another TODO covers this entirely, with nothing here worth keeping | Link to the survivor and close this one — [§6](#6-retire-and-dedupe) |
 
-**Never guess "already done".** `gavel todos check <ref>` executes the persisted definition of done through the fixture/CEL pipeline. Passing work becomes
+**Never guess "already done".** `gavel todo check <ref>` executes the persisted definition of done through the fixture/CEL pipeline. Passing work becomes
 `verified`; failing work becomes `unverified` with evidence on the issue. A check needs a fixture, so shape a TODO with no `verification` before checking it.
 
 ```bash
-gavel todos check 1b495fb9
-gavel todos check 1b495fb9               # re-test a TODO that failed its gate
+gavel todo check 1b495fb9
+gavel todo check 1b495fb9               # re-test a TODO that failed its gate
 ```
 
 ## 4. Shape a TODO for external execution
 
-Rewrite the whole body — `gavel todos edit` replaces it, it does not append.
+Rewrite the whole body — `gavel todo edit` replaces it, it does not append.
 
 ```bash
-gavel todos edit 1b495fb9 --title "Default /todos/new status to pending, matching the dialog"
-gavel todos edit 1b495fb9 --body @.tmp/body.md
+gavel todo edit 1b495fb9 --title "Default /todos/new status to pending, matching the dialog"
+gavel todo edit 1b495fb9 --body @.tmp/body.md
 ```
 
 `--body` takes inline text or `@path`; relative paths resolve from `--cwd`, and `\@text` escapes a
@@ -199,7 +199,7 @@ Rules that make the difference between an execution-ready TODO and a wish:
   [`gavel-fixture-tester`](../gavel-fixture-tester/SKILL.md), inspect it with `gavel fixtures outline .tmp/verification.md`, and execute it standalone with
   `gavel fixtures .tmp/verification.md` while iterating.
 - Prefer `verify.scope: diff` so review is bounded to the TODO's own changes.
-- A verification fixture supplied to `todos create --verification` omits the outer `## Verification`
+- A verification fixture supplied to `todo create --verification` omits the outer `## Verification`
   heading; inside a `--body` it keeps it.
 - Do not hard-wrap TODO Markdown at 80 columns; use 160 characters as the line-length limit.
 
@@ -207,8 +207,8 @@ For an item whose *solution* is unclear rather than its *specification*, do not 
 planner. After a reviewed plan appears, triage may request revision or reject it:
 
 ```bash
-gavel todos plan revise 1b495fb9 --feedback "..."
-gavel todos plan reject 1b495fb9            # clear the plan, back to pending
+gavel todo plan revise 1b495fb9 --feedback "..."
+gavel todo plan reject 1b495fb9            # clear the plan, back to pending
 ```
 
 ## 5. Change status and priority
@@ -229,24 +229,24 @@ projected from Captain execution and any attempt to set it is declined.
 
 So "mark it failed" is not a triage move — `failed` and `unverified` are reports from the last run.
 Both the CLI and the API reject them loudly rather than accepting a write that would change nothing.
-To retire failing work, comment why and then `gavel todos delete` it. To retry it, fix the specification and return it to the external executor.
+To retire failing work, comment why and then `gavel todo delete` it. To retry it, fix the specification and return it to the external executor.
 
 ### Applying the change
 
-`gavel todos edit` sets any combination of `--title`, `--body`, `--status`, and `--priority`, and
+`gavel todo edit` sets any combination of `--title`, `--body`, `--status`, and `--priority`, and
 requires at least one:
 
 ```bash
-gavel todos edit 1b495fb9 --priority high
-gavel todos edit 1b495fb9 --status completed
-gavel todos edit 1b495fb9 --title "Fix parser panic" --priority low
+gavel todo edit 1b495fb9 --priority high
+gavel todo edit 1b495fb9 --status completed
+gavel todo edit 1b495fb9 --title "Fix parser panic" --priority low
 ```
 
 A projected status is refused with the assignable set named in the error, so a mistake is visible
 rather than silent:
 
 ```
-$ gavel todos edit 1b495fb9 --status failed
+$ gavel todo edit 1b495fb9 --status failed
 Error: status "failed" is projected from the last run and cannot be assigned;
 assignable statuses: draft, pending, verified, completed, skipped
 ```
@@ -267,7 +267,7 @@ requires at least one; `dir` is the workspace path. It rejects projected statuse
 needs a running dashboard (`gavel serve`, or `gavel pr list --ui`, default port 9092). Filtering is
 unaffected — `--status in_progress` reads fine, it just cannot be written.
 
-`gavel todos reopen <ref>` is the transition worth preferring over `edit --status pending`: it
+`gavel todo reopen <ref>` is the transition worth preferring over `edit --status pending`: it
 returns a completed TODO to the queue *and* takes the rationale inline, via `--comment` /
 `--comment-file`.
 
@@ -277,8 +277,8 @@ Every retirement gets a **comment first, then the close** — a closed TODO with
 indistinguishable from a lost one.
 
 ```bash
-gavel todos comment 1b495fb9 "Obsolete: the /todos/new route was deleted in 1060a1b0."
-gavel todos comment 1b495fb9 --body @.tmp/rationale.md
+gavel todo comment 1b495fb9 --body "Obsolete: the /todos/new route was deleted in 1060a1b0."
+gavel todo comment 1b495fb9 --body @.tmp/rationale.md
 ```
 
 ### Duplicates
@@ -290,17 +290,17 @@ by what would be lost:
   loses the pointer to where the work went.
 
   ```bash
-  gavel todos comment <duplicate> "Duplicate of <survivor> — <title>."
-  gavel todos link <duplicate> <survivor>
-  gavel todos delete <duplicate>   # soft: cancelled, history kept
+  gavel todo comment <duplicate> --body "Duplicate of <survivor> — <title>."
+  gavel todo link <duplicate> --to <survivor>
+  gavel todo delete <duplicate>   # soft: cancelled, history kept
   ```
 
-- **The others hold criteria, a fixture or context worth keeping.** Use `gavel todos merge`, which runs an
+- **The others hold criteria, a fixture or context worth keeping.** Use `gavel todo merge`, which runs an
   AI pass to write one title, body, fixture and plan onto the survivor and retires the rest into it:
 
   ```bash
-  gavel todos merge <survivor> <other> <other> --into <survivor> --dry-run
-  gavel todos merge <survivor> <other> <other> --into <survivor>
+  gavel todo merge <survivor> <other> <other> --into <survivor> --dry-run
+  gavel todo merge <survivor> <other> <other> --into <survivor>
   ```
 
 A triage run does both by itself. Its `duplicate-of` verdict performs the first sequence, and `merge-into`
@@ -311,7 +311,7 @@ higher-priority work inherits it.
 Both close TODOs, which no later run undoes, so check the call before trusting it on a batch:
 
 ```bash
-gavel todos run <ref> --step triage --preview
+gavel todo run --follow <ref> --step triage --preview
 ```
 
 The agent runs and every other verdict applies as usual, but a `merge-into` or `duplicate-of` is reported
@@ -330,11 +330,11 @@ Two relations are writable; the third is derived and read-only.
 | `blocks` | The reverse view of someone else's `depends_on` | No — add `depends_on` from the blocked TODO |
 
 ```bash
-gavel todos link 1b495fb9 8f1fb6e9                          # related_to
-gavel todos link 1b495fb9 8f1fb6e9 --relation depends-on    # 1b495fb9 waits on 8f1fb6e9
-gavel todos links 1b495fb9                                  # every edge, from this TODO's side
-gavel todos links 1b495fb9 --format json
-gavel todos unlink 1b495fb9 8f1fb6e9 --relation depends-on
+gavel todo link 1b495fb9 --to 8f1fb6e9                          # related_to
+gavel todo link 1b495fb9 --to 8f1fb6e9 --relation depends-on    # 1b495fb9 waits on 8f1fb6e9
+gavel todo links 1b495fb9                                  # every edge, from this TODO's side
+gavel todo links 1b495fb9 --format json
+gavel todo unlink 1b495fb9 --to 8f1fb6e9 --relation depends-on
 ```
 
 Dependency cycles, cross-workspace links, duplicate edges, and self-links are all rejected — a link
@@ -351,18 +351,18 @@ jq -r '.[] | "\(.short_id)  \(.title)"' .tmp/todos.json | sort -k2
 A TODO in the wrong project moves rather than closes:
 
 ```bash
-gavel todos transfer 1b495fb9 --to <project>
+gavel todo transfer 1b495fb9 --to <project>
 ```
 
 ## 7. A backlog pass, end to end
 
 ```bash
 # 1. Snapshot and size the problem.
-gavel todos list --format json > .tmp/todos.json
+gavel todo list --format json > .tmp/todos.json
 jq 'length' .tmp/todos.json
 
 # 2. Anything claiming to be done? Let the fixtures decide before humans read them.
-gavel todos check 1b495fb9
+gavel todo check 1b495fb9
 
 # 3. Title-only items — shape or retire, one batch.
 jq -r '.[] | select(has("markdown_body") | not) | "\(.short_id)  \(.title)"' .tmp/todos.json
@@ -372,32 +372,32 @@ jq -r '.[] | select(has("acceptance_criteria") and (has("verification") | not))
        | "\(.short_id)  \(.title)"' .tmp/todos.json
 
 # 5. Re-prioritise the survivors, then report the ready queue for external execution.
-gavel todos list --filter 'priority == "high"'
+gavel todo list --filter 'priority == "high"'
 ```
 
 Report the pass as counts per verdict plus the ids retired, not as a per-item narrative.
 
 ## Gotchas
 
-- **`gavel todos edit` carries no rationale.** `--status`/`--priority` change state silently; pair
-  them with `todos comment`, or use the PATCH endpoint's `comment` field to do both atomically.
-- **`gavel todos get` ignores `--format json`** and always prints pretty text. Use
+- **`gavel todo edit` carries no rationale.** `--status`/`--priority` change state silently; pair
+  them with `todo comment`, or use the PATCH endpoint's `comment` field to do both atomically.
+- **`gavel todo get` ignores `--format json`** and always prints pretty text. Use
   `/api/todos/item?ref=…&dir=…` for machine-readable single-TODO detail.
 - **`failed` and `unverified` are not writable.** They are projections of the last run, and both the
-  CLI and the API reject them — but they filter fine (`todos list --status failed`).
+  CLI and the API reject them — but they filter fine (`todo list --status failed`).
 - **`blocks` cannot be written.** It is the reverse view of `depends_on`; add the dependency from the
   blocked TODO instead.
 - **`cancelled` cannot be assigned**, and there is no `wontfix` status at all. Retirement is a comment
-  carrying the reason, then `gavel todos delete <ref>` — a soft delete to `cancelled` that keeps the
-  history and reads as completed in listings. `gavel todos reopen <ref>` undoes it. Reserve
+  carrying the reason, then `gavel todo delete <ref>` — a soft delete to `cancelled` that keeps the
+  history and reads as completed in listings. `gavel todo reopen <ref>` undoes it. Reserve
   `edit --status completed` for work that genuinely finished.
-- **There is no `gavel todos criteria` subcommand.** Acceptance criteria live in the body under
-  `## Acceptance Criteria` and are edited with `todos edit --body`.
-- **`todos edit --body` replaces the whole body.** Read the current body first and re-emit it with
+- **There is no `gavel todo criteria` subcommand.** Acceptance criteria live in the body under
+  `## Acceptance Criteria` and are edited with `todo edit --body`.
+- **`todo edit --body` replaces the whole body.** Read the current body first and re-emit it with
   your additions, or you will silently drop the fixture.
 - **The `--body-file` flag is retired** for create/edit/comment — use `--body @path`. Only
-  `todos reopen --comment-file` still takes a file flag.
-- **`todos check` needs a fixture.** A TODO with no `verification` cannot be resolved by checking;
+  `todo reopen --comment-file` still takes a file flag.
+- **`todo check` needs a fixture.** A TODO with no `verification` cannot be resolved by checking;
   shape it first.
 - **The PATCH endpoint needs a running dashboard.** Read the port from
   `~/.config/gavel/pr-ui.port`, defaulting to 9092.
