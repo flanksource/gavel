@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/flanksource/clicky/task"
 	"github.com/flanksource/commons-db/query"
@@ -25,7 +26,7 @@ func runRecordedExec(ctx context.Context, step *fixtures.StepContext, test fixtu
 	if cfg.Records.Format != "ndjson" || cfg.Stdout != "" {
 		return fixtures.StepOutcome{}, errors.New("exec records require format ndjson and row assertions through CEL instead of expected stdout")
 	}
-	destination, err := step.NextRecording(cfg.Records.Kind)
+	destination, err := step.NextRecording(cfg.Records.Kind, step.Spec.ID)
 	if err != nil {
 		return fixtures.StepOutcome{}, err
 	}
@@ -71,7 +72,7 @@ func collectExecRecords(ctx context.Context, step *fixtures.StepContext, test fi
 	reader, writer := io.Pipe()
 	done := make(chan execRecordRead, 1)
 	go func() {
-		read := readExecRecords(context.WithoutCancel(ctx), reader, columns, sink)
+		read := readExecRecords(ctx, reader, columns, sink)
 		_ = reader.CloseWithError(read.err)
 		if read.err != nil {
 			cancel()
@@ -84,12 +85,24 @@ func collectExecRecords(ctx context.Context, step *fixtures.StepContext, test fi
 	return result, read.columns, read.err
 }
 
+const execRecoveryTimeout = 30 * time.Second
+
+func sinkWriteContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx.Err() == nil {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), execRecoveryTimeout)
+}
+
 func readExecRecords(ctx context.Context, reader io.Reader, columns []query.ColumnDef, sink query.RowSink) execRecordRead {
 	var result execRecordRead
 	for _, column := range columns {
 		result.columns = append(result.columns, column.Name)
 	}
-	for page, err := range query.NDJSONPages(ctx, reader, 50, nil) {
+	// The pages are read without the step's cancellation so rows the process
+	// wrote before a timeout still arrive; sink writes keep the step's context
+	// while it is live and fall back to a bounded one only to flush those rows.
+	for page, err := range query.NDJSONPages(context.WithoutCancel(ctx), reader, 50, nil) {
 		if err != nil {
 			result.err = err
 			break
@@ -97,7 +110,10 @@ func readExecRecords(ctx context.Context, reader io.Reader, columns []query.Colu
 		if len(result.columns) == 0 && len(page.Rows) > 0 {
 			result.columns = slices.Sorted(maps.Keys(page.Rows[0]))
 		}
-		if err := sink.Write(ctx, page.Rows); err != nil {
+		writeCtx, cancel := sinkWriteContext(ctx)
+		err = sink.Write(writeCtx, page.Rows)
+		cancel()
+		if err != nil {
 			result.err = fmt.Errorf("append exec rows: %w", err)
 			break
 		}

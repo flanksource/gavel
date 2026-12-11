@@ -37,8 +37,8 @@ func newStoreSink(step *fixtures.StepContext, sharedKind string, perAttempt bool
 	if id == "" {
 		id = stepName(step)
 	}
-	if perAttempt && step.Spec.ID != "" {
-		destination, err := step.NextRecording(sharedKind)
+	if perAttempt {
+		destination, err := step.NextRecording(sharedKind, id)
 		if err != nil {
 			return nil, err
 		}

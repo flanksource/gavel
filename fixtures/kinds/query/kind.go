@@ -359,7 +359,14 @@ func (r *run) execute(ctx dbcontext.Context, step *fixtures.StepContext) (map[st
 			return nil, nil, nil, err
 		}
 		outputs, outputErr := r.recordedOutputs(sink, result)
-		return outputs, nil, result, errors.Join(err, outputErr)
+		var transformErr error
+		if outputErr == nil && r.transform != "" {
+			if r.live != nil {
+				r.live.sourceRecords(outputs, result.Recorded)
+			}
+			outputs, transformErr = applyTransform(step, r.transform, outputs)
+		}
+		return outputs, nil, result, errors.Join(err, outputErr, transformErr)
 	}
 	var outputs map[string]any
 	if result.Recorded {

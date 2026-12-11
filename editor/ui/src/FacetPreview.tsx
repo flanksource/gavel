@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   BrowserRuntimeError,
   type BrowserExports,
@@ -128,37 +128,57 @@ export function FacetPreview({
   }, [context?.runtimeOrigin]);
 
   /** Reloads the frame through its bridge, resolving when it is ready again. */
-  function reloadFrame(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      if (!bridge.current) {
-        reject(new Error("Preview bridge is missing"));
-        return;
-      }
-      readyWaiters.current.push(resolve);
-      bridge.current.send({ type: "reload" });
-    });
-  }
+  const reloadFrame = useCallback(
+    (): Promise<void> =>
+      new Promise((resolve, reject) => {
+        if (!bridge.current) {
+          reject(new Error("Preview bridge is missing"));
+          return;
+        }
+        readyWaiters.current.push(resolve);
+        bridge.current.send({ type: "reload" });
+      }),
+    [],
+  );
 
   /** Starts a linked runtime's link session once its frame has published its lock. */
-  function linkFrame(next: Context, publishedLock: PageLock) {
-    if (!next.runtimeLinks?.length || linkSession.current) return;
-    linkSession.current = startPreviewLinks({
-      runtimeOrigin: next.runtimeOrigin,
-      links: next.runtimeLinks,
-      publishedLock,
-      frameId: `gavel-edit-${id}`,
-      reload: reloadFrame,
-      onError: (cause) => setError(`Linked runtime ${next.runtime}: ${String(cause)}`),
-    })
-      .then((session) => {
-        setLinkedLock(session.lock);
-        return session;
+  const linkFrame = useCallback(
+    (next: Context, publishedLock: PageLock) => {
+      if (!next.runtimeLinks?.length || linkSession.current) return;
+      linkSession.current = startPreviewLinks({
+        runtimeOrigin: next.runtimeOrigin,
+        links: next.runtimeLinks,
+        publishedLock,
+        frameId: `gavel-edit-${id}`,
+        reload: reloadFrame,
+        onError: (cause) => setError(`Linked runtime ${next.runtime}: ${String(cause)}`),
       })
-      .catch((cause) => {
-        setError(`Linked runtime ${next.runtime}: ${String(cause)}`);
-        return undefined;
-      });
-  }
+        .then((session) => {
+          setLinkedLock(session.lock);
+          return session;
+        })
+        .catch((cause) => {
+          setError(`Linked runtime ${next.runtime}: ${String(cause)}`);
+          return undefined;
+        });
+    },
+    [id, reloadFrame],
+  );
+
+  const reportPreviewError = useCallback(
+    (cause: unknown) => {
+      const folder = deniedWorkspaceFolder(cause);
+      if (!folder) {
+        setError(String(cause));
+        return;
+      }
+      forgetPreviewFolder(id, folder);
+      setContext(null);
+      setBlockedFolder(folder);
+      setError("");
+    },
+    [id],
+  );
 
   function sendPins() {
     if (!agentReady.current) return;
@@ -230,7 +250,7 @@ export function FacetPreview({
     return () => {
       cancelled = true;
     };
-  }, [id, selection, retry]);
+  }, [id, selection, retry, reportPreviewError]);
 
   /** The text of the file a located runtime failure happened in, for its code frame. */
   const [failedSource, setFailedSource] = useState<{ file: string; text: string }>();
@@ -274,7 +294,7 @@ export function FacetPreview({
     return () => {
       cancelled = true;
     };
-  }, [context, id, data?.component]);
+  }, [context, id, data?.component, reportPreviewError]);
 
   useEffect(() => {
     const current = ++revision.current;
@@ -378,24 +398,12 @@ export function FacetPreview({
       clearTimeout(timer);
       revision.current++;
     };
-  }, [context, source, id, componentCode, data?.component, data?.path, linkedLock]);
+  }, [context, source, id, componentCode, data?.component, data?.path, linkedLock, linkFrame]);
 
   /** Shows a render failure, keeping where in the page's files a runtime failure happened. */
   function showRenderFailure(cause: unknown) {
     setError(cause instanceof Error ? cause.message : String(cause));
     setFailedAt(cause instanceof BrowserRuntimeError && cause.location ? { message: cause.message, location: cause.location } : undefined);
-  }
-
-  function reportPreviewError(cause: unknown) {
-    const folder = deniedWorkspaceFolder(cause);
-    if (!folder) {
-      setError(String(cause));
-      return;
-    }
-    forgetPreviewFolder(id, folder);
-    setContext(null);
-    setBlockedFolder(folder);
-    setError("");
   }
 
   const retryPreview = () => setRetry((value) => value + 1);
@@ -462,7 +470,7 @@ export function FacetPreview({
             title={`Preview ${statusLabel} · ${runtimeLabel}`}
           >
             <StatusDot status={previewTone(status, error || blockedFolder || "")} label={statusLabel} />
-            {buildTotal && <span className="tabular-nums text-muted-foreground">{formatServerTimingDuration(buildTotal.duration)}</span>}
+            {buildTotal ? <span className="tabular-nums text-muted-foreground">{formatServerTimingDuration(buildTotal.duration)}</span> : null}
           </Button>
         }
         header={

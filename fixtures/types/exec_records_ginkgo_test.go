@@ -121,6 +121,21 @@ steps:
 		}
 	})
 
+	It("refuses a recorded exec step that has no id to key its recording", func() {
+		results, _, err := fixtures.RunNodes(context.Background(), parseYAMLDocument(`
+kind: Fixture
+steps:
+  - name: anonymous
+    kind: exec
+    records: {format: ndjson, kind: output}
+    script: printf '%s\n' '{"id":"a"}'
+`), fixtures.RunOptions{WorkDir: GinkgoT().TempDir()})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(results).To(HaveLen(1))
+		Expect(results[0].Status).To(Equal(task.StatusERR))
+		Expect(results[0].Error).To(ContainSubstring("needs an id"))
+	})
+
 	It("restores recorded exec rows on resume from the stored reference", func() {
 		body := `
 kind: Fixture
