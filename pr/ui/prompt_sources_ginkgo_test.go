@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/flanksource/captain/pkg/api"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -18,6 +19,7 @@ var _ = Describe("prompt host layer", func() {
 			Variables map[string]any `json:"variables"`
 		} `json:"input"`
 		Resolution struct {
+			Spec       api.Spec `json:"spec"`
 			Provenance map[string]struct {
 				Source struct {
 					Name string `json:"name"`
@@ -52,6 +54,21 @@ var _ = Describe("prompt host layer", func() {
 		))
 		Expect(result.Resolution.Provenance["/variables/gavelExecutable"].Source.Name).To(Equal(gavelToolCatalogName))
 		Expect(result.User).To(ContainSubstring("auto-merge with `rebase`"))
+	})
+
+	It("runs the run dialog's ship request in the picked worktree, its tools pinned to it rather than the checkout", func() {
+		// The dialog's body for a prompt that declares setup.cwd: the picked fields, and no spec.
+		const worktree = "/src/acme/.worktrees/topic"
+		result := renderShip(map[string]any{"worktree": worktree, "branch": "topic", "land": "auto", "mergeMethod": "rebase"})
+		spec := result.Resolution.Spec
+		Expect(spec.Setup).NotTo(BeNil())
+		Expect(spec.Setup.Cwd).To(Equal(worktree))
+		selection := spec.MCP[gavelToolCatalogName]
+		Expect(selection.Set).To(Equal(map[string]any{"cwd": worktree}))
+		Expect(selection.Tools).NotTo(BeEmpty())
+		for name, tool := range selection.Tools {
+			Expect(tool.Set).To(Or(HaveKeyWithValue("id", worktree), HaveKeyWithValue("worktree", worktree)), name)
+		}
 	})
 
 	It("lets the request's gavelExecutable win over the host layer", func() {

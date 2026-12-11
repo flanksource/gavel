@@ -82,19 +82,26 @@ The dashboard passes repository, branch, operation, and conflicting-path data to
 
 ### Shipping a branch
 
-`ship` (`prompts/library/ship.prompt`) takes a branch in its worktree to a green, landed PR. Its tools come from the dashboard's own `gavel` tool catalog: the same commands and parameters `gavel mcp` exposes, run inside `gavel serve` rather than in a child process. The prompt selects them with `mcp.gavel`:
+`ship` (`prompts/library/ship.prompt`) takes a branch in its worktree to a green, landed PR. Its tools are the `worktree` and `pr` entity operations of the dashboard's own `gavel` tool catalog: the same operations `gavel mcp` and `/api/v1` expose, run inside `gavel serve` rather than in a child process (`worktree_test` and `worktree_lint` start their own `gavel test`/`gavel lint` subprocess in the worktree). The prompt selects them with `mcp.gavel`:
 
 ```yaml
 mcp:
   gavel:
-    set: {cwd: "{{worktree}}"}   # every call runs in the worktree
+    set: {cwd: "{{worktree}}"}     # the input every catalog tool takes
     tools:
-      pr_status: allow
-      pr_merge: ask
-      pr_auto_merge: {tool: pr_merge, set: {auto: true, method: "{{mergeMethod}}"}, permission: allow}
+      worktree_commit: {tool: worktree_commit, set: {id: "{{worktree}}", stage: all, commit-all: true}, permission: allow}
+      pr_open:
+        tool: worktree_push
+        set: {id: "{{worktree}}", branch: true, target: "{{base}}", force-with-lease: true, auto-merge: false, merge-type: "{{mergeMethod}}"}
+        permission: allow
+      pr_status: {tool: pr_status, set: {worktree: "{{worktree}}", repo: "", head-sha: HEAD}, permission: allow}
+      pr_merge: {tool: pr_merge, set: {worktree: "{{worktree}}", repo: "", head-sha: HEAD, auto: false}, permission: ask}
+      pr_auto_merge: {tool: pr_merge, set: {worktree: "{{worktree}}", repo: "", auto: true, method: "{{mergeMethod}}"}, permission: allow}
 ```
 
-`set` pins arguments and hides them from the agent, so an alias such as `pr_auto_merge` can run without asking while a plain `pr_merge` still asks. Each call carries its own `cwd`, so runs on different worktrees never share a working directory. Outside the dashboard (`captain prompt run ship` from a shell) no `gavel` catalog exists and the run fails naming it.
+Every entry pins the run's worktree: a `worktree_*` tool's `id`, and a `pr_*` tool's `worktree`, whose checked-out branch's PR the call acts on. `pr_*` actions called without an id take no PR id at all, and pinning `repo` to empty keeps a call from naming another repository's PR.
+
+`set` pins arguments: they are forced onto every call and removed from the schema the agent sees, and a call carrying any input that schema does not declare — a pinned key, or one the catalog tool never had — is refused before the operation runs. So `pr_open` can publish without asking while it can never retarget the push or turn on auto-merge, and `pr_auto_merge` can run without asking while a plain `pr_merge` still asks. A prompt may relax a catalog `ask` to `allow` or narrow an `allow`, but a catalog `deny` is a ceiling it cannot lift. Each run pins its own worktree, so runs on different worktrees never share one. Outside the dashboard (`captain prompt run ship` from a shell) no `gavel` catalog exists and the run fails naming it.
 
 Every prompt run the dashboard starts also gets `gavelExecutable`, the dashboard's own binary, as a host default. A request that sets `gavelExecutable` wins, and the run's render provenance (`/variables/gavelExecutable`) records which one applied.
 

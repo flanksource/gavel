@@ -79,40 +79,54 @@ var _ = Describe("ship.prompt", func() {
 		}
 	})
 
-	It("selects its tools from the gavel catalog, pinned to the worktree, landing on ask", func() {
+	It("selects worktree and pr entity tools, each pinned to the worktree, landing and closing on ask", func() {
 		allow, ask := api.ToolPolicy("allow"), api.ToolPolicy("ask")
 		alias := func(tool string, permission api.ToolPolicy, set map[string]any) api.PromptMCPTool {
 			return api.PromptMCPTool{Tool: tool, Permission: permission, Set: set}
+		}
+		id := map[string]any{"id": worktree}
+		pr := func(extra map[string]any) map[string]any {
+			set := map[string]any{"worktree": worktree, "repo": ""}
+			for k, v := range extra {
+				set[k] = v
+			}
+			return set
+		}
+		push := func(branch bool) map[string]any {
+			return map[string]any{"id": worktree, "branch": branch, "target": "main", "force-with-lease": true, "auto-merge": false, "merge-type": "squash"}
 		}
 		spec := render(map[string]any{"mergeMethod": "squash"})
 		Expect(spec.Tools).To(BeEmpty())
 		Expect(api.ValidateMCP(spec.MCP)).To(Succeed())
 		gavelCatalog := spec.MCP["gavel"]
 		for name, tool := range gavelCatalog.Tools {
-			if tool.Tool != "" {
-				Expect(tool.Description).NotTo(BeEmpty(), name)
-				tool.Description = ""
-				gavelCatalog.Tools[name] = tool
-			}
+			Expect(tool.Description).NotTo(BeEmpty(), name)
+			tool.Description = ""
+			gavelCatalog.Tools[name] = tool
 		}
 		Expect(spec.MCP).To(HaveLen(1))
 		Expect(gavelCatalog).To(Equal(api.PromptMCP{
 			Set: map[string]any{"cwd": worktree},
 			Tools: map[string]api.PromptMCPTool{
-				"status": {Permission: allow}, "test": {Permission: allow}, "lint": {Permission: allow},
-				"commit":            alias("commit", allow, map[string]any{"commit-all": true, "stage": "all", "yes": true}),
-				"pr_open":           alias("commit", allow, map[string]any{"push": "branch", "yes": true, "force-with-lease": true, "target": "main"}),
-				"push":              alias("commit", allow, map[string]any{"push": "true", "yes": true, "force-with-lease": true}),
-				"pr_status":         alias("pr_status", allow, map[string]any{"head-sha": "HEAD"}),
-				"pr_logs":           {Permission: allow},
-				"pr_resolve-thread": {Permission: allow},
-				"pr_merge":          alias("pr_merge", ask, map[string]any{"head-sha": "HEAD"}),
-				"pr_auto_merge":     alias("pr_merge", allow, map[string]any{"auto": true, "method": "squash"}),
-				"pr_close":          {Permission: ask}, "pr_reopen": {Permission: ask},
-				"git_rebase_start":    alias("worktree_rebase-start", allow, map[string]any{"id": worktree, "branch": branch}),
-				"git_rebase_continue": alias("worktree_rebase-continue", allow, map[string]any{"id": worktree}),
-				"git_rebase_check":    alias("worktree_rebase-check", allow, map[string]any{"id": worktree}),
-				"git_rebase_finish":   alias("worktree_rebase-finish", allow, map[string]any{"id": worktree}),
+				"worktree_get":      alias("worktree_get", allow, id),
+				"worktree_test":     alias("worktree_test", allow, id),
+				"worktree_lint":     alias("worktree_lint", allow, id),
+				"worktree_commit":   alias("worktree_commit", allow, map[string]any{"id": worktree, "stage": "all", "commit-all": true}),
+				"pr_open":           alias("worktree_push", allow, push(true)),
+				"worktree_push":     alias("worktree_push", allow, push(false)),
+				"pr_status":         alias("pr_status", allow, pr(map[string]any{"head-sha": "HEAD"})),
+				"pr_logs":           alias("pr_logs", allow, pr(nil)),
+				"pr_resolve-thread": alias("pr_resolve-thread", allow, pr(nil)),
+				"pr_merge":          alias("pr_merge", ask, pr(map[string]any{"head-sha": "HEAD", "auto": false})),
+				"pr_auto_merge":     alias("pr_merge", allow, pr(map[string]any{"auto": true, "method": "squash"})),
+				"pr_close":          alias("pr_close", ask, pr(nil)),
+				"pr_reopen":         alias("pr_reopen", ask, pr(nil)),
+				"worktree_rebase-start": alias("worktree_rebase-start", allow, map[string]any{
+					"id": worktree, "branch": branch, "strategy": "rebase", "rebase-merges": false, "no-ff": false,
+				}),
+				"worktree_rebase-continue": alias("worktree_rebase-continue", allow, id),
+				"worktree_rebase-check":    alias("worktree_rebase-check", allow, id),
+				"worktree_rebase-finish":   alias("worktree_rebase-finish", allow, id),
 			},
 		}))
 	})
@@ -174,6 +188,33 @@ var _ = Describe("ship.prompt", func() {
 		Expect(props["branch"]).To(HaveKeyWithValue("x-clicky-lookup", HaveKeyWithValue("url", "/api/v1/branch")))
 		Expect(props["land"]).To(HaveKeyWithValue("enum", []any{"auto", "none", "rebase", "squash", "merge"}))
 		Expect(props["intent"]).To(HaveKeyWithValue("format", "textarea"))
+	})
+
+	It("renders through the host sources with the host's gavelExecutable and the schema defaults", func(ctx SpecContext) {
+		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir())
+		executable, err := os.Executable()
+		Expect(err).NotTo(HaveOccurred())
+		sources, err := library.HostSources(nil)
+		Expect(err).NotTo(HaveOccurred())
+		promptCtx, err := captaincli.PromptContext(captaincli.ContextWithPromptSources(ctx, sources), GinkgoT().TempDir())
+		Expect(err).NotTo(HaveOccurred())
+		vars, err := json.Marshal(map[string]any{"worktree": worktree, "branch": branch})
+		Expect(err).NotTo(HaveOccurred())
+		rendered, err := captaincli.RenderPrompt(promptCtx, captaincli.PromptInvocation{
+			Reference: "ship",
+			Options:   captaincli.AIPromptOptions{Spec: &api.Spec{Name: "agent:claude-sonnet-5"}, Vars: string(vars)},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		spec := rendered.Input
+		Expect(spec.Variables).To(SatisfyAll(
+			HaveKeyWithValue("gavelExecutable", executable), HaveKeyWithValue("land", "auto"), HaveKeyWithValue("mergeMethod", "rebase")))
+		Expect(spec.Workflow.Verify.Commands).To(ContainElement(
+			promptlib.ShellQuote(executable) + " pr status --head-sha HEAD --follow --fail-fast --whole-pr --logs --tail-logs 40"))
+		tools := spec.MCP["gavel"].Tools
+		Expect(tools["pr_auto_merge"].Set).To(HaveKeyWithValue("method", "rebase"))
+		Expect(tools["pr_open"].Set).To(HaveKeyWithValue("target", ""), "an empty base leaves the PR on origin's default branch")
+		Expect(spec.Prompt.User).To(ContainSubstring("auto-merge with `rebase`"))
 	})
 
 	DescribeTable("selects the landing instructions from land",

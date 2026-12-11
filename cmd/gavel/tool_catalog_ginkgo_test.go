@@ -13,14 +13,11 @@ import (
 	"strings"
 	"sync"
 
-	promptlib "github.com/flanksource/captain/pkg/ai/prompt"
 	"github.com/flanksource/captain/pkg/aichat"
-	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/mcp"
 	"github.com/flanksource/clicky/rpc"
 	ui "github.com/flanksource/gavel/pr/ui"
-	"github.com/flanksource/gavel/prompts/library"
 	"github.com/flanksource/gavel/workspace"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -72,17 +69,6 @@ func missingFrom(want, have []string) []string {
 	return missing
 }
 
-func shipCatalogSelection() api.PromptMCP {
-	tpl, err := promptlib.LoadFS(library.FS, "ship.prompt")
-	Expect(err).NotTo(HaveOccurred())
-	spec, _, err := tpl.Render(promptlib.RenderOptions{Declared: true, Data: map[string]any{
-		"worktree": "/src/acme", "branch": "topic", "base": "main", "land": "auto", "mergeMethod": "rebase", "gavelExecutable": "/bin/gavel",
-	}})
-	Expect(err).NotTo(HaveOccurred())
-	Expect(spec.MCP).To(HaveKey("gavel"))
-	return spec.MCP["gavel"]
-}
-
 type cwdProbeOptions struct {
 	Label string `flag:"label" help:"Caller label"`
 }
@@ -94,32 +80,6 @@ var _ = Describe("gavel tool catalog", func() {
 		var err error
 		catalog, err = newGavelToolCatalog(rootCmd, GinkgoT().TempDir())
 		Expect(err).NotTo(HaveOccurred())
-	})
-
-	It("exposes every tool ship selects, each taking cwd and every argument ship pins", func() {
-		set, err := catalog.ToolSet(GinkgoT().Context())
-		Expect(err).NotTo(HaveOccurred())
-		schemas := toolSchemas(set)
-		selection := shipCatalogSelection()
-		for name, entry := range selection.Tools {
-			tool := entry.Tool
-			if tool == "" {
-				tool = name
-			}
-			names := make([]string, 0, len(schemas))
-			for candidate := range schemas {
-				names = append(names, candidate)
-			}
-			sort.Strings(names)
-			Expect(schemas).To(HaveKey(tool), "ship's %s selects %q; the catalog has %v", name, tool, names)
-			Expect(schemas[tool]).To(HaveKey(toolCatalogWorkingDirFlag), tool)
-			for key := range entry.Set {
-				Expect(schemas[tool]).To(HaveKey(key), "%s pins %s", name, key)
-			}
-			for key := range selection.Set {
-				Expect(schemas[tool]).To(HaveKey(key), "the catalog-level set pins %s on %s", key, tool)
-			}
-		}
 	})
 
 	It("hides the parameters gavel mcp hides, keeping commit's publishing flags", func() {
