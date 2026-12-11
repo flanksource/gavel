@@ -79,6 +79,42 @@ steps:
 		Expect(results[1].Status).To(Equal(task.StatusPASS), results[1].Error+results[1].CELTrace)
 	})
 
+	It("applies the transform to rows retained when the command fails", func() {
+		dir := recordsDir()
+		writeFile(filepath.Join(dir, ".profiles", "bad-transform.yaml"), `
+profile: bad-transform
+provider:
+  type: exec
+  options:
+    command: sh
+    format: ndjson
+    args:
+      - -c
+      - |
+        printf '%s\n' '{"id":"accepted"}'
+        exit 3
+`)
+		results := runFixture(dir, `
+kind: Fixture
+steps:
+  - id: emit
+    kind: query
+    query: {profile: bad-transform}
+    records: {threshold: 0}
+    transform: "{'id': row.id + '!'}"
+    continueOnError: true
+  - id: check
+    kind: query
+    connection: records
+    query: SELECT 1 AS n
+    cel: emit.rowCount == 1 && emit.rows[0].id == 'accepted!'
+`, fixtures.RunOptions{})
+		Expect(results).To(HaveLen(2))
+		Expect(results[0].Status).To(Equal(task.StatusERR), results[0].Error)
+		Expect(results[0].Error).To(ContainSubstring("exit code 3"))
+		Expect(results[1].Status).To(Equal(task.StatusPASS), results[1].Error+results[1].CELTrace)
+	})
+
 	It("refuses an exec profile when the host opts out with -P query.exec.enabled=false", func() {
 		properties.Set(cdbexec.EnabledProperty, "false")
 		DeferCleanup(properties.Set, cdbexec.EnabledProperty, "true")

@@ -2,17 +2,21 @@ package fixtures
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"maps"
 
 	"github.com/flanksource/gavel/fixtures/records"
 )
 
-// NextRecording identifies one execution or observation of a typed step.
-func (s *StepContext) NextRecording(kind string) (records.SinkOptions, error) {
+// NextRecording identifies one execution or observation of the typed step
+// named id, which must be non-empty so two steps never share a recording.
+func (s *StepContext) NextRecording(kind, id string) (records.SinkOptions, error) {
+	if id == "" {
+		return records.SinkOptions{}, errors.New("a recorded step needs an id or a name to key its recording")
+	}
 	shared := kind != ""
 	if !shared {
-		id := s.Spec.ID
 		if s.Iteration != nil {
 			digest := sha256.Sum256([]byte(id))
 			id = fmt.Sprintf("foreach_%x_%d", digest[:12], s.Iteration.Index)
@@ -24,7 +28,7 @@ func (s *StepContext) NextRecording(kind string) (records.SinkOptions, error) {
 		}
 	}
 	s.recordingAttempt++
-	execution := "step/" + s.Spec.ID
+	execution := "step/" + id
 	if s.Iteration != nil {
 		execution = fmt.Sprintf("foreach/%d/%s", s.Iteration.Index, execution)
 	}

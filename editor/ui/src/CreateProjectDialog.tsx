@@ -15,10 +15,13 @@ export function CreateProjectDialog({
   onCreate: (project: ProjectInput) => Promise<void>;
   onClose: () => void;
 }) {
-  const [project, setProject] = useState<ProjectInput>(missing.suggestion);
+  const { name: suggestedName, dir: suggestedDir } = missing.suggestion;
+  const [project, setProject] = useState<ProjectInput>({ name: suggestedName, dir: suggestedDir });
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
-  useEffect(() => setProject(missing.suggestion), [missing.suggestion.name, missing.suggestion.dir]);
+  useEffect(() => {
+    setProject({ name: suggestedName, dir: suggestedDir });
+  }, [suggestedName, suggestedDir]);
 
   const create = async () => {
     setSaving(true);
