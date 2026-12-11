@@ -1,6 +1,6 @@
-// Tests gavel pr status on Azure DevOps: the PR URL and repository forms it accepts, the flags it
-// refuses, and the author, comments and reviewer votes it shows, read through commons-db.
-package main
+// Tests pr status on Azure DevOps: the author, comments and reviewer votes it shows, read through
+// commons-db, and the GitHub-only options it refuses.
+package entity
 
 import (
 	"encoding/json"
@@ -14,24 +14,29 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("Azure PR status targets", func() {
-	DescribeTable("accepts hosted PR URLs and repository URLs", func(args []string, repo string) {
-		target, err := parseStatusTarget(args)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(target).To(Equal(statusTarget{Repo: repo, PR: 27}))
-	}, Entry("modern", []string{"https://dev.azure.com/acme/product/_git/service/pullrequest/27"}, "https://dev.azure.com/acme/product/_git/service"),
-		Entry("legacy", []string{"https://acme.visualstudio.com/product/_git/service/pullrequest/27"}, "https://dev.azure.com/acme/product/_git/service"),
-		Entry("repo and number", []string{"https://dev.azure.com/acme/product/_git/service", "27"}, "https://dev.azure.com/acme/product/_git/service"))
-	It("rejects unsupported Azure flags before requesting credentials", func() {
-		_, err := runPRStatus(GinkgoT().Context(), PRStatusOptions{Args: []string{"https://dev.azure.com/acme/product/_git/service/pullrequest/27"}, AIFix: true})
-		Expect(err).To(MatchError(ContainSubstring("--ai-fix is not supported")))
-	})
-	It("routes a GitLab merge request through its connection, refusing GitHub-only flags", func() {
-		GinkgoT().Setenv("GITLAB_TOKEN", "glpat-env")
-		_, err := runPRStatus(GinkgoT().Context(), PRStatusOptions{Args: []string{"https://gitlab.com/acme/platform/api/-/merge_requests/12"}, AIFix: true})
-		Expect(err).To(MatchError("--ai-fix is not supported in GitLab"))
-	})
-})
+const azurePR = "https://dev.azure.com/acme/product/_git/service/pullrequest/27"
+
+// azureTestTransport sends every request to the test server, keeping its path.
+type azureTestTransport struct {
+	server    *url.URL
+	transport http.RoundTripper
+}
+
+func (t azureTestTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	clone := request.Clone(request.Context())
+	endpoint := *request.URL
+	endpoint.Scheme, endpoint.Host = t.server.Scheme, t.server.Host
+	clone.URL = &endpoint
+	return t.transport.RoundTrip(clone)
+}
+
+// Unwrap and Rewrap let a client that configures the transport underneath (TLS for a connection)
+// do so and keep the redirect to the test server around it.
+func (t azureTestTransport) Unwrap() http.RoundTripper { return t.transport }
+
+func (t azureTestTransport) Rewrap(inner http.RoundTripper) http.RoundTripper {
+	return azureTestTransport{server: t.server, transport: inner}
+}
 
 var _ = Describe("Azure PR status output", func() {
 	BeforeEach(func() {
@@ -68,18 +73,20 @@ var _ = Describe("Azure PR status output", func() {
 		original := http.DefaultTransport
 		http.DefaultTransport = azureTestTransport{server: endpoint, transport: original}
 		DeferCleanup(func() { http.DefaultTransport = original })
-		previous := exitCode
-		DeferCleanup(func() { exitCode = previous })
 		GinkgoT().Setenv("AZURE_DEVOPS_EXT_PAT", "fixture-pat")
 	})
 
 	status := func() *prwatch.PRWatchResult {
-		value, err := runPRStatus(GinkgoT().Context(), PRStatusOptions{Args: []string{"https://dev.azure.com/acme/product/_git/service/pullrequest/27"}, Interval: "1s"})
+		value, err := watch(GinkgoT().Context(), azurePR, StatusOptions{})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(value).To(BeAssignableToTypeOf(&prwatch.PRWatchResult{}))
-		Expect(exitCode).To(BeZero())
-		return value.(*prwatch.PRWatchResult)
+		Expect(value.Failure()).NotTo(HaveOccurred())
+		return value.PRWatchResult
 	}
+
+	It("refuses GitHub-only --rules before reading the PR", func() {
+		_, err := watch(GinkgoT().Context(), azurePR, StatusOptions{Rules: true})
+		Expect(err).To(MatchError(ContainSubstring("--rules is only supported for GitHub PRs")))
+	})
 
 	It("shows the PR author and attributes discussion comments and replies by default", func() {
 		result := status()

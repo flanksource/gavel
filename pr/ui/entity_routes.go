@@ -13,6 +13,7 @@ import (
 	"github.com/flanksource/gavel/comments"
 	commentapi "github.com/flanksource/gavel/comments/clicky"
 	"github.com/flanksource/gavel/internal/database"
+	prentity "github.com/flanksource/gavel/pr/entity"
 	"github.com/spf13/cobra"
 )
 
@@ -28,11 +29,12 @@ var registerEntities = sync.OnceValue(func() error {
 	}
 	registerProjectEntity()
 	captaincli.RegisterPromptEntity()
+	prentity.Register(prentity.Deps{})
 	return nil
 })
 
-// RegisterEntities declares the comments, comment-lint, todo, project and
-// prompt entities. The process generates them into its one command tree
+// RegisterEntities declares the comments, comment-lint, todo, project, prompt and
+// pr entities. The process generates them into its one command tree
 // (clicky.GenerateCLI) after calling it, and hands that tree to SetEntityRoot.
 func RegisterEntities() error {
 	return registerEntities()

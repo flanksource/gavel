@@ -45,7 +45,7 @@ permissions:
     Bash(cd:*): allow
     Bash(gavel pr list:*): allow
     Bash(gavel pr status:*): allow
-    Bash(gavel pr status --ai-fix:*): deny
+    Bash(gavel pr ai-fix:*): deny
     Bash(gavel pr close:*): deny
     Bash(gh:*): deny
     Bash(git fetch:*): deny
@@ -130,7 +130,7 @@ Do not fetch. Remote-tracking refs may be out of date; when a verdict depends on
 - Worktrees: `git worktree list --porcelain`, then `cd <path> && git status --porcelain` for each to find uncommitted work.
 - Branches: `git for-each-ref --format='%(refname:short) %(upstream:short) %(upstream:track) %(committerdate:iso8601)' refs/heads refs/remotes/<remote>`.
 - Ahead/behind: `git rev-list --left-right --count <base>...<branch>` (left = behind, right = ahead).
-- Pull requests: `gavel pr list --any --state all --since 365d --status --format json` (the default `--since 7d` would hide the stale PRs this audit is looking for), then `gavel pr status <number>` for a PR whose mergeability, checks or reviews you need in detail. Never pass `--ai-fix`, and never use `gh`.
+- Pull requests: `gavel pr list --any --state all --since 365d --status --format json` (the default `--since 7d` would hide the stale PRs this audit is looking for), then `gavel pr status <number>` for a PR whose mergeability, checks or reviews you need in detail. Never run `gavel pr ai-fix`, and never use `gh`.
 
 ## 2. Classify each item
 

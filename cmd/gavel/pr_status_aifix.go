@@ -46,7 +46,7 @@ import (
 // moves every turn into a fresh worktree at the PR head. A PR that conflicts
 // with its base has that merge started in the run's tree before the first turn,
 // so the agent resolves markers rather than deciding how to merge.
-func runPRStatusAIFix(ctx context.Context, opts PRStatusOptions, ghOpts github.Options, result *prwatch.PRWatchResult) error {
+func runPRStatusAIFix(ctx context.Context, opts PRFixOptions, ghOpts github.Options, result *prwatch.PRWatchResult) error {
 	if result == nil || result.PR == nil {
 		return fmt.Errorf("no PR result available")
 	}
@@ -73,7 +73,7 @@ func runPRStatusAIFix(ctx context.Context, opts PRStatusOptions, ghOpts github.O
 	}
 	layerOpts := prFixLayerOptions{
 		Resolve:    prfix.ResolveOptions{Base: gavelCfg.AI, Prompt: gavelCfg.PR.Fix, Dir: workDir, PR: prContextOf(result, statusText)},
-		Iterations: opts.AIFixMaxIters,
+		Iterations: opts.MaxIterations,
 	}
 	if opts.Worktree {
 		if err := github.EnsurePRCommits(github.Options{WorkDir: repoRoot, Repo: ghOpts.Repo, Token: ghOpts.Token}, result.PR); err != nil {
@@ -102,7 +102,7 @@ func runPRStatusAIFix(ctx context.Context, opts PRStatusOptions, ghOpts github.O
 	}
 	aiCfg, req := resolved.Config, resolved.Request
 	if req.Workflow == nil || req.Workflow.Verify == nil || len(req.Workflow.Verify.Commands) == 0 {
-		return fmt.Errorf("resolved pr.fix prompt declares no workflow.verify.commands: --ai-fix has no definition of done")
+		return fmt.Errorf("resolved pr.fix prompt declares no workflow.verify.commands: pr ai-fix has no definition of done")
 	}
 
 	p, err := captainai.NewProvider(aiCfg)
@@ -207,7 +207,7 @@ func prFixHooks(ctx context.Context, run prFixRun) ([]any, error) {
 
 type prFixLayerOptions struct {
 	Resolve prfix.ResolveOptions
-	// Iterations is --ai-fix-max-iterations; 0 keeps the prompt's cap.
+	// Iterations is --max-iterations; 0 keeps the prompt's cap.
 	Iterations int
 	// Setup is --worktree's isolation, layered over whatever the prompt declares.
 	Setup *shell.Setup
@@ -231,7 +231,7 @@ func prFixLayers(options prFixLayerOptions) ([]api.SpecLayer, error) {
 	if err := applyMaxIterations(&composed.Spec, options.Iterations); err != nil {
 		return nil, err
 	}
-	return append(layers, api.RequestSpecLayer("--ai-fix-max-iterations", api.Spec{Workflow: &api.Workflow{Verify: &api.Verify{MaxIterations: options.Iterations}}})), nil
+	return append(layers, api.RequestSpecLayer("--max-iterations", api.Spec{Workflow: &api.Workflow{Verify: &api.Verify{MaxIterations: options.Iterations}}})), nil
 }
 
 type prFixWorktree struct {
@@ -327,7 +327,7 @@ func prConflicts(result *prwatch.PRWatchResult) *github.MergeConflictReport {
 	return result.Conflicts
 }
 
-// applyMaxIterations lets --ai-fix-max-iterations have the last word on the
+// applyMaxIterations lets --max-iterations have the last word on the
 // verify loop's cap; 0 keeps whatever the prompt or .gavel.yaml declared. A spec
 // with no verify section cannot honour the flag at all, so that is an error
 // rather than a silently ignored flag.
@@ -336,7 +336,7 @@ func applyMaxIterations(spec *api.Spec, iterations int) error {
 		return nil
 	}
 	if spec.Workflow == nil || spec.Workflow.Verify == nil {
-		return fmt.Errorf("--ai-fix-max-iterations set but the resolved pr.fix prompt declares no workflow.verify")
+		return fmt.Errorf("--max-iterations set but the resolved pr.fix prompt declares no workflow.verify")
 	}
 	spec.Workflow.Verify.MaxIterations = iterations
 	return nil

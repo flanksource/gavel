@@ -175,7 +175,7 @@ func prSchema() map[string]any {
 			"content": promptSpecSchema(prompts.PRContent,
 				"AI spec for generating the PR title, body, and branch name."),
 			"fix": promptSpecSchema(prompts.PRFix,
-				"AI spec for `gavel pr status --ai-fix`: the agent that repairs failing checks and "+
+				"AI spec for `gavel pr ai-fix`: the agent that repairs failing checks and "+
 					"unresolved review comments. Its workflow.verify.commands are the loop's definition of "+
 					"done (re-polling `gavel pr status`) and workflow.commits the per-turn commit policy."),
 			"base": stringProp(

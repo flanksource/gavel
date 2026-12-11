@@ -14,11 +14,17 @@ import (
 // batch with a result rather than an error (see bulk.Result), which over HTTP
 // is a 200 carrying per-item errors; at a terminal or in a script it must be a
 // non-zero exit, or `gavel todo check` would pass a TODO that failed.
+//
+// A result that reports its own failure, like a PR status that is not green,
+// fails the command the same way: `gavel pr status` is a verification gate.
 func failOnBulkFailures() {
 	render := entity.RenderResult
 	entity.RenderResult = func(ctx context.Context, result any) error {
 		if err := render(ctx, result); err != nil {
 			return err
+		}
+		if failing, ok := result.(interface{ Failure() error }); ok {
+			return failing.Failure()
 		}
 		return bulkFailure(result)
 	}

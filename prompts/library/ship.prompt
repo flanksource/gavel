@@ -162,7 +162,7 @@ mcp:
         permission: allow
         description: Read the PR's CI checks, reviews and review threads (with their native threadIds), pinned to the local HEAD. follow waits until the checks settle; fail-fast returns at the first definitive failure.
       pr_logs: allow
-      pr_resolve: allow
+      pr_resolve-thread: allow
       pr_merge:
         tool: pr_merge
         set: {head-sha: HEAD}
@@ -212,7 +212,7 @@ What this change is for, in the caller's words — use it for the commit message
 {{{intent}}}
 
 {{/if}}
-Work in this order. The gavel tools (`status`, `test`, `lint`, `commit`, `pr_open`, `push`, `git_rebase_start`, `pr_status`, `pr_logs`, `pr_resolve`, …) are the only way to commit, push, rebase or touch the PR.
+Work in this order. The gavel tools (`status`, `test`, `lint`, `commit`, `pr_open`, `push`, `git_rebase_start`, `pr_status`, `pr_logs`, `pr_resolve-thread`, …) are the only way to commit, push, rebase or touch the PR.
 
 1. **Orient.** Call `status`. If the branch already has a PR, call `pr_status` too.
 2. **Get it green locally.** Run `make build` when the project has one, then `test` and `lint`. Fix root causes. Never silence a check: no skipped tests, no relaxed assertions, no `.gavel.yaml` or other suppression entries.
@@ -223,7 +223,7 @@ Work in this order. The gavel tools (`status`, `test`, `lint`, `commit`, `pr_ope
 4. **Drive the PR to green.** Loop until it is:
    - `pr_status` with `follow` and `fail-fast`. For each failed job, call `pr_logs` and Read (or Grep) the log file it names for anything beyond the tail.
    - Fix the cause, then `commit` and `push`.
-   - Address each actionable review thread, then `pr_resolve` with the PR number and its `threadId` as `thread`.
+   - Address each actionable review thread, then `pr_resolve-thread` with the PR number and its `threadId` as `thread`.
    - When the PR conflicts with the base, fetch the base (`git fetch --no-tags origin <base>`; with no base, `git symbolic-ref --short refs/remotes/origin/HEAD` names it) and call `git_rebase_start` with `target` `refs/remotes/origin/<base>` and `expected-head` from `git rev-parse HEAD`. Resolve every conflict it stops on, `git add` the files, then `git_rebase_continue` with the operation id, and `git_rebase_finish` once it completes. Then `push`: it force-pushes under the lease. Never merge the base into the branch.
 5. **Land.**
 {{#equal land "auto"}}

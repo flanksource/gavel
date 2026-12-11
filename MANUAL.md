@@ -970,17 +970,17 @@ registered a freshly pushed commit's checks — returned exit 0 immediately.
 When stderr is not a terminal, each poll prints a one-line heartbeat rather than repainting
 the whole status table; the full report is still printed once, at the end.
 
-#### Fixing a PR with `--ai-fix`
+#### Fixing a PR with `pr ai-fix`
 
-`--ai-fix` hands the status snapshot to an agent through the `pr.fix` prompt. The agent edits files, gavel commits and pushes each turn to the PR's head branch, and the prompt's `workflow.verify.commands` re-poll `gavel pr status <url>` until the PR is green or `--ai-fix-max-iterations` runs out.
+`gavel pr ai-fix [<pr>]` hands the PR's status to an agent through the `pr.fix` prompt. The agent edits files, gavel commits and pushes each turn to the PR's head branch, and the prompt's `workflow.verify.commands` re-poll `gavel pr status <url>` until the PR is green or `--max-iterations` runs out.
 
 A PR that conflicts with its base is merged first. Before the first turn, gavel starts `git merge --no-commit` of the base commit GitHub merges against and leaves the conflicted paths in the tree. The prompt opens with a **Merge conflicts** section listing those paths. The agent resolves the markers and `git add`s each file, and gavel concludes the merge commit and pushes it. Until nothing is left conflicted, two cheap git checks run ahead of the CI poll, so an unresolved file is fed back to the agent by name.
 
 Without `--worktree` the fix runs in your checkout, which must be clean and contain the PR head. `--worktree` moves the run into a fresh git worktree branched from the PR head under the user cache directory (`…/gavel/worktrees/<repo>/pr-<n>-<ts>`), so your branch and uncommitted work are never touched. The worktree is removed when the run ends. It is ordinary captain `setup:` isolation, so the same block can be declared under `pr.fix` in `.gavel.yaml` instead.
 
 ```bash
-gavel pr status 42 --ai-fix              # fix in the current checkout
-gavel pr status 42 --ai-fix --worktree   # fix in an isolated worktree at the PR head
+gavel pr ai-fix 42              # fix in the current checkout
+gavel pr ai-fix 42 --worktree   # fix in an isolated worktree at the PR head
 ```
 
 ### `gavel pr list`

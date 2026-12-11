@@ -1,6 +1,6 @@
-// Tests gavel pr status inside a sandbox job: with no GitHub credentials there, the PR's status
+// Tests pr status inside a sandbox job: with no GitHub credentials there, the PR's status
 // comes from serve's run API, as a job's verification reads it.
-package main
+package entity
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/flanksource/gavel/pr/model"
-	"github.com/flanksource/gavel/prwatch"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -32,10 +31,8 @@ func TestPRStatusInsideASandboxJobAsksServe(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Chdir(t.TempDir())
 
-	result, err := runPRStatus(context.Background(), PRStatusOptions{Args: []string{"https://github.com/acme/app/pull/7"}, Interval: "1s", TailLogs: 100})
+	watched, err := watch(context.Background(), "https://github.com/acme/app/pull/7", StatusOptions{TailLogs: 100})
 	require.NoError(t, err)
-	watched, ok := result.(*prwatch.PRWatchResult)
-	require.True(t, ok, "%T", result)
 	assert.Equal(t, "Fix the build", watched.PR.Title)
 	assert.Equal(t, 1, asked)
 }

@@ -28,6 +28,7 @@ import (
 	"github.com/flanksource/gavel/tenant"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/verify"
+	"github.com/spf13/cobra"
 )
 
 type PRListOptions struct {
@@ -588,5 +589,8 @@ func filterByBot(items github.PRSearchResults, botsOnly bool) github.PRSearchRes
 }
 
 func init() {
-	clicky.AddNamedCommand("list", prCmd, PRListOptions{}, runPRList)
+	clicky.RegisterSubCommandFn("pr", func(pr *cobra.Command) {
+		replaceEntityList(pr)
+		clicky.AddNamedCommand("list", pr, PRListOptions{}, runPRList)
+	}, clicky.SubCommandOptions{Plain: true})
 }

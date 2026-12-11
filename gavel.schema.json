@@ -4309,7 +4309,7 @@
         },
         "fix": {
           "additionalProperties": false,
-          "description": "AI spec for `gavel pr status --ai-fix`: the agent that repairs failing checks and unresolved review comments. Its workflow.verify.commands are the loop's definition of done (re-polling `gavel pr status`) and workflow.commits the per-turn commit policy.",
+          "description": "AI spec for `gavel pr ai-fix`: the agent that repairs failing checks and unresolved review comments. Its workflow.verify.commands are the loop's definition of done (re-polling `gavel pr status`) and workflow.commits the per-turn commit policy.",
           "properties": {
             "budget": {
               "additionalProperties": false,

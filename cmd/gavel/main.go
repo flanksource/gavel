@@ -227,7 +227,7 @@ func gavelMCPExcludedCommands() []string {
 		// entity's own operations are tools, permissioned by their hints; the
 		// plain commands under it that run an agent in the foreground or merge
 		// branches are not.
-		"^todo plan ", "^todo land$",
+		"^todo plan ", "^todo land$", "^pr ai-fix$",
 		"^bench$", "^bench ",
 		"^git amend-commits$",
 		"^git analyze$",

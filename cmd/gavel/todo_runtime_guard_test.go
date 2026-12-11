@@ -5,7 +5,14 @@ import (
 )
 
 func TestLegacyFileBackedTODOSyncCLISurfacesAreRemoved(t *testing.T) {
-	for _, command := range prCmd.Commands() {
+	if err := mountEntityTree(); err != nil {
+		t.Fatal(err)
+	}
+	pr, _, err := rootCmd.Find([]string{"pr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range pr.Commands() {
 		if command.Name() == "fix" {
 			t.Fatal("retired gavel pr fix command is still registered")
 		}

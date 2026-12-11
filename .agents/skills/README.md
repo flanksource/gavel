@@ -128,7 +128,7 @@ Reach for `gavel` instead of raw `gh`/`git` for PR, CI, and commit work:
 - **PR + CI status** — `gavel pr status [--logs] [--follow]` replaces `gh pr view` / `gh run view` / `gh run list`
 - **Open a PR** — `gavel commit -p` or `gavel pr create <SHA>` (AI-generated title/body/branch)
 - **Commit** — `gavel commit` (session-scoped, conventional message, hooks); `-i` tree picker, `-A` split by directory, `--fixup`
-- **CI → fixes** — `gavel pr status --ai-fix`
+- **CI → fixes** — `gavel pr ai-fix`
 
 ```bash
 gavel pr status --logs

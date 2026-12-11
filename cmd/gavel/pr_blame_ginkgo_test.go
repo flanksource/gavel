@@ -88,7 +88,7 @@ var _ = Describe("gavel pr blame", func() {
 	})
 
 	It("resolves PR references and combines GitHub identities with ownership without touching local edits", func() {
-		for _, args := range [][]string{nil, {"7"}, {"acme/widgets", "7"}, {"acme/widgets#7"}, {"https://github.com/acme/widgets/pull/7"}} {
+		for _, args := range [][]string{nil, {"7"}, {"acme/widgets#7"}, {"https://github.com/acme/widgets/pull/7"}} {
 			value, err := runPRBlame(PRBlameOptions{Args: args, Limit: 5, HistoryLimit: 100})
 			Expect(err).NotTo(HaveOccurred())
 			result := value.(*blame.Recommendations)

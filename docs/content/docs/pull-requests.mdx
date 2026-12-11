@@ -9,6 +9,8 @@ order: 20
 
 Use `pr status` to inspect or follow GitHub Actions state for a pull request. It can resolve the current branch's PR automatically, fall back to the most recent PR, and optionally fetch failed job logs.
 
+`pr` is a gavel entity: `status`, `logs`, `merge`, `close`, `reopen`, `resolve-thread`, `approve` and `update-branch` are the same operations on the CLI, over `/api/v1/pr`, and as the `pr_status`, `pr_logs`, `pr_merge`, … MCP and chat tools; `gavel pr` lists PRs and `gavel pr get <pr>` returns one PR's status snapshot. Name a PR by its number (`--repo` for another repository), `owner/repo#n`, or its URL. Without one, an action acts on the PR of the branch checked out in `--worktree`, an absolute path of a registered project's checkout or one of its worktrees; any other path is refused. Only the CLI falls back to the directory it runs in, so an API or tool call always names its PR or worktree.
+
 The GitHub linter supplies CodeQL findings for this PR beneath its CodeQL result check, including every file, line, title, and message. Findings from a required failing CodeQL check are lint errors; otherwise they are warnings. Another failing check never changes their severity. All annotation pages are fetched without requiring `--logs` or Gavel artifacts. `--json` includes findings in each check's `lint` field; retrieval failures appear in `lintError`. `--actions` scopes findings and errors with their check. PR status exit codes still reflect all failed checks, including optional ones. This invocation never audits other PRs, Dependabot, default-branch alerts, or PR health rules.
 
 ### Repository GitHub lint
@@ -124,24 +126,28 @@ registered a freshly pushed commit's checks — returned exit 0 immediately.
 When stderr is not a terminal, each poll prints a one-line heartbeat rather than repainting
 the whole status table; the full report is still printed once, at the end.
 
-#### Fixing a PR with `--ai-fix`
+#### Fixing a PR with `pr ai-fix`
 
-`--ai-fix` hands the status snapshot to an agent through the `pr.fix` prompt. The agent edits files, gavel commits and pushes each turn to the PR's head branch, and the prompt's `workflow.verify.commands` re-poll `gavel pr status <url>` until the PR is green or `--ai-fix-max-iterations` runs out.
+`gavel pr ai-fix [<pr>]` shows the PR's status, then hands it to an agent through the `pr.fix` prompt. The agent edits files, gavel commits and pushes each turn to the PR's head branch, and the prompt's `workflow.verify.commands` re-poll `gavel pr status <url>` until the PR is green or `--max-iterations` runs out. It is GitHub-only and a CLI command, never an API operation or an agent's tool.
 
 A PR that conflicts with its base is rebased first — never merged. Before the first turn, gavel starts `git rebase` onto the base commit GitHub merges against, which stops on the first conflicting commit. The prompt opens with a **Merge conflicts** section listing the paths GitHub's merge conflicts on. The agent resolves each stop, `git add`s the files and runs `git rebase --continue` until the rebase finishes; gavel commits nothing while a rebase is in progress. Once it has finished, gavel force-pushes the rebased branch with a lease on the head the run started from, so a push someone made in the meantime fails the run instead of being overwritten. Until then, cheap git checks run ahead of the CI poll: no rebase still in progress, the base an ancestor of the new head, no merge commits on the branch, and no conflict markers left — so an unresolved stop is fed back to the agent by name.
 
 Without `--worktree` the fix runs in your checkout, which must be clean and contain the PR head. `--worktree` moves the run into a fresh git worktree branched from the PR head under the user cache directory (`…/gavel/worktrees/<repo>/pr-<n>-<ts>`), so your branch and uncommitted work are never touched. The worktree is removed when the run ends. It is ordinary captain `setup:` isolation, so the same block can be declared under `pr.fix` in `.gavel.yaml` instead.
 
 ```bash
-gavel pr status 42 --ai-fix              # fix in the current checkout
-gavel pr status 42 --ai-fix --worktree   # fix in an isolated worktree at the PR head
+gavel pr ai-fix 42              # fix in the current checkout
+gavel pr ai-fix 42 --worktree   # fix in an isolated worktree at the PR head
 ```
 
 ### Status options
 
 | Flag | Description |
 |------|-------------|
-| `-R` / `--repo` | GitHub repository (`owner/repo`) |
+| `-R` / `--repo` | GitHub `owner/repo` or hosted Azure DevOps repository URL a bare PR number belongs to |
+| `--worktree` | With no PR, the PR of the branch this registered checkout or worktree has checked out |
+| `--head-sha` | Require this PR or workflow head SHA (`HEAD` resolves in the worktree or the CLI's checkout) |
+| `--whole-pr` | Require every check and actionable review thread to be green |
+| `--rules` | Include the base branch's effective GitHub rulesets (GitHub only) |
 | `--follow` | Keep watching until the dimensions you filtered on settle (see below) |
 | `--fail-fast` | With `--follow`, return at the first definitive failure instead of waiting for the rest |
 | `--interval` | Poll interval (default: `30s`) |
@@ -244,7 +250,7 @@ gavel pr status https://github.com/acme/widgets/actions/runs/123 --follow
 
 A job URL selects only that job, including a job from an earlier run attempt. Other jobs do not delay its completion or change its exit status. A run URL selects every job in the run. `--logs` includes failed, timed out, and cancelled job logs; `--follow` waits for the selected target to finish. Failures and cancellations return a nonzero exit code.
 
-Use `--head-sha HEAD` to require the workflow's source commit to match the local checkout. PR-only options `--whole-pr`, `--comments`, `--ai-fix`, `--worktree`, and `--rules` require a PR target.
+Use `--head-sha HEAD` to require the workflow's source commit to match the local checkout. PR-only options `--whole-pr`, `--comments` and `--rules` require a PR target.
 
 For a GitHub PR whose merge state is blocked, use `gavel pr status 123 --rules --json` to include effective branch rulesets. JSON status also includes auto-merge state and legacy branch protection requirements when configured. Inspect these requirements alongside checks and review threads before merging.
 
@@ -263,7 +269,7 @@ Without repository arguments, `--ci` lists default-branch status across the sele
 After addressing a review finding, obtain its native `threadId` from `gavel pr status 123 --json`, then resolve it on that explicit PR:
 
 ```bash
-gavel pr resolve 123 --thread PRRT_example --repo acme/widgets
+gavel pr resolve-thread 123 --thread PRRT_example --repo acme/widgets
 ```
 
 Gavel checks that the thread belongs to the selected PR and that the current viewer can resolve it before sending the mutation. An already resolved thread succeeds without another mutation.
@@ -295,10 +301,12 @@ gavel pr merge 123 --head-sha HEAD          # only if the PR head is the local c
 gavel pr merge 123 --auto --method squash   # enable auto-merge, or change its method
 gavel pr close 123 -c "superseded by #130"
 gavel pr reopen 123 -c "picking this back up"
+gavel pr approve 123 --body "Looks good"
+gavel pr update-branch 123 --head-sha HEAD   # rebase the branch onto its base on GitHub
 ```
 
-Every command fetches the PR first, so a PR in the wrong state fails before anything is sent: `merge` refuses merged and closed PRs, `close` refuses merged and closed PRs, and `reopen` refuses merged and open PRs.
+Every command reads the PR first, so a PR in the wrong state fails before anything is sent: `merge` refuses merged and closed PRs, `close` refuses merged and closed PRs, and `reopen` refuses merged and open PRs.
 
 `pr merge` uses the same merge path as the PR dashboard. `--method` is `rebase`, `squash` or `merge`; `--title` and `--body` set the squash or merge commit message. `--head-sha` makes GitHub refuse the merge if the branch moved after you verified it. `--auto` enables auto-merge so the PR lands once required checks and reviews pass; on a PR that already has auto-merge it updates the method. When GitHub cannot rebase the branch (it holds merge commits, or a commit conflicts), the error says to retry with `--method squash` or `--method merge`. On Azure DevOps, `--head-sha` is required and `--auto` is not supported.
 
-`pr close` posts its `--comment` before closing; `pr reopen` posts it after reopening. If a reopen comment fails, the error says the PR was already reopened. `close` and `reopen` are GitHub only.
+`pr close` posts its `--comment` before closing; `pr reopen` posts it after reopening. If a reopen comment fails, the error says the PR was already reopened. `pr approve` refuses a PR that is not open. On Azure DevOps, `close` abandons the PR and `approve` votes approve; `reopen` and `update-branch` are GitHub only and fail with "not supported by Azure DevOps".

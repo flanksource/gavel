@@ -6,6 +6,7 @@ import (
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/gavel/github/cache"
+	"github.com/spf13/cobra"
 )
 
 type PRSearchOptions struct {
@@ -61,5 +62,7 @@ func runPRSearch(opts PRSearchOptions) ([]prSearchRow, error) {
 }
 
 func init() {
-	clicky.AddNamedCommand("search", prCmd, PRSearchOptions{}, runPRSearch)
+	clicky.RegisterSubCommandFn("pr", func(pr *cobra.Command) {
+		clicky.AddNamedCommand("search", pr, PRSearchOptions{}, runPRSearch)
+	}, clicky.SubCommandOptions{Plain: true})
 }

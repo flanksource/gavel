@@ -22,10 +22,13 @@ var mountEntityTree = sync.OnceValue(func() error {
 	if err := adaptCommentsCommand(rootCmd); err != nil {
 		return err
 	}
-	if err := rejectStrayArgs(rootCmd, "todo", "project"); err != nil {
+	if err := rejectStrayArgs(rootCmd, "todo", "project", "pr"); err != nil {
 		return err
 	}
 	if err := describeTodoCommands(rootCmd); err != nil {
+		return err
+	}
+	if err := describePRCommands(rootCmd); err != nil {
 		return err
 	}
 	ui.SetEntityRoot(rootCmd)

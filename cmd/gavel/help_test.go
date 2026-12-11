@@ -14,7 +14,7 @@ var (
 	_ entity.Help = CommitOptions{}
 	_ entity.Help = LintOptions{}
 	_ entity.Help = PRListOptions{}
-	_ entity.Help = PRStatusOptions{}
+	_ entity.Help = PRFixOptions{}
 	_ entity.Help = ProcListOptions{}
 	_ entity.Help = ProcLogsOptions{}
 	_ entity.Help = ProcRestartOptions{}

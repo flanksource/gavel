@@ -1,4 +1,4 @@
-// Package prfix owns the overridable prompt behind `gavel pr status --ai-fix`:
+// Package prfix owns the overridable prompt behind `gavel pr ai-fix`:
 // the agent reads a rendered PR status snapshot, edits files to fix the failing
 // checks and unresolved comments, and the prompt's own workflow declares the
 // verification loop (re-poll `gavel pr status`) and the per-turn commit policy.
@@ -26,10 +26,10 @@ func Prompts() []prompts.Prompt {
 	return []prompts.Prompt{{
 		ID:          prompts.PRFix,
 		Title:       "PR status AI fix",
-		Description: "Fixes failing checks and unresolved comments for `gavel pr status --ai-fix`, and declares its own verify/commit workflow.",
+		Description: "Fixes failing checks and unresolved comments for `gavel pr ai-fix`, and declares its own verify/commit workflow.",
 		ConfigPath:  prompts.PRFix,
 		Default:     prStatusFixPrompt,
-		UsedBy:      []string{"gavel pr status --ai-fix"},
+		UsedBy:      []string{"gavel pr ai-fix"},
 	}, {ID: prompts.PRReview, Title: "PR review", Description: "Reviews a PR from a manually selected lifecycle context.", ConfigPath: prompts.PRReview, Default: prReviewPrompt, UsedBy: []string{"PR lifecycle"}}}
 }
 

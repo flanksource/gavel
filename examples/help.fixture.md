@@ -43,6 +43,8 @@ page — both leave `--help` with nothing but the flag list.
 | Name | Args | CEL |
 |------|------|-----|
 | pr status help has examples | pr status --help | stdout.contains("Examples") |
+| pr merge help has examples | pr merge --help | stdout.contains("Examples") |
+| pr resolve-thread help has examples | pr resolve-thread --help | stdout.contains("Examples") |
 | proc start help describes the daemon | proc start --help | stdout.contains("detached background daemon") |
 | proc status help describes the control socket | proc status --help | stdout.contains("control socket") |
 | system install help covers auth | system install --help | stdout.contains("GitHub authentication") |
