@@ -21,7 +21,7 @@ env:
   GO_VERSION: "1.27"
   NODE_VERSION: "22"
   REGISTRY: ghcr.io/${{ github.repository_owner }}
-  REMOTE_RUNNER_IMAGE: ghcr.io/${{ github.repository_owner }}/gavel-runner
+  RUNNER_IMAGE: ghcr.io/${{ github.repository_owner }}/gavel-runner
 
 jobs:
   tag:
@@ -197,11 +197,10 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # gavel is the CLI and hosted serve image, built from the release binary; gavel-runner is the
-  # image sandbox jobs run in, built from source by sandbox/runner.Dockerfile for amd64 only, the
-  # architecture hosted clusters run.
+  # gavel is the CLI and hosted serve image, built from the release binary. The gavel-runner image,
+  # which remote and sandbox jobs run in, is built by build-runner.
   build-docker:
-    name: Build ${{ matrix.image }} ${{ matrix.platform }}
+    name: Build gavel ${{ matrix.platform }}
     needs: [tag, build-binaries]
     if: needs.tag.outputs.created == 'true'
     runs-on: ${{ matrix.runner }}
@@ -209,23 +208,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { image: gavel,        dockerfile: Dockerfile,                platform: linux/amd64, runner: ubuntu-latest,    goarch: amd64, pair: linux-amd64 }
-          - { image: gavel,        dockerfile: Dockerfile,                platform: linux/arm64, runner: ubuntu-24.04-arm, goarch: arm64, pair: linux-arm64 }
-          - { image: gavel-runner, dockerfile: sandbox/runner.Dockerfile, platform: linux/amd64, runner: ubuntu-latest,    goarch: amd64, pair: linux-amd64 }
+          - { platform: linux/amd64, runner: ubuntu-latest,    goarch: amd64, pair: linux-amd64 }
+          - { platform: linux/arm64, runner: ubuntu-24.04-arm, goarch: arm64, pair: linux-arm64 }
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.tag.outputs.tag }}
 
       - name: Download linux binary
-        if: matrix.image == 'gavel'
         uses: actions/download-artifact@v4
         with:
           name: binary-linux-${{ matrix.goarch }}
           path: .
 
       - name: Extract binary
-        if: matrix.image == 'gavel'
         run: |
           tar -xzf "gavel_linux_${{ matrix.goarch }}.tar.gz"
           chmod +x gavel
@@ -243,17 +239,17 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.REGISTRY }}/${{ matrix.image }}
+          images: ${{ env.REGISTRY }}/gavel
 
       - name: Build and push by digest
         id: build
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: ${{ matrix.dockerfile }}
+          file: Dockerfile
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
-          outputs: type=image,name=${{ env.REGISTRY }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ env.REGISTRY }}/gavel,push-by-digest=true,name-canonical=true,push=true
 
       - name: Export digest
         run: |
@@ -263,25 +259,22 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: digests-${{ matrix.pair }}-${{ matrix.image }}
+          name: digests-${{ matrix.pair }}-gavel
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
           retention-days: 1
 
   merge-docker:
-    name: Merge ${{ matrix.image }} multi-arch manifest
+    name: Merge gavel multi-arch manifest
     needs: [tag, build-docker]
     if: needs.tag.outputs.created == 'true'
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        image: [gavel, gavel-runner]
     steps:
       - name: Download digests
         uses: actions/download-artifact@v4
         with:
           path: ${{ runner.temp }}/digests
-          pattern: digests-*-${{ matrix.image }}
+          pattern: digests-*-gavel
           merge-multiple: true
 
       - uses: docker/setup-buildx-action@v3
@@ -296,7 +289,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.REGISTRY }}/${{ matrix.image }}
+          images: ${{ env.REGISTRY }}/gavel
           tags: |
             type=raw,value=${{ needs.tag.outputs.tag }}
             type=raw,value=latest
@@ -309,14 +302,16 @@ jobs:
           # shellcheck disable=SC2046 # word-splitting is required to pass -t tags and digest refs as separate args
           docker buildx imagetools create \
             $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
-            $(printf '${{ env.REGISTRY }}/${{ matrix.image }}@sha256:%s ' *)
+            $(printf '${{ env.REGISTRY }}/gavel@sha256:%s ' *)
 
       - name: Inspect image
         run: |
-          docker buildx imagetools inspect "${{ env.REGISTRY }}/${{ matrix.image }}:${{ needs.tag.outputs.tag }}"
+          docker buildx imagetools inspect "${{ env.REGISTRY }}/gavel:${{ needs.tag.outputs.tag }}"
 
-  build-remote-runner:
-    name: Build remote runner (linux/${{ matrix.goarch }})
+  # gavel-runner is the image remote and sandbox jobs run in: the release binary on
+  # flanksource/base-image-gavel-runner, which holds the toolchains, linters and agent CLIs.
+  build-runner:
+    name: Build gavel-runner (linux/${{ matrix.goarch }})
     needs: [tag, build-binaries]
     if: needs.tag.outputs.created == 'true'
     runs-on: ${{ matrix.runner }}
@@ -337,16 +332,16 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: binary-linux-${{ matrix.goarch }}
-          path: ${{ runner.temp }}/remote-runner-binary
+          path: ${{ runner.temp }}/runner-binary
 
       - name: Prepare build context
         id: binary
         env:
           ARCH: ${{ matrix.goarch }}
         run: |
-          mkdir -p "$RUNNER_TEMP/remote-runner-image"
-          tar -xzf "$RUNNER_TEMP/remote-runner-binary/gavel_linux_${ARCH}.tar.gz" \
-            -C "$RUNNER_TEMP/remote-runner-image" gavel
+          mkdir -p "$RUNNER_TEMP/runner-image"
+          tar -xzf "$RUNNER_TEMP/runner-binary/gavel_linux_${ARCH}.tar.gz" \
+            -C "$RUNNER_TEMP/runner-image" gavel
           echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v3
@@ -361,35 +356,39 @@ jobs:
         id: build
         uses: docker/build-push-action@v6
         with:
-          context: ${{ runner.temp }}/remote-runner-image
+          context: ${{ runner.temp }}/runner-image
           file: ${{ github.workspace }}/remote/runner.Dockerfile
           platforms: linux/${{ matrix.goarch }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ steps.binary.outputs.revision }}
             org.opencontainers.image.version=${{ needs.tag.outputs.tag }}
-          outputs: type=image,name=${{ env.REMOTE_RUNNER_IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ env.RUNNER_IMAGE }},push-by-digest=true,name-canonical=true,push=true
 
-      - name: Smoke-test the release binary
+      # canary-checker runs remote/runner-checks.yaml inside the image: every binary jobs rely on,
+      # and gavel reporting the release tag.
+      - name: Check the image's binaries
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
           TAG: ${{ needs.tag.outputs.tag }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          image="$REMOTE_RUNNER_IMAGE@$DIGEST"
-          version=$(docker run --rm "$image" version)
-          printf '%s\n' "$version"
-          if [[ "$version" != "gavel $TAG "* ]]; then
-            echo "Expected the runner to report $TAG" >&2
-            exit 1
-          fi
-          docker run --rm "$image" ssh serve --help
+          mkdir -p "$RUNNER_TEMP/runner-checks"
+          cp remote/runner-checks.yaml "$RUNNER_TEMP/runner-checks/"
+          printf 'version: %s\n' "$TAG" > "$RUNNER_TEMP/runner-checks/data.yaml"
+          docker run --rm --env GITHUB_TOKEN \
+            --mount "type=bind,source=$RUNNER_TEMP/runner-checks,target=/checks,readonly" \
+            --entrypoint sh "$RUNNER_IMAGE@$DIGEST" -ec '
+              deps --no-progress install flanksource/canary-checker --bin-dir "$HOME/.local/bin"
+              "$HOME/.local/bin/canary-checker" run /checks/runner-checks.yaml --data /checks/data.yaml
+            '
 
       - name: Fail on fixable CRITICAL vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_PLATFORM: linux/${{ matrix.goarch }}
         with:
-          image-ref: ${{ env.REMOTE_RUNNER_IMAGE }}@${{ steps.build.outputs.digest }}
+          image-ref: ${{ env.RUNNER_IMAGE }}@${{ steps.build.outputs.digest }}
           scanners: vuln
           severity: CRITICAL
           ignore-unfixed: true
@@ -401,19 +400,19 @@ jobs:
           ARCH: ${{ matrix.goarch }}
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          mkdir -p "$RUNNER_TEMP/remote-runner-digests"
-          printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/remote-runner-digests/$ARCH"
+          mkdir -p "$RUNNER_TEMP/runner-digests"
+          printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/runner-digests/$ARCH"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: remote-runner-digest-${{ matrix.goarch }}
-          path: ${{ runner.temp }}/remote-runner-digests/${{ matrix.goarch }}
+          name: runner-digests-${{ matrix.goarch }}
+          path: ${{ runner.temp }}/runner-digests/${{ matrix.goarch }}
           if-no-files-found: error
           retention-days: 1
 
-  publish-remote-runner:
-    name: Publish GHCR remote runner
-    needs: [tag, build-remote-runner]
+  publish-runner:
+    name: Publish gavel-runner
+    needs: [tag, build-runner]
     if: needs.tag.outputs.created == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -424,8 +423,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          path: ${{ runner.temp }}/remote-runner-digests
-          pattern: remote-runner-digest-*
+          path: ${{ runner.temp }}/runner-digests
+          pattern: runner-digests-*
           merge-multiple: true
 
       - uses: docker/setup-buildx-action@v3
@@ -436,41 +435,40 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: GHCR remote runner tags
+      - name: gavel-runner tags
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.REMOTE_RUNNER_IMAGE }}
-          # Unprefixed GHCR tags identify the sandbox runner.
+          images: ${{ env.RUNNER_IMAGE }}
           flavor: latest=false
           tags: |
-            type=raw,value=remote-${{ needs.tag.outputs.tag }}
-            type=raw,value=remote
-            type=semver,prefix=remote-,pattern={{version}},value=${{ needs.tag.outputs.tag }}
-            type=semver,prefix=remote-,pattern={{major}}.{{minor}},value=${{ needs.tag.outputs.tag }}
+            type=raw,value=${{ needs.tag.outputs.tag }}
+            type=raw,value=latest
+            type=semver,pattern={{version}},value=${{ needs.tag.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.tag.outputs.tag }}
 
       - name: Publish and verify the multi-arch manifest
         id: publish
         env:
-          TAG: remote-${{ needs.tag.outputs.tag }}
+          TAG: ${{ needs.tag.outputs.tag }}
           IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           tag_args=()
           while IFS= read -r tag; do
             tag_args+=(--tag "$tag")
           done <<< "$IMAGE_TAGS"
-          read -r amd64 < "$RUNNER_TEMP/remote-runner-digests/amd64"
-          read -r arm64 < "$RUNNER_TEMP/remote-runner-digests/arm64"
+          read -r amd64 < "$RUNNER_TEMP/runner-digests/amd64"
+          read -r arm64 < "$RUNNER_TEMP/runner-digests/arm64"
           docker buildx imagetools create "${tag_args[@]}" \
-            "$REMOTE_RUNNER_IMAGE@$amd64" "$REMOTE_RUNNER_IMAGE@$arm64"
-          docker buildx imagetools inspect --raw "$REMOTE_RUNNER_IMAGE:$TAG" \
+            "$RUNNER_IMAGE@$amd64" "$RUNNER_IMAGE@$arm64"
+          docker buildx imagetools inspect --raw "$RUNNER_IMAGE:$TAG" \
             | jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64", "arm64"]'
-          digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$REMOTE_RUNNER_IMAGE:$TAG")
+          digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$RUNNER_IMAGE:$TAG")
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
-  mirror-remote-runner:
-    name: Mirror remote runner to Docker Hub
-    needs: [tag, publish-remote-runner]
+  mirror-runner:
+    name: Mirror gavel-runner to Docker Hub
+    needs: [tag, publish-runner]
     if: needs.tag.outputs.created == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -517,14 +515,14 @@ jobs:
         if: steps.credentials.outputs.available == 'true'
         env:
           TAG: ${{ needs.tag.outputs.tag }}
-          DIGEST: ${{ needs.publish-remote-runner.outputs.digest }}
+          DIGEST: ${{ needs.publish-runner.outputs.digest }}
           IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           tag_args=()
           while IFS= read -r tag; do
             tag_args+=(--tag "$tag")
           done <<< "$IMAGE_TAGS"
-          docker buildx imagetools create "${tag_args[@]}" "$REMOTE_RUNNER_IMAGE@$DIGEST"
+          docker buildx imagetools create "${tag_args[@]}" "$RUNNER_IMAGE@$DIGEST"
           mirrored=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$DOCKERHUB_RUNNER_IMAGE:$TAG")
           test "$mirrored" = "$DIGEST"
 
@@ -532,7 +530,7 @@ jobs:
   # sandbox runner by digest, since substrate runs images only by digest.
   helm:
     name: Package Helm chart
-    needs: [tag, merge-docker]
+    needs: [tag, merge-docker, publish-runner]
     if: needs.tag.outputs.created == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -540,17 +538,15 @@ jobs:
         with:
           ref: ${{ needs.tag.outputs.tag }}
 
-      - uses: docker/setup-buildx-action@v3
-
       - name: Set up Helm
         uses: azure/setup-helm@b9e51907a09c216f16ebe8536097933489208112 # v4.3.0
 
       - name: Set chart versions and runner image
         env:
           TAG: ${{ needs.tag.outputs.tag }}
+          RUNNER: ${{ env.RUNNER_IMAGE }}@${{ needs.publish-runner.outputs.digest }}
         run: |
-          digest=$(docker buildx imagetools inspect "${{ env.REGISTRY }}/gavel-runner:$TAG" --format '{{json .Manifest}}' | jq -r .digest)
-          export VERSION="${TAG#v}" APP_VERSION="$TAG" RUNNER="${{ env.REGISTRY }}/gavel-runner@$digest"
+          export VERSION="${TAG#v}" APP_VERSION="$TAG" RUNNER
           yq -i '.version = strenv(VERSION) | .appVersion = strenv(APP_VERSION)' chart/Chart.yaml
           yq -i '.sandbox.image = strenv(RUNNER)' chart/values.yaml
 

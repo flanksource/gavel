@@ -72,9 +72,11 @@ been run against a live firewall. To check a host from inside a job, run
 
 Sandbox jobs start from the runner image: the one `--sandbox-image` names for docker, podman and
 kubernetes, and for substrate the one `--substrate-template`'s image template runs. `make runner-image` builds it from
-`sandbox/runner.Dockerfile` (set `RUNNER_IMAGE` to tag it). It holds gavel, Go, Node with pnpm,
-Python, git, yq and the Claude Code and Codex CLIs, all at pinned versions, and runs as uid 1000
-with `GAVEL_DB=off`. Each release publishes it as `ghcr.io/flanksource/gavel-runner:<tag>`; on substrate, register it
+`remote/runner.Dockerfile` (set `RUNNER_IMAGE` to tag it): this tree's linux gavel on
+`flanksource/base-image-gavel-runner`, which holds Go, Node with pnpm, Python with uv, git, gh, yq,
+gavel's linters and the Claude Code and Codex CLIs, all at pinned versions, and runs as uid 1000 in
+`/workspace` with `GAVEL_DB=off`. `remote/runner-checks.yaml` lists the binaries each release checks
+in it. Each release publishes it as `ghcr.io/flanksource/gavel-runner:<tag>`; on substrate, register it
 by digest as an image template (`ate-env manifest template --rootfs-image
 ghcr.io/flanksource/gavel-runner@sha256:<digest>`) and name that template in the Helm chart's
 `sandbox.substrate.template`.

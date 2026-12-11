@@ -1,0 +1,89 @@
+# Checks the gavel-runner image the release builds, run inside it by canary-checker with
+# `--data` holding `version: <release tag>`.
+apiVersion: canaries.flanksource.com/v1
+kind: Canary
+metadata:
+  name: gavel-runner-selftest
+spec:
+  schedule: "@every 5m"
+  exec:
+    - name: gavel-version
+      description: "gavel reports the release tag"
+      script: gavel version
+      display:
+        expr: 'results.stderr + results.stdout'
+      test:
+        expr: 'results.exitCode == 0 && results.stdout.startsWith("gavel {{ .version }} ")'
+
+    - name: gavel-ssh-serve
+      description: "gavel ssh serve is available"
+      script: gavel ssh serve --help
+      test:
+        expr: 'results.exitCode == 0'
+
+    - name: user-and-workdir
+      description: "runs as uid 1000 in a writable /workspace"
+      script: test "$(id -u)" = 1000 && test "$(pwd)" = /workspace && test -w /workspace
+      test:
+        expr: 'results.exitCode == 0'
+
+    - name: git
+      description: "git is 2.42 or newer, from the git-core PPA"
+      script: git --version && dpkg-query --showformat '${Version}' --show git
+      display:
+        expr: 'results.stdout'
+      test:
+        expr: 'results.exitCode == 0 && results.stdout.contains("ppa")'
+
+    - name: go
+      description: "Go is available"
+      script: go version
+      display:
+        expr: 'results.stdout'
+      test:
+        expr: 'results.exitCode == 0 && results.stdout.startsWith("go version go")'
+
+    - name: task
+      description: "Task is available"
+      script: task --version
+      test:
+        expr: 'results.exitCode == 0'
+
+    - name: toolchains
+      description: "Node, Python and their package managers are available"
+      script: |
+        set -e
+        for tool in deps node npm corepack pnpm yarn bun python3 uv uvx jq yq; do
+          version=$("$tool" --version 2>&1)
+          printf '%s: %s\n' "$tool" "${version%%$'\n'*}"
+        done
+      display:
+        expr: 'results.stdout'
+      test:
+        expr: 'results.exitCode == 0'
+
+    - name: agent-clis
+      description: "gh, Claude Code, Codex and tsx are available"
+      script: |
+        set -e
+        for tool in gh claude codex tsx; do
+          version=$("$tool" --version 2>&1)
+          printf '%s: %s\n' "$tool" "${version%%$'\n'*}"
+        done
+      display:
+        expr: 'results.stdout'
+      test:
+        expr: 'results.exitCode == 0'
+
+    - name: linters
+      description: "gavel's external linters are available"
+      script: |
+        set -e
+        for tool in betterleaks eslint golangci-lint jscpd markdownlint oxlint pyright react-doctor ruff tsc tsrs uir vale; do
+          version=$("$tool" --version 2>&1)
+          printf '%s: %s\n' "$tool" "${version%%$'\n'*}"
+        done
+      display:
+        expr: 'results.stdout'
+      test:
+        expr: 'results.exitCode == 0'
