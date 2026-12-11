@@ -14,8 +14,6 @@ import (
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/commons/logger"
 	commitpkg "github.com/flanksource/gavel/commit"
-	"github.com/flanksource/gavel/github"
-	"github.com/flanksource/gavel/models"
 	"github.com/flanksource/gavel/verify"
 	"github.com/flanksource/repomap"
 )
@@ -222,14 +220,6 @@ func parsePushFlag(value string) (bool, commitpkg.PushMode, error) {
 }
 
 func buildCommitOptions(opts CommitOptions, workDir string, cfg verify.GavelConfig, files []string) commitpkg.Options {
-	// --max-commits, when unset, falls back to commit.maxCommits from config — but
-	// only when grouping (-A) is requested, so a config default never forces
-	// grouping onto a plain `gavel commit`. commit.Run applies the hardcoded 7
-	// default when both are unset.
-	maxCommits := opts.MaxCommits
-	if maxCommits == 0 && opts.CommitAll {
-		maxCommits = cfg.Commit.MaxCommits
-	}
 	return commitpkg.Options{
 		WorkDir:         workDir,
 		Stage:           opts.Stage,
@@ -239,7 +229,7 @@ func buildCommitOptions(opts CommitOptions, workDir string, cfg verify.GavelConf
 		Interactive:     opts.Interactive || opts.Tree,
 		Batch:           opts.Batch,
 		Summary:         opts.Summary,
-		MaxCommits:      maxCommits,
+		MaxCommits:      opts.MaxCommits,
 		DryRun:          opts.DryRun,
 		Force:           opts.Force,
 		Flags:           opts.ModelFlags,
@@ -260,33 +250,18 @@ func buildCommitOptions(opts CommitOptions, workDir string, cfg verify.GavelConf
 		TidyFlag:        opts.Tidy,
 		AssumeYes:       opts.Yes,
 		AddMetadata:     opts.AddMetadata,
-		Config:          cfg.Commit,
-		AI:              cfg.AI,
-		PR:              cfg.PR,
-		Status:          cfg.Status,
-	}
+	}.WithGavelConfig(cfg)
 }
 
+// runCommit is the `gavel commit` command: every failure, the handled ones
+// (nothing staged, lint findings, a cancelled prompt) included, is returned as
+// an error so the CLI exits non-zero through clicky rather than a global.
 func runCommit(ctx context.Context, opts CommitOptions) (any, error) {
 	result, err := executeCommit(ctx, opts, os.Stderr)
-	for _, handled := range []error{
-		commitpkg.ErrNothingStaged, commitpkg.ErrSessionNoFiles, commitpkg.ErrGitIgnoreCancelled,
-		commitpkg.ErrLinkedDepsCancelled, commitpkg.ErrNothingToPush, commitpkg.ErrInteractiveWithCommitAll,
-		commitpkg.ErrInteractiveWithMessage, commitpkg.ErrBatchRequiresInteractive, commitpkg.ErrBatchWithSummary,
-		commitpkg.ErrInteractiveNonTTY, commitpkg.ErrInteractiveCancelled, commitpkg.ErrInteractiveEmpty,
-		commitpkg.ErrFilesWithInteractive, commitpkg.ErrFilesWithSince, commitpkg.ErrFilesWithFixup, commitpkg.ErrIndexPatchExclusive,
-		commitpkg.ErrFixupWithCommitAll, commitpkg.ErrFixupWithInteractive, commitpkg.ErrFixupWithMessage,
-		commitpkg.ErrFixupInvalidTarget, commitpkg.ErrFixupNoBase, commitpkg.ErrSinceInvalidRef,
-		commitpkg.ErrSincePushed, commitpkg.ErrSinceNeedsConfirm, commitpkg.ErrSinceWithMessage,
-		commitpkg.ErrSinceWithCommitAll, commitpkg.ErrSinceWithInteractive, commitpkg.ErrLintFindings,
-	} {
-		if errors.Is(err, handled) {
-			fmt.Fprintln(os.Stderr, err)
-			exitCode = 1
-			return nil, nil
-		}
+	if err != nil {
+		return nil, err
 	}
-	return result, err
+	return result, nil
 }
 
 func executeCommit(ctx context.Context, opts CommitOptions, output io.Writer) (*commitpkg.Result, error) {
@@ -314,11 +289,6 @@ func executeCommit(ctx context.Context, opts CommitOptions, output io.Writer) (*
 	if opts.push, opts.pushMode, err = parsePushFlag(opts.Push); err != nil {
 		return nil, err
 	}
-	if opts.push && opts.AutoMerge {
-		if _, err := github.MergeMethodFor(opts.MergeType); err != nil {
-			return nil, err
-		}
-	}
 
 	cfg, err := verify.LoadGavelConfig(baseDir)
 	if err != nil {
@@ -329,10 +299,7 @@ func executeCommit(ctx context.Context, opts CommitOptions, output io.Writer) (*
 		return nil, err
 	}
 	runOptions := buildCommitOptions(opts, workDir, cfg, files)
-	if err := runOptions.LoadAIConfig(); err != nil {
-		return nil, err
-	}
-	result, err := commitpkg.Run(ctx, runOptions)
+	result, err := commitpkg.Execute(ctx, runOptions)
 	if result != nil && result.Lint != nil {
 		result.Lint.Repair, result.Lint.ConfigDir = repair, baseDir
 	}
@@ -399,13 +366,8 @@ func handleCommitLintFindings(feedback commitFeedback, workDir string, result *c
 		fmt.Fprintln(feedback.Output, "commit blocked: lint reported violations")
 		return lintFindingsBlocked
 	}
-	for _, lr := range result.Lint.Results {
-		if lr == nil || lr.Skipped {
-			continue
-		}
-		for _, v := range lr.Violations {
-			fmt.Fprintln(feedback.Output, formatCommitLintViolation(lr.Linter, v))
-		}
+	for _, finding := range commitpkg.LintFindings(result.Lint.Results) {
+		fmt.Fprintln(feedback.Output, finding)
 	}
 	fmt.Fprintf(feedback.Output, "\ncommit blocked: %d lint violation(s)\n", result.Lint.Violations)
 
@@ -449,23 +411,4 @@ func handleCommitLintFindings(feedback commitFeedback, workDir string, result *c
 	}
 	fmt.Fprintf(feedback.Output, "Saved %d new ignore rule(s) to %s. Re-run `gavel commit` to retry.\n", len(newRules), cfgPath)
 	return lintFindingsBlocked
-}
-
-func formatCommitLintViolation(linter string, v models.Violation) string {
-	rule := ""
-	if v.Rule != nil {
-		rule = v.Rule.Method
-	}
-	msg := ""
-	if v.Message != nil {
-		msg = *v.Message
-	}
-	loc := v.File
-	if v.Line > 0 {
-		loc = fmt.Sprintf("%s:%d", loc, v.Line)
-	}
-	if rule != "" {
-		return fmt.Sprintf("  %s [%s/%s] %s", loc, linter, rule, msg)
-	}
-	return fmt.Sprintf("  %s [%s] %s", loc, linter, msg)
 }
