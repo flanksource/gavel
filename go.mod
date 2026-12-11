@@ -30,7 +30,7 @@ require (
 	github.com/flanksource/commons-db/tracing v0.1.113
 	github.com/flanksource/deps v1.0.58-0.20261209073223-3852506732b7
 	github.com/flanksource/deps/start v1.0.55
-	github.com/flanksource/gavel/sdk v0.1.0
+	github.com/flanksource/gavel/sdk v0.1.1
 	github.com/flanksource/gomplate/v4 v4.0.10
 	github.com/flanksource/mission-control-sdk/go v0.0.4
 	github.com/flanksource/repomap v0.4.1
@@ -444,10 +444,6 @@ require (
 )
 
 replace github.com/glebarez/sqlite => github.com/clarkmcc/gorm-sqlite v0.0.0-20240426202654-00ed082c0311
-
-// The sdk submodule lives in this repository; modules depending on gavel
-// resolve its sdk/vX tag instead.
-replace github.com/flanksource/gavel/sdk => ./sdk
 
 // WORKAROUND(jsonschema-276): jsonschema v6.0.3 reports propertyNames and contentSchema errors at a
 // reused instance location, so they point at the wrong value; third_party/jsonschema is v6.0.3 patched.
