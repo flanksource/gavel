@@ -34,6 +34,29 @@ Hiding from the dashboard stops git tracking immediately. Hiding from the CLI on
 
 One exception is intentional: a view that reads stored git data for a specific repository, such as the diff stats of a TODO run whose worktree is in a hidden project's repository, registers that repository with the tracker again so the data it shows is current. Hiding the project again, or restarting the dashboard, stops it.
 
+## Worktrees and branches
+
+A registered project's worktrees and local branches are the `worktree` and `branch` entities. One declaration serves the CLI, `/api/v1/worktree` and `/api/v1/branch`, OpenAPI, `gavel mcp` and the dashboard chat, and their lookups feed the worktree and branch pickers of prompts such as `ship`.
+
+A worktree is addressed by its absolute path. Its operations run in that worktree, never in the caller's working directory. `--repo` names the project as its main checkout or any of its worktrees, and a directory outside every registered project is refused before git runs.
+
+```bash
+gavel worktree --repo /src/acme                       # the project's worktrees, the main checkout included
+gavel worktree get /src/acme-topic                    # branch, ahead of the base, uncommitted files
+gavel worktree commit /src/acme-topic -m "fix: handle empty input"   # commit the staged changes (--stage all, --commit-all)
+gavel worktree push /src/acme-topic --branch --target main --force-with-lease   # push and open or update the PR
+gavel worktree test /src/acme-topic --changed         # gavel test in a subprocess, in the worktree
+gavel worktree lint /src/acme-topic --changed         # gavel lint in a subprocess, in the worktree
+
+gavel branch --repo /src/acme                         # local branches
+gavel branch get topic --repo /src/acme               # ahead and behind the base
+gavel branch delete-plan topic --repo /src/acme       # what deleting the branch and its worktree would lose
+gavel branch delete topic --repo /src/acme --expected-head <head> [--discard-uncommitted] [--delete-unmerged]
+gavel branch merge topic --repo /src/acme --mode squash --message "feat: topic"   # land onto the branch checked out in --repo
+```
+
+`commit` and `push` return the commit runtime's failures as errors: lint findings that block a commit fail it with the violations listed. `test` and `lint` run `gavel test` or `gavel lint` as a subprocess inside a task, so a run started by the dashboard never touches the server's own process. They wait for the run and return its exit code, output tail and task ID, and fail when the run fails.
+
 ## Rebasing a worktree
 
 Select a checked-out branch in the project's **Worktree or branch** picker and click **Rebase…**. The dialog previews the source branch, worktree, and number of uncommitted files. **Rebase from** defaults to `origin/main`; choose any other local branch to use its current local commit. Gavel fetches `origin/main` before rebasing against it. Rebasing keeps the branch and worktree and does not push.
@@ -46,15 +69,15 @@ Alternatively, **Send to rebase prompt** starts the `branch-rebase` prompt in th
 
 Conflicts while restoring saved edits are reported separately. The stash stays available until those edits have been recovered. Recovery must leave the saved edits uncommitted. A restoration interrupted between applying the stash and recording completion also requires explicit confirmation, rather than guessing whether the changes were applied.
 
-The same recovery helpers are available from the CLI. `--worktree` identifies the checkout; `--operation` is the ID shown in a failed command's JSON result. `start` also requires the source branch, expected HEAD, and a full target ref. Reusing an operation ID resumes that operation with its original target.
+The same recovery helpers are the `worktree` entity's rebase actions, available from the CLI, `/api/v1/worktree/{worktree}/rebase-*` and the MCP and chat tools. The worktree's absolute path is the entity id; `--operation` is the ID shown in a failed command's JSON result. `rebase-start` also requires the source branch, expected HEAD, and a full target ref. Reusing an operation ID resumes that operation with its original target.
 
 ```bash
 SOURCE_COMMIT=$(git -C /src/acme-topic rev-parse HEAD)
-gavel git rebase start --worktree /src/acme-topic --branch topic --expected-head "$SOURCE_COMMIT" --target refs/remotes/origin/main
-gavel git rebase continue --worktree /src/acme-topic --operation '<operation-id>'  # after staging every resolved path
-gavel git rebase check --worktree /src/acme-topic --operation '<operation-id>'
-gavel git rebase finish --worktree /src/acme-topic --operation '<operation-id>'
-gavel git rebase abort --worktree /src/acme-topic --operation '<operation-id>'
+gavel worktree rebase-start /src/acme-topic --branch topic --expected-head "$SOURCE_COMMIT" --target refs/remotes/origin/main
+gavel worktree rebase-continue /src/acme-topic --operation '<operation-id>'  # after staging every resolved path
+gavel worktree rebase-check /src/acme-topic --operation '<operation-id>'
+gavel worktree rebase-finish /src/acme-topic --operation '<operation-id>'
+gavel worktree rebase-abort /src/acme-topic --operation '<operation-id>'
 ```
 
 After manually recovering saved-edit conflicts, `finish --resolved` acknowledges that all saved changes have been restored and no unmerged paths remain. Use it only after inspecting the stash, files, and index. It removes only the operation's own saved stash; other stashes are preserved. A completed `finish` is safe to repeat with the same operation ID.

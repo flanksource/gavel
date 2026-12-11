@@ -39,7 +39,6 @@ func init() {
 		Short: "Git related commands",
 	}
 	rootCmd.AddCommand(gitCmd)
-	gitCmd.AddCommand(newGitRebaseCommand())
 	gitCmd.AddCommand(newGitMergeCommand())
 	gitCmd.AddCommand(newGitPromoteCommand())
 

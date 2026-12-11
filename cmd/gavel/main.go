@@ -216,6 +216,7 @@ func gavelMCPExcludedCommands() []string {
 		// an entity's `list` subcommand is the same operation as the entity
 		// command itself, which is the list tool; the catalog offers it once
 		"^comments list$", "^comment-lint list$", "^todo list$", "^project list$", "^prompt list$",
+		"^worktree list$", "^branch list$",
 		"^ssh$", "^ssh ",
 		"^ui$", "^ui ",
 		// top-level lint/test are enough; framework/linter aliases duplicate the same options

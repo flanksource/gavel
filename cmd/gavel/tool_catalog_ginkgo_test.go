@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +18,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/mcp"
+	"github.com/flanksource/clicky/rpc"
 	ui "github.com/flanksource/gavel/pr/ui"
 	"github.com/flanksource/gavel/prompts/library"
 	"github.com/flanksource/gavel/workspace"
@@ -143,7 +147,7 @@ var _ = Describe("gavel tool catalog", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(toolNames(entitySet)).To(ContainElements("todo", "todo_run", "project", "comments_create", "prompt"))
 		Expect(names).To(ContainElements(toolNames(entitySet)))
-		Expect(names).To(ContainElements("pr_status", "git_rebase_start", "commit"))
+		Expect(names).To(ContainElements("pr_status", "commit"))
 
 		chat, err := ui.DashboardChatTools(catalog)
 		Expect(err).NotTo(HaveOccurred())
@@ -159,6 +163,49 @@ var _ = Describe("gavel tool catalog", func() {
 		Expect(mcpNames).NotTo(BeEmpty())
 		Expect(missingFrom(catalogNames, mcpNames)).To(BeEmpty(), "only gavel mcp publishes these")
 		Expect(missingFrom(mcpNames, catalogNames)).To(BeEmpty(), "only the catalog publishes these")
+	})
+
+	It("publishes every worktree and branch operation exactly once in the catalog, gavel mcp and /api/v1's OpenAPI", func() {
+		want := []string{
+			"worktree", "worktree_get", "worktree_commit", "worktree_push", "worktree_test", "worktree_lint",
+			"worktree_rebase-start", "worktree_rebase-continue", "worktree_rebase-check", "worktree_rebase-finish", "worktree_rebase-abort",
+			"branch", "branch_get", "branch_delete-plan", "branch_delete", "branch_merge",
+		}
+		gitTools := func(names []string) []string {
+			var tools []string
+			for _, name := range names {
+				if entity, _, _ := strings.Cut(name, "_"); entity == "worktree" || entity == "branch" {
+					tools = append(tools, name)
+				}
+			}
+			return tools
+		}
+		catalogSet, err := catalog.ToolSet(GinkgoT().Context())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gitTools(toolNames(catalogSet))).To(ConsistOf(want))
+		Expect(gitTools(gavelMCPToolNames())).To(ConsistOf(want))
+
+		server := rpc.NewSwaggerServer(&rpc.ServeConfig{
+			Title: "gavel", SkipHealth: true,
+			Executor: &rpc.ExecutorConfig{Enabled: true, PathPrefix: "/api/v1"}, Include: ui.IsEntityOperation,
+		}, rootCmd, nil)
+		recorder := httptest.NewRecorder()
+		server.HandleOpenAPIJSON(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/openapi.json", nil))
+		var document struct {
+			Paths map[string]map[string]any `json:"paths"`
+		}
+		Expect(json.Unmarshal(recorder.Body.Bytes(), &document)).To(Succeed(), recorder.Body.String())
+		var operations []string
+		for path, methods := range document.Paths {
+			for _, prefix := range []string{"/api/v1/worktree", "/api/v1/branch"} {
+				if path == prefix || strings.HasPrefix(path, prefix+"/") {
+					for method := range methods {
+						operations = append(operations, method+" "+path)
+					}
+				}
+			}
+		}
+		Expect(operations).To(HaveLen(len(want)), "%v", operations)
 	})
 
 	It("runs concurrent calls each in their own cwd, re-resolving the serving process's workspace", func() {

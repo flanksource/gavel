@@ -23,9 +23,9 @@ var _ = Describe("branch-rebase.prompt", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(spec.Setup.Cwd).To(Equal("/src/acme's tree"))
 		Expect(spec.Model.Mode).To(Equal(api.ModeAgent))
-		Expect(spec.Workflow.Verify.Commands).To(Equal([]string{`'/bin/gavel' git rebase check --worktree '/src/acme'\''s tree' --operation 'op-123'`}))
+		Expect(spec.Workflow.Verify.Commands).To(Equal([]string{`'/bin/gavel' worktree rebase-check '/src/acme'\''s tree' --operation 'op-123'`}))
 		Expect(spec.Workflow.After).To(HaveLen(1))
-		Expect(spec.Workflow.After[0].Commands).To(Equal([]string{`'/bin/gavel' git rebase finish --worktree '/src/acme'\''s tree' --operation 'op-123'`}))
+		Expect(spec.Workflow.After[0].Commands).To(Equal([]string{`'/bin/gavel' worktree rebase-finish '/src/acme'\''s tree' --operation 'op-123'`}))
 		Expect(spec.Workflow.After[0].EffectiveWhen()).To(Equal(api.CommitWhen("onVerify")))
 		Expect(spec.Prompt.User).To(ContainSubstring("shared file.txt"))
 		for _, denied := range []string{"Bash(git push:*)", "Bash(git merge:*)", "Bash(git reset:*)", "Bash(git worktree:*)", "Bash(git branch:*)", "Bash(git commit:*)"} {
