@@ -39,12 +39,19 @@ type Options struct {
 	// that attachment links in a thread's message are made absolute against;
 	// empty leaves them as /api/v1/... paths.
 	BaseURL string
+	// PromptSources are what a managed session's prompt resolves against: the
+	// host's shared sources (promptlibrary.HostSources), so a comment agent's run
+	// sees the same library, host layer and tool catalog as the dashboard's.
+	PromptSources captaincli.PromptSources
 }
 
 // Delivery is the comments.Options.Delivery constructor for these options.
 func Delivery(options Options) (func(*comments.Service) comments.Delivery, error) {
 	if options.Bridge == nil || options.Groups == nil || options.Workdir == nil {
 		return nil, errors.New("agent delivery requires a bridge, a session store and a workdir resolver")
+	}
+	if len(options.PromptSources.FS) == 0 {
+		return nil, errors.New("agent delivery requires prompt sources: pass promptlibrary.HostSources")
 	}
 	if options.BaseURL != "" {
 		if u, err := url.Parse(options.BaseURL); err != nil || u.Scheme == "" || u.Host == "" {

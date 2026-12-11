@@ -145,7 +145,7 @@ var _ = Describe("comment agent settings over HTTP", func() {
 		Expect(err).NotTo(HaveOccurred())
 		dir := GinkgoT().TempDir()
 		routes := agents.WebRoutes(projects.NewDB(db.Gorm(), filepath.Join(dir, "no-projects.json")), configured)
-		delivery, err := agents.Delivery(agents.Options{Bridge: &agentstest.Bridge{Dir: dir}, Groups: store, Workdir: func(context.Context, comments.Target) (string, error) { return dir, nil }})
+		delivery, err := agents.Delivery(agents.Options{Bridge: &agentstest.Bridge{Dir: dir}, Groups: store, PromptSources: agentstest.HostSources(), Workdir: func(context.Context, comments.Target) (string, error) { return dir, nil }})
 		Expect(err).NotTo(HaveOccurred())
 		host := func(a comments.Access, routes comments.RouteResolver) http.Handler {
 			svc, err := comments.New(comments.Options{Store: store, Access: a, Targets: access{tenant: "tenant-agent"}, Workflows: []comments.Workflow{comments.HumanReview()}, Routes: routes, Delivery: delivery})
@@ -233,7 +233,7 @@ var _ = Describe("agent delivery over HTTP", func() {
 		Expect(err).NotTo(HaveOccurred())
 		dir := GinkgoT().TempDir()
 		bridge := &agentstest.Bridge{Dir: dir, Sessions: []captaincli.SessionRecord{{ID: "live-1", Source: "claude", Model: "claude-opus", Slug: "review-pass", Live: &captaincli.SessionLiveWire{CWD: dir}}}}
-		delivery, err := agents.Delivery(agents.Options{Bridge: bridge, Groups: store, Workdir: func(context.Context, comments.Target) (string, error) { return dir, nil }})
+		delivery, err := agents.Delivery(agents.Options{Bridge: bridge, Groups: store, PromptSources: agentstest.HostSources(), Workdir: func(context.Context, comments.Target) (string, error) { return dir, nil }})
 		Expect(err).NotTo(HaveOccurred())
 		a := access{tenant: "tenant-deliver"}
 		svc, err := comments.New(comments.Options{Store: store, Access: a, Targets: a, Workflows: []comments.Workflow{comments.HumanReview()}, Delivery: delivery})

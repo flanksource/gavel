@@ -8,7 +8,6 @@ import (
 	captaincli "github.com/flanksource/captain/pkg/cli"
 	"github.com/flanksource/captain/pkg/session/deliver"
 	"github.com/flanksource/gavel/internal/database"
-	promptlibrary "github.com/flanksource/gavel/prompts/library"
 )
 
 // Bridge reaches Captain's sessions; Captain is the in-process implementation.
@@ -20,9 +19,6 @@ type Bridge interface {
 	// Render resolves a session's prompt without starting it, as captaincli.RenderPrompt.
 	Render(context.Context, captaincli.PromptInvocation) (captaincli.PromptRenderResult, error)
 }
-
-// PromptSources scopes Captain's prompt resolution to gavel's prompt library.
-var PromptSources = captaincli.PromptSources{FS: []captaincli.PromptFS{{Label: promptlibrary.Label, FS: promptlibrary.FS}}}
 
 // OpenCaptain opens gavel's process database first, which hands its pool to
 // captain: a captain call that ran first would open a second pool on its own,

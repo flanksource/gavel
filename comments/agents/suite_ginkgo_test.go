@@ -15,6 +15,7 @@ import (
 	commentapi "github.com/flanksource/gavel/comments/clicky"
 	"github.com/flanksource/gavel/comments/postgres"
 	"github.com/flanksource/gavel/internal/database"
+	promptlibrary "github.com/flanksource/gavel/prompts/library"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -146,7 +147,9 @@ func (f *fixture) live(id, slug string) captaincli.SessionRecord {
 // delivery is agent delivery over the fixture's bridge and store, its sessions working in workdir.
 func (f *fixture) delivery(workdir func(context.Context, comments.Target) (string, error)) func(*comments.Service) comments.Delivery {
 	GinkgoHelper()
-	newDelivery, err := agents.Delivery(agents.Options{Bridge: f.bridge, Groups: f.store, Workdir: workdir})
+	sources, err := promptlibrary.HostSources(nil)
+	Expect(err).NotTo(HaveOccurred())
+	newDelivery, err := agents.Delivery(agents.Options{Bridge: f.bridge, Groups: f.store, Workdir: workdir, PromptSources: sources})
 	Expect(err).NotTo(HaveOccurred())
 	return newDelivery
 }

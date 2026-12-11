@@ -15,7 +15,7 @@ var _ = Describe("resuming a managed session", func() {
 		invocation, err := delivery{}.invocation(sessionRequest{Threads: []comments.Comment{thread}, Dir: dir, Agent: previewAgent, Prompt: "editor-comments"})
 		Expect(err).NotTo(HaveOccurred())
 		invocation.Options.Resume = "managed-session-1"
-		promptCtx, err := promptRunContext(ctx, dir)
+		promptCtx, err := hostDelivery().promptRunContext(ctx, dir)
 		Expect(err).NotTo(HaveOccurred())
 		rendered, err := captaincli.RenderPrompt(promptCtx, invocation)
 		Expect(err).NotTo(HaveOccurred())
