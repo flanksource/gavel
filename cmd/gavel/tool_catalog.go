@@ -1,0 +1,140 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"path"
+	"regexp"
+	"strings"
+
+	captools "github.com/flanksource/captain/pkg/ai/tools"
+	"github.com/flanksource/captain/pkg/aichat"
+	clickyaichat "github.com/flanksource/clicky/aichat"
+	"github.com/flanksource/clicky/mcp"
+	ui "github.com/flanksource/gavel/pr/ui"
+	"github.com/spf13/cobra"
+)
+
+// toolCatalogWorkingDirFlag is the property every catalog tool takes to pin
+// the directory its call runs in (clicky.WorkingDirFromContext).
+const toolCatalogWorkingDirFlag = "cwd"
+
+// gavelToolCatalog is gavel's CLI as an in-process tool catalog: the commands
+// and parameters `gavel mcp` exposes, run inside the serving process, each
+// call in the directory its `cwd` names. The dashboard's chat and the prompt
+// runs it starts share this one catalog.
+type gavelToolCatalog struct {
+	*clickyaichat.CobraToolProvider
+	ignored []mcp.IgnoredParamRule
+}
+
+// dashboardEntityCommands are the command groups the dashboard already serves
+// as entity tools (pr/ui entityCommandRoot): the same operations under the same
+// tool names. The catalog leaves them to the entity tree, so the chat's
+// combined tool set holds each once; any other shared name still fails it.
+func dashboardEntityCommands() []string {
+	return []string{"^comments$", "^comments ", "^comment-lint$", "^comment-lint "}
+}
+
+func newGavelToolCatalog(root *cobra.Command) (*gavelToolCatalog, error) {
+	excluded, err := compileCommandPatterns(append(gavelMCPExcludedCommands(), dashboardEntityCommands()...))
+	if err != nil {
+		return nil, err
+	}
+	provider, err := clickyaichat.NewCobraToolProvider(clickyaichat.CobraToolProviderOptions{
+		Root: root,
+		Filter: func(info captools.ToolInfo) bool {
+			return info.Operation != nil && !matchesAny(excluded, info.Operation.Name)
+		},
+		Strategies:     ui.ChatToolStrategies(),
+		WorkingDirFlag: toolCatalogWorkingDirFlag,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create the gavel tool catalog: %w", err)
+	}
+	return &gavelToolCatalog{CobraToolProvider: provider, ignored: gavelMCPIgnoredParams()}, nil
+}
+
+// ToolSet is the provider's tool set with gavelMCPIgnoredParams removed from
+// every input schema, as `gavel mcp` removes them.
+func (c *gavelToolCatalog) ToolSet(ctx context.Context) (aichat.ToolSet, error) {
+	set, err := c.CobraToolProvider.ToolSet(ctx)
+	if err != nil {
+		return aichat.ToolSet{}, err
+	}
+	commands := map[string]string{}
+	for _, definition := range set.Definitions {
+		if definition.Operation == nil {
+			return aichat.ToolSet{}, fmt.Errorf("tool %q projects no command", definition.Name)
+		}
+		commands[definition.Name] = definition.Operation.Name
+		if err := c.stripIgnored(definition.Operation.Name, definition.InputSchema); err != nil {
+			return aichat.ToolSet{}, err
+		}
+	}
+	for _, entry := range set.Catalog {
+		command, ok := commands[entry.Name]
+		if !ok {
+			return aichat.ToolSet{}, fmt.Errorf("catalog entry %q has no tool definition", entry.Name)
+		}
+		if err := c.stripIgnored(command, entry.InputSchema); err != nil {
+			return aichat.ToolSet{}, err
+		}
+	}
+	return set, nil
+}
+
+func (c *gavelToolCatalog) stripIgnored(command string, schema map[string]any) error {
+	properties, ok := schema["properties"].(map[string]any)
+	if !ok {
+		return fmt.Errorf("command %q input schema properties are %T, want an object", command, schema["properties"])
+	}
+	ignored := map[string]bool{}
+	for _, rule := range c.ignored {
+		if matched, _ := path.Match(rule.ToolGlob, command); !matched {
+			continue
+		}
+		for _, param := range rule.Params {
+			name := strings.TrimPrefix(param, "--")
+			ignored[name] = true
+			delete(properties, name)
+		}
+	}
+	raw, present := schema["required"]
+	if !present {
+		return nil
+	}
+	required, ok := raw.([]string)
+	if !ok {
+		return fmt.Errorf("command %q input schema required is %T, want []string", command, raw)
+	}
+	kept := make([]string, 0, len(required))
+	for _, name := range required {
+		if !ignored[name] {
+			kept = append(kept, name)
+		}
+	}
+	schema["required"] = kept
+	return nil
+}
+
+func compileCommandPatterns(patterns []string) ([]*regexp.Regexp, error) {
+	compiled := make([]*regexp.Regexp, 0, len(patterns))
+	for _, pattern := range patterns {
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			return nil, fmt.Errorf("command pattern %q: %w", pattern, err)
+		}
+		compiled = append(compiled, re)
+	}
+	return compiled, nil
+}
+
+func matchesAny(patterns []*regexp.Regexp, command string) bool {
+	for _, pattern := range patterns {
+		if pattern.MatchString(command) {
+			return true
+		}
+	}
+	return false
+}

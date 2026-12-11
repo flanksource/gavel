@@ -17,7 +17,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func newGavelChatServer(root *cobra.Command, cwd string, db *captaindb.DB) (*aichat.Service, error) {
+func newGavelChatServer(root *cobra.Command, catalog aichat.ToolProvider, cwd string, db *captaindb.DB) (*aichat.Service, error) {
 	threads, err := aichat.NewDatabaseThreadStore(db)
 	if err != nil {
 		return nil, fmt.Errorf("create Gavel chat thread store: %w", err)
@@ -34,25 +34,53 @@ func newGavelChatServer(root *cobra.Command, cwd string, db *captaindb.DB) (*aic
 		Profile:        gavelChatRuntimeProfile(cwd),
 		ToolStrategies: provider.Strategies(),
 		ToolPolicy:     provider.ToolPolicy(),
-		Tools:          provider,
+		Tools:          chatTools(provider, catalog),
 		Threads:        aichat.FixedThreadStore(threads),
 		Authority:      authority,
 	}), nil
 }
 
+// ChatToolStrategies derive the permission of a tool no rule names: a read
+// (GET) runs without asking. The entity tools and a host's CLI tool catalog
+// share them, so a tool asks or runs the same way from either.
+func ChatToolStrategies() []api.PermissionStrategy {
+	return []api.PermissionStrategy{api.HTTPVerbStrategy{}, api.MCPHintStrategy{}}
+}
+
 // newGavelChatTools derives the assistant's tools from the entity command tree:
-// every generated operation is a tool, and a read (GET) runs without asking.
+// every generated operation is a tool.
 func newGavelChatTools(root *cobra.Command) (*clickyaichat.CobraToolProvider, error) {
 	provider, err := clickyaichat.NewCobraToolProvider(clickyaichat.CobraToolProviderOptions{
-		Root: root,
-		Strategies: []api.PermissionStrategy{
-			api.HTTPVerbStrategy{}, api.MCPHintStrategy{},
-		},
+		Root: root, Strategies: ChatToolStrategies(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create Gavel chat tools: %w", err)
 	}
 	return provider, nil
+}
+
+// chatTools are the assistant's tools: the entity operations, plus the host's
+// CLI tool catalog when it runs one (the local dashboard does, hosted mode
+// does not). A name both provide fails the tool set rather than shadowing one.
+func chatTools(entities, catalog aichat.ToolProvider) aichat.ToolProvider {
+	if catalog == nil {
+		return entities
+	}
+	return aichat.CombineToolProviders(entities, catalog)
+}
+
+// DashboardChatTools is the assistant's tool set over the dashboard's entity
+// tree and catalog, as the chat session loads it.
+func DashboardChatTools(catalog aichat.ToolProvider) (aichat.ToolProvider, error) {
+	root, err := entityCommandRoot()
+	if err != nil {
+		return nil, err
+	}
+	provider, err := newGavelChatTools(root)
+	if err != nil {
+		return nil, err
+	}
+	return chatTools(provider, catalog), nil
 }
 
 func gavelChatRuntimeProfile(cwd string) aichat.RuntimeProfileProvider {

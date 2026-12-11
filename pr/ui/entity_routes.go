@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/flanksource/captain/pkg/aichat"
 	captaincli "github.com/flanksource/captain/pkg/cli"
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/clicky"
@@ -70,7 +71,7 @@ func (s *Server) registerEntityRoutes(router *route.Router) {
 	router.Raw("GET /api/v1/comments/{id}/attachments/{attachment}", commentapi.Attachments(resolve), route.Meta{Entity: "comments", Verb: "download", IDParam: "id", ReadOnly: true})
 	router.MountGenerated("GET /api/entities", http.HandlerFunc(server.HandleEntities))
 	router.MountGenerated("GET /api/v1/openapi.json", commentapi.OpenAPI(http.HandlerFunc(server.HandleOpenAPIJSON), "/api/v1"))
-	chat := &lazyChatHandler{root: root, workDir: s.todoWorkDir()}
+	chat := &lazyChatHandler{root: root, catalog: s.toolCatalog, workDir: s.todoWorkDir()}
 	router.MountGenerated("/api/chat", chat)
 	router.MountGenerated("/api/chat/", chat)
 }
@@ -81,6 +82,7 @@ func (s *Server) registerEntityRoutes(router *route.Router) {
 // A failed open is not cached, so chat recovers once the database is reachable.
 type lazyChatHandler struct {
 	root    *cobra.Command
+	catalog aichat.ToolProvider
 	workDir string
 	mu      sync.Mutex
 	handler http.Handler
@@ -109,7 +111,7 @@ func (h *lazyChatHandler) resolve(ctx context.Context) (http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open the chat database: %w", err)
 	}
-	chat, err := newGavelChatServer(h.root, h.workDir, db)
+	chat, err := newGavelChatServer(h.root, h.catalog, h.workDir, db)
 	if err != nil {
 		return nil, err
 	}

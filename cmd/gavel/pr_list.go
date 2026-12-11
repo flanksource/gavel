@@ -202,7 +202,7 @@ func buildPRSearchOpts(opts PRListOptions) (github.Options, github.PRSearchOptio
 
 	var ghOpts github.Options
 	if len(searchOpts.Repos) == 0 {
-		workDir, err := getWorkingDir()
+		workDir, err := processWorkingDir()
 		if err != nil {
 			return github.Options{}, github.PRSearchOptions{}, fmt.Errorf("failed to get working directory: %w", err)
 		}
@@ -426,6 +426,11 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 	})
 	srv.SetProjectActionOptionsProvider(projectActionCommandProvider{})
 	srv.SetProjectCommitRunner(runDashboardCommit)
+	catalog, err := newGavelToolCatalog(rootCmd)
+	if err != nil {
+		return err
+	}
+	srv.SetToolCatalog(catalog)
 	launchService, err := newLaunchService(ctx, opts.LaunchRoot, opts.LaunchStore, opts.LaunchLocalRoots, 30*time.Second)
 	if err != nil {
 		return err

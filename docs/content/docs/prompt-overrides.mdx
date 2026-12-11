@@ -80,6 +80,24 @@ Conflict resolution already uses editable `.prompt` sources and Captain executio
 
 The dashboard passes repository, branch, operation, and conflicting-path data to these templates through the shared prompt-run API. Keep each template's verification and finalization contract when editing it: landing, restoring saved edits, and publishing a rebased PR have different outcomes.
 
+### Shipping a branch
+
+`ship` (`prompts/library/ship.prompt`) takes a branch in its worktree to a green, landed PR. Its tools come from the dashboard's own `gavel` tool catalog: the same commands and parameters `gavel mcp` exposes, run inside `gavel serve` rather than in a child process. The prompt selects them with `mcp.gavel`:
+
+```yaml
+mcp:
+  gavel:
+    set: {cwd: "{{worktree}}"}   # every call runs in the worktree
+    tools:
+      pr_status: allow
+      pr_merge: ask
+      pr_auto_merge: {tool: pr_merge, set: {auto: true, method: "{{mergeMethod}}"}, permission: allow}
+```
+
+`set` pins arguments and hides them from the agent, so an alias such as `pr_auto_merge` can run without asking while a plain `pr_merge` still asks. Each call carries its own `cwd`, so runs on different worktrees never share a working directory. Outside the dashboard (`captain prompt run ship` from a shell) no `gavel` catalog exists and the run fails naming it.
+
+Every prompt run the dashboard starts also gets `gavelExecutable`, the dashboard's own binary, as a host default. A request that sets `gavelExecutable` wins, and the run's render provenance (`/variables/gavelExecutable`) records which one applied.
+
 ### Checklist verification
 
 The verification prompt (`todos.verify`) accepts file and inline instruction overrides. Its criteria come from the TODO and its verdict schema is enforced by the fixture runner. The grader runtime and captured template remain separate from the implementation session.

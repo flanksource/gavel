@@ -10,7 +10,6 @@ import (
 	rpchttp "github.com/flanksource/clicky/rpc/http"
 	"github.com/flanksource/clicky/sse"
 	clickytask "github.com/flanksource/clicky/task"
-	promptlibrary "github.com/flanksource/gavel/prompts/library"
 )
 
 func (s *Server) Handler() http.Handler {
@@ -72,7 +71,12 @@ func (s *Server) Handler() http.Handler {
 	hub := sse.NewHub(sse.HubOptions{Build: s.uiBuild()})
 	// gavel's own prompts (prompts/library) resolve by bare name for every
 	// Captain prompt operation, alongside Captain's configured sources.
-	prompts := captaincli.PromptSources{FS: []captaincli.PromptFS{{Label: promptlibrary.Label, FS: promptlibrary.FS}}}
+	prompts, err := s.promptSources()
+	if err != nil {
+		// Like a failed entity registration: every prompt run would start
+		// without the host defaults its verify commands need.
+		panic("ui: " + err.Error())
+	}
 	var served http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/v1/comments") {
 			r = r.WithContext(withEntityServer(r.Context(), s))

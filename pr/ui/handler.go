@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/flanksource/captain/pkg/aichat"
 	"github.com/flanksource/captain/pkg/monitor"
 	"github.com/flanksource/clicky/metrics"
 	"github.com/flanksource/clicky/sse"
@@ -154,6 +155,10 @@ type Server struct {
 	// sharing the database NOTIFYs (see GitChangeListener).
 	gitChanges    sse.Notifier
 	launchService *launch.Service
+	// toolCatalog is the host's CLI tool catalog (SetToolCatalog): the chat
+	// session's tools beside the entity operations, and the "gavel" catalog
+	// prompt runs select from. Nil in hosted mode.
+	toolCatalog aichat.ToolProvider
 
 	// hosted restricts Handler to the hosted route allowlist (see hosted.go).
 	hosted bool
