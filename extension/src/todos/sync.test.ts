@@ -10,6 +10,8 @@ const dir = "/work/acme";
 const capture: Capture = { mode: "new", dir, title: "Repair card", body: "Captured context", priority: "medium", status: "draft", labels: ["ui"], ref: "", pr: "", sourceUrl: "https://acme.example", attachments: [] };
 const projects = [{ name: "acme", dir }];
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+/** A cached listing's single page: its rows with the exact total in Content-Range. */
+const rows = (value: unknown[]) => new Response(JSON.stringify(value), { headers: { "Content-Range": `0-${Math.max(value.length - 1, 0)}/${value.length}` } });
 
 describe("extension todo storage and sync", () => {
   it("persists capture and caches across worker restarts, then sends once after recovery", async () => {
@@ -25,7 +27,7 @@ describe("extension todo storage and sync", () => {
     expect(await restarted.queue()).toEqual([expect.objectContaining({ id: saved.id, state: "pending", body: capture.body, error: expect.stringContaining("Connection refused") })]);
     expect(await restarted.cache(cacheKey(server, "projects"))).toEqual(projects);
     expect(await restarted.cache(cacheKey(server, "labels", "/other"))).toBeUndefined();
-    const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => init?.method === "POST" ? json({ todo: { ref: "t-created" } }) : json(projects));
+    const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => init?.method === "POST" ? json({ todo: { ref: "t-created" } }) : rows(projects));
     const recovered = new TodoSync({ store: restarted, fetcher });
     await Promise.all([recovered.sync(), recovered.sync()]);
     await recovered.sync();
@@ -35,7 +37,7 @@ describe("extension todo storage and sync", () => {
 
   it("keeps screenshot bytes and comment targets in multipart delivery", async () => {
     const store = new TodoStore(new IDBFactory());
-    const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => init?.method === "PATCH" ? json({ ref: "t-existing" }) : json(projects));
+    const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => init?.method === "PATCH" ? json({ ref: "t-existing" }) : rows(projects));
     const sync = new TodoSync({ store, fetcher });
     await sync.capture(server, { ...capture, mode: "existing", ref: "t-existing", attachments: [{ name: "card.png", dataUrl: "data:image/png;base64,aW1hZ2U=" }] });
     await sync.sync();
@@ -49,7 +51,7 @@ describe("extension todo storage and sync", () => {
     const store = new TodoStore(new IDBFactory());
     const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => {
       if (init?.method === "POST") throw new TypeError("Response lost");
-      return json(projects);
+      return rows(projects);
     });
     const sync = new TodoSync({ store, fetcher });
     await sync.capture(server, capture);
@@ -70,7 +72,7 @@ describe("extension todo storage and sync", () => {
   it("retains project and workspace label caches after refresh fails and isolates servers", async () => {
     const store = new TodoStore(new IDBFactory());
     const labels = { definitions: [{ name: "ui", description: "Interface" }], counts: { ui: 3 } };
-    const fetcher = vi.fn(async (url: unknown) => String(url).includes("/labels") ? json(labels) : json(projects));
+    const fetcher = vi.fn(async (url: unknown) => String(url).includes("/labels") ? json(labels) : rows(projects));
     const sync = new TodoSync({ store, fetcher });
     await sync.refresh(server, "");
     fetcher.mockRejectedValue(new TypeError("Offline"));
@@ -81,7 +83,7 @@ describe("extension todo storage and sync", () => {
 
   it("surfaces HTTP validation errors without losing the submitted data", async () => {
     const store = new TodoStore(new IDBFactory());
-    const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => init?.method === "POST" ? json({ error: "Workspace missing" }, 400) : json(projects));
+    const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => init?.method === "POST" ? json({ error: "Workspace missing" }, 400) : rows(projects));
     const sync = new TodoSync({ store, fetcher });
     await sync.capture(server, capture);
     await sync.sync();
@@ -103,7 +105,7 @@ describe("extension todo storage and sync", () => {
     const run = { step: "plan", presets: ["careful"], spec: { model: "acme-model", mode: "agent", effort: "high", budget: { cost: 3 }, permissions: { mode: "auto" as const } } };
     const sync = new TodoSync({ store });
     await sync.capture(server, { ...capture, run, attachments: screenshot ? [{ name: "card.png", dataUrl: "data:image/png;base64,aW1hZ2U=" }] : [] });
-    const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => init?.method === "POST" ? json({ todo: { ref: "t-run" }, run: { status: "started", sessionId: "s-run" } }) : json(projects));
+    const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => init?.method === "POST" ? json({ todo: { ref: "t-run" }, run: { status: "started", sessionId: "s-run" } }) : rows(projects));
     await new TodoSync({ store: new TodoStore(factory), fetcher }).sync();
     const body = fetcher.mock.calls.find(([, init]) => init?.method === "POST")?.[1]?.body;
     if (screenshot) {
@@ -118,7 +120,7 @@ describe("extension todo storage and sync", () => {
     const run = { step: "run", spec: { model: "acme-model", mode: "agent" } };
     const fetcher = vi.fn(async (url: unknown, init?: RequestInit) => {
       if (String(url).includes("/todos/run?")) return json({ status: "started", promptRunId: "p-run" });
-      return init?.method === "POST" ? json({ todo: { ref: "t-created" }, run: { status: "failed", error: "Agent unavailable" } }) : json(projects);
+      return init?.method === "POST" ? json({ todo: { ref: "t-created" }, run: { status: "failed", error: "Agent unavailable" } }) : rows(projects);
     });
     const sync = new TodoSync({ store, fetcher });
     const saved = await sync.capture(server, { ...capture, run });
@@ -149,7 +151,7 @@ describe("extension todo storage and sync", () => {
 
   it("holds missing run outcomes for review while preserving the created todo reference", async () => {
     const store = new TodoStore(new IDBFactory());
-    const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => init?.method === "POST" ? json({ todo: { ref: "t-created" } }) : json(projects));
+    const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => init?.method === "POST" ? json({ todo: { ref: "t-created" } }) : rows(projects));
     const sync = new TodoSync({ store, fetcher });
     await sync.capture(server, { ...capture, run: { step: "run", spec: {} } });
     await sync.sync();
