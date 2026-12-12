@@ -86,9 +86,14 @@ permissions:
   #   applies its own sandbox and approval policy to Bash, not these patterns.
   # - The patterns match a command's prefix, so a deny catches a flag only in
   #   the position it names (git diff --output=…, not git diff -p --output=…).
-  # - `make build`, `make lint`, `gavel test|lint|fixtures` and the git hooks
-  #   the tools trigger run the repository's own code as the user, outside any
-  #   sandbox this run has.
+  # - Tests, linters and commit hooks run the repository's own code as the
+  #   user, outside any sandbox this run has. worktree_test, worktree_lint,
+  #   worktree_commit and worktree_push refuse to run for an agent once the
+  #   branch changes a file that decides what they execute (.gavel.yaml, a
+  #   Makefile or Taskfile, package.json, a linter or test runner config, or a
+  #   script a hook names); only a human at a terminal runs them then. make and
+  #   `gavel test|lint|fixtures` get no Bash allow, since the CLI is that human
+  #   path. These pins and the guard are defense in depth.
   mode: acceptEdits
   tools:
     Read: allow
@@ -103,12 +108,7 @@ permissions:
     Bash(git add:*): allow
     Bash(git rm:*): allow
     Bash(git rev-parse:*): allow
-    Bash(gavel test:*): allow
-    Bash(gavel lint:*): allow
     Bash(gavel status:*): allow
-    Bash(gavel fixtures:*): allow
-    Bash(make build:*): allow
-    Bash(make lint:*): allow
     # Writes a file anywhere, or runs a configured command, through an
     # otherwise read-only git command.
     Bash(git -c:*): deny
@@ -288,7 +288,8 @@ What this change is for, in the caller's words — use it for the commit message
 Work in this order. The gavel tools (`worktree_get`, `worktree_test`, `worktree_lint`, `worktree_commit`, `pr_open`, `worktree_push`, `worktree_rebase-start`, `pr_status`, `pr_logs`, `pr_resolve-thread`, …) are the only way to commit, push, rebase or touch the PR. Every one of them is already bound to this worktree and its branch's PR: you never pass a worktree, repository or PR number.
 
 1. **Orient.** Call `worktree_get`. If the branch already has a PR, call `pr_status` too.
-2. **Get it green locally.** Run `make build` when the project has one, then `worktree_test` and `worktree_lint`. Fix root causes. Never silence a check: no skipped tests, no relaxed assertions, no `.gavel.yaml` or other suppression entries.
+2. **Get it green locally.** Call `worktree_test` and `worktree_lint`. Fix root causes. Never silence a check: no skipped tests, no relaxed assertions, no `.gavel.yaml` or other suppression entries.
+   Never change what the checks run: `.gavel.yaml`, a Makefile or Taskfile, `package.json`, a linter or test runner config, or a hook's script. If the fix needs a build or config change, stop and ask: describe the change and why, and leave it to a human. Once the branch changes such a file, `worktree_test`, `worktree_lint`, `worktree_commit` and `worktree_push` refuse to run, and only a human can run them from a terminal.
 3. **Commit and publish.** Call `worktree_commit`. If there is no PR yet, call `pr_open`; otherwise call `worktree_push`.
 {{#equal land "auto"}}
    As soon as the PR exists, call `pr_auto_merge` so it lands with auto-merge with `{{mergeMethod}}` the moment its checks and approvals pass.

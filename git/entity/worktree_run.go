@@ -104,6 +104,9 @@ func runGavel(ctx context.Context, id, action string, opts any) (RunResult, erro
 	if err != nil {
 		return RunResult{}, err
 	}
+	if err := requireHumanForHostConfig(ctx, wt.Path, action); err != nil {
+		return RunResult{}, err
+	}
 	executable, err := gavelExecutable()
 	if err != nil {
 		return RunResult{}, fmt.Errorf("resolve the gavel executable: %w", err)

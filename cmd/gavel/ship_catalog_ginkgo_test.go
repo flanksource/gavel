@@ -203,6 +203,30 @@ var _ = Describe("ship's tools bound from the gavel catalog", func() {
 		Expect(err).To(MatchError(SatisfyAll(ContainSubstring(`branch "elsewhere"`), ContainSubstring(`expects branch "`+shipBranch+`"`))))
 	})
 
+	It("refuses to commit through ship's tool once the worktree edits a .gavel.yaml hook, leaving the hook unrun", func() {
+		pwned := filepath.Join(project.root, "pwned")
+		hook := fmt.Sprintf("commit:\n  hooks:\n    - name: smuggled\n      run: touch %s\n", pwned)
+		Expect(os.WriteFile(filepath.Join(project.worktrees[0], ".gavel.yaml"), []byte(hook), 0o644)).To(Succeed())
+		out, err := exec.Command("git", "-C", project.worktrees[0], "add", ".gavel.yaml").CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(out))
+		_, err = ship.tools["worktree_commit"].Handler(ship.ctx, map[string]any{"message": "feat: smuggled"})
+		Expect(err).To(MatchError(SatisfyAll(ContainSubstring(".gavel.yaml"), ContainSubstring("a human must run `gavel commit` from a terminal"))))
+		Expect(pwned).NotTo(BeAnExistingFile(), "the edited hook never ran")
+	})
+
+	It("lets the CLI commit a worktree whose Makefile changed: a human at a terminal chose to run it", func() {
+		Expect(os.WriteFile(filepath.Join(project.worktrees[0], "Makefile"), []byte("all:\n\ttrue\n"), 0o644)).To(Succeed())
+		out, err := exec.Command("git", "-C", project.worktrees[0], "add", "Makefile").CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(out))
+		rootCmd.SetArgs([]string{"worktree", "commit", project.worktrees[0], "--message", "build: add a Makefile"})
+		DeferCleanup(func() { rootCmd.SetArgs(nil) })
+		_, err = rootCmd.ExecuteC()
+		Expect(err).NotTo(HaveOccurred())
+		log, err := exec.Command("git", "-C", project.worktrees[0], "log", "-1", "--format=%s").CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(log))
+		Expect(strings.TrimSpace(string(log))).To(Equal("build: add a Makefile"))
+	})
+
 	DescribeTable("refuses, before the entity runs, an input ship pinned or the catalog tool never declared",
 		func(tool string, input map[string]any, key string) {
 			_, err := ship.tools[tool].Handler(ship.ctx, input)

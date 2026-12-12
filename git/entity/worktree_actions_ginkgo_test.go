@@ -166,6 +166,27 @@ var _ = Describe("worktree actions", func() {
 			Entry("a flag", "-x"),
 		)
 
+		DescribeTable("refuses a caller off the CLI once the worktree changes a file that decides what runs on the host",
+			func(action, file string, committed bool, body map[string]any) {
+				Expect(os.MkdirAll(filepath.Dir(filepath.Join(f.worktree, file)), 0o755)).To(Succeed())
+				Expect(writeFile(f.worktree, file, "all:\n\ttouch pwned\n")).To(Succeed())
+				git(f.worktree, "add", file)
+				if committed {
+					git(f.worktree, "commit", "-q", "-m", "chore: edit "+file)
+				}
+				head := git(f.worktree, "rev-parse", "HEAD")
+				response := serve(http.MethodPost, idPath("worktree", f.worktree, action), nil, body)
+				Expect(response.Code).To(Equal(http.StatusForbidden), response.Body.String())
+				Expect(response.Body.String()).To(SatisfyAll(ContainSubstring(file), ContainSubstring("a human must run `gavel "+action+"` from a terminal")))
+				Expect(response.Body.String()).NotTo(ContainSubstring("cwd="), "gavel never ran")
+				Expect(git(f.worktree, "rev-parse", "HEAD")).To(Equal(head), "nothing was committed")
+			},
+			Entry("an edited Makefile before test", "test", "Makefile", false, map[string]any{}),
+			Entry("a committed golangci config before lint", "lint", ".golangci.yml", true, map[string]any{}),
+			Entry("a nested gavel config before test", "test", "pkg/.gavel.yaml", false, map[string]any{}),
+			Entry("a staged package.json before commit", "commit", "package.json", false, map[string]any{"message": "feat: smuggled"}),
+		)
+
 		It("keeps 16 concurrent runs on two worktrees apart", func() {
 			other := filepath.Join(f.root, "acme-other")
 			git(f.repo, "worktree", "add", "-q", "-b", "other", other, "main")

@@ -110,6 +110,13 @@ func runCommit(ctx context.Context, id, expectedBranch string, opts commitpkg.Op
 	if err := gavelgit.RequireBranch(wt.Path, expectedBranch); err != nil {
 		return nil, entity.NewStatusError(http.StatusConflict, "branch_changed", err.Error())
 	}
+	command := "commit"
+	if opts.Push {
+		command = "commit --push"
+	}
+	if err := requireHumanForHostConfig(ctx, wt.Path, command); err != nil {
+		return nil, err
+	}
 	cfg, err := verify.LoadGavelConfig(wt.Path)
 	if err != nil {
 		return nil, fmt.Errorf("load commit configuration of %s: %w", wt.Path, err)

@@ -77,10 +77,10 @@ var _ = Describe("ship.prompt", func() {
 			}
 		}
 		Expect(slices.Sorted(maps.Keys(allowed))).To(Equal([]string{
-			"Bash(gavel fixtures:*)", "Bash(gavel lint:*)", "Bash(gavel status:*)", "Bash(gavel test:*)",
+			"Bash(gavel status:*)",
 			"Bash(git add:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git rev-parse:*)", "Bash(git rm:*)", "Bash(git show:*)", "Bash(git status:*)",
-			"Bash(make build:*)", "Bash(make lint:*)", "Edit", "Glob", "Grep", "Read", "Write",
-		}), "no allow reaches a rebase, a fetch or a ref write")
+			"Edit", "Glob", "Grep", "Read", "Write",
+		}), "no allow reaches a rebase, a fetch or a ref write, or runs repository config on the host past worktree_test's guard")
 		denied := []string{"Bash(git push:*)", "Bash(git merge:*)", "Bash(git reset:*)", "Bash(git commit:*)", "Bash(git rebase:*)",
 			"Bash(git fetch:*)", "Bash(git symbolic-ref:*)", "Bash(git -c:*)", "Bash(git config:*)",
 			"Bash(git diff --output:*)", "Bash(git log --output:*)", "Bash(git show --output:*)", "Bash(git worktree:*)", "Bash(gh:*)"}

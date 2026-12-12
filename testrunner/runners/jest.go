@@ -43,7 +43,7 @@ var jestTestSuffixes = []string{".test.js", ".test.jsx", ".test.ts", ".test.tsx"
 // declares Jest (no config, no tests yet) doesn't get launched into the
 // runner just to fail with "No tests found".
 func detectJest(dir string, pkg *pkgJSON) bool {
-	if hasConfigFile(dir, []string{"jest.config", ".jestrc"}, nodeConfigExts) {
+	if hasConfigFile(dir, jestConfigs, nodeConfigExts) {
 		return true
 	}
 	if pkg != nil && pkg.Jest != nil {
