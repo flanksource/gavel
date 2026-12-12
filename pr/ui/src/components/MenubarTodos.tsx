@@ -23,7 +23,7 @@ import { useTodoListMode } from './todos/useTodoListMode';
 // responsive and never wraps, so the narrow popover gets the full set of
 // grouping, sorting, status/priority/issue filters and time filtering rather
 // than a weaker menubar-only variant.
-// The workspace list is derived from /api/projects, so an empty `projects` means
+// The workspace list is derived from the projects listing, so an empty `projects` means
 // one of three things and this view must not conflate them: projectsLoaded is
 // false while the first fetch is in flight, projectError holds the reason it
 // failed, and only with neither set is "no workspaces configured" the truth.
@@ -48,8 +48,8 @@ export function MenubarTodos({ projects, projectsLoaded, projectError }: {
     ? null
     : bucketTodos(flattenTodos(workspaces, byDir).filter(entry => !isChildTodo(entry.todo)), groupBy, Date.now());
   const family = useTodoFamily(todos);
-  // Waiting on either fetch is "loading": the workspaces come from /api/projects
-  // and the todos from the per-workspace lists.
+  // Waiting on either fetch is "loading": the workspaces come from the projects
+  // listing and the todos from the todos listing.
   const pending = loadingList || !projectsLoaded;
   const StatusIcon = pending ? Spinner : UiCheck;
 

@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionStats } from '../../types';
 import { useSessionStats } from './TodoSessionTimer';
-import { sessionStatsQueryOptions, todoGlobalItemQueryOptions, todoItemQueryOptions, todoListQueryOptions, todoQueryKeys, workspaceTodoListQueryOptions } from './todoQueries';
+import { sessionStatsQueryOptions, todoGlobalItemQueryOptions, todoItemQueryOptions, todoQueryKeys } from './todoQueries';
 
 function stats(overrides: Partial<SessionStats> = {}): SessionStats {
   return {
@@ -51,7 +51,6 @@ describe('todo query keys', () => {
     ['detail workspace', todoQueryKeys.sessionDetail('/repo-a', 'todo-1'), todoQueryKeys.sessionDetail('/repo-b', 'todo-1')],
     ['detail todo', todoQueryKeys.sessionDetail('/repo', 'todo-1'), todoQueryKeys.sessionDetail('/repo', 'todo-2')],
     ['captain session', todoQueryKeys.captainSession('/api/captain/sessions/a'), todoQueryKeys.captainSession('/api/captain/sessions/b')],
-    ['todo workspace', todoQueryKeys.list('/repo-a'), todoQueryKeys.list('/repo-b')],
     ['todo item', todoQueryKeys.item('/repo', 'todo-1'), todoQueryKeys.item('/repo', 'todo-2')],
     ['global todo item', todoQueryKeys.globalItem('todo-1'), todoQueryKeys.globalItem('todo-2')],
     ['plan todo', todoQueryKeys.plan('/repo', 'todo-1'), todoQueryKeys.plan('/repo', 'todo-2')],
@@ -62,49 +61,6 @@ describe('todo query keys', () => {
     ['cmux agent', todoQueryKeys.cmuxSurface('/repo', 'claude'), todoQueryKeys.cmuxSurface('/repo', 'codex')],
   ])('isolates the %s request parameter', (_label, left, right) => {
     expect(left).not.toEqual(right);
-  });
-});
-
-describe('todo list query', () => {
-  it('loads the workspace list with a contextual error contract', async () => {
-    const expected = { counts: { total: 0 }, items: [] };
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify(expected), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }));
-    vi.stubGlobal('fetch', fetchMock);
-
-    const result = await todoListQueryOptions('/repo').queryFn?.({ signal: new AbortController().signal } as never);
-
-    expect(result).toEqual(expected);
-    expect(fetchMock).toHaveBeenCalledWith('/api/todos?dir=%2Frepo', { signal: expect.any(AbortSignal) });
-  });
-
-  it('loads the flat all-workspace list excluding hidden projects and keeps it apart from per-dir lists', async () => {
-    const expected = { counts: { total: 1 }, items: [{ ref: 'todo-1', dir: '/repo' }] };
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify(expected), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }));
-    vi.stubGlobal('fetch', fetchMock);
-
-    const options = workspaceTodoListQueryOptions('hidden-projects');
-    const result = await options.queryFn?.({ signal: new AbortController().signal } as never);
-
-    expect(result).toEqual(expected);
-    expect(fetchMock).toHaveBeenCalledWith('/api/todos?exclude=hidden-projects', { signal: expect.any(AbortSignal) });
-    expect(options.queryKey).toEqual(['todos', 'list', { exclude: 'hidden-projects' }]);
-    expect(options.queryKey).not.toEqual(todoQueryKeys.list('/repo'));
-  });
-
-  it('refuses a flat list item that does not say which workspace it belongs to', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ counts: { total: 1 }, items: [{ ref: 'todo-1' }] }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    })));
-
-    await expect(workspaceTodoListQueryOptions('hidden-projects').queryFn?.({ signal: new AbortController().signal } as never))
-      .rejects.toThrow('todo todo-1 omitted its workspace directory');
   });
 });
 

@@ -1,9 +1,11 @@
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { ModalSubmissionResult } from '@flanksource/clicky-ui/components';
-import type { TodoChildDisposition, TodoItem, TodoLandResponse, TodoListResponse, TodoRunLanding, TodoRunResponse } from '../../types';
+import type { TodoChildDisposition, TodoItem, TodoLandResponse, TodoRunLanding, TodoRunResponse } from '../../types';
+import { snapshotListing } from '../../cacheListings';
 import { isProjectGitKey, queryKeys } from '../../query';
 import { todoQuery } from './format';
-import { HIDDEN_PROJECTS_FILTER, invalidateTodoLists, setTodoQueryData, todoQueryKeys } from './todoQueries';
+import { invalidateTodoLists, setTodoQueryData, todoQueryKeys } from './todoQueries';
+import type { TodoRow } from './todoRows';
 
 export interface TodoMutationBody {
   body: BodyInit;
@@ -76,19 +78,19 @@ export async function createTodoSubmissionResult(create: () => Promise<CreateTod
   }
 }
 
-export async function invalidateTodoCollections(client: QueryClient, dir: string) {
-  await invalidateTodoLists(client, dir);
+export async function invalidateTodoCollections(client: QueryClient) {
+  await invalidateTodoLists(client);
 }
 
 export async function setTodoCaches(client: QueryClient, dir: string, todo: TodoItem) {
   setTodoQueryData(client, dir, todo);
-  await invalidateTodoCollections(client, dir);
+  await invalidateTodoCollections(client);
 }
 
 export async function invalidateTodoCaches(client: QueryClient, dir: string, ref: string) {
   await Promise.all([
     client.invalidateQueries({ queryKey: todoQueryKeys.item(dir, ref), exact: true }),
-    invalidateTodoCollections(client, dir),
+    invalidateTodoCollections(client),
   ]);
 }
 
@@ -111,25 +113,19 @@ export async function invalidateTodoWorkflowCaches(client: QueryClient, dir: str
 
 export function optimisticallySetTodoCaches(client: QueryClient, dir: string, todo: TodoItem) {
   const itemKey = todoQueryKeys.item(dir, todo.ref);
-  const listKey = todoQueryKeys.list(dir);
   const previousItem = client.getQueryData<TodoItem>(itemKey);
-  const previousList = client.getQueryData<TodoListResponse>(listKey);
-  const workspaceListKey = todoQueryKeys.workspaceList(HIDDEN_PROJECTS_FILTER);
-  const previousWorkspaceList = client.getQueryData<TodoListResponse>(workspaceListKey);
+  const restoreLists = snapshotListing<TodoRow>(client, 'todos');
   setTodoQueryData(client, dir, todo);
   return () => {
     if (previousItem === undefined) client.removeQueries({ queryKey: itemKey, exact: true });
     else client.setQueryData(itemKey, previousItem);
-    if (previousList === undefined) client.removeQueries({ queryKey: listKey, exact: true });
-    else client.setQueryData(listKey, previousList);
-    if (previousWorkspaceList === undefined) client.removeQueries({ queryKey: workspaceListKey, exact: true });
-    else client.setQueryData(workspaceListKey, previousWorkspaceList);
+    restoreLists();
   };
 }
 
 export async function removeTodoCaches(client: QueryClient, dir: string, ref: string) {
   client.removeQueries({ queryKey: todoQueryKeys.item(dir, ref), exact: true });
-  await invalidateTodoCollections(client, dir);
+  await invalidateTodoCollections(client);
 }
 
 export function useCreateTodoMutation(dir: string, context = `Failed to create todo in ${workspaceLabel(dir)}`) {
@@ -144,7 +140,7 @@ export function useCreateTodoMutation(dir: string, context = `Failed to create t
     onSuccess: async ({ todo }) => {
       if (!todo?.ref) throw new Error(`${context}: response did not include the created todo`);
       client.setQueryData(todoQueryKeys.item(dir, todo.ref), todo);
-      await invalidateTodoCollections(client, dir);
+      await invalidateTodoCollections(client);
     },
   });
 }
@@ -232,7 +228,7 @@ export function useTodoSessionStop(dir: string, ref: string, sessionId?: string)
     ),
     onSuccess: async () => {
       await Promise.all([
-        invalidateTodoCollections(client, dir),
+        invalidateTodoCollections(client),
         client.invalidateQueries({ queryKey: todoQueryKeys.sessionStats(dir, sessionId ?? '') }),
         client.invalidateQueries({ queryKey: todoQueryKeys.sessionDetail(dir, ref) }),
       ]);
@@ -368,7 +364,7 @@ export function useTransferTodoMutation() {
     onSuccess: async ({ todo }, { ref, fromDir, toDir }) => {
       client.removeQueries({ queryKey: todoQueryKeys.item(fromDir, ref), exact: true });
       client.setQueryData(todoQueryKeys.item(toDir, todo.ref), todo);
-      await Promise.all([invalidateTodoCollections(client, fromDir), invalidateTodoCollections(client, toDir)]);
+      await invalidateTodoCollections(client);
     },
   });
 }

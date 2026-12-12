@@ -18,6 +18,28 @@ body,
   height: 100%;
 }
 
+@layer components {
+  .pr-markdown {
+    p { @apply mt-1.5; }
+    h1 { @apply mt-2 mb-1 text-base font-bold; }
+    h2, h3, h4, h5, h6 { @apply mt-2 mb-1 text-sm font-semibold; }
+    pre { @apply my-1.5 overflow-x-auto rounded border border-border bg-muted p-2 text-xs; }
+    code:not(pre > code) { @apply rounded bg-muted px-1 text-xs; }
+    a { @apply text-primary hover:underline; }
+    blockquote { @apply my-1 border-l-2 border-border pl-2 italic text-muted-foreground; }
+    ul { @apply my-1 ml-4 list-disc; }
+    ol { @apply my-1 ml-4 list-decimal; }
+    li { @apply my-0.5; }
+    table { @apply my-2 w-full border-collapse text-xs; }
+    tr { @apply border-b border-border; }
+    th, td { @apply border border-border px-2 py-1; }
+    th { @apply bg-muted font-medium text-muted-foreground; }
+    th:not([align]) { @apply text-left; }
+    img { @apply my-1 max-w-full rounded; }
+    hr { @apply my-2 border-border; }
+  }
+}
+
 /* iOS zooms the whole page into any focused field under 16px and never zooms
    back out. Unlayered, so it outranks the dense text-xs/text-sm utilities. */
 @media (pointer: coarse) {

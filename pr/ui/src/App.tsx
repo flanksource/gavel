@@ -35,6 +35,7 @@ import { currentAuthMode } from './query';
 import { meQuery } from './components/oneShotQueries';
 import { useQuery } from '@tanstack/react-query';
 import { CommandPalette, SearchTrigger } from './components/CommandPalette';
+import { chatPageContextItems } from './components/chatPageContext';
 import { flattenTodos, type TodoEntry } from './components/todos/todoGroup';
 import { computeCounts, collectRepos, collectAuthors, filterPRs, prsAwaitingFirstFetch } from './utils';
 import { useCopyFeedback } from './useCopyFeedback';
@@ -235,7 +236,7 @@ export function App() {
   }, [isMenubar]);
 
   const prs = useMemo(() => annotateRoutePaths(rawPrs), [rawPrs]);
-  // /api/projects also returns hidden projects; only the project picker lists
+  // The projects listing also holds hidden projects; only the project picker lists
   // them (so they can be shown again). Everything else sees visible ones.
   const visibleProjects = useMemo(() => allProjects.filter(project => !project.hidden), [allProjects]);
   const hiddenDirs = useMemo(() => allProjects.filter(project => project.hidden).map(project => project.dir), [allProjects]);
@@ -618,6 +619,11 @@ export function App() {
   // The ⌘K palette searches PRs and todos in the current dashboard scope,
   // independent of the structured facet filters, and jumps to the chosen item.
   const todoEntries = useMemo(() => flattenTodos(todos.workspaces, todos.byDir), [todos.workspaces, todos.byDir]);
+  // What the page in view is about, attached when the assistant opens.
+  const chatPageContext = useMemo(
+    () => chatPageContextItems({ route: routeState, pr: selected, todos: todoEntries.map(entry => entry.todo), projects: allProjects }),
+    [routeState, selected, todoEntries, allProjects],
+  );
 
   // Both halves of the projects tab (the AppShell body sidebar and the detail
   // pane) read one catalog, so it is loaded here rather than inside either one.
@@ -637,7 +643,7 @@ export function App() {
     enabled: (isMenubar ? menubarTab === 'sessions' : activeTab === 'sessions') && streamsActive,
   });
   const commentsEnabled = !isMenubar && !settingsScope && activeTab === 'comments' && projectsLoaded && (visibleProjects.length > 0 || !projectError);
-  const comments = useCommentListings({ projects: scopedProjects, filters: commentFilters ?? emptyCommentFilters, enabled: commentsEnabled, visible });
+  const comments = useCommentListings({ projects: scopedProjects, filters: commentFilters ?? emptyCommentFilters, enabled: commentsEnabled });
   const navigateComment = (id: string) => commitRoute({ ...routeState, selectedPath: id });
   const projectSidebar = <ProjectsSidebar
     catalog={projectCatalog}
@@ -734,7 +740,7 @@ export function App() {
     return <TodoNewPage projects={visibleProjects} projectError={projectError} />;
   }
 
-  const chatButton = hostControls && <ChatButton label="Open Gavel assistant" />;
+  const chatButton = hostControls && <ChatButton label="Open Gavel assistant" contextItems={chatPageContext} />;
   // The phone header keeps the assistant beside search and folds every other
   // action into the ⋮ toolbar row; `overflow` is that row, so it leaves out the
   // actions the header already shows.

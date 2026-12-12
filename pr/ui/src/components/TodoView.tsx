@@ -82,7 +82,7 @@ export function TodoSidebarActions(props: ComponentProps<typeof TodoToolbar>) {
 // group-by preference picks the grouping: workspace (the default) or
 // severity/age buckets that span workspaces.
 //
-// The workspaces are derived from /api/projects, so an empty sidebar means one of
+// The workspaces are derived from the projects listing, so an empty sidebar means one of
 // three things and must not conflate them: projectsLoaded is false while the
 // first fetch is in flight, projectError holds the reason it failed, and only
 // with neither set is "no workspaces configured" the truth.
@@ -112,8 +112,8 @@ export function TodoWorkspaceList({ todos, projectsLoaded, projectError }: {
       : bucketTodos(flattenTodos(workspaces, byDir).filter(entry => !isChildTodo(entry.todo)), groupBy, minute * 60_000, sortBy)),
     [groupBy, workspaces, byDir, minute, sortBy],
   );
-  // Waiting on either fetch is "loading": the workspaces come from
-  // /api/projects and the todos from the per-workspace lists.
+  // Waiting on either fetch is "loading": the workspaces come from the
+  // projects listing and the todos from the todos listing.
   const pending = loadingList || !projectsLoaded;
   const EmptyIcon = pending ? Spinner : UiCheck;
   let content: ReactNode;

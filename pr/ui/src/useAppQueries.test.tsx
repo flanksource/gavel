@@ -4,6 +4,7 @@ import { useEffect, type PropsWithChildren } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PRItem, ProcStatus, Snapshot } from './types';
 import { queryKeys } from './query';
+import { isListingRequest, listingResponse } from './testSupport/cacheResponse';
 import { useProcStatus } from './procStatusQuery';
 import { PROJECTS_CACHE_KEY, useAppQueries } from './useAppQueries';
 
@@ -41,6 +42,14 @@ const procStatus: Record<string, ProcStatus> = {
   gavel: { hasProcfile: true, running: true },
 };
 
+// What the server answers each bootstrap read: the listings through the cache registry, the PR
+// status envelope through /api/prs, everything else (config, process statuses) as plain JSON.
+function respond(url: string, { projects = [], prs = snapshot, other = procStatus }: { projects?: unknown[]; prs?: Snapshot; other?: unknown } = {}): Response | { ok: true; json: () => Promise<unknown> } {
+  if (isListingRequest(url, 'projects')) return listingResponse(projects);
+  if (isListingRequest(url, 'prs')) return listingResponse(prs.prs);
+  return { ok: true, json: async () => (url === '/api/prs' ? prs : other) };
+}
+
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
   readonly listeners = new Map<string, EventListener>();
@@ -70,7 +79,7 @@ function Probe({ name, enabled, hostData = true, onRender }: { name: string; ena
     onRender?.();
   });
   return (
-    <div data-testid={name} data-error={state.processError} data-project-error={state.projectError} data-pr-error={state.snapshot.error ?? ''}>
+    <div data-testid={name} data-error={state.processError} data-project-error={state.projectError} data-pr-error={state.snapshot.error ?? ''} data-paused={String(state.snapshot.paused)} data-pr-numbers={state.snapshot.prs.map(pr => pr.number).join(',')}>
       {state.snapshot.prs.length}/{state.projects.length}
     </div>
   );
@@ -104,7 +113,7 @@ describe('useAppQueries', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       calls.push(url);
-      return Response.json(url === '/api/config' ? snapshot.config : []);
+      return url === '/api/config' ? Response.json(snapshot.config) : listingResponse([]);
     }));
     vi.stubGlobal('EventSource', FakeEventSource);
     function TodosProbe() {
@@ -113,7 +122,7 @@ describe('useAppQueries', () => {
     }
     render(<Provider client={createClient()}><TodosProbe /></Provider>);
     await screen.findByText('acme/gavel');
-    expect(calls.sort()).toEqual(['/api/config', '/api/projects']);
+    expect(calls.sort()).toEqual(['/api/cache-data/projects?limit=1000&offset=0', '/api/config']);
     expect(FakeEventSource.instances).toHaveLength(0);
   });
   it('deduplicates bootstrap reads, stores stream frames in the cache, and reuses data after remount', async () => {
@@ -121,12 +130,7 @@ describe('useAppQueries', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       calls.push(url);
-      const payload = url === '/api/prs'
-        ? snapshot
-        : url === '/api/projects'
-          ? [{ name: 'gavel', dir: '/work/gavel', repos: ['acme/gavel'] }]
-          : procStatus;
-      return { ok: true, json: async () => payload } as Response;
+      return respond(url, { projects: [{ name: 'gavel', dir: '/work/gavel', repos: ['acme/gavel'] }] });
     }));
     vi.stubGlobal('EventSource', FakeEventSource);
     const client = createClient();
@@ -142,12 +146,15 @@ describe('useAppQueries', () => {
     await waitFor(() => expect(screen.getByTestId('first').textContent).toBe('1/1'));
     await waitFor(() => expect(screen.getByTestId('procs').textContent).toBe('gavel'));
     expect(calls.filter(url => url === '/api/prs')).toHaveLength(1);
-    expect(calls.filter(url => url === '/api/projects')).toHaveLength(1);
+    expect(calls.filter(url => isListingRequest(url, 'prs'))).toHaveLength(1);
+    expect(calls.filter(url => isListingRequest(url, 'projects'))).toHaveLength(1);
     expect(calls.filter(url => url === '/api/proc/status')).toHaveLength(1);
 
-    const streamed = { ...snapshot, prs: [{ ...pullRequest, number: 8 }] };
+    // A stream frame updates the poller's status; its rows are the prs listing's, not the snapshot's.
+    const streamed = { ...snapshot, fetchedAt: '2026-08-02T09:05:00Z', prs: [{ ...pullRequest, number: 8 }] };
     act(() => FakeEventSource.instances.find(stream => stream.url === '/api/prs/stream')?.emit('message', streamed));
-    await waitFor(() => expect(client.getQueryData(queryKeys.prSnapshot())).toMatchObject({ prs: [{ number: 8 }] }));
+    await waitFor(() => expect(client.getQueryData(queryKeys.prSnapshot())).toMatchObject({ fetchedAt: streamed.fetchedAt, prs: [] }));
+    expect(screen.getByTestId('first').textContent).toBe('1/1');
 
     act(() => FakeEventSource.instances.find(stream => stream.url === '/api/proc/status/stream')?.emit('message', 'invalid'));
     await waitFor(() => expect(screen.getByTestId('first').dataset.error).toContain('invalid update'));
@@ -162,7 +169,8 @@ describe('useAppQueries', () => {
     await waitFor(() => expect(screen.getByTestId('remounted').textContent).toBe('1/1'));
     expect(screen.getByTestId('remounted-procs').textContent).toBe('gavel');
     expect(calls.filter(url => url === '/api/prs')).toHaveLength(1);
-    expect(calls.filter(url => url === '/api/projects')).toHaveLength(1);
+    expect(calls.filter(url => isListingRequest(url, 'prs'))).toHaveLength(1);
+    expect(calls.filter(url => isListingRequest(url, 'projects'))).toHaveLength(1);
     expect(calls.filter(url => url === '/api/proc/status')).toHaveLength(1);
   });
 
@@ -176,11 +184,11 @@ describe('useAppQueries', () => {
     const projectsGate = new Promise<void>(resolve => { releaseProjects = resolve; });
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === '/api/projects') {
+      if (isListingRequest(url, 'projects')) {
         await projectsGate;
-        return { ok: true, json: async () => fresh } as Response;
+        return listingResponse(fresh);
       }
-      return { ok: true, json: async () => (url === '/api/prs' ? snapshot : procStatus) } as Response;
+      return respond(url);
     }));
     vi.stubGlobal('EventSource', FakeEventSource);
 
@@ -196,18 +204,41 @@ describe('useAppQueries', () => {
     expect(JSON.parse(localStorage.getItem(PROJECTS_CACHE_KEY) ?? 'null')).toEqual(fresh);
   });
 
+  // The listing is the authority on which PRs exist; the snapshot is the authority on the poller's state.
+  it('lists the PRs of the prs listing under the poller status of the snapshot', async () => {
+    const listed = [pullRequest, { ...pullRequest, number: 8 }];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => respond(String(input), {
+      prs: { ...snapshot, paused: true, prs: listed },
+    })));
+    vi.stubGlobal('EventSource', FakeEventSource);
+    const client = createClient();
+
+    render(<Provider client={client}><Probe name="probe" enabled /></Provider>);
+
+    await waitFor(() => expect(screen.getByTestId('probe').dataset.prNumbers).toBe('7,8'));
+    expect(screen.getByTestId('probe').dataset.paused).toBe('true');
+    expect(client.getQueryData<Snapshot>(queryKeys.prSnapshot())?.prs).toEqual([]);
+  });
+
+  it('keeps the rows of the listing when the snapshot read fails, and reports the failure', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      return url === '/api/prs' ? new Response('github unavailable', { status: 502 }) : respond(url);
+    }));
+    vi.stubGlobal('EventSource', FakeEventSource);
+
+    render(<Provider client={createClient()}><Probe name="probe" enabled /></Provider>);
+
+    await waitFor(() => expect(screen.getByTestId('probe').dataset.prError).toBe('Load pull requests: HTTP 502'));
+    expect(screen.getByTestId('probe').dataset.prNumbers).toBe('7');
+  });
+
   // The dashboard's Project type declares repos as a plain array and the projects
   // sidebar indexes it directly, so a null list has to be rejected here rather
   // than crashing a render deep in the tree.
   it('rejects a projects payload whose repos list is not an array', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      const payload = url === '/api/prs'
-        ? snapshot
-        : url === '/api/projects'
-          ? [{ name: 'time-kiosk', dir: '/work/time-kiosk', repos: null }]
-          : procStatus;
-      return { ok: true, json: async () => payload } as Response;
+      return respond(String(input), { projects: [{ name: 'time-kiosk', dir: '/work/time-kiosk', repos: null }] });
     }));
     vi.stubGlobal('EventSource', FakeEventSource);
 
@@ -226,13 +257,7 @@ describe('useAppQueries', () => {
   // process state, never the app root that owns the streams.
   it('delivers process-status frames to useProcStatus without re-rendering the app root', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      const payload = url === '/api/prs'
-        ? snapshot
-        : url === '/api/projects'
-          ? [{ name: 'gavel', dir: '/work/gavel', repos: ['acme/gavel'] }]
-          : procStatus;
-      return { ok: true, json: async () => payload } as Response;
+      return respond(String(input), { projects: [{ name: 'gavel', dir: '/work/gavel', repos: ['acme/gavel'] }] });
     }));
     vi.stubGlobal('EventSource', FakeEventSource);
     const rootRender = vi.fn();
@@ -273,9 +298,7 @@ describe('useAppQueries', () => {
       config: { repos: [] },
     };
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      const payload = url === '/api/prs' ? noTokenFrame : url === '/api/projects' ? [] : procStatus;
-      return { ok: true, json: async () => payload } as Response;
+      return respond(String(input), { prs: noTokenFrame as unknown as Snapshot });
     }));
     vi.stubGlobal('EventSource', FakeEventSource);
 
@@ -291,8 +314,8 @@ describe('useAppQueries', () => {
     expect(screen.getByTestId('probe').dataset.prError).toBe(noTokenMessage);
 
     act(() => stream?.emit('message', snapshot));
-    await waitFor(() => expect(screen.getByTestId('probe').textContent).toBe('1/0'));
-    expect(screen.getByTestId('probe').dataset.prError).toBe('');
+    await waitFor(() => expect(screen.getByTestId('probe').dataset.prError).toBe(''));
+    expect(screen.getByTestId('probe').textContent).toBe('0/0');
   });
 
   // A hosted dashboard serves its organization's repositories as projects, but no
@@ -301,7 +324,7 @@ describe('useAppQueries', () => {
     const calls: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       calls.push(String(input));
-      return { ok: true, json: async () => (String(input) === '/api/projects' ? [] : snapshot) } as Response;
+      return respond(String(input));
     }));
     vi.stubGlobal('EventSource', FakeEventSource);
 
@@ -312,11 +335,17 @@ describe('useAppQueries', () => {
     );
 
     await waitFor(() => expect(screen.getByTestId('hosted').textContent).toBe('1/0'));
-    await waitFor(() => expect([...calls].sort()).toEqual(['/api/projects', '/api/prs']));
+    await waitFor(() => expect([...calls].sort()).toEqual([
+      '/api/cache-data/projects?limit=1000&offset=0',
+      '/api/cache-data/prs?limit=1000&offset=0&order=updatedAt.desc',
+      '/api/prs',
+    ].sort()));
     expect(FakeEventSource.instances.map(stream => stream.url)).toEqual(['/api/prs/stream']);
     expect(screen.getByTestId('hosted').dataset.error).toBe('');
   });
 
+  // The listings' reads (useCacheResource) carry no abort signal, so only the status snapshot and the
+  // process statuses can be aborted; the listings' queries are cancelled and their results discarded.
   it('aborts in-flight bootstrap reads and closes streams when disabled', async () => {
     const signals: AbortSignal[] = [];
     vi.stubGlobal('fetch', vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
@@ -331,7 +360,8 @@ describe('useAppQueries', () => {
         <Probe name="probe" enabled />
       </Provider>,
     );
-    await waitFor(() => expect(signals).toHaveLength(3));
+    // Every bootstrap read is abortable, the cached listings' included.
+    await waitFor(() => expect(signals).toHaveLength(4));
 
     view.rerender(
       <Provider client={client}>

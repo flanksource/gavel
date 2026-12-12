@@ -11,7 +11,7 @@ import { defaultMergeMessage, prActionFormKey, prActionMutationKey, readPRAction
 
 type Draft = ReturnType<typeof readPRActionDraft>;
 type UpdateBranchConflict = { error: string; rebase?: Record<string, unknown>; rebaseBlocked?: string };
-type RebaseRefusal = { error: string; detail?: string };
+type RebaseRefusal = { error: string; detail?: string; rebase?: Record<string, unknown>; rebaseBlocked?: string };
 const titles = { merge: 'Merge pull request', approve: 'Approve pull request', 'update-branch': 'Update branch' } as const;
 const methods: SegmentedOption<MergeMethod>[] = [
   { id: 'rebase', label: 'Rebase', icon: UiGitMerge, title: 'Rebase and merge' },
@@ -126,7 +126,15 @@ function PRActionDialog({ initialDraft, modalProps, submit }: HostedModalProps) 
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="outline" onClick={() => chooseMethod('squash')}><UiGitPr />Squash and merge instead</Button>
         <Button size="sm" variant="outline" onClick={() => chooseMethod('merge')}><UiGitGraph />Create a merge commit instead</Button>
+        {rebaseRefusal.rebase && (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => { void rebase.start(rebaseRefusal.rebase!); }}>
+            <UiSparkles />Send to rebase prompt
+          </Button>
+        )}
       </div>
+      {rebaseRefusal.rebaseBlocked && (
+        <p className="text-xs text-muted-foreground">Rebase prompt unavailable: {rebaseRefusal.rebaseBlocked}</p>
+      )}
     </div>
   ) : modalProps.error === dismissedError ? undefined : modalProps.error;
 
@@ -225,8 +233,8 @@ function updateBranchConflict(error: unknown): UpdateBranchConflict | null {
 
 function rebaseNotAllowed(error: unknown): RebaseRefusal | null {
   if (!(error instanceof HttpError) || error.status !== 409 || typeof error.body !== 'object' || error.body === null) return null;
-  const body = error.body as { error?: string; detail?: string; rebaseNotAllowed?: boolean };
-  return body.rebaseNotAllowed ? { error: body.error ?? error.message, detail: body.detail } : null;
+  const body = error.body as Partial<RebaseRefusal> & { rebaseNotAllowed?: boolean };
+  return body.rebaseNotAllowed ? { error: body.error ?? error.message, detail: body.detail, rebase: body.rebase, rebaseBlocked: body.rebaseBlocked } : null;
 }
 
 function sendAction({ pending, repo, number, nodeId, headSha, url, comment, commitTitle, commitBody }: Draft) {
