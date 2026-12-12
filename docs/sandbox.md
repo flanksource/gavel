@@ -288,14 +288,23 @@ created from the runner image. The environment is deleted once the job exits or 
   sum.golang.org, storage.googleapis.com, registry.npmjs.org, pypi.org, files.pythonhosted.org,
   github.com, codeload.github.com, objects.githubusercontent.com, release-assets.githubusercontent.com and api.github.com, plus any `--substrate-egress` hosts,
   over TLS on 443, and never gavel serve, which a run asks over its own channel.
-- **Model keys.** Each organization sets its own under Model keys in its settings; they never
-  enter the environment, and `--sandbox-secret-env` is refused. Substrate's egress gateway
-  injects them into requests instead: each run's policy names, for every key its organization
-  has, the model API host, the header to replace and the URI
+- **Model keys.** Each organization's admins add its keys under Model keys in its settings: each
+  named, of a kind (an Anthropic API key or a Claude Code OAuth token), several per provider, one
+  of each provider's the key its runs use and the rest spares. Adding a key can make it the one
+  runs use, as can its **Use for runs** button; the provider's first key always is. Removing the
+  key runs use while the provider has others names the one they use instead. An admin can check
+  an Anthropic API key with Anthropic before saving it (`POST /api/model-keys/check`, which lists
+  one model with it); gavel can't check a Claude Code OAuth token. The page shows each key's
+  last four characters, who set it and when, and how many runs started with it this month and
+  when the last did; platform admins see the same, read-only, on the organization's platform
+  page. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
+  egress gateway injects them into requests instead: each run's policy names, for the key each
+  provider's runs use, the model API host, the header to replace and the URI
   `ate-secret://gavel/<--substrate-gavel-name>/<run id>/<provider>`, and the job gets a
   placeholder in the variable the agent reads. Substrate's credential provider resolves the URI
   by asking this gavel's `/api/credentials/fetch` with `GAVEL_CREDENTIAL_PROVIDER_TOKEN`; gavel
-  answers only for an active run, asked for by that run's own environment. An agent run whose
+  answers only for an active run, asked for by that run's own environment, with the key the run
+  started with or, once that key is removed, the one runs use then. An agent run whose
   organization has no key is refused. gavel serve logs what each run's policy injects
   (`sandbox run <id> in substrate environment …: the egress gateway injects <host> <header> from
   <URI>`, or `no credentials`) and each key it hands out (`credential fetch for run <id>`), so a
