@@ -13,12 +13,21 @@ import (
 	"github.com/google/uuid"
 )
 
-// orgWithRuns is the organization the request's path names, answering why when it names none or
-// serve runs without a sandbox, whose runs an organization's usage counts.
-func (p *PlatformAPI) orgWithRuns(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+// platformOrg is the organization the request's path names, answering why when it names none.
+func platformOrg(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	org, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, fmt.Errorf("organization ID %q is not a UUID", r.PathValue("id")))
+		return uuid.Nil, false
+	}
+	return org, true
+}
+
+// orgWithRuns is the organization the request's path names, answering why when it names none or
+// serve runs without a sandbox, whose runs an organization's usage counts.
+func (p *PlatformAPI) orgWithRuns(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	org, ok := platformOrg(w, r)
+	if !ok {
 		return uuid.Nil, false
 	}
 	if p.RunLifetime == 0 {

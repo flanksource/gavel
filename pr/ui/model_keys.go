@@ -1,6 +1,7 @@
 // Serves /api/model-keys: the organization's model API keys, named, several per provider, one of
 // each the key its sandbox runs on substrate use. Every member sees the keys and which runs use;
-// only admins add, edit, switch and delete them, and keys never come back out.
+// only admins add, edit, switch and delete them, and keys never come back out. Platform admins read
+// any organization's keys at /api/platform/orgs/{id}/model-keys.
 package ui
 
 import (
@@ -191,4 +192,19 @@ func (s *Server) handleModelKeyDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// orgModelKeys answers platform admins with an organization's keys as its members see them, which
+// only its admins change.
+func (p *PlatformAPI) orgModelKeys(w http.ResponseWriter, r *http.Request) {
+	org, ok := platformOrg(w, r)
+	if !ok {
+		return
+	}
+	keys, err := modelkeys.Store{DB: p.Store.DB}.List(r.Context(), org)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, map[string]any{"kinds": modelkeys.Kinds, "keys": keys, "canEdit": false})
 }

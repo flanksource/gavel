@@ -12,6 +12,7 @@ import (
 
 	"github.com/flanksource/commons-db/secret"
 	"github.com/flanksource/gavel/modelkeys"
+	"github.com/flanksource/gavel/platform"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -203,4 +204,29 @@ func TestModelKeyCheckRoute(t *testing.T) {
 		assert.Equal(t, test.status, status, name)
 		assert.Contains(t, body, test.want, name)
 	}
+}
+
+func TestPlatformAdminsSeeAnOrganizationsModelKeys(t *testing.T) {
+	useModelKeyKeeper(t)
+	db, _, org := openOrgDB(t)
+	addModelKey(t, modelkeys.Store{DB: db}, org, "anthropic-api-key", modelKeysTestAPIKey)
+	p := &PlatformAPI{Store: platform.Store{DB: db, Issuer: "https://clerk.example"}}
+	base := servePlatform(t, p, uuid.New(), true) + "/api/platform/orgs/"
+
+	var got struct {
+		Kinds   []modelkeys.Kind
+		Keys    []modelkeys.Summary
+		CanEdit bool
+	}
+	require.Equal(t, http.StatusOK, platformGet(t, base+org.String()+"/model-keys", &got))
+	require.Len(t, got.Keys, 1)
+	assert.Equal(t, "Team", got.Keys[0].Name)
+	assert.Equal(t, "WXYZ", got.Keys[0].Hint)
+	assert.True(t, got.Keys[0].InUse)
+	assert.Len(t, got.Kinds, len(modelkeys.Kinds))
+	assert.False(t, got.CanEdit, "platform admins read an organization's keys; its admins change them")
+
+	var failure map[string]string
+	assert.Equal(t, http.StatusBadRequest, platformGet(t, base+"nope/model-keys", &failure))
+	assert.Equal(t, `organization ID "nope" is not a UUID`, failure["error"])
 }
