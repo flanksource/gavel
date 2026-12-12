@@ -64,7 +64,7 @@ var _ = Describe("prompt host layer", func() {
 		Expect(spec.Setup).NotTo(BeNil())
 		Expect(spec.Setup.Cwd).To(Equal(worktree))
 		selection := spec.MCP[gavelToolCatalogName]
-		Expect(selection.Set).To(Equal(map[string]any{"cwd": worktree}))
+		Expect(selection.Set).To(BeEmpty(), "entity operations take no catalog-level cwd")
 		Expect(selection.Tools).NotTo(BeEmpty())
 		for name, tool := range selection.Tools {
 			Expect(tool.Set).To(Or(HaveKeyWithValue("id", worktree), HaveKeyWithValue("worktree", worktree)), name)
