@@ -227,7 +227,7 @@ func (r recorder) Run(ctx context.Context, cmd Command) ([]byte, error) {
 // plans the runner's steps statically instead of failing.
 func (s *session) probeStep() step {
 	return step{title: "probe " + s.ssh.Target.String(), run: func(ctx context.Context, _ *StepResult) error {
-		platform, err := Probe(ctx, s.read)
+		platform, err := probeSSHHost(ctx, s.read)
 		switch {
 		case err != nil && s.dryRun:
 			s.unchecked = "the runner is unreachable: " + err.Error()
@@ -350,11 +350,12 @@ func (p *Provisioner) awaitHandshake(ctx context.Context, runner verify.RemoteRu
 	}
 }
 
-// runnerURL is ssh://[user@]host:port/repo.
-func runnerURL(target Target, port int, repo string) string {
+// runnerURL is ssh://[user@]host:port, without a repository path: each
+// checkout's git origin names the repository its workspaces use.
+func runnerURL(target Target, port int) string {
 	userInfo := ""
 	if target.User != "" {
 		userInfo = target.User + "@"
 	}
-	return "ssh://" + userInfo + net.JoinHostPort(target.Host, strconv.Itoa(port)) + "/" + repo
+	return "ssh://" + userInfo + net.JoinHostPort(target.Host, strconv.Itoa(port))
 }

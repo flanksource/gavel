@@ -41,7 +41,8 @@ func parseRunnerHash(path, out string) (string, error) {
 	return fields[0], nil
 }
 
-func fileSHA256(path string) (string, error) {
+// FileSHA256 is the hex sha256 of the file at path.
+func FileSHA256(path string) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return "", fmt.Errorf("runner binary: %w", err)
@@ -56,11 +57,7 @@ func fileSHA256(path string) (string, error) {
 
 // runnerSHA256 is the sha256 of the runner's installed gavel, "" when it has none.
 func (s *session) runnerSHA256(ctx context.Context) (string, error) {
-	out, err := s.read.Exec(ctx, []string{"sh", "-c", runnerHashScript(s.bin)}, nil)
-	if err != nil {
-		return "", err
-	}
-	return parseRunnerHash(s.bin, string(out))
+	return RunnerSHA256(ctx, sshExecer{ssh: s.read}, s.bin)
 }
 
 // localSHA256 is the sha256 of the obtained binary. A dry run neither builds
@@ -69,7 +66,7 @@ func (s *session) localSHA256() (string, error) {
 	if _, err := os.Stat(s.binary.Path); s.dryRun && errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
-	return fileSHA256(s.binary.Path)
+	return FileSHA256(s.binary.Path)
 }
 
 // buildStep obtains the gavel binary for the runner's platform: --binary as

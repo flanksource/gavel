@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/gavel/internal/safefs"
+	"github.com/flanksource/gavel/remote/job"
 )
 
 // snapshotIdentity is who the throwaway offload commit is authored by, so a
@@ -20,15 +21,10 @@ var snapshotIdentity = []string{
 	"GIT_COMMITTER_NAME=gavel", "GIT_COMMITTER_EMAIL=gavel@gavel.invalid",
 }
 
-// SourceBase identifies the committed history shared by subsequent pushes.
-type SourceBase struct {
-	SHA  string `json:"sha"`
-	Main string `json:"main,omitempty"`
-}
-
+// WorkingTreeSnapshot is a snapshot commit and the committed history it builds on.
 type WorkingTreeSnapshot struct {
 	SHA  string
-	Base SourceBase
+	Base job.SourceBase
 }
 
 // SnapshotCommit returns a commit, parented on HEAD, whose tree is gitRoot's
@@ -45,7 +41,7 @@ func SnapshotCommit(ctx context.Context, gitRoot string) (snapshot WorkingTreeSn
 	if err != nil {
 		return snapshot, err
 	}
-	snapshot = WorkingTreeSnapshot{SHA: head, Base: SourceBase{SHA: head, Main: main}}
+	snapshot = WorkingTreeSnapshot{SHA: head, Base: job.SourceBase{SHA: head, Main: main}}
 	gitDir, err := snapshotGit(ctx, gitRoot, nil, "rev-parse", "--path-format=absolute", "--git-dir")
 	if err != nil {
 		return snapshot, err

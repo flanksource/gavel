@@ -1,18 +1,19 @@
 package remote
 
 import (
+	"github.com/flanksource/gavel/remote/job"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
 var _ = Describe("ParsePushOptions", func() {
 	It("runs tests then lint, ungated and unsteered, when the push carries no gavel option", func() {
-		req, err := ParsePushOptions([]string{"ci.skip", "gavel.env={}"}, BuiltinPushKinds)
+		req, err := ParsePushOptions([]string{"ci.skip"}, BuiltinPushKinds)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(req.Kinds).To(Equal([]string{KindTest, KindLint}))
+		Expect(req.Kinds).To(Equal([]string{job.KindTest, job.KindLint}))
 		Expect(req.Gate).To(BeFalse())
 		Expect(req.Steered).To(BeFalse())
-		Expect(req.Jobs()).To(Equal([]Job{{Kind: KindTest}, {Kind: KindLint}}))
+		Expect(req.Jobs()).To(Equal([]job.Job{{Kind: job.KindTest}, {Kind: job.KindLint}}))
 	})
 
 	It("splits the selectors between the test and lint jobs by the kind that reads them", func() {
@@ -23,17 +24,17 @@ var _ = Describe("ParsePushOptions", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(req.Gate).To(BeTrue())
 		Expect(req.Steered).To(BeTrue())
-		shared := Job{Tags: []string{"smoke", "gl"}, Paths: []string{"pkg/a"}, Timeout: "5m"}
+		shared := job.Job{Tags: []string{"smoke", "gl"}, Paths: []string{"pkg/a"}, Timeout: "5m"}
 		test, lint := shared, shared
-		test.Kind, test.Frameworks, test.Focus = KindTest, []string{"go"}, "TestA"
-		lint.Kind, lint.Linters = KindLint, []string{"golangci-lint"}
-		Expect(req.Jobs()).To(Equal([]Job{test, lint}))
+		test.Kind, test.Frameworks, test.Focus = job.KindTest, []string{"go"}, "TestA"
+		lint.Kind, lint.Linters = job.KindLint, []string{"golangci-lint"}
+		Expect(req.Jobs()).To(Equal([]job.Job{test, lint}))
 	})
 
 	It("runs only the kinds the push names, once each, in the order named", func() {
 		req, err := ParsePushOptions([]string{"gavel.kind=lint", "gavel.kind=test", "gavel.kind=lint"}, BuiltinPushKinds)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(req.Kinds).To(Equal([]string{KindLint, KindTest}))
+		Expect(req.Kinds).To(Equal([]string{job.KindLint, job.KindTest}))
 		Expect(req.Steered).To(BeTrue())
 	})
 
@@ -43,6 +44,7 @@ var _ = Describe("ParsePushOptions", func() {
 			Expect(err).To(MatchError(ContainSubstring(reason)))
 		},
 		Entry("a misspelt option", "unknown push option gavel.tag", "gavel.tag=smoke"),
+		Entry("an environment, which a job carries itself now", "unknown push option gavel.env", `gavel.env={"A":"1"}`),
 		Entry("a gavel option without a value", "want gavel.kind=<value>", "gavel.kind"),
 		Entry("an unknown kind", "this server runs test, lint", "gavel.kind=exec"),
 		Entry("linters on a test-only push", "add -o gavel.kind=lint", "gavel.kind=test", "gavel.linters=ruff"),
@@ -70,7 +72,7 @@ var _ = Describe("ParsePushOptions", func() {
 		It("hands a server-defined kind every selector, validated as a job's values", func() {
 			req, err := ParsePushOptions([]string{"gavel.kind=deploy", "gavel.paths=rules/fee.xml", "gavel.focus=Fee", "gavel.linters=oipa"}, server)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(req.Jobs()).To(Equal([]Job{{Kind: "deploy", Paths: []string{"rules/fee.xml"}, Focus: "Fee", Linters: []string{"oipa"}}}))
+			Expect(req.Jobs()).To(Equal([]job.Job{{Kind: "deploy", Paths: []string{"rules/fee.xml"}, Focus: "Fee", Linters: []string{"oipa"}}}))
 			_, err = ParsePushOptions([]string{"gavel.kind=deploy", "gavel.paths=../etc"}, server)
 			Expect(err).To(MatchError(ContainSubstring("may not leave the checkout")))
 		})

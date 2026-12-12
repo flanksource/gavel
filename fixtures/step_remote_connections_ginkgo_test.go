@@ -17,39 +17,39 @@ import (
 	. "github.com/onsi/gomega"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/flanksource/gavel/remote/targetapi"
+	"github.com/flanksource/gavel/remote/runnerapi"
 )
 
-// credsTarget records the files copied to it and the paths removed from it.
-type credsTarget struct {
-	inProcessTarget
+// credsRunner records the files copied to it and the paths removed from it.
+type credsRunner struct {
+	inProcessRunner
 	copies  map[string]string
 	modes   []os.FileMode
 	removed []string
 }
 
-func (t *credsTarget) CopyFile(_ context.Context, local, remote string, mode os.FileMode) error {
+func (t *credsRunner) CopyFile(_ context.Context, local, remote string, mode os.FileMode) error {
 	t.copies[remote], t.modes = local, append(t.modes, mode)
 	return nil
 }
 
-func (t *credsTarget) RemoveAll(_ context.Context, remote string) error {
+func (t *credsRunner) RemoveAll(_ context.Context, remote string) error {
 	t.removed = append(t.removed, remote)
 	return nil
 }
 
 var _ = Describe("remote step connections", func() {
-	var target *credsTarget
+	var runner *credsRunner
 
 	BeforeEach(func() {
-		target = &credsTarget{inProcessTarget: inProcessTarget{name: "linux", root: "/work/src"}, copies: map[string]string{}}
+		runner = &credsRunner{inProcessRunner: inProcessRunner{name: "linux", root: "/work/src"}, copies: map[string]string{}}
 	})
 
 	remote := func(test FixtureTest, prepared *PreparedSetup) *remoteStep {
-		return &remoteStep{step: &StepContext{Test: test, WorkDir: GinkgoT().TempDir(), Opts: RunOptions{Setup: prepared}}, target: target}
+		return &remoteStep{step: &StepContext{Test: test, WorkDir: GinkgoT().TempDir(), Opts: RunOptions{Setup: prepared}}, runner: runner}
 	}
 
-	It("copies the host's credential files to the target, points their variables there and removes them after", func() {
+	It("copies the host's credential files to the runner, points their variables there and removes them after", func() {
 		host := GinkgoT().TempDir()
 		kubeconfig := filepath.Join(host, "kubeconfig")
 		gcloud := filepath.Join(host, "gcloud")
@@ -57,7 +57,7 @@ var _ = Describe("remote step connections", func() {
 		Expect(os.MkdirAll(filepath.Join(gcloud, "configurations"), 0o700)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(gcloud, "configurations", "config_default"), []byte("[core]"), 0o600)).To(Succeed())
 		seed := &ScopeSeed{Env: map[string]string{"KUBECONFIG": kubeconfig, "CLOUDSDK_CONFIG": gcloud,
-			"AWS_SHARED_CREDENTIALS_FILE": "/etc/target/aws", "REGION": "eu-west-1"}}
+			"AWS_SHARED_CREDENTIALS_FILE": "/etc/runner/aws", "REGION": "eu-west-1"}}
 
 		cleanup, err := remote(FixtureTest{}, nil).copyCredentials(context.Background(), seed)
 		Expect(err).NotTo(HaveOccurred())
@@ -66,17 +66,17 @@ var _ = Describe("remote step connections", func() {
 		Expect(dir).To(MatchRegexp(`^/work/src/\.gavel/creds/[0-9a-f]{16}$`))
 		Expect(seed.Env).To(Equal(map[string]string{
 			"KUBECONFIG": dir + "/KUBECONFIG/kubeconfig", "CLOUDSDK_CONFIG": dir + "/CLOUDSDK_CONFIG/gcloud",
-			"AWS_SHARED_CREDENTIALS_FILE": "/etc/target/aws", "REGION": "eu-west-1"}))
-		Expect(target.copies).To(Equal(map[string]string{
+			"AWS_SHARED_CREDENTIALS_FILE": "/etc/runner/aws", "REGION": "eu-west-1"}))
+		Expect(runner.copies).To(Equal(map[string]string{
 			dir + "/KUBECONFIG/kubeconfig":                                kubeconfig,
 			dir + "/CLOUDSDK_CONFIG/gcloud/configurations/config_default": filepath.Join(gcloud, "configurations", "config_default"),
 		}))
-		Expect(target.modes).To(Equal([]os.FileMode{0o600, 0o600}))
+		Expect(runner.modes).To(Equal([]os.FileMode{0o600, 0o600}))
 		Expect(cleanup(context.Background())).To(Succeed())
-		Expect(target.removed).To(Equal([]string{dir}))
+		Expect(runner.removed).To(Equal([]string{dir}))
 	})
 
-	It("rejects an Azure setup connection prepared on the host, and sends the target only the setup's runsOn: remote connections", func() {
+	It("rejects an Azure setup connection prepared on the host, and sends the runner only the setup's runsOn: remote connections", func() {
 		azure := &connection.AzureConnection{TenantID: "tenant"}
 		authored := FixtureTest{Setup: &SetupSpec{}}
 		request := workerRequest{Nodes: []*FixtureNode{{Test: &FixtureTest{}}}, ScopeSeed: &ScopeSeed{}}
@@ -86,12 +86,31 @@ var _ = Describe("remote step connections", func() {
 		prepared := &PreparedSetup{Cwd: "/host/fixtures", remoteConnections: connection.ExecConnections{Azure: azure}}
 		_, err = remote(authored, prepared).materializeConnections(context.Background(), &request)
 		Expect(err).NotTo(HaveOccurred())
-		onTarget, err := remote(authored, prepared).remoteSetup()
+		onRunner, err := remote(authored, prepared).remoteSetup()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(onTarget.Setup).To(Equal(shell.Setup{Cwd: "/work/src", Connections: connection.ExecConnections{Azure: azure}}))
+		Expect(onRunner.Setup).To(Equal(shell.Setup{Cwd: "/work/src", Connections: connection.ExecConnections{Azure: azure}}))
 
 		_, err = remote(authored, nil).remoteSetup()
 		Expect(err).To(MatchError(ContainSubstring("setup is not prepared yet")))
+	})
+
+	It("copies the declared private directory and removes the remote copy after the step", func() {
+		local := GinkgoT().TempDir()
+		file := filepath.Join(local, "oipa", "qa.yaml")
+		Expect(os.MkdirAll(filepath.Dir(file), 0o700)).To(Succeed())
+		Expect(os.WriteFile(file, []byte("kind: OIPAEnvironment"), 0o600)).To(Succeed())
+		step := remote(FixtureTest{}, nil)
+		step.syncPrivate = local
+		seed := &ScopeSeed{Env: map[string]string{}}
+
+		cleanup, err := step.copyCredentials(context.Background(), seed)
+		Expect(err).NotTo(HaveOccurred())
+		staged := seed.Env["GAVEL_SYNC_PRIVATE"]
+		Expect(staged).To(MatchRegexp(`^/work/src/\.gavel/creds/[0-9a-f]{16}/private$`))
+		Expect(runner.copies).To(Equal(map[string]string{staged + "/oipa/qa.yaml": file}))
+		Expect(runner.modes).To(Equal([]os.FileMode{0o600}))
+		Expect(cleanup(context.Background())).To(Succeed())
+		Expect(runner.removed).To(Equal([]string{path.Dir(staged)}))
 	})
 
 	Describe("inlineConnections", func() {
@@ -119,7 +138,7 @@ var _ = Describe("remote step connections", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(out).To(Equal(&ConnectionSet{Named: map[string]any{"warehouse": warehouse, "cluster": "connection://k8s/in-cluster"}}))
 
-			// The target reads the inline entry back as the connection the host resolved.
+			// The runner reads the inline entry back as the connection the host resolved.
 			encoded, err := json.Marshal(out.Named["warehouse"])
 			Expect(err).NotTo(HaveOccurred())
 			var spec map[string]any
@@ -137,9 +156,9 @@ var _ = Describe("remote step connections", func() {
 			Expect([]string{model.Type, model.URL, model.Username, model.Password}).To(Equal([]string{models.ConnectionTypePostgres, "postgres://db:5432/w", "ada", "s3cret"}))
 		})
 
-		It("resolves runsOn: local list entries on the host into inline ones, the target receiving every entry without its runsOn", func() {
+		It("resolves runsOn: local list entries on the host into inline ones, the runner receiving every entry without its runsOn", func() {
 			set := &ConnectionSet{Defaults: []ConnectionDefault{
-				{Connection: "warehouse", RunsOn: targetapi.Local},
+				{Connection: "warehouse", RunsOn: runnerapi.Local},
 				{Connection: "connection://k8s/box", RunsOn: ConnectionRunsOnRemote},
 			}}
 			out, err := remote(FixtureTest{}, nil).inlineConnections(context.Background(), set)
@@ -155,12 +174,12 @@ var _ = Describe("setup connection runsOn", func() {
 	It("keeps runsOn beside the setup, leaves the remote connection out of the host's and round-trips it", func() {
 		var spec SetupSpec
 		Expect(json.Unmarshal([]byte(authored), &spec)).To(Succeed())
-		Expect(spec.connectionRunsOn).To(Equal(map[string]string{"kubernetes": ConnectionRunsOnRemote, "aws": targetapi.Local}))
+		Expect(spec.connectionRunsOn).To(Equal(map[string]string{"kubernetes": ConnectionRunsOnRemote, "aws": runnerapi.Local}))
 
-		host, onTarget := splitConnections(spec.Connections, spec.connectionRunsOn)
+		host, onRunner := splitConnections(spec.Connections, spec.connectionRunsOn)
 		Expect(host.Kubernetes).To(BeNil())
 		Expect(host.AWS.Region).To(Equal("eu-west-1"))
-		Expect(onTarget).To(Equal(connection.ExecConnections{Kubernetes: spec.Connections.Kubernetes}))
+		Expect(onRunner).To(Equal(connection.ExecConnections{Kubernetes: spec.Connections.Kubernetes}))
 
 		encoded, err := json.Marshal(spec)
 		Expect(err).NotTo(HaveOccurred())

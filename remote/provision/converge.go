@@ -221,8 +221,8 @@ func (s *session) configStep(name string, runner *verify.RemoteRunner) step {
 			return err
 		}
 		if found {
-			// Provisioning owns the connection fields; env is hand-written config.
-			runner.Env = got.Env
+			// Provisioning owns the connection fields; env and sync are hand-written config.
+			runner.Env, runner.Sync = got.Env, got.Sync
 		}
 		if found && reflect.DeepEqual(got, *runner) {
 			return res.unchanged("remote.runners." + name + " in ~/.gavel.yaml is up to date")
@@ -232,10 +232,10 @@ func (s *session) configStep(name string, runner *verify.RemoteRunner) step {
 				return err
 			}
 		}
-		identity := runner.Identity
+		identity := runner.SSH.Identity
 		if identity == "" {
 			identity = "<ssh-agent>"
 		}
-		return res.changed(fmt.Sprintf("set remote.runners.%s = {url: %s, identity: %s, knownHosts: %s}", name, runner.URL, identity, runner.KnownHosts))
+		return res.changed(fmt.Sprintf("set remote.runners.%s = {url: %s, identity: %s, knownHosts: %s}", name, runner.SSH.URL, identity, runner.SSH.KnownHosts))
 	}}
 }

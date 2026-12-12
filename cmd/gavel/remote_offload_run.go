@@ -15,6 +15,8 @@ import (
 	"github.com/flanksource/gavel/lint"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
+	"github.com/flanksource/gavel/remote/runner"
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner"
 	"github.com/flanksource/gavel/testrunner/parsers"
@@ -39,25 +41,24 @@ func (o *remoteOffload) runJob(progress *jobProgress) (remoteJobResult, error) {
 			writeRunnerLog(j.runner, line)
 		}
 	}}
-	onUI := func(url, token string) {
-		logRemoteUI(j.runner, url, token)
-		if strings.HasPrefix(url, "https://") {
-			_, id, _ := strings.Cut(url, remote.HTTPRunPrefix)
-			j.view = testui.RemoteRunRef{ID: id, Runner: j.runner, Kind: j.job.Kind, URL: url}
-			progress.token = token
-			if err := testui.SaveRemoteRunCredential(j.view, token); err != nil {
+	onUI := func(ui runner.UI) {
+		logRemoteUI(j.runner, ui.URL, ui.Token)
+		if strings.HasPrefix(ui.URL, "https://") {
+			_, id, _ := strings.Cut(ui.URL, remote.HTTPRunPrefix)
+			j.view = testui.RemoteRunRef{ID: id, Runner: j.runner, Kind: j.job.Kind, URL: ui.URL}
+			progress.token = ui.Token
+			if err := testui.SaveRemoteRunCredential(j.view, ui.Token); err != nil {
 				t.Warnf("save remote run credential: %v", err)
 			}
 		}
 		watching.Add(1)
 		go func() {
 			defer watching.Done()
-			o.watch(watchCtx, progress, url, token)
+			o.watch(watchCtx, progress, ui)
 		}()
 	}
-	snapshot, code, err := remote.Run(runCtx, remote.RunOptions{
-		Runner: j.config, Name: j.runner, ClientVersion: version, GitRoot: o.gitRoot, Job: j.job, Env: j.env,
-		Stderr: log, GitOutput: gitLog, OnUI: onUI,
+	snapshot, code, err := runner.RunJob(runCtx, o.runners, j.runner, j.job, runner.RunJobOptions{
+		GitRoot: o.gitRoot, Stderr: log, GitOutput: gitLog, OnUI: onUI,
 		OnPushDone: func(err error) {
 			gitLog.Flush()
 			if err != nil && runCtx.Err() != nil {
@@ -174,7 +175,7 @@ func (p *jobProgress) failedName() string {
 // outcomeName is the task name of a finished job: passed/total tests and
 // the failures, e.g. "remote:builder (go test) 12/14 ✗2", or the lint violations.
 func (p *jobProgress) outcomeName(snapshot *testui.Snapshot) string {
-	if p.job.job.Kind == remote.KindLint {
+	if p.job.job.Kind == job.KindLint {
 		violations := 0
 		for _, result := range snapshot.Lint {
 			violations += len(result.Violations)
@@ -222,8 +223,8 @@ func (o *remoteOffload) saveRemoteRun(job *remoteJob, snapshot *testui.Snapshot)
 // watch follows the remote UI, publishing every snapshot as live progress.
 // A stream that fails while the job still runs is worth a warning; one cut
 // short because the job settled is not.
-func (o *remoteOffload) watch(ctx context.Context, progress *jobProgress, url, token string) {
-	snapshots, errs := remote.Watch(ctx, url, token)
+func (o *remoteOffload) watch(ctx context.Context, progress *jobProgress, ui runner.UI) {
+	snapshots, errs := remote.Watch(ctx, ui.Client, ui.URL, ui.Token)
 	for snapshot := range snapshots {
 		o.publishRemoteView(progress, &snapshot)
 		o.publish(progress, &snapshot)
@@ -238,7 +239,7 @@ func (o *remoteOffload) watch(ctx context.Context, progress *jobProgress, url, t
 func (o *remoteOffload) publish(progress *jobProgress, snapshot *testui.Snapshot) {
 	rebaseRemotePaths(snapshot, o.gitRoot)
 	j := progress.job
-	if j.job.Kind == remote.KindLint {
+	if j.job.Kind == job.KindLint {
 		progress.running(lintProgress(snapshot.Lint))
 		if o.ui != nil {
 			for _, result := range snapshot.Lint {
