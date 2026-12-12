@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+
 	todoruntime "github.com/flanksource/gavel/todos/runtime"
 )
 
@@ -10,6 +11,12 @@ func (s *Server) catalogProjectCounts(ctx context.Context, hidden workspaceSet) 
 	if err != nil {
 		return nil, err
 	}
+	return s.withCatalogCounts(ctx, projects, hidden)
+}
+
+// withCatalogCounts marks each catalog project hidden when hidden holds it, and sets the
+// TODO counts of every project that is neither hidden nor failed.
+func (s *Server) withCatalogCounts(ctx context.Context, projects []projectInfo, hidden workspaceSet) ([]projectInfo, error) {
 	providers := make([]*todoruntime.Provider, 0, len(projects))
 	byDir := map[string]*todoruntime.Provider{}
 	for i, project := range projects {

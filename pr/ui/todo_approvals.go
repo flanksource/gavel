@@ -83,8 +83,11 @@ func pendingApprovals(ctx context.Context, store approvalStore, sessionID uuid.U
 // permissions, questions, elicitation) and its offered scopes without Gavel
 // re-modelling them.
 type todoApproval struct {
-	ID        string           `json:"approvalId"`
-	SessionID string           `json:"sessionId"`
+	ID        string `json:"approvalId"`
+	SessionID string `json:"sessionId"`
+	// ToolUseID is the provider's tool call the request holds, which a
+	// transcript matches to the row showing that call.
+	ToolUseID string           `json:"toolUseId,omitempty"`
 	Tool      string           `json:"tool"`
 	Input     map[string]any   `json:"input,omitempty"`
 	Kind      api.ApprovalKind `json:"kind"`
@@ -103,6 +106,7 @@ func todoApprovalOf(request captaindb.TurnRequest) (todoApproval, error) {
 	approvalRow := todoApproval{
 		ID:        request.ID.String(),
 		SessionID: request.SessionID.String(),
+		ToolUseID: request.ToolCallID,
 		Kind:      kind,
 		Request:   request.Request,
 		CreatedAt: request.CreatedAt.UTC().Format("2006-01-02T15:04:05Z07:00"),

@@ -83,8 +83,11 @@ func (lib promptLibrary) catalogEntry(name, scope string) promptCatalogEntry {
 			break
 		}
 	}
-	entry.Variables = templateVariables(detail.Content)
 	if detail.ParseError == "" {
+		if entry.InputSchema, entry.Variables, err = promptInputs(detail.Content); err != nil {
+			entry.ParseError = err.Error()
+			return entry
+		}
 		spec, body, _, err := promptregistry.ParsePromptSource(detail.Content)
 		if err != nil {
 			entry.ParseError = err.Error()

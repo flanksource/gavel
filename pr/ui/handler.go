@@ -157,6 +157,8 @@ type Server struct {
 	// sharing the database NOTIFYs (see GitChangeListener).
 	gitChanges    sse.Notifier
 	launchService *launch.Service
+	// listings are the cached listings served at cacheDataPrefix; nil serves none.
+	listings *Listings
 
 	// hosted restricts Handler to the hosted route allowlist (see hosted.go).
 	hosted bool
@@ -473,6 +475,7 @@ func (s *Server) SetShowClosed(show bool) {
 // database is a no-op, as for every other cache write.
 func (s *Server) SetResults(prs github.PRSearchResults, incremental bool) error {
 	s.publishResults(prs)
+	s.syncPRListing(prs, incremental)
 	rows := make([]cache.PullRequest, len(prs))
 	for i, pr := range prs {
 		rows[i] = prIndexRow(pr)
@@ -630,6 +633,8 @@ func (s *Server) Handler() http.Handler {
 	// and messaged here; their transcript is the session above.
 	mux.Handle("/api/captain/prompt/runs/", http.StripPrefix("/api/captain/prompt/runs", captaincli.PromptRunHandler()))
 	mux.HandleFunc("GET /api/sessions", s.handleSessions)
+	mux.HandleFunc("GET /api/sessions/{id}/approvals", s.handleSessionApprovals)
+	mux.HandleFunc("POST /api/sessions/{id}/approvals/{approval}", s.handleSessionApprove)
 	mux.HandleFunc("/api/todos/session/stats", s.handleTodoSessionStats)
 	mux.HandleFunc("GET /api/todos/session/detail", s.handleTodoSessionDetail)
 	mux.HandleFunc("POST /api/todos/session/stop", s.handleTodoRunStop)
@@ -745,6 +750,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/projects/{name}/checkout/switch", s.handleProjectCheckoutSwitchPlan)
 	mux.HandleFunc("POST /api/projects/{name}/checkout/switch", s.handleProjectCheckoutSwitch)
 	mux.HandleFunc("POST /api/projects/{name}/checkout/switch/resolve", s.handleProjectCheckoutPromoteResolve)
+	// Local-only `x-clicky-lookup` pickers over a registered project's git
+	// checkout (hosted mode serves neither: they are off its allowlist).
+	mux.HandleFunc("GET /api/lookups/git/worktrees", s.handleGitWorktreesLookup)
+	mux.HandleFunc("GET /api/lookups/git/branches", s.handleGitBranchesLookup)
 	mux.HandleFunc("GET /api/git/stream", s.handleGitStream)
 	mux.HandleFunc("POST /api/git/focus", s.handleGitFocus)
 	mux.HandleFunc("GET /api/git/metrics", s.handleGitMetrics)
@@ -768,6 +777,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	clickytask.RegisterHandlersWithSource(router, "/api/v1", taskSource)
 	s.registerEntityRoutes(router)
+	s.registerCacheData(router)
 	registerPromptRoutes(mux)
 	registerPprof(mux)
 	registerMetrics(mux)

@@ -229,6 +229,9 @@ func (s *Server) startWorkspaceChanges(ctx context.Context) error {
 				if err == nil {
 					err = d.refresh(ctx, ids...)
 				}
+				if err == nil {
+					err = s.syncListings(ctx, ids...)
+				}
 				if err != nil {
 					d.fail(err)
 				}
