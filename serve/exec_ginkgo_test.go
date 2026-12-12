@@ -2,6 +2,8 @@ package serve
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -178,6 +180,45 @@ var _ = Describe("gavel-exec", func() {
 		Eventually(func() []bool { return []bool{alive(child), alive(grandchild)} }).WithTimeout(10*time.Second).
 			Should(Equal([]bool{false, false}), "child %d and grandchild %d must be gone", child, grandchild)
 	})
+})
+
+var _ = Describe("gavel-exec prepare cache scope", func() {
+	const repoDir, workRoot = "/srv/repos", "/srv/work"
+	key := func() gossh.PublicKey {
+		pub, _, err := ed25519.GenerateKey(rand.Reader)
+		Expect(err).NotTo(HaveOccurred())
+		key, err := gossh.NewPublicKey(pub)
+		Expect(err).NotTo(HaveOccurred())
+		return key
+	}
+
+	It("scopes a stable workspace and a job of one repository to its bare repository and the client's key", func() {
+		s := &Server{opts: Options{RepoDir: repoDir, WorkRoot: workRoot}}
+		client := key()
+		want := "/srv/repos/acme/app.git:" + gossh.FingerprintSHA256(client)
+		workspaceScope, _ := s.cacheScope(workRoot+"/workspaces/acme/app/main-1a2b3c", client)
+		jobScope, _ := s.cacheScope(workRoot+"/jobs/acme/app/0123abcd", client)
+		Expect([]string{workspaceScope, jobScope}).To(Equal([]string{want, want}))
+	})
+
+	It("keeps two clients of one workspace apart", func() {
+		s := &Server{opts: Options{RepoDir: repoDir, WorkRoot: workRoot}}
+		first, _ := s.cacheScope(workRoot+"/workspaces/acme/app/main-1a2b3c", key())
+		second, _ := s.cacheScope(workRoot+"/workspaces/acme/app/main-1a2b3c", key())
+		Expect(first).NotTo(Equal(second))
+	})
+
+	DescribeTable("sets no scope", func(workspace string, withKey bool) {
+		var client gossh.PublicKey
+		if withKey {
+			client = key()
+		}
+		_, ok := (&Server{opts: Options{RepoDir: repoDir, WorkRoot: workRoot}}).cacheScope(workspace, client)
+		Expect(ok).To(BeFalse())
+	},
+		Entry("outside a workspace (__workspace runs in the work root)", "", true),
+		Entry("for a keyless session", workRoot+"/workspaces/acme/app/main-1a2b3c", false),
+	)
 })
 
 var _ = Describe("gavel-exec on a hosted push server", func() {
