@@ -61,8 +61,8 @@ func TestModelKeyRoutes(t *testing.T) {
 	status, body := call(member, "org:member", http.MethodGet, "/api/model-keys", "")
 	require.Equal(t, http.StatusOK, status, body)
 	assert.JSONEq(t, `{"kinds":[
-		{"name":"anthropic-api-key","provider":"anthropic","label":"Anthropic API key","keyPrefix":"sk-ant-api","host":"api.anthropic.com","header":"x-api-key","env":"ANTHROPIC_API_KEY"},
-		{"name":"claude-code-oauth-token","provider":"anthropic","label":"Claude Code OAuth token","keyPrefix":"sk-ant-oat","host":"api.anthropic.com","header":"Authorization","prefix":"Bearer ","env":"CLAUDE_CODE_OAUTH_TOKEN"}],
+		{"name":"anthropic-api-key","provider":"anthropic","label":"Anthropic API key","keyPrefix":"sk-ant-api","host":"api.anthropic.com","header":"x-api-key","env":"ANTHROPIC_API_KEY","check":true},
+		{"name":"claude-code-oauth-token","provider":"anthropic","label":"Claude Code OAuth token","keyPrefix":"sk-ant-oat","host":"api.anthropic.com","header":"Authorization","prefix":"Bearer ","env":"CLAUDE_CODE_OAUTH_TOKEN","check":false}],
 		"keys":[],"canEdit":false}`, body)
 	status, body = call(admin, "org:admin", http.MethodGet, "/api/model-keys", "")
 	require.Equal(t, http.StatusOK, status, body)
@@ -153,4 +153,54 @@ func TestModelKeysAreHostedOnly(t *testing.T) {
 	(&Server{}).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/model-keys", nil))
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 	assert.Contains(t, rec.Body.String(), "model keys are only used by hosted sandbox runs")
+}
+
+func TestModelKeyCheckRoute(t *testing.T) {
+	db, _, org := openOrgDB(t)
+	anthropic := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("x-api-key") {
+		case modelKeysTestAPIKey:
+		case "sk-ant-api03-unavailable":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	t.Cleanup(anthropic.Close)
+	srv := &Server{}
+	srv.SetOrg(org, db)
+	srv.SetHostedMode(true)
+	srv.SetModelKeyChecker(modelkeys.Checker{Client: anthropic.Client(), BaseURL: anthropic.URL})
+	handler := srv.Handler()
+	check := func(role, body string) (int, string) {
+		t.Helper()
+		user := uuid.New()
+		req := httptest.NewRequest(http.MethodPost, "/api/model-keys/check", strings.NewReader(body))
+		req = req.WithContext(tenant.WithScope(req.Context(), tenant.Scope{OrgID: org, UserID: &user, Role: role}))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+
+	status, body := check("org:admin", `{"kind":"anthropic-api-key","key":"`+modelKeysTestAPIKey+`"}`)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.JSONEq(t, `{"accepted":true,"message":"Anthropic accepted the key."}`, body)
+	status, body = check("org:admin", `{"kind":"anthropic-api-key","key":"sk-ant-api03-revoked"}`)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.JSONEq(t, `{"accepted":false,"message":"Anthropic refused the key: it isn't a key Anthropic knows, or it was revoked."}`, body)
+
+	for name, test := range map[string]struct {
+		role, body string
+		status     int
+		want       string
+	}{
+		"member":      {"org:member", `{"kind":"anthropic-api-key","key":"` + modelKeysTestAPIKey + `"}`, http.StatusForbidden, "only an organization admin can change its model keys"},
+		"invalid key": {"org:admin", `{"kind":"anthropic-api-key","key":"sk-ant-oat01-x"}`, http.StatusBadRequest, `an Anthropic API key starts with \"sk-ant-api\"`},
+		"no check":    {"org:admin", `{"kind":"claude-code-oauth-token","key":"sk-ant-oat01-x"}`, http.StatusUnprocessableEntity, "gavel can't check this kind of key"},
+		"unavailable": {"org:admin", `{"kind":"anthropic-api-key","key":"sk-ant-api03-unavailable"}`, http.StatusBadGateway, "couldn't check the key: Anthropic answered HTTP 503"},
+	} {
+		status, body := check(test.role, test.body)
+		assert.Equal(t, test.status, status, name)
+		assert.Contains(t, body, test.want, name)
+	}
 }

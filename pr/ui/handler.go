@@ -26,6 +26,7 @@ import (
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/launch"
+	"github.com/flanksource/gavel/modelkeys"
 	prcreate "github.com/flanksource/gavel/pr/create"
 	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/tenant"
@@ -173,6 +174,8 @@ type Server struct {
 	catalogDB *gorm.DB
 	// connectionsChanged, when set, is told the organization's connections changed.
 	connectionsChanged func()
+	// modelKeyChecker asks providers whether keys work; its zero value asks Anthropic's API.
+	modelKeyChecker modelkeys.Checker
 	// hiddenReposEdits counts edits of members' hidden repositories and owners, so a PR stream
 	// re-reads what its member hides only after one.
 	hiddenReposEdits atomic.Uint64
@@ -210,6 +213,9 @@ func (s *Server) SetOrg(org uuid.UUID, db *gorm.DB) {
 // SetConnectionsChanged has changed run after an admin creates, changes or deletes one of the
 // organization's connections, so the repositories they bring are re-read.
 func (s *Server) SetConnectionsChanged(changed func()) { s.connectionsChanged = changed }
+
+// SetModelKeyChecker makes the server check keys with checker instead of Anthropic's API.
+func (s *Server) SetModelKeyChecker(checker modelkeys.Checker) { s.modelKeyChecker = checker }
 
 // SetConnectionClientOptions configures the provider client a hosted organization's connection is
 // tested with, in place of one that reaches only public addresses.

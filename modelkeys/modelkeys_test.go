@@ -296,7 +296,7 @@ func TestKindsDescribeHowTheGatewayInjectsEachKey(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, modelkeys.Kind{
 		Name: "anthropic-api-key", Provider: "anthropic", Label: "Anthropic API key",
-		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-api",
+		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-api", Check: true,
 	}, apiKind)
 	oauthKind, ok := modelkeys.KindNamed("claude-code-oauth-token")
 	require.True(t, ok)
