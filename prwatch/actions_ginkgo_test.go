@@ -26,7 +26,7 @@ var _ = Describe("standalone Actions snapshots", func() {
 		polls := 0
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		result, code := Run(WatchOptions{Context: ctx, Follow: true, Interval: time.Millisecond,
+		result, code, err := Run(WatchOptions{Context: ctx, Follow: true, Interval: time.Millisecond,
 			FetchSnapshot: func(context.Context, WatchOptions) (*PRWatchResult, error) {
 				polls++
 				status := "in_progress"
@@ -36,6 +36,7 @@ var _ = Describe("standalone Actions snapshots", func() {
 				return &PRWatchResult{Runs: map[int64]*model.WorkflowRun{101: {DatabaseID: 101, Name: "CI", Status: status, Conclusion: "success"}}}, nil
 			},
 		})
+		Expect(err).NotTo(HaveOccurred())
 		Expect(result).NotTo(BeNil())
 		Expect(code).To(BeZero())
 		Expect(polls).To(Equal(2))

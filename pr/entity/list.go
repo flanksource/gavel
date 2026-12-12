@@ -43,7 +43,7 @@ func (d Deps) list(ctx context.Context, opts ListOptions) (clicky.PagedResult[Su
 	if opts.Limit < 0 || opts.Offset < 0 {
 		return clicky.PagedResult[Summary]{}, rejected(fmt.Errorf("limit and offset must not be negative, got %d and %d", opts.Limit, opts.Offset))
 	}
-	dir, _, err := d.checkoutDir(ctx, opts.Worktree)
+	dir, _, err := d.checkoutDir(ctx, opts.Selector)
 	if err != nil {
 		return clicky.PagedResult[Summary]{}, err
 	}

@@ -19,6 +19,7 @@ import (
 
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/entity"
+	gavelgit "github.com/flanksource/gavel/git"
 	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/projects"
@@ -59,9 +60,12 @@ func Register(deps Deps) {
 // to, or the worktree whose checked-out branch's PR it acts on when there is no id.
 type Selector struct {
 	Repo string `flag:"repo" short:"R" help:"GitHub owner/repo or hosted Azure DevOps repository URL a bare PR number belongs to"`
-	// TODO(pr-entity): declare entity.Use("worktree") on this option once the worktree entity
-	// (Phase 3's git/entity slice, branch feat/worktree-branch-entities) registers its filter.
+	// TODO(pr-entity): a worktree picker on this option needs clicky lookups on action options
+	// (entity.Use binds only a registered NamedFilter onto an entity's list filters) and a
+	// registered "worktree" NamedFilter from git/entity.
 	Worktree string `flag:"worktree" help:"Absolute path of a registered project's checkout or worktree; with no PR id, the PR of the branch it has checked out"`
+	// ExpectedBranch refuses the operation once the worktree has another branch checked out.
+	ExpectedBranch string `flag:"expected-branch" help:"Refuse unless the worktree has this branch checked out"`
 }
 
 // target is the PR an operation acts on and the client it goes through.
@@ -79,7 +83,7 @@ func (d Deps) resolve(ctx context.Context, id string, sel Selector) (target, err
 	if err != nil {
 		return target{}, rejected(err)
 	}
-	dir, explicit, err := d.checkoutDir(ctx, sel.Worktree)
+	dir, explicit, err := d.checkoutDir(ctx, sel)
 	if err != nil {
 		return target{}, err
 	}
@@ -103,9 +107,24 @@ func (d Deps) resolve(ctx context.Context, id string, sel Selector) (target, err
 
 // checkoutDir is the checkout an operation resolves its PR from: the worktree option, refused
 // unless it is a registered project's; else on the CLI the directory the call runs in. explicit
-// reports that the caller named it.
-func (d Deps) checkoutDir(ctx context.Context, worktree string) (dir string, explicit bool, err error) {
-	if worktree = strings.TrimSpace(worktree); worktree != "" {
+// reports that the caller named it. The checkout must have the selector's expected branch, if
+// any, checked out.
+func (d Deps) checkoutDir(ctx context.Context, sel Selector) (dir string, explicit bool, err error) {
+	dir, explicit, err = d.selectedDir(ctx, strings.TrimSpace(sel.Worktree))
+	if err != nil || sel.ExpectedBranch == "" {
+		return dir, explicit, err
+	}
+	if dir == "" {
+		return "", false, rejected(errors.New("expected-branch needs a worktree to check the branch in"))
+	}
+	if err := gavelgit.RequireBranch(dir, sel.ExpectedBranch); err != nil {
+		return "", false, entity.NewStatusError(http.StatusConflict, "branch_changed", err.Error())
+	}
+	return dir, explicit, nil
+}
+
+func (d Deps) selectedDir(ctx context.Context, worktree string) (dir string, explicit bool, err error) {
+	if worktree != "" {
 		if _, err := d.Checkout(ctx, worktree); err != nil {
 			if errors.Is(err, projects.ErrUnregisteredCheckout) {
 				return "", false, rejected(err)

@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/flanksource/clicky/entity"
 	commitpkg "github.com/flanksource/gavel/commit"
+	gavelgit "github.com/flanksource/gavel/git"
 	"github.com/flanksource/gavel/git/branchrebase"
+	"github.com/flanksource/gavel/git/gitstate"
 	"github.com/flanksource/gavel/verify"
 )
 
@@ -18,6 +21,8 @@ type CommitOptions struct {
 	Stage      string `flag:"stage" default:"staged" help:"Which changes to commit: staged, unstaged, all, or a Claude/Codex session id or prefix"`
 	CommitAll  bool   `flag:"commit-all" help:"Split the change set into logical commits via the LLM (a separate chore commit collects lock/generated files)"`
 	MaxCommits int    `flag:"max-commits" help:"Max logical commits when grouping; implies commit-all"`
+	// ExpectedBranch refuses the commit once the worktree has another branch checked out.
+	ExpectedBranch string `flag:"expected-branch" help:"Refuse unless the worktree has this branch checked out"`
 }
 
 func (CommitOptions) ClickyActionFlags() {}
@@ -29,6 +34,7 @@ type PushOptions struct {
 	ForceWithLease bool   `flag:"force-with-lease" help:"Retry a non-fast-forward rejection with --force-with-lease against the remote tip recorded before the push"`
 	AutoMerge      bool   `flag:"auto-merge" help:"Enable auto-merge on the PR the push opens or updates"`
 	MergeType      string `flag:"merge-type" default:"rebase" help:"Auto-merge method: rebase, squash or merge"`
+	ExpectedBranch string `flag:"expected-branch" help:"Refuse unless the worktree has this branch checked out"`
 }
 
 func (PushOptions) ClickyActionFlags() {}
@@ -36,7 +42,7 @@ func (PushOptions) ClickyActionFlags() {}
 // RebaseStartOptions are `worktree rebase-start`'s parameters.
 type RebaseStartOptions struct {
 	Branch        string `flag:"branch" help:"Expected source branch"`
-	Target        string `flag:"target" help:"Full local ref or refs/remotes/origin/<base> to rebase onto"`
+	Target        string `flag:"target" help:"Full local ref or refs/remotes/origin/<branch> to rebase onto, fetched fresh; empty is origin's copy of the worktree's base branch"`
 	ExpectedHead  string `flag:"expected-head" help:"Expected source commit"`
 	Strategy      string `flag:"strategy" default:"rebase" help:"rebase onto the target, or merge it in"`
 	RebaseMerges  bool   `flag:"rebase-merges" help:"Keep merge commits when rebasing"`
@@ -76,7 +82,7 @@ func worktreeActions() []entity.EntityAction {
 }
 
 func commitWorktree(ctx context.Context, id string, opts CommitOptions) (*commitpkg.Result, error) {
-	return runCommit(ctx, id, commitpkg.Options{
+	return runCommit(ctx, id, opts.ExpectedBranch, commitpkg.Options{
 		Stage: opts.Stage, Message: opts.Message, CommitAll: opts.CommitAll || opts.MaxCommits > 0, MaxCommits: opts.MaxCommits,
 	})
 }
@@ -86,19 +92,23 @@ func pushWorktree(ctx context.Context, id string, opts PushOptions) (*commitpkg.
 	if opts.Branch {
 		mode = commitpkg.PushModeBranch
 	}
-	return runCommit(ctx, id, commitpkg.Options{
+	return runCommit(ctx, id, opts.ExpectedBranch, commitpkg.Options{
 		Stage: "staged", Push: true, PushMode: mode, Target: opts.Target,
 		ForceWithLease: opts.ForceWithLease, AutoMerge: opts.AutoMerge, MergeType: opts.MergeType,
 	})
 }
 
-// runCommit runs the shared commit runtime in the worktree id names. Every
-// failure is an error, returned without the partial result so its message —
-// lint findings carry the violations they blocked on — is what the caller gets.
-func runCommit(ctx context.Context, id string, opts commitpkg.Options) (*commitpkg.Result, error) {
+// runCommit runs the shared commit runtime in the worktree id names, once it
+// has expectedBranch (if any) checked out. Every failure is an error, returned
+// without the partial result so its message — lint findings carry the
+// violations they blocked on — is what the caller gets.
+func runCommit(ctx context.Context, id, expectedBranch string, opts commitpkg.Options) (*commitpkg.Result, error) {
 	wt, err := worktreeOf(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if err := gavelgit.RequireBranch(wt.Path, expectedBranch); err != nil {
+		return nil, entity.NewStatusError(http.StatusConflict, "branch_changed", err.Error())
 	}
 	cfg, err := verify.LoadGavelConfig(wt.Path)
 	if err != nil {
@@ -116,6 +126,17 @@ func runCommit(ctx context.Context, id string, opts commitpkg.Options) (*commitp
 }
 
 func startRebase(ctx context.Context, id string, opts RebaseStartOptions) (*branchrebase.Operation, error) {
+	if opts.Target == "" {
+		wt, err := worktreeOf(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		base, err := gitstate.Base(wt.Path)
+		if err != nil {
+			return nil, fmt.Errorf("resolve the base branch of %s to rebase onto: %w", wt.Path, err)
+		}
+		opts.Target = "refs/remotes/origin/" + base
+	}
 	return runRebase(ctx, id, branchrebase.Options{
 		Action: "start", Branch: opts.Branch, Target: opts.Target, ExpectedHead: opts.ExpectedHead,
 		Strategy: branchrebase.Strategy(opts.Strategy), RebaseMerges: opts.RebaseMerges,

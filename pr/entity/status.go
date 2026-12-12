@@ -91,9 +91,12 @@ func (d Deps) status(ctx context.Context, id string, opts StatusOptions) (*Statu
 	} else {
 		watch.FetchSnapshot = t.fetchSnapshot
 	}
-	result, code := prwatch.Run(watch)
-	if result == nil {
-		return nil, fmt.Errorf("the status could not be read (see the errors logged above)")
+	result, code, err := prwatch.Run(watch)
+	if err != nil {
+		if result != nil {
+			return &Status{PRWatchResult: result, ExitCode: code}, err
+		}
+		return nil, err
 	}
 	if opts.Rules {
 		if result.PR.MergeRules, err = github.FetchBranchRules(watch.Options, result.PR.BaseRefName); err != nil {

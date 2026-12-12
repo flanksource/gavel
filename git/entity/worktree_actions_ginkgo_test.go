@@ -65,6 +65,43 @@ var _ = Describe("worktree actions", func() {
 		Expect(git(f.bare, "rev-parse", "refs/heads/"+featureBranch)).To(Equal(head))
 	})
 
+	DescribeTable("refuses to commit or push once the worktree has switched off the expected branch",
+		func(verb string, body map[string]any) {
+			git(f.worktree, "push", "-q", "-u", "origin", featureBranch)
+			pushed := git(f.bare, "rev-parse", "refs/heads/"+featureBranch)
+			git(f.worktree, "switch", "-q", "-c", "elsewhere")
+			Expect(writeFile(f.worktree, "b.txt", "b\n")).To(Succeed())
+			git(f.worktree, "add", "b.txt")
+			body["expected-branch"] = featureBranch
+			response := serve(http.MethodPost, idPath("worktree", f.worktree, verb), nil, body)
+			Expect(response.Code).NotTo(Equal(http.StatusOK))
+			Expect(response.Body.String()).To(SatisfyAll(ContainSubstring(`branch \"elsewhere\"`), ContainSubstring(`expects branch \"feature\"`)))
+			Expect(git(f.worktree, "log", "-1", "--format=%s")).To(Equal("feat: add a"), "nothing was committed")
+			Expect(git(f.bare, "rev-parse", "refs/heads/"+featureBranch)).To(Equal(pushed), "nothing was pushed")
+		},
+		Entry("commit", "commit", map[string]any{"message": "feat: add b"}),
+		Entry("push", "push", map[string]any{"target": "main", "force-with-lease": true}),
+	)
+
+	It("commits when the worktree still has the expected branch checked out", func() {
+		Expect(writeFile(f.worktree, "b.txt", "b\n")).To(Succeed())
+		git(f.worktree, "add", "b.txt")
+		response := serve(http.MethodPost, idPath("worktree", f.worktree, "commit"), nil, map[string]any{"message": "feat: add b", "expected-branch": featureBranch})
+		Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
+		Expect(git(f.worktree, "log", "-1", "--format=%s")).To(Equal("feat: add b"))
+	})
+
+	It("rebases onto origin's fresh base branch when no target is named", func() {
+		commitFile(f.repo, "c.txt", "c\n", "feat: main adds c")
+		git(f.repo, "push", "-q", "origin", "main")
+		response := serve(http.MethodPost, idPath("worktree", f.worktree, "rebase-start"), nil, map[string]any{
+			"branch": featureBranch, "expected-head": git(f.worktree, "rev-parse", "HEAD"),
+		})
+		Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
+		Expect(decode[branchrebase.Operation](response).Target).To(Equal("refs/remotes/origin/main"))
+		Expect(git(f.worktree, "rev-parse", "HEAD~1")).To(Equal(git(f.bare, "rev-parse", "main")), "the branch now sits on origin's main")
+	})
+
 	It("starts a rebase that stops on a conflict and continues it once resolved", func() {
 		commitFile(f.repo, "a.txt", "main's a\n", "feat: main adds a")
 		head := git(f.worktree, "rev-parse", "HEAD")
@@ -115,6 +152,19 @@ var _ = Describe("worktree actions", func() {
 			Expect(result.Passed).To(BeFalse())
 			Expect(result.Output).To(ContainSubstring("args=lint --linters=golangci-lint"))
 		})
+
+		DescribeTable("refuses a path that leaves the worktree or reads as a flag, before running gavel",
+			func(path string) {
+				response := serve(http.MethodPost, idPath("worktree", f.worktree, "test"), nil, map[string]any{"paths": []string{path}})
+				Expect(response.Code).NotTo(Equal(http.StatusOK))
+				Expect(response.Body.String()).To(SatisfyAll(ContainSubstring(path), ContainSubstring("must be relative to the worktree")))
+				Expect(response.Body.String()).NotTo(ContainSubstring("cwd="), "gavel never ran")
+			},
+			Entry("a parent traversal", "../acme"),
+			Entry("a nested parent traversal", "pkg/../../acme"),
+			Entry("an absolute path", "/etc"),
+			Entry("a flag", "-x"),
+		)
 
 		It("keeps 16 concurrent runs on two worktrees apart", func() {
 			other := filepath.Join(f.root, "acme-other")

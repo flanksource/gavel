@@ -106,9 +106,9 @@ cleanup output
 		Expect(status.Failure()).To(MatchError("the Actions run is not green"))
 	})
 
-	It("fails when the URL's job is absent from the run", func() {
+	It("fails with the provider's reason when the URL's job is absent from the run", func() {
 		_, err := watch(GinkgoT().Context(), jobURL+"999", StatusOptions{})
-		Expect(err).To(MatchError(ContainSubstring("could not be read")))
+		Expect(err).To(MatchError(ContainSubstring("jobs/999: status 404")))
 	})
 
 	It("fetches only the linked job's logs and renders their grouped step and job tails", func() {

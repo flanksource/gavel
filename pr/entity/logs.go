@@ -16,6 +16,7 @@ import (
 
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
+	"github.com/flanksource/clicky/entity"
 	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/prwatch"
 	"github.com/flanksource/gavel/utils"
@@ -91,12 +92,12 @@ func (d Deps) logs(ctx context.Context, id string, opts LogsOptions) (*Logs, err
 	if t.RunID != 0 {
 		return nil, rejected(errors.New("an Actions run or job URL names no PR; use `pr status <url> --logs` for it"))
 	}
-	dir, err := logsDir(t.dir, opts.Dir)
+	dir, err := logsDir(ctx, t.dir, opts.Dir)
 	if err != nil {
 		return nil, err
 	}
 	// prwatch applies the same --actions selection, and the same no-match failure, as status.
-	result, _ := prwatch.Run(prwatch.WatchOptions{Context: ctx, PRNumber: t.PR, Logs: true, Actions: opts.Actions,
+	result, _, err := prwatch.Run(prwatch.WatchOptions{Context: ctx, PRNumber: t.PR, Logs: true, Actions: opts.Actions,
 		FetchSnapshot: func(ctx context.Context, watch prwatch.WatchOptions) (*prwatch.PRWatchResult, error) {
 			snapshot, err := t.client.Status(ctx, watch.PRNumber, model.StatusOptions{Logs: true})
 			if err != nil {
@@ -105,8 +106,11 @@ func (d Deps) logs(ctx context.Context, id string, opts LogsOptions) (*Logs, err
 			return &prwatch.PRWatchResult{PR: snapshot.PR, Runs: snapshot.Runs}, nil
 		},
 	})
-	if result == nil || result.PR == nil {
-		return nil, fmt.Errorf("could not load PR #%d's job logs (see the errors logged above)", t.PR)
+	if err != nil {
+		return nil, fmt.Errorf("load PR #%d's job logs: %w", t.PR, err)
+	}
+	if result.PR == nil {
+		return nil, fmt.Errorf("load PR #%d's job logs: the provider returned no PR", t.PR)
 	}
 	jobs, err := writeJobLogs(dir, result.PR.Number, result.Runs, opts.Tail)
 	if err != nil {
@@ -116,22 +120,32 @@ func (d Deps) logs(ctx context.Context, id string, opts LogsOptions) (*Logs, err
 }
 
 // logsDir resolves the dir option: an absolute path as given, a relative one against the
-// checkout's repository root.
-func logsDir(checkout, dir string) (string, error) {
+// checkout's repository root. Only the CLI may write outside that root: a call from MCP, chat or
+// HTTP is confined to the worktree it names.
+func logsDir(ctx context.Context, checkout, dir string) (string, error) {
 	if strings.TrimSpace(dir) == "" {
 		return "", rejected(errors.New("--dir must not be empty"))
 	}
-	if filepath.IsAbs(dir) {
+	cli := entity.OperationSurfaceFromContext(ctx) == "cli"
+	if filepath.IsAbs(dir) && cli {
 		return dir, nil
 	}
 	if checkout == "" {
-		return "", rejected(fmt.Errorf("--dir %q is relative, and the PR was named without a worktree to resolve it in; pass an absolute --dir or a worktree", dir))
+		return "", rejected(fmt.Errorf("--dir %q needs a worktree to resolve it in and confine it to; name the worktree", dir))
 	}
 	out, err := exec.Command("git", "-C", checkout, "rev-parse", "--show-toplevel").Output()
 	if err != nil {
 		return "", fmt.Errorf("resolve --dir %q against the repository root of %s (pass an absolute --dir outside a repository): %w", dir, checkout, err)
 	}
-	return filepath.Join(strings.TrimSpace(string(out)), dir), nil
+	root := strings.TrimSpace(string(out))
+	resolved := filepath.Clean(dir)
+	if !filepath.IsAbs(resolved) {
+		resolved = filepath.Join(root, dir)
+	}
+	if relative, err := filepath.Rel(root, resolved); !cli && (err != nil || !filepath.IsLocal(relative)) {
+		return "", rejected(fmt.Errorf("--dir %q is outside the worktree %s; only the CLI writes logs elsewhere", dir, root))
+	}
+	return resolved, nil
 }
 
 // writeJobLogs writes the full log of every job in runs that needs its logs to

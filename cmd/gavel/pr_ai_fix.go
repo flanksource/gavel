@@ -81,9 +81,9 @@ func runPRFix(ctx context.Context, opts PRFixOptions) (any, error) {
 		}
 	}
 	ghOpts := github.Options{WorkDir: workDir, Repo: repo}
-	result, _ := prwatch.Run(prwatch.WatchOptions{Context: ctx, Options: ghOpts, PRNumber: target.PR, Interval: time.Second})
-	if result == nil {
-		return nil, fmt.Errorf("PR #%d's status could not be read (see the errors logged above)", target.PR)
+	result, _, err := prwatch.Run(prwatch.WatchOptions{Context: ctx, Options: ghOpts, PRNumber: target.PR, Interval: time.Second})
+	if err != nil {
+		return nil, fmt.Errorf("read PR #%d's status: %w", target.PR, err)
 	}
 	// The status block first, so the input the agent acts on is on screen before its events stream.
 	clicky.MustPrint(result, clicky.FormatOptions{})
@@ -95,6 +95,6 @@ func runPRFix(ctx context.Context, opts PRFixOptions) (any, error) {
 
 func init() {
 	clicky.RegisterSubCommandFn("pr", func(pr *cobra.Command) {
-		clicky.AddNamedCommandWithContext("ai-fix", pr, PRFixOptions{}, runPRFix)
+		clicky.AddNamedCommandWithContext("ai-fix", pr, PRFixOptions{}, runPRFix).Short = "Fix failing checks and review comments with AI until the PR is green"
 	}, clicky.SubCommandOptions{Plain: true})
 }

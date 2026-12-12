@@ -90,6 +90,20 @@ var _ = Describe("pr entity", func() {
 			Expect(err).To(MatchError(ContainSubstring("name the PR")))
 		})
 
+		It("returns a head other than the worktree's HEAD as an error naming both, with the status it read", func() {
+			stub.prs[2].HeadRefOID = "remote-sha"
+			status, err := deps.status(mcp, "", StatusOptions{Selector: Selector{Worktree: trees.worktree}, HeadSHA: "HEAD", Interval: "30s"})
+			Expect(err).To(MatchError(SatisfyAll(ContainSubstring("remote-sha"), ContainSubstring(git(trees.worktree, "rev-parse", "HEAD")))))
+			Expect(status.PR.Number).To(Equal(2))
+		})
+
+		It("returns the provider's failure as the error, not a pointer to logs", func() {
+			_, err := deps.status(mcp, repoURL+"9", StatusOptions{Interval: "30s"})
+			Expect(err).To(MatchError(ContainSubstring("no PR #9")))
+			_, err = deps.logs(mcp, repoURL+"9", LogsOptions{Selector: Selector{Worktree: trees.worktree}, Dir: ".gavel/pr-logs"})
+			Expect(err).To(MatchError(ContainSubstring("no PR #9")))
+		})
+
 		It("answers 16 concurrent calls on two worktrees each with its own worktree's PR", func() {
 			const calls = 16
 			worktrees, want := []string{trees.main, trees.worktree}, []int{1, 2}
@@ -154,6 +168,51 @@ var _ = Describe("pr entity", func() {
 		_, err = deps.resolveThread(mcp, "", ResolveThreadOptions{Selector: Selector{Worktree: trees.main}, Thread: "thread-1"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(stub.recorded()).To(Equal([]string{"resolve #1 thread-1"}))
+	})
+
+	Describe("expected branch", func() {
+		It("acts on the worktree's PR while the worktree still has the expected branch", func() {
+			status, err := deps.status(mcp, "", StatusOptions{Selector: Selector{Worktree: trees.worktree, ExpectedBranch: "feature-b"}, Interval: "30s"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(status.PR.Number).To(Equal(2))
+		})
+
+		It("refuses every action once the worktree switched branches, naming both, before calling the provider", func() {
+			git(trees.worktree, "switch", "-q", "-c", "elsewhere")
+			sel := Selector{Worktree: trees.worktree, ExpectedBranch: "feature-b"}
+			_, statusErr := deps.status(mcp, "", StatusOptions{Selector: sel, Interval: "30s"})
+			_, mergeErr := deps.merge(mcp, "", MergeOptions{Selector: sel, Method: "rebase", Auto: true})
+			_, listErr := deps.list(mcp, ListOptions{Selector: sel, State: "open", Limit: 10})
+			for _, err := range []error{statusErr, mergeErr, listErr} {
+				Expect(err).To(MatchError(SatisfyAll(ContainSubstring(`branch "elsewhere"`), ContainSubstring(`expects branch "feature-b"`))))
+			}
+			Expect(stub.recorded()).To(BeEmpty())
+			Expect(stub.merges).To(BeEmpty())
+		})
+
+		It("refuses an expected branch with no worktree to check it in", func() {
+			_, err := deps.status(mcp, repoURL+"1", StatusOptions{Selector: Selector{ExpectedBranch: "feature-a"}, Interval: "30s"})
+			Expect(err).To(MatchError(ContainSubstring("expected-branch needs a worktree")))
+		})
+	})
+
+	DescribeTable("logs refuses a non-CLI dir outside the worktree before fetching any log",
+		func(dir func(checkouts) string) {
+			_, err := deps.logs(mcp, "", LogsOptions{Selector: Selector{Worktree: trees.worktree}, Dir: dir(trees)})
+			Expect(err).To(MatchError(ContainSubstring("outside the worktree " + trees.worktree)))
+		},
+		Entry("an absolute path elsewhere", func(c checkouts) string { return c.unregistered }),
+		Entry("the main checkout", func(c checkouts) string { return filepath.Join(c.main, ".gavel") }),
+		Entry("a relative path climbing out", func(checkouts) string { return "../escape" }),
+	)
+
+	It("lets the CLI write logs to an absolute dir of its choosing", func() {
+		stub.runs = map[int]map[int64]*model.WorkflowRun{2: {7: {Name: "CI", Conclusion: "FAILURE", Jobs: []model.Job{{DatabaseID: 70, Name: "test", Conclusion: "FAILURE", Logs: "FAIL\n"}}}}}
+		cli := entity.ContextWithOperationSurface(context.Background(), "cli")
+		dir := GinkgoT().TempDir()
+		logs, err := deps.logs(cli, "", LogsOptions{Selector: Selector{Worktree: trees.worktree}, Dir: dir})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(logs.Jobs[0].LogPath).To(Equal(filepath.Join(dir, "2", "70-test.log")))
 	})
 
 	It("writes each failed job's full log under <dir>/<pr>/<job id>-<name>.log and returns its tail", func() {
