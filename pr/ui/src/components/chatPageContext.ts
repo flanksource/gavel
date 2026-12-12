@@ -51,7 +51,7 @@ function todoContextItem(ref: string, todo: TodoItem | undefined): ChatContextIt
     fields: {
       ...(todo?.status ? { status: todo.status } : {}),
       ...(todo?.priority ? { priority: todo.priority } : {}),
-      ...(todo?.ref && todo.ref !== id ? { ref: todo.ref } : {}),
+      ...(todo?.ref && todo.ref !== id && todo.ref !== todo.id ? { ref: todo.ref } : {}),
     },
     payload: { surfaceKey: TODO_SURFACE, id, ...(todo ? { record: todo } : {}) },
   };

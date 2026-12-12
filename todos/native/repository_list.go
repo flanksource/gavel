@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -150,16 +151,26 @@ func (r *Repository) ListIssuePhaseRuns(ctx context.Context, workspaceIDs ...uui
 }
 
 func (r *Repository) ListIssues(ctx context.Context, workspaceID uuid.UUID) ([]Issue, error) {
-	return r.ListWorkspaceIssues(ctx, []uuid.UUID{workspaceID})
+	return r.ListWorkspaceIssues(ctx, IssueSelection{WorkspaceIDs: []uuid.UUID{workspaceID}})
 }
 
-func (r *Repository) ListWorkspaceIssues(ctx context.Context, workspaceIDs []uuid.UUID) ([]Issue, error) {
+// IssueSelection selects the issues ListWorkspaceIssues returns.
+type IssueSelection struct {
+	WorkspaceIDs []uuid.UUID
+	// UpdatedSince, when set, keeps only issues updated at or after it.
+	UpdatedSince time.Time
+}
+
+func (r *Repository) ListWorkspaceIssues(ctx context.Context, selection IssueSelection) ([]Issue, error) {
 	var records []issueRecord
 	visible, visibleArgs := visibleIssue(ctx, "issue")
-	result := r.db.WithContext(ctx).Raw(
-		`SELECT `+issueColumns+` FROM `+issueFrom+` WHERE issue.workspace_id IN ? AND `+inOrgWorkspace("issue.workspace_id")+` AND `+visible+` ORDER BY issue.updated_at DESC, issue.id`,
-		append([]any{workspaceIDs, r.org}, visibleArgs...)...,
-	).Scan(&records)
+	query := `SELECT ` + issueColumns + ` FROM ` + issueFrom + ` WHERE issue.workspace_id IN ? AND ` + inOrgWorkspace("issue.workspace_id") + ` AND ` + visible
+	args := append([]any{selection.WorkspaceIDs, r.org}, visibleArgs...)
+	if !selection.UpdatedSince.IsZero() {
+		query += ` AND issue.updated_at >= ?`
+		args = append(args, selection.UpdatedSince)
+	}
+	result := r.db.WithContext(ctx).Raw(query+` ORDER BY issue.updated_at DESC, issue.id`, args...).Scan(&records)
 	if result.Error != nil {
 		return nil, result.Error
 	}
