@@ -250,6 +250,10 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	// stop waits for the organizations' PR polls and repository syncs, which it never cancels
 	// partway through.
 	var orgWork sync.WaitGroup
+	listings, closeListings, err := openDashboardListings(ctx, opts.cacheURL())
+	if err != nil {
+		return hostedStack{}, err
+	}
 	orgs := ui.NewOrgServers(func(ctx context.Context, scope tenant.Scope) (*ui.Server, error) {
 		cfg, err := ui.LoadOrgSearchConfig(ctx, db, scope.OrgID)
 		if err != nil {
@@ -282,6 +286,7 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 			})
 		}
 		srv.SetAuthConfig(authConfig)
+		srv.SetListings(ctx, listings)
 		if err := srv.StartWorkspaceData(ctx, db); err != nil {
 			return nil, err
 		}
@@ -345,6 +350,7 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		orgs.Close()
 		stopShell()
 		orgWork.Wait()
+		closeListings()
 	}
 	// CI jobs authenticate with their own credential, not a Clerk session: a GitHub Actions OIDC
 	// token, a GitLab CI ID token, or an Azure Pipelines job's access token. GitLab keys come only
