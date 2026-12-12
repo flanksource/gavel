@@ -217,4 +217,10 @@ var _ = Describe("template variables", func() {
 		body := "{{diff}} {{{details}}} {{#if linters}}{{#each commits}}{{this.hash}}{{/each}}{{/if}} {{role \"user\"}} {{diff}}"
 		Expect(templateVariables(body)).To(Equal([]string{"commits", "details", "diff", "linters"}))
 	})
+
+	It("reports a helper's arguments, never the helper, across frontmatter and body", func() {
+		source := "---\nsetup:\n  cwd: \"{{worktree}}\"\ntools:\n  status:\n    exec: exec {{shq gavelExecutable}} status\n---\n" +
+			"## Ship `{{{branch}}}`\n{{#unless land}}auto{{/unless}}\n{{#equal land \"auto\"}}with `{{#if mergeMethod}}{{mergeMethod}}{{else}}rebase{{/if}}`{{/equal}}\n{{join files \", \"}}"
+		Expect(templateVariables(source)).To(Equal([]string{"branch", "files", "gavelExecutable", "land", "mergeMethod", "worktree"}))
+	})
 })

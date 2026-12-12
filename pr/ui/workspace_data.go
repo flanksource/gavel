@@ -98,6 +98,9 @@ func (s *Server) StartWorkspaceData(ctx context.Context, db *gorm.DB) (err error
 	if err := data.refresh(ctx); err != nil {
 		return err
 	}
+	if err := s.syncListings(ctx); err != nil {
+		return err
+	}
 	close(data.ready)
 	return nil
 }
@@ -176,6 +179,15 @@ func (s *Server) reloadWorkspaceData(ctx context.Context) error {
 	data.mu.Unlock()
 	if err := data.refresh(ctx); err != nil {
 		return err
+	}
+	// Start-up syncs the listings once its catalog is ready; a later reload, such as a
+	// projects file edit, changes the projects on its own.
+	select {
+	case <-data.ready:
+		if err := s.syncProjectListing(ctx); err != nil {
+			return err
+		}
+	default:
 	}
 	data.changed.Notify()
 	return nil

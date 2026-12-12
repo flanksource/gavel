@@ -40,6 +40,7 @@ var hostedPassThrough = []string{
 	"GET /api/sandbox-runs", "GET /api/sandbox-runs/{id}/log", "GET /api/usage", "GET /api/usage/measured", "GET /api/usage/series",
 	"GET /api/budgets", "PUT /api/budgets/{resource}/{kind}", "DELETE /api/budgets/{resource}/{kind}",
 	"GET /api/models",
+	"GET /api/cache-data/{resource}", "GET /api/cache-data/{resource}/{id}", "GET /api/cache-data/{resource}/changes",
 	"GET /api/sandbox-template",
 	"GET /api/sticky-sandboxes", "POST /api/sticky-sandboxes", "DELETE /api/sticky-sandboxes/{id}",
 	"GET /api/sticky-sandboxes/utilization",
@@ -64,6 +65,7 @@ var hostedPassThrough = []string{
 	"/api/todos/run", "POST /api/todos/plan/approve", "POST /api/todos/plan/revise", "POST /api/todos/plan/reject",
 	"POST /api/todos/answer", "POST /api/todos/session/stop",
 	"GET /api/todos/session/approvals", "POST /api/todos/session/approve",
+	"GET /api/sessions/{id}/approvals", "POST /api/sessions/{id}/approvals/{approval}",
 	"GET /api/todos/session/detail", "GET /api/todos/session/plan", "POST /api/todos/session/plan", "/api/todos/session/stats",
 	"GET /api/captain/sessions/{id}", "GET /api/todos/run/context", "/api/todos/run/preview",
 	// The todo entity acts for the organization's user (see todo_entity.go).

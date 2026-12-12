@@ -154,6 +154,8 @@ type Server struct {
 	// sharing the database NOTIFYs (see GitChangeListener).
 	gitChanges    sse.Notifier
 	launchService *launch.Service
+	// listings are the cached listings served at cacheDataPrefix; nil serves none.
+	listings *Listings
 
 	// hosted restricts Handler to the hosted route allowlist (see hosted.go).
 	hosted bool
@@ -501,6 +503,7 @@ func (s *Server) SetShowClosed(show bool) {
 // database is a no-op, as for every other cache write.
 func (s *Server) SetResults(prs github.PRSearchResults, incremental bool) error {
 	s.publishResults(prs)
+	s.syncPRListing(prs, incremental)
 	rows := make([]cache.PullRequest, len(prs))
 	for i, pr := range prs {
 		rows[i] = prIndexRow(pr)
