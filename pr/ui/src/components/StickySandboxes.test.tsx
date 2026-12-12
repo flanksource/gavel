@@ -1,7 +1,7 @@
 // Tests the organization's sticky sandboxes page and panel: the page's header, and the table of
 // sandboxes with each one's size, what it is doing, its share in use over the last day, week and
 // month, and the disk it holds.
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { queryTestWrapper } from './todos/queryTestWrapper';
 import { sandboxSummary, StickySandboxesPage, StickySandboxesPanel } from './StickySandboxes';
@@ -162,4 +162,67 @@ it('heads the page with what a sticky sandbox is, above the storage and the sand
   expect(await screen.findByText('No sticky sandboxes: each run gets an environment of its own.')).toBeTruthy();
   expect(screen.getByRole('heading', { level: 3, name: "This organization's sticky sandboxes" })).toBeTruthy();
   expect(screen.getAllByText(/stays running between test and lint runs/)).toHaveLength(1);
+});
+
+// stubDeletable answers an admin's sticky sandboxes, cache, busy with waiting runs waiting, and
+// records every request.
+function stubDeletable(waiting: number) {
+  const requests: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    requests.push(`${init?.method ?? 'GET'} ${String(input)}`);
+    if (init?.method === 'DELETE') return new Response(null, { status: 204 });
+    if (String(input) === '/api/sticky-sandboxes') {
+      return new Response(JSON.stringify({
+        canEdit: true,
+        sandboxes: [{ id: 's1', name: 'cache', status: 'ready', running: true, busy: waiting >= 0, waiting: Math.max(waiting, 0) }],
+      }));
+    }
+    return new Response(JSON.stringify({ sandboxes: [] }));
+  }));
+  return requests;
+}
+
+it('asks before deleting a sandbox, saying what deleting it ends, and deletes it once confirmed', async () => {
+  const requests = stubDeletable(2);
+  render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete sticky sandbox cache' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Delete sticky sandbox cache?' }));
+  expect(dialog.getByText('Gavel deletes its environment, and the caches in it.')).toBeTruthy();
+  expect(dialog.getByText('The run in it is stopped, and the 2 runs waiting for it fail.')).toBeTruthy();
+  expect(requests.filter(r => r.startsWith('DELETE'))).toEqual([]);
+  fireEvent.click(dialog.getByRole('button', { name: 'Delete sandbox' }));
+
+  await waitFor(() => expect(requests).toContain('DELETE /api/sticky-sandboxes/s1'));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+it('says nothing of runs when deleting a sandbox no run uses, and deletes nothing when cancelled', async () => {
+  const requests = stubDeletable(-1);
+  render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete sticky sandbox cache' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Delete sticky sandbox cache?' }));
+  expect(dialog.queryByText(/The run in it/)).toBeNull();
+  fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(requests.filter(r => r.startsWith('DELETE'))).toEqual([]);
+});
+
+it('shows in the dialog why the server refused to delete a sandbox', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'DELETE') return new Response(JSON.stringify({ error: 'its environment could not be deleted, which gavel retries' }), { status: 500 });
+    if (String(input) === '/api/sticky-sandboxes') {
+      return new Response(JSON.stringify({ canEdit: true, sandboxes: [{ id: 's1', name: 'cache', status: 'ready', running: true, busy: false, waiting: 0 }] }));
+    }
+    return new Response(JSON.stringify({ sandboxes: [] }));
+  }));
+  render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete sticky sandbox cache' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Delete sticky sandbox cache?' }));
+  fireEvent.click(dialog.getByRole('button', { name: 'Delete sandbox' }));
+
+  expect((await dialog.findByRole('alert')).textContent).toMatch(/its environment could not be deleted, which gavel retries/);
 });
