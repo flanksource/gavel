@@ -25,7 +25,7 @@ function renderRail() {
     renderRunDetails: () => null,
     session: { sessionId: undefined, session: undefined },
     sessionContent: <p>Session transcript</p>,
-    settingsContent: <EnableCard
+    renderSettings: assignment => <EnableCard
       host="example.test"
       enabled={{ value: true, onChange: onClose }}
       target={{ value: "page", onChange: onTarget }}
@@ -33,7 +33,9 @@ function renderRail() {
       sessions={{ items: [], state: "ready" }}
       onStart={vi.fn()}
       onUse={vi.fn()}
-    />,
+    >
+      {assignment}
+    </EnableCard>,
     extraAssignItems: () => [], assignAll: { label: "Assign all to review session", onSelect: onAssignAll },
   };
   return { ...render(<GavelRail {...props} />), onClose, onTarget, onAssignAll };

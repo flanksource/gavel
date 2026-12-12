@@ -9,7 +9,7 @@ import type { GitDiffPayload } from "@flanksource/clicky-ui/data";
 import type { EventSourceFactory, EventSourceLike } from "@flanksource/clicky-ui/hooks";
 import type { StoredComment } from "../contracts/comments-store";
 import { commentActor, localUser, type Action } from "../comments/gavel-projection";
-import { parseEvent, type DeliverTarget, type GavelClient, type PageRef } from "./gavel-client";
+import type { DeliverTarget, GavelClient, PageRef } from "./gavel-client";
 
 export const GAVEL_COMMENT_CONFIG: CommentConfig = {
   statuses: DEFAULT_COMMENT_STATUSES,
@@ -25,29 +25,8 @@ function describe(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
-// The event cursor only spares replaying the project's whole history on every
-// open; storage that is unavailable just means starting from the beginning.
-function listenForComments(feed: EventSourceLike, onComment: (frame: Event) => void): () => void {
-  feed.addEventListener("comment", onComment);
-  return () => feed.removeEventListener("comment", onComment);
-}
-
-function readCursor(key: string): number {
-  try {
-    const stored = window.localStorage.getItem(key);
-    return stored === null ? 0 : Number(stored) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-function writeCursor(key: string, sequence: number) {
-  try {
-    window.localStorage.setItem(key, String(sequence));
-  } catch {
-    // See readCursor.
-  }
-}
+/** The change kinds of gavel's cache feed: any of them may change the page's comments. */
+const CHANGE_EVENTS = ["added", "updated", "removed", "dropped"];
 
 export type GavelComments = {
   comments: StoredComment[];
@@ -76,9 +55,9 @@ export type GavelComments = {
 };
 
 /**
- * The comments of one page held in gavel: loaded through the client, kept
- * current by the project's event stream, mutated with the version the thread
- * was last seen at.
+ * The comments of one page held in gavel: loaded through the client from the cached comments
+ * listing, kept current by that cache's change feed, mutated with the version the thread was
+ * last seen at.
  */
 export function useGavelComments(options: { client: GavelClient; page: PageRef | undefined; streams: EventSourceFactory }): GavelComments {
   const { client, page, streams } = options;
@@ -87,23 +66,33 @@ export function useGavelComments(options: { client: GavelClient; page: PageRef |
   const [loading, setLoading] = useState(page !== undefined);
   const [error, setError] = useState<string | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
+  // The cursor the open feed starts after: the first listing's. Null while no feed is wanted, after
+  // a reset or a drop, until a listing read afterwards supplies the cursor to resume from.
+  const [feedFrom, setFeedFrom] = useState<string | null>(null);
   const latest = useRef(stored);
   const pageRef = useRef(page);
+  const feedFromRef = useRef(feedFrom);
+  const retryTimer = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
     latest.current = stored;
     pageRef.current = page;
-  }, [stored, page]);
+    feedFromRef.current = feedFrom;
+  }, [stored, page, feedFrom]);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async function load() {
     const current = pageRef.current;
     if (!current) return;
+    window.clearTimeout(retryTimer.current);
     try {
-      const comments = await client.list(current);
+      const { comments, cursor } = await client.list(current);
       if (pageRef.current?.url !== current.url) return;
       setStored(comments);
       setError(null);
+      setFeedFrom(from => from ?? cursor);
     } catch (cause) {
       setError(describe(cause));
+      // With no feed open nothing else would reload the listing, so keep trying until it loads.
+      if (feedFromRef.current === null) retryTimer.current = window.setTimeout(() => void load(), RECONNECT_MS);
     } finally {
       setLoading(false);
     }
@@ -115,49 +104,37 @@ export function useGavelComments(options: { client: GavelClient; page: PageRef |
     void refresh();
   }, [refresh, pageKey]);
 
-  // The feed is one sub on the panel's shared event hub, never a connection of its own. Every
-  // drop reopens it from the latest cursor, so a reconnect never replays from where it first opened.
+  useEffect(() => () => window.clearTimeout(retryTimer.current), []);
+
+  // The feed is one sub on the panel's shared event hub, never a connection of its own. It reports
+  // every change to the organization's comments, so each one reloads the page's listing. A reset
+  // (its cursor expired) or a drop closes it and reopens it from a freshly read listing's cursor.
   useEffect(() => {
-    const cursorKey = `gavel.events.${client.scope}`;
-    let after = readCursor(cursorKey);
+    if (feedFrom === null) return;
     let refreshTimer: number | undefined;
-    let reconnectTimer: number | undefined;
-    let feed: EventSourceLike | undefined;
-    let unlisten: (() => void) | undefined;
-    const onComment = (frame: Event) => {
-      try {
-        after = parseEvent((frame as MessageEvent<string>).data).sequence;
-      } catch (cause) {
-        setStreamError(`Live updates stopped: ${describe(cause)}`);
-        return;
-      }
-      writeCursor(cursorKey, after);
+    const feed: EventSourceLike = streams(client.eventsUrl(feedFrom));
+    const reload = () => {
       window.clearTimeout(refreshTimer);
       refreshTimer = window.setTimeout(() => void refresh(), REFRESH_DEBOUNCE_MS);
     };
-    const open = () => {
-      const current = streams(client.eventsUrl(after));
-      feed = current;
-      current.onopen = () => setStreamError(null);
-      unlisten = listenForComments(current, onComment);
-      current.onerror = frame => {
-        if (feed !== current) return;
-        setStreamError(`Live updates stopped: ${frame instanceof ErrorEvent && frame.message ? frame.message : "the connection to gavel dropped"}; reconnecting`);
-        unlisten?.();
-        current.close();
-        feed = undefined;
-        reconnectTimer = window.setTimeout(open, RECONNECT_MS);
-      };
+    feed.onopen = () => setStreamError(null);
+    for (const kind of CHANGE_EVENTS) feed.addEventListener(kind, reload);
+    feed.addEventListener("reset", () => {
+      setFeedFrom(null);
+      void refresh();
+    });
+    feed.onerror = frame => {
+      setStreamError(`Live updates stopped: ${frame instanceof ErrorEvent && frame.message ? frame.message : "the connection to gavel dropped"}; reconnecting`);
+      feed.close();
+      setFeedFrom(null);
+      window.clearTimeout(retryTimer.current);
+      retryTimer.current = window.setTimeout(() => void refresh(), RECONNECT_MS);
     };
-    open();
     return () => {
-      unlisten?.();
-      feed?.close();
-      feed = undefined;
+      feed.close();
       window.clearTimeout(refreshTimer);
-      window.clearTimeout(reconnectTimer);
     };
-  }, [client, streams, refresh]);
+  }, [client, streams, refresh, feedFrom]);
 
   const root = (id: string): StoredComment => {
     const comment = latest.current.find(entry => entry.id === id);
