@@ -95,9 +95,13 @@ type Options struct {
 	// searching for the PR to push to: the caller already knows which PR it is
 	// working on, and may be committing on a scratch branch no PR is open for.
 	PushBranch string
-	// AutoMerge, with Push, enables automatic completion on a newly opened PR
-	// once the provider's requirements are met.
+	// AutoMerge, with Push, enables automatic completion on the PR the push
+	// opened or pushed to once the provider's requirements are met.
 	AutoMerge bool
+	// ForceWithLease, with Push, retries a non-fast-forward rejection with
+	// --force-with-lease against the tracking ref pinned before the push,
+	// without prompting.
+	ForceWithLease bool
 	// MergeType is the merge method used when AutoMerge is set: rebase|squash|merge.
 	MergeType string
 	// Flags is captain's model-selection surface (--model/--mode/--backend/

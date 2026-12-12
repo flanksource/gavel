@@ -31,12 +31,14 @@ func runGitPush(ctx context.Context, opts remoteRef) error {
 		return fmt.Errorf("%w. Run git fetch %s %s and review the branch before retrying (%w)", pushErr, opts.Remote, branch, leaseErr)
 	}
 
-	choice, ok := promptSelectIndex(ctx,
-		fmt.Sprintf("Push to %s was rejected. Replace remote history at %s?", target, expected),
-		[]string{"Cancel push", "Retry with --force-with-lease"},
-	)
-	if !ok || choice != 1 {
-		return pushErr
+	if !opts.ForceWithLease {
+		choice, ok := promptSelectIndex(ctx,
+			fmt.Sprintf("Push to %s was rejected. Replace remote history at %s?", target, expected),
+			[]string{"Cancel push", "Retry with --force-with-lease"},
+		)
+		if !ok || choice != 1 {
+			return pushErr
+		}
 	}
 
 	opts.Ref = "HEAD:" + destination
