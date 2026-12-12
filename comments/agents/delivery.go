@@ -240,15 +240,19 @@ func (d delivery) sessions(ctx context.Context, q comments.SessionQuery, dir str
 	}
 	sessions, live := []comments.AgentSession{}, map[string]bool{}
 	for _, record := range records {
-		session := agentSession(record)
 		m, isManaged := managedByID[record.ID]
-		if record.Live != nil && (dir == "" || isManaged || overlaps(dir, session.CWD)) {
-			session.Managed, live[record.ID] = isManaged, true
-			if m.Label != "" {
-				session.Title = m.Label
-			}
-			sessions = append(sessions, session)
+		if record.Live == nil {
+			continue
 		}
+		session := agentSession(record)
+		if dir != "" && !isManaged && !overlaps(dir, session.CWD) {
+			continue
+		}
+		if isManaged {
+			session = managedLiveSession(session, m)
+		}
+		live[record.ID] = true
+		sessions = append(sessions, session)
 	}
 	for _, session := range managed {
 		if !live[session.ID] {
@@ -267,7 +271,32 @@ func endedSession(m comments.ManagedSession) comments.AgentSession {
 	if title == "" {
 		title = m.ID
 	}
-	return comments.AgentSession{ID: m.ID, Source: m.Source, Title: title, Model: m.Model, CWD: m.CWD, Status: "ended", Managed: true, Resumable: true}
+	return comments.AgentSession{
+		ID: m.ID, Source: m.Source, Title: title, Model: m.Model, CWD: m.CWD,
+		Status: "ended", Managed: true, Resumable: true, StartedAt: m.StartedAt,
+		LastUsedAt: latestSessionTime(m.StartedAt, &m.LastDeliveredAt),
+	}
+}
+
+func managedLiveSession(session comments.AgentSession, managed comments.ManagedSession) comments.AgentSession {
+	session.Managed = true
+	if managed.Label != "" {
+		session.Title = managed.Label
+	}
+	if !managed.StartedAt.IsZero() {
+		session.StartedAt = managed.StartedAt
+	}
+	session.LastUsedAt = latestSessionTime(session.LastUsedAt, &managed.StartedAt, &managed.LastDeliveredAt)
+	return session
+}
+
+func latestSessionTime(latest time.Time, candidates ...*time.Time) time.Time {
+	for _, candidate := range candidates {
+		if candidate != nil && candidate.After(latest) {
+			latest = *candidate
+		}
+	}
+	return latest
 }
 
 // overlaps is whether a session in cwd works in dir: one holds the other.
@@ -283,7 +312,11 @@ func overlaps(dir, cwd string) bool {
 }
 
 func agentSession(record captaincli.SessionRecord) comments.AgentSession {
-	session := comments.AgentSession{ID: record.ID, Source: record.Source, Model: record.Model, CWD: record.CWD}
+	session := comments.AgentSession{ID: record.ID, Source: record.Source, Provider: record.Provider, Model: record.Model, CWD: record.CWD}
+	if record.StartedAt != nil {
+		session.StartedAt = *record.StartedAt
+	}
+	session.LastUsedAt = latestSessionTime(time.Time{}, record.StartedAt, record.EndedAt)
 	if c := record.Context; c != nil && c.WindowTokens > 0 {
 		session.Context = &comments.AgentSessionContext{UsedTokens: c.UsedTokens, WindowTokens: c.WindowTokens}
 	}
@@ -297,6 +330,10 @@ func agentSession(record captaincli.SessionRecord) comments.AgentSession {
 		session.Title = record.ID
 	}
 	if record.Live != nil {
+		if session.StartedAt.IsZero() && record.Live.StartedAt != nil {
+			session.StartedAt = *record.Live.StartedAt
+		}
+		session.LastUsedAt = latestSessionTime(session.LastUsedAt, record.Live.StartedAt, record.Live.LastActivity)
 		session.Status = record.Live.Status
 		session.InCmux = record.Live.Surface != nil && record.Live.Surface.SurfaceID != ""
 		if record.Live.CWD != "" {

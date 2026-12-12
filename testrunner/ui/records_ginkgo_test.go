@@ -31,7 +31,7 @@ func presentedStep(n int, presentation []cdbquery.ColumnDef) parsers.Test {
 	store, err := records.Open(records.Location{WorkDir: GinkgoT().TempDir(), Run: "run-ui"})
 	Expect(err).ToNot(HaveOccurred())
 	DeferCleanup(store.Close)
-	sink, err := store.Sink("sent", "sent")
+	sink, err := store.Sink(records.SinkOptions{Step: "sent", Kind: "sent"})
 	Expect(err).ToNot(HaveOccurred())
 	ctx := context.Background()
 	Expect(sink.Open(ctx, []cdbquery.ColumnDef{{Name: "id", Type: cdbquery.ColumnTypeNumber}})).To(Succeed())

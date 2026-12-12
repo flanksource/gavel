@@ -67,8 +67,7 @@ func (d delivery) startedSession(ctx context.Context, managed comments.ManagedSe
 	if live == nil {
 		return endedSession(managed), nil
 	}
-	live.Managed, live.Title = true, managed.Label
-	return *live, nil
+	return managedLiveSession(*live, managed), nil
 }
 
 // sessionName is prefix and a 6-character random lowercase alphanumeric suffix.

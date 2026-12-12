@@ -248,11 +248,13 @@ func agentSessionSchema() map[string]any {
 		return map[string]string{"type": "boolean", "description": description}
 	}
 	return map[string]any{"type": "object", "required": []string{"id", "source", "title", "inCmux"}, "properties": map[string]any{
-		"id": str, "source": str, "title": str, "model": str, "cwd": str, "inCmux": map[string]string{"type": "boolean"},
-		"status":    map[string]string{"type": "string", "description": `The live session's status, or "ended" for a managed session that is no longer live`},
-		"managed":   flag("A session the host launched for the scope's threads"),
-		"resumable": flag("An ended managed session: delivering to it resumes it with its recorded prompt and run options"),
-		"context":   map[string]any{"type": "object", "properties": map[string]any{"usedTokens": map[string]string{"type": "integer"}, "windowTokens": map[string]string{"type": "integer"}}},
+		"id": str, "source": str, "provider": str, "title": str, "model": str, "cwd": str, "inCmux": map[string]string{"type": "boolean"},
+		"startedAt":  map[string]string{"type": "string", "format": "date-time", "description": "The session's original start time, when known"},
+		"lastUsedAt": map[string]string{"type": "string", "format": "date-time", "description": "The latest known activity, delivery or start time"},
+		"status":     map[string]string{"type": "string", "description": `The live session's status, or "ended" for a managed session that is no longer live`},
+		"managed":    flag("A session the host launched for the scope's threads"),
+		"resumable":  flag("An ended managed session: delivering to it resumes it with its recorded prompt and run options"),
+		"context":    map[string]any{"type": "object", "properties": map[string]any{"usedTokens": map[string]string{"type": "integer"}, "windowTokens": map[string]string{"type": "integer"}}},
 	}}
 }
 

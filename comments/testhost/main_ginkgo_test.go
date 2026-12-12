@@ -65,6 +65,9 @@ var _ = Describe("Agent delivery and configured comment agents over HTTP", Order
 		return c.Content.AgentRun
 	}
 	sessionTarget := map[string]string{"kind": "session", "sessionId": "fake-session"}
+	startedAt := time.Date(2026, 1, 2, 10, 30, 0, 0, time.UTC)
+	processStartedAt := startedAt.Add(time.Hour)
+	lastActivity := processStartedAt.Add(time.Hour)
 
 	BeforeAll(func(ctx SpecContext) {
 		// A web project's settings start at the user's home: keep the developer's own out.
@@ -73,9 +76,9 @@ var _ = Describe("Agent delivery and configured comment agents over HTTP", Order
 		Expect(database.Migrate(ctx, db.DSN())).To(Succeed())
 		dir := GinkgoT().TempDir()
 		bridge = &agentstest.Bridge{Dir: dir, Sessions: []captaincli.SessionRecord{{
-			ID: "fake-session", Source: "claude", Model: "claude-test", Slug: "fake-pass",
+			ID: "fake-session", Source: "claude", Provider: "anthropic", Model: "claude-test", Slug: "fake-pass", StartedAt: &startedAt,
 			Context: &captaincli.SessionContextWire{UsedTokens: 50000, WindowTokens: 200000, FreePercent: 75},
-			Live:    &captaincli.SessionLiveWire{CWD: dir},
+			Live:    &captaincli.SessionLiveWire{CWD: dir, StartedAt: &processStartedAt, LastActivity: &lastActivity},
 		}}}
 		var err error
 		handler, err = newHandler(db.Gorm(), bridge, dir, "http://testhost.example.test")
@@ -88,7 +91,8 @@ var _ = Describe("Agent delivery and configured comment agents over HTTP", Order
 		var sessions []comments.AgentSession
 		decode(w, &sessions)
 		Expect(sessions).To(Equal([]comments.AgentSession{{
-			ID: "fake-session", Source: "claude", Title: "fake-pass", Model: "claude-test", CWD: bridge.Dir,
+			ID: "fake-session", Source: "claude", Provider: "anthropic", Title: "fake-pass", Model: "claude-test", CWD: bridge.Dir,
+			StartedAt: startedAt, LastUsedAt: lastActivity,
 			Context: &comments.AgentSessionContext{UsedTokens: 50000, WindowTokens: 200000},
 		}}))
 	})
@@ -137,7 +141,10 @@ var _ = Describe("Agent delivery and configured comment agents over HTTP", Order
 		w = call("GET", "/api/v1/comments/agent-sessions?scope="+scope, nil)
 		var sessions []comments.AgentSession
 		decode(w, &sessions)
-		Expect(sessions).To(ContainElement(comments.AgentSession{ID: session, Title: "Fix resume", CWD: bridge.Dir, Status: "ended", Managed: true, Resumable: true}))
+		Expect(sessions).To(ContainElement(And(
+			HaveField("ID", session), HaveField("Title", "Fix resume"), HaveField("CWD", bridge.Dir),
+			HaveField("Status", "ended"), HaveField("Managed", true), HaveField("Resumable", true), HaveField("LastUsedAt", Not(BeZero())),
+		)))
 
 		next := create("resume-next")
 		w = call("POST", "/api/v1/comments/"+next.ID+"/deliver", map[string]any{"expectedVersion": next.Version, "requestId": "deliver-resume-next", "target": map[string]any{"kind": "session", "sessionId": session}})

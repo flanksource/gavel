@@ -267,3 +267,38 @@ gavel pr resolve 123 --thread PRRT_example --repo acme/widgets
 ```
 
 Gavel checks that the thread belongs to the selected PR and that the current viewer can resolve it before sending the mutation. An already resolved thread succeeds without another mutation.
+
+## Save failed job logs to files
+
+`gavel pr logs` writes the full log of every failed, timed out and cancelled job to a file and prints one entry per job: its name, conclusion, URL, the absolute log path and the last `--tail` lines. Read or search the file for anything beyond the tail.
+
+```bash
+gavel pr logs 123                          # .gavel/pr-logs/123/<job id>-<job name>.log
+gavel pr logs 123 --actions 'CI / Test' --tail 50
+gavel pr logs 123 --dir /tmp/pr-logs --json
+```
+
+| Flag | Description |
+|------|-------------|
+| `--actions` | Only the jobs matching these patterns, with the same selectors as `pr status --actions`; a selector that matches nothing fails |
+| `--tail` | Last N lines of each log to print (default `100`, `0` prints the whole log) |
+| `--dir` | Where logs are written, relative to the repository root (default `.gavel/pr-logs`); an absolute path is used as given |
+
+A PR with no failed jobs prints "No failed, timed out or cancelled jobs" and exits 0. A failed job whose log could not be fetched is listed as unavailable, not skipped. Works for GitHub and hosted Azure DevOps.
+
+## Merge, close and reopen
+
+```bash
+gavel pr merge 123                          # rebase-merge now (default --method rebase)
+gavel pr merge 123 --method squash --title "feat: widget cache"
+gavel pr merge 123 --head-sha HEAD          # only if the PR head is the local checkout's HEAD
+gavel pr merge 123 --auto --method squash   # enable auto-merge, or change its method
+gavel pr close 123 -c "superseded by #130"
+gavel pr reopen 123 -c "picking this back up"
+```
+
+Every command fetches the PR first, so a PR in the wrong state fails before anything is sent: `merge` refuses merged and closed PRs, `close` refuses merged and closed PRs, and `reopen` refuses merged and open PRs.
+
+`pr merge` uses the same merge path as the PR dashboard. `--method` is `rebase`, `squash` or `merge`; `--title` and `--body` set the squash or merge commit message. `--head-sha` makes GitHub refuse the merge if the branch moved after you verified it. `--auto` enables auto-merge so the PR lands once required checks and reviews pass; on a PR that already has auto-merge it updates the method. When GitHub cannot rebase the branch (it holds merge commits, or a commit conflicts), the error says to retry with `--method squash` or `--method merge`. On Azure DevOps, `--head-sha` is required and `--auto` is not supported.
+
+`pr close` posts its `--comment` before closing; `pr reopen` posts it after reopening. If a reopen comment fails, the error says the PR was already reopened. `close` and `reopen` are GitHub only.

@@ -100,7 +100,7 @@ export function chatContextCacheResources(now = Date.now()): Record<ChatContextS
       fields: {
         ...(row.status ? { status: row.status } : {}),
         ...(row.priority ? { priority: row.priority } : {}),
-        ...(row.ref && row.ref !== row.shortId ? { ref: row.ref } : {}),
+        ...(row.ref && row.ref !== row.shortId && row.ref !== row.id ? { ref: row.ref } : {}),
       },
     }),
   };

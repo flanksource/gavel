@@ -219,6 +219,10 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	}
 	measured := ui.MeasuredUsage{MissionControl: missionControl, View: opts.MissionControlOrgView}
 
+	listings, closeListings, err := openDashboardListings(ctx, opts.cacheURL())
+	if err != nil {
+		return hostedStack{}, err
+	}
 	orgs := ui.NewOrgServers(func(ctx context.Context, scope tenant.Scope) (*ui.Server, error) {
 		cfg, err := ui.LoadOrgSearchConfig(ctx, db, scope.OrgID)
 		if err != nil {
@@ -242,6 +246,7 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 			})
 		}
 		srv.SetAuthConfig(authConfig)
+		srv.SetListings(ctx, listings)
 		if err := srv.StartWorkspaceData(ctx, db); err != nil {
 			return nil, err
 		}
@@ -284,6 +289,7 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	stop := func() {
 		orgs.Close()
 		stopShell()
+		closeListings()
 	}
 	// CI jobs authenticate with their GitHub Actions OIDC token, not a Clerk session.
 	ciResults := &ui.CIResults{

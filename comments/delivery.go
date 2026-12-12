@@ -73,19 +73,23 @@ func (t DeliverTarget) Validate() error {
 // AgentSession is a deliverable destination: a live agent session, or an ended
 // managed session that a delivery resumes.
 type AgentSession struct {
-	ID     string `json:"id"`
-	Source string `json:"source"`
-	Title  string `json:"title"`
-	Model  string `json:"model,omitempty"`
-	CWD    string `json:"cwd,omitempty"`
-	Status string `json:"status,omitempty"`
-	InCmux bool   `json:"inCmux"`
+	ID       string `json:"id"`
+	Source   string `json:"source"`
+	Title    string `json:"title"`
+	Model    string `json:"model,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	CWD      string `json:"cwd,omitempty"`
+	Status   string `json:"status,omitempty"`
+	InCmux   bool   `json:"inCmux"`
 	// Managed is a session the host launched for the scope's threads.
 	Managed bool `json:"managed,omitempty"`
 	// Resumable is an ended managed session a delivery resumes with its recorded prompt.
 	Resumable bool `json:"resumable,omitempty"`
 
-	Context *AgentSessionContext `json:"context,omitempty"`
+	StartedAt time.Time `json:"startedAt,omitzero"`
+	// LastUsedAt is the latest known activity, delivery or start time.
+	LastUsedAt time.Time            `json:"lastUsedAt,omitzero"`
+	Context    *AgentSessionContext `json:"context,omitempty"`
 }
 
 // ManagedSession is a session a host's Delivery launched for a scope's threads,

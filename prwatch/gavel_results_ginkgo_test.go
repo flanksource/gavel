@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/flanksource/clicky/api/icons"
 	"github.com/flanksource/gavel/github"
@@ -241,6 +242,40 @@ var _ = Describe("Gavel artifact results", func() {
 		Expect(summary.RunID).To(Equal(int64(123)))
 		Expect(summary.CommentID).To(Equal(int64(10)))
 	})
+
+	It("totals the time of every linter that ran, skipped ones excluded, through aggregation", func() {
+		lint := ComputeGavelSummary([]byte(`{"lint":[
+			{"linter":"golangci-lint","success":true,"duration":90000000000},
+			{"linter":"eslint","success":false,"error":"config error","duration":4000000000},
+			{"linter":"vale","skipped":true,"duration":7000000000}
+		]}`), github.GavelArtifact{StickyID: "gavel-lint"})
+		tests := ComputeGavelSummary([]byte(`[{"name":"T1","passed":true,"duration":3000000000}]`), github.GavelArtifact{StickyID: "gavel-test"})
+
+		Expect(lint.LintDuration).To(Equal(94 * time.Second))
+		Expect(lint.Duration).To(BeZero(), "test time stays test time")
+		Expect(AggregateGavelSummaries([]*GavelResultsSummary{lint, tests})).To(SatisfyAll(
+			HaveField("LintDuration", 94*time.Second),
+			HaveField("Duration", 3*time.Second),
+		))
+	})
+
+	DescribeTable("links the run that uploaded the artifact and when it finished",
+		func(snapshot string, want string) {
+			const artifactURL = "https://github.com/acme/widgets/actions/runs/123/artifacts/456"
+			summary := ComputeGavelSummary([]byte(snapshot), github.GavelArtifact{StickyID: "gavel-test", RunID: 123, ArtifactID: 456, ArtifactURL: artifactURL})
+
+			Expect(summary.RunURL).To(Equal("https://github.com/acme/widgets/actions/runs/123"))
+			if want == "" {
+				Expect(summary.FinishedAt).To(BeNil())
+				return
+			}
+			Expect(summary.FinishedAt).NotTo(BeNil())
+			Expect(summary.FinishedAt.UTC().Format(time.RFC3339)).To(Equal(want))
+		},
+		Entry("the run's end", `{"metadata":{"started":"2026-12-01T10:00:00Z","ended":"2026-12-01T10:07:30Z"},"tests":[]}`, "2026-12-01T10:07:30Z"),
+		Entry("its start when it recorded no end", `{"metadata":{"started":"2026-12-01T10:00:00Z"},"tests":[]}`, "2026-12-01T10:00:00Z"),
+		Entry("no time for a bare array", `[]`, ""),
+	)
 
 	It("carries timed-out leaves from the artifact through aggregation into the rendered roll-up", func() {
 		shard := func(id int64, leaves ...string) *GavelResultsSummary {

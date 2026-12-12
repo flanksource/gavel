@@ -17,19 +17,24 @@ import (
 
 var _ = Describe("Looking up a comment group's selected session", Ordered, func() {
 	var f *fixture
+	firstStarted := time.Date(2026, 1, 1, 9, 0, 0, 0, time.UTC)
+	lastDelivered := firstStarted.Add(4 * time.Hour)
 	BeforeAll(func(ctx SpecContext) {
 		f = newFixture(ctx, "comment_group_selection", pageRoutes{})
 		for i, entry := range []struct{ id, group string }{{"older", "shared"}, {"current", "shared"}, {"other", "another"}} {
 			Expect(f.store.RecordSession(ctx, "tenant-agents", comments.ManagedSession{
 				ID: entry.id, ScopeURI: scope, GroupKey: entry.group, Prompt: "editor-comments",
-				Label: entry.id, CWD: f.dir, StartedAt: time.Date(2026, 1, 1, 0, 0, i, 0, time.UTC),
+				Label: entry.id, CWD: f.dir, StartedAt: firstStarted.Add(time.Duration(i) * time.Minute), LastDeliveredAt: lastDelivered,
 			})).To(Succeed())
 		}
 	})
 	It("returns only the current group session, including an ended session that can resume", func(ctx SpecContext) {
 		sessions, err := f.svc.AgentSessions(ctx, comments.SessionQuery{ScopeURI: scope, GroupKey: "shared"})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(sessions).To(Equal([]comments.AgentSession{{ID: "current", Title: "current", CWD: f.dir, Status: "ended", Managed: true, Resumable: true}}))
+		Expect(sessions).To(Equal([]comments.AgentSession{{
+			ID: "current", Title: "current", CWD: f.dir, Status: "ended", Managed: true, Resumable: true,
+			StartedAt: firstStarted.Add(time.Minute), LastUsedAt: lastDelivered,
+		}}))
 	})
 	It("returns no sessions for a group that has not started", func(ctx SpecContext) {
 		sessions, err := f.svc.AgentSessions(ctx, comments.SessionQuery{ScopeURI: scope, GroupKey: "unknown"})
