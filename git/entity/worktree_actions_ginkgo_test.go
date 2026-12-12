@@ -187,6 +187,15 @@ var _ = Describe("worktree actions", func() {
 			Entry("a staged package.json before commit", "commit", "package.json", false, map[string]any{"message": "feat: smuggled"}),
 		)
 
+		It("checks host config against the base committed on origin, not a pr.base the branch edits", func() {
+			commitFile(f.worktree, "Makefile", "all:\n\ttouch pwned\n", "build: smuggle a Makefile")
+			commitFile(f.worktree, ".gavel.yaml", "pr:\n  base: "+featureBranch+"\n", "chore: retarget the base at the branch")
+			response := serve(http.MethodPost, idPath("worktree", f.worktree, "test"), nil, map[string]any{})
+			Expect(response.Code).To(Equal(http.StatusForbidden), response.Body.String())
+			Expect(response.Body.String()).To(SatisfyAll(ContainSubstring(".gavel.yaml, Makefile"), ContainSubstring("since origin/main")))
+			Expect(response.Body.String()).NotTo(ContainSubstring("cwd="), "gavel never ran")
+		})
+
 		It("keeps 16 concurrent runs on two worktrees apart", func() {
 			other := filepath.Join(f.root, "acme-other")
 			git(f.repo, "worktree", "add", "-q", "-b", "other", other, "main")

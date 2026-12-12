@@ -7,7 +7,7 @@ import (
 
 var _ = Describe("Remote config", func() {
 	It("replaces runners per name across layers and appends rules in layer order", func() {
-		home, err := parseGavelConfig("home/.gavel.yaml", []byte(`remote:
+		home, err := ParseGavelConfig("home/.gavel.yaml", []byte(`remote:
   runners:
     linux: {url: "ssh://home-linux/acme/app", identity: ~/.ssh/home}
     mac: {url: "ssh://mac:2222/app"}
@@ -15,7 +15,7 @@ var _ = Describe("Remote config", func() {
     - {name: home-go, runner: linux, frameworks: [go]}
 `))
 		Expect(err).NotTo(HaveOccurred())
-		repo, err := parseGavelConfig("repo/.gavel.yaml", []byte(`remote:
+		repo, err := ParseGavelConfig("repo/.gavel.yaml", []byte(`remote:
   runners:
     linux: {url: "ssh://repo-linux/acme/app"}
   rules:

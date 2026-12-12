@@ -17,12 +17,12 @@ import (
 // HTTP) once the worktree's changes since its merge-base with its base branch, committed or not,
 // touch a file that decides what `gavel <command>` executes on the host. Hooks, tests and linters
 // run as the user, outside any agent sandbox, so only a human at a terminal may run them over
-// edited config.
+// edited config. The base comes from origin's committed config, which the branch cannot retarget.
 func requireHumanForHostConfig(ctx context.Context, worktree, command string) error {
 	if entity.OperationSurfaceFromContext(ctx) == "cli" {
 		return nil
 	}
-	base, err := prcreate.ResolveBase(worktree, "")
+	base, err := prcreate.CommittedBase(worktree)
 	if err != nil {
 		return fmt.Errorf("resolve the base branch of %s to check its host config against: %w", worktree, err)
 	}

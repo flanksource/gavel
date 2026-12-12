@@ -58,7 +58,7 @@ func HomeRunner(name string) (RemoteRunner, bool, error) {
 	if err != nil || data == nil {
 		return RemoteRunner{}, false, err
 	}
-	cfg, err := parseGavelConfig(path, data)
+	cfg, err := ParseGavelConfig(path, data)
 	if err != nil {
 		return RemoteRunner{}, false, err
 	}
@@ -94,7 +94,7 @@ func editHomeConfig(edit func([]byte) ([]byte, error), check func(GavelConfig) e
 	if err != nil {
 		return fmt.Errorf("edit %s: %w", path, err)
 	}
-	cfg, err := parseGavelConfig(path, edited)
+	cfg, err := ParseGavelConfig(path, edited)
 	if err != nil {
 		return fmt.Errorf("edited %s does not validate, left unchanged: %w", path, err)
 	}
