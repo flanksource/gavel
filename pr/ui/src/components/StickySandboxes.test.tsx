@@ -1,10 +1,10 @@
-// Tests the organization's sticky sandboxes page and panel: the page's header, each sandbox with its
-// size, the disk it holds and what it is doing, and how much it ran and was used over the last day,
-// week and month.
+// Tests the organization's sticky sandboxes page and panel: the page's header, and the table of
+// sandboxes with each one's size, what it is doing, its share in use over the last day, week and
+// month, and the disk it holds.
 import { render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { queryTestWrapper } from './todos/queryTestWrapper';
-import { StickySandboxesPage, StickySandboxesPanel } from './StickySandboxes';
+import { sandboxSummary, StickySandboxesPage, StickySandboxesPanel } from './StickySandboxes';
 
 const hours = (h: number) => h * 3600;
 
@@ -40,29 +40,55 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('shows each sandbox with how much it ran and was used in each window', async () => {
+// cells are the text of each cell of the sandboxes table's rows, header first.
+function cells(table: HTMLElement) {
+  return within(table).getAllByRole('row').map(row => Array.from(row.querySelectorAll('th, td'), cell => cell.textContent));
+}
+
+it('lists each sandbox in a table: its size, what it is doing, its share in use in each window and its disk', async () => {
   stubServer(false);
   render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
 
-  expect(await screen.findByText('· 2 CPU · 4 GiB · storage not measured yet · running · ready', { exact: false })).toBeTruthy();
-  const table = await screen.findByRole('table', { name: 'Utilization of sticky sandbox cache' });
-  const rows = within(table).getAllByRole('row').map(row => Array.from(row.querySelectorAll('th, td'), cell => cell.textContent));
-  expect(rows).toEqual([
-    ['', 'Last day', 'Last 7 days', 'Last 30 days'],
-    ['Running', '24h', '100h', '100h'],
-    ['In use', '6h (25%)', '10h (10%)', '30m (0.5%)'],
-    ['Runs', '3', '12', '1'],
+  const table = await screen.findByRole('table', { name: 'Sticky sandboxes' });
+  await within(table).findByText('25% · 10% · 0.5%');
+  expect(cells(table)).toEqual([
+    ['Sandbox', 'Status', 'In use, of the time it ran · day / 7 days / 30 days', 'Storage'],
+    ['cache2 CPU · 4 GiB', 'Ready', '25% · 10% · 0.5%1 run in 30 days, ran 100h', 'Not measured yet'],
   ]);
 });
 
-it('shows the disk each sandbox holds, once measured', async () => {
+it('shows the disk each sandbox holds and when it was measured, once it was', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-12T10:12:00Z'));
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     if (String(input) === '/api/sticky-sandboxes') {
       return new Response(JSON.stringify({
         canEdit: false,
+        sandboxes: [{ id: 's1', name: 'cache', status: 'ready', storageBytes: 1.5 * 2 ** 30, storageMeasuredAt: '2026-12-12T10:00:00Z', running: true, busy: false, waiting: 0 }],
+      }));
+    }
+    return new Response(JSON.stringify({ sandboxes: [] }));
+  }));
+  render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
+
+  const row = within(await screen.findByRole('table', { name: 'Sticky sandboxes' })).getAllByRole('row')[1];
+  expect(within(row).getByText('1.5 GiB')).toBeTruthy();
+  expect(within(row).getByText('measured 12m ago')).toBeTruthy();
+  vi.useRealTimers();
+});
+
+it('says what each sandbox is doing, and why when the status says', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input) === '/api/sticky-sandboxes') {
+      const sandbox = { cpuMillicores: 2000, memoryBytes: 4 * 2 ** 30, running: true, busy: false, waiting: 0 };
+      return new Response(JSON.stringify({
+        canEdit: false,
         sandboxes: [
-          { id: 's1', name: 'cache', status: 'ready', cpuMillicores: 2000, memoryBytes: 4 * 2 ** 30, storageBytes: 1.5 * 2 ** 30, running: true, busy: false, waiting: 0 },
-          { id: 's2', name: 'fresh', status: 'ready', cpuMillicores: 2000, memoryBytes: 4 * 2 ** 30, running: true, busy: false, waiting: 0 },
+          { ...sandbox, id: 's1', name: 'busy', status: 'ready', busy: true, waiting: 2 },
+          { ...sandbox, id: 's2', name: 'idle', status: 'ready', running: false },
+          { ...sandbox, id: 's3', name: 'new', status: 'creating', running: false },
+          { ...sandbox, id: 's4', name: 'broken', status: 'failed', statusMessage: 'its environment could not be created' },
+          { ...sandbox, id: 's5', name: 'going', status: 'deleting' },
         ],
       }));
     }
@@ -70,11 +96,18 @@ it('shows the disk each sandbox holds, once measured', async () => {
   }));
   render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
 
-  expect(await screen.findByText('· 2 CPU · 4 GiB · 1.5 GiB stored · running · ready', { exact: false })).toBeTruthy();
-  expect(screen.getByText('· 2 CPU · 4 GiB · storage not measured yet · running · ready', { exact: false })).toBeTruthy();
+  const table = await screen.findByRole('table', { name: 'Sticky sandboxes' });
+  await within(table).findByText('busy');
+  expect(cells(table).slice(1).map(row => row[1])).toEqual([
+    'Running a run, 2 waiting',
+    'Not running',
+    'Creating',
+    'Failedits environment could not be created',
+    'Being deleted',
+  ]);
 });
 
-it('shows no table for a sandbox the utilization has nothing on', async () => {
+it('says a sandbox the utilization has nothing on has no runs yet', async () => {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     if (String(input) === '/api/sticky-sandboxes') {
       return new Response(JSON.stringify({ canEdit: true, sandboxes: [{ id: 's2', name: 'fresh', status: 'creating', running: false, busy: false, waiting: 0 }] }));
@@ -83,8 +116,16 @@ it('shows no table for a sandbox the utilization has nothing on', async () => {
   }));
   render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
 
-  expect(await screen.findByText('fresh')).toBeTruthy();
-  expect(screen.queryByRole('table')).toBeNull();
+  const row = within(await screen.findByRole('table', { name: 'Sticky sandboxes' })).getAllByRole('row')[1];
+  expect(within(row).getByText('fresh')).toBeTruthy();
+  expect(within(row).getByText('size unknown')).toBeTruthy();
+  expect(within(row).getByText('No runs yet')).toBeTruthy();
+});
+
+it('sums up a sandbox in a line for the run picker', () => {
+  const sandbox = { id: 's1', name: 'cache', status: 'ready', cpuMillicores: 2000, memoryBytes: 4 * 2 ** 30, running: true, busy: false, waiting: 0 };
+  expect(sandboxSummary(sandbox)).toBe('2 CPU · 4 GiB · storage not measured yet · running · ready');
+  expect(sandboxSummary({ ...sandbox, storageBytes: 1.5 * 2 ** 30, busy: true, waiting: 1 })).toBe('2 CPU · 4 GiB · 1.5 GiB stored · running · in use, 1 waiting');
 });
 
 it('says when a sandbox runs an older template, and that it is rebuilt from the organization\'s', async () => {
@@ -100,7 +141,7 @@ it('says nothing of the template of a sandbox on the organization\'s', async () 
   stubServer(false);
   render(<StickySandboxesPanel />, { wrapper: queryTestWrapper() });
 
-  await screen.findByRole('table', { name: 'Utilization of sticky sandbox cache' });
+  await screen.findByText('25% · 10% · 0.5%');
   expect(screen.queryByText(/Runs template/)).toBeNull();
 });
 
@@ -119,5 +160,6 @@ it('heads the page with what a sticky sandbox is, above the storage and the sand
   expect(within(header).getByText(/stays running between test and lint runs, so they keep the Go, golangci-lint, npm and pnpm caches/)).toBeTruthy();
   expect(await screen.findByRole('heading', { name: 'Storage' })).toBeTruthy();
   expect(await screen.findByText('No sticky sandboxes: each run gets an environment of its own.')).toBeTruthy();
+  expect(screen.getByRole('heading', { level: 3, name: "This organization's sticky sandboxes" })).toBeTruthy();
   expect(screen.getAllByText(/stays running between test and lint runs/)).toHaveLength(1);
 });
