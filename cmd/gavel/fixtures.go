@@ -73,6 +73,21 @@ func fixturesHelp(cmd *cobra.Command) api.Text {
 		Append("    ").Add(dim("A fixture's params: are also flags (--<name> <value>); gavel fixtures <file> --help lists them.")).NewLine().
 		Add(fixturesTypedHelp())
 
+	t = t.Add(h("WORKFLOW COMMANDS")).
+		Append("  Print each marker at the start of its own line on stdout or stderr. Gavel reads it as the step runs.").NewLine().NewLine().
+		Add(kv("::progress::3/10", "Set the live progress bar to 3 of 10")).
+		Add(kv("::progress done=3,total=10::", "Set progress using done and total properties")).
+		Add(kv("::description::Applying migrations", "Set the live step description")).
+		Add(kv("::status::Migration 3 complete", "Set the live status line")).
+		Add(kv("::group::Name and ::endgroup::", "Open and close a collapsible log group")).
+		Add(kv("::notice::message", "Add an informational finding")).
+		Add(kv("::warning::message", "Add a warning and mark a passing step as warned")).
+		Add(kv("::error::message", "Add an error and fail the step even if the command exits 0")).
+		Add(kv("::debug::message", "Write a debug log entry")).
+		Add(kv("::stop-commands::token and ::token::", "Pause and resume marker parsing")).NewLine().
+		Append("  Markers appear in the raw step log. Only group markers also appear in stdout and stderr assertions.").NewLine().
+		Add(code(`  printf '%s\n' '::progress::3/10' >&2`)).NewLine()
+
 	// File structure
 	t = t.Add(h("MARKDOWN FRONTMATTER")).
 		Add(code(`  ---

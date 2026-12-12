@@ -61,23 +61,51 @@ tasks:
       - pr/ui/node_modules/.modules.yaml
       - editor/ui/node_modules/.modules.yaml
 
+  clicky-ui:link:
+    run: once
+    desc: |
+      Point every UI's installed @flanksource/clicky-ui at the local sibling
+      checkout when it is present, as Vite already resolves it, so tsc and vitest
+      see the same clicky-ui as the bundle. pnpm install restores the published
+      package; this runs after it on every build (it has no sources, so it is
+      never skipped). Run `task clicky-ui:link` after a manual pnpm install. A
+      no-op in CI and anywhere without the sibling.
+    deps:
+      - ui-install
+    cmds:
+      - cmd: |
+          if [ ! -d ../clicky-ui/packages/ui/src ]; then
+            echo "No local clicky-ui sibling; keeping published @flanksource/clicky-ui"
+            exit 0
+          fi
+          sibling="$(cd ../clicky-ui/packages/ui && pwd)"
+          for ui in testrunner/ui pr/ui editor/ui extension; do
+            link="$ui/node_modules/@flanksource/clicky-ui"
+            if [ -e "$link" ] || [ -L "$link" ]; then
+              ln -sfn "$sibling" "$link"
+              echo "$link -> $sibling"
+            fi
+          done
+
   test-ui:
     desc: Build the test UI frontend bundle (React 19 + clicky-ui + Vite)
     dir: testrunner/ui
     deps:
-      - ui-install
+      - clicky-ui:link
     cmds:
       - corepack pnpm run build
     sources:
-      - testrunner/ui/src/**/*
-      - testrunner/ui/package.json
-      - testrunner/ui/pnpm-workspace.yaml
-      - testrunner/ui/pnpm-lock.yaml
-      - testrunner/ui/vite.config.ts
-      - testrunner/ui/tailwind.config.js
+      - src/**/*
+      - package.json
+      - pnpm-workspace.yaml
+      - pnpm-lock.yaml
+      - vite.config.ts
+      - vite.clicky.ts
+      - tailwind.config.js
+      - ../../../clicky-ui/packages/ui/dist/**/*
     generates:
-      - testrunner/ui/dist/testui.js
-      - testrunner/ui/dist/chunks/*.js
+      - dist/testui.js
+      - dist/chunks/*.js
 
   gavel-lib:
     desc: |
@@ -86,34 +114,41 @@ tasks:
       exports map points at dist/lib — so this must exist before pr-ui bundles.
     dir: testrunner/ui
     deps:
-      - ui-install
+      - clicky-ui:link
     cmds:
       - corepack pnpm run build:lib
     sources:
-      - testrunner/ui/src/**/*
-      - testrunner/ui/package.json
-      - testrunner/ui/vite.lib.config.ts
+      - src/**/*
+      - package.json
+      - pnpm-workspace.yaml
+      - pnpm-lock.yaml
+      - vite.lib.config.ts
+      - vite.clicky.ts
+      - ../../../clicky-ui/packages/ui/dist/**/*
     generates:
-      - testrunner/ui/dist/lib/testrunner.js
+      - dist/lib/testrunner.js
 
   pr-ui:
     desc: Build the PR review UI frontend bundle (React + Vite)
     dir: pr/ui
     deps:
-      - ui-install
+      - clicky-ui:link
       - gavel-lib
     cmds:
       - corepack pnpm run build
     sources:
-      - pr/ui/src/**/*
-      - pr/ui/package.json
-      - pr/ui/pnpm-workspace.yaml
-      - pr/ui/pnpm-lock.yaml
-      - pr/ui/vite.config.ts
+      - src/**/*
+      - package.json
+      - pnpm-workspace.yaml
+      - pnpm-lock.yaml
+      - vite.config.ts
+      - ../../testrunner/ui/vite.clicky.ts
+      - ../../testrunner/ui/dist/lib/**/*
+      - ../../../clicky-ui/packages/ui/dist/**/*
     generates:
-      - pr/ui/dist/prui.js
-      - pr/ui/dist/prui.css
-      - pr/ui/dist/chunks/*.js
+      - dist/prui.js
+      - dist/prui.css
+      - dist/chunks/*.js
 
   ui:publish:
     desc: |
@@ -145,24 +180,43 @@ tasks:
   editor-ui:
     desc: Build the local file editor
     dir: editor/ui
-    deps: [ui-install]
+    deps: [clicky-ui:link]
     cmds:
       - corepack pnpm run build
     sources:
-      - editor/ui/src/**/*
-      - editor/ui/index.html
-      - editor/ui/package.json
-      - editor/ui/vite.config.ts
-      - editor/ui/runtime-assets.ts
-      - editor/ui/pnpm-lock.yaml
-      - editor/ui/pnpm-workspace.yaml
-      - editor/ui/tsconfig.json
-      - ../clicky-ui/packages/ui/dist/**/*
-      - ../clicky-ui/packages/page-runtime/dist/static/**/*
+      - src/**/*
+      - index.html
+      - package.json
+      - vite.config.ts
+      - runtime-assets.ts
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.json
+      - ../../testrunner/ui/vite.clicky.ts
+      - ../../../clicky-ui/packages/ui/dist/**/*
+      - ../../../clicky-ui/packages/page-runtime/dist/static/**/*
+      - ../../assets/brand/gavel-logo-mono.svg
     generates:
-      - editor/ui/dist/index.html
-      - editor/ui/dist/assets/*
-      - editor/ui/dist/page-runtime/sw.js
+      - dist/index.html
+      - dist/assets/*
+      - dist/page-runtime/sw.js
+
+  query-assets:
+    run: once
+    cmds:
+      - |
+        set -e
+        query_dir=$(go list -m -f '{{`{{if .Main}}{{.Dir}}{{end}}`}}' github.com/flanksource/commons-db/cmd/query)
+        if [ -z "$query_dir" ]; then
+          rm -f .bin/query-asset-pin
+          exit 0
+        fi
+        pin=$(make -s -C "$query_dir" ui-cache)
+        test -n "$pin"
+        mkdir -p .bin
+        if [ ! -f .bin/query-asset-pin ] || [ "$(cat .bin/query-asset-pin)" != "$pin" ]; then
+          printf '%s\n' "$pin" > .bin/query-asset-pin
+        fi
 
   build:
     desc: Build the binary
@@ -170,6 +224,7 @@ tasks:
       - test-ui
       - pr-ui
       - editor-ui
+      - query-assets
     vars:
       VERSION:
         sh: git describe --tags --always --match 'v[0-9]*' 2>/dev/null || echo "dev"
@@ -182,15 +237,22 @@ tasks:
     cmds:
       - |
         tags="{{.GO_TAGS}}"
+        ldflags="{{.LDFLAGS}}"
+        if [ -s .bin/query-asset-pin ]; then
+          ldflags="$ldflags -X github.com/flanksource/commons-db/cmd/query/www.localAssetPin=$(cat .bin/query-asset-pin)"
+        fi
         if [ -n "$tags" ]; then
-          go build -tags "$tags" -ldflags "{{.LDFLAGS}}" -o {{.BINARY_NAME}} {{.MAIN_PACKAGE}}
+          go build -tags "$tags" -ldflags "$ldflags" -o {{.BINARY_NAME}} {{.MAIN_PACKAGE}}
         else
-          go build -ldflags "{{.LDFLAGS}}" -o {{.BINARY_NAME}} {{.MAIN_PACKAGE}}
+          go build -ldflags "$ldflags" -o {{.BINARY_NAME}} {{.MAIN_PACKAGE}}
         fi
     sources:
       - ./**/*.go
+      - Taskfile.yaml
       - go.mod
       - go.sum
+      - go.work
+      - .bin/query-asset-pin
       # Both UIs are //go:embed-ed, so a frontend-only change still changes the
       # binary. Without them here Task calls the build up to date after the
       # bundles are rebuilt, and `make build` silently ships the previous UI —
@@ -207,6 +269,7 @@ tasks:
       - test-ui
       - pr-ui
       - editor-ui
+      - query-assets
     vars:
       VERSION:
         sh: git describe --tags --always --match 'v[0-9]*' 2>/dev/null || echo "dev"
@@ -217,7 +280,12 @@ tasks:
       GO_TAGS: gavel_menubar
       LDFLAGS: -s -w -X main.version={{.VERSION}} -X main.commit={{.COMMIT}} -X main.date={{.DATE}}
     cmds:
-      - go build -tags "{{.GO_TAGS}}" -ldflags "{{.LDFLAGS}}" -o {{.BINARY_NAME}} {{.MAIN_PACKAGE}}
+      - |
+        ldflags="{{.LDFLAGS}}"
+        if [ -s .bin/query-asset-pin ]; then
+          ldflags="$ldflags -X github.com/flanksource/commons-db/cmd/query/www.localAssetPin=$(cat .bin/query-asset-pin)"
+        fi
+        go build -tags "{{.GO_TAGS}}" -ldflags "$ldflags" -o {{.BINARY_NAME}} {{.MAIN_PACKAGE}}
 
   build:cross:
     desc: |
@@ -265,7 +333,19 @@ tasks:
     deps:
       - build
     cmds:
-      - install -m 0755 "{{.BINARY_NAME}}" "$GOPATH/bin/"
+      - task: install:binary
+
+  install:binary:
+    internal: false
+    cmds:
+      - |
+        gobin=$(go env GOBIN)
+        if [ -z "$gobin" ]; then
+          gobin=$(go env GOPATH)/bin
+        fi
+        if ! cmp -s "{{.BINARY_NAME}}" "$gobin/gavel"; then
+          install -m 0755 "{{.BINARY_NAME}}" "$gobin/"
+        fi
 
   test:
     desc: Run tests

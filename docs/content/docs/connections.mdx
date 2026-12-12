@@ -43,7 +43,7 @@ Hosted clients send the existing bearer token and selected organization to `/api
 
 ## Fixture connections on remote steps
 
-A fixture's `connections:` entries can each set `runsOn` when a step runs on a [remote target](/docs/infrastructure#remote-targets), in the map form and the list form alike. The value is `local` or `remote`; any other value, such as a target name, is rejected. A reference entry that sets it is spelled `{connection: <ref>, runsOn: remote}`. A list entry is either a plain reference or that object. The same key works on the objects under `setup.connections` (`kubernetes`, `aws`, `gcp`, `azure` and so on).
+A fixture's `connections:` entries can each set `runsOn` when a step runs on a [remote runner](/docs/infrastructure#remote-runners), in the map form and the list form alike. The value is `local` or `remote`; any other value, such as a runner name, is rejected. A reference entry that sets it is spelled `{connection: <ref>, runsOn: remote}`. A list entry is either a plain reference or that object. The same key works on the objects under `setup.connections` (`kubernetes`, `aws`, `gcp`, `azure` and so on).
 
 ```yaml
 connections:
@@ -57,15 +57,15 @@ connections:
   - {connection: connection://pg/box, runsOn: remote}
 ```
 
-`local` is the default. Gavel resolves the connection on the host, from the layered files above, and sends the resolved connection to the target inline over the worker's stdin, never on a command line. The target does not need access to the catalog entry. A list entry resolved this way is still the default of its type on the target.
+`local` is the default. Gavel resolves the connection on the host, from the layered files above, and sends the resolved connection to the runner inline over the worker's stdin, never on a command line. The runner does not need access to the catalog entry. A list entry resolved this way is still the default of its type on the runner.
 
-`remote` sends the reference as declared and the target's gavel resolves it, so the target needs its own database or connection files for it. A step on the host leaves a `remote` list entry unresolved, so it is not a default there.
+`remote` sends the reference as declared and the runner's gavel resolves it, so the runner needs its own database or connection files for it. A step on the host leaves a `remote` list entry unresolved, so it is not a default there.
 
-A `setup.connections` entry that the host prepares (`local`) writes credentials to files that its environment points at. For a remote step, gavel copies the files named by `KUBECONFIG`, `AWS_SHARED_CREDENTIALS_FILE`, `GOOGLE_APPLICATION_CREDENTIALS` and `CLOUDSDK_CONFIG` to `.gavel/creds/<run>/` in the target's source directory with mode `0600`, rewrites those variables for the step, and removes the copy when the step ends. A variable whose path does not exist on the host is left as is, since it may be the target's own.
+A `setup.connections` entry that the host prepares (`local`) writes credentials to files that its environment points at. For a remote step, gavel copies the files named by `KUBECONFIG`, `AWS_SHARED_CREDENTIALS_FILE`, `GOOGLE_APPLICATION_CREDENTIALS` and `CLOUDSDK_CONFIG` to `.gavel/creds/<run>/` in the runner's source directory with mode `0600`, rewrites those variables for the step, and removes the copy when the step ends. A variable whose path does not exist on the host is left as is, since it may be the runner's own.
 
-A `setup.connections` entry with `runsOn: remote` is prepared by the target, in the step's worker, and its credentials stay there. A setup rendered from `params` is rendered once on the host: the host prepares its `local` connections and sends only the rendered `remote` ones to the target.
+A `setup.connections` entry with `runsOn: remote` is prepared by the runner, in the step's worker, and its credentials stay there. A setup rendered from `params` is rendered once on the host: the host prepares its `local` connections and sends only the rendered `remote` ones to the runner.
 
-Without a database, a `connection://` reference in `setup.connections` resolves from the `.connections` catalog of the fixture's directory. On a target that has no database this is how a `remote` reference resolves, so ship a `.connections` file defining it in the tree synced to the target. When the target cannot resolve it, the step fails and names the reference. Either ship that file or set `runsOn: local` so the host resolves it.
+Without a database, a `connection://` reference in `setup.connections` resolves from the `.connections` catalog of the fixture's directory. On a runner that has no database this is how a `remote` reference resolves, so ship a `.connections` file defining it in the tree synced to the runner. When the runner cannot resolve it, the step fails and names the reference. Either ship that file or set `runsOn: local` so the host resolves it.
 
 ```yaml
 setup:

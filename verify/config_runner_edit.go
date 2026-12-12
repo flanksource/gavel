@@ -4,47 +4,47 @@ import (
 	"fmt"
 )
 
-// UpsertTarget adds or replaces remote.targets.<name> in the gavel config at
-// path, keeping every other line of the file byte-for-byte. A target that does
+// UpsertRunner adds or replaces remote.runners.<name> in the gavel config at
+// path, keeping every other line of the file byte-for-byte. A runner that does
 // not validate is refused before the file is read.
-func UpsertTarget(path, name string, t RemoteTarget) error {
-	if err := ValidateTargetName(name); err != nil {
+func UpsertRunner(path, name string, r RemoteRunner) error {
+	if err := ValidateRunnerName(name); err != nil {
 		return err
 	}
-	if err := t.Validate(); err != nil {
-		return fmt.Errorf("remote target %s: %w", name, err)
+	if err := r.Validate(); err != nil {
+		return fmt.Errorf("remote runner %s: %w", name, err)
 	}
-	return upsertConfigEntry(path, targetPath(name), t, func(cfg GavelConfig) (RemoteTarget, bool) {
-		got, ok := cfg.Remote.Targets[name]
+	return upsertConfigEntry(path, runnerPath(name), r, func(cfg GavelConfig) (RemoteRunner, bool) {
+		got, ok := cfg.Remote.Runners[name]
 		return got, ok
 	})
 }
 
-// RemoveTarget deletes remote.targets.<name> from the gavel config at path,
-// with the targets and remote keys it leaves empty. A target that is not set
+// RemoveRunner deletes remote.runners.<name> from the gavel config at path,
+// with the runners and remote keys it leaves empty. A runner that is not set
 // there is an error.
-func RemoveTarget(path, name string) error {
-	return removeConfigEntry(path, targetPath(name), func(cfg GavelConfig) bool {
-		_, ok := cfg.Remote.Targets[name]
+func RemoveRunner(path, name string) error {
+	return removeConfigEntry(path, runnerPath(name), func(cfg GavelConfig) bool {
+		_, ok := cfg.Remote.Runners[name]
 		return ok
 	})
 }
 
-// ReadTarget reads remote.targets.<name> from the gavel config at path alone,
-// without merging other layers; a missing file or target is not found.
-func ReadTarget(path, name string) (RemoteTarget, bool, error) {
+// ReadRunner reads remote.runners.<name> from the gavel config at path alone,
+// without merging other layers; a missing file or runner is not found.
+func ReadRunner(path, name string) (RemoteRunner, bool, error) {
 	cfg, _, err := readConfigFile(path)
 	if err != nil {
-		return RemoteTarget{}, false, err
+		return RemoteRunner{}, false, err
 	}
-	t, ok := cfg.Remote.Targets[name]
-	return t, ok, nil
+	r, ok := cfg.Remote.Runners[name]
+	return r, ok, nil
 }
 
-// TargetYAML is the YAML block UpsertTarget writes for t into an empty file.
-func TargetYAML(name string, t RemoteTarget) (string, error) {
-	data, err := upsertYAMLEntry(nil, targetPath(name), t)
+// RunnerYAML is the YAML block UpsertRunner writes for r into an empty file.
+func RunnerYAML(name string, r RemoteRunner) (string, error) {
+	data, err := upsertYAMLEntry(nil, runnerPath(name), r)
 	return string(data), err
 }
 
-func targetPath(name string) []string { return []string{"remote", "targets", name} }
+func runnerPath(name string) []string { return []string{"remote", "runners", name} }
