@@ -83,6 +83,35 @@ var _ = Describe("commit push lease retry", func() {
 		Expect(gitOutput(GinkgoT(), remoteDir, "rev-parse", ref)).To(Equal(advancedHead))
 	})
 
+	Context("with --force-with-lease", func() {
+		BeforeEach(func() {
+			push = defaultPushDeps(GinkgoT().Context(), Options{
+				ForceWithLease: true,
+				target:         commitTarget{remote: remote},
+			}).gitPush
+			promptSelectFunc = func(context.Context, []promptSelectOption, string) (promptSelectOption, bool) {
+				Fail("--force-with-lease prompted for a retry")
+				return promptSelectOption{}, false
+			}
+		})
+
+		It("replaces rewritten remote history without asking", func() {
+			Expect(push(workDir, "HEAD:"+branch)).To(Succeed())
+			Expect(gitOutput(GinkgoT(), remoteDir, "rev-parse", ref)).To(Equal(localHead))
+		})
+
+		It("refuses when another clone advanced the remote past the pinned lease", func() {
+			other := filepath.Join(GinkgoT().TempDir(), "other")
+			runGit(workDir, "clone", "-b", branch, remoteDir, other)
+			runGit(other, "commit", "--allow-empty", "-m", "concurrent update")
+			runGit(other, "push", "origin", "HEAD:"+ref)
+			advancedHead := gitOutput(GinkgoT(), other, "rev-parse", "HEAD")
+
+			Expect(push(workDir, "HEAD:"+branch)).To(MatchError(ContainSubstring("--force-with-lease")))
+			Expect(gitOutput(GinkgoT(), remoteDir, "rev-parse", ref)).To(Equal(advancedHead))
+		})
+	})
+
 	It("publishes a normal fast-forward without asking", func() {
 		promptSelectFunc = func(context.Context, []promptSelectOption, string) (promptSelectOption, bool) {
 			Fail("fast-forward push prompted for a retry")

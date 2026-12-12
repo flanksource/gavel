@@ -15,6 +15,9 @@ type remoteRef struct {
 	WorkDir string
 	Remote  string
 	Ref     string
+	// ForceWithLease, for runGitPush, retries a history rejection with the
+	// pinned lease instead of prompting.
+	ForceWithLease bool
 }
 
 func runGitFetch(opts remoteRef) error {
