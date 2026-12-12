@@ -61,6 +61,18 @@ func openAPIOperations() []string {
 }
 
 var _ = Describe("gavel pr", func() {
+	It("describes every pr subcommand, so help and its tools say what each does", func() {
+		pr, _, err := rootCmd.Find([]string{"pr"})
+		Expect(err).NotTo(HaveOccurred())
+		undescribed := []string{}
+		for _, child := range pr.Commands() {
+			if child.IsAvailableCommand() && strings.TrimSpace(child.Short) == "" {
+				undescribed = append(undescribed, child.Name())
+			}
+		}
+		Expect(undescribed).To(BeEmpty())
+	})
+
 	It("publishes each pr tool exactly once in the chat catalog and gavel mcp, with the plain commands off the API", func() {
 		catalog, err := newGavelToolCatalog(rootCmd, GinkgoT().TempDir())
 		Expect(err).NotTo(HaveOccurred())

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 
 	"github.com/flanksource/clicky"
@@ -24,12 +25,12 @@ Use -f/--follow to stream new output until interrupted:
 }
 
 func init() {
-	cmd := clicky.AddNamedCommand("logs", procCmd, ProcLogsOptions{}, runProcLogs)
+	cmd := clicky.AddNamedCommandWithContext("logs", procCmd, ProcLogsOptions{}, runProcLogs)
 	cmd.Use = "logs [process...]"
 }
 
-func runProcLogs(opts ProcLogsOptions) (any, error) {
-	workDir, err := processWorkingDir()
+func runProcLogs(ctx context.Context, opts ProcLogsOptions) (any, error) {
+	workDir, err := getWorkingDir(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -63,6 +63,6 @@ func runPRSearch(opts PRSearchOptions) ([]prSearchRow, error) {
 
 func init() {
 	clicky.RegisterSubCommandFn("pr", func(pr *cobra.Command) {
-		clicky.AddNamedCommand("search", pr, PRSearchOptions{}, runPRSearch)
+		clicky.AddNamedCommand("search", pr, PRSearchOptions{}, runPRSearch).Short = "Search the PR index the dashboard poller persisted (read-only, offline)"
 	}, clicky.SubCommandOptions{Plain: true})
 }

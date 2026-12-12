@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -351,7 +352,7 @@ func TestRunFixturesOutlineReturnsReport(t *testing.T) {
 		t.Fatalf("write fixture: %v", err)
 	}
 
-	got, err := runFixturesOutline(fixturesOutlineOptions{Paths: []string{path}})
+	got, err := runFixturesOutline(context.Background(), fixturesOutlineOptions{Paths: []string{path}})
 	if err != nil {
 		t.Fatalf("runFixturesOutline: %v", err)
 	}

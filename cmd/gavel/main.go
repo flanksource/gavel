@@ -17,6 +17,7 @@ import (
 	"github.com/flanksource/commons/properties"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/internal/database"
+	ui "github.com/flanksource/gavel/pr/ui"
 	"github.com/flanksource/gavel/workspace"
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
@@ -198,7 +199,8 @@ func gavelMCPIgnoredParams() []mcp.IgnoredParamRule {
 // so "^git$" does not match "git summary". `gavel mcp` and the dashboard's
 // in-process tool catalog both read them.
 func gavelMCPExcludedCommands() []string {
-	return []string{
+	// Operations that start an agent run are no agent's tool (ui.AgentRunCommands).
+	return append(ui.AgentRunCommands(),
 		"^action-watchdog$",
 		// The MCP server itself and the dashboard server: clicky's MCP builder
 		// skips mcp and version on its own, the in-process catalog does not.
@@ -234,7 +236,18 @@ func gavelMCPExcludedCommands() []string {
 		"^git analyze$",
 		"^git history$",
 		"^git init-config$",
-	}
+		// a foreground supervisor that runs until interrupted, and captain's
+		// stdin-driven fixture-runner contract: neither answers a tool call
+		"^proc run$", "^fixtures run$",
+	)
+}
+
+// inProcessExcludedCommands are excluded from the in-process catalog on top of
+// gavelMCPExcludedCommands. Plain test and lint run in the serving process and
+// write its exit code; a call uses worktree_test and worktree_lint, which run
+// them as subprocesses. `gavel mcp` is its own process and keeps them.
+func inProcessExcludedCommands() []string {
+	return append(gavelMCPExcludedCommands(), "^test$", "^lint$")
 }
 
 func gavelMCPGlobalIgnoredParams() []string {

@@ -12,6 +12,7 @@ import (
 	"github.com/flanksource/captain/pkg/aichat"
 	clickyaichat "github.com/flanksource/clicky/aichat"
 	"github.com/flanksource/clicky/mcp"
+	"github.com/flanksource/clicky/rpc"
 	ui "github.com/flanksource/gavel/pr/ui"
 	"github.com/spf13/cobra"
 )
@@ -44,7 +45,7 @@ type gavelToolCatalog struct {
 // plain commands alike — through the exclusions `gavel mcp` applies. A call's
 // `cwd` must lie beneath workingDirRoot.
 func newGavelToolCatalog(root *cobra.Command, workingDirRoot string) (*gavelToolCatalog, error) {
-	excluded, err := compileCommandPatterns(gavelMCPExcludedCommands())
+	excluded, err := compileCommandPatterns(inProcessExcludedCommands())
 	if err != nil {
 		return nil, err
 	}
@@ -70,34 +71,48 @@ func (c *gavelToolCatalog) ToolSet(ctx context.Context) (aichat.ToolSet, error) 
 	if err != nil {
 		return aichat.ToolSet{}, err
 	}
-	commands := map[string]string{}
+	operations := map[string]*rpc.RPCOperation{}
 	for _, definition := range set.Definitions {
 		if definition.Operation == nil {
 			return aichat.ToolSet{}, fmt.Errorf("tool %q projects no command", definition.Name)
 		}
-		commands[definition.Name] = definition.Operation.Name
-		if err := c.stripIgnored(definition.Operation.Name, definition.InputSchema); err != nil {
+		operations[definition.Name] = definition.Operation
+		if err := c.stripIgnored(definition.Operation, definition.InputSchema); err != nil {
 			return aichat.ToolSet{}, err
 		}
 	}
 	for _, entry := range set.Catalog {
-		command, ok := commands[entry.Name]
+		operation, ok := operations[entry.Name]
 		if !ok {
 			return aichat.ToolSet{}, fmt.Errorf("catalog entry %q has no tool definition", entry.Name)
 		}
-		if err := c.stripIgnored(command, entry.InputSchema); err != nil {
+		if err := c.stripIgnored(operation, entry.InputSchema); err != nil {
 			return aichat.ToolSet{}, err
 		}
 	}
 	return set, nil
 }
 
-func (c *gavelToolCatalog) stripIgnored(command string, schema map[string]any) error {
+// stripIgnored removes from op's input schema the parameters gavel mcp hides
+// and, from an entity operation, the per-call cwd: an entity operation names
+// its worktree or repository explicitly and never runs in a call's directory.
+//
+// WORKAROUND(entity-cwd): clicky's CobraToolProvider adds WorkingDirFlag to
+// every operation, entity ones included, and its executor validates it.
+// Correct fix: clicky skips WorkingDirFlag for entity operations (schema and
+// executor), and this strip goes away.
+// Ref: gavel review finding M-c, 2026-12-12.
+func (c *gavelToolCatalog) stripIgnored(op *rpc.RPCOperation, schema map[string]any) error {
+	command := op.Name
 	properties, ok := schema["properties"].(map[string]any)
 	if !ok {
 		return fmt.Errorf("command %q input schema properties are %T, want an object", command, schema["properties"])
 	}
 	ignored := map[string]bool{}
+	if ui.IsEntityOperation(op) {
+		ignored[toolCatalogWorkingDirFlag] = true
+		delete(properties, toolCatalogWorkingDirFlag)
+	}
 	for _, rule := range c.ignored {
 		if matched, _ := path.Match(rule.ToolGlob, command); !matched {
 			continue

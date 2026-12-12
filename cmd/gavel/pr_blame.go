@@ -55,7 +55,7 @@ Examples:
   gavel pr blame 123 --history-limit 50 --exclude former-maintainer`)
 }
 
-func runPRBlame(opts PRBlameOptions) (any, error) {
+func runPRBlame(ctx context.Context, opts PRBlameOptions) (any, error) {
 	if opts.Limit <= 0 || opts.HistoryLimit <= 0 {
 		return nil, fmt.Errorf("--limit and --history-limit must be positive")
 	}
@@ -77,7 +77,7 @@ func runPRBlame(opts PRBlameOptions) (any, error) {
 	if target.RunID != 0 {
 		return nil, fmt.Errorf("pr blame requires a pull request, not an Actions run or job")
 	}
-	dir, err := processWorkingDir()
+	dir, err := getWorkingDir(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -98,6 +98,6 @@ func runPRBlame(opts PRBlameOptions) (any, error) {
 
 func init() {
 	clicky.RegisterSubCommandFn("pr", func(pr *cobra.Command) {
-		clicky.AddNamedCommand("blame", pr, PRBlameOptions{}, runPRBlame)
+		clicky.AddNamedCommandWithContext("blame", pr, PRBlameOptions{}, runPRBlame).Short = "Recommend reviewers from CODEOWNERS, changed-line blame and file history"
 	}, clicky.SubCommandOptions{Plain: true})
 }

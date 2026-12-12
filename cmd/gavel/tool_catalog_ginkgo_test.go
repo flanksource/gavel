@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -18,6 +19,7 @@ import (
 	"github.com/flanksource/clicky/mcp"
 	"github.com/flanksource/clicky/rpc"
 	ui "github.com/flanksource/gavel/pr/ui"
+	"github.com/flanksource/gavel/projects"
 	"github.com/flanksource/gavel/workspace"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -69,6 +71,19 @@ func missingFrom(want, have []string) []string {
 	return missing
 }
 
+// callTool runs the catalog's tool name with input, as a chat or prompt run calls it.
+func callTool(catalog *gavelToolCatalog, name string, input map[string]any) (any, error) {
+	set, err := catalog.ToolSet(GinkgoT().Context())
+	Expect(err).NotTo(HaveOccurred())
+	for _, definition := range set.Definitions {
+		if definition.Name == name {
+			return definition.Handler(GinkgoT().Context(), input)
+		}
+	}
+	Fail("the catalog has no tool " + name)
+	return nil, nil
+}
+
 type cwdProbeOptions struct {
 	Label string `flag:"label" help:"Caller label"`
 }
@@ -105,7 +120,7 @@ var _ = Describe("gavel tool catalog", func() {
 		Expect(err).NotTo(HaveOccurred())
 		entitySet, err := entities.ToolSet(GinkgoT().Context())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(toolNames(entitySet)).To(ContainElements("todo", "todo_run", "project", "comments_create", "prompt"))
+		Expect(toolNames(entitySet)).To(ContainElements("todo", "todo_check", "project", "comments_create", "prompt"))
 		Expect(names).To(ContainElements(toolNames(entitySet)))
 		Expect(names).To(ContainElements("pr_status", "commit"))
 
@@ -116,13 +131,79 @@ var _ = Describe("gavel tool catalog", func() {
 		Expect(toolNames(chatSet)).To(Equal(names))
 	})
 
-	It("publishes the same tool names gavel mcp does", func() {
+	It("publishes the same tool names gavel mcp does, less the in-process test and lint", func() {
 		catalogSet, err := catalog.ToolSet(GinkgoT().Context())
 		Expect(err).NotTo(HaveOccurred())
 		mcpNames, catalogNames := gavelMCPToolNames(), toolNames(catalogSet)
 		Expect(mcpNames).NotTo(BeEmpty())
-		Expect(missingFrom(catalogNames, mcpNames)).To(BeEmpty(), "only gavel mcp publishes these")
+		Expect(missingFrom(catalogNames, mcpNames)).To(ConsistOf("test", "lint"),
+			"gavel mcp runs in its own process; the in-process catalog leaves test and lint to worktree_test and worktree_lint")
 		Expect(missingFrom(mcpNames, catalogNames)).To(BeEmpty(), "only the catalog publishes these")
+	})
+
+	It("offers no operation that starts an agent run, on any tool surface", func() {
+		agentSpawning := []string{"prompt_run", "todo_run", "todo_triage", "todo_merge", "todo_plan"}
+		catalogSet, err := catalog.ToolSet(GinkgoT().Context())
+		Expect(err).NotTo(HaveOccurred())
+		hostedChat, err := ui.DashboardChatTools(nil)
+		Expect(err).NotTo(HaveOccurred())
+		hostedSet, err := hostedChat.ToolSet(GinkgoT().Context())
+		Expect(err).NotTo(HaveOccurred())
+		for surface, names := range map[string][]string{
+			"in-process catalog": toolNames(catalogSet), "gavel mcp": gavelMCPToolNames(), "hosted chat": toolNames(hostedSet),
+		} {
+			Expect(names).To(ContainElement("todo_check"), surface)
+			for _, name := range agentSpawning {
+				Expect(names).NotTo(ContainElement(name), surface)
+			}
+		}
+	})
+
+	It("takes a cwd only on plain commands, never on an entity operation", func() {
+		set, err := catalog.ToolSet(GinkgoT().Context())
+		Expect(err).NotTo(HaveOccurred())
+		schemas := toolSchemas(set)
+		Expect(schemas["proc_list"]).To(HaveKey(toolCatalogWorkingDirFlag))
+		for _, name := range []string{"worktree_get", "worktree_commit", "pr_status", "todo"} {
+			Expect(schemas[name]).NotTo(HaveKey(toolCatalogWorkingDirFlag), name)
+		}
+		for _, entry := range set.Catalog {
+			if entry.Name == "worktree_get" {
+				Expect(entry.InputSchema["properties"]).NotTo(HaveKey(toolCatalogWorkingDirFlag))
+			}
+		}
+	})
+
+	It("reads a worktree outside the working directory root through worktree_get", func() {
+		home, err := os.UserHomeDir()
+		Expect(err).NotTo(HaveOccurred())
+		repo := GinkgoT().TempDir()
+		Expect(strings.HasPrefix(repo, home+string(filepath.Separator))).To(BeFalse(), "the worktree must lie outside $HOME")
+		for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "init"}} {
+			out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput()
+			Expect(err).NotTo(HaveOccurred(), string(out))
+		}
+		projectCatalog := filepath.Join(GinkgoT().TempDir(), "projects.json")
+		DeferCleanup(projects.UseFileForTest(projectCatalog))
+		_, err = projects.NewFile(projectCatalog).Create(GinkgoT().Context(), projects.Project{Name: "outside-home", Dir: repo})
+		Expect(err).NotTo(HaveOccurred())
+		homeCatalog, err := newGavelToolCatalog(rootCmd, home)
+		Expect(err).NotTo(HaveOccurred())
+		result, err := callTool(homeCatalog, "worktree_get", map[string]any{"id": repo})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fmt.Sprint(result)).To(ContainSubstring("main"))
+	})
+
+	It("runs a plain command in the cwd the call names", func() {
+		root := GinkgoT().TempDir()
+		dir := filepath.Join(root, "project")
+		Expect(os.Mkdir(dir, 0o755)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "Procfile"), []byte("probe-in-cwd: sleep 1\n"), 0o644)).To(Succeed())
+		rootCatalog, err := newGavelToolCatalog(rootCmd, root)
+		Expect(err).NotTo(HaveOccurred())
+		result, err := callTool(rootCatalog, "proc_list", map[string]any{toolCatalogWorkingDirFlag: dir})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fmt.Sprint(result)).To(ContainSubstring("probe-in-cwd"))
 	})
 
 	It("publishes every worktree and branch operation exactly once in the catalog, gavel mcp and /api/v1's OpenAPI", func() {

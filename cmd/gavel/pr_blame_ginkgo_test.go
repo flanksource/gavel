@@ -89,7 +89,7 @@ var _ = Describe("gavel pr blame", func() {
 
 	It("resolves PR references and combines GitHub identities with ownership without touching local edits", func() {
 		for _, args := range [][]string{nil, {"7"}, {"acme/widgets#7"}, {"https://github.com/acme/widgets/pull/7"}} {
-			value, err := runPRBlame(PRBlameOptions{Args: args, Limit: 5, HistoryLimit: 100})
+			value, err := runPRBlame(GinkgoT().Context(), PRBlameOptions{Args: args, Limit: 5, HistoryLimit: 100})
 			Expect(err).NotTo(HaveOccurred())
 			result := value.(*blame.Recommendations)
 			Expect(result.Reviewers).To(HaveLen(2))
@@ -111,11 +111,11 @@ var _ = Describe("gavel pr blame", func() {
 	})
 
 	It("applies explicit exclusions and reports how many candidates the limit omits", func() {
-		value, err := runPRBlame(PRBlameOptions{Args: []string{"7"}, Limit: 1, HistoryLimit: 100})
+		value, err := runPRBlame(GinkgoT().Context(), PRBlameOptions{Args: []string{"7"}, Limit: 1, HistoryLimit: 100})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(value.(*blame.Recommendations).TotalReviewers).To(Equal(2))
 		Expect(value.(*blame.Recommendations).Reviewers).To(HaveLen(1))
-		value, err = runPRBlame(PRBlameOptions{Args: []string{"7"}, Limit: 5, HistoryLimit: 100, Exclude: []string{"alice"}})
+		value, err = runPRBlame(GinkgoT().Context(), PRBlameOptions{Args: []string{"7"}, Limit: 5, HistoryLimit: 100, Exclude: []string{"alice"}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(value.(*blame.Recommendations).Reviewers).To(HaveLen(1))
 		Expect(value.(*blame.Recommendations).Reviewers[0].Login).To(Equal("@bob"))
@@ -123,7 +123,7 @@ var _ = Describe("gavel pr blame", func() {
 
 	It("fails on identity API errors instead of returning incomplete recommendations", func() {
 		authorStatus = http.StatusForbidden
-		_, err := runPRBlame(PRBlameOptions{Args: []string{"7"}, Limit: 5, HistoryLimit: 100})
+		_, err := runPRBlame(GinkgoT().Context(), PRBlameOptions{Args: []string{"7"}, Limit: 5, HistoryLimit: 100})
 		Expect(err).To(MatchError(ContainSubstring("403")))
 	})
 
@@ -133,14 +133,14 @@ var _ = Describe("gavel pr blame", func() {
 			{Limit: 5, HistoryLimit: 100, Args: []string{"https://github.com/acme/widgets/actions/runs/1"}},
 			{Limit: 5, HistoryLimit: 100, Since: "invalid-date"},
 		} {
-			_, err := runPRBlame(opts)
+			_, err := runPRBlame(GinkgoT().Context(), opts)
 			Expect(err).To(HaveOccurred())
 		}
 		Expect(requests).To(BeEmpty())
 	})
 
 	It("passes the since cutoff to GitHub analysis without filtering out CODEOWNERS", func() {
-		value, err := runPRBlame(PRBlameOptions{Args: []string{"7"}, Limit: 5, HistoryLimit: 100, Since: "2100-01-01"})
+		value, err := runPRBlame(GinkgoT().Context(), PRBlameOptions{Args: []string{"7"}, Limit: 5, HistoryLimit: 100, Since: "2100-01-01"})
 		Expect(err).NotTo(HaveOccurred())
 		result := value.(*blame.Recommendations)
 		Expect(result.Reviewers).To(HaveLen(1))
@@ -153,7 +153,7 @@ var _ = Describe("gavel pr blame", func() {
 
 	It("refuses a repository that does not match any local remote", func() {
 		git("remote", "set-url", "origin", "https://github.com/acme/other.git")
-		_, err := runPRBlame(PRBlameOptions{Repo: "acme/widgets", Args: []string{"7"}, Limit: 5, HistoryLimit: 100})
+		_, err := runPRBlame(GinkgoT().Context(), PRBlameOptions{Repo: "acme/widgets", Args: []string{"7"}, Limit: 5, HistoryLimit: 100})
 		Expect(err).To(MatchError(ContainSubstring("no git remote points at")))
 		Expect(requests).To(Equal([]string{"/graphql"}))
 	})

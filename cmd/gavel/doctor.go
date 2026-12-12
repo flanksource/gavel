@@ -31,7 +31,7 @@ func init() {
 func runDoctor(ctx context.Context, opts DoctorOptions) (any, error) {
 	workDir := opts.WorkDir
 	if workDir == "" {
-		wd, err := processWorkingDir()
+		wd, err := getWorkingDir(ctx)
 		if err != nil {
 			return nil, err
 		}

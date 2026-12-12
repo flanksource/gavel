@@ -71,15 +71,15 @@ func init() {
 }
 
 func runPRCreate(cmd *cobra.Command, args []string) error {
-	base, err := prcreate.ResolveBase(".", prCreateBase)
-	if err != nil {
-		return err
-	}
-	workDir, err := processWorkingDir()
+	workDir, err := getWorkingDir(cmd.Context())
 	if err != nil {
 		return fmt.Errorf("resolve working directory: %w", err)
 	}
 	repoRoot, err := gitRepoRoot(workDir)
+	if err != nil {
+		return err
+	}
+	base, err := prcreate.ResolveBase(workDir, prCreateBase)
 	if err != nil {
 		return err
 	}

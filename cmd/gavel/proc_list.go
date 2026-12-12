@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/gavel/procfile"
@@ -16,11 +18,11 @@ with each process's current status.`)
 }
 
 func init() {
-	clicky.AddNamedCommand("list", procCmd, ProcListOptions{}, runProcList)
+	clicky.AddNamedCommandWithContext("list", procCmd, ProcListOptions{}, runProcList)
 }
 
-func runProcList(opts ProcListOptions) (any, error) {
-	workDir, err := processWorkingDir()
+func runProcList(ctx context.Context, opts ProcListOptions) (any, error) {
+	workDir, err := getWorkingDir(ctx)
 	if err != nil {
 		return nil, err
 	}

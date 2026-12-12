@@ -53,7 +53,7 @@ func runFixturesVerifyReport(cmd *cobra.Command, _ []string) error {
 	if strings.TrimSpace(string(document)) == "" {
 		return fmt.Errorf("no fixture document on stdin")
 	}
-	cwd, err := processWorkingDir()
+	cwd, err := getWorkingDir(cmd.Context())
 	if err != nil {
 		return fmt.Errorf("failed to get working directory: %w", err)
 	}

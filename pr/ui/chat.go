@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 
 	captools "github.com/flanksource/captain/pkg/ai/tools"
@@ -57,14 +58,31 @@ func ChatToolStrategies() []api.PermissionStrategy {
 	return []api.PermissionStrategy{api.HTTPVerbStrategy{}, api.MCPHintStrategy{}}
 }
 
+// AgentRunCommands are anchored regexps over the space-joined command path of
+// every operation that starts an AI agent run. No tool surface offers them: a
+// tool call that starts another agent escapes the calling run's budget and
+// approvals. `gavel mcp`, the host catalog and the entity chat all exclude them.
+func AgentRunCommands() []string {
+	return []string{"^prompt run$", "^todo (run|triage|merge|plan)$"}
+}
+
+var agentRunCommands = regexp.MustCompile(strings.Join(AgentRunCommands(), "|"))
+
+// StartsAgentRun reports whether command (a space-joined command path) starts
+// an AI agent run.
+func StartsAgentRun(command string) bool {
+	return agentRunCommands.MatchString(command)
+}
+
 // newEntityChatTools derives tools from the entity operations of root alone:
-// every generated operation is a tool, and no plain CLI command is.
+// every generated operation that starts no agent run is a tool, and no plain
+// CLI command is.
 func newEntityChatTools(root *cobra.Command) (*clickyaichat.CobraToolProvider, error) {
 	provider, err := clickyaichat.NewCobraToolProvider(clickyaichat.CobraToolProviderOptions{
 		Root:       root,
 		Strategies: ChatToolStrategies(),
 		Filter: func(info captools.ToolInfo) bool {
-			return IsEntityOperation(info.Operation)
+			return IsEntityOperation(info.Operation) && !StartsAgentRun(info.Operation.Name)
 		},
 	})
 	if err != nil {
