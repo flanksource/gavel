@@ -138,7 +138,7 @@ var _ = Describe("RunHook", func() {
 	})
 
 	It("lets an offload push through a push config that requires a kind", func() {
-		code, out := run(HookPreReceive, zero+" "+sha+" "+remote.OffloadRefPrefix+"run-1\n", server, `gavel.env={"A":"1"}`)
+		code, out := run(HookPreReceive, zero+" "+sha+" "+remote.OffloadRefPrefix+"run-1\n", server)
 		Expect(code).To(BeZero(), out)
 	})
 

@@ -6,6 +6,7 @@ import (
 	"text/template"
 
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/verify"
 )
 
@@ -46,21 +47,21 @@ func planPush(plan pushPlan) ([]pushStep, error) {
 		return []pushStep{{Kind: "cmd", Label: "ssh.cmd: " + ssh.Cmd, Args: []string{"bash", "-c", ssh.Cmd}}}, nil
 	}
 	steps := make([]pushStep, 0, len(plan.Push.Kinds))
-	for _, job := range plan.Push.Jobs() {
-		label, source, tmpl := "ssh."+job.Kind, verify.GavelConfigFileName+" ssh."+job.Kind, map[string]string{remote.KindTest: ssh.Test, remote.KindLint: ssh.Lint}[job.Kind]
+	for _, j := range plan.Push.Jobs() {
+		label, source, tmpl := "ssh."+j.Kind, verify.GavelConfigFileName+" ssh."+j.Kind, map[string]string{job.KindTest: ssh.Test, job.KindLint: ssh.Lint}[j.Kind]
 		if plan.Server != nil {
-			label, source, tmpl = job.Kind, "push config kind "+job.Kind, plan.Server.Kinds[job.Kind]
+			label, source, tmpl = j.Kind, "push config kind "+j.Kind, plan.Server.Kinds[j.Kind]
 		}
 		if tmpl == "" {
-			args := append([]string{plan.GavelPath, job.Kind, "--work-dir", plan.Dir, "--no-progress"}, selectorArgs(job)...)
-			steps = append(steps, pushStep{Kind: job.Kind, Label: "gavel " + job.Kind, Args: append(args, job.Paths...), Native: true})
+			args := append([]string{plan.GavelPath, j.Kind, "--work-dir", plan.Dir, "--no-progress"}, job.SelectorArgs(j)...)
+			steps = append(steps, pushStep{Kind: j.Kind, Label: "gavel " + j.Kind, Args: append(args, j.Paths...), Native: true})
 			continue
 		}
-		command, err := renderPushCommand(source, tmpl, pushTemplateData(job, plan.Dir, plan.Environment))
+		command, err := renderPushCommand(source, tmpl, pushTemplateData(j, plan.Dir, plan.Environment))
 		if err != nil {
 			return nil, err
 		}
-		steps = append(steps, pushStep{Kind: job.Kind, Label: label + ": " + command, Args: []string{"bash", "-c", command}})
+		steps = append(steps, pushStep{Kind: j.Kind, Label: label + ": " + command, Args: []string{"bash", "-c", command}})
 	}
 	return steps, nil
 }
@@ -83,16 +84,16 @@ type PushTemplateData struct {
 	Timeout string
 }
 
-func pushTemplateData(job remote.Job, dir, environment string) PushTemplateData {
-	paths := make([]string, len(job.Paths))
-	for i, path := range job.Paths {
+func pushTemplateData(j job.Job, dir, environment string) PushTemplateData {
+	paths := make([]string, len(j.Paths))
+	for i, path := range j.Paths {
 		paths[i] = shellQuote(path)
 	}
 	list := func(values []string) string { return shellQuote(strings.Join(values, ",")) }
 	return PushTemplateData{
-		Dir: shellQuote(dir), Kind: shellQuote(job.Kind), Environment: shellQuote(environment),
-		Frameworks: list(job.Frameworks), Linters: list(job.Linters), Tags: list(job.Tags), ChangedFiles: list(job.ChangedFiles),
-		Paths: strings.Join(paths, " "), Focus: shellQuote(job.Focus), Timeout: shellQuote(job.Timeout),
+		Dir: shellQuote(dir), Kind: shellQuote(j.Kind), Environment: shellQuote(environment),
+		Frameworks: list(j.Frameworks), Linters: list(j.Linters), Tags: list(j.Tags), ChangedFiles: list(j.ChangedFiles),
+		Paths: strings.Join(paths, " "), Focus: shellQuote(j.Focus), Timeout: shellQuote(j.Timeout),
 	}
 }
 

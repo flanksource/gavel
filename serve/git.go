@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/gliderlabs/ssh"
@@ -70,7 +71,13 @@ func prepareReceiveRepo(repoPath, repoDir string, hook HookOptions) (string, err
 	return bareRepo, nil
 }
 
+// bareRepoInit serializes ensureBareRepo: concurrent first pushes to one
+// repository would otherwise race two `git init --bare` on the same path.
+var bareRepoInit sync.Mutex
+
 func ensureBareRepo(path string) error {
+	bareRepoInit.Lock()
+	defer bareRepoInit.Unlock()
 	if _, err := os.Stat(filepath.Join(path, "HEAD")); err == nil {
 		return nil // already initialized
 	}
@@ -80,6 +87,8 @@ func ensureBareRepo(path string) error {
 		return err
 	}
 
-	cmd := exec.Command("git", "init", "--bare", path)
-	return cmd.Run()
+	if out, err := exec.Command("git", "init", "--bare", path).CombinedOutput(); err != nil {
+		return fmt.Errorf("git init --bare %s: %w: %s", path, err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
