@@ -66,7 +66,7 @@ func (s *Server) receiveAuthorized(sess ssh.Session, repoPath string) int {
 		fmt.Fprintln(sess.Stderr(), "repository not found or access denied")
 		return 1
 	}
-	if err := ensureBareRepo(target.BareDir); err != nil {
+	if err := ensureBareRepo(filepath.Dir(target.BareDir), filepath.Base(target.BareDir)); err != nil {
 		fmt.Fprintf(sess.Stderr(), "failed to init repo: %v\n", err)
 		return 1
 	}
