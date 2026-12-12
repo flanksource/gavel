@@ -38,6 +38,9 @@ Subcommands:
   create   Cherry-pick a commit into a fresh worktree and open a PR (AI title/body/branch)
   list     List PRs, optionally with CI status or a live browser dashboard (--ui)
   close    Close a PR without merging it (replaces gh pr close)
+  reopen   Reopen a closed PR (replaces gh pr reopen)
+  merge    Merge a PR now, or enable auto-merge with --auto (replaces gh pr merge)
+  logs     Save failed, timed out and cancelled job logs to files and print their tails
   resolve  Resolve an addressed review thread on an explicit PR
   search   Search the PR index the dashboard poller persisted (read-only, offline)
 
@@ -50,6 +53,10 @@ Examples:
   gavel pr create <SHA>           # open a PR from one commit
   gavel pr list --ui              # live PR dashboard
   gavel pr close 123              # close PR #123 without merging
+  gavel pr reopen 123             # reopen closed PR #123
+  gavel pr merge 123 --head-sha HEAD          # rebase-merge PR #123 if its head is the local HEAD
+  gavel pr merge 123 --auto --method squash   # squash-merge PR #123 once checks pass
+  gavel pr logs 123               # write failed job logs to .gavel/pr-logs/123/
   gavel pr resolve 123 --thread PRRT_example # resolve an addressed review thread
   gavel pr search parser panic    # find indexed PRs by title words`,
 }

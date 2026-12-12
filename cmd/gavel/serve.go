@@ -99,8 +99,19 @@ A job may write one JSON object (at most 32KiB) to $GAVEL_RESULT_FILE; it is
 the line's "detail".
 
 The same server is the runner for .gavel.yaml remote rules: gavel test and
-gavel lint push a snapshot commit to refs/gavel/offload/<id> and run it here
-through the gavel-run command. Those refs never trigger the push pipeline.
+gavel lint push a snapshot commit to refs/gavel/offload/<id> in the bare repo
+of the client's git origin and run it here through gavel __run-job over the
+gavel-exec session, which runs only allowlisted gavel subcommands. Those refs
+never trigger the push pipeline. The server keeps the code in workspaces
+under ~/.gavel/work, managed by the gavel __workspace subcommand:
+
+  workspaces/<owner>/<repo>/<name>/src   one per origin and branch; gavel remote
+                                         sync, exec and fixture steps use it
+  jobs/<owner>/<repo>/<id>/src           one worktree per offload job, removed
+                                         when the job ends
+
+A daily sweep removes job worktrees left behind for 48 hours and workspaces
+unused for 14 days, never one a running gavel-exec command holds.
 
 Because pushed code runs here, the server only accepts the keys listed in
 --authorized-keys (add one with gavel ssh authorize <pubkey-file>), and

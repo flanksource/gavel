@@ -30,7 +30,7 @@ func (p *Provider) ListOrg(ctx context.Context, filters todos.DiscoveryFilters, 
 		providers = append(providers, provider)
 		ids = append(ids, workspaces[index].ID)
 	}
-	issues, err := p.repository.ListWorkspaceIssues(ctx, ids)
+	issues, err := p.repository.ListWorkspaceIssues(ctx, native.IssueSelection{WorkspaceIDs: ids, UpdatedSince: filters.UpdatedSince})
 	if err != nil {
 		return nil, err
 	}

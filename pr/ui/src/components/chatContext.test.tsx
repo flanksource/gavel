@@ -145,6 +145,14 @@ describe('chatContextCacheResources', () => {
     expect([item.id, item.label]).toEqual([id, label]);
   });
 
+  it.each([
+    ['a ref naming its issue', 'clicky-ui#15', { status: 'open', ref: 'clicky-ui#15' }],
+    ['a ref that is only the TODO id', '9c14bdd3-d85d-484e-bcf6-d928e7788bf1', { status: 'open' }],
+  ])('describes a TODO by its status, and by %s only when it adds something', (_name, ref, fields) => {
+    const row = { id: '9c14bdd3-d85d-484e-bcf6-d928e7788bf1', shortId: '9c14bdd3', ref, title: 'Fix palette', status: 'open' };
+    expect(todo.item(row as never).fields).toEqual(fields);
+  });
+
   it('keeps the comments table out, since its list needs a scope', () => {
     expect([todo.browse, project.browse, comments.browse]).toEqual([undefined, undefined, false]);
   });

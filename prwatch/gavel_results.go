@@ -30,12 +30,17 @@ const maxDetailItems = 5
 // renderers `gavel test` / `gavel lint` use — parsers.Test.Pretty and
 // linters.SummaryView in the terminal, TestNode / LintView in the dashboard.
 type GavelResultsSummary struct {
-	StickyID         string        `json:"stickyId,omitempty"`
-	RunID            int64         `json:"-"`
-	CommentID        int64         `json:"-"`
-	ArtifactID       int64         `json:"artifactId"`
-	ArtifactURL      string        `json:"artifactUrl"`
-	Outdated         bool          `json:"outdated,omitempty"` // the run is not one of the PR head's
+	StickyID    string `json:"stickyId,omitempty"`
+	RunID       int64  `json:"-"`
+	CommentID   int64  `json:"-"`
+	ArtifactID  int64  `json:"artifactId"`
+	ArtifactURL string `json:"artifactUrl"`
+	// RunURL is the workflow run that uploaded the artifact.
+	RunURL   string `json:"runUrl,omitempty"`
+	Outdated bool   `json:"outdated,omitempty"` // the run is not one of the PR head's
+	// FinishedAt is when that run's gavel finished (or started, when it
+	// recorded no end); nil when the artifact carries no run times.
+	FinishedAt       *time.Time    `json:"finishedAt,omitempty"`
 	TestsPassed      int           `json:"testsPassed"`
 	TestsFailed      int           `json:"testsFailed"`
 	TestsTimedOut    int           `json:"testsTimedOut,omitempty"` // subset of TestsFailed
@@ -49,6 +54,9 @@ type GavelResultsSummary struct {
 	ExitCode         *int          `json:"exitCode,omitempty"`
 	LogTail          string        `json:"logTail,omitempty"`
 	Duration         time.Duration `json:"duration,omitempty"`
+	// LintDuration totals the time of every linter that ran; linters run
+	// concurrently, so like Duration it is work time, not wall time.
+	LintDuration time.Duration `json:"lintDuration,omitempty"`
 
 	// Failures holds up to maxDetailItems failing leaf tests, with their
 	// stdout/stderr truncated to the compact-report budget.
@@ -81,6 +89,9 @@ func ComputeGavelSummary(jsonBytes []byte, artifact github.GavelArtifact) *Gavel
 		summary.Error = fmt.Sprintf("parse artifact: %v", err)
 		return summary
 	}
+	if finished := data.FinishedAt(); !finished.IsZero() {
+		summary.FinishedAt = &finished
+	}
 	if data.IsCrash() {
 		summary.Error = data.Error
 		summary.ExitCode = data.ExitCodeValue()
@@ -105,8 +116,18 @@ func ComputeGavelSummary(jsonBytes []byte, artifact github.GavelArtifact) *Gavel
 func newGavelSummary(artifact github.GavelArtifact) *GavelResultsSummary {
 	return &GavelResultsSummary{
 		StickyID: artifact.StickyID, RunID: artifact.RunID, CommentID: artifact.CommentID,
-		ArtifactID: artifact.ArtifactID, ArtifactURL: artifact.ArtifactURL,
+		ArtifactID: artifact.ArtifactID, ArtifactURL: artifact.ArtifactURL, RunURL: artifactRunURL(artifact.ArtifactURL),
 	}
+}
+
+// artifactRunURL is the workflow run page an artifact URL
+// (…/actions/runs/<run>/artifacts/<id>) belongs to; "" when it has no such suffix.
+func artifactRunURL(artifactURL string) string {
+	run, _, found := strings.Cut(artifactURL, "/artifacts/")
+	if !found {
+		return ""
+	}
+	return run
 }
 
 // appendLintSummary counts every violation but keeps only the linters worth
@@ -120,6 +141,7 @@ func appendLintSummary(data report.ResultFile, summary *GavelResultsSummary) {
 		}
 		summary.LintLinters++
 		summary.LintViolations += len(result.Violations)
+		summary.LintDuration += result.Duration
 		if len(result.Violations) == 0 && result.Error == "" {
 			continue
 		}
@@ -209,6 +231,7 @@ func aggregateGavelSummary(aggregate, shard *GavelResultsSummary) {
 	aggregate.LintLinters += shard.LintLinters
 	aggregate.BenchRegressions += shard.BenchRegressions
 	aggregate.Duration += shard.Duration
+	aggregate.LintDuration += shard.LintDuration
 	aggregate.HasBench = aggregate.HasBench || shard.HasBench
 	for _, failure := range shard.Failures {
 		if len(aggregate.Failures) < maxDetailItems {

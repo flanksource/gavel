@@ -153,6 +153,27 @@ describe('source actions', () => {
   });
 });
 
+describe('fixture step icons', () => {
+  it.each([
+    ['exec', { pending: true }],
+    ['query', { running: true }],
+    ['playwright', { passed: true }],
+    ['form', { waiting: true, running: true }],
+    ['facet', { passed: true }],
+    ['telltale', { failed: true }],
+  ])('shows the %s icon in the execution tree and detail badge', (kind, state) => {
+    const { container } = renderNode({ name: 'step', framework: 'fixture', detail: { step: { id: 'step', kind } }, ...state });
+
+    expect(screen.getAllByRole('img', { name: kind })).toHaveLength(2);
+    expect(within(container.querySelector('[data-framework-badge]')!).getByRole('img', { name: kind })).toBeTruthy();
+  });
+
+  it('keeps the fixture mark for a step with an unrecognized kind', () => {
+    renderNode({ name: 'step', framework: 'fixture', detail: { step: { id: 'step', kind: 'constructor' } } });
+    expect(screen.getAllByRole('img', { name: 'Markdown fixture' })).toHaveLength(2);
+  });
+});
+
 describe('retry from here', () => {
   const stepNode: Test = {
     name: 'stage', framework: 'fixture', file: '/repo/purge.fixture.yaml', work_dir: '/repo', failed: true,
