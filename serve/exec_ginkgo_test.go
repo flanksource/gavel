@@ -22,8 +22,9 @@ import (
 // one request variable and the server's work root, echoes its stdin and
 // exits with $EXIT_CODE. As __run-job it starts a grandchild in its own
 // process group, records both pids in ./pids and, like the real one, stops
-// that group on SIGTERM.
-const execGavel = `#!/bin/sh
+// that group on SIGTERM. It runs under bash: dash, Linux's sh, turns job
+// control off without a terminal and rejects `kill -- -pgid`.
+const execGavel = `#!/usr/bin/env bash
 if [ "$1" = "__run-job" ]; then
   set -m
   sleep 300 &

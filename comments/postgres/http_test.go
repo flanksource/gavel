@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"time"
 
 	captaincli "github.com/flanksource/captain/pkg/cli"
 	framework "github.com/flanksource/clicky"
@@ -289,6 +290,11 @@ var _ = Describe("agent delivery over HTTP", func() {
 		Expect(bridge.End("managed-1")).To(Succeed())
 		var sessions []comments.AgentSession
 		Expect(call(http.MethodGet, "/api/v1/comments/agent-sessions?scope="+url.QueryEscape(scope), nil, &sessions)).To(Equal(http.StatusOK))
+		Expect(sessions).To(HaveLen(2))
+		// The ended managed session keeps when it started and was last delivered to.
+		managed := &sessions[1]
+		Expect([]bool{managed.StartedAt.IsZero(), managed.LastUsedAt.Before(managed.StartedAt)}).To(Equal([]bool{false, false}))
+		managed.StartedAt, managed.LastUsedAt = time.Time{}, time.Time{}
 		Expect(sessions).To(Equal([]comments.AgentSession{
 			{ID: "live-1", Source: "claude", Title: "review-pass", Model: "claude-opus", CWD: dir},
 			{ID: "managed-1", Title: "Log the retry", CWD: dir, Status: "ended", Managed: true, Resumable: true},

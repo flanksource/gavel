@@ -252,7 +252,7 @@ describe('dashboard comments', () => {
 
   it('sends a managed run without a preview', async () => {
     const operations = vi.fn();
-    vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
+    vi.stubGlobal('fetch', (input: string) => {
       const url = new URL(input, 'http://localhost');
       if (url.pathname.endsWith('/capabilities')) return Response.json({ actions: [] });
       if (url.pathname.endsWith('/agent-sessions')) return Response.json([]);
