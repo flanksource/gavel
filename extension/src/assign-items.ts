@@ -3,8 +3,6 @@ import { commentAgentAssignmentItems, type CommentAgentAssignmentOptions } from 
 import type { AgentSessionRuntime } from "../contracts/agent-session-store";
 import { GAVEL_COMMENT_CONFIG } from "./useGavelComments";
 
-export { orderedCommentAgentSessions as orderedSessions, commentAgentSessionLabel as sessionLabel } from "@flanksource/clicky-ui/comments/gavel";
-
 /** The open thread roots of a page: the threads gavel will still hand off. */
 export function openRoots(comments: Comment[]): Comment[] {
   return comments.filter(comment => !comment.parentId && isUnresolved(GAVEL_COMMENT_CONFIG, comment.status));

@@ -34,6 +34,10 @@ function card(overrides: Partial<EnableCardProps> = {}): EnableCardProps {
 const withTarget = (value: EnableCardProps["target"]["value"]): Partial<EnableCardProps> => ({ target: { value, onChange: vi.fn() } });
 const nameField = () => screen.getByLabelText<HTMLInputElement>(/New session name/);
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+const sessionPicker = (name = "Switch session") => button(name);
+const sessionPage = () => screen.getByRole("region", { name: "Existing sessions" });
+const sessionList = () => within(within(sessionPage()).getByRole("list", { name: "Available sessions" }));
+const sessionSearch = () => within(sessionPage()).getByRole("searchbox", { name: "Search sessions" });
 const ROUTES_NAME = "Comments from this site go to";
 const routes = () => screen.getByRole("group", { name: ROUTES_NAME });
 const route = (name: string) => within(routes()).getByRole<HTMLInputElement>("radio", { name });
@@ -168,7 +172,7 @@ describe("EnableCard selected session", () => {
     expect(screen.getByText("example-model")).toBeTruthy();
     expect(screen.getByText("running")).toBeTruthy();
     expect(button("New session")).toBeTruthy();
-    expect(button("Switch")).toBeTruthy();
+    expect(sessionPicker()).toBeTruthy();
     expect(screen.queryByLabelText(/New session name/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
   });
@@ -184,29 +188,110 @@ describe("EnableCard selected session", () => {
     const pageRow = route("This site's agent").closest("[data-route]") as HTMLElement;
     expect(within(pageRow).getByText("Review changes")).toBeTruthy();
     expect(screen.getAllByText("Fix layout")).toHaveLength(1);
-    expect(button("Switch")).toBeTruthy();
+    expect(sessionPicker()).toBeTruthy();
   });
 
   it("switches to another running session without offering the current one", async () => {
     const props = card({ sessions: { page: REVIEW.id, items: [REVIEW, LAYOUT], state: "ready" } });
     render(<EnableCard {...props} />);
-    fireEvent.click(button("Switch"));
-    expect(screen.getByRole("menu", { name: "Switch session" })).toBeTruthy();
-    expect(screen.queryByRole("menuitem", { name: /Review changes/ })).toBeNull();
-    fireEvent.click(screen.getByRole("menuitem", { name: /Fix layout/ }));
+    fireEvent.click(sessionPicker());
+    expect(within(sessionPage()).getByRole("heading", { name: "Existing sessions" })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: ROUTES_NAME })).toBeNull();
+    expect(sessionList().queryByRole("button", { name: /Review changes/ })).toBeNull();
+    fireEvent.click(sessionList().getByRole("button", { name: /Fix layout/ }));
     await waitFor(() => expect(props.onUse).toHaveBeenCalledWith({ target: "page", session: LAYOUT }));
+    expect(screen.getByRole("group", { name: ROUTES_NAME })).toBeTruthy();
+  });
+
+  it("filters alternate sessions as you type and switches with the keyboard", async () => {
+    const props = card({ sessions: { page: REVIEW.id, items: [REVIEW, LAYOUT, ENDED], state: "ready" } });
+    render(<EnableCard {...props} />);
+    fireEvent.click(sessionPicker());
+    const search = sessionSearch();
+    expect(document.activeElement).toBe(search);
+    fireEvent.change(search, { target: { value: "REVIEW" } });
+    expect(screen.getByText("No sessions match these filters.")).toBeTruthy();
+    fireEvent.change(search, { target: { value: " ReSuMeS " } });
+    const match = sessionList().getByRole("button", { name: "Ended work claude · resumes" });
+    expect(sessionList().getAllByRole("button")).toEqual([match]);
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(match);
+    fireEvent.click(match);
+    await waitFor(() => expect(props.onUse).toHaveBeenCalledWith({ target: "page", session: ENDED }));
+    expect(screen.queryByRole("region", { name: "Existing sessions" })).toBeNull();
+  });
+
+  it("returns to the new session draft with Back without saving a selection", () => {
+    const props = card();
+    render(<EnableCard {...props} />);
+    fireEvent.change(nameField(), { target: { value: "draft-session" } });
+    const opener = sessionPicker("Use an existing session");
+    fireEvent.click(opener);
+    expect(screen.queryByRole("textbox", { name: "New session name" })).toBeNull();
+    fireEvent.click(within(sessionPage()).getByRole("button", { name: "Back" }));
+    expect([nameField().value, document.activeElement]).toEqual(["draft-session", opener]);
+    expect(props.onUse).not.toHaveBeenCalled();
+  });
+
+  it("sorts existing sessions by last use and combines live, directory and model filters", async () => {
+    const dir = "/workspace/shop";
+    const model = "example-agent";
+    const older = { ...LAYOUT, cwd: dir, model, lastUsedAt: "2026-01-01T09:00:00Z", status: "not in cmux" };
+    const newer = { ...REVIEW, cwd: "/workspace/docs", model, lastUsedAt: "2026-01-02T09:00:00Z" };
+    const retired = "/workspace/retired";
+    const ended = { ...ENDED, cwd: retired, model, lastUsedAt: "2026-01-03T09:00:00Z" };
+    const unknown = { id: "session-unknown", title: "Unknown model", source: "codex", cwd: dir };
+    const props = card({ sessions: { items: [older, unknown, ended, newer], state: "ready" } });
+    render(<EnableCard {...props} />);
+    fireEvent.click(sessionPicker("Use an existing session"));
+    const optionTitles = () => sessionList().queryAllByRole("button").map(option => option.getAttribute("title")?.split("\n")[0]);
+    expect(optionTitles()).toEqual([ended.title, newer.title, older.title, unknown.title]);
+    expect(sessionList().getByRole("button", { name: /Fix layout.*Last used.*\/workspace\/shop/ })).toBeTruthy();
+
+    const filters = within(screen.getByRole("group", { name: "Session filters" }));
+    fireEvent.change(filters.getByLabelText("Sort by"), { target: { value: "oldest" } });
+    expect(optionTitles()).toEqual([older.title, newer.title, ended.title, unknown.title]);
+    fireEvent.click(filters.getByRole("checkbox", { name: "Live only" }));
+    const directory = filters.getByLabelText("Project directory");
+    fireEvent.change(directory, { target: { value: retired } });
+    expect(screen.getByText("No sessions match these filters.")).toBeTruthy();
+    fireEvent.change(directory, { target: { value: dir } });
+    expect(optionTitles()).toEqual([older.title, unknown.title]);
+    fireEvent.change(filters.getByLabelText("Model"), { target: { value: model } });
+    expect(optionTitles()).toEqual([older.title]);
+    const search = sessionSearch();
+    fireEvent.change(search, { target: { value: "unknown" } });
+    expect(screen.getByText("No sessions match these filters.")).toBeTruthy();
+    fireEvent.change(search, { target: { value: "shop" } });
+    fireEvent.click(sessionList().getByRole("button", { name: /Fix layout/ }));
+    await waitFor(() => expect(props.onUse).toHaveBeenCalledWith({ target: "page", session: older }));
+  });
+
+  it("shows the provider icon and age from session start independently of last use", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-02T12:00:00Z"));
+    try {
+      const session = { ...REVIEW, provider: "mistral", startedAt: "2026-01-02T09:00:00Z", lastUsedAt: "2026-01-02T11:00:00Z" };
+      render(<EnableCard {...card({ sessions: { items: [session, LAYOUT], state: "ready" } })} />);
+      fireEvent.click(sessionPicker("Use an existing session"));
+      const row = sessionList().getByRole("button", { name: /Review changes.*Last used 1h ago.*Started 3h ago/ });
+      expect(within(row).getByTitle("mistral").querySelector("svg")).toBeTruthy();
+      expect(sessionList().getByRole("button", { name: "Fix layout claude · idle" }).textContent).not.toContain("Started");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says when no other session is running", () => {
     render(<EnableCard {...card({ sessions: { page: REVIEW.id, items: [REVIEW], state: "ready" } })} />);
-    fireEvent.click(button("Switch"));
-    expect(screen.getByText("No active sessions.")).toBeTruthy();
+    fireEvent.click(sessionPicker());
+    expect(screen.getByText("No sessions available.")).toBeTruthy();
   });
 
   it("says while the active sessions are loading", () => {
     render(<EnableCard {...card({ sessions: { page: REVIEW.id, items: [], state: "loading" } })} />);
-    fireEvent.click(button("Switch"));
-    expect(screen.getByText("Loading active sessions…")).toBeTruthy();
+    fireEvent.click(sessionPicker());
+    expect(screen.getByText("Loading sessions…")).toBeTruthy();
   });
 
   it("starts a replacement from New session, keeps the old session until it starts, and cancels back", async () => {
@@ -293,18 +378,18 @@ describe("EnableCard new session form", () => {
   it.each(["page", "global"] as const)("uses a running session as the %s session", async target => {
     const props = card(withTarget(target));
     render(<EnableCard {...props} />);
-    fireEvent.click(button("use a running session"));
-    expect(screen.getByRole("menu", { name: "Use a running session" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("menuitem", { name: /Review changes/ }));
+    fireEvent.click(sessionPicker("Use an existing session"));
+    fireEvent.click(sessionList().getByRole("button", { name: /Review changes/ }));
     await waitFor(() => expect(props.onUse).toHaveBeenCalledWith({ target, session: REVIEW }));
   });
 
   it("shows a failure to use a running session inline", async () => {
     const onUse = vi.fn().mockRejectedValue(new Error("The page's settings could not be written"));
     render(<EnableCard {...card({ onUse })} />);
-    fireEvent.click(button("use a running session"));
-    fireEvent.click(screen.getByRole("menuitem", { name: /Review changes/ }));
-    expect((await screen.findByRole("alert")).textContent).toBe("The page's settings could not be written");
+    fireEvent.click(sessionPicker("Use an existing session"));
+    fireEvent.click(sessionList().getByRole("button", { name: /Review changes/ }));
+    expect((await within(sessionPage()).findByRole("alert")).textContent).toBe("The page's settings could not be written");
+    expect(sessionList().getByRole<HTMLButtonElement>("button", { name: /Review changes/ }).disabled).toBe(false);
   });
 });
 

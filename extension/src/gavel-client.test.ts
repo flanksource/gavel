@@ -10,7 +10,6 @@ import {
   listProjects,
   pageKey,
   pageTarget,
-  parseEvent,
   projectScope,
 } from "./gavel-client";
 import { fetchRuntimeCatalog } from "./runtime-catalog";
@@ -70,19 +69,38 @@ it("targets a page by its URL without the query, and describes the commented ele
   expect(targetUri.startsWith(`${scope}/`)).toBe(true);
 });
 
-it("lists a page's comments across pages of results and projects them with direct attachment URLs", async () => {
-  const row = (id: string) => ({ ...native({ id, attachments: [{ id: "a-1", name: "screenshot.png" }], content: { playground: { page: pageKey(page.url), anchor: "#hero", element: { source: "s", html: "<h1/>" } }, page } }), readVersion: 0, unread: true });
-  const first = Array.from({ length: 200 }, (_, index) => row(`c-${index}`));
-  const { calls, client } = fakeDashboard(json({ data: first, page: { total: 201, limit: 200, offset: 0 } }), json({ data: [row("c-200")], page: { total: 201, limit: 200, offset: 200 } }));
-  const comments = await client.list(page);
-  expect(comments).toHaveLength(201);
+/** One page of a cached listing: its rows, the exact total in Content-Range and the change feed's cursor. */
+const cachePage = (rows: unknown[], options: { total: number; cursor?: string | null }) => {
+  const headers = new Headers({ "Content-Type": "application/json", "Content-Range": `0-${Math.max(rows.length - 1, 0)}/${options.total}` });
+  if (options.cursor !== null) headers.set("X-Change-Cursor", options.cursor ?? "cursor-1");
+  return new Response(JSON.stringify(rows), { headers });
+};
+
+it("lists a page's comments from the cached listing across its pages, with the change cursor, and projects them with direct attachment URLs", async () => {
+  const row = (id: string) => ({ ...native({ id, attachments: [{ id: "a-1", name: "screenshot.png" }], content: { playground: { page: pageKey(page.url), anchor: "#hero", element: { source: "s", html: "<h1/>" } }, page } }), scopeUri: scope, targetUri, readVersion: 0, unread: true });
+  const first = Array.from({ length: 1000 }, (_, index) => row(`c-${index}`));
+  const { calls, client } = fakeDashboard(cachePage(first, { total: 1001, cursor: "cursor-7" }), cachePage([row("c-1000")], { total: 1001, cursor: "cursor-9" }));
+  const { comments, cursor } = await client.list(page);
+  expect(comments).toHaveLength(1001);
+  expect(cursor).toBe("cursor-7");
   expect(comments[0]?.element?.screenshot).toEqual({ status: "captured", filename: "screenshot.png", url: `${server}/api/v1/comments/c-0/attachments/a-1` });
+  expect(calls.map(call => call.url.pathname)).toEqual(["/api/cache-data/comments", "/api/cache-data/comments"]);
   expect(calls.map(call => Object.fromEntries(call.url.searchParams))).toEqual([
-    { scope, target: targetUri, limit: "200", offset: "0" },
-    { scope, target: targetUri, limit: "200", offset: "200" },
+    { scopeUri: `eq.${scope}`, targetUri: `eq.${targetUri}`, limit: "1000", offset: "0" },
+    { scopeUri: `eq.${scope}`, targetUri: `eq.${targetUri}`, limit: "1000", offset: "1000" },
   ]);
-  expect(calls[0]?.url.pathname).toBe("/api/v1/comments");
+  expect(calls[0]?.headers).toMatchObject({ accept: "application/json", prefer: "count=exact" });
   expect(calls[0]?.headers).not.toHaveProperty("x-gavel-comment-actor");
+});
+
+it("refuses a comments listing that sends no change cursor, since the live feed could not resume from it", async () => {
+  const { client } = fakeDashboard(cachePage([], { total: 0, cursor: null }));
+  await expect(client.list(page)).rejects.toThrow(/no change cursor/);
+});
+
+it("surfaces gavel's refusal of a listing with the cache endpoint", async () => {
+  const { client } = fakeDashboard(new Response("scope is required", { status: 403 }));
+  await expect(client.list(page)).rejects.toMatchObject({ status: 403, message: expect.stringContaining("/api/cache-data/comments") });
 });
 
 it("creates a human-review comment on the page target, carrying page, selector and element capture", async () => {
@@ -114,11 +132,12 @@ it("round-trips the framed anchor through the outer page's comment target", asyn
   const frameUrl = "https://example.com/iframe.html?id=git-gitpickers--docs";
   const anchor = 'iframe:{"frames":[{"selector":"#preview","url":"' + frameUrl + '"}],"anchor":"#repository"}';
   const element = { source: page.url, pageUrl: page.url, html: "<button>Repository</button>", locators: [{ kind: "css" as const, selector: "#repository" }] };
-  const { calls, client } = fakeDashboard(call => json(native(call.body as Partial<NativeComment>)), json({
-    data: [native({ content: { page, playground: { page: pageKey(page.url), anchor, element } } })],
-  }));
+  const { calls, client } = fakeDashboard(call => json(native(call.body as Partial<NativeComment>)), cachePage(
+    [native({ content: { page, playground: { page: pageKey(page.url), anchor, element } } })],
+    { total: 1 },
+  ));
   const created = await client.create({ page, comment: { id: "framed-comment", anchor, body: "Check this picker", createdAt: "2026-11-01T10:00:00Z", author: null }, selection: { anchor, label: "Repository", element } });
-  const [listed] = await client.list(page);
+  const [listed] = (await client.list(page)).comments;
   expect(calls[0]?.body).toMatchObject({ target: { uri: targetUri, selector: { anchor, locators: element.locators } }, content: { page, playground: { anchor, element } } });
   expect([created, listed]).toEqual([expect.objectContaining({ anchor, element }), expect.objectContaining({ anchor, element })]);
 });
@@ -308,13 +327,14 @@ it("reports a gavel host without comment agent settings with the endpoint", asyn
   expect(failure).toMatchObject({ status: 501, message: expect.stringContaining("/api/v1/comments/agent") });
 });
 
-it("addresses the project scope's event feed from a cursor and validates each event", () => {
+it.each([
+  { cursor: "cursor-6", search: { after: "cursor-6" } },
+  { cursor: "", search: {} },
+])("addresses the comments cache feed after the listing's cursor $cursor", ({ cursor, search }) => {
   const { client } = fakeDashboard();
-  const feed = new URL(client.eventsUrl(6));
-  expect(`${feed.origin}${feed.pathname}`).toBe(`${server}/api/v1/comments/events`);
-  expect(Object.fromEntries(feed.searchParams)).toEqual({ scope, after: "6" });
-  expect(parseEvent('{"sequence":7,"commentId":"c-1","kind":"create"}')).toEqual({ sequence: 7, commentId: "c-1", kind: "create" });
-  expect(() => parseEvent('{"sequence":"7","commentId":"c-1"}')).toThrow(/invalid event/);
+  const feed = new URL(client.eventsUrl(cursor));
+  expect(`${feed.origin}${feed.pathname}`).toBe(`${server}/api/cache-data/comments/changes`);
+  expect(Object.fromEntries(feed.searchParams)).toEqual(search);
 });
 
 /** A dashboard that never answers until the request is aborted, as a stalled gavel does. */
@@ -348,13 +368,15 @@ it("accepts the base64 payload of PNG data URLs", () => {
   expect(() => screenshotBase64("data:image/png;base64,????")).toThrow(/base64/);
 });
 
-it("lists the dashboard's projects by name", async () => {
+it("lists the dashboard's projects by name from the cached projects listing", async () => {
+  const urls: string[] = [];
   const fetcher: typeof fetch = async input => {
-    expect(String(input)).toBe(`${server}/api/projects`);
-    return json([{ name: "alpha", short: "a", dir: "/x", repos: [] }, { name: "my site", short: "ms", dir: "/y", repos: [] }]);
+    urls.push(String(input));
+    return cachePage([{ name: "alpha" }, { name: "my site" }], { total: 2, cursor: null });
   };
   expect(await listProjects({ server, fetch: fetcher })).toEqual(["alpha", "my site"]);
-  await expect(listProjects({ server, fetch: async () => json({ projects: [] }) })).rejects.toThrow(/project list/);
+  expect(urls).toEqual([`${server}/api/cache-data/projects?limit=1000&offset=0&select=name`]);
+  await expect(listProjects({ server, fetch: async () => cachePage([{ short: "a" }], { total: 1 }) })).rejects.toThrow(/project list/);
 });
 
 const models = [{ id: "claude-example", name: "Claude Example", provider: "anthropic" }];

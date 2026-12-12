@@ -496,8 +496,8 @@ describe("starting and choosing sessions", () => {
   it("uses a running session as the page's session without starting one", async () => {
     open({ site: { enabled: true } });
     await enabledSwitch();
-    fireEvent.click(await screen.findByRole("button", { name: "use a running session" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /Review changes/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Use an existing session" }));
+    fireEvent.click(await within(screen.getByRole("region", { name: "Existing sessions" })).findByRole("button", { name: /Review changes/ }));
     await waitFor(() => expect(writeSiteSettings).toHaveBeenLastCalledWith(7, { enabled: true, session: "s-1" }, { preserveSession: false }));
     expect(startSession).not.toHaveBeenCalled();
     await waitFor(() => expect(activations()).toHaveLength(1));
@@ -513,12 +513,17 @@ describe("starting and choosing sessions", () => {
     await waitFor(() => expect(writeSiteSettings).toHaveBeenLastCalledWith(7, { enabled: true, session: "s-new" }, { preserveSession: false }));
   });
 
-  it("switches the page's session to another running one", async () => {
-    agentSessions.mockResolvedValue([SESSION, { id: "s-2", source: "claude", title: "Fix layout", inCmux: true }]);
+  it("shows and filters by working directory when switching between sessions with the same title", async () => {
+    const alternate = { id: "s-2", source: "claude", title: "Fix layout", cwd: "/workspace/example/storefront", inCmux: true };
+    agentSessions.mockResolvedValue([SESSION, alternate, { ...alternate, id: "s-3", cwd: "/workspace/example/admin" }]);
     open({ site: { session: "s-1", enabled: true } });
     await enabledSwitch();
-    fireEvent.click(await screen.findByRole("button", { name: "Switch" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /Fix layout/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Switch session" }));
+    const sessions = within(screen.getByRole("region", { name: "Existing sessions" }));
+    const list = within(await sessions.findByRole("list", { name: "Available sessions" }));
+    expect(await list.findByText(`${alternate.cwd} · claude · running`)).toBeTruthy();
+    fireEvent.change(sessions.getByRole("searchbox", { name: "Search sessions" }), { target: { value: "storefront" } });
+    fireEvent.click(list.getByRole("button", { name: /^Fix layout/ }));
     await waitFor(() => expect(writeSiteSettings).toHaveBeenLastCalledWith(7, { enabled: true, session: "s-2" }, { preserveSession: false }));
   });
 
