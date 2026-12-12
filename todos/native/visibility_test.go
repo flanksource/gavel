@@ -148,3 +148,25 @@ func TestHostedTodoVisibility(t *testing.T) {
 		require.NoError(t, err)
 	})
 }
+
+// Sees must agree with the SQL visibility condition for issues read outside the database.
+func TestSeesMatchesIssueVisibility(t *testing.T) {
+	org, creator, member := uuid.New(), uuid.New(), uuid.New()
+	cases := []struct {
+		name       string
+		ctx        context.Context
+		visibility native.Visibility
+		want       bool
+	}{
+		{"the creator, a private issue", actingAs(t.Context(), org, creator, "org:member"), native.VisibilityPrivate, true},
+		{"another member, a private issue", actingAs(t.Context(), org, member, "org:member"), native.VisibilityPrivate, false},
+		{"an admin, another user's private issue", actingAs(t.Context(), org, member, "org:admin"), native.VisibilityPrivate, false},
+		{"another member, a public issue", actingAs(t.Context(), org, member, "org:member"), native.VisibilityPublic, true},
+		{"a system job with no user", tenant.WithScope(t.Context(), tenant.Scope{OrgID: org}), native.VisibilityPrivate, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assert.Equal(t, c.want, native.Sees(c.ctx)(string(c.visibility), creator.String()))
+		})
+	}
+}
