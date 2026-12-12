@@ -14,6 +14,8 @@ import (
 	"github.com/flanksource/gavel/baseline"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
+	"github.com/flanksource/gavel/remote/runner"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/verify"
@@ -34,16 +36,17 @@ type remoteOffload struct {
 	localLinters    []string // detected linters left to run locally
 	ctx             context.Context
 	ui              *testui.Server
-	pokes           chan struct{}
-	finished        chan struct{}
+	// runners resolves the jobs' runners (runner.RunJob).
+	runners  runner.JobResolver
+	pokes    chan struct{}
+	finished chan struct{}
 }
 
-// remoteJob is one `gavel-run` job: a runner's frameworks or its linters.
+// remoteJob is one job a runner runs (runner.RunJob): its frameworks or its
+// linters, with the runner's environment in job.Env.
 type remoteJob struct {
 	runner string
-	config verify.RemoteRunner
-	env    map[string]string // remote.RunOptions.Env
-	job    remote.Job
+	job    job.Job
 	task   clickytask.TypedTask[remoteJobResult]
 	view   testui.RemoteRunRef
 }
@@ -64,8 +67,8 @@ type offloadRequest struct {
 	Frameworks []string
 	Linters    []string
 	Changed    []string
-	TestJob    remote.Job
-	LintJob    remote.Job
+	TestJob    job.Job
+	LintJob    job.Job
 	// Failed is the --failed tests by framework, nil without --failed.
 	Failed map[parsers.Framework][]parsers.Test
 }
@@ -104,8 +107,8 @@ func planOffload(req offloadRequest) (*remoteOffload, error) {
 			return nil, err
 		}
 		if len(a.Frameworks) > 0 {
-			j := &remoteJob{runner: a.Runner, config: a.Config, env: env, job: req.TestJob}
-			j.job.Kind, j.job.Frameworks, j.job.ChangedFiles = remote.KindTest, a.Frameworks, req.Changed
+			j := &remoteJob{runner: a.Runner, job: req.TestJob}
+			j.job.Kind, j.job.Frameworks, j.job.ChangedFiles, j.job.Env = job.KindTest, a.Frameworks, req.Changed, env
 			ok, err := withFailedTests(&j.job, req.Failed)
 			if err != nil {
 				return nil, err
@@ -117,9 +120,9 @@ func planOffload(req offloadRequest) (*remoteOffload, error) {
 			}
 		}
 		if len(a.Linters) > 0 {
-			job := req.LintJob
-			job.Kind, job.Linters, job.ChangedFiles = remote.KindLint, a.Linters, req.Changed
-			o.jobs = append(o.jobs, &remoteJob{runner: a.Runner, config: a.Config, env: env, job: job})
+			lint := req.LintJob
+			lint.Kind, lint.Linters, lint.ChangedFiles, lint.Env = job.KindLint, a.Linters, req.Changed, env
+			o.jobs = append(o.jobs, &remoteJob{runner: a.Runner, job: lint})
 		}
 	}
 	o.localFrameworks = subtractNames(req.Frameworks, o.frameworks)
@@ -202,7 +205,7 @@ func (o *remoteOffload) start(ctx context.Context, ui *testui.Server) error {
 }
 
 func remoteTaskGroupName(kind string) string {
-	if kind == remote.KindLint {
+	if kind == job.KindLint {
 		return testui.LintTaskGroupName
 	}
 	return testui.TestTaskGroupName
@@ -232,7 +235,7 @@ func (o *remoteOffload) mergeFinal(m offloadMerge) error {
 		if res.exitCode > 0 {
 			exitCode = 1
 		}
-		if j.job.Kind == remote.KindTest {
+		if j.job.Kind == job.KindTest {
 			tests = append(tests, remoteTestTree(j.runner, res.snapshot.Tests))
 			continue
 		}

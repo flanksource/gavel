@@ -42,7 +42,7 @@ var _ = Describe("rendering", func() {
 	}
 
 	It("marks each step changed, unchanged or skipped, shows commands only for changes, and counts them", func() {
-		result := AddResult{Name: "builder", Runner: verify.RemoteRunner{URL: url}, Info: &built, Steps: mixed,
+		result := AddResult{Name: "builder", Runner: verify.RemoteRunner{SSH: &verify.SSHRunner{URL: url}}, Info: &built, Steps: mixed,
 			Binary: Binary{Source: SourceCheckout, Path: "/src/gavel/.bin/gavel_linux_amd64"}, ExampleRule: ExampleRule("builder")}
 		Expect(plain(result.Pretty())).To(Equal(`Added runner builder: ` + url + `
   gavel     v1.2.3 (commit bbb2222, built 2026-12-01T10:00:00Z), protocol 1
@@ -112,22 +112,27 @@ Offload to it from a repository's .gavel.yaml:
 
 	It("renders status as a table with a marker per runner", func() {
 		report := StatusReport{
-			{Name: "a", URL: url, Version: "v1.2.3", Commit: "bbb2222", Built: "2026-12-01T10:00:00Z", Protocol: 1, Platform: "linux/amd64", Match: MatchOK},
-			{Name: "b", URL: url, Version: "v1.2.2", Match: MatchVersion, Hint: "local v1.2.3: run gavel remote update b"},
-			{Name: "c", URL: url, Match: MatchProtocol},
-			{Name: "d", URL: url, Match: MatchNotAuthorized, Error: remote.ErrNotAuthorized.Error()},
-			{Name: "e", URL: url, Match: MatchUnreachable, Error: "connection refused"},
+			{Name: "a", Kind: "ssh", URL: url, Version: "v1.2.3", Commit: "bbb2222", Built: "2026-12-01T10:00:00Z", Protocol: 1, Platform: "linux/amd64", Match: MatchOK},
+			{Name: "b", Kind: "ssh", URL: url, Version: "v1.2.2", Match: MatchVersion, Hint: "local v1.2.3: run gavel remote update b"},
+			{Name: "c", Kind: "ssh", URL: url, Match: MatchProtocol},
+			{Name: "d", Kind: "ssh", URL: url, Match: MatchNotAuthorized, Error: remote.ErrNotAuthorized.Error()},
+			{Name: "e", Kind: "ssh", URL: url, Match: MatchUnreachable, Error: "connection refused"},
+			{Name: "f", Kind: "docker", State: StateRunning, Ref: "gavel-runner-f", Platform: "linux/arm64", Sync: "rsync"},
+			{Name: "g", Kind: "kubernetes", State: StateAbsent},
+			{Name: "h", Kind: "https", State: StateConfigured, URL: "https://ci.example/gavel"},
 		}
 		markers := make([]string, 0, len(report))
 		for _, row := range report {
 			markers = append(markers, plain(row.Row()["status"].(api.Text)))
 		}
-		Expect(markers).To(Equal([]string{"✓ match", "⚠️ version mismatch", "✗ protocol mismatch", "🔒 not authorized", "✗ unreachable"}))
+		Expect(markers).To(Equal([]string{"✓ match", "⚠️ version mismatch", "✗ protocol mismatch", "🔒 not authorized", "✗ unreachable",
+			"✓ running", "absent", "configured"}))
 		Expect(plain(report.Pretty())).To(And(
-			MatchRegexp(`Status +│Runner│Version│Commit +│Built +│Protocol│OS\/Arch`),
-			MatchRegexp(`│✓ match +│a +│v1.2.3 │bbb2222│2026-12-01T10:00:00Z│1 +│linux\/amd64│`),
+			MatchRegexp(`Status +│Runner│Kind +│Version│Commit +│Built +│Protocol│OS\/Arch +│Sync`),
+			MatchRegexp(`│✓ match +│a +│ssh +│v1.2.3 │bbb2222│2026-12-01T10:00:00Z│1 +│linux\/amd64│`),
+			MatchRegexp(`│✓ running +│f +│docker +│ +│ +│ +│ +│linux\/arm64│rsync│`),
 			HaveSuffix("\na "+url+"\nb "+url+": local v1.2.3: run gavel remote update b\nc "+url+
-				"\nd "+url+": "+remote.ErrNotAuthorized.Error()+"\ne "+url+": connection refused"),
+				"\nd "+url+": "+remote.ErrNotAuthorized.Error()+"\ne "+url+": connection refused\nf gavel-runner-f\nh https://ci.example/gavel"),
 		))
 	})
 })

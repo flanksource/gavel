@@ -1,4 +1,4 @@
-package target
+package runner
 
 import (
 	"bytes"
@@ -11,18 +11,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flanksource/gavel/remote/targetapi"
+	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/verify"
 )
 
-// dockerDriver runs a target as a docker or podman container whose
+// dockerDriver runs a runner as a docker or podman container whose
 // entrypoint is replaced with `sleep infinity`, so any image works.
 type dockerDriver struct {
 	name, binary, spec string
-	cfg                verify.DockerTarget
+	cfg                verify.DockerRunner
 }
 
-func newDocker(name string, cfg verify.DockerTarget, spec string) *dockerDriver {
+func newDocker(name string, cfg verify.DockerRunner, spec string) *dockerDriver {
 	binary := cfg.Binary
 	if binary == "" {
 		binary = "docker"
@@ -30,10 +30,10 @@ func newDocker(name string, cfg verify.DockerTarget, spec string) *dockerDriver 
 	return &dockerDriver{name: name, binary: binary, spec: spec, cfg: cfg}
 }
 
-// dockerRunArgs are the `run` arguments that start the target's container.
-func dockerRunArgs(name string, cfg verify.DockerTarget, spec string) []string {
+// dockerRunArgs are the `run` arguments that start the runner's container.
+func dockerRunArgs(name string, cfg verify.DockerRunner, spec string) []string {
 	args := []string{"run", "-d", "--name", ResourceName(name),
-		"--label", LabelTarget + "=" + name, "--label", LabelSpec + "=" + spec}
+		"--label", LabelRunner + "=" + name, "--label", LabelSpec + "=" + spec}
 	if cfg.Network != "" {
 		args = append(args, "--network", cfg.Network)
 	}
@@ -45,7 +45,7 @@ func dockerRunArgs(name string, cfg verify.DockerTarget, spec string) []string {
 
 // dockerExecArgs are the `exec` arguments that run req in container, its env
 // read from envFile ("" for none) so no value appears in the argv.
-func dockerExecArgs(container string, req targetapi.ExecRequest, envFile string) []string {
+func dockerExecArgs(container string, req runnerapi.ExecRequest, envFile string) []string {
 	args := []string{"exec", "-i"}
 	if req.TTY {
 		args = append(args, "-t")
@@ -74,7 +74,7 @@ func writeEnvFile(env map[string]string) (string, func(), error) {
 		}
 		content.WriteString(pair + "\n")
 	}
-	file, err := os.CreateTemp("", "gavel-target-env-*")
+	file, err := os.CreateTemp("", "gavel-runner-env-*")
 	if err != nil {
 		return "", nil, fmt.Errorf("create the docker env file: %w", err)
 	}
@@ -95,7 +95,7 @@ func (d *dockerDriver) Name() string { return d.name }
 
 func (d *dockerDriver) Status(ctx context.Context) (Status, error) {
 	status := Status{Name: d.name, Runtime: d.binary, State: StateAbsent, Want: d.spec}
-	ids, err := d.cli(ctx, "ps", "-a", "-q", "--filter", "label="+LabelTarget+"="+d.name)
+	ids, err := d.cli(ctx, "ps", "-a", "-q", "--filter", "label="+LabelRunner+"="+d.name)
 	if err != nil || strings.TrimSpace(ids) == "" {
 		return status, err
 	}
@@ -150,13 +150,13 @@ func (d *dockerDriver) Stop(ctx context.Context) error {
 	return err
 }
 
-func (d *dockerDriver) Exec(ctx context.Context, req targetapi.ExecRequest) (int, error) {
+func (d *dockerDriver) Exec(ctx context.Context, req runnerapi.ExecRequest) (int, error) {
 	if len(req.Argv) == 0 {
-		return 0, fmt.Errorf("remote target %s: exec needs a command", d.name)
+		return 0, fmt.Errorf("remote runner %s: exec needs a command", d.name)
 	}
 	envFile, removeEnvFile, err := writeEnvFile(req.Env)
 	if err != nil {
-		return 0, fmt.Errorf("remote target %s: %w", d.name, err)
+		return 0, fmt.Errorf("remote runner %s: %w", d.name, err)
 	}
 	defer removeEnvFile()
 	cmd := exec.CommandContext(ctx, d.binary, dockerExecArgs(ResourceName(d.name), req, envFile)...)
@@ -170,7 +170,7 @@ func (d *dockerDriver) Exec(ctx context.Context, req targetapi.ExecRequest) (int
 		return exitErr.ExitCode(), nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("remote target %s: %s exec: %w", d.name, d.binary, err)
+		return 0, fmt.Errorf("remote runner %s: %s exec: %w", d.name, d.binary, err)
 	}
 	return 0, nil
 }
@@ -182,7 +182,7 @@ func (d *dockerDriver) cli(ctx context.Context, args ...string) (string, error) 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("remote target %s: %s %s: %w: %s", d.name, d.binary, args[0], err, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("remote runner %s: %s %s: %w: %s", d.name, d.binary, args[0], err, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.String(), nil
 }

@@ -32,13 +32,13 @@ var _ = Describe("Watch", func() {
 	})
 
 	It("fails with the HTTP status when the token is wrong", func() {
-		snapshots, errs := Watch(ctx, ui.URL, "wrong")
+		snapshots, errs := Watch(ctx, http.DefaultClient, ui.URL, "wrong")
 		Eventually(snapshots).Should(BeClosed())
 		Eventually(errs).Should(Receive(MatchError(ContainSubstring("HTTP %d", http.StatusUnauthorized))))
 	})
 
 	It("streams the run's snapshots and ends cleanly when it is done", func() {
-		snapshots, errs := Watch(ctx, ui.URL, token)
+		snapshots, errs := Watch(ctx, http.DefaultClient, ui.URL, token)
 		Eventually(snapshots).Should(Receive(HaveField("Status.Running", BeTrue())))
 
 		server.SetResults([]parsers.Test{{Name: "TestRemote", Passed: true}})

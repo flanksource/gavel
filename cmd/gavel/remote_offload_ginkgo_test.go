@@ -10,6 +10,7 @@ import (
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/models"
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/testrunner"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
@@ -53,7 +54,7 @@ var _ = Describe("remote offload", func() {
 		offload := &remoteOffload{ui: server}
 		ids := []string{"000000000000000000000001", "000000000000000000000002"}
 		for i, id := range ids {
-			kind := []string{remote.KindTest, remote.KindLint}[i]
+			kind := []string{job.KindTest, job.KindLint}[i]
 			job := &remoteJob{view: testui.RemoteRunRef{ID: id, Runner: "builder", Kind: kind, URL: "https://builder.example" + remote.HTTPRunPrefix + id}}
 			progress := &jobProgress{job: job, token: "fixture-token"}
 			offload.publishRemoteView(progress, &testui.Snapshot{
@@ -73,27 +74,29 @@ var _ = Describe("remote offload", func() {
 		))
 	})
 
-	builder := verify.RemoteRunner{URL: "ssh://builder.lan:2222/acme/app"}
+	builder := verify.RemoteRunner{SSH: &verify.SSHRunner{URL: "ssh://builder.lan:2222/acme/app"}}
 	cfg := verify.RemoteConfig{
 		Runners: map[string]verify.RemoteRunner{"builder": builder},
 		Rules:   []verify.RemoteRule{{Runner: "builder", Frameworks: []string{"go"}, Linters: []string{"golangci-lint"}}},
+		Env:     verify.RemoteEnv{Set: map[string]string{"AWS_REGION": "eu-west-1"}},
 	}
 	plan := func(frameworks, linterNames []string) *remoteOffload {
 		o, err := planOffload(offloadRequest{Config: cfg, GitRoot: "/work/app", Frameworks: frameworks, Linters: linterNames,
 			Changed: []string{"pkg/a.go"},
-			TestJob: remote.Job{Tags: []string{"integration"}, Timeout: "20m0s", Paths: []string{"pkg/sub"}, Focus: "TestAdd"},
-			LintJob: remote.Job{Tags: []string{"integration"}, Timeout: "5m"}})
+			TestJob: job.Job{Tags: []string{"integration"}, Timeout: "20m0s", Paths: []string{"pkg/sub"}, Focus: "TestAdd"},
+			LintJob: job.Job{Tags: []string{"integration"}, Timeout: "5m"}})
 		Expect(err).NotTo(HaveOccurred())
 		return o
 	}
 
 	It("sends one job per kind, each with its own selectors, and keeps the unassigned frameworks and linters local", func() {
 		o := plan([]string{"go test", "vitest"}, []string{"golangci-lint", "eslint"})
+		env := map[string]string{"AWS_REGION": "eu-west-1"} // the runner's environment travels in each job, not a push option
 		Expect(o.jobs).To(Equal([]*remoteJob{
-			{runner: "builder", config: builder, job: remote.Job{Kind: remote.KindTest, Frameworks: []string{"go test"},
-				Tags: []string{"integration"}, ChangedFiles: []string{"pkg/a.go"}, Timeout: "20m0s", Paths: []string{"pkg/sub"}, Focus: "TestAdd"}},
-			{runner: "builder", config: builder, job: remote.Job{Kind: remote.KindLint, Linters: []string{"golangci-lint"},
-				Tags: []string{"integration"}, ChangedFiles: []string{"pkg/a.go"}, Timeout: "5m"}},
+			{runner: "builder", job: job.Job{Kind: job.KindTest, Frameworks: []string{"go test"},
+				Tags: []string{"integration"}, ChangedFiles: []string{"pkg/a.go"}, Timeout: "20m0s", Paths: []string{"pkg/sub"}, Focus: "TestAdd", Env: env}},
+			{runner: "builder", job: job.Job{Kind: job.KindLint, Linters: []string{"golangci-lint"},
+				Tags: []string{"integration"}, ChangedFiles: []string{"pkg/a.go"}, Timeout: "5m", Env: env}},
 		}))
 		Expect([][]string{o.localFrameworks, o.localLinters}).To(Equal([][]string{{"vitest"}, {"eslint"}}))
 	})
@@ -190,23 +193,23 @@ var _ = Describe("remote offload", func() {
 	})
 
 	DescribeTable("checks a runner's final result",
-		func(job remote.Job, result remoteJobResult, wantErr string) {
-			err := checkRemoteResult(job, result)
+		func(j job.Job, result remoteJobResult, wantErr string) {
+			err := checkRemoteResult(j, result)
 			if wantErr == "" {
 				Expect(err).NotTo(HaveOccurred())
 				return
 			}
 			Expect(err).To(MatchError(ContainSubstring(wantErr)))
 		},
-		Entry("failing tests with a non-zero exit", remote.Job{Kind: remote.KindTest},
+		Entry("failing tests with a non-zero exit", job.Job{Kind: job.KindTest},
 			remoteJobResult{snapshot: &testui.Snapshot{Tests: []parsers.Test{{Name: "TestB", Failed: true}}}, exitCode: 1}, ""),
-		Entry("a run error", remote.Job{Kind: remote.KindTest},
+		Entry("a run error", job.Job{Kind: job.KindTest},
 			remoteJobResult{snapshot: &testui.Snapshot{Error: "go: cannot find main module"}, exitCode: 1}, "cannot find main module"),
-		Entry("a non-zero exit with nothing failing", remote.Job{Kind: remote.KindTest},
+		Entry("a non-zero exit with nothing failing", job.Job{Kind: job.KindTest},
 			remoteJobResult{snapshot: &testui.Snapshot{Tests: []parsers.Test{{Name: "TestA", Passed: true}}}, exitCode: 2}, "exited 2 without a failing result"),
-		Entry("no tests for a whole-framework job", remote.Job{Kind: remote.KindTest},
+		Entry("no tests for a whole-framework job", job.Job{Kind: job.KindTest},
 			remoteJobResult{snapshot: &testui.Snapshot{}, exitCode: 1}, "ran no tests"),
-		Entry("no tests for a change-selected job", remote.Job{Kind: remote.KindTest, ChangedFiles: []string{"README.md"}},
+		Entry("no tests for a change-selected job", job.Job{Kind: job.KindTest, ChangedFiles: []string{"README.md"}},
 			remoteJobResult{snapshot: &testui.Snapshot{}}, ""),
 	)
 
@@ -220,11 +223,11 @@ var _ = Describe("remote offload", func() {
 		remoteTest := parsers.Test{Name: "TestRemote", Failed: true}
 		violation := &linters.LinterResult{Linter: "golangci-lint", Violations: []models.Violation{{File: "pkg/a.go"}}}
 		o := &remoteOffload{jobs: []*remoteJob{
-			{runner: "builder", job: remote.Job{Kind: remote.KindTest},
+			{runner: "builder", job: job.Job{Kind: job.KindTest},
 				task: finished(remoteJobResult{snapshot: &testui.Snapshot{Tests: []parsers.Test{remoteTest}}, exitCode: 1}, nil)},
-			{runner: "builder", job: remote.Job{Kind: remote.KindLint},
+			{runner: "builder", job: job.Job{Kind: job.KindLint},
 				task: finished(remoteJobResult{snapshot: &testui.Snapshot{Lint: []*linters.LinterResult{violation}}}, nil)},
-			{runner: "mac", job: remote.Job{Kind: remote.KindTest}, task: finished(remoteJobResult{}, errors.New("remote:mac (go test): host key mismatch"))},
+			{runner: "mac", job: job.Job{Kind: job.KindTest}, task: finished(remoteJobResult{}, errors.New("remote:mac (go test): host key mismatch"))},
 		}}
 		local := parsers.Test{Name: "TestLocal", Passed: true}
 		var result any = []parsers.Test{local}
@@ -243,8 +246,8 @@ var _ = Describe("remote offload", func() {
 	})
 
 	DescribeTable("names a finished job's task by its counts, or by the phase it failed in",
-		func(job remote.Job, snapshot *testui.Snapshot, failedIn string, want string) {
-			j := &remoteJob{runner: "builder", job: job}
+		func(planned job.Job, snapshot *testui.Snapshot, failedIn string, want string) {
+			j := &remoteJob{runner: "builder", job: planned}
 			progress := &jobProgress{job: j}
 			if failedIn != "" {
 				progress.phase = remote.Phase{Name: failedIn}
@@ -253,15 +256,15 @@ var _ = Describe("remote offload", func() {
 			}
 			Expect(progress.outcomeName(snapshot)).To(Equal(want))
 		},
-		Entry("passing and failing tests", remote.Job{Kind: remote.KindTest, Frameworks: []string{"go test"}},
+		Entry("passing and failing tests", job.Job{Kind: job.KindTest, Frameworks: []string{"go test"}},
 			&testui.Snapshot{Tests: []parsers.Test{{Name: "pkg", Children: []parsers.Test{{Name: "A", Passed: true}, {Name: "B", Failed: true}, {Name: "C", Passed: true}}}}},
 			"", "remote:builder (go test) 2/3 ✗1"),
-		Entry("every test passing", remote.Job{Kind: remote.KindTest, Frameworks: []string{"go test"}},
+		Entry("every test passing", job.Job{Kind: job.KindTest, Frameworks: []string{"go test"}},
 			&testui.Snapshot{Tests: []parsers.Test{{Name: "A", Passed: true}}}, "", "remote:builder (go test) 1/1"),
-		Entry("lint violations", remote.Job{Kind: remote.KindLint, Linters: []string{"golangci-lint"}},
+		Entry("lint violations", job.Job{Kind: job.KindLint, Linters: []string{"golangci-lint"}},
 			&testui.Snapshot{Lint: []*linters.LinterResult{{Linter: "golangci-lint", Violations: []models.Violation{{File: "a.go"}, {File: "b.go"}}}}},
 			"", "remote:builder (golangci-lint) 2 violations"),
-		Entry("a push that failed", remote.Job{Kind: remote.KindTest, Frameworks: []string{"go test"}}, nil, remote.PhasePush,
+		Entry("a push that failed", job.Job{Kind: job.KindTest, Frameworks: []string{"go test"}}, nil, remote.PhasePush,
 			"remote:builder (go test) ✗ push failed"),
 	)
 
