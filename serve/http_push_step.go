@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
@@ -25,7 +26,7 @@ import (
 func runHTTPPushStep(ctx context.Context, out io.Writer, step pushStep, run pushStepRun) (int, error) {
 	banner(out, step.Label)
 	started := time.Now().UTC()
-	idSeed, err := mintToken()
+	idSeed, err := job.MintToken()
 	if err != nil {
 		return 0, err
 	}
@@ -38,15 +39,15 @@ func runHTTPPushStep(ctx context.Context, out io.Writer, step pushStep, run push
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return 0, err
 	}
-	token, err := mintToken()
+	token, err := job.MintToken()
 	if err != nil {
 		return 0, err
 	}
-	childToken, err := mintToken()
+	childToken, err := job.MintToken()
 	if err != nil {
 		return 0, err
 	}
-	listener, port, err := listenUI("127.0.0.1")
+	listener, port, err := job.ListenUI("127.0.0.1")
 	if err != nil {
 		return 0, err
 	}
@@ -81,7 +82,7 @@ func persistHTTPPushSnapshot(dir string, started time.Time, snap *testui.Snapsho
 	if snap == nil {
 		snap = &testui.Snapshot{Metadata: &testui.SnapshotMetadata{
 			Kind: result.Kind, Started: started, Ended: time.Now().UTC(),
-		}, Status: testui.SnapshotStatus{LintRun: result.Kind == remote.KindLint}}
+		}, Status: testui.SnapshotStatus{LintRun: result.Kind == job.KindLint}}
 	}
 	if snap.Metadata == nil {
 		return "", errors.New("HTTPS child result has no run metadata")
@@ -104,6 +105,11 @@ func persistHTTPPushSnapshot(dir string, started time.Time, snap *testui.Snapsho
 	return snap.Metadata.SavedRun, nil
 }
 
+type childExit struct {
+	code int
+	err  error
+}
+
 type httpChildUI struct {
 	listener    *os.File
 	token, base string
@@ -118,11 +124,11 @@ func runHTTPChild(ctx context.Context, out io.Writer, step pushStep, run pushSte
 	defer reader.Close()
 	args := step.Args
 	if !strings.HasPrefix(run.Update.Name, remote.HTTPSRunRefPrefix) {
-		args = slices.Concat(args, []string{"--no-remote", "--ui", "--ui-listener-fd", strconv.Itoa(uiListenerFD), "--result-fd", strconv.Itoa(resultFD)})
+		args = slices.Concat(args, []string{"--no-remote", "--ui", "--ui-listener-fd", strconv.Itoa(job.UIListenerFD), "--result-fd", strconv.Itoa(job.ResultFD)})
 	}
 	publicURL, err := url.Parse(envValue(run.Env, httpPushRunURLEnv))
 	if err != nil || publicURL.Hostname() == "" {
-		return nil, childExit{err: errors.Join(errors.New("invalid HTTPS push public URL"), closeFiles([]*os.File{ui.listener, writer}))}
+		return nil, childExit{err: errors.Join(errors.New("invalid HTTPS push public URL"), job.CloseFiles([]*os.File{ui.listener, writer}))}
 	}
 	env := slices.Concat(run.Env, []string{remote.PushResultFileEnv + "=" + run.ResultFile, testui.TokenEnv + "=" + ui.token,
 		remote.PushRunBaseEnv + "=" + ui.base, remote.PushRunStateEnv + "=" + ui.state, remote.PushRunRunnerEnv + "=" + publicURL.Hostname()})
@@ -130,7 +136,7 @@ func runHTTPChild(ctx context.Context, out io.Writer, step pushStep, run pushSte
 	defer stop()
 	exited := make(chan childExit, 1)
 	go func() {
-		exited <- runHTTPPushCommand(childCtx, out, RunCommandSpec{Dir: run.Dir, Args: args, Env: env, ExtraFiles: []*os.File{ui.listener, writer}})
+		exited <- runHTTPPushCommand(childCtx, out, job.CommandSpec{Dir: run.Dir, Args: args, Env: env, ExtraFiles: []*os.File{ui.listener, writer}})
 	}()
 	snap, err := readHTTPChildResult(reader)
 	stop()
@@ -141,7 +147,7 @@ func runHTTPChild(ctx context.Context, out io.Writer, step pushStep, run pushSte
 	return snap, exit
 }
 
-func runHTTPPushCommand(ctx context.Context, out io.Writer, spec RunCommandSpec) childExit {
+func runHTTPPushCommand(ctx context.Context, out io.Writer, spec job.CommandSpec) childExit {
 	var mu sync.Mutex
 	var outputErr error
 	emit := func(line string) {
@@ -154,7 +160,7 @@ func runHTTPPushCommand(ctx context.Context, out io.Writer, spec RunCommandSpec)
 	}
 	stdout, stderr := &remote.LineWriter{Emit: emit}, &remote.LineWriter{Emit: emit}
 	spec.Stdout, spec.Stderr = stdout, stderr
-	code, err := runCommand(ctx, spec)
+	code, err := job.RunCommand(ctx, spec)
 	stdout.Flush()
 	stderr.Flush()
 	mu.Lock()

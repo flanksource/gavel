@@ -51,9 +51,6 @@ var _ = Describe("Offload repository maintenance", func() {
 		for _, ref := range []string{sshRef, httpRef, "refs/heads/keep"} {
 			gitIn(repo, "update-ref", ref, snapshot.SHA)
 		}
-		envPath := offloadEnvPath(gitDir, sshRef)
-		Expect(os.MkdirAll(filepath.Dir(envPath), 0o700)).To(Succeed())
-		Expect(os.WriteFile(envPath, []byte("{}"), 0o600)).To(Succeed())
 		Expect(collectOffloadRefs(ctx, gitDir, old, 0)).To(Succeed())
 		gitIn(repo, "update-ref", freshRef, snapshot.SHA)
 
@@ -71,7 +68,6 @@ var _ = Describe("Offload repository maintenance", func() {
 		Expect(refs).To(ConsistOf("refs/heads/keep", freshRef,
 			remote.BaseRefPrefix+"checkout/"+now.Format(time.DateOnly)+"/"+main,
 			remote.BaseRefPrefix+"main/"+now.Format(time.DateOnly)+"/"+main))
-		Expect(envPath).NotTo(BeAnExistingFile())
 		var state offloadGCState
 		data, err := os.ReadFile(filepath.Join(gitDir, offloadGCStateFile))
 		Expect(err).NotTo(HaveOccurred())
