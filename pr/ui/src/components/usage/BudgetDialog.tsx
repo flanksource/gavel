@@ -56,12 +56,14 @@ function verdict(resource: Resource, kind: Kind, used: number, amount: number): 
 interface Props {
   // budget is the budget edited; absent adds one.
   budget?: BudgetStatus;
+  // resource is what a budget added caps at first; CPU when absent.
+  resource?: Resource;
   onClose: () => void;
 }
 
-export function BudgetDialog({ budget, onClose }: Props) {
+export function BudgetDialog({ budget, resource: initial = 'cpu', onClose }: Props) {
   const queryClient = useQueryClient();
-  const [resource, setResource] = useState<Resource>(budget?.resource ?? 'cpu');
+  const [resource, setResource] = useState<Resource>(budget?.resource ?? initial);
   const [chosenKind, setKind] = useState<Kind>(budget?.kind ?? 'cumulative');
   const [amount, setAmount] = useState(budget ? String(budget.amount) : '');
   const [budgetWindow, setBudgetWindow] = useState(budget?.window ?? budgetWindows[0].value);
