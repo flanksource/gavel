@@ -36,10 +36,11 @@ const (
 // ~/.gavel; System installs a root systemd unit with its data in
 // /var/lib/gavel instead.
 type InstallOptions struct {
-	Port       int
-	Host       string
-	DataDir    string
-	BinaryPath string
+	Port              int
+	Host              string
+	DataDir           string
+	BinaryPath        string
+	RepoCacheMaxBytes int64
 	// System installs the root systemd unit (Linux only).
 	System bool
 	// User and UnitPath only apply with System.
@@ -65,6 +66,9 @@ type InstallOptions struct {
 }
 
 func (o *InstallOptions) applyDefaults() error {
+	if o.RepoCacheMaxBytes < 0 {
+		return errors.New("repository cache max size cannot be negative")
+	}
 	if o.Port == 0 {
 		o.Port = defaultPort
 	}
@@ -134,13 +138,17 @@ func requireAuthorizedKeys(dataDir string) error {
 // serveArgs is the `gavel ssh serve` argv (after the binary) both service
 // flavours run.
 func serveArgs(opts InstallOptions) []string {
-	return []string{"ssh", "serve",
+	args := []string{"ssh", "serve",
 		"--host", opts.Host,
 		"--port", strconv.Itoa(opts.Port),
 		"--host-key", filepath.Join(opts.DataDir, HostKeyFile),
 		"--repo-dir", filepath.Join(opts.DataDir, "repos"),
 		"--authorized-keys", filepath.Join(opts.DataDir, AuthorizedKeysFile),
 	}
+	if opts.RepoCacheMaxBytes > 0 {
+		args = append(args, "--repo-cache-max-size", strconv.FormatInt(opts.RepoCacheMaxBytes, 10))
+	}
+	return args
 }
 
 // userSpec is the user-level runner service for opts.

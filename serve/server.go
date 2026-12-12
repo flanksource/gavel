@@ -19,6 +19,7 @@ import (
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/gliderlabs/ssh"
@@ -29,7 +30,15 @@ type Options struct {
 	Port        int
 	HostKeyPath string
 	RepoDir     string
-	HookWriter  func(bareRepo string, shim HookShim) error
+	// WorkRoot holds the git worktrees gavel-exec children use: a stable
+	// workspace per repository and branch (<WorkRoot>/workspaces/<repo>/<name>/src)
+	// and one per offload job (<WorkRoot>/jobs/<repo>/<id>/src); default
+	// ~/.gavel/work. Every gavel-exec child but __workspace works inside one.
+	// A sweep every 24h removes jobs unused for 48h and workspaces unused for 14 days.
+	WorkRoot string
+	// RepoCacheMaxBytes sets the Git object cache target of each offload repository. Zero uses age-based cleanup.
+	RepoCacheMaxBytes int64
+	HookWriter        func(bareRepo string, shim HookShim) error
 	// Authorizer, when set, decides which keys and repositories a push may use, and
 	// pushes are received without running any hook. nil is local mode, where
 	// AuthorizedKeys or InsecureAcceptAnyKey decides which keys may connect.
@@ -43,11 +52,11 @@ type Options struct {
 	Version, Commit, Built string
 	// OnPushed is called after an authorized push with the refs it changed.
 	OnPushed func(ctx context.Context, push Push)
-	// GavelPath is the gavel binary the post-receive hook and `gavel-run` children
+	// GavelPath is the gavel binary the post-receive hook and `gavel-doctor` children
 	// use. Empty means this executable.
 	GavelPath string
-	// RunCommand runs a `gavel-run` child. nil runs it with os/exec.
-	RunCommand func(ctx context.Context, spec RunCommandSpec) (exitCode int, err error)
+	// RunCommand runs a `gavel-doctor` child. nil runs it with job.RunCommand.
+	RunCommand func(ctx context.Context, spec job.CommandSpec) (exitCode int, err error)
 	// HTTPListen, when set, also serves pushes over git's smart-HTTP protocol
 	// on this address (local mode only), for a proxy that authenticates pushers.
 	HTTPListen string
@@ -67,9 +76,14 @@ type Server struct {
 	http       *http.Server
 	httpRuns   *httpRunServer
 	hookWriter func(bareRepo string, shim HookShim) error
+	// stopWorkspaceGC stops the workspace sweep; nil when gavel-exec is not served.
+	stopWorkspaceGC func()
 }
 
 func NewServer(opts Options) (*Server, error) {
+	if opts.RepoCacheMaxBytes < 0 {
+		return nil, errors.New("repository cache max size cannot be negative")
+	}
 	if opts.RepoDir == "" {
 		home, _ := os.UserHomeDir()
 		opts.RepoDir = filepath.Join(home, ".gavel", "repos")
@@ -82,6 +96,9 @@ func NewServer(opts Options) (*Server, error) {
 	if err := os.MkdirAll(opts.RepoDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create repo dir: %w", err)
 	}
+	if opts.WorkRoot, err = defaultWorkRoot(opts.WorkRoot); err != nil {
+		return nil, err
+	}
 
 	if opts.GavelPath == "" {
 		path, err := os.Executable()
@@ -91,7 +108,7 @@ func NewServer(opts Options) (*Server, error) {
 		opts.GavelPath = path
 	}
 	if opts.RunCommand == nil {
-		opts.RunCommand = runCommand
+		opts.RunCommand = job.RunCommand
 	}
 
 	if opts.PushConfig != "" {
@@ -125,6 +142,9 @@ func NewServer(opts Options) (*Server, error) {
 		return nil, err
 	}
 	s.srv.AddHostKey(hostKey)
+	if opts.Authorizer == nil {
+		s.stopWorkspaceGC = startWorkspaceGC(opts.RepoDir, opts.WorkRoot)
+	}
 	return s, nil
 }
 
@@ -218,6 +238,9 @@ func (s *Server) ServeHTTP(ln net.Listener) error {
 }
 
 func (s *Server) Close() error {
+	if s.stopWorkspaceGC != nil {
+		s.stopWorkspaceGC()
+	}
 	var errs []error
 	if s.srv != nil {
 		errs = append(errs, s.srv.Close())
@@ -238,7 +261,11 @@ func (s *Server) handleSession(sess ssh.Session) {
 		sess.Exit(s.replyVersion(sess)) //nolint:errcheck
 		return
 	}
-	if len(cmd) != 2 || (cmd[0] != "git-receive-pack" && cmd[0] != "gavel-run" && cmd[0] != remote.DoctorCommand) {
+	if len(cmd) == 1 && cmd[0] == remote.ExecCommand {
+		sess.Exit(s.handleExec(sess)) //nolint:errcheck
+		return
+	}
+	if len(cmd) != 2 || (cmd[0] != "git-receive-pack" && cmd[0] != remote.DoctorCommand) {
 		logger.Infof("Rejected unsupported command from %s: %v", sess.RemoteAddr(), cmd)
 		fmt.Fprintf(sess.Stderr(), "unsupported command: %v\n", cmd)
 		sess.Exit(1) //nolint:errcheck
@@ -261,14 +288,12 @@ func (s *Server) handleSession(sess ssh.Session) {
 	logger.Infof("%s for %s from %s", cmd[0], repoPath, sess.RemoteAddr())
 	var exitCode int
 	switch {
-	case cmd[0] == "gavel-run":
-		exitCode = HandleRun(sess, repoPath, s.opts)
 	case cmd[0] == remote.DoctorCommand:
 		exitCode = HandleDoctor(sess, repoPath, s.opts)
 	case s.opts.Authorizer != nil:
 		exitCode = s.receiveAuthorized(sess, repoPath)
 	default:
-		exitCode = HandleGitReceive(sess, repoPath, s.opts.RepoDir, s.hookOptions())
+		exitCode = HandleGitReceive(sess, repoPath, s.opts, s.hookOptions())
 	}
 	logger.V(1).Infof("%s for %s completed with exit code %d", cmd[0], repoPath, exitCode)
 	sess.Exit(exitCode) //nolint:errcheck
@@ -276,7 +301,7 @@ func (s *Server) handleSession(sess ssh.Session) {
 
 // runnerInfo is this server's gavel-version reply.
 func runnerInfo(opts Options) remote.RunnerInfo {
-	return remote.RunnerInfo{Version: opts.Version, Commit: opts.Commit, Built: opts.Built, Protocol: remote.ProtocolVersion, OS: runtime.GOOS, Arch: runtime.GOARCH}
+	return remote.RunnerInfo{Version: opts.Version, Commit: opts.Commit, Built: opts.Built, Protocol: job.ProtocolVersion, OS: runtime.GOOS, Arch: runtime.GOARCH}
 }
 
 func (s *Server) replyVersion(sess ssh.Session) int {

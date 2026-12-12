@@ -75,10 +75,17 @@ func (s *Server) httpHandler() (http.Handler, error) {
 			return
 		}
 		logger.Infof("http %s %s for %s from %s (user %q, environment %q)", r.Method, suffix, repoPath, r.RemoteAddr, user, environment)
-		if _, err := prepareReceiveRepo(repoPath, s.opts.RepoDir, s.hookOptions()); err != nil {
+		bareRepo, err := prepareReceiveRepo(repoPath, s.opts.RepoDir, s.hookOptions())
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		lease, err := leaseOffloadRepo(r.Context(), bareRepo, true, s.opts.RepoCacheMaxBytes)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		defer releaseOffloadRepo(lease)
 		backend := &cgi.Handler{
 			Path: gitPath,
 			Args: []string{"http-backend"},

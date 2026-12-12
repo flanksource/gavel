@@ -138,9 +138,19 @@ var _ = Describe("RunHook", func() {
 	})
 
 	It("lets an offload push through a push config that requires a kind", func() {
-		code, out := run(HookPreReceive, zero+" "+sha+" "+remote.OffloadRefPrefix+"run-1\n", server, `gavel.env={"A":"1"}`)
+		code, out := run(HookPreReceive, zero+" "+sha+" "+remote.OffloadRefPrefix+"run-1\n", server)
 		Expect(code).To(BeZero(), out)
 	})
+
+	DescribeTable("guards the runner's offload base namespace",
+		func(ref string) {
+			code, out := run(HookPreReceive, zero+" "+sha+" "+ref+"\n", nil)
+			Expect(code).To(Equal(1))
+			Expect(out).To(ContainSubstring("offload base refs are managed by the runner"))
+		},
+		Entry("the namespace root", strings.TrimSuffix(remote.BaseRefPrefix, "/")),
+		Entry("a cached commit", remote.BaseRefPrefix+"main/2026-12-08/"+sha),
+	)
 
 	It("lets an ungated push through pre-receive without running it", func() {
 		code, out := run(HookPreReceive, main, nil, "gavel.kind=test")

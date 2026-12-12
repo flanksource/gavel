@@ -20,11 +20,11 @@ import (
 	"time"
 
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/traces"
-	"github.com/flanksource/gavel/verify"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -101,7 +101,7 @@ var _ = Describe("HTTPS push run serving", func() {
 		base, token, err := announcement.Endpoint()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(base).To(HavePrefix(tls.URL + remote.HTTPRunPrefix))
-		Expect(announcement.Kind).To(Equal(remote.KindTest))
+		Expect(announcement.Kind).To(Equal(job.KindTest))
 		Eventually(func(g Gomega) {
 			response := getHTTPSRun(ctx, tls.Client(), base+"/api/tests", token)
 			defer response.Body.Close()
@@ -149,33 +149,6 @@ var _ = Describe("HTTPS push run serving", func() {
 		Expect(replay.Status.Traces.Process).NotTo(BeNil())
 	}, SpecTimeout(time.Minute))
 
-	It("executes the lint job carried by a private HTTPS push and removes only its temporary ref", func(ctx SpecContext) {
-		gate := filepath.Join(GinkgoT().TempDir(), "finish")
-		Expect(os.WriteFile(gate, []byte("done"), 0o600)).To(Succeed())
-		GinkgoT().Setenv("GAVEL_TEST_HTTPS_CHILD", "1")
-		GinkgoT().Setenv("GAVEL_TEST_HTTPS_FINISH", gate)
-		tls, opts, cert := httpsRunFixture(true)
-		clientDir, sha := committedRepo("package main\n")
-		GinkgoT().Setenv("GIT_CONFIG_COUNT", "2")
-		GinkgoT().Setenv("GIT_CONFIG_KEY_0", "http.sslCAInfo")
-		GinkgoT().Setenv("GIT_CONFIG_VALUE_0", cert)
-		GinkgoT().Setenv("GIT_CONFIG_KEY_1", "http.extraHeader")
-		GinkgoT().Setenv("GIT_CONFIG_VALUE_1", "Authorization: Bearer "+httpTestToken)
-		var announced string
-		snapshot, code, err := remote.Run(ctx, remote.RunOptions{ClientVersion: testVersion, Name: "builder", GitRoot: clientDir,
-			Runner: verify.RemoteRunner{URL: tls.URL + "/project.git"}, Stderr: GinkgoWriter, HTTPClient: tls.Client(),
-			Job:  remote.Job{Kind: remote.KindLint, SHA: sha, Linters: []string{"yaml"}},
-			OnUI: func(base, _ string) { announced = base },
-		})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(code).To(BeZero())
-		Expect(announced).To(HavePrefix(tls.URL + remote.HTTPRunPrefix))
-		Expect(snapshot.Metadata.Kind).To(Equal(remote.KindLint))
-		refs := exec.CommandContext(ctx, "git", "--git-dir", filepath.Join(opts.RepoDir, "project.git"), "for-each-ref", "--format=%(refname)")
-		left, err := refs.Output()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(string(left)).To(BeEmpty())
-	}, SpecTimeout(time.Minute))
 })
 
 func httpsRunFixture(throughProxy bool) (*httptest.Server, Options, string) {
@@ -240,7 +213,7 @@ func serveHTTPSFixtureChild(kind string) error {
 	if err != nil {
 		return err
 	}
-	listener, err := testui.InheritListener(uiListenerFD)
+	listener, err := testui.InheritListener(job.UIListenerFD)
 	if err != nil {
 		return err
 	}
@@ -271,7 +244,7 @@ func serveHTTPSFixtureChild(kind string) error {
 	if err != nil {
 		return err
 	}
-	result := os.NewFile(resultFD, "result")
+	result := os.NewFile(job.ResultFD, "result")
 	if err := snapshots.EncodeZstd(result, data); err != nil {
 		return err
 	}

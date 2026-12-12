@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/snapshots"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 )
@@ -23,7 +24,7 @@ import (
 func runHTTPPushStep(ctx context.Context, out io.Writer, step pushStep, run pushStepRun) (int, error) {
 	banner(out, step.Label)
 	started := time.Now().UTC()
-	idSeed, err := mintToken()
+	idSeed, err := job.MintToken()
 	if err != nil {
 		return 0, err
 	}
@@ -36,15 +37,15 @@ func runHTTPPushStep(ctx context.Context, out io.Writer, step pushStep, run push
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return 0, err
 	}
-	token, err := mintToken()
+	token, err := job.MintToken()
 	if err != nil {
 		return 0, err
 	}
-	childToken, err := mintToken()
+	childToken, err := job.MintToken()
 	if err != nil {
 		return 0, err
 	}
-	listener, port, err := listenUI("127.0.0.1")
+	listener, port, err := job.ListenUI("127.0.0.1")
 	if err != nil {
 		return 0, err
 	}
@@ -67,7 +68,7 @@ func runHTTPPushStep(ctx context.Context, out io.Writer, step pushStep, run push
 	if snap == nil {
 		snap = &testui.Snapshot{Error: result.Error, Metadata: &testui.SnapshotMetadata{
 			Kind: step.Kind, Started: started, Ended: time.Now().UTC(), ExitCode: result.ExitCode,
-		}, Status: testui.SnapshotStatus{LintRun: step.Kind == remote.KindLint}}
+		}, Status: testui.SnapshotStatus{LintRun: step.Kind == job.KindLint}}
 	}
 	if snap.Metadata == nil {
 		return 0, errors.New("HTTPS child result has no run metadata")
@@ -84,6 +85,11 @@ func runHTTPPushStep(ctx context.Context, out io.Writer, step pushStep, run push
 	return *result.ExitCode, printResult(out, result)
 }
 
+type childExit struct {
+	code int
+	err  error
+}
+
 type httpChildUI struct {
 	listener    *os.File
 	token, base string
@@ -98,11 +104,11 @@ func runHTTPChild(ctx context.Context, out io.Writer, step pushStep, run pushSte
 	defer reader.Close()
 	args := step.Args
 	if !strings.HasPrefix(run.Update.Name, remote.HTTPSRunRefPrefix) {
-		args = slices.Concat(args, []string{"--no-remote", "--ui", "--ui-listener-fd", strconv.Itoa(uiListenerFD), "--result-fd", strconv.Itoa(resultFD)})
+		args = slices.Concat(args, []string{"--no-remote", "--ui", "--ui-listener-fd", strconv.Itoa(job.UIListenerFD), "--result-fd", strconv.Itoa(job.ResultFD)})
 	}
 	publicURL, err := url.Parse(envValue(run.Env, httpPushRunURLEnv))
 	if err != nil || publicURL.Hostname() == "" {
-		return nil, childExit{err: errors.Join(errors.New("invalid HTTPS push public URL"), closeFiles([]*os.File{ui.listener, writer}))}
+		return nil, childExit{err: errors.Join(errors.New("invalid HTTPS push public URL"), job.CloseFiles([]*os.File{ui.listener, writer}))}
 	}
 	env := slices.Concat(run.Env, []string{remote.PushResultFileEnv + "=" + run.ResultFile, testui.TokenEnv + "=" + ui.token,
 		remote.PushRunBaseEnv + "=" + ui.base, remote.PushRunStateEnv + "=" + ui.state, remote.PushRunRunnerEnv + "=" + publicURL.Hostname()})
@@ -110,7 +116,7 @@ func runHTTPChild(ctx context.Context, out io.Writer, step pushStep, run pushSte
 	defer stop()
 	exited := make(chan childExit, 1)
 	go func() {
-		code, err := runCommand(childCtx, RunCommandSpec{Dir: run.Dir, Args: args, Env: env, ExtraFiles: []*os.File{ui.listener, writer}, Stdout: out, Stderr: out})
+		code, err := job.RunCommand(childCtx, job.CommandSpec{Dir: run.Dir, Args: args, Env: env, ExtraFiles: []*os.File{ui.listener, writer}, Stdout: out, Stderr: out})
 		exited <- childExit{code: code, err: err}
 	}()
 	snap, err := readHTTPChildResult(reader)

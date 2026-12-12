@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -26,9 +28,9 @@ var _ = Describe("gavel-doctor", func() {
 	report := `{"workDir":"/w","checks":[{"kind":"toolchain","name":"go","status":"missing"}]}`
 
 	// doctorChild prints stdout and exits with code, recording its argv and checkout.
-	doctorChild := func(stdout string, code int, args *[]string, checkout *string) func(context.Context, RunCommandSpec) (int, error) {
-		return func(_ context.Context, spec RunCommandSpec) (int, error) {
-			*args = spec.Args
+	doctorChild := func(stdout string, code int, args *[]string, checkout *string) func(context.Context, job.CommandSpec) (int, error) {
+		return func(_ context.Context, spec job.CommandSpec) (int, error) {
+			*args = append(slices.Clone(spec.Args), spec.Env[len(spec.Env)-1])
 			data, err := os.ReadFile(filepath.Join(spec.Dir, "main.go"))
 			*checkout = string(data)
 			fmt.Fprint(spec.Stdout, stdout)
@@ -48,17 +50,18 @@ var _ = Describe("gavel-doctor", func() {
 		var stderr bytes.Buffer
 		raw, code, err := remote.Doctor(context.Background(), remote.DoctorOptions{
 			Runner: f.runner(), Name: "local", ClientVersion: testVersion, GitRoot: gitRoot, Stderr: &stderr,
-			Job: remote.DoctorJob{SHA: sha, Fix: true, Frameworks: []string{"go"}, Linters: []string{"eslint", "ruff"}},
+			Job: remote.DoctorJob{SHA: sha, Fix: true, Frameworks: []string{"go"}, Linters: []string{"eslint", "ruff"}, Env: map[string]string{"NPM_TOKEN": "s3cret"}},
 		})
 		Expect(err).NotTo(HaveOccurred(), "remote stderr: %s", stderr.String())
 		Expect(map[string]any{"report": string(raw), "code": code, "checkout": checkout, "args": args}).To(Equal(map[string]any{
 			"report": report, "code": problemsExit, "checkout": source,
 			"args": []string{gavelPath, "doctor", "--work-dir", args[3], "--format", "json", "--no-color",
-				"--fix", "--framework=go", "--linters=eslint", "--linters=ruff"},
-		}))
+				"--fix", "--framework=go", "--linters=eslint", "--linters=ruff", "NPM_TOKEN=s3cret"},
+		}), "the job's env travels in the job and is the child's last word")
 		Expect(stderr.String()).To(ContainSubstring("doctor log line"))
 		bareRepo := filepath.Join(repoDir, "acme.git")
 		Expect(strings.TrimSpace(gitIn(bareRepo, "for-each-ref", "refs/gavel"))).To(BeEmpty(), "offload ref must be deleted after the doctor")
+		Expect(filepath.Join(bareRepo, "gavel-offload")).NotTo(BeAnExistingFile(), "no environment is stored beside the repository")
 		Expect(filepath.Dir(args[3])).NotTo(BeADirectory(), "doctor directory must be removed")
 	})
 

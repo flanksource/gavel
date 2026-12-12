@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/gliderlabs/ssh"
@@ -19,12 +20,18 @@ type HookOptions struct {
 
 // HandleGitReceive handles a git-receive-pack session with a cached bare repo.
 // Returns the exit code for the SSH session.
-func HandleGitReceive(sess ssh.Session, repoPath, repoDir string, hook HookOptions) int {
-	bareRepo, err := prepareReceiveRepo(repoPath, repoDir, hook)
+func HandleGitReceive(sess ssh.Session, repoPath string, opts Options, hook HookOptions) int {
+	bareRepo, err := prepareReceiveRepo(repoPath, opts.RepoDir, hook)
 	if err != nil {
 		fmt.Fprintln(sess.Stderr(), err)
 		return 1
 	}
+	lease, err := leaseOffloadRepo(sess.Context(), bareRepo, true, opts.RepoCacheMaxBytes)
+	if err != nil {
+		fmt.Fprintln(sess.Stderr(), err)
+		return 1
+	}
+	defer releaseOffloadRepo(lease)
 
 	logger.V(1).Infof("exec: git receive-pack %s", bareRepo)
 	// Offload pushes carry the job's environment as a push option (remote.EnvPushOption).
@@ -64,7 +71,13 @@ func prepareReceiveRepo(repoPath, repoDir string, hook HookOptions) (string, err
 	return bareRepo, nil
 }
 
+// bareRepoInit serializes ensureBareRepo: concurrent first pushes to one
+// repository would otherwise race two `git init --bare` on the same path.
+var bareRepoInit sync.Mutex
+
 func ensureBareRepo(path string) error {
+	bareRepoInit.Lock()
+	defer bareRepoInit.Unlock()
 	if _, err := os.Stat(filepath.Join(path, "HEAD")); err == nil {
 		return nil // already initialized
 	}
@@ -74,6 +87,8 @@ func ensureBareRepo(path string) error {
 		return err
 	}
 
-	cmd := exec.Command("git", "init", "--bare", path)
-	return cmd.Run()
+	if out, err := exec.Command("git", "init", "--bare", path).CombinedOutput(); err != nil {
+		return fmt.Errorf("git init --bare %s: %w: %s", path, err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
