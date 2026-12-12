@@ -5,7 +5,7 @@
 // each holds its size, and counts towards the budgets, for as long as it runs.
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button } from '@flanksource/clicky-ui/components';
+import { Button, Modal } from '@flanksource/clicky-ui/components';
 import { UiTrash } from '@flanksource/clicky-ui/icons';
 import { HttpError, fetchJSON, mutationJSON, queryKeys } from '../query';
 import { timeAgo } from '../utils';
@@ -112,6 +112,14 @@ function lastWindow(windows: UtilizationWindow[]): string {
   return `${w.runs} ${w.runs === 1 ? 'run' : 'runs'} in ${days} ${days === '1' ? 'day' : 'days'}, ran ${duration(w.upSeconds)}`;
 }
 
+// endedRuns says what deleting a sandbox does to the runs using it and waiting for it, if any.
+function endedRuns(sandbox: StickySandbox): string | undefined {
+  const waiting = sandbox.waiting === 1 ? 'the run waiting for it fails' : `the ${sandbox.waiting} runs waiting for it fail`;
+  if (sandbox.busy) return sandbox.waiting > 0 ? `The run in it is stopped, and ${waiting}.` : 'The run in it is stopped.';
+  if (sandbox.waiting > 0) return `${waiting.charAt(0).toUpperCase()}${waiting.slice(1)}.`;
+  return undefined;
+}
+
 // StickySandboxesPage is the settings page: what a sticky sandbox is, the disk they hold, and the
 // organization's sandboxes.
 export function StickySandboxesPage() {
@@ -144,6 +152,8 @@ export function StickySandboxesPanel() {
   const usedBy = new Map((utilization.data?.sandboxes ?? []).map(u => [u.sandbox, u.windows]));
   const current = useSandboxTemplate().data?.name;
   const [name, setName] = useState('');
+  // deleting is the sandbox an admin is asked to confirm deleting.
+  const [deleting, setDeleting] = useState<StickySandbox>();
   const refresh = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.stickySandboxes() }),
     queryClient.invalidateQueries({ queryKey: queryKeys.budgets() }),
@@ -157,12 +167,15 @@ export function StickySandboxesPanel() {
   });
   const remove = useMutation({
     mutationFn: (sandbox: StickySandbox) => mutationJSON<unknown>({ url: `/api/sticky-sandboxes/${sandbox.id}`, method: 'DELETE', context: `delete sticky sandbox ${sandbox.name}` }),
-    onSuccess: refresh,
+    onSuccess: () => {
+      setDeleting(undefined);
+      return refresh();
+    },
   });
   // A dashboard without --sandbox substrate has none to show.
   if (sandboxes.error instanceof HttpError && sandboxes.error.status === 404) return null;
   const data = sandboxes.data;
-  const error = sandboxes.error ?? remove.error;
+  const error = sandboxes.error;
 
   return (
     <section className="flex flex-col gap-2">
@@ -227,8 +240,10 @@ export function StickySandboxesPanel() {
                           size="icon"
                           type="button"
                           aria-label={`Delete sticky sandbox ${sandbox.name}`}
-                          disabled={remove.isPending}
-                          onClick={() => remove.mutate(sandbox)}
+                          onClick={() => {
+                            remove.reset();
+                            setDeleting(sandbox);
+                          }}
                         >
                           <UiTrash />
                         </Button>
@@ -259,6 +274,26 @@ export function StickySandboxesPanel() {
         </form>
       )}
       {error && <p role="alert" className="text-destructive">{errorText(error)}</p>}
+      {deleting && (
+        <Modal
+          open
+          onClose={() => setDeleting(undefined)}
+          title={`Delete sticky sandbox ${deleting.name}?`}
+          size="sm"
+          footer={
+            <div className="flex items-center justify-end gap-2">
+              <Button variant="outline" onClick={() => setDeleting(undefined)}>Cancel</Button>
+              <Button variant="destructive" onClick={() => remove.mutate(deleting)} loading={remove.isPending}>Delete sandbox</Button>
+            </div>
+          }
+        >
+          <div className="flex flex-col gap-2 text-sm">
+            <p>Gavel deletes its environment, and the caches in it.</p>
+            {endedRuns(deleting) && <p>{endedRuns(deleting)}</p>}
+            {remove.error && <p role="alert" className="text-destructive">{errorText(remove.error)}</p>}
+          </div>
+        </Modal>
+      )}
     </section>
   );
 }
