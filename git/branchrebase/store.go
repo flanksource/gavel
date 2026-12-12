@@ -17,21 +17,24 @@ import (
 
 var commitIDPattern = regexp.MustCompile(`^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$`)
 
-// checkedTarget is ref once it is origin/main or a local branch ref; a local
-// branch ref is rebuilt from its checked name.
+// originRefPrefix is the tracking-ref namespace of origin's branches, the
+// only remote a rebase target may name.
+const originRefPrefix = "refs/remotes/origin/"
+
+// checkedTarget is ref once it is an origin branch's tracking ref or a local
+// branch ref, rebuilt from its checked branch name. Whether the branch exists
+// is checked when the target is fetched and resolved.
 func checkedTarget(ref string) (string, error) {
-	if ref == "refs/remotes/origin/main" {
-		return "refs/remotes/origin/main", nil
+	for _, prefix := range []string{originRefPrefix, "refs/heads/"} {
+		if name, ok := strings.CutPrefix(ref, prefix); ok {
+			name, err := gavelgit.CheckedBranchName(name)
+			if err != nil {
+				return "", err
+			}
+			return prefix + name, nil
+		}
 	}
-	name, ok := strings.CutPrefix(ref, "refs/heads/")
-	if !ok {
-		return "", errors.New("target must be origin/main or a local branch ref")
-	}
-	name, err := gavelgit.CheckedBranchName(name)
-	if err != nil {
-		return "", err
-	}
-	return "refs/heads/" + name, nil
+	return "", errors.New("target must be refs/remotes/origin/<branch> or a local branch ref")
 }
 
 func validateCommitID(sha string) error {

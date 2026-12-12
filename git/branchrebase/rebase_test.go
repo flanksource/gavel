@@ -218,19 +218,36 @@ var _ = Describe("Rebase and keep", func() {
 		Expect(filepath.Join(worktree, "local.txt")).To(HaveContents("local\n"))
 	})
 
-	It("fetches origin/main before rebasing instead of using stale tracking refs", func() {
+	DescribeTable("fetches the origin base before rebasing instead of using stale tracking refs", func(base string) {
 		remote := filepath.Join(GinkgoT().TempDir(), "origin.git")
 		git(repo, "init", "--bare", remote)
 		git(repo, "remote", "add", "origin", remote)
-		git(repo, "push", "-qu", "origin", "main")
+		git(repo, "push", "-qu", "origin", "main:"+base)
 		fresh := commit(repo, "fresh.txt", "fresh\n")
-		git(repo, "push", "-q", "origin", "main")
-		opts.Target = "refs/remotes/origin/main"
+		git(repo, "push", "-q", "origin", "main:"+base)
+		opts.Target = "refs/remotes/origin/" + base
 		result, err := branchrebase.Run(context.Background(), opts)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.TargetSHA).To(Equal(fresh))
 		git(worktree, "merge-base", "--is-ancestor", fresh, "HEAD")
-	})
+	}, Entry("the default branch", "main"), Entry("a release base", "release/1.x"))
+
+	DescribeTable("refuses an origin target that is no valid, existing branch before changing the worktree", func(target, reason string) {
+		remote := filepath.Join(GinkgoT().TempDir(), "origin.git")
+		git(repo, "init", "--bare", remote)
+		git(repo, "remote", "add", "origin", remote)
+		git(repo, "push", "-qu", "origin", "main")
+		opts.Target = target
+		_, err := branchrebase.Run(context.Background(), opts)
+		Expect(err).To(MatchError(ContainSubstring(reason)))
+		Expect(git(worktree, "rev-parse", "HEAD")).To(Equal(head))
+	},
+		Entry("a parent traversal", "refs/remotes/origin/../heads/main", "invalid branch name"),
+		Entry("a range", "refs/remotes/origin/main..topic", "invalid branch name"),
+		Entry("an option", "refs/remotes/origin/--upload-pack=x", "invalid branch name"),
+		Entry("an empty branch", "refs/remotes/origin/", "invalid branch name"),
+		Entry("a branch origin lacks", "refs/remotes/origin/missing", "missing"),
+	)
 
 	It("preserves unrelated stashes and makes finalization idempotent", func() {
 		write(worktree, "unrelated.txt", "unrelated\n")

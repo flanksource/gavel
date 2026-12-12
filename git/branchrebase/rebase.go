@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	gavelgit "github.com/flanksource/gavel/git"
 	"github.com/google/uuid"
@@ -225,9 +226,9 @@ func start(ctx context.Context, op *Operation) error {
 		return finish(ctx, op)
 	}
 	if op.Phase == "fetch" {
-		if op.Target == "refs/remotes/origin/main" {
-			if _, err := git(ctx, op.Worktree, "fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main"); err != nil {
-				return err
+		if base, ok := strings.CutPrefix(op.Target, originRefPrefix); ok {
+			if _, err := git(ctx, op.Worktree, "fetch", "--no-tags", "origin", "+refs/heads/"+base+":"+op.Target); err != nil {
+				return fmt.Errorf("fetch the rebase target %s from origin: %w", base, err)
 			}
 		}
 		if err := gavelgit.ValidateRevision(op.Target); err != nil {
