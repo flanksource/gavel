@@ -84,11 +84,14 @@ type prMergePayload struct {
 }
 
 // prMergeRefusal is the body of a merge the host refused: nothing was merged.
-// RebaseNotAllowed tells the UI to offer squash or a merge commit instead.
+// RebaseNotAllowed tells the UI to offer squash, a merge commit, or the AI
+// rebase (Rebase, or RebaseBlocked saying why it cannot run) instead.
 type prMergeRefusal struct {
-	Error            string `json:"error"`
-	Detail           string `json:"detail,omitempty"`
-	RebaseNotAllowed bool   `json:"rebaseNotAllowed,omitempty"`
+	Error            string           `json:"error"`
+	Detail           string           `json:"detail,omitempty"`
+	RebaseNotAllowed bool             `json:"rebaseNotAllowed,omitempty"`
+	Rebase           *prRebaseRequest `json:"rebase,omitempty"`
+	RebaseBlocked    string           `json:"rebaseBlocked,omitempty"`
 }
 
 // handlePRMerge completes a linked hosted PR using its native merge strategy.
@@ -128,8 +131,14 @@ func (s *Server) handlePRMerge(w http.ResponseWriter, r *http.Request) {
 	refusal, status := prMergeRefusal{}, 0
 	switch {
 	case errors.Is(err, github.ErrRebaseNotAllowed):
-		refusal.Error = "GitHub can't rebase this branch onto its base: its commits don't replay cleanly (the branch holds a merge commit or a commit conflicts). Squash it or create a merge commit instead."
+		refusal.Error = "GitHub can't rebase this branch onto its base: its commits don't replay cleanly (the branch holds a merge commit or a commit conflicts). Squash it, create a merge commit, or rebase it with AI instead."
 		refusal.RebaseNotAllowed, status = true, http.StatusConflict
+		rebase, blocked := s.prRebaseRequest(r.Context(), repo, number)
+		if blocked != nil {
+			logger.Warnf("merge PR %s#%d: AI rebase unavailable: %v", repo, number, blocked)
+			refusal.RebaseBlocked = blocked.Error()
+		}
+		refusal.Rebase = rebase
 	case errors.As(err, &rejected):
 		refusal.Error, status = "GitHub refused the merge: "+strings.Join(rejected.Messages, "; "), http.StatusUnprocessableEntity
 	case err != nil:

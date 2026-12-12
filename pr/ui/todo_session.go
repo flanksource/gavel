@@ -323,10 +323,16 @@ func (s *Server) handleTodoSessionApprove(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	resolvedRequest, err := resolveApproval(r.Context(), store, approvalAnswer{
+	writeApprovalResolution(r.Context(), w, store, approvalAnswer{
 		SessionID: sessionID, RequestID: requestID, Action: action, Message: payload.Message,
 		Input: payload.Input, Scope: payload.Scope, Grants: payload.Grants,
 	})
+}
+
+// writeApprovalResolution answers one durable request and writes the outcome:
+// the resolved state, or the status the refusal maps to.
+func writeApprovalResolution(ctx context.Context, w http.ResponseWriter, store *captaindb.DB, answer approvalAnswer) {
+	resolvedRequest, err := resolveApproval(ctx, store, answer)
 	if errors.Is(err, captaindb.ErrTurnRequestNotFound) {
 		writeTodoError(w, http.StatusNotFound, err)
 		return
