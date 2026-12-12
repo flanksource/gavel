@@ -188,7 +188,7 @@ describe('useAppMutations', () => {
     act(() => result.current.setOwnerHidden({ owner: 'github.com/acme', hidden: true }));
 
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.prSnapshot(), exact: true }));
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.projects(), exact: true });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: listingKey('projects') });
     expect(fetch).toHaveBeenCalledWith('/api/filters/hidden-repo-owners/values', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

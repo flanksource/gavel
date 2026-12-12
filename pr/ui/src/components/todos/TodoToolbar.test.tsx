@@ -135,7 +135,7 @@ describe('TodoToolbar', () => {
   });
 
   it('omits the external-issue facet while nothing is linked', () => {
-    expect(renderToolbar([todo('a'), todo('b')]).filters.map(f => f.key)).toEqual(['status', 'priority', 'activity']);
+    expect(renderToolbar([todo('a'), todo('b')]).filters.map(f => f.key)).toEqual(['updated', 'status', 'priority', 'activity']);
   });
 
   it('puts the activity range last so it is the first control to fold away', () => {
@@ -261,7 +261,7 @@ describe('TodoToolbar on a phone', () => {
   it('folds the group and sort menus into the Filters sheet', () => {
     const { filters } = renderPhone();
     expect(captured.props.leading).toBeFalsy();
-    expect(filters.map(f => f.key)).toEqual(['status', 'priority', 'activity', 'groupBy', 'sortBy']);
+    expect(filters.map(f => f.key)).toEqual(['updated', 'status', 'priority', 'activity', 'groupBy', 'sortBy']);
   });
 
   it('offers grouping as a single choice that only counts as a filter once moved off the default', () => {
