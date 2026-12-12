@@ -264,6 +264,8 @@ tasks:
       Cross-compile the binary for a given GOOS/GOARCH.
       Pass the target via CLI vars: `task build:cross GOOS=darwin GOARCH=arm64`.
       Defaults to linux/amd64. Output: {{.BINARY_NAME}}_<goos>_<goarch>.
+      Always invokes go build: the binary embeds non-Go files (prompts, UI
+      assets), and Go's build cache already tracks them and skips unchanged work.
     vars:
       GOOS: '{{.GOOS | default "linux"}}'
       GOARCH: '{{.GOARCH | default "amd64"}}'
@@ -289,12 +291,6 @@ tasks:
         else
           go build -trimpath -ldflags "{{.LDFLAGS}}" -o {{.OUTPUT}} {{.MAIN_PACKAGE}}
         fi
-    sources:
-      - ./**/*.go
-      - go.mod
-      - go.sum
-    generates:
-      - ./{{.OUTPUT}}
 
   install:
     desc: Install the binary to $GOPATH/bin
