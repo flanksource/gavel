@@ -39,6 +39,28 @@ var _ = Describe("discovered prompt library", func() {
 		Expect(global).NotTo(ContainElement(HaveField("ID", "library.custom-review")))
 	})
 
+	It("exposes ship's authored input schema with git pickers, its fields as the variables in order", func() {
+		ship := catalogEntry(catalogCall(scope), "library.ship")
+		Expect(ship.ParseError).To(BeEmpty())
+		Expect(ship.Variables).To(Equal([]string{"repo", "worktree", "branch", "base", "land", "mergeMethod", "intent"}))
+		var schema struct {
+			Required   []string                  `json:"required"`
+			Order      []string                  `json:"x-order"`
+			Properties map[string]map[string]any `json:"properties"`
+		}
+		Expect(json.Unmarshal(ship.InputSchema, &schema)).To(Succeed())
+		Expect(schema.Required).To(Equal([]string{"worktree", "branch"}))
+		Expect(schema.Order).To(Equal(ship.Variables))
+		lookup := func(url, filter string) map[string]any {
+			return map[string]any{"url": url, "filter": filter, "scope": map[string]any{"param": "repo", "from": "repo"}}
+		}
+		Expect(schema.Properties["worktree"]).To(HaveKeyWithValue("x-clicky-lookup", lookup("/api/lookups/git/worktrees", "path")))
+		Expect(schema.Properties["branch"]).To(HaveKeyWithValue("x-clicky-lookup", lookup("/api/lookups/git/branches", "name")))
+		Expect(schema.Properties["base"]).To(HaveKeyWithValue("x-clicky-lookup", lookup("/api/lookups/git/branches", "name")))
+		Expect(schema.Properties["land"]).To(HaveKeyWithValue("x-enum-labels", HaveKey("none")))
+		Expect(schema.Properties).NotTo(HaveKey("gavelExecutable"))
+	})
+
 	It("saves an override through the shared editor and uses it for preview and discovery", func() {
 		entry := catalogEntry(catalogCall(scope), "library.branch-merge")
 		layer := entry.Layers[len(entry.Layers)-1]

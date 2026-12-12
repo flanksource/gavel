@@ -75,17 +75,28 @@ func (s *Server) orgTodoList(ctx context.Context, todoFilters todos.DiscoveryFil
 	if err != nil {
 		return todoListResponse{}, err
 	}
+	rows, err := s.todoListRows(items)
+	if err != nil {
+		return todoListResponse{}, err
+	}
+	return todoListResponse{Counts: summarizeTodos(items), Items: rows}, nil
+}
+
+// todoListRows is the flat list's row of each todo: its summary, its workspace's dir,
+// and the diff footprint workspaceData has prepared for it.
+func (s *Server) todoListRows(items types.TODOS) ([]todoSummary, error) {
 	diffs := s.preparedDiffStats()
-	resp := todoListResponse{Counts: summarizeTodos(items), Items: make([]todoSummary, 0, len(items))}
+	rows := make([]todoSummary, 0, len(items))
 	for _, item := range items {
 		sum := summarizeTodo(item, false)
+		var err error
 		if sum.Dir, err = s.workspaceDir(item.CWD); err != nil {
-			return todoListResponse{}, err
+			return nil, err
 		}
 		sum.Diff = diffStatFor(diffs[item.WorkspaceID], item.ID)
-		resp.Items = append(resp.Items, sum)
+		rows = append(rows, sum)
 	}
-	return resp, nil
+	return rows, nil
 }
 
 // excludedWorkspaceRoots turns workspace filter values into the workspace root paths

@@ -173,21 +173,31 @@ type projectRepoIcon struct {
 // PRs report. Only those homepages pass the favicon endpoint's knownHomepage
 // guard, so a project whose repos have no tracked PR keeps its letter avatar.
 func withRepoIcons(projects []projectInfo, prs github.PRSearchResults) {
+	homepages := repoHomepages(prs)
+	for i := range projects {
+		projects[i].RepoIcon = repoIconFor(projects[i].Repos, homepages)
+	}
+}
+
+// repoHomepages is the homepage each tracked PR reports, keyed by its lower-cased repo.
+func repoHomepages(prs github.PRSearchResults) map[string]string {
 	homepages := make(map[string]string, len(prs))
 	for _, pr := range prs {
 		if pr.RepoHomepageURL != "" {
 			homepages[strings.ToLower(pr.Repo)] = pr.RepoHomepageURL
 		}
 	}
-	for i := range projects {
-		projects[i].RepoIcon = nil
-		for _, repo := range projects[i].Repos {
-			if homepage, ok := homepages[strings.ToLower(repo)]; ok {
-				projects[i].RepoIcon = &projectRepoIcon{Repo: repo, HomepageURL: homepage}
-				break
-			}
+	return homepages
+}
+
+// repoIconFor is the first of repos with a known homepage, or nil.
+func repoIconFor(repos []string, homepages map[string]string) *projectRepoIcon {
+	for _, repo := range repos {
+		if homepage, ok := homepages[strings.ToLower(repo)]; ok {
+			return &projectRepoIcon{Repo: repo, HomepageURL: homepage}
 		}
 	}
+	return nil
 }
 
 // handleProjectByName is the per-entity endpoint of the projects entity, keyed
