@@ -1,5 +1,6 @@
-// The organization's sticky sandboxes: environments kept running between test and lint runs so
-// their caches stay warm, with how much each ran and was used over the last day, week and month.
+// The organization's sticky sandboxes page: environments kept running between test and lint runs so
+// their caches stay warm, the disk they hold, and how much each ran and was used over the last day,
+// week and month.
 // Every member sees them and picks one for a run; only an admin creates and deletes them, since
 // each holds its size, and counts towards the budgets, for as long as it runs.
 import { useState } from 'react';
@@ -8,6 +9,7 @@ import { Button } from '@flanksource/clicky-ui/components';
 import { UiTrash } from '@flanksource/clicky-ui/icons';
 import { HttpError, fetchJSON, mutationJSON, queryKeys } from '../query';
 import { useSandboxTemplate } from './OrgSandboxTemplate';
+import { StickyStorage } from './usage/StickyStorage';
 
 export interface StickySandbox {
   id: string;
@@ -116,6 +118,25 @@ function UtilizationTable({ name, windows }: { name: string; windows: Utilizatio
   );
 }
 
+// StickySandboxesPage is the settings page: what a sticky sandbox is, the disk they hold, and the
+// organization's sandboxes.
+export function StickySandboxesPage() {
+  return (
+    <div className="flex flex-col gap-6 text-sm">
+      <header className="flex flex-col gap-1">
+        <h2 className="text-xl font-semibold">Sticky sandboxes</h2>
+        <p className="text-muted-foreground">
+          A sticky sandbox stays running between test and lint runs, so they keep the Go, golangci-lint, npm and pnpm caches.
+          It runs one run at a time, the rest waiting their turn, each from a fresh checkout. It counts at its full size, in
+          usage and against the budgets, for as long as it runs, whether or not a run uses it.
+        </p>
+      </header>
+      <StickyStorage />
+      <StickySandboxesPanel />
+    </div>
+  );
+}
+
 export function StickySandboxesPanel() {
   const queryClient = useQueryClient();
   const sandboxes = useStickySandboxes();
@@ -152,11 +173,6 @@ export function StickySandboxesPanel() {
   return (
     <section className="flex flex-col gap-2">
       <h3 className="font-medium">Sticky sandboxes</h3>
-      <p className="text-xs text-muted-foreground">
-        A sticky sandbox stays running between test and lint runs, so they keep the Go, golangci-lint, npm and pnpm caches.
-        It runs one run at a time, the rest waiting their turn, each from a fresh checkout. It counts at its full size, in
-        usage and against the budgets, for as long as it runs, whether or not a run uses it.
-      </p>
       {data && data.sandboxes.length === 0 && <p>No sticky sandboxes: each run gets an environment of its own.</p>}
       {data && data.sandboxes.map(sandbox => (
         <div key={sandbox.id} className="flex items-center justify-between gap-2 rounded border border-border px-3 py-1">
