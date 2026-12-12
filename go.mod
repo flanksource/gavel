@@ -20,15 +20,15 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/dustin/go-humanize v1.0.1
 	github.com/eko/gocache/lib/v4 v4.2.3
-	github.com/flanksource/captain v0.0.113
-	github.com/flanksource/clicky v1.21.102
-	github.com/flanksource/clicky/aichat v1.21.102
+	github.com/flanksource/captain v0.0.116
+	github.com/flanksource/clicky v1.21.113
+	github.com/flanksource/clicky/aichat v1.21.113
 	github.com/flanksource/commons v1.65.2
 	github.com/flanksource/commons-db v0.1.121
 	github.com/flanksource/commons-db/cmd/query v0.1.113
 	github.com/flanksource/commons-db/recordstore v0.1.113
 	github.com/flanksource/commons-db/tracing v0.1.113
-	github.com/flanksource/deps v1.0.58-0.20261209073223-3852506732b7
+	github.com/flanksource/deps v1.0.60
 	github.com/flanksource/deps/start v1.0.55
 	github.com/flanksource/gavel/sdk v0.1.0
 	github.com/flanksource/gomplate/v4 v4.0.10
@@ -208,7 +208,7 @@ require (
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/fergusstrange/embedded-postgres v1.34.0 // indirect
 	github.com/firebase/genkit/go v1.13.1 // indirect
-	github.com/flanksource/clicky/valkey v1.21.101 // indirect
+	github.com/flanksource/clicky/valkey v1.21.113 // indirect
 	github.com/flanksource/is-healthy v1.0.93 // indirect
 	github.com/flanksource/sandbox-runtime v1.0.2 // indirect
 	github.com/flanksource/sqlglot-go v1.7.11 // indirect
