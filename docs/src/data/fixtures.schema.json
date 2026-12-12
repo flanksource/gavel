@@ -197,7 +197,7 @@
         ]
       },
       "runsOn": {
-        "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+        "description": "Remote runner (remote.runners in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the runner's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
         "minLength": 1,
         "type": "string"
       },
@@ -326,13 +326,40 @@
                   "type": "object"
                 },
                 "runsOn": {
-                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "description": "Remote runner (remote.runners in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the runner's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
                   "minLength": 1,
                   "type": "string"
                 },
                 "session": {
                   "description": "agent-browser session (default $BROWSER_SESSION)",
                   "type": "string"
+                },
+                "sync": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "down": {
+                      "description": "Fixture-relative paths or globs to download. Overrides the runner default. An empty list disables downloads.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "private": {
+                      "description": "Host directory staged privately for this step. Its runner path is GAVEL_SYNC_PRIVATE, and the runner copy is removed at teardown.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "up": {
+                      "description": "Extra fixture-relative files or directories to upload, including ignored paths.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
                 },
                 "timeout": {
                   "examples": [
@@ -994,12 +1021,39 @@
                   "type": "object"
                 },
                 "runsOn": {
-                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "description": "Remote runner (remote.runners in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the runner's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
                   "minLength": 1,
                   "type": "string"
                 },
                 "spec": {
                   "description": "Complete Captain runtime spec; replaces runner defaults.",
+                  "type": "object"
+                },
+                "sync": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "down": {
+                      "description": "Fixture-relative paths or globs to download. Overrides the runner default. An empty list disables downloads.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "private": {
+                      "description": "Host directory staged privately for this step. Its runner path is GAVEL_SYNC_PRIVATE, and the runner copy is removed at teardown.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "up": {
+                      "description": "Extra fixture-relative files or directories to upload, including ignored paths.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
                   "type": "object"
                 },
                 "timeout": {
@@ -1657,7 +1711,7 @@
                   "type": "object"
                 },
                 "runsOn": {
-                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "description": "Remote runner (remote.runners in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the runner's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
                   "minLength": 1,
                   "type": "string"
                 },
@@ -1668,6 +1722,33 @@
                 "startTimeout": {
                   "description": "How long to wait for the DevTools endpoint (default 30s)",
                   "type": "integer"
+                },
+                "sync": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "down": {
+                      "description": "Fixture-relative paths or globs to download. Overrides the runner default. An empty list disables downloads.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "private": {
+                      "description": "Host directory staged privately for this step. Its runner path is GAVEL_SYNC_PRIVATE, and the runner copy is removed at teardown.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "up": {
+                      "description": "Extra fixture-relative files or directories to upload, including ignored paths.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
                 },
                 "timeout": {
                   "examples": [
@@ -2459,7 +2540,7 @@
                   "type": "object"
                 },
                 "runsOn": {
-                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "description": "Remote runner (remote.runners in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the runner's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
                   "minLength": 1,
                   "type": "string"
                 },
@@ -2494,6 +2575,33 @@
                 "stdout": {
                   "description": "Expected stdout, or @file for a golden file.",
                   "type": "string"
+                },
+                "sync": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "down": {
+                      "description": "Fixture-relative paths or globs to download. Overrides the runner default. An empty list disables downloads.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "private": {
+                      "description": "Host directory staged privately for this step. Its runner path is GAVEL_SYNC_PRIVATE, and the runner copy is removed at teardown.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "up": {
+                      "description": "Extra fixture-relative files or directories to upload, including ignored paths.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
                 },
                 "terminal": {
                   "enum": [
@@ -3203,13 +3311,40 @@
                   "type": "object"
                 },
                 "runsOn": {
-                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "description": "Remote runner (remote.runners in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the runner's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
                   "minLength": 1,
                   "type": "string"
                 },
                 "runtime": {
                   "description": "Named facet runtime (name, name@version or a folder) for modes cli and runtime; gavel fixtures --facet-runtime overrides it.",
                   "type": "string"
+                },
+                "sync": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "down": {
+                      "description": "Fixture-relative paths or globs to download. Overrides the runner default. An empty list disables downloads.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "private": {
+                      "description": "Host directory staged privately for this step. Its runner path is GAVEL_SYNC_PRIVATE, and the runner copy is removed at teardown.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "up": {
+                      "description": "Extra fixture-relative files or directories to upload, including ignored paths.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
                 },
                 "template": {
                   "description": "facet TSX/MDX template, relative to the fixture file's directory; its directory is the render's source directory.",
@@ -3848,7 +3983,7 @@
                   "type": "object"
                 },
                 "runsOn": {
-                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "description": "Remote runner (remote.runners in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the runner's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
                   "minLength": 1,
                   "type": "string"
                 },
@@ -3858,6 +3993,33 @@
                 },
                 "schema": {
                   "description": "JSON Schema (type: object) of the answer; format: connection picks a saved connection; like any step config it is templated, and {$cel: \u003cexpr\u003e} computes a typed value, e.g. enum: {$cel: \"databases.rows.map(r, r.name)\"} offers an earlier query's rows.",
+                  "type": "object"
+                },
+                "sync": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "down": {
+                      "description": "Fixture-relative paths or globs to download. Overrides the runner default. An empty list disables downloads.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "private": {
+                      "description": "Host directory staged privately for this step. Its runner path is GAVEL_SYNC_PRIVATE, and the runner copy is removed at teardown.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "up": {
+                      "description": "Extra fixture-relative files or directories to upload, including ignored paths.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
                   "type": "object"
                 },
                 "timeout": {
@@ -4388,16 +4550,18 @@
             },
             {
               "additionalProperties": false,
-              "description": "Builds a Go package on the host. With a remote runsOn it cross-compiles for the target's platform and copies the binary into the target's source directory; otherwise it is a plain local go build.",
+              "description": "Runs a Go package. With a remote runsOn, Go compiles on the host for the runner's platform and ships the temporary executable once for the step.",
               "properties": {
+                "args": {
+                  "description": "Program arguments, rendered for each foreach item.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "background": {
                   "description": "Run for the rest of the fixture; the verdict is collected at teardown.",
                   "type": "boolean"
-                },
-                "build": {
-                  "description": "The package to build: an import path, or a ./relative path from the step's work dir. go runs from the module root that contains the work dir.",
-                  "minLength": 1,
-                  "type": "string"
                 },
                 "cel": {
                   "description": "CEL verdict over the step's outputs, env and steps.",
@@ -4412,11 +4576,13 @@
                   "description": "Report this step's failure without skipping the steps after it, which do not depend on it.",
                   "type": "boolean"
                 },
+                "cwd": {
+                  "description": "Directory containing the Go source, absolute or relative to the fixture working directory. Defaults to the fixture working directory.",
+                  "minLength": 1,
+                  "type": "string"
+                },
                 "env": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "description": "Environment for go build, over the step's environment. With a remote runsOn, GOOS and GOARCH are the target's and CGO_ENABLED defaults to 0; set them here to override.",
+                  "description": "Program environment rendered for each foreach item.",
                   "type": "object"
                 },
                 "export": {
@@ -4447,11 +4613,6 @@
                   "type": "string"
                 },
                 "name": {
-                  "type": "string"
-                },
-                "output": {
-                  "description": "Where the binary lands, relative to the step's work dir locally, or to the target's source directory with a remote runsOn.",
-                  "minLength": 1,
                   "type": "string"
                 },
                 "override": {
@@ -4505,10 +4666,46 @@
                   },
                   "type": "object"
                 },
-                "runsOn": {
-                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                "run": {
+                  "description": "The main package passed to go run, such as . or ./cmd/tool.",
                   "minLength": 1,
                   "type": "string"
+                },
+                "runsOn": {
+                  "description": "Remote runner (remote.runners in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the runner's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "script": {
+                  "description": "Optional Bash wrapper. The temporary program is $1 and args follow it. Use exec \"$@\" to invoke the program with its arguments.",
+                  "type": "string"
+                },
+                "sync": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "down": {
+                      "description": "Fixture-relative paths or globs to download. Overrides the runner default. An empty list disables downloads.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "private": {
+                      "description": "Host directory staged privately for this step. Its runner path is GAVEL_SYNC_PRIVATE, and the runner copy is removed at teardown.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "up": {
+                      "description": "Extra fixture-relative files or directories to upload, including ignored paths.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
                 },
                 "tags": {
                   "description": "Build tags, passed as -tags.",
@@ -5039,8 +5236,7 @@
               },
               "required": [
                 "kind",
-                "build",
-                "output"
+                "run"
               ],
               "title": "go",
               "type": "object"
@@ -5520,7 +5716,7 @@
                   "x-cli-group": "Tasks"
                 },
                 "runsOn": {
-                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "description": "Remote runner (remote.runners in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the runner's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
                   "minLength": 1,
                   "type": "string"
                 },
@@ -5591,6 +5787,33 @@
                     "section": "Common test/lint keys",
                     "source": "fixtures --help"
                   }
+                },
+                "sync": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "down": {
+                      "description": "Fixture-relative paths or globs to download. Overrides the runner default. An empty list disables downloads.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "private": {
+                      "description": "Host directory staged privately for this step. Its runner path is GAVEL_SYNC_PRIVATE, and the runner copy is removed at teardown.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "up": {
+                      "description": "Extra fixture-relative files or directories to upload, including ignored paths.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
                 },
                 "table": {
                   "default": false,
@@ -6293,7 +6516,7 @@
                   "type": "object"
                 },
                 "runsOn": {
-                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "description": "Remote runner (remote.runners in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the runner's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
                   "minLength": 1,
                   "type": "string"
                 },
@@ -6304,6 +6527,33 @@
                 "stopTimeout": {
                   "description": "Background: how long the watcher gets to exit after SIGTERM (default 10s)",
                   "type": "integer"
+                },
+                "sync": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "down": {
+                      "description": "Fixture-relative paths or globs to download. Overrides the runner default. An empty list disables downloads.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "private": {
+                      "description": "Host directory staged privately for this step. Its runner path is GAVEL_SYNC_PRIVATE, and the runner copy is removed at teardown.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "up": {
+                      "description": "Extra fixture-relative files or directories to upload, including ignored paths.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
                 },
                 "timeout": {
                   "examples": [
@@ -7692,9 +7942,36 @@
                   "type": "object"
                 },
                 "runsOn": {
-                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "description": "Remote runner (remote.runners in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the runner's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
                   "minLength": 1,
                   "type": "string"
+                },
+                "sync": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "down": {
+                      "description": "Fixture-relative paths or globs to download. Overrides the runner default. An empty list disables downloads.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "private": {
+                      "description": "Host directory staged privately for this step. Its runner path is GAVEL_SYNC_PRIVATE, and the runner copy is removed at teardown.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "up": {
+                      "description": "Extra fixture-relative files or directories to upload, including ignored paths.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
                 },
                 "timeout": {
                   "examples": [
@@ -8552,7 +8829,7 @@
                   "type": "object"
                 },
                 "runsOn": {
-                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "description": "Remote runner (remote.runners in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the runner's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
                   "minLength": 1,
                   "type": "string"
                 },
@@ -8604,6 +8881,33 @@
                       "type": "array"
                     }
                   ]
+                },
+                "sync": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "down": {
+                      "description": "Fixture-relative paths or globs to download. Overrides the runner default. An empty list disables downloads.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "private": {
+                      "description": "Host directory staged privately for this step. Its runner path is GAVEL_SYNC_PRIVATE, and the runner copy is removed at teardown.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "up": {
+                      "description": "Extra fixture-relative files or directories to upload, including ignored paths.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
                 },
                 "timeout": {
                   "examples": [
@@ -9283,13 +9587,40 @@
                   "type": "object"
                 },
                 "runsOn": {
-                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "description": "Remote runner (remote.runners in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the runner's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
                   "minLength": 1,
                   "type": "string"
                 },
                 "server": {
                   "description": "Telltale HTTP server; defaults to TELLTALE_URL.",
                   "type": "string"
+                },
+                "sync": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "down": {
+                      "description": "Fixture-relative paths or globs to download. Overrides the runner default. An empty list disables downloads.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "private": {
+                      "description": "Host directory staged privately for this step. Its runner path is GAVEL_SYNC_PRIVATE, and the runner copy is removed at teardown.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "up": {
+                      "description": "Extra fixture-relative files or directories to upload, including ignored paths.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
                 },
                 "timeout": {
                   "examples": [
@@ -10303,7 +10634,7 @@
                   "x-cli-group": "Tasks"
                 },
                 "runsOn": {
-                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "description": "Remote runner (remote.runners in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the runner's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
                   "minLength": 1,
                   "type": "string"
                 },
@@ -10415,6 +10746,33 @@
                   "title": "Skip Hooks",
                   "type": "boolean",
                   "x-cli-group": "Command flags"
+                },
+                "sync": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "down": {
+                      "description": "Fixture-relative paths or globs to download. Overrides the runner default. An empty list disables downloads.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "private": {
+                      "description": "Host directory staged privately for this step. Its runner path is GAVEL_SYNC_PRIVATE, and the runner copy is removed at teardown.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "up": {
+                      "description": "Extra fixture-relative files or directories to upload, including ignored paths.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
                 },
                 "table": {
                   "default": false,
@@ -11202,13 +11560,40 @@
                   "type": "object"
                 },
                 "runsOn": {
-                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "description": "Remote runner (remote.runners in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the runner's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
                   "minLength": 1,
                   "type": "string"
                 },
                 "server": {
                   "description": "Base URL of the gavel dashboard; defaults to $GAVEL_URL from the fixture env.",
                   "type": "string"
+                },
+                "sync": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "down": {
+                      "description": "Fixture-relative paths or globs to download. Overrides the runner default. An empty list disables downloads.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "private": {
+                      "description": "Host directory staged privately for this step. Its runner path is GAVEL_SYNC_PRIVATE, and the runner copy is removed at teardown.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "up": {
+                      "description": "Extra fixture-relative files or directories to upload, including ignored paths.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
                 },
                 "timeout": {
                   "examples": [
@@ -11846,7 +12231,7 @@
                   "type": "boolean"
                 },
                 "runsOn": {
-                  "description": "Remote target (remote.targets in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the target's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
+                  "description": "Remote runner (remote.runners in .gavel.yaml) the step runs on: the workspace syncs up, the step runs in the runner's gavel worker, and its outputs, exports and configured down paths come back. `local` runs it on the host. A step's runsOn overrides the document's.",
                   "minLength": 1,
                   "type": "string"
                 },
@@ -11869,6 +12254,33 @@
                   ],
                   "minLength": 1,
                   "type": "string"
+                },
+                "sync": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "down": {
+                      "description": "Fixture-relative paths or globs to download. Overrides the runner default. An empty list disables downloads.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "private": {
+                      "description": "Host directory staged privately for this step. Its runner path is GAVEL_SYNC_PRIVATE, and the runner copy is removed at teardown.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "up": {
+                      "description": "Extra fixture-relative files or directories to upload, including ignored paths.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
                 },
                 "timeout": {
                   "examples": [
@@ -17199,7 +17611,7 @@
         }
       },
       "runsOn": {
-        "description": "Remote target (remote.targets in .gavel.yaml) every fixture in the file runs on; `local` runs on the host.",
+        "description": "Remote runner (remote.runners in .gavel.yaml) every fixture in the file runs on; `local` runs on the host.",
         "examples": [
           "linux",
           "local"
@@ -17207,7 +17619,7 @@
         "title": "Runs on",
         "type": "string",
         "x-help": {
-          "body": "The workspace syncs up to the target, each fixture runs in the target's gavel worker, and its outputs, exports and the target's down paths come back. A YAML step's own `runsOn` overrides it. A `background: true` step keeps running on the target until teardown.",
+          "body": "The workspace syncs up to the runner, each fixture runs in the runner's gavel worker, and its outputs, exports and the runner's down paths come back. A YAML step's own `runsOn` overrides it. A `background: true` step keeps running on the runner until teardown.",
           "section": "Execution",
           "source": "fixtures --help"
         }
