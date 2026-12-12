@@ -1,9 +1,10 @@
-// Tests the organization's sticky sandboxes panel: each sandbox with its size, the disk it holds and
-// what it is doing, and how much it ran and was used over the last day, week and month.
+// Tests the organization's sticky sandboxes page and panel: the page's header, each sandbox with its
+// size, the disk it holds and what it is doing, and how much it ran and was used over the last day,
+// week and month.
 import { render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { queryTestWrapper } from './todos/queryTestWrapper';
-import { StickySandboxesPanel } from './StickySandboxes';
+import { StickySandboxesPage, StickySandboxesPanel } from './StickySandboxes';
 
 const hours = (h: number) => h * 3600;
 
@@ -101,4 +102,22 @@ it('says nothing of the template of a sandbox on the organization\'s', async () 
 
   await screen.findByRole('table', { name: 'Utilization of sticky sandbox cache' });
   expect(screen.queryByText(/Runs template/)).toBeNull();
+});
+
+it('heads the page with what a sticky sandbox is, above the storage and the sandboxes', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), 'http://gavel.test');
+    switch (url.pathname) {
+      case '/api/budgets': return new Response(JSON.stringify({ budgets: [], canEdit: false }));
+      case '/api/sticky-sandboxes': return new Response(JSON.stringify({ canEdit: false, sandboxes: [] }));
+      default: return new Response(JSON.stringify({ error: `no stub for ${url.pathname}` }), { status: 404 });
+    }
+  }));
+  render(<StickySandboxesPage />, { wrapper: queryTestWrapper() });
+
+  const header = (await screen.findByRole('heading', { level: 2, name: 'Sticky sandboxes' })).closest('header')!;
+  expect(within(header).getByText(/stays running between test and lint runs, so they keep the Go, golangci-lint, npm and pnpm caches/)).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'Storage' })).toBeTruthy();
+  expect(await screen.findByText('No sticky sandboxes: each run gets an environment of its own.')).toBeTruthy();
+  expect(screen.getAllByText(/stays running between test and lint runs/)).toHaveLength(1);
 });
