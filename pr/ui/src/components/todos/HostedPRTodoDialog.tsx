@@ -1,5 +1,6 @@
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Modal, useModal, useToast, type HostedModalProps, type ModalFormDefinition } from '@flanksource/clicky-ui/components';
+import { invalidateProjects, useProjectRows } from '../../projectRows';
 import { queryKeys } from '../../query';
 import type { PRDetail, PRItem, Project } from '../../types';
 import { CreateTodoFromPRDialog } from './CreateTodoFromPRDialog';
@@ -15,9 +16,10 @@ function HostedPRTodoDialog({ initialDraft, modalProps, submit }: HostedModalPro
   const { openModal } = useModal();
   const { toast } = useToast();
   const { data: detail } = useQuery<PRDetail>({ queryKey: queryKeys.prDetail(pr.repo, pr.number), queryFn: skipToken });
-  const { data: projects } = useQuery<Project[]>({ queryKey: queryKeys.projects(), queryFn: skipToken });
-  const workspaces = initialWorkspaces ?? projects ?? (recovered ? [{ name: recovered.dir, dir: recovered.dir, repos: [pr.repo] }] : []);
-  const refreshProjects = () => { void queryClient.invalidateQueries({ queryKey: queryKeys.projects(), exact: true }); };
+  // Reads the project listing the app root already loaded; this dialog never fetches it.
+  const { data: projects } = useProjectRows({ enabled: false });
+  const workspaces = initialWorkspaces ?? projects?.rows ?? (recovered ? [{ name: recovered.dir, dir: recovered.dir, repos: [pr.repo] }] : []);
+  const refreshProjects = () => { void invalidateProjects(queryClient); };
 
   function onResult(result: CreateTodoResponse, run: RunAfterCreationState['submitted']) {
     refreshProjects();

@@ -881,14 +881,7 @@ function GavelResultsSection({ shards, pr }: { shards: GavelResultsSummary[]; pr
         markdown: () => formatGavelMarkdown(agg),
       }}
     >
-      {outdated.length > 0 && (
-        <div className="text-xs text-amber-700 pb-1">
-          <UiWarningTriangle className="mr-1" />
-          {outdated.length === shards.length
-            ? 'From an earlier run, not the head commit.'
-            : `From an earlier run, not the head commit: ${outdated.map(s => s.stickyId || `artifact ${s.artifactId}`).join(', ')}`}
-        </div>
-      )}
+      {outdated.length > 0 && <OutdatedResultsBanner outdated={outdated} all={outdated.length === shards.length} />}
       {headerCards.length > 0 ? (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] gap-2">
           {headerCards.map((c) => (
@@ -948,6 +941,36 @@ function GavelResultsSection({ shards, pr }: { shards: GavelResultsSummary[]; pr
         </div>
       )}
     </Section>
+  );
+}
+
+// OutdatedResultsBanner warns that results come from a run of an earlier
+// commit, naming each such shard with a link to its run and how long ago it ran.
+function OutdatedResultsBanner({ outdated, all }: { outdated: GavelResultsSummary[]; all: boolean }) {
+  return (
+    <div role="status" className="mb-2 flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+      <UiWarningTriangle className="mt-0.5 shrink-0 text-sm" />
+      <div className="min-w-0 space-y-0.5">
+        <div className="font-semibold">
+          {all ? 'These results are from an earlier run, not the head commit.' : 'Some results are from an earlier run, not the head commit.'}
+        </div>
+        <ul className="space-y-0.5">
+          {outdated.map(shard => {
+            const label = shard.stickyId || `artifact ${shard.artifactId}`;
+            return (
+              <li key={shard.stickyId || shard.artifactId} className="flex flex-wrap items-center gap-x-1.5">
+                {shard.runUrl
+                  ? <a href={shard.runUrl} target="_blank" rel="noreferrer" className="font-mono underline hover:no-underline" title={`Open the workflow run of ${label}`}>{label}</a>
+                  : <span className="font-mono">{label}</span>}
+                {shard.finishedAt
+                  ? <span className="text-amber-700/80 dark:text-amber-300/80">ran <RelativeTime iso={shard.finishedAt} title={new Date(shard.finishedAt).toLocaleString()} /></span>
+                  : <span className="text-amber-700/80 dark:text-amber-300/80">run time unknown</span>}
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </div>
   );
 }
 
@@ -1063,9 +1086,10 @@ function buildMetricCards(
       icon: results.lintViolations > 0 ? UiWarningTriangle : UiPass,
       label: 'Lint',
       value: results.lintViolations,
-      sub: results.lintViolations > 0
+      sub: (results.lintViolations > 0
         ? `from ${results.lintLinters} linter${results.lintLinters !== 1 ? 's' : ''}`
-        : `${results.lintLinters} linter${results.lintLinters !== 1 ? 's' : ''} clean`,
+        : `${results.lintLinters} linter${results.lintLinters !== 1 ? 's' : ''} clean`)
+        + ((results.lintDuration ?? 0) > 0 ? ` · ${testDuration(results.lintDuration!)}` : ''),
       tone: results.lintViolations > 0 ? 'warn' : 'pass',
     });
   }
@@ -1243,6 +1267,20 @@ function ShardSummaryBadges({ g }: { g: GavelResultsSummary }) {
   );
 }
 
+// ShardDuration is the shard's test plus lint time; the title splits it when a
+// shard ran both.
+function ShardDuration({ results }: { results: GavelResultsSummary }) {
+  const tests = results.duration ?? 0;
+  const lint = results.lintDuration ?? 0;
+  if (tests + lint <= 0) return null;
+  const title = [tests > 0 && `Total test time ${testDuration(tests)}`, lint > 0 && `Total lint time ${testDuration(lint)}`].filter(Boolean).join(' · ');
+  return (
+    <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-muted-foreground" title={title}>
+      <UiClock className="text-[12px]" />{testDuration(tests + lint)}
+    </span>
+  );
+}
+
 function GavelShardRow({ results, pr }: { results: GavelResultsSummary; pr: PRItem }) {
   const [open, setOpen] = useState(false);
   const label = results.stickyId || `artifact ${results.artifactId}`;
@@ -1263,11 +1301,7 @@ function GavelShardRow({ results, pr }: { results: GavelResultsSummary; pr: PRIt
           : <UiChevronRight className="text-muted-foreground text-[12px] shrink-0" />}
         <span className="text-xs font-mono text-foreground truncate">{label}</span>
         <ShardSummaryBadges g={results} />
-        {(results.duration ?? 0) > 0 && (
-          <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-muted-foreground" title="Total test time">
-            <UiClock className="text-[12px]" />{testDuration(results.duration!)}
-          </span>
-        )}
+        <ShardDuration results={results} />
       </Button>
       {open && (
         <div className="px-2 pb-3 pt-1">

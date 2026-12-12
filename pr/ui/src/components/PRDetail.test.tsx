@@ -48,6 +48,32 @@ function renderPRDetail(children: ReactNode) {
 }
 
 describe('PRDetailPanel', () => {
+  it('renders inline and block Markdown in an expanded PR comment', () => {
+    const guideUrl = 'https://example.com/guide';
+    const comment = {
+      id: 1,
+      author: 'reviewer',
+      url: `${makePR().url}#issuecomment-1`,
+      createdAt: '2026-01-01T00:00:00Z',
+      body: [
+        'One plain-mode edge case this test misses: `prettyPlainDelta` can skip `GetLogs()` entries.',
+        '',
+        `3. Open the [**guide**](${guideUrl}).`,
+        '',
+        '```html', '<span>sample</span>', '```',
+      ].join('\n'),
+    };
+    renderPRDetail(<PRDetailPanel pr={makePR()} detail={{ comments: [comment] }} loading={false} />);
+    fireEvent.click(screen.getByRole('button', { name: /One plain-mode edge case/ }));
+
+    const list = screen.getByRole('list');
+    const guide = screen.getByRole('link', { name: 'guide' });
+    expect([
+      ...Array.from(document.querySelectorAll('p > code, pre > code'), el => el.textContent?.trim()),
+      list.getAttribute('start'), guide.querySelector('strong')?.textContent, guide.getAttribute('href'), guide.getAttribute('target'),
+    ]).toEqual(['prettyPlainDelta', 'GetLogs()', '<span>sample</span>', '3', 'guide', guideUrl, '_blank']);
+  });
+
   it.each([
     ['absent', undefined],
     ['empty', []],
@@ -128,16 +154,26 @@ function makeGavelShard(overrides: Partial<GavelResultsSummary> = {}): GavelResu
 // reason it produced nothing is the only useful thing to show; falling back to
 // "No test, lint, or bench data" reads as if the artifact was never found.
 describe('Gavel Results section', () => {
-  it('names the shards whose results are not from the head commit', () => {
+  it('names each outdated shard in a banner with a link to its run and how long ago it ran', () => {
+    vi.useFakeTimers({ now: new Date('2026-12-08T12:00:00Z'), toFake: ['Date'] });
+    const runUrl = 'https://github.com/acme/widget/actions/runs/77';
     renderPRDetail(
       <PRDetailPanel
         pr={makePR()}
-        detail={{ gavelResults: [makeGavelShard({ stickyId: 'gavel-unit' }), makeGavelShard({ stickyId: 'gavel-e2e', artifactId: 2, outdated: true })] }}
+        detail={{ gavelResults: [
+          makeGavelShard({ stickyId: 'gavel-unit' }),
+          makeGavelShard({ stickyId: 'gavel-e2e', artifactId: 2, outdated: true, runUrl, finishedAt: '2026-12-08T09:00:00Z' }),
+          makeGavelShard({ stickyId: 'gavel-lint', artifactId: 3, outdated: true }),
+        ] }}
         loading={false}
       />,
     );
 
-    expect(screen.getByText('From an earlier run, not the head commit: gavel-e2e')).toBeTruthy();
+    const banner = screen.getByRole('status');
+    expect(banner.textContent).toContain('Some results are from an earlier run, not the head commit.');
+    expect(Array.from(banner.querySelectorAll('li')).map(row => row.textContent)).toEqual(['gavel-e2eran 3h ago', 'gavel-lintrun time unknown']);
+    expect(screen.getByRole('link', { name: 'gavel-e2e' }).getAttribute('href')).toBe(runUrl);
+    vi.useRealTimers();
   });
 
   it('shows the total test time in the overview and on every shard row', () => {
@@ -155,8 +191,29 @@ describe('Gavel Results section', () => {
 
     expect(screen.getByText('Duration').parentElement?.textContent).toContain('42.3s');
     fireEvent.click(screen.getByRole('button', { name: /Per-shard breakdown/ }));
-    expect(['gavel-unit', 'gavel-playwright'].map(name => screen.getByRole('button', { name: new RegExp(name) }).querySelector('[title="Total test time"]')?.textContent))
+    expect(['gavel-unit', 'gavel-playwright'].map(name => screen.getByRole('button', { name: new RegExp(name) }).querySelector('[title^="Total test time"]')?.textContent))
       .toEqual(['42.0s', '250ms']);
+  });
+
+  it('shows the lint time on a lint shard row and its Lint card', () => {
+    const SECOND = 1_000_000_000;
+    renderPRDetail(
+      <PRDetailPanel
+        pr={makePR()}
+        detail={{ gavelResults: [
+          makeGavelShard({ stickyId: 'gavel-lint', lintLinters: 3, lintViolations: 743, lintDuration: 94 * SECOND }),
+          makeGavelShard({ stickyId: 'gavel-unit', artifactId: 2, testsTotal: 3, testsPassed: 3, duration: 42 * SECOND }),
+        ] }}
+        loading={false}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Per-shard breakdown/ }));
+    const clock = screen.getByRole('button', { name: /gavel-lint/ }).querySelector('[title^="Total lint time"]');
+    expect([clock?.getAttribute('title'), clock?.textContent]).toEqual(['Total lint time 1m 34s', '1m 34s']);
+    fireEvent.click(screen.getByRole('button', { name: /gavel-lint/ }));
+    // The overview's merged Lint card and the opened shard's Lint card.
+    expect(screen.getAllByText('from 3 linters · 1m 34s')).toHaveLength(2);
   });
 
   it('reports workflow runs that could not be loaded', () => {

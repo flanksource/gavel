@@ -7,9 +7,9 @@ import { randomUUID } from '@flanksource/clicky-ui/utils';
 import type { Project } from '../../types';
 import { inputClass } from '../todos/format';
 import { useUpdateTodoMutation } from '../todos/todoMutations';
-import { todoListQueryOptions } from '../todos/todoQueries';
+import { useWorkspaceTodoList } from '../todos/todoRows';
 import { commentDestinations, type CommentDestination } from './commentDestinations';
-import { commentClient, commentListKey, commentSessionsQuery } from './queries';
+import { commentClient, commentSessionsQuery, invalidateCommentListings } from './queries';
 
 const groups: { kind: CommentDestination['kind']; title: string }[] = [
   { kind: 'session', title: 'Running sessions' },
@@ -29,7 +29,7 @@ export function ProjectCommentDialog({ project, path, folder, onClose }: {
   const queryClient = useQueryClient();
   const scope = projectScope(project.name);
   const sessions = useQuery(commentSessionsQuery(scope));
-  const todos = useQuery(todoListQueryOptions(project.dir));
+  const todos = useWorkspaceTodoList(project.dir);
   const destinations = useMemo(
     () => commentDestinations({ sessions: sessions.data ?? [], todos: todos.data?.items ?? [] }),
     [sessions.data, todos.data],
@@ -59,7 +59,7 @@ export function ProjectCommentDialog({ project, path, folder, onClose }: {
         requestId: requestId.current,
         ...(destination.kind === 'session' ? { deliver: { kind: 'session' as const, sessionId: destination.session.id } } : {}),
       } });
-      await queryClient.invalidateQueries({ queryKey: commentListKey(scope) });
+      await invalidateCommentListings(queryClient);
     },
     onSuccess: onClose,
   });

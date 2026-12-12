@@ -2,11 +2,13 @@ import type React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { TodoItem, TodoListResponse } from '../../types';
+import type { CacheResourcePage } from '@flanksource/clicky-ui/hooks';
+import type { TodoItem } from '../../types';
+import { todoPage, workspaceTodosKey } from '../../testSupport/todoListing';
 import { AcceptanceCriteria } from './AcceptanceCriteria';
-import { emptyCounts } from './format';
 import { queryTestWrapper } from './queryTestWrapper';
 import { todoQueryKeys } from './todoQueries';
+import type { TodoRow } from './todoRows';
 
 vi.mock('@flanksource/clicky-ui/components', () => ({
   Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
@@ -47,9 +49,9 @@ describe('AcceptanceCriteria', () => {
     vi.stubGlobal('fetch', fetchMock);
     const onChanged = vi.fn();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const list = { dir: '/repo', counts: { ...emptyCounts, total: 1, open: 1, pending: 1 }, items: [todo] };
+    const listKey = workspaceTodosKey('/repo');
     client.setQueryData(todoQueryKeys.item('/repo', todo.ref), todo);
-    client.setQueryData(todoQueryKeys.list('/repo'), list);
+    client.setQueryData(listKey, todoPage([{ ...todo, dir: '/repo' }]));
     render(<AcceptanceCriteria dir="/repo" todo={todo} onChanged={onChanged} />, {
       wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
     });
@@ -58,7 +60,7 @@ describe('AcceptanceCriteria', () => {
     fireEvent.click(checkbox);
     expect(checkbox.checked).toBe(true);
     expect(client.getQueryData<TodoItem>(todoQueryKeys.item('/repo', todo.ref))?.criteria?.[0]?.done).toBe(true);
-    expect(client.getQueryData<TodoListResponse>(todoQueryKeys.list('/repo'))?.items[0].criteria?.[0]?.done).toBe(true);
+    expect(client.getQueryData<CacheResourcePage<TodoRow>>(listKey)?.rows[0].criteria?.[0]?.done).toBe(true);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     await act(async () => {
       resolveResponse({
@@ -71,7 +73,7 @@ describe('AcceptanceCriteria', () => {
 
     await waitFor(() => expect(checkbox.checked).toBe(false));
     expect(client.getQueryData<TodoItem>(todoQueryKeys.item('/repo', todo.ref))?.criteria?.[0]?.done).toBe(false);
-    expect(client.getQueryData<TodoListResponse>(todoQueryKeys.list('/repo'))?.items[0].criteria?.[0]?.done).toBe(false);
+    expect(client.getQueryData<CacheResourcePage<TodoRow>>(listKey)?.rows[0].criteria?.[0]?.done).toBe(false);
     expect(screen.getByText(/acceptance criteria update failed.*criteria version changed/i)).toBeTruthy();
     expect(onChanged).not.toHaveBeenCalled();
   });
