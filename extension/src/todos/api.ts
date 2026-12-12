@@ -1,4 +1,6 @@
-import { capturePR, type Capture, type Labels, type Project, type Todo } from "./model";
+import type { CacheResourceParams } from "@flanksource/clicky-ui/hooks";
+import { CACHE_HEADERS, readCacheRows } from "../cache-data";
+import { capturePR,type Capture, type Labels, type Project, type Todo } from "./model";
 import type { RunContext, RunResult, RunStep, TodoRun } from "./runtime";
 
 export class TodoHttpError extends Error {
@@ -8,15 +10,32 @@ export class TodoHttpError extends Error {
 export class TodoApi {
   constructor(private readonly fetcher: typeof fetch = (input, init) => fetch(input, init)) {}
 
-  private async json(server: string, path: string, init: RequestInit = {}): Promise<unknown> {
+  private async send(server: string, path: string, init: RequestInit = {}): Promise<Response> {
     const response = await this.fetcher(new URL(path, server).href, { ...init, signal: AbortSignal.timeout(15_000) });
     if (!response.ok) throw new TodoHttpError(response.status, `${init.method ?? "GET"} ${path}: HTTP ${response.status}: ${await response.text()}`);
-    return response.json();
+    return response;
+  }
+
+  private async json(server: string, path: string, init: RequestInit = {}): Promise<unknown> {
+    return (await this.send(server, path, init)).json();
+  }
+
+  /** Every row of a cached gavel listing matching `params`. */
+  private async cacheRows<T>(server: string, resource: string, params: CacheResourceParams): Promise<T[]> {
+    const { rows } = await readCacheRows<T>({
+      resource,
+      params,
+      read: async path => {
+        const response = await this.send(server, path, { headers: CACHE_HEADERS });
+        return { body: await response.text(), headers: response.headers };
+      },
+    });
+    return rows;
   }
 
   async projects(server: string): Promise<Project[]> {
-    const value = await this.json(server, "/api/projects");
-    if (!Array.isArray(value) || !value.every((entry: Partial<Project> | null) => entry && typeof entry.name === "string" && typeof entry.dir === "string")) throw new Error("Gavel returned invalid projects");
+    const value = await this.cacheRows<Partial<Project> | null>(server, "projects", { select: "name,dir,repos" });
+    if (!value.every(entry => entry && typeof entry.name === "string" && typeof entry.dir === "string")) throw new Error("Gavel returned invalid projects");
     return value as Project[];
   }
 
@@ -27,9 +46,9 @@ export class TodoApi {
   }
 
   async todos(server: string, dir: string): Promise<Todo[]> {
-    const value = await this.json(server, `/api/todos?${new URLSearchParams({ dir })}`) as { items?: Todo[] } | null;
-    if (!Array.isArray(value?.items) || !value.items.every(entry => typeof entry.ref === "string" && typeof entry.title === "string" && typeof entry.status === "string")) throw new Error("Gavel returned invalid todos");
-    return value.items;
+    const items = await this.cacheRows<Todo>(server, "todos", { dir: `eq.${dir}`, select: "ref,title,status,shortId" });
+    if (!items.every(entry => typeof entry.ref === "string" && typeof entry.title === "string" && typeof entry.status === "string")) throw new Error("Gavel returned invalid todos");
+    return items;
   }
 
   async runContext(server: string, dir: string): Promise<RunContext> {

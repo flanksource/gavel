@@ -35,7 +35,7 @@ function renderDraft(draftBox?: DraftBox) {
     renderRunDetails: () => null,
     session: { sessionId: undefined, session: undefined },
     sessionContent: null,
-    settingsContent: null,
+    renderSettings: assignment => assignment,
     extraAssignItems: () => [], assignAll: { label: "Assign all", onSelect: vi.fn() },
   };
   render(<GavelRail {...props} />);
