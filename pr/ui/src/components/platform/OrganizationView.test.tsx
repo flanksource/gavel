@@ -25,6 +25,11 @@ const bodies: Record<string, unknown> = {
   '/api/platform/substrate/inventory': { workers: [], actors: [] },
   '/api/platform/github': { app: { id: 1, slug: 'gavel-dev' }, installations: [] },
   '/api/platform/orgs/o-alpha/sandbox-size': { size: null, default: { cpuMillicores: 2000, memoryBytes: 4 * 2 ** 30 } },
+  '/api/platform/orgs/o-alpha/model-keys': {
+    kinds: [{ name: 'claude-code-oauth-token', provider: 'anthropic', label: 'Claude Code OAuth token', keyPrefix: 'sk-ant-oat', host: 'api.anthropic.com', header: 'Authorization', prefix: 'Bearer ', env: 'CLAUDE_CODE_OAUTH_TOKEN', check: false }],
+    keys: [{ id: 'k1', name: 'Team subscription', provider: 'anthropic', kind: 'claude-code-oauth-token', hint: '7f3c', inUse: true, updatedAt: '2026-12-04T12:00:00Z', updatedBy: null, runsThisMonth: 0 }],
+    canEdit: false,
+  },
   '/api/platform/orgs/o-alpha/budgets': { budgets: [{ resource: 'cpu', kind: 'cumulative', amount: 40, window: 'now/M', used: 10 }], canEdit: false },
   '/api/platform/orgs/o-alpha/usage?window=now%2FM': {
     window: 'now/M',
@@ -71,6 +76,8 @@ it('shows the organization\'s summary and only its rows in each panel', async ()
   expect(await screen.findByText('1.50'), 'its measured memory').toBeTruthy();
   expect(await screen.findByRole('heading', { name: 'CPU this month' }), 'its usage against its budgets, as its members see it').toBeTruthy();
   expect(await screen.findByText('Budget: 40 core-hours')).toBeTruthy();
+  expect(await screen.findByRole('article', { name: 'Team subscription' }), 'its model keys, read-only').toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Remove Team subscription' })).toBeNull();
 });
 
 it('goes back to every organization', async () => {
