@@ -93,15 +93,7 @@ func (c *gavelToolCatalog) ToolSet(ctx context.Context) (aichat.ToolSet, error) 
 	return set, nil
 }
 
-// stripIgnored removes from op's input schema the parameters gavel mcp hides
-// and, from an entity operation, the per-call cwd: an entity operation names
-// its worktree or repository explicitly and never runs in a call's directory.
-//
-// WORKAROUND(entity-cwd): clicky's CobraToolProvider adds WorkingDirFlag to
-// every operation, entity ones included, and its executor validates it.
-// Correct fix: clicky skips WorkingDirFlag for entity operations (schema and
-// executor), and this strip goes away.
-// Ref: gavel review finding M-c, 2026-12-12.
+// stripIgnored removes from op's input schema the parameters gavel mcp hides.
 func (c *gavelToolCatalog) stripIgnored(op *rpc.RPCOperation, schema map[string]any) error {
 	command := op.Name
 	properties, ok := schema["properties"].(map[string]any)
@@ -109,10 +101,6 @@ func (c *gavelToolCatalog) stripIgnored(op *rpc.RPCOperation, schema map[string]
 		return fmt.Errorf("command %q input schema properties are %T, want an object", command, schema["properties"])
 	}
 	ignored := map[string]bool{}
-	if ui.IsEntityOperation(op) {
-		ignored[toolCatalogWorkingDirFlag] = true
-		delete(properties, toolCatalogWorkingDirFlag)
-	}
 	for _, rule := range c.ignored {
 		if matched, _ := path.Match(rule.ToolGlob, command); !matched {
 			continue
