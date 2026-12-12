@@ -1,5 +1,6 @@
-// Tests the /api/model-keys routes: every member sees which keys the organization has, only
-// admins change them, keys never come back out, and none mode explains the keys are hosted-only.
+// Tests the /api/model-keys routes: every member sees which keys the organization has and which its
+// runs use, only admins add, edit, switch and delete them, keys never come back out, and none mode
+// explains the keys are hosted-only.
 package ui
 
 import (
@@ -30,6 +31,13 @@ func useModelKeyKeeper(t *testing.T) {
 	})
 }
 
+// addModelKey adds org a key of kind with value, the one its runs use, failing t if the store refuses it.
+func addModelKey(t *testing.T, keys modelkeys.Store, org uuid.UUID, kind, value string) {
+	t.Helper()
+	_, err := keys.Add(t.Context(), org, nil, modelkeys.NewKey{Name: "Team", Kind: kind, Value: value})
+	require.NoError(t, err)
+}
+
 func TestModelKeyRoutes(t *testing.T) {
 	useModelKeyKeeper(t)
 	db, _, org := openOrgDB(t)
@@ -53,63 +61,91 @@ func TestModelKeyRoutes(t *testing.T) {
 	status, body := call(member, "org:member", http.MethodGet, "/api/model-keys", "")
 	require.Equal(t, http.StatusOK, status, body)
 	assert.JSONEq(t, `{"kinds":[
-		{"name":"anthropic-api-key","provider":"anthropic","label":"Anthropic API key"},
-		{"name":"claude-code-oauth-token","provider":"anthropic","label":"Claude Code OAuth token"}],
+		{"name":"anthropic-api-key","provider":"anthropic","label":"Anthropic API key","keyPrefix":"sk-ant-api","host":"api.anthropic.com","header":"x-api-key","env":"ANTHROPIC_API_KEY"},
+		{"name":"claude-code-oauth-token","provider":"anthropic","label":"Claude Code OAuth token","keyPrefix":"sk-ant-oat","host":"api.anthropic.com","header":"Authorization","prefix":"Bearer ","env":"CLAUDE_CODE_OAUTH_TOKEN"}],
 		"keys":[],"canEdit":false}`, body)
 	status, body = call(admin, "org:admin", http.MethodGet, "/api/model-keys", "")
 	require.Equal(t, http.StatusOK, status, body)
 	assert.Contains(t, body, `"canEdit":true`)
 
-	status, body = call(member, "org:member", http.MethodPut, "/api/model-keys/anthropic", `{"kind":"anthropic-api-key","key":"`+modelKeysTestAPIKey+`"}`)
+	add := `{"name":"Team","kind":"anthropic-api-key","key":"` + modelKeysTestAPIKey + `"}`
+	status, body = call(member, "org:member", http.MethodPost, "/api/model-keys", add)
 	assert.Equal(t, http.StatusForbidden, status)
 	assert.Contains(t, body, "only an organization admin can change its model keys")
 
-	status, body = call(admin, "org:admin", http.MethodPut, "/api/model-keys/anthropic", `{"kind":"anthropic-api-key","key":"`+modelKeysTestAPIKey+`"}`)
-	require.Equal(t, http.StatusOK, status, body)
+	status, body = call(admin, "org:admin", http.MethodPost, "/api/model-keys", add)
+	require.Equal(t, http.StatusCreated, status, body)
 	assert.NotContains(t, body, "route-test-key")
-	var saved modelkeys.Summary
-	require.NoError(t, json.Unmarshal([]byte(body), &saved))
-	assert.Equal(t, "anthropic", saved.Provider)
-	assert.Equal(t, "anthropic-api-key", saved.Kind)
-	assert.Equal(t, "WXYZ", saved.Hint)
-	assert.Equal(t, &admin, saved.UpdatedBy)
-
-	value, err := modelkeys.Store{DB: db}.Value(t.Context(), org, "anthropic")
+	var team modelkeys.Summary
+	require.NoError(t, json.Unmarshal([]byte(body), &team))
+	assert.Equal(t, "Team", team.Name)
+	assert.Equal(t, "anthropic", team.Provider)
+	assert.Equal(t, "anthropic-api-key", team.Kind)
+	assert.Equal(t, "WXYZ", team.Hint)
+	assert.True(t, team.InUse)
+	assert.Equal(t, &admin, team.UpdatedBy)
+	value, err := modelkeys.Store{DB: db}.Value(t.Context(), org, team.ID)
 	require.NoError(t, err)
 	assert.Equal(t, modelKeysTestAPIKey, value)
+
+	status, body = call(admin, "org:admin", http.MethodPost, "/api/model-keys", `{"name":"Spare","kind":"anthropic-api-key","key":"`+modelKeysTestAPIKey+`"}`)
+	require.Equal(t, http.StatusCreated, status, body)
+	var spare modelkeys.Summary
+	require.NoError(t, json.Unmarshal([]byte(body), &spare))
+	assert.False(t, spare.InUse)
+
+	for name, test := range map[string]struct {
+		method, path, body string
+		status             int
+		want               string
+	}{
+		"invalid key":  {http.MethodPost, "/api/model-keys", `{"name":"X","kind":"claude-code-oauth-token","key":"` + modelKeysTestAPIKey + `"}`, http.StatusBadRequest, `a Claude Code OAuth token starts with \"sk-ant-oat\"`},
+		"unknown kind": {http.MethodPost, "/api/model-keys", `{"name":"X","kind":"nope","key":"x"}`, http.StatusBadRequest, `unknown kind \"nope\"`},
+		"name taken":   {http.MethodPost, "/api/model-keys", add, http.StatusBadRequest, `the organization has a key named \"Team\"`},
+		"invalid JSON": {http.MethodPost, "/api/model-keys", `{`, http.StatusBadRequest, "invalid JSON"},
+		"invalid id":   {http.MethodPatch, "/api/model-keys/nope", `{"name":"X"}`, http.StatusBadRequest, `invalid model key id \"nope\"`},
+		"unknown id":   {http.MethodPatch, "/api/model-keys/" + uuid.NewString(), `{"name":"X"}`, http.StatusNotFound, "has no model key"},
+		"in use":       {http.MethodDelete, "/api/model-keys/" + team.ID.String(), "", http.StatusConflict, `runs use \"Team\"; name the key they use instead`},
+		"bad takeOver": {http.MethodDelete, "/api/model-keys/" + team.ID.String() + "?takeOver=nope", "", http.StatusBadRequest, `invalid takeOver \"nope\"`},
+	} {
+		status, body := call(admin, "org:admin", test.method, test.path, test.body)
+		assert.Equal(t, test.status, status, name)
+		assert.Contains(t, body, test.want, name)
+		assert.NotContains(t, body, "route-test-key", name)
+	}
+
+	status, body = call(admin, "org:admin", http.MethodPatch, "/api/model-keys/"+spare.ID.String(), `{"name":"Console fallback"}`)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Contains(t, body, `"name":"Console fallback"`)
+
+	for _, path := range []string{"/api/model-keys/" + spare.ID.String() + "/use", "/api/model-keys/" + spare.ID.String()} {
+		method := http.MethodPost
+		if !strings.HasSuffix(path, "/use") {
+			method = http.MethodDelete
+		}
+		status, body = call(member, "org:member", method, path, "")
+		assert.Equal(t, http.StatusForbidden, status, path)
+		assert.Contains(t, body, "only an organization admin can change its model keys", path)
+	}
+	status, body = call(admin, "org:admin", http.MethodPost, "/api/model-keys/"+spare.ID.String()+"/use", "")
+	require.Equal(t, http.StatusNoContent, status, body)
 
 	status, body = call(member, "org:member", http.MethodGet, "/api/model-keys", "")
 	require.Equal(t, http.StatusOK, status, body)
 	assert.NotContains(t, body, "route-test-key")
 	var listed struct{ Keys []modelkeys.Summary }
 	require.NoError(t, json.Unmarshal([]byte(body), &listed))
-	require.Len(t, listed.Keys, 1)
-	assert.Equal(t, "WXYZ", listed.Keys[0].Hint)
+	require.Len(t, listed.Keys, 2)
+	assert.Equal(t, "Console fallback", listed.Keys[0].Name, "the key runs use first")
+	assert.True(t, listed.Keys[0].InUse)
 
-	for name, test := range map[string]struct {
-		path, body string
-		status     int
-		want       string
-	}{
-		"invalid key":    {"/api/model-keys/anthropic", `{"kind":"claude-code-oauth-token","key":"` + modelKeysTestAPIKey + `"}`, http.StatusBadRequest, `a Claude Code OAuth token starts with \"sk-ant-oat\"`},
-		"unknown kind":   {"/api/model-keys/anthropic", `{"kind":"nope","key":"x"}`, http.StatusBadRequest, `unknown kind \"nope\"`},
-		"other provider": {"/api/model-keys/openai", `{"kind":"anthropic-api-key","key":"` + modelKeysTestAPIKey + `"}`, http.StatusBadRequest, `kind anthropic-api-key is a key for anthropic, not openai`},
-		"invalid JSON":   {"/api/model-keys/anthropic", `{`, http.StatusBadRequest, "invalid JSON"},
-	} {
-		status, body := call(admin, "org:admin", http.MethodPut, test.path, test.body)
-		assert.Equal(t, test.status, status, name)
-		assert.Contains(t, body, test.want, name)
-		assert.NotContains(t, body, "route-test-key", name)
-	}
-
-	status, body = call(member, "org:member", http.MethodDelete, "/api/model-keys/anthropic", "")
-	assert.Equal(t, http.StatusForbidden, status)
-	assert.Contains(t, body, "only an organization admin can change its model keys")
-	status, _ = call(admin, "org:admin", http.MethodDelete, "/api/model-keys/anthropic", "")
-	assert.Equal(t, http.StatusNoContent, status)
-	status, body = call(admin, "org:admin", http.MethodDelete, "/api/model-keys/anthropic", "")
+	status, body = call(admin, "org:admin", http.MethodDelete, "/api/model-keys/"+spare.ID.String()+"?takeOver="+team.ID.String(), "")
+	require.Equal(t, http.StatusNoContent, status, body)
+	status, body = call(admin, "org:admin", http.MethodDelete, "/api/model-keys/"+team.ID.String(), "")
+	require.Equal(t, http.StatusNoContent, status, body)
+	status, body = call(admin, "org:admin", http.MethodDelete, "/api/model-keys/"+team.ID.String(), "")
 	assert.Equal(t, http.StatusNotFound, status)
-	assert.Contains(t, body, "has no anthropic key")
+	assert.Contains(t, body, "has no model key "+team.ID.String())
 }
 
 func TestModelKeysAreHostedOnly(t *testing.T) {

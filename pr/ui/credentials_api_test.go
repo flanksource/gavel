@@ -25,7 +25,7 @@ func TestCredentialFetch(t *testing.T) {
 	db, _, org := openOrgDB(t)
 	keyless := uuid.New()
 	require.NoError(t, db.Exec(`INSERT INTO orgs (id, issuer, clerk_org_id, name) VALUES (?, 'https://clerk.example', ?, 'Keyless')`, keyless, keyless.String()).Error)
-	require.NoError(t, modelkeys.Store{DB: db}.Set(t.Context(), org, nil, "anthropic-api-key", modelKeysTestAPIKey))
+	addModelKey(t, modelkeys.Store{DB: db}, org, "anthropic-api-key", modelKeysTestAPIKey)
 	run := func(org uuid.UUID, status string, age time.Duration) uuid.UUID {
 		id := uuid.New()
 		require.NoError(t, db.Exec(`INSERT INTO sandbox_runs (id, org_id, kind, status, backend, spec, created_at)
@@ -95,7 +95,7 @@ func TestCredentialFetch(t *testing.T) {
 func TestCredentialFetchRefusesAnOrganizationWhoseModelBudgetIsUsedUp(t *testing.T) {
 	useModelKeyKeeper(t)
 	db, _, org := openOrgDB(t)
-	require.NoError(t, modelkeys.Store{DB: db}.Set(t.Context(), org, nil, "anthropic-api-key", modelKeysTestAPIKey))
+	addModelKey(t, modelkeys.Store{DB: db}, org, "anthropic-api-key", modelKeysTestAPIKey)
 	run := uuid.New()
 	require.NoError(t, db.Exec(`INSERT INTO sandbox_runs (id, org_id, kind, status, backend, spec, created_at)
 		VALUES (?, ?, 'agent', 'running', 'substrate', '{"kind":"agent"}', now())`, run, org).Error)

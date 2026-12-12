@@ -32,7 +32,7 @@ func TestHostedTodoRunsOnSubstrate(t *testing.T) {
 		d.Limits.Timeout = 10 * time.Minute
 	})
 	// The key's value stays here: the gateway injects the Secret the credential URI names.
-	require.NoError(t, modelkeys.Store{DB: h.db}.Set(t.Context(), h.org, nil, "claude-code-oauth-token", "sk-ant-oat-unused-by-the-gateway"))
+	addModelKey(t, modelkeys.Store{DB: h.db}, h.org, "claude-code-oauth-token", "sk-ant-oat-unused-by-the-gateway")
 	t.Cleanup(func() {
 		if t.Failed() {
 			reportEnvironment(t, h)

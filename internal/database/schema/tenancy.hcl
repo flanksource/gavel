@@ -271,6 +271,11 @@ table "org_settings" {
 # modelkeys).
 table "org_model_keys" {
   schema = schema.public
+  column "id" {
+    null = false
+    type = uuid
+    default = sql("gen_random_uuid()")
+  }
   column "org_id" {
     null = false
     type = uuid
@@ -304,7 +309,27 @@ table "org_model_keys" {
     type = timestamptz
     default = sql("now()")
   }
-  primary_key { columns = [column.org_id, column.provider] }
+  # What admins call the key, to tell it from the organization's others.
+  column "name" {
+    null = false
+    type = text
+  }
+  # Whether the organization's runs use the key: one of each provider's keys, the others spares.
+  column "in_use" {
+    null = false
+    type = boolean
+    default = false
+  }
+  primary_key { columns = [column.id] }
+  index "org_model_keys_org_name_idx" {
+    unique = true
+    columns = [column.org_id, column.name]
+  }
+  index "org_model_keys_in_use_idx" {
+    unique = true
+    columns = [column.org_id, column.provider]
+    where = "in_use"
+  }
   foreign_key "org_model_keys_org_id_fkey" {
     columns = [column.org_id]
     ref_columns = [table.orgs.column.id]
