@@ -88,13 +88,13 @@ type Dispatcher struct {
 // ErrNoModelKey refuses an agent run whose organization has no model key.
 var ErrNoModelKey = errors.New("this organization has no model key")
 
-// credentials are the injected credentials of run, one per model key of org; none unless
-// CredentialURI is set. An agent run needs at least one.
+// credentials are the injected credentials of run, one per model key org's runs use, one per
+// provider; none unless CredentialURI is set. An agent run needs at least one.
 func (d *Dispatcher) credentials(ctx context.Context, run, org uuid.UUID, kind string) ([]substrate.Credential, error) {
 	if d.CredentialURI == nil {
 		return nil, nil
 	}
-	keys, err := d.Keys.List(ctx, org)
+	keys, err := d.Keys.InUse(ctx, org)
 	if err != nil {
 		return nil, err
 	}

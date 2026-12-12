@@ -262,6 +262,13 @@ func TestDispatcherRunLifetimeIsTheTimeoutPlusTheRunTokensGrace(t *testing.T) {
 	assert.Equal(t, 75*time.Minute, (&Dispatcher{}).RunLifetime(), "the default 60m timeout")
 }
 
+// addModelKey adds org a key of kind with value, the one its runs use, failing t if the store refuses it.
+func addModelKey(t *testing.T, keys modelkeys.Store, org uuid.UUID, kind, value string) {
+	t.Helper()
+	_, err := keys.Add(t.Context(), org, nil, modelkeys.NewKey{Name: "Team", Kind: kind, Value: value})
+	require.NoError(t, err)
+}
+
 // withModelKeys gives the dispatcher org keys and per-run credential URIs, as --sandbox
 // substrate does, with commons-db's local secret keeper.
 func withModelKeys(t *testing.T, dispatcher *Dispatcher) {
@@ -280,7 +287,7 @@ func TestDispatcherGivesEachRunItsOrganizationsKeys(t *testing.T) {
 	executor := &memoryExecutor{output: "ok\n"}
 	dispatcher, db, _, org := newDispatcher(t, executor)
 	withModelKeys(t, dispatcher)
-	require.NoError(t, dispatcher.Keys.Set(t.Context(), org, nil, "claude-code-oauth-token", "sk-ant-oat01-dispatch-test"))
+	addModelKey(t, dispatcher.Keys, org, "claude-code-oauth-token", "sk-ant-oat01-dispatch-test")
 
 	run, err := dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent"}, nil)
 	require.NoError(t, err)
@@ -443,7 +450,7 @@ func TestDispatcherRecordsARunThatExecutesElsewhere(t *testing.T) {
 	executor := &memoryExecutor{output: "ok\n"}
 	dispatcher, _, logs, org := newDispatcher(t, executor)
 	withModelKeys(t, dispatcher)
-	require.NoError(t, dispatcher.Keys.Set(t.Context(), org, nil, "anthropic-api-key", "sk-ant-api03-dispatch-test"))
+	addModelKey(t, dispatcher.Keys, org, "anthropic-api-key", "sk-ant-api03-dispatch-test")
 	id, todo := uuid.New(), uuid.New()
 
 	run, err := dispatcher.RecordRun(t.Context(), id, tenant.Scope{OrgID: org}, RunSpec{Kind: "agent", TodoID: &todo, Step: "run"})
