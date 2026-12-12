@@ -25,7 +25,7 @@ type connectionTestResult struct {
 
 func TestAHostedOrgsConnectionTestChecksItsCredentials(t *testing.T) {
 	db, _, org := openOrgDB(t)
-	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
+	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("v"), 32)))
 	admin, member := uuid.New(), uuid.New()
 	for name, id := range map[string]uuid.UUID{"admin": admin, "member": member} {
@@ -118,7 +118,7 @@ func TestAHostedOrgsConnectionTestChecksItsCredentials(t *testing.T) {
 
 func TestAHostedOrgsConnectionTestReachesOnlyPublicAddresses(t *testing.T) {
 	db, _, org := openOrgDB(t)
-	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
+	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("p"), 32)))
 	admin := uuid.New()
 	require.NoError(t, db.Exec(`INSERT INTO users (id, issuer, clerk_user_id) VALUES (?, 'https://clerk.example', 'user_admin')`, admin).Error)
@@ -151,7 +151,7 @@ type connectionHealthReply struct {
 
 func TestAHostedOrgsConnectionHealthChecksEachConnectionsCredentials(t *testing.T) {
 	db, _, org := openOrgDB(t)
-	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
+	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("h"), 32)))
 	admin, member := uuid.New(), uuid.New()
 	for name, id := range map[string]uuid.UUID{"admin": admin, "member": member} {
