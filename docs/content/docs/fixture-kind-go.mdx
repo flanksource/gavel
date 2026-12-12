@@ -1,6 +1,6 @@
 ---
-title: Go build
-description: Build a Go binary on the host, cross-compiled for the remote target a later step runs it on.
+title: Go run
+description: Run a Go package locally or on a remote runner.
 parent: fixture-step-reference
 order: 15
 ---
@@ -8,24 +8,21 @@ order: 15
 import FixtureKindReference from "../../src/components/site/FixtureKindReference";
 import Prerequisites from "../../src/components/site/Prerequisites";
 
-Use the `go` step in a YAML fixture to build a Go package on the host. With a remote `runsOn`, the step still runs on the host: it cross-compiles for that target's platform and copies the binary into the target's source directory, so a later step on the same target can run it. This typed step also supports JSON; Markdown has no native `go` fence.
+Use the `go` step in a YAML or JSON fixture to run a main package. With a remote `runsOn`, Gavel runs the Go toolchain on the host, targets the runner's OS and architecture, and transfers the temporary executable once. A `foreach` step runs that executable with each item's arguments and environment.
 
 ## Example
 
 ```yaml
 kind: Fixture
-name: Go build example
+name: Check the Go CLI
 steps:
-  - id: tool
+  - id: version
     kind: go
     runsOn: linux
-    build: ./cmd/foo
-    output: bin/foo
+    run: ./cmd/foo
+    args: [--version]
     tags: [integration]
     ldflags: -s -w
-  - id: run
-    runsOn: linux
-    exec: ./bin/foo --version
 ```
 
 Save the document as a `.fixture.yaml` file. Inspect it with `gavel fixtures outline <file>`, then execute it with `gavel fixtures <file>` once its prerequisites are available.
@@ -34,19 +31,15 @@ Save the document as a `.fixture.yaml` file. Inspect it with `gavel fixtures out
 
 <Prerequisites>
 
-Install a Go toolchain on the host. The step's work dir must be inside a Go module: `go build` runs from the nearest directory above it that holds a `go.mod`. A remote `runsOn` needs the target declared under `remote.targets` in `.gavel.yaml`.
+Install a Go toolchain on the host. Declare any remote runner under `remote.runners` in `.gavel.yaml`.
 
 </Prerequisites>
 
-`build` is an import path, or a `./` path relative to the step's work dir. `output` is relative to the work dir for a local build, and to the target's source directory for a remote one.
-
-With a remote `runsOn`, `GOOS` and `GOARCH` are the target's and `CGO_ENABLED` defaults to `0`. Set any of them under `env` to override. The binary is built into `.gavel/targets/<target>/bin/` under the work dir, then copied to the target with mode `0755`. With `runsOn` empty or `local`, the step is a plain `go build -o <work dir>/<output>`.
+`run` is the package passed to `go run`, such as `.` or `./cmd/foo`. Set `cwd` to resolve it from a separate checkout. The program runs in the fixture workspace. Remote compilation sets `CGO_ENABLED=0` and uses rsync when the selected runner syncs with rsync.
 
 ## Results and lifetime
 
-Outputs are `path`, `goos`, `goarch`, `target` (`local` for a host build) and `sha256` of the binary. `path` is the binary's path where it runs: on the target for a remote build. The step exports `GO_BIN_<ID>` (the step id upper-cased) as that path. The build's output streams into the step's stdout and stderr.
-
-Use [Exec](/docs/fixture-kind-exec) to run the binary, and the same `runsOn` to run it on the target.
+Use `args` and `env` for the program's inputs and `cel` to check its exit code or output. The step exposes the same results as [Exec](/docs/fixture-kind-exec), including parsed JSON when the program emits it. An optional Bash `script` receives the executable as `$1` followed by its arguments. Use `exec "$@"` to run it inside the wrapper, for example when redirecting stdout. Gavel removes the temporary executable after use.
 
 ## Complete step reference
 

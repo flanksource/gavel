@@ -349,9 +349,19 @@ func parseGavelConfig(path string, data []byte) (GavelConfig, error) {
 }
 
 func decodeGavelConfig(path string, encoded []byte) (GavelConfig, error) {
+	encoded, legacyRunners, err := translateLegacyRunners(encoded)
+	if err != nil {
+		return GavelConfig{}, fmt.Errorf("%s: %w", path, err)
+	}
+	if len(legacyRunners) > 0 {
+		warnOnce(legacyRunnersWarning(path, legacyRunners))
+	}
 	var gc GavelConfig
 	if err := DecodeJSON(encoded, &gc, DecodeOptions{Source: path, Renames: legacyFieldHints}); err != nil {
 		return GavelConfig{}, err
+	}
+	if err := gc.Remote.Validate(); err != nil {
+		return GavelConfig{}, fmt.Errorf("%s: %w", path, err)
 	}
 	if err := gc.Todos.Validate(); err != nil {
 		return GavelConfig{}, fmt.Errorf("%s: %w", path, err)
