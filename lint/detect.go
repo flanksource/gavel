@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/flanksource/gavel/prepare"
 	"github.com/flanksource/gavel/verify"
 )
 
@@ -25,6 +26,19 @@ func DetectLinters(opts Options) ([]string, error) {
 		}
 	}
 	return detected, nil
+}
+
+// PreparationTargets discovers the lint projects used by doctor without running linters.
+func PreparationTargets(opts Options) ([]prepare.Target, error) {
+	selected, err := selectInvocations(opts)
+	if err != nil {
+		return nil, err
+	}
+	targets := make([]prepare.Target, 0, len(selected))
+	for _, s := range selected {
+		targets = append(targets, prepare.Target{Category: "lint", Name: s.inv.linter.Name(), WorkDir: s.inv.projectRoot, Root: lintGitRoot(s.opts.WorkDir), Config: s.config})
+	}
+	return targets, nil
 }
 
 // LinterExecutable is where the executable of a linter DetectLinters selects

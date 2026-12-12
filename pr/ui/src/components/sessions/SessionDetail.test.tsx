@@ -63,16 +63,45 @@ function session(overrides: Partial<AgentSession> = {}): AgentSession {
   };
 }
 
-function renderDetail(value: AgentSession, sessions: AgentSession[] = [value]) {
+function renderDetail(value: AgentSession, sessions: AgentSession[] = [value], onOpenProject = vi.fn()) {
   return render(
     <QueryClientProvider client={new QueryClient()}>
-      <SessionDetail session={value} sessions={sessions} onOpenTodo={vi.fn()} onOpenWorktree={vi.fn()} />
+      <SessionDetail session={value} sessions={sessions} onOpenTodo={vi.fn()} onOpenProject={onOpenProject} />
     </QueryClientProvider>,
   );
 }
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe('SessionDetail checkout link', () => {
+  const WORKTREE = '/repo/.worktrees/gavel-pr-4cbf';
+  const BRANCH = 'gavel-pr/4cbf0089';
+  const linked = { path: WORKTREE, branch: BRANCH, base: 'main', primary: false };
+
+  it.each([
+    ['a live worktree opens that worktree', { worktree: linked }, `wt:${WORKTREE}`],
+    ['a removed worktree opens its branch', { worktree: linked, git: { changes: clean, ahead: 1, behind: 0, baseCheckedOut: true, worktreeLive: false } }, `br:${BRANCH}`],
+    ['the primary checkout opens its branch', { worktree: { path: '/repo', branch: BRANCH, base: 'main', primary: true } }, `br:${BRANCH}`],
+  ] as const)('%s on the Projects page', (_label, overrides, projectRef) => {
+    const onOpenProject = vi.fn();
+    renderDetail(session(overrides as Partial<AgentSession>), undefined, onOpenProject);
+    const link = within(screen.getByRole('region', { name: 'Work state' })).getByRole('link', { name: BRANCH });
+
+    expect(new URL(link.getAttribute('href')!, 'http://dashboard').searchParams.get('ref')).toBe(projectRef);
+    fireEvent.click(link);
+    expect(onOpenProject).toHaveBeenCalledWith('mission-control-oipa', projectRef);
+  });
+
+  it('leaves a modified click to the browser so the link can open in a new tab', () => {
+    const onOpenProject = vi.fn();
+    renderDetail(session({ worktree: linked }), undefined, onOpenProject);
+
+    fireEvent.click(screen.getByRole('link', { name: BRANCH }), { metaKey: true });
+
+    expect(onOpenProject).not.toHaveBeenCalled();
+  });
 });
 
 describe('SessionDetail', () => {

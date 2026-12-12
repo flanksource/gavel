@@ -10,7 +10,7 @@ import (
 
 // LookPath is exec.LookPath that never resolves to a gavel shim, so gavel and
 // the shims themselves always reach the real tool.
-func LookPath(name string) (string, error) {
+func LookPath(name string, paths ...string) (string, error) {
 	if strings.ContainsRune(name, filepath.Separator) {
 		path, err := exec.LookPath(name)
 		if err != nil {
@@ -22,7 +22,11 @@ func LookPath(name string) (string, error) {
 		return path, nil
 	}
 	shadowed := false
-	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+	pathEnv := os.Getenv("PATH")
+	if len(paths) > 0 && paths[0] != "" {
+		pathEnv = paths[0]
+	}
+	for _, dir := range filepath.SplitList(pathEnv) {
 		if !filepath.IsAbs(dir) {
 			continue
 		}

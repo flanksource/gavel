@@ -16,10 +16,11 @@ export type ExportFormat = 'json' | 'md';
 export type Tab = 'prs' | 'projects' | 'processes' | 'todos' | 'comments' | 'sessions' | 'activity' | 'tasks' | 'prompts' | 'runs' | 'platform' | 'settings';
 
 const SPA_TABS: readonly Tab[] = ['projects', 'processes', 'todos', 'comments', 'sessions', 'activity', 'tasks', 'prompts', 'runs', 'platform', 'settings'];
-const commentFilterKeys = ['q', 'status', 'phase', 'author', 'kind'] as const;
-export type CommentFilters = Omit<InboxFilters, 'project'>;
-const { project: _project, ...emptyCommentFilters } = EMPTY_INBOX_FILTERS;
-export { emptyCommentFilters };
+// The comment inbox's include/exclude facets and their query params. Its
+// project facet is `projects`: `project` is the dashboard-wide scope.
+const commentFacetParams = [['status', 'status'], ['phase', 'phase'], ['author', 'author'], ['kind', 'kind'], ['project', 'projects']] as const;
+export type CommentFilters = InboxFilters;
+export const emptyCommentFilters: CommentFilters = EMPTY_INBOX_FILTERS;
 
 export interface RouteState {
   tab: Tab;
@@ -118,9 +119,9 @@ export function parseRoute(location: Location): RouteState {
     projectRef: tab === 'projects' && !projectRunId && selectedPath && isProjectRefParam(params.get('ref') ?? '') ? params.get('ref') ?? '' : '',
     todoView: tab === 'todos' && selectedPath ? parseTodoView(params) : {},
     ...(tab === 'comments' ? { commentFilters: {
-      q: params.get('q') ?? '', status: params.get('status') ?? '', phase: params.get('phase') ?? '',
-      author: params.get('author') ?? '', kind: params.get('kind') ?? '', unread: params.get('unread') === 'true',
-      review: params.get('review') === 'true',
+      ...emptyCommentFilters,
+      ...Object.fromEntries(commentFacetParams.map(([key, param]) => [key, parseFacet(params.get(param))])),
+      q: params.get('q') ?? '', unread: params.get('unread') === 'true', review: params.get('review') === 'true',
     } } : {}),
     ...(tab === 'tasks' && (params.has('from') || params.has('to'))
       ? { taskTimeRange: { from: params.get('from') ?? '', to: params.get('to') ?? '' } }
@@ -165,7 +166,8 @@ export function buildRoute(state: RouteState): string {
   } else if (state.tab === 'comments') {
     if (state.selectedPath) params.set('thread', state.selectedPath);
     const filters = state.commentFilters ?? emptyCommentFilters;
-    for (const key of commentFilterKeys) if (filters[key]) params.set(key, filters[key]);
+    if (filters.q) params.set('q', filters.q);
+    for (const [key, param] of commentFacetParams) if (Object.keys(filters[key]).length) params.set(param, buildFacet(filters[key]));
     if (filters.unread) params.set('unread', 'true');
     if (filters.review) params.set('review', 'true');
   } else if (state.tab === 'tasks' && state.taskTimeRange) {

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TodoCommitFile, TodoRunLanding, TodoRunWorkspace, TodoSessionAttempt } from '../../types';
 import type { LatestRunWorkspace } from './runWorkspace';
 import { todoQueryKeys } from './todoQueries';
-import { TodoRunLandActions } from './TodoRunLandActions';
+import { aiMergeBlockedReason, TodoRunLandActions } from './TodoRunLandActions';
 import { setAuthMode } from '../../query';
 
 /* oxlint-disable clicky-ui/prefer-clicky-components --
@@ -59,12 +59,12 @@ function latestRun(workspace: TodoRunWorkspace, landing?: TodoRunLanding): Lates
   return { attempt, workspace };
 }
 
-function renderActions(latest: LatestRunWorkspace) {
+function renderActions(latest: LatestRunWorkspace, projectName?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const invalidate = vi.spyOn(client, 'invalidateQueries');
   render(
     <QueryClientProvider client={client}>
-      <TodoRunLandActions dir={DIR} todoRef={REF} todoTitle="Rate limit /login" latest={latest} />
+      <TodoRunLandActions dir={DIR} todoRef={REF} todoTitle="Rate limit /login" latest={latest} projectName={projectName} />
     </QueryClientProvider>,
   );
   return { invalidate };
@@ -319,5 +319,72 @@ describe('TodoRunLandActions', () => {
     expect(merge.closest('[title]')?.getAttribute('title')).toMatch(reason);
     fireEvent.click(merge);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('aiMergeBlockedReason', () => {
+  it.each([
+    ['a workspace that is no project', { target: 'main', branch: 'shell/1' }, /not a registered project/],
+    ['a run with no branch', { projectName: 'acme', target: 'main' }, /no branch to merge/],
+    ['a checkout off any branch', { projectName: 'acme', branch: 'shell/1' }, /not on a branch/],
+    ['a project checkout on a branch', { projectName: 'acme', target: 'main', branch: 'shell/1' }, /^$/],
+  ])('explains %s', (_case, input, reason) => {
+    expect(aiMergeBlockedReason(input)).toMatch(reason);
+  });
+});
+
+describe('TodoRunLandActions AI merge fix', () => {
+  const PROJECT = 'acme';
+  const TARGET = 'feat/remote-runners';
+  const MERGE_ERROR = 'git cherry-pick: error: Your local changes to the following files would be overwritten by merge:\n\tpr/ui/src/App.tsx';
+  const projectGit = {
+    base: 'main', baseSha: 'ba5e', currentBranch: TARGET, baseCheckedOut: false, upstreamAhead: 0, upstreamBehind: 0,
+    worktrees: [], branches: [], computedAt: '2026-09-14T10:00:00Z', generation: 1,
+  };
+
+  // The merge fails; the project's git state, the AI merge's preparation and its prompt run are answered.
+  function stubFailedMerge() {
+    const requests: { url: string; body?: unknown }[] = [];
+    const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      requests.push({ url, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+      if (url === '/api/todos/land') return json(409, { error: MERGE_ERROR });
+      if (url === `/api/projects/${PROJECT}/git`) return json(200, projectGit);
+      if (url === `/api/projects/${PROJECT}/branch/merge/prepare`) return json(200, { repo: DIR, worktree: '/cache/shell', executable: '/bin/gavel' });
+      if (url === '/api/v1/prompt/run?args=branch-merge') return json(500, { error: 'no agent runtime' });
+      throw new Error(`unexpected ${url}`);
+    }));
+    return requests;
+  }
+
+  it('renders a failed merge full width and hands it to the AI merge prompt onto the checkout\'s branch', async () => {
+    const requests = stubFailedMerge();
+    renderActions(latestRun(committed), PROJECT);
+
+    fireEvent.click(screen.getByRole('button', { name: /Merge into current branch/ }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('would be overwritten by merge');
+    expect(alert.className).toContain('basis-full');
+    const fix = await screen.findByRole('button', { name: /Fix with AI/ }) as HTMLButtonElement;
+    await waitFor(() => expect(fix.disabled).toBe(false));
+    fireEvent.click(fix);
+
+    expect((await screen.findByRole('alert')).textContent).toBe('AI merge failed: Could not start the merge run: no agent runtime');
+    expect(requests.find(request => request.url.endsWith('/merge/prepare'))?.body).toEqual({ branch: 'shell/289107d9', target: TARGET, source: 'new' });
+    expect(requests.find(request => request.url.startsWith('/api/v1/prompt/run'))?.body).toEqual({ variables: {
+      repo: DIR, worktree: '/cache/shell', gavelExecutable: '/bin/gavel', branch: 'shell/289107d9', base: TARGET,
+      mode: 'incremental', message: '', conflicts: [], failure: expect.stringContaining('would be overwritten by merge'),
+    } });
+  });
+
+  it('says why the AI fix is unavailable when the todo\'s workspace is no project', async () => {
+    stubFailedMerge();
+    renderActions(latestRun(committed));
+
+    fireEvent.click(screen.getByRole('button', { name: /Merge into current branch/ }));
+
+    expect((await screen.findByRole('button', { name: /Fix with AI/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole('alert').textContent).toContain('not a registered project');
   });
 });

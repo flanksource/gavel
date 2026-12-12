@@ -17,13 +17,13 @@ type TestFrameworkConfig struct {
 	// Prepare replaces the framework's built-in pre-build steps that
 	// `gavel test --prepare` runs; an empty list runs none. JSON keeps an empty
 	// list (no omitempty) so the config cache does not turn it into "unset".
-	Prepare []HookStep `yaml:"prepare,omitempty" json:"prepare"`
+	Prepare []PrepareStep `yaml:"prepare,omitempty" json:"prepare"`
 }
 
 // PrepareFor is the configured prepare steps of a test framework or linter
 // (category "test" or "lint"); set is false when none are configured, so the
 // built-in defaults apply.
-func (c GavelConfig) PrepareFor(category, name string) (steps []HookStep, set bool) {
+func (c GavelConfig) PrepareFor(category, name string) (steps []PrepareStep, set bool) {
 	if category == "lint" {
 		steps = c.Lint.Linters[name].Prepare
 		return steps, steps != nil

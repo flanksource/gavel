@@ -15,7 +15,8 @@ import { ProjectStatusView } from './ProjectStatusView';
 import { ProjectRebase } from './ProjectRebase';
 import { CommitStatusSlotContext } from './commitStatusSlot';
 import { RebaseActionContext } from './rebaseAction';
-import { dirtyFileCount, gitStateAge, gitStateScannedAt, projectRefAges, projectRefEntries, type ProjectRefEntry } from './projectGitView';
+import { useReportGitScan } from './gitScanStatus';
+import { dirtyFileCount, gitStateScannedAt, projectRefAges, projectRefEntries, type ProjectRefEntry } from './projectGitView';
 
 type WorktreeView = 'work' | 'branch' | 'commits';
 
@@ -67,6 +68,7 @@ export function ProjectRefPane({ project, projectRef, diffPath, showResults, onR
     shownWorktree?.statusError && `Working tree status failed: ${shownWorktree.statusError}`,
     focus.error && `Git tracker focus failed: ${focus.error}`,
   ].filter((notice): notice is string => !!notice);
+  useReportGitScan(git ? { project: project.name, scannedAt: gitStateScannedAt(git.computedAt, shownWorktree) } : null);
 
   const onMerged = (branch: string) => (result: BranchMergeResult) => {
     setLanded({ branch, result });
@@ -99,7 +101,7 @@ export function ProjectRefPane({ project, projectRef, diffPath, showResults, onR
         <RebaseActionContext.Provider value={action}>
         <div className="flex h-full min-h-0 flex-col">
           <div hidden={reviewing} className={reviewing ? 'hidden' : 'contents'}>
-          <RefBar projectName={project.name} git={git} scannedAt={git ? gitStateScannedAt(git.computedAt, shownWorktree) : ''} loading={gitQuery.isPending} error={gitQuery.error?.message ?? ''} notices={notices} value={branchWorktree ? worktreeRef(branchWorktree.path) : projectRef} onChange={onRefChange} commitSlotRef={setCommitSlot} />
+          <RefBar projectName={project.name} git={git} loading={gitQuery.isPending} error={gitQuery.error?.message ?? ''} notices={notices} value={branchWorktree ? worktreeRef(branchWorktree.path) : projectRef} onChange={onRefChange} commitSlotRef={setCommitSlot} />
           {status}
           {landed && <LandedBanner landed={landed} onDismiss={() => setLanded(null)} />}
           </div>
@@ -112,7 +114,7 @@ export function ProjectRefPane({ project, projectRef, diffPath, showResults, onR
   );
 }
 
-function RefBar({ projectName, git, scannedAt, loading, error, notices, value, onChange, commitSlotRef }: { projectName: string; git: ProjectGit | undefined; scannedAt: string; loading: boolean; error: string; notices: string[]; value: string; onChange: (ref: string) => void; commitSlotRef: (slot: HTMLElement | null) => void }) {
+function RefBar({ projectName, git, loading, error, notices, value, onChange, commitSlotRef }: { projectName: string; git: ProjectGit | undefined; loading: boolean; error: string; notices: string[]; value: string; onChange: (ref: string) => void; commitSlotRef: (slot: HTMLElement | null) => void }) {
   const mobile = useIsMobile();
   const branchActions = useBranchActions({ projectName, git, value, onDeleted: () => onChange('') });
   const checkoutSwitch = git && <CheckoutSwitch projectName={projectName} git={git} items={branchActions.items} branch={branchActions.branch} />;
@@ -149,10 +151,9 @@ function RefBar({ projectName, git, scannedAt, loading, error, notices, value, o
           <div className="min-w-0 flex-1">{picker}</div>
           <span ref={commitSlotRef} data-slot="commit-status" className="flex shrink-0 items-center empty:hidden" />
         </div>
-        {(selected || scannedAt) && (
+        {selected && (
           <div data-slot="ref-bar-summary" className="flex items-center justify-between gap-2 px-3 py-1 text-xs">
-            {selected && <RefSummary entry={selected} compact />}
-            {scannedAt && <GitStateAge scannedAt={scannedAt} />}
+            <RefSummary entry={selected} compact />
           </div>
         )}
         {git && <div className="flex flex-wrap items-center gap-2 px-3 pb-1 empty:hidden">{checkoutSwitch}</div>}
@@ -169,7 +170,6 @@ function RefBar({ projectName, git, scannedAt, loading, error, notices, value, o
         {selected && <RefSummary entry={selected} compact />}
         {checkoutSwitch}
         <GitNotices notices={notices} />
-        {scannedAt && <GitStateAge scannedAt={scannedAt} />}
       </div>
       {branchActions.dialog}
     </div>
@@ -187,15 +187,6 @@ function GitNotices({ notices }: { notices: string[] }) {
         </span>
       ))}
     </>
-  );
-}
-
-function GitStateAge({ scannedAt }: { scannedAt: string }) {
-  useNow();
-  return (
-    <span className="ml-auto shrink-0 whitespace-nowrap text-xs text-muted-foreground" title={`Git state scanned ${new Date(scannedAt).toLocaleString()}`}>
-      {gitStateAge(scannedAt)}
-    </span>
   );
 }
 

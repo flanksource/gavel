@@ -165,8 +165,10 @@ func TestGroupFilesByGitRootFallsBackToGitRootForRelativePaths(t *testing.T) {
 	}
 }
 
-func TestResolveLinterExecutableDryRunUsesGitRootInstallPath(t *testing.T) {
+func TestResolveLinterExecutableDryRunUsesCacheInstallPath(t *testing.T) {
 	repo := t.TempDir()
+	cache := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cache)
 	t.Setenv("PATH", t.TempDir())
 
 	got, reason, err := resolveLinterExecutable(context.Background(), golangci.NewGolangciLint(repo), repo, repo, true, true)
@@ -176,9 +178,12 @@ func TestResolveLinterExecutableDryRunUsesGitRootInstallPath(t *testing.T) {
 	if reason != "" {
 		t.Fatalf("unexpected skip reason: %q", reason)
 	}
-	want := filepath.Join(repo, ".gavel", executableFileName("golangci-lint"))
-	if got != want {
-		t.Fatalf("command = %q, want %q", got, want)
+	relative, err := filepath.Rel(cache, got)
+	if err != nil || !filepath.IsLocal(relative) || filepath.Base(got) != executableFileName("golangci-lint") {
+		t.Fatalf("expected a golangci-lint executable below %s, got %s", cache, got)
+	}
+	if _, err := os.Stat(got); !os.IsNotExist(err) {
+		t.Fatalf("dry run touched %s: %v", got, err)
 	}
 }
 
@@ -208,11 +213,16 @@ func TestResolveLinterExecutableUsesInstalledGolangciBinary(t *testing.T) {
 
 func TestResolveLinterExecutableReinstallsInvalidGolangciBinary(t *testing.T) {
 	repo := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv("PATH", t.TempDir())
 
-	installed := filepath.Join(repo, ".gavel", executableFileName("golangci-lint"))
+	adapter := golangci.NewGolangciLint(repo)
+	installed, _, err := resolveLinterExecutable(context.Background(), adapter, repo, repo, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(filepath.Dir(installed), 0o755); err != nil {
-		t.Fatalf("mkdir .gavel: %v", err)
+		t.Fatalf("mkdir cache: %v", err)
 	}
 	if err := os.WriteFile(installed, []byte("#!/bin/sh\nexit 126\n"), 0o755); err != nil {
 		t.Fatalf("write stale golangci: %v", err)
@@ -220,14 +230,11 @@ func TestResolveLinterExecutableReinstallsInvalidGolangciBinary(t *testing.T) {
 
 	oldInstall := installGolangciLint
 	installGolangciLint = func(ctx context.Context, packageName, version string, opts ...deps.InstallOption) (*deps.InstallResult, error) {
-		if err := os.WriteFile(installed, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-			return nil, err
-		}
-		return &deps.InstallResult{BinDir: filepath.Dir(installed)}, nil
+		return writeTestGolangciBinary(packageName, opts)
 	}
 	t.Cleanup(func() { installGolangciLint = oldInstall })
 
-	got, reason, err := resolveLinterExecutable(context.Background(), golangci.NewGolangciLint(repo), repo, repo, true, false)
+	got, reason, err := resolveLinterExecutable(context.Background(), adapter, repo, repo, true, false)
 	if err != nil {
 		t.Fatalf("resolveLinterExecutable: %v", err)
 	}

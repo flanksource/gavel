@@ -238,12 +238,13 @@ var _ = Describe("project git OpenAPI", func() {
 	It("documents the git summary, branch review and landing routes", func() {
 		paths := projectsOpenAPI()["paths"].(map[string]any)
 		for path, method := range map[string]string{
-			"/api/projects/git-summary":         "get",
-			"/api/projects/{name}/git":          "get",
-			"/api/projects/{name}/branch/files": "get",
-			"/api/projects/{name}/branch/diff":  "get",
-			"/api/projects/{name}/branch/merge": "post",
-			"/api/projects/{name}/branch/pr":    "post",
+			"/api/projects/git-summary":               "get",
+			"/api/projects/{name}/git":                "get",
+			"/api/projects/{name}/branch/files":       "get",
+			"/api/projects/{name}/branch/diff":        "get",
+			"/api/projects/{name}/branch/merge":       "post",
+			"/api/projects/{name}/branch/pr":          "post",
+			"/api/projects/{name}/branch/cherry-pick": "get",
 		} {
 			Expect(paths).To(HaveKey(path))
 			Expect(paths[path]).To(HaveKey(method), path)

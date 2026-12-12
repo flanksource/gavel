@@ -12,6 +12,7 @@ import { ChatButton } from '@flanksource/clicky-ui/ai';
 import { ActivityView } from './components/ActivityView';
 import { CommentsDetailPane } from './components/comments/CommentsView';
 import { CommentsSidebar } from './components/comments/CommentsSidebar';
+import { GitScanContext, type GitScan } from './components/gitScanStatus';
 import { useCommentListings } from './components/comments/queries';
 import { TodoNewButton, TodoNavbarDensityPicker, TodoNavbarLayoutPicker, TodoWorkspaceList, TodoDetailPane, TodoFullPane } from './components/TodoView';
 import { useWorkspaceTodos } from './components/todos/useWorkspaceTodos';
@@ -63,7 +64,6 @@ import { MobilePRList } from './components/mobile/MobilePRList';
 import { ProcessesPage } from './components/ProcessesPage';
 import type { MobileTab } from './mobileTabs';
 import { useAgentSessions } from './components/sessions/sessionQueries';
-import { worktreeRef } from './projectRef';
 import { PromptsView } from './components/prompts/PromptsView';
 import type { IconProps } from '@flanksource/clicky-ui/icons';
 import type { ComponentType, ReactNode } from 'react';
@@ -154,6 +154,8 @@ export function App() {
   const [menubarSessionId, setMenubarSessionId] = useState('');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
+  // The shown project page's git scan time, reported by its pane for the health dropdown.
+  const [gitScan, setGitScan] = useState<GitScan | null>(null);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const { copyState, copyError, beginCopy, resetCopyFeedback } = useCopyFeedback({ copiedMs: 2500, errorMs: 2500 });
   const [addOpen, setAddOpen] = useState(false);
@@ -297,8 +299,8 @@ export function App() {
   }, [commitRoute, filters, scopeProject]);
 
   // A session's worktree opens in its project's detail pane on that ref.
-  const navigateSessionWorktree = useCallback((project: string, path: string) => {
-    commitRoute({ tab: 'projects', selectedPath: project, scopeProject, projectDiffPath: '', projectRunId: '', projectHistory: false, projectResults: false, projectRef: worktreeRef(path), todoView: {}, filters });
+  const navigateSessionProject = useCallback((project: string, projectRef: string) => {
+    commitRoute({ tab: 'projects', selectedPath: project, scopeProject, projectDiffPath: '', projectRunId: '', projectHistory: false, projectResults: false, projectRef, todoView: {}, filters });
   }, [commitRoute, filters, scopeProject]);
 
   const navigateTask = useCallback((id: string | null) => {
@@ -635,7 +637,7 @@ export function App() {
     enabled: (isMenubar ? menubarTab === 'sessions' : activeTab === 'sessions') && streamsActive,
   });
   const commentsEnabled = !isMenubar && !settingsScope && activeTab === 'comments' && projectsLoaded && (visibleProjects.length > 0 || !projectError);
-  const comments = useCommentListings(scopedProjects, commentsEnabled, visible);
+  const comments = useCommentListings({ projects: scopedProjects, filters: commentFilters ?? emptyCommentFilters, enabled: commentsEnabled, visible });
   const navigateComment = (id: string) => commitRoute({ ...routeState, selectedPath: id });
   const projectSidebar = <ProjectsSidebar
     catalog={projectCatalog}
@@ -764,6 +766,7 @@ export function App() {
         onRefresh={handleRefresh}
         onPause={handlePause}
         networkBusy={detailLoading || refreshingPRs}
+        gitScan={gitScan}
       />
       {hostControls && (
         <Button
@@ -832,7 +835,7 @@ export function App() {
   ) : undefined;
 
   return (
-    <>
+    <GitScanContext.Provider value={setGitScan}>
       <AppShell
         brand={headerBack ? (
           <>
@@ -884,11 +887,8 @@ export function App() {
             <TodoWorkspaceList todos={todos} projectsLoaded={projectsLoaded} projectError={projectError} />
           ) : activeTab === 'comments' ? (
             <CommentsSidebar query={comments} projects={visibleProjects} projectsLoaded={projectsLoaded} projectError={projectError}
-              filters={{ ...(commentFilters ?? emptyCommentFilters), project: scopeProject }} selectedId={selectedPath} onSelect={navigateComment}
-              onFiltersChange={({ project, ...next }) => commitRoute({
-                ...routeState, scopeProject: project, commentFilters: next,
-                selectedPath: project === scopeProject ? selectedPath : '',
-              }, 'replace')} />
+              filters={commentFilters ?? emptyCommentFilters} selectedId={selectedPath} onSelect={navigateComment}
+              onFiltersChange={next => commitRoute({ ...routeState, commentFilters: next }, 'replace')} />
           ) : activeTab === 'sessions' ? (
             <SessionsSidebar query={agentSessions} selectedId={selectedPath} scopeProject={scopeProject} onSelect={navigateSession} />
           ) : undefined
@@ -940,7 +940,7 @@ export function App() {
         ) : activeTab === 'comments' ? (
           <CommentsDetailPane query={comments} selectedId={selectedPath} local={hostControls} projectsLoaded={projectsLoaded} projectError={projectError} />
         ) : activeTab === 'sessions' ? (
-          <SessionsDetailPane query={agentSessions} selectedId={selectedPath} onOpenTodo={navigateTodo} onOpenWorktree={navigateSessionWorktree} />
+          <SessionsDetailPane query={agentSessions} selectedId={selectedPath} onOpenTodo={navigateTodo} onOpenProject={navigateSessionProject} />
         ) : activeTab === 'tasks' ? (
           <div className="h-full overflow-y-auto p-4">
             <TaskManager
@@ -985,7 +985,7 @@ export function App() {
       />
 
       {projectDialogs}
-    </>
+    </GitScanContext.Provider>
   );
 }
 

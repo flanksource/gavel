@@ -596,9 +596,14 @@ func hookStepsSchema(desc string) map[string]any {
 }
 
 func prepareStepsSchema(kind string) map[string]any {
-	return hookStepsSchema("Shell steps `--prepare` runs in the work directory before this " + kind + ", after `deps use` " +
-		"provisions the toolchains. Replaces the built-in steps (go generate where //go:generate is used, the " +
-		"frozen-lockfile node install, playwright browsers); an empty list runs none.")
+	return arrayOf("Shell steps for the selected "+kind+" after toolchain provisioning. These replace the default build steps. An empty list disables those steps.",
+		object("A preparation command.", map[string]any{
+			"name":    stringProp("Optional display name for the step."),
+			"run":     stringProp("Shell command to execute in the selected project."),
+			"inputs":  arrayOf("Project-relative globs covering the inputs to the command. Declare with outputs to enable reuse.", map[string]any{"type": "string"}),
+			"outputs": arrayOf("Project-relative files or directories the command produces. Declared outputs must be portable between checkouts on the same host.", map[string]any{"type": "string"}),
+			"env":     arrayOf("Names of environment variables that affect the prepared output.", map[string]any{"type": "string"}),
+		}))
 }
 
 func storageSchema() map[string]any {
