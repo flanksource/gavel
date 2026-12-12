@@ -127,6 +127,19 @@ steps:
     if: params.n == 5 && params.dry && params.db == "lab"
 `
 
+const defaultedParamsDocument = `kind: Fixture
+name: check environments
+params:
+  type: object
+  required: [environment]
+  properties:
+    environment: {type: string, enum: [qa, staging], default: qa}
+    dry: {type: boolean, default: true}
+steps:
+  - id: inspect
+    kind: record
+`
+
 var _ = Describe("form kind", func() {
 	var ran []string
 	BeforeEach(func() {
@@ -223,6 +236,42 @@ var _ = Describe("form kind", func() {
 		Expect(outputs).To(HaveKeyWithValue("n", int64(5)))
 		Expect(outputs).To(HaveKeyWithValue("dry", true))
 		Expect(outputs).To(HaveKeyWithValue("answeredBy", "supplied"))
+		Expect(ran).To(Equal([]string{"inspect"}))
+	})
+
+	DescribeTable("asks for defaulted params in an interactive run",
+		func(supplied map[string]any, dry bool) {
+			prompter := answering(map[string]any{"environment": "staging", "dry": dry}, false)
+			opts := fixtures.RunOptions{Prompter: prompter, Params: supplied}
+
+			results := runDocument(context.Background(), defaultedParamsDocument, opts)
+
+			Expect(results[0].Status).To(Equal(task.StatusPASS), results[0].Error)
+			Expect(prompter.asked).To(HaveLen(1))
+			Expect(prompter.asked[0].Default).To(Equal(map[string]any{"environment": "qa", "dry": dry}))
+			Expect(outputsOf(results[0])).To(HaveKeyWithValue("environment", "staging"))
+		},
+		Entry("without supplied params", nil, true),
+		Entry("with only an optional param supplied", map[string]any{"dry": "false"}, false),
+	)
+
+	It("uses defaulted params in a noninteractive run", func() {
+		results := runDocument(context.Background(), defaultedParamsDocument, fixtures.RunOptions{})
+
+		Expect(results[0].Status).To(Equal(task.StatusPASS), results[0].Error)
+		Expect(outputsOf(results[0])).To(HaveKeyWithValue("environment", "qa"))
+		Expect(ran).To(Equal([]string{"inspect"}))
+	})
+
+	It("skips asking for defaulted params when an explicit param completes the form", func() {
+		prompter := answering(nil, true)
+		opts := fixtures.RunOptions{Prompter: prompter, Params: map[string]any{"environment": "staging"}}
+
+		results := runDocument(context.Background(), defaultedParamsDocument, opts)
+
+		Expect(results[0].Status).To(Equal(task.StatusPASS), results[0].Error)
+		Expect(prompter.asked).To(BeEmpty())
+		Expect(outputsOf(results[0])).To(HaveKeyWithValue("environment", "staging"))
 		Expect(ran).To(Equal([]string{"inspect"}))
 	})
 

@@ -512,7 +512,7 @@ type FrontMatter struct {
 	// (records.Threshold). File-level only.
 	Records records.Spec `yaml:"records,omitempty" json:"records,omitzero"`
 
-	// RunsOn is the remote target every test of the file runs on (a YAML
+	// RunsOn is the remote runner every test of the file runs on (a YAML
 	// document's `runsOn:`); a typed step's own runsOn overrides it.
 	// File-level only.
 	RunsOn string `yaml:"runsOn,omitempty" json:"runsOn,omitempty"`

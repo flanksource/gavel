@@ -10,14 +10,14 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("isolated worker targets", func() {
+var _ = Describe("isolated worker runners", func() {
 	BeforeEach(func() { DeferCleanup(DefaultKinds.Replace(hostProbeKind{})) })
 
 	run := func(wio WorkerIO) workerEvent {
 		dir := GinkgoT().TempDir()
 		test := &FixtureTest{Name: "build", SourceDir: dir, Step: &StepSpec{ID: "build", Kind: "host_probe", RunsOn: "linux", Config: json.RawMessage(`{}`)}}
 		request, err := json.Marshal(workerRequest{Nodes: []*FixtureNode{{Name: "build", Type: TestNode, Test: test}},
-			NodeOptions: &RunOptions{WorkDir: dir, Targets: targetSet{"linux": &inProcessTarget{name: "linux", root: filepath.Join(dir, "box")}}}})
+			NodeOptions: &RunOptions{WorkDir: dir, Runners: runnerSet{"linux": &inProcessRunner{name: "linux", root: filepath.Join(dir, "box")}}}})
 		Expect(err).NotTo(HaveOccurred())
 		var output bytes.Buffer
 		wio.Input, wio.Output = bytes.NewReader(request), &output
@@ -33,13 +33,13 @@ var _ = Describe("isolated worker targets", func() {
 		}
 	}
 
-	It("resolves a step's runsOn through the worker's own targets, since RunOptions.Targets does not cross the process", func() {
-		event := run(WorkerIO{Targets: targetSet{"linux": &inProcessTarget{name: "linux"}}})
+	It("resolves a step's runsOn through the worker's own runners, since RunOptions.Runners does not cross the process", func() {
+		event := run(WorkerIO{Runners: runnerSet{"linux": &inProcessRunner{name: "linux"}}})
 		Expect(event.Results[0].Status).To(Equal(task.StatusPASS), event.Results[0].Error)
 	})
 
-	It("fails the step when the worker was given no targets", func() {
+	It("fails the step when the worker was given no runners", func() {
 		event := run(WorkerIO{})
-		Expect(event.Results[0].Error).To(ContainSubstring("this run has no remote targets"))
+		Expect(event.Results[0].Error).To(ContainSubstring("this run has no remote runners"))
 	})
 })

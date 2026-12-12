@@ -15,7 +15,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/captainconfig"
 	"github.com/flanksource/clicky/prompt"
-	"github.com/flanksource/gavel/remote/targetapi"
+	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/slots"
 )
 
@@ -62,10 +62,10 @@ type WorkerIO struct {
 	Output  io.Writer
 	Answers io.Reader
 	Stdio   bool
-	// Targets resolves the runsOn targets of the steps this worker runs, which
-	// RunOptions.Targets cannot carry across the process boundary: set for a
-	// local isolated worker, nil for one on a target (its steps run there).
-	Targets targetapi.Resolver
+	// Runners resolves the runsOn runners of the steps this worker runs, which
+	// RunOptions.Runners cannot carry across the process boundary: set for a
+	// local isolated worker, nil for one on a runner (its steps run there).
+	Runners runnerapi.Resolver
 }
 
 // WorkerProcessIO is the worker protocol of a process started as
@@ -162,9 +162,9 @@ func RunWorker(wio WorkerIO) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	request.Options.Context = ctx
-	request.Options.Targets = wio.Targets
+	request.Options.Runners = wio.Runners
 	if request.NodeOptions != nil {
-		request.NodeOptions.Targets = wio.Targets
+		request.NodeOptions.Runners = wio.Runners
 	}
 	request.Options.worker = true
 	request.Options.ProcessRuntime.Slots = request.SlotLimits

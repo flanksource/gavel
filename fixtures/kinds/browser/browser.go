@@ -179,8 +179,8 @@ type cdpVersion struct {
 	WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
 }
 
-// await waits for Chrome to publish its DevTools port and answer
-// /json/version, failing early (with Chrome's stderr) when it exits.
+// await waits for Chrome to publish its DevTools port and become ready
+// (probeReady), failing early (with Chrome's stderr) when it exits.
 func (h *chromeHandle) await(ctx context.Context, profileDir string, timeout time.Duration) (cdpVersion, error) {
 	deadline := time.Now().Add(timeout)
 	var lastErr error
@@ -196,7 +196,7 @@ func (h *chromeHandle) await(ctx context.Context, profileDir string, timeout tim
 			}
 		}
 		if h.cdpURL != "" {
-			version, err := probeVersion(ctx, h.cdpURL)
+			version, err := probeReady(ctx, h.cdpURL)
 			if err == nil {
 				return version, nil
 			}
@@ -224,29 +224,59 @@ func readDevToolsPort(profileDir string) (int, error) {
 	return port, nil
 }
 
+// probeReady is probeVersion plus Chrome's initial page target: DevTools
+// answers /json/version before Chrome opens its first window, and until then
+// Target.createTarget fails ("no browser is open") or the new tab never
+// answers its Enable commands.
+func probeReady(ctx context.Context, cdpURL string) (cdpVersion, error) {
+	version, err := probeVersion(ctx, cdpURL)
+	if err != nil {
+		return cdpVersion{}, err
+	}
+	var targets []struct {
+		Type string `json:"type"`
+	}
+	if err := getDevToolsJSON(ctx, cdpURL, "/json/list", &targets); err != nil {
+		return cdpVersion{}, err
+	}
+	for _, t := range targets {
+		if t.Type == "page" {
+			return version, nil
+		}
+	}
+	return cdpVersion{}, fmt.Errorf("%s/json/list has no page target yet (%d targets)", cdpURL, len(targets))
+}
+
 func probeVersion(ctx context.Context, cdpURL string) (cdpVersion, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cdpURL+"/json/version", nil)
-	if err != nil {
-		return cdpVersion{}, err
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return cdpVersion{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return cdpVersion{}, fmt.Errorf("GET %s/json/version: %s", cdpURL, resp.Status)
-	}
 	var version cdpVersion
-	if err := json.NewDecoder(resp.Body).Decode(&version); err != nil {
-		return cdpVersion{}, fmt.Errorf("decode %s/json/version: %w", cdpURL, err)
+	if err := getDevToolsJSON(ctx, cdpURL, "/json/version", &version); err != nil {
+		return cdpVersion{}, err
 	}
 	if version.WebSocketDebuggerURL == "" {
 		return cdpVersion{}, fmt.Errorf("%s/json/version has no webSocketDebuggerUrl", cdpURL)
 	}
 	return version, nil
+}
+
+func getDevToolsJSON(ctx context.Context, cdpURL, path string, into any) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cdpURL+path, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET %s%s: %s", cdpURL, path, resp.Status)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(into); err != nil {
+		return fmt.Errorf("decode %s%s: %w", cdpURL, path, err)
+	}
+	return nil
 }
 
 // stop kills Chrome's whole process group (renderers, GPU, crashpad) and

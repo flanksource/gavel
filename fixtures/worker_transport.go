@@ -12,7 +12,7 @@ import (
 
 	cexec "github.com/flanksource/clicky/exec"
 
-	"github.com/flanksource/gavel/remote/targetapi"
+	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/slots"
 )
 
@@ -26,7 +26,7 @@ type workerWire struct {
 }
 
 // workerTransport starts a fixture worker and carries the protocol to it: a
-// local process (processWorker) or a gavel on a remote target (targetWorker).
+// local process (processWorker) or a gavel on a remote runner (runnerWorker).
 // runWorker owns the event loop over either.
 type workerTransport interface {
 	// run starts the worker over wire and returns once it exited.
@@ -71,42 +71,42 @@ func (w *processWorker) kill() error {
 	return w.process.KillTree()
 }
 
-// targetWorker runs `gavel __fixture-worker --stdio` on a remote target: only
+// runnerWorker runs `gavel __fixture-worker --stdio` on a remote runner: only
 // stdin and stdout cross a container or pod exec, so the request and then the
 // answers go on stdin and the events come back on stdout (WorkerStdIO).
-type targetWorker struct {
-	target targetapi.Target
+type runnerWorker struct {
+	runner runnerapi.Runner
 	mu     sync.Mutex
 	cancel context.CancelFunc
 }
 
-// targetWorkerStderrLimit bounds the worker's stderr a failure quotes.
-const targetWorkerStderrLimit = 16 << 10
+// runnerWorkerStderrLimit bounds the worker's stderr a failure quotes.
+const runnerWorkerStderrLimit = 16 << 10
 
-func (w *targetWorker) run(ctx context.Context, wire workerWire) error {
+func (w *runnerWorker) run(ctx context.Context, wire workerWire) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	w.mu.Lock()
 	w.cancel = cancel
 	w.mu.Unlock()
-	stderr := &tailBuffer{limit: targetWorkerStderrLimit}
-	code, err := w.target.Exec(ctx, targetapi.ExecRequest{
-		Argv:   []string{w.target.GavelPath(), WorkerCommand, WorkerStdioFlag},
-		Dir:    w.target.SourceDir(),
+	stderr := &tailBuffer{limit: runnerWorkerStderrLimit}
+	code, err := w.runner.Exec(ctx, runnerapi.ExecRequest{
+		Argv:   []string{w.runner.GavelPath(), WorkerCommand, WorkerStdioFlag},
+		Dir:    w.runner.SourceDir(),
 		Stdin:  io.MultiReader(bytes.NewReader(wire.input), wire.answers),
 		Stdout: wire.events,
 		Stderr: stderr,
 	})
 	if err != nil {
-		return fmt.Errorf("run fixture worker on target %s: %w", w.target.Name(), err)
+		return fmt.Errorf("run fixture worker on runner %s: %w", w.runner.Name(), err)
 	}
 	if code != 0 {
-		return fmt.Errorf("fixture worker on target %s exited %d: %s", w.target.Name(), code, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("fixture worker on runner %s exited %d: %s", w.runner.Name(), code, strings.TrimSpace(stderr.String()))
 	}
 	return nil
 }
 
-func (w *targetWorker) kill() error {
+func (w *runnerWorker) kill() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.cancel != nil {

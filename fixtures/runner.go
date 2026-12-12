@@ -21,7 +21,7 @@ import (
 	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/internal/yamldiag"
 	"github.com/flanksource/gavel/processruntime"
-	"github.com/flanksource/gavel/remote/targetapi"
+	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/traces"
 )
 
@@ -92,8 +92,8 @@ type RunnerOptions struct {
 	FacetRuntime string
 	// PageExporter serves `kind: facet` runtime-mode exports (RunOptions.PageExporter).
 	PageExporter PageExporter `json:"-" yaml:"-"`
-	// Targets resolves the steps' runsOn targets (RunOptions.Targets).
-	Targets targetapi.Resolver `json:"-" yaml:"-"`
+	// Runners resolves the steps' runsOn runners (RunOptions.Runners).
+	Runners runnerapi.Resolver `json:"-" yaml:"-"`
 }
 
 // Runner manages fixture test execution using typed tasks
@@ -680,7 +680,7 @@ func (r *Runner) executeFixture(ctx flanksourceContext.Context, fixture FixtureT
 		RecordsRun:     r.recordsRun,
 		FacetRuntime:   r.options.FacetRuntime,
 		PageExporter:   r.options.PageExporter,
-		Targets:        r.options.Targets,
+		Runners:        r.options.Runners,
 		ExtraArgs: map[string]interface{}{
 			"flanksource_context": ctx,
 		},

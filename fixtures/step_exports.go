@@ -138,6 +138,11 @@ func renderConfig(step *StepContext, raw []string) (json.RawMessage, error) {
 	return encodeOrderedJSON(object)
 }
 
+// RenderConfig renders kind config while keeping the named fields for later execution.
+func (s *StepContext) RenderConfig(raw ...string) (json.RawMessage, error) {
+	return renderConfig(s, raw)
+}
+
 // CELValueKey marks a config value computed by CEL: an object whose only key
 // is `$cel` is replaced by its expression's typed result (a list, map, number,
 // bool or string) over the same roots a template sees — where a Go template
