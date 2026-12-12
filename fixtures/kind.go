@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/flanksource/gavel/fixtures/records"
-	"github.com/flanksource/gavel/remote/targetapi"
+	"github.com/flanksource/gavel/remote/runnerapi"
 )
 
 // Kind is one typed fixture step: exec, ai, test, lint, services, todo,
@@ -107,11 +107,15 @@ type RawConfigKeys interface {
 }
 
 // HostKind is implemented by kinds that always execute on the host, even in a
-// step whose runsOn names a remote target (a `kind: go` build for that
-// target's platform). Such a step reads the resolved target from
-// StepContext.Target instead of being dispatched to it.
+// step whose runsOn names a remote runner.
 type HostKind interface {
 	RunsOnHost()
+}
+
+// ExecutableKind prepares one executable before the step's attempts or foreach
+// items run. A remote runner is supplied after its workspace has been synced.
+type ExecutableKind interface {
+	PrepareExecutable(context.Context, *StepContext, runnerapi.Runner) (string, func(context.Context) error, error)
 }
 
 // BackgroundHandle is a running background step. Stop ends it and returns its
@@ -131,9 +135,10 @@ type StepSpec struct {
 	Export     map[string]string `yaml:"export,omitempty" json:"export,omitempty"`
 	Override   bool              `yaml:"override,omitempty" json:"override,omitempty"`
 	Background bool              `yaml:"background,omitempty" json:"background,omitempty"`
-	// RunsOn names the remote target the step runs on; empty takes the
+	// RunsOn names the remote runner the step runs on; empty takes the
 	// document's runsOn, and "local" runs it on the host (EffectiveRunsOn).
-	RunsOn string `yaml:"runsOn,omitempty" json:"runsOn,omitempty"`
+	RunsOn string    `yaml:"runsOn,omitempty" json:"runsOn,omitempty"`
+	Sync   *StepSync `yaml:"sync,omitempty" json:"sync,omitempty"`
 	// ContinueOnError reports the step's failure without skipping the steps
 	// after it: they do not depend on it.
 	ContinueOnError bool `yaml:"continueOnError,omitempty" json:"continueOnError,omitempty"`
@@ -162,7 +167,7 @@ type StepDefaults struct {
 }
 
 // StepSpecKeys are the envelope keys; everything else on a step is Config.
-var StepSpecKeys = []string{"id", "name", "kind", "if", "cel", "export", "override", "background", "runsOn", "continueOnError", "foreach", "concurrency", "wait", "retry", "timeout", "traces"}
+var StepSpecKeys = []string{"id", "name", "kind", "if", "cel", "export", "override", "background", "runsOn", "sync", "continueOnError", "foreach", "concurrency", "wait", "retry", "timeout", "traces"}
 
 // EffectiveTimeout is the step's hard cap: its own `timeout:`, else the
 // document default; nil when neither declares one.
@@ -208,15 +213,15 @@ type StepContext struct {
 	// before each Execute.
 	evidence         *stepEvidence
 	recordingAttempt int
-	// target is the remote target a HostKind step's runsOn names; nil when it
+	// runner is the remote runner a HostKind step's runsOn names; nil when it
 	// runs for the host.
-	target targetapi.Target
+	runner runnerapi.Runner
 }
 
-// Target is the remote target a HostKind step's runsOn resolved to; false
+// Runner is the remote runner a HostKind step's runsOn resolved to; false
 // when the step's runsOn is empty or local.
-func (s *StepContext) Target() (targetapi.Target, bool) {
-	return s.target, s.target != nil
+func (s *StepContext) Runner() (runnerapi.Runner, bool) {
+	return s.runner, s.runner != nil
 }
 
 // Iteration is one item of a step's foreach: its 0-based position and value,

@@ -210,10 +210,13 @@ func declaredEnvKeys(setup *PreparedSetup, frontMatter FrontMatter) map[string]b
 // test-scope captures put on its children's environment, and the windows it
 // is summarized over once its work is done.
 type FixtureTraces struct {
-	host     *traces.Host
-	env      map[string]string
-	armed    []armedTrace
-	terminal *TerminalTrace
+	host *traces.Host
+	// remoteRoot is the worker's work dir a remote step's host lives under;
+	// closing the host removes its store only inside it.
+	remoteRoot string
+	env        map[string]string
+	armed      []armedTrace
+	terminal   *TerminalTrace
 	// profiles are the goprof windows of the profiles the fixture's
 	// `goProfiles:` wrote under --profile, one each.
 	profiles []parsers.TraceResult
