@@ -78,12 +78,17 @@ prompt:
     the approval policy. Rebase onto the base, never merge it in, and never
     touch the main checkout at {{repo}}.
 permissions:
-  # Edits stay in the worktree. Bash is limited to inspecting git, staging,
-  # fetching the base and running the local build and checks; everything that
-  # publishes or lands goes through the gavel tools below, whose own
-  # permission applies on every runtime. Patterned Bash rules bind on Claude
-  # only, which is why the destructive operations are not reachable through
-  # Bash on any model.
+  # What is enforced, and where:
+  # - The gavel tools under mcp carry their own permission (allow or ask) on
+  #   every runtime, and each is pinned to this worktree and its branch: a call
+  #   is refused once the worktree has another branch checked out.
+  # - The patterned Bash rules below bind on Claude only. Another runtime
+  #   applies its own sandbox and approval policy to Bash, not these patterns.
+  # - The patterns match a command's prefix, so a deny catches a flag only in
+  #   the position it names (git diff --output=…, not git diff -p --output=…).
+  # - `make build`, `make lint`, `gavel test|lint|fixtures` and the git hooks
+  #   the tools trigger run the repository's own code as the user, outside any
+  #   sandbox this run has.
   mode: acceptEdits
   tools:
     Read: allow
@@ -97,21 +102,28 @@ permissions:
     Bash(git show:*): allow
     Bash(git add:*): allow
     Bash(git rm:*): allow
-    Bash(git fetch:*): allow
     Bash(git rev-parse:*): allow
-    Bash(git symbolic-ref:*): allow
-    Bash(git rebase:*): allow
-    Bash(git -c core.editor=true rebase:*): allow
     Bash(gavel test:*): allow
     Bash(gavel lint:*): allow
     Bash(gavel status:*): allow
     Bash(gavel fixtures:*): allow
     Bash(make build:*): allow
     Bash(make lint:*): allow
-    Bash(git rebase --abort:*): deny
-    Bash(git rebase -i:*): deny
-    Bash(git rebase --interactive:*): deny
-    Bash(git commit --amend:*): deny
+    # Writes a file anywhere, or runs a configured command, through an
+    # otherwise read-only git command.
+    Bash(git -c:*): deny
+    Bash(git --exec-path:*): deny
+    Bash(git diff --output:*): deny
+    Bash(git log --output:*): deny
+    Bash(git show --output:*): deny
+    Bash(git diff --ext-diff:*): deny
+    # Ref and history changes go through the worktree tools: rebase-start
+    # fetches the base itself.
+    Bash(git fetch:*): deny
+    Bash(git symbolic-ref:*): deny
+    Bash(git update-ref:*): deny
+    Bash(git rebase:*): deny
+    Bash(git commit:*): deny
     Bash(git push:*): deny
     Bash(git pull:*): deny
     Bash(git reset:*): deny
@@ -120,28 +132,37 @@ permissions:
     Bash(git switch:*): deny
     Bash(git branch:*): deny
     Bash(git worktree:*): deny
+    Bash(git config:*): deny
     Bash(gh:*): deny
-    Bash(gavel git merge:*): deny
-    Bash(gavel pr merge:*): deny
-    Bash(gavel pr close:*): deny
-    Bash(gavel pr reopen:*): deny
-    "Bash({{shq gavelExecutable}} git merge:*)": deny
-    "Bash({{shq gavelExecutable}} pr merge:*)": deny
-    "Bash({{shq gavelExecutable}} pr close:*)": deny
-    "Bash({{shq gavelExecutable}} pr reopen:*)": deny
+    # gavel's own commit, push, PR, branch and worktree commands, by name and
+    # by the host's executable path both quoted and bare.
+    Bash(gavel commit:*): deny
+    Bash(gavel git:*): deny
+    Bash(gavel pr:*): deny
+    Bash(gavel worktree:*): deny
+    Bash(gavel branch:*): deny
+    "Bash({{shq gavelExecutable}} commit:*)": deny
+    "Bash({{shq gavelExecutable}} git:*)": deny
+    "Bash({{shq gavelExecutable}} pr:*)": deny
+    "Bash({{shq gavelExecutable}} worktree:*)": deny
+    "Bash({{shq gavelExecutable}} branch:*)": deny
+    "Bash({{gavelExecutable}} commit:*)": deny
+    "Bash({{gavelExecutable}} git:*)": deny
+    "Bash({{gavelExecutable}} pr:*)": deny
+    "Bash({{gavelExecutable}} worktree:*)": deny
+    "Bash({{gavelExecutable}} branch:*)": deny
 # Tools are the worktree and pr entity operations of the gavel catalog the
 # calling host runs in-process (the dashboard's own tool catalog). Each entry
 # pins the run's worktree — the worktree tools' id, the pr tools' worktree,
-# whose checked-out branch's PR they act on — and every other argument the
-# agent has no business choosing. A pinned key is hidden from the exposed
-# schema and any key the schema does not declare is refused, so no call can
-# name another worktree, repository, PR, push target or landing flag. The
-# catalog-level cwd keeps the one input every catalog tool takes on the
-# worktree too. Publishing is allowed while landing and closing still ask.
+# whose checked-out branch's PR they act on, with an empty PR id — the branch that worktree must
+# still have checked out, and every other argument the agent has no business
+# choosing. A pinned key is hidden from the exposed schema and any key the
+# schema does not declare is refused, so no call can name another worktree,
+# repository, PR, branch, push or rebase target, log directory or landing
+# flag. Entity operations take no per-call cwd. Publishing is allowed while
+# merging and closing ask; auto-merge exists only when land is auto.
 mcp:
   gavel:
-    set:
-      cwd: "{{worktree}}"
     tools:
       worktree_get:
         tool: worktree_get
@@ -160,59 +181,66 @@ mcp:
         description: Run the worktree's linters as a gavel lint subprocess in the worktree and return the findings.
       worktree_commit:
         tool: worktree_commit
-        set: {id: "{{worktree}}", stage: all, commit-all: true}
+        set: {id: "{{worktree}}", expected-branch: "{{branch}}", stage: all, commit-all: true}
         permission: allow
         description: Commit every change in the worktree as AI-grouped conventional commits.
       pr_open:
         tool: worktree_push
-        set: {id: "{{worktree}}", branch: true, target: "{{base}}", force-with-lease: true, auto-merge: false, merge-type: "{{mergeMethod}}"}
+        set: {id: "{{worktree}}", expected-branch: "{{branch}}", branch: true, target: "{{base}}", force-with-lease: true, auto-merge: false, merge-type: "{{mergeMethod}}"}
         permission: allow
         description: Push the whole branch and open its pull request against the base, or reuse the matching open one. Force-pushes under the lease recorded before the push, so a rebased branch is accepted but a push someone else made is refused.
       worktree_push:
         tool: worktree_push
-        set: {id: "{{worktree}}", branch: false, target: "{{base}}", force-with-lease: true, auto-merge: false, merge-type: "{{mergeMethod}}"}
+        set: {id: "{{worktree}}", expected-branch: "{{branch}}", branch: false, target: "{{base}}", force-with-lease: true, auto-merge: false, merge-type: "{{mergeMethod}}"}
         permission: allow
         description: Push new commits to the branch's existing pull request, including a rebased branch, force-pushing under the lease recorded before the push.
       pr_status:
         tool: pr_status
-        set: {worktree: "{{worktree}}", repo: "", head-sha: HEAD}
+        set: {id: "", worktree: "{{worktree}}", expected-branch: "{{branch}}", repo: "", head-sha: HEAD}
         permission: allow
         description: Read the worktree branch's PR — its CI checks, reviews and review threads with their native threadIds — pinned to the local HEAD. follow waits until the checks settle; fail-fast returns at the first definitive failure.
       pr_logs:
         tool: pr_logs
-        set: {worktree: "{{worktree}}", repo: ""}
+        set: {id: "", worktree: "{{worktree}}", expected-branch: "{{branch}}", repo: "", dir: .gavel/pr-logs}
         permission: allow
-        description: Save the worktree branch's PR's failed, timed out and cancelled job logs to files and return their paths and tails.
+        description: Save the worktree branch's PR's failed, timed out and cancelled job logs under the worktree's git-ignored .gavel/pr-logs and return their paths and tails.
       pr_resolve-thread:
         tool: pr_resolve-thread
-        set: {worktree: "{{worktree}}", repo: ""}
+        set: {id: "", worktree: "{{worktree}}", expected-branch: "{{branch}}", repo: ""}
         permission: allow
         description: Resolve an addressed review thread of the worktree branch's PR, by the threadId pr_status reported.
       pr_merge:
         tool: pr_merge
-        set: {worktree: "{{worktree}}", repo: "", head-sha: HEAD, auto: false}
+        set: {id: "", worktree: "{{worktree}}", expected-branch: "{{branch}}", repo: "", head-sha: HEAD, auto: false}
         permission: ask
         description: Merge the worktree branch's green PR now with the given method, refusing a head other than the local HEAD you verified.
+      # Auto-merge lands the PR without asking, so it exists only when the
+      # caller chose land=auto. The comment-wrapped block keeps the declared
+      # frontmatter plain YAML; rendered, it drops the entry for any other land.
+      # {{#equal land "auto"}}
       pr_auto_merge:
         tool: pr_merge
-        set: {worktree: "{{worktree}}", repo: "", auto: true, method: "{{mergeMethod}}"}
+        set: {id: "", worktree: "{{worktree}}", expected-branch: "{{branch}}", repo: "", auto: true, method: "{{mergeMethod}}"}
         permission: allow
         description: Enable auto-merge on the worktree branch's PR with the run's merge method, so it lands as soon as its required checks and approvals pass.
+      # {{/equal}}
       pr_close:
         tool: pr_close
-        set: {worktree: "{{worktree}}", repo: ""}
+        set: {id: "", worktree: "{{worktree}}", expected-branch: "{{branch}}", repo: ""}
         permission: ask
         description: Close the worktree branch's PR without merging it, posting comment on it first.
       pr_reopen:
         tool: pr_reopen
-        set: {worktree: "{{worktree}}", repo: ""}
+        set: {id: "", worktree: "{{worktree}}", expected-branch: "{{branch}}", repo: ""}
         permission: ask
         description: Reopen the worktree branch's closed PR, posting comment on it after.
       worktree_rebase-start:
         tool: worktree_rebase-start
-        set: {id: "{{worktree}}", branch: "{{branch}}", strategy: rebase, rebase-merges: false, no-ff: false}
+        # An empty base renders an empty target, which the worktree resolves to
+        # origin's copy of its base branch (.gavel.yaml pr.base, else origin's default).
+        set: {id: "{{worktree}}", branch: "{{branch}}", target: "{{#if base}}refs/remotes/origin/{{base}}{{/if}}", strategy: rebase, rebase-merges: false, no-ff: false}
         permission: allow
-        description: Start rebasing the branch onto target (refs/remotes/origin/<base>, freshly fetched), keeping local edits. Pass expected-head (git rev-parse HEAD). Returns the operation id continue, check and finish take.
+        description: Start rebasing the branch onto the PR's base, freshly fetched from origin, keeping local edits. Pass expected-head (git rev-parse HEAD). Returns the operation id continue, check and finish take.
       worktree_rebase-continue:
         tool: worktree_rebase-continue
         set: {id: "{{worktree}}"}
@@ -269,7 +297,7 @@ Work in this order. The gavel tools (`worktree_get`, `worktree_test`, `worktree_
    - `pr_status` with `follow` and `fail-fast`. For each failed job, call `pr_logs` and Read (or Grep) the log file it names for anything beyond the tail.
    - Fix the cause, then `worktree_commit` and `worktree_push`.
    - Address each actionable review thread, then `pr_resolve-thread` with its `threadId` as `thread`.
-   - When the PR conflicts with the base, fetch the base (`git fetch --no-tags origin <base>`; with no base, `git symbolic-ref --short refs/remotes/origin/HEAD` names it) and call `worktree_rebase-start` with `target` `refs/remotes/origin/<base>` and `expected-head` from `git rev-parse HEAD`. Resolve every conflict it stops on, `git add` the files, then `worktree_rebase-continue` with the operation id, and `worktree_rebase-finish` once it completes. Then `worktree_push`: it force-pushes under the lease. Never merge the base into the branch.
+   - When the PR conflicts with the base, call `worktree_rebase-start` with `expected-head` from `git rev-parse HEAD`: it fetches the base from origin and rebases onto it. Resolve every conflict it stops on, `git add` the files, then `worktree_rebase-continue` with the operation id, and `worktree_rebase-finish` once it completes. Then `worktree_push`: it force-pushes under the lease. Never merge the base into the branch.
 5. **Land.**
 {{#equal land "auto"}}
    Auto-merge is on from step 3; stop once the PR is green.

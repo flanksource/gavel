@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	promptlib "github.com/flanksource/captain/pkg/ai/prompt"
@@ -68,14 +70,27 @@ var _ = Describe("ship.prompt", func() {
 		Expect(spec.Setup.Cwd).To(Equal(worktree))
 		Expect(spec.Model.Name).To(BeEmpty(), "the runtime or caller picks the model")
 		Expect(string(spec.Permissions.Mode)).To(Equal("acceptEdits"))
-		for _, allowed := range []string{"Bash(git rebase:*)", "Bash(git fetch:*)", "Bash(git rev-parse:*)", "Bash(gavel test:*)", "Bash(make lint:*)"} {
-			Expect(spec.Permissions.Tools).To(HaveKeyWithValue(allowed, api.ToolPolicy("allow")), allowed)
+		allowed := map[string]api.ToolPolicy{}
+		for tool, policy := range spec.Permissions.Tools {
+			if policy == "allow" {
+				allowed[tool] = policy
+			}
 		}
-		quoted := promptlib.ShellQuote(gavel)
-		for _, denied := range []string{"Bash(git push:*)", "Bash(git merge:*)", "Bash(git reset:*)", "Bash(git commit --amend:*)",
-			"Bash(git worktree:*)", "Bash(gh:*)", "Bash(gavel pr merge:*)", "Bash(gavel pr close:*)", "Bash(gavel pr reopen:*)",
-			"Bash(" + quoted + " pr merge:*)", "Bash(" + quoted + " pr close:*)", "Bash(" + quoted + " pr reopen:*)"} {
-			Expect(spec.Permissions.Tools).To(HaveKeyWithValue(denied, api.ToolPolicy("deny")), denied)
+		Expect(slices.Sorted(maps.Keys(allowed))).To(Equal([]string{
+			"Bash(gavel fixtures:*)", "Bash(gavel lint:*)", "Bash(gavel status:*)", "Bash(gavel test:*)",
+			"Bash(git add:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git rev-parse:*)", "Bash(git rm:*)", "Bash(git show:*)", "Bash(git status:*)",
+			"Bash(make build:*)", "Bash(make lint:*)", "Edit", "Glob", "Grep", "Read", "Write",
+		}), "no allow reaches a rebase, a fetch or a ref write")
+		denied := []string{"Bash(git push:*)", "Bash(git merge:*)", "Bash(git reset:*)", "Bash(git commit:*)", "Bash(git rebase:*)",
+			"Bash(git fetch:*)", "Bash(git symbolic-ref:*)", "Bash(git -c:*)", "Bash(git config:*)",
+			"Bash(git diff --output:*)", "Bash(git log --output:*)", "Bash(git show --output:*)", "Bash(git worktree:*)", "Bash(gh:*)"}
+		for _, command := range []string{"commit", "git", "pr", "worktree", "branch"} {
+			for _, executable := range []string{"gavel", promptlib.ShellQuote(gavel), gavel} {
+				denied = append(denied, "Bash("+executable+" "+command+":*)")
+			}
+		}
+		for _, rule := range denied {
+			Expect(spec.Permissions.Tools).To(HaveKeyWithValue(rule, api.ToolPolicy("deny")), rule)
 		}
 	})
 
@@ -86,14 +101,14 @@ var _ = Describe("ship.prompt", func() {
 		}
 		id := map[string]any{"id": worktree}
 		pr := func(extra map[string]any) map[string]any {
-			set := map[string]any{"worktree": worktree, "repo": ""}
+			set := map[string]any{"id": "", "worktree": worktree, "expected-branch": branch, "repo": ""}
 			for k, v := range extra {
 				set[k] = v
 			}
 			return set
 		}
-		push := func(branch bool) map[string]any {
-			return map[string]any{"id": worktree, "branch": branch, "target": "main", "force-with-lease": true, "auto-merge": false, "merge-type": "squash"}
+		push := func(whole bool) map[string]any {
+			return map[string]any{"id": worktree, "expected-branch": branch, "branch": whole, "target": "main", "force-with-lease": true, "auto-merge": false, "merge-type": "squash"}
 		}
 		spec := render(map[string]any{"mergeMethod": "squash"})
 		Expect(spec.Tools).To(BeEmpty())
@@ -106,29 +121,51 @@ var _ = Describe("ship.prompt", func() {
 		}
 		Expect(spec.MCP).To(HaveLen(1))
 		Expect(gavelCatalog).To(Equal(api.PromptMCP{
-			Set: map[string]any{"cwd": worktree},
 			Tools: map[string]api.PromptMCPTool{
 				"worktree_get":      alias("worktree_get", allow, id),
 				"worktree_test":     alias("worktree_test", allow, id),
 				"worktree_lint":     alias("worktree_lint", allow, id),
-				"worktree_commit":   alias("worktree_commit", allow, map[string]any{"id": worktree, "stage": "all", "commit-all": true}),
+				"worktree_commit":   alias("worktree_commit", allow, map[string]any{"id": worktree, "expected-branch": branch, "stage": "all", "commit-all": true}),
 				"pr_open":           alias("worktree_push", allow, push(true)),
 				"worktree_push":     alias("worktree_push", allow, push(false)),
 				"pr_status":         alias("pr_status", allow, pr(map[string]any{"head-sha": "HEAD"})),
-				"pr_logs":           alias("pr_logs", allow, pr(nil)),
+				"pr_logs":           alias("pr_logs", allow, pr(map[string]any{"dir": ".gavel/pr-logs"})),
 				"pr_resolve-thread": alias("pr_resolve-thread", allow, pr(nil)),
 				"pr_merge":          alias("pr_merge", ask, pr(map[string]any{"head-sha": "HEAD", "auto": false})),
 				"pr_auto_merge":     alias("pr_merge", allow, pr(map[string]any{"auto": true, "method": "squash"})),
 				"pr_close":          alias("pr_close", ask, pr(nil)),
 				"pr_reopen":         alias("pr_reopen", ask, pr(nil)),
 				"worktree_rebase-start": alias("worktree_rebase-start", allow, map[string]any{
-					"id": worktree, "branch": branch, "strategy": "rebase", "rebase-merges": false, "no-ff": false,
+					"id": worktree, "branch": branch, "target": "refs/remotes/origin/main", "strategy": "rebase", "rebase-merges": false, "no-ff": false,
 				}),
 				"worktree_rebase-continue": alias("worktree_rebase-continue", allow, id),
 				"worktree_rebase-check":    alias("worktree_rebase-check", allow, id),
 				"worktree_rebase-finish":   alias("worktree_rebase-finish", allow, id),
 			},
 		}))
+	})
+
+	DescribeTable("exposes auto-merge only when land is auto, keeping the merge on ask for every land",
+		func(land string, autoMerge bool) {
+			tools := render(map[string]any{"land": land}).MCP["gavel"].Tools
+			if autoMerge {
+				Expect(tools).To(HaveKeyWithValue("pr_auto_merge", HaveField("Permission", api.ToolPolicy("allow"))))
+			} else {
+				Expect(tools).NotTo(HaveKey("pr_auto_merge"))
+			}
+			Expect(tools).To(HaveKeyWithValue("pr_merge", HaveField("Permission", api.ToolPolicy("ask"))))
+			Expect(tools["pr_merge"].Set).To(HaveKeyWithValue("auto", false))
+		},
+		Entry("auto", "auto", true),
+		Entry("none", "none", false),
+		Entry("rebase", "rebase", false),
+		Entry("squash", "squash", false),
+		Entry("merge", "merge", false),
+	)
+
+	It("pins the rebase target to origin's base, or leaves it to the worktree's base when base is empty", func() {
+		Expect(render(map[string]any{"base": "release/1.x"}).MCP["gavel"].Tools["worktree_rebase-start"].Set).To(HaveKeyWithValue("target", "refs/remotes/origin/release/1.x"))
+		Expect(render(map[string]any{"base": ""}).MCP["gavel"].Tools["worktree_rebase-start"].Set).To(HaveKeyWithValue("target", ""))
 	})
 
 	It("gates on a clean, linear, pushed and green PR", func() {
