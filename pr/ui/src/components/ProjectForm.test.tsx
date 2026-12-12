@@ -2,6 +2,7 @@ import type React from 'react';
 import { act, render, renderHook, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { listingKey } from '../cacheListings';
 import { queryKeys } from '../query';
 import { ProjectFields, useProjectRegistration, type ProjectRegistration } from './ProjectForm';
 import { projectDiffQueryKey } from './projectMutations';
@@ -70,7 +71,7 @@ describe('ProjectForm PostgreSQL cutover', () => {
       repos: ['acme/widget'],
     });
     expect(invalidateQueries).toHaveBeenCalledOnce();
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: queryKeys.projects(), exact: true });
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: listingKey('projects') });
   });
 
   it('keeps an edited project authoritative over add defaults', () => {
@@ -110,7 +111,7 @@ describe('ProjectForm PostgreSQL cutover', () => {
 
     expect(saved).toBe(true);
     expect(fetch).toHaveBeenCalledWith('/api/projects/gavel', expect.objectContaining({ method: 'PUT' }));
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: queryKeys.projects(), exact: true });
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: listingKey('projects') });
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: queryKeys.projectStatusScope('gavel') });
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: projectDiffQueryKey('gavel') });
     expect(invalidateQueries).toHaveBeenCalledTimes(3);
@@ -130,7 +131,7 @@ describe('ProjectForm PostgreSQL cutover', () => {
     expect(removed).toBe(true);
     expect(fetch).toHaveBeenCalledWith('/api/projects/gavel', { method: 'DELETE' });
     expect(invalidateQueries).toHaveBeenCalledOnce();
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: queryKeys.projects(), exact: true });
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: listingKey('projects') });
     expect(removeQueries).toHaveBeenCalledWith({ queryKey: queryKeys.projectStatusScope('gavel') });
     expect(removeQueries).toHaveBeenCalledWith({ queryKey: projectDiffQueryKey('gavel') });
   });

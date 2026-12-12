@@ -1,13 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { listingKey } from './cacheListings';
 import { openEventStream } from './eventHub';
 import { readLocalCache, writeLocalCache } from './localQueryCache';
 import { parseProcStatuses, procStatusQueryOptions } from './procStatusQuery';
+import { usePRRows } from './prRows';
+import { invalidateProjects, parseProjects, useProjectRows } from './projectRows';
 import { fetchJSON, queryKeys } from './query';
-import type { Project, SearchConfig, Snapshot } from './types';
+import type { PRItem, Project, SearchConfig, Snapshot } from './types';
 import { useGitStream } from './useGitStream';
 
 const bootstrapStaleTime = 30_000;
+const noProjects: Project[] = [];
+const noPRs: PRItem[] = [];
 
 // The project catalog changes rarely and every page needs it before it can lay
 // out, so the last good response seeds the first render.
@@ -34,34 +39,44 @@ export function useAppQueries({ enabled, prsEnabled = true, hostData, initialCon
   const hostEnabled = enabled && hostData;
   const [processStreamError, setProcessStreamError] = useState('');
   const initialSnapshot = useRef(emptySnapshot(initialConfig)).current;
+  // The poller's status envelope (fetchedAt, paused, viewer, rate limit, error,
+  // config) lives in this snapshot query. Its rows come from the cached `prs`
+  // listing instead, so the snapshot is stored without them.
   const prQuery = useQuery({
     queryKey: queryKeys.prSnapshot(),
     queryFn: async ({ signal }) => mergeSnapshot(
       queryClient.getQueryData<Snapshot>(queryKeys.prSnapshot()) ?? initialSnapshot,
-      parseSnapshot(await fetchJSON<unknown>({ url: '/api/prs', signal, context: 'Load pull requests' })),
+      withoutRows(parseSnapshot(await fetchJSON<unknown>({ url: '/api/prs', signal, context: 'Load pull requests' }))),
     ),
     enabled: enabled && prsEnabled,
     staleTime: bootstrapStaleTime,
   });
+  const prRows = usePRRows({ enabled: enabled && prsEnabled });
   const configQuery = useQuery({
     queryKey: queryKeys.config(),
     queryFn: ({ signal }) => fetchJSON<SearchConfig>({ url: '/api/config', signal, context: 'Load dashboard configuration' }),
     enabled: enabled && !prsEnabled,
     staleTime: bootstrapStaleTime,
   });
-  const projectsQuery = useQuery<Project[]>({
-    queryKey: queryKeys.projects(),
-    queryFn: async ({ signal }) => {
-      const projects = parseProjects(await fetchJSON<unknown>({ url: '/api/projects', signal, context: 'Load projects' }));
-      writeLocalCache(PROJECTS_CACHE_KEY, projects);
-      return projects;
-    },
-    placeholderData: () => readLocalCache(PROJECTS_CACHE_KEY, parseProjects),
-    enabled,
+  // The catalog is retried until it loads, and the last good response seeds the
+  // first render: every page needs it before it can lay out.
+  useState(() => queryClient.setQueryDefaults(listingKey('projects'), {
     retry: true,
     retryDelay: attempt => Math.min(1000 * (2 ** attempt), 15_000),
-    staleTime: bootstrapStaleTime,
-  });
+  }));
+  const [seededProjects] = useState(() => readLocalCache(PROJECTS_CACHE_KEY, parseProjects));
+  const projectsQuery = useProjectRows({ enabled });
+  const projectRows = useMemo(() => {
+    if (!projectsQuery.data) return { projects: undefined, error: '' };
+    try {
+      return { projects: parseProjects(projectsQuery.data.rows), error: '' };
+    } catch (cause) {
+      return { projects: undefined, error: errorMessage(cause) };
+    }
+  }, [projectsQuery.data]);
+  useEffect(() => {
+    if (projectRows.projects) writeLocalCache(PROJECTS_CACHE_KEY, projectRows.projects);
+  }, [projectRows.projects]);
   // The app root loads the process-status map but only watches its error:
   // stream frames change it every few seconds, and re-rendering the whole
   // dashboard on each one wipes in-progress forms. Components that display it
@@ -76,7 +91,7 @@ export function useAppQueries({ enabled, prsEnabled = true, hostData, initialCon
   useEffect(() => {
     if (enabled) return;
     void queryClient.cancelQueries({ queryKey: queryKeys.prSnapshot(), exact: true });
-    void queryClient.cancelQueries({ queryKey: queryKeys.projects(), exact: true });
+    void queryClient.cancelQueries({ queryKey: listingKey('projects') });
     void queryClient.cancelQueries({ queryKey: queryKeys.processStatuses(), exact: true });
   }, [enabled, queryClient]);
 
@@ -86,7 +101,7 @@ export function useAppQueries({ enabled, prsEnabled = true, hostData, initialCon
     const stream = openEventStream('/api/prs/stream');
     const onMessage = (event: Event) => {
       try {
-        const incoming = parseSnapshot(JSON.parse((event as MessageEvent<string>).data));
+        const incoming = withoutRows(parseSnapshot(JSON.parse((event as MessageEvent<string>).data)));
         const config = queryClient.getQueryData<SearchConfig>(queryKeys.config());
         if (config && JSON.stringify(config) !== JSON.stringify(incoming.config)) {
           void queryClient.invalidateQueries({ queryKey: queryKeys.config(), exact: true });
@@ -115,6 +130,7 @@ export function useAppQueries({ enabled, prsEnabled = true, hostData, initialCon
   useEffect(() => {
     if (enabled && prsEnabled) return;
     void queryClient.cancelQueries({ queryKey: queryKeys.prSnapshot(), exact: true });
+    void queryClient.cancelQueries({ queryKey: listingKey('prs') });
   }, [enabled, prsEnabled, queryClient]);
 
   // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- the cleanup closes the stream, which drops its listeners
@@ -142,24 +158,31 @@ export function useAppQueries({ enabled, prsEnabled = true, hostData, initialCon
   const gitStream = useGitStream({ enabled: hostEnabled });
 
   const refreshProjects = useCallback(async () => {
-    await queryClient.invalidateQueries({ queryKey: queryKeys.projects(), exact: true });
+    await invalidateProjects(queryClient);
   }, [queryClient]);
   const refreshProjectsAndProcesses = useCallback(async () => {
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: queryKeys.projects(), exact: true }),
+      invalidateProjects(queryClient),
       queryClient.invalidateQueries({ queryKey: queryKeys.processStatuses(), exact: true }),
     ]);
   }, [queryClient]);
 
   const projectFailure = projectsQuery.failureReason ?? projectsQuery.error;
+  const prList = prRows.data?.rows ?? noPRs;
+  const snapshot = useMemo(() => {
+    const status = prQuery.data ?? (prQuery.error ? { ...initialSnapshot, error: errorMessage(prQuery.error) } : initialSnapshot);
+    return { ...status, prs: prList };
+  }, [prQuery.data, prQuery.error, initialSnapshot, prList]);
+  const prFailure = prQuery.error ?? prRows.error;
+  const seeded = projectsQuery.isPending ? seededProjects : undefined;
   return {
     config: configQuery.data ?? prQuery.data?.config ?? initialConfig,
-    prsLoading: enabled && prsEnabled && prQuery.isPending,
-    prError: prsEnabled && prQuery.error ? errorMessage(prQuery.error) : '',
-    snapshot: prQuery.data ?? (prQuery.error ? { ...initialSnapshot, error: errorMessage(prQuery.error) } : initialSnapshot),
-    projects: projectsQuery.data ?? [],
-    projectsLoaded: projectsQuery.data !== undefined || projectsQuery.failureCount > 0,
-    projectError: configQuery.error ? errorMessage(configQuery.error) : projectFailure ? errorMessage(projectFailure) : '',
+    prsLoading: enabled && prsEnabled && (prQuery.isPending || prRows.isPending),
+    prError: prsEnabled && prFailure ? errorMessage(prFailure) : '',
+    snapshot,
+    projects: projectRows.projects ?? seeded ?? noProjects,
+    projectsLoaded: projectsQuery.data !== undefined || seeded !== undefined || projectsQuery.failureCount > 0,
+    projectError: configQuery.error ? errorMessage(configQuery.error) : projectRows.error || (projectFailure ? errorMessage(projectFailure) : ''),
     processError: processStreamError || gitStream.error || (procQuery.error ? errorMessage(procQuery.error) : ''),
     refreshProjects,
     refreshProjectsAndProcesses,
@@ -242,21 +265,10 @@ export function parseSnapshot(payload: unknown): Snapshot {
   return payload as Snapshot;
 }
 
-// The projects payload is read directly by the sidebar (project.repos[0]) and by
-// the process and settings dialogs, so its shape is checked here rather than
-// trusted: a malformed entry fails the query loudly instead of throwing mid-render
-// and unmounting the app.
-function parseProjects(payload: unknown): Project[] {
-  if (!Array.isArray(payload)) throw new Error('Load projects: invalid response');
-  for (const project of payload) {
-    if (!project || typeof project !== 'object'
-      || typeof project.name !== 'string'
-      || typeof project.dir !== 'string'
-      || !Array.isArray(project.repos)) {
-      throw new Error('Load projects: invalid project');
-    }
-  }
-  return payload as Project[];
+// The snapshot's rows are served by the cached `prs` listing; the snapshot cache
+// holds only the poller's status, so a row change never re-renders through it.
+function withoutRows(snapshot: Snapshot): Snapshot {
+  return { ...snapshot, prs: [] };
 }
 
 function errorMessage(cause: unknown): string {

@@ -102,10 +102,12 @@ export function ProjectRefPane({ project, projectRef, diffPath, showResults, onR
         <div className="flex h-full min-h-0 flex-col">
           <div hidden={reviewing} className={reviewing ? 'hidden' : 'contents'}>
           <RefBar projectName={project.name} git={git} loading={gitQuery.isPending} error={gitQuery.error?.message ?? ''} notices={notices} value={branchWorktree ? worktreeRef(branchWorktree.path) : projectRef} onChange={onRefChange} commitSlotRef={setCommitSlot} />
-          {status}
           {landed && <LandedBanner landed={landed} onDismiss={() => setLanded(null)} />}
           </div>
-          <div className="min-h-0 flex-1">{body}</div>
+          <div className="relative min-h-0 flex-1">
+            {body}
+            <div hidden={reviewing} className={reviewing ? 'hidden' : 'contents'}>{status}</div>
+          </div>
         </div>
         </RebaseActionContext.Provider>
       )}

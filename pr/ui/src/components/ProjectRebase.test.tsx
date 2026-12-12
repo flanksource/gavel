@@ -185,6 +185,14 @@ describe('Project rebase', () => {
       expect(within(status).getByRole('button', { name: 'Abort and restore edits' })).toBeTruthy();
     });
 
+    it('floats the failure and recovery actions over the pane instead of taking layout space', async () => {
+      setup({ ...context, operation: conflicted });
+      const panel = await screen.findByRole('region', { name: 'Rebase status' });
+      await within(panel).findByRole('button', { name: 'Abort and restore edits' });
+
+      expect(panel.className.split(' ')).toEqual(expect.arrayContaining(['absolute', 'z-30', 'overflow-auto', 'max-h-[60%]']));
+    });
+
     it('reveals the raw output in a bounded scrollable terminal panel behind a Details toggle', async () => {
       setup({ ...context, operation: conflicted });
       const status = await screen.findByTestId('status');

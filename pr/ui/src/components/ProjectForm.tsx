@@ -2,6 +2,7 @@ import { useState, useEffect, useId } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Field, Combobox } from '@flanksource/clicky-ui/components';
 import type { ComboboxOption } from '@flanksource/clicky-ui/components';
+import { invalidateProjects } from '../projectRows';
 import { mutationJSON, queryKeys } from '../query';
 import type { Project } from '../types';
 import { projectDiffQueryKey } from './projectMutations';
@@ -58,7 +59,7 @@ export function useProjectRegistration(options: ProjectRegistrationOptions): Pro
     }),
     onSuccess: async () => {
       const invalidations = [
-        queryClient.invalidateQueries({ queryKey: queryKeys.projects(), exact: true }),
+        invalidateProjects(queryClient),
       ];
       if (project) {
         invalidations.push(
@@ -78,7 +79,7 @@ export function useProjectRegistration(options: ProjectRegistrationOptions): Pro
     onSuccess: async (_, projectName) => {
       queryClient.removeQueries({ queryKey: queryKeys.projectStatusScope(projectName) });
       queryClient.removeQueries({ queryKey: projectDiffQueryKey(projectName) });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.projects(), exact: true });
+      await invalidateProjects(queryClient);
     },
   });
 

@@ -3,6 +3,7 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { useTodoBulkActionMutation, type TodoBulkAction, type TodoBulkResult } from './todoEntity';
+import { todoPage, visibleTodosKey, workspaceTodosKey } from '../../testSupport/todoListing';
 import { todoQueryKeys } from './todoQueries';
 
 const priorityAction: TodoBulkAction = {
@@ -32,13 +33,12 @@ const runAction: TodoBulkAction = {
 };
 
 const ALPHA = '/repos/alpha';
-const BETA = '/repos/beta';
 
 /** Everything a bulk action can leave behind: the workspace listing the table
  *  reads, the per-workspace list, and one detail cache per todo. */
 function seedCaches(client: QueryClient) {
-  client.setQueryData(todoQueryKeys.list(BETA), { todos: [] });
-  client.setQueryData(todoQueryKeys.list(ALPHA), { todos: [] });
+  client.setQueryData(visibleTodosKey(), todoPage([]));
+  client.setQueryData(workspaceTodosKey(ALPHA), todoPage([]));
   client.setQueryData(todoQueryKeys.item(ALPHA, 'todo-1'), { ref: 'todo-1', priority: 'low' });
   client.setQueryData(todoQueryKeys.globalItem('todo-1'), { ref: 'todo-1', priority: 'low' });
 }
@@ -82,8 +82,8 @@ describe('useTodoBulkActionMutation cache invalidation', () => {
 
     await run(priorityAction, ['todo-1']);
 
-    expect(invalidated(client, todoQueryKeys.list(BETA))).toBe(false);
-    expect(invalidated(client, todoQueryKeys.list(ALPHA))).toBe(true);
+    expect(invalidated(client, visibleTodosKey())).toBe(true);
+    expect(invalidated(client, workspaceTodosKey(ALPHA))).toBe(true);
   });
 
   // The listing is what the table renders, and a batch that reported no
@@ -99,7 +99,7 @@ describe('useTodoBulkActionMutation cache invalidation', () => {
 
     await run(priorityAction, ['todo-1']);
 
-    expect(invalidated(client, todoQueryKeys.list(BETA))).toBe(true);
+    expect(invalidated(client, visibleTodosKey())).toBe(true);
   });
 
   // refetchOnWindowFocus is off app-wide, so a detail pane open on a
@@ -131,6 +131,8 @@ describe('useTodoBulkActionMutation cache invalidation', () => {
     await run(priorityAction, ['todo-1']);
 
     expect(invalidated(client, todoQueryKeys.item(ALPHA, 'todo-1'))).toBe(false);
+    expect(invalidated(client, visibleTodosKey())).toBe(false);
+    expect(invalidated(client, workspaceTodosKey(ALPHA))).toBe(false);
   });
 
   // Invalidating a deleted todo's detail refetches a 404. The single-todo
@@ -147,7 +149,7 @@ describe('useTodoBulkActionMutation cache invalidation', () => {
 
     expect(client.getQueryData(todoQueryKeys.item(ALPHA, 'todo-1'))).toBeUndefined();
     expect(client.getQueryData(todoQueryKeys.globalItem('todo-1'))).toBeUndefined();
-    expect(invalidated(client, todoQueryKeys.list(ALPHA))).toBe(true);
+    expect(invalidated(client, workspaceTodosKey(ALPHA))).toBe(true);
   });
 
   // `destructiveHint` says an action may change things irreversibly, not that

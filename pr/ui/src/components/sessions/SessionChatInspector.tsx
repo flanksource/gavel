@@ -2,6 +2,7 @@ import { useMemo, useState, type ComponentProps } from 'react';
 import { SessionChatComposer, SessionInspector, type SessionInspectorLoadState } from '@flanksource/clicky-ui/ai';
 import type { AgentSession } from '../../types';
 import { useSessionMessageComposer } from './sessionChat';
+import { useSessionApprovals } from './sessionApprovals';
 import { sessionCollection } from './sessionCollection';
 import { WorktreeRecoveryPrompt } from './WorktreeRecoveryPrompt';
 
@@ -27,6 +28,7 @@ export function SessionChatInspector({ session, sessions, hostTabs }: {
   hostTabs?: ComponentProps<typeof SessionInspector>['hostTabs'];
 }) {
   const { follow, send, worktreeRecovery, ...composerProps } = useSessionMessageComposer(session);
+  const { pendingTools, onPendingToolDecision, onResolveApproval, error: approvalsError } = useSessionApprovals(session.id, follow);
   const [load, setLoad] = useState<SessionInspectorLoadState>({ status: 'loading' });
   const disabledReason = load.status === 'ready' ? undefined : COMPOSER_DISABLED_REASON[load.status];
   const collection = useMemo(() => sessionCollection(session, sessions), [session, sessions]);
@@ -38,8 +40,14 @@ export function SessionChatInspector({ session, sessions, hostTabs }: {
       layout="compact"
       className="min-h-0 flex-1 text-xs"
       onLoadStateChange={setLoad}
+      transcriptProps={{ pendingTools, onPendingToolDecision }}
+      onResolveApproval={onResolveApproval}
       {...(hostTabs ? { hostTabs } : {})}
-      composer={worktreeRecovery ? <><WorktreeRecoveryPrompt {...worktreeRecovery} />{composer}</> : composer}
+      composer={approvalsError || worktreeRecovery ? <>
+        {approvalsError && <p role="alert" className="px-3 py-1 text-destructive">{approvalsError}</p>}
+        {worktreeRecovery && <WorktreeRecoveryPrompt {...worktreeRecovery} />}
+        {composer}
+      </> : composer}
     />
   );
 }

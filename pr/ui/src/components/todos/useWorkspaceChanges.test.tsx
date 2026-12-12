@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { QueryClient, useQuery } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
+import { listingKey } from '../../cacheListings';
 import { queryTestWrapper } from './queryTestWrapper';
 import { useWorkspaceChanges } from './useWorkspaceChanges';
 
@@ -76,21 +77,25 @@ it('refetches again when a change arrives during an in-flight read', async () =>
   expect(read).toHaveBeenCalledTimes(2);
 });
 
-it('marks the all-workspace list dirty when any workspace revision or the catalog changes', async () => {
+// The todo and project lists are cache listings that refetch on their own change
+// feed, so a workspace change must not refetch them a second time through this one.
+it('leaves the cached todo and project listings and the project subtree to their own feeds', async () => {
   vi.useFakeTimers();
   const client = new QueryClient();
-  const list = vi.fn(async () => ({ counts: {}, items: [] }));
+  const todos = vi.fn(async () => ({ rows: [], total: 0, cursor: null }));
+  const projects = vi.fn(async () => ({ rows: [], total: 0, cursor: null }));
+  const projectGit = vi.fn(async () => ({}));
   renderHook(() => {
-    useQuery({ queryKey: ['todos', 'list', { exclude: 'hidden-projects' }], queryFn: list, initialData: { counts: {}, items: [] }, staleTime: Infinity });
+    useQuery({ queryKey: listingKey('todos'), queryFn: todos, initialData: { rows: [], total: 0, cursor: null }, staleTime: Infinity });
+    useQuery({ queryKey: listingKey('projects'), queryFn: projects, initialData: { rows: [], total: 0, cursor: null }, staleTime: Infinity });
+    useQuery({ queryKey: ['projects', 'alpha', 'git'], queryFn: projectGit, initialData: {}, staleTime: Infinity });
     return useWorkspaceChanges(true);
   }, { wrapper: queryTestWrapper(client) });
-  const emit = (workspaces: Record<string, { revision: number }>, catalog = 1) => streams.at(-1)!.dispatchEvent(new MessageEvent('message', {
-    data: JSON.stringify({ epoch: 'boot', catalog, workspaces }),
+  const emit = (revision: number, catalog: number) => streams.at(-1)!.dispatchEvent(new MessageEvent('message', {
+    data: JSON.stringify({ epoch: 'boot', catalog, workspaces: { '/first': { revision } } }),
   }));
-  await act(async () => { emit({ '/first': { revision: 1 }, '/second': { revision: 1 } }); await vi.advanceTimersByTimeAsync(30_000); });
-  expect(list).not.toHaveBeenCalled();
-  await act(async () => { emit({ '/first': { revision: 1 }, '/second': { revision: 2 } }); await vi.advanceTimersByTimeAsync(1001); });
-  expect(list).toHaveBeenCalledTimes(1);
-  await act(async () => { emit({ '/first': { revision: 1 }, '/second': { revision: 2 } }, 2); await vi.advanceTimersByTimeAsync(1001); });
-  expect(list).toHaveBeenCalledTimes(2);
+  await act(async () => { emit(1, 1); emit(2, 2); await vi.advanceTimersByTimeAsync(30_000); });
+  expect(todos).not.toHaveBeenCalled();
+  expect(projects).not.toHaveBeenCalled();
+  expect(projectGit).not.toHaveBeenCalled();
 });

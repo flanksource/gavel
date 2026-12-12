@@ -19,7 +19,8 @@ export const BRANCH_REBASE_PROMPT = 'branch-rebase';
 interface RebaseParts {
   // The Rebase… entry point, as an option for the PR split buttons' menus.
   action: DropdownMenuItem;
-  // Notices, failures, recovery actions and the Rebase dialog; a block of its own.
+  // Notices, failures, recovery actions and the Rebase dialog, as a floating
+  // panel; render it inside a `relative` container it may overlay.
   status: ReactNode;
 }
 
@@ -87,7 +88,8 @@ export function ProjectRebase({ projectName, worktree, branch, generation, child
 
   const showStatus = (notice && !active) || error || active || ai.active || ai.state.status === 'failed';
   const status = <>
-    {showStatus && <div className="flex min-w-0 shrink-0 flex-col gap-1.5 border-b border-border px-3 py-1.5 text-xs md:px-4">
+    {/* Floats over the pane (the caller supplies a positioned parent) so showing it never pushes the content down. */}
+    {showStatus && <section aria-label="Rebase status" className="absolute inset-x-2 bottom-2 z-30 flex max-h-[60%] min-w-0 flex-col gap-1.5 overflow-auto rounded-md border border-border bg-card px-3 py-2 text-xs shadow-lg md:left-auto md:right-4 md:bottom-4 md:w-[40rem] md:max-w-[calc(100%-2rem)]">
       {notice && !active && <span role="status">{notice}</span>}
       {error && <RebaseFailure error={error} operation={operation} />}
       {active && <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
@@ -104,7 +106,7 @@ export function ProjectRebase({ projectName, worktree, branch, generation, child
         {ai.state.status === 'running' && <Button variant="ghost" size="sm" onClick={() => { void ai.stop(); }}>Stop</Button>}
       </span>}
       {ai.state.status === 'failed' && <span role="alert" className="text-destructive">{ai.state.error}</span>}
-    </div>}
+    </section>}
     <Modal open={open} onClose={() => { if (!mutation.isPending) setOpen(false); }} title="Rebase branch" size="md" footer={<>
       <Button variant="ghost" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
       <SplitButton label="Rebase" title="Rebase options" disabled={startDisabled} loading={mutation.isPending} onClick={() => begin({ target, strategy: 'rebase' })} items={[

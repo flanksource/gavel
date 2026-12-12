@@ -13,7 +13,7 @@ import { cn } from '@flanksource/clicky-ui/utils';
 import type { Project } from '../../types';
 import { useCopyFeedback } from '../../useCopyFeedback';
 import { ageShort } from '../../utils';
-import { commentClient, commentListKey, type CommentListings } from './queries';
+import { commentClient, invalidateCommentListings, type CommentListings } from './queries';
 
 const targetIcons = { file: UiFile, page: UiGlobe, image: UiImage } as const;
 const targetKey = ({ scope, uri }: { scope: string; uri: string }) => `${scope}\n${uri}`;
@@ -100,7 +100,7 @@ export function CommentsSidebar({ query, projects, projectsLoaded, projectError,
     } catch (cause) {
       setReadError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      await cache.invalidateQueries({ queryKey: commentListKey(scope) });
+      await invalidateCommentListings(cache);
     }
   }
 

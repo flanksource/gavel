@@ -1,6 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
-import type { Project, TodoRunWorktree } from '../../types';
-import { fetchJSON, queryKeys } from '../../query';
+import type { TodoRunWorktree } from '../../types';
+import { useProjectRows } from '../../projectRows';
 import { useProjectGit } from '../../projectGitQueries';
 import { useGitFocus } from '../../useGitFocus';
 
@@ -16,12 +15,8 @@ export function TodoWorktreeStatus({ dir, worktree }: { dir: string; worktree: T
 }
 
 function LiveWorktreeStatus({ dir, path }: { dir: string; path: string }) {
-  const projects = useQuery({
-    queryKey: queryKeys.projects(),
-    queryFn: ({ signal }) => fetchJSON<Project[]>({ url: '/api/projects', signal, context: 'Load workspace projects' }),
-    staleTime: Infinity,
-  });
-  const project = projects.data?.find(candidate => candidate.dir.replace(/\/+$/, '') === dir.replace(/\/+$/, ''));
+  const projects = useProjectRows();
+  const project = projects.data?.rows.find(candidate => candidate.dir.replace(/\/+$/, '') === dir.replace(/\/+$/, ''));
   const git = useProjectGit(project?.name ?? '', { enabled: !!project });
   const focus = useGitFocus({ project: project?.name ?? '', worktree: path, enabled: !!project });
   const worktree = git.data?.worktrees.find(candidate => candidate.path === path);

@@ -1,9 +1,10 @@
 import { queryOptions } from '@tanstack/react-query';
-import type { SessionStats, TodoItem, TodoListResponse, TodoSessionDetailResponse } from '../../types';
+import type { SessionStats, TodoItem, TodoSessionDetailResponse } from '../../types';
 import type { QueryClient } from '@tanstack/react-query';
+import { invalidateListing, patchListingRows } from '../../cacheListings';
 import { responseError } from '../oneShotQueries';
-import { todoQuery } from './format';
 import { sessionResponseError } from './SessionErrorDetails';
+import type { TodoRow } from './todoRows';
 
 function queryDir(dir: string) {
   return dir.trim();
@@ -27,10 +28,9 @@ async function sessionRequest(url: string, signal: AbortSignal | undefined, cont
 // The named server-side filter that drops hidden workspaces from the flat list.
 export const HIDDEN_PROJECTS_FILTER = 'hidden-projects';
 
+// The todo lists are rows of the cached `todos` listing (see todoRows.ts and
+// cacheListings.ts), not keys of their own.
 export const todoQueryKeys = {
-  list: (dir: string) => ['todos', 'list', { dir: queryDir(dir) }] as const,
-  // The flat, all-workspace list. Its scope is the exclude filter, not a dir.
-  workspaceList: (exclude: string) => ['todos', 'list', { exclude }] as const,
   item: (dir: string, ref: string) => ['todos', 'item', { dir: queryDir(dir), ref }] as const,
   globalItem: (ref: string) => ['todos', 'item', 'global', { ref }] as const,
   launch: (dir: string, ref: string) => ['todos', 'launch', { dir: queryDir(dir), ref }] as const,
@@ -61,40 +61,10 @@ async function fetchTodoJSON<T>(url: string, signal: AbortSignal, context: strin
   }
 }
 
-export function todoListQueryOptions(dir: string) {
-  return queryOptions({
-    queryKey: todoQueryKeys.list(dir),
-    queryFn: ({ signal }) => fetchTodoJSON<TodoListResponse>(
-      `/api/todos?${todoQuery(dir)}`,
-      signal,
-      `Failed to load todos for ${queryDir(dir) || 'the default workspace'}`,
-    ),
-    staleTime: Infinity,
-  });
-}
-
-// One DB-backed request for every visible workspace; each item carries the
-// `dir` of the workspace it belongs to.
-export function workspaceTodoListQueryOptions(exclude = HIDDEN_PROJECTS_FILTER) {
-  return queryOptions({
-    queryKey: todoQueryKeys.workspaceList(exclude),
-    queryFn: async ({ signal }) => {
-      const context = 'Failed to load todos';
-      const list = await fetchTodoJSON<TodoListResponse>(`/api/todos?exclude=${encodeURIComponent(exclude)}`, signal, context);
-      if (!list?.counts || !Array.isArray(list.items)) throw new Error(`${context}: response omitted counts or items`);
-      const missing = list.items.find(item => !item.dir?.trim());
-      if (missing) throw new Error(`${context}: todo ${missing.ref} omitted its workspace directory`);
-      return list;
-    },
-    staleTime: Infinity,
-  });
-}
-
-export function invalidateTodoLists(client: QueryClient, dir: string) {
-  return Promise.all([
-    client.invalidateQueries({ queryKey: todoQueryKeys.list(dir), exact: true }),
-    client.invalidateQueries({ queryKey: todoQueryKeys.workspaceList(HIDDEN_PROJECTS_FILTER), exact: true }),
-  ]);
+// Refetches every cached todo list, per-workspace and all-workspace alike: they
+// are filters over one resource, so one prefix covers them.
+export function invalidateTodoLists(client: QueryClient) {
+  return invalidateListing(client, 'todos');
 }
 
 export function todoItemQueryOptions(
@@ -138,17 +108,9 @@ export function todoGlobalItemQueryOptions(ref: string) {
 
 export function setTodoQueryData(client: QueryClient, dir: string, todo: TodoItem) {
   client.setQueryData(todoQueryKeys.item(dir, todo.ref), todo);
-  client.setQueryData<TodoListResponse>(todoQueryKeys.list(dir), current => {
-    if (!current) return current;
-    return { ...current, items: current.items.map(item => item.ref === todo.ref ? todo : item) };
-  });
-  client.setQueryData<TodoListResponse>(todoQueryKeys.workspaceList(HIDDEN_PROJECTS_FILTER), current => {
-    if (!current) return current;
-    return {
-      ...current,
-      items: current.items.map(item => item.ref === todo.ref && item.dir === dir.trim() ? { ...todo, dir: item.dir } : item),
-    };
-  });
+  patchListingRows<TodoRow>(client, 'todos', rows => rows.map(row => (
+    row.ref === todo.ref && row.dir === queryDir(dir) ? { ...todo, dir: row.dir, orgId: row.orgId, hidden: row.hidden } : row
+  )));
 }
 
 async function fetchSessionStats(dir: string, sessionId: string, signal: AbortSignal) {

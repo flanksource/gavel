@@ -7,7 +7,7 @@ import type { Project } from './types';
 import { useDocumentVisible } from './useDocumentVisible';
 
 export interface ProjectCatalog {
-  // Configured projects (/api/projects) merged with history-only ones that only
+  // Configured projects (the cached projects listing) merged with history-only ones that only
   // appear in the run history, so a project with runs but no config still lists.
   projects: Project[];
   runs: ProjectRuns[];

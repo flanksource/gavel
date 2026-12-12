@@ -15,8 +15,7 @@ import { RuntimeOptions } from './project-action/RuntimeOptions';
 import { runtimeKeys, withoutRemovedAIOptions } from './project-action/runtime';
 import { openPRTargetOptions } from './project-action/openPRTargets';
 import { useProjectGit } from '../projectGitQueries';
-import { fetchJSON } from '../query';
-import { parseSnapshot } from '../useAppQueries';
+import { usePRRows } from '../prRows';
 
 export type ProjectAction = ProjectActionName;
 
@@ -85,14 +84,9 @@ export function ProjectActionDialog(props: Props) {
 // and still takes a typed [remote/]base[:topic].
 function useOpenPRTargets({ projectName, repos, enabled }: { projectName: string; repos: readonly string[]; enabled: boolean }) {
   const git = useProjectGit(projectName, { enabled });
-  const prs = useQuery({
-    queryKey: ['prs', 'open-pr-targets'],
-    queryFn: async ({ signal }) => parseSnapshot(await fetchJSON<unknown>({ url: '/api/prs', signal, context: 'Load pull requests' })).prs,
-    enabled,
-    retry: false,
-  });
+  const prs = usePRRows({ enabled });
   const options = useMemo(
-    () => git.data ? openPRTargetOptions({ git: git.data, prs: prs.data ?? [], repos }) : [],
+    () => git.data ? openPRTargetOptions({ git: git.data, prs: prs.data?.rows ?? [], repos }) : [],
     [git.data, prs.data, repos],
   );
   const extension = useMemo<PreExtension>(() => field => (

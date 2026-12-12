@@ -334,7 +334,9 @@ describe('TodoVerification', () => {
     });
     expect(screen.getByText('Verification runtime editor')).toBeTruthy();
     expect(onChanged).toHaveBeenCalledTimes(1);
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: todoQueryKeys.list('/workspace'), exact: true });
+    // The literal listingKey('todos'): importing cacheListings here loads clicky-ui's real hooks entry ahead
+    // of this file's '@flanksource/clicky-ui/data' mock and the editor mock is then never used.
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['cache-resource', '/api/cache-data', 'todos'] });
     expect(invalidateQueries).toHaveBeenCalledWith({
       queryKey: todoQueryKeys.sessionDetail('/workspace', 'todo-1'),
     });

@@ -2,7 +2,8 @@ import type { ReactNode } from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { TodoItem, TodoListResponse } from '../../types';
+import type { CacheResourcePage } from '@flanksource/clicky-ui/hooks';
+import type { TodoItem } from '../../types';
 import {
   optimisticallySetTodoCaches,
   todoMutationJSON,
@@ -12,9 +13,11 @@ import {
   useUpdateTodoMutation,
 } from './todoMutations';
 import { queryKeys } from '../../query';
-import { HIDDEN_PROJECTS_FILTER, todoQueryKeys } from './todoQueries';
+import { todoPage, visibleTodosKey, workspaceTodosKey } from '../../testSupport/todoListing';
+import { todoQueryKeys } from './todoQueries';
+import type { TodoRow } from './todoRows';
 
-const workspaceList = todoQueryKeys.workspaceList(HIDDEN_PROJECTS_FILTER);
+const workspaceList = visibleTodosKey();
 
 function todo(overrides: Partial<TodoItem> = {}): TodoItem {
   return {
@@ -26,25 +29,8 @@ function todo(overrides: Partial<TodoItem> = {}): TodoItem {
   };
 }
 
-function list(items: TodoItem[]): TodoListResponse {
-  return {
-    counts: {
-      total: items.length,
-      open: items.length,
-      draft: 0,
-      pending: items.length,
-      inProgress: 0,
-      review: 0,
-      ask: 0,
-      completed: 0,
-      failed: 0,
-      unverified: 0,
-      verified: 0,
-      skipped: 0,
-    },
-    items,
-  };
-}
+const list = (items: TodoRow[]) => todoPage(items);
+const rowsOf = (queryClient: QueryClient, key: readonly unknown[]) => queryClient.getQueryData<CacheResourcePage<TodoRow>>(key)?.rows;
 
 function client() {
   return new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -59,12 +45,13 @@ function wrapper(queryClient: QueryClient) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('todo mutations', () => {
-  it('stores a created todo and invalidates its direct list plus the shared workspace list', async () => {
+  it('stores a created todo and invalidates every cached todo list, per-workspace and all-workspace alike', async () => {
     const queryClient = client();
     const created = todo({ ref: 'created-1', title: 'Created' });
-    queryClient.setQueryData(todoQueryKeys.list('/repo'), list([]));
-    queryClient.setQueryData(todoQueryKeys.list('/other'), list([]));
+    queryClient.setQueryData(workspaceTodosKey('/repo'), list([]));
+    queryClient.setQueryData(workspaceTodosKey('/other'), list([]));
     queryClient.setQueryData(workspaceList, list([]));
+    queryClient.setQueryData(queryKeys.todoPRLinks('/repo', 'todo-1'), []);
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ todo: created }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
@@ -74,20 +61,21 @@ describe('todo mutations', () => {
     await act(() => hook.result.current.mutateAsync({ body: JSON.stringify({ title: 'Created' }) }));
 
     expect(queryClient.getQueryData(todoQueryKeys.item('/repo', created.ref))).toEqual(created);
-    expect(queryClient.getQueryState(todoQueryKeys.list('/repo'))?.isInvalidated).toBe(true);
-    expect(queryClient.getQueryState(todoQueryKeys.list('/other'))?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(workspaceTodosKey('/repo'))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(workspaceTodosKey('/other'))?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(workspaceList)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(queryKeys.todoPRLinks('/repo', 'todo-1'))?.isInvalidated).toBe(false);
   });
 
-  it('updates exact item/list caches and leaves another workspace unchanged', async () => {
+  it('updates the matching rows of every cached list and leaves another workspace\'s row unchanged', async () => {
     const queryClient = client();
     const original = todo();
     const updated = todo({ title: 'Server title' });
     queryClient.setQueryData(todoQueryKeys.item('/repo', original.ref), original);
-    queryClient.setQueryData(todoQueryKeys.list('/repo'), list([original]));
-    queryClient.setQueryData(workspaceList, list([{ ...original, dir: '/repo' }]));
+    queryClient.setQueryData(workspaceTodosKey('/repo'), list([{ ...original, dir: '/repo' }]));
+    queryClient.setQueryData(workspaceList, list([{ ...original, dir: '/repo', hidden: false }, { ...original, dir: '/other' }]));
     queryClient.setQueryData(todoQueryKeys.item('/other', original.ref), original);
-    queryClient.setQueryData(todoQueryKeys.list('/other'), list([original]));
+    queryClient.setQueryData(workspaceTodosKey('/other'), list([{ ...original, dir: '/other' }]));
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(updated), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
@@ -100,28 +88,28 @@ describe('todo mutations', () => {
     }));
 
     expect(queryClient.getQueryData(todoQueryKeys.item('/repo', original.ref))).toEqual(updated);
-    expect(queryClient.getQueryData<TodoListResponse>(todoQueryKeys.list('/repo'))?.items).toEqual([updated]);
+    expect(rowsOf(queryClient, workspaceTodosKey('/repo'))).toEqual([{ ...updated, dir: '/repo' }]);
     expect(queryClient.getQueryData(todoQueryKeys.item('/other', original.ref))).toEqual(original);
-    expect(queryClient.getQueryData<TodoListResponse>(todoQueryKeys.list('/other'))?.items).toEqual([original]);
-    expect(queryClient.getQueryData<TodoListResponse>(workspaceList)?.items).toEqual([{ ...updated, dir: '/repo' }]);
+    expect(rowsOf(queryClient, workspaceTodosKey('/other'))).toEqual([{ ...original, dir: '/other' }]);
+    expect(rowsOf(queryClient, workspaceList)).toEqual([{ ...updated, dir: '/repo', hidden: false }, { ...original, dir: '/other' }]);
   });
 
   it('restores exact item/list caches when an optimistic mutation is rolled back', () => {
     const queryClient = client();
     const original = todo();
     queryClient.setQueryData(todoQueryKeys.item('/repo', original.ref), original);
-    queryClient.setQueryData(todoQueryKeys.list('/repo'), list([original]));
+    queryClient.setQueryData(workspaceTodosKey('/repo'), list([{ ...original, dir: '/repo' }]));
     queryClient.setQueryData(workspaceList, list([{ ...original, dir: '/repo' }]));
 
     const rollback = optimisticallySetTodoCaches(queryClient, '/repo', { ...original, title: 'Optimistic' });
     expect(queryClient.getQueryData<TodoItem>(todoQueryKeys.item('/repo', original.ref))?.title).toBe('Optimistic');
-    expect(queryClient.getQueryData<TodoListResponse>(todoQueryKeys.list('/repo'))?.items[0]?.title).toBe('Optimistic');
-    expect(queryClient.getQueryData<TodoListResponse>(workspaceList)?.items[0]?.title).toBe('Optimistic');
+    expect(rowsOf(queryClient, workspaceTodosKey('/repo'))?.[0]?.title).toBe('Optimistic');
+    expect(rowsOf(queryClient, workspaceList)?.[0]?.title).toBe('Optimistic');
 
     rollback();
     expect(queryClient.getQueryData(todoQueryKeys.item('/repo', original.ref))).toEqual(original);
-    expect(queryClient.getQueryData<TodoListResponse>(todoQueryKeys.list('/repo'))?.items).toEqual([original]);
-    expect(queryClient.getQueryData<TodoListResponse>(workspaceList)?.items).toEqual([{ ...original, dir: '/repo' }]);
+    expect(rowsOf(queryClient, workspaceTodosKey('/repo'))).toEqual([{ ...original, dir: '/repo' }]);
+    expect(rowsOf(queryClient, workspaceList)).toEqual([{ ...original, dir: '/repo' }]);
   });
 
   describe('archiving a todo', () => {

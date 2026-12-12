@@ -6,7 +6,7 @@ import { ActionError } from '@flanksource/clicky-ui/data';
 import { CommentAgentSessions, DEFAULT_RUN_PROMPT, type CommentEdits, type DeliverTarget, type InboxItem } from '@flanksource/clicky-ui/comments/gavel';
 import { randomUUID } from '@flanksource/clicky-ui/utils';
 import { chatModelsQuery, chatRuntimesQuery } from '../oneShotQueries';
-import { promptCatalogOptions, promptCatalogQuery, scopeQueryFor } from '../prompts/promptCatalog';
+import { promptCatalogQuery, runnablePromptOptions, scopeQueryFor } from '../prompts/promptCatalog';
 import { commentClient, commentSessionsQuery } from './queries';
 
 type Destination = 'session' | 'run';
@@ -27,7 +27,7 @@ export function SendCommentDialog({ item, choice, onClose, refresh }: { item: In
   const families = useQuery({ ...chatRuntimesQuery(), enabled: advanced });
   const catalogError = models.error ?? families.error;
   const catalog = useQuery({ ...promptCatalogQuery(scopeQueryFor(item.project)), enabled: destination === 'run' });
-  const promptOptions = useMemo(() => promptCatalogOptions(catalog.data ?? []), [catalog.data]);
+  const promptOptions = useMemo(() => runnablePromptOptions(catalog.data ?? []), [catalog.data]);
   const preview = useMutation({ mutationFn: ({ target }: { target: DeliverTarget; key: string }) => client.previewDelivery({ id, target }) });
   const request = useRef<{ key: string; id: string } | undefined>(undefined);
   const send = useMutation({
@@ -49,7 +49,8 @@ export function SendCommentDialog({ item, choice, onClose, refresh }: { item: In
   const key = JSON.stringify([version, target]);
   const currentPreview = preview.variables?.key === key ? preview.data : undefined;
   const previewError = preview.variables?.key === key ? preview.error : null;
-  const canSend = item.thread.phase === 'active' && target && (target.kind === 'session' || (currentPreview && !currentPreview.validationError));
+  // The preview is optional: a run sends without one, but a preview of this exact target that failed validation blocks it.
+  const canSend = item.thread.phase === 'active' && !!target && !currentPreview?.validationError;
 
   return <Modal open title="Send comment to agent" onClose={() => { if (!send.isPending) onClose(); }}
     footer={<div className="flex justify-end gap-2">

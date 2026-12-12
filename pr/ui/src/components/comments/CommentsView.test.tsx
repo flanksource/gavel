@@ -5,10 +5,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_INBOX_FILTERS, projectScope, type NativeListItem } from '@flanksource/clicky-ui/comments/gavel';
 import { CommentsDetailPane } from './CommentsView';
 import { CommentsSidebar } from './CommentsSidebar';
+import { EventSourceProvider } from '@flanksource/clicky-ui/hooks';
+import { listingParams, listingResponse, quotedInValues } from '../../testSupport/cacheResponse';
 import { useCommentListings } from './queries';
 
 const { openEventStream } = vi.hoisted(() => ({ openEventStream: vi.fn() }));
-vi.mock('../../eventHub', () => ({ openEventStream }));
 vi.mock('@flanksource/clicky-ui/ai', async importOriginal => ({
   ...await importOriginal<typeof import('@flanksource/clicky-ui/ai')>(),
   SessionInspector: ({ src }: { src: string }) => <div data-testid="comment-session" data-src={src} />,
@@ -27,19 +28,25 @@ function thread(id: string, scope: string): NativeListItem {
   };
 }
 
-function show({ local = false, selectedId = '', visible = false, initialFilters = EMPTY_INBOX_FILTERS } = {}) {
+// What the cache registry answers for a comments query: the rows of the scopes its scopeUri filter names.
+function commentRows(url: URL, byScope: Record<string, NativeListItem[]>, { cursor }: { cursor?: string } = {}) {
+  const scopes = quotedInValues(url.searchParams.get('scopeUri')!);
+  return listingResponse(scopes.flatMap(scope => (byScope[scope] ?? []).map(row => ({ ...row, scopeUri: scope }))), { cursor });
+}
+
+function show({ local = false, selectedId = '', initialFilters = EMPTY_INBOX_FILTERS } = {}) {
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   function DashboardComments() {
     const [selection, setSelection] = useState(selectedId);
     const [filters, setFilters] = useState(initialFilters);
-    const comments = useCommentListings({ projects, filters, enabled: true, visible });
+    const comments = useCommentListings({ projects, filters, enabled: true });
     return <>
       <CommentsSidebar query={comments} projects={projects} projectsLoaded projectError=""
         filters={filters} selectedId={selection} onSelect={setSelection} onFiltersChange={setFilters} />
       <CommentsDetailPane query={comments} selectedId={selection} local={local} projectsLoaded projectError="" />
     </>;
   }
-  return render(<QueryClientProvider client={query}><DashboardComments /></QueryClientProvider>);
+  return render(<QueryClientProvider client={query}><EventSourceProvider value={openEventStream}><DashboardComments /></EventSourceProvider></QueryClientProvider>);
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -49,7 +56,7 @@ describe('dashboard comments', () => {
     vi.stubGlobal('fetch', (input: string) => {
       const url = new URL(input, 'http://localhost');
       if (url.pathname.endsWith('/capabilities')) return Response.json({ actions: [] });
-      return Response.json({ data: url.searchParams.get('scope') === uiScope ? [thread('ui', uiScope)] : [] });
+      return commentRows(url, { [uiScope]: [thread('ui', uiScope)] });
     });
     show();
 
@@ -76,7 +83,7 @@ describe('dashboard comments', () => {
         return Response.json({ marked: 1 });
       }
       const rows = [thread('matching', uiScope), { ...unread, unread: readTarget.mock.calls.length === 0 }];
-      return Response.json({ data: url.searchParams.get('scope') === uiScope ? rows : [] });
+      return commentRows(url, { [uiScope]: rows });
     });
     show();
 
@@ -98,7 +105,7 @@ describe('dashboard comments', () => {
     vi.stubGlobal('fetch', (input: string) => {
       const url = new URL(input, 'http://localhost');
       if (url.pathname.endsWith('/capabilities')) return Response.json({ actions: [capability] });
-      return Response.json({ data: url.searchParams.get('scope') === uiScope ? [item] : [] });
+      return commentRows(url, { [uiScope]: [item] });
     });
     show({ selectedId: 'ui' });
 
@@ -109,12 +116,12 @@ describe('dashboard comments', () => {
     expect(card.getByTestId('comment-edit-input').textContent).toBe(original);
   });
 
-  it('asks the server for the included and excluded facet values, and only the projects the project facet admits', async () => {
-    const asked: Array<Record<string, string>> = [];
+  it('asks one cache query for the included and excluded facet values, and only the projects the project facet admits', async () => {
+    const asked: Array<Record<string, string[]>> = [];
     vi.stubGlobal('fetch', (input: string) => {
       const { searchParams } = new URL(input, 'http://localhost');
-      asked.push(Object.fromEntries(['scope', 'status', 'phase', 'author', 'kind', 'unread'].flatMap(key => searchParams.has(key) ? [[key, searchParams.get(key)!]] : [])));
-      return Response.json({ data: [] });
+      asked.push(Object.fromEntries(['scopeUri', 'status', 'phase', 'authorId', 'kind', 'unread'].flatMap(key => searchParams.has(key) ? [[key, searchParams.getAll(key)]] : [])));
+      return listingResponse([]);
     });
     show({ initialFilters: {
       ...EMPTY_INBOX_FILTERS,
@@ -122,48 +129,69 @@ describe('dashboard comments', () => {
       kind: { page: 'exclude', image: 'exclude' }, project: { API: 'exclude' }, unread: true,
     } });
 
-    await waitFor(() => expect(asked).toEqual([{ scope: uiScope, status: 'open,in_progress', phase: '-final', author: '-ada', kind: '-page,-image', unread: 'true' }]));
+    await waitFor(() => expect(asked).toEqual([{
+      scopeUri: [`in.("${uiScope}")`], status: ['in.("open","in_progress")'], phase: ['not.in.("final")'],
+      authorId: ['not.in.("ada")'], kind: ['not.in.("page","image")'], unread: ['is.true'],
+    }]));
   });
 
-  it('loads each project scope and continues through later pages', async () => {
+  it('combines an included and an excluded value of one facet as two filters on its field', async () => {
+    const asked: string[][] = [];
+    vi.stubGlobal('fetch', (input: string) => {
+      asked.push(new URL(input, 'http://localhost').searchParams.getAll('status'));
+      return listingResponse([]);
+    });
+    show({ initialFilters: { ...EMPTY_INBOX_FILTERS, status: { open: 'include', closed: 'exclude' } } });
+
+    await waitFor(() => expect(asked).toEqual([['in.("open")', 'not.in.("closed")']]));
+  });
+
+  it('reads every project in one query and continues through later pages', async () => {
+    const pageSize = 1000;
     const fetcher = vi.fn((input: string) => {
       const url = new URL(input, 'http://localhost');
-      if (url.searchParams.get('scope') === apiScope) return Response.json({ data: [thread('api', apiScope)] });
-      const size = Number(url.searchParams.get('limit'));
-      if (url.searchParams.get('offset') === '0') return Response.json({ data: Array.from({ length: size }, (_, index) => thread(`first-${index}`, uiScope)) });
-      return Response.json({ data: [thread('later-page', uiScope)] });
+      const total = pageSize + 2;
+      if (url.searchParams.get('offset') === '0') {
+        const rows = Array.from({ length: pageSize }, (_, index) => ({ ...thread(`first-${index}`, uiScope), scopeUri: uiScope }));
+        return listingResponse(rows, { total });
+      }
+      return listingResponse([{ ...thread('later-page', uiScope), scopeUri: uiScope }, { ...thread('api', apiScope), scopeUri: apiScope }], { total });
     });
     vi.stubGlobal('fetch', fetcher);
     show();
 
     await screen.findByText('Review later-page');
     expect(screen.getByText('Review api')).toBeTruthy();
-    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher.mock.calls.map(([input]) => listingParams(input).get('offset'))).toEqual(['0', String(pageSize)]);
+    expect(new Set(fetcher.mock.calls.map(([input]) => listingParams(input).get('scopeUri'))).size).toBe(1);
   });
 
-  it('uses the dashboard event hub to reload only the changed scope', async () => {
-    const events = new Map<string, EventTarget>();
-    openEventStream.mockImplementation((input: string) => {
-      const scope = new URL(input, 'http://localhost').searchParams.get('scope')!;
+  it('follows one change feed for every project and reloads when it reports a change', async () => {
+    const feeds: Array<{ url: string; target: EventTarget }> = [];
+    openEventStream.mockImplementation((url: string) => {
       const target = new EventTarget();
-      events.set(scope, target);
-      return Object.assign(target, { close: vi.fn() });
+      feeds.push({ url, target });
+      return Object.assign(target, { close: vi.fn(), readyState: 1 });
     });
     const listCalls = vi.fn();
     let changed = false;
     vi.stubGlobal('fetch', (input: string) => {
-      const scope = new URL(input, 'http://localhost').searchParams.get('scope')!;
-      listCalls(scope);
-      return Response.json({ data: [thread(changed && scope === uiScope ? 'updated' : scope, scope)] });
+      listCalls();
+      return commentRows(new URL(input, 'http://localhost'), {
+        [uiScope]: [thread(changed ? 'updated' : 'ui', uiScope)], [apiScope]: [thread('api', apiScope)],
+      }, { cursor: 'c1' });
     });
-    show({ visible: true });
-    await screen.findByText(`Review ${uiScope}`);
-    expect(listCalls.mock.calls).toEqual([[uiScope], [apiScope]]);
+    show();
+    await screen.findByText('Review ui');
+    await waitFor(() => expect(feeds).toHaveLength(1));
+    expect(feeds[0]!.url).toBe('/api/cache-data/comments/changes?after=c1');
+    expect(listCalls).toHaveBeenCalledTimes(1);
 
     changed = true;
-    events.get(uiScope)!.dispatchEvent(new MessageEvent('comment', { lastEventId: '42' }));
+    feeds[0]!.target.dispatchEvent(new MessageEvent('updated', { lastEventId: '42' }));
     await screen.findByText('Review updated');
-    expect(listCalls.mock.calls).toEqual([[uiScope], [apiScope], [uiScope]]);
+    expect(listCalls).toHaveBeenCalledTimes(2);
+    expect(feeds).toHaveLength(1);
   });
 
   it('uses the root version to acknowledge an expanded hosted thread and hides the host actions', async () => {
@@ -175,7 +203,7 @@ describe('dashboard comments', () => {
         acknowledge({ path: url.pathname, body: JSON.parse(String(init?.body)) });
         return Response.json(thread('ui', uiScope));
       }
-      return Response.json({ data: url.searchParams.get('scope') === uiScope ? [thread('ui', uiScope)] : [] });
+      return commentRows(url, { [uiScope]: [thread('ui', uiScope)] });
     });
     show({ selectedId: 'ui' });
 
@@ -196,7 +224,7 @@ describe('dashboard comments', () => {
         { id: 'stuck', title: 'Stuck review', source: 'claude', inCmux: false, status: 'running', resumable: false },
         { id: 'other', title: 'Docs review', source: 'claude', inCmux: false, status: 'running', resumable: false },
       ]);
-      return Response.json({ data: url.searchParams.get('scope') === uiScope ? [queued] : [] });
+      return commentRows(url, { [uiScope]: [queued] });
     });
     show({ selectedId: 'ui', local: true });
 
@@ -214,12 +242,55 @@ describe('dashboard comments', () => {
       const url = new URL(input, 'http://localhost');
       if (url.pathname.endsWith('/capabilities')) return Response.json({ actions: [] });
       if (url.pathname.endsWith('/agent-sessions')) return Response.json([{ id: 'stuck', title: 'Stuck review', source: 'claude', inCmux: false, status: 'running', resumable: false }]);
-      return Response.json({ data: url.searchParams.get('scope') === uiScope ? [queued] : [] });
+      return commentRows(url, { [uiScope]: [queued] });
     });
     show({ selectedId: 'ui', local: true });
 
     const chip = await screen.findByRole('link', { name: 'Open session @Stuck review' });
     expect(chip.getAttribute('href')).toBe('/sessions/stuck');
+  });
+
+  it('sends a managed run without a preview', async () => {
+    const operations = vi.fn();
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
+      const url = new URL(input, 'http://localhost');
+      if (url.pathname.endsWith('/capabilities')) return Response.json({ actions: [] });
+      if (url.pathname.endsWith('/agent-sessions')) return Response.json([]);
+      if (url.pathname === '/api/settings/prompts/catalog') return Response.json([{ id: 'editor-comments' }]);
+      if (url.pathname.endsWith('/preview') || url.pathname.endsWith('/deliver')) {
+        operations(url.pathname);
+        return Response.json(thread('ui', uiScope));
+      }
+      return commentRows(url, { [uiScope]: [thread('ui', uiScope)] });
+    });
+    show({ selectedId: 'ui', local: true });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Send to agent' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: "New session (Gavel's default)" }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send comment' }));
+
+    await waitFor(() => expect(operations.mock.calls).toEqual([['/api/v1/comments/ui/deliver']]));
+  });
+
+  it('blocks sending a run whose preview failed validation', async () => {
+    vi.stubGlobal('fetch', (input: string) => {
+      const url = new URL(input, 'http://localhost');
+      if (url.pathname.endsWith('/capabilities')) return Response.json({ actions: [] });
+      if (url.pathname.endsWith('/agent-sessions')) return Response.json([]);
+      if (url.pathname === '/api/settings/prompts/catalog') return Response.json([{ id: 'editor-comments' }]);
+      if (url.pathname.endsWith('/preview')) return Response.json({ model: 'Claude', mode: 'managed', tools: [], validationError: 'prompt editor-comments needs a project' });
+      return commentRows(url, { [uiScope]: [thread('ui', uiScope)] });
+    });
+    show({ selectedId: 'ui', local: true });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Send to agent' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: "New session (Gavel's default)" }));
+    const send = screen.getByRole('button', { name: 'Send comment' }) as HTMLButtonElement;
+    expect(send.disabled).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Preview run' }));
+
+    await screen.findByText('prompt editor-comments needs a project');
+    expect(send.disabled).toBe(true);
   });
 
   it('previews a proposal-only run before delivering the displayed version', async () => {
@@ -235,7 +306,7 @@ describe('dashboard comments', () => {
           ? Response.json({ model: 'Claude', mode: 'managed', tools: [{ name: 'reply_to_thread', description: '', source: 'thread' }] })
           : Response.json(thread('ui', uiScope));
       }
-      return Response.json({ data: url.searchParams.get('scope') === uiScope ? [thread('ui', uiScope)] : [] });
+      return commentRows(url, { [uiScope]: [thread('ui', uiScope)] });
     });
     show({ selectedId: 'ui', local: true });
 
@@ -243,7 +314,6 @@ describe('dashboard comments', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: "New session (Gavel's default)" }));
     fireEvent.click(screen.getByRole('radio', { name: 'Proposal only' }));
     const send = screen.getByRole('button', { name: 'Send comment' }) as HTMLButtonElement;
-    expect(send.disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Preview run' }));
     await screen.findByText('reply_to_thread');
     fireEvent.click(send);
@@ -262,14 +332,15 @@ describe('dashboard comments', () => {
       const url = new URL(input, 'http://localhost');
       if (url.pathname === '/api/settings/prompts/catalog') {
         catalogScopes(url.searchParams.get('project'));
-        return Response.json([{ id: 'editor-comments', title: 'Editor comments' }, { id: 'review-docs', title: 'Review docs' }]);
+        // The catalog names library prompts library.<name>; a run takes the bare name.
+        return Response.json([{ id: 'library.editor-comments', title: 'Editor comments' }, { id: 'library.review-docs', title: 'Review docs' }, { id: 'todos.verify', title: 'Acceptance checklist' }]);
       }
       if (url.pathname.endsWith('/capabilities')) return Response.json({ actions: [] });
       if (url.pathname.endsWith('/preview')) {
         previews(JSON.parse(String(init?.body)).target.prompt);
         return Response.json({ model: 'Claude', mode: 'managed', tools: [] });
       }
-      return Response.json({ data: url.searchParams.get('scope') === uiScope ? [thread('ui', uiScope)] : [] });
+      return commentRows(url, { [uiScope]: [thread('ui', uiScope)] });
     });
     show({ selectedId: 'ui', local: true });
 
@@ -298,7 +369,7 @@ describe('dashboard comments', () => {
       const url = new URL(input, 'http://localhost');
       if (url.pathname.endsWith('/capabilities')) return Response.json({ actions: [] });
       if (url.pathname.endsWith('/agent-sessions')) return Response.json([{ id: 'alternate-session', title: 'Docs review', source: 'claude', inCmux: false, status: 'ended', resumable: true }]);
-      return Response.json({ data: url.searchParams.get('scope') === uiScope ? [captured] : [] });
+      return commentRows(url, { [uiScope]: [captured] });
     });
     show({ selectedId: 'ui', local: true });
 

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { todoMutationJSON } from './todoMutations';
-import { HIDDEN_PROJECTS_FILTER, todoQueryKeys } from './todoQueries';
+import { invalidateTodoLists, todoQueryKeys } from './todoQueries';
 
 /**
  * The todo action catalog, read from the server rather than declared here.
@@ -191,11 +191,9 @@ async function invalidateBulkTodoCaches(
   const removes = action.method === 'DELETE';
   const applied = result.results.filter(item => !item.error);
   const tasks: Promise<unknown>[] = [];
-  if (applied.some(item => !item.dir)) tasks.push(client.invalidateQueries({ queryKey: ['todos', 'list'] }));
-  else if (applied.length) tasks.push(client.invalidateQueries({ queryKey: todoQueryKeys.workspaceList(HIDDEN_PROJECTS_FILTER), exact: true }));
-  for (const dir of new Set(applied.map(item => item.dir ?? ''))) {
-    tasks.push(client.invalidateQueries({ queryKey: todoQueryKeys.list(dir), exact: true }));
-  }
+  // Every cached todo list is a filter over one resource, so one invalidation
+  // covers the all-workspace list and each workspace's list.
+  if (applied.length) tasks.push(invalidateTodoLists(client));
   for (const item of applied) {
     for (const queryKey of [todoQueryKeys.item(item.dir ?? '', item.ref), todoQueryKeys.globalItem(item.ref)]) {
       if (removes) client.removeQueries({ queryKey, exact: true });

@@ -11,9 +11,10 @@ import type { TodoSort } from './todoSort';
 import { loadTodoSort, saveTodoSort } from './todoSort';
 import { loadTimeRange, saveTimeRange, type TodoTimeRange } from './todoTimeRange';
 import {
-  HIDDEN_PROJECTS_FILTER, setTodoQueryData, todoGlobalItemQueryOptions, todoItemQueryOptions, todoQueryKeys,
-  workspaceTodoListQueryOptions,
+  invalidateTodoLists, setTodoQueryData, todoGlobalItemQueryOptions, todoItemQueryOptions, todoQueryKeys,
 } from './todoQueries';
+import { useVisibleTodoList } from './todoRows';
+import type { TodoListSpan } from './todoWindow';
 import { useTodoSelection, type SelectedTodo } from './todoSelection';
 import { useTodoTagIndexes } from './tagQueries';
 import type { TodoDetailView } from '../../routes';
@@ -21,10 +22,11 @@ import type { TodoDetailView } from '../../routes';
 export type { SelectedTodo };
 
 // useWorkspaceTodos drives the shared todos data layer: it lists every visible
-// workspace's todos with one GET /api/todos?exclude=hidden-projects, loads the selected todo's detail,
-// aggregates counts, and exposes the create/update/delete callbacks. Both the
-// dashboard TodoView and the compact MenubarTodos render off this one hook so
-// they hit the same /api/todos endpoints and stay in sync.
+// workspace's todos from the cached `todos` listing (hidden=is.false, kept
+// current by its change feed), loads the selected todo's detail, aggregates
+// counts, and exposes the create/update/delete callbacks. Both the dashboard
+// TodoView and the compact MenubarTodos render off this one hook so they share
+// the same cache query and stay in sync.
 //
 // selectedId/onNavigate wire the selection to the URL (/todos/{guid}, where the
 // guid is the todo ref), and view/onViewChange do the same for what the detail
@@ -67,7 +69,11 @@ export function useWorkspaceTodos(
   const queryClient = useQueryClient();
   const changes = useWorkspaceChanges(enabled);
   const tagsByDir = useTodoTagIndexes(workspaceDirs, enabled && changes.ready);
-  const listQuery = useQuery({ ...workspaceTodoListQueryOptions(HIDDEN_PROJECTS_FILTER), enabled: enabled && changes.ready });
+  // Recent todos by default, which the server answers from its cache's
+  // memory; 'all' reads the older ones through to its database. Not persisted,
+  // so every visit starts on the cheap read.
+  const [span, setSpan] = useState<TodoListSpan>('recent');
+  const listQuery = useVisibleTodoList({ enabled, span });
   // Group the flat list by workspace. Every configured workspace keeps an entry
   // (empty when it has no todos) so the grouped rendering and the aggregate do
   // not depend on which workspaces happen to hold items.
@@ -79,7 +85,7 @@ export function useWorkspaceTodos(
       [dir, { dir, counts: list.length ? countsFromItems(list) : emptyCounts, items: list }]
     )));
   }, [listQuery.data, workspaceDirs]);
-  const error = changes.error || listQuery.error?.message || '';
+  const error = changes.error || listQuery.error;
   const loadingList = listQuery.isFetching;
   // False until the first list has landed: `byDir` is then a placeholder of
   // empty lists, which must not be read as workspaces that hold no todos.
@@ -216,7 +222,7 @@ export function useWorkspaceTodos(
   );
 
   const refresh = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: todoQueryKeys.workspaceList(HIDDEN_PROJECTS_FILTER), exact: true });
+    void invalidateTodoLists(queryClient);
   }, [queryClient]);
 
   const created = useCallback((dir: string, todo: TodoItem) => {
@@ -277,6 +283,8 @@ export function useWorkspaceTodos(
     setSortBy,
     timeRange,
     setTimeRange,
+    span,
+    setSpan,
     selection,
     tagsByDir,
     detailView,
@@ -286,7 +294,7 @@ export function useWorkspaceTodos(
     selected, setSelection, select, detail, loadingDetail, refresh,
     created, updateItem, deleted, transferred, filters, setFilters, toggleStatus,
     density, setDensity, groupBy, setGroupBy, layout, setLayout, sortBy, setSortBy,
-    timeRange, setTimeRange, selection, tagsByDir, detailView, setDetailView,
+    timeRange, setTimeRange, span, selection, tagsByDir, detailView, setDetailView,
   ]);
 }
 
