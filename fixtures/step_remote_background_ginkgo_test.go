@@ -15,7 +15,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/flanksource/gavel/remote/targetapi"
+	"github.com/flanksource/gavel/remote/runnerapi"
 )
 
 // watchKind is a background kind that streams a line as it starts, reports
@@ -53,11 +53,11 @@ func (printKind) Execute(_ context.Context, step *StepContext) (StepOutcome, err
 	return StepOutcome{Result: FixtureResult{Status: task.StatusPASS}}, nil
 }
 
-// dyingTarget runs the worker like inProcessTarget, but its process dies
+// dyingRunner runs the worker like inProcessRunner, but its process dies
 // right after the worker reported its background step started.
-type dyingTarget struct{ *inProcessTarget }
+type dyingRunner struct{ *inProcessRunner }
 
-func (t dyingTarget) Exec(_ context.Context, req targetapi.ExecRequest) (int, error) {
+func (t dyingRunner) Exec(_ context.Context, req runnerapi.ExecRequest) (int, error) {
 	events, output := io.Pipe()
 	go func() { _ = RunWorker(WorkerIO{Input: req.Stdin, Output: output, Stdio: true}) }()
 	lines := bufio.NewScanner(events)
@@ -68,7 +68,7 @@ func (t dyingTarget) Exec(_ context.Context, req targetapi.ExecRequest) (int, er
 			break
 		}
 	}
-	_ = events.CloseWithError(errors.New("target process killed"))
+	_ = events.CloseWithError(errors.New("runner process killed"))
 	fmt.Fprintln(req.Stderr, "killed")
 	return 137, nil
 }
@@ -94,7 +94,7 @@ func (b *lockedBuffer) String() string {
 var _ = Describe("remote background and streamed steps", func() {
 	var (
 		localRoot        string
-		target           *inProcessTarget
+		runner           *inProcessRunner
 		scope            *StepScope
 		opts             RunOptions
 		running, stopped *atomic.Bool
@@ -105,12 +105,12 @@ var _ = Describe("remote background and streamed steps", func() {
 		DeferCleanup(DefaultKinds.Replace(watchKind{running: running, stopped: stopped}))
 		DeferCleanup(DefaultKinds.Replace(printKind{}))
 		localRoot = GinkgoT().TempDir()
-		target = &inProcessTarget{name: "linux", root: GinkgoT().TempDir()}
+		runner = &inProcessRunner{name: "linux", root: GinkgoT().TempDir()}
 		scope = NewStepScope(nil)
 		DeferCleanup(func() { _, _ = scope.Teardown(context.Background()) })
 		evaluator, err := NewCELEvaluator()
 		Expect(err).NotTo(HaveOccurred())
-		opts = RunOptions{WorkDir: localRoot, Scope: scope, Targets: targetSet{"linux": target}, Evaluator: evaluator}
+		opts = RunOptions{WorkDir: localRoot, Scope: scope, Runners: runnerSet{"linux": runner}, Evaluator: evaluator}
 	})
 
 	remote := func(kind, id string, background bool) FixtureTest {
@@ -145,12 +145,12 @@ var _ = Describe("remote background and streamed steps", func() {
 		Expect(verdicts).To(HaveLen(1))
 		Expect(verdicts[0].Status).To(Equal(task.StatusPASS), verdicts[0].Error)
 		Expect(verdicts[0].Stdout).To(Equal("watched"))
-		Expect(verdicts[0].Metadata["runsOn"]).To(Equal(RunsOnReport{Target: "linux", Syncer: "inprocess"}))
-		Expect(target.calls).To(Equal([]string{"up:" + localRoot, "exec:" + target.root, "down:" + localRoot}))
+		Expect(verdicts[0].Metadata["runsOn"]).To(Equal(RunsOnReport{Runner: "linux", Syncer: "inprocess"}))
+		Expect(runner.calls).To(Equal([]string{"up:" + localRoot, "exec:" + runner.root, "down:" + localRoot}))
 	})
 
 	It("fails the background verdict of a remote worker that died before teardown", func() {
-		opts.Targets = targetSet{"linux": dyingTarget{target}}
+		opts.Runners = runnerSet{"linux": dyingRunner{runner}}
 		started := runStep(context.Background(), remote("remote_watch", "watch", true), opts)
 		Expect(started.Status).To(Equal(task.StatusPASS), started.Error)
 

@@ -12,10 +12,11 @@ import (
 	clickytask "github.com/flanksource/clicky/task"
 	flanksourceContext "github.com/flanksource/commons/context"
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/verify"
 )
 
-// Match is how a runner compares with this gavel.
+// Match is how an ssh runner compares with this gavel.
 const (
 	MatchOK            = "match"
 	MatchVersion       = "version-mismatch"
@@ -24,10 +25,24 @@ const (
 	MatchUnreachable   = "unreachable"
 )
 
-// StatusRow is one runner's handshake result.
+// States of the runners that have no handshake: a docker or kubernetes
+// runner's container or pod, an https runner's configured, and a runner
+// whose state could not be read.
+const (
+	StateRunning    = "running"
+	StateStopped    = "stopped"
+	StateAbsent     = "absent"
+	StateConfigured = "configured"
+	StateError      = "error"
+)
+
+// StatusRow is one runner's status: an ssh runner's handshake result, a
+// docker or kubernetes runner's container or pod state, platform and syncer,
+// or an https runner's url.
 type StatusRow struct {
 	Name       string `json:"name"`
-	URL        string `json:"url"`
+	Kind       string `json:"kind"`
+	URL        string `json:"url,omitempty"`
 	Reachable  bool   `json:"reachable"`
 	Authorized bool   `json:"authorized"`
 	Version    string `json:"version,omitempty"`
@@ -35,33 +50,44 @@ type StatusRow struct {
 	Built      string `json:"built,omitempty"`
 	Protocol   int    `json:"protocol,omitempty"`
 	Platform   string `json:"platform,omitempty"`
-	Match      string `json:"match"`
-	Hint       string `json:"hint,omitempty"`
-	Error      string `json:"error,omitempty"`
+	// Match is set for ssh runners, State for the other kinds.
+	Match string `json:"match,omitempty"`
+	State string `json:"state,omitempty"`
+	// Ref is a docker or kubernetes runner's container or pod.
+	Ref   string `json:"ref,omitempty"`
+	Sync  string `json:"sync,omitempty"`
+	Hint  string `json:"hint,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 // StatusReport is what `gavel remote status` reports, one row per runner.
 type StatusReport []StatusRow
 
-// Status handshakes with each runner (or only name) and compares it with the local version.
-func (p *Provisioner) Status(ctx context.Context, runners map[string]verify.RemoteRunner, name string) (StatusReport, error) {
-	if p.Handshake == nil {
-		return nil, errors.New("provisioner: Handshake is required")
-	}
-	if len(runners) == 0 {
-		return nil, errors.New("no remote runners are configured: add one with gavel remote add <name> <[user@]host[:sshport]>")
-	}
-	names := slices.Sorted(maps.Keys(runners))
-	if name != "" {
-		if _, ok := runners[name]; !ok {
-			return nil, fmt.Errorf("no remote runner named %q (configured: %s)", name, strings.Join(names, ", "))
-		}
-		names = []string{name}
+// ContainerStatus reads a docker or kubernetes runner's row; a failure to
+// read it is the row's Error with State StateError, not an error.
+type ContainerStatus func(ctx context.Context, name string) StatusRow
+
+// StatusOptions selects the runners Status reports on.
+type StatusOptions struct {
+	Runners map[string]verify.RemoteRunner
+	// Name limits the report to one runner; empty reports every one.
+	Name string
+	// Container reads docker and kubernetes runners; required when any is
+	// reported.
+	Container ContainerStatus
+}
+
+// Status reports on each runner (or only opts.Name), one task per runner
+// run concurrently: ssh runners handshake and compare with the local version.
+func (p *Provisioner) Status(ctx context.Context, opts StatusOptions) (StatusReport, error) {
+	names, err := opts.names()
+	if err != nil {
+		return nil, err
 	}
 	group := clicky.StartGroup[StatusRow]("remote status", clickytask.WithGroupContext(ctx))
 	handles := make([]clickytask.TypedTask[StatusRow], len(names))
-	for i, runnerName := range names {
-		handles[i] = group.Add("runner "+runnerName, p.statusTask(runnerName, runners[runnerName]), noRetry)
+	for i, name := range names {
+		handles[i] = group.Add("runner "+name, p.statusTask(name, opts), noRetry)
 	}
 	rows := make(StatusReport, len(names))
 	for i, handle := range handles {
@@ -77,31 +103,78 @@ func (p *Provisioner) Status(ctx context.Context, runners map[string]verify.Remo
 	return rows, nil
 }
 
-// statusTask handshakes with one runner, naming its task by the match, e.g.
-// "builder ✓ match"; anything but a match finishes as a warning.
-func (p *Provisioner) statusTask(name string, runner verify.RemoteRunner) func(flanksourceContext.Context, *clickytask.Task) (StatusRow, error) {
-	return func(ctx flanksourceContext.Context, t *clickytask.Task) (StatusRow, error) {
-		row := p.statusRow(ctx, name, runner)
-		marker, detail := "✗", row.Error
-		switch row.Match {
-		case MatchOK:
-			marker, detail = "✓", "gavel "+row.Version
-		case MatchVersion:
-			marker, detail = "⚠", "gavel "+row.Version
-		case MatchProtocol:
-			detail = fmt.Sprintf("gavel %s, protocol %d", row.Version, row.Protocol)
+func (o StatusOptions) names() ([]string, error) {
+	if len(o.Runners) == 0 {
+		return nil, errors.New("no remote runners are configured: add one with gavel remote add <name> <[user@]host[:sshport]> or gavel remote add <name> --runtime docker")
+	}
+	names := slices.Sorted(maps.Keys(o.Runners))
+	if o.Name != "" {
+		if _, ok := o.Runners[o.Name]; !ok {
+			return nil, fmt.Errorf("no remote runner named %q (configured: %s)", o.Name, strings.Join(names, ", "))
 		}
-		t.SetName(name + " " + marker + " " + row.Match)
+		names = []string{o.Name}
+	}
+	for _, name := range names {
+		if kind := o.Runners[name].Kind(); o.Container == nil && (kind == verify.RunnerDocker || kind == verify.RunnerKubernetes) {
+			return nil, fmt.Errorf("provisioner: StatusOptions.Container is required for %s runner %s", kind, name)
+		}
+	}
+	return names, nil
+}
+
+// statusTask reads one runner's row, naming its task by the match or state,
+// e.g. "builder ✓ match"; anything but a match or a running container
+// finishes as a warning.
+func (p *Provisioner) statusTask(name string, opts StatusOptions) func(flanksourceContext.Context, *clickytask.Task) (StatusRow, error) {
+	return func(ctx flanksourceContext.Context, t *clickytask.Task) (StatusRow, error) {
+		runner := opts.Runners[name]
+		var row StatusRow
+		switch runner.Kind() {
+		case verify.RunnerSSH:
+			if p.Handshake == nil {
+				return StatusRow{}, errors.New("provisioner: Handshake is required")
+			}
+			row = p.statusRow(ctx, name, runner)
+		case verify.RunnerHTTPS:
+			row = StatusRow{Name: name, URL: runner.URL(), State: StateConfigured}
+		default:
+			row = opts.Container(ctx, name)
+			row.Name = name
+		}
+		row.Kind = runner.Kind()
+		marker, label, detail := row.summary()
+		t.SetName(name + " " + marker + " " + label)
 		t.SetDescription(detail)
-		if row.Match != MatchOK {
+		if row.Match != MatchOK && row.State != StateRunning && row.State != StateConfigured {
 			t.SetStatus(clickytask.StatusWarning)
 		}
 		return row, nil
 	}
 }
 
+// summary is the row's marker, match or state, and a one-line detail.
+func (r StatusRow) summary() (marker, label, detail string) {
+	switch {
+	case r.Match == MatchOK:
+		return "✓", r.Match, "gavel " + r.Version
+	case r.Match == MatchVersion:
+		return "⚠", r.Match, "gavel " + r.Version
+	case r.Match == MatchProtocol:
+		return "✗", r.Match, fmt.Sprintf("gavel %s, protocol %d", r.Version, r.Protocol)
+	case r.Match != "":
+		return "✗", r.Match, r.Error
+	case r.State == StateRunning:
+		return "✓", r.State, r.Platform
+	case r.State == StateConfigured:
+		return "✓", r.State, r.URL
+	case r.State == StateError:
+		return "✗", r.State, r.Error
+	}
+	return "⚠", r.State, r.Hint
+}
+
 func (p *Provisioner) statusRow(ctx context.Context, name string, runner verify.RemoteRunner) StatusRow {
-	row := StatusRow{Name: name, URL: runner.URL}
+	row := StatusRow{Name: name, URL: runner.URL()}
 	info, err := p.Handshake(ctx, runner)
 	switch {
 	case errors.Is(err, remote.ErrNotAuthorized):
@@ -117,8 +190,8 @@ func (p *Provisioner) statusRow(ctx context.Context, name string, runner verify.
 	row.Version, row.Commit, row.Built = info.Version, info.Commit, info.Built
 	row.Protocol, row.Platform = info.Protocol, info.OS+"/"+info.Arch
 	switch {
-	case info.Protocol != remote.ProtocolVersion:
-		row.Match, row.Hint = MatchProtocol, fmt.Sprintf("local protocol %d: run gavel remote update %s", remote.ProtocolVersion, name)
+	case info.Protocol != job.ProtocolVersion:
+		row.Match, row.Hint = MatchProtocol, fmt.Sprintf("local protocol %d: run gavel remote update %s", job.ProtocolVersion, name)
 	case info.Version != p.LocalVersion:
 		row.Match, row.Hint = MatchVersion, fmt.Sprintf("local %s: run gavel remote update %s", p.LocalVersion, name)
 	default:

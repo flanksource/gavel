@@ -23,23 +23,24 @@ type sseEvent struct {
 	Data string
 }
 
-// Watch follows the remote test UI at baseURL, authenticating with token,
-// and sends every snapshot it streams. The snapshot channel closes when the
-// stream ends; the error channel then yields one value, nil when the UI
+// Watch follows the remote test UI at baseURL through client, authenticating
+// with token, and sends every snapshot it streams. client reaches the UI: an
+// exec runner's dials through runnerapi.Runner.Dial. The snapshot
+// channel closes when the stream ends; the error channel then yields one value, nil when the UI
 // reported the run done, and closes.
-func Watch(ctx context.Context, baseURL, token string) (<-chan testui.Snapshot, <-chan error) {
+func Watch(ctx context.Context, client *http.Client, baseURL, token string) (<-chan testui.Snapshot, <-chan error) {
 	snapshots := make(chan testui.Snapshot)
 	errs := make(chan error, 1)
 	go func() {
 		defer close(errs)
-		err := watch(ctx, baseURL, token, snapshots)
+		err := watch(ctx, client, baseURL, token, snapshots)
 		close(snapshots)
 		errs <- err
 	}()
 	return snapshots, errs
 }
 
-func watch(ctx context.Context, baseURL, token string, snapshots chan<- testui.Snapshot) error {
+func watch(ctx context.Context, client *http.Client, baseURL, token string, snapshots chan<- testui.Snapshot) error {
 	streamURL := strings.TrimSuffix(baseURL, "/") + TestsStreamPath
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, streamURL, nil)
 	if err != nil {
@@ -49,8 +50,12 @@ func watch(ctx context.Context, baseURL, token string, snapshots chan<- testui.S
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	client := http.Client{CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
+	if client == nil {
+		return fmt.Errorf("watch %s: no HTTP client", streamURL)
+	}
+	noRedirects := *client
+	noRedirects.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := noRedirects.Do(req)
 	if err != nil {
 		return fmt.Errorf("watch %s: %w", streamURL, err)
 	}

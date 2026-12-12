@@ -10,57 +10,20 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/flanksource/commons/text"
-	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/verify"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
-
-// RunOptions is one offloaded job on a named runner.
-type RunOptions struct {
-	Runner verify.RemoteRunner
-	Name   string // runner name, for messages
-	// ClientVersion is this gavel's version, compared with the runner's in the handshake.
-	ClientVersion string
-	// HTTPClient supplies the HTTPS run API transport. Git obtains its own credentials.
-	HTTPClient *http.Client
-	GitRoot    string
-	// Job's SHA is set by the caller; an empty Ref gets a fresh offload ref.
-	// Job.EnvNames is derived from Env.
-	Job Job
-	// Env is the job's environment on the runner (verify.RemoteConfig.ResolveEnv),
-	// sent as the offload push's EnvPushOption.
-	Env map[string]string
-	// Stderr receives the remote run's human-readable log.
-	Stderr io.Writer
-	// GitOutput receives the push output, including job logs carried by HTTPS.
-	// It defaults to Stderr.
-	GitOutput io.Writer
-	// OnPushDone is called after Git's output has been delivered and before
-	// the SSH job starts or the HTTPS result is fetched.
-	OnPushDone func(error)
-	// OnUI is called once the remote UI is bound, with its URL and token.
-	OnUI func(url, token string)
-	// OnResult is called with the downloaded snapshot before the runner is
-	// told to shut down; its error fails the run.
-	OnResult func(snapshot *testui.Snapshot) error
-	// OnPhase is called as each phase of the run starts; a failed run fails
-	// in the last phase reported.
-	OnPhase func(phase Phase)
-}
 
 // Phase is one phase of an offloaded run.
 type Phase struct {
@@ -85,25 +48,6 @@ func (p Phase) String() string {
 	return p.Name + " " + p.Detail
 }
 
-func (o RunOptions) phase(name, detail string) {
-	if o.OnPhase != nil {
-		o.OnPhase(Phase{Name: name, Detail: detail})
-	}
-}
-
-func (o RunOptions) gitOutput() io.Writer {
-	if o.GitOutput != nil {
-		return o.GitOutput
-	}
-	return o.Stderr
-}
-
-func (o RunOptions) finishPush(err error) {
-	if o.OnPushDone != nil {
-		o.OnPushDone(err)
-	}
-}
-
 // runnerEndpoint is a parsed runner URL.
 type runnerEndpoint struct {
 	host, user, repo string
@@ -113,73 +57,34 @@ type runnerEndpoint struct {
 // ErrNotAuthorized is a runner that refused this client's key.
 var ErrNotAuthorized = errors.New("this client's key is not authorized on the runner")
 
-// Run handshakes with the runner, pushes the job's commit, runs it there
-// through `gavel-run` and returns the remote snapshot and exit code. A runner
-// of another protocol fails the run before anything is pushed.
-func Run(ctx context.Context, opts RunOptions) (*testui.Snapshot, int, error) {
-	if opts.Stderr == nil || opts.ClientVersion == "" {
-		return nil, 0, fmt.Errorf("runner %s: RunOptions.Stderr and ClientVersion are required", opts.Name)
-	}
-	if strings.HasPrefix(opts.Runner.URL, "https://") {
-		return runHTTPS(ctx, opts)
-	}
-	endpoint, err := parseEndpoint(opts.Runner)
-	if err != nil {
-		return nil, 0, fmt.Errorf("runner %s: %w", opts.Name, err)
-	}
-	if opts.Job.Ref == "" {
-		id, err := randomHex(12)
-		if err != nil {
-			return nil, 0, err
-		}
-		opts.Job.Ref = OffloadRefPrefix + id
-	}
-	opts.Job.Protocol = ProtocolVersion
-	if opts.Job.EnvNames, err = envNames(opts.Env); err != nil {
-		return nil, 0, fmt.Errorf("runner %s: %w", opts.Name, err)
-	}
-	if err := opts.Job.Validate(); err != nil {
-		return nil, 0, fmt.Errorf("runner %s: %w", opts.Name, err)
-	}
-	opts.phase(PhaseConnect, net.JoinHostPort(endpoint.host, strconv.Itoa(endpoint.port)))
-	client, err := dial(ctx, opts.Runner, endpoint)
-	if err != nil {
-		return nil, 0, fmt.Errorf("runner %s: %w", opts.Name, err)
-	}
-	defer client.Close()
-	stop := context.AfterFunc(ctx, func() { client.Close() })
-	defer stop()
-	if err := checkRunner(client, opts); err != nil {
-		return nil, 0, err
-	}
-	if err := pushOffloadRef(ctx, opts); err != nil {
-		return nil, 0, fmt.Errorf("runner %s: %w", opts.Name, err)
-	}
-	snapshot, exitCode, err := runSession(client, endpoint, opts)
-	if err != nil {
-		return nil, exitCode, fmt.Errorf("runner %s: %w", opts.Name, err)
-	}
-	return snapshot, exitCode, nil
-}
-
 // Handshake asks the runner for its version, protocol and platform. A runner
 // that refuses this client's key fails with ErrNotAuthorized.
 func Handshake(ctx context.Context, runner verify.RemoteRunner) (RunnerInfo, error) {
-	endpoint, err := parseEndpoint(runner)
-	if err != nil {
-		return RunnerInfo{}, err
+	if runner.SSH == nil {
+		return RunnerInfo{}, fmt.Errorf("a %s runner has no gavel version handshake; only ssh runners do", runner.Kind())
 	}
-	client, err := dial(ctx, runner, endpoint)
+	client, err := DialRunner(ctx, *runner.SSH)
 	if err != nil {
 		return RunnerInfo{}, err
 	}
 	defer client.Close()
 	stop := context.AfterFunc(ctx, func() { client.Close() })
 	defer stop()
-	return handshake(client)
+	return ClientHandshake(client)
 }
 
-func handshake(client *ssh.Client) (RunnerInfo, error) {
+// DialRunner opens an SSH connection to an ssh runner with its identity and
+// known hosts; the caller closes it.
+func DialRunner(ctx context.Context, runner verify.SSHRunner) (*ssh.Client, error) {
+	endpoint, err := parseEndpoint(runner)
+	if err != nil {
+		return nil, err
+	}
+	return dial(ctx, runner, endpoint)
+}
+
+// ClientHandshake asks the runner behind client for its RunnerInfo.
+func ClientHandshake(client *ssh.Client) (RunnerInfo, error) {
 	session, err := client.NewSession()
 	if err != nil {
 		return RunnerInfo{}, fmt.Errorf("open %s session: %w", VersionCommand, err)
@@ -202,25 +107,7 @@ func handshake(client *ssh.Client) (RunnerInfo, error) {
 	return info, nil
 }
 
-// checkRunner fails on a runner of another protocol and warns on stderr when
-// only its version differs from this client's.
-func checkRunner(client *ssh.Client, opts RunOptions) error {
-	info, err := handshake(client)
-	if err != nil {
-		return fmt.Errorf("runner %s: %w", opts.Name, err)
-	}
-	opts.phase(PhaseHandshake, info.Version)
-	if info.Protocol != ProtocolVersion {
-		return ProtocolMismatch(opts.Name, info, opts.ClientVersion, ProtocolVersion)
-	}
-	if info.Version != opts.ClientVersion {
-		fmt.Fprintf(opts.Stderr, "warning: runner %s runs gavel %s; this client is %s (both protocol %d) — to match, run: gavel remote update %s\n",
-			opts.Name, info.Version, opts.ClientVersion, ProtocolVersion, opts.Name)
-	}
-	return nil
-}
-
-func parseEndpoint(runner verify.RemoteRunner) (runnerEndpoint, error) {
+func parseEndpoint(runner verify.SSHRunner) (runnerEndpoint, error) {
 	host, port, repo, err := runner.Parse()
 	if err != nil {
 		return runnerEndpoint{}, err
@@ -239,79 +126,34 @@ func parseEndpoint(runner verify.RemoteRunner) (runnerEndpoint, error) {
 	return endpoint, nil
 }
 
-// envNames are the sorted names of env, the job's EnvNames.
-func envNames(env map[string]string) ([]string, error) {
-	if len(env) == 0 {
-		return nil, nil
-	}
-	_, names, err := EncodeEnv(env)
-	return names, err
+// SSHPush is one commit pushed to an ssh runner's repository.
+type SSHPush struct {
+	Runner   verify.SSHRunner
+	GitRoot  string
+	SHA, Ref string
+	Output   io.Writer // git's progress and errors
 }
 
-// pushOffloadRef pushes the job's commit to its offload ref with the system git.
-func pushOffloadRef(ctx context.Context, opts RunOptions) (pushErr error) {
-	opts.phase(PhasePush, "")
-	defer func() { opts.finishPush(pushErr) }()
-	sshCommand, err := gitSSHCommand(opts.Runner)
+// PushSSH force-pushes push.SHA to push.Ref with the system git, with strict
+// host key checking and the runner's identity.
+func PushSSH(ctx context.Context, push SSHPush) error {
+	sshCommand, err := gitSSHCommand(push.Runner)
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "git", "push", "--progress", "--no-verify", "--force", "--", opts.Runner.URL, opts.Job.SHA+":"+opts.Job.Ref)
-	cmd.Dir = opts.GitRoot
-	if cmd.Env, err = pushEnv(os.Environ(), sshCommand, opts.Env); err != nil {
-		return err
-	}
-	cmd.Env = append(cmd.Env, "LC_ALL=C")
-	out := opts.gitOutput()
-	cmd.Stdout, cmd.Stderr = out, out
+	cmd := exec.CommandContext(ctx, "git", "push", "--progress", "--no-verify", "--force", "--", push.Runner.URL, push.SHA+":"+push.Ref)
+	cmd.Dir = push.GitRoot
+	cmd.Env = append(os.Environ(), "GIT_SSH_COMMAND="+sshCommand, "LC_ALL=C")
+	cmd.Stdout, cmd.Stderr = push.Output, push.Output
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("git push %s to %s: %w", opts.Job.SHA, opts.Runner.URL, err)
+		return fmt.Errorf("git push %s to %s: %w", push.SHA, push.Runner.URL, err)
 	}
 	return nil
 }
 
-// pushEnv is the git push's environment. A job environment goes as the
-// push.pushOption config through GIT_CONFIG_* rather than a -o argument, so
-// its values never appear in the process list; it is appended after any
-// GIT_CONFIG_* entries already in environ.
-func pushEnv(environ []string, sshCommand string, env map[string]string) ([]string, error) {
-	return pushEnvOption(append(slices.Clone(environ), "GIT_SSH_COMMAND="+sshCommand), env)
-}
-
-func pushEnvOption(out []string, env map[string]string) ([]string, error) {
-	if len(env) == 0 {
-		return out, nil
-	}
-	option, _, err := EncodeEnv(env)
-	if err != nil {
-		return nil, err
-	}
-	count := 0
-	if raw, ok := lookupEnviron(out, "GIT_CONFIG_COUNT"); ok && raw != "" {
-		if count, err = strconv.Atoi(raw); err != nil || count < 0 {
-			return nil, fmt.Errorf("GIT_CONFIG_COUNT %q: not a count", raw)
-		}
-	}
-	return append(out,
-		fmt.Sprintf("GIT_CONFIG_KEY_%d=push.pushOption", count),
-		fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", count, option),
-		fmt.Sprintf("GIT_CONFIG_COUNT=%d", count+1),
-	), nil
-}
-
-// lookupEnviron is the last value of name in environ, as exec uses it.
-func lookupEnviron(environ []string, name string) (string, bool) {
-	for i := len(environ) - 1; i >= 0; i-- {
-		if value, ok := strings.CutPrefix(environ[i], name+"="); ok {
-			return value, true
-		}
-	}
-	return "", false
-}
-
 // gitSSHCommand is the GIT_SSH_COMMAND for the push, with strict host key
 // checking and the runner's identity and known hosts when set.
-func gitSSHCommand(runner verify.RemoteRunner) (string, error) {
+func gitSSHCommand(runner verify.SSHRunner) (string, error) {
 	parts := []string{"ssh", "-o", "StrictHostKeyChecking=yes"}
 	if runner.KnownHosts != "" {
 		path, err := expandHome(runner.KnownHosts)
@@ -330,8 +172,8 @@ func gitSSHCommand(runner verify.RemoteRunner) (string, error) {
 	return strings.Join(parts, " "), nil
 }
 
-// dial opens the SSH connection the `gavel-run` session runs on.
-func dial(ctx context.Context, runner verify.RemoteRunner, endpoint runnerEndpoint) (*ssh.Client, error) {
+// dial opens the SSH connection the gavel-exec, version and push sessions run on.
+func dial(ctx context.Context, runner verify.SSHRunner, endpoint runnerEndpoint) (*ssh.Client, error) {
 	auth, closeAuth, err := authMethod(runner.Identity)
 	if err != nil {
 		return nil, err
@@ -462,108 +304,13 @@ func hostKeyCallback(knownHostsPath string, endpoint runnerEndpoint) (ssh.HostKe
 	}, nil
 }
 
-// runSession runs `gavel-run <repo>`, sends the job and reads the events.
-// stdin stays open after the job: the shutdown command goes there once the
-// result is in, and closing it (on any early return) stops the remote child.
-func runSession(client *ssh.Client, endpoint runnerEndpoint, opts RunOptions) (*testui.Snapshot, int, error) {
-	session, err := client.NewSession()
-	if err != nil {
-		return nil, 0, fmt.Errorf("open session: %w", err)
-	}
-	defer session.Close()
-	stdin, err := session.StdinPipe()
-	if err != nil {
-		return nil, 0, err
-	}
-	stdout, err := session.StdoutPipe()
-	if err != nil {
-		return nil, 0, err
-	}
-	session.Stderr = opts.Stderr
-	if err := session.Start("gavel-run " + endpoint.repo); err != nil {
-		return nil, 0, fmt.Errorf("start gavel-run: %w", err)
-	}
-	opts.phase(PhaseRunning, "")
-	// A server that refuses the session closes stdin early; its reason is on
-	// stderr and its exit code below, so a send error only adds detail.
-	commands := json.NewEncoder(stdin)
-	sendErr := commands.Encode(opts.Job)
-	uiHost := opts.Runner.UIHost
-	if uiHost == "" {
-		uiHost = endpoint.host
-	}
-	snapshot, eventsErr := readEvents(stdout, eventHandlers{uiHost: uiHost, onUI: opts.OnUI, onPhase: opts.phase, onResult: func(snapshot *testui.Snapshot) error {
-		if opts.OnResult != nil {
-			if err := opts.OnResult(snapshot); err != nil {
-				return err
-			}
-		}
-		opts.phase(PhaseShutdown, "")
-		return commands.Encode(Command{Cmd: CmdShutdown})
-	}})
-	sendErr = errors.Join(sendErr, stdin.Close())
-	exitCode, waitErr := exitStatus(session.Wait())
-	switch {
-	case eventsErr != nil:
-		return nil, exitCode, eventsErr
-	case waitErr != nil:
-		return nil, exitCode, waitErr
-	case snapshot == nil && sendErr != nil:
-		return nil, exitCode, fmt.Errorf("gavel-run exited %d without a result (send job: %w)", exitCode, sendErr)
-	case snapshot == nil:
-		return nil, exitCode, fmt.Errorf("gavel-run exited %d without a result", exitCode)
-	}
-	return snapshot, exitCode, nil
-}
-
-type eventHandlers struct {
-	uiHost   string
-	onUI     func(url, token string)
-	onPhase  func(name, detail string)
-	onResult func(*testui.Snapshot) error
-}
-
-// readEvents decodes the NDJSON events until the session's stdout closes.
-func readEvents(stdout io.Reader, handlers eventHandlers) (*testui.Snapshot, error) {
-	decoder := json.NewDecoder(stdout)
-	var snapshot *testui.Snapshot
-	var remoteErr error
-	for {
-		var event Event
-		if err := decoder.Decode(&event); errors.Is(err, io.EOF) {
-			return snapshot, remoteErr
-		} else if err != nil {
-			return nil, fmt.Errorf("read gavel-run events: %w", err)
-		}
-		switch event.Event {
-		case EventUI:
-			if handlers.onUI != nil {
-				handlers.onUI("http://"+net.JoinHostPort(handlers.uiHost, strconv.Itoa(event.Port)), event.Token)
-			}
-		case EventResult:
-			handlers.onPhase(PhaseResult, text.HumanizeBytes(len(event.Data)))
-			var err error
-			if snapshot, err = DecodeResult(event); err != nil {
-				return nil, err
-			}
-			if err := handlers.onResult(snapshot); err != nil {
-				return nil, fmt.Errorf("handle result: %w", err)
-			}
-		case EventError:
-			remoteErr = errors.New(event.Error)
-		default:
-			return nil, fmt.Errorf("unknown gavel-run event %q", event.Event)
-		}
-	}
-}
-
 func exitStatus(err error) (int, error) {
 	var exitErr *ssh.ExitError
 	if errors.As(err, &exitErr) {
 		return exitErr.ExitStatus(), nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("gavel-run session: %w", err)
+		return 0, fmt.Errorf("ssh session: %w", err)
 	}
 	return 0, nil
 }

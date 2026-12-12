@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/flanksource/gavel/remote/job"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -42,7 +44,7 @@ var _ = Describe("SnapshotCommit", func() {
 		snapshot, err := SnapshotCommit(context.Background(), repo)
 		Expect(err).NotTo(HaveOccurred())
 		head := git("rev-parse", "HEAD")
-		Expect(snapshot).To(Equal(WorkingTreeSnapshot{SHA: head, Base: SourceBase{SHA: head, Main: head}}))
+		Expect(snapshot).To(Equal(WorkingTreeSnapshot{SHA: head, Base: job.SourceBase{SHA: head, Main: head}}))
 	})
 
 	It("carries the reachable main commit separately from a feature branch base", func() {
@@ -54,7 +56,7 @@ var _ = Describe("SnapshotCommit", func() {
 
 		snapshot, err := SnapshotCommit(context.Background(), repo)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(snapshot).To(Equal(WorkingTreeSnapshot{SHA: head, Base: SourceBase{SHA: head, Main: main}}))
+		Expect(snapshot).To(Equal(WorkingTreeSnapshot{SHA: head, Base: job.SourceBase{SHA: head, Main: main}}))
 	})
 
 	It("commits the whole working tree on HEAD without touching the index or working tree", func() {
@@ -71,7 +73,7 @@ var _ = Describe("SnapshotCommit", func() {
 		Expect(err).NotTo(HaveOccurred())
 		sha := snapshot.SHA
 		head := git("rev-parse", "HEAD")
-		Expect(snapshot.Base).To(Equal(SourceBase{SHA: head, Main: head}))
+		Expect(snapshot.Base).To(Equal(job.SourceBase{SHA: head, Main: head}))
 		Expect(git("rev-parse", sha+"^")).To(Equal(head))
 		Expect(strings.Fields(git("ls-tree", "-r", "--name-only", sha))).To(ConsistOf(".gitignore", "modified.txt", "staged.txt", "untracked.txt"))
 		Expect(git("show", sha+":modified.txt")).To(Equal("v2 unstaged"))

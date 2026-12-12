@@ -1,4 +1,4 @@
-package target
+package runner
 
 import (
 	"archive/tar"
@@ -10,6 +10,8 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/flanksource/gavel/remote/runnerapi"
 )
 
 func writeFiles(root string, files map[string]string) {
@@ -45,7 +47,7 @@ var _ = Describe("streams over Exec", func() {
 	var transport Transport
 	BeforeEach(func() {
 		remoteRoot, localRoot = GinkgoT().TempDir(), GinkgoT().TempDir()
-		transport = Transport{Target: "linux", Exec: localExec{}, Root: remoteRoot}
+		transport = Transport{Runner: "linux", Exec: localExec{}, Root: remoteRoot}
 	})
 
 	It("brings the existing down paths and glob matches back as a tar stream", func() {
@@ -82,9 +84,9 @@ var _ = Describe("streams over Exec", func() {
 		}))
 	})
 
-	It("fails to bring anything back without gavel on the target", func() {
+	It("fails to bring anything back without gavel on the runner", func() {
 		Expect(tarDown(context.Background(), transport, SyncDown{RemoteRoot: remoteRoot, LocalRoot: localRoot, Paths: []string{".gavel/"}})).
-			To(MatchError(ContainSubstring("sync down needs gavel on the target")))
+			To(MatchError(ContainSubstring("sync down needs gavel on the runner")))
 	})
 
 	It("copies a file to an absolute remote path with its mode", func() {
@@ -97,6 +99,26 @@ var _ = Describe("streams over Exec", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect([]any{readFiles(remoteRoot, ".gavel/bin/gavel")[".gavel/bin/gavel"], info.Mode().Perm()}).
 			To(Equal([]any{"#!/bin/sh\necho gavel\n", os.FileMode(0o755)}))
+	})
+
+	It("uploads with rsync and sets the final mode at a destination containing spaces", func() {
+		writeFiles(localRoot, map[string]string{"a program": "bytes"})
+		transport.RSH = testRSH("local")
+		remote := filepath.Join(remoteRoot, "program files", "my program")
+		transport.Exec = execFunc(func(ctx context.Context, req runnerapi.ExecRequest) (int, error) {
+			Expect(req.Stdin).To(BeNil())
+			return localExec{}.Exec(ctx, req)
+		})
+
+		Expect(rsyncSyncer{transport}.CopyFile(context.Background(), filepath.Join(localRoot, "a program"), remote, 0o755)).To(Succeed())
+
+		info, err := os.Stat(remote)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o755)))
+		Expect(os.ReadFile(remote)).To(Equal([]byte("bytes")))
+		entries, err := os.ReadDir(filepath.Dir(remote))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(entries).To(HaveLen(1))
 	})
 
 	DescribeTable("refuses a tar entry that leaves the workspace", func(header tar.Header) {
@@ -123,7 +145,9 @@ var _ = Describe("streams over Exec", func() {
 		src := filepath.Join(remoteRoot, "src")
 		writeFiles(src, map[string]string{"stale.txt": "left from an earlier sync"})
 
-		Expect(gitSyncer{transport}.Up(context.Background(), SyncUp{LocalRoot: repo, RemoteRoot: src})).To(Succeed())
+		snapshot, _, err := snapshotWithTree(context.Background(), repo)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gitSyncer{transport}.Up(context.Background(), SyncUp{LocalRoot: repo, RemoteRoot: src, Key: WorkspaceKey{Repo: "acme/app", Name: "main"}, Snapshot: &snapshot})).To(Succeed())
 
 		Expect(readFiles(src, "committed.txt", "untracked.txt", "ignored.txt", "gone.txt", "stale.txt")).To(Equal(map[string]string{
 			"committed.txt": "v2 dirty", "untracked.txt": "new",

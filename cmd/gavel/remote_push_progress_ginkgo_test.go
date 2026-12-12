@@ -7,6 +7,7 @@ import (
 	"github.com/flanksource/clicky"
 	clickytask "github.com/flanksource/clicky/task"
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	. "github.com/onsi/ginkgo/v2"
@@ -26,7 +27,7 @@ var _ = Describe("Remote Git push task", func() {
 		DeferCleanup(func() { parent.Finish(nil) })
 		runContext, cancelRun = context.WithCancel(GinkgoT().Context())
 		DeferCleanup(cancelRun)
-		progress = &jobProgress{group: group.Group, task: parent.Task(), job: &remoteJob{runner: "builder", job: remote.Job{Kind: remote.KindLint, Linters: []string{"yaml"}}}}
+		progress = &jobProgress{group: group.Group, task: parent.Task(), job: &remoteJob{runner: "builder", job: job.Job{Kind: job.KindLint, Linters: []string{"yaml"}}}}
 		DeferCleanup(func() { progress.finishPush(nil) })
 	})
 

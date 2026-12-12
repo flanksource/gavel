@@ -11,7 +11,7 @@ import (
 	clickytask "github.com/flanksource/clicky/task"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/models"
-	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/testrunner"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
@@ -62,7 +62,7 @@ var _ = Describe("--result-fd", func() {
 		Expect(write(writer)).To(Succeed())
 		data, err := io.ReadAll(reader)
 		Expect(err).NotTo(HaveOccurred(), "the pipe is closed once the result is written")
-		snapshot, err := remote.DecodeResult(remote.Event{Event: remote.EventResult, Encoding: remote.EncodingZstd, Data: data})
+		snapshot, err := job.DecodeResult(job.Event{Event: job.EventResult, Encoding: job.EncodingZstd, Data: data})
 		Expect(err).NotTo(HaveOccurred())
 		return snapshot
 	}

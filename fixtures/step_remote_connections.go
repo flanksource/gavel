@@ -25,11 +25,11 @@ import (
 var credentialEnv = []string{"KUBECONFIG", "AWS_SHARED_CREDENTIALS_FILE", "GOOGLE_APPLICATION_CREDENTIALS", "CLOUDSDK_CONFIG"}
 
 // materializeConnections makes the step's runsOn: local connections ready on
-// the target before its worker starts: its fixture connections resolved here
+// the runner before its worker starts: its fixture connections resolved here
 // and sent inline in the request (stdin, never argv), and the credential
-// files of the setup the host prepared copied to the target, with their
+// files of the setup the host prepared copied to the runner, with their
 // variables rewritten in the seed. A runsOn: remote connection is sent as
-// declared, without its runsOn, for the target's gavel to resolve. The
+// declared, without its runsOn, for the runner's gavel to resolve. The
 // returned cleanup removes the copied credentials once the worker exited.
 func (r *remoteStep) materializeConnections(ctx context.Context, request *workerRequest) (func(context.Context) error, error) {
 	if err := r.rejectLocalAzure(); err != nil {
@@ -46,15 +46,15 @@ func (r *remoteStep) materializeConnections(ctx context.Context, request *worker
 
 // rejectLocalAzure fails a remote step under a setup whose Azure connection
 // is prepared on the host: `az login` writes the host's Azure config, which a
-// target cannot use.
+// runner cannot use.
 func (r *remoteStep) rejectLocalAzure() error {
 	if r.step.Opts.Setup == nil || !r.step.Opts.Setup.hostAzure {
 		return nil
 	}
-	return fmt.Errorf("setup connections.azure is logged in on the host, which target %s cannot use: use runsOn: remote", r.target.Name())
+	return fmt.Errorf("setup connections.azure is logged in on the host, which runner %s cannot use: use runsOn: remote", r.runner.Name())
 }
 
-// remoteSetup is the setup the target prepares for the step: the runsOn:
+// remoteSetup is the setup the runner prepares for the step: the runsOn:
 // remote connections of the setup the host prepared (rendered, when it reads
 // params), in the directory the host's setup ran in; nil when it has none.
 func (r *remoteStep) remoteSetup() (*SetupSpec, error) {
@@ -70,15 +70,15 @@ func (r *remoteStep) remoteSetup() (*SetupSpec, error) {
 	}
 	setup := &SetupSpec{Setup: shell.Setup{Connections: prepared.remoteConnections}}
 	if prepared.Cwd != "" {
-		setup.Cwd = r.target.SourceDir()
+		setup.Cwd = r.runner.SourceDir()
 	}
 	return setup, nil
 }
 
-// inlineConnections is set as the target receives it: its runsOn: local
+// inlineConnections is set as the runner receives it: its runsOn: local
 // entries, named and list alike, resolved and hydrated here, each an inline
-// connection the target decodes as is, and its runsOn: remote ones as
-// declared, without their runsOn: on the target they are its own to resolve.
+// connection the runner decodes as is, and its runsOn: remote ones as
+// declared, without their runsOn: on the runner they are its own to resolve.
 func (r *remoteStep) inlineConnections(ctx context.Context, set *ConnectionSet) (*ConnectionSet, error) {
 	if set == nil {
 		return nil, nil
@@ -94,21 +94,21 @@ func (r *remoteStep) inlineConnections(ctx context.Context, set *ConnectionSet) 
 		}
 		inline, err := resolve(name)
 		if err != nil {
-			return nil, fmt.Errorf("connections.%s: resolve on the host for target %s: %w", name, r.target.Name(), err)
+			return nil, fmt.Errorf("connections.%s: resolve on the host for runner %s: %w", name, r.runner.Name(), err)
 		}
 		out.Named[name] = inline
 	}
 	for i, entry := range set.Defaults {
 		resolved, err := inlineDefault(entry, resolve)
 		if err != nil {
-			return nil, fmt.Errorf("connections[%d] %q: resolve on the host for target %s: %w", i, entry.Label(), r.target.Name(), err)
+			return nil, fmt.Errorf("connections[%d] %q: resolve on the host for runner %s: %w", i, entry.Label(), r.runner.Name(), err)
 		}
 		out.Defaults = append(out.Defaults, resolved)
 	}
 	return out, nil
 }
 
-// inlineDefault is a list entry as the target receives it: a runsOn: local
+// inlineDefault is a list entry as the runner receives it: a runsOn: local
 // reference resolved through resolve; an inline one, or a runsOn: remote one,
 // as declared.
 func inlineDefault(entry ConnectionDefault, resolve func(string) (map[string]any, error)) (ConnectionDefault, error) {
@@ -152,7 +152,7 @@ func (r *remoteStep) connectionCatalog(ctx context.Context, set *ConnectionSet) 
 
 // inlineConnection is the connection catalog answers ref with, hydrated, as
 // the inline connection object it is declared as, its name and namespace
-// kept so the target answers the same connection://<namespace>/<name>.
+// kept so the runner answers the same connection://<namespace>/<name>.
 func inlineConnection(catalog dbcontext.Context, ref string) (map[string]any, error) {
 	resolved, err := catalog.ConnectionResolver()(catalog, ref)
 	if err != nil {
@@ -186,19 +186,19 @@ func inlineConnection(catalog dbcontext.Context, ref string) (map[string]any, er
 }
 
 // copyCredentials copies every credential file (or directory) a credentialEnv
-// variable of seed points at on the host to the target, under
+// variable of seed points at on the host to the runner, under
 // <SourceDir>/.gavel/creds/<run>/<variable>/, and points the variable there.
-// A path the host does not hold is left as is: it may be the target's own.
+// A path the host does not hold is left as is: it may be the runner's own.
 func (r *remoteStep) copyCredentials(ctx context.Context, seed *ScopeSeed) (func(context.Context) error, error) {
 	noop := func(context.Context) error { return nil }
 	run, err := credentialsRunID()
 	if err != nil {
 		return nil, err
 	}
-	dir := path.Join(r.target.SourceDir(), ".gavel", "creds", run)
+	dir := path.Join(r.runner.SourceDir(), ".gavel", "creds", run)
 	cleanup := func(ctx context.Context) error {
-		if err := r.target.RemoveAll(ctx, dir); err != nil {
-			return fmt.Errorf("remove credentials %s from target %s: %w", dir, r.target.Name(), err)
+		if err := r.runner.RemoveAll(ctx, dir); err != nil {
+			return fmt.Errorf("remove credentials %s from runner %s: %w", dir, r.runner.Name(), err)
 		}
 		return nil
 	}
@@ -214,10 +214,20 @@ func (r *remoteStep) copyCredentials(ctx context.Context, seed *ScopeSeed) (func
 			return nil, errors.Join(cleanup(ctx), fmt.Errorf("%s (%s): %w", name, local, err))
 		}
 		remote := path.Join(dir, name, filepath.Base(local))
-		if err := r.copyPath(ctx, local, remote); err != nil {
-			return nil, errors.Join(cleanup(ctx), fmt.Errorf("copy %s (%s) to target %s: %w", name, local, r.target.Name(), err))
+		if err := r.copyPath(ctx, local, remote, false); err != nil {
+			return nil, errors.Join(cleanup(ctx), fmt.Errorf("copy %s (%s) to runner %s: %w", name, local, r.runner.Name(), err))
 		}
 		seed.Env[name], copied = remote, true
+	}
+	if r.syncPrivate != "" {
+		private := path.Join(dir, "private")
+		if err := r.copyPath(ctx, r.syncPrivate, private, true); err != nil {
+			return nil, errors.Join(cleanup(context.WithoutCancel(ctx)), fmt.Errorf("sync.private: %w", err))
+		}
+		if seed.Env == nil {
+			seed.Env = map[string]string{}
+		}
+		seed.Env["GAVEL_SYNC_PRIVATE"], copied = private, true
 	}
 	if !copied {
 		return noop, nil
@@ -227,17 +237,26 @@ func (r *remoteStep) copyCredentials(ctx context.Context, seed *ScopeSeed) (func
 
 // copyPath copies the file, or every file under the directory, local to
 // remote with mode 0600.
-func (r *remoteStep) copyPath(ctx context.Context, local, remote string) error {
-	return filepath.WalkDir(local, func(file string, entry fs.DirEntry, err error) error {
+func (r *remoteStep) copyPath(ctx context.Context, local, remote string, private bool) error {
+	copied := false
+	err := filepath.WalkDir(local, func(file string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
+		}
+		if private && (file == local || !entry.Type().IsRegular()) {
+			return fmt.Errorf("expected a directory containing regular files, got %s", file)
 		}
 		rel, err := filepath.Rel(local, file)
 		if err != nil {
 			return err
 		}
-		return r.target.CopyFile(ctx, file, path.Join(remote, filepath.ToSlash(rel)), 0o600)
+		copied = true
+		return r.runner.CopyFile(ctx, file, path.Join(remote, filepath.ToSlash(rel)), 0o600)
 	})
+	if private && err == nil && !copied {
+		return fmt.Errorf("private directory %s contains no files", local)
+	}
+	return err
 }
 
 func credentialsRunID() (string, error) {

@@ -1,4 +1,4 @@
-package target
+package runner
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/flanksource/gavel/remote/targetapi"
+	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/utils"
 )
 
@@ -20,17 +20,17 @@ import (
 const podEnvDir = "/tmp"
 
 // execFunc adapts a function to Execer.
-type execFunc func(ctx context.Context, req targetapi.ExecRequest) (int, error)
+type execFunc func(ctx context.Context, req runnerapi.ExecRequest) (int, error)
 
-func (f execFunc) Exec(ctx context.Context, req targetapi.ExecRequest) (int, error) {
+func (f execFunc) Exec(ctx context.Context, req runnerapi.ExecRequest) (int, error) {
 	return f(ctx, req)
 }
 
 // execWithEnvFile runs req through raw, which takes neither env nor a working
 // directory. req's env is first written over stdin to a 0600 file in envDir
-// on the target, then the sh that runs argv sources and removes it, so no
+// on the runner, then the sh that runs argv sources and removes it, so no
 // value travels in an exec argv.
-func execWithEnvFile(ctx context.Context, raw Execer, req targetapi.ExecRequest, envDir string) (int, error) {
+func execWithEnvFile(ctx context.Context, raw Execer, req runnerapi.ExecRequest, envDir string) (int, error) {
 	envFile := ""
 	if len(req.Env) > 0 {
 		var err error
@@ -48,7 +48,7 @@ func execWithEnvFile(ctx context.Context, raw Execer, req targetapi.ExecRequest,
 }
 
 // writeRemoteEnv writes env as sh exports to a new 0600 file in dir on the
-// target, refusing to follow an existing file there.
+// runner, refusing to follow an existing file there.
 func writeRemoteEnv(ctx context.Context, e Execer, env map[string]string, dir string) (string, error) {
 	script, err := envScript(env)
 	if err != nil {

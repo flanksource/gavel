@@ -57,8 +57,8 @@ var _ = Describe("RemoteConfig.ResolveEnv", func() {
 	})
 
 	It("names the runner or target in its errors", func() {
-		_, err := RemoteConfig{}.ResolveEnv("remote target linux", RemoteEnv{Forward: []string{"MISSING_TOKEN"}}, lookup, environ())
-		Expect(err).To(MatchError("remote target linux env.forward: MISSING_TOKEN is not set in this environment"))
+		_, err := RemoteConfig{}.ResolveEnv("remote runner linux", RemoteEnv{Forward: []string{"MISSING_TOKEN"}}, lookup, environ())
+		Expect(err).To(MatchError("remote runner linux env.forward: MISSING_TOKEN is not set in this environment"))
 	})
 
 	It("appends forwards and merges set values by key across layers", func() {
