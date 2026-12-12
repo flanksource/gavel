@@ -21,11 +21,11 @@ import (
 	"time"
 
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/traces"
-	"github.com/flanksource/gavel/verify"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -103,7 +103,7 @@ var _ = Describe("HTTPS push run serving", func() {
 		base, token, err := announcement.Endpoint()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(base).To(HavePrefix(tls.URL + remote.HTTPRunPrefix))
-		Expect(announcement.Kind).To(Equal(remote.KindTest))
+		Expect(announcement.Kind).To(Equal(job.KindTest))
 		Eventually(func(g Gomega) {
 			response := getHTTPSRun(ctx, tls.Client(), base+"/api/tests", token)
 			defer response.Body.Close()
@@ -318,7 +318,7 @@ func serveHTTPSFixtureChild(kind string) error {
 	if err != nil {
 		return err
 	}
-	listener, err := testui.InheritListener(uiListenerFD)
+	listener, err := testui.InheritListener(job.UIListenerFD)
 	if err != nil {
 		return err
 	}
@@ -349,7 +349,7 @@ func serveHTTPSFixtureChild(kind string) error {
 	if err != nil {
 		return err
 	}
-	result := os.NewFile(resultFD, "result")
+	result := os.NewFile(job.ResultFD, "result")
 	if err := snapshots.EncodeZstd(result, data); err != nil {
 		return err
 	}

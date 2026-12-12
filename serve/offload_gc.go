@@ -213,11 +213,6 @@ func expireOffloadRefs(ctx context.Context, root *os.Root, expired []offloadRef,
 	}
 	for _, ref := range expired {
 		delete(state.Ephemeral, ref.name)
-		if strings.HasPrefix(ref.name, remote.OffloadRefPrefix) {
-			if err := root.Remove(offloadEnvPath(".", ref.name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return fmt.Errorf("remove expired %s environment: %w", ref.name, err)
-			}
-		}
 	}
 	return nil
 }

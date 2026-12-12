@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	gossh "golang.org/x/crypto/ssh"
@@ -40,7 +41,7 @@ var _ = Describe("local runner key authorization", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		other := allowed.runner()
-		other.Identity = rejected.keyPath
+		other.SSH.Identity = rejected.keyPath
 		_, err = remote.Handshake(context.Background(), other)
 		Expect(err).To(MatchError(remote.ErrNotAuthorized))
 		Expect(err.Error()).To(SatisfyAll(ContainSubstring("not authorized"), ContainSubstring("gavel remote add"), ContainSubstring("gavel ssh authorize")))
@@ -50,7 +51,7 @@ var _ = Describe("local runner key authorization", func() {
 		f, late := newRunFixture(), newRunFixture()
 		f.serve(Options{RepoDir: GinkgoT().TempDir()})
 		runner := f.runner()
-		runner.Identity = late.keyPath
+		runner.SSH.Identity = late.keyPath
 		_, err := remote.Handshake(context.Background(), runner)
 		Expect(err).To(MatchError(remote.ErrNotAuthorized))
 
@@ -131,7 +132,7 @@ var _ = Describe("gavel-version handshake", func() {
 		info, err := remote.Handshake(context.Background(), f.runner())
 
 		Expect(err).NotTo(HaveOccurred())
-		Expect(info).To(Equal(remote.RunnerInfo{Version: "v9.9.9", Commit: "abc1234", Built: "2026-12-01T10:00:00Z", Protocol: remote.ProtocolVersion, OS: runtime.GOOS, Arch: runtime.GOARCH}))
+		Expect(info).To(Equal(remote.RunnerInfo{Version: "v9.9.9", Commit: "abc1234", Built: "2026-12-01T10:00:00Z", Protocol: job.ProtocolVersion, OS: runtime.GOOS, Arch: runtime.GOARCH}))
 	})
 
 	It("serves the host key HostPublicKey prints, generating it when missing", func() {

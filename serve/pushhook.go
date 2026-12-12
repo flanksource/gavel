@@ -83,8 +83,7 @@ func hookMain(ctx context.Context, phase string, shim HookShim) (int, error) {
 
 // RunHook runs a push's jobs. Pre-receive refuses invalid gavel.* push
 // options and, with gavel.gate=true, runs the jobs and rejects the push when
-// one fails; post-receive stores offload environments and runs the jobs of an
-// ungated push. It returns the hook's exit code; an error is a failure to run.
+// one fails; post-receive runs the jobs of an ungated push. It returns the hook's exit code; an error is a failure to run.
 func RunHook(ctx context.Context, req HookRequest) (int, error) {
 	if req.Phase != HookPreReceive && req.Phase != HookPostReceive {
 		return 0, fmt.Errorf("hook phase %q: must be %s or %s", req.Phase, HookPreReceive, HookPostReceive)
@@ -104,11 +103,6 @@ func RunHook(ctx context.Context, req HookRequest) (int, error) {
 	}
 	if slices.ContainsFunc(updates, func(u RefUpdate) bool { return strings.HasPrefix(u.Name, remote.HTTPSRunRefPrefix) }) {
 		return runHTTPSOffload(ctx, req, updates, options)
-	}
-	if req.Phase == HookPostReceive {
-		if err := storeOffloadEnvs(req.GitDir, updates, options); err != nil {
-			return 0, err
-		}
 	}
 	updates = slices.DeleteFunc(updates, func(u RefUpdate) bool {
 		return strings.HasPrefix(u.Name, "refs/gavel/") || isZeroOID(u.New)
@@ -180,40 +174,8 @@ func envValue(env []string, name string) string {
 	return ""
 }
 
+// offloadIDPattern is the id an offload ref names after OffloadRefPrefix.
 var offloadIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-
-// storeOffloadEnvs keeps, beside the bare repository, the environment an
-// offload push carried for gavel-run to read (readOffloadEnv). A push without
-// the option leaves no stale environment behind.
-func storeOffloadEnvs(gitDir string, updates []RefUpdate, options []string) error {
-	var env string
-	carried := false
-	for _, option := range options {
-		if value, ok := strings.CutPrefix(option, remote.EnvPushOption); ok {
-			env, carried = value, true
-		}
-	}
-	for _, update := range updates {
-		id, ok := strings.CutPrefix(update.Name, remote.OffloadRefPrefix)
-		if !ok || !offloadIDPattern.MatchString(id) {
-			continue
-		}
-		path := offloadEnvPath(gitDir, update.Name)
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("remove stale %s env: %w", update.Name, err)
-		}
-		if !carried {
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return fmt.Errorf("store %s env: %w", update.Name, err)
-		}
-		if err := os.WriteFile(path, []byte(env), 0o600); err != nil {
-			return fmt.Errorf("store %s env: %w", update.Name, err)
-		}
-	}
-	return nil
-}
 
 func isZeroOID(oid string) bool {
 	return strings.Trim(oid, "0") == ""
