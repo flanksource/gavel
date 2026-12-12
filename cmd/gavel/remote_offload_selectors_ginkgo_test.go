@@ -11,6 +11,7 @@ import (
 	clickytask "github.com/flanksource/clicky/task"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/models"
+	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/testrunner"
 	"github.com/flanksource/gavel/testrunner/parsers"
