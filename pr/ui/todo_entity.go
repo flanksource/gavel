@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/flanksource/gavel/github"
@@ -86,6 +87,7 @@ func registerTodoEntity() error {
 			LifecycleHost:  todoEntityLifecycleHost,
 			LiteralContent: func(ctx context.Context) bool { return entityServer(ctx) != nil },
 			GitHub:         todoEntityGitHub,
+			AdmitRun:       todoEntityAdmitRun,
 		})
 	})
 	return todoEntityErr
@@ -123,6 +125,31 @@ func todoEntityAttachRun(ctx context.Context, req *run.Request) error {
 		return err
 	}
 	return s.attachRemote(ctx, source, req)
+}
+
+// todoEntityAdmitRun refuses, for a hosted organization, the run flags that lift a run's
+// budget or turn limit, or its live-run, fresh-worktree and clean-worktree guards: the
+// organization's runs keep the limits its repository's configuration sets.
+func todoEntityAdmitRun(ctx context.Context, flags bulk.RunFlags) error {
+	if entityServer(ctx) == nil {
+		return nil
+	}
+	var refused []string
+	for _, knob := range []struct {
+		name string
+		set  bool
+	}{
+		{"max-budget", flags.MaxBudget != 0}, {"max-turns", flags.MaxTurns != 0},
+		{"force", flags.Force}, {"reuse-branch", flags.ReuseBranch}, {"dirty", flags.Dirty},
+	} {
+		if knob.set {
+			refused = append(refused, "--"+knob.name)
+		}
+	}
+	if len(refused) > 0 {
+		return fmt.Errorf("a hosted organization's runs can't set %s", strings.Join(refused, ", "))
+	}
+	return nil
 }
 
 // todoEntityLifecycleHost loads a hosted organization's lifecycle from its repository's own

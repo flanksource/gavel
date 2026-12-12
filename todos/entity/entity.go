@@ -96,6 +96,9 @@ type Deps struct {
 	// GitHub, when set, is the account and repository todo, in dir, is pushed to through, repo
 	// naming the repository explicitly. Unset, it is this host's credentials and dir's origin.
 	GitHub func(ctx context.Context, todo *types.TODO, dir, repo string) (github.Options, error)
+	// AdmitRun, when set, refuses run flags ctx's caller may not set, before any run starts:
+	// a hosted organization may not lift a run's budget or its live-run and worktree guards.
+	AdmitRun func(ctx context.Context, flags bulk.RunFlags) error
 }
 
 // literal reports whether ctx's operation takes content text literally.
@@ -441,6 +444,11 @@ func (d Deps) bulkActions() []clicky.EntityBulkAction {
 // startRun completes spec with this invocation's registry, fallback workspace
 // and surface-dependent resolution, and returns the dispatching item function.
 func (d Deps) startRun(ctx context.Context, spec bulk.RunSpec) (bulk.ItemFunc, error) {
+	if d.AdmitRun != nil {
+		if err := d.AdmitRun(ctx, spec.Flags); err != nil {
+			return nil, rejected(err)
+		}
+	}
 	// The batch's workspace is only a fallback for a TODO whose own isn't absolute.
 	dir, err := d.dir(ctx, query.ListOpts{})
 	if err != nil && !errors.Is(err, ErrNoDefaultWorkspace) {
