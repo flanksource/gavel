@@ -94,22 +94,40 @@ var _ = Describe("commit -p --auto-merge", func() {
 		Expect(err).ToNot(HaveOccurred())
 	})
 
-	It("does not enable auto-merge when pushing to an existing matching PR", func() {
-		deps := pushDeps{
+	existingPRDeps := func(autoMerge func(github.Options, *model.CreatePRResult, string) error) pushDeps {
+		return pushDeps{
 			searchPRs: func(github.Options, github.PRSearchOptions) (github.PRSearchResults, *github.RateLimit, error) {
-				return github.PRSearchResults{{Number: 3, Source: "feat/topic", URL: "http://x/3"}}, nil, nil
+				return github.PRSearchResults{{Number: 3, Source: "feat/topic", Target: "main", URL: "http://x/3"}}, nil, nil
 			},
-			rebaseOnto: func(_, _ string) error { return nil },
-			gitPush:    func(_, _ string) error { return nil },
-			enableAutoMerge: func(github.Options, *model.CreatePRResult, string) error {
-				Fail("enableAutoMerge must not be called for an existing PR")
-				return nil
-			},
+			rebaseOnto:      func(_, _ string) error { return nil },
+			gitPush:         func(_, _ string) error { return nil },
+			enableAutoMerge: autoMerge,
 		}
+	}
+
+	It("enables auto-merge on the existing matching PR it pushed to", func() {
+		var got []model.CreatePRResult
+		var gotMethod string
 		result := &Result{Commits: []CommitResult{{Message: "feat: work", Hash: "abc123"}}}
-		err := pushAfterCommitForTest(context.Background(), opts, result, deps)
+		err := pushAfterCommitForTest(context.Background(), opts, result, existingPRDeps(func(_ github.Options, pr *model.CreatePRResult, method string) error {
+			got = append(got, *pr)
+			gotMethod = method
+			return nil
+		}))
 		Expect(err).ToNot(HaveOccurred())
-		Expect(result.PR).To(Equal(&PushedPR{Number: 3, URL: "http://x/3", Branch: "feat/topic"}))
+		Expect(got).To(Equal([]model.CreatePRResult{{Number: 3, URL: "http://x/3", Base: "main"}}))
+		Expect(gotMethod).To(Equal("rebase"))
+		Expect(result.PR).To(Equal(&PushedPR{Number: 3, URL: "http://x/3", Base: "main", Branch: "feat/topic"}))
+	})
+
+	It("fails naming the existing PR when enabling auto-merge fails", func() {
+		result := &Result{Commits: []CommitResult{{Message: "feat: work", Hash: "abc123"}}}
+		err := pushAfterCommitForTest(context.Background(), opts, result, existingPRDeps(func(github.Options, *model.CreatePRResult, string) error {
+			return errors.New("auto merge is not allowed for this repository")
+		}))
+		Expect(err).To(MatchError(ContainSubstring("enable auto-merge on PR #3")))
+		Expect(err).To(MatchError(ContainSubstring("auto merge is not allowed")))
+		Expect(result.PR).To(Equal(&PushedPR{Number: 3, URL: "http://x/3", Base: "main", Branch: "feat/topic"}))
 	})
 
 	It("records the newly opened PR on the result", func() {
