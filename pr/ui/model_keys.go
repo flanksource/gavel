@@ -99,6 +99,32 @@ func (s *Server) handleModelKeyAdd(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(key)
 }
 
+// handleModelKeyCheck asks the provider whether a key works before an admin saves it. The key is
+// neither stored nor logged.
+func (s *Server) handleModelKeyCheck(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := s.modelKeyOrg(w, r, true); !ok {
+		return
+	}
+	var body struct {
+		Kind string `json:"kind"`
+		Key  string `json:"key"`
+	}
+	if !decodeModelKey(w, r, &body) {
+		return
+	}
+	result, err := s.modelKeyChecker.Check(r.Context(), body.Kind, body.Key)
+	switch {
+	case errors.Is(err, modelkeys.ErrCheckUnsupported):
+		writeJSONError(w, http.StatusUnprocessableEntity, err)
+	case errors.Is(err, modelkeys.ErrCheckFailed):
+		writeJSONError(w, http.StatusBadGateway, err)
+	case err != nil:
+		writeModelKeyError(w, err)
+	default:
+		writeJSON(w, result)
+	}
+}
+
 func (s *Server) handleModelKeyEdit(w http.ResponseWriter, r *http.Request) {
 	scope, store, ok := s.modelKeyOrg(w, r, true)
 	if !ok {
