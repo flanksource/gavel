@@ -33,6 +33,11 @@ type SourceSnippet struct {
 	// MoreLines counts the lines past maxSourceLines that Text leaves out.
 	MoreLines int    `json:"more_lines,omitempty"`
 	Error     string `json:"error,omitempty"`
+	// Resolved is Text with its `{{…}}` templates rendered as the step ran
+	// them; empty when Text holds none.
+	Resolved string `json:"resolved,omitempty"`
+	// ResolvedError is why Text could not be rendered; set instead of Resolved.
+	ResolvedError string `json:"resolved_error,omitempty"`
 }
 
 // Valid reports whether the range names a file and a non-empty line span.

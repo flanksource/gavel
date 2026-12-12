@@ -9,6 +9,7 @@ import (
 	"github.com/flanksource/clicky/exec"
 	"github.com/flanksource/clicky/task"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/utils"
 	"github.com/flanksource/gomplate/v4"
 )
 
@@ -49,18 +50,22 @@ type EvaluateOptions struct {
 	CELVars map[string]any
 }
 
+// CommandLine is the line a shell runs as command with args: the argv
+// quoted to paste into a POSIX shell, or a command without args as written.
+func CommandLine(command string, args []string) string {
+	if len(args) == 0 {
+		return command
+	}
+	return utils.ShellJoin(append([]string{command}, args...))
+}
+
 func (e Expectations) Evaluate(fixture FixtureResult, p exec.ExecResult, opts EvaluateOptions) FixtureResult {
 
 	fixture.Stdout = p.Stdout
 	fixture.Stderr = p.Stderr
 	fixture.ExitCode = p.ExitCode
-	// Build full command string
 	if p.Command != "" {
-		if len(p.Args) > 0 {
-			fixture.Command = p.Command + " " + strings.Join(p.Args, " ")
-		} else {
-			fixture.Command = p.Command
-		}
+		fixture.Command = CommandLine(p.Command, p.Args)
 	}
 	// Default exit code expectation to 0 if not specified
 	expectedExitCode := 0

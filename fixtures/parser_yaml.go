@@ -51,6 +51,8 @@ type fixtureDocument struct {
 	Env      map[string]any  `json:"env,omitempty"`
 	Traces   *TraceSpecs     `json:"traces,omitempty"`
 	Params   json.RawMessage `json:"params,omitempty"`
+	// RunsOn is the remote runner of every step that names none (FrontMatter.RunsOn).
+	RunsOn string `json:"runsOn,omitempty"`
 	// Connections is the document's `connections:` (ConnectionSet).
 	Connections *ConnectionSet `json:"connections,omitempty"`
 	// Records is the document's record store and threshold (FrontMatter.Records).
@@ -203,6 +205,7 @@ func addDocumentStep(doc fixtureDocument, parent *FixtureNode, spec *StepSpec, s
 	test.Connections = doc.Connections
 	test.Records = doc.Records
 	test.Setup = doc.Setup
+	test.RunsOn = doc.RunsOn
 	parent.AddChild(&FixtureNode{Name: name, Type: TestNode, Test: test, Origin: origin})
 }
 

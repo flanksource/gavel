@@ -1,12 +1,16 @@
 import {
   CodeBlock,
   createTestRunnerRegistry,
+  Icon,
   StepOutputs,
+  TEST_TOOLS,
+  toolKeyFor,
   verificationAdapters,
   type Test as ClickyTest,
   type TestNodeAdapter,
   type TestNodeAdapterRegistry,
 } from '@flanksource/clicky-ui/data';
+import { UiActivity, UiChartBar, UiFormStep } from '@flanksource/clicky-ui/icons';
 import type { FixtureContext, ProcessTraceNode, Test, TraceResult, TracesStatus } from '../types';
 import { recordStoreReferences } from './copyReferences';
 import { FixtureFileSource, fixtureFileRef } from './FixtureFileSource';
@@ -180,6 +184,38 @@ export function fixtureFileAdapter(scope: { runId?: string } = {}): TestNodeAdap
   };
 }
 
+const fixtureStepIcons = new Map([
+  ['facet', UiChartBar],
+  ['form', UiFormStep],
+  ['telltale', UiActivity],
+]);
+
+function fixtureStepKind(node: ClickyTest): string | undefined {
+  if (node.framework !== 'fixture') return undefined;
+  const kind = (node.detail as { step?: { kind?: unknown } } | undefined)?.step?.kind;
+  return typeof kind === 'string' && kind ? kind : undefined;
+}
+
+function fixtureStepIcon(node: ClickyTest, kind: string) {
+  const tool = toolKeyFor({ framework: kind, detail: node.detail });
+  const mark = tool && Object.hasOwn(TEST_TOOLS, tool) ? TEST_TOOLS[tool] : undefined;
+  const icon = fixtureStepIcons.get(kind) ?? mark?.icon;
+  return icon ? <Icon icon={icon} title={kind} className={mark?.className ?? 'text-muted-foreground'} /> : null;
+}
+
+const fixtureStepAdapter: TestNodeAdapter = {
+  id: 'gavel-fixture-step',
+  match: node => fixtureStepKind(node) !== undefined,
+  renderFrameworkIcon: ({ node }) => {
+    const kind = fixtureStepKind(node);
+    return kind ? fixtureStepIcon(node, kind) : null;
+  },
+  frameworkBadge: ({ node }) => {
+    const kind = fixtureStepKind(node);
+    return kind ? <>{fixtureStepIcon(node, kind)}{kind}</> : null;
+  },
+};
+
 /**
  * Where a node's evidence lives on disk, for clicky's Copy details brief and
  * copied failure: the run's results file (the brief's source, which a cut
@@ -198,9 +234,6 @@ export function nodeActionsAdapter(config: NodeActionsConfig, fileUrl: (path: st
   return {
     id: 'gavel-actions',
     match: node => asGavel(node).framework !== 'task',
-    frameworkBadge: ({ node }) => node.framework === 'fixture'
-      ? (node.detail as { step?: { kind?: string } } | undefined)?.step?.kind
-      : undefined,
     nodeActions: ({ node }) => <NodeActions node={asGavel(node)} config={config} fileUrl={fileUrl} />,
     copy: ({ node }) => ({ items: aiPromptCopyItems(asGavel(node), config) }),
   };
@@ -226,6 +259,7 @@ export function gavelAdapters({ traces, processes, onOpenProcess, actions, scope
   return [
     detailAdapter(),
     fixtureFileAdapter(scope),
+    fixtureStepAdapter,
     nodeActionsAdapter(actions, stepFileUrl(base)),
     recordsAdapter(base),
     transformAdapter(),

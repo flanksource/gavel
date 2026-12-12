@@ -24,6 +24,10 @@ vi.mock('@tanstack/react-query', async importOriginal => ({
   useQueryClient: () => ({}),
 }));
 
+vi.mock('./todoRows', () => ({
+  useWorkspaceTodoList: () => ({ data: { items: mocks.items }, error: null, isFetching: false, isPending: false }),
+}));
+
 vi.mock('../../procStatusQuery', () => ({ useProcStatus: () => ({}) }));
 
 vi.mock('./newTodoSteps', () => ({

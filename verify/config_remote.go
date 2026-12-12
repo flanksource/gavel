@@ -3,16 +3,15 @@ package verify
 import (
 	"fmt"
 	"maps"
-	"net/url"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 )
 
-// RemoteConfig offloads test frameworks and linters to `gavel ssh serve`
-// runners. Runners merge per name across layers (a later layer replaces a
-// runner wholesale); rules accumulate in layer order.
+// RemoteConfig names the runners gavel test/lint offload to (through rules)
+// and fixture steps run on (through runsOn). Runners merge per name across
+// layers (a later layer replaces a runner wholesale); rules accumulate in
+// layer order.
 type RemoteConfig struct {
 	Runners map[string]RemoteRunner `yaml:"runners,omitempty" json:"runners,omitempty"`
 	Rules   []RemoteRule            `yaml:"rules,omitempty" json:"rules,omitempty" merge:"append"`
@@ -20,14 +19,94 @@ type RemoteConfig struct {
 	Env RemoteEnv `yaml:"env,omitempty" json:"env,omitempty"`
 }
 
-// RemoteRunner is one `gavel ssh serve` endpoint.
+// Validate refuses a runner whose name cannot name a container or pod, or
+// whose config gavel cannot reach, start or sync.
+func (c RemoteConfig) Validate() error {
+	for _, name := range slices.Sorted(maps.Keys(c.Runners)) {
+		if err := ValidateRunnerName(name); err != nil {
+			return err
+		}
+		if err := c.Runners[name].Validate(); err != nil {
+			return fmt.Errorf("remote runner %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// Sync modes for RemoteRunnerSync.Mode.
+const (
+	SyncAuto  = "auto"
+	SyncGit   = "git"
+	SyncRsync = "rsync"
+)
+
+// Runner kinds, as RemoteRunner.Kind reports them.
+const (
+	RunnerSSH        = "ssh"
+	RunnerHTTPS      = "https"
+	RunnerDocker     = "docker"
+	RunnerKubernetes = "kubernetes"
+)
+
+// RemoteRunner is one named runner. Exactly one of SSH, HTTPS, Docker or
+// Kubernetes is set. WorkDir and Sync apply to docker and kubernetes runners;
+// ssh runners sync with git only, and https runners run the pushed commit.
 type RemoteRunner struct {
-	URL        string `yaml:"url" json:"url"`                                   // ssh:// or https:// runner repository URL
-	Identity   string `yaml:"identity,omitempty" json:"identity,omitempty"`     // private key path; default ssh-agent
-	KnownHosts string `yaml:"knownHosts,omitempty" json:"knownHosts,omitempty"` // default ~/.ssh/known_hosts
-	UIHost     string `yaml:"uiHost,omitempty" json:"uiHost,omitempty"`         // host for the remote UI URL; default the ssh host
+	SSH        *SSHRunner        `yaml:"ssh,omitempty" json:"ssh,omitempty"`
+	HTTPS      *HTTPSRunner      `yaml:"https,omitempty" json:"https,omitempty"`
+	Docker     *DockerRunner     `yaml:"docker,omitempty" json:"docker,omitempty"`
+	Kubernetes *KubernetesRunner `yaml:"kubernetes,omitempty" json:"kubernetes,omitempty"`
+	// WorkDir is the remote root; the workspace syncs to <workdir>/src.
+	WorkDir string           `yaml:"workdir,omitempty" json:"workdir,omitempty"`
+	Sync    RemoteRunnerSync `yaml:"sync,omitempty" json:"sync,omitempty"`
 	// Env is this runner's environment, added to remote.env.
 	Env RemoteEnv `yaml:"env,omitempty" json:"env,omitempty"`
+}
+
+// SSHRunner is a host running the `gavel ssh serve` service.
+type SSHRunner struct {
+	URL        string `yaml:"url" json:"url"`                                   // ssh://host[:port][/<repo> or /<owner>/<repo>, used without a git origin]
+	Identity   string `yaml:"identity,omitempty" json:"identity,omitempty"`     // private key path; default ssh-agent
+	KnownHosts string `yaml:"knownHosts,omitempty" json:"knownHosts,omitempty"` // default ~/.ssh/known_hosts
+}
+
+// HTTPSRunner is a gavel endpoint reached by git push over https; the push
+// itself is the run, so it takes gavel test/lint offload only.
+type HTTPSRunner struct {
+	URL string `yaml:"url" json:"url"` // https://host/<repo path>
+}
+
+// DockerRunner runs the runner as a docker or podman container.
+type DockerRunner struct {
+	Image   string   `yaml:"image" json:"image"`
+	Binary  string   `yaml:"binary,omitempty" json:"binary,omitempty"` // docker (default) or podman
+	Network string   `yaml:"network,omitempty" json:"network,omitempty"`
+	Volumes []string `yaml:"volumes,omitempty" json:"volumes,omitempty"`
+}
+
+// KubernetesRunner runs the runner as a bare pod.
+type KubernetesRunner struct {
+	// Connection is a connection:// ref to a kubernetes connection; empty uses
+	// the local kubeconfig.
+	Connection string `yaml:"connection,omitempty" json:"connection,omitempty"`
+	// Context is a context of the local kubeconfig; empty is its current
+	// context. It cannot be set together with Connection.
+	Context        string `yaml:"context,omitempty" json:"context,omitempty"`
+	Namespace      string `yaml:"namespace,omitempty" json:"namespace,omitempty"`
+	Image          string `yaml:"image" json:"image"`
+	ServiceAccount string `yaml:"serviceAccount,omitempty" json:"serviceAccount,omitempty"`
+	// Resources are the pod's requests and limits; an unset value takes its
+	// default (EffectiveResources).
+	Resources    KubernetesResources `yaml:"resources,omitempty" json:"resources,omitempty"`
+	NodeSelector map[string]string   `yaml:"nodeSelector,omitempty" json:"nodeSelector,omitempty"`
+}
+
+// RemoteRunnerSync chooses how the workspace reaches the runner and which
+// paths come back after each step.
+type RemoteRunnerSync struct {
+	Mode    string   `yaml:"mode,omitempty" json:"mode,omitempty"`       // auto (default), git or rsync
+	Exclude []string `yaml:"exclude,omitempty" json:"exclude,omitempty"` // rsync only, on top of .gitignore
+	Down    []string `yaml:"down,omitempty" json:"down,omitempty"`       // default [.gavel/]
 }
 
 // RemoteEnv is the environment an offloaded job runs with. It travels to the
@@ -42,31 +121,28 @@ type RemoteEnv struct {
 	Set map[string]string `yaml:"set,omitempty" json:"set,omitempty"`
 }
 
-// ResolveEnv is the environment runner's jobs get: remote.env and the runner's
-// env, the runner's set values winning. lookup and environ read the client's
-// environment (os.LookupEnv and os.Environ).
-func (c RemoteConfig) ResolveEnv(runner string, lookup func(string) (string, bool), environ []string) (map[string]string, error) {
-	config, ok := c.Runners[runner]
-	if !ok {
-		return nil, fmt.Errorf("remote runner %q is not configured", runner)
-	}
+// ResolveEnv is the environment a runner's jobs or a target's steps get:
+// remote.env and own, own's set values winning. scope names the runner or
+// target in errors ("remote runner builder"). lookup and environ read the
+// client's environment (os.LookupEnv and os.Environ).
+func (c RemoteConfig) ResolveEnv(scope string, own RemoteEnv, lookup func(string) (string, bool), environ []string) (map[string]string, error) {
 	env := map[string]string{}
-	for _, pattern := range append(slices.Clone(c.Env.Forward), config.Env.Forward...) {
+	for _, pattern := range append(slices.Clone(c.Env.Forward), own.Forward...) {
 		if err := forwardEnv(env, pattern, lookup, environ); err != nil {
-			return nil, fmt.Errorf("remote runner %s env.forward: %w", runner, err)
+			return nil, fmt.Errorf("%s env.forward: %w", scope, err)
 		}
 	}
 	set := maps.Clone(c.Env.Set)
 	if set == nil {
 		set = map[string]string{}
 	}
-	maps.Copy(set, config.Env.Set)
+	maps.Copy(set, own.Set)
 	for name, value := range set {
 		if err := ValidateRemoteEnvName(name); err != nil {
-			return nil, fmt.Errorf("remote runner %s env.set: %w", runner, err)
+			return nil, fmt.Errorf("%s env.set: %w", scope, err)
 		}
 		if _, forwarded := env[name]; forwarded {
-			return nil, fmt.Errorf("remote runner %s: %s is both forwarded and set; keep it in one of env.forward or env.set", runner, name)
+			return nil, fmt.Errorf("%s: %s is both forwarded and set; keep it in one of env.forward or env.set", scope, name)
 		}
 		env[name] = value
 	}
@@ -133,33 +209,4 @@ type RemoteRule struct {
 	Linters    []string `yaml:"linters,omitempty" json:"linters,omitempty"`
 	Paths      []string `yaml:"paths,omitempty" json:"paths,omitempty"`
 	When       string   `yaml:"when,omitempty" json:"when,omitempty"`
-}
-
-const defaultSSHPort = 22
-
-// Parse splits the runner URL (ssh://host[:port]/<repo> or
-// ssh://host[:port]/<owner>/<repo>) into its host, port and repository path.
-func (r RemoteRunner) Parse() (host string, port int, repoPath string, err error) {
-	u, err := url.Parse(r.URL)
-	if err != nil {
-		return "", 0, "", fmt.Errorf("remote runner url %q: %w", r.URL, err)
-	}
-	if u.Scheme != "ssh" {
-		return "", 0, "", fmt.Errorf("remote runner url %q: scheme must be ssh, got %q", r.URL, u.Scheme)
-	}
-	if u.Hostname() == "" {
-		return "", 0, "", fmt.Errorf("remote runner url %q: missing host", r.URL)
-	}
-	port = defaultSSHPort
-	if raw := u.Port(); raw != "" {
-		if port, err = strconv.Atoi(raw); err != nil || port < 1 || port > 65535 {
-			return "", 0, "", fmt.Errorf("remote runner url %q: invalid port %q", r.URL, raw)
-		}
-	}
-	repoPath = strings.Trim(u.Path, "/")
-	segments := strings.Split(repoPath, "/")
-	if repoPath == "" || len(segments) > 2 || strings.Contains(repoPath, "//") {
-		return "", 0, "", fmt.Errorf("remote runner url %q: repository path must be <repo> or <owner>/<repo>", r.URL)
-	}
-	return u.Hostname(), port, repoPath, nil
 }

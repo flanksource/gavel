@@ -135,6 +135,7 @@ func newGavelMCPCommand() *cobra.Command {
 		IgnoreParams("pr create", "base").
 		IgnoreParams("pr list", gavelMCPPRListIgnoredParams()...).
 		IgnoreParams("pr status", gavelMCPPRStatusIgnoredParams()...).
+		IgnoreParams("pr logs", gavelMCPFormatIgnoredParams()...).
 		IgnoreParams("repomap get", "args").
 		IgnoreParams("repomap view", "args").
 		WithFormat(formatters.FormatOptions{Markdown: true, NoColor: true}).
@@ -256,8 +257,8 @@ func gavelMCPFormatIgnoredParams() []string {
 }
 
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == fixtures.WorkerCommand {
-		wio, err := fixtures.WorkerProcessIO()
+	if len(os.Args) >= 2 && len(os.Args) <= 3 && os.Args[1] == fixtures.WorkerCommand {
+		wio, err := fixtureWorkerIO(os.Args[2:])
 		if err == nil {
 			err = fixtures.RunWorker(wio)
 		}
@@ -273,6 +274,28 @@ func main() {
 	code := execute()
 	shutdown.Shutdown()
 	os.Exit(code)
+}
+
+// fixtureWorkerIO is the protocol of the hidden fixture worker command: fds 3
+// and 4 by default, stdio with --stdio (a worker on a remote runner). The
+// local worker resolves its steps' runsOn targets itself, as the run that
+// started it would have.
+func fixtureWorkerIO(args []string) (wio fixtures.WorkerIO, err error) {
+	switch {
+	case len(args) == 0:
+		if wio, err = fixtures.WorkerProcessIO(); err != nil {
+			return wio, err
+		}
+		resolver, err := newRunnerResolver(".")
+		if err != nil {
+			return wio, fmt.Errorf("remote runners: %w", err)
+		}
+		wio.Runners = resolver
+		return wio, nil
+	case len(args) == 1 && args[0] == fixtures.WorkerStdioFlag:
+		return fixtures.WorkerStdIO()
+	}
+	return fixtures.WorkerIO{}, fmt.Errorf("%s: unknown arguments %q; want none or %s", fixtures.WorkerCommand, args, fixtures.WorkerStdioFlag)
 }
 
 func execute() int {

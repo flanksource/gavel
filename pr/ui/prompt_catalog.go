@@ -4,11 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
+	promptlib "github.com/flanksource/captain/pkg/ai/prompt"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/gavel/prompts"
 	promptregistry "github.com/flanksource/gavel/prompts/registry"
@@ -32,6 +33,7 @@ type promptCatalogEntry struct {
 	Version         string                         `json:"version,omitempty"`
 	Body            string                         `json:"body,omitempty"`
 	Variables       []string                       `json:"variables,omitempty"`
+	InputSchema     json.RawMessage                `json:"inputSchema,omitempty"`
 	ParseError      string                         `json:"parseError,omitempty"`
 	Effective       promptCatalogRuntime           `json:"effective"`
 	Provenance      map[string]string              `json:"provenance,omitempty"`
@@ -116,7 +118,9 @@ func registeredPromptEntry(scope promptCatalogScope, desc prompts.Prompt) prompt
 		}
 	}
 	entry.Version = promptSourceVersion(entry.Raw)
-	entry.Variables = templateVariables(item.Body)
+	if entry.InputSchema, entry.Variables, err = promptInputs(item.Raw); err != nil {
+		entry.ParseError = err.Error()
+	}
 	entry.Spec, entry.FieldProvenance = item.Effective, item.Provenance
 	entry.Provenance = catalogProvenance(entry.Layers, item)
 	entry.Effective = catalogRuntime(item.Effective.Model, catalogModelSource(item.Provenance["/model"].Source))
@@ -217,39 +221,48 @@ func catalogModelSource(source api.FieldSource) string {
 	}
 }
 
-var (
-	handlebarsToken   = regexp.MustCompile(`\{\{\{?\s*([#^/]?)\s*([A-Za-z_][\w.]*)(?:\s+([A-Za-z_][\w.]*))?`)
-	handlebarsHelpers = map[string]bool{
-		"if": true, "each": true, "unless": true, "with": true, "else": true, "this": true,
-		"role": true, "history": true, "media": true, "section": true, "json": true, "lookup": true, "log": true,
+// promptInputs is what a prompt asks its caller for: its authored input JSON
+// Schema when it declares one, whose properties (in declared order) are then
+// its variables, otherwise the variables its template references.
+func promptInputs(source string) (json.RawMessage, []string, error) {
+	schema, err := promptregistry.InputSchema(source)
+	if err != nil {
+		return nil, nil, err
 	}
-)
+	if schema != nil {
+		names, err := promptregistry.InputProperties(schema)
+		return schema, names, err
+	}
+	names, err := templateVariables(source)
+	return nil, names, err
+}
 
-// templateVariables lists the top-level Handlebars variables a body references
-// (`{{diff}}`, `{{{body}}}`, `{{#if linters}}`, `{{#each commits}}`), so the
-// table can say what data a prompt consumes without rendering it.
-func templateVariables(body string) []string {
+// templateVariables lists the top-level Handlebars variables a prompt's
+// frontmatter and body reference (`{{diff}}`, `{{shq worktree}}`,
+// `{{#equal land "auto"}}`), so the table can say what data a prompt consumes
+// without rendering it. Captain's parser tells a helper call from a variable
+// by its arguments, so `shq`, `equal` and the rest never count as variables.
+func templateVariables(source string) ([]string, error) {
+	doc, err := promptlib.Parse(source)
+	if err != nil {
+		return nil, err
+	}
 	seen := map[string]bool{}
-	for _, match := range handlebarsToken.FindAllStringSubmatch(body, -1) {
-		if match[1] == "/" {
-			continue
+	for _, text := range []string{doc.RawFrontmatter, doc.Body} {
+		names, err := promptlib.Load(text).InputVariables()
+		if err != nil {
+			return nil, fmt.Errorf("template variables: %w", err)
 		}
-		name := match[2]
-		if handlebarsHelpers[name] {
-			name = match[3]
+		for _, name := range names {
+			seen[name] = true
 		}
-		name, _, _ = strings.Cut(name, ".")
-		if name == "" || handlebarsHelpers[name] {
-			continue
-		}
-		seen[name] = true
 	}
 	names := make([]string, 0, len(seen))
 	for name := range seen {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	return names
+	return names, nil
 }
 
 func promptSourceVersion(raw string) string {

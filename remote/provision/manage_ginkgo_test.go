@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/service"
 	"github.com/flanksource/gavel/verify"
 	. "github.com/onsi/ginkgo/v2"
@@ -14,7 +15,7 @@ import (
 )
 
 var _ = Describe("Update", func() {
-	runner := verify.RemoteRunner{URL: "ssh://me@builder.lan:2222/acme/app"}
+	runner := verify.RemoteRunner{SSH: &verify.SSHRunner{URL: "ssh://me@builder.lan:2222/acme/app"}}
 	ssh22 := func(command string) []string {
 		return []string{"ssh", "-o", "BatchMode=yes", "-p", "22", "me@builder.lan", command}
 	}
@@ -28,7 +29,7 @@ var _ = Describe("Update", func() {
 	}
 
 	It("probes on the bootstrap ssh port, rebuilds, swaps, reinstalls with --restart and handshakes, skipping authorize and host-key", func() {
-		f := newFixture("Darwin\narm64\n/Users/me\nyes\nno\nyes\nno\n")
+		f := newFixture("Darwin\narm64\n/Users/me\nyes\nno\nyes\nno\nyes\nyes\n")
 		f.handshaker.sequence = []remote.RunnerInfo{{Version: "v1.2.2", Commit: "aaa1111"}}
 		result, err := update(f, "")
 		Expect(err).NotTo(HaveOccurred())
@@ -61,8 +62,8 @@ var _ = Describe("Update", func() {
 			[]any{3, (*remote.RunnerInfo)(nil), "connect builder.lan:2222: connection refused", "v1.2.3"}))
 	})
 
-	older := remote.RunnerInfo{Version: "v1.2.2", Commit: "aaa1111", Built: "2026-11-01T10:00:00Z", Protocol: remote.ProtocolVersion, OS: "linux", Arch: "amd64"}
-	newer := remote.RunnerInfo{Version: "v1.2.3", Commit: "bbb2222", Built: "2026-12-01T10:00:00Z", Protocol: remote.ProtocolVersion, OS: "linux", Arch: "amd64"}
+	older := remote.RunnerInfo{Version: "v1.2.2", Commit: "aaa1111", Built: "2026-11-01T10:00:00Z", Protocol: job.ProtocolVersion, OS: "linux", Arch: "amd64"}
+	newer := remote.RunnerInfo{Version: "v1.2.3", Commit: "bbb2222", Built: "2026-12-01T10:00:00Z", Protocol: job.ProtocolVersion, OS: "linux", Arch: "amd64"}
 	DescribeTable("compares the binary with the runner's, and the runner's build before and after",
 		func(explicitBinary bool, runnerHash string, sequence []remote.RunnerInfo, wantBinary StepState, wantErr string) {
 			f := newFixture(linuxSudoProbe)

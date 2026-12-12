@@ -12,11 +12,13 @@ import (
 	testui "github.com/flanksource/gavel/testrunner/ui"
 )
 
-// fixtureRerun is what rerunning a fixture from a step resumes: the fixture
-// run's Resume, and the earlier params form's answered values.
+// fixtureRerun is what a rerun carries over from the run before it: the
+// forms that run answered, to ask again prefilled, and when it resumes from a
+// step, the fixture run's Resume and the earlier params form's answered values.
 type fixtureRerun struct {
-	Resume *fixtures.Resume
-	Params map[string]any
+	Resume  *fixtures.Resume
+	Params  map[string]any
+	Prefill map[string]fixtures.FormPrefill
 }
 
 // fixtureStepDetail is the part of a fixture step test's Detail
@@ -68,21 +70,64 @@ func resumeFixture(tests []parsers.Test, req fixtureResumeRequest) (fixtureRerun
 	return rerun, walk(tests)
 }
 
-// reuse records what test, a step of the resumed fixture, left behind.
-func (f *fixtureRerun) reuse(test parsers.Test) (bool, error) {
+func readFixtureStepDetail(test parsers.Test) (fixtureStepDetail, error) {
 	var detail fixtureStepDetail
 	raw, err := json.Marshal(test.Detail)
 	if err == nil {
 		err = json.Unmarshal(raw, &detail)
 	}
 	if err != nil {
-		return false, fmt.Errorf("read fixture step %q of %s: %w", test.Name, test.File, err)
+		return detail, fmt.Errorf("read fixture step %q of %s: %w", test.Name, test.File, err)
+	}
+	return detail, nil
+}
+
+// answered reports whether the step's form ended with values to carry over:
+// answered in the form, or satisfied by supplied params.
+func (d fixtureStepDetail) answered() bool {
+	return d.Form != nil && (d.Form.State == form.FormAnswered || d.Form.State == form.FormSupplied)
+}
+
+// formPrefill is every form tests, the run before a rerun, answered: by
+// absolute fixture file, then step id.
+func formPrefill(tests []parsers.Test, workDir string) (map[string]fixtures.FormPrefill, error) {
+	prefill := map[string]fixtures.FormPrefill{}
+	var walk func([]parsers.Test) error
+	walk = func(nodes []parsers.Test) error {
+		for _, test := range nodes {
+			if test.Framework == parsers.Fixture && test.Detail != nil {
+				detail, err := readFixtureStepDetail(test)
+				if err != nil {
+					return err
+				}
+				if detail.Step.ID != "" && detail.answered() {
+					file := absoluteFixtureFile(test.File, workDir)
+					if prefill[file] == nil {
+						prefill[file] = fixtures.FormPrefill{}
+					}
+					prefill[file][detail.Step.ID] = detail.Form.Values
+				}
+			}
+			if err := walk(test.Children); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return prefill, walk(tests)
+}
+
+// reuse records what test, a step of the resumed fixture, left behind.
+func (f *fixtureRerun) reuse(test parsers.Test) (bool, error) {
+	detail, err := readFixtureStepDetail(test)
+	if err != nil {
+		return false, err
 	}
 	switch detail.Step.ID {
 	case "":
 		return false, nil
 	case fixtures.ParamsStepID:
-		if detail.Form != nil && (detail.Form.State == form.FormAnswered || detail.Form.State == form.FormSupplied) {
+		if detail.answered() {
 			f.Params = detail.Form.Values
 		}
 	default:
@@ -105,18 +150,23 @@ func absoluteFixtureFile(file, workDir string) string {
 	return filepath.Clean(file)
 }
 
-// resumeFixtureRerun builds the fixture resume a UI rerun request asks for from
-// tests, the current run; a request that resumes nothing gives the zero
-// fixtureRerun. A step the file does not have is refused
+// resumeFixtureRerun builds what a UI rerun request carries over from tests,
+// the current run: the forms it answered, and the fixture resume a request
+// that resumes from a step asks for. A step the file does not have is refused
 // (testui.BadRerunRequest) before anything runs.
 func resumeFixtureRerun(tests []parsers.Test, req testui.RerunRequest, workDir string) (fixtureRerun, error) {
+	prefill, err := formPrefill(tests, workDir)
+	if err != nil {
+		return fixtureRerun{}, err
+	}
 	if req.FromStep == "" {
-		return fixtureRerun{}, nil
+		return fixtureRerun{Prefill: prefill}, nil
 	}
 	rerun, err := resumeFixture(tests, fixtureResumeRequest{File: req.Fixture, FromStep: req.FromStep, WorkDir: workDir})
 	if err != nil {
 		return fixtureRerun{}, err
 	}
+	rerun.Prefill = prefill
 	runner, err := fixtures.NewRunner(fixtures.RunnerOptions{Paths: []string{absoluteFixtureFile(req.Fixture, workDir)}, WorkDir: workDir, Resume: rerun.Resume})
 	if err != nil {
 		return fixtureRerun{}, err

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/testrunner/bench"
@@ -15,6 +16,22 @@ import (
 // carry the exit code here rather than at the top level.
 type ResultFileMetadata struct {
 	ExitCode *int `json:"exit_code,omitempty"`
+	// Started and Ended bound the run that wrote the snapshot; zero in a
+	// bare array or crash stub, which carry no metadata.
+	Started time.Time `json:"started,omitempty"`
+	Ended   time.Time `json:"ended,omitempty"`
+}
+
+// FinishedAt is when the run that wrote the file ended, or started when it
+// recorded no end; zero when the file carries no run times.
+func (r ResultFile) FinishedAt() time.Time {
+	if r.Metadata == nil {
+		return time.Time{}
+	}
+	if !r.Metadata.Ended.IsZero() {
+		return r.Metadata.Ended
+	}
+	return r.Metadata.Started
 }
 
 // ResultFile is the wire format of a gavel result JSON file. It is the single

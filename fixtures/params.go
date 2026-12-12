@@ -3,6 +3,8 @@ package fixtures
 import (
 	"encoding/json"
 	"fmt"
+
+	"github.com/flanksource/gavel/remote/runnerapi"
 )
 
 // ParamsStepID is the id of the form step a fixture's `params:` lowers to.
@@ -13,6 +15,10 @@ const ParamsStepID = "params"
 // FormKind is the kind name of the JSON-schema form step `params:` lowers to.
 const FormKind = "form"
 
+// FormPrefill is the values form steps start from, by step id: what a previous
+// run answered them with, so a rerun asks them prefilled rather than blank.
+type FormPrefill map[string]map[string]any
+
 // ParamsStep is the synthetic first step a fixture's `params:` JSON Schema
 // lowers to: a form titled after the fixture.
 func ParamsStep(title string, schema json.RawMessage) (StepSpec, error) {
@@ -20,7 +26,8 @@ func ParamsStep(title string, schema json.RawMessage) (StepSpec, error) {
 	if err != nil {
 		return StepSpec{}, fmt.Errorf("params: encode form config: %w", err)
 	}
-	return StepSpec{ID: ParamsStepID, Name: ParamsStepID, Kind: FormKind, Config: config}, nil
+	// The run's parameters are asked on the host, whatever the file runs on.
+	return StepSpec{ID: ParamsStepID, Name: ParamsStepID, Kind: FormKind, Config: config, RunsOn: runnerapi.Local}, nil
 }
 
 // lowerMarkdownParams prepends the `params:` form step to a markdown file's

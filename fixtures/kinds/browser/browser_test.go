@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 
 	"github.com/flanksource/gavel/fixtures"
 	. "github.com/onsi/ginkgo/v2"
@@ -109,6 +111,29 @@ var _ = Describe("browser kind", func() {
 			`document.cookie + "|" + localStorage.getItem("gavel_token")`)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(values).To(Equal("gavel_session=cookie-from-state|storage-from-state"))
+	})
+
+	It("is not ready until Chrome lists a page target, so a new tab can open", func() {
+		const ws = "ws://127.0.0.1/devtools/browser/probe"
+		var targets atomic.Value
+		targets.Store(`[{"type": "service_worker", "url": "chrome-extension://worker/thunk.js"}]`)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/json/version":
+				_, _ = w.Write([]byte(`{"Browser": "Chrome/147", "webSocketDebuggerUrl": "` + ws + `"}`))
+			case "/json/list":
+				_, _ = w.Write([]byte(targets.Load().(string)))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		DeferCleanup(server.Close)
+
+		_, err := probeReady(context.Background(), server.URL)
+		Expect(err).To(MatchError(ContainSubstring("no page target")))
+
+		targets.Store(`[{"type": "page", "url": "about:blank"}]`)
+		Expect(probeReady(context.Background(), server.URL)).To(Equal(cdpVersion{Browser: "Chrome/147", WebSocketDebuggerURL: ws}))
 	})
 
 	It("fails fast when an explicit binary does not exist", func() {

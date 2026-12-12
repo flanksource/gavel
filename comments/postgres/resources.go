@@ -58,20 +58,18 @@ func (s *Store) Page(ctx context.Context, p comments.Principal, f comments.Filte
 		if err := q.Select("c.payload").Order("c.id").Limit(f.Limit).Offset(f.Offset).Find(&rows).Error; err != nil {
 			return err
 		}
-		ids := make([]string, 0, len(rows))
-		for _, row := range rows {
-			var c comments.Comment
-			if err := json.Unmarshal(row.Payload, &c); err != nil {
-				return err
-			}
-			c, err := get(ctx, tx, p.TenantID, c.ID, false)
-			if err != nil {
-				return err
-			}
-			page.Items = append(page.Items, c)
+		items, err := decodeThreads(rows)
+		if err != nil {
+			return err
+		}
+		if err = withReplies(ctx, tx, p.TenantID, items); err != nil {
+			return err
+		}
+		ids := make([]string, 0, len(items))
+		for _, c := range items {
 			ids = append(ids, c.ID)
 		}
-		var err error
+		page.Items = append(page.Items, items...)
 		page.Read, err = (&Store{db: tx}).ReadMarkers(ctx, p, ids)
 		return err
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})

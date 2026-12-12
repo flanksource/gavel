@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 
@@ -63,7 +62,7 @@ func defaultPushDeps(ctx context.Context, opts Options) pushDeps {
 		createPR:      github.CreatePR,
 		isAncestor:    gitIsAncestor,
 		gitPush: func(workDir, refspec string) error {
-			return runGitPush(remoteRef{WorkDir: workDir, Remote: opts.target.remoteName(), Ref: refspec})
+			return runGitPush(ctx, remoteRef{WorkDir: workDir, Remote: opts.target.remoteName(), Ref: refspec, ForceWithLease: opts.ForceWithLease})
 		},
 		rebaseOnto: func(workDir, branch string) error {
 			return rebaseOnto(ctx, remoteRef{WorkDir: workDir, Remote: opts.target.remoteName(), Ref: branch})
@@ -75,7 +74,16 @@ func defaultPushDeps(ctx context.Context, opts Options) pushDeps {
 			return confirmProtectedBranchPush(ctx, branch)
 		},
 		enableAutoMerge: func(opts github.Options, pr *model.CreatePRResult, method string) error {
-			return github.EnableAutoMerge(opts, github.MergeOptions{NodeID: pr.NodeID, Method: method})
+			nodeID := pr.NodeID
+			if nodeID == "" {
+				// An existing PR comes from search results, which carry no node ID.
+				info, err := github.FetchPR(opts, pr.Number)
+				if err != nil {
+					return fmt.Errorf("resolve node ID of PR #%d: %w", pr.Number, err)
+				}
+				nodeID = info.NodeID
+			}
+			return github.EnableAutoMerge(opts, github.MergeOptions{NodeID: nodeID, Method: method})
 		},
 	}
 }
@@ -229,16 +237,12 @@ func pushWithDeps(ctx context.Context, opts Options, result *Result, deps pushDe
 		}
 	}
 
-	if opts.AutoMerge && target.kind != pushTargetNewPR {
-		logger.Warnf("--auto-merge only applies to newly opened PRs; pushing to an existing PR, auto-merge not changed")
-	}
-
 	var pushed *PushedPR
 	switch target.kind {
 	case pushTargetBranchMatch:
-		pushed, err = executeExistingPRPush(opts, deps, target.pr, "branch-match")
+		pushed, err = executeExistingPRPush(opts, ghOpts, deps, target.pr, "branch-match")
 	case pushTargetAncestorPR:
-		pushed, err = executeExistingPRPush(opts, deps, target.pr, "ancestor-match")
+		pushed, err = executeExistingPRPush(opts, ghOpts, deps, target.pr, "ancestor-match")
 	case pushTargetNewPR:
 		pushed, err = executeNewPRPush(ctx, opts, ghOpts, deps, branch, prSeed)
 	}
@@ -301,17 +305,31 @@ func findAncestorPRs(opts Options, prs github.PRSearchResults, isAncestor func(s
 	return out
 }
 
-func executeExistingPRPush(opts Options, deps pushDeps, pr *github.PRListItem, reason string) (*PushedPR, error) {
+// executeExistingPRPush pushes HEAD to an open PR's head branch. A PR whose
+// auto-merge could not be enabled is returned with the error, since the push
+// already landed.
+func executeExistingPRPush(opts Options, ghOpts github.Options, deps pushDeps, pr *github.PRListItem, reason string) (*PushedPR, error) {
 	if opts.DryRun {
 		fmt.Fprintf(dryRunOutput, "would push HEAD:%s (%s → PR #%d %s; remote %s)\n", pr.Source, reason, pr.Number, pr.URL, opts.target.remoteName())
+		if opts.AutoMerge {
+			fmt.Fprintf(dryRunOutput, "would enable auto-merge (%s) on PR #%d\n", opts.MergeType, pr.Number)
+		}
 		return nil, nil
 	}
 	if err := pushHEADTo(opts, deps, pr.Source); err != nil {
 		return nil, err
 	}
 	logger.Infof("Pushed to PR #%d (%s): %s", pr.Number, pr.Source, pr.URL)
+	pushed := &PushedPR{Number: pr.Number, URL: pr.URL, Title: pr.Title, Base: pr.Target, Branch: pr.Source}
+	if opts.AutoMerge {
+		existing := &model.CreatePRResult{Number: pr.Number, URL: pr.URL, Title: pr.Title, Base: pr.Target}
+		if err := deps.enableAutoMerge(ghOpts, existing, opts.MergeType); err != nil {
+			return pushed, fmt.Errorf("enable auto-merge on PR #%d: %w", pr.Number, err)
+		}
+		logger.Infof("Enabled auto-merge (%s) on PR #%d", opts.MergeType, pr.Number)
+	}
 	printExistingPRSummary(pr)
-	return &PushedPR{Number: pr.Number, URL: pr.URL, Title: pr.Title, Base: pr.Target, Branch: pr.Source}, nil
+	return pushed, nil
 }
 
 // pushHEADTo rebases HEAD onto origin/<branch> and pushes it there, confirming
@@ -484,16 +502,6 @@ func gitIsAncestor(workDir, ref, head string) bool {
 	}
 	logger.V(2).Infof("git merge-base --is-ancestor %s %s: %v", ref, head, err)
 	return false
-}
-
-func runGitPush(opts remoteRef) error {
-	cmd := exec.Command("git", "push", opts.Remote, opts.Ref)
-	if opts.WorkDir != "" {
-		cmd.Dir = opts.WorkDir
-	}
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
 }
 
 // --- PR picker ---

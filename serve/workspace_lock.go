@@ -1,0 +1,142 @@
+package serve
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/flanksource/commons/logger"
+	"github.com/gofrs/flock"
+)
+
+// A workspace's or job's locks live outside its directory, so removing the
+// directory never strands one:
+//
+//	<WorkRoot>/locks/workspaces/<repo-dir>/<name>.{use,sync,exec}.lock
+//	<WorkRoot>/locks/jobs/<repo-dir>/<job-id>.{use,exec}.lock
+//
+// The use lock is shared by every gavel-exec child, for its lifetime, and by
+// sync; it is exclusive only to rm, release and GC, which remove the
+// directory. The sync lock is exclusive among the syncs of one workspace. The
+// exec lock is shared, blocking, by every gavel-exec child for its lifetime;
+// list probes it exclusively without waiting for its busy flag, so a probe
+// only delays a starting child and never makes it fail.
+//
+// A stable workspace's locks stay when it is removed: a child still waiting
+// on the old file would otherwise hold a lock a recreated workspace's
+// rm or GC cannot see. A job's go with it, as its id never recurs.
+const (
+	locksDir = "locks"
+	useLock  = "use"
+	syncLock = "sync"
+	execLock = "exec"
+	// execHoldWait bounds how long a gavel-exec child waits for rm, release
+	// or GC to let go of its workspace.
+	execHoldWait = 10 * time.Second
+)
+
+// lockMode is which of a workspace's locks to take, and how.
+type lockMode struct {
+	kind   string
+	shared bool
+}
+
+var (
+	useShared     = lockMode{kind: useLock, shared: true}
+	useExclusive  = lockMode{kind: useLock}
+	syncExclusive = lockMode{kind: syncLock}
+)
+
+// workspaceLockPath is the kind lock of dir, a workspace or job directory
+// <root>/<workspaces|jobs>/<owner>/<repo>/<name>.
+func workspaceLockPath(dir, kind string) string {
+	repoDir := filepath.Dir(dir)
+	owner := filepath.Dir(repoDir)
+	kindDir := filepath.Dir(owner)
+	return filepath.Join(filepath.Dir(kindDir), locksDir, filepath.Base(kindDir), filepath.Base(owner), filepath.Base(repoDir),
+		filepath.Base(dir)+"."+kind+".lock")
+}
+
+// lockWorkspace takes dir's lock in mode, waiting up to wait; held is false
+// when another holder kept it that long.
+func lockWorkspace(dir string, mode lockMode, wait time.Duration) (lock *flock.Flock, held bool, err error) {
+	path := workspaceLockPath(dir, mode.kind)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, false, fmt.Errorf("create the locks of %s: %w", filepath.Base(dir), err)
+	}
+	lock = flock.New(path)
+	try, tryContext := lock.TryLock, lock.TryLockContext
+	if mode.shared {
+		try, tryContext = lock.TryRLock, lock.TryRLockContext
+	}
+	if held, err = try(); err != nil || held || wait <= 0 {
+		return lock, held, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	if held, err = tryContext(ctx, 50*time.Millisecond); errors.Is(err, context.DeadlineExceeded) {
+		err = nil
+	}
+	return lock, held, err
+}
+
+// holdWorkspace holds dir for a gavel-exec child's lifetime and marks it
+// used at now, waiting up to wait for rm, release or GC to let go of it.
+func holdWorkspace(dir string, now time.Time, wait time.Duration) (release func(), err error) {
+	use, held, err := lockWorkspace(dir, useShared, wait)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("lock workspace %s: %w", filepath.Base(dir), err)
+	case !held:
+		return nil, fmt.Errorf("workspace %s is being removed by gavel %s rm, release or GC: still held after %s", filepath.Base(dir), WorkspaceCommand, wait)
+	}
+	exec := flock.New(workspaceLockPath(dir, execLock))
+	if err := exec.RLock(); err != nil {
+		unlockWorkspace(use)
+		return nil, fmt.Errorf("lock workspace %s: %w", filepath.Base(dir), err)
+	}
+	release = func() {
+		unlockWorkspace(exec)
+		unlockWorkspace(use)
+	}
+	if err := os.Chtimes(filepath.Join(dir, workspaceMarker), now, now); err != nil {
+		release()
+		return nil, fmt.Errorf("workspace %s was removed: %w", filepath.Base(dir), err)
+	}
+	return release, nil
+}
+
+// workspaceBusy reports whether a gavel-exec child holds dir, probing its exec
+// lock without waiting.
+func workspaceBusy(dir string) (bool, error) {
+	lock, free, err := lockWorkspace(dir, lockMode{kind: execLock}, 0)
+	if err != nil {
+		return false, fmt.Errorf("lock workspace %s: %w", filepath.Base(dir), err)
+	}
+	if free {
+		unlockWorkspace(lock)
+	}
+	return !free, nil
+}
+
+// removeJobLocks removes the locks of a removed job, whose use lock the
+// caller holds.
+func removeJobLocks(dir string) error {
+	var errs []error
+	for _, kind := range []string{useLock, execLock} {
+		if err := os.Remove(workspaceLockPath(dir, kind)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func unlockWorkspace(lock *flock.Flock) {
+	if err := lock.Unlock(); err != nil {
+		logger.Warnf("unlock %s: %v", lock.Path(), err)
+	}
+}

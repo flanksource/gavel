@@ -3,7 +3,8 @@
 import { useCallback, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { HIDDEN_GITHUB_ORGS_FILTER, HIDDEN_REPO_OWNERS_FILTER, type UserFilter } from './components/oneShotQueries';
-import { HIDDEN_PROJECTS_FILTER, todoQueryKeys } from './components/todos/todoQueries';
+import { HIDDEN_PROJECTS_FILTER, invalidateTodoLists } from './components/todos/todoQueries';
+import { invalidateProjects } from './projectRows';
 import { mutationJSON, queryKeys } from './query';
 import type { PRItem, SearchConfig, Snapshot } from './types';
 import { prKey } from './utils';
@@ -156,10 +157,12 @@ export function useAppMutations(): AppMutations {
     onMutate: clearError,
     onSuccess: async () => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.projects(), exact: true }),
+        // `hidden` is per caller, so the listings' change feed (which reports
+        // changes to the shared rows) does not announce it.
+        invalidateProjects(queryClient),
         queryClient.invalidateQueries({ queryKey: queryKeys.projectGitSummary(), exact: true }),
         queryClient.invalidateQueries({ queryKey: queryKeys.filters() }),
-        queryClient.invalidateQueries({ queryKey: todoQueryKeys.workspaceList(HIDDEN_PROJECTS_FILTER), exact: true }),
+        invalidateTodoLists(queryClient),
         queryClient.invalidateQueries({ queryKey: queryKeys.orgs() }),
         // A hosted member's PR list leaves out the repositories they hide.
         queryClient.invalidateQueries({ queryKey: queryKeys.prSnapshot(), exact: true }),

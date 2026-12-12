@@ -5,6 +5,7 @@ import commitSchema from '../../../../schemas/commit.schema.json';
 import lintSchema from '../../../../schemas/lint.schema.json';
 import openPRSchema from '../../../../schemas/open-pr.schema.json';
 import testSchema from '../../../../schemas/test.schema.json';
+import { isListingRequest, listingResponse } from '../testSupport/cacheResponse';
 import { ProjectActionDialog, type ProjectAction } from './ProjectActionDialog';
 
 const storageKey = 'gavel.project-action-options.v2';
@@ -24,13 +25,14 @@ const prSnapshot = {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 function renderAction(action: ProjectAction, modelFailures = 0) {
-  const fetchMock = vi.fn(async (url: string) => {
+  const fetchMock = vi.fn(async (url: string): Promise<Response | object> => {
     if (url === '/api/chat/models' && modelFailures-- > 0) {
       return { ok: false, status: 503, text: async () => 'model catalog unavailable' };
     }
+    if (isListingRequest(url, 'prs')) return listingResponse(prSnapshot.prs);
     return {
       ok: true,
-      json: async () => url === `/api/projects/${encodeURIComponent(projectName)}/git` ? projectGit : url === '/api/prs' ? prSnapshot : url === '/api/chat/models' ? [{
+      json: async () => url === `/api/projects/${encodeURIComponent(projectName)}/git` ? projectGit : url === '/api/chat/models' ? [{
         id: 'example-api', provider: 'example', label: 'Example model', reasoning: true,
         capabilitiesKnown: true, supportedEfforts: ['low', 'high'], configured: true,
         runtime: { model: 'example-model', mode: 'api' },
@@ -287,7 +289,7 @@ describe('ProjectActionDialog sparse v2 options', () => {
   it('offers the base, branches and open PRs as the Open PR target', async () => {
     const view = renderAction('open-pr');
     const target = await screen.findByRole('combobox', { name: 'Target' });
-    await waitFor(() => expect(view.fetchMock.mock.calls.some(([url]) => url === '/api/prs')).toBe(true));
+    await waitFor(() => expect(view.fetchMock.mock.calls.some(([url]) => isListingRequest(url, 'prs'))).toBe(true));
     fireEvent.focus(target);
     fireEvent.keyDown(target, { key: 'ArrowDown' });
     const listbox = await screen.findByRole('listbox');

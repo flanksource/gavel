@@ -9,6 +9,7 @@ import (
 	"net"
 	"strconv"
 
+	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/verify"
 	"golang.org/x/crypto/ssh"
 )
@@ -20,10 +21,8 @@ type DoctorOptions struct {
 	ClientVersion string
 	GitRoot       string
 	// Job's SHA is set by the caller; an empty Ref gets a fresh offload ref.
-	// Job.EnvNames is derived from Env.
+	// Its environment travels in Job.Env.
 	Job DoctorJob
-	// Env is RunOptions.Env.
-	Env map[string]string
 	// Stderr receives the remote doctor's log, and its prepare output under Fix.
 	Stderr  io.Writer
 	OnPhase func(phase Phase)
@@ -33,49 +32,73 @@ type DoctorOptions struct {
 // `gavel doctor` on it through `gavel-doctor`, returning the report JSON and
 // the doctor's exit code, which is non-zero while the report has problems.
 func Doctor(ctx context.Context, opts DoctorOptions) (json.RawMessage, int, error) {
-	run := RunOptions{Runner: opts.Runner, Name: opts.Name, ClientVersion: opts.ClientVersion, GitRoot: opts.GitRoot,
-		Job: Job{SHA: opts.Job.SHA, Ref: opts.Job.Ref}, Env: opts.Env, Stderr: opts.Stderr, OnPhase: opts.OnPhase}
-	if run.Stderr == nil || run.ClientVersion == "" {
+	if opts.Stderr == nil || opts.ClientVersion == "" {
 		return nil, 0, fmt.Errorf("runner %s: DoctorOptions.Stderr and ClientVersion are required", opts.Name)
 	}
-	endpoint, err := parseEndpoint(opts.Runner)
+	if opts.Runner.SSH == nil {
+		return nil, 0, fmt.Errorf("runner %s is %s: remote doctor runs on ssh runners", opts.Name, opts.Runner.Kind())
+	}
+	endpoint, err := parseEndpoint(*opts.Runner.SSH)
 	if err != nil {
 		return nil, 0, fmt.Errorf("runner %s: %w", opts.Name, err)
 	}
-	if run.Job.Ref == "" {
+	if opts.Job.Ref == "" {
 		id, err := randomHex(12)
 		if err != nil {
 			return nil, 0, err
 		}
-		run.Job.Ref = OffloadRefPrefix + id
+		opts.Job.Ref = OffloadRefPrefix + id
 	}
-	opts.Job.Ref, opts.Job.Protocol = run.Job.Ref, ProtocolVersion
-	if opts.Job.EnvNames, err = envNames(opts.Env); err != nil {
-		return nil, 0, fmt.Errorf("runner %s: %w", opts.Name, err)
-	}
+	opts.Job.Protocol = job.ProtocolVersion
 	if err := opts.Job.Validate(); err != nil {
 		return nil, 0, fmt.Errorf("runner %s: %w", opts.Name, err)
 	}
-	run.phase(PhaseConnect, net.JoinHostPort(endpoint.host, strconv.Itoa(endpoint.port)))
-	client, err := dial(ctx, opts.Runner, endpoint)
+	opts.phase(PhaseConnect, net.JoinHostPort(endpoint.host, strconv.Itoa(endpoint.port)))
+	client, err := dial(ctx, *opts.Runner.SSH, endpoint)
 	if err != nil {
 		return nil, 0, fmt.Errorf("runner %s: %w", opts.Name, err)
 	}
 	defer client.Close()
 	stop := context.AfterFunc(ctx, func() { client.Close() })
 	defer stop()
-	if err := checkRunner(client, run); err != nil {
+	if err := opts.checkRunner(client); err != nil {
 		return nil, 0, err
 	}
-	if err := pushOffloadRef(ctx, run); err != nil {
+	opts.phase(PhasePush, "")
+	push := SSHPush{Runner: *opts.Runner.SSH, GitRoot: opts.GitRoot, SHA: opts.Job.SHA, Ref: opts.Job.Ref, Output: opts.Stderr}
+	if err := PushSSH(ctx, push); err != nil {
 		return nil, 0, fmt.Errorf("runner %s: %w", opts.Name, err)
 	}
-	run.phase(PhaseRunning, "")
+	opts.phase(PhaseRunning, "")
 	report, exitCode, err := doctorSession(client, endpoint, opts)
 	if err != nil {
 		return nil, exitCode, fmt.Errorf("runner %s: %w", opts.Name, err)
 	}
 	return report, exitCode, nil
+}
+
+func (o DoctorOptions) phase(name, detail string) {
+	if o.OnPhase != nil {
+		o.OnPhase(Phase{Name: name, Detail: detail})
+	}
+}
+
+// checkRunner fails on a runner of another protocol and warns on stderr when
+// only its version differs from this client's.
+func (o DoctorOptions) checkRunner(client *ssh.Client) error {
+	info, err := ClientHandshake(client)
+	if err != nil {
+		return fmt.Errorf("runner %s: %w", o.Name, err)
+	}
+	o.phase(PhaseHandshake, info.Version)
+	if info.Protocol != job.ProtocolVersion {
+		return ProtocolMismatch(o.Name, info, o.ClientVersion, job.ProtocolVersion)
+	}
+	if info.Version != o.ClientVersion {
+		fmt.Fprintf(o.Stderr, "warning: runner %s runs gavel %s; this client is %s (both protocol %d) — to match, run: gavel remote update %s\n",
+			o.Name, info.Version, o.ClientVersion, job.ProtocolVersion, o.Name)
+	}
+	return nil
 }
 
 // doctorSession runs `gavel-doctor <repo>`, sends the job and reads its one event.
@@ -119,7 +142,7 @@ func readDoctorEvents(stdout io.Reader) (json.RawMessage, error) {
 	decoder := json.NewDecoder(stdout)
 	var report json.RawMessage
 	for {
-		var event Event
+		var event job.Event
 		if err := decoder.Decode(&event); errors.Is(err, io.EOF) {
 			return report, nil
 		} else if err != nil {
@@ -128,7 +151,7 @@ func readDoctorEvents(stdout io.Reader) (json.RawMessage, error) {
 		switch event.Event {
 		case EventDoctor:
 			report = event.Report
-		case EventError:
+		case job.EventError:
 			return nil, errors.New(event.Error)
 		default:
 			return nil, fmt.Errorf("unknown %s event %q", DoctorCommand, event.Event)

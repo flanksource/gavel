@@ -42,7 +42,8 @@ type CommitOptions struct {
 	Force              bool   `flag:"force" help:"Skip pre-commit hooks"`
 	Push               string `flag:"push" short:"p" help:"Push to a matching open PR or open a new PR: true (bare -p) pushes commits ahead of the branch's upstream; branch pushes the whole branch and seeds the PR from every commit ahead of the default branch, so an already-pushed branch can get its PR. Skips the commit step when nothing is staged so existing local commits can be pushed."`
 	Target             string `flag:"target" help:"With --push, select [remote/]base[:topic] for the PR and push. Remote defaults to origin; topic defaults to the current branch (generated on protected branches). Example: zim/main:feat/new-topic."`
-	AutoMerge          bool   `flag:"auto-merge" help:"With -p, enable automatic completion of a new GitHub or Azure DevOps PR once required checks and approvals pass."`
+	AutoMerge          bool   `flag:"auto-merge" help:"With -p, enable automatic completion of the GitHub or Azure DevOps PR that -p opens or pushes to once required checks and approvals pass."`
+	ForceWithLease     bool   `flag:"force-with-lease" help:"With -p, retry a non-fast-forward push rejection with --force-with-lease against the remote tip recorded before the push, without prompting."`
 	MergeType          string `flag:"merge-type" help:"Merge method for --auto-merge: rebase|squash|merge" default:"rebase"`
 	Fixup              string `flag:"fixup" help:"Squash staged files into existing commits. Pass a hash to target one commit, or use bare --fixup to auto-route each file by last-touched commit on origin/main..HEAD."`
 	NoAutosquash       bool   `flag:"no-autosquash" help:"With --fixup, skip the automatic 'git rebase -i --autosquash' that folds fixup commits into their targets."`
@@ -145,6 +146,14 @@ opened (or pushed to a matching open PR). When neither staged changes nor
 ahead-of-upstream commits exist, gavel exits non-zero with "nothing to
 commit and no local commits ahead of upstream".
 
+A non-fast-forward push rejection offers a retry with --force-with-lease
+when the destination has a local tracking ref. The retry requires explicit
+confirmation, even with --yes, and checks that the remote tip still matches
+the commit shown in the prompt. Pass --force-with-lease to retry without the
+prompt: the lease still pins the tracking ref recorded before the push, so a
+commit someone else pushed in the meantime is never overwritten. Without a
+tracking ref, gavel asks you to fetch and review the branch instead.
+
 --push=branch publishes the whole branch instead: commits are counted from
 the default branch rather than the branch's upstream, and every commit on the
 branch seeds the PR title/body. Use it to open a PR for a branch that is
@@ -153,10 +162,10 @@ already pushed but has no PR yet.
 Use --target [remote/]base[:topic] with --push to choose the merge base, remote (default origin), and optionally the remote topic branch name. For example, --target zim/main:feat/new-topic pushes HEAD to feat/new-topic on zim and opens a PR against main in that remote's repository. Without a topic override, the current branch is used (generated on protected branches or the selected base). An explicit target seeds the PR from every commit ahead of the selected base. Only existing PRs matching the selected base and explicit topic are reused.
 
 Add --auto-merge to enable GitHub auto-merge or Azure DevOps auto-complete on a
-PR that -p opens. The provider merges it once required checks and approvals pass.
---merge-type sets the method (rebase|squash|merge, default rebase). When -p
-pushes to an existing PR, gavel warns that the flag applies only to new PRs.
-If the provider rejects the request, gavel exits non-zero with the PR number.
+PR that -p opens or pushes to. The provider merges it once required checks and
+approvals pass. --merge-type sets the method (rebase|squash|merge, default
+rebase). If the provider rejects the request, gavel exits non-zero with the PR
+number.
 
 Examples:
   gavel commit                          # session-scoped: commits only the running agent's edits, else staged changes
@@ -186,6 +195,7 @@ Examples:
   gavel commit -p --target main          # use origin and merge into main
   gavel commit -p --target zim/main:feat/new-topic  # select remote, base and topic
   gavel commit -p --auto-merge --merge-type=squash  # auto-merge with a squash merge
+  gavel commit -p --force-with-lease    # push rewritten history without the retry prompt
   gavel commit --fixup=<hash>           # squash all staged files into <hash>, then autosquash
   gavel commit --fixup                  # auto-route each file by last-touching commit; leftovers fall through to a normal commit
   gavel commit --fixup --no-autosquash  # leave fixup! commits in place; user runs rebase later
@@ -239,6 +249,7 @@ func buildCommitOptions(opts CommitOptions, workDir string, cfg verify.GavelConf
 		PushMode:        opts.pushMode,
 		Target:          opts.Target,
 		AutoMerge:       opts.AutoMerge,
+		ForceWithLease:  opts.ForceWithLease,
 		MergeType:       opts.MergeType,
 		Fixup:           opts.Fixup,
 		Since:           opts.Since,

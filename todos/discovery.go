@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
+	"time"
 
 	"github.com/flanksource/gavel/todos/types"
 	"github.com/flanksource/gavel/utils"
@@ -23,12 +24,14 @@ type DiscoveryFilters struct {
 	// reference, unarchiving, or deduplicating synced TODOs must still find
 	// them; the lists people read set it unless asked for archived TODOs.
 	ExcludeArchived bool
+	// UpdatedSince, when set, keeps only TODOs last updated at or after it.
+	UpdatedSince time.Time
 }
 
 // IsEmpty returns true if no filters are configured.
 func (filter DiscoveryFilters) IsEmpty() bool {
 	return len(filter.IncludeStatuses) == 0 && len(filter.ExcludeStatuses) == 0 && len(filter.IncludeLabels) == 0 &&
-		filter.ParentID == "" && !filter.TopLevelOnly && !filter.ExcludeArchived
+		filter.ParentID == "" && !filter.TopLevelOnly && !filter.ExcludeArchived && filter.UpdatedSince.IsZero()
 }
 
 // Matches returns true if the given TODO matches the filter criteria.
@@ -65,6 +68,10 @@ func (filters DiscoveryFilters) Matches(todo *types.TODO) bool {
 		return false
 	}
 	if filters.ParentID != "" && todo.ParentID != filters.ParentID {
+		return false
+	}
+	// LastRun is the TODO's last update.
+	if !filters.UpdatedSince.IsZero() && (todo.LastRun == nil || todo.LastRun.Before(filters.UpdatedSince)) {
 		return false
 	}
 

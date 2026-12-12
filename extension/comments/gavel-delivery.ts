@@ -101,9 +101,12 @@ export type SaveCommentAgentRequest = {
 export type GavelAgentSession = {
   id: string;
   source: string;
+  provider?: string;
   title: string;
   model?: string;
   cwd?: string;
+  startedAt?: string;
+  lastUsedAt?: string;
   /** Captain's live status (`active`, `sleeping`, …), or `ended` for a managed session that is no longer running. */
   status?: string;
   inCmux: boolean;

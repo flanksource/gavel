@@ -15,7 +15,6 @@ type AddOptions struct {
 	Target    Target // bootstrap ssh; may be an ~/.ssh/config alias
 	SSHConfig string // bootstrap ssh -F file; "" uses ~/.ssh/config
 	Port      int    // the runner's gavel ssh port
-	Repo      string // <repo> or <owner>/<repo>
 	System    bool
 	Identity  string
 	// CreateKey creates ~/.ssh/id_ed25519 without a passphrase or prompt when no key the runner accepts is found.
@@ -47,7 +46,7 @@ func (o AddOptions) validate() error {
 	case o.Port < 1 || o.Port > 65535:
 		return fmt.Errorf("runner port %d: must be 1-65535", o.Port)
 	}
-	return ValidateRepo(o.Repo)
+	return nil
 }
 
 // Add converges every selected step of `gavel remote add`: each checks the
@@ -85,7 +84,7 @@ func (p *Provisioner) Add(ctx context.Context, opts AddOptions) (*AddResult, err
 	s := p.newSession(bootstrap, opts.System, opts.DryRun, selected)
 	s.dependencies = dependencies
 	result := &AddResult{Name: opts.Name, Bootstrap: resolved.String(), ExampleRule: ExampleRule(opts.Name), DryRun: opts.DryRun}
-	result.Runner = verify.RemoteRunner{URL: runnerURL(resolved, opts.Port, opts.Repo), Identity: key.Identity, KnownHosts: p.KnownHostsPath()}
+	result.Runner = verify.RemoteRunner{SSH: &verify.SSHRunner{URL: runnerURL(resolved, opts.Port), Identity: key.Identity, KnownHosts: p.KnownHostsPath()}}
 	var info remote.RunnerInfo
 	// The service reads authorized_keys and the host key at start, so both exist before it is installed.
 	err = s.run(ctx, fmt.Sprintf("remote add %s (%s)", opts.Name, opts.Target), []step{

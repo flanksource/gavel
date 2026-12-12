@@ -103,6 +103,64 @@ A `$cel` beside another key, or an expression that fails, fails the step and nam
 
 `retry` reruns execution according to `attempts`, `when`, delay, backoff, and jitter. This is distinct from polling an already-running resource. `defaults` supplies document-wide timeout, wait, and retry settings; steps can refine those settings. `background: true` keeps a supported step running for the fixture lifetime and collects its verdict at teardown.
 
+## Run steps on a remote runner
+
+`runsOn` names a runner declared under `remote.runners` in `.gavel.yaml` (see [Remote runners](/docs/infrastructure#remote-runners)). Set it on a step, or once at the top of the document to make it the default for every step. A step's own `runsOn` overrides the document's, and `runsOn: local` brings one step back to the host. A Markdown fixture sets the same default in its front matter:
+
+```markdown
+---
+runsOn: linux
+---
+```
+
+A remote step syncs the workspace to the runner, runs there with the scope of the earlier steps, and brings its outputs, exports and the `sync.down` paths back, so later steps and CEL read `steps.<id>` as usual. A `runsOn` that is not a declared runner is rejected. A `kind: go` step compiles on the host and transfers one temporary executable for the runner to use across all iterations. See [Go run](/docs/fixture-kind-go).
+
+Use `sync.up` on a remote step to upload extra files or directories after the workspace sync. Gavel requires each listed path to exist and includes paths ignored by Git. Use the step's `sync.down` to override the runner's download paths. It accepts paths and globs, and an empty list disables downloads. Both lists take paths relative to the fixture file's directory and can refer to earlier step outputs. For example, a runner can read an ignored input directory and return just its results.
+
+For temporary configuration files, set `sync.private` to a host directory. Gavel copies its files with mode `0600`, exposes the runner directory as `GAVEL_SYNC_PRIVATE`, and removes that copy when the worker exits. The path can be absolute or relative to the fixture directory and can use `{{.tmp}}` for fixture-scoped files.
+
+```yaml
+kind: Fixture
+steps:
+  - id: process
+    runsOn: linux
+    sync:
+      up: [.tmp/input/]
+      down: [.tmp/output/]
+    exec: ./bin/process
+    args: [.tmp/input/, .tmp/output/]
+```
+
+This document builds locally, runs the binary on the `linux` runner, and checks the result back on the host. Requires a `linux` runner in `.gavel.yaml`:
+
+```yaml
+kind: Fixture
+name: Mixed local and remote
+steps:
+  - id: prepare
+    exec: echo
+    args: ["prepare on the host"]
+  - id: run
+    kind: go
+    runsOn: linux
+    run: ./cmd/foo
+    args: [--version]
+    cel: exitCode == 0
+  - id: verify
+    runsOn: local
+    exec: echo
+    args: ["checked on the host"]
+    cel: steps.run.exitCode == 0 && exitCode == 0
+```
+
+While a remote step runs, its stdout and stderr stream to the step's live output on the host, together with the names of the steps the runner is running. The step's result carries its whole output once, whatever was streamed. The live view streams the first 4 MiB.
+
+A remote step can set `background: true`. Its runner keeps the step running after it starts, and the later steps of the fixture run while it does, on the host or on a runner. A `wait:` runs on the runner before the step counts as started. At teardown, gavel stops the step on the runner, syncs the `sync.down` paths back and reports the step's verdict, as for a local background step. Teardown always stops the remote step, including when the run is cancelled. A runner worker that dies before teardown fails the step's verdict.
+
+A remote step's `traces:` run on its runner: a proxy listens on the runner, and a process trace samples the runner's processes. Once the step ran, its trace windows are copied into the host's trace store, so they show, summarize and download like a local step's, and its `cel:` reads them as usual. A remote step's traces must have `scope: test`. A `file` or `run` scope trace is one capture on the host, which cannot record a step on a runner, so the step fails.
+
+A named database connection under `connections:` has its own `runsOn`. See [Fixture connections on remote steps](/docs/connections#fixture-connections-on-remote-steps).
+
 ## Document reference
 
 The document-level fields are below; `steps` contains the typed kinds indexed above. Use [Step policies](/docs/fixture-step-policies) for shared waits, retries, exports, and lifetime controls. Regenerate the downloadable bundle using `gavel fixtures --schema` when your installed version differs.

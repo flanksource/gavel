@@ -174,6 +174,33 @@ func ClosePullRequest(opts Options, prNodeID string) error {
 	return nil
 }
 
+const reopenPullRequestMutation = `mutation($prId: ID!) {
+  reopenPullRequest(input: {pullRequestId: $prId}) {
+    pullRequest { number state }
+  }
+}`
+
+// ReopenPullRequest reopens the closed pull request identified by its GraphQL
+// node ID — the equivalent of gh pr reopen. GitHub rejects reopening a merged
+// or open PR with a GraphQL error, which postGraphQL surfaces as a Go error.
+func ReopenPullRequest(opts Options, prNodeID string) error {
+	if strings.TrimSpace(prNodeID) == "" {
+		return fmt.Errorf("ReopenPullRequest: PR node ID is required")
+	}
+	token, err := opts.token()
+	if err != nil {
+		return err
+	}
+
+	_, _, err = postGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL, reopenPullRequestMutation, map[string]any{
+		"prId": prNodeID,
+	})
+	if err != nil {
+		return fmt.Errorf("reopen pull request: %w", err)
+	}
+	return nil
+}
+
 const addCommentMutation = `mutation($subjectId: ID!, $body: String!) {
   addComment(input: {subjectId: $subjectId, body: $body}) {
     commentEdge { node { url } }

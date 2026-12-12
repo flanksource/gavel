@@ -10,6 +10,7 @@ import (
 
 	clickytask "github.com/flanksource/clicky/task"
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/verify"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -152,11 +153,11 @@ var _ = Describe("Status tasks", func() {
 		const delay = 300 * time.Millisecond
 		f := newProvisionFixture(linuxSudoProbe)
 		f.handshaker.delay = delay
-		f.handshaker.byHost = map[string]remote.RunnerInfo{"mac.lan": {Version: "v1.2.2", Protocol: remote.ProtocolVersion, OS: "darwin", Arch: "arm64"}}
-		runners := map[string]verify.RemoteRunner{"builder": {URL: "ssh://me@builder.lan:2222/acme/app"}, "mac": {URL: "ssh://me@mac.lan:2222/acme/app"}}
+		f.handshaker.byHost = map[string]remote.RunnerInfo{"mac.lan": {Version: "v1.2.2", Protocol: job.ProtocolVersion, OS: "darwin", Arch: "arm64"}}
+		runners := map[string]verify.RemoteRunner{"builder": {SSH: &verify.SSHRunner{URL: "ssh://me@builder.lan:2222/acme/app"}}, "mac": {SSH: &verify.SSHRunner{URL: "ssh://me@mac.lan:2222/acme/app"}}}
 
 		started := time.Now()
-		rows, err := f.p.Status(ctx(), runners, "")
+		rows, err := f.p.Status(ctx(), StatusOptions{Runners: runners})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(time.Since(started)).To(BeNumerically("<", 2*delay))
 		Expect([]string{rows[0].Match, rows[1].Match}).To(Equal([]string{MatchOK, MatchVersion}))
@@ -164,6 +165,39 @@ var _ = Describe("Status tasks", func() {
 			{"builder ✓ match", success},
 			{"mac ⚠ version-mismatch", warning},
 		}))
+	})
+
+	It("reports every runner kind in one table: ssh handshakes, https from config, containers through Container", func() {
+		const httpsURL = "https://ci.example/gavel"
+		f := newProvisionFixture(linuxSudoProbe)
+		runners := map[string]verify.RemoteRunner{
+			"builder": {SSH: &verify.SSHRunner{URL: "ssh://me@builder.lan:2222/acme/app"}},
+			"hosted":  {HTTPS: &verify.HTTPSRunner{URL: httpsURL}},
+			"linux":   {Docker: &verify.DockerRunner{Image: "golang:1.24"}},
+			"pods":    {Kubernetes: &verify.KubernetesRunner{Image: "golang:1.24"}},
+		}
+		container := map[string]StatusRow{
+			"linux": {State: StateRunning, Ref: "gavel-runner-linux", Platform: "linux/arm64", Sync: "rsync"},
+			"pods":  {State: StateError, Error: "context kind-dev not found"},
+		}
+		rows, err := f.p.Status(ctx(), StatusOptions{Runners: runners, Container: func(_ context.Context, name string) StatusRow { return container[name] }})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rows).To(Equal(StatusReport{
+			{Name: "builder", Kind: verify.RunnerSSH, URL: "ssh://me@builder.lan:2222/acme/app", Reachable: true, Authorized: true,
+				Version: "v1.2.3", Protocol: job.ProtocolVersion, Platform: "linux/amd64", Match: MatchOK},
+			{Name: "hosted", Kind: verify.RunnerHTTPS, URL: httpsURL, State: StateConfigured},
+			{Name: "linux", Kind: verify.RunnerDocker, State: StateRunning, Ref: "gavel-runner-linux", Platform: "linux/arm64", Sync: "rsync"},
+			{Name: "pods", Kind: verify.RunnerKubernetes, State: StateError, Error: "context kind-dev not found"},
+		}))
+		Expect(groupTasks("remote status")).To(Equal([]taskLine{
+			{"builder ✓ match", success}, {"hosted ✓ configured", success}, {"linux ✓ running", success}, {"pods ✗ error", warning},
+		}))
+	})
+
+	It("refuses a container runner without a Container reader instead of leaving its row empty", func() {
+		_, err := newProvisionFixture(linuxSudoProbe).p.Status(ctx(), StatusOptions{Runners: map[string]verify.RemoteRunner{
+			"linux": {Docker: &verify.DockerRunner{Image: "golang:1.24"}}}})
+		Expect(err).To(MatchError("provisioner: StatusOptions.Container is required for docker runner linux"))
 	})
 })
 

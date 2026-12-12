@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { PropsWithChildren } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { todoQueryKeys } from './components/todos/todoQueries';
+import { listingKey } from './cacheListings';
 import { queryKeys } from './query';
 import type { PRItem, SearchConfig, Snapshot } from './types';
 import { useAppMutations } from './useAppMutations';
@@ -141,17 +141,17 @@ describe('useAppMutations', () => {
 
     act(() => result.current.setProjectHidden({ dir, hidden }));
 
-    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.projects(), exact: true }));
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: listingKey('projects') }));
     expect(fetch).toHaveBeenCalledWith('/api/filters/hidden-projects/values', {
       method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ value: dir }),
     });
     expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
-      queryKeys.projects(),
+      listingKey('projects'),
       queryKeys.projectGitSummary(),
       queryKeys.filters(),
-      todoQueryKeys.workspaceList('hidden-projects'),
+      listingKey('todos'),
       queryKeys.orgs(),
       queryKeys.prSnapshot(),
     ]);

@@ -32,6 +32,9 @@ type stepEvidence struct {
 	live     io.Writer
 	task     *task.Task
 	progress func(done, total int) error
+	// relay copies what the record keeps of each stream to a remote step's
+	// parent (withStepOutput); nil outside a remote worker.
+	relay func(stderr bool, p []byte)
 
 	mu                  sync.Mutex
 	stdout, stderr, log bytes.Buffer
@@ -56,7 +59,8 @@ type evidenceLine struct {
 // newStepEvidence starts an attempt's record. ctx carries the live output
 // stream and the step's own task, when the runner gave it either.
 func newStepEvidence(ctx context.Context, progress func(done, total int) error) *stepEvidence {
-	e := &stepEvidence{started: time.Now(), live: fixtureOutput(ctx), task: fixtureTask(ctx), progress: progress, details: map[string]any{}}
+	e := &stepEvidence{started: time.Now(), live: fixtureOutput(ctx), task: fixtureTask(ctx), progress: progress, details: map[string]any{},
+		relay: stepOutput(ctx)}
 	if e.task != nil {
 		e.task.SetOutputProvider(e.output)
 		e.task.SetDetailsProvider(e.snapshot)
@@ -241,7 +245,16 @@ func (w evidenceStream) Write(p []byte) (int, error) {
 // back into the record.
 func (e *stepEvidence) consume(stderr bool, p []byte, final bool) {
 	e.mu.Lock()
+	buffer := &e.stdout
+	if stderr {
+		buffer = &e.stderr
+	}
+	before := buffer.Len()
 	logged, commands, found := e.scanLocked(stderr, p, final)
+	var kept []byte
+	if e.relay != nil && buffer.Len() > before {
+		kept = bytes.Clone(buffer.Bytes()[before:])
+	}
 	var findings any
 	var err error
 	if found {
@@ -250,6 +263,9 @@ func (e *stepEvidence) consume(stderr bool, p []byte, final bool) {
 	e.mu.Unlock()
 	if len(logged) > 0 {
 		_, _ = e.live.Write(logged)
+	}
+	if len(kept) > 0 {
+		e.relay(stderr, kept)
 	}
 	if err != nil {
 		e.fail(fmt.Errorf("publish workflow findings: %w", err))

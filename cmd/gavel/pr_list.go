@@ -57,6 +57,7 @@ type PRListOptions struct {
 	LaunchRoot       string   `flag:"launch-root" help:"Launch storage root" default:"."`
 	LaunchLocalRoots []string `flag:"launch-local-root" help:"Enable local launch workspaces under these roots"`
 	LaunchStore      string   `flag:"launch-store" help:"Result store: json or sqlite" default:"json"`
+	CacheURL         string   `flag:"cache-url" help:"Valkey/Redis URL the dashboard's listing cache shares across processes, e.g. redis://localhost:6379/0 (or GAVEL_CACHE_URL); empty keeps it in this process"`
 
 	// retention runs the retention cleanup alongside the dashboard; gavel serve sets it.
 	retention bool
@@ -492,6 +493,12 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 	if runtime.IngestStats != nil {
 		srv.SetIngestStats(runtime.IngestStats)
 	}
+	listings, closeListings, err := openDashboardListings(ctx, opts.cacheURL())
+	if err != nil {
+		return err
+	}
+	defer closeListings()
+	srv.SetListings(ctx, listings)
 	if runtime.DB != nil {
 		if err := srv.StartWorkspaceData(ctx, runtime.DB); err != nil {
 			return err

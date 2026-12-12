@@ -42,7 +42,7 @@ import { gavelEventHub } from "./gavel-streams";
 import { requestBackground } from "./messages";
 import { pageSnapshot } from "./page-snapshot";
 import { PanelComposer } from "./PanelComposer";
-import { PanelSettingsMenu, type AssignAllAction } from "./PanelSettingsMenu";
+import { PanelSettingsMenu, type AssignAllAction, type RenderPanelSettings } from "./PanelSettingsMenu";
 import { pickerSessions } from "./picker-sessions";
 import { fetchRuntimeCatalog } from "./runtime-catalog";
 import { SessionTab, SessionTabLabel } from "./SessionTab";
@@ -305,7 +305,7 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
       onChange: next => void pageAgent.setEdits(next),
     },
   };
-  const settings = page && (
+  const renderSettings: RenderPanelSettings = assignment => page ? (
     <EnableCard
       host={new URL(page.url).host || page.url}
       // The panel only exists while the site is enabled, so the only change the switch can make is to close it.
@@ -316,8 +316,10 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
       onStart={startSession}
       onUse={({ target: forTarget, session }) => writeSession(forTarget, session.id)}
       footer={<AgentPicker {...advancedSettings} />}
-    />
-  );
+    >
+      {assignment}
+    </EnableCard>
+  ) : assignment;
   // The thread whose Advanced… assignment is being chosen.
   const [advanced, setAdvanced] = useState<Comment>();
   const loadCatalog = useCallback(() => fetchRuntimeCatalog({ server: target.server }), [target.server]);
@@ -355,7 +357,7 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
               renderRunDetails={renderRunDetails}
               session={{ sessionId: resolvedSession?.id, session: resolvedSession, label: deliveryLabel(defaultState) }}
               sessionContent={<SessionTab server={target.server} sessionId={resolvedSession?.id} targetState={defaultState} />}
-              settingsContent={settings}
+              renderSettings={renderSettings}
               assignAll={assignAll}
               extraAssignItems={comment => comment.parentId ? [] : agentAssignItems({
                 sessions: sessions ?? [],
@@ -422,7 +424,7 @@ export type GavelRailProps = {
   renderRunDetails: (comment: Comment) => ReactNode;
   session: { sessionId: string | undefined; session: AgentSession | undefined; label?: string };
   sessionContent: ReactNode;
-  settingsContent: ReactNode;
+  renderSettings: RenderPanelSettings;
   extraAssignItems: (comment: Comment) => DropdownMenuItem[];
   /** The page-level "assign every open thread" entries. */
   assignAll: AssignAllAction;
@@ -472,7 +474,7 @@ function readTab(): PanelTab {
   return stored === "session" ? "session" : "comments";
 }
 
-function RailContents({ state, comments, config, draftConfig, clearDraftTarget, create, floating, draftBox, presentation, anchors, focus, alerts, renderRunDetails, session, sessionContent, settingsContent, extraAssignItems, assignAll, host }: GavelRailProps) {
+function RailContents({ state, comments, config, draftConfig, clearDraftTarget, create, floating, draftBox, presentation, anchors, focus, alerts, renderRunDetails, session, sessionContent, renderSettings, extraAssignItems, assignAll, host }: GavelRailProps) {
   const ctx = useCommentContext();
   const [tab, setTab] = useState<PanelTab>(readTab);
   const [snapshot] = useState(() => pageSnapshot({ requestPage: () => host.send({ type: "page" }), timeoutMs: PAGE_SNAPSHOT_TIMEOUT_MS }));
@@ -524,7 +526,7 @@ function RailContents({ state, comments, config, draftConfig, clearDraftTarget, 
             { id: "session", label: <SessionTabLabel sessionId={session.sessionId} session={session.session} {...(session.label ? { label: session.label } : {})} /> },
           ]}
         />
-        <PanelSettingsMenu settingsContent={settingsContent} assignAll={assignAll} />
+        <PanelSettingsMenu renderSettings={renderSettings} assignAll={assignAll} />
         <Button
           size="icon"
           variant="ghost"

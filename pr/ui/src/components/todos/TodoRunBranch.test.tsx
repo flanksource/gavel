@@ -5,6 +5,7 @@ import type { TodoRunWorkspace, TodoSessionAttempt } from '../../types';
 import { TodoRunBranch } from './TodoRunBranch';
 import { latestRunWorkspace } from './runWorkspace';
 import { queryTestWrapper } from './queryTestWrapper';
+import { isListingRequest, listingResponse } from '../../testSupport/cacheResponse';
 
 vi.mock('@flanksource/clicky-ui/components', () => ({
   Button: ({ children, variant: _variant, size: _size, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: string; size?: string }) => (
@@ -57,9 +58,8 @@ const committed: TodoRunWorkspace = {
 };
 
 function stubAttempts(attempts: TodoSessionAttempt[], changes = { staged: 0, unstaged: 0, both: 0, untracked: 0, conflict: 0, adds: 0, dels: 0 }) {
-  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => new Response(JSON.stringify(String(input) === '/api/projects'
-    ? [{ name: 'repo', dir: '/repo', repos: [] }]
-    : String(input) === '/api/projects/repo/git'
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => isListingRequest(String(input), 'projects') ? listingResponse([{ name: 'repo', dir: '/repo', repos: [] }]) : new Response(JSON.stringify(
+    String(input) === '/api/projects/repo/git'
       ? {
         base: 'main', currentBranch: 'main', baseCheckedOut: true, upstreamAhead: 0, upstreamBehind: 0, branches: [],
         computedAt: '2026-10-20T08:00:00Z', generation: 1,

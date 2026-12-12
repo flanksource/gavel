@@ -10,10 +10,11 @@ import (
 	"time"
 
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
 )
 
 // Retain committed history while keeping the working-tree snapshot private to its job ref.
-func retainOffloadBase(ctx context.Context, repo, source string, base *remote.SourceBase, now time.Time) error {
+func retainOffloadBase(ctx context.Context, repo, source string, base *job.SourceBase, now time.Time) error {
 	if base == nil {
 		return nil
 	}

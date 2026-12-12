@@ -105,7 +105,7 @@ setup:
 steps:
   - { id: first, kind: probe, greeting: x }
   - { id: use, kind: probe, greeting: x }
-`, "first", "resolving a connection:// reference needs a database"),
+`, "first", `connection "connection://acme": not found: no database is configured`),
 		Entry("a params-reading setup", `
 kind: Fixture
 params: {type: object, properties: {cluster: {type: string}}}

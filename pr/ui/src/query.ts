@@ -29,7 +29,6 @@ export const queryKeys = {
   filters: () => ['filters'] as const,
   filter: (name: string) => ['filters', name] as const,
   orgs: () => ['orgs'] as const,
-  projects: () => ['projects'] as const,
   projectBranches: (projectName: string) => ['projects', projectName, 'branches'] as const,
   projectStatusScope: (projectName: string) => ['projects', projectName, 'status'] as const,
   // worktree is the absolute path of a linked worktree; the main checkout
@@ -51,6 +50,7 @@ export const queryKeys = {
   agentSessions: () => ['sessions', 'list'] as const,
   agentSessionChat: (sessionId: string) => ['sessions', 'chat', sessionId] as const,
   agentSessionResume: (sessionId: string) => ['sessions', 'resume', sessionId] as const,
+  agentSessionApprovals: (sessionId: string) => ['sessions', 'approvals', sessionId] as const,
   health: () => ['status', 'health'] as const,
   processStatuses: () => ['processes', 'status'] as const,
   processStatus: (projectName: string) => ['processes', projectName, 'status'] as const,

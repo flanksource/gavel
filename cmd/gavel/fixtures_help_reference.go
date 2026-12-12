@@ -54,6 +54,8 @@ TYPED FIXTURES`, "font-bold text-cyan-400").NewLine().
   truncated. findings can produce lint violations from rows. At the
   records.threshold (default 100), Gavel records the rows and exposes a
   records reference and lazy rows. Use 0 to always record and -1 to keep rows.
+  Set records.kind to share a table across steps or foreach iterations. Filter
+  that table by stream_id using each step or iteration's records.stream.
 
   A Markdown row with a nonempty Query cell runs the same kind. Add an optional
   Connection cell, Findings CEL expression and CEL assertion.`).NewLine().NewLine().

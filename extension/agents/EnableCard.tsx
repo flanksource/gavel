@@ -1,10 +1,12 @@
-import { useId, useState, type ReactNode } from "react";
-import { Button, DropdownMenu, Field, InputField, SegmentedControl, Switch, type DropdownMenuItem } from "@flanksource/clicky-ui";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Button, Field, InputField, SegmentedControl, Switch } from "@flanksource/clicky-ui";
 import { AgentIdentity } from "@flanksource/clicky-ui/chat";
+import { UiChevronRight } from "@flanksource/clicky-ui/icons";
 
 import type { AgentSessionGrouping, AgentSessionRuntime } from "../contracts/agent-session-store";
 import type { SessionTarget } from "../host/site-settings";
 import { InlineRuntimeBar, type AgentPickerSession } from "./AgentPicker";
+import { ExistingSessionPicker } from "./ExistingSessionPicker";
 import type { RuntimeCatalog } from "./runtime-families";
 import { SessionBadge } from "./SessionBadge";
 
@@ -44,7 +46,7 @@ export type EnableCardProps = {
   grouping?: { value: AgentSessionGrouping; onChange: (grouping: AgentSessionGrouping) => void; menu?: ReactNode } | undefined;
   /** Starts a session named from `prefix` and makes it the target's session; a rejection is shown inline. */
   onStart: (request: StartSessionRequest) => Promise<void>;
-  /** Makes an already running session the target's session; a rejection is shown inline. */
+  /** Makes an existing session the target's session; a rejection is shown inline. */
   onUse: (request: UseSessionRequest) => Promise<void>;
   /** Why a session cannot be started yet (for example no project is chosen); it disables Start and is shown beside it. */
   startBlocked?: string | undefined;
@@ -52,6 +54,8 @@ export type EnableCardProps = {
   error?: string | null | undefined;
   /** Rendered last, below a divider (the popup's sync status; the panel's agent-edits control). */
   footer?: ReactNode;
+  /** Additional settings actions below the footer. */
+  children?: ReactNode;
 };
 
 const ROUTES: Record<SessionTarget, { label: string; whenOn: string }> = {
@@ -75,25 +79,6 @@ function defaultName(target: PinnedTarget, host: string): string {
 
 function SessionIdentity({ session }: { session: AgentPickerSession }) {
   return <AgentIdentity {...(session.model ? { model: session.model } : { provider: session.source })} identityId={session.id} />;
-}
-
-function sessionItems(options: { items: AgentPickerSession[]; state: EnableCardProps["sessions"]["state"]; except: string | undefined; onSelect: (session: AgentPickerSession) => void }): { items: DropdownMenuItem[]; footer: ReactNode } {
-  const { items, state, except, onSelect } = options;
-  const choices = items.filter(session => session.id !== except);
-  return {
-    items: choices.map((session): DropdownMenuItem => ({
-      label: <span className="flex min-w-0 items-center gap-2">
-        <span className="min-w-0 truncate">{session.title}</span>
-        <SessionIdentity session={session} />
-        <span className={muted}>{session.resumable ? "resumes" : (session.status ?? "running")}</span>
-      </span>,
-      title: `${session.title}\n${session.cwd ?? ""}\n${session.id}`,
-      group: "Active sessions",
-      onSelect: () => onSelect(session),
-    })),
-    footer: state === "loading" ? <span role="status" className={`text-xs ${muted}`}>Loading active sessions…</span>
-      : state === "ready" && choices.length === 0 ? <span className={`text-xs ${muted}`}>No active sessions.</span> : null,
-  };
 }
 
 type RouteRowProps = { group: string; route: SessionTarget; selected: boolean; disabled: boolean; onSelect: () => void; children?: ReactNode };
@@ -127,20 +112,25 @@ function SessionSummary({ sessionId, items }: { sessionId: string | undefined; i
   );
 }
 
-type SessionMenu = { idle: boolean; choices: ReturnType<typeof sessionItems> };
+type OpenPicker = (trigger: HTMLButtonElement) => void;
 
-function SwitchMenu({ label, menuLabel, variant, menu }: { label: string; menuLabel: string; variant: "outline" | "ghost"; menu: SessionMenu }) {
-  return <DropdownMenu label={label} menuLabel={menuLabel} size="sm" variant={variant} align="left" items={menu.choices.items} {...(menu.choices.footer ? { footer: menu.choices.footer } : {})} />;
-}
-
-function CurrentSession({ session, sessionId, items, menu, onReplace }: { session: AgentPickerSession | undefined; sessionId: string; items: AgentPickerSession[]; menu: SessionMenu; onReplace: () => void }) {
+function CurrentSession({ session, sessionId, items, idle, onPick, onReplace }: {
+  session: AgentPickerSession | undefined;
+  sessionId: string;
+  items: AgentPickerSession[];
+  idle: boolean;
+  onPick: OpenPicker;
+  onReplace: () => void;
+}) {
   return (
     <>
       <SessionSummary sessionId={sessionId} items={items} />
       {session && <p className={muted}>{session.resumable ? "Resumes on the next comment" : (session.status ?? "running")}</p>}
       <div className="flex items-center gap-2">
-        <Button size="sm" variant="outline" disabled={!menu.idle} onClick={onReplace}>New session</Button>
-        <SwitchMenu label="Switch" menuLabel="Switch session" variant="outline" menu={menu} />
+        <Button size="sm" variant="outline" disabled={!idle} onClick={onReplace}>New session</Button>
+        <Button size="sm" variant="outline" aria-label="Switch session" disabled={!idle} onClick={event => onPick(event.currentTarget)}>
+          Switch <UiChevronRight className="size-3" aria-hidden />
+        </Button>
       </div>
     </>
   );
@@ -153,12 +143,13 @@ type NewSessionFormProps = {
   onName: (name: string) => void;
   /** The title of the session being replaced, when replacing one. */
   replacing: string | undefined;
-  menu: SessionMenu;
+  idle: boolean;
+  onPick: OpenPicker;
   onStart: () => void;
   onCancel: () => void;
 };
 
-function NewSessionForm({ runtime, startBlocked, name, onName, replacing, menu, onStart, onCancel }: NewSessionFormProps) {
+function NewSessionForm({ runtime, startBlocked, name, onName, replacing, idle, onPick, onStart, onCancel }: NewSessionFormProps) {
   const id = useId();
   return (
     <>
@@ -169,21 +160,24 @@ function NewSessionForm({ runtime, startBlocked, name, onName, replacing, menu, 
       <InlineRuntimeBar runtime={runtime.value} catalog={runtime.catalog} onChange={runtime.onChange} />
       {startBlocked && <p className={muted}>{startBlocked}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" disabled={!menu.idle || name.trim() === "" || startBlocked !== undefined} onClick={onStart}>Start session</Button>
-        {replacing !== undefined && <Button size="sm" variant="outline" disabled={!menu.idle} onClick={onCancel}>Cancel</Button>}
+        <Button size="sm" disabled={!idle || name.trim() === "" || startBlocked !== undefined} onClick={onStart}>Start session</Button>
+        {replacing !== undefined && <Button size="sm" variant="outline" disabled={!idle} onClick={onCancel}>Cancel</Button>}
       </div>
-      <SwitchMenu label="use a running session" menuLabel="Use a running session" variant="ghost" menu={menu} />
+      <Button size="sm" variant="ghost" disabled={!idle} onClick={event => onPick(event.currentTarget)}>
+        Use an existing session <UiChevronRight className="size-3" aria-hidden />
+      </Button>
       {replacing !== undefined && <p className={`flex flex-wrap items-center gap-1 ${muted}`}>Until it starts, comments keep going to <SessionBadge title={replacing} /></p>}
     </>
   );
 }
 
 type Run = (label: string, work: () => Promise<void>) => Promise<void>;
-type RouteContext = { card: EnableCardProps; group: string; idle: boolean; run: Run };
+type PickerRequest = { target: PinnedTarget; opener: HTMLButtonElement; onSelected: () => void };
+type RouteContext = { card: EnableCardProps; group: string; idle: boolean; run: Run; openPicker: (request: PickerRequest) => void };
 
 /** The page's or the global session route; it keeps its own form state while another route is selected. */
 function SessionRoute({ forTarget, route }: { forTarget: PinnedTarget; route: RouteContext }) {
-  const { card, group, idle, run } = route;
+  const { card, group, idle, run, openPicker } = route;
   const { host, target, sessions, runtime, startBlocked } = card;
   const sessionId = sessions[forTarget];
   const [name, setName] = useState<string>();
@@ -191,17 +185,10 @@ function SessionRoute({ forTarget, route }: { forTarget: PinnedTarget; route: Ro
   const row = { group, route: forTarget, selected: target.value === forTarget, disabled: !idle, onSelect: () => target.onChange(forTarget) };
   if (!row.selected) return <RouteRow {...row}><SessionSummary sessionId={sessionId} items={sessions.items} /></RouteRow>;
 
-  const act = (label: string, work: () => Promise<void>) => void run(label, async () => {
-    await work();
-    setReplacing(false);
-  });
-  const menu: SessionMenu = {
-    idle,
-    choices: sessionItems({ items: sessions.items, state: sessions.state, except: sessionId, onSelect: session => act("Switching session…", () => card.onUse({ target: forTarget, session })) }),
-  };
+  const pick: OpenPicker = opener => openPicker({ target: forTarget, opener, onSelected: () => setReplacing(false) });
   const current = sessionId ? sessions.items.find(session => session.id === sessionId) : undefined;
   if (sessionId && !replacing) {
-    return <RouteRow {...row}><CurrentSession session={current} sessionId={sessionId} items={sessions.items} menu={menu} onReplace={() => setReplacing(true)} /></RouteRow>;
+    return <RouteRow {...row}><CurrentSession session={current} sessionId={sessionId} items={sessions.items} idle={idle} onPick={pick} onReplace={() => setReplacing(true)} /></RouteRow>;
   }
   const value = name ?? defaultName(forTarget, host);
   return (
@@ -212,8 +199,12 @@ function SessionRoute({ forTarget, route }: { forTarget: PinnedTarget; route: Ro
         name={value}
         onName={setName}
         replacing={replacing && sessionId ? sessionTitle(sessionId, sessions.items) : undefined}
-        menu={menu}
-        onStart={() => act("Starting session…", () => card.onStart({ target: forTarget, prefix: value.trim(), runtime: runtime.value }))}
+        idle={idle}
+        onPick={pick}
+        onStart={() => void run("Starting session…", async () => {
+          await card.onStart({ target: forTarget, prefix: value.trim(), runtime: runtime.value });
+          setReplacing(false);
+        })}
         onCancel={() => setReplacing(false)}
       />
     </RouteRow>
@@ -275,11 +266,29 @@ function OffBody({ target }: { target: SessionTarget }) {
  * settings menu each feed it their own sources and decide what starting does.
  */
 export function EnableCard(props: EnableCardProps) {
-  const { host, enabled, actions, context, setup, error, status, footer } = props;
+  const { host, enabled, actions, context, setup, error, status, footer, children, sessions } = props;
   const group = useId();
   const [busy, setBusy] = useState("");
   const [failure, setFailure] = useState("");
+  const [picker, setPicker] = useState<PickerRequest>();
+  const header = useRef<HTMLElement>(null);
+  const returnFocus = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const opener = returnFocus.current;
+    if (picker || !opener) return;
+    returnFocus.current = null;
+    if (opener.isConnected) opener.focus();
+    else header.current?.focus();
+  }, [picker]);
 
+  const openPicker: RouteContext["openPicker"] = request => {
+    setFailure("");
+    setPicker(request);
+  };
+  const back = () => {
+    returnFocus.current = picker?.opener ?? null;
+    setPicker(undefined);
+  };
   const run: Run = async (label, work) => {
     setBusy(label);
     setFailure("");
@@ -292,37 +301,56 @@ export function EnableCard(props: EnableCardProps) {
     }
   };
   const message = error || failure;
+  const feedback = (busy || message || status) ? (
+    <div className="space-y-1 px-4 pb-3">
+      {busy && <p role="status" className={muted}>{busy}</p>}
+      {!busy && status && <p role="status" className={muted}>{status}</p>}
+      {message && <p role="alert" className="break-words text-destructive">{message}</p>}
+    </div>
+  ) : null;
 
   return (
-    <div className="flex flex-col text-xs">
-      <header className="flex h-[52px] items-center gap-2 border-b border-border pl-4 pr-2.5">
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={host}>{host}</span>
-        <span className={muted}>{enabled.value ? "On" : "Off"}</span>
-        <span title={enabled.disabled ? enabled.disabledReason : undefined}>
-          <Switch aria-label={`Gavel on ${host}`} checked={enabled.value} disabled={enabled.disabled === true} onChange={enabled.onChange} />
-        </span>
-        {actions}
-      </header>
-      {setup ? setup : enabled.value ? (
-        <>
-          {context}
-          <div className="px-4 py-3">
-            <fieldset className="m-0 min-w-0 border-0 p-0">
-              <legend className={`mb-2 p-0 ${muted}`}>Comments from this site go to</legend>
-              <Routes route={{ card: props, group, idle: busy === "", run }} />
-            </fieldset>
-            <p className={`mt-2 ${muted}`}>This is only the default. Each comment can still pick another session from its Runs on menu.</p>
-          </div>
-        </>
-      ) : <OffBody target={props.target.value} />}
-      {(busy || message || status) && (
-        <div className="space-y-1 px-4 pb-3">
-          {busy && <p role="status" className={muted}>{busy}</p>}
-          {!busy && status && <p role="status" className={muted}>{status}</p>}
-          {message && <p role="alert" className="break-words text-destructive">{message}</p>}
-        </div>
+    <>
+      <div hidden={picker !== undefined} className="text-xs">
+        <header ref={header} tabIndex={-1} className="flex h-[52px] items-center gap-2 border-b border-border pl-4 pr-2.5">
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={host}>{host}</span>
+          <span className={muted}>{enabled.value ? "On" : "Off"}</span>
+          <span title={enabled.disabled ? enabled.disabledReason : undefined}>
+            <Switch aria-label={`Gavel on ${host}`} checked={enabled.value} disabled={enabled.disabled === true} onChange={enabled.onChange} />
+          </span>
+          {actions}
+        </header>
+        {setup ? setup : enabled.value ? (
+          <>
+            {context}
+            <div className="px-4 py-3">
+              <fieldset className="m-0 min-w-0 border-0 p-0">
+                <legend className={`mb-2 p-0 ${muted}`}>Comments from this site go to</legend>
+                <Routes route={{ card: props, group, idle: busy === "", run, openPicker }} />
+              </fieldset>
+              <p className={`mt-2 ${muted}`}>This is only the default. Each comment can still pick another session from its Runs on menu.</p>
+            </div>
+          </>
+        ) : <OffBody target={props.target.value} />}
+        {!picker && feedback}
+        {footer && <footer className="border-t border-border px-4 py-2">{footer}</footer>}
+        {children}
+      </div>
+      {picker && (
+        <ExistingSessionPicker
+          busy={busy !== ""}
+          choices={sessions.items.filter(session => session.id !== sessions[picker.target])}
+          state={sessions.state}
+          routeLabel={ROUTES[picker.target].label}
+          feedback={feedback}
+          onBack={back}
+          onSelect={session => void run("Switching session…", async () => {
+            await props.onUse({ target: picker.target, session });
+            picker.onSelected();
+            back();
+          })}
+        />
       )}
-      {footer && <footer className="border-t border-border px-4 py-2">{footer}</footer>}
-    </div>
+    </>
   );
 }

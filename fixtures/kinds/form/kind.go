@@ -63,8 +63,8 @@ func (formKind) Execute(ctx context.Context, step *fixtures.StepContext) (fixtur
 	if err != nil {
 		return failed(step, start, err), nil
 	}
-	if step.Spec.ID == fixtures.ParamsStepID && len(f.shape.missing(f.values)) == 0 && prompt.Validate(f.schema, f.values) == nil {
-		return f.outcome(start, prompt.Answer{Values: f.values, At: time.Now(), By: AnsweredBySupplied}), nil
+	if f.canResolveParams() {
+		return f.outcome(start, prompt.Answer{Values: f.given, At: time.Now(), By: AnsweredBySupplied}), nil
 	}
 	if step.Opts.Prompter == nil {
 		return f.unanswered(failed(step, start, f.noPrompter())), nil
@@ -106,14 +106,16 @@ func (f *form) unanswered(outcome fixtures.StepOutcome) fixtures.StepOutcome {
 	return outcome
 }
 
-// form is one step's resolved form: its rendered config, normalised schema
-// and prefilled values.
+// form is one step's resolved form: its rendered config, normalised schema,
+// the values given up front (`default:` and supplied params) and the values it
+// asks prefilled with, which add a previous run's answers.
 type form struct {
 	step   *fixtures.StepContext
 	cfg    config
 	id     string
 	schema json.RawMessage
 	shape  formSchema
+	given  map[string]any
 	values map[string]any
 	low    *lowering
 }
@@ -132,11 +134,34 @@ func newForm(step *fixtures.StepContext, cfg config, low *lowering) (*form, erro
 	if id == fixtures.ParamsStepID {
 		supplied = step.Opts.Params
 	}
-	values, err := shape.prefill(cfg.Default, supplied)
+	given, err := shape.prefill(cfg.Default, supplied)
 	if err != nil {
 		return nil, fmt.Errorf("form %q: %w", id, err)
 	}
-	return &form{step: step, cfg: cfg, id: id, schema: schema, shape: shape, values: values, low: low}, nil
+	values, err := shape.prefill(cfg.Default, shape.current(step.Opts.Prefill[id]), supplied)
+	if err != nil {
+		return nil, fmt.Errorf("form %q: %w", id, err)
+	}
+	return &form{step: step, cfg: cfg, id: id, schema: schema, shape: shape, given: given, values: values, low: low}, nil
+}
+
+func (f *form) canResolveParams() bool {
+	if f.step.Spec.ID != fixtures.ParamsStepID || len(f.shape.missing(f.given)) > 0 || prompt.Validate(f.schema, f.given) != nil {
+		return false
+	}
+	if f.step.Opts.Prompter == nil {
+		return true
+	}
+	supplied := f.step.Opts.Params
+	if len(supplied) == 0 {
+		return false
+	}
+	for _, key := range f.shape.shown(f.given).Required {
+		if _, ok := supplied[key]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func (f *form) noPrompter() error {

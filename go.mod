@@ -21,26 +21,27 @@ require (
 	github.com/dustin/go-humanize v1.0.1
 	github.com/eko/gocache/lib/v4 v4.2.3
 	github.com/flanksource/captain v0.0.113
-	github.com/flanksource/clicky v1.21.102
-	github.com/flanksource/clicky/aichat v1.21.102
-	github.com/flanksource/commons v1.65.2
+	github.com/flanksource/clicky v1.21.110
+	github.com/flanksource/clicky/aichat v1.21.109
+	github.com/flanksource/clicky/valkey v1.21.101
+	github.com/flanksource/commons v1.66.0
 	github.com/flanksource/commons-db v0.1.121
-	github.com/flanksource/commons-db/cmd/query v0.1.113
-	github.com/flanksource/commons-db/recordstore v0.1.113
-	github.com/flanksource/commons-db/tracing v0.1.113
-	github.com/flanksource/deps v1.0.58-0.20261209073223-3852506732b7
-	github.com/flanksource/deps/start v1.0.55
-	github.com/flanksource/gavel/sdk v0.1.0
-	github.com/flanksource/gomplate/v4 v4.0.10
+	github.com/flanksource/commons-db/cmd/query v0.1.117
+	github.com/flanksource/commons-db/recordstore v0.1.117
+	github.com/flanksource/commons-db/tracing v0.1.117
+	github.com/flanksource/deps v1.0.58
+	github.com/flanksource/deps/start v1.0.58
+	github.com/flanksource/gavel/sdk v0.1.1
+	github.com/flanksource/gomplate/v4 v4.0.11
 	github.com/flanksource/mission-control-sdk/go v0.0.4
 	github.com/flanksource/repomap v0.4.1
-	github.com/flanksource/telltale/sdk v0.0.7
-	github.com/flanksource/telltale/sdk/captain v0.0.7
-	github.com/flanksource/telltale/sdk/clicky v0.0.7
-	github.com/flanksource/telltale/sdk/commonsdb v0.0.7
-	github.com/flanksource/telltale/sdk/commonslog v0.0.7
-	github.com/flanksource/telltale/sdk/otel v0.0.7
-	github.com/flanksource/uir v1.17.0
+	github.com/flanksource/telltale/sdk v0.0.8
+	github.com/flanksource/telltale/sdk/captain v0.0.8
+	github.com/flanksource/telltale/sdk/clicky v0.0.8
+	github.com/flanksource/telltale/sdk/commonsdb v0.0.8
+	github.com/flanksource/telltale/sdk/commonslog v0.0.8
+	github.com/flanksource/telltale/sdk/otel v0.0.8
+	github.com/flanksource/uir v1.17.2
 	github.com/fsnotify/fsevents v0.2.0
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/ghodss/yaml v1.0.0
@@ -74,6 +75,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.10
 	github.com/stretchr/testify v1.12.1
+	github.com/valkey-io/valkey-go v1.0.79
 	github.com/wailsapp/wails/v3 v3.0.0-beta.16
 	github.com/xuri/excelize/v2 v2.11.1
 	github.com/yuin/goldmark v1.8.7
@@ -208,7 +210,6 @@ require (
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/fergusstrange/embedded-postgres v1.34.0 // indirect
 	github.com/firebase/genkit/go v1.13.1 // indirect
-	github.com/flanksource/clicky/valkey v1.21.101 // indirect
 	github.com/flanksource/is-healthy v1.0.93 // indirect
 	github.com/flanksource/sandbox-runtime v1.0.2 // indirect
 	github.com/flanksource/sqlglot-go v1.7.11 // indirect
@@ -308,6 +309,7 @@ require (
 	github.com/mattn/go-isatty v0.0.22 // indirect
 	github.com/mattn/go-localereader v0.0.1 // indirect
 	github.com/mattn/go-runewidth v0.0.21 // indirect
+	github.com/maypok86/otter/v2 v2.4.0 // indirect
 	github.com/mbleigh/raymond v0.0.0-20250414171441-6b3a58ab9e0a // indirect
 	github.com/mitchellh/go-wordwrap v1.0.1 // indirect
 	github.com/mitchellh/hashstructure/v2 v2.0.2 // indirect
@@ -370,6 +372,7 @@ require (
 	github.com/superfly/ltx v0.5.2 // indirect
 	github.com/t14raptor/go-fast v0.1.0 // indirect
 	github.com/tetratelabs/wazero v1.2.1 // indirect
+	github.com/tidwall/btree v1.8.2 // indirect
 	github.com/tidwall/gjson v1.18.0 // indirect
 	github.com/tidwall/match v1.2.0 // indirect
 	github.com/tidwall/pretty v1.2.1 // indirect
@@ -380,7 +383,6 @@ require (
 	github.com/tklauser/go-sysconf v0.3.16 // indirect
 	github.com/tklauser/numcpus v0.11.0 // indirect
 	github.com/ulikunitz/xz v0.5.15 // indirect
-	github.com/valkey-io/valkey-go v1.0.79 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
 	github.com/valyala/fasttemplate v1.2.2 // indirect
 	github.com/wasilibs/go-re2 v1.3.0 // indirect
