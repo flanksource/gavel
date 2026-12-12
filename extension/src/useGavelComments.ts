@@ -28,6 +28,28 @@ function describe(cause: unknown): string {
 /** The change kinds of gavel's cache feed: any of them may change the page's comments. */
 const CHANGE_EVENTS = ["added", "updated", "removed", "dropped"];
 
+type Listener = [type: string, listener: () => void];
+
+/** Adds each listener to source and returns the function that removes them all. */
+function listen(source: EventSourceLike, listeners: Listener[]): () => void {
+  for (const [type, listener] of listeners) source.addEventListener(type, listener);
+  return () => {
+    for (const [type, listener] of listeners) source.removeEventListener(type, listener);
+  };
+}
+
+/** Calls fn once delayMs after the last call; cancel drops a pending call. */
+function coalesced(fn: () => void, delayMs: number) {
+  let timer: number | undefined;
+  return {
+    call: () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(fn, delayMs);
+    },
+    cancel: () => window.clearTimeout(timer),
+  };
+}
+
 export type GavelComments = {
   comments: StoredComment[];
   loading: boolean;
@@ -106,35 +128,41 @@ export function useGavelComments(options: { client: GavelClient; page: PageRef |
 
   useEffect(() => () => window.clearTimeout(retryTimer.current), []);
 
+  const retryLater = useCallback(() => {
+    window.clearTimeout(retryTimer.current);
+    retryTimer.current = window.setTimeout(() => void refresh(), RECONNECT_MS);
+  }, [refresh]);
+
   // The feed is one sub on the panel's shared event hub, never a connection of its own. It reports
   // every change to the organization's comments, so each one reloads the page's listing. A reset
   // (its cursor expired) or a drop closes it and reopens it from a freshly read listing's cursor.
   useEffect(() => {
     if (feedFrom === null) return;
-    let refreshTimer: number | undefined;
     const feed: EventSourceLike = streams(client.eventsUrl(feedFrom));
-    const reload = () => {
-      window.clearTimeout(refreshTimer);
-      refreshTimer = window.setTimeout(() => void refresh(), REFRESH_DEBOUNCE_MS);
-    };
+    const reload = coalesced(() => void refresh(), REFRESH_DEBOUNCE_MS);
     feed.onopen = () => setStreamError(null);
-    for (const kind of CHANGE_EVENTS) feed.addEventListener(kind, reload);
-    feed.addEventListener("reset", () => {
-      setFeedFrom(null);
-      void refresh();
-    });
+    const unlisten = listen(feed, [
+      ...CHANGE_EVENTS.map((kind): Listener => [kind, reload.call]),
+      [
+        "reset",
+        () => {
+          setFeedFrom(null);
+          void refresh();
+        },
+      ],
+    ]);
     feed.onerror = frame => {
       setStreamError(`Live updates stopped: ${frame instanceof ErrorEvent && frame.message ? frame.message : "the connection to gavel dropped"}; reconnecting`);
       feed.close();
       setFeedFrom(null);
-      window.clearTimeout(retryTimer.current);
-      retryTimer.current = window.setTimeout(() => void refresh(), RECONNECT_MS);
+      retryLater();
     };
     return () => {
+      unlisten();
+      reload.cancel();
       feed.close();
-      window.clearTimeout(refreshTimer);
     };
-  }, [client, streams, refresh, feedFrom]);
+  }, [client, streams, refresh, retryLater, feedFrom]);
 
   const root = (id: string): StoredComment => {
     const comment = latest.current.find(entry => entry.id === id);
