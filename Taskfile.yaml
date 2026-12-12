@@ -165,7 +165,10 @@ tasks:
       - editor/ui/dist/page-runtime/sw.js
 
   build:
-    desc: Build the binary
+    desc: |
+      Build the binary. Always invokes go build: the binary embeds non-Go files
+      (prompts, UI assets), and Go's build cache already tracks them and skips
+      unchanged work.
     vars:
       VERSION:
         sh: git describe --tags --always --match 'v[0-9]*' 2>/dev/null || echo "dev"
@@ -183,13 +186,6 @@ tasks:
         else
           go build -ldflags "{{.LDFLAGS}}" -o {{.BINARY_NAME}} {{.MAIN_PACKAGE}}
         fi
-    sources:
-      - ./**/*.go
-      - go.mod
-      - go.sum
-      - ./internal/webassets/assets-release.json
-    generates:
-      - ./{{.BINARY_NAME}}
 
   ui:bundle:
     desc: Prepare Gavel's web asset bundle from published dependencies with per-frontend reuse
