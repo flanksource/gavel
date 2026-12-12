@@ -22,6 +22,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// useLocalConnectionKeeper encrypts the test's connection catalog with an explicit local_kms
+// keeper. Without one the platform default applies, which on macOS is the Keychain KEK (see
+// connections.Keeper), so a test would depend on the developer's Keychain.
+func useLocalConnectionKeeper(t *testing.T) {
+	t.Helper()
+	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "local_kms://"+base64.URLEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
+}
+
 // connectionFiles makes the working directory hold a github connection for acme's repositories,
 // with no other GitHub credential on the host.
 func connectionFiles(t *testing.T) {
@@ -57,7 +65,7 @@ func TestATokenLookupNeverOpensTheDatabase(t *testing.T) {
 
 func TestALocalDashboardsCatalogSuppliesRepositoryTokens(t *testing.T) {
 	connectionFiles(t)
-	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
+	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString([]byte(strings.Repeat("c", 32))))
 	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_local_catalog"}).DSN())
 	opened, err := database.Open(t.Context(), database.WithMigrations())

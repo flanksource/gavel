@@ -1,6 +1,7 @@
 package connections
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -32,6 +33,27 @@ var _ = Describe("sensitive keeper configuration", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(encoded)).NotTo(ContainSubstring(canary))
 	})
+	It("derives the non-macOS keeper from GAVEL_SECRET_KEY, one key id per secret", func() {
+		keyID := func(secret byte) string {
+			GinkgoT().Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{secret}, 32)))
+			keeper, id, err := secretKeyKeeper(context.Background())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(keeper.Close()).To(Succeed())
+			return id
+		}
+		first, again, other := keyID('a'), keyID('a'), keyID('b')
+		Expect(first).To(HavePrefix("local-"))
+		Expect([]bool{first == again, first == other}).To(Equal([]bool{true, false}))
+	})
+	DescribeTable("refuses a missing or short GAVEL_SECRET_KEY", func(value string) {
+		GinkgoT().Setenv("GAVEL_SECRET_KEY", value)
+		_, _, err := secretKeyKeeper(context.Background())
+		Expect(err).To(MatchError(ContainSubstring("at least 32 base64-encoded bytes")))
+	},
+		Entry("unset", ""),
+		Entry("not base64", "!!!"),
+		Entry("31 bytes", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("s"), 31))),
+	)
 	It("keeps invalid inline key material out of errors", func() {
 		const canary = "invalid-keeper-value-canary"
 		GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir())
