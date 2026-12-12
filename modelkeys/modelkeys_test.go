@@ -1,6 +1,6 @@
 // Tests the model key store against a migrated database: named keys, several per provider with one
-// in use by runs, encryption bound to its org and provider, validation, and the error a changed
-// GAVEL_SECRET_KEY gives.
+// in use by runs, each run keeping the key it started with, encryption bound to its org and
+// provider, validation, and the error a changed GAVEL_SECRET_KEY gives.
 package modelkeys_test
 
 import (
@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/commons-db/secret"
@@ -323,4 +324,57 @@ func TestValueInUseIsTheValueOfTheKeyRunsUse(t *testing.T) {
 	_, err = f.store.ValueInUse(t.Context(), f.other, "anthropic")
 	require.ErrorIs(t, err, modelkeys.ErrNotFound)
 	assert.Equal(t, "model key not found: organization "+f.other.String()+" has no anthropic key", err.Error())
+}
+
+// run records a sandbox run of org created at, returning its id.
+func (f fixture) run(t *testing.T, org uuid.UUID, at time.Time) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	require.NoError(t, f.db.Exec(`INSERT INTO sandbox_runs (id, org_id, kind, status, backend, created_at) VALUES (?, ?, 'agent', 'running', 'substrate', ?)`,
+		id, org, at).Error)
+	return id
+}
+
+func TestARunKeepsTheKeyItStartedWith(t *testing.T) {
+	f := newFixture(t)
+	team := f.add(t, f.acme, "Team", "claude-code-oauth-token", oauthToken, false)
+	console := f.add(t, f.acme, "Console", "anthropic-api-key", apiKey, false)
+	pinned, unpinned := f.run(t, f.acme, time.Now()), f.run(t, f.acme, time.Now())
+	require.NoError(t, f.store.Pin(t.Context(), pinned, []modelkeys.Summary{team}))
+
+	require.NoError(t, f.store.Use(t.Context(), f.acme, console.ID))
+	value, err := f.store.RunValue(t.Context(), f.acme, pinned, "anthropic")
+	require.NoError(t, err)
+	assert.Equal(t, oauthToken, value, "the key it started with, though runs use another now")
+	value, err = f.store.RunValue(t.Context(), f.acme, unpinned, "anthropic")
+	require.NoError(t, err)
+	assert.Equal(t, apiKey, value, "a run with no key of its own uses the key runs use")
+
+	require.NoError(t, f.store.Delete(t.Context(), f.acme, team.ID, nil))
+	value, err = f.store.RunValue(t.Context(), f.acme, pinned, "anthropic")
+	require.NoError(t, err)
+	assert.Equal(t, apiKey, value, "once its key is deleted, the key runs use")
+}
+
+func TestListCountsTheRunsThatStartedWithEachKeyThisMonth(t *testing.T) {
+	f := newFixture(t)
+	team := f.add(t, f.acme, "Team", "claude-code-oauth-token", oauthToken, false)
+	f.add(t, f.acme, "Console", "anthropic-api-key", apiKey, false)
+	now := time.Now().UTC()
+	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	last := now.Add(-time.Minute)
+	for _, at := range []time.Time{last, month.Add(time.Second), month.Add(-time.Hour)} {
+		require.NoError(t, f.store.Pin(t.Context(), f.run(t, f.acme, at), []modelkeys.Summary{team}))
+	}
+
+	keys, err := f.store.List(t.Context(), f.acme)
+	require.NoError(t, err)
+	require.Len(t, keys, 2)
+	assert.Equal(t, "Team", keys[0].Name)
+	assert.Equal(t, 2, keys[0].RunsThisMonth, "runs since the first of the month, UTC")
+	require.NotNil(t, keys[0].LastUsedAt)
+	assert.WithinDuration(t, last, *keys[0].LastUsedAt, time.Millisecond)
+	assert.Equal(t, "Console", keys[1].Name)
+	assert.Zero(t, keys[1].RunsThisMonth)
+	assert.Nil(t, keys[1].LastUsedAt)
 }

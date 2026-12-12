@@ -346,6 +346,28 @@ func TestDispatcherGivesAGitHubRepositorysRunATokenForItsPrivateDependencies(t *
 	assert.NotContains(t, executor.submitted[1].Env, "GOPRIVATE")
 }
 
+func TestDispatcherRecordsTheKeyEachRunStartsWith(t *testing.T) {
+	executor := &memoryExecutor{output: "ok\n"}
+	dispatcher, db, _, org := newDispatcher(t, executor)
+	withModelKeys(t, dispatcher)
+	addModelKey(t, dispatcher.Keys, org, "claude-code-oauth-token", "sk-ant-oat01-dispatch-test")
+	spare, err := dispatcher.Keys.Add(t.Context(), org, nil, modelkeys.NewKey{Name: "Spare", Kind: "anthropic-api-key", Value: "sk-ant-api03-dispatch-spare"})
+	require.NoError(t, err)
+
+	run, err := dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent"}, nil)
+	require.NoError(t, err)
+	_, err = run.Wait(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, dispatcher.Keys.Use(t.Context(), org, spare.ID))
+
+	value, err := dispatcher.Keys.RunValue(t.Context(), org, run.ID, "anthropic")
+	require.NoError(t, err)
+	assert.Equal(t, "sk-ant-oat01-dispatch-test", value, "the key in use when it started")
+	var pinned int64
+	require.NoError(t, db.Raw(`SELECT count(*) FROM sandbox_run_model_keys WHERE run_id = ?`, run.ID).Scan(&pinned).Error)
+	assert.Equal(t, int64(1), pinned)
+}
+
 func TestDispatcherRefusesAnAgentRunWithoutAModelKey(t *testing.T) {
 	executor := &memoryExecutor{output: "ok\n"}
 	dispatcher, db, _, org := newDispatcher(t, executor)

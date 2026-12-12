@@ -81,6 +81,10 @@ type Summary struct {
 	UpdatedBy *uuid.UUID `json:"updatedBy"`
 	// UpdatedByName is the name, or else the email, of the user who last set it.
 	UpdatedByName string `json:"updatedByName,omitempty"`
+	// RunsThisMonth is how many runs started with the key since the first of the month, UTC, and
+	// LastUsedAt when the last one did.
+	RunsThisMonth int        `json:"runsThisMonth"`
+	LastUsedAt    *time.Time `json:"lastUsedAt,omitempty"`
 }
 
 // NewKey is a key to add: its name, kind and value, and whether runs use it from now on. A
@@ -113,12 +117,18 @@ type Store struct {
 	DB *gorm.DB
 }
 
-// summaryColumns are the columns a Summary scans, from org_model_keys k joined to its user u.
+// summaryColumns are the columns a Summary scans, from org_model_keys k joined to its user u and
+// its runs' use runs.
 const summaryColumns = `k.id, k.name, k.provider, k.kind, k.hint, k.in_use, k.updated_at, k.updated_by,
-	COALESCE(NULLIF(u.name, ''), u.email, '') AS updated_by_name`
+	COALESCE(NULLIF(u.name, ''), u.email, '') AS updated_by_name, runs.runs_this_month, runs.last_used_at`
 
 // summaryFrom is the FROM clause of summaryColumns.
-const summaryFrom = `org_model_keys k LEFT JOIN users u ON u.id = k.updated_by`
+const summaryFrom = `org_model_keys k LEFT JOIN users u ON u.id = k.updated_by
+	CROSS JOIN LATERAL (
+		SELECT count(*) FILTER (WHERE created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS runs_this_month,
+			max(created_at) AS last_used_at
+		FROM sandbox_run_model_keys WHERE key_id = k.id
+	) runs`
 
 // Add validates key and stores it encrypted as one of org's keys, returning it. Runs use it once
 // it asks to be used or is its provider's first key.
@@ -399,6 +409,31 @@ func (s Store) ValueInUse(ctx context.Context, org uuid.UUID, provider string) (
 		return "", fmt.Errorf("%w: organization %s has no %s key", ErrNotFound, org, provider)
 	}
 	return s.Value(ctx, org, rows[0].ID)
+}
+
+// Pin records keys as the ones run started with, one per provider, at the time run was recorded.
+func (s Store) Pin(ctx context.Context, run uuid.UUID, keys []Summary) error {
+	for _, key := range keys {
+		if err := s.DB.WithContext(ctx).Exec(`INSERT INTO sandbox_run_model_keys (run_id, provider, key_id, created_at)
+			SELECT id, ?, ?, created_at FROM sandbox_runs WHERE id = ?`, key.Provider, key.ID, run).Error; err != nil {
+			return fmt.Errorf("record run %s's %s key %q: %w", run, key.Provider, key.Name, err)
+		}
+	}
+	return nil
+}
+
+// RunValue decrypts the key of provider org's run started with or, without one or once it was
+// deleted, the one org's runs use.
+func (s Store) RunValue(ctx context.Context, org, run uuid.UUID, provider string) (string, error) {
+	var rows []struct{ KeyID *uuid.UUID }
+	if err := s.DB.WithContext(ctx).Raw(`SELECT key_id FROM sandbox_run_model_keys WHERE run_id = ? AND provider = ?`, run, provider).
+		Scan(&rows).Error; err != nil {
+		return "", fmt.Errorf("read run %s's %s key: %w", run, provider, err)
+	}
+	if len(rows) == 1 && rows[0].KeyID != nil {
+		return s.Value(ctx, org, *rows[0].KeyID)
+	}
+	return s.ValueInUse(ctx, org, provider)
 }
 
 // owner is encrypted in front of a key and checked on decrypting, so a ciphertext copied into
