@@ -18,9 +18,13 @@ body[data-floating-draft] {
   background: transparent;
 }
 
-/* The popup is a fixed-width column (w-96) that grows with its content (Chrome caps popups at 800px). */
 body[data-popup],
 body[data-popup] #app {
-  width: 24rem;
+  width: 30rem;
   height: auto;
+}
+
+/* Keep short screens at a consistent height. */
+body[data-popup] {
+  min-height: 600px;
 }

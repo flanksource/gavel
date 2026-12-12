@@ -8,14 +8,17 @@ import type { AgentSessionGrouping, AgentSessionRuntime } from "../contracts/age
 import { RuntimeIdentity } from "./RuntimeIdentity";
 import { runtimeOfSpecValue, specValueOfRuntime, type RuntimeCatalog } from "./runtime-families";
 
-/** A live agent session the picker lists; the host maps its own session shape onto this. */
+/** An agent session offered by the host. */
 export type AgentPickerSession = {
   id: string;
   title: string;
   /** The agent that runs it (claude, codex); names the identity when no `model` is known. */
   source: string;
+  provider?: string | undefined;
   model?: string | undefined;
   cwd?: string | undefined;
+  startedAt?: string | undefined;
+  lastUsedAt?: string | undefined;
   status?: string | undefined;
   /** The session has ended and delivering to it resumes it; shown in place of its status. */
   resumable?: boolean | undefined;

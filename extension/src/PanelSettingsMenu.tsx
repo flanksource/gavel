@@ -3,8 +3,9 @@ import { Button, DropdownMenu } from "@flanksource/clicky-ui";
 import { UiGearSix } from "@flanksource/clicky-ui/icons";
 
 export type AssignAllAction = { label: string; disabled?: boolean; onSelect: () => void };
+export type RenderPanelSettings = (assignment: ReactNode) => ReactNode;
 
-export function PanelSettingsMenu({ settingsContent, assignAll }: { settingsContent: ReactNode; assignAll: AssignAllAction }) {
+export function PanelSettingsMenu({ renderSettings, assignAll }: { renderSettings: RenderPanelSettings; assignAll: AssignAllAction }) {
   return (
     <DropdownMenu
       role="dialog"
@@ -18,8 +19,7 @@ export function PanelSettingsMenu({ settingsContent, assignAll }: { settingsCont
         </Button>
       }
     >
-      {close => <>
-        {settingsContent}
+      {close => renderSettings(
         <section aria-label="Assign all open threads" className="border-t border-border p-3">
           <Button
             size="sm"
@@ -31,7 +31,7 @@ export function PanelSettingsMenu({ settingsContent, assignAll }: { settingsCont
             {assignAll.label}
           </Button>
         </section>
-      </>}
+      )}
     </DropdownMenu>
   );
 }

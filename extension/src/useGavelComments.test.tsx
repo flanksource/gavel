@@ -10,7 +10,9 @@ const page = { url: "https://example.com/docs", title: "Docs" };
 const root: StoredComment = { id: "c-1", version: 4, body: "Too small", createdAt: "2026-11-01T10:00:00Z", author: { name: "You", kind: "user" }, status: "open", anchor: "#hero" };
 const reply: StoredComment = { id: "m-1", rootId: "c-1", parentId: "c-1", version: 4, body: "Fixed", createdAt: "2026-11-01T10:01:00Z", author: { name: "Claude", kind: "agent" }, anchor: "#hero" };
 
-const eventsUrl = (after: number) => `http://localhost:9092/api/v1/comments/events?after=${after}`;
+const eventsUrl = (cursor: string) => `http://localhost:9092/api/cache-data/comments/changes?after=${cursor}`;
+/** What `GavelClient.list` answers: the page's comments and the cursor of the change feed before they were read. */
+const listing = (comments: StoredComment[], cursor = "cursor-1") => ({ comments, cursor });
 
 /** One logical stream handed out by the fake hub; the test drives its frames. */
 class FakeFeed implements EventSourceLike {
@@ -28,9 +30,10 @@ class FakeFeed implements EventSourceLike {
     this.listeners.get(type)?.delete(listener);
   }
   close() { this.closed = true; this.readyState = 2; }
-  emit(sequence: number) {
-    const frame = new MessageEvent("comment", { data: JSON.stringify({ sequence, commentId: root.id, kind: "update" }) });
-    for (const listener of this.listeners.get("comment") ?? []) (typeof listener === "function" ? listener : listener.handleEvent.bind(listener))(frame);
+  /** A frame of the cache change feed: `added`, `updated`, `removed`, `dropped` or `reset`. */
+  emit(kind: string) {
+    const frame = new MessageEvent(kind, { data: JSON.stringify({ kind, key: root.id }) });
+    for (const listener of this.listeners.get(kind) ?? []) (typeof listener === "function" ? listener : listener.handleEvent.bind(listener))(frame);
   }
   fail(message: string) { this.onerror?.(new ErrorEvent("error", { message })); }
 }
@@ -51,7 +54,7 @@ function fakeClient(overrides: Record<string, unknown> = {}) {
   const client = {
     scope: "gavel://project/site",
     eventsUrl,
-    list: vi.fn(async () => [root, reply]),
+    list: vi.fn(async () => listing([root, reply])),
     act: vi.fn(async () => root),
     batch: vi.fn(async () => []),
     reply: vi.fn(async () => [root, reply]),
@@ -164,7 +167,7 @@ it("reloads the thread after a failed delivery so the recorded hand-off error sh
 
 it("delivers several threads in one batch at the versions last seen, then reloads", async () => {
   const other: StoredComment = { ...root, id: "c-2", version: 7 };
-  const { client, calls } = fakeClient({ list: vi.fn(async () => [root, other]), deliverBatch: vi.fn(async () => [root, other]) });
+  const { client, calls } = fakeClient({ list: vi.fn(async () => listing([root, other])), deliverBatch: vi.fn(async () => [root, other]) });
   const { result } = await loaded(client);
   await act(() => result.current.deliverAll(["c-1", "c-2"], { kind: "session", sessionId: "s-1" }));
   expect(calls.deliverBatch).toHaveBeenCalledWith({
@@ -192,28 +195,66 @@ it("surfaces a failed load instead of showing no comments", async () => {
   expect(result.current.loading).toBe(false);
 });
 
-it("follows the event feed as one hub stream, reloading once per burst of events and keeping the cursor", async () => {
+it("opens the cache change feed as one hub stream after the listing's cursor, reloading once per burst of changes", async () => {
   const { client, calls } = fakeClient();
   const { feeds, streams } = fakeStreams();
   await loaded(client, streams);
-  expect(feeds.map(feed => feed.url)).toEqual([eventsUrl(0)]);
-  act(() => { feeds[0]!.emit(7); feeds[0]!.emit(8); });
+  await waitFor(() => expect(feeds.map(feed => feed.url)).toEqual([eventsUrl("cursor-1")]));
+  act(() => { feeds[0]!.emit("added"); feeds[0]!.emit("updated"); feeds[0]!.emit("removed"); feeds[0]!.emit("dropped"); });
   await waitFor(() => expect(calls.list).toHaveBeenCalledTimes(2));
-  expect(window.localStorage.getItem(`gavel.events.${client.scope}`)).toBe("8");
+  expect(feeds).toHaveLength(1);
 });
 
-it("reports a dropped feed and reopens it from the latest cursor, not where it first opened", async () => {
+it("opens no feed until a listing has loaded, and retries a failed listing until it does", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
-    const { client } = fakeClient();
+    const list = vi.fn()
+      .mockRejectedValueOnce(new Error("Cannot reach gavel"))
+      .mockResolvedValue(listing([root, reply]));
+    const { client } = fakeClient({ list });
+    const { feeds, streams } = fakeStreams();
+    const { result } = renderHook(() => useGavelComments({ client, page, streams }));
+    await waitFor(() => expect(result.current.error).toBe("Cannot reach gavel"));
+    expect(feeds).toHaveLength(0);
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    await waitFor(() => expect(result.current.comments).toHaveLength(2));
+    expect(result.current.error).toBeNull();
+    expect(feeds.map(feed => feed.url)).toEqual([eventsUrl("cursor-1")]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("reloads and follows the feed from the new listing's cursor when its cursor expires (reset)", async () => {
+  const list = vi.fn()
+    .mockResolvedValueOnce(listing([root, reply], "cursor-1"))
+    .mockResolvedValue(listing([root, reply], "cursor-5"));
+  const { client } = fakeClient({ list });
+  const { feeds, streams } = fakeStreams();
+  await loaded(client, streams);
+  await waitFor(() => expect(feeds).toHaveLength(1));
+  act(() => feeds[0]!.emit("reset"));
+  await waitFor(() => expect(feeds.map(feed => feed.url)).toEqual([eventsUrl("cursor-1"), eventsUrl("cursor-5")]));
+  expect(feeds[0]!.closed).toBe(true);
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
+it("reports a dropped feed, then reloads and reopens it from the new listing's cursor rather than the stale one", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const list = vi.fn()
+      .mockResolvedValueOnce(listing([root, reply], "cursor-1"))
+      .mockResolvedValue(listing([root, reply], "cursor-12"));
+    const { client } = fakeClient({ list });
     const { feeds, streams } = fakeStreams();
     const { result } = await loaded(client, streams);
-    act(() => feeds[0]!.emit(12));
-    act(() => feeds[0]!.fail("sub closed with status 503"));
-    expect(result.current.error).toBe("Live updates stopped: sub closed with status 503; reconnecting");
+    await waitFor(() => expect(feeds).toHaveLength(1));
+    act(() => feeds[0]!.fail("sub closed with status 410"));
+    expect(result.current.error).toBe("Live updates stopped: sub closed with status 410; reconnecting");
     expect(feeds[0]!.closed).toBe(true);
+    expect(list).toHaveBeenCalledTimes(1);
     await act(() => vi.advanceTimersByTimeAsync(3000));
-    expect(feeds.map(feed => feed.url)).toEqual([eventsUrl(0), eventsUrl(12)]);
+    await waitFor(() => expect(feeds.map(feed => feed.url)).toEqual([eventsUrl("cursor-1"), eventsUrl("cursor-12")]));
     act(() => feeds[1]!.onopen?.(new Event("open")));
     expect(result.current.error).toBeNull();
   } finally {
@@ -225,6 +266,7 @@ it("closes its feed when unmounted", async () => {
   const { client } = fakeClient();
   const { feeds, streams } = fakeStreams();
   const { unmount } = await loaded(client, streams);
+  await waitFor(() => expect(feeds).toHaveLength(1));
   unmount();
   expect(feeds[0]!.closed).toBe(true);
 });

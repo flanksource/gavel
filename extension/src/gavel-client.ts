@@ -2,7 +2,9 @@ import type { GitDiffPayload } from "@flanksource/clicky-ui/data";
 import type { CommentMentionable } from "@flanksource/clicky-ui/comments";
 import type { AgentSessionGrouping, AgentSessionRuntime } from "../contracts/agent-session-store";
 import type { StoredComment } from "../contracts/comments-store";
+import type { CacheResourceParams } from "@flanksource/clicky-ui/hooks";
 import { externalUrl, type Selection } from "../host/model";
+import { CACHE_DATA_PATH, CACHE_HEADERS, readCacheRows, type CacheRows } from "./cache-data";
 import {
   bodyFor,
   contentFor,
@@ -38,10 +40,8 @@ import {
 export { DEFAULT_RUN_PROMPT, type CommentAgent, type CommentAgentSettings, type CommentEdits, type DeliverBatchRequest, type DeliverTarget, type SettingsRef, type GavelAgentSession as AgentSession };
 export type RunTarget = Extract<DeliverTarget, { kind: "run" }>;
 const PNG_PREFIX = "data:image/png;base64,";
-const PAGE_SIZE = 200;
 
 export type PageRef = { url: string; title: string };
-export type GavelEvent = { sequence: number; commentId: string; kind: string };
 export type DomSelector = { kind: "dom"; anchor: string; locators?: NonNullable<Selection["element"]["locators"]>; html: string };
 
 export class GavelError extends Error {
@@ -99,14 +99,6 @@ export function screenshotBase64(dataUrl: string): string {
   return data;
 }
 
-/** One `comment` frame of gavel's comment event feed. */
-export function parseEvent(data: string): GavelEvent {
-  const value: unknown = JSON.parse(data);
-  if (!value || typeof value !== "object" || typeof (value as GavelEvent).sequence !== "number" || typeof (value as GavelEvent).commentId !== "string")
-    throw new Error(`Gavel sent an invalid event: ${data}`);
-  return value as GavelEvent;
-}
-
 type ClientOptions = { server: string; project: string; fetch?: typeof fetch };
 type ReadOptions = { signal?: AbortSignal };
 
@@ -117,7 +109,7 @@ export const REQUEST_TIMEOUT_MS = 15_000;
  * Sends one request to gavel and reads its whole body, failing when the exchange takes longer
  * than REQUEST_TIMEOUT_MS. A caller's abort passes through as its AbortError.
  */
-async function request(options: { url: URL; init?: RequestInit; fetch: typeof fetch; server: string }): Promise<{ status: number; text: string }> {
+async function request(options: { url: URL; init?: RequestInit; fetch: typeof fetch; server: string }): Promise<{ status: number; text: string; headers: Headers }> {
   const { url, init = {}, server } = options;
   const method = init.method ?? "GET";
   const timeout = new AbortController();
@@ -126,7 +118,7 @@ async function request(options: { url: URL; init?: RequestInit; fetch: typeof fe
   try {
     const response = await options.fetch(url, { ...init, signal });
     if (!response.ok) throw await failure(response, url, method);
-    return { status: response.status, text: await response.text() };
+    return { status: response.status, text: await response.text(), headers: response.headers };
   } catch (cause) {
     if (cause instanceof GavelError || init.signal?.aborted) throw cause;
     if (timeout.signal.aborted) throw new Error(`Gavel at ${server} did not answer ${method} ${url.pathname} within ${REQUEST_TIMEOUT_MS / 1000}s`);
@@ -158,12 +150,26 @@ export async function getGavelJson(options: { server: string; path: string; fetc
   }
 }
 
+/** Every row of a cached gavel listing matching `params` (see cache-data.ts), with the cursor of its change feed. */
+export async function listCacheRows<T>(options: { server: string; resource: string; params?: CacheResourceParams; fetch?: typeof fetch; signal?: AbortSignal }): Promise<CacheRows<T>> {
+  const { server, resource, params, signal } = options;
+  const fetcher = options.fetch ?? ((input, init) => fetch(input, init));
+  return readCacheRows<T>({
+    resource,
+    ...(params ? { params } : {}),
+    read: async path => {
+      const { text, headers } = await request({ url: new URL(path, server), server, fetch: fetcher, init: { headers: CACHE_HEADERS, ...(signal ? { signal } : {}) } });
+      return { body: text, headers };
+    },
+  });
+}
+
 /** The dashboard's project names, for choosing the scope comments are filed under. */
 export async function listProjects(options: { server: string; fetch?: typeof fetch }): Promise<string[]> {
-  const { url, body: projects } = await getGavelJson({ ...options, path: "/api/projects" });
-  if (!Array.isArray(projects) || !projects.every((entry: unknown) => !!entry && typeof entry === "object" && typeof (entry as { name?: unknown }).name === "string"))
-    throw new Error(`Gavel returned an invalid project list from ${url.href}`);
-  return projects.map((entry: { name: string }) => entry.name);
+  const { rows: projects } = await listCacheRows<{ name?: unknown }>({ ...options, resource: "projects", params: { select: "name" } });
+  if (!projects.every(entry => !!entry && typeof entry === "object" && typeof entry.name === "string"))
+    throw new Error(`Gavel returned an invalid project list from ${options.server}${CACHE_DATA_PATH}/projects`);
+  return projects.map(entry => entry.name as string);
 }
 
 export class GavelClient {
@@ -204,9 +210,15 @@ export class GavelClient {
     return this.json<T>(this.url(path), { method: options.method ?? "POST", body: JSON.stringify(body), ...(options.signal ? { signal: options.signal } : {}) });
   }
 
-  /** The absolute URL of the scope's comment event feed from `after`, opened through the panel's event hub. */
-  eventsUrl(after: number): string {
-    return this.url("/events", { scope: this.scope, after: String(after) }).href;
+  /**
+   * The absolute URL of the comments cache's change feed after `cursor` (a listing's, or the
+   * last change's), opened through the panel's event hub. The feed covers every comment of the
+   * organization, not only this scope's: each change is a reason to reload the listing.
+   */
+  eventsUrl(cursor: string): string {
+    const url = new URL(`${CACHE_DATA_PATH}/comments/changes`, this.server);
+    if (cursor) url.search = new URLSearchParams({ after: cursor }).toString();
+    return url.href;
   }
 
   /**
@@ -224,16 +236,21 @@ export class GavelClient {
     };
   }
 
-  /** Every comment on `page`, oldest first. */
-  async list(page: PageRef, options: ReadOptions = {}): Promise<StoredComment[]> {
-    const target = pageTargetUri(this.scope, page);
-    const comments: StoredComment[] = [];
-    for (let offset = 0; ; offset += PAGE_SIZE) {
-      const result = await this.json<{ data: NativeComment[] }>(this.url("", { scope: this.scope, target, limit: String(PAGE_SIZE), offset: String(offset) }), options);
-      if (!Array.isArray(result.data)) throw new Error("Gavel returned an invalid paged comments response");
-      for (const row of result.data) comments.push(...project(row, { attachmentUrl: this.attachmentUrl }));
-      if (result.data.length < PAGE_SIZE) return comments.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
-    }
+  /**
+   * Every comment on `page`, oldest first, from the cached comments listing, with the cursor of
+   * the comment change feed as it stood before they were read: a feed opened after it misses none.
+   */
+  async list(page: PageRef, options: ReadOptions = {}): Promise<{ comments: StoredComment[]; cursor: string }> {
+    const { rows, cursor } = await listCacheRows<NativeComment>({
+      server: this.server,
+      fetch: this.fetcher,
+      resource: "comments",
+      params: { scopeUri: `eq.${this.scope}`, targetUri: `eq.${pageTargetUri(this.scope, page)}` },
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    if (cursor === null) throw new Error(`Gavel's comments listing sent no change cursor (X-Change-Cursor), so live updates cannot follow it`);
+    const comments = rows.flatMap(row => project(row, { attachmentUrl: this.attachmentUrl }));
+    return { comments: comments.sort((left, right) => left.createdAt.localeCompare(right.createdAt)), cursor };
   }
 
   /** Creates a thread root and its screenshot atomically using the draft ID as the request ID. */

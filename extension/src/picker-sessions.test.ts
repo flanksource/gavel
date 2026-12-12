@@ -1,22 +1,31 @@
 import { expect, it } from "vitest";
 import { pickerSessions } from "./picker-sessions";
 
-const live = { id: "s-1", source: "claude", title: "site work", model: "claude-example", cwd: "/work/site", status: "running", inCmux: true };
+const live = {
+  id: "s-1", source: "claude", provider: "anthropic", title: "site work", model: "claude-example", cwd: "/work/site",
+  status: "running", inCmux: true, startedAt: "2026-01-02T10:30:00Z", lastUsedAt: "2026-01-02T12:30:00Z",
+};
 const detached = { id: "s-2", source: "codex", title: "fixes", inCmux: false };
 
 it("lists gavel's live sessions with what the picker shows, flagging one that is not in cmux", () => {
   expect(pickerSessions({ sessions: [live, detached], selectedId: undefined })).toEqual([
-    { id: "s-1", source: "claude", title: "site work", model: "claude-example", cwd: "/work/site", status: "running" },
+    {
+      id: "s-1", source: "claude", provider: "anthropic", title: "site work", model: "claude-example",
+      cwd: "/work/site", status: "running", startedAt: live.startedAt, lastUsedAt: live.lastUsedAt,
+    },
     { id: "s-2", source: "codex", title: "fixes", status: "not in cmux" },
   ]);
 });
 
-it("lists ended managed sessions after the live ones, marked as resuming", () => {
+it("preserves whether ended managed sessions can resume", () => {
   const ended = { id: "s-3", source: "claude", title: "old run", inCmux: false, status: "ended", managed: true, resumable: true };
   expect(pickerSessions({ sessions: [ended, live, detached], selectedId: "s-3" })).toEqual([
-    { id: "s-1", source: "claude", title: "site work", model: "claude-example", cwd: "/work/site", status: "running" },
+    { id: "s-3", source: "claude", title: "old run", status: "ended", resumable: true },
+    {
+      id: "s-1", source: "claude", provider: "anthropic", title: "site work", model: "claude-example",
+      cwd: "/work/site", status: "running", startedAt: live.startedAt, lastUsedAt: live.lastUsedAt,
+    },
     { id: "s-2", source: "codex", title: "fixes", status: "not in cmux" },
-    { id: "s-3", source: "claude", title: "old run · resumes", status: "ended" },
   ]);
 });
 
