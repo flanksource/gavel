@@ -45,8 +45,8 @@ lint: deps
 test: deps
 	@$(TASK) test
 
-install: deps
-	@$(TASK) install
+install: build
+	@$(TASK) install:binary
 
 restart: deps
 	@$(TASK) restart
