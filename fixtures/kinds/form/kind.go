@@ -63,7 +63,7 @@ func (formKind) Execute(ctx context.Context, step *fixtures.StepContext) (fixtur
 	if err != nil {
 		return failed(step, start, err), nil
 	}
-	if step.Spec.ID == fixtures.ParamsStepID && len(f.shape.missing(f.given)) == 0 && prompt.Validate(f.schema, f.given) == nil {
+	if f.canResolveParams() {
 		return f.outcome(start, prompt.Answer{Values: f.given, At: time.Now(), By: AnsweredBySupplied}), nil
 	}
 	if step.Opts.Prompter == nil {
@@ -143,6 +143,25 @@ func newForm(step *fixtures.StepContext, cfg config, low *lowering) (*form, erro
 		return nil, fmt.Errorf("form %q: %w", id, err)
 	}
 	return &form{step: step, cfg: cfg, id: id, schema: schema, shape: shape, given: given, values: values, low: low}, nil
+}
+
+func (f *form) canResolveParams() bool {
+	if f.step.Spec.ID != fixtures.ParamsStepID || len(f.shape.missing(f.given)) > 0 || prompt.Validate(f.schema, f.given) != nil {
+		return false
+	}
+	if f.step.Opts.Prompter == nil {
+		return true
+	}
+	supplied := f.step.Opts.Params
+	if len(supplied) == 0 {
+		return false
+	}
+	for _, key := range f.shape.shown(f.given).Required {
+		if _, ok := supplied[key]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func (f *form) noPrompter() error {

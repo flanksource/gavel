@@ -10,7 +10,7 @@ import (
 	"github.com/flanksource/commons/logger"
 	"github.com/goccy/go-yaml"
 
-	"github.com/flanksource/gavel/remote/targetapi"
+	"github.com/flanksource/gavel/remote/runnerapi"
 )
 
 // ConnectionSet is a fixture's `connections:` declaration. The list form names
@@ -20,8 +20,8 @@ import (
 // object (Named). A declaration is one form or the other.
 //
 // An entry of either form may say where a remote step resolves it: `local`,
-// the default, resolves it on the host and sends it to the target resolved;
-// `remote` sends the reference for the target's gavel to resolve. A reference
+// the default, resolves it on the host and sends it to the runner resolved;
+// `remote` sends the reference for the runner's gavel to resolve. A reference
 // that sets runsOn is spelled {connection: <ref>, runsOn: remote}.
 type ConnectionSet struct {
 	Defaults []ConnectionDefault
@@ -31,7 +31,7 @@ type ConnectionSet struct {
 }
 
 // ConnectionDefault is one list-form entry: a catalog name or connection://
-// reference — or, as a remote step's target receives a runsOn: local entry
+// reference — or, as a remote step's runner receives a runsOn: local entry
 // the host resolved, an inline connection object — and its runsOn ("" when
 // it declares none).
 type ConnectionDefault struct {
@@ -39,7 +39,7 @@ type ConnectionDefault struct {
 	RunsOn     string
 }
 
-// RemoteResolved reports whether a remote step's target resolves the entry
+// RemoteResolved reports whether a remote step's runner resolves the entry
 // itself (runsOn: remote) rather than receiving it resolved.
 func (d ConnectionDefault) RemoteResolved() bool { return d.RunsOn == ConnectionRunsOnRemote }
 
@@ -65,13 +65,13 @@ func (d ConnectionDefault) declared() any {
 }
 
 // ConnectionRunsOnRemote is the connection runsOn that leaves a remote step's
-// connection for the target to resolve.
+// connection for the runner to resolve.
 const ConnectionRunsOnRemote = "remote"
 
 // connectionRunsOnKey is the key a connection entry declares its runsOn with.
 const connectionRunsOnKey = "runsOn"
 
-// RemoteResolved reports whether a remote step's target resolves the named
+// RemoteResolved reports whether a remote step's runner resolves the named
 // entry name itself (runsOn: remote) rather than receiving it resolved.
 func (s *ConnectionSet) RemoteResolved(name string) bool {
 	return s.RunsOn[name] == ConnectionRunsOnRemote
@@ -191,7 +191,7 @@ func listEntry(entry any) (ConnectionDefault, error) {
 			}
 			parsed.Connection = value
 		case connectionRunsOnKey:
-			if value != targetapi.Local && value != ConnectionRunsOnRemote {
+			if value != runnerapi.Local && value != ConnectionRunsOnRemote {
 				return ConnectionDefault{}, fmt.Errorf("runsOn must be local or remote, got %v", value)
 			}
 			parsed.RunsOn = value.(string)
@@ -222,7 +222,7 @@ func namedEntry(name string, entry any) (any, string, error) {
 		return entry, "", nil
 	}
 	runsOn, _ := raw.(string)
-	if runsOn != targetapi.Local && runsOn != ConnectionRunsOnRemote {
+	if runsOn != runnerapi.Local && runsOn != ConnectionRunsOnRemote {
 		return nil, "", fmt.Errorf("connections.%s.runsOn must be local or remote, got %v", name, raw)
 	}
 	rest := maps.Clone(object)

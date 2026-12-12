@@ -116,7 +116,7 @@ func (fixture FixtureTest) DeclaredTimeout() *time.Duration {
 	return fixture.Timeout
 }
 
-func runKindUntimed(ctx context.Context, kind Kind, step *StepContext) FixtureResult {
+func runKindUntimed(ctx context.Context, kind Kind, step *StepContext) (result FixtureResult) {
 	spec := step.Spec
 	// The gate runs before the config renders: a gated step's config may read
 	// outputs of a step that was itself skipped.
@@ -138,6 +138,15 @@ func runKindUntimed(ctx context.Context, kind Kind, step *StepContext) FixtureRe
 	if remote != "" {
 		return runRemoteStep(ctx, kind, step, remote)
 	}
+	cleanup, err := prepareExecutable(ctx, kind, step, nil)
+	if err != nil {
+		return stepError(step, err)
+	}
+	defer func() {
+		if err := cleanup(context.WithoutCancel(ctx)); err != nil {
+			result = result.Errorf(err, "remove prepared executable")
+		}
+	}()
 	if spec.Foreach != "" {
 		return runForeach(ctx, kind, step)
 	}
@@ -145,7 +154,6 @@ func runKindUntimed(ctx context.Context, kind Kind, step *StepContext) FixtureRe
 		return stepError(step, err)
 	}
 	resolved := step.resolveSource(ctx)
-	var result FixtureResult
 	if spec.Background {
 		result = startBackground(ctx, kind, step)
 	} else {
