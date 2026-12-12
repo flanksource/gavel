@@ -1,78 +1,203 @@
 package verify
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
+
+	"github.com/flanksource/commons/logger"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("Remote targets", func() {
+var _ = Describe("Remote runners", func() {
 	const image = "ghcr.io/acme/runner:1"
+	sshURL := "ssh://builder.lan:2222/acme/app"
+	httpsURL := "https://ci.example/gavel/app.git"
 
-	It("replaces targets per name across layers", func() {
+	It("replaces runners of every kind per name across layers", func() {
 		home, err := parseGavelConfig("home/.gavel.yaml", []byte(`remote:
-  targets:
+  runners:
     linux:
       docker: {image: home/runner:1, network: host}
       sync: {mode: rsync, exclude: [node_modules/]}
     pod:
       kubernetes: {namespace: ci, image: home/runner:1}
+    builder:
+      ssh: {url: "ssh://builder.lan:2222/acme/app", identity: ~/.ssh/home}
 `))
 		Expect(err).NotTo(HaveOccurred())
 		repo, err := parseGavelConfig("repo/.gavel.yaml", []byte(`remote:
-  targets:
+  runners:
     linux:
       docker: {image: repo/runner:2}
       workdir: /work
+    hosted:
+      https: {url: "https://ci.example/gavel/app.git"}
 `))
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(MergeGavelConfig(home, repo).Remote.Targets).To(Equal(map[string]RemoteTarget{
-			"linux": {Docker: &DockerTarget{Image: "repo/runner:2"}, WorkDir: "/work"},
-			"pod":   {Kubernetes: &KubernetesTarget{Namespace: "ci", Image: "home/runner:1"}},
+		Expect(MergeGavelConfig(home, repo).Remote.Runners).To(Equal(map[string]RemoteRunner{
+			"linux":   {Docker: &DockerRunner{Image: "repo/runner:2"}, WorkDir: "/work"},
+			"pod":     {Kubernetes: &KubernetesRunner{Namespace: "ci", Image: "home/runner:1"}},
+			"builder": {SSH: &SSHRunner{URL: sshURL, Identity: "~/.ssh/home"}},
+			"hosted":  {HTTPS: &HTTPSRunner{URL: httpsURL}},
 		}))
 	})
 
 	It("defaults the work dir, sync mode and down paths", func() {
-		target := RemoteTarget{Docker: &DockerTarget{Image: image}}
-		Expect([]any{target.Root(), target.SourceDir(), target.SyncMode(), target.DownPaths()}).
-			To(Equal([]any{"/workspace", "/workspace/src", SyncAuto, []string{".gavel/"}}))
+		runner := RemoteRunner{Docker: &DockerRunner{Image: image}}
+		Expect([]any{runner.Root(), runner.SyncMode(), runner.DownPaths()}).
+			To(Equal([]any{"/workspace", SyncAuto, []string{".gavel/"}}))
 	})
 
 	It("pulls nothing back when sync.down is an explicit empty list in YAML", func() {
 		cfg, err := parseGavelConfig("repo/.gavel.yaml", []byte(`remote:
-  targets:
+  runners:
     linux:
       docker: {image: runner}
       sync: {down: []}
 `))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(cfg.Remote.Targets["linux"].DownPaths()).To(BeEmpty())
+		Expect(cfg.Remote.Runners["linux"].DownPaths()).To(BeEmpty())
 	})
 
-	DescribeTable("accepts a valid target", func(target RemoteTarget) {
-		Expect(target.Validate()).To(Succeed())
+	It("reports each runner's kind and whether it can run fixture steps", func() {
+		type kind struct {
+			Kind    string
+			CanExec bool
+		}
+		describe := func(r RemoteRunner) kind { return kind{r.Kind(), r.CanExec()} }
+		Expect([]kind{
+			describe(RemoteRunner{SSH: &SSHRunner{URL: sshURL}}),
+			describe(RemoteRunner{HTTPS: &HTTPSRunner{URL: httpsURL}}),
+			describe(RemoteRunner{Docker: &DockerRunner{Image: image}}),
+			describe(RemoteRunner{Kubernetes: &KubernetesRunner{Image: image}}),
+		}).To(Equal([]kind{{RunnerSSH, true}, {RunnerHTTPS, false}, {RunnerDocker, true}, {RunnerKubernetes, true}}))
+	})
+
+	DescribeTable("accepts a valid runner", func(runner RemoteRunner) {
+		Expect(runner.Validate()).To(Succeed())
 	},
-		Entry("docker", RemoteTarget{Docker: &DockerTarget{Image: image, Binary: "podman"}, Sync: RemoteTargetSync{Mode: SyncGit}}),
-		Entry("kubernetes", RemoteTarget{Kubernetes: &KubernetesTarget{Image: image, Connection: "connection://k8s-dev"}, WorkDir: "/w"}),
-		Entry("kubernetes on a kubeconfig context", RemoteTarget{Kubernetes: &KubernetesTarget{Image: image, Context: "kind-dev"}}),
-		Entry("doublestar glob down paths", RemoteTarget{Docker: &DockerTarget{Image: image}, Sync: RemoteTargetSync{Down: []string{"out/**", "*.xml", "reports/**/junit-*.xml", ".gavel/"}}}),
+		Entry("ssh", RemoteRunner{SSH: &SSHRunner{URL: sshURL, Identity: "~/.ssh/id"}, Sync: RemoteRunnerSync{Mode: SyncGit, Down: []string{"out/**"}}}),
+		Entry("https", RemoteRunner{HTTPS: &HTTPSRunner{URL: httpsURL}}),
+		Entry("docker", RemoteRunner{Docker: &DockerRunner{Image: image, Binary: "podman"}, Sync: RemoteRunnerSync{Mode: SyncGit}}),
+		Entry("kubernetes", RemoteRunner{Kubernetes: &KubernetesRunner{Image: image, Connection: "connection://k8s-dev"}, WorkDir: "/w"}),
+		Entry("kubernetes on a kubeconfig context", RemoteRunner{Kubernetes: &KubernetesRunner{Image: image, Context: "kind-dev"}}),
+		Entry("doublestar glob down paths", RemoteRunner{Docker: &DockerRunner{Image: image}, Sync: RemoteRunnerSync{Down: []string{"out/**", "*.xml", "reports/**/junit-*.xml", ".gavel/"}}}),
 	)
 
-	DescribeTable("rejects an invalid target", func(target RemoteTarget, wantErr string) {
-		Expect(target.Validate()).To(MatchError(ContainSubstring(wantErr)))
+	DescribeTable("rejects an invalid runner", func(runner RemoteRunner, wantErr string) {
+		Expect(runner.Validate()).To(MatchError(ContainSubstring(wantErr)))
 	},
-		Entry("neither runtime", RemoteTarget{}, "exactly one of docker or kubernetes"),
-		Entry("both runtimes", RemoteTarget{Docker: &DockerTarget{Image: image}, Kubernetes: &KubernetesTarget{Image: image}}, "exactly one of docker or kubernetes"),
-		Entry("docker without image", RemoteTarget{Docker: &DockerTarget{}}, "docker.image is required"),
-		Entry("kubernetes without image", RemoteTarget{Kubernetes: &KubernetesTarget{}}, "kubernetes.image is required"),
-		Entry("unknown container binary", RemoteTarget{Docker: &DockerTarget{Image: image, Binary: "nerdctl"}}, `docker.binary "nerdctl"`),
-		Entry("unknown sync mode", RemoteTarget{Docker: &DockerTarget{Image: image}, Sync: RemoteTargetSync{Mode: "scp"}}, `sync.mode "scp"`),
-		Entry("relative work dir", RemoteTarget{Docker: &DockerTarget{Image: image}, WorkDir: "work"}, "workdir"),
-		Entry("down path escaping the source", RemoteTarget{Docker: &DockerTarget{Image: image}, Sync: RemoteTargetSync{Down: []string{"../etc"}}}, `sync.down "../etc"`),
-		Entry("glob down path escaping the source", RemoteTarget{Docker: &DockerTarget{Image: image}, Sync: RemoteTargetSync{Down: []string{"out/**/../../.."}}}, "inside the source directory"),
-		Entry("malformed glob down path", RemoteTarget{Docker: &DockerTarget{Image: image}, Sync: RemoteTargetSync{Down: []string{"out/[a-"}}}, "not a valid glob"),
-		Entry("kubernetes context and connection", RemoteTarget{Kubernetes: &KubernetesTarget{Image: image, Context: "a", Connection: "connection://b"}}, "one of context and connection"),
-		Entry("absolute down path", RemoteTarget{Docker: &DockerTarget{Image: image}, Sync: RemoteTargetSync{Down: []string{"/etc"}}}, `sync.down "/etc"`),
-		Entry("reserved env", RemoteTarget{Docker: &DockerTarget{Image: image}, Env: RemoteEnv{Set: map[string]string{"PATH": "/x"}}}, `"PATH" is reserved`),
+		Entry("no kind", RemoteRunner{}, "set one of ssh, https, docker or kubernetes"),
+		Entry("two kinds", RemoteRunner{Docker: &DockerRunner{Image: image}, Kubernetes: &KubernetesRunner{Image: image}}, "exactly one of ssh, https, docker or kubernetes, not docker and kubernetes"),
+		Entry("rsync on ssh", RemoteRunner{SSH: &SSHRunner{URL: sshURL}, Sync: RemoteRunnerSync{Mode: SyncRsync}}, "ssh runners sync with git"),
+		Entry("workdir on ssh", RemoteRunner{SSH: &SSHRunner{URL: sshURL}, WorkDir: "/w"}, "an ssh runner manages its own workspaces"),
+		Entry("ssh url with another scheme", RemoteRunner{SSH: &SSHRunner{URL: httpsURL}}, "scheme must be ssh"),
+		Entry("sync on https", RemoteRunner{HTTPS: &HTTPSRunner{URL: httpsURL}, Sync: RemoteRunnerSync{Down: []string{"out/"}}}, "an https runner runs the pushed commit"),
+		Entry("workdir on https", RemoteRunner{HTTPS: &HTTPSRunner{URL: httpsURL}, WorkDir: "/w"}, "an https runner runs the pushed commit"),
+		Entry("https url with another scheme", RemoteRunner{HTTPS: &HTTPSRunner{URL: sshURL}}, "scheme must be https"),
+		Entry("https url without a host", RemoteRunner{HTTPS: &HTTPSRunner{URL: "https:///app.git"}}, "missing host"),
+		Entry("docker without image", RemoteRunner{Docker: &DockerRunner{}}, "docker.image is required"),
+		Entry("kubernetes without image", RemoteRunner{Kubernetes: &KubernetesRunner{}}, "kubernetes.image is required"),
+		Entry("unknown container binary", RemoteRunner{Docker: &DockerRunner{Image: image, Binary: "nerdctl"}}, `docker.binary "nerdctl"`),
+		Entry("unknown sync mode", RemoteRunner{Docker: &DockerRunner{Image: image}, Sync: RemoteRunnerSync{Mode: "scp"}}, `sync.mode "scp"`),
+		Entry("relative work dir", RemoteRunner{Docker: &DockerRunner{Image: image}, WorkDir: "work"}, "workdir"),
+		Entry("down path escaping the source", RemoteRunner{Docker: &DockerRunner{Image: image}, Sync: RemoteRunnerSync{Down: []string{"../etc"}}}, `sync.down "../etc"`),
+		Entry("glob down path escaping the source", RemoteRunner{Docker: &DockerRunner{Image: image}, Sync: RemoteRunnerSync{Down: []string{"out/**/../../.."}}}, "inside the source directory"),
+		Entry("malformed glob down path", RemoteRunner{Docker: &DockerRunner{Image: image}, Sync: RemoteRunnerSync{Down: []string{"out/[a-"}}}, "not a valid glob"),
+		Entry("kubernetes context and connection", RemoteRunner{Kubernetes: &KubernetesRunner{Image: image, Context: "a", Connection: "connection://b"}}, "one of context and connection"),
+		Entry("absolute down path", RemoteRunner{Docker: &DockerRunner{Image: image}, Sync: RemoteRunnerSync{Down: []string{"/etc"}}}, `sync.down "/etc"`),
+		Entry("reserved env", RemoteRunner{Docker: &DockerRunner{Image: image}, Env: RemoteEnv{Set: map[string]string{"PATH": "/x"}}}, `"PATH" is reserved`),
+		Entry("invalid resource quantity", RemoteRunner{Kubernetes: &KubernetesRunner{Image: image,
+			Resources: KubernetesResources{Requests: ResourceList{Memory: "lots"}}}}, `kubernetes.resources.requests.memory "lots"`),
+		Entry("request above its explicit limit", RemoteRunner{Kubernetes: &KubernetesRunner{Image: image,
+			Resources: KubernetesResources{Requests: ResourceList{EphemeralStorage: "50Gi"}, Limits: ResourceList{EphemeralStorage: "10Gi"}}}},
+			"ephemeralStorage request 50Gi is above its limit 10Gi"),
+		Entry("request above its explicit cpu limit", RemoteRunner{Kubernetes: &KubernetesRunner{Image: image,
+			Resources: KubernetesResources{Requests: ResourceList{CPU: "4"}, Limits: ResourceList{CPU: "2"}}}}, "cpu request 4 is above its limit 2"),
+		Entry("sync.exclude on ssh", RemoteRunner{SSH: &SSHRunner{URL: sshURL}, Sync: RemoteRunnerSync{Exclude: []string{"node_modules/"}}}, "sync.exclude: ssh runners sync a git snapshot"),
+		Entry("sync.exclude on https", RemoteRunner{HTTPS: &HTTPSRunner{URL: httpsURL}, Sync: RemoteRunnerSync{Exclude: []string{"node_modules/"}}}, "an https runner runs the pushed commit"),
 	)
+
+	It("raises an unset limit to a request above its default, keeping the default otherwise", func() {
+		k := KubernetesRunner{Image: image, Resources: KubernetesResources{Requests: ResourceList{CPU: "4", Memory: "64Mi"}}}
+		Expect(RemoteRunner{Kubernetes: &k}.Validate()).To(Succeed())
+		Expect(k.EffectiveResources().Limits).To(Equal(ResourceList{CPU: "4", Memory: "8Gi", EphemeralStorage: "20Gi"}))
+	})
+
+	It("fills each unset kubernetes resource with its default, keeping the ones set", func() {
+		k := KubernetesRunner{Image: image, Resources: KubernetesResources{Requests: ResourceList{Memory: "1Gi"}, Limits: ResourceList{CPU: "8"}}}
+		Expect(k.EffectiveResources()).To(Equal(KubernetesResources{
+			Requests: ResourceList{CPU: "100m", Memory: "1Gi"},
+			Limits:   ResourceList{CPU: "8", Memory: "8Gi", EphemeralStorage: "20Gi"},
+		}))
+		Expect(KubernetesRunner{}.EffectiveResources()).To(Equal(DefaultKubernetesResources))
+	})
+
+	DescribeTable("refuses a config naming a runner that cannot name a container or pod", func(name string) {
+		_, err := parseGavelConfig("repo/.gavel.yaml", []byte("remote:\n  runners:\n    "+name+":\n      docker: {image: runner}\n"))
+		Expect(err).To(MatchError(ContainSubstring(`remote runner "` + name + `": a name is lowercase letters, digits and '-'`)))
+	},
+		Entry("uppercase", "Linux"),
+		Entry("underscore", "linux_1"),
+		Entry("leading dash", "-linux"),
+		Entry("longer than 50 characters", "a123456789b123456789c123456789d123456789e123456789f"),
+	)
+
+	It("refuses a config whose runner does not validate, naming it", func() {
+		_, err := parseGavelConfig("repo/.gavel.yaml", []byte("remote:\n  runners:\n    hosted:\n      https: {url: \"https://ci.example/app.git\"}\n      workdir: /w\n"))
+		Expect(err).To(MatchError(ContainSubstring("repo/.gavel.yaml: remote runner hosted: sync and workdir")))
+	})
+
+	Describe("a shipped top-level url", func() {
+		var warnings bytes.Buffer
+		BeforeEach(func() {
+			warnings.Reset()
+			logger.SetOutput(&warnings)
+			DeferCleanup(func() { logger.SetOutput(nil) })
+		})
+		load := func(document string) (GavelConfig, string, error) {
+			path := filepath.Join(GinkgoT().TempDir(), GavelConfigFileName)
+			Expect(os.WriteFile(path, []byte(document), 0o600)).To(Succeed())
+			cfg, err := LoadSingleGavelConfig(path)
+			return cfg, path, err
+		}
+
+		It("moves under ssh or https by scheme, warning once for the file", func() {
+			cfg, path, err := load(`remote:
+  runners:
+    builder:
+      url: ssh://builder.lan:2222/acme/app
+      identity: ~/.ssh/id
+      knownHosts: ~/.gavel/known_hosts
+      uiHost: builder.tail.net
+      env: {set: {GOFLAGS: -mod=mod}}
+    hosted:
+      url: https://ci.example/gavel/app.git
+`)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cfg.Remote.Runners).To(Equal(map[string]RemoteRunner{
+				"builder": {SSH: &SSHRunner{URL: sshURL, Identity: "~/.ssh/id", KnownHosts: "~/.gavel/known_hosts"},
+					Env: RemoteEnv{Set: map[string]string{"GOFLAGS": "-mod=mod"}}},
+				"hosted": {HTTPS: &HTTPSRunner{URL: httpsURL}},
+			}))
+			want := path + ": remote.runners.builder, remote.runners.hosted: top-level url is deprecated; " +
+				"run gavel remote edit builder, gavel remote edit hosted to rewrite it"
+			Expect(warnings.String()).To(ContainSubstring(want))
+			Expect(bytes.Count(warnings.Bytes(), []byte("top-level url is deprecated"))).To(Equal(1))
+			Expect(warnings.String()).To(ContainSubstring("remote.runners.builder: uiHost is deprecated and ignored"))
+			Expect(warnings.String()).NotTo(ContainSubstring("unknown field"))
+		})
+
+		DescribeTable("refuses what it cannot translate", func(runner, wantErr string) {
+			_, _, err := load("remote:\n  runners:\n    builder:\n" + runner)
+			Expect(err).To(MatchError(ContainSubstring(wantErr)))
+		},
+			Entry("another scheme", "      url: git://builder.lan/app\n", `remote.runners.builder: url "git://builder.lan/app": scheme must be ssh or https`),
+			Entry("a url beside a kind", "      url: ssh://builder.lan/app\n      docker: {image: runner}\n", "top-level url cannot be combined with docker"),
+			Entry("ssh keys on an https url", "      url: https://ci.example/app.git\n      identity: ~/.ssh/id\n", "identity and knownHosts apply to ssh urls"),
+		)
+	})
 })

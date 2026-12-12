@@ -1,4 +1,4 @@
-package target
+package runner
 
 import (
 	"context"
@@ -7,11 +7,12 @@ import (
 	"path"
 	"strings"
 
+	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/utils"
 	"github.com/flanksource/gavel/verify"
 )
 
-// Syncer moves the workspace to a target and its outputs back.
+// Syncer moves the workspace to a runner and its outputs back.
 type Syncer interface {
 	// Name is "rsync" or "git".
 	Name() string
@@ -19,17 +20,25 @@ type Syncer interface {
 	Down(ctx context.Context, down SyncDown) error
 	// CopyFile writes one local file to an absolute remote path with mode.
 	CopyFile(ctx context.Context, local, remote string, mode os.FileMode) error
+	// RemoveAll deletes an absolute remote path.
+	RemoveAll(ctx context.Context, remote string) error
 }
 
-// SyncUp mirrors LocalRoot into RemoteRoot.
+// SyncUp mirrors LocalRoot into RemoteRoot, the src of Key's workspace.
 type SyncUp struct {
 	LocalRoot, RemoteRoot string
+	// Key is the workspace RemoteRoot belongs to: the git syncers push into
+	// its repository's shared repository.
+	Key WorkspaceKey
 	// Exclude are extra rsync excludes, on top of .gitignore filtering.
 	Exclude []string
+	// Snapshot is LocalRoot's snapshot commit, which the git syncers push;
+	// rsync mirrors LocalRoot itself.
+	Snapshot *remote.WorkingTreeSnapshot
 }
 
 // SyncDown copies Paths, relative to RemoteRoot, into LocalRoot. Paths are
-// plain paths or doublestar globs, expanded on the target by its gavel
+// plain paths or doublestar globs, expanded on the runner by its gavel
 // binary at Gavel (GlobCommand).
 type SyncDown struct {
 	RemoteRoot, LocalRoot string
@@ -37,16 +46,16 @@ type SyncDown struct {
 	Gavel                 string
 }
 
-// Transport is how a syncer reaches its target.
+// Transport is how a syncer reaches its runner.
 type Transport struct {
-	Target string
-	// Exec runs commands in the target.
+	Runner string
+	// Exec runs commands in the runner.
 	Exec Execer
 	// RSH is the local argv rsync and git run as their remote shell; the
-	// target name and the remote command follow it.
+	// runner name and the remote command follow it.
 	RSH []string
-	// Root is the target's work dir; the git syncer keeps its bare repository
-	// at <Root>/repo.git.
+	// Root is a docker or kubernetes runner's work dir, holding its
+	// repositories, workspaces and job workspaces (workspaceLayout).
 	Root string
 }
 
@@ -60,18 +69,23 @@ type SyncRequest struct {
 	// Down are the paths synced back after each step.
 	Down      []string
 	Transport Transport
+	// SSH is an ssh runner's config, which its syncer pushes with.
+	SSH *verify.SSHRunner
 }
 
-// SelectSyncer picks the syncer for a target. auto prefers rsync when both
-// ends have it, then git when the target has git and the workspace is a git
+// SelectSyncer picks the syncer for a runner. auto prefers rsync when both
+// ends have it, then git when the runner has git and the workspace is a git
 // repository. An explicit mode the capabilities cannot satisfy fails; it
 // never falls back to the other syncer.
 func SelectSyncer(req SyncRequest) (Syncer, error) {
-	target := req.Transport.Target
+	runner := req.Transport.Runner
+	if req.Remote.GavelServer {
+		return gavelServerSyncer(req)
+	}
 	switch req.Mode {
 	case verify.SyncRsync:
 		if missing := missingRsync(req); missing != "" {
-			return nil, fmt.Errorf("remote target %s: sync.mode rsync needs rsync on %s", target, missing)
+			return nil, fmt.Errorf("remote runner %s: sync.mode rsync needs rsync on %s", runner, missing)
 		}
 		return rsyncSyncer{req.Transport}, nil
 	case verify.SyncGit:
@@ -83,18 +97,34 @@ func SelectSyncer(req SyncRequest) (Syncer, error) {
 		if req.Remote.HasGit && req.Local.HasGit && req.IsGitRepo {
 			return gitSyncerFor(req)
 		}
-		return nil, fmt.Errorf("remote target %s cannot sync: rsync is missing on %s and git sync needs %s; install rsync or git in the image or set sync.mode",
-			target, missingRsync(req), strings.Join(missingGit(req), " and "))
+		return nil, fmt.Errorf("remote runner %s cannot sync: rsync is missing on %s and git sync needs %s; install rsync or git in the image or set sync.mode",
+			runner, missingRsync(req), strings.Join(missingGit(req), " and "))
 	}
-	return nil, fmt.Errorf("remote target %s: sync.mode %q: want auto, git or rsync", target, req.Mode)
+	return nil, fmt.Errorf("remote runner %s: sync.mode %q: want auto, git or rsync", runner, req.Mode)
+}
+
+// gavelServerSyncer is an ssh runner's syncer: git only, since its server
+// runs gavel subcommands and no rsync. It moves files only once bound to a
+// workspace (Remote.Workspace).
+func gavelServerSyncer(req SyncRequest) (Syncer, error) {
+	runner := req.Transport.Runner
+	switch {
+	case req.Mode != verify.SyncAuto && req.Mode != verify.SyncGit:
+		return nil, fmt.Errorf("remote runner %s: sync.mode %q: ssh runners sync with git", runner, req.Mode)
+	case !req.Local.HasGit || !req.IsGitRepo:
+		return nil, fmt.Errorf("remote runner %s: ssh runners sync with git, which needs git on the host and a workspace that is a git repository root", runner)
+	case req.SSH == nil:
+		return nil, fmt.Errorf("remote runner %s: a gavel server runner needs its ssh config", runner)
+	}
+	return sshSyncer{t: req.Transport, cfg: *req.SSH}, nil
 }
 
 func gitSyncerFor(req SyncRequest) (Syncer, error) {
 	if missing := missingGit(req); len(missing) > 0 {
-		return nil, fmt.Errorf("remote target %s: git sync needs %s", req.Transport.Target, strings.Join(missing, " and "))
+		return nil, fmt.Errorf("remote runner %s: git sync needs %s", req.Transport.Runner, strings.Join(missing, " and "))
 	}
 	if len(req.Down) > 0 && !req.Remote.HasTar {
-		return nil, fmt.Errorf("remote target %s: git sync copies sync.down %v back with tar, which the target lacks; install tar or set sync.down to []", req.Transport.Target, req.Down)
+		return nil, fmt.Errorf("remote runner %s: git sync copies sync.down %v back with tar, which the runner lacks; install tar or set sync.down to []", req.Transport.Runner, req.Down)
 	}
 	return gitSyncer{req.Transport}, nil
 }
@@ -103,11 +133,11 @@ func gitSyncerFor(req SyncRequest) (Syncer, error) {
 func missingRsync(req SyncRequest) string {
 	switch {
 	case !req.Local.HasRsync && !req.Remote.HasRsync:
-		return "the host and the target"
+		return "the host and the runner"
 	case !req.Local.HasRsync:
 		return "the host"
 	case !req.Remote.HasRsync:
-		return "the target"
+		return "the runner"
 	}
 	return ""
 }
@@ -116,7 +146,7 @@ func missingRsync(req SyncRequest) string {
 func missingGit(req SyncRequest) []string {
 	var missing []string
 	if !req.Remote.HasGit {
-		missing = append(missing, "git on the target")
+		missing = append(missing, "git on the runner")
 	}
 	if !req.Local.HasGit {
 		missing = append(missing, "git on the host")
@@ -127,20 +157,29 @@ func missingGit(req SyncRequest) []string {
 	return missing
 }
 
+// shellRemoveAll deletes an absolute remote path other than / with rm.
+func shellRemoveAll(ctx context.Context, t Transport, remote string) error {
+	if clean := path.Clean(remote); !path.IsAbs(clean) || clean == "/" {
+		return fmt.Errorf("remote runner %s: refuse to remove %q: want an absolute path below /", t.Runner, remote)
+	}
+	_, err := run(ctx, t.Exec, []string{"rm", "-rf", "--", remote}, nil)
+	return err
+}
+
 // streamCopy writes local to the absolute remote path through Exec stdin:
 // into a temporary file beside it, chmod, then rename, so a reader never sees
 // a partial file.
 func streamCopy(ctx context.Context, t Transport, local, remote string, mode os.FileMode) error {
 	if !path.IsAbs(remote) {
-		return fmt.Errorf("remote target %s: copy to %q: want an absolute path", t.Target, remote)
+		return fmt.Errorf("remote runner %s: copy to %q: want an absolute path", t.Runner, remote)
 	}
 	file, err := os.Open(local)
 	if err != nil {
-		return fmt.Errorf("remote target %s: copy %s: %w", t.Target, local, err)
+		return fmt.Errorf("remote runner %s: copy %s: %w", t.Runner, local, err)
 	}
 	defer file.Close()
 	if _, err := runScript(ctx, t.Exec, copyScript(remote, mode), file); err != nil {
-		return fmt.Errorf("remote target %s: copy %s to %s: %w", t.Target, local, remote, err)
+		return fmt.Errorf("remote runner %s: copy %s to %s: %w", t.Runner, local, remote, err)
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package fixtures
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,57 +14,64 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 
 	"github.com/flanksource/gavel/processruntime"
-	"github.com/flanksource/gavel/remote/targetapi"
+	"github.com/flanksource/gavel/remote/runnerapi"
 )
 
-// RunsOnReport is Metadata["runsOn"] on a step that ran on a remote target:
-// the target and the sync strategy that carried the workspace to it.
+// RunsOnReport is Metadata["runsOn"] on a step that ran on a remote runner:
+// the runner and the sync strategy that carried the workspace to it.
 type RunsOnReport struct {
-	Target string `json:"target"`
+	Runner string `json:"runner"`
 	Syncer string `json:"syncer"`
-	// Running are the steps the target's worker is running, on the live view
+	// Running are the steps the runner's worker is running, on the live view
 	// only.
 	Running []string `json:"running,omitempty"`
 }
 
-// remoteStep is one step dispatched to its runsOn target: the workspace under
-// localRoot syncs up to the target's SourceDir, the target's gavel worker runs
+// remoteStep is one step dispatched to its runsOn runner: the workspace under
+// localRoot syncs up to the runner's SourceDir, the runner's gavel worker runs
 // the step's node in a scope seeded from this one, and its outputs, exports
 // and down paths come back.
 type remoteStep struct {
-	step      *StepContext
-	kind      Kind
-	target    targetapi.Target
-	localRoot string
+	step        *StepContext
+	kind        Kind
+	runner      runnerapi.Runner
+	localRoot   string
+	syncUp      []string
+	syncDown    []string
+	syncPrivate string
 }
 
 // placeStep decides where the step runs from its effective runsOn: it returns
-// the remote target to dispatch it to, or "" to run it here. A HostKind step
-// runs here even on a remote runsOn, with that target resolved onto its
-// StepContext (Target).
+// the remote runner to dispatch it to, or "" to run it here. A HostKind step
+// runs here even on a remote runsOn, with that runner resolved onto its
+// StepContext (Runner).
 func placeStep(ctx context.Context, kind Kind, step *StepContext) (string, error) {
 	runsOn := step.Test.EffectiveRunsOn()
-	if err := validateRunsOn(runsOn, step.Opts.Targets); err != nil {
+	_, hostKind := kind.(HostKind)
+	if step.Spec.Sync != nil && (hostKind || !runnerapi.IsRemote(runsOn)) {
+		return "", fmt.Errorf("sync requires a step that executes on a remote runner")
+	}
+	if err := validateRunsOn(runsOn, step.Opts.Runners); err != nil {
 		return "", err
 	}
-	if !targetapi.IsRemote(runsOn) {
+	if !runnerapi.IsRemote(runsOn) {
 		return "", nil
 	}
-	if _, host := kind.(HostKind); !host {
+	if !hostKind {
 		return runsOn, nil
 	}
-	target, err := step.Opts.Targets.Resolve(ctx, runsOn)
+	runner, err := step.Opts.Runners.Resolve(ctx, runsOn)
 	if err != nil {
 		return "", fmt.Errorf("runsOn: %s: %w", runsOn, err)
 	}
-	step.target = target
+	step.runner = runner
 	return "", nil
 }
 
-// runRemoteStep runs the step on its runsOn target. Its retry, wait and cel:
+// runRemoteStep runs the step on its runsOn runner. Its retry, wait and cel:
 // run in the worker, since the whole node is sent; its config renders there
 // too, against the seeded scope, so `{{.fixture.dir}}` and `{{.tmp}}` are the
-// target's paths rather than the host's.
+// runner's paths rather than the host's.
 func runRemoteStep(ctx context.Context, kind Kind, step *StepContext, runsOn string) FixtureResult {
 	remote, err := newRemoteStep(ctx, kind, step, runsOn)
 	if err != nil {
@@ -82,32 +90,54 @@ func runRemoteStep(ctx context.Context, kind Kind, step *StepContext, runsOn str
 func newRemoteStep(ctx context.Context, kind Kind, step *StepContext, runsOn string) (*remoteStep, error) {
 	root := step.Opts.Setup.Dir(step.Opts.WorkDir)
 	if root == "" {
-		return nil, fmt.Errorf("runsOn: %s: the run has no work dir to sync to the target", runsOn)
+		return nil, fmt.Errorf("runsOn: %s: the run has no work dir to sync to the runner", runsOn)
 	}
 	localRoot, err := filepath.Abs(root)
 	if err != nil {
 		return nil, fmt.Errorf("runsOn: %s: resolve %s: %w", runsOn, root, err)
 	}
-	target, err := step.Opts.Targets.Resolve(ctx, runsOn)
+	remote := &remoteStep{step: step, kind: kind, localRoot: localRoot}
+	if spec := step.Spec.Sync; spec != nil {
+		if remote.syncUp, err = remote.syncPaths("up", spec.Up); err != nil {
+			return nil, err
+		}
+		if remote.syncDown, err = remote.syncPaths("down", spec.Down); err != nil {
+			return nil, err
+		}
+		if spec.Private != "" {
+			if remote.syncPrivate, err = remote.privateSyncPath(spec.Private); err != nil {
+				return nil, err
+			}
+		}
+	}
+	remote.runner, err = step.Opts.Runners.Resolve(ctx, runsOn)
 	if err != nil {
 		return nil, fmt.Errorf("runsOn: %s: %w", runsOn, err)
 	}
-	return &remoteStep{step: step, kind: kind, target: target, localRoot: localRoot}, nil
+	return remote, nil
 }
 
-// run syncs the workspace up, runs the step in the target's worker, syncs its
+// run syncs the workspace up, runs the step in the runner's worker, syncs its
 // down paths back and lands its result, outputs and exports here.
 func (r *remoteStep) run(ctx context.Context) (FixtureResult, error) {
-	if err := r.target.SyncUp(ctx, r.localRoot); err != nil {
-		return FixtureResult{}, fmt.Errorf("sync %s up with %s: %w", r.localRoot, r.target.Syncer(), err)
+	if err := r.runner.SyncUp(ctx, r.localRoot, r.syncUp); err != nil {
+		return FixtureResult{}, fmt.Errorf("sync %s up with %s: %w", r.localRoot, r.runner.Syncer(), err)
 	}
 	request, err := r.request(ctx)
 	if err != nil {
 		return FixtureResult{}, err
 	}
-	cleanup, err := r.materializeConnections(ctx, &request)
+	cleanupProgram, err := prepareExecutable(ctx, r.kind, r.step, r.runner)
 	if err != nil {
 		return FixtureResult{}, err
+	}
+	request.NodeOptions.PreparedExecutable = r.step.Opts.PreparedExecutable
+	cleanupConnections, err := r.materializeConnections(ctx, &request)
+	if err != nil {
+		return FixtureResult{}, errors.Join(err, cleanupProgram(context.WithoutCancel(ctx)))
+	}
+	cleanup := func(ctx context.Context) error {
+		return errors.Join(cleanupConnections(ctx), cleanupProgram(ctx))
 	}
 	session, err := r.startSession(ctx, request)
 	if err != nil {
@@ -121,14 +151,14 @@ func (r *remoteStep) run(ctx context.Context) (FixtureResult, error) {
 		func(event workerEvent) (FixtureResult, error) { return r.landTraced(ctx, event) })
 }
 
-// finish syncs the target's down paths back and lands the worker's last event
+// finish syncs the runner's down paths back and lands the worker's last event
 // with land; runErr, the worker's or its cleanup's failure, errors the result.
 func (r *remoteStep) finish(ctx context.Context, event *workerEvent, runErr error, land func(workerEvent) (FixtureResult, error)) (FixtureResult, error) {
 	if event == nil {
 		return FixtureResult{}, errors.Join(fmt.Errorf("the remote worker returned no result"), runErr)
 	}
-	if err := r.target.SyncDown(ctx, r.localRoot); err != nil {
-		return FixtureResult{}, errors.Join(runErr, fmt.Errorf("sync down with %s: %w", r.target.Syncer(), err))
+	if err := r.runner.SyncDown(ctx, r.localRoot, r.syncDown); err != nil {
+		return FixtureResult{}, errors.Join(runErr, fmt.Errorf("sync down with %s: %w", r.runner.Syncer(), err))
 	}
 	result, err := land(*event)
 	if err != nil {
@@ -140,7 +170,7 @@ func (r *remoteStep) finish(ctx context.Context, event *workerEvent, runErr erro
 	return result, nil
 }
 
-// request is the worker request that runs the step's node on the target, in a
+// request is the worker request that runs the step's node on the runner, in a
 // scope seeded from this one.
 func (r *remoteStep) request(ctx context.Context) (workerRequest, error) {
 	node, err := r.node(ctx)
@@ -151,7 +181,7 @@ func (r *remoteStep) request(ctx context.Context) (workerRequest, error) {
 	if err != nil {
 		return workerRequest{}, err
 	}
-	traces, err := r.step.Opts.Traces.remoteRequest(r.target.Name())
+	traces, err := r.step.Opts.Traces.remoteRequest(r.runner.Name())
 	if err != nil {
 		return workerRequest{}, err
 	}
@@ -160,16 +190,17 @@ func (r *remoteStep) request(ctx context.Context) (workerRequest, error) {
 		NodePrefill: r.step.Opts.Prefill, ScopeSeed: &seed, Traces: traces}, nil
 }
 
-// node is the step's test as the target runs it: on the host (its runsOn
+// node is the step's test as the runner runs it: on the host (its runsOn
 // cleared, or the worker would dispatch it again), with no setup of its own
 // but its runsOn: remote connections (the host prepared the rest: its
 // environment is in the seed, its tree synced) and its paths under the
-// target's SourceDir.
+// runner's SourceDir.
 func (r *remoteStep) node(ctx context.Context) (*FixtureNode, error) {
 	test := r.step.Test
 	if test.Step != nil {
 		spec := *test.Step
 		spec.RunsOn = ""
+		spec.Sync = nil
 		test.Step = &spec
 	}
 	test.RunsOn = ""
@@ -194,7 +225,7 @@ func (r *remoteStep) node(ctx context.Context) (*FixtureNode, error) {
 	return node, nil
 }
 
-// nodeOptions are the step's run options as the target's worker runs them:
+// nodeOptions are the step's run options as the runner's worker runs them:
 // its paths rebased, without the host's process limits, resume point or
 // executable, recording into the host's record run. A node with a setup of
 // its own (remoteSetup) prepares it there, in the setup's directory.
@@ -206,32 +237,32 @@ func (r *remoteStep) nodeOptions(nodeSetup bool) (RunOptions, error) {
 	}
 	opts.WorkDir = workDir
 	if opts.Setup != nil && opts.Setup.Cwd != "" && !nodeSetup {
-		opts.Setup = &PreparedSetup{Cwd: r.target.SourceDir()}
+		opts.Setup = &PreparedSetup{Cwd: r.runner.SourceDir()}
 	} else {
 		opts.Setup = nil
 	}
 	opts.ProcessRuntime = processruntime.Options{}
-	opts.ExecutablePath = r.target.GavelPath()
+	opts.ExecutablePath = r.runner.GavelPath()
 	opts.Resume = nil
 	opts.RecordsRun = r.step.Scope.recordsRunID(opts.RecordsRun)
 	return opts, nil
 }
 
-// remotePath is a host path under localRoot as the target sees it; a path
-// outside it never reaches the target, so it is an error.
+// remotePath is a host path under localRoot as the runner sees it; a path
+// outside it never reaches the runner, so it is an error.
 func (r *remoteStep) remotePath(local string) (string, error) {
 	if local == "" {
 		return "", nil
 	}
 	rel, err := filepath.Rel(r.localRoot, local)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return "", fmt.Errorf("%s is outside %s, the directory synced to target %s", local, r.localRoot, r.target.Name())
+		return "", fmt.Errorf("%s is outside %s, the directory synced to runner %s", local, r.localRoot, r.runner.Name())
 	}
-	return path.Join(r.target.SourceDir(), filepath.ToSlash(rel)), nil
+	return path.Join(r.runner.SourceDir(), filepath.ToSlash(rel)), nil
 }
 
 // carrier is the Runner whose shared worker event loop runs request in the
-// target's worker, relaying prompts and page exports to the host's, its
+// runner's worker, relaying prompts and page exports to the host's, its
 // progress to the step's, and its `started` and `output` events to hooks.
 func (r *remoteStep) carrier(ctx context.Context, request workerRequest) (*Runner, []byte, error) {
 	opts := r.step.Opts
@@ -251,7 +282,7 @@ func (r *remoteStep) carrier(ctx context.Context, request workerRequest) (*Runne
 // progress reports the remote step's done/total as the step's own, and the
 // steps the worker is running on its live view.
 func (r *remoteStep) progress(_ context.Context, snapshot ExecutionSnapshot) error {
-	r.step.recorder().publish("runsOn", RunsOnReport{Target: r.target.Name(), Syncer: r.target.Syncer(),
+	r.step.recorder().publish("runsOn", RunsOnReport{Runner: r.runner.Name(), Syncer: r.runner.Syncer(),
 		Running: runningSteps(snapshot.Root, nil)})
 	if r.step.Opts.Progress == nil {
 		return nil
@@ -279,7 +310,7 @@ func progressNode(node *ExecutionNode) *ExecutionNode {
 // into it, records its outputs and exports in this scope and stamps where it
 // ran.
 func (r *remoteStep) land(event workerEvent) (FixtureResult, error) {
-	event, err := rebaseRemotePaths(event, r.target.SourceDir(), r.localRoot)
+	event, err := rebaseRemotePaths(event, r.runner.SourceDir(), r.localRoot)
 	if err != nil {
 		return FixtureResult{}, err
 	}
@@ -306,7 +337,7 @@ func (r *remoteStep) land(event workerEvent) (FixtureResult, error) {
 	if result.Metadata == nil {
 		result.Metadata = map[string]any{}
 	}
-	result.Metadata["runsOn"] = RunsOnReport{Target: r.target.Name(), Syncer: r.target.Syncer()}
+	result.Metadata["runsOn"] = RunsOnReport{Runner: r.runner.Name(), Syncer: r.runner.Syncer()}
 	return result, nil
 }
 
@@ -319,8 +350,8 @@ func (r *remoteStep) applyScope(event workerEvent) error {
 		errs = append(errs, scope.SetOutputs(id, outputs, reportOutputs(r.kind, outputs)))
 	}
 	for name, export := range event.Exports {
-		// The target's own setup (its runsOn: remote connections) holds its
-		// paths and credentials: they are the target's, never the host's.
+		// The runner's own setup (its runsOn: remote connections) holds its
+		// paths and credentials: they are the runner's, never the host's.
 		if export.Step == setupExportStep {
 			continue
 		}
@@ -329,7 +360,7 @@ func (r *remoteStep) applyScope(event workerEvent) error {
 	return errors.Join(errs...)
 }
 
-// rebaseRemotePaths rewrites every path under from (the target's SourceDir)
+// rebaseRemotePaths rewrites every path under from (the runner's SourceDir)
 // in value to the same path under to (the host's synced root), at any depth:
 // results, outputs and exports carry paths in fields, maps and text alike.
 func rebaseRemotePaths[T any](value T, from, to string) (T, error) {
@@ -338,26 +369,37 @@ func rebaseRemotePaths[T any](value T, from, to string) (T, error) {
 	if err != nil {
 		return rebased, fmt.Errorf("rebase remote paths: %w", err)
 	}
-	fromJSON, err := jsonStringBody(from)
-	if err != nil {
-		return rebased, err
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var tree any
+	if err := decoder.Decode(&tree); err != nil {
+		return rebased, fmt.Errorf("rebase remote paths: %w", err)
 	}
-	toJSON, err := jsonStringBody(to)
-	if err != nil {
-		return rebased, err
+	if raw, err = json.Marshal(rebaseJSONPaths(tree, from, to)); err != nil {
+		return rebased, fmt.Errorf("rebase remote paths: %w", err)
 	}
-	raw = []byte(strings.NewReplacer(`"`+fromJSON+`"`, `"`+toJSON+`"`, fromJSON+"/", toJSON+"/").Replace(string(raw)))
 	if err := json.Unmarshal(raw, &rebased); err != nil {
 		return rebased, fmt.Errorf("rebase remote paths: %w", err)
 	}
 	return rebased, nil
 }
 
-// jsonStringBody is s as it appears inside a JSON string.
-func jsonStringBody(s string) (string, error) {
-	raw, err := json.Marshal(s)
-	if err != nil {
-		return "", fmt.Errorf("rebase remote paths: %w", err)
+// rebaseJSONPaths rebases every string and object key of a decoded JSON value.
+func rebaseJSONPaths(v any, from, to string) any {
+	switch v := v.(type) {
+	case string:
+		return runnerapi.RebasePath(v, from, to)
+	case []any:
+		for i := range v {
+			v[i] = rebaseJSONPaths(v[i], from, to)
+		}
+		return v
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, value := range v {
+			out[runnerapi.RebasePath(key, from, to)] = rebaseJSONPaths(value, from, to)
+		}
+		return out
 	}
-	return string(raw[1 : len(raw)-1]), nil
+	return v
 }

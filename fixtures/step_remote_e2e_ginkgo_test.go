@@ -14,7 +14,8 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/flanksource/gavel/fixtures"
-	"github.com/flanksource/gavel/remote/targetapi"
+	"github.com/flanksource/gavel/internal/safefs"
+	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/traces"
 
 	// Registers the step connection catalog a setup without a database
@@ -24,28 +25,39 @@ import (
 	_ "github.com/flanksource/gavel/fixtures/types"
 )
 
-// copyTarget is a remote target rooted at its own directory: SyncUp copies
+// copyRunner is a remote runner rooted at its own directory: SyncUp copies
 // the host tree into it, SyncDown copies its out/ back, and Exec runs the real
 // stdio worker in this process.
-type copyTarget struct{ root string }
-
-func (t copyTarget) Name() string { return "box" }
-func (t copyTarget) Platform() targetapi.Platform {
-	return targetapi.Platform{OS: "linux", Arch: "amd64"}
+type copyRunner struct {
+	runnerapi.Runner
+	root string
 }
-func (t copyTarget) SourceDir() string { return t.root }
-func (t copyTarget) GavelPath() string { return "gavel" }
-func (t copyTarget) Syncer() string    { return "copy" }
-func (t copyTarget) SyncUp(_ context.Context, local string) error {
+
+func (t copyRunner) Name() string { return "box" }
+func (t copyRunner) Platform() runnerapi.Platform {
+	return runnerapi.Platform{OS: "linux", Arch: "amd64"}
+}
+func (t copyRunner) SourceDir() string { return t.root }
+func (t copyRunner) GavelPath() string { return "gavel" }
+func (t copyRunner) Syncer() string    { return "copy" }
+func (t copyRunner) SyncUp(_ context.Context, local string, _ []string) error {
 	if err := copyTree(local, t.root); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(t.root, ".target"), []byte("on-box"), 0o600)
+	return os.WriteFile(filepath.Join(t.root, ".runner"), []byte("on-box"), 0o600)
 }
-func (t copyTarget) SyncDown(_ context.Context, local string) error {
+func (t copyRunner) SyncDown(_ context.Context, local string, paths []string) error {
+	if paths != nil {
+		for _, p := range paths {
+			if err := copyTree(filepath.Join(t.root, p), filepath.Join(local, p)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	return copyTree(filepath.Join(t.root, "out"), filepath.Join(local, "out"))
 }
-func (t copyTarget) CopyFile(_ context.Context, local, remote string, mode os.FileMode) error {
+func (t copyRunner) CopyFile(_ context.Context, local, remote string, mode os.FileMode) error {
 	data, err := os.ReadFile(local)
 	if err != nil {
 		return err
@@ -55,8 +67,10 @@ func (t copyTarget) CopyFile(_ context.Context, local, remote string, mode os.Fi
 	}
 	return os.WriteFile(remote, data, mode)
 }
-func (t copyTarget) RemoveAll(_ context.Context, remote string) error { return os.RemoveAll(remote) }
-func (t copyTarget) Exec(_ context.Context, req targetapi.ExecRequest) (int, error) {
+func (t copyRunner) RemoveAll(_ context.Context, remote string) error {
+	return safefs.SafeRemove(remote, safefs.RemoveContext{AllowedRoot: t.root})
+}
+func (t copyRunner) Exec(_ context.Context, req runnerapi.ExecRequest) (int, error) {
 	if err := fixtures.RunWorker(fixtures.WorkerIO{Input: req.Stdin, Output: req.Stdout, Stdio: true}); err != nil {
 		fmt.Fprintln(req.Stderr, err)
 		return 1, nil
@@ -64,11 +78,11 @@ func (t copyTarget) Exec(_ context.Context, req targetapi.ExecRequest) (int, err
 	return 0, nil
 }
 
-type oneTarget struct{ target targetapi.Target }
+type oneRunner struct{ runner runnerapi.Runner }
 
-func (o oneTarget) Has(name string) bool { return name == o.target.Name() }
-func (o oneTarget) Resolve(context.Context, string) (targetapi.Target, error) {
-	return o.target, nil
+func (o oneRunner) Has(name string) bool { return name == o.runner.Name() }
+func (o oneRunner) Resolve(context.Context, string) (runnerapi.Runner, error) {
+	return o.runner, nil
 }
 
 func copyTree(from, to string) error {
@@ -97,9 +111,32 @@ steps:
     exec: printf hello > in.txt
   - id: build
     runsOn: box
-    exec: mkdir -p out && cat in.txt > out/x && cat .target
+    exec: mkdir -p out && cat in.txt > out/x && cat .runner
   - id: check
     exec: printf '%s/' "{{ .steps.build.stdout }}" && cat out/x
+`
+
+const remoteSyncFixture = `kind: Fixture
+steps:
+  - id: prep
+    kind: exec
+    env: {PRIVATE_INPUT: "{{.tmp}}/context"}
+    script: |
+      mkdir -p .tmp/input
+      mkdir "$PRIVATE_INPUT"
+      printf context > "$PRIVATE_INPUT/environment.yaml"
+      printf hello > .tmp/input/message
+      printf '{"directory":".tmp/input"}'
+  - id: build
+    runsOn: box
+    sync:
+      up: ["{{.prep.json.directory}}"]
+      down: [.tmp/output]
+      private: "{{.tmp}}/context"
+    exec: mkdir -p .tmp/output out && cat .tmp/input/message "$GAVEL_SYNC_PRIVATE/environment.yaml" > .tmp/output/result && touch out/excluded
+  - id: check
+    exec: cat .tmp/output/result
+    cel: stdout == 'hellocontext'
 `
 
 // remoteCredsFixture prepares an AWS connection on the host (runsOn: local,
@@ -116,7 +153,7 @@ steps:
 
 // remoteParamsSetupFixture renders its setup from params on the host: the AWS
 // connection is prepared there (runsOn: local, the default), the OpenSearch
-// one is left for the target to resolve from its own .connections catalog.
+// one is left for the runner to resolve from its own .connections catalog.
 const remoteParamsSetupFixture = `kind: Fixture
 params: {type: object, properties: {region: {type: string}}, required: [region]}
 setup:
@@ -129,7 +166,7 @@ steps:
     exec: mkdir -p out && printenv AWS_DEFAULT_REGION && printenv OPENSEARCH_URLS && cat "$AWS_SHARED_CREDENTIALS_FILE"
 `
 
-// boxSearchConnection is the OpenSearch connection only the target's
+// boxSearchConnection is the OpenSearch connection only the runner's
 // .connections catalog defines.
 const boxSearchConnection = `apiVersion: mission-control.flanksource.com/v1
 kind: Connection
@@ -150,7 +187,7 @@ var _ = Describe("remote fixture steps", func() {
 		tree, err := fixtures.ParseFixtureFile(file)
 		Expect(err).NotTo(HaveOccurred())
 		results, _, err := fixtures.RunNodes(context.Background(), []*fixtures.FixtureNode{tree},
-			fixtures.RunOptions{WorkDir: local, Targets: oneTarget{copyTarget{root: remote}}, Params: map[string]any{"region": region}})
+			fixtures.RunOptions{WorkDir: local, Runners: oneRunner{copyRunner{root: remote}}, Params: map[string]any{"region": region}})
 		Expect(err).NotTo(HaveOccurred())
 		return results
 	}
@@ -165,10 +202,19 @@ var _ = Describe("remote fixture steps", func() {
 		return fixtures.FixtureResult{}
 	}
 
+	It("renders extra paths on the host and downloads only the step's selected output", func() {
+		local, remote := GinkgoT().TempDir(), GinkgoT().TempDir()
+		results := run(remoteSyncFixture, local, remote)
+		Expect(resultOf(results, "check").Status).To(Equal(task.StatusPASS))
+		Expect(os.ReadFile(filepath.Join(local, ".tmp/output/result"))).To(Equal([]byte("hellocontext")))
+		Expect(filepath.Join(local, "out/excluded")).NotTo(BeAnExistingFile())
+		Expect(os.ReadDir(filepath.Join(remote, ".gavel", "creds"))).To(BeEmpty())
+	})
+
 	Describe("a setup rendered from params", func() {
 		BeforeEach(func() { GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir()) })
 
-		It("prepares its local connections on the host and hands its runsOn: remote ones to the target, which resolves them from its own catalog", func() {
+		It("prepares its local connections on the host and hands its runsOn: remote ones to the runner, which resolves them from its own catalog", func() {
 			local, remote := GinkgoT().TempDir(), GinkgoT().TempDir()
 			Expect(os.MkdirAll(filepath.Join(remote, ".connections"), 0o700)).To(Succeed())
 			Expect(os.WriteFile(filepath.Join(remote, ".connections", "box-search.yaml"), []byte(boxSearchConnection), 0o600)).To(Succeed())
@@ -179,8 +225,8 @@ var _ = Describe("remote fixture steps", func() {
 			Expect(search.Stdout).To(ContainSubstring("aws_access_key_id = example-access"))
 		})
 
-		It("fails a runsOn: remote reference the target cannot resolve, naming it and the ways to provide it", func() {
-			// The step never runs to create out/, which the copy target syncs down.
+		It("fails a runsOn: remote reference the runner cannot resolve, naming it and the ways to provide it", func() {
+			// The step never runs to create out/, which the copy runner syncs down.
 			local := GinkgoT().TempDir()
 			Expect(os.Mkdir(filepath.Join(local, "out"), 0o700)).To(Succeed())
 			search := resultOf(run(remoteParamsSetupFixture, local, GinkgoT().TempDir()), "search")
@@ -190,7 +236,7 @@ var _ = Describe("remote fixture steps", func() {
 		})
 	})
 
-	It("hands a remote step the host-prepared setup connection's credentials, copied to the target and removed after", func() {
+	It("hands a remote step the host-prepared setup connection's credentials, copied to the runner and removed after", func() {
 		local, remote := GinkgoT().TempDir(), GinkgoT().TempDir()
 		results := run(remoteCredsFixture, local, remote)
 
@@ -204,10 +250,10 @@ var _ = Describe("remote fixture steps", func() {
 		Expect(entries).To(BeEmpty())
 	})
 
-	It("traces a remote step on the target and lands its trace in the host's store", func() {
+	It("traces a remote step on the runner and lands its trace in the host's store", func() {
 		local, remote := GinkgoT().TempDir(), GinkgoT().TempDir()
 		server := traceServer()
-		// The copy target syncs the whole work dir up: a live store there would
+		// The copy runner syncs the whole work dir up: a live store there would
 		// hand it the store's socket.
 		host, err := traces.Open(GinkgoT().TempDir(), traces.RunID(time.Now()))
 		Expect(err).NotTo(HaveOccurred())
@@ -218,11 +264,11 @@ steps:
   - id: call
     runsOn: box
     traces: [{kind: http_proxy}]
-    exec: curl -sS -o /dev/null %s/on-target && mkdir -p out
+    exec: curl -sS -o /dev/null %s/on-runner && mkdir -p out
     cel: http_proxy.entries == 1
 `, server.URL)), 0o600)).To(Succeed())
 		runner, err := fixtures.NewRunner(fixtures.RunnerOptions{Paths: []string{file}, WorkDir: local,
-			Targets: oneTarget{copyTarget{root: remote}}, TraceHost: host})
+			Runners: oneRunner{copyRunner{root: remote}}, TraceHost: host})
 		Expect(err).NotTo(HaveOccurred())
 		tree, _ := runner.Run()
 		Expect(tree).NotTo(BeNil())
@@ -234,13 +280,13 @@ steps:
 		})
 		Expect(result.Status).To(Equal(task.StatusPASS), result.Error)
 		Expect(result.Traces).To(ConsistOf(HaveField("RunID", host.RunID())))
-		Expect(requestPaths(result)).To(Equal([]string{"/on-target"}))
+		Expect(requestPaths(result)).To(Equal([]string{"/on-runner"}))
 		summary, err := host.Summarize(context.Background(), result.Traces[0].TraceRef)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(summary).To(HaveKeyWithValue("count", BeNumerically("==", 1)))
 	})
 
-	It("runs a step on its target between local steps and lands its stdout and synced-back files", func() {
+	It("runs a step on its runner between local steps and lands its stdout and synced-back files", func() {
 		local, remote := GinkgoT().TempDir(), GinkgoT().TempDir()
 		results := run(remoteFixture, local, remote)
 
@@ -248,8 +294,8 @@ steps:
 		for _, result := range results {
 			Expect(result.Status).To(Equal(task.StatusPASS), result.Name+": "+result.Error)
 		}
-		Expect(results[1].Metadata["runsOn"]).To(Equal(fixtures.RunsOnReport{Target: "box", Syncer: "copy"}))
+		Expect(results[1].Metadata["runsOn"]).To(Equal(fixtures.RunsOnReport{Runner: "box", Syncer: "copy"}))
 		Expect(results[2].Stdout).To(Equal("on-box/hello"))
-		Expect(filepath.Join(local, ".target")).NotTo(BeAnExistingFile())
+		Expect(filepath.Join(local, ".runner")).NotTo(BeAnExistingFile())
 	})
 })
