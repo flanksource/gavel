@@ -3,7 +3,7 @@
 // sandboxes sections.
 import { OrganizationProfile } from '@clerk/react';
 import { UiBoxes, UiChartBar, UiKey, UiPlug, UiServer } from '@flanksource/clicky-ui/icons';
-import { ModelKeysPanel } from './ModelKeysPanel';
+import { ModelKeysPage } from './ModelKeys';
 import { OrgSandboxSizePanel } from './OrgSandboxSize';
 import { OrgSandboxTemplatePanel } from './OrgSandboxTemplate';
 import { OwnMeasuredUsage } from './platform/MeasuredUsagePanel';
@@ -30,7 +30,7 @@ export function OrganizationSettings() {
     <div className="h-full">
       <OrganizationProfile routing="path" path={settingsPath} appearance={pageAppearance}>
         <OrganizationProfile.Page label="Model keys" url="model-keys" labelIcon={<UiKey />}>
-          <ModelKeysPanel />
+          <ModelKeysPage />
         </OrganizationProfile.Page>
         <OrganizationProfile.Page label="Connections" url="connections" labelIcon={<UiPlug />}>
           <ConnectionsPanel />
