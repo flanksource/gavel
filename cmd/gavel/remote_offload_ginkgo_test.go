@@ -35,7 +35,7 @@ var _ = Describe("remote offload", func() {
 		clicky.Flags.NoProgress = false
 		DeferCleanup(func() { clicky.Flags.NoProgress = previous })
 		const id = "000000000000000000000001"
-		job := &remoteJob{view: testui.RemoteRunRef{ID: id, Runner: "builder", Kind: remote.KindTest, URL: "https://builder.example" + remote.HTTPRunPrefix + id}}
+		job := &remoteJob{view: testui.RemoteRunRef{ID: id, Runner: "builder", Kind: job.KindTest, URL: "https://builder.example" + remote.HTTPRunPrefix + id}}
 		progress := &jobProgress{job: job, token: "fixture-token"}
 		DeferCleanup(progress.finishRemoteTasks, false)
 		offload := &remoteOffload{ui: testui.NewServer()}
