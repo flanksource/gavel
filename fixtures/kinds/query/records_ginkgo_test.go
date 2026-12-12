@@ -123,6 +123,47 @@ steps:
 		Expect(statusesOf(results)).To(Equal([]task.Status{task.StatusPASS, task.StatusPASS}), failures(results))
 	})
 
+	It("shares an explicit kind across concurrent iterations with independently readable streams", func() {
+		dir, _ := fixtureDir()
+		results := runFixture(dir, `kind: Fixture
+steps:
+  - id: seed
+    kind: query
+    connection: lab
+    records: {threshold: 0, kind: activities}
+    columns: [{name: guid}]
+    query: SELECT guid FROM activities WHERE 0
+    cel: rowCount == 0 && records.kind == 'activities'
+  - id: lookup
+    kind: query
+    foreach: "['a1', 'a3', 'absent']"
+    concurrency: 3
+    connection: lab
+    records: {threshold: 0, kind: activities}
+    params: {guid: "{{.item}}"}
+    query: SELECT guid FROM activities WHERE guid = {{.params.guid}}
+  - id: check
+    kind: query
+    connection: records
+    records: {threshold: -1}
+    params:
+      first: "{{(index .lookup.items 0).records.stream}}"
+      second: "{{(index .lookup.items 1).records.stream}}"
+      empty: "{{(index .lookup.items 2).records.stream}}"
+    query: >-
+      SELECT guid, stream_id FROM records_activities
+      WHERE stream_id IN ({{.params.first}}, {{.params.second}}, {{.params.empty}})
+      ORDER BY guid
+    cel: >-
+      lookup.items.all(i, i.records.kind == 'activities') &&
+      lookup.items[2].rowCount == 0 && rowCount == 2 &&
+      rows[0].guid == 'a1' && rows[0].stream_id == lookup.items[0].records.stream &&
+      rows[1].guid == 'a3' && rows[1].stream_id == lookup.items[1].records.stream &&
+      rows[0].stream_id != rows[1].stream_id
+`, fixtures.RunOptions{})
+		Expect(statusesOf(results)).To(HaveEach(task.StatusPASS), failures(results))
+	})
+
 	It("keeps a result one row short of the default threshold as rows, opening no store", func() {
 		dir := recordsDir()
 

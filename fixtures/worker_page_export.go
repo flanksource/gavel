@@ -25,10 +25,10 @@ func (w *workerPrompter) pageExporter() PageExporter { return workerPageExporter
 func (e workerPageExporter) ExportPage(ctx context.Context, req PageExportRequest) ([]byte, error) {
 	answer, err := e.relay.call(ctx,
 		func(id string) workerEvent {
-			return workerEvent{Version: 1, Kind: workerEventPageExport, PageExportID: id, PageExport: &req}
+			return workerEvent{Version: workerProtocolVersion, Kind: workerEventPageExport, PageExportID: id, PageExport: &req}
 		},
 		func(id string) workerEvent {
-			return workerEvent{Version: 1, Kind: workerEventPageExportCancel, PageExportID: id}
+			return workerEvent{Version: workerProtocolVersion, Kind: workerEventPageExportCancel, PageExportID: id}
 		})
 	if err != nil {
 		return nil, err
@@ -47,7 +47,7 @@ func (r *promptRelay) export(event workerEvent) error {
 	}
 	req := *event.PageExport
 	r.serve(event.PageExportID, func(ctx context.Context) workerAnswer {
-		reply := workerAnswer{Version: 1, PageExportID: event.PageExportID}
+		reply := workerAnswer{Version: workerProtocolVersion, PageExportID: event.PageExportID}
 		if document, err := r.host.PageExporter.ExportPage(ctx, req); err != nil {
 			reply.Error = err.Error()
 		} else {

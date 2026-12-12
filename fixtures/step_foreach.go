@@ -138,9 +138,14 @@ func finishForeach(step *StepContext, runs []foreachItem) FixtureResult {
 func runItem(ctx context.Context, kind Kind, item *StepContext) (FixtureResult, map[string]any) {
 	var result FixtureResult
 	var outputs map[string]any
-	if err := renderStepConfig(kind, item); err != nil {
-		result = stepError(item, err)
-	} else if run, err := runAttempts(ctx, kind, item); err != nil {
+	var resolved *ResolvedSource
+	var run stepRun
+	err := renderStepConfig(kind, item)
+	if err == nil {
+		resolved = item.resolveSource(ctx)
+		run, err = runAttempts(ctx, kind, item)
+	}
+	if err != nil {
 		result = stepError(item, err)
 	} else {
 		result, outputs = run.result, run.outputs
@@ -150,6 +155,7 @@ func runItem(ctx context.Context, kind Kind, item *StepContext) (FixtureResult, 
 		stampStepMetadata(&result, item.Spec, reportOutputs(kind, outputs), map[string]ExportRecord{}, run.waited, run.attempts)
 		result = recordFinalAttempt(result, run.attempts)
 	}
+	result.ResolvedSource = resolved
 	result.Name = item.Test.Name
 	result.Test.Name = item.Test.Name
 	return result, outputs

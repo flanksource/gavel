@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/flanksource/gavel/remote/targetapi"
+	"github.com/flanksource/gavel/remote/runnerapi"
 )
 
 // stepRefPatterns find `steps.<id>` references in templates and CEL:
@@ -105,17 +105,17 @@ func validateStep(step parsedStep, seen map[string]bool, exporters map[string]st
 	return nil
 }
 
-// validateRunsOn checks a step's effective runsOn against the run's targets
+// validateRunsOn checks a step's effective runsOn against the run's runners
 // before it is dispatched: a remote runsOn needs a resolver that knows it.
-func validateRunsOn(runsOn string, targets targetapi.Resolver) error {
-	if !targetapi.IsRemote(runsOn) {
+func validateRunsOn(runsOn string, runners runnerapi.Resolver) error {
+	if !runnerapi.IsRemote(runsOn) {
 		return nil
 	}
-	if targets == nil {
-		return fmt.Errorf("runsOn: %s needs a remote target, but this run has no remote targets (RunOptions.Targets); declare remote.targets in .gavel.yaml and run through gavel fixtures", runsOn)
+	if runners == nil {
+		return fmt.Errorf("runsOn: %s needs a remote runner, but this run has no remote runners (RunOptions.Runners); declare remote.runners in .gavel.yaml and run through gavel fixtures", runsOn)
 	}
-	if !targets.Has(runsOn) {
-		return fmt.Errorf("runsOn: unknown remote target %q; declare it under remote.targets in .gavel.yaml", runsOn)
+	if !runners.Has(runsOn) {
+		return fmt.Errorf("runsOn: unknown remote runner %q; declare it under remote.runners in .gavel.yaml", runsOn)
 	}
 	return nil
 }
@@ -191,6 +191,11 @@ func stepTexts(spec StepSpec) []string {
 	texts := append([]string{strings.ReplaceAll(string(spec.Config), `\"`, `"`)}, stepCELTexts(spec)...)
 	for _, value := range spec.Export {
 		texts = append(texts, value)
+	}
+	if spec.Sync != nil {
+		texts = append(texts, spec.Sync.Up...)
+		texts = append(texts, spec.Sync.Down...)
+		texts = append(texts, spec.Sync.Private)
 	}
 	return texts
 }

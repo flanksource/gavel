@@ -51,7 +51,7 @@ type fixtureDocument struct {
 	Env      map[string]any  `json:"env,omitempty"`
 	Traces   *TraceSpecs     `json:"traces,omitempty"`
 	Params   json.RawMessage `json:"params,omitempty"`
-	// RunsOn is the remote target of every step that names none (FrontMatter.RunsOn).
+	// RunsOn is the remote runner of every step that names none (FrontMatter.RunsOn).
 	RunsOn string `json:"runsOn,omitempty"`
 	// Connections is the document's `connections:` (ConnectionSet).
 	Connections *ConnectionSet `json:"connections,omitempty"`

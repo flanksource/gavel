@@ -20,7 +20,7 @@ func recordedRows(n int) *records.Rows {
 	store, err := records.Open(records.Location{WorkDir: GinkgoT().TempDir(), Run: "run-rows"})
 	Expect(err).ToNot(HaveOccurred())
 	DeferCleanup(store.Close)
-	sink, err := store.Sink("sent", "sent")
+	sink, err := store.Sink(records.SinkOptions{Step: "sent", Kind: "sent"})
 	Expect(err).ToNot(HaveOccurred())
 	ctx := context.Background()
 	Expect(sink.Open(ctx, []cdbquery.ColumnDef{{Name: "n", Type: cdbquery.ColumnTypeNumber}, {Name: "even", Type: cdbquery.ColumnTypeBoolean}})).To(Succeed())

@@ -2,7 +2,6 @@ package fixtures
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -16,25 +15,29 @@ import (
 )
 
 type executionTracker struct {
-	mu        sync.Mutex
-	publishMu sync.Mutex
-	published int64
-	root      *ExecutionNode
-	fixture   map[*FixtureNode]*ExecutionNode
-	byKey     map[string]*ExecutionNode
-	sink      ProgressSink
-	iteration int64
-	// outputErr is the first failure each fixture's output stream met,
-	// returned by its Complete.
-	outputErr map[*FixtureNode]error
+	mu          sync.Mutex
+	publishMu   sync.Mutex
+	root        *ExecutionNode
+	fixture     map[*FixtureNode]*ExecutionNode
+	byKey       map[string]*ExecutionNode
+	sink        ProgressSink
+	iteration   int64
+	liveMu      sync.Mutex
+	liveStreams map[*FixtureNode]*outputStream
+	livePending map[*outputStream]struct{}
+	liveTimer   *time.Timer
+	liveClosed  bool
+	liveErr     error // guarded by publishMu
 }
 
 func newExecutionTracker(root *FixtureNode, workDir string, steps []ExecutionStep, sink ProgressSink) *executionTracker {
 	t := &executionTracker{
-		root:    &ExecutionNode{Key: "fixtures", Name: "Fixtures", Kind: ExecutionKindRoot, State: ExecutionQueued},
-		fixture: make(map[*FixtureNode]*ExecutionNode),
-		byKey:   make(map[string]*ExecutionNode),
-		sink:    sink,
+		root:        &ExecutionNode{Key: "fixtures", Name: "Fixtures", Kind: ExecutionKindRoot, State: ExecutionQueued},
+		fixture:     make(map[*FixtureNode]*ExecutionNode),
+		byKey:       make(map[string]*ExecutionNode),
+		sink:        sink,
+		liveStreams: make(map[*FixtureNode]*outputStream),
+		livePending: make(map[*outputStream]struct{}),
 	}
 	t.byKey[t.root.Key] = t.root
 	for _, step := range steps {
@@ -72,6 +75,7 @@ func (t *executionTracker) fromFixture(source *FixtureNode, parentKey, workDir s
 func (t *executionTracker) Snapshot() ExecutionSnapshot {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.mergeLiveLocked(false)
 	return t.snapshotLocked()
 }
 
@@ -93,14 +97,9 @@ func (t *executionTracker) Start(ctx context.Context, fixture *FixtureNode) erro
 	})
 }
 
-// Complete lands fixture's result on its node, and fails with any error
-// streaming its output met (see outputStream).
+// Complete lands the fixture's result on its node and publishes its terminal state.
 func (t *executionTracker) Complete(ctx context.Context, fixture *FixtureNode, result FixtureResult) error {
-	return errors.Join(t.complete(ctx, fixture, result), t.takeOutputError(fixture))
-}
-
-func (t *executionTracker) complete(ctx context.Context, fixture *FixtureNode, result FixtureResult) error {
-	return t.mutateAndPublish(ctx, func(now time.Time) error {
+	return t.mutateAndPublish(context.WithoutCancel(ctx), func(now time.Time) error {
 		node, ok := t.fixture[fixture]
 		if !ok {
 			return fmt.Errorf("fixture progress node not found: %q", fixture.Name)
@@ -121,6 +120,7 @@ func (t *executionTracker) complete(ctx context.Context, fixture *FixtureNode, r
 		node.Traces = slices.Clone(result.Traces)
 		node.Result = progressResult(fixture, result)
 		node.Output, node.OutputTruncated, node.Metadata = "", false, nil
+		t.closeFinishedOutput()
 		return nil
 	})
 }
@@ -192,19 +192,6 @@ func (t *executionTracker) SetWaiting(ctx context.Context, fixture *FixtureNode,
 	})
 }
 
-func (t *executionTracker) AddProcess(ctx context.Context, fixture *FixtureNode, pid int) error {
-	return t.mutateAndPublish(ctx, func(time.Time) error {
-		node, ok := t.fixture[fixture]
-		if !ok {
-			return fmt.Errorf("fixture progress node not found: %q", fixture.Name)
-		}
-		if !slices.Contains(node.PIDs, pid) {
-			node.PIDs = append(node.PIDs, pid)
-		}
-		return nil
-	})
-}
-
 func (t *executionTracker) StartStep(ctx context.Context, key string) error {
 	return t.mutateAndPublish(ctx, func(now time.Time) error {
 		node, ok := t.byKey[key]
@@ -264,26 +251,36 @@ func (t *executionTracker) CancelQueued(ctx context.Context, cause error) error 
 }
 
 func (t *executionTracker) mutateAndPublish(ctx context.Context, mutate func(time.Time) error) error {
+	t.publishMu.Lock()
+	defer t.publishMu.Unlock()
+	return t.publishLocked(ctx, mutate)
+}
+
+func (t *executionTracker) publishLocked(ctx context.Context, mutate func(time.Time) error) error {
 	t.mu.Lock()
+	tasks := t.mergeLiveLocked(true)
+	var err error
 	if mutate != nil {
-		if err := mutate(time.Now()); err != nil {
-			t.mu.Unlock()
-			return err
-		}
+		err = mutate(time.Now())
 	}
 	t.rollup()
 	t.iteration++
-	snapshot := t.snapshotLocked()
+	var snapshot ExecutionSnapshot
+	if err == nil && t.sink != nil {
+		snapshot = t.snapshotLocked()
+	}
 	t.mu.Unlock()
-	if t.sink == nil {
-		return nil
+	for _, update := range tasks {
+		if update.description != nil {
+			update.task.SetDescription(*update.description)
+		}
+		if update.hasProgress {
+			update.task.SetProgress(update.done, update.total)
+		}
 	}
-	t.publishMu.Lock()
-	defer t.publishMu.Unlock()
-	if snapshot.Iteration <= t.published {
-		return nil
+	if err != nil || t.sink == nil {
+		return err
 	}
-	t.published = snapshot.Iteration
 	return t.sink(ctx, snapshot)
 }
 

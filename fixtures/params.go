@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/flanksource/gavel/remote/targetapi"
+	"github.com/flanksource/gavel/remote/runnerapi"
 )
 
 // ParamsStepID is the id of the form step a fixture's `params:` lowers to.
@@ -27,7 +27,7 @@ func ParamsStep(title string, schema json.RawMessage) (StepSpec, error) {
 		return StepSpec{}, fmt.Errorf("params: encode form config: %w", err)
 	}
 	// The run's parameters are asked on the host, whatever the file runs on.
-	return StepSpec{ID: ParamsStepID, Name: ParamsStepID, Kind: FormKind, Config: config, RunsOn: targetapi.Local}, nil
+	return StepSpec{ID: ParamsStepID, Name: ParamsStepID, Kind: FormKind, Config: config, RunsOn: runnerapi.Local}, nil
 }
 
 // lowerMarkdownParams prepends the `params:` form step to a markdown file's

@@ -33,21 +33,15 @@ func (execKind) Schema() json.RawMessage { return execSchema }
 func (execKind) RawConfigKeys() []string { return []string{"goProfiles"} }
 
 func (k execKind) Execute(ctx context.Context, step *fixtures.StepContext) (fixtures.StepOutcome, error) {
-	result, err := k.run(ctx, step)
-	if err != nil {
-		return fixtures.StepOutcome{}, err
-	}
-	outcome := fixtures.StepOutcome{Result: result, Outputs: execOutputs(result)}
-	if step.Test.Step != nil {
-		cfg, err := fixtures.KindConfig[execStepConfig](step)
-		if err != nil {
-			return fixtures.StepOutcome{}, err
-		}
-		if cfg.Cleanup != "" {
-			outcome.Cleanup = execCleanup(step, cfg)
-		}
-	}
-	return outcome, nil
+	return k.run(ctx, step)
+}
+
+func (execKind) ReportOutputs(outputs map[string]any) map[string]any {
+	return fixtures.ReportRecordOutputs(outputs)
+}
+
+func (execKind) RestoreOutputs(step *fixtures.StepContext, outputs map[string]any) (map[string]any, error) {
+	return fixtures.RestoreRecordOutputs(step, outputs)
 }
 
 // execCleanup runs the step's cleanup script at teardown with the step's env
@@ -70,25 +64,27 @@ func execCleanup(step *fixtures.StepContext, cfg execStepConfig) func(context.Co
 // stdout/stderr/exitCode. A non-zero exit is an observation; a command that
 // could not be launched is an observation error.
 func (k execKind) Observe(ctx context.Context, step *fixtures.StepContext, _ any) (map[string]any, error) {
-	result, err := k.run(ctx, step)
+	outcome, err := k.run(ctx, step)
 	if err != nil {
 		return nil, err
 	}
-	if result.Status == task.StatusERR {
-		return execOutputs(result), fmt.Errorf("%s", result.Error)
+	if outcome.Result.Status == task.StatusERR {
+		return outcome.Outputs, fmt.Errorf("%s", outcome.Result.Error)
 	}
-	return execOutputs(result), nil
+	return outcome.Outputs, nil
 }
 
-func (execKind) run(ctx context.Context, step *fixtures.StepContext) (fixtures.FixtureResult, error) {
+func (execKind) run(ctx context.Context, step *fixtures.StepContext) (fixtures.StepOutcome, error) {
 	test := step.Test
+	var cfg execStepConfig
 	if test.Step != nil {
-		cfg, err := fixtures.KindConfig[execStepConfig](step)
+		var err error
+		cfg, err = fixtures.KindConfig[execStepConfig](step)
 		if err != nil {
-			return fixtures.FixtureResult{}, err
+			return fixtures.StepOutcome{}, err
 		}
 		if test, err = cfg.apply(test); err != nil {
-			return fixtures.FixtureResult{}, fmt.Errorf("exec step %q: %w", step.Spec.ID, err)
+			return fixtures.StepOutcome{}, fmt.Errorf("exec step %q: %w", step.Spec.ID, err)
 		}
 	}
 	opts := step.Opts
@@ -97,7 +93,21 @@ func (execKind) run(ctx context.Context, step *fixtures.StepContext) (fixtures.F
 		// (test.testTimeout) only limits a command that declares none.
 		opts.ProcessRuntime = opts.ProcessRuntime.Merge(processruntime.Options{Timeout: new("")})
 	}
-	return (&ExecFixture{Stdout: step.Stdout(), Stderr: step.Stderr()}).Run(ctx, test, opts), nil
+	var outcome fixtures.StepOutcome
+	if cfg.Records != nil {
+		var err error
+		outcome, err = runRecordedExec(ctx, step, test, opts, cfg)
+		if err != nil {
+			return outcome, err
+		}
+	} else {
+		result := (&ExecFixture{Stdout: step.Stdout(), Stderr: step.Stderr()}).Run(ctx, test, opts)
+		outcome = fixtures.StepOutcome{Result: result, Outputs: execOutputs(result)}
+	}
+	if cfg.Cleanup != "" {
+		outcome.Cleanup = execCleanup(step, cfg)
+	}
+	return outcome, nil
 }
 
 // execStepConfig is a YAML/JSON exec step. `script` runs under bash -c (or
@@ -117,6 +127,7 @@ type execStepConfig struct {
 	ExitCode *int                `json:"exitCode,omitempty"`
 	Stdout   string              `json:"stdout,omitempty"`
 	Stderr   string              `json:"stderr,omitempty"`
+	Records  *execRecords        `json:"records,omitempty"`
 
 	GoProfiles map[string]fixtures.GoProfileOutput `json:"goProfiles,omitempty"`
 }
@@ -199,6 +210,20 @@ var execSchema = json.RawMessage(`{
     "exitCode": {"type": "integer", "description": "Expected exit code (default 0)."},
     "stdout": {"type": "string", "description": "Expected stdout, or @file for a golden file."},
     "stderr": {"type": "string", "description": "Expected stderr, or @file for a golden file."},
+    "records": {
+      "type": "object",
+      "description": "Record stdout as NDJSON rows. Stderr keeps its live workflow commands and diagnostics.",
+      "additionalProperties": false,
+      "required": ["format"],
+      "properties": {
+        "format": {"const": "ndjson"},
+        "kind": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,62}$"},
+        "columns": {"type": "array", "items": {"type": "object", "required": ["name"], "properties": {
+          "name": {"type": "string"}, "type": {"type": "string"}, "label": {"type": "string"},
+          "width": {"type": "integer"}, "hidden": {"type": "boolean"}
+        }}}
+      }
+    },
     "goProfiles": {
       "type": "object",
       "description": "Named Go pprof outputs the command writes, ingested into the run's goprof trace under --profile. The name (cpu, heap, allocs, mutex, block, goroutine) says which profile it is.",

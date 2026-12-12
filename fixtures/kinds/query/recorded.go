@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"maps"
 
 	cdbquery "github.com/flanksource/commons-db/query"
 	"github.com/flanksource/commons-db/recordstore/recordresults"
@@ -16,28 +15,42 @@ import (
 
 // stepRecords is a step's `records:`.
 type stepRecords struct {
-	Threshold *int `json:"threshold,omitempty"`
+	Threshold *int   `json:"threshold,omitempty"`
+	Kind      string `json:"kind,omitempty"`
 }
 
 // storeSink is the row sink a step's result records into once it reaches the
 // threshold. It opens the fixture's record store only then, so a result that
 // stays rows creates no store, stream or table.
 type storeSink struct {
-	step  *fixtures.StepContext
-	id    string
-	kind  string
-	store *records.Store
-	sink  *recordresults.RecordSink
+	step        *fixtures.StepContext
+	id          string
+	destination records.SinkOptions
+	store       *records.Store
+	sink        *recordresults.RecordSink
 }
 
 var _ cdbquery.RowSink = (*storeSink)(nil)
 
-// newStoreSink is the sink of step, recording as kind = its id (its name for
-// a markdown row), sanitised.
-func newStoreSink(step *fixtures.StepContext) (*storeSink, error) {
+func newStoreSink(step *fixtures.StepContext, sharedKind string, perAttempt bool) (*storeSink, error) {
 	id := step.Spec.ID
 	if id == "" {
 		id = stepName(step)
+	}
+	if perAttempt && step.Spec.ID != "" {
+		destination, err := step.NextRecording(sharedKind)
+		if err != nil {
+			return nil, err
+		}
+		return &storeSink{step: step, id: id, destination: destination}, nil
+	}
+	if sharedKind != "" {
+		execution := "step/" + id
+		if step.Iteration != nil {
+			execution = fmt.Sprintf("foreach/%d/%s", step.Iteration.Index, id)
+		}
+		destination := records.SinkOptions{Step: execution, Kind: sharedKind, Shared: true}
+		return &storeSink{step: step, id: id, destination: destination}, nil
 	}
 	if step.Iteration != nil {
 		digest := sha256.Sum256([]byte(id))
@@ -47,7 +60,7 @@ func newStoreSink(step *fixtures.StepContext) (*storeSink, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &storeSink{step: step, id: id, kind: kind}, nil
+	return &storeSink{step: step, id: id, destination: records.SinkOptions{Step: id, Kind: kind}}, nil
 }
 
 func (s *storeSink) Open(ctx gocontext.Context, columns []cdbquery.ColumnDef) error {
@@ -56,7 +69,7 @@ func (s *storeSink) Open(ctx gocontext.Context, columns []cdbquery.ColumnDef) er
 		if err != nil {
 			return err
 		}
-		sink, err := store.Sink(s.id, s.kind)
+		sink, err := store.Sink(s.destination)
 		if err != nil {
 			return err
 		}
@@ -95,64 +108,16 @@ func (r *run) recordedOutputs(sink *storeSink, result *cdbquery.Result) (map[str
 		return nil, err
 	}
 	ref.Presentation = recordresults.PresentedColumns(r.profile.Columns)
-	rows, err := sink.store.Rows(sink.id, ref)
+	outputs, err := fixtures.RecordOutputs(sink.store, sink.id, ref)
 	if err != nil {
 		return nil, err
 	}
-	columns := make([]any, len(ref.Columns))
-	for i, column := range ref.Columns {
-		columns[i] = column
-	}
-	held, err := ref.Map()
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{
-		"records": held, "rowCount": ref.RowCount, "columns": columns, "truncated": result.Truncated,
-		"connection": r.connectionOutput(), "rows": rows,
-	}, nil
+	outputs["connection"] = r.connectionOutput()
+	return outputs, nil
 }
 
 // RestoreOutputs gives a resumed recorded step its lazy `.rows` back from the
 // ref its report kept, refusing a ref into another store than this run's.
-func (k Kind) RestoreOutputs(step *fixtures.StepContext, outputs map[string]any) (map[string]any, error) {
-	if items, ok := outputs["items"].([]any); step.Spec.Foreach != "" && ok {
-		restored := maps.Clone(outputs)
-		rows := make([]any, len(items))
-		for i, item := range items {
-			if item == nil {
-				continue
-			}
-			entry, ok := item.(map[string]any)
-			if !ok {
-				return nil, fmt.Errorf("foreach item %d outputs must be an object", i)
-			}
-			output, err := k.RestoreOutputs(step, entry)
-			if err != nil {
-				return nil, fmt.Errorf("restore foreach item %d: %w", i, err)
-			}
-			rows[i] = output
-		}
-		restored["items"] = rows
-		return restored, nil
-	}
-	held, ok := outputs["records"]
-	if !ok || held == nil {
-		return outputs, nil
-	}
-	ref, err := records.RefFrom(held)
-	if err != nil {
-		return nil, err
-	}
-	store, err := step.Records()
-	if err != nil {
-		return nil, err
-	}
-	rows, err := store.Rows(step.Spec.ID, ref)
-	if err != nil {
-		return nil, err
-	}
-	restored := maps.Clone(outputs)
-	restored["rows"] = rows
-	return restored, nil
+func (Kind) RestoreOutputs(step *fixtures.StepContext, outputs map[string]any) (map[string]any, error) {
+	return fixtures.RestoreRecordOutputs(step, outputs)
 }

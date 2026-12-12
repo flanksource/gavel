@@ -8,7 +8,7 @@ import (
 
 	"github.com/flanksource/commons-db/connection"
 
-	"github.com/flanksource/gavel/remote/targetapi"
+	"github.com/flanksource/gavel/remote/runnerapi"
 )
 
 // takeConnectionRunsOn is setup without the runsOn of its `connections.<kind>`
@@ -59,7 +59,7 @@ func takeRunsOn(entry orderedMember) (any, string, error) {
 			continue
 		}
 		runsOn, _ = member.Value.(string)
-		if runsOn != targetapi.Local && runsOn != ConnectionRunsOnRemote {
+		if runsOn != runnerapi.Local && runsOn != ConnectionRunsOnRemote {
 			return nil, "", fmt.Errorf("connections.%s.runsOn must be local or remote, got %v", entry.Key, member.Value)
 		}
 	}

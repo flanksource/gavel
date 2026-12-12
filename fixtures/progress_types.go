@@ -149,10 +149,17 @@ func (t *executionTracker) bindFixture(ctx context.Context, node *FixtureNode) c
 	key := t.fixture[node].Key
 	t.mu.Unlock()
 	ctx = context.WithValue(ctx, trackedFixtureKey{}, &trackedFixture{tracker: t, node: node, key: key})
-	ctx = withFixtureProgress(ctx, func(done, total int) error { return t.Update(ctx, node, done, total) })
-	ctx = withFixtureProcess(ctx, func(pid int) error { return t.AddProcess(ctx, node, pid) })
+	stream := t.liveStream(ctx, node)
+	ctx = withFixtureProgress(ctx, func(done, total int) error {
+		stream.setProgress(done, total, nil)
+		return nil
+	})
+	ctx = withFixtureProcess(ctx, func(pid int) error {
+		stream.record(func(update *liveUpdate) { update.pids = append(update.pids, pid) })
+		return nil
+	})
 	ctx = withFixtureWaiting(ctx, func(waiting bool) error { return t.SetWaiting(ctx, node, waiting) })
-	return withFixtureOutput(ctx, t.OutputWriter(ctx, node))
+	return withFixtureOutput(ctx, stream)
 }
 
 type fixtureProgressKey struct{}
@@ -189,10 +196,8 @@ func withFixtureOutput(ctx context.Context, output io.Writer) context.Context {
 	return context.WithValue(ctx, fixtureOutputKey{}, output)
 }
 
-// fixtureOutput is the live output stream of the fixture ctx runs (an
-// *outputStream onto its progress node, published at most once per
-// outputPublishInterval). A fixture run with no progress tracker, or one
-// nobody watches, has nowhere to stream to, so its writes are discarded. Kinds
+// fixtureOutput is the live output stream of the fixture ctx runs, coalesced across
+// the run. Output without a progress sink is discarded from the live view. Kinds
 // write through StepContext.Stdout/Stderr/SetDetail, which also keep it.
 func fixtureOutput(ctx context.Context) io.Writer {
 	if output, ok := ctx.Value(fixtureOutputKey{}).(io.Writer); ok {
