@@ -109,7 +109,7 @@ func (a *CredentialsAPI) handleFetch(w http.ResponseWriter, r *http.Request) {
 		a.fetchGitHubToken(w, r, run, refuse)
 		return
 	}
-	value, err := a.Keys.ValueInUse(r.Context(), run.Org, body.Provider)
+	value, err := a.Keys.RunValue(r.Context(), run.Org, run.ID, body.Provider)
 	if errors.Is(err, modelkeys.ErrNotFound) {
 		refuse(http.StatusNotFound, err.Error())
 		return

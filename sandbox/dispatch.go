@@ -89,29 +89,30 @@ type Dispatcher struct {
 var ErrNoModelKey = errors.New("this organization has no model key")
 
 // credentials are the injected credentials of run, one per model key org's runs use, one per
-// provider; none unless CredentialURI is set. An agent run needs at least one.
-func (d *Dispatcher) credentials(ctx context.Context, run, org uuid.UUID, kind string) ([]substrate.Credential, error) {
+// provider, and those keys, which run keeps; none unless CredentialURI is set. An agent run needs
+// at least one.
+func (d *Dispatcher) credentials(ctx context.Context, run, org uuid.UUID, kind string) ([]substrate.Credential, []modelkeys.Summary, error) {
 	if d.CredentialURI == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	keys, err := d.Keys.InUse(ctx, org)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if kind == "agent" && len(keys) == 0 {
-		return nil, fmt.Errorf("%w: an organization admin adds one under Model keys in the organization's settings", ErrNoModelKey)
+		return nil, nil, fmt.Errorf("%w: an organization admin adds one under Model keys in the organization's settings", ErrNoModelKey)
 	}
 	credentials := make([]substrate.Credential, 0, len(keys))
 	for _, key := range keys {
 		k, ok := modelkeys.KindNamed(key.Kind)
 		if !ok {
-			return nil, fmt.Errorf("organization %s's %s key is of kind %q, which gavel no longer knows; an organization admin must set it again", org, key.Provider, key.Kind)
+			return nil, nil, fmt.Errorf("organization %s's %s key %q is of kind %q, which gavel no longer knows; an organization admin must set it again", org, key.Provider, key.Name, key.Kind)
 		}
 		credentials = append(credentials, substrate.Credential{
 			Host: k.Host, Header: k.Header, Prefix: k.Prefix, Env: k.Env, URI: d.CredentialURI(run, k.Provider),
 		})
 	}
-	return credentials, nil
+	return credentials, keys, nil
 }
 
 // RunTimeout is the longest a run may work.
@@ -507,7 +508,7 @@ func (d *Dispatcher) record(ctx context.Context, id uuid.UUID, scope tenant.Scop
 	if spec.Sandbox != nil {
 		return recordedRun{}, d.recordSticky(ctx, id, scope, spec)
 	}
-	credentials, err := d.credentials(ctx, id, scope.OrgID, spec.Kind)
+	credentials, keys, err := d.credentials(ctx, id, scope.OrgID, spec.Kind)
 	if err != nil {
 		return recordedRun{}, err
 	}
@@ -530,11 +531,17 @@ func (d *Dispatcher) record(ctx context.Context, id uuid.UUID, scope tenant.Scop
 	if spec.RepoID != uuid.Nil {
 		repo = &spec.RepoID
 	}
-	if err := d.DB.WithContext(ctx).Exec(withEvent(`INSERT INTO sandbox_runs (id, org_id, user_id, repo_id, kind, ref, sha, todo_id, status, backend, spec, template, cpu_millicores, memory_bytes)
+	// The run and the keys it starts with are recorded together, so its credential fetch finds them.
+	if err := d.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(withEvent(`INSERT INTO sandbox_runs (id, org_id, user_id, repo_id, kind, ref, sha, todo_id, status, backend, spec, template, cpu_millicores, memory_bytes)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`),
-		id, scope.OrgID, scope.UserID, repo, spec.Kind, spec.Ref, spec.SHA, spec.TodoID, d.Executor.Name(), string(encoded),
-		recorded.template.Name, cpu, memory, "queued", "created").Error; err != nil {
-		return recordedRun{}, fmt.Errorf("record sandbox run: %w", err)
+			id, scope.OrgID, scope.UserID, repo, spec.Kind, spec.Ref, spec.SHA, spec.TodoID, d.Executor.Name(), string(encoded),
+			recorded.template.Name, cpu, memory, "queued", "created").Error; err != nil {
+			return fmt.Errorf("record sandbox run: %w", err)
+		}
+		return modelkeys.Store{DB: tx}.Pin(ctx, id, keys)
+	}); err != nil {
+		return recordedRun{}, err
 	}
 	return recorded, nil
 }
