@@ -8,7 +8,7 @@ import { fetchJSON, mutationJSON } from '../../query';
 import { projectApiUrl } from '../projectApiUrl';
 import { projectEditorsQueryKey } from '../projectMutations';
 import type { ProjectEditor } from '../projectStage';
-import { commentListKey, type CommentListings } from './queries';
+import { invalidateCommentListings, type CommentListings } from './queries';
 import { CommentDetails } from './CommentDetails';
 
 function externalTarget(item: InboxItem): URL | null {
@@ -64,7 +64,7 @@ function SelectedComment({ item, local }: { item: InboxItem; local: boolean }) {
         ) : null}
       </header>
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 [overflow-wrap:anywhere] sm:p-4">
-        <CommentDetails item={item} local={local} refresh={() => cache.invalidateQueries({ queryKey: commentListKey(item.scope) })} />
+        <CommentDetails item={item} local={local} refresh={() => invalidateCommentListings(cache)} />
       </div>
       {opening && <OpenCommentFile item={item} onClose={() => setOpening(false)} />}
     </section>

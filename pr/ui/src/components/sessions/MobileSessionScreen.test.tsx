@@ -78,10 +78,17 @@ function jsonResponse(body: unknown, status: number) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
-// GET /chat is a 404 (no attached chat) unless a test routes it; anything else
-// unrouted throws. Each call builds a fresh Response (a body reads once).
-function routeFetch(routes: Partial<Record<'/chat' | '/message' | '/permission-mode', (init?: RequestInit) => Response>> = {}) {
+const APPROVALS_URL = '/api/sessions/sess-1/approvals';
+
+// GET /chat is a 404 (no attached chat) and the session has no pending
+// approvals unless a test routes them; anything else unrouted throws. Each call
+// builds a fresh Response (a body reads once).
+function routeFetch(
+  routes: Partial<Record<'/chat' | '/message' | '/permission-mode', (init?: RequestInit) => Response>> = {},
+  approvals: (url: string, init?: RequestInit) => Response = () => jsonResponse({ approvals: [] }, 200),
+) {
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url.startsWith(APPROVALS_URL)) return approvals(url, init);
     const route = routes[url.replace(SESSION_URL, '') as '/chat'] ?? (url === `${SESSION_URL}/chat` ? () => jsonResponse({ error: 'no live chat' }, 404) : undefined);
     if (!route) throw new Error(`unexpected fetch ${url}`);
     return route(init);
@@ -149,6 +156,40 @@ describe('MobileSessionScreen', () => {
 
     expect(inspector.props?.composer).toMatchObject({ type: SessionChatComposer });
     expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  describe('pending approvals', () => {
+    const APPROVAL = 'approval-1';
+    const pending = { approvalId: APPROVAL, sessionId: 'sess-1', toolUseId: 'toolu_1', tool: 'Bash', input: { command: 'git stash drop stash@{0}' }, kind: 'tool' };
+    type Props = {
+      transcriptProps?: { pendingTools?: unknown[]; onPendingToolDecision?: (decision: { event: { approvalId?: string }; allow: boolean; message?: string }) => Promise<void> };
+      onResolveApproval?: (id: string, action: 'approve' | 'deny', message?: string) => Promise<void>;
+    };
+    const answers = () => fetchMock.mock.calls
+      .filter(([url, init]) => url === `${APPROVALS_URL}/${APPROVAL}` && init?.method === 'POST')
+      .map(([, init]) => JSON.parse(String(init?.body)));
+
+    beforeEach(() => routeFetch({}, (url) => url === APPROVALS_URL
+      ? jsonResponse({ approvals: [pending] }, 200)
+      : jsonResponse({ resolved: true, approvalId: APPROVAL, state: 'approved' }, 200)));
+
+    it("matches each pending request to its transcript row by the tool call", async () => {
+      renderScreen();
+
+      await waitFor(() => expect((inspector.props as Props).transcriptProps?.pendingTools).toEqual([
+        { tool: 'Bash', input: pending.input, toolCallId: 'toolu_1', approvalId: APPROVAL, sessionId: 'sess-1', kind: 'tool' },
+      ]));
+    });
+
+    it('answers from the Approvals tab and from the transcript row through the session approval endpoint', async () => {
+      renderScreen();
+      await waitFor(() => expect((inspector.props as Props).transcriptProps?.pendingTools).toHaveLength(1));
+
+      await act(() => (inspector.props as Props).onResolveApproval!(APPROVAL, 'approve'));
+      await act(() => (inspector.props as Props).transcriptProps!.onPendingToolDecision!({ event: { approvalId: APPROVAL }, allow: false, message: 'keep the stash' }));
+
+      expect(answers()).toEqual([{ action: 'approve' }, { action: 'deny', message: 'keep the stash' }]);
+    });
   });
 
   it.each(['sess-1', 'provider-id', 'transcript-id'])('posts from the %s link to the canonical session and follows the run', async (sessionId) => {

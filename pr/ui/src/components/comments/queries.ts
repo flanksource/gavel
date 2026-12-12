@@ -1,15 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
-import { queryOptions, useQueries, useQueryClient } from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { queryOptions, type QueryClient } from '@tanstack/react-query';
+import type { CacheResourceParams } from '@flanksource/clicky-ui/hooks';
 import {
-  createGavelCommentsClient, facetValues, inboxItems, matchesFacet, projectScope,
-  type InboxFilters, type ListFilter,
+  createGavelCommentsClient, inboxItems, matchesFacet, projectScope,
+  type InboxFilters, type InboxListing, type NativeListItem,
 } from '@flanksource/clicky-ui/comments/gavel';
-import { openEventStream } from '../../eventHub';
+import { filterIn, filterNotIn, invalidateListing, useListing } from '../../cacheListings';
 import { dashboardFetch, fetchJSON } from '../../query';
 import type { Project } from '../../types';
-
-export const commentListKey = (scope: string) => ['comments', 'list', scope] as const;
-const eventsPath = '/api/v1/comments/events';
 
 export function commentClient(scope: string, signal?: AbortSignal) {
   return createGavelCommentsClient({ baseUrl: '', scope, fetch: (url, init) => dashboardFetch(url, signal ? { ...init, signal } : init) });
@@ -34,81 +32,69 @@ export function commentSessionsQuery(scope: string) {
   });
 }
 
-function subscribeCommentEvents(scope: string, handlers: { onError: (event: Event) => void; onOpen: (event: Event) => void; onComment: (event: Event) => void }) {
-  const stream = openEventStream(`${eventsPath}?${new URLSearchParams({ scope })}`);
-  stream.addEventListener('error', handlers.onError);
-  stream.addEventListener('open', handlers.onOpen);
-  stream.addEventListener('comment', handlers.onComment);
-  return () => {
-    stream.removeEventListener('error', handlers.onError);
-    stream.removeEventListener('open', handlers.onOpen);
-    stream.removeEventListener('comment', handlers.onComment);
-    stream.close();
-  };
+/** Refetches the comment listing: the caller's read state is not in the rows' change feed. */
+export function invalidateCommentListings(client: QueryClient) {
+  return invalidateListing(client, 'comments');
 }
 
-/** The filters the comments list route applies itself: the include/exclude facets and unread. */
-export function serverListFilter(filters: InboxFilters): ListFilter {
-  const facets = (['status', 'phase', 'author', 'kind'] as const).flatMap(key => {
-    const values = facetValues(filters[key]);
-    return values.length ? [[key, values] as const] : [];
-  });
-  return { ...Object.fromEntries(facets), ...(filters.unread ? { unread: true } : {}) };
+// The cache registry filters top-level row fields; the author's id is `authorId`.
+const facetFields = [['status', 'status'], ['phase', 'phase'], ['author', 'authorId'], ['kind', 'kind']] as const;
+
+/**
+ * The cache query for the threads of `scopes` under filters' facets: one
+ * `in` filter on the scope, then per facet an `in` for its included values and
+ * a `not.in` for its excluded ones (the registry ANDs repeated filters).
+ */
+export function commentListParams({ scopes, filters }: { scopes: readonly string[]; filters: InboxFilters }): CacheResourceParams {
+  const params: Record<string, string | string[]> = { scopeUri: filterIn(scopes) };
+  for (const [facet, field] of facetFields) {
+    const modes = Object.entries(filters[facet]);
+    const include = modes.flatMap(([value, mode]) => mode === 'include' ? [value] : []);
+    const exclude = modes.flatMap(([value, mode]) => mode === 'exclude' ? [value] : []);
+    const terms = [...(include.length ? [filterIn(include)] : []), ...(exclude.length ? [filterNotIn(exclude)] : [])];
+    if (terms.length) params[field] = terms;
+  }
+  if (filters.unread) params.unread = 'is.true';
+  return params;
+}
+
+interface CommentSource { scope: string; project: string }
+
+/** Groups the rows of a comments query under the project each belongs to; every project keeps a listing, empty or not. */
+export function commentListingsFromRows(sources: readonly CommentSource[], rows: readonly (NativeListItem & { scopeUri: string })[]): InboxListing[] {
+  const byScope = new Map(sources.map(source => [source.scope, [] as NativeListItem[]]));
+  for (const row of rows) {
+    const threads = byScope.get(row.scopeUri);
+    if (!threads) throw new Error(`Comment ${row.id} belongs to ${row.scopeUri}, which was not asked for`);
+    threads.push(row);
+  }
+  return sources.map(source => ({ ...source, threads: byScope.get(source.scope)! }));
 }
 
 /**
- * Each project's threads the server lists under filters' facets; a project
- * the project facet leaves out is not asked at all.
+ * The threads of every project the project facet leaves in, from one cache
+ * query: the registry's change feed keeps it current, so there is no
+ * per-project subscription. A facet that leaves no project asks nothing.
  */
-export function useCommentListings({ projects, filters, enabled, visible }: { projects: Project[]; filters: InboxFilters; enabled: boolean; visible: boolean }) {
-  const query = useQueryClient();
-  const [eventErrors, setEventErrors] = useState<Record<string, string>>({});
+export function useCommentListings({ projects, filters, enabled }: { projects: Project[]; filters: InboxFilters; enabled: boolean }) {
   const sources = useMemo(
     () => enabled ? projects.filter(({ name }) => matchesFacet(name, filters.project)).map(({ name }) => ({ scope: projectScope(name), project: name })) : [],
     [projects, filters.project, enabled],
   );
-  const listFilter = useMemo(() => serverListFilter(filters), [filters]);
-  const results = useQueries({ queries: sources.map(source => ({
-    queryKey: [...commentListKey(source.scope), listFilter] as const,
-    queryFn: async ({ signal }: { signal: AbortSignal }) => ({ ...source, threads: await commentClient(source.scope, signal).list(listFilter) }),
-    staleTime: 15_000,
-  })) });
-
-  useEffect(() => {
-    if (!enabled || !visible) return;
-    const cursors = new Map<string, number>();
-    const stops = sources.map(({ scope }) => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const invalidate = () => {
-        clearTimeout(timer);
-        timer = setTimeout(() => void query.invalidateQueries({ queryKey: commentListKey(scope) }), 200);
-      };
-      const unsubscribe = subscribeCommentEvents(scope, {
-        onError: event => setEventErrors(previous => ({ ...previous, [scope]: event instanceof ErrorEvent ? event.message : 'Event connection lost' })),
-        onOpen: () => {
-          setEventErrors(previous => ({ ...previous, [scope]: '' }));
-          invalidate();
-        },
-        onComment: event => {
-          const sequence = Number((event as MessageEvent).lastEventId);
-          if (sequence > (cursors.get(scope) ?? 0)) {
-            cursors.set(scope, sequence);
-            invalidate();
-          }
-        },
-      });
-      return () => { clearTimeout(timer); unsubscribe(); };
-    });
-    return () => stops.forEach(stop => stop());
-  }, [enabled, query, sources, visible]);
-
-  const listings = results.flatMap(result => result.data ? [result.data] : []);
-  const errors = results.flatMap((result, index) => {
-    const source = sources[index];
-    const message = result.error?.message || (source && eventErrors[source.scope]);
-    return source && message ? [`${source.project}: ${message}`] : [];
-  });
-  return { items: inboxItems(listings), listings, errors, pending: results.some(result => result.isPending) };
+  const params = useMemo(() => commentListParams({ scopes: sources.map(({ scope }) => scope), filters }), [sources, filters]);
+  const query = useListing<NativeListItem & { scopeUri: string }>('comments', { params, enabled: sources.length > 0 });
+  return useMemo(() => {
+    const failure = query.error?.message ?? '';
+    if (sources.length === 0 || !query.data) {
+      return { items: [], listings: [], errors: failure ? [failure] : [], pending: sources.length > 0 && query.isPending };
+    }
+    try {
+      const listings = commentListingsFromRows(sources, query.data.rows);
+      return { items: inboxItems(listings), listings, errors: failure ? [failure] : [], pending: false };
+    } catch (cause) {
+      return { items: [], listings: [], errors: [cause instanceof Error ? cause.message : String(cause)], pending: false };
+    }
+  }, [sources, query.data, query.error, query.isPending]);
 }
 
 export type CommentListings = ReturnType<typeof useCommentListings>;
