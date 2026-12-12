@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
 import { UiTrash } from '@flanksource/clicky-ui/icons';
 import { HttpError, fetchJSON, mutationJSON, queryKeys } from '../query';
+import { timeAgo } from '../utils';
 import { useSandboxTemplate } from './OrgSandboxTemplate';
 import { StickyStorage } from './usage/StickyStorage';
 
@@ -23,6 +24,7 @@ export interface StickySandbox {
   // storageBytes is the disk it holds, what it wrote since its environment was created, measured
   // while no run uses it; absent until first measured.
   storageBytes?: number;
+  storageMeasuredAt?: string;
   running: boolean;
   busy: boolean;
   waiting: number;
@@ -47,8 +49,6 @@ interface StickyUtilization {
   name: string;
   windows: UtilizationWindow[];
 }
-
-const windowNames: Record<string, string> = { '1d': 'Last day', '7d': 'Last 7 days', '30d': 'Last 30 days' };
 
 const gib = 2 ** 30;
 const inputClass = 'rounded border border-border bg-background px-2 py-1 text-sm';
@@ -77,45 +77,39 @@ export function useStickySandboxes() {
 
 // sandboxSummary says what a sticky sandbox holds and what it is doing.
 export function sandboxSummary(sandbox: StickySandbox): string {
-  const size = sandbox.cpuMillicores && sandbox.memoryBytes
-    ? `${figure(sandbox.cpuMillicores / 1000)} CPU · ${figure(sandbox.memoryBytes / gib)} GiB`
-    : 'size unknown';
   const stored = sandbox.storageBytes === undefined ? 'storage not measured yet' : `${figure(sandbox.storageBytes / gib)} GiB stored`;
   const state = sandbox.busy ? `in use${sandbox.waiting > 0 ? `, ${sandbox.waiting} waiting` : ''}` : sandbox.status;
-  return `${size} · ${stored} · ${sandbox.running ? 'running' : 'not running'} · ${state}`;
+  return `${size(sandbox)} · ${stored} · ${sandbox.running ? 'running' : 'not running'} · ${state}`;
 }
 
-// UtilizationTable shows how much a sandbox ran and was used in each window.
-function UtilizationTable({ name, windows }: { name: string; windows: UtilizationWindow[] }) {
-  const cell = 'px-2 py-0.5 text-right';
-  return (
-    <table aria-label={`Utilization of sticky sandbox ${name}`} className="text-xs">
-      <thead>
-        <tr>
-          <th />
-          {windows.map(w => <th key={w.window} className={`${cell} font-normal text-muted-foreground`}>{windowNames[w.window] ?? w.window}</th>)}
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <th className="pr-2 text-left font-normal text-muted-foreground">Running</th>
-          {windows.map(w => <td key={w.window} className={cell}>{duration(w.upSeconds)}</td>)}
-        </tr>
-        <tr>
-          <th className="pr-2 text-left font-normal text-muted-foreground">In use</th>
-          {windows.map(w => (
-            <td key={w.window} className={cell}>
-              {`${duration(w.busySeconds)}${w.upSeconds > 0 ? ` (${figure((w.busySeconds / w.upSeconds) * 100)}%)` : ''}`}
-            </td>
-          ))}
-        </tr>
-        <tr>
-          <th className="pr-2 text-left font-normal text-muted-foreground">Runs</th>
-          {windows.map(w => <td key={w.window} className={cell}>{w.runs}</td>)}
-        </tr>
-      </tbody>
-    </table>
-  );
+// size says how much CPU and memory a sandbox holds while it runs.
+function size(sandbox: StickySandbox): string {
+  return sandbox.cpuMillicores && sandbox.memoryBytes
+    ? `${figure(sandbox.cpuMillicores / 1000)} CPU · ${figure(sandbox.memoryBytes / gib)} GiB`
+    : 'size unknown';
+}
+
+// sandboxState says what a sandbox is doing, in the color of its pill.
+function sandboxState(sandbox: StickySandbox): { label: string; color: string } {
+  if (sandbox.status === 'deleting') return { label: 'Being deleted', color: '#4b5563' };
+  if (sandbox.status === 'creating') return { label: 'Creating', color: '#1d4ed8' };
+  if (sandbox.status === 'failed') return { label: 'Failed', color: '#b91c1c' };
+  if (sandbox.busy) return { label: `Running a run${sandbox.waiting > 0 ? `, ${sandbox.waiting} waiting` : ''}`, color: '#1d4ed8' };
+  if (!sandbox.running) return { label: 'Not running', color: '#4b5563' };
+  if (sandbox.status === 'ready') return { label: 'Ready', color: '#15803d' };
+  return { label: sandbox.status, color: '#4b5563' };
+}
+
+// inUse is the share of each window's running time runs used a sandbox, the windows in order.
+function inUse(windows: UtilizationWindow[]): string {
+  return windows.map(w => (w.upSeconds > 0 ? `${figure((w.busySeconds / w.upSeconds) * 100)}%` : '–')).join(' · ');
+}
+
+// lastWindow says how many runs started in the longest window and how long the sandbox ran in it.
+function lastWindow(windows: UtilizationWindow[]): string {
+  const w = windows[windows.length - 1];
+  const days = w.window.replace(/d$/, '');
+  return `${w.runs} ${w.runs === 1 ? 'run' : 'runs'} in ${days} ${days === '1' ? 'day' : 'days'}, ran ${duration(w.upSeconds)}`;
 }
 
 // StickySandboxesPage is the settings page: what a sticky sandbox is, the disk they hold, and the
@@ -172,34 +166,81 @@ export function StickySandboxesPanel() {
 
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="font-medium">Sticky sandboxes</h3>
+      <h3 className="text-base font-semibold">This organization's sticky sandboxes</h3>
       {data && data.sandboxes.length === 0 && <p>No sticky sandboxes: each run gets an environment of its own.</p>}
-      {data && data.sandboxes.map(sandbox => (
-        <div key={sandbox.id} className="flex items-center justify-between gap-2 rounded border border-border px-3 py-1">
-          <div className="flex flex-col gap-1">
-            <span><span className="font-mono">{sandbox.name}</span>{` · ${sandboxSummary(sandbox)}`}</span>
-            {sandbox.statusMessage && <span className="text-xs text-muted-foreground">{sandbox.statusMessage}</span>}
-            {current && sandbox.template && sandbox.template !== current && (
-              <span className="text-xs text-amber-600">
-                {`Runs template ${sandbox.template}, not the organization's ${current}: gavel rebuilds it from that once no run uses it, its caches starting empty.`}
-              </span>
-            )}
-            {usedBy.get(sandbox.id) && <UtilizationTable name={sandbox.name} windows={usedBy.get(sandbox.id)!} />}
-          </div>
-          {data.canEdit && (
-            <Button
-              variant="ghost"
-              size="icon"
-              type="button"
-              aria-label={`Delete sticky sandbox ${sandbox.name}`}
-              disabled={remove.isPending}
-              onClick={() => remove.mutate(sandbox)}
-            >
-              <UiTrash />
-            </Button>
-          )}
+      {data && data.sandboxes.length > 0 && (
+        <div className="overflow-x-auto rounded-lg border border-border">
+          <table aria-label="Sticky sandboxes" className="w-full min-w-[720px] border-collapse text-sm">
+            <thead className="bg-muted/50 text-left text-muted-foreground">
+              <tr>
+                <th className="px-3 py-2 font-semibold">Sandbox</th>
+                <th className="px-3 py-2 font-semibold">Status</th>
+                <th className="px-3 py-2 font-semibold">In use, of the time it ran · day / 7 days / 30 days</th>
+                <th className="px-3 py-2 font-semibold">Storage</th>
+                {data.canEdit && <th className="px-3 py-2"><span className="sr-only">Actions</span></th>}
+              </tr>
+            </thead>
+            <tbody>
+              {data.sandboxes.map(sandbox => {
+                const state = sandboxState(sandbox);
+                const windows = usedBy.get(sandbox.id);
+                return (
+                  <tr key={sandbox.id} className="border-t border-border align-top">
+                    <td className="px-3 py-3">
+                      <div className="font-mono font-semibold">{sandbox.name}</div>
+                      <div className="text-xs text-muted-foreground">{size(sandbox)}</div>
+                      {current && sandbox.template && sandbox.template !== current && (
+                        <div className="max-w-xs text-xs text-amber-600">
+                          {`Runs template ${sandbox.template}, not the organization's ${current}: gavel rebuilds it from that once no run uses it, its caches starting empty.`}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-3 py-3">
+                      {/* The status color at an eighth of its strength tints the pill in either theme. */}
+                      <span className="rounded-full px-2 py-0.5 text-xs font-semibold" style={{ color: state.color, background: `${state.color}20` }}>{state.label}</span>
+                      {sandbox.statusMessage && <div className="mt-1 max-w-xs text-xs text-muted-foreground">{sandbox.statusMessage}</div>}
+                    </td>
+                    <td className="px-3 py-3">
+                      {windows && windows.length > 0
+                        ? (
+                            <>
+                              <div>{inUse(windows)}</div>
+                              <div className="text-xs text-muted-foreground">{lastWindow(windows)}</div>
+                            </>
+                          )
+                        : <span className="text-muted-foreground">No runs yet</span>}
+                    </td>
+                    <td className="px-3 py-3">
+                      {sandbox.storageBytes === undefined
+                        ? <span className="text-muted-foreground">Not measured yet</span>
+                        : (
+                            <>
+                              <div>{`${figure(sandbox.storageBytes / gib)} GiB`}</div>
+                              {sandbox.storageMeasuredAt && <div className="text-xs text-muted-foreground">{`measured ${timeAgo(sandbox.storageMeasuredAt)}`}</div>}
+                            </>
+                          )}
+                    </td>
+                    {data.canEdit && (
+                      <td className="px-3 py-3 text-right">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          type="button"
+                          aria-label={`Delete sticky sandbox ${sandbox.name}`}
+                          disabled={remove.isPending}
+                          onClick={() => remove.mutate(sandbox)}
+                        >
+                          <UiTrash />
+                        </Button>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
-      ))}
+      )}
       {data && !data.canEdit && <p className="text-muted-foreground">Only an organization admin can create and delete sticky sandboxes.</p>}
       {data?.canEdit && (
         <form
