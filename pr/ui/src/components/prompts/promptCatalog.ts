@@ -37,6 +37,26 @@ export function promptCatalogOptions(entries: readonly PromptCatalogEntry[]) {
   return entries.map(entry => ({ value: entry.id, label: entry.title && entry.title !== entry.id ? `${entry.id} — ${entry.title}` : entry.id }));
 }
 
+// The catalog names a library prompt `library.<name>`; Captain runs it by the
+// bare name (POST /api/v1/prompt/run?args=<name>), which is all a run takes.
+const LIBRARY_PROMPT_PREFIX = 'library.';
+
+// runnablePromptName is the name Captain runs a catalog entry by, or undefined
+// for a configured prompt (todos.*) that is not runnable on its own.
+export function runnablePromptName(entry: Pick<PromptCatalogEntry, 'id'>): string | undefined {
+  return entry.id.startsWith(LIBRARY_PROMPT_PREFIX) ? entry.id.slice(LIBRARY_PROMPT_PREFIX.length) : undefined;
+}
+
+// runnablePromptOptions are picker options for starting a run: the library's
+// prompts, valued by the bare name the run endpoint resolves.
+export function runnablePromptOptions(entries: readonly PromptCatalogEntry[]) {
+  return entries.flatMap(entry => {
+    const name = runnablePromptName(entry);
+    if (!name) return [];
+    return [{ value: name, label: entry.title && entry.title !== name ? `${name} — ${entry.title}` : name }];
+  });
+}
+
 // withDefaults attaches each registered prompt's built-in document so the page
 // can diff an override against it; named todos prompts have no default.
 export function withDefaults(

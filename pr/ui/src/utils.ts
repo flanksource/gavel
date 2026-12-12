@@ -325,6 +325,7 @@ export function aggregateGavelShards(shards: GavelResultsSummary[]): GavelResult
     hasBench: false,
     benchRegressions: 0,
     duration: 0,
+    lintDuration: 0,
     failures: [],
     lint: [],
     commands: [],
@@ -339,6 +340,7 @@ export function aggregateGavelShards(shards: GavelResultsSummary[]): GavelResult
     agg.lintLinters += s.lintLinters;
     agg.benchRegressions = (agg.benchRegressions ?? 0) + (s.benchRegressions ?? 0);
     agg.duration = (agg.duration ?? 0) + (s.duration ?? 0);
+    agg.lintDuration = (agg.lintDuration ?? 0) + (s.lintDuration ?? 0);
     if (s.hasBench) agg.hasBench = true;
     for (const f of s.failures ?? []) {
       if (agg.failures!.length >= MAX_GAVEL_DETAIL) break;

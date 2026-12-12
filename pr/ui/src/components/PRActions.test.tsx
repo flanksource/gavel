@@ -381,6 +381,34 @@ describe('PRActions update branch', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
+  it('sends a refused rebase-and-merge to the rebase prompt with the server variables', async () => {
+    const fetchMock = vi.fn(async (url: string) => url === '/api/prs/merge'
+      ? new Response(JSON.stringify({ error: 'GitHub can\'t rebase this branch onto its base', rebaseNotAllowed: true, rebase: rebaseVars }), { status: 409, headers: { 'Content-Type': 'application/json' } })
+      : new Response(JSON.stringify({ runId: 'run-2' })));
+    vi.stubGlobal('fetch', fetchMock);
+    renderActions({ detail: mergeDetail });
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Merge' }).at(-1)!);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Send to rebase prompt/ }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const [url, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect([url, JSON.parse(String(init.body))]).toEqual(['/api/v1/prompt/run?args=pr-rebase', { variables: rebaseVars }]);
+  });
+
+  it('says why the rebase prompt cannot run on a refused rebase-and-merge', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      error: 'GitHub can\'t rebase this branch onto its base', rebaseNotAllowed: true, rebaseBlocked: 'no project has a local checkout of acme/widget',
+    }), { status: 409, headers: { 'Content-Type': 'application/json' } })));
+    renderActions({ detail: mergeDetail });
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Merge' }).at(-1)!);
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Rebase prompt unavailable: no project has a local checkout of acme/widget');
+    expect(screen.queryByRole('button', { name: /Send to rebase prompt/ })).toBeNull();
+  });
+
   it('says why the AI rebase cannot run instead of offering it', async () => {
     updateBranch(vi.fn(async () => conflictBody({ rebaseBlocked: 'no project has a local checkout of acme/widget' })));
 

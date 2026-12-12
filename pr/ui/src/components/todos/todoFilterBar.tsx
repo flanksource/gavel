@@ -4,6 +4,7 @@ import type { FacetModes } from '../../utils';
 import { flattenTodos } from './todoGroup';
 import { EXTERNAL_FILTER_DEFS, PRIORITY_FILTER_DEFS, STATUS_FILTER_DEFS, externalKey, isChildTodo, priorityKey } from './todoFilter';
 import { todoTagTokens } from './tagResolve';
+import { TODO_WINDOW_DAYS } from './todoWindow';
 import type { WorkspaceTodos } from './useWorkspaceTodos';
 
 // useTodoFilterBar builds the todos' facets once for both layouts: the sidebar
@@ -14,7 +15,7 @@ import type { WorkspaceTodos } from './useWorkspaceTodos';
 export const TODO_ACTIVITY_FILTER_LABEL = 'Active';
 
 export function useTodoFilterBar(todos: WorkspaceTodos): { facets: FilterBarFilter[]; range: FilterBarRangeProps } {
-  const { workspaces, byDir, aggregate, filters, setFilters, timeRange, setTimeRange } = todos;
+  const { workspaces, byDir, aggregate, filters, setFilters, timeRange, setTimeRange, span, setSpan } = todos;
 
   // Priority, external-link and per-workspace counts are derived from the loaded
   // items — the server's TodoCounts only aggregates status, and the items are
@@ -85,6 +86,16 @@ export function useTodoFilterBar(todos: WorkspaceTodos): { facets: FilterBarFilt
       value: filters.workspaces ?? {}, onChange: value => setFacet('workspaces', value),
     });
   }
+  // Which todos are read at all: the recent ones the server holds in memory, the
+  // default, or every one, read through to its database. Always shown, so the
+  // older todos are one choice away rather than silently missing.
+  facets.push({
+    key: 'updated', kind: 'enum', label: 'Updated',
+    value: span === 'recent' ? '' : span,
+    placeholder: `Last ${TODO_WINDOW_DAYS} days`,
+    options: [{ value: 'recent', label: `Last ${TODO_WINDOW_DAYS} days` }, { value: 'all', label: 'Any time' }],
+    onChange: value => setSpan(value === 'all' ? 'all' : 'recent'),
+  });
   if (statusOptions.length) {
     facets.push({
       key: 'status', kind: 'multi', label: 'Status', options: statusOptions,

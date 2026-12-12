@@ -165,7 +165,7 @@ describe('session errors', () => {
     });
     await waitFor(() => expect(result.current.approvals[0]?.approvalId).toBe('approval-1'));
 
-    await act(() => result.current.approve('approval-1', 'approve'));
+    await act(() => result.current.approve('approval-1', { action: 'approve' }));
 
     expect(client.getQueryData<{ approvals?: unknown[] }>(statsKey)?.approvals).toEqual([]);
     const [, init] = approveFetch.mock.calls[1] as [string, RequestInit];
@@ -186,7 +186,7 @@ describe('session errors', () => {
     });
     await waitFor(() => expect(result.current.state).toBe('approval'));
 
-    await expect(result.current.approve('approval-1', 'deny')).rejects.toThrow(/session approval update failed.*approval is no longer pending/i);
+    await expect(result.current.approve('approval-1', { action: 'deny' })).rejects.toThrow(/session approval update failed.*approval is no longer pending/i);
   });
 
   it('reveals and copies every labeled session error', async () => {

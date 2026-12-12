@@ -150,7 +150,9 @@ describe('TodoRunLandActions', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect(postedBody(fetchMock)).toEqual({ ref: REF, dir: DIR, via: 'merge' });
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: todoQueryKeys.sessionDetail(DIR, REF) }));
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: todoQueryKeys.list(DIR), exact: true });
+    // The literal listingKey('todos'): importing cacheListings here loads clicky-ui's real hooks entry ahead
+    // of this file's clicky-ui mocks, which then stop applying.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['cache-resource', '/api/cache-data', 'todos'] });
     expect(await screen.findByText(/Merged into/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Merge into current branch/ })).toBeNull();
   });

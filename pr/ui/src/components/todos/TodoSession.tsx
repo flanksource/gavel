@@ -1,8 +1,9 @@
 import { useCallback, useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { SessionInspector, fetchRemoteSession, questionsFromToolInput, type ApprovalScope, type NativeSandboxPolicy, type SessionInspectorTab, type SessionMetadataSummary, type SessionPendingTool, type SessionToolDecision, type SessionUIMessage } from '@flanksource/clicky-ui/ai';
+import { SessionInspector, fetchRemoteSession, questionsFromToolInput, type SessionInspectorTab, type SessionMetadataSummary, type SessionPendingTool, type SessionToolDecision, type SessionUIMessage } from '@flanksource/clicky-ui/ai';
 import type { SessionStats, TodoItem, TodoRunOptions, TodoSessionAttempt, TodoSessionDetailResponse } from '../../types';
 import { Spinner } from '../../icons/Spinner';
+import { approvalAnswer, approvalPendingTools, type ApprovalAnswer } from '../sessions/approvalAnswers';
 import { todoQuery } from './format';
 import { TodoSessionStart } from './TodoSessionStart';
 import { SessionErrorDetails, type SessionError } from './SessionErrorDetails';
@@ -13,23 +14,6 @@ import type { TodoRunAction } from './run';
 import { invalidateTodoCaches, setTodoCaches, todoMutationJSON, useTodoSessionStop } from './todoMutations';
 import { sessionStatsQueryOptions, todoQueryKeys } from './todoQueries';
 import { setTodoLaunchProgress, todoMutationStream, updateTodoLaunchProgress, useTodoLaunchProgress } from './todoLaunch';
-
-// TodoSessionApprovalAction is the decision the server's approval endpoint
-// accepts for one pending approval: approve/deny answer a tool-permission
-// request (deny optionally carrying a rejection reason), respond answers a
-// question-shaped approval with the user's structured input (answers, or form
-// content), cancel denies and also interrupts the turn.
-export type TodoSessionApprovalAction = 'approve' | 'deny' | 'respond' | 'cancel';
-
-// TodoSessionApprovalOptions is everything a decision carries beyond the
-// action: a rejection reason, respond input, an approval scope, and the granted
-// subset of a permissions request.
-export interface TodoSessionApprovalOptions {
-  message?: string;
-  input?: Record<string, unknown>;
-  scope?: Exclude<ApprovalScope, 'request'>;
-  grants?: NativeSandboxPolicy;
-}
 
 // useSessionStatus polls the session stats endpoint for the high-level agent
 // state and any pending tool-permission requests, and exposes a resolver that
@@ -44,10 +28,7 @@ export function useSessionStatus(dir: string, sessionId: string | undefined, act
   const stats = enabled ? query.data : undefined;
   const approveMutation = useMutation({
     mutationKey: ['todos', 'session', 'approve', { sessionId: sessionId ?? '' }],
-    mutationFn: ({ approvalId, action, message, input, scope, grants }: TodoSessionApprovalOptions & {
-      approvalId: string;
-      action: TodoSessionApprovalAction;
-    }) => todoMutationJSON<{ resolved: boolean }>(
+    mutationFn: ({ approvalId, action, message, input, scope, grants }: ApprovalAnswer & { approvalId: string }) => todoMutationJSON<{ resolved: boolean }>(
       `/api/todos/session/approve?${todoQuery(dir)}`,
       {
         method: 'POST',
@@ -64,9 +45,9 @@ export function useSessionStatus(dir: string, sessionId: string | undefined, act
   });
 
   const approve = useCallback(
-    async (approvalId: string, action: TodoSessionApprovalAction, options: TodoSessionApprovalOptions = {}) => {
+    async (approvalId: string, answer: ApprovalAnswer) => {
       if (!sessionId) throw new Error('Session is unavailable');
-      await approveMutation.mutateAsync({ approvalId, action, ...options });
+      await approveMutation.mutateAsync({ approvalId, ...answer });
     },
     [approveMutation.mutateAsync, sessionId]
   );
@@ -207,16 +188,7 @@ export function TodoSession({
   const stopMutation = useTodoSessionStop(dir, todo.ref, followedSessionId ?? sessionId);
 
   const pendingTools = useMemo<SessionPendingTool[]>(() => {
-    if (approvals.length > 0)
-      return approvals.map(item => ({
-        tool: item.tool,
-        input: item.input,
-        toolCallId: item.toolUseId,
-        approvalId: item.approvalId,
-        sessionId: item.sessionId,
-        ...(item.kind || item.request ? { kind: item.kind ?? item.request?.kind } : {}),
-        ...(item.request ? { request: item.request } : {}),
-      }));
+    if (approvals.length > 0) return approvalPendingTools(approvals);
     if (!askOpen) return [];
     const latest = latestQuestionTool(askQuery.data?.messages ?? []);
     if (latest)
@@ -257,20 +229,7 @@ export function TodoSession({
       if (!followedSessionId) throw new Error('Session is unavailable');
       const approvalId = decision.event.approvalId;
       if (approvalId) {
-        if (!decision.allow) {
-          await approve(approvalId, decision.interrupt ? 'cancel' : 'deny', { message: decision.message });
-          return;
-        }
-        if (decision.answers) {
-          const match = approvals.find(item => item.approvalId === approvalId);
-          await approve(approvalId, 'respond', { input: { ...match?.input, answers: decision.answers } });
-          return;
-        }
-        if (decision.content) {
-          await approve(approvalId, 'respond', { input: decision.content });
-          return;
-        }
-        await approve(approvalId, 'approve', { message: decision.message, scope: decision.scope, grants: decision.grants });
+        await approve(approvalId, approvalAnswer(decision, approvals.find(item => item.approvalId === approvalId)));
         return;
       }
       await answerMutation.mutateAsync(decision);

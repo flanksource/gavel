@@ -75,6 +75,9 @@ export interface SearchConfig {
 // Gavel discovers a Procfile. Mirrors pr/ui.Project / projectInfo.
 export interface Project {
   name: string;
+  // The slug TODOs are filtered by, and the id the generated project entity
+  // addresses the project by.
+  short?: string;
   dir: string;
   repos: string[];
   // Set when repos were derived from the directory's upstream/origin GitHub
@@ -83,7 +86,7 @@ export interface Project {
   // The first of repos whose homepage a tracked PR reports; its favicon is the project's icon.
   repoIcon?: { repo: string; homepageUrl: string };
   hasProcfile?: boolean;
-  // Hidden projects are returned by /api/projects but left out of every project
+  // Hidden projects are in the cached projects listing but left out of every project
   // list and not tracked for git state; only the project picker lists them.
   hidden?: boolean;
   // A hosted repository's owner as host/owner (absent for a pushed one), and whether the
@@ -330,6 +333,10 @@ export interface GavelResultsSummary {
   artifactUrl: string;
   // outdated marks results whose run is not one of the PR head's.
   outdated?: boolean;
+  // runUrl is the workflow run that uploaded the artifact.
+  runUrl?: string;
+  // finishedAt is when that run's gavel finished (or started); absent when the artifact has no run times.
+  finishedAt?: string;
   testsPassed: number;
   testsFailed: number;
   // testsTimedOut is the subset of testsFailed that timed out; omitted when zero.
@@ -347,6 +354,9 @@ export interface GavelResultsSummary {
   logTail?: string;
   // duration is the summed leaf-test duration in nanoseconds.
   duration?: number;
+  // lintDuration totals every linter that ran, in nanoseconds; linters run
+  // concurrently, so it is work time, not wall time.
+  lintDuration?: number;
   // failures / lint carry a bounded slice of the run itself (up to 5 failing
   // tests and 5 violations); the counts above stay exact.
   failures?: Test[];

@@ -74,6 +74,8 @@ function toolbarProps(loaded: [Project, TodoItem[]][], filters: TodoFilters): Wo
     setSortBy: vi.fn(),
     timeRange: null,
     setTimeRange: vi.fn(),
+    span: 'recent',
+    setSpan: vi.fn(),
     loadingList: false,
     refresh: vi.fn(),
     selection: idleSelection(),
@@ -216,6 +218,20 @@ describe('TodoToolbar', () => {
     renderToolbar([todo('a')]);
     expect(captured.props.leading).toBeTruthy();
     expect(renderToolbar([todo('a')]).filters.map(f => f.key)).not.toContain('groupBy');
+  });
+
+  it('defaults the updated facet to the recent window and reads every todo on "Any time"', () => {
+    captured.props = {};
+    const todos = toolbarProps([[workspace, [todo('a')]]], defaultTodoFilters());
+    render(<TodoToolbar todos={todos} />);
+    const updated = ((captured.props.filters ?? []) as FilterBarFilter[]).find(f => f.key === 'updated') as unknown as EnumFacet;
+    expect(updated).toMatchObject({ kind: 'enum', value: '', placeholder: 'Last 7 days' });
+    expect(updated.options.map(o => o.label)).toEqual(['Last 7 days', 'Any time']);
+
+    updated.onChange('all');
+    updated.onChange('recent');
+    expect(todos.setSpan).toHaveBeenNthCalledWith(1, 'all');
+    expect(todos.setSpan).toHaveBeenNthCalledWith(2, 'recent');
   });
 
   it('binds each facet to its own slice of the shared filter state', () => {
