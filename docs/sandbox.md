@@ -154,10 +154,14 @@ created from the runner image. The environment is deleted once the job exits or 
     concurrent CPU and memory budgets count it beside the runs, so a sandbox that doesn't fit is
     refused and the organization's other runs wait for room around it. A used-up cumulative
     budget refuses a run in a sandbox too, but stops no sandbox: an admin deletes it.
-  - The Sticky sandboxes page shows each sandbox's utilization over the last day, 7 days and 30 days
-    (`GET /api/sticky-sandboxes/utilization`): how long its environment ran (its spans), how long
-    runs used it and what share of the running time that is, and how many runs started in it. A
-    run serve left running counts only as long as a run can live.
+  - The Sticky sandboxes page lists the sandboxes in a table: each one's size, what it is doing
+    (ready, running a run and how many wait, not running, creating, failed and why, being
+    deleted), its disk and when it was measured, and its utilization from
+    `GET /api/sticky-sandboxes/utilization`, which counts over the last day, 7 days and 30 days how
+    long its environment ran (its spans), how long runs used it, and how many runs started in it.
+    The table shows the share of the running time runs used it in each window, and for the 30 days
+    how many runs started and how long it ran. A run serve left running counts only as long as a
+    run can live. Deleting a sandbox there asks first, saying what it stops.
   - Each sandbox's disk is measured while no run uses it, when serve looks after the sandboxes
     each minute and the last measurement is older than `sandbox.sticky.storage` (a property, 15
     minutes): `df -B1 -P /` in its environment, recorded as `sticky_sandboxes.storage_bytes`. Each
@@ -168,8 +172,8 @@ created from the runner image. The environment is deleted once the job exits or 
     gVisor the root filesystem is an overlay over the image, so it counts only what the sandbox
     wrote since its environment was created; `/tmp` is a tmpfs and counts as memory. A rebuilt
     environment is unmeasured until its next idle turn. The Sticky sandboxes page shows each sandbox's,
-    and above them the organization's total held now against its storage budget and charted over
-    time from the hourly and daily peaks; the Usage storage card shows the total held now.
+    and above them the organization's total held now against its storage budget, with a bar, and
+    charted over time from the hourly and daily peaks, where an admin adds or edits that budget; the Usage storage card shows the total held now.
   - Needs captain's `keepEnvironment` substrate option and its actor suspend, resume and revert
     calls, and serve's identity allowed to suspend, resume and revert actors in the atespace.
 - **Image.** Environments are created from `--substrate-template`, which is required: an image
