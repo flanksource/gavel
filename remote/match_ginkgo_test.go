@@ -7,8 +7,8 @@ import (
 )
 
 var (
-	linux = verify.RemoteRunner{URL: "ssh://linux.example/acme/app"}
-	mac   = verify.RemoteRunner{URL: "ssh://mac.example:2222/app"}
+	linux = verify.RemoteRunner{SSH: &verify.SSHRunner{URL: "ssh://linux.example/acme/app"}}
+	mac   = verify.RemoteRunner{SSH: &verify.SSHRunner{URL: "ssh://mac.example:2222/app"}}
 )
 
 func remoteConfig(rules ...verify.RemoteRule) verify.RemoteConfig {

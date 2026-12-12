@@ -8,14 +8,21 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+
+	"github.com/flanksource/gavel/remote/job"
 )
 
 const HTTPSJobFile = "gavel-job.json"
 const MaxHTTPSJobSize = 16 << 20
 
 // HTTPSJobCommit makes the source commit the parent of a metadata-only commit.
-func HTTPSJobCommit(ctx context.Context, gitRoot string, job Job) (string, error) {
-	data, err := json.Marshal(job)
+// A job carrying Env values is refused: they would land in the commit; an
+// https push lists EnvNames and carries the values in its EnvPushOption.
+func HTTPSJobCommit(ctx context.Context, gitRoot string, j job.Job) (string, error) {
+	if len(j.Env) > 0 {
+		return "", fmt.Errorf("HTTPS job carries env values; list them as envNames and push them as %s", EnvPushOption)
+	}
+	data, err := json.Marshal(j)
 	if err != nil {
 		return "", err
 	}
@@ -30,7 +37,7 @@ func HTTPSJobCommit(ctx context.Context, gitRoot string, job Job) (string, error
 	if err != nil {
 		return "", err
 	}
-	return snapshotGit(ctx, gitRoot, snapshotIdentity, "commit-tree", tree, "-p", job.SHA, "-m", "gavel HTTPS job")
+	return snapshotGit(ctx, gitRoot, snapshotIdentity, "commit-tree", tree, "-p", j.SHA, "-m", "gavel HTTPS job")
 }
 
 func writeJobObject(ctx context.Context, dir string, input io.Reader, args ...string) (string, error) {

@@ -1,4 +1,4 @@
-package target
+package runner
 
 import (
 	"context"
@@ -17,10 +17,10 @@ import (
 	"github.com/flanksource/gavel/verify"
 )
 
-// GlobCommand is the hidden gavel command a target runs to expand its
-// sync.down entries: `gavel __target-glob <root> <pattern>...` prints the
+// GlobCommand is the hidden gavel command a runner runs to expand its
+// sync.down entries: `gavel __remote-glob <root> <pattern>...` prints the
 // matched root-relative paths, each NUL-terminated.
-const GlobCommand = "__target-glob"
+const GlobCommand = "__remote-glob"
 
 // RunGlobCommand is GlobCommand: args are the root and the patterns.
 func RunGlobCommand(args []string, stdout io.Writer) error {
@@ -105,22 +105,22 @@ func underKept(p string, kept map[string]bool) bool {
 	return false
 }
 
-// downList expands down.Paths on the target with its gavel binary.
+// downList expands down.Paths on the runner with its gavel binary.
 func downList(ctx context.Context, t Transport, down SyncDown) ([]string, error) {
 	if len(down.Paths) == 0 {
 		return nil, nil
 	}
 	if down.Gavel == "" {
-		return nil, fmt.Errorf("remote target %s: sync down needs gavel on the target to expand sync.down; resolve the target first", t.Target)
+		return nil, fmt.Errorf("remote runner %s: sync down needs gavel on the runner to expand sync.down; resolve the runner first", t.Runner)
 	}
 	out, err := run(ctx, t.Exec, append([]string{down.Gavel, GlobCommand, down.RemoteRoot}, down.Paths...), nil)
 	if err != nil {
-		return nil, fmt.Errorf("remote target %s: expand sync.down: %w", t.Target, err)
+		return nil, fmt.Errorf("remote runner %s: expand sync.down: %w", t.Runner, err)
 	}
 	var paths []string
 	for _, p := range strings.Split(out, "\x00") {
 		if strings.ContainsAny(p, "\r\n") {
-			return nil, fmt.Errorf("remote target %s: sync.down matched %q, whose name holds a newline", t.Target, p)
+			return nil, fmt.Errorf("remote runner %s: sync.down matched %q, whose name holds a newline", t.Runner, p)
 		}
 		if p != "" {
 			paths = append(paths, p)

@@ -16,7 +16,7 @@ func (r AddResult) Pretty() api.Text {
 	if r.DryRun {
 		return dryRunText("add", r.Name, r.Steps)
 	}
-	text := clicky.Text("Added runner ").Append(r.Name, "font-bold").Append(": ").Append(r.Runner.URL, "text-blue-500")
+	text := clicky.Text("Added runner ").Append(r.Name, "font-bold").Append(": ").Append(r.Runner.URL(), "text-blue-500")
 	if r.Info == nil {
 		text = text.Add(field("gavel", clicky.Text("the handshake did not complete", "text-yellow-600")))
 	} else {
@@ -143,7 +143,8 @@ func stepsText(steps []StepResult, dryRun bool) api.Text {
 	return text.NewLine().Append(fmt.Sprintf("%d %s, %d unchanged, %d skipped", counts[StateChanged], changed, counts[StateUnchanged], counts[StateSkipped]))
 }
 
-// Pretty renders the runners as a table, then each runner's url with the fix to run or the handshake error.
+// Pretty renders the runners as a table, then each runner's url, container
+// or pod with the fix to run or the error.
 func (r StatusReport) Pretty() api.Text {
 	text := api.Text{}.Add(api.NewTableFrom(r))
 	for _, row := range r {
@@ -151,7 +152,14 @@ func (r StatusReport) Pretty() api.Text {
 		if detail == "" {
 			detail = row.Error
 		}
-		text = text.NewLine().Append(row.Name, "font-bold").Space().Append(row.URL, "text-blue-500")
+		where := row.URL
+		if where == "" {
+			where = row.Ref
+		}
+		if where == "" && detail == "" {
+			continue
+		}
+		text = text.NewLine().Append(row.Name, "font-bold").Space().Append(where, "text-blue-500")
 		if detail != "" {
 			text = text.Append(": ").Append(detail, "text-muted")
 		}
@@ -164,11 +172,13 @@ func (StatusRow) Columns() []api.ColumnDef {
 	return []api.ColumnDef{
 		clicky.Column("status").Label("Status").Build(),
 		clicky.Column("name").Label("Runner").Build(),
+		clicky.Column("kind").Label("Kind").Build(),
 		clicky.Column("version").Label("Version").Build(),
 		clicky.Column("commit").Label("Commit").Build(),
 		clicky.Column("built").Label("Built").Build(),
 		clicky.Column("protocol").Label("Protocol").Build(),
 		clicky.Column("platform").Label("OS/Arch").Build(),
+		clicky.Column("sync").Label("Sync").Build(),
 	}
 }
 
@@ -179,10 +189,28 @@ func (r StatusRow) Row() map[string]any {
 		protocol = fmt.Sprint(r.Protocol)
 	}
 	return map[string]any{
-		"status": matchMarker(r.Match), "name": clicky.Text(r.Name, "font-bold"),
+		"status": r.marker(), "name": clicky.Text(r.Name, "font-bold"), "kind": r.Kind,
 		"version": r.Version, "commit": r.Commit, "built": r.Built, "protocol": protocol,
-		"platform": r.Platform,
+		"platform": r.Platform, "sync": r.Sync,
 	}
+}
+
+// marker is an ssh runner's match, else the other kinds' state.
+func (r StatusRow) marker() api.Text {
+	if r.Match != "" {
+		return matchMarker(r.Match)
+	}
+	switch r.State {
+	case StateRunning:
+		return api.Text{}.Add(icons.Success).Space().Append(r.State, "text-green-600")
+	case StateStopped:
+		return api.Text{}.Add(icons.Warning).Space().Append(r.State, "text-yellow-600")
+	case StateAbsent, StateConfigured:
+		return api.Text{}.Append(r.State, "text-muted")
+	case StateError:
+		return api.Text{}.Add(icons.Error).Space().Append(r.State, "text-red-600")
+	}
+	panic(fmt.Sprintf("provision: runner %s has neither a match nor a known state (%q)", r.Name, r.State))
 }
 
 func matchMarker(match string) api.Text {

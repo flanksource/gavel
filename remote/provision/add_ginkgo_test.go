@@ -12,12 +12,12 @@ import (
 )
 
 func addOpts(system bool) AddOptions {
-	return AddOptions{Name: "builder", Target: Target{User: "me", Host: "builder.lan"}, Port: 2222, Repo: "acme/app", System: system}
+	return AddOptions{Name: "builder", Target: Target{User: "me", Host: "builder.lan"}, Port: 2222, System: system}
 }
 
 // addedRunner is the runner Add saves for addOpts.
 func (f *provisionFixture) addedRunner() verify.RemoteRunner {
-	return verify.RemoteRunner{URL: "ssh://me@builder.lan:2222/acme/app", Identity: filepath.Join(f.home, ".ssh", "id_ed25519"), KnownHosts: f.knownHosts()}
+	return verify.RemoteRunner{SSH: &verify.SSHRunner{URL: "ssh://me@builder.lan:2222", Identity: filepath.Join(f.home, ".ssh", "id_ed25519"), KnownHosts: f.knownHosts()}}
 }
 
 // runnerState is what a runner and this client already have before Add runs.
@@ -100,7 +100,7 @@ var _ = Describe("Add", func() {
 			{StepAuthorize, "changed", "authorized " + fingerprint(f.pubKey) + " me@laptop from " + filepath.Join(f.home, ".ssh", "id_ed25519.pub")},
 			{StepHostKey, "changed", "trusted [builder.lan]:2222 " + fingerprint(f.hostKey) + " in " + f.knownHosts()},
 			{StepInstall, "changed", "wrote /home/me/.config/systemd/user/gavel-ssh.service, started the service"},
-			{StepConfig, "changed", "set remote.runners.builder = {url: ssh://me@builder.lan:2222/acme/app, identity: " + want.Identity + ", knownHosts: " + want.KnownHosts + "}"},
+			{StepConfig, "changed", "set remote.runners.builder = {url: ssh://me@builder.lan:2222, identity: " + want.SSH.Identity + ", knownHosts: " + want.SSH.KnownHosts + "}"},
 		}))
 	})
 
@@ -133,7 +133,7 @@ var _ = Describe("Add", func() {
 		f := newProvisionFixture(linuxSudoProbe)
 		f.arrange(runnerState{runnerHash: sameHash, authorized: true, trusted: true, configured: true, install: convergedInstall})
 		stale := f.addedRunner()
-		stale.Identity, stale.Env = "~/.ssh/old", env
+		stale.SSH.Identity, stale.Env = "~/.ssh/old", env
 		f.store.home["builder"] = stale
 
 		_, err := f.p.Add(ctx(), addOpts(false))
@@ -193,7 +193,7 @@ var _ = Describe("Add", func() {
 	})
 
 	It("refuses --system when the runner has no passwordless sudo", func() {
-		f := newProvisionFixture("Linux\nx86_64\n/home/me\nyes\nyes\nno\nno\n")
+		f := newProvisionFixture("Linux\nx86_64\n/home/me\nyes\nyes\nno\nno\nno\nyes\n")
 		_, err := f.p.Add(ctx(), addOpts(true))
 		Expect(err).To(MatchError(ContainSubstring("--system needs passwordless sudo")))
 		Expect(f.runner.calls).To(HaveLen(3))
@@ -203,7 +203,7 @@ var _ = Describe("Add", func() {
 		f := newProvisionFixture(linuxSudoProbe)
 		f.runner.sshG = "user deploy\nhostname builder.internal\nport 2200\n"
 		const config = "/scratch/ssh_config"
-		_, err := f.p.Add(ctx(), AddOptions{Name: "builder", Target: Target{Host: "builder"}, SSHConfig: config, Port: 2222, Repo: "acme/app"})
+		_, err := f.p.Add(ctx(), AddOptions{Name: "builder", Target: Target{Host: "builder"}, SSHConfig: config, Port: 2222})
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect([][]string{f.runner.calls[0], f.runner.calls[2], f.runner.calls[6][:5]}).To(Equal([][]string{
@@ -211,7 +211,7 @@ var _ = Describe("Add", func() {
 			{"ssh", "-F", config, "-o", "BatchMode=yes", "builder", shellJoin([]string{"sh", "-c", probeScript})},
 			{"scp", "-F", config, "-o", "BatchMode=yes"},
 		}))
-		Expect(f.store.upserted["builder"].URL).To(Equal("ssh://deploy@builder.internal:2222/acme/app"))
+		Expect(f.store.upserted["builder"].URL()).To(Equal("ssh://deploy@builder.internal:2222"))
 		Expect(os.ReadFile(f.knownHosts())).To(Equal([]byte("[builder.internal]:2222 " + f.hostKey + "\n")))
 	})
 

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/flanksource/gavel/remote/job"
 )
 
 // PushOptionPrefix namespaces the git push options a `gavel ssh serve` push
@@ -39,10 +41,10 @@ type PushKinds struct {
 }
 
 // BuiltinPushKinds runs gavel test then gavel lint.
-var BuiltinPushKinds = PushKinds{Known: []string{KindTest, KindLint}, Default: []string{KindTest, KindLint}}
+var BuiltinPushKinds = PushKinds{Known: []string{job.KindTest, job.KindLint}, Default: []string{job.KindTest, job.KindLint}}
 
 // isBuiltinKind is whether gavel itself knows which selectors kind reads.
-func isBuiltinKind(kind string) bool { return kind == KindTest || kind == KindLint }
+func isBuiltinKind(kind string) bool { return kind == job.KindTest || kind == job.KindLint }
 
 // PushRequest is what a push's gavel.* options ask the push server to run.
 type PushRequest struct {
@@ -54,7 +56,7 @@ type PushRequest struct {
 	// Steered is whether any option chose kinds or selectors.
 	Steered bool
 	// selectors holds every selector option; Jobs splits them by kind.
-	selectors Job
+	selectors job.Job
 }
 
 // ParsePushOptions reads a push's options against the kinds the server runs.
@@ -83,8 +85,6 @@ func ParsePushOptions(options []string, kinds PushKinds) (PushRequest, error) {
 		var err error
 		s := &req.selectors
 		switch name {
-		case strings.TrimSuffix(EnvPushOption, "="):
-			continue // the offload push's environment, read by the offload hook
 		case PushOptionKind:
 			if !slices.Contains(kinds.Known, value) {
 				return PushRequest{}, fmt.Errorf("push option %s=%q: this server runs %s", name, value, strings.Join(kinds.Known, ", "))
@@ -133,10 +133,10 @@ func ParsePushOptions(options []string, kinds PushKinds) (PushRequest, error) {
 		}
 		req.Kinds = slices.Clone(kinds.Default)
 	}
-	for _, job := range req.Jobs() {
-		validate := job.validateValues
-		if isBuiltinKind(job.Kind) {
-			validate = job.validateSelectors
+	for _, j := range req.Jobs() {
+		validate := j.ValidateValues
+		if isBuiltinKind(j.Kind) {
+			validate = j.Validate
 		}
 		if err := validate(); err != nil {
 			return PushRequest{}, fmt.Errorf("push options: %w", err)
@@ -147,7 +147,7 @@ func ParsePushOptions(options []string, kinds PushKinds) (PushRequest, error) {
 
 var knownPushOptions = []string{
 	PushOptionKind, PushOptionFrameworks, PushOptionLinters, PushOptionTags, PushOptionChangedFiles, PushOptionPaths,
-	PushOptionFocus, PushOptionTimeout, PushOptionExtraArgs, PushOptionBench, PushOptionGate, strings.TrimSuffix(EnvPushOption, "="),
+	PushOptionFocus, PushOptionTimeout, PushOptionExtraArgs, PushOptionBench, PushOptionGate,
 }
 
 func parsePushBool(name, value string) (bool, error) {
@@ -168,12 +168,12 @@ func (r PushRequest) checkKindSelectors() error {
 		return slices.ContainsFunc(r.Kinds, func(k string) bool { return k == kind || !isBuiltinKind(k) })
 	}
 	switch {
-	case !runs(KindTest) && (len(s.Frameworks) > 0 || s.Focus != "" || len(s.ExtraArgs) > 0 || s.Bench != ""):
+	case !runs(job.KindTest) && (len(s.Frameworks) > 0 || s.Focus != "" || len(s.ExtraArgs) > 0 || s.Bench != ""):
 		return fmt.Errorf("push options %s, %s, %s and %s select tests, but the push runs only %v: add -o %s=%s",
-			PushOptionFrameworks, PushOptionFocus, PushOptionExtraArgs, PushOptionBench, r.Kinds, PushOptionKind, KindTest)
-	case !runs(KindLint) && len(s.Linters) > 0:
+			PushOptionFrameworks, PushOptionFocus, PushOptionExtraArgs, PushOptionBench, r.Kinds, PushOptionKind, job.KindTest)
+	case !runs(job.KindLint) && len(s.Linters) > 0:
 		return fmt.Errorf("push option %s selects linters, but the push runs only %v: add -o %s=%s",
-			PushOptionLinters, r.Kinds, PushOptionKind, KindLint)
+			PushOptionLinters, r.Kinds, PushOptionKind, job.KindLint)
 	}
 	return nil
 }
@@ -181,18 +181,18 @@ func (r PushRequest) checkKindSelectors() error {
 // Jobs are the push's jobs in Kinds order, each with the selectors its kind
 // reads: a server-defined kind gets them all. Their SHA and Ref are unset: the
 // push server fills in each ref update.
-func (r PushRequest) Jobs() []Job {
+func (r PushRequest) Jobs() []job.Job {
 	s := r.selectors
-	jobs := make([]Job, 0, len(r.Kinds))
+	jobs := make([]job.Job, 0, len(r.Kinds))
 	for _, kind := range r.Kinds {
-		job := Job{Kind: kind, Tags: s.Tags, ChangedFiles: s.ChangedFiles, Paths: s.Paths, Timeout: s.Timeout}
-		if kind != KindLint {
-			job.Frameworks, job.Focus, job.ExtraArgs, job.Bench = s.Frameworks, s.Focus, s.ExtraArgs, s.Bench
+		j := job.Job{Kind: kind, Tags: s.Tags, ChangedFiles: s.ChangedFiles, Paths: s.Paths, Timeout: s.Timeout}
+		if kind != job.KindLint {
+			j.Frameworks, j.Focus, j.ExtraArgs, j.Bench = s.Frameworks, s.Focus, s.ExtraArgs, s.Bench
 		}
-		if kind != KindTest {
-			job.Linters = s.Linters
+		if kind != job.KindTest {
+			j.Linters = s.Linters
 		}
-		jobs = append(jobs, job)
+		jobs = append(jobs, j)
 	}
 	return jobs
 }

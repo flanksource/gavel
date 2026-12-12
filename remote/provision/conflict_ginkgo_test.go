@@ -61,7 +61,7 @@ var _ = Describe("Add when the system gavel-ssh.service already serves the port"
 		Expect(prompter.questions).To(Equal([]string{portConflictQuestion}))
 		Expect(f.stderr.String()).To(ContainSubstring("Port 2222 on me@builder.lan is already served by the system gavel-ssh.service"))
 		Expect(installCall(f.runner.calls)).To(Equal("sudo -n " + systemBinary + " ssh install --port 2222 --system --force --restart --format json"))
-		Expect(result.Runner.URL).To(Equal("ssh://me@builder.lan:2222/acme/app"))
+		Expect(result.Runner.URL()).To(Equal("ssh://me@builder.lan:2222"))
 	})
 
 	It("installs the user-level service on the port the user enters", func() {
@@ -69,7 +69,7 @@ var _ = Describe("Add when the system gavel-ssh.service already serves the port"
 		result, err := f.p.Add(ctx(), addOpts(false))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(installCall(f.runner.calls)).To(Equal(userBin + " ssh install --port 2223 --enable-linger --restart --format json"))
-		Expect(result.Runner.URL).To(Equal("ssh://me@builder.lan:2223/acme/app"))
+		Expect(result.Runner.URL()).To(Equal("ssh://me@builder.lan:2223"))
 	})
 
 	DescribeTable("refuses an abort or an unusable answer",

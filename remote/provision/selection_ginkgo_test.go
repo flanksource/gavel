@@ -152,7 +152,7 @@ var _ = Describe("Add --dry-run", func() {
 			{Step: StepHostKey, Title: "trust the runner host key", State: StateChanged, Reason: "trust [builder.lan]:2222's host key in " + f.knownHosts() + notChecked},
 			{Step: StepInstall, Title: "install the gavel ssh service on port 2222", State: StateChanged, Reason: "install and start the service" + notChecked,
 				Commands: []string{ssh + userBin + " ssh install --port 2222 --enable-linger --restart --format json"}},
-			{Step: StepConfig, Title: "save runner builder to ~/.gavel.yaml", State: StateChanged, Reason: "set remote.runners.builder = {url: ssh://me@builder.lan:2222/acme/app, identity: " +
+			{Step: StepConfig, Title: "save runner builder to ~/.gavel.yaml", State: StateChanged, Reason: "set remote.runners.builder = {url: ssh://me@builder.lan:2222, identity: " +
 				filepath.Join(f.home, ".ssh", "id_ed25519") + ", knownHosts: " + f.knownHosts() + "}"},
 		}))
 	})

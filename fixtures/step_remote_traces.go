@@ -4,19 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 
 	"github.com/flanksource/commons-db/recordstore"
 
+	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	"github.com/flanksource/gavel/traces"
 )
 
 // Traces of a remote step: a capture on the host cannot see a process on the
-// target (a proxy on the host's loopback, a sampler of the host's processes,
+// runner (a proxy on the host's loopback, a sampler of the host's processes,
 // a PTY the host feeds), so the worker arms the step's test-scope traces on a
-// trace host of its own in the target's work dir. Once the step ran it reads
+// trace host of its own in the runner's work dir. Once the step ran it reads
 // every window's rows and returns them; the parent appends them to its own
 // store under the same streams, so the step's traces read, summarize and
 // download as if they had been recorded on the host.
@@ -41,19 +41,19 @@ type remoteTrace struct {
 	Rows   []recordstore.Row   `json:"rows,omitempty"`
 }
 
-// remoteRequest is the traces the fixture armed as the target's worker arms
+// remoteRequest is the traces the fixture armed as the runner's worker arms
 // them; nil when it traces nothing. A file- or run-scope trace is one capture
 // on the host shared with other fixtures, which cannot record a step on a
-// target, so it is refused.
-func (t *FixtureTraces) remoteRequest(target string) (*remoteTraceRequest, error) {
+// runner, so it is refused.
+func (t *FixtureTraces) remoteRequest(runner string) (*remoteTraceRequest, error) {
 	if t == nil {
 		return nil, nil
 	}
 	request := &remoteTraceRequest{RunID: t.host.RunID()}
 	for _, armed := range t.armed {
 		if armed.spec.Scope != TraceScopeTest {
-			return nil, fmt.Errorf("trace %s has %s scope: its one capture runs on the host and cannot record a step on target %s; give the step's trace scope: test",
-				armed.spec.Kind, armed.spec.Scope, target)
+			return nil, fmt.Errorf("trace %s has %s scope: its one capture runs on the host and cannot record a step on runner %s; give the step's trace scope: test",
+				armed.spec.Kind, armed.spec.Scope, runner)
 		}
 		request.Specs = append(request.Specs, armed.spec)
 		for key := range armed.capture.Exports() {
@@ -76,7 +76,7 @@ func armRemoteTraces(ctx context.Context, request *remoteTraceRequest, workDir s
 	if err != nil {
 		return nil, fmt.Errorf("remote traces: %w", err)
 	}
-	armed := &FixtureTraces{host: host, env: map[string]string{}}
+	armed := &FixtureTraces{host: host, remoteRoot: workDir, env: map[string]string{}}
 	for _, spec := range request.Specs {
 		if err := armed.arm(ctx, spec, nil); err != nil {
 			return nil, errors.Join(fmt.Errorf("remote traces: %w", err), armed.abort(), armed.closeRemoteHost(ctx))
@@ -106,7 +106,7 @@ func (t *FixtureTraces) exportRemote(ctx context.Context) (*remoteTraceHarvest, 
 }
 
 func (t *FixtureTraces) closeRemoteHost(ctx context.Context) error {
-	return errors.Join(t.host.Close(ctx), os.RemoveAll(t.host.Dir()))
+	return errors.Join(t.host.Close(ctx), safefs.SafeRemove(t.host.Dir(), safefs.RemoveContext{AllowedRoot: t.remoteRoot}))
 }
 
 var errTraceWindowEnd = errors.New("end of trace window")
@@ -169,7 +169,7 @@ func (t *FixtureTraces) adoptRemote(ctx context.Context, remote *remoteTraceHarv
 }
 
 // importTrace appends a remote window's rows to a sealed stream of the host's
-// store, named as on the target, and points the result at it.
+// store, named as on the runner, and points the result at it.
 func (t *FixtureTraces) importTrace(ctx context.Context, trace remoteTrace) (parsers.TraceResult, error) {
 	result := trace.Result
 	result.RunID = t.host.RunID()

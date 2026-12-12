@@ -16,34 +16,36 @@ import (
 	"github.com/flanksource/gavel/verify"
 )
 
-// targetDetection is what the host offers a new target: the reachable
-// container runtimes and the clusters kubernetes targets can run in.
-type targetDetection struct {
+// runnerDetection is what the host offers a new runner: the reachable
+// container runtimes and the clusters kubernetes runners can run in.
+type runnerDetection struct {
 	// Runtimes describe each runtime option, keyed by runtime.
 	Runtimes map[string]string
 	// Reachable lists the container runtimes whose server answered.
 	Reachable []string
 	// Clusters are the local kubeconfig's contexts, then the catalog's
 	// kubernetes connections.
-	Clusters       []verify.TargetFormChoice
+	Clusters       []verify.RunnerFormChoice
 	CurrentContext string
 }
 
 // DefaultRuntime is the first reachable container runtime, else kubernetes
-// when a cluster is known, else docker.
-func (d targetDetection) DefaultRuntime() string {
+// when a cluster is known, else ssh, which needs only a host.
+func (d runnerDetection) DefaultRuntime() string {
 	switch {
 	case len(d.Reachable) > 0:
 		return d.Reachable[0]
 	case len(d.Clusters) > 0:
 		return verify.RuntimeKubernetes
 	}
-	return verify.RuntimeDocker
+	return verify.RuntimeSSH
 }
 
-func detectTargetChoices(ctx context.Context, workDir string) (targetDetection, error) {
-	d := targetDetection{Runtimes: map[string]string{
+func detectRunnerChoices(ctx context.Context, workDir string) (runnerDetection, error) {
+	d := runnerDetection{Runtimes: map[string]string{
+		verify.RuntimeSSH:        "Install gavel on a host over your own ssh and run its gavel ssh service.",
 		verify.RuntimeKubernetes: "A bare pod in a kubeconfig context or a kubernetes connection.",
+		verify.RuntimeHTTPS:      "A gavel endpoint reached by git push over https; takes gavel test and lint offload only.",
 	}}
 	for _, runtime := range []string{verify.RuntimeDocker, verify.RuntimePodman} {
 		reachable, description := probeContainerRuntime(ctx, runtime)
@@ -54,11 +56,11 @@ func detectTargetChoices(ctx context.Context, workDir string) (targetDetection, 
 	}
 	contexts, current, err := kubeContexts()
 	if err != nil {
-		return targetDetection{}, err
+		return runnerDetection{}, err
 	}
 	connections, err := kubeConnections(ctx, workDir)
 	if err != nil {
-		return targetDetection{}, err
+		return runnerDetection{}, err
 	}
 	d.Clusters, d.CurrentContext = append(contexts, connections...), current
 	return d, nil
@@ -81,25 +83,25 @@ func probeContainerRuntime(ctx context.Context, binary string) (bool, string) {
 
 // kubeContexts lists the default kubeconfig's contexts, sorted, and its
 // current one; no kubeconfig lists none.
-func kubeContexts() ([]verify.TargetFormChoice, string, error) {
+func kubeContexts() ([]verify.RunnerFormChoice, string, error) {
 	config, err := clientcmd.NewDefaultClientConfigLoadingRules().Load()
 	if err != nil {
 		return nil, "", fmt.Errorf("load the kubeconfig: %w", err)
 	}
-	var choices []verify.TargetFormChoice
+	var choices []verify.RunnerFormChoice
 	for _, name := range slices.Sorted(maps.Keys(config.Contexts)) {
 		label := name + " (kubeconfig context)"
 		if name == config.CurrentContext {
 			label = name + " (current kubeconfig context)"
 		}
-		choices = append(choices, verify.TargetFormChoice{Value: name, Label: label})
+		choices = append(choices, verify.RunnerFormChoice{Value: name, Label: label})
 	}
 	return choices, config.CurrentContext, nil
 }
 
 // kubeConnections lists the kubernetes connections of the catalog workDir
 // sees, as connection:// refs.
-func kubeConnections(ctx context.Context, workDir string) ([]verify.TargetFormChoice, error) {
+func kubeConnections(ctx context.Context, workDir string) ([]verify.RunnerFormChoice, error) {
 	service, err := dbconn.Service(ctx, workDir, dbconn.Options{})
 	if err != nil {
 		return nil, fmt.Errorf("open the connection catalog: %w", err)
@@ -108,9 +110,9 @@ func kubeConnections(ctx context.Context, workDir string) ([]verify.TargetFormCh
 	if err != nil {
 		return nil, fmt.Errorf("list kubernetes connections: %w", err)
 	}
-	choices := make([]verify.TargetFormChoice, 0, len(connections))
+	choices := make([]verify.RunnerFormChoice, 0, len(connections))
 	for _, connection := range connections {
-		choices = append(choices, verify.TargetFormChoice{Value: dbconn.PickerValue(connection), Label: dbconn.PickerLabel(connection) + " connection"})
+		choices = append(choices, verify.RunnerFormChoice{Value: dbconn.PickerValue(connection), Label: dbconn.PickerLabel(connection) + " connection"})
 	}
 	return choices, nil
 }

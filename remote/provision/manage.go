@@ -58,7 +58,10 @@ func (r *UpdateResult) checkReplaced(installed string) error {
 
 // bootstrap derives the bootstrap ssh and the gavel port from the runner url.
 func (o ManageOptions) bootstrap() (SSH, int, error) {
-	host, port, _, err := o.Runner.Parse()
+	if o.Runner.SSH == nil {
+		return SSH{}, 0, fmt.Errorf("runner %s is %s: only ssh runners are provisioned over ssh", o.Name, o.Runner.Kind())
+	}
+	host, port, _, err := o.Runner.SSH.Parse()
 	if err != nil {
 		return SSH{}, 0, fmt.Errorf("runner %s: %w", o.Name, err)
 	}
@@ -66,7 +69,7 @@ func (o ManageOptions) bootstrap() (SSH, int, error) {
 		return SSH{}, 0, fmt.Errorf("runner %s: ssh port %d: must be 1-65535", o.Name, o.SSHPort)
 	}
 	target := Target{Host: host, Port: o.SSHPort}
-	if u, err := url.Parse(o.Runner.URL); err == nil && u.User != nil {
+	if u, err := url.Parse(o.Runner.SSH.URL); err == nil && u.User != nil {
 		target.User = u.User.Username()
 	}
 	return SSH{Target: target, ConfigFile: o.SSHConfig}, port, nil
@@ -89,7 +92,7 @@ func (p *Provisioner) Update(ctx context.Context, opts UpdateOptions) (*UpdateRe
 	}
 	var key ClientKey
 	if selected[StepAuthorize] {
-		if key, err = FindClientKey(ctx, p.Runner, p.LocalHome, opts.Runner.Identity); err != nil {
+		if key, err = FindClientKey(ctx, p.Runner, p.LocalHome, opts.Runner.SSH.Identity); err != nil {
 			return nil, err
 		}
 	}
@@ -100,14 +103,14 @@ func (p *Provisioner) Update(ctx context.Context, opts UpdateOptions) (*UpdateRe
 	}
 	s := p.newSession(bootstrap, opts.System, opts.DryRun, selected)
 	s.dependencies = dependencies
-	result := &UpdateResult{Name: opts.Name, URL: opts.Runner.URL, DryRun: opts.DryRun}
+	result := &UpdateResult{Name: opts.Name, URL: opts.Runner.URL(), DryRun: opts.DryRun}
 	err = s.run(ctx, fmt.Sprintf("remote update %s (%s)", opts.Name, bootstrap.Target), []step{
 		s.currentBuildStep(opts.Name, opts.Runner, result),
 		s.probeStep(),
 		s.buildStep(opts.Binary),
 		s.binaryStep(),
 		s.authorizeStep(key),
-		s.hostKeyStep(bootstrap.Target.Host, port, expandHome(p.LocalHome, opts.Runner.KnownHosts)),
+		s.hostKeyStep(bootstrap.Target.Host, port, expandHome(p.LocalHome, opts.Runner.SSH.KnownHosts)),
 		s.installStep(port),
 		s.configStep(opts.Name, &opts.Runner),
 		s.handshakeStep(opts.Name, &opts.Runner, &result.After),

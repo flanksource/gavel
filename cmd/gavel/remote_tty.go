@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/flanksource/gavel/remote/targetapi"
+	"github.com/flanksource/gavel/remote/runnerapi"
 )
 
 // requireLocalTerminal fails unless stdin and stdout are a terminal.
@@ -23,7 +23,7 @@ func requireLocalTerminal() error {
 // openLocalTerminal puts the terminal on stdin in raw mode and delivers the
 // size of the one on stdout, first now and then on every SIGWINCH, until
 // restore puts the terminal back.
-func openLocalTerminal() (<-chan targetapi.TerminalSize, func() error, error) {
+func openLocalTerminal() (<-chan runnerapi.TerminalSize, func() error, error) {
 	if err := requireLocalTerminal(); err != nil {
 		return nil, nil, err
 	}
@@ -37,14 +37,14 @@ func openLocalTerminal() (<-chan targetapi.TerminalSize, func() error, error) {
 	}
 	winch := make(chan os.Signal, 1)
 	signal.Notify(winch, syscall.SIGWINCH)
-	sizes, done := make(chan targetapi.TerminalSize), make(chan struct{})
+	sizes, done := make(chan runnerapi.TerminalSize), make(chan struct{})
 	go func() {
 		defer close(sizes)
 		for {
 			// A size that cannot be read mid-session keeps the last one.
 			if width, height, err := term.GetSize(out); err == nil {
 				select {
-				case sizes <- targetapi.TerminalSize{Width: uint16(width), Height: uint16(height)}:
+				case sizes <- runnerapi.TerminalSize{Width: uint16(width), Height: uint16(height)}:
 				case <-done:
 					return
 				}

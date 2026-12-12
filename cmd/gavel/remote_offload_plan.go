@@ -12,7 +12,8 @@ import (
 	"github.com/flanksource/gavel/git/changeset"
 	"github.com/flanksource/gavel/lint"
 	"github.com/flanksource/gavel/linters"
-	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
+	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/testrunner"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
@@ -53,22 +54,25 @@ func planTestOffload(opts testrunner.RunOptions, cfg verify.RemoteConfig) (*remo
 	if err != nil || o == nil {
 		return nil, err
 	}
+	if o.runners, err = newRunnerResolver(opts.WorkDir); err != nil {
+		return nil, fmt.Errorf("remote offload: %w", err)
+	}
 	return o, rejectUnsupported(unsupportedTestSelectors(opts))
 }
 
 // testOffloadJobs are the selectors a `gavel test` run's remote jobs carry:
 // the test job's paths, focus and arguments, and the --lint job's lint work
 // dirs. planOffload gives each test job its own --failed tests.
-func testOffloadJobs(opts testrunner.RunOptions) (testJob, lintJob remote.Job, err error) {
+func testOffloadJobs(opts testrunner.RunOptions) (testJob, lintJob job.Job, err error) {
 	root := opts.Dirs.GitRoot
-	testJob = remote.Job{Tags: opts.Tags, PassThrough: opts.PassThroughArgs, Focus: opts.Focus, ExtraArgs: opts.ExtraArgs, Bench: opts.Bench}
+	testJob = job.Job{Tags: opts.Tags, PassThrough: opts.PassThroughArgs, Focus: opts.Focus, ExtraArgs: opts.ExtraArgs, Bench: opts.Bench}
 	if opts.Timeout > 0 {
 		testJob.Timeout = opts.Timeout.String()
 	}
 	if testJob.Paths, err = offloadRelPaths(root, opts.WorkDir, opts.StartingPaths); err != nil {
 		return testJob, lintJob, err
 	}
-	lintJob = remote.Job{Tags: opts.Tags, Timeout: testLintOptions(opts, opts.WorkDir).Timeout}
+	lintJob = job.Job{Tags: opts.Tags, Timeout: testLintOptions(opts, opts.WorkDir).Timeout}
 	if len(opts.StartingPaths) > 0 {
 		dirs, err := offloadRelPaths(root, opts.WorkDir, lintWorkDirs(opts.WorkDir, opts.StartingPaths))
 		lintJob.Paths = slices.DeleteFunc(dirs, func(dir string) bool { return dir == "." })
@@ -105,9 +109,12 @@ func planLintOffload(opts LintOptions) (*remoteOffload, error) {
 	}
 	o, err := planOffload(offloadRequest{Config: cfg.Remote, Force: opts.Remote, GitRoot: opts.Dirs.GitRoot, StateRoot: opts.Dirs.StateRoot,
 		Linters: detected, Changed: changed,
-		LintJob: remote.Job{Tags: opts.Tags, Timeout: opts.Timeout, Paths: paths, PassThrough: opts.PassThroughArgs}})
+		LintJob: job.Job{Tags: opts.Tags, Timeout: opts.Timeout, Paths: paths, PassThrough: opts.PassThroughArgs}})
 	if err != nil || o == nil {
 		return nil, err
+	}
+	if o.runners, err = newRunnerResolver(opts.WorkDir); err != nil {
+		return nil, fmt.Errorf("remote offload: %w", err)
 	}
 	return o, rejectUnsupported(unsupportedLintSelectors(opts))
 }
@@ -134,12 +141,12 @@ func offloadRelPaths(gitRoot, dir string, paths []string) ([]string, error) {
 // withFailedTests gives a test job the --failed tests of its frameworks (failed
 // is nil without --failed; the runner has none of this checkout's run
 // history). ok is false when none of them failed: the job has nothing to re-run.
-func withFailedTests(job *remote.Job, failed map[parsers.Framework][]parsers.Test) (ok bool, err error) {
+func withFailedTests(j *job.Job, failed map[parsers.Framework][]parsers.Test) (ok bool, err error) {
 	if failed == nil {
 		return true, nil
 	}
 	var tests []parsers.Test
-	for _, name := range job.Frameworks {
+	for _, name := range j.Frameworks {
 		framework, err := parsers.ParseFramework(name)
 		if err != nil {
 			return false, fmt.Errorf("remote offload: %w", err)
@@ -149,7 +156,7 @@ func withFailedTests(job *remote.Job, failed map[parsers.Framework][]parsers.Tes
 	if len(tests) == 0 {
 		return false, nil
 	}
-	job.Failed, err = json.Marshal(testui.Snapshot{Tests: tests})
+	j.Failed, err = json.Marshal(testui.Snapshot{Tests: tests})
 	return err == nil, err
 }
 
@@ -278,13 +285,13 @@ func remoteTestTree(runner string, tests []parsers.Test) parsers.Test {
 // checkRemoteResult fails a job whose runner reported an error, ran no tests
 // for a test job that selected none by change, or exited non-zero without a
 // failing result to show for it.
-func checkRemoteResult(job remote.Job, result remoteJobResult) error {
+func checkRemoteResult(j job.Job, result remoteJobResult) error {
 	snapshot := result.snapshot
 	if snapshot.Error != "" {
 		return errors.New(snapshot.Error)
 	}
 	failed := parsers.Tests(snapshot.Tests).Sum().Failed > 0 || linters.HasFailures(snapshot.Lint)
-	if job.Kind == remote.KindTest && len(job.ChangedFiles) == 0 && len(remoteTestTree("", snapshot.Tests).Children) == 0 {
+	if j.Kind == job.KindTest && len(j.ChangedFiles) == 0 && len(remoteTestTree("", snapshot.Tests).Children) == 0 {
 		return errors.New("ran no tests")
 	}
 	if result.exitCode > 0 && !failed {
@@ -311,9 +318,9 @@ func rebaseRemotePaths(snapshot *testui.Snapshot, localRoot string) {
 	from := snapshot.Git.Root
 	rebaseTestPaths(snapshot.Tests, from, localRoot)
 	for _, result := range snapshot.Lint {
-		result.WorkDir = rebasePath(result.WorkDir, from, localRoot)
+		result.WorkDir = runnerapi.RebasePath(result.WorkDir, from, localRoot)
 		for i := range result.Violations {
-			result.Violations[i].File = rebasePath(result.Violations[i].File, from, localRoot)
+			result.Violations[i].File = runnerapi.RebasePath(result.Violations[i].File, from, localRoot)
 		}
 	}
 	snapshot.Git.Root = localRoot
@@ -321,18 +328,8 @@ func rebaseRemotePaths(snapshot *testui.Snapshot, localRoot string) {
 
 func rebaseTestPaths(tests []parsers.Test, from, to string) {
 	for i := range tests {
-		tests[i].WorkDir = rebasePath(tests[i].WorkDir, from, to)
-		tests[i].File = rebasePath(tests[i].File, from, to)
+		tests[i].WorkDir = runnerapi.RebasePath(tests[i].WorkDir, from, to)
+		tests[i].File = runnerapi.RebasePath(tests[i].File, from, to)
 		rebaseTestPaths(tests[i].Children, from, to)
 	}
-}
-
-func rebasePath(path, from, to string) string {
-	if path == from {
-		return to
-	}
-	if rest, ok := strings.CutPrefix(path, from+string(filepath.Separator)); ok {
-		return filepath.Join(to, rest)
-	}
-	return path
 }

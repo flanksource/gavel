@@ -15,20 +15,37 @@ import (
 // DefaultRepo is the runner repository path for workDir: <owner>/<repo> from
 // the git origin, else the git root's (or workDir's) directory name.
 func DefaultRepo(ctx context.Context, runner Runner, workDir string) (string, error) {
+	repo, err := OriginRepo(ctx, runner, workDir)
+	if err != nil || repo != "" {
+		return repo, err
+	}
+	abs, err := filepath.Abs(workDir)
+	if err != nil {
+		return "", err
+	}
+	if root := utils.FindGitRoot(abs); root != "" {
+		return filepath.Base(root), nil
+	}
+	return filepath.Base(abs), nil
+}
+
+// OriginRepo is <owner>/<repo> from workDir's git origin; "" when workDir is
+// outside a git work tree or its repository has no origin.
+func OriginRepo(ctx context.Context, runner Runner, workDir string) (string, error) {
 	abs, err := filepath.Abs(workDir)
 	if err != nil {
 		return "", err
 	}
 	root := utils.FindGitRoot(abs)
 	if root == "" {
-		return filepath.Base(abs), nil
+		return "", nil
 	}
 	remotes, err := runner.Run(ctx, Command{Name: "git", Args: []string{"-C", root, "remote"}})
 	if err != nil {
 		return "", err
 	}
 	if !slices.Contains(strings.Fields(string(remotes)), "origin") {
-		return filepath.Base(root), nil
+		return "", nil
 	}
 	origin, err := runner.Run(ctx, Command{Name: "git", Args: []string{"-C", root, "remote", "get-url", "origin"}})
 	if err != nil {

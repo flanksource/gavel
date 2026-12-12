@@ -61,10 +61,10 @@ type remoteSession struct {
 	cancel       context.CancelFunc
 }
 
-// startSession runs request in the target's worker and returns once the
+// startSession runs request in the runner's worker and returns once the
 // worker exited or started a background step. Until then ctx ending kills the
 // worker; after, only its stop, the fixture's teardown, does — and teardown
-// always runs, so nothing outlives the fixture on the target.
+// always runs, so nothing outlives the fixture on the runner.
 func (r *remoteStep) startSession(ctx context.Context, request workerRequest) (*remoteSession, error) {
 	carrier, input, err := r.carrier(ctx, request)
 	if err != nil {
@@ -77,7 +77,7 @@ func (r *remoteStep) startSession(ctx context.Context, request workerRequest) (*
 	carrier.workerHooks.event = func(event workerEvent) error { return r.onEvent(s, event) }
 	go func() {
 		defer close(s.done)
-		s.result, s.err = carrier.runWorker(workerCtx, input, &targetWorker{target: r.target})
+		s.result, s.err = carrier.runWorker(workerCtx, input, &runnerWorker{runner: r.runner})
 	}()
 	select {
 	case event := <-s.started:
@@ -184,7 +184,7 @@ func (r *remoteStep) landTraced(ctx context.Context, event workerEvent) (Fixture
 // landStopped lands a stopped background step's verdict: the worker's
 // teardown, its first result the step's and the rest folded into it.
 func (r *remoteStep) landStopped(event workerEvent) (FixtureResult, error) {
-	event, err := rebaseRemotePaths(event, r.target.SourceDir(), r.localRoot)
+	event, err := rebaseRemotePaths(event, r.runner.SourceDir(), r.localRoot)
 	if err != nil {
 		return FixtureResult{}, err
 	}
@@ -196,12 +196,12 @@ func (r *remoteStep) landStopped(event workerEvent) (FixtureResult, error) {
 	if result.Metadata == nil {
 		result.Metadata = map[string]any{}
 	}
-	result.Metadata["runsOn"] = RunsOnReport{Target: r.target.Name(), Syncer: r.target.Syncer()}
+	result.Metadata["runsOn"] = RunsOnReport{Runner: r.runner.Name(), Syncer: r.runner.Syncer()}
 	return result, nil
 }
 
 // remoteBackground is a background step running in a remote worker: Stop
-// sends the worker Stop, then syncs the target's down paths back and lands
+// sends the worker Stop, then syncs the runner's down paths back and lands
 // the verdict the worker's teardown reached.
 type remoteBackground struct {
 	remote  *remoteStep
@@ -214,7 +214,7 @@ func (b remoteBackground) Stop(ctx context.Context) FixtureResult {
 	err = errors.Join(err, b.cleanup(context.WithoutCancel(ctx)))
 	result, err := b.remote.finish(ctx, event, err, b.remote.landStopped)
 	if err != nil {
-		return stepError(b.remote.step, fmt.Errorf("runsOn: %s: %w", b.remote.target.Name(), err))
+		return stepError(b.remote.step, fmt.Errorf("runsOn: %s: %w", b.remote.runner.Name(), err))
 	}
 	return result
 }

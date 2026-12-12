@@ -48,13 +48,14 @@ var _ = Describe("probe output", func() {
 		Expect(err).To(MatchError(ContainSubstring(`"riscv64"`)))
 	})
 	It("parses the probe script's lines", func() {
-		Expect(ParseProbe("Linux\naarch64\n/home/me\nyes\nyes\nno\nno\n")).To(Equal(Platform{
-			OS: "linux", Arch: "arm64", Home: "/home/me", HasGit: true, HasSystemd: true,
+		Expect(ParseProbe("Linux\naarch64\n/home/me\nyes\nyes\nno\nno\nno\nyes\n")).To(Equal(Platform{
+			OS: "linux", Arch: "arm64", Home: "/home/me", HasGit: true, HasSystemd: true, HasTar: true,
 		}))
 	})
-	It("fails when git is missing", func() {
-		_, err := ParseProbe("Darwin\narm64\n/Users/me\nno\nno\nyes\nyes\n")
-		Expect(err).To(MatchError(ContainSubstring("git is not installed")))
+	It("fails an ssh host without git, which gavel ssh serve needs", func() {
+		runner := &fakeRunner{replies: map[string]string{"uname": "Darwin\narm64\n/Users/me\nno\nno\nyes\nyes\nyes\nyes\n"}}
+		_, err := probeSSHHost(ctx(), SSH{Runner: runner, Target: Target{Host: "builder.lan"}})
+		Expect(err).To(MatchError(ContainSubstring("probe builder.lan: git is not installed")))
 	})
 })
 

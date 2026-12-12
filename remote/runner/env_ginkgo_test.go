@@ -1,4 +1,4 @@
-package target
+package runner
 
 import (
 	"bytes"
@@ -9,13 +9,13 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/flanksource/gavel/remote/targetapi"
+	"github.com/flanksource/gavel/remote/runnerapi"
 )
 
 // recordingExec runs commands locally and keeps every argv it ran.
 type recordingExec struct{ argvs *[][]string }
 
-func (r recordingExec) Exec(ctx context.Context, req targetapi.ExecRequest) (int, error) {
+func (r recordingExec) Exec(ctx context.Context, req runnerapi.ExecRequest) (int, error) {
 	*r.argvs = append(*r.argvs, req.Argv)
 	return localExec{}.Exec(ctx, req)
 }
@@ -44,7 +44,7 @@ var _ = Describe("env off the command line", func() {
 		var argvs [][]string
 		envDir, workDir := GinkgoT().TempDir(), GinkgoT().TempDir()
 		var stdout bytes.Buffer
-		code, err := execWithEnvFile(context.Background(), recordingExec{&argvs}, targetapi.ExecRequest{
+		code, err := execWithEnvFile(context.Background(), recordingExec{&argvs}, runnerapi.ExecRequest{
 			Argv: []string{"sh", "-c", `printf '%s|%s|%s' "$TOKEN" "$MULTI" "$PWD"`}, Dir: workDir, Env: secret, Stdout: &stdout, Stderr: GinkgoWriter,
 		}, envDir)
 		Expect([]any{code, err, stdout.String()}).To(Equal([]any{0, nil, "s3cret 'quoted' $HOME|line one\nline two|" + workDir}))

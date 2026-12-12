@@ -96,7 +96,7 @@ var _ = Describe("Add without a client key the runner accepts", func() {
 		Expect(f.runner.interactive).To(Equal([][]string{keygenCall(created[0]), remote.AgentLoadCommand(created[0])}))
 		authorize := slices.IndexFunc(f.runner.calls, func(call []string) bool { return strings.Contains(call[len(call)-1], "ssh authorize") })
 		Expect(f.runner.stdins[authorize]).To(Equal(pub + "\n"))
-		Expect(f.store.upserted["builder"].Identity).To(Equal(created[0]))
+		Expect(f.store.upserted["builder"].SSH.Identity).To(Equal(created[0]))
 	})
 
 	DescribeTable("returns ErrNoClientKey without creating a key",
@@ -137,7 +137,7 @@ var _ = Describe("Add without a client key the runner accepts", func() {
 		Expect(f.stderr.String()).To(ContainSubstring("without a passphrase"))
 		Expect(f.stderr.String()).To(ContainSubstring("ssh-keygen -p -f " + f.defaultKey()))
 		Expect(f.stderr.String()).To(ContainSubstring(strings.Join(remote.AgentLoadCommand(f.defaultKey()), " ")))
-		Expect(f.store.upserted["builder"].Identity).To(Equal(f.defaultKey()))
+		Expect(f.store.upserted["builder"].SSH.Identity).To(Equal(f.defaultKey()))
 		Expect(f.runner.stdins).To(ContainElement(pub + "\n"))
 	})
 
@@ -152,7 +152,7 @@ var _ = Describe("Add without a client key the runner accepts", func() {
 		Expect(slices.ContainsFunc(f.runner.calls, func(call []string) bool { return call[0] == "ssh-keygen" })).To(BeFalse())
 		Expect(f.defaultKey()).NotTo(BeAnExistingFile())
 		Expect(result.Steps[2].Reason).To(HavePrefix("would create ~/.ssh/id_ed25519"))
-		Expect(result.Runner.Identity).To(Equal(f.defaultKey()))
+		Expect(result.Runner.SSH.Identity).To(Equal(f.defaultKey()))
 	})
 
 	It("never overwrites an existing ~/.ssh/id_ed25519 the runner cannot use", func() {
