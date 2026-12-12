@@ -80,7 +80,7 @@ func referencedPaths(cfg verify.GavelConfig) map[string]bool {
 	return referenced
 }
 
-func stepCommands(steps []verify.HookStep) []string {
+func stepCommands(steps []verify.PrepareStep) []string {
 	commands := make([]string, 0, len(steps))
 	for _, step := range steps {
 		commands = append(commands, step.Run)

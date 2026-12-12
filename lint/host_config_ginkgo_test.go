@@ -12,7 +12,7 @@ var _ = Describe("HostConfigChanges", func() {
 		Commit:   verify.CommitConfig{Hooks: []verify.CommitHook{{Name: "build", Run: `sh ./scripts/hook.sh && make -f "build/rules.make"`}}},
 		Fixtures: verify.FixturesConfig{Files: []string{"e2e/**/*.fixture.md"}},
 		Lint: verify.LintConfig{Linters: map[string]verify.LintLinterConfig{
-			"acme-lint": {Command: []string{"tools/acme-lint", "--strict"}, Prepare: []verify.HookStep{{Run: "node tools/prep.js"}}},
+			"acme-lint": {Command: []string{"tools/acme-lint", "--strict"}, Prepare: []verify.PrepareStep{{Run: "node tools/prep.js"}}},
 		}},
 		Secrets: verify.SecretsConfig{Configs: []string{"security/extra.toml"}},
 	}
