@@ -124,3 +124,17 @@ var _ = Describe("Go test batch metadata", func() {
 		Entry("external test package", "example.com/suite_test [example.com/suite.test]"),
 	)
 })
+
+var _ = Describe("GoTestOutputText", func() {
+	It("keeps what go test printed, in order, dropping the events' JSON and gavel's Ginkgo metadata", func() {
+		const raw = `{"Action":"start","Package":"example.com/acme"}
+{"Action":"run","Package":"example.com/acme","Test":"TestWidget"}
+{"Action":"output","Package":"example.com/acme","Test":"TestWidget","Output":"=== RUN   TestWidget\n"}
+{"Action":"output","Package":"example.com/acme","Test":"TestWidget","Output":"    widget_test.go:12: want 2, got 3\n"}
+{"Action":"output","Package":"example.com/acme","Output":"` + ginkgoMetadataPrefix + `0/1:e30=\n"}
+{"Action":"fail","Package":"example.com/acme","Test":"TestWidget","Elapsed":0.01}
+signal: killed
+`
+		Expect(GoTestOutputText(raw)).To(Equal("=== RUN   TestWidget\n    widget_test.go:12: want 2, got 3\nsignal: killed\n"))
+	})
+})

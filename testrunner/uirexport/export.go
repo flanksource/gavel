@@ -190,7 +190,7 @@ func outcome(passed, failed, skipped, timedOut, aborted bool) Outcome {
 // package failures, an empty package, and Ginkgo suite-level setup, teardown and failure nodes.
 func placeholder(test parsers.Test) bool {
 	switch test.Name {
-	case "No test files", "No tests to run", "Build Failed", "Package failed", "Package incomplete", "Go test execution":
+	case "No test files", "No tests to run", "Build Failed", parsers.PackageFailedTest, parsers.PackageIncompleteTest, "Go test execution":
 		return test.Framework == parsers.GoTest
 	}
 	return test.Framework == parsers.Ginkgo && strings.HasPrefix(test.Name, "[") && strings.HasSuffix(test.Name, "]")
