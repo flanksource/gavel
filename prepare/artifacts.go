@@ -76,6 +76,10 @@ func artifactKey(scope string, step Step, env []string) (string, error) {
 	}
 	h := sha256.New()
 	encodeHash(h, "gavel-prepare-v1", scope, runtime.GOOS, runtime.GOARCH, step.Command, step.cache, step.toolID)
+	if step.cache.Node {
+		// Older pnpm artifacts can restore an unconstrained system Node from .gavel-tools.json.
+		encodeHash(h, "node-toolchain-v2")
+	}
 	if env == nil {
 		env = os.Environ()
 	}

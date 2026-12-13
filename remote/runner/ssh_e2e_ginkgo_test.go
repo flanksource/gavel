@@ -202,9 +202,9 @@ var _ = Describe("an ssh runner through gavel ssh serve", func() {
 		for i := range srcs {
 			jobs.Go(func() {
 				defer GinkgoRecover()
-				r, release, err := jobRunner.Job(ctx, local)
+				ws, err := jobRunner.Job(ctx, local)
 				Expect(err).NotTo(HaveOccurred())
-				srcs[i], releases[i] = r.SourceDir(), release
+				srcs[i], releases[i] = ws.Runner.SourceDir(), ws.Release
 			})
 		}
 		jobs.Wait()

@@ -135,10 +135,10 @@ var _ = Describe("a container runner's git workspaces", func() {
 		var srcs []string
 		var releases []func(context.Context) error
 		for range 2 {
-			job, release, err := r.Job(ctx, local)
+			ws, err := r.Job(ctx, local)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(filepath.Join(job.SourceDir(), "main.go")).To(BeAnExistingFile())
-			srcs, releases = append(srcs, job.SourceDir()), append(releases, release)
+			Expect(filepath.Join(ws.Runner.SourceDir(), "main.go")).To(BeAnExistingFile())
+			srcs, releases = append(srcs, ws.Runner.SourceDir()), append(releases, ws.Release)
 		}
 		Expect(srcs[0]).NotTo(Equal(srcs[1]))
 		for i, src := range srcs {
@@ -169,7 +169,7 @@ var _ = Describe("a container runner's git workspaces", func() {
 		root, local := GinkgoT().TempDir(), gitCheckout("main", "")
 		r := containerGitRemote(root)
 		bare := filepath.Join(root, "repos", "acme", "app.git")
-		_, _, err := r.Job(ctx, local)
+		_, err := r.Job(ctx, local)
 		Expect(err).NotTo(HaveOccurred())
 		stale := filepath.Join(bare, "index.lock")
 		writeFiles(bare, map[string]string{"index.lock": ""})
@@ -177,7 +177,7 @@ var _ = Describe("a container runner's git workspaces", func() {
 
 		Expect(os.Chmod(filepath.Join(root, "jobs", "acme", "app"), 0o555)).To(Succeed())
 		DeferCleanup(os.Chmod, filepath.Join(root, "jobs", "acme", "app"), os.FileMode(0o755))
-		_, _, err = r.Job(ctx, local)
+		_, err = r.Job(ctx, local)
 		Expect(err).To(MatchError(ContainSubstring("add job workspace")))
 		Expect(gitOut(bare, "for-each-ref", "refs/gavel/")).To(BeEmpty(), "the failed job's offload ref is dropped")
 		Expect(stale).NotTo(BeAnExistingFile())
@@ -186,16 +186,16 @@ var _ = Describe("a container runner's git workspaces", func() {
 	It("sweeps job workspaces unused for 48h before the next job", func() {
 		root, local := GinkgoT().TempDir(), gitCheckout("main", "")
 		r := containerGitRemote(root)
-		old, _, err := r.Job(ctx, local)
+		old, err := r.Job(ctx, local)
 		Expect(err).NotTo(HaveOccurred())
-		abandoned := filepath.Dir(old.SourceDir())
+		abandoned := filepath.Dir(old.Runner.SourceDir())
 		Expect(os.Chtimes(abandoned, time.Now().Add(-49*time.Hour), time.Now().Add(-49*time.Hour))).To(Succeed())
 
-		current, _, err := r.Job(ctx, local)
+		current, err := r.Job(ctx, local)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(abandoned).NotTo(BeADirectory())
 		worktrees := gitOut(filepath.Join(root, "repos", "acme", "app.git"), "worktree", "list")
-		Expect([]bool{strings.Contains(worktrees, old.SourceDir()), strings.Contains(worktrees, current.SourceDir())}).To(Equal([]bool{false, true}))
+		Expect([]bool{strings.Contains(worktrees, old.Runner.SourceDir()), strings.Contains(worktrees, current.Runner.SourceDir())}).To(Equal([]bool{false, true}))
 	})
 })
 
@@ -282,10 +282,10 @@ var _ = Describe("an rsync runner's jobs", func() {
 		for range 2 {
 			jobs.Go(func() {
 				defer GinkgoRecover()
-				job, release, err := r.Job(context.Background(), "/work/app")
+				ws, err := r.Job(context.Background(), "/work/app")
 				Expect(err).NotTo(HaveOccurred())
-				record("done " + job.SourceDir())
-				Expect(release(context.Background())).To(Succeed())
+				record("done " + ws.Runner.SourceDir())
+				Expect(ws.Release(context.Background())).To(Succeed())
 			})
 		}
 		jobs.Wait()
@@ -299,7 +299,7 @@ var _ = Describe("an rsync runner's jobs", func() {
 		r.jobs <- struct{}{}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 		defer cancel()
-		_, _, err := r.Job(ctx, "/work/app")
+		_, err := r.Job(ctx, "/work/app")
 		Expect(err).To(MatchError(ContainSubstring("remote runner linux: wait for the job running on it: context deadline exceeded")))
 	})
 })
@@ -316,8 +316,11 @@ func (d *recordingDriver) Exec(_ context.Context, req runnerapi.ExecRequest) (in
 	return 0, nil
 }
 
+// containerRemote is a docker runner whose work dir /work/app does not exist
+// locally, so it syncs no linked checkouts.
 func containerRemote(driver Driver, env map[string]string) *Remote {
-	return &Remote{cfg: verify.RemoteRunner{Docker: &verify.DockerRunner{Image: "golang"}}, driver: driver, env: env,
+	links := false
+	return &Remote{cfg: verify.RemoteRunner{Docker: &verify.DockerRunner{Image: "golang"}, Sync: verify.RemoteRunnerSync{Links: &links}}, driver: driver, env: env,
 		sourceDir: "/workspace/src", keys: knownKeys(WorkspaceKey{Repo: "acme/app", Name: "main-1a2b3c"}), up: &sync.Mutex{},
 		transport: Transport{Runner: "linux", Root: "/workspace"}}
 }

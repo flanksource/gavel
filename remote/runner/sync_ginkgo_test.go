@@ -108,7 +108,7 @@ var _ = Describe("sync commands", func() {
 
 	It("pushes the snapshot over ext:: through the rsh", func() {
 		Expect(gitPushArgs(transport, "/repo", "/workspace/repo.git", "abc123", "refs/gavel/offload/abc123")).To(Equal([]string{
-			"-C", "/repo", "-c", "protocol.ext.allow=always", "push", "-q", "--force",
+			"-C", "/repo", "-c", "protocol.ext.allow=always", "push", "--progress", "--force",
 			"ext::/opt/my% tools/gavel __remote-rsh /my% project linux %S /workspace/repo.git", "abc123:refs/gavel/offload/abc123",
 		}))
 	})

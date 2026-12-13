@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/gavel/linkeddeps"
 	"github.com/flanksource/gavel/snapshots"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/verify"
@@ -18,8 +19,8 @@ import (
 
 // ProtocolVersion is the version of this wire contract. A client and a runner
 // that speak different protocols refuse to run a job together. Version 3
-// carries the job's environment in the Job itself.
-const ProtocolVersion = 3
+// carries the job's environment in the Job itself; version 4 its NodeLinks.
+const ProtocolVersion = 4
 
 const (
 	KindTest = "test"
@@ -64,6 +65,9 @@ type Job struct {
 	// EnvNames are the variables an https push carries in its push option
 	// instead of Env, so their values never land in a pushed commit.
 	EnvNames []string `json:"envNames,omitempty"`
+	// NodeLinks are the node_modules symlinks into linked checkouts beside
+	// the source that the child re-creates after its node install.
+	NodeLinks []linkeddeps.NodeLink `json:"nodeLinks,omitempty"`
 }
 
 // Command is one NDJSON line the client writes after the Job.
@@ -150,6 +154,11 @@ func (j Job) ValidateValues() error {
 	if err := ValidateEnvNames(j.EnvNames); err != nil {
 		return err
 	}
+	for _, link := range j.NodeLinks {
+		if err := link.Validate(); err != nil {
+			return fmt.Errorf("job nodeLinks: %w", err)
+		}
+	}
 	for name := range j.Env {
 		if err := verify.ValidateRemoteEnvName(name); err != nil {
 			return fmt.Errorf("job env: %w", err)
@@ -220,6 +229,9 @@ func ChildArgs(gavelPath string, j Job, src, failed string) []string {
 	args = append(args, SelectorArgs(j)...)
 	if failed != "" {
 		args = append(args, "--failed="+failed)
+	}
+	for _, link := range j.NodeLinks {
+		args = append(args, "--node-link="+link.String())
 	}
 	args = append(args, j.Paths...)
 	if len(j.PassThrough) > 0 {

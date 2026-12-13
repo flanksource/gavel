@@ -14,7 +14,7 @@ var _ = Describe("Job", func() {
 		return job
 	}
 
-	It("round-trips protocol 3 with its environment", func() {
+	It("round-trips protocol 4 with its environment", func() {
 		job := valid(func(j *Job) {
 			j.Env = map[string]string{"NPM_TOKEN": "line one\nline two", "AWS_REGION": "eu-west-1"}
 			j.Failed = json.RawMessage(`{"tests":[]}`)
@@ -24,7 +24,7 @@ var _ = Describe("Job", func() {
 		var decoded Job
 		Expect(json.Unmarshal(data, &decoded)).To(Succeed())
 		Expect(decoded).To(Equal(job))
-		Expect(decoded.Protocol).To(Equal(3))
+		Expect(decoded.Protocol).To(Equal(4))
 		Expect(string(data)).NotTo(ContainSubstring(`"sha"`), "a job run in a synced source names no commit")
 	})
 

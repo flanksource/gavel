@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -85,7 +84,7 @@ func openSSHWorkspace(ctx context.Context, e Execer, runner string, key Workspac
 // sshJobWorkspace checks req.Ref out into a job workspace of its own and
 // returns its src with the release that removes it.
 func sshJobWorkspace(ctx context.Context, e Execer, runner string, req WorkspaceRequest) (*sshWorkspace, func(context.Context) error, error) {
-	out, err := workspace(ctx, e, runner, append([]string{"job", req.Key.Repo, req.Ref}, baseArgs(req.Base)...)...)
+	out, err := workspace(ctx, e, runner, append(append([]string{"job", req.Key.Repo, req.Ref}, baseArgs(req.Base)...), linkArgs(req.Links)...)...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -182,21 +181,28 @@ func OriginRunner(ctx context.Context, cfg verify.SSHRunner, workDir string) (ve
 	return repoURL(cfg, repo)
 }
 
-// push pushes localRoot's snapshot into repo's repository on the runner.
-func (s sshSyncer) push(ctx context.Context, localRoot, repo string, snapshot remote.WorkingTreeSnapshot) (pushedSnapshot, error) {
-	ref, err := newOffloadRef(snapshot.SHA)
+// push pushes req's snapshot into its repository on the runner; a stored
+// snapshot carries remote.PushOptionStore.
+func (s sshSyncer) push(ctx context.Context, req pushRequest) (pushedSnapshot, error) {
+	ref, err := newOffloadRef(req.Snapshot.SHA)
 	if err != nil {
 		return pushedSnapshot{}, err
 	}
-	target, err := repoURL(s.cfg, repo)
+	target, err := repoURL(s.cfg, req.Repo)
 	if err != nil {
 		return pushedSnapshot{}, err
 	}
-	var output bytes.Buffer
-	if err := remote.PushSSH(ctx, remote.SSHPush{Runner: target, GitRoot: localRoot, SHA: snapshot.SHA, Ref: ref, Output: &output}); err != nil {
-		return pushedSnapshot{}, fmt.Errorf("remote runner %s: %w: %s", s.t.Runner, err, strings.TrimSpace(output.String()))
+	push := remote.SSHPush{Runner: target, GitRoot: req.LocalRoot, SHA: req.Snapshot.SHA, Ref: ref}
+	if req.Store {
+		push.Options = []string{remote.PushOptionStore + "=true"}
 	}
-	return pushedSnapshot{ref: ref, sha: snapshot.SHA, base: snapshot.Base}, nil
+	if err := runGitPush(ctx, req.Repo, nil, func(out io.Writer) error {
+		push.Output = out
+		return remote.PushSSH(ctx, push)
+	}); err != nil {
+		return pushedSnapshot{}, fmt.Errorf("remote runner %s: %w", s.t.Runner, err)
+	}
+	return pushedSnapshot{ref: ref, sha: req.Snapshot.SHA, base: req.Snapshot.Base}, nil
 }
 
 // Up syncs the bound stable workspace: push, then `__workspace sync`.
@@ -211,11 +217,16 @@ func (s sshSyncer) Up(ctx context.Context, up SyncUp) error {
 	if err != nil {
 		return err
 	}
-	pushed, err := s.push(ctx, up.LocalRoot, s.ws.key.Repo, snapshot)
+	pushed, err := s.push(ctx, pushRequest{LocalRoot: up.LocalRoot, Repo: s.ws.key.Repo, Snapshot: snapshot})
 	if err != nil {
 		return err
 	}
-	out, err := workspace(ctx, s.t.Exec, s.t.Runner, append([]string{"sync", s.ws.key.Repo, s.ws.key.Name, pushed.ref}, baseArgs(pushed.base)...)...)
+	links, err := pushLinks(ctx, s, up.LinkSnapshots)
+	if err != nil {
+		return err
+	}
+	args := append([]string{"sync", s.ws.key.Repo, s.ws.key.Name, pushed.ref}, baseArgs(pushed.base)...)
+	out, err := workspace(ctx, s.t.Exec, s.t.Runner, append(args, linkArgs(links)...)...)
 	if err != nil {
 		return err
 	}

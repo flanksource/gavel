@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -41,6 +43,10 @@ func runHTTPS(ctx context.Context, name string, cfg verify.RemoteRunner, j job.J
 			return nil, 0, fmt.Errorf("runner %s: %w", name, err)
 		}
 	}
+	links, err := storeHTTPSLinks(ctx, name, cfg, runnerURL, &j, opts)
+	if err != nil {
+		return nil, 0, err
+	}
 	if err := remote.ValidatePushedJob(j); err != nil {
 		return nil, 0, fmt.Errorf("runner %s: %w", name, err)
 	}
@@ -48,7 +54,7 @@ func runHTTPS(ctx context.Context, name string, cfg verify.RemoteRunner, j job.J
 	if err != nil {
 		return nil, 0, err
 	}
-	push := httpsPush{opts: opts, url: cfg.URL(), origin: runnerURL, ref: remote.HTTPSRunRefPrefix + id, job: j, env: env}
+	push := httpsPush{opts: opts, url: cfg.URL(), origin: runnerURL, ref: remote.HTTPSRunRefPrefix + id, job: j, env: env, links: links}
 	if err := push.run(ctx, commit); err != nil {
 		return nil, 0, fmt.Errorf("runner %s: %w", name, err)
 	}
@@ -74,6 +80,8 @@ type httpsPush struct {
 	ref    string
 	job    job.Job
 	env    map[string]string
+	// links are the gavel.link push options naming the stored linked checkouts.
+	links  []string
 	id     string
 	base   string
 	token  string
@@ -82,7 +90,15 @@ type httpsPush struct {
 }
 
 func (p *httpsPush) run(ctx context.Context, commit string) (pushErr error) {
-	env, err := pushEnvOption(os.Environ(), p.env)
+	options := p.links
+	if len(p.env) > 0 {
+		option, _, err := remote.EncodeEnv(p.env)
+		if err != nil {
+			return err
+		}
+		options = append(slices.Clone(options), option)
+	}
+	env, err := appendPushOptions(os.Environ(), options)
 	if err != nil {
 		return err
 	}
@@ -174,28 +190,74 @@ func fetchHTTPSResult(ctx context.Context, client *http.Client, base, token stri
 	return &snap, nil
 }
 
-// pushEnvOption appends env as the push.pushOption config, through
-// GIT_CONFIG_* rather than a -o argument, so its values never appear in the
-// process list; it follows any GIT_CONFIG_* entries already in out.
-func pushEnvOption(out []string, env map[string]string) ([]string, error) {
-	if len(env) == 0 {
+// appendPushOptions appends options as the push.pushOption config, through
+// GIT_CONFIG_* rather than -o arguments: the env option's values never
+// appear in the process list, and a -o argument would make git drop the
+// configured ones. It follows any GIT_CONFIG_* entries already in out.
+func appendPushOptions(out []string, options []string) ([]string, error) {
+	if len(options) == 0 {
 		return out, nil
-	}
-	option, _, err := remote.EncodeEnv(env)
-	if err != nil {
-		return nil, err
 	}
 	count := 0
 	if raw, ok := lookupEnviron(out, "GIT_CONFIG_COUNT"); ok && raw != "" {
+		var err error
 		if count, err = strconv.Atoi(raw); err != nil || count < 0 {
 			return nil, fmt.Errorf("GIT_CONFIG_COUNT %q: not a count", raw)
 		}
 	}
-	return append(out,
-		fmt.Sprintf("GIT_CONFIG_KEY_%d=push.pushOption", count),
-		fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", count, option),
-		fmt.Sprintf("GIT_CONFIG_COUNT=%d", count+1),
-	), nil
+	for i, option := range options {
+		out = append(out, fmt.Sprintf("GIT_CONFIG_KEY_%d=push.pushOption", count+i), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", count+i, option))
+	}
+	return append(out, fmt.Sprintf("GIT_CONFIG_COUNT=%d", count+len(options))), nil
+}
+
+// storeHTTPSLinks re-snapshots j's source with the files that wire its
+// linked checkouts (sync.links), stores each linked checkout on the runner,
+// and returns the gavel.link push options that check them out beside it.
+func storeHTTPSLinks(ctx context.Context, name string, cfg verify.RemoteRunner, runnerURL *url.URL, j *job.Job, opts RunJobOptions) ([]string, error) {
+	links, err := discoverLinks(name, cfg, opts.GitRoot)
+	if err != nil || links.Empty() && len(links.Include) == 0 && len(links.Rewrite) == 0 {
+		return nil, err
+	}
+	snapshot, err := remote.SnapshotCommit(ctx, remote.SnapshotOptions{GitRoot: opts.GitRoot, Include: links.Include, Rewrite: links.Rewrite})
+	if err != nil {
+		return nil, fmt.Errorf("runner %s: %w", name, err)
+	}
+	j.SHA, j.Base, j.NodeLinks = snapshot.SHA, &snapshot.Base, links.Node
+	checkouts, err := snapshotLinks(ctx, name, links.Repos)
+	if err != nil {
+		return nil, err
+	}
+	planGitPushes(ctx, "", checkouts)
+	options := make([]string, 0, len(checkouts))
+	for _, c := range checkouts {
+		if err := storeHTTPSLink(ctx, *runnerURL, c, opts); err != nil {
+			return nil, fmt.Errorf("runner %s: linked checkout %s: %w", name, c.link.Path, err)
+		}
+		options = append(options, remote.PushOptionLink+"="+c.link.String())
+	}
+	return options, nil
+}
+
+// storeHTTPSLink pushes a linked checkout's snapshot to its repository on
+// the https runner, the runner URL with its path set to the repository, at
+// an offload ref the run push's gavel.link resolves.
+func storeHTTPSLink(ctx context.Context, target url.URL, c linkedCheckout, opts RunJobOptions) error {
+	ref, err := newOffloadRef(c.snapshot.SHA)
+	if err != nil {
+		return err
+	}
+	target.Path = "/" + c.link.Repo
+	cmd := exec.CommandContext(ctx, "git", "push", "--progress", "--no-verify", "-o", remote.PushOptionStore+"=true",
+		"--", target.String(), c.snapshot.SHA+":"+ref)
+	cmd.Dir, cmd.Env = c.root, append(os.Environ(), "LC_ALL=C")
+	if err := runGitPush(ctx, c.link.Repo, opts.gitOutput(), func(out io.Writer) error {
+		cmd.Stdout, cmd.Stderr = out, out
+		return cmd.Run()
+	}); err != nil {
+		return fmt.Errorf("git push %s to %s: %w", c.snapshot.SHA, target.String(), err)
+	}
+	return nil
 }
 
 // lookupEnviron is the last value of name in environ, as exec uses it.

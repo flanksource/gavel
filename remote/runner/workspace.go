@@ -170,6 +170,13 @@ type WorkspaceRequest struct {
 	Ref string
 	// Base is the snapshot's committed base, retained on the runner.
 	Base job.SourceBase
+	// Links are the linked checkouts a job workspace checks out beside its
+	// src, already pushed.
+	Links []LinkedSnapshot
+	// Alias is the main checkout's directory name, linked to src beside the
+	// Links so their own ../<Alias> refs resolve; a container runner's job
+	// workspace with Links needs it (an ssh runner's server names its own).
+	Alias string
 }
 
 // WorkspaceInfo is one stable workspace on a runner, as an ssh runner's
