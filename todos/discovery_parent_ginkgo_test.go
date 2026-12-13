@@ -20,6 +20,9 @@ var _ = Describe("DiscoveryFilters parent selection", func() {
 			Expect(filters.Matches(todo)).To(Equal(want))
 		},
 		Entry("no parent filter keeps a child", DiscoveryFilters{}, child, true),
+		Entry("public partition excludes private issues", DiscoveryFilters{Visibility: "public"}, &types.TODO{Visibility: "private"}, false),
+		Entry("private partition requires its creator", DiscoveryFilters{Visibility: "private", CreatedBy: parentID}, &types.TODO{Visibility: "private", CreatedBy: otherParentID}, false),
+		Entry("private partition includes its creator", DiscoveryFilters{Visibility: "private", CreatedBy: parentID}, &types.TODO{Visibility: "private", CreatedBy: parentID}, true),
 		Entry("TopLevelOnly keeps a top-level todo", DiscoveryFilters{TopLevelOnly: true}, topLevel, true),
 		Entry("TopLevelOnly drops a child", DiscoveryFilters{TopLevelOnly: true}, child, false),
 		Entry("ParentID keeps that parent's child", DiscoveryFilters{ParentID: parentID}, child, true),
@@ -32,6 +35,8 @@ var _ = Describe("DiscoveryFilters parent selection", func() {
 			Expect(filters.IsEmpty()).To(Equal(want))
 		},
 		Entry("no filters", DiscoveryFilters{}, true),
+		Entry("visibility", DiscoveryFilters{Visibility: "public"}, false),
+		Entry("creator", DiscoveryFilters{CreatedBy: parentID}, false),
 		Entry("TopLevelOnly", DiscoveryFilters{TopLevelOnly: true}, false),
 		Entry("ParentID", DiscoveryFilters{ParentID: parentID}, false),
 	)

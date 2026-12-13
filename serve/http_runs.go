@@ -22,7 +22,6 @@ import (
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/snapshots"
 	testui "github.com/flanksource/gavel/testrunner/ui"
-	"github.com/flanksource/gavel/testrunner/ui/queryapp"
 )
 
 const (
@@ -182,9 +181,6 @@ func (s *httpRunServer) replay(id, dir, saved string) (*testui.Server, error) {
 	if trace != nil {
 		if trace.WorkDir != dir {
 			return nil, fmt.Errorf("trace storage is outside the push run")
-		}
-		if err := queryapp.Serve(srv); err != nil {
-			return nil, err
 		}
 		if err := srv.ReopenTraces(*trace); err != nil {
 			return nil, err

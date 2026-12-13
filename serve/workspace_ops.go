@@ -32,6 +32,16 @@ type workspaceSync struct {
 	Repo, Name, Ref string
 	// Base, when set, is the snapshot's committed base, retained as an offload base.
 	Base *job.SourceBase
+	// Links are checked out beside src (checkoutLinks).
+	Links []job.Link
+}
+
+// workspaceJob checks the offload ref Ref out into a new job of Repo, with
+// Base and Links as workspaceSync has them.
+type workspaceJob struct {
+	Repo, Ref string
+	Base      *job.SourceBase
+	Links     []job.Link
 }
 
 // checkedWorkspace validates a stable workspace's repository and name,
@@ -98,6 +108,9 @@ func (w workspaces) sync(ctx context.Context, req workspaceSync) (string, error)
 	if err != nil {
 		return "", err
 	}
+	if err := w.checkoutLinks(ctx, repo, dir, req.Links); err != nil {
+		return "", err
+	}
 	return src, markWorkspace(dir, repo, time.Now())
 }
 
@@ -123,13 +136,15 @@ func (w workspaces) lockForSync(dir string) (release func(), err error) {
 	}, nil
 }
 
-// job adds a new job worktree of repo at ref's commit and returns its id and
-// src directory.
-func (w workspaces) job(ctx context.Context, repo, ref string, base *job.SourceBase) (id, src string, err error) {
-	if repo, err = checkedRepo(repo); err != nil {
+// job adds a new job worktree of req.Repo at req.Ref's commit, with its
+// links beside it, and returns its id and src directory. A job that fails to
+// check out is removed.
+func (w workspaces) job(ctx context.Context, req workspaceJob) (id, src string, err error) {
+	repo, err := checkedRepo(req.Repo)
+	if err != nil {
 		return "", "", err
 	}
-	if err := checkedOffloadRef(ref); err != nil {
+	if err := checkedOffloadRef(req.Ref); err != nil {
 		return "", "", err
 	}
 	id = newJobID()
@@ -138,12 +153,15 @@ func (w workspaces) job(ctx context.Context, repo, ref string, base *job.SourceB
 		return "", "", err
 	}
 	src = filepath.Join(dir, "src")
-	err = w.withOffloadRef(ctx, repo, ref, base, func(bare, sha string) error {
+	err = w.withOffloadRef(ctx, repo, req.Ref, req.Base, func(bare, sha string) error {
 		_, err := offloadRepoGit(ctx, bare, "worktree", "add", "--detach", src, sha)
 		return err
 	})
+	if err == nil {
+		err = w.checkoutLinks(ctx, repo, dir, req.Links)
+	}
 	if err != nil {
-		return "", "", errors.Join(err, safefs.SafeRemove(dir, safefs.RemoveContext{AllowedRoot: filepath.Dir(dir)}))
+		return "", "", errors.Join(err, w.removeWorkspace(ctx, repo, dir, true))
 	}
 	return id, src, nil
 }
@@ -243,9 +261,14 @@ func workspaceInfo(dir string) (WorkspaceInfo, error) {
 }
 
 // removeWorkspace removes dir, a workspace or job of repo whose lock the
-// caller holds, with its worktree. salvage removes the directory even when
-// git cannot remove a broken worktree; GC prunes it afterwards.
+// caller holds, with its worktree and its links' worktrees, pruning the
+// links' repositories after. salvage removes the directory even when git
+// cannot remove a broken worktree; GC prunes it afterwards.
 func (w workspaces) removeWorkspace(ctx context.Context, repo, dir string, salvage bool) error {
+	linked, err := linkedRepos(dir)
+	if err != nil {
+		return err
+	}
 	if src := filepath.Join(dir, "src"); isWorktree(src) {
 		err := removeWorktree(ctx, w.bareRepo(repo), src)
 		if err != nil && !salvage {
@@ -255,5 +278,8 @@ func (w workspaces) removeWorkspace(ctx context.Context, repo, dir string, salva
 			logger.Warnf("workspace %s: %v; removing its directory instead", dir, err)
 		}
 	}
-	return safefs.SafeRemove(dir, safefs.RemoveContext{AllowedRoot: filepath.Dir(dir)})
+	if err := safefs.SafeRemove(dir, safefs.RemoveContext{AllowedRoot: filepath.Dir(dir)}); err != nil {
+		return err
+	}
+	return w.pruneLinkedRepos(ctx, linked)
 }

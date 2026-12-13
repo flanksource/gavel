@@ -307,7 +307,7 @@ var _ = Describe("workspace GC", func() {
 		newJob := func(id string) string {
 			ref := "refs/gavel/offload/" + id
 			gitIn(client, "push", "--quiet", bare, "HEAD:"+ref)
-			_, src, err := w.job(ctx, repo, ref, nil)
+			_, src, err := w.job(ctx, workspaceJob{Repo: repo, Ref: ref})
 			Expect(err).NotTo(HaveOccurred())
 			return src
 		}

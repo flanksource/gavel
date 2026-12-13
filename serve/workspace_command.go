@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/flanksource/gavel/remote/job"
@@ -15,17 +16,20 @@ import (
 // manages its workspaces with, through gavel-exec, in the work root:
 //
 //	gavel __workspace open <repo> <name>                                  prints the workspace's src
-//	gavel __workspace sync <repo> <name> <ref> [--base <sha> [--main <sha>]]  prints the workspace's src
-//	gavel __workspace job <repo> <ref> [--base <sha> [--main <sha>]]      prints <job-id>\t<src>
+//	gavel __workspace sync <repo> <name> <ref> [--base <sha> [--main <sha>]] [--link <link>]...  prints the workspace's src
+//	gavel __workspace job <repo> <ref> [--base <sha> [--main <sha>]] [--link <link>]...      prints <job-id>\t<src>
 //	gavel __workspace release <repo> <job-id>
 //	gavel __workspace list [<repo>]                                       prints one WorkspaceInfo JSON per line
 //	gavel __workspace rm <repo> <name>
 //
+// A <link> is job.Link's "<path>=<repo>@<sha>": the stored snapshot sha of
+// repo, checked out at <path> relative to src (checkoutLinks).
+//
 // The server's directories come from RepoDirEnv and WorkRootEnv.
 const WorkspaceCommand = "__workspace"
 
-const workspaceUsage = "usage: gavel " + WorkspaceCommand + " open <repo> <name> | sync <repo> <name> <ref> [--base <sha> [--main <sha>]] | " +
-	"job <repo> <ref> [--base <sha> [--main <sha>]] | release <repo> <job-id> | list [<repo>] | rm <repo> <name>"
+const workspaceUsage = "usage: gavel " + WorkspaceCommand + " open <repo> <name> | sync <repo> <name> <ref> [--base <sha> [--main <sha>]] [--link <path>=<repo>@<sha>]... | " +
+	"job <repo> <ref> [--base <sha> [--main <sha>]] [--link <path>=<repo>@<sha>]... | release <repo> <job-id> | list [<repo>] | rm <repo> <name>"
 
 // RunWorkspaceCommand is WorkspaceCommand: args follow it.
 func RunWorkspaceCommand(ctx context.Context, args []string, stdout io.Writer) error {
@@ -33,57 +37,83 @@ func RunWorkspaceCommand(ctx context.Context, args []string, stdout io.Writer) e
 	if err != nil {
 		return err
 	}
-	verb, positional, base, err := parseWorkspaceArgs(args)
+	a, err := parseWorkspaceArgs(args)
 	if err != nil {
 		return err
 	}
-	n := len(positional)
+	p, n, plain := a.positional, len(a.positional), a.base == nil && len(a.links) == 0
 	switch {
-	case verb == "open" && n == 2 && base == nil:
-		src, err := w.open(positional[0], positional[1])
+	case a.verb == "open" && n == 2 && plain:
+		src, err := w.open(p[0], p[1])
 		return printWorkspaceLine(stdout, src, err)
-	case verb == "sync" && n == 3:
-		src, err := w.sync(ctx, workspaceSync{Repo: positional[0], Name: positional[1], Ref: positional[2], Base: base})
+	case a.verb == "sync" && n == 3:
+		src, err := w.sync(ctx, workspaceSync{Repo: p[0], Name: p[1], Ref: p[2], Base: a.base, Links: a.links})
 		return printWorkspaceLine(stdout, src, err)
-	case verb == "job" && n == 2:
-		id, src, err := w.job(ctx, positional[0], positional[1], base)
+	case a.verb == "job" && n == 2:
+		id, src, err := w.job(ctx, workspaceJob{Repo: p[0], Ref: p[1], Base: a.base, Links: a.links})
 		return printWorkspaceLine(stdout, id+"\t"+src, err)
-	case verb == "release" && n == 2 && base == nil:
-		return w.release(ctx, positional[0], positional[1])
-	case verb == "list" && n <= 1 && base == nil:
-		return w.printList(stdout, strings.Join(positional, ""))
-	case verb == "rm" && n == 2 && base == nil:
-		return w.remove(ctx, positional[0], positional[1])
+	case a.verb == "release" && n == 2 && plain:
+		return w.release(ctx, p[0], p[1])
+	case a.verb == "list" && n <= 1 && plain:
+		return w.printList(stdout, strings.Join(p, ""))
+	case a.verb == "rm" && n == 2 && plain:
+		return w.remove(ctx, p[0], p[1])
 	}
 	return fmt.Errorf("%s (got %q)", workspaceUsage, args)
 }
 
-// parseWorkspaceArgs splits args into the verb, its positional arguments
-// and the snapshot base --base and --main name.
-func parseWorkspaceArgs(args []string) (verb string, positional []string, base *job.SourceBase, err error) {
+// workspaceArgs are a WorkspaceCommand's verb, its positional arguments, the
+// snapshot base --base and --main name and the repeated --link values.
+type workspaceArgs struct {
+	verb       string
+	positional []string
+	base       *job.SourceBase
+	links      []job.Link
+}
+
+func parseWorkspaceArgs(args []string) (workspaceArgs, error) {
 	if len(args) == 0 {
-		return "", nil, nil, errors.New(workspaceUsage)
+		return workspaceArgs{}, errors.New(workspaceUsage)
 	}
+	a := workspaceArgs{verb: args[0]}
 	var sb job.SourceBase
 	flags := map[string]*string{"--base": &sb.SHA, "--main": &sb.Main}
 	for i := 1; i < len(args); i++ {
 		value, isFlag := flags[args[i]]
+		isLink := args[i] == "--link"
 		switch {
+		case isLink && i+1 < len(args):
+			if err := a.addLink(args[i+1]); err != nil {
+				return workspaceArgs{}, err
+			}
+			i++
 		case isFlag && i+1 < len(args):
 			*value, i = args[i+1], i+1
-		case isFlag || strings.HasPrefix(args[i], "-"):
-			return "", nil, nil, fmt.Errorf("gavel %s: flag %q needs a value or is unknown (want --base, --main)", WorkspaceCommand, args[i])
+		case isFlag || isLink || strings.HasPrefix(args[i], "-"):
+			return workspaceArgs{}, fmt.Errorf("gavel %s: flag %q needs a value or is unknown (want --base, --main, --link)", WorkspaceCommand, args[i])
 		default:
-			positional = append(positional, args[i])
+			a.positional = append(a.positional, args[i])
 		}
 	}
 	if sb.Main != "" && sb.SHA == "" {
-		return "", nil, nil, fmt.Errorf("gavel %s: --main needs --base", WorkspaceCommand)
+		return workspaceArgs{}, fmt.Errorf("gavel %s: --main needs --base", WorkspaceCommand)
 	}
 	if sb.SHA != "" {
-		base = &sb
+		a.base = &sb
 	}
-	return args[0], positional, base, nil
+	return a, nil
+}
+
+func (a *workspaceArgs) addLink(value string) error {
+	l, err := job.ParseLink(value)
+	if err != nil {
+		return fmt.Errorf("gavel %s --link: %w", WorkspaceCommand, err)
+	}
+	if slices.ContainsFunc(a.links, func(have job.Link) bool { return have.Path == l.Path }) {
+		return fmt.Errorf("gavel %s --link links %s more than once", WorkspaceCommand, l.Path)
+	}
+	a.links = append(a.links, l)
+	return nil
 }
 
 func printWorkspaceLine(stdout io.Writer, line string, err error) error {

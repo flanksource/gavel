@@ -96,12 +96,16 @@ func proxyLocationFor(dir string) (proxyLocation, error) {
 	return proxyLocation{repo: repo, kind: kind, id: id, root: strings.Join(parts[:7], "/")}, nil
 }
 
+// proxyLinksVersion is the gavel-proxy workspace protocol that reads Links.
+const proxyLinksVersion = 2
+
 func proxyWorkspaceRequest(args []string) (proxyRequest, error) {
-	verb, pos, base, err := parseWorkspaceArgs(args)
+	a, err := parseWorkspaceArgs(args)
 	if err != nil {
 		return proxyRequest{}, err
 	}
-	req := proxyRequest{Op: verb, Base: base}
+	verb, pos, base := a.verb, a.positional, a.base
+	req := proxyRequest{Op: verb, Base: base, Links: a.links}
 	n := len(pos)
 	switch {
 	case verb == "list" && n <= 1 && base == nil:
@@ -131,6 +135,13 @@ func proxyWorkspaceRequest(args []string) (proxyRequest, error) {
 		if err := checkedOffloadRef(req.Ref); err != nil {
 			return proxyRequest{}, err
 		}
+	} else if len(req.Links) > 0 {
+		return proxyRequest{}, fmt.Errorf("gavel %s %s takes no --link", WorkspaceCommand, verb)
+	}
+	if len(req.Links) > 0 {
+		// A broker older than linked checkouts refuses the version rather
+		// than dropping Links.
+		req.Version = proxyLinksVersion
 	}
 	req.Repo, err = checkedProxyRepo(pos[0])
 	return req, err

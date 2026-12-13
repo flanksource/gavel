@@ -415,11 +415,17 @@ type GitConfig struct {
 	InitConfig PromptSpec `yaml:"initConfig,omitempty" json:"initConfig,omitempty"`
 }
 
+type VerificationFixture struct {
+	Inline string `yaml:"inline,omitempty" json:"inline,omitempty"`
+	Ref    string `yaml:"ref,omitempty" json:"ref,omitempty"`
+}
+
 // PRConfig configures `gavel pr`.
 type PRConfig struct {
-	Lifecycle LifecycleConfig       `yaml:"lifecycle,omitempty" json:"lifecycle,omitempty"`
-	Steps     map[string]PromptSpec `yaml:"steps,omitempty" json:"steps,omitempty"`
-	Review    PromptSpec            `yaml:"review,omitempty" json:"review,omitempty"`
+	Verification []VerificationFixture `yaml:"verification,omitempty" json:"verification,omitempty" merge:"append"`
+	Lifecycle    LifecycleConfig       `yaml:"lifecycle,omitempty" json:"lifecycle,omitempty"`
+	Steps        map[string]PromptSpec `yaml:"steps,omitempty" json:"steps,omitempty"`
+	Review       PromptSpec            `yaml:"review,omitempty" json:"review,omitempty"`
 	// Content is the AI spec for generating the PR title, body, and branch name.
 	Content PromptSpec `yaml:"content,omitempty" json:"content,omitempty"`
 	// Fix is the AI spec driving `gavel pr status --ai-fix`. Its

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -54,10 +55,11 @@ var _ = Describe("Azure commit push validation", func() {
 		Expect(string(head)).To(Equal("root\n"))
 	})
 
-	It("enables auto-complete on the newly created PR in the selected Azure remote", func(ctx SpecContext) {
+	DescribeTable("checks fixtures before enabling auto-complete in the selected Azure remote", func(ctx SpecContext, blocked bool) {
 		const repoPath = "/acme/product/_apis/git/repositories/"
 		const actor = "342bacfe-06de-43fc-83a4-b9732983482c"
 		var requests []string
+		var head string
 		mockAzurePush(func(w http.ResponseWriter, r *http.Request) {
 			request := r.Method + " " + r.URL.Path
 			requests = append(requests, request)
@@ -68,6 +70,18 @@ var _ = Describe("Azure commit push validation", func() {
 				fmt.Fprint(w, `{"value":[]}`)
 			case "POST " + repoPath + "repo-id/pullrequests":
 				fmt.Fprint(w, `{"pullRequestId":27,"status":"active"}`)
+			case "GET " + repoPath + "repo-id/pullrequests/27":
+				fmt.Fprintf(w, `{"pullRequestId":27,"status":"active","lastMergeSourceCommit":{"commitId":%q}}`, head)
+			case "GET " + repoPath + "repo-id/pullrequests/27/threads":
+				fmt.Fprint(w, `{"value":[]}`)
+			case "GET " + repoPath + "repo-id/pullrequests/27/workitems":
+				fmt.Fprint(w, `{"value":[{"id":"17"}]}`)
+			case "GET /acme/product/_apis/wit/workitems/17":
+				description := "ordinary description"
+				if blocked {
+					description = "## Verification\n\n```bash\nexit 1\n```"
+				}
+				fmt.Fprintf(w, `{"id":17,"fields":{"System.Description":%q}}`, description)
 			case "GET /acme/_apis/connectionData":
 				fmt.Fprintf(w, `{"authenticatedUser":{"id":%q}}`, actor)
 			case "PATCH " + repoPath + "repo-id/pullrequests/27":
@@ -90,6 +104,9 @@ var _ = Describe("Azure commit push validation", func() {
 		runGit(repo, "update-ref", "refs/remotes/zim/main", "HEAD")
 		runGit(repo, "checkout", "-b", "feature")
 		runGit(repo, "commit", "--allow-empty", "-m", "feat: change")
+		sha, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+		Expect(err).NotTo(HaveOccurred())
+		head = strings.TrimSpace(string(sha))
 		opts := Options{WorkDir: repo, Push: true, Target: "zim/main:feature", AutoMerge: true, MergeType: "squash"}
 		Expect(opts.resolveTarget()).To(Succeed())
 		deps, err := providerPushDeps(ctx, opts)
@@ -99,10 +116,18 @@ var _ = Describe("Azure commit push validation", func() {
 		deps.generatePRPrompt = func(context.Context, PRContentInput) (PRContent, error) {
 			return PRContent{Title: "feat: change"}, nil
 		}
-		Expect(pushWithDeps(ctx, opts, &Result{}, deps)).To(Succeed())
+		err = pushWithDeps(ctx, opts, &Result{}, deps)
+		if blocked {
+			Expect(err).To(MatchError(ContainSubstring("SHA256")))
+			Expect(requests).NotTo(ContainElement("PATCH " + repoPath + "repo-id/pullrequests/27"))
+			return
+		}
+		Expect(err).NotTo(HaveOccurred())
 		Expect(requests).To(Equal([]string{
 			"GET " + repoPath + "service", "GET " + repoPath + "repo-id/pullrequests", "POST " + repoPath + "repo-id/pullrequests",
+			"GET " + repoPath + "repo-id/pullrequests/27", "GET " + repoPath + "repo-id/pullrequests/27/threads",
+			"GET " + repoPath + "repo-id/pullrequests/27/workitems", "GET /acme/product/_apis/wit/workitems/17",
 			"GET /acme/_apis/connectionData", "PATCH " + repoPath + "repo-id/pullrequests/27",
 		}))
-	})
+	}, Entry("no fixture", false), Entry("linked work item requires approval", true))
 })

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,7 +27,7 @@ func runHTTPSOffload(ctx context.Context, req HookRequest, updates []RefUpdate, 
 	if !httpRunID.MatchString(id) || !isZeroOID(update.Old) || isZeroOID(update.New) {
 		return reject(req.Out, errors.New("HTTPS offload requires a new private run ref"))
 	}
-	j, env, err := decodeHTTPSJob(ctx, req, update, id, options)
+	j, env, links, err := decodeHTTPSJob(ctx, req, update, id, options)
 	if err != nil {
 		return reject(req.Out, err)
 	}
@@ -46,6 +47,11 @@ func runHTTPSOffload(ctx context.Context, req HookRequest, updates []RefUpdate, 
 	if err := checkoutPush(req.GitDir, dir, j.SHA, req.Env); err != nil {
 		return 0, err
 	}
+	releaseLinks, err := checkoutPushLinks(ctx, req, root, links)
+	if err != nil {
+		return reject(req.Out, err)
+	}
+	defer releaseLinks()
 	var failed string
 	if len(j.Failed) != 0 {
 		failed = filepath.Join(root, "failed.json")
@@ -63,7 +69,7 @@ func runHTTPSOffload(ctx context.Context, req HookRequest, updates []RefUpdate, 
 	})
 }
 
-func decodeHTTPSJob(ctx context.Context, req HookRequest, update RefUpdate, id string, options []string) (job.Job, []string, error) {
+func decodeHTTPSJob(ctx context.Context, req HookRequest, update RefUpdate, id string, options []string) (job.Job, []string, []job.Link, error) {
 	var j job.Job
 	git := func(args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir", req.GitDir}, args...)...)
@@ -74,33 +80,51 @@ func decodeHTTPSJob(ctx context.Context, req HookRequest, update RefUpdate, id s
 	size, err := git("cat-file", "-s", obj)
 	n, sizeErr := strconv.Atoi(strings.TrimSpace(string(size)))
 	if err != nil || sizeErr != nil || n <= 0 || n > remote.MaxHTTPSJobSize {
-		return j, nil, errors.New("missing or oversized HTTPS job metadata")
+		return j, nil, nil, errors.New("missing or oversized HTTPS job metadata")
 	}
 	data, err := git("cat-file", "blob", obj)
 	if err != nil || json.Unmarshal(data, &j) != nil {
-		return j, nil, errors.New("invalid HTTPS job metadata")
+		return j, nil, nil, errors.New("invalid HTTPS job metadata")
 	}
 	parents, err := git("show", "-s", "--format=%P", update.New)
 	if err != nil || strings.TrimSpace(string(parents)) != j.SHA || j.Ref != remote.OffloadRefPrefix+id || j.Protocol != job.ProtocolVersion {
-		return j, nil, errors.New("HTTPS job source, ref or protocol does not match its push")
+		return j, nil, nil, errors.New("HTTPS job source, ref or protocol does not match its push")
 	}
 	if len(j.Env) > 0 {
-		return j, nil, errors.New("HTTPS job metadata carries env values; they travel only in the push option")
+		return j, nil, nil, errors.New("HTTPS job metadata carries env values; they travel only in the push option")
 	}
 	if err := remote.ValidatePushedJob(j); err != nil {
-		return j, nil, err
+		return j, nil, nil, err
 	}
-	var encoded string
-	for _, opt := range options {
-		if value, ok := strings.CutPrefix(opt, remote.EnvPushOption); ok && encoded == "" {
-			encoded = value
-		} else {
-			return j, nil, errors.New("unexpected HTTPS offload push option")
-		}
-	}
-	if encoded == "" && len(j.EnvNames) == 0 {
-		return j, nil, nil
+	encoded, links, err := httpsOffloadOptions(options)
+	if err != nil || encoded == "" && len(j.EnvNames) == 0 {
+		return j, nil, links, err
 	}
 	env, err := remote.DecodeEnv([]byte(encoded), j.EnvNames)
-	return j, env, err
+	return j, env, links, err
+}
+
+// httpsOffloadOptions reads an HTTPS offload push's options: at most one
+// encoded environment and any number of links, each path once.
+func httpsOffloadOptions(options []string) (encodedEnv string, links []job.Link, err error) {
+	var sawEnv bool
+	for _, opt := range options {
+		if value, ok := strings.CutPrefix(opt, remote.EnvPushOption); ok && !sawEnv {
+			encodedEnv, sawEnv = value, true
+			continue
+		}
+		value, ok := strings.CutPrefix(opt, remote.PushOptionLink+"=")
+		if !ok {
+			return "", nil, fmt.Errorf("unexpected HTTPS offload push option %q", strings.SplitN(opt, "=", 2)[0])
+		}
+		link, err := job.ParseLink(value)
+		if err != nil {
+			return "", nil, fmt.Errorf("push option %s: %w", remote.PushOptionLink, err)
+		}
+		if slices.ContainsFunc(links, func(l job.Link) bool { return l.Path == link.Path }) {
+			return "", nil, fmt.Errorf("push option %s links %s more than once", remote.PushOptionLink, link.Path)
+		}
+		links = append(links, link)
+	}
+	return encodedEnv, links, nil
 }

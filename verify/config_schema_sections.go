@@ -166,12 +166,18 @@ func commitSchema() map[string]any {
 }
 
 func prSchema() map[string]any {
+	fixture := object("One verification fixture, inline or from a file.", map[string]any{
+		"inline": stringProp("Markdown fixture or YAML kind: Fixture document."),
+		"ref":    stringProp("Fixture file relative to the repository root."),
+	})
+	fixture["oneOf"] = []any{map[string]any{"required": []string{"inline"}}, map[string]any{"required": []string{"ref"}}}
 	return object(
 		"Settings for `gavel pr`.",
 		map[string]any{
-			"lifecycle": lifecycleSchema(),
-			"steps":     mapObject("Captain spec overrides for named PR lifecycle steps.", promptSpecSchema("", "Spec overrides for this PR lifecycle step.")),
-			"review":    promptSpecSchema("pr.review", "Read-only review of a PR creation or update."),
+			"verification": arrayOf("Run before enabling pull request auto-merge. All fixtures must pass.", fixture),
+			"lifecycle":    lifecycleSchema(),
+			"steps":        mapObject("Captain spec overrides for named PR lifecycle steps.", promptSpecSchema("", "Spec overrides for this PR lifecycle step.")),
+			"review":       promptSpecSchema("pr.review", "Read-only review of a PR creation or update."),
 			"content": promptSpecSchema(prompts.PRContent,
 				"AI spec for generating the PR title, body, and branch name."),
 			"fix": promptSpecSchema(prompts.PRFix,

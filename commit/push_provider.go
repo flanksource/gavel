@@ -7,6 +7,7 @@ import (
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/pr/provider"
+	"github.com/flanksource/gavel/pr/verification"
 )
 
 func validatePushProvider(ctx context.Context, opts Options) error {
@@ -28,6 +29,9 @@ func providerPushDeps(ctx context.Context, opts Options) (pushDeps, error) {
 	client, err := provider.Resolve(provider.Options{WorkDir: opts.WorkDir, Repo: opts.target.repo})
 	if err != nil {
 		return deps, err
+	}
+	deps.enableAutoMerge = func(_ github.Options, pr *model.CreatePRResult, method string) error {
+		return client.MergePR(ctx, pr.Number, model.MergeInput{Auto: true, Method: method})
 	}
 	azure, ok := client.(*azuredevops.Client)
 	if !ok {
@@ -52,6 +56,13 @@ func providerPushDeps(ctx context.Context, opts Options) (pushDeps, error) {
 		return client.CreatePR(ctx, in)
 	}
 	deps.enableAutoMerge = func(_ github.Options, pr *model.CreatePRResult, method string) error {
+		info, issues, err := azure.VerificationSources(ctx, pr.Number)
+		if err != nil {
+			return err
+		}
+		if err := verification.Check(ctx, verification.Input{Dir: opts.WorkDir, PR: info, Issues: issues}); err != nil {
+			return err
+		}
 		return azure.EnableAutoMerge(ctx, pr.Number, method)
 	}
 	return deps, nil

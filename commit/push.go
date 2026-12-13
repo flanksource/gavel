@@ -73,18 +73,6 @@ func defaultPushDeps(ctx context.Context, opts Options) pushDeps {
 		confirmProtectedRef: func(branch string) bool {
 			return confirmProtectedBranchPush(ctx, branch)
 		},
-		enableAutoMerge: func(opts github.Options, pr *model.CreatePRResult, method string) error {
-			nodeID := pr.NodeID
-			if nodeID == "" {
-				// An existing PR comes from search results, which carry no node ID.
-				info, err := github.FetchPR(opts, pr.Number)
-				if err != nil {
-					return fmt.Errorf("resolve node ID of PR #%d: %w", pr.Number, err)
-				}
-				nodeID = info.NodeID
-			}
-			return github.EnableAutoMerge(opts, github.MergeOptions{NodeID: nodeID, Method: method})
-		},
 	}
 }
 
