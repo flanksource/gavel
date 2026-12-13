@@ -162,7 +162,9 @@ already pushed but has no PR yet.
 Use --target [remote/]base[:topic] with --push to choose the merge base, remote (default origin), and optionally the remote topic branch name. For example, --target zim/main:feat/new-topic pushes HEAD to feat/new-topic on zim and opens a PR against main in that remote's repository. Without a topic override, the current branch is used (generated on protected branches or the selected base). An explicit target seeds the PR from every commit ahead of the selected base. Only existing PRs matching the selected base and explicit topic are reused.
 
 Add --auto-merge to enable GitHub auto-merge or Azure DevOps auto-complete on a
-PR that -p opens or pushes to. The provider merges it once required checks and
+PR that -p opens or pushes to. Gavel runs pr.verification fixtures and fixtures
+from the PR, linked issues and TODOs before requesting auto-merge. Review remote
+fixture digests before setting GAVEL_TRUSTED_FIXTURES. The provider merges it once required checks and
 approvals pass. --merge-type sets the method (rebase|squash|merge, default
 rebase). If the provider rejects the request, gavel exits non-zero with the PR
 number.

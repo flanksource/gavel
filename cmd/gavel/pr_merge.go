@@ -37,7 +37,9 @@ The PR is fetched first so a merged or closed PR fails before any mutation is
 sent. --head-sha pins the merge to the head you verified: GitHub refuses it if
 the branch moved since. Use --head-sha HEAD for the local checkout's revision.
 
---auto enables auto-merge so the PR lands once its required checks and reviews
+--auto runs verification fixtures from pr.verification, the PR, linked issues
+and TODOs before enabling auto-merge. Review remote fixture digests before
+setting GAVEL_TRUSTED_FIXTURES. The PR lands once its required checks and reviews
 pass. On a PR that already has auto-merge it updates the merge method.
 
 When GitHub cannot rebase the branch (it holds merge commits, or a commit

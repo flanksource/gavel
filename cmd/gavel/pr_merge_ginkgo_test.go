@@ -1,12 +1,14 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 
 	"github.com/flanksource/gavel/github"
@@ -20,7 +22,10 @@ import (
 // name and variables in arrival order, so specs can assert both what was sent
 // and — for states that must stop early — that nothing was.
 type prMutationStub struct {
-	server *httptest.Server
+	head        string
+	issueBody   string
+	commentBody string
+	server      *httptest.Server
 	// failures maps a mutation name to the GraphQL error message it returns.
 	failures  map[string]string
 	mutations []string
@@ -30,7 +35,7 @@ type prMutationStub struct {
 var prStubMutations = []string{"mergePullRequest", "enablePullRequestAutoMerge", "reopenPullRequest", "addComment"}
 
 func newPRMutationStub(prState string) *prMutationStub {
-	stub := &prMutationStub{failures: map[string]string{}, variables: map[string]map[string]any{}}
+	stub := &prMutationStub{head: "abc123", failures: map[string]string{}, variables: map[string]map[string]any{}}
 	stub.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var payload struct {
@@ -52,10 +57,15 @@ func newPRMutationStub(prState string) *prMutationStub {
 			_, _ = fmt.Fprintf(w, `{"data":{%q:{"pullRequest":{"number":7}}}}`, name)
 			return
 		}
+		if strings.Contains(payload.Query, "closingIssuesReferences") {
+			_, _ = fmt.Fprintf(w, `{"data":{"node":{"closingIssuesReferences":{"nodes":[{"url":"https://github.com/acme/widgets/issues/2","body":%q}],"pageInfo":{"hasNextPage":false}}}}}`, stub.issueBody)
+			return
+		}
 		_, _ = fmt.Fprintf(w, `{"data":{"repository":{"pullRequest":{
+			"comments":{"nodes":[{"url":"https://github.com/acme/widgets/pull/7#issuecomment-1","body":%q}]},
 			"id":"PR_node_7","number":7,"title":"Add widget cache","state":%q,"isDraft":false,
-			"headRefOid":"abc123","url":"https://github.com/acme/widgets/pull/7","headRefName":"feat/cache","baseRefName":"main"
-		}}}}`, prState)
+			"headRefOid":%q,"url":"https://github.com/acme/widgets/pull/7","headRefName":"feat/cache","baseRefName":"main"
+		}}}}`, stub.commentBody, prState, stub.head)
 	}))
 	return stub
 }
@@ -86,6 +96,42 @@ var _ = Describe("gavel pr merge", func() {
 			Method: "squash", Status: prMergeStatusMerged,
 		}))
 	})
+
+	DescribeTable("refuses to enable auto-merge with unverified remote fixtures", func(issue bool) {
+		stub := usePRMutationStub("OPEN")
+		fixture := "## Verification\n\n```bash\nexit 1\n```"
+		if issue {
+			stub.issueBody = fixture
+		} else {
+			stub.commentBody = fixture
+		}
+		_, err := runPRMerge(PRMergeOptions{Repo: repo, Method: "rebase", Auto: true, Args: []string{"7"}})
+		Expect(err).To(MatchError(ContainSubstring("verification")))
+		Expect(stub.mutations).To(BeEmpty())
+	}, Entry("linked issue", true), Entry("PR comment", false))
+
+	DescribeTable("runs a reviewed fixture at the requested head before enabling auto-merge", func(exit int) {
+		previous := workingDir
+		workingDir = GinkgoT().TempDir()
+		DeferCleanup(func() { workingDir = previous })
+		Expect(exec.Command("git", "init", "-q", workingDir).Run()).To(Succeed())
+		Expect(exec.Command("git", "-C", workingDir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "initial").Run()).To(Succeed())
+		head, err := exec.Command("git", "-C", workingDir, "rev-parse", "HEAD").Output()
+		Expect(err).NotTo(HaveOccurred())
+		stub := usePRMutationStub("OPEN")
+		stub.head = strings.TrimSpace(string(head))
+		body := fmt.Sprintf("kind: Fixture\nsteps:\n  - kind: exec\n    script: exit %d", exit)
+		stub.commentBody = "```yaml\n" + body + "\n```"
+		GinkgoT().Setenv("GAVEL_TRUSTED_FIXTURES", fmt.Sprintf("%x", sha256.Sum256([]byte(body))))
+		_, err = runPRMerge(PRMergeOptions{Repo: repo, Method: "rebase", Auto: true, Args: []string{"7"}})
+		if exit != 0 {
+			Expect(err).To(MatchError(ContainSubstring("fixture did not pass")))
+			Expect(stub.mutations).To(BeEmpty())
+			return
+		}
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stub.variables["enablePullRequestAutoMerge"]["head"]).To(Equal(stub.head))
+	}, Entry("passing", 0), Entry("failing", 1))
 
 	It("enables auto-merge instead of merging with --auto", func() {
 		stub := usePRMutationStub("OPEN")

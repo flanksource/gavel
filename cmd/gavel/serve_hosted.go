@@ -262,6 +262,22 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 			return nil, err
 		}
 		if app != nil {
+			syncer := ui.NewDetailSyncer(srv, srv.DetailCache(), ghOpts)
+			syncer.SetSources(func(ctx context.Context) ([]ui.PRDetailSource, error) {
+				groups, err := store.ReposByInstallation(ctx, scope.OrgID)
+				if err != nil {
+					return nil, err
+				}
+				sources := make([]ui.PRDetailSource, 0, len(groups))
+				for _, group := range groups {
+					sources = append(sources, ui.PRDetailSource{Repos: group.Repos, Options: github.Options{
+						TokenSource: store.InstallationTokenSource(group.Installation), Cache: cache.ForOrg(scope.OrgID),
+					}})
+				}
+				return sources, nil
+			})
+			srv.SetDetailSyncer(syncer)
+			syncer.Start(ctx)
 			ui.NewPoller(srv, orgPRSearch(srv, store, cache, scope.OrgID), interval).Start(ctx)
 			go syncReposEvery(ctx, store, scope.OrgID, repoSyncInterval)
 		}
@@ -359,13 +375,7 @@ func orgPRSearch(srv *ui.Server, store installations.Store, cache *ghcache.Store
 		if err != nil {
 			return nil, nil, err
 		}
-		search := github.PRSearchOptions{State: "open", Since: since, Status: true, ShowAuthor: true}
-		if srv.ShowClosed() {
-			search.State = "all"
-			if since.IsZero() {
-				search.Since = time.Now().Add(-closedPRLookback)
-			}
-		}
+		search := dashboardDiscovery(github.PRSearchOptions{ShowAuthor: true}, since, srv.ShowClosed())
 		if !srv.IncludeBots() {
 			search.ExcludeAuthors = srv.KnownBots()
 		}

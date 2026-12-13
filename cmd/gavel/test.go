@@ -27,7 +27,6 @@ import (
 	"github.com/flanksource/gavel/testrunner"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
-	"github.com/flanksource/gavel/testrunner/ui/queryapp"
 	"github.com/flanksource/gavel/testrunner/uirexport"
 	"github.com/flanksource/gavel/testrunner/uirplan"
 	"github.com/flanksource/gavel/verify"
@@ -90,6 +89,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 	// still surfacing every byte the run produced. Defer-driven so even
 	// panics / early returns release the capture before Go's panic
 	// printer tries to write to the now-redirected os.Stderr.
+	prepareOutput := runnerStderr(opts.ResultFD)
 	clicky.StartCapturingOutput()
 	defer clicky.StopCapturingOutput()
 
@@ -285,6 +285,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 					Context:   rerunCtx,
 					OutputTee: output.StdoutWriter(),
 					Prepare:   opts.Prepare,
+					NodeLinks: opts.NodeLinks,
 				}, req)
 				if err != nil {
 					return err
@@ -298,7 +299,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 			rerunOpts.Context = rerunCtx
 			rerunOpts.OutputTee = output.StdoutWriter()
 			if rerunOpts.Prepare {
-				rerunOpts.Preparation = preparationSession()
+				rerunOpts.Preparation = preparationSession(prepareOutput)
 			}
 			result, err := testrunner.Run(rerunOpts)
 			tests, _ := result.([]parsers.Test)
@@ -332,14 +333,13 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 	}
 
 	if opts.Prepare {
-		opts.Preparation = preparationSession()
+		opts.Preparation = preparationSession(prepareOutput)
 	}
 
 	if !opts.SkipHooks && len(gavelCfg.Pre) > 0 {
 		if err := runPushHooksReportingUI(opts.WorkDir, gavelCfg.Pre, "pre"); err != nil {
 			if opts.UI {
-				// Flush final hook state to the UI before bailing.
-				publishHookSnapshotToUI()
+				uiServer.MarkDone()
 			}
 			return nil, err
 		}
@@ -561,6 +561,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 	}
 
 	if err != nil {
+		err = runTimeoutError(runCtx, opts.Timeout, err)
 		// Even on a runner-level failure (subprocess non-zero, timeout, …)
 		// we want the details + summary visible so the user sees what did
 		// complete. SummaryOut is populated by the runner before it returns
@@ -583,7 +584,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 		failedSnapshot := saveFinishedRun(finishedRun{
 			Opts: opts, Tests: tests, Lint: lintResults, Started: runStarted, Trace: trace, Offload: offload, Performance: fixturePerformance, Err: err,
 		})
-		err = errors.Join(err, emitResult(resultPipe, &failedSnapshot))
+		err = emitFailure(resultPipe, &failedSnapshot, err)
 		if uiServer != nil {
 			uiServer.SetSavedRun(failedSnapshot.Metadata.SavedRun, failedSnapshot.Metadata.SavedRunPath)
 		}
@@ -855,7 +856,8 @@ func runPushHooksReportingUI(workDir string, hooks []verify.HookStep, phase stri
 		if name == "" {
 			name = phase
 		}
-		err := reportStep(phase, name, step.Run, func(out io.Writer) error {
+		logger.Infof("===== %s: %s =====", phase, name)
+		err := reportStep(phase, name, step.Run, os.Stderr, func(out io.Writer) error {
 			cmd := exec.Command("sh", "-c", step.Run)
 			cmd.Dir, cmd.Stdout, cmd.Stderr = workDir, out, out
 			return cmd.Run()
@@ -867,20 +869,17 @@ func runPushHooksReportingUI(workDir string, hooks []verify.HookStep, phase stri
 	return nil
 }
 
-// reportStep runs one hook or prepare step, streaming its output to stderr so
-// a non-UI observer (ssh push output, a remote client) sees it live. With the
-// test UI up, the step also shows as a pseudo-test that keeps its output in
-// the live and in-flight snapshots.
-func reportStep(phase, name, command string, run func(out io.Writer) error) error {
-	logger.Infof("===== %s: %s =====", phase, name)
+// reportStep retains hook and preparation output in UI snapshots while
+// streaming it to the task, runner or plain terminal.
+func reportStep(phase, name, command string, output io.Writer, run func(io.Writer) error) error {
 	if uiServer == nil {
-		return run(os.Stderr)
+		return run(output)
 	}
 	idx := extraTests.appendRunningHook(phase, name, command)
 	publishHookSnapshotToUI()
 	start := time.Now()
 	var buf bytes.Buffer
-	runErr := run(io.MultiWriter(&buf, os.Stderr))
+	runErr := run(io.MultiWriter(&buf, output))
 	extraTests.finishHook(idx, time.Since(start), buf.String(), runErr)
 	publishHookSnapshotToUI()
 	return runErr
@@ -898,22 +897,16 @@ func printTestRunDetails(tests []parsers.Test, showStdout, showStderr testrunner
 	timedOut := collectLeaves(tests, func(t parsers.Test) bool { return t.TimedOut })
 	skipped := collectLeaves(tests, func(t parsers.Test) bool { return t.Skipped })
 
-	printSection := func(title, style string, items []parsers.Test, applyOutputMask bool) {
-		if len(items) == 0 {
-			return
-		}
-		fmt.Println(clicky.MustFormat(clicky.Text(fmt.Sprintf("%s (%d)", title, len(items)), "bold "+style)))
-		for _, t := range items {
-			if applyOutputMask {
-				if !showStdout.ShouldShow(true) {
-					t.Stdout = ""
-				}
-				if !showStderr.ShouldShow(true) {
-					t.Stderr = ""
-				}
+	mask := func(items []parsers.Test) []parsers.Test {
+		for i := range items {
+			if !showStdout.ShouldShow(true) {
+				items[i].Stdout = ""
 			}
-			fmt.Println(clicky.MustFormat(t.Pretty()))
+			if !showStderr.ShouldShow(true) {
+				items[i].Stderr = ""
+			}
 		}
+		return items
 	}
 
 	// --show-passed surfaces passing leaves in the terminal. The runner now
@@ -921,12 +914,12 @@ func printTestRunDetails(tests []parsers.Test, showStdout, showStderr testrunner
 	// remain quiet. stdout/stderr for passes follow the same --show-stdout /
 	// --show-stderr gates (failed=false), matching the failure sections.
 	if showPassed {
-		printSection("Passed tests", "text-green-600", passingLeavesForDisplay(tests, showStdout, showStderr), false)
+		printTestSection("Passed tests", "text-green-600", passingLeavesForDisplay(tests, showStdout, showStderr))
 	}
 
-	printSection("Test failures", "text-red-600", failed, true)
-	printSection("Test timeouts", "text-amber-600", timedOut, true)
-	printSection("Skipped tests", "text-yellow-500", skipped, false)
+	printTestSection("Test failures", "text-red-600", mask(failed))
+	printTestSection("Test timeouts", "text-amber-600", mask(timedOut))
+	printTestSection("Skipped tests", "text-yellow-500", skipped)
 	if showStderr.ShouldShow(true) {
 		printPackageStderr(failedPackageStderr(tests, packageStderrTailLines))
 	}
@@ -1135,9 +1128,6 @@ func startTestUI(opts testUIOptions) (*testui.Server, net.Listener, error) {
 	srv, listener, _, err := testui.Listen(listen)
 	if err != nil {
 		return nil, nil, err
-	}
-	if err := queryapp.Serve(srv); err != nil {
-		return nil, nil, errors.Join(err, listener.Close())
 	}
 	return srv, listener, nil
 }

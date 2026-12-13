@@ -178,17 +178,21 @@ func (o *remoteOffload) start(ctx context.Context, ui *testui.Server) error {
 	if o.gitRoot == "" {
 		return errors.New("remote offload needs a git work tree to snapshot; run inside one or pass --no-remote")
 	}
-	snapshot, err := remote.SnapshotCommit(ctx, o.gitRoot)
+	snapshot, err := remote.SnapshotCommit(ctx, remote.SnapshotOptions{GitRoot: o.gitRoot})
 	if err != nil {
 		return fmt.Errorf("remote offload: %w", err)
 	}
 	o.ctx, o.ui = ctx, ui
+	var groupOptions []clickytask.TaskGroupOption
+	if clicky.Flags.NoProgress {
+		groupOptions = append(groupOptions, clickytask.WithNoRender())
+	}
 	groups := map[string]clickytask.TypedGroup[remoteJobResult]{}
 	for _, j := range o.jobs {
 		j.job.SHA, j.job.Base = snapshot.SHA, &snapshot.Base
 		group, ok := groups[j.job.Kind]
 		if !ok {
-			group = clicky.StartGroup[remoteJobResult](remoteTaskGroupName(j.job.Kind))
+			group = clicky.StartGroup[remoteJobResult](remoteTaskGroupName(j.job.Kind), groupOptions...)
 			groups[j.job.Kind] = group
 		}
 		j.task = group.Add(j.label(), func(_ commonsContext.Context, t *clickytask.Task) (remoteJobResult, error) {

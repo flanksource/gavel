@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 
 	"github.com/flanksource/clicky"
 	clickytask "github.com/flanksource/clicky/task"
@@ -28,7 +29,35 @@ var _ = Describe("Remote Git push task", func() {
 		runContext, cancelRun = context.WithCancel(GinkgoT().Context())
 		DeferCleanup(cancelRun)
 		progress = &jobProgress{group: group.Group, task: parent.Task(), job: &remoteJob{runner: "builder", job: job.Job{Kind: job.KindLint, Linters: []string{"yaml"}}}}
+		DeferCleanup(progress.cancelTesters)
 		DeferCleanup(func() { progress.finishPush(nil) })
+	})
+
+	It("plans the main and linked pushes and streams progress and diagnostics to the active repo", func() {
+		g := &gitSyncProgress{runner: "builder", group: progress.group, cancel: cancelRun}
+		g.Plan([]string{"acme/app", "acme/lib", "acme/other"})
+		defer g.cancelPending()
+		Expect(g.steps).To(HaveLen(3))
+		first, second, last := g.steps[0].Task(), g.steps[1].Task(), g.steps[2].Task()
+		Expect(second.Name()).To(ContainSubstring("acme/lib"))
+		Expect(g.Push("acme/app", func(out io.Writer) error {
+			_, err := io.WriteString(out, "Writing objects: 50% (1/2)\rremote: accepted\n")
+			Expect(clickytask.SnapshotTask(first, progress.group)).To(SatisfyAll(
+				HaveField("Progress", 1), HaveField("MaxValue", 2), HaveField("Logs", ContainElement(HaveField("Message", "remote: accepted")))))
+			Expect(second.Status()).To(Equal(clickytask.StatusPending))
+			return err
+		})).To(Succeed())
+		Expect(first.Status()).To(Equal(clickytask.StatusSuccess))
+		Expect(first.Description()).To(BeEmpty())
+		Expect(clickytask.SnapshotTask(first, progress.group).MaxValue).To(BeZero())
+		Expect(g.Push("acme/lib", func(out io.Writer) error {
+			_, err := io.WriteString(out, "remote: error: rejected")
+			return errors.Join(err, errors.New("push failed"))
+		})).To(MatchError("push failed"))
+		g.cancelPending()
+		Expect(second.Status()).To(Equal(clickytask.StatusFailed))
+		Expect(clickytask.SnapshotTask(second, progress.group).Logs).To(ContainElement(HaveField("Level", "error")))
+		Expect(last.Status()).To(Equal(clickytask.StatusCancelled))
 	})
 
 	It("updates a single git push step and leaves ordinary diagnostics in the log stream", func() {

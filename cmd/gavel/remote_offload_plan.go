@@ -168,7 +168,9 @@ func detectTestLinters(opts testrunner.RunOptions) ([]string, error) {
 		return nil, nil
 	}
 	for _, dir := range lintWorkDirs(opts.WorkDir, opts.StartingPaths) {
-		detected, err := lint.DetectLinters(testLintOptions(opts, dir))
+		options := testLintOptions(opts, dir)
+		options.Remote = opts.Remote
+		detected, err := lint.DetectLinters(options)
 		if err != nil {
 			return nil, fmt.Errorf("remote offload: %w", err)
 		}

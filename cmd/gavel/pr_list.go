@@ -87,6 +87,21 @@ var bareDurationRe = regexp.MustCompile(`^\d+[dhms]$`)
 // closed" opt-in caps the window at 30 days rather than pulling the whole history.
 const closedPRLookback = 30 * 24 * time.Hour
 
+func dashboardDiscovery(opts github.PRSearchOptions, since time.Time, showClosed bool) github.PRSearchOptions {
+	opts.State, opts.Status, opts.Paginate = "all", true, true
+	opts.Verbose, opts.FetchLogs = false, false
+	opts.Limit = 100
+	if since.IsZero() {
+		window := ui.PRWatchWindow
+		if showClosed {
+			window = closedPRLookback
+		}
+		since = time.Now().Add(-window)
+	}
+	opts.Since = since
+	return opts
+}
+
 func parseSince(s string) (parsed time.Time, err error) {
 	// go-datemath may panic on malformed lexer input. Treat that the same as a
 	// parse failure so CLI flags never crash the process.
@@ -431,20 +446,7 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 
 	searchFn := func(since time.Time) (github.PRSearchResults, *github.RateLimit, error) {
 		cfg := srv.GetConfig()
-		so := searchOpts
-		if !since.IsZero() {
-			so.Since = since
-		}
-		// When the user opts into closed PRs, widen the fetch from open-only to
-		// every state. Cap the lookback at closedPRLookback on a full fetch so an
-		// on-demand sync pulls a bounded recent window rather than the whole
-		// closed history; incremental fetches keep their narrower `since`.
-		if srv.ShowClosed() {
-			so.State = "all"
-			if since.IsZero() {
-				so.Since = time.Now().Add(-closedPRLookback)
-			}
-		}
+		so := dashboardDiscovery(searchOpts, since, srv.ShowClosed())
 		hiddenOrgs, err := localHiddenOrgs(ctx)
 		if err != nil {
 			return github.PRSearchResults{}, nil, err
