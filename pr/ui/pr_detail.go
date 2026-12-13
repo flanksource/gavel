@@ -6,13 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"sync"
 
+	"github.com/flanksource/clicky/cache/collection"
 	"github.com/flanksource/clicky/cache/registry"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github"
+	"github.com/flanksource/gavel/listcache"
 	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/prwatch"
 )
@@ -31,6 +34,7 @@ type prDetail struct {
 	// sticky comments on the PR.
 	GavelResults []*GavelResultsSummary `json:"gavelResults,omitempty"`
 	Error        string                 `json:"error,omitempty"`
+	sourceError  error
 }
 
 // problem says what GitHub could not confirm about the detail, or "".
@@ -101,18 +105,21 @@ func (s *Server) handleDetail(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"invalid number"}`, http.StatusBadRequest)
 		return
 	}
-	opts, err := s.prDetailOptions(r.Context(), repo)
+	opts, err := s.authorizedPRDetailOptions(r.Context(), repo)
 	if err != nil {
 		writeJSONError(w, http.StatusNotFound, fmt.Errorf("pull request not found"))
 		return
 	}
-	s.renewPRDetailView(r.Context(), repo, prNumber)
+	refresh := r.URL.Query().Get("refresh") == "1"
+	if refresh {
+		s.requestPoll()
+	}
 
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		// Fallback: non-streaming response
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(s.loadPRDetail(opts, prNumber, prDetailFetch{})) //nolint:errcheck
+		json.NewEncoder(w).Encode(s.readPRDetail(opts, prNumber, prDetailFetch{Revalidate: refresh})) //nolint:errcheck
 		return
 	}
 
@@ -139,35 +146,112 @@ func (s *Server) handleDetail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	refresh := r.URL.Query().Get("refresh") == "1"
-	cacheKey := SyncStatusKey(repo, prNumber)
-	if refresh {
-		s.requestPoll()
-	} else if row, ok := s.sharedPRDetail(r.Context(), repo, prNumber); ok {
-		emit("pr", prFrame(row.Detail.PR, row.Detail.Comments))
-		emit.emitRuns(row.Detail.Runs, row.Detail.RunsError)
-		emit.emitGavel(row.Detail.GavelResults)
-		if !row.Refresh && s.detailCurrent(repo, prNumber, row.Detail.PR) {
-			return
-		}
-	} else if entry, ok := s.detailCache.Get(cacheKey); ok {
-		emit("pr", prFrame(entry.Detail.PR, entry.Detail.Comments))
-		emit.emitRuns(entry.Detail.Runs, entry.Detail.RunsError)
-		emit.emitGavel(entry.Detail.GavelResults)
-		if entry.Detail.problem() == "" && s.detailCurrent(repo, prNumber, entry.Detail.PR) {
-			return
-		}
-	}
-
-	detail := s.loadPRDetail(opts, prNumber, prDetailFetch{Revalidate: refresh, Emit: emit})
+	detail := s.readPRDetail(opts, prNumber, prDetailFetch{Revalidate: refresh, Emit: emit})
 	if detail.Error != "" {
 		emit("error", map[string]string{"error": detail.Error})
 	}
 }
 
+func (s *Server) readPRDetail(opts github.Options, number int, fetch prDetailFetch) prDetail {
+	if s.listings != nil && s.listings.PRDetails != nil {
+		return s.readPRDetailListing(opts, number, fetch)
+	}
+	repo, emit := opts.Repo, fetch.Emit
+	if !fetch.Revalidate && s.detailCache != nil {
+		if entry, ok := s.detailCache.Get(SyncStatusKey(repo, number)); ok {
+			emit.detail(entry.Detail)
+			if entry.Detail.problem() == "" && s.detailCurrent(repo, number, entry.Detail.PR) {
+				return entry.Detail
+			}
+		}
+	}
+	return s.loadPRDetail(opts, number, fetch)
+}
+
+func (emit detailEmitter) detail(detail prDetail) {
+	if emit != nil && detail.PR != nil {
+		emit("pr", prFrame(detail.PR, detail.Comments))
+		emit.emitRuns(detail.Runs, detail.RunsError)
+		emit.emitGavel(detail.GavelResults)
+	}
+}
+
+func (s *Server) readPRDetailListing(opts github.Options, number int, fetch prDetailFetch) prDetail {
+	ctx, repo := opts.Context, opts.Repo
+	listing := s.listings.PRDetails
+	key := s.prDetailKey(repo, number)
+	access := listing.Access(collection.ResourceOptions[PRDetailRow]{Scopes: listcache.OrgScopes})
+	s.renewPRDetailView(ctx, repo, number)
+	row, found, err := listing.Lookup(ctx, key)
+	if err != nil {
+		return prDetail{Error: err.Error()}
+	}
+	if found && !fetch.Revalidate && s.prDetailScopeMatches(row, opts) && row.Complete && row.Detail.PR != nil && row.HeadSHA == row.Detail.PR.HeadRefOID {
+		fetch.Emit.detail(row.Detail)
+		if !row.Refresh && row.RefreshError == "" && row.Detail.problem() == "" && s.detailCurrent(repo, number, row.Detail.PR) {
+			return row.Detail
+		}
+	}
+	progress := &prDetailProgress{emit: fetch.Emit, revalidate: fetch.Revalidate}
+	ctx = context.WithValue(ctx, prDetailProgressKey{}, progress)
+	var ticket uint64
+	if s.detailCache != nil {
+		ticket = s.detailCache.Begin()
+	}
+	if fetch.Revalidate || found {
+		err = access.Refresh(ctx, key)
+		if err == nil {
+			row, found, err = listing.Lookup(ctx, key)
+			if err == nil && !found {
+				err = collection.ErrNotFound
+			}
+		}
+	} else {
+		row, err = access.Get(ctx, key)
+	}
+	if err == nil && !s.prDetailScopeMatches(row, opts) {
+		err = collection.ErrNotFound
+	}
+	if err == nil && (!row.Complete || row.Detail.PR == nil) {
+		err = fmt.Errorf("pull request detail %s changed while loading", key.ID)
+	}
+	if err != nil {
+		detail := prDetail{Error: err.Error()}
+		s.recordPRDetailResult(ctx, key, ticket, detail)
+		return detail
+	}
+	if !reflect.DeepEqual(progress.detail, row.Detail) {
+		fetch.Emit.detail(row.Detail)
+	}
+	s.recordPRDetailResult(ctx, key, ticket, row.Detail)
+	s.renewPRDetailView(ctx, repo, number)
+	return row.Detail
+}
+
+func (s *Server) recordPRDetailResult(ctx context.Context, key collection.Key, ticket uint64, detail prDetail) {
+	if ctx.Err() != nil || s.detailCache != nil && !s.detailCache.Put(key.ID, ticket, detail) {
+		return
+	}
+	if detail.PR != nil {
+		repo, number, err := splitPRKey(key.ID)
+		if err != nil {
+			logger.Warnf("project pull request detail: %v", err)
+			return
+		}
+		s.setGavelSummary(repo, number, aggregateGavelSummaries(detail.GavelResults))
+		if err := s.projectPRDetailSummary(ctx, key, detail); err != nil {
+			logger.Warnf("project pull request details for %s: %v", key.ID, err)
+		}
+	}
+	s.notify()
+}
+
 // loadPRDetail fetches a PR's detail and caches it, unless a fetch that started
 // later already did or ctx was cancelled.
 func (s *Server) loadPRDetail(opts github.Options, number int, fetch prDetailFetch) prDetail {
+	if s.detailCache == nil {
+		return s.fetchPRDetailWithOptions(opts, number, fetch)
+	}
 	key := SyncStatusKey(opts.Repo, number)
 	ticket := s.detailCache.Begin()
 	detail := s.fetchFullPRDetail(opts, number, fetch)
@@ -176,8 +260,6 @@ func (s *Server) loadPRDetail(opts github.Options, number int, fetch prDetailFet
 	}
 	if detail.Error == "" {
 		s.setGavelSummary(opts.Repo, number, aggregateGavelSummaries(detail.GavelResults))
-		s.storeSharedPRDetail(opts.Context, opts.Repo, number, detail)
-		s.renewPRDetailView(opts.Context, opts.Repo, number)
 	}
 	s.notify()
 	return detail
@@ -206,14 +288,6 @@ func (s *Server) fetchFullPRDetail(opts github.Options, number int, fetch prDeta
 // fetchPRDetail loads full PR metadata, workflow runs, and comments from
 // GitHub. Returns a prDetail with Error set on failure rather than an error
 // value so callers (handleDetail, export) can embed it directly.
-func (s *Server) fetchPRDetail(ctx context.Context, repo string, number int, fetch prDetailFetch) prDetail {
-	opts, err := s.prDetailOptions(ctx, repo)
-	if err != nil {
-		return prDetail{Error: err.Error()}
-	}
-	return s.fetchPRDetailWithOptions(opts, number, fetch)
-}
-
 func (s *Server) fetchPRDetailWithOptions(opts github.Options, number int, fetch prDetailFetch) prDetail {
 	emit := fetch.Emit
 	if emit == nil {
@@ -226,7 +300,7 @@ func (s *Server) fetchPRDetailWithOptions(opts github.Options, number int, fetch
 		if ctx.Err() == nil {
 			logger.Warnf("failed to fetch PR %s#%d: %v", repo, number, err)
 		}
-		return prDetail{Error: err.Error()}
+		return prDetail{Error: err.Error(), sourceError: err}
 	}
 	detail := prDetail{PR: pr, Comments: prwatch.MergeAndFilter(pr.Comments, pr.ReviewThreads)}
 	emit("pr", prFrame(pr, detail.Comments))
@@ -302,8 +376,12 @@ func fetchHeadRuns(opts github.Options, ids []int64, logOpts github.RunLogOption
 // populatePRDetail fills a PRViewNode's detail fields using the same fetch
 // logic that powers /api/prs/detail. Returns a non-nil error only when the
 // PR metadata fetch itself fails (in which case the node is left unchanged).
-func (s *Server) populatePRDetail(node *PRViewNode) error {
-	detail := s.fetchPRDetail(s.context(), node.Repo, node.Number, prDetailFetch{})
+func (s *Server) populatePRDetail(ctx context.Context, node *PRViewNode) error {
+	opts, err := s.authorizedPRDetailOptions(ctx, node.Repo)
+	if err != nil {
+		return err
+	}
+	detail := s.readPRDetail(opts, node.Number, prDetailFetch{})
 	if detail.Error != "" {
 		return fmt.Errorf("%s", detail.Error)
 	}

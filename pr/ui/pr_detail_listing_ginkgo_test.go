@@ -15,11 +15,81 @@ import (
 	ghcache "github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/listcache"
 	"github.com/flanksource/gavel/pr/model"
+	"github.com/flanksource/gavel/tenant"
+	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
 var _ = Describe("PR detail refresh policy", func() {
+	It("loads a historical detail on collection lookup and revalidates it on manual refresh", func(ctx SpecContext) {
+		GinkgoT().Setenv("GAVEL_DB", "off")
+		gh := &detailGitHub{title: "Historical title", updatedAt: time.Now().Add(-2 * PRWatchWindow)}
+		api := httptest.NewServer(gh)
+		DeferCleanup(api.Close)
+		GinkgoT().Setenv("GITHUB_API_URL", api.URL)
+		store, err := listcache.OpenStore(ctx, "")
+		Expect(err).NotTo(HaveOccurred())
+		listings := &Listings{}
+		listings.PRDetails, err = openPRDetails(ctx, store, listings)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(listings.Close)
+		server := &Server{detailCache: NewDetailCache(), ghOpts: github.Options{Token: "test-token"}}
+		server.SetListings(ctx, listings)
+		key := server.prDetailKey("acme/app", 1)
+		row, err := listings.PRDetails.Get(ctx, key)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(row.Detail.PR.Title).To(Equal("Historical title"))
+		Expect(gh.prRequests()).To(Equal(1))
+		gh.setTitle("Updated title")
+		response := httptest.NewRecorder()
+		server.handleDetail(response, httptest.NewRequest("GET", "/api/prs/detail?repo=acme%2Fapp&number=1&refresh=1", nil).WithContext(ctx))
+		Expect(titles(parseDetailFrames(response.Body.String()))).To(Equal([]string{"Updated title"}))
+		row, err = listings.PRDetails.Get(ctx, key)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(row.Detail.PR.Title).To(Equal("Updated title"))
+		Expect(gh.prRequests()).To(Equal(2))
+		response = httptest.NewRecorder()
+		server.handleDetail(struct{ http.ResponseWriter }{response}, httptest.NewRequest("GET", "/api/prs/detail?repo=acme%2Fapp&number=1", nil).WithContext(ctx))
+		var detail prDetail
+		Expect(json.Unmarshal(response.Body.Bytes(), &detail)).To(Succeed())
+		Expect(detail.PR.Title).To(Equal("Updated title"))
+		node := &PRViewNode{Repo: "acme/app", Number: 1}
+		Expect(server.populatePRDetail(ctx, node)).To(Succeed())
+		Expect(node.PR.Title).To(Equal("Updated title"))
+		Expect(gh.prRequests()).To(Equal(2), "warm JSON and export reuse the stored detail")
+	})
+
+	It("refreshes a discovered summary through its single-record source", func(ctx SpecContext) {
+		GinkgoT().Setenv("GAVEL_DB", "off")
+		now := time.Now().UTC().Truncate(time.Second)
+		var requests atomic.Int32
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			requests.Add(1)
+			fmt.Fprintf(w, `{"data":{"r0":{"pullRequest":{"number":1,"title":"Current title","state":"MERGED","headRefOid":"head","updatedAt":%q}}}}`, now.Format(time.RFC3339))
+		}))
+		DeferCleanup(api.Close)
+		GinkgoT().Setenv("GITHUB_API_URL", api.URL)
+		store, err := listcache.OpenStore(ctx, "")
+		Expect(err).NotTo(HaveOccurred())
+		listings := &Listings{}
+		listings.PRs, err = openPRListing(ctx, store, listings)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(listings.Close)
+		opts := github.Options{Token: "test-token"}
+		server := &Server{ghOpts: opts, knownBots: map[string]struct{}{}}
+		server.SetListings(ctx, listings)
+		server.SetDetailSyncer(NewDetailSyncer(server, nil, opts))
+		item := github.PRListItem{Repo: "acme/app", Number: 1, Title: "Discovery title", State: "OPEN", UpdatedAt: now.Add(-time.Minute)}
+		Expect(server.SetResults(github.PRSearchResults{item}, false)).To(Succeed())
+		key := listcache.Key(server.orgID(), prKey(item))
+		Expect(listings.PRs.Refresh(ctx, key)).To(Succeed())
+		summary, err := listings.PRs.Get(ctx, key)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(summary).To(And(HaveField("Title", "Current title"), HaveField("State", "MERGED")))
+		Expect(requests.Load()).To(Equal(int32(1)))
+	})
+
 	It("refreshes active PRs and runs, expires viewer renewals and stops terminal and historical records", func() {
 		now := time.Now()
 		summary := PRRow{PRListItem: github.PRListItem{State: "OPEN", UpdatedAt: now.Add(-time.Hour)}}
@@ -64,6 +134,57 @@ var _ = Describe("PR detail refresh policy", func() {
 		server.handleDetail(response, httptest.NewRequest("GET", "/api/prs/detail?repo=other%2Fprivate&number=1", nil))
 		Expect(response.Code).To(Equal(http.StatusNotFound))
 		Expect(tokenReads.Load()).To(BeZero())
+	})
+
+	It("fences hosted details from a former installation and resets the feed when grants change", func(ctx SpecContext) {
+		store, err := listcache.OpenStore(ctx, "")
+		Expect(err).NotTo(HaveOccurred())
+		listings := &Listings{}
+		listings.PRDetails, err = openPRDetails(ctx, store, listings)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(listings.Close)
+		org := uuid.New()
+		server := &Server{hosted: true, detailCache: NewDetailCache()}
+		server.SetOrg(org, nil)
+		server.SetListings(ctx, listings)
+		syncer := NewDetailSyncer(server, nil, github.Options{})
+		allowed := true
+		const originalInstallation = int64(42)
+		installation := originalInstallation
+		syncer.SetSources(func(context.Context) ([]PRDetailSource, error) {
+			if allowed {
+				return []PRDetailSource{{Repos: []string{"acme/app"}, Options: github.Options{}.ForInstallation(detailInstallation{}, installation)}}, nil
+			}
+			return nil, nil
+		})
+		server.SetDetailSyncer(syncer)
+		now := time.Now()
+		Expect(listings.PRDetails.Prewarm(ctx, org.String())).To(Succeed())
+		item := github.PRListItem{Repo: "acme/app", Number: 1, Title: "Privileged title", UpdatedAt: now}
+		row := PRDetailRow{Org: org, PRListItem: item, ResidentFrom: now, Complete: true, InstallationID: originalInstallation,
+			Detail: prDetail{PR: &model.PRInfo{Number: 1, Body: "Privileged body", UpdatedAt: now}}}
+		Expect(listings.PRDetails.Put(ctx, row)).To(Succeed())
+		scoped := tenant.WithScope(ctx, tenant.Scope{OrgID: org})
+		q := collection.Query[PRDetailRow]{}
+		page, err := listings.PRDetails.QueryFor(scoped, q)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.Items).To(ConsistOf(And(HaveField("Title", "Privileged title"), HaveField("Detail", prDetail{}))))
+		feed, err := listings.PRDetails.ChangesFor(scoped)
+		Expect(err).NotTo(HaveOccurred())
+		installation++
+		revoked, err := listings.PRDetails.ChangesFor(scoped)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(feed.SamePartitionAuthorization(revoked)).To(BeFalse())
+		page, err = listings.PRDetails.QueryFor(scoped, q)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.Items).To(BeEmpty())
+		_, visible := server.sharedPRDetail(scoped, item.Repo, item.Number)
+		Expect(visible).To(BeFalse())
+		allowed = false
+		response := httptest.NewRecorder()
+		server.handleDetail(response, httptest.NewRequest("GET", "/api/prs/detail?repo=acme%2Fapp&number=1", nil).WithContext(scoped))
+		Expect(response.Code).To(Equal(http.StatusNotFound))
+		Expect(response.Body.String()).NotTo(ContainSubstring("Privileged"))
 	})
 
 	It("retries full discovery after the initial discovery fails", func() {
@@ -128,7 +249,7 @@ var _ = Describe("PR detail refresh policy", func() {
 				calls.Add(1)
 				_ = json.NewEncoder(w).Encode(map[string]any{"id": 42, "status": status, "head_sha": "head"})
 			case "/repos/acme/app/actions/runs/42/jobs":
-				_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "jobs": []map[string]any{{"id": 7, "status": status}}})
+				_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "jobs": []map[string]any{{"id": 7, "run_id": 42, "status": status}}})
 			default:
 				http.NotFound(w, r)
 			}
@@ -164,13 +285,15 @@ var _ = Describe("PR detail refresh policy", func() {
 		detail := prDetail{PR: resolved, Runs: map[int64]*model.WorkflowRun{42: {Status: "in_progress"}}}
 		Expect(listings.PRDetails.Put(ctx, PRDetailRow{Org: server.orgID(), PRListItem: pr,
 			ResidentFrom: pr.CreatedAt, Detail: detail, Complete: true})).To(Succeed())
-		server.storeSharedPRDetail(ctx, pr.Repo, pr.Number, detail)
+		Expect(server.storeActiveRuns(ctx, key, detail)).To(Succeed())
 		_, hot := listings.PRDetails.PeekL0(key)
 		Expect(hot).To(BeFalse())
 		summary, resident := listings.PRs.PeekL0(key)
 		Expect(resident).To(BeTrue(), "the catalog holds the PR before any dashboard reads")
 		Expect(summary.ActiveRuns).To(Equal([]int64{42}))
-		Expect(syncer.refreshSummary(opts, &summary, activity)).To(Succeed())
+		snapshot, err := syncer.hotPRDetail(ctx, key)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(syncer.refreshSummary(opts, &summary, snapshot, activity)).To(Succeed())
 		Expect(calls.Load()).To(Equal(int32(1)))
 		Expect(summary.RefreshAfter(collection.RefreshContext{Now: now})).To(Equal(prDetailIdleRefresh))
 		_, hot = listings.PRDetails.PeekL0(key)
@@ -190,7 +313,9 @@ var _ = Describe("PR detail refresh policy", func() {
 		})
 		Expect(err).NotTo(HaveOccurred())
 		completed.Store(true)
-		Expect(syncer.refreshSummary(opts, &summary, activity)).To(Succeed())
+		snapshot, err = syncer.hotPRDetail(ctx, key)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(syncer.refreshSummary(opts, &summary, snapshot, activity)).To(Succeed())
 		Expect(calls.Load()).To(Equal(int32(3)))
 		Expect(summary.RefreshAfter(collection.RefreshContext{Now: now})).To(BeZero())
 		reopened, hot = listings.PRDetails.PeekL0(key)
@@ -198,3 +323,9 @@ var _ = Describe("PR detail refresh policy", func() {
 		Expect(reopened.Detail.Runs[42].Status).To(Equal("completed"))
 	})
 })
+
+type detailInstallation struct{}
+
+func (detailInstallation) InstallationTokenSource(int64) func() (string, error) {
+	return func() (string, error) { return "installation-token", nil }
+}

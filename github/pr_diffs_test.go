@@ -57,7 +57,7 @@ func TestFetchPRFilePatchFindsFileAcrossPages(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Setenv("GITHUB_API_URL", srv.URL)
 
-	payload, err := FetchPRFilePatch(Options{Token: "tok", Repo: "flanksource/postgres"}, 35, "test/go.mod")
+	payload, err := FetchPRFilePatch(Options{Token: "tok", Repo: "flanksource/postgres"}, PRFilePatchRequest{Number: 35, Filename: "test/go.mod"})
 	require.NoError(t, err)
 	assert.Equal(t, 2, pages)
 	assert.Contains(t, payload.Diff, "diff --git a/test/go.mod b/test/go.mod")
@@ -74,7 +74,7 @@ func TestFetchPRFilePatchReturnsBinaryForMissingPatch(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Setenv("GITHUB_API_URL", srv.URL)
 
-	payload, err := FetchPRFilePatch(Options{Token: "tok", Repo: "flanksource/postgres"}, 35, "image.png")
+	payload, err := FetchPRFilePatch(Options{Token: "tok", Repo: "flanksource/postgres"}, PRFilePatchRequest{Number: 35, Filename: "image.png"})
 	require.NoError(t, err)
 	assert.True(t, payload.Binary)
 	assert.Empty(t, payload.Diff)

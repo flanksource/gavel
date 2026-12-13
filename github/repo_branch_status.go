@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/gavel/github/activity"
+	"github.com/flanksource/gavel/github/resource"
 )
 
 const repoDefaultBranchStatusQuery = `query($owner: String!, $name: String!) {
@@ -26,7 +27,14 @@ func FetchDefaultBranchStatus(opts Options) (RepoBranchStatus, error) {
 	if err != nil {
 		return RepoBranchStatus{}, err
 	}
-	body, _, err := postGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindGraphQL, repoDefaultBranchStatusQuery, map[string]any{"owner": parts[0], "name": parts[1]})
+	request := resource.Request{Name: "repo-branch-status", Scope: opts.readScope(token), ID: strings.ToLower(repo), TTL: branchStatusTTL, Force: true}
+	return resource.Read(opts.context(), request, func(ctx context.Context) (RepoBranchStatus, error) {
+		return loadDefaultBranchStatus(ctx, token, repo, map[string]any{"owner": parts[0], "name": parts[1]})
+	})
+}
+
+func loadDefaultBranchStatus(ctx context.Context, token, repo string, vars map[string]any) (RepoBranchStatus, error) {
+	body, _, err := postGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, repoDefaultBranchStatusQuery, vars)
 	if err != nil {
 		return RepoBranchStatus{}, err
 	}

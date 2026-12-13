@@ -89,10 +89,10 @@ func (c *DetailCache) Put(key string, ticket uint64, detail prDetail) bool {
 		status.State, status.Error = SyncError, problem
 	}
 	c.status[key] = status
+	c.settled[key] = ticket
 	if detail.Error != "" {
 		return true
 	}
-	c.settled[key] = ticket
 	if c.statusOnly {
 		return true
 	}

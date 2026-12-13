@@ -270,9 +270,10 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 				}
 				sources := make([]ui.PRDetailSource, 0, len(groups))
 				for _, group := range groups {
-					sources = append(sources, ui.PRDetailSource{Repos: group.Repos, Options: github.Options{
-						TokenSource: store.InstallationTokenSource(group.Installation), Cache: cache.ForOrg(scope.OrgID),
-					}})
+					sources = append(sources, ui.PRDetailSource{
+						Repos:   group.Repos,
+						Options: github.Options{Cache: cache.ForOrg(scope.OrgID)}.ForInstallation(store, group.Installation),
+					})
 				}
 				return sources, nil
 			})
@@ -383,7 +384,7 @@ func orgPRSearch(srv *ui.Server, store installations.Store, cache *ghcache.Store
 		var rateLimit *github.RateLimit
 		for _, group := range groups {
 			search.Repos = group.Repos
-			opts := github.Options{TokenSource: store.InstallationTokenSource(group.Installation), Cache: cache.ForOrg(org)}
+			opts := github.Options{Cache: cache.ForOrg(org)}.ForInstallation(store, group.Installation)
 			results, rl, err := github.SearchPRs(opts, search)
 			if err != nil {
 				return all, rl, fmt.Errorf("search the pull requests of installation %d: %w", group.Installation, err)

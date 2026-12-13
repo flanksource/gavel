@@ -1,12 +1,15 @@
 package github
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/flanksource/gavel/github/activity"
+	"github.com/flanksource/gavel/github/resource"
 	"github.com/flanksource/gavel/pr/model"
 )
 
@@ -17,11 +20,23 @@ const PRActivityBatch = 8
 type PRActivity struct {
 	PR     *model.PRInfo
 	Checks *CheckSummary
-	Error  error
+	Error  error `json:"-"`
 }
+
+type prActivityRead struct {
+	Activities []*PRActivity
+	Rate       *RateLimit
+}
+
+type incompleteActivityError struct {
+	read prActivityRead
+}
+
+func (*incompleteActivityError) Error() string { return "incomplete PR activity batch" }
 
 const prActivityFields = `
   number title state isDraft reviewDecision mergeable mergeStateStatus headRefOid updatedAt
+  baseRef { target { oid } }
   commits(last: 1) { nodes { commit { id oid statusCheckRollup { contexts(first: 100) {
     pageInfo { hasNextPage endCursor }
     nodes {
@@ -48,19 +63,50 @@ func FetchPRActivities(opts Options, prs []PRListItem) ([]*PRActivity, *RateLimi
 	if err != nil {
 		return nil, nil, err
 	}
-	ctx := opts.context()
+	var ids []string
+	for _, pr := range prs {
+		ids = append(ids, fmt.Sprintf("%q#%d", pr.Repo, pr.Number))
+	}
+	request := resource.Request{Name: "pull-request-activity", Scope: opts.readScope(token), ID: strings.Join(ids, ","), TTL: 5 * time.Second, Force: true}
+	result, err := resource.Read(opts.context(), request, func(ctx context.Context) (prActivityRead, error) {
+		activities, limit, err := readPRActivity(ctx, token, query, variables, prs)
+		if err != nil {
+			if prAccessDenied(err) {
+				err = fmt.Errorf("%w: %w", ErrPRUnavailable, err)
+			}
+			return prActivityRead{}, &rateLimitError{limit: limit, cause: err}
+		}
+		if err := ctx.Err(); err != nil {
+			return prActivityRead{}, err
+		}
+		result := prActivityRead{Activities: activities, Rate: limit}
+		for _, row := range activities {
+			if row != nil && row.Error != nil {
+				return prActivityRead{}, &incompleteActivityError{read: result}
+			}
+		}
+		return result, nil
+	})
+	if partial, ok := errors.AsType[*incompleteActivityError](err); ok {
+		return partial.read.Activities, partial.read.Rate, nil
+	}
+	if limited, ok := errors.AsType[*rateLimitError](err); ok {
+		return nil, limited.limit, limited.cause
+	}
+	return result.Activities, result.Rate, err
+}
+
+func readPRActivity(ctx context.Context, token, query string, variables map[string]any, prs []PRListItem) ([]*PRActivity, *RateLimit, error) {
 	body, limit, requestErr := postGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, query, variables)
 	var graphqlErr *GraphQLError
 	if requestErr != nil && !errors.As(requestErr, &graphqlErr) {
 		return nil, limit, requestErr
 	}
 	var result struct {
-		Data map[string]struct {
-			PullRequest *graphQLPR `json:"pullRequest"`
-		} `json:"data"`
+		Data   map[string]*graphQLRepository `json:"data"`
 		Errors []struct {
-			Message string `json:"message"`
-			Path    []any  `json:"path"`
+			graphQLError
+			Path []any `json:"path"`
 		} `json:"errors"`
 	}
 	if err := json.Unmarshal(body, &result); err != nil {
@@ -71,17 +117,25 @@ func FetchPRActivities(opts Options, prs []PRListItem) ([]*PRActivity, *RateLimi
 	}
 	errs := make(map[string]error)
 	for _, problem := range result.Errors {
-		if len(problem.Path) > 0 {
-			if alias, ok := problem.Path[0].(string); ok {
-				errs[alias] = errors.Join(errs[alias], errors.New(problem.Message))
-			}
+		if len(problem.Path) == 0 {
+			return nil, limit, requestErr
 		}
+		alias, ok := problem.Path[0].(string)
+		if !ok {
+			return nil, limit, requestErr
+		}
+		err := errors.New(problem.Message)
+		if prGraphQLAccessDenied(problem.Type) {
+			err = fmt.Errorf("%w: %w", ErrPRUnavailable, err)
+		}
+		errs[alias] = errors.Join(errs[alias], err)
 	}
 	activities := make([]*PRActivity, len(prs))
 	for i := range prs {
 		alias := fmt.Sprintf("r%d", i)
 		if err := errs[alias]; err != nil {
 			activities[i] = &PRActivity{Error: err}
+			delete(errs, alias)
 			continue
 		}
 		entry, ok := result.Data[alias]
@@ -89,14 +143,31 @@ func FetchPRActivities(opts Options, prs []PRListItem) ([]*PRActivity, *RateLimi
 			activities[i] = &PRActivity{Error: fmt.Errorf("PR activity response is missing %s#%d", prs[i].Repo, prs[i].Number)}
 			continue
 		}
-		pr := entry.PullRequest
+		if entry == nil {
+			if requestErr != nil {
+				activities[i] = &PRActivity{Error: requestErr}
+			}
+			continue
+		}
+		pr, err := entry.decodePullRequest()
+		if err != nil {
+			activities[i] = &PRActivity{Error: err}
+			continue
+		}
 		if pr == nil {
 			if requestErr != nil {
 				activities[i] = &PRActivity{Error: requestErr}
 			}
 			continue
 		}
+		if pr.Number != prs[i].Number {
+			activities[i] = &PRActivity{Error: fmt.Errorf("expected PR %s#%d, received #%d", prs[i].Repo, prs[i].Number, pr.Number)}
+			continue
+		}
 		if err := completeHeadChecks(ctx, token, pr); err != nil {
+			if prAccessDenied(err) {
+				err = fmt.Errorf("%w: %w", ErrPRUnavailable, err)
+			}
 			activities[i] = &PRActivity{Error: err}
 			continue
 		}
@@ -105,6 +176,9 @@ func FetchPRActivities(opts Options, prs []PRListItem) ([]*PRActivity, *RateLimi
 			checks = summarizeRollup(pr.Commits.Nodes[0].Commit.StatusCheckRollup)
 		}
 		activities[i] = &PRActivity{PR: pr.toPRInfo(), Checks: checks}
+	}
+	if len(errs) > 0 {
+		return nil, limit, requestErr
 	}
 	return activities, limit, nil
 }

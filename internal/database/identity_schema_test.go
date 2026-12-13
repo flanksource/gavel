@@ -35,7 +35,8 @@ func TestIdentitySchemaBundle(t *testing.T) {
 	}, swept)
 	// Public favicon data has no authentication identity and remains shared.
 	cache := readEmbeddedSchemaFile(t, "schema/github_cache.hcl")
-	assert.Contains(t, cache, "http_cache_entries_user_id_fkey")
+	assert.NotContains(t, cache, "http_cache_entries")
+	assert.Contains(t, cache, "workflow_run_caches_user_id_fkey")
 	assert.NotContains(t, cache, "_org_id_fkey", "org FKs on existing tables are installed by 151_tenancy_local_org.sql")
 }
 

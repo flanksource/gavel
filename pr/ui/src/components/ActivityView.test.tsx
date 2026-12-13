@@ -116,6 +116,8 @@ describe('ActivityView queries', () => {
     const first = renderActivity(client);
     expect(await screen.findByRole('option', { name: 'todos' })).toBeTruthy();
     expect(screen.getByText('No active scopes')).toBeTruthy();
+    expect(await screen.findByText('Gavel database')).toBeTruthy();
+    expect(screen.getByText('Artifact retention on disk')).toBeTruthy();
     expect(calls.filter(url => url === '/api/v1/devtools/cache')).toHaveLength(1);
     await screen.findByText('13', { selector: '.text-2xl' });
     expect(client.getQueryData(queryKeys.activityCache())).toEqual(cacheStatus);

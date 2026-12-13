@@ -1,9 +1,7 @@
 package ui
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -23,6 +21,7 @@ func (ds *DetailSyncer) refreshSummaries(ctx context.Context, ids []string) ([]P
 	org := s.orgID()
 	var rows, skipped []PRRow
 	var items []github.PRListItem
+	var details []*prDetailSnapshot
 	now := time.Now()
 	for _, id := range ids {
 		row, ok := s.listings.PRs.PeekL0(listcache.Key(org, id))
@@ -41,13 +40,19 @@ func (ds *DetailSyncer) refreshSummaries(ctx context.Context, ids []string) ([]P
 			continue
 		}
 		rows, items = append(rows, row), append(items, row.PRListItem)
+		detail, err := ds.hotPRDetail(ctx, listcache.Key(org, id))
+		if err != nil {
+			return nil, err
+		}
+		details = append(details, detail)
 	}
-	kept, err := ds.readActivities(ctx, items, func(i int, opts github.Options, snapshot *github.PRActivity) {
+	kept, err := ds.readActivities(ctx, items, func(i int, opts github.Options, snapshot *github.PRActivity) bool {
 		err := snapshot.Error
 		if err == nil {
-			err = ds.refreshSummary(opts, &rows[i], snapshot)
+			err = ds.refreshSummary(opts, &rows[i], details[i], snapshot)
 		}
 		rows[i].RefreshError = refreshProblem(err)
+		return !errors.Is(err, github.ErrPRUnavailable)
 	})
 	if err != nil {
 		return nil, err
@@ -55,33 +60,90 @@ func (ds *DetailSyncer) refreshSummaries(ctx context.Context, ids []string) ([]P
 	for i, row := range rows {
 		if kept[i] {
 			skipped = append(skipped, row)
+		} else if detail := details[i]; detail != nil {
+			if err := detail.clear(); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return skipped, nil
 }
 
-func (ds *DetailSyncer) refreshSummary(opts github.Options, row *PRRow, activity *github.PRActivity) error {
-	key := listcache.Key(row.Org, prKey(row.PRListItem))
-	if row.HeadSHA != activity.PR.HeadRefOID {
+type prDetailSnapshot struct {
+	row    PRDetailRow
+	commit func(PRDetailRow) (bool, error)
+}
+
+func (s *prDetailSnapshot) clear() error {
+	row := s.row
+	row.PRListItem = github.PRListItem{Repo: row.Repo, Number: row.Number}
+	row.Detail, row.Complete = prDetail{}, false
+	_, err := s.commit(row)
+	if errors.Is(err, collection.ErrMoved) {
+		return nil
+	}
+	return err
+}
+
+func (ds *DetailSyncer) hotPRDetail(ctx context.Context, key collection.Key) (*prDetailSnapshot, error) {
+	if details := ds.srv.listings.PRDetails; details != nil {
+		if _, hot := details.PeekL0(key); hot {
+			row, commit, err := details.UpdateSnapshot(ctx, key)
+			if err != nil {
+				if errors.Is(err, collection.ErrNotFound) {
+					return nil, nil
+				}
+				return nil, err
+			}
+			return &prDetailSnapshot{row: row, commit: commit}, nil
+		}
+	}
+	return nil, nil
+}
+
+func (ds *DetailSyncer) refreshSummary(opts github.Options, row *PRRow, detail *prDetailSnapshot, activity *github.PRActivity) error {
+	previous := *row
+	headChanged := row.HeadSHA != activity.PR.HeadRefOID
+	if headChanged {
+		if detail == nil {
+			if err := invalidateChangedPRPatches(opts, row.Number, row.HeadSHA, nil, activity.PR); err != nil {
+				return err
+			}
+		}
 		row.ActiveRuns = nil
 	}
 	projectActivity(&row.PRListItem, activity.PR, activity.Checks)
 	row.Refresh = false
-	if details := ds.srv.listings.PRDetails; details != nil {
-		if previous, hot := details.PeekL0(key); hot {
-			return ds.refreshHotDetail(opts, row, key, previous, activity)
+	if detail != nil {
+		if err := ds.refreshHotDetail(opts, row, detail, activity); !errors.Is(err, errPRDetailUnchanged) {
+			return err
+		}
+		*row = previous
+		return nil
+	}
+	return refreshSummaryRuns(opts, row, activity.PR, headChanged)
+}
+
+func refreshSummaryRuns(opts github.Options, row *PRRow, pr *model.PRInfo, headChanged bool) error {
+	byRun := runChecks(pr.StatusCheckRollup)
+	row.ActiveRuns = slices.DeleteFunc(slices.Clone(row.ActiveRuns), func(id int64) bool { return len(byRun[id]) == 0 })
+	for id, checks := range byRun {
+		pending := slices.ContainsFunc(checks, func(check model.StatusCheck) bool { return !strings.EqualFold(check.Status, "completed") })
+		if (headChanged || pending) && !slices.Contains(row.ActiveRuns, id) {
+			row.ActiveRuns = append(row.ActiveRuns, id)
 		}
 	}
 	if len(row.ActiveRuns) == 0 {
 		return nil
 	}
-	runs, err := fetchHeadRuns(opts, row.ActiveRuns, github.RunLogOptions{Checks: activity.PR.StatusCheckRollup})
-	row.ActiveRuns = slices.DeleteFunc(slices.Clone(row.ActiveRuns), func(id int64) bool { return workflowComplete(runs[id]) })
+	slices.Sort(row.ActiveRuns)
+	runs, err := fetchHeadRuns(opts, row.ActiveRuns, github.RunLogOptions{Checks: pr.StatusCheckRollup})
+	row.ActiveRuns = slices.DeleteFunc(row.ActiveRuns, func(id int64) bool { return workflowComplete(runs[id]) })
 	return err
 }
 
-func (ds *DetailSyncer) refreshHotDetail(opts github.Options, row *PRRow, key collection.Key, previous PRDetailRow, activity *github.PRActivity) error {
-	next := previous
+func (ds *DetailSyncer) refreshHotDetail(opts github.Options, row *PRRow, snapshot *prDetailSnapshot, activity *github.PRActivity) error {
+	next := snapshot.row
 	next.Opened = false
 	if err := ds.refreshRow(opts, &next, activity); err != nil {
 		return err
@@ -91,30 +153,9 @@ func (ds *DetailSyncer) refreshHotDetail(opts github.Options, row *PRRow, key co
 	if next.Detail.PR.HeadRefOID != row.HeadSHA || next.Detail.PR.UpdatedAt.After(row.UpdatedAt) {
 		projectActivity(&row.PRListItem, next.Detail.PR, activity.Checks)
 	}
-	written, err := json.Marshal(next)
-	if err != nil {
-		return err
-	}
-	expected, err := json.Marshal(previous)
-	if err != nil {
-		return err
-	}
-	if bytes.Equal(written, expected) {
-		return nil
-	}
-	_, err = ds.srv.listings.PRDetails.Update(opts.Context, key, func(current *PRDetailRow) error {
-		stored, err := json.Marshal(current)
-		if err != nil {
-			return err
-		}
-		if !bytes.Equal(stored, expected) {
-			return errPRDetailUnchanged
-		}
-		*current = next
-		return nil
-	})
-	if errors.Is(err, errPRDetailUnchanged) || errors.Is(err, collection.ErrNotFound) {
-		return nil
+	committed, err := snapshot.commit(next)
+	if errors.Is(err, collection.ErrMoved) || err == nil && !committed {
+		return errPRDetailUnchanged
 	}
 	return err
 }
@@ -135,11 +176,12 @@ func (ds *DetailSyncer) refreshHistorical(ctx context.Context, ids []string) ([]
 		key := listcache.Key(org, id)
 		row, hot := listing.PeekL0(key)
 		if !hot {
-			row, err := listing.Get(ctx, key)
-			if err == nil {
-				skipped = append(skipped, row)
-			} else if !errors.Is(err, collection.ErrNotFound) {
+			row, found, err := listing.Lookup(ctx, key)
+			if err != nil {
 				return nil, err
+			}
+			if found {
+				skipped = append(skipped, row)
 			}
 			continue
 		}
@@ -152,12 +194,13 @@ func (ds *DetailSyncer) refreshHistorical(ctx context.Context, ids []string) ([]
 		}
 		rows, items = append(rows, row), append(items, row.PRListItem)
 	}
-	kept, err := ds.readActivities(ctx, items, func(i int, options github.Options, snapshot *github.PRActivity) {
+	kept, err := ds.readActivities(ctx, items, func(i int, options github.Options, snapshot *github.PRActivity) bool {
 		err := snapshot.Error
 		if err == nil {
 			err = ds.refreshRow(options, &rows[i], snapshot)
 		}
 		rows[i].RefreshError = refreshProblem(err)
+		return !errors.Is(err, github.ErrPRUnavailable)
 	})
 	if err != nil {
 		return nil, err
@@ -170,7 +213,7 @@ func (ds *DetailSyncer) refreshHistorical(ctx context.Context, ids []string) ([]
 	return skipped, nil
 }
 
-func (ds *DetailSyncer) readActivities(ctx context.Context, items []github.PRListItem, update func(int, github.Options, *github.PRActivity)) ([]bool, error) {
+func (ds *DetailSyncer) readActivities(ctx context.Context, items []github.PRListItem, update func(int, github.Options, *github.PRActivity) bool) ([]bool, error) {
 	if len(items) == 0 {
 		return nil, nil
 	}
@@ -204,13 +247,16 @@ func (ds *DetailSyncer) readActivities(ctx context.Context, items []github.PRLis
 	return kept, nil
 }
 
-func (ds *DetailSyncer) readActivityGroup(opts github.Options, items []github.PRListItem, group []int, kept []bool, update func(int, github.Options, *github.PRActivity)) error {
+func (ds *DetailSyncer) readActivityGroup(opts github.Options, items []github.PRListItem, group []int, kept []bool, update func(int, github.Options, *github.PRActivity) bool) error {
 	prs := make([]github.PRListItem, len(group))
 	for i, index := range group {
 		prs[i] = items[index]
 	}
 	activities, limit, err := github.FetchPRActivities(opts, prs)
 	ds.srv.SetRateLimit(limit)
+	if errors.Is(err, github.ErrPRUnavailable) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -221,11 +267,10 @@ func (ds *DetailSyncer) readActivityGroup(opts github.Options, items []github.PR
 			continue
 		}
 		index := group[i]
-		kept[index] = true
 		workers.Go(func() error {
 			options := opts
 			options.Repo = prs[i].Repo
-			update(index, options, snapshot)
+			kept[index] = update(index, options, snapshot)
 			return opts.Context.Err()
 		})
 	}
@@ -241,12 +286,19 @@ func refreshProblem(err error) string {
 
 func (ds *DetailSyncer) refreshRow(opts github.Options, row *PRDetailRow, activity *github.PRActivity) error {
 	current, previous := activity.PR, row.Detail.PR
-	if !row.Complete || row.Refresh || previous == nil || previous.HeadRefOID != current.HeadRefOID || current.UpdatedAt.After(previous.UpdatedAt) {
+	if !row.Complete || row.Refresh || !ds.srv.prDetailScopeMatches(*row, opts) || previous == nil || previous.HeadRefOID != current.HeadRefOID || prBaseChanged(previous, current) || current.UpdatedAt.After(previous.UpdatedAt) {
 		detail := ds.srv.fetchFullPRDetail(opts, row.Number, prDetailFetch{})
 		if detail.Error != "" {
+			if errors.Is(detail.sourceError, github.ErrPRUnavailable) {
+				return detail.sourceError
+			}
 			return fmt.Errorf("refresh %s: %s", prKey(row.PRListItem), detail.Error)
 		}
+		if err := invalidateChangedPRPatches(opts, row.Number, row.HeadSHA, previous, detail.PR); err != nil {
+			return err
+		}
 		row.Detail, row.Complete = detail, true
+		row.InstallationID = opts.InstallationID()
 		current = row.Detail.PR
 	} else {
 		row.Detail = refreshPRRuns(opts, row.Detail, current)

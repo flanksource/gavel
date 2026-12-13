@@ -39,6 +39,8 @@ type Spec[T any] struct {
 	// caller's own read state, before the registry filters it. Cached rows hold
 	// only what every member of the organization sees.
 	View func(ctx context.Context) (func(T) T, error)
+	// Visibility resolves row permissions and their revision for scoped resource reads.
+	Visibility func(ctx context.Context) (func(T) bool, string, error)
 	// PrivateOwner returns an owner ID for a private row or "" for public rows.
 	PrivateOwner func(T) string
 	// Window, when set, holds only the recent rows in the collection's L0 and
@@ -71,6 +73,7 @@ type Listing[T any] struct {
 	*collection.Collection[T]
 	Name     string
 	view     func(ctx context.Context) (func(T) T, error)
+	visible  func(ctx context.Context) (func(T) bool, string, error)
 	KeyOf    func(T) collection.Key
 	private  bool
 	complete bool
@@ -179,7 +182,7 @@ func Open[T any](ctx context.Context, store *Store, spec Spec[T]) (*Listing[T], 
 		return nil, fmt.Errorf("listing %s: %w", spec.Name, err)
 	}
 	return &Listing[T]{
-		Collection: c, Name: spec.Name, view: spec.View, private: spec.PrivateOwner != nil,
+		Collection: c, Name: spec.Name, view: spec.View, visible: spec.Visibility, private: spec.PrivateOwner != nil,
 		window: spec.Window, complete: opts.Prewarm.All,
 		KeyOf: func(row T) collection.Key { return collection.Key{Scope: scopeOf(row), ID: spec.ID(row)} },
 	}, nil
@@ -273,20 +276,38 @@ func (l *Listing[T]) ChangesFor(ctx context.Context) (cache.ChangeFeed, error) {
 	return l.Access(l.options()).Changes(ctx)
 }
 
+// QueryFor reads a caller's visible rows using the registry's scope and projection.
+func (l *Listing[T]) QueryFor(ctx context.Context, q collection.Query[T]) (collection.Page[T], error) {
+	return l.Access(l.options()).Query(ctx, q)
+}
+
 func (l *Listing[T]) options() collection.ResourceOptions[T] {
-	return collection.ResourceOptions[T]{
+	opts := collection.ResourceOptions[T]{
 		Scopes: l.readScopes, Project: l.view,
 		AuthorizationRevision: func(ctx context.Context) (string, error) {
 			if err := tenant.CheckMembership(ctx); err != nil {
 				return "", err
 			}
 			scope := tenant.FromContext(ctx)
-			if scope.UserID == nil {
-				return "", nil
+			var authorization string
+			if scope.UserID != nil {
+				authorization = scope.UserID.String() + "/" + scope.Role
 			}
-			return scope.UserID.String() + "/" + scope.Role, nil
+			if l.visible != nil {
+				_, revision, err := l.visible(ctx)
+				return authorization + "/" + revision, err
+			}
+			return authorization, nil
 		},
 	}
+	if l.visible != nil {
+		opts.Authorize = func(ctx context.Context, _ collection.ResourceOperation) error { return tenant.CheckMembership(ctx) }
+		opts.Visible = func(ctx context.Context) (func(T) bool, error) {
+			visible, _, err := l.visible(ctx)
+			return visible, err
+		}
+	}
+	return opts
 }
 
 func (l *Listing[T]) readScopes(ctx context.Context) ([]string, error) {

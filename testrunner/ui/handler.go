@@ -472,7 +472,7 @@ func (s *Server) Handler() http.Handler {
 	// its transcript are Captain's to serve and follow.
 	mux.Handle("/api/captain/sessions/", http.StripPrefix("/api/captain/sessions", captaincli.SessionHandler()))
 	mux.Handle("/api/captain/prompt/runs/", http.StripPrefix("/api/captain/prompt/runs", captaincli.PromptRunHandler()))
-	mux.HandleFunc(AssetsMount+"/", handleAssets)
+	mux.HandleFunc(AssetsMount+"/", ServeAssets)
 	return s.requireToken(s.restrictRun(mux))
 }
 

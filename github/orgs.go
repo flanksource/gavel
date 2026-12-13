@@ -88,7 +88,7 @@ func fetchUserLogin(opts Options, baseURL string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(opts.context(), 5*time.Second)
 	defer cancel()
 	req, err := nethttp.NewRequestWithContext(ctx, "GET", baseURL+"/user", nil)
 	if err != nil {
@@ -118,7 +118,7 @@ func fetchUserOrgs(opts Options, baseURL string) ([]Org, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(opts.context(), 5*time.Second)
 	defer cancel()
 	req, err := nethttp.NewRequestWithContext(ctx, "GET", baseURL+"/user/orgs?per_page=100", nil)
 	if err != nil {

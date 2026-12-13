@@ -18,13 +18,9 @@ import (
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github/activity"
 	"golang.org/x/net/html"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
-// FaviconCache stores favicons fetched from repo homepage URLs. An entry with
-// empty Data but a non-zero FetchedAt is a negative cache entry — we looked,
-// found nothing usable, and don't want to re-hit the site until TTL expiry.
+// FaviconCache describes the legacy database table for schema migrations.
 type FaviconCache struct {
 	Homepage  string    `gorm:"primaryKey;size:1024"`
 	IconURL   string    `gorm:"size:1024"`
@@ -39,6 +35,8 @@ const (
 	faviconMaxBytes    = 64 * 1024
 	faviconHTTPTimeout = 5 * time.Second
 )
+
+var errFaviconMissing = errors.New("favicon not found")
 
 var faviconHTTPURLPattern = regexp.MustCompile(`^https?://`)
 
@@ -175,43 +173,9 @@ func normalizeHomepage(raw string) (string, error) {
 	return u.Scheme + "://" + strings.ToLower(u.Host), nil
 }
 
-// GetFavicon returns a cached favicon for the given homepage. hit indicates
-// whether a cache row (positive or negative) was found and is still fresh.
-// data is empty for negative hits and misses; callers decide whether to 404
-// or trigger a fetch.
-func (s *Store) GetFavicon(homepage string) (data []byte, mime string, hit bool, err error) {
-	if s.Disabled() {
-		return nil, "", false, nil
-	}
-	norm, err := normalizeHomepage(homepage)
-	if err != nil {
-		return nil, "", false, err
-	}
-	var row FaviconCache
-	if err := s.gorm().Where("homepage = ?", norm).First(&row).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, "", false, nil
-		}
-		return nil, "", false, fmt.Errorf("favicon cache read %q: %w", norm, err)
-	}
-	if time.Now().After(row.ExpiresAt) {
-		return nil, "", false, nil
-	}
-	return row.Data, row.MimeType, true, nil
-}
-
-// FetchFavicon resolves and downloads the favicon for homepage, persists the
-// result (positive or negative) with faviconTTL, and returns the bytes. A nil
-// error with empty data means "site has no usable favicon" — callers should
-// treat that as a 404, not a 500.
-func (s *Store) FetchFavicon(ctx context.Context, homepage string, opts FaviconOptions) (data []byte, mime string, err error) {
-	norm, err := normalizeHomepage(homepage)
-	if err != nil {
-		return nil, "", err
-	}
-
+func loadFavicon(ctx context.Context, norm string, opts FaviconOptions) ([]byte, string, error) {
 	start := time.Now()
-	iconURL, iconData, iconMime, fetchErr := discoverFavicon(ctx, norm, opts)
+	_, iconData, iconMime, fetchErr := discoverFavicon(ctx, norm, opts)
 	// Size cap: if upstream returned oversized bytes, demote to negative entry.
 	if len(iconData) > faviconMaxBytes {
 		logger.Debugf("favicon for %s exceeds %d bytes, caching as negative", norm, faviconMaxBytes)
@@ -228,12 +192,6 @@ func (s *Store) FetchFavicon(ctx context.Context, homepage string, opts FaviconO
 		SizeBytes:  len(iconData),
 		Error:      errString(fetchErr),
 	})
-
-	// Persist even on failure — a negative entry prevents repeated fetches
-	// for sites without a favicon or that are temporarily broken.
-	if err := s.saveFavicon(norm, iconURL, iconData, iconMime); err != nil {
-		logger.Warnf("favicon cache save %s: %v", norm, err)
-	}
 
 	if fetchErr != nil {
 		return nil, "", fetchErr
@@ -256,26 +214,6 @@ func errString(err error) string {
 		return ""
 	}
 	return err.Error()
-}
-
-func (s *Store) saveFavicon(homepage, iconURL string, data []byte, mime string) error {
-	if s.Disabled() {
-		return nil
-	}
-	row := FaviconCache{
-		Homepage:  homepage,
-		IconURL:   iconURL,
-		Data:      data,
-		MimeType:  mime,
-		FetchedAt: time.Now(),
-		ExpiresAt: time.Now().Add(faviconTTL),
-	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.gorm().Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "homepage"}},
-		UpdateAll: true,
-	}).Create(&row).Error
 }
 
 // discoverFavicon fetches homepage HTML, walks <link rel="icon"> tags to pick
@@ -456,6 +394,9 @@ func fetchIcon(ctx context.Context, client *http.Client, iconURL string, opts Fa
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
+			return nil, "", fmt.Errorf("icon GET %s: status %d: %w", iconURL, resp.StatusCode, errFaviconMissing)
+		}
 		return nil, "", fmt.Errorf("icon GET %s: status %d", iconURL, resp.StatusCode)
 	}
 	// Cap at faviconMaxBytes+1 so the caller can detect oversize.

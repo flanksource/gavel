@@ -307,7 +307,7 @@ function ActivityRow({ entry }: { entry: ActivityEntry }) {
       <td className="px-3 py-1.5 text-right text-muted-foreground tabular-nums">{formatBytes(entry.sizeBytes)}</td>
       <td className="px-3 py-1.5 text-center">
         {entry.fromCache ? (
-          <span className="text-green-600" title="Served from cache (304)">
+          <span className="text-green-600" title="Served from cache">
             <UiCheck />
           </span>
         ) : (
@@ -325,7 +325,7 @@ function CachePanel({ cache }: { cache: CacheStatus }) {
       <div className="flex items-center justify-between mb-2">
         <div className="flex items-center gap-2">
           <UiDatabase className={cache.enabled ? 'text-green-600' : 'text-amber-600'} />
-          <span className="text-xs font-semibold text-muted-foreground uppercase">HTTP cache</span>
+          <span className="text-xs font-semibold text-muted-foreground uppercase">Gavel database</span>
           <span className={`text-xs px-2 py-0.5 rounded ${cache.enabled ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}`}>
             {cache.enabled ? 'ENABLED' : 'DISABLED'}
           </span>
@@ -355,7 +355,7 @@ function CachePanel({ cache }: { cache: CacheStatus }) {
           )}
         </div>
         <div>
-          <div className="text-muted-foreground">Retention</div>
+          <div className="text-muted-foreground">Artifact retention on disk</div>
           <div className="font-mono text-foreground">{formatDuration(cache.retentionSec)}</div>
         </div>
       </div>

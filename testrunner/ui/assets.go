@@ -29,9 +29,8 @@ var bundleFS = func() fs.FS {
 	return sub
 }()
 
-// handleAssets serves the entry and its chunks. Hashed chunks are immutable;
-// the stable entry gets a short cache so a rebuilt binary is picked up.
-func handleAssets(w http.ResponseWriter, r *http.Request) {
+// ServeAssets serves the embedded entry and chunks at AssetsMount independently of a test run.
+func ServeAssets(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, AssetsMount+"/")
 	// Only the embed build is served: not the library build under lib/, and no
 	// directory listings. ServeFileFS rejects ".." in the request path.

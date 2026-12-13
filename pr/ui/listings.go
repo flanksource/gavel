@@ -13,6 +13,7 @@ import (
 	"github.com/flanksource/clicky/route"
 	"github.com/google/uuid"
 
+	"github.com/flanksource/gavel/github/resource"
 	"github.com/flanksource/gavel/listcache"
 )
 
@@ -29,6 +30,7 @@ type Listings struct {
 	store       *listcache.Store
 	transcripts *sessionquery.TranscriptOptions
 	reader      io.Closer
+	closeGitHub func(context.Context) error
 	servers     sync.Map // uuid.UUID -> *Server
 
 	PRs       *listcache.Listing[PRRow]
@@ -75,6 +77,9 @@ func OpenListings(ctx context.Context, store *listcache.Store) (_ *Listings, err
 			return nil, err
 		}
 	}
+	if l.closeGitHub, err = resource.Attach(store.ChangeStore, &l.registry); err != nil {
+		return nil, err
+	}
 	return l, nil
 }
 
@@ -83,6 +88,9 @@ func (l *Listings) Close(ctx context.Context) error {
 	var err error
 	if l.reader != nil {
 		err = l.reader.Close()
+	}
+	if l.closeGitHub != nil {
+		err = errors.Join(err, l.closeGitHub(ctx))
 	}
 	return errors.Join(err, l.PRs.Close(ctx), l.PRDetails.Close(ctx), l.Projects.Close(ctx), l.Todos.Close(ctx), l.Comments.Close(ctx))
 }

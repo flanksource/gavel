@@ -38,12 +38,17 @@ func (r PRRow) active() bool {
 // its dashboard's poller last listed them.
 func openPRListing(ctx context.Context, store *listcache.Store, l *Listings) (*listcache.Listing[PRRow], error) {
 	return listcache.Open(ctx, store, listcache.Spec[PRRow]{
-		Name:    "prs",
-		ID:      func(row PRRow) string { return prKey(row.PRListItem) },
-		Org:     func(row PRRow) uuid.UUID { return row.Org },
-		Source:  func(_ context.Context, org uuid.UUID, id string) (PRRow, error) { return readPRRow(l, org, id) },
+		Name: "prs",
+		ID:   func(row PRRow) string { return prKey(row.PRListItem) },
+		Org:  func(row PRRow) uuid.UUID { return row.Org },
+		Source: func(ctx context.Context, org uuid.UUID, id string) (PRRow, error) {
+			return loadPRSummary(ctx, l, org, id)
+		},
 		Indexes: prIndexes(),
 		Prewarm: collection.Prewarm{All: true, Batch: github.PRActivityBatch},
+		Visibility: func(ctx context.Context) (func(PRRow) bool, string, error) {
+			return listingPRVisibility(ctx, l, func(row PRRow) string { return row.Repo }, nil)
+		},
 		SourceMany: func(ctx context.Context, org uuid.UUID, ids []string) ([]PRRow, error) {
 			s, err := l.server(org)
 			if err != nil {
@@ -64,6 +69,59 @@ func openPRListing(ctx context.Context, store *listcache.Store, l *Listings) (*l
 			return rows, nil
 		},
 	})
+}
+
+func loadPRSummary(ctx context.Context, l *Listings, org uuid.UUID, id string) (PRRow, error) {
+	row, err := readPRRow(l, org, id)
+	if err != nil {
+		return PRRow{}, err
+	}
+	s, err := l.server(org)
+	if err != nil {
+		return PRRow{}, err
+	}
+	if s.detailSyncer == nil {
+		return row, nil
+	}
+	opts, err := s.prDetailOptions(ctx, row.Repo)
+	if err != nil {
+		return PRRow{}, err
+	}
+	key := listcache.Key(org, id)
+	previous, found, err := l.PRs.Lookup(ctx, key)
+	if err != nil {
+		return PRRow{}, err
+	}
+	if found {
+		row = previous
+	}
+	detail, err := s.detailSyncer.hotPRDetail(ctx, key)
+	if err != nil {
+		return PRRow{}, err
+	}
+	activities, limit, err := github.FetchPRActivities(opts, []github.PRListItem{row.PRListItem})
+	s.SetRateLimit(limit)
+	if errors.Is(err, github.ErrPRUnavailable) {
+		return PRRow{}, collection.ErrNotFound
+	}
+	if err != nil {
+		return PRRow{}, err
+	}
+	if len(activities) != 1 || activities[0] == nil {
+		return PRRow{}, collection.ErrNotFound
+	}
+	activity := activities[0]
+	if errors.Is(activity.Error, github.ErrPRUnavailable) {
+		return PRRow{}, collection.ErrNotFound
+	}
+	if activity.Error != nil {
+		return PRRow{}, activity.Error
+	}
+	if err := s.detailSyncer.refreshSummary(opts, &row, detail, activity); err != nil {
+		return PRRow{}, err
+	}
+	row.RefreshError = ""
+	return row, nil
 }
 
 func prIndexes() []collection.Index[PRRow] {

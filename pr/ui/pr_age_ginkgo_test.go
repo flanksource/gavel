@@ -21,7 +21,7 @@ var _ = Describe("PR age exports", func() {
 		}}
 		req, ok := parseRouteRequest(httptest.NewRequest("GET", "/prs.json?age="+age, nil))
 		Expect(ok).To(BeTrue())
-		report, err := server.buildExportReport(req)
+		report, err := server.buildExportReport(GinkgoT().Context(), req)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(report.PRs).To(WithTransform(func(nodes []*PRViewNode) []int {
 			var numbers []int

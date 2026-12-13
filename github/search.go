@@ -1,6 +1,8 @@
 package github
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strconv"
@@ -10,6 +12,7 @@ import (
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/github/resource"
 	"github.com/flanksource/gavel/pr/model"
 )
 
@@ -346,34 +349,69 @@ func buildSearchQueryForRepos(repos []string, searchOpts PRSearchOptions) string
 }
 
 func SearchPRs(opts Options, searchOpts PRSearchOptions) (PRSearchResults, *RateLimit, error) {
+	if err := opts.context().Err(); err != nil {
+		return nil, nil, err
+	}
 	token, err := opts.token()
 	if err != nil {
 		return nil, nil, err
 	}
 
-	if len(searchOpts.Repos) > 0 {
-		return searchMultipleRepos(token, searchOpts)
+	multi := len(searchOpts.Repos) > 0
+	var query string
+	if multi {
+		query = buildSearchQueryForRepos(searchOpts.Repos, searchOpts)
+	} else {
+		queryOptions := opts
+		queryOptions.Token, queryOptions.TokenSource = token, nil
+		query, err = buildSearchQuery(queryOptions, searchOpts, githubAPIBase())
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 
-	queryString, err := buildSearchQuery(opts, searchOpts, githubAPIBase())
+	id := fmt.Sprintf("%t:%t:%t:%d:%s:%q", multi, searchOpts.Paginate, searchOpts.Status, searchOpts.Limit, searchOpts.Since.UTC().Format(time.RFC3339), query)
+	request := resource.Request{Name: "pull-request-searches", Scope: opts.readScope(token), ID: id, TTL: 5 * time.Second, Force: true}
+	result, err := resource.Read(opts.context(), request, func(ctx context.Context) (prSearchRead, error) {
+		return readPRSearch(ctx, token, query, searchOpts)
+	})
 	if err != nil {
+		if limited, ok := errors.AsType[*rateLimitError](err); ok {
+			return nil, limited.limit, limited.cause
+		}
 		return nil, nil, err
 	}
 
-	items, rl, err := executeSearch(token, queryString, searchOpts)
+	for i := range result.Items {
+		result.Items[i].ShowURL = searchOpts.ShowURL
+		result.Items[i].ShowAuthor = searchOpts.ShowAuthor
+	}
+	if !multi && searchOpts.Verbose && searchOpts.Status {
+		enrichFailedChecks(opts, result.Items, searchOpts.FetchLogs)
+	}
+	if !multi && !searchOpts.All {
+		markCurrentBranch(opts, result.Items)
+	}
+	return result.Items, result.Rate, nil
+}
+
+type prSearchRead struct {
+	Items PRSearchResults
+	Rate  *RateLimit
+}
+
+func readPRSearch(ctx context.Context, token, query string, opts PRSearchOptions) (prSearchRead, error) {
+	var result prSearchRead
+	var err error
+	if len(opts.Repos) > 0 {
+		result.Items, result.Rate, err = searchMultipleRepos(ctx, token, opts)
+	} else {
+		result.Items, result.Rate, err = executeSearch(ctx, token, query, opts)
+	}
 	if err != nil {
-		return nil, rl, err
+		return prSearchRead{}, &rateLimitError{limit: result.Rate, cause: err}
 	}
-
-	if searchOpts.Verbose && searchOpts.Status {
-		enrichFailedChecks(opts, items, searchOpts.FetchLogs)
-	}
-
-	if !searchOpts.All {
-		markCurrentBranch(opts, items)
-	}
-
-	return items, rl, nil
+	return result, nil
 }
 
 // searchMultipleRepos collapses multi-repo searches into a single GraphQL
@@ -381,7 +419,7 @@ func SearchPRs(opts Options, searchOpts PRSearchOptions) (PRSearchResults, *Rate
 // GitHub's search API accepts any number of repo qualifiers; to stay within
 // practical URL/query length limits we chunk into batches of maxReposPerQuery.
 // Per-repo result limit is enforced client-side since `first:` is shared.
-func searchMultipleRepos(token string, searchOpts PRSearchOptions) (PRSearchResults, *RateLimit, error) {
+func searchMultipleRepos(ctx context.Context, token string, searchOpts PRSearchOptions) (PRSearchResults, *RateLimit, error) {
 	const maxReposPerQuery = 20
 	var all PRSearchResults
 	var discovered prSearchResultSet
@@ -402,13 +440,9 @@ func searchMultipleRepos(token string, searchOpts PRSearchOptions) (PRSearchResu
 		}
 		chunkOpts.Limit = min(100, baseLimit*len(chunk))
 
-		items, rl, err := executeSearchThrough(token, queryString, chunkOpts, through)
+		items, rl, err := executeSearchThrough(ctx, token, queryString, chunkOpts, through)
 		if err != nil {
-			if searchOpts.Paginate {
-				return nil, rl, fmt.Errorf("discover PRs in %v: %w", chunk, err)
-			}
-			logger.Warnf("failed to search repos %v: %v", chunk, err)
-			continue
+			return nil, rl, fmt.Errorf("discover PRs in %v: %w", chunk, err)
 		}
 		if searchOpts.Paginate {
 			discovered.add(items)

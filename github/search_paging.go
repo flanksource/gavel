@@ -17,21 +17,22 @@ const githubSearchResultCap = 1000
 var errIncompletePRDiscovery = errors.New("incomplete PR discovery")
 
 type prSearch struct {
+	ctx   context.Context
 	token string
 	query string
 	opts  PRSearchOptions
 	rate  *RateLimit
 }
 
-func executeSearch(token, queryString string, opts PRSearchOptions) (PRSearchResults, *RateLimit, error) {
-	return executeSearchThrough(token, queryString, opts, time.Now().UTC().Truncate(time.Second))
+func executeSearch(ctx context.Context, token, queryString string, opts PRSearchOptions) (PRSearchResults, *RateLimit, error) {
+	return executeSearchThrough(ctx, token, queryString, opts, time.Now().UTC().Truncate(time.Second))
 }
 
-func executeSearchThrough(token, queryString string, opts PRSearchOptions, through time.Time) (PRSearchResults, *RateLimit, error) {
+func executeSearchThrough(ctx context.Context, token, queryString string, opts PRSearchOptions, through time.Time) (PRSearchResults, *RateLimit, error) {
 	if opts.Limit <= 0 || opts.Limit > 100 {
 		opts.Limit = 50
 	}
-	search := prSearch{token: token, query: prSearchQuery, opts: opts}
+	search := prSearch{ctx: ctx, token: token, query: prSearchQuery, opts: opts}
 	if opts.Status {
 		search.query = prSearchQueryWithStatus
 	}
@@ -128,7 +129,7 @@ func (s *prSearch) page(query string, after *string) (searchResult, error) {
 		return searchResult{}, fmt.Errorf("PR discovery rate limit exhausted")
 	}
 	logger.Tracef("searching PRs via GraphQL: %s", query)
-	body, rate, err := postGraphQL(context.Background(), s.token, graphqlEndpoint(), activity.KindSearch, s.query, map[string]any{
+	body, rate, err := postGraphQL(s.ctx, s.token, graphqlEndpoint(), activity.KindSearch, s.query, map[string]any{
 		"query": query, "first": s.opts.Limit, "after": after,
 	})
 	if rate != nil {
@@ -140,6 +141,9 @@ func (s *prSearch) page(query string, after *string) (searchResult, error) {
 	var response searchResponse
 	if err := json.Unmarshal(body, &response); err != nil {
 		return searchResult{}, fmt.Errorf("parse search response: %w", err)
+	}
+	if response.Data.Search.Nodes == nil {
+		return searchResult{}, fmt.Errorf("PR search response is missing search nodes")
 	}
 	return response.Data.Search, nil
 }

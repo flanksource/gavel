@@ -1,10 +1,15 @@
 package github
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/flanksource/gavel/github/activity"
+	"github.com/flanksource/gavel/github/resource"
 	"github.com/flanksource/gavel/pr/model"
 )
 
@@ -18,14 +23,26 @@ const closingIssuesQuery = `query($id: ID!, $after: String) {
 }`
 
 func ClosingIssues(opts Options, nodeID string) ([]model.PRComment, error) {
+	if nodeID == "" {
+		return nil, errors.New("closing issues require a pull request node ID")
+	}
 	token, err := opts.token()
 	if err != nil {
 		return nil, err
 	}
+	// Auto-merge verification must use the current set of linked issues.
+	request := resource.Request{Name: "pull-request-closing-issues", Scope: opts.readScope(token), ID: strings.ToLower(opts.Repo) + ":" + nodeID, TTL: 30 * time.Second, Force: true}
+	return resource.Read(opts.context(), request, func(ctx context.Context) ([]model.PRComment, error) {
+		return loadClosingIssues(ctx, token, nodeID)
+	})
+}
+
+func loadClosingIssues(ctx context.Context, token, nodeID string) ([]model.PRComment, error) {
 	var issues []model.PRComment
 	vars := map[string]any{"id": nodeID}
+	seen := make(map[string]bool)
 	for {
-		data, _, err := postGraphQL(opts.context(), token, graphqlEndpoint(), activity.KindGraphQL, closingIssuesQuery, vars)
+		data, _, err := postGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, closingIssuesQuery, vars)
 		if err != nil {
 			return nil, err
 		}
@@ -51,9 +68,10 @@ func ClosingIssues(opts Options, nodeID string) ([]model.PRComment, error) {
 			return issues, nil
 		}
 		cursor := page.PageInfo.EndCursor
-		if cursor == "" || cursor == vars["after"] {
+		if cursor == "" || seen[cursor] {
 			return nil, fmt.Errorf("linked issue pagination did not advance")
 		}
+		seen[cursor] = true
 		vars["after"] = cursor
 	}
 }

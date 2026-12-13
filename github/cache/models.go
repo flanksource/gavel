@@ -6,58 +6,21 @@ import (
 	"github.com/google/uuid"
 )
 
-// HTTPCacheEntry stores a cached REST response keyed by (URL, Method).
-// On a subsequent request the ETag is sent as If-None-Match; a 304 response
-// from GitHub is served from this cache and does not count against the
-// primary REST rate limit.
-type HTTPCacheEntry struct {
-	OrgID        uuid.UUID  `gorm:"primaryKey;type:uuid"`
-	UserID       *uuid.UUID `gorm:"type:uuid"`
-	URL          string     `gorm:"primaryKey;size:1024"`
-	Method       string     `gorm:"primaryKey;size:8"`
-	ETag         string     `gorm:"size:256"`
-	LastModified string     `gorm:"size:64"`
-	StatusCode   int
-	Body         []byte
-	// Headers stores a JSON-encoded map[string]string of response headers we
-	// care about (Content-Type, Link, etc.). Stored as bytes so it round-trips
-	// without requiring a driver-specific JSON representation.
-	Headers   []byte
-	FetchedAt time.Time `gorm:"index"`
-	// ExpiresAt is optional. When nil the entry never expires on its own —
-	// it is only revalidated via ETag. When set, the cache treats it as a
-	// hard upper bound and will issue a fresh request after expiry even if
-	// the ETag still matches.
-	ExpiresAt *time.Time
-}
-
-// WorkflowRunCache stores completed GitHub Actions workflow runs. A completed
-// run only changes when it is re-run, which keeps its run id: readers check the
-// row against the PR's checks (see github.FetchRunJobs). In-progress runs are
-// NOT stored here — those go through the ETag-aware HTTP cache only.
+// WorkflowRunCache stores completed GitHub Actions workflow runs. Non-completed
+// rows carry only the observation time to fence older concurrent writes.
 type WorkflowRunCache struct {
 	OrgID      uuid.UUID  `gorm:"primaryKey;type:uuid"`
 	UserID     *uuid.UUID `gorm:"type:uuid"`
-	RunID      int64      `gorm:"primaryKey"`
-	Repo       string     `gorm:"index;size:255"`
+	ReadScope  string     `gorm:"primaryKey"`
+	Repo       string     `gorm:"primaryKey;index;size:255"`
+	RunID      int64      `gorm:"primaryKey;autoIncrement:false"`
 	Status     string     `gorm:"size:32"`
 	Conclusion string     `gorm:"size:32"`
 	// Payload is the JSON-encoded *github.WorkflowRun including its jobs and
 	// steps. Stored as JSON so the github package can stay free of
 	// cache-specific types.
-	Payload   []byte
-	FetchedAt time.Time
-}
-
-// JobLogCache records raw GitHub Actions job logs once the job has reached a
-// terminal conclusion. Logs can be 10–50MB, so they are stored gzipped in the
-// organization's blob store under LogKey; callers see plain strings.
-type JobLogCache struct {
-	OrgID     uuid.UUID  `gorm:"primaryKey;type:uuid"`
-	UserID    *uuid.UUID `gorm:"type:uuid"`
-	JobID     int64      `gorm:"primaryKey"`
-	Repo      string     `gorm:"size:255"`
-	LogKey    string
+	Payload []byte
+	// FetchedAt is when the upstream request started.
 	FetchedAt time.Time
 }
 
@@ -66,8 +29,9 @@ type JobLogCache struct {
 type WorkflowDefCache struct {
 	OrgID      uuid.UUID  `gorm:"primaryKey;type:uuid"`
 	UserID     *uuid.UUID `gorm:"type:uuid"`
+	ReadScope  string     `gorm:"primaryKey"`
 	Repo       string     `gorm:"primaryKey;size:255"`
-	WorkflowID int64      `gorm:"primaryKey"`
+	WorkflowID int64      `gorm:"primaryKey;autoIncrement:false"`
 	SHA        string     `gorm:"primaryKey;size:64"`
 	Path       string     `gorm:"size:512"`
 	YAML       string

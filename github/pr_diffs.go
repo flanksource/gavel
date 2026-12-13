@@ -6,6 +6,11 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
+
+	"github.com/flanksource/gavel/github/activity"
+	"github.com/flanksource/gavel/github/resource"
+	"github.com/google/uuid"
 )
 
 const maxRemoteDiffBytes = 256 * 1024
@@ -45,22 +50,36 @@ func FetchCommitDiff(opts Options, sha string) (DiffPayload, error) {
 	}
 
 	path := fmt.Sprintf("/repos/%s/commits/%s", repoPath, url.PathEscape(sha))
-	result, err := cachedGet(context.Background(), opts.cacheStore(), token, path, cachedGetOptions{Headers: map[string]string{
-		"Accept": "application/vnd.github.diff",
-	}})
-	if err != nil {
-		return DiffPayload{}, err
-	}
-	return truncateRemoteDiff(string(result.Body), false), nil
+	req := resource.Request{Name: "commit-diffs", Scope: opts.readScope(token), ID: repoPath + ":" + sha, TTL: commitTTL(sha)}
+	return resource.Read(opts.context(), req, func(ctx context.Context) (DiffPayload, error) {
+		body, err := restGet(ctx, token, path, "application/vnd.github.diff")
+		if err != nil {
+			return DiffPayload{}, err
+		}
+		return truncateRemoteDiff(string(body), false), nil
+	})
 }
 
+type PRFilePatchRequest struct {
+	Number   int
+	Filename string
+	BaseSHA  string
+	HeadSHA  string
+}
+
+const (
+	mutablePatchTTL    = 5 * time.Second
+	revisionPatchTTL   = time.Hour
+	patchGenerationTTL = 2 * revisionPatchTTL
+)
+
 // FetchPRFilePatch returns the text patch for one file in a pull request.
-func FetchPRFilePatch(opts Options, number int, filename string) (DiffPayload, error) {
-	filename = strings.TrimSpace(filename)
-	if number <= 0 {
+func FetchPRFilePatch(opts Options, patch PRFilePatchRequest) (DiffPayload, error) {
+	patch.Filename = strings.TrimSpace(patch.Filename)
+	if patch.Number <= 0 {
 		return DiffPayload{}, fmt.Errorf("pull request number must be positive")
 	}
-	if filename == "" {
+	if patch.Filename == "" {
 		return DiffPayload{}, fmt.Errorf("file path is required")
 	}
 	token, err := opts.token()
@@ -76,28 +95,108 @@ func FetchPRFilePatch(opts Options, number int, filename string) (DiffPayload, e
 		return DiffPayload{}, err
 	}
 
+	generationRequest := prPatchGeneration(opts, token, repoPath, patch.Number)
+	generation, _, err := resource.Peek[string](opts.context(), generationRequest)
+	if err != nil {
+		return DiffPayload{}, err
+	}
+	revision := ""
+	ttl := mutablePatchTTL
+	if fullSHA.MatchString(patch.BaseSHA) && fullSHA.MatchString(patch.HeadSHA) {
+		revision = strings.ToLower(patch.BaseSHA + ":" + patch.HeadSHA)
+		ttl = revisionPatchTTL
+	}
+	key := fmt.Sprintf("%s:%q:%q:%s", generationRequest.ID, generation, revision, patch.Filename)
+	request := resource.Request{Name: "pull-request-file-patches", Scope: generationRequest.Scope, ID: key, TTL: ttl}
+	path := fmt.Sprintf("/repos/%s/pulls/%d", repoPath, patch.Number)
+	return resource.Read(opts.context(), request, func(ctx context.Context) (DiffPayload, error) {
+		result, err := readPRFilePatch(ctx, token, path, patch)
+		if err != nil || revision == "" {
+			return result, err
+		}
+		if err := validatePRPatchRevision(ctx, token, repo, patch.Number, revision); err != nil {
+			return DiffPayload{}, err
+		}
+		return result, nil
+	})
+}
+
+func readPRFilePatch(ctx context.Context, token, path string, patch PRFilePatchRequest) (DiffPayload, error) {
 	for page := 1; page <= 30; page++ {
-		path := fmt.Sprintf("/repos/%s/pulls/%d/files?per_page=100&page=%d", repoPath, number, page)
-		result, err := cachedGet(context.Background(), opts.cacheStore(), token, path, cachedGetOptions{})
+		body, err := restGet(ctx, token, fmt.Sprintf("%s/files?per_page=100&page=%d", path, page), "")
 		if err != nil {
 			return DiffPayload{}, err
 		}
 		var files []restPRFile
-		if err := json.Unmarshal(result.Body, &files); err != nil {
+		if err := json.Unmarshal(body, &files); err != nil {
 			return DiffPayload{}, fmt.Errorf("parse pull request files: %w", err)
 		}
+		if files == nil {
+			return DiffPayload{}, fmt.Errorf("files for pull request #%d must be an array", patch.Number)
+		}
 		for _, file := range files {
-			if file.Filename != filename {
-				continue
+			if file.Filename == patch.Filename {
+				diff := formatPRFilePatch(file)
+				return truncateRemoteDiff(diff, diff == ""), nil
 			}
-			diff := formatPRFilePatch(file)
-			return truncateRemoteDiff(diff, diff == ""), nil
 		}
 		if len(files) < 100 {
 			break
 		}
 	}
-	return DiffPayload{}, fmt.Errorf("file %q not found in pull request #%d", filename, number)
+	return DiffPayload{}, fmt.Errorf("file %q not found in pull request #%d", patch.Filename, patch.Number)
+}
+
+const prPatchRevisionQuery = `query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) { number headRefOid baseRef { target { oid } } }
+  }
+}`
+
+func validatePRPatchRevision(ctx context.Context, token, repo string, number int, revision string) error {
+	owner, name, _ := strings.Cut(repo, "/")
+	body, _, err := postGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, prPatchRevisionQuery, map[string]any{
+		"owner": owner, "repo": name, "number": number,
+	})
+	if err != nil {
+		return err
+	}
+	var result graphQLResponse
+	if err := json.Unmarshal(body, &result); err != nil {
+		return fmt.Errorf("parse pull request revisions: %w", err)
+	}
+	pr, err := result.Data.Repository.decodePullRequest()
+	if err != nil {
+		return err
+	}
+	if pr == nil || pr.Number != number || pr.BaseRef == nil || !strings.EqualFold(pr.BaseRef.Target.OID+":"+pr.HeadRefOid, revision) {
+		return fmt.Errorf("pull request revisions changed while reading file patch from %s#%d", repo, number)
+	}
+	return nil
+}
+
+// InvalidatePRFilePatches advances the PR's generation so in-flight loads cannot revive prior patches.
+func InvalidatePRFilePatches(opts Options, number int) error {
+	if number <= 0 {
+		return fmt.Errorf("pull request number must be positive")
+	}
+	token, err := opts.token()
+	if err != nil {
+		return err
+	}
+	repo, err := opts.resolveRepo()
+	if err != nil {
+		return err
+	}
+	path, err := repoAPIPath(repo)
+	if err != nil {
+		return err
+	}
+	return resource.Put(opts.context(), prPatchGeneration(opts, token, path, number), uuid.NewString())
+}
+
+func prPatchGeneration(opts Options, token, repo string, number int) resource.Request {
+	return resource.Request{Name: "pull-request-patch-generations", Scope: opts.readScope(token), ID: fmt.Sprintf("%s:%d", strings.ToLower(repo), number), TTL: patchGenerationTTL}
 }
 
 func repoAPIPath(repo string) (string, error) {

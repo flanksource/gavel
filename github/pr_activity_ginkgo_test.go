@@ -53,4 +53,28 @@ var _ = Describe("PR activity batches", func() {
 		Expect(rows[0].Error).To(MatchError("temporarily unavailable"))
 		Expect(rows[1].PR.HeadRefOID).To(Equal("head-b"))
 	})
+
+	It("rejects a response whose alias contains another pull request", func(ctx SpecContext) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"data":{"r0":{"pullRequest":{"number":23,"headRefOid":"head-b"}}}}`))
+		}))
+		DeferCleanup(server.Close)
+		GinkgoT().Setenv("GITHUB_API_URL", server.URL)
+		rows, _, err := FetchPRActivities(Options{Context: ctx, Token: "test-token"}, []PRListItem{{Repo: "acme/first", Number: 17}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rows[0].Error).To(MatchError(ContainSubstring("expected PR acme/first#17, received #23")))
+		Expect(rows[0].PR).To(BeNil())
+	})
+
+	It("reports definitive access denial on the affected alias", func(ctx SpecContext) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"data":{"r0":null,"r1":{"pullRequest":{"number":23}}},"errors":[{"message":"denied","type":"FORBIDDEN","path":["r0"]}]}`))
+		}))
+		DeferCleanup(server.Close)
+		GinkgoT().Setenv("GITHUB_API_URL", server.URL)
+		rows, _, err := FetchPRActivities(Options{Context: ctx, Token: "test-token"}, []PRListItem{{Repo: "acme/first", Number: 17}, {Repo: "acme/second", Number: 23}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rows[0].Error).To(MatchError(ErrPRUnavailable))
+		Expect(rows[1].PR.Number).To(Equal(23))
+	})
 })

@@ -2,10 +2,13 @@ package ui
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/flanksource/gavel/github"
+	"github.com/flanksource/gavel/github/resource"
 	"github.com/flanksource/gavel/listcache"
 	"github.com/flanksource/gavel/tenant"
 	. "github.com/onsi/ginkgo/v2"
@@ -21,6 +24,7 @@ var _ = Describe("dashboard debug console", func() {
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(listings.Close)
 		base := newDashboardTestServer(&Server{listings: listings}).URL
+		Expect(resource.Put(ctx, resource.Request{Name: "example", Scope: tenant.LocalOrgID.String() + ":identity:", ID: "private", TTL: time.Minute}, "private data")).To(Succeed())
 		resp := doRequest(newRequest(http.MethodGet, base+"/api/v1/devtools/cache", nil, nil))
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
 		var rows []struct {
@@ -30,12 +34,21 @@ var _ = Describe("dashboard debug console", func() {
 		Expect(json.NewDecoder(resp.Body).Decode(&rows)).To(Succeed())
 		Expect(rows).To(ConsistOf(
 			HaveField("Resource", "prs"), HaveField("Resource", "pr-details"), HaveField("Resource", "projects"),
-			HaveField("Resource", "todos"), HaveField("Resource", "comments"),
+			HaveField("Resource", "todos"), HaveField("Resource", "comments"), HaveField("Resource", "github-example-1m0s"),
 		))
 		for _, row := range rows {
 			Expect(row.Scopes).To(HaveLen(1), row.Resource)
 			Expect(row.Scopes[0].Tiers).To(HaveLen(3), row.Resource)
 		}
+		statsURL := base + "/api/cache-data/github-example-1m0s"
+		stats := doRequest(newRequest(http.MethodGet, statsURL, nil, nil))
+		Expect(stats.StatusCode).To(Equal(http.StatusOK))
+		body, err := io.ReadAll(stats.Body)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(body)).To(ContainSubstring(tenant.LocalOrgID.String()))
+		Expect(string(body)).NotTo(Or(ContainSubstring("private"), ContainSubstring("identity")))
+		Expect(stats.Header.Get("X-Change-Cursor")).To(BeEmpty())
+		Expect(doRequest(newRequest(http.MethodGet, statsURL+"/private", nil, nil)).StatusCode).To(Equal(http.StatusNotFound))
 		events := openDashboardEvents(base)
 		Expect(events.subscribe("changes", "/api/v1/devtools/events/prs").StatusCode).To(Equal(http.StatusNoContent))
 		Expect(listings.PRs.Put(ctx, PRRow{Org: tenant.LocalOrgID, PRListItem: github.PRListItem{Repo: "acme/example", Number: 42}})).To(Succeed())

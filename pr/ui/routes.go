@@ -1,10 +1,13 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
+
+	"github.com/flanksource/clicky/cache/collection"
 	"time"
 
 	"github.com/flanksource/clicky"
@@ -337,11 +340,21 @@ func splitList(v string) []string {
 
 var errRouteNodeNotFound = fmt.Errorf("route node not found")
 
-func (s *Server) buildExportReport(req routeRequest) (*exportReport, error) {
+func (s *Server) buildExportReport(ctx context.Context, req routeRequest) (*exportReport, error) {
 	s.mu.RLock()
 	prs := s.prs
 	done := !s.paused
 	s.mu.RUnlock()
+	if s.listings != nil && s.listings.PRs != nil {
+		page, err := s.listings.PRs.QueryFor(ctx, collection.Query[PRRow]{Scopes: []string{s.orgID().String()}, Desc: true})
+		if err != nil {
+			return nil, err
+		}
+		prs = make(github.PRSearchResults, 0, len(page.Items))
+		for _, row := range page.Items {
+			prs = append(prs, row.PRListItem)
+		}
+	}
 
 	report := &exportReport{
 		Tab:     req.Tab,
@@ -364,7 +377,7 @@ func (s *Server) buildExportReport(req routeRequest) (*exportReport, error) {
 		if selected == nil {
 			return nil, errRouteNodeNotFound
 		}
-		if err := s.populatePRDetail(selected); err != nil {
+		if err := s.populatePRDetail(ctx, selected); err != nil {
 			selected.Detail = err.Error()
 		}
 		report.Selected = selected

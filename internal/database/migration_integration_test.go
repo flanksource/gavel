@@ -32,6 +32,8 @@ func TestHCLMigrationFromExistingGitHubSchema(t *testing.T) {
 		&legacyTestRunCursor{},
 	))
 	require.NoError(t, legacy.Create(&legacyHTTPCacheEntry{URL: "https://example.test", Method: "GET", StatusCode: 200}).Error)
+	require.NoError(t, legacy.Exec(`INSERT INTO workflow_run_caches (run_id, status, payload) VALUES (7, 'completed', ?)`, []byte(`{"name":"legacy"}`)).Error)
+	require.NoError(t, legacy.Create(&legacyWorkflowDefCache{Repo: "owner/repo", WorkflowID: 11, SHA: "abc", Path: "ci.yml", YAML: "name: legacy"}).Error)
 	require.NoError(t, legacy.Exec(`
 		CREATE TABLE migration_unmanaged (id integer PRIMARY KEY, value text NOT NULL);
 		INSERT INTO migration_unmanaged (id, value) VALUES (1, 'preserve me')
@@ -69,9 +71,21 @@ func TestHCLMigrationFromExistingGitHubSchema(t *testing.T) {
 	for _, table := range []string{"commit_stat_caches", "commit_stat_cursors"} {
 		require.False(t, db.Gorm().Migrator().HasTable(table), "retired %s should be dropped", table)
 	}
-	var cached githubcache.HTTPCacheEntry
+	var cached legacyHTTPCacheEntry
 	require.NoError(t, db.Gorm().First(&cached, "url = ? AND method = ?", "https://example.test", "GET").Error)
 	require.Equal(t, 200, cached.StatusCode)
+	var preservedRun struct {
+		Repo, ReadScope string
+		Payload         []byte
+	}
+	require.NoError(t, db.Gorm().Raw(`SELECT repo, read_scope, payload FROM workflow_run_caches WHERE run_id = 7`).Row().Scan(&preservedRun.Repo, &preservedRun.ReadScope, &preservedRun.Payload))
+	assert.Empty(t, preservedRun.Repo, "legacy rows without repositories remain archived")
+	assert.Empty(t, preservedRun.ReadScope)
+	assert.Equal(t, []byte(`{"name":"legacy"}`), preservedRun.Payload)
+	var preservedScope, preservedYAML string
+	require.NoError(t, db.Gorm().Raw(`SELECT read_scope, yaml FROM workflow_def_caches WHERE workflow_id = 11`).Row().Scan(&preservedScope, &preservedYAML))
+	assert.Empty(t, preservedScope)
+	assert.Equal(t, "name: legacy", preservedYAML)
 	var unmanagedValue string
 	require.NoError(t, db.Gorm().Raw(`SELECT value FROM migration_unmanaged WHERE id = 1`).Scan(&unmanagedValue).Error)
 	assert.Equal(t, "preserve me", unmanagedValue)
@@ -88,7 +102,8 @@ func TestHCLMigrationFromExistingGitHubSchema(t *testing.T) {
 	fresh, err := database.Open(t.Context(), database.WithMigrations())
 	require.NoError(t, err, "migration should create the complete schema from scratch")
 	require.NoError(t, fresh.Close())
-	for _, table := range []string{"captain_sessions", "captain_prompt_runs", "captain_plans", "http_cache_entries", "git_repos", "git_range_stats", "task_run_history", "violations", "file_scans", "linter_executions", "debounce_metadata", "migration_unmanaged"} {
+	require.False(t, db.Gorm().Migrator().HasTable("http_cache_entries"))
+	for _, table := range []string{"captain_sessions", "captain_prompt_runs", "captain_plans", "git_repos", "git_range_stats", "task_run_history", "violations", "file_scans", "linter_executions", "debounce_metadata", "migration_unmanaged"} {
 		require.True(t, db.Gorm().Migrator().HasTable(table), "%s should exist after a fresh migration", table)
 	}
 
@@ -146,9 +161,10 @@ func TestHCLMigrationFreshDatabaseCreatesCurrentSchema(t *testing.T) {
 	require.False(t, db.Disabled())
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 
+	require.False(t, db.Gorm().Migrator().HasTable("http_cache_entries"))
 	for _, table := range []string{
 		"captain_sessions", "todo_workspaces", "todo_issues",
-		"http_cache_entries", "git_repos", "git_worktrees", "git_branches", "git_range_stats", "test_run_caches",
+		"git_repos", "git_worktrees", "git_branches", "git_range_stats", "test_run_caches",
 		"task_run_history",
 		"file_scans", "violations", "linter_executions", "debounce_metadata",
 	} {

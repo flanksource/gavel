@@ -1,64 +1,3 @@
-table "http_cache_entries" {
-  schema = schema.public
-
-  column "user_id" {
-    null = true
-    type = uuid
-  }
-  column "org_id" {
-    null    = false
-    type    = uuid
-    default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
-  }
-  foreign_key "http_cache_entries_user_id_fkey" {
-    columns = [column.user_id]
-    ref_columns = [table.users.column.id]
-    on_delete = SET_NULL
-    on_update = NO_ACTION
-  }
-  index "http_cache_entries_owner_idx" { columns = [column.org_id, column.user_id] }
-
-  column "url" {
-    null = false
-    type = varchar(1024)
-  }
-  column "method" {
-    null = false
-    type = varchar(8)
-  }
-  column "e_tag" {
-    null = true
-    type = varchar(256)
-  }
-  column "last_modified" {
-    null = true
-    type = varchar(64)
-  }
-  column "status_code" {
-    null = true
-    type = bigint
-  }
-  column "body" {
-    null = true
-    type = bytea
-  }
-  column "headers" {
-    null = true
-    type = bytea
-  }
-  column "fetched_at" {
-    null = true
-    type = timestamptz
-  }
-  column "expires_at" {
-    null = true
-    type = timestamptz
-  }
-
-  primary_key { columns = [column.org_id, column.url, column.method] }
-  index "idx_http_cache_entries_fetched_at" { columns = [column.fetched_at] }
-}
-
 table "workflow_run_caches" {
   schema = schema.public
 
@@ -79,12 +18,18 @@ table "workflow_run_caches" {
   }
   index "workflow_run_caches_owner_idx" { columns = [column.org_id, column.user_id] }
 
+  # Existing rows have no origin or credential identity and keep an empty scope.
+  column "read_scope" {
+    null    = false
+    type    = text
+    default = ""
+  }
   column "run_id" {
     null = false
     type = bigint
   }
   column "repo" {
-    null = true
+    null = false
     type = varchar(255)
   }
   column "status" {
@@ -99,12 +44,13 @@ table "workflow_run_caches" {
     null = true
     type = bytea
   }
+  # Observation start time, including when an invalidation has no payload.
   column "fetched_at" {
     null = true
     type = timestamptz
   }
 
-  primary_key { columns = [column.org_id, column.run_id] }
+  primary_key { columns = [column.org_id, column.read_scope, column.repo, column.run_id] }
   index "idx_workflow_run_caches_repo" { columns = [column.repo] }
 }
 
@@ -170,6 +116,11 @@ table "workflow_def_caches" {
   }
   index "workflow_def_caches_owner_idx" { columns = [column.org_id, column.user_id] }
 
+  column "read_scope" {
+    null    = false
+    type    = text
+    default = ""
+  }
   column "repo" {
     null = false
     type = varchar(255)
@@ -195,7 +146,7 @@ table "workflow_def_caches" {
     type = timestamptz
   }
 
-  primary_key { columns = [column.org_id, column.repo, column.workflow_id, column.sha] }
+  primary_key { columns = [column.org_id, column.read_scope, column.repo, column.workflow_id, column.sha] }
 }
 
 table "seen_prs" {

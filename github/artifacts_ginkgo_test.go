@@ -14,7 +14,7 @@ var _ = Describe("artifact extraction", func() {
 		logTail := "pre-build failed; to update it:\n\tgo mod tidy\n\x1b[31mfailed\x1b[0m\n"
 		malformed := "{\"error\":\"gavel exited 1 before writing results\",\"exit_code\":1,\"log_tail\":\"" + logTail + "\"}\n"
 
-		result, err := extractJSONFromZip(ginkgoArtifactZip(map[string]string{
+		result, err := extractTestZIP(ginkgoArtifactZip(map[string]string{
 			"gavel-results.json": malformed,
 			"gavel.log":          logTail,
 		}))
@@ -39,7 +39,7 @@ var _ = Describe("artifact extraction", func() {
 
 	It("leaves unrelated malformed result JSON invalid", func() {
 		malformed := []byte("{\"tests\":[{\"name\":\"failed \x1b[31mtest\"}]}")
-		result, err := extractJSONFromZip(ginkgoArtifactZip(map[string]string{
+		result, err := extractTestZIP(ginkgoArtifactZip(map[string]string{
 			"gavel-results.json": string(malformed),
 			"gavel.log":          "unrelated log\n",
 		}))

@@ -2,10 +2,13 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/gavel/github/cache"
@@ -81,6 +84,24 @@ var _ = Describe("Completed run cache", func() {
 		Expect(requests).To(BeZero())
 	})
 
+	It("seeds a cold collection from a durable snapshot after resolving credentials", func() {
+		ctx := GinkgoT().Context()
+		want := model.WorkflowRun{DatabaseID: runID, Name: "CI", Status: "completed", Conclusion: "success"}
+		payload, err := json.Marshal(want)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(options.Cache.SaveWorkflowRun(ctx, cache.WorkflowRunCache{
+			ReadScope: options.readScope(options.Token), Repo: options.Repo, RunID: runID, Status: want.Status, Conclusion: want.Conclusion,
+			Payload: payload, FetchedAt: time.Now().UTC(),
+		})).To(Succeed())
+		Expect(fetch(RunLogOptions{})).To(Equal(&want))
+		Expect(requests).To(BeZero())
+
+		revoked := options
+		revoked.TokenSource = func() (string, error) { return "", ErrNoToken }
+		_, err = FetchRunJobs(revoked, runID, RunLogOptions{})
+		Expect(err).To(MatchError(ErrNoToken))
+	})
+
 	DescribeTable("fetches a re-run again", func(logOpts RunLogOptions) {
 		fetch(RunLogOptions{})
 		runBody, jobsBody = run("completed", "success"), jobs(secondJob, "completed", "success")
@@ -114,10 +135,16 @@ var _ = Describe("Completed run cache", func() {
 	})
 
 	It("refetches a run an earlier version cached with unfinished jobs", func() {
-		persistCompletedRun(options.Cache, "acme/widgets", runID, &model.WorkflowRun{
+		cached := model.WorkflowRun{
 			DatabaseID: runID, Status: "completed", Conclusion: "success",
 			Jobs: []model.Job{{DatabaseID: firstJob, Status: "in_progress"}},
-		})
+		}
+		payload, err := json.Marshal(cached)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(options.Cache.SaveWorkflowRun(GinkgoT().Context(), cache.WorkflowRunCache{
+			ReadScope: options.readScope(options.Token), Repo: options.Repo, RunID: runID, Status: cached.Status, Conclusion: cached.Conclusion,
+			Payload: payload, FetchedAt: time.Now().UTC(),
+		})).To(Succeed())
 		Expect(fetch(RunLogOptions{}).Jobs[0].Status).To(Equal("completed"))
 	})
 
@@ -130,6 +157,122 @@ var _ = Describe("Completed run cache", func() {
 		cancelled.Context = ctx
 		_, err := FetchRunJobs(cancelled, runID, RunLogOptions{})
 		Expect(err).To(MatchError(context.Canceled))
+	})
+})
+
+var _ = Describe("Workflow read resilience", func() {
+	const runID = int64(42)
+	var (
+		options    Options
+		runDone    atomic.Bool
+		jobsStatus atomic.Int32
+		limited    atomic.Bool
+	)
+	BeforeEach(func() {
+		GinkgoT().Setenv(cache.EnvDatabaseDisable, "off")
+		store, err := cache.Open()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(store.Disabled()).To(BeTrue())
+		DeferCleanup(store.Close)
+		runDone.Store(false)
+		jobsStatus.Store(http.StatusOK)
+		limited.Store(false)
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/jobs") || strings.HasSuffix(r.URL.Path, "/jobs/7") {
+				if status := int(jobsStatus.Load()); status != http.StatusOK {
+					if limited.Load() {
+						w.Header().Set("X-RateLimit-Remaining", "0")
+					}
+					http.Error(w, "job list unavailable", status)
+					return
+				}
+				const job = `{"id":7,"run_id":42,"status":"in_progress","steps":[{"name":"test"}]}`
+				if strings.HasSuffix(r.URL.Path, "/jobs/7") {
+					fmt.Fprint(w, job)
+				} else {
+					fmt.Fprintf(w, `{"total_count":1,"jobs":[%s]}`, job)
+				}
+				return
+			}
+			state := "in_progress"
+			if runDone.Load() {
+				state = "completed"
+			}
+			fmt.Fprintf(w, `{"id":42,"status":%q}`, state)
+		}))
+		DeferCleanup(api.Close)
+		GinkgoT().Setenv("GITHUB_API_URL", api.URL)
+		options = Options{Repo: "acme/widgets", Token: "test-token", Cache: store}
+	})
+
+	It("serves one last successful typed snapshot when a later jobs read fails", func() {
+		run, err := FetchRunJobs(options, runID, RunLogOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(run.Status).To(Equal("in_progress"))
+		run.Jobs[0].Logs = "caller-specific excerpt"
+		run.Jobs[0].Steps[0].Logs = "caller-specific step excerpt"
+		runDone.Store(true)
+		jobsStatus.Store(http.StatusBadGateway)
+
+		stale, err := FetchRunJobs(options, runID, RunLogOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stale.Status).To(Equal("in_progress"), "successful metadata from a failed read must not alter the stale run")
+		Expect(stale.Stale).To(Equal("GitHub returned status 502"))
+		Expect(stale.Jobs[0].Logs).To(BeEmpty())
+		Expect(stale.Jobs[0].Steps[0].Logs).To(BeEmpty())
+	})
+
+	It("does not serve another credential's last run or reuse a snapshot after access fails", func() {
+		_, err := FetchRunJobs(options, runID, RunLogOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		jobsStatus.Store(http.StatusBadGateway)
+		other := options
+		other.Token = "other-token"
+		_, err = FetchRunJobs(other, runID, RunLogOptions{})
+		Expect(err).To(MatchError(ContainSubstring("502")))
+
+		jobsStatus.Store(http.StatusForbidden)
+		_, err = FetchRunJobs(options, runID, RunLogOptions{})
+		Expect(err).To(MatchError(ContainSubstring("403")))
+		jobsStatus.Store(http.StatusBadGateway)
+		_, err = FetchRunJobs(options, runID, RunLogOptions{})
+		Expect(err).To(MatchError(ContainSubstring("502")))
+	})
+
+	It("keeps a last confirmed run when GitHub returns a quota-exhausted 403", func() {
+		_, err := FetchRunJobs(options, runID, RunLogOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		limited.Store(true)
+		jobsStatus.Store(http.StatusForbidden)
+		stale, err := FetchRunJobs(options, runID, RunLogOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stale.Stale).To(Equal("GitHub rate limited this request (status 403)"))
+
+		limited.Store(false)
+		jobsStatus.Store(http.StatusBadGateway)
+		stale, err = FetchRunJobs(options, runID, RunLogOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stale.Stale).To(Equal("GitHub returned status 502"))
+	})
+
+	It("isolates exact job attempts and preserves cancellation", func() {
+		const jobID int64 = 7
+		_, err := FetchRunJobs(options, runID, RunLogOptions{JobID: jobID})
+		Expect(err).NotTo(HaveOccurred())
+		jobsStatus.Store(http.StatusBadGateway)
+		_, err = FetchRunJobs(options, runID, RunLogOptions{})
+		Expect(err).To(MatchError(ContainSubstring("502")))
+
+		ctx, cancel := context.WithCancel(GinkgoT().Context())
+		cancel()
+		cancelled := options
+		cancelled.Context = ctx
+		_, err = FetchRunJobs(cancelled, runID, RunLogOptions{JobID: jobID})
+		Expect(err).To(MatchError(context.Canceled))
+		stale, err := FetchRunJobs(options, runID, RunLogOptions{JobID: jobID})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stale.Jobs).To(ConsistOf(HaveField("DatabaseID", jobID)))
+		Expect(stale.Stale).To(Equal("GitHub returned status 502"))
 	})
 })
 

@@ -1,53 +1,64 @@
-// Tests that job logs live in the blob store with only their key in job_log_caches, and that
-// another organization can't read them.
 package cache
 
 import (
-	"context"
+	"io"
+	"strings"
 	"testing"
 
+	"github.com/flanksource/commons-db/artifact"
 	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/tenant"
-	"github.com/stretchr/testify/assert"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
 
-func readJobLogKey(t *testing.T, s *Store, jobID int64) string {
-	t.Helper()
-	var key string
-	require.NoError(t, s.gorm().Raw(`SELECT log_key FROM job_log_caches WHERE org_id = ? AND job_id = ?`, s.org, jobID).Scan(&key).Error)
-	return key
-}
-
-func blobExists(t *testing.T, store blob.Store, key string) bool {
-	t.Helper()
-	exists, err := store.Exists(context.Background(), key)
-	require.NoError(t, err)
-	return exists
-}
-
-func TestJobLogsLiveInTheBlobStore(t *testing.T) {
+func TestJobLogProviderStoresTenantScopedBlobs(t *testing.T) {
 	local, other := openTenancyStores(t)
-	blobs := blob.Local(t.TempDir())
-	local.blobs, other.blobs = blobs, blobs
+	ctx := t.Context()
+	otherCtx := tenant.WithScope(ctx, tenant.Scope{OrgID: other.OrgID()})
+	const ref, logs = "job-log-ref", "step 1\nstep 2\n"
+	provider, err := local.JobLogProvider(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, provider)
+	require.NoError(t, provider.Write(ctx, ref, strings.NewReader(logs)))
 
-	local.PutJobLogs(41, "a/b", "step 1\nstep 2\n")
+	var entry artifact.Artifact
+	require.NoError(t, local.gorm().Where("tenant_id = ? AND ref = ?", local.OrgID(), ref).Take(&entry).Error)
+	require.Equal(t, "text/plain", entry.ContentType)
+	require.Empty(t, entry.Content)
+	require.NotEmpty(t, entry.Path)
+	require.NotNil(t, entry.ExpiresAt)
+	exists, err := local.blobs.Exists(ctx, entry.Path)
+	require.NoError(t, err)
+	require.True(t, exists)
 
-	key := "orgs/" + tenant.LocalOrgID.String() + "/joblogs/41.log.gz"
-	assert.True(t, blobExists(t, blobs, key))
-	assert.Equal(t, "joblogs/41.log.gz", readJobLogKey(t, local, 41), "the row keeps only the key")
-
-	logs, ok := local.GetJobLogs(41)
+	body, ok, err := provider.Read(ctx, ref)
+	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, "step 1\nstep 2\n", logs)
-	_, ok = other.GetJobLogs(41)
-	assert.False(t, ok, "another organization can't read them")
+	result, err := io.ReadAll(body)
+	require.NoError(t, err)
+	require.NoError(t, body.Close())
+	require.Equal(t, logs, string(result))
+	_, ok, err = provider.Read(otherCtx, ref)
+	require.NoError(t, err)
+	require.False(t, ok)
+	archives, err := local.ArtifactProvider(ctx)
+	require.NoError(t, err)
+	_, ok, err = archives.Read(ctx, ref)
+	require.NoError(t, err)
+	require.False(t, ok)
 }
 
-func TestOrgBlobsIsWhereJobLogsLive(t *testing.T) {
-	local, _ := openTenancyStores(t)
-	local.blobs = blob.Local(t.TempDir())
-	local.PutJobLogs(5, "a/b", "logs")
-
-	assert.True(t, blobExists(t, local.OrgBlobs(tenant.LocalOrgID), "joblogs/5.log.gz"))
+func TestOrgBlobsPreservesLegacyJobLogPrefix(t *testing.T) {
+	ctx := t.Context()
+	store := &Store{blobs: blob.Local(t.TempDir())}
+	key := database.JobLogKey(5)
+	require.NoError(t, store.OrgBlobs(tenant.LocalOrgID).Write(ctx, key, strings.NewReader("legacy logs")))
+	exists, err := store.blobs.Exists(ctx, "orgs/"+tenant.LocalOrgID.String()+"/"+key)
+	require.NoError(t, err)
+	require.True(t, exists)
+	exists, err = store.OrgBlobs(uuid.New()).Exists(ctx, key)
+	require.NoError(t, err)
+	require.False(t, exists)
 }

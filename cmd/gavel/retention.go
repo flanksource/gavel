@@ -58,6 +58,7 @@ func startRetention(ctx context.Context, db *gorm.DB, cache *ghcache.Store, tran
 	stores := retention.Stores{Traces: traces, Transcripts: transcripts}
 	if cache != nil {
 		stores.Org = cache.OrgBlobs
+		stores.ExpireArtifacts = cache.ExpireArtifacts
 	}
 	stores.Workspace = retentionWorkspaces(stores.Org)
 	go func() {
