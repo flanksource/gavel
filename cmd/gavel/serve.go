@@ -113,9 +113,14 @@ under ~/.gavel/work, managed by the gavel __workspace subcommand:
 A daily sweep removes job worktrees left behind for 48 hours and workspaces
 unused for 14 days, never one a running gavel-exec command holds.
 
-Because pushed code runs here, the server only accepts the keys listed in
---authorized-keys (add one with gavel ssh authorize <pubkey-file>), and
-refuses to start without it unless --insecure-accept-any-key is given.
+Set GAVEL_PROXY_SOCKET to the absolute path of a local gavel-proxy Unix
+socket to use an isolated SSH runner. The proxy authorizes operations using
+the client's verified SSH key and manages repositories and workspaces.
+The proxy socket mode serves SSH only.
+
+With local execution, authorize keys in --authorized-keys (add one with
+gavel ssh authorize <pubkey-file>). The server requires an authorized keys
+file unless --insecure-accept-any-key is given.
 Clients check the runner's version with the gavel-version command before
 each offloaded run.`)
 }
@@ -142,6 +147,7 @@ func runServe(opts ServeOptions) (any, error) {
 		}
 	}
 	srv, err := serve.NewServer(serve.Options{
+		ProxySocket:       os.Getenv(serve.ProxySocketEnv),
 		HTTPListen:        opts.HTTPListen,
 		HTTPToken:         httpToken,
 		HTTPPublicURL:     opts.HTTPPublicURL,
