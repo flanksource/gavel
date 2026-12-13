@@ -104,8 +104,8 @@ const routes = () => screen.getByRole("group", { name: ROUTES_NAME });
 const route = (name: string) => within(routes()).getByRole<HTMLInputElement>("radio", { name });
 const activations = () => vi.mocked(requestBackground).mock.calls.filter(([request]) => request.type === "activate");
 const openSettings = async () => fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
-const pickModel = (label: string) => {
-  fireEvent.click(screen.getByTitle(/^Model — /));
+const pickModel = async (label: string) => {
+  fireEvent.click(await screen.findByTitle(/^Model — /));
   fireEvent.mouseDown(screen.getByRole("option", { name: new RegExp(`^${label}`) }));
 };
 const dashboardField = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Gavel dashboard" });
@@ -440,7 +440,7 @@ describe("writes", () => {
     await waitFor(() => expect(writeSiteSettings).toHaveBeenLastCalledWith(7, { enabled: true, project: "docs" }, preserved));
     storage.setGlobal({ server: gavel, project: "acme", session: "global-9" });
     await openSettings();
-    pickModel("Codex example");
+    await pickModel("Codex example");
     await waitFor(() => expect(writeGlobalDefaults).toHaveBeenCalledWith({ server: gavel, project: "acme", session: "global-9", runtime: codexPicked }));
     expect(storage.global()).toEqual({ server: gavel, project: "acme", session: "global-9", runtime: codexPicked });
   });
@@ -667,7 +667,7 @@ describe("settings view", () => {
     vi.mocked(fetchRuntimeCatalog).mockResolvedValue(MODELS);
     open({ global: { server: gavel, project: "acme" }, site: { enabled: true } });
     await openSettings();
-    pickModel("Codex example");
+    await pickModel("Codex example");
     await waitFor(() => expect(writeGlobalDefaults).toHaveBeenCalledWith({ server: gavel, project: "acme", runtime: codexPicked }));
     expect(writeSiteSettings).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByText("Gavel's default")).toBeNull());
@@ -678,7 +678,7 @@ describe("settings view", () => {
     vi.mocked(fetchRuntimeCatalog).mockResolvedValue(MODELS);
     open({ site: { enabled: true } });
     await openSettings();
-    pickModel("Codex example");
+    await pickModel("Codex example");
     await waitFor(() => expect(writeSiteSettings).toHaveBeenLastCalledWith(7, { enabled: true, runtime: codexPicked }, preserved));
     expect(writeGlobalDefaults).not.toHaveBeenCalled();
     await waitFor(() => expect(activations()).toHaveLength(1));
@@ -709,7 +709,7 @@ describe("settings view", () => {
     vi.mocked(fetchRuntimeCatalog).mockResolvedValue(MODELS);
     open({ site: { enabled: true } });
     await openSettings();
-    pickModel("Codex example");
+    await pickModel("Codex example");
     await waitFor(() => expect(writeSiteSettings).toHaveBeenCalled());
     fireEvent.click(await screen.findByRole("button", { name: "Back" }));
     fireEvent.change(await screen.findByLabelText<HTMLInputElement>(/New session name/), { target: { value: "checkout-review" } });
