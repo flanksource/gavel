@@ -1,1 +1,16 @@
-{}
+{
+  "version": "v0.0.188",
+  "source_commit": "233a1c61e4735fcc88e262c653d5e1a2342e0a93",
+  "bundle_source_commit": "233a1c61e4735fcc88e262c653d5e1a2342e0a93",
+  "asset": {
+    "package": "@flanksource/gavel-web-assets",
+    "version": "0.0.0-bundle.hc19c96553c3b7e0b304e76d12d1681866cef4953250907c1d8d8fd8c5b7af04e",
+    "integrity": "sha512-5n5CynhV3+cRdWC1Ne+5uT/jBv1XccYhXeNz6FXbZ59Xh2CkewoJ00jbi9g5TL+MWgotjwxUm92S8wC0pfR9BQ==",
+    "registry": "https://npm.pkg.github.com/"
+  },
+  "inputs": {
+    "editor": "8af9ed5840def9dca854f3c2ae31334e74b9a54df918e9d6e06b5e72d4d5a5d5",
+    "pr": "287f947405e3cbd354e2aa4a484bf2f464c71ecf8265b6ae01aa09308925d84c",
+    "testrunner": "2f81477051e86d8729a70c32db86016e1e1b1184e9cdb20db5b03e48bf213c00"
+  }
+}
