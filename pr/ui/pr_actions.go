@@ -53,8 +53,11 @@ func decodePRAction(w http.ResponseWriter, r *http.Request) (prActionRequest, bo
 // immediate list refresh so the new state (merged / approved / auto-merge set)
 // surfaces without waiting for the next poll tick.
 func (s *Server) afterPRAction(repo string, number int) {
-	if s.detailCache != nil && repo != "" && number != 0 {
-		s.detailCache.Invalidate(SyncStatusKey(repo, number))
+	if repo != "" && number > 0 {
+		if s.detailCache != nil {
+			s.detailCache.Invalidate(SyncStatusKey(repo, number))
+		}
+		s.invalidateSharedPRDetail(repo, number)
 	}
 	s.requestPoll()
 }

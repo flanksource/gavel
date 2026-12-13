@@ -17,6 +17,8 @@ import (
 
 	captaincli "github.com/flanksource/captain/pkg/cli"
 	"github.com/flanksource/captain/pkg/monitor"
+	sessioncache "github.com/flanksource/captain/pkg/session/cache"
+	"github.com/flanksource/clicky/devtools"
 	"github.com/flanksource/clicky/metrics"
 	"github.com/flanksource/clicky/route"
 	rpchttp "github.com/flanksource/clicky/rpc/http"
@@ -158,7 +160,8 @@ type Server struct {
 	gitChanges    sse.Notifier
 	launchService *launch.Service
 	// listings are the cached listings served at cacheDataPrefix; nil serves none.
-	listings *Listings
+	listings     *Listings
+	sessionCache *sessioncache.Service
 
 	// hosted restricts Handler to the hosted route allowlist (see hosted.go).
 	hosted bool
@@ -584,6 +587,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/prs/closed", s.handleClosed)
 	mux.HandleFunc("/api/prs/pause", s.handlePause)
 	mux.HandleFunc("/api/prs/detail", s.handleDetail)
+	mux.HandleFunc("POST /api/prs/detail/touch", s.handlePRDetailTouch)
 	mux.HandleFunc("GET /api/prs/linked", s.handleLinkedPR)
 	mux.HandleFunc("GET /api/prs/todos", s.handlePRTodos)
 	mux.HandleFunc("GET /api/prs/search", s.handlePRSearch)
@@ -633,6 +637,7 @@ func (s *Server) Handler() http.Handler {
 	// and messaged here; their transcript is the session above.
 	mux.Handle("/api/captain/prompt/runs/", http.StripPrefix("/api/captain/prompt/runs", captaincli.PromptRunHandler()))
 	mux.HandleFunc("GET /api/sessions", s.handleSessions)
+	mux.HandleFunc("GET /api/sessions/changes", s.handleSessionChanges)
 	mux.HandleFunc("GET /api/sessions/{id}/approvals", s.handleSessionApprovals)
 	mux.HandleFunc("POST /api/sessions/{id}/approvals/{approval}", s.handleSessionApprove)
 	mux.HandleFunc("/api/todos/session/stats", s.handleTodoSessionStats)
@@ -787,7 +792,17 @@ func (s *Server) Handler() http.Handler {
 	// every stream route above is reachable exactly as a direct request sees it.
 	// A browser's direct EventSource on a stream route is refused (a stale page
 	// would starve the tab's connections); hub subs pass through by context.
-	hub := sse.NewHub(sse.HubOptions{Build: s.uiBuild()})
+	hubOptions := sse.HubOptions{Build: s.uiBuild()}
+	if s.hosted {
+		hubOptions.Identity = func(r *http.Request) string {
+			scope := tenant.FromContext(r.Context())
+			if scope.OrgID != s.orgID() || scope.UserID == nil {
+				return ""
+			}
+			return scope.OrgID.String() + "/" + scope.UserID.String() + "/" + scope.Role
+		}
+	}
+	hub := sse.NewHub(hubOptions)
 	// gavel's own prompts (prompts/library) resolve by bare name for every
 	// Captain prompt operation, alongside Captain's configured sources.
 	prompts := captaincli.PromptSources{FS: []captaincli.PromptFS{{Label: promptlibrary.Label, FS: promptlibrary.FS}}}
@@ -800,6 +815,11 @@ func (s *Server) Handler() http.Handler {
 	if s.hosted {
 		// Inside the hub, so a sub can't reach a route hosted mode turns off.
 		served = s.hostedRoutes(mux)
+	} else {
+		console := devtools.New(s.listingRegistry())
+		context.AfterFunc(s.context(), console.Close)
+		console.RegisterRoutes(mux)
+		served = console.Middleware(served)
 	}
 	root := hub.Guard(rpchttp.TimingMiddleware(captaincli.PromptSourcesMiddleware(served, prompts)))
 	hub.Register(mux, root)
@@ -1492,7 +1512,11 @@ func (s *Server) handleJobLogs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	opts := s.ghOpts
+	opts, err := s.prDetailOptions(r.Context(), repo)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, fmt.Errorf("pull request repository not found"))
+		return
+	}
 	opts.Repo = repo
 
 	runIDStr := r.URL.Query().Get("runId")

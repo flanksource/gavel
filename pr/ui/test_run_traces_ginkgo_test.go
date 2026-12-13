@@ -99,6 +99,15 @@ var _ = Describe("a test run's trace store in the Tests tab", func() {
 		Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
 		Expect(response.Body.String()).To(ContainSubstring("http_proxy"))
 
+		bundle := strings.TrimSuffix(mount, testui.QueryMount+"/"+runID) + testui.BundlePath
+		page := httptest.NewRecorder()
+		server.testRunTraces().ServeHTTP(page, httptest.NewRequest(http.MethodGet, mount+"/", nil))
+		Expect(page.Body.String()).To(ContainSubstring(`src="` + bundle + `"`))
+		module := httptest.NewRecorder()
+		server.testRunTraces().ServeHTTP(module, httptest.NewRequest(http.MethodGet, bundle, nil))
+		Expect(module.Code).To(Equal(http.StatusOK))
+		Expect(module.Header().Get("Content-Type")).To(ContainSubstring("javascript"))
+
 		_, again := run(runID)
 		Expect(again.Status.Traces.Runs[runID].Mount).To(Equal(mount), "a second read reuses the open store")
 	})

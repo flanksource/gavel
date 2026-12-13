@@ -1,5 +1,5 @@
 import type React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TodoRunWorkspace, TodoSessionAttempt } from '../../types';
 import { TodoRunBranch } from './TodoRunBranch';
@@ -108,6 +108,25 @@ describe('TodoRunBranch', () => {
     expect(screen.getByText('1 untracked')).toBeTruthy();
     expect(screen.getByText('+36')).toBeTruthy();
     expect(screen.getByText('−1')).toBeTruthy();
+  });
+
+  it("links the run branch to the project page with that branch selected, routing a plain click in place", async () => {
+    stubAttempts([attempt(1, { status: 'running', workspace: { worktree: { path: '/repo/.worktrees/pr', branch: 'gavel-pr/9e095920' } } })]);
+    const onOpenProject = vi.fn();
+    render(<TodoRunBranch dir="/repo" todoRef="todo-1" projectName="repo" onOpenProject={onOpenProject} />, { wrapper: queryTestWrapper() });
+
+    const link = (await screen.findByText('gavel-pr/9e095920')).closest('a')!;
+    const target = new URL(link.getAttribute('href')!, 'http://localhost');
+    expect([target.pathname, target.searchParams.get('ref')]).toEqual(['/projects/repo', 'br:gavel-pr/9e095920']);
+    fireEvent.click(link);
+    expect(onOpenProject).toHaveBeenCalledWith('repo', 'br:gavel-pr/9e095920');
+  });
+
+  it('keeps a deleted branch as a copyable chip rather than a link', async () => {
+    stubAttempts([attempt(1, { workspace: { worktree: { branch: 'gavel-pr/gone', branchDeleted: true, removed: true } } })]);
+    render(<TodoRunBranch dir="/repo" todoRef="todo-1" projectName="repo" onOpenProject={vi.fn()} />, { wrapper: queryTestWrapper() });
+
+    expect((await screen.findByText('gavel-pr/gone')).closest('a')).toBeNull();
   });
 
   it('shows a clean active worktree with zero commits', async () => {

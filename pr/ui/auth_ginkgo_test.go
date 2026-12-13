@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"time"
@@ -30,6 +31,7 @@ type authFixture struct {
 	db      *gorm.DB
 	handler http.Handler
 	scopes  chan tenant.Scope
+	streams chan context.Context
 }
 
 func newAuthFixture() authFixture {
@@ -55,12 +57,16 @@ func newAuthFixture() authFixture {
 		PublicURL: authPublicURL,
 	}
 	scopes := make(chan tenant.Scope, 1)
+	streams := make(chan context.Context, 1)
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Accept") == eventStreamAccept {
+			streams <- r.Context()
+		}
 		scopes <- tenant.FromContext(r.Context())
 		w.WriteHeader(http.StatusOK)
 	})
 	public := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
-	return authFixture{clerk: clerk, db: opened.Gorm(), handler: auth.Middleware(next, public), scopes: scopes}
+	return authFixture{clerk: clerk, db: opened.Gorm(), handler: auth.Middleware(next, public), scopes: scopes, streams: streams}
 }
 
 func (f authFixture) serve(req *http.Request) *httptest.ResponseRecorder {
@@ -91,6 +97,22 @@ func withSessionCookie(req *http.Request, token string) *http.Request {
 var _ = Describe("hosted auth middleware", func() {
 	var f authFixture
 	BeforeEach(func() { f = newAuthFixture() })
+
+	DescribeTable("revokes an open subscription after a membership change without restoring the old grant", func(path string) {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Accept", eventStreamAccept)
+		req.Header.Set("Authorization", "Bearer "+f.clerk.SessionToken(authPublicURL, time.Now().Add(time.Minute)))
+		Expect(f.serve(req).Code).To(Equal(http.StatusOK))
+		ctx := <-f.streams
+		scope := <-f.scopes
+		Expect(tenant.CheckMembership(ctx)).To(Succeed())
+		Expect(f.db.Exec("UPDATE org_memberships SET role = 'org:member' WHERE org_id = ? AND user_id = ?", scope.OrgID, *scope.UserID).Error).To(Succeed())
+		Expect(tenant.CheckMembership(ctx)).To(MatchError(fs.ErrPermission))
+	},
+		Entry("through the dashboard hub", "/api/events"),
+		Entry("on a direct cache stream", "/api/cache-data/todos/changes"),
+		Entry("on a direct Captain stream", "/api/captain/sessions/test?follow=1"),
+	)
 
 	It("serves page loads, assets and the auth config without a token", func() {
 		for _, path := range []string{"/", "/prs", "/todos/abc", "/_assets/app.js", "/favicon.svg", "/api/auth/config"} {

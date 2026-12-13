@@ -1,4 +1,6 @@
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
+import { branchRef } from '../../projectRef';
+import { buildRoute, emptyRouteState } from '../../routes';
 import { Badge } from '@flanksource/clicky-ui/data';
 import { UiGitBranch, UiWarningTriangle } from '@flanksource/clicky-ui/icons';
 import type { TodoEvent } from '../../types';
@@ -21,9 +23,31 @@ function KeptWorktreeWarning({ path, reason, dirty }: { path?: string; reason?: 
   );
 }
 
+// BranchLink opens the run's branch on the Projects page, which shows its
+// worktree when one is checked out. A plain click routes in place; modified
+// clicks keep the href's new-tab behaviour.
+function BranchLink({ project, branch, onOpenProject }: { project: string; branch: string; onOpenProject?: TodoRunBranchProps['onOpenProject'] }) {
+  const ref = branchRef(branch);
+  const open = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (!onOpenProject || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    onOpenProject(project, ref);
+  };
+  return (
+    <a href={buildRoute({ ...emptyRouteState(), tab: 'projects', selectedPath: project, projectRef: ref })} onClick={open}
+      className="min-w-0 hover:underline" title={`Open ${branch} in Projects`}>
+      <Badge variant="outline" size="sm" icon={UiGitBranch} className="cursor-pointer text-primary">{branch}</Badge>
+    </a>
+  );
+}
+
 export interface TodoRunBranchProps {
   dir: string;
   todoRef: string;
+  /** The todo's project; with it the branch chip links to that branch on the Projects page. */
+  projectName?: string;
+  /** Routes that link in place; without it the link is an ordinary page link. */
+  onOpenProject?: (project: string, projectRef: string) => void;
   /**
    * Actions for the run's branch (e.g. landing it), rendered as items of the
    * header's wrapping row: an item with `basis-full` takes a full-width line.
@@ -41,7 +65,7 @@ export interface TodoRunBranchProps {
  * teardown kept the worktree, and the commits it made. Renders nothing until a
  * run records a worktree or commits.
  */
-export function TodoRunBranch({ dir, todoRef, renderActions, events, onPatch }: TodoRunBranchProps) {
+export function TodoRunBranch({ dir, todoRef, projectName, onOpenProject, renderActions, events, onPatch }: TodoRunBranchProps) {
   const { detail, error } = useTodoSessionDetail(dir, todoRef, !!todoRef);
   const latest = detail ? latestRunWorkspace(detail.attempts) : null;
   if (!latest && !error) return null;
@@ -66,7 +90,9 @@ export function TodoRunBranch({ dir, todoRef, renderActions, events, onPatch }: 
           <UiGitBranch className="text-xs" />
         </span>
         <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Run branch</span>
-        {worktree?.branch && <Badge variant="outline" size="sm" icon={UiGitBranch} clickToCopy>{worktree.branch}</Badge>}
+        {worktree?.branch && (projectName && !worktree.branchDeleted
+          ? <BranchLink project={projectName} branch={worktree.branch} onOpenProject={onOpenProject} />
+          : <Badge variant="outline" size="sm" icon={UiGitBranch} clickToCopy>{worktree.branch}</Badge>)}
         {worktree?.setup && worktree.head && (
           <span className="font-mono text-[11px] text-muted-foreground" title={`${worktree.setup}..${worktree.head}`}>
             {`${shortSha(worktree.setup)}…${shortSha(worktree.head)}`}

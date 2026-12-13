@@ -6,6 +6,7 @@ import (
 
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/pr/model"
+	"github.com/flanksource/gavel/pr/verification"
 )
 
 func (c gitHubClient) MergePR(ctx context.Context, number int, input model.MergeInput) error {
@@ -24,6 +25,13 @@ func (c gitHubClient) MergePR(ctx context.Context, number int, input model.Merge
 	}
 	merge := github.MergeOptions{NodeID: pr.NodeID, Method: input.Method, HeadSHA: pr.HeadRefOID, CommitHeadline: input.CommitTitle, CommitBody: input.CommitBody}
 	if input.Auto {
+		issues, err := github.ClosingIssues(c.opts, pr.NodeID)
+		if err != nil {
+			return fmt.Errorf("PR #%d verification sources: %w", number, err)
+		}
+		if err := verification.Check(ctx, verification.Input{Dir: c.opts.WorkDir, PR: pr, Issues: issues}); err != nil {
+			return fmt.Errorf("PR #%d verification: %w", number, err)
+		}
 		return github.EnableAutoMerge(c.opts, merge)
 	}
 	return github.MergePullRequest(c.opts, merge)

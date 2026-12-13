@@ -9,12 +9,11 @@ import (
 	"sync"
 
 	testui "github.com/flanksource/gavel/testrunner/ui"
-	"github.com/flanksource/gavel/testrunner/ui/queryapp"
 	"github.com/flanksource/gavel/traces"
 )
 
 // testRunTracesPrefix is where the Tests tab's runs have their trace stores
-// served: testRunTracesPrefix/<store key>/query/<run id>/..., the query app and
+// served: testRunTracesPrefix/<store key>/query/<run id>/..., the explorer and
 // API over the store a run left at .gavel/traces/<run id>, reopened read-only.
 const testRunTracesPrefix = "/api/tests/traces"
 
@@ -60,9 +59,6 @@ func (st *testRunTraceStores) status(run testui.TraceRun, process *traces.Proces
 	if !ok {
 		srv = testui.NewServer()
 		srv.LoadSnapshot(testui.Snapshot{Metadata: &testui.SnapshotMetadata{RunID: run.RunID, ProcessTrace: process}})
-		if err := queryapp.Serve(srv); err != nil {
-			return nil, err
-		}
 		if err := srv.ReopenTraces(run); err != nil {
 			return nil, err
 		}

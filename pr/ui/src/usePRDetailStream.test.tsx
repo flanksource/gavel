@@ -78,6 +78,31 @@ afterEach(() => {
 });
 
 describe('usePRDetailStream', () => {
+  it('refreshes only the selected detail from its snapshot cursor', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(<Provider client={client}><Probe selected={firstPR} /></Provider>);
+
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const initial = FakeEventSource.instances[0];
+    act(() => {
+      initial.emit('cursor', 'checkpoint');
+      initial.emit('done', null);
+    });
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(2));
+    const changes = FakeEventSource.instances[1];
+    expect(changes.url).toBe('/api/cache-data/pr-details/changes?after=checkpoint');
+    act(() => changes.emit('updated', { key: 'team/acme%2Fgavel%238' }));
+    expect(FakeEventSource.instances).toHaveLength(2);
+    act(() => changes.emit('updated', { key: 'team/acme%2Fgavel%237' }));
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(3));
+    expect(FakeEventSource.instances[2].url).toBe(initial.url);
+    expect(fetch).toHaveBeenCalledWith('/api/prs/detail/touch', expect.objectContaining({ method: 'POST' }));
+    view.unmount();
+    expect(changes.close).toHaveBeenCalled();
+  });
+
   it('stores progressive frames under the parameterized PR key and closes replaced and terminal streams', async () => {
     vi.stubGlobal('EventSource', FakeEventSource);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

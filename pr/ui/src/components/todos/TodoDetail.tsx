@@ -68,10 +68,14 @@ export interface TodoDetailProps {
   familyStatus?: TodoFamilyStatus;
   // Opens another todo in place; without it a todo link is an ordinary page link.
   onOpenTodo?: (ref: string) => void;
+  // Opens the project page on a ref in place; without it the run branch links
+  // to that page as an ordinary page link.
+  onOpenProject?: (project: string, projectRef: string) => void;
 }
 
 export function TodoDetail(props: TodoDetailProps) {
   const { todo, loading, loadError, dir, onChanged, onBack, onTransferred, navigation, view, onViewChange, childTodos = noTodos, parentTodo = null, parentCandidates = noTodos, familyStatus = readyFamily, onOpenTodo } = props;
+  const projectName = props.workspaces?.find(project => project.dir === dir)?.name;
   const {
     advancedMode, setAdvancedMode, runSelections, setRunSelections, error, tab, setTab,
     editingTitle, setEditingTitle, editingBody, setEditingBody, draftTitle, setDraftTitle,
@@ -482,7 +486,9 @@ export function TodoDetail(props: TodoDetailProps) {
                 <TodoRunBranch
                   dir={dir}
                   todoRef={todo.ref}
-                  renderActions={todo.pr ? undefined : latest => <TodoRunLandActions dir={dir} todoRef={todo.ref} todoTitle={todo.title} latest={latest} projectName={props.workspaces?.find(project => project.dir === dir)?.name} />}
+                  projectName={projectName}
+                  onOpenProject={props.onOpenProject}
+                  renderActions={todo.pr ? undefined : latest => <TodoRunLandActions dir={dir} todoRef={todo.ref} todoTitle={todo.title} latest={latest} projectName={projectName} />}
                   events={events}
                   onPatch={patch}
                 />

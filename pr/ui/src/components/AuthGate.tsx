@@ -3,7 +3,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { OrganizationList, Show, SignIn, useOrganization, useUser } from '@clerk/react';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { EventSourceProvider } from '@flanksource/clicky-ui/hooks';
 import { PRDialogProvider } from './PRDialogProvider';
+import { createDashboardEventHub } from '../eventHub';
 
 // AuthGate wraps the whole app, outside App, so pages App returns early for
 // (processes, new todo) are gated too. Pending sessions count as signed out,
@@ -17,7 +19,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
 }
 
 function ActiveOrganization({ children }: { children: ReactNode }) {
-  const { organization } = useOrganization();
+  const { organization, membership } = useOrganization();
   const { user } = useUser();
   if (!organization) {
     return (
@@ -27,15 +29,16 @@ function ActiveOrganization({ children }: { children: ReactNode }) {
     );
   }
   if (!user) return null;
-  const scope = `hosted:${organization.id}:${user.id}`;
+  const scope = `hosted:${organization.id}:${user.id}:${membership?.role ?? ''}`;
   return <AccountQueryScope key={scope}><PRDialogProvider scope={scope}>{children}</PRDialogProvider></AccountQueryScope>;
 }
 
 function AccountQueryScope({ children }: { children: ReactNode }) {
   const parent = useQueryClient();
   const [client] = useState(() => new QueryClient({ defaultOptions: parent.getDefaultOptions() }));
+  const [openStream] = useState(createDashboardEventHub);
   useEffect(() => () => { void client.cancelQueries(); client.clear(); }, [client]);
-  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  return <QueryClientProvider client={client}><EventSourceProvider value={openStream}>{children}</EventSourceProvider></QueryClientProvider>;
 }
 
 function Centered({ children }: { children: ReactNode }) {

@@ -37,8 +37,11 @@ func (s *Server) handlePRCommitDiff(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, fmt.Errorf("invalid commit sha %q", sha))
 		return
 	}
-	opts := s.ghOpts
-	opts.Repo = repo
+	opts, err := s.prDetailOptions(r.Context(), repo)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, fmt.Errorf("pull request repository not found"))
+		return
+	}
 	payload, err := github.FetchCommitDiff(opts, sha)
 	if err != nil {
 		writeJSONError(w, http.StatusBadGateway, err)
@@ -71,8 +74,11 @@ func (s *Server) handlePRFileDiff(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, fmt.Errorf("path is required"))
 		return
 	}
-	opts := s.ghOpts
-	opts.Repo = repo
+	opts, err := s.prDetailOptions(r.Context(), repo)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, fmt.Errorf("pull request repository not found"))
+		return
+	}
 	payload, err := github.FetchPRFilePatch(opts, number, path)
 	if err != nil {
 		writeJSONError(w, http.StatusBadGateway, err)

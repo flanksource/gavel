@@ -103,6 +103,7 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 	addConnectionsOpenAPI(document)
 	addFiltersOpenAPI(document)
 	addTodoListOpenAPI(document)
+	addDashboardCacheOpenAPI(document)
 	respondJSON(w, http.StatusOK, document)
 }
 

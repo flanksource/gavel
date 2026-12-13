@@ -304,6 +304,7 @@ export function TodoFullPane({ todos, projectsLoaded, scopeProject = '', navigat
           navigation={navigator.navigation}
           view={todos.detailView}
           onViewChange={todos.setDetailView}
+          onOpenProject={todos.onOpenProject}
           {...family}
         />
       )}
@@ -330,6 +331,7 @@ export function TodoDetailPane({ todos, navigationEnabled = true }: { todos: Wor
       navigation={navigation}
       view={todos.detailView}
       onViewChange={todos.setDetailView}
+      onOpenProject={todos.onOpenProject}
       {...family}
     />
   );

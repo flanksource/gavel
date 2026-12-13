@@ -2,7 +2,7 @@ import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-q
 import type { ModalSubmissionResult } from '@flanksource/clicky-ui/components';
 import type { TodoChildDisposition, TodoItem, TodoLandResponse, TodoRunLanding, TodoRunResponse } from '../../types';
 import { snapshotListing } from '../../cacheListings';
-import { isProjectGitKey, queryKeys } from '../../query';
+import { dashboardFetch, isProjectGitKey, queryKeys } from '../../query';
 import { todoQuery } from './format';
 import { invalidateTodoLists, setTodoQueryData, todoQueryKeys } from './todoQueries';
 import type { TodoRow } from './todoRows';
@@ -28,7 +28,7 @@ function workspaceLabel(dir: string) {
 export async function todoMutationJSON<T>(url: string, init: RequestInit, context: string): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(url, init);
+    response = await dashboardFetch(url, init);
   } catch (cause) {
     if (init.signal?.aborted) throw cause;
     throw new Error(`${context}: ${cause instanceof Error ? cause.message : 'request failed'}`, { cause });

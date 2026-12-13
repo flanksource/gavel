@@ -213,12 +213,6 @@ export function useSessionMessageComposer(session: AgentSession, { startTimeoutM
     return () => clearTimeout(timer);
   }, [following, processActive, startTimeoutMs]);
 
-  useEffect(() => {
-    if (!following) return;
-    const timer = setInterval(() => { void queryClient.invalidateQueries({ queryKey: queryKeys.agentSessions() }); }, RUN_POLL_MS);
-    return () => clearInterval(timer);
-  }, [following, queryClient]);
-
   const canSetPermissionMode = !!chat?.capabilities.setPermissionMode && !!chat.permissionMode && chat.permissionModes.length > 0;
   return {
     status: send.isPending ? ('starting' as const) : chat ? chat.status : processActive ? ('running' as const) : ('idle' as const),

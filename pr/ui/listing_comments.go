@@ -34,9 +34,10 @@ var commentListingActor = comments.Actor{Kind: "system", ID: "gavel-listings"}
 
 func openCommentListing(ctx context.Context, store *listcache.Store, l *Listings) (*listcache.Listing[CommentRow], error) {
 	return listcache.Open(ctx, store, listcache.Spec[CommentRow]{
-		Name: "comments",
-		ID:   func(r CommentRow) string { return r.ID },
-		Org:  func(r CommentRow) uuid.UUID { return r.Org },
+		Name:    "comments",
+		Prewarm: collection.Prewarm{All: true},
+		ID:      func(r CommentRow) string { return r.ID },
+		Org:     func(r CommentRow) uuid.UUID { return r.Org },
 		Source: func(ctx context.Context, org uuid.UUID, id string) (CommentRow, error) {
 			s, err := l.server(org)
 			if err != nil {
@@ -188,9 +189,19 @@ func (s *Server) commentReadView(ctx context.Context) (func(CommentRow) CommentR
 // warmComments stores every thread s's organization may read in l.
 func (s *Server) warmComments(ctx context.Context, store *postgres.Store, l *listcache.Listing[CommentRow]) error {
 	ctx = s.commentContext(ctx)
-	return l.Warm(ctx, func(yield func(CommentRow, error) bool) {
+	org := s.orgID()
+	held, err := l.Held(ctx, org, nil)
+	if err != nil {
+		return err
+	}
+	// Events before the startup cursor include threads deleted while offline.
+	missing := make(map[string]bool, len(held))
+	for _, row := range held {
+		missing[row.ID] = true
+	}
+	err = l.Warm(ctx, func(yield func(CommentRow, error) bool) {
 		for after := ""; ; {
-			threads, err := store.Threads(ctx, s.orgID().String(), after, commentBatch)
+			threads, err := store.Threads(ctx, org.String(), after, commentBatch)
 			if err != nil {
 				yield(CommentRow{}, err)
 				return
@@ -201,6 +212,7 @@ func (s *Server) warmComments(ctx context.Context, store *postgres.Store, l *lis
 				return
 			}
 			for _, row := range rows {
+				delete(missing, row.ID)
 				if !yield(row, nil) {
 					return
 				}
@@ -211,6 +223,14 @@ func (s *Server) warmComments(ctx context.Context, store *postgres.Store, l *lis
 			after = threads[len(threads)-1].ID
 		}
 	})
+	if err != nil {
+		return err
+	}
+	keys := make([]collection.Key, 0, len(missing))
+	for id := range missing {
+		keys = append(keys, listcache.Key(org, id))
+	}
+	return l.Refresh(ctx, keys...)
 }
 
 // refreshCommentEvents refreshes in l each thread an event after the sequence

@@ -62,7 +62,9 @@ func (a *Authenticator) Middleware(next, public http.Handler) http.Handler {
 			writeAuthFailure(w, *failure)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(tenant.WithScope(r.Context(), scope)))
+		ctx := tenant.WithScope(r.Context(), scope)
+		ctx = tenant.WithMembershipCheck(ctx, a.Members.CheckMembership)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

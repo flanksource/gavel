@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { currentAuthMode } from '../../query';
 import type { Project, TodoDensity, TodoGroupBy, TodoItem, TodoLayout, TodoListResponse, TodoStatus } from '../../types';
 import { addCounts, countsFromItems, emptyCounts } from './format';
 import { useWorkspaceChanges } from './useWorkspaceChanges';
@@ -43,12 +44,14 @@ export interface WorkspaceTodosOptions {
   onNavigate?: (id: string) => void;
   view?: TodoDetailView;
   onViewChange?: (view: TodoDetailView, mode?: 'push' | 'replace') => void;
+  /** Opens the project page on a ref (`br:<name>`, see projectRef). */
+  onOpenProject?: (project: string, projectRef: string) => void;
   enabled?: boolean;
 }
 
 export function useWorkspaceTodos(
   projects: Project[],
-  { selectedId = '', onNavigate, view, onViewChange, enabled = true }: WorkspaceTodosOptions = {},
+  { selectedId = '', onNavigate, view, onViewChange, onOpenProject, enabled = true }: WorkspaceTodosOptions = {},
 ) {
   // De-duplicate configured directories. Rendering retains projects.json order;
   // the visible-workspace set itself is decided server-side by the
@@ -67,8 +70,9 @@ export function useWorkspaceTodos(
   // component renders once per todo, and a subscription per row would be
   // hundreds of them.
   const queryClient = useQueryClient();
-  const changes = useWorkspaceChanges(enabled);
-  const tagsByDir = useTodoTagIndexes(workspaceDirs, enabled && changes.ready);
+  const hosted = currentAuthMode() === 'clerk';
+  const changes = useWorkspaceChanges(enabled && !hosted);
+  const tagsByDir = useTodoTagIndexes(workspaceDirs, enabled && (hosted || changes.ready));
   // Recent todos by default, which the server answers from its cache's
   // memory; 'all' reads the older ones through to its database. Not persisted,
   // so every visit starts on the cheap read.
@@ -289,12 +293,13 @@ export function useWorkspaceTodos(
     tagsByDir,
     detailView,
     setDetailView,
+    onOpenProject,
   }), [
     workspaces, byDir, loadingList, listReady, error, detailError, aggregate,
     selected, setSelection, select, detail, loadingDetail, refresh,
     created, updateItem, deleted, transferred, filters, setFilters, toggleStatus,
     density, setDensity, groupBy, setGroupBy, layout, setLayout, sortBy, setSortBy,
-    timeRange, setTimeRange, span, selection, tagsByDir, detailView, setDetailView,
+    timeRange, setTimeRange, span, selection, tagsByDir, detailView, setDetailView, onOpenProject,
   ]);
 }
 

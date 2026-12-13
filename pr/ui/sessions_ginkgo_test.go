@@ -7,6 +7,7 @@ import (
 	captaindb "github.com/flanksource/captain/pkg/database"
 	gavelctx "github.com/flanksource/gavel/context"
 	"github.com/flanksource/gavel/git/gitstate"
+	"github.com/flanksource/gavel/listcache"
 	"github.com/flanksource/gavel/todos"
 	todoruntime "github.com/flanksource/gavel/todos/runtime"
 	"github.com/google/uuid"
@@ -46,6 +47,25 @@ var _ = Describe("GET /api/sessions", func() {
 
 		Expect(recorder.Code).To(Equal(http.StatusServiceUnavailable))
 		Expect(decodeProjectGit[map[string]string](recorder)).To(Equal(map[string]string{"error": gavelctx.ErrNoGitTracker.Error()}))
+	})
+
+	It("serves the same session snapshot and a resumable change feed after warmup", func(ctx SpecContext) {
+		before := serveProjectGit(tracked.server, http.MethodGet, "/api/sessions", nil)
+		Expect(before.Code).To(Equal(http.StatusOK))
+		store, err := listcache.OpenStore(ctx, "")
+		Expect(err).NotTo(HaveOccurred())
+		service, err := tracked.server.newSessionCache(ctx, tracked.db, store)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func(ctx SpecContext) { Expect(service.Close(ctx)).To(Succeed()) })
+		_, err = service.Warm(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		tracked.server.sessionCache = service
+		after := serveProjectGit(tracked.server, http.MethodGet, "/api/sessions", nil)
+		Expect(after.Code).To(Equal(http.StatusOK), after.Body.String())
+		Expect(after.Header()).To(HaveKey("X-Change-Cursor"))
+		Expect(after.Body.String()).To(MatchJSON(before.Body.String()))
+		head := serveProjectGit(tracked.server, http.MethodHead, "/api/sessions/changes", nil)
+		Expect(head.Header().Get("Content-Type")).To(Equal("text/event-stream"))
 	})
 
 	It("joins a session to its worktree's stored git state without running git", func() {
