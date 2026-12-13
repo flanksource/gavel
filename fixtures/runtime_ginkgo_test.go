@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestMain(m *testing.M) {
@@ -70,6 +71,46 @@ var _ = Describe("Fixture runtime isolation", func() {
 		_, err = runner.Run()
 		Expect(err).To(MatchError(ContainSubstring("timed out")))
 	})
+	It("marks a build the run's deadline cut short timed out, and the fixtures it held back not run because of it", func() {
+		dir := GinkgoT().TempDir()
+		path := filepath.Join(dir, "deadline.md")
+		document := "---\nbuild: sleep 30\n---\n\n| Name | Command |\n| --- | --- |\n| first | true |\n| second | true |\n"
+		Expect(os.WriteFile(path, []byte(document), 0o600)).To(Succeed())
+		executable, err := os.Executable()
+		Expect(err).NotTo(HaveOccurred())
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		var last fixtures.ExecutionSnapshot
+		timeout := "20s"
+		runner, err := fixtures.NewRunner(fixtures.RunnerOptions{Paths: []string{path}, WorkDir: dir, ExecutablePath: executable, Context: ctx,
+			ProcessRuntime: processruntime.Options{Timeout: &timeout},
+			ProgressSink:   func(_ context.Context, snapshot fixtures.ExecutionSnapshot) error { last = snapshot; return nil }})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = runner.Run()
+		Expect(err).To(HaveOccurred())
+
+		states := map[string][]string{}
+		var walk func(node *fixtures.ExecutionNode)
+		walk = func(node *fixtures.ExecutionNode) {
+			switch {
+			case node.Kind == fixtures.ExecutionKindBuild:
+				states["build"] = append(states["build"], string(node.State))
+			case node.Name == "first" || node.Name == "second":
+				states[node.Name] = append(states[node.Name], string(node.State)+": "+node.Error)
+			}
+			for _, child := range node.Children {
+				walk(child)
+			}
+		}
+		walk(last.Root)
+		notRun := string(fixtures.ExecutionCancelled) + ": not run: the run timed out during the fixture build"
+		Expect(states).To(Equal(map[string][]string{
+			"build":  {string(fixtures.ExecutionTimedOut)},
+			"first":  {notRun},
+			"second": {notRun},
+		}))
+	})
+
 	It("preserves setup, build, and saved benchmark reports in a worker", func() {
 		dir := GinkgoT().TempDir()
 		path := filepath.Join(dir, "benchmark.md")

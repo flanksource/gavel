@@ -1,6 +1,7 @@
 package fixtures
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net"
@@ -99,6 +100,10 @@ func (r *Runner) executeBuildCommand(ctx flanksourceContext.Context, buildCmd st
 	}
 	buildOut, err := cmd.CombinedOutput()
 	if err != nil {
+		if len(bytes.TrimSpace(buildOut)) == 0 {
+			ctx.Errorf("Build failed: %v", err)
+			return fmt.Errorf("build command failed: %w", err)
+		}
 		ctx.Errorf("Build failed: %v\nOutput: %s", err, buildOut)
 		return fmt.Errorf("build command failed: %w\nOutput: %s", err, buildOut)
 	}

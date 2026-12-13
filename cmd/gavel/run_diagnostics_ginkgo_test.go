@@ -193,3 +193,93 @@ var _ = Describe("run diagnostics", func() {
 		Expect(last).To(Equal("timeout"))
 	})
 })
+
+var _ = Describe("run diagnostics goroutines", func() {
+	// parked is a dump of two goroutines parked on one first-party stack and
+	// one ssh read loop parked in library code.
+	const parked = `goroutine 20 [chan receive, 9 minutes]:
+runtime.gopark(0x0?, 0x0?, 0x0?, 0x0?, 0x0?)
+	/usr/local/go/src/runtime/proc.go:435 +0xce
+github.com/flanksource/gavel/remote/runner.runExecJob({0x1046c3000, 0xc000300000})
+	/src/gavel/remote/runner/runjob.go:212 +0x45
+
+goroutine 21 [chan receive, 9 minutes]:
+runtime.gopark(0x0?, 0x0?, 0x0?, 0x0?, 0x0?)
+	/usr/local/go/src/runtime/proc.go:435 +0xce
+github.com/flanksource/gavel/remote/runner.runExecJob({0x1046c3000, 0xc000300100})
+	/src/gavel/remote/runner/runjob.go:212 +0x45
+
+goroutine 30 [IO wait, 9 minutes]:
+golang.org/x/crypto/ssh.(*handshakeTransport).readLoop(0xc000420000)
+	/go/pkg/mod/golang.org/x/crypto@v0.58.0/ssh/handshake.go:238 +0x38
+`
+	capture := func(reasons ...string) string {
+		var output bytes.Buffer
+		reporter := newRunDiagnosticsReporter(runDiagnosticsOptions{
+			Output:       &output,
+			CaptureStack: func(w io.Writer) error { _, err := io.WriteString(w, parked); return err },
+			CaptureTasks: func() []task.TaskSnapshot { return nil },
+			ProbeTimeout: 100 * time.Millisecond,
+		})
+		for _, reason := range reasons {
+			reporter.Capture(reason)
+		}
+		return output.String()
+	}
+
+	It("prints each first-party stack once with its count and counts the library-only ones", func() {
+		text := capture("timeout")
+		Expect(text).To(ContainSubstring("goroutines: 3 in 2 stacks; 1 parked in library code (1 stack) not shown\n" +
+			"  2× chan receive, 9 minutes\n" +
+			"      github.com/flanksource/gavel/remote/runner.runExecJob  runner/runjob.go:212\n"))
+		Expect(text).NotTo(ContainSubstring("readLoop"))
+	})
+
+	It("leaves out of a later capture the stacks the previous one showed with the same count", func() {
+		text := capture("timeout", "package-timeout:./pkg")
+		Expect(strings.Count(text, "runner.runExecJob")).To(Equal(1))
+		Expect(text).To(MatchRegexp(`goroutines: 3 in 2 stacks; 1 parked in library code \(1 stack\) not shown; 1 stack unchanged since the timeout capture \S+ ago not shown\n`))
+	})
+
+	It("collapses a parent's exited leaf processes by executable, keeping live ones and a lone exited one", func() {
+		var output bytes.Buffer
+		printDiagnosticsProcesses(&output, []tracedprocess.Node{
+			{Key: "1@1", PID: 1, Command: "gavel test", Status: "running", IsRoot: true},
+			{Key: "2@1", ParentKey: "1@1", PID: 2, PPID: 1, Command: "/go/pkg/tool/compile -o a.a", Status: "exited"},
+			{Key: "3@1", ParentKey: "1@1", PID: 3, PPID: 1, Command: "/go/pkg/tool/compile -o b.a", Status: "exited"},
+			{Key: "4@1", ParentKey: "1@1", PID: 4, PPID: 1, Command: "go test ./pkg", Status: "sleeping"},
+			{Key: "5@1", ParentKey: "1@1", PID: 5, PPID: 1, Command: "/go/pkg/tool/link -o pkg.test", Status: "exited"},
+		}, nil)
+		Expect(output.String()).To(Equal("-- process tree --\n" +
+			"- pid=1 ppid=0 status=running command=gavel test\n" +
+			"  - pid=4 ppid=1 status=sleeping command=go test ./pkg\n" +
+			"  - 2× status=exited command=/go/pkg/tool/compile …\n" +
+			"  - pid=5 ppid=1 status=exited command=/go/pkg/tool/link -o pkg.test\n"))
+	})
+})
+
+var _ = Describe("runTimeoutError", func() {
+	timeout := 2*time.Minute + 28*time.Second
+	cause := errors.New("failed to execute fixtures: build failed, skipping all fixtures: build command failed: context deadline exceeded")
+
+	It("heads a run that hit --timeout with the timeout, keeping the subsystem's error underneath", func() {
+		ctx, cancel := newMonitoredStopContext(context.Background(), monitoredStopOptions{Timeout: time.Millisecond})
+		defer cancel()
+		<-ctx.Done()
+		err := runTimeoutError(ctx, timeout, cause)
+		Expect(err).To(MatchError("timed out after 2m28s (--timeout)"))
+		Expect(errors.Is(err, cause)).To(BeTrue())
+	})
+
+	It("leaves an error alone when the run was stopped rather than timed out", func() {
+		ctx, cancel := newMonitoredStopContext(context.Background(), monitoredStopOptions{})
+		cancel()
+		Expect(runTimeoutError(ctx, timeout, cause)).To(BeIdenticalTo(cause))
+	})
+
+	It("leaves an error alone while the run is still within its deadline", func() {
+		ctx, cancel := newMonitoredStopContext(context.Background(), monitoredStopOptions{Timeout: time.Hour})
+		defer cancel()
+		Expect(runTimeoutError(ctx, timeout, cause)).To(BeIdenticalTo(cause))
+	})
+})

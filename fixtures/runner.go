@@ -586,12 +586,25 @@ func (r *Runner) completeProgressStep(ctx context.Context, kind ExecutionKind) e
 
 func (r *Runner) failPrerequisite(ctx context.Context, kind ExecutionKind, cause error) error {
 	key := progressStepKey(kind)
+	state, notRun := ExecutionErrored, cause
+	// A step the run's own end cut short reports a consequence of it (its
+	// command was killed): the step timed out, and the fixtures queued behind
+	// it did not run because the run ended, not because it failed.
+	// The deadline, not ctx.Err(), tells a timeout: in an isolated worker the
+	// parent's SIGTERM at the same deadline can cancel the context first.
+	deadline, hasDeadline := ctx.Deadline()
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded) || hasDeadline && !time.Now().Before(deadline):
+		state, notRun = ExecutionTimedOut, fmt.Errorf("not run: the run timed out during the fixture %s", key)
+	case errors.Is(ctx.Err(), context.Canceled):
+		notRun = fmt.Errorf("not run: the run was stopped during the fixture %s", key)
+	}
 	if key == "" || r.progress.byKey[key] == nil {
-		return r.progress.CancelQueued(ctx, cause)
+		return r.progress.CancelQueued(ctx, notRun)
 	}
 	return errors.Join(
-		r.progress.CompleteStep(ctx, key, ExecutionErrored, cause),
-		r.progress.CancelQueued(ctx, cause),
+		r.progress.CompleteStep(ctx, key, state, cause),
+		r.progress.CancelQueued(ctx, notRun),
 	)
 }
 

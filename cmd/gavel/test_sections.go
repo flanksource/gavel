@@ -1,0 +1,150 @@
+package main
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/flanksource/clicky"
+	"github.com/flanksource/gavel/testrunner/parsers"
+	"github.com/flanksource/gavel/traces/goroutines"
+)
+
+// sectionGroupMin is how many entries of a section must share a message, with
+// no output of their own, before the terminal prints the message once for all
+// of them: a run its timeout cut short leaves every queued package not run
+// for one reason.
+const sectionGroupMin = 3
+
+// sectionGroupNames is how many of a group's tests the terminal names.
+const sectionGroupNames = 5
+
+// sectionOutputLines bounds each entry's message (its head) and output (its
+// tail) in the terminal; the JSON report keeps all of both.
+const sectionOutputLines = 40
+
+type messageGroup struct {
+	Message string
+	Names   []string
+}
+
+// printTestSection prints a section of the run's details: each group of
+// entries sharing a message (groupByMessage) once, then every other entry,
+// trimmed to sectionOutputLines (trimForTerminal).
+func printTestSection(title, style string, items []parsers.Test) {
+	if len(items) == 0 {
+		return
+	}
+	fmt.Println(clicky.MustFormat(clicky.Text(fmt.Sprintf("%s (%d)", title, len(items)), "bold "+style)))
+	var quiet, detailed []parsers.Test
+	for _, t := range items {
+		if t.Stdout == "" && t.Stderr == "" {
+			quiet = append(quiet, t)
+		} else {
+			detailed = append(detailed, t)
+		}
+	}
+	groups, rest := groupByMessage(quiet, sectionGroupMin)
+	for _, group := range groups {
+		for _, line := range group.lines(sectionGroupNames) {
+			fmt.Println(line)
+		}
+	}
+	for _, t := range append(rest, detailed...) {
+		fmt.Println(clicky.MustFormat(trimForTerminal(t, sectionOutputLines).Pretty()))
+	}
+}
+
+// groupByMessage splits tests into the groups of at least min that share a
+// non-empty message, in the order each message first appears, and the rest,
+// in their order.
+func groupByMessage(items []parsers.Test, min int) ([]messageGroup, []parsers.Test) {
+	byMessage := map[string][]parsers.Test{}
+	var messages []string
+	for _, t := range items {
+		if t.Message == "" {
+			continue
+		}
+		if len(byMessage[t.Message]) == 0 {
+			messages = append(messages, t.Message)
+		}
+		byMessage[t.Message] = append(byMessage[t.Message], t)
+	}
+	var groups []messageGroup
+	for _, message := range messages {
+		if tests := byMessage[message]; len(tests) >= min {
+			group := messageGroup{Message: message}
+			for _, t := range tests {
+				group.Names = append(group.Names, t.Name)
+			}
+			groups = append(groups, group)
+		}
+	}
+	var rest []parsers.Test
+	for _, t := range items {
+		if t.Message == "" || len(byMessage[t.Message]) < min {
+			rest = append(rest, t)
+		}
+	}
+	return groups, rest
+}
+
+// lines are the group as the terminal prints it: its count and message, then
+// up to maxNames of its tests and how many more there are.
+func (g messageGroup) lines(maxNames int) []string {
+	names := g.Names[:min(maxNames, len(g.Names))]
+	list := strings.Join(names, ", ")
+	if more := len(g.Names) - len(names); more > 0 {
+		list += fmt.Sprintf(" and %d more", more)
+	}
+	return []string{fmt.Sprintf("→ %d× %s", len(g.Names), g.Message), "    " + list}
+}
+
+// trimForTerminal keeps the head of the test's message, where its reason is,
+// and the tail of its stdout and stderr, where a failure or a hang shows,
+// maxLines of each. A goroutine dump in the output (a test binary killed
+// with SIGQUIT) is printed grouped instead (traces/goroutines), after the
+// tail of what came before it.
+func trimForTerminal(t parsers.Test, maxLines int) parsers.Test {
+	if lines := strings.Split(t.Message, "\n"); len(lines) > maxLines {
+		t.Message = strings.Join(lines[:maxLines], "\n") + fmt.Sprintf("\n… %d more lines in the JSON report", len(lines)-maxLines)
+	}
+	t.Stdout, t.Stderr = outputForTerminal(t.Stdout, t.Package, maxLines), outputForTerminal(t.Stderr, t.Package, maxLines)
+	return t
+}
+
+// goroutineDumpStart is a dump's first goroutine header, with the gp=, m= and
+// mp= fields GOTRACEBACK=system adds.
+var goroutineDumpStart = regexp.MustCompile(`(?m)^goroutine \d+ (?:gp=\S+ m=\S+ (?:mp=\S+ )?)?\[`)
+
+func outputForTerminal(text, pkg string, maxLines int) string {
+	start := goroutineDumpStart.FindStringIndex(text)
+	if start == nil {
+		return tailForTerminal(text, maxLines)
+	}
+	summary, err := goroutines.Summarize(text[start[0]:], goroutines.Options{Focus: []string{moduleOf(pkg)}})
+	if err != nil {
+		return tailForTerminal(text, maxLines) + fmt.Sprintf("\n(could not group its goroutine dump: %v)", err)
+	}
+	var out strings.Builder
+	if before := tailForTerminal(text[:start[0]], maxLines); strings.TrimSpace(before) != "" {
+		out.WriteString(strings.TrimRight(before, "\n") + "\n")
+	}
+	summary.Write(&out)
+	return out.String()
+}
+
+// moduleOf is the first three elements of an import path, host/owner/repo,
+// the code of a test's own module.
+func moduleOf(importPath string) string {
+	parts := strings.Split(importPath, "/")
+	return strings.Join(parts[:min(3, len(parts))], "/")
+}
+
+func tailForTerminal(text string, maxLines int) string {
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	if len(lines) <= maxLines {
+		return text
+	}
+	return fmt.Sprintf("… %d earlier lines in the JSON report\n", len(lines)-maxLines) + strings.Join(lines[len(lines)-maxLines:], "\n")
+}

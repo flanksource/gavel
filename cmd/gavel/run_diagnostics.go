@@ -16,6 +16,7 @@ import (
 	tracedprocess "github.com/flanksource/commons-db/tracing/process"
 	"github.com/flanksource/commons-db/tracing/stacks"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/traces/goroutines"
 )
 
 const defaultDiagnosticsProbeTimeout = 2 * time.Second
@@ -38,11 +39,24 @@ type diagnosticsTrace interface {
 
 const diagnosticsCheckpointTimeout = 10 * time.Second
 
+// goroutineFocus is the code a diagnostics capture prints the goroutines of:
+// gavel and the flanksource libraries it runs on. Stacks only in the standard
+// library and other modules are counted, not printed.
+var goroutineFocus = []string{"github.com/flanksource/"}
+
 type runDiagnosticsReporter struct {
 	options runDiagnosticsOptions
 	mu      sync.Mutex
 	trace   diagnosticsTrace
 	stream  *ciStream
+	last    lastGoroutines
+}
+
+// lastGoroutines is the previous capture's goroutines.
+type lastGoroutines struct {
+	summary goroutines.Summary
+	reason  string
+	at      time.Time
 }
 
 // streamTo sends every later capture to stream, the run's upload to a hosted
@@ -93,15 +107,37 @@ func (r *runDiagnosticsReporter) Capture(reason string) {
 		}()
 	}
 	fmt.Fprintf(r.options.Output, "\n=== Gavel diagnostics: %s (%s) ===\n", reason, time.Now().UTC().Format(time.RFC3339))
-	fmt.Fprintln(r.options.Output, "-- goroutine stack --")
-	if err := r.options.CaptureStack(r.options.Output); err != nil {
+	fmt.Fprintln(r.options.Output, "-- goroutines --")
+	var dump bytes.Buffer
+	if err := r.options.CaptureStack(&dump); err != nil {
 		fmt.Fprintf(r.options.Output, "stack capture failed: %v\n", err)
+	} else {
+		r.writeGoroutines(dump.String(), reason)
 	}
 
 	tasks, tasksReady := boundedProbe(r.options.ProbeTimeout, r.options.CaptureTasks)
 	printActiveTasks(r.options.Output, tasks, tasksReady, r.options.ProbeTimeout)
 	r.record(reason)
 	fmt.Fprintln(r.options.Output, "=== end Gavel diagnostics ===")
+}
+
+// writeGoroutines prints dump grouped by stack, first-party stacks only
+// (traces/goroutines), leaving out the stacks the previous capture already
+// showed with the same count. The full dump is the process trace's (record).
+// A dump that cannot be grouped is printed as captured, after the reason it
+// could not be.
+func (r *runDiagnosticsReporter) writeGoroutines(dump, reason string) {
+	summary, err := goroutines.Summarize(dump, goroutines.Options{Focus: goroutineFocus})
+	if err != nil {
+		fmt.Fprintf(r.options.Output, "could not group the goroutines (%v); the dump as captured:\n%s\n", err, strings.TrimRight(dump, "\n"))
+		return
+	}
+	shown := summary
+	if r.last.reason != "" {
+		shown = summary.Since(r.last.summary, fmt.Sprintf("the %s capture %s ago", r.last.reason, time.Since(r.last.at).Round(time.Second)))
+	}
+	shown.Write(r.options.Output)
+	r.last = lastGoroutines{summary: summary, reason: reason, at: time.Now()}
 }
 
 // record checkpoints the capture into the run's process trace — gavel's
@@ -195,13 +231,54 @@ func boundedProbe[T any](timeout time.Duration, probe func() T) (T, bool) {
 	}
 }
 
-// printDiagnosticsProcess prints node and, indented beneath it, its children.
+// printDiagnosticsProcess prints node and, indented beneath it, its children:
+// live ones each, exited leaves one line per executable (a test run leaves
+// hundreds of exited compile, link and node processes behind).
 func printDiagnosticsProcess(w io.Writer, children map[string][]tracedprocess.Node, node tracedprocess.Node, depth int) {
 	fmt.Fprintf(w, "%s- pid=%d ppid=%d status=%s command=%s\n", strings.Repeat("  ", depth), node.PID, node.PPID, node.Status, node.Command)
+	var executables []string
+	exited := map[string][]tracedprocess.Node{}
 	for _, child := range children[node.Key] {
-		printDiagnosticsProcess(w, children, child, depth+1)
+		if child.Status != "exited" || len(children[child.Key]) > 0 {
+			printDiagnosticsProcess(w, children, child, depth+1)
+			continue
+		}
+		executable, _, _ := strings.Cut(child.Command, " ")
+		if len(exited[executable]) == 0 {
+			executables = append(executables, executable)
+		}
+		exited[executable] = append(exited[executable], child)
+	}
+	for _, executable := range executables {
+		if group := exited[executable]; len(group) > 1 {
+			fmt.Fprintf(w, "%s- %d× status=exited command=%s …\n", strings.Repeat("  ", depth+1), len(group), executable)
+		} else {
+			printDiagnosticsProcess(w, children, group[0], depth+1)
+		}
 	}
 }
+
+// runTimeoutError heads the error of a run that hit --timeout with the
+// timeout: whichever subsystem noticed the deadline first (a fixture build, a
+// package, a remote job) reports only a consequence of it. The subsystem's
+// error stays underneath for errors.Is and the saved run.
+func runTimeoutError(ctx context.Context, timeout time.Duration, err error) error {
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return err
+	}
+	return &timedOutError{timeout: timeout, cause: err}
+}
+
+type timedOutError struct {
+	timeout time.Duration
+	cause   error
+}
+
+func (e *timedOutError) Error() string {
+	return fmt.Sprintf("timed out after %s (--timeout)", e.timeout)
+}
+
+func (e *timedOutError) Unwrap() error { return e.cause }
 
 type monitoredStopOptions struct {
 	Timeout  time.Duration
