@@ -70,12 +70,12 @@ func (c Checker) Check(ctx context.Context, kind, value string) (CheckResult, er
 		return CheckResult{}, fmt.Errorf("%w: Anthropic didn't answer: %w", ErrCheckFailed, err)
 	}
 	defer resp.Body.Close()
-	switch {
-	case resp.StatusCode == http.StatusOK:
+	switch resp.StatusCode {
+	case http.StatusOK:
 		return CheckResult{Accepted: true, Message: "Anthropic accepted the key."}, nil
-	case resp.StatusCode == http.StatusUnauthorized:
+	case http.StatusUnauthorized:
 		return CheckResult{Message: "Anthropic refused the key: it isn't a key Anthropic knows, or it was revoked."}, nil
-	case resp.StatusCode == http.StatusForbidden:
+	case http.StatusForbidden:
 		return CheckResult{Message: "Anthropic refused the key: it may not list models (HTTP 403)."}, nil
 	default:
 		return CheckResult{}, fmt.Errorf("%w: Anthropic answered HTTP %d; try again later", ErrCheckFailed, resp.StatusCode)
