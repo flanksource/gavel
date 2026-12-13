@@ -19,6 +19,7 @@ import (
 
 // Options is where and how Execute runs a job.
 type Options struct {
+	ArtifactURL string
 	// SourceDir is the synced source the child runs in.
 	SourceDir string
 	// GavelPath is the gavel binary the child runs.
@@ -83,12 +84,21 @@ func Execute(ctx context.Context, j Job, opts Options) int {
 		opts.RunCommand = RunCommand
 	}
 	run := execution{ctx: ctx, job: j, opts: opts, events: events}
-	if len(j.Failed) > 0 {
+	if len(j.Failed) > 0 || opts.ArtifactURL != "" {
 		dir, err := os.MkdirTemp("", "gavel-job-*")
 		if err != nil {
 			return failed(events, fmt.Errorf("create job directory: %w", err))
 		}
 		defer removeJobDir(dir)
+		if opts.ArtifactURL != "" {
+			run.outputs, err = newOutputs(opts.ArtifactURL, dir)
+			if err != nil {
+				return failed(events, err)
+			}
+		}
+		if len(j.Failed) == 0 {
+			return run.execute()
+		}
 		run.failed = filepath.Join(dir, "failed.json")
 		if err := os.WriteFile(run.failed, j.Failed, 0o600); err != nil {
 			return failed(events, fmt.Errorf("write failed snapshot: %w", err))
@@ -117,11 +127,12 @@ func removeJobDir(dir string) {
 
 // execution is one running job.
 type execution struct {
-	ctx    context.Context
-	job    Job
-	opts   Options
-	events *json.Encoder
-	failed string // the --failed snapshot file, when the job carries one
+	ctx     context.Context
+	job     Job
+	opts    Options
+	events  *json.Encoder
+	outputs *outputs
+	failed  string // the --failed snapshot file, when the job carries one
 }
 
 func (e execution) execute() int {
@@ -148,22 +159,32 @@ func (e execution) execute() int {
 	go func() {
 		code, err := e.opts.RunCommand(childCtx, CommandSpec{
 			Dir: e.opts.SourceDir, Args: ChildArgs(e.opts.GavelPath, e.job, e.opts.SourceDir, e.failed),
-			Env: childEnv(e.job.Env, testui.TokenEnv+"="+token), ExtraFiles: []*os.File{listener, resultWriter},
+			Env: childEnv(e.job.Env, append(e.outputs.env(), testui.TokenEnv+"="+token)...), ExtraFiles: []*os.File{listener, resultWriter},
 			Stdout: e.opts.Stderr, Stderr: e.opts.Stderr,
 		})
 		exited <- childExit{code: code, err: err}
 	}()
 	payload, readErr := io.ReadAll(results)
 	delivery := resultDelivery{produced: readErr == nil && len(payload) > 0}
+	var uploadErr error
 	if delivery.produced {
-		delivery.sendErr = sendResult(e.events, payload)
+		event := Event{Event: EventResult, Encoding: EncodingZstd, Data: payload}
+		if e.outputs != nil {
+			event.ArtifactRun = e.outputs.run
+			uploadErr = e.outputs.upload(e.ctx, e.job.Kind, payload)
+		}
+		delivery.sendErr = e.events.Encode(event)
 		delivery.clientGone = e.ctx.Err() != nil
 	}
 	if delivery.delivered() {
 		awaitShutdown(e.ctx, json.NewDecoder(e.opts.Stdin))
 	}
 	stopChild()
-	return e.finish(<-exited, delivery, readErr)
+	exit := <-exited
+	if uploadErr != nil {
+		return failed(e.events, fmt.Errorf("retain job artifacts: %w", uploadErr))
+	}
+	return e.finish(exit, delivery, readErr)
 }
 
 // childEnv is a child's environment: the runner's own, then the job's, which
@@ -220,14 +241,6 @@ func (e execution) finish(exit childExit, delivery resultDelivery, readErr error
 	}
 	logger.Infof("gavel job: gavel %s stopped after shutdown with exit code %d", e.job.Kind, exit.code)
 	return exit.code
-}
-
-// sendResult sends the child's compressed snapshot as the result event.
-func sendResult(events *json.Encoder, payload []byte) error {
-	if err := events.Encode(Event{Event: EventResult, Encoding: EncodingZstd, Data: payload}); err != nil {
-		return fmt.Errorf("send result event: %w", err)
-	}
-	return nil
 }
 
 // awaitShutdown blocks until the client sends shutdown, closes its commands

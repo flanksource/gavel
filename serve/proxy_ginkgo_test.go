@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
 	. "github.com/onsi/ginkgo/v2"
@@ -168,6 +169,12 @@ var _ = Describe("SSH runner proxy", func() {
 		Expect(recordings).To(BeEmpty())
 	})
 
+	DescribeTable("forwards repository artifact requests with the verified key", func(op string) {
+		stdout, stderr, code := fixture.runRaw(proxyCommand, `{"Op":"`+op+`","Repo":"acme/app","ID":"reference","Fingerprint":"untrusted"}`+"\n")
+		Expect([]any{stdout, stderr, code}).To(Equal([]any{"artifact bytes", "", 0}))
+		Expect(nextRequest()).To(Equal(recordedProxyRequest{Op: op, Repo: repo, ID: "reference", Fingerprint: clientFingerprint}))
+	}, Entry("list", "artifact-list"), Entry("download", "artifact-get"), Entry("trends", "artifact-trends"))
+
 	It("runs doctor against the requested commit in a job lease and releases it without publishing", func() {
 		sha := strings.Repeat("a", 40)
 		ref := remote.OffloadRefPrefix + "doctor"
@@ -202,7 +209,7 @@ func proxyTestListener() *net.UnixListener {
 	Expect(os.MkdirAll("../.tmp", 0o700)).To(Succeed())
 	dir, err := os.MkdirTemp("../.tmp", "sock-")
 	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(os.RemoveAll, dir)
+	DeferCleanup(safefs.SafeRemove, dir, safefs.RemoveContext{AllowedRoot: "../.tmp"})
 	address, err := filepath.Abs(filepath.Join(dir, "p"))
 	Expect(err).NotTo(HaveOccurred())
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: address, Net: "unix"})
@@ -251,6 +258,8 @@ func recordProxyRequest(conn *net.UnixConn, requests chan<- recordedProxyRequest
 	case "doctor":
 		frame["Stdout"] = []byte(`{"ok":false}`)
 		frame["Code"] = 4
+	case "artifact-get", "artifact-list", "artifact-trends":
+		frame["Stdout"] = []byte("artifact bytes")
 	case "status":
 		frame["Stdout"] = []byte("proxy status\n")
 	case "exec":

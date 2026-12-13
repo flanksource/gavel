@@ -13,11 +13,12 @@ import (
 )
 
 type SnapshotMetadata struct {
-	Changes []*changeset.ChangeSet `json:"changes,omitempty"`
-	Version string                 `json:"version,omitempty"`
-	Started time.Time              `json:"started,omitempty"`
-	Ended   time.Time              `json:"ended,omitempty"`
-	Kind    string                 `json:"kind,omitempty"`
+	ArtifactRun string                 `json:"artifact_run,omitempty"`
+	Changes     []*changeset.ChangeSet `json:"changes,omitempty"`
+	Version     string                 `json:"version,omitempty"`
+	Started     time.Time              `json:"started,omitempty"`
+	Ended       time.Time              `json:"ended,omitempty"`
+	Kind        string                 `json:"kind,omitempty"`
 	// LintFiles are the absolute files or folders a lint run was limited to;
 	// empty for a run over the whole tree (or its Changes).
 	LintFiles  []string       `json:"lint_files,omitempty"`

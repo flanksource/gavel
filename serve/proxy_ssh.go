@@ -103,7 +103,7 @@ func (p *runnerProxy) handleAdmin(sess ssh.Session, fingerprint string) int {
 		return remote.ExecRefusedExitCode
 	}
 	switch req.Op {
-	case "status", "templates", "warm", "prune":
+	case "status", "templates", "warm", "prune", "artifact-list", "artifact-get", "artifact-trends":
 	default:
 		fmt.Fprintf(sess.Stderr(), "unsupported %s operation %q\n", proxyCommand, req.Op)
 		return remote.ExecRefusedExitCode
