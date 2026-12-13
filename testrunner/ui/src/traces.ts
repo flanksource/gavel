@@ -1,9 +1,7 @@
 import type { ProcessSource, RunTraces, TraceRef, TracesStatus } from './types';
 
-// The run's trace store is served through commons-db query at status.traces.mount:
-// its result profiles, trace exports and session checkpoints under /api/
-// (traceserve.Handler), and the query app over them where gavel's serve wiring
-// mounts it (queryapp.Serve), all under that mount. A mount is a URL path as the browser
+// Each run's mount serves Gavel's trace explorer and the commons-db trace API
+// under /api/ (traceserve.Handler). A mount is a URL path as the browser
 // reaches it: rebaseTraces puts the page's base path (and a MultiServer run id)
 // in front of what the server reports relative to itself.
 

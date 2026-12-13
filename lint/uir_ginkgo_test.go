@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/flanksource/gavel/baseline"
 	"github.com/flanksource/gavel/linters"
@@ -15,6 +16,37 @@ import (
 )
 
 var _ = Describe("UIR native configuration", func() {
+	It("does not turn an offloaded linter name into a configuration on the runner", func() {
+		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		root := GinkgoT().TempDir()
+		writeLintFixture(root, map[string]string{"sample.go": "package sample\n"})
+		opts := Options{WorkDir: root, Linters: []string{"uir"}, NoRemote: true}
+		Expect(DetectLinters(opts)).To(BeEmpty())
+		writeLintFixture(root, map[string]string{"rules.yaml": "version: 1\n"})
+		opts.PassThroughArgs = []string{"--config", "rules.yaml"}
+		Expect(DetectLinters(opts)).To(Equal([]string{"uir"}))
+	})
+
+	DescribeTable("selects UIR for the builder only with project configuration", func(files map[string]string, want bool) {
+		home := GinkgoT().TempDir()
+		GinkgoT().Setenv("HOME", home)
+		root := filepath.Join(home, "repos", "project")
+		writeLintFixture(home, map[string]string{".uir.yaml": "version: 1\n", "repos/.uir.d/rules.yaml": "version: 1\n"})
+		writeLintFixture(root, map[string]string{"sample.go": "package sample\n", ".git/HEAD": "ref: refs/heads/main\n"})
+		writeLintFixture(root, files)
+		opts := Options{WorkDir: root, Remote: "builder"}
+		names, err := DetectLinters(opts)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(slices.Contains(names, "uir")).To(Equal(want))
+		opts.Remote = ""
+		Expect(DetectLinters(opts)).To(ContainElement("uir"))
+	},
+		Entry("ignore-only config and local home rules", map[string]string{".gavel.yaml": "lint:\n  ignore:\n  - rule: example\n    source: uir\n"}, false),
+		Entry("native file", map[string]string{".uir.yaml": "version: 1\n"}, true),
+		Entry("nested fragment", map[string]string{"sub/.uir.d/check.yml": "version: 1\n", "sub/example.go": "package example\n"}, true),
+		Entry("inline rules", map[string]string{".gavel.yaml": "lint:\n  linters:\n    uir:\n      config:\n        version: 1\n"}, true),
+	)
+
 	It("admits mapped SQL bodies and descriptors in a SQL-only project", func() {
 		root := GinkgoT().TempDir()
 		Expect(os.WriteFile(filepath.Join(root, ".uir.yaml"), []byte("version: 1\nsources:\n  - match: 'scripts/**/data.xml'\n    dialect: tsql\n"), 0o600)).To(Succeed())

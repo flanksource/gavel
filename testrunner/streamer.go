@@ -1,6 +1,7 @@
 package testrunner
 
 import (
+	"slices"
 	"sync"
 
 	"github.com/flanksource/gavel/testrunner/parsers"
@@ -64,6 +65,25 @@ func (s *TestStreamer) UpdatePackageProgress(pkgPath string, framework parsers.F
 			return
 		}
 	}
+}
+
+func (s *TestStreamer) startPackages(paths []string, frameworks ...parsers.Framework) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	started := make(map[string]bool, len(paths))
+	for _, path := range paths {
+		started[path] = true
+	}
+	for i := range s.pendingPkgs {
+		pkg := &s.pendingPkgs[i]
+		if pkg.Pending && started[pkg.PackagePath] && slices.Contains(frameworks, pkg.Framework) {
+			pkg.Pending, pkg.Running = false, true
+		}
+	}
+	s.buildAndSendLocked()
 }
 
 func (s *TestStreamer) CompletePackage(pkgPath string, framework parsers.Framework, results parsers.TestSuiteResults) {

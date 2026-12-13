@@ -4,17 +4,16 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
+	"github.com/flanksource/commons-db/cmd/query/profiles"
 	"github.com/flanksource/commons-db/cmd/query/traceserve"
 	"github.com/flanksource/gavel/traces"
 )
 
-// QueryMount is where the test UI serves its runs' trace stores through
-// query, each at QueryMount/<run id>: the traces/<kind> result profiles, the
-// trace exports, the checkpoint of a running capture and the query app
-// (traceserve.Handler).
+// QueryMount serves the embedded explorer and the trace API for each run.
 const QueryMount = "/query"
 
 // TracesStatus is the trace stores of the runs the server shows, as the UI
@@ -159,13 +158,6 @@ func (s *Server) CloseTraces() error {
 	return errors.Join(append(errs, recordsErr)...)
 }
 
-// SetQueryApp attaches query pages while the trace store keeps serving its API.
-func (s *Server) SetQueryApp(app http.Handler) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.queryApp = app
-}
-
 // tracesStatusLocked is nil when no run the server shows kept a store.
 func (s *Server) tracesStatusLocked() *TracesStatus {
 	primary := ""
@@ -216,32 +208,56 @@ func (s *Server) tracesStatusLocked() *TracesStatus {
 func (s *Server) handleTraces(w http.ResponseWriter, r *http.Request) {
 	runID, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, QueryMount+"/"), "/")
 	s.mu.RLock()
-	served, app := s.traceRuns[runID], s.queryApp
+	served, basePath := s.traceRuns[runID], s.basePath
 	remote, isRemote := s.remoteRuns[strings.TrimPrefix(runID, "remote-")]
 	s.mu.RUnlock()
 	if isRemote && runID == remote.ref.mountID() {
-		if remote.handler == nil {
-			http.Error(w, remote.unavailable, http.StatusNotFound)
-			return
-		}
-		http.StripPrefix(QueryMount+"/"+runID, remote.handler).ServeHTTP(w, r)
-		return
+		served = &servedTraces{handler: remote.handler, unavailable: remote.unavailable}
 	}
 	if runID == "" || served == nil || served.handler == nil {
 		http.Error(w, tracesNotServed(runID, served), http.StatusNotFound)
 		return
 	}
+	if rest == "api" || strings.HasPrefix(rest, "api/") {
+		http.StripPrefix(QueryMount+"/"+runID, served.handler).ServeHTTP(w, r)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.NotFound(w, r)
+		return
+	}
+	// Relative redirects retain the dashboard prefix and the trace window.
+	query := ""
+	if r.URL.RawQuery != "" {
+		query = "?" + r.URL.RawQuery
+	}
 	if rest == "" && !strings.HasSuffix(r.URL.Path, "/") {
-		// Relative, so it holds under a host's prefix too (pr/ui mounts runs).
-		w.Header().Set("Location", runID+"/")
+		w.Header().Set("Location", url.PathEscape(runID)+"/"+query)
 		w.WriteHeader(http.StatusMovedPermanently)
 		return
 	}
-	handler := served.handler
-	if app != nil && rest != "api" && !strings.HasPrefix(rest, "api/") {
-		handler = app
+	if kind, ok := strings.CutPrefix(rest, "traces/"); ok && kind != "" && !strings.Contains(kind, "/") {
+		w.Header().Set("Location", "../"+profiles.SurfaceKey(traceserve.ProfilePrefix+kind)+query)
+		w.WriteHeader(http.StatusFound)
+		return
 	}
-	http.StripPrefix(QueryMount+"/"+runID, handler).ServeHTTP(w, r)
+	serveQueryPage(w, r, basePath, runID)
+}
+
+func serveQueryPage(w http.ResponseWriter, r *http.Request, basePath, runID string) {
+	// A dashboard may mount one server under multiple prefixes. Recover the
+	// stripped prefix per request so the bundle and schema share the same root.
+	if basePath == "" {
+		requested, err := url.ParseRequestURI(r.RequestURI)
+		if err != nil || strings.HasPrefix(requested.EscapedPath(), "//") || !strings.HasSuffix(requested.EscapedPath(), r.URL.EscapedPath()) {
+			http.Error(w, "invalid query mount", http.StatusBadRequest)
+			return
+		}
+		basePath = strings.TrimSuffix(requested.EscapedPath(), r.URL.EscapedPath())
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	fmt.Fprint(w, pageHTML(basePath, basePath+QueryMount+"/"+url.PathEscape(runID)))
 }
 
 func tracesNotServed(runID string, served *servedTraces) string {

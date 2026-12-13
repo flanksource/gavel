@@ -152,6 +152,7 @@ type LinterWithLanguageSupport interface {
 type RunOptions struct {
 	ConfigDir            string
 	Runtime              processruntime.Options
+	TrimGoPaths          bool
 	runtimeResolved      bool
 	WorkDir              string
 	Executable           string

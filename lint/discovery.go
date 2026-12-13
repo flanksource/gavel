@@ -3,11 +3,15 @@ package lint
 import (
 	"os"
 	"path"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/bmatcuk/doublestar/v4"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/linters/betterleaks"
+	"github.com/flanksource/gavel/linters/uir"
+	"github.com/flanksource/gavel/utils"
 	"github.com/flanksource/gavel/verify"
 )
 
@@ -82,6 +86,53 @@ func isLinterExplicitlyEnabled(cfg verify.GavelConfig, name string) bool {
 	}
 	linterCfg, ok := cfg.Lint.Linters[name]
 	return ok && linterCfg.Enabled != nil && *linterCfg.Enabled
+}
+
+func (inv linterInvocation) selectLinter(opts Options, cfg verify.GavelConfig, explicit bool) (bool, string, error) {
+	if adapter, ok := inv.linter.(*uir.UIR); ok {
+		nativeConfig := func(arg string) bool { return arg == "--config" || strings.HasPrefix(arg, "--config=") }
+		if slices.ContainsFunc(opts.PassThroughArgs, nativeConfig) || slices.ContainsFunc(cfg.Lint.Linters["uir"].Args, nativeConfig) {
+			return true, "", nil
+		}
+		// Remote jobs receive detected names as explicit --linters. The sender's
+		// home and parent directories are outside the snapshot.
+		remote := !opts.NoRemote && (opts.Remote != "" || slices.ContainsFunc(cfg.Remote.Rules, func(rule verify.RemoteRule) bool {
+			return slices.Contains(rule.Linters, "uir")
+		}))
+		if remote {
+			configured, err := inv.hasSnapshotUIRConfig(opts, adapter)
+			if err != nil || !configured {
+				return false, "no UIR configuration in the remote checkout", err
+			}
+		} else if len(cfg.Lint.Linters["uir"].Config) == 0 && !adapter.HasDefaultActivation(inv.projectRoot) {
+			return false, "no UIR configuration", nil
+		}
+		return true, "", nil
+	}
+	ok, reason := shouldSelectLinter(inv.projectRoot, cfg, inv.linter, explicit)
+	return ok, reason, nil
+}
+
+func (inv linterInvocation) hasSnapshotUIRConfig(opts Options, adapter *uir.UIR) (bool, error) {
+	root := lintGitRoot(opts.WorkDir)
+	for dir := inv.projectRoot; utils.IsWithin(dir, root); dir = filepath.Dir(dir) {
+		if adapter.HasDirectConfig(dir) {
+			return true, nil
+		}
+		if dir == root || dir == filepath.Dir(dir) {
+			break
+		}
+	}
+	trace, err := verify.LoadGavelConfigTrace(opts.ConfigDir)
+	if err != nil {
+		return false, err
+	}
+	for _, source := range trace.Sources {
+		if utils.IsWithin(source.Path, root) && len(source.Config.Lint.Linters["uir"].Config) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func shouldSelectLinter(workDir string, cfg verify.GavelConfig, linter linters.Linter, cliExplicit bool) (bool, string) {

@@ -14,6 +14,7 @@ import (
 	commonsContext "github.com/flanksource/commons/context"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/baseline"
+	"github.com/flanksource/gavel/linkeddeps"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/prepare"
 	"github.com/flanksource/gavel/processruntime"
@@ -164,6 +165,10 @@ func Execute(opts Options) ([]*linters.LinterResult, error) {
 	if opts.Prepare && opts.Preparation == nil {
 		opts.Preparation = prepare.NewSession(nil)
 	}
+	nodeLinks, err := linkeddeps.ParseNodeLinks(opts.NodeLinks)
+	if err != nil {
+		return nil, err
+	}
 	for _, name := range requestedLinters {
 		linter, ok := registry.Get(name)
 		if !ok {
@@ -194,7 +199,9 @@ func Execute(opts Options) ([]*linters.LinterResult, error) {
 			if err != nil {
 				return nil, err
 			}
-			if ok, reason := shouldSelectLinter(inv.projectRoot, projectCfg, linter, explicit); !ok {
+			if ok, reason, err := inv.selectLinter(opts, projectCfg, explicit); err != nil {
+				return nil, err
+			} else if !ok {
 				logger.V(2).Infof("Skipping %s at %s: %s", linter.Name(), inv.projectRoot, reason)
 				if linter.Name() == "betterleaks" && !anyScheduled {
 					allResults = append(allResults, &linters.LinterResult{
@@ -216,6 +223,9 @@ func Execute(opts Options) ([]*linters.LinterResult, error) {
 			if opts.Prepare {
 				inv.environment, err = opts.Preparation.Ensure(ctx, prepare.Target{Category: "lint", Name: linter.Name(), WorkDir: inv.projectRoot, Root: groupGitRoot, Config: projectCfg})
 				if err != nil {
+					return nil, err
+				}
+				if err := prepare.LinkNodePackages(ctx, opts.Preparation, groupGitRoot, nodeLinks); err != nil {
 					return nil, err
 				}
 			}
@@ -241,9 +251,10 @@ func Execute(opts Options) ([]*linters.LinterResult, error) {
 				Executable: executable,
 				Files:      inv.files,
 				Ignores:    opts.Ignore, Generated: opts.Generated, Tags: opts.Tags,
-				Fix:     opts.Fix,
-				NoCache: opts.NoCache,
-				Timeout: timeout, Runtime: (processruntime.Options{Env: inv.environment.Variables()}).Merge(opts.Runtime),
+				Fix:         opts.Fix,
+				NoCache:     opts.NoCache,
+				TrimGoPaths: opts.ResultFD > 0 && linter.Name() == "golangci-lint",
+				Timeout:     timeout, Runtime: (processruntime.Options{Env: inv.environment.Variables()}).Merge(opts.Runtime),
 				ForceJSON: true,
 				ExtraArgs: opts.PassThroughArgs,
 				OutputTee: opts.OutputTee,
@@ -496,7 +507,9 @@ func dryRunGroup(opts Options) error {
 			if err != nil {
 				return err
 			}
-			if ok, reason := shouldSelectLinter(inv.projectRoot, projectCfg, linter, explicit); !ok {
+			if ok, reason, err := inv.selectLinter(opts, projectCfg, explicit); err != nil {
+				return err
+			} else if !ok {
 				testrunner.PrintDryRunSkipped("lint", linter.Name()+" @ "+inv.projectRoot, reason)
 				continue
 			}

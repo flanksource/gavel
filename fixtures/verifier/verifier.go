@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -55,6 +56,8 @@ func New(_ context.Context, spec api.Verify, opts capverify.Options) ([]*capveri
 
 // Verifier executes one fixture markdown document as a definition of done.
 type Verifier struct {
+	// SourcePath selects the fixture format and resolves fixture-relative paths.
+	SourcePath string
 	// Document is the fixture markdown, verbatim — front matter included.
 	Document string
 	// Spec is the runtime an `ai` step grades on. It is nil on the registry
@@ -79,20 +82,31 @@ type Verifier struct {
 // checked now so a broken definition of done fails before an agent turn is spent
 // on it, and the tree is parsed per run because the run's cwd is what relative
 // paths and file globs in the document resolve against.
-func NewVerifier(document string) (*Verifier, error) {
-	frontMatter, _, err := fixtures.SplitFrontMatter(document)
-	if err != nil {
-		return nil, fmt.Errorf("verify fixture: %w", err)
+func NewVerifier(document string, options ...func(*Verifier)) (*Verifier, error) {
+	v := &Verifier{Document: document}
+	for _, option := range options {
+		option(v)
 	}
 	var declared string
-	if frontMatter != nil && frontMatter.Verify != nil {
-		declared = frontMatter.Verify.Retry
+	if !fixtures.IsStructuredFixtureFile(v.SourcePath) {
+		frontMatter, _, err := fixtures.SplitFrontMatter(document)
+		if err != nil {
+			return nil, fmt.Errorf("verify fixture: %w", err)
+		}
+		if frontMatter != nil && frontMatter.Verify != nil {
+			declared = frontMatter.Verify.Retry
+		}
 	}
 	retry, err := compileRetry(declared)
 	if err != nil {
 		return nil, err
 	}
-	return &Verifier{Document: document, retry: retry}, nil
+	v.retry = retry
+	return v, nil
+}
+
+func Source(path string) func(*Verifier) {
+	return func(v *Verifier) { v.SourcePath = path }
 }
 
 // SetProgress implements capverify.ProgressVerifier: each execution snapshot the
@@ -112,7 +126,7 @@ func (v *Verifier) Verify(ctx context.Context, cwd string, changed []string) (ca
 		ctx, cancel = context.WithTimeout(ctx, v.Timeout)
 		defer cancel()
 	}
-	tree, err := fixtures.ParseMarkdownDocument("definition-of-done", v.Document, cwd)
+	tree, err := v.parse(cwd)
 	if err != nil {
 		return capverify.Verdict{}, fmt.Errorf("verify fixture: %w", err)
 	}
@@ -156,6 +170,16 @@ func (v *Verifier) Verify(ctx context.Context, cwd string, changed []string) (ca
 	return capverify.Verdict{
 		OK: report.Passed, Reason: report.Reason, Feedback: report.Feedback, Report: &report,
 	}, nil
+}
+
+func (v *Verifier) parse(cwd string) (*fixtures.FixtureNode, error) {
+	if v.SourcePath == "" {
+		return fixtures.ParseMarkdownDocument("definition-of-done", v.Document, cwd)
+	}
+	if fixtures.IsStructuredFixtureFile(v.SourcePath) {
+		return fixtures.ParseFixtureDocuments(v.SourcePath, []byte(v.Document))
+	}
+	return fixtures.ParseMarkdownDocument(filepath.Base(v.SourcePath), v.Document, filepath.Dir(v.SourcePath))
 }
 
 // progressContext installs the sink that turns fixture execution snapshots into

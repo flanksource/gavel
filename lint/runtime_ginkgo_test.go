@@ -40,6 +40,36 @@ func TestMain(m *testing.M) {
 }
 
 var _ = Describe("Shared linter runtime", func() {
+	It("respects a persisted Go trimpath opt-out on the runner", func() {
+		dir := GinkgoT().TempDir()
+		GinkgoT().Setenv("GOFLAGS", "")
+		GinkgoT().Setenv("GOENV", filepath.Join(dir, "goenv"))
+		Expect(os.WriteFile(os.Getenv("GOENV"), []byte("GOFLAGS=-trimpath=false -p=3\n"), 0o600)).To(Succeed())
+		opts := linters.RunOptions{WorkDir: dir, TrimGoPaths: true}
+		got, err := opts.CommandContext(context.Background(), "golangci-lint", "go", "env", "GOFLAGS").CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(got))
+		Expect(string(got)).To(Equal("-trimpath=false -p=3\n"))
+	})
+	DescribeTable("Go lint cache paths", func(remote bool, inherited, configured, expected string) {
+		dir := GinkgoT().TempDir()
+		GinkgoT().Setenv("GOFLAGS", inherited)
+		GinkgoT().Setenv("GOENV", "off")
+		if configured != "" {
+			Expect(os.WriteFile(filepath.Join(dir, ".gavel.yaml"), []byte("runtime: {env: {GOFLAGS: '"+configured+"'}}\n"), 0o600)).To(Succeed())
+		}
+		opts := linters.RunOptions{WorkDir: dir, TrimGoPaths: remote}
+		got, err := opts.CommandContext(context.Background(), "golangci-lint", "go", "env", "GOFLAGS").CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(got))
+		Expect(string(got)).To(Equal(expected + "\n"))
+		Expect(os.Getenv("GOFLAGS")).To(Equal(inherited))
+	},
+		Entry("defaults remote jobs", true, "", "", "-trimpath"),
+		Entry("retains runner flags", true, "-p=2", "", "-trimpath -p=2"),
+		Entry("uses the project environment", true, "-p=2", "-mod=readonly", "-trimpath -mod=readonly"),
+		Entry("respects explicit opt out", true, "", "-trimpath=false", "-trimpath=false"),
+		Entry("avoids duplicates", true, "--trimpath -p=2", "", "--trimpath -p=2"),
+		Entry("leaves local jobs alone", false, "-p=2", "", "-p=2"),
+	)
 	It("takes a slot and excludes waiting from the linter invocation timeout", func() {
 		home, dir := GinkgoT().TempDir(), GinkgoT().TempDir()
 		GinkgoT().Setenv("HOME", home)

@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { setFallbackIconProvider } from '@flanksource/clicky-ui/data';
 import { clickyIconProvider } from '@flanksource/clicky-ui/icons';
@@ -18,4 +19,8 @@ const stylesheet = document.createElement('style');
 stylesheet.textContent = styles;
 document.head.appendChild(stylesheet);
 
-createRoot(document.getElementById('root')!).render(<App />);
+const TraceQuery = lazy(() => import('./TraceQuery'));
+const mount = (window as Window & { __gavelQueryMount?: string }).__gavelQueryMount;
+createRoot(document.getElementById('root')!).render(
+  mount ? <Suspense fallback="Loading traces…"><TraceQuery mount={mount} /></Suspense> : <App />,
+);

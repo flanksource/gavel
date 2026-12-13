@@ -58,7 +58,7 @@ func postGraphQL(ctx context.Context, token, endpoint, kind, query string, varia
 	})
 
 	if errs := graphQLErrors([]byte(respBody)); errs != nil {
-		return nil, rl, errs
+		return []byte(respBody), rl, errs
 	}
 	return []byte(respBody), rl, nil
 }

@@ -95,16 +95,40 @@ var _ = Describe("replayed runs' trace stores", func() {
 		Expect(get(srv.Handler(), testui.QueryMount+"/run-other/api/v1/traces/kinds").Code).To(Equal(http.StatusNotFound))
 	})
 
-	It("serves a run's store API only, and the query app a host sets over it for every other path", func() {
+	It("serves embedded query pages and their store API under the dashboard mount", func() {
 		run, ref := keptRun(GinkgoT().TempDir(), "run-app", "/app")
 		srv, err := replay(run)
 		Expect(err).ToNot(HaveOccurred())
 		mount := testui.QueryMount + "/run-app"
-		Expect(get(srv.Handler(), mount+"/traces/http_proxy?stream="+ref.Stream).Code).To(Equal(http.StatusNotFound), "no app without a host's")
+		runs := testui.NewMultiServer()
+		runs.Put("test-run", srv)
+		handler := http.StripPrefix("/dashboard", runs.Handler())
+		prefix := "/dashboard/test-run"
+		window := "?stream=" + ref.Stream + "&afterSeq=0&toSeq=1"
+		link := get(handler, prefix+mount+"/traces/http_proxy"+window)
+		Expect(link.Code).To(Equal(http.StatusFound))
+		Expect(link.Header().Get("Location")).To(Equal("../profile-traces-http-proxy" + window))
+		page := get(handler, prefix+mount+"/profile-traces-http-proxy"+window)
+		Expect(page.Code).To(Equal(http.StatusOK))
+		Expect(page.Body.String()).To(And(
+			ContainSubstring(`window.__gavelQueryMount = "/dashboard/test-run/query/run-app";`),
+			ContainSubstring(`src="/dashboard/test-run/_testui/testui.js"`),
+		))
+		Expect(get(handler, prefix+mount+"/api/openapi.json").Code).To(Equal(http.StatusOK))
+		Expect(get(handler, prefix+mount+"/api").Code).To(Equal(http.StatusNotFound))
+		Expect(exportedURLs(handler, prefix+mount, ref)).To(Equal([]string{"/app"}))
+	})
 
-		srv.SetQueryApp(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "app at "+r.URL.Path) }))
-		Expect(get(srv.Handler(), mount+"/traces/http_proxy").Body.String()).To(Equal("app at /traces/http_proxy"))
-		Expect(exportedURLs(srv.Handler(), mount, ref)).To(Equal([]string{"/app"}), "the store still answers /api/")
+	It("serves remote query pages locally without forwarding the page to the builder", func() {
+		srv := testui.NewServer()
+		id := "abcdef0123456789abcdef01"
+		srv.SetRemoteRun(testui.RemoteRunRef{
+			ID: id, URL: "https://builder.example/_gavel/runs/" + id,
+			ProcessRun: "remote-run", Process: &traces.ProcessRefs{},
+		}, "run-token", nil)
+		mount := testui.QueryMount + "/remote-" + id
+		Expect(get(srv.Handler(), mount+"/").Body.String()).To(ContainSubstring(`window.__gavelQueryMount = "` + mount + `";`))
+		Expect(get(srv.Handler(), mount+"/api/v1/sessions").Code).To(Equal(http.StatusNotFound))
 	})
 
 	It("reports a pruned store gone, not failed, and serves the run without it", func() {

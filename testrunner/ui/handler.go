@@ -63,7 +63,6 @@ type Server struct {
 	// basePath is the URL prefix the page resolves its API and routes under
 	// (SetBasePath).
 	basePath string
-	queryApp http.Handler
 	// token, when set, is required on every request Handler serves (SetToken).
 	token string
 
@@ -247,6 +246,21 @@ func (s *Server) SetResults(tests []parsers.Test) {
 	s.mu.Lock()
 	s.tests = tests
 	s.done = true
+	s.mu.Unlock()
+	s.notify()
+}
+
+// UpdateHooks publishes preparation and hook output without ending the SSE
+// stream or replacing tests already streamed by the runner.
+func (s *Server) UpdateHooks(hooks []parsers.Test) {
+	s.mu.Lock()
+	tests := slices.Clone(hooks)
+	for _, test := range s.tests {
+		if test.Framework != "hook" {
+			tests = append(tests, test)
+		}
+	}
+	s.tests = tests
 	s.mu.Unlock()
 	s.notify()
 }
@@ -496,7 +510,7 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 	basePath := s.basePath
 	s.mu.RUnlock()
 	w.Header().Set("Content-Type", "text/html")
-	fmt.Fprint(w, pageHTML(basePath))
+	fmt.Fprint(w, pageHTML(basePath, ""))
 }
 
 // SetBasePath declares the URL prefix this server is mounted under (stripped
@@ -523,9 +537,14 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request, req routeR
 	writeExportResponse(w, r, report, req.Format)
 }
 
-func pageHTML(basePath string) string {
+func pageHTML(basePath, queryMount string) string {
 	// json.Marshal escapes <, > and & so the value cannot close the script.
 	encodedBase, _ := json.Marshal(basePath)
+	config := "window.__gavelBasePath = " + string(encodedBase) + ";"
+	if queryMount != "" {
+		encodedMount, _ := json.Marshal(queryMount)
+		config += "window.__gavelQueryMount = " + string(encodedMount) + ";"
+	}
 	return renderHTML(
 		api.HtmlElement{Tag: "", Content: "<!DOCTYPE html>\n"},
 		api.HtmlElement{
@@ -538,7 +557,7 @@ func pageHTML(basePath string) string {
 						api.HtmlElement{Tag: "meta", Attributes: map[string]string{"charset": "UTF-8"}},
 						api.HtmlElement{Tag: "meta", Attributes: map[string]string{"name": "viewport", "content": "width=device-width, initial-scale=1.0"}},
 						api.HtmlElement{Tag: "title", Content: "Test Results"},
-						api.HtmlElement{Tag: "script", Content: "window.__gavelBasePath = " + string(encodedBase) + ";"},
+						api.HtmlElement{Tag: "script", Content: config},
 					),
 				},
 				api.HtmlElement{

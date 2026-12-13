@@ -202,6 +202,7 @@ type RunOptions struct {
 	NoRemote                 bool                             `json:"no_remote,omitempty" yaml:"-" flag:"no-remote" help:"Run every framework and linter locally, ignoring remote rules in .gavel.yaml"`
 	Prepare                  bool                             `json:"prepare,omitempty" yaml:"-" flag:"prepare" help:"Prepare the selected test frameworks and lint invocations; remote runners enable this automatically"`
 	Preparation              *prepare.Session                 `json:"-" yaml:"-" flag:"-"`
+	NodeLinks                []string                         `json:"-" yaml:"-" flag:"node-link" hidden:"true" help:"Internal (set by remote runners): re-link <dir>=<package>=<target> into a linked checkout after preparing"`
 	Remote                   string                           `json:"remote,omitempty" yaml:"-" flag:"remote" help:"Offload every selected framework/linter to this named remote runner"`
 
 	PassThroughArgs []string `json:"pass_through_args,omitempty" yaml:"-"`                                                                                                                                                           // CLI-only arguments supplied after --, parsed by every runner into the shared test options; arguments no runner recognises require one framework family.
@@ -1187,6 +1188,9 @@ func (o *TestOrchestrator) detectAndRun(detected map[Framework]*runners.TestOpti
 
 			taskName := fmt.Sprintf("%s %s", fw, pkgPath)
 			group.Add(taskName, func(ctx commonsCtx.Context, t *task.Task) (packageResult, error) {
+				if o.streamer != nil {
+					o.streamer.startPackages([]string{pkgPath}, fw)
+				}
 				result, err := o.runPackageTest(ctx, pkgPath, fw, runner, t, opts)
 				if o.streamer != nil {
 					o.streamer.CompletePackage(pkgPath, fw, result.testResults)

@@ -153,7 +153,9 @@ func selectGroupInvocations(opts Options) ([]selectedInvocation, error) {
 			if err != nil {
 				return nil, err
 			}
-			if ok, _ := shouldSelectLinter(inv.projectRoot, projectCfg, linter, explicit); !ok {
+			if ok, _, err := inv.selectLinter(invOpts, projectCfg, explicit); err != nil {
+				return nil, err
+			} else if !ok {
 				continue
 			}
 			scoped, _, err := scopeInvocation(inv, invOpts)

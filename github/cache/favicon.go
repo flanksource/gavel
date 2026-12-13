@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	commonshttp "github.com/flanksource/commons/http"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github/activity"
 	"golang.org/x/net/html"
@@ -60,21 +61,29 @@ type FaviconOptions struct {
 // resolution, preventing redirects and DNS rebinding from reaching internal
 // services — subject to opts, which the process-port proxy relaxes.
 func newFaviconHTTPClient(opts FaviconOptions) *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		return dialFaviconAddress(ctx, network, address, opts)
-	}
-
 	return &http.Client{
 		Timeout:   faviconHTTPTimeout,
-		Transport: transport,
+		Transport: faviconTransport(http.DefaultTransport, opts),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return errors.New("stopped after 10 redirects")
 			}
 			_, err := validateFaviconURL(req.URL.String(), opts)
 			return err
+		},
+	}
+}
+
+func faviconTransport(base http.RoundTripper, opts FaviconOptions) http.RoundTripper {
+	// Preserve instrumentation without inheriting proxy or TLS dial hooks.
+	if wrapper, ok := base.(commonshttp.TransportWrapper); ok {
+		return wrapper.Rewrap(faviconTransport(wrapper.Unwrap(), opts))
+	}
+	return &http.Transport{
+		ForceAttemptHTTP2: true,
+		IdleConnTimeout:   faviconHTTPTimeout,
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			return dialFaviconAddress(ctx, network, address, opts)
 		},
 	}
 }

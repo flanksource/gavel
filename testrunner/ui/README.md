@@ -120,9 +120,7 @@ domain rendering in through node adapters. To compose your own layout, render cl
 
 ## Traces
 
-A run's traces live in its trace store, which the gavel server mounts at `status.traces.mount`
-(`/query`): the commons-db query explorer and its profile and sessions APIs. Nothing here reads a
-gavel-specific trace route.
+Gavel embeds the Clicky UI explorer in the test UI. Each run has its own mount at `status.traces.runs[runID].mount` (normally `/query/<runID>`). Use the supplied mount so links also work under a proxy or a multi-run report. The explorer reads the commons-db profile, export and session APIs under that mount. Serving a report requires no separate query frontend or npm registry access.
 
 - `useProcessTrace({ traces: status.traces, done, selectedKey })` reads the process tree, samples
   and stacks streams named by `status.traces.process` from the store's NDJSON export, plus the

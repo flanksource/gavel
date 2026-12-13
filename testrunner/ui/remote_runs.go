@@ -96,7 +96,8 @@ func remoteTraceProxy(upstream *url.URL, token string) http.Handler {
 		http.Error(w, "The builder's process capture is unavailable.", http.StatusBadGateway)
 	}}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || (!strings.HasPrefix(r.URL.Path, "/api/v1/traces/") && !strings.HasPrefix(r.URL.Path, "/api/v1/profile/")) {
+		allowed := r.URL.Path == "/api/openapi.json" || strings.HasPrefix(r.URL.Path, "/api/v1/traces/") || strings.HasPrefix(r.URL.Path, "/api/v1/profile/")
+		if r.Method != http.MethodGet || !allowed {
 			http.NotFound(w, r)
 			return
 		}

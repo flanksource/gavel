@@ -239,6 +239,9 @@ func (o *TestOrchestrator) runGoBatch(ctx commonsCtx.Context, t *task.Task, plan
 	if err != nil {
 		return packageResult{}, err
 	}
+	if o.streamer != nil {
+		o.streamer.startPackages(plan.packages, parsers.GoTest, parsers.Ginkgo)
+	}
 	result := process.WithContext(runContext).Run().Result()
 	if err := lease.Close(); err != nil {
 		return packageResult{}, err
