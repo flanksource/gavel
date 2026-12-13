@@ -45,7 +45,12 @@ func newRunJobCommand() *cobra.Command {
 			// gavel-exec SIGTERMs this process when its client goes away:
 			// cancelling the job stops the child's process group too.
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
-			code := job.Serve(ctx, os.Stdin, job.Options{SourceDir: dir, GavelPath: self, Host: "127.0.0.1",
+			endpoint := os.Getenv("GAVEL_ARTIFACT_URL")
+			if err := os.Unsetenv("GAVEL_ARTIFACT_URL"); err != nil {
+				stop()
+				return err
+			}
+			code := job.Serve(ctx, os.Stdin, job.Options{ArtifactURL: endpoint, SourceDir: dir, GavelPath: self, Host: "127.0.0.1",
 				Events: events, Stderr: os.Stderr})
 			stop()
 			os.Exit(code)

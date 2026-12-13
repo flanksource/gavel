@@ -81,9 +81,10 @@ const CmdShutdown = "shutdown"
 
 // Event is one NDJSON line a runner answers a job with.
 type Event struct {
-	Event string `json:"event"`
-	Port  int    `json:"port,omitempty"`
-	Token string `json:"token,omitempty"`
+	Event       string `json:"event"`
+	ArtifactRun string `json:"artifact_run,omitempty"`
+	Port        int    `json:"port,omitempty"`
+	Token       string `json:"token,omitempty"`
 	// Encoding and Data are the result event's snapshot JSON, compressed.
 	Encoding string `json:"encoding,omitempty"`
 	Data     []byte `json:"data,omitempty"`
@@ -114,6 +115,12 @@ func DecodeResult(event Event) (*testui.Snapshot, error) {
 	var snapshot testui.Snapshot
 	if err := json.NewDecoder(reader).Decode(&snapshot); err != nil {
 		return nil, fmt.Errorf("decode result snapshot: %w", err)
+	}
+	if event.ArtifactRun != "" {
+		if snapshot.Metadata == nil {
+			snapshot.Metadata = &testui.SnapshotMetadata{}
+		}
+		snapshot.Metadata.ArtifactRun = event.ArtifactRun
 	}
 	return &snapshot, nil
 }
