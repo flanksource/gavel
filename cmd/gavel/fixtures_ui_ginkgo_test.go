@@ -34,7 +34,7 @@ var _ = Describe("fixtures UI command", func() {
 			Runner:  &fixtures.RunnerOptions{Context: pullrequest.WithMutations(context.Background()), Paths: []string{file}, WorkDir: dir},
 			Command: &fixtures.RerunBase{Cwd: dir},
 		})
-		setTestUIRerun(opts, nil)
+		setTestUIRerun(opts, nil, nil)
 		for name, reason := range map[string]string{
 			"other.fixture.yaml": "outside the original fixture selection",
 			"*.fixture.yaml":     "outside the original fixture selection",

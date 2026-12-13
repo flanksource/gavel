@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -21,15 +22,16 @@ import (
 )
 
 type testCommandRun struct {
-	opts        testrunner.RunOptions
-	started     time.Time
-	stop        context.Context
-	trace       *runTrace
-	offload     *remoteOffload
-	resultPipe  *os.File
-	detach      bool
-	succeeded   bool
-	performance *fixtures.BenchmarkPerformance
+	opts          testrunner.RunOptions
+	started       time.Time
+	stop          context.Context
+	trace         *runTrace
+	offload       *remoteOffload
+	resultPipe    *os.File
+	prepareOutput io.Writer
+	detach        bool
+	succeeded     bool
+	performance   *fixtures.BenchmarkPerformance
 }
 
 type testCommandResult struct {
@@ -70,6 +72,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 
 	installTimeoutDiagnosticsHook(diagnostics)
 
+	prepareOutput := runnerStderr(opts.ResultFD)
 	clicky.StartCapturingOutput()
 	defer clicky.StopCapturingOutput()
 	clicky.ClearGlobalTasks()
@@ -77,7 +80,7 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 	if err := resolveTestRunSelection(&opts); err != nil {
 		return nil, err
 	}
-	run := testCommandRun{opts: opts, started: time.Now().UTC(), stop: stop, resultPipe: resultPipe, detach: detach}
+	run := testCommandRun{prepareOutput: prepareOutput, opts: opts, started: time.Now().UTC(), stop: stop, resultPipe: resultPipe, detach: detach}
 	gitInfo := snapshots.GitInfo(opts.WorkDir)
 	if err := run.startTrace(diagnostics); err != nil {
 		return nil, err
@@ -220,7 +223,7 @@ func (r *testCommandRun) attachUpdates(tee recorderTee) {
 		tee.Options, tee.Downstream = r.opts, uiUpdates
 		r.opts.Updates = attachRecorderTee(tee)
 		// A UI rerun uses its own stream and leaves the initial run's summary and performance alone.
-		setTestUIRerun(r.opts, r.trace)
+		setTestUIRerun(r.opts, r.trace, r.prepareOutput)
 	}
 	if fixtureBenchmarkMode(r.opts) != "" {
 		upstream := r.opts.FixtureBenchmarkResult
@@ -242,7 +245,7 @@ func (r *testCommandRun) attachUpdates(tee recorderTee) {
 func (r *testCommandRun) execute(gavelCfg verify.GavelConfig, tee recorderTee) (any, error) {
 	opts, offload := r.opts, r.offload
 	if opts.Prepare {
-		opts.Preparation = preparationSession()
+		opts.Preparation = preparationSession(r.prepareOutput)
 	}
 
 	if !opts.SkipHooks && len(gavelCfg.Pre) > 0 {

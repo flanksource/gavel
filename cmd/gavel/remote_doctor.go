@@ -140,7 +140,7 @@ func doctorRunners(ctx context.Context, config verify.RemoteConfig, names []stri
 	if gitRoot == "" {
 		return nil, fmt.Errorf("gavel remote doctor on an ssh runner runs in a git checkout; %s is not in one", wd)
 	}
-	snapshot, err := remote.SnapshotCommit(ctx, gitRoot)
+	snapshot, err := remote.SnapshotCommit(ctx, remote.SnapshotOptions{GitRoot: gitRoot})
 	if err != nil {
 		return nil, err
 	}

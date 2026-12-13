@@ -395,7 +395,7 @@ func execute() int {
 	}
 	args, err := prAIFixArgs(os.Args[1:])
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		printCommandError(os.Stderr, err)
 		return 1
 	}
 	rootCmd.SetArgs(args)

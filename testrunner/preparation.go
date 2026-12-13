@@ -1,10 +1,12 @@
 package testrunner
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
 
+	"github.com/flanksource/gavel/linkeddeps"
 	"github.com/flanksource/gavel/prepare"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	"github.com/flanksource/gavel/testrunner/runners"
@@ -31,31 +33,47 @@ func (o *TestOrchestrator) preparePackages(frameworks []Framework, packages map[
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	var targets []prepare.Target
+	var keys []preparedPackage
 	for _, framework := range frameworks {
 		for _, pkg := range packages[framework] {
-			if err := o.preparePackage(ctx, framework, pkg); err != nil {
+			key := preparedPackage{framework, pkg}
+			if _, ok := o.prepared[key]; ok {
+				continue
+			}
+			target, err := o.preparationTarget(framework, pkg)
+			if err != nil {
 				return err
 			}
+			keys = append(keys, key)
+			targets = append(targets, target)
 		}
 	}
-	return nil
+	envs, err := o.Preparation.EnsureAll(ctx, targets)
+	if err != nil {
+		return err
+	}
+	for i, key := range keys {
+		o.prepared[key] = envs[i]
+	}
+	return o.linkNodePackages(ctx)
 }
 
-func (o *TestOrchestrator) preparePackage(ctx context.Context, framework Framework, pkg string) error {
-	key := preparedPackage{framework, pkg}
-	if _, ok := o.prepared[key]; ok {
+// linkNodePackages re-creates the node links a remote job carries, once the
+// installs they sit in have run.
+func (o *TestOrchestrator) linkNodePackages(ctx context.Context) error {
+	if len(o.NodeLinks) == 0 {
 		return nil
 	}
-	target, err := o.preparationTarget(framework, pkg)
+	links, err := linkeddeps.ParseNodeLinks(o.NodeLinks)
 	if err != nil {
 		return err
 	}
-	env, err := o.Preparation.Ensure(ctx, target)
-	if err != nil {
-		return err
+	root := cmp.Or(o.Dirs.GitRoot, utils.FindGitRoot(o.WorkDir))
+	if root == "" {
+		return fmt.Errorf("--node-link needs %s to be in a git work tree", o.WorkDir)
 	}
-	o.prepared[key] = env
-	return nil
+	return prepare.LinkNodePackages(ctx, o.Preparation, root, links)
 }
 
 func (o *TestOrchestrator) preparationTarget(framework Framework, pkg string) (prepare.Target, error) {

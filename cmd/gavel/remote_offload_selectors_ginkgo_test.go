@@ -108,6 +108,20 @@ var _ = Describe("--result-fd", func() {
 		Expect(run.Tests).To(Equal([]parsers.Test{result}))
 	})
 
+	It("delivers the failure to the parent without echoing it on child stderr", func() {
+		failure := errors.New("prepare toolchains .: exit status 1")
+		run := &testui.Snapshot{Error: failure.Error()}
+		var output strings.Builder
+		got := readResult(func(pipe *os.File) error {
+			err := emitFailure(pipe, run, nil, failure)
+			Expect(errors.Is(err, failure)).To(BeTrue())
+			printCommandError(&output, errors.Join(err, nil))
+			return nil
+		})
+		Expect(got).To(Equal(run))
+		Expect(output.String()).To(BeEmpty())
+	})
+
 	It("saves and writes a lint run that failed before finishing, with what completed and its error", func() {
 		partial := []*linters.LinterResult{{Linter: "golangci-lint", Violations: []models.Violation{{File: "a.go"}}}}
 		stateRoot := GinkgoT().TempDir()
