@@ -201,6 +201,8 @@ var schemaExclusions = []string{
 	"git_repo_generation_seq",
 	"git_repo_overview",
 	"git_worktree_overview",
+	// Installed by 185_proxy_grant_versions.sql.
+	"proxy_grant_policy_version_seq",
 }
 
 func applyGavelSchema(ctx context.Context, dsn string) error {

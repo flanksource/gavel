@@ -1,0 +1,63 @@
+openapi: 3.0.3
+info:
+  title: Gavel hosted SSH proxy authorization
+  version: "1"
+paths:
+  /api/proxy/authorize:
+    post:
+      operationId: authorizeProxyRepository
+      summary: Authorize a verified SSH key for one registered repository
+      security:
+        - proxyService: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [sshFingerprint, repository]
+              properties:
+                sshFingerprint:
+                  type: string
+                  pattern: '^SHA256:[a-zA-Z0-9+/]{43}$'
+                  description: SHA256 fingerprint of the public key that authenticated to the proxy
+                repository:
+                  type: string
+                  pattern: '^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$'
+                  maxLength: 256
+                  description: Exact owner/name of the registered repository, compared case-insensitively
+      responses:
+        "200":
+          description: Grant signed with the hosted issuer's Ed25519 key
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum: [no-store]
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [grants]
+                properties:
+                  grants:
+                    type: array
+                    minItems: 1
+                    maxItems: 1
+                    items:
+                      type: string
+                      description: Compact EdDSA JWT with type gavel-proxy-grant+jwt and a lifetime of one hour
+        "400":
+          description: Invalid SSH fingerprint, repository, or request body
+        "401":
+          description: Missing or invalid proxy service bearer token
+        "403":
+          description: Authorization denied for this key and repository
+        "503":
+          description: Issuer could not obtain authoritative policy or sign a grant
+components:
+  securitySchemes:
+    proxyService:
+      type: http
+      scheme: bearer

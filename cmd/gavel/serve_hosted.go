@@ -28,6 +28,7 @@ import (
 	ghcache "github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/github/installations"
 	shared "github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/proxygrant"
 	"github.com/flanksource/gavel/internal/telemetry"
 	"github.com/flanksource/gavel/missioncontrol"
 	"github.com/flanksource/gavel/modelkeys"
@@ -140,6 +141,16 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		Access:    api.NewAccessTokenVerifier(issuer, opts.ClerkClientID, jwks, backend, properties.Duration(10*time.Minute, "auth.token.cache.ttl")),
 		Members:   api.NewMembers(db, backend, issuer, membershipMaxAge),
 		PublicURL: opts.PublicURL,
+	}
+	var proxyAuthorization http.Handler
+	if opts.proxyAuthorizationEnabled() {
+		proxyAuthorization, err = proxygrant.New(proxygrant.Config{
+			DB: db, Members: auth.Members, ClerkIssuer: issuer, Issuer: strings.TrimRight(opts.PublicURL, "/"),
+			Audience: opts.ProxyGrantAudience, PrivateKeyFile: opts.ProxyGrantPrivateKey, ServiceToken: opts.proxyServiceToken,
+		})
+		if err != nil {
+			return hostedStack{}, err
+		}
 	}
 
 	var app *github.App
@@ -300,6 +311,9 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	root := http.NewServeMux()
 	root.Handle("/api/ci/", ciResults.Handler())
 	root.Handle("/api/runs/", runs.Handler())
+	if proxyAuthorization != nil {
+		root.Handle(proxygrant.Path, proxyAuthorization)
+	}
 	// Substrate's credential provider fetches organizations' model keys, and GitHub tokens, for
 	// their runs.
 	if dispatcher != nil && opts.Sandbox == "substrate" && opts.credentialProviderToken != "" {

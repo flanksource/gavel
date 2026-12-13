@@ -1,0 +1,67 @@
+---
+title: Authorize hosted SSH proxies
+description: Issue short-lived organization grants to an SSH proxy from a hosted Gavel server.
+parent: infrastructure
+---
+
+A hosted Gavel server uses registered SSH keys, Clerk organization memberships, and registered repositories to authorize requests from an SSH proxy. Gavel signs a grant for each key and repository. The proxy verifies the signature and applies the grant when it manages workspaces and runs jobs.
+
+## Configure the issuer
+
+Generate an Ed25519 signing key and its public key. Keep the private PEM in the hosted server's secrets store and copy the public PEM to the proxy.
+
+```sh
+umask 077
+openssl genpkey -algorithm ED25519 -out proxy-grant-private.pem
+openssl pkey -in proxy-grant-private.pem -pubout -out proxy-grant-public.pem
+```
+
+Add these settings to the environment of an existing `gavel serve --auth clerk` deployment.
+
+| Setting | Value |
+| --- | --- |
+| `GAVEL_PROXY_GRANT_PRIVATE_KEY_FILE` | Path to the PKCS#8 private PEM on the server |
+| `GAVEL_PROXY_GRANT_AUDIENCE` | Audience string configured on the proxy, for example `gavel-proxy` |
+| `GAVEL_PROXY_SERVICE_TOKEN` | A separate random bearer secret shared with the proxy service. Use at least 32 characters without whitespace. |
+
+Use the hosted server's `--public-url` origin as the issuer on the proxy. Set its authorization API URL to `https://gavel.example.com/api/proxy/authorize`, replacing the origin with yours, and configure it to verify grants with the public PEM. Keep the bearer secret in the proxy process and out of workspaces and jobs.
+
+```yaml
+issuer: https://gavel.example.com
+audience: gavel-proxy
+publicKeyFile: /etc/gavel-proxy/proxy-grant-public.pem
+apiURL: https://gavel.example.com/api/proxy/authorize
+apiTokenEnv: GAVEL_PROXY_SERVICE_TOKEN
+```
+
+## Enable an organization
+
+Set explicit concurrent CPU, memory, and storage budgets for the organization. Gavel converts cores to millicores and GiB to bytes. The server requires all three budgets and an organization proxy policy before it will issue a grant.
+
+A platform operator creates and updates the policy in the hosted database. This example uses `psql` with `org_id` set to the organization's internal UUID.
+
+```sql
+INSERT INTO org_proxy_policies (
+  org_id, concurrent_jobs, concurrent_warms, job_timeout_seconds,
+  max_templates, max_template_age_seconds, allow_cache_publish
+) VALUES (:'org_id', 3, 1, 1200, 12, 604800, false);
+```
+
+Each policy records the simultaneous jobs and warm operations the proxy may admit, the longest job in seconds, and the count and lifetime of stored templates. Gavel advances the signed policy version when the policy, relevant budgets, or publisher assignments change.
+
+The requested repository is an exact `owner/name`. For GitHub, the repository must be registered to an active installation linked to an organization of which the key owner is a member. For pushed repositories, use the Clerk organization slug as the owner. A name that resolves to multiple repositories for the key owner is denied.
+
+## Authorize cache publishers
+
+An ordinary key may create workspaces, execute jobs, and read caches. To admit cache publication and template warming, set `allow_cache_publish` for the organization and assign the protected CI key to the registered repository. In this example, `repo_id` and `key_id` are the internal UUIDs of the registered repository and registered key.
+
+```sql
+UPDATE org_proxy_policies SET allow_cache_publish = true WHERE org_id = :'org_id';
+INSERT INTO proxy_publisher_keys (repo_id, key_id) VALUES (:'repo_id', :'key_id');
+```
+
+Use a dedicated key whose private half is available only to the trusted CI job for that repository. Keep the key out of jobs that run untrusted code, including fork pull requests. The SSH proxy treats proof of possession of this key as the publisher identity. To revoke the publisher permissions, delete the assignment. To revoke the key's access, remove the registered key. A grant lasts at most one hour and the proxy refreshes it against the issuer.
+
+## Authorization request
+
+The proxy sends `POST /api/proxy/authorize` with `Authorization: Bearer` and a JSON body containing `sshFingerprint` in OpenSSH SHA256 form and `repository` in `owner/name` form. A successful response contains a `grants` array with one compact Ed25519-signed JWT. HTTP 401 indicates a service credential problem, HTTP 403 indicates an authorization denial for the requested key and repository, and HTTP 503 indicates that the issuer could not read the authoritative data or sign the grant.

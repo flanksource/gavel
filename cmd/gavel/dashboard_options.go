@@ -63,6 +63,8 @@ type DashboardOptions struct {
 	MissionControlSubstrateView string   `flag:"mission-control-substrate-view" help:"Mission Control View, as namespace/name, whose panels graph substrate's metrics on the platform dashboard"`
 	MissionControlOrgView       string   `flag:"mission-control-org-view" help:"Mission Control View, as namespace/name, whose panels measure one organization's CPU and memory from its variable org, the organization's ID, for platform admins and the organization's admins"`
 	PropertiesFile              string   `flag:"properties-file" help:"Properties file with retention.* windows such as retention.job_logs=60d (default /etc/gavel/gavel.properties when it exists)"`
+	ProxyGrantPrivateKey        string   `flag:"proxy-grant-private-key" help:"Path to the SSH proxy grant signing key, an Ed25519 PKCS#8 PEM (or GAVEL_PROXY_GRANT_PRIVATE_KEY_FILE; --auth clerk)"`
+	ProxyGrantAudience          string   `flag:"proxy-grant-audience" help:"Audience the designated SSH proxy accepts in grants (or GAVEL_PROXY_GRANT_AUDIENCE; --auth clerk)"`
 
 	clerkSecretKey string
 	secretKey      string
@@ -70,6 +72,8 @@ type DashboardOptions struct {
 	credentialProviderToken string
 	// missionControlToken is the Mission Control access token the platform dashboard reads with.
 	missionControlToken string
+	// proxyServiceToken authenticates the SSH proxy service when it requests a grant.
+	proxyServiceToken string
 }
 
 // withEnv fills settings left empty by flags from getenv, and reads the secrets.
@@ -83,6 +87,8 @@ func (o DashboardOptions) withEnv(getenv func(string) string) DashboardOptions {
 		{&o.ClerkClientID, "GAVEL_CLERK_CLIENT_ID"},
 		{&o.GitHubAppPrivateKey, "GAVEL_GITHUB_APP_PRIVATE_KEY_FILE"},
 		{&o.MissionControlURL, "GAVEL_MISSION_CONTROL_URL"},
+		{&o.ProxyGrantPrivateKey, "GAVEL_PROXY_GRANT_PRIVATE_KEY_FILE"},
+		{&o.ProxyGrantAudience, "GAVEL_PROXY_GRANT_AUDIENCE"},
 	} {
 		if *setting.value == "" {
 			*setting.value = getenv(setting.env)
@@ -92,6 +98,7 @@ func (o DashboardOptions) withEnv(getenv func(string) string) DashboardOptions {
 	o.secretKey = getenv("GAVEL_SECRET_KEY")
 	o.credentialProviderToken = getenv("GAVEL_CREDENTIAL_PROVIDER_TOKEN")
 	o.missionControlToken = getenv("GAVEL_MISSION_CONTROL_TOKEN")
+	o.proxyServiceToken = getenv("GAVEL_PROXY_SERVICE_TOKEN")
 	return o
 }
 
@@ -114,6 +121,14 @@ func (o DashboardOptions) Validate() error {
 		}
 	}
 	githubApp := o.GitHubAppID != "" || o.GitHubAppSlug != "" || o.GitHubAppPrivateKey != ""
+	if o.proxyAuthorizationEnabled() {
+		if o.Auth != authClerk {
+			add("SSH proxy authorization needs --auth clerk")
+		}
+		if o.ProxyGrantPrivateKey == "" || o.ProxyGrantAudience == "" || o.proxyServiceToken == "" {
+			add("SSH proxy authorization requires --proxy-grant-private-key, --proxy-grant-audience, and GAVEL_PROXY_SERVICE_TOKEN")
+		}
+	}
 	switch o.Auth {
 	case authNone:
 		if o.Sandbox != "" {
@@ -234,6 +249,10 @@ func (o DashboardOptions) Validate() error {
 		add("--auth must be %q or %q, got %q", authNone, authClerk, o.Auth)
 	}
 	return errors.Join(problems...)
+}
+
+func (o DashboardOptions) proxyAuthorizationEnabled() bool {
+	return o.ProxyGrantPrivateKey != "" || o.ProxyGrantAudience != "" || o.proxyServiceToken != ""
 }
 
 // dnsLabel is what a substrate gavel name may be: one segment of a credential URI.
