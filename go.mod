@@ -21,7 +21,7 @@ require (
 	github.com/dustin/go-humanize v1.0.1
 	github.com/eko/gocache/lib/v4 v4.2.3
 	github.com/flanksource/captain v0.0.113
-	github.com/flanksource/clicky v1.21.110
+	github.com/flanksource/clicky v1.21.116-0.20261213154154-8ad631e65c6b
 	github.com/flanksource/clicky/aichat v1.21.109
 	github.com/flanksource/clicky/valkey v1.21.101
 	github.com/flanksource/commons v1.66.0
