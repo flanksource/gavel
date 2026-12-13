@@ -13,6 +13,35 @@ import (
 
 const ginkgoMetadataPrefix = "GAVEL_GINKGO_V1:"
 
+// PackageIncompleteTest names the failure ParseGoTestBatch reports for a
+// package go test started but never sent its pass or fail for.
+const PackageIncompleteTest = "Package incomplete"
+
+// PackageFailedTest names the failure ParseGoTestBatch reports for a package
+// go test failed while none of its tests did.
+const PackageFailedTest = "Package failed"
+
+// GoTestOutputText is what a `go test -json` stream printed, as text: each
+// output event's Output, in order, without gavel's Ginkgo metadata frames.
+// A line that is not an event (stderr merged in, a kill message) is kept as is.
+func GoTestOutputText(raw string) string {
+	var out strings.Builder
+	for _, line := range strings.SplitAfter(raw, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var event goTestEvent
+		if json.Unmarshal([]byte(line), &event) != nil {
+			out.WriteString(line)
+			continue
+		}
+		if event.Action == "output" && !strings.HasPrefix(strings.TrimSpace(event.Output), ginkgoMetadataPrefix) {
+			out.WriteString(event.Output)
+		}
+	}
+	return out.String()
+}
+
 type goPackageStream struct {
 	goOutput      bytes.Buffer
 	chunks        map[int]string
@@ -127,10 +156,10 @@ func ParseGoTestBatch(output io.Reader, workDir string, ginkgoPackages map[strin
 			failedTests++
 		}
 		if stream.failed && failedTests == 0 {
-			suites = append(suites, TestResults{Framework: GoTest, Tests: Tests{{Name: "Package failed", Package: pkg, Failed: true, Message: stream.packageFailureMessage()}}})
+			suites = append(suites, TestResults{Framework: GoTest, Tests: Tests{{Name: PackageFailedTest, Package: pkg, Failed: true, Message: stream.packageFailureMessage()}}})
 		}
 		if !stream.finished {
-			suites = append(suites, TestResults{Framework: GoTest, Incomplete: true, Tests: Tests{{Name: "Package incomplete", Package: pkg, Failed: true, Message: "go test did not emit a terminal package event"}}})
+			suites = append(suites, TestResults{Framework: GoTest, Incomplete: true, Tests: Tests{{Name: PackageIncompleteTest, Package: pkg, Failed: true, Message: "go test did not emit a terminal package event"}}})
 		}
 		for i := range suites {
 			suites[i].Stdout = stream.goOutput.String()

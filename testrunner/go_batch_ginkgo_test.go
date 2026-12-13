@@ -325,3 +325,67 @@ var _ = Describe("unified Go runner", func() {
 		Entry("uses a pass-through selector ahead of configuration", ", -run=^$", "-test.run=^TestSample$", "-run=^TestSample$"),
 	)
 })
+
+var _ = Describe("a go test batch killed before it finished", func() {
+	DescribeTable("names why go test never started a package",
+		func(stop goBatchStop, want string) { Expect(stop.notRunReason()).To(Equal(want)) },
+		Entry("the run's --timeout", goBatchStop{Supervised: true, RunTimedOut: true}, "not run: the run timed out before go test started this package"),
+		Entry("the run stopped", goBatchStop{Supervised: true}, "not run: the run was stopped before go test started this package"),
+		Entry("a package past its --test-timeout with no binary to kill", goBatchStop{DeadlineKill: true}, "not run: go test was killed when a package exceeded its --test-timeout, before it started this package"),
+		Entry("a batch that ran to the end", goBatchStop{}, ""),
+	)
+
+	It("reports a package go test never started as not run, not failed, with no output", func() {
+		suites := notRunSuites("example.com/acme/queued", "not run: the run timed out before go test started this package")
+		Expect(suites.All()).To(HaveExactElements(SatisfyAll(
+			HaveField("Name", "Go test execution"), HaveField("Package", "example.com/acme/queued"),
+			HaveField("Skipped", true), HaveField("Failed", false), HaveField("Stdout", ""),
+			HaveField("Message", "not run: the run timed out before go test started this package"),
+		)))
+	})
+
+	const marker = "killed by gavel test-timeout supervisor after 1m55s"
+
+	It("leaves a package whose tests all finished as it was, adding no timeout entry", func() {
+		suites := parsers.TestSuiteResults{{Framework: parsers.GoTest, Tests: parsers.Tests{
+			{Name: "TestA", Passed: true}, {Name: "TestB", Failed: true, Message: "want 2, got 3"},
+		}}}
+		Expect(markGoPackageTimedOut(suites, marker)).To(BeFalse())
+		Expect(suites[0].Tests).To(Equal(parsers.Tests{{Name: "TestA", Passed: true}, {Name: "TestB", Failed: true, Message: "want 2, got 3"}}))
+	})
+
+	It("drops the package failure go test reports for a package whose running test the kill cut short", func() {
+		suites := parsers.TestSuiteResults{
+			{Framework: parsers.GoTest, Tests: parsers.Tests{{Name: "TestHung"}}},
+			{Framework: parsers.GoTest, Tests: parsers.Tests{{Name: parsers.PackageFailedTest, Failed: true, Message: "go test reported package failure:\nFAIL\texample.com/acme\t46s"}}},
+		}
+		Expect(markGoPackageTimedOut(suites, marker)).To(BeTrue())
+		Expect(suites.All()).To(ConsistOf(parsers.Test{Name: "TestHung", Failed: true, TimedOut: true, Message: marker}))
+	})
+
+	It("marks a package go test was in when it was killed: its unfinished tests and its missing package result", func() {
+		suites := parsers.TestSuiteResults{
+			{Framework: parsers.GoTest, Tests: parsers.Tests{{Name: "TestDone", Passed: true}, {Name: "TestHung"}}},
+			{Framework: parsers.GoTest, Tests: parsers.Tests{{Name: parsers.PackageIncompleteTest, Failed: true, Message: "go test did not emit a terminal package event"}}},
+		}
+		Expect(markGoPackageTimedOut(suites, marker)).To(BeTrue())
+		Expect(suites.All()).To(ConsistOf(
+			parsers.Test{Name: "TestDone", Passed: true},
+			parsers.Test{Name: "TestHung", Failed: true, TimedOut: true, Message: marker},
+			parsers.Test{Name: parsers.PackageIncompleteTest, Failed: true, TimedOut: true, Message: marker},
+		))
+	})
+})
+
+var _ = Describe("undumpedPackagesWarning", func() {
+	It("names a few of a timed-out batch's packages that had no running test binary, and counts the rest", func() {
+		packages := []string{"./pkg/a", "./pkg/b", "./pkg/c", "./pkg/d", "./pkg/e", "./pkg/f", "./pkg/g"}
+		Expect(undumpedPackagesWarning(packages)).To(Equal(
+			"no goroutine dump of 7 timed-out packages: no go test binary of theirs was running (queued or finished): ./pkg/a, ./pkg/b, ./pkg/c, ./pkg/d, ./pkg/e and 2 more"))
+	})
+
+	It("names every package of a short list", func() {
+		Expect(undumpedPackagesWarning([]string{"./pkg/a"})).To(Equal(
+			"no goroutine dump of 1 timed-out package: no go test binary of theirs was running (queued or finished): ./pkg/a"))
+	})
+})

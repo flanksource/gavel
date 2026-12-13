@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/captainconfig"
@@ -53,6 +54,10 @@ type workerRequest struct {
 	// Traces are the test-scope traces the parent armed for a remote step:
 	// the worker arms them on its own trace host and returns their rows.
 	Traces *remoteTraceRequest
+	// Deadline is the parent run's deadline: the worker's own context ends
+	// then, so a step it cuts short reports the run timed out rather than
+	// that the worker was stopped.
+	Deadline *time.Time `json:",omitempty"`
 }
 
 // workerProtocolVersion is the version every worker event and answer carries;
@@ -169,6 +174,11 @@ func RunWorker(wio WorkerIO) error {
 	defer cancel()
 	if !wio.Stdio && wio.AllowPRMutations {
 		ctx = prmutation.Authorize(ctx)
+	}
+	if request.Deadline != nil {
+		var cancelDeadline context.CancelFunc
+		ctx, cancelDeadline = context.WithDeadline(ctx, *request.Deadline)
+		defer cancelDeadline()
 	}
 	request.Options.Context = ctx
 	request.Options.Runners = wio.Runners
@@ -362,6 +372,9 @@ func (r *Runner) workerInput(ctx context.Context, request workerRequest) ([]byte
 		request.Spec = &workerSpec{Layers: spec.Layers, Saved: spec.Saved, RequireModel: spec.RequireModel}
 	}
 	request.SlotLimits = r.options.ProcessRuntime.Slots
+	if deadline, ok := ctx.Deadline(); ok {
+		request.Deadline = &deadline
+	}
 	request.Prompts = r.options.Prompter != nil
 	request.PageExports = r.options.PageExporter != nil
 	input, err := json.Marshal(request)
