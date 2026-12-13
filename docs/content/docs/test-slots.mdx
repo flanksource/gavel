@@ -1,0 +1,58 @@
+---
+title: Share test slots across worktrees
+description: Limit concurrent checks across Gavel processes and find out which commands are waiting.
+parent: test-execution
+order: 8
+---
+
+When several coding agents run tests at once, use slots to cap the work they can start on the same machine. Linked Git worktrees share a project limit. Without configured limits, Gavel takes no slots.
+
+## Set the machine limit
+
+After [installing Gavel](/docs/getting-started), add this block to your user configuration at `~/.gavel.yaml`. It allows up to eight slots across Gavel processes and gives each repository up to four.
+
+```yaml
+slots:
+  global: 8
+  projectDefault: 4
+```
+
+## Limit one repository
+
+To give a busy repository two slots, set its `.gavel.yaml` as follows. The machine limit still applies.
+
+```yaml
+slots:
+  project: 2
+```
+
+A linter invocation or fixture command uses one slot. A Go batch can take several and adjusts `go test -p` to fit the available slots.
+
+## Inspect the queue
+
+Use a Go repository with golangci-lint installed and enough code to keep it busy. Check `git worktree list` for the original checkout and two additional worktrees. If you only have the original, create two more from its root using unused paths. The new worktrees start at `HEAD`, so they inherit only committed settings.
+
+```bash
+git worktree add --detach ../checks-two HEAD
+git worktree add --detach ../checks-three HEAD
+```
+
+Check `.gavel.yaml` in each worktree. If the two-slot limit is uncommitted, add the same `slots.project: 2` setting to both new checkouts. Otherwise those worktrees will use the four-slot default.
+
+Start `gavel lint golangci-lint --no-remote` in a terminal in each worktree. While the three invocations overlap, open another terminal in the repository and inspect the queue.
+
+```bash
+gavel slots --project
+```
+
+Look for a global limit of eight and a project limit of two in **Use**. When two processes hold one project slot each, the third waits. For example, the project rows might look like this.
+
+| Use | State | PID |
+| --- | --- | --- |
+| 2/2 +1 waiting | held | 1701 |
+| 2/2 +1 waiting | held | 1702 |
+| 2/2 +1 waiting | waiting | 1703 |
+
+Waiting time does not count against a command's timeout. The overall run deadline still applies. For scripts, use `gavel slots --project --format json`.
+
+Use `gavel slots` to inspect all repositories. See [slot configuration](/docs/configuration-reference#machine-wide-slots) for percentages and [remote runners](/docs/remote-runners) to move heavy checks to another machine.

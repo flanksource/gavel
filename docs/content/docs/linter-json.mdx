@@ -2,8 +2,12 @@
 title: JSON, YAML, NDJSON and frontmatter
 description: Validate data and Markdown frontmatter syntax and JSON Schemas using explicit paths, document declarations, configured globs or gavel's own file kinds.
 parent: lint-execution
-order: 12
+order: 13
 ---
+import { SchemaViewer } from "@flanksource/clicky-ui/data";
+import schema from "../../../gavel.schema.json";
+
+## Detection and native configuration
 
 `gavel lint json` checks `.json`, `.yaml`, `.yml`, and `.ndjson` files, and the YAML frontmatter of `.md` and `.mdx` files. It is built into Gavel and runs automatically during `gavel lint` when matching files are found. Files without a schema receive syntax checks; Markdown without frontmatter is skipped, and so are files under a Helm chart's `templates/` directory (one next to a `Chart.yaml`): those are Go templates that only become YAML once Helm renders them.
 
@@ -16,7 +20,9 @@ gavel lint json ./configs --dry-run
 
 Paths can name individual files, directories, or quoted globs. Gavel applies its usual file scopes, Git ignores, `--ignore`, rule exclusions, and baselines. Explicitly named files can be checked even when Git ignores them.
 
-## Select a schema
+## Configure execution
+
+### Select a schema
 
 `--schema` accepts a local JSON Schema file or an HTTP(S) URL and overrides declarations in the input. Relative CLI schema paths resolve from the invocation's working directory.
 
@@ -57,7 +63,7 @@ title: Getting started
 
 Gavel leaves `$schema` in the document during validation. The schema must allow that property if it forbids additional properties. Each NDJSON record can declare its own schema; an explicit `--schema` applies to every record.
 
-A file that declares no schema takes the schema its `.gavel.yaml` layers map its path to under [`lint.schemas`](/docs/configuration-reference#lint), so docs sites can type their frontmatter without a `$schema` key on every page. Otherwise gavel's own file kinds get a built-in schema: fixture Markdown frontmatter (`fixtures.files`, by default `**/*.fixture.md`) and YAML/JSON fixture documents.
+A file that declares no schema takes the schema its `.gavel.yaml` layers map its path to under [`lint.schemas`](/docs/configuration-reference#lint), so docs sites can type their frontmatter without a `$schema` key on every page. Otherwise gavel's own file kinds get a built-in schema: fixture Markdown frontmatter matched by [`fixtures.files`](/docs/configuration-reference#fixtures) and YAML/JSON fixture documents.
 
 ```yaml
 lint:
@@ -67,7 +73,7 @@ lint:
 
 Schema references resolve relative to the containing schema file or URL. Schemas are loaded and compiled once per run. Draft-07 and draft 2020-12 declarations are supported. Invalid schemas, missing files, and HTTP failures stop validation with an execution error.
 
-## Project defaults
+### Project defaults
 
 Set a default schema through `lint.linters.json.options.schema`. Local paths resolve from the `.gavel.yaml` file that declares them; URLs stay unchanged. CLI flags override configured defaults.
 
@@ -82,13 +88,24 @@ lint:
         timeout: 30s
 ```
 
-## Findings
+## Findings and reruns
 
 YAML files may contain multiple documents. A YAML header applies to every document in that file. NDJSON validates each nonblank line independently and reports the original line numbers, including blank lines. Records can exceed 64 KiB.
 
 Findings use the `json` source with `syntax` or `schema` rule IDs. Schema findings include an instance path and source location. Error findings and execution failures produce a nonzero command exit status.
 
 ```sh
-gavel lint json ./configs --exclude json:schema
+gavel lint json ./configs
+gavel lint json --failed
 ```
+
+See [lint execution](/docs/lint-execution#scope-findings-and-compare-runs) to compare the current findings with a baseline.
+
+## Linter configuration reference
+
+Set runtime limits and schema options under `lint.linters.json`. Use [`lint.schemas`](/docs/configuration-reference#lint) to assign a schema by file path.
+
+<div id="linter-json">
+  <SchemaViewer schema={schema.properties.lint.properties.linters.additionalProperties} />
+</div>
 

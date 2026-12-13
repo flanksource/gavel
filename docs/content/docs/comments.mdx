@@ -1,9 +1,10 @@
 ---
 title: Comments and agent delivery
 description: Send comment threads to Claude and Codex sessions, and send new comments to agents automatically.
+order: 11
 ---
 
-Gavel stores comments made in `gavel edit`, the dashboard, `gavel launch serve` and the playground grabber. Each comment lives under a scope, such as `gavel://project/<name>` for a project, and its target URI sits beneath that scope (`.../files/<path>` for a file, `.../pages/<url>` for a web page).
+Use the [Chrome extension](/docs/chrome-extension) to comment on a page element and choose an agent session. Gavel also stores comments made in `gavel edit`, the dashboard, `gavel launch serve` and the playground grabber. Each comment lives under a scope, such as `gavel://project/<name>` for a project, and its target URI sits beneath that scope (`.../files/<path>` for a file, `.../pages/<url>` for a web page).
 
 ## Review comments in the dashboard
 
@@ -65,7 +66,7 @@ A comment agent sends every new comment on a file to an agent, without anyone ch
 
 The Gavel extension does not turn comment agents on. Instead, its popup and the panel's **Settings** menu set where a site's comments go by default: turn the site on, choose **Global session** (one session shared by every site) or **This page's agent**, pick a model, name the session, and press **Start**. The name is required; it suggests `gavel-<host>[:port]` for a page and `gavel-global` for the global session, and gavel appends six random characters. Gavel starts the session at once, before any comment exists, and the extension saves its id: in the page's `localStorage` for a page agent, or in the extension's own storage for the global session. From then on every new comment on the site goes to that session. **Change** switches to another active session, **Restart** starts a new one, and **Clear** forgets the session so comments follow the page's comment agent again.
 
-Comment agents are configured as `comments.agents` in the gavel settings of the file: the `.gavel.yaml` and `.gavel.<name>.yaml` files of your home directory, the project root and each folder down to the file, plus settings saved in the database where no file exists. A layer has a `default` agent for everything beneath its directory, and a `pages` map of agents for single files, keyed by path relative to the layer's directory:
+Comment agents are configured as [`comments.agents`](/docs/configuration-reference#comments) in the gavel settings of the file: the `.gavel.yaml` and `.gavel.<name>.yaml` files of your home directory, the project root and each folder down to the file, plus settings saved in the database where no file exists. A layer has a `default` agent for everything beneath its directory, and a `pages` map of agents for single files, keyed by path relative to the layer's directory:
 
 ```yaml
 comments:
@@ -83,7 +84,7 @@ Layers merge field by field, ancestors first, and within a layer its `default` t
 
 A delivery never gets in the way of the comment's author: attaching a screenshot right after creating the comment, with the version the create returned, succeeds while the agent picks the thread up.
 
-A comment can also name where it goes when it is created: `deliver` on the create request is a delivery target (see [HTTP API](#http-api)) that replaces the comment agent for that comment, including its `assign`. The thread is delivered there once, in the background, even on a file no comment agent covers, and an invalid target fails the create before anything is stored. In the Gavel extension, the composer's **Runs on** menu chooses where one comment goes, without changing the site's default: **Default** (the site's session, or the page's comment agent when it has none), the global session, this page's session, another active session, a new session on a chosen model, an @mention, or an Amp thread. Beside the menu, the composer previews where the comment will be delivered. Typing `@session`, `@claude` or `@codex` in the comment also sends it elsewhere.
+A comment can also name where it goes when it is created: `deliver` on the create request is a delivery target (see [HTTP API](/docs/comments-api#delivery-targets)) that replaces the comment agent for that comment, including its `assign`. The thread is delivered there once, in the background, even on a file no comment agent covers, and an invalid target fails the create before anything is stored. In the Gavel extension, the composer's **Runs on** menu chooses where one comment goes, without changing the site's default: **Default** (the site's session, or the page's comment agent when it has none), the global session, this page's session, another active session, a new session on a chosen model, an @mention, or an Amp thread. Beside the menu, the composer previews where the comment will be delivered. Typing `@session`, `@claude` or `@codex` in the comment also sends it elsewhere.
 
 ### Mentions
 
@@ -152,45 +153,8 @@ Set it with `gavel comments agents set <path> ... --edits propose`, or for one d
 
 ## HTTP API
 
-Every host that serves `/api/v1/comments` also serves:
-
-| Route | Body | Answer |
-| --- | --- | --- |
-| `GET /api/v1/comments?scope=[&target=][&after=]` | | Threads, each with `readVersion`, `unread` and, for a thread whose selector carries a patch, `anchor` (below) |
-| `POST /api/v1/comments` | `{target, bodyMarkdown, workflowId, requestId, content?, links?, deliver?, attachments?}` | The new thread; `attachments` (below) are stored with it before it is delivered |
-| `POST /api/v1/comments/read` | `{target: {scopeUri, uri}}` | Marks every thread on the target read for the caller at its current version: `{marked}`, the number not already read |
-| `POST /api/v1/comments/{id}/reopen` | `{expectedVersion, bodyMarkdown?}` | Reopens the thread and records optional feedback as a reply in the same mutation |
-| `GET /api/v1/comments/agent-sessions[?scope=][&group=][&all=1]` | | Live sessions, resumable managed sessions, and available Amp Orb threads; `group` requires `scope` and returns only that group's current session |
-| `POST /api/v1/comments/agent-sessions` | `{scope, target, prefix, prompt?, runOptions?, groupKey?, edits?}` | Starts a session for the page `target` before any comment exists and answers 201 with it once the agent reports its id, titled `<prefix>-` plus six random characters; 400 for a blank `prefix`, 502 when the agent ends or takes over 60 seconds without reporting an id |
-| `GET /api/v1/comments/mentionables?scope=&target=` | | The agents a comment on `target` can mention: `[{id, name, kind: "agent"}]`, with ids `agent`, `runtime:<family>` and `session:<id>`; 501 on a host without agent delivery |
-| `POST /api/v1/comments/{id}/deliver` | `{expectedVersion, requestId, target}` | The updated comment; 409 on a stale version, 502 when delivery failed |
-| `POST /api/v1/comments/delivery/preview` | `{target, bodyMarkdown?, deliver?, delivery?}` | The draft's effective delivery target and its session, when available. `deliver` and `delivery` are mutually exclusive. |
-| `POST /api/v1/comments/{id}/deliver/preview` | `{target}` | The resolved run and its tools, without starting it |
-| `GET /api/v1/comments/agent?scope=&uri=` | | The target's comment agent: `{settings, agent, session?}`; `session` is the live session `gavel edit --session` routes every new human thread to, ahead of the agent |
-| `PUT /api/v1/comments/agent` | `{target: {scopeUri, uri}, layer, page, agent}` | Patches the agent entry at a layer and answers `{settings, agent, session?}`; only a person can save one |
-| `GET /api/v1/comments/{id}/proposals/{replyId}/diff` | | The reply's proposed patch: `{diff, commit, truncated?, binary?}` |
-
-A target is `{kind: "session", sessionId}` or `{kind: "run", prompt, runOptions?, groupKey?, fresh?}`, either with `edits?` (`direct` or `propose`, inherited from the target's comment agent when omitted); `fresh` on a session target answers 400. Over HTTP an action's `patch` is the diff text itself, and its `edits` the same JSON array `--edits` takes. Retrying a hand-off is another `deliver` with the thread's latest version and a new `requestId`. With `scope`, the session listing shows only sessions working in that scope's project directory; `all=1` lists every live session.
-
-`agent` on `PUT /api/v1/comments/agent` is a JSON merge patch (RFC 7386) of the entry the layer already holds for the page (or of its default with `page: false`), applied under the layer's save lock: a field that is present replaces that field (objects such as `variables` and `spec` merge), a field set to `null` is removed so it inherits again, and `agent: null` deletes the whole entry. `{"edits": "propose"}` changes only the policy; `{"instructions": null}` clears only the instructions. A patch naming an unknown field, a wrong type or an invalid `edits` answers 400 before anything is saved.
-
-A listed thread's `anchor` is `{state, startLine?, endLine?}`: where its patch anchor lies in the target as it is now, resolved the same way `gavel edit` resolves it. `matched` carries the lines it now covers (moved when they differ from the patch's), `ambiguous` means the hunk now occurs more than once, and `outdated` means it no longer occurs. Only the host reads a target's content, once per target per request: a thread on a target kind it keeps no file content for (a web page) has no `anchor`, a file deleted since resolves `outdated`, and a target the host cannot read fails the list. `after=<id>` pages by thread id instead of `offset`, so a thread deleted between pages skips none after it.
-
-A create's `attachments` are `[{filename, contentType, data}]`, at most 10, with `data` base64. They are stored on the new thread in the create's transaction, before it is routed, delivered or mentioned, so the agent sees them with the thread and no upload races the delivery's version bump. Each is checked first (a plain file name, a valid media type, 1 byte up to the host's attachment limit); an invalid one answers 400 before anything is written.
-
-In the comment agent answer, `settings` is the target's layers and the positions of its chain (what can be saved where), and `agent` is the resolved agent, `{agent, provenance, found}`, with each field traced to the layer that set it. `layer` is `{kind: "user"|"parent"|"project"|"path", path?, file?}`; without `file` it saves the database layer. A host without settings-based comment agents answers 501, and a target its settings do not cover answers 400. On a project scope, both its files (`<scope>/files/<path>`) and its dashboard pages (`<scope>/pages/<page key>`) have comment agents; a page's agents live in the project's database layers (a page entry keyed `pages/<page key>` at the project layer), not in its `.gavel.yaml` files.
-
-`gavel edit` also serves a file's comment agent settings: `GET /api/file/{id}/settings` answers its layers and the resolved agent with each field's layer, and `PUT /api/file/{id}/settings/agent` with `{layer, page, agent}` replaces the agent entry at a layer with `agent` (a null `agent` removes the entry) and answers the updated settings. Only a person can save one. Unlike `PUT /api/v1/comments/agent` it replaces rather than patches, because the editor sends the whole entry it rebuilt; both save through the same locked settings edit.
+See the [comments HTTP API](/docs/comments-api) to list threads, attach screenshots and choose a delivery target.
 
 ### Selectors in `gavel edit`
 
-A file thread's `target.selector` is `{kind, version: 1, view, anchor?, patch?, quote?, region?, locators?, html?}`:
-
-| Kind | On | Carries |
-| --- | --- | --- |
-| `document` | Any file | Nothing more: the whole file |
-| `code-range` | Text files | `patch`, the exact capture of its source lines, from the `source`, `preview` or `rich` view; optionally `quote` |
-| `dom` | Text files | `anchor` (the element), optionally `patch` and `quote` |
-| `region` | Images | `region: {x, y, w, h}`, fractions of the image's width and height |
-
-A `quote` is `{prefix?, exact, suffix?}`: source text as the file holds it (Markdown, not the rendered prose), with a non-empty `exact`. With a `patch`, `exact` must lie inside the patch's selected lines (CRLF compares as LF); a `dom` quote without a patch marks web text on a page without source. A `region` must be a non-empty box inside `[0,1]`: the server checks it strictly, so a client clamps a drag to the image before saving.
+Use [file selectors](/docs/comments-api#selectors-in-gavel-edit) to anchor a thread to a document, code range, page element or image region.

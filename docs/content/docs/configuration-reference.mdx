@@ -4,18 +4,13 @@ description: Complete configuration guidance and generated field reference.
 order: 15
 ---
 
-import DocChildren from "../../src/components/site/DocChildren";
 import { SchemaViewer } from "@flanksource/clicky-ui/data";
 import schema from "../../../gavel.schema.json";
 import schemaUrl from "../../../gavel.schema.json?url";
 
-This document is the complete reference for Gavel's project/user configuration file,
-`.gavel.yaml` (also accepted as `.gavel.yml`).
+Configure Gavel in `.gavel.yaml` or `.gavel.yml`. Start with the [annotated example](https://github.com/flanksource/gavel/blob/main/gavel.yaml.example) or download the [generated JSON Schema](https://raw.githubusercontent.com/flanksource/gavel/main/gavel.schema.json) for your editor.
 
-The machine-readable JSON Schema is
-[`gavel.schema.json`](https://raw.githubusercontent.com/flanksource/gavel/main/gavel.schema.json). It is generated from the Go config
-types (`verify.GavelConfig`) — the source of truth — so the two never drift. An
-annotated example is in [`gavel.yaml.example`](https://github.com/flanksource/gavel/blob/main/gavel.yaml.example).
+For AI workflows, see [how to override prompts](/docs/prompt-overrides).
 
 ## File locations & merge order
 
@@ -270,7 +265,7 @@ lint:
     "deploy/*.yaml": https://example.com/deploy.schema.json
 ```
 
-A file's schema is, in order: the `--schema` / `lint.options.schema` override, its own declaration (`$schema` or a `yaml-language-server` header, inside the frontmatter for Markdown), the `lint.schemas` glob, then gavel's built-in schema for its own file kinds: fixture Markdown (`fixtures.files`, by default `**/*.fixture.md`) gets the fixture frontmatter schema, and YAML/JSON fixture documents the fixture document schema.
+A file's schema is, in order: the `--schema` / `lint.options.schema` override, its own declaration (`$schema` or a `yaml-language-server` header, inside the frontmatter for Markdown), the `lint.schemas` glob, then gavel's built-in schema for its own file kinds: fixture Markdown matched by [`fixtures.files`](#fixtures) gets the fixture frontmatter schema, and YAML/JSON fixture documents the fixture document schema.
 
 ## `commit`
 
@@ -313,7 +308,7 @@ Fixture-test discovery for `gavel test`.
 | Key | Type | Default | Merge | Description |
 | --- | --- | --- | --- | --- |
 | `fixtures.enabled` | bool | `false` | sticky — once true in any layer, stays true | Auto-discover fixture files when running `gavel test`. |
-| `fixtures.files` | string[] | `["**/*.fixture.md"]` | later non-empty list **replaces** earlier list | Globs used to discover fixtures. |
+| `fixtures.files` | string[] | `["**/*.fixture.{md,yaml,yml,json}"]` | later non-empty list **replaces** earlier list | Globs used to discover fixtures. |
 
 ## `checks`
 
@@ -453,6 +448,15 @@ checked against the live config structs by
 | `todos.approvals` | `permissions.mode: default` on the step (the dashboard brokers each tool call) |
 | `checks.maxIterations` | `todos.run.workflow.verify.maxIterations` |
 
+## `comments`
+
+Use [comment agents](/docs/comments#send-new-comments-to-agents-automatically) to deliver new human comments to a session. A delivery target selected in the [Chrome extension](/docs/chrome-extension) takes precedence for that comment.
+
+| Key | Effect |
+| --- | --- |
+| `comments.agents.default` | Sets agent options for files under the directory containing this configuration. |
+| `comments.agents.pages` | Overrides options for individual files by relative path. Set `enabled: false` on a file to stop automatic delivery there. |
+
 ## `edit`
 
 Which files [`gavel edit`](/docs/editor) lists beneath the directory. The `--ext` and `--include-ignored` flags override these keys.
@@ -565,10 +569,6 @@ secrets:
 
 See [`gavel.yaml.example`](https://github.com/flanksource/gavel/blob/main/gavel.yaml.example) for a fully annotated example
 covering every section.
-
-## Configuration guides
-
-<DocChildren parent="configuration-reference" />
 
 ## Complete field reference
 

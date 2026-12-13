@@ -1,12 +1,12 @@
 ---
-title: Todo engine
+title: TODO workflows
 description: Store, list, create, run, and check PostgreSQL-backed work items, with explicit Markdown import and export.
 order: 10
 ---
 
 import DocChildren from "../../src/components/site/DocChildren";
 
-The todo engine is Gavel's task execution layer. It turns work items into structured agent runs, records status, persists session metadata, and connects acceptance criteria to verification.
+Use a TODO to track a change, hand it to an agent and [verify the result independently](/docs/verify-todo). Gavel stores the task, session history and verification results in a [PostgreSQL workspace](#storage-and-portable-files).
 
 ```bash
 gavel todos list
@@ -20,9 +20,11 @@ Line 1 lists active work. Line 2 creates a native PostgreSQL issue. Line 3 print
 
 `gavel todo` is an alias for `gavel todos`.
 
-## Storage and portable files
+## Workflow guides
 
 <DocChildren parent="todo-engine" />
+
+## Storage and portable files
 
 TODO commands require a configured PostgreSQL workspace. Set `GAVEL_DB_DSN` to your development database connection string, use the global `--db-url` option, or configure managed local PostgreSQL with `gavel system install --embedded`. The install command writes local database/service configuration and starts a user-level background service; it can download PostgreSQL binaries on first use. Inspect `gavel system install --help` before choosing this setup.
 
@@ -97,9 +99,11 @@ Create defaults:
 
 ## Capturing UI elements from the browser
 
-The **Playground grabber** Chrome extension from clicky-ui captures an element (component, source, selector, screenshot) from any page into a todo. Build it in a clicky-ui checkout with `pnpm --filter playground build:extension`, load `apps/playground/extension/dist` as an unpacked extension in `chrome://extensions`, then in its popup set the backend to **Gavel dashboard** (this dashboard's URL) and pick the project.
+Use the [Gavel Chrome extension](/docs/chrome-extension) to capture a page element, its context and an optional screenshot as a TODO. To ask a running agent for a change immediately, [deliver a comment](/docs/comments#send-a-thread-to-an-agent).
 
-The extension frames the dashboard's `/todos/new?embed=1` form inside its own `chrome-extension://` relay page. Any page can use the same contract:
+### Embed the dashboard form
+
+To integrate a different capture tool, frame the dashboard's `/todos/new?embed=1` form and use its message contract.
 
 - Query parameters prefill the form: `title`, `body`, `sourceUrl` (also `labels`, `priority`, `status`, `project`, `dir`, `ref`, `mode`). `sourceUrl` selects the workspace whose dev port it matches and keys the "recent" chips.
 - The form only posts to its immediate parent, with the parent's exact origin as the target: `location.ancestorOrigins[0]` in Chrome and Safari (the only source for a `chrome-extension://` parent), otherwise the origin of `document.referrer`. If the page is not framed, or neither source yields a non-opaque origin, the form shows an error and refuses to submit.
@@ -184,6 +188,8 @@ A todo body can include normal markdown plus structured sections:
 The todo engine deliberately reuses fixture parsing for verification sections. That keeps command checks, test/lint runner steps, and AI review in one format.
 
 ## Verification results
+
+Run `gavel todos check <id>` to evaluate the saved fixture outside the coding session. A new standalone TODO uses the current checkout. When Gavel selects a recorded [run worktree](/docs/todo-worktree-status) or PR commit, it creates a separate checkout at that revision. Uncommitted edits in the main checkout do not change that commit.
 
 Every definition-of-done evaluation is persisted with the prompt run that produced it — both an explicit `gavel todos check` and the in-loop check a `gavel todos run` performs. The dashboard's **Verification** tab lists those attempts newest-first, so a failed check survives a reload, and its tab badge turns red while the latest attempt is failing.
 

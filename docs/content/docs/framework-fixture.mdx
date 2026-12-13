@@ -1,5 +1,5 @@
 ---
-title: Fixtures
+title: Fixtures in test runs
 description: Include executable YAML, Markdown, and JSON checks in the test report.
 parent: test-execution
 order: 6
@@ -18,7 +18,7 @@ fixtures:
     - "tests/**/*.fixture.json"
 ```
 
-The default glob is `**/*.fixture.md`. YAML and JSON require explicit discovery patterns. A nonempty `fixtures.files` list replaces earlier lists.
+Once enabled, discovery matches `**/*.fixture.{md,yaml,yml,json}` by default. A nonempty `fixtures.files` list replaces earlier lists. This example restricts discovery to three extensions under `tests/`.
 
 ## Execute
 
@@ -28,7 +28,7 @@ gavel test --fixtures --fixture-files "tests/**/*.fixture.yaml"
 gavel fixtures checks.fixture.yaml
 ```
 
-Use `gavel test --fixtures` for combined reports and `gavel fixtures` for directly named files. The commands above select YAML; use `tests/**/*.fixture.md` and `checks.fixture.md` for Markdown. This adapter is selected through fixture options rather than a `gavel test fixture` subcommand.
+Use `gavel test --fixtures` for combined reports. The second command narrows discovery to YAML files for one run. The third runs a single named file directly. Preview the combined selection with `gavel test --fixtures --dry-run`.
 
 ## Runtime configuration
 

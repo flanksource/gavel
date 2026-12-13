@@ -1,0 +1,57 @@
+---
+title: Verify a TODO independently
+description: Attach runnable checks to a TODO and repeat them outside the coding session.
+parent: todo-engine
+order: 10
+---
+
+Give a TODO an executable definition of done before handing it to an agent. Anyone with access to the workspace can rerun the checks and inspect the recorded verdict without starting another coding turn.
+
+## Prepare the workspace
+
+This example checks for release notes with a shell command and a [fixture assertion](/docs/fixture-formats).
+
+- [Configure a PostgreSQL workspace](/docs/todo-engine#storage-and-portable-files).
+- Open a terminal at the root of a Git repository and run every command there.
+- Use a repository where the release notes belong in `CHANGELOG.md`. A missing or empty file gives you a failing case to try first.
+
+## Save the acceptance check
+
+Create `verification.md` in the project root with this content. Review fixture commands before running them because they execute in the verification checkout.
+
+````markdown
+### command: release notes exist
+
+```bash
+test -s CHANGELOG.md
+```
+
+- cel: exitCode == 0
+````
+
+Create the TODO from the same directory. Gavel stores the fixture with the task, so later edits to the local file do not change the saved check.
+
+```bash
+gavel todos create "Add release notes" --verification @verification.md
+```
+
+## Run the saved check
+
+Find the `ID` line in the create output. This example shows an abbreviated response.
+
+```text
+ID: 90ec80f0-2b47-4f20-91f4-e9f5098458ab
+Provider: db
+```
+
+Replace `90ec80f0` with your ID or its unique prefix.
+
+1. Run `gavel todos check 90ec80f0`. If the file is missing or empty, **release notes exist** exits 1 and Gavel prints `Summary: 0 passed, 1 failed`.
+2. Run `gavel todos get 90ec80f0`. Look for the `UNVERIFIED` status and the failed check.
+3. Add release notes to `CHANGELOG.md` at the repository root. This newly created TODO has no implementation run, so Gavel checks the current checkout and sees uncommitted edits.
+4. Run `gavel todos check 90ec80f0` again. Expect `Summary: 1 passed, 0 failed`.
+5. Run `gavel todos get 90ec80f0` and confirm the status is `VERIFIED`.
+
+For a TODO with a recorded implementation worktree, inspect the [verification target](/docs/todo-engine#verification-results) before making changes. Gavel can check a specific commit from that run or its pull request.
+
+The [implementation loop](/docs/todo-run-loop#verification-fixture) uses the same fixture for feedback. For a custom integration, see how [Captain runs the external verifier](/docs/verification) and reads its final verdict.

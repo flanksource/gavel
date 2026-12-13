@@ -2,7 +2,7 @@
 title: Cached lint results
 description: How findings keep their identity across runs, how a linter reports a result it answered from its own cache, and how to force a fresh run.
 parent: lint-execution
-order: 13
+order: 21
 ---
 
 Gavel keeps no lint cache of its own. A linter that can tell its inputs are unchanged answers from its own cache, and says so on its result. Gavel then shows how old the result is and treats it like any other: fingerprints, ignores, dismissals and exclusions apply as they do to a fresh run.

@@ -1,0 +1,73 @@
+---
+title: Offload tests and lint
+description: Run expensive checks on your own runner or Gavel Cloud and read the combined report locally.
+parent: test-execution
+order: 7
+---
+
+Keep fast checks on your laptop and send expensive ones to a runner. This guide runs Go tests and golangci-lint remotely while Vitest runs locally. Gavel combines the results into one [report](/docs/reporting) and exit status.
+
+## Before you start
+
+[Install Gavel](/docs/getting-started) and open a Git repository with a commit, Go tests, a golangci-lint configuration and a Vitest project. Adapt the selection below if your repository uses other [test frameworks](/docs/test-execution) or [linters](/docs/lint-execution).
+
+Choose a trusted runner with the tools your checks need. **Gavel sends a snapshot of your working tree**, including staged and unstaged edits, deletions and untracked files that Git does not ignore. Review `git status --short` before sending it. Only explicitly [configured environment variables](/docs/configuration-reference#remote) travel from your shell.
+
+## Choose a runner
+
+Use SSH for a machine you manage. Choose Gavel Cloud if your team supplies a hosted endpoint.
+
+### Your own SSH host
+
+Use a machine you manage with noninteractive SSH access, Git, Go and the required linters. Replace `me@builder.lan` with your login and host. The first command installs the Gavel service on that host and registers it locally as `builder`.
+
+```bash
+gavel remote add builder me@builder.lan
+gavel remote status builder
+```
+
+Check the first two columns of the status table. A compatible host looks like this.
+
+| Status | Runner |
+| --- | --- |
+| match | builder |
+
+For a version mismatch, run `gavel remote update builder` and check again. For containers and pods, see the [Docker, Podman and Kubernetes setup](/docs/infrastructure#configure-a-docker-podman-or-kubernetes-runner).
+
+### Gavel Cloud
+
+Get the HTTPS push URL from your Gavel Cloud administrator. Configure Git credentials for that URL using your team's credential helper. Replace the example URL below with your endpoint, keeping credentials out of the URL.
+
+```bash
+export GAVEL_CLOUD_URL=https://ci.example/gavel
+gavel remote add cloud --runtime https --url "$GAVEL_CLOUD_URL" --yes
+gavel remote status cloud
+```
+
+Check that the status table shows `cloud` and your HTTPS URL. For HTTPS, status shows the saved configuration. The first push tests authentication. HTTPS runners accept test and lint jobs. For fixture steps that specify `runsOn`, choose a [compatible runner](/docs/infrastructure#remote-runners).
+
+## Split work by tool
+
+Add this rule to the repository's `.gavel.yaml`. For Gavel Cloud, change `builder` to `cloud`. Everyone using the rule needs a runner with that name.
+
+```yaml
+remote:
+  rules:
+    - runner: builder
+      frameworks: [go]
+      linters: [golangci-lint]
+```
+
+Run the checks from the repository root.
+
+```bash
+gavel test --lint
+```
+
+In the report, look for Go tests under `remote:builder` or `remote:cloud` and Vitest in the local tree. Remote lint findings appear alongside local findings. An unreachable runner fails the run. [Inspect the runner and its toolchains](/docs/infrastructure#remote-runners) before retrying.
+
+## Override routing for one run
+
+Use `gavel test --lint --no-remote` to keep every check local. With a configured Cloud runner, `gavel test --lint --remote=cloud` sends every selected framework and linter there, including Vitest. The runner needs Node and the project's package manager for that run.
+
+To limit concurrent work on a machine, [configure test slots](/docs/test-slots).

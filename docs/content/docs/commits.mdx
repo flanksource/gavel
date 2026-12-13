@@ -55,6 +55,41 @@ gavel commit --force
 | `--ai-fix[=true\|false]` | Override automatic AI repair for commit lint findings |
 | `--ai-fix-max-iterations` | Override the positive repair iteration limit, which defaults to three |
 
+## Verify before enabling auto-merge
+
+`gavel commit -p --auto-merge` checks fixtures after publishing the branch and before requesting GitHub auto-merge or Azure auto-complete. GitHub `gavel pr merge --auto` uses the same checks. A failure leaves the published changes in place. Checks run once when enabling auto-merge. They do not disable an existing auto-merge request or watch for later changes.
+
+Add one or more fixtures under `pr.verification` in `.gavel.yaml`. Each entry takes either a repository-relative file or an inline Markdown or YAML document.
+
+````yaml
+pr:
+  verification:
+    - ref: checks/smoke.fixture.yaml
+    - inline: |
+        ```bash
+        git diff --check HEAD^ HEAD
+        ```
+    - inline: |
+        kind: Fixture
+        steps:
+          - kind: exec
+            script: test -f README.md
+````
+
+Gavel also reads linked Gavel TODOs from the configured database, including their saved verification fields. In the PR description, PR comments, review threads, GitHub closing issues or Azure work item descriptions, use a Markdown verification section like this one.
+
+````markdown
+## Verification
+
+```bash
+test -f README.md
+```
+````
+
+For YAML, put a `kind: Fixture` document in a fenced `yaml` block. Use a `fixture` fence around a standalone Markdown fixture. Ordinary command examples outside a verification section are ignored.
+
+Fixtures run locally in a clean checkout of the PR head. They can execute arbitrary commands. Review remote fixtures first. Gavel reports their sources and SHA256 digests before running any steps. Set `GAVEL_TRUSTED_FIXTURES` to the comma-separated digests of the exact fixtures you reviewed. Changes to their contents require fresh approval. Repository configuration and local TODOs are trusted inputs.
+
 ## Choose a push target
 
 The base is the branch the PR merges into. The optional topic is the branch that receives your commits on the selected remote. For example:

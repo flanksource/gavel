@@ -33,7 +33,8 @@ import { Marquee } from "@/components/magicui/marquee";
 import { ShimmerButton } from "@/components/magicui/shimmer-button";
 import { cn } from "@/lib/utils";
 import { DiagramFrame } from "./DiagramFrame";
-import { InstallCommand } from "./InstallCommand";
+import { ReportCommand } from "./ReportCommand";
+import { RunExample } from "./RunExample";
 
 type Glyph = ComponentType<{ className?: string }>;
 type ToolKind = "test" | "lint" | "fixture";
@@ -64,12 +65,6 @@ const TOOLS: { name: string; kind: ToolKind; icon: Glyph; logo?: boolean }[] = [
   { name: "markdown fixtures", kind: "fixture", icon: UiLogoMarkdown, logo: true },
 ];
 
-const TERMINAL: { command: string; note: string }[] = [
-  { command: "gavel test", note: "finds Go, Ginkgo, Jest, Vitest and Playwright suites" },
-  { command: "gavel lint --changed", note: "lints only the files you edited" },
-  { command: 'gavel test --lint --format "json=tests.json,html=tests.html"', note: "tests and linters, one JSON and HTML report" },
-  { command: "gavel test --failed", note: "replays the last failures" },
-];
 
 const FEATURES: { title: string; body: ReactNode; href: string; icon: Glyph; wide?: boolean }[] = [
   {
@@ -80,8 +75,8 @@ const FEATURES: { title: string; body: ReactNode; href: string; icon: Glyph; wid
     wide: true,
   },
   {
-    title: "Every linter at once",
-    body: "golangci-lint, ruff, pyright, eslint, oxlint, tsc, vale, jscpd and betterleaks run in parallel into one report.",
+    title: "Lint in parallel",
+    body: "Combine findings from your project’s linters in one report. Enable optional checks like jscpd when you want to look for duplicate code.",
     href: "/docs/lint-execution",
     icon: UiChecks,
   },
@@ -96,8 +91,8 @@ const FEATURES: { title: string; body: ReactNode; href: string; icon: Glyph; wid
     icon: UiRepeat,
   },
   {
-    title: "Markdown fixtures",
-    body: "Tables and command blocks in a Markdown file become checks, verified with CEL assertions and optional AI review.",
+    title: "Executable fixtures",
+    body: "Turn YAML, JSON or Markdown into repeatable checks. Assert command output with CEL or add an AI review against a checklist.",
     href: "/docs/fixtures-overview",
     icon: UiLogoMarkdown,
     wide: true,
@@ -122,7 +117,7 @@ const FEATURES: { title: string; body: ReactNode; href: string; icon: Glyph; wid
 ];
 
 function Flag({ children }: { children: ReactNode }) {
-  return <code className="rounded bg-night px-1 py-0.5 font-mono text-[0.85em] whitespace-nowrap text-night-purple">{children}</code>;
+  return <code className="rounded bg-night px-1 py-0.5 font-mono text-[0.85em] whitespace-normal text-night-purple">{children}</code>;
 }
 
 function Eyebrow({ children, className }: { children: ReactNode; className?: string }) {
@@ -146,31 +141,6 @@ function Section({ id, eyebrow, title, muted, intro, children }: { id: string; e
   );
 }
 
-function Terminal({ animate }: { animate: boolean }) {
-  return (
-    <div className="relative mx-auto mt-16 w-full max-w-3xl overflow-hidden rounded-card border border-night-edge bg-night-card text-left shadow-[0_0_80px_-20px] shadow-night-rail/40">
-      <div className="flex items-center gap-2 border-b border-night-edge px-4 py-3">
-        <span className="h-2.5 w-2.5 rounded-full bg-night-edge" />
-        <span className="h-2.5 w-2.5 rounded-full bg-night-edge" />
-        <span className="h-2.5 w-2.5 rounded-full bg-night-edge" />
-        <span className="ml-2 font-mono text-xs text-night-muted">gavel · your repo</span>
-      </div>
-      <pre className="m-0 overflow-x-auto bg-transparent p-5 font-mono text-[13px] leading-7 md:p-6">
-        {TERMINAL.map(({ command, note }) => (
-          <div key={command} className="mb-2 last:mb-0">
-            <div className="text-night-text">
-              <span aria-hidden="true" className="mr-2 text-night-green select-none">$</span>
-              {command}
-            </div>
-            <div className="text-night-muted"># {note}</div>
-          </div>
-        ))}
-      </pre>
-      {animate ? <BorderBeam size={120} duration={10} borderWidth={1.5} /> : null}
-    </div>
-  );
-}
-
 function Hero({ animate }: { animate: boolean }) {
   return (
     <section aria-labelledby="hero-title" className="relative overflow-hidden border-b border-night-edge">
@@ -181,31 +151,26 @@ function Hero({ animate }: { animate: boolean }) {
         className="fill-night-rail/40 stroke-night-edge [mask-image:radial-gradient(900px_circle_at_top,white,transparent)]"
       />
       <div aria-hidden="true" className="pointer-events-none absolute -top-48 left-1/2 h-[480px] w-[880px] max-w-full -translate-x-1/2 rounded-full bg-night-rail/25 blur-[120px]" />
-      <div className="relative mx-auto flex max-w-6xl flex-col items-center px-6 pt-16 pb-20 text-center md:pt-24 md:pb-28">
-        <div className="mb-6 inline-flex rounded-full border border-night-edge bg-night-card/80 px-4 py-1.5 text-sm">
-          <AnimatedShinyText>Open-source CLI for Go and TypeScript repos</AnimatedShinyText>
+      <div className="relative mx-auto grid max-w-6xl items-center gap-10 px-5 py-14 sm:px-6 lg:grid-cols-[1.1fr_1fr] lg:gap-14 lg:py-24">
+        <div className="min-w-0">
+          <AnimatedShinyText>Gavel CLI for Go and TypeScript</AnimatedShinyText>
+          <h1 id="hero-title" className="mt-5 mb-0 text-display text-balance text-night-text">
+            Offload heavy checks.{" "}
+            <span className="bg-linear-to-r from-night-purple to-night-green bg-clip-text text-transparent">Get one report.</span>
+          </h1>
+          <p className="mt-6 mb-0 max-w-xl text-lead text-night-muted">
+            Keep fast tests local. Send expensive suites and linters to your own runners or Gavel Cloud. Inspect failures and rerun just the checks that failed.
+          </p>
+          <div className="mt-8 flex flex-wrap items-center gap-3">
+            <ShimmerButton href={withBase(QUICK_START)} className="font-semibold">
+              Install Gavel <UiArrowRight className="size-4" />
+            </ShimmerButton>
+            <a href={withBase("/docs/remote-runners")} className="inline-flex min-h-12 items-center rounded-control border border-night-control bg-night/70 px-5 py-3 font-medium text-night-text hover:border-night-purple focus-visible:outline-2 focus-visible:outline-night-purple">
+              Set up a runner
+            </a>
+          </div>
         </div>
-        <h1 id="hero-title" className="m-0 max-w-4xl text-display text-balance text-night-text">
-          One CLI for{" "}
-          <span className="bg-linear-to-r from-night-rail to-night-rail-end bg-clip-text text-transparent">tests, linters and fixtures.</span>
-        </h1>
-        <p className="mt-6 mb-0 max-w-xl text-lead text-night-muted">
-          gavel discovers the tests, linters and Markdown fixtures in Go and TypeScript repos, runs them with one command, and merges every result into one report.
-        </p>
-        <div className="mt-10 flex flex-wrap items-center justify-center gap-4">
-          <ShimmerButton href={withBase(QUICK_START)} className="text-base font-semibold">
-            Run your first test
-            <UiArrowRight className="h-4 w-4" />
-          </ShimmerButton>
-          <a
-            href={withBase("/docs/")}
-            className="inline-flex min-h-12 items-center rounded-control border border-night-control px-6 py-3 text-base font-medium text-night-text no-underline transition-colors hover:border-night-purple hover:bg-night-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-night-purple"
-          >
-            Browse the docs
-          </a>
-        </div>
-        <InstallCommand className="mt-8" />
-        <Terminal animate={animate} />
+        <RunExample />
       </div>
     </section>
   );
@@ -237,7 +202,51 @@ function ToolStrip() {
 }
 
 const DIAGRAM_TITLE =
-  "How gavel works: the test suites, linters and Markdown fixtures in your repo feed gavel, which runs them in parallel and merges the results into one report for the terminal, JSON and HTML files, and the pull request summary.";
+  "Gavel combines test, lint and fixture results in the terminal, exported reports and pull request summaries.";
+
+const WORKFLOW = [
+  {
+    title: "Point to the problem in Chrome",
+    body: "Select a page element and send a comment to a live Claude or Codex session. Capture a TODO with a screenshot when you want to track the fix.",
+    example: "“The Save button disappears on small screens.”",
+    href: "/docs/chrome-extension",
+    action: "Connect the Chrome extension",
+  },
+  {
+    title: "Share test slots across worktrees",
+    body: "Set a limit for the machine and a smaller one for each repository. See which checks are running and which are waiting while agents work in parallel.",
+    example: "gavel slots --project",
+    href: "/docs/test-slots",
+    action: "Set up test slots",
+  },
+  {
+    title: "Verify the fix independently",
+    body: "Attach the regression check to the TODO. Rerun it outside the coding session and inspect the verdict and the revision Gavel checked.",
+    example: "gavel todos check 90ec80f0",
+    href: "/docs/verify-todo",
+    action: "Write a verification fixture",
+  },
+];
+
+function ReviewWorkflow() {
+  return (
+    <Section id="workflow" eyebrow="Working with agents" title="From browser feedback" muted="to a verified fix.">
+      <ol className="m-0 grid list-none gap-8 p-0 md:grid-cols-3">
+        {WORKFLOW.map(({ title, body, example, href, action }, index) => (
+          <li key={href} className="flex min-w-0 flex-col border-t border-night-control pt-5">
+            <span className="font-mono text-sm text-night-green">0{index + 1}</span>
+            <h3 className="mt-3 mb-0 text-heading text-night-text">{title}</h3>
+            <p className="mt-3 mb-5 leading-relaxed text-night-muted">{body}</p>
+            <div className="mt-auto flex min-h-20 items-center rounded-control bg-night-card px-4 py-3 font-mono text-sm text-night-text">{example}</div>
+            <a className="mt-4 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-night-purple hover:text-night-text" href={withBase(href)}>
+              {action} <UiArrowRight className="size-4" />
+            </a>
+          </li>
+        ))}
+      </ol>
+    </Section>
+  );
+}
 
 function HowItWorks() {
   return (
@@ -248,8 +257,8 @@ function HowItWorks() {
       muted="Read it in your terminal, a browser or the PR."
       intro={
         <>
-          gavel detects each framework and linter from the files already in your repo and runs them in parallel with their own engines. <Flag>--changed</Flag> and{" "}
-          <Flag>--failed</Flag> narrow what runs; <Flag>--baseline</Flag> hides the problems you already had.
+          Run <Flag>gavel test --lint --fixtures</Flag> in a trusted repository to include tests, enabled linters and fixtures.
+          Use <Flag>--changed</Flag> to focus on edits or <Flag>--failed</Flag> to rerun failures.
         </>
       }
     >
@@ -293,17 +302,18 @@ function Features() {
 function CallToAction({ animate }: { animate: boolean }) {
   return (
     <section aria-labelledby="cta-title" className="mx-auto w-full max-w-6xl px-6 py-20 md:py-28">
-      <div className="relative overflow-hidden rounded-3xl border border-night-edge bg-linear-to-br from-night-card to-night px-8 py-16 text-center">
+      <div className="relative overflow-hidden rounded-3xl border border-night-edge bg-linear-to-br from-night-card to-night px-4 py-16 text-center sm:px-8">
         <div aria-hidden="true" className="pointer-events-none absolute -bottom-32 left-1/2 h-72 w-[640px] max-w-full -translate-x-1/2 rounded-full bg-night-rail-end/20 blur-[100px]" />
         <h2 id="cta-title" className="relative m-0 text-title text-night-text">
-          Two commands to your first report
+          Try it in your repository
         </h2>
         <p className="relative mx-auto mt-4 mb-0 max-w-xl text-lead text-night-muted">
-          Install the binary with Go, then run <Flag>gavel test</Flag> from the root of your repo.
+          After installing Gavel, review the checks with <Flag>--dry-run</Flag>, then run them together.
         </p>
-        <div className="relative mt-8 flex justify-center">
+        <ReportCommand className="relative mx-auto mt-6" />
+        <div className="relative mt-3 flex justify-center">
           <ShimmerButton href={withBase(QUICK_START)} className="text-base font-semibold">
-            Run your first test
+            Run your first check
             <UiArrowRight className="h-4 w-4" />
           </ShimmerButton>
         </div>
@@ -319,6 +329,7 @@ export function Landing() {
     <MotionConfig reducedMotion="user">
       <div className="gavel-landing min-h-screen">
         <Hero animate={animate} />
+        <ReviewWorkflow />
         <ToolStrip />
         <HowItWorks />
         <Features />

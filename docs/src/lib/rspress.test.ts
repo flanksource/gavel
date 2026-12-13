@@ -5,6 +5,12 @@ import { buildSidebar, readDocs } from "../../config/content";
 import type { SidebarGroup, SidebarItem } from "@rspress/core";
 
 describe("Rspress application", () => {
+  it.each([undefined, "lint-execution", "test-execution", "comments"])("gives each guide under %s a distinct sidebar position", (parent) => {
+    const positions = readDocs().filter((doc) => doc.frontmatter.parent === parent).map((doc) => doc.frontmatter.order);
+    expect(positions).not.toContain(undefined);
+    expect(new Set(positions).size).toBe(positions.length);
+  });
+
   it("publishes every guide once in the sidebar and keeps Getting started first", () => {
     function links(items: (SidebarGroup | SidebarItem)[]): string[] {
       return items.flatMap((item) => [item.link!, ...("items" in item ? links(item.items as (SidebarGroup | SidebarItem)[]) : [])]);

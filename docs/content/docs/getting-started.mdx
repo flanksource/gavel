@@ -1,58 +1,52 @@
 ---
 title: Getting started
-description: Install gavel and run your first tests, linters, and fixtures.
+description: Install Gavel on macOS or Linux, run a small check and generate a combined test and lint report.
 order: 1
 ---
 
 import FixtureExample from "../../src/components/site/FixtureExample";
 import FixtureDocumentReference from "../../src/components/site/FixtureDocumentReference";
 
-Gavel is a single CLI that runs your tests, linters, and declarative YAML or Markdown fixtures — locally and in CI.
+Run a small check with Gavel, then combine your project's tests, linters and [fixtures](/docs/fixtures-overview) in a report. Local checks need no Gavel account.
 
 ## Install
 
-The CLI is a single Go binary. The easiest install is through the Go toolchain:
+Choose an archive from the [latest release](https://github.com/flanksource/gavel/releases/latest). Run `uname -sm` in a terminal to identify your platform.
 
-```bash
-go install github.com/flanksource/gavel/cmd/gavel@latest
-```
+- **macOS on Apple silicon** (`Darwin arm64`)<br />`gavel_darwin_arm64.tar.gz`
+- **macOS on Intel** (`Darwin x86_64`)<br />`gavel_darwin_amd64.tar.gz`
+- **Linux on x86-64** (`Linux x86_64`)<br />`gavel_linux_amd64.tar.gz`
+- **Linux on ARM64** (`Linux aarch64`)<br />`gavel_linux_arm64.tar.gz`
 
-Prefer a prebuilt binary? Download a release from [the releases page](https://github.com/flanksource/gavel/releases) and drop it in your `$PATH`.
+1. Download the archive and `checksums.txt` from the same release into an empty directory. Open a terminal there.
+2. Set `archive` to the file you downloaded and calculate its checksum. This example uses Apple silicon. On Linux you can use `sha256sum "$archive"`.
 
-<Callout variant="tip" title="Shell completion">
-  Run `gavel completion --help` to generate completion scripts for bash, zsh, fish, or PowerShell.
-</Callout>
+   ```bash
+   archive=gavel_darwin_arm64.tar.gz
+   shasum -a 256 "$archive"
+   ```
 
-## Run tests
+3. Compare the digest with the matching line in `checksums.txt`. Stop if they differ.
+4. Extract Gavel and install it for your user.
 
-From the root of any Go project:
+   ```bash
+   tar -xzf "$archive" gavel
+   mkdir -p "$HOME/.local/bin"
+   install -m 755 gavel "$HOME/.local/bin/gavel"
+   ```
 
-```bash
-gavel test
-gavel test --lint --format "json=tests.json,html=tests.html"
-```
+5. Add the directory to your search path and check the version.
 
-Gavel discovers test suites and runs their native engines. The second command combines tests and detected linters and explicitly writes JSON and HTML reports. See [Test execution](/docs/test-execution) for Go, Ginkgo, Jest, Vitest, Playwright, and fixture discovery, and [Reporting](/docs/reporting) for output formats and run history.
+   ```bash
+   export PATH="$HOME/.local/bin:$PATH"
+   gavel version
+   ```
 
-## Lint in parallel
+   The output starts with `gavel v` followed by the release number. Add the `export` line to your shell profile to keep Gavel available in new terminals.
 
-```bash
-gavel lint
-```
+## Run a first check
 
-Supported linters (activated when their native config or project signal is discovered):
-
-- **Go**: golangci-lint
-- **Python**: ruff, pyright
-- **TypeScript/JavaScript**: eslint, oxlint, react-doctor (React dependency), tsc
-- **Markdown & prose**: markdownlint, vale
-- **Cross-cutting**: jscpd (duplicate code), betterleaks (secrets)
-
-All run concurrently and merge into a single report.
-
-## Run declarative fixtures
-
-Save this example as `checks.fixture.yaml`, then run `gavel fixtures checks.fixture.yaml`. Select the Markdown tab to use `checks.fixture.md` instead.
+Save the YAML below as `checks.fixture.yaml` in a Git repository. If you have [project slots](/docs/test-slots) enabled, Gavel uses the repository to identify the shared limit. The check runs `printf` and verifies its output and exit code.
 
 <FixtureExample>
 
@@ -77,40 +71,60 @@ printf '%s' ready
 
 </FixtureExample>
 
-YAML fixtures declare ordered steps for commands, tests, lint, AI review, services, browsers, and TODO operations. Markdown expresses command checks as tables or executable fences and embeds test/lint runners and AI review. Both use CEL assertions and the same fixture engine. TODO definitions of done use its Markdown format.
-
-## Inspect configuration
+Run the saved check from that directory. If you chose the Markdown tab, save and run `checks.fixture.md` instead.
 
 ```bash
-gavel config
-gavel config --runtime --json
-gavel fixtures --schema
+gavel fixtures --show-passed checks.fixture.yaml
 ```
 
-Use the [Configuration reference](/docs/configuration-reference) for every `.gavel.yaml` field and the [Fixture file reference](/docs/fixture-reference) for fixture frontmatter and runner options.
+Look for one passing check. The YAML version shows the command and its assertion.
 
-## Track work with TODOs
+```text
+✓ PASS exec
+  cel: stdout == "ready" && exitCode == 0
+```
+
+Change the expected string to `"waiting"` and rerun to see the failed assertion. Restore `"ready"` before continuing.
+
+## Run tests and lint together
+
+Open a trusted Go or TypeScript repository with its toolchain and dependencies installed. Keep your first fixture in the repository to include it in this run. From the project root, preview the [test suites](/docs/test-execution), [linters](/docs/lint-execution) and fixture commands Gavel finds.
 
 ```bash
-gavel todos create --title "Fix parser error messages" --body @todo.md --verification @verification.md
-gavel todos list
-gavel todos steps 90ec80f0
-gavel todos run 90ec80f0 --step plan --dry-run
+gavel test --lint --fixtures --dry-run
 ```
 
-Create `todo.md` and `verification.md` with your task and runnable checks first, and replace `90ec80f0` with the created reference. TODOs use a PostgreSQL workspace. Planning, approval, implementation, and verification are covered in [Todo engine](/docs/todo-engine) and [Todo run loop](/docs/todo-run-loop).
+The selection depends on your repository and configuration. For example, a Go module with the Markdown fixture and JSON linter showed these lines.
+
+```text
+Detected Frameworks: go test
+fixture: First check
+[lint] json
+```
+
+Review the selection before running it. Fixtures can execute commands, and [remote rules](/docs/remote-runners) can send working changes to a runner. Add `--no-remote` to keep the test and lint jobs local. To write [reports](/docs/reporting) in the current directory, specify the output files.
+
+```bash
+gavel test --lint --fixtures --format "json=tests.json,html=tests.html"
+```
+
+Here is an excerpt from a local run with two Go tests, the Markdown fixture and three linters. Your counts and timings will vary.
+
+```text
+✓ gotest 1 packages  2 passed 2 total
+✓ PASS First check
+5 tasks: 5 ok in 12.442s
+```
+
+Open `tests.html` to inspect the results. Use `tests.json` for automation. To investigate a missing tool, run `gavel doctor` and inspect the [effective configuration](/docs/configuration-reference) with `gavel config`.
+
+## What's next
+
+- [Offload heavy tests and lint](/docs/remote-runners) or [share slots across worktrees](/docs/test-slots).
+- [Send feedback from Chrome](/docs/chrome-extension) and [verify a TODO outside the coding session](/docs/verify-todo).
+- [Rerun failed tests](/docs/test-execution#changed-and-failed-runs) or [publish results in CI](/docs/github-action).
+- [Look up fixture fields](/docs/fixture-reference) or explore the fixture document schema below.
 
 ## Schema
 
 <FixtureDocumentReference />
-
-## What's next
-
-- Use [CLI usage](/docs/cli-usage) as a command map and learn runner argument forwarding.
-- Scope runs and iterate on failures with [Test execution](/docs/test-execution) and [Lint execution](/docs/lint-execution).
-- Export CI artifacts, replay reports, and read snapshots with [Reporting](/docs/reporting).
-- Write runnable YAML or Markdown checks with [Fixture overview](/docs/fixtures-overview).
-- Use [Fixture formats](/docs/fixture-formats) when you need tables, command blocks, CEL assertions, templates, or working-directory rules.
-- Read [Todo engine](/docs/todo-engine) to understand how Gavel stores, runs, and checks work items.
-- See [Todo run loop](/docs/todo-run-loop) for plan, run, checks, and `## Verification` behavior.
-- Star the repo on [GitHub](https://github.com/flanksource/gavel) — the CLI is MIT-licensed.

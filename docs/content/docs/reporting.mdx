@@ -107,20 +107,20 @@ curl -N http://localhost:8080/api/tests/stream
 
 ### Traces
 
-Each run records its traces — the process tree, the CPU/RSS/disk samples and the stack dumps of everything it started, and the HTTP, Postgres, and terminal traces fixtures arm — in a store under `.gavel/traces/<run_id>`. The UI mounts that store at `/query/`: the query explorer's UI, its profile API at `/query/api/v1`, and its sessions API. `status.traces` in `GET /api/tests` names the mount, the process capture's `tree`, `samples` and `stacks` streams (`process`), and, while the run is live, their capture `sessions`.
+Each run records process trees, CPU, RSS and disk samples, stack dumps and any fixture traces in `.gavel/traces/<run_id>`. Gavel embeds the Clicky UI explorer in the report, so you can open traces without installing a separate query frontend. In `GET /api/tests`, look up `status.traces.runs[run_id].mount` for the run's URL prefix, normally `/query/<run_id>`. The `process` field names the tree, samples and stacks streams. Live runs also expose their capture `sessions`.
 
-- The **Processes** tab reads the process tree, samples and stacks from the store. *Collect stack trace* checkpoints the stacks session (`POST /query/api/v1/sessions/<sessions.stacks>/checkpoint` with `{"key", "transport", "reason": "manual"}`): `inprocess` for gavel itself, `native` for any process, and `sigquit` (which kills it) for a Go test binary. A run watched in the UI also samples each process's open files, sockets, ports and connections and reads its environment; refreshing a process's facets checkpoints `sessions.samples` with `{"key"}`.
+- The **Processes** tab reads the process tree, samples and stacks from the store. *Collect stack trace* checkpoints the stacks session (`POST /query/<run_id>/api/v1/sessions/<sessions.stacks>/checkpoint`). The transports are `inprocess` for Gavel itself, `native` for any process, and `sigquit` for a Go test binary. **Using sigquit kills the test binary.** A run watched in the UI also samples each process's open files, sockets, ports and connections and reads its environment. Refreshing a process's facets checkpoints `sessions.samples` with `{"key"}`.
 - The watchdog's periodic, timeout and final readings, and the goroutines a timed-out Go test binary printed, are `stacks` checkpoints; a test attempt's `process_key`, peak CPU and RSS come from the samples over the attempt.
-- A fixture's detail panel lists its **Traces**: kind, record count, summary, and error. *Open in query* opens the explorer on exactly that fixture's window (`/query/traces/<kind>?stream=…&afterSeq=…&toSeq=…`). Each export format (NDJSON, HAR, cast, …) downloads from `/query/api/v1/traces/<kind>/export`, and *View* renders the window inline.
+- A fixture's **Traces** tab lists the kind, record count, summary and error. *Open in query* opens the explorer on that fixture's window (`/query/<run_id>/traces/<kind>?stream=…&afterSeq=…&toSeq=…`). *View* renders the window inline. Download NDJSON, HAR or another supported format from `/query/<run_id>/api/v1/traces/<kind>/export`.
 
 ```bash
 # Every request one fixture's http_proxy trace saw, as HAR (stream and toSeq from the fixture's trace).
-curl -fsS "http://localhost:8080/query/api/v1/traces/http_proxy/export?stream=<stream>&toSeq=<seq>&format=har" | jq '.log.entries[].request.url'
+curl -fsS "http://localhost:8080/query/<run_id>/api/v1/traces/http_proxy/export?stream=<stream>&toSeq=<seq>&format=har" | jq '.log.entries[].request.url'
 ```
 
 A plain `gavel test` has no process capture; pass `--diagnostics` (or `--ui`) to record one. What each kind records, the stack checkpoint reasons, `--profile`/`goProfiles` and fixture benchmark reports are covered in [Traces, profiling and benchmarks](/docs/traces-profiling-benchmarks).
 
-`gavel ui serve` on a saved snapshot reopens that run's store from `<work_dir>/.gavel/traces/<run_id>` read-only, so the same links work after the run. When the store is gone (pruned, or the snapshot was copied without it), the report is still served, without the mount, and `status.traces.unavailable` says why. A store that exists but fails to open is an error.
+`gavel ui serve` on a saved snapshot reopens that run's store from `<work_dir>/.gavel/traces/<run_id>` read-only, so the same links work after the run. When the store is gone (pruned, or the snapshot was copied without it), the report is still served, without the mount, and `status.traces.runs[run_id].unavailable` says why. A store that exists but fails to open is an error.
 
 ## CI evidence
 

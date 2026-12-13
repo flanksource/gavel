@@ -76,9 +76,10 @@ esac | jq '.tests[] | .. | objects | select(.timed_out?) | {sequence, command, g
 While a run is live, *Collect stack trace* in the Processes tab, or a direct checkpoint, dumps one process's stacks:
 
 ```bash
-# status.traces.sessions.stacks names the live stacks session.
-SESSION=$(curl -fsS http://localhost:8080/api/tests | jq -r .status.traces.sessions.stacks)
-curl -fsS -X POST "http://localhost:8080/query/api/v1/sessions/$SESSION/checkpoint" \
+TRACES=$(curl -fsS http://localhost:8080/api/tests | jq -ce .status.traces)
+SESSION=$(printf '%s' "$TRACES" | jq -er .sessions.stacks)
+MOUNT=$(printf '%s' "$TRACES" | jq -er '.runs[.process_run].mount')
+curl -fsS -X POST "http://localhost:8080$MOUNT/api/v1/sessions/$SESSION/checkpoint" \
   -H 'content-type: application/json' -d '{"pid": 12345, "transport": "native", "reason": "manual"}'
 ```
 
@@ -164,4 +165,4 @@ gavel bench compare --base .tmp/base.json --head .tmp/head.json --threshold 15 -
 gavel ui serve "$(jq -r .path .gavel/last.json)" --addr localhost
 ```
 
-Serving a saved snapshot reopens its trace store read-only at `/query/`, so the Processes tab, fixture Traces and exports keep working. A pruned store leaves the report served without traces, with `status.traces.unavailable` saying why. See [Reporting](/docs/reporting#traces) for the endpoints and the query explorer.
+Serving a saved snapshot reopens its trace store read-only at `/query/<run_id>/`, so the Processes tab, fixture Traces and exports keep working. A pruned store leaves the report served without traces, with `status.traces.runs[run_id].unavailable` saying why. See [Reporting](/docs/reporting#traces) for the endpoints and the embedded query explorer.

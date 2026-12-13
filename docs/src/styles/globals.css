@@ -195,11 +195,8 @@ pre .line.focused {
   background: hsl(var(--primary) / 0.14);
 }
 
-pre.has-focused .line:not(.focused) {
-  opacity: 0.52;
-}
-
-pre.has-focused .line.focused {
+pre.shiki.has-focused .line:not(.focused) {
+  filter: none;
   opacity: 1;
 }
 

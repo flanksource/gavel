@@ -40,6 +40,7 @@ describe("schema reference pages", () => {
     ["fixture-step-reference", "fixture-document"],
     ["framework-go", "framework-go"],
     ["linter-eslint", "linter-eslint"],
+    ["linter-json", "linter-json"],
   ])("renders %s using the installed shared component", (slug, id) => {
     const doc = findDoc(slug);
     expect(doc).toBeDefined();

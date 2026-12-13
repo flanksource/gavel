@@ -15,9 +15,17 @@ gavel lint golangci-lint ./pkg/parser
 gavel lint --linters eslint,tsc ./web
 ```
 
-## Supported tools
+## Run lint on a remote runner
+
+[Configure a runner](/docs/remote-runners) to offload expensive linters by rule. To send all selected linters to a Gavel Cloud runner named `cloud` for one run, use `gavel lint --remote=cloud`. To ignore routing rules, run `gavel lint --no-remote`. Use local execution for fixes that write to your working tree.
+
+[Limit concurrent lint jobs](/docs/test-slots) when several sessions share the same machine.
+
+## Linter guides and settings
 
 <DocChildren parent="lint-execution" />
+
+## Supported tools
 
 | Area | Linters |
 | --- | --- |

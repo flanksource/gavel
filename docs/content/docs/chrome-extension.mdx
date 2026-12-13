@@ -1,0 +1,59 @@
+---
+title: Send feedback from Chrome
+description: Select a page element, deliver your comment to an agent session or capture a TODO with a screenshot.
+parent: comments
+order: 1
+---
+
+Use the Gavel Chrome extension to point at the exact element that needs a change. Send a comment to a running agent for immediate feedback, or capture a [TODO](/docs/todo-engine) for work you want to track.
+
+## Before you start
+
+- Install Chrome, Node.js and pnpm, and get a [Gavel checkout](https://github.com/flanksource/gavel).
+- For comment delivery, use a running agent session or configure Captain to start one.
+
+### Connect to the dashboard
+
+1. [Configure a development workspace](/docs/todo-engine#storage-and-portable-files).
+2. Run `gavel serve` if the dashboard is stopped.
+3. Open `http://localhost:9092` or the URL printed by the server. Confirm that your [project](/docs/projects) appears.
+
+## Install the extension
+
+From the Gavel repository root, install the workspace dependencies and build the extension.
+
+```bash
+pnpm --dir pr/ui install
+pnpm --dir pr/ui --filter @flanksource/gavel-extension build
+```
+
+1. Open `chrome://extensions`.
+2. Enable **Developer mode**.
+3. Choose **Load unpacked**.
+4. Select `extension/dist`. Chrome should list the Gavel extension.
+
+## Connect a site
+
+1. Open the page you want to review and select Gavel in the Chrome toolbar.
+2. In **Settings**, check the dashboard address. The default is `http://localhost:9092`. If Chrome requests permission, confirm the address before allowing access.
+3. Choose your project and enable Gavel for this site. The element picker and comment panel appear on the page.
+4. Under **Comments from this site go to**, choose the site's agent, a global session or automatic routing. For a specific session, select a running one or start a new one.
+
+## Deliver a comment
+
+1. Select the affected element and choose **Comment** or **Comment with screenshot**.
+2. Describe the expected result. For example, “Keep all three commands readable without hovering.”
+3. Check the destination in **Runs on**. Changing it here affects only this draft.
+4. Choose **Post comment** or **Post with screenshot**. Look for the new thread in the dashboard's **Comments** list.
+
+Open the thread in **Comments** on the dashboard to follow [delivery and replies](/docs/comments#send-a-thread-to-an-agent). If delivery fails, check the thread error and the session destination before retrying.
+
+## Capture a TODO
+
+1. In the element picker's menu, choose **Screenshot to gavel todo**. For a text capture, choose **Add to gavel todo**.
+2. Review the capture for sensitive information.
+3. Confirm the project, title and priority.
+4. Choose **Save todo**.
+5. Check the popup footer for sync status. If the dashboard is offline, saved captures stay in the browser for retry.
+
+After sync, open the TODO in Gavel and [define how to verify the change](/docs/verify-todo).

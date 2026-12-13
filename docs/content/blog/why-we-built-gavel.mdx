@@ -23,19 +23,18 @@ Three patterns showed up over and over:
 
 The answer, almost always, was no. That was the gap we set out to close.
 
-## What gavel actually does
+## What a run looks like today
 
-Gavel is one binary that bundles four pieces we kept reaching for:
+We start with one command in a trusted repository. It runs the tests and enabled linters and writes two files we can share with a teammate or inspect in CI.
 
-- **Test runner** — Go and Ginkgo native, with fixtures in markdown and a live browser UI.
-- **Unified lint** — linters in parallel, auto-activated by discovering native configs and project signals.
-- **AI verify** — structured policy/correctness checks that run an LLM against each diff, with pass/fail verdicts and rationale.
-- **TODO workflow** — a native PostgreSQL work queue for agent runs, with explicit `.todos` Markdown import and export when portability is needed.
+```bash
+gavel test --lint --format "json=tests.json,html=tests.html"
+```
 
-All of it emits a single `tests.json` + `tests.html` you can read, drop into a PR comment, or pipe into any downstream tool. The same command runs locally and in CI — there's a GitHub Action wrapper, but it's the same binary.
+A developer can keep Vitest local and [send Go tests and golangci-lint to a runner](/docs/remote-runners). Both sets of results appear in the [same report](/docs/reporting). When several agents share a machine, [test slots](/docs/test-slots) keep their worktrees from starting too many checks at once.
 
-## The part we care about most
+## From a comment to a repeatable check
 
-The hosted tier is coming, but the CLI will always be free and MIT-licensed. If you've ever written a `ci.sh` that started as ten lines and grew to a hundred, gavel is our attempt to give you those hundred lines back.
+A reviewer can [point at a broken control in Chrome](/docs/chrome-extension) and send the comment to the agent working on the page. For a recurring defect, we capture a TODO and attach a regression check. A teammate can [run that check again](/docs/verify-todo) after the coding session ends.
 
-The waitlist is [on the landing page](/). If you're curious what this actually looks like, `go install github.com/flanksource/gavel/cmd/gavel@latest` and run `gavel test --lint` in your favorite repo, then try `gavel fixtures examples/ai-review.fixture.md` for an optional AI review step.
+[Install Gavel and run your first check](/docs/getting-started).

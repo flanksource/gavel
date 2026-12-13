@@ -4,7 +4,6 @@ description: Write executable YAML and Markdown checks for CLIs, services, test 
 order: 6
 ---
 
-import DocChildren from "../../src/components/site/DocChildren";
 import FixtureExample from "../../src/components/site/FixtureExample";
 import FixtureDocumentReference from "../../src/components/site/FixtureDocumentReference";
 
@@ -30,12 +29,12 @@ fixtures:
     - "tests/**/*.fixture.md"
 ```
 
-`enabled` opts the project into fixture discovery. `files` replaces the default `**/*.fixture.md` glob with explicit YAML and Markdown patterns. The runner's default discovery glob is `**/*.fixture.md`; include YAML and JSON patterns explicitly when using those formats.
+`enabled` opts the project into fixture discovery. The default glob is `**/*.fixture.{md,yaml,yml,json}`. The example replaces it with YAML and Markdown under `tests/`. Preview the selection with `gavel test --fixtures --dry-run` before running unfamiliar commands.
 
 <Callout variant="tip" title="Start with examples">
   The repository ships copyable fixtures in `examples/precommit.fixture.md`,
   `examples/pre-release.fixture.md`, `examples/smoke-test.fixture.md`, and
-  `examples/ai-review.fixture.md`.
+  `examples/go-code-review.fixture.md`. The Go review uses a configured AI agent.
 </Callout>
 
 ## What a fixture can run
@@ -85,11 +84,9 @@ The YAML step names the executable, supplies its arguments, and checks its resul
 
 ## Choosing a format
 
-<DocChildren parent="fixtures-overview" />
-
 Use [Fixture formats](/docs/fixture-formats) for command-output checks. Use [Runner steps](/docs/fixture-runner-steps) when the fixture should orchestrate `gavel test` or `gavel lint`. Use [AI review fixtures](/docs/fixture-ai-review) when a prompt and acceptance checklist are the test.
 
-For todo work, fixtures also act as the definition of done. A todo's `## Verification` section is parsed as fixture nodes and reused by the [todo run loop](/docs/todo-run-loop).
+[Attach a fixture to a TODO](/docs/verify-todo) to check the change independently. The [TODO run loop](/docs/todo-run-loop) uses the same checks. See the [Captain verifier contract](/docs/verification) to integrate an external runner.
 
 ## Inspect before execution
 
@@ -110,7 +107,7 @@ Command assertions can inspect stdout, stderr, exit status, parsed JSON, and the
 
 ## Typed YAML and JSON fixtures
 
-The YAML tab above is a complete typed document. JSON uses the same fields. Typed documents execute steps in order and allow an `id`, output exports, wait/retry policies, and background lifetimes. Include `**/*.fixture.yaml` and `**/*.fixture.json` in discovery globs when using them through `gavel test`; the default glob is Markdown only.
+The YAML tab above is a complete typed document. JSON uses the same fields. Typed documents execute steps in order and allow an `id`, output exports, wait/retry policies, and background lifetimes. If you customize [fixture discovery](/docs/framework-fixture), include the file extensions your project uses.
 
 Use the [Fixture file reference](/docs/fixture-reference) for the complete Markdown frontmatter and fence fields, and the [Fixture step reference](/docs/fixture-step-reference) for every typed document field and registered kind.
 
@@ -120,16 +117,15 @@ Use the [Fixture file reference](/docs/fixture-reference) for the complete Markd
 
 ## Ready-made workflow templates
 
-These repository fixtures run against the bundled sample application. Copy one into your project or run it from the Gavel checkout:
+Run these examples from the Gavel checkout. Review their paths and commands before adapting them to your project.
 
 | Fixture | Purpose |
 | --- | --- |
 | [precommit](https://github.com/flanksource/gavel/blob/main/examples/precommit.fixture.md) | Lint and test changed files, then check formatting |
 | [pre-release](https://github.com/flanksource/gavel/blob/main/examples/pre-release.fixture.md) | Build and run the complete test and lint suite |
 | [smoke-test](https://github.com/flanksource/gavel/blob/main/examples/smoke-test.fixture.md) | Start the sample app and probe its health |
-| [ai-review](https://github.com/flanksource/gavel/blob/main/examples/ai-review.fixture.md) | Grade a change against an acceptance checklist |
-| [Go code review](https://github.com/flanksource/gavel/blob/main/examples/go-code-review.fixture.md) | Review Go structure and design issues |
-| [Go API checklist](https://github.com/flanksource/gavel/blob/main/examples/go-code-review-jev.fixture.md) | Judge the Go checklist through a single API call; requires `TYPESAFE_API_KEY` |
+| [Go code review](https://github.com/flanksource/gavel/blob/main/examples/go-code-review.fixture.md) | Grade a Go change against a design checklist using a configured AI agent |
+| [Go API checklist](https://github.com/flanksource/gavel/blob/main/examples/go-code-review-jev.fixture.md) | Judge the Go checklist through a single API call. Requires `TYPESAFE_API_KEY` |
 
 ```bash
 gavel fixtures examples/precommit.fixture.md

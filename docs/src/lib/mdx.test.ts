@@ -34,8 +34,11 @@ describe("mdx loader", () => {
   });
 
   it("resolves every internal documentation link and media asset", () => {
-    for (const path of Object.keys(import.meta.glob("/content/docs/**/*.mdx"))) {
+    for (const path of Object.keys(import.meta.glob("/content/**/*.mdx"))) {
       const content = readFileSync(resolve(`.${path}`), "utf8");
+      for (const match of content.matchAll(/github\.com\/flanksource\/gavel\/blob\/main\/(examples\/[^#)"'\s]+)/g)) {
+        expect(existsSync(resolve("..", match[1]!)), `${path} links to ${match[1]}`).toBe(true);
+      }
       for (const match of content.matchAll(/(?:\]\(|\bhref=["'])\/docs\/([a-z0-9-]+)/g)) {
         expect(findDoc(match[1]!), `${path} links to ${match[1]}`).toBeDefined();
       }

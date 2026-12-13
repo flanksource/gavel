@@ -10,7 +10,7 @@ export default defineConfig({
   outDir: "dist",
   title: "Gavel",
   siteOrigin: "https://gavel.flanksource.com",
-  description: "One CLI for tests, linting, and AI code review.",
+  description: "Run tests and lint locally or remotely, review changes and verify TODOs with Gavel.",
   icon: "/favicon.svg",
   logo: "/favicon.svg",
   logoText: "Gavel",
@@ -18,12 +18,12 @@ export default defineConfig({
   globalUIComponents: process.env.VERCEL === "1" ? [resolve("src/components/site/Analytics.tsx")] : [],
   themeConfig: {
     nav: [
-      { text: "Docs", link: "/docs/getting-started", activeMatch: "^/docs" },
+      { text: "Docs", link: "/docs/", activeMatch: "^/docs" },
       { text: "Blog", link: "/blog/", activeMatch: "^/blog" },
     ],
     sidebar: { "/docs/": buildSidebar() },
     socialLinks: [{ icon: "github", mode: "link", content: "https://github.com/flanksource/gavel" }],
-    footer: { message: "© Flanksource · Gavel is MIT licensed." },
+    footer: { message: "© Flanksource" },
     enableScrollToTop: true,
   },
   markdown: {
