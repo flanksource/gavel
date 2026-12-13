@@ -56,6 +56,37 @@ var _ = Describe("ParsePushOptions", func() {
 		Entry("an unparseable timeout", "job timeout", "gavel.timeout=soon"),
 	)
 
+	Describe("linked checkouts", func() {
+		sha := "0123456789abcdef0123456789abcdef01234567"
+
+		It("stores a snapshot and runs nothing on gavel.store=true", func() {
+			req, err := ParsePushOptions([]string{"gavel.store=true"}, BuiltinPushKinds)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(req).To(Equal(PushRequest{Store: true}))
+		})
+
+		It("collects each gavel.link beside the jobs the push runs", func() {
+			req, err := ParsePushOptions([]string{"gavel.kind=test", "gavel.link=../clicky=flanksource/clicky@" + sha, "gavel.link=../uir=uir@" + sha}, BuiltinPushKinds)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(req.Links).To(Equal([]job.Link{{Path: "../clicky", Repo: "flanksource/clicky", SHA: sha}, {Path: "../uir", Repo: "uir", SHA: sha}}))
+			Expect(req.Kinds).To(Equal([]string{job.KindTest}))
+		})
+
+		DescribeTable("refuses links and store pushes it cannot honour",
+			func(reason string, options ...string) {
+				_, err := ParsePushOptions(options, BuiltinPushKinds)
+				Expect(err).To(MatchError(ContainSubstring(reason)))
+			},
+			Entry("a store push that also runs a kind", "runs nothing", "gavel.store=true", "gavel.kind=test"),
+			Entry("a store push that links", "runs nothing", "gavel.store=true", "gavel.link=../a=a@"+sha),
+			Entry("a link leaving the parent", "beside the source", "gavel.link=../../etc=a@"+sha),
+			Entry("a link into the source", "beside the source", "gavel.link=sub=a@"+sha),
+			Entry("a short sha", "full lowercase hex", "gavel.link=../a=a@abc123"),
+			Entry("an uppercase repo", "each segment must match", "gavel.link=../a=Acme/a@"+sha),
+			Entry("one path linked twice", "more than once", "gavel.link=../a=a@"+sha, "gavel.link=../a=b@"+sha),
+		)
+	})
+
 	Describe("server-defined kinds", func() {
 		server := PushKinds{Known: []string{"deploy", "test"}}
 

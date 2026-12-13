@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/flanksource/gavel/utils"
@@ -24,9 +26,14 @@ func (rsyncSyncer) Name() string { return "rsync" }
 
 // rsyncUpArgs mirror up.LocalRoot into up.RemoteRoot, deleting remote files
 // the workspace no longer has. .gitignore'd files neither go up nor get
-// deleted, and the .git directory stays local.
+// deleted, and the .git directory stays local; up.Links.Include go up
+// despite .gitignore.
 func rsyncUpArgs(t Transport, up SyncUp) []string {
-	args := []string{"-az", "--delete", "--filter=:- .gitignore", "--exclude=/.git"}
+	args := []string{"-az", "--delete"}
+	for _, include := range up.Links.Include {
+		args = append(args, "--include=/"+include)
+	}
+	args = append(args, "--filter=:- .gitignore", "--exclude=/.git")
 	for _, exclude := range up.Exclude {
 		args = append(args, "--exclude="+exclude)
 	}
@@ -43,7 +50,57 @@ func rsyncDownArgs(t Transport, down SyncDown) []string {
 		strings.TrimSuffix(down.LocalRoot, string(filepath.Separator)) + string(filepath.Separator)}
 }
 
+// Up mirrors up.LocalRoot into up.RemoteRoot and each linked checkout to its
+// path beside it, with the same .gitignore filtering, then writes each
+// manifest's rewrite (linkeddeps.Links.Rewrite) over the mirrored copy.
 func (s rsyncSyncer) Up(ctx context.Context, up SyncUp) error {
+	if err := s.mirror(ctx, up); err != nil {
+		return err
+	}
+	if err := s.writeRewrites(ctx, up.RemoteRoot, up.Links.Rewrite); err != nil || len(up.Links.Repos) == 0 {
+		return err
+	}
+	for _, repo := range up.Links.Repos {
+		linked := SyncUp{LocalRoot: repo.Root, RemoteRoot: path.Join(up.RemoteRoot, repo.Rel), Key: up.Key}
+		if err := s.mirror(ctx, linked); err != nil {
+			return fmt.Errorf("linked checkout %s: %w", repo.Rel, err)
+		}
+		if err := s.writeRewrites(ctx, linked.RemoteRoot, repo.Rewrite); err != nil {
+			return fmt.Errorf("linked checkout %s: %w", repo.Rel, err)
+		}
+	}
+	if _, err := runScript(ctx, s.t.Exec, mainAliasScript(path.Dir(up.RemoteRoot), filepath.Base(up.LocalRoot)), nil); err != nil {
+		return fmt.Errorf("remote runner %s: link the main checkout beside its linked checkouts: %w", s.t.Runner, err)
+	}
+	return nil
+}
+
+// writeRewrites copies each rewritten manifest to its path under remoteRoot.
+func (s rsyncSyncer) writeRewrites(ctx context.Context, remoteRoot string, rewrites map[string][]byte) error {
+	for _, rel := range slices.Sorted(maps.Keys(rewrites)) {
+		if err := s.writeRewrite(ctx, path.Join(remoteRoot, rel), rewrites[rel]); err != nil {
+			return fmt.Errorf("rewrite %s: %w", rel, err)
+		}
+	}
+	return nil
+}
+
+func (s rsyncSyncer) writeRewrite(ctx context.Context, remotePath string, content []byte) error {
+	file, err := os.CreateTemp("", "gavel-rewrite-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(file.Name()) }()
+	if _, err := file.Write(content); err != nil {
+		return errors.Join(err, file.Close())
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return s.CopyFile(ctx, file.Name(), remotePath, 0o644)
+}
+
+func (s rsyncSyncer) mirror(ctx context.Context, up SyncUp) error {
 	if _, err := runScript(ctx, s.t.Exec, "mkdir -p "+utils.ShellQuote(up.RemoteRoot), nil); err != nil {
 		return fmt.Errorf("remote runner %s: %w", s.t.Runner, err)
 	}

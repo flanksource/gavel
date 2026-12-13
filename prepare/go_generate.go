@@ -12,11 +12,14 @@ import (
 	"github.com/flanksource/gavel/utils"
 )
 
-// goGeneratorProjects reports whether the module has generators and the Node
-// projects that own a generator directive in the module.
-func goGeneratorProjects(root string) (bool, []string, error) {
-	var found bool
-	var projects []string
+type generators struct {
+	commands map[string]bool
+	projects []string
+	corepack map[string]bool
+}
+
+func goGeneratorProjects(root string) (generators, error) {
+	g := generators{commands: map[string]bool{}, corepack: map[string]bool{}}
 	err := utils.WalkGitIgnoredBounded(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -31,11 +34,28 @@ func goGeneratorProjects(root string) (bool, []string, error) {
 		if err != nil {
 			return err
 		}
-		if bytes.HasPrefix(data, []byte("//go:generate ")) || bytes.Contains(data, []byte("\n//go:generate ")) {
-			found = true
-			if project := filepath.Dir(path); !slices.Contains(projects, project) {
+		directive := []byte("//go:generate")
+		if !bytes.Contains(data, directive) {
+			return nil
+		}
+		for line := range bytes.Lines(data) {
+			rest, ok := bytes.CutPrefix(line, directive)
+			if !ok || len(rest) == 0 || (rest[0] != ' ' && rest[0] != '\t') {
+				continue
+			}
+			fields := bytes.Fields(rest)
+			if len(fields) == 0 {
+				continue
+			}
+			cmd := string(fields[0])
+			g.commands[cmd] = true
+			project := filepath.Dir(path)
+			if cmd == "corepack" {
+				g.corepack[project] = true
+			}
+			if !slices.Contains(g.projects, project) {
 				if _, err := os.Stat(filepath.Join(project, "package.json")); err == nil {
-					projects = append(projects, project)
+					g.projects = append(g.projects, project)
 				} else if !os.IsNotExist(err) {
 					return err
 				}
@@ -44,9 +64,9 @@ func goGeneratorProjects(root string) (bool, []string, error) {
 		return nil
 	})
 	if err != nil {
-		return false, nil, fmt.Errorf("find //go:generate under %s: %w", root, err)
+		return generators{}, fmt.Errorf("find //go:generate under %s: %w", root, err)
 	}
-	return found, projects, nil
+	return g, nil
 }
 
 func checkGeneratorDirectory(root, path, name string) error {

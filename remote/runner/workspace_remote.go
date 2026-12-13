@@ -5,12 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 
+	"github.com/flanksource/gavel/linkeddeps"
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/provision"
-	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/serve"
 )
 
@@ -104,56 +105,80 @@ func (t *Remote) bindSSH(ws *sshWorkspace) *Remote {
 // snapshotPusher is a git syncer: it pushes a working-tree snapshot into a
 // repository's shared repository on the runner.
 type snapshotPusher interface {
-	push(ctx context.Context, localRoot, repo string, snapshot remote.WorkingTreeSnapshot) (pushedSnapshot, error)
+	push(ctx context.Context, req pushRequest) (pushedSnapshot, error)
 }
 
-// Job gives one job a workspace holding localRoot's snapshot; release, which
-// the caller must call once the job ends, whatever its outcome, frees it. On
-// the git syncers the snapshot is pushed and checked out into a job
-// workspace of its own, so jobs run side by side. An rsync runner has no
-// worktrees: its jobs run one at a time in the stable workspace, synced
-// first, and Job waits for the job before to be released, or for ctx. A
-// container runner's job workspaces older than containerJobLifetime are
-// swept first.
-func (t *Remote) Job(ctx context.Context, localRoot string) (runnerapi.Runner, func(context.Context) error, error) {
+// pushRequest is one snapshot push: LocalRoot's Snapshot into Repo's shared
+// repository. Store marks a linked checkout's snapshot, which the runner
+// keeps for a later checkout and runs nothing for (remote.PushOptionStore).
+type pushRequest struct {
+	LocalRoot, Repo string
+	Snapshot        remote.WorkingTreeSnapshot
+	Store           bool
+}
+
+// Job gives one job a workspace holding localRoot's snapshot, with its
+// linked checkouts beside it (sync.links); its Release, which the caller
+// must call once the job ends, whatever its outcome, frees it. On the git
+// syncers the snapshots are pushed and checked out into a job workspace of
+// its own, so jobs run side by side. An rsync runner has no worktrees: its
+// jobs run one at a time in the stable workspace, synced first, and Job
+// waits for the job before to be released, or for ctx. A container runner's
+// job workspaces older than containerJobLifetime are swept first.
+func (t *Remote) Job(ctx context.Context, localRoot string) (JobWorkspace, error) {
+	links, err := discoverLinks(t.Name(), t.cfg, localRoot)
+	if err != nil {
+		return JobWorkspace{}, err
+	}
 	pusher, ok := t.syncer.(snapshotPusher)
 	if !ok {
-		return t.serializedJob(ctx, localRoot)
+		return t.serializedJob(ctx, localRoot, links)
 	}
 	key, err := t.Key(ctx)
 	if err != nil {
-		return nil, nil, err
+		return JobWorkspace{}, err
 	}
 	if _, ok := t.syncer.(gitSyncer); ok {
 		sweepContainerJobs(ctx, t.transport)
 	}
-	snapshot, err := remote.SnapshotCommit(ctx, localRoot)
+	snapshot, err := remote.SnapshotCommit(ctx, remote.SnapshotOptions{GitRoot: localRoot, Include: links.Include, Rewrite: links.Rewrite})
 	if err != nil {
-		return nil, nil, fmt.Errorf("remote runner %s: %w", t.Name(), err)
+		return JobWorkspace{}, fmt.Errorf("remote runner %s: %w", t.Name(), err)
 	}
-	pushed, err := pusher.push(ctx, localRoot, key.Repo, snapshot)
+	checkouts, err := snapshotLinks(ctx, t.Name(), links.Repos)
 	if err != nil {
-		return nil, nil, err
+		return JobWorkspace{}, err
 	}
-	return t.Workspace(ctx, WorkspaceRequest{Key: key, Job: true, Ref: pushed.ref, Base: pushed.base})
+	planGitPushes(ctx, key.Repo, checkouts)
+	pushed, err := pusher.push(ctx, pushRequest{LocalRoot: localRoot, Repo: key.Repo, Snapshot: snapshot})
+	if err != nil {
+		return JobWorkspace{}, err
+	}
+	linked, err := pushLinks(ctx, pusher, checkouts)
+	if err != nil {
+		return JobWorkspace{}, fmt.Errorf("remote runner %s: %w", t.Name(), err)
+	}
+	r, release, err := t.Workspace(ctx, WorkspaceRequest{Key: key, Job: true, Ref: pushed.ref, Base: pushed.base,
+		Links: linked, Alias: filepath.Base(localRoot)})
+	return JobWorkspace{Runner: r, Release: release, NodeLinks: links.Node}, err
 }
 
-func (t *Remote) serializedJob(ctx context.Context, localRoot string) (runnerapi.Runner, func(context.Context) error, error) {
+func (t *Remote) serializedJob(ctx context.Context, localRoot string, links linkeddeps.Links) (JobWorkspace, error) {
 	select {
 	case t.jobs <- struct{}{}:
 	case <-ctx.Done():
-		return nil, nil, fmt.Errorf("remote runner %s: wait for the job running on it: %w", t.Name(), context.Cause(ctx))
+		return JobWorkspace{}, fmt.Errorf("remote runner %s: wait for the job running on it: %w", t.Name(), context.Cause(ctx))
 	}
 	var once sync.Once
 	release := func(context.Context) error { once.Do(func() { <-t.jobs }); return nil }
 	stable, err := t.Stable(ctx)
 	if err == nil {
-		err = stable.SyncUp(ctx, localRoot, nil)
+		err = stable.syncUp(ctx, localRoot, links, nil)
 	}
 	if err != nil {
-		return nil, nil, errors.Join(err, release(ctx))
+		return JobWorkspace{}, errors.Join(err, release(ctx))
 	}
-	return stable, release, nil
+	return JobWorkspace{Runner: stable, Release: release, NodeLinks: links.Node}, nil
 }
 
 // Workspaces lists the runner's stable workspaces, of repo alone when set.
@@ -179,7 +204,7 @@ func (t *Remote) RemoveWorkspace(ctx context.Context, key WorkspaceKey) error {
 		_, err := workspace(ctx, ssh, t.Name(), "rm", key.Repo, key.Name)
 		return err
 	}
-	script := gitRemoveWorktreeScript(repoPath(t.transport.Root, key.Repo), workspaceDir(t.transport.Root, key))
+	script := gitRemoveWorktreeScript(repoPath(t.transport.Root, key.Repo), workspaceDir(t.transport.Root, key), nil)
 	if _, err := runScript(ctx, t.transport.Exec, script, nil); err != nil {
 		return fmt.Errorf("remote runner %s: remove workspace %s: %w", t.Name(), key, err)
 	}

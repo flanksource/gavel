@@ -154,7 +154,7 @@ var _ = Describe("Serve", func() {
 		Entry("a child that exits without a result", newFakeChild(nil, 2), Job{Protocol: ProtocolVersion, Kind: KindTest, Frameworks: []string{"go"}},
 			2, "gavel test exited 2 without a result"),
 		Entry("a job of another protocol", newFakeChild(nil, 0), Job{Protocol: 2, Kind: KindTest},
-			1, "the job speaks protocol 2 but this runner's gavel speaks protocol 3 — run: gavel remote update <runner>"),
+			1, "the job speaks protocol 2 but this runner's gavel speaks protocol 4 — run: gavel remote update <runner>"),
 		Entry("an environment only an https push carries", newFakeChild(nil, 0), Job{Protocol: ProtocolVersion, Kind: KindTest, EnvNames: []string{"NPM_TOKEN"}},
 			1, "job lists envNames [NPM_TOKEN], which only an https push carries: send the values as env"),
 	)

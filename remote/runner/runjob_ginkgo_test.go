@@ -3,6 +3,7 @@ package runner
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,10 +11,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/flanksource/gavel/linkeddeps"
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/remote/runnerapi"
@@ -45,6 +48,10 @@ type jobRunner struct {
 	synced     string
 	released   int
 	releaseErr error
+	// exec, when set, runs the job in place of job.Serve.
+	exec func(context.Context, runnerapi.ExecRequest) (int, error)
+	// nodeLinks are the node_modules links Job reports for the workspace.
+	nodeLinks []linkeddeps.NodeLink
 }
 
 func (r *jobRunner) Name() string      { return "linux" }
@@ -60,14 +67,17 @@ func (r *jobRunner) Exec(ctx context.Context, req runnerapi.ExecRequest) (int, e
 	if want := []string{r.GavelPath(), RunJobCommand, "--stdio"}; fmt.Sprint(req.Argv) != fmt.Sprint(want) {
 		return 0, fmt.Errorf("want %q, got %q", want, req.Argv)
 	}
+	if r.exec != nil {
+		return r.exec(ctx, req)
+	}
 	return job.Serve(ctx, req.Stdin, job.Options{SourceDir: GinkgoT().TempDir(), GavelPath: r.GavelPath(), Host: "127.0.0.1",
 		Events: req.Stdout, Stderr: req.Stderr, RunCommand: fakeJobChild(r.result)}), nil
 }
 
 // Job syncs local into the runner's one workspace, counting releases.
-func (r *jobRunner) Job(_ context.Context, local string) (runnerapi.Runner, func(context.Context) error, error) {
+func (r *jobRunner) Job(_ context.Context, local string) (JobWorkspace, error) {
 	r.synced = local
-	return r, func(context.Context) error { r.released++; return r.releaseErr }, nil
+	return JobWorkspace{Runner: r, Release: func(context.Context) error { r.released++; return r.releaseErr }, NodeLinks: r.nodeLinks}, nil
 }
 
 // jobResolver resolves its one runner, or refuses to when there is none.
@@ -169,6 +179,76 @@ var _ = Describe("RunJob", func() {
 		_, _, err := RunJob(context.Background(), jobResolver{cfg: verify.RemoteRunner{HTTPS: &verify.HTTPSRunner{URL: "https://user@ci.example/gavel"}}},
 			"hosted", job.Job{Kind: job.KindTest}, RunJobOptions{GitRoot: GinkgoT().TempDir(), Stderr: GinkgoWriter})
 		Expect(err).To(MatchError("runner hosted: HTTPS URL must name a repository and use Git credentials"))
+	})
+
+	Describe("a run with a deadline", func() {
+		runTimeout := 10 * time.Minute
+		// stalled runs the job like an ssh session cut by its context: it reads
+		// the job, sends no result, and fails with the transport's error.
+		stalled := func(sent *job.Job, hang bool) func(context.Context, runnerapi.ExecRequest) (int, error) {
+			return func(ctx context.Context, req runnerapi.ExecRequest) (int, error) {
+				if err := json.NewDecoder(req.Stdin).Decode(sent); err != nil {
+					return 0, err
+				}
+				if hang {
+					<-ctx.Done()
+				}
+				return 0, errors.New("wait: remote command exited without exit status or exit signal")
+			}
+		}
+		run := func(ctx context.Context, exec func(context.Context, runnerapi.ExecRequest) (int, error)) error {
+			_, _, err := RunJob(ctx, jobResolver{cfg: verify.RemoteRunner{Docker: &verify.DockerRunner{Image: "golang"}}, runner: &jobRunner{exec: exec}},
+				"linux", job.Job{Kind: job.KindTest, Frameworks: []string{"go"}, Timeout: runTimeout.String()},
+				RunJobOptions{GitRoot: "/work/app", Stderr: GinkgoWriter})
+			return err
+		}
+
+		It("gives the job the run's remaining time less the result grace, so the runner times out first and still reports", func() {
+			ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
+			defer cancel()
+			var sent job.Job
+			Expect(run(ctx, stalled(&sent, false))).To(HaveOccurred(), "the stalled runner sends no result")
+			timeout, err := time.ParseDuration(sent.Timeout)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(timeout).To(BeNumerically("~", runTimeout-JobResultGrace, 5*time.Second))
+		})
+
+		It("keeps the job's own timeout when the run's deadline leaves less than the result grace", func() {
+			ctx, cancel := context.WithTimeout(context.Background(), JobResultGrace/2)
+			defer cancel()
+			var sent job.Job
+			Expect(run(ctx, stalled(&sent, false))).To(HaveOccurred())
+			Expect(sent.Timeout).To(Equal(runTimeout.String()))
+		})
+
+		It("names a local deadline that passes before the job's result a timeout, not the transport's error", func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancel()
+			var sent job.Job
+			err := run(ctx, stalled(&sent, true))
+			Expect(err).To(MatchError("runner linux: timed out waiting for the job's result (job timeout 10m0s): context deadline exceeded"))
+			Expect(errors.Is(err, context.DeadlineExceeded)).To(BeTrue())
+		})
+
+		It("names a stopped run as stopped", func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			time.AfterFunc(50*time.Millisecond, cancel)
+			var sent job.Job
+			err := run(ctx, stalled(&sent, true))
+			Expect(err).To(MatchError("runner linux: stopped before the job sent its result: context canceled"))
+		})
+	})
+
+	It("sends the workspace's node_modules links with the job", func() {
+		links := []linkeddeps.NodeLink{{Dir: "ui", Package: "@acme/kit", Target: "../kit/packages/ui"}}
+		var sent job.Job
+		r := &jobRunner{nodeLinks: links, exec: func(_ context.Context, req runnerapi.ExecRequest) (int, error) {
+			return 0, json.NewDecoder(req.Stdin).Decode(&sent)
+		}}
+		_, _, err := RunJob(context.Background(), jobResolver{cfg: verify.RemoteRunner{Docker: &verify.DockerRunner{Image: "golang"}}, runner: r},
+			"linux", job.Job{Kind: job.KindTest, Frameworks: []string{"go"}}, RunJobOptions{GitRoot: "/work/app", Stderr: GinkgoWriter})
+		Expect(err).To(HaveOccurred(), "the stub reads the job and sends no result")
+		Expect(sent.NodeLinks).To(Equal(links))
 	})
 
 	It("refuses an invalid job before syncing", func() {
