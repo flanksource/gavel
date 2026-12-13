@@ -293,6 +293,22 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		srv.SetPRRemote(func(ctx context.Context, pr github.PRListItem) (*git.Repository, error) {
 			return forge.PullRequestRemote(ctx, db, scope, pr.URL, git.ClientOptions{Defensive: true})
 		})
+		syncer := ui.NewDetailSyncer(srv, srv.DetailCache(), ghOpts)
+		syncer.SetSources(func(ctx context.Context) ([]ui.PRDetailSource, error) {
+			groups, err := orgGitHubGroups(ctx, account, db, scope.OrgID)
+			if err != nil {
+				return nil, err
+			}
+			sources := make([]ui.PRDetailSource, 0, len(groups))
+			for _, group := range groups {
+				options := group.Options()
+				options.Cache = cache.ForOrg(scope.OrgID)
+				sources = append(sources, ui.PRDetailSource{Repos: group.Repos, Options: options})
+			}
+			return sources, nil
+		})
+		srv.SetDetailSyncer(syncer)
+		syncer.Start(ctx)
 		poller := ui.NewPoller(srv, orgPRSearch(srv, account, cache, db, scope.OrgID), interval)
 		orgWork.Go(func() { poller.Run(ctx) })
 		changed := make(chan struct{}, 1)
@@ -472,6 +488,26 @@ func syncReposEvery(ctx context.Context, sync func(context.Context) error, srv *
 // connectionPRsTimeout bounds one listing of an org's pull requests from its git connections.
 const connectionPRsTimeout = 2 * time.Minute
 
+func orgGitHubGroups(ctx context.Context, account hostedGitHub, db *gorm.DB, org uuid.UUID) ([]github.RepoGroup, error) {
+	var groups []github.RepoGroup
+	if account != nil {
+		var err error
+		if groups, err = account.SearchGroups(ctx, org); err != nil {
+			return nil, err
+		}
+	}
+	connectionGroups, err := forge.GitHubConnectionRepos(ctx, db, tenant.Scope{OrgID: org})
+	if err != nil {
+		return nil, fmt.Errorf("list the GitHub repositories of the organization's git connections: %w", err)
+	}
+	for _, group := range connectionGroups {
+		token := group.Token
+		groups = append(groups, github.RepoGroup{Name: fmt.Sprintf("git connection %q", group.Connection), Repos: group.Repos,
+			Token: func() (string, error) { return token, nil }})
+	}
+	return groups, nil
+}
+
 // orgPRSearch is an org's PR poller search: each group of its GitHub repositories, searched with
 // that group's token, then the open pull requests of the repositories its git connections bring,
 // each listed through its connection with public addresses only. The GitHub repositories only a
@@ -482,21 +518,9 @@ func orgPRSearch(srv *ui.Server, account hostedGitHub, cache *ghcache.Store, db 
 	return func(since time.Time) (github.PRSearchResults, *github.RateLimit, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), connectionPRsTimeout)
 		defer cancel()
-		var groups []github.RepoGroup
-		if account != nil {
-			var err error
-			if groups, err = account.SearchGroups(ctx, org); err != nil {
-				return nil, nil, err
-			}
-		}
-		connectionGroups, err := forge.GitHubConnectionRepos(ctx, db, tenant.Scope{OrgID: org})
+		groups, err := orgGitHubGroups(ctx, account, db, org)
 		if err != nil {
-			return nil, nil, fmt.Errorf("list the GitHub repositories of the organization's git connections: %w", err)
-		}
-		for _, group := range connectionGroups {
-			token := group.Token
-			groups = append(groups, github.RepoGroup{Name: fmt.Sprintf("git connection %q", group.Connection), Repos: group.Repos,
-				Token: func() (string, error) { return token, nil }})
+			return nil, nil, err
 		}
 		all, rateLimit, err := searchGitHubPRs(srv, groups, cache, org, since)
 		if err != nil {
@@ -530,7 +554,8 @@ func searchGitHubPRs(srv *ui.Server, groups []github.RepoGroup, cache *ghcache.S
 	var rateLimit *github.RateLimit
 	for _, group := range groups {
 		search.Repos = group.Repos
-		opts := github.Options{TokenSource: group.Token, Cache: cache.ForOrg(org)}
+		opts := group.Options()
+		opts.Cache = cache.ForOrg(org)
 		results, rl, err := github.SearchPRs(opts, search)
 		if err != nil {
 			return all, rl, fmt.Errorf("search the pull requests of %s: %w", group.Name, err)

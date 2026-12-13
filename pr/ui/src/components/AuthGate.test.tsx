@@ -1,12 +1,13 @@
-import { render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ReactNode } from 'react';
+import { act, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useEffect, type ReactNode } from 'react';
+import { useEventSourceFactory } from '@flanksource/clicky-ui/hooks';
 import { AuthGate } from './AuthGate';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 
 // Clerk's components are stand-ins: these tests cover which one AuthGate shows
 // for each sign-in state, not Clerk's own behaviour.
-const clerk = vi.hoisted(() => ({ signedIn: false, organization: null as null | { id: string }, user: { id: 'user-a' } }));
+const clerk = vi.hoisted(() => ({ signedIn: false, organization: null as null | { id: string }, user: { id: 'user-a' }, role: 'org:member' }));
 vi.mock('@clerk/react', () => ({
   Show: ({ when, fallback, children }: { when: string; fallback?: ReactNode; children: ReactNode }) =>
     (when === 'signed-in') === clerk.signedIn ? <>{children}</> : <>{fallback}</>,
@@ -14,7 +15,7 @@ vi.mock('@clerk/react', () => ({
   OrganizationList: (props: { hidePersonal?: boolean; afterSelectOrganizationUrl?: string }) => (
     <div data-testid="organization-list" data-hide-personal={String(props.hidePersonal)} data-after={props.afterSelectOrganizationUrl} />
   ),
-  useOrganization: () => ({ organization: clerk.organization, isLoaded: true }),
+  useOrganization: () => ({ organization: clerk.organization, membership: { role: clerk.role }, isLoaded: true }),
   useUser: () => ({ user: clerk.user }),
 }));
 
@@ -22,7 +23,10 @@ describe('AuthGate', () => {
   beforeEach(() => {
     clerk.signedIn = false;
     clerk.organization = null;
+    clerk.role = 'org:member';
   });
+
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
   it('asks a signed-out visitor to sign in', () => {
     render(<QueryClientProvider client={new QueryClient()}><AuthGate><div>dashboard</div></AuthGate></QueryClientProvider>);
@@ -65,5 +69,42 @@ describe('AuthGate', () => {
     expect(clients.at(-1)).not.toBe(first);
     expect(first.getQueryData(['private'])).toBeUndefined();
     expect(screen.getByText('empty')).toBeTruthy();
+  });
+
+  it('replaces the account cache and event hub when the active role changes', () => {
+    vi.useFakeTimers();
+    clerk.signedIn = true;
+    clerk.organization = { id: 'org_a' };
+    clerk.role = 'org:admin';
+    const clients: QueryClient[] = [];
+    const connections: FakeNativeSource[] = [];
+    class FakeNativeSource extends EventTarget {
+      readonly close = vi.fn();
+      constructor() { super(); connections.push(this); }
+    }
+    vi.stubGlobal('EventSource', FakeNativeSource);
+    function Probe() {
+      const client = useQueryClient();
+      const factory = useEventSourceFactory();
+      clients.push(client);
+      useEffect(() => {
+        const stream = factory('/api/sessions/changes');
+        return () => stream.close();
+      }, [factory]);
+      return null;
+    }
+    const root = new QueryClient();
+    const view = render(<QueryClientProvider client={root}><AuthGate><Probe /></AuthGate></QueryClientProvider>);
+    const first = clients.at(-1)!;
+    first.setQueryData(['private'], 'admin-only');
+    clerk.role = 'org:member';
+    view.rerender(<QueryClientProvider client={root}><AuthGate><Probe /></AuthGate></QueryClientProvider>);
+
+    expect(clients.at(-1)).not.toBe(first);
+    expect(first.getQueryData(['private'])).toBeUndefined();
+    expect(connections).toHaveLength(2);
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(connections[0].close).toHaveBeenCalledTimes(1);
+    expect(connections[1].close).not.toHaveBeenCalled();
   });
 });

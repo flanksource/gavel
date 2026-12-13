@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"sync"
 	"time"
@@ -239,4 +240,22 @@ func (m *Members) read(ctx context.Context, clerkUserID string) (member, error) 
 	m.synced[user.ID] = time.Now()
 	m.mu.Unlock()
 	return member{id: user.ID, githubLogin: profile.GitHubLogin, platformAdmin: profile.PlatformAdmin}, nil
+}
+
+// CheckMembership checks the persisted grant without writing the original token's role back.
+func (m *Members) CheckMembership(ctx context.Context, scope tenant.Scope) error {
+	if scope.UserID == nil {
+		return fs.ErrPermission
+	}
+	var active bool
+	if err := m.db.WithContext(ctx).Raw(
+		"SELECT EXISTS (SELECT 1 FROM org_memberships WHERE org_id = ? AND user_id = ? AND role = ?)",
+		scope.OrgID, *scope.UserID, scope.Role,
+	).Scan(&active).Error; err != nil {
+		return fmt.Errorf("recheck dashboard membership: %w", err)
+	}
+	if !active {
+		return fs.ErrPermission
+	}
+	return nil
 }

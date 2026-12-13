@@ -5,8 +5,11 @@ package ui
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 
+	"github.com/flanksource/gavel/tenant"
+	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -41,6 +44,7 @@ var _ = Describe("hosted mode routes", func() {
 			{http.MethodGet, "/api/activity/cache"},
 			{http.MethodPost, "/api/captain/sessions/abc/message"},
 			{http.MethodGet, "/api/sessions"},
+			{http.MethodGet, "/api/sessions/changes"},
 			{http.MethodPost, "/api/todos/session/focus"},
 			{http.MethodGet, "/api/git/metrics"},
 			{http.MethodGet, "/api/projects/git-summary"},
@@ -117,8 +121,21 @@ var _ = Describe("hosted mode routes", func() {
 		}
 	})
 
+	It("denies a hosted event stream without a user identity", func() {
+		resp := doRequest(newRequest(http.MethodGet, hostedTestServer()+"/api/events", browserStreamHeader(), nil))
+		Expect(resp.StatusCode).To(Equal(http.StatusForbidden))
+	})
+
 	It("closes a hub subscription to a route it doesn't list with the 404", func() {
-		events := openDashboardEvents(hostedTestServer())
+		user := uuid.New()
+		scope := tenant.Scope{OrgID: uuid.New(), UserID: &user, Role: "org:member"}
+		srv := &Server{hosted: true, org: scope.OrgID}
+		handler := srv.Handler()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handler.ServeHTTP(w, r.WithContext(tenant.WithScope(r.Context(), scope)))
+		}))
+		DeferCleanup(server.Close)
+		events := openDashboardEvents(server.URL)
 		Expect(events.subscribe("activity", "/api/activity/stream").StatusCode).To(Equal(http.StatusNoContent))
 		frame := events.nextDataFrame()
 		Expect(frame.Event).To(Equal("activity/__closed"))

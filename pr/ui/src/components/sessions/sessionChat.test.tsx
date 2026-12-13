@@ -206,7 +206,7 @@ describe('useSessionMessageComposer', () => {
     expect(result.current).toMatchObject({ status: 'idle', capabilities: { resume: true, followUp: false } });
   });
 
-  it('polls the sessions list while following a run it started', async () => {
+  it('leaves list refreshes to the change stream while following a run it started', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     routeFetch({ message: () => jsonResponse(RUN_RESPONSE) });
     const { result } = renderHook(() => useSessionMessageComposer(session()), { wrapper });
@@ -216,7 +216,7 @@ describe('useSessionMessageComposer', () => {
 
     await act(async () => { await vi.advanceTimersByTimeAsync(3_100); });
 
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.agentSessions() });
+    expect(invalidate).not.toHaveBeenCalled();
   });
 
   describe('when the resumed run never appears live', () => {

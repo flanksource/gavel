@@ -1,25 +1,69 @@
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCacheChanges, useChangeSnapshotRetry } from '@flanksource/clicky-ui/hooks';
+import { changeRecordID } from '../../cacheListings';
+import { openEventStream } from '../../eventHub';
 import { fetchJSON, queryKeys } from '../../query';
 import type { AgentSessionsResponse } from '../../types';
 
-// Git state in the rows is read from the database and refreshed by the git
-// stream (useGitStream invalidates this key); the poll only picks up session
-// activity — new sessions, asks, approvals — which has no stream yet.
-const SESSIONS_REFETCH_MS = 15_000;
+interface SessionsSnapshot {
+  cursor: string | null;
+  data: AgentSessionsResponse;
+}
 
 export function useAgentSessions({ enabled }: { enabled: boolean }) {
-  return useQuery<AgentSessionsResponse>({
-    queryKey: queryKeys.agentSessions(),
-    queryFn: async ({ signal }) => parseAgentSessions(await fetchJSON<unknown>({
-      url: '/api/sessions',
-      signal,
-      context: 'Load agent sessions',
-    })),
+  const client = useQueryClient();
+  const queryKey = queryKeys.agentSessions();
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [resetAt, setResetAt] = useState<number | null>(null);
+  const result = useQuery({
+    queryKey,
+    queryFn: async ({ signal }): Promise<SessionsSnapshot> => {
+      let snapshotCursor: string | null = null;
+      const body = await fetchJSON<unknown>({
+        url: '/api/sessions',
+        signal,
+        context: 'Load agent sessions',
+        onResponse: response => { snapshotCursor = response.headers.get('X-Change-Cursor'); },
+      });
+      return { data: parseAgentSessions(body), cursor: snapshotCursor };
+    },
     enabled,
     retry: false,
-    staleTime: SESSIONS_REFETCH_MS,
-    refetchInterval: SESSIONS_REFETCH_MS,
+    staleTime: Infinity,
   });
+  const readCursor = result.data?.cursor;
+  const version = result.dataUpdatedAt;
+  useChangeSnapshotRetry(enabled && resetAt !== null && cursor === null, result);
+  useEffect(() => {
+    if (enabled && cursor === null && typeof readCursor === 'string' && version !== resetAt) setCursor(readCursor);
+  }, [cursor, enabled, readCursor, resetAt, version]);
+
+  useCacheChanges({
+    url: '/api/sessions/changes',
+    cursor: enabled ? cursor : null,
+    createEventSource: openEventStream,
+    onChange: change => {
+      if (change?.kind === 'removed') {
+        void client.cancelQueries({ queryKey }, { revert: false });
+        client.setQueryData<SessionsSnapshot>(queryKey, current => current && {
+          ...current,
+          data: { ...current.data, sessions: current.data.sessions.filter(session => changeRecordID(change.key) !== session.id) },
+        });
+      }
+      void client.invalidateQueries({ queryKey });
+    },
+    onReset: ({ reason }) => {
+      setResetAt(version);
+      setCursor(null);
+      if (reason === 'permissions' || reason === 'visibility') {
+        void client.resetQueries({ queryKey });
+      } else {
+        void client.invalidateQueries({ queryKey });
+      }
+    },
+  });
+  return { ...result, data: result.data?.data };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

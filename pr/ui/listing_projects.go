@@ -18,9 +18,10 @@ import (
 // of the Server's tracked PRs.
 func openProjectListing(ctx context.Context, store *listcache.Store, l *Listings) (*listcache.Listing[ProjectRow], error) {
 	return listcache.Open(ctx, store, listcache.Spec[ProjectRow]{
-		Name: "projects",
-		ID:   projectRowID,
-		Org:  func(row ProjectRow) uuid.UUID { return row.Org },
+		Name:    "projects",
+		Prewarm: collection.Prewarm{All: true},
+		ID:      projectRowID,
+		Org:     func(row ProjectRow) uuid.UUID { return row.Org },
 		Source: func(ctx context.Context, org uuid.UUID, name string) (ProjectRow, error) {
 			s, err := l.server(org)
 			if err != nil {
@@ -52,11 +53,28 @@ func (s *Server) projectView(ctx context.Context) (func(ProjectRow) ProjectRow, 
 	if err != nil {
 		return nil, err
 	}
+	var counts map[string]*todoCounts
+	if s.hosted {
+		if tenant.FromContext(ctx).UserID == nil {
+			return nil, errors.New("project listing: hosted counts require a user")
+		}
+		projects, err := s.catalogProjectCounts(ctx, hidden)
+		if err != nil {
+			return nil, err
+		}
+		counts = make(map[string]*todoCounts, len(projects))
+		for _, p := range projects {
+			counts[p.Name] = p.TodoCounts
+		}
+	}
 	s.mu.RLock()
 	homepages := repoHomepages(s.prs)
 	s.mu.RUnlock()
 	return func(row ProjectRow) ProjectRow {
 		row.Hidden = hidden.has(row.Dir)
+		if counts != nil {
+			row.TodoCounts = counts[row.Name]
+		}
 		if row.Hidden {
 			row.TodoCounts = nil
 		}
@@ -93,9 +111,12 @@ func (s *Server) projectRows(ctx context.Context, keep func(projectInfo) bool) (
 	if err != nil {
 		return nil, err
 	}
-	counted, err := s.withCatalogCounts(s.systemContext(ctx), slices.DeleteFunc(catalog, func(p projectInfo) bool { return !keep(p) }), workspaceSet{})
-	if err != nil {
-		return nil, err
+	counted := slices.DeleteFunc(catalog, func(p projectInfo) bool { return !keep(p) })
+	if !s.hosted {
+		counted, err = s.withCatalogCounts(s.systemContext(ctx), counted, workspaceSet{})
+		if err != nil {
+			return nil, err
+		}
 	}
 	rows := make([]ProjectRow, 0, len(counted))
 	for _, project := range counted {

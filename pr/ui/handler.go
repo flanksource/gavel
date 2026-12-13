@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/monitor"
+	sessioncache "github.com/flanksource/captain/pkg/session/cache"
 	"github.com/flanksource/clicky/metrics"
 	"github.com/flanksource/clicky/sse"
 	"github.com/flanksource/commons-db/git"
@@ -155,7 +156,8 @@ type Server struct {
 	gitChanges    sse.Notifier
 	launchService *launch.Service
 	// listings are the cached listings served at cacheDataPrefix; nil serves none.
-	listings *Listings
+	listings     *Listings
+	sessionCache *sessioncache.Service
 
 	// hosted restricts Handler to the hosted route allowlist (see hosted.go).
 	hosted bool
@@ -697,7 +699,7 @@ func (s *Server) renderDashboard(w http.ResponseWriter) {
 }
 
 func (s *Server) handleExport(w http.ResponseWriter, r *http.Request, req routeRequest) {
-	report, err := s.buildExportReport(req)
+	report, err := s.buildExportReport(r.Context(), req)
 	if err != nil {
 		if err == errRouteNodeNotFound {
 			http.NotFound(w, r)
@@ -1223,20 +1225,11 @@ func (s *Server) handleRepoFavicon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	store := s.cacheStore()
-	data, mime, hit, err := store.GetFavicon(homepage)
+	data, mime, err := s.cacheStore().FetchFavicon(r.Context(), homepage, cache.FaviconOptions{})
 	if err != nil {
-		logger.Warnf("favicon cache read %s: %v", homepage, err)
-	}
-	if !hit {
-		// No AllowLocal: a repo homepage is attacker-influenced, so this fetch
-		// keeps the full public-address guard.
-		data, mime, err = store.FetchFavicon(r.Context(), homepage, cache.FaviconOptions{})
-		if err != nil {
-			logger.Debugf("favicon fetch %s: %v", homepage, err)
-			http.Error(w, "favicon unavailable", http.StatusNotFound)
-			return
-		}
+		logger.Debugf("favicon fetch %s: %v", homepage, err)
+		http.Error(w, "favicon unavailable", http.StatusNotFound)
+		return
 	}
 	if len(data) == 0 {
 		// Negative cache hit — site has no usable favicon.
@@ -1278,7 +1271,7 @@ func (s *Server) handleJobLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jobID, err := strconv.ParseInt(jobIDStr, 10, 64)
-	if err != nil {
+	if err != nil || jobID <= 0 {
 		http.Error(w, `{"error":"invalid jobId"}`, http.StatusBadRequest)
 		return
 	}
@@ -1289,7 +1282,11 @@ func (s *Server) handleJobLogs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	opts := s.ghOpts
+	opts, err := s.prDetailOptions(r.Context(), repo)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, fmt.Errorf("pull request repository not found"))
+		return
+	}
 	opts.Repo = repo
 
 	runIDStr := r.URL.Query().Get("runId")
@@ -1298,7 +1295,7 @@ func (s *Server) handleJobLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	runID, err := strconv.ParseInt(runIDStr, 10, 64)
-	if err != nil {
+	if err != nil || runID <= 0 {
 		http.Error(w, `{"error":"invalid runId"}`, http.StatusBadRequest)
 		return
 	}
@@ -1307,15 +1304,14 @@ func (s *Server) handleJobLogs(w http.ResponseWriter, r *http.Request) {
 	resp := jobLogsResponse{JobID: jobID}
 
 	// The exact job, with its step names: a re-run replaces the jobs the run lists.
-	run, err := github.FetchRunJobs(opts, runID, github.RunLogOptions{JobID: jobID})
+	job, err := github.FetchJob(opts, runID, jobID)
 	if err != nil {
-		logger.Warnf("failed to fetch run %d: %v", runID, err)
+		logger.Warnf("failed to fetch job %d: %v", jobID, err)
 		resp.Error = err.Error()
 		json.NewEncoder(w).Encode(resp) //nolint:errcheck
 		return
 	}
 
-	job := &run.Jobs[0]
 	if err := github.FetchJobLogs(opts, job, tail); err != nil {
 		logger.Warnf("failed to fetch logs for job %d: %v", jobID, err)
 		resp.Error = err.Error()

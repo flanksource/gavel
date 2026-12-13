@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/flanksource/clicky/cache/collection"
@@ -51,23 +52,36 @@ func openTodoListing(ctx context.Context, store *listcache.Store, l *Listings) (
 				return row
 			}, nil
 		},
-		// The cache holds every todo of the organization; a member reads the public
-		// ones and their own, as the todo queries do.
-		Match: func(ctx context.Context) (func(TodoRow) bool, error) {
-			sees := native.Sees(ctx)
-			return func(row TodoRow) bool { return sees(row.Visibility, row.CreatedBy) }, nil
+		PrivateOwner: func(row TodoRow) string {
+			if native.Visibility(row.Visibility) == native.VisibilityPublic {
+				return ""
+			}
+			if row.CreatedBy == "" {
+				return "unowned"
+			}
+			return row.CreatedBy
 		},
 		// L0 holds the todos updated, or read, within todoWindow: the list's
 		// default filter. Older todos are read from the database on request.
 		Window: &listcache.Window[TodoRow]{
 			Updated: func(row TodoRow) time.Time { return row.UpdatedAt },
 			Since:   todoWindow,
-			Changed: func(ctx context.Context, org uuid.UUID, since time.Time) ([]TodoRow, error) {
-				s, err := l.server(org)
+			Changed: func(ctx context.Context, req listcache.WindowRequest) ([]TodoRow, error) {
+				s, err := l.server(req.Org)
 				if err != nil {
 					return nil, err
 				}
-				return s.recentTodoRows(ctx, since)
+				filters := todos.DiscoveryFilters{UpdatedSince: req.Since}
+				if req.Org != tenant.LocalOrgID {
+					filters.Visibility = string(native.VisibilityPublic)
+					if req.PrivateOwner != "" {
+						if req.PrivateOwner == "unowned" {
+							return nil, nil
+						}
+						filters.Visibility, filters.CreatedBy = string(native.VisibilityPrivate), req.PrivateOwner
+					}
+				}
+				return s.recentTodoRows(ctx, filters)
 			},
 		},
 	})
@@ -76,10 +90,8 @@ func openTodoListing(ctx context.Context, store *listcache.Store, l *Listings) (
 // todoWindow is how far back the todos L0 holds reach.
 const todoWindow = 7 * 24 * time.Hour
 
-// recentTodoRows are the organization's todos updated at or after since; a zero
-// since reads every todo.
-func (s *Server) recentTodoRows(ctx context.Context, since time.Time) ([]TodoRow, error) {
-	resp, err := s.orgTodoList(s.systemContext(ctx), todos.DiscoveryFilters{UpdatedSince: since}, nil)
+func (s *Server) recentTodoRows(ctx context.Context, filters todos.DiscoveryFilters) ([]TodoRow, error) {
+	resp, err := s.orgTodoList(s.systemContext(ctx), filters, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +211,7 @@ func (s *Server) syncTodoListing(ctx context.Context, workspaceIDs ...uuid.UUID)
 		return nil
 	}
 	if len(workspaceIDs) == 0 {
-		rows, err := s.recentTodoRows(ctx, time.Now().Add(-todoWindow))
+		rows, err := s.recentTodoRows(ctx, todos.DiscoveryFilters{UpdatedSince: time.Now().Add(-todoWindow)})
 		if err != nil {
 			return err
 		}
@@ -208,6 +220,7 @@ func (s *Server) syncTodoListing(ctx context.Context, workspaceIDs ...uuid.UUID)
 		}
 		return s.listings.Todos.WarmOrg(ctx, s.orgID())
 	}
+	scopes := map[string]bool{}
 	var errs []error
 	for _, id := range workspaceIDs {
 		rows, err := s.workspaceTodoRows(ctx, id)
@@ -219,10 +232,20 @@ func (s *Server) syncTodoListing(ctx context.Context, workspaceIDs ...uuid.UUID)
 		floor := time.Now().Add(-todoWindow)
 		rows = slices.DeleteFunc(rows, func(row TodoRow) bool { return row.UpdatedAt.Before(floor) })
 		workspace := id.String()
-		errs = append(errs, syncListing(ctx, listingSync[TodoRow]{
+		if err := syncListing(ctx, listingSync[TodoRow]{
 			Listing: s.listings.Todos, Org: s.orgID(), ID: todoRowID, Rows: rows,
 			Held: func(row TodoRow) bool { return row.WorkspaceID == workspace },
-		}))
+		}); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, row := range rows {
+			scopes[s.listings.Todos.KeyOf(row).Scope] = true
+		}
+	}
+	// A workspace event can introduce a creator's first private partition.
+	for scope := range scopes {
+		errs = append(errs, s.listings.Todos.Prewarm(ctx, scope))
 	}
 	return errors.Join(errs...)
 }
@@ -250,16 +273,36 @@ func syncListing[T any](ctx context.Context, sync listingSync[T]) error {
 	}
 	batch := map[string]T{}
 	for _, row := range sync.Rows {
+		key := sync.Listing.KeyOf(row)
+		if key.Scope != sync.Org.String() && !strings.HasPrefix(key.Scope, sync.Org.String()+"/user/") {
+			return fmt.Errorf("listing %s: row %s outside organization %s", sync.Listing.Name, key.ID, sync.Org)
+		}
 		batch[sync.ID(row)] = row
 	}
 	keys := make([]collection.Key, 0, len(batch)+len(held))
-	for id := range batch {
-		keys = append(keys, listcache.Key(sync.Org, id))
-	}
+	now := time.Now()
+	moved := make(map[string]bool)
 	for _, row := range held {
-		if _, current := batch[sync.ID(row)]; !current {
-			keys = append(keys, listcache.Key(sync.Org, sync.ID(row)))
+		old := sync.Listing.KeyOf(row)
+		next, current := batch[old.ID]
+		if !current {
+			if sync.Listing.Covers(row, now) {
+				keys = append(keys, old)
+			}
+		} else if old != sync.Listing.KeyOf(next) {
+			if err := sync.Listing.Move(ctx, old, next); err != nil {
+				return err
+			}
+			moved[old.ID] = true
 		}
+	}
+	for id, row := range batch {
+		if !moved[id] {
+			keys = append(keys, sync.Listing.KeyOf(row))
+		}
+	}
+	if len(keys) == 0 {
+		return nil
 	}
 	return sync.Listing.Refresh(context.WithValue(ctx, prefetchKey[T]{}, batch), keys...)
 }

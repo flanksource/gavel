@@ -10,6 +10,7 @@ require (
 	cloud.google.com/go/storage v1.62.3
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/alecthomas/chroma/v2 v2.23.1
+	github.com/alicebob/miniredis/v2 v2.38.0
 	github.com/anmitsu/go-shlex v0.0.0-20200514113438-38f4b401e2be
 	github.com/aws/smithy-go v1.27.3
 	github.com/bluekeyes/go-gitdiff v0.8.1
@@ -21,7 +22,7 @@ require (
 	github.com/dustin/go-humanize v1.0.1
 	github.com/eko/gocache/lib/v4 v4.2.3
 	github.com/flanksource/captain v0.0.113
-	github.com/flanksource/clicky v1.21.110
+	github.com/flanksource/clicky v1.21.115-0.20261213173159-c13e88b56003
 	github.com/flanksource/clicky/aichat v1.21.109
 	github.com/flanksource/clicky/valkey v1.21.101
 	github.com/flanksource/commons v1.66.0
@@ -397,6 +398,7 @@ require (
 	github.com/xuri/efp v0.0.3-0.20260924042702-217b81952dec // indirect
 	github.com/xuri/nfp v0.0.2-0.20250530014748-2ddeb826f9a9 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
+	github.com/yuin/gopher-lua v1.1.1 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
 	github.com/zalando/go-keyring v0.2.8 // indirect
 	github.com/zclconf/go-cty-yaml v1.2.0 // indirect

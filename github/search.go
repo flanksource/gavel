@@ -2,7 +2,7 @@ package github
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strconv"
@@ -12,18 +12,20 @@ import (
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/commons/logger"
-	"github.com/flanksource/gavel/github/activity"
+	"github.com/flanksource/gavel/github/resource"
 	"github.com/flanksource/gavel/pr/model"
 )
 
-const prSearchQuery = `query($query: String!, $first: Int!) {
-  search(query: $query, type: ISSUE, first: $first) {
+const prSearchQuery = `query($query: String!, $first: Int!, $after: String) {
+  search(query: $query, type: ISSUE, first: $first, after: $after) {
+    pageInfo { hasNextPage endCursor }
     issueCount
     nodes {
       ... on PullRequest {
         number
         title
         author { login avatarUrl __typename }
+        headRefOid
         headRefName
         baseRefName
         state
@@ -31,6 +33,7 @@ const prSearchQuery = `query($query: String!, $first: Int!) {
         reviewDecision
         mergeable
         url
+        createdAt
         updatedAt
         repository {
           nameWithOwner
@@ -43,14 +46,16 @@ const prSearchQuery = `query($query: String!, $first: Int!) {
   }
 }`
 
-const prSearchQueryWithStatus = `query($query: String!, $first: Int!) {
-  search(query: $query, type: ISSUE, first: $first) {
+const prSearchQueryWithStatus = `query($query: String!, $first: Int!, $after: String) {
+  search(query: $query, type: ISSUE, first: $first, after: $after) {
+    pageInfo { hasNextPage endCursor }
     issueCount
     nodes {
       ... on PullRequest {
         number
         title
         author { login avatarUrl __typename }
+        headRefOid
         headRefName
         baseRefName
         state
@@ -58,6 +63,7 @@ const prSearchQueryWithStatus = `query($query: String!, $first: Int!) {
         reviewDecision
         mergeable
         url
+        createdAt
         updatedAt
         repository {
           nameWithOwner
@@ -163,6 +169,7 @@ type PRSearchOptions struct {
 	Org         string
 	Repos       []string // explicit list of owner/repo to search
 	Limit       int
+	Paginate    bool     // follow every page of a dashboard discovery query
 	Status      bool     // include GitHub Actions check status counts
 	Verbose     bool     // with --status, enrich failed checks with failing step names
 	FetchLogs   bool     // with --status -v, also fetch failing job log tails (extra API quota)
@@ -206,11 +213,13 @@ type searchData struct {
 }
 
 type searchResult struct {
-	IssueCount int            `json:"issueCount"`
-	Nodes      []searchPRNode `json:"nodes"`
+	PageInfo   graphQLPageInfo `json:"pageInfo"`
+	IssueCount int             `json:"issueCount"`
+	Nodes      []searchPRNode  `json:"nodes"`
 }
 
 type searchPRNode struct {
+	HeadSHA        string        `json:"headRefOid"`
 	Number         int           `json:"number"`
 	Title          string        `json:"title"`
 	Author         graphQLAuthor `json:"author"`
@@ -221,6 +230,7 @@ type searchPRNode struct {
 	ReviewDecision string        `json:"reviewDecision"`
 	Mergeable      string        `json:"mergeable"`
 	URL            string        `json:"url"`
+	CreatedAt      time.Time     `json:"createdAt"`
 	UpdatedAt      time.Time     `json:"updatedAt"`
 	Repository     struct {
 		NameWithOwner string `json:"nameWithOwner"`
@@ -238,6 +248,7 @@ type searchPRNode struct {
 type PRListItem struct {
 	// Provider is the PR's host, a todos/types PRProvider; empty is GitHub, which search finds.
 	Provider        string `json:"provider,omitempty"`
+	HeadSHA         string `json:"headSha,omitempty"`
 	Number          int    `json:"number"`
 	Title           string `json:"title"`
 	Author          string `json:"author"`
@@ -254,6 +265,7 @@ type PRListItem struct {
 	ReviewDecision    string    `json:"reviewDecision,omitempty"`
 	Mergeable         string    `json:"mergeable,omitempty"`
 	URL               string    `json:"url"`
+	CreatedAt         time.Time `json:"createdAt,omitzero"`
 	UpdatedAt         time.Time `json:"updatedAt"`
 	// AuthorIsApp is true when the author is a GitHub App bot (GraphQL
 	// __typename "Bot"), whose login lacks the "[bot]" suffix that the search
@@ -291,7 +303,7 @@ func buildSearchQueryBase(searchOpts PRSearchOptions) []string {
 		parts = append(parts, "is:open")
 	}
 
-	if !searchOpts.Since.IsZero() {
+	if !searchOpts.Paginate && !searchOpts.Since.IsZero() {
 		parts = append(parts, fmt.Sprintf("updated:>%s", searchOpts.Since.Format("2006-01-02")))
 	}
 
@@ -339,6 +351,9 @@ func buildSearchQueryForRepos(repos []string, searchOpts PRSearchOptions) string
 }
 
 func SearchPRs(opts Options, searchOpts PRSearchOptions) (PRSearchResults, *RateLimit, error) {
+	if err := opts.context().Err(); err != nil {
+		return nil, nil, err
+	}
 	if searchOpts.All && len(searchOpts.Repos) == 0 {
 		opts.owner = searchOpts.Org
 	}
@@ -347,29 +362,61 @@ func SearchPRs(opts Options, searchOpts PRSearchOptions) (PRSearchResults, *Rate
 		return nil, nil, err
 	}
 
-	if len(searchOpts.Repos) > 0 {
-		return searchMultipleRepos(token, searchOpts)
+	multi := len(searchOpts.Repos) > 0
+	var query string
+	if multi {
+		query = buildSearchQueryForRepos(searchOpts.Repos, searchOpts)
+	} else {
+		queryOptions := opts
+		queryOptions.Token, queryOptions.TokenSource = token, nil
+		query, err = buildSearchQuery(queryOptions, searchOpts, githubAPIBase())
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 
-	queryString, err := buildSearchQuery(opts, searchOpts, githubAPIBase())
+	id := fmt.Sprintf("%t:%t:%t:%d:%s:%q", multi, searchOpts.Paginate, searchOpts.Status, searchOpts.Limit, searchOpts.Since.UTC().Format(time.RFC3339), query)
+	request := resource.Request{Name: "pull-request-searches", Scope: opts.readScope(token), ID: id, TTL: 5 * time.Second, Force: true}
+	result, err := resource.Read(opts.context(), request, func(ctx context.Context) (prSearchRead, error) {
+		return readPRSearch(ctx, token, query, searchOpts)
+	})
 	if err != nil {
+		if limited, ok := errors.AsType[*rateLimitError](err); ok {
+			return nil, limited.limit, limited.cause
+		}
 		return nil, nil, err
 	}
 
-	items, rl, err := executeSearch(token, queryString, searchOpts)
+	for i := range result.Items {
+		result.Items[i].ShowURL = searchOpts.ShowURL
+		result.Items[i].ShowAuthor = searchOpts.ShowAuthor
+	}
+	if !multi && searchOpts.Verbose && searchOpts.Status {
+		enrichFailedChecks(opts, result.Items, searchOpts.FetchLogs)
+	}
+	if !multi && !searchOpts.All {
+		markCurrentBranch(opts, result.Items)
+	}
+	return result.Items, result.Rate, nil
+}
+
+type prSearchRead struct {
+	Items PRSearchResults
+	Rate  *RateLimit
+}
+
+func readPRSearch(ctx context.Context, token, query string, opts PRSearchOptions) (prSearchRead, error) {
+	var result prSearchRead
+	var err error
+	if len(opts.Repos) > 0 {
+		result.Items, result.Rate, err = searchMultipleRepos(ctx, token, opts)
+	} else {
+		result.Items, result.Rate, err = executeSearch(ctx, token, query, opts)
+	}
 	if err != nil {
-		return nil, rl, err
+		return prSearchRead{}, &rateLimitError{limit: result.Rate, cause: err}
 	}
-
-	if searchOpts.Verbose && searchOpts.Status {
-		enrichFailedChecks(opts, items, searchOpts.FetchLogs)
-	}
-
-	if !searchOpts.All {
-		markCurrentBranch(opts, items)
-	}
-
-	return items, rl, nil
+	return result, nil
 }
 
 // searchMultipleRepos collapses multi-repo searches into a single GraphQL
@@ -377,13 +424,18 @@ func SearchPRs(opts Options, searchOpts PRSearchOptions) (PRSearchResults, *Rate
 // GitHub's search API accepts any number of repo qualifiers; to stay within
 // practical URL/query length limits we chunk into batches of maxReposPerQuery.
 // Per-repo result limit is enforced client-side since `first:` is shared.
-func searchMultipleRepos(token string, searchOpts PRSearchOptions) (PRSearchResults, *RateLimit, error) {
+func searchMultipleRepos(ctx context.Context, token string, searchOpts PRSearchOptions) (PRSearchResults, *RateLimit, error) {
 	const maxReposPerQuery = 20
 	var all PRSearchResults
+	var discovered prSearchResultSet
 	var lastRL *RateLimit
+	through := time.Now().UTC().Truncate(time.Second)
 
 	chunks := chunkRepos(searchOpts.Repos, maxReposPerQuery)
 	for _, chunk := range chunks {
+		if searchOpts.Paginate && searchRateExhausted(lastRL) {
+			return nil, lastRL, fmt.Errorf("PR discovery rate limit exhausted before searching %v", chunk)
+		}
 		queryString := buildSearchQueryForRepos(chunk, searchOpts)
 		// Scale the first: limit so a chunk of N repos can return up to N×baseLimit.
 		chunkOpts := searchOpts
@@ -393,15 +445,21 @@ func searchMultipleRepos(token string, searchOpts PRSearchOptions) (PRSearchResu
 		}
 		chunkOpts.Limit = min(100, baseLimit*len(chunk))
 
-		items, rl, err := executeSearch(token, queryString, chunkOpts)
+		items, rl, err := executeSearchThrough(ctx, token, queryString, chunkOpts, through)
 		if err != nil {
-			logger.Warnf("failed to search repos %v: %v", chunk, err)
-			continue
+			return nil, rl, fmt.Errorf("discover PRs in %v: %w", chunk, err)
 		}
-		all = append(all, items...)
+		if searchOpts.Paginate {
+			discovered.add(items)
+		} else {
+			all = append(all, items...)
+		}
 		if rl != nil {
 			lastRL = rl
 		}
+	}
+	if searchOpts.Paginate {
+		return discovered.items, lastRL, nil
 	}
 	return all, lastRL, nil
 }
@@ -418,35 +476,15 @@ func chunkRepos(repos []string, size int) [][]string {
 	return chunks
 }
 
-func executeSearch(token, queryString string, searchOpts PRSearchOptions) (PRSearchResults, *RateLimit, error) {
-	limit := searchOpts.Limit
-	if limit <= 0 || limit > 100 {
-		limit = 50
+func (page searchResult) items(searchOpts PRSearchOptions) PRSearchResults {
+	if len(page.Nodes) == 0 {
+		return nil
 	}
-
-	query := prSearchQuery
-	if searchOpts.Status {
-		query = prSearchQueryWithStatus
-	}
-
-	logger.Tracef("searching PRs via GraphQL: %s", queryString)
-	respBody, rl, err := postGraphQL(context.Background(), token, graphqlEndpoint(), activity.KindSearch, query, map[string]any{
-		"query": queryString,
-		"first": limit,
-	})
-	if err != nil {
-		return nil, rl, err
-	}
-
-	var result searchResponse
-	if err := json.Unmarshal(respBody, &result); err != nil {
-		return nil, rl, fmt.Errorf("parse search response: %w", err)
-	}
-
-	var items PRSearchResults
-	for _, node := range result.Data.Search.Nodes {
+	items := make(PRSearchResults, 0, len(page.Nodes))
+	for _, node := range page.Nodes {
 		item := PRListItem{
 			Number:            node.Number,
+			HeadSHA:           node.HeadSHA,
 			Title:             node.Title,
 			Author:            node.Author.Login,
 			AuthorAvatarURL:   node.Author.AvatarURL,
@@ -462,6 +500,7 @@ func executeSearch(token, queryString string, searchOpts PRSearchOptions) (PRSea
 			ReviewDecision:    node.ReviewDecision,
 			Mergeable:         node.Mergeable,
 			URL:               node.URL,
+			CreatedAt:         node.CreatedAt,
 			UpdatedAt:         node.UpdatedAt,
 		}
 		if searchOpts.Status {
@@ -472,8 +511,7 @@ func executeSearch(token, queryString string, searchOpts PRSearchOptions) (PRSea
 		items = append(items, item)
 	}
 
-	logger.Debugf("found %d PRs (total: %d)", len(items), result.Data.Search.IssueCount)
-	return items, rl, nil
+	return items
 }
 
 func computeCheckSummary(node searchPRNode) *CheckSummary {

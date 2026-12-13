@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useEventSourceFactory } from '@flanksource/clicky-ui/hooks';
 import { openEventStream } from '../eventHub';
 import { mutationJSON } from '../query';
 
@@ -31,6 +32,7 @@ export function usePromptRun({ prompt, label, onSuccess, onSettled }: {
   onSettled?: () => void;
 }) {
   const [state, setState] = useState<PromptRunState>({ status: 'idle' });
+  const openStream = useEventSourceFactory(openEventStream);
   // Callers pass fresh callbacks per render; the stream must not reopen for them.
   const callbacks = useRef({ onSuccess, onSettled, label });
   useEffect(() => {
@@ -42,7 +44,7 @@ export function usePromptRun({ prompt, label, onSuccess, onSettled }: {
   useEffect(() => {
     if (!runId) return;
     const settle = () => callbacks.current.onSettled?.();
-    const stream = openEventStream(`/api/captain/prompt/runs/${encodeURIComponent(runId)}/stream`);
+    const stream = openStream(`/api/captain/prompt/runs/${encodeURIComponent(runId)}/stream`);
     let closed = false;
     const onRun = (event: Event) => {
       const { sessionId } = parseFrame<PromptRunFrame>(event);
@@ -89,7 +91,7 @@ export function usePromptRun({ prompt, label, onSuccess, onSettled }: {
       stream.removeEventListener('error', onError);
       stream.close();
     };
-  }, [runId]);
+  }, [openStream, runId]);
 
   // `spec` layers a Captain runtime (model, mode, effort…) over the prompt's frontmatter.
   const start = async (input: Record<string, unknown> | (() => Promise<Record<string, unknown>>), { spec }: { spec?: Record<string, unknown> } = {}) => {

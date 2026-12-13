@@ -99,7 +99,7 @@ func TestPRApproveEndpointValidation(t *testing.T) {
 // immediate poll refresh so the merged/approved state shows up promptly.
 func TestAfterPRActionTriggersRefresh(t *testing.T) {
 	s := &Server{refreshCh: make(chan struct{}, 1), detailCache: NewDetailCache()}
-	s.afterPRAction("owner/name", 42)
+	s.afterPRAction(t.Context(), "owner/name", 42)
 	select {
 	case <-s.refreshCh:
 	default:

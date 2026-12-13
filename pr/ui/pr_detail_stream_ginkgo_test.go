@@ -237,7 +237,13 @@ func parseDetailFrames(body string) []detailFrame {
 		event, data, ok := strings.Cut(block, "\ndata: ")
 		Expect(ok).To(BeTrue(), block)
 		frame := detailFrame{Event: strings.TrimPrefix(event, "event: ")}
-		Expect(json.Unmarshal([]byte(data), &frame.Data)).To(Succeed())
+		if frame.Event == "cursor" {
+			var cursor string
+			Expect(json.Unmarshal([]byte(data), &cursor)).To(Succeed())
+			frame.Data = map[string]any{"cursor": cursor}
+		} else {
+			Expect(json.Unmarshal([]byte(data), &frame.Data)).To(Succeed())
+		}
 		frames = append(frames, frame)
 	}
 	return frames

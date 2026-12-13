@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useEventSourceFactory } from '@flanksource/clicky-ui/hooks';
 import { openEventStream } from './eventHub';
 import { queryKeys } from './query';
 
@@ -45,13 +46,14 @@ function invalidateChangedProjects({ queryClient, seen, next }: { queryClient: Q
  */
 export function useGitStream({ enabled }: { enabled: boolean }): { error: string } {
   const queryClient = useQueryClient();
+  const openStream = useEventSourceFactory(openEventStream);
   const seen = useRef<Generations | null>(null);
   const [error, setError] = useState('');
 
   // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- the cleanup closes the stream, which drops its listeners
   useEffect(() => {
     if (!enabled) return;
-    const stream = openEventStream('/api/git/stream');
+    const stream = openStream('/api/git/stream');
     const onMessage = (event: Event) => {
       try {
         const next = parseGenerations(JSON.parse((event as MessageEvent<string>).data));
@@ -69,7 +71,7 @@ export function useGitStream({ enabled }: { enabled: boolean }): { error: string
       stream.removeEventListener('message', onMessage);
       stream.close();
     };
-  }, [enabled, queryClient]);
+  }, [enabled, openStream, queryClient]);
 
   return { error };
 }

@@ -27,6 +27,8 @@ const defaultWindow = 60 * 24 * time.Hour
 
 // Stores are where the deleted rows' blobs live.
 type Stores struct {
+	// ExpireArtifacts applies the GitHub archive provider's own expiration timestamps.
+	ExpireArtifacts func(context.Context, time.Time) (int, error)
 	// Org is an organization's part of the blob store, holding job and sandbox logs; it may
 	// return nil when there is none.
 	Org func(org uuid.UUID) blob.Store
@@ -43,6 +45,7 @@ type Stores struct {
 
 // Report counts what one Run deleted, per category.
 type Report struct {
+	Artifacts        int
 	JobLogs          int
 	TestRuns         int
 	LintRuns         int
@@ -98,6 +101,11 @@ func Run(ctx context.Context, db *gorm.DB, stores Stores, now time.Time) (Report
 	if report.SandboxRuns, err = deleteSandboxRuns(ctx, db, stores, cutoff("sandbox_runs")); err != nil {
 		return report, err
 	}
+	if stores.ExpireArtifacts != nil {
+		if report.Artifacts, err = stores.ExpireArtifacts(ctx, now); err != nil {
+			return report, fmt.Errorf("expire GitHub artifacts: %w", err)
+		}
+	}
 	for _, rollup := range []struct {
 		table   string
 		deleted *int
@@ -113,8 +121,8 @@ func Run(ctx context.Context, db *gorm.DB, stores Stores, now time.Time) (Report
 			return report, err
 		}
 	}
-	logger.Infof("retention: deleted %d job logs, %d test runs, %d lint runs, %d trace stores, %d linter executions, %d sandbox runs, %d storage hours, %d storage days, %d turn usages, %d usage hours, %d usage days",
-		report.JobLogs, report.TestRuns, report.LintRuns, report.Traces, report.LinterExecutions, report.SandboxRuns, report.StorageHours, report.StorageDays,
+	logger.Infof("retention: deleted %d GitHub artifacts, %d job logs, %d test runs, %d lint runs, %d trace stores, %d linter executions, %d sandbox runs, %d storage hours, %d storage days, %d turn usages, %d usage hours, %d usage days",
+		report.Artifacts, report.JobLogs, report.TestRuns, report.LintRuns, report.Traces, report.LinterExecutions, report.SandboxRuns, report.StorageHours, report.StorageDays,
 		report.TurnUsage, report.UsageHours, report.UsageDays)
 	return report, nil
 }

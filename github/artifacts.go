@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/pr/model"
 )
 
@@ -110,68 +109,49 @@ func FindGavelArtifacts(comments []model.PRComment) []GavelArtifact {
 	return out
 }
 
-// DownloadArtifact downloads a GitHub Actions artifact ZIP and extracts
-// gavel-results.json from it. The opts.Repo field must be set to the
-// owner/repo that owns the artifact. An artifact never changes once uploaded,
-// so a cached zip is served without asking GitHub again.
-func DownloadArtifact(opts Options, artifactID int64) ([]byte, error) {
-	token, err := opts.token()
-	if err != nil {
-		return nil, fmt.Errorf("cannot download artifact: %w", err)
-	}
-	repo, err := opts.resolveRepo()
-	if err != nil {
-		return nil, fmt.Errorf("cannot resolve repo for artifact: %w", err)
-	}
-
-	path := fmt.Sprintf("/repos/%s/actions/artifacts/%d/zip", repo, artifactID)
-	result, err := cachedGet(opts.context(), opts.cacheStore(), token, path, cachedGetOptions{Immutable: true})
-	if err != nil {
-		return nil, fmt.Errorf("download artifact %d: %w", artifactID, err)
-	}
-
-	return extractJSONFromZip(result.Body)
-}
-
-func extractJSONFromZip(data []byte) ([]byte, error) {
-	r, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		return nil, fmt.Errorf("open artifact zip: %w", err)
-	}
-	var resultJSON, log []byte
-	logFound := false
+func extractJSONFromZip(r *zip.Reader) ([]byte, error) {
+	var result, log *zip.File
 	for _, f := range r.File {
-		isResult := resultJSON == nil && strings.HasSuffix(f.Name, ".json")
-		isLog := path.Base(f.Name) == "gavel.log"
-		if !isResult && !isLog {
-			continue
+		if result == nil && strings.HasSuffix(f.Name, ".json") {
+			result = f
 		}
-		rc, err := f.Open()
-		if err != nil {
-			logger.Warnf("skip zip entry %s: %v", f.Name, err)
-			continue
-		}
-		defer rc.Close()
-		content, err := io.ReadAll(io.LimitReader(rc, 50<<20)) // 50 MB cap
-		if err != nil {
-			return nil, fmt.Errorf("read zip entry %s: %w", f.Name, err)
-		}
-		if isResult {
-			resultJSON = content
-		}
-		if isLog {
-			log = content
-			logFound = true
+		if path.Base(f.Name) == "gavel.log" {
+			log = f
 		}
 	}
-	if resultJSON == nil {
+	if result == nil {
 		return nil, ErrArtifactResultsNotFound
 	}
-	return repairLegacyCrashEnvelope(resultJSON, log, logFound)
+	data, err := readArtifactEntry(result)
+	if err != nil || log == nil || !legacyCrashEnvelopePattern.Match(data) || json.Valid(data) {
+		return data, err
+	}
+	logData, err := readArtifactEntry(log)
+	if err != nil {
+		return nil, err
+	}
+	return repairLegacyCrashEnvelope(data, logData)
 }
 
-func repairLegacyCrashEnvelope(resultJSON, log []byte, logFound bool) ([]byte, error) {
-	if json.Valid(resultJSON) || !logFound || !bytes.HasSuffix(bytes.TrimSpace(resultJSON), []byte(`"}`)) {
+func readArtifactEntry(f *zip.File) ([]byte, error) {
+	const limit = 50 << 20
+	rc, err := f.Open()
+	if err != nil {
+		return nil, fmt.Errorf("open zip entry %s: %w", f.Name, err)
+	}
+	defer rc.Close()
+	data, err := io.ReadAll(io.LimitReader(rc, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("read zip entry %s: %w", f.Name, err)
+	}
+	if len(data) > limit {
+		return nil, fmt.Errorf("zip entry %s exceeds 50 MiB", f.Name)
+	}
+	return data, nil
+}
+
+func repairLegacyCrashEnvelope(resultJSON, log []byte) ([]byte, error) {
+	if !bytes.HasSuffix(bytes.TrimSpace(resultJSON), []byte(`"}`)) {
 		return resultJSON, nil
 	}
 	match := legacyCrashEnvelopePattern.FindSubmatch(resultJSON)

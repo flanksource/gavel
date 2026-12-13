@@ -1,0 +1,179 @@
+package resource
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"iter"
+	"os"
+	"reflect"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/flanksource/clicky/cache"
+	"github.com/flanksource/clicky/cache/collection"
+	"github.com/flanksource/clicky/cache/memory"
+	"github.com/flanksource/clicky/cache/registry"
+	"github.com/flanksource/clicky/shutdown"
+	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/listcache"
+	"github.com/flanksource/gavel/tenant"
+)
+
+type entry struct {
+	rows   *collection.Collection[snapshot]
+	result reflect.Type
+}
+
+type catalog struct {
+	mu       sync.Mutex
+	store    cache.ChangeStore
+	registry *registry.Registry
+	sets     map[string]entry
+	cli      *listcache.Store
+	closed   bool
+}
+
+var process = struct {
+	sync.RWMutex
+	current *catalog
+}{}
+
+type catalogKey struct{}
+
+func catalogFor(ctx context.Context) *catalog {
+	if c, ok := ctx.Value(catalogKey{}).(*catalog); ok {
+		return c
+	}
+	process.RLock()
+	current := process.current
+	process.RUnlock()
+	if current != nil {
+		return current
+	}
+	return cli()
+}
+
+var cli = sync.OnceValue(func() *catalog {
+	c := &catalog{}
+	shutdown.AddHook("GitHub collections", func() {
+		if err := c.close(context.Background()); err != nil {
+			logger.Warnf("close GitHub collections: %v", err)
+		}
+	})
+	return c
+})
+
+// Attach installs the dashboard's shared store for the lifetime of its server.
+// Its owner closes the collections before releasing the store.
+func Attach(store cache.ChangeStore, reg *registry.Registry) (func(context.Context) error, error) {
+	process.Lock()
+	defer process.Unlock()
+	if process.current != nil {
+		return nil, errors.New("GitHub collection store already attached")
+	}
+	if store == nil || reg == nil {
+		return nil, errors.New("GitHub collection store and registry are required")
+	}
+	c := &catalog{store: store, registry: reg}
+	process.current = c
+	return func(ctx context.Context) error {
+		process.Lock()
+		if process.current == c {
+			process.current = nil
+		}
+		process.Unlock()
+		return c.close(ctx)
+	}, nil
+}
+
+func (c *catalog) close(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil
+	}
+	c.closed = true
+	var err error
+	for _, v := range c.sets {
+		err = errors.Join(err, v.rows.Close(ctx))
+	}
+	if c.cli != nil {
+		c.cli.Close()
+	}
+	return err
+}
+
+func (c *catalog) get(ctx context.Context, req Request, kind reflect.Type) (*collection.Collection[snapshot], error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, errors.New("GitHub collections closed")
+	}
+	name := "github-" + req.Name + "-" + strings.ReplaceAll(req.TTL.String(), ".", "_")
+	if e, ok := c.sets[name]; ok {
+		if kind != e.result {
+			return nil, fmt.Errorf("GitHub collection %s stores %s, requested %s", req.Name, e.result, kind)
+		}
+		return e.rows, nil
+	}
+	if c.store == nil {
+		store, err := listcache.OpenStore(ctx, os.Getenv("GAVEL_CACHE_URL"))
+		if err != nil {
+			return nil, err
+		}
+		c.cli, c.store = store, store.ChangeStore
+	}
+	rows, err := collection.New(ctx, collection.Options[snapshot]{
+		Namespace: "gavel:" + name + ":v1", Store: c.store, Partitioned: true,
+		Expiry:          collection.Expiry(func(v snapshot) time.Time { return v.FetchedAt }, collection.TTL{L1: req.TTL, L2: req.TTL}),
+		Equal:           func(a, b snapshot) bool { return bytes.Equal(a.Value, b.Value) },
+		Scope:           func(v snapshot) string { return v.Org },
+		PartitionTenant: func(scope string) string { return scope },
+		ID:              func(v snapshot) string { return v.ID },
+		Memory:          memory.Options{MaxEntries: 256, MaxBytes: 32 << 20},
+		Source:          loadSnapshot,
+		OnError:         func(err error) { logger.Warnf("%s: %v", name, err) },
+	})
+	if err != nil {
+		return nil, err
+	}
+	if c.registry != nil {
+		if err := register(c.registry, name, rows); err != nil {
+			return nil, errors.Join(err, rows.Close(ctx))
+		}
+	}
+	if c.sets == nil {
+		c.sets = map[string]entry{}
+	}
+	c.sets[name] = entry{rows: rows, result: kind}
+	return rows, nil
+}
+
+// The registry can report tier usage without exposing private payloads or keys.
+func register(reg *registry.Registry, name string, rows *collection.Collection[snapshot]) error {
+	inspect := rows.Resource(collection.ResourceOptions[snapshot]{
+		Scopes: listcache.OrgScopes,
+		Authorize: func(ctx context.Context, _ collection.ResourceOperation) error {
+			return tenant.CheckMembership(ctx)
+		},
+	}).Inspect
+	return registry.NewResource[registry.ScopeStats](name).From(registry.Source[registry.ScopeStats]{
+		Inspect: inspect,
+		Rows: func(ctx context.Context, _ registry.Request) (iter.Seq2[registry.ScopeStats, error], error) {
+			stats, err := inspect(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return func(yield func(registry.ScopeStats, error) bool) {
+				for _, s := range stats {
+					if !yield(s, nil) {
+						return
+					}
+				}
+			}, nil
+		},
+	}).RegisterIn(reg)
+}

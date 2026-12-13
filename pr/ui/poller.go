@@ -66,6 +66,7 @@ func (p *Poller) Run(ctx context.Context) {
 
 func (p *Poller) fetchFull() {
 	logger.Debugf("pr poller: full fetch")
+	started := time.Now()
 	results, rl, err := p.searchFn(time.Time{})
 	p.srv.SetRateLimit(rl)
 	if err != nil {
@@ -78,16 +79,20 @@ func (p *Poller) fetchFull() {
 	for _, item := range results {
 		p.known[prKey(item)] = item
 	}
-	p.lastFetch = time.Now()
-	p.lastFull = time.Now()
+	p.lastFetch, p.lastFull = started, started
 	p.publish(false)
 	p.srv.notifyDetailSyncer()
 }
 
 func (p *Poller) fetchIncremental() {
+	if p.lastFetch.IsZero() {
+		p.fetchFull()
+		return
+	}
 	since := p.lastFetch.Add(-30 * time.Second)
 	logger.Debugf("pr poller: incremental fetch since %s", since.Format(time.RFC3339))
 
+	started := time.Now()
 	results, rl, err := p.searchFn(since)
 	p.srv.SetRateLimit(rl)
 	if err != nil {
@@ -96,10 +101,17 @@ func (p *Poller) fetchIncremental() {
 		return
 	}
 
+	p.srv.mu.RLock()
+	for _, item := range p.srv.prs {
+		if _, known := p.known[prKey(item)]; known {
+			p.known[prKey(item)] = item
+		}
+	}
+	p.srv.mu.RUnlock()
 	for _, item := range results {
 		p.known[prKey(item)] = item
 	}
-	p.lastFetch = time.Now()
+	p.lastFetch = started
 	p.publish(true)
 	p.srv.notifyDetailSyncer()
 }

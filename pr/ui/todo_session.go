@@ -13,6 +13,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	captaincli "github.com/flanksource/captain/pkg/cli"
 	captaindb "github.com/flanksource/captain/pkg/database"
+	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/todos/native"
 	"github.com/google/uuid"
 )
@@ -194,7 +195,7 @@ func (s *Server) hostedSession(ctx context.Context, store captainSessionStore, s
 func (s *Server) captainSessionRead(local http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.hosted {
-			local.ServeHTTP(w, r)
+			s.serveSession(w, r, local)
 			return
 		}
 		if s.workspaces == nil {
@@ -206,11 +207,22 @@ func (s *Server) captainSessionRead(local http.Handler) http.Handler {
 			writeTodoError(w, http.StatusServiceUnavailable, fmt.Errorf("open the Captain store of organization %s: %w", s.orgID(), err))
 			return
 		}
-		if _, err := s.hostedSession(r.Context(), captain, r.PathValue("id")); err != nil {
+		resolved, err := s.hostedSession(r.Context(), captain, r.PathValue("id"))
+		if err != nil {
 			writeTodoError(w, http.StatusInternalServerError, err)
 			return
 		}
-		http.StripPrefix("/api/captain/sessions", captaincli.SessionReader(captain)).ServeHTTP(w, r)
+		session := resolved.run
+		if session == nil {
+			session = resolved.transcript
+		}
+		ctx := captaincli.WithSessionStreamAuthorization(r.Context(), func(ctx context.Context) error {
+			if err := tenant.CheckMembership(ctx); err != nil {
+				return err
+			}
+			return s.requireSessionAccess(ctx, session.ID, false)
+		})
+		s.serveSession(w, r.WithContext(ctx), http.StripPrefix("/api/captain/sessions", captaincli.SessionReader(captain)))
 	})
 }
 

@@ -1,3 +1,5 @@
+import { debugCaptureHeaders } from '@flanksource/clicky-ui/data';
+
 export const queryKeys = {
   config: () => ['dashboard', 'config'] as const,
   me: () => ['me'] as const,
@@ -70,6 +72,7 @@ interface QueryRequest {
   url: string;
   signal: AbortSignal;
   context: string;
+  onResponse?: (response: Response) => void;
 }
 
 interface MutationRequest {
@@ -136,12 +139,18 @@ function reloadWhenSignedOut(response: Response) {
 }
 
 export async function dashboardFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const debug = debugCaptureHeaders();
+  if (Object.keys(debug).length) {
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    for (const [name, value] of Object.entries(debug)) headers.set(name, value);
+    init = { ...init, headers };
+  }
   const response = await fetch(input, init);
   reloadWhenSignedOut(response);
   return response;
 }
 
-export async function fetchJSON<T>({ url, signal, context }: QueryRequest): Promise<T> {
+export async function fetchJSON<T>({ url, signal, context, onResponse }: QueryRequest): Promise<T> {
   const response = await request({ url, signal, context });
   let payload: unknown;
   try {
@@ -151,6 +160,7 @@ export async function fetchJSON<T>({ url, signal, context }: QueryRequest): Prom
     throw new Error(`${context}: invalid JSON response`);
   }
   if (!response.ok) throw new HttpError(`${context}: ${responseError(payload, response.status)}`, response.status, payload);
+  onResponse?.(response);
   return payload as T;
 }
 
