@@ -2,7 +2,6 @@ package commit
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -11,35 +10,10 @@ import (
 
 	"github.com/flanksource/clicky/prompt"
 	"github.com/flanksource/commons/logger"
-	"github.com/flanksource/gavel/utils"
-	"golang.org/x/mod/modfile"
-	"gopkg.in/yaml.v3"
+	"github.com/flanksource/gavel/linkeddeps"
 )
 
 var ErrLinkedDepsCancelled = errors.New("commit cancelled: staged manifest references a path outside the git root")
-
-type LinkedDepKind string
-
-const (
-	LinkedDepKindGoModReplace   LinkedDepKind = "go.mod replace"
-	LinkedDepKindGoWorkUse      LinkedDepKind = "go.work use"
-	LinkedDepKindPkgJSONFile    LinkedDepKind = "package.json file:"
-	LinkedDepKindPkgJSONLink    LinkedDepKind = "package.json link:"
-	LinkedDepKindPkgJSONPortal  LinkedDepKind = "package.json portal:"
-	LinkedDepKindPkgJSONRelPath LinkedDepKind = "package.json relative path"
-	LinkedDepKindPnpmLockFile   LinkedDepKind = "pnpm-lock.yaml file:"
-	LinkedDepKindPnpmLockLink   LinkedDepKind = "pnpm-lock.yaml link:"
-	LinkedDepKindPnpmLockPortal LinkedDepKind = "pnpm-lock.yaml portal:"
-)
-
-type LinkedDepViolation struct {
-	File       string        // path relative to git root, e.g. "services/api/go.mod"
-	Kind       LinkedDepKind // what produced the violation
-	Name       string        // module or dep name
-	Target     string        // raw right-hand side as written by the user
-	Resolved   string        // absolutized target, for display
-	OldVersion string        // go.mod replace Old.Version, "" when unpinned; only set for LinkedDepKindGoModReplace
-}
 
 type LinkedDepDecision int
 
@@ -58,7 +32,7 @@ type LinkedDepChoice struct {
 	UpgradeVersion string
 }
 
-type LinkedDepDecider func(ctx context.Context, v LinkedDepViolation) (LinkedDepChoice, error)
+type LinkedDepDecider func(ctx context.Context, v linkeddeps.Ref) (LinkedDepChoice, error)
 
 type LinkedDepsParams struct {
 	WorkDir     string
@@ -75,7 +49,7 @@ var (
 
 // autoUnstageLinkedDepDecider answers every linked-dep violation with the
 // default action (Unstage), without prompting. Used by `gavel commit -y`.
-func autoUnstageLinkedDepDecider(_ context.Context, _ LinkedDepViolation) (LinkedDepChoice, error) {
+func autoUnstageLinkedDepDecider(_ context.Context, _ linkeddeps.Ref) (LinkedDepChoice, error) {
 	return LinkedDepChoice{Decision: LinkedDepDecisionUnstage}, nil
 }
 
@@ -85,7 +59,7 @@ func autoUnstageLinkedDepDecider(_ context.Context, _ LinkedDepViolation) (Linke
 // `git diff --cached --name-only`. deletedFiles lists paths staged for deletion;
 // those manifests are skipped because deletion cannot introduce a bad
 // reference.
-func EvaluateLinkedDeps(workDir, gitRoot string, stagedFiles, deletedFiles []string) ([]LinkedDepViolation, error) {
+func EvaluateLinkedDeps(workDir, gitRoot string, stagedFiles, deletedFiles []string) ([]linkeddeps.Ref, error) {
 	if len(stagedFiles) == 0 {
 		return nil, nil
 	}
@@ -94,38 +68,20 @@ func EvaluateLinkedDeps(workDir, gitRoot string, stagedFiles, deletedFiles []str
 		deleted[d] = struct{}{}
 	}
 
-	var violations []LinkedDepViolation
+	var violations []linkeddeps.Ref
 	for _, rel := range stagedFiles {
-		if _, isDel := deleted[rel]; isDel {
+		if _, isDel := deleted[rel]; isDel || !linkeddeps.IsManifest(rel) {
 			continue
 		}
-		base := filepath.Base(rel)
-		switch base {
-		case "go.mod":
-			vs, err := evaluateGoMod(workDir, gitRoot, rel)
-			if err != nil {
-				return nil, err
-			}
-			violations = append(violations, vs...)
-		case "go.work":
-			vs, err := evaluateGoWork(workDir, gitRoot, rel)
-			if err != nil {
-				return nil, err
-			}
-			violations = append(violations, vs...)
-		case "package.json":
-			vs, err := evaluatePackageJSON(workDir, gitRoot, rel)
-			if err != nil {
-				return nil, err
-			}
-			violations = append(violations, vs...)
-		case "pnpm-lock.yaml":
-			vs, err := evaluatePnpmLock(workDir, gitRoot, rel)
-			if err != nil {
-				return nil, err
-			}
-			violations = append(violations, vs...)
+		blob, err := readStagedBlob(workDir, rel)
+		if err != nil {
+			return nil, err
 		}
+		vs, err := linkeddeps.ParseManifest(gitRoot, rel, blob)
+		if err != nil {
+			return nil, err
+		}
+		violations = append(violations, vs...)
 	}
 	return violations, nil
 }
@@ -170,47 +126,22 @@ func missingHeadBlob(stderr string) bool {
 		strings.Contains(stderr, "not a valid object name HEAD")
 }
 
-func isLinkedDepsManifest(path string) bool {
-	switch filepath.Base(path) {
-	case "go.mod", "go.work", "package.json", "pnpm-lock.yaml":
-		return true
-	default:
-		return false
-	}
-}
-
-// EvaluateManifestLinkedDeps identifies local dependency paths outside gitRoot.
-func EvaluateManifestLinkedDeps(gitRoot, rel string, blob []byte) ([]LinkedDepViolation, error) {
-	switch filepath.Base(rel) {
-	case "go.mod":
-		return evaluateGoModBlob(gitRoot, rel, blob)
-	case "go.work":
-		return evaluateGoWorkBlob(gitRoot, rel, blob)
-	case "package.json":
-		return evaluatePackageJSONBlob(gitRoot, rel, blob)
-	case "pnpm-lock.yaml":
-		return evaluatePnpmLockBlob(gitRoot, rel, blob)
-	default:
-		return nil, nil
-	}
-}
-
 // EvaluateLinkedDepsAgainstHEAD returns only the linked-dependency violations
 // that are newly introduced or changed relative to HEAD for the staged
 // changeset. Pre-existing violations in HEAD are ignored so unrelated manifest
 // edits do not get blocked by old state.
-func EvaluateLinkedDepsAgainstHEAD(workDir, gitRoot string, changes []stagedChange) ([]LinkedDepViolation, error) {
+func EvaluateLinkedDepsAgainstHEAD(workDir, gitRoot string, changes []stagedChange) ([]linkeddeps.Ref, error) {
 	if len(changes) == 0 {
 		return nil, nil
 	}
 
-	var out []LinkedDepViolation
+	var out []linkeddeps.Ref
 	for _, change := range changes {
 		rel := change.Path
 		if rel == "" {
 			rel = change.PreviousPath
 		}
-		if rel == "" || change.Status == "deleted" || !isLinkedDepsManifest(rel) {
+		if rel == "" || change.Status == "deleted" || !linkeddeps.IsManifest(rel) {
 			continue
 		}
 
@@ -218,7 +149,7 @@ func EvaluateLinkedDepsAgainstHEAD(workDir, gitRoot string, changes []stagedChan
 		if err != nil {
 			return nil, err
 		}
-		stagedViolations, err := EvaluateManifestLinkedDeps(gitRoot, rel, stagedBlob)
+		stagedViolations, err := linkeddeps.ParseManifest(gitRoot, rel, stagedBlob)
 		if err != nil {
 			return nil, err
 		}
@@ -227,7 +158,7 @@ func EvaluateLinkedDepsAgainstHEAD(workDir, gitRoot string, changes []stagedChan
 		}
 
 		headPath := rel
-		if change.PreviousPath != "" && isLinkedDepsManifest(change.PreviousPath) {
+		if change.PreviousPath != "" && linkeddeps.IsManifest(change.PreviousPath) {
 			headPath = change.PreviousPath
 		}
 
@@ -236,9 +167,9 @@ func EvaluateLinkedDepsAgainstHEAD(workDir, gitRoot string, changes []stagedChan
 			return nil, err
 		}
 
-		var headViolations []LinkedDepViolation
+		var headViolations []linkeddeps.Ref
 		if ok {
-			headViolations, err = EvaluateManifestLinkedDeps(gitRoot, headPath, headBlob)
+			headViolations, err = linkeddeps.ParseManifest(gitRoot, headPath, headBlob)
 			if err != nil {
 				return nil, err
 			}
@@ -249,14 +180,7 @@ func EvaluateLinkedDepsAgainstHEAD(workDir, gitRoot string, changes []stagedChan
 	return out, nil
 }
 
-type linkedDepViolationKey struct {
-	Kind     LinkedDepKind
-	Name     string
-	Target   string
-	Resolved string
-}
-
-func newLinkedDepViolations(staged, head []LinkedDepViolation) []LinkedDepViolation {
+func newLinkedDepViolations(staged, head []linkeddeps.Ref) []linkeddeps.Ref {
 	if len(staged) == 0 {
 		return nil
 	}
@@ -264,25 +188,14 @@ func newLinkedDepViolations(staged, head []LinkedDepViolation) []LinkedDepViolat
 		return staged
 	}
 
-	seen := make(map[linkedDepViolationKey]struct{}, len(head))
+	seen := make(map[linkeddeps.RefKey]struct{}, len(head))
 	for _, v := range head {
-		seen[linkedDepViolationKey{
-			Kind:     v.Kind,
-			Name:     v.Name,
-			Target:   v.Target,
-			Resolved: v.Resolved,
-		}] = struct{}{}
+		seen[v.Key()] = struct{}{}
 	}
 
-	out := make([]LinkedDepViolation, 0, len(staged))
+	out := make([]linkeddeps.Ref, 0, len(staged))
 	for _, v := range staged {
-		key := linkedDepViolationKey{
-			Kind:     v.Kind,
-			Name:     v.Name,
-			Target:   v.Target,
-			Resolved: v.Resolved,
-		}
-		if _, ok := seen[key]; ok {
+		if _, ok := seen[v.Key()]; ok {
 			continue
 		}
 		out = append(out, v)
@@ -291,349 +204,6 @@ func newLinkedDepViolations(staged, head []LinkedDepViolation) []LinkedDepViolat
 		return nil
 	}
 	return out
-}
-
-func evaluateGoMod(workDir, gitRoot, rel string) ([]LinkedDepViolation, error) {
-	blob, err := readStagedBlob(workDir, rel)
-	if err != nil {
-		return nil, err
-	}
-	return evaluateGoModBlob(gitRoot, rel, blob)
-}
-
-func evaluateGoModBlob(gitRoot, rel string, blob []byte) ([]LinkedDepViolation, error) {
-	f, err := modfile.Parse(rel, blob, nil)
-	if err != nil {
-		return nil, fmt.Errorf("parse %s: %w", rel, err)
-	}
-	manifestDir := filepath.Join(gitRoot, filepath.Dir(rel))
-	var out []LinkedDepViolation
-	for _, r := range f.Replace {
-		if !isLocalReplaceTarget(r.New.Path) {
-			continue
-		}
-		resolved := resolveFrom(manifestDir, r.New.Path)
-		if utils.IsWithin(resolved, gitRoot) {
-			continue
-		}
-		out = append(out, LinkedDepViolation{
-			File:       rel,
-			Kind:       LinkedDepKindGoModReplace,
-			Name:       r.Old.Path,
-			Target:     r.New.Path,
-			Resolved:   resolved,
-			OldVersion: r.Old.Version,
-		})
-	}
-	return out, nil
-}
-
-func evaluateGoWork(workDir, gitRoot, rel string) ([]LinkedDepViolation, error) {
-	blob, err := readStagedBlob(workDir, rel)
-	if err != nil {
-		return nil, err
-	}
-	return evaluateGoWorkBlob(gitRoot, rel, blob)
-}
-
-func evaluateGoWorkBlob(gitRoot, rel string, blob []byte) ([]LinkedDepViolation, error) {
-	f, err := modfile.ParseWork(rel, blob, nil)
-	if err != nil {
-		return nil, fmt.Errorf("parse %s: %w", rel, err)
-	}
-	manifestDir := filepath.Join(gitRoot, filepath.Dir(rel))
-	var out []LinkedDepViolation
-	for _, u := range f.Use {
-		resolved := resolveFrom(manifestDir, u.Path)
-		if utils.IsWithin(resolved, gitRoot) {
-			continue
-		}
-		out = append(out, LinkedDepViolation{
-			File:     rel,
-			Kind:     LinkedDepKindGoWorkUse,
-			Name:     u.Path,
-			Target:   u.Path,
-			Resolved: resolved,
-		})
-	}
-	for _, r := range f.Replace {
-		if !isLocalReplaceTarget(r.New.Path) {
-			continue
-		}
-		resolved := resolveFrom(manifestDir, r.New.Path)
-		if utils.IsWithin(resolved, gitRoot) {
-			continue
-		}
-		out = append(out, LinkedDepViolation{
-			File:     rel,
-			Kind:     LinkedDepKindGoModReplace,
-			Name:     r.Old.Path,
-			Target:   r.New.Path,
-			Resolved: resolved,
-		})
-	}
-	return out, nil
-}
-
-// isLocalReplaceTarget reports whether a go.mod replace right-hand side is a
-// filesystem path rather than a module@version pair.
-func isLocalReplaceTarget(target string) bool {
-	if target == "" {
-		return false
-	}
-	return strings.HasPrefix(target, ".") || strings.HasPrefix(target, "/") || filepath.IsAbs(target)
-}
-
-type pkgJSON struct {
-	Dependencies         map[string]string `json:"dependencies"`
-	DevDependencies      map[string]string `json:"devDependencies"`
-	PeerDependencies     map[string]string `json:"peerDependencies"`
-	OptionalDependencies map[string]string `json:"optionalDependencies"`
-}
-
-func evaluatePackageJSON(workDir, gitRoot, rel string) ([]LinkedDepViolation, error) {
-	blob, err := readStagedBlob(workDir, rel)
-	if err != nil {
-		return nil, err
-	}
-	return evaluatePackageJSONBlob(gitRoot, rel, blob)
-}
-
-func evaluatePackageJSONBlob(gitRoot, rel string, blob []byte) ([]LinkedDepViolation, error) {
-	var pkg pkgJSON
-	if err := json.Unmarshal(blob, &pkg); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", rel, err)
-	}
-	manifestDir := filepath.Join(gitRoot, filepath.Dir(rel))
-
-	var out []LinkedDepViolation
-	for _, deps := range []map[string]string{
-		pkg.Dependencies, pkg.DevDependencies,
-		pkg.PeerDependencies, pkg.OptionalDependencies,
-	} {
-		for name, raw := range deps {
-			kind, path, ok := classifyPkgDep(raw)
-			if !ok {
-				continue
-			}
-			resolved := resolveFrom(manifestDir, path)
-			if utils.IsWithin(resolved, gitRoot) {
-				continue
-			}
-			out = append(out, LinkedDepViolation{
-				File:     rel,
-				Kind:     kind,
-				Name:     name,
-				Target:   raw,
-				Resolved: resolved,
-			})
-		}
-	}
-	return out, nil
-}
-
-// classifyPkgDep returns the kind of local reference and the path portion if
-// raw is a local filesystem reference; the boolean is false for anything else
-// (semver, git+ssh, workspace:*, etc.).
-func classifyPkgDep(raw string) (LinkedDepKind, string, bool) {
-	switch {
-	case strings.HasPrefix(raw, "file:"):
-		return LinkedDepKindPkgJSONFile, strings.TrimPrefix(raw, "file:"), true
-	case strings.HasPrefix(raw, "link:"):
-		return LinkedDepKindPkgJSONLink, strings.TrimPrefix(raw, "link:"), true
-	case strings.HasPrefix(raw, "portal:"):
-		return LinkedDepKindPkgJSONPortal, strings.TrimPrefix(raw, "portal:"), true
-	case strings.HasPrefix(raw, "./") || strings.HasPrefix(raw, "../"):
-		return LinkedDepKindPkgJSONRelPath, raw, true
-	case filepath.IsAbs(raw):
-		return LinkedDepKindPkgJSONRelPath, raw, true
-	}
-	return "", "", false
-}
-
-func evaluatePnpmLock(workDir, gitRoot, rel string) ([]LinkedDepViolation, error) {
-	blob, err := readStagedBlob(workDir, rel)
-	if err != nil {
-		return nil, err
-	}
-	return evaluatePnpmLockBlob(gitRoot, rel, blob)
-}
-
-func evaluatePnpmLockBlob(gitRoot, rel string, blob []byte) ([]LinkedDepViolation, error) {
-	var doc yaml.Node
-	if err := yaml.Unmarshal(blob, &doc); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", rel, err)
-	}
-
-	lockDir := filepath.Join(gitRoot, filepath.Dir(rel))
-	seen := map[linkedDepViolationKey]struct{}{}
-	var out []LinkedDepViolation
-	walkPnpmLockNode(&doc, nil, func(raw string, path []string) {
-		kind, target, refPath, ok := classifyPnpmLockRef(raw)
-		if !ok {
-			return
-		}
-		resolved := resolveFrom(pnpmLockRefBaseDir(lockDir, kind, path), refPath)
-		if utils.IsWithin(resolved, gitRoot) {
-			return
-		}
-		v := LinkedDepViolation{
-			File:     rel,
-			Kind:     kind,
-			Name:     pnpmLockRefName(raw, path),
-			Target:   target,
-			Resolved: resolved,
-		}
-		key := linkedDepViolationKey{
-			Kind:     v.Kind,
-			Name:     v.Name,
-			Target:   v.Target,
-			Resolved: v.Resolved,
-		}
-		if _, ok := seen[key]; ok {
-			return
-		}
-		seen[key] = struct{}{}
-		out = append(out, v)
-	})
-	return out, nil
-}
-
-// pnpmLockRefBaseDir returns the directory a pnpm-lock reference resolves
-// against. Verified against pnpm 10 output: within `importers.<dir>` the
-// `specifier` is copied verbatim from that package.json and `link:`/`portal:`
-// versions stay importer-relative, while `file:` versions are rewritten
-// relative to the lockfile because they double as keys into the global
-// `packages` map. Everything outside `importers` — `packages`/`snapshots` keys
-// and `resolution.directory` — is lockfile-relative.
-func pnpmLockRefBaseDir(lockDir string, kind LinkedDepKind, path []string) string {
-	importerDir, ok := pnpmLockImporterDir(path)
-	if !ok {
-		return lockDir
-	}
-	if kind == LinkedDepKindPnpmLockFile && path[len(path)-1] == "version" {
-		return lockDir
-	}
-	return filepath.Join(lockDir, importerDir)
-}
-
-// pnpmLockImporterDir reports the importer directory owning a `specifier` or
-// `version` scalar, e.g. ["importers", "apps/web", "dependencies", "x",
-// "version"] yields "apps/web".
-func pnpmLockImporterDir(path []string) (string, bool) {
-	if len(path) < 3 || path[0] != "importers" {
-		return "", false
-	}
-	switch path[len(path)-1] {
-	case "specifier", "version":
-		return path[1], true
-	}
-	return "", false
-}
-
-func walkPnpmLockNode(node *yaml.Node, path []string, visit func(raw string, path []string)) {
-	if node == nil {
-		return
-	}
-	switch node.Kind {
-	case yaml.DocumentNode:
-		for _, child := range node.Content {
-			walkPnpmLockNode(child, path, visit)
-		}
-	case yaml.MappingNode:
-		for i := 0; i+1 < len(node.Content); i += 2 {
-			key := node.Content[i]
-			value := node.Content[i+1]
-			nextPath := appendPathSegment(path, key.Value)
-			visit(key.Value, path)
-			walkPnpmLockNode(value, nextPath, visit)
-		}
-	case yaml.SequenceNode:
-		for i, child := range node.Content {
-			walkPnpmLockNode(child, appendPathSegment(path, fmt.Sprintf("[%d]", i)), visit)
-		}
-	case yaml.ScalarNode:
-		visit(node.Value, path)
-	}
-}
-
-func appendPathSegment(path []string, segment string) []string {
-	next := make([]string, 0, len(path)+1)
-	next = append(next, path...)
-	next = append(next, segment)
-	return next
-}
-
-func classifyPnpmLockRef(raw string) (LinkedDepKind, string, string, bool) {
-	schemes := []struct {
-		prefix string
-		kind   LinkedDepKind
-	}{
-		{prefix: "file:", kind: LinkedDepKindPnpmLockFile},
-		{prefix: "link:", kind: LinkedDepKindPnpmLockLink},
-		{prefix: "portal:", kind: LinkedDepKindPnpmLockPortal},
-	}
-
-	for _, scheme := range schemes {
-		offset := 0
-		for {
-			idx := strings.Index(raw[offset:], scheme.prefix)
-			if idx < 0 {
-				break
-			}
-			idx += offset
-			if idx != 0 && raw[idx-1] != '@' {
-				offset = idx + len(scheme.prefix)
-				continue
-			}
-			refPath := trimPnpmLockRefPath(raw[idx+len(scheme.prefix):])
-			if refPath == "" {
-				offset = idx + len(scheme.prefix)
-				continue
-			}
-			return scheme.kind, scheme.prefix + refPath, refPath, true
-		}
-	}
-	return "", "", "", false
-}
-
-func trimPnpmLockRefPath(path string) string {
-	path = strings.TrimSpace(path)
-	cut := len(path)
-	for _, marker := range []string{"(", ")"} {
-		if i := strings.Index(path, marker); i >= 0 && i < cut {
-			cut = i
-		}
-	}
-	return strings.TrimSpace(path[:cut])
-}
-
-func pnpmLockRefName(raw string, path []string) string {
-	if len(path) >= 2 {
-		switch path[len(path)-1] {
-		case "specifier", "version":
-			return path[len(path)-2]
-		}
-	}
-	for _, marker := range []string{"@file:", "@link:", "@portal:"} {
-		if idx := strings.Index(raw, marker); idx > 0 {
-			name := strings.TrimPrefix(raw[:idx], "/")
-			if name != "" {
-				return name
-			}
-		}
-	}
-	if len(path) > 0 {
-		return path[len(path)-1]
-	}
-	return raw
-}
-
-func resolveFrom(manifestDir, target string) string {
-	if filepath.IsAbs(target) {
-		return filepath.Clean(target)
-	}
-	return filepath.Clean(filepath.Join(manifestDir, target))
 }
 
 // RunLinkedDepsCheck evaluates staged manifests, prompts for each newly
@@ -730,7 +300,7 @@ func RunLinkedDepsCheck(ctx context.Context, p LinkedDepsParams) (CheckOutcome, 
 	return outcome, nil
 }
 
-func evaluateLinkedDepsForCheck(p LinkedDepsParams) ([]LinkedDepViolation, error) {
+func evaluateLinkedDepsForCheck(p LinkedDepsParams) ([]linkeddeps.Ref, error) {
 	gitRoot := rootOrWorkDir(p)
 	if len(p.Changes) > 0 {
 		return EvaluateLinkedDepsAgainstHEAD(p.WorkDir, gitRoot, p.Changes)
@@ -755,7 +325,7 @@ func deletedPaths(changes []stagedChange) []string {
 	return out
 }
 
-func formatLinkedDepsError(violations []LinkedDepViolation) error {
+func formatLinkedDepsError(violations []linkeddeps.Ref) error {
 	lines := []string{"staged manifests reference paths outside the git root:"}
 	for _, v := range violations {
 		lines = append(lines, fmt.Sprintf("  - %s: %s %q -> %s (raw: %s)",
@@ -764,7 +334,7 @@ func formatLinkedDepsError(violations []LinkedDepViolation) error {
 	return errors.New(strings.Join(lines, "\n"))
 }
 
-func runPromptLinkedDepDecider(ctx context.Context, v LinkedDepViolation) (LinkedDepChoice, error) {
+func runPromptLinkedDepDecider(ctx context.Context, v linkeddeps.Ref) (LinkedDepChoice, error) {
 	header := fmt.Sprintf("%s in %s: %q -> %s (outside git root)",
 		v.Kind, v.File, v.Name, v.Resolved)
 
@@ -806,13 +376,13 @@ func runPromptLinkedDepDecider(ctx context.Context, v LinkedDepViolation) (Linke
 // only for go.mod replace violations (filtered by file name to exclude
 // go.work replace blocks, which produce the same Kind but cannot be rewritten
 // the same way).
-func buildLinkedDepMenu(v LinkedDepViolation) ([]string, []LinkedDepDecision) {
+func buildLinkedDepMenu(v linkeddeps.Ref) ([]string, []LinkedDepDecision) {
 	items := []string{
 		fmt.Sprintf("Unstage %s (drop the edit from this commit)", v.File),
 	}
 	decisions := []LinkedDepDecision{LinkedDepDecisionUnstage}
 
-	if v.Kind == LinkedDepKindGoModReplace && filepath.Base(v.File) == "go.mod" {
+	if v.Kind == linkeddeps.KindGoModReplace && filepath.Base(v.File) == "go.mod" {
 		items = append(items, fmt.Sprintf("Upgrade %s to latest tagged version (drop replace, pin require)", v.Name))
 		decisions = append(decisions, LinkedDepDecisionUpgrade)
 	}

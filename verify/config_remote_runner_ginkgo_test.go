@@ -69,10 +69,21 @@ var _ = Describe("Remote runners", func() {
 		}))
 	})
 
-	It("defaults the work dir, sync mode and down paths", func() {
+	It("defaults the work dir, sync mode, down paths and linked checkouts", func() {
 		runner := RemoteRunner{Docker: &DockerRunner{Image: image}}
-		Expect([]any{runner.Root(), runner.SyncMode(), runner.DownPaths()}).
-			To(Equal([]any{"/workspace", SyncAuto, []string{".gavel/"}}))
+		Expect([]any{runner.Root(), runner.SyncMode(), runner.DownPaths(), runner.SyncLinks()}).
+			To(Equal([]any{"/workspace", SyncAuto, []string{".gavel/"}, true}))
+	})
+
+	It("syncs no linked checkouts when sync.links is false in YAML", func() {
+		cfg, err := ParseGavelConfig("repo/.gavel.yaml", []byte(`remote:
+  runners:
+    linux:
+      docker: {image: runner}
+      sync: {links: false}
+`))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Remote.Runners["linux"].SyncLinks()).To(BeFalse())
 	})
 
 	It("pulls nothing back when sync.down is an explicit empty list in YAML", func() {

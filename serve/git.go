@@ -36,6 +36,8 @@ func HandleGitReceive(sess ssh.Session, repoPath string, opts Options, hook Hook
 	logger.V(1).Infof("exec: git receive-pack %s", bareRepo)
 	// Offload pushes carry the job's environment as a push option (remote.EnvPushOption).
 	cmd := exec.Command("git", "-c", "receive.advertisePushOptions=true", "receive-pack", bareRepo)
+	// The hooks find the repositories a push links in opts.RepoDir.
+	cmd.Env = append(os.Environ(), RepoDirEnv+"="+opts.RepoDir)
 	cmd.Stdin = sess
 	cmd.Stdout = sess
 	cmd.Stderr = sess.Stderr()

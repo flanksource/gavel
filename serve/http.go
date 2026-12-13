@@ -91,6 +91,7 @@ func (s *Server) httpHandler() (http.Handler, error) {
 			Args: []string{"http-backend"},
 			Env: append(withoutGitEnv(os.Environ()),
 				"GIT_PROJECT_ROOT="+s.opts.RepoDir,
+				RepoDirEnv+"="+s.opts.RepoDir,
 				"GIT_HTTP_EXPORT_ALL=1",
 				"GIT_CONFIG_COUNT=3",
 				"GIT_CONFIG_KEY_0=http.receivepack", "GIT_CONFIG_VALUE_0=true",

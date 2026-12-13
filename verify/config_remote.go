@@ -115,6 +115,10 @@ type RemoteRunnerSync struct {
 	Mode    string   `yaml:"mode,omitempty" json:"mode,omitempty"`       // auto (default), git or rsync
 	Exclude []string `yaml:"exclude,omitempty" json:"exclude,omitempty"` // rsync only, on top of .gitignore
 	Down    []string `yaml:"down,omitempty" json:"down,omitempty"`       // default [.gavel/]
+	// Links syncs the sibling checkouts the workspace links to (go.work,
+	// package.json link:/file: refs, node_modules symlinks) beside it on the
+	// runner; default true (RemoteRunner.SyncLinks).
+	Links *bool `yaml:"links,omitempty" json:"links,omitempty"`
 }
 
 // RemoteEnv is the environment an offloaded job runs with. It travels to the
