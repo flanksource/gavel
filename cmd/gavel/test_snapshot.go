@@ -112,6 +112,16 @@ func emitResult(pipe *os.File, snap *testui.Snapshot, srv *testui.Server) error 
 	return nil
 }
 
+func emitFailure(pipe *os.File, snap *testui.Snapshot, srv *testui.Server, err error) error {
+	if pipe == nil {
+		return err
+	}
+	if writeErr := emitResult(pipe, snap, srv); writeErr != nil {
+		return errors.Join(err, writeErr)
+	}
+	return reportedError{err}
+}
+
 func persistPerRunSnapshot(stateRoot string, snapshot *testui.Snapshot, started time.Time) {
 	if path, err := snapshots.SavePerRun(stateRoot, snapshot, started, ""); err != nil {
 		logger.Warnf("persist per-run snapshot: %v", err)

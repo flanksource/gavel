@@ -200,13 +200,13 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 		runOpts.Preparation = preparationSession()
 	}
 	if err := offload.start(runCtx, uiServer); err != nil {
-		return nil, errors.Join(err, recordLintError(finished, err))
+		return nil, recordLintError(finished, err)
 	}
 	allResults, err := offload.runLocalLint(runCtx, runOpts)
 	err = errors.Join(err, offload.mergeFinal(offloadMerge{Lint: &allResults, Baseline: opts.Baseline}))
 	if err != nil {
 		finished.Results = allResults
-		err = errors.Join(err, recordLintError(finished, err))
+		err = recordLintError(finished, err)
 		// Same contract as a failed test run: serialized formats still get a
 		// document, so `--format json=FILE` never silently produces nothing.
 		return nil, testRunFailureValue(
@@ -238,7 +238,7 @@ func runLint(ctx context.Context, opts LintOptions) (value any, runErr error) {
 		if fixErr != nil {
 			fixErr = fmt.Errorf("ai-fix: %w", fixErr)
 			finished.Results = allResults
-			return nil, errors.Join(fixErr, recordLintError(finished, fixErr))
+			return nil, recordLintError(finished, fixErr)
 		}
 		allResults = fixed.FinalResults
 	}
@@ -424,16 +424,16 @@ func finishLint(run lintResultOptions) (any, error) {
 // recordLintError keeps a run that failed before it finished, what completed
 // with runErr as its error, as a .gavel run of its own and writes it to the
 // --result-fd pipe. last.json, which a bare --failed reads, keeps the last
-// finished run.
+// finished run. It returns the original failure along with any storage errors.
 func recordLintError(run lintResultOptions, runErr error) error {
 	snap := lintSnapshot(run)
 	snap.Error = runErr.Error()
 	path, err := snapshots.SavePerRun(run.Options.Dirs.StateRoot, snap, run.Started, "")
 	if err != nil {
-		return errors.Join(fmt.Errorf("persist failed lint run: %w", err), emitResult(run.ResultPipe, snap, run.Server))
+		return errors.Join(emitFailure(run.ResultPipe, snap, run.Server, runErr), fmt.Errorf("persist failed lint run: %w", err))
 	}
 	logger.Infof("Saved the failed lint run to %s", path)
-	return emitResult(run.ResultPipe, snap, run.Server)
+	return emitFailure(run.ResultPipe, snap, run.Server, runErr)
 }
 
 func lintSnapshot(run lintResultOptions) *testui.Snapshot {
