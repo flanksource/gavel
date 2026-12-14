@@ -73,6 +73,11 @@ func TestLoadReportsEveryProblemWithTheCatalog(t *testing.T) {
 plans:
   - {slug: hobby, name: Hobby, minutes: 200, storage: 20Gi}
 `, []string{"the plan catalog needs a default: the plan of an organization with no subscription, Clerk's free plan"}},
+		{"a default whose minutes reset", `
+default: hobby
+plans:
+  - {slug: hobby, name: Hobby, minutes: 200, storage: 20Gi}
+`, []string{`default plan "hobby" must be once: an organization with no subscription has no billing period its minutes could reset with`}},
 		{"a plan's every problem", `
 default: free
 plans:
