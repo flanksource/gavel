@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -48,11 +49,13 @@ var (
 type Kind struct {
 	Name     string `json:"name"`
 	Provider string `json:"provider"`
-	Label    string `json:"label"`
-	Host     string `json:"host"`
-	Header   string `json:"header"`
-	Prefix   string `json:"prefix,omitempty"`
-	Env      string `json:"env"`
+	// ProviderLabel names the provider for people.
+	ProviderLabel string `json:"providerLabel"`
+	Label         string `json:"label"`
+	Host          string `json:"host"`
+	Header        string `json:"header"`
+	Prefix        string `json:"prefix,omitempty"`
+	Env           string `json:"env"`
 	// KeyPrefix is how every key of this kind starts.
 	KeyPrefix string `json:"keyPrefix"`
 }
@@ -62,10 +65,37 @@ var Kinds = []Kind{
 	// Any Console key: a legacy workspace key, a personal key or a service account key, which
 	// Anthropic all take in x-api-key. Gavel sends no anthropic-workspace-id header, so scope it
 	// to one workspace.
-	{Name: "anthropic-api-key", Provider: "anthropic", Label: "Anthropic API key",
+	{Name: "anthropic-api-key", Provider: "anthropic", ProviderLabel: "Anthropic", Label: "Anthropic API key",
 		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-"},
-	{Name: "openrouter-api-key", Provider: "openrouter", Label: "OpenRouter API key",
+	{Name: "openai-api-key", Provider: "openai", ProviderLabel: "OpenAI", Label: "OpenAI API key",
+		Host: "api.openai.com", Header: "Authorization", Prefix: "Bearer ", Env: "OPENAI_API_KEY", KeyPrefix: "sk-"},
+	{Name: "openrouter-api-key", Provider: "openrouter", ProviderLabel: "OpenRouter", Label: "OpenRouter API key",
 		Host: "openrouter.ai", Header: "Authorization", Prefix: "Bearer ", Env: "ANTHROPIC_AUTH_TOKEN", KeyPrefix: "sk-or-v1-"},
+}
+
+// UpcomingProvider is a provider captain runs whose keys gavel doesn't take yet.
+type UpcomingProvider struct {
+	Provider      string `json:"provider"`
+	ProviderLabel string `json:"providerLabel"`
+}
+
+// ComingSoon are the providers captain runs only through their APIs, which a hosted run leaves no
+// transcript of, so gavel couldn't count their spend against an organization's budgets. Gavel
+// takes their keys once captain reports those calls' usage.
+var ComingSoon = []UpcomingProvider{
+	{Provider: "google", ProviderLabel: "Google"},
+	{Provider: "deepseek", ProviderLabel: "DeepSeek"},
+	{Provider: "jev", ProviderLabel: "TypeSafe (Jev)"},
+}
+
+// ProviderLabel names provider for people, as its kinds do; one gavel has no kind of is named as is.
+func ProviderLabel(provider string) string {
+	for _, kind := range Kinds {
+		if kind.Provider == provider {
+			return kind.ProviderLabel
+		}
+	}
+	return provider
 }
 
 // KindNamed returns the kind called name.
@@ -205,7 +235,8 @@ func (s Store) Edit(ctx context.Context, org uuid.UUID, user *uuid.UUID, id uuid
 			return err
 		}
 		if k.Provider != current.Provider {
-			return fmt.Errorf("%w: %s %s isn't a %s key", ErrInvalidKey, article(k.Label), k.Label, current.Provider)
+			provider := ProviderLabel(current.Provider)
+			return fmt.Errorf("%w: %s %s isn't %s %s key; add it as a key of its own", ErrInvalidKey, article(k.Label), k.Label, article(provider), provider)
 		}
 		if err := tx.Exec(`UPDATE org_model_keys SET name = ?, kind = ?, ciphertext = ?, hint = ?, updated_by = ?, updated_at = now()
 			WHERE id = ?`, name, k.Name, ciphertext, value[len(value)-4:], user, id).Error; err != nil {
@@ -317,6 +348,18 @@ func validate(kind Kind, value string) error {
 	// A subscription token starts with sk-ant- too, but Anthropic refuses it in x-api-key.
 	case kind.Name == "anthropic-api-key" && strings.HasPrefix(value, "sk-ant-oat"):
 		return fmt.Errorf("%w: a Claude subscription token isn't an Anthropic API key", ErrInvalidKey)
+	}
+	// A shorter prefix, such as OpenAI's sk-, also starts every key of a kind with a longer one,
+	// a user's own included; the longest names what the key is.
+	var match *Kind
+	for _, other := range slices.Concat(Kinds, PersonalKinds) {
+		if len(other.KeyPrefix) > len(kind.KeyPrefix) && strings.HasPrefix(value, other.KeyPrefix) &&
+			(match == nil || len(other.KeyPrefix) > len(match.KeyPrefix)) {
+			match = &other
+		}
+	}
+	if match != nil {
+		return fmt.Errorf("%w: it is %s %s, not %s %s", ErrInvalidKey, article(match.Label), match.Label, article(kind.Label), kind.Label)
 	}
 	return nil
 }

@@ -47,6 +47,9 @@ type RunSpec struct {
 	// Models are the models an agent run's step asks for, as its spec names one and as captain
 	// resolves it: a used-up budget for any of them refuses the run before it starts.
 	Models []string `json:"models,omitempty"`
+	// Provider is the provider of an agent run's model, such as anthropic or openai: the run is
+	// refused when its organization has no key of it.
+	Provider string `json:"provider,omitempty"`
 }
 
 // Dispatcher starts sandbox runs on an Executor.
@@ -91,20 +94,25 @@ type Dispatcher struct {
 	active   map[uuid.UUID]*activeRun
 }
 
-// ErrNoModelKey refuses an agent run whose organization has no model key.
+// ErrNoModelKey refuses an agent run whose organization has no key of its model's provider.
 var ErrNoModelKey = errors.New("this organization has no model key")
 
 // credentials pins the one key of the run's provider: an agent run's user's personal key when they
-// have one, else the organization's. One key, since OpenRouter and direct Anthropic use the same
-// Claude process, where a second credential would compete with the first. A run without a user,
-// such as a system job's, never uses a personal key.
+// have one, else the organization's. An agent run's provider is its model's, and the run is
+// refused without a key of it; a run naming no model is given Anthropic's, when there is one. One
+// key, since OpenRouter and direct Anthropic use the same Claude process, where a second
+// credential would compete with the first. A run without a user, such as a system job's, never
+// uses a personal key.
 func (d *Dispatcher) credentials(ctx context.Context, org uuid.UUID, user *uuid.UUID, run uuid.UUID, spec RunSpec) ([]substrate.Credential, []modelkeys.Summary, error) {
 	if d.CredentialURI == nil {
 		return nil, nil, nil
 	}
+	if spec.Kind == "agent" && spec.Provider == "" {
+		return nil, nil, errors.New("an agent run names the provider of its model, which picks the model key it needs")
+	}
 	provider := "anthropic"
-	if spec.Kind == "agent" && len(spec.Models) > 0 && strings.HasPrefix(spec.Models[0], modelkeys.OpenRouterSelector) {
-		provider = "openrouter"
+	if spec.Kind == "agent" {
+		provider = spec.Provider
 	}
 	var key *modelkeys.Summary
 	var err error
@@ -125,10 +133,13 @@ func (d *Dispatcher) credentials(ctx context.Context, org uuid.UUID, user *uuid.
 	switch {
 	case key == nil && spec.Kind != "agent":
 		return nil, nil, nil
-	case key == nil && len(spec.Models) > 0:
-		return nil, nil, fmt.Errorf("%w for %s: ask an organization admin to add one under Model keys, or add your own subscription to your profile", ErrNoModelKey, spec.Models[0])
 	case key == nil:
-		return nil, nil, fmt.Errorf("%w: an organization admin adds one under Model keys in the organization's settings", ErrNoModelKey)
+		personal := ""
+		if slices.ContainsFunc(modelkeys.PersonalKinds, func(k modelkeys.Kind) bool { return k.Provider == provider }) {
+			personal = ", or you add your own to your profile"
+		}
+		return nil, nil, fmt.Errorf("%w: none of %s's, whose model the run calls; an organization admin adds one under LLM tokens in the organization's Connections settings%s",
+			ErrNoModelKey, modelkeys.ProviderLabel(provider), personal)
 	}
 	k, ok := modelkeys.KindOf(*key)
 	if !ok {

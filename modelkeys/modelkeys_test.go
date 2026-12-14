@@ -21,9 +21,11 @@ import (
 )
 
 const (
-	apiKey     = "sk-ant-api03-abcdefghijklmnop-WXYZ"
-	oauthToken = "sk-ant-oat01-qrstuvwxyz012345-9876"
-	serviceKey = "sk-ant-svc01-qrstuvwxyz012345-9876"
+	apiKey           = "sk-ant-api03-abcdefghijklmnop-WXYZ"
+	oauthToken       = "sk-ant-oat01-qrstuvwxyz012345-9876"
+	serviceKey       = "sk-ant-svc01-qrstuvwxyz012345-9876"
+	openAIAPIKey     = "sk-proj-abcdefghijklmnop-LMNO"
+	openRouterAPIKey = "sk-or-v1-abcdefghijklmnop-QRST"
 )
 
 type fixture struct {
@@ -190,6 +192,8 @@ func TestEditRenamesAKeyAndReplacesItsValueOnlyWhenGivenOne(t *testing.T) {
 	assert.EqualError(t, err, `invalid model key: the organization has a key named "Spare"`)
 	_, err = f.store.Edit(t.Context(), f.acme, nil, key.ID, modelkeys.KeyEdit{Name: "Team", Kind: "anthropic-api-key", Value: oauthToken})
 	assert.EqualError(t, err, `invalid model key: a Claude subscription token isn't an Anthropic API key`)
+	_, err = f.store.Edit(t.Context(), f.acme, nil, key.ID, modelkeys.KeyEdit{Name: "Team", Kind: "openai-api-key", Value: openAIAPIKey})
+	assert.EqualError(t, err, "invalid model key: an OpenAI API key isn't an Anthropic key; add it as a key of its own", "a key keeps its provider")
 	_, err = f.store.Edit(t.Context(), f.other, nil, key.ID, modelkeys.KeyEdit{Name: "Mine"})
 	assert.ErrorIs(t, err, modelkeys.ErrNotFound)
 }
@@ -220,13 +224,17 @@ func TestValueAfterTheKeeperChangedSaysSo(t *testing.T) {
 func TestAddRejectsKeysTheGatewayCantInject(t *testing.T) {
 	f := newFixture(t)
 	for name, test := range map[string]struct{ kind, value, want string }{
-		"unknown kind":      {"openai-api-key", "sk-proj-1", `invalid model key: unknown kind "openai-api-key"; kinds are anthropic-api-key, openrouter-api-key`},
+		"unknown kind":      {"gemini-api-key", "AIza1", `invalid model key: unknown kind "gemini-api-key"; kinds are anthropic-api-key, openai-api-key, openrouter-api-key`},
 		"empty":             {"anthropic-api-key", "", "invalid model key: the key is empty"},
 		"too long":          {"anthropic-api-key", "sk-ant-api" + strings.Repeat("a", 4096), "invalid model key: the key is longer than 4096 bytes"},
 		"inner whitespace":  {"anthropic-api-key", "sk-ant-api03 abc", "invalid model key: the key contains whitespace or a control character"},
 		"control":           {"anthropic-api-key", "sk-ant-api03\x00abc", "invalid model key: the key contains whitespace or a control character"},
 		"wrong kind":        {"anthropic-api-key", oauthToken, `invalid model key: a Claude subscription token isn't an Anthropic API key`},
-		"unsupported oauth": {"claude-code-oauth-token", oauthToken, `invalid model key: unknown kind "claude-code-oauth-token"; kinds are anthropic-api-key, openrouter-api-key`},
+		"unsupported oauth": {"claude-code-oauth-token", oauthToken, `invalid model key: unknown kind "claude-code-oauth-token"; kinds are anthropic-api-key, openai-api-key, openrouter-api-key`},
+		"not openai":        {"openai-api-key", "pk-abc", `invalid model key: an OpenAI API key starts with "sk-"`},
+		"anthropic's":       {"openai-api-key", apiKey, "invalid model key: it is an Anthropic API key, not an OpenAI API key"},
+		"a subscription":    {"openai-api-key", oauthToken, "invalid model key: it is a Claude subscription, not an OpenAI API key"},
+		"openrouter's":      {"openai-api-key", openRouterAPIKey, "invalid model key: it is an OpenRouter API key, not an OpenAI API key"},
 	} {
 		_, err := f.store.Add(t.Context(), f.acme, nil, modelkeys.NewKey{Name: name, Kind: test.kind, Value: test.value})
 		require.ErrorIs(t, err, modelkeys.ErrInvalidKey, name)
@@ -296,15 +304,43 @@ func TestKindsDescribeHowTheGatewayInjectsEachKey(t *testing.T) {
 	apiKind, ok := modelkeys.KindNamed("anthropic-api-key")
 	require.True(t, ok)
 	assert.Equal(t, modelkeys.Kind{
-		Name: "anthropic-api-key", Provider: "anthropic", Label: "Anthropic API key",
+		Name: "anthropic-api-key", Provider: "anthropic", ProviderLabel: "Anthropic", Label: "Anthropic API key",
 		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-",
 	}, apiKind)
 	_, ok = modelkeys.KindNamed("claude-code-oauth-token")
 	assert.False(t, ok)
 	_, ok = modelkeys.KindNamed("anthropic-personal-key")
 	assert.False(t, ok)
-	_, ok = modelkeys.KindNamed("openai-api-key")
+	openAIKind, ok := modelkeys.KindNamed("openai-api-key")
+	require.True(t, ok)
+	assert.Equal(t, modelkeys.Kind{
+		Name: "openai-api-key", Provider: "openai", ProviderLabel: "OpenAI", Label: "OpenAI API key",
+		Host: "api.openai.com", Header: "Authorization", Prefix: "Bearer ", Env: "OPENAI_API_KEY", KeyPrefix: "sk-",
+	}, openAIKind)
+	openRouterKind, ok := modelkeys.KindNamed("openrouter-api-key")
+	require.True(t, ok)
+	assert.Equal(t, modelkeys.Kind{
+		Name: "openrouter-api-key", Provider: "openrouter", ProviderLabel: "OpenRouter", Label: "OpenRouter API key",
+		Host: "openrouter.ai", Header: "Authorization", Prefix: "Bearer ", Env: "ANTHROPIC_AUTH_TOKEN", KeyPrefix: "sk-or-v1-",
+	}, openRouterKind)
+	_, ok = modelkeys.KindNamed("gemini-api-key")
 	assert.False(t, ok)
+}
+
+func TestEachProviderHasItsOwnKeyRunsUse(t *testing.T) {
+	f := newFixture(t)
+	f.add(t, f.acme, "Team", "anthropic-api-key", serviceKey, false)
+	platform := f.add(t, f.acme, "Platform", "openai-api-key", openAIAPIKey, false)
+	assert.Equal(t, map[string]string{"anthropic": "Team", "openai": "Platform"}, f.inUse(t, f.acme),
+		"an OpenAI key is the first of its provider, whatever Anthropic's")
+	assert.Equal(t, "openai", platform.Provider)
+
+	value, err := f.store.ValueInUse(t.Context(), f.acme, "openai")
+	require.NoError(t, err)
+	assert.Equal(t, openAIAPIKey, value)
+	_, err = f.store.ValueInUse(t.Context(), f.other, "openai")
+	require.ErrorIs(t, err, modelkeys.ErrNotFound)
+	assert.EqualError(t, err, "model key not found: organization "+f.other.String()+" has no openai key")
 }
 
 func TestValueInUseIsTheValueOfTheKeyRunsUse(t *testing.T) {

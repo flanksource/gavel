@@ -13,13 +13,31 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// provider answers /v1/models with status, recording each request's headers.
+// provider answers Anthropic's /v1/models?limit=1 with status, recording each request's headers.
 func provider(t *testing.T, status int) (modelkeys.Checker, *[]http.Header) {
+	t.Helper()
+	return answering(t, status, "/v1/models?limit=1")
+}
+
+// openAI answers OpenAI's /v1/models with status, recording each request's headers.
+func openAI(t *testing.T, status int) (modelkeys.Checker, *[]http.Header) {
+	t.Helper()
+	return answering(t, status, "/v1/models")
+}
+
+// openRouter answers OpenRouter's /api/v1/key with status, recording each request's headers.
+func openRouter(t *testing.T, status int) (modelkeys.Checker, *[]http.Header) {
+	t.Helper()
+	return answering(t, status, "/api/v1/key")
+}
+
+// answering answers a GET of target with status, recording each request's headers.
+func answering(t *testing.T, status int, target string) (modelkeys.Checker, *[]http.Header) {
 	t.Helper()
 	var seen []http.Header
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = append(seen, r.Header.Clone())
-		if r.URL.Path != "/v1/models" || r.URL.Query().Get("limit") != "1" {
+		if r.Method != http.MethodGet || r.URL.RequestURI() != target {
 			http.NotFound(w, r)
 			return
 		}
@@ -78,4 +96,57 @@ func TestCheckRejectsSubscriptionTokens(t *testing.T) {
 	_, err := checker.Check(t.Context(), "claude-code-oauth-token", oauthToken)
 	require.ErrorIs(t, err, modelkeys.ErrInvalidKey)
 	assert.Empty(t, *seen)
+}
+
+func TestCheckSendsAnOpenAIKeyAsTheGatewayWouldAndSaysOpenAIAcceptedIt(t *testing.T) {
+	checker, seen := openAI(t, http.StatusOK)
+
+	result, err := checker.Check(t.Context(), "openai-api-key", openAIAPIKey)
+	require.NoError(t, err)
+	assert.Equal(t, modelkeys.CheckResult{Accepted: true, Message: "OpenAI accepted the key."}, result)
+	require.Len(t, *seen, 1)
+	assert.Equal(t, "Bearer "+openAIAPIKey, (*seen)[0].Get("Authorization"))
+	assert.Empty(t, (*seen)[0].Get("anthropic-version"))
+}
+
+func TestCheckSaysOpenAIRefusedAKeyWithoutRepeatingItsAnswer(t *testing.T) {
+	for status, want := range map[int]string{
+		http.StatusUnauthorized: "OpenAI refused the key: it isn't a key OpenAI knows, or it was revoked.",
+		http.StatusForbidden:    "OpenAI refused the key: it may not list models (HTTP 403).",
+	} {
+		checker, _ := openAI(t, status)
+		result, err := checker.Check(t.Context(), "openai-api-key", openAIAPIKey)
+		require.NoError(t, err)
+		assert.Equal(t, modelkeys.CheckResult{Accepted: false, Message: want}, result)
+		assert.NotContains(t, result.Message, "secret detail")
+	}
+
+	checker, _ := openAI(t, http.StatusTooManyRequests)
+	_, err := checker.Check(t.Context(), "openai-api-key", openAIAPIKey)
+	require.ErrorIs(t, err, modelkeys.ErrCheckFailed)
+	assert.Equal(t, "couldn't check the key: OpenAI answered HTTP 429; try again later", err.Error())
+}
+
+func TestCheckSendsAnOpenRouterKeyAsTheGatewayWouldAndSaysOpenRouterAcceptedIt(t *testing.T) {
+	checker, seen := openRouter(t, http.StatusOK)
+
+	result, err := checker.Check(t.Context(), "openrouter-api-key", openRouterAPIKey)
+	require.NoError(t, err)
+	assert.Equal(t, modelkeys.CheckResult{Accepted: true, Message: "OpenRouter accepted the key."}, result)
+	require.Len(t, *seen, 1)
+	assert.Equal(t, "Bearer "+openRouterAPIKey, (*seen)[0].Get("Authorization"))
+	assert.Empty(t, (*seen)[0].Get("anthropic-version"))
+}
+
+func TestCheckSaysOpenRouterRefusedAKeyWithoutRepeatingItsAnswer(t *testing.T) {
+	for status, want := range map[int]string{
+		http.StatusUnauthorized: "OpenRouter refused the key: it isn't a key OpenRouter knows, or it was revoked.",
+		http.StatusForbidden:    "OpenRouter refused the key (HTTP 403).",
+	} {
+		checker, _ := openRouter(t, status)
+		result, err := checker.Check(t.Context(), "openrouter-api-key", openRouterAPIKey)
+		require.NoError(t, err)
+		assert.Equal(t, modelkeys.CheckResult{Accepted: false, Message: want}, result)
+		assert.NotContains(t, result.Message, "secret detail")
+	}
 }

@@ -1,14 +1,13 @@
 // The organization settings page: Clerk's organization profile (general, members and, when gavel
-// bills organizations, billing) on the page at /settings, with gavel's model keys, connections, plan,
-// usage and budgets, sandbox size and sticky sandboxes sections.
+// bills organizations, billing) on the page at /settings, with gavel's connections (LLM tokens
+// among them), plan, usage and budgets, sandbox size and sticky sandboxes sections.
 import { OrganizationProfile } from '@clerk/react';
-import { UiBoxes, UiChartBar, UiKey, UiPlug, UiServer } from '@flanksource/clicky-ui/icons';
+import { UiBoxes, UiChartBar, UiPlug, UiServer } from '@flanksource/clicky-ui/icons';
 import { PlanBudgets } from './billing/PlanBudgets';
-import { ModelKeysPage } from './ModelKeys';
 import { OrgSandboxSizePanel } from './OrgSandboxSize';
 import { OrgSandboxTemplatePanel } from './OrgSandboxTemplate';
 import { OwnMeasuredUsage } from './platform/MeasuredUsagePanel';
-import { ConnectionsPanel } from './settings/ConnectionsPanel';
+import { OrgConnections } from './OrgConnections';
 import { StickySandboxesPage } from './StickySandboxes';
 import { UsageBudgets } from './usage/UsageBudgets';
 
@@ -33,11 +32,8 @@ export function OrganizationSettings() {
   return (
     <div className="h-full">
       <OrganizationProfile routing="path" path={settingsPath} appearance={pageAppearance}>
-        <OrganizationProfile.Page label="Model keys" url="model-keys" labelIcon={<UiKey />}>
-          <ModelKeysPage />
-        </OrganizationProfile.Page>
         <OrganizationProfile.Page label="Connections" url="connections" labelIcon={<UiPlug />}>
-          <ConnectionsPanel />
+          <OrgConnections />
         </OrganizationProfile.Page>
         <OrganizationProfile.Page label="Usage and budgets" url="usage" labelIcon={<UiChartBar />}>
           <div className="flex flex-col gap-6">

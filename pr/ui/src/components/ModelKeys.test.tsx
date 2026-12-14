@@ -1,4 +1,4 @@
-// Tests the organization's model keys page: each provider's named keys with the one runs use, how
+// Tests the organization's LLM tokens: each provider's named keys with the one runs use, how
 // many runs used each, adding, checking, editing, switching and removing them as an admin, what a
 // member and a platform admin see, and how a run uses the key.
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -7,7 +7,15 @@ import { queryTestWrapper } from './todos/queryTestWrapper';
 import { ModelKeysPage, ModelKeysPanel, type ModelKey } from './ModelKeys';
 
 const kinds = [
-  { name: 'anthropic-api-key', provider: 'anthropic', label: 'Anthropic API key', keyPrefix: 'sk-ant-', host: 'api.anthropic.com', header: 'x-api-key', env: 'ANTHROPIC_API_KEY' },
+  { name: 'anthropic-api-key', provider: 'anthropic', providerLabel: 'Anthropic', label: 'Anthropic API key', keyPrefix: 'sk-ant-', host: 'api.anthropic.com', header: 'x-api-key', env: 'ANTHROPIC_API_KEY' },
+  { name: 'openai-api-key', provider: 'openai', providerLabel: 'OpenAI', label: 'OpenAI API key', keyPrefix: 'sk-', host: 'api.openai.com', header: 'Authorization', prefix: 'Bearer ', env: 'OPENAI_API_KEY' },
+  { name: 'openrouter-api-key', provider: 'openrouter', providerLabel: 'OpenRouter', label: 'OpenRouter API key', keyPrefix: 'sk-or-v1-', host: 'openrouter.ai', header: 'Authorization', prefix: 'Bearer ', env: 'ANTHROPIC_AUTH_TOKEN' },
+];
+
+const comingSoon = [
+  { provider: 'google', providerLabel: 'Google' },
+  { provider: 'deepseek', providerLabel: 'DeepSeek' },
+  { provider: 'jev', providerLabel: 'TypeSafe (Jev)' },
 ];
 
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
@@ -41,16 +49,17 @@ function stubServer(keys: ModelKey[], canEdit: boolean, respond?: (request: Requ
     if (answer) return answer;
     const path = new URL(url, 'http://gavel').pathname;
     const id = path.split('/')[3];
-    if (method === 'GET') return new Response(JSON.stringify({ kinds, keys, canEdit }));
+    if (method === 'GET') return new Response(JSON.stringify({ kinds, comingSoon, keys, canEdit }));
     if (method === 'POST' && path === '/api/model-keys/check') {
       return new Response(JSON.stringify({ accepted: true, message: 'Anthropic accepted the key.' }));
     }
     if (method === 'POST' && path === '/api/model-keys') {
       const added: ModelKey = {
-        id: `k${keys.length + 1}`, name: body.name, provider: 'anthropic', kind: body.kind, hint: body.key.slice(-4),
-        inUse: body.inUse || keys.length === 0, updatedAt: '2026-12-13T12:00:00Z', updatedBy: 'u1', runsThisMonth: 0,
+        id: `k${keys.length + 1}`, name: body.name, provider: kinds.find(kind => kind.name === body.kind)!.provider, kind: body.kind,
+        hint: body.key.slice(-4), updatedAt: '2026-12-13T12:00:00Z', updatedBy: 'u1', runsThisMonth: 0, inUse: false,
       };
-      if (added.inUse) keys.forEach(key => { key.inUse = false; });
+      added.inUse = body.inUse || !keys.some(key => key.provider === added.provider);
+      if (added.inUse) keys.forEach(key => { if (key.provider === added.provider) key.inUse = false; });
       keys.push(added);
       return new Response(JSON.stringify(added), { status: 201 });
     }
@@ -82,7 +91,7 @@ it('heads the page and lists each provider\'s keys without their values', async 
   stubServer([teamKey(), consoleKey()], true);
   render(<ModelKeysPage />, { wrapper: queryTestWrapper() });
 
-  expect(screen.getByRole('heading', { level: 2, name: 'Model keys' })).toBeTruthy();
+  expect(screen.getByRole('heading', { level: 2, name: 'LLM tokens' })).toBeTruthy();
   expect(screen.getByText('Each step uses the active key for its model’s provider. The provider bills the organization.')).toBeTruthy();
   const team = within(await screen.findByRole('article', { name: 'Team key' }));
   expect(team.getByText('Used by runs')).toBeTruthy();
@@ -108,17 +117,88 @@ it('says when a key\'s runs this month are none, or one', async () => {
 it('warns that agent runs are refused while the organization has no key', async () => {
   stubServer([], true);
   render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
-  expect(await screen.findByText('No model key: agent runs are refused')).toBeTruthy();
-  expect(screen.getByText('Add a key, and agent runs use it.')).toBeTruthy();
+  const banner = await screen.findByRole('status');
+  expect(within(banner).getByText('No LLM token: agent runs are refused')).toBeTruthy();
+  expect(within(banner).getByText('Add a key, and agent runs use it.')).toBeTruthy();
   expect(screen.getByText('No Anthropic key. Add one to run steps that use Anthropic.')).toBeTruthy();
+});
+
+it('says a provider without a key needs one to run steps that use it', async () => {
+  stubServer([teamKey()], true);
+  render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
+  expect(await screen.findByRole('heading', { level: 3, name: 'OpenAI' })).toBeTruthy();
+  expect(screen.getByText('No OpenAI key. Add one to run steps that use OpenAI.')).toBeTruthy();
+  expect(screen.queryByRole('status')).toBeNull();
+});
+
+it('adds an OpenAI key, the first of its provider, refusing another provider\'s key as one', async () => {
+  const requests = stubServer([teamKey()], true);
+  render(<ModelKeysPage />, { wrapper: queryTestWrapper() });
+  fireEvent.click(await screen.findByRole('button', { name: 'Add LLM token' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Add an LLM token' }));
+
+  fireEvent.change(dialog.getByLabelText('Name'), { target: { value: 'Platform' } });
+  fireEvent.click(dialog.getByRole('button', { name: /^OpenAI API key/ }));
+  expect(dialog.getByText('Bills the organization’s OpenAI Platform account.')).toBeTruthy();
+  expect(dialog.getByText('The organization\'s first OpenAI key, so runs use it.')).toBeTruthy();
+  expect(dialog.getByText('Check it with OpenAI')).toBeTruthy();
+  const save = dialog.getByRole('button', { name: 'Save key' }) as HTMLButtonElement;
+  fireEvent.change(dialog.getByLabelText('Key'), { target: { value: 'sk-ant-api03-pasted-here-ABCD' } });
+  expect(dialog.getByRole('button', { name: /^Anthropic API key/ }).getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(dialog.getByRole('button', { name: /^OpenAI API key/ }));
+  expect(dialog.getByText('It is an Anthropic API key, not an OpenAI API key.')).toBeTruthy();
+  expect(save.disabled).toBe(true);
+  fireEvent.change(dialog.getByLabelText('Key'), { target: { value: 'sk-proj-new-key-LMNO' } });
+  expect(dialog.getByRole('button', { name: /^OpenAI API key/ }).getAttribute('aria-pressed')).toBe('true');
+  expect(save.disabled).toBe(false);
+  fireEvent.click(save);
+
+  const added = within(await screen.findByRole('article', { name: 'Platform' }));
+  expect(added.getByText('Used by runs')).toBeTruthy();
+  expect(within(screen.getByRole('article', { name: 'Team key' })).getByText('Used by runs')).toBeTruthy();
+  expect(requests).toContainEqual({
+    method: 'POST', url: '/api/model-keys', body: { name: 'Platform', kind: 'openai-api-key', key: 'sk-proj-new-key-LMNO', inUse: false },
+  });
+});
+
+it('takes a pasted key as the kind whose prefix it starts with, the longest, never one less specific than the chosen kind', async () => {
+  stubServer([teamKey()], true);
+  render(<ModelKeysPage />, { wrapper: queryTestWrapper() });
+  fireEvent.click(await screen.findByRole('button', { name: 'Add LLM token' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Add an LLM token' }));
+
+  fireEvent.change(dialog.getByLabelText('Key'), { target: { value: 'sk-or-v1-pasted-here-QRST' } });
+  expect(dialog.getByRole('button', { name: /^OpenRouter API key/ }).getAttribute('aria-pressed')).toBe('true');
+  fireEvent.change(dialog.getByLabelText('Key'), { target: { value: 'sk-ant-api03-pasted-here-ABCD' } });
+  expect(dialog.getByRole('button', { name: /^Anthropic API key/ }).getAttribute('aria-pressed')).toBe('true');
+  fireEvent.change(dialog.getByLabelText('Key'), { target: { value: 'sk-proj-pasted-here-WXYZ' } });
+  expect(dialog.getByRole('button', { name: /^Anthropic API key/ }).getAttribute('aria-pressed')).toBe('true');
+  expect(dialog.getByText('An Anthropic API key starts with sk-ant-.')).toBeTruthy();
+});
+
+it('marks each provider with its logo and shows the providers whose tokens are coming soon', async () => {
+  stubServer([teamKey()], true);
+  render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
+
+  expect(await screen.findByRole('heading', { level: 3, name: 'Anthropic' })).toBeTruthy();
+  expect(within(screen.getByRole('region', { name: 'Anthropic' })).getByRole('img', { name: 'Anthropic logo' })).toBeTruthy();
+  expect(within(screen.getByRole('region', { name: 'OpenAI' })).getByRole('img', { name: 'OpenAI logo' })).toBeTruthy();
+  expect(within(screen.getByRole('region', { name: 'OpenRouter' })).getByRole('img', { name: 'OpenRouter logo' })).toBeTruthy();
+  for (const name of ['Google', 'DeepSeek', 'TypeSafe (Jev)']) {
+    const upcoming = within(screen.getByRole('region', { name }));
+    expect(upcoming.getByRole('img', { name: `${name} logo` })).toBeTruthy();
+    expect(upcoming.getByText('Coming soon')).toBeTruthy();
+    expect(upcoming.queryByRole('button')).toBeNull();
+  }
+  expect(screen.getByText('Gavel takes these providers\' tokens once it can count their spend against the organization\'s budgets.')).toBeTruthy();
 });
 
 it('shows members the keys, and that only an admin changes them', async () => {
   stubServer([teamKey(), consoleKey()], false);
   render(<ModelKeysPage />, { wrapper: queryTestWrapper() });
   expect(await screen.findByRole('article', { name: 'Team key' })).toBeTruthy();
-  expect(screen.getByText('Only an organization admin can change model keys.')).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Add key' })).toBeNull();
+  expect(screen.getByText('Only an organization admin can change LLM tokens.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Add LLM token' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Edit Team key' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Use Console fallback for runs' })).toBeNull();
 });
@@ -149,8 +229,8 @@ it('makes a spare the key runs use', async () => {
 it('adds a named key of the chosen kind, checking its prefix as it is typed', async () => {
   const requests = stubServer([teamKey()], true);
   render(<ModelKeysPage />, { wrapper: queryTestWrapper() });
-  fireEvent.click(await screen.findByRole('button', { name: 'Add key' }));
-  const dialog = within(screen.getByRole('dialog', { name: 'Add a model key' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Add LLM token' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Add an LLM token' }));
 
   const save = dialog.getByRole('button', { name: 'Save key' }) as HTMLButtonElement;
   expect(save.disabled).toBe(true);
@@ -162,7 +242,7 @@ it('adds a named key of the chosen kind, checking its prefix as it is typed', as
   expect(key.type).toBe('password');
   fireEvent.click(dialog.getByRole('button', { name: 'Show the key' }));
   expect(key.type).toBe('text');
-  fireEvent.change(key, { target: { value: 'sk-or-v1-wrong' } });
+  fireEvent.change(key, { target: { value: 'pk-wrong' } });
   expect(dialog.getByText('An Anthropic API key starts with sk-ant-.')).toBeTruthy();
   expect(save.disabled).toBe(true);
   fireEvent.change(key, { target: { value: 'sk-ant-api03-new-key-ABCD' } });
@@ -180,8 +260,8 @@ it('adds a named key of the chosen kind, checking its prefix as it is typed', as
 it('checks an API key with Anthropic before saving it', async () => {
   const requests = stubServer([], true);
   render(<ModelKeysPage />, { wrapper: queryTestWrapper() });
-  fireEvent.click(await screen.findByRole('button', { name: 'Add key' }));
-  const dialog = within(screen.getByRole('dialog', { name: 'Add a model key' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Add LLM token' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Add an LLM token' }));
 
   fireEvent.click(dialog.getByRole('button', { name: /^Anthropic API key/ }));
   expect(dialog.getByRole('button', { name: 'Check key' })).toBeTruthy();
@@ -211,8 +291,8 @@ it('shows a refused key, and why a check or a save failed', async () => {
     return undefined;
   });
   render(<ModelKeysPage />, { wrapper: queryTestWrapper() });
-  fireEvent.click(await screen.findByRole('button', { name: 'Add key' }));
-  const dialog = within(screen.getByRole('dialog', { name: 'Add a model key' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Add LLM token' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Add an LLM token' }));
   fireEvent.change(dialog.getByLabelText('Name'), { target: { value: 'Console' } });
   fireEvent.click(dialog.getByRole('button', { name: /^Anthropic API key/ }));
   fireEvent.change(dialog.getByLabelText('Key'), { target: { value: 'sk-ant-api03-new-key-ABCD' } });
@@ -235,6 +315,7 @@ it('renames a key, keeping its value unless another is pasted', async () => {
   expect(dialog.getByText('Holds an Anthropic API key ending in 7f3c. Leave the key empty to keep it, or paste one to replace it; gavel then forgets the old one.')).toBeTruthy();
   expect(dialog.getByText('Empty keeps the key ending in 7f3c.')).toBeTruthy();
   expect(dialog.queryByLabelText('Use for runs')).toBeNull();
+  expect(dialog.queryByRole('button', { name: /^OpenAI API key/ }), 'a key keeps its provider').toBeNull();
   fireEvent.change(dialog.getByLabelText('Name'), { target: { value: 'Team' } });
   fireEvent.click(dialog.getByRole('button', { name: 'Save key' }));
   expect(await screen.findByRole('article', { name: 'Team' })).toBeTruthy();

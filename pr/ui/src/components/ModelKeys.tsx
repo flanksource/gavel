@@ -1,9 +1,10 @@
-// The organization's model keys page: each provider's named keys, the one its agent runs use and
-// the spares, how many runs used each, and how a run uses the key. Only admins change keys.
+// The organization's LLM tokens: each provider's named keys, with its logo, the one its agent runs
+// use and the spares, how many runs used each, the providers whose tokens are coming soon, and how a
+// run uses the key. Only admins change keys.
 import { useId, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Modal, Select } from '@flanksource/clicky-ui/components';
-import { UiKey } from '@flanksource/clicky-ui/icons';
+import { UiKey, UiLogoAnthropic, UiLogoDeepseek, UiLogoGemini, UiLogoOpenai } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
 import { timeAgo } from '../utils';
 import { formatDate } from './platform/dates';
@@ -12,6 +13,8 @@ import { errorText } from './usage/format';
 export interface ModelKeyKind {
   name: string;
   provider: string;
+  // providerLabel names the provider for people.
+  providerLabel: string;
   label: string;
   // keyPrefix is how every key of the kind starts.
   keyPrefix: string;
@@ -37,8 +40,15 @@ export interface ModelKey {
   lastUsedAt?: string;
 }
 
+// UpcomingProvider is a provider captain runs whose tokens gavel doesn't take yet.
+interface UpcomingProvider {
+  provider: string;
+  providerLabel: string;
+}
+
 interface ModelKeys {
   kinds: ModelKeyKind[];
+  comingSoon: UpcomingProvider[];
   keys: ModelKey[];
   canEdit: boolean;
 }
@@ -54,12 +64,28 @@ const placeholder = 'injected-by-the-substrate-egress-gateway';
 // kindHints say where a key of each kind comes from and what it bills.
 const kindHints: Record<string, string> = {
   'anthropic-api-key': 'Bills the organization’s Anthropic Console account.',
+  'openai-api-key': 'Bills the organization’s OpenAI Platform account.',
   'openrouter-api-key': 'Bills OpenRouter only for steps that select an OpenRouter model.',
 };
 
 const inputClass = 'w-full rounded border border-border bg-background px-2 py-1 text-sm';
 
-const providerName = (provider: string) => provider === 'openrouter' ? 'OpenRouter' : capitalized(provider);
+// providerLogos are the providers' logos; a provider without one shows a key.
+const providerLogos: Record<string, typeof UiKey> = {
+  anthropic: UiLogoAnthropic,
+  openai: UiLogoOpenai,
+  google: UiLogoGemini,
+  deepseek: UiLogoDeepseek,
+};
+
+function ProviderLogo({ provider, label }: { provider: string; label: string }) {
+  const Logo = providerLogos[provider] ?? UiKey;
+  return (
+    <span role="img" aria-label={`${label} logo`} className="inline-flex size-5 flex-none items-center justify-center">
+      <Logo aria-hidden="true" />
+    </span>
+  );
+}
 
 const article = (label: string) => (/^[AEIOU]/.test(label) ? 'an' : 'a');
 
@@ -90,10 +116,10 @@ export function ModelKeysPage() {
     <div className="flex flex-col gap-6 text-sm">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1">
-          <h2 className="text-xl font-semibold">Model keys</h2>
+          <h2 className="text-xl font-semibold">LLM tokens</h2>
           <p className="text-muted-foreground">Each step uses the active key for its model’s provider. The provider bills the organization.</p>
         </div>
-        {modelKeys.data?.canEdit && <Button onClick={() => setAdding(true)}>Add key</Button>}
+        {modelKeys.data?.canEdit && <Button onClick={() => setAdding(true)}>Add LLM token</Button>}
       </header>
       <ModelKeysPanel />
       {modelKeys.data && <HowARunUsesTheKey data={modelKeys.data} />}
@@ -114,11 +140,11 @@ export function ModelKeysPanel({ api = '/api' }: { api?: string }) {
     <div className="flex flex-col gap-6 text-sm">
       {data && data.keys.length === 0 && (
         <div role="status" className="flex flex-col gap-0.5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900">
-          <span className="font-semibold">No model key: agent runs are refused</span>
+          <span className="font-semibold">No LLM token: agent runs are refused</span>
           <span>{data.canEdit ? 'Add a key, and agent runs use it.' : 'Ask an organization admin to add one.'}</span>
         </div>
       )}
-      {data && !data.canEdit && <p className="text-muted-foreground">Only an organization admin can change model keys.</p>}
+      {data && !data.canEdit && <p className="text-muted-foreground">Only an organization admin can change LLM tokens.</p>}
       {data && data.keys.some(key => !key.inUse) && (
         <p className="text-muted-foreground">
           New runs use the key marked “Used by runs” for each provider. Existing runs keep their key unless you remove it.
@@ -131,14 +157,31 @@ export function ModelKeysPanel({ api = '/api' }: { api?: string }) {
           data={data}
         />
       ))}
+      {data && data.comingSoon.length > 0 && <ComingSoon providers={data.comingSoon} />}
       {modelKeys.error && <p role="alert" className="text-destructive">{errorText(modelKeys.error)}</p>}
     </div>
   );
 }
 
+// ComingSoon lists the providers captain runs whose tokens gavel doesn't take yet.
+function ComingSoon({ providers }: { providers: UpcomingProvider[] }) {
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-muted-foreground">Gavel takes these providers' tokens once it can count their spend against the organization's budgets.</p>
+      {providers.map(({ provider, providerLabel }) => (
+        <section key={provider} aria-labelledby={`model-keys-${provider}`} className="flex items-center gap-2">
+          <ProviderLogo provider={provider} label={providerLabel} />
+          <h3 id={`model-keys-${provider}`} className="text-base font-semibold">{providerLabel}</h3>
+          <span className="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">Coming soon</span>
+        </section>
+      ))}
+    </div>
+  );
+}
+
 function ProviderKeys({ provider, data }: { provider: string; data: ModelKeys }) {
-  const name = providerName(provider);
   const kinds = data.kinds.filter(kind => kind.provider === provider);
+  const name = kinds[0]?.providerLabel ?? provider;
   const keys = data.keys.filter(key => key.provider === provider);
   const [editing, setEditing] = useState<ModelKey>();
   const [removing, setRemoving] = useState<ModelKey>();
@@ -146,7 +189,10 @@ function ProviderKeys({ provider, data }: { provider: string; data: ModelKeys })
   return (
     <section className="flex flex-col gap-3" aria-labelledby={`model-keys-${provider}`}>
       <div className="flex flex-col gap-0.5">
-        <h3 id={`model-keys-${provider}`} className="text-base font-semibold">{name}</h3>
+        <div className="flex items-center gap-2">
+          <ProviderLogo provider={provider} label={name} />
+          <h3 id={`model-keys-${provider}`} className="text-base font-semibold">{name}</h3>
+        </div>
         {provider === 'openrouter' && (
           <p className="break-words text-muted-foreground">
             In <code>.gavel.yaml</code>, set <code>model: openrouter/qwen/qwen3-coder</code> under a step such as <code>todos.run</code>.
@@ -173,7 +219,7 @@ function ProviderKeys({ provider, data }: { provider: string; data: ModelKeys })
             `No ${name} key. Runs can use ${kinds.map(kind => `${article(kind.label)} ${kind.label}`).join(' or ')}.`}
         </div>
       )}
-      {editing && <KeyDialog kinds={kinds} keys={data.keys} editing={editing} onClose={() => setEditing(undefined)} />}
+      {editing && <KeyDialog kinds={data.kinds} keys={data.keys} editing={editing} onClose={() => setEditing(undefined)} />}
       {removing && <RemoveDialog modelKey={removing} kinds={kinds} keys={keys} onClose={() => setRemoving(undefined)} />}
     </section>
   );
@@ -225,7 +271,8 @@ function KeyCard({ modelKey: key, kind, canEdit, onEdit, onRemove }: {
   );
 }
 
-// KeyDialog adds a key of one of kinds or, given editing, renames it or replaces its value.
+// KeyDialog adds a key of one of kinds or, given editing, renames it or replaces its value with one
+// of a kind of its provider.
 function KeyDialog({ kinds, keys, editing, onClose }: {
   kinds: ModelKeyKind[];
   keys: ModelKey[];
@@ -239,13 +286,16 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
   const [value, setValue] = useState('');
   const [shown, setShown] = useState(false);
   const [useForRuns, setUseForRuns] = useState(false);
-  const kind = kinds.find(k => k.name === kindName) ?? kinds[0];
+  const choices = editing ? kinds.filter(k => k.provider === editing.provider) : kinds;
+  const kind = choices.find(k => k.name === kindName) ?? choices[0];
   const key = value.trim();
-  const wrong = key !== '' && !key.startsWith(kind.keyPrefix);
+  // A shorter prefix, such as OpenAI's sk-, also starts every key of a kind with a longer one.
+  const otherKind = kinds.find(k => k.keyPrefix.length > kind.keyPrefix.length && key.startsWith(k.keyPrefix));
+  const wrong = key !== '' && (!key.startsWith(kind.keyPrefix) || otherKind !== undefined);
   const keyOk = key.length > kind.keyPrefix.length + 4 && !wrong;
   const ok = name.trim() !== '' && (editing ? !wrong && (key === '' || keyOk) : keyOk);
   const inUse = keys.find(k => k.provider === kind.provider && k.inUse);
-  const provider = providerName(kind.provider);
+  const provider = kind.providerLabel;
 
   const check = useMutation({
     mutationFn: () => mutationJSON<CheckResult>({ url: '/api/model-keys/check', method: 'POST', body: { kind: kind.name, key }, context: 'check the key' }),
@@ -264,15 +314,22 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
     },
   });
 
-  const keyHint = wrong
-    ? `${capitalized(article(kind.label))} ${kind.label} starts with ${kind.keyPrefix}.`
-    : editing ? `Empty keeps the key ending in ${editing.hint}.` : 'Paste it whole; gavel trims spaces around it.';
+  const keyHint = otherKind
+    ? `It is ${article(otherKind.label)} ${otherKind.label}, not ${article(kind.label)} ${kind.label}.`
+    : wrong
+      ? `${capitalized(article(kind.label))} ${kind.label} starts with ${kind.keyPrefix}.`
+      : editing ? `Empty keeps the key ending in ${editing.hint}.` : 'Paste it whole; gavel trims spaces around it.';
   const editingKind = editing && kinds.find(k => k.name === editing.kind);
-  // When editing, kinds only includes the current provider's key types.
+  // changeKey takes a pasted key and picks the kind it starts like, the one with the longest prefix
+  // when several match, such as OpenRouter's sk-or-v1- over OpenAI's sk-; editing, only a kind of the
+  // key's provider. It never picks a kind whose prefix starts the chosen kind's, such as OpenAI's sk-
+  // for a mistyped Anthropic key.
   const changeKey = (next: string) => {
     setValue(next);
-    const match = kinds.find(k => next.trim().startsWith(k.keyPrefix));
-    if (match) setKindName(match.name);
+    const match = choices
+      .filter(k => next.trim().startsWith(k.keyPrefix))
+      .reduce<ModelKeyKind | undefined>((longest, k) => (longest && longest.keyPrefix.length >= k.keyPrefix.length ? longest : k), undefined);
+    if (match && !kind.keyPrefix.startsWith(match.keyPrefix)) setKindName(match.name);
     check.reset();
   };
 
@@ -280,7 +337,7 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
     <Modal
       open
       onClose={onClose}
-      title={editing ? `Edit ${editing.name}` : 'Add a model key'}
+      title={editing ? `Edit ${editing.name}` : 'Add an LLM token'}
       size="lg"
       footer={
         <div className="flex items-center justify-end gap-2">
@@ -303,7 +360,7 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1 font-medium">Kind of key</legend>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {kinds.map(k => (
+            {choices.map(k => (
               <Button
                 key={k.name}
                 variant="outline"
@@ -403,7 +460,7 @@ function RemoveDialog({ modelKey: key, kinds, keys, onClose }: {
       onClose();
     },
   });
-  const provider = providerName(key.provider);
+  const provider = kinds.find(kind => kind.provider === key.provider)?.providerLabel ?? key.provider;
 
   return (
     <Modal
