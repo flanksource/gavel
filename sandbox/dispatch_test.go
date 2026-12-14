@@ -288,7 +288,7 @@ func TestDispatcherGivesEachRunItsOrganizationsKeys(t *testing.T) {
 	withModelKeys(t, dispatcher)
 	addModelKey(t, dispatcher.Keys, org, "anthropic-api-key", "sk-ant-api01-dispatch-test")
 
-	run, err := dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent"}, nil)
+	run, err := dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent", Provider: "anthropic"}, nil)
 	require.NoError(t, err)
 	_, err = run.Wait(t.Context())
 	require.NoError(t, err)
@@ -353,7 +353,7 @@ func TestDispatcherRecordsTheKeyEachRunStartsWith(t *testing.T) {
 	spare, err := dispatcher.Keys.Add(t.Context(), org, nil, modelkeys.NewKey{Name: "Spare", Kind: "anthropic-api-key", Value: "sk-ant-api03-dispatch-spare"})
 	require.NoError(t, err)
 
-	run, err := dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent"}, nil)
+	run, err := dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent", Provider: "anthropic"}, nil)
 	require.NoError(t, err)
 	_, err = run.Wait(t.Context())
 	require.NoError(t, err)
@@ -367,18 +367,46 @@ func TestDispatcherRecordsTheKeyEachRunStartsWith(t *testing.T) {
 	assert.Equal(t, int64(1), pinned)
 }
 
-func TestDispatcherRefusesAnAgentRunWithoutAModelKey(t *testing.T) {
+func TestDispatcherRefusesAnAgentRunWithoutAKeyOfItsModelsProvider(t *testing.T) {
 	executor := &memoryExecutor{output: "ok\n"}
 	dispatcher, db, _, org := newDispatcher(t, executor)
 	withModelKeys(t, dispatcher)
 
-	_, err := dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent"}, nil)
+	_, err := dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent", Provider: "anthropic"}, nil)
 	require.ErrorIs(t, err, ErrNoModelKey)
-	assert.EqualError(t, err, "this organization has no model key: an organization admin adds one under Model keys in the organization's settings")
+	assert.EqualError(t, err, "this organization has no model key: none of Anthropic's, whose model the run calls; an organization admin adds one under Model keys in the organization's settings, or you add your own to your profile")
+
+	addModelKey(t, dispatcher.Keys, org, "anthropic-api-key", "sk-ant-api03-dispatch-test")
+	_, err = dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent", Provider: "openai"}, nil)
+	require.ErrorIs(t, err, ErrNoModelKey, "another provider's key doesn't serve the run's model")
+	assert.EqualError(t, err, "this organization has no model key: none of OpenAI's, whose model the run calls; an organization admin adds one under Model keys in the organization's settings")
+
+	_, err = dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent"}, nil)
+	assert.EqualError(t, err, "an agent run names the provider of its model, which picks the model key it needs")
 	assert.Empty(t, executor.submitted)
 	var runs int64
 	require.NoError(t, db.Raw(`SELECT count(*) FROM sandbox_runs WHERE org_id = ?`, org).Scan(&runs).Error)
 	assert.Zero(t, runs, "a refused run isn't recorded")
+}
+
+func TestDispatcherGivesAnOpenAIRunTheOrganizationsOpenAIKey(t *testing.T) {
+	executor := &memoryExecutor{output: "ok\n"}
+	dispatcher, _, _, org := newDispatcher(t, executor)
+	withModelKeys(t, dispatcher)
+	addModelKey(t, dispatcher.Keys, org, "openai-api-key", "sk-proj-dispatch-test")
+
+	run, err := dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent", Provider: "openai"}, nil)
+	require.NoError(t, err)
+	_, err = run.Wait(t.Context())
+	require.NoError(t, err)
+	require.Len(t, executor.submitted, 1)
+	assert.Equal(t, []substrate.Credential{{
+		Host: "api.openai.com", Header: "Authorization", Prefix: "Bearer ", Env: "OPENAI_API_KEY",
+		URI: "ate-secret://gavel/beta/" + run.ID.String() + "/openai",
+	}}, executor.submitted[0].Credentials)
+	value, err := dispatcher.Keys.RunValue(t.Context(), org, run.ID, "openai")
+	require.NoError(t, err)
+	assert.Equal(t, "sk-proj-dispatch-test", value)
 }
 
 func TestDispatcherWithoutCredentialURIsUsesNoOrganizationKeys(t *testing.T) {
@@ -474,7 +502,7 @@ func TestDispatcherRecordsARunThatExecutesElsewhere(t *testing.T) {
 	addModelKey(t, dispatcher.Keys, org, "anthropic-api-key", "sk-ant-api03-dispatch-test")
 	id, todo := uuid.New(), uuid.New()
 
-	run, err := dispatcher.RecordRun(t.Context(), id, tenant.Scope{OrgID: org}, RunSpec{Kind: "agent", TodoID: &todo, Step: "run"})
+	run, err := dispatcher.RecordRun(t.Context(), id, tenant.Scope{OrgID: org}, RunSpec{Kind: "agent", Provider: "anthropic", TodoID: &todo, Step: "run"})
 	require.NoError(t, err)
 	assert.Empty(t, executor.submitted, "the run executes elsewhere than a job of the dispatcher's")
 	token, err := VerifyRunToken(VerifyRunTokenOptions{Key: dispatcher.TokenKey, Token: run.Token, Now: time.Now()})
@@ -511,7 +539,7 @@ func TestDispatcherRecordsNoAgentRunWithoutAModelKey(t *testing.T) {
 	dispatcher, _, _, org := newDispatcher(t, &memoryExecutor{})
 	withModelKeys(t, dispatcher)
 
-	_, err := dispatcher.RecordRun(t.Context(), uuid.New(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent"})
+	_, err := dispatcher.RecordRun(t.Context(), uuid.New(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent", Provider: "anthropic"})
 	require.ErrorIs(t, err, ErrNoModelKey)
 }
 

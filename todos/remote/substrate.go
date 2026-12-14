@@ -22,6 +22,7 @@ import (
 	"github.com/flanksource/gavel/sandbox/runclient"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/todos/lifecycle"
+	todorun "github.com/flanksource/gavel/todos/run"
 	"github.com/google/uuid"
 )
 
@@ -57,6 +58,7 @@ func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (res
 	id := uuid.New()
 	todo := r.TodoID
 	model := run.Input.Resolved.Spec.Model
+	provider := "openrouter"
 	if slug, ok := strings.CutPrefix(model.Name, modelkeys.OpenRouterModelPrefix); ok {
 		vendor, name, _ := strings.Cut(slug, "/")
 		if vendor == "" || name == "" || strings.Contains(name, "/") {
@@ -68,8 +70,10 @@ func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (res
 		if len(model.Fallbacks) > 0 {
 			return result, fmt.Errorf("OpenRouter runs use one endpoint and key: remove the step's fallback models")
 		}
+	} else if provider, err = todorun.ModelProvider(model); err != nil {
+		return result, fmt.Errorf("the step's model %q is no provider's gavel knows, so it can't tell which model key the run needs: %w", model.Name, err)
 	}
-	spec := sandbox.RunSpec{Kind: "agent", RepoID: r.Repo.ID, Ref: "HEAD", SHA: r.SHA, TodoID: &todo, Models: stepModels(model)}
+	spec := sandbox.RunSpec{Kind: "agent", RepoID: r.Repo.ID, Ref: "HEAD", SHA: r.SHA, TodoID: &todo, Models: stepModels(model), Provider: provider}
 	if pr := run.Hooks.PR; pr != nil {
 		// A step on a linked PR starts from the PR's head, which the base repository has under
 		// the PR's own ref, and serve acts on that PR alone for it.

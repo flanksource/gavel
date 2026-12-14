@@ -73,6 +73,16 @@ var Kinds = []Kind{
 		Host: "openrouter.ai", Header: "Authorization", Prefix: "Bearer ", Env: "ANTHROPIC_AUTH_TOKEN", KeyPrefix: "sk-or-v1-"},
 }
 
+// ProviderLabel names provider for people, as its kinds do; one gavel has no kind of is named as is.
+func ProviderLabel(provider string) string {
+	for _, kind := range Kinds {
+		if kind.Provider == provider {
+			return kind.ProviderLabel
+		}
+	}
+	return provider
+}
+
 // KindNamed returns the kind called name.
 func KindNamed(name string) (Kind, bool) {
 	for _, kind := range Kinds {

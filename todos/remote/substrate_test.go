@@ -28,6 +28,7 @@ import (
 	"github.com/flanksource/gavel/budget"
 	"github.com/flanksource/gavel/commitauthor"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/sandbox/runclient"
 	"github.com/flanksource/gavel/tenant"
@@ -443,6 +444,40 @@ func TestSubstrateRunnerRecordsTheModelsItsStepAsksFor(t *testing.T) {
 	require.Len(t, record.Spec.Models, 2, "as the spec names it, and as captain resolves it: %v", record.Spec.Models)
 	assert.Equal(t, "sonnet", record.Spec.Models[0])
 	assert.True(t, strings.HasPrefix(record.Spec.Models[1], "claude-sonnet-"), record.Spec.Models[1])
+}
+
+func TestSubstrateRunnerRecordsTheProviderOfItsStepsModel(t *testing.T) {
+	hosted := newHostedRun(t, &environment{t: t})
+	_, err := hosted.runner.Run(t.Context(), step())
+	require.NoError(t, err)
+	assert.Equal(t, "anthropic", onlyRun(t, hosted).Spec.Provider)
+
+	hosted = newHostedRun(t, &environment{t: t})
+	run := step()
+	run.Input.Resolved.Spec.Model = api.Model{Name: "gpt-5.5", Mode: api.ModeAgent}
+	_, err = hosted.runner.Run(t.Context(), run)
+	require.NoError(t, err)
+	assert.Equal(t, "openai", onlyRun(t, hosted).Spec.Provider, "derived from the model's name when the spec names no provider")
+
+	hosted = newHostedRun(t, &environment{t: t})
+	run = step()
+	run.Input.Resolved.Spec.Model = api.Model{Name: modelkeys.OpenRouterModelPrefix + "qwen/qwen3-coder", Provider: api.Anthropic, Mode: api.ModeAgent}
+	_, err = hosted.runner.Run(t.Context(), run)
+	require.NoError(t, err)
+	assert.Equal(t, "openrouter", onlyRun(t, hosted).Spec.Provider, "an OpenRouter model runs on Claude's transport but calls OpenRouter")
+}
+
+func TestSubstrateRunnerRefusesAStepWhoseModelNamesNoProvider(t *testing.T) {
+	hosted := newHostedRun(t, &environment{t: t})
+	run := step()
+	run.Input.Resolved.Spec.Model = api.Model{Name: "mystery-model", Mode: api.ModeAgent}
+
+	_, err := hosted.runner.Run(t.Context(), run)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `the step's model "mystery-model" is no provider's gavel knows, so it can't tell which model key the run needs: `)
+	var runs int64
+	require.NoError(t, hosted.runner.Dispatcher.DB.Raw(`SELECT count(*) FROM sandbox_runs WHERE org_id = ?`, hosted.org).Scan(&runs).Error)
+	assert.Zero(t, runs)
 }
 
 func TestSubstrateRunnerRefusesAStepWhoseModelsBudgetIsUsedUp(t *testing.T) {
