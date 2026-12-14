@@ -10,12 +10,20 @@ import (
 	"github.com/google/uuid"
 )
 
+type OrgListOptions struct {
+	Filters          todos.DiscoveryFilters
+	WorkspaceIDs     []uuid.UUID
+	ExcludeRootPaths []string
+	IssueID          *uuid.UUID
+}
+
 // ListOrg lists the todos of every workspace in the provider's organization whose
 // root path is not in excludeRootPaths, as the context's user sees them. It reads
 // the database only: nothing is reconciled and no workspace is prepared on disk.
 // Each todo's CWD is its workspace's root path.
-func (p *Provider) ListOrg(ctx context.Context, filters todos.DiscoveryFilters, excludeRootPaths []string) (types.TODOS, error) {
-	workspaces, err := p.repository.ListOrgWorkspaces(ctx, excludeRootPaths)
+func (p *Provider) ListOrg(ctx context.Context, opts OrgListOptions) (types.TODOS, error) {
+	filters := opts.Filters
+	workspaces, err := p.repository.ListOrgWorkspaces(ctx, native.WorkspaceSelection{IDs: opts.WorkspaceIDs, ExcludeRootPaths: opts.ExcludeRootPaths})
 	if err != nil {
 		return nil, err
 	}
@@ -31,11 +39,14 @@ func (p *Provider) ListOrg(ctx context.Context, filters todos.DiscoveryFilters, 
 		ids = append(ids, workspaces[index].ID)
 	}
 	issues, err := p.repository.ListWorkspaceIssues(ctx, native.IssueSelection{
-		WorkspaceIDs: ids, UpdatedSince: filters.UpdatedSince,
+		WorkspaceIDs: ids, IssueID: opts.IssueID, UpdatedSince: filters.UpdatedSince,
 		Visibility: native.Visibility(filters.Visibility), CreatedBy: filters.CreatedBy,
 	})
 	if err != nil {
 		return nil, err
+	}
+	if len(issues) == 0 {
+		return types.TODOS{}, nil
 	}
 	failures, err := prepareWorkspaceLists(ctx, providers, ids, issues)
 	if err != nil {

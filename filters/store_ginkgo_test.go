@@ -40,6 +40,18 @@ var _ = Describe("filters.Store", Ordered, func() {
 		store, ctx = filters.NewStore(db), context.Background()
 	})
 
+	It("reuses the owner’s values until an edit and never shares mutable slices", func() {
+		first, err := store.Add(ctx, bob, filters.HiddenProjects, "/src/example")
+		Expect(err).NotTo(HaveOccurred())
+		first.Values[0] = "/src/changed"
+		warm, err := store.Get(ctx, bob, filters.HiddenProjects)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(warm.Values).To(Equal([]string{"/src/example"}))
+		empty, err := store.Remove(ctx, bob, filters.HiddenProjects, "/src/example")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(empty.Values).To(BeEmpty())
+	})
+
 	It("returns an empty filter of its kind for a well-known name with no row", func() {
 		got, err := store.Get(ctx, local, filters.HiddenGitHubOrgs)
 		Expect(err).NotTo(HaveOccurred())

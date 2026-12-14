@@ -155,6 +155,7 @@ func (r *Repository) ListIssues(ctx context.Context, workspaceID uuid.UUID) ([]I
 
 // IssueSelection selects the issues ListWorkspaceIssues returns.
 type IssueSelection struct {
+	IssueID      *uuid.UUID
 	WorkspaceIDs []uuid.UUID
 	// UpdatedSince, when set, keeps only issues updated at or after it.
 	UpdatedSince time.Time
@@ -167,6 +168,10 @@ func (r *Repository) ListWorkspaceIssues(ctx context.Context, selection IssueSel
 	visible, visibleArgs := visibleIssue(ctx, "issue")
 	query := `SELECT ` + issueColumns + ` FROM ` + issueFrom + ` WHERE issue.workspace_id IN ? AND ` + inOrgWorkspace("issue.workspace_id") + ` AND ` + visible
 	args := append([]any{selection.WorkspaceIDs, r.org}, visibleArgs...)
+	if selection.IssueID != nil {
+		query += " AND issue.id = ?"
+		args = append(args, *selection.IssueID)
+	}
 	if selection.Visibility != "" {
 		query += " AND issue.visibility = ?"
 		args = append(args, selection.Visibility)
@@ -190,13 +195,22 @@ func (r *Repository) ListWorkspaceIssues(ctx context.Context, selection IssueSel
 	return issues, nil
 }
 
+type WorkspaceSelection struct {
+	IDs              []uuid.UUID
+	ExcludeRootPaths []string
+}
+
 // ListOrgWorkspaces returns the organization's workspaces whose primary path is
 // not one of excludeRootPaths, so a caller can list every workspace's issues with
 // ListWorkspaceIssues without naming them.
-func (r *Repository) ListOrgWorkspaces(ctx context.Context, excludeRootPaths []string) ([]Workspace, error) {
+func (r *Repository) ListOrgWorkspaces(ctx context.Context, selection WorkspaceSelection) ([]Workspace, error) {
 	query := `SELECT ` + workspaceColumns + ` FROM ` + workspaceFrom + ` WHERE workspace.org_id = ?`
 	args := []any{r.org}
-	if len(excludeRootPaths) > 0 {
+	if len(selection.IDs) > 0 {
+		query += " AND workspace.id IN ?"
+		args = append(args, selection.IDs)
+	}
+	if excludeRootPaths := selection.ExcludeRootPaths; len(excludeRootPaths) > 0 {
 		excluded := make([]string, 0, len(excludeRootPaths))
 		for _, path := range excludeRootPaths {
 			excluded = append(excluded, normalizeWorkspacePath(path))

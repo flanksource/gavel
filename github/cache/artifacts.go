@@ -11,6 +11,7 @@ import (
 	"github.com/flanksource/commons-db/artifact"
 	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/readcache"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
 )
@@ -43,7 +44,7 @@ func openStore(db *database.DB) (*Store, error) {
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	return &Store{db: db, writeMu: &sync.Mutex{}, org: tenant.LocalOrgID, blobs: backend, artifacts: artifacts}, nil
+	return &Store{db: db, counts: &readcache.Cache[map[string]int64]{}, writeMu: &sync.Mutex{}, org: tenant.LocalOrgID, blobs: backend, artifacts: artifacts}, nil
 }
 
 const (

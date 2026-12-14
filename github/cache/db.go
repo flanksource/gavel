@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"sync"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/readcache"
 	"github.com/flanksource/gavel/service"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
@@ -37,6 +39,7 @@ const (
 // org unless the Store came from ForOrg.
 type Store struct {
 	db       *database.DB
+	counts   *readcache.Cache[map[string]int64]
 	disabled bool
 	writeMu  *sync.Mutex
 	org      uuid.UUID
@@ -169,7 +172,7 @@ type Status struct {
 	Error        string           `json:"error,omitempty"`
 }
 
-// Status returns a point-in-time snapshot of cache config and row counts.
+// Status probes connectivity on each call and reuses recent table counts.
 // Safe to call on a disabled store. Another organization than the local one
 // sees only whether the cache works: the DSN and the counts describe the host.
 func (s *Store) Status() Status {
@@ -212,6 +215,27 @@ func (s *Store) Status() Status {
 		return st
 	}
 
+	pool, err := s.gorm().DB()
+	if err != nil {
+		st.Error = err.Error()
+		return st
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := pool.PingContext(ctx); err != nil {
+		st.Error = err.Error()
+		return st
+	}
+	counts, err := s.counts.Get(ctx, "tables", s.tableCounts)
+	if err != nil {
+		st.Error = err.Error()
+		return st
+	}
+	st.Counts = maps.Clone(counts)
+	return st
+}
+
+func (s *Store) tableCounts(ctx context.Context) (map[string]int64, error) {
 	tables := []string{
 		"workflow_run_caches",
 		"job_log_caches",
@@ -230,13 +254,13 @@ func (s *Store) Status() Status {
 		"linter_executions",
 		"debounce_metadata",
 	}
+	counts := make(map[string]int64, len(tables))
 	for _, table := range tables {
 		var n int64
-		if err := s.gorm().Table(table).Count(&n).Error; err != nil {
-			st.Error = fmt.Sprintf("count %s: %v", table, err)
-			continue
+		if err := s.gorm().WithContext(ctx).Table(table).Count(&n).Error; err != nil {
+			return nil, fmt.Errorf("count %s: %w", table, err)
 		}
-		st.Counts[table] = n
+		counts[table] = n
 	}
-	return st
+	return counts, nil
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -81,7 +80,7 @@ func openTodoListing(ctx context.Context, store *listcache.Store, l *Listings) (
 						filters.Visibility, filters.CreatedBy = string(native.VisibilityPrivate), req.PrivateOwner
 					}
 				}
-				return s.recentTodoRows(ctx, filters)
+				return s.listingTodoRows(ctx, todoruntime.OrgListOptions{Filters: filters})
 			},
 		},
 	})
@@ -90,8 +89,8 @@ func openTodoListing(ctx context.Context, store *listcache.Store, l *Listings) (
 // todoWindow is how far back the todos L0 holds reach.
 const todoWindow = 7 * 24 * time.Hour
 
-func (s *Server) recentTodoRows(ctx context.Context, filters todos.DiscoveryFilters) ([]TodoRow, error) {
-	resp, err := s.orgTodoList(s.systemContext(ctx), filters, nil)
+func (s *Server) listingTodoRows(ctx context.Context, opts todoruntime.OrgListOptions) ([]TodoRow, error) {
+	resp, err := s.orgTodoList(s.systemContext(ctx), opts)
 	if err != nil {
 		return nil, err
 	}
@@ -106,8 +105,8 @@ func filed(value string) []string {
 	return []string{value}
 }
 
-// todoRow reads one todo of the Server's organization as the flat list shows it, by
-// listing its workspace: ErrNotFound when the organization has no such todo.
+// todoRow reads one todo of the Server's organization as the flat list shows it, with
+// ErrNotFound when the organization has no such todo.
 func (s *Server) todoRow(ctx context.Context, id string) (TodoRow, error) {
 	if row, ok, batched := prefetched[TodoRow](ctx, id); batched {
 		if !ok {
@@ -130,48 +129,14 @@ func (s *Server) todoRow(ctx context.Context, id string) (TodoRow, error) {
 	if err != nil {
 		return TodoRow{}, err
 	}
-	rows, err := s.workspaceTodoRows(ctx, issue.WorkspaceID)
+	rows, err := s.listingTodoRows(ctx, todoruntime.OrgListOptions{WorkspaceIDs: []uuid.UUID{issue.WorkspaceID}, IssueID: &issueID})
 	if err != nil {
 		return TodoRow{}, err
 	}
-	if i := slices.IndexFunc(rows, func(row TodoRow) bool { return row.ID == id }); i >= 0 {
-		return rows[i], nil
+	if len(rows) == 0 {
+		return TodoRow{}, collection.ErrNotFound
 	}
-	return TodoRow{}, collection.ErrNotFound
-}
-
-// workspaceTodoRows lists every todo of one workspace of the Server's organization as
-// the flat list shows it; a workspace that is gone has none.
-func (s *Server) workspaceTodoRows(ctx context.Context, workspaceID uuid.UUID) ([]TodoRow, error) {
-	if s.workspaceData == nil {
-		return nil, fmt.Errorf("todo listing: workspace data has not started")
-	}
-	ctx = s.systemContext(ctx)
-	repository, err := s.todoRepository()
-	if err != nil {
-		return nil, err
-	}
-	workspace, err := repository.GetWorkspace(ctx, workspaceID)
-	if errors.Is(err, native.ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	options := todoruntime.WorkspaceOptions{Name: workspace.DisplayName, RootPath: workspace.RootPath, SandboxedRuns: s.hosted}
-	provider, err := todoruntime.Resolved(ctx, s.workspaceData.db, options, workspace)
-	if err != nil {
-		return nil, err
-	}
-	items, err := provider.List(ctx, todos.DiscoveryFilters{})
-	if err != nil {
-		return nil, err
-	}
-	summaries, err := s.todoListRows(items)
-	if err != nil {
-		return nil, err
-	}
-	return s.todoRows(summaries), nil
+	return rows[0], nil
 }
 
 func (s *Server) todoRows(summaries []todoSummary) []TodoRow {
@@ -210,38 +175,31 @@ func (s *Server) syncTodoListing(ctx context.Context, workspaceIDs ...uuid.UUID)
 	if s.listings == nil {
 		return nil
 	}
+	rows, err := s.listingTodoRows(ctx, todoruntime.OrgListOptions{
+		WorkspaceIDs: workspaceIDs,
+		Filters:      todos.DiscoveryFilters{UpdatedSince: time.Now().Add(-todoWindow)},
+	})
+	if err != nil {
+		return err
+	}
+	batch := listingSync[TodoRow]{Listing: s.listings.Todos, Org: s.orgID(), ID: todoRowID, Rows: rows}
+	if len(workspaceIDs) > 0 {
+		affected := map[string]bool{}
+		for _, id := range workspaceIDs {
+			affected[id.String()] = true
+		}
+		batch.Held = func(row TodoRow) bool { return affected[row.WorkspaceID] }
+	}
+	if err := syncListing(ctx, batch); err != nil {
+		return err
+	}
 	if len(workspaceIDs) == 0 {
-		rows, err := s.recentTodoRows(ctx, todos.DiscoveryFilters{UpdatedSince: time.Now().Add(-todoWindow)})
-		if err != nil {
-			return err
-		}
-		if err := syncListing(ctx, listingSync[TodoRow]{Listing: s.listings.Todos, Org: s.orgID(), ID: todoRowID, Rows: rows}); err != nil {
-			return err
-		}
 		return s.listings.Todos.WarmOrg(ctx, s.orgID())
 	}
-	scopes := map[string]bool{}
 	var errs []error
-	for _, id := range workspaceIDs {
-		rows, err := s.workspaceTodoRows(ctx, id)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		// Older todos are read from the database on request, not held.
-		floor := time.Now().Add(-todoWindow)
-		rows = slices.DeleteFunc(rows, func(row TodoRow) bool { return row.UpdatedAt.Before(floor) })
-		workspace := id.String()
-		if err := syncListing(ctx, listingSync[TodoRow]{
-			Listing: s.listings.Todos, Org: s.orgID(), ID: todoRowID, Rows: rows,
-			Held: func(row TodoRow) bool { return row.WorkspaceID == workspace },
-		}); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		for _, row := range rows {
-			scopes[s.listings.Todos.KeyOf(row).Scope] = true
-		}
+	scopes := map[string]bool{}
+	for _, row := range rows {
+		scopes[s.listings.Todos.KeyOf(row).Scope] = true
 	}
 	// A workspace event can introduce a creator's first private partition.
 	for scope := range scopes {

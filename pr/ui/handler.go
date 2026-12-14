@@ -30,6 +30,7 @@ import (
 	"github.com/flanksource/gavel/filters"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/github/cache"
+	"github.com/flanksource/gavel/internal/readcache"
 	"github.com/flanksource/gavel/launch"
 	prcreate "github.com/flanksource/gavel/pr/create"
 	"github.com/flanksource/gavel/pr/model"
@@ -160,8 +161,10 @@ type Server struct {
 	gitChanges    sse.Notifier
 	launchService *launch.Service
 	// listings are the cached listings served at cacheDataPrefix; nil serves none.
-	listings     *Listings
-	sessionCache *sessioncache.Service
+	listings        *Listings
+	sessionCache    *sessioncache.Service
+	sessionSources  readcache.Cache[[]sessionProjectSources]
+	sessionRunLinks readcache.Cache[map[uuid.UUID]sessionRun]
 
 	// hosted restricts Handler to the hosted route allowlist (see hosted.go).
 	hosted bool

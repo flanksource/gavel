@@ -9,6 +9,7 @@ import (
 	"github.com/flanksource/gavel/git/gitstate"
 	"github.com/flanksource/gavel/listcache"
 	"github.com/flanksource/gavel/todos"
+	"github.com/flanksource/gavel/todos/native"
 	todoruntime "github.com/flanksource/gavel/todos/runtime"
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
@@ -60,12 +61,63 @@ var _ = Describe("GET /api/sessions", func() {
 		_, err = service.Warm(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		tracked.server.sessionCache = service
+		loads := 0
+		open := openTodoProvider
+		openTodoProvider = func(ctx context.Context, dir string) (todos.Provider, error) {
+			loads++
+			return open(ctx, dir)
+		}
 		after := serveProjectGit(tracked.server, http.MethodGet, "/api/sessions", nil)
 		Expect(after.Code).To(Equal(http.StatusOK), after.Body.String())
 		Expect(after.Header()).To(HaveKey("X-Change-Cursor"))
 		Expect(after.Body.String()).To(MatchJSON(before.Body.String()))
+		Expect(loads).To(Equal(1))
+		warm := serveProjectGit(tracked.server, http.MethodGet, "/api/sessions", nil)
+		Expect(warm.Body.String()).To(MatchJSON(after.Body.String()))
+		Expect(warm.Header().Get("X-Change-Cursor")).To(Equal(after.Header().Get("X-Change-Cursor")))
+		Expect(loads).To(Equal(1))
+		provider, err := open(ctx, f.repo)
+		Expect(err).NotTo(HaveOccurred())
+		child, err := provider.(sessionLinkSource).Captain().CreateOrGetSession(ctx, captaindb.CreateSessionInput{
+			ID: uuid.New(), Source: "claude", Provider: "anthropic", CWD: f.worktree, Title: "New session", InitialPrompt: "Another task",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(service.Refresh(ctx, child.ID)).To(Succeed())
+		changed := serveProjectGit(tracked.server, http.MethodGet, "/api/sessions", nil)
+		Expect(decodeProjectGit[sessionsResponse](changed).Sessions).To(HaveLen(2))
+		Expect(loads).To(Equal(1), "activity changes must reuse project sources")
+		tracked.server.NotifyGitChange()
+		refresh := serveProjectGit(tracked.server, http.MethodGet, "/api/sessions", nil)
+		Expect(refresh.Code).To(Equal(http.StatusOK))
+		Expect(loads).To(Equal(2))
 		head := serveProjectGit(tracked.server, http.MethodHead, "/api/sessions/changes", nil)
 		Expect(head.Header().Get("Content-Type")).To(Equal("text/event-stream"))
+	})
+
+	It("joins the visible issue and recorded worktree to its execution session", func(ctx SpecContext) {
+		provider, err := openTodoProvider(ctx, f.repo)
+		Expect(err).NotTo(HaveOccurred())
+		source := provider.(sessionLinkSource)
+		identity := uuid.NewString()
+		owner, err := source.Captain().CreateOrGetSession(ctx, captaindb.CreateSessionInput{ID: uuid.New(), Source: "gavel", ProviderSessionID: identity})
+		Expect(err).NotTo(HaveOccurred())
+		execution, err := source.Captain().CreateOrGetSession(ctx, captaindb.CreateSessionInput{
+			ID: uuid.New(), Source: "codex", ProviderSessionID: identity, ParentSessionID: &owner.ID, ParentRelation: captaindb.SessionParentRelationTranscript,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		run, err := source.Captain().CreatePromptRun(ctx, captaindb.CreatePromptRunInput{SessionID: owner.ID, ExecutionSessionID: &execution.ID})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tracked.db.Exec(`UPDATE captain_prompt_runs SET workspace = '{"worktree":{"branch":"feature","path":"/work/feature"}}' WHERE id = ?`, run.ID).Error).To(Succeed())
+		issue, err := source.Repository().CreateIssue(ctx, native.CreateIssueInput{WorkspaceID: source.Workspace().ID, Title: "Implement feature"})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = source.Repository().LinkPromptRun(ctx, issue.ID, run.ID, native.StepRun, 0, issue.Version, "fixture")
+		Expect(err).NotTo(HaveOccurred())
+		page := serveProjectGit(tracked.server, http.MethodGet, "/api/sessions", nil)
+		Expect(page.Code).To(Equal(http.StatusOK), page.Body.String())
+		Expect(decodeProjectGit[sessionsResponse](page).Sessions).To(ContainElement(And(
+			HaveField("Todo", Equal(&sessionTodo{ID: issue.ID.String(), Title: issue.Title, Status: string(issue.Status)})),
+			HaveField("Worktree", HaveField("Branch", "feature")),
+		)))
 	})
 
 	It("joins a session to its worktree's stored git state without running git", func() {

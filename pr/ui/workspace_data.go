@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/flanksource/clicky/sse"
@@ -44,6 +45,7 @@ type workspaceSnapshot struct {
 	Error      string                       `json:"error,omitempty"`
 }
 type workspaceData struct {
+	generation         atomic.Uint64
 	mu                 sync.RWMutex
 	reloadMu           sync.Mutex
 	refreshMu          sync.Mutex
@@ -193,6 +195,7 @@ func (s *Server) reloadWorkspaceData(ctx context.Context) error {
 		}
 	default:
 	}
+	data.generation.Add(1)
 	data.changed.Notify()
 	return nil
 }

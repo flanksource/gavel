@@ -199,6 +199,10 @@ func (s *Server) editFilter(w http.ResponseWriter, r *http.Request, edit filterE
 		writeJSONError(w, filterErrorStatus(err), err)
 		return
 	}
+	if name == filters.HiddenProjects {
+		s.sessionSources.Invalidate()
+		s.sessionRunLinks.Invalidate()
+	}
 	if name == filters.HiddenProjects && r.Method == http.MethodPost && !s.hosted {
 		if err := s.untrackProjectGit(strings.TrimSpace(body.Value)); err != nil {
 			writeJSONError(w, http.StatusInternalServerError, err)

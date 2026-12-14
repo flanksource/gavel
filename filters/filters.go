@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/flanksource/gavel/internal/readcache"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/lib/pq"
 	"gorm.io/gorm"
@@ -53,7 +54,8 @@ type filterRow struct {
 
 // Store reads and edits filters in user_filters.
 type Store struct {
-	db *gorm.DB
+	db     *gorm.DB
+	cached readcache.Cache[Filter]
 }
 
 // NewStore returns the filter store on db.
@@ -68,6 +70,15 @@ func (s *Store) Get(ctx context.Context, scope tenant.Scope, name string) (Filte
 	if err != nil {
 		return Filter{}, err
 	}
+	key := fmt.Sprintf("%s:%v:%s", scope.OrgID, scope.UserID, name)
+	filter, err := s.cached.Get(ctx, key, func(ctx context.Context) (Filter, error) {
+		return s.read(ctx, scope, name, kind)
+	})
+	filter.Values = slices.Clone(filter.Values)
+	return filter, err
+}
+
+func (s *Store) read(ctx context.Context, scope tenant.Scope, name, kind string) (Filter, error) {
 	var rows []filterRow
 	if err := s.db.WithContext(ctx).Raw(`SELECT "values" FROM user_filters WHERE `+ownerMatch+` AND name = ?`,
 		scope.OrgID, scope.UserID, name).Scan(&rows).Error; err != nil {
@@ -114,6 +125,7 @@ func (s *Store) Add(ctx context.Context, scope tenant.Scope, name, value string)
 	if err != nil {
 		return Filter{}, fmt.Errorf("add %q to filter %q: %w", value, name, err)
 	}
+	s.cached.Invalidate()
 	return s.Get(ctx, scope, name)
 }
 
@@ -129,6 +141,7 @@ func (s *Store) Remove(ctx context.Context, scope tenant.Scope, name, value stri
 	if err != nil {
 		return Filter{}, fmt.Errorf("remove %q from filter %q: %w", value, name, err)
 	}
+	s.cached.Invalidate()
 	return s.Get(ctx, scope, name)
 }
 

@@ -26,6 +26,7 @@ func (s *Server) newSessionCache(ctx context.Context, db *gorm.DB, store *listca
 		return nil, fmt.Errorf("session cache database: %w", err)
 	}
 	filter := dashboardSessions()
+	filter.ExcludeSubagents = false
 	return captaincli.NewSessionCache(ctx, captain, captaincli.SessionCacheOptions{
 		Namespace: s.sessionNamespace(),
 		Scoped:    s.hosted, Store: store.ChangeStore, RowFilter: &filter,
@@ -72,17 +73,14 @@ func (s *Server) handleSessionChanges(w http.ResponseWriter, r *http.Request) {
 	registry.StreamChanges(w, r, s.sessionChanges)
 }
 
-func (s *Server) sessionSummaries(w http.ResponseWriter, ctx context.Context, db *captaindb.DB) ([]captaindb.SessionListSummary, error) {
+func (s *Server) sessionSummaries(ctx context.Context, db *captaindb.DB) ([]captaindb.SessionListSummary, error) {
 	filter := dashboardSessions()
 	var result []captaindb.SessionListSummary
 	if s.sessionCache != nil {
-		cursor, err := registry.ChangeCursor(ctx, s.sessionChanges)
-		if err != nil {
-			return nil, err
-		}
-		w.Header().Set(registry.ChangeCursorHeader, cursor)
 		before := s.sessionCache.WindowStart()
-		rows, warm, err := s.sessionCache.Rows(ctx, func(captaindb.SessionCacheRow) bool { return true })
+		rows, warm, err := s.sessionCache.Rows(ctx, func(row captaindb.SessionCacheRow) bool {
+			return row.ParentRelation != captaindb.SessionParentRelationAgent
+		})
 		if err != nil {
 			return nil, err
 		}

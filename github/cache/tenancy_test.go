@@ -157,6 +157,10 @@ func TestStatusShowsHostDetailsOnlyToTheLocalOrg(t *testing.T) {
 	assert.True(t, hostView.Enabled)
 	assert.NotEmpty(t, hostView.DSNSource)
 	assert.NotEmpty(t, hostView.Counts)
+	count := hostView.Counts["pull_requests"]
+	hostView.Counts["pull_requests"]++
+	assert.Equal(t, count, local.Status().Counts["pull_requests"])
+	assert.Equal(t, count, local.ForOrg(tenant.LocalOrgID).Status().Counts["pull_requests"])
 
 	orgView := other.Status()
 	assert.True(t, orgView.Enabled)

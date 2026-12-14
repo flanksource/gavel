@@ -65,6 +65,7 @@ func (s *Server) touchGit(paths ...string) {
 // NotifyGitChange wakes every /api/git/stream subscriber to re-read the
 // generations.
 func (s *Server) NotifyGitChange() {
+	s.sessionSources.Invalidate()
 	s.gitChanges.Notify()
 }
 

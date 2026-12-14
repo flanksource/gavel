@@ -40,6 +40,7 @@ func (d *workspaceData) refresh(ctx context.Context, workspaceIDs ...uuid.UUID) 
 		d.snapshot.Workspaces = map[string]workspaceRevision{}
 		d.mu.Unlock()
 		if changed {
+			d.generation.Add(1)
 			d.changed.Notify()
 		}
 		return nil
@@ -144,6 +145,7 @@ func (d *workspaceData) refresh(ctx context.Context, workspaceIDs ...uuid.UUID) 
 	d.snapshot.Workspaces = next
 	d.mu.Unlock()
 	if changed {
+		d.generation.Add(1)
 		d.changed.Notify()
 	}
 	return nil

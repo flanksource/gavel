@@ -7,7 +7,6 @@ import (
 
 	"github.com/flanksource/clicky/task"
 	"github.com/flanksource/gavel/tenant"
-	"github.com/flanksource/gavel/todos"
 	"github.com/flanksource/gavel/todos/native"
 	todoruntime "github.com/flanksource/gavel/todos/runtime"
 	"github.com/flanksource/gavel/todos/types"
@@ -52,7 +51,7 @@ var _ = Describe("TODO overview batches", func() {
 		global, err := todoruntime.NewGlobal(db)
 		Expect(err).NotTo(HaveOccurred())
 		tracked := len(task.RunsRaw(task.RunFilter{}))
-		listed, err := global.ListOrg(ctx, todos.DiscoveryFilters{}, nil)
+		listed, err := global.ListOrg(ctx, todoruntime.OrgListOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(task.RunsRaw(task.RunFilter{})).To(HaveLen(tracked), "routine workspace reads must not register background tasks")
 		Expect(listedTodos(listed)).To(Equal([]listedTodo{{Title: "Counted", CWD: "/work/second", Labels: "bug=red"}}))
@@ -79,9 +78,11 @@ var _ = Describe("TODO overview batches", func() {
 		asCreator := tenant.WithScope(ctx, tenant.Scope{OrgID: tenant.LocalOrgID, UserID: &creator})
 		asMember := tenant.WithScope(ctx, tenant.Scope{OrgID: tenant.LocalOrgID, UserID: &member})
 		roots := map[string]string{"alpha": "/work/alpha", "beta": "/work/beta", "hidden": "/work/hidden"}
+		ids := map[string]uuid.UUID{}
 		for name, root := range roots {
 			workspace, err := repository.CreateWorkspace(ctx, native.CreateWorkspaceInput{RootPath: root, DisplayName: name})
 			Expect(err).NotTo(HaveOccurred())
+			ids[name] = workspace.ID
 			for _, visibility := range []native.Visibility{native.VisibilityPublic, native.VisibilityPrivate} {
 				_, err = repository.CreateIssue(asCreator, native.CreateIssueInput{WorkspaceID: workspace.ID, Title: name + " " + string(visibility), Visibility: visibility})
 				Expect(err).NotTo(HaveOccurred())
@@ -90,7 +91,11 @@ var _ = Describe("TODO overview batches", func() {
 		global, err := todoruntime.NewGlobal(db)
 		Expect(err).NotTo(HaveOccurred())
 
-		listed, err := global.ListOrg(asMember, todos.DiscoveryFilters{}, []string{roots["hidden"] + "/"})
+		changed, err := global.ListOrg(asMember, todoruntime.OrgListOptions{WorkspaceIDs: []uuid.UUID{ids["alpha"], ids["hidden"]}, ExcludeRootPaths: []string{roots["hidden"]}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listedTodos(changed)).To(Equal([]listedTodo{{Title: "alpha public", CWD: roots["alpha"]}}))
+
+		listed, err := global.ListOrg(asMember, todoruntime.OrgListOptions{ExcludeRootPaths: []string{roots["hidden"] + "/"}})
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(listedTodos(listed)).To(Equal([]listedTodo{
