@@ -278,7 +278,7 @@ func (r *testCommandRun) execute(gavelCfg verify.GavelConfig, tee recorderTee) (
 		tee.Options = rerunOpts
 		if opts.UI {
 			uiServer.BeginRun("rerun")
-			tee.Downstream = testUIRerunUpdates()
+			tee.Downstream, _ = testUIRerunUpdates()
 		}
 		return attachRecorderTee(tee)
 	})

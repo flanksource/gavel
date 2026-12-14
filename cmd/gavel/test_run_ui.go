@@ -55,10 +55,18 @@ func (r *testCommandRun) startUI(cancelRun context.CancelFunc, gitInfo *testui.S
 	return nil
 }
 
-func testUIRerunUpdates() chan []parsers.Test {
+func testUIRerunUpdates() (chan []parsers.Test, <-chan struct{}) {
 	uiUpdates := make(chan []parsers.Test, 16)
-	uiServer.StreamRerunFrom(uiUpdates)
-	return uiUpdates
+	return uiUpdates, uiServer.StreamRerunFrom(uiUpdates)
+}
+
+func rerunMergeOptions(req testui.RerunRequest, opts testrunner.RunOptions, originalWorkDir string, err error) testui.RerunMergeOptions {
+	return testui.RerunMergeOptions{
+		WholePackages: err == nil && req.TestName == "" && len(req.Suite) == 0 && req.Fixture == "" && req.FromStep == "" &&
+			opts.Focus == "" && opts.Failed == "" && len(opts.ExtraArgs) == 0 && len(opts.PassThroughArgs) == 0 &&
+			!opts.FixturesOnly && !opts.DryRun && opts.Bench == "" && opts.UIRSkippable == nil,
+		WorkDir: originalWorkDir,
+	}
 }
 
 func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
@@ -97,7 +105,8 @@ func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
 			uiServer.MarkDone()
 			return nil
 		}
-		rerunOpts := prepareRerunOptions(opts, req, fixture, testUIRerunUpdates())
+		updates, streamed := testUIRerunUpdates()
+		rerunOpts := prepareRerunOptions(opts, req, fixture, updates)
 		rerunOpts.FixtureRunID = uiServer.PromptOwner()
 		rerunOpts.Context = rerunCtx
 		rerunOpts.OutputTee = output.StdoutWriter()
@@ -105,8 +114,13 @@ func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
 			rerunOpts.Preparation = preparationSession()
 		}
 		result, err := testrunner.Run(rerunOpts)
+		<-streamed
 		tests, _ := result.([]parsers.Test)
-		uiServer.SetSavedRun(saveFixtureRerun(before.Tests, finishedRun{Opts: rerunOpts, Tests: tests, Started: rerunStarted, Trace: trace, Err: err}))
+		merge := rerunMergeOptions(req, rerunOpts, opts.WorkDir, err)
+		if merge.WholePackages && len(tests) > 0 {
+			uiServer.ClearCompletedPackageInterruptions(tests, merge.WorkDir)
+		}
+		uiServer.SetSavedRun(saveFixtureRerun(before.Tests, finishedRun{Opts: rerunOpts, Tests: tests, Started: rerunStarted, Trace: trace, Err: err}, merge))
 		return err
 	})
 }
