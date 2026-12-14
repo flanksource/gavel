@@ -127,19 +127,26 @@ func TestOrgUsageCountsTheTokensAndCostOfItsModelCalls(t *testing.T) {
 	assert.Equal(t, platform.ModelSpend{Model: "gpt-5", Counted: 10}, usage.Models[1], "a euro call's tokens count, its cost doesn't")
 }
 
+// addStickySandbox adds org's sticky sandbox name in status, holding storage bytes as last measured;
+// one in status deleted is deleted.
+func addStickySandbox(t *testing.T, db *gorm.DB, org uuid.UUID, name string, storage *int64, status string) {
+	t.Helper()
+	id := uuid.New()
+	var deleted *time.Time
+	if status == "deleted" {
+		deleted = at(time.Now())
+	}
+	require.NoError(t, db.Exec(`INSERT INTO sticky_sandboxes (id, org_id, name, environment, status, storage_bytes, storage_measured_at, deleted_at)
+		VALUES (?, ?, ?, ?, ?, ?, now(), ?)`, id, org, name, "gavel-sandbox-"+id.String(), status, storage, deleted).Error)
+}
+
 func TestOrgUsageCountsTheDiskItsStickySandboxesHoldNow(t *testing.T) {
 	db := openDB(t)
 	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
 	beta := addOrg(t, db, issuer, "org_beta", "beta", "Beta")
 	gib := int64(1 << 30)
 	sandbox := func(org uuid.UUID, name string, storage *int64, status string) {
-		id := uuid.New()
-		var deleted *time.Time
-		if status == "deleted" {
-			deleted = at(time.Now())
-		}
-		require.NoError(t, db.Exec(`INSERT INTO sticky_sandboxes (id, org_id, name, environment, status, storage_bytes, storage_measured_at, deleted_at)
-			VALUES (?, ?, ?, ?, ?, ?, now(), ?)`, id, org, name, "gavel-sandbox-"+id.String(), status, storage, deleted).Error)
+		addStickySandbox(t, db, org, name, storage, status)
 	}
 	sandbox(alpha, "cache", n(3*gib), "ready")
 	sandbox(alpha, "builds", n(gib), "ready")
@@ -151,6 +158,47 @@ func TestOrgUsageCountsTheDiskItsStickySandboxesHoldNow(t *testing.T) {
 	usage, err := platform.Store{DB: db, Issuer: issuer}.OrgUsage(t.Context(), alpha, time.Now().Add(-time.Hour), time.Hour)
 	require.NoError(t, err)
 	assert.Equal(t, 4*gib, usage.StorageBytes)
+}
+
+func TestOrgUsageCountsTheStickySandboxesItKeeps(t *testing.T) {
+	db := openDB(t)
+	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
+	beta := addOrg(t, db, issuer, "org_beta", "beta", "Beta")
+	addStickySandbox(t, db, alpha, "cache", n(1<<30), "ready")
+	addStickySandbox(t, db, alpha, "fresh", nil, "creating")
+	addStickySandbox(t, db, alpha, "gone", n(1<<30), "deleted")
+	addStickySandbox(t, db, beta, "cache", n(1<<30), "ready")
+
+	usage, err := platform.Store{DB: db, Issuer: issuer}.OrgUsage(t.Context(), alpha, time.Now().Add(-time.Hour), time.Hour)
+	require.NoError(t, err)
+	assert.Equal(t, 2, usage.StickySandboxes, "one being created is kept; a deleted one and another organization's aren't")
+}
+
+func TestRunSecondsEverCountsEveryRunTheOrganizationRanDeletedOrNot(t *testing.T) {
+	db := openDB(t)
+	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
+	beta := addOrg(t, db, issuer, "org_beta", "beta", "Beta")
+	now := time.Now()
+	lifetime := 75 * time.Minute
+	store := platform.Store{DB: db, Issuer: issuer}
+
+	ever, err := store.RunSecondsEver(t.Context(), alpha, lifetime)
+	require.NoError(t, err)
+	assert.Zero(t, ever, "an organization that never ran anything")
+
+	// A year ago, still kept; ten minutes running now; left running when serve stopped, counting a
+	// run's lifetime; and fifteen minutes of runs retention deleted.
+	addSizedRun(t, db, alpha, sizedRun{status: "succeeded", started: at(now.Add(-365 * 24 * time.Hour)), finished: at(now.Add(-365*24*time.Hour + 5*time.Minute))})
+	addSizedRun(t, db, alpha, sizedRun{status: "running", started: at(now.Add(-10 * time.Minute))})
+	addSizedRun(t, db, alpha, sizedRun{status: "running", started: at(now.Add(-3 * time.Hour))})
+	require.NoError(t, db.Exec(`INSERT INTO org_deleted_runs (org_id, run_seconds) VALUES (?, 900)`, alpha).Error)
+	// Not counted: queued, and another organization's.
+	addSizedRun(t, db, alpha, sizedRun{status: "queued"})
+	addSizedRun(t, db, beta, sizedRun{status: "succeeded", started: at(now.Add(-time.Hour)), finished: at(now)})
+
+	ever, err = store.RunSecondsEver(t.Context(), alpha, lifetime)
+	require.NoError(t, err)
+	assert.InDelta(t, 300+600+lifetime.Seconds()+900, ever, 5)
 }
 
 func TestUsedModelsAreEveryModelTheOrganizationCalled(t *testing.T) {

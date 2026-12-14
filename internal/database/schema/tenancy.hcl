@@ -1213,3 +1213,20 @@ table "usage_rollup_progress" {
   }
   primary_key { columns = [column.name] }
 }
+
+# How long an organization's sandbox runs ran that retention has deleted, so what it ran ever
+# outlives its runs: plans whose minutes never reset count them.
+table "org_deleted_runs" {
+  schema = schema.public
+  column "org_id" { type = uuid }
+  column "run_seconds" {
+    type = double_precision
+    default = 0
+  }
+  primary_key { columns = [column.org_id] }
+  foreign_key "org_deleted_runs_org_id_fkey" {
+    columns = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete = CASCADE
+  }
+}
