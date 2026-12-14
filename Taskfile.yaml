@@ -210,18 +210,33 @@ tasks:
       - gavel test --framework go,ginkgo ./internal/webassets ./internal/vitedev
 
   build:prod:
-    desc: Build the production binary with optional native integrations
-    vars:
-      VERSION:
-        sh: git describe --tags --always --match 'v[0-9]*' 2>/dev/null || echo "dev"
-      COMMIT:
-        sh: git rev-parse --short HEAD 2>/dev/null || echo "unknown"
-      DATE:
-        sh: "if [ -z \"$(git status --porcelain 2>/dev/null)\" ]; then TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd; else date -u +%Y-%m-%dT%H:%M:%SZ; fi"
-      GO_TAGS: '{{.GO_TAGS | default "gavel_menubar"}}'
-      LDFLAGS: -s -w -X main.version={{.VERSION}} -X main.commit={{.COMMIT}} -X main.date={{.DATE}}
+    desc: Build Gavel and the standalone menu bar on macOS
+    deps:
+      - build
+      - menu-bar
+
+  menu-bar:
+    desc: Build the macOS gavel-menu-bar companion
+    platforms: [darwin]
+    dir: gavel-menu-bar
+    env: &menu-bar-env
+      GOWORK: "off"
+      CGO_ENABLED: "1"
+      GOARCH: '{{.GOARCH | default ARCH}}'
+      # Match the Go 1.27 linker minimum across Wails and the host SDK.
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+      CGO_CFLAGS: "-mmacosx-version-min=13.0"
+      CGO_LDFLAGS: "-mmacosx-version-min=13.0"
     cmds:
-      - go build -tags "{{.GO_TAGS}}" -ldflags "{{.LDFLAGS}}" -o {{.BINARY_NAME}} {{.MAIN_PACKAGE}}
+      - go build -trimpath -ldflags="-s -w" -o ../.bin/gavel-menu-bar .
+
+  menu-bar:test:
+    desc: Test the standalone macOS menu bar
+    platforms: [darwin]
+    dir: gavel-menu-bar
+    env: *menu-bar-env
+    cmds:
+      - go test ./...
 
   build:module:
     desc: Compile all root module packages against the release go.mod
@@ -293,7 +308,24 @@ tasks:
     deps:
       - build
     cmds:
-      - install -m 0755 "{{.BINARY_NAME}}" "$GOPATH/bin/"
+      - task: install:binary
+
+  install:binary:
+    internal: false
+    deps:
+      - menu-bar
+    cmds:
+      - |
+        gobin=$(go env GOBIN)
+        if [ -z "$gobin" ]; then
+          gobin=$(go env GOPATH)/bin
+        fi
+        if ! cmp -s "{{.BINARY_NAME}}" "$gobin/gavel"; then
+          install -m 0755 "{{.BINARY_NAME}}" "$gobin/"
+        fi
+        if [ "{{OS}}" = darwin ] && ! cmp -s .bin/gavel-menu-bar "$gobin/gavel-menu-bar"; then
+          install -m 0755 .bin/gavel-menu-bar "$gobin/"
+        fi
 
   test:
     desc: Run tests
@@ -340,7 +372,7 @@ tasks:
   clean:
     desc: Clean build artifacts
     cmds:
-      - rm -f {{.BINARY_NAME}}
+      - rm -f {{.BINARY_NAME}} .bin/gavel-menu-bar
       - rm -f coverage.out coverage.html
       - rm -rf dist/
       - go clean -cache

@@ -3,7 +3,7 @@
 TASK_PACKAGE := github.com/go-task/task/v3/cmd/task@latest
 GOBIN := $(shell if command -v go >/dev/null 2>&1; then gobin=$$(go env GOBIN); if [ -n "$$gobin" ]; then printf '%s' "$$gobin"; else printf '%s' "$$(go env GOPATH)/bin"; fi; fi)
 TASK := PATH="$(if $(GOBIN),$(GOBIN):)$(PATH)" task
-.PHONY: build build-cross lint test install restart fmt tidy clean all ensure-task deps runner-image extension
+.PHONY: build menu-bar build-cross lint test install restart fmt tidy clean all ensure-task deps runner-image extension
 
 extension:
 	$(MAKE) -C extension build
@@ -21,6 +21,9 @@ deps: ensure-task
 
 build: deps
 	@$(TASK) build
+
+menu-bar: ensure-task
+	@$(TASK) menu-bar
 
 # Cross-compile .bin/gavel_<GOOS>_<GOARCH>: make build-cross GOOS=linux GOARCH=arm64
 build-cross: deps
