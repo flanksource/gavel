@@ -11,6 +11,7 @@ import (
 
 	"github.com/flanksource/clicky/task"
 	"github.com/flanksource/gavel/fixtures"
+	"github.com/flanksource/gavel/fixtures/internal/prmutation"
 	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/pr/readiness"
@@ -43,12 +44,10 @@ type config struct {
 	Readiness readiness.Policy `json:"readiness"`
 }
 
-type mutationKey struct{}
-
 // WithMutations authorizes publication for this local invocation only.
-// This capability cannot be supplied by a fixture or serialized to a worker.
+// This capability cannot be supplied by a fixture or sent to a remote worker.
 func WithMutations(ctx context.Context) context.Context {
-	return context.WithValue(ctx, mutationKey{}, true)
+	return prmutation.Authorize(ctx)
 }
 
 func (k Kind) PrepareSteps(steps []fixtures.StepSpec) error {
@@ -90,7 +89,7 @@ func (k Kind) Execute(ctx context.Context, step *fixtures.StepContext) (fixtures
 	if cfg.Action == "" {
 		cfg.Action = "status"
 	}
-	if cfg.Action != "status" && ctx.Value(mutationKey{}) != true {
+	if cfg.Action != "status" && !prmutation.Allowed(ctx) {
 		return fixtures.StepOutcome{}, fmt.Errorf("pull_request %s requires host authorization (--allow-pr-mutations)", cfg.Action)
 	}
 	if err := checkPolicy(step.Spec, cfg.Action); err != nil {

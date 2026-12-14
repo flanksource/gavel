@@ -32,6 +32,39 @@ var _ = Describe("index-patch commits", func() {
 	}
 	staged := func() string { return gitOutput(GinkgoT(), repo, "diff", "--cached", "--name-only") }
 
+	It("refuses additional paths staged by a hook without touching HEAD or the real index", func() {
+		writeFile(GinkgoT(), repo, "one.txt", "selected\n")
+		writeFile(GinkgoT(), repo, "two.txt", "unrelated\n")
+		gitRun(GinkgoT(), repo, "add", "one.txt", "two.txt")
+		patch := snapshot("selected", "one.txt")
+		head := gitOutput(GinkgoT(), repo, "rev-parse", "HEAD")
+		_, err := Run(context.Background(), Options{WorkDir: repo, IndexPatch: patch, Config: verify.CommitConfig{
+			Hooks: []verify.CommitHook{{Name: "stage other", Run: "git add two.txt"}},
+		}})
+		Expect(err).To(MatchError(ContainSubstring("two.txt")))
+		Expect(gitOutput(GinkgoT(), repo, "rev-parse", "HEAD")).To(Equal(head))
+		Expect(staged()).To(Equal("two.txt\n"))
+	})
+
+	It("preserves exact content and raw names when synchronizing a private index", func() {
+		const name = " café.txt "
+		writeFile(GinkgoT(), repo, name, "selected\n")
+		gitRun(GinkgoT(), repo, "add", "--", name)
+		patch := snapshot("unicode", name)
+		_, err := Run(context.Background(), Options{WorkDir: repo, IndexPatch: patch})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gitOutput(GinkgoT(), repo, "show", "HEAD:"+name)).To(Equal("selected\n"))
+		Expect(staged()).To(BeEmpty())
+	})
+
+	It("does not run a text converter when snapshotting staged content", func() {
+		writeFile(GinkgoT(), repo, ".gitattributes", "*.txt diff=converted\n")
+		gitRun(GinkgoT(), repo, "config", "diff.converted.textconv", "sed s/changed/converted/g")
+		writeFile(GinkgoT(), repo, "one.txt", "changed\n")
+		gitRun(GinkgoT(), repo, "add", "one.txt")
+		Expect(os.ReadFile(snapshot("contents", "one.txt"))).To(ContainSubstring("+changed"))
+	})
+
 	It("commits only the staged lines through a private index and leaves the rest unstaged", func() {
 		writeFile(GinkgoT(), repo, "lines.txt", "a\nB\nc\nd\ne\n")
 		gitRun(GinkgoT(), repo, "add", "lines.txt")

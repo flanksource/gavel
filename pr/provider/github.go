@@ -57,6 +57,7 @@ func (c gitHubClient) OpenPRs(ctx context.Context) ([]model.PRInfo, error) {
 	return out, nil
 }
 func (c gitHubClient) Status(ctx context.Context, number int, opts model.StatusOptions) (*model.StatusSnapshot, error) {
+	c.opts.Context = ctx
 	pr, err := github.FetchPR(c.opts, number)
 	if err != nil {
 		return nil, err

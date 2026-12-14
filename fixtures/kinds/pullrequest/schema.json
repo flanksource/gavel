@@ -42,6 +42,8 @@
     }
   },
   "allOf": [
+    {"properties": {"background": {"const": false}}},
+    {"if": {"required": ["concurrency"]}, "then": {"required": ["foreach"]}},
     {
       "if": {"properties": {"action": {"const": "status"}}},
       "then": {"required": ["url"], "properties": {"files": false, "message": false, "rebase": false}},

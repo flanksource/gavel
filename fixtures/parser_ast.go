@@ -2,6 +2,7 @@ package fixtures
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -49,9 +50,10 @@ type executableFenceConfig struct {
 }
 
 // parseMarkdownWithGoldmarkTree parses markdown content using goldmark AST parser and returns a tree structure
-func parseMarkdownWithGoldmarkTree(content string, frontMatter *FrontMatter, sourceDir string) (*FixtureNode, error) {
+func parseMarkdownWithGoldmarkTree(content string, frontMatter *FrontMatter, sourceDir, name string) (*FixtureNode, error) {
 	root := &FixtureNode{
 		Name: "Content", Type: SectionNode, Children: make([]*FixtureNode, 0),
+		Origin: &FixtureOrigin{File: name, Kind: "content"},
 	}
 	tree := markdownFixtureTree{
 		root: root, section: root, source: []byte(content),
@@ -64,6 +66,12 @@ func parseMarkdownWithGoldmarkTree(content string, frontMatter *FrontMatter, sou
 	}
 	if err := tree.finishCommand(); err != nil {
 		return nil, err
+	}
+	if err := lowerMarkdownParams(root, frontMatter, strings.TrimSuffix(name, filepath.Ext(name)), sourceDir); err != nil {
+		return nil, err
+	}
+	if len(tree.steps) > 0 && frontMatter != nil && frontMatter.Params != nil {
+		tree.steps = append([]parsedStep{{label: ParamsStepID, spec: root.Children[0].Test.Step}}, tree.steps...)
 	}
 	if err := validateSteps(tree.steps); err != nil {
 		return nil, err
@@ -163,6 +171,10 @@ func (t *markdownFixtureTree) fence(node *ast.FencedCodeBlock) error {
 	lang := strings.ToLower(extractLanguage(info))
 	content := extractCodeBlockContent(&node.BaseBlock, t.source)
 	if strings.Join(strings.Fields(info), " ") == "yaml pull_request" {
+		if err := t.finishCommand(); err != nil {
+			return err
+		}
+		t.inCommandBlock = false
 		return t.addPullRequest(content, node)
 	}
 	if kind := runnerStepKind(info); kind != "" {
@@ -296,7 +308,7 @@ func (t *markdownFixtureTree) table(node *extast.Table) error {
 
 // parseMarkdownWithGoldmark provides backwards compatibility by converting tree to flat list
 func parseMarkdownWithGoldmark(content string, frontMatter *FrontMatter, sourceDir string) ([]FixtureNode, error) {
-	tree, err := parseMarkdownWithGoldmarkTree(content, frontMatter, sourceDir)
+	tree, err := parseMarkdownWithGoldmarkTree(content, frontMatter, sourceDir, "")
 	if err != nil {
 		return nil, err
 	}

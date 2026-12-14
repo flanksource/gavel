@@ -46,7 +46,9 @@ steps:
     cel: git.sha == params.git.sha && tests.failed == 0
 ```
 
-A wait pins the first observed revision if `headSha` is omitted. A new commit blocks verification. A timeout fails the step. Use `steps.status.pr.reasons` in later steps to inspect the verdict.
+A wait pins the first observed revision if `headSha` is omitted. A new commit blocks verification. A result must arrive before the wait deadline to pass.
+
+Failed verification normally skips later steps. To inspect `steps.status.pr.reasons` in a diagnostic step, set `continueOnError: true` on the status step. The fixture still fails. Keep the default behavior when later steps could publish changes.
 
 For Markdown, use a `yaml pull_request` fence. The fence supplies the kind. Each field has the same meaning as in a YAML or JSON step.
 
@@ -82,9 +84,11 @@ cel: pr.ready
 | `pr` | URL, number, state, draft, ready, actionable, blocked, reasons and readiness. Readiness is one of ready, pending, actionable, blocked, merged and closed. |
 | `git`, `target`, `base` | Observed source revision, expected source revision and destination branch. `base.mergeBase` needs both commits locally. `base.unavailable` explains missing ancestry. |
 | `checks` | Required, passing, pending, failed and missing check names. |
-| `tests`, `lint`, `stale` | Counts and failed test names from current Gavel artifacts, lint counts and stale shard names. Zero counts alone do not establish that CI ran. |
+| `tests`, `lint`, `stale`, `errors` | GitHub artifact counts, failed test names, stale shard names and any errors from incomplete runs. `lint.failed` counts failing linters. `lint.violations` also includes warnings. |
 | `threads`, `reviews` | Selected, unresolved, actionable and resolved thread IDs, review decision and available reviewer counts. |
 | `conflicts`, `autoMerge` | Conflicting paths when local history is available and the provider's auto-merge configuration when enabled. |
+
+Gavel reads GitHub Actions sticky reports and verifies each artifact against its run and commit. Azure DevOps and GitLab expose provider checks without Gavel artifact counts. Zero counts alone do not establish that CI ran. Require `tests.total > 0` if the fixture needs test evidence. A sandbox job using the run API cannot download GitHub artifacts and fails when it needs one.
 
 Inspect the four output schemas with `gavel fixtures --schema` under `outputs`. Validate a saved status object with `gavel lint json status.json --schema gavel:pr-status`.
 
@@ -114,6 +118,11 @@ steps:
   - kind: pull_request
     url: {$cel: params.pr.url}
     headSha: {$cel: steps.push.git.sha}
+    wait:
+      until: pr.ready
+      failWhen: pr.actionable || pr.blocked
+      interval: 30s
+      timeout: 30m
     cel: pr.ready
 ```
 

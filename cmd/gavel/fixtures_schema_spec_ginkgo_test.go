@@ -9,6 +9,7 @@ import (
 	commonsContext "github.com/flanksource/commons/context"
 	"github.com/flanksource/gavel/fixtures"
 	jsonlint "github.com/flanksource/gavel/linters/json"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	g "github.com/onsi/ginkgo/v2"
 	o "github.com/onsi/gomega"
@@ -43,6 +44,36 @@ var _ = g.Describe("builtin fixture schemas", func() {
 })
 
 var _ = g.Describe("fixture document schema", func() {
+	g.It("enforces PR execution restrictions in both schemas", func() {
+		bundle, err := fixturesSchemaDocument()
+		o.Expect(err).NotTo(o.HaveOccurred())
+		k, err := fixtures.DefaultKinds.Lookup("pull_request")
+		o.Expect(err).NotTo(o.HaveOccurred())
+		fence, err := fixtures.FenceSchema(k)
+		o.Expect(err).NotTo(o.HaveOccurred())
+		compile := func(schema any) *jsonschema.Schema {
+			c := jsonschema.NewCompiler()
+			raw, err := json.Marshal(schema)
+			o.Expect(err).NotTo(o.HaveOccurred())
+			var document any
+			o.Expect(json.Unmarshal(raw, &document)).To(o.Succeed())
+			o.Expect(c.AddResource("https://example.com/test.json", document)).To(o.Succeed())
+			s, err := c.Compile("https://example.com/test.json")
+			o.Expect(err).NotTo(o.HaveOccurred())
+			return s
+		}
+		doc, md := compile(bundle["document"]), compile(fence)
+		for _, field := range []string{"background", "concurrency"} {
+			step := map[string]any{"url": "https://github.com/acme/app/pull/1", field: map[string]any{"background": true, "concurrency": 2}[field]}
+			o.Expect(md.Validate(step)).To(o.HaveOccurred())
+			step["kind"] = "pull_request"
+			o.Expect(doc.Validate(map[string]any{"kind": "Fixture", "steps": []any{step}})).To(o.HaveOccurred())
+		}
+		o.Expect(md.Validate(map[string]any{"url": "example", "background": false, "concurrency": 2, "foreach": "[1,2]"})).To(o.Succeed())
+		o.Expect(doc.Validate(map[string]any{"kind": "Fixture", "defaults": map[string]any{"retry": map[string]any{"attempts": 2}},
+			"steps": []any{map[string]any{"kind": "pull_request", "action": "commit", "files": []any{"README.md"}}}})).To(o.HaveOccurred())
+	})
+
 	g.It("retains native CLI flag groups for global reference fields", func() {
 		for _, name := range []string{"test", "lint"} {
 			cmd, err := schemaCommand(name)

@@ -19,6 +19,18 @@ func green() *model.PRInfo {
 }
 
 var _ = Describe("readiness", func() {
+	It("separates required job results from optional failures in the same workflow", func() {
+		p := green()
+		p.StatusCheckRollup[0].RunID = 7
+		p.StatusCheckRollup = append(p.StatusCheckRollup, model.StatusCheck{RunID: 7, Name: "optional", Status: "COMPLETED", Conclusion: "FAILURE"})
+		in := Input{Snapshot: &model.StatusSnapshot{PR: p, Runs: map[int64]*model.WorkflowRun{
+			7: {HeadSHA: p.HeadRefOID, Status: "completed", Conclusion: "failure"},
+		}}, Policy: Policy{Checks: "required", RequiredChecks: []string{"test"}}}
+		Expect(Evaluate(in).PR.Ready).To(BeTrue())
+		in.Policy.Checks = "all"
+		Expect(Evaluate(in).Checks.Failed).To(Equal([]string{"optional"}))
+	})
+
 	It("selects the latest run, rejecting stale evidence and missing required jobs", func() {
 		p := green()
 		p.StatusCheckRollup[0].RunID = 1

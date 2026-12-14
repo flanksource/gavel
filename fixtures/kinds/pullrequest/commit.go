@@ -117,7 +117,7 @@ func snapshotFiles(ctx context.Context, root, tmp string, files []string) (strin
 			return "", fmt.Errorf("refusing path outside selected files: %q", path)
 		}
 	}
-	data, err := git("diff", "--cached", "--binary", "--full-index", "--no-renames", "--no-color", "--no-ext-diff")
+	data, err := git("diff", "--cached", "--binary", "--full-index", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv")
 	if err != nil || len(data) == 0 {
 		return "", err
 	}

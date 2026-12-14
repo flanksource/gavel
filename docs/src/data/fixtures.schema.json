@@ -2,6 +2,18 @@
   "document": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
+    "if": {
+      "properties": {
+        "defaults": {
+          "required": [
+            "retry"
+          ]
+        }
+      },
+      "required": [
+        "defaults"
+      ]
+    },
     "properties": {
       "connections": {
         "description": "The fixture's connections: a list of default references (one per connection type), or a map of named connections, each a reference or an inline connection spec. `records` is reserved for the record store.",
@@ -7136,6 +7148,25 @@
               "additionalProperties": false,
               "allOf": [
                 {
+                  "properties": {
+                    "background": {
+                      "const": false
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "required": [
+                      "concurrency"
+                    ]
+                  },
+                  "then": {
+                    "required": [
+                      "foreach"
+                    ]
+                  }
+                },
+                {
                   "else": {
                     "properties": {
                       "foreach": false,
@@ -14148,6 +14179,32 @@
       "kind",
       "steps"
     ],
+    "then": {
+      "properties": {
+        "steps": {
+          "items": {
+            "not": {
+              "properties": {
+                "action": {
+                  "enum": [
+                    "commit",
+                    "push",
+                    "resolve"
+                  ]
+                },
+                "kind": {
+                  "const": "pull_request"
+                }
+              },
+              "required": [
+                "kind",
+                "action"
+              ]
+            }
+          }
+        }
+      }
+    },
     "title": "gavel fixture document",
     "type": "object"
   },
@@ -15524,6 +15581,25 @@
         "$id": "kind://pull_request.json",
         "additionalProperties": false,
         "allOf": [
+          {
+            "properties": {
+              "background": {
+                "const": false
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "concurrency"
+              ]
+            },
+            "then": {
+              "required": [
+                "foreach"
+              ]
+            }
+          },
           {
             "else": {
               "properties": {
@@ -20873,6 +20949,12 @@
             "mergeMethod",
             "enabledAt"
           ]
+        },
+        "errors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "tests": {
           "properties": {

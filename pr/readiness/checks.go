@@ -69,7 +69,7 @@ func evaluateChecks(in Input) Checks {
 			c.Pending = append(c.Pending, check.Name)
 		case !strings.EqualFold(check.Status, "completed") || check.Conclusion == "":
 			c.Pending = append(c.Pending, check.Name)
-		case check.LintError != "" || (run != nil && model.IsFailureConclusion(run.Conclusion)):
+		case check.LintError != "":
 			c.Failed = append(c.Failed, check.Name)
 		case slices.Contains([]string{"SUCCESS", "NEUTRAL", "SKIPPED"}, strings.ToUpper(check.Conclusion)):
 			c.Passing = append(c.Passing, check.Name)

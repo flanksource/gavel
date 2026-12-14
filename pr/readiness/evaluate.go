@@ -27,9 +27,10 @@ type Input struct {
 }
 
 type Evidence struct {
-	Tests Tests    `json:"tests"`
-	Lint  Lint     `json:"lint"`
-	Stale []string `json:"stale"`
+	Errors []string `json:"errors,omitempty"`
+	Tests  Tests    `json:"tests"`
+	Lint   Lint     `json:"lint"`
+	Stale  []string `json:"stale"`
 }
 
 type Tests struct {
@@ -160,6 +161,9 @@ func (out *Status) evaluateOpen(in Input) {
 	}
 	if len(out.Checks.Failed) > 0 || out.Tests.Failed > 0 || out.Lint.Failed > 0 {
 		v.reject("actionable", "failing checks, tests or linters")
+	}
+	for _, message := range out.Errors {
+		v.reject("actionable", "incomplete Gavel evidence: "+message)
 	}
 	if len(out.Checks.Pending)+len(out.Checks.Missing)+len(out.Stale) > 0 {
 		v.reject("pending", "pending, missing or stale evidence")

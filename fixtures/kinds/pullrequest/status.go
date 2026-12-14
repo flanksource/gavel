@@ -86,6 +86,9 @@ func populateEvidence(in *readiness.Input, opts github.Options) error {
 		if provider.InJob() {
 			return fmt.Errorf("run API does not expose artifact %s", a.StickyID)
 		}
+		if err := a.VerifyRun(opts, run.HeadSHA); err != nil {
+			return fmt.Errorf("verify %s: %w", a.StickyID, err)
+		}
 		data, err := github.DownloadArtifact(opts, a.ArtifactID)
 		if err != nil {
 			return fmt.Errorf("download %s: %w", a.StickyID, err)
@@ -102,8 +105,11 @@ func readArtifact(e *readiness.Evidence, data []byte) error {
 	if err := json.Unmarshal(data, &f); err != nil {
 		return err
 	}
-	if f.Error != "" {
+	if f.IsCrash() {
 		return fmt.Errorf("artifact run failed: %s", f.Error)
+	}
+	if f.Error != "" {
+		e.Errors = append(e.Errors, f.Error)
 	}
 	if f.Tests == nil && f.Lint == nil && f.Bench == nil {
 		return fmt.Errorf("missing Gavel results")
@@ -118,12 +124,12 @@ func readArtifact(e *readiness.Evidence, data []byte) error {
 		}
 		e.Lint.Linters++
 		e.Lint.Violations += len(l.Violations)
-		if l.Error != "" {
+		if l.Error != "" || l.Test().Sum().Failed > 0 {
 			e.Lint.Failed++
 		}
 	}
-	if code := f.ExitCodeValue(); code != nil && *code != 0 && before == e.Tests.Failed+e.Lint.Failed {
-		return fmt.Errorf("artifact reports nonzero exit code %d", *code)
+	if code := f.ExitCodeValue(); code != nil && *code != 0 && f.Error == "" && before == e.Tests.Failed+e.Lint.Failed {
+		e.Errors = append(e.Errors, fmt.Sprintf("artifact reports nonzero exit code %d", *code))
 	}
 	return nil
 }

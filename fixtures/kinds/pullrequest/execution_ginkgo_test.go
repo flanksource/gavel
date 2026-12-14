@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,9 +82,54 @@ func pass(results []fixtures.FixtureResult) {
 }
 
 var _ = Describe("PR step execution", func() {
+	It("refuses evidence belonging to a different run before downloading the zip", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/repos/acme/example/actions/artifacts/456" {
+				http.Error(w, "unexpected archive request", http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":456,"workflow_run":{"id":122,"head_sha":"head"}}`))
+		}))
+		DeferCleanup(server.Close)
+		GinkgoT().Setenv("GITHUB_API_URL", server.URL)
+		in := readiness.Input{Snapshot: &model.StatusSnapshot{PR: &model.PRInfo{HeadRefOID: "head", Comments: []model.PRComment{
+			{Author: "github-actions", Body: "<!-- sticky-comment:gavel-test --> [View full results](https://github.com/acme/example/actions/runs/123/artifacts/456)"},
+		}}, Runs: map[int64]*model.WorkflowRun{123: {Status: "completed", HeadSHA: "head"}}}}
+		Expect(populateEvidence(&in, github.Options{Repo: "acme/example", Token: "test-token"})).To(MatchError(ContainSubstring("expected run 123")))
+	})
+
+	It("ignores examples in review threads and reports from unrelated authors", func() {
+		const body = "<!-- sticky-comment:gavel-test --> [View full results](https://github.com/acme/example/actions/runs/123/artifacts/456)"
+		in := readiness.Input{Snapshot: &model.StatusSnapshot{PR: &model.PRInfo{Comments: []model.PRComment{
+			{Author: "github-actions", IsReviewThread: true, Body: body}, {Author: "someone", Body: body},
+			{Author: "github-actions", Body: "quoted example: " + body},
+		}}}}
+		Expect(populateEvidence(&in, github.Options{Repo: "acme/example"})).To(Succeed())
+		Expect(in.Evidence.Stale).To(BeEmpty())
+	})
+
+	It("counts error violations without failing warning-only linters", func() {
+		var e readiness.Evidence
+		Expect(readArtifact(&e, []byte(`{"lint":[{"success":true,"violations":[{"severity":"error"}]},{"success":true,"violations":[{"severity":"warning"}]}]}`))).To(Succeed())
+		Expect(e.Lint).To(Equal(readiness.Lint{Failed: 1, Violations: 2, Linters: 2}))
+	})
+
+	It("preserves partial failures and refuses to accept incomplete evidence", func() {
+		var e readiness.Evidence
+		Expect(readArtifact(&e, []byte(`{"error":"interrupted","tests":[{"name":"test","failed":true}]}`))).To(Succeed())
+		Expect(e.Tests.Failures).To(Equal([]string{"test"}))
+		var partial readiness.Evidence
+		Expect(readArtifact(&partial, []byte(`{"error":"interrupted","tests":[{"name":"test","passed":true}]}`))).To(Succeed())
+		p := &localPR{head: "head", polls: 1}
+		snapshot, err := p.Status(context.Background(), 7, model.StatusOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(readiness.Evaluate(readiness.Input{Snapshot: snapshot, Evidence: partial}).PR.Readiness).To(Equal("actionable"))
+		Expect(readArtifact(&e, []byte(`{"error":"crash"}`))).To(MatchError(ContainSubstring("crash")))
+	})
+
 	It("never downloads stale artifacts or credits them as passing tests", func() {
 		in := readiness.Input{Snapshot: &model.StatusSnapshot{PR: &model.PRInfo{HeadRefOID: "head", Comments: []model.PRComment{
-			{Body: "<!-- sticky-comment:gavel-test --> [View full results](https://github.com/acme/example/actions/runs/123/artifacts/456)"},
+			{Author: "github-actions", Body: "<!-- sticky-comment:gavel-test --> [View full results](https://github.com/acme/example/actions/runs/123/artifacts/456)"},
 		}}}}
 		Expect(populateEvidence(&in, github.Options{Repo: "acme/example"})).To(Succeed())
 		Expect(in.Evidence.Stale).To(Equal([]string{"gavel-test"}))

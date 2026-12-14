@@ -144,6 +144,18 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
 		"title":   "gavel fixture document",
 		"type":    "object", "additionalProperties": false, "required": []string{"kind", "steps"},
+		"if": map[string]any{"required": []string{"defaults"}, "properties": map[string]any{
+			"defaults": map[string]any{"required": []string{"retry"}},
+		}},
+		"then": map[string]any{"properties": map[string]any{
+			"steps": map[string]any{"items": map[string]any{"not": map[string]any{
+				"required": []string{"kind", "action"},
+				"properties": map[string]any{
+					"kind":   map[string]any{"const": "pull_request"},
+					"action": map[string]any{"enum": []string{"commit", "push", "resolve"}},
+				},
+			}}},
+		}},
 		"properties": map[string]any{
 			"kind":     map[string]any{"const": "Fixture"},
 			"name":     map[string]any{"type": "string"},
