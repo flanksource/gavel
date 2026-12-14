@@ -825,6 +825,36 @@ func TestHostedDashboardServesTheCredentialFetchWithoutClerk(t *testing.T) {
 	assert.NotContains(t, body, "credential provider", "not served without substrate and a provider token (%d)", status)
 }
 
+func TestHostedDashboardServesTheBillingWebhookWithoutClerk(t *testing.T) {
+	deliver := func(f hostedFixture) (int, string) {
+		t.Helper()
+		resp, err := http.Post(f.server.URL+"/api/billing/clerk/webhook", "application/json", strings.NewReader(`{"type":"subscription.updated"}`))
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+	logged := logtest.Capture(t)
+	plans := filepath.Join(t.TempDir(), "plans.yaml")
+	require.NoError(t, os.WriteFile(plans, []byte("default: free\nplans:\n  - {slug: free, name: Free, minutes: 15, once: true, storage: 20Gi}\n"), 0o600))
+	billed := newHostedFixture(t, func(o *DashboardOptions) {
+		o.Sandbox, o.SubstrateTemplate = "substrate", "gavel-runner"
+		o.SubstrateEnvAPI, o.SubstrateControl = "ate-env-api.example:443", "substrate-api.example:443"
+		o.SubstrateGavelName, o.credentialProviderToken = "beta", "provider-token"
+		o.Billing, o.BillingPlans, o.clerkWebhookSecret = "clerk", plans, "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+	})
+	status, body := deliver(billed)
+	assert.Equal(t, http.StatusUnauthorized, status)
+	assert.Contains(t, body, "not a webhook Clerk signed for this endpoint", "answered by the webhook, not the Clerk middleware")
+	// The substrate the fixture names does not exist, so the sweep the server starts with fails.
+	assert.Eventually(t, func() bool {
+		return strings.Contains(logged.String(), "sweep the sandbox environments runs left behind: list the actors of atespace")
+	}, 10*time.Second, 20*time.Millisecond, "the failed sweep is a warning")
+
+	status, body = deliver(newHostedFixture(t))
+	assert.NotContains(t, body, "Clerk signed", "not served without billing (%d)", status)
+}
+
 func TestCredentialProviderTokenComesFromTheEnvironment(t *testing.T) {
 	opts := DashboardOptions{}.withEnv(func(name string) string {
 		return map[string]string{"GAVEL_CREDENTIAL_PROVIDER_TOKEN": "provider-token"}[name]
