@@ -65,6 +65,36 @@ func TestOrgUsageCountsTheSizeOfEachRunForAsLongAsItRanInTheWindow(t *testing.T)
 		"only the run still within a run's lifetime is running")
 }
 
+func TestOrgUsageCountsHowLongEveryRunRanAsRunSeconds(t *testing.T) {
+	db := openDB(t)
+	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
+	beta := addOrg(t, db, issuer, "org_beta", "beta", "Beta")
+	now := time.Now()
+	since := now.Add(-6 * time.Hour)
+	lifetime := 75 * time.Minute
+	gib := int64(1 << 30)
+
+	// An hour at a size, inside the window.
+	addSizedRun(t, db, alpha, sizedRun{status: "succeeded", cpuMillicores: n(1000), memory: n(2 * gib), started: at(now.Add(-2 * time.Hour)), finished: at(now.Add(-time.Hour))})
+	// Twenty minutes with no size of its own, as a run in a sticky sandbox has.
+	addSizedRun(t, db, alpha, sizedRun{status: "succeeded", started: at(now.Add(-4 * time.Hour)), finished: at(now.Add(-4*time.Hour + 20*time.Minute))})
+	// Half an hour of it in the window.
+	addSizedRun(t, db, alpha, sizedRun{status: "failed", started: at(since.Add(-30 * time.Minute)), finished: at(since.Add(30 * time.Minute))})
+	// Still running for ten minutes; and left running when serve stopped, counting a run's lifetime.
+	addSizedRun(t, db, alpha, sizedRun{status: "running", started: at(now.Add(-10 * time.Minute))})
+	addSizedRun(t, db, alpha, sizedRun{status: "running", cpuMillicores: n(1000), memory: n(gib), started: at(now.Add(-3 * time.Hour))})
+	// Not counted: queued, before the window, and another organization's.
+	addSizedRun(t, db, alpha, sizedRun{status: "queued"})
+	addSizedRun(t, db, alpha, sizedRun{status: "succeeded", started: at(since.Add(-2 * time.Hour)), finished: at(since.Add(-time.Hour))})
+	addSizedRun(t, db, beta, sizedRun{status: "running", started: at(now.Add(-time.Hour))})
+
+	usage, err := platform.Store{DB: db, Issuer: issuer}.OrgUsage(t.Context(), alpha, since, lifetime)
+	require.NoError(t, err)
+
+	assert.InDelta(t, 3600+1200+1800+600+lifetime.Seconds(), usage.Compute.RunSeconds, 5)
+	assert.Equal(t, 2, usage.Compute.Runs, "runs are still the sized runs, whose size the totals count")
+}
+
 func TestOrgUsageCountsTheTokensAndCostOfItsModelCalls(t *testing.T) {
 	db := openDB(t)
 	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")

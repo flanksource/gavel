@@ -1091,7 +1091,7 @@ table "org_model_usage_days" {
 }
 
 # The CPU and memory an organization's runs and sticky sandboxes held in each closed UTC hour (start),
-# and the runs that started in it; kept as long as a budget reaches back.
+# how long its runs ran in it, and the runs that started in it; kept as long as a budget reaches back.
 table "org_usage_hours" {
   schema = schema.public
   column "org_id" {
@@ -1118,6 +1118,12 @@ table "org_usage_hours" {
     default = 0
   }
   column "sandbox_gib_seconds" {
+    null = false
+    type = double_precision
+    default = 0
+  }
+  # How long its runs ran, whatever their size and wherever they ran: what plans count in minutes.
+  column "run_seconds" {
     null = false
     type = double_precision
     default = 0
@@ -1166,6 +1172,12 @@ table "org_usage_days" {
     default = 0
   }
   column "sandbox_gib_seconds" {
+    null = false
+    type = double_precision
+    default = 0
+  }
+  # How long its runs ran, whatever their size and wherever they ran: what plans count in minutes.
+  column "run_seconds" {
     null = false
     type = double_precision
     default = 0
