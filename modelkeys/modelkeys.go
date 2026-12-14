@@ -60,6 +60,10 @@ var Kinds = []Kind{
 	// only one scoped to a single workspace works.
 	{Name: "anthropic-personal-key", Provider: "anthropic", Label: "Anthropic personal key",
 		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-usr", Check: true},
+	// A service account key acts as a Console service account, for shared runs that shouldn't
+	// depend on one person; like a personal key, only one scoped to a single workspace works.
+	{Name: "anthropic-service-account-key", Provider: "anthropic", Label: "Anthropic service account key",
+		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-svc", Check: true},
 	{Name: "claude-code-oauth-token", Provider: "anthropic", Label: "Claude Code OAuth token",
 		Host: "api.anthropic.com", Header: "Authorization", Prefix: "Bearer ", Env: "CLAUDE_CODE_OAUTH_TOKEN", KeyPrefix: "sk-ant-oat"},
 }

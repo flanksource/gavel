@@ -57,6 +57,7 @@ const placeholder = 'injected-by-the-substrate-egress-gateway';
 const kindHints: Record<string, string> = {
   'anthropic-api-key': 'Billed per token to the organization\'s Anthropic Console account.',
   'anthropic-personal-key': 'Acts as you in the Anthropic Console. Scope it to a single workspace.',
+  'anthropic-service-account-key': 'Acts as a Console service account, for shared runs. Scope it to a single workspace.',
   'claude-code-oauth-token': 'Uses a Claude subscription. Make one with claude setup-token.',
 };
 
