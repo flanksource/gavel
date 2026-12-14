@@ -93,6 +93,8 @@ func (c *Catalog) check() error {
 		add("the plan catalog needs a default: the plan of an organization with no subscription, Clerk's free plan")
 	case !ok:
 		add("default plan %q is not one of the catalog's plans", c.Default)
+	case !c.Plans[first[c.Default]-1].Once:
+		add("default plan %q must be once: an organization with no subscription has no billing period its minutes could reset with", c.Default)
 	}
 	return errors.Join(problems...)
 }

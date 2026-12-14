@@ -33,6 +33,10 @@ const (
 	USD Resource = "usd"
 	// Storage is the disk the sticky sandboxes hold, in GiB at once, as each was last measured.
 	Storage Resource = "storage"
+	// Minutes are compute minutes, how long the organization's runs ran; only a plan sets them.
+	Minutes Resource = "minutes"
+	// StickySandboxes are how many sticky sandboxes the organization keeps; only a plan sets them.
+	StickySandboxes Resource = "stickySandboxes"
 )
 
 // Kind is how a budget caps its resource.
@@ -153,6 +157,8 @@ func joined[T ~string](values []T) string {
 // Store keeps the organizations' budgets.
 type Store struct {
 	DB *gorm.DB
+	// Plans, when set, add the budgets of each organization's billing plan to those its admins set.
+	Plans Plans
 }
 
 // Set sets org's budget for b's resource, kind and model, replacing the one it had, as set by
@@ -200,18 +206,38 @@ func (s Store) Remove(ctx context.Context, org uuid.UUID, resource Resource, kin
 
 // Status is a budget and how much of it is used: in its window, from Since until now, for a
 // cumulative budget, and held by running runs now for a concurrent one. Used is in the amount's
-// unit.
+// unit. A plan's cumulative budget whose use never resets has no Since.
 type Status struct {
 	Budget
 	Used  float64    `json:"used"`
 	Since *time.Time `json:"since,omitempty"`
+	// Plan is the billing plan that sets the budget, which the organization's admins can't change;
+	// nil on a budget they set.
+	Plan *Plan `json:"plan,omitempty"`
+}
+
+// Plan is the billing plan behind a budget.
+type Plan struct {
+	Name string `json:"name"`
+	// Resets is when its period ends and the use of its cumulative budgets starts again; nil when
+	// it never does.
+	Resets *time.Time `json:"resets,omitempty"`
+	// PastDue reports a renewal the plan's payment failed, which refuses every new run.
+	PastDue bool `json:"pastDue,omitempty"`
+}
+
+// Plans are the budgets organizations' billing plans hold them to.
+type Plans interface {
+	// Budgets are org's plan's budgets with how much of each is used. runLifetime is the longest a
+	// run can last.
+	Budgets(ctx context.Context, org uuid.UUID, runLifetime time.Duration) ([]Status, error)
 }
 
 // Reached reports whether the budget is used up.
 func (s Status) Reached() bool { return s.Used >= s.Amount }
 
-// Status is each of org's budgets with how much of it is used. runLifetime is the longest a run
-// can last. Each window's use is read from the raw tables and from the usage rollups too, and a
+// Status is each of org's budgets with how much of it is used, its plan's after its admins'.
+// runLifetime is the longest a run can last. Each window's use is read from the raw tables and from the usage rollups too, and a
 // budget the two disagree on is logged, so the rollups can be checked before budgets rely on them.
 func (s Store) Status(ctx context.Context, org uuid.UUID, runLifetime time.Duration) ([]Status, error) {
 	budgets, err := s.List(ctx, org)
@@ -252,6 +278,13 @@ func (s Store) Status(ctx context.Context, org uuid.UUID, runLifetime time.Durat
 			status.Since = &since
 		}
 		statuses = append(statuses, status)
+	}
+	if s.Plans != nil {
+		plan, err := s.Plans.Budgets(ctx, org, runLifetime)
+		if err != nil {
+			return nil, err
+		}
+		statuses = append(statuses, plan...)
 	}
 	return statuses, nil
 }
