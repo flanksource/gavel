@@ -82,6 +82,19 @@ var _ = Describe("linked checkouts on a container runner", func() {
 			To(Equal([]bool{false, false}))
 	})
 
+	It("leaves go.work and the siblings only it uses behind when the jobs run with GOWORK=off", func() {
+		root, local := GinkgoT().TempDir(), ""
+		local, _ = linkedCheckouts()
+		writeFiles(local, map[string]string{"go.work": "go 1.22\n\nuse (\n\t.\n\t../lib\n\t../gone\n)\n"})
+		r := containerGitRemote(root)
+		r.env = map[string]string{"GOWORK": "off"}
+		ws, err := r.Job(ctx, local)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(ws.Release, ctx)
+		Expect([]bool{fileExists(filepath.Join(filepath.Dir(ws.Runner.SourceDir()), "lib")), fileExists(filepath.Join(ws.Runner.SourceDir(), "go.work"))}).
+			To(Equal([]bool{false, false}))
+	})
+
 	It("fails naming the off switch when a link cannot be synced", func() {
 		local := gitCheckout("main", "")
 		writeFiles(local, map[string]string{"go.work": "go 1.22\n\nuse ../gone\n"})

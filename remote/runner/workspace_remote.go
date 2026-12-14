@@ -126,7 +126,7 @@ type pushRequest struct {
 // waits for the job before to be released, or for ctx. A container runner's
 // job workspaces older than containerJobLifetime are swept first.
 func (t *Remote) Job(ctx context.Context, localRoot string) (JobWorkspace, error) {
-	links, err := discoverLinks(t.Name(), t.cfg, localRoot)
+	links, err := discoverLinks(t.Name(), t.cfg, localRoot, t.env)
 	if err != nil {
 		return JobWorkspace{}, err
 	}

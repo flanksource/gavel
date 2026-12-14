@@ -43,7 +43,7 @@ func runHTTPS(ctx context.Context, name string, cfg verify.RemoteRunner, j job.J
 			return nil, 0, fmt.Errorf("runner %s: %w", name, err)
 		}
 	}
-	links, err := storeHTTPSLinks(ctx, name, cfg, runnerURL, &j, opts)
+	links, err := storeHTTPSLinks(ctx, name, cfg, runnerURL, &j, env, opts)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -214,8 +214,9 @@ func appendPushOptions(out []string, options []string) ([]string, error) {
 // storeHTTPSLinks re-snapshots j's source with the files that wire its
 // linked checkouts (sync.links), stores each linked checkout on the runner,
 // and returns the gavel.link push options that check them out beside it.
-func storeHTTPSLinks(ctx context.Context, name string, cfg verify.RemoteRunner, runnerURL *url.URL, j *job.Job, opts RunJobOptions) ([]string, error) {
-	links, err := discoverLinks(name, cfg, opts.GitRoot)
+// env is the job's environment, which runHTTPS moves out of j.
+func storeHTTPSLinks(ctx context.Context, name string, cfg verify.RemoteRunner, runnerURL *url.URL, j *job.Job, env map[string]string, opts RunJobOptions) ([]string, error) {
+	links, err := discoverLinks(name, cfg, opts.GitRoot, env)
 	if err != nil || links.Empty() && len(links.Include) == 0 && len(links.Rewrite) == 0 {
 		return nil, err
 	}

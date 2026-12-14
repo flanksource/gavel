@@ -11,7 +11,7 @@ Keep fast checks on your laptop and send expensive ones to a runner. This guide 
 
 [Install Gavel](/docs/getting-started) and open a Git repository with a commit, Go tests, a golangci-lint configuration and a Vitest project. Adapt the selection below if your repository uses other [test frameworks](/docs/test-execution) or [linters](/docs/lint-execution).
 
-Choose a trusted runner with the tools your checks need. **Gavel sends a snapshot of your working tree**, including staged and unstaged edits, deletions and untracked files that Git does not ignore. Review `git status --short` before sending it. Only explicitly [configured environment variables](/docs/configuration-reference#remote) travel from your shell.
+Choose a trusted runner with the tools your checks need. **Gavel sends a snapshot of your working tree**, including staged and unstaged edits, deletions and untracked files that Git does not ignore. Review `git status --short` before sending it. Only explicitly [configured environment variables](/docs/configuration-reference#remote) travel from your shell, plus `GOWORK=off` when it is set.
 
 ## Choose a runner
 
