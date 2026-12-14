@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -39,6 +41,38 @@ func TestRenderPlist_ContainsExpectedDirectives(t *testing.T) {
 		assert.True(t, strings.Contains(out, want), "plist missing %q\n---\n%s", want, out)
 	}
 }
+
+var _ = Describe("launchctl service status", func() {
+	It("uses the service state and PID even when launchd reports active coalitions", func() {
+		running, pid := parseLaunchctlPrint(`gui/501/com.flanksource.gavel = {
+	state = running
+	environment = {
+		pid = 123
+	}
+	pid = 26587
+	resource coalition = {
+		state = active
+	}
+	jetsam coalition = {
+		state = active
+	}
+}`)
+		Expect(running).To(BeTrue())
+		Expect(pid).To(Equal(26587))
+	})
+
+	It("does not treat nested fields as a running service", func() {
+		running, pid := parseLaunchctlPrint(`gui/501/com.flanksource.gavel = {
+	state = spawn scheduled
+	environment = {
+		state = running
+		pid = 123
+	}
+}`)
+		Expect(running).To(BeFalse())
+		Expect(pid).To(BeZero())
+	})
+})
 
 func TestParseLaunchctlPrint(t *testing.T) {
 	// Abbreviated samples from real `launchctl print gui/<uid>/<label>` output
