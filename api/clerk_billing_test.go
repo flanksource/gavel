@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/flanksource/gavel/api/clerktest"
-	svix "github.com/svix/svix-webhooks/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	svix "github.com/svix/svix-webhooks/go"
 )
 
 func TestBillingSubscriptionReadsAnOrganizationsPlans(t *testing.T) {
