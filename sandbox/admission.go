@@ -24,6 +24,8 @@ var (
 	ErrBudgetUsedUp = errors.New("budget used up")
 	// ErrQueueTimeout fails a run that waited longer than Admission.Wait for room.
 	ErrQueueTimeout = errors.New("no room for the run")
+	// ErrPaymentPastDue refuses what an organization whose plan's payment failed would start.
+	ErrPaymentPastDue = errors.New("payment past due")
 )
 
 // Admission admits an organization's runs within its budgets. What its runs hold at once is
@@ -227,7 +229,8 @@ func (a *Admission) changeLocked(org uuid.UUID) {
 
 // limits are org's concurrent budgets, refusing a run demanding what its cumulative budgets have
 // no room for, or bigger than a concurrent budget on its own. Token and model cost budgets hold
-// back only runs that make model calls; a storage budget only new sticky sandboxes.
+// back only runs that make model calls; storage and sticky sandbox budgets only new sticky
+// sandboxes. A plan whose payment is past due refuses everything.
 func (a *Admission) limits(ctx context.Context, org uuid.UUID, demand Demand) (limits, error) {
 	size := demand.Size
 	statuses, err := a.Budgets.Status(ctx, org, a.RunLifetime)
@@ -235,9 +238,16 @@ func (a *Admission) limits(ctx context.Context, org uuid.UUID, demand Demand) (l
 		return limits{}, fmt.Errorf("check the budgets of organization %s: %w", org, err)
 	}
 	var caps limits
-	var refusals []string
+	var refusals, planRefusals []string
 	for _, status := range statuses {
 		switch {
+		case status.Plan != nil && status.Plan.PastDue:
+			return limits{}, fmt.Errorf("%w: the payment for this organization's %s plan is past due, so it can't start anything until an organization admin pays it in Settings → Billing",
+				ErrPaymentPastDue, status.Plan.Name)
+		case status.Plan != nil:
+			if refusal := planRefusal(status, demand); refusal != "" {
+				planRefusals = append(planRefusals, refusal)
+			}
 		case isModelBudget(status.Resource) && !demand.ModelCalls:
 		case status.Model != "":
 			if model := firstMatch(status.Budget, demand.Models); model != "" && status.Reached() {
@@ -264,8 +274,8 @@ func (a *Admission) limits(ctx context.Context, org uuid.UUID, demand Demand) (l
 			}
 		}
 	}
-	if len(refusals) > 0 {
-		return limits{}, fmt.Errorf("%w: %s; an organization admin can raise it", ErrBudgetUsedUp, strings.Join(refusals, "; "))
+	if err := usedUpError(refusals, planRefusals); err != nil {
+		return limits{}, err
 	}
 	if caps.cores != nil || caps.gib != nil {
 		if caps.standing, err = StickySize(ctx, a.Budgets.DB, org); err != nil {
@@ -273,6 +283,60 @@ func (a *Admission) limits(ctx context.Context, org uuid.UUID, demand Demand) (l
 		}
 	}
 	return caps, nil
+}
+
+// planRefusal says why a budget of the organization's plan refuses demand; empty when it doesn't.
+// Its minutes refuse every run, its storage and sticky sandboxes only new sticky sandboxes.
+func planRefusal(status budget.Status, demand Demand) string {
+	switch {
+	case !status.Reached():
+		return ""
+	case status.Resource == budget.Minutes:
+		return planUsedUp(status)
+	case !demand.StickySandbox:
+		return ""
+	case status.Resource == budget.StickySandboxes && status.Amount == 0:
+		return fmt.Sprintf("its %s plan includes no sticky sandboxes", status.Plan.Name)
+	case status.Resource == budget.StickySandboxes:
+		kept := "sticky sandboxes"
+		if status.Used == 1 {
+			kept = "sticky sandbox"
+		}
+		return fmt.Sprintf("this organization keeps %s %s, as many as its %s plan includes; deleting one makes room", figure(status.Used), kept, status.Plan.Name)
+	case status.Resource == budget.Storage:
+		return fmt.Sprintf("this organization's sticky sandboxes hold %s of the %s GiB of storage its %s plan includes; deleting one frees what it holds",
+			figure(status.Used), figure(status.Amount), status.Plan.Name)
+	}
+	return ""
+}
+
+// planUsedUp says how many of its plan's compute minutes the organization used, and when they
+// reset, if ever.
+func planUsedUp(status budget.Status) string {
+	used := fmt.Sprintf("this organization has used %s of the %s compute minutes its %s plan includes", figure(status.Used), figure(status.Amount), status.Plan.Name)
+	switch {
+	case status.Since == nil:
+		return used + ", which never reset"
+	case status.Plan.Resets == nil:
+		return used + " each period, since " + status.Since.UTC().Format(time.RFC3339)
+	}
+	return used + " each period, since " + status.Since.UTC().Format(time.RFC3339) + "; they reset at " + status.Plan.Resets.UTC().Format(time.RFC3339)
+}
+
+// usedUpError refuses for the used-up budgets its admins set, refusals, and its plan's,
+// planRefusals, each saying who can lift it; nil when there are none.
+func usedUpError(refusals, planRefusals []string) error {
+	var reasons []string
+	if len(refusals) > 0 {
+		reasons = append(reasons, strings.Join(refusals, "; ")+"; an organization admin can raise it")
+	}
+	if len(planRefusals) > 0 {
+		reasons = append(reasons, strings.Join(planRefusals, "; ")+"; an organization admin can upgrade its plan in Settings → Billing")
+	}
+	if len(reasons) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", ErrBudgetUsedUp, strings.Join(reasons, "; "))
 }
 
 // usedUp says how much of a used-up cumulative budget, and of which models, the organization used,

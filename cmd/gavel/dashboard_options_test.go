@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/substrate"
+	"github.com/flanksource/gavel/billing"
 	"github.com/flanksource/gavel/internal/logtest"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/google/uuid"
@@ -364,6 +365,7 @@ func TestBillingHoldsSubstrateRunsToThePlanCatalog(t *testing.T) {
 	unbilled, err := newSandboxDispatcher(t.Context(), opts, nil, nil, nil, sources, http.NotFoundHandler())
 	require.NoError(t, err)
 	assert.Nil(t, unbilled.Plans, "without --billing organizations have no plans")
+	assert.Nil(t, unbilled.Admission.Budgets.Plans)
 
 	plans := filepath.Join(t.TempDir(), "plans.yaml")
 	require.NoError(t, os.WriteFile(plans, []byte("default: free\nplans:\n  - {slug: free, name: Free, minutes: 15, once: true, storage: 20Gi}\n"), 0o600))
@@ -372,6 +374,7 @@ func TestBillingHoldsSubstrateRunsToThePlanCatalog(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, billed.Plans)
 	assert.Equal(t, "free", billed.Plans.DefaultPlan().Slug)
+	assert.Equal(t, billing.Plans{Catalog: *billed.Plans}, billed.Admission.Budgets.Plans, "runs are admitted within their organization's plan")
 
 	require.NoError(t, os.WriteFile(plans, []byte("default: free\nplans: []\n"), 0o600))
 	_, err = newSandboxDispatcher(t.Context(), opts, nil, nil, nil, sources, http.NotFoundHandler())
