@@ -296,9 +296,12 @@ created from the runner image. The environment is deleted once the job exits or 
   github.com, codeload.github.com, objects.githubusercontent.com, release-assets.githubusercontent.com and api.github.com, plus any `--substrate-egress` hosts,
   over TLS on 443, and never gavel serve, which a run asks over its own channel.
 - **Model keys.** Organization admins can add Anthropic API keys (any Console key starting
-  `sk-ant-`, scoped to one workspace) and OpenRouter API keys. The first key for each provider becomes active. **Use for runs**
-  changes the default for new runs only. Admins can check a key before saving it
-  (`POST /api/model-keys/check`). The page shows each key's
+  `sk-ant-`, scoped to one workspace), OpenAI API keys and OpenRouter API keys, several per
+  provider. The first key for each provider becomes active. **Use for runs** changes the default
+  for new runs only. A key keeps its provider: an OpenAI API key, whose `sk-` also starts
+  Anthropic's and OpenRouter's keys and a Claude subscription, is refused when it starts as one of
+  theirs. Admins can check a key with its provider before saving it (`POST
+  /api/model-keys/check`, which lists models with it). The page shows each key's
   last four characters, who set it and when, and how many runs started with it this month and
   when the last did; platform admins see the same, read-only, on the organization's platform
   page. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
@@ -308,8 +311,10 @@ created from the runner image. The environment is deleted once the job exits or 
   placeholder in the variable the agent reads. Substrate's credential provider resolves the URI
   by asking this gavel's `/api/credentials/fetch` with `GAVEL_CREDENTIAL_PROVIDER_TOKEN`; gavel
   answers only for an active run, asked for by that run's own environment, with the key the run
-  started with or, once that key is removed, the one runs use then. An agent run whose
-  organization has no key is refused. gavel serve logs what each run's policy injects
+  started with or, once that key is removed, the one runs use then. An agent run names the
+  provider of its step's model (`provider` in its spec, as captain resolves the model: `anthropic`
+  for Claude Code, `openai` for Codex) and is refused, saying which, when its organization has no
+  key of that provider; it is given every provider's key runs use. gavel serve logs what each run's policy injects
   (`sandbox run <id> in substrate environment …: the egress gateway injects <host> <header> from
   <URI>`, or `no credentials`) and each key it hands out (`credential fetch for run <id>`), so a
   run that reaches the model API without its key shows whether gavel asked for the key and

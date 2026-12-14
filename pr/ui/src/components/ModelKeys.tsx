@@ -12,6 +12,8 @@ import { errorText } from './usage/format';
 export interface ModelKeyKind {
   name: string;
   provider: string;
+  // providerLabel names the provider for people.
+  providerLabel: string;
   label: string;
   // keyPrefix is how every key of the kind starts.
   keyPrefix: string;
@@ -54,12 +56,11 @@ const placeholder = 'injected-by-the-substrate-egress-gateway';
 // kindHints say where a key of each kind comes from and what it bills.
 const kindHints: Record<string, string> = {
   'anthropic-api-key': 'Bills the organization’s Anthropic Console account.',
+  'openai-api-key': 'Bills the organization’s OpenAI Platform account.',
   'openrouter-api-key': 'Bills OpenRouter only for steps that select an OpenRouter model.',
 };
 
 const inputClass = 'w-full rounded border border-border bg-background px-2 py-1 text-sm';
-
-const providerName = (provider: string) => provider === 'openrouter' ? 'OpenRouter' : capitalized(provider);
 
 const article = (label: string) => (/^[AEIOU]/.test(label) ? 'an' : 'a');
 
@@ -137,8 +138,8 @@ export function ModelKeysPanel({ api = '/api' }: { api?: string }) {
 }
 
 function ProviderKeys({ provider, data }: { provider: string; data: ModelKeys }) {
-  const name = providerName(provider);
   const kinds = data.kinds.filter(kind => kind.provider === provider);
+  const name = kinds[0]?.providerLabel ?? provider;
   const keys = data.keys.filter(key => key.provider === provider);
   const [editing, setEditing] = useState<ModelKey>();
   const [removing, setRemoving] = useState<ModelKey>();
@@ -173,7 +174,7 @@ function ProviderKeys({ provider, data }: { provider: string; data: ModelKeys })
             `No ${name} key. Runs can use ${kinds.map(kind => `${article(kind.label)} ${kind.label}`).join(' or ')}.`}
         </div>
       )}
-      {editing && <KeyDialog kinds={kinds} keys={data.keys} editing={editing} onClose={() => setEditing(undefined)} />}
+      {editing && <KeyDialog kinds={data.kinds} keys={data.keys} editing={editing} onClose={() => setEditing(undefined)} />}
       {removing && <RemoveDialog modelKey={removing} kinds={kinds} keys={keys} onClose={() => setRemoving(undefined)} />}
     </section>
   );
@@ -225,7 +226,8 @@ function KeyCard({ modelKey: key, kind, canEdit, onEdit, onRemove }: {
   );
 }
 
-// KeyDialog adds a key of one of kinds or, given editing, renames it or replaces its value.
+// KeyDialog adds a key of one of kinds or, given editing, renames it or replaces its value with one
+// of a kind of its provider.
 function KeyDialog({ kinds, keys, editing, onClose }: {
   kinds: ModelKeyKind[];
   keys: ModelKey[];
@@ -239,13 +241,16 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
   const [value, setValue] = useState('');
   const [shown, setShown] = useState(false);
   const [useForRuns, setUseForRuns] = useState(false);
-  const kind = kinds.find(k => k.name === kindName) ?? kinds[0];
+  const choices = editing ? kinds.filter(k => k.provider === editing.provider) : kinds;
+  const kind = choices.find(k => k.name === kindName) ?? choices[0];
   const key = value.trim();
-  const wrong = key !== '' && !key.startsWith(kind.keyPrefix);
+  // A shorter prefix, such as OpenAI's sk-, also starts every key of a kind with a longer one.
+  const otherKind = kinds.find(k => k.keyPrefix.length > kind.keyPrefix.length && key.startsWith(k.keyPrefix));
+  const wrong = key !== '' && (!key.startsWith(kind.keyPrefix) || otherKind !== undefined);
   const keyOk = key.length > kind.keyPrefix.length + 4 && !wrong;
   const ok = name.trim() !== '' && (editing ? !wrong && (key === '' || keyOk) : keyOk);
   const inUse = keys.find(k => k.provider === kind.provider && k.inUse);
-  const provider = providerName(kind.provider);
+  const provider = kind.providerLabel;
 
   const check = useMutation({
     mutationFn: () => mutationJSON<CheckResult>({ url: '/api/model-keys/check', method: 'POST', body: { kind: kind.name, key }, context: 'check the key' }),
@@ -264,15 +269,22 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
     },
   });
 
-  const keyHint = wrong
-    ? `${capitalized(article(kind.label))} ${kind.label} starts with ${kind.keyPrefix}.`
-    : editing ? `Empty keeps the key ending in ${editing.hint}.` : 'Paste it whole; gavel trims spaces around it.';
+  const keyHint = otherKind
+    ? `It is ${article(otherKind.label)} ${otherKind.label}, not ${article(kind.label)} ${kind.label}.`
+    : wrong
+      ? `${capitalized(article(kind.label))} ${kind.label} starts with ${kind.keyPrefix}.`
+      : editing ? `Empty keeps the key ending in ${editing.hint}.` : 'Paste it whole; gavel trims spaces around it.';
   const editingKind = editing && kinds.find(k => k.name === editing.kind);
-  // When editing, kinds only includes the current provider's key types.
+  // changeKey takes a pasted key and picks the kind it starts like, the one with the longest prefix
+  // when several match, such as OpenRouter's sk-or-v1- over OpenAI's sk-; editing, only a kind of the
+  // key's provider. It never picks a kind whose prefix starts the chosen kind's, such as OpenAI's sk-
+  // for a mistyped Anthropic key.
   const changeKey = (next: string) => {
     setValue(next);
-    const match = kinds.find(k => next.trim().startsWith(k.keyPrefix));
-    if (match) setKindName(match.name);
+    const match = choices
+      .filter(k => next.trim().startsWith(k.keyPrefix))
+      .reduce<ModelKeyKind | undefined>((longest, k) => (longest && longest.keyPrefix.length >= k.keyPrefix.length ? longest : k), undefined);
+    if (match && !kind.keyPrefix.startsWith(match.keyPrefix)) setKindName(match.name);
     check.reset();
   };
 
@@ -303,7 +315,7 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1 font-medium">Kind of key</legend>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {kinds.map(k => (
+            {choices.map(k => (
               <Button
                 key={k.name}
                 variant="outline"
@@ -403,7 +415,7 @@ function RemoveDialog({ modelKey: key, kinds, keys, onClose }: {
       onClose();
     },
   });
-  const provider = providerName(key.provider);
+  const provider = kinds.find(kind => kind.provider === key.provider)?.providerLabel ?? key.provider;
 
   return (
     <Modal
