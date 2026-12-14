@@ -54,13 +54,20 @@ func (l Links) Empty() bool { return len(l.Repos) == 0 }
 // goWorkFiles are the root files that make the go command use the links.
 var goWorkFiles = []string{"go.work", "go.work.sum"}
 
+// DiscoverOptions shape what Discover treats as a link.
+type DiscoverOptions struct {
+	// GoWorkOff is set when the go command runs with GOWORK=off: the root's
+	// go.work wires nothing, so it is neither included, rewritten nor followed.
+	GoWorkOff bool
+}
+
 // Discover finds the checkouts gitRoot's working tree links to: its root
 // go.work, its go.mod replaces, its package.json and pnpm-lock.yaml refs
 // (followed into each linked repo's own), and its node_modules symlinks into
 // git work trees. Each linked repo must be a git work tree under gitRoot's
 // parent, so it keeps its path relative to the root on a runner whose root is
 // renamed; anything else is an error naming the reference.
-func Discover(gitRoot string) (Links, error) {
+func Discover(gitRoot string, opts DiscoverOptions) (Links, error) {
 	root, err := filepath.Abs(gitRoot)
 	if err == nil {
 		root, err = filepath.EvalSymlinks(root)
@@ -68,7 +75,7 @@ func Discover(gitRoot string) (Links, error) {
 	if err != nil {
 		return Links{}, fmt.Errorf("linked dependencies of %s: %w", gitRoot, err)
 	}
-	d := discovery{root: root, parent: filepath.Dir(root), repos: map[string]LinkedRepo{}, rewrites: map[string]map[string][]byte{}}
+	d := discovery{root: root, parent: filepath.Dir(root), goWorkOff: opts.GoWorkOff, repos: map[string]LinkedRepo{}, rewrites: map[string]map[string][]byte{}}
 	if err := d.scanRoot(); err != nil {
 		return Links{}, err
 	}
@@ -91,6 +98,7 @@ func Discover(gitRoot string) (Links, error) {
 
 type discovery struct {
 	root, parent string
+	goWorkOff    bool
 	repos        map[string]LinkedRepo
 	queue        []string
 	links        Links
@@ -102,6 +110,10 @@ func (d *discovery) scanRoot() error {
 	files, err := listFiles(d.root)
 	if err != nil {
 		return err
+	}
+	if d.goWorkOff {
+		files = slices.DeleteFunc(files, func(rel string) bool { return slices.Contains(goWorkFiles, rel) })
+		return d.scanRootFiles(files)
 	}
 	tracked, err := trackedFiles(d.root, goWorkFiles)
 	if err != nil {
@@ -115,6 +127,10 @@ func (d *discovery) scanRoot() error {
 	if slices.Contains(d.links.Include, "go.work") {
 		files = append(files, "go.work")
 	}
+	return d.scanRootFiles(files)
+}
+
+func (d *discovery) scanRootFiles(files []string) error {
 	for _, rel := range files {
 		if err := d.scanManifest(d.root, rel, true); err != nil {
 			return err

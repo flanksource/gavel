@@ -36,12 +36,13 @@ type LinkedSnapshot struct {
 }
 
 // discoverLinks finds localRoot's linked checkouts when the runner syncs
-// them (sync.links), and nothing otherwise.
-func discoverLinks(runner string, cfg verify.RemoteRunner, localRoot string) (linkeddeps.Links, error) {
+// them (sync.links), and nothing otherwise. env is the jobs' environment
+// (verify.RemoteConfig.ResolveEnv): under GOWORK=off go.work wires nothing.
+func discoverLinks(runner string, cfg verify.RemoteRunner, localRoot string, env map[string]string) (linkeddeps.Links, error) {
 	if !cfg.SyncLinks() {
 		return linkeddeps.Links{}, nil
 	}
-	links, err := linkeddeps.Discover(localRoot)
+	links, err := linkeddeps.Discover(localRoot, linkeddeps.DiscoverOptions{GoWorkOff: env[verify.GoWorkEnv] == verify.GoWorkOff})
 	if err != nil {
 		return linkeddeps.Links{}, linksError(runner, err)
 	}

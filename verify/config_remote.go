@@ -134,9 +134,11 @@ type RemoteEnv struct {
 }
 
 // ResolveEnv is the environment a runner's jobs or a target's steps get:
-// remote.env and own, own's set values winning. scope names the runner or
-// target in errors ("remote runner builder"). lookup and environ read the
-// client's environment (os.LookupEnv and os.Environ).
+// remote.env and own, own's set values winning. A client GOWORK=off travels
+// too, unless the config names GOWORK itself, so the runner's go commands
+// ignore the go.work the client's do. scope names the runner or target in
+// errors ("remote runner builder"). lookup and environ read the client's
+// environment (os.LookupEnv and os.Environ).
 func (c RemoteConfig) ResolveEnv(scope string, own RemoteEnv, lookup func(string) (string, bool), environ []string) (map[string]string, error) {
 	env := map[string]string{}
 	for _, pattern := range append(slices.Clone(c.Env.Forward), own.Forward...) {
@@ -158,11 +160,22 @@ func (c RemoteConfig) ResolveEnv(scope string, own RemoteEnv, lookup func(string
 		}
 		env[name] = value
 	}
+	if _, configured := env[GoWorkEnv]; !configured {
+		if value, _ := lookup(GoWorkEnv); value == GoWorkOff {
+			env[GoWorkEnv] = GoWorkOff
+		}
+	}
 	if len(env) == 0 {
 		return nil, nil
 	}
 	return env, nil
 }
+
+// GoWorkEnv set to GoWorkOff makes the go command ignore go.work.
+const (
+	GoWorkEnv = "GOWORK"
+	GoWorkOff = "off"
+)
 
 // forwardEnv copies the client variables pattern names into env.
 func forwardEnv(env map[string]string, pattern string, lookup func(string) (string, bool), environ []string) error {

@@ -341,7 +341,7 @@ func (t *Remote) unbound() error {
 // SyncUp syncs localRoot, with its linked checkouts (sync.links), into the
 // bound workspace, then uploads extra.
 func (t *Remote) SyncUp(ctx context.Context, localRoot string, extra []string) error {
-	links, err := discoverLinks(t.Name(), t.cfg, localRoot)
+	links, err := discoverLinks(t.Name(), t.cfg, localRoot, t.env)
 	if err != nil {
 		return err
 	}

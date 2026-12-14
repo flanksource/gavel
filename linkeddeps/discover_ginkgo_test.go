@@ -66,7 +66,7 @@ var _ = Describe("Discover", func() {
 		w.write("app/go.mod", "module example.com/app\n\ngo 1.22\n")
 		w.write("app/go.work", "go 1.22\n\nuse (\n\t.\n\t../lib\n\t../lib/sub\n)\n")
 
-		links, err := linkeddeps.Discover(app)
+		links, err := linkeddeps.Discover(app, linkeddeps.DiscoverOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(links).To(Equal(linkeddeps.Links{
 			Repos:   []linkeddeps.LinkedRepo{{Root: filepath.Join(w.parent, "lib"), Rel: "../lib"}},
@@ -82,7 +82,7 @@ var _ = Describe("Discover", func() {
 		w.symlink(filepath.Join(ui, "packages/ui"), "app/web/node_modules/@acme/ui")
 		w.symlink(filepath.Join(w.parent, "store/links/@acme/x/1/node_modules/@acme/x"), "app/web/node_modules/@acme/x")
 
-		links, err := linkeddeps.Discover(app)
+		links, err := linkeddeps.Discover(app, linkeddeps.DiscoverOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(links).To(Equal(linkeddeps.Links{
 			Repos: []linkeddeps.LinkedRepo{{Root: ui, Rel: "../ui"}},
@@ -97,7 +97,7 @@ var _ = Describe("Discover", func() {
 		w.write("ui/package.json", `{"name":"ui","dependencies":{"icons":"link:../icons"}}`)
 		w.write("app/package.json", `{"name":"app","dependencies":{"ui":"link:../ui"}}`)
 
-		links, err := linkeddeps.Discover(app)
+		links, err := linkeddeps.Discover(app, linkeddeps.DiscoverOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(links.Repos).To(Equal([]linkeddeps.LinkedRepo{
 			{Root: filepath.Join(w.parent, "icons"), Rel: "../icons"},
@@ -113,7 +113,7 @@ var _ = Describe("Discover", func() {
 		relative, err := filepath.Rel(cwd, app)
 		Expect(err).NotTo(HaveOccurred())
 
-		links, err := linkeddeps.Discover(relative)
+		links, err := linkeddeps.Discover(relative, linkeddeps.DiscoverOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(links.Repos).To(Equal([]linkeddeps.LinkedRepo{{Root: filepath.Join(w.parent, "lib"), Rel: "../lib"}}))
 	})
@@ -126,7 +126,7 @@ var _ = Describe("Discover", func() {
 			w.write("app/svc/go.mod", "module example.com/app/svc\n\ngo 1.22\n\nreplace example.com/fork => \""+filepath.Join(app, "internal", "fork")+"\"\n")
 			w.write("app/web/package.json", `{"name":"web","dependencies":{"lib":"file:`+lib+`","near":"link:`+filepath.Join(app, "pkg")+`"}}`)
 
-			links, err := linkeddeps.Discover(app)
+			links, err := linkeddeps.Discover(app, linkeddeps.DiscoverOptions{})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(links.Repos).To(HaveLen(1))
 			Expect(stringMap(links.Rewrite)).To(Equal(map[string]string{
@@ -144,7 +144,7 @@ var _ = Describe("Discover", func() {
 			w.write("ui/z/package.json", `{"name":"z"}`)
 			w.write("app/web/pnpm-lock.yaml", "lockfileVersion: '9.0'\n\nimporters:\n  apps/site:\n    dependencies:\n      ui:\n        specifier: link:"+ui+"\n        version: link:"+ui+"\n      z:\n        specifier: file:"+ui+"/z\n        version: file:"+ui+"/z\n")
 
-			links, err := linkeddeps.Discover(app)
+			links, err := linkeddeps.Discover(app, linkeddeps.DiscoverOptions{})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(links.Rewrite["web/pnpm-lock.yaml"])).To(Equal("lockfileVersion: '9.0'\nimporters:\n  apps/site:\n    dependencies:\n      ui:\n        specifier: link:../../../../ui\n        version: link:../../../../ui\n      z:\n        specifier: file:../../../../ui/z\n        version: file:../../ui/z\n"))
 		})
@@ -154,7 +154,7 @@ var _ = Describe("Discover", func() {
 			w.symlink(w.parent, "alias")
 			w.write("app/go.work", "go 1.22\n\nuse "+filepath.Join(w.parent, "alias", "lib")+"\n")
 
-			links, err := linkeddeps.Discover(app)
+			links, err := linkeddeps.Discover(app, linkeddeps.DiscoverOptions{})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(links.Rewrite["go.work"])).To(Equal("go 1.22\n\nuse ../lib\n"))
 		})
@@ -164,16 +164,40 @@ var _ = Describe("Discover", func() {
 			w.repo("lib-extra")
 			w.write("app/go.work", "go 1.22\n\nuse (\n\t"+lib+"\n\t"+lib+"-extra\n)\n")
 
-			links, err := linkeddeps.Discover(app)
+			links, err := linkeddeps.Discover(app, linkeddeps.DiscoverOptions{})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(links.Rewrite["go.work"])).To(Equal("go 1.22\n\nuse (\n\t../lib\n\t../lib-extra\n)\n"))
+		})
+	})
+
+	Describe("with GOWORK=off", func() {
+		It("leaves an ignored go.work out but still follows go.mod replaces", func() {
+			w.repo("lib")
+			fork := w.repo("fork")
+			w.write("fork/go.mod", "module example.com/fork\n\ngo 1.22\n")
+			w.write("app/go.mod", "module example.com/app\n\ngo 1.22\n\nreplace example.com/fork => ../fork\n")
+			w.write("app/go.work", "go 1.22\n\nuse (\n\t.\n\t../lib\n)\n")
+
+			links, err := linkeddeps.Discover(app, linkeddeps.DiscoverOptions{GoWorkOff: true})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(links).To(Equal(linkeddeps.Links{Repos: []linkeddeps.LinkedRepo{{Root: fork, Rel: "../fork"}}}))
+		})
+
+		It("does not follow or rewrite a tracked go.work", func() {
+			w.write("app/go.work", "go 1.22\n\nuse "+filepath.Join(w.parent, "gone")+"\n")
+			out, err := exec.Command("git", "-C", app, "add", "-f", "go.work").CombinedOutput()
+			Expect(err).NotTo(HaveOccurred(), string(out))
+
+			links, err := linkeddeps.Discover(app, linkeddeps.DiscoverOptions{GoWorkOff: true})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(links).To(Equal(linkeddeps.Links{}))
 		})
 	})
 
 	It("ignores manifests under testdata", func() {
 		w.write("app/testdata/go.mod", "module fixture\n\ngo 1.22\n\nreplace foo => ../../missing\n")
 
-		links, err := linkeddeps.Discover(app)
+		links, err := linkeddeps.Discover(app, linkeddeps.DiscoverOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(links.Empty()).To(BeTrue())
 	})
@@ -181,7 +205,7 @@ var _ = Describe("Discover", func() {
 	DescribeTable("refuses a link it cannot reproduce beside the root",
 		func(setup func(), wantErr string) {
 			setup()
-			_, err := linkeddeps.Discover(app)
+			_, err := linkeddeps.Discover(app, linkeddeps.DiscoverOptions{})
 			Expect(err).To(MatchError(ContainSubstring(wantErr)))
 		},
 		Entry("a target outside the root's parent", func() {
