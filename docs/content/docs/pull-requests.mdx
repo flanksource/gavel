@@ -224,12 +224,22 @@ gavel pr list --all --org myorg               # all repos in org
 | `--url` | Show PR URL instead of number |
 | `--ui` | Serve the PR dashboard with live updates |
 | `--open` | Serve and open the PR dashboard in the browser |
-| `--menu-bar` | Show macOS menu bar status indicator; warn and keep serving if menu bar support was not compiled in |
+| `--menu-bar` | Launch `gavel-menu-bar` on macOS. The dashboard keeps serving if the companion is missing. |
 | `--interval` | Poll interval for `--ui`/`--menu-bar` (default: `60s`) |
 | `--addr` | Interface to bind the `--ui`/`--menu-bar` server (default: `0.0.0.0`, all interfaces; set `localhost` to restrict to this machine) |
 | `--port` | UI port (default: `9092`, `0` to auto-scan upward for a free port) |
 
-The dashboard opens a browser only with `--open`. This also applies to `gavel serve`: use `gavel serve --open` to open it at startup. Menu bar builds require macOS, `CGO_ENABLED=1`, and `-tags gavel_menubar` (or `task build:prod`).
+The dashboard opens a browser only with `--open`. Use `gavel serve --open` to open it at startup.
+
+### macOS menu bar
+
+The macOS release includes `gavel` and `gavel-menu-bar`. Keep both binaries in the same directory or put the companion on your `PATH`. Running `gavel serve --menu-bar` or `gavel pr list --menu-bar` starts the companion with the dashboard’s bound URL. Quitting the companion also ends that dashboard command.
+
+To connect to an already running dashboard, start the companion separately. It defaults to `http://localhost:9092`. Quitting this standalone companion leaves the dashboard running.
+
+```bash
+gavel-menu-bar --url http://localhost:9092
+```
 
 See [Azure DevOps support](/docs/azure-devops-pr-support) and [PR-linked TODOs](/docs/pr-todos).
 

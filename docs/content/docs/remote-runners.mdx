@@ -15,7 +15,27 @@ Choose a trusted runner with the tools your checks need. **Gavel sends a snapsho
 
 ## Choose a runner
 
-Use SSH for a machine you manage. Choose Gavel Cloud if your team supplies a hosted endpoint.
+Use SSH for a machine you manage. If your team supplies an endpoint, register its SSH proxy or HTTPS URL.
+
+### Existing SSH runner or Gavel Proxy
+
+For a managed builder, use `gavel-proxy install --remote admin@builder --runner builder` and select a reachable job listener. To register a running proxy on port 2223, use `gavel-proxy install --remote admin@builder --runner builder --register-only --listen-port 2223 -y`. The installer retrieves the listener host key over administrative SSH and verifies the job connection before writing `~/.gavel.yaml`.
+
+Gavel records `ssh.proxy: true` for proxy runners. Use the original `gavel-proxy install` command with `--replace` after draining and stopping the managed services for upgrades. `gavel remote rm builder` removes the local entry. Gavel refuses `remote update` and `remote rm --uninstall` for these services. For an existing standalone SSH service, use `--runtime ssh --url` instead.
+
+Open **Settings → Remote runners**. In project settings, choose **User** for all checkouts or **Project** for this repository. Click **Add runner**, choose **SSH runner or proxy**, and enter the name and SSH URL. Click **Review**, then **Add runner** to update the draft. Expand a runner to edit it. **Save changes** registers the endpoint without installing software or changing host trust.
+
+The CLI writes the same settings. Replace the examples with trusted endpoints. The first command sets a global runner and the second overrides it for the current repository.
+
+```bash
+gavel remote add builder --global --runtime proxy --url ssh://proxy.example:2222 --yes
+gavel remote add builder --project --runtime proxy --url ssh://team.example:2222 --yes
+gavel remote list
+```
+
+Both commands store an `ssh` entry under `remote.runners.builder`. A project entry replaces the whole global entry, including identity, environment and sync settings. Use `gavel remote rm builder --project` to restore the inherited runner. To share routing while keeping connection details personal, define only the rule in the project file and keep the runner in `~/.gavel.yaml`.
+
+Gavel uses your SSH agent and `~/.ssh/known_hosts` by default. Use `--identity` and `--known-hosts` to select different files. Verify the host key with your administrator before connecting. Use `gavel remote edit builder --project --url ssh://team.example:2223 --yes` to change a registered address. Reserve `remote update` and `rm --uninstall` for services you administer.
 
 ### Your own SSH host
 
@@ -48,6 +68,10 @@ Check that the status table shows `cloud` and your HTTPS URL. For HTTPS, status 
 
 ## Split work by tool
 
+In **Remote runners → Routing rules**, click **Add rule** and choose a runner. Select a framework or linter once to include it, twice to exclude it, and a third time to clear it. Open **CEL playground** to evaluate a condition against sample inputs before applying it.
+
+The first matching rule wins for each tool. An empty list selects nothing. A list with only exclusions, such as `frameworks: ["-vitest"]`, selects every other framework. Later rules can still route Vitest. Unclaimed work runs locally.
+
 Add this rule to the repository's `.gavel.yaml`. For Gavel Cloud, change `builder` to `cloud`. Everyone using the rule needs a runner with that name.
 
 ```yaml
@@ -65,6 +89,30 @@ gavel test --lint
 ```
 
 In the report, look for Go tests under `remote:builder` or `remote:cloud` and Vitest in the local tree. Remote lint findings appear alongside local findings. An unreachable runner fails the run. [Inspect the runner and its toolchains](/docs/infrastructure#remote-runners) before retrying.
+
+## Send linked checkouts with the run
+
+If your repository builds against sibling checkouts, the runner builds against the same code. Gavel looks for links that point outside the repository:
+
+- `use` and `replace` entries in the repository's `go.work`, and `replace` directives in `go.mod`
+- `link:`, `file:` and `portal:` dependencies in `package.json` and `pnpm-lock.yaml`
+- `node_modules` symlinks that `pnpm link` created into another Git checkout
+
+Each linked checkout goes to the runner as a snapshot of its working tree, including uncommitted edits, and lands at the same path relative to your repository. For example, `../clicky` from the repository root is `../clicky` on the runner too. The ignored `go.work` travels with the run, and the runner re-creates `pnpm link` symlinks after it installs dependencies. A manifest that names a local path absolutely, such as `use /Users/me/src/acme/lib` in `go.work` or `file:/Users/me/src/acme/ui` in `package.json`, reaches the runner with that path rewritten relative to the manifest. Your working tree keeps the absolute path.
+
+A linked checkout must be a Git repository in the same parent directory as yours, such as `~/src/acme/app` linking `~/src/acme/lib`. Otherwise the run stops and names the reference to fix. To build against released versions instead, turn links off for that runner in `.gavel.yaml`:
+
+```yaml
+remote:
+  runners:
+    builder:
+      sync:
+        links: false
+```
+
+To skip only `go.work` for one run, run Gavel with `GOWORK=off`, for example `GOWORK=off gavel test --lint --remote=builder`. The runner's Go commands also run with `GOWORK=off`, and Gavel does not send `go.work`, `go.work.sum` or the checkouts that only `go.work` uses. Checkouts that `go.mod` `replace` directives or `package.json` refer to still go with the run. A `GOWORK` value set under `env.set` or `env.forward` in `.gavel.yaml` takes precedence.
+
+SSH and Gavel Cloud runners store each linked snapshot with the `gavel.store=true` push option. The run's own push then names each link as `gavel.link=<path>=<repo>@<sha>`, and the runner checks those out beside the source.
 
 ## Override routing for one run
 
