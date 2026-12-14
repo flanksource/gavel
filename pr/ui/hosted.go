@@ -40,6 +40,7 @@ var hostedPassThrough = []string{
 	"POST /api/catalog/connection/test", "POST /api/catalog/connection/resolve", "POST /api/catalog/connections/health",
 	"GET /api/sandbox-runs", "GET /api/sandbox-runs/{id}/log", "GET /api/usage", "GET /api/usage/measured", "GET /api/usage/series",
 	"GET /api/budgets", "PUT /api/budgets/{resource}/{kind}", "DELETE /api/budgets/{resource}/{kind}",
+	"GET /api/billing",
 	"GET /api/models",
 	"GET /api/cache-data/{resource}", "GET /api/cache-data/{resource}/{id}", "GET /api/cache-data/{resource}/changes",
 	"GET /api/sandbox-template",
