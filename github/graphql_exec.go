@@ -78,9 +78,32 @@ func graphQLErrors(body []byte) error {
 	}
 	msgs := make([]string, len(envelope.Errors))
 	for i, e := range envelope.Errors {
-		msgs[i] = e.Message
+		msgs[i] = e.String()
 	}
 	return &GraphQLError{Messages: msgs}
+}
+
+func (e graphQLError) String() string {
+	msg := e.Message
+	if e.Type != "" {
+		msg = e.Type + ": " + msg
+	}
+	var path strings.Builder
+	for _, part := range e.Path {
+		switch v := part.(type) {
+		case string:
+			if path.Len() > 0 {
+				path.WriteByte('.')
+			}
+			path.WriteString(v)
+		case float64: // JSON array index
+			fmt.Fprintf(&path, "[%v]", v)
+		}
+	}
+	if path.Len() > 0 {
+		msg += " (" + path.String() + ")"
+	}
+	return msg
 }
 
 // GraphQLError is GitHub answering a request with errors[]: the request reached

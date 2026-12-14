@@ -163,6 +163,8 @@ type graphQLResponse struct {
 
 type graphQLError struct {
 	Message string `json:"message"`
+	Type    string `json:"type"`
+	Path    []any  `json:"path"`
 }
 
 type graphQLData struct {
