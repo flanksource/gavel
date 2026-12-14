@@ -314,7 +314,11 @@ created from the runner image. The environment is deleted once the job exits or 
   started with or, once that key is removed, the one runs use then. An agent run names the
   provider of its step's model (`provider` in its spec, as captain resolves the model: `anthropic`
   for Claude Code, `openai` for Codex) and is refused, saying which, when its organization has no
-  key of that provider; it is given every provider's key runs use. gavel serve logs what each run's policy injects
+  key of that provider. It is given that provider's key alone, so it reaches no other provider's
+  API with the organization's keys and counts only as a run of that key; a test, lint or
+  push-check run, which names no model, is given Anthropic's key runs use. An OpenRouter step runs
+  on Claude's transport with `ANTHROPIC_BASE_URL` pointing at OpenRouter, so a run never holds
+  Anthropic's key and OpenRouter's token at once. gavel serve logs what each run's policy injects
   (`sandbox run <id> in substrate environment …: the egress gateway injects <host> <header> from
   <URI>`, or `no credentials`) and each key it hands out (`credential fetch for run <id>`), so a
   run that reaches the model API without its key shows whether gavel asked for the key and

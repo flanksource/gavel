@@ -261,10 +261,11 @@ func TestDispatcherRunLifetimeIsTheTimeoutPlusTheRunTokensGrace(t *testing.T) {
 	assert.Equal(t, 75*time.Minute, (&Dispatcher{}).RunLifetime(), "the default 60m timeout")
 }
 
-// addModelKey adds org a key of kind with value, the one its runs use, failing t if the store refuses it.
+// addModelKey adds org a key of kind with value, named after its kind, the one its runs use,
+// failing t if the store refuses it.
 func addModelKey(t *testing.T, keys modelkeys.Store, org uuid.UUID, kind, value string) {
 	t.Helper()
-	_, err := keys.Add(t.Context(), org, nil, modelkeys.NewKey{Name: "Team", Kind: kind, Value: value})
+	_, err := keys.Add(t.Context(), org, nil, modelkeys.NewKey{Name: kind, Kind: kind, Value: value, InUse: true})
 	require.NoError(t, err)
 }
 
@@ -389,11 +390,13 @@ func TestDispatcherRefusesAnAgentRunWithoutAKeyOfItsModelsProvider(t *testing.T)
 	assert.Zero(t, runs, "a refused run isn't recorded")
 }
 
-func TestDispatcherGivesAnOpenAIRunTheOrganizationsOpenAIKey(t *testing.T) {
+func TestDispatcherGivesAnAgentRunOnlyTheKeyOfItsModelsProvider(t *testing.T) {
 	executor := &memoryExecutor{output: "ok\n"}
-	dispatcher, _, _, org := newDispatcher(t, executor)
+	dispatcher, db, _, org := newDispatcher(t, executor)
 	withModelKeys(t, dispatcher)
+	addModelKey(t, dispatcher.Keys, org, "anthropic-api-key", "sk-ant-api03-dispatch-test")
 	addModelKey(t, dispatcher.Keys, org, "openai-api-key", "sk-proj-dispatch-test")
+	addModelKey(t, dispatcher.Keys, org, "openrouter-api-key", "sk-or-v1-dispatch-test")
 
 	run, err := dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent", Provider: "openai"}, nil)
 	require.NoError(t, err)
@@ -407,6 +410,32 @@ func TestDispatcherGivesAnOpenAIRunTheOrganizationsOpenAIKey(t *testing.T) {
 	value, err := dispatcher.Keys.RunValue(t.Context(), org, run.ID, "openai")
 	require.NoError(t, err)
 	assert.Equal(t, "sk-proj-dispatch-test", value)
+	var pinned []string
+	require.NoError(t, db.Raw(`SELECT provider FROM sandbox_run_model_keys WHERE run_id = ?`, run.ID).Scan(&pinned).Error)
+	assert.Equal(t, []string{"openai"}, pinned, "the Anthropic key isn't the run's, so its runs don't count it")
+	assert.NotContains(t, executor.submitted[0].Env, "ANTHROPIC_BASE_URL")
+
+	run, err = dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent", Provider: "openrouter"}, nil)
+	require.NoError(t, err)
+	_, err = run.Wait(t.Context())
+	require.NoError(t, err)
+	require.Len(t, executor.submitted, 2)
+	assert.Equal(t, []substrate.Credential{{
+		Host: "openrouter.ai", Header: "Authorization", Prefix: "Bearer ", Env: "ANTHROPIC_AUTH_TOKEN",
+		URI: "ate-secret://gavel/beta/" + run.ID.String() + "/openrouter",
+	}}, executor.submitted[1].Credentials, "OpenRouter's token alone, so no Anthropic key competes with it in Claude")
+	assert.Equal(t, "https://openrouter.ai/api", executor.submitted[1].Env["ANTHROPIC_BASE_URL"])
+	assert.Equal(t, "", executor.submitted[1].Env["ANTHROPIC_API_KEY"])
+
+	run, err = dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "test"}, nil)
+	require.NoError(t, err)
+	_, err = run.Wait(t.Context())
+	require.NoError(t, err)
+	require.Len(t, executor.submitted, 3)
+	assert.Equal(t, []substrate.Credential{{
+		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY",
+		URI: "ate-secret://gavel/beta/" + run.ID.String() + "/anthropic",
+	}}, executor.submitted[2].Credentials, "a run without a model gets Anthropic's key runs use alone")
 }
 
 func TestDispatcherWithoutCredentialURIsUsesNoOrganizationKeys(t *testing.T) {
