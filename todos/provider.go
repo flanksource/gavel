@@ -357,6 +357,8 @@ type ParentProvider interface {
 }
 
 type CreateRequest struct {
+	CreationKey  string `json:"-"`
+	CreationHash string `json:"-"`
 	Title        string
 	Body         string
 	Verification string

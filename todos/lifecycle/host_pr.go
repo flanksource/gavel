@@ -48,6 +48,9 @@ func (p *prExecution) configure(prepared *preparedStep) error {
 		setup = *spec.Setup
 	}
 	setup.Cwd, setup.Checkout = p.workDir, p.target.Checkout()
+	if p.snapshot != nil && p.snapshot.PR != nil {
+		setup.EnvVars = append(setup.EnvVars, p.target.CacheEnvironment(p.snapshot.PR.URL, p.number)...)
+	}
 	spec.Setup = &setup
 	if !p.write {
 		if spec.Workflow != nil {

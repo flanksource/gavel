@@ -46,16 +46,18 @@ const (
 	RunnerHTTPS      = "https"
 	RunnerDocker     = "docker"
 	RunnerKubernetes = "kubernetes"
+	RunnerSubstrate  = "substrate"
 )
 
-// RemoteRunner is one named runner. Exactly one of SSH, HTTPS, Docker or
-// Kubernetes is set. WorkDir and Sync apply to docker and kubernetes runners;
+// RemoteRunner is one named runner with exactly one runtime.
+// WorkDir and Sync apply to docker, kubernetes and substrate runners;
 // ssh runners sync with git only, and https runners run the pushed commit.
 type RemoteRunner struct {
 	SSH        *SSHRunner        `yaml:"ssh,omitempty" json:"ssh,omitempty"`
 	HTTPS      *HTTPSRunner      `yaml:"https,omitempty" json:"https,omitempty"`
 	Docker     *DockerRunner     `yaml:"docker,omitempty" json:"docker,omitempty"`
 	Kubernetes *KubernetesRunner `yaml:"kubernetes,omitempty" json:"kubernetes,omitempty"`
+	Substrate  *SubstrateRunner  `yaml:"substrate,omitempty" json:"substrate,omitempty"`
 	// WorkDir is the remote root; the workspace syncs to <workdir>/src.
 	WorkDir string           `yaml:"workdir,omitempty" json:"workdir,omitempty"`
 	Sync    RemoteRunnerSync `yaml:"sync,omitempty" json:"sync,omitempty"`
@@ -63,8 +65,13 @@ type RemoteRunner struct {
 	Env RemoteEnv `yaml:"env,omitempty" json:"env,omitempty"`
 }
 
+type SubstrateRunner struct {
+	Backend string `yaml:"backend" json:"backend"`
+}
+
 // SSHRunner is a host running the `gavel ssh serve` service.
 type SSHRunner struct {
+	Proxy      bool   `yaml:"proxy,omitempty" json:"proxy,omitempty"`
 	URL        string `yaml:"url" json:"url"`                                   // ssh://host[:port][/<repo> or /<owner>/<repo>, used without a git origin]
 	Identity   string `yaml:"identity,omitempty" json:"identity,omitempty"`     // private key path; default ssh-agent
 	KnownHosts string `yaml:"knownHosts,omitempty" json:"knownHosts,omitempty"` // default ~/.ssh/known_hosts
@@ -226,4 +233,15 @@ type RemoteRule struct {
 	Linters    []string `yaml:"linters,omitempty" json:"linters,omitempty"`
 	Paths      []string `yaml:"paths,omitempty" json:"paths,omitempty"`
 	When       string   `yaml:"when,omitempty" json:"when,omitempty"`
+}
+
+// RemoteSelectionMatches treats an empty list as no work and an exclusion-only
+// list as all work of this kind except the named entries.
+func RemoteSelectionMatches(list []string, name string) bool {
+	if len(list) == 0 || slices.Contains(list, "-"+name) {
+		return false
+	}
+	return slices.Contains(list, name) || !slices.ContainsFunc(list, func(item string) bool {
+		return !strings.HasPrefix(item, "-")
+	})
 }

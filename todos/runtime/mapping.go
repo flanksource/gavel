@@ -11,6 +11,22 @@ import (
 	"github.com/flanksource/gavel/todos/types"
 )
 
+func parseIssueContent(title, body, verification, sourceDir string, defaults types.TODOFrontmatter) (*types.TODO, error) {
+	todo, err := todos.ParseTODOContent(title, body, sourceDir, defaults)
+	if err != nil {
+		return nil, err
+	}
+	todo.VerificationMarkdown = verification
+	todo.Verification, err = todos.ParseVerificationMarkdown(todos.VerificationMarkdownOptions{
+		Name: title, Markdown: verification, SourceDir: sourceDir,
+		FrontMatter: defaults.FrontMatter,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return todo, nil
+}
+
 func (p *Provider) todoFromIssue(
 	ctx context.Context,
 	issue *native.Issue,
@@ -48,15 +64,7 @@ func (p *Provider) todoFromIssue(
 		Created:  &created,
 		CWD:      sourceDir,
 	}
-	todo, err := todos.ParseTODOContent(issue.Title, body, sourceDir, defaults)
-	if err != nil {
-		return nil, err
-	}
-	todo.VerificationMarkdown = verification
-	todo.Verification, err = todos.ParseVerificationMarkdown(todos.VerificationMarkdownOptions{
-		Name: issue.Title, Markdown: verification, SourceDir: sourceDir,
-		FrontMatter: defaults.FrontMatter,
-	})
+	todo, err := parseIssueContent(issue.Title, body, verification, sourceDir, defaults)
 	if err != nil {
 		return nil, err
 	}

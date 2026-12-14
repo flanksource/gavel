@@ -137,10 +137,10 @@ func (r *Repository) CreateIssue(ctx context.Context, input CreateIssueInput) (*
 		result := tx.Exec(`
 			INSERT INTO todo_issues
 				(id, workspace_id, title, body, verification, labels, priority, status, pr,
-				 parent_issue_id, version, created_by_user_id, visibility, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, now(), now())`,
+				 parent_issue_id, version, created_by_user_id, visibility, create_key, create_hash, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NULLIF(?, ''), NULLIF(?, ''), now(), now())`,
 			id, input.WorkspaceID, title, input.Body, input.Verification, pq.Array(normalizedLabels),
-			priority, status, input.PR, input.ParentID, requestUser(tx), visibility,
+			priority, status, input.PR, input.ParentID, requestUser(tx), visibility, input.CreationKey, input.CreationHash,
 		)
 		if result.Error != nil {
 			return result.Error

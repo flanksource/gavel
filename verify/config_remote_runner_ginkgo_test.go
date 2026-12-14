@@ -101,8 +101,9 @@ var _ = Describe("Remote runners", func() {
 	DescribeTable("rejects an invalid runner", func(runner RemoteRunner, wantErr string) {
 		Expect(runner.Validate()).To(MatchError(ContainSubstring(wantErr)))
 	},
-		Entry("no kind", RemoteRunner{}, "set one of ssh, https, docker or kubernetes"),
-		Entry("two kinds", RemoteRunner{Docker: &DockerRunner{Image: image}, Kubernetes: &KubernetesRunner{Image: image}}, "exactly one of ssh, https, docker or kubernetes, not docker and kubernetes"),
+		Entry("no kind", RemoteRunner{}, "set one of ssh, https, docker, kubernetes or substrate"),
+		Entry("missing backend", RemoteRunner{Substrate: &SubstrateRunner{}}, "substrate.backend is required"),
+		Entry("two kinds", RemoteRunner{Docker: &DockerRunner{Image: image}, Kubernetes: &KubernetesRunner{Image: image}}, "exactly one of ssh, https, docker, kubernetes or substrate, not docker and kubernetes"),
 		Entry("rsync on ssh", RemoteRunner{SSH: &SSHRunner{URL: sshURL}, Sync: RemoteRunnerSync{Mode: SyncRsync}}, "ssh runners sync with git"),
 		Entry("workdir on ssh", RemoteRunner{SSH: &SSHRunner{URL: sshURL}, WorkDir: "/w"}, "an ssh runner manages its own workspaces"),
 		Entry("ssh url with another scheme", RemoteRunner{SSH: &SSHRunner{URL: httpsURL}}, "scheme must be ssh"),
@@ -136,6 +137,13 @@ var _ = Describe("Remote runners", func() {
 		k := KubernetesRunner{Image: image, Resources: KubernetesResources{Requests: ResourceList{CPU: "4", Memory: "64Mi"}}}
 		Expect(RemoteRunner{Kubernetes: &k}.Validate()).To(Succeed())
 		Expect(k.EffectiveResources().Limits).To(Equal(ResourceList{CPU: "4", Memory: "8Gi", EphemeralStorage: "20Gi"}))
+	})
+
+	It("uses a named Captain Substrate backend", func() {
+		cfg, err := parseGavelConfig("repo/.gavel.yaml", []byte("remote: {runners: {ci: {substrate: {backend: dev}}}}"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Remote.Validate()).To(Succeed())
+		Expect(cfg.Remote.Runners["ci"].Kind()).To(Equal("substrate"))
 	})
 
 	It("fills each unset kubernetes resource with its default, keeping the ones set", func() {

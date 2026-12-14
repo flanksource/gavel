@@ -15,12 +15,12 @@ import (
 
 const defaultRunnerRoot = "/workspace"
 
-var runnerKinds = []string{RunnerSSH, RunnerHTTPS, RunnerDocker, RunnerKubernetes}
+var runnerKinds = []string{RunnerSSH, RunnerHTTPS, RunnerDocker, RunnerKubernetes, RunnerSubstrate}
 
 // kinds are the runtimes set on r, in declaration order.
 func (r RemoteRunner) kinds() []string {
 	var kinds []string
-	for i, set := range []bool{r.SSH != nil, r.HTTPS != nil, r.Docker != nil, r.Kubernetes != nil} {
+	for i, set := range []bool{r.SSH != nil, r.HTTPS != nil, r.Docker != nil, r.Kubernetes != nil, r.Substrate != nil} {
 		if set {
 			kinds = append(kinds, runnerKinds[i])
 		}
@@ -28,7 +28,7 @@ func (r RemoteRunner) kinds() []string {
 	return kinds
 }
 
-// Kind is ssh, https, docker or kubernetes; empty for a runner that does not
+// Kind is the runtime name, empty for a runner that does not
 // set exactly one, which Validate refuses.
 func (r RemoteRunner) Kind() string {
 	if kinds := r.kinds(); len(kinds) == 1 {
@@ -85,10 +85,10 @@ func (r RemoteRunner) SyncLinks() bool { return r.Sync.Links == nil || *r.Sync.L
 func (r RemoteRunner) Validate() error {
 	switch kinds := r.kinds(); len(kinds) {
 	case 0:
-		return errors.New("set one of ssh, https, docker or kubernetes")
+		return errors.New("set one of ssh, https, docker, kubernetes or substrate")
 	case 1:
 	default:
-		return fmt.Errorf("set exactly one of ssh, https, docker or kubernetes, not %s", strings.Join(kinds, " and "))
+		return fmt.Errorf("set exactly one of ssh, https, docker, kubernetes or substrate, not %s", strings.Join(kinds, " and "))
 	}
 	if err := r.validateKind(); err != nil {
 		return err
@@ -139,6 +139,11 @@ func (r RemoteRunner) validateKind() error {
 			return fmt.Errorf("docker.binary %q: want docker or podman", r.Docker.Binary)
 		}
 		return nil
+	case r.Substrate != nil:
+		if strings.TrimSpace(r.Substrate.Backend) == "" {
+			return errors.New("substrate.backend is required")
+		}
+		return nil
 	}
 	if r.Kubernetes.Image == "" {
 		return errors.New("kubernetes.image is required")
@@ -178,6 +183,13 @@ func (s SSHRunner) Parse() (host string, port int, repoPath string, err error) {
 		return "", 0, "", fmt.Errorf("remote runner url %q: repository path must be <repo> or <owner>/<repo>", s.URL)
 	}
 	return u.Hostname(), port, repoPath, nil
+}
+
+func (s SSHRunner) UpdateHint(name string) string {
+	if s.Proxy {
+		return "repeat gavel-proxy install with the original builder settings and --replace after draining"
+	}
+	return "run gavel remote update " + name
 }
 
 // Validate refuses an https runner url without the https scheme or a host.

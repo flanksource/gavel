@@ -16,10 +16,12 @@ const DefaultRunnerImage = "ghcr.io/flanksource/gavel-runner:latest"
 // of the same name, docker and podman both write a docker runner.
 const (
 	RuntimeSSH        = RunnerSSH
+	RuntimeProxy      = "proxy" // Register an existing SSH endpoint without provisioning.
 	RuntimeHTTPS      = RunnerHTTPS
 	RuntimeDocker     = "docker"
 	RuntimePodman     = "podman"
 	RuntimeKubernetes = RunnerKubernetes
+	RuntimeSubstrate  = RunnerSubstrate
 )
 
 const connectionRefPrefix = "connection://"
@@ -29,17 +31,19 @@ const connectionRefPrefix = "connection://"
 type RunnerForm struct {
 	Name    string `json:"name,omitempty"`
 	Runtime string `json:"runtime,omitempty"`
+	Backend string `json:"backend,omitempty"`
 	// Host, Port and System are the inputs of provisioning a new ssh runner:
 	// the bootstrap [user@]host[:sshport], the gavel ssh port and whether the
 	// service is a root one. An existing ssh runner is edited through URL.
-	Host     string   `json:"host,omitempty"`
-	Port     int      `json:"port,omitempty"`
-	System   bool     `json:"system,omitempty"`
-	URL      string   `json:"url,omitempty"`
-	Identity string   `json:"identity,omitempty"`
-	Image    string   `json:"image,omitempty"`
-	Network  string   `json:"network,omitempty"`
-	Volumes  []string `json:"volumes,omitempty"`
+	Host       string   `json:"host,omitempty"`
+	Port       int      `json:"port,omitempty"`
+	System     bool     `json:"system,omitempty"`
+	URL        string   `json:"url,omitempty"`
+	Identity   string   `json:"identity,omitempty"`
+	KnownHosts string   `json:"knownHosts,omitempty"`
+	Image      string   `json:"image,omitempty"`
+	Network    string   `json:"network,omitempty"`
+	Volumes    []string `json:"volumes,omitempty"`
 	// Cluster is a kubeconfig context or a connection:// ref.
 	Cluster     string            `json:"cluster,omitempty"`
 	Namespace   string            `json:"namespace,omitempty"`
@@ -74,8 +78,14 @@ func NewRunnerForm(r RemoteRunner) RunnerForm {
 	switch {
 	case r.SSH != nil:
 		f.Runtime, f.URL, f.Identity = RuntimeSSH, r.SSH.URL, r.SSH.Identity
+		if r.SSH.Proxy {
+			f.Runtime = RuntimeProxy
+		}
+		f.KnownHosts = r.SSH.KnownHosts
 	case r.HTTPS != nil:
 		f.Runtime, f.URL = RuntimeHTTPS, r.HTTPS.URL
+	case r.Substrate != nil:
+		f.Runtime, f.Backend = RuntimeSubstrate, r.Substrate.Backend
 	case r.Docker != nil:
 		f.Runtime, f.Image, f.Network, f.Volumes = RuntimeDocker, r.Docker.Image, r.Docker.Network, r.Docker.Volumes
 		if r.Docker.Binary == RuntimePodman {
@@ -110,9 +120,13 @@ func (f RunnerForm) Missing() []string {
 		if f.Host == "" && f.URL == "" {
 			return []string{"host"}
 		}
-	case RuntimeHTTPS:
+	case RuntimeProxy, RuntimeHTTPS:
 		if f.URL == "" {
 			return []string{"url"}
+		}
+	case RuntimeSubstrate:
+		if f.Backend == "" {
+			return []string{"backend"}
 		}
 	default:
 		if f.Image == "" {
@@ -123,34 +137,30 @@ func (f RunnerForm) Missing() []string {
 }
 
 // Runner is base with f applied: base keeps the fields the form does not
-// show (service account, node selector, known_hosts, ui host), and values
-// equal to the defaults are left unset. A new ssh runner is provisioned, not
-// written from a form, so ssh needs a URL.
+// show (service account, node selector), and values equal to the defaults
+// are left unset. SSH provisioning handles host arguments separately.
 func (f RunnerForm) Runner(base RemoteRunner) (RemoteRunner, error) {
 	r := base
-	r.SSH, r.HTTPS, r.Docker, r.Kubernetes = nil, nil, nil, nil
+	r.SSH, r.HTTPS, r.Docker, r.Kubernetes, r.Substrate = nil, nil, nil, nil, nil
 	switch f.Runtime {
-	case RuntimeSSH:
+	case RuntimeSSH, RuntimeProxy:
 		if f.URL == "" {
 			return RemoteRunner{}, fmt.Errorf("runtime ssh: url is required; add a new ssh runner with gavel remote add <name> <[user@]host[:sshport]>")
 		}
-		s := SSHRunner{}
-		if base.SSH != nil {
-			s = *base.SSH
-		}
-		s.URL, s.Identity = f.URL, f.Identity
-		r.SSH = &s
+		r.SSH = &SSHRunner{URL: f.URL, Identity: f.Identity, KnownHosts: f.KnownHosts, Proxy: f.Runtime == RuntimeProxy}
 	case RuntimeHTTPS:
 		r.HTTPS = &HTTPSRunner{URL: f.URL}
 	case RuntimeDocker, RuntimePodman:
 		r.Docker = f.docker(base.Docker)
 	case RuntimeKubernetes:
 		r.Kubernetes = f.kubernetes(base.Kubernetes)
+	case RuntimeSubstrate:
+		r.Substrate = &SubstrateRunner{Backend: f.Backend}
 	default:
-		return RemoteRunner{}, fmt.Errorf("runtime %q: want ssh, https, docker, podman or kubernetes", f.Runtime)
+		return RemoteRunner{}, fmt.Errorf("runtime %q: want ssh, proxy, https, docker, podman, kubernetes or substrate", f.Runtime)
 	}
 	r.WorkDir = unlessDefault(f.WorkDir, defaultRunnerRoot)
-	r.Sync = RemoteRunnerSync{Mode: unlessDefault(f.SyncMode, SyncAuto), Exclude: f.SyncExclude, Down: f.SyncDown}
+	r.Sync = RemoteRunnerSync{Mode: unlessDefault(f.SyncMode, SyncAuto), Exclude: f.SyncExclude, Down: f.SyncDown, Links: base.Sync.Links}
 	if slices.Equal(f.SyncDown, RemoteRunner{}.DownPaths()) {
 		r.Sync.Down = nil
 	}

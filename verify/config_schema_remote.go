@@ -5,8 +5,8 @@ func remoteSchema() map[string]any {
 		"conditions pass. Rules are evaluated in order; the first matching rule wins.", map[string]any{
 		"name":       stringProp("Label used in errors and run output."),
 		"runner":     stringProp("Name of a runner under remote.runners."),
-		"frameworks": stringArray("Test frameworks this rule offloads (e.g. go, vitest)."),
-		"linters":    stringArray("Linters this rule offloads (e.g. golangci-lint, eslint)."),
+		"frameworks": stringArray("Framework names such as go and vitest. Prefix with - to exclude. Exclusions alone select all other frameworks."),
+		"linters":    stringArray("Linter names such as golangci-lint and eslint. Prefix with - to exclude. Exclusions alone select all other linters."),
 		"paths": stringArray("Doublestar globs; at least one changed file must match. A rule with paths " +
 			"never matches a run with no changed files."),
 		"when": stringProp("CEL boolean over changed (list<string>), frameworks (list<string>), " +
@@ -22,7 +22,12 @@ func remoteSchema() map[string]any {
 }
 
 func remoteRunnerSchema() map[string]any {
-	runner := object("A remote runner: set exactly one of ssh, https, docker or kubernetes.", map[string]any{
+	substrate := object("Run in a Captain Substrate environment.", map[string]any{
+		"backend": stringProp("Substrate backend name in ~/.captain.yaml."),
+	})
+	substrate["required"] = []any{"backend"}
+	runner := object("A remote runner: set exactly one of ssh, https, docker, kubernetes or substrate.", map[string]any{
+		"substrate":  substrate,
 		"ssh":        sshRunnerSchema(),
 		"https":      httpsRunnerSchema(),
 		"docker":     dockerRunnerSchema(),
@@ -51,7 +56,8 @@ func remoteRunnerSchema() map[string]any {
 
 func sshRunnerSchema() map[string]any {
 	ssh := object("A host running the `gavel ssh serve` service.", map[string]any{
-		"url": stringProp("ssh://host[:port], optionally with a /<repo> or /<owner>/<repo> path used only for a checkout without a git origin. The port defaults to 22."),
+		"proxy": boolWithDefault("Gavel Proxy manages installation and upgrades of this SSH service.", false),
+		"url":   stringProp("ssh://host[:port], optionally with a /<repo> or /<owner>/<repo> path used only for a checkout without a git origin. The port defaults to 22."),
 		"identity": stringProp("Private key path used to authenticate. Defaults to the keys offered by " +
 			"ssh-agent."),
 		"knownHosts": stringWithDefault("known_hosts file used to verify the runner's host key.",

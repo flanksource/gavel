@@ -298,6 +298,8 @@ type AliasInput struct {
 }
 
 type CreateIssueInput struct {
+	CreationKey  string `json:"-"`
+	CreationHash string `json:"-"`
 	ID           uuid.UUID
 	WorkspaceID  uuid.UUID
 	Aliases      []AliasInput

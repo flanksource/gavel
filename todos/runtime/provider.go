@@ -461,7 +461,7 @@ func (p *Provider) GetGlobalBySession(ctx context.Context, ref string) (*types.T
 func (p *Provider) Create(ctx context.Context, request todos.CreateRequest) (*types.TODO, error) {
 	title := strings.TrimSpace(request.Title)
 	if title == "" {
-		return nil, fmt.Errorf("title is required")
+		return nil, fmt.Errorf("%w: title is required", native.ErrInvalidInput)
 	}
 	priority, err := toNativePriority(request.Priority)
 	if err != nil {
@@ -474,7 +474,12 @@ func (p *Provider) Create(ctx context.Context, request todos.CreateRequest) (*ty
 	body := strings.TrimSpace(request.Body)
 	body, bodyVerification, _ := todos.SplitVerificationFixture(body)
 	verification := todos.CombineVerificationFixtures(request.Verification, bodyVerification)
+	if _, err := parseIssueContent(title, body, verification, p.workDir, types.TODOFrontmatter{}); err != nil {
+		return nil, fmt.Errorf("%w: %w", native.ErrInvalidInput, err)
+	}
 	issueInput := native.CreateIssueInput{
+		CreationKey:  request.CreationKey,
+		CreationHash: request.CreationHash,
 		ID:           uuid.New(),
 		WorkspaceID:  p.workspace.ID,
 		Title:        title,

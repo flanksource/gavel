@@ -19,6 +19,8 @@ var _ = Describe("runner form", func() {
 		func(form RunnerForm, want RemoteRunner) {
 			Expect(defaults.Merge(form).Runner(RemoteRunner{})).To(Equal(want))
 		},
+		Entry("substrate", RunnerForm{Runtime: RuntimeSubstrate, Backend: "dev"},
+			RemoteRunner{Substrate: &SubstrateRunner{Backend: "dev"}}),
 		Entry("podman with docker-only fields",
 			RunnerForm{Runtime: RuntimePodman, Image: image, Network: "host", Volumes: []string{"/cache:/cache"}, Namespace: "ignored"},
 			RemoteRunner{Docker: &DockerRunner{Image: image, Binary: "podman", Network: "host", Volumes: []string{"/cache:/cache"}}}),
@@ -71,7 +73,7 @@ var _ = Describe("runner form", func() {
 
 	It("refuses an unknown runtime", func() {
 		_, err := RunnerForm{Runtime: "lxc", Image: image}.Runner(RemoteRunner{})
-		Expect(err).To(MatchError(`runtime "lxc": want ssh, https, docker, podman or kubernetes`))
+		Expect(err).To(MatchError(`runtime "lxc": want ssh, proxy, https, docker, podman, kubernetes or substrate`))
 	})
 
 	It("names the required values a form lacks for its runtime", func() {
@@ -98,10 +100,12 @@ var _ = Describe("runner form", func() {
 			Expect([][]string{effective.Keys, effective.Required}).To(HaveExactElements(ConsistOf(wantKeys), ConsistOf(wantRequired)))
 		},
 		Entry("a new ssh runner", false, RuntimeSSH, []string{"name", "runtime", "host", "port", "system", "identity"}, []string{"name", "runtime", "host"}),
-		Entry("an ssh runner edited", true, RuntimeSSH, []string{"name", "runtime", "url", "identity", "syncDown", "envForward", "envSet"}, []string{"name", "runtime", "url"}),
+		Entry("an ssh runner edited", true, RuntimeSSH, []string{"name", "runtime", "url", "identity", "knownHosts", "syncDown", "envForward", "envSet"}, []string{"name", "runtime", "url"}),
+		Entry("an existing proxy", false, RuntimeProxy, []string{"name", "runtime", "url", "identity", "knownHosts", "syncDown", "envForward", "envSet"}, []string{"name", "runtime", "url"}),
 		Entry("https", false, RuntimeHTTPS, []string{"name", "runtime", "url", "envForward", "envSet"}, []string{"name", "runtime", "url"}),
 		Entry("docker", false, RuntimeDocker, append(containerFormKeys(), "network", "volumes"), []string{"name", "runtime", "image"}),
 		Entry("podman", false, RuntimePodman, append(containerFormKeys(), "network", "volumes"), []string{"name", "runtime", "image"}),
+		Entry("substrate", false, RuntimeSubstrate, []string{"name", "runtime", "backend", "workdir", "syncMode", "syncDown", "syncExclude", "envForward", "envSet"}, []string{"name", "runtime", "backend"}),
 		Entry("kubernetes", false, RuntimeKubernetes, append(containerFormKeys(), "cluster", "namespace",
 			"cpuRequest", "cpuLimit", "memoryRequest", "memoryLimit", "ephemeralStorageRequest", "ephemeralStorageLimit"), []string{"name", "runtime", "image"}),
 	)

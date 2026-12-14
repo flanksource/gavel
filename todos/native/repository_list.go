@@ -27,10 +27,15 @@ func (r *Repository) CountIssuesByStatus(ctx context.Context, workspaceIDs []uui
 		SELECT issue.workspace_id,
 		       issue.status,
 		       COALESCE(runtime.execution_state, 'idle') AS execution_state,
-		       COALESCE(runtime.step_kind::text, '') AS step_kind,
-		       COALESCE(runtime.approval_state::text, '') AS approval_state,
+		       COALESCE(link.step_kind::text, '') AS step_kind,
+		       COALESCE(plan.approval_state::text, '') AS approval_state,
 		       COUNT(*)                                  AS count
-		FROM `+issueFrom+`
+		FROM todo_issues AS issue
+		LEFT JOIN (SELECT issue_id, execution_state FROM todo_issue_runtime OFFSET 0) AS runtime
+		  ON runtime.issue_id = issue.id
+		LEFT JOIN todo_issue_prompt_runs AS link
+		  ON link.issue_id = issue.id AND link.prompt_run_id = issue.active_prompt_run_id
+		LEFT JOIN captain_session_plans AS plan ON plan.id = issue.selected_plan_id
 		WHERE issue.workspace_id IN ? AND `+inOrgWorkspace("issue.workspace_id")+` AND `+visible+`
 		  AND issue.parent_issue_id IS NULL
 		GROUP BY 1, 2, 3, 4, 5`,
@@ -166,7 +171,7 @@ type IssueSelection struct {
 func (r *Repository) ListWorkspaceIssues(ctx context.Context, selection IssueSelection) ([]Issue, error) {
 	var records []issueRecord
 	visible, visibleArgs := visibleIssue(ctx, "issue")
-	query := `SELECT ` + issueColumns + ` FROM ` + issueFrom + ` WHERE issue.workspace_id IN ? AND ` + inOrgWorkspace("issue.workspace_id") + ` AND ` + visible
+	query := `WITH selected AS MATERIALIZED (SELECT issue.* FROM todo_issues AS issue WHERE issue.workspace_id IN ? AND ` + inOrgWorkspace("issue.workspace_id") + ` AND ` + visible
 	args := append([]any{selection.WorkspaceIDs, r.org}, visibleArgs...)
 	if selection.IssueID != nil {
 		query += " AND issue.id = ?"
@@ -184,7 +189,18 @@ func (r *Repository) ListWorkspaceIssues(ctx context.Context, selection IssueSel
 		query += ` AND issue.updated_at >= ?`
 		args = append(args, selection.UpdatedSince)
 	}
-	result := r.db.WithContext(ctx).Raw(query+` ORDER BY issue.updated_at DESC, issue.id`, args...).Scan(&records)
+	// Keep the overview on the batch side of the join. Without the OFFSET 0
+	// fence a generic plan can scan all Captain runs once per selected issue.
+	query += `)
+		SELECT ` + issueColumns + `
+		FROM selected AS issue
+		LEFT JOIN (
+			SELECT * FROM todo_issue_overview
+			WHERE issue_id IN (SELECT id FROM selected)
+			OFFSET 0
+		) AS runtime ON runtime.issue_id = issue.id
+		ORDER BY issue.updated_at DESC, issue.id`
+	result := r.db.WithContext(ctx).Raw(query, args...).Scan(&records)
 	if result.Error != nil {
 		return nil, result.Error
 	}
