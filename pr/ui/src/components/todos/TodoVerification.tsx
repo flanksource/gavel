@@ -18,6 +18,7 @@ import {
 import { runSpec } from './run';
 import { setTodoCaches, todoMutationJSON, useTodoVerificationRun } from './todoMutations';
 import { todoQueryKeys } from './todoQueries';
+import './TodoVerification.css';
 
 const GAVEL_FIXTURE_FENCES = [
   { info: 'yaml test', label: 'test', description: 'Gavel test options' },
@@ -136,7 +137,7 @@ export function TodoVerification({
           <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground">
             <UiBeaker className="text-xs" />
           </span>
-          <span className="min-w-0 flex-1 truncate text-xs font-semibold uppercase text-muted-foreground">
+          <span className="grow text-xs font-semibold uppercase text-muted-foreground">
             Verification Fixture
           </span>
           <Button
@@ -184,6 +185,7 @@ export function TodoVerification({
         />
         <div className="px-3 py-3">
           <FixtureEditor
+            className="todo-verification-editor"
             value={fixture}
             onChange={setFixture}
             size="sm"
