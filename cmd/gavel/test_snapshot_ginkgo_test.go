@@ -13,6 +13,7 @@ import (
 	"github.com/flanksource/gavel/snapshots"
 	"github.com/flanksource/gavel/testrunner"
 	"github.com/flanksource/gavel/testrunner/parsers"
+	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/workspace"
 )
 
@@ -80,7 +81,7 @@ var _ = Describe("saving a UI rerun", func() {
 	It("keeps the fixtures the rerun left out, so a step of any of them can be resumed", func() {
 		before := []parsers.Test{step("a.fixture.yaml", "a"), step("b.fixture.yaml", "b")}
 
-		id, path := saveFixtureRerun(before, finishedRun{Opts: opts, Tests: []parsers.Test{step("b.fixture.yaml", "b")}, Started: time.Now()})
+		id, path := saveFixtureRerun(before, finishedRun{Opts: opts, Tests: []parsers.Test{step("b.fixture.yaml", "b")}, Started: time.Now()}, testui.RerunMergeOptions{})
 
 		saved, err := snapshots.LoadRun(opts.WorkDir, id)
 		Expect(err).NotTo(HaveOccurred())
@@ -92,7 +93,7 @@ var _ = Describe("saving a UI rerun", func() {
 	It("saves nothing for a run without fixtures", func() {
 		tests := []parsers.Test{{Framework: parsers.GoTest, Name: "TestFoo", Passed: true}}
 
-		id, path := saveFixtureRerun(tests, finishedRun{Opts: opts, Tests: tests, Started: time.Now()})
+		id, path := saveFixtureRerun(tests, finishedRun{Opts: opts, Tests: tests, Started: time.Now()}, testui.RerunMergeOptions{})
 		Expect([]string{id, path}).To(Equal([]string{"", ""}))
 		Expect(snapshots.ListRuns(opts.WorkDir, snapshots.ListRunsOptions{})).To(BeEmpty())
 	})

@@ -16,6 +16,31 @@ import (
 	testui "github.com/flanksource/gavel/testrunner/ui"
 )
 
+func TestRerunMergeOptionsRequiresACompletedUnfocusedRun(t *testing.T) {
+	const workDir = "/workspace"
+	for _, tc := range []struct {
+		name  string
+		req   testui.RerunRequest
+		base  testrunner.RunOptions
+		err   error
+		whole bool
+	}{
+		{name: "package request", req: testui.RerunRequest{PackagePaths: []string{"./pkg"}}, whole: true},
+		{name: "focused test request", req: testui.RerunRequest{TestName: "TestOne", Framework: "go test"}},
+		{name: "inherited focus", base: testrunner.RunOptions{Focus: "TestOne"}},
+		{name: "previous failures", base: testrunner.RunOptions{Failed: "results.json"}},
+		{name: "failed execution", err: errors.New("test process stopped")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := prepareRerunOptions(tc.base, tc.req, fixtureRerun{}, nil)
+			got := rerunMergeOptions(tc.req, opts, workDir, tc.err)
+			if want := (testui.RerunMergeOptions{WholePackages: tc.whole, WorkDir: workDir}); got != want {
+				t.Fatalf("merge options = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
 func TestPrepareRerunOptionsDisablesRecursiveDiscovery(t *testing.T) {
 	base := testrunner.RunOptions{
 		Lint:            true,
