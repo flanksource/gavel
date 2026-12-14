@@ -211,6 +211,7 @@ func (s *Server) registerAccountRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/usage/measured", s.handleMeasuredUsage)
 	mux.HandleFunc("GET /api/usage/series", s.handleUsageSeries)
 	mux.HandleFunc("GET /api/budgets", s.handleBudgetList)
+	mux.HandleFunc("GET /api/billing", s.handleBilling)
 	mux.HandleFunc("PUT /api/budgets/{resource}/{kind}", s.handleBudgetSet)
 	mux.HandleFunc("DELETE /api/budgets/{resource}/{kind}", s.handleBudgetRemove)
 	mux.HandleFunc("GET /api/models", s.handleModels)
