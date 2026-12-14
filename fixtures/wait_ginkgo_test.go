@@ -152,6 +152,18 @@ var _ = Describe("waiter", func() {
 		Expect(report.Error).To(ContainSubstring("wait failWhen int('x') == 1"))
 	})
 
+	It("keeps a timely successful observation when its parent is cancelled during completion", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		w := newWaiter(WaitPolicy{Until: "status == 'done'", Interval: dur(time.Second), Timeout: dur(time.Minute)})
+		w.observe = func(context.Context) (map[string]any, error) {
+			cancel()
+			return map[string]any{"status": "done"}, nil
+		}
+		report, _ := w.run(ctx)
+		Expect(report.Outcome).To(Equal(WaitSatisfied))
+	})
+
 	It("bounds the observation context and refuses a result returned after the deadline", func() {
 		w := newWaiter(WaitPolicy{Until: "status == 'done'", Interval: dur(time.Second), Timeout: dur(time.Second)})
 		var bounded bool

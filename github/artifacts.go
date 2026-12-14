@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"regexp"
 	"strconv"
@@ -67,6 +68,12 @@ type GavelArtifact struct {
 // wins. Order is determined by first appearance in the comment list so
 // the UI renders shards in a stable, source-controlled order.
 func FindGavelArtifacts(comments []model.PRComment) []GavelArtifact {
+	publishers := map[string]bool{"github-actions": true, "github-actions[bot]": true}
+	for author := range strings.SplitSeq(os.Getenv("GAVEL_TRUSTED_ARTIFACT_PUBLISHERS"), ",") {
+		if login := strings.TrimSpace(author); login != "" {
+			publishers[strings.ToLower(login)] = true
+		}
+	}
 	type slot struct {
 		idx int
 		art GavelArtifact
@@ -74,7 +81,7 @@ func FindGavelArtifacts(comments []model.PRComment) []GavelArtifact {
 	byID := make(map[string]*slot)
 	order := make([]string, 0)
 	for _, c := range comments {
-		if c.IsReviewThread || (c.Author != "github-actions" && c.Author != "github-actions[bot]") {
+		if c.IsReviewThread || !publishers[strings.ToLower(c.Author)] {
 			continue
 		}
 		body := c.Body

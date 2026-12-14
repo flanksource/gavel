@@ -32,6 +32,45 @@ var _ = Describe("index-patch commits", func() {
 	}
 	staged := func() string { return gitOutput(GinkgoT(), repo, "diff", "--cached", "--name-only") }
 
+	nativeHook := func(name, script string) {
+		GinkgoHelper()
+		dir := filepath.Join(repo, ".git", "hooks")
+		Expect(os.MkdirAll(dir, 0755)).To(Succeed())
+		gitRun(GinkgoT(), repo, "config", "core.hooksPath", dir)
+		Expect(os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nset -e\n"+script+"\n"), 0755)).To(Succeed())
+	}
+
+	DescribeTable("rejects changes outside the patch from a native Git hook", func(name string) {
+		writeFile(GinkgoT(), repo, "one.txt", "selected\n")
+		writeFile(GinkgoT(), repo, "two.txt", "staged\n")
+		gitRun(GinkgoT(), repo, "add", "one.txt", "two.txt")
+		patch := snapshot("native", "one.txt")
+		writeFile(GinkgoT(), repo, "two.txt", "unstaged\n")
+		head := gitOutput(GinkgoT(), repo, "rev-parse", "HEAD")
+		nativeHook(name, "git add two.txt")
+		_, err := Run(context.Background(), Options{WorkDir: repo, IndexPatch: patch})
+		Expect(err).To(MatchError(ContainSubstring("two.txt")))
+		Expect(gitOutput(GinkgoT(), repo, "rev-parse", "HEAD")).To(Equal(head))
+		Expect(gitOutput(GinkgoT(), repo, "show", ":two.txt")).To(Equal("staged\n"))
+		Expect(patch).To(BeAnExistingFile())
+	}, Entry("pre-commit", "pre-commit"), Entry("prepare-commit-msg", "prepare-commit-msg"), Entry("commit-msg", "commit-msg"))
+
+	It("runs native Git hooks once and preserves their in-scope edits", func() {
+		writeFile(GinkgoT(), repo, "one.txt", "selected\n")
+		gitRun(GinkgoT(), repo, "add", "one.txt")
+		patch := snapshot("format", "one.txt")
+		nativeHook("pre-commit", "echo formatted >> one.txt\ngit add one.txt")
+		nativeHook("prepare-commit-msg", `echo prepared >> "$1"`)
+		nativeHook("commit-msg", `echo checked >> "$1"`)
+		nativeHook("post-commit", "git rev-parse HEAD >> recorded")
+		result, err := Run(context.Background(), Options{WorkDir: repo, IndexPatch: patch, Message: "fix: format"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gitOutput(GinkgoT(), repo, "show", "HEAD:one.txt")).To(Equal("selected\nformatted\n"))
+		Expect(gitOutput(GinkgoT(), repo, "log", "-1", "--format=%B")).To(ContainSubstring("fix: format\nprepared\nchecked"))
+		Expect(os.ReadFile(filepath.Join(repo, "recorded"))).To(Equal([]byte(result.Hash + "\n")))
+		Expect(staged()).To(BeEmpty())
+	})
+
 	It("refuses additional paths staged by a hook without touching HEAD or the real index", func() {
 		writeFile(GinkgoT(), repo, "one.txt", "selected\n")
 		writeFile(GinkgoT(), repo, "two.txt", "unrelated\n")

@@ -223,8 +223,8 @@ func resetFiles(ctx context.Context, workDir string, files []string) error {
 }
 
 func commitWithMessage(ctx context.Context, workDir, msg string) (string, error) {
-	if err := checkIndexScope(ctx); err != nil {
-		return "", err
+	if index, ok := ctx.Value(privateIndexKey{}).(*privateIndex); ok {
+		return index.commit(ctx, msg)
 	}
 	if out, err := runGitRetryingLocks(ctx, workDir, "commit", "-m", msg); err != nil {
 		return "", fmt.Errorf("git commit: %w: %s", err, strings.TrimSpace(string(out)))

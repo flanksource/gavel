@@ -300,9 +300,6 @@ func (w waiter) run(ctx context.Context) (report WaitReport, outputs map[string]
 			return w.timedOut(report, obs), report.Outputs
 		}
 		if done {
-			if ctx.Err() != nil {
-				report.Outcome, report.Error = WaitTimeout, fmt.Sprintf("wait interrupted: %v", ctx.Err())
-			}
 			return report, report.Outputs
 		}
 		delay = backoffDelay(w.policy.Interval.Std(), w.policy.Backoff, spread, n, w.rand)

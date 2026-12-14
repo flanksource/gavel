@@ -182,6 +182,7 @@ func realGitOutput(dir string, args ...string) (string, error) {
 type privateIndex struct {
 	root, file, patch, head string
 	paths                   []string
+	committed               []string
 }
 
 func openPrivateIndex(ctx context.Context, root, patch string) (*privateIndex, error) {
@@ -247,6 +248,10 @@ func checkIndexScope(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return index.checkPaths(paths)
+}
+
+func (index *privateIndex) checkPaths(paths []string) error {
 	for _, path := range paths {
 		if !slices.Contains(index.paths, path) {
 			return fmt.Errorf("refusing to commit %q outside the index patch", path)
@@ -270,20 +275,11 @@ func (p *privateIndex) close(ctx context.Context, runErr error) error {
 	if err := p.release(); err != nil {
 		return errors.Join(runErr, err)
 	}
-	head, err := realGitOutput(p.root, "rev-parse", "HEAD")
-	if err != nil {
-		return errors.Join(runErr, err)
-	}
-	if head = strings.TrimSpace(head); head == p.head {
+	if len(p.committed) == 0 {
 		return runErr
 	}
-	committed, err := realGitOutput(p.root, "diff", "--name-only", "--no-renames", "-z", p.head, head)
-	if err != nil {
-		return errors.Join(runErr, err)
-	}
-	paths := slices.Compact(slices.Sorted(slices.Values(append(splitPaths(committed), p.paths...))))
 	ctx = withRealIndex(ctx)
-	if out, err := runGitRetryingLocks(ctx, p.root, append([]string{"--literal-pathspecs", "reset", "--quiet", "--"}, paths...)...); err != nil {
+	if out, err := runGitRetryingLocks(ctx, p.root, append([]string{"--literal-pathspecs", "reset", "--quiet", p.head, "--"}, p.committed...)...); err != nil {
 		return errors.Join(runErr, fmt.Errorf("sync the index to the new HEAD: %w: %s", err, strings.TrimSpace(string(out))))
 	}
 	if runErr != nil {

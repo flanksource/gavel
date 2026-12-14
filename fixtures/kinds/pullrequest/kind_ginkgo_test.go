@@ -80,4 +80,15 @@ steps:
 		Expect(parse("status")).To(Succeed())
 		Expect(parse("params")).To(MatchError(ContainSubstring("duplicate step id")))
 	})
+
+	It("distinguishes literal params metadata from executable references", func() {
+		parse := func(description any) error {
+			fm := &fixtures.FrontMatter{Params: map[string]any{"type": "object", "description": description}}
+			_, err := fixtures.ParseMarkdownContentWithTree("steps.v2.md", "```yaml pull_request\nurl: {$cel: params.pr.url}\n```", "", fm)
+			return err
+		}
+		Expect(parse("Follow steps.status.pr.reasons")).To(Succeed())
+		Expect(parse("{{.steps.missing.value}}")).To(MatchError(ContainSubstring("references steps.missing")))
+		Expect(parse(map[string]any{"$cel": "steps.missing.value"})).To(MatchError(ContainSubstring("references steps.missing")))
+	})
 })
