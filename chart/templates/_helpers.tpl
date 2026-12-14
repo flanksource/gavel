@@ -62,6 +62,9 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- $_ := required "sandbox.substrate.gavelName is required with sandbox.enabled: the name substrate's credential provider knows this gavel by, e.g. beta" .Values.sandbox.substrate.gavelName }}
 {{- $_ := required "sandbox.substrate.credentialProviderToken.secretName is required with sandbox.enabled: the Secret holding the token substrate's credential provider fetches model keys with" .Values.sandbox.substrate.credentialProviderToken.secretName }}
 {{- end }}
+{{- if and .Values.billing.enabled (not .Values.sandbox.enabled) }}
+{{- fail "billing.enabled needs sandbox.enabled: plans count the minutes of runs in substrate's environments" }}
+{{- end }}
 {{- if .Values.sandbox.telltale.enabled }}
 {{- if not .Values.sandbox.enabled }}
 {{- fail "sandbox.telltale.enabled needs sandbox.enabled: runs reach telltale from substrate's environments" }}
