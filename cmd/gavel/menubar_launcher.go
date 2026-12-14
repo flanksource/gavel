@@ -26,12 +26,13 @@ func menuBarPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sibling := filepath.Join(filepath.Dir(self), menuBarBinary)
-	if _, err := os.Stat(sibling); !errors.Is(err, os.ErrNotExist) {
-		if err != nil {
-			return "", err
-		}
-		return sibling, nil
+	return lookupMenuBar(filepath.Dir(self))
+}
+
+func lookupMenuBar(dir string) (string, error) {
+	sibling := filepath.Join(dir, menuBarBinary)
+	if path, err := exec.LookPath(sibling); err == nil {
+		return path, nil
 	}
 	return exec.LookPath(menuBarBinary)
 }

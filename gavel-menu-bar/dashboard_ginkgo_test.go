@@ -22,6 +22,22 @@ func TestMenuBar(t *testing.T) {
 }
 
 var _ = Describe("dashboard connection", func() {
+	DescribeTable("times out stalled streams", func(ctx SpecContext, headers bool) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if headers {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.(http.Flusher).Flush()
+			}
+			<-r.Context().Done()
+		}))
+		defer server.Close()
+		parent, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		err := (dashboard{url: server.URL}).stream(parent, 100*time.Millisecond, func(trayStatus) { Fail("unexpected update") })
+		Expect(err).To(HaveOccurred())
+		Expect(parent.Err()).NotTo(HaveOccurred())
+	}, Entry("before headers", false), Entry("after headers", true))
+
 	DescribeTable("rejects an invalid dashboard origin", func(raw string) {
 		_, err := dashboardOrigin(raw)
 		Expect(err).To(HaveOccurred())
@@ -81,7 +97,9 @@ var _ = Describe("dashboard connection", func() {
 			"data: {\"prs\":[{\"title\":\"" + strings.Repeat("x", 70000) + "\",\"checkStatus\":{\"failed\":3}},{}],\"unread\":{\"acme#2\":true}}\n\n" +
 			"data: {\"prs\":[{}],\"unread\":{\"acme#1\":true}}\n\n" +
 			"data: {\"prs\":[]}\n\n")
-		err := readSnapshots(stream, func(status trayStatus) { statuses = append(statuses, status) })
+		var heartbeats int
+		err := readSnapshots(stream, func(status trayStatus) { statuses = append(statuses, status) }, func() { heartbeats++ })
+		Expect(heartbeats).To(Equal(5))
 		Expect(err).To(MatchError("EOF"))
 		Expect(statuses).To(Equal([]trayStatus{
 			{"paused", "Gavel paused"},
@@ -92,7 +110,7 @@ var _ = Describe("dashboard connection", func() {
 	})
 
 	It("rejects a missing PR list rather than reporting zero", func() {
-		err := readSnapshots(strings.NewReader("data: {\"error\":\"offline\"}\n\n"), func(trayStatus) { Fail("unexpected tray update") })
+		err := readSnapshots(strings.NewReader("data: {\"error\":\"offline\"}\n\n"), func(trayStatus) { Fail("unexpected tray update") }, func() {})
 		Expect(err).To(MatchError(ContainSubstring("prs")))
 	})
 

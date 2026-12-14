@@ -68,7 +68,7 @@ func (d dashboard) refresh(ctx context.Context) error {
 
 func (d dashboard) watch(ctx context.Context, delay time.Duration, update func(trayStatus)) {
 	for ctx.Err() == nil {
-		err := d.stream(ctx, update)
+		err := d.stream(ctx, 10*time.Second, update)
 		if ctx.Err() != nil {
 			return
 		}
@@ -82,7 +82,12 @@ func (d dashboard) watch(ctx context.Context, delay time.Duration, update func(t
 	}
 }
 
-func (d dashboard) stream(ctx context.Context, update func(trayStatus)) error {
+func (d dashboard) stream(ctx context.Context, idle time.Duration, update func(trayStatus)) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	// Bound the wait for headers first, then allow five missed two-second heartbeats.
+	timer := time.AfterFunc(idle, func() { cancel(context.DeadlineExceeded) })
+	defer timer.Stop()
 	resp, err := d.request(ctx, http.MethodGet, "/api/prs/stream")
 	if err != nil {
 		return err
@@ -91,19 +96,26 @@ func (d dashboard) stream(ctx context.Context, update func(trayStatus)) error {
 	if contentType := resp.Header.Get("Content-Type"); !strings.HasPrefix(contentType, "text/event-stream") {
 		return fmt.Errorf("expected dashboard event stream, got %q", contentType)
 	}
-	return readSnapshots(resp.Body, update)
+	reset := func() { timer.Reset(idle) }
+	reset()
+	return readSnapshots(resp.Body, update, reset)
 }
 
 // /api/prs/stream sends one compact JSON object per data line and comment pings.
 // A normal dashboard snapshot is already larger than Scanner's 64 KiB default.
-func readSnapshots(reader io.Reader, update func(trayStatus)) error {
+func readSnapshots(reader io.Reader, update func(trayStatus), reset func()) error {
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(nil, 32<<20)
 	for scanner.Scan() {
+		if bytes.Equal(scanner.Bytes(), []byte(": ping")) {
+			reset()
+			continue
+		}
 		data, ok := bytes.CutPrefix(scanner.Bytes(), []byte("data:"))
 		if !ok {
 			continue
 		}
+		reset()
 		var snapshot struct {
 			Paused bool            `json:"paused"`
 			Unread map[string]bool `json:"unread"`

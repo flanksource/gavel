@@ -320,6 +320,7 @@ tasks:
         if [ -z "$gobin" ]; then
           gobin=$(go env GOPATH)/bin
         fi
+        mkdir -p "$gobin"
         if ! cmp -s "{{.BINARY_NAME}}" "$gobin/gavel"; then
           install -m 0755 "{{.BINARY_NAME}}" "$gobin/"
         fi

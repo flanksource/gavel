@@ -14,6 +14,21 @@ import (
 )
 
 var _ = Describe("standalone menu bar launcher", func() {
+	It("prefers an executable sibling and searches PATH for a directory or non-executable sibling", func() {
+		dir, bin := GinkgoT().TempDir(), GinkgoT().TempDir()
+		GinkgoT().Setenv("PATH", bin)
+		installed := filepath.Join(bin, menuBarBinary)
+		Expect(os.WriteFile(installed, nil, 0o755)).To(Succeed())
+		sibling := filepath.Join(dir, menuBarBinary)
+		Expect(os.Mkdir(sibling, 0o755)).To(Succeed())
+		Expect(lookupMenuBar(dir)).To(Equal(installed))
+		Expect(os.Remove(sibling)).To(Succeed())
+		Expect(os.WriteFile(sibling, nil, 0o644)).To(Succeed())
+		Expect(lookupMenuBar(dir)).To(Equal(installed))
+		Expect(os.Chmod(sibling, 0o755)).To(Succeed())
+		Expect(lookupMenuBar(dir)).To(Equal(sibling))
+	})
+
 	It("passes the bound URL to the companion and stops it when the dashboard is canceled", func() {
 		if runtime.GOOS != "darwin" {
 			Skip("the dashboard only launches the macOS companion on Darwin")
