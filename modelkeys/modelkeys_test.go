@@ -219,7 +219,7 @@ func TestValueAfterTheKeeperChangedSaysSo(t *testing.T) {
 func TestAddRejectsKeysTheGatewayCantInject(t *testing.T) {
 	f := newFixture(t)
 	for name, test := range map[string]struct{ kind, value, want string }{
-		"unknown kind":     {"openai-api-key", "sk-proj-1", `invalid model key: unknown kind "openai-api-key"; kinds are anthropic-api-key, anthropic-personal-key, claude-code-oauth-token`},
+		"unknown kind":     {"openai-api-key", "sk-proj-1", `invalid model key: unknown kind "openai-api-key"; kinds are anthropic-api-key, anthropic-personal-key, anthropic-service-account-key, claude-code-oauth-token`},
 		"empty":            {"anthropic-api-key", "", "invalid model key: the key is empty"},
 		"too long":         {"anthropic-api-key", "sk-ant-api" + strings.Repeat("a", 4096), "invalid model key: the key is longer than 4096 bytes"},
 		"inner whitespace": {"anthropic-api-key", "sk-ant-api03 abc", "invalid model key: the key contains whitespace or a control character"},
