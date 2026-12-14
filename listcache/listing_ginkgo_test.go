@@ -128,7 +128,7 @@ var _ = Describe("Listing", func() {
 		reg := &registry.Registry{}
 		Expect(Register(reg, listing)).To(Succeed())
 		router := route.NewRouter(nil)
-		reg.RegisterRoutes(router, "/api/cache-data")
+		reg.RegisterRoutes(router, "/v1")
 		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			org := uuid.MustParse(r.Header.Get("X-Org"))
 			user := uuid.NewSHA1(uuid.NameSpaceOID, []byte(r.Header.Get(userHeader)))
@@ -163,7 +163,7 @@ var _ = Describe("Listing", func() {
 
 	DescribeTable("lists only the request organization's rows, newest first",
 		func(ctx SpecContext, org uuid.UUID, query string, want []string) {
-			res := get(ctx, "/api/cache-data/items"+query, org)
+			res := get(ctx, "/v1/items"+query, org)
 			Expect(res.StatusCode).To(Equal(http.StatusOK))
 			Expect(ids(res)).To(Equal(want))
 		},
@@ -176,7 +176,7 @@ var _ = Describe("Listing", func() {
 	DescribeTable("looks up a row only within the request organization",
 		func(ctx SpecContext, key collection.Key, org uuid.UUID, status int) {
 			changeKey := url.QueryEscape(key.Scope) + "/" + url.QueryEscape(key.ID)
-			Expect(get(ctx, "/api/cache-data/items/"+url.PathEscape(changeKey), org).StatusCode).To(Equal(status))
+			Expect(get(ctx, "/v1/items/"+url.PathEscape(changeKey), org).StatusCode).To(Equal(status))
 		},
 		Entry("own row", Key(orgA, "a1"), orgA, http.StatusOK),
 		Entry("another organization's row", Key(orgA, "a1"), orgB, http.StatusNotFound),
@@ -188,12 +188,12 @@ var _ = Describe("Listing", func() {
 		source[Key(orgA, "a1")] = changed
 		delete(source, Key(orgA, "a2"))
 		Expect(listing.Refresh(ctx, Key(orgA, "a1"), Key(orgA, "a2"))).To(Succeed())
-		Expect(ids(get(ctx, "/api/cache-data/items?status=eq.done", orgA))).To(Equal([]string{"a1"}))
-		Expect(ids(get(ctx, "/api/cache-data/items", orgA))).To(Equal([]string{"a1"}))
+		Expect(ids(get(ctx, "/v1/items?status=eq.done", orgA))).To(Equal([]string{"a1"}))
+		Expect(ids(get(ctx, "/v1/items", orgA))).To(Equal([]string{"a1"}))
 	})
 
 	It("lists a private row only to its owner", func(ctx SpecContext) {
-		Expect(ids(getAs(ctx, "/api/cache-data/items", orgA, "bob"))).To(Equal([]string{"a2", "a1", "a3"}))
+		Expect(ids(getAs(ctx, "/v1/items", orgA, "bob"))).To(Equal([]string{"a2", "a1", "a3"}))
 	})
 
 	It("resets the public feed when the viewer or role changes", func(ctx SpecContext) {
@@ -211,7 +211,7 @@ var _ = Describe("Listing", func() {
 	DescribeTable("looks up a private row only for its owner",
 		func(ctx SpecContext, user string, status int) {
 			changeKey := url.QueryEscape(orgA.String()+"/user/"+bob.String()) + "/a3"
-			Expect(getAs(ctx, "/api/cache-data/items/"+url.PathEscape(changeKey), orgA, user).StatusCode).To(Equal(status))
+			Expect(getAs(ctx, "/v1/items/"+url.PathEscape(changeKey), orgA, user).StatusCode).To(Equal(status))
 		},
 		Entry("the owner", "bob", http.StatusOK),
 		Entry("another member", "alice", http.StatusNotFound),
@@ -244,8 +244,8 @@ var _ = Describe("Listing", func() {
 		row.Owner = bob.String()
 		source[Key(orgA, "a1")] = row
 		Expect(listing.Move(ctx, Key(orgA, "a1"), row)).To(Succeed())
-		Expect(ids(get(ctx, "/api/cache-data/items", orgA))).To(Equal([]string{"a2"}))
-		Expect(ids(getAs(ctx, "/api/cache-data/items", orgA, "bob"))).To(Equal([]string{"a2", "a1", "a3"}))
-		Expect(get(ctx, "/api/cache-data/items/"+url.PathEscape(orgA.String()+"/a1"), orgA).StatusCode).To(Equal(http.StatusNotFound))
+		Expect(ids(get(ctx, "/v1/items", orgA))).To(Equal([]string{"a2"}))
+		Expect(ids(getAs(ctx, "/v1/items", orgA, "bob"))).To(Equal([]string{"a2", "a1", "a3"}))
+		Expect(get(ctx, "/v1/items/"+url.PathEscape(orgA.String()+"/a1"), orgA).StatusCode).To(Equal(http.StatusNotFound))
 	})
 })

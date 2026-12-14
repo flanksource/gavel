@@ -24,7 +24,7 @@ describe("TodoApi cached listings", () => {
     const projects = [{ name: "acme", dir: "/work/acme", repos: ["acme/api"] }, { name: "docs", dir: "/work/docs" }];
     const { calls, api } = fakeDashboard(cachePage(projects));
     expect(await api.projects(server)).toEqual(projects);
-    expect(calls[0]?.url.pathname).toBe("/api/cache-data/projects");
+    expect(calls[0]?.url.pathname).toBe("/v1/projects");
     expect(Object.fromEntries(calls[0]!.url.searchParams)).toEqual({ select: "name,dir,repos", limit: "1000", offset: "0" });
     expect(calls[0]?.headers).toMatchObject({ prefer: "count=exact", accept: "application/json" });
   });
@@ -41,7 +41,7 @@ describe("TodoApi cached listings", () => {
     const todos = await api.todos(server, dir);
     expect(todos).toHaveLength(1001);
     expect(todos[1000]).toEqual(todo(1000));
-    expect(calls.map(call => call.url.pathname)).toEqual(["/api/cache-data/todos", "/api/cache-data/todos"]);
+    expect(calls.map(call => call.url.pathname)).toEqual(["/v1/todos", "/v1/todos"]);
     expect(calls.map(call => Object.fromEntries(call.url.searchParams))).toEqual([
       { dir: `eq.${dir}`, select: "ref,title,status,shortId", limit: "1000", offset: "0" },
       { dir: `eq.${dir}`, select: "ref,title,status,shortId", limit: "1000", offset: "1000" },
@@ -57,6 +57,6 @@ describe("TodoApi cached listings", () => {
     const { api } = fakeDashboard(new Response("no org", { status: 403 }));
     const failure = await api.todos(server, dir).catch((cause: unknown) => cause);
     expect(failure).toBeInstanceOf(TodoHttpError);
-    expect(failure).toMatchObject({ status: 403, message: expect.stringContaining("/api/cache-data/todos") });
+    expect(failure).toMatchObject({ status: 403, message: expect.stringContaining("/v1/todos") });
   });
 });

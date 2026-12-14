@@ -40,7 +40,7 @@ it('invalidates project counts and matching TODO details and renews an expired c
     <QueryClientProvider client={client}><EventSourceProvider value={open}>{children}</EventSourceProvider></QueryClientProvider>
   );
   const { unmount } = renderHook(() => useHostedTodoChanges(true), { wrapper });
-  await waitFor(() => expect(streams.map(stream => stream.url)).toEqual(['/api/cache-data/todos/changes?after=old']));
+  await waitFor(() => expect(streams.map(stream => stream.url)).toEqual(['/v1/todos/changes?after=old']));
   invalidate.mockClear();
   act(() => streams[0].emit('updated', { key: 'tenant/selected-todo' }));
   await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: listingKey('projects') }));
@@ -48,7 +48,7 @@ it('invalidates project counts and matching TODO details and renews an expired c
   expect(client.getQueryState(another)?.isInvalidated).toBe(false);
 
   act(() => streams[0].emit('reset', { reason: 'expired', scope: 'tenant' }));
-  await waitFor(() => expect(streams[1]?.url).toBe('/api/cache-data/todos/changes?after=renewed'), { timeout: 2_500 });
+  await waitFor(() => expect(streams[1]?.url).toBe('/v1/todos/changes?after=renewed'), { timeout: 2_500 });
   expect(client.getQueryState(another)?.isInvalidated).toBe(true);
   expect(streams[0].close).toHaveBeenCalledTimes(1);
   unmount();

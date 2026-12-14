@@ -65,14 +65,14 @@ var _ = Describe("Listing window", func() {
 		reg := &registry.Registry{}
 		Expect(Register(reg, listing)).To(Succeed())
 		router := route.NewRouter(nil)
-		reg.RegisterRoutes(router, "/api/cache-data")
+		reg.RegisterRoutes(router, "/v1")
 		list := func(since time.Time) []string {
 			query := url.Values{"select": {"id"}, "order": {"updatedAt.desc"}}
 			if !since.IsZero() {
 				query.Set("updatedAt", "gte."+since.UTC().Format(time.RFC3339))
 			}
 			res := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodGet, "/api/cache-data/windowed?"+query.Encode(), nil)
+			req := httptest.NewRequest(http.MethodGet, "/v1/windowed?"+query.Encode(), nil)
 			router.ServeHTTP(res, req.WithContext(tenant.WithScope(ctx, tenant.Scope{OrgID: orgA})))
 			Expect(res.Code).To(Equal(http.StatusOK), res.Body.String())
 			var listed []recent

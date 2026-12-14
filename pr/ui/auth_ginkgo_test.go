@@ -110,7 +110,7 @@ var _ = Describe("hosted auth middleware", func() {
 		Expect(tenant.CheckMembership(ctx)).To(MatchError(fs.ErrPermission))
 	},
 		Entry("through the dashboard hub", "/api/events"),
-		Entry("on a direct cache stream", "/api/cache-data/todos/changes"),
+		Entry("on a direct cache stream", "/v1/todos/changes"),
 		Entry("on a direct Captain stream", "/api/captain/sessions/test?follow=1"),
 	)
 
@@ -119,6 +119,12 @@ var _ = Describe("hosted auth middleware", func() {
 			Expect(f.serve(httptest.NewRequest(http.MethodGet, path, nil)).Code).To(Equal(http.StatusTeapot), path)
 		}
 		Expect(f.scopes).To(BeEmpty())
+	})
+
+	It("protects versioned listing, lookup and stream requests", func() {
+		for _, path := range []string{"/v1/todos", "/v1/todos/item", "/v1/todos/changes"} {
+			Expect(f.serve(httptest.NewRequest(http.MethodGet, path, nil)).Code).To(Equal(http.StatusUnauthorized), path)
+		}
 	})
 
 	It("answers an API call without a token with 401", func() {

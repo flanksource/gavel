@@ -7,7 +7,7 @@ import { currentAuthMode } from './query';
 // feed per resource. Every read goes through useCacheResource, which opens the
 // feed (through the event hub) and refetches on each change.
 
-export const CACHE_BASE = '/api/cache-data';
+export const CACHE_BASE = '/v1';
 
 export function changeRecordID(key: string): string | undefined {
   const slash = key.indexOf('/');

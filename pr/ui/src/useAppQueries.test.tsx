@@ -122,7 +122,7 @@ describe('useAppQueries', () => {
     }
     render(<Provider client={createClient()}><TodosProbe /></Provider>);
     await screen.findByText('acme/gavel');
-    expect(calls.sort()).toEqual(['/api/cache-data/projects?limit=1000&offset=0', '/api/config']);
+    expect(calls.sort()).toEqual(['/api/config', '/v1/projects?limit=1000&offset=0']);
     expect(FakeEventSource.instances).toHaveLength(0);
   });
   it('deduplicates bootstrap reads, stores stream frames in the cache, and reuses data after remount', async () => {
@@ -336,8 +336,8 @@ describe('useAppQueries', () => {
 
     await waitFor(() => expect(screen.getByTestId('hosted').textContent).toBe('1/0'));
     await waitFor(() => expect([...calls].sort()).toEqual([
-      '/api/cache-data/projects?limit=1000&offset=0',
-      '/api/cache-data/prs?limit=1000&offset=0&order=updatedAt.desc',
+      '/v1/projects?limit=1000&offset=0',
+      '/v1/prs?limit=1000&offset=0&order=updatedAt.desc',
       '/api/prs',
     ].sort()));
     expect(FakeEventSource.instances.map(stream => stream.url)).toEqual(['/api/prs/stream']);

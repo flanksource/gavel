@@ -84,7 +84,7 @@ it("lists a page's comments from the cached listing across its pages, with the c
   expect(comments).toHaveLength(1001);
   expect(cursor).toBe("cursor-7");
   expect(comments[0]?.element?.screenshot).toEqual({ status: "captured", filename: "screenshot.png", url: `${server}/api/v1/comments/c-0/attachments/a-1` });
-  expect(calls.map(call => call.url.pathname)).toEqual(["/api/cache-data/comments", "/api/cache-data/comments"]);
+  expect(calls.map(call => call.url.pathname)).toEqual(["/v1/comments", "/v1/comments"]);
   expect(calls.map(call => Object.fromEntries(call.url.searchParams))).toEqual([
     { scopeUri: `eq.${scope}`, targetUri: `eq.${targetUri}`, limit: "1000", offset: "0" },
     { scopeUri: `eq.${scope}`, targetUri: `eq.${targetUri}`, limit: "1000", offset: "1000" },
@@ -100,7 +100,7 @@ it("refuses a comments listing that sends no change cursor, since the live feed 
 
 it("surfaces gavel's refusal of a listing with the cache endpoint", async () => {
   const { client } = fakeDashboard(new Response("scope is required", { status: 403 }));
-  await expect(client.list(page)).rejects.toMatchObject({ status: 403, message: expect.stringContaining("/api/cache-data/comments") });
+  await expect(client.list(page)).rejects.toMatchObject({ status: 403, message: expect.stringContaining("/v1/comments") });
 });
 
 it("creates a human-review comment on the page target, carrying page, selector and element capture", async () => {
@@ -346,7 +346,7 @@ it.each([
 ])("addresses the comments cache feed after the listing's cursor $cursor", ({ cursor, search }) => {
   const { client } = fakeDashboard();
   const feed = new URL(client.eventsUrl(cursor));
-  expect(`${feed.origin}${feed.pathname}`).toBe(`${server}/api/cache-data/comments/changes`);
+  expect(`${feed.origin}${feed.pathname}`).toBe(`${server}/v1/comments/changes`);
   expect(Object.fromEntries(feed.searchParams)).toEqual(search);
 });
 
@@ -388,7 +388,7 @@ it("lists the dashboard's projects by name from the cached projects listing", as
     return cachePage([{ name: "alpha" }, { name: "my site" }], { total: 2, cursor: null });
   };
   expect(await listProjects({ server, fetch: fetcher })).toEqual(["alpha", "my site"]);
-  expect(urls).toEqual([`${server}/api/cache-data/projects?limit=1000&offset=0&select=name`]);
+  expect(urls).toEqual([`${server}/v1/projects?limit=1000&offset=0&select=name`]);
   await expect(listProjects({ server, fetch: async () => cachePage([{ short: "a" }], { total: 1 }) })).rejects.toThrow(/project list/);
 });
 

@@ -184,7 +184,7 @@ describe('dashboard comments', () => {
     show();
     await screen.findByText('Review ui');
     await waitFor(() => expect(feeds).toHaveLength(1));
-    expect(feeds[0]!.url).toBe('/api/cache-data/comments/changes?after=c1');
+    expect(feeds[0]!.url).toBe('/v1/comments/changes?after=c1');
     expect(listCalls).toHaveBeenCalledTimes(1);
 
     changed = true;

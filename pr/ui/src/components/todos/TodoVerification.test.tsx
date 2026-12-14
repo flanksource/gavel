@@ -14,6 +14,7 @@ const fixtureEditorCalls = vi.hoisted(() => ({
 }));
 
 vi.mock('@flanksource/clicky-ui/data', () => ({
+  debugCaptureHeaders: () => ({}),
   FixtureEditor: (props: FixtureEditorProps) => {
     fixtureEditorCalls.props.push(props);
     return <div data-testid="fixture-editor" />;
@@ -336,7 +337,7 @@ describe('TodoVerification', () => {
     expect(onChanged).toHaveBeenCalledTimes(1);
     // The literal listingKey('todos'): importing cacheListings here loads clicky-ui's real hooks entry ahead
     // of this file's '@flanksource/clicky-ui/data' mock and the editor mock is then never used.
-    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['cache-resource', '/api/cache-data', 'todos'] });
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['cache-resource', '/v1', 'todos'] });
     expect(invalidateQueries).toHaveBeenCalledWith({
       queryKey: todoQueryKeys.sessionDetail('/workspace', 'todo-1'),
     });

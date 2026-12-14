@@ -31,9 +31,9 @@ describe("readCacheRows", () => {
     expect(result.rows.map(row => row.id)).toEqual(["r-0", "r-1", "r-2", "r-3", "r-4"]);
     expect(result.cursor).toBe("c-1");
     expect(paths).toEqual([
-      "/api/cache-data/comments?limit=2&offset=0&scopeUri=eq.gavel%3A%2F%2Fproject%2Fsite",
-      "/api/cache-data/comments?limit=2&offset=2&scopeUri=eq.gavel%3A%2F%2Fproject%2Fsite",
-      "/api/cache-data/comments?limit=2&offset=4&scopeUri=eq.gavel%3A%2F%2Fproject%2Fsite",
+      "/v1/comments?limit=2&offset=0&scopeUri=eq.gavel%3A%2F%2Fproject%2Fsite",
+      "/v1/comments?limit=2&offset=2&scopeUri=eq.gavel%3A%2F%2Fproject%2Fsite",
+      "/v1/comments?limit=2&offset=4&scopeUri=eq.gavel%3A%2F%2Fproject%2Fsite",
     ]);
   });
 
@@ -41,7 +41,7 @@ describe("readCacheRows", () => {
     const { paths, read } = fakeRegistry({ rows: rowsOf(3), total: 3 });
     const result = await readCacheRows({ resource: "projects", params: { select: "name" }, read });
     expect(result).toEqual({ rows: rowsOf(3), cursor: null });
-    expect(paths).toEqual(["/api/cache-data/projects?limit=1000&offset=0&select=name"]);
+    expect(paths).toEqual(["/v1/projects?limit=1000&offset=0&select=name"]);
   });
 
   it("stops at an empty page when rows were deleted while paging, rather than looping on the stale total", async () => {
@@ -54,7 +54,7 @@ describe("readCacheRows", () => {
   it("repeats a list parameter's key", async () => {
     const { paths, read } = fakeRegistry({ rows: [], total: 0 });
     await readCacheRows({ resource: "todos", params: { labels: ["cs.a", "cs.b"] }, read });
-    expect(paths[0]).toBe("/api/cache-data/todos?labels=cs.a&labels=cs.b&limit=1000&offset=0");
+    expect(paths[0]).toBe("/v1/todos?labels=cs.a&labels=cs.b&limit=1000&offset=0");
   });
 
   it.each([

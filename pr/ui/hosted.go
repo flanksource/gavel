@@ -31,7 +31,7 @@ var hostedPassThrough = []string{
 	"GET /api/sandbox-runs", "GET /api/sandbox-runs/{id}/log", "GET /api/usage", "GET /api/usage/measured",
 	"GET /api/budgets", "PUT /api/budgets/{resource}/{kind}", "DELETE /api/budgets/{resource}/{kind}",
 	"GET /api/models",
-	"GET /api/cache-data/{resource}", "GET /api/cache-data/{resource}/{id}", "GET /api/cache-data/{resource}/changes",
+	"GET /v1/{resource}", "GET /v1/{resource}/{id}", "GET /v1/{resource}/changes",
 	"GET /api/sandbox-template",
 	"GET /api/sticky-sandboxes", "POST /api/sticky-sandboxes", "DELETE /api/sticky-sandboxes/{id}",
 	"GET /api/sticky-sandboxes/utilization",
@@ -135,7 +135,7 @@ func (s *Server) hostedRoutes(mux *http.ServeMux) http.Handler {
 			writeJSONError(w, answer.status, errors.New(answer.message))
 			return
 		}
-		page := pattern == "/" && (r.Method == http.MethodGet || r.Method == http.MethodHead) && !strings.HasPrefix(r.URL.Path, "/api/")
+		page := pattern == "/" && (r.Method == http.MethodGet || r.Method == http.MethodHead) && !dashboardAPIPath(r.URL.Path)
 		if pattern == "GET /api/entities" {
 			serveHostedCatalog(w, r, mux)
 			return

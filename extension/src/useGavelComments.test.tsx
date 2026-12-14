@@ -10,7 +10,7 @@ const page = { url: "https://example.com/docs", title: "Docs" };
 const root: StoredComment = { id: "c-1", version: 4, body: "Too small", createdAt: "2026-11-01T10:00:00Z", author: { name: "You", kind: "user" }, status: "open", anchor: "#hero" };
 const reply: StoredComment = { id: "m-1", rootId: "c-1", parentId: "c-1", version: 4, body: "Fixed", createdAt: "2026-11-01T10:01:00Z", author: { name: "Claude", kind: "agent" }, anchor: "#hero" };
 
-const eventsUrl = (cursor: string) => `http://localhost:9092/api/cache-data/comments/changes?after=${cursor}`;
+const eventsUrl = (cursor: string) => `http://localhost:9092/v1/comments/changes?after=${cursor}`;
 /** What `GavelClient.list` answers: the page's comments and the cursor of the change feed before they were read. */
 const listing = (comments: StoredComment[], cursor = "cursor-1") => ({ comments, cursor });
 

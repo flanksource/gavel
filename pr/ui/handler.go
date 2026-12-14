@@ -792,7 +792,7 @@ func (s *Server) Handler() http.Handler {
 	// every stream route above is reachable exactly as a direct request sees it.
 	// A browser's direct EventSource on a stream route is refused (a stale page
 	// would starve the tab's connections); hub subs pass through by context.
-	hubOptions := sse.HubOptions{Build: s.uiBuild()}
+	hubOptions := sse.HubOptions{Build: s.uiBuild(), SubscriptionPrefixes: []string{"/api/", cacheDataPrefix + "/"}}
 	if s.hosted {
 		hubOptions.Identity = func(r *http.Request) string {
 			scope := tenant.FromContext(r.Context())

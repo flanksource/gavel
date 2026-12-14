@@ -74,7 +74,7 @@ func publicRequest(r *http.Request) bool {
 	if r.URL.Path == "/api/auth/config" {
 		return true
 	}
-	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && !strings.HasPrefix(r.URL.Path, "/api/")
+	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && !dashboardAPIPath(r.URL.Path)
 }
 
 // caller is a verified Clerk user, and their browser session's claims when they came

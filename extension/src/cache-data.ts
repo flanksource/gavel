@@ -3,13 +3,13 @@ import { cacheQueryString, type CacheResourceParams } from "@flanksource/clicky-
 /*
  * Gavel's cached listings (projects, todos, comments, prs): PostgREST-style
  * filters, exact totals in Content-Range and a change cursor per response, served
- * under /api/cache-data. clicky-ui's fetchCacheResource speaks the same protocol
+ * under /v1. clicky-ui's fetchCacheResource speaks the same protocol
  * but reads through the global fetch with no timeout, abort or injected fetcher,
  * which every extension request needs, so this reads through the caller's own
  * request function and shares only the query encoding.
  */
 
-export const CACHE_DATA_PATH = "/api/cache-data";
+export const CACHE_DATA_PATH = "/v1";
 export const CACHE_HEADERS = { Accept: "application/json", Prefer: "count=exact" } as const;
 
 /** The registry's largest page. */

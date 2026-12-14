@@ -112,7 +112,7 @@ describe('GavelContextPicker', () => {
     expect(within(scopes).getByRole('button', { name: 'Pull requests' })).toBeTruthy();
     expect(within(scopes).queryByRole('button', { name: 'Labels' })).toBeNull();
     await vi.waitFor(() => expect(fetchSpy.mock.calls.map(([url]) => requested(url).path).sort()).toEqual([
-      '/api/cache-data/comments', '/api/cache-data/projects', '/api/cache-data/prs', '/api/cache-data/todos',
+      '/v1/comments', '/v1/projects', '/v1/prs', '/v1/todos',
     ]));
     expect(executeCommand).not.toHaveBeenCalled();
   });
@@ -168,7 +168,7 @@ describe('prContextSource', () => {
 
     expect(items.map(item => item.id)).toEqual(['pr:acme/api#7']);
     expect(requested(fetchSpy.mock.calls[0]![0])).toEqual({
-      path: '/api/cache-data/prs',
+      path: '/v1/prs',
       params: {
         or: '(title.ilike."*7*",repo.ilike."*7*",source.ilike."*7*",target.ilike."*7*",number.eq.7)',
         order: 'updatedAt.desc',

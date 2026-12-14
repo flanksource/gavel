@@ -40,7 +40,7 @@ var _ = Describe("dashboard debug console", func() {
 			Expect(row.Scopes).To(HaveLen(1), row.Resource)
 			Expect(row.Scopes[0].Tiers).To(HaveLen(3), row.Resource)
 		}
-		statsURL := base + "/api/cache-data/github-example-1m0s"
+		statsURL := base + "/v1/github-example-1m0s"
 		stats := doRequest(newRequest(http.MethodGet, statsURL, nil, nil))
 		Expect(stats.StatusCode).To(Equal(http.StatusOK))
 		body, err := io.ReadAll(stats.Body)
@@ -54,7 +54,7 @@ var _ = Describe("dashboard debug console", func() {
 		Expect(listings.PRs.Put(ctx, PRRow{Org: tenant.LocalOrgID, PRListItem: github.PRListItem{Repo: "acme/example", Number: 42}})).To(Succeed())
 		Expect(events.nextDataFrame().Event).To(Equal("changes/added"))
 		Expect(events.subscribe("console", "/api/v1/devtools/stream").StatusCode).To(Equal(http.StatusNoContent))
-		resp = doRequest(newRequest(http.MethodGet, base+"/api/cache-data/prs", http.Header{"X-Debug-Level": {"debug"}}, nil))
+		resp = doRequest(newRequest(http.MethodGet, base+"/v1/prs", http.Header{"X-Debug-Level": {"debug"}}, nil))
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
 		Expect(events.nextDataFrame().Event).To(Equal("console/record"))
 		Expect(resp.Header.Get("X-Debug-Id")).NotTo(BeEmpty())
@@ -78,6 +78,27 @@ var _ = Describe("dashboard debug console", func() {
 		))
 		Expect(listings.PRs.Stats(tenant.LocalOrgID.String()).Hits.QueryL0).To(BeNumerically(">", 0))
 	})
+	It("documents versioned list, lookup, and stream paths", func() {
+		document := projectsOpenAPI()
+		addDashboardCacheOpenAPI(document)
+		paths := document["paths"]
+		for _, path := range []string{"/v1/{resource}", "/v1/{resource}/{id}", "/v1/{resource}/changes"} {
+			Expect(paths).To(HaveKeyWithValue(path, HaveKey("get")))
+		}
+	})
+
+	It("subscribes to versioned listing changes through the hub", func(ctx SpecContext) {
+		store, err := listcache.OpenStore(ctx, "")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(store.Close)
+		listings, err := OpenListings(ctx, store)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(listings.Close)
+		base := newDashboardTestServer(&Server{listings: listings}).URL
+		events := openDashboardEvents(base)
+		Expect(events.subscribe("listing", "/v1/prs/changes").StatusCode).To(Equal(http.StatusNoContent))
+	})
+
 	It("reports the phases of a PR detail lookup served by L1", func(ctx SpecContext) {
 		store, err := listcache.OpenStore(ctx, "")
 		Expect(err).NotTo(HaveOccurred())
@@ -89,7 +110,7 @@ var _ = Describe("dashboard debug console", func() {
 		item := github.PRListItem{Repo: "acme/example", Number: 42}
 		Expect(listings.PRDetails.Put(ctx, PRDetailRow{Org: tenant.LocalOrgID, PRListItem: item})).To(Succeed())
 		key := tenant.LocalOrgID.String() + "/" + url.QueryEscape(prKey(item))
-		resp := doRequest(newRequest(http.MethodGet, base+"/api/cache-data/pr-details/"+url.PathEscape(key), http.Header{"X-Debug-Level": {"debug"}}, nil))
+		resp := doRequest(newRequest(http.MethodGet, base+"/v1/pr-details/"+url.PathEscape(key), http.Header{"X-Debug-Level": {"debug"}}, nil))
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
 		Expect(listings.PRDetails.Stats(tenant.LocalOrgID.String()).Hits.L1).To(Equal(int64(1)))
 		Expect(serverTimingMetricNames(resp.Header.Get("Server-Timing"))).To(ContainElements(

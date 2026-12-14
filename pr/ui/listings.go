@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 
 	captaincli "github.com/flanksource/captain/pkg/cli"
@@ -17,9 +18,11 @@ import (
 	"github.com/flanksource/gavel/listcache"
 )
 
-// cacheDataPrefix is where the cached listings are served. It sits under /api/
-// so the SSE hub serves each resource's /changes feed to browsers.
-const cacheDataPrefix = "/api/cache-data"
+const cacheDataPrefix = "/v1"
+
+func dashboardAPIPath(path string) bool {
+	return strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, cacheDataPrefix+"/")
+}
 
 // Listings are the dashboard's cached project, pull request, comment and TODO
 // listings. One set serves every organization's Server in a process: rows are

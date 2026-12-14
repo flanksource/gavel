@@ -92,7 +92,7 @@ describe('usePRDetailStream', () => {
     });
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(2));
     const changes = FakeEventSource.instances[1];
-    expect(changes.url).toBe('/api/cache-data/pr-details/changes?after=checkpoint');
+    expect(changes.url).toBe('/v1/pr-details/changes?after=checkpoint');
     act(() => changes.emit('updated', { key: 'team/acme%2Fgavel%238' }));
     expect(FakeEventSource.instances).toHaveLength(2);
     act(() => changes.emit('updated', { key: 'team/acme%2Fgavel%237' }));

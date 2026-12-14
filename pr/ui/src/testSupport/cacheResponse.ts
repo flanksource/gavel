@@ -1,7 +1,7 @@
 import type { ListingResource } from '../cacheListings';
 
 // Not imported from cacheListings: that loads clicky-ui's real hooks entry, which defeats a test's clicky-ui mocks.
-const CACHE_BASE = '/api/cache-data';
+const CACHE_BASE = '/v1';
 
 /** Whether a fetch URL reads a cached listing (a page of it, not its change feed). */
 export function isListingRequest(url: string, resource: ListingResource): boolean {
