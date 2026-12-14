@@ -1,0 +1,128 @@
+---
+title: Pull request
+description: Read merge readiness, commit selected files, push a revision and resolve review threads.
+parent: fixture-step-reference
+order: 12
+---
+
+import FixtureKindReference from "../../src/components/site/FixtureKindReference";
+import FixtureExample from "../../src/components/site/FixtureExample";
+
+Use `pull_request` to check a GitHub, Azure DevOps or GitLab pull request using the credentials and connections configured on the host. Supply the canonical web URL without credentials, a query or a fragment. A status step reads the PR once by default. Add `cel: pr.ready` to require a merge-ready result.
+
+## Verify a published revision
+
+Save this example as `check.fixture.yaml` and run `gavel fixtures check.fixture.yaml`. The parameters form asks for the URL and full commit SHA. Supply a YAML or JSON file with `--params` for noninteractive execution.
+
+```yaml
+kind: Fixture
+params:
+  type: object
+  required: [pr, git]
+  properties:
+    pr:
+      type: object
+      required: [url]
+      properties:
+        url: {type: string, format: uri}
+    git:
+      type: object
+      required: [sha]
+      properties:
+        sha: {type: string}
+steps:
+  - id: status
+    kind: pull_request
+    url: {$cel: params.pr.url}
+    headSha: {$cel: params.git.sha}
+    readiness:
+      checks: all
+      requiredChecks: [test]
+    wait:
+      until: pr.ready
+      failWhen: pr.actionable || pr.blocked
+      interval: 30s
+      timeout: 30m
+    cel: git.sha == params.git.sha && tests.failed == 0
+```
+
+A wait pins the first observed revision if `headSha` is omitted. A new commit blocks verification. A timeout fails the step. Use `steps.status.pr.reasons` in later steps to inspect the verdict.
+
+For Markdown, use a `yaml pull_request` fence. The fence supplies the kind. Each field has the same meaning as in a YAML or JSON step.
+
+<FixtureExample>
+
+```yaml
+kind: Fixture
+steps:
+  - id: status
+    kind: pull_request
+    url: https://github.com/acme/example/pull/7
+    cel: pr.ready
+```
+
+````markdown
+```yaml pull_request
+id: status
+url: https://github.com/acme/example/pull/7
+cel: pr.ready
+```
+````
+
+</FixtureExample>
+
+## Readiness policy
+
+- `checks: all` requires current checks to finish successfully and waits if no checks appear. `checks: required` selects provider requirements and `requiredChecks`. Use exact job names.
+- `requireMergeable`, `requireResolvedThreads` and `requireApprovals` default to true. The approval policy checks required approvals and outstanding requests for changes. Provider requirements, known conflicts, stale evidence and an unexpected head always prevent readiness.
+- `threads` narrows the review feedback to selected thread IDs. A missing ID blocks the step's readiness verdict. Provider rules requiring every conversation to be resolved still apply.
+
+| Output | Meaning |
+| --- | --- |
+| `pr` | URL, number, state, draft, ready, actionable, blocked, reasons and readiness. Readiness is one of ready, pending, actionable, blocked, merged and closed. |
+| `git`, `target`, `base` | Observed source revision, expected source revision and destination branch. `base.mergeBase` needs both commits locally. `base.unavailable` explains missing ancestry. |
+| `checks` | Required, passing, pending, failed and missing check names. |
+| `tests`, `lint`, `stale` | Counts and failed test names from current Gavel artifacts, lint counts and stale shard names. Zero counts alone do not establish that CI ran. |
+| `threads`, `reviews` | Selected, unresolved, actionable and resolved thread IDs, review decision and available reviewer counts. |
+| `conflicts`, `autoMerge` | Conflicting paths when local history is available and the provider's auto-merge configuration when enabled. |
+
+Inspect the four output schemas with `gavel fixtures --schema` under `outputs`. Validate a saved status object with `gavel lint json status.json --schema gavel:pr-status`.
+
+## Publish changes
+
+Only run trusted fixtures with `gavel fixtures --allow-pr-mutations publish.fixture.yaml`. Embedding hosts grant the capability with `pullrequest.WithMutations(ctx)`. It does not travel to remote workers. The following steps expect the parameters above plus `files` and `threads`, both arrays of strings.
+
+```yaml
+steps:
+  - id: commit
+    kind: pull_request
+    action: commit
+    files: {$cel: params.files}
+    if: size(params.files) > 0
+  - id: push
+    kind: pull_request
+    action: push
+    url: {$cel: params.pr.url}
+    headSha: {$cel: params.git.sha}
+  - id: resolve
+    kind: pull_request
+    action: resolve
+    url: {$cel: params.pr.url}
+    headSha: {$cel: steps.push.git.sha}
+    threads: {$cel: params.threads}
+    if: size(params.threads) > 0
+  - kind: pull_request
+    url: {$cel: params.pr.url}
+    headSha: {$cel: steps.push.git.sha}
+    cel: pr.ready
+```
+
+- `commit` takes literal repository-relative file paths and uses their working-tree content. It preserves unrelated staging. Set `message` to supply a commit message or let Gavel generate one. A clean selection returns the existing `git.sha` and an empty `commits` list.
+- `push` requires the PR source branch to be checked out and the expected remote `headSha`. It publishes existing commits with a lease and returns `git.sha`. For an already rebased branch, `rebase: true` verifies that the current base is included and every published change is retained before permitting a rewrite.
+- `resolve` checks the open PR and published SHA, validates all requested thread IDs and skips resolved threads. If resolution fails midway, rerun with the same selection to finish the outstanding threads.
+
+Mutation steps reject `wait`, `retry` and `foreach`. Put polling on a separate status step.
+
+## Complete step reference
+
+<FixtureKindReference kind="pull_request" />

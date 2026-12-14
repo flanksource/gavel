@@ -13,6 +13,7 @@ import (
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/commons/properties"
 	"github.com/flanksource/gavel/fixtures"
+	"github.com/flanksource/gavel/fixtures/kinds/pullrequest"
 	"github.com/flanksource/gavel/internal/yamldiag"
 	"github.com/flanksource/gavel/pageruntime/pageexport"
 	"github.com/flanksource/gavel/processruntime"
@@ -137,6 +138,9 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 			ShowStdout: fixtures.ParseOutputMode(fixturesShowStdout),
 			ShowStderr: fixtures.ParseOutputMode(fixturesShowStderr),
 		}, cmd.Flags().Changed("show-stdout"), cmd.Flags().Changed("show-stderr"))),
+	}
+	if fixturesAllowWrites {
+		runnerOpts.Context = pullrequest.WithMutations(runnerOpts.Context)
 	}
 	runners, err := newRunnerResolver(wd)
 	if err != nil {

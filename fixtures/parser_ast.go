@@ -65,10 +65,14 @@ func parseMarkdownWithGoldmarkTree(content string, frontMatter *FrontMatter, sou
 	if err := tree.finishCommand(); err != nil {
 		return nil, err
 	}
+	if err := validateSteps(tree.steps); err != nil {
+		return nil, err
+	}
 	return root, nil
 }
 
 type markdownFixtureTree struct {
+	steps         []parsedStep
 	root, section *FixtureNode
 	source        []byte
 	frontMatter   *FrontMatter
@@ -158,6 +162,9 @@ func (t *markdownFixtureTree) fence(node *ast.FencedCodeBlock) error {
 	}
 	lang := strings.ToLower(extractLanguage(info))
 	content := extractCodeBlockContent(&node.BaseBlock, t.source)
+	if strings.Join(strings.Fields(info), " ") == "yaml pull_request" {
+		return t.addPullRequest(content, node)
+	}
 	if kind := runnerStepKind(info); kind != "" {
 		t.addRunnerStep(kind, content, node)
 		return nil
@@ -191,6 +198,32 @@ func (t *markdownFixtureTree) fence(node *ast.FencedCodeBlock) error {
 	} else if t.command != nil && (lang == "frontmatter" || lang == "yaml") {
 		t.command.frontmatter = content
 	}
+	return nil
+}
+
+func (t *markdownFixtureTree) addPullRequest(content string, node *ast.FencedCodeBlock) error {
+	var fields map[string]any
+	if err := yaml.Unmarshal([]byte(content), &fields); err != nil {
+		return fmt.Errorf("pull_request fence: %w", err)
+	}
+	if fields == nil || fields["kind"] != nil {
+		return fmt.Errorf("pull_request fence expects step fields without kind")
+	}
+	fields["kind"] = "pull_request"
+	raw, err := encodeOrderedJSON(fields)
+	if err != nil {
+		return err
+	}
+	spec, err := splitStep(raw)
+	if err != nil {
+		return err
+	}
+	origin := t.origin("pull_request", node)
+	addDocumentStep(fixtureDocument{}, t.section, &spec, t.sourceDir, origin)
+	if t.frontMatter != nil {
+		t.section.Children[len(t.section.Children)-1].Test.FrontMatter = *t.frontMatter
+	}
+	t.steps = append(t.steps, parsedStep{label: fmt.Sprintf("pull_request at line %d", origin.Line), spec: &spec})
 	return nil
 }
 

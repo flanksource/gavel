@@ -70,7 +70,7 @@ func validateStep(step parsedStep, seen map[string]bool, exporters map[string]st
 	if err != nil {
 		return err
 	}
-	if err := validateKindConfig(kind, spec.Config); err != nil {
+	if err := ValidateKindConfig(kind, spec.Config); err != nil {
 		return err
 	}
 	if _, ok := kind.(Observer); spec.Wait != nil && !ok {

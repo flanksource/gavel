@@ -18,8 +18,8 @@ var recordsStoreName = map[string]any{"type": "string", "pattern": `^[A-Za-z0-9]
 var recordsThreshold = map[string]any{"type": "integer", "minimum": records.NeverRecord,
 	"description": "How many rows a result reaches before it is recorded into the record store rather than kept as rows: 0 records every result, -1 none."}
 
-// validateKindConfig checks a step's config against its kind's JSON schema.
-func validateKindConfig(kind Kind, config json.RawMessage) error {
+// ValidateKindConfig checks a step's config against its kind's JSON schema.
+func ValidateKindConfig(kind Kind, config json.RawMessage) error {
 	schema := kind.Schema()
 	if len(schema) == 0 {
 		return fmt.Errorf("kind %q declares no config schema", kind.Name())
@@ -173,6 +173,21 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 			"steps": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"oneOf": branches}},
 		},
 	}, nil
+}
+
+// FenceSchema describes a typed Markdown step whose fence supplies the kind.
+func FenceSchema(kind Kind) (map[string]any, error) {
+	traces, err := TracesSchema()
+	if err != nil {
+		return nil, err
+	}
+	branch, err := stepBranchSchema(kind.Name(), kind.Schema(), traces)
+	if err != nil {
+		return nil, err
+	}
+	delete(branch["properties"].(map[string]any), "kind")
+	branch["required"] = branch["required"].([]any)[1:]
+	return branch, nil
 }
 
 // stepBranchSchema merges the envelope with one kind's config schema: the

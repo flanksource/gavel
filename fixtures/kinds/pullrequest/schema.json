@@ -1,0 +1,63 @@
+{
+  "type": "object",
+  "description": "Read a pull request or perform one authorized publication action.",
+  "additionalProperties": false,
+  "$defs": {
+    "cel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["$cel"],
+      "properties": {"$cel": {"type": "string", "minLength": 1}}
+    },
+    "text": {"oneOf": [{"type": "string", "minLength": 1}, {"$ref": "#/$defs/cel"}]},
+    "flag": {"oneOf": [{"type": "boolean"}, {"$ref": "#/$defs/cel"}]},
+    "list": {"oneOf": [
+      {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
+      {"$ref": "#/$defs/cel"}
+    ]}
+  },
+  "properties": {
+    "action": {"enum": ["status", "commit", "push", "resolve"], "default": "status"},
+    "url": {"$ref": "#/$defs/text", "description": "Full provider pull request URL."},
+    "headSha": {"oneOf": [{"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"}, {"$ref": "#/$defs/cel"}]},
+    "files": {"$ref": "#/$defs/list", "description": "Literal repository-relative files."},
+    "rebase": {"$ref": "#/$defs/flag", "description": "Permit an already rebased branch after verifying its base and published patches."},
+    "message": {"$ref": "#/$defs/text"},
+    "threads": {"$ref": "#/$defs/list", "description": "Review thread IDs."},
+    "readiness": {
+      "oneOf": [
+        {"$ref": "#/$defs/cel"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "checks": {"oneOf": [{"enum": ["all", "required"]}, {"$ref": "#/$defs/cel"}]},
+            "requiredChecks": {"$ref": "#/$defs/list"},
+            "requireMergeable": {"$ref": "#/$defs/flag"},
+            "requireResolvedThreads": {"$ref": "#/$defs/flag"},
+            "requireApprovals": {"$ref": "#/$defs/flag"}
+          }
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"action": {"const": "status"}}},
+      "then": {"required": ["url"], "properties": {"files": false, "message": false, "rebase": false}},
+      "else": {"properties": {"wait": false, "retry": false, "foreach": false}}
+    },
+    {
+      "if": {"required": ["action"], "properties": {"action": {"const": "commit"}}},
+      "then": {"required": ["files"], "properties": {"url": false, "headSha": false, "threads": false, "readiness": false, "rebase": false}}
+    },
+    {
+      "if": {"required": ["action"], "properties": {"action": {"const": "push"}}},
+      "then": {"required": ["url", "headSha"], "properties": {"files": false, "message": false, "threads": false, "readiness": false}}
+    },
+    {
+      "if": {"required": ["action"], "properties": {"action": {"const": "resolve"}}},
+      "then": {"required": ["url", "headSha", "threads"], "properties": {"files": false, "message": false, "readiness": false, "rebase": false}}
+    }
+  ]
+}
