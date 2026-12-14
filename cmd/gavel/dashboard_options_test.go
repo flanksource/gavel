@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -222,6 +224,24 @@ func TestDashboardOptionsValidate(t *testing.T) {
 		{"mission control without clerk", func(o *DashboardOptions) {
 			*o = DashboardOptions{Auth: "none", MissionControlURL: "https://mc.example.com/api"}
 		}, []string{"--mission-control-* flags serve the platform dashboard and need --auth clerk"}},
+		{"billing on substrate", func(o *DashboardOptions) {
+			o.Sandbox, o.SubstrateTemplate, o.SubstrateGavelName, o.credentialProviderToken = "substrate", "gavel-runner", "beta", "provider-token"
+			o.Billing, o.BillingPlans = "clerk", "/etc/gavel/billing/plans.yaml"
+		}, nil},
+		{"billing without its plan catalog", func(o *DashboardOptions) {
+			o.Sandbox, o.SubstrateTemplate, o.SubstrateGavelName, o.credentialProviderToken = "substrate", "gavel-runner", "beta", "provider-token"
+			o.Billing = "clerk"
+		}, []string{"--billing clerk requires --billing-plans, the catalog of each Clerk Billing plan's minutes, storage and sticky sandboxes"}},
+		{"billing without substrate", func(o *DashboardOptions) { o.Billing, o.BillingPlans = "clerk", "plans.yaml" }, []string{
+			"--billing clerk counts the minutes of substrate runs and needs --sandbox substrate",
+		}},
+		{"plan catalog without billing", func(o *DashboardOptions) { o.BillingPlans = "plans.yaml" }, []string{
+			"--billing-plans is the plan catalog of --billing clerk",
+		}},
+		{"unknown billing", func(o *DashboardOptions) { o.Billing = "stripe" }, []string{`--billing must be "clerk" or empty, got "stripe"`}},
+		{"billing without clerk", func(o *DashboardOptions) {
+			*o = DashboardOptions{Auth: "none", Billing: "clerk", BillingPlans: "plans.yaml"}
+		}, []string{"--billing clerk bills hosted organizations and needs --auth clerk"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			opts := clerkDashboardOptions()
@@ -325,6 +345,28 @@ func TestSubstrateSandboxRefusesSecretsInItsJobs(t *testing.T) {
 	assert.Equal(t, 15*time.Minute, dispatcher.Admission.Wait, "sandbox.queue.timeout: a run waits at most 15 minutes for room")
 	assert.Equal(t, 30*time.Second, dispatcher.Admission.Recheck, "sandbox.budget.interval")
 	assert.Equal(t, dispatcher.RunLifetime(), dispatcher.Admission.RunLifetime)
+}
+
+func TestBillingHoldsSubstrateRunsToThePlanCatalog(t *testing.T) {
+	opts := DashboardOptions{Sandbox: "substrate", SubstrateEnvAPI: "ate-env-api.ate-env.svc:7777", SubstrateControl: "api.ate-system.svc:443",
+		SubstrateAtespace: "ate-env", SubstrateTemplate: "gavel-runner", SubstrateGavelName: "beta"}
+	sources := &sandbox.Sources{DataDir: t.TempDir()}
+	unbilled, err := newSandboxDispatcher(t.Context(), opts, nil, nil, nil, sources, http.NotFoundHandler())
+	require.NoError(t, err)
+	assert.Nil(t, unbilled.Plans, "without --billing organizations have no plans")
+
+	plans := filepath.Join(t.TempDir(), "plans.yaml")
+	require.NoError(t, os.WriteFile(plans, []byte("default: free\nplans:\n  - {slug: free, name: Free, minutes: 15, once: true, storage: 20Gi}\n"), 0o600))
+	opts.Billing, opts.BillingPlans = "clerk", plans
+	billed, err := newSandboxDispatcher(t.Context(), opts, nil, nil, nil, sources, http.NotFoundHandler())
+	require.NoError(t, err)
+	require.NotNil(t, billed.Plans)
+	assert.Equal(t, "free", billed.Plans.DefaultPlan().Slug)
+
+	require.NoError(t, os.WriteFile(plans, []byte("default: free\nplans: []\n"), 0o600))
+	_, err = newSandboxDispatcher(t.Context(), opts, nil, nil, nil, sources, http.NotFoundHandler())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--billing-plans: plan catalog "+plans+": the plan catalog has no plans")
 }
 
 func TestContainerAndKubernetesSandboxesWarnTheyUseServesKeys(t *testing.T) {

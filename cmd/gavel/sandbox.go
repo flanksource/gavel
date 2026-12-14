@@ -16,6 +16,7 @@ import (
 	"github.com/flanksource/captain/pkg/substrate"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/commons/properties"
+	"github.com/flanksource/gavel/billing"
 	"github.com/flanksource/gavel/budget"
 	ghcache "github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/modelkeys"
@@ -98,6 +99,13 @@ func newSandboxDispatcher(ctx context.Context, opts DashboardOptions, db *gorm.D
 			Recheck: properties.Duration(30*time.Second, "sandbox.budget.interval"),
 		}
 		dispatcher.Sources = sources
+		if opts.Billing == billingClerk {
+			plans, err := billing.Load(opts.BillingPlans)
+			if err != nil {
+				return nil, fmt.Errorf("--billing-plans: %w", err)
+			}
+			dispatcher.Plans = &plans
+		}
 		dispatcher.Sticky = &sandbox.StickySandboxes{
 			DB: db, Client: templates.Client, Templates: templates, Admission: dispatcher.Admission, Egress: opts.SubstrateEgress,
 			// Measuring a sandbox's disk runs df in it, so not on every idle turn of every sandbox.

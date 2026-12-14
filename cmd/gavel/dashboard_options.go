@@ -26,6 +26,9 @@ const (
 	// githubAuthGH serves every org the --github-repos the server's gh CLI login reaches.
 	githubAuthApp = "app"
 	githubAuthGH  = "gh"
+
+	// billingClerk bills hosted organizations through Clerk Billing.
+	billingClerk = "clerk"
 )
 
 // DashboardOptions configures `gavel serve`. Secrets are read from the environment
@@ -77,6 +80,8 @@ type DashboardOptions struct {
 	MissionControlInfra         string   `flag:"mission-control-infra" help:"Mission Control resource search selecting gavel's infrastructure for the platform dashboard, e.g. namespace=gavel"`
 	MissionControlSubstrateView string   `flag:"mission-control-substrate-view" help:"Mission Control View, as namespace/name, whose panels graph substrate's metrics on the platform dashboard"`
 	MissionControlOrgView       string   `flag:"mission-control-org-view" help:"Mission Control View, as namespace/name, whose panels measure one organization's CPU and memory from its variable org, the organization's ID, for platform admins and the organization's admins"`
+	Billing                     string   `flag:"billing" help:"Bill hosted organizations: clerk (they subscribe to plans in Clerk Billing, whose compute minutes, storage and sticky sandboxes gavel holds them to; --sandbox substrate) or empty for none"`
+	BillingPlans                string   `flag:"billing-plans" help:"Plan catalog file: each Clerk Billing plan's compute minutes, storage and sticky sandboxes (--billing clerk)"`
 	PropertiesFile              string   `flag:"properties-file" help:"Properties file with retention.* windows such as retention.job_logs=60d (default /etc/gavel/gavel.properties when it exists)"`
 
 	clerkSecretKey string
@@ -166,6 +171,7 @@ func (o DashboardOptions) Validate() error {
 	default:
 		add("--github-auth must be %q or %q, got %q", githubAuthApp, githubAuthGH, o.GitHubAuth)
 	}
+	o.validateBilling(add)
 	switch o.Auth {
 	case authNone:
 		if o.Sandbox != "" {
@@ -308,6 +314,30 @@ var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // envName is what an environment variable may be named.
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// validateBilling checks --billing: Clerk Billing needs hosted organizations on substrate, whose
+// runs' minutes it counts, and the plan catalog.
+func (o DashboardOptions) validateBilling(add func(format string, args ...any)) {
+	switch o.Billing {
+	case "":
+		if o.BillingPlans != "" {
+			add("--billing-plans is the plan catalog of --billing %s", billingClerk)
+		}
+	case billingClerk:
+		if o.Auth != authClerk {
+			add("--billing clerk bills hosted organizations and needs --auth clerk")
+			return
+		}
+		if o.Sandbox != "substrate" {
+			add("--billing clerk counts the minutes of substrate runs and needs --sandbox substrate")
+		}
+		if o.BillingPlans == "" {
+			add("--billing clerk requires --billing-plans, the catalog of each Clerk Billing plan's minutes, storage and sticky sandboxes")
+		}
+	default:
+		add("--billing must be %q or empty, got %q", billingClerk, o.Billing)
+	}
+}
 
 // validateMissionControl checks the Mission Control the platform dashboard reads: a URL
 // needs its token and the search selecting gavel's infrastructure.

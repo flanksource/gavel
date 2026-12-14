@@ -18,6 +18,7 @@ import (
 	clickytask "github.com/flanksource/clicky/task"
 	commonscontext "github.com/flanksource/commons/context"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/billing"
 	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/tenant"
@@ -79,6 +80,10 @@ type Dispatcher struct {
 	Admission *Admission
 	// Sticky, when set, runs a test or lint run that names a sticky sandbox there.
 	Sticky *StickySandboxes
+	// Plans, when set, are the Clerk Billing plans whose compute minutes, storage and sticky
+	// sandboxes the organizations are held to. The minutes count a run at the default sandbox
+	// size, so organization admins can't change it.
+	Plans *billing.Catalog
 
 	// active are the running runs Enforce can stop.
 	activeMu sync.Mutex
