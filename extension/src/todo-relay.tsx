@@ -6,6 +6,7 @@ import { requestBackground } from "./messages";
 import { serverOrigin, type Activation } from "./settings";
 import { readGlobalDefaults } from "./storage";
 import { todoRelayTarget } from "./todo-relay-target";
+import { SavedCaptures } from "./todos/SavedCaptures";
 import { TodoForm } from "./todos/TodoForm";
 
 async function start() {
@@ -30,7 +31,7 @@ async function start() {
   const parentOrigin = attachmentSource?.parentOrigin;
   const root = document.getElementById("app");
   if (!root) throw new Error("#app root not found");
-  createRoot(root).render(<ErrorWrapper><ThemeProvider><DensityProvider><TodoForm
+  createRoot(root).render(<ErrorWrapper><ThemeProvider><DensityProvider>{!attachmentSource && <SavedCaptures server={server} />}<TodoForm
     server={server} params={formParams} {...(project ? { project } : {})} {...(attachmentSource ? { attachmentSource } : {})}
     onDone={type => {
       if (parentOrigin) window.parent.postMessage({ source: "gavel-react-grab", type }, parentOrigin === "null" ? "*" : parentOrigin);

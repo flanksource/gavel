@@ -1,6 +1,7 @@
 import type { CacheResourceParams } from "@flanksource/clicky-ui/hooks";
 import { CACHE_HEADERS, readCacheRows } from "../cache-data";
-import { capturePR,type Capture, type Labels, type Project, type Todo } from "./model";
+import { todoPRLink } from "../../contracts/todo-pr";
+import { type QueuedTodo, type Labels, type Project, type Todo } from "./model";
 import type { RunContext, RunResult, RunStep, TodoRun } from "./runtime";
 
 export class TodoHttpError extends Error {
@@ -69,11 +70,11 @@ export class TodoApi {
     return value;
   }
 
-  async deliver(server: string, capture: Capture): Promise<{ ref: string; run?: RunResult }> {
+  async deliver(server: string, capture: QueuedTodo): Promise<{ ref: string; run?: RunResult }> {
     const existing = capture.mode === "existing";
     const fields = existing ? { ref: capture.ref, comment: capture.body } : {
       title: capture.title, body: capture.body, priority: capture.priority, status: capture.status, labels: capture.labels,
-      ...(capture.pr ? { pr: capturePR(capture.pr) } : {}),
+      ...(capture.pr ? { pr: todoPRLink(capture.pr) } : {}),
       ...(capture.run ? { step: capture.run.step, spec: capture.run.spec, ...(capture.run.presets ? { presets: capture.run.presets } : {}) } : {}),
     };
     let body: BodyInit;
@@ -93,7 +94,10 @@ export class TodoApi {
     } else body = JSON.stringify(fields);
     const value = await this.json(server, `/api/todos/${existing ? "item" : "new"}?${new URLSearchParams({ dir: capture.dir })}`, {
       method: existing ? "PATCH" : "POST", body,
-      ...(typeof body === "string" ? { headers: { "Content-Type": "application/json" } } : {}),
+      headers: {
+        ...(!existing ? { "Idempotency-Key": capture.id } : {}),
+        ...(typeof body === "string" ? { "Content-Type": "application/json" } : {}),
+      },
     }) as { todo?: { ref?: string }; ref?: string; run?: RunResult } | null;
     const ref = existing ? value?.ref : value?.todo?.ref;
     if (!ref) throw new Error("Gavel did not return the saved todo reference");

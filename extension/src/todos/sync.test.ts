@@ -35,6 +35,39 @@ describe("extension todo storage and sync", () => {
     expect(await restarted.queue()).toEqual([expect.objectContaining({ id: saved.id, state: "synced", remoteRef: "t-created", error: undefined })]);
   });
 
+  it("drains a second capture arriving during delivery and sends stable creation keys", async () => {
+    const store = new TodoStore(new IDBFactory());
+    const keys: (string | null)[] = [];
+    const sync = new TodoSync({ store, fetcher: async (_, init) => {
+      if (init?.method !== "POST") return rows(projects);
+      keys.push(new Headers(init.headers).get("Idempotency-Key"));
+      if (keys.length === 1) {
+        await sync.capture(server, { ...capture, title: "Second capture" });
+        void sync.sync();
+      }
+      return json({ todo: { ref: String(keys.length) } });
+    } });
+    await sync.capture(server, capture);
+    await sync.sync();
+    const queue = await store.queue();
+    expect(keys).toEqual([queue.find(row => row.title === capture.title)?.id, queue.find(row => row.title === "Second capture")?.id]);
+  });
+
+  it("only replaces or discards rejected captures on their own server", async () => {
+    const store = new TodoStore(new IDBFactory());
+    const sync = new TodoSync({ store });
+    const saved = await sync.capture(server, capture);
+    await expect(sync.discard(server, saved.id)).rejects.toThrow(/rejected/);
+    await store.put({ ...saved, state: "error" });
+    await expect(sync.discard("https://other.example", saved.id)).rejects.toThrow(/rejected/);
+    const updated = await sync.capture(server, { ...capture, title: "Corrected" }, saved.id);
+    expect(await store.queue()).toEqual([updated]);
+    expect(updated).toMatchObject({ title: "Corrected", state: "pending" });
+    await store.put({ ...updated, state: "error" });
+    await sync.discard(server, updated.id);
+    expect(await store.queue()).toEqual([]);
+  });
+
   it("keeps screenshot bytes and comment targets in multipart delivery", async () => {
     const store = new TodoStore(new IDBFactory());
     const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => init?.method === "PATCH" ? json({ ref: "t-existing" }) : rows(projects));
@@ -44,6 +77,7 @@ describe("extension todo storage and sync", () => {
     const mutation = fetcher.mock.calls.find(([, init]) => init?.method === "PATCH");
     expect(String(mutation?.[0])).toBe(`${server}/api/todos/item?dir=%2Fwork%2Facme`);
     const form = mutation?.[1]?.body as FormData;
+    expect(new Headers(mutation?.[1]?.headers).has("Idempotency-Key")).toBe(false);
     expect([form.get("ref"), form.get("comment"), (form.get("attachment") as File).name, (form.get("attachment") as File).size]).toEqual(["t-existing", capture.body, "card.png", 5]);
   });
 
@@ -59,6 +93,10 @@ describe("extension todo storage and sync", () => {
     await sync.sync();
     expect((await store.queue())[0]).toMatchObject({ state: "uncertain", error: expect.stringContaining("Response lost") });
     expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    const [saved] = await store.queue();
+    await sync.retry(server, saved!.id);
+    const posts = fetcher.mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(posts.map(([, init]) => new Headers(init?.headers).get("Idempotency-Key"))).toEqual([saved!.id, saved!.id]);
   });
 
   it("rejects invalid capture before persisting it", async () => {

@@ -182,10 +182,20 @@ async function handleGlobalSession(request: Extract<BackgroundRequest, { type: "
   await writeGlobalSession(session);
 }
 
+async function retrySavedComment(id: string, sender: chrome.runtime.MessageSender) {
+  if (sender.frameId !== 0 || sender.url?.split("?")[0] !== chrome.runtime.getURL("todo-relay.html"))
+    throw new Error("Only the saved captures page may retry a stored comment");
+  const row = (await captureStore.commentQueue()).find(entry => entry.id === id);
+  if (!row || row.state !== "error") throw new Error("This comment is not awaiting a retry");
+  await commentSync.retry({ server: row.server, project: row.project }, row.draft.page.url, id);
+  void syncComments();
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const backgroundRequest = message as BackgroundRequest | null;
   const todo = todoRequest({ request: message as BackgroundRequest, sender, todos });
   if (todo) return answer(sendResponse, todo);
+  if (backgroundRequest?.type === "retry-saved-comment") return answer(sendResponse, retrySavedComment(backgroundRequest.id, sender));
   if (backgroundRequest?.type === "comment-capture" || backgroundRequest?.type === "comment-queue" || backgroundRequest?.type === "comment-retry")
     return answer(sendResponse, handleComment(backgroundRequest, sender));
   if (backgroundRequest?.type === "global-session") return answer(sendResponse, handleGlobalSession(backgroundRequest, sender));

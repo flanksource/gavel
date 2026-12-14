@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { captureFromParams, capturePR } from "./model";
+import { todoPRLink } from "../../contracts/todo-pr";
+import { captureFromParams } from "./model";
 
 describe("todo capture parameters", () => {
   it("preserves the hosted form's prefilled fields and Markdown whitespace", () => {
@@ -18,7 +19,18 @@ describe("todo capture parameters", () => {
     expect(() => captureFromParams(new URLSearchParams(params))).toThrow(/Invalid/);
   });
 
-  it.each(["https://github.com/acme/repo/pull/123#discussion", "https://dev.azure.com/acme/project/_git/repo/pullrequest/123?view=files"])("preserves PR links from the original form: %s", url => {
-    expect(capturePR(url)).toEqual({ number: 123, url });
+  it.each(["https://github.com/acme/repo/pull/123", "https://dev.azure.com/acme/project/_git/repo/pullrequest/123", "https://acme.visualstudio.com/DefaultCollection/project/_git/repo/pullrequest/123"])("accepts a supported pull request: %s", url => {
+    expect(todoPRLink(url + "/")).toEqual({ number: 123, url });
+  });
+
+  it.each([
+    "https://github.com/acme/repo/pull/123#discussion",
+    "https://dev.azure.com/acme/project/_git/repo/pullrequest/123?view=files",
+    "https://acme.visualstudio.com/project/_git/repo/PULLREQUEST/123",
+    "https://github.com/acme/repo%2Fextra/pull/123",
+    "https://example.com/acme/repo/pull/123",
+    "http://github.com/acme/repo/pull/123",
+  ])("rejects unsupported URLs before queueing: %s", url => {
+    expect(() => todoPRLink(url)).toThrow(/pull request/i);
   });
 });

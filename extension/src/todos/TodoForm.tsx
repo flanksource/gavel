@@ -15,6 +15,7 @@ export function TodoForm({ server, project, params, onDone, attachmentSource }: 
   attachmentSource?: { parentOrigin: string };
 }) {
   const [draft, setDraft] = useState<Capture>(() => captureFromParams(params));
+  const [editing, setEditing] = useState<{ id: string; previous: Capture; saved: QueuedTodo | undefined }>();
   const projectName = params.get("project") ?? project;
   const [snapshot, setSnapshot] = useState<Snapshot>({ queue: [] });
   const [snapshotScope, setSnapshotScope] = useState("");
@@ -87,12 +88,31 @@ export function TodoForm({ server, project, params, onDone, attachmentSource }: 
     return () => { window.removeEventListener("message", listener); window.removeEventListener("paste", paste); };
   }, [attachmentSource]);
 
+  function edit(todo: QueuedTodo) {
+    const { mode, dir, title, body, priority, status, labels, ref, pr, sourceUrl, attachments, run } = todo;
+    setEditing({ id: todo.id, previous: draft, saved });
+    setDraft({ mode, dir, title, body, priority, status, labels, ref, pr, sourceUrl, attachments, run });
+    setSaved(undefined);
+    setError("");
+    window.scrollTo(0, 0);
+  }
+
+  function finishEditing() {
+    if (!editing) return;
+    setDraft(editing.previous);
+    setSaved(editing.saved);
+    setEditing(undefined);
+    setError("");
+  }
+
   async function submit() {
     if (runError) { setError(runError); return; }
     setSaving(true);
     setError("");
     try {
-      setSaved(await requestBackground<QueuedTodo>({ type: "todo-capture", server, capture: draft }));
+      const result = await requestBackground<QueuedTodo>({ type: "todo-capture", server, capture: draft, ...(editing ? { replaceId: editing.id } : {}) });
+      if (editing) finishEditing();
+      else setSaved(result);
       setRevision(value => value + 1);
     } catch (cause) { setError(String(cause)); }
     finally { setSaving(false); }
@@ -111,7 +131,9 @@ export function TodoForm({ server, project, params, onDone, attachmentSource }: 
   const recent = [...new Map([...snapshot.queue].reverse().filter(todo => todo.remoteRef && todo.dir === draft.dir && new URL(todo.sourceUrl || "https://capture.invalid").host === new URL(draft.sourceUrl || "https://capture.invalid").host).map(todo => [todo.remoteRef, todo])).values()].slice(0, 5);
   return (
     <main className="mx-auto max-w-4xl space-y-4 p-4 text-foreground">
-      <header><h1 className="text-lg font-semibold">{saved ? "Saved on this device" : existing ? "Add to issue" : "New todo"}</h1><p className="break-all text-xs text-muted-foreground">{draft.sourceUrl}</p></header>
+      <header><h1 className="text-lg font-semibold">{editing ? "Edit rejected capture" : saved ? "Saved on this device" : existing ? "Add to issue" : "New todo"}</h1><p className="break-all text-xs text-muted-foreground">{draft.sourceUrl}</p></header>
+      {!editing && !saved && params.get("screenshotError") && !draft.attachments.length &&
+        <p role="alert" className="text-sm text-destructive">Screenshot unavailable ({params.get("screenshotError")}). Paste or choose an image, or save without one.</p>}
       {saved ? (
         <div role="status" className="space-y-3">
           <p className="text-sm">Your capture is saved. It will sync to Gavel when the server is available.</p>
@@ -138,7 +160,7 @@ export function TodoForm({ server, project, params, onDone, attachmentSource }: 
                 <Field label="Status" htmlFor="todo-status"><Select id="todo-status" value={draft.status} onChange={event => update({ status: event.target.value as Capture["status"] })}>{statuses.map(value => <option key={value}>{value}</option>)}</Select></Field>
               </div>
               <Field label="Labels" htmlFor="todo-labels"><Combobox id="todo-labels" ariaLabel="Labels" multiple variant="tags" separators={[","]} options={labels.map(value => ({ value, label: value, trailing: catalog?.labels?.counts?.[value], description: catalog?.labels?.definitions.find(entry => entry.name === value)?.description ?? "" }))} value={draft.labels} onChange={labels => update({ labels })} /></Field>
-              <TodoRunControls key={draft.dir} run={draft.run} context={catalog?.runContext} steps={catalog?.steps} remembered={catalog?.runChoice} ready={ready} disabled={saving} error={runError} onChange={chooseRun} />
+              <TodoRunControls key={JSON.stringify([draft.dir, editing?.id])} run={draft.run} context={catalog?.runContext} steps={catalog?.steps} remembered={editing ? null : catalog?.runChoice} ready={ready} disabled={saving} error={runError} onChange={chooseRun} />
               <Field label="Pull request" htmlFor="todo-pr"><InputField id="todo-pr" type="url" value={draft.pr} onChange={pr => update({ pr })} placeholder="https://github.com/acme/repo/pull/123" /></Field>
             </>
           )}
@@ -148,13 +170,13 @@ export function TodoForm({ server, project, params, onDone, attachmentSource }: 
             <Attachments attachments={draft.attachments} onRemove={index => update({ attachments: draft.attachments.filter((_, i) => i !== index) })} />
           </Field>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => onDone("cancel")} disabled={saving}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={() => editing ? finishEditing() : onDone("cancel")} disabled={saving || converting > 0}>Cancel</Button>
             <Button type="submit" loading={saving} disabled={saving || converting > 0 || !!runError}>Save {existing ? "comment" : draft.run ? "todo and start run" : "todo"}</Button>
           </div>
         </form>
       )}
       {error && <p role="alert" className="break-words text-sm text-destructive">{error}</p>}
-      <TodoQueue server={server} queue={snapshot.queue} onChange={() => setRevision(value => value + 1)} onError={setError} />
+      <TodoQueue server={server} onEdit={editing || saving || converting ? undefined : edit} queue={snapshot.queue.filter(row => row.id !== editing?.id)} onChange={() => setRevision(value => value + 1)} onError={setError} />
     </main>
   );
 }

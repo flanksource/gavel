@@ -1,3 +1,4 @@
+import { todoPRLink } from "../../contracts/todo-pr";
 export type Project = { name: string; dir: string; repos?: string[] };
 export type Labels = { definitions: { name: string; description?: string }[]; counts?: Record<string, number> };
 export type Todo = { ref: string; title: string; status: string; shortId?: string };
@@ -30,14 +31,6 @@ export type QueuedTodo = Capture & {
 export type Catalog = { projects?: Project[]; labels?: Labels; todos?: Todo[]; recentDir?: string; runContext?: RunContext; steps?: RunStep[]; runChoice?: TodoRun | null };
 export type Snapshot = Catalog & { queue: QueuedTodo[] };
 
-export function capturePR(value: string): { number: number; url: string } | undefined {
-  if (!value.trim()) return undefined;
-  const url = new URL(value.trim());
-  const number = Number(url.pathname.split("/").filter(Boolean).at(-1));
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || !Number.isSafeInteger(number) || number <= 0) throw new Error("Enter a pull request URL with a positive PR number");
-  return { number, url: url.href.replace(/\/$/, "") };
-}
-
 export function captureFromParams(params: URLSearchParams): Capture {
   const first = (...keys: string[]) => keys.map(key => params.get(key)).find(value => value?.trim()) ?? "";
   const ref = first("ref", "todo", "issue");
@@ -69,7 +62,7 @@ export function validateCapture(value: Capture): void {
   for (const attachment of value.attachments) {
     if (!attachment.name || !/^data:image\/[\w.+-]+;base64,[A-Za-z0-9+/]*={0,2}$/.test(attachment.dataUrl)) throw new Error("Screenshots must be image data URLs with a filename");
   }
-  if (value.mode === "new") capturePR(value.pr);
+  if (value.mode === "new") todoPRLink(value.pr);
   if (value.run) {
     if (value.mode !== "new") throw new Error("Run after creation is only available for a new todo");
     if (!value.run.step?.trim() || !value.run.spec || typeof value.run.spec !== "object" || Array.isArray(value.run.spec)) throw new Error("A run requires a lifecycle step and runtime spec");

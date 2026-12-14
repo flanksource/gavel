@@ -27,7 +27,9 @@ export type BackgroundRequest =
   | { type: "todo-refresh"; server: string; dir: string }
   | { type: "todo-runtime-refresh"; server: string; dir: string; status: string }
   | { type: "todo-run-choice"; server: string; dir: string; run: TodoRun | null }
-  | { type: "todo-capture"; server: string; capture: Capture }
+  | { type: "todo-capture"; server: string; capture: Capture; replaceId?: string }
+  | { type: "todo-discard"; server: string; id: string }
+  | { type: "retry-saved-comment"; id: string }
   | { type: "todo-sync"; server: string; retryId?: string }
   | { type: "comment-capture"; draft: CommentSubmission }
   | { type: "comment-queue"; pageUrl: string }
