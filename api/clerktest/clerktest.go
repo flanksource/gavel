@@ -43,6 +43,20 @@ type Organization struct {
 	CreatedAt      time.Time
 }
 
+// Subscription is an organization's Clerk Billing subscription, served as the Backend API's
+// commerce_subscription.
+type Subscription struct {
+	Status string
+	Items  []SubscriptionItem
+}
+
+// SubscriptionItem is one plan of a subscription for a period; PeriodEnd is nil for a free plan.
+type SubscriptionItem struct {
+	Status, Plan string
+	PeriodStart  time.Time
+	PeriodEnd    *time.Time
+}
+
 // TB is the part of testing.TB the server uses, so Ginkgo's GinkgoT() works as well.
 type TB interface {
 	Helper()
@@ -80,6 +94,8 @@ type Server struct {
 	GitHubToken string
 	// Organizations backs the Backend API's organization list.
 	Organizations []Organization
+	// Subscriptions back the Backend API's organization billing subscriptions, by organization ID.
+	Subscriptions map[string]Subscription
 
 	key       *rsa.PrivateKey
 	t         TB
@@ -314,6 +330,8 @@ func (s *Server) serveBackend(w http.ResponseWriter, r *http.Request) {
 		s.listMemberships(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/organizations":
 		s.listOrganizations(w, r)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/organizations/") && strings.HasSuffix(r.URL.Path, "/billing/subscription"):
+		s.writeSubscription(w, strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/organizations/"), "/billing/subscription"))
 	case r.Method == http.MethodGet && r.URL.Path == userPath+"oauth_access_tokens/oauth_github":
 		tokens := []map[string]any{}
 		if s.GitHubToken != "" {
@@ -433,6 +451,29 @@ func (s *Server) listOrganizations(w http.ResponseWriter, r *http.Request) {
 		data = append(data, org)
 	}
 	writeJSON(w, map[string]any{"data": data, "total_count": len(s.Organizations)})
+}
+
+// writeSubscription answers with organization org's subscription as Clerk does, its periods in Unix
+// milliseconds, or 404 when it has none.
+func (s *Server) writeSubscription(w http.ResponseWriter, org string) {
+	subscription, ok := s.Subscriptions[org]
+	if !ok {
+		writeBackendError(w, http.StatusNotFound)
+		return
+	}
+	items := []map[string]any{}
+	for i, item := range subscription.Items {
+		var end any
+		if item.PeriodEnd != nil {
+			end = item.PeriodEnd.UnixMilli()
+		}
+		items = append(items, map[string]any{
+			"object": "commerce_subscription_item", "id": fmt.Sprintf("csubi_%d", i), "status": item.Status, "plan_period": "month",
+			"period_start": item.PeriodStart.UnixMilli(), "period_end": end, "is_free_trial": false,
+			"plan": map[string]any{"object": "commerce_plan", "id": "cplan_" + item.Plan, "slug": item.Plan, "name": item.Plan},
+		})
+	}
+	writeJSON(w, map[string]any{"object": "commerce_subscription", "id": "csub_" + org, "status": subscription.Status, "subscription_items": items})
 }
 
 func writeBackendError(w http.ResponseWriter, status int) {
