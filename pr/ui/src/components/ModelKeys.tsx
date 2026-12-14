@@ -56,6 +56,7 @@ const placeholder = 'injected-by-the-substrate-egress-gateway';
 // kindHints say where a key of each kind comes from and what it bills.
 const kindHints: Record<string, string> = {
   'anthropic-api-key': 'Billed per token to the organization\'s Anthropic Console account.',
+  'anthropic-personal-key': 'Acts as you in the Anthropic Console. Scope it to a single workspace.',
   'claude-code-oauth-token': 'Uses a Claude subscription. Make one with claude setup-token.',
 };
 
@@ -264,8 +265,11 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
       ? `Looks like ${article(kind.label)} ${kind.label}, ending in ${key.slice(-4)}.`
       : editing ? `Empty keeps the key ending in ${editing.hint}.` : 'Paste it whole; gavel trims spaces around it.';
   const editingKind = editing && kinds.find(k => k.name === editing.kind);
+  // changeKey takes a pasted key and, when it starts like another kind of the same provider, picks that kind.
   const changeKey = (next: string) => {
     setValue(next);
+    const match = kinds.find(k => k.provider === kind.provider && next.trim().startsWith(k.keyPrefix));
+    if (match) setKindName(match.name);
     check.reset();
   };
 

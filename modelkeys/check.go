@@ -4,8 +4,10 @@ package modelkeys
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -73,6 +75,15 @@ func (c Checker) Check(ctx context.Context, kind, value string) (CheckResult, er
 	switch resp.StatusCode {
 	case http.StatusOK:
 		return CheckResult{Accepted: true, Message: "Anthropic accepted the key."}, nil
+	case http.StatusBadRequest:
+		var answer struct {
+			Error struct{ Message string } `json:"error"`
+		}
+		if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&answer) == nil &&
+			strings.Contains(answer.Error.Message, "anthropic-workspace-id") {
+			return CheckResult{Message: "Anthropic refused the key: it isn't scoped to a workspace, and gavel sends none. Create a key scoped to a single workspace."}, nil
+		}
+		return CheckResult{}, fmt.Errorf("%w: Anthropic answered HTTP %d; try again later", ErrCheckFailed, resp.StatusCode)
 	case http.StatusUnauthorized:
 		return CheckResult{Message: "Anthropic refused the key: it isn't a key Anthropic knows, or it was revoked."}, nil
 	case http.StatusForbidden:
