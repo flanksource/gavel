@@ -54,7 +54,7 @@ func (r RemoveResult) Pretty() api.Text {
 	if r.DryRun {
 		return dryRunText("rm", r.Name, r.Steps)
 	}
-	text := clicky.Text("Removed runner ").Append(r.Name, "font-bold").Append(" from ~/.gavel.yaml")
+	text := clicky.Text("Removed runner ").Append(r.Name, "font-bold").Append(" from ").Append(r.Path, "font-mono")
 	if r.Uninstalled {
 		text = text.Append(" and uninstalled its service")
 	}

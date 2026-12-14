@@ -109,6 +109,8 @@ func Open(ctx context.Context, name string, cfg verify.RemoteRunner, opts Option
 		return newSSH(name, *cfg.SSH, opts.Binary.LocalVersion)
 	case verify.RunnerDocker:
 		return newDocker(name, *cfg.Docker, spec), nil
+	case verify.RunnerSubstrate:
+		return newSubstrate(name, cfg.Substrate.Backend)
 	}
 	return newKubernetes(ctx, name, *cfg.Kubernetes, spec, opts.KubeClient)
 }

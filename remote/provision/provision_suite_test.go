@@ -88,12 +88,14 @@ type fakeStore struct {
 	removed  []string
 }
 
-func (f *fakeStore) HomeRunner(name string) (verify.RemoteRunner, bool, error) {
+func (*fakeStore) Path() string { return "~/.gavel.yaml" }
+
+func (f *fakeStore) Read(name string) (verify.RemoteRunner, bool, error) {
 	runner, ok := f.home[name]
 	return runner, ok, nil
 }
 
-func (f *fakeStore) UpsertHomeRunner(name string, runner verify.RemoteRunner) error {
+func (f *fakeStore) Upsert(name string, runner verify.RemoteRunner) error {
 	if f.upserted == nil {
 		f.upserted = map[string]verify.RemoteRunner{}
 	}
@@ -101,7 +103,7 @@ func (f *fakeStore) UpsertHomeRunner(name string, runner verify.RemoteRunner) er
 	return nil
 }
 
-func (f *fakeStore) RemoveHomeRunner(name string) error {
+func (f *fakeStore) Remove(name string) error {
 	f.removed = append(f.removed, name)
 	return nil
 }

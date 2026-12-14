@@ -81,6 +81,9 @@ func (p *Provisioner) Add(ctx context.Context, opts AddOptions) (*AddResult, err
 	if err := p.resolvePortConflict(pre, &opts, selected); err != nil {
 		return nil, err
 	}
+	if err := pre.checkProxy(opts.Port, opts.System); err != nil {
+		return nil, err
+	}
 	s := p.newSession(bootstrap, opts.System, opts.DryRun, selected)
 	s.dependencies = dependencies
 	result := &AddResult{Name: opts.Name, Bootstrap: resolved.String(), ExampleRule: ExampleRule(opts.Name), DryRun: opts.DryRun}

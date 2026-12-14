@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/flanksource/commons/logger"
@@ -227,10 +228,17 @@ type execExit struct {
 func runExecJob(ctx context.Context, r runnerapi.Runner, j job.Job, opts RunJobOptions) (*testui.Snapshot, int, error) {
 	stdinR, stdinW := io.Pipe()
 	eventsR, eventsW := io.Pipe()
+	var cacheEnv map[string]string
+	if os.Getenv("GAVEL_PR_SHA") != "" {
+		cacheEnv = map[string]string{}
+		for _, key := range []string{"GAVEL_PR_NUMBER", "GAVEL_PR_REPO", "GAVEL_PR_SHA", "GAVEL_PR_BRANCH"} {
+			cacheEnv[key] = os.Getenv(key)
+		}
+	}
 	exited := make(chan execExit, 1)
 	go func() {
 		code, err := r.Exec(ctx, runnerapi.ExecRequest{Argv: []string{r.GavelPath(), RunJobCommand, "--stdio"},
-			Stdin: stdinR, Stdout: eventsW, Stderr: opts.Stderr})
+			Env: cacheEnv, Stdin: stdinR, Stdout: eventsW, Stderr: opts.Stderr})
 		stdinR.CloseWithError(errors.New("the job ended"))
 		eventsW.Close() //nolint:errcheck // a PipeWriter's Close never fails
 		exited <- execExit{code: code, err: err}

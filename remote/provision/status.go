@@ -115,7 +115,7 @@ func (o StatusOptions) names() ([]string, error) {
 		names = []string{o.Name}
 	}
 	for _, name := range names {
-		if kind := o.Runners[name].Kind(); o.Container == nil && (kind == verify.RunnerDocker || kind == verify.RunnerKubernetes) {
+		if kind := o.Runners[name].Kind(); o.Container == nil && (kind == verify.RunnerDocker || kind == verify.RunnerKubernetes || kind == verify.RunnerSubstrate) {
 			return nil, fmt.Errorf("provisioner: StatusOptions.Container is required for %s runner %s", kind, name)
 		}
 	}
@@ -181,6 +181,9 @@ func (p *Provisioner) statusRow(ctx context.Context, name string, runner verify.
 		// The ssh server answered but refused every key.
 		row.Error, row.Reachable, row.Match = err.Error(), true, MatchNotAuthorized
 		row.Hint = fmt.Sprintf("run gavel remote add %s <host> to authorize this client's key", name)
+		if runner.SSH.Proxy {
+			row.Hint = "check this key's organization access in gavel-proxy"
+		}
 		return row
 	case err != nil:
 		row.Error, row.Match = err.Error(), MatchUnreachable
@@ -191,9 +194,9 @@ func (p *Provisioner) statusRow(ctx context.Context, name string, runner verify.
 	row.Protocol, row.Platform = info.Protocol, info.OS+"/"+info.Arch
 	switch {
 	case info.Protocol != job.ProtocolVersion:
-		row.Match, row.Hint = MatchProtocol, fmt.Sprintf("local protocol %d: run gavel remote update %s", job.ProtocolVersion, name)
+		row.Match, row.Hint = MatchProtocol, fmt.Sprintf("local protocol %d: %s", job.ProtocolVersion, runner.SSH.UpdateHint(name))
 	case info.Version != p.LocalVersion:
-		row.Match, row.Hint = MatchVersion, fmt.Sprintf("local %s: run gavel remote update %s", p.LocalVersion, name)
+		row.Match, row.Hint = MatchVersion, fmt.Sprintf("local %s: %s", p.LocalVersion, runner.SSH.UpdateHint(name))
 	default:
 		row.Match = MatchOK
 	}

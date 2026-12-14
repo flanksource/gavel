@@ -79,6 +79,9 @@ func (o ManageOptions) bootstrap() (SSH, int, error) {
 // without authorize and host-key: it uploads a binary only when it differs
 // and restarts the service onto it, then handshakes.
 func (p *Provisioner) Update(ctx context.Context, opts UpdateOptions) (*UpdateResult, error) {
+	if ssh := opts.Runner.SSH; ssh != nil && ssh.Proxy {
+		return nil, fmt.Errorf("runner %s is managed by gavel-proxy: %s", opts.Name, ssh.UpdateHint(opts.Name))
+	}
 	if err := p.validate(); err != nil {
 		return nil, err
 	}
@@ -97,8 +100,11 @@ func (p *Provisioner) Update(ctx context.Context, opts UpdateOptions) (*UpdateRe
 		}
 	}
 	bootstrap.Runner = p.Runner
-	_, dependencies, err := p.preflight(ctx, bootstrap, selected, opts.DryRun, opts.Dependencies)
+	pre, dependencies, err := p.preflight(ctx, bootstrap, selected, opts.DryRun, opts.Dependencies)
 	if err != nil {
+		return nil, err
+	}
+	if err := pre.checkProxy(port, opts.System); err != nil {
 		return nil, err
 	}
 	s := p.newSession(bootstrap, opts.System, opts.DryRun, selected)
@@ -142,7 +148,7 @@ func (s *session) currentBuildStep(name string, runner verify.RemoteRunner, resu
 	}}
 }
 
-// RemoveOptions drops a runner from ~/.gavel.yaml, and with Uninstall also
+// RemoveOptions drops a runner from the selected file, and with Uninstall also
 // removes its service.
 type RemoveOptions struct {
 	ManageOptions
@@ -152,6 +158,7 @@ type RemoveOptions struct {
 // RemoveResult is what `gavel remote rm` reports.
 type RemoveResult struct {
 	Name        string       `json:"name"`
+	Path        string       `json:"path,omitempty"`
 	Uninstalled bool         `json:"uninstalled"`
 	DryRun      bool         `json:"dryRun,omitempty"`
 	Steps       []StepResult `json:"steps"`
@@ -159,6 +166,9 @@ type RemoveResult struct {
 
 // Remove uninstalls the service first (when asked), so a failed uninstall keeps the config for a retry.
 func (p *Provisioner) Remove(ctx context.Context, opts RemoveOptions) (*RemoveResult, error) {
+	if opts.Uninstall && opts.Runner.SSH != nil && opts.Runner.SSH.Proxy {
+		return nil, fmt.Errorf("runner %s is managed by gavel-proxy: omit --uninstall to remove only the registration", opts.Name)
+	}
 	if err := p.validate(); err != nil {
 		return nil, err
 	}
@@ -171,16 +181,16 @@ func (p *Provisioner) Remove(ctx context.Context, opts RemoveOptions) (*RemoveRe
 	if opts.Uninstall {
 		steps = append(steps, s.probeStep(), s.uninstallStep())
 	}
-	steps = append(steps, step{name: StepConfig, title: "remove runner " + opts.Name + " from ~/.gavel.yaml", run: func(_ context.Context, res *StepResult) error {
+	steps = append(steps, step{name: StepConfig, title: "remove runner " + opts.Name + " from " + p.Store.Path(), run: func(_ context.Context, res *StepResult) error {
 		if !s.dryRun {
-			if err := p.Store.RemoveHomeRunner(opts.Name); err != nil {
+			if err := p.Store.Remove(opts.Name); err != nil {
 				return err
 			}
 		}
 		return res.changed(s.did("removed", "remove") + " remote.runners." + opts.Name)
 	}})
 	err = s.run(ctx, "remote rm "+opts.Name, steps)
-	return &RemoveResult{Name: opts.Name, Uninstalled: opts.Uninstall && err == nil && !s.dryRun, DryRun: opts.DryRun, Steps: s.steps}, err
+	return &RemoveResult{Name: opts.Name, Path: p.Store.Path(), Uninstalled: opts.Uninstall && err == nil && !s.dryRun, DryRun: opts.DryRun, Steps: s.steps}, err
 }
 
 func (s *session) uninstallStep() step {

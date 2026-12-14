@@ -28,6 +28,10 @@ func SystemServicePort(out string) (int, error) {
 	if !active {
 		return 0, nil
 	}
+	return servicePort(systemUnit, execStart)
+}
+
+func servicePort(unit, execStart string) (int, error) {
 	fields := strings.Fields(execStart)
 	for i, field := range fields {
 		raw, ok := strings.CutPrefix(field, "--port=")
@@ -37,12 +41,22 @@ func SystemServicePort(out string) (int, error) {
 		if ok {
 			port, err := strconv.Atoi(raw)
 			if err != nil {
-				return 0, fmt.Errorf("%s ExecStart --port %q: %w", systemUnit, raw, err)
+				return 0, fmt.Errorf("%s ExecStart --port %q: %w", unit, raw, err)
 			}
 			return port, nil
 		}
 	}
 	return defaultServePort, nil
+}
+
+func (pre Preflight) checkProxy(port int, system bool) error {
+	if pre.ProxyPort != 0 && pre.ProxyPort == port {
+		return fmt.Errorf("gavel-proxy-ssh.service manages port %d: use gavel-proxy install", port)
+	}
+	if system && pre.ProxyUsesSystemBinary {
+		return fmt.Errorf("gavel-proxy-ssh.service uses %s: use gavel-proxy install", systemBinary)
+	}
+	return nil
 }
 
 const portConflictQuestion = "Use the system service [s], install a user-level service on another port [enter the port], or abort [a]? [s]"

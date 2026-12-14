@@ -33,6 +33,17 @@ var _ = Describe("Plan", func() {
 		Entry("framework match", input,
 			[]verify.RemoteRule{{Runner: "linux", Frameworks: []string{"go"}}},
 			[]Assignment{{Runner: "linux", Config: linux, Frameworks: []string{"go"}}}),
+		Entry("negative selections leave excluded work for later rules", input,
+			[]verify.RemoteRule{
+				{Runner: "linux", Frameworks: []string{"-go-test"}, Linters: []string{"-eslint"}},
+				{Runner: "mac", Frameworks: []string{"go"}, Linters: []string{"eslint"}},
+			}, []Assignment{
+				{Runner: "linux", Config: linux, Frameworks: []string{"vitest"}, Linters: []string{"golangci-lint"}},
+				{Runner: "mac", Config: mac, Frameworks: []string{"go"}, Linters: []string{"eslint"}},
+			}),
+		Entry("exclusions take precedence and never expand an explicit include list", input,
+			[]verify.RemoteRule{{Runner: "linux", Frameworks: []string{"go", "-go test"}, Linters: []string{"eslint", "-ruff"}}},
+			[]Assignment{{Runner: "linux", Config: linux, Linters: []string{"eslint"}}}),
 		Entry("framework spellings match by canonical name", PlanInput{Frameworks: []string{"go test"}},
 			[]verify.RemoteRule{{Runner: "linux", Frameworks: []string{"go"}}},
 			[]Assignment{{Runner: "linux", Config: linux, Frameworks: []string{"go test"}}}),

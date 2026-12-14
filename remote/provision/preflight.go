@@ -14,7 +14,9 @@ type Preflight struct {
 	OSID, OSLike, Codename string // /etc/os-release ID, ID_LIKE, VERSION_CODENAME
 	CanSudo                bool
 	// SystemServicePort is the port the active root gavel-ssh.service serves, 0 when it is not active.
-	SystemServicePort int
+	SystemServicePort     int
+	ProxyPort             int
+	ProxyUsesSystemBinary bool
 }
 
 // preflightScript prints key=value lines: git, the os-release fields, sudo,
@@ -22,7 +24,8 @@ type Preflight struct {
 const preflightScript = `echo "git=$(git --version 2>/dev/null)"; ` +
 	`if [ -r /etc/os-release ]; then (. /etc/os-release; echo "id=$ID"; echo "id_like=$ID_LIKE"; echo "codename=$VERSION_CODENAME"); fi; ` +
 	`if sudo -n true >/dev/null 2>&1; then echo sudo=yes; else echo sudo=no; fi; ` +
-	`if command -v systemctl >/dev/null 2>&1; then systemctl show ` + systemUnit + ` --property=ActiveState --property=ExecStart; fi`
+	`if command -v systemctl >/dev/null 2>&1; then systemctl show ` + systemUnit + ` --property=ActiveState --property=ExecStart; ` +
+	`if [ -f /etc/systemd/system/gavel-proxy-ssh.service ]; then proxy=$(systemctl show gavel-proxy-ssh.service --property=ExecStart --value) || exit 1; echo "proxy=$proxy"; fi; fi`
 
 // ParsePreflight maps preflightScript's output to a Preflight.
 func ParsePreflight(out string) (Preflight, error) {
@@ -41,6 +44,16 @@ func ParsePreflight(out string) (Preflight, error) {
 			pre.Codename = value
 		case "sudo":
 			pre.CanSudo = value == "yes"
+		case "proxy":
+			if !strings.Contains(value, " ssh serve ") {
+				return pre, fmt.Errorf("cannot identify the gavel-proxy-ssh.service command")
+			}
+			port, err := servicePort("gavel-proxy-ssh.service", value)
+			if err != nil {
+				return pre, err
+			}
+			pre.ProxyPort = port
+			pre.ProxyUsesSystemBinary = strings.Contains(value, "path="+systemBinary+" ")
 		}
 	}
 	port, err := SystemServicePort(out)
@@ -48,11 +61,11 @@ func ParsePreflight(out string) (Preflight, error) {
 	return pre, err
 }
 
-// preflight runs preflightScript when the install step is selected, and
+// preflight checks service ownership before changing a binary or listener and
 // decides whether it passes --dependencies. A dry run that cannot reach the
 // runner returns a zero Preflight: the probe step then plans its steps statically.
 func (p *Provisioner) preflight(ctx context.Context, bootstrap SSH, selected map[string]bool, dryRun, dependencies bool) (Preflight, bool, error) {
-	if !selected[StepInstall] && !selected[StepHostKey] {
+	if !selected[StepInstall] && !selected[StepHostKey] && !selected[StepBinary] {
 		return Preflight{}, false, nil
 	}
 	out, err := bootstrap.Exec(ctx, []string{"sh", "-c", preflightScript}, nil)

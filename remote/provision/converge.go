@@ -213,10 +213,11 @@ func (s *session) describeInstall(r service.InstallResult) string {
 	return prefix + file + ", " + run
 }
 
-// configStep saves the runner in ~/.gavel.yaml unless it already holds exactly that entry.
+// configStep saves the runner in the selected layer unless it already holds that entry.
 func (s *session) configStep(name string, runner *verify.RemoteRunner) step {
-	return step{name: StepConfig, title: "save runner " + name + " to ~/.gavel.yaml", run: func(_ context.Context, res *StepResult) error {
-		got, found, err := s.p.Store.HomeRunner(name)
+	store := s.p.Store
+	return step{name: StepConfig, title: "save runner " + name + " to " + store.Path(), run: func(_ context.Context, res *StepResult) error {
+		got, found, err := store.Read(name)
 		if err != nil {
 			return err
 		}
@@ -225,10 +226,10 @@ func (s *session) configStep(name string, runner *verify.RemoteRunner) step {
 			runner.Env, runner.Sync = got.Env, got.Sync
 		}
 		if found && reflect.DeepEqual(got, *runner) {
-			return res.unchanged("remote.runners." + name + " in ~/.gavel.yaml is up to date")
+			return res.unchanged("remote.runners." + name + " in " + store.Path() + " is up to date")
 		}
 		if !s.dryRun {
-			if err := s.p.Store.UpsertHomeRunner(name, *runner); err != nil {
+			if err := store.Upsert(name, *runner); err != nil {
 				return err
 			}
 		}

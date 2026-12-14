@@ -24,12 +24,12 @@ import (
 // Handshaker asks a runner for its version over the gavel ssh port; it is remote.Handshake outside tests.
 type Handshaker func(ctx context.Context, runner verify.RemoteRunner) (remote.RunnerInfo, error)
 
-// RunnerStore reads and edits the runners in ~/.gavel.yaml (verify.HomeRunner,
-// UpsertHomeRunner and RemoveHomeRunner).
+// RunnerStore reads and edits the runners in one configuration file.
 type RunnerStore interface {
-	HomeRunner(name string) (verify.RemoteRunner, bool, error)
-	UpsertHomeRunner(name string, runner verify.RemoteRunner) error
-	RemoveHomeRunner(name string) error
+	Path() string
+	Read(name string) (verify.RemoteRunner, bool, error)
+	Upsert(name string, runner verify.RemoteRunner) error
+	Remove(name string) error
 }
 
 // Provisioner holds the seams every operation goes through.

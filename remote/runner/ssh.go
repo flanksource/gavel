@@ -60,6 +60,9 @@ func (d *sshDriver) Start(context.Context, StartOptions) error { return d.isServ
 func (d *sshDriver) Stop(context.Context) error                { return d.isService() }
 
 func (d *sshDriver) isService() error {
+	if d.cfg.Proxy {
+		return fmt.Errorf("ssh runner %s is managed by gavel-proxy", d.name)
+	}
 	return fmt.Errorf("ssh runner %s is a service: use gavel remote update %s or gavel ssh install", d.name, d.name)
 }
 
@@ -82,12 +85,12 @@ func (d *sshDriver) handshake(ctx context.Context) (remote.RunnerInfo, error) {
 		return remote.RunnerInfo{}, fmt.Errorf("remote runner %s: %w", d.name, err)
 	}
 	if info.Protocol != job.ProtocolVersion {
-		return remote.RunnerInfo{}, fmt.Errorf("remote runner %s runs gavel %s (protocol %d), this is %s (protocol %d): run gavel remote update %s",
-			d.name, info.Version, info.Protocol, d.clientVersion, job.ProtocolVersion, d.name)
+		return remote.RunnerInfo{}, fmt.Errorf("remote runner %s runs gavel %s (protocol %d), this is %s (protocol %d): %s",
+			d.name, info.Version, info.Protocol, d.clientVersion, job.ProtocolVersion, d.cfg.UpdateHint(d.name))
 	}
 	if info.Version != d.clientVersion {
-		logger.Warnf("remote runner %s runs gavel %s, this is %s (both protocol %d); to match, run: gavel remote update %s",
-			d.name, info.Version, d.clientVersion, job.ProtocolVersion, d.name)
+		logger.Warnf("remote runner %s runs gavel %s, this is %s (both protocol %d), to match, %s",
+			d.name, info.Version, d.clientVersion, job.ProtocolVersion, d.cfg.UpdateHint(d.name))
 	}
 	return info, nil
 }
