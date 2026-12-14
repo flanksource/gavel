@@ -126,6 +126,9 @@ func (s *Server) startHostedProjectAction(w http.ResponseWriter, r *http.Request
 	case errors.Is(err, sandbox.ErrBudgetUsedUp):
 		writeJSONError(w, http.StatusTooManyRequests, err)
 		return
+	case errors.Is(err, sandbox.ErrPaymentPastDue):
+		writeJSONError(w, http.StatusPaymentRequired, err)
+		return
 	case errors.Is(err, sandbox.ErrStickySandboxNotFound):
 		writeJSONError(w, http.StatusNotFound, err)
 		return

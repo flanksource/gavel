@@ -311,6 +311,8 @@ func todoErrorStatus(fallback int, err error) int {
 		return http.StatusNotImplemented
 	case errors.Is(err, sandbox.ErrBudgetUsedUp):
 		return http.StatusTooManyRequests
+	case errors.Is(err, sandbox.ErrPaymentPastDue):
+		return http.StatusPaymentRequired
 	case errors.Is(err, native.ErrInvalidInput), errors.Is(err, native.ErrInvalidParent):
 		return http.StatusBadRequest
 	}
