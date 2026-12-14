@@ -193,13 +193,18 @@ func (s *Server) fetchPRDetail(ctx context.Context, repo string, number int, fet
 	emit("pr", prFrame(pr, detail.Comments))
 
 	// Scan all comments (including general issue comments, not just review
-	// threads) for gavel sticky comments — one per matrix shard.
+	// threads) for gavel sticky comments — one per matrix shard — and the head
+	// runs for artifacts uploaded without one.
 	artifacts := github.FindGavelArtifacts(slices.Concat(pr.Comments, pr.ReviewThreads))
 	runIDs := headRunIDs(pr)
+	var uploaded []github.GavelArtifact
 	gavelDone := make(chan struct{})
 	go func() {
 		defer close(gavelDone)
+		var listing sync.WaitGroup
+		listing.Go(func() { uploaded = listUploadedGavelArtifacts(opts, runIDs) })
 		detail.GavelResults = fetchGavelArtifacts(opts, artifacts)
+		listing.Wait()
 	}()
 
 	runs, err := fetchHeadRuns(opts, runIDs, github.RunLogOptions{Checks: pr.StatusCheckRollup, Revalidate: fetch.Revalidate})
@@ -213,6 +218,7 @@ func (s *Server) fetchPRDetail(ctx context.Context, repo string, number int, fet
 	emit.emitRuns(detail.Runs, detail.RunsError)
 
 	<-gavelDone
+	detail.GavelResults = append(detail.GavelResults, fetchGavelArtifacts(opts, unlinkedGavelArtifacts(artifacts, uploaded, runs))...)
 	for _, summary := range detail.GavelResults {
 		summary.Outdated = !slices.Contains(runIDs, summary.RunID)
 	}
