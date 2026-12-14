@@ -29,6 +29,8 @@ const (
 
 	// billingClerk bills hosted organizations through Clerk Billing.
 	billingClerk = "clerk"
+	// billingWebhookPath is where Clerk delivers Clerk Billing's events.
+	billingWebhookPath = "/api/billing/clerk/webhook"
 )
 
 // DashboardOptions configures `gavel serve`. Secrets are read from the environment
@@ -90,6 +92,9 @@ type DashboardOptions struct {
 	credentialProviderToken string
 	// missionControlToken is the Mission Control access token the platform dashboard reads with.
 	missionControlToken string
+	// clerkWebhookSecret is the signing secret of the Clerk webhook endpoint Clerk Billing's
+	// events arrive at (--billing clerk).
+	clerkWebhookSecret string
 }
 
 // withEnv fills settings left empty by flags from getenv, and reads the secrets.
@@ -112,6 +117,7 @@ func (o DashboardOptions) withEnv(getenv func(string) string) DashboardOptions {
 	o.secretKey = getenv("GAVEL_SECRET_KEY")
 	o.credentialProviderToken = getenv("GAVEL_CREDENTIAL_PROVIDER_TOKEN")
 	o.missionControlToken = getenv("GAVEL_MISSION_CONTROL_TOKEN")
+	o.clerkWebhookSecret = getenv("CLERK_WEBHOOK_SIGNING_SECRET")
 	return o
 }
 
@@ -333,6 +339,13 @@ func (o DashboardOptions) validateBilling(add func(format string, args ...any)) 
 		}
 		if o.BillingPlans == "" {
 			add("--billing clerk requires --billing-plans, the catalog of each Clerk Billing plan's minutes, storage and sticky sandboxes")
+		}
+		switch {
+		case o.clerkWebhookSecret == "":
+			add("--billing clerk requires the CLERK_WEBHOOK_SIGNING_SECRET environment variable, the signing secret of the Clerk webhook endpoint %s%s",
+				strings.TrimRight(o.PublicURL, "/"), billingWebhookPath)
+		case !strings.HasPrefix(o.clerkWebhookSecret, "whsec_"):
+			add("CLERK_WEBHOOK_SIGNING_SECRET must start with whsec_, as the Clerk dashboard shows the webhook endpoint's signing secret")
 		}
 	default:
 		add("--billing must be %q or empty, got %q", billingClerk, o.Billing)

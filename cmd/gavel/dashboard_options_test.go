@@ -226,12 +226,20 @@ func TestDashboardOptionsValidate(t *testing.T) {
 		}, []string{"--mission-control-* flags serve the platform dashboard and need --auth clerk"}},
 		{"billing on substrate", func(o *DashboardOptions) {
 			o.Sandbox, o.SubstrateTemplate, o.SubstrateGavelName, o.credentialProviderToken = "substrate", "gavel-runner", "beta", "provider-token"
-			o.Billing, o.BillingPlans = "clerk", "/etc/gavel/billing/plans.yaml"
+			o.Billing, o.BillingPlans, o.clerkWebhookSecret = "clerk", "/etc/gavel/billing/plans.yaml", "whsec_abc"
 		}, nil},
 		{"billing without its plan catalog", func(o *DashboardOptions) {
 			o.Sandbox, o.SubstrateTemplate, o.SubstrateGavelName, o.credentialProviderToken = "substrate", "gavel-runner", "beta", "provider-token"
-			o.Billing = "clerk"
+			o.Billing, o.clerkWebhookSecret = "clerk", "whsec_abc"
 		}, []string{"--billing clerk requires --billing-plans, the catalog of each Clerk Billing plan's minutes, storage and sticky sandboxes"}},
+		{"billing without its webhook's signing secret", func(o *DashboardOptions) {
+			o.Sandbox, o.SubstrateTemplate, o.SubstrateGavelName, o.credentialProviderToken = "substrate", "gavel-runner", "beta", "provider-token"
+			o.Billing, o.BillingPlans = "clerk", "plans.yaml"
+		}, []string{"--billing clerk requires the CLERK_WEBHOOK_SIGNING_SECRET environment variable, the signing secret of the Clerk webhook endpoint https://gavel.example.com/api/billing/clerk/webhook"}},
+		{"billing with a webhook secret that isn't one", func(o *DashboardOptions) {
+			o.Sandbox, o.SubstrateTemplate, o.SubstrateGavelName, o.credentialProviderToken = "substrate", "gavel-runner", "beta", "provider-token"
+			o.Billing, o.BillingPlans, o.clerkWebhookSecret = "clerk", "plans.yaml", "sk_test_abc"
+		}, []string{"CLERK_WEBHOOK_SIGNING_SECRET must start with whsec_"}},
 		{"billing without substrate", func(o *DashboardOptions) { o.Billing, o.BillingPlans = "clerk", "plans.yaml" }, []string{
 			"--billing clerk counts the minutes of substrate runs and needs --sandbox substrate",
 		}},
@@ -271,6 +279,7 @@ func TestDashboardOptionsFromEnv(t *testing.T) {
 		"GAVEL_GITHUB_APP_PRIVATE_KEY_FILE": "/keys/app.pem",
 		"GAVEL_MISSION_CONTROL_URL":         "https://mc.example.com/api",
 		"GAVEL_MISSION_CONTROL_TOKEN":       "mc-token",
+		"CLERK_WEBHOOK_SIGNING_SECRET":      "whsec_env",
 	}
 	got := DashboardOptions{ClerkIssuer: "https://flag-clerk.example.com"}.withEnv(func(key string) string { return env[key] })
 	assert.Equal(t, "https://flag-clerk.example.com", got.ClerkIssuer, "a flag wins over its env var")
@@ -278,6 +287,7 @@ func TestDashboardOptionsFromEnv(t *testing.T) {
 	assert.Equal(t, "env-client", got.ClerkClientID)
 	assert.Equal(t, "sk_env", got.clerkSecretKey)
 	assert.Equal(t, testSecretKey, got.secretKey)
+	assert.Equal(t, "whsec_env", got.clerkWebhookSecret)
 	assert.Equal(t, "/keys/app.pem", got.GitHubAppPrivateKey)
 	assert.Equal(t, "https://mc.example.com/api", got.MissionControlURL)
 	assert.Equal(t, "mc-token", got.missionControlToken, "the token comes from the environment only")
