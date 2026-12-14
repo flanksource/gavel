@@ -1,4 +1,4 @@
-//go:build darwin && cgo && gavel_menubar
+//go:build darwin && cgo
 
 package main
 

@@ -81,13 +81,16 @@ function NewFile({ folder: initialFolder, busy, alert, run, onCreate, onClose }:
     void request<Template[]>("/api/templates")
       .then((next) => {
         setTemplates(next);
-        if (next[0]) choose(next[0], undefined, "");
+        if (next[0]) {
+          setChosen(next[0]);
+          setName(next[0].name);
+        }
       })
       .catch((cause) => setLoadError(String(cause)));
   }, []);
-  const choose = (next: Template, previous = chosen, current = name) => {
+  const choose = (next: Template) => {
     setChosen(next);
-    setName(retargetName(current, previous, next));
+    setName(retargetName(name, chosen, next));
   };
   const valid = chosen && name.trim() !== "" && name.toLowerCase().endsWith(chosen.suffix);
   return (
