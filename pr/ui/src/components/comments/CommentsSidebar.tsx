@@ -106,6 +106,8 @@ export function CommentsSidebar({ query, projects, projectsLoaded, projectError,
 
   const matched = filterInbox(items, filters);
   const groups = groupInbox(filters.review ? matched.filter(item => item.thread.phase === 'awaiting_outcome') : matched);
+  const filtered = filters.q.trim() !== '' || filters.unread || filters.review ||
+    [filters.project, filters.status, filters.phase, filters.author, filters.kind].some(facet => Object.keys(facet).length > 0);
   const reviewCount = filterInbox(items, { ...filters, review: true }).filter(item => item.thread.phase === 'awaiting_outcome').length;
   const unresolved = items.filter(item => statuses.get(item.thread.status)?.unresolved).length;
   const unreadTargets = new Set(items.filter(item => item.thread.unread).map(targetKey));
@@ -121,7 +123,7 @@ export function CommentsSidebar({ query, projects, projectsLoaded, projectError,
         <h1 className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm font-semibold">
           Comments <span className="text-xs font-normal text-muted-foreground">{listings.length > 0 && `${unresolved} unresolved`}</span>
         </h1>
-        <CopyComments items={groups.flatMap(group => group.items)} listings={listings} filters={filters} />
+        {groups.length > 0 && <CopyComments items={groups.flatMap(group => group.items)} listings={listings} filters={filters} />}
       </header>
       <FilterBar className="shrink-0 border-b border-border px-3"
         search={{ value: filters.q, onChange: q => set({ q }), placeholder: 'Comment text or path…', ariaLabel: 'Search comments' }}
@@ -158,8 +160,8 @@ export function CommentsSidebar({ query, projects, projectsLoaded, projectError,
         ) : (!error || listings.length > 0) && (
           <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
             <UiChatDots className="size-6 text-muted-foreground" />
-            <p className="text-sm font-medium">{items.length ? 'No threads match these filters' : 'No comment threads yet'}</p>
-            {items.length > 0 && <Button size="sm" variant="outline" onClick={() => onFiltersChange(EMPTY_INBOX_FILTERS)}>Clear filters</Button>}
+            <p className="text-sm font-medium">{filtered ? 'No threads match these filters' : 'No comment threads yet'}</p>
+            {filtered && <Button size="sm" variant="outline" onClick={() => onFiltersChange(EMPTY_INBOX_FILTERS)}>Clear filters</Button>}
           </div>
         ))}
       </div>

@@ -7,7 +7,8 @@ import { Button, Select } from '@flanksource/clicky-ui/components';
 import { UiFolderGit } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
 import type { Project } from '../types';
-import { kindLabels, runStatus, useSandboxRuns } from './RunsView';
+import { RunRow, useSandboxRuns } from './RunsView';
+import { EmptyPane } from './DashboardLayout';
 import { CIRunView, CIRunsList } from './HostedCIRuns';
 import { sandboxSummary, useStickySandboxes } from './StickySandboxes';
 
@@ -52,14 +53,7 @@ export function HostedProjectsSidebar({ projects, selectedName, onSelect }: {
 
 export function HostedProjectPane({ project, onSelectRun }: { project: Project | undefined; onSelectRun: (id: string) => void }) {
   if (!project) {
-    return (
-      <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-        <div className="text-center">
-          <UiFolderGit className="mb-2 text-4xl" />
-          <p>Select a repository to run its tests or linters</p>
-        </div>
-      </div>
-    );
+    return <EmptyPane icon={UiFolderGit}>Select a repository to run its tests or linters</EmptyPane>;
   }
   return <ProjectPane key={project.name} project={project} onSelectRun={onSelectRun} />;
 }
@@ -149,10 +143,7 @@ function ProjectActions({ project, onSelectRun, onSelectCIRun }: {
         <ul aria-label="Recent runs" className="flex flex-col">
           {recent.map(run => (
             <li key={run.id}>
-              <button type="button" onClick={() => onSelectRun(run.id)} className="w-full rounded px-2 py-1 text-left text-xs hover:bg-muted">
-                {kindLabels[run.kind] ?? run.kind} · {run.ref?.replace(/^refs\/heads\//, '')} · {runStatus(run)}
-                <span className="ml-2 text-muted-foreground">{run.user} · {new Date(run.startedAt ?? run.createdAt).toLocaleString()}</span>
-              </button>
+              <RunRow run={run} inProject onClick={() => onSelectRun(run.id)} />
             </li>
           ))}
         </ul>

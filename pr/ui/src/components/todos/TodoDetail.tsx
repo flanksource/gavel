@@ -6,6 +6,7 @@ import { TodoChildren, TodoRouteLink } from './TodoChildren';
 import type { TodoFamilyStatus } from './todoFamily';
 import type { Project, TodoItem } from '../../types';
 import { Spinner } from '../../icons/Spinner';
+import { EmptyPane } from '../DashboardLayout';
 import { TodoTimeline } from './TodoTimeline';
 import { TodoRunBranch } from './TodoRunBranch';
 import { TodoRunLandActions } from './TodoRunLandActions';
@@ -119,10 +120,7 @@ export function TodoDetail(props: TodoDetailProps) {
               <p>{loadError}</p>
             </div>
           ) : (
-            <div className="text-center">
-              <UiCheck className="mb-2 text-4xl" />
-              <p>Select a todo</p>
-            </div>
+            <EmptyPane icon={UiCheck}>Select a todo</EmptyPane>
           )}
         </div>
       </div>

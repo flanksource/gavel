@@ -11,6 +11,7 @@ import { Spinner } from '../../icons/Spinner';
 import { ISSUE_ICONS, StatusAsk, StatusClosed, StatusFailed, StatusInProgress, StatusOpen, StatusResolved, StatusReview, StatusTriage, StatusUnverified, StatusWontFix } from '../../icons/issues';
 import { DENSITY_OPTIONS } from './todoDensity';
 import { LAYOUT_OPTIONS } from './todoLayout';
+import type { WorkspaceTodos } from './useWorkspaceTodos';
 import { TodoPhaseStrip } from './TodoPhaseCell';
 import { isStatusFocused, isStatusShown } from './todoFilter';
 import { formatCost, formatDuration } from './TodoSessionTimer';
@@ -694,6 +695,16 @@ function TodoRowImpl({ todo, active, onSelect, density = 'comfortable', selectab
 // object above are reference-stable.
 export const TodoRow = memo(TodoRowImpl);
 
+// Keep layout available even when there are no rows in the current view.
+export function TodoDisplayControls({ todos }: { todos: WorkspaceTodos }) {
+  return (
+    <>
+      <TodoLayoutPicker layout={todos.layout} onChange={todos.setLayout} />
+      {todos.aggregate.total > 0 && <TodoDensityPicker density={todos.density} onChange={todos.setDensity} />}
+    </>
+  );
+}
+
 // TodoDensityPicker is the segmented toggle that switches the todo lists between
 // comfortable (two-line) and compact (single-line) rows. It lives in the Todos
 // toolbar and drives the shared density preference.
@@ -729,9 +740,7 @@ export function TodoDensityPicker({ density, onChange }: {
 }
 
 // TodoLayoutPicker is the segmented toggle that switches the Todos tab between
-// the split (master-detail) layout and the full-width table. Same shape and
-// same home as TodoDensityPicker — both are display preferences rather than
-// list filters, so they sit together in the navbar rather than in the toolbar.
+// the split (master-detail) layout and the full-width table.
 export function TodoLayoutPicker({ layout, onChange }: {
   layout: TodoLayout;
   onChange: (layout: TodoLayout) => void;

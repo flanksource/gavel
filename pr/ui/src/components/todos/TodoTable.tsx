@@ -16,6 +16,7 @@ import {
   TodoChildCountBadge,
   TodoCountsBar,
   TodoDiffBadge,
+  TodoDisplayControls,
   TodoPlanIndicator,
   TodoVerificationIndicator,
   countsFromItems,
@@ -381,6 +382,7 @@ export function TodoTable({ todos, projectsLoaded, rows, columns, query, onQuery
           overflowMode: 'wrap',
           trailing: (
             <>
+              <TodoDisplayControls todos={todos} />
               {timeRange && (
                 <Button
                   type="button"
@@ -415,7 +417,7 @@ export function TodoTable({ todos, projectsLoaded, rows, columns, query, onQuery
         sort={{ key: sortBy.column, dir: sortBy.dir }}
         onSortChange={next => setSortBy(next ? { column: next.key as TodoSortColumn, dir: next.dir } : defaultTodoSort())}
         manualSort
-        // Density is the navbar picker's preference. Deliberately not persisted
+        // Density is the toolbar picker's preference. Deliberately not persisted
         // here: DataTable would write its own key and the two would drift.
         density={density}
         showDensityControl={false}
