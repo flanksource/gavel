@@ -23,9 +23,10 @@ clerk:
   secretKey: ""
 
 secret:
-  # Create the Secret holding CLERK_SECRET_KEY and GAVEL_SECRET_KEY. GAVEL_SECRET_KEY signs run
-  # tokens and GitHub install state; it is generated once and kept across upgrades. Set false to
-  # bring a Secret with both keys under the name below.
+  # Create the Secret holding CLERK_SECRET_KEY and GAVEL_SECRET_KEY, and with billing.enabled
+  # CLERK_WEBHOOK_SIGNING_SECRET. GAVEL_SECRET_KEY signs run tokens and GitHub install state; it is
+  # generated once and kept across upgrades. Set false to bring a Secret with these keys under the
+  # name below.
   create: true
   # Defaults to the release's full name.
   name: ""
@@ -86,6 +87,9 @@ missionControl:
 # organization admins can't change while billing is on.
 billing:
   enabled: false
+  # Signing secret (whsec_...) of the Clerk webhook endpoint <publicURL>/api/billing/clerk/webhook,
+  # subscribed to the subscription events; written into the Secret below when it is created.
+  webhookSigningSecret: ""
   # The plan of an organization with no subscription: Clerk's free plan.
   default: free
   # Each plan's slug in Clerk Billing and name; the compute minutes it includes each billing period,

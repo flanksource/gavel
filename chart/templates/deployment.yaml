@@ -182,6 +182,13 @@ spec:
                 secretKeyRef:
                   name: {{ include "gavel.secretName" . }}
                   key: GAVEL_SECRET_KEY
+            {{- if .Values.billing.enabled }}
+            - name: CLERK_WEBHOOK_SIGNING_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "gavel.secretName" . }}
+                  key: CLERK_WEBHOOK_SIGNING_SECRET
+            {{- end }}
             {{- if .Values.missionControl.url }}
             - name: GAVEL_MISSION_CONTROL_TOKEN
               valueFrom:
