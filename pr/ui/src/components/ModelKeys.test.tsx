@@ -164,7 +164,7 @@ it('adds a named key of the chosen kind, checking its prefix as it is typed', as
   expect(key.type).toBe('password');
   fireEvent.click(dialog.getByRole('button', { name: 'Show the key' }));
   expect(key.type).toBe('text');
-  fireEvent.change(key, { target: { value: 'sk-ant-oat01-wrong' } });
+  fireEvent.change(key, { target: { value: 'sk-ant-xyz01-wrong' } });
   expect(dialog.getByText('An Anthropic API key starts with sk-ant-api.')).toBeTruthy();
   expect(save.disabled).toBe(true);
   fireEvent.change(key, { target: { value: 'sk-ant-api03-new-key-ABCD' } });

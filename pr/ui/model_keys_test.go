@@ -63,6 +63,7 @@ func TestModelKeyRoutes(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, body)
 	assert.JSONEq(t, `{"kinds":[
 		{"name":"anthropic-api-key","provider":"anthropic","label":"Anthropic API key","keyPrefix":"sk-ant-api","host":"api.anthropic.com","header":"x-api-key","env":"ANTHROPIC_API_KEY","check":true},
+		{"name":"anthropic-personal-key","provider":"anthropic","label":"Anthropic personal key","keyPrefix":"sk-ant-usr","host":"api.anthropic.com","header":"x-api-key","env":"ANTHROPIC_API_KEY","check":true},
 		{"name":"claude-code-oauth-token","provider":"anthropic","label":"Claude Code OAuth token","keyPrefix":"sk-ant-oat","host":"api.anthropic.com","header":"Authorization","prefix":"Bearer ","env":"CLAUDE_CODE_OAUTH_TOKEN","check":false}],
 		"keys":[],"canEdit":false}`, body)
 	status, body = call(admin, "org:admin", http.MethodGet, "/api/model-keys", "")
