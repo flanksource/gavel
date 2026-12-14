@@ -77,7 +77,7 @@ func runTodosLand(opts TodosLandOptions) error {
 	landing, err := land.Land(ctx, backed, todo, landOpts)
 	var conflict *prcreate.ConflictError
 	if errors.As(err, &conflict) {
-		printConflictHint(conflict.Worktree, conflict.Branch)
+		printConflictHint(conflict)
 	}
 	if landing != nil {
 		fmt.Println(landingText(todo.DisplayID(), landing).ANSI())

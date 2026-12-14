@@ -78,6 +78,6 @@ var _ = Describe("A GitLab repository's PR client", func() {
 		GinkgoT().Setenv("GITLAB_TOKEN", "glpat-env")
 		owner(nil)
 		err := PreflightCreate(ctx, Options{WorkDir: checkout("git@gitlab.com:acme/api.git"), Repo: "https://gitlab.com/acme/web"})
-		Expect(err).To(MatchError("GitLab PR repository does not match origin; pushes target origin"))
+		Expect(err).To(MatchError("GitLab PR repository does not match remote \"origin\"; pushes target it"))
 	})
 })
