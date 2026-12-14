@@ -174,6 +174,50 @@ func (s *Server) handlePRApprove(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, `{"status":"ok"}`)
 }
 
+// prRerunFailedRequest names the PR whose detail to refresh and the workflow
+// runs whose failed jobs GitHub should re-run.
+type prRerunFailedRequest struct {
+	Repo   string  `json:"repo"`
+	Number int     `json:"number"`
+	RunIDs []int64 `json:"runIds"`
+}
+
+// handlePRRerunFailed re-runs the failed jobs of each listed workflow run. Every
+// run is attempted; the response fails if any re-run was refused, naming each
+// refusal, and the PR detail is refreshed whenever at least one was queued.
+func (s *Server) handlePRRerunFailed(w http.ResponseWriter, r *http.Request) {
+	var body prRerunFailedRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, fmt.Errorf("invalid json: %w", err))
+		return
+	}
+	if body.Repo == "" || body.Number <= 0 || len(body.RunIDs) == 0 {
+		writeJSONError(w, http.StatusBadRequest, fmt.Errorf("repo, number and runIds are required"))
+		return
+	}
+	opts, err := s.prDetailOptions(r.Context(), body.Repo)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, fmt.Errorf("pull request repository not found"))
+		return
+	}
+	var failures []error
+	for _, runID := range body.RunIDs {
+		if err := github.RerunFailedJobs(r.Context(), opts, body.Repo, runID); err != nil {
+			logger.Warnf("re-run failed jobs for %s#%d: %v", body.Repo, body.Number, err)
+			failures = append(failures, err)
+		}
+	}
+	if len(failures) < len(body.RunIDs) {
+		s.afterPRAction(r.Context(), body.Repo, body.Number)
+	}
+	if len(failures) > 0 {
+		writeJSONError(w, http.StatusBadGateway, errors.Join(failures...))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprint(w, `{"status":"ok"}`)
+}
+
 // prRebaseRequest is what the AI rebase (prompts/library/pr-rebase.prompt)
 // needs to rebase a PR the update-branch refused: the local checkout it works
 // in, the remote it force-pushes to, and the exact head and base commits —

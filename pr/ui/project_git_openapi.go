@@ -45,7 +45,11 @@ func projectGitOpenAPIPaths() map[string]any {
 			"get": projectLifecycleOp("projects_git", "Get a project's worktrees and unmerged branches", "200", "ProjectGit"),
 		},
 		"/api/projects/{name}/commits": map[string]any{
-			"get": projectLifecycleOp("projects_commits", "List the newest commits of a checkout's HEAD", "200", "ProjectCommits", map[string]any{"parameters": append(nameParam()["parameters"].([]any), worktreeParam(), map[string]any{
+			"get": projectLifecycleOp("projects_commits", "List checkout history or a local branch's commits ahead of base", "200", "ProjectCommits", map[string]any{"parameters": append(nameParam()["parameters"].([]any), worktreeParam(), map[string]any{
+				"name": "branch", "in": "query", "required": false,
+				"description": "Local branch to compare to the project base. Mutually exclusive with worktree.",
+				"schema":      map[string]any{"type": "string"},
+			}, map[string]any{
 				"name": "limit", "in": "query", "required": false,
 				"description": "How many commits to list, newest first; 1 to 500, default 50",
 				"schema":      map[string]any{"type": "integer", "minimum": 1, "maximum": maxProjectCommitLimit},

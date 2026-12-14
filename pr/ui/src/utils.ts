@@ -397,11 +397,15 @@ export function filterPRs(
   );
 }
 
+export function isWorkflowFailure(conclusion: string): boolean {
+  return ['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE'].includes(conclusion.toUpperCase());
+}
+
 export function statusIcon(status: string, conclusion: string): string {
   if (status === 'completed' || status === 'COMPLETED') {
+    if (isWorkflowFailure(conclusion)) return '✗';
     switch (conclusion.toUpperCase()) {
       case 'SUCCESS': case 'NEUTRAL': case 'SKIPPED': return '✓';
-      case 'FAILURE': case 'TIMED_OUT': case 'STARTUP_FAILURE': return '✗';
       case 'CANCELLED': return '⊘';
       default: return '?';
     }
@@ -412,9 +416,9 @@ export function statusIcon(status: string, conclusion: string): string {
 
 export function statusColor(status: string, conclusion: string): string {
   if (status === 'completed' || status === 'COMPLETED') {
+    if (isWorkflowFailure(conclusion)) return 'text-red-600';
     switch (conclusion.toUpperCase()) {
       case 'SUCCESS': case 'NEUTRAL': case 'SKIPPED': return 'text-green-600';
-      case 'FAILURE': case 'TIMED_OUT': case 'STARTUP_FAILURE': return 'text-red-600';
       case 'CANCELLED': return 'text-gray-500';
       default: return 'text-gray-500';
     }

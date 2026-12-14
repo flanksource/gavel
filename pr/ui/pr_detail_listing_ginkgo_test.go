@@ -22,6 +22,29 @@ import (
 )
 
 var _ = Describe("PR detail refresh policy", func() {
+	It("keeps only results from earlier runs outdated after a cached PR refresh", func() {
+		const headRun = "https://github.com/acme/app/actions/runs/123"
+		pr := &model.PRInfo{StatusCheckRollup: model.StatusChecks{{Status: "COMPLETED", DetailsURL: headRun + "/job/7"}}}
+		row := PRDetailRow{Detail: prDetail{
+			PR:   pr,
+			Runs: map[int64]*model.WorkflowRun{123: {Status: "completed"}},
+			GavelResults: []*GavelResultsSummary{
+				{StickyID: "gavel-lint", RunID: 123, ArtifactURL: headRun + "/artifacts/1"},
+				{StickyID: "gavel-test", RunID: 123, ArtifactURL: headRun + "/artifacts/2", Outdated: true},
+				{StickyID: "gavel-e2e", RunID: 122, ArtifactURL: "https://github.com/acme/app/actions/runs/122/artifacts/3"},
+			},
+		}}
+		data, err := json.Marshal(row)
+		Expect(err).NotTo(HaveOccurred())
+		var cached PRDetailRow
+		Expect(json.Unmarshal(data, &cached)).To(Succeed())
+
+		refreshed := refreshPRRuns(github.Options{}, cached.Detail, pr)
+		Expect(refreshed.GavelResults).To(HaveExactElements(
+			HaveField("Outdated", false), HaveField("Outdated", false), HaveField("Outdated", true),
+		))
+	})
+
 	It("loads a historical detail on collection lookup and revalidates it on manual refresh", func(ctx SpecContext) {
 		GinkgoT().Setenv("GAVEL_DB", "off")
 		gh := &detailGitHub{title: "Historical title", updatedAt: time.Now().Add(-2 * PRWatchWindow)}

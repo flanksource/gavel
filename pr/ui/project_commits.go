@@ -76,10 +76,8 @@ func parseDecorations(line string) []projectCommitRef {
 	return refs
 }
 
-// commitDecorations maps each of the newest limit commits of HEAD to the refs
-// git log decorates it with.
-func commitDecorations(dir string, limit int) (map[string][]projectCommitRef, error) {
-	cmd := exec.Command("git", "log", "--decorate=full", "--format=%H%x1f%D", fmt.Sprintf("--max-count=%d", limit), "--end-of-options", "HEAD", "--")
+func commitDecorations(dir string, opts gavelgit.CommitRangeOptions) (map[string][]projectCommitRef, error) {
+	cmd := exec.Command("git", "log", "--decorate=full", "--format=%H%x1f%D", fmt.Sprintf("--max-count=%d", opts.Max), "--end-of-options", opts.Spec, "--")
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {
@@ -124,29 +122,45 @@ func projectCommitLimit(raw string) (int, error) {
 	return limit, nil
 }
 
-// handleProjectCommits lists the newest commits of HEAD in the main checkout,
-// or in the linked worktree ?worktree= names, newest first.
-func (s *Server) handleProjectCommits(w http.ResponseWriter, r *http.Request) {
+func (s *Server) projectCommitSource(w http.ResponseWriter, r *http.Request) (string, string, bool) {
+	query := r.URL.Query()
+	if query.Has("branch") {
+		if query.Has("worktree") {
+			respondError(w, http.StatusBadRequest, "choose either branch or worktree")
+			return "", "", false
+		}
+		ref, ok := resolveProjectBranch(w, r, query.Get("branch"))
+		if !ok {
+			return "", "", false
+		}
+		return ref.dir, "refs/heads/" + ref.base + ".." + ref.head, true
+	}
 	project, err := getProject(r.Context(), r.PathValue("name"))
 	if err != nil {
 		respondError(w, statusForProjectErr(err), err.Error())
-		return
+		return "", "", false
 	}
+	dir, ok := s.requestWorkDir(w, r, project)
+	return dir, "HEAD", ok
+}
+
+func (s *Server) handleProjectCommits(w http.ResponseWriter, r *http.Request) {
 	limit, err := projectCommitLimit(r.URL.Query().Get("limit"))
 	if err != nil {
 		respondError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	workDir, ok := s.requestWorkDir(w, r, project)
+	workDir, spec, ok := s.projectCommitSource(w, r)
 	if !ok {
 		return
 	}
-	commits, err := gavelgit.CommitsInRange(workDir, gavelgit.CommitRangeOptions{Spec: "HEAD", Max: limit})
+	opts := gavelgit.CommitRangeOptions{Spec: spec, Max: limit}
+	commits, err := gavelgit.CommitsInRange(workDir, opts)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	refs, err := commitDecorations(workDir, limit)
+	refs, err := commitDecorations(workDir, opts)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return

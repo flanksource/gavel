@@ -9,6 +9,16 @@ import (
 )
 
 var _ = Describe("project commits", func() {
+	It("lists only a selected branch's commits even without a worktree", func() {
+		f := newProjectGitFixture()
+		recorder := serveProjectGit(&Server{}, http.MethodGet, "/api/projects/acme/commits?branch=solo", nil)
+		Expect(recorder.Code).To(Equal(http.StatusOK), recorder.Body.String())
+		commits := decodeProjectGit[[]projectCommit](recorder)
+		Expect(commits).To(HaveLen(1))
+		Expect(commits[0].Hash).To(Equal(f.soloHead))
+		Expect(commits[0].Refs).To(ContainElement(projectCommitRef{Name: "solo", Kind: refKindBranch}))
+	})
+
 	DescribeTable("commitHeader rejoins the parsed conventional header",
 		func(commit models.Commit, want string) {
 			Expect(commitHeader(commit)).To(Equal(want))

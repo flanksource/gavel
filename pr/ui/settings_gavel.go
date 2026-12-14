@@ -135,6 +135,10 @@ func (s *Server) handleSettingsGavel(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusBadRequest, "invalid config: "+err.Error())
 			return
 		}
+		if err := validateRouting(path, cfg.Remote); err != nil {
+			respondError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		for _, kind := range []string{"todos", "pr"} {
 			config, err := workflows.Config(cfg, kind)
 			if err == nil {

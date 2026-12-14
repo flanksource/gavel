@@ -3,6 +3,7 @@ package ui
 import (
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"slices"
 	"strconv"
@@ -25,9 +26,8 @@ func todoFiltersFromRequest(r *http.Request) (todos.DiscoveryFilters, error) {
 	return todos.DiscoveryFilters{IncludeStatuses: []types.Status{status}}, nil
 }
 
-func (s *Server) parseTodoNewPayload(r *http.Request) (todoNewPayload, []todoAttachmentSummary, error) {
+func (s *Server) parseTodoNewPayload(r *http.Request) (todoNewPayload, *multipart.Form, error) {
 	var payload todoNewPayload
-	var attachments []todoAttachmentSummary
 	contentType := strings.ToLower(r.Header.Get("Content-Type"))
 
 	switch {
@@ -39,11 +39,6 @@ func (s *Server) parseTodoNewPayload(r *http.Request) (todoNewPayload, []todoAtt
 			if err := applyTodoNewValues(&payload, r.MultipartForm.Value, true); err != nil {
 				return payload, nil, err
 			}
-			stored, err := s.persistMultipartAttachments(r.Context(), r.MultipartForm)
-			if err != nil {
-				return payload, nil, err
-			}
-			attachments = stored
 		}
 	case strings.HasPrefix(contentType, "application/x-www-form-urlencoded"):
 		if err := r.ParseForm(); err != nil {
@@ -67,7 +62,7 @@ func (s *Server) parseTodoNewPayload(r *http.Request) (todoNewPayload, []todoAtt
 	if err := applyTodoNewValues(&payload, r.URL.Query(), false); err != nil {
 		return payload, nil, err
 	}
-	return payload, attachments, nil
+	return payload, r.MultipartForm, nil
 }
 
 func (s *Server) parseTodoUpdatePayload(r *http.Request) (todoUpdatePayload, []todoAttachmentSummary, error) {

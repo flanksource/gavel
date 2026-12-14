@@ -12,6 +12,7 @@ import (
 	"time"
 
 	captaindb "github.com/flanksource/captain/pkg/database"
+	"github.com/flanksource/gavel/projects"
 	"github.com/google/uuid"
 )
 
@@ -211,6 +212,7 @@ func (s *Server) startWorkspaceChanges(ctx context.Context) error {
 				}
 				var err error
 				if change.Catalog || change.Resync || d.snapshotCopy().Error != "" {
+					projects.InvalidateShared()
 					err = s.reloadWorkspaceData(ctx)
 				}
 				var ids []uuid.UUID

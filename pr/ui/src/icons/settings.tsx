@@ -5,7 +5,7 @@
 import { Icon } from '@iconify/react/offline';
 import type { IconifyIcon } from '@iconify/react/offline';
 import type { ComponentType } from 'react';
-import { UiSparkles } from '@flanksource/clicky-ui/icons';
+import { UiServer, UiSparkles } from '@flanksource/clicky-ui/icons';
 import gitCommitThin from '@iconify-icons/ph/git-commit-thin';
 import gitPullRequestThin from '@iconify-icons/ph/git-pull-request-thin';
 import warningThin from '@iconify-icons/ph/warning-thin';
@@ -35,6 +35,7 @@ export const sectionIcon: Record<string, SettingsIcon> = {
   ai: UiSparkles,
   status: ph(chartLineThin),
   test: ph(treeStructureThin),
+  remote: UiServer,
   commit: ph(gitCommitThin),
   pr: ph(gitPullRequestThin),
   lint: ph(warningThin),

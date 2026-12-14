@@ -56,6 +56,14 @@ func (s *Server) handleProjectDiff(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if r.URL.Query().Has("image") {
+		if len(files) != 1 || files[0].Path != target {
+			respondError(w, http.StatusBadRequest, "image preview requires a single changed file")
+			return
+		}
+		serveDiffImage(w, r, workDir, target)
+		return
+	}
 	working, err := projectWorkingTreeDiff(r.Context(), workDir, files)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())

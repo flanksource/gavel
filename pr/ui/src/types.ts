@@ -205,6 +205,8 @@ export interface PRInfo {
   provider?: string;
   headRefOid?: string;
   mergeStateStatus?: string;
+  autoMerge?: { mergeMethod: string; enabledAt: string };
+  branchProtection?: { requiredStatusCheckContexts: string[] | null };
   mergeReadiness?: { state: string; reasons?: string[] };
   reviewThreads?: PRComment[];
   number: number;

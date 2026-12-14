@@ -86,7 +86,7 @@ var _ = Describe("GET /api/sessions", func() {
 		changed := serveProjectGit(tracked.server, http.MethodGet, "/api/sessions", nil)
 		Expect(decodeProjectGit[sessionsResponse](changed).Sessions).To(HaveLen(2))
 		Expect(loads).To(Equal(1), "activity changes must reuse project sources")
-		tracked.server.NotifyGitChange()
+		Expect(tracked.server.NotifyGitChange(uuid.Nil)).To(Succeed())
 		refresh := serveProjectGit(tracked.server, http.MethodGet, "/api/sessions", nil)
 		Expect(refresh.Code).To(Equal(http.StatusOK))
 		Expect(loads).To(Equal(2))

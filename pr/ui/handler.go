@@ -61,18 +61,17 @@ type Server struct {
 	ctx     gavelctx.Context
 	ctxOnce sync.Once
 
-	mu          sync.RWMutex
-	prs         github.PRSearchResults
-	fetchedAt   time.Time
-	interval    time.Duration
-	err         error
-	paused      bool
-	rateLimit   *github.RateLimit
-	updated     sse.Notifier
-	refreshCh   chan struct{}
-	subscribers []chan github.PRSearchResults
-	ghOpts      github.Options
-	config      SearchConfig
+	mu        sync.RWMutex
+	prs       github.PRSearchResults
+	fetchedAt time.Time
+	interval  time.Duration
+	err       error
+	paused    bool
+	rateLimit *github.RateLimit
+	updated   sse.Notifier
+	refreshCh chan struct{}
+	ghOpts    github.Options
+	config    SearchConfig
 
 	detailCache  *DetailCache
 	detailSyncer *DetailSyncer
@@ -506,23 +505,8 @@ func (s *Server) publishResults(prs github.PRSearchResults) {
 			s.knownBots[q] = struct{}{}
 		}
 	}
-	subs := s.subscribers
 	s.mu.Unlock()
 	s.notify()
-	for _, ch := range subs {
-		select {
-		case ch <- prs:
-		default:
-		}
-	}
-}
-
-func (s *Server) Subscribe() chan github.PRSearchResults {
-	ch := make(chan github.PRSearchResults, 1)
-	s.mu.Lock()
-	s.subscribers = append(s.subscribers, ch)
-	s.mu.Unlock()
-	return ch
 }
 
 func (s *Server) SetError(err error) {
@@ -599,6 +583,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/prs/merge", s.handlePRMerge)
 	mux.HandleFunc("POST /api/prs/approve", s.handlePRApprove)
 	mux.HandleFunc("POST /api/prs/update-branch", s.handlePRUpdateBranch)
+	mux.HandleFunc("POST /api/prs/rerun-failed", s.handlePRRerunFailed)
 	mux.HandleFunc("/api/prs/job-logs", s.handleJobLogs)
 	mux.HandleFunc("/api/config", s.handleConfig)
 	mux.HandleFunc("/api/repos", s.handleRepos)
@@ -701,6 +686,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/brand/icon-192.png", func(w http.ResponseWriter, r *http.Request) { servePNG(w, icon192PNG) })
 	mux.HandleFunc("/brand/icon-512.png", func(w http.ResponseWriter, r *http.Request) { servePNG(w, icon512PNG) })
 	mux.HandleFunc("/api/prs/seen", s.handleSeen)
+	if !s.hosted {
+		registerProviderSettings(mux)
+		registerRoutingSettings(mux)
+	}
 	mux.HandleFunc("/api/settings/schema", s.handleSettingsSchema)
 	mux.HandleFunc("/api/settings/prompts", s.handleSettingsPrompts)
 	mux.HandleFunc("GET /api/settings/prompts/catalog", s.handleSettingsPromptCatalog)
@@ -1065,15 +1054,6 @@ func (s *Server) UnreadMap(prs github.PRSearchResults) map[string]bool {
 		}
 	}
 	return out
-}
-
-// UnreadCount returns the number of PRs in the current server state that
-// are unread. Used by the menubar title.
-func (s *Server) UnreadCount() int {
-	s.mu.RLock()
-	prs := s.prs
-	s.mu.RUnlock()
-	return len(s.UnreadMap(prs))
 }
 
 // MarkSeen delegates to the shared cache store and triggers a snapshot

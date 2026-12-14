@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/flanksource/gavel/projects"
+	"github.com/google/uuid"
 
 	gavelctx "github.com/flanksource/gavel/context"
 	. "github.com/onsi/ginkgo/v2"
@@ -24,6 +26,34 @@ var _ = Describe("git change push", func() {
 	BeforeEach(func() {
 		f = newProjectGitFixture()
 		tracked = newTrackedGitServer()
+	})
+
+	It("reuses a repository snapshot across batch reads until its change arrives", func(ctx SpecContext) {
+		id, err := tracked.tracker.Track(ctx, f.repo)
+		Expect(err).NotTo(HaveOccurred())
+		summary := func() string {
+			GinkgoHelper()
+			rec := serveProjectGit(tracked.server, http.MethodGet, "/api/projects/git-summary", nil)
+			Expect(rec.Code).To(Equal(http.StatusOK))
+			rows := decodeProjectGit[[]struct{ Error string }](rec)
+			Expect(rows).To(HaveLen(1))
+			return rows[0].Error
+		}
+		Expect(summary()).To(BeEmpty())
+		failure := errors.New("ref scan failed")
+		Expect(tracked.tracker.Store().RecordError(ctx, id, failure)).To(Succeed())
+		detail, err := tracked.tracker.State(ctx, f.repo)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(detail.Error).To(Equal(failure.Error()), "detail reads must see the latest scan")
+
+		Expect(summary()).To(BeEmpty(), "a warm batch should reuse the earlier snapshot")
+		Expect(tracked.server.NotifyGitChange(uuid.New())).To(Succeed())
+		Expect(summary()).To(BeEmpty(), "another repository must not evict this one")
+		Expect(tracked.server.NotifyGitChange(id)).To(Succeed())
+		Expect(summary()).To(Equal(failure.Error()))
+		Expect(tracked.tracker.Store().RecordError(ctx, id, errors.New("new failure"))).To(Succeed())
+		Expect(tracked.server.NotifyGitChange(uuid.Nil)).To(Succeed())
+		Expect(summary()).To(Equal("new failure"), "reconnecting must flush missed changes")
 	})
 
 	Describe("GET /api/git/stream", func() {

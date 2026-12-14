@@ -39,7 +39,7 @@ var hostedPassThrough = []string{
 
 	"/api/prs", "/api/prs/stream", "/api/prs/refresh", "/api/prs/bots", "/api/prs/closed",
 	"/api/prs/pause", "/api/prs/detail", "POST /api/prs/detail/touch", "GET /api/prs/commits/diff", "GET /api/prs/files/diff",
-	"POST /api/prs/merge", "POST /api/prs/approve", "POST /api/prs/update-branch",
+	"POST /api/prs/merge", "POST /api/prs/approve", "POST /api/prs/update-branch", "POST /api/prs/rerun-failed",
 	"/api/prs/job-logs", "/api/prs/seen",
 	"/api/config", "/api/repos", "/api/repos/favicon", "/api/orgs",
 

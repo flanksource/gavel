@@ -129,6 +129,22 @@ var _ = Describe("project working-tree diff", func() {
 		Expect(response.Binary).To(BeFalse())
 	})
 
+	It("serves the selected image from the index and worktree separately", func() {
+		dir := createDiffRepository()
+		writeDiffFile(dir, "src/icon.png", "\x00index")
+		runDiffGit(dir, "add", "src/icon.png")
+		writeDiffFile(dir, "src/icon.png", "\x00worktree")
+		Expect(seedProjects([]projects.Project{{Name: "gavel", Dir: dir}})).To(Succeed())
+
+		for _, layer := range []string{"index", "worktree"} {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/projects/gavel/diff?path=src/icon.png&image="+layer, nil)
+			req.SetPathValue("name", "gavel")
+			server.handleProjectDiff(rec, req)
+			Expect([]any{rec.Code, rec.Header().Get("Content-Type"), rec.Body.String()}).To(Equal([]any{200, "image/png", "\x00" + layer}))
+		}
+	})
+
 	It("marks a selected binary file without hiding text from folder aggregates", func() {
 		dir := createDiffRepository()
 		Expect(os.WriteFile(filepath.Join(dir, "src", "image.bin"), []byte{0, 1, 2, 3}, 0o600)).To(Succeed())

@@ -795,7 +795,7 @@ export function App() {
   // AppShell's own back bar is a row of its own; a phone puts the same action
   // in the header, beside the brand, instead.
   const headerBack = isMobile && bodyBack?.selected ? bodyBack : undefined;
-  const brand = <img src="/brand/gavel-logo.svg" alt="gavel" className="h-7" />;
+  const brand = <img src="/brand/gavel-logo.svg" alt="gavel" className={headerBack ? 'h-7 min-w-0 object-contain max-[360px]:hidden' : 'h-7'} />;
   // The PR filters, count and exports describe the list, so a phone showing a
   // PR's detail page leaves them out.
   const prListChrome = activeTab === 'prs' && !(isMobile && selected);
@@ -805,18 +805,22 @@ export function App() {
       {filtered.length} pull request{filtered.length !== 1 ? 's' : ''}
     </span>
   ) : undefined;
-  const exportButton = (
-    <ExportSplitButton
-      onJSON={onDownloadJSON}
-      onMarkdown={onDownloadMarkdown}
-      onCopy={onCopyForAgent}
-      copyState={copyState}
-      copyError={copyError}
-    />
-  );
+  const downloadItems = [
+    { label: 'Download JSON', icon: UiJson, title: 'Download current view as JSON', onSelect: onDownloadJSON },
+    { label: 'Download Markdown', icon: UiMarkdown, title: 'Download current view as Markdown', onSelect: onDownloadMarkdown },
+  ];
+  const copyLabel = copyState === 'copying' ? 'Copying…' : copyState === 'copied' ? 'Copied' : copyState === 'error' ? 'Copy failed' : 'Copy';
+  const CopyIcon = copyState === 'copied' ? UiCheck : copyState === 'copying' ? Spinner : UiCopy;
+  const copyTone = copyState === 'copied' ? 'text-green-700' : copyState === 'error' ? 'text-red-700' : '';
+  const copyItem = { label: 'Copy Markdown', icon: UiCopy, onSelect: onCopyForAgent, disabled: copyState === 'copying' };
   // On a wide screen the exports sit with the selected PR's actions; a phone
   // keeps them under ⋮ for the list too.
-  const prExports = prListChrome && isMobile ? exportButton : undefined;
+  const prExports = prListChrome && isMobile ? (
+    <SplitButton
+      variant="outline" size="sm" title="Export options" onClick={onCopyForAgent} items={downloadItems}
+      label={<span className={`flex items-center gap-1 ${copyTone}`} title={copyError || 'Copy Markdown export for agent'}><CopyIcon />{copyLabel}</span>}
+    />
+  ) : undefined;
   // A phone keeps the list's chrome to one row: the count sits beside the
   // Filters button and the exports move under ⋮.
   const prFilterBar = prListChrome
@@ -906,7 +910,14 @@ export function App() {
       >
         {settingsPage ? settingsPage : activeTab === 'prs' ? (
           selected ? (
-            <PRDetailPanel pr={selected} detail={detail} loading={detailLoading} projects={scopedProjects} onActionDone={refreshDetail} onRefresh={refreshDetail} onClose={closeSelectedPR} exportAction={exportButton} />
+            <PRDetailPanel
+              pr={selected} detail={detail} loading={detailLoading} projects={scopedProjects}
+              onActionDone={refreshDetail} onRefresh={refreshDetail} onClose={headerBack ? undefined : closeSelectedPR}
+              exportItems={[copyItem, ...downloadItems]}
+              exportFeedback={copyState !== 'idle' && (
+                <span role="status" className={`text-xs ${copyTone}`} title={copyError}>{copyLabel}</span>
+              )}
+            />
           ) : (
             <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
               <div className="text-center">
@@ -1007,7 +1018,7 @@ function shownTabs(platformAdmin?: boolean) {
   return allTabs.filter(t => shown.has(t.id));
 }
 
-const mobileIconButton = 'inline-flex size-11 items-center justify-center rounded-md border transition-colors';
+const mobileIconButton = 'size-11 border-border text-muted-foreground hover:text-foreground';
 
 function MobileShellActions({ chat, newTodoDisabled, onNewTodo, moreOpen, onSearch, onToggleMore }: {
   chat: ReactNode;
@@ -1019,38 +1030,36 @@ function MobileShellActions({ chat, newTodoDisabled, onNewTodo, moreOpen, onSear
 }) {
   return (
     <>
-      <button
+      <Button variant="outline" size="icon"
         type="button"
         onClick={onSearch}
         aria-label="Search pull requests, todos, and sessions"
         title="Search"
-        className={`${mobileIconButton} border-border bg-background text-muted-foreground hover:text-foreground`}
+        className={mobileIconButton}
       >
         <UiSearch className="size-4" />
-      </button>
-      <button
+      </Button>
+      <Button variant="outline" size="icon"
         type="button"
         onClick={onNewTodo}
         disabled={newTodoDisabled}
         aria-label="New todo"
         title="New todo"
-        className={`${mobileIconButton} border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-50`}
+        className={mobileIconButton}
       >
         <UiAdd className="size-4" />
-      </button>
+      </Button>
       {chat}
-      <button
+      <Button variant={moreOpen ? 'default' : 'outline'} size="icon"
         type="button"
         onClick={onToggleMore}
         aria-expanded={moreOpen}
         aria-label="More actions"
         title="More actions"
-        className={`${mobileIconButton} ${moreOpen
-          ? 'border-primary bg-primary text-primary-foreground'
-          : 'border-border bg-background text-muted-foreground hover:text-foreground'}`}
+        className={moreOpen ? 'size-11' : mobileIconButton}
       >
         <UiDotsVertical className="size-4" />
-      </button>
+      </Button>
     </>
   );
 }
@@ -1078,34 +1087,5 @@ function TabBar({ active, onChange }: { active: Tab; onChange: (t: Tab) => void 
         );
       })}
     </div>
-  );
-}
-
-function ExportSplitButton({ onJSON, onMarkdown, onCopy, copyState, copyError }: {
-  onJSON: () => void;
-  onMarkdown: () => void;
-  onCopy: () => void;
-  copyState: 'idle' | 'copying' | 'copied' | 'error';
-  copyError: string;
-}) {
-  const CopyIcon = copyState === 'copied' ? UiCheck : copyState === 'copying' ? Spinner : UiCopy;
-  const tone = copyState === 'copied' ? 'text-green-700' : copyState === 'error' ? 'text-red-700' : '';
-  return (
-    <SplitButton
-      variant="outline"
-      size="sm"
-      title="Export options"
-      label={(
-        <span className={`flex items-center gap-1 ${tone}`} title={copyError || 'Copy Markdown export for agent'}>
-          <CopyIcon />
-          {copyState === 'copying' ? 'Copying…' : copyState === 'copied' ? 'Copied' : copyState === 'error' ? 'Copy failed' : 'Copy'}
-        </span>
-      )}
-      onClick={onCopy}
-      items={[
-        { label: <span className="flex items-center gap-2"><UiJson />Download JSON</span>, title: 'Download current view as JSON', onSelect: onJSON },
-        { label: <span className="flex items-center gap-2"><UiMarkdown />Download Markdown</span>, title: 'Download current view as Markdown', onSelect: onMarkdown },
-      ]}
-    />
   );
 }

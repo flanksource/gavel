@@ -14,6 +14,7 @@ import (
 	"github.com/flanksource/commons/logger"
 	gavelctx "github.com/flanksource/gavel/context"
 	"github.com/flanksource/gavel/git/gitstate"
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -64,9 +65,17 @@ func (s *Server) touchGit(paths ...string) {
 
 // NotifyGitChange wakes every /api/git/stream subscriber to re-read the
 // generations.
-func (s *Server) NotifyGitChange() {
+func (s *Server) NotifyGitChange(repo uuid.UUID) error {
+	tracker, err := s.context().GitTracker()
+	if err != nil {
+		return err
+	}
+	if err := tracker.InvalidateSnapshots(repo); err != nil {
+		return err
+	}
 	s.sessionSources.Invalidate()
 	s.gitChanges.Notify()
+	return nil
 }
 
 // gitGenerations is the /api/git/stream payload: each configured project whose
@@ -179,7 +188,7 @@ func (s *Server) handleGitFocus(w http.ResponseWriter, r *http.Request) {
 // rows, and wakes the server's /api/git/stream subscribers.
 type GitChangeListener struct {
 	pool      *sql.DB
-	notify    func()
+	notify    func(uuid.UUID) error
 	ready     chan struct{}
 	readyOnce sync.Once
 }
@@ -198,13 +207,18 @@ func (l *GitChangeListener) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	l.notify()
-	l.readyOnce.Do(func() { close(l.ready) })
-	wake := func() error {
-		l.notify()
-		return nil
+	reset := func() error { return l.notify(uuid.Nil) }
+	if err := reset(); err != nil {
+		return err
 	}
-	return listener.Run(ctx, func(string) error { return wake() }, wake)
+	l.readyOnce.Do(func() { close(l.ready) })
+	return listener.Run(ctx, func(payload string) error {
+		id, err := uuid.Parse(payload)
+		if err != nil {
+			return fmt.Errorf("git change repository ID %q: %w", payload, err)
+		}
+		return l.notify(id)
+	}, reset)
 }
 
 // Ready is closed once the first LISTEN is established.

@@ -100,6 +100,16 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if !s.hosted {
+		if err := addRoutingOpenAPI(document); err != nil {
+			respondError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if err := addProviderSettingsOpenAPI(document); err != nil {
+			respondError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 	addConnectionsOpenAPI(document)
 	addFiltersOpenAPI(document)
 	addTodoListOpenAPI(document)
@@ -429,7 +439,17 @@ func projectsOpenAPI() map[string]any {
 					"parameters": append(nameParam()["parameters"].([]any), map[string]any{
 						"name": "path", "in": "query", "required": true,
 						"schema": map[string]any{"type": "string"},
+					}, map[string]any{
+						"name": "image", "in": "query", "description": "Return image bytes for a single changed file",
+						"schema": map[string]any{"type": "string", "enum": []string{"index", "worktree"}},
 					}, worktreeParam()),
+					"responses": map[string]any{"200": map[string]any{
+						"description": "Project diff or requested image",
+						"content": map[string]any{
+							"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/ProjectDiff"}},
+							"image/*":          map[string]any{"schema": map[string]any{"type": "string", "format": "binary"}},
+						},
+					}},
 				}),
 			},
 			"/api/projects/{name}/ignore": map[string]any{
