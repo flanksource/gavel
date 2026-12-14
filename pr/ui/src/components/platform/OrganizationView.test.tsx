@@ -1,6 +1,6 @@
 // Tests one organization's view of the platform dashboard: its summary, the panels showing only its
 // rows, its usage and budgets and measured use, the way back, and an organization gavel doesn't know.
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { queryTestWrapper } from '../todos/queryTestWrapper';
 import { OrganizationView } from './OrganizationView';
@@ -26,8 +26,9 @@ const bodies: Record<string, unknown> = {
   '/api/platform/github': { app: { id: 1, slug: 'gavel-dev' }, installations: [] },
   '/api/platform/orgs/o-alpha/sandbox-size': { size: null, default: { cpuMillicores: 2000, memoryBytes: 4 * 2 ** 30 } },
   '/api/platform/orgs/o-alpha/model-keys': {
-    kinds: [{ name: 'anthropic-api-key', provider: 'anthropic', label: 'Anthropic API key', keyPrefix: 'sk-ant-api', host: 'api.anthropic.com', header: 'x-api-key', env: 'ANTHROPIC_API_KEY' }],
+    kinds: [{ name: 'anthropic-api-key', provider: 'anthropic', providerLabel: 'Anthropic', label: 'Anthropic API key', keyPrefix: 'sk-ant-api', host: 'api.anthropic.com', header: 'x-api-key', env: 'ANTHROPIC_API_KEY' }],
     keys: [{ id: 'k1', name: 'Team key', provider: 'anthropic', kind: 'anthropic-api-key', hint: '7f3c', inUse: true, updatedAt: '2026-12-04T12:00:00Z', updatedBy: null, runsThisMonth: 0 }],
+    comingSoon: [],
     canEdit: false,
   },
   '/api/platform/orgs/o-alpha/budgets': { budgets: [{ resource: 'cpu', kind: 'cumulative', amount: 40, window: 'now/M', used: 10 }], canEdit: false },
@@ -76,7 +77,8 @@ it('shows the organization\'s summary and only its rows in each panel', async ()
   expect(await screen.findByText('1.50'), 'its measured memory').toBeTruthy();
   expect(await screen.findByRole('heading', { name: 'CPU this month' }), 'its usage against its budgets, as its members see it').toBeTruthy();
   expect(await screen.findByText('Budget: 40 core-hours')).toBeTruthy();
-  expect(await screen.findByRole('article', { name: 'Team key' }), 'its model keys, read-only').toBeTruthy();
+  expect(within(screen.getByRole('navigation', { name: 'Platform sections' })).getByRole('button', { name: 'LLM tokens' })).toBeTruthy();
+  expect(await screen.findByRole('article', { name: 'Team key' }), 'its LLM tokens, read-only').toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Remove Team key' })).toBeNull();
 });
 

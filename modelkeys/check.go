@@ -18,6 +18,23 @@ var (
 	ErrCheckFailed = errors.New("couldn't check the key")
 )
 
+// providerCheck is how gavel asks a provider whether a key works: a GET of path on the kind's
+// host, which makes no model call, with headers beside the key. forbidden says why the provider
+// may answer 403 to a key it knows.
+type providerCheck struct {
+	path      string
+	headers   map[string]string
+	forbidden string
+}
+
+// providerChecks are the providers gavel can ask, by provider.
+var providerChecks = map[string]providerCheck{
+	"anthropic": {path: "/v1/models?limit=1", headers: map[string]string{"anthropic-version": "2023-06-01"}, forbidden: "it may not list models"},
+	"openai":    {path: "/v1/models", forbidden: "it may not list models"},
+	// OpenRouter's model list is public. Its current-key endpoint requires authentication.
+	"openrouter": {path: "/api/v1/key"},
+}
+
 // checkTimeout bounds asking the provider.
 const checkTimeout = 15 * time.Second
 
@@ -27,7 +44,8 @@ type CheckResult struct {
 	Message  string `json:"message"`
 }
 
-// Checker asks providers whether keys work. Its zero value uses the key kind's host.
+// Checker asks providers whether keys work. Its zero value asks each kind's host; BaseURL, when
+// set, stands in for every provider's.
 type Checker struct {
 	Client  *http.Client
 	BaseURL string
@@ -44,6 +62,10 @@ func (c Checker) Check(ctx context.Context, kind, value string) (CheckResult, er
 	if err := validate(k, value); err != nil {
 		return CheckResult{}, err
 	}
+	check, ok := providerChecks[k.Provider]
+	if !ok {
+		return CheckResult{}, fmt.Errorf("gavel doesn't know how to ask %s whether %s %s works", k.ProviderLabel, article(k.Label), k.Label)
+	}
 	base, client := c.BaseURL, c.Client
 	if base == "" {
 		base = "https://" + k.Host
@@ -51,21 +73,17 @@ func (c Checker) Check(ctx context.Context, kind, value string) (CheckResult, er
 	if client == nil {
 		client = &http.Client{Timeout: checkTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
-	provider, path := "Anthropic", "/v1/models?limit=1"
-	if k.Provider == "openrouter" {
-		// OpenRouter's model list is public. Its current-key endpoint requires authentication.
-		provider, path = "OpenRouter", "/api/v1/key"
-	}
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+check.path, nil)
 	if err != nil {
 		return CheckResult{}, fmt.Errorf("%w: %w", ErrCheckFailed, err)
 	}
 	req.Header.Set(k.Header, k.Prefix+value)
-	if k.Provider == "anthropic" {
-		req.Header.Set("anthropic-version", "2023-06-01")
+	for name, header := range check.headers {
+		req.Header.Set(name, header)
 	}
+	provider := k.ProviderLabel
 	resp, err := client.Do(req)
 	if err != nil {
 		return CheckResult{}, fmt.Errorf("%w: %s didn't answer: %w", ErrCheckFailed, provider, err)
@@ -85,10 +103,10 @@ func (c Checker) Check(ctx context.Context, kind, value string) (CheckResult, er
 	case http.StatusUnauthorized:
 		return CheckResult{Message: fmt.Sprintf("%[1]s refused the key: it isn't a key %[1]s knows, or it was revoked.", provider)}, nil
 	case http.StatusForbidden:
-		if k.Provider == "openrouter" {
-			return CheckResult{Message: "OpenRouter refused the key (HTTP 403)."}, nil
+		if check.forbidden == "" {
+			return CheckResult{Message: provider + " refused the key (HTTP 403)."}, nil
 		}
-		return CheckResult{Message: "Anthropic refused the key: it may not list models (HTTP 403)."}, nil
+		return CheckResult{Message: fmt.Sprintf("%s refused the key: %s (HTTP 403).", provider, check.forbidden)}, nil
 	}
 	return CheckResult{}, fmt.Errorf("%w: %s answered HTTP %d; try again later", ErrCheckFailed, provider, resp.StatusCode)
 }

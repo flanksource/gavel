@@ -19,6 +19,7 @@ import (
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/sandbox/runclient"
 	"github.com/flanksource/gavel/tenant"
+	todorun "github.com/flanksource/gavel/todos/run"
 	"github.com/google/uuid"
 )
 
@@ -64,6 +65,7 @@ func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Resul
 	}
 	id, in, spec := task.ID, task.Input, task.Spec
 	model := in.Resolved.Spec.Model
+	provider := "openrouter"
 	if slug, ok := strings.CutPrefix(model.Name, modelkeys.OpenRouterModelPrefix); ok {
 		vendor, name, _ := strings.Cut(slug, "/")
 		if vendor == "" || name == "" || strings.Contains(name, "/") {
@@ -75,8 +77,10 @@ func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Resul
 		if len(model.Fallbacks) > 0 {
 			return result, fmt.Errorf("OpenRouter runs use one endpoint and key: remove the step's fallback models")
 		}
+	} else if provider, err = todorun.ModelProvider(model); err != nil {
+		return result, fmt.Errorf("the step's model %q is no provider's gavel knows, so it can't tell which model key the run needs: %w", model.Name, err)
 	}
-	spec.Kind, spec.RepoID, spec.Models = "agent", r.Repo.ID, stepModels(model)
+	spec.Kind, spec.RepoID, spec.Models, spec.Provider = "agent", r.Repo.ID, stepModels(model), provider
 	if spec.Ref == "" {
 		spec.Ref, spec.SHA = "HEAD", r.SHA
 	}

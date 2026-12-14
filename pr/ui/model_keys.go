@@ -40,7 +40,7 @@ func (s *Server) handleModelKeyList(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, map[string]any{"kinds": modelkeys.Kinds, "keys": keys, "canEdit": scope.IsAdmin()})
+	writeJSON(w, map[string]any{"kinds": modelkeys.Kinds, "comingSoon": modelkeys.ComingSoon, "keys": keys, "canEdit": scope.IsAdmin()})
 }
 
 // writeModelKeyError answers err from the key store with its status.
@@ -204,5 +204,5 @@ func (p *PlatformAPI) orgModelKeys(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, map[string]any{"kinds": modelkeys.Kinds, "keys": keys, "canEdit": false})
+	writeJSON(w, map[string]any{"kinds": modelkeys.Kinds, "comingSoon": modelkeys.ComingSoon, "keys": keys, "canEdit": false})
 }

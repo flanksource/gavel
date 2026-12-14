@@ -49,7 +49,7 @@ export function OrganizationView({ org, onBack }: { org: string; onBack: () => v
             { id: 'summary', label: tenant.name || tenant.clerkOrgId, content: summary },
             { id: 'sandbox-size', label: 'Sandbox size', content: <SandboxSizePanel org={org} /> },
             { id: 'usage-budgets', label: 'Usage and budgets', content: <UsageBudgets api={`/api/platform/orgs/${encodeURIComponent(org)}`} /> },
-            { id: 'model-keys', label: 'Model keys', content: <ModelKeysPanel api={`/api/platform/orgs/${encodeURIComponent(org)}`} /> },
+            { id: 'model-keys', label: 'LLM tokens', content: <ModelKeysPanel api={`/api/platform/orgs/${encodeURIComponent(org)}`} /> },
             { id: 'sandbox-usage', label: 'Sandbox usage', content: <SandboxUsagePanel org={org} /> },
             { id: 'measured-usage', label: 'Measured CPU and memory', content: <MeasuredUsagePanel org={org} /> },
             { id: 'model-usage', label: 'Model usage', content: <ModelUsagePanel org={org} /> },
