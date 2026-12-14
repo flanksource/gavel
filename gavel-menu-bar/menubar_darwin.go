@@ -1,34 +1,34 @@
-//go:build darwin && cgo && gavel_menubar
+//go:build darwin && cgo
 
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"os/signal"
-	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
-	"github.com/flanksource/commons/logger"
-	"github.com/flanksource/gavel/github"
-	"github.com/flanksource/gavel/pr/ui"
-	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
-const menuBarSupported = true
-
-func runMenuBar(srv *ui.Server, dashboardURL string) error {
-	if dashboardURL == "" {
-		return fmt.Errorf("menu bar requires a dashboard URL")
+func runMenuBar(client dashboard) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	icon, err := client.icon(ctx)
+	if err != nil {
+		return fmt.Errorf("load menu bar icon: %w", err)
 	}
+	dashboardURL := client.url
 
 	var menuWindow application.Window
 	hideController := newMenubarHideController(5*time.Second, func() {
@@ -52,8 +52,8 @@ func runMenuBar(srv *ui.Server, dashboardURL string) error {
 			switch msg.Type {
 			case menubarOpenExternalMessage:
 				if target, ok := parseMenubarExternalTarget(msg.URL); ok {
-					if err := testui.OpenBrowser(target); err != nil {
-						logger.Warnf("menu bar: %v", err)
+					if err := openBrowser(target); err != nil {
+						log.Printf("menu bar: %v", err)
 					}
 				}
 			case menubarPointerEnterMessage:
@@ -104,33 +104,31 @@ func runMenuBar(srv *ui.Server, dashboardURL string) error {
 	})
 
 	systray := app.SystemTray.New()
-	if runtime.GOOS == "darwin" {
-		systray.SetIcon(ui.MenubarIconPNG())
-	}
+	systray.SetIcon(icon)
 	systray.SetTooltip("Gavel")
 	systray.AttachWindow(window)
 	systray.WindowOffset(8)
 	systray.WindowDebounce(200 * time.Millisecond)
 
-	ch := srv.Subscribe()
-	go func() {
-		for prs := range ch {
-			systray.SetLabel(menuBarLabel(srv, prs))
-			systray.SetTooltip(menuBarTooltip(srv, prs))
-		}
-	}()
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(_ *application.ApplicationEvent) {
+		go client.watch(ctx, 3*time.Second, func(status trayStatus) {
+			systray.SetLabel(status.label)
+			systray.SetTooltip(status.tooltip)
+		})
+	})
 
 	menu := app.NewMenu()
 	menu.Add("Open Dashboard").OnClick(func(ctx *application.Context) {
-		if err := testui.OpenBrowser(dashboardURL); err != nil {
-			logger.Warnf("menu bar: %v", err)
+		if err := openBrowser(dashboardURL); err != nil {
+			log.Printf("menu bar: %v", err)
 		}
 	})
-	menu.Add("Refresh").OnClick(func(ctx *application.Context) {
-		select {
-		case srv.RefreshCh() <- struct{}{}:
-		default:
-		}
+	menu.Add("Refresh").OnClick(func(_ *application.Context) {
+		go func() {
+			if err := client.refresh(ctx); err != nil {
+				log.Printf("refresh dashboard: %v", err)
+			}
+		}()
 	})
 	menu.Add("Quit").OnClick(func(ctx *application.Context) { app.Quit() })
 	systray.SetMenu(menu)
@@ -154,13 +152,13 @@ func installSignalQuit(app *application.App) {
 
 func waitForMenuBarShutdown(sig <-chan os.Signal, quit func(), timeout time.Duration) {
 	s := <-sig
-	logger.Infof("received %s, shutting down menu bar…", s)
+	log.Printf("received %s, shutting down menu bar…", s)
 	go quit()
 	select {
 	case <-sig:
-		logger.Warnf("second signal received, forcing exit")
+		log.Printf("second signal received, forcing exit")
 	case <-time.After(timeout):
-		logger.Warnf("graceful shutdown timed out after %s, forcing exit", timeout)
+		log.Printf("graceful shutdown timed out after %s, forcing exit", timeout)
 	}
 }
 
@@ -336,42 +334,15 @@ func (c *menubarBlankController) fire(generation int) {
 	}
 }
 
-func menuBarLabel(srv *ui.Server, prs github.PRSearchResults) string {
-	var failed int
-	for _, pr := range prs {
-		if pr.CheckStatus != nil && pr.CheckStatus.Failed > 0 {
-			failed++
+func openBrowser(target string) error {
+	if raw := os.Getenv("GAVEL_NO_BROWSER"); raw != "" {
+		disabled, err := strconv.ParseBool(raw)
+		if err != nil {
+			return fmt.Errorf("GAVEL_NO_BROWSER: %w", err)
+		}
+		if disabled {
+			return nil
 		}
 	}
-	unread := len(srv.UnreadMap(prs))
-	switch {
-	case srv.IsPaused():
-		return "paused"
-	case failed > 0:
-		return fmt.Sprintf("%d/%d", failed, len(prs))
-	case unread > 0:
-		return fmt.Sprintf("%d", unread)
-	default:
-		return ""
-	}
-}
-
-func menuBarTooltip(srv *ui.Server, prs github.PRSearchResults) string {
-	var failed int
-	for _, pr := range prs {
-		if pr.CheckStatus != nil && pr.CheckStatus.Failed > 0 {
-			failed++
-		}
-	}
-	unread := len(srv.UnreadMap(prs))
-	switch {
-	case srv.IsPaused():
-		return "Gavel paused"
-	case failed > 0:
-		return fmt.Sprintf("Gavel: %d of %d pull requests failing", failed, len(prs))
-	case unread > 0:
-		return fmt.Sprintf("Gavel: %d unread pull requests", unread)
-	default:
-		return fmt.Sprintf("Gavel: %d pull requests", len(prs))
-	}
+	return application.Get().Browser.OpenURL(target)
 }
