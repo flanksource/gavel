@@ -189,6 +189,43 @@ func TestRunDeletesWhatOutlivedItsWindow(t *testing.T) {
 	assert.True(t, hasBlob(t, traceArchive, "workspaces/abc/run-old.json"), "only trace stores are aged here")
 }
 
+func TestRunKeepsHowLongTheSandboxRunsItDeletesRan(t *testing.T) {
+	db := openRetentionDB(t)
+	now := time.Now().UTC()
+	old := now.Add(-90 * 24 * time.Hour)
+	alpha, beta := uuid.New(), uuid.New()
+	for _, org := range []uuid.UUID{alpha, beta} {
+		require.NoError(t, db.Exec(`INSERT INTO orgs (id, issuer, clerk_org_id, name) VALUES (?, 'https://clerk.example', ?, 'Org')`, org, org.String()).Error)
+	}
+	run := func(org uuid.UUID, started *time.Time, finished time.Time) {
+		require.NoError(t, db.Exec(`INSERT INTO sandbox_runs (id, org_id, kind, status, backend, log_key, created_at, started_at, finished_at) VALUES (?, ?, 'test', 'succeeded', 'container', '', ?, ?, ?)`,
+			uuid.New(), org, finished, started, finished).Error)
+	}
+	deleted := func(org uuid.UUID) float64 {
+		var seconds float64
+		require.NoError(t, db.Raw(`SELECT COALESCE(sum(run_seconds), 0) FROM org_deleted_runs WHERE org_id = ?`, org).Scan(&seconds).Error)
+		return seconds
+	}
+	started := old.Add(-10 * time.Minute)
+	run(alpha, &started, old)
+	run(beta, &started, old)
+	run(alpha, nil, old) // failed before it started
+	fresh := now.Add(-time.Hour)
+	run(alpha, &fresh, now)
+
+	report, err := Run(t.Context(), db, Stores{}, now)
+	require.NoError(t, err)
+	assert.Equal(t, 3, report.SandboxRuns)
+	assert.InDelta(t, 600, deleted(alpha), 0.001, "only the deleted runs, each as long as it ran")
+	assert.InDelta(t, 600, deleted(beta), 0.001)
+
+	earlier := old.Add(-5 * time.Minute)
+	run(alpha, &earlier, old)
+	_, err = Run(t.Context(), db, Stores{}, now)
+	require.NoError(t, err)
+	assert.InDelta(t, 900, deleted(alpha), 0.001, "a later pass adds to what earlier ones kept")
+}
+
 func TestRunReportsAnInvalidWindow(t *testing.T) {
 	db := openRetentionDB(t)
 	setProperty(t, "retention.job_logs", "two months")

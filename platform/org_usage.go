@@ -27,6 +27,8 @@ type OrgUsage struct {
 	// StorageBytes is the disk its sticky sandboxes hold now, as each was last measured: unlike the
 	// rest, what it holds at the end of the window rather than what it used in it.
 	StorageBytes int64 `json:"storageBytes"`
+	// StickySandboxes are how many sticky sandboxes it keeps now, running or not.
+	StickySandboxes int `json:"stickySandboxes"`
 	// Models are its model calls by model, which Tokens and CostUSD total.
 	Models []ModelSpend `json:"models"`
 }
@@ -120,6 +122,18 @@ func orgRunsArgs(org uuid.UUID, since time.Time, runLifetime time.Duration) map[
 	return map[string]any{"org": org, "since": since, "lifetime": runLifetime.Seconds()}
 }
 
+// RunSecondsEver is how long org's runs ever ran: those still kept, by orgRunsQuery from the
+// beginning, and those retention deleted. runLifetime is the longest a run can last.
+func (s Store) RunSecondsEver(ctx context.Context, org uuid.UUID, runLifetime time.Duration) (float64, error) {
+	var ever float64
+	if err := s.DB.WithContext(ctx).Raw(`SELECT (SELECT run_seconds FROM (`+orgRunsQuery+`) kept)
+			+ COALESCE((SELECT run_seconds FROM org_deleted_runs WHERE org_id = @org), 0)`,
+		orgRunsArgs(org, time.Time{}, runLifetime)).Scan(&ever).Error; err != nil {
+		return 0, fmt.Errorf("read how long organization %s's runs ever ran: %w", org, err)
+	}
+	return ever, nil
+}
+
 // OrgUsage is what org used from since until now. runLifetime is the longest a run can last.
 func (s Store) OrgUsage(ctx context.Context, org uuid.UUID, since time.Time, runLifetime time.Duration) (OrgUsage, error) {
 	usage := OrgUsage{Since: since}
@@ -200,12 +214,18 @@ func (s Store) UsedModels(ctx context.Context, org uuid.UUID) ([]string, error) 
 }
 
 // heldNow fills in what org holds now rather than used in a window: its runs and sticky sandboxes
-// running now, and the disk its sticky sandboxes hold. runLifetime is the longest a run can last.
+// running now, its sticky sandboxes and the disk they hold. runLifetime is the longest a run can
+// last.
 func heldNow(db *gorm.DB, org uuid.UUID, runLifetime time.Duration, usage *OrgUsage) error {
-	if err := db.Raw(`SELECT COALESCE(sum(storage_bytes), 0) FROM sticky_sandboxes WHERE org_id = ? AND deleted_at IS NULL`,
-		org).Scan(&usage.StorageBytes).Error; err != nil {
+	var kept struct {
+		StorageBytes    int64 `gorm:"column:storage_bytes"`
+		StickySandboxes int   `gorm:"column:sticky_sandboxes"`
+	}
+	if err := db.Raw(`SELECT COALESCE(sum(storage_bytes), 0) AS storage_bytes, count(*) AS sticky_sandboxes
+		FROM sticky_sandboxes WHERE org_id = ? AND deleted_at IS NULL`, org).Scan(&kept).Error; err != nil {
 		return fmt.Errorf("read the disk organization %s's sticky sandboxes hold: %w", org, err)
 	}
+	usage.StorageBytes, usage.StickySandboxes = kept.StorageBytes, kept.StickySandboxes
 	if err := db.Raw(`
 		SELECT count(*) AS runs, COALESCE(sum(cpu_millicores), 0) AS cpu_millicores, COALESCE(sum(memory_bytes), 0) AS memory_bytes
 		FROM sandbox_runs
