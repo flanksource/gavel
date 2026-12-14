@@ -99,6 +99,28 @@ afterEach(() => {
 });
 
 describe('ActivityView queries', () => {
+  it('reads listing contents on expansion and keeps private GitHub caches statistics-only', async () => {
+    const scopes = [{ scope: 'local', tiers: [], source: 0, misses: 0, hitRate: 0, queries: { l0: 0, index: 0, partial: 0, source: 0 } }];
+    const reads: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/v1/devtools/cache') return Response.json([{ resource: 'prs', scopes }, { resource: 'github-job-logs', scopes }]);
+      if (url.startsWith('/v1/')) {
+        reads.push(url);
+        return Response.json([{ title: 'Cached change' }], { headers: { 'Content-Range': '0-0/1' } });
+      }
+      return Response.json(url === '/api/activity' ? firstSnapshot : url === '/api/git/metrics' ? gitMetrics : cacheStatus);
+    }));
+    vi.stubGlobal('EventSource', FakeEventSource);
+    renderActivity(createClient());
+    fireEvent.click(await screen.findByRole('cell', { name: 'github-job-logs' }));
+    expect(screen.getByText('Only statistics are available for this cache.')).toBeTruthy();
+    expect(reads).toEqual([]);
+    fireEvent.click(screen.getByRole('cell', { name: 'prs' }));
+    expect(await screen.findByText(/Cached change/)).toBeTruthy();
+    expect(reads).toEqual(['/v1/prs?limit=20&offset=0']);
+  });
+
   it('owns bootstrap and stream snapshots in React Query and reuses them after remount', async () => {
     const calls: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {

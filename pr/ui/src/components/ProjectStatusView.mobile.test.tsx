@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProjectStatusView } from './ProjectStatusView';
 import { projectStatusResponse, statusWithStates } from './ProjectStatusView.fixture';
-import { RebaseActionContext } from './rebaseAction';
+import { RebaseActionContext, RebaseRecoveryContext } from './rebaseAction';
 
 vi.mock('../useIsMobile', () => ({ useIsMobile: () => true }));
 vi.mock('../useGitFocus', () => ({ useGitFocus: () => ({ error: '' }) }));
@@ -19,6 +19,25 @@ function Review({ worktree }: { worktree?: string }) {
 }
 
 describe('mobile project commit staging', () => {
+  it('opens a specific conflict and keeps all changes available without a commit toolbar', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(projectStatusResponse)));
+    const resolve = vi.fn();
+    const conflicts = Array.from({ length: 35 }, (_, i) => `modules/${i}/package.json`);
+    const client = new QueryClient();
+    render(<QueryClientProvider client={client}>
+      <RebaseRecoveryContext.Provider value={{ id: 'paused', branch: 'topic', conflicts, resolve, busy: false }}>
+        <Review />
+      </RebaseRecoveryContext.Provider>
+    </QueryClientProvider>);
+    const list = await screen.findByRole('list', { name: 'Unresolved conflicts' });
+    expect(within(list).getAllByRole('button')).toHaveLength(conflicts.length);
+    fireEvent.click(within(list).getByRole('button', { name: 'Resolve modules/34/package.json' }));
+    expect(resolve).toHaveBeenCalledWith(conflicts[34]);
+    fireEvent.click(screen.getByRole('radio', { name: 'All changes' }));
+    expect(screen.getByRole('treeitem', { name: 'one.go' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Commit options' })).toBeNull();
+  });
+
   it.each([undefined, '/work/feature'])('opens a PR from a clean checkout through the enabled action menu (%s)', async worktree => {
     const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => Response.json(
       init?.method === 'POST' ? { runId: 'open-pr-review' } : { ...projectStatusResponse, files: [] },

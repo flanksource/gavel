@@ -59,7 +59,7 @@ describe('SessionsDetailPane direct links', () => {
 
     expect(await screen.findByText(listed.title)).toBeTruthy();
     expect(screen.getByTestId('selected-row').textContent).toBe(listed.id);
-    expect(resolve.mock.calls).toEqual([[`/api/captain/sessions/${alias}?tail=1`, expect.any(Object)]]);
+    expect(resolve.mock.calls).toEqual([[`/api/captain/sessions/${alias}?view=resume`, expect.any(Object)]]);
   });
 
   it('shows Captain’s ambiguity error without selecting a listed row', async () => {

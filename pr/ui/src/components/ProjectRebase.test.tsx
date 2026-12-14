@@ -1,9 +1,13 @@
 import type { ReactNode } from 'react';
+import { Button } from '@flanksource/clicky-ui/components';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RebaseContext, RebaseOperation } from '../types/branchRebase';
 import { ProjectRebase } from './ProjectRebase';
+
+const viewport = vi.hoisted(() => ({ mobile: false }));
+vi.mock('../useIsMobile', () => ({ useIsMobile: () => viewport.mobile }));
 
 const prompt = vi.hoisted(() => ({ start: vi.fn(), success: undefined as undefined | (() => void) }));
 vi.mock('./promptRun', () => ({
@@ -19,8 +23,8 @@ vi.mock('@flanksource/clicky-ui/ai', async (importOriginal) => {
     ...await importOriginal<typeof import('@flanksource/clicky-ui/ai')>(),
     SessionTail: () => null,
     // The RuntimeBar is clicky-ui's (tested there); this double plays a model pick.
-    SpecRuntimeBar: ({ ariaLabel, onChange }: { ariaLabel: string; onChange: (value: { model: string }) => void }) => (
-      <button type="button" aria-label={ariaLabel} onClick={() => onChange({ model: MODEL })}>Runtime</button>
+    SpecRuntimeBar: ({ ariaLabel, onChange, effectiveMode, effectiveModel }: { ariaLabel: string; effectiveMode?: string; effectiveModel?: string; onChange: (value: { model: string }) => void }) => (
+      <Button type="button" aria-label={ariaLabel} onClick={() => onChange({ model: MODEL })}>{effectiveMode} {effectiveModel}</Button>
     ),
   };
 });
@@ -47,6 +51,7 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 function setup(value = context, fail = false) {
   let live = value;
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/settings/prompts/catalog?project=acme') return json([{ id: 'library.branch-rebase', effective: { mode: 'agent', model: 'project-model' } }]);
     if (url === '/api/chat/models') return json([{ id: MODEL, provider: 'example', label: MODEL, configured: true, runtime: { model: MODEL, mode: 'agent' } }]);
     if (url === '/api/chat/runtimes') return json([{ family: 'example', provider: 'example', catalogPrefix: 'example', modes: [{ mode: 'agent', schema: { type: 'object', properties: { model: { type: 'string' } } } }] }]);
     if (init?.method === 'POST') {
@@ -58,14 +63,43 @@ function setup(value = context, fail = false) {
   vi.stubGlobal('fetch', fetch);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(<QueryClientProvider client={client}><ProjectRebase projectName="acme" worktree={WORKTREE} branch={value.branch}>
-    {({ action, status }) => <><div data-testid="bar"><button type="button" disabled={action.disabled} onClick={action.onSelect}>{action.label}</button></div><div data-testid="status">{status}</div></>}
+    {({ action, status }) => <><div data-testid="bar"><Button type="button" disabled={action.disabled} onClick={action.onSelect}>{action.label}</Button></div><div data-testid="status">{status}</div></>}
   </ProjectRebase></QueryClientProvider>);
   return { fetch, client, setContext: (next: RebaseContext) => { live = next; } };
 }
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { viewport.mobile = false; cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 describe('Project rebase', () => {
+  it.each([4, 35])('keeps the mobile recovery action independent of %i conflict paths and switches to Continue', async count => {
+    viewport.mobile = true;
+    const conflicts = Array.from({ length: count }, (_, i) => `packages/${i}/src/changes.ts`);
+    const paused = { ...operation, target: 'refs/remotes/origin/main', conflicts };
+    const { client, setContext } = setup({ ...context, branch: '', operation: paused });
+    const banner = await screen.findByRole('region', { name: 'Rebase status' });
+    expect(banner.classList.contains('absolute')).toBe(false);
+    expect(banner.textContent).toContain('Rebase paused');
+    expect(banner.textContent).toContain('topic onto origin/main');
+    expect(banner.textContent).toContain(`${count} conflicts remaining`);
+    expect(within(banner).queryByRole('list')).toBeNull();
+    expect(within(banner).queryByText(operation.error)).toBeNull();
+    expect(within(banner).getByRole('button', { name: 'Resolve conflicts…' })).toBeTruthy();
+    setContext({ ...context, operation: { ...paused, conflicts: [] } });
+    await client.invalidateQueries();
+    expect(await screen.findByRole('button', { name: 'Continue rebase' })).toBeTruthy();
+    expect(screen.queryByText(/conflicts remaining/)).toBeNull();
+  });
+
+  it('lets the user cancel abort without a request or a promise of saved edits when there is no stash', async () => {
+    const { fetch } = setup({ ...context, operation: { ...operation, stashSha: '' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Abort rebase…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Abort rebase?' });
+    expect(dialog.textContent).toMatch(/discard.*resolution/i);
+    expect(dialog.textContent).not.toMatch(/stash|saved edits/i);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(fetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  });
+
   it('previews the source and local edits and defaults to origin/main', async () => {
     const { fetch } = setup();
     await waitFor(() => expect(fetch).toHaveBeenCalled());
@@ -111,21 +145,26 @@ describe('Project rebase', () => {
 
   it('requires an explicit click before handing a failure to the new rebase prompt', async () => {
     setup({ ...context, branch: '', operation });
-    const send = await screen.findByRole('button', { name: 'Send to rebase prompt' });
+    const send = await screen.findByRole('button', { name: 'Resolve with AI' });
     expect(prompt.start).not.toHaveBeenCalled();
     fireEvent.click(send);
+    const dialog = await screen.findByRole('dialog', { name: 'Resolve with AI' });
+    expect(dialog.textContent).toContain('edit files, stage resolutions and continue the rebase');
+    expect(prompt.start).not.toHaveBeenCalled();
+    expect((await within(dialog).findByRole('button', { name: 'Rebase prompt runtime' })).textContent).toBe('agent project-model');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start agent' }));
     expect(prompt.start).toHaveBeenCalledWith(expect.objectContaining({ operation: operation.id, worktree: WORKTREE, targetSha: 'target', stashSha: 'saved' }), { spec: {} });
     expect(screen.getByText('shared file.txt')).toBeTruthy();
   });
 
-  it('sends the rebase prompt with the runtime chosen from the split button menu', async () => {
+  it('sends the rebase prompt with the runtime chosen in the confirmation dialog', async () => {
     setup({ ...context, branch: '', operation });
-    fireEvent.click(await screen.findByRole('button', { name: 'Choose runtime…' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Send to rebase prompt' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Resolve with AI' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Resolve with AI' });
     fireEvent.click(await within(dialog).findByRole('button', { name: 'Rebase prompt runtime' }));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Send to rebase prompt' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start agent' }));
     expect(prompt.start).toHaveBeenCalledWith(expect.objectContaining({ operation: operation.id }), { spec: { model: MODEL } });
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Send to rebase prompt' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Resolve with AI' })).toBeNull());
   });
 
   it('says where the saved edits are when Abort retires a rebase that was no longer in progress', async () => {
@@ -137,9 +176,13 @@ describe('Project rebase', () => {
       init?.method === 'POST' ? json({ ...stale, phase: 'aborted', aborted: true, stashKept: true }) : live(url, init));
     setContext({ ...context, branch: 'main', operation: null });
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Abort and restore edits' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Abort rebase…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Abort rebase?' });
+    expect(dialog.textContent).toContain(`stash ${SHA.slice(0, 8)}`);
+    expect(fetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Abort rebase' }));
 
-    expect((await screen.findByRole('status')).textContent).toBe(`Rebase of topic retired: it was no longer in progress. Saved edits are kept in stash ${SHA.slice(0, 8)} (gavel-rebase:${stale.id}).`);
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe(`Rebase of topic retired: it was no longer in progress. Saved edits are kept in stash ${SHA.slice(0, 8)} (gavel-rebase:${stale.id}).`));
     expect(fetch).toHaveBeenCalledWith(`/api/projects/acme/branch/rebase/abort`, expect.objectContaining({ method: 'POST' }));
   });
 
@@ -148,12 +191,12 @@ describe('Project rebase', () => {
     await waitFor(() => expect(client.getQueryData(['projects', 'acme', 'rebase', WORKTREE, undefined])).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Rebase…' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Rebase' }));
-    await screen.findByRole('button', { name: 'Send to rebase prompt' });
+    await screen.findByRole('button', { name: 'Resolve with AI' });
     setContext(context);
     prompt.success?.();
     await client.invalidateQueries();
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Send to rebase prompt' })).toBeNull());
-    expect((await screen.findByRole('status')).textContent).toBe('Rebase complete; saved edits restored.');
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Resolve with AI' })).toBeNull());
+    expect((await screen.findByRole('status')).textContent).toBe('Recovery complete.');
   });
 
   describe('restore conflict', () => {
@@ -174,7 +217,7 @@ describe('Project rebase', () => {
     it('shows a one-line summary, a plain-language explanation and the conflicted paths instead of the raw git output', async () => {
       setup({ ...context, operation: conflicted });
       const status = await screen.findByTestId('status');
-      await within(status).findByRole('button', { name: 'Send to rebase prompt' });
+      await within(status).findByRole('button', { name: 'Resolve with AI' });
 
       const summary = within(status).getByTestId('rebase-error-summary');
       expect(summary.textContent).toBe(lines[0]);
@@ -182,13 +225,13 @@ describe('Project rebase', () => {
       expect(within(status).getByText(`Your saved edits conflict with the rebased branch; stash ${SHA.slice(0, 8)} is kept`)).toBeTruthy();
       expect(within(status).getAllByRole('listitem').map(item => item.textContent)).toEqual(['cmd/query/go.mod', 'go.mod']);
       expect(within(status).queryByText(/could not restore untracked files/)).toBeNull();
-      expect(within(status).getByRole('button', { name: 'Abort and restore edits' })).toBeTruthy();
+      expect(within(status).queryByRole('button', { name: 'Abort rebase…' })).toBeNull();
     });
 
     it('floats the failure and recovery actions over the pane instead of taking layout space', async () => {
       setup({ ...context, operation: conflicted });
       const panel = await screen.findByRole('region', { name: 'Rebase status' });
-      await within(panel).findByRole('button', { name: 'Abort and restore edits' });
+      await within(panel).findByRole('button', { name: 'Resolve with AI' });
 
       expect(panel.className.split(' ')).toEqual(expect.arrayContaining(['absolute', 'z-30', 'overflow-auto', 'max-h-[60%]']));
     });
@@ -212,7 +255,7 @@ describe('Project rebase', () => {
     it('keeps the status block out of the trigger bar', async () => {
       setup({ ...context, operation: conflicted });
       const status = await screen.findByTestId('status');
-      await within(status).findByRole('button', { name: 'Send to rebase prompt' });
+      await within(status).findByRole('button', { name: 'Resolve with AI' });
       expect(within(screen.getByTestId('bar')).queryByRole('alert')).toBeNull();
       expect(within(status).getByRole('alert')).toBeTruthy();
     });

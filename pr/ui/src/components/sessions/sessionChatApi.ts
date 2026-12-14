@@ -59,8 +59,7 @@ function parseSessionResume(payload: unknown): SessionResume {
   };
 }
 
-// tail=1 keeps the read to the session's metadata and its newest message.
-export const sessionResumeUrl = (sessionId: string) => `${captainSessionUrl(sessionId)}?tail=1`;
+export const sessionResumeUrl = (sessionId: string) => `${captainSessionUrl(sessionId)}?view=resume`;
 
 export async function fetchSessionResume({ sessionId, signal }: { sessionId: string; signal: AbortSignal }): Promise<SessionResume> {
   return parseSessionResume(await fetchJSON<unknown>({ url: sessionResumeUrl(sessionId), signal, context: RESUME_CONTEXT }));

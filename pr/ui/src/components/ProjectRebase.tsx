@@ -1,15 +1,18 @@
 import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { compactAISpecRuntime, SessionTail, SpecRuntimeBar, type AISpecRuntimeValue } from '@flanksource/clicky-ui/ai';
-import { Button, Combobox, Modal, SplitButton, type DropdownMenuItem } from '@flanksource/clicky-ui/components';
+import { Button, Combobox, DropdownMenu, Modal, SplitButton, type DropdownMenuItem } from '@flanksource/clicky-ui/components';
 import { ActionError, AnsiHtml } from '@flanksource/clicky-ui/data';
-import { UiCog, UiGitMerge, UiSparkles, UiWarningTriangle } from '@flanksource/clicky-ui/icons';
+import { UiCog, UiDotsVertical, UiGitMerge, UiSparkles, UiWarningTriangle } from '@flanksource/clicky-ui/icons';
 import { HttpError, mutationJSON, queryKeys } from '../query';
 import { useProjectRebaseContext } from '../projectGitQueries';
 import { chatModelsQuery, chatRuntimesQuery } from './oneShotQueries';
 import type { RebaseOperation, RebaseStart, RebaseStrategy } from '../types/branchRebase';
 import { projectDiffQueryKey } from './projectMutations';
 import { usePromptRun } from './promptRun';
+import { promptCatalogQuery, runnablePromptName, scopeQueryFor } from './prompts/promptCatalog';
+import { useIsMobile } from '../useIsMobile';
+import { RebaseRecoveryContext } from './rebaseAction';
 
 // Monaco loads only once someone opens the conflict editor.
 const RebaseConflictResolver = lazy(() => import('./RebaseConflictResolver').then(m => ({ default: m.RebaseConflictResolver })));
@@ -19,8 +22,7 @@ export const BRANCH_REBASE_PROMPT = 'branch-rebase';
 interface RebaseParts {
   // The Rebase… entry point, as an option for the PR split buttons' menus.
   action: DropdownMenuItem;
-  // Notices, failures, recovery actions and the Rebase dialog, as a floating
-  // panel; render it inside a `relative` container it may overlay.
+  // Inline on mobile, floating on desktop.
   status: ReactNode;
 }
 
@@ -34,10 +36,11 @@ interface Props {
 
 export function ProjectRebase({ projectName, worktree, branch, generation, children }: Props) {
   const client = useQueryClient();
+  const mobile = useIsMobile();
   const [open, setOpen] = useState(false);
-  const [runtimeOpen, setRuntimeOpen] = useState(false);
+  const [confirmation, setConfirmation] = useState<{ id: string; action: 'abort' | 'agent' } | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [resolving, setResolving] = useState(false);
+  const [resolving, setResolving] = useState<{ id: string; path: string } | null>(null);
   const [notice, setNotice] = useState('');
   const [target, setTarget] = useState('refs/remotes/origin/main');
   const url = `/api/projects/${encodeURIComponent(projectName)}/branch/rebase`;
@@ -57,19 +60,19 @@ export function ProjectRebase({ projectName, worktree, branch, generation, child
     }),
     onSuccess: result => setNotice(result.stashKept
       ? `${strategyNoun(result.strategy, true)} of ${result.branch} retired: it was no longer in progress. Saved edits are kept in stash ${result.stashSha.slice(0, 8)} (gavel-rebase:${result.id}).`
-      : `${strategyNoun(result.strategy, true)} ${result.phase === 'aborted' ? 'aborted' : 'complete'}; saved edits restored.`),
+      : `${strategyNoun(result.strategy, true)} ${result.phase === 'aborted' ? 'aborted' : 'complete'}.${result.stashSha ? ' Saved edits restored.' : ''}`),
     onSettled: refresh,
   });
-  const ai = usePromptRun({ prompt: BRANCH_REBASE_PROMPT, label: 'rebase run', onSuccess: () => { mutation.reset(); setNotice('Rebase complete; saved edits restored.'); }, onSettled: () => { void refresh(); } });
+  const ai = usePromptRun({ prompt: BRANCH_REBASE_PROMPT, label: 'rebase run', onSuccess: () => { mutation.reset(); setNotice('Recovery complete.'); }, onSettled: () => { void refresh(); } });
   const body = mutation.error instanceof HttpError ? mutation.error.body as { operation?: RebaseOperation } | null : null;
   const operation = context.data?.operation ?? body?.operation;
-  const busy = mutation.isPending || ai.active;
+  const busy = mutation.isPending || ai.active || context.isPlaceholderData;
   const reason = !worktree ? 'Select a checked-out branch to rebase.' : !branch && !operation ? 'Detached worktrees cannot start a rebase.' : '';
   const error = mutation.error?.message || context.error?.message || operation?.error;
   const active = operation && operation.phase !== 'done' && operation.phase !== 'aborted';
   const send = (runtime: AISpecRuntimeValue = {}) => {
     if (!operation || !context.data?.executable) return;
-    setRuntimeOpen(false);
+    setConfirmation(null);
     void ai.start({ gavelExecutable: context.data.executable, worktree: operation.worktree, operation: operation.id, branch: operation.branch, target: operation.target, targetSha: operation.targetSha, phase: operation.phase, error: operation.error, conflicts: operation.conflicts, stashSha: operation.stashSha }, { spec: compactAISpecRuntime(runtime) });
   };
   const openDialog = () => { mutation.reset(); setOpen(true); void context.refetch(); };
@@ -83,27 +86,42 @@ export function ProjectRebase({ projectName, worktree, branch, generation, child
   // Git has the rebase (or merge) stopped on conflicts the user can resolve here.
   const paused = active && operation.phase === 'rebase';
   const continueOperation = () => mutation.mutate({ action: 'continue', operation });
+  const resolve = paused ? (path: string) => setResolving({ id: operation.id, path }) : undefined;
+  const recovery = active ? { id: operation.id, branch: operation.branch, conflicts: operation.conflicts, resolve, busy } : null;
+  const noun = strategyNoun(operation?.strategy);
+  const canAbort = active && !operation.phase.startsWith('restore');
+  const abortLabel = `Abort ${noun}…`;
+  const confirmAbort = canAbort ? () => setConfirmation({ id: operation.id, action: 'abort' }) : undefined;
 
   const action: DropdownMenuItem = { label: <span className="flex items-center gap-2"><UiGitMerge />Rebase…</span>, title: reason || undefined, disabled, onSelect: openDialog };
 
   const showStatus = (notice && !active) || error || active || ai.active || ai.state.status === 'failed';
   const status = <>
-    {/* Floats over the pane (the caller supplies a positioned parent) so showing it never pushes the content down. */}
-    {showStatus && <section aria-label="Rebase status" className="absolute inset-x-2 bottom-2 z-30 flex max-h-[60%] min-w-0 flex-col gap-1.5 overflow-auto rounded-md border border-border bg-card px-3 py-2 text-xs shadow-lg md:left-auto md:right-4 md:bottom-4 md:w-[40rem] md:max-w-[calc(100%-2rem)]">
+    {showStatus && <section aria-label="Rebase status" className={mobile
+      ? 'max-h-[55%] shrink-0 space-y-2 overflow-auto border-b border-border bg-card px-3 py-2 text-sm [overflow-wrap:anywhere]'
+      : 'absolute bottom-4 right-4 z-30 flex max-h-[60%] w-[40rem] max-w-[calc(100%-2rem)] min-w-0 flex-col gap-1.5 overflow-auto rounded-md border border-border bg-card px-3 py-2 text-xs shadow-lg'}>
       {notice && !active && <span role="status">{notice}</span>}
-      {error && <RebaseFailure error={error} operation={operation} />}
-      {active && <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
-        <span className="min-w-0 break-words">{strategyNoun(operation.strategy, true)} of {operation.branch}: {operation.phase}{operation.stashSha && ` · saved edits: ${operation.stashSha.slice(0, 8)}`}</span>
-        {!error && <ConflictPaths paths={operation.conflicts} />}
-        {paused && operation.conflicts.length > 0 && <Button size="sm" disabled={busy} onClick={() => setResolving(true)}>Resolve conflicts…</Button>}
-        {paused && operation.conflicts.length === 0 && <Button size="sm" disabled={busy} loading={mutation.isPending} onClick={continueOperation}>Continue {strategyNoun(operation.strategy)}</Button>}
-        <SplitButton variant="outline" size="sm" disabled={busy || !context.data?.executable} title="Rebase prompt options" label="Send to rebase prompt" onClick={() => send()}
-          items={[{ label: <span className="flex items-center gap-2"><UiSparkles />Choose runtime…</span>, onSelect: () => setRuntimeOpen(true) }]} />
-        <Button variant="outline" size="sm" disabled={busy || operation.phase.startsWith('restore')} onClick={() => mutation.mutate({ action: 'abort', operation })}>Abort and restore edits</Button>
+      {error && !(mobile && paused) && <RebaseFailure error={error} operation={operation} />}
+      {active && <div className="flex min-w-0 flex-wrap items-center gap-2">
+        {paused ? <PausedSummary operation={operation} /> : <span>{strategyNoun(operation.strategy, true)} of {operation.branch} · {operation.phase}</span>}
+        {!error && !(mobile && paused) && <ConflictPaths paths={operation.conflicts} />}
+        {resolve && <Button size="sm" className="max-md:min-h-11 max-md:w-full max-md:text-sm" disabled={busy} loading={mutation.isPending}
+          onClick={() => operation.conflicts.length ? resolve(operation.conflicts[0]!) : continueOperation()}>
+          {operation.conflicts.length ? 'Resolve conflicts…' : `Continue ${noun}`}
+        </Button>}
+        <Button variant="outline" size="sm" className="max-md:min-h-11 max-md:flex-1 max-md:text-sm" disabled={busy || !context.data?.executable}
+          onClick={() => setConfirmation({ id: operation.id, action: 'agent' })}><UiSparkles />Resolve with AI</Button>
+        {mobile && error && paused && <GitDetails error={error} />}
+        {confirmAbort && (mobile
+          ? <DropdownMenu menuLabel="Recovery actions" trigger={<Button variant="outline" size="icon" className="size-11" aria-label="Recovery actions" disabled={busy}><UiDotsVertical /></Button>}
+              items={[{ label: <span className="flex min-h-9 items-center text-destructive">{abortLabel}</span>, onSelect: confirmAbort, disabled: busy }]} />
+          : <Button variant="outline" size="sm" disabled={busy} onClick={confirmAbort}>{abortLabel}</Button>)}
       </div>}
+      {mobile && paused && mutation.isError && (mutation.variables.action === 'abort' || !operation.conflicts.length) &&
+        <p role="alert" className="text-destructive">Could not {mutation.variables.action ?? 'start'} the {noun}. See Details for Git output.</p>}
       {ai.active && <span className="flex min-w-0 flex-1 items-center gap-2">
         {ai.state.status === 'running' && ai.state.sessionId ? <SessionTail src={`/api/captain/sessions/${encodeURIComponent(ai.state.sessionId)}`} className="min-w-0 flex-1" /> : 'Starting the rebase prompt…'}
-        {ai.state.status === 'running' && <Button variant="ghost" size="sm" onClick={() => { void ai.stop(); }}>Stop</Button>}
+        {ai.state.status === 'running' && <Button variant="ghost" size="sm" className="max-md:min-h-11" onClick={() => { void ai.stop(); }}>Stop</Button>}
       </span>}
       {ai.state.status === 'failed' && <span role="alert" className="text-destructive">{ai.state.error}</span>}
     </section>}
@@ -132,13 +150,47 @@ export function ProjectRebase({ projectName, worktree, branch, generation, child
       onClose={() => setAdvancedOpen(false)}
       onStart={start => { setTarget(start.target); begin(start); }}
     />}
-    {resolving && paused && <Suspense fallback={null}>
-      <RebaseConflictResolver projectName={projectName} operation={operation} busy={busy} onClose={() => setResolving(false)} onResolved={refresh} onContinue={continueOperation} continueError={mutation.variables?.action === 'continue' ? mutation.error : null} />
+    {paused && resolving?.id === operation.id && <Suspense fallback={<span role="status">Loading conflict editor…</span>}>
+      <RebaseConflictResolver key={operation.id} initialPath={resolving.path} projectName={projectName} operation={operation} busy={busy} onClose={() => setResolving(null)} onResolved={refresh} onContinue={continueOperation} continueError={mutation.variables?.action === 'continue' ? mutation.error : null} />
     </Suspense>}
-    {runtimeOpen && <RebaseRuntimeDialog busy={busy} onClose={() => setRuntimeOpen(false)} onSend={send} />}
+    {active && confirmation?.id === operation.id && confirmation.action === 'agent' && <RebaseRuntimeDialog projectName={projectName} operation={operation} busy={busy || !context.data?.executable} onClose={() => setConfirmation(null)} onSend={send} />}
+    {canAbort && confirmation?.id === operation.id && confirmation.action === 'abort' &&
+      <Modal open title={`Abort ${noun}?`} onClose={() => setConfirmation(null)} size="sm" footer={<>
+        <Button className="max-md:min-h-11" variant="ghost" onClick={() => setConfirmation(null)}>Cancel</Button>
+        <Button className="max-md:min-h-11" variant="destructive" disabled={busy} onClick={() => {
+          setConfirmation(null);
+          mutation.mutate({ action: 'abort', operation });
+        }}>Abort {noun}</Button>
+      </>}>
+        <p>Aborting the {noun} of <strong className="break-all">{operation.branch}</strong> will discard conflict resolutions made during this operation.</p>
+        {operation.stashSha && <p className="mt-2">Gavel will try to restore your earlier edits from stash <code>{operation.stashSha.slice(0, 8)}</code>. If restoration fails, the stash is kept.</p>}
+      </Modal>}
   </>;
 
-  return <>{children({ action, status })}</>;
+  return <RebaseRecoveryContext.Provider value={recovery}>{children({ action, status })}</RebaseRecoveryContext.Provider>;
+}
+
+function PausedSummary({ operation }: { operation: RebaseOperation }) {
+  const target = operation.target.replace(/^refs\/(heads|remotes)\//, '');
+  const count = operation.conflicts.length;
+  return <div role="status" className="w-full [overflow-wrap:anywhere]">
+    <div className="flex flex-wrap items-center gap-x-2 font-semibold">
+      <UiWarningTriangle className="text-amber-600" />{strategyNoun(operation.strategy, true)} paused
+      <span className="text-xs font-medium text-muted-foreground">{count ? `${count} conflict${count === 1 ? '' : 's'} remaining` : 'No conflicts left'}</span>
+    </div>
+    <div>{operation.strategy === 'merge' ? `${target} into ${operation.branch}` : `${operation.branch} onto ${target}`}</div>
+    {operation.stashSha && <span className="text-xs text-muted-foreground">Saved edits in stash {operation.stashSha.slice(0, 8)}</span>}
+  </div>;
+}
+
+function GitDetails({ error }: { error: string }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <Button variant="ghost" className="min-h-11 px-2" onClick={() => setOpen(true)}>Details</Button>
+    {open && <Modal open title="Git output" onClose={() => setOpen(false)}>
+      <AnsiHtml text={error} className="whitespace-pre-wrap break-all rounded bg-black p-3 font-mono text-xs text-gray-100" />
+    </Modal>}
+  </>;
 }
 
 // strategyNoun names an operation in status text; operations recorded before
@@ -190,19 +242,23 @@ function RebaseAdvancedDialog({ branch, targets, initialTarget, busy, onClose, o
 
 // Picks the Captain runtime (mode, model, effort…) layered over the branch-rebase
 // prompt's frontmatter; unset fields inherit it.
-function RebaseRuntimeDialog({ busy, onClose, onSend }: { busy: boolean; onClose: () => void; onSend: (runtime: AISpecRuntimeValue) => void }) {
+function RebaseRuntimeDialog({ projectName, operation, busy, onClose, onSend }: { projectName: string; operation: RebaseOperation; busy: boolean; onClose: () => void; onSend: (runtime: AISpecRuntimeValue) => void }) {
   const [runtime, setRuntime] = useState<AISpecRuntimeValue>({});
   const models = useQuery(chatModelsQuery());
   const families = useQuery(chatRuntimesQuery());
-  const catalogError = models.error ?? families.error;
+  const catalog = useQuery(promptCatalogQuery(scopeQueryFor(projectName)));
+  const entry = catalog.data?.find(item => runnablePromptName(item) === BRANCH_REBASE_PROMPT);
+  const catalogError = models.error ?? families.error ?? catalog.error ??
+    (entry?.parseError ? new Error(entry.parseError) : catalog.data && !entry ? new Error('Missing branch-rebase prompt') : null);
   return (
-    <Modal open onClose={onClose} title="Send to rebase prompt" size="md" footer={<>
-      <Button variant="ghost" onClick={onClose}>Cancel</Button>
-      <Button disabled={busy || !models.data || !families.data} onClick={() => onSend(runtime)}>Send to rebase prompt</Button>
+    <Modal open onClose={onClose} title="Resolve with AI" size="md" footer={<>
+      <Button className="max-md:min-h-11" variant="ghost" onClick={onClose}>Cancel</Button>
+      <Button className="max-md:min-h-11" disabled={busy || !models.data || !families.data || !entry || !!catalogError} onClick={() => onSend(runtime)}>Start agent</Button>
     </>}>
       <div className="flex flex-col gap-2 text-sm">
-        {catalogError ? <ActionError error={catalogError} title="Could not load agent runtimes" /> : models.data && families.data
-          ? <SpecRuntimeBar ariaLabel="Rebase prompt runtime" models={models.data} families={families.data} value={runtime} onChange={setRuntime} readOnly={busy} />
+        <p>The agent can edit files, stage resolutions and continue the {strategyNoun(operation.strategy)} of <strong className="break-all">{operation.branch}</strong>. It will not push changes.</p>
+        {catalogError ? <ActionError error={catalogError} title="Could not load agent runtimes" /> : models.data && families.data && entry
+          ? <SpecRuntimeBar ariaLabel="Rebase prompt runtime" models={models.data} families={families.data} value={runtime} effectiveMode={entry.effective.mode} effectiveModel={entry.effective.model} onChange={setRuntime} readOnly={busy} />
           : <p role="status" className="text-muted-foreground">Loading agent runtimes…</p>}
         <p className="text-xs text-muted-foreground">Unset options inherit the branch-rebase prompt's runtime.</p>
       </div>

@@ -66,6 +66,12 @@ describe('chat context surfaces', () => {
     expect(chatContextTypeConfig.todo?.icon).toBeDefined();
     expect(chatContextTypeConfig.project?.icon).toBeDefined();
   });
+
+  it('links project badges by encoded project name rather than the short entity id', () => {
+    expect(chatContextTypeConfig.project?.href?.({
+      id: 'entity:project:cap', type: 'project', label: 'Captain UI',
+    })).toBe('/projects/Captain%20UI');
+  });
 });
 
 describe('createGavelEntityClient', () => {

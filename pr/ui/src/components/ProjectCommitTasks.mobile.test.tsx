@@ -19,25 +19,35 @@ vi.mock('@flanksource/clicky-ui/hooks', async importOriginal => ({
   ...await importOriginal<typeof import('@flanksource/clicky-ui/hooks')>(),
   useTaskRuns: () => ({ runs: [{ id: 'finished-commit' }], status: '' }),
   useTaskRun: () => ({
-    snapshots: [{ id: 'finished-commit', groupId: 'finished-commit', name: 'Commit project', type: 'group', status: run.status }],
+    snapshots: [{ id: 'finished-commit', groupId: 'finished-commit', name: 'Commit project', type: 'group', status: run.status,
+      controls: run.status === 'failed' ? ['retry'] : [], details: { entries: [{ taskId: 'open', action: 'open-pr', files: [] }] } }],
     isComplete: run.complete, status: '',
   }),
 }));
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-const tasks = (preferredRunId?: string) => (
+const tasks = (preferredRunId?: string, recovering = false) => (
   <QueryClientProvider client={client}>
-    <ProjectCommitTasks projectName="example" preferredRunId={preferredRunId} onLockedFilesChange={vi.fn()} onErrorChange={vi.fn()} onComplete={vi.fn()} onRunChange={vi.fn()} />
+    <ProjectCommitTasks projectName="example" recovering={recovering} preferredRunId={preferredRunId} onLockedFilesChange={vi.fn()} onErrorChange={vi.fn()} onComplete={vi.fn()} onRunChange={vi.fn()} />
   </QueryClientProvider>
 );
 
 describe('mobile commit run', () => {
-  it.each([
-    { status: 'running', complete: false },
-    { status: 'failed', complete: true },
-  ])('keeps $status run details visible with no collapse chip', ({ status, complete }) => {
-    run.status = status;
-    run.complete = complete;
+  it('summarizes a failed PR and blocks retry until recovery ends', () => {
+    run.status = 'failed';
+    const { rerender } = render(tasks(undefined, true));
+    expect(screen.queryByText('Commit project')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Previous Open PR failed' }));
+    expect(screen.getByText('Commit project')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Retry Open PR' }).hasAttribute('disabled')).toBe(true);
+    rerender(tasks());
+    expect(screen.getByRole('button', { name: 'Retry Open PR' }).hasAttribute('disabled')).toBe(false);
+  });
+
+  it('keeps running details visible with no collapse chip', () => {
+    run.status = 'running';
+    run.complete = false;
     render(tasks());
 
     expect(screen.getByText('Commit project')).toBeTruthy();

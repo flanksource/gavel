@@ -111,13 +111,17 @@ describe('RunAfterCreation', () => {
     expect(fetchMock.mock.calls.map(call => new URL(String(call[0]), 'http://gavel.test').searchParams.get('status'))).toEqual(['draft', 'pending']);
   });
 
-  it('reads a remembered step the new status does not offer as None', async () => {
+  it('blocks an explicitly chosen step until an incompatible status is reconciled', async () => {
     stubSteps();
     renderHarness('draft');
     await waitFor(() => expect(options()).toContain('Triage new'));
     fireEvent.change(screen.getByLabelText('Run after creation'), { target: { value: 'triage.new' } });
     fireEvent.click(screen.getByText('to pending'));
-    await waitFor(() => expect(options()).toEqual(['None', 'Run', 'Plan']));
+    expect(screen.getByText('Save').hasAttribute('disabled')).toBe(true);
+    expect((await screen.findByRole('alert')).textContent).toContain('triage.new');
+    expect(screen.getByText('Save').hasAttribute('disabled')).toBe(true);
+    fireEvent.change(screen.getByLabelText('Run after creation'), { target: { value: '' } });
+    expect(screen.getByText('Save').hasAttribute('disabled')).toBe(false);
     expect(payload()).toEqual({ title: 't' });
   });
 

@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
 import { CacheView } from '@flanksource/clicky-ui/devtools';
+import { CACHE_BASE } from '../cacheListings';
 import { openEventStream } from '../eventHub';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
 import type { ActivitySnapshot, ActivityEntry, ActivityKindStats, CacheStatus, GitMetrics } from '../types';
@@ -182,7 +183,7 @@ export function ActivityView() {
 
         <section aria-label="Cache registry" className="mb-4 overflow-hidden rounded-md border border-border bg-card">
           <h3 className="px-3 pt-3 text-xs font-semibold uppercase text-muted-foreground">Cache registry</h3>
-          <CacheView enabled={visible} />
+          <CacheView enabled={visible} contentsBase={resource => resource.startsWith('github-') ? undefined : CACHE_BASE} />
         </section>
 
         {cache && <CachePanel cache={cache} />}

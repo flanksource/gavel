@@ -45,6 +45,25 @@ function wrapper(queryClient: QueryClient) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('todo mutations', () => {
+  it('reuses the creation key after a lost response and rotates it after success', async () => {
+    const keys: (string | null)[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
+      keys.push(new Headers(init.headers).get('Idempotency-Key'));
+      if (keys.length === 1) throw new Error('lost response');
+      return Response.json({ todo: todo() });
+    }));
+    const hook = renderHook(() => useCreateTodoMutation('/repo'), { wrapper: wrapper(client()) });
+    const create = () => hook.result.current.mutateAsync({ body: '{}' });
+    await act(async () => {
+      await expect(create()).rejects.toThrow('lost response');
+      await create();
+      await create();
+    });
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toEqual(keys[0]);
+    expect(keys[2]).not.toEqual(keys[0]);
+  });
+
   it('stores a created todo and invalidates every cached todo list, per-workspace and all-workspace alike', async () => {
     const queryClient = client();
     const created = todo({ ref: 'created-1', title: 'Created' });

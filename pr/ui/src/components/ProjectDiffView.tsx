@@ -1,7 +1,8 @@
 import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
-import { GitDiffPanel, parseUnifiedDiff, type DiffLineSelection, type GitDiffPayload } from '@flanksource/clicky-ui/data';
+import { GitDiffPanel, ImagePreview, parseUnifiedDiff, type DiffLineSelection, type GitDiffPayload } from '@flanksource/clicky-ui/data';
+import { isImagePath } from '@flanksource/clicky-ui/file-findings';
 import { UiDiff, UiEdit } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
 import { projectApiUrl } from './projectApiUrl';
@@ -67,6 +68,13 @@ export function ProjectDiffView({ projectName, path, refreshKey = 0, worktree, a
   const stale = data && selection && selection !== true && selection.revision !== data.revision;
   const gutter = data?.revision && onSelect && !data.binary && !data.truncated && (data.staged || data.unstaged)
     ? lineSelection({ selection: stale ? undefined : selection, revision: data.revision, diff: data.diff, onSelect }) : undefined;
+  const preview = (layer: 'index' | 'worktree', patch: string) => {
+    if (!data?.binary || !isImagePath(path) || /^deleted file mode /m.test(patch)) return null;
+    const src = projectApiUrl({ projectName, resource: 'diff', worktree, query: [
+      ['path', path], ['image', layer], ['v', String(diff.dataUpdatedAt)],
+    ] });
+    return <ImagePreview src={src} alt={path} className="h-[50vh]" />;
+  };
   return (
     <div className="flex h-full min-h-0 flex-col">
       <DiffHeader path={path}>
@@ -78,8 +86,12 @@ export function ProjectDiffView({ projectName, path, refreshKey = 0, worktree, a
       {stale && <div role="alert" className="px-4 py-2 text-xs text-destructive">The file changed. Select the lines again before committing.</div>}
       {data?.binary && (data.staged || data.unstaged) ? (
         <div className="min-h-0 flex-1 overflow-auto">
-          {data.unstaged !== '' && <DiffSection title="Unstaged changes" payload={{ ...data, diff: data.unstaged }} />}
-          {data.staged !== '' && <DiffSection title="Staged changes" payload={{ ...data, diff: data.staged }} />}
+          {data.unstaged !== '' && <DiffSection title="Unstaged changes" payload={{ ...data, diff: data.unstaged }}>
+            {preview('worktree', data.unstaged)}
+          </DiffSection>}
+          {data.staged !== '' && <DiffSection title="Staged changes" payload={{ ...data, diff: data.staged }}>
+            {preview('index', data.staged)}
+          </DiffSection>}
         </div>
       ) : (
         <GitDiffPanel
@@ -146,11 +158,11 @@ function ProjectFileEdit({ projectName, path, worktree, actions, onClose }: Pick
   </div>;
 }
 
-function DiffSection({ title, payload }: { title: string; payload: GitDiffPayload }) {
+function DiffSection({ title, payload, children }: { title: string; payload: GitDiffPayload; children: ReactNode }) {
   return (
     <section aria-label={title} className="border-b border-border last:border-b-0">
       <h4 className="sticky top-0 z-10 border-b border-border bg-muted px-4 py-1.5 text-xs font-semibold text-muted-foreground">{title}</h4>
-      <GitDiffPanel payload={payload} className="border-t-0" maxHeightClassName="max-h-none" />
+      {children ?? <GitDiffPanel payload={payload} className="border-t-0" maxHeightClassName="max-h-none" />}
     </section>
   );
 }

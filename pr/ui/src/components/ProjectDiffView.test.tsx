@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { Button } from '@flanksource/clicky-ui/components';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LocalSelection } from './useProjectStage';
@@ -90,7 +91,7 @@ describe('ProjectDiffView editing', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     render(<Provider client={createClient()}>
-      <ProjectDiffView projectName="gavel" path={path} worktree={worktree} actions={<button type="button">Run prompt</button>} />
+      <ProjectDiffView projectName="gavel" path={path} worktree={worktree} actions={<Button type="button">Run prompt</Button>} />
     </Provider>);
     return () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT');
   }

@@ -24,8 +24,8 @@ vi.mock('./ProjectStatusView', () => ({
     return (
       <div data-testid="status-view">
         Status {project.name} in {worktree ?? 'main checkout'} diff={diffPath}
-        {slot && createPortal(<button type="button" aria-label="Show commit details" />, slot)}
-        {rebase && <button type="button" disabled={rebase.disabled} onClick={rebase.onSelect}>{rebase.label}</button>}
+        {slot && createPortal(<Button type="button" aria-label="Show commit details" />, slot)}
+        {rebase && <Button type="button" disabled={rebase.disabled} onClick={rebase.onSelect}>{rebase.label}</Button>}
       </div>
     );
   },
@@ -193,6 +193,29 @@ describe('ProjectRefPane', () => {
       ['chore: already on main', false],
     ]);
     expect(requests).toContain(commitsUrl);
+  });
+
+  it('opens an individual commit on a branch without a checkout and returns to all changes', async () => {
+    const hash = 'c'.repeat(40);
+    const requests: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requests.push(url);
+      if (url === '/api/git/focus') return new Response(null, { status: 204 });
+      if (url === '/api/projects/gavel/git') return Response.json(git);
+      if (url === '/api/projects/gavel/commits?branch=spike&limit=500') {
+        return Response.json([{ hash, subject: 'Add feature', authorName: 'Sam', authorDate: feat.lastCommitAt }]);
+      }
+      if (url.startsWith('/api/todos/commits/diff?')) return Response.json({ diff: '@@ -1 +1 @@\n-before\n+after' });
+      throw new Error(`unexpected request ${url}`);
+    }));
+    renderPane('br:spike');
+    fireEvent.click(await screen.findByRole('radio', { name: 'Commits' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Add feature/ }));
+    expect(await screen.findByText(/after/)).toBeTruthy();
+    expect(requests).toContain(`/api/todos/commits/diff?dir=%2Fwork%2Fgavel&hash=${hash}`);
+    fireEvent.click(screen.getByRole('radio', { name: /Committed changes/ }));
+    expect(screen.getByRole('button', { name: 'Branch view spike' })).toBeTruthy();
   });
 
   it('offers Commits on a main checkout that is not ahead of the base', async () => {
@@ -484,6 +507,23 @@ describe('ProjectRefPane', () => {
   describe('on a phone', () => {
     beforeEach(() => { viewport.mobile = true; });
     afterEach(() => { viewport.mobile = false; });
+
+    it('shows the rebasing branch and removes checkout actions while detached for recovery', async () => {
+      const checkout = { ...primary, branch: '', detached: true };
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        if (url === '/api/projects/gavel/git') return Response.json({ ...git, currentBranch: '', baseCheckedOut: false, worktrees: [checkout, feat] });
+        if (url.startsWith('/api/projects/gavel/branch/rebase?')) return Response.json({
+          executable: 'gavel', branch: '', head: 'mid', dirtyCount: 1, targets: [],
+          operation: { id: 'paused', worktree: primary.path, branch: 'topic', phase: 'rebase', target: 'refs/remotes/origin/main', conflicts: ['go.mod'] },
+        });
+        throw new Error(`Unexpected request ${url}`);
+      }));
+      renderPane();
+      expect(await screen.findByText('gavel · topic')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Switch to main…' })).toBeNull();
+      expect(screen.queryByRole('radio', { name: 'Working changes' })).toBeNull();
+      expect(screen.getByText('topic onto origin/main')).toBeTruthy();
+    });
 
     it('puts the picker on one line, and the stats on a single small line below', async () => {
       stubGit();

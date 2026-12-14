@@ -67,6 +67,10 @@ const chatContextSurfaceIcon: EntityContextSurfaceIcon = surface =>
 export const chatContextTypeConfig: ContextTypeConfig = {
   ...Object.fromEntries(Object.entries(CHAT_CONTEXT_SURFACES).map(([key, { icon }]) => [key, { icon }])),
   ...PAGE_CONTEXT_TYPES,
+  project: {
+    icon: CHAT_CONTEXT_SURFACES.project.icon,
+    href: item => `/projects/${encodeURIComponent(item.label)}`,
+  },
 };
 
 /** One thread of the cached `comments` listing, as far as a context item reads it. */

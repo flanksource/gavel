@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { fetchJSON } from '../../query';
 import type { AgentSession } from '../../types';
-import { captainSessionUrl } from '../todos/TodoSessionDetail';
+import { sessionResumeUrl } from './sessionChatApi';
 
 export function useSessionSelection(sessions: AgentSession[] | undefined, id: string) {
   const listed = sessions?.find(session => session.id === id);
@@ -10,7 +10,7 @@ export function useSessionSelection(sessions: AgentSession[] | undefined, id: st
     queryKey: ['sessions', 'identity', id],
     queryFn: async ({ signal }) => {
       const payload = await fetchJSON<unknown>({
-        url: `${captainSessionUrl(id)}?tail=1`, signal, context: 'Resolve session',
+        url: sessionResumeUrl(id), signal, context: 'Resolve session',
       });
       if (typeof payload !== 'object' || payload === null || !('id' in payload) || typeof payload.id !== 'string' || !payload.id.trim()) {
         throw new Error('Resolve session: Captain did not return a session ID');

@@ -1,8 +1,9 @@
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { PRDetail, PRInfo } from '../types';
 import { SessionTail } from '@flanksource/clicky-ui/ai';
-import { Button, Modal, SegmentedControl, Switch, zIndex, type HostedModalProps, type ModalFormDefinition, type SegmentedOption } from '@flanksource/clicky-ui/components';
+import { Button, Modal, SegmentedControl, zIndex, type HostedModalProps, type ModalFormDefinition, type SegmentedOption } from '@flanksource/clicky-ui/components';
 import { UiGitGraph, UiGitMerge, UiGitPr, UiRocket, UiSparkles } from '@flanksource/clicky-ui/icons';
 import { HttpError, mutationJSON, queryKeys } from '../query';
 import { usePromptRun } from './promptRun';
@@ -13,6 +14,21 @@ type Draft = ReturnType<typeof readPRActionDraft>;
 type UpdateBranchConflict = { error: string; rebase?: Record<string, unknown>; rebaseBlocked?: string };
 type RebaseRefusal = { error: string; detail?: string; rebase?: Record<string, unknown>; rebaseBlocked?: string };
 const titles = { merge: 'Merge pull request', approve: 'Approve pull request', 'update-branch': 'Update branch' } as const;
+const unstableMessage = 'GitHub only waits for required checks and reviews. Auto-merge is unavailable while this PR is unstable. Wait for checks to pass before merging manually.';
+
+function mergeGuidance(info?: PRInfo) {
+  if (info?.autoMerge) return 'Auto-merge is already enabled.';
+  if (info?.mergeStateStatus === 'CLEAN') return 'Ready to merge. GitHub has no remaining requirements to wait for.';
+  if (info?.mergeStateStatus !== 'UNSTABLE') return;
+  const required = info.branchProtection?.requiredStatusCheckContexts;
+  const checks = info.statusCheckRollup?.filter(check =>
+    check.status !== 'COMPLETED' || !['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(check.conclusion)
+  ) ?? [];
+  return [unstableMessage, ...checks.map(check => {
+    const kind = required?.includes(check.name) ? 'required, ' : '';
+    return `${check.name} (${kind}${(check.conclusion || check.status).toLowerCase().replaceAll('_', ' ')})`;
+  })].join('\n');
+}
 const methods: SegmentedOption<MergeMethod>[] = [
   { id: 'rebase', label: 'Rebase', icon: UiGitMerge, title: 'Rebase and merge' },
   { id: 'squash', label: 'Squash', icon: UiGitPr, title: 'Squash and merge' },
@@ -70,18 +86,29 @@ function PRActionDialog({ initialDraft, modalProps, submit }: HostedModalProps) 
   });
   const busy = disabled || mutations > 0 || rebase.active;
   const { pending } = draft;
+  const { data } = useQuery<PRDetail>({ queryKey: queryKeys.prDetail(draft.repo, draft.number), queryFn: skipToken });
+  const info = data?.pr ?? (initialDraft.info as PRInfo | undefined);
+  const githubMerge = pending.type === 'merge' && !draft.azure;
+  const headChanged = githubMerge && !!draft.headSha && !!info?.headRefOid && draft.headSha !== info.headRefOid;
+  const guidance = githubMerge && (headChanged ? 'Head changed. Close and reopen the dialog to review the latest commits.' : mergeGuidance(info));
   const copy = actionCopy(draft);
 
-  function confirm() {
+  function confirm(auto = false) {
+    if (headChanged || (auto && guidance)) return;
     if (busy || availability?.disabled || queryClient.isMutating({ mutationKey, exact: true }) > 0) return;
+    const submission = pending.type === 'merge' ? { ...draft, pending: { ...pending, auto } } : draft;
     setDismissedError(undefined);
     void submit({
-      draft,
+      draft: submission,
       request: async () => {
         try {
-          await action.mutateAsync(draft);
+          await action.mutateAsync(submission);
           return { status: 'success', value: undefined };
         } catch (error) {
+          if (auto && error instanceof HttpError && error.status === 422 && /in unstable status/i.test(error.message)) {
+            notify();
+            return { status: 'rejected', error: unstableMessage };
+          }
           const next = draft.pending.type === 'update-branch' ? updateBranchConflict(error) : null;
           setConflict(next);
           if (next) return { status: 'rejected', error: next.error };
@@ -110,6 +137,7 @@ function PRActionDialog({ initialDraft, modalProps, submit }: HostedModalProps) 
   }
 
   const rebaseRefused = !!rebaseRefusal && pending.type === 'merge' && pending.method === 'rebase';
+  const confirmDisabled = busy || !!conflict || rebaseRefused || headChanged;
   const error = conflict ? (
     <div className="space-y-1">
       <p>{conflict.error}</p>
@@ -154,20 +182,34 @@ function PRActionDialog({ initialDraft, modalProps, submit }: HostedModalProps) 
         error={error}
         size="lg"
         footer={
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             <Button variant="outline" onClick={close}>{rebase.active ? 'Close' : 'Cancel'}</Button>
+            {githubMerge && (
+              <Button variant="secondary" disabled={confirmDisabled || !!guidance} onClick={() => confirm(true)}
+                title={guidance || 'Merge automatically once all required checks pass'}>
+                <UiRocket />Auto-merge
+              </Button>
+            )}
             {conflict?.rebase && !rebase.active ? (
               <Button disabled={busy} onClick={() => { void rebase.start(conflict.rebase!); }}>
                 <UiSparkles />Rebase with AI
               </Button>
             ) : (
-              <Button onClick={confirm} disabled={busy || !!conflict || rebaseRefused}>{copy.label}</Button>
+              <Button onClick={() => confirm()} disabled={confirmDisabled}>{copy.label}</Button>
             )}
           </div>
         }
       >
         <div className="space-y-3 text-sm text-foreground">
           <p>{copy.description}</p>
+          {guidance && (
+            <div className="space-y-2 rounded-md bg-muted p-3">
+              <p role="status" className="max-h-40 overflow-auto whitespace-pre-line break-words">{guidance}</p>
+              {!headChanged && info?.mergeStateStatus === 'UNSTABLE' && onChanged && anchor?.isConnected && (
+                <Button size="sm" variant="outline" disabled={busy} onClick={notify}>Refresh checks</Button>
+              )}
+            </div>
+          )}
           {rebase.active && (
             <div className="flex items-center gap-2 text-xs">
               {rebase.state.status === 'running' && rebase.state.sessionId
@@ -184,10 +226,6 @@ function PRActionDialog({ initialDraft, modalProps, submit }: HostedModalProps) 
           {pending.type === 'merge' && (
             <div className="space-y-2">
               <SegmentedControl aria-label="Merge method" size="sm" value={pending.method} options={methods} onChange={chooseMethod} />
-              {!draft.azure && (
-                <Switch checked={pending.auto} disabled={busy} onChange={auto => setDraft({ ...draft, pending: { ...pending, auto } })}
-                  label={<span className="inline-flex items-center gap-1.5 text-sm"><UiRocket className="text-xs" />Auto-merge</span>} />
-              )}
               {pending.method !== 'rebase' && (
                 <div className="space-y-1.5">
                   <input className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm font-medium"
@@ -255,10 +293,8 @@ function actionCopy({ pending, repo, number, base }: Draft) {
   switch (pending.type) {
     case 'merge':
       return {
-        label: pending.auto ? 'Enable auto-merge' : 'Merge',
-        description: pending.auto
-          ? `Once all required checks pass, ${ref} merges: it ${effects[pending.method]} ${base}.`
-          : `Merge ${ref}: it ${effects[pending.method]} ${base}. This cannot be undone.`,
+        label: 'Merge',
+        description: `Merge ${ref}: it ${effects[pending.method]} ${base}. This cannot be undone.`,
       };
     case 'approve':
       return { label: 'Approve', description: `Submit an approving review on ${ref}.` };

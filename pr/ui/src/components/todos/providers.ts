@@ -1,8 +1,10 @@
 import { providerIcon, type ChatModel, type ToolMeta } from '@flanksource/clicky-ui/chat';
+import { createElement } from 'react';
 import type { StaticIconComponent } from '@flanksource/clicky-ui/data';
 import { familiesFromRuntimeCatalog, type AISpecRuntimeValue, type RuntimeCatalogFamily, type RuntimePreset, type SpecRuntimeFamily } from '@flanksource/clicky-ui/ai';
 import { UiRobotAi, UiSparkles } from '@flanksource/clicky-ui/icons';
 import type { TodoRunAgent, TodoRunDriver, TodoRunEffort, TodoRunProvenance } from '../../types';
+import { CaptainProviderActions } from './CaptainProviderActions';
 
 // Captain's run context owns every selectable runtime and model. This module
 // only supplies presentation metadata and projects the returned catalog into
@@ -141,7 +143,13 @@ export function buildRunFamilies(context: RunContext): SpecRuntimeFamily[] {
   if (context.runtimes.length === 0) {
     throw new Error('Captain returned no runtime catalog');
   }
-  return familiesFromRuntimeCatalog(context.runtimes);
+  return familiesFromRuntimeCatalog(context.runtimes).map((family, index) => ({
+    ...family,
+    modes: family.modes.map(mode => mode.availability?.state === 'missing_credentials'
+      ? { ...mode, availability: { ...mode.availability, remediation: 'Add an API key in local provider setup, then refresh.' } }
+      : mode),
+    statusActions: createElement(CaptainProviderActions, { runtime: context.runtimes[index] }),
+  }));
 }
 
 export function isCmuxMode(mode: string | undefined): boolean {

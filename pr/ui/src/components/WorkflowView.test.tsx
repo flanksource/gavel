@@ -1,15 +1,8 @@
-import type { ReactNode } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { WorkflowRun } from '../types';
-import { WorkflowRunView } from './WorkflowView';
-
-vi.mock('@flanksource/clicky-ui/components', () => ({
-  Button: ({ children, onClick, className }: { children: ReactNode; onClick: () => void; className?: string }) => (
-    <button className={className} onClick={onClick}>{children}</button>
-  ),
-}));
+import { formatDuration, WorkflowRunView } from './WorkflowView';
 
 vi.mock('@flanksource/clicky-ui/icons', async importOriginal => ({
   ...await importOriginal<typeof import('@flanksource/clicky-ui/icons')>(),
@@ -22,6 +15,36 @@ vi.mock('../icons/Spinner', () => ({ Spinner: () => <span>loading</span> }));
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe('formatDuration', () => {
+  const start = '2026-01-01T00:00:10Z';
+  it.each([
+    ['completedAt before startedAt (skipped job)', '2026-01-01T00:00:09Z', '<1s'],
+    ['same instant', start, '<1s'],
+    ['under a minute', '2026-01-01T00:00:55Z', '45s'],
+    ['minutes and seconds', '2026-01-01T00:20:47Z', '20m 37s'],
+  ])('renders %s as %s', (_label, end, expected) => {
+    expect(formatDuration(start, end)).toBe(expected);
+  });
+});
+
+describe('WorkflowRunView job order', () => {
+  it('lists failing jobs before passing ones, keeping GitHub order within each group', () => {
+    const job = (databaseId: number, name: string, conclusion: string) => ({ databaseId, name, status: 'completed', conclusion });
+    const run: WorkflowRun = {
+      databaseId: 11, name: 'CI', status: 'completed', conclusion: 'failure',
+      jobs: [job(1, 'image', 'success'), job(2, 'test', 'failure'), job(3, 'release', 'success'), job(4, 'lint', 'failure')],
+    };
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <WorkflowRunView run={run} repo="acme/widget" />
+      </QueryClientProvider>,
+    );
+    const names = ['image', 'test', 'release', 'lint'];
+    const order = screen.getAllByText(new RegExp(`^(${names.join('|')})$`)).map(el => el.textContent);
+    expect(order).toEqual(['test', 'lint', 'image', 'release']);
+  });
 });
 
 describe('WorkflowRunView stale run', () => {
@@ -60,6 +83,7 @@ describe('WorkflowRunView job log fallback', () => {
         <WorkflowRunView run={run} repo="acme/widget" />
       </QueryClientProvider>,
     );
+    expect(screen.getByRole('button', { name: /CI/ }).textContent).toContain('1 job, 1 failing');
     fireEvent.click(screen.getByText('failed build'));
     await waitFor(() => expect(container.querySelector('pre')).not.toBeNull());
 

@@ -1,12 +1,15 @@
 import { useState, useMemo, useRef, useCallback, type ReactNode, type ComponentType } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { PRItem, PRDetail, PRComment, PRFileInfo, GavelResultsSummary, Project } from '../types';
-import { aggregateGavelShards, failedTestsLabel, testDuration, timedOutNote, stateColor, reviewColor, severityIcon, extractCommentTitle, isDeploymentComment } from '../utils';
+import { aggregateGavelShards, failedTestsLabel, testDuration, timedOutNote, severityIcon, extractCommentTitle, isDeploymentComment } from '../utils';
+import { PRHeader } from './PRHeader';
 import { PREVIEW_LIMIT, ShardLintFindings, ShardTestFailures } from './ShardFindings';
-import { newPRTodoFormKey } from './todos/prTodoDraft';
 import { PRLinkedTodos } from './PRLinkedTodos';
 import { PRLifecycleActions } from './PRLifecycleActions';
-import { PRActions, type ExtraAction } from './PRActions';
+import { PRActions } from './PRActions';
+import { ProjectPromptRunDialog } from './prompts/ProjectPromptRunDialog';
+import { PRAttention, WORKFLOWS_SECTION_ID } from './PRAttention';
+import { prChecks } from './prStatus';
 import { RelativeTime } from './RelativeTime';
 import { stripAnsi } from '../ansi';
 import { Markdown } from './Markdown';
@@ -16,7 +19,6 @@ import { BotCommentBody, BotBadge } from './BotComment';
 import type { WorkflowRun } from '../types';
 import {
   UiActivity,
-  UiAdd,
   UiArrowDown,
   UiBeaker,
   UiCancel,
@@ -33,7 +35,6 @@ import {
   UiError,
   UiEye,
   UiGitGraph,
-  UiGitMerge,
   UiGraph,
   UiJson,
   UiLinkExternal,
@@ -41,20 +42,19 @@ import {
   UiPass,
   UiRefresh,
   UiServerProcess,
+  UiSparkles,
   UiWarningTriangle,
 } from '@flanksource/clicky-ui/icons';
 import type { IconProps } from '@flanksource/clicky-ui/icons';
 import { Spinner } from '../icons/Spinner';
 import { VercelIcon } from '../icons/VercelIcon';
-import { Button, useModal } from '@flanksource/clicky-ui/components';
+import { Button, DropdownMenu, type DropdownMenuItem } from '@flanksource/clicky-ui/components';
 import { AnsiHtml, GitChangedFilesSummary, GitFileList, type GitFileChangeItem } from '@flanksource/clicky-ui/data';
 import { useTimeoutFlash } from '../useTimeoutFlash';
 import { copyText } from '../clipboard';
 import { useContainerWidth } from '../useContainerWidth';
 import { prFileDiffQuery } from './oneShotQueries';
 import { PRCommitList } from './PRCommitList';
-import { buildRoute, emptyRouteState } from '../routes';
-import { branchRef } from '../projectRef';
 
 function formatWorkflowsText(runs: WorkflowRun[]): string {
   return runs.map(r => {
@@ -156,96 +156,92 @@ interface Props {
   // onActionDone fires after a merge/approve/auto-merge action lands so the host
   // can re-fetch the PR detail and reflect the new state.
   onActionDone?: () => void;
-  // onRefresh, when set, renders a refresh button that re-fetches the PR's
-  // detail and workflow status from GitHub, bypassing the server cache.
   onRefresh?: () => void;
   // onClose, when set, renders a close button in the header that dismisses the
   // panel. Only the desktop split-pane layout wires it; the menu-bar view has
   // its own back button and leaves this unset.
   onClose?: () => void;
-  // exportAction is the host's copy/download control for the current view,
-  // placed with the PR's own actions.
-  exportAction?: ReactNode;
+  exportItems?: DropdownMenuItem[];
+  exportFeedback?: ReactNode;
 }
 
 type DetailTab = 'overview' | 'commits' | 'files';
 
-export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onRefresh, onClose, exportAction }: Props) {
-  const { openModal } = useModal();
+export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onRefresh, onClose, exportItems = [], exportFeedback }: Props) {
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
   const workspaces = useMemo(() => (projects ?? []).filter(p => !!p.dir), [projects]);
+  const promptProject = workspaces.find(project => project.repos.some(repo => repo.toLowerCase() === pr.repo.toLowerCase()));
+  const [promptURL, setPromptURL] = useState<string | null>(null);
   const [containerRef, containerWidth] = useContainerWidth<HTMLDivElement>();
 
-  // Below this the header can't lay Approve / Merge / Update / New todo out
-  // beside the title, so they collapse into an overflow dropdown. The menu-bar
-  // window is 760 wide by default (min 520) and the desktop split pane can be
-  // dragged narrower still, so this tracks the panel's own width, not the viewport.
-  const collapsedActions = containerWidth > 0 && containerWidth < 560;
-  const extraActions = useMemo<ExtraAction[]>(
-    () => [{
-      label: 'New todo',
-      icon: UiAdd,
-      onClick: () => openModal(newPRTodoFormKey, { pr, detail, workspaces }),
-      title: "Create a todo from this PR's failures and comments",
-    }],
-    [openModal, pr, detail, workspaces],
-  );
+  const narrow = containerWidth > 0 && containerWidth < 560;
+  const items: DropdownMenuItem[] = [];
+  if (onRefresh) items.push({
+    label: 'Refresh pull request status', icon: UiRefresh, title: 'Refresh PR status and workflows',
+    onSelect: onRefresh, disabled: loading,
+  });
+  items.push({
+    label: 'Run prompt', icon: UiSparkles, disabled: !promptProject,
+    title: promptProject ? `Run a prompt in ${promptProject.name}` : `Configure a project checkout for ${pr.repo} to run prompts`,
+    onSelect: () => setPromptURL(pr.url),
+  }, ...exportItems);
 
   const info = detail?.pr;
+  const body = info?.body?.trim() ? info.body : undefined;
   const commits = info?.prCommits ?? [];
   const files = info?.prFiles ?? [];
+  const checks = useMemo(() => prChecks(detail), [detail]);
+  // The action cluster sits beside the title in a wide pane; a narrow pane
+  // pins it to the bottom edge so merge stays within thumb reach while scrolling.
+  const actions = (
+    <>
+      <PRActions
+        pr={pr}
+        detail={detail}
+        onChanged={onActionDone}
+        workspaces={workspaces}
+        items={items}
+      />
+      {exportFeedback}
+      {onClose && (
+        <Button
+          variant="ghost"
+          size="icon"
+          type="button"
+          onClick={onClose}
+          title="Close"
+          aria-label="Close pull request details"
+          className="h-8 w-8 shrink-0 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          <UiClose className="text-base" />
+        </Button>
+      )}
+    </>
+  );
 
   return (
     <div ref={containerRef} className="p-4 bg-card h-full overflow-y-auto">
       <PRHeader
+        narrow={narrow}
         pr={pr}
         detail={detail}
         projects={workspaces}
-        action={
-          <div className="flex items-center gap-2">
-            <PRActions
-              pr={pr}
-              detail={detail}
-              onChanged={onActionDone}
-              collapsed={collapsedActions}
-              extras={extraActions}
-            />
-            {exportAction}
-            {onRefresh && (
-              <Button
-                variant="ghost"
-                size="icon"
-                type="button"
-                onClick={onRefresh}
-                disabled={loading}
-                title="Refresh PR status and workflows"
-                aria-label="Refresh pull request status"
-                className="h-8 w-8 shrink-0 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                {loading ? <Spinner className="text-base" /> : <UiRefresh className="text-base" />}
-              </Button>
-            )}
-            {onClose && (
-              <Button
-                variant="ghost"
-                size="icon"
-                type="button"
-                onClick={onClose}
-                title="Close"
-                aria-label="Close pull request details"
-                className="h-8 w-8 shrink-0 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <UiClose className="text-base" />
-              </Button>
-            )}
-          </div>
-        }
+        action={<div className="flex flex-wrap items-center gap-2">{actions}</div>}
       />
 
-      {/* PR Description / Body */}
-      {info?.body && info.body.trim().length > 0 && (
-        <PRBodySection body={info.body} />
+      {promptProject && promptURL === pr.url && (
+        <ProjectPromptRunDialog
+          project={promptProject.name} workDir={promptProject.dir} subject={`${pr.repo}#${pr.number}`}
+          defaults={{
+            url: pr.url, number: String(pr.number), title: pr.title,
+            branch: pr.source, base: pr.target, head: info?.headRefOid ?? '',
+          }}
+          onClose={() => setPromptURL(null)}
+        />
       )}
+
+      {/* PR Description / Body */}
+      {!narrow && body && <PRBodySection key={pr.url} body={body} narrow={false} />}
 
       {loading && !detail && (
         <div className="flex items-center gap-2 text-sm text-muted-foreground mt-4">
@@ -271,8 +267,9 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
 
       {activeTab === 'overview' && (
         <>
+          <PRAttention pr={pr} failed={checks.failed} onRerun={onActionDone} />
+          {narrow && body && <PRBodySection key={`description-${pr.url}`} body={body} narrow />}
           <PRLinkedTodos prUrl={pr.url} />
-          <PRLifecycleActions key={pr.url} pr={pr} projects={workspaces} />
 
           {detail?.runsError && (
             <div role="alert" className="mt-3 p-2 bg-red-50 border border-red-100 rounded text-xs text-red-700 whitespace-pre-wrap">
@@ -283,6 +280,7 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
 
           {detail?.runs && Object.keys(detail.runs).length > 0 && (
             <Section
+              id={WORKFLOWS_SECTION_ID}
               title="Workflows"
               actions={{
                 json: () => detail.runs,
@@ -299,6 +297,8 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
           {detail?.gavelResults && detail.gavelResults.length > 0 && (
             <GavelResultsSection shards={detail.gavelResults} pr={pr} />
           )}
+
+          <PRLifecycleActions key={pr.url} pr={pr} projects={workspaces} />
 
           {detail?.comments && <DeploymentsSection comments={detail.comments} />}
 
@@ -324,17 +324,29 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
         </a>
       </div>
 
+      {narrow && (
+        <div className="sticky bottom-0 -mx-4 -mb-4 mt-3 flex flex-wrap items-center gap-2 border-t border-border bg-card px-4 py-2 [&>button:first-of-type]:flex-1 [&_button]:min-h-11 [&_button]:min-w-11">
+          {checks.failed.length > 0 && (
+            <p className="basis-full text-xs text-muted-foreground">
+              {checks.failed.length} failing check{checks.failed.length === 1 ? '' : 's'}: fix before merging
+            </p>
+          )}
+          {actions}
+        </div>
+      )}
     </div>
   );
 }
 
-function PRBodySection({ body }: { body: string }) {
+// PRBodySection previews the description: a few lines in a narrow pane, a
+// taller block otherwise, with "Show more" whenever the body is cut.
+function PRBodySection({ body, narrow }: { body: string; narrow: boolean }) {
   const [expanded, setExpanded] = useState(false);
-  const isLong = body.length > 500;
+  const isLong = body.length > (narrow ? 160 : 500);
 
   return (
     <Section title="Description">
-      <div className={`relative ${!expanded && isLong ? 'max-h-40 overflow-hidden' : ''}`}>
+      <div className={`relative ${!expanded && isLong ? (narrow ? 'max-h-14 overflow-hidden' : 'max-h-40 overflow-hidden') : ''}`}>
         <Markdown text={body} className="text-xs text-foreground" />
         {!expanded && isLong && (
           <div className="absolute bottom-0 left-0 right-0 h-12 bg-gradient-to-t from-card to-transparent" />
@@ -366,21 +378,22 @@ function DetailTabBar({ active, onChange, commitCount, fileCount }: {
   ];
 
   return (
-    <div className="flex items-center gap-1 mt-3 mb-1 border-b border-border">
+    <div className="flex items-center gap-1 mt-3 mb-1 border-b border-border max-md:mt-1">
       {tabs.map(t => {
         const Icon = t.icon;
         return (
         <Button
           key={t.id}
           variant="ghost"
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-none border-b-2 transition-colors h-auto ${
+          aria-pressed={active === t.id}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-none border-b-2 transition-colors h-auto max-md:min-h-11 max-md:flex-1 max-md:px-1 ${
             active === t.id
               ? 'border-blue-600 text-blue-600 font-medium'
               : 'border-transparent text-muted-foreground hover:text-foreground hover:border-border'
           }`}
           onClick={() => onChange(t.id)}
         >
-          <Icon className="text-xs" />
+          <Icon className="text-xs max-[380px]:hidden" />
           {t.label}
           {t.count != null && t.count > 0 && (
             <span className="text-[10px] bg-muted rounded-full px-1.5 py-0 font-medium">{t.count}</span>
@@ -436,103 +449,6 @@ function normalizePRFileStatus(changeType: string): string {
     default:
       return 'modified';
   }
-}
-
-// prBranchHref links a PR branch to the project checking out its repo: the
-// repo's default branch is the main checkout, any other branch its ?ref=br:
-// view. Undefined when no local project tracks the repo.
-export function prBranchHref({ pr, projects, branch }: { pr: PRItem; projects: Project[]; branch: string }): string | undefined {
-  const project = projects.find(item => item.repos.includes(pr.repo));
-  if (!project) return undefined;
-  const projectRef = branch === pr.repoDefaultBranch ? '' : branchRef(branch);
-  return buildRoute({ ...emptyRouteState(), tab: 'projects', selectedPath: project.name, projectRef });
-}
-
-function BranchLink({ pr, projects, branch }: { pr: PRItem; projects: Project[]; branch: string }) {
-  const href = prBranchHref({ pr, projects, branch });
-  const className = 'text-cyan-600 font-mono text-xs';
-  return href
-    ? <a href={href} className={`${className} hover:underline`} title={`Open ${branch} in the project`}>{branch}</a>
-    : <span className={className}>{branch}</span>;
-}
-
-function PRHeader({ pr, detail, projects, action }: { pr: PRItem; detail: PRDetail | null; projects: Project[]; action?: ReactNode }) {
-  const info = detail?.pr;
-  const authorAvatarUrl = pr.authorAvatarUrl || info?.author?.avatarUrl;
-  return (
-    <div>
-      <div className="flex items-start gap-3 mb-2">
-        <Avatar
-          src={pr.repoAvatarUrl}
-          alt={pr.repo}
-          size={36}
-          rounded="md"
-          href={`https://github.com/${pr.repo}`}
-          title={pr.repo}
-        />
-        <div className="flex-1 min-w-0">
-          <h2 className="text-base font-semibold text-foreground">{pr.title}</h2>
-          <div className="flex items-center gap-1 text-xs text-muted-foreground mt-0.5">
-            <a href={pr.url} target="_blank" rel="noopener" className="text-blue-600 hover:underline">
-              {pr.repo}#{pr.number}
-            </a>
-            <span className="mx-1">·</span>
-            <Avatar
-              src={authorAvatarUrl}
-              alt={pr.author}
-              size={16}
-              href={`https://github.com/${pr.author}`}
-              title={pr.author}
-            />
-            <a
-              href={`https://github.com/${pr.author}`}
-              target="_blank"
-              rel="noopener"
-              className="hover:text-blue-600 hover:underline"
-            >
-              @{pr.author}
-            </a>
-            <span className="mx-1">·</span>
-            <RelativeTime iso={pr.updatedAt} />
-          </div>
-        </div>
-        {action}
-      </div>
-
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm mb-3">
-        <div>
-          <BranchLink pr={pr} projects={projects} branch={pr.source} />
-          <span className="text-muted-foreground mx-1">→</span>
-          <BranchLink pr={pr} projects={projects} branch={pr.target} />
-        </div>
-        <div className="flex gap-2">
-          <span className={stateColor(pr.state, pr.isDraft)}>
-            {pr.isDraft ? 'Draft' : pr.state}
-          </span>
-          {(pr.reviewDecision || info?.reviewDecision) && (
-            <>
-              <span className="text-muted-foreground/50">|</span>
-              <span className={reviewColor(pr.reviewDecision || info?.reviewDecision || '')}>
-                {(pr.reviewDecision || info?.reviewDecision || '').replace(/_/g, ' ')}
-              </span>
-            </>
-          )}
-          {(pr.mergeable || info?.mergeable) && (() => {
-            const m = pr.mergeable || info?.mergeable || '';
-            return (
-              <>
-                <span className="text-muted-foreground/50">|</span>
-                <span className={m === 'MERGEABLE' ? 'text-green-600' : m === 'CONFLICTING' ? 'text-red-600' : 'text-yellow-600'}>
-                  {m === 'CONFLICTING' && <UiGitMerge className="mr-0.5" />}
-                  {m}
-                </span>
-              </>
-            );
-          })()}
-        </div>
-      </div>
-    </div>
-  );
 }
 
 function CommentView({ comment }: { comment: PRComment }) {
@@ -1374,9 +1290,9 @@ interface SectionActions {
   json?: () => unknown;
 }
 
-function Section({ title, children, actions }: { title: string; children: any; actions?: SectionActions }) {
+function Section({ id, title, children, actions }: { id?: string; title: string; children: any; actions?: SectionActions }) {
   return (
-    <div className="mt-4">
+    <div id={id} className="mt-4 scroll-mt-4">
       <div className="flex items-center justify-between mb-2 border-b border-border pb-1">
         <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{title}</h3>
         {actions && <SectionActionsBar actions={actions} title={title} />}
@@ -1386,58 +1302,37 @@ function Section({ title, children, actions }: { title: string; children: any; a
   );
 }
 
-type CopyKind = 'text' | 'markdown' | 'json';
-type CopyFlash = { kind: CopyKind; status: 'copied' | 'error' };
-
+// SectionActionsBar folds a section's copy formats into one labelled menu, so
+// the header shows a single "Copy" control instead of three bare glyphs.
 function SectionActionsBar({ actions, title }: { actions: SectionActions; title: string }) {
-  const [flash, setFlash] = useTimeoutFlash<CopyFlash | null>(null, 1200);
-
-  const copy = (kind: CopyKind, content: string) => {
-    copyText(content)
-      .then(() => setFlash({ kind, status: 'copied' }))
-      .catch(() => setFlash({ kind, status: 'error' }));
+  const [flash, setFlash] = useTimeoutFlash<'copied' | 'error' | null>(null, 1200);
+  const copy = (content: string) => {
+    copyText(content).then(() => setFlash('copied')).catch(() => setFlash('error'));
   };
 
-  return (
-    <div className="flex items-center gap-1 text-muted-foreground">
-      {actions.text && (
-        <CopyActionButton kind="text" idle={UiCopy} label={`Copy ${title} as text`} flash={flash}
-          onCopy={() => copy('text', actions.text!())} />
-      )}
-      {actions.markdown && (
-        <CopyActionButton kind="markdown" idle={UiMarkdown} label={`Copy ${title} as Markdown`} flash={flash}
-          onCopy={() => copy('markdown', actions.markdown!())} />
-      )}
-      {actions.json && (
-        <CopyActionButton kind="json" idle={UiJson} label={`Copy ${title} as JSON`} flash={flash}
-          onCopy={() => copy('json', JSON.stringify(actions.json!(), null, 2))} />
-      )}
-    </div>
-  );
-}
+  const items: DropdownMenuItem[] = [];
+  if (actions.text) items.push({ label: 'Text', icon: UiCopy, title: `Copy ${title} as text`, onSelect: () => copy(actions.text!()) });
+  if (actions.markdown) items.push({ label: 'Markdown', icon: UiMarkdown, title: `Copy ${title} as Markdown`, onSelect: () => copy(actions.markdown!()) });
+  if (actions.json) items.push({ label: 'JSON', icon: UiJson, title: `Copy ${title} as JSON`, onSelect: () => copy(JSON.stringify(actions.json!(), null, 2)) });
 
-function CopyActionButton({ kind, idle: Idle, label, flash, onCopy }: {
-  kind: CopyKind;
-  idle: ComponentType<IconProps>;
-  label: string;
-  flash: CopyFlash | null;
-  onCopy: () => void;
-}) {
-  const status = flash?.kind === kind ? flash.status : null;
-  const tone = status === 'copied' ? 'text-green-600' : status === 'error' ? 'text-red-600' : '';
+  const tone = flash === 'copied' ? 'text-green-600' : flash === 'error' ? 'text-red-600' : 'text-muted-foreground';
+  const Icon = flash === 'copied' ? UiCheck : flash === 'error' ? UiCancel : UiCopy;
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      title={status === 'copied' ? 'Copied!' : status === 'error' ? 'Copy failed' : label}
-      className={`p-0.5 rounded hover:bg-muted hover:text-foreground h-auto ${tone}`}
-      onClick={(e) => { e.stopPropagation(); onCopy(); }}
-    >
-      {status === 'copied'
-        ? <UiCheck className="text-sm" />
-        : status === 'error'
-          ? <UiCancel className="text-sm" />
-          : <Idle className="text-sm" />}
-    </Button>
+    <DropdownMenu
+      align="right"
+      menuLabel={`Copy ${title}`}
+      trigger={
+        <Button
+          type="button"
+          variant="ghost"
+          aria-label={`Copy ${title}`}
+          className={`h-7 gap-1 px-2 text-xs font-medium hover:bg-muted hover:text-foreground max-md:min-h-11 ${tone}`}
+        >
+          <Icon className="text-sm" />
+          {flash === 'copied' ? 'Copied' : flash === 'error' ? 'Copy failed' : 'Copy'}
+        </Button>
+      }
+      items={items}
+    />
   );
 }

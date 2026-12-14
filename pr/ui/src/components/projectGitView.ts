@@ -56,17 +56,12 @@ function worktreeEntry(worktree: GitWorktree): ProjectRefEntry {
   };
 }
 
-/**
- * Entries of the worktree/branch picker: the main checkout, every linked
- * worktree, then each local branch that has commits past the base and is not
- * checked out anywhere.
- */
-// Most recently committed first; a branch without a date (Go's zero time) sorts last.
-const commitTime = (iso: string) => {
-  const ms = Date.parse(iso);
-  return ms > 0 ? ms : -Infinity;
-};
-const byLastCommitDesc = (a: { lastCommitAt: string }, b: { lastCommitAt: string }) => commitTime(b.lastCommitAt) - commitTime(a.lastCommitAt);
+function lastUpdated({ lastCommitAt, touchedAt }: Pick<ProjectRefEntry, 'lastCommitAt' | 'touchedAt'>): number {
+  // Missing dates and Go's zero time sort after dated entries.
+  return Math.max(0, Date.parse(lastCommitAt) || 0, touchedAt ? Date.parse(touchedAt) || 0 : 0);
+}
+
+const newestFirst = (a: ProjectRefEntry, b: ProjectRefEntry) => lastUpdated(b) - lastUpdated(a);
 
 export function projectRefEntries(git: ProjectGit): ProjectRefEntry[] {
   const main = git.worktrees.find(worktree => worktree.primary);
@@ -81,15 +76,15 @@ export function projectRefEntries(git: ProjectGit): ProjectRefEntry[] {
       lastCommitAt: main?.lastCommitAt ?? '',
       touchedAt: main?.touchedAt,
     },
-    ...git.worktrees.filter(worktree => !worktree.primary).map(worktreeEntry),
-    ...git.branches.filter(branch => branch.worktree === '').sort(byLastCommitDesc).map((branch): ProjectRefEntry => ({
+    ...git.worktrees.filter(worktree => !worktree.primary).map(worktreeEntry).sort(newestFirst),
+    ...git.branches.filter(branch => branch.worktree === '').map((branch): ProjectRefEntry => ({
       value: branchRef(branch.name),
       group: 'Branches',
       label: branch.name,
       title: branch.name,
       stats: { commits: branch.ahead, uncommitted: 0, lines: { adds: branch.diff.adds, dels: branch.diff.dels } },
       lastCommitAt: branch.lastCommitAt,
-    })),
+    })).sort(newestFirst),
   ];
 }
 

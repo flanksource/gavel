@@ -15,8 +15,9 @@ const projectVariables = new Set(['project', 'projectName']);
 
 // promptVariableDefaults prefills a prompt's declared variables from where it was
 // launched: the selected file or folder, the project and its checkout.
-export function promptVariableDefaults({ variables, project, workDir, path }: {
+export function promptVariableDefaults({ variables, project, workDir, path, defaults = {} }: {
   variables: readonly string[];
+  defaults?: Record<string, string>;
   project: string;
   workDir: string;
   path: string;
@@ -25,7 +26,7 @@ export function promptVariableDefaults({ variables, project, workDir, path }: {
     pathVariables.has(name) ? path
       : dirVariables.has(name) ? workDir
         : projectVariables.has(name) ? project
-          : '',
+          : Object.hasOwn(defaults, name) ? defaults[name] : '',
   ]));
 }
 
@@ -37,14 +38,15 @@ type RunnablePromptEntry = PromptCatalogEntry & { inputSchema?: JsonSchemaObject
 // each property's schema `default`, overlaid by what the launch point knows
 // (selected path, checkout, project). A blank launch default never overwrites a
 // schema default. Only names the schema declares are filled.
-export function promptSchemaDefaults({ schema, project, workDir, path }: {
+export function promptSchemaDefaults({ schema, ...launch }: {
   schema: JsonSchemaObject;
+  defaults?: Record<string, string>;
   project: string;
   workDir: string;
   path: string;
 }): Record<string, string> {
   const properties = schema.properties ?? {};
-  const launched = promptVariableDefaults({ variables: Object.keys(properties), project, workDir, path });
+  const launched = promptVariableDefaults({ variables: Object.keys(properties), ...launch });
   return Object.fromEntries(Object.entries(properties).map(([name, property]) => {
     const schemaDefault = property.default === undefined ? '' : String(property.default);
     return [name, launched[name] || schemaDefault];
@@ -75,10 +77,12 @@ function usePromptLookupFetcher(workDir: string): LookupFetcher {
 // whole project or one file or folder of it. A prompt that declares an input
 // schema gets a schema-driven form (enums, descriptions, lookup pickers); one
 // without falls back to a text input per template variable.
-export function ProjectPromptRunDialog({ project, workDir, path = '', onClose }: {
+export function ProjectPromptRunDialog({ project, workDir, path = '', subject = path || project, defaults, onClose }: {
   project: string;
   workDir: string;
   path?: string;
+  subject?: string;
+  defaults?: Record<string, string>;
   onClose: () => void;
 }) {
   const catalog = useQuery(promptCatalogQuery(scopeQueryFor(project)));
@@ -94,14 +98,13 @@ export function ProjectPromptRunDialog({ project, workDir, path = '', onClose }:
   const schema = entry?.inputSchema;
   const declared = entry?.variables;
   const formValue = useMemo(() => ({
-    ...(schema ? promptSchemaDefaults({ schema, project, workDir, path }) : promptVariableDefaults({ variables: declared ?? [], project, workDir, path })),
+    ...(schema ? promptSchemaDefaults({ schema, project, workDir, path, defaults }) : promptVariableDefaults({ variables: declared ?? [], project, workDir, path, defaults })),
     ...values,
-  }), [schema, declared, project, workDir, path, values]);
+  }), [schema, declared, project, workDir, path, defaults, values]);
   const variables = schema ? promptRunVariables(schema, formValue) : formValue as Record<string, string>;
   const missing = schema ? missingRequired(schema, variables) : [];
   const lookupFetcher = usePromptLookupFetcher(workDir);
   const run = usePromptRun({ prompt, label: `${prompt} run`, onSuccess: () => setFinished(prompt) });
-  const subject = path || project;
 
   return <Modal open title={`Run prompt on ${subject}`} onClose={onClose}
     footer={<div className="flex justify-end gap-2">

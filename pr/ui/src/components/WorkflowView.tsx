@@ -1,22 +1,25 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Button } from '@flanksource/clicky-ui/components';
 import type { WorkflowRun, Job } from '../types';
-import { statusIcon, statusColor } from '../utils';
+import { isWorkflowFailure, statusIcon, statusColor } from '../utils';
 import { useNow } from '../useNow';
 import { LogViewer } from './LogViewer';
 import { UiChevronDown, UiChevronRight, UiLinkExternal } from '@flanksource/clicky-ui/icons';
 import { Spinner } from '../icons/Spinner';
 import { jobLogsQuery } from './oneShotQueries';
 
+// formatDuration renders a job's elapsed time. GitHub reports skipped and
+// instantly-completed jobs with completedAt a moment before startedAt, so any
+// sub-second or negative span reads as "<1s" rather than a negative count.
 export function formatDuration(start?: string, end?: string): string {
   if (!start) return '';
-  const s = new Date(start);
-  const e = end ? new Date(end) : new Date();
-  const ms = e.getTime() - s.getTime();
-  const secs = Math.floor(ms / 1000);
-  if (!end) return `(running ${secs}s...)`;
-  if (secs < 60) return `(${secs}s)`;
-  return `(${Math.floor(secs / 60)}m ${secs % 60}s)`;
+  const ms = (end ? new Date(end) : new Date()).getTime() - new Date(start).getTime();
+  const secs = Math.max(0, Math.floor(ms / 1000));
+  if (!end) return `running ${secs}s…`;
+  if (secs < 1) return '<1s';
+  if (secs < 60) return `${secs}s`;
+  return `${Math.floor(secs / 60)}m ${secs % 60}s`;
 }
 
 // JobDuration shows a job's elapsed time. A still-running job (no completedAt)
@@ -26,7 +29,7 @@ export function formatDuration(start?: string, end?: string): string {
 function JobDuration({ startedAt, completedAt }: { startedAt?: string; completedAt?: string }) {
   if (completedAt) {
     const fixed = formatDuration(startedAt, completedAt);
-    return fixed ? <span className="text-muted-foreground">{fixed}</span> : null;
+    return fixed ? <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">{fixed}</span> : null;
   }
   return <RunningDuration startedAt={startedAt} />;
 }
@@ -34,7 +37,13 @@ function JobDuration({ startedAt, completedAt }: { startedAt?: string; completed
 function RunningDuration({ startedAt }: { startedAt?: string }) {
   useNow();
   if (!startedAt) return null;
-  return <span className="text-muted-foreground">{formatDuration(startedAt)}</span>;
+  return <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">{formatDuration(startedAt)}</span>;
+}
+
+// failuresFirst orders a run's jobs so the ones that need attention lead,
+// keeping GitHub's order within each group.
+function failuresFirst(jobs: Job[]): Job[] {
+  return [...jobs].sort((a, b) => Number(isWorkflowFailure(b.conclusion)) - Number(isWorkflowFailure(a.conclusion)));
 }
 
 function IndeterminateProgress() {
@@ -54,23 +63,24 @@ function IndeterminateProgress() {
 export function runSummary(run: WorkflowRun): string {
   const jobs = run.jobs || [];
   if (jobs.length === 0) return '';
-  const failed = jobs.filter(j => j.conclusion?.toLowerCase() === 'failure').length;
-  if (failed > 0) return `${jobs.length} jobs, ${failed} failing`;
-  return `${jobs.length} jobs`;
+  const failed = jobs.filter(j => isWorkflowFailure(j.conclusion)).length;
+  const total = `${jobs.length} job${jobs.length === 1 ? '' : 's'}`;
+  return failed > 0 ? `${total}, ${failed} failing` : total;
 }
 
 export function WorkflowRunView({ run, repo }: { run: WorkflowRun; repo: string }) {
-  const isFailure = run.conclusion?.toLowerCase() === 'failure';
+  const isFailure = isWorkflowFailure(run.conclusion);
   const [expanded, setExpanded] = useState(isFailure);
   const summary = runSummary(run);
   const ChevronIcon = expanded ? UiChevronDown : UiChevronRight;
 
   return (
-    <div className="mb-3">
+    <div className="mb-3 [overflow-wrap:anywhere]">
       <div className="flex items-center gap-1.5 text-sm font-medium">
-        <button
+        <Button
+          variant="ghost"
           type="button"
-          className="flex items-center gap-1.5 text-left cursor-pointer hover:bg-muted rounded px-1 -mx-1 py-0.5"
+          className="h-auto min-w-0 justify-start gap-1.5 whitespace-normal text-left px-1 -mx-1 py-0.5 max-md:min-h-11 max-md:flex-1"
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
         >
@@ -79,14 +89,15 @@ export function WorkflowRunView({ run, repo }: { run: WorkflowRun; repo: string 
             {statusIcon(run.status, run.conclusion)}
           </span>
           <span>{run.name}</span>
-          {summary && <span className="text-muted-foreground text-xs font-normal">· {summary}</span>}
-        </button>
+          {summary && <span className="shrink-0 text-muted-foreground text-xs font-normal">· {summary}</span>}
+        </Button>
         {run.url && (
           <a
             href={run.url}
+            aria-label={`Open ${run.name} workflow`}
             target="_blank"
             rel="noopener"
-            className="text-muted-foreground hover:text-primary"
+            className="inline-flex shrink-0 items-center justify-center text-muted-foreground hover:text-primary max-md:size-11"
             onClick={e => e.stopPropagation()}
           >
             <UiLinkExternal className="text-xs" />
@@ -96,7 +107,7 @@ export function WorkflowRunView({ run, repo }: { run: WorkflowRun; repo: string 
           <span className="text-xs font-normal text-amber-700" title={run.stale}>not current: GitHub unavailable</span>
         )}
       </div>
-      {expanded && run.jobs && run.jobs.map(job => (
+      {expanded && run.jobs && failuresFirst(run.jobs).map(job => (
         <JobView key={job.databaseId} job={job} repo={repo} runId={run.databaseId} />
       ))}
     </div>
@@ -104,7 +115,7 @@ export function WorkflowRunView({ run, repo }: { run: WorkflowRun; repo: string 
 }
 
 function JobView({ job, repo, runId }: { job: Job; repo: string; runId: number }) {
-  const failed = job.conclusion?.toLowerCase() === 'failure';
+  const failed = isWorkflowFailure(job.conclusion);
 
   const [logsRequested, setLogsRequested] = useState(false);
   const [expandedSteps, setExpandedSteps] = useState<Set<number>>(new Set());
@@ -138,7 +149,7 @@ function JobView({ job, repo, runId }: { job: Job; repo: string; runId: number }
     setExpandedJobFallback(v => !v);
   }
 
-  const hasSteps = failed && job.steps && job.steps.some(s => s.conclusion?.toLowerCase() === 'failure');
+  const hasSteps = failed && job.steps?.some(s => isWorkflowFailure(s.conclusion));
   const jobLabel = (
     <>
       <span className={statusColor(job.status, job.conclusion)}>
@@ -153,21 +164,23 @@ function JobView({ job, repo, runId }: { job: Job; repo: string; runId: number }
     <div className="ml-4 mt-1">
       <div className="flex items-center gap-1.5 text-xs">
         {failed && !hasSteps ? (
-          <button
+          <Button
+            variant="ghost"
             type="button"
-            className="flex items-center gap-1.5 text-left cursor-pointer hover:bg-muted rounded px-1 -mx-1"
+            className="h-auto min-w-0 justify-start gap-1.5 whitespace-normal text-left text-xs font-normal px-1 -mx-1 py-0 flex-1 max-md:min-h-11"
             aria-expanded={expandedJobFallback}
             onClick={toggleJobFallback}
           >
             {jobLabel}
-          </button>
+          </Button>
         ) : jobLabel}
         {job.url && (
           <a
             href={job.url}
+            aria-label={`Open ${job.name} job`}
             target="_blank"
             rel="noopener"
-            className="text-muted-foreground hover:text-primary"
+            className="inline-flex shrink-0 items-center justify-center text-muted-foreground hover:text-primary max-md:size-11"
             onClick={e => e.stopPropagation()}
           >
             <UiLinkExternal className="text-[10px]" />
@@ -176,7 +189,7 @@ function JobView({ job, repo, runId }: { job: Job; repo: string; runId: number }
       </div>
       {failed && !hasSteps && expandedJobFallback && loading && !loaded && <IndeterminateProgress />}
       {failed && job.steps && job.steps.map(step => {
-        const stepFailed = step.conclusion?.toLowerCase() === 'failure';
+        const stepFailed = isWorkflowFailure(step.conclusion);
         if (!stepFailed) return null;
         const isOpen = expandedSteps.has(step.number);
         const logs = stepLogs.get(step.number) || jobLogs;
@@ -184,9 +197,10 @@ function JobView({ job, repo, runId }: { job: Job; repo: string; runId: number }
         const ChevronIcon = isOpen ? UiChevronDown : UiChevronRight;
         return (
           <div key={step.number} className="ml-4 mt-0.5 text-xs">
-            <button
+            <Button
+              variant="ghost"
               type="button"
-              className="cursor-pointer hover:bg-muted rounded px-1 -mx-1 inline-flex items-center gap-1"
+              className="h-auto justify-start gap-1 whitespace-normal text-left text-xs font-normal px-1 -mx-1 py-0 max-md:min-h-11 max-md:w-full"
               aria-expanded={isOpen}
               onClick={() => toggleStep(step.number)}
             >
@@ -195,7 +209,7 @@ function JobView({ job, repo, runId }: { job: Job; repo: string; runId: number }
                 {statusIcon(step.status, step.conclusion)}
               </span>
               <span className="text-red-600">{step.name}</span>
-            </button>
+            </Button>
             {isOpen && loading && !loaded && <IndeterminateProgress />}
             {isOpen && loaded && logs && (
               <>

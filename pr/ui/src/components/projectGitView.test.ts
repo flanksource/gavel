@@ -62,6 +62,18 @@ describe('projectRefEntries', () => {
     ]);
   });
 
+  it('orders linked worktrees by the latest edit or commit with undated entries last', () => {
+    const worktrees = [
+      { ...detached, lastCommitAt: GO_ZERO_TIME },
+      clean,
+      primary,
+      { ...linked, lastCommitAt: DAYS_AGO_2 },
+      { ...clean, path: '/work/recent', branch: 'recent', lastCommitAt: HOURS_AGO_3, touchedAt: DAYS_AGO_2 },
+    ];
+    const entries = projectRefEntries({ ...git, worktrees, branches: [] });
+    expect(entries.map(entry => entry.label)).toEqual(['main', 'feat/x', 'recent', 'chore/y', '(detached) gavel-det']);
+  });
+
   it('lists worktree-less branches by last commit, newest first, with undated branches last', () => {
     const dated = (name: string, lastCommitAt: string) => ({ ...branch(name, '', 1, 1, 0), lastCommitAt });
     const branches = [dated('older', DAYS_AGO_2), dated('undated', GO_ZERO_TIME), dated('newest', MINUTES_AGO_5), dated('middle', HOURS_AGO_3)];

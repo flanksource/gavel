@@ -4,6 +4,7 @@ import {
   Field,
   Button,
   Select,
+  SplitButton,
   SplitPane,
   ListMenu,
   ListMenuItem,
@@ -24,6 +25,7 @@ import { inputClass, priorities, statuses, statusLabel } from './format';
 import { createTodoSubmissionResult, useCreateTodoMutation, type CreateTodoResponse } from './todoMutations';
 import { RunAfterCreation, useRunAfterCreation, type RunAfterCreationState } from './RunAfterCreation';
 import { savePRTodoDraft, type PRTodoDraft } from './prTodoDraft';
+import rebaseFixture from './rebaseVerification.md?raw';
 import {
   buildPRTodoBody,
   buildPRTodoCandidates,
@@ -184,7 +186,10 @@ export function CreateTodoFromPRDialog({
 }) {
   const { modalProps, submit: submitHosted } = hosted;
   const { open, onClose } = modalProps;
-  const candidates = useMemo(() => recovered?.candidates ?? buildPRTodoCandidates(pr, detail), [pr, detail, recovered]);
+  const rebase = recovered?.rebase ?? (hosted.initialDraft.rebase === true);
+  const source = detail?.pr?.headRefName || pr.source;
+  const target = detail?.pr?.baseRefName || pr.target;
+  const candidates = useMemo(() => rebase ? [] : recovered?.candidates ?? buildPRTodoCandidates(pr, detail), [pr, detail, recovered, rebase]);
   // Prefer the workspace whose repos include this PR's repo, else the first.
   const defaultDir = useMemo(() => {
     const match = workspaces.find(w => (w.repos ?? []).includes(pr.repo));
@@ -224,7 +229,8 @@ export function CreateTodoFromPRDialog({
   const mobile = useIsMobile();
   const [detailOpen, setDetailOpen] = useState(false);
   const [error, setError] = useState('');
-  const runAfter = useRunAfterCreation({ dir, status, enabled: open, initialStep: recovered?.step });
+  const runAfter = useRunAfterCreation({ dir, status, enabled: open, initialStep: recovered?.step, requireStep: true });
+  const selectedStep = runAfter.steps.find(step => step.name === runAfter.step);
   const createTodo = useCreateTodoMutation(dir);
   const busy = createTodo.isPending;
   const projectWorkspace = usePRTodoProjectWorkspace({
@@ -247,10 +253,13 @@ export function CreateTodoFromPRDialog({
       wasOpen.current = true;
       touched.current = !!recovered;
       setDir(recovered?.dir ?? defaultDir);
-      setTitle(recovered?.title ?? `Address feedback on ${pr.repo}#${pr.number}`);
+      const ref = `${pr.repo}#${pr.number}`;
+      setTitle(recovered?.title ?? (rebase ? `Rebase ${ref} onto ${target}` : `Address feedback on ${ref}`));
       setPriority(recovered?.priority ?? 'medium');
       setStatus(recovered?.status ?? 'pending');
-      setNotes(recovered?.notes ?? '');
+      setNotes(recovered?.notes ?? (rebase
+        ? `Rebase ${source} onto ${target}. Resolve merge conflicts while preserving changes from both branches. Verify that the PR has no remaining conflicts.`
+        : ''));
       setError('');
       createTodo.reset();
     }
@@ -260,7 +269,7 @@ export function CreateTodoFromPRDialog({
         prev && candidates.some(c => c.key === prev) ? prev : (defaultKeys[0] ?? candidates[0]?.key ?? null),
       );
     }
-  }, [open, defaultDir, pr.repo, pr.number, candidates, defaultKeys, createTodo.reset, recovered]);
+  }, [open, defaultDir, pr.repo, pr.number, candidates, defaultKeys, createTodo.reset, recovered, rebase, source, target]);
 
   if (!open) return null;
 
@@ -283,8 +292,8 @@ export function CreateTodoFromPRDialog({
     );
   }
 
-  async function submit() {
-    if (!title.trim() || !dir || busy || runAfter.blocked) return;
+  async function submit(start: boolean) {
+    if (!title.trim() || !dir || busy || (start && (!selectedStep || runAfter.blocked))) return;
     setError('');
     try {
       const sel = new Set(selectedKeys);
@@ -303,13 +312,18 @@ export function CreateTodoFromPRDialog({
         pr: { number: number; url: string };
       } = { title: title.trim(), body: buildPRTodoBody(pr, notes, selected), priority, status, criteria, pr: { number: pr.number, url: pr.url } };
       if (prVerification) payload.prVerification = prVerification;
-      const runFields = runAfter.capture();
+      if (rebase) {
+        if (!target || /[\s$`]|\{\{/.test(target)) throw new Error('Invalid base branch for rebase verification');
+        const branch = target.replaceAll("'", "'\\''");
+        payload.body += `\n\n## Verification\n\n${rebaseFixture.replace('BASE_BRANCH', () => branch)}`;
+      }
+      const runFields: RunAfterCreationState['fields'] = start ? runAfter.capture() : {};
       const mutation = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...payload, ...runFields }),
       };
       await submitHosted({
-        draft: savePRTodoDraft(pr, { dir, title, priority, status, notes, selectedKeys: selected.map(candidate => candidate.key), candidates, step: runAfter.step }),
+        draft: savePRTodoDraft(pr, { rebase, dir, title, priority, status, notes, selectedKeys: selected.map(candidate => candidate.key), candidates, step: runFields.step ?? '' }),
         request: () => createTodoSubmissionResult(() => createTodo.mutateAsync(mutation)),
         onSuccess: data => onResult(data, runFields.step ? { dir, ...runFields, step: runFields.step } : null),
       });
@@ -328,18 +342,26 @@ export function CreateTodoFromPRDialog({
     <>
       <Modal
         {...modalProps}
+        title={rebase ? 'Rebase todo' : modalProps.title}
         error={error || modalProps.error}
-        size="xl"
-        className="max-w-6xl"
+        size={rebase ? 'md' : 'xl'}
+        className={rebase ? undefined : 'max-w-6xl'}
         footer={
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="min-w-0 text-xs text-muted-foreground">
+            {rebase ? <span className="text-xs text-muted-foreground">{pr.repo}#{pr.number}</span> : <span className="min-w-0 text-xs text-muted-foreground">
               {selectedCriteriaCount} acceptance criteri{selectedCriteriaCount === 1 ? 'on' : 'a'}
               {selectedGateCount > 0 && ` · ${selectedGateCount} verification gate${selectedGateCount === 1 ? '' : 's'}`}
-            </span>
-            <div className="flex gap-2">
+            </span>}
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <Button variant="outline" onClick={onClose}>Cancel</Button>
-              <Button onClick={submit} loading={busy} disabled={!title.trim() || !dir || runAfter.blocked}>Add todo</Button>
+              <Button variant="secondary" onClick={() => submit(false)} disabled={busy || !title.trim() || !dir}>Add todo</Button>
+              <SplitButton
+                label={selectedStep ? `Add and ${selectedStep.label}` : runAfter.loading ? 'Loading steps…' : 'No steps available'}
+                onClick={() => submit(true)} title="Choose lifecycle step"
+                loading={busy} disabled={busy || !selectedStep}
+                primaryDisabled={!title.trim() || !dir || runAfter.blocked}
+                items={runAfter.steps.map(step => ({ label: step.label, onSelect: () => runAfter.choose(step.name) }))}
+              />
             </div>
           </div>
         }
@@ -399,8 +421,8 @@ export function CreateTodoFromPRDialog({
             </div>
           </div>
 
-          <RunAfterCreation state={runAfter} disabled={busy} />
-          <div>
+          <RunAfterCreation state={runAfter} disabled={busy} showPicker={false} />
+          {!rebase && <div>
             <div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">PR signals</div>
             {candidates.length === 0 ? (
               <p className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
@@ -466,11 +488,11 @@ export function CreateTodoFromPRDialog({
                 />
               </div>
             )}
-          </div>
+          </div>}
 
           <Field label="Notes">
             <textarea
-              className={`${inputClass} h-20 resize-none`}
+              className={`${inputClass} ${rebase ? 'h-36' : 'h-20'} resize-none`}
               value={notes}
               placeholder="Extra context (optional)"
               aria-label="Notes"

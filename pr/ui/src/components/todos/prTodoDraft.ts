@@ -10,6 +10,7 @@ export function prTodoHref(ref: string) {
 }
 
 export type PRTodoDraft = {
+  rebase?: boolean;
   dir: string;
   title: string;
   priority: TodoPriority;
@@ -41,6 +42,7 @@ export function readPRTodoDraft(saved: unknown) {
   if (!pr || !Number.isSafeInteger(pr.number) || pr.number < 1 ||
       ![pr.repo, pr.url, pr.title, pr.author, pr.source, pr.target, pr.state, pr.updatedAt].every(value => typeof value === 'string') ||
       typeof pr.isDraft !== 'boolean' || !draft ||
+      (draft.rebase !== undefined && typeof draft.rebase !== 'boolean') ||
       ![draft.dir, draft.title, draft.notes, draft.step].every(value => typeof value === 'string') ||
       !priorities.includes(draft.priority) || !statuses.includes(draft.status) ||
       !Array.isArray(draft.selectedKeys) || !draft.selectedKeys.every(key => typeof key === 'string') ||

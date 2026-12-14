@@ -1,21 +1,15 @@
-import type { ComponentType, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PRActions, type ExtraAction } from './PRActions';
+import { PRActions } from './PRActions';
 import { prActionForms } from './PRActionDialog';
 import { ModalProvider } from '@flanksource/clicky-ui/components';
 import { queryKeys } from '../query';
 import type { PRDetail, PRItem } from '../types';
-import { UiAdd, type IconProps } from '@flanksource/clicky-ui/icons';
 
-// clicky-ui's SplitButton / DropdownMenu pull @floating-ui/react, which resolves
-// a duplicate React 18 under vitest and crashes on render. Stub the components so
-// the test exercises PRActions' own collapse branching, not clicky internals. A
-// closed DropdownMenu renders only its trigger — mirror that so hidden menu items
-// stay out of the DOM.
 vi.mock('@flanksource/clicky-ui/components', async (importOriginal) => {
-  const { Button, SegmentedControl, Switch, ModalProvider, useModal, zIndex } = await importOriginal<typeof import('@flanksource/clicky-ui/components')>();
+  const { Button, DropdownMenu, SegmentedControl, Switch, ModalProvider, useModal, zIndex } = await importOriginal<typeof import('@flanksource/clicky-ui/components')>();
   return {
   Button,
   SegmentedControl,
@@ -29,7 +23,7 @@ vi.mock('@flanksource/clicky-ui/components', async (importOriginal) => {
       {items?.map((item, index) => <Button key={index} onClick={item.onSelect} disabled={disabled}>{item.label}</Button>)}
     </div>
   ),
-  DropdownMenu: ({ trigger }: { trigger: ReactNode }) => <div>{trigger}</div>,
+  DropdownMenu,
   Modal: ({ children, footer, title, error, minimized }: { children: ReactNode; footer: ReactNode; title: string; error?: ReactNode; minimized?: boolean }) => !minimized && (
     // oxlint-disable-next-line clicky-ui/no-adhoc-overlay -- this IS the stub standing in for clicky's Modal.
     <div role="dialog" aria-label={title}>{children}{error && <div role="alert">{error}</div>}{footer}</div>
@@ -67,14 +61,13 @@ function makePR(overrides: Partial<PRItem> = {}): PRItem {
     source: 'feature',
     target: 'main',
     state: 'OPEN',
+    checkStatus: { passed: 3, failed: 0, pending: 0, running: 0 },
     isDraft: false,
     url: 'https://github.com/acme/widget/pull/7',
     updatedAt: '2026-01-01T00:00:00Z',
     ...overrides,
   };
 }
-
-const newTodo: ExtraAction = { label: 'New todo', icon: UiAdd as ComponentType<IconProps>, onClick: () => {} };
 
 const detail = { pr: { nodeId: 'PR_node_7', state: 'OPEN' } } as PRDetail;
 
@@ -100,13 +93,48 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('PRActions responsive collapse', () => {
+function openActions() {
+  fireEvent.click(screen.getByRole('button', { name: 'Pull request actions' }));
+}
+
+describe('PRActions', () => {
+  it('explains unstable checks and refreshes without merging, then reflects the live PR state', () => {
+    const onChanged = vi.fn();
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const { client } = renderActions({ onChanged, detail: { pr: {
+      ...mergeDetail.pr!, mergeStateStatus: 'UNSTABLE',
+      statusCheckRollup: [{ name: 'Docker', status: 'IN_PROGRESS', conclusion: '' }],
+    } } });
+    openActions();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Merge' }));
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Auto-merge' }).disabled).toBe(true);
+    expect(screen.getByRole('status').textContent).toContain('Docker');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh checks' }));
+    expect(onChanged).toHaveBeenCalledOnce();
+    expect(fetchMock).not.toHaveBeenCalled();
+    act(() => { client.setQueryData(queryKeys.prDetail('acme/widget', 7), { pr: { ...mergeDetail.pr, mergeStateStatus: 'CLEAN' } }); });
+    return waitFor(() => expect(screen.getByRole('status').textContent).toContain('Ready to merge'));
+  });
+
+  it('explains a late unstable rejection without retrying as an immediate merge', async () => {
+    const fetchMock = vi.fn(async () => Response.json({ error: 'GitHub refused the merge: Pull request Pull request is in unstable status' }, { status: 422 }));
+    vi.stubGlobal('fetch', fetchMock);
+    renderActions();
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Auto-merge' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('GitHub only waits for required checks');
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it('disables mutations while the parent TODO run is active, including an open confirmation', () => {
     const view = renderActions();
     fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
     view.rerender(view.tree(<PRActions pr={makePR()} detail={detail} disabled />));
     expect(screen.getAllByRole('button', { name: 'Merge' }).every(button => (button as HTMLButtonElement).disabled)).toBe(true);
-    expect((screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Auto-merge' }).disabled).toBe(true);
+    openActions();
+    expect(screen.getByRole<HTMLButtonElement>('menuitem', { name: 'Approve' }).disabled).toBe(true);
   });
 
   it('confirms an Azure rebase merge without requiring a GitHub node ID', async () => {
@@ -119,7 +147,7 @@ describe('PRActions responsive collapse', () => {
     expect((screen.getByRole('button', { name: 'Merge' }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(screen.queryByRole('switch', { name: /Auto-merge/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Auto-merge' })).toBeNull();
     fireEvent.click(screen.getAllByRole('button', { name: 'Merge' }).at(-1)!);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/prs/merge', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -138,10 +166,11 @@ describe('PRActions responsive collapse', () => {
     expect(Array.from(dialog.querySelectorAll('[role="radio"]')).map(radio => radio.textContent)).toEqual(['Rebase', 'Squash', 'Merge commit']);
     expect(screen.queryByRole('textbox', { name: 'Commit title' })).toBeNull();
     fireEvent.click(screen.getByRole('radio', { name: /Squash/ }));
-    fireEvent.click(screen.getByRole('switch', { name: /Auto-merge/ }));
-    expect(dialog.textContent).toContain('Once all required checks pass, acme/widget#7 merges: it squashes its commits into one commit on main.');
+    expect(screen.queryByRole('switch', { name: /Auto-merge/ })).toBeNull();
+    const autoMerge = screen.getByRole('button', { name: 'Auto-merge' });
+    expect(autoMerge.nextElementSibling).toBe(screen.getAllByRole('button', { name: 'Merge' }).at(-1));
     fireEvent.change(screen.getByRole('textbox', { name: 'Commit title' }), { target: { value: 'feat: widgets (#7)' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Enable auto-merge' }));
+    fireEvent.click(autoMerge);
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/prs/merge', expect.objectContaining({
       body: JSON.stringify({
@@ -186,35 +215,61 @@ describe('PRActions responsive collapse', () => {
       }),
     })));
   });
-  it('renders every action inline when not collapsed', () => {
-    renderActions({ detail: null, collapsed: false, extras: [newTodo] });
+  it('promotes Merge on green and keeps the other choices in the three-dot menu', () => {
+    renderActions({ pr: makePR({ behind: 1 }) });
+    expect(screen.getAllByRole('button').map(el => el.textContent)).toEqual(['Merge', '']);
+    openActions();
+    expect(screen.getAllByRole('menuitem').map(el => el.textContent)).toEqual(['New todo', 'Approve', 'Update branch']);
+  });
 
-    expect(screen.getByText('Approve')).toBeTruthy();
-    expect(screen.getByText('Merge')).toBeTruthy();
-    expect(screen.getByText('New todo')).toBeTruthy();
+  it.each([
+    ['failed', { passed: 1, failed: 1, running: 0, pending: 0 }],
+    ['running', { passed: 1, failed: 0, running: 1, pending: 0 }],
+    ['pending', { passed: 1, failed: 0, running: 0, pending: 1 }],
+    ['empty', { passed: 0, failed: 0, running: 0, pending: 0 }],
+    ['unknown', undefined],
+  ] as const)('promotes New todo with %s checks and keeps Merge confirmation available', (_, checkStatus) => {
+    renderActions({ pr: makePR({ checkStatus, mergeable: 'MERGEABLE' }) });
+    expect(screen.getAllByRole('button').map(el => el.textContent)).toEqual(['New todo', '']);
+    openActions();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Merge' }));
+    expect(screen.getByRole('dialog', { name: 'Merge pull request' })).toBeTruthy();
+  });
+
+  it.each(['MERGED', 'CLOSED'])('offers only New todo on a %s PR without other controls', state => {
+    renderActions({ pr: makePR({ state }), detail: null });
+    expect(screen.getByRole('button', { name: 'New todo' })).toBeTruthy();
     expect(screen.queryByLabelText('Pull request actions')).toBeNull();
   });
 
-  it('collapses the actions behind an overflow trigger when narrow', () => {
-    renderActions({ detail: null, collapsed: true, extras: [newTodo] });
-
-    expect(screen.getByLabelText('Pull request actions')).toBeTruthy();
-    // The closed menu keeps the individual actions out of the DOM until opened.
-    expect(screen.queryByText('Approve')).toBeNull();
-    expect(screen.queryByText('New todo')).toBeNull();
+  it.each([
+    { isDraft: true }, { mergeStateStatus: 'BLOCKED' },
+    { mergeReadiness: { state: 'pending' } }, { reviewDecision: 'CHANGES_REQUESTED' },
+  ])('does not promote Merge when checks pass but the PR is blocked by %o', block => {
+    renderActions({ detail: { pr: { ...detail.pr!, ...block } } });
+    expect(screen.getByRole('button', { name: 'New todo' })).toBeTruthy();
   });
 
-  it('keeps a lone action inline even when collapsed', () => {
-    // A merged PR has no GitHub actions, so only the New todo extra remains.
-    renderActions({ pr: makePR({ state: 'MERGED' }), detail: null, collapsed: true, extras: [newTodo] });
+  it.each([{ mergeable: 'CONFLICTING' }, { mergeStateStatus: 'DIRTY' }, { mergeReadiness: { state: 'conflicting' } }])(
+    'prioritizes a rebase todo over passing checks when %o', conflict => {
+      renderActions({ detail: { pr: { ...detail.pr!, ...conflict } } });
+      expect(screen.getByRole('button', { name: 'Rebase todo' })).toBeTruthy();
+      openActions();
+      expect(screen.getByRole<HTMLButtonElement>('menuitem', { name: 'Merge' }).disabled).toBe(true);
+      expect(screen.getByRole('menuitem', { name: 'New todo' })).toBeTruthy();
+    },
+  );
 
-    expect(screen.getByText('New todo')).toBeTruthy();
-    expect(screen.queryByLabelText('Pull request actions')).toBeNull();
-  });
-
-  it('renders nothing for a merged PR with no extras', () => {
-    const { container } = renderActions({ pr: makePR({ state: 'MERGED' }), detail: null, collapsed: false });
-    expect(container.firstChild).toBeNull();
+  it('updates the primary action as detailed checks and workflows arrive', () => {
+    const pr = makePR({ checkStatus: undefined });
+    const passing = { pr: { ...detail.pr!, statusCheckRollup: [{ name: 'CI', status: 'COMPLETED', conclusion: 'SUCCESS' }] } };
+    const view = renderActions({ pr, detail: null });
+    expect(screen.getByRole('button', { name: 'New todo' })).toBeTruthy();
+    view.rerender(view.tree(<PRActions pr={pr} detail={passing} />));
+    expect(screen.getByRole('button', { name: 'Merge' })).toBeTruthy();
+    const runs = { build: { databaseId: 1, name: 'Build', status: 'completed', conclusion: 'failure' } };
+    view.rerender(view.tree(<PRActions pr={pr} detail={{ ...passing, runs }} />));
+    expect(screen.getByRole('button', { name: 'New todo' })).toBeTruthy();
   });
 
   it('submits approval once and invalidates only the selected PR caches', async () => {
@@ -225,7 +280,8 @@ describe('PRActions responsive collapse', () => {
     const { client } = renderActions({ onChanged });
     const invalidate = vi.spyOn(client, 'invalidateQueries');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    openActions();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Approve' }));
     fireEvent.change(screen.getByPlaceholderText('Optional approval comment'), { target: { value: 'Looks good' } });
     const confirm = screen.getAllByRole('button', { name: 'Approve' }).at(-1)!;
     fireEvent.click(confirm);
@@ -296,7 +352,8 @@ describe('PRActions update branch', () => {
   function updateBranch(fetchMock: ReturnType<typeof vi.fn>, props: Partial<React.ComponentProps<typeof PRActions>> = {}) {
     vi.stubGlobal('fetch', fetchMock);
     renderActions({ pr: behindPR, detail: headDetail, ...props });
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    openActions();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Update branch' }));
     fireEvent.click(screen.getAllByRole('button', { name: 'Update branch' }).at(-1)!);
   }
 

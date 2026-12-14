@@ -10,6 +10,7 @@ import { useIsMobile } from '../useIsMobile';
 import { useCommitStatusSlot } from './commitStatusSlot';
 import { queryKeys } from '../query';
 import {
+  projectCommitEntries,
   projectCommitLockedFiles,
   projectCommitTaskControlKey,
   projectCommitTaskKeys,
@@ -20,6 +21,7 @@ import {
 const COMMIT_CONFIRMATION_MS = 4000;
 
 interface Props {
+  recovering?: boolean;
   projectName: string;
   // Absolute path of the linked worktree whose commit runs are shown; omitted
   // for the main checkout, which shows only runs that carry no worktree label.
@@ -33,6 +35,7 @@ interface Props {
 }
 
 export function ProjectCommitTasks({
+  recovering = false,
   projectName,
   worktree,
   preferredRunId,
@@ -103,7 +106,8 @@ export function ProjectCommitTasks({
   const runError = runStatus.startsWith('connection lost') ? `Commit task stream ${runStatus}.` : '';
   const reportedError = ownership.error || controlError || runError || runsError;
 
-  const succeeded = isComplete && !reportedError && snapshots.find(snapshot => snapshot.type === 'group')?.status === 'success';
+  const group = snapshots.find(snapshot => snapshot.type === 'group');
+  const succeeded = isComplete && !reportedError && group?.status === 'success';
   const confirming = mobile && succeeded && watchedRun === runId && settledRun !== runId;
   useEffect(() => {
     if (runId && !isComplete) setWatchedRun(runId);
@@ -155,12 +159,14 @@ export function ProjectCommitTasks({
     );
   }
   const collapsed = mobile && succeeded;
+  const failed = mobile && isComplete && group?.status === 'failed';
   // On a wide screen a successful run reads as one line until it is opened; a
   // run in flight keeps its live progress and a failed one its retry controls.
   const summarized = !mobile && succeeded;
-  const expanded = (!collapsed && !summarized) || expandedRun === runId;
+  const expanded = (!collapsed && !summarized && !failed) || expandedRun === runId;
   const toggleExpanded = () => setExpandedRun(expanded ? '' : runId);
   const prs = pushedPRs(snapshots);
+  const actionLabel = failed && projectCommitEntries(group.details)?.some(entry => entry.action === 'open-pr') ? 'Open PR' : 'commit';
   const chip = collapsed && (
     <Button variant="ghost" size="icon" type="button" className="size-8 shrink-0 text-green-700 dark:text-green-400" aria-expanded={expanded}
       aria-label={expanded ? 'Hide commit details' : 'Show commit details'} title={expanded ? 'Hide commit details' : 'Commit complete · show details'}
@@ -173,7 +179,16 @@ export function ProjectCommitTasks({
     <>
       {chip && slot && createPortal(chip, slot)}
       {!chipOnly && (
-        <section aria-label="Commit tasks" className={`shrink-0 border-b border-border bg-muted/30 ${collapsed ? 'px-3 py-1' : summarized ? 'px-4 py-1.5' : 'px-4 py-3'}`}>
+        <section aria-label="Commit tasks" className={`shrink-0 border-b border-border bg-muted/30 ${failed ? 'max-h-[45%] overflow-auto px-3' : collapsed ? 'px-3 py-1' : summarized ? 'px-4 py-1.5' : 'px-4 py-3'}`}>
+          {failed && <Button variant="ghost" aria-expanded={expanded} onClick={toggleExpanded} className="min-h-11 w-full justify-start px-0">
+            <Icon icon={taskStatusIcon(group.status)} className="text-destructive" />
+            Previous {actionLabel} failed
+            <Icon icon={expanded ? UiChevronUp : UiChevronDown} className="ml-auto" />
+          </Button>}
+          {failed && expanded && group.controls?.includes('retry') && <div className="mb-2 flex flex-wrap items-center gap-2">
+            <Button variant="outline" className="min-h-11" disabled={recovering || controlMutation.isPending} onClick={() => controlGroup('retry')}>Retry {actionLabel}</Button>
+            {recovering && <span className="text-xs text-muted-foreground">Finish recovery before retrying.</span>}
+          </div>}
           {summarized && <CommitRunSummary snapshots={snapshots} expanded={expanded} onToggle={toggleExpanded} />}
           {confirming && <div role="status" className="flex items-center gap-1.5 text-xs font-medium text-green-700 dark:text-green-400"><UiCheck />Commit complete</div>}
           {chip && !slot && !confirming && <div className="flex items-center justify-between text-xs"><span className="text-muted-foreground">Commit complete</span>{chip}</div>}
@@ -184,8 +199,8 @@ export function ProjectCommitTasks({
               className={summarized ? 'mt-1.5' : undefined}
               snapshots={snapshots}
               compact
-              onControl={controlGroup}
-              onTaskControl={controlTask}
+              onControl={failed || (recovering && isComplete) ? undefined : controlGroup}
+              onTaskControl={failed || (recovering && isComplete) ? undefined : controlTask}
               metricsBaseUrl="/api/v1/tasks/metrics/"
             />
           )}
@@ -241,9 +256,9 @@ function CommitRunSummary({ snapshots, expanded, onToggle }: { snapshots: TaskSn
   const elapsed = group.startedAt && group.finishedAt ? Date.parse(group.finishedAt) - Date.parse(group.startedAt) : undefined;
   return (
     <div className="flex w-full min-w-0 items-center gap-3">
-    <button type="button" aria-expanded={expanded} onClick={onToggle} data-commit-run-summary=""
+    <Button type="button" variant="ghost" aria-expanded={expanded} onClick={onToggle} data-commit-run-summary=""
       title={expanded ? 'Hide commit details' : 'Show commit details'}
-      className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs hover:text-foreground">
+      className="h-auto min-w-0 flex-1 justify-start gap-2 p-0 text-left text-xs font-normal hover:text-foreground">
       <Icon icon={expanded ? UiChevronUp : UiChevronDown} className="shrink-0 text-muted-foreground" />
       <Icon icon={taskStatusIcon(group.status)} className={`shrink-0 ${taskStatusColor(group.status)}`} />
       <span className="shrink-0 font-medium text-foreground">{group.name}</span>
@@ -257,7 +272,7 @@ function CommitRunSummary({ snapshots, expanded, onToggle }: { snapshots: TaskSn
       </span>
       {tasks.length > 0 && <span className="shrink-0 tabular-nums text-muted-foreground">{done}/{tasks.length}</span>}
       {elapsed !== undefined && <span className="shrink-0 tabular-nums text-muted-foreground">{formatDuration(elapsed)}</span>}
-    </button>
+    </Button>
     <PRLinks prs={pushedPRs(snapshots)} />
     </div>
   );

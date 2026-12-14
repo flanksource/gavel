@@ -158,6 +158,8 @@ describe('CreateTodoDialog', () => {
     fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'draft' } });
     expect(Array.from(screen.getByLabelText<HTMLSelectElement>('Run after creation').options, option => option.textContent)).toEqual(['None', 'Triage new']);
     expect(stepsByStatus.statuses).toContain('draft');
+    expect(Array.from(screen.getByLabelText<HTMLSelectElement>('Status').options, option => option.value))
+      .toEqual(['draft', 'pending', 'verified', 'completed', 'skipped']);
   });
 
   it('uses the extra-large modal and the shared tall body editor', () => {

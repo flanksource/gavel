@@ -202,7 +202,7 @@ describe('MobileSessionScreen', () => {
       }, 202),
     });
     const next = fetchMock.getMockImplementation()!;
-    fetchMock.mockImplementation((url: string, init?: RequestInit) => url === `/api/captain/sessions/${sessionId}?tail=1` && sessionId !== 'sess-1'
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => url === `/api/captain/sessions/${sessionId}?view=resume` && sessionId !== 'sess-1'
       ? Promise.resolve(jsonResponse({ id: 'sess-1' }, 200))
       : next(url, init));
     renderScreen({ sessionId });

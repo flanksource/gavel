@@ -1,13 +1,14 @@
 import type React from 'react';
 import { createContext, useContext, useState } from 'react';
-import { fireEvent, render as rtlRender, screen, waitFor, type RenderOptions } from '@testing-library/react';
+import { fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PRDetail, PRItem, Project } from '../../types';
+import { Button, ModalProvider, ToastProvider, useModal } from '@flanksource/clicky-ui/components';
 import { CreateTodoFromPRDialog as PRTodoForm } from './CreateTodoFromPRDialog';
-import { queryTestWrapper, queryToastTestWrapper } from './queryTestWrapper';
-import { Button, ModalProvider, useModal } from '@flanksource/clicky-ui/components';
+import { queryTestWrapper } from './queryTestWrapper';
 import { prTodoForms } from './HostedPRTodoDialog';
 import { newPRTodoFormKey } from './prTodoDraft';
+import { PRActions } from '../PRActions';
 import { CREATE_RUNTIME, CREATE_RUNTIME_CONTEXT } from './createRuntimeTestHelpers';
 
 const viewport = vi.hoisted(() => ({ mobile: false }));
@@ -19,8 +20,8 @@ vi.mock('./run', async importOriginal => ({
 }));
 vi.mock('./TodoRunActionButton', async () => ({ TodoRunRuntimeBar: (await import('./createRuntimeTestHelpers')).CreateRuntimeBarStub }));
 
-function render(ui: React.ReactElement, options?: RenderOptions) {
-  return rtlRender(ui, { wrapper: queryTestWrapper(), ...options });
+function render(ui: React.ReactElement) {
+  return rtlRender(ui, { wrapper: queryTestWrapper() });
 }
 
 function CreateTodoFromPRDialog({ open, onClose, onCreated, ...props }: Omit<React.ComponentProps<typeof PRTodoForm>, 'hosted' | 'onResult'> & {
@@ -130,7 +131,10 @@ vi.mock('../Avatar', () => ({
 }));
 
 vi.mock('./newTodoSteps', () => ({
-  useNewTodoSteps: () => ({ data: [{ name: 'triage.new', label: 'Triage new', prompt: 'triage-new', auxiliary: true }], isPending: false, error: null }),
+  useNewTodoSteps: () => ({ data: [
+    { name: 'triage.new', label: 'Triage new', prompt: 'triage-new', auxiliary: true },
+    { name: 'run', label: 'Run', prompt: 'run', auxiliary: false },
+  ], isPending: false, error: null }),
 }));
 
 afterEach(() => {
@@ -227,11 +231,41 @@ function createdResponse() {
 }
 
 describe('CreateTodoFromPRDialog', () => {
+  it('drafts a linked rebase todo without adding unrelated failures or executing a rebase', async () => {
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => createdResponse());
+    vi.stubGlobal('fetch', fetchMock);
+    render(
+      <HostedTestDialog>
+        <PRActions pr={{ ...pr, mergeable: 'CONFLICTING' }} detail={detail} workspaces={workspaces} />
+      </HostedTestDialog>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Rebase todo' }));
+    expect(screen.getByRole('region', { name: 'Rebase todo' })).toBeTruthy();
+    expect(screen.queryByText('PR signals')).toBeNull();
+    expect(screen.queryByText('Fix failing tests')).toBeNull();
+    expect(screen.getByLabelText<HTMLInputElement>('Title').value).toBe('Rebase acme/widget#17 onto main');
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Notes').value).toContain('Rebase failure-details onto main');
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Add todo' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    const payload = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(payload).toMatchObject({ title: 'Rebase acme/widget#17 onto main', criteria: [], pr: { number: pr.number, url: pr.url } });
+    expect(payload.body).toContain('Resolve merge conflicts');
+    expect(payload.body).toContain('## Verification');
+    expect(payload.body).toContain('```yaml\nexitCode: 0');
+    expect(payload.body).toContain("base='refs/remotes/origin/main'");
+    expect(payload.body).toContain('git merge-base --is-ancestor "$base" HEAD');
+    expect(payload.body).toContain('git rev-list --merges');
+    expect(payload.body).toContain('git ls-files --unmerged');
+    expect(payload.prVerification).toBeUndefined();
+    expect(payload.step).toBeUndefined();
+  });
+
   it('recovers the submitted PR todo draft after reload without creating another todo', async () => {
     const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
     vi.stubGlobal('fetch', fetchMock);
     const modal = <HostedTestDialog />;
-    const first = render(modal, { wrapper: queryToastTestWrapper() });
+    const first = render(modal);
     fireEvent.click(screen.getByRole('button', { name: 'New todo' }));
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Repair the failing check' } });
     fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'Keep the public API stable.' } });
@@ -239,7 +273,7 @@ describe('CreateTodoFromPRDialog', () => {
     expect(screen.getByRole('status').textContent).toContain('Submitting');
     await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
     first.unmount();
-    render(modal, { wrapper: queryToastTestWrapper() });
+    render(modal);
     fireEvent.click(screen.getByRole('button', { name: 'Restore draft' }));
     expect(screen.getByLabelText<HTMLInputElement>('Title').value).toBe('Repair the failing check');
     expect(screen.getByLabelText<HTMLTextAreaElement>('Notes').value).toBe('Keep the public API stable.');
@@ -250,10 +284,11 @@ describe('CreateTodoFromPRDialog', () => {
   it('offers recovery for the saved PR todo without another create', async () => {
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ todo: { ref: 'saved-pr', title: 'Repair parser' }, run: { status: 'failed', error: 'Admission unavailable' } }) }));
     vi.stubGlobal('fetch', fetchMock);
-    render(<HostedTestDialog />, { wrapper: queryToastTestWrapper() });
+    render(<HostedTestDialog />);
     fireEvent.click(screen.getByRole('button', { name: 'New todo' }));
-    fireEvent.change(screen.getByLabelText('Run after creation'), { target: { value: 'triage.new' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add todo' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose lifecycle step' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Triage new' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add and Triage new' }));
     expect(await screen.findByRole('button', { name: 'Retry triage.new' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Create another' })).toBeNull();
     expect(fetchMock).toHaveBeenCalledOnce();
@@ -261,22 +296,22 @@ describe('CreateTodoFromPRDialog', () => {
 
   it('reports a successful creation with a link without reopening the form', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => createdResponse()));
-    render(<HostedTestDialog />, { wrapper: queryToastTestWrapper() });
+    render(<HostedTestDialog />);
     fireEvent.click(screen.getByRole('button', { name: 'New todo' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add todo' }));
     expect((await screen.findByRole('link', { name: 'Open todo' })).getAttribute('href')).toBe('/todos/todo/123');
     expect(screen.queryByLabelText('Title')).toBeNull();
   });
-  it('defaults run after creation to None and posts the chosen step instead of a triage flag', async () => {
+  it('defaults the primary action to Run and submits the chosen step with its runtime', async () => {
     const fetchMock = vi.fn(async () => createdResponse());
     vi.stubGlobal('fetch', fetchMock);
     render(<CreateTodoFromPRDialog open onClose={vi.fn()} pr={pr} detail={detail} workspaces={workspaces} />);
-    const select = screen.getByLabelText<HTMLSelectElement>('Run after creation');
-    expect(select.value).toBe('');
-    expect(Array.from(select.options, option => option.textContent)).toEqual(['None', 'Triage new']);
-    fireEvent.change(select, { target: { value: 'triage.new' } });
+    expect(screen.queryByLabelText('Run after creation')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Add and Run' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Choose lifecycle step' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Triage new' }));
     fireEvent.click(screen.getByRole('button', { name: 'triage.new runtime' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Add todo' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add and Triage new' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
     const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
     expect(body.step).toBe('triage.new');
@@ -581,8 +616,8 @@ describe('CreateTodoFromPRDialog', () => {
   });
 });
 
-function HostedTestDialog() {
-  return <ModalProvider scope="gavel:pr-todo-test" forms={prTodoForms}><LaunchPRTodo /></ModalProvider>;
+function HostedTestDialog({ children = <LaunchPRTodo /> }: { children?: React.ReactNode }) {
+  return <ToastProvider><ModalProvider scope="gavel:pr-todo-test" forms={prTodoForms}>{children}</ModalProvider></ToastProvider>;
 }
 
 function LaunchPRTodo() {

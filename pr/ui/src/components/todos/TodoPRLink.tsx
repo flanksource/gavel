@@ -2,14 +2,9 @@ import { useState } from 'react';
 import { Button, Field } from '@flanksource/clicky-ui/components';
 import type { TodoItem } from '../../types';
 import { inputClass } from './format';
+import { todoPRLink } from '../../../../../extension/contracts/todo-pr';
 
-export function todoPRLink(value: string): NonNullable<TodoItem['pr']> | undefined {
-  if (!value.trim()) return undefined;
-  const url = new URL(value.trim());
-  const number = Number(url.pathname.split('/').filter(Boolean).at(-1));
-  if (!Number.isSafeInteger(number) || number <= 0) throw new Error('Enter a pull request URL with a positive PR number.');
-  return { number, url: url.href.replace(/\/$/, '') };
-}
+export { todoPRLink };
 
 export function TodoPRField({ value, onChange, disabled }: { value: string; onChange: (value: string) => void; disabled?: boolean }) {
   return <Field label="Pull request URL (optional)">

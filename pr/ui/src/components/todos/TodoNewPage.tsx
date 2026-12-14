@@ -4,7 +4,7 @@ import { UiClose } from '@flanksource/clicky-ui/icons';
 import { useProcStatus } from '../../procStatusQuery';
 import type { Project, TodoItem, TodoPriority, TodoStatus } from '../../types';
 import { ScreenshotPicker, todoCommentFormData, todoFormData, useAttachments } from './attachments';
-import { inputClass, priorities, statuses, statusLabel } from './format';
+import { inputClass, priorities, assignableStatuses, statusLabel } from './format';
 import { RecentTodoChips } from './RecentTodoChips';
 import { loadRecentTodos, recentTodoHost, rememberRecentTodo, type RecentTodo } from './recentTodos';
 import { useTodoTagCounts, useTodoTagIndex } from './tagQueries';
@@ -85,7 +85,7 @@ export function TodoNewPage({ projects, projectError = '' }: { projects: Project
   const [body, setBody] = useState(() => firstParam(params, 'body', 'description', 'text'));
   const [prURL, setPRURL] = useState(() => firstParam(params, 'pr'));
   const [priority, setPriority] = useState<TodoPriority>(() => oneOf(firstParam(params, 'priority', 'severity'), priorities, 'medium'));
-  const [status, setStatus] = useState<TodoStatus>(() => oneOf(firstParam(params, 'status'), statuses, autoSave ? 'pending' : 'draft'));
+  const [status, setStatus] = useState<TodoStatus>(() => oneOf(firstParam(params, 'status'), assignableStatuses, autoSave ? 'pending' : 'draft'));
   const [labels, setLabels] = useState(() => listParam(params, 'labels', 'label'));
   const [todoSearch, setTodoSearch] = useState('');
   const [selectedRef, setSelectedRef] = useState(queryRef);
@@ -385,7 +385,7 @@ export function TodoNewPage({ projects, projectError = '' }: { projects: Project
                 <div className="flex-1">
                   <Field label="Status">
                     <Select value={status} onChange={e => setStatus(e.currentTarget.value as TodoStatus)} className={inputClass} aria-label="Status">
-                      {statuses.map(s => <option key={s} value={s}>{statusLabel(s)}</option>)}
+                      {assignableStatuses.map(s => <option key={s} value={s}>{statusLabel(s)}</option>)}
                     </Select>
                   </Field>
                 </div>

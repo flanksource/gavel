@@ -4,7 +4,7 @@ import type { Project, TodoItem, TodoPriority, TodoStatus, TodoVisibility } from
 import { currentAuthMode } from '../../query';
 import { todoVisibilityVisible } from '../../hostedUI';
 import { ScreenshotPicker, todoFormData, useAttachments } from './attachments';
-import { inputClass, priorities, statuses, statusLabel } from './format';
+import { inputClass, priorities, assignableStatuses, statusLabel } from './format';
 import { TodoBodyField } from './TodoBodyField';
 import { createTodoSubmissionResult, useCreateTodoMutation, type CreateTodoResponse } from './todoMutations';
 import { RunAfterCreation, useRunAfterCreation, type RunAfterCreationState } from './RunAfterCreation';
@@ -139,7 +139,7 @@ export function CreateTodoDialog({ hosted, onResult, workspaces, parent, default
           <div className="flex-1">
             <Field label="Status">
               <Select value={status} onChange={e => setStatus(e.currentTarget.value as TodoStatus)} className={inputClass} aria-label="Status">
-                {statuses.map(s => <option key={s} value={s}>{statusLabel(s)}</option>)}
+                {assignableStatuses.map(s => <option key={s} value={s}>{statusLabel(s)}</option>)}
               </Select>
             </Field>
           </div>

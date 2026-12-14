@@ -3,22 +3,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PRDetailPanel } from './PRDetail';
+import * as sizing from '../useContainerWidth';
 import type { GavelResultsSummary, PRItem } from '../types';
 
-// clicky-ui's SplitButton / DropdownMenu pull @floating-ui/react, which resolves
-// a duplicate React 18 under vitest and crashes on render (see PRActions.test.tsx).
-// Stub the components so the test exercises PRDetailPanel's own close-button
-// wiring, not clicky internals.
+// Isolate the modal provider while rendering the real buttons and menus.
 const openModal = vi.hoisted(() => vi.fn());
-vi.mock('@flanksource/clicky-ui/components', () => ({
+vi.mock('@flanksource/clicky-ui/components', async importOriginal => ({
+  ...await importOriginal<typeof import('@flanksource/clicky-ui/components')>(),
   useModal: () => ({ openModal }),
-  Button: ({ children, onClick, title, disabled, ...rest }: any) => (
-    <button onClick={onClick} title={title} disabled={disabled} aria-label={rest['aria-label']}>{children}</button>
-  ),
-  SplitButton: ({ label, onClick, title, disabled }: { label: ReactNode; onClick?: () => void; title?: string; disabled?: boolean }) => (
-    <button onClick={onClick} title={title} disabled={disabled}>{label}</button>
-  ),
-  DropdownMenu: ({ trigger }: { trigger: ReactNode }) => <div>{trigger}</div>,
   Modal: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   useListMenuSelection: () => ({ selectedKeys: [], toggle: () => {}, selectAll: () => {}, clear: () => {} }),
 }));
@@ -46,6 +38,107 @@ function renderPRDetail(children: ReactNode) {
     </QueryClientProvider>,
   );
 }
+
+describe('Narrow PR detail', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  const pr = makePR();
+  const info = {
+    ...pr, author: { login: pr.author }, headRefName: pr.source, baseRefName: pr.target,
+    reviewDecision: '', mergeable: 'MERGEABLE', body: 'Implementation details. '.repeat(30),
+  };
+
+  it('keeps a single description section when the pane widens', () => {
+    const width = vi.spyOn(sizing, 'useContainerWidth').mockReturnValue([{ current: null }, 288]);
+    const client = new QueryClient();
+    const panel = () => (
+      <QueryClientProvider client={client}>
+        <PRDetailPanel pr={pr} detail={{ pr: info }} loading={false} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(panel());
+    expect(screen.getAllByText('Description').map(el => el.tagName)).toEqual(['H3']);
+    width.mockReturnValue([{ current: null }, 650]);
+    rerender(panel());
+    expect(screen.getAllByText('Description').map(el => el.tagName)).toEqual(['H3']);
+  });
+
+  it('previews a long description on Overview and expands it with Show more', () => {
+    vi.spyOn(sizing, 'useContainerWidth').mockReturnValue([{ current: null }, 358]);
+    renderPRDetail(<PRDetailPanel pr={pr} detail={{ pr: info }} loading={false} />);
+
+    const preview = screen.getByText(/Implementation details/).closest('.relative');
+    expect(preview?.className).toContain('max-h-14');
+    fireEvent.click(screen.getByText('Show more'));
+    expect(preview?.className).not.toContain('max-h-14');
+    fireEvent.click(screen.getByText('Commits'));
+    expect(screen.queryByText('Description')).toBeNull();
+  });
+
+  it('counts current failing checks against all checks and excludes stale runs', () => {
+    vi.spyOn(sizing, 'useContainerWidth').mockReturnValue([{ current: null }, 288]);
+    const failed = { databaseId: 1, name: 'Build', status: 'completed', conclusion: 'failure' };
+    const runs = {
+      build: failed,
+      test: { ...failed, databaseId: 2, name: 'Test', conclusion: 'TIMED_OUT' },
+      lint: { ...failed, databaseId: 3, name: 'Lint', stale: 'unavailable' },
+      docs: { ...failed, databaseId: 4, name: 'Docs', conclusion: 'success' },
+    };
+    renderPRDetail(<PRDetailPanel pr={makePR({ mergeable: 'MERGEABLE' })} detail={{ runs }} loading={false} />);
+
+    expect(screen.getByText('No conflicts')).toBeTruthy();
+    expect(screen.getByText('2 of 3 checks failing')).toBeTruthy();
+  });
+
+  it('lists each failed job with its failing step under Needs attention', () => {
+    vi.spyOn(sizing, 'useContainerWidth').mockReturnValue([{ current: null }, 358]);
+    const job = (databaseId: number, name: string, conclusion: string, step?: string) => ({
+      databaseId, name, status: 'completed', conclusion,
+      startedAt: '2026-01-01T00:00:00Z', completedAt: '2026-01-01T00:02:16Z',
+      steps: step ? [{ number: 1, name: step, status: 'completed', conclusion }] : undefined,
+    });
+    const runs = {
+      ci: {
+        databaseId: 9, name: 'CI', status: 'completed', conclusion: 'failure',
+        jobs: [job(1, 'Gavel test', 'failure', 'Test with Gavel'), job(2, 'Build image', 'success'), job(3, 'Gavel lint', 'failure', 'Lint with Gavel')],
+      },
+    };
+    renderPRDetail(<PRDetailPanel pr={makePR()} detail={{ runs }} loading={false} />);
+
+    const card = screen.getByRole('region', { name: 'Needs attention' });
+    expect(Array.from(card.querySelectorAll('li'), li => li.textContent)).toEqual([
+      'Gavel testStep “Test with Gavel” failed2m 16s',
+      'Gavel lintStep “Lint with Gavel” failed2m 16s',
+    ]);
+    expect(screen.getByText('2 of 3 checks failing')).toBeTruthy();
+  });
+
+  describe('Re-run failed', () => {
+    afterEach(() => { vi.unstubAllGlobals(); });
+    const failedRun = (databaseId: number) => ({ databaseId, name: `Run ${databaseId}`, status: 'completed', conclusion: 'failure' });
+    const runs = { a: failedRun(4), b: failedRun(5) };
+
+    it.each([
+      ['queues the re-run and refreshes the PR', { ok: true, status: 200, json: async () => ({ status: 'ok' }) }, 'Re-run queued', null, 1],
+      ['shows GitHub\'s refusal and keeps the button', { ok: false, status: 502, json: async () => ({ error: 're-run failed jobs of run 4: HTTP 403' }) }, 'Re-run failed', 're-run failed jobs of run 4: HTTP 403', 0],
+    ])('%s', async (_label, response, buttonText, alert, refreshes) => {
+      vi.spyOn(sizing, 'useContainerWidth').mockReturnValue([{ current: null }, 358]);
+      const fetchMock = vi.fn().mockResolvedValue(response);
+      vi.stubGlobal('fetch', fetchMock);
+      const onActionDone = vi.fn();
+      renderPRDetail(<PRDetailPanel pr={makePR()} detail={{ runs }} loading={false} onActionDone={onActionDone} />);
+
+      fireEvent.click(screen.getByRole('button', { name: /Re-run failed/ }));
+
+      expect(await screen.findByRole('button', { name: new RegExp(buttonText) })).toBeTruthy();
+      expect(fetchMock).toHaveBeenCalledWith('/api/prs/rerun-failed', expect.objectContaining({
+        method: 'POST', body: JSON.stringify({ repo: 'acme/widget', number: 7, runIds: [4, 5] }),
+      }));
+      expect(screen.queryByRole('alert')?.textContent ?? null).toBe(alert);
+      expect(onActionDone).toHaveBeenCalledTimes(refreshes);
+    });
+  });
+});
 
 describe('PRDetailPanel', () => {
   it('renders inline and block Markdown in an expanded PR comment', () => {
@@ -113,11 +206,35 @@ describe('PRDetailPanel', () => {
     expect(screen.queryByLabelText('Close pull request details')).toBeNull();
   });
 
-  it('fires onRefresh from the refresh button and disables it while loading', () => {
-    const onRefresh = vi.fn();
-    const { rerender } = renderPRDetail(<PRDetailPanel pr={makePR()} detail={null} loading={false} onRefresh={onRefresh} />);
+  it('opens the matching project prompt catalog for a merged PR without starting a run', async () => {
+    const fetchMock = vi.fn(async () => Response.json([]));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      renderPRDetail(<PRDetailPanel pr={makePR({ state: 'MERGED' })} detail={null} loading={false} projects={[
+        { name: 'other', dir: '/other', repos: ['acme/other'] },
+        { name: 'widget', dir: '/widget', repos: ['acme/widget'] },
+      ]} />);
+      fireEvent.click(screen.getByLabelText('Pull request actions'));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Run prompt' }));
+      expect(await screen.findByLabelText('Prompt')).toBeTruthy();
+      expect(fetchMock).toHaveBeenCalledWith('/api/settings/prompts/catalog?project=widget', expect.anything());
+      expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/prompt/run'), expect.anything());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
-    fireEvent.click(screen.getByLabelText('Refresh pull request status'));
+  it('keeps exports and refresh in the actions menu and disables refresh while loading', () => {
+    const onRefresh = vi.fn();
+    const exportItems = [{ label: 'Download JSON', onSelect: vi.fn() }];
+    const { rerender } = renderPRDetail(<PRDetailPanel pr={makePR()} detail={null} loading={false} onRefresh={onRefresh} exportItems={exportItems} />);
+
+    expect(screen.queryByText('Download JSON')).toBeNull();
+    fireEvent.click(screen.getByLabelText('Pull request actions'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Download JSON' }));
+    expect(exportItems[0].onSelect).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByLabelText('Pull request actions'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Refresh pull request status' }));
     expect(onRefresh).toHaveBeenCalledOnce();
 
     rerender(
@@ -125,13 +242,16 @@ describe('PRDetailPanel', () => {
         <PRDetailPanel pr={makePR()} detail={null} loading onRefresh={onRefresh} />
       </QueryClientProvider>,
     );
-    expect((screen.getByLabelText('Refresh pull request status') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText('Pull request actions'));
+    expect(screen.getByRole<HTMLButtonElement>('menuitem', { name: 'Refresh pull request status' }).disabled).toBe(true);
   });
 
   it('omits the refresh button when onRefresh is not provided', () => {
     renderPRDetail(<PRDetailPanel pr={makePR()} detail={null} loading={false} />);
 
-    expect(screen.queryByLabelText('Refresh pull request status')).toBeNull();
+    fireEvent.click(screen.getByLabelText('Pull request actions'));
+    expect(screen.queryByRole('menuitem', { name: 'Refresh pull request status' })).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>('menuitem', { name: 'Run prompt' }).disabled).toBe(true);
   });
 });
 

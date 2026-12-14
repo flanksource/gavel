@@ -1,10 +1,11 @@
-import { useQuery } from '@tanstack/react-query';
-import { ActionError } from '@flanksource/clicky-ui/data';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ActionError, GitCommitList, type GitDiffPayload } from '@flanksource/clicky-ui/data';
 import { UiGitCommit } from '@flanksource/clicky-ui/icons';
 import { fetchJSON } from '../query';
 import { ageShort } from '../utils';
 import { useNow } from '../useNow';
 import { projectApiUrl } from './projectApiUrl';
+import { todoQueryKeys } from './todos/todoQueries';
 
 /** A ref decorating a commit, as `git log --decorate` shows it. */
 export interface ProjectCommitRef {
@@ -71,22 +72,22 @@ function parseCommits(payload: unknown): ProjectCommit[] {
 }
 
 /**
- * The newest commits of a checkout's HEAD, newest first. The first `ahead` are
- * not yet on the base branch. `generation` is the git state's, so a new commit
- * refetches the list.
+ * Checkouts include base history. A branch review lists only commits ahead of base.
  */
-export function ProjectCommitHistory({ projectName, worktree, base, ahead, generation }: {
+export function ProjectCommitHistory({ projectName, worktree, branch, base, ahead, generation }: {
   projectName: string;
   worktree?: string;
+  branch?: { name: string; dir: string };
   base: string;
   ahead: number;
   generation: number;
 }) {
   useNow();
+  const client = useQueryClient();
   const query = useQuery({
-    queryKey: ['projects', projectName, 'commits', worktree ?? '', generation],
+    queryKey: ['projects', projectName, 'commits', worktree ?? '', generation, branch?.name],
     queryFn: async ({ signal }) => parseCommits(await fetchJSON<unknown>({
-      url: projectApiUrl({ projectName, resource: 'commits', worktree }),
+      url: projectApiUrl({ projectName, resource: 'commits', worktree, query: branch ? [['branch', branch.name], ['limit', '500']] : [] }),
       signal,
       context: `Load commit history of ${projectName}`,
     })),
@@ -94,6 +95,24 @@ export function ProjectCommitHistory({ projectName, worktree, base, ahead, gener
   if (query.isPending) return <p role="status" className="p-4 text-sm text-muted-foreground">Loading commits…</p>;
   if (query.error) return <div className="p-4"><ActionError error={query.error} title="Could not load commits" /></div>;
   if (query.data.length === 0) return <p className="p-4 text-sm text-muted-foreground">No commits yet.</p>;
+  if (branch) {
+    return <GitCommitList
+      commits={query.data.map(commit => ({
+        sha: commit.hash, title: commit.subject, body: commit.body, refs: commit.refs,
+        authorName: commit.authorName, committedAt: commit.authorDate,
+      }))}
+      renderBadges={commit => <CommitRefs refs={commit.refs} />}
+      loadDiff={commit => client.fetchQuery({
+        queryKey: todoQueryKeys.commitDiff(branch.dir, commit.sha, '', ''),
+        queryFn: ({ signal }) => fetchJSON<GitDiffPayload>({
+          url: `/api/todos/commits/diff?${new URLSearchParams({ dir: branch.dir, hash: commit.sha })}`,
+          context: `Load diff for ${commit.sha}`,
+          signal,
+        }),
+        staleTime: Infinity,
+      })}
+    />;
+  }
   return (
     <ol aria-label="Commit history" className="divide-y divide-border">
       {query.data.map((commit, index) => (

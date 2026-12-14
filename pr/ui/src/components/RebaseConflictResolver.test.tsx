@@ -4,7 +4,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConflictFile, RebaseContext, RebaseOperation } from '../types/branchRebase';
 import { ProjectRebase } from './ProjectRebase';
-import { shortSideLabel } from './RebaseConflictResolver';
+import { RebaseConflictResolver, shortSideLabel } from './RebaseConflictResolver';
+
+const viewport = vi.hoisted(() => ({ mobile: false }));
+vi.mock('../useIsMobile', () => ({ useIsMobile: () => viewport.mobile }));
 
 vi.mock('./promptRun', () => ({ usePromptRun: () => ({ state: { status: 'idle' }, active: false, start: vi.fn(), stop: vi.fn() }) }));
 vi.mock('@flanksource/clicky-ui/ai', async (importOriginal) => ({ ...await importOriginal<typeof import('@flanksource/clicky-ui/ai')>(), SessionTail: () => null }));
@@ -55,7 +58,7 @@ function setup() {
   return { fetch, posted };
 }
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { viewport.mobile = false; cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 describe('shortSideLabel', () => {
   it.each([
@@ -67,6 +70,24 @@ describe('shortSideLabel', () => {
 });
 
 describe('Rebase conflict resolver', () => {
+  it('shows the selected mobile path even when it is last in a long list', async () => {
+    viewport.mobile = true;
+    const paths = Array.from({ length: 35 }, (_, index) => `modules/${index}/package.json`);
+    const selected = paths[34]!;
+    vi.stubGlobal('fetch', vi.fn(async () => json({ ...file, path: selected })));
+    render(<QueryClientProvider client={new QueryClient()}>
+      <RebaseConflictResolver projectName="acme" initialPath={selected} operation={{ ...operation, conflicts: paths }}
+        busy={false} onClose={vi.fn()} onContinue={vi.fn()} onResolved={vi.fn()} continueError={null} />
+    </QueryClientProvider>);
+    expect(await screen.findByRole('textbox', { name: `conflict://op-1/result/${selected}` })).toBeTruthy();
+    const picker = screen.getByRole('button', { name: `Change file, ${selected}` });
+    expect(picker.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(picker);
+    fireEvent.click(within(screen.getByRole('list', { name: 'Conflicted paths' })).getAllByRole('button')[0]!);
+    expect(await screen.findByRole('textbox', { name: `conflict://op-1/result/${paths[0]}` })).toBeTruthy();
+    expect(picker.getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('resolves a conflict block from the replayed commit, stages it and continues the rebase', async () => {
     const { fetch, posted } = setup();
     fireEvent.click(await screen.findByRole('button', { name: 'Resolve conflicts…' }));
@@ -90,7 +111,7 @@ describe('Rebase conflict resolver', () => {
     fireEvent.click(resume);
     await waitFor(() => expect(posted('/continue')).toEqual([{ worktree: WORKTREE, branch: '', expectedHead: 'mid', operation: 'op-1' }]));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Resolve rebase conflicts' })).toBeNull());
-    expect(within(screen.getByTestId('status')).getByRole('status').textContent).toBe('Rebase complete; saved edits restored.');
+    expect(within(screen.getByTestId('status')).getByRole('status').textContent).toBe('Rebase complete.');
   });
 
   it('saves a hand-edited result and shows each side read-only', async () => {

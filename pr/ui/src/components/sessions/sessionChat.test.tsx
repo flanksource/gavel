@@ -66,7 +66,7 @@ let queryClient: QueryClient;
 function routeFetch(routes: Partial<Record<'chat' | 'resume' | 'message' | 'interrupt' | 'permissionMode', Route>>) {
   const paths: Record<string, Route | undefined> = {
     '/chat': routes.chat ?? (() => jsonResponse({ error: `session ${SESSION_ID} has no live chat in this process` }, 404)),
-    '?tail=1': routes.resume ?? (() => jsonResponse({ id: SESSION_ID }, 200)),
+    '?view=resume': routes.resume ?? (() => jsonResponse({ id: SESSION_ID }, 200)),
     '/message': routes.message,
     '/interrupt': routes.interrupt,
     '/permission-mode': routes.permissionMode,
@@ -430,7 +430,7 @@ describe('useSessionMessageComposer', () => {
 
       await waitFor(() => expect(result.current.permissionMode).toBe('default'));
 
-      expect(callsTo('?tail=1')).toHaveLength(0);
+      expect(callsTo('?view=resume')).toHaveLength(0);
     });
 
     it('shows the 422 when the runtime does not support the mode', async () => {
@@ -492,7 +492,7 @@ describe('useSessionMessageComposer', () => {
     it('offers no picker for a session that cannot be resumed', async () => {
       const { result } = renderHook(() => useSessionMessageComposer(session()), { wrapper });
 
-      await waitFor(() => expect(callsTo('?tail=1')).toHaveLength(1));
+      await waitFor(() => expect(callsTo('?view=resume')).toHaveLength(1));
       await act(async () => { await Promise.resolve(); });
 
       expect(result.current).toMatchObject({ permissionMode: undefined, permissionModes: undefined, onPermissionModeChange: undefined });

@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Button, Modal, SegmentedControl } from '@flanksource/clicky-ui/components';
 import { ActionError } from '@flanksource/clicky-ui/data';
-import { UiCheck, UiWarningTriangle } from '@flanksource/clicky-ui/icons';
+import { UiCheck, UiChevronDown, UiWarningTriangle } from '@flanksource/clicky-ui/icons';
 import { MonacoEditor, MonacoProvider } from '@flanksource/clicky-ui/monaco';
-import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker&inline';
+import { useIsMobile } from '../useIsMobile';
+import { projectEditorWorker } from './projectEditorWorker';
 import { fetchJSON, mutationJSON } from '../query';
 import type { ConflictFile, RebaseOperation } from '../types/branchRebase';
 import { conflictMarkerLine, parseConflictBlocks, resolveConflictBlocks, type ConflictChoice } from './conflictMarkers';
@@ -12,6 +13,7 @@ import { conflictMarkerLine, parseConflictBlocks, resolveConflictBlocks, type Co
 type View = 'result' | 'ours' | 'theirs' | 'base';
 
 interface Props {
+  initialPath: string;
   projectName: string;
   operation: RebaseOperation;
   busy: boolean;
@@ -22,8 +24,6 @@ interface Props {
   // Why the last continue failed, e.g. the next replayed commit conflicting too.
   continueError: Error | null;
 }
-
-const getWorker = () => new EditorWorker();
 
 const LANGUAGES: Record<string, string> = {
   go: 'go', ts: 'typescript', tsx: 'typescript', js: 'javascript', jsx: 'javascript', mjs: 'javascript', json: 'json',
@@ -37,10 +37,12 @@ const languageOf = (path: string) => LANGUAGES[path.split('.').pop()?.toLowerCas
  * path is edited in place (or resolved block by block from either side), saved
  * and staged; once none remain the operation continues.
  */
-export function RebaseConflictResolver({ projectName, operation, busy, onClose, onResolved, onContinue, continueError }: Props) {
+export function RebaseConflictResolver({ initialPath, projectName, operation, busy, onClose, onResolved, onContinue, continueError }: Props) {
   const [resolved, setResolved] = useState<string[]>([]);
+  const mobile = useIsMobile();
+  const [choosing, setChoosing] = useState(false);
   const paths = [...operation.conflicts, ...resolved.filter(path => !operation.conflicts.includes(path))];
-  const [chosen, setChosen] = useState(operation.conflicts[0] ?? '');
+  const [chosen, setChosen] = useState(initialPath);
   // A staged path has nothing left to edit, so the view moves on to the next conflict.
   const selected = operation.conflicts.includes(chosen) ? chosen : operation.conflicts[0] ?? chosen;
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -54,32 +56,35 @@ export function RebaseConflictResolver({ projectName, operation, busy, onClose, 
   };
 
   return (
-    <Modal open onClose={onClose} title={`Resolve ${noun} conflicts`} size="full" scrollBody={false} className="h-[min(56rem,90dvh)]" error={continueError?.message.split('\n')[0]}
+    <Modal open onClose={onClose} title={`Resolve ${noun} conflicts`} size="full" scrollBody={false} className="h-[min(56rem,90dvh)] max-md:[&_button]:min-h-11" error={continueError?.message.split('\n')[0]}
       confirmClose={Object.keys(drafts).length > 0 && { message: 'Unsaved resolutions will be lost.' }}
       footer={<>
         <span className="mr-auto text-xs text-muted-foreground" role="status">
-          {remaining > 0 ? `${remaining} conflicted ${remaining === 1 ? 'path' : 'paths'} left` : `All conflicts staged; continue to finish the ${noun}.`}
+          {mobile ? `${remaining} left` : remaining > 0 ? `${remaining} conflicted ${remaining === 1 ? 'path' : 'paths'} left` : `All conflicts staged; continue to finish the ${noun}.`}
         </span>
         <Button variant="ghost" onClick={onClose}>Close</Button>
         <Button disabled={busy || remaining > 0} loading={busy} onClick={onContinue}>Continue {noun}</Button>
       </>}>
-      <MonacoProvider getWorker={getWorker}>
-        <div className="flex h-full min-h-0 flex-col gap-2 md:flex-row">
-          <ul aria-label="Conflicted paths" className="flex shrink-0 flex-col gap-0.5 overflow-auto md:w-64">
+      <MonacoProvider getWorker={projectEditorWorker}>
+        <div className="flex h-full min-h-0 flex-col gap-2 max-md:overflow-auto md:flex-row">
+          {mobile && <Button variant="outline" aria-expanded={choosing} aria-label={`Change file, ${selected}`}
+            className="h-auto w-full shrink-0 justify-between whitespace-normal break-all px-2 text-left font-mono text-xs"
+            onClick={() => setChoosing(open => !open)}>{selected}<UiChevronDown /></Button>}
+          {(!mobile || choosing) && <ul aria-label="Conflicted paths" className="flex shrink-0 flex-col gap-0.5 overflow-auto max-md:max-h-48 md:w-64">
             {paths.map(path => {
               const done = !operation.conflicts.includes(path);
               return (
                 <li key={path}>
-                  <button type="button" aria-current={path === selected} onClick={() => setChosen(path)} title={path}
-                    className={`flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-left font-mono text-xs ${path === selected ? 'bg-accent text-accent-foreground' : 'hover:bg-muted'}`}>
+                  <Button type="button" variant="ghost" aria-current={path === selected} onClick={() => { setChosen(path); setChoosing(false); }} title={path}
+                    className={`h-auto w-full min-w-0 justify-start gap-1.5 whitespace-normal rounded px-2 py-1 text-left font-mono text-xs font-normal ${path === selected ? 'bg-accent text-accent-foreground' : 'hover:bg-muted'}`}>
                     {done ? <UiCheck className="shrink-0 text-green-600" aria-label="staged" /> : <UiWarningTriangle className="shrink-0 text-amber-600" aria-label="conflicted" />}
-                    <span className="truncate">{path}</span>
-                  </button>
+                    <span className="break-all md:truncate">{path}</span>
+                  </Button>
                 </li>
               );
             })}
-          </ul>
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          </ul>}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col max-md:flex-auto">
             {!selected ? <p className="text-sm text-muted-foreground">No conflicted paths.</p>
               : !operation.conflicts.includes(selected) ? <p role="status" className="text-sm text-muted-foreground">{selected} is resolved and staged.</p>
                 : <ConflictEditor key={selected} projectName={projectName} operation={operation} path={selected} draft={drafts[selected]}
@@ -110,6 +115,7 @@ function ConflictEditor({ projectName, operation, path, draft, onDraft, onSaved 
   onSaved: () => Promise<void>;
 }) {
   const [view, setView] = useState<View>('result');
+  const mobile = useIsMobile();
   const base = `/api/projects/${encodeURIComponent(projectName)}/branch/rebase`;
   const file = useQuery<ConflictFile>({
     queryKey: ['projects', projectName, 'rebase-conflict', operation.id, path],
@@ -146,13 +152,14 @@ function ConflictEditor({ projectName, operation, path, draft, onDraft, onSaved 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <SegmentedControl<View> aria-label="Conflict version" size="sm" value={view} onChange={setView} options={[
-          { id: 'result', label: 'Result (editable)' },
-          { id: 'ours', label: `Ours · ${shortSideLabel(ours.label)}`, title: `Ours · ${ours.label}`, disabled: !ours.present },
-          { id: 'theirs', label: `Theirs · ${shortSideLabel(theirs.label)}`, title: `Theirs · ${theirs.label}`, disabled: !theirs.present },
+        <SegmentedControl<View> aria-label="Conflict version" size="sm" wrap value={view} onChange={setView} options={[
+          { id: 'result', label: mobile ? 'Result' : 'Result (editable)' },
+          { id: 'ours', label: mobile ? 'Ours' : `Ours · ${shortSideLabel(ours.label)}`, title: `Ours · ${ours.label}`, disabled: !ours.present },
+          { id: 'theirs', label: mobile ? 'Theirs' : `Theirs · ${shortSideLabel(theirs.label)}`, title: `Theirs · ${theirs.label}`, disabled: !theirs.present },
           { id: 'base', label: 'Base', disabled: !file.data.base.present },
         ]} />
-        <span className="ml-auto flex items-center gap-2">
+        {mobile && view !== 'result' && <span className="w-full break-all text-xs">{sides[view].label}</span>}
+        <span className="ml-auto flex flex-wrap items-center gap-2">
           <Button variant="ghost" size="sm" disabled={draft === undefined} onClick={() => onDraft(undefined)}>Reset</Button>
           {(!ours.present || !theirs.present) && <Button variant="outline" size="sm" disabled={save.isPending} onClick={() => save.mutate({ delete: true })}>Delete file</Button>}
           <Button size="sm" disabled={marker > 0} loading={save.isPending} title={marker > 0 ? `Conflict markers remain at line ${marker}` : undefined} onClick={() => save.mutate({ content })}>Save and stage</Button>
@@ -160,11 +167,11 @@ function ConflictEditor({ projectName, operation, path, draft, onDraft, onSaved 
       </div>
       {save.error && <ActionError error={save.error} title={`Could not resolve ${path}`} />}
       {view === 'result' && blocks.length > 0 && (
-        <div className="flex flex-col gap-1 rounded-md border border-border p-2 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-col gap-1 rounded-md border border-border p-2 text-xs max-md:[&_button]:h-auto max-md:[&_button]:whitespace-normal max-md:[&_button]:break-all">
+          {(!mobile || blocks.length > 1) && <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-medium">{blocks.length} conflict {blocks.length === 1 ? 'block' : 'blocks'} · all:</span>
             {choices.map(({ choice, label }) => <Button key={choice} variant="outline" size="sm" className="h-6 px-1.5 text-xs" onClick={() => onDraft(resolveConflictBlocks(content, choice))}>{label}</Button>)}
-          </div>
+          </div>}
           <ol aria-label="Conflict blocks" className="flex max-h-28 flex-col gap-1 overflow-auto">
             {blocks.map((block, index) => (
               <li key={`${block.start}-${block.end}`} className="flex flex-wrap items-center gap-1.5">
@@ -178,7 +185,7 @@ function ConflictEditor({ projectName, operation, path, draft, onDraft, onSaved 
           </ol>
         </div>
       )}
-      <div className="min-h-0 min-w-0 flex-1">
+      <div className="min-h-0 min-w-0 flex-1 max-md:min-h-56">
         {view === 'result'
           ? <MonacoEditor value={content} onChange={onDraft} language={languageOf(path)} path={`conflict://${operation.id}/result/${path}`} height="100%" />
           : <MonacoEditor value={sides[view].content} readOnly language={languageOf(path)} path={`conflict://${operation.id}/${view}/${path}`} height="100%" />}

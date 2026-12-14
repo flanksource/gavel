@@ -37,7 +37,8 @@ function catalogEntry(name: string, extra: Record<string, unknown>) {
 async function selectPrompt(name: string, entry: Record<string, unknown>) {
   const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
     if (url === catalogURL) return Response.json([entry]);
-    if (url === '/api/chat/models' || url === '/api/chat/runtimes') return Response.json([]);
+    if (url === '/api/chat/models') return Response.json([{ id: 'inherited-model', provider: 'example', label: 'Project model', configured: true }]);
+    if (url === '/api/chat/runtimes') return Response.json([{ family: 'example', provider: 'example', catalogPrefix: 'example', modes: [{ mode: 'api', schema: { type: 'object', properties: { model: { type: 'string' } } } }] }]);
     if (url.startsWith('/api/lookups/git/')) {
       const filter = new URL(url, 'http://localhost').searchParams.get('__lookup_filter') ?? '';
       return Response.json({ filters: { [filter]: { options: { 'feat/login': { text: 'feat/login' }, main: { text: 'main' } } } } });
@@ -110,6 +111,18 @@ describe('ProjectPromptRunDialog with a declared input schema', () => {
 });
 
 describe('ProjectPromptRunDialog without an input schema', () => {
+  it('shows the runtime bar alongside the lint fix variables and preserves inherited runtime on run', async () => {
+    const fetchMock = await selectPrompt('lint-ai-fix', catalogEntry('lint-ai-fix', { variables: ['violations'] }));
+    expect(await screen.findByRole('group', { name: 'Prompt runtime' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('violations'), { target: { value: 'unused import' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Run prompt' }));
+    await waitFor(() => {
+      const request = fetchMock.mock.calls.find(([url]) => url === '/api/v1/prompt/run?args=lint-ai-fix')?.[1];
+      expect(JSON.parse(String(request?.body))).toMatchObject({ variables: { violations: 'unused import' } });
+      expect(JSON.parse(String(request?.body)).spec).toEqual({ setup: { cwd: launch.workDir } });
+    });
+  });
+
   it('falls back to one text input per declared variable', async () => {
     await selectPrompt('review-file', catalogEntry('review-file', { variables: ['worktree', 'question'] }));
     expect(await screen.findByLabelText('worktree')).toHaveProperty('value', launch.workDir);
