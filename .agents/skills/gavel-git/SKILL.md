@@ -89,6 +89,7 @@ guards, `--precommit`/`--compat`/`--lint` gates, and the `-p` push/PR path.
 - Use `gavel pr status --ai-fix` for immediate agent repair. When the failure
   needs durable tracking, create a native issue explicitly with `gavel todos create`.
 - For running/iterating on tests and linters, see [`gavel-runner`](../gavel-runner/SKILL.md).
+- To take a branch all the way to a merged PR (rebase, gate, auto-merge PR, verification, fix loop), use [`gavel-ship`](../gavel-ship/SKILL.md).
 
 ## Gotchas
 

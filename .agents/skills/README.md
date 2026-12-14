@@ -81,6 +81,7 @@ After manual changes, reload with `/reload-plugins`.
 | [gavel-fixture-tester](gavel-fixture-tester/SKILL.md) | Author fixture tests and TODO executable definitions of done |
 | [gavel-runner](gavel-runner/SKILL.md) | Run gavel test and lint, focus on a subset, re-run only failures, filter noise with baselines, and pull JSON/markdown results from finished or live runs |
 | [gavel-git](gavel-git/SKILL.md) | Use gavel instead of gh/git for pull requests, CI status, and commits — inspect checks with `gavel pr status`, open PRs with AI-generated content, and commit with `gavel commit` |
+| [gavel-ship](gavel-ship/SKILL.md) | User-invoked `/gavel-ship`: take the current branch to a merged PR with gavel only — ships from the default branch unless other editors are active, rebase, remote-runner gate, auto-merge PR, verification fixtures, and a watch-and-fix loop |
 | [gavel-todos](gavel-todos/SKILL.md) | Manage TODO content and lifecycle, then execute the persisted definition of done with `gavel todos check` |
 | [gavel-triage](gavel-triage/SKILL.md) | Shape a TODO backlog for external execution with scope, criteria, and executable definitions of done |
 | [gavel-ci-migrator](gavel-ci-migrator/SKILL.md) | Migrate a repo's GitHub Actions lint/test workflows to the `flanksource/gavel` composite action — discover existing jobs, ask the user per-workflow whether to replace or add alongside, rewrite YAML, and verify with actionlint |
@@ -137,6 +138,24 @@ gavel commit -i
 ```
 
 See [gavel-git/SKILL.md](gavel-git/SKILL.md) for the full intent→command cheatsheet.
+
+### gavel-ship
+
+Ship the current branch end to end without `gh` (started only by the user typing `/gavel-ship`):
+
+- **Branch** — ships from the default branch (gavel pushes it to a generated topic branch); branches off in a worktree only when other editors are active in the checkout
+- **Commit + rebase** — `gavel commit` (session-scoped), then `git rebase origin/<default>`; never pushes the remote default branch
+- **Gate** — `gavel test --lint --since origin/<default> --remote=<runner>` must be green before the first push; local only when no runner is reachable
+- **PR** — `gavel commit -p --auto-merge` opens the PR with auto-merge after running the verification fixtures
+- **Verify** — `gavel pr status --whole-pr --head-sha HEAD` plus `gavel todos check` for linked TODOs
+- **Watch + fix** — `gavel pr status --follow --fail-fast`, `gavel pr logs`, `gavel pr resolve`; up to 5 fix rounds until merged or closed
+
+```text
+/gavel-ship
+/gavel-ship 123
+```
+
+See [gavel-ship/SKILL.md](gavel-ship/SKILL.md) for the phases, the fix-loop decision table and gotchas.
 
 ### gavel-todos
 
@@ -206,6 +225,8 @@ See [gavel-ci-migrator/SKILL.md](gavel-ci-migrator/SKILL.md) for detection cues,
 │   ├── gavel-runner/
 │   │   └── SKILL.md             # Skill instructions (agentskills.io format)
 │   ├── gavel-git/
+│   │   └── SKILL.md             # Skill instructions (agentskills.io format)
+│   ├── gavel-ship/
 │   │   └── SKILL.md             # Skill instructions (agentskills.io format)
 │   ├── gavel-todos/
 │   │   └── SKILL.md             # Skill instructions (agentskills.io format)
