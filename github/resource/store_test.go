@@ -7,6 +7,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/flanksource/clicky/cache/collection"
+	"github.com/flanksource/clicky/cache/registry"
 	"github.com/flanksource/gavel/listcache"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
@@ -15,12 +16,33 @@ import (
 )
 
 var _ = Describe("GitHub collection stores", func() {
+	It("registers one job log collection while honoring each record's TTL", func(ctx SpecContext) {
+		c := &catalog{registry: &registry.Registry{}}
+		DeferCleanup(c.close)
+		reader := context.WithValue(ctx, catalogKey{}, c)
+		req := Request{Name: "job-logs", Scope: tenant.LocalOrgID.String() + ":principal", ID: "long", TTL: 720 * time.Hour}
+		Expect(Put(reader, req, "retained")).To(Succeed())
+		short := req
+		short.ID, short.TTL = "short", 100*time.Millisecond
+		Expect(Put(reader, short, "temporary")).To(Succeed())
+		Expect(c.registry.Names()).To(Equal([]string{"github-job-logs"}))
+		Eventually(func() bool {
+			_, found, err := Peek[string](reader, short)
+			Expect(err).NotTo(HaveOccurred())
+			return found
+		}).Should(BeFalse())
+		value, found, err := Peek[string](reader, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found).To(BeTrue())
+		Expect(value).To(Equal("retained"))
+	})
+
 	It("rejects snapshots beyond the original freshness deadline", func(ctx SpecContext) {
 		req := Request{Name: "expiry", Scope: tenant.LocalOrgID.String() + ":principal", ID: uuid.NewString(), TTL: time.Minute}
 		rows, key, err := bind[string](ctx, req)
 		Expect(err).NotTo(HaveOccurred())
-		row := newSnapshot(key, []byte(`"stale"`))
-		row.FetchedAt = time.Now().Add(-2 * req.TTL)
+		row := req.newSnapshot(key, []byte(`"stale"`))
+		row.ExpiresAt = time.Now().Add(-req.TTL)
 		Expect(rows.Put(ctx, row)).To(MatchError(collection.ErrExpired))
 	})
 

@@ -8,7 +8,6 @@ import (
 	"iter"
 	"os"
 	"reflect"
-	"strings"
 	"sync"
 	"time"
 
@@ -112,7 +111,7 @@ func (c *catalog) get(ctx context.Context, req Request, kind reflect.Type) (*col
 	if c.closed {
 		return nil, errors.New("GitHub collections closed")
 	}
-	name := "github-" + req.Name + "-" + strings.ReplaceAll(req.TTL.String(), ".", "_")
+	name := "github-" + req.Name
 	if e, ok := c.sets[name]; ok {
 		if kind != e.result {
 			return nil, fmt.Errorf("GitHub collection %s stores %s, requested %s", req.Name, e.result, kind)
@@ -128,7 +127,10 @@ func (c *catalog) get(ctx context.Context, req Request, kind reflect.Type) (*col
 	}
 	rows, err := collection.New(ctx, collection.Options[snapshot]{
 		Namespace: "gavel:" + name + ":v1", Store: c.store, Partitioned: true,
-		Expiry:          collection.Expiry(func(v snapshot) time.Time { return v.FetchedAt }, collection.TTL{L1: req.TTL, L2: req.TTL}),
+		// Clicky adds a positive, collection-wide duration to the anchor in both tiers.
+		Expiry: collection.Expiry(func(v snapshot) time.Time {
+			return v.ExpiresAt.Add(-time.Second)
+		}, collection.TTL{L1: time.Second, L2: time.Second}),
 		Equal:           func(a, b snapshot) bool { return bytes.Equal(a.Value, b.Value) },
 		Scope:           func(v snapshot) string { return v.Org },
 		PartitionTenant: func(scope string) string { return scope },
