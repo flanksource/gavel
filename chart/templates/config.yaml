@@ -49,6 +49,10 @@ metadata:
 {{- end }}
 data:
   gavel.properties: {{ $properties | quote }}
+  {{- if .Values.billing.enabled }}
+  billing-plans.yaml: |
+    {{- toYaml (dict "default" .Values.billing.default "plans" .Values.billing.plans) | nindent 4 }}
+  {{- end }}
   {{- if .Values.sandbox.telltale.enabled }}
   telltale-ca.crt: {{ .Values.sandbox.telltale.caCert | quote }}
   {{- end }}

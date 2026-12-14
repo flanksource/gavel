@@ -6,10 +6,13 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/flanksource/gavel/billing"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
@@ -495,6 +498,37 @@ func TestChartRefusesASandboxWithoutItsCredentialProvider(t *testing.T) {
 		require.Error(t, err, value)
 		assert.Contains(t, err.Error(), want, value)
 	}
+}
+
+func TestChartBillsOrganizationsThroughClerk(t *testing.T) {
+	requireHelm(t)
+	assert.NotContains(t, strings.Join(serveContainer(t, render(t, substrateSandbox()...)).Args, " "), "--billing", "billing is off unless enabled")
+
+	m := render(t, append(substrateSandbox(), "billing.enabled=true")...)
+	container := serveContainer(t, m)
+	assert.Contains(t, strings.Join(container.Args, " "), " --billing clerk --billing-plans /etc/gavel/billing-plans.yaml")
+	_, ok := mountAt(container, "/etc/gavel/billing-plans.yaml")
+	assert.True(t, ok)
+
+	require.Contains(t, m["ConfigMap"], "gavel")
+	path := filepath.Join(t.TempDir(), "billing-plans.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(m["ConfigMap"]["gavel"].(*corev1.ConfigMap).Data["billing-plans.yaml"]), 0o600))
+	catalog, err := billing.Load(path)
+	require.NoError(t, err, "the chart's plans are a catalog gavel serve loads")
+	assert.Equal(t, "free", catalog.Default)
+	minutes := map[string]int{}
+	for _, plan := range catalog.Plans {
+		minutes[plan.Slug] = plan.Minutes
+		assert.Equal(t, int64(20<<30), plan.StorageBytes, plan.Slug)
+	}
+	assert.Equal(t, map[string]int{"free": 15, "hobby": 200, "basic": 571, "pro": 2142, "team": 2857}, minutes)
+}
+
+func TestChartRefusesBillingWithoutTheSandbox(t *testing.T) {
+	requireHelm(t)
+	_, err := helmTemplate(t, append(append([]string{}, clerkValues...), "billing.enabled=true")...)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "billing.enabled needs sandbox.enabled: plans count the minutes of runs in substrate's environments")
 }
 
 func TestChartConnectsTheGitHubApp(t *testing.T) {

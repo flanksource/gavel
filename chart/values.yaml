@@ -80,6 +80,24 @@ missionControl:
     secretName: ""
     key: token
 
+# Organizations subscribe to plans in Clerk Billing (enable Billing in the Clerk dashboard and
+# create plans whose slugs are these), and gavel holds each to what its plan includes. Prices are
+# set in Clerk. Needs sandbox.enabled; minutes count a run at sandbox.substrate.size, which
+# organization admins can't change while billing is on.
+billing:
+  enabled: false
+  # The plan of an organization with no subscription: Clerk's free plan.
+  default: free
+  # Each plan's slug in Clerk Billing and name; the compute minutes it includes each billing period,
+  # a run in a 2 CPU, 8 GiB sandbox for one minute being one (with once, the organization's whole
+  # allowance, never reset); the disk its sticky sandboxes may hold; and how many it may keep.
+  plans:
+    - {slug: free, name: Free, minutes: 15, once: true, storage: 20Gi, stickySandboxes: 0}
+    - {slug: hobby, name: Hobby, minutes: 200, storage: 20Gi, stickySandboxes: 1}
+    - {slug: basic, name: Basic, minutes: 571, storage: 20Gi, stickySandboxes: 2}
+    - {slug: pro, name: Pro, minutes: 2142, storage: 20Gi, stickySandboxes: 5}
+    - {slug: team, name: Team, minutes: 2857, storage: 20Gi, stickySandboxes: 10}
+
 sandbox:
   # Run push checks and agent runs as agent-substrate environments.
   enabled: false
