@@ -3,6 +3,7 @@
 package provider
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os/exec"
@@ -17,7 +18,9 @@ import (
 
 type Options struct {
 	WorkDir, Repo, Token string
-	Context              context.Context
+	// Remote is the git remote pushes target and an empty Repo resolves; empty is origin.
+	Remote  string
+	Context context.Context
 	// TokenSource, when set, is the GitHub client's only credential, as a hosted
 	// organization's App installation is.
 	TokenSource func() (string, error)
@@ -46,7 +49,7 @@ func Resolve(opts Options) (Client, error) {
 	}
 	repo := opts.Repo
 	if repo == "" {
-		remote, err := Origin(opts.WorkDir)
+		remote, err := RemoteURL(opts.WorkDir, opts.Remote)
 		if err != nil {
 			return nil, err
 		}
@@ -89,12 +92,14 @@ func IsAzure(ref string) bool {
 	return strings.Contains(ref, "dev.azure.com") || strings.Contains(ref, "visualstudio.com")
 }
 
-func Origin(dir string) (string, error) {
-	cmd := exec.Command("git", "remote", "get-url", "origin")
+// RemoteURL is the fetch URL of remote (empty is origin) in the repository at dir.
+func RemoteURL(dir, remote string) (string, error) {
+	remote = cmp.Or(remote, "origin")
+	cmd := exec.Command("git", "remote", "get-url", "--end-of-options", remote)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("git remote get-url origin: %w", err)
+		return "", fmt.Errorf("git remote get-url %s: %w", remote, err)
 	}
 	return strings.TrimSpace(string(out)), nil
 }
@@ -105,7 +110,7 @@ func PreflightCreate(ctx context.Context, opts Options) error {
 		return err
 	}
 	if opts.Repo != "" {
-		origin, err := Origin(opts.WorkDir)
+		origin, err := RemoteURL(opts.WorkDir, opts.Remote)
 		if err != nil {
 			return err
 		}
@@ -114,14 +119,14 @@ func PreflightCreate(ctx context.Context, opts Options) error {
 			return err
 		}
 		if client.Kind() != originClient.Kind() {
-			return fmt.Errorf("PR repository does not match origin; pushes target origin")
+			return fmt.Errorf("PR repository does not match remote %q; pushes target it", cmp.Or(opts.Remote, "origin"))
 		}
 		if connection, ok := client.(connectionClient); ok {
 			if !sameRepository(connection.remote.URL, originClient.(connectionClient).remote.URL) {
-				return fmt.Errorf("%s PR repository does not match origin; pushes target origin", Name(client))
+				return fmt.Errorf("%s PR repository does not match remote %q; pushes target it", Name(client), cmp.Or(opts.Remote, "origin"))
 			}
 		} else if client.(gitHubClient).opts.Repo != originClient.(gitHubClient).opts.Repo {
-			return fmt.Errorf("GitHub PR repository does not match origin; pushes target origin")
+			return fmt.Errorf("GitHub PR repository does not match remote %q; pushes target it", cmp.Or(opts.Remote, "origin"))
 		}
 	}
 	return client.Preflight(ctx)
