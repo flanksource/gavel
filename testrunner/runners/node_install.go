@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/flanksource/commons/xdg"
 )
 
 // NodeLockfileDirs are the directories holding the lockfile of every node
@@ -107,7 +109,7 @@ func CorepackShims() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cache, err := os.UserCacheDir()
+	cache, err := xdg.CacheDir()
 	if err != nil {
 		return "", fmt.Errorf("corepack shims: %w", err)
 	}

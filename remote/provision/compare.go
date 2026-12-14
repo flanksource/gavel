@@ -9,9 +9,10 @@ import (
 	"io"
 	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/flanksource/commons/xdg"
 
 	"github.com/flanksource/commons/text"
 )
@@ -74,7 +75,14 @@ func (s *session) localSHA256() (string, error) {
 // whenever the binary step does, which uploads what it obtained.
 func (s *session) buildStep(opts BinaryOptions) step {
 	return step{name: StepBuild, title: "build gavel for the runner", run: func(ctx context.Context, res *StepResult) error {
-		opts.WorkDir, opts.CacheDir, opts.BaseURL = s.p.WorkDir, filepath.Join(s.p.LocalHome, ".cache", "gavel", "runner-bin"), s.p.BaseURL
+		if opts.CacheDir == "" {
+			dir, err := xdg.CacheDir("gavel", "runner-bin")
+			if err != nil {
+				return err
+			}
+			opts.CacheDir = dir
+		}
+		opts.WorkDir, opts.BaseURL = s.p.WorkDir, s.p.BaseURL
 		opts.LocalVersion, opts.HTTPClient, opts.Runner, opts.DryRun = s.p.LocalVersion, s.p.HTTPClient, s.ssh.Runner, s.dryRun
 		opts.Task = s.task
 		binary, err := Obtain(ctx, s.platform, opts)

@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/flanksource/commons/xdg"
+
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/deps/pkg/projectenv"
 )
@@ -45,7 +47,7 @@ func (s *Session) Ensure(ctx context.Context, target Target) (Environment, error
 
 // EnsureAll plans the selection up front and returns an environment per target.
 func (s *Session) EnsureAll(ctx context.Context, targets []Target) ([]Environment, error) {
-	cache, err := os.UserCacheDir()
+	cache, err := xdg.CacheDir()
 	if err != nil {
 		return nil, err
 	}

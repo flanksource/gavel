@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/flanksource/commons/xdg"
 )
 
 // Entry is the value persisted under a package fingerprint. Only successful
@@ -51,13 +53,9 @@ type Store struct {
 	Dir string
 }
 
-// DefaultDir returns the default cache directory, ~/.cache/gavel/runs.
+// DefaultDir returns the default cache directory, $XDG_CACHE_HOME/gavel/runs.
 func DefaultDir() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("user home dir: %w", err)
-	}
-	return filepath.Join(home, ".cache", "gavel", "runs"), nil
+	return xdg.CacheDir("gavel", "runs")
 }
 
 // Open returns a Store rooted at dir, creating the directory if needed.
