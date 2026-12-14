@@ -19,7 +19,7 @@ const prByNumberQuery = `query($owner: String!, $repo: String!, $number: Int!) {
     }
   }
 }
-` + prFragment
+`
 
 const prByBranchQuery = `query($owner: String!, $repo: String!, $branch: String!) {
   repository(owner: $owner, name: $repo) {
@@ -30,7 +30,12 @@ const prByBranchQuery = `query($owner: String!, $repo: String!, $branch: String!
     }
   }
 }
-` + prFragment
+`
+
+const branchProtectionFields = `branchProtectionRule {
+      requiredStatusCheckContexts requiredApprovingReviewCount requiresApprovingReviews
+      requiresConversationResolution requiresCommitSignatures requiresStrictStatusChecks
+    }`
 
 const prFragment = `fragment prFields on PullRequest {
   id
@@ -50,10 +55,7 @@ const prFragment = `fragment prFields on PullRequest {
   headRepository { url }
   baseRef {
     target { oid }
-    branchProtectionRule {
-      requiredStatusCheckContexts requiredApprovingReviewCount requiresApprovingReviews
-      requiresConversationResolution requiresCommitSignatures requiresStrictStatusChecks
-    }
+    %s
   }
   url
   updatedAt
@@ -534,6 +536,16 @@ func (n graphQLCheckNode) statusContextToStatusCheck() model.StatusCheck {
 }
 
 func FetchPR(opts Options, prNumber int) (*model.PRInfo, error) {
+	return fetchPR(opts, prNumber, "")
+}
+
+// FetchPRWithRequirements includes checks that haven't reported yet, so status
+// watchers don't finish early. Ordinary PR reads don't need permission to read rules.
+func FetchPRWithRequirements(opts Options, prNumber int) (*model.PRInfo, error) {
+	return fetchPR(opts, prNumber, branchProtectionFields)
+}
+
+func fetchPR(opts Options, prNumber int, protectionFields string) (*model.PRInfo, error) {
 	token, err := opts.token()
 	if err != nil {
 		return nil, err
@@ -563,6 +575,7 @@ func FetchPR(opts Options, prNumber int) (*model.PRInfo, error) {
 		query = prByBranchQuery
 		variables["branch"] = branch
 	}
+	query += fmt.Sprintf(prFragment, protectionFields)
 
 	ctx := opts.context()
 	logger.Tracef("fetching PR via GraphQL (pr=%s, repo=%s)", formatPRArg(prNumber), repo)
