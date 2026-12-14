@@ -16,6 +16,7 @@ export type Target = {
 };
 type NativeMessage = {
   id: string;
+  parentId?: string;
   bodyMarkdown: string;
   author: Actor;
   createdAt: string;
@@ -94,6 +95,7 @@ export function contentFor(page: string, comment: StoredComment): Content {
     updatedAt: _updated,
     status: _status,
     parentId: _parent,
+    replyToId: _replyTo,
     ...fields
   } = comment;
   return { playground: { ...fields, page } };
@@ -185,6 +187,7 @@ export function project(
       author: m.content?.playground?.author ?? authorFor(m.author),
       createdAt: new Date(m.createdAt).toISOString(),
       parentId: c.id,
+      ...(m.parentId ? { replyToId: m.parentId } : {}),
       anchor: root.anchor ?? null,
     })),
   ];

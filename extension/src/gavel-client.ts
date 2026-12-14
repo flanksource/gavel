@@ -296,10 +296,11 @@ export class GavelClient {
   }
 
   /** Replies on thread `root`; returns the thread, root first. */
-  async reply(options: { page: PageRef; root: string; version: number; body: string }): Promise<StoredComment[]> {
+  async reply(options: { page: PageRef; root: string; parentId?: string; version: number; body: string }): Promise<StoredComment[]> {
     const reply: StoredComment = { id: crypto.randomUUID(), body: options.body, createdAt: new Date().toISOString(), author: localUser };
     const updated = await this.post<NativeComment>(`/${encodeURIComponent(options.root)}/reply`, {
       expectedVersion: options.version,
+      parentId: options.parentId,
       bodyMarkdown: options.body,
       content: contentFor(pageKey(options.page.url), reply),
     });

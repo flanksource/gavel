@@ -117,6 +117,8 @@ export type StoredComment = {
   author: StoredAuthor | null;
   status?: string;
   parentId?: string | null;
+  /** The specific message answered within the flat thread grouped by parentId. */
+  replyToId?: string;
   anchor?: string | null;
   rating?: CommentRating;
   reviewDecision?: ReviewDecision;

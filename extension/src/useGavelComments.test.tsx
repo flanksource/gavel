@@ -94,11 +94,20 @@ it("refuses a status gavel cannot set directly and lifecycle actions on replies"
   expect(() => result.current.close("missing")).toThrow(/not loaded/);
 });
 
-it("replies on the thread root and deletes a reply through its root", async () => {
+it("addresses an agent message and a root separately using the thread version", async () => {
   const { client, calls } = fakeClient();
   const { result } = await loaded(client);
   await act(() => result.current.reply({ parentId: "m-1", body: "Thanks" }));
-  expect(calls.reply).toHaveBeenCalledWith({ page, root: "c-1", version: 4, body: "Thanks" });
+  await act(() => result.current.reply({ parentId: "c-1", body: "Another point" }));
+  expect(calls.reply.mock.calls).toEqual([
+    [{ page, root: "c-1", parentId: "m-1", version: 4, body: "Thanks" }],
+    [{ page, root: "c-1", version: 4, body: "Another point" }],
+  ]);
+});
+
+it("deletes a reply through its root", async () => {
+  const { client, calls } = fakeClient();
+  const { result } = await loaded(client);
   await act(() => result.current.remove("m-1"));
   expect(calls.batch).toHaveBeenCalledWith([{ id: "c-1", expectedVersion: 4, action: "delete-reply", messageId: "m-1" }]);
   await act(() => result.current.remove("c-1"));

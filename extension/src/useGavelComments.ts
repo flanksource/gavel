@@ -14,6 +14,7 @@ import type { DeliverTarget, GavelClient, PageRef } from "./gavel-client";
 export const GAVEL_COMMENT_CONFIG: CommentConfig = {
   statuses: DEFAULT_COMMENT_STATUSES,
   canEditThread: root => root.status !== "closed",
+  canReplyTo: (message, root) => root.status !== "closed" && (message.id === root.id || message.author?.kind === "agent"),
   // Agents are not listed: assigning a thread to one delivers it, which the panel's own Assign… entries do.
   assignees: [{ id: "you", name: localUser.name, kind: "user" }],
 };
@@ -175,7 +176,10 @@ export function useGavelComments(options: { client: GavelClient; page: PageRef |
       if (!parent) throw new Error(`Comment ${input.parentId} is not loaded; refresh and try again`);
       const rootId = parent.rootId ?? parent.id;
       const thread = root(rootId);
-      await mutate(() => client.reply({ page: requirePage(), root: rootId, version: thread.version!, body: input.body }));
+      await mutate(() => client.reply({
+        page: requirePage(), root: rootId, version: thread.version!, body: input.body,
+        ...(parent.id !== rootId ? { parentId: parent.id } : {}),
+      }));
     },
     edit: async (id, body) => act(id, "edit", { bodyMarkdown: body }),
     editReply: async (rootId, messageId, body) => act(rootId, "edit-reply", { messageId, bodyMarkdown: body }),

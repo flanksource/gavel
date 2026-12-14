@@ -344,7 +344,7 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
               host={panelHost}
               state={bridge.state}
               comments={comments}
-              config={GAVEL_COMMENT_CONFIG}
+              config={{ ...GAVEL_COMMENT_CONFIG, mentionables: targets?.items ?? [] }}
               draftConfig={draftConfig}
               clearDraftTarget={anchor => chooseDraftTarget(draftKey(anchor), undefined)}
               create={create}

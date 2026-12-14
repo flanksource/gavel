@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EnableCard } from "../agents/EnableCard";
 import { GavelRail, type GavelRailProps } from "./GavelPanel";
@@ -6,7 +6,7 @@ import { GAVEL_COMMENT_CONFIG } from "./useGavelComments";
 
 afterEach(() => { cleanup(); localStorage.clear(); });
 
-function renderRail() {
+function renderRail(comments: GavelRailProps["comments"]["comments"] = []) {
   const onClose = vi.fn();
   const onTarget = vi.fn();
   const onAssignAll = vi.fn();
@@ -14,7 +14,7 @@ function renderRail() {
     host: { send: vi.fn(), requestMode: vi.fn(), maximize: vi.fn() },
     state: { url: "https://example.test/review", title: "Review" },
     comments: {
-      comments: [], loading: false, error: null,
+      comments, loading: false, error: null,
       refresh: vi.fn(), reply: vi.fn(), edit: vi.fn(), editReply: vi.fn(), updateStatus: vi.fn(), acknowledge: vi.fn(),
       assign: vi.fn(), close: vi.fn(), remove: vi.fn(), applyProposal: vi.fn(),
       rejectProposal: vi.fn(), requestRevision: vi.fn(), loadProposalDiff: vi.fn(),
@@ -40,6 +40,18 @@ function renderRail() {
   };
   return { ...render(<GavelRail {...props} />), onClose, onTarget, onAssignAll };
 }
+
+it("offers Reply on the agent's message in the comments rail", () => {
+  const root = { id: "thread", body: "Check the layout", status: "open", createdAt: "2026-11-01T10:00:00Z", author: { name: "You" } };
+  const message = { id: "answer", rootId: root.id, parentId: root.id, body: "Fixed the heading", createdAt: "2026-11-01T10:01:00Z" };
+  renderRail([root, { ...message, author: { name: "Reviewer", kind: "agent" } },
+    { ...message, id: "follow-up", replyToId: message.id, body: "Thanks", author: { name: "You", kind: "user" } }]);
+  const cards = screen.getAllByTestId("comment-card");
+  expect(cards.filter(card => within(card).queryByRole("button", { name: "Reply" })).map(card => card.dataset.commentId))
+    .toEqual(["thread", "answer"]);
+  expect(cards[2]?.textContent).toContain("In reply to Reviewer");
+  expect(cards[2]?.textContent).toContain("Fixed the heading");
+});
 
 describe("GavelRail settings menu", () => {
   it("opens the enable card over the transcript without adding a settings tab, and has no auto-run switch", () => {

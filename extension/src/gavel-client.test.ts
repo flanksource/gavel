@@ -187,7 +187,20 @@ it("replies on the thread root with the reply stored as the playground shape", a
   const thread = await client.reply({ page, root: "c-1", version: 1, body: "Fixed" });
   expect(thread.map(comment => comment.id)).toEqual(["c-1", "m-1"]);
   expect(calls[0]?.url.pathname).toBe("/api/v1/comments/c-1/reply");
+  expect(calls[0]?.body).not.toHaveProperty("parentId");
   expect(calls[0]?.body).toMatchObject({ expectedVersion: 1, bodyMarkdown: "Fixed", content: { playground: { page: pageKey(page.url), body: "Fixed", author: { name: "You", kind: "user" } } } });
+});
+
+it("posts a follow-up to the root endpoint with the agent message as its parent", async () => {
+  const updated = native({ version: 3, messages: [
+    { id: "m-1", bodyMarkdown: "Fixed", author: { kind: "agent", id: "reviewer" }, createdAt: "2026-11-01T10:01:00Z" },
+    { id: "m-2", parentId: "m-1", bodyMarkdown: "Please check mobile too", author: { kind: "user", id: "u-1" }, createdAt: "2026-11-01T10:02:00Z" },
+  ] });
+  const { calls, client } = fakeDashboard(json(updated), cachePage([updated], { total: 1 }));
+  await client.reply({ page, root: "c-1", parentId: "m-1", version: 2, body: "Please check mobile too" });
+  expect(calls[0]?.url.pathname).toBe("/api/v1/comments/c-1/reply");
+  expect(calls[0]?.body).toMatchObject({ expectedVersion: 2, parentId: "m-1", bodyMarkdown: "Please check mobile too" });
+  expect((await client.list(page)).comments[2]).toMatchObject({ id: "m-2", parentId: "c-1", replyToId: "m-1" });
 });
 
 it("delivers a thread to a session or as a new run grouped by its page, and records the hand-off", async () => {
