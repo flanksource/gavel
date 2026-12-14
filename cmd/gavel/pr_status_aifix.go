@@ -5,10 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/flanksource/commons/xdg"
 
 	captainai "github.com/flanksource/captain/pkg/ai"
 	"github.com/flanksource/captain/pkg/ai/agent"
@@ -79,7 +80,7 @@ func runPRStatusAIFix(ctx context.Context, opts PRStatusOptions, ghOpts github.O
 		if err := github.EnsurePRCommits(github.Options{WorkDir: repoRoot, Repo: ghOpts.Repo, Token: ghOpts.Token}, result.PR); err != nil {
 			return fmt.Errorf("--worktree: %w", err)
 		}
-		cacheDir, err := os.UserCacheDir()
+		cacheDir, err := xdg.CacheDir()
 		if err != nil {
 			return fmt.Errorf("--worktree: resolve the user cache directory: %w", err)
 		}

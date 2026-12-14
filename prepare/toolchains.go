@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/flanksource/commons/xdg"
+
 	depsconfig "github.com/flanksource/deps/pkg/config"
 	"github.com/flanksource/deps/pkg/installer"
 	"github.com/flanksource/deps/pkg/projectenv"
@@ -17,7 +19,7 @@ func useToolchains(ctx context.Context, workDir string, out io.Writer) (projecte
 	if err != nil {
 		return projectenv.Result{}, fmt.Errorf("deps use: %w", err)
 	}
-	cache, err := os.UserCacheDir()
+	cache, err := xdg.CacheDir()
 	if err != nil {
 		return projectenv.Result{}, fmt.Errorf("deps use: %w", err)
 	}

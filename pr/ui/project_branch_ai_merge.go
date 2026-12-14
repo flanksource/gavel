@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/flanksource/commons/xdg"
+
 	dbcontext "github.com/flanksource/commons-db/context"
 	"github.com/flanksource/commons-db/workspace"
 	gavelgit "github.com/flanksource/gavel/git"
@@ -83,7 +85,7 @@ func (ref projectBranchRef) prepareAIMergeWorktree(ctx context.Context, source s
 	if wt.Path != "" {
 		return "", fmt.Errorf("%w: %s is already checked out at %s", branchmerge.ErrCheckoutNotReady, ref.branch, wt.Path)
 	}
-	cache, err := os.UserCacheDir()
+	cache, err := xdg.CacheDir()
 	if err != nil {
 		return "", fmt.Errorf("resolve the worktree cache directory: %w", err)
 	}

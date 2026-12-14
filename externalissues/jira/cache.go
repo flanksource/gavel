@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/commons/xdg"
+
 	clickycache "github.com/flanksource/clicky/cache"
 	"github.com/flanksource/commons-db/connection"
 	"github.com/flanksource/gavel/externalissues/syncdoc"
@@ -41,18 +43,7 @@ func SyncDir(dir string) (string, error) {
 	if dir != "" {
 		return filepath.Abs(dir)
 	}
-	root := os.Getenv("XDG_CACHE_HOME")
-	if root != "" && !filepath.IsAbs(root) {
-		return "", fmt.Errorf("XDG_CACHE_HOME must be absolute: %q", root)
-	}
-	if root == "" {
-		var err error
-		root, err = os.UserCacheDir()
-		if err != nil {
-			return "", err
-		}
-	}
-	return filepath.Join(root, ".gavel", "jira"), nil
+	return xdg.CacheDir(".gavel", "jira")
 }
 
 func siteDomain(site string) (string, error) {

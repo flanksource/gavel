@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/commons/xdg"
 	"github.com/flanksource/deps/pkg/projectenv"
 )
 
@@ -32,7 +33,7 @@ func NewSession(report StepReporter) *Session {
 }
 
 func (s *Session) Ensure(ctx context.Context, target Target) (Environment, error) {
-	cache, err := os.UserCacheDir()
+	cache, err := xdg.CacheDir()
 	if err != nil {
 		return Environment{}, err
 	}
