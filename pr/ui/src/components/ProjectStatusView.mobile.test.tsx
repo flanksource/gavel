@@ -74,15 +74,8 @@ describe('mobile project commit staging', () => {
   });
 
   it.each([undefined, '/work/feature'])('stages the reviewed file and queues the commit in the correct checkout (%s)', async worktree => {
-    let staged = false;
-    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === 'POST' && url.includes('/stage')) {
-        staged = true;
-        return Response.json({ ok: true });
-      }
-      if (init?.method === 'POST') return Response.json({ runId: 'commit-review' }, { status: 202 });
-      return Response.json(statusWithStates(staged ? { 'one.go': 'staged' } : {}));
-    });
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'POST'
+      ? Response.json({ runId: 'commit-review', taskId: 'first' }, { status: 202 }) : Response.json(statusWithStates({})));
     vi.stubGlobal('fetch', fetchMock);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}><Review worktree={worktree} /></QueryClientProvider>);
@@ -92,9 +85,7 @@ describe('mobile project commit staging', () => {
     expect(await screen.findByText('Reviewing one.go')).toBeTruthy();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Stage one.go' }));
     await waitFor(() => expect((screen.getByRole('checkbox', { name: 'Stage one.go' }) as HTMLInputElement).checked).toBe(true));
-    const stage = fetchMock.mock.calls.find(([url, init]) => init?.method === 'POST' && url.includes('/stage'))!;
-    expect(stage[0]).toBe(`/api/projects/gavel/stage${worktree ? `?worktree=${encodeURIComponent(worktree)}` : ''}`);
-    expect(JSON.parse(String(stage[1]?.body))).toEqual({ paths: ['one.go'], unstage: false });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Back to files' }));
     expect((await screen.findByRole('checkbox', { name: 'Stage one.go' }) as HTMLInputElement).checked).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Commit staged (1)' }));

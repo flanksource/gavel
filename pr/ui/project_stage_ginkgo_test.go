@@ -191,35 +191,23 @@ var _ = Describe("project index staging", func() {
 		Expect(gitText(dir, "diff", "--cached", "--name-only")).To(Equal("lines.txt\n"))
 	})
 
-	DescribeTable("confirms stale lock removal and resumes the same request", func(route string, code int) {
-		snapshot := route == "commit-queue"
+	It("confirms stale lock removal and resumes the same stage request", func() {
 		writeDiffFile(dir, "lines.txt", "changed\n")
-		if snapshot {
-			runDiffGit(dir, "add", "lines.txt")
-			server.SetProjectCommitRunner(func(context.Context, []string, io.Writer) (*commit.Result, error) { return nil, nil })
-		}
 		lock := filepath.Join(dir, ".git", "index.lock")
 		Expect(os.WriteFile(lock, nil, 0o600)).To(Succeed())
 		aged := time.Now().Add(-time.Minute)
 		Expect(os.Chtimes(lock, aged, aged)).To(Succeed())
 
 		body := `{"paths":["lines.txt"]}`
-		if snapshot {
-			body = `{"action":"commit","files":["lines.txt"]}`
-		}
 		ctx, cancel := context.WithCancel(GinkgoT().Context())
 		defer cancel()
 		const owner = "project-index-test"
-		request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/projects/gavel/"+route, bytes.NewBufferString(body))
+		request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/projects/gavel/stage", bytes.NewBufferString(body))
 		request.SetPathValue("name", "gavel")
 		request.Header.Set(gitLockPromptOwnerHeader, owner)
 		recorder := httptest.NewRecorder()
 		finished := make(chan struct{})
-		handler := server.handleProjectStage
-		if snapshot {
-			handler = server.handleCommitQueue
-		}
-		go func() { handler(recorder, request); close(finished) }()
+		go func() { server.handleProjectStage(recorder, request); close(finished) }()
 
 		filter := prompt.Filter{Owner: owner, State: "pending"}
 		var pending []prompt.PromptSnapshot
@@ -231,14 +219,10 @@ var _ = Describe("project index staging", func() {
 		Expect(lock).To(BeAnExistingFile())
 		Expect(ensurePromptManager().Resolve(pending[0].ID, prompt.Answer{Values: map[string]any{"choice": "0"}})).To(Succeed())
 		Eventually(finished).Should(BeClosed())
-		Expect(recorder.Code).To(Equal(code), recorder.Body.String())
+		Expect(recorder.Code).To(Equal(http.StatusOK), recorder.Body.String())
 		Expect(lock).NotTo(BeAnExistingFile())
-		if snapshot {
-			Expect(gitText(dir, "diff", "--cached", "--name-only")).To(BeEmpty())
-		} else {
-			Expect(gitText(dir, "diff", "--cached", "--name-only")).To(Equal("lines.txt\n"))
-		}
-	}, Entry("stage", "stage", http.StatusOK), Entry("queue a commit", "commit-queue", http.StatusAccepted))
+		Expect(gitText(dir, "diff", "--cached", "--name-only")).To(Equal("lines.txt\n"))
+	})
 })
 
 var _ = Describe("committing what is staged through the commit queue", func() {
@@ -250,7 +234,7 @@ var _ = Describe("committing what is staged through the commit queue", func() {
 		runDiffGit(dir, "add", "lines.txt")
 		runDiffGit(dir, "commit", "-qm", "lines")
 		Expect(seedProjects([]projects.Project{{Name: "gavel", Dir: dir}})).To(Succeed())
-		server := &Server{}
+		server := newTrackedGitServer().server
 		ready := make(chan struct{})
 		releaseCommits := sync.OnceFunc(func() { close(ready) })
 		DeferCleanup(releaseCommits)
@@ -264,16 +248,28 @@ var _ = Describe("committing what is staged through the commit queue", func() {
 		})
 
 		writeDiffFile(dir, "lines.txt", "a\nB\nc\nD\ne\nf\n")
-		Expect(postIndex(server, "stage/lines", `{"path":"lines.txt","lines":[{"side":"old","line":2},{"side":"new","line":2}]}`).Code).To(Equal(http.StatusOK))
+		writeDiffFile(dir, "other.txt", "unrelated\n")
+		runDiffGit(dir, "add", "other.txt")
+		before := gitText(dir, "diff", "--cached")
 		writeDiffFile(dir, "src/staged.go", "package src\n\nvar Staged = true\n")
-		Expect(postIndex(server, "stage", `{"paths":["src/staged.go"]}`).Code).To(Equal(http.StatusOK))
-
-		first := postCommitQueue(server, map[string]any{"action": "commit", "files": []string{"lines.txt"}})
+		diff := requestProjectDiff(server, "gavel", "lines.txt")
+		lock := filepath.Join(dir, ".git", "index.lock")
+		Expect(os.WriteFile(lock, nil, 0o600)).To(Succeed())
+		first := postCommitQueue(server, map[string]any{
+			"action": "commit", "files": []string{"lines.txt"},
+			"selections": map[string]any{"lines.txt": map[string]any{
+				"revision": diff.Revision,
+				"lines":    []any{map[string]any{"side": "old", "line": 2}, map[string]any{"side": "new", "line": 2}},
+			}},
+		})
 		Expect(first.Code).To(Equal(http.StatusAccepted), first.Body.String())
 		second := postCommitQueue(server, map[string]any{"action": "commit", "files": []string{"src/staged.go"}})
 		Expect(second.Code).To(Equal(http.StatusAccepted), second.Body.String())
 		run := decodeCommitRun(second).RunID
 		Expect(run).To(Equal(decodeCommitRun(first).RunID))
+		Expect(gitText(dir, "diff", "--cached")).To(Equal(before))
+		Expect(os.Remove(lock)).To(Succeed())
+		writeDiffFile(dir, "src/staged.go", "later edit\n")
 		releaseCommits()
 		Eventually(func() []string { return commitTaskStatuses(run) }, "30s").Should(Equal([]string{"success", "success"}))
 		Eventually(func() bool {
@@ -286,7 +282,8 @@ var _ = Describe("committing what is staged through the commit queue", func() {
 		Expect(gitText(dir, "show", "--name-only", "--pretty=", "HEAD~1")).To(Equal("lines.txt\n"))
 		Expect(gitText(dir, "show", "HEAD~1:lines.txt")).To(Equal("a\nB\nc\nd\ne\n"))
 		Expect(gitText(dir, "show", "--name-only", "--pretty=", "HEAD")).To(Equal("src/staged.go\n"))
-		Expect(gitText(dir, "diff", "--cached")).To(BeEmpty())
+		Expect(gitText(dir, "show", "HEAD:src/staged.go")).To(ContainSubstring("var Staged = true"))
+		Expect(gitText(dir, "diff", "--cached")).To(Equal(before))
 		Expect(changedLines(gitText(dir, "diff", "--", "lines.txt"))).To(Equal([]string{"-d", "+D", "+f"}))
 	})
 })

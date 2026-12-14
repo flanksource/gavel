@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/flanksource/clicky/prompt"
+	"github.com/flanksource/gavel/internal/safefs"
 )
 
 // ErrIndexPatchExclusive rejects --index-patch combined with an option that
@@ -101,68 +101,83 @@ func QueuedIndexPatchFile(workDir, file string) (string, error) {
 	return expected, nil
 }
 
-// SnapshotOptions name the staged paths to snapshot and the patch file to
-// write them to.
+// SnapshotOptions describe the working tree paths and any server-generated
+// partial patches to combine in a single private index.
 type SnapshotOptions struct {
 	WorkDir   string
 	Paths     []string
 	PatchFile string
+	Partial   string
 }
 
-// SnapshotStagedPatch writes the staged changes of opts.Paths (each must be
-// staged) to opts.PatchFile and then removes them from the real index, so a
-// later --index-patch commit lands exactly that staging however the index
-// changes meanwhile.
-func SnapshotStagedPatch(ctx context.Context, opts SnapshotOptions) error {
-	if len(opts.Paths) == 0 {
-		return errors.New("snapshot staged patch: no paths")
+func SnapshotWorktreePatch(ctx context.Context, opts SnapshotOptions) (err error) {
+	if len(opts.Paths) == 0 && opts.Partial == "" {
+		return errors.New("snapshot worktree patch: no paths")
 	}
 	root, err := resolveGitRoot(opts.WorkDir)
 	if err != nil {
 		return err
 	}
-	names, err := realGitOutput(root, append([]string{"--literal-pathspecs", "diff", "--cached", "--name-only", "--no-renames", "--"}, opts.Paths...)...)
+	if err := os.MkdirAll(filepath.Dir(opts.PatchFile), 0o700); err != nil {
+		return fmt.Errorf("create snapshot directory: %w", err)
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(opts.PatchFile), "snapshot-")
 	if err != nil {
 		return err
 	}
-	stagedNames := splitLines(names)
-	for _, path := range opts.Paths {
-		if !slices.ContainsFunc(stagedNames, func(name string) bool { return name == path || strings.HasPrefix(name, path+"/") }) {
-			return fmt.Errorf("%q has no staged changes to commit", path)
+	defer func() {
+		err = errors.Join(err, safefs.SafeRemove(dir, safefs.RemoveContext{AllowedRoot: filepath.Dir(opts.PatchFile)}))
+	}()
+	git := func(input string, args ...string) (string, error) {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"--literal-pathspecs"}, args...)...)
+		cmd.Dir, cmd.Env = root, append(os.Environ(), "GIT_INDEX_FILE="+filepath.Join(dir, "index"))
+		cmd.Stdin = strings.NewReader(input)
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			return "", fmt.Errorf("snapshot git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+		}
+		return string(out), nil
+	}
+	head, err := git("", "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	head = strings.TrimSpace(head)
+	if _, err := git("", "read-tree", head); err != nil {
+		return err
+	}
+	if len(opts.Paths) > 0 {
+		if _, err := git("", append([]string{"add", "-A", "--"}, opts.Paths...)...); err != nil {
+			return err
 		}
 	}
-	patch, err := realGitOutput(root, append([]string{"--literal-pathspecs", "diff", "--cached", "--binary", "--full-index", "--no-renames", "--no-color", "--no-ext-diff", "--"}, opts.Paths...)...)
+	if opts.Partial != "" {
+		if _, err := git(opts.Partial, "apply", "--cached", "-"); err != nil {
+			return err
+		}
+	}
+	names, err := git("", "diff", "--cached", "--name-only", "--no-renames", "-z", head)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(opts.PatchFile), 0o755); err != nil {
-		return fmt.Errorf("create %s: %w", filepath.Dir(opts.PatchFile), err)
+	changed := strings.Split(names, "\x00")
+	for _, path := range opts.Paths {
+		if !slices.ContainsFunc(changed, func(name string) bool {
+			return name == path || strings.HasPrefix(name, strings.TrimSuffix(path, "/")+"/")
+		}) {
+			return fmt.Errorf("%q has no working tree changes relative to HEAD", path)
+		}
 	}
-	if err := os.WriteFile(opts.PatchFile, []byte(patch), 0o644); err != nil {
-		return fmt.Errorf("write staged snapshot: %w", err)
-	}
-	if !prompt.PreferSink(ctx) {
-		ctx = withGitLockPolicy(ctx, gitLockPolicy{Mode: CheckModeFail})
-	}
-	ctx = withRealIndex(ctx)
-	if out, err := runGitRetryingLocks(ctx, root, append([]string{"--literal-pathspecs", "reset", "--quiet", "--"}, opts.Paths...)...); err != nil {
-		return fmt.Errorf("remove snapshot paths from the index (snapshot kept at %s): %w: %s", opts.PatchFile, err, strings.TrimSpace(string(out)))
-	}
-	return nil
-}
-
-// RestoreStagedPatch stages a snapshot back into the real index and deletes
-// it: the undo of SnapshotStagedPatch for a commit that was never queued.
-func RestoreStagedPatch(ctx context.Context, workDir, patchFile string) error {
-	root, err := resolveGitRoot(workDir)
+	patch, err := git("", "diff", "--cached", "--binary", "--full-index", "--no-renames", "--no-color", "--no-ext-diff", head)
 	if err != nil {
 		return err
 	}
-	ctx = withRealIndex(withGitLockPolicy(ctx, gitLockPolicy{Mode: CheckModeFail}))
-	if out, err := runGitRetryingLocks(ctx, root, "apply", "--cached", "--binary", "--", patchFile); err != nil {
-		return fmt.Errorf("restage snapshot %s: %w: %s", patchFile, err, strings.TrimSpace(string(out)))
+	if patch == "" {
+		return errors.New("no selected changes relative to HEAD")
 	}
-	return os.Remove(patchFile)
+	return os.WriteFile(opts.PatchFile, []byte(patch), 0o600)
 }
 
 func realGitOutput(dir string, args ...string) (string, error) {

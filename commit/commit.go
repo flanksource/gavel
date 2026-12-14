@@ -62,12 +62,14 @@ type Options struct {
 	// with --interactive / --since / --fixup (see validateFilesOptions).
 	Files []string
 	// IndexPatch is an absolute path to a staged snapshot written by
-	// SnapshotStagedPatch. Run commits exactly that patch from a private index
+	// SnapshotWorktreePatch. Run commits exactly that patch from a private index
 	// (HEAD plus the patch), as --stage=staged would, then points the real
 	// index's entries for the committed paths at the new HEAD and deletes the
 	// patch. The real index's other staging is never touched. Rejected
 	// together with file arguments, --interactive, --fixup and --since.
 	IndexPatch string
+	// PushOnly opens a PR for existing commits without consuming the index.
+	PushOnly bool
 	// CommitAll stages all changes and asks the LLM to split them into logical
 	// commit groups (plus a separate chore commit for lock/generated files).
 	// Set implicitly when MaxCommits is provided.
@@ -281,6 +283,14 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	opts.lintGates = gates
 	if err := opts.LoadAIConfig(); err != nil {
 		return nil, err
+	}
+
+	if opts.PushOnly {
+		if !opts.Push || len(opts.Files) != 0 || opts.IndexPatch != "" {
+			return nil, errors.New("push-only requires a push without commit files or a snapshot")
+		}
+		result := &Result{DryRun: opts.DryRun, PushOnly: true}
+		return result, pushAfterCommit(ctx, opts, result)
 	}
 
 	// Explicit file arguments (`gavel commit <files>`) define the commit set:

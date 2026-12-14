@@ -61,6 +61,7 @@ type CommitOptions struct {
 
 	// push and pushMode are Push parsed by runCommit.
 	push     bool
+	pushOnly bool
 	pushMode commitpkg.PushMode
 }
 
@@ -93,9 +94,8 @@ gavel resets the index and stages only the named files or directories, so
 commits. Not valid with -i, --fixup, or --since.
 
 --index-patch <file> commits a staged snapshot instead of the index: the
-dashboard commit queue snapshots each queued commit's staged changes (line
-selections included) and removes them from the index, so later staging cannot
-leak into the queued commit. The commit runs from a private index of HEAD plus
+dashboard commit queue snapshots the selected working tree changes (line
+selections included) without staging them in Git. The commit runs from a private index of HEAD plus
 the patch, then the real index's entries for the committed paths move to the
 new HEAD and the patch is deleted; a failed run keeps the patch for a retry.
 
@@ -237,6 +237,7 @@ func buildCommitOptions(opts CommitOptions, workDir string, cfg verify.GavelConf
 		Stage:           opts.Stage,
 		Files:           files,
 		IndexPatch:      opts.IndexPatch,
+		PushOnly:        opts.pushOnly,
 		CommitAll:       opts.CommitAll,
 		Interactive:     opts.Interactive || opts.Tree,
 		Batch:           opts.Batch,

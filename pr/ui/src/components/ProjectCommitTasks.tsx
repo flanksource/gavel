@@ -26,6 +26,7 @@ interface Props {
   worktree?: string;
   preferredRunId?: string;
   onLockedFilesChange: (files: Map<string, number>) => void;
+  onFinishedTasksChange?: (tasks: Map<string, string>) => void;
   onErrorChange: (error: string) => void;
   onComplete: () => void;
   onRunChange: (runId: string) => void;
@@ -36,6 +37,7 @@ export function ProjectCommitTasks({
   worktree,
   preferredRunId,
   onLockedFilesChange,
+  onFinishedTasksChange,
   onErrorChange,
   onComplete,
   onRunChange,
@@ -112,6 +114,11 @@ export function ProjectCommitTasks({
     return () => clearTimeout(timer);
   }, [confirming, runId]);
   useEffect(() => onLockedFilesChange(ownership.locked), [onLockedFilesChange, ownership.locked]);
+  useEffect(() => {
+    onFinishedTasksChange?.(new Map(snapshots
+      .filter(task => task.type === 'task' && task.status !== 'pending' && task.status !== 'running')
+      .map(task => [task.id, task.status])));
+  }, [onFinishedTasksChange, snapshots]);
   useEffect(() => onErrorChange(reportedError), [onErrorChange, reportedError]);
   useEffect(() => {
     if (!preferredRunId || !runId || !isComplete || completionReported.current === runId) return;

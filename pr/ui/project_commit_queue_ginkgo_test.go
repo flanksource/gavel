@@ -368,34 +368,34 @@ var _ = Describe("project commit task groups", func() {
 		Expect(duplicate.Body.String()).To(ContainSubstring("one.go"))
 	})
 
-	It("moves a queued commit's staging out of the index into its snapshot", func() {
+	It("snapshots the selected working copy without changing the real index", func() {
 		runs := newFakeCommitRuns("one.go")
+		dir := gavelCommitQueue(server).workDir
+		writeDiffFile(dir, "one.go", "working copy\n")
+		before := gitText(dir, "diff", "--cached")
 		run := decodeRun(queueCommit("one.go"))
 		Eventually(runs.commands).Should(Equal([]string{"one.go"}))
 
-		dir := gavelCommitQueue(server).workDir
-		Expect(gitText(dir, "diff", "--cached", "--name-only")).To(Equal("four.go\nthree.go\ntwo.go\n"))
+		Expect(gitText(dir, "diff", "--cached")).To(Equal(before))
 		entries := commitGroupSnapshot(run.RunID).Details.(projectCommitGroupDetails).Entries
 		Expect(entries).To(HaveLen(1))
 		Expect(entries[0].IndexPatch).To(BeAnExistingFile())
+		Expect(os.ReadFile(entries[0].IndexPatch)).To(ContainSubstring("+working copy"))
 		Expect(runs.arguments()).To(Equal([][]string{{"commit", "--work-dir", dir, "--index-patch", entries[0].IndexPatch}}))
 		runs.release("one.go")
 	})
 
-	It("rejects a file without staged changes before touching the index", func() {
-		newFakeCommitRuns()
-		setCommitQueueProjectFiles("two.go")
-		original := gatherProjectStatus
-		gatherProjectStatus = func(dir string, opts status.Options) (*status.Result, error) {
-			result, err := original(dir, opts)
-			result.Files = append(result.Files, status.FileStatus{Path: "one.go", State: status.StateUnstaged})
-			return result, err
-		}
-
-		recorder := queueCommit("one.go")
-
+	It("rejects stale line selections before starting a commit", func() {
+		runs := newFakeCommitRuns()
+		recorder := postCommitQueue(server, map[string]any{
+			"action": "commit", "files": []string{"one.go"},
+			"selections": map[string]any{"one.go": map[string]any{
+				"revision": "stale", "lines": []any{map[string]any{"side": "new", "line": 1}},
+			}},
+		})
 		Expect(recorder.Code).To(Equal(http.StatusBadRequest))
-		Expect(recorder.Body.String()).To(ContainSubstring(`\"one.go\" has no staged changes`))
+		Expect(recorder.Body.String()).To(ContainSubstring("one.go"))
+		Expect(runs.commands()).To(BeEmpty())
 		Expect(gitText(gavelCommitQueue(server).workDir, "diff", "--cached", "--name-only")).To(Equal("four.go\none.go\nthree.go\ntwo.go\n"))
 	})
 
@@ -419,13 +419,13 @@ var _ = Describe("project commit task groups", func() {
 		runs.release("two.go")
 	})
 
-	It("returns only the generic task run id from the queue endpoint", func() {
+	It("identifies the new task within its run for optimistic staging", func() {
 		newFakeCommitRuns("one.go")
 		recorder := queueCommit("one.go")
 		Expect(recorder.Code).To(Equal(http.StatusAccepted), recorder.Body.String())
 		var response map[string]any
 		Expect(json.Unmarshal(recorder.Body.Bytes(), &response)).To(Succeed())
-		Expect(response).To(HaveLen(1))
-		Expect(response).To(HaveKey("runId"))
+		run := decodeRun(recorder)
+		Expect(response).To(Equal(map[string]any{"runId": run.RunID, "taskId": taskSnapshots(run.RunID)[0].ID}))
 	})
 })

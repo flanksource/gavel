@@ -20,10 +20,10 @@ const LINKED_DEPS_REASON = 'Cannot stage dependencies linked outside this reposi
 
 const hasStagedContent = (file: ProjectFileStatus) => file.state === 'staged' || file.state === 'both';
 
-// stageStateOf summarises the index state of a set of files: every file fully
-// staged, some content staged, or none.
+// Blocked entries must not prevent clearing the other selections in a folder.
 export function stageStateOf(files: ProjectFileStatus[]): StageState {
-  if (files.length > 0 && files.every(file => file.state === 'staged')) return 'all';
+  const eligible = files.filter(file => !stageBlockReason({ file, lockedGroup: undefined }));
+  if (eligible.length > 0 && eligible.every(file => file.state === 'staged')) return 'all';
   return files.some(hasStagedContent) ? 'partial' : 'none';
 }
 

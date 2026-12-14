@@ -17,6 +17,7 @@ func runDashboardCommit(ctx context.Context, args []string, output io.Writer) (*
 	parent := &cobra.Command{Use: "gavel", SilenceUsage: true, SilenceErrors: true}
 	cmd := registerCommitCommand(parent, func(opts CommitOptions) (any, error) {
 		var err error
+		opts.pushOnly = opts.IndexPatch == "" && len(opts.Args) == 0
 		result, err = executeCommit(ctx, opts, output)
 		if result != nil {
 			if _, writeErr := fmt.Fprintln(output, result.Pretty().String()); writeErr != nil {

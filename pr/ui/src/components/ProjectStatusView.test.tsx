@@ -73,15 +73,17 @@ vi.mock('@flanksource/clicky-ui/components', async () => ({
 /* oxlint-enable clicky-ui/prefer-clicky-components */
 
 vi.mock('./ProjectCommitTasks', () => ({
-  ProjectCommitTasks: ({ preferredRunId, onLockedFilesChange, onComplete, onRunChange }: {
+  ProjectCommitTasks: ({ preferredRunId, onLockedFilesChange, onFinishedTasksChange, onComplete, onRunChange }: {
     preferredRunId?: string;
     onLockedFilesChange: (files: Map<string, number>) => void;
+    onFinishedTasksChange: (tasks: Map<string, string>) => void;
     onComplete: () => void;
     onRunChange: (runId: string) => void;
   }) => preferredRunId ? (
     <section aria-label="Commit tasks">
       <span>{preferredRunId}</span>
       <button type="button" onClick={() => onLockedFilesChange(new Map([['one.go', 1]]))}>Report one.go locked</button>
+      <button type="button" onClick={() => onFinishedTasksChange(new Map([['first', 'success'], ['second', 'failed']]))}>Finish batch</button>
       <button type="button" onClick={onComplete}>Complete commit tasks</button>
       <button type="button" onClick={() => onRunChange('commit-run-2')}>Retry commit tasks</button>
     </section>
@@ -145,7 +147,7 @@ describe('ProjectStatusView', () => {
   it('queues a file-scoped gavel commit of the staged files', async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       if (init?.method === 'POST') {
-        return jsonResponse({ runId: 'commit-run-1' }, 202);
+        return jsonResponse({ runId: 'commit-run-1', taskId: 'first' }, 202);
       }
       return { ok: true, json: async () => statusWithStates({ 'one.go': 'staged' }) } as Response;
     });
@@ -153,7 +155,8 @@ describe('ProjectStatusView', () => {
 
     renderStatus(<ProjectStatusView project={statusResponse.project} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Commit staged (1)' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Stage one.go' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Commit staged (1)' }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/projects/gavel/commit-queue');
@@ -169,44 +172,65 @@ describe('ProjectStatusView', () => {
     expect(within(await screen.findByRole('region', { name: 'Commit tasks' })).getByText('commit-run-2')).toBeTruthy();
   });
 
-  it('commits staged and partly staged files, wherever the filter and tree show them', async () => {
+  it('commits only locally selected files independent of Git staging', async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => (
-      init?.method === 'POST' ? jsonResponse({ runId: 'commit-run-1' }, 202) : jsonResponse(statusWithStates({ 'one.go': 'both', 'generated/output.log': 'staged', 'generated/cache/data.json': 'unstaged' }))
+      init?.method === 'POST' ? jsonResponse({ runId: 'commit-run-1', taskId: 'first' }, 202) : jsonResponse(statusWithStates({ 'one.go': 'both', 'generated/output.log': 'staged', 'generated/cache/data.json': 'unstaged' }))
     ));
     vi.stubGlobal('fetch', fetchMock);
 
     renderStatus(<ProjectStatusView project={statusResponse.project} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Commit staged (2)' }));
+    expect(await screen.findByRole('button', { name: 'Commit staged (0)' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Stage one.go' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Stage generated/cache/data.json' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Commit staged (2)' }));
 
     await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(true));
     const call = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!;
-    expect(JSON.parse(String(call[1]?.body))).toEqual({ action: 'commit', files: ['generated/output.log', 'one.go'] });
+    expect(JSON.parse(String(call[1]?.body))).toEqual({ action: 'commit', files: ['generated/cache/data.json', 'one.go'] });
   });
 
-  it('keeps queueing enabled while a commit runs and locks its files out of the next group', async () => {
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => (
-      init?.method === 'POST' ? jsonResponse({ runId: 'commit-run-1' }, 202) : jsonResponse(statusWithStates({ 'one.go': 'staged', 'generated/output.log': 'staged' }))
-    ));
+  it('queues the exact saved lines after reopening the checkout', async () => {
+    const diff = '@@ -1 +1 @@\n-old\n+new\n';
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return jsonResponse({ runId: 'commit-run-1', taskId: 'first' }, 202);
+      if (url.includes('/diff?')) return jsonResponse({ path: 'one.go', diff, revision: 'version', staged: '', unstaged: diff });
+      return jsonResponse(statusResponse);
+    });
     vi.stubGlobal('fetch', fetchMock);
-
+    const first = renderStatus(<ProjectStatusView project={statusResponse.project} diffPath="one.go" />);
+    fireEvent.click(await screen.findByLabelText('Stage added line 1'));
+    first.unmount();
     renderStatus(<ProjectStatusView project={statusResponse.project} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Commit staged (1)' }));
+    await screen.findByRole('region', { name: 'Commit tasks' });
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')
+      .map(([url, init]) => [url, JSON.parse(String(init?.body))])).toEqual([['/api/projects/gavel/commit-queue', {
+        action: 'commit', files: ['one.go'], selections: { 'one.go': { revision: 'version', lines: [{ side: 'new', line: 1 }] } },
+      }]]);
+  });
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Commit staged (2)' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Report one.go locked' }));
-
-    const lockedRow = screen.getByRole('treeitem', { name: 'one.go' });
-    expect(within(lockedRow).getByText('queued in group 1')).toBeTruthy();
-    expect(within(lockedRow).getByRole('checkbox', { name: 'Stage one.go' }).hasAttribute('disabled')).toBe(true);
-
-    const commit = screen.getByRole('button', { name: 'Commit staged (1)' });
-    expect(commit.hasAttribute('disabled')).toBe(false);
-    fireEvent.click(commit);
-
-    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(2));
-    const second = fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')[1]!;
-    expect(JSON.parse(String(second[1]?.body))).toEqual({ action: 'commit', files: ['generated/output.log'] });
-    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+  it('hides pending tasks independently and restores only failed selections', async () => {
+    const ids = ['first', 'second'];
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'POST' ? jsonResponse({ runId: 'commit-run-1', taskId: ids.shift() }, 202) : jsonResponse(statusResponse));
+    vi.stubGlobal('fetch', fetchMock);
+    renderStatus(<ProjectStatusView project={statusResponse.project} />);
+    for (const path of ['one.go', 'generated/output.log']) {
+      fireEvent.click(await screen.findByRole('checkbox', { name: `Stage ${path}` }));
+      fireEvent.click(screen.getByRole('button', { name: 'Commit staged (1)' }));
+      await waitFor(() => expect(screen.queryByRole('treeitem', { name: path })).toBeNull());
+    }
+    await waitFor(() => expect(ids).toEqual([]));
+    expect(screen.queryByRole('treeitem', { name: 'one.go' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Finish batch' }));
+    await waitFor(() => expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Stage one.go' }).checked).toBe(false));
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Stage generated/output.log' }).checked).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Report one.go locked' }));
+    expect(screen.queryByRole('treeitem', { name: 'one.go' })).toBeNull();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+      { action: 'commit', files: ['one.go'] }, { action: 'commit', files: ['generated/output.log'] },
+    ]);
   });
 
   it('keeps conflicted files out of the stageable lifecycle', async () => {
@@ -222,68 +246,49 @@ describe('ProjectStatusView', () => {
     expect(screen.getByRole('button', { name: 'Commit staged (0)' }).hasAttribute('disabled')).toBe(true);
   });
 
-  describe('stage checkboxes use the git index', () => {
-    function stageFetch(response: () => Response = () => jsonResponse({ ok: true })) {
-      const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => (
-        init?.method === 'POST' ? response() : jsonResponse(statusResponse)
-      ));
+  describe('local staging', () => {
+    it('hides submitted paths immediately and restores them on rejection without losing the next selection', async () => {
+      const deferred = deferredResponse();
+      const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'POST' ? deferred.promise : jsonResponse(statusResponse));
       vi.stubGlobal('fetch', fetchMock);
-      return fetchMock;
-    }
-    const posts = (fetchMock: ReturnType<typeof stageFetch>) => fetchMock.mock.calls
-      .filter(([, init]) => init?.method === 'POST')
-      .map(([url, init]) => [String(url), JSON.parse(String(init?.body))]);
+      renderStatus(<ProjectStatusView project={statusResponse.project} />);
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'Stage one.go' }));
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Commit staged (1)' }));
+      await waitFor(() => expect(screen.queryByRole('treeitem', { name: 'one.go' })).toBeNull());
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Stage generated/output.log' }));
+      deferred.resolve(jsonResponse({ error: 'queue full' }, 409));
+      expect((await screen.findByRole('alert')).textContent).toContain('queue full');
+      expect(screen.getByRole('button', { name: 'Commit staged (2)' })).toBeTruthy();
+    });
 
     it.each([
-      { name: 'a file', checkbox: 'Stage one.go', paths: ['one.go'] },
-      { name: 'a folder', checkbox: 'Stage directory generated', paths: ['generated/output.log', 'generated/cache/data.json'] },
-    ])('stages $name and refreshes status and diffs', async ({ checkbox, paths }) => {
-      const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries');
-      const fetchMock = stageFetch();
-      renderStatus(<ProjectStatusView project={statusResponse.project} />);
-
-      fireEvent.click(await screen.findByRole('checkbox', { name: checkbox }));
-
-      await waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
-      expect(posts(fetchMock)[0]).toEqual(['/api/projects/gavel/stage', { paths, unstage: false }]);
-      await waitFor(() => {
-        expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: queryKeys.projectStatusScope('gavel') });
-        expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: projectDiffQueryKey('gavel') });
-      });
-    });
-
-    it('unstages a fully staged file and scopes the request to the worktree', async () => {
-      const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => (
-        init?.method === 'POST' ? jsonResponse({ ok: true }) : jsonResponse(statusWithStates({ 'one.go': 'staged' }))
-      ));
+      { checkbox: 'Stage one.go', count: 1 },
+      { checkbox: 'Stage directory generated', count: 2 },
+      { checkbox: 'Stage all', count: 3 },
+    ])('persists $checkbox per checkout without a staging request', async ({ checkbox, count }) => {
+      const fetchMock = vi.fn(async () => jsonResponse(statusResponse));
       vi.stubGlobal('fetch', fetchMock);
-      renderStatus(<ProjectStatusView project={statusResponse.project} worktree="/work/feature" />);
-
-      const box = await screen.findByRole('checkbox', { name: 'Stage one.go' }) as HTMLInputElement;
-      expect(box.checked).toBe(true);
-      fireEvent.click(box);
-
-      await waitFor(() => expect(posts(fetchMock as ReturnType<typeof stageFetch>)).toHaveLength(1));
-      expect(posts(fetchMock as ReturnType<typeof stageFetch>)[0]).toEqual(['/api/projects/gavel/stage?worktree=%2Fwork%2Ffeature', { paths: ['one.go'], unstage: true }]);
+      const first = renderStatus(<ProjectStatusView project={statusResponse.project} />);
+      fireEvent.click(await screen.findByRole('checkbox', { name: checkbox }));
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      first.unmount();
+      const other = renderStatus(<ProjectStatusView project={statusResponse.project} worktree="/work/feature" />);
+      expect(await screen.findByRole('button', { name: 'Commit staged (0)' })).toBeTruthy();
+      other.unmount();
+      renderStatus(<ProjectStatusView project={statusResponse.project} />);
+      expect(await screen.findByRole('button', { name: `Commit staged (${count})` })).toBeTruthy();
+      fireEvent.click(screen.getByRole('checkbox', { name: checkbox === 'Stage all' ? 'Unstage all' : checkbox }));
+      expect(screen.getByRole('button', { name: 'Commit staged (0)' })).toBeTruthy();
     });
 
-    it('shows a failed stage inline instead of swallowing it', async () => {
-      stageFetch(() => jsonResponse({ error: 'index is locked' }, 500));
+    it('reports storage failures without staging in Git', async () => {
+      vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('quota exceeded'); });
+      vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(statusResponse)));
       renderStatus(<ProjectStatusView project={statusResponse.project} />);
-
       fireEvent.click(await screen.findByRole('checkbox', { name: 'Stage one.go' }));
-
-      expect((await screen.findByRole('alert')).textContent).toBe('Failed to stage one.go in gavel: index is locked');
-    });
-
-    it('stages every stageable file from the toolbar checkbox', async () => {
-      const fetchMock = stageFetch();
-      renderStatus(<ProjectStatusView project={statusResponse.project} />);
-
-      fireEvent.click(await screen.findByRole('checkbox', { name: 'Stage all' }));
-
-      await waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
-      expect(posts(fetchMock)[0]).toEqual(['/api/projects/gavel/stage', { paths: ['one.go', 'generated/output.log', 'generated/cache/data.json'], unstage: false }]);
+      expect((await screen.findByRole('alert')).textContent).toContain('quota exceeded');
+      expect(screen.getByRole('button', { name: 'Commit staged (0)' })).toBeTruthy();
     });
   });
 
@@ -307,9 +312,8 @@ describe('ProjectStatusView', () => {
       expect(screen.queryByRole('checkbox', { name: 'Stage one.go' })).toBeNull();
       fireEvent.click(screen.getByRole('checkbox', { name: 'Stage all' }));
 
-      await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(true));
-      const call = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!;
-      expect(JSON.parse(String(call[1]?.body))).toEqual({ paths: ['generated/output.log', 'generated/cache/data.json'], unstage: false });
+      expect(screen.getByRole('button', { name: 'Commit staged (2)' })).toBeTruthy();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
     it('counts staged files the filter hides in the commit button', async () => {
@@ -319,7 +323,8 @@ describe('ProjectStatusView', () => {
       })));
       renderStatus(<ProjectStatusView project={statusResponse.project} />);
 
-      fireEvent.click(await screen.findByRole('button', { name: 'Include scope generated (2)' }));
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'Stage one.go' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Include scope generated (2)' }));
 
       expect(screen.getByRole('button', { name: 'Commit staged (1)' })).toBeTruthy();
     });
@@ -493,7 +498,7 @@ describe('ProjectStatusView', () => {
     const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries');
     vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       if (init?.method === 'POST') {
-        return new Response(JSON.stringify({ runId: 'commit-run-1' }), {
+        return new Response(JSON.stringify({ runId: 'commit-run-1', taskId: 'first' }), {
           status: 202,
           headers: { 'Content-Type': 'application/json' },
         });
@@ -505,7 +510,8 @@ describe('ProjectStatusView', () => {
     }));
 
     renderStatus(<ProjectStatusView project={statusResponse.project} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Commit staged (1)' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Stage one.go' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Commit staged (1)' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Complete commit tasks' }));
 
     await waitFor(() => {
@@ -590,6 +596,7 @@ describe('ProjectStatusView', () => {
 
     renderStatus(<ProjectStatusView project={statusResponse.project} />);
 
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Stage one.go' }));
     expect(await screen.findByRole('button', { name: 'Lint staged' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Lint options: advanced' }));
     expect(await screen.findByLabelText('Advanced lint options')).toBeTruthy();
@@ -635,7 +642,7 @@ describe('ProjectStatusView', () => {
         } as Response;
       }
       if (init?.method === 'POST') {
-        return jsonResponse({ runId: 'commit-run-1' }, 202);
+        return jsonResponse({ runId: 'commit-run-1', taskId: 'first' }, 202);
       }
       return { ok: true, json: async () => statusWithStates({ 'one.go': 'staged' }) } as Response;
     });
@@ -643,6 +650,7 @@ describe('ProjectStatusView', () => {
 
     renderStatus(<ProjectStatusView project={statusResponse.project} />);
 
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Stage one.go' }));
     expect(await screen.findByRole('button', { name: 'Commit staged (1)' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Commit options: advanced' }));
     expect(await screen.findByLabelText('Advanced commit options')).toBeTruthy();
@@ -677,6 +685,7 @@ describe('ProjectStatusView', () => {
     }));
     renderStatus(<ProjectStatusView project={statusResponse.project} />);
 
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Stage one.go' }));
     const advanced = await screen.findByRole('button', { name: 'Commit options: advanced' });
     fireEvent.click(advanced);
     const alert = await screen.findByText('Could not render advanced commit options.');

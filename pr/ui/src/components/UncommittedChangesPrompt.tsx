@@ -5,7 +5,6 @@ import { useTaskRun } from '@flanksource/clicky-ui/hooks';
 import { UiEyeClosed, UiGitCommit, UiMinus } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
 import { projectApiUrl } from './projectApiUrl';
-import { ProjectGitLockPrompt, useProjectGitLockRequest } from './ProjectGitLockPrompt';
 import { projectDiffQueryKey } from './projectMutations';
 import type { ProjectFileStatus, ProjectStatusResponse } from './ProjectStatusView';
 
@@ -61,7 +60,6 @@ export function UncommittedChangesPrompt({ projectName, worktree, branch, intent
   onClose: () => void;
 }) {
   const client = useQueryClient();
-  const gitLock = useProjectGitLockRequest();
   const [choices, setChoices] = useState<Record<string, UncommittedChoice>>({});
   const [commitRun, setCommitRun] = useState('');
   const status = useQuery({
@@ -90,12 +88,8 @@ export function UncommittedChangesPrompt({ projectName, worktree, branch, intent
         await mutationJSON({ url: projectApiUrl({ projectName, resource: 'ignore', worktree }), method: 'POST', body: { path }, context: `Could not ignore ${path}` });
       }
       if (plan.commit.length === 0) return '';
-      await mutationJSON({
-        ...gitLock.request(), url: projectApiUrl({ projectName, resource: 'stage', worktree }), method: 'POST',
-        body: { paths: plan.commit, unstage: false }, context: `Could not stage ${plan.commit.length} file${plan.commit.length === 1 ? '' : 's'}`,
-      });
       const queued = await mutationJSON<{ runId?: string }>({
-        ...gitLock.request(), url: `/api/projects/${encodeURIComponent(projectName)}/commit-queue`, method: 'POST',
+        url: `/api/projects/${encodeURIComponent(projectName)}/commit-queue`, method: 'POST',
         body: { action: 'commit', files: plan.commit, worktree }, context: `Could not queue the commit of ${branch}`,
       });
       if (!queued.runId) throw new Error(`Could not queue the commit of ${branch}: the response has no run id`);
@@ -167,7 +161,6 @@ export function UncommittedChangesPrompt({ projectName, worktree, branch, intent
           {commitFailed && <p role="alert" className="text-destructive">The commit failed; see the commit run on the project page.</p>}
         </div>
       </Modal>
-      <ProjectGitLockPrompt owner={gitLock.owner} enabled={busy} />
     </>
   );
 }

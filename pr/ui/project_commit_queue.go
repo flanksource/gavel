@@ -18,6 +18,7 @@ import (
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/commit"
 	gavelctx "github.com/flanksource/gavel/context"
+	"github.com/flanksource/gavel/git/patchselect"
 	"github.com/flanksource/gavel/internal/taskhistory"
 	"github.com/flanksource/gavel/status"
 	"github.com/google/uuid"
@@ -29,7 +30,8 @@ const (
 )
 
 type projectCommitRun struct {
-	RunID string `json:"runId"`
+	RunID  string `json:"runId"`
+	TaskID string `json:"taskId,omitempty"`
 }
 
 // projectCommitTaskDetails records what one queued commit was asked to do, so a
@@ -60,11 +62,15 @@ type commitQueueRequest struct {
 	options  map[string]any
 	worktree string
 	workDir  string
-	// indexPatch is the staged snapshot the commit lands; snapshot lists the
-	// staged paths enqueue still has to write into it (empty on a retry,
-	// whose snapshot already exists).
+	// Retries reuse indexPatch without reading the working copy again.
 	indexPatch string
 	snapshot   []string
+	selections map[string]projectLineSelection
+}
+
+type projectLineSelection struct {
+	Revision string             `json:"revision"`
+	Lines    []patchselect.Line `json:"lines"`
 }
 
 type commitQueueEntry struct {
@@ -163,6 +169,9 @@ func (s *Server) commitQueueArgs(workDir string, request projectActionRequest) (
 			return commitQueueRequest{}, err
 		}
 		if len(request.Files) == 0 {
+			if len(request.Selections) > 0 {
+				return commitQueueRequest{}, errors.New("line selections require commit files")
+			}
 			return pushOnlyCommitRequest(workDir, pushArgs, options), nil
 		}
 		request.Action, request.Options = projectActionCommit, nil
@@ -177,9 +186,12 @@ func (s *Server) commitQueueArgs(workDir string, request projectActionRequest) (
 	}
 	queued := commitQueueRequest{action: action, files: files, options: options}
 	if request.indexPatch == "" {
-		if queued.snapshot, err = stagedCommitPaths(workDir, files); err != nil {
-			return commitQueueRequest{}, err
+		for path := range request.Selections {
+			if !slices.Contains(files, path) {
+				return commitQueueRequest{}, fmt.Errorf("line selection outside commit files: %q", path)
+			}
 		}
+		queued.snapshot, queued.selections = files, request.Selections
 		if queued.indexPatch, err = commit.IndexPatchFile(workDir, uuid.NewString()); err != nil {
 			return commitQueueRequest{}, err
 		}
@@ -221,9 +233,7 @@ func (s *Server) openPRPushArgs(options map[string]any) ([]string, error) {
 	return args, nil
 }
 
-// pushOnlyCommitRequest pushes what HEAD already has: gavel commit --push skips
-// the commit when nothing is staged, and --stage=staged stops the default
-// session staging from picking up a session id inherited by the server process.
+// The dashboard runner treats a push without a snapshot as push-only.
 func pushOnlyCommitRequest(workDir string, pushArgs []string, options map[string]any) commitQueueRequest {
 	return commitQueueRequest{
 		action:  projectActionOpenPR,
@@ -233,29 +243,45 @@ func pushOnlyCommitRequest(workDir string, pushArgs []string, options map[string
 	}
 }
 
-// stagedCommitPaths checks every file is a staged change and returns the
-// paths its snapshot covers, with each rename's previous path.
-func stagedCommitPaths(workDir string, files []string) ([]string, error) {
-	result, err := gatherProjectStatus(workDir, status.Options{NoRepomap: true, NoResults: true})
+func (request commitQueueRequest) capture(ctx context.Context) error {
+	result, err := gatherProjectStatus(request.workDir, status.Options{Context: ctx, NoRepomap: true, NoResults: true, GitConfig: []string{"--no-optional-locks"}})
 	if err != nil {
-		return nil, fmt.Errorf("gather project status: %w", err)
+		return fmt.Errorf("gather project status: %w", err)
 	}
 	entries := make(map[string]status.FileStatus, len(result.Files))
 	for _, file := range result.Files {
 		entries[file.Path] = file
 	}
-	var paths []string
-	for _, file := range files {
-		entry := entries[file]
-		if entry.State != status.StateStaged && entry.State != status.StateBoth {
-			return nil, fmt.Errorf("%q has no staged changes; stage it before committing", file)
+	opts := commit.SnapshotOptions{WorkDir: request.workDir, PatchFile: request.indexPatch}
+	var partial strings.Builder
+	for _, path := range request.snapshot {
+		file, ok := entries[path]
+		if !ok || file.State == status.StateConflict {
+			return fmt.Errorf("%q is no longer a committable change", path)
 		}
-		paths = append(paths, file)
-		if entry.PreviousPath != "" {
-			paths = append(paths, entry.PreviousPath)
+		selection, selected := request.selections[path]
+		if !selected {
+			opts.Paths = append(opts.Paths, path)
+			if file.PreviousPath != "" && (file.StagedKind == status.KindRenamed || file.WorkKind == status.KindRenamed) {
+				opts.Paths = append(opts.Paths, file.PreviousPath)
+			}
+			continue
 		}
+		diff, err := projectWorkingTreeDiff(ctx, request.workDir, []status.FileStatus{file})
+		if err != nil {
+			return err
+		}
+		if selection.Revision != diffRevision(diff.diff) || diff.staged == "" && diff.unstaged == "" {
+			return fmt.Errorf("%q changed since line selection, refresh and select the lines again", path)
+		}
+		patch, err := patchselect.Filter(diff.diff, patchselect.Options{Lines: selection.Lines})
+		if err != nil {
+			return fmt.Errorf("select lines of %q: %w", path, err)
+		}
+		partial.WriteString(patch)
 	}
-	return paths, nil
+	opts.Partial = partial.String()
+	return commit.SnapshotWorktreePatch(ctx, opts)
 }
 
 func commitGroupFiles(request projectActionRequest) ([]string, error) {
@@ -305,7 +331,11 @@ func (q *commitQueue) enqueue(ctx context.Context, s *Server, project projects.P
 	for _, entry := range entries {
 		go q.watch(s, generation, entry)
 	}
-	return projectCommitRun{RunID: generation.runID}, nil
+	run := projectCommitRun{RunID: generation.runID}
+	if len(entries) == 1 {
+		run.TaskID = entries[0].task.ID()
+	}
+	return run, nil
 }
 
 // duplicateFilesLocked lists files claimed by an unfinished commit in the
@@ -338,24 +368,20 @@ func (q *commitQueue) duplicateFilesLocked(requests []commitQueueRequest) []stri
 	return duplicates
 }
 
-// snapshotLocked moves each new request's staged changes out of the index into
-// its patch, so staging done after it is queued cannot leak into the commit.
-// A failure restages the snapshots already taken: the batch queues whole or
-// not at all.
+// Snapshot the batch before starting any task. Rollback only removes new patches.
 func (q *commitQueue) snapshotLocked(ctx context.Context, requests []commitQueueRequest) error {
-	var taken []commitQueueRequest
+	var taken []string
 	for _, request := range requests {
 		if len(request.snapshot) == 0 {
 			continue
 		}
-		err := commit.SnapshotStagedPatch(ctx, commit.SnapshotOptions{WorkDir: q.workDir, Paths: request.snapshot, PatchFile: request.indexPatch})
-		if err != nil {
-			for _, done := range taken {
-				err = errors.Join(err, commit.RestoreStagedPatch(context.WithoutCancel(ctx), q.workDir, done.indexPatch))
+		if err := request.capture(ctx); err != nil {
+			for _, patch := range taken {
+				err = errors.Join(err, os.Remove(patch))
 			}
 			return err
 		}
-		taken = append(taken, request)
+		taken = append(taken, request.indexPatch)
 	}
 	return nil
 }

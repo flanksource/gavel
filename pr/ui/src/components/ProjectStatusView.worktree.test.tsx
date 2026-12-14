@@ -56,7 +56,7 @@ function stubFetch(extra: (url: string, init?: RequestInit) => unknown = () => u
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const body = extra(url, init);
-    return new Response(JSON.stringify(body ?? (init?.method === 'POST' ? { runId: 'commit-run-1' } : statusResponse)), {
+    return new Response(JSON.stringify(body ?? (init?.method === 'POST' ? { runId: 'commit-run-1', taskId: 'first' } : statusResponse)), {
       status: init?.method === 'POST' ? 202 : 200,
       headers: { 'Content-Type': 'application/json' },
     });
@@ -108,7 +108,8 @@ describe('ProjectStatusView in a linked worktree', () => {
     const fetchMock = stubFetch(url => url.includes('/status') ? statusWithStates({ 'one.go': 'staged' }) : undefined);
     renderWorktree();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Commit staged (1)' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Stage one.go' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Commit staged (1)' }));
 
     await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(true));
     const call = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!;

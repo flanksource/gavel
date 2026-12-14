@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -19,8 +20,9 @@ import (
 )
 
 type projectDiffResponse struct {
-	Path string `json:"path"`
-	Diff string `json:"diff"`
+	Path     string `json:"path"`
+	Diff     string `json:"diff"`
+	Revision string `json:"revision,omitempty"`
 	// Staged (HEAD→index) and Unstaged (index→worktree, or the /dev/null diff
 	// of an untracked file) are set only when the target is a single file, so
 	// the UI can stage individual lines against them.
@@ -63,6 +65,7 @@ func (s *Server) handleProjectDiff(w http.ResponseWriter, r *http.Request) {
 	var truncated [3]bool
 	response.Diff, truncated[0] = gavelgit.TruncateDiff(working.diff)
 	if len(files) == 1 && files[0].Path == target {
+		response.Revision = diffRevision(working.diff)
 		response.Staged, truncated[1] = gavelgit.TruncateDiff(working.staged)
 		response.Unstaged, truncated[2] = gavelgit.TruncateDiff(working.unstaged)
 		if !response.Binary {
@@ -132,6 +135,14 @@ func projectWorkingTreeDiff(ctx context.Context, workDir string, files []status.
 		}
 	}
 	working.diff = strings.Join(patches, "\n")
+	if len(files) == 1 && working.staged != "" && working.unstaged != "" {
+		args := append([]string{"--find-renames", "--no-color", "--no-ext-diff", "HEAD", "--"}, pathspecs(files, true)...)
+		diff, err := runProjectGitDiff(ctx, workDir, false, args...)
+		if err != nil {
+			return projectWorkingDiff{}, err
+		}
+		working.diff = diff
+	}
 	working.binary = covered == 1 && len(patches) > 0 && allBinary
 	return working, nil
 }
@@ -222,10 +233,14 @@ func untrackedDiffTargets(ctx context.Context, workDir, path string) ([]string, 
 	return targets, nil
 }
 
+func diffRevision(diff string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(diff)))
+}
+
 func runProjectGitDiff(ctx context.Context, workDir string, allowChanges bool, args ...string) (string, error) {
 	stopGit := rpchttp.Track(ctx, "git")
 	defer stopGit()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"diff"}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv"}, args...)...)
 	cmd.Dir = workDir
 	output, err := cmd.CombinedOutput()
 	if err == nil {

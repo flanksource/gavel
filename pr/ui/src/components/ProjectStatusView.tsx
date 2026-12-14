@@ -41,6 +41,7 @@ import {
 import { projectApiUrl } from './projectApiUrl';
 import { invalidateProjectData, projectDiffQueryKey, projectEditorsQueryKey } from './projectMutations';
 import { stageRequestPaths, stagedCommitPaths, type IgnoreRequest, type ProjectEditor } from './projectStage';
+import { useProjectStage } from './useProjectStage';
 
 export type FileState = 'staged' | 'unstaged' | 'both' | 'untracked' | 'conflict';
 
@@ -75,13 +76,13 @@ export interface ProjectStatusResponse {
 
 interface ProjectCommitRun {
   runId: string;
+  taskId: string;
 }
 
 type ProjectCommitAction = 'commit' | 'open-pr';
 
 // An index or worktree mutation: each one changes what status and diffs report.
 type ProjectIndexRequest =
-  | { resource: 'stage'; body: { paths: string[]; unstage: boolean }; context: string }
   | { resource: 'discard'; body: { paths: string[] }; context: string }
   | { resource: 'ignore'; body: IgnoreRequest; context: string };
 
@@ -104,7 +105,12 @@ const noEditors: ProjectEditor[] = [];
 // silently run against the main checkout.
 const RUNNER_MAIN_CHECKOUT_ONLY = 'Lint and test run in the main checkout only';
 
-export function ProjectStatusView({ project, diffPath = '', showResults = false, worktree, onDiffPathChange = ignoreDiffPathChange, onChanged = ignoreChanged }: Props) {
+export function ProjectStatusView(props: Props) {
+  const stageKey = 'gavel.project-stage.v1.' + JSON.stringify([props.project.name, props.worktree || props.project.dir]);
+  return <CheckoutStatus key={stageKey} {...props} stageKey={stageKey} />;
+}
+
+function CheckoutStatus({ project, diffPath = '', showResults = false, worktree, onDiffPathChange = ignoreDiffPathChange, onChanged = ignoreChanged, stageKey }: Props & { stageKey: string }) {
   const queryClient = useQueryClient();
   const gitLock = useProjectGitLockRequest();
   const rebaseAction = useRebaseAction();
@@ -129,7 +135,8 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
   const [advancedAction, setAdvancedAction] = useState<ProjectAction | null>(null);
   const [activeRun, setActiveRun] = useState<{ action: ProjectRunnerAction; runId: string } | null>(projectActionRunFromLocation);
   const [commitRunId, setCommitRunId] = useState('');
-  const [lockedFiles, setLockedFiles] = useState<Map<string, number>>(new Map());
+  const staging = useProjectStage(stageKey, status);
+  const { files, locked: lockedFiles } = staging;
   const [commitTaskError, setCommitTaskError] = useState('');
   const [commenting, setCommenting] = useState<PathRequest | null>(null);
   // An empty path runs the prompt on the whole project.
@@ -155,7 +162,6 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
     setFilters(emptyProjectFileFilters());
     setActiveRun(projectActionRunFromLocation());
     setCommitRunId('');
-    setLockedFiles(new Map());
     setCommitTaskError('');
     setError('');
     actionWasRunning.current = false;
@@ -176,18 +182,18 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
 
   useEffect(() => {
     if (!diffPath || !status) return;
-    const present = status.files.some(file => file.path === diffPath || file.path.startsWith(`${diffPath}/`));
+    const present = files.some(file => file.path === diffPath || file.path.startsWith(`${diffPath}/`));
     if (!present) onDiffPathChange('');
-  }, [diffPath, onDiffPathChange, status]);
+  }, [diffPath, files, onDiffPathChange, status]);
 
-  const visibleFiles = useMemo(() => filterProjectFiles(status?.files ?? [], filters), [filters, status]);
-  // A commit and the lint/PR actions take the whole index, filter or not.
+  const visibleFiles = useMemo(() => filterProjectFiles(files, filters), [filters, files]);
+  // Filters only change the tree, never the commit selection.
   const stagedFiles = useMemo(
-    () => commitTaskError ? [] : stagedCommitPaths(status?.files ?? [], lockedFiles),
-    [commitTaskError, lockedFiles, status],
+    () => commitTaskError ? [] : stagedCommitPaths(files, lockedFiles),
+    [commitTaskError, lockedFiles, files],
   );
   const scopeFilter = useMemo<FilterBarFilter[]>(() => {
-    const counts = scopeCounts(status?.files ?? []);
+    const counts = scopeCounts(files);
     const scoped = Object.keys(counts).some(scope => scope !== UNSCOPED_SCOPE);
     if (!scoped && Object.keys(filters.scopes).length === 0) return [];
     const options = Object.entries(counts)
@@ -201,30 +207,38 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
       key: 'scope', kind: 'multi', label: 'Scope', options,
       value: filters.scopes, onChange: scopes => setFilters(current => ({ ...current, scopes })),
     }];
-  }, [filters.scopes, status]);
+  }, [filters.scopes, files]);
 
   // react-doctor-disable-next-line react-doctor/query-mutation-missing-invalidation -- queueing only starts a background run; ProjectCommitTasks refreshes project data via onComplete when it finishes
   const queueCommitMutation = useMutation({
+    onMutate: ({ files }) => staging.queue(files, 'pending'),
+    onError: (_, { files }) => staging.queue(files, ''),
     mutationFn: async ({ action, options, files }: {
       action: ProjectCommitAction;
       options?: Record<string, unknown>;
       files: string[];
     }) => {
       const label = action === 'open-pr' ? 'open PR' : 'commit';
+      const partial = [...staging.selected].filter(([path, selection]) => selection !== true && files.includes(path));
       const result = await mutationJSON<ProjectCommitRun>({
-        ...gitLock.request(),
         url: `/api/projects/${encodeURIComponent(project.name)}/commit-queue`,
         method: 'POST',
         // Commit options carry their files; open-pr options are push flags beside the staged files.
-        body: { action, ...(options && action === 'commit' ? { options } : { files, ...(options && { options }) }), ...(worktree ? { worktree } : {}) },
+        body: {
+          action, ...(options && action === 'commit' ? { options } : { files, ...(options && { options }) }),
+          ...(partial.length && { selections: Object.fromEntries(partial) }),
+          ...(worktree && { worktree }),
+        },
         context: `Failed to queue ${label} for ${project.name}`,
       });
       if (typeof result.runId !== 'string' || result.runId === '') {
         throw new Error(`Failed to queue ${label} for ${project.name}: response did not include a run id`);
       }
+      if (files.length && !result.taskId) throw new Error(`Failed to track ${label}: response did not include a task id`);
       return result;
     },
-    onSuccess: result => {
+    onSuccess: (result, { files }) => {
+      staging.queue(files, result.taskId);
       setCommitRunId(result.runId);
       setError('');
     },
@@ -281,7 +295,9 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
   // Commits go to the per-project queue rather than the one-shot action so a
   // second batch can be staged and handed over while the first is still committing.
   const queueCommit = useCallback(async (action: ProjectCommitAction, options?: Record<string, unknown>) => {
-    await queueCommitMutation.mutateAsync({ action, options, files: stagedFiles });
+    const files = options && action === 'commit' ? options.files : stagedFiles;
+    if (!Array.isArray(files) || !files.every(path => typeof path === 'string')) throw new Error('Expected a list of commit files');
+    await queueCommitMutation.mutateAsync({ action, options, files });
   }, [queueCommitMutation.mutateAsync, stagedFiles]);
 
   const startAction = useCallback(async (action: ProjectAction, options?: Record<string, unknown>) => {
@@ -331,11 +347,8 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
     }
   }, []);
 
-  const stage = useCallback((paths: string[], unstage: boolean) => attempt(() => indexMutation.mutateAsync({
-    resource: 'stage',
-    body: { paths, unstage },
-    context: `Failed to ${unstage ? 'unstage' : 'stage'} ${paths.length === 1 ? paths[0] : `${paths.length} files`} in ${project.name}`,
-  })), [attempt, indexMutation.mutateAsync, project.name]);
+  const stage = useCallback((paths: string[], unstage: boolean) =>
+    staging.stage(paths, unstage ? undefined : true), [staging.stage]);
 
   const toggleStaged = useCallback((file: ProjectFileStatus) => {
     const unstage = file.state === 'staged';
@@ -358,7 +371,7 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
 
   const copyPath = useCallback((path: string) => attempt(() => copyText(path)), [attempt]);
 
-  const statusError = statusQuery.error instanceof Error ? statusQuery.error.message : '';
+  const statusError = staging.error || (statusQuery.error instanceof Error ? statusQuery.error.message : '');
   if (!status) return (
     <div className="flex h-full min-h-0 flex-col">
       {mobile && diffPath && <Button type="button" variant="ghost" className="min-h-11 self-start" onClick={() => onDiffPathChange('')}>Back to files</Button>}
@@ -407,7 +420,7 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
             <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
               <span className="flex items-center gap-1"><UiGitBranch />{status.branch || '(detached)'}</span>
               <span className="hidden truncate md:inline" title={status.workDir}>{status.workDir}</span>
-              <span>{status.files.length} change{status.files.length === 1 ? '' : 's'}</span>
+              <span>{files.length} change{files.length === 1 ? '' : 's'}</span>
             </div>
           </div>}
           {!mobile && <div className="flex flex-wrap items-center gap-1.5">
@@ -466,7 +479,8 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
         projectName={project.name}
         worktree={worktree}
         preferredRunId={commitRunId}
-        onLockedFilesChange={setLockedFiles}
+        onLockedFilesChange={staging.setLocked}
+        onFinishedTasksChange={staging.setFinished}
         onErrorChange={setCommitTaskError}
         onComplete={refreshAfterCommit}
         onRunChange={setCommitRunId}
@@ -485,6 +499,8 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
             <div className="min-h-0 flex-1 overflow-auto">
               {status.files.length === 0 ? (
                 <Centered><UiCheck className="mr-1 text-green-600" />Working tree clean</Centered>
+              ) : files.length === 0 ? (
+                <Centered>All changes are queued for commit</Centered>
               ) : (
                 <ProjectFileTree
                   files={visibleFiles}
@@ -510,7 +526,11 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
             </div>
           </div>
         }
-        diff={<ProjectDiffView key={`${project.name}\0${worktree ?? ''}\0${diffPath}`} projectName={project.name} path={diffPath} worktree={worktree} actions={diffPath && <DiffPathActions
+        diff={<ProjectDiffView key={diffPath} projectName={project.name} path={diffPath} worktree={worktree}
+          selection={staging.selected.get(diffPath)}
+          onSelect={treeDisabled || !files.some(file => file.path === diffPath && file.state !== 'conflict' && !file.linkedDependencies?.length)
+            ? undefined : value => staging.stage([diffPath], value)}
+          actions={diffPath && <DiffPathActions
           request={{ path: diffPath, folder: !status.files.some(file => file.path === diffPath) }}
           onComment={setCommenting}
           onRunPrompt={setPrompting}
@@ -529,7 +549,7 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
         onClose={() => setAdvancedAction(null)}
         onRun={(action, options) => startAction(action, options)}
       />
-      <ProjectGitLockPrompt owner={gitLock.owner} enabled={indexMutation.isPending || queueCommitMutation.isPending} />
+      <ProjectGitLockPrompt owner={gitLock.owner} enabled={indexMutation.isPending} />
       {commenting && <ProjectCommentDialog project={project} path={commenting.path} folder={commenting.folder} onClose={() => setCommenting(null)} />}
       {prompting && <ProjectPromptRunDialog project={project.name} workDir={status.workDir} path={prompting.path} onClose={() => setPrompting(null)} />}
       {activeRun && (

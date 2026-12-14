@@ -6,13 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"slices"
 
 	"github.com/flanksource/gavel/projects"
 
 	clickytask "github.com/flanksource/clicky/task"
-	"github.com/flanksource/gavel/status"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -50,19 +48,10 @@ var _ = Describe("project Open PR queue", func() {
 	)
 
 	BeforeEach(func() {
-		useProjectsFile(filepath.Join(GinkgoT().TempDir(), "projects.json"))
-		project = projects.Project{Name: "gavel", Dir: GinkgoT().TempDir()}
-		initStagedRepo(project.Dir, "one.go")
-		Expect(seedProjects([]projects.Project{project})).To(Succeed())
-
-		originalGather := gatherProjectStatus
-		gatherProjectStatus = func(string, status.Options) (*status.Result, error) {
-			return &status.Result{Files: []status.FileStatus{{Path: "one.go", State: status.StateStaged}}}, nil
-		}
-		DeferCleanup(func() {
-			gatherProjectStatus = originalGather
-		})
-		server = &Server{}
+		server = setupCommitQueueServer()
+		var err error
+		project, err = getProject(GinkgoT().Context(), "gavel")
+		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("builds a queued Open PR as a validated gavel commit --push command", func() {

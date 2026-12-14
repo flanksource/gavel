@@ -529,13 +529,11 @@ describe('BranchLandActions uncommitted changes prompt', () => {
 
     await waitFor(() => expect(posts.map(post => post.url.split('?')[0])).toEqual([
       `/api/projects/${PROJECT}/ignore`,
-      `/api/projects/${PROJECT}/stage`,
       `/api/projects/${PROJECT}/commit-queue`,
       `/api/projects/${PROJECT}/branch/pr`,
     ]));
     expect(posts.map(post => post.body)).toEqual([
       { path: 'notes.md' },
-      { paths: ['a.go'], unstage: false },
       { action: 'commit', files: ['a.go'], worktree: WORKTREE },
       { branch: BRANCH, draft: false },
     ]);

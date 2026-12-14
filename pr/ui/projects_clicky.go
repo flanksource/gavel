@@ -181,8 +181,18 @@ func projectCommitQueueRequestSchema() map[string]any {
 		"type":     "object",
 		"required": []string{"action"},
 		"properties": map[string]any{
-			"action":   map[string]any{"type": "string", "enum": []string{"commit", "open-pr"}},
-			"files":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Files to commit; optional for open-pr, which pushes existing local commits when empty"},
+			"action": map[string]any{"type": "string", "enum": []string{"commit", "open-pr"}},
+			"files":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Working tree files to snapshot. Open PR pushes existing commits when empty."},
+			"selections": map[string]any{
+				"type": "object", "description": "Partial selections by commit path. Other selected files are committed in full.",
+				"additionalProperties": map[string]any{
+					"type": "object", "required": []string{"revision", "lines"},
+					"properties": map[string]any{
+						"revision": map[string]any{"type": "string"},
+						"lines":    map[string]any{"$ref": "#/components/schemas/ProjectStageLinesRequest/properties/lines"},
+					},
+				},
+			},
 			"options":  map[string]any{"type": "object", "additionalProperties": true, "description": "Authored overrides; omitted properties inherit configuration. For commit, validated against the commit v2 schema and carrying the files. For open-pr, the open-pr schema's push flags (push, target, auto-merge, merge-type), beside the files."},
 			"worktree": map[string]any{"type": "string", "description": "Absolute path of the project worktree to commit in; defaults to the project directory"},
 		},
@@ -209,6 +219,7 @@ func projectDiffResponseSchema() map[string]any {
 		"properties": map[string]any{
 			"path":      map[string]any{"type": "string"},
 			"diff":      map[string]any{"type": "string"},
+			"revision":  map[string]any{"type": "string", "description": "Fingerprint of the single-file HEAD to working tree diff for line selections"},
 			"staged":    map[string]any{"type": "string", "description": "For a single-file path, its HEAD→index patch; empty for folders"},
 			"unstaged":  map[string]any{"type": "string", "description": "For a single-file path, its index→worktree patch (the /dev/null diff for an untracked file); empty for folders"},
 			"truncated": map[string]any{"type": "boolean"},
@@ -239,7 +250,8 @@ func projectCommitRunSchema() map[string]any {
 		"type":     "object",
 		"required": []string{"runId"},
 		"properties": map[string]any{
-			"runId": map[string]any{"type": "string", "description": "Clicky task group id"},
+			"runId":  map[string]any{"type": "string", "description": "Clicky task group id"},
+			"taskId": map[string]any{"type": "string", "description": "Task id for a single queued commit"},
 		},
 	}
 }

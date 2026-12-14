@@ -37,9 +37,10 @@ const (
 )
 
 type projectActionRequest struct {
-	Action  projectAction  `json:"action"`
-	Files   []string       `json:"files,omitempty"`
-	Options map[string]any `json:"options,omitempty"`
+	Action     projectAction                   `json:"action"`
+	Files      []string                        `json:"files,omitempty"`
+	Options    map[string]any                  `json:"options,omitempty"`
+	Selections map[string]projectLineSelection `json:"selections,omitempty"`
 	// Worktree scopes a queued commit to one of the project's linked
 	// worktrees; empty is the project's own directory.
 	Worktree string `json:"worktree,omitempty"`

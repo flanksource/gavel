@@ -43,7 +43,8 @@ vi.mock('./ProjectActionDialog', () => ({
 vi.mock('./ProjectActionRunDialog', () => ({ ProjectActionRunDialog: () => null }));
 vi.mock('./ProjectCommitTasks', () => ({ ProjectCommitTasks: () => null }));
 vi.mock('./ProjectDiffView', () => ({ ProjectDiffView: () => null }));
-vi.mock('./ProjectFileTree', () => ({ ProjectFileTree: () => null }));
+vi.mock('./ProjectFileTree', () => ({ ProjectFileTree: ({ onStage }: { onStage: (files: string[], unstage: boolean) => void }) =>
+  <input aria-label="Select change" type="checkbox" onChange={() => onStage([changedFile], false)} /> }));
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -72,7 +73,7 @@ function renderProject(state = 'unstaged', rebaseAction: DropdownMenuItem | null
   };
   const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => (
     new Response(JSON.stringify(
-      init?.method === 'POST' ? { runId: 'pr-run-1' } : status,
+      init?.method === 'POST' ? { runId: 'pr-run-1', taskId: 'first' } : status,
     ), {
       headers: { 'content-type': 'application/json' },
       status: 200,
@@ -111,6 +112,7 @@ describe('Project Open PR action', () => {
 
   it('commits the staged files and opens a PR from the standalone button', async () => {
     const fetchMock = renderProject('staged');
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select change' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Commit & open PR (1)' }));
 
     expect(await postedQueueRequest(fetchMock)).toEqual({
@@ -129,6 +131,7 @@ describe('Project Open PR action', () => {
 
   it('opens the advanced Open PR dialog and queues the staged files with its push options', async () => {
     const fetchMock = renderProject('staged');
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select change' }));
     const prGroup = await screen.findByRole('group', { name: 'Pull request options' });
     fireEvent.click(within(prGroup).getByRole('button', { name: 'Advanced…' }));
     await waitFor(() => expect(actionDialog.props?.action).toBe('open-pr'));

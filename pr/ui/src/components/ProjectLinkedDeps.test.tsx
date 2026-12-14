@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProjectStatusView, type ProjectFileStatus } from './ProjectStatusView';
 import { ProjectChangesView } from './ProjectChangesView';
@@ -38,25 +38,26 @@ describe('linked dependency staging', () => {
     expect(within(row).getByText('Linked dependencies').title).toContain('@acme/ui → link:../../ui');
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Stage directory generated' }));
-    await waitFor(() => expect(stageBodies()).toHaveLength(1));
-    expect(stageBodies()[0]).toEqual({ paths: ['generated/output.log', 'generated/cache/data.json'], unstage: false });
-
+    expect(screen.getByRole('button', { name: 'Commit staged (2)' })).toBeTruthy();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Stage all' }));
-    await waitFor(() => expect(stageBodies()).toHaveLength(2));
-    expect(stageBodies()[1]).toEqual({ paths: ['one.go', 'generated/output.log', 'generated/cache/data.json'], unstage: false });
+    expect(screen.getByRole('button', { name: 'Commit staged (3)' })).toBeTruthy();
+    expect(stageBodies()).toEqual([]);
   });
 
-  it('still lets a manifest that gained a link after it was staged be unstaged', async () => {
+  it('drops a saved selection when a manifest gains a linked dependency', async () => {
+    const key = 'gavel.project-stage.v1.' + JSON.stringify([response.project.name, response.project.dir]);
+    localStorage.setItem(key, JSON.stringify([['go.mod', true]]));
+    renderStatus(response);
+    const box = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Stage go.mod' });
+    expect([box.disabled, box.checked, localStorage.getItem(key)]).toEqual([true, false, null]);
+  });
+
+  it('keeps Git-staged linked dependencies out of the local selection', async () => {
     const staged = { ...response, files: response.files.map(file => file.path === 'go.mod' ? { ...file, state: 'staged' } : file) };
     const { stageBodies } = renderStatus(staged);
-
-    const box = await screen.findByRole('checkbox', { name: 'Stage go.mod' }) as HTMLInputElement;
-    expect(box.disabled).toBe(false);
-    expect(box.checked).toBe(true);
-    fireEvent.click(box);
-
-    await waitFor(() => expect(stageBodies()).toHaveLength(1));
-    expect(stageBodies()[0]).toEqual({ paths: ['go.mod'], unstage: true });
+    const box = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Stage go.mod' });
+    expect([box.disabled, box.checked]).toEqual([true, false]);
+    expect(stageBodies()).toEqual([]);
   });
 
   it('keeps mobile diffs reviewable while disabling staging', () => {
