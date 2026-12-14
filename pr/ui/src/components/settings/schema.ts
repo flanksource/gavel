@@ -25,9 +25,10 @@ export const TABS: TabDef[] = [
   { id: "pr", label: "Pull Requests", sections: ["pr"] },
   { id: "lint", label: "Linting", sections: ["lint", "secrets"] },
   { id: "tests", label: "Tests", sections: ["fixtures", "test"] },
+  { id: "remote", label: "Remote runners", sections: ["remote", "ssh"] },
   { id: "todos", label: "Todos", sections: ["todos", "checks"] },
   { id: "processes", label: "Processes", sections: ["procfile"] },
-  { id: "hooks", label: "Hooks", sections: ["pre", "post", "ssh"] },
+  { id: "hooks", label: "Hooks", sections: ["pre", "post"] },
 ];
 
 // The workspace-registration tab (project scope only) — edits the project
@@ -50,6 +51,7 @@ export const SECTION_TITLES: Record<string, string> = {
   secrets: "Secret scanning",
   fixtures: "Fixture tests",
   test: "Test outline",
+  remote: "Runners and proxies",
   todos: "Todo runs",
   checks: "Post-run checks",
   procfile: "Processes",
@@ -69,6 +71,7 @@ const FIELD_TITLES: Record<string, string> = {
 
 const ACRONYMS = new Set([
   "ssh",
+  "https",
   "ai",
   "pr",
   "cpu",

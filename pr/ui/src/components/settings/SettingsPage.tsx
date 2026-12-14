@@ -33,6 +33,7 @@ import { buildPre, buildPost } from "./extensions";
 import { LayerSwitch } from "./LayerSwitch";
 import { SettingsSectionCard } from "./SettingsSectionCard";
 import { SaveBar } from "./SaveBar";
+import { RemoteSettings, type RemoteConfig } from "./RemoteSettings";
 import { TagDefinitionsPanel } from "./tags/TagDefinitionsPanel";
 import { MetaLabel } from "../../icons/issues";
 import type { GavelTrace, SettingsLayer } from "./provenance";
@@ -202,9 +203,22 @@ export function SettingsPage({ scope, repoOptions, onClose, onSaved }: Props) {
   // it); array/scalar sections (pre/post hooks) fall back to a titleless wrapper.
   function renderSectionForm(section: string) {
     const node = schema!.properties![section] as JsonSchemaProperty;
+    if (section === "remote") {
+      return (
+        <RemoteSettings
+          key={query}
+          schema={node}
+          value={(value.remote as RemoteConfig) ?? {}}
+          onChange={(next) => updateSection(section, next)}
+          sources={layer === "project" ? trace?.sources : undefined}
+          path={path}
+        />
+      );
+    }
     const common = {
       pre,
       post,
+      applyDefaults: section !== "ssh",
       size: "sm" as const,
       showPreferencesMenu: false,
       persistPreferences: false,
