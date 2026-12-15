@@ -87,3 +87,36 @@ func TestAKeyEnablesOnlyItsProvidersModelsAndTheEffortsTheyTake(t *testing.T) {
 	_, err = f.store.SetModels(t.Context(), f.other, anthropic.ID, unlisted)
 	require.ErrorIs(t, err, modelkeys.ErrNotFound, "another organization's key")
 }
+
+func TestARunOnAKeyRunsOnItsDefaultInPlaceOfAModelOrEffortTheKeyDoesntEnable(t *testing.T) {
+	narrowed := modelkeys.ModelSettings{
+		Models: []modelkeys.EnabledModel{
+			{Model: "claude-opus-5-5", Efforts: []string{"high", "max"}},
+			{Model: "claude-haiku-5-5"},
+			{Model: "claude-opus-4-6"},
+		},
+		DefaultModel: "claude-haiku-5-5", DefaultEffort: "medium",
+	}
+	for name, test := range map[string]struct {
+		settings              modelkeys.ModelSettings
+		model, effort         string
+		wantModel, wantEffort string
+	}{
+		"every model":                         {modelkeys.ModelSettings{}, "claude-sonnet-5-5", "max", "claude-sonnet-5-5", "max"},
+		"an enabled model and effort":         {narrowed, "claude-opus-5-5", "max", "claude-opus-5-5", "max"},
+		"every effort the model takes":        {narrowed, "claude-haiku-5-5", "xhigh", "claude-haiku-5-5", "xhigh"},
+		"one the catalog lists no efforts of": {narrowed, "claude-opus-4-6", "ultra", "claude-opus-4-6", "ultra"},
+		"no effort":                           {narrowed, "claude-haiku-5-5", "", "claude-haiku-5-5", ""},
+		"a model it doesn't enable":           {narrowed, "claude-sonnet-5-5", "xhigh", "claude-haiku-5-5", "xhigh"},
+		"an effort the default doesn't take":  {narrowed, "claude-sonnet-5-5", "ultra", "claude-haiku-5-5", "medium"},
+		"an effort it doesn't enable":         {narrowed, "claude-opus-5-5", "low", "claude-opus-5-5", "high"},
+		"no effort where it enables some":     {narrowed, "claude-opus-5-5", "", "claude-opus-5-5", "high"},
+		"an effort the model doesn't take, with the default's enabled": {
+			modelkeys.ModelSettings{Models: []modelkeys.EnabledModel{{Model: "claude-opus-5-5", Efforts: []string{"medium", "high"}}}, DefaultModel: "claude-opus-5-5", DefaultEffort: "high"},
+			"claude-opus-5-5", "low", "claude-opus-5-5", "high"},
+	} {
+		model, effort := test.settings.RunsOn(test.model, test.effort)
+		assert.Equal(t, test.wantModel, model, name)
+		assert.Equal(t, test.wantEffort, effort, name)
+	}
+}

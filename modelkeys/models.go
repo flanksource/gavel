@@ -109,6 +109,45 @@ func (settings ModelSettings) validate(provider string) error {
 	return nil
 }
 
+// RunsOn is the model and effort a run asking for model at effort runs on with the key: what it
+// asks when the key enables them; else, for a model the key doesn't enable, its default model; and
+// for an effort the model doesn't enable there, the key's default effort when it does, or else the
+// first it enables. A run asking for no effort keeps none unless the key enables only some.
+func (settings ModelSettings) RunsOn(model, effort string) (string, string) {
+	if len(settings.Models) == 0 {
+		return model, effort
+	}
+	i := slices.IndexFunc(settings.Models, func(m EnabledModel) bool { return m.Model == model })
+	if i < 0 {
+		model = settings.DefaultModel
+		i = slices.IndexFunc(settings.Models, func(m EnabledModel) bool { return m.Model == model })
+	}
+	enabled := settings.Models[i]
+	switch {
+	case effort == "" && len(enabled.Efforts) == 0, effort != "" && enabled.enables(effort):
+		return model, effort
+	case enabled.enables(settings.DefaultEffort):
+		return model, settings.DefaultEffort
+	case len(enabled.Efforts) > 0:
+		return model, enabled.Efforts[0]
+	}
+	return model, ""
+}
+
+// enables says whether runs may ask m for effort: one of its efforts or, with none, one captain's
+// catalog says it takes, or any for a model the catalog lists none for.
+func (m EnabledModel) enables(effort string) bool {
+	if effort == "" {
+		return false
+	}
+	if len(m.Efforts) > 0 {
+		return slices.Contains(m.Efforts, effort)
+	}
+	known := registry.KnownModels()
+	i := slices.IndexFunc(known, func(k registry.KnownModel) bool { return k.ID == m.Model })
+	return i < 0 || len(known[i].SupportedEfforts) == 0 || slices.Contains(known[i].SupportedEfforts, registry.Effort(effort))
+}
+
 // providerModel is model in captain's catalog, which must be provider's; nil for an OpenRouter
 // model, whose vendors' models captain doesn't list.
 func providerModel(provider, model string) (*registry.KnownModel, error) {

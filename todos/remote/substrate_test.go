@@ -24,6 +24,7 @@ import (
 	"github.com/flanksource/captain/pkg/substrate/substratetest"
 	"github.com/flanksource/commons-db/blob"
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
+	"github.com/flanksource/commons-db/secret"
 	"github.com/flanksource/commons-db/shell"
 	"github.com/flanksource/gavel/budget"
 	"github.com/flanksource/gavel/commitauthor"
@@ -465,6 +466,61 @@ func TestSubstrateRunnerRecordsTheProviderOfItsStepsModel(t *testing.T) {
 	_, err = hosted.runner.Run(t.Context(), run)
 	require.NoError(t, err)
 	assert.Equal(t, "openrouter", onlyRun(t, hosted).Spec.Provider, "an OpenRouter model runs on Claude's transport but calls OpenRouter")
+}
+
+// withModelKey gives hosted's organization a key of kind with value, which its runs use, narrowed
+// to settings, and its dispatcher per-run credential URIs, as --sandbox substrate does.
+func withModelKey(t *testing.T, hosted *hostedRun, kind, value string, settings modelkeys.ModelSettings) {
+	t.Helper()
+	previous := secret.KMSConnection
+	secret.KMSConnection = modelkeys.KeeperConnection([]byte(strings.Repeat("s", 32)))
+	secret.InvalidateKeeper()
+	t.Cleanup(func() { secret.KMSConnection = previous; secret.InvalidateKeeper() })
+	dispatcher := hosted.runner.Dispatcher
+	dispatcher.Keys = modelkeys.Store{DB: dispatcher.DB}
+	dispatcher.CredentialURI = func(run uuid.UUID, provider string) string {
+		return "ate-secret://gavel/beta/" + run.String() + "/" + provider
+	}
+	key, err := dispatcher.Keys.Add(t.Context(), hosted.org, nil, modelkeys.NewKey{Name: kind, Kind: kind, Value: value, InUse: true})
+	require.NoError(t, err)
+	_, err = dispatcher.Keys.SetModels(t.Context(), hosted.org, key.ID, settings)
+	require.NoError(t, err)
+}
+
+func TestSubstrateRunnerRunsAStepOnItsKeysDefaultInPlaceOfAModelOrEffortTheKeyDoesntEnable(t *testing.T) {
+	narrowed := modelkeys.ModelSettings{
+		Models:       []modelkeys.EnabledModel{{Model: "claude-opus-5-5", Efforts: []string{"high"}}, {Model: "claude-haiku-5-5"}},
+		DefaultModel: "claude-haiku-5-5", DefaultEffort: "medium",
+	}
+	for name, test := range map[string]struct {
+		asked         api.Model
+		model, effort string
+		requested     string
+	}{
+		"a model it doesn't enable": {api.Model{Name: "claude-sonnet-5-5", Effort: "max", Mode: api.ModeAgent},
+			"claude-haiku-5-5", "max", "claude-sonnet-5-5 at max effort"},
+		"an effort it doesn't enable for the model": {api.Model{Name: "claude-opus-5-5", Effort: "max", Mode: api.ModeAgent},
+			"claude-opus-5-5", "high", "claude-opus-5-5 at max effort"},
+		"what it enables": {api.Model{Name: "claude-opus-5-5", Effort: "high", Mode: api.ModeAgent},
+			"claude-opus-5-5", "high", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := &environment{t: t}
+			hosted := newHostedRun(t, env)
+			withModelKey(t, hosted, "anthropic-api-key", "sk-ant-api03-remote-test-WXYZ", narrowed)
+			run := step()
+			run.Input.Resolved.Spec.Model = test.asked
+			_, err := hosted.runner.Run(t.Context(), run)
+			require.NoError(t, err)
+
+			ran := env.in.Resolved.Spec.Model
+			assert.Equal(t, test.model, ran.Name)
+			assert.Equal(t, test.effort, string(ran.Effort))
+			record := onlyRun(t, hosted)
+			assert.Equal(t, test.requested, record.Spec.Requested, "the run says what its step asked for when it runs on something else")
+			assert.Contains(t, record.Spec.Models, test.model, "budgets count the model it runs on")
+		})
+	}
 }
 
 func TestSubstrateRunnerRefusesAStepWhoseModelNamesNoProvider(t *testing.T) {

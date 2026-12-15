@@ -36,7 +36,9 @@ export interface SandboxRun {
   template?: string;
   cpuMillicores?: number;
   memoryBytes?: number;
-  spec?: { args?: string[]; step?: string; pr?: string; [key: string]: unknown };
+  // spec's models name first the one an agent run's step calls; requested is what the step asked
+  // for when its key doesn't enable it.
+  spec?: { args?: string[]; step?: string; pr?: string; models?: string[]; requested?: string; [key: string]: unknown };
   // timeoutSeconds is the longest the run may work.
   timeoutSeconds?: number;
   // lost marks a run still recorded as running past its lifetime: its job can no longer report.
@@ -423,6 +425,9 @@ function RunDetail({ run }: { run: SandboxRun }) {
           { label: 'Job', value: run.backendRef, mono: true },
           { label: 'Args', value: args, mono: true },
           { label: 'Step', value: run.spec?.step },
+          { label: 'Model', value: run.kind === 'agent' && run.spec?.models?.[0] && (run.spec.requested
+            ? `${run.spec.models[0]}, in place of ${run.spec.requested}, which its key doesn't enable`
+            : run.spec.models[0]) },
           { label: 'Todo', value: run.todoTitle },
           { label: 'PR', value: run.spec?.pr && <a className="text-primary hover:underline" href={run.spec.pr} target="_blank" rel="noreferrer">{run.spec.pr.replace(/^https:\/\/github\.com\//, '')}</a> },
         ].filter(item => item.value).map(item => (

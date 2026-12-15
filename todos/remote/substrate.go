@@ -57,29 +57,39 @@ type SubstrateRunner struct {
 func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (result promptrun.Result, err error) {
 	id := uuid.New()
 	todo := r.TodoID
-	model := run.Input.Resolved.Spec.Model
-	provider := "openrouter"
-	if slug, ok := strings.CutPrefix(model.Name, modelkeys.OpenRouterModelPrefix); ok {
-		vendor, name, _ := strings.Cut(slug, "/")
-		if vendor == "" || name == "" || strings.Contains(name, "/") {
-			return result, fmt.Errorf("expected an OpenRouter model like openrouter/qwen/qwen3-coder, got %q", slug)
-		}
-		if model.Mode != api.ModeAgent && model.Mode != api.ModeCLI {
-			return result, fmt.Errorf("OpenRouter requires agent or cli mode, got %q", model.Mode)
-		}
-		if len(model.Fallbacks) > 0 {
-			return result, fmt.Errorf("OpenRouter runs use one endpoint and key: remove the step's fallback models")
-		}
-	} else if provider, err = todorun.ModelProvider(model); err != nil {
-		return result, fmt.Errorf("the step's model %q is no provider's gavel knows, so it can't tell which model key the run needs: %w", model.Name, err)
+	model, provider, requested, err := r.stepModel(ctx, run.Input.Resolved.Spec.Model)
+	if err != nil {
+		return result, err
 	}
-	spec := sandbox.RunSpec{Kind: "agent", RepoID: r.Repo.ID, Ref: "HEAD", SHA: r.SHA, TodoID: &todo, Models: stepModels(model), Provider: provider}
+	spec := sandbox.RunSpec{Kind: "agent", RepoID: r.Repo.ID, Ref: "HEAD", SHA: r.SHA, TodoID: &todo, Models: stepModels(model), Provider: provider, Requested: requested}
 	if pr := run.Hooks.PR; pr != nil {
 		// A step on a linked PR starts from the PR's head, which the base repository has under
 		// the PR's own ref, and serve acts on that PR alone for it.
 		spec.Ref, spec.SHA, spec.PR = fmt.Sprintf("refs/pull/%d/head", pr.Number), pr.Target.HeadSHA, pr.URL
 	}
-	return r.dispatch(ctx, id, spec, run, spec.SHA)
+	return r.dispatch(ctx, id, spec, run, spec.SHA, model)
+}
+
+// stepModel is the model a step's run calls, on the organization's keys as onKey runs it, with its
+// provider, whose key the run needs, and what the step asked for when it runs on another.
+func (r *SubstrateRunner) stepModel(ctx context.Context, model api.Model) (_ api.Model, provider, requested string, err error) {
+	provider = "openrouter"
+	if slug, ok := strings.CutPrefix(model.Name, modelkeys.OpenRouterModelPrefix); ok {
+		vendor, name, _ := strings.Cut(slug, "/")
+		if vendor == "" || name == "" || strings.Contains(name, "/") {
+			return model, "", "", fmt.Errorf("expected an OpenRouter model like openrouter/qwen/qwen3-coder, got %q", slug)
+		}
+		if model.Mode != api.ModeAgent && model.Mode != api.ModeCLI {
+			return model, "", "", fmt.Errorf("OpenRouter requires agent or cli mode, got %q", model.Mode)
+		}
+		if len(model.Fallbacks) > 0 {
+			return model, "", "", fmt.Errorf("OpenRouter runs use one endpoint and key: remove the step's fallback models")
+		}
+	} else if provider, err = todorun.ModelProvider(model); err != nil {
+		return model, "", "", fmt.Errorf("the step's model %q is no provider's gavel knows, so it can't tell which model key the run needs: %w", model.Name, err)
+	}
+	model, requested, err = r.onKey(ctx, provider, model)
+	return model, provider, requested, err
 }
 
 // RunPR runs a PR lifecycle action, which belongs to no todo, on run.Hooks.PR: its hooks commit,
@@ -87,11 +97,17 @@ func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (res
 // bundle is cut at base, so a review can compare the PR head against it.
 func (r *SubstrateRunner) RunPR(ctx context.Context, run lifecycle.RemoteRun, base string) (promptrun.Result, error) {
 	pr := run.Hooks.PR
-	spec := sandbox.RunSpec{Kind: "agent", RepoID: r.Repo.ID, Ref: fmt.Sprintf("refs/pull/%d/head", pr.Number), SHA: pr.Target.HeadSHA, PR: pr.URL, Step: run.Input.Record.SpecProfile, Models: stepModels(run.Input.Resolved.Spec.Model)}
-	return r.dispatch(ctx, run.Input.Record.PromptRunID, spec, run, base)
+	model, provider, requested, err := r.stepModel(ctx, run.Input.Resolved.Spec.Model)
+	if err != nil {
+		return promptrun.Result{}, err
+	}
+	spec := sandbox.RunSpec{Kind: "agent", RepoID: r.Repo.ID, Ref: fmt.Sprintf("refs/pull/%d/head", pr.Number), SHA: pr.Target.HeadSHA, PR: pr.URL, Step: run.Input.Record.SpecProfile,
+		Models: stepModels(model), Provider: provider, Requested: requested}
+	return r.dispatch(ctx, run.Input.Record.PromptRunID, spec, run, base, model)
 }
 
-func (r *SubstrateRunner) dispatch(ctx context.Context, id uuid.UUID, spec sandbox.RunSpec, run lifecycle.RemoteRun, ref string) (result promptrun.Result, err error) {
+// dispatch records spec as run id of the dispatcher and runs run's step on model, from ref.
+func (r *SubstrateRunner) dispatch(ctx context.Context, id uuid.UUID, spec sandbox.RunSpec, run lifecycle.RemoteRun, ref string, model api.Model) (result promptrun.Result, err error) {
 	recorded, err := r.Dispatcher.RecordRun(ctx, id, r.Scope, spec)
 	if err != nil {
 		return promptrun.Result{}, err
@@ -115,6 +131,7 @@ func (r *SubstrateRunner) dispatch(ctx context.Context, id uuid.UUID, spec sandb
 	}
 
 	in := run.Input
+	in.Resolved.Spec.Model = model
 	if r.Author != nil || spec.TodoID == nil {
 		hooks := run.Hooks
 		hooks.Author = r.Author
@@ -172,6 +189,41 @@ func (r *SubstrateRunner) dispatch(ctx context.Context, id uuid.UUID, spec sandb
 		}
 	}
 	return result, nil
+}
+
+// onKey is model as the key provider's runs use enables it (see sandbox.Dispatcher.ModelKey): on
+// the key's default in place of a model or effort it doesn't enable, with requested saying what
+// the step asked for then. The user's own key enables every model.
+func (r *SubstrateRunner) onKey(ctx context.Context, provider string, model api.Model) (_ api.Model, requested string, err error) {
+	key, ok, err := r.Dispatcher.ModelKey(ctx, r.Scope.OrgID, r.Scope.UserID, provider)
+	if err != nil {
+		return model, "", fmt.Errorf("load the %s key the run uses, which says the models it may call: %w", modelkeys.ProviderLabel(provider), err)
+	}
+	if !ok {
+		return model, "", nil
+	}
+	asked, effort := model.Name, string(model.Effort)
+	if slug, ok := strings.CutPrefix(asked, modelkeys.OpenRouterModelPrefix); ok {
+		asked = slug
+	} else if resolved, err := api.ResolveModel(model); err == nil {
+		asked = resolved.Name
+	}
+	name, runEffort := key.RunsOn(asked, effort)
+	if name != asked {
+		requested = asked
+		model.Name, model.ID = name, ""
+		if provider == "openrouter" {
+			model.Name = modelkeys.OpenRouterModelPrefix + name
+		}
+	}
+	if runEffort != effort && effort != "" {
+		requested = asked
+	}
+	if requested != "" && effort != "" {
+		requested += " at " + effort + " effort"
+	}
+	model.Effort = api.Effort(runEffort)
+	return model, requested, nil
 }
 
 // stepModels are the models a step asks for: its model as its spec names it, an alias such as
