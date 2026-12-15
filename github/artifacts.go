@@ -120,6 +120,29 @@ func FindGavelArtifacts(comments []model.PRComment) []GavelArtifact {
 	return out
 }
 
+// DownloadArtifact downloads a GitHub Actions artifact ZIP and extracts
+// gavel-results.json from it. The opts.Repo field must be set to the
+// owner/repo that owns the artifact. An artifact never changes once uploaded,
+// so a cached zip is served without asking GitHub again.
+func DownloadArtifact(opts Options, artifactID int64) ([]byte, error) {
+	token, err := opts.token()
+	if err != nil {
+		return nil, fmt.Errorf("cannot download artifact: %w", err)
+	}
+	repo, err := opts.resolveRepo()
+	if err != nil {
+		return nil, fmt.Errorf("cannot resolve repo for artifact: %w", err)
+	}
+
+	path := fmt.Sprintf("/repos/%s/actions/artifacts/%d/zip", repo, artifactID)
+	result, err := cachedGet(opts.context(), opts.cacheStore(), token, path, cachedGetOptions{Immutable: true})
+	if err != nil {
+		return nil, fmt.Errorf("download artifact %d: %w", artifactID, err)
+	}
+
+	return extractJSONFromZip(result.Body)
+}
+
 // VerifyRun checks the artifact's provider identity independently of the link in a comment.
 func (a GavelArtifact) VerifyRun(opts Options, head string) error {
 	token, err := opts.token()
@@ -149,29 +172,6 @@ func (a GavelArtifact) VerifyRun(opts Options, head string) error {
 		return fmt.Errorf("artifact %d belongs to run %d at %s, expected run %d at %s for artifact %d", artifact.ID, artifact.Run.ID, artifact.Run.Head, a.RunID, head, a.ArtifactID)
 	}
 	return nil
-}
-
-// DownloadArtifact downloads a GitHub Actions artifact ZIP and extracts
-// gavel-results.json from it. The opts.Repo field must be set to the
-// owner/repo that owns the artifact. An artifact never changes once uploaded,
-// so a cached zip is served without asking GitHub again.
-func DownloadArtifact(opts Options, artifactID int64) ([]byte, error) {
-	token, err := opts.token()
-	if err != nil {
-		return nil, fmt.Errorf("cannot download artifact: %w", err)
-	}
-	repo, err := opts.resolveRepo()
-	if err != nil {
-		return nil, fmt.Errorf("cannot resolve repo for artifact: %w", err)
-	}
-
-	path := fmt.Sprintf("/repos/%s/actions/artifacts/%d/zip", repo, artifactID)
-	result, err := cachedGet(opts.context(), opts.cacheStore(), token, path, cachedGetOptions{Immutable: true})
-	if err != nil {
-		return nil, fmt.Errorf("download artifact %d: %w", artifactID, err)
-	}
-
-	return extractJSONFromZip(result.Body)
 }
 
 func extractJSONFromZip(data []byte) ([]byte, error) {

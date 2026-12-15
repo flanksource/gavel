@@ -4,20 +4,41 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/flanksource/commons-db/git"
 	"github.com/flanksource/gavel/github"
 	prlifecycle "github.com/flanksource/gavel/pr/lifecycle"
 	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/prwatch"
 )
 
-func (s *Server) prLifecycleFailures(host prlifecycle.Host, snapshot prlifecycle.Snapshot) ([]prlifecycle.Failure, error) {
-	comments := make([]model.PRComment, 0, len(snapshot.Activity))
-	for _, activity := range snapshot.Activity {
-		comments = append(comments, model.PRComment{Body: activity.Body})
+func lifecycleArtifacts(number int, activities []git.PullRequestActivity) ([]github.GavelArtifact, error) {
+	// The GitHub provider labels both issue and review comments as PullRequestComment.
+	prefix := fmt.Sprintf("/issues/%d/comments:", number)
+	comments := make([]model.PRComment, 0, len(activities))
+	for _, activity := range activities {
+		rawID, issueComment := strings.CutPrefix(activity.ID, prefix)
+		if activity.Kind != git.PullRequestComment || !issueComment {
+			continue
+		}
+		id, err := strconv.ParseInt(rawID, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("PR comment ID %q: %w", activity.ID, err)
+		}
+		comments = append(comments, model.PRComment{
+			ID: id, Author: activity.Author, Body: activity.Body, URL: activity.URL, CreatedAt: activity.CreatedAt,
+		})
 	}
-	artifacts := github.FindGavelArtifacts(comments)
+	return github.FindGavelArtifacts(comments), nil
+}
+
+func (s *Server) prLifecycleFailures(host prlifecycle.Host, snapshot prlifecycle.Snapshot) ([]prlifecycle.Failure, error) {
+	artifacts, err := lifecycleArtifacts(host.Number, snapshot.Activity)
+	if err != nil {
+		return nil, err
+	}
 	options := s.ghOpts
 	options.Repo = host.Repo.FullName()
 	result := []prlifecycle.Failure{}
