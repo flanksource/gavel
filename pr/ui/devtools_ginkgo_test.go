@@ -23,7 +23,9 @@ var _ = Describe("dashboard debug console", func() {
 		listings, err := OpenListings(ctx, store)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(listings.Close)
-		base := newDashboardTestServer(&Server{listings: listings}).URL
+		server := &Server{}
+		server.SetListings(ctx, listings)
+		base := newDashboardTestServer(server).URL
 		Expect(resource.Put(ctx, resource.Request{Name: "example", Scope: tenant.LocalOrgID.String() + ":identity:", ID: "private", TTL: time.Minute}, "private data")).To(Succeed())
 		resp := doRequest(newRequest(http.MethodGet, base+"/api/v1/devtools/cache", nil, nil))
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
