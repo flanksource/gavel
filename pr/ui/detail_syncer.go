@@ -134,13 +134,19 @@ func (ds *DetailSyncer) reconcile(ctx context.Context, prs github.PRSearchResult
 		id := prKey(item)
 		discovered[id] = item
 		row, found := previous[id]
+		prior, seen := ds.discovered[id]
+		if prHeadAdvanced(prior, item) {
+			if err := ds.touchPushedPR(ctx, item); err != nil {
+				return err
+			}
+			row, found = listing.PeekL0(listcache.Key(org, id))
+		}
 		if !found {
 			if !item.CreatedAt.Before(createdSince) {
 				added = append(added, PRDetailRow{Org: org, PRListItem: item, ResidentFrom: item.CreatedAt})
 			}
 			continue
 		}
-		prior, seen := ds.discovered[id]
 		if !discoveryChanged(row, item, prior, seen) {
 			continue
 		}
@@ -179,6 +185,31 @@ func (ds *DetailSyncer) reconcile(ctx context.Context, prs github.PRSearchResult
 		}
 	}
 	ds.discovered = discovered
+	return nil
+}
+
+func prHeadAdvanced(previous, next github.PRListItem) bool {
+	return previous.HeadSHA != "" && next.HeadSHA != "" && previous.HeadSHA != next.HeadSHA &&
+		strings.EqualFold(next.State, "open") && !next.UpdatedAt.Before(previous.UpdatedAt)
+}
+
+func (ds *DetailSyncer) touchPushedPR(ctx context.Context, item github.PRListItem) error {
+	s := ds.srv
+	key := listcache.Key(s.orgID(), prKey(item))
+	// Seed a cold PR before Touch so a push doesn't block reconciliation on a full GitHub read.
+	if _, err := s.listings.PRDetails.Create(ctx, PRDetailRow{
+		Org: s.orgID(), PRListItem: item, ResidentFrom: time.Now().UTC(), Refresh: true,
+	}); err != nil {
+		return fmt.Errorf("seed pushed PR %s: %w", key.ID, err)
+	}
+	if err := s.touchPRDetail(ctx, key); err != nil {
+		return fmt.Errorf("promote pushed PR %s: %w", key.ID, err)
+	}
+	if projects := s.listings.Projects; projects != nil {
+		if err := projects.TouchWhere(ctx, key.Scope, map[string][]string{"repos": {item.Repo}}); err != nil {
+			return fmt.Errorf("touch projects for %s: %w", item.Repo, err)
+		}
+	}
 	return nil
 }
 

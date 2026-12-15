@@ -574,7 +574,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/prs/closed", s.handleClosed)
 	mux.HandleFunc("/api/prs/pause", s.handlePause)
 	mux.HandleFunc("/api/prs/detail", s.handleDetail)
-	mux.HandleFunc("POST /api/prs/detail/touch", s.handlePRDetailTouch)
 	mux.HandleFunc("GET /api/prs/linked", s.handleLinkedPR)
 	mux.HandleFunc("GET /api/prs/todos", s.handlePRTodos)
 	mux.HandleFunc("GET /api/prs/search", s.handlePRSearch)

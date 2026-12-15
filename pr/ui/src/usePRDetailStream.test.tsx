@@ -98,7 +98,7 @@ describe('usePRDetailStream', () => {
     act(() => changes.emit('updated', { key: 'team/acme%2Fgavel%237' }));
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(3));
     expect(FakeEventSource.instances[2].url).toBe(initial.url);
-    expect(fetch).toHaveBeenCalledWith('/api/prs/detail/touch', expect.objectContaining({ method: 'POST' }));
+    expect(fetch).not.toHaveBeenCalled();
     view.unmount();
     expect(changes.close).toHaveBeenCalled();
   });

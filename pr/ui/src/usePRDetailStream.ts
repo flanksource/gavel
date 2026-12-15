@@ -4,7 +4,7 @@ import { useCacheChanges, useEventSourceFactory, type EventSourceLike } from '@f
 import { openEventStream } from './eventHub';
 import { CACHE_BASE, changeRecordID } from './cacheListings';
 import { jobLogsKey } from './components/oneShotQueries';
-import { mutationJSON, queryKeys } from './query';
+import { queryKeys } from './query';
 import type { GavelResultsSummary, PRDetail, PRInfo, PRItem, PRComment, WorkflowRun } from './types';
 
 export interface PRDetailStreamState {
@@ -12,8 +12,6 @@ export interface PRDetailStreamState {
   loading: boolean;
   refresh: () => void;
 }
-
-const detailRenewalMs = 10_000;
 
 export function usePRDetailStream(pr: PRItem | null, active = true): PRDetailStreamState {
   const queryClient = useQueryClient();
@@ -40,7 +38,6 @@ export function usePRDetailStream(pr: PRItem | null, active = true): PRDetailStr
     staleTime: Infinity,
   });
 
-  usePRDetailRenewal(active ? pr : null);
   useCacheChanges({
     url: `${CACHE_BASE}/pr-details/changes`,
     cursor: active && snapshot?.key === streamKey ? snapshot.cursor : null,
@@ -173,28 +170,6 @@ export function usePRDetailStream(pr: PRItem | null, active = true): PRDetailStr
     refresh,
   };
 }
-
-function usePRDetailRenewal(pr: PRItem | null) {
-  const repo = pr?.repo;
-  const number = pr?.number;
-  useEffect(() => {
-    if (!repo || !number) return;
-    const controller = new AbortController();
-    let pending = false;
-    const renew = () => {
-      if (pending) return;
-      pending = true;
-      void mutationJSON({ url: '/api/prs/detail/touch', method: 'POST', body: { repo, number },
-        signal: controller.signal, context: 'Renew pull request detail' }).catch(error => {
-        if (!controller.signal.aborted) console.error(error);
-      }).finally(() => { pending = false; });
-    };
-    renew();
-    const timer = setInterval(renew, detailRenewalMs);
-    return () => { clearInterval(timer); controller.abort(); };
-  }, [repo, number]);
-}
-
 
 function frame(data: string): Record<string, unknown> {
   const payload: unknown = JSON.parse(data);
