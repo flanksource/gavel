@@ -76,25 +76,22 @@ export function PromptsView({ projects, scopeProject, selectedId, onNavigate }: 
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-4 py-2">
-        <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Scope</span>
+      <div className="flex shrink-0 items-center gap-3 overflow-x-auto border-b border-border px-3 py-2">
+        <Tabs
+          tabs={LIBRARY_TABS}
+          value={lifecycleRoute ? 'lifecycles' : presetRoute ? 'presets' : 'prompts'}
+          onChange={next => onNavigate(next === 'prompts' ? '' : next, scopeProject)}
+          className="shrink-0"
+        />
+        <span className="ml-auto hidden text-xs font-medium uppercase tracking-wide text-muted-foreground md:inline">Scope</span>
         <Combobox
           value={scopeProject || GLOBAL_SCOPE}
           onChange={value => onNavigate(lifecycleRoute ? selectedId : presetRoute ? 'presets' : '', value === GLOBAL_SCOPE ? '' : value)}
           options={scopeOptions}
-          className="w-72 max-w-full"
+          className="min-w-28 max-w-72 flex-1"
           placeholder="Choose a scope"
         />
-        <span className="hidden text-xs text-muted-foreground sm:inline">
-          Prompts and runtime presets resolve for the selected workspace.
-        </span>
       </div>
-      <Tabs
-        tabs={LIBRARY_TABS}
-        value={lifecycleRoute ? 'lifecycles' : presetRoute ? 'presets' : 'prompts'}
-        onChange={next => onNavigate(next === 'prompts' ? '' : next, scopeProject)}
-        className="shrink-0 px-4"
-      />
       {selectedPromptId && !selected && !catalog.isLoading && (
         <div role="alert" className="shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
           No prompt {selectedPromptId} in this scope.

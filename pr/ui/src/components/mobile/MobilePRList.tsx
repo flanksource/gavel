@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Spinner } from '../../icons/Spinner';
 import { PRList } from '../PRList';
 
 type Props = ComponentProps<typeof PRList> & {
+  children?: ReactNode;
   onRefresh: () => void;
   refreshing: boolean;
 };
@@ -10,7 +11,7 @@ type Props = ComponentProps<typeof PRList> & {
 const REFRESH_DISTANCE = 96;
 const DIRECTION_SLOP = 8;
 
-export function MobilePRList({ onRefresh, refreshing, ...props }: Props) {
+export function MobilePRList({ onRefresh, refreshing, children, ...props }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [distance, setDistance] = useState(0);
 
@@ -21,11 +22,11 @@ export function MobilePRList({ onRefresh, refreshing, ...props }: Props) {
   }, [onRefresh, refreshing]);
 
   return (
-    <div ref={ref} role="region" aria-label="Pull requests" aria-busy={refreshing} className="h-full overflow-y-auto overscroll-y-contain">
+    <div ref={ref} role="region" aria-label="Pull requests" aria-busy={refreshing} className="h-full min-h-0 overflow-y-auto overscroll-y-contain">
       <div role="status" className="flex items-center justify-center gap-2 overflow-hidden text-xs text-muted-foreground" style={{ height: refreshing ? 48 : Math.min(distance / 2, 64) }}>
         {refreshing ? <><Spinner />Requesting refresh…</> : distance > 0 ? (distance >= REFRESH_DISTANCE ? 'Release to refresh' : 'Pull down to refresh') : null}
       </div>
-      <PRList {...props} mobile />
+      {children ?? <PRList {...props} mobile />}
     </div>
   );
 }

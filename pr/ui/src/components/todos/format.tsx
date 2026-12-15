@@ -667,8 +667,8 @@ function TodoRowImpl({ todo, active, onSelect, density = 'comfortable', selectab
           {inbox && <span className="shrink-0 text-xs text-muted-foreground [&_svg]:hidden">{ages}</span>}
         </div>
         {!compact && (
-          <div className="mt-1 flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1 overflow-hidden text-xs text-muted-foreground">
-            {inbox && <span className="ml-7 first-letter:uppercase">{statusLabel(todo.status)}</span>}
+          <div className="mt-1 flex min-w-0 max-w-full items-center gap-2 overflow-hidden whitespace-nowrap pl-7 text-xs text-muted-foreground">
+            {inbox && <span className="first-letter:uppercase">{statusLabel(todo.status)}</span>}
             {workspace && (
               <span className="inline-flex min-w-0 max-w-[10rem] items-center gap-1" title={workspace}>
                 <UiFolder className="text-[11px]" />

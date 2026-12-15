@@ -103,7 +103,7 @@ export function TodoReviewButton({ review }: { review: ReviewMode }) {
       className="inline-flex h-8 items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 text-xs font-medium text-amber-700 hover:bg-amber-500/20"
     >
       <UiEye className="text-xs" />
-      Review · {review.count}
+      <span className="max-md:sr-only">Review · </span>{review.count}
     </Button>
   );
 }

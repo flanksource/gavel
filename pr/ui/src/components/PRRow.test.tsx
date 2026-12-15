@@ -108,9 +108,9 @@ describe('PRRow mobile status', () => {
 });
 
 describe('PRRow title', () => {
-  it('renders the PR name at normal weight', () => {
+  it('exposes the full PR name when the row truncates it', () => {
     render(<PRRow pr={pr} selected={false} onClick={() => {}} />);
 
-    expect(screen.getByText(pr.title).className.split(' ')).toEqual(expect.arrayContaining(['font-normal']));
+    expect(screen.getByText(pr.title).getAttribute('title')).toBe(pr.title);
   });
 });

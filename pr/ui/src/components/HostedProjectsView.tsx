@@ -45,12 +45,16 @@ export function HostedProjectsSidebar({ projects, selectedName, onSelect, noRepo
         <button
           key={project.name}
           type="button"
+          aria-label={project.name}
           aria-current={project.name === selectedName}
           onClick={() => onSelect(project.name)}
           className={`inbox-row flex items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-muted ${project.name === selectedName ? 'bg-primary/10 font-medium' : ''}`}
         >
-          <UiFolder className="hidden shrink-0 text-base" />
-          <span className="truncate" title={project.name}>{project.name}</span>
+          <UiFolder className="size-5 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 space-y-1" title={project.name}>
+            <span className="block truncate font-medium">{project.name.split('/').at(-1)}</span>
+            <span className="block truncate text-xs font-normal text-muted-foreground">{project.name.includes('/') ? project.name.slice(0, project.name.lastIndexOf('/')) : project.owner || 'Project'}</span>
+          </span>
         </button>
       ))}
     </nav>

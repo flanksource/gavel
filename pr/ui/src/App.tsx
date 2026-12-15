@@ -157,6 +157,8 @@ export function App() {
   // A hosted organization whose payment is past due can't start anything, which every page says.
   const pastDuePlan = usePastDuePlan(!hostControls);
   const withPastDue = (toolbar: ReactNode) => (pastDuePlan ? <><PastDueBanner plan={pastDuePlan} />{toolbar}</> : toolbar);
+  // The toolbar keeps to one row, except to give the past-due notice a row of its own.
+  const toolbarWrap = pastDuePlan ? 'flex-wrap' : 'flex-nowrap';
   const [activeTab, setActiveTab] = useState<Tab>(() => tabFor(authMode, initialRoute.tab));
   const [menubarTab, setMenubarTab] = useState<MobileTab>('prs');
   const [menubarSessionId, setMenubarSessionId] = useState('');
@@ -772,11 +774,9 @@ export function App() {
       gitScan={gitScan}
     />
   );
-  // Only the local dashboard needs an overflow row for host controls.
   const shellActions = (overflow: boolean) => (
     <>
-      {overflow && activeTab === 'todos' && <TodoReviewButton review={review} />}
-      {inbox && activeTab === 'todos' && review.count > 0 && !review.active && (
+      {activeTab === 'todos' && review.count > 0 && !review.active && (
         <div className="mr-auto"><TodoReviewButton review={review} /></div>
       )}
       {inbox && activeTab === 'settings' && <div className="mr-auto"><WorkspaceSwitcher /></div>}
@@ -841,17 +841,14 @@ export function App() {
       copyError={copyError}
     />
   );
-  const prFilterBar = prListChrome
-    ? <FilterBar compact={inbox} filters={filters} onChange={handleFiltersChange} counts={counts} repos={reposList} authors={authors} leading={prCount} />
-    : undefined;
+  const prFilters = { filters, onChange: handleFiltersChange, counts, repos: reposList, authors, leading: prCount };
+  const prFilterBar = hostControls && prListChrome ? <FilterBar {...prFilters} /> : undefined;
   const mobileToolbar = hostControls && mobileMoreOpen ? (
-    <>
+    <div className="absolute inset-x-0 top-full z-40 flex flex-wrap items-center gap-2 border-b border-border bg-card p-2 shadow-md">
       {shellActions(true)}
       {activeTab === 'prs' && exportButton}
-      {prFilterBar && <div className="basis-full">{prFilterBar}</div>}
-    </>
-  ) : prFilterBar ?? (!hostControls && activeTab === 'todos' && review.count > 0 && !review.active
-    ? <TodoReviewButton review={review} /> : undefined);
+    </div>
+  ) : prFilterBar;
 
   return (
     <GitScanContext.Provider value={setGitScan}>
@@ -894,7 +891,7 @@ export function App() {
               mobileSidebarLabel: 'Gavel navigation',
               mobileActions: (
                 <MobileShellActions
-                  trailing={hostControls ? chatButton : statusIndicator}
+                  trailing={hostControls ? chatButton : activeTab === 'todos' && review.count > 0 && !review.active ? <TodoReviewButton review={review} /> : statusIndicator}
                   newTodoDisabled={todoWorkspaces.length === 0}
                   onNewTodo={newTodo}
                   moreOpen={mobileMoreOpen}
@@ -903,7 +900,7 @@ export function App() {
                 />
               ),
               toolbar: withPastDue(mobileToolbar),
-              toolbarClassName: '[@media(pointer:coarse)]:[&_button]:min-h-11 [@media(pointer:coarse)]:[&_button]:min-w-11',
+              toolbarClassName: `relative ${toolbarWrap} [@media(pointer:coarse)]:[&_button]:min-h-11 [@media(pointer:coarse)]:[&_button]:min-w-11`,
             }
           : inbox ? {
               className: 'inbox',
@@ -925,17 +922,18 @@ export function App() {
             } : {
               nav: <TabBar active={activeTab} onChange={changeTab} />,
               search: <SearchTrigger onOpen={() => setPaletteOpen(true)} />,
-              headerClassName: 'gap-2 py-2 [&_[data-slot=app-shell-search]]:min-w-32',
-              toolbar: withPastDue(activeTab === 'todos' && review.count > 0 ? <TodoReviewButton review={review} /> : prFilterBar),
+              headerClassName: 'flex-nowrap gap-2 py-2 [&_[data-slot=app-shell-search]]:min-w-24',
+              toolbarClassName: toolbarWrap,
+              toolbar: withPastDue(prFilterBar),
             })}
         actions={isMobile ? undefined : shellActions(false)}
         bodySidebar={
           settingsPage ? undefined : activeTab === 'prs' ? (
-            isMobile && !selected
+            isMobile && !selected && hostControls
               ? <MobilePRList {...prListProps} onRefresh={refreshPRs} refreshing={refreshingPRs} />
-              : inbox ? (
+              : !hostControls && prListChrome ? (
                 <div className="flex h-full flex-col">
-                  <PRInbox {...prListProps} filterBar={prFilterBar} />
+                  <PRInbox {...prListProps} filterBar={prFilters} refresh={isMobile ? { onRefresh: refreshPRs, refreshing: refreshingPRs } : undefined} />
                   {noRepositories && !filtered.length && <div className="text-center"><ConnectGitHubButton /></div>}
                 </div>
               ) : <PRList {...prListProps} />
@@ -1115,7 +1113,7 @@ function TabBar({ active, onChange, rail }: { active: Tab; onChange: (t: Tab) =>
           <Button
             variant="ghost"
             key={t.id}
-            title={rail ? t.label : undefined}
+            title={t.label}
             aria-label={t.label}
             aria-current={active === t.id ? 'page' : undefined}
             onClick={() => onChange(t.id)}
@@ -1125,8 +1123,8 @@ function TabBar({ active, onChange, rail }: { active: Tab; onChange: (t: Tab) =>
                 : 'text-muted-foreground hover:bg-muted'
             }`}
           >
-            <Icon className={rail ? 'text-xl' : 'max-[1400px]:hidden'} />
-            {!rail && t.label}
+            <Icon className={rail ? 'text-xl' : 'size-4'} />
+            {!rail && <span className="max-[1400px]:sr-only">{t.label}</span>}
           </Button>
         );
       })}

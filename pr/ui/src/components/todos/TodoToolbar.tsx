@@ -75,10 +75,9 @@ export function TodoToolbar({ todos, sidebarWidth, selecting = false, onSelectin
 
   return (
     <FilterBar
-      className={compact
-        ? 'min-w-0 shrink-0 gap-1 border-b border-border bg-card px-1 md:flex-wrap'
-        : 'min-w-0 shrink-0 flex-nowrap border-b border-border bg-card px-2'}
-      variant={compact ? 'menu' : 'inline'}
+      key={bar.map(filter => filter.key).join(':')}
+      className="min-w-0 shrink-0 flex-nowrap border-b border-border bg-card px-2"
+      overflowMode="responsive"
       filters={bar}
       leading={inbox || mobile ? <h1 className="mr-auto">Todos</h1> : compact ? undefined : (
         <>

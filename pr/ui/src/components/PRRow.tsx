@@ -168,25 +168,24 @@ export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, 
   const StatusIcon = status.icon;
   const showAuthor = !!pr.author && pr.author.toLowerCase() !== viewer?.toLowerCase();
 
-  if (mobile) inbox = { compact: false, showStatus: true };
+  if (mobile && !inbox) inbox = { compact: false, showStatus: true };
   if (inbox) return (
-    <button type="button" className="inbox-row flex w-full items-start gap-3 text-left" aria-current={selected} onClick={onClick} title={`${pr.repo} #${pr.number} · ${status.title}`}>
-      {inbox.showStatus && <StatusIcon className={`mt-0.5 shrink-0 text-base ${status.color}`} title={status.title} aria-label={status.title} />}
+    <button type="button" className="inbox-row flex w-full items-center gap-2 text-left" aria-current={selected} onClick={onClick} title={`${pr.repo} #${pr.number} · ${status.title}`}>
+      {inbox.showStatus && <StatusIcon className={`size-5 shrink-0 ${status.color}`} title={status.title} aria-label={status.title} />}
       {inbox.compact && <span className="text-xs leading-5 tabular-nums text-muted-foreground">#{pr.number}</span>}
       <span className={`min-w-0 flex-1 ${inbox.compact ? 'flex items-center gap-3' : ''}`}>
-        <span className={inbox.compact ? 'truncate text-[13px] font-medium leading-5' : 'line-clamp-2 break-words text-sm font-medium'} title={pr.title}>{pr.title}</span>
-        {mobile && <span className="mt-1 block truncate text-[13px] text-muted-foreground">
-          #{pr.number} · <RowAge iso={pr.updatedAt} />{pr.isDraft && ' · Draft'}{showAuthor && !pr.repo.startsWith(`${pr.author}/`) && ` · ${pr.author}`}
+        <span className={inbox.compact ? 'truncate text-[13px] font-medium leading-5' : 'block truncate text-sm font-medium'} title={pr.title}>{pr.title}</span>
+        {!inbox.compact && !inbox.repo && <span className="mt-1 block truncate text-xs text-muted-foreground">
+          #{pr.number}{mobile && <> · <RowAge iso={pr.updatedAt} /></>}{pr.isDraft && ' · Draft'}{showAuthor && !pr.repo.startsWith(`${pr.author}/`) && ` · ${pr.author}`}
         </span>}
-        {inbox.repo && <span className={`flex min-w-0 gap-1.5 text-muted-foreground ${inbox.compact ? 'ml-auto max-w-[40%] shrink-0 text-xs' : 'mt-0.5 text-[13px]'}`} title={pr.repo}>
-          <span className="truncate">{inbox.repo}</span>{!inbox.compact && <span>#{pr.number}</span>}
+        {inbox.repo && <span className={`flex min-w-0 gap-1.5 text-xs text-muted-foreground ${inbox.compact ? 'ml-auto max-w-[40%] shrink-0' : 'mt-1'}`} title={pr.repo}>
+          <span className="truncate">{inbox.repo}</span>{!inbox.compact && <span>#{pr.number}{mobile && <> · <RowAge iso={pr.updatedAt} /></>}</span>}
         </span>}
       </span>
       <span className="flex items-center gap-2 text-xs leading-5 tabular-nums text-muted-foreground empty:hidden">
-        {!mobile && !inbox.compact && !inbox.repo && `#${pr.number}`}
         {hasConflict && <UiGitMerge className="text-red-500" title="Merge conflicts" />}
         {unread && <span className="size-1.5 rounded-full bg-primary" aria-label="unread" />}
-        {!mobile && <RowAge iso={pr.updatedAt} />}
+        {(!mobile || inbox.compact) && <RowAge iso={pr.updatedAt} />}
       </span>
     </button>
   );
@@ -195,16 +194,17 @@ export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, 
     <ListMenuItem
       active={selected}
       accentClassName={borderColor(pr, gavelResults)}
-      className="px-3 py-2"
+      className="relative py-2 pl-10 pr-2"
       onClick={onClick}
     >
       <div className="flex items-center gap-2">
         <span
-          className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${unread ? 'bg-primary' : 'bg-transparent'}`}
+          className={`absolute left-1 top-1/2 size-1.5 -translate-y-1/2 rounded-full ${unread ? 'bg-primary' : 'bg-transparent'}`}
           title={unread ? 'Unread — updated since last view' : ''}
           aria-label={unread ? 'unread' : ''}
         />
-        <StatusIcon className={`text-sm ${status.color} shrink-0`} title={status.title} />
+        <StatusIcon className={`absolute left-3 top-1/2 size-5 -translate-y-1/2 ${status.color}`} title={status.title} />
+        <span className="text-sm truncate min-w-0 flex-1 font-medium text-foreground" title={pr.title}>{pr.title}</span>
         <a
           href={pr.url}
           target="_blank"
@@ -215,7 +215,6 @@ export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, 
         >
           #{pr.number}
         </a>
-        <span className="text-sm truncate min-w-0 flex-1 font-normal text-foreground">{pr.title}</span>
         <LinkedTodoStatus todos={linkedTodos} error={linkedTodosError} />
         {hasConflict && (
           <span className="text-xs text-red-500" title="Merge conflicts">
@@ -232,7 +231,7 @@ export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, 
         )}
       </div>
 
-      <div className="flex items-center gap-2 mt-1 text-xs text-muted-foreground">
+      <div className="mt-1 flex items-center gap-2 whitespace-nowrap text-xs text-muted-foreground">
         <span className="flex min-w-0 items-center gap-1 overflow-hidden">
           <span className="inline-flex min-w-0 items-center gap-0.5 underline decoration-dotted underline-offset-2" title={pr.source}>
             <UiGitBranch className="text-muted-foreground/70 shrink-0" />

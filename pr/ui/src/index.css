@@ -18,6 +18,11 @@ body,
   height: 100%;
 }
 
+[data-slot=app-shell-header] > div:first-child { @apply flex-nowrap; }
+/* Leave the filter list measurable when every facet has folded into Filters. */
+[data-slot=filter-bar]:not(:has(input[type=search])) [data-filter-bar-list] { @apply flex-1 justify-end; }
+[data-slot=filter-bar]:has(input[type=search]) [data-filter-bar-list] { @apply md:flex-1; }
+
 .inbox {
   position: relative;
   font-family: -apple-system, BlinkMacSystemFont, 'Open Sans', 'Segoe UI', sans-serif;
@@ -94,16 +99,14 @@ body,
     [data-slot=filter-bar] { @apply border-0 bg-transparent; }
     [data-slot=list-menu-scroll] { @apply px-0; }
     [data-slot=filter-bar]:has(h1) {
-      @apply pl-5 pr-3 py-3.5;
+      @apply px-3 py-2;
       > div:has(h1) { @apply mr-auto; }
       > .ml-auto { @apply ml-0; }
     }
-    [data-slot=list-menu-scroll] .sticky { @apply mt-0 rounded-none border-0 bg-muted px-4 py-2 md:px-5; }
+    [data-slot=list-menu-scroll] .sticky { @apply mt-0 rounded-none border-0 bg-muted px-3 py-2; }
     [data-slot=list-menu-items] .todo-list-row {
-      @apply rounded-none border-0 px-2;
+      @apply rounded-none border-0 px-0;
       > button { @apply py-2; }
-      > button:has(> div + div) { @apply py-3; }
-      > button > div + div { @apply mt-0.5 text-[13px]; }
     }
   }
   :is([data-slot=app-shell-body-sidebar], .run-queue) h1 {
@@ -111,39 +114,30 @@ body,
   }
   nav[aria-label="Projects"] {
     @apply gap-0 p-0;
-    h1 { @apply min-h-16 items-center px-4 md:px-5; }
-    .inbox-row { @apply gap-3; }
-    .inbox-row > svg { @apply text-muted-foreground; }
+    h1 { @apply min-h-14 items-center px-3; }
   }
   [aria-label="Comment inbox"] {
-    > header { @apply pt-5 pb-2; }
-    .no-threads { @apply h-auto items-start px-4 text-muted-foreground md:px-5; }
+    .no-threads { @apply h-auto items-start px-3 text-muted-foreground; }
     .no-threads > svg { display: none; }
-    [data-slot=filter-bar], header { @apply px-4 md:px-5; }
-    ol button[aria-description] > span:first-child { @apply gap-4 pl-1; }
-    ol time { @apply self-start leading-5; }
   }
   [aria-label="Comment thread"] { @apply mx-auto max-w-[54rem] px-4 md:px-8; }
   [aria-label="Comment thread"] > header { @apply px-0 pt-4 pb-5 md:pt-8; }
   [aria-label="Comment thread"] h1 { @apply font-sans text-xl font-semibold tracking-tight; }
-  .run-filters { @apply flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-2 px-4 md:px-5; }
+  .run-filters { @apply flex min-h-14 shrink-0 items-center justify-between gap-2 px-3; }
+  .run-filters h1 { @apply max-[360px]:sr-only; }
   .run-filters [role=radio] {
     @apply px-2.5 text-[13px];
     &[aria-checked=true] { @apply border-border/50 bg-card text-foreground shadow-sm; }
   }
-  .run-queue [role=option] { @apply grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-2 gap-y-0.5; }
-  .run-queue [role=option] > :first-child { @apply justify-self-center; }
   .inbox-row, .run-queue [role=option], [aria-label="Comment inbox"] ol button[aria-description] {
-    @apply rounded-none border-0 px-4 py-3 text-sm md:px-5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary;
+    @apply rounded-none border-0 py-2 pl-3 pr-2 text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary;
     &[aria-current=true], &[aria-selected=true] { @apply bg-primary/10 text-foreground; }
   }
   .inbox-row:not(:last-child), .run-queue [role=option]:not(:last-child),
   [aria-label="Comment inbox"] li:not(:last-child) > button, .todo-list-row > button {
     @apply relative;
-    &::after { @apply pointer-events-none absolute bottom-0 left-12 right-5 h-px bg-border/60 content-['']; }
+    &::after { @apply pointer-events-none absolute bottom-0 left-10 right-3 h-px bg-border/60 content-['']; }
   }
-  .todo-list-row > button::after { @apply left-10 right-3; }
-  .inbox-row > svg { display: block; }
   .pr-inbox {
     .pr-group { @apply border-t border-border/70 py-1; }
     &[data-grouped=true] .inbox-row { @apply pl-10 after:left-[4.25rem]; }
@@ -170,7 +164,6 @@ body,
     button[aria-expanded]:has(> .truncate:not(.flex-1)) { @apply h-10 w-full justify-start border-0 shadow-none; }
     .repo-options { @apply left-0 w-full translate-x-0; max-height: calc(100dvh - 9rem); }
   }
-  .run-queue [role=option] { @apply grid-cols-[1rem_minmax(0,1fr)_auto]; }
   .org-settings {
     .cl-profilePageContent { padding: 0; }
     .cl-card { @apply rounded-none border-0 shadow-none; }
@@ -200,7 +193,7 @@ body,
   [data-slot=app-shell-toolbar] { @apply border-0 bg-card px-0 py-0; }
   [data-slot=app-shell-body-sidebar], [data-slot=app-shell-toolbar] {
     [data-slot=filter-bar]:has(h1) {
-      @apply w-full gap-0 border-0 bg-card py-1 pl-4 pr-2;
+      @apply w-full gap-0 border-0 bg-card py-1 pl-3 pr-2;
       > div:has(h1) { @apply mr-auto; }
       > .ml-auto { @apply ml-0; }
       h1 { @apply text-xl font-semibold tracking-tight; }
@@ -212,12 +205,22 @@ body,
     > span:first-of-type { @apply sr-only; }
     > span + span { @apply absolute right-1 top-1 size-4 rounded-full bg-primary p-0 text-[10px] text-primary-foreground; }
   }
+  [data-slot=filter-bar]:has([aria-label^="Group by:"]) {
+    @apply flex-none;
+    > div:has(h1) { @apply min-w-0 flex-1 gap-0; }
+    h1 { @apply mr-auto min-w-0 truncate max-[360px]:text-base; }
+    [data-filter-bar-list]:empty { display: none; }
+  }
   [aria-label="Pull requests"] {
     .sticky {
-      @apply m-0 rounded-none border-0 px-4 py-2;
+      @apply m-0 rounded-none border-0 px-3 py-2;
       background: color-mix(in srgb, var(--muted) 45%, var(--card));
     }
-    .inbox-row { @apply bg-card py-3.5; }
+    .inbox-row { @apply bg-card py-2 pl-3 pr-2; }
+    .pr-inbox .pr-group { @apply sticky top-0 z-10 border-0 bg-muted p-0; }
+    .pr-inbox .pr-group button { @apply h-11 px-3 text-sm; }
+    .pr-inbox[data-grouped=true] .inbox-row { @apply pl-7 after:left-14; }
+    .pr-inbox[data-compact=true] .inbox-row { @apply min-h-11 gap-1.5; }
   }
   .pr-detail {
     padding: 1rem;

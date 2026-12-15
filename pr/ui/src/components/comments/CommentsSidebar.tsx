@@ -6,9 +6,9 @@ import {
   INBOX_KIND_OPTIONS, INBOX_PHASE_OPTIONS, INBOX_STATUS_OPTIONS,
   type InboxFilters, type InboxItem, type InboxOption, type InboxPromptTarget,
 } from '@flanksource/clicky-ui/comments/gavel';
-import { Button, FilterBar, SplitButton, type FilterBarFilter } from '@flanksource/clicky-ui/components';
+import { Button, DropdownMenu, FilterBar, type FilterBarFilter } from '@flanksource/clicky-ui/components';
 import { Badge } from '@flanksource/clicky-ui/data';
-import { UiChatDots, UiFile, UiGlobe, UiImage } from '@flanksource/clicky-ui/icons';
+import { UiChatDots, UiCheck, UiCopy, UiFile, UiGlobe, UiImage } from '@flanksource/clicky-ui/icons';
 import { cn } from '@flanksource/clicky-ui/utils';
 import type { Project } from '../../types';
 import { useCopyFeedback } from '../../useCopyFeedback';
@@ -33,9 +33,9 @@ function CommentRow({ item, selected, onSelect }: { item: InboxItem; selected: b
       <Button type="button" variant="ghost" aria-current={selected || undefined} aria-label={`View ${title}`}
         aria-description={[thread.unread && 'Unread', status?.label ?? thread.status, meta].filter(Boolean).join(' · ')} onClick={onSelect}
         className={cn('grid h-auto min-h-12 w-full min-w-0 items-center gap-2 rounded-none border-b border-border/50 px-3 py-2 text-left hover:bg-muted/50 focus-visible:ring-inset @max-[560px]:grid-cols-[minmax(0,1fr)_auto] @min-[560px]:grid-cols-[minmax(0,1fr)_6rem_3rem]', selected && 'bg-accent')}>
-        <span className="flex min-w-0 items-start gap-2">
-          <span className={cn('mt-1.5 size-2 shrink-0 rounded-full', thread.unread && 'bg-primary')} title={thread.unread ? 'Unread' : undefined} />
-          <span className="min-w-0 flex-1 space-y-0.5">
+        <span className="flex min-w-0 items-center gap-2">
+          <UiChatDots className={cn('size-5 shrink-0', thread.unread ? 'text-primary' : 'text-muted-foreground')} title={thread.unread ? 'Unread' : undefined} />
+          <span className="min-w-0 flex-1 space-y-1 font-normal">
             <span className="block truncate text-sm font-medium" title={title}>{title}</span>
             <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
               <span className="shrink-0 @min-[560px]:hidden">{statusBadge}</span>
@@ -66,10 +66,12 @@ function CopyComments({ items, listings, filters }: { items: InboxItem[]; listin
     }
   }
   return <>
-    <SplitButton label={copyState === 'copied' ? 'Copied' : 'Copy for LLM'} size="sm" variant="outline"
-      title="Copy agent instructions" onClick={() => void copy('LLM')}
-      items={(['Claude', 'Codex'] as const).map(target => ({ label: `Copy for ${target}`, onSelect: () => void copy(target) }))} />
-    {copyError && <p role="alert" className="basis-full text-xs text-destructive">{copyError}</p>}
+    <DropdownMenu align="right" menuLabel="Copy agent instructions" trigger={
+      <Button variant="ghost" size="icon" aria-label={copyState === 'copied' ? 'Copied' : 'Copy agent instructions'} title="Copy agent instructions">
+        {copyState === 'copied' ? <UiCheck /> : <UiCopy />}
+      </Button>
+    } items={(['LLM', 'Claude', 'Codex'] as const).map(target => ({ label: `Copy for ${target}`, onSelect: () => void copy(target) }))} />
+    {copyError && <p role="alert" className="absolute inset-x-0 top-full z-20 break-words bg-card p-2 text-xs text-destructive">{copyError}</p>}
   </>;
 }
 
@@ -119,13 +121,11 @@ export function CommentsSidebar({ query, projects, projectsLoaded, projectError,
   });
   return (
     <section aria-label="Comment inbox" className="@container flex h-full min-h-0 min-w-0 flex-col">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 pt-2">
-        <h1 className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm font-semibold">
-          Comments {listings.length > 0 && unresolved > 0 && <span className="text-[13px] font-normal text-muted-foreground">{unresolved} unresolved</span>}
-        </h1>
-        {groups.length > 0 && <CopyComments items={groups.flatMap(group => group.items)} listings={listings} filters={filters} />}
-      </header>
-      <FilterBar className="shrink-0 border-b border-border px-3"
+      <FilterBar className="relative shrink-0 flex-nowrap border-b border-border px-3"
+        leading={<h1 className="whitespace-nowrap text-sm font-semibold @max-[460px]:sr-only">
+          Comments {listings.length > 0 && unresolved > 0 && <span className="text-xs font-normal text-muted-foreground @max-[620px]:sr-only">{unresolved} unresolved</span>}
+        </h1>}
+        trailing={groups.length > 0 && <CopyComments items={groups.flatMap(group => group.items)} listings={listings} filters={filters} />}
         search={{ value: filters.q, onChange: q => set({ q }), placeholder: 'Comment text or path…', ariaLabel: 'Search comments' }}
         filters={[
           choice('project', 'Project', projects.map(({ name }) => ({ value: name, label: name }))),

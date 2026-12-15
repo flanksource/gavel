@@ -368,7 +368,7 @@ export function SessionList({ families, selectedId, onSelect }: SessionListProps
   return (
     <div className="@container flex h-full min-h-0 flex-col">
       <FilterBar
-        className="shrink-0 border-b border-border px-3"
+        className="shrink-0 flex-nowrap border-b border-border px-3"
         search={{
           value: filters.search,
           onChange: search => setFilters(current => ({ ...current, search })),

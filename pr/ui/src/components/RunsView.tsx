@@ -160,15 +160,15 @@ export function RunRow({ run, inProject, ...button }: ComponentPropsWithoutRef<'
     <button
       type="button"
       {...button}
-      className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1 py-3 text-left text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary aria-selected:bg-primary/10"
+      className="grid w-full grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 py-2 text-left text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary aria-selected:bg-primary/10 [&>:first-child]:row-span-2 [&>:first-child]:justify-self-center"
     >
       {dot ? <StatusDot status={dot} size="sm" /> : <span className="size-2 rounded-full bg-muted-foreground/40" />}
       <span className="truncate">
         <span className="font-medium">{kindLabels[run.kind] ?? run.kind}</span>
         <span className="text-muted-foreground">{inProject ? ` · ${branch(run.ref)} · ${runStatus(run)}` : ` ${run.repo ?? ''}`}</span>
       </span>
-      <span className={`text-[13px] tabular-nums ${run.lost ? 'text-amber-600' : 'text-muted-foreground'}`}><Elapsed run={run} /></span>
-      <span className="col-start-2 col-end-4 flex items-center gap-1 text-[13px] text-muted-foreground">
+      <span className={`text-xs tabular-nums ${run.lost ? 'text-amber-600' : 'text-muted-foreground'}`}><Elapsed run={run} /></span>
+      <span className="col-start-2 col-end-4 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
         {inProject ? run.user && <span className="truncate">{run.user} ·</span> : (
           <span className="truncate">
             <span className="font-mono">{branch(run.ref)}{run.sha ? `@${run.sha.slice(0, 7)}` : ''}</span>

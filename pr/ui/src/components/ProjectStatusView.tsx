@@ -381,7 +381,7 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
     className={mobile ? '[&_button]:min-h-11 [&_button]:min-w-11' : undefined}
     disabled={queueCommitMutation.isPending || (!mobile && stagedFiles.length === 0)}
     primaryDisabled={stagedFiles.length === 0}
-    label={<span className="flex items-center gap-1"><UiGitCommit />Commit staged ({stagedFiles.length})</span>}
+    label={<span className="flex items-center gap-1"><UiGitCommit /><span className="@max-[960px]/project:sr-only">Commit staged ({stagedFiles.length})</span></span>}
     title="Commit options"
     onClick={() => void run('commit')}
     items={[
@@ -401,21 +401,21 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
       {!reviewing && (!mobile || error || statusError || editorsError || focus.error || (showResults && status.resultsStale)) && <div className="shrink-0 border-b border-border px-3 py-2 md:px-4 md:py-3">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="@container/project flex items-center justify-between gap-3">
           {!mobile && <div className="min-w-0">
             <h2 className="truncate text-base font-semibold text-foreground">{project.name}</h2>
-            <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <span className="flex items-center gap-1"><UiGitBranch />{status.branch || '(detached)'}</span>
-              <span className="hidden truncate md:inline" title={status.workDir}>{status.workDir}</span>
-              <span>{status.files.length} change{status.files.length === 1 ? '' : 's'}</span>
+            <div className="mt-0.5 flex items-center gap-3 whitespace-nowrap text-xs text-muted-foreground">
+              <span className="truncate"><UiGitBranch className="mr-1 inline" />{status.branch || '(detached)'}</span>
+              <span className="hidden truncate @min-[1100px]/project:inline" title={status.workDir}>{status.workDir}</span>
+              <span className="shrink-0 @max-[520px]/project:sr-only">{status.files.length} change{status.files.length === 1 ? '' : 's'}</span>
             </div>
           </div>}
-          {!mobile && <div className="flex flex-wrap items-center gap-1.5">
+          {!mobile && <div className="flex shrink-0 items-center gap-1.5">
             <SplitButton
               variant="outline"
               size="sm"
               disabled={busy || !!worktree}
-              label={<span className="flex items-center gap-1"><UiWarningTriangle />{stagedFiles.length > 0 ? 'Lint staged' : 'Lint project'}</span>}
+              label={<span className="flex items-center gap-1"><UiWarningTriangle /><span className="@max-[960px]/project:sr-only">{stagedFiles.length > 0 ? 'Lint staged' : 'Lint project'}</span></span>}
               title={worktree ? RUNNER_MAIN_CHECKOUT_ONLY : 'Lint options'}
               onClick={() => void run('lint')}
               items={[{
@@ -427,7 +427,7 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
               variant="outline"
               size="sm"
               disabled={busy || !!worktree}
-              label={<span className="flex items-center gap-1"><UiBeaker />Test changed</span>}
+              label={<span className="flex items-center gap-1"><UiBeaker /><span className="@max-[960px]/project:sr-only">Test changed</span></span>}
               title={worktree ? RUNNER_MAIN_CHECKOUT_ONLY : 'Test options'}
               onClick={() => void run('test')}
               items={[{
@@ -441,7 +441,7 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
               size="sm"
               primaryDisabled={queueCommitMutation.isPending || commitTaskError !== ''}
               title="Pull request options"
-              label={<span className="flex items-center gap-1" title={stagedFiles.length > 0 ? 'Commit the staged files, push, and open a PR' : 'Push local commits and open or update the branch PR'}><UiGitPr />{stagedFiles.length > 0 ? `Commit & open PR (${stagedFiles.length})` : 'Open PR'}</span>}
+              label={<span className="flex items-center gap-1" title={stagedFiles.length > 0 ? 'Commit the staged files, push, and open a PR' : 'Push local commits and open or update the branch PR'}><UiGitPr /><span className="@max-[960px]/project:sr-only">{stagedFiles.length > 0 ? `Commit & open PR (${stagedFiles.length})` : 'Open PR'}</span></span>}
               onClick={() => void queueStaged('open-pr')}
               items={[
                 { label: <span className="flex items-center gap-2"><UiCog />Advanced…</span>, disabled: commitTaskError !== '', onSelect: () => setAdvancedAction('open-pr') },
@@ -449,7 +449,7 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
               ]}
             />
             <Button type="button" variant="outline" size="sm" onClick={() => setPrompting({ path: '', folder: true })} title="Run a prompt on this project">
-              <span className="flex items-center gap-1"><UiSparkles />Run prompt</span>
+              <span className="flex items-center gap-1"><UiSparkles /><span className="@max-[960px]/project:sr-only">Run prompt</span></span>
             </Button>
             <Button type="button" variant="ghost" size="icon" disabled={busy} onClick={refreshAfterCommit} aria-label="Refresh project status">
               <UiRefresh />
@@ -490,7 +490,7 @@ export function ProjectStatusView({ project, diffPath = '', showResults = false,
                   files={visibleFiles}
                   search={filters.search}
                   onSearchChange={search => setFilters(current => ({ ...current, search }))}
-                  filterActions={scopeFilter.length > 0 && <FilterBar className="min-w-0" filters={scopeFilter} />}
+                  filterActions={scopeFilter.length > 0 && <FilterBar className="min-w-0 flex-nowrap" filters={scopeFilter} />}
                   locked={lockedFiles}
                   disabled={treeDisabled}
                   showResults={showResults}

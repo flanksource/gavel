@@ -372,14 +372,8 @@ export function TodoTable({ todos, projectsLoaded, rows, columns, query, onQuery
         globalFilterPlaceholder="Search todos"
         manualFilter
         filterBarProps={{
-          className: 'shrink-0 border-b border-border bg-card px-2',
-          // This row carries search, the workspace facet, the selection notice
-          // and its actions, the grouping picker, sort and the column menu.
-          // FilterBar's default refuses to wrap above md, so on a laptop the
-          // right-hand controls ran off the viewport and the selection count
-          // was clipped — unreachable, not merely cramped. Wrapping only takes
-          // effect when it genuinely does not fit.
-          overflowMode: 'wrap',
+          className: 'shrink-0 flex-nowrap border-b border-border bg-card px-2 [&>.ml-auto]:flex-nowrap [&>.ml-auto]:shrink [&>.ml-auto]:overflow-x-auto',
+          overflowMode: 'responsive',
           trailing: (
             <>
               <TodoDisplayControls todos={todos} />

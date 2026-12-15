@@ -25,7 +25,6 @@ export const emptyFilters = (): Filters => ({
 });
 
 interface Props {
-  compact?: boolean;
   filters: Filters;
   onChange: (f: Filters) => void;
   counts: {
@@ -70,7 +69,7 @@ function authorLabel(author: string): string {
 // The project's record-based Filters contract flows straight through to each
 // `kind:"multi"` filter's `value`/`onChange`, and on to filterPRs / routes /
 // storage unchanged.
-export function FilterBar({ compact, filters, onChange, counts, repos, authors, leading, trailing }: Props) {
+export function FilterBar({ filters, onChange, counts, repos, authors, leading, trailing }: Props) {
   const pendingFilters = useRef(filters);
   useEffect(() => { pendingFilters.current = filters; }, [filters]);
   const setFacet = (key: keyof Filters, value: Record<string, FilterMode>) => {
@@ -89,12 +88,21 @@ export function FilterBar({ compact, filters, onChange, counts, repos, authors, 
   const authorOpts: MultiSelectOption[] = authors.map(a => ({ value: a, label: authorLabel(a) }));
 
   const fb: FilterBarFilter[] = [
+    { key: 'state', kind: 'multi', label: 'State', className: 'min-w-24 max-w-32', options: stateOpts, value: filters.state, onChange: (v) => setFacet('state', v) },
     { key: 'age', kind: 'multi', label: 'Age since update', options: PR_AGE_OPTIONS, value: filters.age, onChange: (v) => setFacet('age', v) },
   ];
-  if (stateOpts.length) fb.push({ key: 'state', kind: 'multi', label: 'State', options: stateOpts, value: filters.state, onChange: (v) => setFacet('state', v) });
   if (checkOpts.length) fb.push({ key: 'checks', kind: 'multi', label: 'Checks', options: checkOpts, value: filters.checks, onChange: (v) => setFacet('checks', v) });
   if (repos.length > 1) fb.push({ key: 'repos', kind: 'multi', label: 'Repos', icon: <UiFolderGit2 />, options: repoOpts, value: filters.repos, onChange: (v) => setFacet('repos', v) });
   if (authors.length > 1) fb.push({ key: 'authors', kind: 'multi', label: 'Authors', icon: <UiUser />, options: authorOpts, value: filters.authors, onChange: (v) => setFacet('authors', v) });
 
-  return <ClickyFilterBar variant={compact ? 'menu' : 'inline'} overflowMode="wrap" filters={fb} leading={leading} trailing={trailing} />;
+  // Loading PRs can add facets without resizing the pane. Clicky only measures
+  // overflow on mount and resize, so remeasure when the set of controls changes.
+  return <ClickyFilterBar
+    key={fb.map(filter => filter.key).join(':')}
+    className="min-w-0 flex-1 flex-nowrap"
+    overflowMode="responsive"
+    filters={fb}
+    leading={leading}
+    trailing={trailing}
+  />;
 }

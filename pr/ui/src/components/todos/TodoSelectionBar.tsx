@@ -1,6 +1,4 @@
 import { SelectionActionBar } from '@flanksource/clicky-ui/data';
-import { cn } from '@flanksource/clicky-ui/utils';
-import { useIsMobile } from '../../useIsMobile';
 import { useTodoBulkContext, useTodoBulkToolbar } from './todoActions';
 import type { WorkspaceTodos } from './useWorkspaceTodos';
 
@@ -43,11 +41,9 @@ function SelectionBar({ todos, onApplied }: {
   });
 
   // FilterBar's overlay cell does not inherit the bar's own horizontal padding,
-  // so the count and the actions sit in a padded row of their own. A phone keeps
-  // it to one row that scrolls sideways rather than wrapping over the list.
-  const mobile = useIsMobile();
+  // so the count and the actions sit in a padded row of their own.
   return (
-    <div className={cn('flex w-full min-w-0 items-center gap-density-2 px-2', mobile ? 'overflow-x-auto' : 'flex-wrap')}>
+    <div className="flex w-full min-w-0 items-center gap-density-2 overflow-x-auto px-2">
       <SelectionActionBar
         actions={actions}
         context={{
@@ -57,9 +53,7 @@ function SelectionBar({ todos, onApplied }: {
           selectedRows: [],
           clearSelection: selection.clearSelection,
         }}
-        // Let individual buttons wrap beside the count instead of pushing
-        // the whole action cluster onto a new line.
-        className={mobile ? 'flex shrink-0 items-center gap-density-2' : 'contents'}
+        className="flex shrink-0 items-center gap-density-2"
       />
     </div>
   );

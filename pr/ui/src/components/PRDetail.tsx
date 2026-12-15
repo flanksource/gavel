@@ -380,7 +380,7 @@ function DetailTabBar({ active, onChange, commitCount, fileCount, action }: {
   ];
 
   return (
-    <div className="pr-tabs flex flex-wrap items-center gap-1 mt-3 mb-1 border-b border-border">
+    <div className="pr-tabs flex items-center gap-1 mt-3 mb-1 overflow-x-auto border-b border-border">
       {tabs.map(t => {
         const Icon = t.icon;
         return (
