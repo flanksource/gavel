@@ -41,6 +41,9 @@ func TestCurrentIsThePlanWhosePeriodHoldsNow(t *testing.T) {
 			{Status: "canceled", Plan: "pro", PeriodStart: started, PeriodEnd: &renews},
 			{Status: "upcoming", Plan: "free", PeriodStart: renews},
 		}}, billing.Subscription{Plan: "pro", Status: "canceled", PeriodStart: started, PeriodEnd: &renews}, true},
+		{"paying for seats", api.BillingSubscription{Status: "active", Items: []api.BillingSubscriptionItem{
+			{Status: "active", Plan: "basic", PeriodStart: started, PeriodEnd: &renews, Seats: 3},
+		}}, billing.Subscription{Plan: "basic", Status: "active", PeriodStart: started, PeriodEnd: &renews, Seats: 3}, true},
 		{"a renewal that failed", api.BillingSubscription{Status: "past_due", Items: []api.BillingSubscriptionItem{
 			{Status: "past_due", Plan: "basic", PeriodStart: started, PeriodEnd: &renews},
 		}}, billing.Subscription{Plan: "basic", Status: "past_due", PeriodStart: started, PeriodEnd: &renews}, true},
@@ -88,7 +91,7 @@ func TestStoreKeepsEachOrganizationsSubscription(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, found, "an organization Clerk never told gavel about has no subscription")
 
-	hobby := billing.Subscription{Plan: "hobby", Status: "active", PeriodStart: started, PeriodEnd: &renews}
+	hobby := billing.Subscription{Plan: "hobby", Status: "active", PeriodStart: started, PeriodEnd: &renews, Seats: 3}
 	require.NoError(t, store.Save(ctx, org, hobby))
 	got, found, err := store.Get(ctx, org)
 	require.NoError(t, err)

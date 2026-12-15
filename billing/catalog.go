@@ -17,9 +17,9 @@ type Plan struct {
 	// Slug is the plan's slug in Clerk Billing, as its webhooks and session tokens name it.
 	Slug string `json:"slug"`
 	Name string `json:"name"`
-	// Minutes are the compute minutes the plan includes each billing period: a run in a 2 CPU,
-	// 8 GiB sandbox for one minute is one. With Once, they are the organization's whole
-	// allowance instead, which never resets.
+	// Minutes are the compute minutes the plan includes each billing period for each seat paid
+	// for: a run in a 2 CPU, 8 GiB sandbox for one minute is one. With Once, they are the
+	// organization's whole allowance instead, which never resets.
 	Minutes int  `json:"minutes"`
 	Once    bool `json:"once,omitempty"`
 	// Storage is the disk the organization's sticky sandboxes may hold at once, as a Kubernetes

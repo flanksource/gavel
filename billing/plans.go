@@ -42,7 +42,8 @@ func (p Plans) renew(ctx context.Context, org uuid.UUID) (Subscription, bool, er
 }
 
 // Budgets are org's plan's compute minutes, storage and sticky sandboxes, with how much of each it
-// uses: its minutes since its period started, or ever on a plan whose minutes never reset.
+// uses: its minutes since its period started, or ever on a plan whose minutes never reset. Each
+// seat it pays for adds the plan's minutes.
 func (p Plans) Budgets(ctx context.Context, org uuid.UUID, runLifetime time.Duration) ([]budget.Status, error) {
 	subscription, subscribed, err := Store{DB: p.DB}.Get(ctx, org)
 	if err != nil {
@@ -81,8 +82,10 @@ func (p Plans) Budgets(ctx context.Context, org uuid.UUID, runLifetime time.Dura
 			return nil, err
 		}
 	}
+	// A plan not priced per seat counts as one seat.
+	seats := max(subscription.Seats, 1)
 	return []budget.Status{
-		{Budget: budget.Budget{Resource: budget.Minutes, Kind: budget.Cumulative, Amount: float64(plan.Minutes)}, Used: runSeconds / 60, Since: since, Plan: info},
+		{Budget: budget.Budget{Resource: budget.Minutes, Kind: budget.Cumulative, Amount: float64(plan.Minutes * seats)}, Used: runSeconds / 60, Since: since, Plan: info},
 		{Budget: budget.Budget{Resource: budget.Storage, Kind: budget.Concurrent, Amount: float64(plan.StorageBytes) / gib}, Used: float64(used.StorageBytes) / gib, Plan: info},
 		{Budget: budget.Budget{Resource: budget.StickySandboxes, Kind: budget.Concurrent, Amount: float64(plan.StickySandboxes)}, Used: float64(used.StickySandboxes), Plan: info},
 	}, nil
