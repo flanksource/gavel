@@ -184,21 +184,26 @@ var _ = Describe("Listing", func() {
 		Entry("another member", "alice", http.StatusNotFound),
 	)
 
-	DescribeTable("sends a private row's changes only to its owner, and every removal",
-		func(ctx SpecContext, kind cache.ChangeKind, user string, want bool) {
+	DescribeTable("restricts private changes to the owner and resets visibility without exposing keys",
+		func(ctx SpecContext, kind cache.ChangeKind, user string, want bool, wantErr error) {
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
 			Expect(err).NotTo(HaveOccurred())
 			req.Header.Set(userHeader, user)
 			reqCtx := rpc.ContextWithRequest(tenant.WithScope(ctx, tenant.Scope{OrgID: orgA}), req)
-			feed, err := matchedChanges(listing.Resource(collection.ResourceOptions[item]{Scopes: OrgScopes, Match: listing.match}))(reqCtx)
+			feed, err := listing.Resource(collection.ResourceOptions[item]{Scopes: OrgScopes, Match: listing.match}).Changes(reqCtx)
 			Expect(err).NotTo(HaveOccurred())
 			allowed, err := feed.Allow(reqCtx, cache.Change{Kind: kind, Key: url.QueryEscape(orgA.String()) + "/a3"})
-			Expect(err).NotTo(HaveOccurred())
+			if wantErr != nil {
+				Expect(err).To(MatchError(wantErr))
+			} else {
+				Expect(err).NotTo(HaveOccurred())
+			}
 			Expect(allowed).To(Equal(want))
 		},
-		Entry("an update, to the owner", cache.Updated, "bob", true),
-		Entry("an update, to another member", cache.Updated, "alice", false),
-		Entry("a removal, to another member", cache.Removed, "alice", true),
-		Entry("a dropped batch, to another member", cache.Dropped, "alice", true),
+		Entry("an update, to the owner", cache.Updated, "bob", true, nil),
+		Entry("an addition, to another member", cache.Added, "alice", false, nil),
+		Entry("an update, to another member", cache.Updated, "alice", false, cache.ErrChangeVisibilityChanged),
+		Entry("a removal, to another member", cache.Removed, "alice", false, cache.ErrChangeVisibilityChanged),
+		Entry("a dropped batch, to another member", cache.Dropped, "alice", false, cache.ErrChangeVisibilityChanged),
 	)
 })

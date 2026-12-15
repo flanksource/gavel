@@ -3,14 +3,12 @@ package listcache
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"iter"
 	"slices"
 	"time"
 
-	"github.com/flanksource/clicky/cache"
 	"github.com/flanksource/clicky/cache/collection"
 	"github.com/flanksource/clicky/cache/registry"
 	"github.com/flanksource/commons/logger"
@@ -193,44 +191,10 @@ func Key(org uuid.UUID, id string) collection.Key {
 // Register serves l on r as a resource readable only by the request's organization.
 func Register[T any](r *registry.Registry, l *Listing[T]) error {
 	src := l.Resource(collection.ResourceOptions[T]{Scopes: OrgScopes, Match: l.match})
-	if l.match != nil {
-		src.Changes = matchedChanges(src)
-	}
 	if l.view != nil {
 		src = viewed(src, l.view)
 	}
 	return registry.NewResource[T](l.Name).From(src).RegisterIn(r)
-}
-
-// matchedChanges drops from src's change feed the added and updated rows the
-// request may not read, by looking each changed row up as the request. Every
-// other kind (a removal, a dropped batch or scope) names rows that can no
-// longer be read to decide, so it reaches every member of the organization: it
-// discloses only keys.
-func matchedChanges[T any](src registry.Source[T]) registry.ChangesFunc {
-	return func(ctx context.Context) (cache.ChangeFeed, error) {
-		feed, err := src.Changes(ctx)
-		if err != nil {
-			return feed, err
-		}
-		scoped := feed.Allow
-		feed.Allow = func(ctx context.Context, change cache.Change) (bool, error) {
-			if scoped != nil {
-				if ok, err := scoped(ctx, change); !ok || err != nil {
-					return ok, err
-				}
-			}
-			if change.Kind != cache.Added && change.Kind != cache.Updated {
-				return true, nil
-			}
-			_, err := src.Lookup(ctx, change.Key)
-			if errors.Is(err, fs.ErrNotExist) {
-				return false, nil
-			}
-			return err == nil, err
-		}
-		return feed, nil
-	}
 }
 
 func viewed[T any](src registry.Source[T], view func(ctx context.Context) (func(T) T, error)) registry.Source[T] {
