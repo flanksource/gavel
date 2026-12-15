@@ -88,7 +88,7 @@ func TestAKeyEnablesOnlyItsProvidersModelsAndTheEffortsTheyTake(t *testing.T) {
 	require.ErrorIs(t, err, modelkeys.ErrNotFound, "another organization's key")
 }
 
-func TestARunOnAKeyRunsOnItsDefaultInPlaceOfAModelOrEffortTheKeyDoesntEnable(t *testing.T) {
+func TestARunOnAKeyRunsOnItsDefaultInPlaceOfAModelOrEffortTheKeyDoesntEnableOrNone(t *testing.T) {
 	narrowed := modelkeys.ModelSettings{
 		Models: []modelkeys.EnabledModel{
 			{Model: "claude-opus-5-5", Efforts: []string{"high", "max"}},
@@ -106,7 +106,10 @@ func TestARunOnAKeyRunsOnItsDefaultInPlaceOfAModelOrEffortTheKeyDoesntEnable(t *
 		"an enabled model and effort":         {narrowed, "claude-opus-5-5", "max", "claude-opus-5-5", "max"},
 		"every effort the model takes":        {narrowed, "claude-haiku-5-5", "xhigh", "claude-haiku-5-5", "xhigh"},
 		"one the catalog lists no efforts of": {narrowed, "claude-opus-4-6", "ultra", "claude-opus-4-6", "ultra"},
-		"no effort":                           {narrowed, "claude-haiku-5-5", "", "claude-haiku-5-5", ""},
+		"no effort":                           {narrowed, "claude-haiku-5-5", "", "claude-haiku-5-5", "medium"},
+		"no effort on every model":            {modelkeys.ModelSettings{DefaultEffort: "high"}, "claude-sonnet-5-5", "", "claude-sonnet-5-5", "high"},
+		"no effort, and no default":           {modelkeys.ModelSettings{}, "claude-sonnet-5-5", "", "claude-sonnet-5-5", ""},
+		"no default effort the model takes":   {modelkeys.ModelSettings{DefaultEffort: "ultra"}, "claude-haiku-5-5", "", "claude-haiku-5-5", ""},
 		"a model it doesn't enable":           {narrowed, "claude-sonnet-5-5", "xhigh", "claude-haiku-5-5", "xhigh"},
 		"an effort the default doesn't take":  {narrowed, "claude-sonnet-5-5", "ultra", "claude-haiku-5-5", "medium"},
 		"an effort it doesn't enable":         {narrowed, "claude-opus-5-5", "low", "claude-opus-5-5", "high"},

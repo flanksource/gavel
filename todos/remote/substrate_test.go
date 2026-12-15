@@ -487,7 +487,7 @@ func withModelKey(t *testing.T, hosted *hostedRun, kind, value string, settings 
 	require.NoError(t, err)
 }
 
-func TestSubstrateRunnerRunsAStepOnItsKeysDefaultInPlaceOfAModelOrEffortTheKeyDoesntEnable(t *testing.T) {
+func TestSubstrateRunnerRunsAStepOnItsKeysDefaultInPlaceOfAModelOrEffortTheKeyDoesntEnableOrNone(t *testing.T) {
 	narrowed := modelkeys.ModelSettings{
 		Models:       []modelkeys.EnabledModel{{Model: "claude-opus-5-5", Efforts: []string{"high"}}, {Model: "claude-haiku-5-5"}},
 		DefaultModel: "claude-haiku-5-5", DefaultEffort: "medium",
@@ -503,6 +503,8 @@ func TestSubstrateRunnerRunsAStepOnItsKeysDefaultInPlaceOfAModelOrEffortTheKeyDo
 			"claude-opus-5-5", "high", "claude-opus-5-5 at max effort"},
 		"what it enables": {api.Model{Name: "claude-opus-5-5", Effort: "high", Mode: api.ModeAgent},
 			"claude-opus-5-5", "high", ""},
+		"no effort, which runs at its default": {api.Model{Name: "claude-haiku-5-5", Mode: api.ModeAgent},
+			"claude-haiku-5-5", "medium", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := &environment{t: t}

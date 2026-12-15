@@ -312,8 +312,8 @@ created from the runner image. The environment is deleted once the job exits or 
   `vendor/model`), each with the efforts it enables among those the model takes, and a default
   model and effort; a key enabling models names a default model, and one enabling none enables
   every model. A step asking for a model the key its run uses doesn't enable runs on the key's
-  default model; one asking for an effort the model doesn't enable there runs at the key's default
-  effort, or the first the key enables for the model. The run's record, and its **Model** on the
+  default model; one asking for no effort, or one the model doesn't enable there, runs at the
+  key's default effort when the model takes it, else the first the key enables for the model. The run's record, and its **Model** on the
   Runs page, say what the step asked for then. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
   egress gateway injects them into requests instead: each run's policy names, for the key each
   provider's runs use, the model API host, the header to replace and the URI

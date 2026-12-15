@@ -111,20 +111,20 @@ func (settings ModelSettings) validate(provider string) error {
 
 // RunsOn is the model and effort a run asking for model at effort runs on with the key: what it
 // asks when the key enables them; else, for a model the key doesn't enable, its default model; and
-// for an effort the model doesn't enable there, the key's default effort when it does, or else the
-// first it enables. A run asking for no effort keeps none unless the key enables only some.
+// for no effort or one the model doesn't enable there, the key's default effort when it does, or
+// else the first it enables, or else none.
 func (settings ModelSettings) RunsOn(model, effort string) (string, string) {
-	if len(settings.Models) == 0 {
-		return model, effort
+	enabled := EnabledModel{Model: model}
+	if len(settings.Models) > 0 {
+		i := slices.IndexFunc(settings.Models, func(m EnabledModel) bool { return m.Model == model })
+		if i < 0 {
+			model = settings.DefaultModel
+			i = slices.IndexFunc(settings.Models, func(m EnabledModel) bool { return m.Model == model })
+		}
+		enabled = settings.Models[i]
 	}
-	i := slices.IndexFunc(settings.Models, func(m EnabledModel) bool { return m.Model == model })
-	if i < 0 {
-		model = settings.DefaultModel
-		i = slices.IndexFunc(settings.Models, func(m EnabledModel) bool { return m.Model == model })
-	}
-	enabled := settings.Models[i]
 	switch {
-	case effort == "" && len(enabled.Efforts) == 0, effort != "" && enabled.enables(effort):
+	case enabled.enables(effort):
 		return model, effort
 	case enabled.enables(settings.DefaultEffort):
 		return model, settings.DefaultEffort
