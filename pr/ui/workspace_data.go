@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/flanksource/clicky/sse"
@@ -44,6 +45,8 @@ type workspaceSnapshot struct {
 	Error      string                       `json:"error,omitempty"`
 }
 type workspaceData struct {
+	prMu               sync.Mutex
+	prTodos            atomic.Pointer[prTodoIndex]
 	mu                 sync.RWMutex
 	reloadMu           sync.Mutex
 	refreshMu          sync.Mutex

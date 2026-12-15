@@ -154,5 +154,5 @@ func (s *Server) syncListings(ctx context.Context, workspaceIDs ...uuid.UUID) er
 	if s.listings == nil {
 		return nil
 	}
-	return errors.Join(s.syncTodoListing(ctx, workspaceIDs...), s.syncProjectListing(ctx, workspaceIDs...))
+	return errors.Join(s.syncTodoListing(ctx, workspaceIDs...), s.syncProjectListing(ctx, workspaceIDs...), s.syncPRTodos(ctx))
 }
