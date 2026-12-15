@@ -69,7 +69,7 @@ func NewHost(req Request) (*lifecycle1.Host, error) {
 	if err != nil {
 		return nil, err
 	}
-	host.Remote, host.PRs = req.Remote, req.PRs
+	host.Remote, host.PRs, host.ModelDefault = req.Remote, req.PRs, req.ModelDefault
 	return host, nil
 }
 

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/flanksource/captain/pkg/api"
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/commons-db/secret"
 	"github.com/flanksource/gavel/internal/database"
@@ -143,6 +144,48 @@ func TestAProviderHasSeveralKeysAndRunsUseOne(t *testing.T) {
 	}
 	assert.Equal(t, []string{"Ops", "Console fallback", "Team service"}, names, "the key in use first, then the spares by name")
 	assert.ErrorIs(t, f.store.Use(t.Context(), f.other, team.ID), modelkeys.ErrNotFound, "another organization's key")
+
+	ops, ok, err := f.store.InUseOf(t.Context(), f.acme, "anthropic")
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, "Ops", ops.Name, "the key Anthropic's runs use")
+	_, ok, err = f.store.InUseOf(t.Context(), f.acme, "openai")
+	require.NoError(t, err)
+	assert.False(t, ok, "no OpenAI key")
+	_, ok, err = f.store.InUseOf(t.Context(), f.other, "anthropic")
+	require.NoError(t, err)
+	assert.False(t, ok, "another organization's")
+}
+
+func TestAStepOfGavelsOwnPromptRunsOnTheDefaultOfAKeyTheOrganizationHas(t *testing.T) {
+	f := newFixture(t)
+	stepModel := func(provider string, mode api.RuntimeMode) string {
+		t.Helper()
+		model, err := f.store.StepModel(t.Context(), f.acme, provider, mode)
+		require.NoError(t, err)
+		return model
+	}
+	assert.Empty(t, stepModel("anthropic", api.ModeAgent), "an organization without keys keeps the prompt's model")
+
+	f.add(t, f.acme, "Router", "openrouter-api-key", openRouterAPIKey, true)
+	assert.Empty(t, stepModel("anthropic", api.ModeAgent), "OpenRouter's token never stands in for another provider's")
+
+	openAI := f.add(t, f.acme, "Codex", "openai-api-key", openAIAPIKey, true)
+	provider, ok := api.ProviderByName("openai")
+	require.True(t, ok)
+	require.NotEmpty(t, api.DefaultModelFor(provider, api.ModeAgent))
+	assert.Equal(t, api.DefaultModelFor(provider, api.ModeAgent), stepModel("anthropic", api.ModeAgent),
+		"without an Anthropic key, OpenAI's default model in the prompt's mode, as captain knows it")
+	_, err := f.store.SetModels(t.Context(), f.acme, openAI.ID, modelkeys.ModelSettings{DefaultModel: "gpt-5.5"})
+	require.NoError(t, err)
+	assert.Equal(t, "gpt-5.5", stepModel("anthropic", api.ModeAgent), "the OpenAI key's own default")
+	assert.Equal(t, "gpt-5.5", stepModel("openai", api.ModeAPI))
+
+	anthropic := f.add(t, f.acme, "Console", "anthropic-api-key", apiKey, true)
+	assert.Empty(t, stepModel("anthropic", api.ModeAgent), "the Anthropic key names no default, so the prompt's model stays")
+	_, err = f.store.SetModels(t.Context(), f.acme, anthropic.ID, modelkeys.ModelSettings{DefaultModel: "claude-haiku-5-5"})
+	require.NoError(t, err)
+	assert.Equal(t, "claude-haiku-5-5", stepModel("anthropic", api.ModeAgent))
 }
 
 func TestNoTwoKeysOfAnOrganizationShareAName(t *testing.T) {

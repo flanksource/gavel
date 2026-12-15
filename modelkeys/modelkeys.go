@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/flanksource/captain/pkg/api"
 	dbcontext "github.com/flanksource/commons-db/context"
 	"github.com/flanksource/commons-db/secret"
 	"github.com/google/uuid"
@@ -127,6 +128,8 @@ type Summary struct {
 	LastUsedAt    *time.Time `json:"lastUsedAt,omitempty"`
 	// Personal is whether the key is a user's own, which only the runs they start use.
 	Personal bool `json:"personal,omitempty"`
+	// ModelSettings are what the key's runs may call; a personal key's enable every model.
+	ModelSettings
 }
 
 // NewKey is a key to add: its name, kind and value, and whether runs use it from now on. A
@@ -162,7 +165,8 @@ type Store struct {
 // summaryColumns are the columns a Summary scans, from org_model_keys k joined to its user u and
 // its runs' use runs.
 const summaryColumns = `k.id, k.name, k.provider, k.kind, k.hint, k.in_use, k.updated_at, k.updated_by,
-	COALESCE(NULLIF(u.name, ''), u.email, '') AS updated_by_name, runs.runs_this_month, runs.last_used_at`
+	COALESCE(NULLIF(u.name, ''), u.email, '') AS updated_by_name, runs.runs_this_month, runs.last_used_at,
+	k.models, k.default_model, k.default_effort`
 
 // summaryFrom is the FROM clause of summaryColumns.
 const summaryFrom = `org_model_keys k LEFT JOIN users u ON u.id = k.updated_by
@@ -430,6 +434,48 @@ func (s Store) InUse(ctx context.Context, org uuid.UUID) ([]Summary, error) {
 		return nil, fmt.Errorf("read the model keys organization %s's runs use: %w", org, err)
 	}
 	return keys, nil
+}
+
+// InUseOf returns the key org's runs of provider use; ok is false when org has none of provider's.
+func (s Store) InUseOf(ctx context.Context, org uuid.UUID, provider string) (key Summary, ok bool, err error) {
+	keys, err := s.InUse(ctx, org)
+	if err != nil {
+		return key, false, err
+	}
+	i := slices.IndexFunc(keys, func(key Summary) bool { return key.Provider == provider })
+	if i < 0 {
+		return key, false, nil
+	}
+	return keys[i], true, nil
+}
+
+// StepModel is the model a hosted step runs on in org in place of the model, of provider and in
+// mode, that gavel's own prompt for it names: the default model of the key provider's runs use;
+// when org has no key of provider, that of the first key its runs use of another provider, or
+// that provider's default model in mode as captain's catalog knows it. OpenRouter's token never
+// stands in for another provider's. Empty keeps the prompt's model.
+func (s Store) StepModel(ctx context.Context, org uuid.UUID, provider string, mode api.RuntimeMode) (string, error) {
+	keys, err := s.InUse(ctx, org)
+	if err != nil {
+		return "", err
+	}
+	if i := slices.IndexFunc(keys, func(key Summary) bool { return key.Provider == provider }); i >= 0 {
+		return keys[i].DefaultModel, nil
+	}
+	for _, key := range keys {
+		if key.Provider == "openrouter" {
+			continue
+		}
+		if key.DefaultModel != "" {
+			return key.DefaultModel, nil
+		}
+		if other, ok := api.ProviderByName(key.Provider); ok {
+			if model := api.DefaultModelFor(other, mode); model != "" {
+				return model, nil
+			}
+		}
+	}
+	return "", nil
 }
 
 // get returns org's key id.

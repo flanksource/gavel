@@ -32,7 +32,9 @@ func TestMembersSeeTheModelsABudgetCanName(t *testing.T) {
 	for _, model := range got.Models {
 		byID[model.ID] = model
 	}
-	assert.Equal(t, ModelChoice{ID: "claude-opus-5-5", Label: "Claude Opus 5.5", Provider: "anthropic"}, byID["claude-opus-5-5"], "captain's catalog")
+	assert.Equal(t, ModelChoice{ID: "claude-opus-5-5", Label: "Claude Opus 5.5", Provider: "anthropic",
+		Efforts: []string{"low", "medium", "high", "xhigh", "max"}}, byID["claude-opus-5-5"], "captain's catalog, with the efforts the model takes")
+	assert.Empty(t, byID["claude-opus-4-6"].Efforts, "captain lists none for it")
 	assert.Equal(t, []string{"sol"}, byID["gpt-6.2-sol"].Aliases)
 	assert.True(t, byID["claude-sonnet-5"].Used, "a catalog model the organization called")
 	assert.Equal(t, ModelChoice{ID: "acme/fine-tune", Used: true}, byID["acme/fine-tune"], "a model the organization called that captain doesn't know")

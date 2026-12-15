@@ -83,6 +83,7 @@ func (s *Server) attachRemote(ctx context.Context, source todoSource, req *run.R
 		return err
 	}
 	req.Remote, req.PRs, req.Scope = runner, s.organizationPRs, tenant.FromContext(ctx)
+	req.ModelDefault = s.tokenStepModel(req.Scope.OrgID)
 	return nil
 }
 

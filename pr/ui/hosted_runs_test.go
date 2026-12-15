@@ -25,6 +25,7 @@ import (
 	"github.com/flanksource/captain/pkg/sandbox/substraterun"
 	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/gavel/internal/safefs"
+	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/todos/lifecycle"
@@ -789,6 +790,53 @@ func TestHostedRunsUseTheRepositorysRuntimeForEachStep(t *testing.T) {
 	})
 	assert.Equal(t, http.StatusBadRequest, status, refused)
 	assert.Equal(t, "a hosted run uses the repository's runtime for each step; this one asks for model gpt-5", refused["error"])
+}
+
+func TestHostedStepsRunOnTheDefaultModelOfTheirLLMToken(t *testing.T) {
+	useModelKeyKeeper(t)
+	h := newHostedRuns(t, nil)
+	keys := modelkeys.Store{DB: h.db}
+	key, err := keys.Add(t.Context(), h.org, nil, modelkeys.NewKey{Name: "Console", Kind: "anthropic-api-key", Value: modelKeysTestAPIKey, InUse: true})
+	require.NoError(t, err)
+	_, err = keys.SetModels(t.Context(), h.org, key.ID, modelkeys.ModelSettings{DefaultModel: "claude-haiku-5-5"})
+	require.NoError(t, err)
+
+	status, context := hostedCall(t, h.base, http.MethodGet, "/api/todos/run/context?dir="+h.workspace, h.ada, "org:member", nil)
+	require.Equal(t, http.StatusOK, status, context)
+	assert.Equal(t, "claude-haiku-5-5", context["promptDefaults"].(map[string]any)["plan"].(map[string]any)["model"], "the run dialog shows it")
+
+	_, created := hostedCall(t, h.base, http.MethodPost, "/api/todos", h.ada, "org:member", map[string]any{"dir": h.workspace, "title": "Fix the build"})
+	status, previewed := hostedCall(t, h.base, http.MethodPost, "/api/todos/run/preview", h.ada, "org:member", map[string]any{"dir": h.workspace, "ref": created["id"], "step": "plan"})
+	require.Equal(t, http.StatusOK, status, previewed)
+	assert.Equal(t, "claude-haiku-5-5", previewed["model"], "a preview resolves as the run does")
+
+	runsPlanStep(t, h, "Fix the tests", 30*time.Second)
+	h.substrate.mu.Lock()
+	defer h.substrate.mu.Unlock()
+	require.Len(t, h.substrate.runs, 1)
+	assert.Equal(t, "claude-haiku-5-5", h.substrate.runs[0].Resolved.Spec.Model.Name, "the run")
+}
+
+func TestHostedStepsOfAnOrganizationWithoutAnAnthropicTokenRunOnItsOpenAITokenAsAnAgent(t *testing.T) {
+	useModelKeyKeeper(t)
+	h := newHostedRuns(t, nil)
+	keys := modelkeys.Store{DB: h.db}
+	key, err := keys.Add(t.Context(), h.org, nil, modelkeys.NewKey{Name: "Codex", Kind: "openai-api-key", Value: "sk-proj-route-test-key-WXYZ", InUse: true})
+	require.NoError(t, err)
+	_, err = keys.SetModels(t.Context(), h.org, key.ID, modelkeys.ModelSettings{DefaultModel: "gpt-5.5"})
+	require.NoError(t, err)
+	_, created := hostedCall(t, h.base, http.MethodPost, "/api/todos", h.ada, "org:member", map[string]any{"dir": h.workspace, "title": "Fix the build"})
+
+	status, previewed := hostedCall(t, h.base, http.MethodPost, "/api/todos/run/preview", h.ada, "org:member", map[string]any{"dir": h.workspace, "ref": created["id"], "step": "run"})
+	require.Equal(t, http.StatusOK, status, previewed)
+	assert.Equal(t, "gpt-5.5", previewed["model"], "gavel's own run prompt names Claude, which the organization has no token of")
+	assert.Equal(t, "openai", previewed["provider"])
+	assert.Equal(t, "agent", previewed["runtimeMode"], "the run step runs as an agent, as Claude's does")
+
+	status, refused := hostedCall(t, h.base, http.MethodPost, "/api/todos/run/preview", h.ada, "org:member", map[string]any{"dir": h.workspace, "ref": created["id"], "step": "plan"})
+	assert.Equal(t, http.StatusBadRequest, status, refused)
+	assert.Equal(t, `step plan preflight: promptrun: model "gpt-5.5": permissions.mode plan requires a read-only sandbox; openai agent sandbox mode off disables it`, refused["error"],
+		"captain runs no Codex plan step in a hosted sandbox, which is Codex's only isolation there")
 }
 
 func TestHostedRunPreviewsResolveAsTheRunWould(t *testing.T) {

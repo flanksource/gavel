@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/todos/lifecycle"
@@ -29,11 +30,14 @@ var _ = Describe("the host a run resolves through", func() {
 		runner := idleRunner{}
 		prs := func(context.Context, string) (provider.Client, int, error) { return nil, 7, nil }
 
-		host, err := run.NewHost(run.Request{Dir: repo, Remote: runner, PRs: prs, Options: run.Options{Host: lifecycle.HostDashboard}})
+		modelDefault := func(context.Context, string, api.RuntimeMode) (string, error) { return "claude-haiku-5-5", nil }
+
+		host, err := run.NewHost(run.Request{Dir: repo, Remote: runner, PRs: prs, ModelDefault: modelDefault, Options: run.Options{Host: lifecycle.HostDashboard}})
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(host.Remote).To(Equal(lifecycle.RemoteRunner(runner)))
 		Expect(host.PRs).NotTo(BeNil(), "the host reads linked PRs through the request's client")
+		Expect(host.ModelDefault).NotTo(BeNil(), "its steps run on the organization's LLM tokens' default models")
 		Expect(host.Config.SSH.Cmd).To(BeEmpty(), "the serve host's own configuration doesn't apply")
 	})
 

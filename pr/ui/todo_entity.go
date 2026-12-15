@@ -12,6 +12,7 @@ import (
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/projects"
+	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/todos"
 	"github.com/flanksource/gavel/todos/bulk"
 	todoentity "github.com/flanksource/gavel/todos/entity"
@@ -163,7 +164,12 @@ func todoEntityLifecycleHost(ctx context.Context, provider todos.Provider, dir s
 	if err != nil {
 		return nil, err
 	}
-	return lifecycle.NewRepositoryHost(provider, source.Dir, kind)
+	host, err := lifecycle.NewRepositoryHost(provider, source.Dir, kind)
+	if err != nil {
+		return nil, err
+	}
+	host.ModelDefault = s.tokenStepModel(tenant.FromContext(ctx).OrgID)
+	return host, nil
 }
 
 // todoEntityGitHub is the account a TODO in dir is pushed to GitHub through: this host's

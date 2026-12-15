@@ -27,7 +27,7 @@ const bodies: Record<string, unknown> = {
   '/api/platform/orgs/o-alpha/sandbox-size': { size: null, default: { cpuMillicores: 2000, memoryBytes: 4 * 2 ** 30 } },
   '/api/platform/orgs/o-alpha/model-keys': {
     kinds: [{ name: 'anthropic-api-key', provider: 'anthropic', providerLabel: 'Anthropic', label: 'Anthropic API key', keyPrefix: 'sk-ant-api', host: 'api.anthropic.com', header: 'x-api-key', env: 'ANTHROPIC_API_KEY' }],
-    keys: [{ id: 'k1', name: 'Team key', provider: 'anthropic', kind: 'anthropic-api-key', hint: '7f3c', inUse: true, updatedAt: '2026-12-04T12:00:00Z', updatedBy: null, runsThisMonth: 0 }],
+    keys: [{ id: 'k1', name: 'Team key', provider: 'anthropic', kind: 'anthropic-api-key', hint: '7f3c', inUse: true, updatedAt: '2026-12-04T12:00:00Z', updatedBy: null, runsThisMonth: 0, models: [] }],
     comingSoon: [],
     canEdit: false,
   },
