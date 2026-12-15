@@ -10,6 +10,8 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/base64"
+	"math/big"
 	"strings"
 	"testing"
 
@@ -65,6 +67,11 @@ func TestParseAcceptsOnlyStrongKeys(t *testing.T) {
 	var dsaKey dsa.PrivateKey
 	require.NoError(t, dsa.GenerateParameters(&dsaKey.Parameters, rand.Reader, dsa.L1024N160))
 	require.NoError(t, dsa.GenerateKey(&dsaKey, rand.Reader))
+	// x/crypto/ssh no longer constructs DSA public keys. Encode the RFC 4253 wire format.
+	dsaWire := gossh.Marshal(struct {
+		Algorithm  string
+		P, Q, G, Y *big.Int
+	}{"ssh-dss", dsaKey.P, dsaKey.Q, dsaKey.G, dsaKey.Y})
 	edLine, _ := ed25519Key(t)
 
 	for name, line := range map[string]string{"ed25519": edLine, "ecdsa": authorizedKey(t, &ecdsaKey.PublicKey), "rsa 3072": authorizedKey(t, &rsa3072.PublicKey)} {
@@ -73,7 +80,7 @@ func TestParseAcceptsOnlyStrongKeys(t *testing.T) {
 	}
 	for name, test := range map[string]struct{ line, want string }{
 		"rsa 2048":  {authorizedKey(t, &rsa2048.PublicKey), "ssh-rsa keys must be at least 3072 bits, this one is 2048"},
-		"dsa":       {authorizedKey(t, &dsaKey.PublicKey), `ssh-dss keys aren't accepted; use ssh-ed25519`},
+		"dsa":       {"ssh-dss " + base64.StdEncoding.EncodeToString(dsaWire), `ssh-dss keys aren't accepted; use ssh-ed25519`},
 		"not a key": {"hello", "not an SSH public key"},
 		"empty":     {"  ", "not an SSH public key"},
 	} {

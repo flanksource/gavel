@@ -39,6 +39,9 @@ type Key struct {
 // Parse reads one authorized_keys line, accepting ssh-ed25519, ecdsa-sha2-*, and ssh-rsa
 // of at least 3072 bits.
 func Parse(line string) (gossh.PublicKey, error) {
+	if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == "ssh-dss" {
+		return nil, fmt.Errorf("%w: ssh-dss keys aren't accepted; use ssh-ed25519", ErrUnsupportedKey)
+	}
 	key, _, _, _, err := gossh.ParseAuthorizedKey([]byte(strings.TrimSpace(line)))
 	if err != nil {
 		return nil, fmt.Errorf("%w: not an SSH public key (paste one line of a .pub file)", ErrUnsupportedKey)
