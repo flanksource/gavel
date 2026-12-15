@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/api"
 	"github.com/flanksource/gavel/budget"
 	"github.com/flanksource/gavel/platform"
 	"github.com/google/uuid"
@@ -18,10 +20,26 @@ import (
 type Plans struct {
 	Catalog Catalog
 	DB      *gorm.DB
+	// Clerk is read again for a subscription whose period ended with no webhook event moving it.
+	Clerk api.ClerkOrganizations
 }
 
 // gib is a GiB in bytes.
 const gib = 1 << 30
+
+// renew reads org's subscription from Clerk again and keeps the plan it is on now.
+func (p Plans) renew(ctx context.Context, org uuid.UUID) (Subscription, bool, error) {
+	store := Store{DB: p.DB}
+	clerkOrg, err := store.ClerkOrganization(ctx, org)
+	if err != nil {
+		return Subscription{}, false, err
+	}
+	subscription, err := p.Clerk.BillingSubscription(ctx, clerkOrg)
+	if err != nil {
+		return Subscription{}, false, err
+	}
+	return store.Update(ctx, org, subscription, time.Now())
+}
 
 // Budgets are org's plan's compute minutes, storage and sticky sandboxes, with how much of each it
 // uses: its minutes since its period started, or ever on a plan whose minutes never reset.
@@ -29,6 +47,15 @@ func (p Plans) Budgets(ctx context.Context, org uuid.UUID, runLifetime time.Dura
 	subscription, subscribed, err := Store{DB: p.DB}.Get(ctx, org)
 	if err != nil {
 		return nil, err
+	}
+	if subscribed && subscription.Ended(time.Now()) {
+		renewed, found, err := p.renew(ctx, org)
+		if err != nil {
+			logger.Warnf("billing: organization %s's %s period ended at %s, and gavel could not read what follows it from Clerk, so its minutes count from %s until it can: %v",
+				org, subscription.Plan, subscription.PeriodEnd.UTC().Format(time.RFC3339), subscription.PeriodStart.UTC().Format(time.RFC3339), err)
+		} else {
+			subscription, subscribed = renewed, found
+		}
 	}
 	plan := p.Catalog.DefaultPlan()
 	if subscribed {

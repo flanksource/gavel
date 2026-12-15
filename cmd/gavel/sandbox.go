@@ -105,7 +105,7 @@ func newSandboxDispatcher(ctx context.Context, opts DashboardOptions, db *gorm.D
 				return nil, fmt.Errorf("--billing-plans: %w", err)
 			}
 			dispatcher.Plans = &plans
-			dispatcher.Admission.Budgets.Plans = billing.Plans{Catalog: plans, DB: db}
+			dispatcher.Admission.Budgets.Plans = billing.Plans{Catalog: plans, DB: db, Clerk: clerkBackend(opts)}
 		}
 		dispatcher.Sticky = &sandbox.StickySandboxes{
 			DB: db, Client: templates.Client, Templates: templates, Admission: dispatcher.Admission, Egress: opts.SubstrateEgress,

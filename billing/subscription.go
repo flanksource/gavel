@@ -27,6 +27,11 @@ type Subscription struct {
 // PastDue reports a renewal Clerk could not charge.
 func (s Subscription) PastDue() bool { return s.Status == "past_due" }
 
+// Ended reports a period that ended by now.
+func (s Subscription) Ended(now time.Time) bool {
+	return s.PeriodEnd != nil && !now.Before(*s.PeriodEnd)
+}
+
 // Current is the plan subscription has the organization on at now: the item whose period holds
 // now, latest first, that runs (active, past due, or canceled but running to its period's end).
 // A subscription past due is past due whichever item runs. Found is false when no item runs.
@@ -67,6 +72,16 @@ func (st Store) Save(ctx context.Context, org uuid.UUID, s Subscription) error {
 	return nil
 }
 
+// Update keeps the plan subscription has org on at now, or forgets org's subscription when none
+// runs, which puts it on the default plan. Found is false then.
+func (st Store) Update(ctx context.Context, org uuid.UUID, subscription api.BillingSubscription, now time.Time) (Subscription, bool, error) {
+	current, found := Current(subscription, now)
+	if !found {
+		return Subscription{}, false, st.Remove(ctx, org)
+	}
+	return current, true, st.Save(ctx, org, current)
+}
+
 // Get is org's subscription; found is false when it has none, which puts it on the default plan.
 func (st Store) Get(ctx context.Context, org uuid.UUID) (s Subscription, found bool, err error) {
 	err = st.DB.WithContext(ctx).Raw(`SELECT plan, status, period_start, period_end FROM org_billing WHERE org_id = ?`, org).
@@ -86,6 +101,15 @@ func (st Store) Remove(ctx context.Context, org uuid.UUID) error {
 		return fmt.Errorf("forget organization %s's subscription: %w", org, err)
 	}
 	return nil
+}
+
+// ClerkOrganization is the ID Clerk knows org by.
+func (st Store) ClerkOrganization(ctx context.Context, org uuid.UUID) (string, error) {
+	var clerkOrg string
+	if err := st.DB.WithContext(ctx).Raw(`SELECT clerk_org_id FROM orgs WHERE id = ?`, org).Row().Scan(&clerkOrg); err != nil {
+		return "", fmt.Errorf("read organization %s's Clerk organization ID: %w", org, err)
+	}
+	return clerkOrg, nil
 }
 
 // Organization is the organization Clerk instance issuer knows as clerkOrg; found is false when

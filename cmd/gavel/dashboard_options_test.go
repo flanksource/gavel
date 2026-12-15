@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/substrate"
+	"github.com/flanksource/gavel/api"
 	"github.com/flanksource/gavel/billing"
 	"github.com/flanksource/gavel/internal/logtest"
 	"github.com/flanksource/gavel/sandbox"
@@ -369,12 +370,13 @@ func TestBillingHoldsSubstrateRunsToThePlanCatalog(t *testing.T) {
 
 	plans := filepath.Join(t.TempDir(), "plans.yaml")
 	require.NoError(t, os.WriteFile(plans, []byte("default: free\nplans:\n  - {slug: free, name: Free, minutes: 15, once: true, storage: 20Gi}\n"), 0o600))
-	opts.Billing, opts.BillingPlans = "clerk", plans
+	opts.Billing, opts.BillingPlans, opts.clerkSecretKey = "clerk", plans, "sk_test_billing"
 	billed, err := newSandboxDispatcher(t.Context(), opts, nil, nil, nil, sources, http.NotFoundHandler())
 	require.NoError(t, err)
 	require.NotNil(t, billed.Plans)
 	assert.Equal(t, "free", billed.Plans.DefaultPlan().Slug)
-	assert.Equal(t, billing.Plans{Catalog: *billed.Plans}, billed.Admission.Budgets.Plans, "runs are admitted within their organization's plan")
+	assert.Equal(t, billing.Plans{Catalog: *billed.Plans, Clerk: api.ClerkOrganizations{SecretKey: "sk_test_billing"}}, billed.Admission.Budgets.Plans,
+		"runs are admitted within their organization's plan, read again from Clerk when its period ends")
 
 	require.NoError(t, os.WriteFile(plans, []byte("default: free\nplans: []\n"), 0o600))
 	_, err = newSandboxDispatcher(t.Context(), opts, nil, nil, nil, sources, http.NotFoundHandler())
