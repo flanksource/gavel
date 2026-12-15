@@ -114,9 +114,9 @@ export function HeaderActionsMenu({
           type="button"
           title="Issue actions"
           aria-label="Issue actions"
-          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="size-8 border border-border text-foreground hover:bg-muted [&_svg]:size-5"
         >
-          <UiDotsVertical className="text-sm" />
+          <UiDotsVertical stroke="currentColor" strokeWidth={18} />
         </Button>
       }
     >
@@ -400,4 +400,3 @@ function MobileMenuItem({
     </Button>
   );
 }
-

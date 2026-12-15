@@ -2,7 +2,7 @@
 // one run's results. A run still streaming is re-read every few seconds, so a member can watch it.
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
-import { UiWorkflow } from '@flanksource/clicky-ui/icons';
+import { UiPlayCircle } from '@flanksource/clicky-ui/icons';
 import { fetchJSON } from '../query';
 import type { Project } from '../types';
 import { LogViewer } from './LogViewer';
@@ -52,7 +52,7 @@ export function CIRunsList({ project, onSelect }: { project: Project; onSelect: 
   const now = Date.now();
   return (
     <section className="flex flex-col gap-3">
-      <h3 className="flex items-center gap-2 font-medium"><UiWorkflow aria-hidden className="size-4 text-muted-foreground" />CI runs</h3>
+      <h3 className="flex items-center gap-2 font-medium"><UiPlayCircle aria-hidden className="size-4 text-muted-foreground" />CI runs</h3>
       {runs.error && <p className="text-muted-foreground">{runs.error.message}</p>}
       {runs.data && runs.data.length === 0 && (
         <p className="text-muted-foreground">No CI runs yet. Set the gavel action's gavel-server input to this dashboard's URL.</p>
@@ -90,7 +90,7 @@ export function CIRunView({ project, runId, onBack }: { project: Project; runId:
   const logTail = (snapshot as { log_tail?: string } | undefined)?.log_tail ?? '';
   return (
     <div className="flex h-full min-h-0 flex-col text-sm">
-      <div className="flex flex-wrap items-center gap-3 border-b border-border px-5 py-3 text-[13px] text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3 text-[13px] text-muted-foreground md:px-5">
         <Button type="button" variant="ghost" onClick={onBack}>← {project.name}</Button>
         <span className="break-all font-mono">{runId}</span>
         {running && <span className="text-blue-600">running, refreshing every {livePollMs / 1000}s</span>}
@@ -98,7 +98,7 @@ export function CIRunView({ project, runId, onBack }: { project: Project; runId:
       {run.error && <p role="alert" className="p-4 text-red-600">{run.error.message}</p>}
       {!snapshot && !run.error && <p className="p-4 text-muted-foreground">Loading…</p>}
       {logTail && (
-        <details className="border-b border-border px-8 py-3 [&_pre]:p-3 [&_pre]:text-[13px] [&_button]:text-[13px]">
+        <details className="border-b border-border px-4 py-3 md:px-8 [&_pre]:p-3 [&_pre]:text-[13px] [&_button]:text-[13px]">
           <summary className="cursor-pointer font-medium">Diagnostics</summary>
           <LogViewer logs={logTail} collapsedLines={40} />
         </details>

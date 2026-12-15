@@ -2,9 +2,8 @@
 import { useState } from 'react';
 import { OrganizationSwitcher, UserButton, useClerk, useOrganization, useUser } from '@clerk/react';
 import { useQuery } from '@tanstack/react-query';
-import { Button, DropdownMenu, Modal, SegmentedControl } from '@flanksource/clicky-ui/components';
-import { useTheme } from '@flanksource/clicky-ui/hooks';
-import { UiChevronDown, UiDesktop, UiKey, UiSearch, UiUser } from '@flanksource/clicky-ui/icons';
+import { Button, DropdownMenu } from '@flanksource/clicky-ui/components';
+import { UiChevronDown, UiKey, UiSearch, UiUser } from '@flanksource/clicky-ui/icons';
 import { currentAuthMode } from '../query';
 import { CommitIdentityPanel } from './CommitIdentityPanel';
 import { ConnectGitHubButton } from './GitHubConnect';
@@ -55,18 +54,7 @@ export function WorkspaceSwitcher() {
   );
 }
 
-function Appearance({ onClose }: { onClose: () => void }) {
-  const { theme, setTheme } = useTheme();
-  return (
-    <Modal open title="Appearance" size="sm" onClose={onClose}>
-      <SegmentedControl aria-label="Theme" value={theme} onChange={setTheme}
-        options={[{ id: 'system', label: 'System' }, { id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }]} />
-    </Modal>
-  );
-}
-
 function ClerkUserMenu({ inbox, onGrabber }: { inbox: boolean; onGrabber: () => void }) {
-  const [appearanceOpen, setAppearanceOpen] = useState(false);
   return (
     <div className="flex items-center gap-2">
       {!inbox && <>
@@ -74,10 +62,8 @@ function ClerkUserMenu({ inbox, onGrabber }: { inbox: boolean; onGrabber: () => 
         <OrganizationSwitcher appearance={{ elements: { organizationSwitcherTrigger: { color: 'var(--foreground)' } } }}
           hidePersonal afterSelectOrganizationUrl="/" organizationProfileMode="navigation" organizationProfileUrl={settingsPath} />
       </>}
-      {appearanceOpen && <Appearance onClose={() => setAppearanceOpen(false)} />}
       <UserButton appearance={inbox ? { variables: profileColors } : undefined}>
         <UserButton.MenuItems>
-          {inbox && <UserButton.Action label="Appearance" labelIcon={<UiDesktop />} onClick={() => setAppearanceOpen(true)} />}
           <UserButton.Action label="Grabber" labelIcon={<UiSearch />} onClick={onGrabber} />
         </UserButton.MenuItems>
         <UserButton.UserProfilePage label="SSH keys" url="ssh-keys" labelIcon={<UiKey />}>

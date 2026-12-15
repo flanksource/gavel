@@ -3,7 +3,7 @@
 import { useId, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Modal, Select } from '@flanksource/clicky-ui/components';
-import { UiInfo, UiKey } from '@flanksource/clicky-ui/icons';
+import { UiInfo, UiKey, UiLogoAnthropic } from '@flanksource/clicky-ui/icons';
 import { SettingsDisclosure } from './settings/SettingsDisclosure';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
 import { timeAgo } from '../utils';
@@ -91,9 +91,7 @@ export function ModelKeysPage() {
   const [adding, setAdding] = useState(false);
   return (
     <div className="flex flex-col gap-6 text-sm">
-      <SettingsHeader title="Model keys" action={modelKeys.data?.canEdit && <Button onClick={() => setAdding(true)}>Add key</Button>}>
-        Each step uses the active key for its model’s provider. The provider bills the organization.
-      </SettingsHeader>
+      <SettingsHeader title="Model keys" action={modelKeys.data?.canEdit && <Button onClick={() => setAdding(true)}>Add key</Button>} />
       <ModelKeysPanel />
       {modelKeys.data && <HowARunUsesTheKey data={modelKeys.data} />}
       {adding && modelKeys.data?.canEdit && (
@@ -138,19 +136,16 @@ function ProviderKeys({ provider, data }: { provider: string; data: ModelKeys })
   const [removing, setRemoving] = useState<ModelKey>();
 
   return (
-    <section className="flex flex-col gap-3" aria-labelledby={`model-keys-${provider}`}>
-      <div className="flex flex-col gap-0.5">
-        <h3 id={`model-keys-${provider}`} className="font-semibold">{name}</h3>
-        {provider === 'openrouter' && (
-          <p className="break-words text-muted-foreground">
-            In <code>.gavel.yaml</code>, set <code>model: openrouter/qwen/qwen3-coder</code> under a step such as <code>todos.run</code>.
-            {' '}Choose a model that supports tool calls.
-          </p>
-        )}
-        {keys.length > 1 && <span className="text-muted-foreground">
-          New runs use the active key. Existing runs keep their original key unless you remove it.
-        </span>}
-      </div>
+    <section aria-labelledby={`model-keys-${provider}`}>
+      <h3 id={`model-keys-${provider}`} className="flex items-center gap-2.5 font-semibold">
+        {provider === 'anthropic' ? <UiLogoAnthropic className="size-5" /> : provider === 'openrouter' ? (
+          <svg aria-hidden="true" className="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+            <path d="M1 12h3c6 0 6-6 13-6h3M4 12c6 0 6 6 13 6h3" />
+            <path fill="currentColor" stroke="none" d="M16 2l8 4-8 4zm0 12 8 4-8 4z" />
+          </svg>
+        ) : <UiKey className="size-5" />}
+        {name}
+      </h3>
       {keys.length > 0 ? (
         <div className="divide-y divide-border">
           {keys.map(key => (
@@ -165,10 +160,7 @@ function ProviderKeys({ provider, data }: { provider: string; data: ModelKeys })
           ))}
         </div>
       ) : (
-        <div className="text-[13px] text-muted-foreground">
-          {kinds.length === 1 ? `No ${name} key. Add one to run steps that use ${name}.` :
-            `No ${name} key. Runs can use ${kinds.map(kind => `${article(kind.label)} ${kind.label}`).join(' or ')}.`}
-        </div>
+        <p className="mt-2 pl-7 text-[13px] text-muted-foreground">No key added</p>
       )}
       {editing && <KeyDialog kinds={kinds} keys={data.keys} editing={editing} onClose={() => setEditing(undefined)} />}
       {removing && <RemoveDialog modelKey={removing} kinds={kinds} keys={keys} onClose={() => setRemoving(undefined)} />}
@@ -191,31 +183,27 @@ function KeyCard({ modelKey: key, kind, canEdit, onEdit, onRemove }: {
   const set = `${kind?.label ?? key.kind} · set ${formatDate(key.updatedAt)}${key.updatedByName ? ` by ${key.updatedByName}` : ''}`;
 
   return (
-    <article aria-labelledby={`model-key-${key.id}`} className="flex flex-wrap items-start justify-between gap-3 py-4 first:pt-1 last:pb-0">
-      <div className="flex min-w-0 flex-[1_1_20rem] items-start gap-3">
-        <UiKey aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-        <div className="flex min-w-0 flex-col gap-1 text-[13px] [overflow-wrap:anywhere]">
-          <div className="flex flex-wrap items-center gap-2">
-            <h4 id={`model-key-${key.id}`} className="text-sm font-medium">{key.name}</h4>
-            {key.inUse && <span className="text-green-700 dark:text-green-400">Used by runs</span>}
-            <code className="text-muted-foreground">{`${kind?.keyPrefix ?? ''} •••• ${key.hint}`}</code>
-          </div>
-          <span className="text-muted-foreground">{set}</span>
-          <span className="text-muted-foreground">{usage(key)}</span>
+    <article aria-label={key.name}>
+      <SettingsDisclosure icon={<UiKey />} title={key.name}
+        value={key.inUse ? <span className="text-green-700">Used by runs</span> : 'Spare'}>
+        <div className="space-y-1 [overflow-wrap:anywhere]">
+          <code>{`${kind?.keyPrefix ?? ''} •••• ${key.hint}`}</code>
+          <p>{set}</p>
+          <p>{usage(key)}</p>
           {use.error && <p role="alert" className="text-destructive">{errorText(use.error)}</p>}
         </div>
-      </div>
-      {canEdit && (
-        <div className="flex flex-none flex-wrap gap-2">
-          {!key.inUse && (
-            <Button variant="outline" aria-label={`Use ${key.name} for runs`} loading={use.isPending} onClick={() => use.mutate()}>
-              Use for runs
-            </Button>
-          )}
-          <Button variant="ghost" className="text-primary" aria-label={`Edit ${key.name}`} onClick={onEdit}>Edit</Button>
-          <Button variant="ghost" className="text-destructive" aria-label={`Remove ${key.name}`} onClick={onRemove}>Remove</Button>
-        </div>
-      )}
+        {canEdit && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {!key.inUse && (
+              <Button variant="outline" aria-label={`Use ${key.name} for runs`} loading={use.isPending} onClick={() => use.mutate()}>
+                Use for runs
+              </Button>
+            )}
+            <Button variant="outline" className="text-foreground" aria-label={`Edit ${key.name}`} onClick={onEdit}>Edit</Button>
+            <Button variant="ghost" className="text-destructive" aria-label={`Remove ${key.name}`} onClick={onRemove}>Remove</Button>
+          </div>
+        )}
+      </SettingsDisclosure>
     </article>
   );
 }
@@ -454,7 +442,14 @@ function HowARunUsesTheKey({ data }: { data: ModelKeys }) {
 
   return (
     <section aria-label="How a run uses the key" className="border-t border-border">
-      <SettingsDisclosure icon={<UiInfo />} title="How a run uses the key">
+      <SettingsDisclosure icon={<UiInfo className="text-current" />} title="How a run uses the key">
+        <p className="mb-3">Each step uses the active key for its model’s provider. The provider bills the organization.</p>
+        {data.keys.some(key => !key.inUse) && <p className="mb-3">Existing runs keep their original key unless you remove it.</p>}
+        {data.kinds.some(kind => kind.provider === 'openrouter') && (
+          <p className="mb-3 [overflow-wrap:anywhere]">
+            For OpenRouter, set <code>model: openrouter/qwen/qwen3-coder</code> under a step such as <code>todos.run</code> in <code>.gavel.yaml</code>. Choose a model that supports tool calls.
+          </p>
+        )}
         <p className="mb-3">
           The key stays outside the sandbox. The gateway adds it only to requests to your provider.
         </p>

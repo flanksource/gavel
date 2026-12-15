@@ -3,7 +3,7 @@ import { Button, DropdownMenu, SplitButton, type DropdownMenuItem } from '@flank
 import { Icon } from '@flanksource/clicky-ui/data';
 import type { StaticIconComponent } from '@flanksource/clicky-ui/data';
 import { cn } from '@flanksource/clicky-ui/utils';
-import { UiCheckFilled, UiCog, UiGitBranch, UiListChecks, UiStop } from '@flanksource/clicky-ui/icons';
+import { UiCheckFilled, UiCog, UiDotsVertical, UiGitBranch, UiListChecks, UiStop } from '@flanksource/clicky-ui/icons';
 import type { TodoItem, TodoLifecycleStep, TodoRunEffort, TodoRunOptions } from '../../types';
 import { Spinner } from '../../icons/Spinner';
 import { TodoRuntimeSummary } from './TodoRuntimeSummary';
@@ -368,9 +368,9 @@ export function TodoOverflowButton({ items, disabled }: { items: DropdownMenuIte
           disabled={disabled}
           title="Issue actions"
           aria-label="Issue actions"
-          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+          className="size-8 border border-border text-foreground hover:bg-muted [&_svg]:size-5"
         >
-          <span aria-hidden="true">⋮</span>
+          <UiDotsVertical stroke="currentColor" strokeWidth={18} />
         </Button>
       }
     />

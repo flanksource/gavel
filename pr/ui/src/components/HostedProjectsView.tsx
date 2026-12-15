@@ -107,7 +107,7 @@ function ProjectActions({ project, onSelectRun, onSelectCIRun }: {
   const recent = (runs.data ?? []).filter(run => run.repo === project.name && (run.kind === 'test' || run.kind === 'lint')).slice(0, recentRunsShown);
 
   return (
-    <div className="mx-auto flex h-full min-h-0 w-full max-w-[54rem] flex-col gap-6 overflow-y-auto p-8 text-sm">
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-[54rem] flex-col gap-4 overflow-y-auto p-4 text-sm md:gap-6 md:p-8">
       <h2 className="break-words text-xl font-semibold tracking-tight">{project.name}</h2>
       <div className="flex flex-wrap items-end gap-3">
         <div className="flex min-w-0 flex-[1_1_14rem] flex-col gap-2">

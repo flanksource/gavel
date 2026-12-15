@@ -1,26 +1,41 @@
-import type { ComponentType } from 'react';
 import { useTheme } from '@flanksource/clicky-ui/hooks';
 import { Button } from '@flanksource/clicky-ui/components';
-import type { IconProps } from '@flanksource/clicky-ui/icons';
 import { UiDesktop, UiMoon, UiSun } from '@flanksource/clicky-ui/icons';
 
-// Cycles light -> dark -> system. The icon reflects the *resolved* theme so
-// the user sees what's currently rendered; the title shows the explicit mode.
 const NEXT: Record<string, 'light' | 'dark' | 'system'> = {
   light: 'dark',
   dark: 'system',
   system: 'light',
 };
 
-const ICON: Record<string, ComponentType<IconProps>> = {
-  light: UiDesktop,
-  dark: UiDesktop,
+const ICON = {
+  light: UiSun,
+  dark: UiMoon,
   system: UiDesktop,
 };
 
+export function SidebarTheme({ rail = false }: { rail?: boolean }) {
+  const { theme, setTheme } = useTheme();
+  return (
+    <div role="group" aria-label="Theme" className={`flex shrink-0 rounded-xl bg-muted ${rail ? 'flex-col p-1' : 'p-0.5'}`}>
+      {(['light', 'dark', 'system'] as const).map(mode => {
+        const Icon = ICON[mode];
+        const label = `Use ${mode} theme`;
+        return (
+          <button type="button" key={mode} title={label} aria-label={label} aria-pressed={theme === mode}
+            onClick={() => setTheme(mode)}
+            className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm">
+            <Icon className={rail ? 'size-5' : 'size-4'} />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function ThemeToggle() {
-  const { theme, resolvedTheme, setTheme } = useTheme();
-  const Icon = theme === 'system' ? ICON.system : resolvedTheme === 'dark' ? UiMoon : UiSun;
+  const { theme, setTheme } = useTheme();
+  const Icon = ICON[theme];
   return (
     <Button
       variant="ghost"

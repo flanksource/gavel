@@ -2,13 +2,12 @@ import type { ComponentType } from 'react';
 import { ListMenuItem } from '@flanksource/clicky-ui/components';
 import type { IconProps } from '@flanksource/clicky-ui/icons';
 import {
-  UiCircleXFilled,
+  UiCircleX,
   UiWarningTriangle,
   UiGitGraph,
   UiGitMerge,
   UiGitPr,
   UiCircleFilled,
-  UiCheckFilled,
   UiPass,
   UiError,
   UiDebugStepOver,
@@ -62,7 +61,7 @@ export function prStatusIcon(pr: PRItem, gavel?: GavelResultsSummary): { group: 
   // test suite still shows up as a red PR row.
   if (gavel) {
     if (gavel.testsFailed > 0) {
-      return { group: 'Failing', icon: UiCircleXFilled, color: 'text-red-600', title: `${gavel.testsFailed} gavel test${gavel.testsFailed !== 1 ? 's' : ''} failed${timedOutNote(gavel)}` };
+      return { group: 'Failing', icon: UiCircleX, color: 'text-red-600', title: `${gavel.testsFailed} gavel test${gavel.testsFailed !== 1 ? 's' : ''} failed${timedOutNote(gavel)}` };
     }
     if (gavel.lintViolations > 0) {
       return { group: 'Warnings', icon: UiWarningTriangle, color: 'text-yellow-600', title: `${gavel.lintViolations} lint violation${gavel.lintViolations !== 1 ? 's' : ''}` };
@@ -75,9 +74,9 @@ export function prStatusIcon(pr: PRItem, gavel?: GavelResultsSummary): { group: 
   if (pr.state === 'CLOSED') return { group: 'Closed', icon: UiGitPr, color: 'text-red-600', title: 'Closed' };
   if (pr.isDraft) return { group: 'Draft', icon: UiGitPr, color: 'text-muted-foreground', title: 'Draft' };
   if (pr.checkStatus) {
-    if (pr.checkStatus.failed > 0) return { group: 'Failing', icon: UiCircleXFilled, color: 'text-red-600', title: `${pr.checkStatus.failed} checks failed` };
+    if (pr.checkStatus.failed > 0) return { group: 'Failing', icon: UiCircleX, color: 'text-red-600', title: `${pr.checkStatus.failed} checks failed` };
     if (pr.checkStatus.running > 0) return { group: 'Running', icon: UiCircleFilled, color: 'text-yellow-600', title: `${pr.checkStatus.running} checks running` };
-    if (pr.checkStatus.passed > 0) return { group: 'Passing', icon: UiCheckFilled, color: 'text-green-600', title: 'All checks passed' };
+    if (pr.checkStatus.passed > 0) return { group: 'Passing', icon: UiPass, color: 'text-green-600', title: 'All checks passed' };
   }
   return { group: 'Open', icon: UiGitPr, color: 'text-green-600', title: 'Open' };
 }
@@ -169,21 +168,25 @@ export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, 
   const StatusIcon = status.icon;
   const showAuthor = !!pr.author && pr.author.toLowerCase() !== viewer?.toLowerCase();
 
+  if (mobile) inbox = { compact: false, showStatus: true };
   if (inbox) return (
     <button type="button" className="inbox-row flex w-full items-start gap-3 text-left" aria-current={selected} onClick={onClick} title={`${pr.repo} #${pr.number} · ${status.title}`}>
       {inbox.showStatus && <StatusIcon className={`mt-0.5 shrink-0 text-base ${status.color}`} title={status.title} aria-label={status.title} />}
       {inbox.compact && <span className="text-xs leading-5 tabular-nums text-muted-foreground">#{pr.number}</span>}
       <span className={`min-w-0 flex-1 ${inbox.compact ? 'flex items-center gap-3' : ''}`}>
         <span className={inbox.compact ? 'truncate text-[13px] font-medium leading-5' : 'line-clamp-2 break-words text-sm font-medium'} title={pr.title}>{pr.title}</span>
+        {mobile && <span className="mt-1 block truncate text-[13px] text-muted-foreground">
+          #{pr.number} · <RowAge iso={pr.updatedAt} />{pr.isDraft && ' · Draft'}{showAuthor && !pr.repo.startsWith(`${pr.author}/`) && ` · ${pr.author}`}
+        </span>}
         {inbox.repo && <span className={`flex min-w-0 gap-1.5 text-muted-foreground ${inbox.compact ? 'ml-auto max-w-[40%] shrink-0 text-xs' : 'mt-0.5 text-[13px]'}`} title={pr.repo}>
           <span className="truncate">{inbox.repo}</span>{!inbox.compact && <span>#{pr.number}</span>}
         </span>}
       </span>
-      <span className="flex items-center gap-2 text-xs leading-5 tabular-nums text-muted-foreground">
-        {!inbox.compact && !inbox.repo && `#${pr.number}`}
+      <span className="flex items-center gap-2 text-xs leading-5 tabular-nums text-muted-foreground empty:hidden">
+        {!mobile && !inbox.compact && !inbox.repo && `#${pr.number}`}
         {hasConflict && <UiGitMerge className="text-red-500" title="Merge conflicts" />}
         {unread && <span className="size-1.5 rounded-full bg-primary" aria-label="unread" />}
-        <RowAge iso={pr.updatedAt} />
+        {!mobile && <RowAge iso={pr.updatedAt} />}
       </span>
     </button>
   );
@@ -191,7 +194,7 @@ export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, 
   return (
     <ListMenuItem
       active={selected}
-      accentClassName={mobile ? 'border-transparent' : borderColor(pr, gavelResults)}
+      accentClassName={borderColor(pr, gavelResults)}
       className="px-3 py-2"
       onClick={onClick}
     >
@@ -256,9 +259,9 @@ export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, 
           </span>
         )}
 
-        {!mobile && hasConflict && <span className="text-red-500 font-medium">CONFLICTS</span>}
+        {hasConflict && <span className="text-red-500 font-medium">CONFLICTS</span>}
 
-        {!mobile && pr.checkStatus && <span>{checkSummaryText(pr.checkStatus)}</span>}
+        {pr.checkStatus && <span>{checkSummaryText(pr.checkStatus)}</span>}
 
         {gavelResults && <GavelBadges g={gavelResults} />}
 

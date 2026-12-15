@@ -59,7 +59,7 @@ const panels = [
   { path: 'sticky-sandboxes', label: 'Sticky sandboxes', icon: UiBoxes, content: <StickySandboxesPage /> },
 ];
 
-const sections = [
+export const settingsSections = [
   { path: '', label: 'General', icon: UiOrganization, description: 'Manage your organization’s name, logo and membership.', content: null },
   { path: 'organization-members', label: 'Members', icon: UiUser, description: 'Manage access, roles and pending invitations.', content: null },
   { path: 'github', label: 'GitHub integration', icon: UiGitPr, content: (
@@ -83,13 +83,13 @@ function CreateOrganization() {
 
 // Keep Clerk's membership and profile forms, including their nested routes, inside Gavel's layout.
 export function OrganizationSettings({ section = '', projects = [], onSelect }: { section?: string; projects?: Project[]; onSelect?: (path: string) => void }) {
-  const active = sections.find(item => item.path === section.split('/')[0]) ?? sections[0];
+  const active = settingsSections.find(item => item.path === section.split('/')[0]) ?? settingsSections[0];
   const repos = active.path === 'github' ? projects.filter(project => project.owner?.startsWith('github.com/')) : [];
   if (onSelect) return (
     <div className="flex h-full min-h-0">
-      <nav aria-label="Organization settings" className="flex w-64 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border bg-muted/40 p-3">
+      <nav aria-label="Organization settings" className="hidden w-64 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border bg-muted/40 p-3 md:flex">
         <h1 className="mb-3 px-2 pt-2 text-lg font-semibold tracking-tight">Organization</h1>
-        {sections.map(({ path, label, icon: Icon }) => (
+        {settingsSections.map(({ path, label, icon: Icon }) => (
           <Button key={path} variant="ghost" aria-current={active.path === path ? 'page' : undefined}
             className="h-10 justify-start gap-3 text-sm font-medium text-muted-foreground aria-[current=page]:bg-primary/10 aria-[current=page]:text-primary"
             onClick={() => onSelect(path)}>
@@ -98,8 +98,8 @@ export function OrganizationSettings({ section = '', projects = [], onSelect }: 
         ))}
         <CreateOrganization />
       </nav>
-      <div key={active.path} className="min-w-0 flex-1 overflow-auto bg-card [scrollbar-gutter:stable]">
-        <div className="org-settings mx-auto flex w-full max-w-[54rem] flex-col gap-6 p-8 text-sm">
+      <div key={active.path} className="min-w-0 flex-1 overflow-auto bg-card md:[scrollbar-gutter:stable]">
+        <div className="org-settings mx-auto flex w-full max-w-[54rem] flex-col gap-4 p-4 text-sm md:gap-6 md:p-8">
           {active.content ?? (
             <>
               <SettingsHeader title={active.label}>{active.description}</SettingsHeader>

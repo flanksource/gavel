@@ -88,7 +88,7 @@ export function TodoDetail(props: TodoDetailProps) {
   } = useTodoDetail(props);
   const reusableBranch = useReusableRunBranch(dir, todo?.ref ?? '', events);
   const mobile = useIsMobile();
-  const hostedDesktop = !mobile && !hostControlsVisible(currentAuthMode());
+  const hosted = !hostControlsVisible(currentAuthMode());
 
   if (!todo) {
     return (
@@ -155,7 +155,7 @@ export function TodoDetail(props: TodoDetailProps) {
                   <UiArrowLeft className="text-base" />
                 </Button>
               )}
-              {navigation && (!hostedDesktop || navigation.total > 1) && <TodoNavigationControls {...navigation} />}
+              {navigation && (!hosted || navigation.total > 1) && <TodoNavigationControls {...navigation} />}
               <div className="min-w-0 flex-1">
                 {parentTodo ? (
                   <TodoRouteLink
@@ -184,7 +184,7 @@ export function TodoDetail(props: TodoDetailProps) {
                   />
                 ) : (
                   <div className="group flex min-w-0 items-center gap-2">
-                    {!hostedDesktop && <span
+                    {!hosted && <span
                       className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border md:hidden ${statusClass(todo.status)}`}
                       title={statusLabel(todo.status)}
                       aria-label={statusLabel(todo.status)}
@@ -192,11 +192,11 @@ export function TodoDetail(props: TodoDetailProps) {
                     >
                       <HeaderStatusIcon className="text-xs" />
                     </span>}
-                    <h1 className="min-w-0 flex-1 truncate text-xl font-semibold leading-8 text-foreground">
+                    <h1 className="min-w-0 flex-1 text-base font-semibold leading-6 text-foreground [overflow-wrap:anywhere] md:truncate md:text-xl md:leading-8">
                       {todo.title}
                     </h1>
                     {todo.pr && <TodoPRBadge pr={todo.pr} link />}
-                    {!hostedDesktop && <span className="hidden md:flex">
+                    {!hosted && <span className="hidden md:flex">
                       <EditPencil label="Edit title" onClick={startEditTitle} disabled={busy} />
                     </span>}
                   </div>
@@ -258,7 +258,7 @@ export function TodoDetail(props: TodoDetailProps) {
                 />
               ) : (
                 <>
-                  {!hostedDesktop && <TodoPhaseTicks todo={todo} />}
+                  {!hosted && <TodoPhaseTicks todo={todo} />}
                   <TodoPhaseButton
                     todo={todo}
                     sessionInProgress={sessionInProgress}
@@ -335,7 +335,7 @@ export function TodoDetail(props: TodoDetailProps) {
                   onSelect={visibility => patch({ visibility })}
                 />
               )}
-              {!hostedDesktop && <Button
+              {!hosted && <Button
                 variant="ghost"
                 type="button"
                 onClick={copyFullId}
@@ -352,7 +352,7 @@ export function TodoDetail(props: TodoDetailProps) {
                 )}
                 <span className="min-w-0 truncate" title={fullTodoId}>{fullTodoId}</span>
               </Button>}
-              {hostedDesktop && copyState === 'copied' && <span role="status">ID copied</span>}
+              {hosted && copyState === 'copied' && <span role="status">ID copied</span>}
               {todo.externalIssue && <ExternalIssueLink issue={todo.externalIssue} />}
               <span className="hidden items-center gap-2 md:flex">
                 {todo && (
@@ -460,7 +460,7 @@ export function TodoDetail(props: TodoDetailProps) {
                     onSave={saveBody}
                     onCancel={() => setEditingBody(false)}
                   />
-                ) : hostedDesktop ? (
+                ) : hosted ? (
                   <div className="flex items-start gap-4">
                     <div className="min-w-0 flex-1">
                       {body ? <Markdown text={body} className="text-sm" /> : <button type="button" className="text-sm text-muted-foreground hover:text-primary" disabled={busy} onClick={startEditBody}>Add a description…</button>}
@@ -488,10 +488,10 @@ export function TodoDetail(props: TodoDetailProps) {
                     <p className="text-sm text-muted-foreground">No body yet.</p>
                   </TodoSection>
                 )}
-                {!hostedDesktop && <TodoCommentBox closed={closed} busy={busy} sendsToSession={sessionInProgress} onComment={comment} />}
-                <div className={hostedDesktop ? 'todo-relations' : 'contents'}>
+                {!hosted && <TodoCommentBox closed={closed} busy={busy} sendsToSession={sessionInProgress} onComment={comment} />}
+                <div className={hosted ? 'todo-relations' : 'contents'}>
                   {(childTodos.length > 0 || !todo.parentId) && (
-                    <TodoChildren todo={todo} dir={dir} childTodos={childTodos} familyStatus={familyStatus} onOpenTodo={onOpenTodo} compactEmpty={hostedDesktop} />
+                    <TodoChildren todo={todo} dir={dir} childTodos={childTodos} familyStatus={familyStatus} onOpenTodo={onOpenTodo} compactEmpty={hosted} />
                   )}
                   <TodoPRLink key={todo.ref} pr={todo.pr} disabled={busy || sessionInProgress} onSave={patch} />
                 </div>
@@ -500,13 +500,13 @@ export function TodoDetail(props: TodoDetailProps) {
                 <TodoRunBranch
                   dir={dir}
                   todoRef={todo.ref}
-                  collapseRetired={hostedDesktop}
+                  collapseRetired={hosted}
                   renderActions={todo.pr ? undefined : latest => <TodoRunLandActions dir={dir} todoRef={todo.ref} todoTitle={todo.title} latest={latest} projectName={props.workspaces?.find(project => project.dir === dir)?.name} />}
                   events={events}
                   onPatch={patch}
                 />
-                {events.length > 0 && <TodoTimeline events={events} compact={hostedDesktop} />}
-                {hostedDesktop && <TodoCommentBox closed={closed} busy={busy} sendsToSession={sessionInProgress} onComment={comment} />}
+                {events.length > 0 && <TodoTimeline events={events} compact={hosted} />}
+                {hosted && <TodoCommentBox closed={closed} busy={busy} sendsToSession={sessionInProgress} onComment={comment} />}
               </div>
             )}
           </div>

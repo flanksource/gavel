@@ -80,7 +80,7 @@ export function TodoToolbar({ todos, sidebarWidth, selecting = false, onSelectin
         : 'min-w-0 shrink-0 flex-nowrap border-b border-border bg-card px-2'}
       variant={compact ? 'menu' : 'inline'}
       filters={bar}
-      leading={inbox ? <h1 className="mr-auto">Todos</h1> : mobile || compact ? undefined : (
+      leading={inbox || mobile ? <h1 className="mr-auto">Todos</h1> : compact ? undefined : (
         <>
           <TodoGroupByMenu groupBy={groupBy} onChange={setGroupBy} />
           <TodoSortByMenu sortBy={sortBy} onChange={setSortBy} />
@@ -91,8 +91,8 @@ export function TodoToolbar({ todos, sidebarWidth, selecting = false, onSelectin
           align="right"
           menuLabel="Todo actions"
           trigger={(
-            <Button type="button" variant="ghost" size="icon" aria-label="More todo actions" title="More todo actions" className="size-9 shrink-0 text-muted-foreground">
-              <UiDotsVertical />
+            <Button type="button" variant="ghost" size="icon" aria-label="More todo actions" title="More todo actions" className="size-9 shrink-0 text-foreground [&_svg]:size-5">
+              <UiDotsVertical stroke="currentColor" strokeWidth={18} />
             </Button>
           )}
           items={menu}

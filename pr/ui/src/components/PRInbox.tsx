@@ -52,7 +52,6 @@ export function PRInbox(props: Props) {
   const shortRepo = compact && prs.every(pr => pr.repo.split('/')[0] === prs[0].repo.split('/')[0]);
   const closed = new Set(collapsed);
   const allClosed = groups.every(group => closed.has(group.id));
-  const allOpen = groups.every(group => !closed.has(group.id));
 
   function update(change: Partial<Preferences>) {
     const next = { ...prefs, ...change };
@@ -84,10 +83,6 @@ export function PRInbox(props: Props) {
         ...modes.map(value => ({ group: 'Group by', label: choice(value, mode === value), onSelect: () => update({ mode: value }) })),
         { group: 'Density', label: choice('Standard', !compact), onSelect: () => update({ compact: false }) },
         { group: 'Density', label: choice('Compact', compact), onSelect: () => update({ compact: true }) },
-        ...(grouped ? [
-          { group: 'Groups', label: 'Collapse all', disabled: allClosed, onSelect: () => collapse(ids, true) },
-          { group: 'Groups', label: 'Expand all', disabled: allOpen, onSelect: () => collapse(ids, false) },
-        ] : []),
       ]} />
       {filterBar}
     </div>

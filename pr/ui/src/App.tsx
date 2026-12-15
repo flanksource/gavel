@@ -30,9 +30,9 @@ import { ProjectDetailPane, ProjectsSidebar } from './components/ProjectsView';
 import { HostedProjectPane, HostedProjectsSidebar } from './components/HostedProjectsView';
 import { ProcessManager } from './components/ProcessManager';
 import { RunsView } from './components/RunsView';
-import { OrganizationSettings } from './components/OrganizationSettings';
+import { OrganizationSettings, settingsPath, settingsSections } from './components/OrganizationSettings';
 import { PastDueBanner, usePastDuePlan } from './components/billing/PastDueBanner';
-import { ThemeToggle } from './components/ThemeToggle';
+import { SidebarTheme, ThemeToggle } from './components/ThemeToggle';
 import { UserMenu, WorkspaceSwitcher } from './components/UserMenu';
 import { githubScopeVisible, hostControlsVisible, tabFor, visibleTabs } from './hostedUI';
 import { currentAuthMode } from './query';
@@ -757,9 +757,22 @@ export function App() {
     />
   );
   const noRepositories = inbox && projectsLoaded && !projectError && allProjects.length === 0;
-  // The phone header keeps the assistant beside search and folds every other
-  // action into the ⋮ toolbar row; `overflow` is that row, so it leaves out the
-  // actions the header already shows.
+  const statusIndicator = (
+    <StatusIndicator
+      issuesOnly={!hostControls && !statusOpen}
+      onOpenChange={setStatusOpen}
+      fetchedAt={fetchedAt}
+      error={error}
+      nextFetchIn={nextFetchIn}
+      paused={paused}
+      rateLimit={rateLimit}
+      onRefresh={handleRefresh}
+      onPause={handlePause}
+      networkBusy={detailLoading || refreshingPRs}
+      gitScan={gitScan}
+    />
+  );
+  // Only the local dashboard needs an overflow row for host controls.
   const shellActions = (overflow: boolean) => (
     <>
       {overflow && activeTab === 'todos' && <TodoReviewButton review={review} />}
@@ -777,22 +790,10 @@ export function App() {
       {!overflow && chatButton}
       {hostControls && <TaskManagerButton basePath="/api/v1" />}
       {hostControls && <ProcessManager projects={scopedProjects} onProcChanged={onProcChanged} />}
-      {githubScopeVisible(authMode) ? (
+      {githubScopeVisible(authMode) && (
         <OrgChooser config={{ ...config, project: scopeProject }} projects={allProjects} onChange={updateScopeConfig} onSetProjectHidden={hideProject} onSetOrgHidden={hideOrg} />
-      ) : !inbox && repositoryPicker}
-      <StatusIndicator
-        issuesOnly={inbox && !statusOpen}
-        onOpenChange={setStatusOpen}
-        fetchedAt={fetchedAt}
-        error={error}
-        nextFetchIn={nextFetchIn}
-        paused={paused}
-        rateLimit={rateLimit}
-        onRefresh={handleRefresh}
-        onPause={handlePause}
-        networkBusy={detailLoading || refreshingPRs}
-        gitScan={gitScan}
-      />
+      )}
+      {statusIndicator}
       {hostControls && (
         <Button
           variant="ghost"
@@ -808,12 +809,6 @@ export function App() {
       )}
       <UserMenu inbox={inbox} />
       {!inbox && <ThemeToggle />}
-      {inbox && (
-        <Button variant="ghost" size="icon" title="Organization settings" aria-label="Organization settings"
-          aria-current={activeTab === 'settings' ? 'page' : undefined} onClick={() => changeTab('settings')}>
-          <UiCog />
-        </Button>
-      )}
     </>
   );
   const bodyBackByTab: Partial<Record<Tab, { selected: boolean; onBack: () => void; label: string }>> = {
@@ -822,20 +817,20 @@ export function App() {
     todos: { selected: selectedPath !== '', onBack: () => navigateTodo(''), label: 'Back to todos' },
     comments: { selected: selectedPath !== '', onBack: () => navigateComment(''), label: 'Back to comments' },
     sessions: { selected: selectedPath !== '', onBack: () => navigateSession(''), label: 'Back to sessions' },
+    runs: { selected: selectedPath !== '', onBack: () => navigateRun(''), label: 'Back to runs' },
   };
   const bodyBack = settingsPage || (activeTab === 'todos' && todosFullWidth) ? undefined : bodyBackByTab[activeTab];
   // AppShell's own back bar is a row of its own; a phone puts the same action
   // in the header, beside the brand, instead.
   const headerBack = isMobile && bodyBack?.selected ? bodyBack : undefined;
   const brand = <img src="/brand/gavel-logo.svg" alt="gavel" className="h-6 dark:brightness-0 dark:invert" />;
-  // The PR filters, count and exports describe the list, so a phone showing a
-  // PR's detail page leaves them out.
+  // Only show filters and the count while the list is visible.
   const prListChrome = activeTab === 'prs' && !(isMobile && selected);
   const prListProps = { prs: filtered, selected, onSelect: handleSelect, unread, syncStatus, gavelResults: gavelResultsMap, projectsByRepo, onProcChanged, viewer, loading: prsAwaitingFirstFetch(snapshot) };
   const prCount = prListChrome && isMobile ? (
-    <span className="whitespace-nowrap text-xs text-muted-foreground">
+    <h1 className="whitespace-nowrap text-lg font-semibold tracking-tight">
       {filtered.length} pull request{filtered.length !== 1 ? 's' : ''}
-    </span>
+    </h1>
   ) : undefined;
   const exportButton = (
     <ExportSplitButton
@@ -846,24 +841,17 @@ export function App() {
       copyError={copyError}
     />
   );
-  // On a wide screen the exports sit with the selected PR's actions; a phone
-  // keeps them under ⋮ for the list too.
-  const prExports = prListChrome && isMobile ? exportButton : undefined;
-  // A phone keeps the list's chrome to one row: the count sits beside the
-  // Filters button and the exports move under ⋮.
   const prFilterBar = prListChrome
-    ? <FilterBar compact={inbox} filters={filters} onChange={handleFiltersChange} counts={counts} repos={reposList} authors={authors} trailing={prCount} />
+    ? <FilterBar compact={inbox} filters={filters} onChange={handleFiltersChange} counts={counts} repos={reposList} authors={authors} leading={prCount} />
     : undefined;
-  // A phone gets the playground's AppShell header: tabs move into the
-  // navigation drawer, the header keeps search, the assistant and ⋮, and ⋮
-  // opens the remaining actions as a wrapping toolbar row above the filters.
-  const mobileToolbar = mobileMoreOpen || prFilterBar ? (
+  const mobileToolbar = hostControls && mobileMoreOpen ? (
     <>
-      {mobileMoreOpen && shellActions(true)}
-      {mobileMoreOpen && prExports}
+      {shellActions(true)}
+      {activeTab === 'prs' && exportButton}
       {prFilterBar && <div className="basis-full">{prFilterBar}</div>}
     </>
-  ) : undefined;
+  ) : prFilterBar ?? (!hostControls && activeTab === 'todos' && review.count > 0 && !review.active
+    ? <TodoReviewButton review={review} /> : undefined);
 
   return (
     <GitScanContext.Provider value={setGitScan}>
@@ -878,22 +866,40 @@ export function App() {
         ) : brand}
         {...(isMobile
           ? {
+              className: hostControls ? 'phone' : 'inbox phone',
+              sidebarClassName: 'phone-drawer',
+              sidebarHeader: repositoryPicker,
+              sidebarFooter: !hostControls && (
+                <div className="flex items-center gap-2 py-1">
+                  <UserMenu inbox />
+                  <div className="min-w-0 flex-1 [&_button]:max-w-full [&_img]:shrink-0"><WorkspaceSwitcher /></div>
+                  <SidebarTheme />
+                </div>
+              ),
               navSections: [{ items: shownTabs(me.data?.user?.platformAdmin).map(tab => ({
                 key: tab.id,
                 label: tab.label,
                 icon: tab.icon,
                 to: buildRoute({ tab: tab.id, selectedPath: '', scopeProject, projectDiffPath: '', projectRunId: '', projectHistory: false, projectResults: false, projectRef: '', todoView: {}, filters }),
                 active: activeTab === tab.id,
-              })) }],
+              })), groups: hostControls ? [] : [{
+                key: 'settings', label: 'Settings', icon: UiCog,
+                defaultCollapsed: activeTab !== 'settings',
+                items: settingsSections.map(({ path, label, icon }) => ({
+                  key: `settings/${path}`, label, icon,
+                  to: path ? `${settingsPath}/${path}` : settingsPath,
+                  active: activeTab === 'settings' && selectedPath.split('/')[0] === path,
+                })),
+              }] }],
               mobileSidebarLabel: 'Gavel navigation',
               mobileActions: (
                 <MobileShellActions
-                  chat={chatButton}
+                  trailing={hostControls ? chatButton : statusIndicator}
                   newTodoDisabled={todoWorkspaces.length === 0}
                   onNewTodo={newTodo}
                   moreOpen={mobileMoreOpen}
                   onSearch={() => setPaletteOpen(true)}
-                  onToggleMore={() => setMobileMoreOpen(open => !open)}
+                  onToggleMore={hostControls ? () => setMobileMoreOpen(open => !open) : undefined}
                 />
               ),
               toolbar: withPastDue(mobileToolbar),
@@ -906,13 +912,23 @@ export function App() {
               sidebarClassName: 'bg-muted/40 text-muted-foreground border-border [&>div]:border-border [&_button_svg]:size-5',
               sidebar: <TabBar active={activeTab} onChange={changeTab} rail />,
               toolbar: pastDuePlan && <PastDueBanner plan={pastDuePlan} />,
+              sidebarFooter: (
+                <div className="flex flex-col items-center gap-2">
+                  <Button variant="ghost" size="icon" title="Organization settings" aria-label="Organization settings"
+                    className="size-10 rounded-[10px] aria-[current=page]:bg-primary/10 aria-[current=page]:text-primary"
+                    aria-current={activeTab === 'settings' ? 'page' : undefined} onClick={() => changeTab('settings')}>
+                    <UiCog />
+                  </Button>
+                  <SidebarTheme rail />
+                </div>
+              ),
             } : {
               nav: <TabBar active={activeTab} onChange={changeTab} />,
               search: <SearchTrigger onOpen={() => setPaletteOpen(true)} />,
               headerClassName: 'gap-2 py-2 [&_[data-slot=app-shell-search]]:min-w-32',
               toolbar: withPastDue(activeTab === 'todos' && review.count > 0 ? <TodoReviewButton review={review} /> : prFilterBar),
             })}
-        actions={shellActions(false)}
+        actions={isMobile ? undefined : shellActions(false)}
         bodySidebar={
           settingsPage ? undefined : activeTab === 'prs' ? (
             isMobile && !selected
@@ -940,14 +956,14 @@ export function App() {
         bodySplit={hostControls ? bodySplitByTab[activeTab] ?? 38 : dashboardSplit}
         // A narrow body pages between the list and the selected item instead
         // of stacking them; the back bar clears the selection.
-        {...(bodyBack ? { bodyPane: bodyBack.selected ? 'main' : 'sidebar', ...(headerBack ? {} : { onBodyBack: bodyBack.onBack, bodyBackLabel: bodyBack.label }) } as const : {})}
+        {...(bodyBack && activeTab !== 'runs' ? { bodyPane: bodyBack.selected ? 'main' : 'sidebar', ...(headerBack ? {} : { onBodyBack: bodyBack.onBack, bodyBackLabel: bodyBack.label }) } as const : {})}
         // Runs owns its split; give it the same width as AppShell's sidebar pages.
         contentWidth={settingsPage || activeTab === 'settings' || activeTab === 'runs' || (todosFullWidth && !todos.selected) ? 'full' : 'contained'}
         contentClassName="overflow-hidden"
       >
         {settingsPage ? settingsPage : activeTab === 'prs' ? (
           selected ? (
-            <PRDetailPanel inbox={inbox} pr={selected} detail={detail} loading={detailLoading} projects={scopedProjects} onActionDone={refreshDetail} onRefresh={refreshDetail} onClose={closeSelectedPR} exportAction={exportButton} />
+            <PRDetailPanel inbox={!hostControls} pr={selected} detail={detail} loading={detailLoading} projects={scopedProjects} onActionDone={refreshDetail} onRefresh={refreshDetail} onClose={isMobile ? undefined : closeSelectedPR} exportAction={!isMobile && exportButton} />
           ) : (
             <EmptyPane icon={UiGitPr}>Select a PR to view details</EmptyPane>
           )
@@ -986,13 +1002,13 @@ export function App() {
             />
           </div>
         ) : activeTab === 'runs' ? (
-          <RunsView selectedId={selectedPath} onSelect={navigateRun} />
+          <RunsView selectedId={selectedPath} onSelect={navigateRun} mobile={isMobile} />
         ) : activeTab === 'platform' ? (
           <Suspense fallback={<div className="p-4 text-sm text-muted-foreground">Loading the platform dashboard…</div>}>
             <PlatformView selectedOrg={selectedPath} onSelectOrg={navigatePlatformOrg} />
           </Suspense>
         ) : activeTab === 'settings' ? (
-          <OrganizationSettings section={selectedPath} projects={allProjects} onSelect={inbox ? path => commitRoute({ ...routeState, selectedPath: path }) : undefined} />
+          <OrganizationSettings section={selectedPath} projects={allProjects} onSelect={path => commitRoute({ ...routeState, selectedPath: path })} />
         ) : activeTab === 'prompts' ? (
           <PromptsView
             projects={scopedProjects}
@@ -1043,13 +1059,13 @@ function shownTabs(platformAdmin?: boolean) {
 
 const mobileIconButton = 'inline-flex size-11 items-center justify-center rounded-md border transition-colors';
 
-function MobileShellActions({ chat, newTodoDisabled, onNewTodo, moreOpen, onSearch, onToggleMore }: {
-  chat: ReactNode;
+function MobileShellActions({ trailing, newTodoDisabled, onNewTodo, moreOpen, onSearch, onToggleMore }: {
+  trailing: ReactNode;
   newTodoDisabled: boolean;
   onNewTodo: () => void;
   moreOpen: boolean;
   onSearch: () => void;
-  onToggleMore: () => void;
+  onToggleMore?: () => void;
 }) {
   return (
     <>
@@ -1072,8 +1088,8 @@ function MobileShellActions({ chat, newTodoDisabled, onNewTodo, moreOpen, onSear
       >
         <UiAdd className="size-4" />
       </button>
-      {chat}
-      <button
+      {trailing}
+      {onToggleMore && <button
         type="button"
         onClick={onToggleMore}
         aria-expanded={moreOpen}
@@ -1084,7 +1100,7 @@ function MobileShellActions({ chat, newTodoDisabled, onNewTodo, moreOpen, onSear
           : 'border-border bg-background text-muted-foreground hover:text-foreground'}`}
       >
         <UiDotsVertical className="size-4" />
-      </button>
+      </button>}
     </>
   );
 }

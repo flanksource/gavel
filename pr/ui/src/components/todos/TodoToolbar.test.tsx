@@ -256,11 +256,11 @@ describe('TodoToolbar on a phone', () => {
     return { todos, filters, facet, onSelectingChange };
   }
 
-  // The unlabelled Group and Sort dropdowns move into the Filters sheet, so the
-  // row is just Filters and the overflow menu.
   it('folds the group and sort menus into the Filters sheet', () => {
     const { filters } = renderPhone();
-    expect(captured.props.leading).toBeFalsy();
+    render(captured.props.leading as React.ReactNode);
+    expect(screen.getByRole('heading', { name: 'Todos' })).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
     expect(filters.map(f => f.key)).toEqual(['updated', 'status', 'priority', 'activity', 'groupBy', 'sortBy']);
   });
 

@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Button, ListMenuHeader, ListMenuItems, ListMenuSection } from '@flanksource/clicky-ui/components';
-import { UiChevronDown, UiChevronRight, UiFolder } from '@flanksource/clicky-ui/icons';
+import { UiChevronDown, UiChevronRight, UiFolder, UiFolderGit2 } from '@flanksource/clicky-ui/icons';
 import type { Project, TodoDensity, TodoListResponse, TodoStatus } from '../../types';
 import { RepoIcon } from '../RepoIcon';
 import { emptyCounts, TodoActionCounts, TodoCountsBar, TodoRow, type TodoRowTarget } from './format';
@@ -101,7 +101,7 @@ export function WorkspaceTodoGroup({ workspace, data, selectedRef, onSelect, fil
             <span className="truncate text-[13px] font-semibold text-muted-foreground" title={workspace.dir}>{repoShort || workspace.name}</span>
           ) : repo ? (
             <>
-              <RepoIcon repo={repo} size={16} />
+              {onFocusStatus ? <UiFolderGit2 className="size-4 text-muted-foreground" /> : <RepoIcon repo={repo} size={16} />}
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground" title={workspace.dir}>{repoShort}</span>
             </>
           ) : (

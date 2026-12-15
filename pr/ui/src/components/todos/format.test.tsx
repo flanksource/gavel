@@ -83,8 +83,9 @@ describe('StatusIcon glyphs', () => {
     render(<StatusIcon status="failed" />);
     const svg = screen.getByRole('img').querySelector('svg');
 
-    expect([svg?.querySelector('path')?.getAttribute('d'), svg?.style.color])
-      .toEqual([xCircleThin.body.match(/ d="([^"]+)"/)?.[1], 'rgb(225, 29, 72)']);
+    expect(svg?.querySelector('path')?.getAttribute('d')).toBe(xCircleThin.body.match(/ d="([^"]+)"/)?.[1]);
+    expect(svg?.style.color).toBe('currentcolor');
+    expect(screen.getByRole('img').classList.contains('text-red-600')).toBe(true);
   });
 });
 

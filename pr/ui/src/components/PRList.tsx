@@ -10,7 +10,7 @@ import { PRRow } from './PRRow';
 import { ProcControl } from './ProcControl';
 import { groupByOrg, prKey, computeCounts, type RepoGroup } from '../utils';
 import { Avatar } from './Avatar';
-import { UiChevronDown, UiChevronRight, UiCircleXFilled, UiError, UiGitMerge, UiGitPr } from '@flanksource/clicky-ui/icons';
+import { UiChevronDown, UiChevronRight, UiCircleX, UiError, UiFolderGit2, UiGitMerge, UiGitPr } from '@flanksource/clicky-ui/icons';
 import { Spinner } from '../icons/Spinner';
 import { RepoIcon } from './RepoIcon';
 import { TodoBadge } from './TodoBadge';
@@ -60,11 +60,11 @@ function ActionCount({ items }: { items: PRItem[] }) {
   const conflicts = conflictCount(items);
   if (failing === 0 && conflicts === 0) return null;
   const [Icon, count, label] = failing > 0
-    ? [UiCircleXFilled, failing, `${failing} failing`]
+    ? [UiCircleX, failing, `${failing} failing`]
     : [UiGitMerge, conflicts, `${conflicts} conflicting`];
   return (
     <span role="img" aria-label={label} className="inline-flex shrink-0 items-center gap-0.5 text-xs font-normal tabular-nums text-red-600">
-      <Icon />{count}
+      <Icon className="text-current" />{count}
     </span>
   );
 }
@@ -159,7 +159,7 @@ type RepoSectionProps = Omit<Props, 'prs'> & { group: RepoGroup };
 function RepoSection({ group, selected, onSelect, unread, syncStatus, gavelResults, projectsByRepo, onProcChanged, viewer, mobile }: RepoSectionProps) {
   const procStatus = useProcStatus();
   const [open, setOpen] = useState(true);
-  const linked = useQueries({ queries: group.items.map(pr => ({ ...prLinkedTodosQueryOptions(pr.url), enabled: open, staleTime: 30_000 })) });
+  const linked = useQueries({ queries: mobile ? [] : group.items.map(pr => ({ ...prLinkedTodosQueryOptions(pr.url), enabled: open, staleTime: 30_000 })) });
   const todoCounts = projectsByRepo?.[group.repo]?.todoCounts;
   const gitChanges = procStatus?.[group.repo]?.gitChanges;
   return (
@@ -180,7 +180,7 @@ function RepoSection({ group, selected, onSelect, unread, syncStatus, gavelResul
           aria-label={`Open ${group.repo} on ${group.host}`}
           onClick={(e) => e.stopPropagation()}
         >
-          <RepoIcon repo={group.repo} homepageUrl={group.repoHomepageUrl} size={20} />
+          {mobile ? <UiFolderGit2 className="size-4 text-muted-foreground" /> : <RepoIcon repo={group.repo} homepageUrl={group.repoHomepageUrl} size={20} />}
         </a>
         <a
           href={group.webUrl}

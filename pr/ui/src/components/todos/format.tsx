@@ -211,12 +211,12 @@ export function StatusIcon({ status }: { status: TodoStatus | string }) {
   })();
   return (
     <span
-      className="inline-flex h-5 w-5 shrink-0 items-center justify-center"
+      className={`inline-flex h-5 w-5 shrink-0 items-center justify-center bg-transparent! ${statusClass(status)}`}
       title={label}
       aria-label={label}
       role="img"
     >
-      <Icon width={16} height={16} aria-hidden="true" />
+      <Icon color="currentColor" width={16} height={16} aria-hidden="true" />
     </span>
   );
 }

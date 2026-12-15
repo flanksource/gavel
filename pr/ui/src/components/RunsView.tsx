@@ -400,7 +400,7 @@ function RunDetail({ run }: { run: SandboxRun }) {
   ].filter(([, value]) => value);
 
   return (
-    <div className="flex flex-col gap-5 p-8 text-sm">
+    <div className="flex flex-col gap-5 p-4 text-sm md:p-8">
       <header className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -458,7 +458,7 @@ function RunDetail({ run }: { run: SandboxRun }) {
   );
 }
 
-export function RunsView({ selectedId, onSelect }: { selectedId: string; onSelect: (id: string) => void }) {
+export function RunsView({ selectedId, onSelect, mobile }: { selectedId: string; onSelect: (id: string) => void; mobile?: boolean }) {
   const runs = useSandboxRuns();
   const [filter, setFilter] = useState<RunFilter>('all');
   const selected = (runs.data ?? []).find(run => run.id === selectedId);
@@ -473,6 +473,11 @@ export function RunsView({ selectedId, onSelect }: { selectedId: string; onSelec
     return <EmptyPane icon={UiPlayCircle}>No sandbox runs yet. Pushes and hosted agent runs show up here.</EmptyPane>;
   }
   const shown = runs.data.filter(run => matchesFilter(run, filter));
+  const list = <RunList shown={shown} total={runs.data.length} selectedId={selectedId} onSelect={onSelect} filter={filter} onFilter={changeFilter} />;
+  const detail = selected && matchesFilter(selected, filter)
+    ? <RunDetail key={selected.id} run={selected} />
+    : <EmptyPane icon={UiPlayCircle}>{selectedId && !selected ? 'This run is not in the list' : 'Select a run'}</EmptyPane>;
+  if (mobile) return selectedId ? <div className="h-full overflow-y-auto">{detail}</div> : list;
   return (
     <SplitPane
       className="h-full min-h-0"
@@ -480,10 +485,8 @@ export function RunsView({ selectedId, onSelect }: { selectedId: string; onSelec
       minLeft={18}
       minRight={40}
       leftClass="border-r border-border"
-      left={<RunList shown={shown} total={runs.data.length} selectedId={selectedId} onSelect={onSelect} filter={filter} onFilter={changeFilter} />}
-      right={shown.length === 0 ? null : selected && matchesFilter(selected, filter)
-        ? <RunDetail key={selected.id} run={selected} />
-        : <EmptyPane icon={UiPlayCircle}>{selectedId && !selected ? 'This run is not in the list' : 'Select a run'}</EmptyPane>}
+      left={list}
+      right={shown.length === 0 ? null : detail}
     />
   );
 }

@@ -43,7 +43,7 @@ import {
   UiRefresh,
   UiServerProcess,
   UiWarningTriangle,
-  UiWorkflow,
+  UiPlayCircle,
 } from '@flanksource/clicky-ui/icons';
 import type { IconProps } from '@flanksource/clicky-ui/icons';
 import { Spinner } from '../icons/Spinner';
@@ -212,7 +212,7 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
         detail={detail}
         projects={workspaces}
         action={
-          <div className="flex items-center gap-2">
+          <div className={`flex flex-wrap items-center gap-2 ${inbox ? '' : 'max-md:basis-full'}`}>
             <PRActions
               pr={pr}
               detail={detail}
@@ -296,7 +296,7 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
             <Section
               key={`workflows:${pr.url}`}
               title="Workflows"
-              icon={<UiWorkflow aria-hidden className="size-4 text-muted-foreground" />}
+              icon={<UiPlayCircle aria-hidden className="size-4 text-muted-foreground" />}
               summary={inbox && (failed ? `${failed} failed` : `${workflows.length} ${workflows.length === 1 ? 'run' : 'runs'}`)}
               actions={{
                 json: () => detail.runs,
@@ -388,14 +388,14 @@ function DetailTabBar({ active, onChange, commitCount, fileCount, action }: {
           key={t.id}
           aria-pressed={active === t.id}
           variant="ghost"
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-none border-b-2 transition-colors h-auto ${
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-none border-b-2 transition-colors h-auto max-sm:flex-1 max-sm:px-1 max-sm:gap-1 ${
             active === t.id
               ? 'border-blue-600 text-blue-600 font-medium'
               : 'border-transparent text-muted-foreground hover:text-foreground hover:border-border'
           }`}
           onClick={() => onChange(t.id)}
         >
-          <Icon className="text-xs" />
+          <Icon className="text-xs max-sm:hidden" />
           {t.label}
           {t.count != null && t.count > 0 && (
             <span className="text-[10px] bg-muted rounded-full px-1.5 py-0 font-medium">{t.count}</span>
@@ -487,13 +487,13 @@ function PRHeader({ pr, detail, projects, action, inbox, failed }: { pr: PRItem;
           title={pr.repo}
         />}
         <div className="flex-1 min-w-0">
-          {!inbox && <h2 className="text-base font-semibold text-foreground">{pr.title}</h2>}
+          {!inbox && <h2 className="text-base font-semibold text-foreground [overflow-wrap:anywhere]">{pr.title}</h2>}
           <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground mt-0.5 [overflow-wrap:anywhere]">
-            <a href={pr.url} target="_blank" rel="noopener" className="text-blue-600 hover:underline">
+            <a href={pr.url} target="_blank" rel="noopener" className="text-blue-600 hover:underline max-md:basis-full">
               {pr.repo}#{pr.number}
               {inbox && <UiLinkExternal className="ml-1 inline-block" />}
             </a>
-            <span className="mx-1">·</span>
+            <span className="mx-1 max-md:hidden">·</span>
             <Avatar
               src={authorAvatarUrl}
               alt={pr.author}
@@ -522,7 +522,7 @@ function PRHeader({ pr, detail, projects, action, inbox, failed }: { pr: PRItem;
           <span className="text-muted-foreground mx-1">→</span>
           <BranchLink pr={pr} projects={projects} branch={pr.target} />
         </div>
-        <div className="pr-states flex gap-2">
+        <div className="pr-states flex flex-wrap gap-2">
           {inbox && failed > 0 && <span className="text-red-600">Checks failing</span>}
           <span className={stateColor(pr.state, pr.isDraft)}>
             {pr.isDraft ? 'Draft' : pr.state}

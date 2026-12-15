@@ -84,8 +84,8 @@ it('heads the page and lists each provider\'s keys without their values', async 
   render(<ModelKeysPage />, { wrapper: queryTestWrapper() });
 
   expect(screen.getByRole('heading', { level: 2, name: 'Model keys' })).toBeTruthy();
-  expect(screen.getByText('Each step uses the active key for its model’s provider. The provider bills the organization.')).toBeTruthy();
   const team = within(await screen.findByRole('article', { name: 'Team key' }));
+  fireEvent.click(team.getByText('Team key'));
   expect(team.getByText('Used by runs')).toBeTruthy();
   expect(team.getByText('sk-ant-svc •••• 7f3c')).toBeTruthy();
   expect(team.getByText('Anthropic service account key · set 04/12/2026 by Batman')).toBeTruthy();
@@ -109,9 +109,10 @@ it('says when a key\'s runs this month are none, or one', async () => {
 it('warns that agent runs are refused while the organization has no key', async () => {
   stubServer([], true);
   render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
-  expect(await screen.findByText('No model key: agent runs are refused')).toBeTruthy();
-  expect(screen.getByText('Add a key, and agent runs use it.')).toBeTruthy();
-  expect(screen.getByText('No Anthropic key. Runs can use an Anthropic API key or an Anthropic service account key.')).toBeTruthy();
+  const banner = await screen.findByRole('status');
+  expect(within(banner).getByText('No model key: agent runs are refused')).toBeTruthy();
+  expect(within(banner).getByText('Add a key, and agent runs use it.')).toBeTruthy();
+  expect(screen.getByText('No key added')).toBeTruthy();
 });
 
 it('shows members the keys, and that only an admin changes them', async () => {
@@ -141,6 +142,7 @@ it('reads a platform organization\'s keys from the platform API, read-only', asy
 it('makes a spare the key runs use', async () => {
   const requests = stubServer([teamKey(), consoleKey()], true);
   render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
+  fireEvent.click(await screen.findByText('Console fallback'));
   fireEvent.click(await screen.findByRole('button', { name: 'Use Console fallback for runs' }));
   await waitFor(() => expect(within(screen.getByRole('article', { name: 'Console fallback' })).queryByText('Used by runs')).toBeTruthy());
   expect(within(screen.getByRole('article', { name: 'Team key' })).queryByText('Used by runs')).toBeNull();
@@ -230,6 +232,7 @@ it('shows a refused key, and why a check or a save failed', async () => {
 it('renames a key, keeping its value unless another is pasted', async () => {
   const requests = stubServer([teamKey(), consoleKey()], true);
   render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
+  fireEvent.click(await screen.findByText('Team key'));
   fireEvent.click(await screen.findByRole('button', { name: 'Edit Team key' }));
   const dialog = within(screen.getByRole('dialog', { name: 'Edit Team key' }));
 
@@ -256,6 +259,7 @@ it('removing the key runs use asks which key they use instead', async () => {
   const third: ModelKey = { ...consoleKey(), id: 'k3', name: 'Ops sandbox', hint: '0c2e' };
   const requests = stubServer([teamKey(), consoleKey(), third], true);
   render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
+  fireEvent.click(await screen.findByText('Team key'));
   fireEvent.click(await screen.findByRole('button', { name: 'Remove Team key' }));
   const dialog = within(screen.getByRole('dialog', { name: 'Remove Team key?' }));
 
@@ -276,6 +280,7 @@ it('removing the key runs use asks which key they use instead', async () => {
 it('removing the only key says agent runs are then refused', async () => {
   const requests = stubServer([teamKey()], true);
   render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
+  fireEvent.click(await screen.findByText('Team key'));
   fireEvent.click(await screen.findByRole('button', { name: 'Remove Team key' }));
   const dialog = within(screen.getByRole('dialog', { name: 'Remove Team key?' }));
   expect(dialog.getByText('It is this organization\'s only Anthropic key, so runs that use Anthropic are refused until an admin adds one.')).toBeTruthy();
@@ -290,6 +295,7 @@ it('removing a spare says its runs are given the key runs use', async () => {
     ? new Response(JSON.stringify({ error: 'model key not found: organization o1 has no model key k2' }), { status: 404 })
     : undefined);
   render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
+  fireEvent.click(await screen.findByText('Console fallback'));
   fireEvent.click(await screen.findByRole('button', { name: 'Remove Console fallback' }));
   const dialog = within(screen.getByRole('dialog', { name: 'Remove Console fallback?' }));
   expect(dialog.getByText('It is a spare: no new run uses it. Runs that started with it are given Team key instead.')).toBeTruthy();
@@ -301,6 +307,8 @@ it('shows how a run uses the key runs use', async () => {
   stubServer([teamKey(), consoleKey()], true);
   render(<ModelKeysPage />, { wrapper: queryTestWrapper() });
   const how = within(await screen.findByRole('region', { name: 'How a run uses the key' }));
+  fireEvent.click(how.getByText('How a run uses the key'));
+  expect(how.getByText('Each step uses the active key for its model’s provider. The provider bills the organization.')).toBeTruthy();
   expect(how.getByText('The key stays outside the sandbox. The gateway adds it only to requests to your provider.')).toBeTruthy();
   expect(await how.findByText('ANTHROPIC_API_KEY=injected-by-the-substrate-egress-gateway')).toBeTruthy();
   expect(how.getByText('x-api-key: sk-ant-svc…')).toBeTruthy();

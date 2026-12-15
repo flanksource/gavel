@@ -143,7 +143,7 @@ export function TodoRunLandActions({ dir, todoRef, todoTitle, latest, projectNam
       {landing ? (
         <TodoRunLandingSummary landing={landing} />
       ) : (
-        <span className="inline-flex items-center gap-1.5" title={blocked || undefined}>
+        <span className="inline-flex max-w-full flex-wrap items-center gap-1.5" title={blocked || undefined}>
           {hosted && !openPR && (
             <InputField
               aria-label="PR title"
@@ -151,7 +151,7 @@ export function TodoRunLandActions({ dir, todoRef, todoTitle, latest, projectNam
               value={title}
               disabled={land.isPending}
               onChange={value => setTitleEdit({ todoRef, value })}
-              className="h-8 w-64 text-xs"
+              className="h-8 w-64 max-w-full text-xs"
             />
           )}
           {/* A merge cherry-picks onto the host's checkout; a hosted run lands as a pull request. */}

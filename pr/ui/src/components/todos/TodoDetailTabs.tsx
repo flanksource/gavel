@@ -33,7 +33,7 @@ export function TodoDetailTabs({
   sandbox?: boolean;
 }) {
   return (
-    <div className="todo-tabs flex shrink-0 flex-nowrap gap-1 overflow-x-auto border-b border-border bg-background px-4 pt-2">
+    <div className="todo-tabs flex shrink-0 flex-nowrap gap-1 overflow-x-auto border-b border-border bg-background px-4 pt-2 max-sm:gap-0 max-sm:px-1 max-sm:pt-0 max-sm:[&>button]:flex-auto max-sm:[&>button]:gap-1 max-sm:[&>button]:px-1 max-sm:[&>button]:py-3 max-sm:[&>button>svg]:hidden">
       <DetailTab active={tab === 'overview'} onClick={() => onSelect('overview')} icon={UiListFlat} label="Overview" />
       <DetailTab
         active={tab === 'verification'}
