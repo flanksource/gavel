@@ -53,6 +53,11 @@ import (
 // package variable so tests can route it to a fake Clerk.
 var clerkBackendHTTPClient *http.Client
 
+// clerkBackend reaches Clerk's Backend API with the instance's secret key.
+func clerkBackend(opts DashboardOptions) api.ClerkOrganizations {
+	return api.ClerkOrganizations{SecretKey: opts.clerkSecretKey, HTTPClient: clerkBackendHTTPClient}
+}
+
 const (
 	// orgIdleTTL is how long an organization's dashboard stays built without requests.
 	orgIdleTTL = 30 * time.Minute
@@ -154,7 +159,7 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	}
 	issuer := strings.TrimRight(opts.ClerkIssuer, "/")
 	authConfig := ui.AuthConfigResponse{Mode: authClerk, PublishableKey: opts.ClerkPublishableKey, Issuer: issuer, ClientID: opts.ClerkClientID}
-	backend := api.ClerkOrganizations{SecretKey: opts.clerkSecretKey, HTTPClient: clerkBackendHTTPClient}
+	backend := clerkBackend(opts)
 	var billingWebhook *ui.BillingWebhook
 	if opts.Billing == billingClerk {
 		verifier, err := api.NewClerkWebhook(opts.clerkWebhookSecret)

@@ -6,8 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/flanksource/gavel/api"
+	"github.com/flanksource/gavel/api/clerktest"
 	"github.com/flanksource/gavel/billing"
 	"github.com/flanksource/gavel/budget"
+	"github.com/flanksource/gavel/internal/logtest"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -119,4 +122,83 @@ func TestBudgetStatusesHoldThePlansBesideTheAdminsOwn(t *testing.T) {
 	require.Len(t, statuses, 4)
 	assert.Nil(t, got[budget.CPU].Plan, "an admin's budget")
 	assert.Equal(t, "Free", got[budget.Minutes].Plan.Name)
+}
+
+// ended saves org's Hobby subscription, whose period ended an hour ago, and returns that period.
+func ended(t *testing.T, db *gorm.DB, org uuid.UUID) (start, end time.Time) {
+	t.Helper()
+	end = time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	start = end.AddDate(0, -1, 0)
+	require.NoError(t, billing.Store{DB: db}.Save(t.Context(), org, billing.Subscription{Plan: "hobby", Status: "active", PeriodStart: start, PeriodEnd: &end}))
+	return start, end
+}
+
+// billedBy is plans over db that read subscriptions from clerk.
+func billedBy(db *gorm.DB, clerk *clerktest.Server) billing.Plans {
+	return billing.Plans{Catalog: catalog, DB: db, Clerk: api.ClerkOrganizations{SecretKey: clerktest.SecretKey, HTTPClient: clerk.BackendClient()}}
+}
+
+func TestAPeriodThatEndedIsReadAgainFromClerk(t *testing.T) {
+	db, org := openDB(t)
+	ended(t, db, org)
+	clerk := clerktest.New(t, "cli", clerktest.User{ID: "user_123"})
+	renewed := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	renews := renewed.AddDate(0, 1, 0)
+	clerk.Subscriptions = map[string]clerktest.Subscription{"org_acme": {Status: "active", Items: []clerktest.SubscriptionItem{
+		{Status: "active", Plan: "hobby", PeriodStart: renewed, PeriodEnd: &renews},
+	}}}
+	addRun(t, db, org, renewed.Add(-2*time.Hour), 30*time.Minute)
+	addRun(t, db, org, renewed.Add(10*time.Minute), 20*time.Minute)
+	plans := billedBy(db, clerk)
+
+	statuses, err := plans.Budgets(t.Context(), org, runLifetime)
+	require.NoError(t, err)
+	minutes := byResource(statuses)[budget.Minutes]
+	assert.InDelta(t, 20, minutes.Used, 0.01, "only the run in the period Clerk renewed it to")
+	require.NotNil(t, minutes.Since)
+	assert.True(t, renewed.Equal(*minutes.Since))
+	require.NotNil(t, minutes.Plan.Resets)
+	assert.True(t, renews.Equal(*minutes.Plan.Resets))
+	kept, found, err := billing.Store{DB: db}.Get(t.Context(), org)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.True(t, renewed.Equal(kept.PeriodStart), "the renewed period is kept")
+
+	_, err = plans.Budgets(t.Context(), org, runLifetime)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"GET /v1/organizations/org_acme/billing/subscription"}, clerk.BackendRequests(),
+		"a period that has not ended is not read again")
+}
+
+func TestAPeriodThatEndedWithNoneAfterItPutsTheOrganizationOnTheDefaultPlan(t *testing.T) {
+	db, org := openDB(t)
+	start, end := ended(t, db, org)
+	clerk := clerktest.New(t, "cli", clerktest.User{ID: "user_123"})
+	clerk.Subscriptions = map[string]clerktest.Subscription{"org_acme": {Status: "ended", Items: []clerktest.SubscriptionItem{
+		{Status: "canceled", Plan: "hobby", PeriodStart: start, PeriodEnd: &end},
+	}}}
+
+	statuses, err := billedBy(db, clerk).Budgets(t.Context(), org, runLifetime)
+	require.NoError(t, err)
+	assert.Equal(t, "Free", byResource(statuses)[budget.Minutes].Plan.Name)
+	_, found, err := billing.Store{DB: db}.Get(t.Context(), org)
+	require.NoError(t, err)
+	assert.False(t, found, "the ended subscription is forgotten")
+}
+
+func TestAPeriodThatEndedIsKeptWhileClerkCannotSayWhatFollows(t *testing.T) {
+	db, org := openDB(t)
+	start, end := ended(t, db, org)
+	clerk := clerktest.New(t, "cli", clerktest.User{ID: "user_123"})
+	logs := logtest.Capture(t)
+
+	statuses, err := billedBy(db, clerk).Budgets(t.Context(), org, runLifetime)
+	require.NoError(t, err)
+	minutes := byResource(statuses)[budget.Minutes]
+	assert.Equal(t, "Hobby", minutes.Plan.Name)
+	require.NotNil(t, minutes.Since)
+	assert.True(t, start.Equal(*minutes.Since), "minutes count from the ended period's start until Clerk answers")
+	assert.Contains(t, logs.String(), "billing: organization "+org.String()+"'s hobby period ended at "+end.Format(time.RFC3339)+
+		", and gavel could not read what follows it from Clerk, so its minutes count from "+start.Format(time.RFC3339)+" until it can: "+
+		"read Clerk organization org_acme's billing subscription: Clerk Backend API returned HTTP 404")
 }

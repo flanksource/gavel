@@ -60,13 +60,7 @@ func (b *BillingWebhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadGateway, err)
 		return
 	}
-	current, runs := billing.Current(subscription, time.Now())
-	if runs {
-		err = b.Store.Save(ctx, org, current)
-	} else {
-		err = b.Store.Remove(ctx, org)
-	}
-	if err != nil {
+	if _, _, err := b.Store.Update(ctx, org, subscription, time.Now()); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err)
 		return
 	}
