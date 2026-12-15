@@ -242,7 +242,7 @@ export function TodoRunLandActions({ dir, todoRef, todoTitle, latest, projectNam
     {ai.active && (
       <div className="flex basis-full items-center gap-2 text-xs">
         {ai.state.status === 'running' && ai.state.sessionId
-          ? <SessionTail src={`/api/captain/sessions/${encodeURIComponent(ai.state.sessionId)}`} className="min-w-0 flex-1" />
+          ? <SessionTail src={`/api/v1/sessions/${encodeURIComponent(ai.state.sessionId)}`} className="min-w-0 flex-1" />
           : <span className="min-w-0 flex-1 text-muted-foreground">Starting the AI merge…</span>}
         {ai.state.status === 'running' && <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => { void ai.stop(); }}>Stop</Button>}
       </div>

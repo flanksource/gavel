@@ -67,9 +67,9 @@ var hostedPassThrough = []string{
 	"/api/todos/run", "POST /api/todos/plan/approve", "POST /api/todos/plan/revise", "POST /api/todos/plan/reject",
 	"POST /api/todos/answer", "POST /api/todos/session/stop",
 	"GET /api/todos/session/approvals", "POST /api/todos/session/approve",
-	"GET /api/sessions/{id}/approvals", "POST /api/sessions/{id}/approvals/{approval}",
+	"GET /api/v1/sessions/{id}/approvals", "POST /api/v1/sessions/{id}/approvals/{approval}",
 	"GET /api/todos/session/detail", "GET /api/todos/session/plan", "POST /api/todos/session/plan", "/api/todos/session/stats",
-	"GET /api/captain/sessions/{id}", "GET /api/todos/run/context", "/api/todos/run/preview",
+	"GET /api/v1/sessions/{id}", "GET /api/todos/run/context", "/api/todos/run/preview",
 	// The todo entity acts for the organization's user (see todo_entity.go).
 	"GET /api/entities", "GET /api/v1/todo", "POST /api/v1/todo", "GET /api/v1/todo/{id}",
 	"GET /api/v1/comments", "POST /api/v1/comments", "GET /api/v1/comments/{id}",

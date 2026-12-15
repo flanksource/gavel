@@ -25,7 +25,7 @@ type sessionDetailProvider interface {
 
 // todoAttemptDetail is one prompt run of a TODO. Its session ids name the
 // transcript the dashboard loads from Captain's own session handler
-// (/api/captain/sessions/{id}); this endpoint never projects the transcript.
+// (/api/v1/sessions/{id}); this endpoint never projects the transcript.
 type todoAttemptDetail struct {
 	captaindb.PromptRunOverview
 	PromptRunID      uuid.UUID `json:"promptRunId"`

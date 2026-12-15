@@ -727,7 +727,7 @@ func TestHostedRunSessionsAreSeenByThoseWhoSeeTheTodo(t *testing.T) {
 	status, stats = hostedCall(t, h.base, http.MethodGet, agentStatsPath, h.ada, "org:member", nil)
 	require.Equal(t, http.StatusOK, status, "the agent's own session, as the dashboard follows it: %v", stats)
 
-	transcriptPath := "/api/captain/sessions/" + admission
+	transcriptPath := "/api/v1/sessions/" + admission
 	status, transcript := hostedCall(t, h.base, http.MethodGet, transcriptPath, h.ada, "org:member", nil)
 	require.Equal(t, http.StatusOK, status, "the run's transcript: %v", transcript)
 

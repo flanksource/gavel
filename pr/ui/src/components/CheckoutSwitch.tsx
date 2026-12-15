@@ -256,7 +256,7 @@ function CheckoutSwitchConflictPanel({ conflict, plan, merging, run, resolving, 
           <p className="text-muted-foreground">An agent is resolving the conflict. Gavel makes {plan.current} the new {plan.branch} when the run succeeds.</p>
           <div className="flex items-center gap-2 text-xs">
             {run.sessionId
-              ? <SessionTail src={`/api/captain/sessions/${encodeURIComponent(run.sessionId)}`} className="min-w-0 flex-1" />
+              ? <SessionTail src={`/api/v1/sessions/${encodeURIComponent(run.sessionId)}`} className="min-w-0 flex-1" />
               : <span className="min-w-0 flex-1 text-muted-foreground">Starting agent…</span>}
             <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={onStop}>Stop</Button>
           </div>

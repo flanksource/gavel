@@ -270,7 +270,7 @@ describe('CheckoutSwitch promote conflicts', () => {
     expect(streams.at(-1)?.url).toBe(`/api/captain/prompt/runs/${RUN_ID}/stream`);
     expect(screen.queryByTestId('session-tail')).toBeNull();
     emit('run', { sessionId: SESSION_ID });
-    expect((await screen.findByTestId('session-tail')).textContent).toBe('/api/captain/sessions/sess%2F1');
+    expect((await screen.findByTestId('session-tail')).textContent).toBe('/api/v1/sessions/sess%2F1');
     expect(screen.queryByText('Starting agent…')).toBeNull();
     expect(screen.getByText(/Gavel makes feature the new main when the run succeeds/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Resolve with agent' })).toBeNull();

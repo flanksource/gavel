@@ -380,7 +380,7 @@ describe('dashboard comments', () => {
     expect(dialog.getByText('help.tsx:17')).toBeTruthy();
     expect(dialog.getByRole('img', { name: 'Captured screenshot' }).getAttribute('src')).toBe('/api/v1/comments/ui/attachments/image-1');
     fireEvent.click(dialog.getByText('Session'));
-    expect(dialog.getByTestId('comment-session').getAttribute('data-src')).toBe('/api/captain/sessions/captain-123');
+    expect(dialog.getByTestId('comment-session').getAttribute('data-src')).toBe('/api/v1/sessions/captain-123');
     fireEvent.click(dialog.getByRole('button', { name: 'Redeliver to another agent' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Docs review · resumes' }));
     const send = within(await screen.findByRole('dialog', { name: 'Send comment to agent' }));

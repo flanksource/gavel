@@ -210,7 +210,7 @@ func (s *Server) captainSessionRead(local http.Handler) http.Handler {
 			writeTodoError(w, http.StatusInternalServerError, err)
 			return
 		}
-		http.StripPrefix("/api/captain/sessions", captaincli.SessionReader(captain)).ServeHTTP(w, r)
+		http.StripPrefix("/api/v1/sessions", captaincli.SessionReader(captain)).ServeHTTP(w, r)
 	})
 }
 

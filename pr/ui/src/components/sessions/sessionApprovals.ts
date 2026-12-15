@@ -8,7 +8,7 @@ import { approvalAnswer, approvalPendingTools, type ApprovalAnswer } from './app
 // A live session's requests can appear at any moment; an ended one's cannot.
 const LIVE_POLL_MS = 3_000;
 
-const sessionApprovalsUrl = (sessionId: string) => `/api/sessions/${encodeURIComponent(sessionId)}/approvals`;
+const sessionApprovalsUrl = (sessionId: string) => `/api/v1/sessions/${encodeURIComponent(sessionId)}/approvals`;
 
 /**
  * The pending approvals of a Sessions-page session, answered from its
