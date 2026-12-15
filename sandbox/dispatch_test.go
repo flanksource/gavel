@@ -375,12 +375,12 @@ func TestDispatcherRefusesAnAgentRunWithoutAKeyOfItsModelsProvider(t *testing.T)
 
 	_, err := dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent", Provider: "anthropic"}, nil)
 	require.ErrorIs(t, err, ErrNoModelKey)
-	assert.EqualError(t, err, "this organization has no model key: none of Anthropic's, whose model the run calls; an organization admin adds one under Model keys in the organization's settings, or you add your own to your profile")
+	assert.EqualError(t, err, "this organization has no model key: none of Anthropic's, whose model the run calls; an organization admin adds one under LLM tokens in the organization's Connections settings, or you add your own to your profile")
 
 	addModelKey(t, dispatcher.Keys, org, "anthropic-api-key", "sk-ant-api03-dispatch-test")
 	_, err = dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent", Provider: "openai"}, nil)
 	require.ErrorIs(t, err, ErrNoModelKey, "another provider's key doesn't serve the run's model")
-	assert.EqualError(t, err, "this organization has no model key: none of OpenAI's, whose model the run calls; an organization admin adds one under Model keys in the organization's settings")
+	assert.EqualError(t, err, "this organization has no model key: none of OpenAI's, whose model the run calls; an organization admin adds one under LLM tokens in the organization's Connections settings")
 
 	_, err = dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent"}, nil)
 	assert.EqualError(t, err, "an agent run names the provider of its model, which picks the model key it needs")

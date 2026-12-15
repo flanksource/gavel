@@ -138,7 +138,7 @@ func (d *Dispatcher) credentials(ctx context.Context, org uuid.UUID, user *uuid.
 		if slices.ContainsFunc(modelkeys.PersonalKinds, func(k modelkeys.Kind) bool { return k.Provider == provider }) {
 			personal = ", or you add your own to your profile"
 		}
-		return nil, nil, fmt.Errorf("%w: none of %s's, whose model the run calls; an organization admin adds one under Model keys in the organization's settings%s",
+		return nil, nil, fmt.Errorf("%w: none of %s's, whose model the run calls; an organization admin adds one under LLM tokens in the organization's Connections settings%s",
 			ErrNoModelKey, modelkeys.ProviderLabel(provider), personal)
 	}
 	k, ok := modelkeys.KindOf(*key)

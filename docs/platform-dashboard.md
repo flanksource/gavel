@@ -24,7 +24,7 @@ its members, repositories, GitHub installations and last run, its sandbox size (
 each of its substrate environments gets, which a platform admin sets there or returns to serve's
 default, `--substrate-cpu` and `--substrate-memory`), its usage and budgets as its members see
 them (the cards, chart and budgets table of [sandbox.md](sandbox.md), read-only, from
-`GET /api/platform/orgs/{id}/usage`, `/budgets` and `/usage/series`), its model keys as its members
+`GET /api/platform/orgs/{id}/usage`, `/budgets` and `/usage/series`), its LLM tokens as its members
 see them, read-only (`/model-keys`; never the keys themselves), its measured CPU and memory
 (below), then the sandbox usage, model usage,
 Captain history, substrate actors and GitHub installations panels with only its rows. Captain's

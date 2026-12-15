@@ -295,8 +295,10 @@ created from the runner image. The environment is deleted once the job exits or 
   sum.golang.org, storage.googleapis.com, registry.npmjs.org, pypi.org, files.pythonhosted.org,
   github.com, codeload.github.com, objects.githubusercontent.com, release-assets.githubusercontent.com and api.github.com, plus any `--substrate-egress` hosts,
   over TLS on 443, and never gavel serve, which a run asks over its own channel.
-- **Model keys.** Organization admins can add Anthropic API keys (any Console key starting
-  `sk-ant-`, scoped to one workspace), OpenAI API keys and OpenRouter API keys, several per
+- **LLM tokens.** Organization admins add Anthropic API keys (any Console key starting `sk-ant-`,
+  scoped to one workspace), OpenAI API keys and OpenRouter API keys under LLM tokens, in the
+  organization settings' Connections, where each provider shows its logo and the providers still
+  to come (Google, DeepSeek, TypeSafe) are marked coming soon. Each key is named, several per
   provider. The first key for each provider becomes active. **Use for runs** changes the default
   for new runs only. A key keeps its provider: an OpenAI API key, whose `sk-` also starts
   Anthropic's and OpenRouter's keys and a Claude subscription, is refused when it starts as one of
