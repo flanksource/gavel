@@ -84,7 +84,7 @@ it('heads the page and lists each provider\'s keys without their values', async 
   render(<ModelKeysPage />, { wrapper: queryTestWrapper() });
 
   expect(screen.getByRole('heading', { level: 2, name: 'Model keys' })).toBeTruthy();
-  expect(screen.getByText('The keys this organization\'s agent runs call model APIs with. The provider bills the organization.')).toBeTruthy();
+  expect(screen.getByText('Each step uses the active key for its model’s provider. The provider bills the organization.')).toBeTruthy();
   const team = within(await screen.findByRole('article', { name: 'Team subscription' }));
   expect(team.getByText('Used by runs')).toBeTruthy();
   expect(team.getByText('sk-ant-oat •••• 7f3c')).toBeTruthy();
@@ -280,7 +280,7 @@ it('removing the only key says agent runs are then refused', async () => {
   render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
   fireEvent.click(await screen.findByRole('button', { name: 'Remove Team subscription' }));
   const dialog = within(screen.getByRole('dialog', { name: 'Remove Team subscription?' }));
-  expect(dialog.getByText('It is this organization\'s only Anthropic key, so agent runs are refused until an admin adds one.')).toBeTruthy();
+  expect(dialog.getByText('It is this organization\'s only Anthropic key, so runs that use Anthropic are refused until an admin adds one.')).toBeTruthy();
   expect(dialog.queryByLabelText('Runs then use')).toBeNull();
   fireEvent.click(dialog.getByRole('button', { name: 'Remove key' }));
   expect(await screen.findByRole('status')).toBeTruthy();

@@ -339,7 +339,7 @@ func todoRunResponseFor(source todoSource, todoList []*types.TODO, opts todoRunO
 		Reason:      prepared.Reason,
 		Provider:    run.ProviderKey(spec.Model),
 		RuntimeMode: string(spec.Mode),
-		Model:       spec.Name,
+		Model:       displayModelName(spec.Name),
 		Effort:      string(spec.Effort),
 		Resume:      opts.Resume,
 		Timeout:     prepared.Resolution.Timeout.String(),
@@ -421,6 +421,7 @@ func (s *Server) buildTodoRunSpecPreview(
 	if err != nil {
 		return nil, "", err
 	}
+	prepared.Resolution.Spec.Name = displayModelName(prepared.Resolution.Spec.Name)
 	encoded, err := yaml.Marshal(prepared.Resolution.Spec)
 	if err != nil {
 		return nil, "", fmt.Errorf("marshal resolved Captain spec as YAML: %w", err)

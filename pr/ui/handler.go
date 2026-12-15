@@ -173,7 +173,7 @@ type Server struct {
 	catalogDB *gorm.DB
 	// connectionsChanged, when set, is told the organization's connections changed.
 	connectionsChanged func()
-	// modelKeyChecker asks providers whether keys work; its zero value asks Anthropic's API.
+	// modelKeyChecker asks each key's provider whether it works.
 	modelKeyChecker modelkeys.Checker
 	// hiddenReposEdits counts edits of members' hidden repositories and owners, so a PR stream
 	// re-reads what its member hides only after one.
@@ -213,7 +213,7 @@ func (s *Server) SetOrg(org uuid.UUID, db *gorm.DB) {
 // organization's connections, so the repositories they bring are re-read.
 func (s *Server) SetConnectionsChanged(changed func()) { s.connectionsChanged = changed }
 
-// SetModelKeyChecker makes the server check keys with checker instead of Anthropic's API.
+// SetModelKeyChecker overrides the client and endpoint used to check keys.
 func (s *Server) SetModelKeyChecker(checker modelkeys.Checker) { s.modelKeyChecker = checker }
 
 // SetConnectionClientOptions configures the provider client a hosted organization's connection is
