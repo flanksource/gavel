@@ -64,23 +64,12 @@ func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Resul
 		return result, fmt.Errorf("agent task requires a sandbox and repository in the running organization")
 	}
 	id, in, spec := task.ID, task.Input, task.Spec
-	model := in.Resolved.Spec.Model
-	provider := "openrouter"
-	if slug, ok := strings.CutPrefix(model.Name, modelkeys.OpenRouterModelPrefix); ok {
-		vendor, name, _ := strings.Cut(slug, "/")
-		if vendor == "" || name == "" || strings.Contains(name, "/") {
-			return result, fmt.Errorf("expected an OpenRouter model like openrouter/qwen/qwen3-coder, got %q", slug)
-		}
-		if model.Mode != api.ModeAgent && model.Mode != api.ModeCLI {
-			return result, fmt.Errorf("OpenRouter requires agent or cli mode, got %q", model.Mode)
-		}
-		if len(model.Fallbacks) > 0 {
-			return result, fmt.Errorf("OpenRouter runs use one endpoint and key: remove the step's fallback models")
-		}
-	} else if provider, err = todorun.ModelProvider(model); err != nil {
-		return result, fmt.Errorf("the step's model %q is no provider's gavel knows, so it can't tell which model key the run needs: %w", model.Name, err)
+	spec.Kind, spec.RepoID = "agent", r.Repo.ID
+	model, err := r.stepModel(ctx, in.Resolved.Spec.Model, &spec)
+	if err != nil {
+		return result, err
 	}
-	spec.Kind, spec.RepoID, spec.Models, spec.Provider = "agent", r.Repo.ID, stepModels(model), provider
+	in.Resolved.Spec.Model = model
 	if spec.Ref == "" {
 		spec.Ref, spec.SHA = "HEAD", r.SHA
 	}
@@ -140,7 +129,7 @@ func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Resul
 	}
 	// The run's spend stops at what the organization's model cost budgets for its step's model
 	// leave, or its step's own ceiling when that is lower.
-	if remaining, capped, err := r.Dispatcher.RemainingModelCost(ctx, r.Scope.OrgID, spec.Models); err != nil {
+	if remaining, capped, err := r.Dispatcher.RemainingModelCost(ctx, r.Scope.OrgID, chainModels(model)); err != nil {
 		return promptrun.Result{}, err
 	} else if capped && (in.Resolved.Spec.Budget.Cost == 0 || remaining < in.Resolved.Spec.Budget.Cost) {
 		in.Resolved.Spec.Budget.Cost = remaining
@@ -167,6 +156,126 @@ func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Resul
 		}
 	}
 	return result, nil
+}
+
+// stepModel is the model a step's run calls, asked as model: on the keys the run uses, as onKey
+// and fallbacksOnKeys run it. It sets spec's Models, Provider, Requested, FallbackProviders and
+// DroppedFallbacks to match.
+func (r *Runner) stepModel(ctx context.Context, model api.Model, spec *sandbox.RunSpec) (_ api.Model, err error) {
+	asked := model.Name
+	if model, err = model.Expand(); err != nil {
+		return model, fmt.Errorf("read the step's model %q: %w", asked, err)
+	}
+	provider := "openrouter"
+	if slug, ok := strings.CutPrefix(model.Name, modelkeys.OpenRouterModelPrefix); ok {
+		vendor, name, _ := strings.Cut(slug, "/")
+		if vendor == "" || name == "" || strings.Contains(name, "/") {
+			return model, fmt.Errorf("expected an OpenRouter model like openrouter/qwen/qwen3-coder, got %q", slug)
+		}
+		if model.Mode != api.ModeAgent && model.Mode != api.ModeCLI {
+			return model, fmt.Errorf("OpenRouter requires agent or cli mode, got %q", model.Mode)
+		}
+		if len(model.Fallbacks) > 0 {
+			return model, fmt.Errorf("OpenRouter runs use one endpoint and key: remove the step's fallback models")
+		}
+	} else if provider, err = todorun.ModelProvider(model); err != nil {
+		return model, fmt.Errorf("the step's model %q is no provider's gavel knows, so it can't tell which model key the run needs: %w", model.Name, err)
+	}
+	model, requested, _, err := r.onKey(ctx, provider, model)
+	if err != nil {
+		return model, err
+	}
+	model, fallbackProviders, dropped, err := r.fallbacksOnKeys(ctx, provider, model)
+	if err != nil {
+		return model, err
+	}
+	spec.Models, spec.Provider, spec.Requested = stepModels(model), provider, requested
+	spec.FallbackProviders, spec.DroppedFallbacks = fallbackProviders, dropped
+	return model, nil
+}
+
+// onKey is model as the key provider's runs use enables it (see sandbox.Dispatcher.ModelKey): on
+// the key's default in place of a model or effort it doesn't enable, with requested saying what
+// the step asked for then. The user's own key enables every model. keyed says there is that key.
+func (r *Runner) onKey(ctx context.Context, provider string, model api.Model) (_ api.Model, requested string, keyed bool, err error) {
+	key, ok, err := r.Dispatcher.ModelKey(ctx, r.Scope.OrgID, r.Scope.UserID, provider)
+	if err != nil {
+		return model, "", false, fmt.Errorf("load the %s key the run uses, which says the models it may call: %w", modelkeys.ProviderLabel(provider), err)
+	}
+	if !ok {
+		return model, "", false, nil
+	}
+	asked, effort := model.Name, string(model.Effort)
+	if slug, ok := strings.CutPrefix(asked, modelkeys.OpenRouterModelPrefix); ok {
+		asked = slug
+	} else if resolved, err := api.ResolveModel(model); err == nil {
+		asked = resolved.Name
+	}
+	name, runEffort := key.RunsOn(asked, effort)
+	if name != asked {
+		requested = asked
+		model.Name, model.ID = name, ""
+		if provider == "openrouter" {
+			model.Name = modelkeys.OpenRouterModelPrefix + name
+		}
+	}
+	if runEffort != effort && effort != "" {
+		requested = asked
+	}
+	if requested != "" && effort != "" {
+		requested += " at " + effort + " effort"
+	}
+	model.Effort = api.Effort(runEffort)
+	return model, requested, true, nil
+}
+
+// fallbacksOnKeys is model with the fallbacks that a key of the organization enables, each at an
+// effort its key enables, as onKey runs a model; providers are the providers of their keys other
+// than provider, and dropped are the fallbacks no key enables, which the run goes without. A
+// fallback naming no effort takes model's when it is of provider, as captain runs it.
+func (r *Runner) fallbacksOnKeys(ctx context.Context, provider string, model api.Model) (_ api.Model, providers, dropped []string, err error) {
+	kept := make(api.ModelList, 0, len(model.Fallbacks))
+	for _, fallback := range model.Fallbacks {
+		if fallback, err = fallback.Expand(); err != nil {
+			return model, nil, nil, fmt.Errorf("read the step's fallback model: %w", err)
+		}
+		fallbackProvider, err := todorun.ModelProvider(fallback)
+		if err != nil {
+			return model, nil, nil, fmt.Errorf("the step's fallback model %q is no provider's gavel knows, so it can't tell which model key the run needs: %w", fallback.Name, err)
+		}
+		asked := fallback.Name
+		if resolved, err := api.ResolveModel(fallback); err == nil {
+			asked = resolved.Name
+		}
+		if fallback.Effort == "" && fallbackProvider == provider {
+			fallback.Effort = model.Effort
+		}
+		ran, _, keyed, err := r.onKey(ctx, fallbackProvider, fallback)
+		if err != nil {
+			return model, nil, nil, err
+		}
+		// Without credential URIs the dispatcher gives runs no organization keys, so none are checked.
+		if !keyed && r.Dispatcher.CredentialURI != nil || ran.Name != fallback.Name {
+			dropped = append(dropped, asked)
+			continue
+		}
+		if keyed && fallbackProvider != provider && !slices.Contains(providers, fallbackProvider) {
+			providers = append(providers, fallbackProvider)
+		}
+		kept = append(kept, ran)
+	}
+	model.Fallbacks = kept
+	return model, providers, dropped, nil
+}
+
+// chainModels are the models a step's run may call: its model and each of its fallbacks, as
+// stepModels names them.
+func chainModels(model api.Model) []string {
+	models := stepModels(model)
+	for _, fallback := range model.Fallbacks {
+		models = append(models, stepModels(fallback)...)
+	}
+	return models
 }
 
 // stepModels are the models a step asks for: its model as its spec names it, an alias such as

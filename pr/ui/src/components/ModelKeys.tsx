@@ -9,6 +9,7 @@ import { fetchJSON, mutationJSON, queryKeys } from '../query';
 import { timeAgo } from '../utils';
 import { formatDate } from './platform/dates';
 import { errorText } from './usage/format';
+import { KeyModelsDialog, modelsSummary } from './KeyModels';
 
 export interface ModelKeyKind {
   name: string;
@@ -26,6 +27,13 @@ export interface ModelKeyKind {
   env: string;
 }
 
+// EnabledModel is a model a key's runs may call, with the efforts they may ask of it; none enables
+// every effort it takes.
+export interface EnabledModel {
+  model: string;
+  efforts?: string[];
+}
+
 export interface ModelKey {
   id: string;
   name: string;
@@ -38,6 +46,11 @@ export interface ModelKey {
   updatedByName?: string;
   runsThisMonth: number;
   lastUsedAt?: string;
+  // models are those the key's runs may call, none enabling every model of its provider; the
+  // defaults are what they use instead of a model or effort it doesn't enable.
+  models: EnabledModel[];
+  defaultModel?: string;
+  defaultEffort?: string;
 }
 
 // UpcomingProvider is a provider captain runs whose tokens gavel doesn't take yet.
@@ -185,6 +198,7 @@ function ProviderKeys({ provider, data }: { provider: string; data: ModelKeys })
   const keys = data.keys.filter(key => key.provider === provider);
   const [editing, setEditing] = useState<ModelKey>();
   const [removing, setRemoving] = useState<ModelKey>();
+  const [configuring, setConfiguring] = useState<ModelKey>();
 
   return (
     <section className="flex flex-col gap-3" aria-labelledby={`model-keys-${provider}`}>
@@ -209,6 +223,7 @@ function ProviderKeys({ provider, data }: { provider: string; data: ModelKeys })
               kind={kinds.find(kind => kind.name === key.kind)}
               canEdit={data.canEdit}
               onEdit={() => setEditing(key)}
+              onModels={() => setConfiguring(key)}
               onRemove={() => setRemoving(key)}
             />
           ))}
@@ -221,15 +236,17 @@ function ProviderKeys({ provider, data }: { provider: string; data: ModelKeys })
       )}
       {editing && <KeyDialog kinds={data.kinds} keys={data.keys} editing={editing} onClose={() => setEditing(undefined)} />}
       {removing && <RemoveDialog modelKey={removing} kinds={kinds} keys={keys} onClose={() => setRemoving(undefined)} />}
+      {configuring && <KeyModelsDialog modelKey={configuring} providerLabel={name} onClose={() => setConfiguring(undefined)} />}
     </section>
   );
 }
 
-function KeyCard({ modelKey: key, kind, canEdit, onEdit, onRemove }: {
+function KeyCard({ modelKey: key, kind, canEdit, onEdit, onModels, onRemove }: {
   modelKey: ModelKey;
   kind?: ModelKeyKind;
   canEdit: boolean;
   onEdit: () => void;
+  onModels: () => void;
   onRemove: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -253,6 +270,7 @@ function KeyCard({ modelKey: key, kind, canEdit, onEdit, onRemove }: {
           <code className="font-mono text-[13px]">{`${kind?.keyPrefix ?? ''} •••• ${key.hint}`}</code>
           <span className="text-muted-foreground">{set}</span>
           <span className="text-muted-foreground">{usage(key)}</span>
+          <span className="text-muted-foreground">{modelsSummary(key)}</span>
           {use.error && <p role="alert" className="text-destructive">{errorText(use.error)}</p>}
         </div>
       </div>
@@ -263,6 +281,7 @@ function KeyCard({ modelKey: key, kind, canEdit, onEdit, onRemove }: {
               Use for runs
             </Button>
           )}
+          <Button variant="outline" aria-label={`Models for ${key.name}`} onClick={onModels}>Models</Button>
           <Button variant="outline" aria-label={`Edit ${key.name}`} onClick={onEdit}>Edit</Button>
           <Button variant="ghost" className="text-destructive" aria-label={`Remove ${key.name}`} onClick={onRemove}>Remove</Button>
         </div>

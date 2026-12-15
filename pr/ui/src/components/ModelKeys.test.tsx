@@ -24,6 +24,7 @@ function teamKey(): ModelKey {
   return {
     id: 'k1', name: 'Team key', provider: 'anthropic', kind: 'anthropic-api-key', hint: '7f3c', inUse: true,
     updatedAt: '2026-12-04T12:00:00Z', updatedBy: 'u1', updatedByName: 'Batman', runsThisMonth: 38, lastUsedAt: minutesAgo(4),
+    models: [],
   };
 }
 
@@ -31,8 +32,24 @@ function consoleKey(): ModelKey {
   return {
     id: 'k2', name: 'Console fallback', provider: 'anthropic', kind: 'anthropic-api-key', hint: '91ab', inUse: false,
     updatedAt: '2026-12-11T12:00:00Z', updatedBy: null, runsThisMonth: 0,
+    models: [{ model: 'claude-opus-5-5', efforts: ['high'] }, { model: 'claude-haiku-5-5' }], defaultModel: 'claude-haiku-5-5', defaultEffort: 'medium',
   };
 }
+
+function routerKey(): ModelKey {
+  return {
+    id: 'k4', name: 'Router', provider: 'openrouter', kind: 'openrouter-api-key', hint: 'QRST', inUse: true,
+    updatedAt: '2026-12-14T12:00:00Z', updatedBy: null, runsThisMonth: 0, models: [],
+  };
+}
+
+// catalog is captain's catalog as /api/models serves it, with a model only the organization called.
+const catalog = [
+  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', provider: 'anthropic', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', provider: 'anthropic', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { id: 'gpt-5.5', label: 'GPT-5.5', provider: 'openai', efforts: ['low', 'medium', 'high', 'xhigh'] },
+  { id: 'acme/fine-tune', used: true },
+];
 
 type Request = { method: string; url: string; body?: unknown };
 
@@ -49,14 +66,20 @@ function stubServer(keys: ModelKey[], canEdit: boolean, respond?: (request: Requ
     if (answer) return answer;
     const path = new URL(url, 'http://gavel').pathname;
     const id = path.split('/')[3];
+    if (method === 'GET' && path === '/api/models') return new Response(JSON.stringify({ models: catalog, matches: null }));
     if (method === 'GET') return new Response(JSON.stringify({ kinds, comingSoon, keys, canEdit }));
+    if (method === 'PUT' && path.endsWith('/models')) {
+      const key = keys.find(k => k.id === id)!;
+      Object.assign(key, { defaultModel: undefined, defaultEffort: undefined }, body);
+      return new Response(JSON.stringify(key));
+    }
     if (method === 'POST' && path === '/api/model-keys/check') {
       return new Response(JSON.stringify({ accepted: true, message: 'Anthropic accepted the key.' }));
     }
     if (method === 'POST' && path === '/api/model-keys') {
       const added: ModelKey = {
         id: `k${keys.length + 1}`, name: body.name, provider: kinds.find(kind => kind.name === body.kind)!.provider, kind: body.kind,
-        hint: body.key.slice(-4), updatedAt: '2026-12-13T12:00:00Z', updatedBy: 'u1', runsThisMonth: 0, inUse: false,
+        hint: body.key.slice(-4), updatedAt: '2026-12-13T12:00:00Z', updatedBy: 'u1', runsThisMonth: 0, inUse: false, models: [],
       };
       added.inUse = body.inUse || !keys.some(key => key.provider === added.provider);
       if (added.inUse) keys.forEach(key => { if (key.provider === added.provider) key.inUse = false; });
@@ -193,6 +216,84 @@ it('marks each provider with its logo and shows the providers whose tokens are c
   expect(screen.getByText('Gavel takes these providers\' tokens once it can count their spend against the organization\'s budgets.')).toBeTruthy();
 });
 
+it('says which models each key enables', async () => {
+  stubServer([teamKey(), consoleKey()], true);
+  render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
+
+  expect(within(await screen.findByRole('article', { name: 'Team key' })).getByText('Every model')).toBeTruthy();
+  expect(within(screen.getByRole('article', { name: 'Console fallback' })).getByText('2 models · default claude-haiku-5-5, medium effort')).toBeTruthy();
+});
+
+it('narrows a key to its provider\'s models and the efforts it enables, with a default', async () => {
+  const requests = stubServer([teamKey()], true);
+  render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
+  fireEvent.click(await screen.findByRole('button', { name: 'Models for Team key' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Models for Team key' }));
+
+  expect((dialog.getByLabelText('Every Anthropic model') as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(dialog.getByLabelText('Only these models'));
+  fireEvent.click(await dialog.findByRole('checkbox', { name: 'Claude Opus 5.5' }));
+  expect(dialog.queryByRole('checkbox', { name: 'GPT-5.5' }), 'another provider\'s').toBeNull();
+  expect(dialog.queryByRole('checkbox', { name: 'acme/fine-tune' }), 'one captain doesn\'t know').toBeNull();
+  fireEvent.click(dialog.getByRole('button', { name: 'high effort on Claude Opus 5.5' }));
+  expect(dialog.getByRole('button', { name: 'high effort on Claude Opus 5.5' }).getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(dialog.getByRole('checkbox', { name: 'Claude Haiku 5.5' }));
+  const save = dialog.getByRole('button', { name: 'Save models' }) as HTMLButtonElement;
+  expect(save.disabled, 'a key enabling models names a default').toBe(true);
+  const defaultModel = dialog.getByLabelText('Default model') as HTMLSelectElement;
+  expect([...defaultModel.options].map(option => option.value)).toEqual(['', 'claude-opus-5-5', 'claude-haiku-5-5']);
+  fireEvent.change(defaultModel, { target: { value: 'claude-haiku-5-5' } });
+  fireEvent.change(dialog.getByLabelText('Default effort'), { target: { value: 'medium' } });
+  fireEvent.click(save);
+
+  expect(await within(await screen.findByRole('article', { name: 'Team key' })).findByText('2 models · default claude-haiku-5-5, medium effort')).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(requests).toContainEqual({
+    method: 'PUT', url: '/api/model-keys/k1/models', body: {
+      models: [{ model: 'claude-opus-5-5', efforts: ['high'] }, { model: 'claude-haiku-5-5' }], defaultModel: 'claude-haiku-5-5', defaultEffort: 'medium',
+    },
+  });
+});
+
+it('enables OpenRouter models by their vendor and name', async () => {
+  const requests = stubServer([routerKey()], true);
+  render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
+  fireEvent.click(await screen.findByRole('button', { name: 'Models for Router' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Models for Router' }));
+
+  fireEvent.click(dialog.getByLabelText('Only these models'));
+  fireEvent.change(dialog.getByLabelText('OpenRouter model'), { target: { value: ' qwen/qwen3-coder ' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Add model' }));
+  expect(dialog.getByRole('checkbox', { name: 'qwen/qwen3-coder' })).toBeTruthy();
+  fireEvent.change(dialog.getByLabelText('Default model'), { target: { value: 'qwen/qwen3-coder' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Save models' }));
+
+  await waitFor(() => expect(requests).toContainEqual({
+    method: 'PUT', url: '/api/model-keys/k4/models', body: { models: [{ model: 'qwen/qwen3-coder' }], defaultModel: 'qwen/qwen3-coder' },
+  }));
+});
+
+it('shows why the server refused a key\'s models, and enables every model again', async () => {
+  const requests = stubServer([consoleKey()], true, ({ method }) => (method === 'PUT'
+    ? new Response(JSON.stringify({ error: 'invalid model settings: claude-opus-5-5 is enabled twice' }), { status: 400 })
+    : undefined));
+  render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
+  fireEvent.click(await screen.findByRole('button', { name: 'Models for Console fallback' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Models for Console fallback' }));
+
+  expect((dialog.getByLabelText('Only these models') as HTMLInputElement).checked).toBe(true);
+  expect((await dialog.findByRole('checkbox', { name: 'Claude Opus 5.5' }) as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(dialog.getByRole('button', { name: 'Save models' }));
+  expect(await dialog.findByText(/claude-opus-5-5 is enabled twice/)).toBeTruthy();
+
+  fireEvent.click(dialog.getByLabelText('Every Anthropic model'));
+  fireEvent.change(dialog.getByLabelText('Default model'), { target: { value: '' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Save models' }));
+  await waitFor(() => expect(requests).toContainEqual({
+    method: 'PUT', url: '/api/model-keys/k2/models', body: { models: [], defaultEffort: 'medium' },
+  }));
+});
+
 it('shows members the keys, and that only an admin changes them', async () => {
   stubServer([teamKey(), consoleKey()], false);
   render(<ModelKeysPage />, { wrapper: queryTestWrapper() });
@@ -201,6 +302,7 @@ it('shows members the keys, and that only an admin changes them', async () => {
   expect(screen.queryByRole('button', { name: 'Add LLM token' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Edit Team key' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Use Console fallback for runs' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Models for Team key' })).toBeNull();
 });
 
 it('tells a member without a key to ask an admin', async () => {
