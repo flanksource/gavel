@@ -101,6 +101,21 @@ func TestASubscribedOrganizationsMinutesCountFromItsPeriodsStart(t *testing.T) {
 	}
 }
 
+func TestEachSeatAnOrganizationPaysForAddsItsPlansMinutes(t *testing.T) {
+	db, org := openDB(t)
+	plans := billing.Plans{Catalog: catalog, DB: db}
+	start := time.Now().Add(-3 * time.Hour).UTC().Truncate(time.Second)
+	end := start.AddDate(0, 1, 0)
+	require.NoError(t, billing.Store{DB: db}.Save(t.Context(), org, billing.Subscription{Plan: "hobby", Status: "active", PeriodStart: start, PeriodEnd: &end, Seats: 3}))
+
+	statuses, err := plans.Budgets(t.Context(), org, runLifetime)
+	require.NoError(t, err)
+	got := byResource(statuses)
+	assert.Equal(t, float64(600), got[budget.Minutes].Amount, "three seats of Hobby's 200 minutes")
+	assert.Equal(t, float64(20), got[budget.Storage].Amount, "seats add minutes only")
+	assert.Equal(t, float64(1), got[budget.StickySandboxes].Amount, "seats add minutes only")
+}
+
 func TestAPlanTheCatalogLacksIsAnError(t *testing.T) {
 	db, org := openDB(t)
 	require.NoError(t, billing.Store{DB: db}.Save(t.Context(), org, billing.Subscription{Plan: "enterprise", Status: "active", PeriodStart: time.Now()}))

@@ -21,6 +21,9 @@ keeps. Prices live in Clerk, and what each plan includes lives in gavel's plan c
   and never reset. They count every run the organization ever ran, on any plan, including runs
   retention has since deleted (`org_deleted_runs` keeps how long they ran), so an organization that
   leaves a paid plan for the free one has free minutes only if it ran fewer than that in all.
+- **Seats.** On a plan priced per seat in Clerk, each seat the organization pays for adds the
+  plan's minutes: Basic with 3 seats includes 3 × 571 minutes a period. Seats add minutes only, not
+  storage or sticky sandboxes. A plan not priced per seat counts as one seat.
 - **Storage.** The disk its sticky sandboxes hold at once, as last measured. Once they hold it all,
   creating another sticky sandbox is refused.
 - **Sticky sandboxes.** How many it may keep. At the cap, creating another is refused; a plan with

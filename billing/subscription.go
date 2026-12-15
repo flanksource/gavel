@@ -15,13 +15,14 @@ import (
 )
 
 // Subscription is the plan an organization is on now: its slug, its status (active, canceled but
-// running to its period's end, or past_due), and the period its minutes count from, which has no
-// end on a free plan.
+// running to its period's end, or past_due), the period its minutes count from, which has no end
+// on a free plan, and the seats it pays for, 0 on a plan not priced per seat.
 type Subscription struct {
 	Plan        string
 	Status      string
 	PeriodStart time.Time
 	PeriodEnd   *time.Time
+	Seats       int
 }
 
 // PastDue reports a renewal Clerk could not charge.
@@ -52,7 +53,7 @@ func Current(subscription api.BillingSubscription, now time.Time) (Subscription,
 	if subscription.Status == "past_due" {
 		status = "past_due"
 	}
-	return Subscription{Plan: current.Plan, Status: status, PeriodStart: current.PeriodStart, PeriodEnd: current.PeriodEnd}, true
+	return Subscription{Plan: current.Plan, Status: status, PeriodStart: current.PeriodStart, PeriodEnd: current.PeriodEnd, Seats: current.Seats}, true
 }
 
 // Store keeps each organization's subscription.
@@ -62,11 +63,11 @@ type Store struct {
 
 // Save keeps s as org's subscription, replacing the one it had.
 func (st Store) Save(ctx context.Context, org uuid.UUID, s Subscription) error {
-	if err := st.DB.WithContext(ctx).Exec(`INSERT INTO org_billing (org_id, plan, status, period_start, period_end, updated_at)
-		VALUES (?, ?, ?, ?, ?, now())
+	if err := st.DB.WithContext(ctx).Exec(`INSERT INTO org_billing (org_id, plan, status, period_start, period_end, seats, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, now())
 		ON CONFLICT (org_id) DO UPDATE SET plan = EXCLUDED.plan, status = EXCLUDED.status, period_start = EXCLUDED.period_start,
-			period_end = EXCLUDED.period_end, updated_at = EXCLUDED.updated_at`,
-		org, s.Plan, s.Status, s.PeriodStart, s.PeriodEnd).Error; err != nil {
+			period_end = EXCLUDED.period_end, seats = EXCLUDED.seats, updated_at = EXCLUDED.updated_at`,
+		org, s.Plan, s.Status, s.PeriodStart, s.PeriodEnd, s.Seats).Error; err != nil {
 		return fmt.Errorf("save organization %s's %s subscription: %w", org, s.Plan, err)
 	}
 	return nil
@@ -84,8 +85,8 @@ func (st Store) Update(ctx context.Context, org uuid.UUID, subscription api.Bill
 
 // Get is org's subscription; found is false when it has none, which puts it on the default plan.
 func (st Store) Get(ctx context.Context, org uuid.UUID) (s Subscription, found bool, err error) {
-	err = st.DB.WithContext(ctx).Raw(`SELECT plan, status, period_start, period_end FROM org_billing WHERE org_id = ?`, org).
-		Row().Scan(&s.Plan, &s.Status, &s.PeriodStart, &s.PeriodEnd)
+	err = st.DB.WithContext(ctx).Raw(`SELECT plan, status, period_start, period_end, seats FROM org_billing WHERE org_id = ?`, org).
+		Row().Scan(&s.Plan, &s.Status, &s.PeriodStart, &s.PeriodEnd, &s.Seats)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return Subscription{}, false, nil

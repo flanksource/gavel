@@ -25,12 +25,14 @@ type BillingSubscription struct {
 
 // BillingSubscriptionItem is one plan of a subscription for a period. Status is one of Clerk's
 // item statuses: active, past_due, canceled, upcoming, ended, abandoned, incomplete or expired.
-// PeriodEnd is nil for a free plan, which has no end.
+// PeriodEnd is nil for a free plan, which has no end. Seats are the seats the organization pays
+// for on a plan priced per seat, 0 on a plan that isn't.
 type BillingSubscriptionItem struct {
 	Status      string
 	Plan        string
 	PeriodStart time.Time
 	PeriodEnd   *time.Time
+	Seats       int
 }
 
 // BillingSubscription reads Clerk organization id's subscription.
@@ -47,6 +49,9 @@ func (c ClerkOrganizations) BillingSubscription(ctx context.Context, id string) 
 			Plan        *struct {
 				Slug string `json:"slug"`
 			} `json:"plan"`
+			Seats *struct {
+				Quantity *int `json:"quantity"`
+			} `json:"seats"`
 		} `json:"subscription_items"`
 	}
 	if err := c.call(ctx, http.MethodGet, "/organizations/"+url.PathEscape(id)+"/billing/subscription", nil, &read); err != nil {
@@ -57,6 +62,9 @@ func (c ClerkOrganizations) BillingSubscription(ctx context.Context, id string) 
 		got := BillingSubscriptionItem{Status: item.Status, PeriodStart: time.UnixMilli(item.PeriodStart).UTC()}
 		if item.Plan != nil {
 			got.Plan = item.Plan.Slug
+		}
+		if item.Seats != nil && item.Seats.Quantity != nil {
+			got.Seats = *item.Seats.Quantity
 		}
 		if item.PeriodEnd != nil {
 			end := time.UnixMilli(*item.PeriodEnd).UTC()

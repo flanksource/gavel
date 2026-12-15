@@ -92,9 +92,10 @@ billing:
   webhookSigningSecret: ""
   # The plan of an organization with no subscription: Clerk's free plan.
   default: free_org
-  # Each plan's slug in Clerk Billing and name; the compute minutes it includes each billing period,
-  # a run in a 2 CPU, 8 GiB sandbox for one minute being one (with once, the organization's whole
-  # allowance, never reset); the disk its sticky sandboxes may hold; and how many it may keep.
+  # Each plan's slug in Clerk Billing and name; the compute minutes it includes each billing period
+  # for each seat paid for, a run in a 2 CPU, 8 GiB sandbox for one minute being one (with once,
+  # the organization's whole allowance, never reset); the disk its sticky sandboxes may hold; and
+  # how many it may keep.
   plans:
     - {slug: free_org, name: Free, minutes: 15, once: true, storage: 20Gi, stickySandboxes: 0}
     - {slug: hobby, name: Hobby, minutes: 200, storage: 20Gi, stickySandboxes: 1}

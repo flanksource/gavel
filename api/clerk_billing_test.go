@@ -27,6 +27,7 @@ func TestBillingSubscriptionReadsAnOrganizationsPlans(t *testing.T) {
 	clerk.Subscriptions = map[string]clerktest.Subscription{"org_acme": {Status: "active", Items: []clerktest.SubscriptionItem{
 		{Status: "ended", Plan: "free", PeriodStart: start.AddDate(0, -2, 0)},
 		{Status: "active", Plan: "hobby", PeriodStart: start, PeriodEnd: &end},
+		{Status: "upcoming", Plan: "basic", PeriodStart: end, Seats: 3},
 	}}}
 	backend := ClerkOrganizations{SecretKey: clerktest.SecretKey, HTTPClient: clerk.BackendClient()}
 
@@ -35,7 +36,8 @@ func TestBillingSubscriptionReadsAnOrganizationsPlans(t *testing.T) {
 	assert.Equal(t, BillingSubscription{Status: "active", Items: []BillingSubscriptionItem{
 		{Status: "ended", Plan: "free", PeriodStart: start.AddDate(0, -2, 0)},
 		{Status: "active", Plan: "hobby", PeriodStart: start, PeriodEnd: &end},
-	}}, got)
+		{Status: "upcoming", Plan: "basic", PeriodStart: end, Seats: 3},
+	}}, got, "a plan priced per seat names the seats paid for")
 	assert.True(t, slices.Contains(clerk.BackendRequests(), "GET /v1/organizations/org_acme/billing/subscription"))
 
 	_, err = backend.BillingSubscription(context.Background(), "org_unknown")

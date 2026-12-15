@@ -51,10 +51,12 @@ type Subscription struct {
 }
 
 // SubscriptionItem is one plan of a subscription for a period; PeriodEnd is nil for a free plan.
+// Seats are the seats an organization pays for on a plan priced per seat, 0 on one that isn't.
 type SubscriptionItem struct {
 	Status, Plan string
 	PeriodStart  time.Time
 	PeriodEnd    *time.Time
+	Seats        int
 }
 
 // TB is the part of testing.TB the server uses, so Ginkgo's GinkgoT() works as well.
@@ -467,11 +469,15 @@ func (s *Server) writeSubscription(w http.ResponseWriter, org string) {
 		if item.PeriodEnd != nil {
 			end = item.PeriodEnd.UnixMilli()
 		}
-		items = append(items, map[string]any{
+		served := map[string]any{
 			"object": "commerce_subscription_item", "id": fmt.Sprintf("csubi_%d", i), "status": item.Status, "plan_period": "month",
 			"period_start": item.PeriodStart.UnixMilli(), "period_end": end, "is_free_trial": false,
 			"plan": map[string]any{"object": "commerce_plan", "id": "cplan_" + item.Plan, "slug": item.Plan, "name": item.Plan},
-		})
+		}
+		if item.Seats > 0 {
+			served["seats"] = map[string]any{"quantity": item.Seats}
+		}
+		items = append(items, served)
 	}
 	writeJSON(w, map[string]any{"object": "commerce_subscription", "id": "csub_" + org, "status": subscription.Status, "subscription_items": items})
 }
