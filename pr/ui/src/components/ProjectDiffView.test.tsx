@@ -17,6 +17,7 @@ interface Selection {
 // A stand-in for clicky-ui's GitDiffPanel that exposes the diff text and drives
 // its lineSelection the way a gutter click does.
 vi.mock('@flanksource/clicky-ui/data', () => ({
+  debugCaptureHeaders: () => ({}),
   GitDiffPanel: ({ loading, payload, error, lineSelection }: { loading: boolean; payload: { diff?: string } | null; error: string; lineSelection?: Selection }) => (
     <div data-testid={lineSelection ? 'gutter-panel' : 'plain-panel'}>
       <span>{loading ? 'loading' : error || payload?.diff || 'empty'}</span>
