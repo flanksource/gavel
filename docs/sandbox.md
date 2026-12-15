@@ -148,6 +148,11 @@ created from the runner image. The environment is deleted once the job exits or 
     stopped after `sandbox.sticky.eviction` (a property, 15 minutes) so there is time to suspend.
     An idle sandbox is also suspended and resumed every `sandbox.sticky.snapshot` (6 hours),
     bounding what a crash loses.
+  - A sandbox no run used for `sandbox.sticky.idleSuspend` (a property, 15 minutes; zero never),
+    since it was created, a run last finished in it or it last resumed, is suspended to durable
+    storage with its caches: it stops holding its size, and serve leaves it suspended until a run
+    wants it, which resumes it and reports so as an environment event. Its disk still counts
+    towards storage.
   - Deleting a sandbox stops the run in it, fails the runs waiting, and deletes its environment.
   - A sandbox counts at its template's full size for as long as it runs, whether or not a run uses
     it (`sticky_sandbox_spans`); the runs in it count nothing of their own. Usage shows it, and the
@@ -155,8 +160,8 @@ created from the runner image. The environment is deleted once the job exits or 
     refused and the organization's other runs wait for room around it. A used-up cumulative
     budget refuses a run in a sandbox too, but stops no sandbox: an admin deletes it.
   - The Sticky sandboxes page lists the sandboxes in a table: each one's size, what it is doing
-    (ready, running a run and how many wait, not running, creating, failed and why, being
-    deleted), its disk and when it was measured, and its utilization from
+    (ready, running a run and how many wait, suspended while idle, not running, creating, failed
+    and why, being deleted), its disk and when it was measured, and its utilization from
     `GET /api/sticky-sandboxes/utilization`, which counts over the last day, 7 days and 30 days how
     long its environment ran (its spans), how long runs used it, and how many runs started in it.
     The table shows the share of the running time runs used it in each window, and for the 30 days
