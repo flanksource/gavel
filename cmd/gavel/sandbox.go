@@ -317,3 +317,34 @@ func sandboxSecrets(names []string, getenv func(string) string) (map[string]stri
 	}
 	return secrets, nil
 }
+
+// planReconcileInterval is how often serve reads each organization's plan from Clerk again, to
+// catch what no billing webhook told it.
+var planReconcileInterval = 6 * time.Hour
+
+// reconcilePlansEvery reconciles each organization's plan with Clerk with reconcile, now and every
+// planReconcileInterval until ctx ends.
+func reconcilePlansEvery(ctx context.Context, reconcile func(context.Context) ([]string, error)) {
+	ticker := time.NewTicker(planReconcileInterval)
+	defer ticker.Stop()
+	for {
+		reconcilePlans(ctx, reconcile)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// reconcilePlans reads each organization's plan from Clerk again with reconcile, logging the
+// organizations whose plan it corrected. One that fails is a warning; the next one tries again.
+func reconcilePlans(ctx context.Context, reconcile func(context.Context) ([]string, error)) {
+	corrected, err := reconcile(ctx)
+	if len(corrected) > 0 {
+		logger.Infof("billing: corrected the plan of %d organizations that no webhook had told gavel about: %s", len(corrected), strings.Join(corrected, ", "))
+	}
+	if err != nil && ctx.Err() == nil {
+		logger.Warnf("billing: reconcile the organizations' plans with Clerk: %v", err)
+	}
+}

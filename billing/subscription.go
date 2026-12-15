@@ -25,6 +25,12 @@ type Subscription struct {
 	Seats       int
 }
 
+// same reports that s and o are on the same plan, status, period and seats.
+func (s Subscription) same(o Subscription) bool {
+	return s.Plan == o.Plan && s.Status == o.Status && s.Seats == o.Seats && s.PeriodStart.Equal(o.PeriodStart) &&
+		(s.PeriodEnd == nil) == (o.PeriodEnd == nil) && (s.PeriodEnd == nil || s.PeriodEnd.Equal(*o.PeriodEnd))
+}
+
 // PastDue reports a renewal Clerk could not charge.
 func (s Subscription) PastDue() bool { return s.Status == "past_due" }
 
@@ -102,6 +108,44 @@ func (st Store) Remove(ctx context.Context, org uuid.UUID) error {
 		return fmt.Errorf("forget organization %s's subscription: %w", org, err)
 	}
 	return nil
+}
+
+// Reconcile reads from clerk again the subscription of each organization of Clerk instance issuer
+// and keeps the plan each is on now, catching what no webhook told gavel: an event that never
+// arrived, or one for an organization before any of its members signed in. It returns the Clerk
+// IDs of the organizations whose plan gavel had wrong, and an error naming each organization it
+// couldn't reconcile.
+func (st Store) Reconcile(ctx context.Context, clerk api.ClerkOrganizations, issuer string) ([]string, error) {
+	var orgs []struct {
+		ID         uuid.UUID
+		ClerkOrgID string
+	}
+	if err := st.DB.WithContext(ctx).Raw(`SELECT id, clerk_org_id FROM orgs WHERE issuer = ? ORDER BY clerk_org_id`, issuer).Scan(&orgs).Error; err != nil {
+		return nil, fmt.Errorf("list Clerk instance %s's organizations: %w", issuer, err)
+	}
+	var changed []string
+	var errs []error
+	for _, org := range orgs {
+		kept, wasKept, err := st.Get(ctx, org.ID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		subscription, err := clerk.BillingSubscription(ctx, org.ClerkOrgID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		current, found, err := st.Update(ctx, org.ID, subscription, time.Now())
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if found != wasKept || found && !current.same(kept) {
+			changed = append(changed, org.ClerkOrgID)
+		}
+	}
+	return changed, errors.Join(errs...)
 }
 
 // ClerkOrganization is the ID Clerk knows org by.

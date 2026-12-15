@@ -60,6 +60,8 @@ type hostedFixture struct {
 	db     *database.DB
 	opts   DashboardOptions
 	stack  hostedStack
+	// logged is what serve logged, when the fixture captures it.
+	logged *logtest.Lines
 }
 
 func newHostedFixture(t *testing.T, configure ...func(*DashboardOptions)) hostedFixture {
@@ -859,7 +861,26 @@ func billedHostedFixture(t *testing.T) hostedFixture {
 	assert.Eventually(t, func() bool {
 		return strings.Contains(logged.String(), "sweep the sandbox environments runs left behind: list the actors of atespace")
 	}, 10*time.Second, 20*time.Millisecond, "the failed sweep is a warning")
+	billed.logged = logged
 	return billed
+}
+
+func TestHostedServeReconcilesEachOrganizationsPlanWithClerk(t *testing.T) {
+	interval := planReconcileInterval
+	planReconcileInterval = 50 * time.Millisecond
+	t.Cleanup(func() { planReconcileInterval = interval })
+	f := billedHostedFixture(t)
+	req, err := http.NewRequest(http.MethodGet, f.server.URL+"/api/billing", nil)
+	require.NoError(t, err)
+	req.Header.Set("Cookie", "__session="+f.clerk.SessionToken(hostedPublicURL, time.Now().Add(time.Hour)))
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	// The Clerk fake has no subscription for the organization signing in made, so reading it fails.
+	assert.Eventually(t, func() bool {
+		return strings.Contains(f.logged.String(), "billing: reconcile the organizations' plans with Clerk: read Clerk organization org_a's billing subscription: Clerk Backend API returned HTTP 404")
+	}, 10*time.Second, 20*time.Millisecond, "serve reads each organization's plan from Clerk on its interval")
 }
 
 func TestHostedPlatformTenantsNameThePlanEachOrganizationIsOn(t *testing.T) {
