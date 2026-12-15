@@ -197,7 +197,7 @@ func stepCELTexts(spec StepSpec) []string {
 // config, its CEL expressions and its export templates.
 func stepTexts(spec StepSpec) ([]string, error) {
 	texts := stepCELTexts(spec)
-	if spec.Kind == FormKind {
+	if spec.Kind == FormKind && len(spec.Config) > 0 {
 		config, err := decodeOrderedJSON(spec.Config)
 		if err != nil {
 			return nil, fmt.Errorf("decode form configuration: %w", err)

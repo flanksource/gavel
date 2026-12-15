@@ -170,7 +170,7 @@ export function useFileComments({
       if (missing) setMissingProject(missing);
       else onError(String(cause));
     }
-  }, [fileId]);
+  }, [fileId, onError]);
 
   useEffect(() => {
     setListing(EMPTY_LISTING);
@@ -254,9 +254,11 @@ export function useFileComments({
   const uploadScreenshot = async (created: NativeComment, dataUrl: string) => {
     const latest = await request<NativeComment>(`/api/v1/comments/${created.id}`);
     if (latest.attachments?.some((attachment) => attachment.name === "screenshot.png")) return;
+    const screenshot = await fetch(dataUrl);
+    if (!screenshot.ok) throw new Error(`Comment saved but screenshot could not be read: HTTP ${screenshot.status}`);
     const response = await fetch(
       `/api/v1/comments/${created.id}/attachments?name=screenshot.png&expectedVersion=${latest.version}`,
-      { method: "POST", headers: { "Content-Type": "image/png" }, body: await (await fetch(dataUrl)).blob() },
+      { method: "POST", headers: { "Content-Type": "image/png" }, body: await screenshot.blob() },
     );
     if (!response.ok) throw new Error(`Comment saved but screenshot upload failed: ${await response.text()}`);
   };

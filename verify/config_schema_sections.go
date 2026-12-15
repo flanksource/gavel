@@ -350,10 +350,12 @@ func promptSpecSchema(promptID, desc string) map[string]any {
 			"model": stringProp(
 				"Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base " +
 					"ai.model."),
-			"fallbacks": modelFallbacksSchema(),
-			"effort":    effortSchema(),
-			"budget":    budgetSchema(),
-			"prompt":    promptBodySchema(),
+			"fallbacks":   modelFallbacksSchema(),
+			"mode":        map[string]any{"$ref": "#/properties/ai/properties/mode"},
+			"permissions": map[string]any{"$ref": "#/$defs/Permissions"},
+			"effort":      effortSchema(),
+			"budget":      budgetSchema(),
+			"prompt":      promptBodySchema(),
 			"workflow": map[string]any{
 				"$ref": "#/$defs/Workflow",
 				"description": "Loop shape for operations that run one: verify commands (the definition of " +
@@ -419,8 +421,9 @@ func promptBodySchema() map[string]any {
 	return object(
 		"The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
 		map[string]any{
-			"user":   stringProp("The user prompt / template body (Handlebars)."),
-			"system": stringProp("Optional system-prompt framing."),
+			"user":             stringProp("The user prompt / template body (Handlebars)."),
+			"system":           stringProp("Optional system-prompt framing."),
+			"schemaStrictness": map[string]any{"$ref": "#/$defs/Prompt/properties/schemaStrictness"},
 		},
 	)
 }
