@@ -227,8 +227,8 @@ function AgentForm({
   const [edits, setEdits] = useState<CommentEdits>(seed.edits ?? "direct");
   const [promptId, setPromptId] = useState(seedRun.prompt);
   // Only touched fields are written, so a field nobody set here keeps inheriting; a first agent is enabled.
-  const [touched, setTouched] = useState<ReadonlySet<AgentField>>(new Set(!existing && !settings.agent.found ? ["enabled"] : []));
-  const [cleared, setCleared] = useState<ReadonlySet<AgentField>>(new Set());
+  const [touched, setTouched] = useState<ReadonlySet<AgentField>>(() => new Set<AgentField>(!existing && !settings.agent.found ? ["enabled"] : []));
+  const [cleared, setCleared] = useState<ReadonlySet<AgentField>>(() => new Set<AgentField>());
   const touch = (...fields: AgentField[]) => {
     setTouched((current) => new Set([...current, ...fields]));
     setCleared((current) => new Set([...current].filter((field) => !fields.includes(field))));
@@ -265,7 +265,7 @@ function AgentForm({
     } catch (cause) {
       return { failure: cause instanceof Error ? cause.message : String(cause) };
     }
-  }, [prompt, value, context.data]);
+  }, [prompt, value, context.data, seedRun.instructions]);
 
   const act = async (body: SaveAgentBody) => {
     setSaving(true);

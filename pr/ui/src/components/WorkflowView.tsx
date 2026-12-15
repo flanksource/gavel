@@ -55,8 +55,8 @@ export function runSummary(run: WorkflowRun): string {
   const jobs = run.jobs || [];
   if (jobs.length === 0) return '';
   const failed = jobs.filter(j => j.conclusion?.toLowerCase() === 'failure').length;
-  if (failed > 0) return `${jobs.length} jobs, ${failed} failing`;
-  return `${jobs.length} jobs`;
+  const count = jobs.length === 1 ? '1 job' : `${jobs.length} jobs`;
+  return failed ? `${count}, ${failed} failing` : count;
 }
 
 export function WorkflowRunView({ run, repo }: { run: WorkflowRun; repo: string }) {
@@ -79,6 +79,7 @@ export function WorkflowRunView({ run, repo }: { run: WorkflowRun; repo: string 
             {statusIcon(run.status, run.conclusion)}
           </span>
           <span>{run.name}</span>
+          {run.databaseId > 0 && <span className="text-muted-foreground text-xs font-normal">Run #{run.databaseId}</span>}
           {summary && <span className="text-muted-foreground text-xs font-normal">· {summary}</span>}
         </button>
         {run.url && (

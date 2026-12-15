@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -84,15 +85,41 @@ func TestServerIndexesPRsInTheCacheItsGitHubOptionsName(t *testing.T) {
 	assert.Contains(t, indexed, key)
 }
 
+type faviconFixture struct{ http.RoundTripper }
+
+func (f faviconFixture) Unwrap() http.RoundTripper { return f.RoundTripper }
+func (f faviconFixture) Rewrap(next http.RoundTripper) http.RoundTripper {
+	return faviconFixture{next}
+}
+
+func (f faviconFixture) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Host != "acme.example" {
+		return f.RoundTripper.RoundTrip(req)
+	}
+	w := httptest.NewRecorder()
+	if req.URL.Path == "/favicon.ico" {
+		w.Header().Set("Content-Type", "image/png")
+		_, err := io.WriteString(w, "icon")
+		if err != nil {
+			return nil, err
+		}
+	}
+	return w.Result(), nil
+}
+
 func TestServerServesRepoFaviconsFromTheCacheItsGitHubOptionsName(t *testing.T) {
 	db, store, org := openOrgDB(t)
-	// Without a process database the shared cache is disabled, so only the named cache holds
-	// the favicon.
 	t.Setenv(database.EnvDSN, "")
-	require.NoError(t, db.Create(&ghcache.FaviconCache{
-		Homepage: "https://acme.example", Data: []byte("icon"), MimeType: "image/png", FetchedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour),
-	}).Error)
-	srv := NewServer(gavelctx.New(t.Context()), time.Minute, github.Options{Cache: store.ForOrg(org)}, SearchConfig{})
+	scoped := store.ForOrg(org)
+	func() {
+		original := http.DefaultTransport
+		defer func() { http.DefaultTransport = original }()
+		http.DefaultTransport = faviconFixture{original}
+		_, _, err := scoped.FetchFavicon(t.Context(), "https://acme.example", ghcache.FaviconOptions{})
+		require.NoError(t, err)
+	}()
+	srv := NewServer(gavelctx.New(t.Context()), time.Minute, github.Options{Cache: scoped}, SearchConfig{})
+	srv.SetOrg(org, db)
 	srv.publishResults(github.PRSearchResults{{Repo: "acme/app", Number: 1, RepoHomepageURL: "https://acme.example"}})
 
 	response := httptest.NewRecorder()

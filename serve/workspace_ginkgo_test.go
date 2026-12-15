@@ -44,7 +44,7 @@ var _ = Describe("gavel __workspace", func() {
 
 	BeforeEach(func() {
 		w = workspaces{repoDir: resolvedTempDir(), workRoot: resolvedTempDir(), wait: 100 * time.Millisecond}
-		Expect(ensureBareRepo(bare())).To(Succeed())
+		Expect(ensureBareRepo(w.repoDir, repo+".git")).To(Succeed())
 		client, sha = committedRepo("package main\n")
 		commit(".gitignore", "*.log\n")
 		sha = strings.TrimSpace(gitIn(client, "rev-parse", "HEAD"))
@@ -296,7 +296,7 @@ var _ = Describe("workspace GC", func() {
 		const repo = "acme"
 		w := workspaces{repoDir: GinkgoT().TempDir(), workRoot: GinkgoT().TempDir()}
 		bare := filepath.Join(w.repoDir, repo+".git")
-		Expect(ensureBareRepo(bare)).To(Succeed())
+		Expect(ensureBareRepo(w.repoDir, repo+".git")).To(Succeed())
 		client, _ := committedRepo("package main\n")
 		now := time.Now()
 		ctx := context.Background()

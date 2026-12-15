@@ -151,6 +151,7 @@ var _ = Describe("HTTPS push run serving", func() {
 		Expect(replay.Tests).To(ConsistOf(SatisfyAll(HaveField("Name", "TestOnBuilder"), HaveField("Passed", true))))
 		Expect(replay.Status.Traces.Process).NotTo(BeNil())
 	}, SpecTimeout(time.Minute))
+
 })
 
 func httpsRunFixture(throughProxy bool) (*httptest.Server, Options, string) {

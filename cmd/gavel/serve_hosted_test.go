@@ -469,7 +469,7 @@ func TestHostedGitHubThroughTheGHCLI(t *testing.T) {
 func TestAHostedOrgSyncsASavedConnectionThroughPublicAddressesOnly(t *testing.T) {
 	logged := logtest.Capture(t)
 	f := newHostedFixture(t)
-	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
+	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", f.opts.secretKey)
 	var reached atomic.Int64
 	gitlab := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -500,7 +500,7 @@ func TestAHostedOrgListsThePullRequestsOfGitHubRepositoriesItsConnectionsBringWi
 	gh := githubtest.New(t)
 	gh.AddPullRequest(githubtest.PullRequest{Repo: "acme/api", Number: 7, Title: "Add login", Author: "ada"})
 	f := newHostedFixture(t)
-	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
+	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", f.opts.secretKey)
 	call := func(method, path string) string {
 		t.Helper()
@@ -549,7 +549,7 @@ func TestAHostedOrgListsThePullRequestsOfGitHubRepositoriesItsConnectionsBringWi
 
 func TestAHostedOrgReachesEachGitHubRepositoryWithItsOwnToken(t *testing.T) {
 	f := newHostedFixture(t)
-	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
+	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", f.opts.secretKey)
 	db := f.db.Gorm()
 	org := uuid.New()
@@ -598,7 +598,7 @@ func (f fakeInstallations) SyncAll(context.Context, uuid.UUID) error { return ni
 func TestAHostedOrgWithoutTheGitHubAppListsItsAzurePullRequestsThroughPublicAddressesOnly(t *testing.T) {
 	logged := logtest.Capture(t)
 	f := newHostedFixture(t)
-	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
+	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", f.opts.secretKey)
 	var reached atomic.Int64
 	azure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -644,7 +644,7 @@ func TestHostedSourcesDropGitHubIDMirrorsAndReachConnectionsDefensively(t *testi
 	f := newHostedFixture(t, func(o *DashboardOptions) { o.DataDir = dataDir })
 	assert.NoDirExists(t, byGitHubID, "a mirror named by GitHub repository id is mirrored again under its repository")
 
-	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
+	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", f.opts.secretKey)
 	org := uuid.New()
 	require.NoError(t, f.db.Gorm().Exec(`INSERT INTO orgs (id, issuer, clerk_org_id, name) VALUES (?, 'https://clerk.example', ?, 'Acme')`, org, org.String()).Error)

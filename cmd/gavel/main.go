@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,8 +33,9 @@ var (
 )
 
 var rootCmd = &cobra.Command{
-	Use:   "gavel",
-	Short: "Gavel CLI",
+	Use:           "gavel",
+	Short:         "Gavel CLI",
+	SilenceErrors: true,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		clicky.Flags.UseFlags()
 		dir, err := getWorkingDir()
@@ -310,8 +313,32 @@ func execute() int {
 	err := rootCmd.Execute()
 	flushCommandTelemetry(err)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		printCommandError(os.Stderr, err)
 		return 1
 	}
 	return exitCode
+}
+
+// reportedError keeps the cause for snapshots, telemetry and exit status when
+// a task or the parent runner already owns the terminal diagnostic.
+type reportedError struct{ error }
+
+func (e reportedError) Unwrap() error { return e.error }
+
+func printCommandError(w io.Writer, err error) {
+	if _, reported := errors.AsType[reportedError](err); reported {
+		switch e := err.(type) {
+		case reportedError:
+			return
+		case testRunFailure:
+			printCommandError(w, e.Unwrap())
+			return
+		case interface{ Unwrap() []error }:
+			for _, cause := range e.Unwrap() {
+				printCommandError(w, cause)
+			}
+			return
+		}
+	}
+	fmt.Fprintln(w, err)
 }

@@ -173,7 +173,7 @@ func TestAConnectionThatFailsDoesntStopTheOthers(t *testing.T) {
 func TestAnOrgWithoutGitConnectionsSyncsWithoutAKey(t *testing.T) {
 	db := catalog(t)
 	scope := hostedOrg(t, db)
-	t.Setenv("GAVEL_SECRET_KEY", "")
+	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", unavailableKeeper)
 	require.NoError(t, forge.SyncRepos(context.Background(), db, scope, git.ClientOptions{}))
 	assert.Empty(t, held(t, db, scope.OrgID))
 }

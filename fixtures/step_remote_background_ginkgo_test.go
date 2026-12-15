@@ -153,6 +153,9 @@ var _ = Describe("remote background and streamed steps", func() {
 		opts.Runners = runnerSet{"linux": dyingRunner{runner}}
 		started := runStep(context.Background(), remote("remote_watch", "watch", true), opts)
 		Expect(started.Status).To(Equal(task.StatusPASS), started.Error)
+		Expect(scope.background).To(HaveLen(1))
+		worker := scope.background[0].handle.(stampedBackground).handle.(remoteBackground)
+		Eventually(worker.session.done).Should(BeClosed())
 
 		verdicts, err := scope.Teardown(context.Background())
 		Expect(err).NotTo(HaveOccurred())

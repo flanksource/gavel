@@ -56,8 +56,8 @@ func saveFinishedRun(run finishedRun) testui.Snapshot {
 // saveFixtureRerun saves a fixture rerun merged over the run it resumed,
 // returning the id and location it was saved under; both are empty when the
 // rerun holds no fixture.
-func saveFixtureRerun(before []parsers.Test, run finishedRun) (runID, path string) {
-	run.Tests = testui.MergeRerunTests(before, run.Tests)
+func saveFixtureRerun(before []parsers.Test, run finishedRun, merge testui.RerunMergeOptions) (runID, path string) {
+	run.Tests = testui.MergeRerunTests(before, run.Tests, merge)
 	if !slices.ContainsFunc(run.Tests, holdsFixture) {
 		return "", ""
 	}
@@ -110,6 +110,16 @@ func emitResult(pipe *os.File, snap *testui.Snapshot, srv *testui.Server) error 
 		return fmt.Errorf("--result-fd: %w", err)
 	}
 	return nil
+}
+
+func emitFailure(pipe *os.File, snap *testui.Snapshot, srv *testui.Server, err error) error {
+	if pipe == nil {
+		return err
+	}
+	if writeErr := emitResult(pipe, snap, srv); writeErr != nil {
+		return errors.Join(err, writeErr)
+	}
+	return reportedError{err}
 }
 
 func persistPerRunSnapshot(stateRoot string, snapshot *testui.Snapshot, started time.Time) {

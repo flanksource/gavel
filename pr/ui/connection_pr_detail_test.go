@@ -250,7 +250,7 @@ func TestTheDashboardApprovesAnAzurePullRequestAsItsConnection(t *testing.T) {
 
 func TestAHostedOrgReachesItsAzurePullRequestsByURL(t *testing.T) {
 	db, _, org := openOrgDB(t)
-	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
+	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("h"), 32)))
 	server := fakeAzure(t, azurePRRoutes())
 	scope := tenant.Scope{OrgID: org, Role: "org:admin"}
@@ -281,7 +281,7 @@ func TestAHostedOrgReachesItsAzurePullRequestsByURL(t *testing.T) {
 
 func TestAHostedOrgReachesItsGitLabMergeRequestsByURL(t *testing.T) {
 	db, _, org := openOrgDB(t)
-	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
+	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("h"), 32)))
 	var server *httptest.Server
 	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

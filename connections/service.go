@@ -63,9 +63,13 @@ func Keeper(ctx context.Context, connection text.SensitiveString, interactive bo
 		}
 		return keychain.Open(ctx, opts)
 	}
-	var key secret.Sensitive
-	var err error
-	key, err = base64.StdEncoding.DecodeString(text.SensitiveStringFromEnv("GAVEL_SECRET_KEY").Value())
+	return secretKeyKeeper(ctx)
+}
+
+// secretKeyKeeper is the keeper outside macOS: a local KMS whose key is derived from
+// GAVEL_SECRET_KEY, so connections are not encrypted with the key that signs sessions.
+func secretKeyKeeper(ctx context.Context) (secretkeeper.Keeper, string, error) {
+	key, err := base64.StdEncoding.DecodeString(text.SensitiveStringFromEnv("GAVEL_SECRET_KEY").Value())
 	if err != nil || len(key) < 32 {
 		return nil, "", fmt.Errorf("encrypted connections require a keeper connection or GAVEL_SECRET_KEY (at least 32 base64-encoded bytes)")
 	}

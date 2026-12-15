@@ -95,7 +95,7 @@ func requireGitHubRepo(repo, command string) error {
 		if err != nil {
 			return err
 		}
-		if repo, err = provider.Origin(workDir); err != nil {
+		if repo, err = provider.RemoteURL(workDir, ""); err != nil {
 			return err
 		}
 	}

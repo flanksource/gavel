@@ -390,8 +390,8 @@ func (s *Server) StreamFrom(ch <-chan []parsers.Test) <-chan struct{} {
 // into the existing test tree, appending new TestAttempts to tests that ran
 // again rather than discarding prior attempts. Tests not covered by the
 // rerun are preserved as-is.
-func (s *Server) StreamRerunFrom(ch <-chan []parsers.Test) {
-	s.streamFrom(ch, true)
+func (s *Server) StreamRerunFrom(ch <-chan []parsers.Test) <-chan struct{} {
+	return s.streamFrom(ch, true)
 }
 
 func (s *Server) streamFrom(ch <-chan []parsers.Test, mergeAttempts bool) <-chan struct{} {
@@ -409,7 +409,7 @@ func (s *Server) streamFrom(ch <-chan []parsers.Test, mergeAttempts bool) <-chan
 				if !started {
 					base, started = s.tests, true
 				}
-				s.tests = MergeRerunTests(base, tests)
+				s.tests = MergeRerunTests(base, tests, RerunMergeOptions{})
 			} else {
 				s.tests = tests
 			}

@@ -27,6 +27,7 @@ import (
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/launch"
+	"github.com/flanksource/gavel/modelkeys"
 	prcreate "github.com/flanksource/gavel/pr/create"
 	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/tenant"
@@ -55,18 +56,17 @@ type Server struct {
 	ctx     gavelctx.Context
 	ctxOnce sync.Once
 
-	mu          sync.RWMutex
-	prs         github.PRSearchResults
-	fetchedAt   time.Time
-	interval    time.Duration
-	err         error
-	paused      bool
-	rateLimit   *github.RateLimit
-	updated     sse.Notifier
-	refreshCh   chan struct{}
-	subscribers []chan github.PRSearchResults
-	ghOpts      github.Options
-	config      SearchConfig
+	mu        sync.RWMutex
+	prs       github.PRSearchResults
+	fetchedAt time.Time
+	interval  time.Duration
+	err       error
+	paused    bool
+	rateLimit *github.RateLimit
+	updated   sse.Notifier
+	refreshCh chan struct{}
+	ghOpts    github.Options
+	config    SearchConfig
 
 	detailCache  *DetailCache
 	detailSyncer *DetailSyncer
@@ -175,6 +175,8 @@ type Server struct {
 	catalogDB *gorm.DB
 	// connectionsChanged, when set, is told the organization's connections changed.
 	connectionsChanged func()
+	// modelKeyChecker asks each key's provider whether it works.
+	modelKeyChecker modelkeys.Checker
 	// hiddenReposEdits counts edits of members' hidden repositories and owners, so a PR stream
 	// re-reads what its member hides only after one.
 	hiddenReposEdits atomic.Uint64
@@ -212,6 +214,9 @@ func (s *Server) SetOrg(org uuid.UUID, db *gorm.DB) {
 // SetConnectionsChanged has changed run after an admin creates, changes or deletes one of the
 // organization's connections, so the repositories they bring are re-read.
 func (s *Server) SetConnectionsChanged(changed func()) { s.connectionsChanged = changed }
+
+// SetModelKeyChecker overrides the client and endpoint used to check keys.
+func (s *Server) SetModelKeyChecker(checker modelkeys.Checker) { s.modelKeyChecker = checker }
 
 // SetConnectionClientOptions configures the provider client a hosted organization's connection is
 // tested with, in place of one that reaches only public addresses.
@@ -530,23 +535,8 @@ func (s *Server) publishResults(prs github.PRSearchResults) {
 			s.knownBots[q] = struct{}{}
 		}
 	}
-	subs := s.subscribers
 	s.mu.Unlock()
 	s.notify()
-	for _, ch := range subs {
-		select {
-		case ch <- prs:
-		default:
-		}
-	}
-}
-
-func (s *Server) Subscribe() chan github.PRSearchResults {
-	ch := make(chan github.PRSearchResults, 1)
-	s.mu.Lock()
-	s.subscribers = append(s.subscribers, ch)
-	s.mu.Unlock()
-	return ch
 }
 
 func (s *Server) SetError(err error) {
@@ -824,15 +814,6 @@ func (s *Server) UnreadMap(prs github.PRSearchResults) map[string]bool {
 		}
 	}
 	return out
-}
-
-// UnreadCount returns the number of PRs in the current server state that
-// are unread. Used by the menubar title.
-func (s *Server) UnreadCount() int {
-	s.mu.RLock()
-	prs := s.prs
-	s.mu.RUnlock()
-	return len(s.UnreadMap(prs))
 }
 
 // MarkSeen delegates to the shared cache store and triggers a snapshot

@@ -95,12 +95,14 @@ func TestTheMostSpecificConnectionOwnsARepository(t *testing.T) {
 	}
 }
 
+// unavailableKeeper is a keeper connection that cannot open, so the catalog's key is unavailable.
+const unavailableKeeper = "local_kms://unavailable"
+
 // catalog is a database holding the local organization's encrypted connections, keyed by
-// GAVEL_SECRET_KEY.
+// an explicit local_kms keeper (the platform default on macOS is the Keychain).
 func catalog(t *testing.T) *gorm.DB {
 	t.Helper()
-	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
-	t.Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
+	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "local_kms://"+base64.URLEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
 	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_forge"}).DSN())
 	opened, err := database.Open(t.Context(), database.WithMigrations())
 	require.NoError(t, err)
@@ -134,16 +136,16 @@ func TestTheLocalCatalogsGitConnections(t *testing.T) {
 func TestACatalogWithGitConnectionsNeedsItsKey(t *testing.T) {
 	db := catalog(t)
 	save(t, db, models.Connection{Name: "acme", Type: models.ConnectionTypeGithub, Password: "gh_catalog"})
-	t.Setenv("GAVEL_SECRET_KEY", "")
+	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", unavailableKeeper)
 
 	_, _, err := forge.Local(context.Background(), workspace(t), db)
-	require.EqualError(t, err, "the local connection catalog holds git connections, but its key is unavailable: encrypted connections require a keeper connection or GAVEL_SECRET_KEY (at least 32 base64-encoded bytes)")
+	require.EqualError(t, err, "the local connection catalog holds git connections, but its key is unavailable: cannot open configured SecretKeeper: check the connection type, credentials and key configuration")
 }
 
 func TestACatalogWithoutGitConnectionsNeedsNoKey(t *testing.T) {
 	db := catalog(t)
 	save(t, db, models.Connection{Name: "orders", Type: models.ConnectionTypePostgres, URL: "postgres://db/orders"})
-	t.Setenv("GAVEL_SECRET_KEY", "")
+	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", unavailableKeeper)
 
 	dir := workspace(t)
 	writeConnection(t, filepath.Join(dir, ".connections"), "everything", "{github: {personalAccessToken: {value: gh_all}}}")

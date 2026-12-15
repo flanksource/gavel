@@ -60,11 +60,11 @@ export function SearchTrigger({ onOpen }: { onOpen: () => void }) {
       type="button"
       onClick={onOpen}
       aria-label="Search pull requests, todos, and sessions"
-      className="flex h-auto w-full items-center justify-start gap-2 rounded-md border border-border bg-muted px-3 py-1.5 text-sm font-normal text-muted-foreground hover:bg-muted/70"
+      className="@container flex h-auto w-full items-center justify-start gap-2 rounded-md border border-border bg-muted px-3 py-1.5 text-sm font-normal text-muted-foreground hover:bg-muted/70"
     >
       <UiSearch className="shrink-0 text-sm" />
-      <span className="flex-1 truncate text-left">Search PRs, todos, or UUID…</span>
-      <kbd className="shrink-0 rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
+      <span className="flex-1 truncate text-left">Search<span className="@max-[300px]:hidden"> PRs, todos, or UUID</span>…</span>
+      <kbd className="shrink-0 rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground @max-[150px]:hidden">
         {paletteShortcutLabel}
       </kbd>
     </Button>

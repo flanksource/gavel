@@ -46,7 +46,7 @@ type PRListOptions struct {
 	URL              bool     `flag:"url" help:"Show PR URL instead of number"`
 	UI               bool     `flag:"ui" help:"Open PR dashboard in browser with live updates"`
 	Open             bool     `flag:"open" help:"Open the PR dashboard in the browser"`
-	MenuBar          bool     `flag:"menu-bar" help:"Show macOS menu bar status indicator"`
+	MenuBar          bool     `flag:"menu-bar" help:"Launch gavel-menu-bar for this dashboard on macOS"`
 	Interval         string   `flag:"interval" help:"Poll interval for --ui/--menu-bar (e.g. 30s, 1m, 5m)" default:"60s"`
 	Addr             string   `flag:"addr" help:"Interface to bind the --ui/--menu-bar HTTP server. Defaults to 0.0.0.0 (all interfaces); set localhost to restrict to this machine." default:"0.0.0.0"`
 	Port             int      `flag:"port" help:"UI port (default 9092, use 0 to auto-scan from 9092 upward for the first free port)" default:"9092"`
@@ -559,20 +559,17 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 		logger.Infof("%s", testui.Banner("PR Dashboard", dashboardURL, networkURL))
 	}
 
-	return runDashboardFrontend(ctx, srv, dashboardURL, opts)
+	return runDashboardFrontend(ctx, dashboardURL, opts)
 }
 
-func runDashboardFrontend(ctx context.Context, srv *ui.Server, dashboardURL string, opts PRListOptions) error {
+func runDashboardFrontend(ctx context.Context, dashboardURL string, opts PRListOptions) error {
 	if opts.Open {
 		if err := testui.OpenBrowser(dashboardURL); err != nil {
 			logger.Warnf("open the dashboard in a browser: %v", err)
 		}
 	}
 	if opts.MenuBar {
-		if menuBarSupported {
-			return runMenuBar(srv, dashboardURL)
-		}
-		logger.Warnf("--menu-bar ignored: menu bar requires a macOS build with CGO_ENABLED=1 and -tags gavel_menubar (or task build:prod)")
+		return serveWithMenuBar(ctx, dashboardURL)
 	}
 
 	<-ctx.Done()

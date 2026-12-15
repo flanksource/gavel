@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+
 	commitpkg "github.com/flanksource/gavel/commit"
 	"github.com/flanksource/gavel/pr/provider"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
 )
 
 type azureTestTransport struct {
@@ -45,7 +46,7 @@ var _ = Describe("Azure creation orchestration", func() {
 		}
 		_, err := Create(context.Background(), f.repo, Input{SHAs: []string{f.topicSHA}, Base: testBase, Repo: "https://dev.azure.com/acme/_git/service", Deps: deps})
 		Expect(err).To(MatchError(ContainSubstring(`azure DevOps path must be org/project/_git/repo, got "acme/_git/service"`)))
-		Expect(f.scratchEntries()).To(BeEmpty())
+		Expect(f.extraWorktrees()).To(BeEmpty())
 	})
 	It("pushes ordered cherry-picks to a bare origin and creates a draft with the shared provider", func() {
 		f := newRepoFixture()
@@ -89,7 +90,7 @@ var _ = Describe("Azure creation orchestration", func() {
 		Expect(result.PR.URL).To(Equal("https://dev.azure.com/acme/product/_git/service/pullrequest/27"))
 		Expect(git(f.bare, "log", "--format=%s", "-2", result.TopicBranch)).To(Equal("feat: second\nfeat: add feature.txt"))
 		Expect(git(f.repo, "rev-parse", "HEAD")).To(Equal(f.baseSHA))
-		Expect(f.scratchEntries()).To(BeEmpty())
+		Expect(f.extraWorktrees()).To(BeEmpty())
 	})
 	It("rejects a different repository before creating worktrees or calling AI", func() {
 		f := newRepoFixture()
@@ -100,8 +101,8 @@ var _ = Describe("Azure creation orchestration", func() {
 			return commitpkg.PRContent{}, nil
 		}
 		_, err := Create(context.Background(), f.repo, Input{SHAs: []string{f.topicSHA}, Base: testBase, Repo: "https://dev.azure.com/acme/product/_git/other", Deps: deps})
-		Expect(err).To(MatchError(ContainSubstring("does not match origin")))
-		Expect(f.scratchEntries()).To(BeEmpty())
+		Expect(err).To(MatchError(ContainSubstring(`does not match remote "origin"`)))
+		Expect(f.extraWorktrees()).To(BeEmpty())
 	})
 	It("stops on failed provider preflight without worktrees or pushes", func() {
 		f := newRepoFixture()
@@ -109,7 +110,7 @@ var _ = Describe("Azure creation orchestration", func() {
 		deps.Preflight = func(context.Context, provider.Options) error { return fmt.Errorf("HTTP 403") }
 		_, err := Create(context.Background(), f.repo, Input{SHAs: []string{f.topicSHA}, Base: testBase, Deps: deps})
 		Expect(err).To(MatchError(ContainSubstring("HTTP 403")))
-		Expect(f.scratchEntries()).To(BeEmpty())
+		Expect(f.extraWorktrees()).To(BeEmpty())
 		Expect(git(f.bare, "for-each-ref", "--format=%(refname)", "refs/heads")).To(Equal("refs/heads/main"))
 	})
 })

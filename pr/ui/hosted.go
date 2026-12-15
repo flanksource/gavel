@@ -27,7 +27,8 @@ var hostedPassThrough = []string{
 	"GET /api/ssh-keys", "POST /api/ssh-keys", "DELETE /api/ssh-keys/{id}",
 	"GET /api/filters", "GET /api/filters/{name}", "POST /api/filters/{name}/values", "DELETE /api/filters/{name}/values",
 	"GET /api/commit-identity", "PUT /api/commit-identity",
-	"GET /api/model-keys", "PUT /api/model-keys/{provider}", "DELETE /api/model-keys/{provider}",
+	"GET /api/model-keys", "POST /api/model-keys", "POST /api/model-keys/check", "PATCH /api/model-keys/{id}", "POST /api/model-keys/{id}/use",
+	"DELETE /api/model-keys/{id}",
 	// The organization's git connections (see connections.go). Validating one dials it, which
 	// stays off until hosted dials are limited to public addresses.
 	"GET /api/connections/storage", "GET /api/connections", "POST /api/connections", "GET /api/connections/{reference}",
@@ -50,6 +51,7 @@ var hostedPassThrough = []string{
 	"/api/prs/pause", "/api/prs/detail", "GET /api/prs/commits/diff", "GET /api/prs/files/diff",
 	"POST /api/prs/merge", "POST /api/prs/approve", "POST /api/prs/update-branch",
 	"/api/prs/job-logs", "/api/prs/seen",
+	"GET /results/",
 	"/api/config", "/api/repos", "/api/repos/favicon", "/api/orgs",
 
 	"/api/settings/schema",

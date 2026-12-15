@@ -632,6 +632,17 @@ func TestHostedTodoAskPutsItsQuestionToTheTodosOwner(t *testing.T) {
 		}
 	}
 	require.NotNil(t, ask.Handler, "the plan step's run asks through serve")
+
+	captain, err := captaindb.Use(db)
+	require.NoError(t, err)
+	// An agent calls tools only once its run has started. Captain records the start as
+	// running with the spec that runs, so a question asked before then would be held
+	// waiting and then overwritten back to running by the start.
+	require.Eventually(t, func() bool {
+		run, err := captain.GetPromptRun(context.Background(), promptRun)
+		require.NoError(t, err)
+		return run.State == captaindb.PromptRunStateRunning && run.RenderedSpec != nil
+	}, 30*time.Second, 50*time.Millisecond, "the run started")
 	type answer struct {
 		output any
 		err    error
@@ -644,8 +655,6 @@ func TestHostedTodoAskPutsItsQuestionToTheTodosOwner(t *testing.T) {
 		answered <- answer{output, err}
 	}()
 
-	captain, err := captaindb.Use(db)
-	require.NoError(t, err)
 	stored, err := captain.GetPromptRun(context.Background(), promptRun)
 	require.NoError(t, err)
 	approvals := "/api/todos/session/approvals?dir=" + workspace + "&sessionId=" + stored.SessionID.String()

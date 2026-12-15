@@ -84,14 +84,24 @@ func (o *remoteOffload) runJob(progress *jobProgress) (remoteJobResult, error) {
 	result := remoteJobResult{snapshot: snapshot, exitCode: code}
 	if err != nil {
 		t.SetName(progress.failedName())
-		return result, fmt.Errorf("%s: %w", j.label(), err)
+		return result, j.failure(err)
 	}
 	o.publish(progress, snapshot)
 	progress.finish(snapshot)
 	if err := checkRemoteResult(j.job, result); err != nil {
-		return result, fmt.Errorf("%s: %w", j.label(), err)
+		return result, j.failure(err)
 	}
 	return result, nil
+}
+
+// Clicky logs errors returned by the job on its task. Failures outside the
+// callback (such as worker admission errors) still need the CLI printer.
+func (j *remoteJob) failure(err error) error {
+	err = fmt.Errorf("%s: %w", j.label(), err)
+	if clicky.Flags.NoProgress || clickytask.IsNoRender() {
+		return err
+	}
+	return reportedError{err}
 }
 
 // jobProgress updates the offloaded job and its Git push step in the same group.

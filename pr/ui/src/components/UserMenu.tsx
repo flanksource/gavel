@@ -33,6 +33,7 @@ function ClerkUserMenu({ onGrabber }: { onGrabber: () => void }) {
     <div className="flex items-center gap-2">
       <ConnectGitHubButton />
       <OrganizationSwitcher
+        appearance={{ elements: { organizationSwitcherTrigger: { color: 'var(--foreground)' } } }}
         hidePersonal
         afterSelectOrganizationUrl="/"
         organizationProfileMode="navigation"

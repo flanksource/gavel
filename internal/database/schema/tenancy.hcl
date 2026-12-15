@@ -271,6 +271,11 @@ table "org_settings" {
 # modelkeys).
 table "org_model_keys" {
   schema = schema.public
+  column "id" {
+    null = false
+    type = uuid
+    default = sql("gen_random_uuid()")
+  }
   column "org_id" {
     null = false
     type = uuid
@@ -304,7 +309,27 @@ table "org_model_keys" {
     type = timestamptz
     default = sql("now()")
   }
-  primary_key { columns = [column.org_id, column.provider] }
+  # What admins call the key, to tell it from the organization's others.
+  column "name" {
+    null = false
+    type = text
+  }
+  # Whether the organization's runs use the key: one of each provider's keys, the others spares.
+  column "in_use" {
+    null = false
+    type = boolean
+    default = false
+  }
+  primary_key { columns = [column.id] }
+  index "org_model_keys_org_name_idx" {
+    unique = true
+    columns = [column.org_id, column.name]
+  }
+  index "org_model_keys_in_use_idx" {
+    unique = true
+    columns = [column.org_id, column.provider]
+    where = "in_use"
+  }
   foreign_key "org_model_keys_org_id_fkey" {
     columns = [column.org_id]
     ref_columns = [table.orgs.column.id]
@@ -314,6 +339,46 @@ table "org_model_keys" {
   foreign_key "org_model_keys_updated_by_fkey" {
     columns = [column.updated_by]
     ref_columns = [table.users.column.id]
+    on_delete = SET_NULL
+    on_update = NO_ACTION
+  }
+}
+
+# The model key each run started with, of each provider: its credential fetch returns that key, or,
+# once the key is deleted (key_id NULL), the key its organization's runs use then.
+table "sandbox_run_model_keys" {
+  schema = schema.public
+  column "run_id" {
+    null = false
+    type = uuid
+  }
+  column "provider" {
+    null = false
+    type = text
+  }
+  column "key_id" {
+    null = true
+    type = uuid
+  }
+  # When the run was recorded, which a key's runs this month and last use count from.
+  column "created_at" {
+    null = false
+    type = timestamptz
+    default = sql("now()")
+  }
+  primary_key { columns = [column.run_id, column.provider] }
+  index "sandbox_run_model_keys_key_created_idx" {
+    columns = [column.key_id, column.created_at]
+  }
+  foreign_key "sandbox_run_model_keys_run_id_fkey" {
+    columns = [column.run_id]
+    ref_columns = [table.sandbox_runs.column.id]
+    on_delete = CASCADE
+    on_update = NO_ACTION
+  }
+  foreign_key "sandbox_run_model_keys_key_id_fkey" {
+    columns = [column.key_id]
+    ref_columns = [table.org_model_keys.column.id]
     on_delete = SET_NULL
     on_update = NO_ACTION
   }

@@ -1,5 +1,7 @@
-// Serves /api/model-keys: the organization's model API keys, which its sandbox runs on substrate
-// use. Every member sees which keys are set; only admins change them, and keys never come back out.
+// Serves /api/model-keys: the organization's model API keys, named, several per provider, one of
+// each the key its sandbox runs on substrate use. Every member sees the keys and which runs use;
+// only admins add, edit, switch and delete them, and keys never come back out. Platform admins read
+// any organization's keys at /api/platform/orgs/{id}/model-keys.
 package ui
 
 import (
@@ -10,6 +12,7 @@ import (
 
 	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/tenant"
+	"github.com/google/uuid"
 )
 
 // modelKeyOrg returns the request's organization and its key store, or answers why there isn't
@@ -40,57 +43,168 @@ func (s *Server) handleModelKeyList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"kinds": modelkeys.Kinds, "keys": keys, "canEdit": scope.IsAdmin()})
 }
 
-func (s *Server) handleModelKeySet(w http.ResponseWriter, r *http.Request) {
+// writeModelKeyError answers err from the key store with its status.
+func writeModelKeyError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, modelkeys.ErrInvalidKey):
+		writeJSONError(w, http.StatusBadRequest, err)
+	case errors.Is(err, modelkeys.ErrNotFound):
+		writeJSONError(w, http.StatusNotFound, err)
+	case errors.Is(err, modelkeys.ErrInUse):
+		writeJSONError(w, http.StatusConflict, err)
+	default:
+		writeJSONError(w, http.StatusInternalServerError, err)
+	}
+}
+
+// modelKeyID is the request's {id}, or answers why it isn't a key's id.
+func modelKeyID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, fmt.Errorf("invalid model key id %q: %w", r.PathValue("id"), err))
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
+// decodeModelKey reads the request's JSON body into body, or answers why it can't.
+func decodeModelKey(w http.ResponseWriter, r *http.Request, body any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+		return false
+	}
+	return true
+}
+
+func (s *Server) handleModelKeyAdd(w http.ResponseWriter, r *http.Request) {
 	scope, store, ok := s.modelKeyOrg(w, r, true)
 	if !ok {
+		return
+	}
+	var body struct {
+		Name  string `json:"name"`
+		Kind  string `json:"kind"`
+		Key   string `json:"key"`
+		InUse bool   `json:"inUse"`
+	}
+	if !decodeModelKey(w, r, &body) {
+		return
+	}
+	key, err := store.Add(r.Context(), scope.OrgID, scope.UserID, modelkeys.NewKey{Name: body.Name, Kind: body.Kind, Value: body.Key, InUse: body.InUse})
+	if err != nil {
+		writeModelKeyError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(key)
+}
+
+// handleModelKeyCheck asks the provider whether a key works before an admin saves it. The key is
+// neither stored nor logged.
+func (s *Server) handleModelKeyCheck(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := s.modelKeyOrg(w, r, true); !ok {
 		return
 	}
 	var body struct {
 		Kind string `json:"kind"`
 		Key  string `json:"key"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil {
-		writeJSONError(w, http.StatusBadRequest, fmt.Errorf("invalid JSON: %w", err))
+	if !decodeModelKey(w, r, &body) {
 		return
 	}
-	provider := r.PathValue("provider")
-	if kind, known := modelkeys.KindNamed(body.Kind); known && kind.Provider != provider {
-		writeJSONError(w, http.StatusBadRequest, fmt.Errorf("kind %s is a key for %s, not %s", kind.Name, kind.Provider, provider))
-		return
-	}
-	switch err := store.Set(r.Context(), scope.OrgID, scope.UserID, body.Kind, body.Key); {
-	case errors.Is(err, modelkeys.ErrInvalidKey):
-		writeJSONError(w, http.StatusBadRequest, err)
-		return
+	result, err := s.modelKeyChecker.Check(r.Context(), body.Kind, body.Key)
+	switch {
+	case errors.Is(err, modelkeys.ErrCheckUnsupported):
+		writeJSONError(w, http.StatusUnprocessableEntity, err)
+	case errors.Is(err, modelkeys.ErrCheckFailed):
+		writeJSONError(w, http.StatusBadGateway, err)
 	case err != nil:
-		writeJSONError(w, http.StatusInternalServerError, err)
-		return
+		writeModelKeyError(w, err)
+	default:
+		writeJSON(w, result)
 	}
-	keys, err := store.List(r.Context(), scope.OrgID)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err)
-		return
-	}
-	for _, key := range keys {
-		if key.Provider == provider {
-			writeJSON(w, key)
-			return
-		}
-	}
-	writeJSONError(w, http.StatusInternalServerError, fmt.Errorf("organization %s's %s key was saved but isn't listed", scope.OrgID, provider))
 }
 
+func (s *Server) handleModelKeyEdit(w http.ResponseWriter, r *http.Request) {
+	scope, store, ok := s.modelKeyOrg(w, r, true)
+	if !ok {
+		return
+	}
+	id, ok := modelKeyID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Name string `json:"name"`
+		Kind string `json:"kind"`
+		Key  string `json:"key"`
+	}
+	if !decodeModelKey(w, r, &body) {
+		return
+	}
+	key, err := store.Edit(r.Context(), scope.OrgID, scope.UserID, id, modelkeys.KeyEdit{Name: body.Name, Kind: body.Kind, Value: body.Key})
+	if err != nil {
+		writeModelKeyError(w, err)
+		return
+	}
+	writeJSON(w, key)
+}
+
+func (s *Server) handleModelKeyUse(w http.ResponseWriter, r *http.Request) {
+	scope, store, ok := s.modelKeyOrg(w, r, true)
+	if !ok {
+		return
+	}
+	id, ok := modelKeyID(w, r)
+	if !ok {
+		return
+	}
+	if err := store.Use(r.Context(), scope.OrgID, id); err != nil {
+		writeModelKeyError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleModelKeyDelete deletes the key {id}; deleting the key runs use while its provider has
+// others names the one they use instead as ?takeOver=.
 func (s *Server) handleModelKeyDelete(w http.ResponseWriter, r *http.Request) {
 	scope, store, ok := s.modelKeyOrg(w, r, true)
 	if !ok {
 		return
 	}
-	switch err := store.Delete(r.Context(), scope.OrgID, r.PathValue("provider")); {
-	case errors.Is(err, modelkeys.ErrNotFound):
-		writeJSONError(w, http.StatusNotFound, err)
-	case err != nil:
-		writeJSONError(w, http.StatusInternalServerError, err)
-	default:
-		w.WriteHeader(http.StatusNoContent)
+	id, ok := modelKeyID(w, r)
+	if !ok {
+		return
 	}
+	var takeOver *uuid.UUID
+	if raw := r.URL.Query().Get("takeOver"); raw != "" {
+		next, err := uuid.Parse(raw)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, fmt.Errorf("invalid takeOver %q, the id of the key runs use instead: %w", raw, err))
+			return
+		}
+		takeOver = &next
+	}
+	if err := store.Delete(r.Context(), scope.OrgID, id, takeOver); err != nil {
+		writeModelKeyError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// orgModelKeys answers platform admins with an organization's keys as its members see them, which
+// only its admins change.
+func (p *PlatformAPI) orgModelKeys(w http.ResponseWriter, r *http.Request) {
+	org, ok := platformOrg(w, r)
+	if !ok {
+		return
+	}
+	keys, err := modelkeys.Store{DB: p.Store.DB}.List(r.Context(), org)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, map[string]any{"kinds": modelkeys.Kinds, "keys": keys, "canEdit": false})
 }

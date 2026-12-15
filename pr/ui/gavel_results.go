@@ -12,6 +12,7 @@ import (
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github"
+	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/prwatch"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/testrunner/ui/queryapp"
@@ -29,6 +30,69 @@ func computeGavelSummary(jsonBytes []byte, artifactID int64, artifactURL string)
 
 func fetchGavelArtifacts(opts github.Options, artifacts []github.GavelArtifact) []*GavelResultsSummary {
 	return prwatch.FetchGavelArtifacts(opts, artifacts)
+}
+
+// listUploadedGavelArtifacts lists the gavel artifacts the PR head's workflow
+// runs uploaded, logging the runs it could not list.
+func listUploadedGavelArtifacts(opts github.Options, headRunIDs []int64) []github.GavelArtifact {
+	uploaded, err := github.FindRunGavelArtifacts(opts, headRunIDs)
+	if err != nil && (opts.Context == nil || opts.Context.Err() == nil) {
+		logger.Warnf("%s: %v", opts.Repo, err)
+	}
+	return uploaded
+}
+
+// unlinkedGavelArtifacts picks the uploaded artifacts no sticky comment links
+// to, so results show when the action ran with `comment: false`. A workflow
+// that ran more than once on the head commit (push and pull_request, or a
+// re-run) uploads the same artifact each time, so each workflow's artifact name
+// counts once: not at all when a comment links one copy, else its newest upload.
+func unlinkedGavelArtifacts(linked, uploaded []github.GavelArtifact, runs map[int64]*model.WorkflowRun) []github.GavelArtifact {
+	type key struct {
+		workflow, run int64 // run only when the run's workflow is unknown
+		name          string
+	}
+	keyOf := func(artifact github.GavelArtifact) key {
+		if run := runs[artifact.RunID]; run != nil && run.WorkflowID != 0 {
+			return key{workflow: run.WorkflowID, name: artifact.StickyID}
+		}
+		return key{run: artifact.RunID, name: artifact.StickyID}
+	}
+	commented := map[key]bool{}
+	newest := map[key]int{}
+	var order []key
+	for i, artifact := range uploaded {
+		k := keyOf(artifact)
+		if slices.ContainsFunc(linked, func(l github.GavelArtifact) bool { return l.ArtifactID == artifact.ArtifactID }) {
+			commented[k] = true
+			continue
+		}
+		j, seen := newest[k]
+		if !seen {
+			order = append(order, k)
+		}
+		if !seen || artifact.CreatedAt.After(uploaded[j].CreatedAt) {
+			newest[k] = i
+		}
+	}
+	labels := map[string]bool{}
+	for _, artifact := range linked {
+		labels[artifact.StickyID] = true
+	}
+	var out []github.GavelArtifact
+	for _, k := range order {
+		if commented[k] {
+			continue
+		}
+		artifact := uploaded[newest[k]]
+		// Two workflows may both upload the default "gavel-results".
+		if run := runs[artifact.RunID]; labels[artifact.StickyID] && run != nil {
+			artifact.StickyID = run.Name + "/" + artifact.StickyID
+		}
+		labels[artifact.StickyID] = true
+		out = append(out, artifact)
+	}
+	return out
 }
 
 func loadArtifactSnapshot(opts github.Options, artifactIDs []int64) (testui.Snapshot, error) {
@@ -81,6 +145,7 @@ func openArtifactResults(opts github.Options, artifactIDs []int64) (*testui.Serv
 }
 
 // resultsPathPattern matches /results/{owner}/{repo}/{artifactId[,artifactId...]}[/rest...]
+var snapshotExportPath = regexp.MustCompile(`^/(tests|lint|bench)(/.*)?\.(json|md)$`)
 var resultsPathPattern = regexp.MustCompile(`^/results/([^/]+/[^/]+)/(\d+(?:,\d+)*)(/.*)?$`)
 
 // resultsShard is one shard the results page can filter to. The PR dashboard
@@ -142,13 +207,33 @@ func (s *Server) handleGavelResults(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rest := m[3]
+	w.Header().Set("Cache-Control", "no-store")
+	data := strings.HasPrefix(rest, "/api/") || strings.HasPrefix(rest, testui.QueryMount+"/") || isExportPath(rest)
+
+	if s.hosted {
+		// Even the read-only local viewer can serve host files and trace queries.
+		snapshot := rest == "/api/tests" || rest == "/api/tests/stream" || rest == "/api/benchmarks" || snapshotExportPath.MatchString(rest)
+		if s.workspaces == nil || (data && !snapshot) {
+			http.NotFound(w, r)
+			return
+		}
+		workspace, err := s.workspaces.GitHubWorkspace(r.Context(), s.orgID(), repo)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if workspace == "" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
+	}
 	prefix := fmt.Sprintf("/results/%s/%s", repo, m[2])
 	if strings.HasPrefix(rest, testui.AssetsMount+"/") {
 		http.StripPrefix(prefix, http.HandlerFunc((&testui.Server{}).ServeAssets)).ServeHTTP(w, r)
 		return
 	}
 
-	w.Header().Set("Cache-Control", "no-store")
 	opts := s.ghOpts
 	opts.Context, opts.Repo = r.Context(), repo
 	srv, err := openArtifactResults(opts, artifactIDs)
@@ -162,7 +247,7 @@ func (s *Server) handleGavelResults(w http.ResponseWriter, r *http.Request) {
 			logger.Errorf("close the trace stores of artifacts %s: %v", m[2], err)
 		}
 	}()
-	if strings.HasPrefix(rest, "/api/") || strings.HasPrefix(rest, testui.QueryMount+"/") || isExportPath(rest) {
+	if data {
 		http.StripPrefix(prefix, srv.Handler()).ServeHTTP(w, r)
 		return
 	}

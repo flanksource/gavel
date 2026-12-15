@@ -12,6 +12,7 @@ import (
 
 type repoFixture struct {
 	repo     string // working copy
+	root     string // working copy path as git reports it
 	bare     string // bare repo acting as `origin`
 	baseSHA  string // commit on main in working copy
 	topicSHA string // feature commit on a branch in working copy
@@ -69,15 +70,18 @@ func newRepoFixture() *repoFixture {
 	topicSHA := commitFile(repo, "feature.txt", "new\n", "feat: add feature.txt")
 	git(repo, "checkout", "main")
 
-	return &repoFixture{repo: repo, bare: bare, baseSHA: baseSHA, topicSHA: topicSHA}
+	return &repoFixture{repo: repo, root: git(repo, "rev-parse", "--show-toplevel"), bare: bare, baseSHA: baseSHA, topicSHA: topicSHA}
 }
 
-func (f *repoFixture) scratchEntries() []os.DirEntry {
+// extraWorktrees lists the worktrees of the working copy other than itself;
+// pr create must never add one.
+func (f *repoFixture) extraWorktrees() []string {
 	GinkgoHelper()
-	entries, err := os.ReadDir(filepath.Join(f.repo, scratchSub))
-	if os.IsNotExist(err) {
-		return nil
+	var extra []string
+	for _, line := range strings.Split(git(f.repo, "worktree", "list", "--porcelain"), "\n") {
+		if path, ok := strings.CutPrefix(line, "worktree "); ok && path != f.root {
+			extra = append(extra, path)
+		}
 	}
-	Expect(err).NotTo(HaveOccurred())
-	return entries
+	return extra
 }
