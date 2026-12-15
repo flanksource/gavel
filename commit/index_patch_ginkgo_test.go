@@ -14,6 +14,7 @@ var _ = Describe("index-patch commits", func() {
 	var repo string
 
 	BeforeEach(func() {
+		GinkgoT().Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 		repo = initCommitRepo(GinkgoT())
 		GinkgoT().Setenv(testEnvVar, "1")
 		writeFile(GinkgoT(), repo, "lines.txt", "a\nb\nc\nd\ne\n")
@@ -46,6 +47,18 @@ var _ = Describe("index-patch commits", func() {
 		gitRun(GinkgoT(), repo, "add", "one.txt", "two.txt")
 		return Options{WorkDir: repo, IndexPatch: snapshot("queued", "one.txt"), Message: "fix: selected"}
 	}
+
+	DescribeTable("prepares whitespace for message hooks", func(mode, want string) {
+		opts := queued()
+		opts.Message = "fix: selected   \n\n# note\nbody"
+		gitRun(GinkgoT(), repo, "config", "commit.cleanup", mode)
+		nativeHook("prepare-commit-msg", `cp "$1" prepared`)
+		_, err := Run(context.Background(), opts)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.ReadFile(filepath.Join(repo, "prepared"))).To(Equal([]byte(want)))
+	}, Entry("whitespace", "whitespace", "fix: selected\n\n# note\nbody\n"),
+		Entry("strip retains comments until after hooks", "strip", "fix: selected\n\n# note\nbody\n"),
+		Entry("verbatim", "verbatim", "fix: selected   \n\n# note\nbody\n"))
 
 	It("rejects a message stripped to empty after commit-msg", func() {
 		opts := queued()
@@ -92,6 +105,10 @@ var _ = Describe("index-patch commits", func() {
 		_, err := Run(context.Background(), opts)
 		Expect(err).To(MatchError(ContainSubstring("two.txt")))
 		Expect(gitOutput(GinkgoT(), repo, "show", ":two.txt")).To(Equal("staged\n"))
+		Expect(gitOutput(GinkgoT(), repo, "show", "HEAD:one.txt")).To(Equal("selected\n"))
+		Expect(opts.IndexPatch).NotTo(BeAnExistingFile())
+		_, err = QueuedIndexPatchFile(repo, opts.IndexPatch)
+		Expect(err).To(MatchError(ContainSubstring("published")))
 	})
 
 	DescribeTable("rejects changes outside the patch from a native Git hook", func(name string) {

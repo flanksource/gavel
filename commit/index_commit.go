@@ -14,13 +14,21 @@ import (
 // A normal git commit can change its index inside a native hook. Run the hooks
 // once, then validate and publish the same immutable tree.
 func (p *privateIndex) commit(ctx context.Context, message string) (string, error) {
+	mode, err := p.git(ctx, "config", "--default=default", "--get", "commit.cleanup")
+	if err != nil {
+		return "", err
+	}
+	message, err = p.cleanMessage(ctx, message, mode, false)
+	if err != nil {
+		return "", err
+	}
 	f, err := os.CreateTemp(filepath.Dir(p.file), "COMMIT_EDITMSG-*")
 	if err != nil {
 		return "", err
 	}
 	file := f.Name()
 	defer os.Remove(file)
-	_, writeErr := f.WriteString(strings.TrimRight(message, "\n") + "\n")
+	_, writeErr := f.WriteString(message)
 	if err := f.Close(); err != nil {
 		return "", err
 	}
@@ -36,7 +44,7 @@ func (p *privateIndex) commit(ctx context.Context, message string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	message, err = p.cleanMessage(ctx, string(data))
+	message, err = p.cleanMessage(ctx, string(data), mode, true)
 	if err != nil {
 		return "", err
 	}
@@ -66,17 +74,18 @@ func (p *privateIndex) checkedPaths(ctx context.Context, base, tree string) ([]s
 	return paths, p.checkPaths(paths)
 }
 
-func (p *privateIndex) cleanMessage(ctx context.Context, message string) (string, error) {
-	mode, err := p.git(ctx, "config", "--default=default", "--get", "commit.cleanup")
-	if err != nil {
-		return "", err
-	}
+func (p *privateIndex) cleanMessage(ctx context.Context, message, mode string, afterHooks bool) (string, error) {
 	args := []string{"stripspace"}
 	switch mode {
 	case "verbatim":
+		if !afterHooks && !strings.HasSuffix(message, "\n") {
+			message += "\n"
+		}
 		return message, nil
 	case "strip":
-		args = append(args, "--strip-comments")
+		if afterHooks {
+			args = append(args, "--strip-comments")
+		}
 	case "whitespace", "default", "scissors":
 		// Without an editor, default and scissors both use whitespace cleanup.
 	default:

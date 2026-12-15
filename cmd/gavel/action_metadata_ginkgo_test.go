@@ -4,6 +4,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -43,6 +44,27 @@ func runGavelStep() (actionMetadata, actionStep) {
 }
 
 var _ = Describe("GitHub Action metadata", func() {
+	DescribeTable("selects sticky reports only from the publisher", func(publisher, want string) {
+		action, _ := runGavelStep()
+		var filter string
+		for _, step := range action.Runs.Steps {
+			if step.Name == "Post / update sticky PR comment" {
+				filter = step.Env["STICKY_FILTER"]
+			}
+		}
+		Expect(filter).NotTo(BeEmpty())
+		cmd := exec.Command("jq", "-sr", "--arg", "marker", "<!-- sticky-comment:gavel -->", "--arg", "publisher", publisher, filter)
+		cmd.Stdin = strings.NewReader(`[{"id":1,"user":{"login":"contributor"},"body":"<!-- sticky-comment:gavel -->"}]
+			[{"id":2,"user":{"login":"github-actions[bot]"},"body":"<!-- sticky-comment:gavel -->"},
+			 {"id":3,"user":{"login":"ci-user"},"body":"<!-- sticky-comment:gavel -->"},
+			 {"id":4,"user":{"login":"ci-user"},"body":"<!-- sticky-comment:other -->"}]`)
+		out, err := cmd.CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(out))
+		Expect(string(out)).To(Equal(want))
+	}, Entry("default bot", "github-actions[bot]", "2\n"),
+		Entry("custom publisher", "CI-User", "3\n"),
+		Entry("create when absent", "other-bot", ""))
+
 	It("defaults to a twenty minute watchdog around the gavel invocation", func() {
 		action, step := runGavelStep()
 		Expect(action.Inputs).To(HaveKey("timeout-minutes"))

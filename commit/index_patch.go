@@ -83,6 +83,8 @@ func IndexPatchFile(workDir, id string) (string, error) {
 	return filepath.Join(strings.TrimSpace(out), "gavel", "commit-queue", id+".patch"), nil
 }
 
+const publishedSuffix = ".published"
+
 // QueuedIndexPatchFile re-derives file, a snapshot path recorded by an
 // earlier IndexPatchFile call, refusing any path that is not workDir's commit
 // queue snapshot.
@@ -97,6 +99,11 @@ func QueuedIndexPatchFile(workDir, file string) (string, error) {
 	}
 	if expected != file {
 		return "", fmt.Errorf("index patch %q is not a commit queue snapshot of %s", file, workDir)
+	}
+	if _, err := os.Stat(file + publishedSuffix); err == nil {
+		return "", fmt.Errorf("snapshot %s was published with errors; inspect HEAD before retrying", file)
+	} else if !os.IsNotExist(err) {
+		return "", err
 	}
 	return expected, nil
 }
@@ -268,22 +275,22 @@ func (p *privateIndex) release() error {
 	return nil
 }
 
-// close ends the run: the real index takes the new HEAD for every committed
-// path, and a fully successful run deletes its patch. A failed run keeps the
-// patch so a retry can land it.
+// A missing snapshot allows a push-only retry. Keep a separate recovery copy
+// when publication started but the run failed, blocking both replay and push.
 func (p *privateIndex) close(ctx context.Context, runErr error) error {
-	if err := p.release(); err != nil {
-		return errors.Join(runErr, err)
-	}
+	runErr = errors.Join(runErr, p.release())
 	if len(p.committed) == 0 {
 		return runErr
 	}
 	ctx = withRealIndex(ctx)
 	if out, err := runGitRetryingLocks(ctx, p.root, append([]string{"--literal-pathspecs", "reset", "--quiet", p.head, "--"}, p.committed...)...); err != nil {
-		return errors.Join(runErr, fmt.Errorf("sync the index to the new HEAD: %w: %s", err, strings.TrimSpace(string(out))))
+		runErr = errors.Join(runErr, fmt.Errorf("sync the index to the new HEAD: %w: %s", err, strings.TrimSpace(string(out))))
 	}
 	if runErr != nil {
-		return runErr
+		if err := os.Link(p.patch, p.patch+publishedSuffix); err != nil {
+			return errors.Join(runErr, fmt.Errorf("retain published snapshot: %w", err))
+		}
+		runErr = fmt.Errorf("published %s, snapshot retained at %s: %w", p.head, p.patch+publishedSuffix, runErr)
 	}
-	return os.Remove(p.patch)
+	return errors.Join(runErr, os.Remove(p.patch))
 }
