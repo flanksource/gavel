@@ -129,6 +129,9 @@ runs:
         tar -xzf "$tmp/gavel.tar.gz" -C "$tmp"
         mv "$tmp/gavel" "$install_dir/gavel"
         chmod +x "$install_dir/gavel"
+        if [ "$os" = darwin ]; then
+          install -m 0755 "$tmp/gavel-menu-bar" "$install_dir/gavel-menu-bar"
+        fi
         echo "$install_dir" >> "$GITHUB_PATH"
         "$install_dir/gavel" version || true
 

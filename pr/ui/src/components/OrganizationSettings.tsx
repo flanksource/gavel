@@ -3,13 +3,12 @@
 // sandboxes sections.
 import { OrganizationProfile } from '@clerk/react';
 import { UiBoxes, UiChartBar, UiKey, UiPlug, UiServer } from '@flanksource/clicky-ui/icons';
-import { ModelKeysPanel } from './ModelKeysPanel';
+import { ModelKeysPage } from './ModelKeys';
 import { OrgSandboxSizePanel } from './OrgSandboxSize';
 import { OrgSandboxTemplatePanel } from './OrgSandboxTemplate';
 import { OwnMeasuredUsage } from './platform/MeasuredUsagePanel';
 import { ConnectionsPanel } from './settings/ConnectionsPanel';
-import { StickySandboxesPanel } from './StickySandboxes';
-import { StickyStorage } from './usage/StickyStorage';
+import { StickySandboxesPage } from './StickySandboxes';
 import { UsageBudgets } from './usage/UsageBudgets';
 
 // settingsPath is where the page is. Clerk routes its sections below it.
@@ -31,7 +30,7 @@ export function OrganizationSettings() {
     <div className="h-full">
       <OrganizationProfile routing="path" path={settingsPath} appearance={pageAppearance}>
         <OrganizationProfile.Page label="Model keys" url="model-keys" labelIcon={<UiKey />}>
-          <ModelKeysPanel />
+          <ModelKeysPage />
         </OrganizationProfile.Page>
         <OrganizationProfile.Page label="Connections" url="connections" labelIcon={<UiPlug />}>
           <ConnectionsPanel />
@@ -49,10 +48,7 @@ export function OrganizationSettings() {
           </div>
         </OrganizationProfile.Page>
         <OrganizationProfile.Page label="Sticky sandboxes" url="sticky-sandboxes" labelIcon={<UiBoxes />}>
-          <div className="flex flex-col gap-6">
-            <StickyStorage />
-            <StickySandboxesPanel />
-          </div>
+          <StickySandboxesPage />
         </OrganizationProfile.Page>
       </OrganizationProfile>
     </div>

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	clickytask "github.com/flanksource/clicky/task"
@@ -73,6 +74,20 @@ var _ = Describe("--result-fd", func() {
 		Expect(readResult(func(pipe *os.File) error { return emitResult(pipe, run, nil) })).To(Equal(run))
 	})
 
+	It("delivers the failure to the parent without echoing it on child stderr", func() {
+		failure := errors.New("prepare toolchains .: exit status 1")
+		run := &testui.Snapshot{Error: failure.Error()}
+		var output strings.Builder
+		got := readResult(func(pipe *os.File) error {
+			err := emitFailure(pipe, run, nil, failure)
+			Expect(errors.Is(err, failure)).To(BeTrue())
+			printCommandError(&output, errors.Join(err, nil))
+			return nil
+		})
+		Expect(got).To(Equal(run))
+		Expect(output.String()).To(BeEmpty())
+	})
+
 	It("writes completed task states into the HTTPS result as well as test results", func() {
 		GinkgoT().Setenv(remote.PushRunBaseEnv, remote.HTTPRunPrefix+"builder-run")
 		srv := testui.NewServer()
@@ -102,7 +117,13 @@ var _ = Describe("--result-fd", func() {
 		const runErr = "remote:builder (ruff): host key mismatch"
 		got := readResult(func(pipe *os.File) error {
 			run.ResultPipe = pipe
-			return recordLintError(run, errors.New(runErr))
+			failure := errors.New(runErr)
+			err := recordLintError(run, failure)
+			Expect(errors.Is(err, failure)).To(BeTrue())
+			var output strings.Builder
+			printCommandError(&output, err)
+			Expect(output.String()).To(BeEmpty())
+			return nil
 		})
 		Expect([]any{got.Error, got.Lint[0].Linter, got.Metadata.Kind}).To(Equal([]any{runErr, "golangci-lint", "lint"}))
 

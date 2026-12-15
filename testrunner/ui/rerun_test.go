@@ -130,6 +130,34 @@ func TestStreamRerunFromKeepsOneReplacedAttemptPerRerun(t *testing.T) {
 	}
 }
 
+func TestStreamRerunKeepsPackageInterruptionUntilFinalResults(t *testing.T) {
+	srv, _ := newTestServer(t)
+	const pkg = "./web"
+	marker := parsers.Test{
+		Name: "vitest Interrupted", Framework: parsers.Vitest, PackagePath: pkg,
+		Failed: true, PackageInterruption: true, Interruption: "host-swapping",
+	}
+	passed := parsers.Test{Name: "first test", Framework: parsers.Vitest, PackagePath: pkg, Passed: true}
+	srv.SetResults([]parsers.Test{marker})
+	updates := make(chan []parsers.Test, 1)
+	final := []parsers.Test{{Name: "example.test.ts", Children: []parsers.Test{passed}}}
+	updates <- final
+	close(updates)
+
+	select {
+	case <-srv.StreamRerunFrom(updates):
+	case <-time.After(5 * time.Second):
+		t.Fatal("rerun stream did not finish")
+	}
+	if got := srv.Snapshot().Tests; !reflect.DeepEqual(got, append([]parsers.Test{marker}, final...)) {
+		t.Fatalf("rerun stream dropped the marker: %+v", got)
+	}
+	srv.ClearCompletedPackageInterruptions(final, "/workspace")
+	if got := srv.Snapshot().Tests; !reflect.DeepEqual(got, final) {
+		t.Fatalf("completed package still shows the interruption: %+v", got)
+	}
+}
+
 func TestRerunRequiresPOST(t *testing.T) {
 	_, handler := newTestServer(t)
 	resp := doRequest(t, handler, http.MethodGet, "/api/rerun", nil)

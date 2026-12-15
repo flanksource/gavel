@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { GitCommitList, type GitCommitItem } from '@flanksource/clicky-ui/data';
+import { GitCommitList } from '@flanksource/clicky-ui/data';
 import type { PRCommitInfo } from '../types';
 import { prCommitDiffQuery } from './oneShotQueries';
 import { RelativeTime } from './RelativeTime';
@@ -16,7 +16,7 @@ export function PRCommitList({ commits, repo, commitURL, className, diffMaxHeigh
   diffMaxHeightClassName?: string;
 }) {
   const queryClient = useQueryClient();
-  const items = useMemo<GitCommitItem[]>(() => commits.map(commit => ({
+  const items = useMemo(() => commits.map(commit => ({
     id: commit.oid,
     sha: commit.oid,
     shortSha: commit.oid.slice(0, 7),
@@ -28,12 +28,13 @@ export function PRCommitList({ commits, repo, commitURL, className, diffMaxHeigh
     committedAt: commit.committedDate,
     additions: commit.additions,
     deletions: commit.deletions,
-    changedFiles: commit.changedFiles,
+    // GitCommitList's built-in count always uses the plural.
+    fileCount: commit.changedFiles,
     href: commitURL ? commitURL(commit.oid) : `https://github.com/${repo}/commit/${commit.oid}`,
   })), [commits, repo, commitURL]);
 
   const loadDiff = useCallback(
-    (commit: GitCommitItem) => queryClient.fetchQuery(prCommitDiffQuery(repo, commit.sha)),
+    (commit: (typeof items)[number]) => queryClient.fetchQuery(prCommitDiffQuery(repo, commit.sha)),
     [repo, queryClient],
   );
 
@@ -41,6 +42,9 @@ export function PRCommitList({ commits, repo, commitURL, className, diffMaxHeigh
     <GitCommitList
       commits={items}
       loadDiff={loadDiff}
+      renderBadges={({ fileCount }) => fileCount > 0 && (
+        <span className="text-xs text-muted-foreground">{fileCount} {fileCount === 1 ? 'file' : 'files'}</span>
+      )}
       renderTime={iso => <RelativeTime iso={iso} />}
       className={className}
       diffMaxHeightClassName={diffMaxHeightClassName}

@@ -44,7 +44,8 @@ var _ = Describe("Starting a named session for a page ahead of its threads", fun
 
 		listed, err := f.svc.AgentSessions(ctx, comments.SessionQuery{ScopeURI: scope})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(listed).To(ContainElement(started), "the live managed session is listed under its name")
+		Expect(listed).To(ContainElement(And(HaveField("ID", started.ID), HaveField("Title", started.Title), HaveField("Managed", true))),
+			"the live managed session is listed under its name")
 
 		Expect(f.bridge.End(started.ID)).To(Succeed())
 		thread := f.create(ctx, "home", "Fix the header")

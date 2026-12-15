@@ -72,14 +72,13 @@ func HandleDoctor(sess ssh.Session, repoPath string, opts Options) int {
 	return code
 }
 
-// doctorEnv is the doctor's environment: the runner's own, then the job's,
-// without the server's slot lease (independentJobEnv).
+// doctorEnv is the doctor's environment: the runner's own, then the job's.
 func doctorEnv(env map[string]string) []string {
 	out := os.Environ()
 	for _, name := range slices.Sorted(maps.Keys(env)) {
 		out = append(out, name+"="+env[name])
 	}
-	return independentJobEnv(out)
+	return out
 }
 
 // doctorArgs is the `gavel doctor` argv for a job, its report as JSON on

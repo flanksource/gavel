@@ -15,10 +15,11 @@ import (
 	"time"
 
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/prepare"
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
-	"github.com/flanksource/gavel/slots"
 	"github.com/gliderlabs/ssh"
+	gossh "golang.org/x/crypto/ssh"
 )
 
 // The environment a gavel-exec child gets from the server, which no request
@@ -48,7 +49,7 @@ func (s *Server) handleExec(sess ssh.Session) int {
 		fmt.Fprintln(sess.Stderr(), err)
 		return 1
 	}
-	cmd, release, err := s.execCommand(sess.Context(), req)
+	cmd, release, err := s.execCommand(sess.Context(), req, sess.PublicKey())
 	if err != nil {
 		logger.Infof("Rejected %s from %s: %v", remote.ExecCommand, sess.RemoteAddr(), err)
 		fmt.Fprintln(sess.Stderr(), err)
@@ -62,10 +63,11 @@ func (s *Server) handleExec(sess ssh.Session) int {
 // execCommand is the child a valid request runs: this server's gavel, in a
 // workspace or job src (the work root for __workspace, which makes them),
 // with the server's environment, then the request's, then the server's own
-// paths, and the workspace held (holdWorkspace) until release. A cancelled
-// ctx (the client went away) sends the child SIGTERM, so it stops its own
-// children; WaitDelay is the hard stop.
-func (s *Server) execCommand(ctx context.Context, req remote.ExecRequest) (cmd *exec.Cmd, release func(), err error) {
+// paths, and the workspace held (holdWorkspace) until release. A child in a
+// workspace or job prepares in a cache scoped to its repository and the
+// client's key. A cancelled ctx (the client went away) sends the child
+// SIGTERM, so it stops its own children; WaitDelay is the hard stop.
+func (s *Server) execCommand(ctx context.Context, req remote.ExecRequest, key ssh.PublicKey) (cmd *exec.Cmd, release func(), err error) {
 	if err := req.Validate(); err != nil {
 		return nil, nil, err
 	}
@@ -84,22 +86,17 @@ func (s *Server) execCommand(ctx context.Context, req remote.ExecRequest) (cmd *
 	}
 	cmd = exec.CommandContext(ctx, s.opts.GavelPath, argv...)
 	cmd.Dir = dir
-	cmd.Env = os.Environ()
+	cmd.Env = independentJobEnv(os.Environ())
 	for name, value := range req.Env {
 		cmd.Env = append(cmd.Env, name+"="+value)
 	}
-	cmd.Env = independentJobEnv(append(cmd.Env, RepoDirEnv+"="+s.opts.RepoDir, WorkRootEnv+"="+s.opts.WorkRoot))
+	cmd.Env = append(cmd.Env, RepoDirEnv+"="+s.opts.RepoDir, WorkRootEnv+"="+s.opts.WorkRoot)
+	if scope, ok := s.cacheScope(workspace, key); ok {
+		cmd.Env = append(cmd.Env, prepare.CacheScopeEnv+"="+scope)
+	}
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = job.ChildStopGrace
 	return cmd, release, nil
-}
-
-// independentJobEnv drops the slot lease the server holds, so a job's gavel
-// takes its own slots instead of running as if it already held one.
-func independentJobEnv(env []string) []string {
-	return slices.DeleteFunc(env, func(entry string) bool {
-		return strings.HasPrefix(entry, slots.HeldEnv+"=")
-	})
 }
 
 // execPlace is where req runs: its working directory, the workspace or job
@@ -141,6 +138,20 @@ func (s *Server) execPlace(req remote.ExecRequest) (dir, workspace string, argv 
 		return "", "", nil, fmt.Errorf("gavel %s needs a dir inside a workspace or job", sub)
 	}
 	return dir, workspace, argv, nil
+}
+
+// cacheScope is the prepare cache scope of a child in workspace: the bare
+// repository its worktree shares, then the client's key, so stable workspaces
+// and jobs of one repository reuse each other's preparation and two clients'
+// never mix. A child outside a workspace, or of a keyless session, has none.
+func (s *Server) cacheScope(workspace string, key ssh.PublicKey) (string, bool) {
+	if workspace == "" || key == nil {
+		return "", false
+	}
+	// workspace is <WorkRoot>/{workspaces|jobs}/<owner>/<repo>/<name>.
+	repoDir := filepath.Dir(workspace)
+	repo := filepath.Join(filepath.Base(filepath.Dir(repoDir)), filepath.Base(repoDir))
+	return filepath.Join(s.opts.RepoDir, repo+".git") + ":" + gossh.FingerprintSHA256(key), true
 }
 
 // runExec runs cmd with stdin copied from in, returning its exit status. The

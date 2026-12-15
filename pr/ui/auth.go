@@ -68,13 +68,14 @@ func (a *Authenticator) Middleware(next, public http.Handler) http.Handler {
 	})
 }
 
-// publicRequest reports a request that needs no identity: a page load or an asset (the
-// SPA gates itself), or the auth config the SPA signs in with.
+// The dashboard SPA gates itself, but /results/ serves organization data directly,
+// including the snapshot API under each page's prefix.
 func publicRequest(r *http.Request) bool {
 	if r.URL.Path == "/api/auth/config" {
 		return true
 	}
-	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && !strings.HasPrefix(r.URL.Path, "/api/")
+	return (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+		!strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/results/")
 }
 
 // caller is a verified Clerk user, and their browser session's claims when they came

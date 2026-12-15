@@ -23,7 +23,7 @@ const prByNumberQuery = `query($owner: String!, $repo: String!, $number: Int!) {
     }
   }
 }
-` + prFragment
+`
 
 const prByBranchQuery = `query($owner: String!, $repo: String!, $branch: String!) {
   repository(owner: $owner, name: $repo) {
@@ -34,7 +34,12 @@ const prByBranchQuery = `query($owner: String!, $repo: String!, $branch: String!
     }
   }
 }
-` + prFragment
+`
+
+const branchProtectionFields = `branchProtectionRule {
+      requiredStatusCheckContexts requiredApprovingReviewCount requiresApprovingReviews
+      requiresConversationResolution requiresCommitSignatures requiresStrictStatusChecks
+    }`
 
 const prFragment = `fragment prFields on PullRequest {
   id
@@ -54,10 +59,7 @@ const prFragment = `fragment prFields on PullRequest {
   headRepository { url }
   baseRef {
     target { oid }
-    branchProtectionRule {
-      requiredStatusCheckContexts requiredApprovingReviewCount requiresApprovingReviews
-      requiresConversationResolution requiresCommitSignatures requiresStrictStatusChecks
-    }
+    %s
   }
   url
   updatedAt
@@ -168,6 +170,7 @@ type graphQLResponse struct {
 type graphQLError struct {
 	Message string `json:"message"`
 	Type    string `json:"type"`
+	Path    []any  `json:"path"`
 }
 
 type graphQLData struct {
@@ -551,6 +554,16 @@ func (n graphQLCheckNode) statusContextToStatusCheck() model.StatusCheck {
 var ErrPRUnavailable = errors.New("pull request unavailable")
 
 func FetchPR(opts Options, prNumber int) (*model.PRInfo, error) {
+	return fetchPR(opts, prNumber, "")
+}
+
+// FetchPRWithRequirements includes checks that haven't reported yet, so status
+// watchers don't finish early. Ordinary PR reads don't need permission to read rules.
+func FetchPRWithRequirements(opts Options, prNumber int) (*model.PRInfo, error) {
+	return fetchPR(opts, prNumber, branchProtectionFields)
+}
+
+func fetchPR(opts Options, prNumber int, protectionFields string) (*model.PRInfo, error) {
 	token, err := opts.token()
 	if err != nil {
 		return nil, err
@@ -579,6 +592,10 @@ func FetchPR(opts Options, prNumber int) (*model.PRInfo, error) {
 		read.query = prByBranchQuery
 		read.variables["branch"] = branch
 		id = repo + ":branch:" + branch
+	}
+	read.query += fmt.Sprintf(prFragment, protectionFields)
+	if protectionFields != "" {
+		id += ":requirements"
 	}
 
 	// Detail includes viewer permissions and merge readiness used by mutations.

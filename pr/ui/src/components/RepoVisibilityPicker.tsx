@@ -1,7 +1,7 @@
 // The hosted top bar's repository picker: every repository the organization reaches, grouped by
 // owner, where a member hides or shows an owner (its future repositories too) or one repository.
 import { useEffect, useRef, useState } from 'react';
-import { Button, SearchInput } from '@flanksource/clicky-ui/components';
+import { Button, SearchInput, useEscapeLayer } from '@flanksource/clicky-ui/components';
 import { UiChevronDown, UiEye, UiEyeClosed, UiFolder, UiOrganization } from '@flanksource/clicky-ui/icons';
 import type { Project } from '../types';
 
@@ -19,14 +19,22 @@ export function RepoVisibilityPicker({ projects, onSetRepoHidden, onSetOwnerHidd
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
+  useEscapeLayer(open, () => {
+    setOpen(false);
+    rootRef.current?.querySelector('button')?.focus();
+  });
 
   useEffect(() => {
     if (!open) return;
-    function onDown(e: MouseEvent) {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    function dismissOutside(e: MouseEvent | FocusEvent) {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
     }
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
+    document.addEventListener('mousedown', dismissOutside);
+    document.addEventListener('focusin', dismissOutside);
+    return () => {
+      document.removeEventListener('mousedown', dismissOutside);
+      document.removeEventListener('focusin', dismissOutside);
+    };
   }, [open]);
 
   const shown = projects.filter(project => !project.hidden).length;
@@ -48,7 +56,7 @@ export function RepoVisibilityPicker({ projects, onSetRepoHidden, onSetOwnerHidd
         <UiChevronDown className="shrink-0 text-[10px]" />
       </Button>
       {open && (
-        <div className="absolute top-full right-0 z-50 mt-1 max-h-[min(32rem,calc(100vh-4rem))] w-80 overflow-y-auto rounded-lg border border-border bg-popover py-1 text-sm shadow-lg">
+        <div className="absolute top-full left-0 z-50 mt-1 max-h-[min(32rem,calc(100vh-8rem))] w-80 overflow-y-auto rounded-lg border border-border bg-popover py-1 text-sm shadow-lg">
           <div className="px-2 pb-1">
             <SearchInput value={query} onChange={setQuery} placeholder="Find a repository" shortcut={null} />
           </div>

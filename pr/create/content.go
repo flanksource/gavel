@@ -11,18 +11,18 @@ import (
 	"github.com/flanksource/gavel/verify"
 )
 
-// contentInput describes the last `picked` commits on the worktree's HEAD,
-// oldest first, for AI PR content generation.
-func contentInput(wtPath string, picked int, in Input) (commitpkg.PRContentInput, error) {
-	revs, err := captureGit(wtPath, "rev-list", "--reverse", "--max-count="+strconv.Itoa(picked), "HEAD")
+// contentInput describes the last `picked` commits up to head, oldest first,
+// for AI PR content generation.
+func contentInput(repoRoot, head string, picked int, in Input) (commitpkg.PRContentInput, error) {
+	revs, err := captureGit(repoRoot, "rev-list", "--reverse", "--max-count="+strconv.Itoa(picked), "--end-of-options", head)
 	if err != nil {
 		return commitpkg.PRContentInput{}, fmt.Errorf("list cherry-picked commits: %w", err)
 	}
 	shas := strings.Fields(revs)
 	if len(shas) != picked {
-		return commitpkg.PRContentInput{}, fmt.Errorf("expected %d cherry-picked commits on HEAD, found %d", picked, len(shas))
+		return commitpkg.PRContentInput{}, fmt.Errorf("expected %d cherry-picked commits up to %s, found %d", picked, head[:8], len(shas))
 	}
-	return ContentInput(wtPath, shas, in.Flags, in.Saved)
+	return ContentInput(repoRoot, shas, in.Flags, in.Saved)
 }
 
 // ContentInput describes shas (in the given order) of the repository at dir,

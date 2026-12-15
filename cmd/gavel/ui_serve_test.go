@@ -282,7 +282,11 @@ func TestRunUIServe_ReplaysSnapshotAndExits(t *testing.T) {
 			url = string(data[:len(data)-1]) // strip trailing newline
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case err := <-done:
+			t.Fatalf("runUIServe exited before writing the URL file: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 	require.NotEmpty(t, url, "server did not write URL file in time")
 

@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/remote/job"
+	"github.com/flanksource/gavel/slots"
 )
 
 // runFailed reports err as the session's error event and returns exit code 1.
@@ -27,4 +30,12 @@ func removeRunDir(stderr io.Writer, dir string) {
 		return
 	}
 	logger.Infof("gavel session: removed %s", dir)
+}
+
+// independentJobEnv drops the slot lease marker a runner may have inherited,
+// so a job's gavel takes its own slots rather than running as a nested gavel.
+func independentJobEnv(env []string) []string {
+	return slices.DeleteFunc(env, func(entry string) bool {
+		return strings.HasPrefix(entry, slots.HeldEnv+"=")
+	})
 }

@@ -500,6 +500,9 @@ func findNearestGoModRoot(dir string) string {
 }
 
 func Run(opts RunOptions) (any, error) {
+	if opts.Updates != nil {
+		defer close(opts.Updates)
+	}
 	if err := opts.Configure(); err != nil {
 		return nil, err
 	}
@@ -552,10 +555,6 @@ func requireExecutedTests(result any, err error, allowEmpty bool) (any, error) {
 // runMultiRoot handles the case where starting paths span multiple git roots
 // by running a separate orchestration per root and merging the results.
 func runMultiRoot(base RunOptions, groups []testGroup) (any, error) {
-	if base.Updates != nil {
-		defer close(base.Updates)
-	}
-
 	baseWorkDir, err := filepath.Abs(base.WorkDir)
 	if err != nil {
 		return nil, err
@@ -596,10 +595,11 @@ func runMultiRoot(base RunOptions, groups []testGroup) (any, error) {
 				done <- last
 			}(g.workDir, prefix)
 
-			result, err = runSingleRootWithUpdateOwnership(opts, true)
+			result, err = runSingleRoot(opts)
+			close(groupUpdates)
 			streamedRoot = <-done
 		} else {
-			result, err = runSingleRootWithUpdateOwnership(opts, false)
+			result, err = runSingleRoot(opts)
 		}
 		var notDetected frameworkNotDetectedError
 		if errors.As(err, &notDetected) {
@@ -709,10 +709,6 @@ func sendTestUpdate(updates chan<- []parsers.Test, tree []parsers.Test) {
 }
 
 func runSingleRoot(opts RunOptions) (any, error) {
-	return runSingleRootWithUpdateOwnership(opts, true)
-}
-
-func runSingleRootWithUpdateOwnership(opts RunOptions, closeUpdates bool) (any, error) {
 	opts.Selection = opts.ChangeSelection()
 	ctx := opts.Context
 	if ctx == nil {
@@ -733,11 +729,7 @@ func runSingleRootWithUpdateOwnership(opts RunOptions, closeUpdates bool) (any, 
 
 	var streamer *TestStreamer
 	if opts.Updates != nil {
-		if closeUpdates {
-			streamer = NewTestStreamer(opts.Updates)
-		} else {
-			streamer = NewSharedTestStreamer(opts.Updates)
-		}
+		streamer = NewSharedTestStreamer(opts.Updates)
 		defer streamer.Done()
 	}
 

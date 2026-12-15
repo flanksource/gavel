@@ -19,6 +19,19 @@ import (
 )
 
 var _ = Describe("runner.RunJob on an https runner", func() {
+	useHTTPSClientConfig := func(cert string) {
+		GinkgoT().Setenv("GIT_CONFIG_COUNT", "2")
+		GinkgoT().Setenv("GIT_CONFIG_KEY_0", "http.sslCAInfo")
+		GinkgoT().Setenv("GIT_CONFIG_VALUE_0", cert)
+		GinkgoT().Setenv("GIT_CONFIG_KEY_1", "http.extraHeader")
+		GinkgoT().Setenv("GIT_CONFIG_VALUE_1", "Authorization: Bearer "+serve.HTTPTestToken)
+	}
+	httpsResolver := func(url string) *runner.Resolver {
+		return runner.NewResolver(verify.RemoteConfig{Runners: map[string]verify.RemoteRunner{
+			"builder": {HTTPS: &verify.HTTPSRunner{URL: url + "/project.git"}},
+		}}, runner.Options{})
+	}
+
 	It("runs a private HTTPS lint push with tag following enabled and removes only its temporary ref", func(ctx SpecContext) {
 		GinkgoT().Setenv("LC_ALL", "C")
 		gate := filepath.Join(GinkgoT().TempDir(), "finish")
@@ -29,7 +42,7 @@ var _ = Describe("runner.RunJob on an https runner", func() {
 		clientDir, sha := serve.CommittedRepo("package main\n")
 		serve.GitIn(clientDir, "config", "push.followTags", "true")
 		serve.GitIn(clientDir, "-c", "tag.gpgsign=false", "tag", "-a", "v1.0.0", "-m", "release")
-		trustHTTPSFixture(cert)
+		useHTTPSClientConfig(cert)
 		resolver := httpsResolver(tls.URL)
 		var announced, runToken string
 		var gitLog strings.Builder
@@ -75,7 +88,7 @@ var _ = Describe("runner.RunJob on an https runner", func() {
 			GinkgoT().Setenv("GAVEL_TEST_HTTPS_DETAIL", detail)
 			tls, _, cert := serve.HTTPSRunFixture(false)
 			clientDir, sha := serve.CommittedRepo("package main\n")
-			trustHTTPSFixture(cert)
+			useHTTPSClientConfig(cert)
 			var log bytes.Buffer
 			var saved *testui.Snapshot
 			snap, code, err := runner.RunJob(ctx, httpsResolver(tls.URL), "builder", job.Job{Kind: job.KindTest, SHA: sha},
@@ -100,19 +113,3 @@ var _ = Describe("runner.RunJob on an https runner", func() {
 		Entry("null result file", "null", "result file is not one JSON object", 1, SpecTimeout(time.Minute)),
 	)
 })
-
-// trustHTTPSFixture makes git trust the fixture's certificate and send its token.
-func trustHTTPSFixture(cert string) {
-	GinkgoT().Setenv("GIT_CONFIG_COUNT", "2")
-	GinkgoT().Setenv("GIT_CONFIG_KEY_0", "http.sslCAInfo")
-	GinkgoT().Setenv("GIT_CONFIG_VALUE_0", cert)
-	GinkgoT().Setenv("GIT_CONFIG_KEY_1", "http.extraHeader")
-	GinkgoT().Setenv("GIT_CONFIG_VALUE_1", "Authorization: Bearer "+serve.HTTPTestToken)
-}
-
-// httpsResolver resolves "builder" to the fixture's https runner.
-func httpsResolver(url string) *runner.Resolver {
-	return runner.NewResolver(verify.RemoteConfig{Runners: map[string]verify.RemoteRunner{
-		"builder": {HTTPS: &verify.HTTPSRunner{URL: url + "/project.git"}},
-	}}, runner.Options{})
-}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import type { DropdownMenuItem } from "@flanksource/clicky-ui/components";
 import type { Comment, CommentMentionable } from "@flanksource/clicky-ui/comments";
 import { UiRobotAi } from "@flanksource/clicky-ui/icons";
@@ -74,6 +74,7 @@ export function sendToItems(
 /** Polls the live agent sessions working in the scope's project while the page is visible; none until the scope is known. */
 export function useAgentSessions(scope: string, onError: (message: string) => void): AgentSession[] {
   const [sessions, setSessions] = useState<AgentSession[]>([]);
+  const reportError = useEffectEvent(onError);
   useEffect(() => {
     setSessions([]);
     if (!scope) return;
@@ -83,7 +84,7 @@ export function useAgentSessions(scope: string, onError: (message: string) => vo
         const next = await request<AgentSession[]>(`/api/v1/comments/agent-sessions?scope=${encodeURIComponent(scope)}`);
         if (live) setSessions(next);
       } catch (cause) {
-        if (live) onError(String(cause));
+        if (live) reportError(String(cause));
       }
     };
     void refresh();

@@ -58,7 +58,7 @@ var _ = Describe("ensureBareRepo", func() {
 		defer safefs.SafeRemove(tmpDir, safefs.RemoveContext{AllowedRoot: os.TempDir()})
 
 		repoPath := filepath.Join(tmpDir, "test.git")
-		err = ensureBareRepo(repoPath)
+		err = ensureBareRepo(tmpDir, "test.git")
 		Expect(err).NotTo(HaveOccurred())
 
 		// HEAD file should exist in a bare repo
@@ -71,9 +71,8 @@ var _ = Describe("ensureBareRepo", func() {
 		Expect(err).NotTo(HaveOccurred())
 		defer safefs.SafeRemove(tmpDir, safefs.RemoveContext{AllowedRoot: os.TempDir()})
 
-		repoPath := filepath.Join(tmpDir, "test.git")
-		Expect(ensureBareRepo(repoPath)).To(Succeed())
-		Expect(ensureBareRepo(repoPath)).To(Succeed())
+		Expect(ensureBareRepo(tmpDir, "test.git")).To(Succeed())
+		Expect(ensureBareRepo(tmpDir, "test.git")).To(Succeed())
 	})
 })
 

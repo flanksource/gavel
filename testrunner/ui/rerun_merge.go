@@ -2,10 +2,16 @@ package testui
 
 import (
 	"encoding/json"
-	"slices"
+	"path/filepath"
 
 	"github.com/flanksource/gavel/testrunner/parsers"
 )
+
+type RerunMergeOptions struct {
+	// WholePackages applies only to final results from an unfocused rerun.
+	WholePackages bool
+	WorkDir       string
+}
 
 // MergeRerunTests overlays rerun results on top of the existing tree.
 // Identity is (framework, package_path, suite path, name). Matching tests
@@ -13,7 +19,27 @@ import (
 // incoming Attempts slice is appended onto the preserved tree's Attempts.
 // Tests that only exist in the incoming snapshot are appended; tests only
 // in the preserved tree keep their prior state.
-func MergeRerunTests(existing, incoming []parsers.Test) []parsers.Test {
+func MergeRerunTests(existing, incoming []parsers.Test, opts RerunMergeOptions) []parsers.Test {
+	if opts.WholePackages {
+		existing = clearCompletedPackageInterruptions(existing, incoming, opts.WorkDir)
+	}
+	return mergeRerunTests(existing, incoming)
+}
+
+func (s *Server) ClearCompletedPackageInterruptions(incoming []parsers.Test, workDir string) {
+	s.mu.Lock()
+	s.tests = clearCompletedPackageInterruptions(s.tests, incoming, workDir)
+	s.mu.Unlock()
+	s.notify()
+}
+
+func clearCompletedPackageInterruptions(existing, incoming []parsers.Test, workDir string) []parsers.Test {
+	packages := map[rerunPackage]rerunPackageResult{}
+	recordRerunPackages(packages, incoming, workDir)
+	return dropCompletedInterruptions(existing, packages, workDir)
+}
+
+func mergeRerunTests(existing, incoming []parsers.Test) []parsers.Test {
 	if len(existing) == 0 {
 		return incoming
 	}
@@ -24,12 +50,6 @@ func MergeRerunTests(existing, incoming []parsers.Test) []parsers.Test {
 	byKey := make(map[string]int, len(existing))
 	merged := make([]parsers.Test, 0, len(existing))
 	for _, t := range existing {
-		if t.PackageInterruption && slices.ContainsFunc(incoming, func(next parsers.Test) bool {
-			return next.Framework == t.Framework && next.PackagePath == t.PackagePath && next.Interruption == "" &&
-				(next.Passed || next.Failed || next.Skipped || next.Warned)
-		}) {
-			continue
-		}
 		byKey[testMergeKey(t)] = len(merged)
 		merged = append(merged, t)
 	}
@@ -43,6 +63,56 @@ func MergeRerunTests(existing, incoming []parsers.Test) []parsers.Test {
 		}
 	}
 	return merged
+}
+
+func dropCompletedInterruptions(tests []parsers.Test, packages map[rerunPackage]rerunPackageResult, workDir string) []parsers.Test {
+	if len(tests) == 0 {
+		return tests
+	}
+	kept := make([]parsers.Test, 0, len(tests))
+	for _, test := range tests {
+		if test.PackageInterruption {
+			if result := packages[packageOf(test, workDir)]; result.finished && !result.interrupted {
+				continue
+			}
+		}
+		test.Children = dropCompletedInterruptions(test.Children, packages, workDir)
+		kept = append(kept, test)
+	}
+	return kept
+}
+
+type rerunPackage struct {
+	framework parsers.Framework
+	path      string
+	workDir   string
+}
+
+type rerunPackageResult struct {
+	finished    bool
+	interrupted bool
+}
+
+func packageOf(test parsers.Test, workDir string) rerunPackage {
+	if test.WorkDir != "" {
+		workDir = test.WorkDir
+	}
+	return rerunPackage{framework: test.Framework, path: filepath.Clean(test.PackagePath), workDir: filepath.Clean(workDir)}
+}
+
+func recordRerunPackages(packages map[rerunPackage]rerunPackageResult, tests []parsers.Test, workDir string) {
+	for _, test := range tests {
+		if test.Framework != "" && test.PackagePath != "" {
+			pkg := packageOf(test, workDir)
+			result := packages[pkg]
+			result.finished = result.finished || len(test.Children) == 0 && !test.Cached &&
+				(test.Passed || test.Failed || test.Skipped || test.Warned)
+			result.interrupted = result.interrupted || test.PackageInterruption || test.Interruption != "" ||
+				test.TimedOut || test.Aborted || test.Pending || test.Running || test.Waiting
+			packages[pkg] = result
+		}
+		recordRerunPackages(packages, test.Children, workDir)
+	}
 }
 
 // mergeTestNode merges a single incoming test into an existing one.
@@ -95,7 +165,7 @@ func mergeTestNode(existing, incoming parsers.Test) parsers.Test {
 	merged.Summary = incoming.Summary
 
 	// Children: recurse with the same key-based merge.
-	merged.Children = MergeRerunTests(existing.Children, incoming.Children)
+	merged.Children = mergeRerunTests(existing.Children, incoming.Children)
 	return merged
 }
 
@@ -139,5 +209,9 @@ func testMergeKey(t parsers.Test) string {
 	// Framework + package path + name uniquely identifies a leaf in practice.
 	// Children get their own merge via recursive MergeRerunTests, so suite
 	// path is not needed here.
-	return string(t.Framework) + "\x00" + t.PackagePath + "\x00" + t.Name
+	key := string(t.Framework) + "\x00" + t.PackagePath + "\x00" + t.Name
+	if t.PackageInterruption {
+		key += "\x00package-interruption"
+	}
+	return key
 }

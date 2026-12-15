@@ -66,6 +66,9 @@ export function parseRoute(location: Pick<Location, 'pathname' | 'search'>): Rou
   }
 
   const params = new URLSearchParams(location.search);
+  // PR summary links use ?filter=failed for the whole failure count, including timeouts.
+  const filter = params.get('filter');
+  const status = params.get('status') ?? (filter === 'failed' ? 'failed,timedout' : filter);
   const sample = params.get('sample');
   const line = params.get('line');
   const dir = params.get('dir');
@@ -74,7 +77,7 @@ export function parseRoute(location: Pick<Location, 'pathname' | 'search'>): Rou
     tab,
     selectedPath,
     filters: {
-      status: decodeFilterState(splitCSV(params.get('status'))),
+      status: decodeFilterState(splitCSV(status)),
       framework: decodeFilterState(splitCSV(params.get('framework'))),
     },
     lintGrouping: parseLintGrouping(params.get('grouping')),

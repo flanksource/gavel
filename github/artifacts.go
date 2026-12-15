@@ -3,15 +3,20 @@ package github
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/flanksource/gavel/github/resource"
 	"github.com/flanksource/gavel/pr/model"
 )
 
@@ -58,6 +63,9 @@ type GavelArtifact struct {
 	ArtifactID  int64
 	ArtifactURL string
 	CommentID   int64
+	// CreatedAt is when the run uploaded the artifact; zero for one found
+	// through a sticky comment.
+	CreatedAt time.Time
 }
 
 // FindGavelArtifacts scans PR comments and returns one GavelArtifact per
@@ -107,6 +115,67 @@ func FindGavelArtifacts(comments []model.PRComment) []GavelArtifact {
 		out[i] = byID[id].art
 	}
 	return out
+}
+
+// FindRunGavelArtifacts lists the unexpired gavel artifacts that workflow runs
+// uploaded, for workflows that post no sticky comment (`comment: false`, or a
+// fork's read-only token). An artifact counts when its name contains "gavel",
+// which covers the action's default "gavel-results" and per-shard names. The
+// result follows runIDs order; runs that could not be listed are joined into
+// the error and the rest are still returned.
+func FindRunGavelArtifacts(opts Options, runIDs []int64) ([]GavelArtifact, error) {
+	reader, err := newWorkflowReader(opts)
+	if err != nil {
+		return nil, fmt.Errorf("cannot list artifacts: %w", err)
+	}
+	found := make([][]GavelArtifact, len(runIDs))
+	errs := make([]error, len(runIDs))
+	var lists sync.WaitGroup
+	for i, runID := range runIDs {
+		lists.Go(func() {
+			req := reader.request("workflow-artifacts", strconv.FormatInt(runID, 10))
+			// A running workflow may upload more shards between polls.
+			req.TTL = 5 * time.Second
+			found[i], errs[i] = resource.Read(opts.context(), req, func(ctx context.Context) ([]GavelArtifact, error) {
+				return listRunGavelArtifacts(ctx, reader.token, reader.repo, runID)
+			})
+		})
+	}
+	lists.Wait()
+	return slices.Concat(found...), errors.Join(errs...)
+}
+
+func listRunGavelArtifacts(ctx context.Context, token, repo string, runID int64) ([]GavelArtifact, error) {
+	path := fmt.Sprintf("/repos/%s/actions/runs/%d/artifacts?per_page=100", repo, runID)
+	body, err := restGet(ctx, token, path, "")
+	if err != nil {
+		return nil, fmt.Errorf("list artifacts of run %d: %w", runID, err)
+	}
+	var list struct {
+		Artifacts []struct {
+			ID        int64     `json:"id"`
+			Name      string    `json:"name"`
+			Expired   bool      `json:"expired"`
+			CreatedAt time.Time `json:"created_at"`
+		} `json:"artifacts"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil {
+		return nil, fmt.Errorf("parse artifacts of run %d: %w", runID, err)
+	}
+	var out []GavelArtifact
+	for _, a := range list.Artifacts {
+		if a.Expired || !strings.Contains(strings.ToLower(a.Name), "gavel") {
+			continue
+		}
+		out = append(out, GavelArtifact{
+			StickyID:    a.Name,
+			RunID:       runID,
+			ArtifactID:  a.ID,
+			ArtifactURL: fmt.Sprintf("https://github.com/%s/actions/runs/%d/artifacts/%d", repo, runID, a.ID),
+			CreatedAt:   a.CreatedAt,
+		})
+	}
+	return out, nil
 }
 
 func extractJSONFromZip(r *zip.Reader) ([]byte, error) {

@@ -10,6 +10,7 @@ import { projectEditorsQueryKey } from '../projectMutations';
 import type { ProjectEditor } from '../projectStage';
 import { invalidateCommentListings, type CommentListings } from './queries';
 import { CommentDetails } from './CommentDetails';
+import { EmptyPane } from '../DashboardLayout';
 
 function externalTarget(item: InboxItem): URL | null {
   const address = item.thread.content?.page?.url ?? (item.uri.startsWith(`${item.scope}/pages/`) ? item.label : item.uri);
@@ -32,13 +33,14 @@ export function CommentsDetailPane({ query, selectedId, local, projectsLoaded, p
 }) {
   const item = query.items.find(candidate => candidate.thread.id === selectedId);
   if (item) return <SelectedComment key={item.thread.id} item={item} local={local} />;
+  // The inbox already shows the loading, error or empty state.
+  if (!selectedId) return query.items.length ? <EmptyPane icon={UiChatDots}>Select a comment to view its thread</EmptyPane> : null;
   const error = [projectError, ...query.errors].filter(Boolean).join(' · ');
 
   return (
     <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-sm text-muted-foreground">
       <UiChatDots className="size-8" />
-      {!selectedId ? <p>Select a comment to view its thread</p>
-        : !projectsLoaded || query.pending ? <p role="status">Loading comment…</p>
+      {!projectsLoaded || query.pending ? <p role="status">Loading comment…</p>
         : error ? <p role="alert">Could not load this comment. {error}</p>
         : <p>Comment not found in this project scope.</p>}
     </div>

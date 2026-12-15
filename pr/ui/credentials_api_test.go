@@ -25,7 +25,7 @@ func TestCredentialFetch(t *testing.T) {
 	db, _, org := openOrgDB(t)
 	keyless := uuid.New()
 	require.NoError(t, db.Exec(`INSERT INTO orgs (id, issuer, clerk_org_id, name) VALUES (?, 'https://clerk.example', ?, 'Keyless')`, keyless, keyless.String()).Error)
-	require.NoError(t, modelkeys.Store{DB: db}.Set(t.Context(), org, nil, "anthropic-api-key", modelKeysTestAPIKey))
+	addModelKey(t, modelkeys.Store{DB: db}, org, "anthropic-api-key", modelKeysTestAPIKey)
 	run := func(org uuid.UUID, status string, age time.Duration) uuid.UUID {
 		id := uuid.New()
 		require.NoError(t, db.Exec(`INSERT INTO sandbox_runs (id, org_id, kind, status, backend, spec, created_at)
@@ -92,10 +92,34 @@ func TestCredentialFetch(t *testing.T) {
 	assert.NotContains(t, logged.String(), "route-test-key", "the key is never logged")
 }
 
+func TestCredentialFetchGivesARunTheKeyItStartedWith(t *testing.T) {
+	useModelKeyKeeper(t)
+	db, _, org := openOrgDB(t)
+	keys := modelkeys.Store{DB: db}
+	team, err := keys.Add(t.Context(), org, nil, modelkeys.NewKey{Name: "Team", Kind: "anthropic-api-key", Value: modelKeysTestAPIKey})
+	require.NoError(t, err)
+	spare, err := keys.Add(t.Context(), org, nil, modelkeys.NewKey{Name: "Spare", Kind: "anthropic-api-key", Value: "sk-ant-api03-route-test-spare-0000"})
+	require.NoError(t, err)
+	run := uuid.New()
+	require.NoError(t, db.Exec(`INSERT INTO sandbox_runs (id, org_id, kind, status, backend, spec) VALUES (?, ?, 'agent', 'running', 'substrate', '{"kind":"agent"}')`, run, org).Error)
+	require.NoError(t, keys.Pin(t.Context(), run, []modelkeys.Summary{team}))
+	require.NoError(t, keys.Use(t.Context(), org, spare.ID))
+
+	api := &CredentialsAPI{DB: db, Keys: keys, Atespace: "ate-env", RunLifetime: 75 * time.Minute, Token: "provider-token"}
+	req := httptest.NewRequest(http.MethodPost, "/api/credentials/fetch",
+		strings.NewReader(`{"run":"`+run.String()+`","provider":"anthropic","actor":"`+sandbox.SubstrateActor("ate-env", run)+`"}`))
+	req.Header.Set("Authorization", "Bearer provider-token")
+	rec := httptest.NewRecorder()
+	api.Handler().ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.JSONEq(t, `{"value":"`+modelKeysTestAPIKey+`"}`, rec.Body.String(), "the key the run started with, not the one runs use now")
+}
+
 func TestCredentialFetchRefusesAnOrganizationWhoseModelBudgetIsUsedUp(t *testing.T) {
 	useModelKeyKeeper(t)
 	db, _, org := openOrgDB(t)
-	require.NoError(t, modelkeys.Store{DB: db}.Set(t.Context(), org, nil, "anthropic-api-key", modelKeysTestAPIKey))
+	addModelKey(t, modelkeys.Store{DB: db}, org, "anthropic-api-key", modelKeysTestAPIKey)
 	run := uuid.New()
 	require.NoError(t, db.Exec(`INSERT INTO sandbox_runs (id, org_id, kind, status, backend, spec, created_at)
 		VALUES (?, ?, 'agent', 'running', 'substrate', '{"kind":"agent"}', now())`, run, org).Error)

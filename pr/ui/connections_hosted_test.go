@@ -1,5 +1,5 @@
 // Tests a hosted organization's connection routes: members list its git connections, admins keep
-// them in its catalog encrypted under GAVEL_SECRET_KEY, and nothing but git types is stored.
+// them in its encrypted catalog, and nothing but git types is stored.
 package ui
 
 import (
@@ -17,7 +17,7 @@ import (
 
 func TestAHostedOrgKeepsItsGitConnections(t *testing.T) {
 	db, _, org := openOrgDB(t)
-	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
+	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("h"), 32)))
 	admin, member := uuid.New(), uuid.New()
 	for name, id := range map[string]uuid.UUID{"admin": admin, "member": member} {
@@ -37,7 +37,7 @@ func TestAHostedOrgKeepsItsGitConnections(t *testing.T) {
 	var row catalog.Record
 	require.NoError(t, db.Where("org_id = ?", org).First(&row).Error)
 	assert.Equal(t, "github", row.Type)
-	assert.True(t, strings.HasPrefix(row.KeyID, "local-"), "encrypted with the key GAVEL_SECRET_KEY derives: %s", row.KeyID)
+	assert.True(t, strings.HasPrefix(row.KeyID, "configured-"), "encrypted with the configured keeper: %s", row.KeyID)
 	assert.NotContains(t, string(row.Payload), "gh_hosted")
 
 	status, listed := hostedRaw(t, base, http.MethodGet, "/api/connections", member)
@@ -69,4 +69,12 @@ func TestAHostedOrgKeepsItsGitConnections(t *testing.T) {
 	var repos int64
 	require.NoError(t, db.Raw(`SELECT count(*) FROM repos WHERE org_id = ?`, org).Scan(&repos).Error)
 	assert.Zero(t, repos, "deleting the connection removes the repositories only it brings")
+}
+
+// useLocalConnectionKeeper encrypts the test's connection catalog with an explicit local_kms
+// keeper. Without one the platform default applies, which on macOS is the Keychain KEK (see
+// connections.Keeper), so a test would depend on the developer's Keychain.
+func useLocalConnectionKeeper(t *testing.T) {
+	t.Helper()
+	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "local_kms://"+base64.URLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32)))
 }

@@ -36,6 +36,6 @@ var _ = Describe("ref validation", func() {
 		Expect(err).To(MatchError(ContainSubstring(`generated PR branch: invalid branch name`)))
 		Expect(prs).To(BeEmpty())
 		Expect(git(f.bare, "branch", "--list")).To(Equal("* main"))
-		Expect(f.scratchEntries()).To(BeEmpty())
+		Expect(f.extraWorktrees()).To(BeEmpty())
 	})
 })
