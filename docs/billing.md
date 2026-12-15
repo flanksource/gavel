@@ -33,12 +33,12 @@ Model tokens aren't part of a plan: organizations bring their own model keys.
 `--billing-plans` is a YAML file (the chart writes it from `billing.default` and `billing.plans`):
 
 ```yaml
-default: free
+default: free_org
 plans:
-  - {slug: free, name: Free, minutes: 15, once: true, storage: 20Gi, stickySandboxes: 0}
+  - {slug: free_org, name: Free, minutes: 15, once: true, storage: 20Gi, stickySandboxes: 0}
   - {slug: hobby, name: Hobby, minutes: 200, storage: 20Gi, stickySandboxes: 1}
   - {slug: basic, name: Basic, minutes: 571, storage: 20Gi, stickySandboxes: 2}
-  - {slug: pro, name: Pro, minutes: 2142, storage: 20Gi, stickySandboxes: 5}
+  - {slug: standard, name: Standard, minutes: 2142, storage: 20Gi, stickySandboxes: 5}
   - {slug: team, name: Team, minutes: 2857, storage: 20Gi, stickySandboxes: 10}
 ```
 
@@ -50,8 +50,8 @@ catalog lacks has every run refused, naming the slug, until the catalog has it.
 ## Setting up Clerk
 
 1. In the Clerk dashboard, enable Billing for organizations and create a plan for each paid entry
-   of the catalog, with the catalog's slug and the plan's price. The free plan Clerk creates is the
-   catalog's `default`.
+   of the catalog, with the catalog's slug and the plan's price. The free plan Clerk creates for
+   organizations, slug `free_org`, is the catalog's `default`.
 2. Add a webhook endpoint at `<publicURL>/api/billing/clerk/webhook`, subscribed to the
    `subscription.*` and `subscriptionItem.*` events.
 3. Give serve the endpoint's signing secret (`whsec_…`) as the `CLERK_WEBHOOK_SIGNING_SECRET`

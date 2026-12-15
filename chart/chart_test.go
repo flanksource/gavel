@@ -520,13 +520,14 @@ func TestChartBillsOrganizationsThroughClerk(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(m["ConfigMap"]["gavel"].(*corev1.ConfigMap).Data["billing-plans.yaml"]), 0o600))
 	catalog, err := billing.Load(path)
 	require.NoError(t, err, "the chart's plans are a catalog gavel serve loads")
-	assert.Equal(t, "free", catalog.Default)
+	assert.Equal(t, "free_org", catalog.Default, "Clerk's default organization plan")
 	minutes := map[string]int{}
 	for _, plan := range catalog.Plans {
 		minutes[plan.Slug] = plan.Minutes
 		assert.Equal(t, int64(20<<30), plan.StorageBytes, plan.Slug)
 	}
-	assert.Equal(t, map[string]int{"free": 15, "hobby": 200, "basic": 571, "pro": 2142, "team": 2857}, minutes)
+	assert.Equal(t, map[string]int{"free_org": 15, "hobby": 200, "basic": 571, "standard": 2142, "team": 2857}, minutes,
+		"keyed by the plans' slugs in Clerk Billing")
 }
 
 func TestChartRefusesBillingWithoutTheSandboxOrItsWebhookSecret(t *testing.T) {
