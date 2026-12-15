@@ -3,6 +3,7 @@ package github
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -25,9 +26,13 @@ func (o Options) readScope(token string) string {
 	// Hosted callers resolve the installation's current repository grants before
 	// every read. Rotating its short-lived token does not change that principal.
 	if id := o.InstallationID(); id > 0 {
-		token = fmt.Sprintf("\x00installation:%d", id)
+		principal := fmt.Sprintf("%s\x00\x00installation:%d", githubAPIBase(), id)
+		return fmt.Sprintf("%s:%x:", org, sha256.Sum256([]byte(principal)))
 	}
-	return fmt.Sprintf("%s:%x:", org, sha256.Sum256([]byte(githubAPIBase()+"\x00"+token)))
+	// Use the GitHub bearer token as the MAC key for a stable, opaque cache namespace.
+	mac := hmac.New(sha256.New, []byte(token))
+	fmt.Fprintf(mac, "gavel:github:reads:%s:%s", org, githubAPIBase())
+	return fmt.Sprintf("%s:%x:", org, mac.Sum(nil))
 }
 
 var readClient = http.Client{

@@ -8,8 +8,8 @@ import (
 
 	captaincli "github.com/flanksource/captain/pkg/cli"
 	captaindb "github.com/flanksource/captain/pkg/database"
-	sessioncache "github.com/flanksource/captain/pkg/session/query/cache"
 	sessionquery "github.com/flanksource/captain/pkg/session/query"
+	sessioncache "github.com/flanksource/captain/pkg/session/query/cache"
 	"github.com/flanksource/clicky/cache"
 	"github.com/flanksource/clicky/cache/registry"
 	"github.com/flanksource/gavel/listcache"
