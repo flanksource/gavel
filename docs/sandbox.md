@@ -306,7 +306,11 @@ created from the runner image. The environment is deleted once the job exits or 
   /api/model-keys/check`, which lists models with it). The page shows each key's
   last four characters, who set it and when, and how many runs started with it this month and
   when the last did; platform admins see the same, read-only, on the organization's platform
-  page. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
+  page. An admin narrows what a key's runs may call (`PUT /api/model-keys/{id}/models`): the
+  models of its provider it enables, as captain's catalog knows them (an OpenRouter key's are
+  `vendor/model`), each with the efforts it enables among those the model takes, and a default
+  model and effort; a key enabling models names a default model, and one enabling none enables
+  every model. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
   egress gateway injects them into requests instead: each run's policy names, for the key each
   provider's runs use, the model API host, the header to replace and the URI
   `ate-secret://gavel/<--substrate-gavel-name>/<run id>/<provider>`, and the job gets a

@@ -46,7 +46,7 @@ func (s *Server) handleModelKeyList(w http.ResponseWriter, r *http.Request) {
 // writeModelKeyError answers err from the key store with its status.
 func writeModelKeyError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, modelkeys.ErrInvalidKey):
+	case errors.Is(err, modelkeys.ErrInvalidKey), errors.Is(err, modelkeys.ErrInvalidModels):
 		writeJSONError(w, http.StatusBadRequest, err)
 	case errors.Is(err, modelkeys.ErrNotFound):
 		writeJSONError(w, http.StatusNotFound, err)
@@ -142,6 +142,29 @@ func (s *Server) handleModelKeyEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key, err := store.Edit(r.Context(), scope.OrgID, scope.UserID, id, modelkeys.KeyEdit{Name: body.Name, Kind: body.Kind, Value: body.Key})
+	if err != nil {
+		writeModelKeyError(w, err)
+		return
+	}
+	writeJSON(w, key)
+}
+
+// handleModelKeyModels sets what the key {id}'s runs may call: the models and efforts it enables,
+// and its default model and effort.
+func (s *Server) handleModelKeyModels(w http.ResponseWriter, r *http.Request) {
+	scope, store, ok := s.modelKeyOrg(w, r, true)
+	if !ok {
+		return
+	}
+	id, ok := modelKeyID(w, r)
+	if !ok {
+		return
+	}
+	var settings modelkeys.ModelSettings
+	if !decodeModelKey(w, r, &settings) {
+		return
+	}
+	key, err := store.SetModels(r.Context(), scope.OrgID, id, settings)
 	if err != nil {
 		writeModelKeyError(w, err)
 		return

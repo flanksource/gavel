@@ -113,6 +113,8 @@ func TestModelKeyRoutes(t *testing.T) {
 		"unknown id":   {http.MethodPatch, "/api/model-keys/" + uuid.NewString(), `{"name":"X"}`, http.StatusNotFound, "has no model key"},
 		"in use":       {http.MethodDelete, "/api/model-keys/" + team.ID.String(), "", http.StatusConflict, `runs use \"Team\"; name the key they use instead`},
 		"bad takeOver": {http.MethodDelete, "/api/model-keys/" + team.ID.String() + "?takeOver=nope", "", http.StatusBadRequest, `invalid takeOver \"nope\"`},
+		"invalid models": {http.MethodPut, "/api/model-keys/" + spare.ID.String() + "/models", `{"models":[{"model":"gpt-5.5"}],"defaultModel":"gpt-5.5"}`,
+			http.StatusBadRequest, "invalid model settings: gpt-5.5 is an OpenAI model, not one of Anthropic's"},
 	} {
 		status, body := call(admin, "org:admin", test.method, test.path, test.body)
 		assert.Equal(t, test.status, status, name)
@@ -133,6 +135,19 @@ func TestModelKeyRoutes(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, status, path)
 		assert.Contains(t, body, "only an organization admin can change its model keys", path)
 	}
+	models := `{"models":[{"model":"claude-opus-5-5","efforts":["high"]},{"model":"claude-haiku-5-5"}],"defaultModel":"claude-haiku-5-5","defaultEffort":"medium"}`
+	status, body = call(member, "org:member", http.MethodPut, "/api/model-keys/"+spare.ID.String()+"/models", models)
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Contains(t, body, "only an organization admin can change its model keys")
+	status, body = call(admin, "org:admin", http.MethodPut, "/api/model-keys/"+spare.ID.String()+"/models", models)
+	require.Equal(t, http.StatusOK, status, body)
+	var narrowed modelkeys.Summary
+	require.NoError(t, json.Unmarshal([]byte(body), &narrowed))
+	assert.Equal(t, modelkeys.ModelSettings{
+		Models:       []modelkeys.EnabledModel{{Model: "claude-opus-5-5", Efforts: []string{"high"}}, {Model: "claude-haiku-5-5"}},
+		DefaultModel: "claude-haiku-5-5", DefaultEffort: "medium",
+	}, narrowed.ModelSettings)
+
 	status, body = call(admin, "org:admin", http.MethodPost, "/api/model-keys/"+spare.ID.String()+"/use", "")
 	require.Equal(t, http.StatusNoContent, status, body)
 
@@ -144,6 +159,7 @@ func TestModelKeyRoutes(t *testing.T) {
 	require.Len(t, listed.Keys, 2)
 	assert.Equal(t, "Console fallback", listed.Keys[0].Name, "the key runs use first")
 	assert.True(t, listed.Keys[0].InUse)
+	assert.Equal(t, "claude-haiku-5-5", listed.Keys[0].DefaultModel, "the listing says what each key enables")
 
 	status, body = call(admin, "org:admin", http.MethodDelete, "/api/model-keys/"+spare.ID.String()+"?takeOver="+team.ID.String(), "")
 	require.Equal(t, http.StatusNoContent, status, body)

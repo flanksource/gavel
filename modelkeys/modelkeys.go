@@ -127,6 +127,8 @@ type Summary struct {
 	LastUsedAt    *time.Time `json:"lastUsedAt,omitempty"`
 	// Personal is whether the key is a user's own, which only the runs they start use.
 	Personal bool `json:"personal,omitempty"`
+	// ModelSettings are what the key's runs may call; a personal key's enable every model.
+	ModelSettings
 }
 
 // NewKey is a key to add: its name, kind and value, and whether runs use it from now on. A
@@ -162,7 +164,8 @@ type Store struct {
 // summaryColumns are the columns a Summary scans, from org_model_keys k joined to its user u and
 // its runs' use runs.
 const summaryColumns = `k.id, k.name, k.provider, k.kind, k.hint, k.in_use, k.updated_at, k.updated_by,
-	COALESCE(NULLIF(u.name, ''), u.email, '') AS updated_by_name, runs.runs_this_month, runs.last_used_at`
+	COALESCE(NULLIF(u.name, ''), u.email, '') AS updated_by_name, runs.runs_this_month, runs.last_used_at,
+	k.models, k.default_model, k.default_effort`
 
 // summaryFrom is the FROM clause of summaryColumns.
 const summaryFrom = `org_model_keys k LEFT JOIN users u ON u.id = k.updated_by

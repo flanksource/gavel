@@ -365,6 +365,25 @@ table "org_model_keys" {
     type = boolean
     default = false
   }
+  # The models, each with its efforts, the key's runs may call ([{"model", "efforts"}], as
+  # modelkeys.EnabledModel); none enables every model of its provider.
+  column "models" {
+    null = false
+    type = jsonb
+    default = sql("'[]'::jsonb")
+  }
+  # The model and effort the key's runs use in place of a model or effort it doesn't enable, and
+  # for a step naming none; empty leaves them to the step.
+  column "default_model" {
+    null = false
+    type = text
+    default = ""
+  }
+  column "default_effort" {
+    null = false
+    type = text
+    default = ""
+  }
   primary_key { columns = [column.id] }
   index "org_model_keys_org_name_idx" {
     unique = true
