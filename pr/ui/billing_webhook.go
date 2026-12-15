@@ -26,7 +26,7 @@ type BillingWebhook struct {
 
 func (b *BillingWebhook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSONError(w, http.StatusMethodNotAllowed, errors.New("Clerk delivers webhooks with POST"))
+		writeJSONError(w, http.StatusMethodNotAllowed, errors.New("webhooks arrive with POST, as Clerk delivers them"))
 		return
 	}
 	event, err := b.Webhook.Verify(r)

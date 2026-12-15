@@ -156,3 +156,14 @@ func TestBillingWebhookAsksClerkToRetryWhenItCantReadTheSubscription(t *testing.
 	assert.Contains(t, body, "read Clerk organization "+h.org.String()+"'s billing subscription: Clerk Backend API returned HTTP 404")
 	assert.True(t, slices.Contains(h.clerk.BackendRequests(), "GET /v1/organizations/"+h.org.String()+"/billing/subscription"))
 }
+
+func TestBillingWebhookTakesOnlyPOST(t *testing.T) {
+	h := serveBillingHook(t)
+	resp, err := http.Get(h.url)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusMethodNotAllowed, resp.StatusCode)
+	assert.Contains(t, string(body), "webhooks arrive with POST, as Clerk delivers them")
+}
