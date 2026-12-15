@@ -907,9 +907,9 @@ export function App() {
             }
           : inbox ? {
               className: 'inbox',
-              sidebarWidth: 64,
+              sidebarWidth: 56,
               collapsible: false,
-              sidebarClassName: 'bg-muted/40 text-muted-foreground border-border [&>div]:border-border [&_button_svg]:size-5',
+              sidebarClassName: 'desktop-rail bg-muted/40 text-muted-foreground border-border [&>div]:border-border',
               sidebar: <TabBar active={activeTab} onChange={changeTab} rail />,
               toolbar: pastDuePlan && <PastDueBanner plan={pastDuePlan} />,
               sidebarFooter: (
@@ -919,7 +919,7 @@ export function App() {
                     aria-current={activeTab === 'settings' ? 'page' : undefined} onClick={() => changeTab('settings')}>
                     <UiCog />
                   </Button>
-                  <SidebarTheme rail />
+                  <ThemeToggle rail />
                 </div>
               ),
             } : {
@@ -1125,7 +1125,7 @@ function TabBar({ active, onChange, rail }: { active: Tab; onChange: (t: Tab) =>
                 : 'text-muted-foreground hover:bg-muted'
             }`}
           >
-            <Icon className={rail ? 'size-5 text-xl' : 'max-[1400px]:hidden'} />
+            <Icon className={rail ? 'text-xl' : 'max-[1400px]:hidden'} />
             {!rail && t.label}
           </Button>
         );

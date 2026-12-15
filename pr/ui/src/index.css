@@ -23,6 +23,12 @@ body,
   font-family: -apple-system, BlinkMacSystemFont, 'Open Sans', 'Segoe UI', sans-serif;
   -webkit-font-smoothing: antialiased;
   [data-slot=app-shell-header] { @apply bg-card; }
+  .desktop-rail {
+    > div { padding-inline: 0; }
+    > div:first-child { justify-content: center; }
+    /* Bring Phosphor's light paths up to regular weight in the 256-unit viewBox. */
+    button svg { width: 21px; height: 21px; stroke: currentColor; stroke-width: 4; stroke-linejoin: round; }
+  }
   [data-slot=app-shell-actions] { @apply w-full min-w-0 shrink justify-end; }
   [data-slot=app-shell-actions] > button { @apply rounded-full text-muted-foreground hover:text-foreground; }
   [data-slot=app-shell-actions] > button > svg { @apply size-[18px]; }
