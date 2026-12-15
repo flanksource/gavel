@@ -389,11 +389,15 @@ Then run:
 
 ```sh
 GAVEL_SANDBOX_SUBSTRATE_TEST=1 GAVEL_SUBSTRATE_TOKEN_FILE=gavel.token go test ./sandbox ./pr/ui \
-  -run 'TestSubstrateExecutorAgainstACluster|TestPushChecksRunOnSubstrate|TestHostedTodoRunsOnSubstrate|TestOrgBudgetsHoldOnSubstrate|TestOrgTokenBudgetsHoldAgentRunsOnSubstrate|TestStickySandboxStorageOnSubstrate'
+  -run 'TestSubstrateExecutorAgainstACluster|TestPushChecksRunOnSubstrate|TestHostedTodoRunsOnSubstrate|TestOrgBudgetsHoldOnSubstrate|TestOrgTokenBudgetsHoldAgentRunsOnSubstrate|TestStickySandboxStorageOnSubstrate|TestAnIdleStickySandboxIsSuspendedOnSubstrate'
 ```
 
 `TestStickySandboxStorageOnSubstrate` (`sandbox`) measures a sticky sandbox's disk with the guest's
 own `df`: 64 MiB written to its home count, 32 MiB written to `/tmp`, memory, don't.
+
+`TestAnIdleStickySandboxIsSuspendedOnSubstrate` (`sandbox`) suspends a sticky sandbox no run used for
+`IdleSuspend`: it leaves its worker, whose allocated actors, CPU and memory drop, and the next run
+resumes it with what it wrote to its home still there. With `-v` it logs how long resuming took.
 
 `TestOrgBudgetsHoldOnSubstrate` (`pr/ui`) holds an organization's push checks to its budgets: they
 run from its own copy of the runner template at its size (1 core, 1 GiB, read from
