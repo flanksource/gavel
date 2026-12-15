@@ -68,11 +68,17 @@ With the chart, set `billing.enabled`, which needs `sandbox.enabled`.
 The webhook is served outside sign-in and verifies Clerk's signature (Svix), answering 401 to
 anything Clerk didn't sign. An event is only a cue: for a subscription event of an organization,
 gavel reads that organization's subscription from Clerk's Backend API and keeps the item running
-now (active, past due, or canceled but running to its period's end), with its plan, status and
-period, in `org_billing`; when none runs it forgets the subscription, which puts the organization
+now (active, past due, or canceled but running to its period's end), with its plan, status,
+period and seats, in `org_billing`; when none runs it forgets the subscription, which puts the organization
 on the default plan. So late, repeated and out-of-order events change nothing. An event for an
 organization no one has signed in to gavel from is logged and ignored. When Clerk can't be read,
 the webhook answers 502 so Clerk delivers it again.
+
+Serve also reconciles every organization's plan with Clerk when it starts and every 6 hours:
+it reads each one's subscription again the same way, catching an event that never arrived or one
+for an organization before any of its members signed in. It logs the organizations whose plan it
+corrected, which means the webhook missed something, and warns about each organization Clerk
+couldn't answer for; the next reconcile tries those again.
 
 If a paid period ends with no event moving it on, the next budget check reads the subscription from
 Clerk again and keeps what follows. While Clerk can't answer, the ended period is kept, so minutes

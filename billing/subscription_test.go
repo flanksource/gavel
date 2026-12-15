@@ -8,6 +8,7 @@ import (
 
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/gavel/api"
+	"github.com/flanksource/gavel/api/clerktest"
 	"github.com/flanksource/gavel/billing"
 	"github.com/flanksource/gavel/internal/database"
 	"github.com/google/uuid"
@@ -124,6 +125,46 @@ func TestOrganizationIsTheOneClerkKnowsByItsID(t *testing.T) {
 	_, found, err = store.Organization(t.Context(), "https://other-clerk.example", "org_acme")
 	require.NoError(t, err)
 	assert.False(t, found, "another Clerk instance's organization with the same ID is another organization")
+}
+
+func TestReconcileKeepsThePlanEachOrganizationIsOnInClerk(t *testing.T) {
+	db, acme := openDB(t)
+	store := billing.Store{DB: db}
+	addOrg := func(issuer, clerkOrg string) uuid.UUID {
+		org := uuid.New()
+		require.NoError(t, db.Exec(`INSERT INTO orgs (id, issuer, clerk_org_id, name) VALUES (?, ?, ?, ?)`, org, issuer, clerkOrg, clerkOrg).Error)
+		return org
+	}
+	bolt := addOrg("https://clerk.example", "org_bolt")
+	addOrg("https://clerk.example", "org_gone")
+	other := addOrg("https://other-clerk.example", "org_other")
+	hobby := billing.Subscription{Plan: "hobby", Status: "active", PeriodStart: started, PeriodEnd: &renews}
+	require.NoError(t, store.Save(t.Context(), bolt, hobby))
+	require.NoError(t, store.Save(t.Context(), other, hobby))
+	clerk := clerktest.New(t, "cli", clerktest.User{ID: "user_123"})
+	periodEnd := time.Now().AddDate(0, 1, 0).UTC().Truncate(time.Millisecond)
+	periodStart := time.Now().Add(-time.Hour).UTC().Truncate(time.Millisecond)
+	clerk.Subscriptions = map[string]clerktest.Subscription{
+		"org_acme": {Status: "active", Items: []clerktest.SubscriptionItem{
+			{Status: "ended", Plan: "free_org", PeriodStart: lastFree},
+			{Status: "active", Plan: "basic", PeriodStart: periodStart, PeriodEnd: &periodEnd, Seats: 3},
+		}},
+		"org_bolt": {Status: "active", Items: []clerktest.SubscriptionItem{{Status: "active", Plan: "hobby", PeriodStart: started, PeriodEnd: &renews}}},
+	}
+
+	changed, err := store.Reconcile(t.Context(), api.ClerkOrganizations{SecretKey: clerktest.SecretKey, HTTPClient: clerk.BackendClient()}, "https://clerk.example")
+	assert.Equal(t, []string{"org_acme"}, changed, "only the organization whose plan gavel had wrong")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "read Clerk organization org_gone's billing subscription: Clerk Backend API returned HTTP 404")
+
+	got, found, err := store.Get(t.Context(), acme)
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, billing.Subscription{Plan: "basic", Status: "active", PeriodStart: periodStart, PeriodEnd: &periodEnd, Seats: 3}, utc(got))
+	got, _, err = store.Get(t.Context(), bolt)
+	require.NoError(t, err)
+	assert.Equal(t, hobby, utc(got))
+	assert.NotContains(t, clerk.BackendRequests(), "GET /v1/organizations/org_other/billing/subscription", "another Clerk instance's organization")
 }
 
 // utc is s with its times in UTC, as the test wrote them.

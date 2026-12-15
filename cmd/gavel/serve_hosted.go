@@ -166,7 +166,9 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		if err != nil {
 			return hostedStack{}, fmt.Errorf("CLERK_WEBHOOK_SIGNING_SECRET: %w", err)
 		}
-		billingWebhook = &ui.BillingWebhook{Webhook: verifier, Clerk: backend, Store: billing.Store{DB: db}, Issuer: issuer}
+		store := billing.Store{DB: db}
+		billingWebhook = &ui.BillingWebhook{Webhook: verifier, Clerk: backend, Store: store, Issuer: issuer}
+		go reconcilePlansEvery(ctx, func(ctx context.Context) ([]string, error) { return store.Reconcile(ctx, backend, issuer) })
 	}
 	jwks := api.NewJWKSCache(issuer+"/.well-known/jwks.json", authHTTPClient, 10*time.Minute)
 	auth := &ui.Authenticator{

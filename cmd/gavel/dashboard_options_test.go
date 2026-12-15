@@ -503,3 +503,13 @@ func TestSweepingSaysWhichOrganizationTemplatesItDeleted(t *testing.T) {
 	sweepOrgTemplates(context.Background(), &fakeTemplateSweeper{err: errors.New("permission denied")})
 	assert.Contains(t, logged.String(), "sweep the organizations' substrate templates: permission denied")
 }
+
+func TestReconcilingPlansSaysWhichOrganizationsItCorrected(t *testing.T) {
+	logged := logtest.Capture(t)
+
+	reconcilePlans(context.Background(), func(context.Context) ([]string, error) { return []string{"org_a", "org_b"}, nil })
+	assert.Contains(t, logged.String(), "billing: corrected the plan of 2 organizations that no webhook had told gavel about: org_a, org_b")
+
+	reconcilePlans(context.Background(), func(context.Context) ([]string, error) { return nil, errors.New("Clerk Backend API returned HTTP 429") })
+	assert.Contains(t, logged.String(), "billing: reconcile the organizations' plans with Clerk: Clerk Backend API returned HTTP 429")
+}
