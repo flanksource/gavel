@@ -217,13 +217,19 @@ func stepTexts(spec StepSpec) ([]string, error) {
 	return texts, nil
 }
 
-var templateAction = regexp.MustCompile(`(?s)\{\{.*?\}\}`)
+// Consume comments without capturing them. Only an unquoted }} ends an action.
+var templateAction = regexp.MustCompile(`(?s){{(?:-\s+)?/\*.*?\*/(?:\s+-)?}}|` +
+	`({{(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60[^\x60]*\x60|[^"'\x60])*?}})`)
 
 // Form schema descriptions, titles and examples are literal outside templates.
 func formExpressions(value any, texts []string) []string {
 	switch v := value.(type) {
 	case string:
-		texts = append(texts, templateAction.FindAllString(v, -1)...)
+		for _, match := range templateAction.FindAllStringSubmatch(v, -1) {
+			if match[1] != "" {
+				texts = append(texts, match[1])
+			}
+		}
 	case orderedObject:
 		for _, member := range v {
 			if expr, ok := member.Value.(string); ok && member.Key == CELValueKey {

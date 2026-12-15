@@ -18,8 +18,9 @@ import (
 // plus the artifact link FindGavelArtifacts scans for.
 func stickyComment(id int64, stickyID string, artifactID int64) model.PRComment {
 	return model.PRComment{
-		Author: "github-actions",
-		ID:     id,
+		IsIssueComment: true,
+		Author:         "github-actions",
+		ID:             id,
 		Body: fmt.Sprintf("<!-- sticky-comment:%s -->\n[View full results](https://github.com/acme/widgets/actions/runs/123/artifacts/%d)",
 			stickyID, artifactID),
 	}

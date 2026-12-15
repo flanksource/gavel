@@ -81,7 +81,7 @@ func FindGavelArtifacts(comments []model.PRComment) []GavelArtifact {
 	byID := make(map[string]*slot)
 	order := make([]string, 0)
 	for _, c := range comments {
-		if c.IsReviewThread || !publishers[strings.ToLower(c.Author)] {
+		if !c.IsIssueComment || c.IsReviewThread || !publishers[strings.ToLower(c.Author)] {
 			continue
 		}
 		body := c.Body

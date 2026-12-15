@@ -40,6 +40,60 @@ var _ = Describe("index-patch commits", func() {
 		Expect(os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nset -e\n"+script+"\n"), 0755)).To(Succeed())
 	}
 
+	queued := func() Options {
+		writeFile(GinkgoT(), repo, "one.txt", "selected\n")
+		writeFile(GinkgoT(), repo, "two.txt", "staged\n")
+		gitRun(GinkgoT(), repo, "add", "one.txt", "two.txt")
+		return Options{WorkDir: repo, IndexPatch: snapshot("queued", "one.txt"), Message: "fix: selected"}
+	}
+
+	It("rejects a message stripped to empty after commit-msg", func() {
+		opts := queued()
+		head := gitOutput(GinkgoT(), repo, "rev-parse", "HEAD")
+		gitRun(GinkgoT(), repo, "config", "commit.cleanup", "strip")
+		nativeHook("commit-msg", `echo "# only" > "$1"`)
+		_, err := Run(context.Background(), opts)
+		Expect(err).To(MatchError(ContainSubstring("empty commit message")))
+		Expect(gitOutput(GinkgoT(), repo, "rev-parse", "HEAD")).To(Equal(head))
+	})
+
+	DescribeTable("cleans hook comments according to Git configuration", func(mode, want string) {
+		opts := queued()
+		gitRun(GinkgoT(), repo, "config", "commit.cleanup", mode)
+		nativeHook("commit-msg", `echo "# note" >> "$1"`)
+		_, err := Run(context.Background(), opts)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gitOutput(GinkgoT(), repo, "log", "-1", "--format=%B")).To(Equal(want))
+	}, Entry("strip", "strip", "fix: selected\n\n"), Entry("whitespace", "whitespace", "fix: selected\n# note\n\n"))
+
+	It("refuses an active merge without publishing", func() {
+		opts := queued()
+		head := gitOutput(GinkgoT(), repo, "rev-parse", "HEAD")
+		writeFile(GinkgoT(), repo, ".git/MERGE_HEAD", gitOutput(GinkgoT(), repo, "rev-parse", "HEAD^"))
+		_, err := Run(context.Background(), opts)
+		Expect(err).To(MatchError(ContainSubstring("merge")))
+		Expect(gitOutput(GinkgoT(), repo, "rev-parse", "HEAD")).To(Equal(head))
+		Expect(staged()).To(Equal("two.txt\n"))
+	})
+
+	It("returns and synchronizes the post-commit amendment only within the patch", func() {
+		opts := queued()
+		nativeHook("post-commit", "echo amended > one.txt\ngit add one.txt\ngit -c core.hooksPath=/dev/null commit --amend --no-edit")
+		result, err := Run(context.Background(), opts)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Hash + "\n").To(Equal(gitOutput(GinkgoT(), repo, "rev-parse", "HEAD")))
+		Expect(gitOutput(GinkgoT(), repo, "show", ":one.txt")).To(Equal("amended\n"))
+		Expect(staged()).To(Equal("two.txt\n"))
+	})
+
+	It("reports out-of-scope amendments without resetting unrelated staging", func() {
+		opts := queued()
+		nativeHook("post-commit", "echo amended > two.txt\ngit add two.txt\ngit -c core.hooksPath=/dev/null commit --amend --no-edit")
+		_, err := Run(context.Background(), opts)
+		Expect(err).To(MatchError(ContainSubstring("two.txt")))
+		Expect(gitOutput(GinkgoT(), repo, "show", ":two.txt")).To(Equal("staged\n"))
+	})
+
 	DescribeTable("rejects changes outside the patch from a native Git hook", func(name string) {
 		writeFile(GinkgoT(), repo, "one.txt", "selected\n")
 		writeFile(GinkgoT(), repo, "two.txt", "staged\n")

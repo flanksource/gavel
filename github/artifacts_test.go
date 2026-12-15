@@ -234,6 +234,7 @@ func TestFindGavelArtifacts(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			for i := range tt.comments {
 				tt.comments[i].Author = "github-actions[bot]"
+				tt.comments[i].IsIssueComment = true
 			}
 			got := FindGavelArtifacts(tt.comments)
 			if len(got) != len(tt.want) {

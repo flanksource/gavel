@@ -93,7 +93,7 @@ var _ = Describe("PR step execution", func() {
 		DeferCleanup(server.Close)
 		GinkgoT().Setenv("GITHUB_API_URL", server.URL)
 		in := readiness.Input{Snapshot: &model.StatusSnapshot{PR: &model.PRInfo{HeadRefOID: "head", Comments: []model.PRComment{
-			{Author: "github-actions", Body: "<!-- sticky-comment:gavel-test --> [View full results](https://github.com/acme/example/actions/runs/123/artifacts/456)"},
+			{Author: "github-actions", IsIssueComment: true, Body: "<!-- sticky-comment:gavel-test --> [View full results](https://github.com/acme/example/actions/runs/123/artifacts/456)"},
 		}}, Runs: map[int64]*model.WorkflowRun{123: {Status: "completed", HeadSHA: "head"}}}}
 		Expect(populateEvidence(&in, github.Options{Repo: "acme/example", Token: "test-token"})).To(MatchError(ContainSubstring("expected run 123")))
 	})
@@ -129,7 +129,7 @@ var _ = Describe("PR step execution", func() {
 
 	It("never downloads stale artifacts or credits them as passing tests", func() {
 		in := readiness.Input{Snapshot: &model.StatusSnapshot{PR: &model.PRInfo{HeadRefOID: "head", Comments: []model.PRComment{
-			{Author: "github-actions", Body: "<!-- sticky-comment:gavel-test --> [View full results](https://github.com/acme/example/actions/runs/123/artifacts/456)"},
+			{Author: "github-actions", IsIssueComment: true, Body: "<!-- sticky-comment:gavel-test --> [View full results](https://github.com/acme/example/actions/runs/123/artifacts/456)"},
 		}}}}
 		Expect(populateEvidence(&in, github.Options{Repo: "acme/example"})).To(Succeed())
 		Expect(in.Evidence.Stale).To(Equal([]string{"gavel-test"}))

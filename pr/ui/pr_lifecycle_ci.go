@@ -28,7 +28,7 @@ func lifecycleArtifacts(number int, activities []git.PullRequestActivity) ([]git
 			return nil, fmt.Errorf("PR comment ID %q: %w", activity.ID, err)
 		}
 		comments = append(comments, model.PRComment{
-			ID: id, Author: activity.Author, Body: activity.Body, URL: activity.URL, CreatedAt: activity.CreatedAt,
+			ID: id, Author: activity.Author, Body: activity.Body, URL: activity.URL, CreatedAt: activity.CreatedAt, IsIssueComment: true,
 		})
 	}
 	return github.FindGavelArtifacts(comments), nil
