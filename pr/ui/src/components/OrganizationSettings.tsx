@@ -15,6 +15,9 @@ import { UsageBudgets } from './usage/UsageBudgets';
 // settingsPath is where the page is. Clerk routes its sections below it.
 export const settingsPath = '/settings';
 
+// billingPath is Clerk's billing section: the organization's plans, payment methods and statements.
+export const billingPath = `${settingsPath}/organization-billing`;
+
 // pageAppearance spreads Clerk's profile over the whole page, as the platform page fills it, rather
 // than leaving it the fixed-size, shadowed card Clerk draws in its dialog. Clerk splits that card
 // 1fr 3fr, which leaves an empty band beside its fixed-width nav once the card is wider, so the
