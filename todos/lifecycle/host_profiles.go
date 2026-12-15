@@ -10,6 +10,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/runtimeprofiles"
+	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/prompts/library"
 	"github.com/flanksource/gavel/verify"
 )
@@ -89,6 +90,29 @@ func (h *Host) profileLayers(ctx context.Context, in LayerInput) (runtimeprofile
 			err = &ConfigurationError{Err: err}
 		}
 		return runtimeprofiles.LayerResult{}, err
+	}
+	if !h.hosted {
+		return assembled, nil
+	}
+	// Captain selects the runtime before its normalization hook, including for step previews.
+	for i := range assembled.Layers {
+		model := &assembled.Layers[i].Spec.Model
+		if !strings.Contains(model.Name, modelkeys.OpenRouterSelector) && len(model.Fallbacks) == 0 {
+			continue
+		}
+		expanded, err := model.Expand()
+		if err != nil {
+			return runtimeprofiles.LayerResult{}, &ConfigurationError{Err: err}
+		}
+		for _, fallback := range expanded.Fallbacks {
+			if strings.Contains(fallback.Name, modelkeys.OpenRouterSelector) {
+				return runtimeprofiles.LayerResult{}, &ConfigurationError{Err: errors.New("select OpenRouter as the step's model, not as a fallback")}
+			}
+		}
+		if slug, ok := strings.CutPrefix(expanded.Name, modelkeys.OpenRouterSelector); ok {
+			expanded.Name = modelkeys.OpenRouterModelPrefix + slug
+			*model = expanded
+		}
 	}
 	return assembled, nil
 }

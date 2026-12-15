@@ -65,7 +65,8 @@ func TestModelKeyRoutes(t *testing.T) {
 		{"name":"anthropic-api-key","provider":"anthropic","label":"Anthropic API key","keyPrefix":"sk-ant-api","host":"api.anthropic.com","header":"x-api-key","env":"ANTHROPIC_API_KEY","check":true},
 		{"name":"anthropic-personal-key","provider":"anthropic","label":"Anthropic personal key","keyPrefix":"sk-ant-usr","host":"api.anthropic.com","header":"x-api-key","env":"ANTHROPIC_API_KEY","check":true},
 		{"name":"anthropic-service-account-key","provider":"anthropic","label":"Anthropic service account key","keyPrefix":"sk-ant-svc","host":"api.anthropic.com","header":"x-api-key","env":"ANTHROPIC_API_KEY","check":true},
-		{"name":"claude-code-oauth-token","provider":"anthropic","label":"Claude Code OAuth token","keyPrefix":"sk-ant-oat","host":"api.anthropic.com","header":"Authorization","prefix":"Bearer ","env":"CLAUDE_CODE_OAUTH_TOKEN","check":false}],
+		{"name":"claude-code-oauth-token","provider":"anthropic","label":"Claude Code OAuth token","keyPrefix":"sk-ant-oat","host":"api.anthropic.com","header":"Authorization","prefix":"Bearer ","env":"CLAUDE_CODE_OAUTH_TOKEN","check":false},
+		{"name":"openrouter-api-key","provider":"openrouter","label":"OpenRouter API key","keyPrefix":"sk-or-v1-","host":"openrouter.ai","header":"Authorization","prefix":"Bearer ","env":"ANTHROPIC_AUTH_TOKEN","check":true}],
 		"keys":[],"canEdit":false}`, body)
 	status, body = call(admin, "org:admin", http.MethodGet, "/api/model-keys", "")
 	require.Equal(t, http.StatusOK, status, body)

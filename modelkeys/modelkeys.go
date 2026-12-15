@@ -26,6 +26,13 @@ const maxKeyBytes = 4096
 // maxNameLength bounds a key's name, in characters.
 const maxNameLength = 100
 
+// OpenRouterSelector prefixes the vendor/model in a hosted step's configuration.
+const OpenRouterSelector = "openrouter/"
+
+// OpenRouterModelPrefix keeps Captain on the Claude transport across resolution and the
+// remote job's JSON round trip. Without it Captain infers the vendor from the model slug.
+const OpenRouterModelPrefix = "claude-" + OpenRouterSelector
+
 var (
 	// ErrInvalidKey rejects a name, kind or key the store can't keep or the egress gateway couldn't inject.
 	ErrInvalidKey = errors.New("invalid model key")
@@ -66,6 +73,8 @@ var Kinds = []Kind{
 		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-svc", Check: true},
 	{Name: "claude-code-oauth-token", Provider: "anthropic", Label: "Claude Code OAuth token",
 		Host: "api.anthropic.com", Header: "Authorization", Prefix: "Bearer ", Env: "CLAUDE_CODE_OAUTH_TOKEN", KeyPrefix: "sk-ant-oat"},
+	{Name: "openrouter-api-key", Provider: "openrouter", Label: "OpenRouter API key",
+		Host: "openrouter.ai", Header: "Authorization", Prefix: "Bearer ", Env: "ANTHROPIC_AUTH_TOKEN", KeyPrefix: "sk-or-v1-", Check: true},
 }
 
 // KindNamed returns the kind called name.

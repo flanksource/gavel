@@ -13,6 +13,7 @@ import (
 	captaincli "github.com/flanksource/captain/pkg/cli"
 	"github.com/flanksource/captain/pkg/runtimeprofiles"
 	"github.com/flanksource/gavel/lifecycle"
+	"github.com/flanksource/gavel/modelkeys"
 	lifecycle1 "github.com/flanksource/gavel/todos/lifecycle"
 	"github.com/flanksource/gavel/todos/run"
 	"github.com/flanksource/gavel/todos/types"
@@ -224,7 +225,9 @@ func (s *Server) hostedRunContext(ctx context.Context, dir string) (todoRunConte
 			return todoRunContextResponse{}, fmt.Errorf("resolve the %s step's model %q: %w", step, resolved.Spec.Name, err)
 		}
 		if model.Name != "" {
-			resolved.Model, resolved.Mode = model.Name, string(model.Mode)
+			resolved.Model, resolved.Mode = displayModelName(model.Name), string(model.Mode)
+			resolved.Spec.Name = displayModelName(resolved.Spec.Name)
+			resolved.Spec.Provider = model.Provider
 			promptDefaults[step] = resolved
 		}
 	}
@@ -249,6 +252,14 @@ func (s *Server) hostedRunContext(ctx context.Context, dir string) (todoRunConte
 	}, nil
 }
 
+// The Claude transport prefix is for Captain, not part of the repository's model selector.
+func displayModelName(name string) string {
+	if slug, ok := strings.CutPrefix(name, modelkeys.OpenRouterModelPrefix); ok {
+		return modelkeys.OpenRouterSelector + slug
+	}
+	return name
+}
+
 // stepDefaultRuntimes lists each (provider, mode) the steps default to, each offering only the
 // models the steps default to in it.
 func stepDefaultRuntimes(defaults map[string]todoRunPromptDefault) ([]todoRunModeOption, []todoRunModelOption) {
@@ -260,7 +271,7 @@ func stepDefaultRuntimes(defaults map[string]todoRunPromptDefault) ([]todoRunMod
 	modes, models := []todoRunModeOption{}, []todoRunModelOption{}
 	for _, step := range steps {
 		resolved := defaults[step]
-		provider, ok := api.ProviderByName(run.ProviderKey(api.Model{Name: resolved.Model}))
+		provider, ok := api.ProviderByName(run.ProviderKey(resolved.Spec.Model))
 		if !ok || resolved.Mode == "" || resolved.Model == "" {
 			continue
 		}
@@ -422,6 +433,9 @@ func todoRunModelsForMode(
 }
 
 func modelLabel(id string) string {
+	if strings.HasPrefix(id, modelkeys.OpenRouterSelector) {
+		return id
+	}
 	label := strings.TrimPrefix(id, "claude-agent-")
 	label = strings.TrimPrefix(label, "claude-code-")
 	label = strings.TrimPrefix(label, "claude-")

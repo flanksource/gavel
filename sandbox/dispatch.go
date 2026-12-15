@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -88,10 +89,9 @@ type Dispatcher struct {
 // ErrNoModelKey refuses an agent run whose organization has no model key.
 var ErrNoModelKey = errors.New("this organization has no model key")
 
-// credentials are the injected credentials of run, one per model key org's runs use, one per
-// provider, and those keys, which run keeps; none unless CredentialURI is set. An agent run needs
-// at least one.
-func (d *Dispatcher) credentials(ctx context.Context, run, org uuid.UUID, kind string) ([]substrate.Credential, []modelkeys.Summary, error) {
+// credentials pins only the selected route's key. OpenRouter and direct Anthropic use the same
+// Claude process, where the bearer token would compete with the API key or OAuth token.
+func (d *Dispatcher) credentials(ctx context.Context, run, org uuid.UUID, spec RunSpec) ([]substrate.Credential, []modelkeys.Summary, error) {
 	if d.CredentialURI == nil {
 		return nil, nil, nil
 	}
@@ -99,7 +99,15 @@ func (d *Dispatcher) credentials(ctx context.Context, run, org uuid.UUID, kind s
 	if err != nil {
 		return nil, nil, err
 	}
-	if kind == "agent" && len(keys) == 0 {
+	provider := "anthropic"
+	if spec.Kind == "agent" && len(spec.Models) > 0 && strings.HasPrefix(spec.Models[0], modelkeys.OpenRouterSelector) {
+		provider = "openrouter"
+	}
+	keys = slices.DeleteFunc(keys, func(key modelkeys.Summary) bool { return key.Provider != provider })
+	if spec.Kind == "agent" && len(keys) == 0 {
+		if len(spec.Models) > 0 {
+			return nil, nil, fmt.Errorf("%w for %s: ask an organization admin to add one under Model keys", ErrNoModelKey, spec.Models[0])
+		}
 		return nil, nil, fmt.Errorf("%w: an organization admin adds one under Model keys in the organization's settings", ErrNoModelKey)
 	}
 	credentials := make([]substrate.Credential, 0, len(keys))
@@ -508,13 +516,20 @@ func (d *Dispatcher) record(ctx context.Context, id uuid.UUID, scope tenant.Scop
 	if spec.Sandbox != nil {
 		return recordedRun{}, d.recordSticky(ctx, id, scope, spec)
 	}
-	credentials, keys, err := d.credentials(ctx, id, scope.OrgID, spec.Kind)
+	credentials, keys, err := d.credentials(ctx, id, scope.OrgID, spec)
 	if err != nil {
 		return recordedRun{}, err
 	}
 	recorded := recordedRun{credentials: credentials}
 	if err := d.withGitHubCredential(ctx, id, scope.OrgID, spec, &recorded); err != nil {
 		return recordedRun{}, fmt.Errorf("start sandbox run %s: %w", id, err)
+	}
+	if len(keys) > 0 && keys[0].Provider == "openrouter" {
+		if recorded.env == nil {
+			recorded.env = make(map[string]string)
+		}
+		recorded.env["ANTHROPIC_BASE_URL"] = "https://openrouter.ai/api"
+		recorded.env["ANTHROPIC_API_KEY"] = ""
 	}
 	var cpu, memory *int64
 	if d.Templates != nil {

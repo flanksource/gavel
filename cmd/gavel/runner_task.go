@@ -9,12 +9,16 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	captainai "github.com/flanksource/captain/pkg/ai"
+	captaindriver "github.com/flanksource/captain/pkg/ai/provider"
+	"github.com/flanksource/captain/pkg/ai/provider/claudeagent"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptrun/remoterun"
 	"github.com/flanksource/captain/pkg/sandbox/substraterun"
 	"github.com/flanksource/gavel/commitauthor"
+	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/sandbox/runclient"
@@ -26,6 +30,20 @@ type runTaskOptions struct {
 	Dir string
 	// Agent is the provider the step's turns go to; nil builds it from the job's model.
 	Agent captainai.Provider
+}
+
+// Only the single-task runner installs these factories. Let Captain resolve the Claude runtime,
+// tools and approvals first, then send the vendor/model verbatim, even for a vendor Captain knows.
+func useOpenRouter() {
+	api.RegisterProvider(api.RuntimeOf(api.Anthropic, api.ModeAgent), func(cfg api.Config) (api.Provider, error) {
+		cfg.Model.Name = strings.TrimPrefix(cfg.Model.Name, modelkeys.OpenRouterModelPrefix)
+		cfg.APIURL = os.Getenv("ANTHROPIC_BASE_URL")
+		return claudeagent.New(cfg)
+	})
+	api.RegisterProvider(api.RuntimeOf(api.Anthropic, api.ModeCLI), func(cfg api.Config) (api.Provider, error) {
+		cfg.Model.Name = strings.TrimPrefix(cfg.Model.Name, modelkeys.OpenRouterModelPrefix)
+		return captaindriver.NewClaudeCLI(cfg), nil
+	})
 }
 
 // runnerRunTask runs the task in opts.Dir with out and in as its channel to the caller: the
@@ -55,6 +73,12 @@ func runnerRunTask(ctx context.Context, opts runTaskOptions, out io.Writer, in i
 			if err := json.Unmarshal(job.Host, &hooks); err != nil {
 				return remoterun.Host{}, fmt.Errorf("decode gavel's hooks from the run's host data: %w", err)
 			}
+		}
+		if strings.HasPrefix(job.Resolved.Spec.Name, modelkeys.OpenRouterModelPrefix) {
+			if os.Getenv("ANTHROPIC_BASE_URL") == "" || os.Getenv("ANTHROPIC_AUTH_TOKEN") == "" {
+				return remoterun.Host{}, errors.New("the sandbox has no OpenRouter endpoint or credential")
+			}
+			useOpenRouter()
 		}
 		hooks.CommitModel = commitModel(job.Resolved.Spec.Model)
 		if err := commitAs(hooks.Author); err != nil {

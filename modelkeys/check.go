@@ -20,9 +20,6 @@ var (
 	ErrCheckUnsupported = errors.New("gavel can't check this kind of key")
 )
 
-// anthropicAPI is where gavel checks Anthropic keys.
-const anthropicAPI = "https://api.anthropic.com"
-
 // checkTimeout bounds asking the provider.
 const checkTimeout = 15 * time.Second
 
@@ -32,14 +29,14 @@ type CheckResult struct {
 	Message  string `json:"message"`
 }
 
-// Checker asks providers whether keys work. Its zero value asks Anthropic's API.
+// Checker asks providers whether keys work. Its zero value uses the key kind's host.
 type Checker struct {
 	Client  *http.Client
 	BaseURL string
 }
 
 // Check validates value as a key of kind, as the store would, and asks the provider whether it
-// accepts it, listing one model. Neither the key nor the provider's answer is repeated.
+// accepts it. Neither the key nor the provider's answer is repeated.
 func (c Checker) Check(ctx context.Context, kind, value string) (CheckResult, error) {
 	k, ok := KindNamed(kind)
 	if !ok {
@@ -54,41 +51,49 @@ func (c Checker) Check(ctx context.Context, kind, value string) (CheckResult, er
 	}
 	base, client := c.BaseURL, c.Client
 	if base == "" {
-		base = anthropicAPI
+		base = "https://" + k.Host
 	}
 	if client == nil {
-		client = &http.Client{Timeout: checkTimeout}
+		client = &http.Client{Timeout: checkTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
+	provider, path := "Anthropic", "/v1/models?limit=1"
+	if k.Provider == "openrouter" {
+		// OpenRouter's model list is public. Its current-key endpoint requires authentication.
+		provider, path = "OpenRouter", "/api/v1/key"
 	}
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/models?limit=1", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 	if err != nil {
 		return CheckResult{}, fmt.Errorf("%w: %w", ErrCheckFailed, err)
 	}
 	req.Header.Set(k.Header, k.Prefix+value)
-	req.Header.Set("anthropic-version", "2023-06-01")
+	if k.Provider == "anthropic" {
+		req.Header.Set("anthropic-version", "2023-06-01")
+	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return CheckResult{}, fmt.Errorf("%w: Anthropic didn't answer: %w", ErrCheckFailed, err)
+		return CheckResult{}, fmt.Errorf("%w: %s didn't answer: %w", ErrCheckFailed, provider, err)
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusOK:
-		return CheckResult{Accepted: true, Message: "Anthropic accepted the key."}, nil
+		return CheckResult{Accepted: true, Message: provider + " accepted the key."}, nil
 	case http.StatusBadRequest:
 		var answer struct {
 			Error struct{ Message string } `json:"error"`
 		}
-		if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&answer) == nil &&
+		if k.Provider == "anthropic" && json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&answer) == nil &&
 			strings.Contains(answer.Error.Message, "anthropic-workspace-id") {
 			return CheckResult{Message: "Anthropic refused the key: it isn't scoped to a workspace, and gavel sends none. Create a key scoped to a single workspace."}, nil
 		}
-		return CheckResult{}, fmt.Errorf("%w: Anthropic answered HTTP %d; try again later", ErrCheckFailed, resp.StatusCode)
 	case http.StatusUnauthorized:
-		return CheckResult{Message: "Anthropic refused the key: it isn't a key Anthropic knows, or it was revoked."}, nil
+		return CheckResult{Message: fmt.Sprintf("%[1]s refused the key: it isn't a key %[1]s knows, or it was revoked.", provider)}, nil
 	case http.StatusForbidden:
+		if k.Provider == "openrouter" {
+			return CheckResult{Message: "OpenRouter refused the key (HTTP 403)."}, nil
+		}
 		return CheckResult{Message: "Anthropic refused the key: it may not list models (HTTP 403)."}, nil
-	default:
-		return CheckResult{}, fmt.Errorf("%w: Anthropic answered HTTP %d; try again later", ErrCheckFailed, resp.StatusCode)
 	}
+	return CheckResult{}, fmt.Errorf("%w: %s answered HTTP %d; try again later", ErrCheckFailed, provider, resp.StatusCode)
 }
