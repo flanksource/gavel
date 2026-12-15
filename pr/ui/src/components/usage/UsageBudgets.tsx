@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
-import { UiListDashes } from '@flanksource/clicky-ui/icons';
+import { UiAdd, UiListDashes } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, queryKeys } from '../../query';
 import { OrgBudgets, useBudgets } from '../OrgBudgets';
 import { SettingsDisclosure } from '../settings/SettingsDisclosure';
@@ -42,7 +42,7 @@ export function UsageBudgets({ api = '/api' }: { api?: string }) {
 
   return (
     <div className="text-sm">
-      <SettingsHeader title="Usage and budgets" action={budgets.data?.canEdit && <Button type="button" onClick={() => setEditing(null)}>Add budget</Button>}>
+      <SettingsHeader title="Usage and budgets" action={budgets.data?.canEdit && <Button type="button" variant="outline" onClick={() => setEditing(null)}><UiAdd aria-hidden className="size-4" />Add budget</Button>}>
         Track resource usage and set limits for runs and model calls.
       </SettingsHeader>
       {budgets.data && usage.data && (

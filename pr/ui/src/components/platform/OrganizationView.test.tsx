@@ -74,7 +74,7 @@ it('shows the organization\'s summary and only its rows in each panel', async ()
   expect(await screen.findByText('2 runs'), 'Beta\'s 9 runs are left out').toBeTruthy();
   expect(await screen.findByText('2 CPU · 4 GiB per environment, the default')).toBeTruthy();
   expect(await screen.findByText('1.50'), 'its measured memory').toBeTruthy();
-  expect(await screen.findByRole('heading', { name: 'CPU this month' }), 'its usage against its budgets, as its members see it').toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'CPU usage' }), 'its usage against its budgets, as its members see it').toBeTruthy();
   expect(await screen.findByText('Budget: 40 core-hours')).toBeTruthy();
   expect(await screen.findByRole('article', { name: 'Team key' }), 'its model keys, read-only').toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Remove Team key' })).toBeNull();

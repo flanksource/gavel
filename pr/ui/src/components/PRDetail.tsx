@@ -37,11 +37,13 @@ import {
   UiGraph,
   UiJson,
   UiLinkExternal,
+  UiListChecks,
   UiMarkdown,
   UiPass,
   UiRefresh,
   UiServerProcess,
   UiWarningTriangle,
+  UiWorkflow,
 } from '@flanksource/clicky-ui/icons';
 import type { IconProps } from '@flanksource/clicky-ui/icons';
 import { Spinner } from '../icons/Spinner';
@@ -294,6 +296,7 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
             <Section
               key={`workflows:${pr.url}`}
               title="Workflows"
+              icon={<UiWorkflow aria-hidden className="size-4 text-muted-foreground" />}
               summary={inbox && (failed ? `${failed} failed` : `${workflows.length} ${workflows.length === 1 ? 'run' : 'runs'}`)}
               actions={{
                 json: () => detail.runs,
@@ -890,6 +893,7 @@ function GavelResultsSection({ shards, pr, inbox }: { shards: GavelResultsSummar
   return (
     <Section
       title="Gavel Results"
+      icon={<UiListChecks aria-hidden className="size-4 text-muted-foreground" />}
       expanded={agg.testsFailed > 0 || agg.lintViolations > 0 || errored.length > 0}
       summary={inbox && <>
         <ShardSummaryBadges g={agg} labels />
@@ -1395,13 +1399,14 @@ interface SectionActions {
   json?: () => unknown;
 }
 
-function Section({ title, children, actions, summary, expanded }: { title: string; children: ReactNode; actions?: SectionActions; summary?: ReactNode; expanded?: boolean }) {
+function Section({ title, icon, children, actions, summary, expanded }: { title: string; icon?: ReactNode; children: ReactNode; actions?: SectionActions; summary?: ReactNode; expanded?: boolean }) {
   if (summary) return (
     <details open={expanded} className="group/check relative border-t border-border text-sm">
       <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 py-3 hover:text-primary group-open/check:pr-24 [&::-webkit-details-marker]:hidden">
+        {icon}
+        <span className="mr-auto font-semibold">{title}</span>
+        <span className="text-[13px] text-muted-foreground group-open/check:hidden">{summary}</span>
         <UiChevronRight className="size-4 shrink-0 text-muted-foreground group-open/check:rotate-90" />
-        <span className="font-semibold">{title}</span>
-        <span className="ml-auto text-[13px] text-muted-foreground group-open/check:hidden">{summary}</span>
       </summary>
       {actions && <div className="absolute right-0 top-2"><SectionActionsBar actions={actions} title={title} menu /></div>}
       <div className="check-content mb-4 rounded-xl bg-muted/50 px-4 py-1.5">

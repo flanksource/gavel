@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Modal, Select } from '@flanksource/clicky-ui/components';
 import { fetchJSON, mutationJSON, queryKeys } from '../../query';
 import type { UsageResponse } from '../UsagePanel';
+import { standing, useBudgetColors } from './BudgetBadge';
 import { budgetName, budgetWindows, errorText, formatAmount, resourceNames, unit, type BudgetStatus, type Kind } from './format';
 import { chartPoints, previousWindow, type Resource, type UsageSeriesResponse } from './series';
 
@@ -42,15 +43,11 @@ function consequence(resource: Resource, kind: Kind): string {
   return 'At the limit, active runs stop and new runs are blocked until capacity resets.';
 }
 
-// verdict says where the organization's use stands against amount, and what saving does if past it.
-function verdict(resource: Resource, kind: Kind, used: number, amount: number): { text: string; color: string } {
-  if (used >= amount) {
-    if (resource === 'storage') return { text: 'Already over: saving it refuses new sticky sandboxes now.', color: '#b91c1c' };
-    if (kind === 'concurrent') return { text: 'Already over: new runs wait for room until running ones finish.', color: '#b91c1c' };
-    return { text: 'Already used up: saving it refuses new runs and stops running ones now.', color: '#b91c1c' };
-  }
-  if (used >= amount * 0.8) return { text: 'Near it already.', color: '#b45309' };
-  return { text: 'Within it so far.', color: '#15803d' };
+function verdict(resource: Resource, kind: Kind, state: 'warning' | 'limit') {
+  if (state === 'warning') return 'Near it already.';
+  if (resource === 'storage') return 'Already over: saving it refuses new sticky sandboxes now.';
+  if (kind === 'concurrent') return 'Already over: new runs wait for room until running ones finish.';
+  return 'Already used up: saving it refuses new runs and stops running ones now.';
 }
 
 interface Props {
@@ -184,6 +181,7 @@ function Preview({ resource, kind, amount, window, pattern }: { resource: Resour
     enabled: kind === 'concurrent',
   });
 
+  const colors = useBudgetColors();
   let used: number | undefined;
   let what = '';
   if (kind === 'cumulative' && series.data) {
@@ -198,16 +196,16 @@ function Preview({ resource, kind, amount, window, pattern }: { resource: Resour
   if (used === undefined || !(amount > 0)) {
     return error ? <p role="alert" className="text-destructive">{errorText(error)}</p> : null;
   }
-  const state = verdict(resource, kind, used, amount);
+  const state = standing(used, amount);
   return (
     <section aria-label="Usage preview" className="flex flex-col gap-1.5 text-[13px] tabular-nums">
       <span className="text-sm font-medium">Usage preview</span>
       <div aria-hidden className="h-1.5 overflow-hidden rounded bg-muted">
-        <div className="h-full" style={{ width: `${Math.min(100, (used / amount) * 100)}%`, background: state.color }} />
+        <div className="h-full bg-muted-foreground/50" style={{ width: `${Math.min(100, (used / amount) * 100)}%` }} />
       </div>
       <span>{share(resource, kind, used, amount, what)}</span>
       {before && lastWindow.data && <span>{share(resource, kind, chartPoints(lastWindow.data.series, resource).at(-1)?.value ?? 0, amount, `used ${before.period}`)}</span>}
-      <span style={{ color: state.color }}>{state.text}</span>
+      {state !== 'normal' && <span style={{ color: colors[state] }}>{verdict(resource, kind, state)}</span>}
     </section>
   );
 }

@@ -2,6 +2,7 @@
 // one run's results. A run still streaming is re-read every few seconds, so a member can watch it.
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
+import { UiWorkflow } from '@flanksource/clicky-ui/icons';
 import { fetchJSON } from '../query';
 import type { Project } from '../types';
 import { LogViewer } from './LogViewer';
@@ -51,7 +52,7 @@ export function CIRunsList({ project, onSelect }: { project: Project; onSelect: 
   const now = Date.now();
   return (
     <section className="flex flex-col gap-3">
-      <h3 className="font-medium">CI runs</h3>
+      <h3 className="flex items-center gap-2 font-medium"><UiWorkflow aria-hidden className="size-4 text-muted-foreground" />CI runs</h3>
       {runs.error && <p className="text-muted-foreground">{runs.error.message}</p>}
       {runs.data && runs.data.length === 0 && (
         <p className="text-muted-foreground">No CI runs yet. Set the gavel action's gavel-server input to this dashboard's URL.</p>

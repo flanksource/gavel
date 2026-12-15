@@ -11,7 +11,8 @@ import { useBudgets } from '../OrgBudgets';
 import type { UsageResponse } from '../UsagePanel';
 import { BudgetDialog } from './BudgetDialog';
 import { errorText, figure } from './format';
-import { mainBudget, standing } from './ResourceCards';
+import { BudgetBadge, standing, useBudgetColors } from './BudgetBadge';
+import { mainBudget } from './ResourceCards';
 import { UsageChartSection } from './UsageChartSection';
 
 const gib = 2 ** 30;
@@ -25,7 +26,8 @@ export function StickyStorage() {
   });
   const budget = budgets.data ? mainBudget(budgets.data.budgets, 'storage') : undefined;
   const held = usage.data ? usage.data.usage.storageBytes / gib : undefined;
-  const state = budget && standing(budget);
+  const colors = useBudgetColors();
+  const state = budget && standing(budget.used, budget.amount);
   const share = budget && held !== undefined ? Math.min(100, Math.round((held / budget.amount) * 100)) : undefined;
   const error = budgets.error ?? usage.error;
 
@@ -39,7 +41,7 @@ export function StickyStorage() {
             <div className="flex flex-wrap items-baseline gap-1 text-muted-foreground">
               <span className="tabular-nums">{`${figure(held)} GiB`}</span>
               <span>{budget ? `of ${figure(budget.amount)} GiB used` : 'used'}</span>
-              {state && <span className="text-[13px] font-medium" style={{ color: state.color }}>{state.label}</span>}
+              {state && state !== 'normal' && <BudgetBadge state={state} color={colors[state]} />}
             </div>
           )}
         </div>
@@ -51,7 +53,7 @@ export function StickyStorage() {
       </div>
       {share !== undefined && state && (
         <div role="progressbar" aria-label="Storage held of its budget" aria-valuemin={0} aria-valuemax={100} aria-valuenow={share} className="h-2 overflow-hidden rounded bg-muted">
-          <div className="h-full" style={{ width: `${share}%`, background: state.color }} />
+          <div className="h-full bg-muted-foreground/50" style={{ width: `${share}%` }} />
         </div>
       )}
       {budgets.data && held !== undefined && (

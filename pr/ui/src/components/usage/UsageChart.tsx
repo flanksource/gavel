@@ -1,5 +1,4 @@
-// The usage chart: a resource's use so far over a window, or the storage held, with its budget as
-// a line across it and the pace to the window's end dashed; the same figures as a table.
+// Usage so far or storage held, with a dashed projection to the window's end.
 import { Suspense, use } from 'react';
 import { UiTable } from '@flanksource/clicky-ui/icons';
 import { loadRecharts } from '../platform/recharts';
@@ -22,8 +21,8 @@ function utcDateTime(at: number): string {
 }
 
 // lastMeasured is the latest point with a value, skipping trailing gaps.
-function lastMeasured(points: ChartPoint[]): ChartPoint | undefined {
-  return [...points].reverse().find(p => p.value !== null);
+function lastMeasured(points: ChartPoint[]) {
+  return [...points].reverse().find((p): p is ChartPoint & { value: number } => p.value !== null);
 }
 
 export interface UsageChartProps {
@@ -31,36 +30,36 @@ export interface UsageChartProps {
   resource: Resource;
   kind: Kind;
   points: ChartPoint[];
-  // budget is the amount to draw a line at; absent when no budget counts the window drawn.
+  // Absent when no budget counts the window drawn.
   budget?: number;
   // pace is what the use comes to at the window's end at its rate so far; absent for a rolling window.
   pace?: { at: number; value: number };
 }
 
-const colors = { used: 'var(--color-primary, #2563eb)', budget: '#b91c1c' };
+const used = 'color-mix(in srgb, var(--primary) 60%, var(--muted-foreground))';
 
-function Chart({ resource, kind, points, budget, pace }: UsageChartProps) {
-  const { Area, ComposedChart, CartesianGrid, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } = use(loadRecharts());
+function Chart({ resource, kind, points, pace }: UsageChartProps) {
+  const { Area, ComposedChart, CartesianGrid, Line, ReferenceDot, ResponsiveContainer, Tooltip, XAxis, YAxis } = use(loadRecharts());
   const last = lastMeasured(points);
   // The pace line runs from the latest point to the window's end, on the same time axis.
   const paceData = pace && last ? [{ at: last.at, pace: last.value }, { at: pace.at, pace: pace.value }] : [];
   const data = [...points.map(p => ({ at: p.at, value: p.value })), ...paceData.map(p => ({ at: p.at, pace: p.pace }))]
     .sort((a, b) => a.at - b.at);
-  const top = Math.max(budget ?? 0, pace?.value ?? 0, ...points.map(p => p.value ?? 0)) * 1.1 || 1;
+  const top = Math.max(pace?.value ?? 0, ...points.map(p => p.value ?? 0)) * 1.1 || 1;
   return (
     <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 640, height: 240 }}>
-      <ComposedChart data={data} margin={{ top: 8, right: 16, bottom: 0, left: 0 }}>
-        <CartesianGrid vertical={false} stroke="currentColor" strokeOpacity={0.15} />
+      <ComposedChart data={data} margin={{ top: 16, right: 0, bottom: 0, left: 0 }}>
+        <CartesianGrid vertical={false} stroke="currentColor" strokeOpacity={0.11} />
         <XAxis dataKey="at" type="number" scale="time" domain={['dataMin', 'dataMax']} tickFormatter={at => utcDate(Number(at)).slice(0, 5)}
-          tick={{ fill: 'currentColor', fontSize: 13 }} tickLine={false} axisLine={false} />
-        <YAxis domain={[0, top]} width={56} allowDecimals={resource !== 'tokens'}
+          tick={{ fill: 'currentColor', fontSize: 12 }} tickLine={false} axisLine={false} interval="preserveStartEnd" />
+        <YAxis domain={[0, top]} mirror tickSize={0} tickMargin={0} allowDecimals={resource !== 'tokens'}
           tickFormatter={v => resource === 'usd' && top < 1 ? `$${figure(Number(v))}` : formatAmount(resource, kind, Number(v)).split(' ')[0]}
-          tick={{ fill: 'currentColor', fontSize: 13 }} tickLine={false} axisLine={false} />
+          tick={{ fill: 'currentColor', fontSize: 11, dy: -8, stroke: 'var(--background)', strokeWidth: 3, paintOrder: 'stroke' }} tickLine={false} axisLine={false} />
         <Tooltip labelFormatter={at => utcDateTime(Number(at))} formatter={v => formatAmount(resource, kind, Number(v))} />
-        <Area dataKey="value" type="linear" stroke={colors.used} strokeWidth={2.5} fill={colors.used} fillOpacity={0.08}
+        <Area dataKey="value" name={resource === 'storage' ? 'Held' : 'Used'} type="linear" stroke={used} strokeWidth={2.3} fill={used} fillOpacity={0.065}
           connectNulls={false} isAnimationActive={false} />
-        {pace && <Line dataKey="pace" type="linear" stroke={colors.used} strokeWidth={2} strokeDasharray="6 5" dot={false} connectNulls isAnimationActive={false} />}
-        {budget !== undefined && <ReferenceLine y={budget} stroke={colors.budget} strokeWidth={2} />}
+        {pace && <Line dataKey="pace" name="Projected" type="linear" stroke={used} strokeOpacity={0.65} strokeWidth={1.8} strokeDasharray="5 5" dot={false} connectNulls isAnimationActive={false} />}
+        {pace && last && <ReferenceDot x={last.at} y={last.value} r={4.3} stroke="var(--background)" strokeWidth={1.7} fill={used} />}
       </ComposedChart>
     </ResponsiveContainer>
   );
@@ -78,10 +77,10 @@ export function UsageChart(props: UsageChartProps) {
           <Chart {...props} />
         </Suspense>
       </div>
-      <ul aria-label="Legend" className="flex flex-wrap gap-x-5 gap-y-1 text-[13px]">
-        <li className="flex items-center gap-1.5"><span aria-hidden className="inline-block h-[3px] w-4" style={{ background: colors.used }} />{`${held ? 'Held' : 'Used'}: ${amount(last)}`}</li>
-        {pace && <li className="flex items-center gap-1.5"><span aria-hidden className="inline-block w-4 border-t-2 border-dashed" style={{ borderColor: colors.used }} />{`On pace for ${amount(pace.value)} by ${utcDate(pace.at)}`}</li>}
-        {budget !== undefined && <li className="flex items-center gap-1.5"><span aria-hidden className="inline-block h-0.5 w-4" style={{ background: colors.budget }} />{`Budget: ${amount(budget)}`}</li>}
+      <ul aria-label="Legend" className="sr-only">
+        <li>{`${held ? 'Held' : 'Used'}: ${amount(last)}`}</li>
+        {pace && <li>{`On pace for ${amount(pace.value)} by ${utcDate(pace.at)}`}</li>}
+        {budget !== undefined && <li>{`Budget: ${amount(budget)}`}</li>}
       </ul>
       <SettingsDisclosure icon={<UiTable />} title="Show as a table">
         <div className="max-h-72 overflow-auto">

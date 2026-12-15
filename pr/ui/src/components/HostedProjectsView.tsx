@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Select } from '@flanksource/clicky-ui/components';
-import { UiFolder } from '@flanksource/clicky-ui/icons';
+import { UiFolder, UiHistory } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
 import type { Project } from '../types';
 import { RunRow, useSandboxRuns } from './RunsView';
@@ -147,7 +147,7 @@ function ProjectActions({ project, onSelectRun, onSelectCIRun }: {
       {branches.error && <p role="alert" className="text-red-600">{branches.error.message}</p>}
       {start.error && <p role="alert" className="text-red-600">{start.error.message}</p>}
       <section className="flex flex-col gap-3">
-        <h3 className="font-medium">Recent runs</h3>
+        <h3 className="flex items-center gap-2 font-medium"><UiHistory aria-hidden className="size-4 text-muted-foreground" />Recent runs</h3>
         {runs.error && <p className="text-muted-foreground">{runs.error.message}</p>}
         {runs.data && recent.length === 0 && <p className="text-muted-foreground">No test or lint runs yet.</p>}
         <ul aria-label="Recent runs" className="divide-y divide-border border-t border-border empty:hidden">

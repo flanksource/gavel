@@ -2,7 +2,7 @@
 // compute minutes, storage and sticky sandboxes, against what it uses; nothing without billing.
 import { figure, errorText } from '../usage/format';
 import { formatDate } from '../platform/dates';
-import { standing } from '../usage/ResourceCards';
+import { standing, standingLabels, useBudgetColors } from '../usage/BudgetBadge';
 import { pastDueNotice, planOf, useBilling, type PlanBudget } from './billing';
 
 const names: Record<PlanBudget['resource'], string> = { minutes: 'Compute minutes', storage: 'Storage', stickySandboxes: 'Sticky sandboxes' };
@@ -15,8 +15,10 @@ function over(budget: PlanBudget): string {
 
 function PlanCard({ budget }: { budget: PlanBudget }) {
   const name = names[budget.resource];
+  const colors = useBudgetColors();
   // A plan may include none of something, which nothing can use.
-  const state = budget.amount > 0 ? standing(budget) : { label: 'Not included', color: 'var(--muted-foreground, #4b5563)' };
+  const level = budget.amount > 0 ? standing(budget.used, budget.amount) : undefined;
+  const state = level ? { label: standingLabels[level], color: colors[level] } : { label: 'Not included', color: 'var(--muted-foreground, #4b5563)' };
   const share = budget.amount > 0 ? Math.min(100, (budget.used / budget.amount) * 100) : 0;
   return (
     <div role="group" aria-label={name} className="flex flex-col gap-1 rounded-lg border border-border p-2.5">

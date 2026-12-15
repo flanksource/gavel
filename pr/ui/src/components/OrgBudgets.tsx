@@ -2,12 +2,12 @@
 // now, when it resets and how near its limit it is, which every member sees and only an admin edits or removes.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
-import { UiChartBar, UiEdit, UiQuestion, UiTrash } from '@flanksource/clicky-ui/icons';
+import { UiChartBar, UiEdit, UiQuestion, UiScale, UiTrash } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
 import { SettingsDisclosure } from './settings/SettingsDisclosure';
 import { budgetURL } from './usage/BudgetDialog';
 import { amounts, budgetName, errorText, sameBudget, type BudgetStatus } from './usage/format';
-import { standing } from './usage/ResourceCards';
+import { BudgetBadge, standing, useBudgetColors } from './usage/BudgetBadge';
 import { windowEnd } from './usage/series';
 import { utcDate } from './usage/UsageChart';
 
@@ -55,6 +55,7 @@ interface Props {
 }
 
 export function OrgBudgets({ api = '/api', charted, onChart, onEdit }: Props) {
+  const colors = useBudgetColors();
   const queryClient = useQueryClient();
   const budgets = useBudgets(api);
   const remove = useMutation({
@@ -68,7 +69,7 @@ export function OrgBudgets({ api = '/api', charted, onChart, onEdit }: Props) {
 
   return (
     <section className="border-t border-border pt-4 text-sm">
-      <h3 className="mb-1 font-medium">Budgets</h3>
+      <h3 className="mb-1 flex items-center gap-3 font-medium"><UiScale aria-hidden className="size-4 text-muted-foreground" />Budgets</h3>
       {data && data.budgets.length === 0 && <p className="text-[13px] text-muted-foreground">No budgets: this organization's runs and model calls are not capped.</p>}
       {data && data.budgets.length > 0 && (
         <div className="overflow-x-auto">
@@ -85,20 +86,19 @@ export function OrgBudgets({ api = '/api', charted, onChart, onEdit }: Props) {
             </thead>
             <tbody>
               {data.budgets.map(budget => {
-                const state = standing(budget);
+                const state = standing(budget.used, budget.amount);
                 return (
                   <tr key={`${budget.resource}/${budget.kind}/${budget.model ?? ''}`} className="border-t border-border">
                     <td className="py-3 [overflow-wrap:anywhere]"><div className="font-medium">{budgetName(budget)}</div><div className="text-[13px] text-muted-foreground">{scope(budget)}</div></td>
                     <td className="px-2">{amounts(budget)}</td>
                     <td className="px-2">
                       <div aria-hidden className="h-1.5 overflow-hidden rounded bg-muted">
-                        <div className="h-1.5" style={{ width: `${Math.min(100, (budget.used / budget.amount) * 100)}%`, background: state.color }} />
+                        <div className="h-1.5 bg-muted-foreground/50" style={{ width: `${Math.min(100, (budget.used / budget.amount) * 100)}%` }} />
                       </div>
                     </td>
                     <td className="px-2 text-[13px] text-muted-foreground">{resets(budget)}</td>
                     <td className="whitespace-nowrap px-2">
-                      {/* The status color at an eighth of its strength tints the pill in either theme. */}
-                      <span className="rounded-full px-2 py-0.5 text-[13px] font-medium" style={{ color: state.color, background: `${state.color}20` }}>{state.label}</span>
+                      <BudgetBadge state={state} color={colors[state]} />
                     </td>
                     <td className="whitespace-nowrap text-right">
                       {onChart && budget.model && (

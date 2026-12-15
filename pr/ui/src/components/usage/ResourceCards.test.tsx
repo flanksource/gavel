@@ -35,17 +35,17 @@ it("follows a resource's budget over a window before one at once, and never a mo
 
 it("shows each resource's use against its budget, or this month's use when it has none", () => {
   render(<ResourceCards budgets={budgets} usage={usage} selected="cpu" onPick={() => {}} />);
-  const card = (name: string) => within(screen.getByRole('button', { name: new RegExp(`^${name}`) })).getAllByText(/./).map(e => e.textContent);
-  expect(card('CPU')).toEqual(['CPU', '12.3 core-hours', 'of 40 core-hours this month', 'Within budget']);
-  expect(card('Memory')).toEqual(['Memory', '18 GiB-hours', 'this month', 'No budget']);
-  expect(card('Storage')).toEqual(['Storage', '3.5 GiB', 'of 10 GiB at once', 'Within budget']);
-  expect(card('Tokens')).toEqual(['Tokens', '2,000 tokens', 'this month', 'No budget']);
-  expect(card('Model cost')).toEqual(['Model cost', '$45.00', 'of $50.00 in the last 30 days', 'Near its limit']);
+  const card = (name: string) => screen.getByRole('button', { name }).textContent;
+  expect(card('CPU this month: 12.3 of 40 core-hours, 69% left')).toContain('12.3 / 40 core-h');
+  expect(card('Memory: 18 GiB-hours, This month, no budget')).toContain('18 GiB·h');
+  expect(card('Storage at once: 3.5 of 10 GiB, 65% left')).toContain('3.5 / 10 GiB');
+  expect(card('Tokens: 2,000 tokens, This month, no budget')).toContain('2,000');
+  expect(card('Model cost in the last 30 days: $45.00 of $50.00, 10% left')).toContain('$45 / $50');
 });
 
 it('says a used-up budget is used up', () => {
   render(<ResourceCards budgets={[{ resource: 'memory', kind: 'cumulative', amount: 10, window: 'now/M', used: 12 }]} usage={usage} selected="cpu" onPick={() => {}} />);
-  expect(within(screen.getByRole('button', { name: /^Memory/ })).getByText('Used up')).toBeTruthy();
+  expect(within(screen.getByRole('button', { name: /^Memory/ })).getByText('Limit reached')).toBeTruthy();
 });
 
 it('picks the resource the chart draws', () => {

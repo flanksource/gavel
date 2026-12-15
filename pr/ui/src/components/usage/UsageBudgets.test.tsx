@@ -105,11 +105,11 @@ it('draws the resource whose card is picked, CPU first', async () => {
   stubServer();
   render(<UsageBudgets />, { wrapper: queryTestWrapper() });
 
-  expect(await screen.findByRole('heading', { name: 'CPU this month' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'CPU usage' })).toBeTruthy();
   expect(within(await screen.findByRole('list', { name: 'Legend' })).getByText('Budget: 40 core-hours')).toBeTruthy();
 
   fireEvent.click(await screen.findByRole('button', { name: /^Storage/ }));
-  expect(await screen.findByRole('heading', { name: 'Storage this month' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'Storage usage' })).toBeTruthy();
   expect(await screen.findByText('Held: 3 GiB')).toBeTruthy();
 });
 
@@ -127,23 +127,23 @@ it("shows a platform admin an organization's page from the platform's routes, wh
   const urls = stubServer(api);
   render(<UsageBudgets api={api} />, { wrapper: queryTestWrapper() });
 
-  expect(await screen.findByRole('heading', { name: 'CPU this month' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'CPU usage' })).toBeTruthy();
   expect(await screen.findByRole('table', { name: 'Budgets' })).toBeTruthy();
   expect(urls.filter(u => !u.startsWith('/api/me')).every(u => u.startsWith(api)), urls.join(', ')).toBe(true);
   expect(screen.queryByRole('button', { name: 'Add budget' })).toBeNull();
 });
 
-it("charts a per-model budget picked in the table: its models' use and its line, until a card is picked", async () => {
+it('charts a per-model budget picked in the table until a card is picked', async () => {
   const opus: BudgetStatus = { resource: 'tokens', kind: 'cumulative', amount: 1000, window: 'now/M', model: 'claude-opus-*', used: 250 };
   const urls = stubServer('/api', [...defaultBudgets, opus]);
   render(<UsageBudgets />, { wrapper: queryTestWrapper() });
-  expect(await screen.findByRole('heading', { name: 'CPU this month' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'CPU usage' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Chart the CPU this month budget' })).toBeNull();
 
   const chart = await screen.findByRole('button', { name: 'Chart the Tokens for claude-opus-* this month budget' });
   expect(chart.getAttribute('aria-pressed')).toBe('false');
   fireEvent.click(chart);
-  expect(await screen.findByRole('heading', { name: 'Tokens for claude-opus-* this month' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'Tokens for claude-opus-*' })).toBeTruthy();
   const series = new URL(urls.filter(u => u.startsWith('/api/usage/series')).at(-1)!, 'http://gavel.test');
   expect(series.searchParams.get('model')).toBe('claude-opus-*');
   expect(series.searchParams.get('window')).toBe('now/M');
@@ -151,6 +151,6 @@ it("charts a per-model budget picked in the table: its models' use and its line,
   expect(chart.getAttribute('aria-pressed')).toBe('true');
 
   fireEvent.click(screen.getByRole('button', { name: /^CPU/ }));
-  expect(await screen.findByRole('heading', { name: 'CPU this month' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'CPU usage' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Chart the Tokens for claude-opus-* this month budget' }).getAttribute('aria-pressed')).toBe('false');
 });

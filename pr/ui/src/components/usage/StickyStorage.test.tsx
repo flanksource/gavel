@@ -45,7 +45,7 @@ it('shows the disk the sticky sandboxes hold now against the storage budget, and
   expect(screen.getByText('of 4 GiB used')).toBeTruthy();
   expect(screen.getByText('Near its limit')).toBeTruthy();
   expect(screen.getByRole('progressbar', { name: 'Storage held of its budget' }).getAttribute('aria-valuenow')).toBe('88');
-  expect(await screen.findByRole('heading', { name: 'Storage this month' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'Storage usage' })).toBeTruthy();
   expect(within(await screen.findByRole('list', { name: 'Legend' })).getByText('Budget: 4 GiB')).toBeTruthy();
 });
 

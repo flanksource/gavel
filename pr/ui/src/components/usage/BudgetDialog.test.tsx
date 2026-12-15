@@ -140,7 +140,7 @@ it('previews the budget against what the organization uses in its window, or hol
 
   fireEvent.change(dialog().getByLabelText('Amount (core-hours)'), { target: { value: '40' } });
   expect(await dialog().findByText('30 core-hours used this month: 75% of this budget.')).toBeTruthy();
-  expect(dialog().getByText('Within it so far.')).toBeTruthy();
+  expect(dialog().queryByText('Within it so far.')).toBeNull();
   fireEvent.change(dialog().getByLabelText('Amount (core-hours)'), { target: { value: '25' } });
   expect(dialog().getByText('Already used up: saving it refuses new runs and stops running ones now.')).toBeTruthy();
 
