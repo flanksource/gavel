@@ -306,7 +306,8 @@ created from the runner image. The environment is deleted once the job exits or 
   /api/model-keys/check`, which lists models with it). The page shows each key's
   last four characters, who set it and when, and how many runs started with it this month and
   when the last did; platform admins see the same, read-only, on the organization's platform
-  page. An admin narrows what a key's runs may call (`PUT /api/model-keys/{id}/models`): the
+  page. An admin narrows what a key's runs may call, under its card's **Models**
+  (`PUT /api/model-keys/{id}/models`, the catalog's models and their efforts from `/api/models`): the
   models of its provider it enables, as captain's catalog knows them (an OpenRouter key's are
   `vendor/model`), each with the efforts it enables among those the model takes, and a default
   model and effort; a key enabling models names a default model, and one enabling none enables

@@ -1,4 +1,4 @@
-// Serves /api/models: the models a budget can name, captain's catalog and those the organization
+// Serves /api/models: the models a budget or an LLM token can name, captain's catalog and those the organization
 // called, and with ?pattern= which of them the pattern matches, as a budget for it would count.
 package ui
 
@@ -12,13 +12,15 @@ import (
 	"github.com/flanksource/gavel/platform"
 )
 
-// ModelChoice is a model a budget can name: one in captain's catalog, with its label, provider and
-// aliases, or one only the organization's calls name. Used says the organization called it.
+// ModelChoice is a model a budget or an LLM token can name: one in captain's catalog, with its
+// label, provider, aliases and the efforts it takes, or one only the organization's calls name.
+// Used says the organization called it.
 type ModelChoice struct {
 	ID       string   `json:"id"`
 	Label    string   `json:"label,omitempty"`
 	Provider string   `json:"provider,omitempty"`
 	Aliases  []string `json:"aliases,omitempty"`
+	Efforts  []string `json:"efforts,omitempty"`
 	Used     bool     `json:"used,omitempty"`
 }
 
@@ -40,8 +42,12 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	}
 	var response ModelsResponse
 	for _, model := range registry.KnownModels() {
+		var efforts []string
+		for _, effort := range model.SupportedEfforts {
+			efforts = append(efforts, string(effort))
+		}
 		response.Models = append(response.Models, ModelChoice{
-			ID: model.ID, Label: model.Label, Provider: string(model.Provider), Aliases: model.Aliases, Used: slices.Contains(used, model.ID),
+			ID: model.ID, Label: model.Label, Provider: string(model.Provider), Aliases: model.Aliases, Efforts: efforts, Used: slices.Contains(used, model.ID),
 		})
 	}
 	for _, model := range used {
