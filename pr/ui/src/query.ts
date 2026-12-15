@@ -9,6 +9,7 @@ export const queryKeys = {
   usage: (window: string, api = '/api') => ['usage', window, api] as const,
   usageSeries: (url: string, query: string) => ['usage', 'series', url, query] as const,
   budgets: (api = '/api') => ['budgets', api] as const,
+  billing: () => ['billing'] as const,
   models: (pattern = '') => ['models', pattern] as const,
   stickySandboxes: () => ['sticky-sandboxes'] as const,
   stickySandboxUtilization: () => ['sticky-sandboxes', 'utilization'] as const,

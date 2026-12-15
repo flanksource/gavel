@@ -1,8 +1,9 @@
-// The organization settings page: Clerk's organization profile (general and members) on the page
-// at /settings, with gavel's model keys, connections, usage and budgets, sandbox size and sticky
-// sandboxes sections.
+// The organization settings page: Clerk's organization profile (general, members and, when gavel
+// bills organizations, billing) on the page at /settings, with gavel's model keys, connections, plan,
+// usage and budgets, sandbox size and sticky sandboxes sections.
 import { OrganizationProfile } from '@clerk/react';
 import { UiBoxes, UiChartBar, UiKey, UiPlug, UiServer } from '@flanksource/clicky-ui/icons';
+import { PlanBudgets } from './billing/PlanBudgets';
 import { ModelKeysPage } from './ModelKeys';
 import { OrgSandboxSizePanel } from './OrgSandboxSize';
 import { OrgSandboxTemplatePanel } from './OrgSandboxTemplate';
@@ -37,6 +38,7 @@ export function OrganizationSettings() {
         </OrganizationProfile.Page>
         <OrganizationProfile.Page label="Usage and budgets" url="usage" labelIcon={<UiChartBar />}>
           <div className="flex flex-col gap-6">
+            <PlanBudgets />
             <UsageBudgets />
             <OwnMeasuredUsage />
           </div>
