@@ -693,8 +693,8 @@ table "sticky_sandboxes" {
     null = true
     type = bigint
   }
-  # creating, ready, failed (its environment can't be created; the next run tries again),
-  # deleting or deleted.
+  # creating, ready, suspended (no run used it for a while; the next run resumes it), failed (its
+  # environment can't be created; the next run tries again), deleting or deleted.
   column "status" {
     null = false
     type = text
@@ -755,7 +755,7 @@ table "sticky_sandboxes" {
     unique = true
     columns = [column.environment]
   }
-  check "sticky_sandboxes_status_valid" { expr = "status IN ('creating', 'ready', 'failed', 'deleting', 'deleted')" }
+  check "sticky_sandboxes_status_valid" { expr = "status IN ('creating', 'ready', 'suspended', 'failed', 'deleting', 'deleted')" }
 }
 
 # The spans a sticky sandbox's environment ran, each at its template's size: what usage and budgets

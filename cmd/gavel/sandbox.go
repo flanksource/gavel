@@ -116,6 +116,8 @@ func newSandboxDispatcher(ctx context.Context, opts DashboardOptions, db *gorm.D
 			// Substrate kills an actor still running 30 minutes after its worker is told to shut
 			// down; this leaves the rest of that to suspend the sandbox.
 			EvictionGrace: properties.Duration(15*time.Minute, "sandbox.sticky.eviction"),
+			// A suspended sandbox holds no CPU or memory; the next run that wants it resumes it.
+			IdleSuspend: properties.Duration(15*time.Minute, "sandbox.sticky.idleSuspend"),
 		}
 		// Each run's requests carry its organization's keys, which the credential provider in
 		// substrate's cluster fetches from this gavel by the run.

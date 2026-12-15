@@ -384,6 +384,15 @@ func TestBillingHoldsSubstrateRunsToThePlanCatalog(t *testing.T) {
 	assert.Contains(t, err.Error(), "--billing-plans: plan catalog "+plans+": the plan catalog has no plans")
 }
 
+func TestStickySandboxesNoRunUsesAreSuspendedAfterAQuarterHour(t *testing.T) {
+	opts := DashboardOptions{Sandbox: "substrate", SubstrateEnvAPI: "ate-env-api.ate-env.svc:7777", SubstrateControl: "api.ate-system.svc:443",
+		SubstrateAtespace: "ate-env", SubstrateTemplate: "gavel-runner", SubstrateGavelName: "beta"}
+	dispatcher, err := newSandboxDispatcher(t.Context(), opts, nil, nil, nil, &sandbox.Sources{DataDir: t.TempDir()}, http.NotFoundHandler())
+	require.NoError(t, err)
+	require.NotNil(t, dispatcher.Sticky)
+	assert.Equal(t, 15*time.Minute, dispatcher.Sticky.IdleSuspend, "sandbox.sticky.idleSuspend's default")
+}
+
 func TestContainerAndKubernetesSandboxesWarnTheyUseServesKeys(t *testing.T) {
 	for _, test := range []struct {
 		opts DashboardOptions
