@@ -333,7 +333,7 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		}
 	}
 	if dispatcher != nil {
-		platformAPI.RunLifetime = dispatcher.RunLifetime()
+		platformAPI.RunLifetime, platformAPI.Plans = dispatcher.RunLifetime(), dispatcher.Plans
 	}
 	if dispatcher != nil && dispatcher.Templates != nil {
 		platformAPI.Sizes = dispatcher.Templates
