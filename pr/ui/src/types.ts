@@ -1,4 +1,4 @@
-import type { TodoCounts } from './types/todos';
+import type { PRLinkedTodo, TodoCounts } from './types/todos';
 export * from './types/todos';
 export * from './types/sessions';
 export * from './types/agentSessions';
@@ -31,6 +31,8 @@ export interface CheckSummary {
 }
 
 export interface PRItem {
+  linkedTodos?: PRLinkedTodo[];
+  linkedTodosError?: string;
   number: number;
   title: string;
   author: string;

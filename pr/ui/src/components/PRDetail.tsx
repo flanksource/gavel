@@ -269,7 +269,7 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
         <>
           <PRAttention pr={pr} failed={checks.failed} onRerun={onActionDone} />
           {narrow && body && <PRBodySection key={`description-${pr.url}`} body={body} narrow />}
-          <PRLinkedTodos prUrl={pr.url} />
+          <PRLinkedTodos prUrl={pr.url} linkedTodos={pr.linkedTodos} />
 
           {detail?.runsError && (
             <div role="alert" className="mt-3 p-2 bg-red-50 border border-red-100 rounded text-xs text-red-700 whitespace-pre-wrap">

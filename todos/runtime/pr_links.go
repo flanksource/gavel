@@ -74,19 +74,23 @@ func (p *Provider) TodosForPR(ctx context.Context, url string) ([]todos.PRLinked
 	}
 	out := make([]todos.PRLinkedTODO, 0, len(linked))
 	for _, entry := range linked {
-		id := entry.Issue.ID.String()
-		out = append(out, todos.PRLinkedTODO{
-			ID:        id,
-			ShortID:   id[:8],
-			Title:     entry.Issue.Title,
-			Status:    todoStatus(entry.Issue.Status, entry.Issue.ExecutionState),
-			Priority:  todoPriority(entry.Issue.Priority),
-			Relation:  entry.Relation,
-			Source:    entry.Source,
-			SessionID: strings.TrimSpace(entry.Issue.Overview.ProviderSessionID),
-		})
+		out = append(out, LinkedTODO(entry))
 	}
 	return out, nil
+}
+
+func LinkedTODO(entry native.PRLinkedIssue) todos.PRLinkedTODO {
+	id := entry.Issue.ID.String()
+	return todos.PRLinkedTODO{
+		ID:        id,
+		ShortID:   id[:8],
+		Title:     entry.Issue.Title,
+		Status:    todoStatus(entry.Issue.Status, entry.Issue.ExecutionState),
+		Priority:  todoPriority(entry.Issue.Priority),
+		Relation:  entry.Relation,
+		Source:    entry.Source,
+		SessionID: strings.TrimSpace(entry.Issue.Overview.ProviderSessionID),
+	}
 }
 
 func prLinkFromNative(link native.PRLink) todos.PRLink {

@@ -7,15 +7,17 @@ import (
 
 	"github.com/flanksource/gavel/comments"
 	"github.com/flanksource/gavel/github"
+	"github.com/flanksource/gavel/todos"
 )
 
 // PRRow is one pull request of the cached "prs" listing.
 type PRRow struct {
 	Org uuid.UUID `json:"orgId"`
 	github.PRListItem
-	ActiveRuns   []int64 `json:"activeRuns,omitempty"`
-	Refresh      bool    `json:"refresh,omitempty"`
-	RefreshError string  `json:"refreshError,omitempty"`
+	LinkedTodos  []todos.PRLinkedTODO `json:"linkedTodos"`
+	ActiveRuns   []int64              `json:"activeRuns,omitempty"`
+	Refresh      bool                 `json:"refresh,omitempty"`
+	RefreshError string               `json:"refreshError,omitempty"`
 }
 
 // ProjectRow is one project of the cached "projects" listing.

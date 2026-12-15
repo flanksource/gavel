@@ -45,6 +45,8 @@ type workspaceSnapshot struct {
 	Error      string                       `json:"error,omitempty"`
 }
 type workspaceData struct {
+	prMu               sync.Mutex
+	prTodos            atomic.Pointer[prTodoIndex]
 	generation         atomic.Uint64
 	mu                 sync.RWMutex
 	reloadMu           sync.Mutex
