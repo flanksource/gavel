@@ -14,6 +14,7 @@ import (
 	"github.com/flanksource/captain/pkg/substrate/substratetest"
 	"github.com/flanksource/gavel/api"
 	"github.com/flanksource/gavel/api/clerktest"
+	"github.com/flanksource/gavel/billing"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/github/githubtest"
 	"github.com/flanksource/gavel/missioncontrol"
@@ -167,6 +168,36 @@ func TestPlatformTenantsWithoutClerk(t *testing.T) {
 	require.Equal(t, http.StatusOK, platformGet(t, servePlatform(t, p, org, true)+"/api/platform/tenants", &got))
 	assert.Contains(t, got.ClerkError, "check the Clerk secret key")
 	assert.Equal(t, 2, clerkOrganizationLists(clerk), "a failed list isn't kept: the next load asks Clerk again")
+}
+
+func TestPlatformTenantsNameThePlanEachOrganizationIsOn(t *testing.T) {
+	db, _, free := openOrgDB(t)
+	hobby, enterprise := uuid.New(), uuid.New()
+	require.NoError(t, db.Exec(`INSERT INTO orgs (id, issuer, clerk_org_id, slug, name) VALUES (?, 'https://clerk.example', 'org_hobby', 'hobby', 'Hobbyists'), (?, 'https://clerk.example', 'org_big', 'big', 'Big')`,
+		hobby, enterprise).Error)
+	require.NoError(t, db.Exec(`INSERT INTO org_billing (org_id, plan, status, period_start) VALUES (?, 'hobby', 'past_due', now()), (?, 'enterprise', 'active', now())`, hobby, enterprise).Error)
+	catalog := billing.Catalog{Default: "free", Plans: []billing.Plan{{Slug: "free", Name: "Free", Minutes: 15, Once: true}, {Slug: "hobby", Name: "Hobby", Minutes: 200}}}
+	p := &PlatformAPI{Store: platform.Store{DB: db, Issuer: "https://clerk.example"}, Plans: &catalog}
+
+	var got PlatformTenants
+	require.Equal(t, http.StatusOK, platformGet(t, servePlatform(t, p, free, true)+"/api/platform/tenants", &got))
+	plans := map[uuid.UUID][2]string{}
+	for _, row := range got.Tenants {
+		plans[row.ID] = [2]string{row.Plan, row.PlanStatus}
+	}
+	assert.Equal(t, map[uuid.UUID][2]string{
+		free:       {"Free", ""},
+		hobby:      {"Hobby", "past_due"},
+		enterprise: {"enterprise", "active"},
+	}, plans, "an organization with no subscription is on the default plan; one the catalog lacks keeps Clerk's slug")
+
+	p.Plans = nil
+	var unbilled PlatformTenants
+	require.Equal(t, http.StatusOK, platformGet(t, servePlatform(t, p, free, true)+"/api/platform/tenants", &unbilled))
+	require.Len(t, unbilled.Tenants, 3)
+	for _, row := range unbilled.Tenants {
+		assert.Empty(t, row.Plan, "serve without --billing names no plan")
+	}
 }
 
 func TestPlatformSandboxRuns(t *testing.T) {

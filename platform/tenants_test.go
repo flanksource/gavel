@@ -110,3 +110,18 @@ func TestTenantsCountTheStorageTheirStickySandboxesHoldNow(t *testing.T) {
 	assert.Equal(t, 4*gib, tenants[0].StorageBytes, "measured and not deleted")
 	assert.Equal(t, int64(0), tenants[1].StorageBytes)
 }
+
+func TestTenantsCarryThePlanTheySubscribeTo(t *testing.T) {
+	db := openDB(t)
+	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
+	addOrg(t, db, issuer, "org_beta", "beta", "Beta")
+	require.NoError(t, db.Exec(`INSERT INTO org_billing (org_id, plan, status, period_start) VALUES (?, 'hobby', 'past_due', now())`, alpha).Error)
+
+	tenants, err := platform.Store{DB: db, Issuer: issuer}.Tenants(t.Context(), time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	require.Len(t, tenants, 2)
+	assert.Equal(t, "hobby", tenants[0].PlanSlug)
+	assert.Equal(t, "past_due", tenants[0].PlanStatus)
+	assert.Empty(t, tenants[1].PlanSlug, "an organization with no subscription")
+	assert.Empty(t, tenants[1].PlanStatus)
+}
