@@ -50,7 +50,7 @@ describe('todo query keys', () => {
     ['stats session', todoQueryKeys.sessionStats('/repo', 'session-1'), todoQueryKeys.sessionStats('/repo', 'session-2')],
     ['detail workspace', todoQueryKeys.sessionDetail('/repo-a', 'todo-1'), todoQueryKeys.sessionDetail('/repo-b', 'todo-1')],
     ['detail todo', todoQueryKeys.sessionDetail('/repo', 'todo-1'), todoQueryKeys.sessionDetail('/repo', 'todo-2')],
-    ['captain session', todoQueryKeys.captainSession('/api/captain/sessions/a'), todoQueryKeys.captainSession('/api/captain/sessions/b')],
+    ['captain session', todoQueryKeys.captainSession('/api/v1/sessions/a'), todoQueryKeys.captainSession('/api/v1/sessions/b')],
     ['todo item', todoQueryKeys.item('/repo', 'todo-1'), todoQueryKeys.item('/repo', 'todo-2')],
     ['global todo item', todoQueryKeys.globalItem('todo-1'), todoQueryKeys.globalItem('todo-2')],
     ['plan todo', todoQueryKeys.plan('/repo', 'todo-1'), todoQueryKeys.plan('/repo', 'todo-2')],

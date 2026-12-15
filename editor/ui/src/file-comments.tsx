@@ -64,7 +64,7 @@ export type FileCommentsState = {
 /** A thread's session as one live line, expanding into the full clicky session inspector. */
 function SessionPreview({ sessionId }: { sessionId: string }) {
   const [expanded, setExpanded] = useState(false);
-  const src = `/api/captain/sessions/${encodeURIComponent(sessionId)}`;
+  const src = `/api/v1/sessions/${encodeURIComponent(sessionId)}`;
   return (
     <>
       <div className="flex min-w-0 items-center gap-1">

@@ -14,7 +14,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("GET /api/sessions", func() {
+var _ = Describe("GET /api/v1/sessions", func() {
 	var (
 		f       *projectGitFixture
 		tracked trackedGitServer
@@ -42,18 +42,18 @@ var _ = Describe("GET /api/sessions", func() {
 	})
 
 	It("answers 503 naming the missing database when the process has no git state tracker", func() {
-		recorder := serveProjectGit(&Server{ctx: gavelctx.New(context.Background())}, http.MethodGet, "/api/sessions", nil)
+		recorder := serveProjectGit(&Server{ctx: gavelctx.New(context.Background())}, http.MethodGet, "/api/v1/sessions", nil)
 
 		Expect(recorder.Code).To(Equal(http.StatusServiceUnavailable))
 		Expect(decodeProjectGit[map[string]string](recorder)).To(Equal(map[string]string{"error": gavelctx.ErrNoGitTracker.Error()}))
 	})
 
 	It("joins a session to its worktree's stored git state without running git", func() {
-		first := serveProjectGit(tracked.server, http.MethodGet, "/api/sessions", nil)
+		first := serveProjectGit(tracked.server, http.MethodGet, "/api/v1/sessions", nil)
 		Expect(first.Code).To(Equal(http.StatusOK), first.Body.String())
 
 		withoutGit()
-		recorder := serveProjectGit(tracked.server, http.MethodGet, "/api/sessions", nil)
+		recorder := serveProjectGit(tracked.server, http.MethodGet, "/api/v1/sessions", nil)
 
 		Expect(recorder.Code).To(Equal(http.StatusOK), recorder.Body.String())
 		Expect(recorder.Body.String()).To(Equal(first.Body.String()))
