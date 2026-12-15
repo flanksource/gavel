@@ -27,7 +27,7 @@ function monthUse(usage: Usage, resource: Resource): number {
 }
 
 // standing is how near its limit a budget is, with the color that says so.
-export function standing(budget: BudgetStatus): { label: string; color: string } {
+export function standing(budget: Pick<BudgetStatus, 'used' | 'amount'>): { label: string; color: string } {
   const share = budget.used / budget.amount;
   if (share >= 1) return { label: 'Used up', color: '#b91c1c' };
   if (share >= 0.8) return { label: 'Near its limit', color: '#b45309' };

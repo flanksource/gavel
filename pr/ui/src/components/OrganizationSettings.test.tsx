@@ -13,11 +13,15 @@ vi.mock('@clerk/react', () => {
       {props.children}
     </div>
   );
-  OrganizationProfile.Page = ({ label, url }: { label: string; url: string }) => (
-    <div data-testid="organization-profile-page" data-label={label} data-url={url} />
+  // Only the usage page's panels are rendered, each as a stand-in, to see which it holds.
+  OrganizationProfile.Page = ({ label, url, children }: { label: string; url: string; children?: ReactNode }) => (
+    <div data-testid="organization-profile-page" data-label={label} data-url={url}>{url === 'usage' && children}</div>
   );
   return { OrganizationProfile };
 });
+vi.mock('./billing/PlanBudgets', () => ({ PlanBudgets: () => <div data-testid="panel">plan</div> }));
+vi.mock('./usage/UsageBudgets', () => ({ UsageBudgets: () => <div data-testid="panel">budgets</div> }));
+vi.mock('./platform/MeasuredUsagePanel', () => ({ OwnMeasuredUsage: () => <div data-testid="panel">measured</div> }));
 
 describe('OrganizationSettings', () => {
   it('shows the organization profile on the page, routed by path under /settings', () => {
@@ -41,5 +45,10 @@ describe('OrganizationSettings', () => {
       ['Model keys', 'model-keys'], ['Connections', 'connections'], ['Usage and budgets', 'usage'],
       ['Sandbox size', 'sandbox-size'], ['Sticky sandboxes', 'sticky-sandboxes'],
     ]);
+  });
+
+  it("puts the organization's plan first on the usage page, before the budgets its admins set", () => {
+    render(<OrganizationSettings />);
+    expect(screen.getAllByTestId('panel').map(panel => panel.textContent)).toEqual(['plan', 'budgets', 'measured']);
   });
 });
