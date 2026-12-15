@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/monitor"
-	sessioncache "github.com/flanksource/captain/pkg/session/cache"
+	sessioncache "github.com/flanksource/captain/pkg/session/query/cache"
 	"github.com/flanksource/clicky/metrics"
 	"github.com/flanksource/clicky/sse"
 	"github.com/flanksource/commons-db/git"

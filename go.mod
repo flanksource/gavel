@@ -1,6 +1,6 @@
 module github.com/flanksource/gavel
 
-go 1.27.4
+go 1.27.5
 
 require (
 	cel.dev/cel-go v0.33.2
@@ -21,19 +21,19 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/dustin/go-humanize v1.0.1
 	github.com/eko/gocache/lib/v4 v4.2.3
-	github.com/flanksource/captain v0.0.113
-	github.com/flanksource/clicky v1.21.115-0.20261213173159-c13e88b56003
-	github.com/flanksource/clicky/aichat v1.21.109
-	github.com/flanksource/clicky/valkey v1.21.101
+	github.com/flanksource/captain v0.0.123
+	github.com/flanksource/clicky v1.21.117
+	github.com/flanksource/clicky/aichat v1.21.117
+	github.com/flanksource/clicky/valkey v1.21.117
 	github.com/flanksource/commons v1.66.0
-	github.com/flanksource/commons-db v0.1.121
-	github.com/flanksource/commons-db/cmd/query v0.1.117
-	github.com/flanksource/commons-db/recordstore v0.1.117
-	github.com/flanksource/commons-db/tracing v0.1.117
-	github.com/flanksource/deps v1.0.58
+	github.com/flanksource/commons-db v0.1.129
+	github.com/flanksource/commons-db/cmd/query v0.1.129
+	github.com/flanksource/commons-db/recordstore v0.1.129
+	github.com/flanksource/commons-db/tracing v0.1.129
+	github.com/flanksource/deps v1.0.60
 	github.com/flanksource/deps/start v1.0.58
 	github.com/flanksource/gavel/sdk v0.1.1
-	github.com/flanksource/gomplate/v4 v4.0.11
+	github.com/flanksource/gomplate/v4 v4.0.13
 	github.com/flanksource/mission-control-sdk/go v0.0.4
 	github.com/flanksource/repomap v0.4.1
 	github.com/flanksource/telltale/sdk v0.0.8
@@ -85,14 +85,14 @@ require (
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
-	golang.org/x/crypto v0.58.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/mod v0.42.0
-	golang.org/x/net v0.62.0
+	golang.org/x/net v0.64.0
 	golang.org/x/oauth2 v0.36.0
-	golang.org/x/sync v0.24.0
-	golang.org/x/sys v0.49.0
-	golang.org/x/term v0.47.0
-	golang.org/x/text v0.43.0
+	golang.org/x/sync v0.25.0
+	golang.org/x/sys v0.50.0
+	golang.org/x/term v0.48.0
+	golang.org/x/text v0.44.0
 	golang.org/x/tools v0.52.0
 	google.golang.org/grpc v1.85.0
 	gopkg.in/yaml.v3 v3.0.1
@@ -154,6 +154,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sts v1.43.3 // indirect
 	github.com/aymanbagabas/go-osc52/v2 v2.0.1 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
+	github.com/benbjohnson/immutable v0.4.3 // indirect
 	github.com/benbjohnson/litestream v0.5.18 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/bmatcuk/doublestar v1.3.4 // indirect
@@ -213,7 +214,7 @@ require (
 	github.com/firebase/genkit/go v1.13.1 // indirect
 	github.com/flanksource/is-healthy v1.0.93 // indirect
 	github.com/flanksource/sandbox-runtime v1.0.2 // indirect
-	github.com/flanksource/sqlglot-go v1.7.11 // indirect
+	github.com/flanksource/sqlglot-go v1.7.15 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
 	github.com/geoffgarside/ber v1.2.0 // indirect
 	github.com/go-faster/city v1.0.1 // indirect
