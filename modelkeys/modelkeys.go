@@ -73,6 +73,21 @@ var Kinds = []Kind{
 		Host: "openrouter.ai", Header: "Authorization", Prefix: "Bearer ", Env: "ANTHROPIC_AUTH_TOKEN", KeyPrefix: "sk-or-v1-"},
 }
 
+// UpcomingProvider is a provider captain runs whose keys gavel doesn't take yet.
+type UpcomingProvider struct {
+	Provider      string `json:"provider"`
+	ProviderLabel string `json:"providerLabel"`
+}
+
+// ComingSoon are the providers captain runs only through their APIs, which a hosted run leaves no
+// transcript of, so gavel couldn't count their spend against an organization's budgets. Gavel
+// takes their keys once captain reports those calls' usage.
+var ComingSoon = []UpcomingProvider{
+	{Provider: "google", ProviderLabel: "Google"},
+	{Provider: "deepseek", ProviderLabel: "DeepSeek"},
+	{Provider: "jev", ProviderLabel: "TypeSafe (Jev)"},
+}
+
 // ProviderLabel names provider for people, as its kinds do; one gavel has no kind of is named as is.
 func ProviderLabel(provider string) string {
 	for _, kind := range Kinds {

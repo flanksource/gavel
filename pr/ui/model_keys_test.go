@@ -65,6 +65,10 @@ func TestModelKeyRoutes(t *testing.T) {
 		{"name":"anthropic-api-key","provider":"anthropic","providerLabel":"Anthropic","label":"Anthropic API key","keyPrefix":"sk-ant-","host":"api.anthropic.com","header":"x-api-key","env":"ANTHROPIC_API_KEY"},
 		{"name":"openai-api-key","provider":"openai","providerLabel":"OpenAI","label":"OpenAI API key","keyPrefix":"sk-","host":"api.openai.com","header":"Authorization","prefix":"Bearer ","env":"OPENAI_API_KEY"},
 		{"name":"openrouter-api-key","provider":"openrouter","providerLabel":"OpenRouter","label":"OpenRouter API key","keyPrefix":"sk-or-v1-","host":"openrouter.ai","header":"Authorization","prefix":"Bearer ","env":"ANTHROPIC_AUTH_TOKEN"}],
+		"comingSoon":[
+		{"provider":"google","providerLabel":"Google"},
+		{"provider":"deepseek","providerLabel":"DeepSeek"},
+		{"provider":"jev","providerLabel":"TypeSafe (Jev)"}],
 		"keys":[],"canEdit":false}`, body)
 	status, body = call(admin, "org:admin", http.MethodGet, "/api/model-keys", "")
 	require.Equal(t, http.StatusOK, status, body)
