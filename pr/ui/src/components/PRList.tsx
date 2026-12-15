@@ -17,7 +17,6 @@ import { TodoBadge } from './TodoBadge';
 import { GitChangesBadge } from './GitChangesBadge';
 
 interface Props {
-  inbox?: boolean;
   prs: PRItem[];
   selected: PRItem | null;
   onSelect: (pr: PRItem) => void;
@@ -91,7 +90,7 @@ function GroupCounts({ items }: { items: PRItem[] }) {
   );
 }
 
-export function PRList({ prs, selected, onSelect, unread, syncStatus, gavelResults, projectsByRepo, onProcChanged, viewer, mobile, loading, inbox }: Props) {
+export function PRList({ prs, selected, onSelect, unread, syncStatus, gavelResults, projectsByRepo, onProcChanged, viewer, mobile, loading }: Props) {
   if (prs.length === 0 && loading) {
     return (
       <div role="status" className="p-6 flex items-center justify-center gap-2 text-muted-foreground">
@@ -109,14 +108,6 @@ export function PRList({ prs, selected, onSelect, unread, syncStatus, gavelResul
     );
   }
 
-  if (inbox) return (
-    <div className="min-h-0 flex-1 overflow-y-auto pb-3">
-      {prs.map(pr => (
-        <PRRow key={prKey(pr)} inbox pr={pr} selected={!!selected && prKey(selected) === prKey(pr)}
-          unread={unread?.[prKey(pr)]} gavelResults={gavelResults?.[prKey(pr)]} onClick={() => onSelect(pr)} />
-      ))}
-    </div>
-  );
   const orgs = groupByOrg(prs);
 
   return (

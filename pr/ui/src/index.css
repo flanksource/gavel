@@ -135,6 +135,15 @@ body,
   }
   .todo-list-row > button::after { @apply left-10 right-3; }
   .inbox-row > svg { display: block; }
+  .pr-inbox {
+    .pr-group { @apply border-t border-border/70 py-1; }
+    &[data-grouped=true] .inbox-row { @apply pl-10 after:left-[4.25rem]; }
+    &[data-compact=true] {
+      .pr-group { @apply border-0 bg-muted py-0; }
+      .pr-group button { @apply h-8 text-xs; }
+      .inbox-row { @apply gap-2 py-2 after:hidden; }
+    }
+  }
 }
 
 /* Menus and dialogs live outside the shell. Keep them on the same palette. */

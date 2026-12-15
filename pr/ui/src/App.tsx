@@ -3,6 +3,7 @@
 import { lazy, Suspense, useState, useEffect, useEffectEvent, useMemo, useCallback, useRef } from 'react';
 import type { PRItem, PRInfo, SearchConfig, Project } from './types';
 import { PRList } from './components/PRList';
+import { PRInbox } from './components/PRInbox';
 import { RepoVisibilityPicker } from './components/RepoVisibilityPicker';
 import { ConnectGitHubButton } from './components/GitHubConnect';
 import { PRDetailPanel } from './components/PRDetail';
@@ -918,11 +919,7 @@ export function App() {
               ? <MobilePRList {...prListProps} onRefresh={refreshPRs} refreshing={refreshingPRs} />
               : inbox ? (
                 <div className="flex h-full flex-col">
-                  <div className="flex min-h-16 flex-wrap items-center justify-between gap-1 px-5">
-                    <h1>Pull requests <span className="text-[13px] font-normal tabular-nums text-muted-foreground">{filtered.length}</span></h1>
-                    {prFilterBar}
-                  </div>
-                  <PRList {...prListProps} inbox />
+                  <PRInbox {...prListProps} filterBar={prFilterBar} />
                   {noRepositories && !filtered.length && <div className="text-center"><ConnectGitHubButton /></div>}
                 </div>
               ) : <PRList {...prListProps} />

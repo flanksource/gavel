@@ -23,7 +23,7 @@ import { SyncIndicator } from './SyncIndicator';
 import { Avatar } from './Avatar';
 
 interface Props {
-  inbox?: boolean;
+  inbox?: { compact: boolean; repo?: string; showStatus: boolean };
   pr: PRItem;
   selected: boolean;
   unread?: boolean;
@@ -55,29 +55,31 @@ export function LinkedTodoStatus({ todos = [], error }: { todos?: PRLinkedTodo[]
   );
 }
 
-function prStatusIcon(pr: PRItem, gavel?: GavelResultsSummary): { icon: ComponentType<IconProps>; color: string; title: string } {
+export const statusOrder = ['Failing', 'Warnings', 'Running', 'Open', 'Passing', 'Draft', 'Merged', 'Closed'] as const;
+
+export function prStatusIcon(pr: PRItem, gavel?: GavelResultsSummary): { group: typeof statusOrder[number]; icon: ComponentType<IconProps>; color: string; title: string } {
   // Gavel failures override draft/open status so a draft PR with a failing
   // test suite still shows up as a red PR row.
   if (gavel) {
     if (gavel.testsFailed > 0) {
-      return { icon: UiCircleXFilled, color: 'text-red-600', title: `${gavel.testsFailed} gavel test${gavel.testsFailed !== 1 ? 's' : ''} failed${timedOutNote(gavel)}` };
+      return { group: 'Failing', icon: UiCircleXFilled, color: 'text-red-600', title: `${gavel.testsFailed} gavel test${gavel.testsFailed !== 1 ? 's' : ''} failed${timedOutNote(gavel)}` };
     }
     if (gavel.lintViolations > 0) {
-      return { icon: UiWarningTriangle, color: 'text-yellow-600', title: `${gavel.lintViolations} lint violation${gavel.lintViolations !== 1 ? 's' : ''}` };
+      return { group: 'Warnings', icon: UiWarningTriangle, color: 'text-yellow-600', title: `${gavel.lintViolations} lint violation${gavel.lintViolations !== 1 ? 's' : ''}` };
     }
     if ((gavel.benchRegressions ?? 0) > 0) {
-      return { icon: UiGitGraph, color: 'text-red-600', title: `${gavel.benchRegressions} bench regression${gavel.benchRegressions !== 1 ? 's' : ''}` };
+      return { group: 'Failing', icon: UiGitGraph, color: 'text-red-600', title: `${gavel.benchRegressions} bench regression${gavel.benchRegressions !== 1 ? 's' : ''}` };
     }
   }
-  if (pr.state === 'MERGED') return { icon: UiGitMerge, color: 'text-purple-600', title: 'Merged' };
-  if (pr.state === 'CLOSED') return { icon: UiGitPr, color: 'text-red-600', title: 'Closed' };
-  if (pr.isDraft) return { icon: UiGitPr, color: 'text-muted-foreground', title: 'Draft' };
+  if (pr.state === 'MERGED') return { group: 'Merged', icon: UiGitMerge, color: 'text-purple-600', title: 'Merged' };
+  if (pr.state === 'CLOSED') return { group: 'Closed', icon: UiGitPr, color: 'text-red-600', title: 'Closed' };
+  if (pr.isDraft) return { group: 'Draft', icon: UiGitPr, color: 'text-muted-foreground', title: 'Draft' };
   if (pr.checkStatus) {
-    if (pr.checkStatus.failed > 0) return { icon: UiCircleXFilled, color: 'text-red-600', title: `${pr.checkStatus.failed} checks failed` };
-    if (pr.checkStatus.running > 0) return { icon: UiCircleFilled, color: 'text-yellow-600', title: `${pr.checkStatus.running} checks running` };
-    if (pr.checkStatus.passed > 0) return { icon: UiCheckFilled, color: 'text-green-600', title: 'All checks passed' };
+    if (pr.checkStatus.failed > 0) return { group: 'Failing', icon: UiCircleXFilled, color: 'text-red-600', title: `${pr.checkStatus.failed} checks failed` };
+    if (pr.checkStatus.running > 0) return { group: 'Running', icon: UiCircleFilled, color: 'text-yellow-600', title: `${pr.checkStatus.running} checks running` };
+    if (pr.checkStatus.passed > 0) return { group: 'Passing', icon: UiCheckFilled, color: 'text-green-600', title: 'All checks passed' };
   }
-  return { icon: UiGitPr, color: 'text-green-600', title: 'Open' };
+  return { group: 'Open', icon: UiGitPr, color: 'text-green-600', title: 'Open' };
 }
 
 function borderColor(pr: PRItem, gavel?: GavelResultsSummary): string {
@@ -168,17 +170,18 @@ export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, 
   const showAuthor = !!pr.author && pr.author.toLowerCase() !== viewer?.toLowerCase();
 
   if (inbox) return (
-    <button type="button" className="inbox-row flex w-full items-start gap-3 text-left" aria-current={selected} onClick={onClick}>
-      <StatusIcon className={`mt-0.5 shrink-0 text-base ${status.color}`} title={status.title} aria-label={status.title} />
-      <span className="min-w-0 flex-1">
-        <span className="line-clamp-2 break-words text-sm font-medium" title={pr.title}>{pr.title}</span>
-        <span className="mt-0.5 flex items-center gap-1.5 text-[13px] text-muted-foreground">
-          <span className="truncate">{pr.repo}</span>
-          <span className="shrink-0">#{pr.number}</span>
-          {hasConflict && <UiGitMerge className="text-red-500" title="Merge conflicts" />}
-        </span>
+    <button type="button" className="inbox-row flex w-full items-start gap-3 text-left" aria-current={selected} onClick={onClick} title={`${pr.repo} #${pr.number} · ${status.title}`}>
+      {inbox.showStatus && <StatusIcon className={`mt-0.5 shrink-0 text-base ${status.color}`} title={status.title} aria-label={status.title} />}
+      {inbox.compact && <span className="text-xs leading-5 tabular-nums text-muted-foreground">#{pr.number}</span>}
+      <span className={`min-w-0 flex-1 ${inbox.compact ? 'flex items-center gap-3' : ''}`}>
+        <span className={inbox.compact ? 'truncate text-[13px] font-medium leading-5' : 'line-clamp-2 break-words text-sm font-medium'} title={pr.title}>{pr.title}</span>
+        {inbox.repo && <span className={`flex min-w-0 gap-1.5 text-muted-foreground ${inbox.compact ? 'ml-auto max-w-[40%] shrink-0 text-xs' : 'mt-0.5 text-[13px]'}`} title={pr.repo}>
+          <span className="truncate">{inbox.repo}</span>{!inbox.compact && <span>#{pr.number}</span>}
+        </span>}
       </span>
-      <span className="flex items-center gap-1.5 text-xs leading-5 text-muted-foreground">
+      <span className="flex items-center gap-2 text-xs leading-5 tabular-nums text-muted-foreground">
+        {!inbox.compact && !inbox.repo && `#${pr.number}`}
+        {hasConflict && <UiGitMerge className="text-red-500" title="Merge conflicts" />}
         {unread && <span className="size-1.5 rounded-full bg-primary" aria-label="unread" />}
         <RowAge iso={pr.updatedAt} />
       </span>
