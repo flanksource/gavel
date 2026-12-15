@@ -4,8 +4,10 @@ import { useNewTodoSteps } from './newTodoSteps';
 import { readCreateStepChoice, writeCreateStepChoice } from './runChoiceStorage';
 import { todoMutationJSON, type CreateTodoResponse } from './todoMutations';
 import type { TodoRunOptions } from '../../types';
-import { loadLastTodoRunOptions, reconcileTodoRunOptions, rememberTodoRunOptions, useTodoRunContext, type TodoRunContextState } from './run';
+import { loadLastTodoRunOptions, reconcileTodoRunOptions, rememberTodoRunOptions, runRequestRuntime, useTodoRunContext, type TodoRunContextState } from './run';
 import { TodoRunRuntimeBar } from './TodoRunActionButton';
+import { currentAuthMode } from '../../query';
+import { runtimeChoiceVisible } from '../../hostedUI';
 
 const NONE = '';
 
@@ -43,7 +45,7 @@ export function useRunAfterCreation({ dir, status, enabled = true, initialStep }
   const [submitted, setSubmitted] = useState<SubmittedTodoRun | null>(null);
   const candidate = !step ? {} : selection?.dir === dir && selection.step === step ? selection.options : loadLastTodoRunOptions(step, context);
   const options = step && context ? reconcileTodoRunOptions(step, candidate, context) : candidate;
-  const fields = step ? { step, spec: options.spec ?? {}, presets: options.presets } : {};
+  const fields = step ? runRequestRuntime({ step, spec: options.spec ?? {}, presets: options.presets }, currentAuthMode()) : {};
   const blocked = !!step && (runtime.loading || !runtime.context || !!runtime.error);
   return {
     step,
@@ -78,7 +80,8 @@ export function RunAfterCreation({ state, disabled }: { state: RunAfterCreationS
             {state.steps.map(step => <option key={step.name} value={step.name}>{step.label}</option>)}
           </Select>
         </label>
-        {state.step && (state.runtime.context && !state.runtime.error ? (
+        {/* A hosted org's runs use the repository's runtime for each step. */}
+        {state.step && runtimeChoiceVisible(currentAuthMode()) && (state.runtime.context && !state.runtime.error ? (
           <TodoRunRuntimeBar action={state.step} context={state.runtime.context} options={state.options} onChange={state.selectOptions} disabled={disabled || state.blocked} />
         ) : (
           <Button type="button" variant="outline" size="sm" disabled>{state.runtime.loading ? 'Loading runtime...' : 'Runtime unavailable'}</Button>

@@ -7,6 +7,7 @@ import { RunAfterCreation, RunCreationRecovery, useRunAfterCreation } from './Ru
 import { readCreateStepChoice } from './runChoiceStorage';
 import { Button } from '@flanksource/clicky-ui/components';
 import { rememberTodoRunOptions } from './run';
+import { setAuthMode } from '../../query';
 import { CREATE_MODEL as MODEL, CREATE_RUNTIME_CONTEXT as context } from './createRuntimeTestHelpers';
 const runtime = vi.hoisted(() => ({ loading: false, error: '', dirs: [] as string[] }));
 
@@ -165,6 +166,23 @@ describe('RunAfterCreation', () => {
     fireEvent.change(screen.getByLabelText('Run after creation'), { target: { value: 'plan' } });
     fireEvent.click(screen.getByRole('button', { name: 'plan runtime' }));
     expect(payload()).toEqual({ title: 't', step: 'plan', presets: ['reviewer'], spec: { model: MODEL, mode: 'api', effort: 'high', budget: { timeout: '3m' } } });
+  });
+
+  it('offers a hosted org no runtime choice and sends none of a remembered one: its runs use the repository\'s runtime', async () => {
+    setAuthMode('clerk', vi.fn());
+    try {
+      rememberTodoRunOptions('plan', { step: 'plan', presets: ['reviewer'], spec: { model: MODEL, mode: 'api', effort: 'high' } });
+      stubSteps();
+      renderHarness();
+      await waitFor(() => expect(options()).toContain('Plan'));
+      fireEvent.change(screen.getByLabelText('Run after creation'), { target: { value: 'plan' } });
+      expect(screen.queryByRole('button', { name: 'plan runtime' })).toBeNull();
+      expect(payload()).toEqual({ title: 't', step: 'plan', spec: { effort: 'high' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Capture run' }));
+      expect(JSON.parse(screen.getByLabelText('submitted').textContent ?? '')).toEqual({ dir: DIR, step: 'plan', spec: { effort: 'high' } });
+    } finally {
+      setAuthMode('none', vi.fn());
+    }
   });
 
   it.each(['loading', 'error'] as const)('blocks a selected run when runtime context is %s but allows None', async state => {
