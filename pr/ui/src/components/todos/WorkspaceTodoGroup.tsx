@@ -25,7 +25,8 @@ const emptyItems: TodoListResponse['items'] = [];
 // On a phone (`onFocusStatus` set) the header counts only what needs action, and
 // the rows take their phone layout; the full status breakdown is in the Filters
 // sheet's Status facet.
-export function WorkspaceTodoGroup({ workspace, data, selectedRef, onSelect, filters, onToggleStatus, onFocusStatus, range, density = 'comfortable', sortBy = defaultTodoSort(), selection, tags }: {
+export function WorkspaceTodoGroup({ workspace, data, selectedRef, onSelect, filters, onToggleStatus, onFocusStatus, range, density = 'comfortable', sortBy = defaultTodoSort(), selection, tags, inbox }: {
+  inbox?: boolean;
   workspace: Project;
   data?: TodoListResponse;
   selectedRef: string;
@@ -84,18 +85,21 @@ export function WorkspaceTodoGroup({ workspace, data, selectedRef, onSelect, fil
 
   return (
     <ListMenuSection>
-      <ListMenuHeader>
+      <ListMenuHeader className="mt-1">
         {selection && (
           <GroupSelectAll label={workspace.name} targets={bulkTargets} selection={selection} />
         )}
         <Button
           variant="ghost"
           type="button"
+          aria-expanded={open}
           onClick={() => setOpen(o => !o)}
           className="flex h-auto min-w-0 flex-1 items-center justify-start gap-2 p-0 text-left hover:opacity-80"
         >
           {open ? <UiChevronDown className="text-muted-foreground text-xs" /> : <UiChevronRight className="text-muted-foreground text-xs" />}
-          {repo ? (
+          {inbox ? (
+            <span className="truncate text-[13px] font-semibold text-muted-foreground" title={workspace.dir}>{repoShort || workspace.name}</span>
+          ) : repo ? (
             <>
               <RepoIcon repo={repo} size={16} />
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground" title={workspace.dir}>{repoShort}</span>
@@ -107,7 +111,7 @@ export function WorkspaceTodoGroup({ workspace, data, selectedRef, onSelect, fil
             </>
           )}
         </Button>
-        {onFocusStatus ? (
+        {inbox ? <span className="text-xs tabular-nums text-muted-foreground">{items.length}</span> : onFocusStatus ? (
           <TodoActionCounts counts={counts} statusFilter={active.statuses} onFocus={onFocusStatus} />
         ) : (
           <TodoCountsBar counts={counts} statusFilter={active.statuses} onToggle={onToggleStatus} />
@@ -116,6 +120,7 @@ export function WorkspaceTodoGroup({ workspace, data, selectedRef, onSelect, fil
       {open && <ListMenuItems items={items} getItemKey={item => item.ref}>{item => (
         <TodoRow
           todo={item}
+          inbox={inbox}
           active={item.ref === selectedRef}
           onSelect={onSelect}
           density={density}
@@ -130,7 +135,7 @@ export function WorkspaceTodoGroup({ workspace, data, selectedRef, onSelect, fil
         />
       )}</ListMenuItems>}
       {open && items.length === 0 && (
-        <div className="px-3 py-2 text-xs text-muted-foreground">
+        <div className={`px-3 py-2 text-xs text-muted-foreground ${hiddenCount === 0 ? '[.inbox_&]:sr-only' : ''}`}>
           {hiddenCount > 0 ? `${hiddenCount} todo${hiddenCount === 1 ? '' : 's'} hidden by filter` : 'No todos'}
         </div>
       )}

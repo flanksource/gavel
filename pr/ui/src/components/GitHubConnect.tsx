@@ -194,8 +194,8 @@ export function GitHubSetupPage({ search = window.location.search }: { search?: 
     return (
       <div className="flex min-h-screen items-center justify-center p-4">
         <div className="w-full max-w-md space-y-3 text-sm">
-          <p>GitHub returns here after the gavel App is installed. To connect GitHub, use Connect GitHub on the dashboard.</p>
-          <a href="/" className="text-primary underline">Open the dashboard</a>
+          <p>GitHub returns here after the gavel App is installed. Connect GitHub in organization settings.</p>
+          <a href="/settings/github" className="text-primary underline">Open GitHub integration</a>
         </div>
       </div>
     );

@@ -152,12 +152,44 @@ function toTimelineItem(event: TodoEvent, index: number, anchored: Map<string, L
   };
 }
 
-export function TodoTimeline({ events }: { events: TodoEvent[] }) {
+function activitySummary(event: TodoEvent) {
+  const status = event.payload?.status;
+  switch (event.kind) {
+    case 'created': return 'Created this todo';
+    case 'prompt_run_activated': return 'Activated the session';
+    case 'attempt': return typeof status === 'string' ? `Run ${status}` : 'Recorded a run';
+    case 'lifecycle_outcome': return typeof status === 'string' ? `Set status to ${status.replaceAll('_', ' ')}` : 'Recorded the run outcome';
+    case 'comment': return event.actor === 'gavel' && event.body?.startsWith('**Todo run started**') ? 'Started a run' : null;
+    default: return null;
+  }
+}
+
+export function TodoTimeline({ events, compact }: { events: TodoEvent[]; compact?: boolean }) {
   const [desc, setDesc] = useState(true);
+  const [expanded, setExpanded] = useState<TimelineItem['id']>();
   const items = useMemo(() => {
     const anchored = new Map(lineComments(events).map(comment => [comment.event.id!, comment]));
-    return sortEvents(events, desc).map((event, index) => toTimelineItem(event, index, anchored));
-  }, [events, desc]);
+    return sortEvents(events, desc).map((event, index) => {
+      const item = toTimelineItem(event, index, anchored);
+      if (!compact) return item;
+      const summary = activitySummary(event);
+      if (!summary) return { ...item, bodyHeader: event.title === event.kind && !anchored.has(event.id ?? '') ? undefined : item.bodyHeader };
+      const body = event.body || event.title !== event.kind ? item.body : null;
+      const open = expanded === item.id;
+      return {
+        ...item,
+        actor: event.actor === 'gavel' ? undefined : item.actor,
+        action: body ? (
+          <button type="button" className="inline-flex items-center gap-1 text-foreground hover:text-primary" title={event.id}
+            aria-expanded={open} onClick={() => setExpanded(open ? undefined : item.id)}>
+            {summary}<UiChevronDown className={`text-xs text-muted-foreground ${open ? '' : '-rotate-90'}`} />
+          </button>
+        ) : <span title={event.id}>{summary}</span>,
+        bodyHeader: undefined,
+        body: open ? body : undefined,
+      };
+    });
+  }, [events, desc, compact, expanded]);
 
   return (
     <section className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">

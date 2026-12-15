@@ -31,8 +31,9 @@ export const budgetWindows = [
 export const count = new Intl.NumberFormat('en-US');
 export const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
-// figure shows n with at most one decimal.
+// Keep small amounts of usage distinguishable from zero.
 export function figure(n: number): string {
+  if (n > 0 && n < 1) return String(Number(n.toPrecision(2)));
   return String(Number(n.toFixed(1)));
 }
 

@@ -254,7 +254,7 @@ export function CommandPalette({ open, onClose, prs, prsLoading = false, prError
 function Group({ label, overflow, children }: { label: string; overflow: number; children: ReactNode }) {
   return (
     <div className="mb-1">
-      <div className="flex items-center justify-between px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+      <div className="flex items-center justify-between px-3 py-2 text-[13px] font-medium text-muted-foreground">
         <span>{label}</span>
         {overflow > 0 && <span className="normal-case tracking-normal">+{overflow} more</span>}
       </div>
@@ -278,7 +278,7 @@ function PaletteRow({ row, index, active, onHover }: {
       data-row={index}
       onMouseMove={() => onHover(index)}
       onClick={row.onSelect}
-      className={`flex h-auto w-full flex-wrap items-center justify-start gap-x-2 gap-y-0.5 rounded-md px-2 py-1.5 text-left font-normal ${isActive ? 'bg-primary/10' : 'hover:bg-muted'}`}
+      className={`flex h-auto w-full flex-wrap items-center justify-start gap-x-2 gap-y-1 rounded-lg px-3 py-2.5 text-left font-normal ${isActive ? 'bg-primary/10' : 'hover:bg-muted'}`}
     >
       {/* The title grows up to the full row and then truncates; the secondaries
           sit beside it when both fit, else wrap onto one second line of their own. */}
@@ -286,7 +286,7 @@ function PaletteRow({ row, index, active, onHover }: {
         <Icon className="shrink-0 text-sm text-muted-foreground" />
         <span className="min-w-0 truncate text-sm text-foreground" title={row.title}>{row.title}</span>
       </span>
-      <span data-slot="secondary" className="ml-auto flex min-w-0 max-w-full items-center gap-2 text-[11px] text-muted-foreground">
+      <span data-slot="secondary" className="ml-auto flex min-w-0 max-w-full items-center gap-2 text-[13px] text-muted-foreground">
         {row.hint && <span className="min-w-0 truncate" title={`Child of ${row.hint}`}>↳ {row.hint}</span>}
         {row.meta && <span className="shrink-0 capitalize">{row.meta}</span>}
         <span className="min-w-0 truncate tabular-nums" title={row.subtitle}>{row.subtitle}</span>

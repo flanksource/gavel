@@ -87,13 +87,12 @@ export function UsageChartSection({ url, resource, budget, model }: Props) {
     : undefined;
 
   return (
-    <section aria-labelledby="usage-chart-title" className="flex flex-col gap-3 rounded-lg border border-border p-5">
+    <section aria-labelledby="usage-chart-title" className="flex flex-col gap-3 pt-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="usage-chart-title" className="text-base font-semibold">{title}</h2>
+        <h2 id="usage-chart-title" className="text-sm font-medium">{title}</h2>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <label className="flex items-center gap-2">
-            <span>Window</span>
-            <Select className="w-auto" aria-label="Window" value={choice} onChange={event => setChoice(event.target.value)}>
+            <Select className="h-8 w-auto border-0 bg-muted shadow-none" aria-label="Window" value={choice} onChange={event => setChoice(event.target.value)}>
               {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
               <option value="custom">Custom range…</option>
             </Select>
@@ -108,10 +107,10 @@ export function UsageChartSection({ url, resource, budget, model }: Props) {
       </div>
       {data && <UsageChart title={title} resource={resource} kind={held ? 'concurrent' : 'cumulative'} points={points} budget={budgetLine} pace={projected} />}
       {sandboxShare !== undefined && sandboxShare > 0 && (
-        <p className="text-xs text-muted-foreground">{`Of which sticky sandboxes: ${figure(sandboxShare)} ${resource === 'cpu' ? 'core-hours' : 'GiB-hours'}.`}</p>
+        <p className="text-[13px] text-muted-foreground">{`Of which sticky sandboxes: ${figure(sandboxShare)} ${resource === 'cpu' ? 'core-hours' : 'GiB-hours'}.`}</p>
       )}
-      {data && noLine && <p className="text-xs text-muted-foreground">{noLine}</p>}
-      {held && <p className="text-xs text-muted-foreground">The most disk the sticky sandboxes held together, measured while no run uses them: what they hold, not what they spend.</p>}
+      {data && noLine && <p className="text-[13px] text-muted-foreground">{noLine}</p>}
+      {held && <p className="text-[13px] text-muted-foreground">Peak disk usage across sticky sandboxes, measured while idle.</p>}
       {series.error && <p role="alert" className="text-destructive">{errorText(series.error)}</p>}
     </section>
   );

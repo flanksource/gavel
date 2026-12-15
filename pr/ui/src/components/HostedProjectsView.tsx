@@ -4,11 +4,12 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Select } from '@flanksource/clicky-ui/components';
-import { UiFolderGit } from '@flanksource/clicky-ui/icons';
+import { UiFolder } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
 import type { Project } from '../types';
 import { RunRow, useSandboxRuns } from './RunsView';
 import { EmptyPane } from './DashboardLayout';
+import { ConnectGitHubButton } from './GitHubConnect';
 import { CIRunView, CIRunsList } from './HostedCIRuns';
 import { sandboxSummary, useStickySandboxes } from './StickySandboxes';
 
@@ -28,23 +29,28 @@ const actions: { action: Action; label: string }[] = [{ action: 'test', label: '
 // recentRunsShown is how many of the repository's test and lint runs the pane lists.
 const recentRunsShown = 10;
 
-export function HostedProjectsSidebar({ projects, selectedName, onSelect }: {
+export function HostedProjectsSidebar({ projects, selectedName, onSelect, noRepositories }: {
+  noRepositories?: boolean;
   projects: Project[];
   selectedName: string;
   onSelect: (name: string) => void;
 }) {
   return (
     <nav aria-label="Projects" className="flex h-full flex-col gap-0.5 overflow-y-auto p-2 text-sm">
-      {projects.length === 0 && <p className="p-2 text-muted-foreground">No repositories yet. Connect GitHub or push a repository.</p>}
+      <h1 className="hidden px-2 py-3">Projects</h1>
+      {noRepositories ? (
+        <div className="space-y-3 p-2"><p className="text-muted-foreground">Connect GitHub or push a repository to get started.</p><ConnectGitHubButton /></div>
+      ) : projects.length === 0 && <p className="p-2 text-muted-foreground">No visible repositories.</p>}
       {projects.map(project => (
         <button
           key={project.name}
           type="button"
           aria-current={project.name === selectedName}
           onClick={() => onSelect(project.name)}
-          className={`rounded px-2 py-1.5 text-left hover:bg-muted ${project.name === selectedName ? 'bg-primary/10 font-medium' : ''}`}
+          className={`inbox-row flex items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-muted ${project.name === selectedName ? 'bg-primary/10 font-medium' : ''}`}
         >
-          {project.name}
+          <UiFolder className="hidden shrink-0 text-base" />
+          <span className="truncate" title={project.name}>{project.name}</span>
         </button>
       ))}
     </nav>
@@ -53,7 +59,7 @@ export function HostedProjectsSidebar({ projects, selectedName, onSelect }: {
 
 export function HostedProjectPane({ project, onSelectRun }: { project: Project | undefined; onSelectRun: (id: string) => void }) {
   if (!project) {
-    return <EmptyPane icon={UiFolderGit}>Select a repository to run its tests or linters</EmptyPane>;
+    return <EmptyPane icon={UiFolder}>Select a repository to run its tests or linters</EmptyPane>;
   }
   return <ProjectPane key={project.name} project={project} onSelectRun={onSelectRun} />;
 }
@@ -101,46 +107,50 @@ function ProjectActions({ project, onSelectRun, onSelectCIRun }: {
   const recent = (runs.data ?? []).filter(run => run.repo === project.name && (run.kind === 'test' || run.kind === 'lint')).slice(0, recentRunsShown);
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4 text-sm">
-      <h2 className="text-base font-semibold">{project.name}</h2>
-      <div className="flex flex-wrap items-center gap-2">
-        <label htmlFor="project-branch" className="text-muted-foreground">Branch</label>
-        <Select
-          id="project-branch"
-          value={branch}
-          disabled={!branches.data}
-          onChange={event => setPicked(event.target.value)}
-          className="rounded border border-border bg-background px-2 py-1 font-mono text-xs"
-        >
-          {(branches.data?.names ?? []).map(name => <option key={name} value={name}>{name}</option>)}
-        </Select>
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-[54rem] flex-col gap-6 overflow-y-auto p-8 text-sm">
+      <h2 className="break-words text-xl font-semibold tracking-tight">{project.name}</h2>
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="flex min-w-0 flex-[1_1_14rem] flex-col gap-2">
+          <label htmlFor="project-branch" className="font-medium">Branch</label>
+          <Select
+            id="project-branch"
+            value={branch}
+            disabled={!branches.data}
+            onChange={event => setPicked(event.target.value)}
+            className="min-w-0 border-transparent bg-muted font-mono text-[13px]"
+          >
+            {(branches.data?.names ?? []).map(name => <option key={name} value={name}>{name}</option>)}
+          </Select>
+        </div>
         {sandboxes.data && sandboxes.data.sandboxes.length > 0 && (
-          <>
-            <label htmlFor="project-sandbox" className="text-muted-foreground">Sandbox</label>
+          <div className="flex min-w-0 flex-[1_1_14rem] flex-col gap-2">
+            <label htmlFor="project-sandbox" className="font-medium">Sandbox</label>
             <Select
               id="project-sandbox"
               value={sandbox}
               onChange={event => pickSandbox(event.target.value)}
-              className="rounded border border-border bg-background px-2 py-1 text-xs"
+              className="min-w-0 border-transparent bg-muted"
             >
               <option value="">A fresh one for the run</option>
               {sandboxes.data.sandboxes.map(s => <option key={s.id} value={s.id}>{`${s.name} (${sandboxSummary(s)})`}</option>)}
             </Select>
-          </>
+          </div>
         )}
-        {actions.map(({ action, label }) => (
-          <Button key={action} type="button" disabled={!branch || start.isPending} onClick={() => start.mutate(action)}>
-            {label}
-          </Button>
-        ))}
+        <div className="flex gap-2">
+          {actions.map(({ action, label }) => (
+            <Button key={action} type="button" variant={action === 'lint' ? 'outline' : 'default'} className="px-5" disabled={!branch || start.isPending} onClick={() => start.mutate(action)}>
+              {label}
+            </Button>
+          ))}
+        </div>
       </div>
       {branches.error && <p role="alert" className="text-red-600">{branches.error.message}</p>}
       {start.error && <p role="alert" className="text-red-600">{start.error.message}</p>}
-      <section className="flex flex-col gap-1">
-        <h3 className="text-xs font-semibold uppercase text-muted-foreground">Recent runs</h3>
+      <section className="flex flex-col gap-3">
+        <h3 className="font-medium">Recent runs</h3>
         {runs.error && <p className="text-muted-foreground">{runs.error.message}</p>}
         {runs.data && recent.length === 0 && <p className="text-muted-foreground">No test or lint runs yet.</p>}
-        <ul aria-label="Recent runs" className="flex flex-col">
+        <ul aria-label="Recent runs" className="divide-y divide-border border-t border-border empty:hidden">
           {recent.map(run => (
             <li key={run.id}>
               <RunRow run={run} inProject onClick={() => onSelectRun(run.id)} />

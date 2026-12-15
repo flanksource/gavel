@@ -131,7 +131,7 @@ export function TodoVerification({
   }
 
   return (
-    <div className="space-y-3">
+    <div className="todo-verification space-y-3">
       <section className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
         <div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/30 px-3 py-2.5">
           <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground">

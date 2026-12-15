@@ -33,6 +33,7 @@ const DOT_LABEL: Record<Severity, string> = {
 };
 
 interface Props {
+  issuesOnly?: boolean;
   onOpenChange?: (open: boolean) => void;
   fetchedAt: string;
   nextFetchIn: number;
@@ -50,7 +51,7 @@ interface Props {
 const backend = typeof window !== 'undefined' ? window.__GAVEL__ : undefined;
 const frontend = typeof window !== 'undefined' ? window.__GAVEL_UI__ : undefined;
 
-export function StatusIndicator({ onOpenChange, fetchedAt, nextFetchIn, paused, rateLimit, error, onRefresh, onPause, networkBusy, gitScan }: Props) {
+export function StatusIndicator({ issuesOnly, onOpenChange, fetchedAt, nextFetchIn, paused, rateLimit, error, onRefresh, onPause, networkBusy, gitScan }: Props) {
   const visible = useDocumentVisible();
   const healthQuery = useQuery({
     queryKey: queryKeys.health(),
@@ -68,12 +69,11 @@ export function StatusIndicator({ onOpenChange, fetchedAt, nextFetchIn, paused, 
   const fetchErr = healthQuery.error instanceof Error ? healthQuery.error.message : null;
   const loadHealth = () => { void healthQuery.refetch(); };
 
-  const dotClass = fetchErr
-    ? 'bg-red-500'
-    : health
-      ? DOT_CLASS[health.overall]
-      : 'bg-muted-foreground/40';
-  const title = fetchErr ? 'Status unavailable' : health ? DOT_LABEL[health.overall] : 'Loading status...';
+  const syncIssue = error || (paused ? 'Sync paused' : rateLimit?.limit && rateLimit.remaining === 0 ? 'GitHub rate limit reached' : '');
+  const severity = fetchErr ? 'down' : health?.overall;
+  if (issuesOnly && !syncIssue && (!severity || severity === 'ok')) return null;
+  const dotClass = syncIssue && severity !== 'down' ? DOT_CLASS.degraded : severity ? DOT_CLASS[severity] : 'bg-muted-foreground/40';
+  const title = fetchErr ? 'Status unavailable' : syncIssue || (health ? DOT_LABEL[health.overall] : 'Loading status...');
 
   return (
     <DropdownMenu

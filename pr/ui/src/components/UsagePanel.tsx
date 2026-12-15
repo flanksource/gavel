@@ -2,7 +2,9 @@
 // runs now, the disk its sticky sandboxes hold, and its model calls' tokens by kind and cost. Shown as a page in Clerk's organization profile.
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Select } from '@flanksource/clicky-ui/components';
 import { fetchJSON, queryKeys } from '../query';
+import { count, errorText, figure, usd } from './usage/format';
 
 export interface Usage {
   since: string;
@@ -36,17 +38,6 @@ const windows = [
 ];
 
 const gib = 2 ** 30;
-const count = new Intl.NumberFormat('en-US');
-const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
-
-// figure shows n with at most one decimal.
-function figure(n: number): string {
-  return String(Number(n.toFixed(1)));
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 // UsagePanel reads the organization's usage from api: /api for the member's own, or a platform org's prefix.
 export function UsagePanel({ api = '/api' }: { api?: string }) {
@@ -58,12 +49,12 @@ export function UsagePanel({ api = '/api' }: { api?: string }) {
   const data = usage.data?.usage;
 
   return (
-    <div className="flex flex-col gap-4 text-sm">
-      <label className="flex items-center gap-2">
-        <span>Window</span>
-        <select className="rounded border border-border bg-background px-2 py-1 text-sm" aria-label="Window" value={selected} onChange={event => setSelected(event.target.value)}>
+    <div className="flex flex-col gap-5 text-[13px] tabular-nums text-foreground">
+      <label className="flex items-center justify-between gap-2 text-sm [&>div]:w-auto">
+        <span>Reporting window</span>
+        <Select className="h-8 w-auto border-0 bg-muted shadow-none" aria-label="Window" value={selected} onChange={event => setSelected(event.target.value)}>
           {windows.map(w => <option key={w.value} value={w.value}>{w.label}</option>)}
-        </select>
+        </Select>
       </label>
       {data && <Compute usage={data} />}
       {data && <Storage usage={data} />}
@@ -77,7 +68,7 @@ function Compute({ usage }: { usage: Usage }) {
   const { compute } = usage;
   return (
     <section className="flex flex-col gap-1">
-      <h3 className="font-medium">Sandbox runs</h3>
+      <h3 className="text-sm font-medium">Sandbox runs</h3>
       <div className="flex flex-wrap gap-x-4">
         <span>{`${figure(compute.coreSeconds / 3600)} core-hours`}</span>
         <span>{`${figure(compute.gibSeconds / 3600)} GiB-hours`}</span>
@@ -92,10 +83,8 @@ function Compute({ usage }: { usage: Usage }) {
           {`${compute.sandboxes.running.runs} running · ${figure(compute.sandboxes.running.cpuMillicores / 1000)} CPU · ${figure(compute.sandboxes.running.memoryBytes / gib)} GiB`}
         </div>
       )}
-      <p className="text-xs text-muted-foreground">
-        Each run counts the CPU and memory its sandbox environment was given, for as long as it ran, whatever it used of it:
-        an hour at 2 CPU is 2 core-hours. A sticky sandbox counts its size for as long as it runs, whether or not a run uses
-        it, and the runs in it count nothing of their own.
+      <p className="text-muted-foreground">
+        Each sandbox counts its allocated CPU and memory for as long as it ran, whatever it used of it. Sticky sandboxes count even when idle.
       </p>
     </section>
   );
@@ -104,12 +93,10 @@ function Compute({ usage }: { usage: Usage }) {
 function Storage({ usage }: { usage: Usage }) {
   return (
     <section aria-labelledby="usage-storage" className="flex flex-col gap-1">
-      <h3 id="usage-storage" className="font-medium">Storage</h3>
+      <h3 id="usage-storage" className="text-sm font-medium">Storage</h3>
       <div>{`${figure(usage.storageBytes / gib)} GiB held by sticky sandboxes now`}</div>
-      <p className="text-xs text-muted-foreground">
-        Measured on each sticky sandbox while no run uses it: what each wrote to disk since its environment was created.
-        Unlike the rest of this page, it is what they hold now, whatever the window. A run's own sandbox is deleted when the
-        run ends, so it holds none, and /tmp is memory, not disk.
+      <p className="text-muted-foreground">
+        Measured while idle: what each wrote to disk since its environment was created, regardless of the window.
       </p>
     </section>
   );
@@ -126,31 +113,26 @@ function ModelCalls({ usage }: { usage: Usage }) {
   ];
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="font-medium">Model calls</h3>
+      <h3 className="text-sm font-medium">Model calls</h3>
       <div className="flex flex-wrap gap-x-4">
         <span>{`${count.format(tokens.counted)} tokens counted`}</span>
         <span>{usd.format(usage.costUSD)}</span>
         <span>{`${count.format(usage.calls)} calls`}</span>
       </div>
-      <table aria-label="Tokens by kind" className="w-full max-w-md border-collapse text-left text-xs">
-        <tbody>
+      <table aria-label="Tokens by kind" className="w-full text-left">
+        <tbody className="divide-y divide-border">
           {rows.map(row => (
-            <tr key={row.name} className="border-t border-border">
-              <td className="py-1">{row.name}</td>
-              <td className="py-1 text-right">{count.format(row.value)}</td>
-              <td className="py-1 pl-3 text-muted-foreground">{row.counted ? 'counted' : 'not counted'}</td>
+            <tr key={row.name}>
+              <td className="py-1.5">{row.name}</td>
+              <td className="text-right">{count.format(row.value)}</td>
+              <td className="w-28 pl-3 text-right text-muted-foreground">{row.counted ? 'counted' : 'not counted'}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      <p className="text-xs text-muted-foreground">
-        Counted tokens are input, cache writes, output and reasoning. Cache reads, the conversation an agent sends again on
-        every turn, are left out, as model providers leave them out of their input limits.
-      </p>
-      <p className="text-xs text-muted-foreground">
-        The cost is in USD: the cost the provider reported for each call, or else its list price, each kind of token at the
-        model's price for it. The calls use this organization's own model keys, so the provider bills the organization.
-        {usage.otherCurrencyCalls > 0 && ` ${count.format(usage.otherCurrencyCalls)} calls priced in another currency count their tokens but not their cost, since there is no rate to convert them.`}
+      <p className="text-muted-foreground">
+        USD totals use the cost the provider reported for each call, or else its list price. The provider bills your organization directly.
+        {usage.otherCurrencyCalls > 0 && ` ${count.format(usage.otherCurrencyCalls)} calls priced in another currency count toward tokens only.`}
       </p>
     </section>
   );

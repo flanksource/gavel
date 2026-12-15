@@ -301,7 +301,7 @@ it('shows how a run uses the key runs use', async () => {
   stubServer([teamKey(), consoleKey()], true);
   render(<ModelKeysPage />, { wrapper: queryTestWrapper() });
   const how = within(await screen.findByRole('region', { name: 'How a run uses the key' }));
-  expect(how.getByText('The key never enters a run\'s sandbox. Substrate\'s egress gateway adds it to the run\'s requests to the provider, and to no other host.')).toBeTruthy();
+  expect(how.getByText('The key stays outside the sandbox. The gateway adds it only to requests to your provider.')).toBeTruthy();
   expect(await how.findByText('ANTHROPIC_API_KEY=injected-by-the-substrate-egress-gateway')).toBeTruthy();
   expect(how.getByText('x-api-key: sk-ant-svc…')).toBeTruthy();
   expect(how.getByText('api.anthropic.com')).toBeTruthy();

@@ -42,7 +42,7 @@ it('shows the disk the sticky sandboxes hold now against the storage budget, and
   render(<StickyStorage />, { wrapper: queryTestWrapper() });
 
   expect(await screen.findByText('3.5 GiB')).toBeTruthy();
-  expect(screen.getByText('held now, of a 4 GiB budget')).toBeTruthy();
+  expect(screen.getByText('of 4 GiB used')).toBeTruthy();
   expect(screen.getByText('Near its limit')).toBeTruthy();
   expect(screen.getByRole('progressbar', { name: 'Storage held of its budget' }).getAttribute('aria-valuenow')).toBe('88');
   expect(await screen.findByRole('heading', { name: 'Storage this month' })).toBeTruthy();
@@ -54,8 +54,8 @@ it('says when no budget caps the storage', async () => {
   render(<StickyStorage />, { wrapper: queryTestWrapper() });
 
   expect(await screen.findByText('3.5 GiB')).toBeTruthy();
-  expect(screen.getByText('held now')).toBeTruthy();
-  expect(screen.getByText('No storage budget: new sticky sandboxes are not refused for their disk.')).toBeTruthy();
+  expect(screen.getByText('used')).toBeTruthy();
+  expect(screen.getByText('No storage limit is set.')).toBeTruthy();
   expect(screen.queryByRole('progressbar')).toBeNull();
 });
 
@@ -63,14 +63,14 @@ it('says what the storage counts and what a used-up budget refuses', async () =>
   stubServer([]);
   render(<StickyStorage />, { wrapper: queryTestWrapper() });
 
-  expect(await screen.findByText('What each sandbox wrote to disk since its environment was created, measured while no run uses it. Once the budget is used up, new sticky sandboxes are refused; the ones there go on serving runs.')).toBeTruthy();
+  expect(await screen.findByText('Gavel measures disk usage when sandboxes are idle. At the limit, existing sandboxes keep running, but you can’t create new ones.')).toBeTruthy();
 });
 
 it('offers a member no storage budget to add or edit', async () => {
   stubServer([{ resource: 'storage', kind: 'concurrent', amount: 4, used: 3.5 }]);
   render(<StickyStorage />, { wrapper: queryTestWrapper() });
 
-  await screen.findByText('held now, of a 4 GiB budget');
+  await screen.findByText('of 4 GiB used');
   expect(screen.queryByRole('button', { name: /storage budget/ })).toBeNull();
 });
 

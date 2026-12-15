@@ -23,6 +23,7 @@ import { SyncIndicator } from './SyncIndicator';
 import { Avatar } from './Avatar';
 
 interface Props {
+  inbox?: boolean;
   pr: PRItem;
   selected: boolean;
   unread?: boolean;
@@ -160,11 +161,29 @@ function RowAge({ iso }: { iso: string }) {
   return <span className="whitespace-nowrap tabular-nums" title={iso}>{ageShort(iso)}</span>;
 }
 
-export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, mobile, linkedTodos, linkedTodosError, onClick }: Props) {
+export function PRRow({ pr, selected, unread, syncStatus, gavelResults, viewer, mobile, linkedTodos, linkedTodosError, onClick, inbox }: Props) {
   const hasConflict = !pr.isDraft && pr.mergeable === 'CONFLICTING';
   const status = prStatusIcon(pr, gavelResults);
   const StatusIcon = status.icon;
   const showAuthor = !!pr.author && pr.author.toLowerCase() !== viewer?.toLowerCase();
+
+  if (inbox) return (
+    <button type="button" className="inbox-row flex w-full items-start gap-3 text-left" aria-current={selected} onClick={onClick}>
+      <StatusIcon className={`mt-0.5 shrink-0 text-base ${status.color}`} title={status.title} aria-label={status.title} />
+      <span className="min-w-0 flex-1">
+        <span className="line-clamp-2 break-words text-sm font-medium" title={pr.title}>{pr.title}</span>
+        <span className="mt-0.5 flex items-center gap-1.5 text-[13px] text-muted-foreground">
+          <span className="truncate">{pr.repo}</span>
+          <span className="shrink-0">#{pr.number}</span>
+          {hasConflict && <UiGitMerge className="text-red-500" title="Merge conflicts" />}
+        </span>
+      </span>
+      <span className="flex items-center gap-1.5 text-xs leading-5 text-muted-foreground">
+        {unread && <span className="size-1.5 rounded-full bg-primary" aria-label="unread" />}
+        <RowAge iso={pr.updatedAt} />
+      </span>
+    </button>
+  );
 
   return (
     <ListMenuItem

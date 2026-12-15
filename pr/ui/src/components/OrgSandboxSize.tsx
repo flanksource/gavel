@@ -3,6 +3,7 @@
 // when it is more than a concurrent budget lets one run hold.
 import { queryKeys } from '../query';
 import { useBudgets } from './OrgBudgets';
+import { SettingsHeader } from './settings/SettingsHeader';
 import { SandboxSizeEditor, figure, sizeName, type EnteredSize, type PlatformSandboxSize, type PlatformSize } from './SandboxSize';
 
 // OrgSandboxSize is the organization's sandbox size, the most its admins may set, when they are
@@ -31,15 +32,11 @@ export function OrgSandboxSizePanel() {
 
   return (
     <SandboxSizeEditor<OrgSandboxSize>
-      className="flex flex-col gap-2"
+      className="flex flex-col gap-3 text-sm"
       header={(
-        <>
-          <h3 className="font-medium">Sandbox size</h3>
-          <p className="text-xs text-muted-foreground">
-            The CPU and memory substrate gives each of this organization's sandbox environments, and holds it to.
-            Runs started from now on get the new size; runs already going keep theirs.
-          </p>
-        </>
+        <SettingsHeader title="Sandbox size">
+          Changes apply to new runs only.
+        </SettingsHeader>
       )}
       url="/api/sandbox-size"
       queryKey={queryKeys.sandboxSize()}
@@ -48,7 +45,7 @@ export function OrgSandboxSizePanel() {
       changes={[queryKeys.sandboxTemplate()]}
       notes={(data, entered) => (
         <>
-          {data.max && <p className="text-muted-foreground">{`An organization admin can set up to ${sizeName(data.max)}.`}</p>}
+          {data.max && <p className="text-[13px] text-muted-foreground">{data.canEdit ? `Maximum: ${sizeName(data.max)}` : `An organization admin can set up to ${sizeName(data.max)}.`}</p>}
           {!data.canEdit && <p className="text-muted-foreground">Only an organization admin can change the sandbox size.</p>}
           {data.canEdit && overBudgets(entered).map(warning => <p key={warning} className="text-amber-600">{warning}</p>)}
         </>

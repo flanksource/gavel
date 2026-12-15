@@ -1,46 +1,83 @@
-// Shows who is signed in: Clerk's org switcher (whose "Manage organization" opens the organization
-// settings page) and user button (with SSH keys and commit identity pages) in clerk mode, or a menu on
-// the local `gavel login` identity in none mode. Both user menus carry the Grabber help.
+// The organization switcher changes scope. Personal settings live under the avatar.
 import { useState } from 'react';
-import { OrganizationSwitcher, UserButton } from '@clerk/react';
+import { OrganizationSwitcher, UserButton, useClerk, useOrganization, useUser } from '@clerk/react';
 import { useQuery } from '@tanstack/react-query';
-import { Button, DropdownMenu } from '@flanksource/clicky-ui/components';
-import { UiKey, UiSearch, UiUser } from '@flanksource/clicky-ui/icons';
+import { Button, DropdownMenu, Modal, SegmentedControl } from '@flanksource/clicky-ui/components';
+import { useTheme } from '@flanksource/clicky-ui/hooks';
+import { UiChevronDown, UiDesktop, UiKey, UiSearch, UiUser } from '@flanksource/clicky-ui/icons';
 import { currentAuthMode } from '../query';
 import { CommitIdentityPanel } from './CommitIdentityPanel';
 import { ConnectGitHubButton } from './GitHubConnect';
 import { GrabberExtensionHelpModal, GRABBER_HELP_TITLE } from './GrabberExtensionHelp';
 import { meQuery } from './oneShotQueries';
-import { settingsPath } from './OrganizationSettings';
+import { profileColors, settingsPath } from './OrganizationSettings';
 import { SSHKeysPanel } from './SSHKeysPanel';
 
-export function UserMenu() {
+export function UserMenu({ inbox = false }: { inbox?: boolean }) {
   const [grabberOpen, setGrabberOpen] = useState(false);
   const openGrabber = () => setGrabberOpen(true);
   return (
     <>
-      {currentAuthMode() === 'clerk' ? <ClerkUserMenu onGrabber={openGrabber} /> : <LocalIdentity onGrabber={openGrabber} />}
+      {currentAuthMode() === 'clerk' ? <ClerkUserMenu inbox={inbox} onGrabber={openGrabber} /> : <LocalIdentity onGrabber={openGrabber} />}
       {grabberOpen && <GrabberExtensionHelpModal onClose={() => setGrabberOpen(false)} />}
     </>
   );
 }
 
-function ClerkUserMenu({ onGrabber }: { onGrabber: () => void }) {
-  // Switching organizations reloads the page (Clerk's navigation loads the page for
-  // anywhere outside the settings, see clerkNavigation), which clears cached queries
-  // and reopens event streams for the new org.
+export function WorkspaceSwitcher() {
+  const { organization } = useOrganization();
+  const { user } = useUser();
+  const { setActive } = useClerk();
+  const [error, setError] = useState(false);
+  if (!organization || !user) return null;
+  const others = user.organizationMemberships.filter(m => m.organization.id !== organization.id);
+  const current = <>
+    <img className="size-5 rounded" src={organization.imageUrl} alt="" />
+    <span className="max-w-44 truncate text-sm font-medium">{organization.name}</span>
+  </>;
+  if (!others.length) return <span className="flex items-center gap-2 px-2">{current}</span>;
+  return (
+    <>
+      {error && <span role="alert" className="text-xs text-destructive">Could not switch organization</span>}
+      <DropdownMenu align="left" menuLabel="Organizations"
+        trigger={<Button variant="ghost" size="sm" aria-label={`Switch organization: ${organization.name}`}>{current}<UiChevronDown /></Button>}
+        items={others.map(({ organization: org }) => ({
+          label: org.name,
+          onSelect: async () => {
+            setError(false);
+            try {
+              // Reload to clear queries and event streams scoped to the previous organization.
+              await setActive({ organization: org.id, redirectUrl: '/' });
+            } catch { setError(true); }
+          },
+        }))} />
+    </>
+  );
+}
+
+function Appearance({ onClose }: { onClose: () => void }) {
+  const { theme, setTheme } = useTheme();
+  return (
+    <Modal open title="Appearance" size="sm" onClose={onClose}>
+      <SegmentedControl aria-label="Theme" value={theme} onChange={setTheme}
+        options={[{ id: 'system', label: 'System' }, { id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }]} />
+    </Modal>
+  );
+}
+
+function ClerkUserMenu({ inbox, onGrabber }: { inbox: boolean; onGrabber: () => void }) {
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
   return (
     <div className="flex items-center gap-2">
-      <ConnectGitHubButton />
-      <OrganizationSwitcher
-        appearance={{ elements: { organizationSwitcherTrigger: { color: 'var(--foreground)' } } }}
-        hidePersonal
-        afterSelectOrganizationUrl="/"
-        organizationProfileMode="navigation"
-        organizationProfileUrl={settingsPath}
-      />
-      <UserButton>
+      {!inbox && <>
+        <ConnectGitHubButton />
+        <OrganizationSwitcher appearance={{ elements: { organizationSwitcherTrigger: { color: 'var(--foreground)' } } }}
+          hidePersonal afterSelectOrganizationUrl="/" organizationProfileMode="navigation" organizationProfileUrl={settingsPath} />
+      </>}
+      {appearanceOpen && <Appearance onClose={() => setAppearanceOpen(false)} />}
+      <UserButton appearance={inbox ? { variables: profileColors } : undefined}>
         <UserButton.MenuItems>
+          {inbox && <UserButton.Action label="Appearance" labelIcon={<UiDesktop />} onClick={() => setAppearanceOpen(true)} />}
           <UserButton.Action label="Grabber" labelIcon={<UiSearch />} onClick={onGrabber} />
         </UserButton.MenuItems>
         <UserButton.UserProfilePage label="SSH keys" url="ssh-keys" labelIcon={<UiKey />}>

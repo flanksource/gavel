@@ -4,6 +4,7 @@ import { lazy, Suspense, useState, useEffect, useEffectEvent, useMemo, useCallba
 import type { PRItem, PRInfo, SearchConfig, Project } from './types';
 import { PRList } from './components/PRList';
 import { RepoVisibilityPicker } from './components/RepoVisibilityPicker';
+import { ConnectGitHubButton } from './components/GitHubConnect';
 import { PRDetailPanel } from './components/PRDetail';
 import { FilterBar, emptyFilters, type Filters } from './components/FilterBar';
 import { AppShell, Button, SplitButton } from '@flanksource/clicky-ui/components';
@@ -31,7 +32,7 @@ import { RunsView } from './components/RunsView';
 import { OrganizationSettings } from './components/OrganizationSettings';
 import { PastDueBanner, usePastDuePlan } from './components/billing/PastDueBanner';
 import { ThemeToggle } from './components/ThemeToggle';
-import { UserMenu } from './components/UserMenu';
+import { UserMenu, WorkspaceSwitcher } from './components/UserMenu';
 import { githubScopeVisible, hostControlsVisible, tabFor, visibleTabs } from './hostedUI';
 import { currentAuthMode } from './query';
 import { meQuery } from './components/oneShotQueries';
@@ -60,7 +61,7 @@ import { useAppQueries } from './useAppQueries';
 import { useAppMutations } from './useAppMutations';
 import { usePRDetailStream } from './usePRDetailStream';
 import { useIsMobile } from './useIsMobile';
-import { UiActivity, UiAdd, UiArrowLeft, UiChatDots, UiCheck, UiCog, UiCopy, UiDotsVertical, UiFolderGit, UiGitPr, UiJson, UiListChecks, UiMarkdown, UiOrganization, UiPlay, UiRobotAi, UiSearch, UiTerminal } from '@flanksource/clicky-ui/icons';
+import { UiActivity, UiAdd, UiArrowLeft, UiChatDots, UiCheck, UiCog, UiCopy, UiDotsVertical, UiFolder, UiGitPr, UiJson, UiListChecks, UiMarkdown, UiOrganization, UiPlayCircle, UiRobotAi, UiSearch, UiTerminal } from '@flanksource/clicky-ui/icons';
 import { SessionsDetailPane, SessionsSidebar } from './components/sessions/SessionsView';
 import { MenubarView } from './components/mobile/MenubarView';
 import { MobilePRList } from './components/mobile/MobilePRList';
@@ -169,6 +170,7 @@ export function App() {
   const syncedScopeProject = useRef(initialConfig.project ?? '');
   const visible = useDocumentVisible();
   const isMobile = useIsMobile();
+  const inbox = !isMobile && !hostControls;
   const me = useQuery(meQuery());
 
   const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
@@ -746,26 +748,39 @@ export function App() {
   }
 
   const chatButton = hostControls && <ChatButton label="Open Gavel assistant" contextItems={chatPageContext} />;
+  const repositoryPicker = !githubScopeVisible(authMode) && (
+    <RepoVisibilityPicker
+      projects={allProjects}
+      onSetRepoHidden={(dir, hidden) => setProjectHidden({ dir, hidden })}
+      onSetOwnerHidden={(owner, hidden) => setOwnerHidden({ owner, hidden })}
+    />
+  );
+  const noRepositories = inbox && projectsLoaded && !projectError && allProjects.length === 0;
   // The phone header keeps the assistant beside search and folds every other
   // action into the ⋮ toolbar row; `overflow` is that row, so it leaves out the
   // actions the header already shows.
   const shellActions = (overflow: boolean) => (
     <>
       {overflow && activeTab === 'todos' && <TodoReviewButton review={review} />}
-      {!overflow && <TodoNewButton disabled={todoWorkspaces.length === 0} onNew={newTodo} />}
+      {inbox && activeTab === 'todos' && review.count > 0 && !review.active && (
+        <div className="mr-auto"><TodoReviewButton review={review} /></div>
+      )}
+      {inbox && activeTab === 'settings' && <div className="mr-auto"><WorkspaceSwitcher /></div>}
+      {inbox && <div className="absolute left-1/2 z-30 -translate-x-1/2">{repositoryPicker}</div>}
+      {inbox ? (
+        <>
+          <Button variant="ghost" size="icon" title="Search (Ctrl+K)" aria-label="Search" onClick={() => setPaletteOpen(true)}><UiSearch /></Button>
+          <Button variant="ghost" size="icon" title="New todo" aria-label="New todo" disabled={!todoWorkspaces.length} onClick={newTodo}><UiAdd /></Button>
+        </>
+      ) : !overflow && <TodoNewButton disabled={todoWorkspaces.length === 0} onNew={newTodo} />}
       {!overflow && chatButton}
       {hostControls && <TaskManagerButton basePath="/api/v1" />}
       {hostControls && <ProcessManager projects={scopedProjects} onProcChanged={onProcChanged} />}
       {githubScopeVisible(authMode) ? (
         <OrgChooser config={{ ...config, project: scopeProject }} projects={allProjects} onChange={updateScopeConfig} onSetProjectHidden={hideProject} onSetOrgHidden={hideOrg} />
-      ) : (
-        <RepoVisibilityPicker
-          projects={allProjects}
-          onSetRepoHidden={(dir, hidden) => setProjectHidden({ dir, hidden })}
-          onSetOwnerHidden={(owner, hidden) => setOwnerHidden({ owner, hidden })}
-        />
-      )}
+      ) : !inbox && repositoryPicker}
       <StatusIndicator
+        issuesOnly={inbox && !statusOpen}
         onOpenChange={setStatusOpen}
         fetchedAt={fetchedAt}
         error={error}
@@ -790,8 +805,14 @@ export function App() {
           <UiCog />
         </Button>
       )}
-      <UserMenu />
-      <ThemeToggle />
+      <UserMenu inbox={inbox} />
+      {!inbox && <ThemeToggle />}
+      {inbox && (
+        <Button variant="ghost" size="icon" title="Organization settings" aria-label="Organization settings"
+          aria-current={activeTab === 'settings' ? 'page' : undefined} onClick={() => changeTab('settings')}>
+          <UiCog />
+        </Button>
+      )}
     </>
   );
   const bodyBackByTab: Partial<Record<Tab, { selected: boolean; onBack: () => void; label: string }>> = {
@@ -830,7 +851,7 @@ export function App() {
   // A phone keeps the list's chrome to one row: the count sits beside the
   // Filters button and the exports move under ⋮.
   const prFilterBar = prListChrome
-    ? <FilterBar filters={filters} onChange={handleFiltersChange} counts={counts} repos={reposList} authors={authors} trailing={prCount} />
+    ? <FilterBar compact={inbox} filters={filters} onChange={handleFiltersChange} counts={counts} repos={reposList} authors={authors} trailing={prCount} />
     : undefined;
   // A phone gets the playground's AppShell header: tabs move into the
   // navigation drawer, the header keeps search, the assistant and ⋮, and ⋮
@@ -846,7 +867,7 @@ export function App() {
   return (
     <GitScanContext.Provider value={setGitScan}>
       <AppShell
-        brand={headerBack ? (
+        brand={inbox ? <img src="/favicon.svg" alt="Gavel" className="size-8" /> : headerBack ? (
           <>
             <Button variant="ghost" size="icon" type="button" onClick={headerBack.onBack} aria-label={headerBack.label} title={headerBack.label} className="size-9 shrink-0">
               <UiArrowLeft />
@@ -877,7 +898,14 @@ export function App() {
               toolbar: withPastDue(mobileToolbar),
               toolbarClassName: '[@media(pointer:coarse)]:[&_button]:min-h-11 [@media(pointer:coarse)]:[&_button]:min-w-11',
             }
-          : {
+          : inbox ? {
+              className: 'inbox',
+              sidebarWidth: 64,
+              collapsible: false,
+              sidebarClassName: 'bg-muted/40 text-muted-foreground border-border [&>div]:border-border [&_button_svg]:size-5',
+              sidebar: <TabBar active={activeTab} onChange={changeTab} rail />,
+              toolbar: pastDuePlan && <PastDueBanner plan={pastDuePlan} />,
+            } : {
               nav: <TabBar active={activeTab} onChange={changeTab} />,
               search: <SearchTrigger onOpen={() => setPaletteOpen(true)} />,
               headerClassName: 'gap-2 py-2 [&_[data-slot=app-shell-search]]:min-w-32',
@@ -888,13 +916,22 @@ export function App() {
           settingsPage ? undefined : activeTab === 'prs' ? (
             isMobile && !selected
               ? <MobilePRList {...prListProps} onRefresh={refreshPRs} refreshing={refreshingPRs} />
-              : <PRList {...prListProps} />
+              : inbox ? (
+                <div className="flex h-full flex-col">
+                  <div className="flex min-h-16 flex-wrap items-center justify-between gap-1 px-5">
+                    <h1>Pull requests <span className="text-[13px] font-normal tabular-nums text-muted-foreground">{filtered.length}</span></h1>
+                    {prFilterBar}
+                  </div>
+                  <PRList {...prListProps} inbox />
+                  {noRepositories && !filtered.length && <div className="text-center"><ConnectGitHubButton /></div>}
+                </div>
+              ) : <PRList {...prListProps} />
           ) : activeTab === 'projects' && !hostControls ? (
-            <HostedProjectsSidebar projects={visibleProjects} selectedName={selectedPath} onSelect={navigateProject} />
+            <HostedProjectsSidebar projects={visibleProjects} selectedName={selectedPath} onSelect={navigateProject} noRepositories={noRepositories} />
           ) : activeTab === 'projects' ? (
             projectSidebar
           ) : activeTab === 'todos' && !todosFullWidth ? (
-            <TodoWorkspaceList todos={todos} projectsLoaded={projectsLoaded} projectError={projectError} />
+            <TodoWorkspaceList todos={todos} projectsLoaded={projectsLoaded} projectError={projectError} inbox={inbox} />
           ) : activeTab === 'comments' ? (
             <CommentsSidebar query={comments} projects={visibleProjects} projectsLoaded={projectsLoaded} projectError={projectError}
               filters={commentFilters ?? emptyCommentFilters} selectedId={selectedPath} onSelect={navigateComment}
@@ -913,7 +950,7 @@ export function App() {
       >
         {settingsPage ? settingsPage : activeTab === 'prs' ? (
           selected ? (
-            <PRDetailPanel pr={selected} detail={detail} loading={detailLoading} projects={scopedProjects} onActionDone={refreshDetail} onRefresh={refreshDetail} onClose={closeSelectedPR} exportAction={exportButton} />
+            <PRDetailPanel inbox={inbox} pr={selected} detail={detail} loading={detailLoading} projects={scopedProjects} onActionDone={refreshDetail} onRefresh={refreshDetail} onClose={closeSelectedPR} exportAction={exportButton} />
           ) : (
             <EmptyPane icon={UiGitPr}>Select a PR to view details</EmptyPane>
           )
@@ -958,7 +995,7 @@ export function App() {
             <PlatformView selectedOrg={selectedPath} onSelectOrg={navigatePlatformOrg} />
           </Suspense>
         ) : activeTab === 'settings' ? (
-          <OrganizationSettings />
+          <OrganizationSettings section={selectedPath} projects={allProjects} onSelect={inbox ? path => commitRoute({ ...routeState, selectedPath: path }) : undefined} />
         ) : activeTab === 'prompts' ? (
           <PromptsView
             projects={scopedProjects}
@@ -991,10 +1028,10 @@ export function App() {
 
 const allTabs: { id: Tab; label: string; icon: ComponentType<IconProps> }[] = [
   { id: 'prs', label: 'PRs', icon: UiGitPr },
-  { id: 'projects', label: 'Projects', icon: UiFolderGit },
+  { id: 'projects', label: 'Projects', icon: UiFolder },
   { id: 'todos', label: 'Todos', icon: UiCheck },
   { id: 'comments', label: 'Comments', icon: UiChatDots },
-  { id: 'runs', label: 'Runs', icon: UiPlay },
+  { id: 'runs', label: 'Runs', icon: UiPlayCircle },
   { id: 'sessions', label: 'Sessions', icon: UiTerminal },
   { id: 'tasks', label: 'Tasks', icon: UiListChecks },
   { id: 'prompts', label: 'Prompts', icon: UiRobotAi },
@@ -1055,25 +1092,28 @@ function MobileShellActions({ chat, newTodoDisabled, onNewTodo, moreOpen, onSear
   );
 }
 
-function TabBar({ active, onChange }: { active: Tab; onChange: (t: Tab) => void }) {
+function TabBar({ active, onChange, rail }: { active: Tab; onChange: (t: Tab) => void; rail?: boolean }) {
   const me = useQuery(meQuery());
   return (
-    <div className="flex gap-1 border-b border-transparent">
+    <div role={rail ? 'navigation' : undefined} aria-label={rail ? 'Gavel navigation' : undefined} className={rail ? 'flex flex-col items-center gap-2 pt-2' : 'flex gap-1 border-b border-transparent'}>
       {shownTabs(me.data?.user?.platformAdmin).map(t => {
         const Icon = t.icon;
         return (
           <Button
             variant="ghost"
             key={t.id}
+            title={rail ? t.label : undefined}
+            aria-label={t.label}
+            aria-current={active === t.id ? 'page' : undefined}
             onClick={() => onChange(t.id)}
-            className={`gap-1.5 px-2 py-1.5 text-sm rounded-md transition h-auto justify-start ${
+            className={`${rail ? 'size-10 rounded-xl' : 'gap-1.5 px-2 py-1.5 text-sm rounded-md transition h-auto justify-start'} ${
               active === t.id
                 ? 'bg-primary/10 text-primary font-medium'
                 : 'text-muted-foreground hover:bg-muted'
             }`}
           >
-            <Icon className="max-[1400px]:hidden" />
-            {t.label}
+            <Icon className={rail ? 'size-5 text-xl' : 'max-[1400px]:hidden'} />
+            {!rail && t.label}
           </Button>
         );
       })}

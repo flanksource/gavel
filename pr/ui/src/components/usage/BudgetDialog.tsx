@@ -17,7 +17,7 @@ interface Models {
 
 const resources: Resource[] = ['cpu', 'memory', 'storage', 'tokens', 'usd'];
 const gib = 2 ** 30;
-const inputClass = 'rounded border border-border bg-background px-2 py-1.5 text-sm';
+const inputClass = 'h-9 rounded-md bg-muted px-3 text-sm';
 
 // budgetURL is where a budget is set or removed: its model, which may hold a slash, as a parameter.
 export function budgetURL(resource: Resource, kind: Kind, model?: string): string {
@@ -37,9 +37,9 @@ function useModels(pattern: string) {
 // consequence is what a budget of resource and kind does once reached.
 function consequence(resource: Resource, kind: Kind): string {
   if (resource === 'storage') return 'Once reached, it refuses new sticky sandboxes; the ones there go on serving runs.';
-  if (kind === 'concurrent') return 'A run that would take the organization over it waits its turn for room, and fails if none comes in time.';
-  if (resource === 'tokens' || resource === 'usd') return 'Once used up, it refuses new agent runs and stops the running ones, saying why; jobs call no models and go on.';
-  return 'Once used up, it refuses new runs and stops the running ones, saying why, until its window moves on.';
+  if (kind === 'concurrent') return 'Runs wait for capacity and fail if they time out.';
+  if (resource === 'tokens' || resource === 'usd') return 'At the limit, new and active agent runs stop. Jobs continue.';
+  return 'At the limit, active runs stop and new runs are blocked until capacity resets.';
 }
 
 // verdict says where the organization's use stands against amount, and what saving does if past it.
@@ -92,7 +92,7 @@ export function BudgetDialog({ budget, resource: initial = 'cpu', onClose }: Pro
       open
       onClose={onClose}
       title={title}
-      size="md"
+      size="lg"
       footer={
         <div className="flex items-center justify-end gap-2">
           <Button variant="outline" onClick={onClose}>Cancel</Button>
@@ -103,10 +103,10 @@ export function BudgetDialog({ budget, resource: initial = 'cpu', onClose }: Pro
       <div className="flex flex-col gap-5 text-sm">
         {!budget && (
           <fieldset className="flex flex-col gap-2">
-            <legend className="mb-2 font-semibold">What it caps</legend>
+            <legend className="mb-2 font-medium">Resource</legend>
             <div className="flex flex-wrap gap-2">
               {resources.map(r => (
-                <Button key={r} type="button" variant={r === resource ? 'default' : 'outline'} aria-pressed={r === resource} onClick={() => setResource(r)}>
+                <Button key={r} type="button" variant={r === resource ? 'default' : 'ghost'} aria-pressed={r === resource} onClick={() => setResource(r)}>
                   {resourceNames[r]}
                 </Button>
               ))}
@@ -115,19 +115,19 @@ export function BudgetDialog({ budget, resource: initial = 'cpu', onClose }: Pro
         )}
         {!budget && eitherKind && (
           <fieldset className="flex flex-col gap-2">
-            <legend className="mb-2 font-semibold">How it caps</legend>
+            <legend className="mb-2 font-medium">Limit type</legend>
             <div className="grid grid-cols-2 gap-2">
-              {([['cumulative', 'Total over a window', `${unit(resource, 'cumulative')} spent in a window`], ['concurrent', 'At once', `${unit(resource, 'concurrent')} across running runs`]] as const).map(([value, label, hint]) => (
+              {([['cumulative', 'Total over a window', `${unit(resource, 'cumulative')} per window`], ['concurrent', 'At once', `${unit(resource, 'concurrent')} across active runs`]] as const).map(([value, label, hint]) => (
                 <Button
                   key={value}
-                  variant="outline"
+                  variant="ghost"
                   type="button"
                   aria-pressed={kind === value}
                   onClick={() => setKind(value)}
-                  className={`h-auto flex-col items-start justify-start gap-0.5 whitespace-normal rounded-lg p-3 text-left font-normal ${kind === value ? 'border-2 border-primary' : 'border-border'}`}
+                  className="h-auto flex-col items-start justify-start gap-0.5 whitespace-normal p-3 text-left font-normal aria-pressed:bg-primary/10 aria-pressed:text-primary"
                 >
-                  <span className="block font-semibold">{label}</span>
-                  <span className="text-xs text-muted-foreground">{hint}</span>
+                  <span className="font-medium">{label}</span>
+                  <span className="text-[13px] text-muted-foreground">{hint}</span>
                 </Button>
               ))}
             </div>
@@ -135,13 +135,13 @@ export function BudgetDialog({ budget, resource: initial = 'cpu', onClose }: Pro
         )}
         <div className="flex flex-wrap gap-4">
           <label className="flex flex-1 basis-44 flex-col gap-1.5">
-            <span className="font-semibold">{`Amount (${unit(resource, kind)})`}</span>
+            <span className="font-medium">{`Amount (${unit(resource, kind)})`}</span>
             <input className={inputClass} type="number" min="0" step="any" aria-label={`Amount (${unit(resource, kind)})`} value={amount} onChange={event => setAmount(event.target.value)} />
           </label>
           {kind === 'cumulative' && (
             <label className="flex flex-1 basis-44 flex-col gap-1.5">
-              <span className="font-semibold">Window</span>
-              <Select aria-label="Budget window" value={budgetWindow} onChange={event => setBudgetWindow(event.target.value)}>
+              <span className="font-medium">Window</span>
+              <Select className="border-0 bg-muted shadow-none" aria-label="Budget window" value={budgetWindow} onChange={event => setBudgetWindow(event.target.value)}>
                 {budgetWindows.map(w => <option key={w.value} value={w.value}>{w.label}</option>)}
               </Select>
             </label>
@@ -150,7 +150,7 @@ export function BudgetDialog({ budget, resource: initial = 'cpu', onClose }: Pro
         {perModel && !budget && <ModelPattern pattern={model} onChange={setModel} />}
         {perModel && budget && <p>{budget.model ? `Counts the calls of the models matching ${budget.model}.` : 'Counts every model\'s calls.'}</p>}
         <Preview resource={resource} kind={kind} amount={Number(amount)} window={budgetWindow} pattern={pattern} />
-        <p className="text-muted-foreground">{consequence(resource, kind)}</p>
+        <p className="text-[13px] text-muted-foreground">{consequence(resource, kind)}</p>
         {save.error && <p role="alert" className="text-destructive">{errorText(save.error)}</p>}
       </div>
     </Modal>
@@ -200,10 +200,10 @@ function Preview({ resource, kind, amount, window, pattern }: { resource: Resour
   }
   const state = verdict(resource, kind, used, amount);
   return (
-    <section aria-label="Against what this organization uses" className="flex flex-col gap-2 rounded-lg border border-border bg-muted/40 p-4">
-      <span className="font-semibold">Against what this organization uses</span>
-      <div aria-hidden className="h-2.5 overflow-hidden rounded bg-muted">
-        <div className="h-2.5" style={{ width: `${Math.min(100, (used / amount) * 100)}%`, background: state.color }} />
+    <section aria-label="Usage preview" className="flex flex-col gap-1.5 text-[13px] tabular-nums">
+      <span className="text-sm font-medium">Usage preview</span>
+      <div aria-hidden className="h-1.5 overflow-hidden rounded bg-muted">
+        <div className="h-full" style={{ width: `${Math.min(100, (used / amount) * 100)}%`, background: state.color }} />
       </div>
       <span>{share(resource, kind, used, amount, what)}</span>
       {before && lastWindow.data && <span>{share(resource, kind, chartPoints(lastWindow.data.series, resource).at(-1)?.value ?? 0, amount, `used ${before.period}`)}</span>}
@@ -220,7 +220,7 @@ function ModelPattern({ pattern, onChange }: { pattern: string; onChange: (patte
   const matches = pattern.trim() ? preview.data?.matches : undefined;
   return (
     <label className="flex flex-col gap-1.5">
-      <span className="font-semibold">Models</span>
+      <span className="font-medium">Models</span>
       <input
         className={`${inputClass} font-mono`}
         aria-label="Models"
@@ -232,7 +232,7 @@ function ModelPattern({ pattern, onChange }: { pattern: string; onChange: (patte
       <datalist id="budget-models">
         {models.data?.models.map(model => <option key={model.id} value={model.id}>{model.label ?? model.id}</option>)}
       </datalist>
-      <span className="text-xs text-muted-foreground">
+      <span className="text-[13px] text-muted-foreground">
         {!pattern.trim() && 'Counts every model\'s calls.'}
         {matches && matches.length > 0 && `Counts the calls of ${matches.join(', ')}.`}
         {matches && matches.length === 0 && 'Matches no model known yet; it counts the calls of one that matches once one is made.'}

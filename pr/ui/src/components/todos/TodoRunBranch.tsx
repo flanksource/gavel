@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Badge } from '@flanksource/clicky-ui/data';
 import { UiGitBranch, UiWarningTriangle } from '@flanksource/clicky-ui/icons';
+import { SettingsDisclosure } from '../settings/SettingsDisclosure';
 import type { TodoEvent } from '../../types';
 import { lineComments, type LineCommentAnchor, type LineCommentPatch } from './lineComments';
 import { TodoRunChanges } from './TodoRunChanges';
@@ -24,6 +25,7 @@ function KeptWorktreeWarning({ path, reason, dirty }: { path?: string; reason?: 
 export interface TodoRunBranchProps {
   dir: string;
   todoRef: string;
+  collapseRetired?: boolean;
   /**
    * Actions for the run's branch (e.g. landing it), rendered as items of the
    * header's wrapping row: an item with `basis-full` takes a full-width line.
@@ -41,7 +43,7 @@ export interface TodoRunBranchProps {
  * teardown kept the worktree, and the commits it made. Renders nothing until a
  * run records a worktree or commits.
  */
-export function TodoRunBranch({ dir, todoRef, renderActions, events, onPatch }: TodoRunBranchProps) {
+export function TodoRunBranch({ dir, todoRef, collapseRetired, renderActions, events, onPatch }: TodoRunBranchProps) {
   const { detail, error } = useTodoSessionDetail(dir, todoRef, !!todoRef);
   const latest = detail ? latestRunWorkspace(detail.attempts) : null;
   if (!latest && !error) return null;
@@ -59,13 +61,14 @@ export function TodoRunBranch({ dir, todoRef, renderActions, events, onPatch }: 
       }
     : undefined;
 
-  return (
-    <section className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
+  const retired = collapseRetired && worktree?.branchDeleted && worktree.removed && !worktree.kept && !commits.length && !error;
+  const branchDetails = (
+    <>
       <div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/30 px-3 py-2.5">
         <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground">
           <UiGitBranch className="text-xs" />
         </span>
-        <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Run branch</span>
+        {!retired && <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Run branch</span>}
         {worktree?.branch && <Badge variant="outline" size="sm" icon={UiGitBranch} clickToCopy>{worktree.branch}</Badge>}
         {worktree?.setup && worktree.head && (
           <span className="font-mono text-[11px] text-muted-foreground" title={`${worktree.setup}..${worktree.head}`}>
@@ -90,6 +93,16 @@ export function TodoRunBranch({ dir, todoRef, renderActions, events, onPatch }: 
           lineComments={lineCommentsProps}
         />
       )}
+    </>
+  );
+
+  return (
+    <section className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
+      {retired ? (
+        <SettingsDisclosure title="Run branch" icon={<UiGitBranch />} value="Deleted · 0 commits">
+          {branchDetails}
+        </SettingsDisclosure>
+      ) : branchDetails}
     </section>
   );
 }

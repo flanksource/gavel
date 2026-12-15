@@ -46,7 +46,7 @@ import {
 import type { IconProps } from '@flanksource/clicky-ui/icons';
 import { Spinner } from '../icons/Spinner';
 import { VercelIcon } from '../icons/VercelIcon';
-import { Button, useModal } from '@flanksource/clicky-ui/components';
+import { Button, DropdownMenu, useModal } from '@flanksource/clicky-ui/components';
 import { AnsiHtml, GitChangedFilesSummary, GitFileList, type GitFileChangeItem } from '@flanksource/clicky-ui/data';
 import { useTimeoutFlash } from '../useTimeoutFlash';
 import { copyText } from '../clipboard';
@@ -147,6 +147,7 @@ function formatGavelMarkdown(g: GavelResultsSummary): string {
 }
 
 interface Props {
+  inbox?: boolean;
   pr: PRItem;
   detail: PRDetail | null;
   loading: boolean;
@@ -170,7 +171,7 @@ interface Props {
 
 type DetailTab = 'overview' | 'commits' | 'files';
 
-export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onRefresh, onClose, exportAction }: Props) {
+export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onRefresh, onClose, exportAction, inbox }: Props) {
   const { openModal } = useModal();
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
   const workspaces = useMemo(() => (projects ?? []).filter(p => !!p.dir), [projects]);
@@ -180,7 +181,7 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
   // beside the title, so they collapse into an overflow dropdown. The menu-bar
   // window is 760 wide by default (min 520) and the desktop split pane can be
   // dragged narrower still, so this tracks the panel's own width, not the viewport.
-  const collapsedActions = containerWidth > 0 && containerWidth < 560;
+  const collapsedActions = inbox || (containerWidth > 0 && containerWidth < 560);
   const extraActions = useMemo<ExtraAction[]>(
     () => [{
       label: 'New todo',
@@ -194,10 +195,17 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
   const info = detail?.pr;
   const commits = info?.prCommits ?? [];
   const files = info?.prFiles ?? [];
+  const workflows = Object.values(detail?.runs ?? {});
+  const failed = workflows.filter(run => run.conclusion?.toLowerCase() === 'failure').length;
+  const results = detail?.gavelResults && detail.gavelResults.length > 0 && (
+    <GavelResultsSection key={`results:${pr.url}`} shards={detail.gavelResults} pr={pr} inbox={inbox} />
+  );
 
   return (
-    <div ref={containerRef} className="p-4 bg-card h-full overflow-y-auto">
+    <div ref={containerRef} className={`bg-card h-full overflow-y-auto ${inbox ? 'pr-detail' : 'p-4'}`}>
       <PRHeader
+        inbox={inbox}
+        failed={failed}
         pr={pr}
         detail={detail}
         projects={workspaces}
@@ -210,7 +218,7 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
               collapsed={collapsedActions}
               extras={extraActions}
             />
-            {exportAction}
+            {!inbox && exportAction}
             {onRefresh && (
               <Button
                 variant="ghost"
@@ -243,9 +251,7 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
       />
 
       {/* PR Description / Body */}
-      {info?.body && info.body.trim().length > 0 && (
-        <PRBodySection body={info.body} />
-      )}
+      {!inbox && info?.body?.trim() && <PRBodySection body={info.body} />}
 
       {loading && !detail && (
         <div className="flex items-center gap-2 text-sm text-muted-foreground mt-4">
@@ -263,6 +269,7 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
 
       {/* Detail tabs: Overview | Commits | Files */}
       <DetailTabBar
+        action={inbox && exportAction}
         active={activeTab}
         onChange={setActiveTab}
         commitCount={commits.length}
@@ -271,8 +278,9 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
 
       {activeTab === 'overview' && (
         <>
+          {inbox && info?.body?.trim() && <PRBodySection key={pr.url} body={info.body} inbox />}
           <PRLinkedTodos prUrl={pr.url} />
-          <PRLifecycleActions key={pr.url} pr={pr} info={info} projects={workspaces} />
+          {!inbox && <PRLifecycleActions key={pr.url} pr={pr} info={info} projects={workspaces} />}
 
           {detail?.runsError && (
             <div role="alert" className="mt-3 p-2 bg-red-50 border border-red-100 rounded text-xs text-red-700 whitespace-pre-wrap">
@@ -281,24 +289,25 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
             </div>
           )}
 
-          {detail?.runs && Object.keys(detail.runs).length > 0 && (
+          {inbox && results}
+          {detail?.runs && workflows.length > 0 && (
             <Section
+              key={`workflows:${pr.url}`}
               title="Workflows"
+              summary={inbox && (failed ? `${failed} failed` : `${workflows.length} ${workflows.length === 1 ? 'run' : 'runs'}`)}
               actions={{
                 json: () => detail.runs,
-                text: () => formatWorkflowsText(Object.values(detail.runs!)),
-                markdown: () => formatWorkflowsMarkdown(Object.values(detail.runs!)),
+                text: () => formatWorkflowsText(workflows),
+                markdown: () => formatWorkflowsMarkdown(workflows),
               }}
             >
-              {Object.values(detail.runs).map(run => (
-                <WorkflowRunView key={run.databaseId} run={run} repo={pr.repo} />
+              {workflows.map(run => (
+                <WorkflowRunView key={run.databaseId} run={run} repo={pr.repo} inbox={inbox} />
               ))}
             </Section>
           )}
 
-          {detail?.gavelResults && detail.gavelResults.length > 0 && (
-            <GavelResultsSection shards={detail.gavelResults} pr={pr} />
-          )}
+          {!inbox && results}
 
           {detail?.comments && <DeploymentsSection comments={detail.comments} />}
 
@@ -316,26 +325,26 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
         <FilesTab files={files} pr={pr} info={info} />
       )}
 
-      <div className="pt-3 mt-3 border-t border-border">
+      {!inbox && <div className="flex flex-wrap items-center justify-between gap-2 pt-3 mt-3 border-t border-border">
         <a href={pr.url} target="_blank" rel="noopener"
           className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-800 hover:underline">
           <UiLinkExternal />
           Open on GitHub
         </a>
-      </div>
+      </div>}
 
     </div>
   );
 }
 
-function PRBodySection({ body }: { body: string }) {
+function PRBodySection({ body, inbox }: { body: string; inbox?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const isLong = body.length > 500;
 
-  return (
-    <Section title="Description">
+  const content = (
+    <>
       <div className={`relative ${!expanded && isLong ? 'max-h-40 overflow-hidden' : ''}`}>
-        <Markdown text={body} className="text-xs text-foreground" />
+        <Markdown text={body} className={inbox ? 'max-w-prose text-sm leading-relaxed' : 'text-xs text-foreground'} />
         {!expanded && isLong && (
           <div className="absolute bottom-0 left-0 right-0 h-12 bg-gradient-to-t from-card to-transparent" />
         )}
@@ -349,11 +358,13 @@ function PRBodySection({ body }: { body: string }) {
           {expanded ? 'Show less' : 'Show more'}
         </Button>
       )}
-    </Section>
+    </>
   );
+  return inbox ? <div className="my-5">{content}</div> : <Section title="Description">{content}</Section>;
 }
 
-function DetailTabBar({ active, onChange, commitCount, fileCount }: {
+function DetailTabBar({ active, onChange, commitCount, fileCount, action }: {
+  action?: ReactNode;
   active: DetailTab;
   onChange: (t: DetailTab) => void;
   commitCount: number;
@@ -366,12 +377,13 @@ function DetailTabBar({ active, onChange, commitCount, fileCount }: {
   ];
 
   return (
-    <div className="flex items-center gap-1 mt-3 mb-1 border-b border-border">
+    <div className="pr-tabs flex flex-wrap items-center gap-1 mt-3 mb-1 border-b border-border">
       {tabs.map(t => {
         const Icon = t.icon;
         return (
         <Button
           key={t.id}
+          aria-pressed={active === t.id}
           variant="ghost"
           className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-none border-b-2 transition-colors h-auto ${
             active === t.id
@@ -388,6 +400,7 @@ function DetailTabBar({ active, onChange, commitCount, fileCount }: {
         </Button>
         );
       })}
+      {action && <div className="ml-auto">{action}</div>}
     </div>
   );
 }
@@ -456,25 +469,26 @@ function BranchLink({ pr, projects, branch }: { pr: PRItem; projects: Project[];
     : <span className={className}>{branch}</span>;
 }
 
-function PRHeader({ pr, detail, projects, action }: { pr: PRItem; detail: PRDetail | null; projects: Project[]; action?: ReactNode }) {
+function PRHeader({ pr, detail, projects, action, inbox, failed }: { pr: PRItem; detail: PRDetail | null; projects: Project[]; action?: ReactNode; inbox?: boolean; failed: number }) {
   const info = detail?.pr;
   const authorAvatarUrl = pr.authorAvatarUrl || info?.author?.avatarUrl;
   return (
     <div>
-      <div className="flex items-start gap-3 mb-2">
-        <Avatar
+      <div className="flex flex-wrap items-start gap-3 mb-2">
+        {!inbox && <Avatar
           src={pr.repoAvatarUrl}
           alt={pr.repo}
           size={36}
           rounded="md"
           href={repoWebURL(pr)}
           title={pr.repo}
-        />
+        />}
         <div className="flex-1 min-w-0">
-          <h2 className="text-base font-semibold text-foreground">{pr.title}</h2>
-          <div className="flex items-center gap-1 text-xs text-muted-foreground mt-0.5">
+          {!inbox && <h2 className="text-base font-semibold text-foreground">{pr.title}</h2>}
+          <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground mt-0.5 [overflow-wrap:anywhere]">
             <a href={pr.url} target="_blank" rel="noopener" className="text-blue-600 hover:underline">
               {pr.repo}#{pr.number}
+              {inbox && <UiLinkExternal className="ml-1 inline-block" />}
             </a>
             <span className="mx-1">·</span>
             <Avatar
@@ -498,20 +512,21 @@ function PRHeader({ pr, detail, projects, action }: { pr: PRItem; detail: PRDeta
         </div>
         {action}
       </div>
-
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm mb-3">
+      {inbox && <h2 className="mb-3 text-xl font-semibold tracking-tight [overflow-wrap:anywhere]">{pr.title}</h2>}
+      <div className="pr-meta flex flex-wrap gap-x-4 gap-y-1 text-sm mb-3 [overflow-wrap:anywhere]">
         <div>
           <BranchLink pr={pr} projects={projects} branch={pr.source} />
           <span className="text-muted-foreground mx-1">→</span>
           <BranchLink pr={pr} projects={projects} branch={pr.target} />
         </div>
-        <div className="flex gap-2">
+        <div className="pr-states flex gap-2">
+          {inbox && failed > 0 && <span className="text-red-600">Checks failing</span>}
           <span className={stateColor(pr.state, pr.isDraft)}>
             {pr.isDraft ? 'Draft' : pr.state}
           </span>
           {(pr.reviewDecision || info?.reviewDecision) && (
             <>
-              <span className="text-muted-foreground/50">|</span>
+              {!inbox && <span className="text-muted-foreground/50">|</span>}
               <span className={reviewColor(pr.reviewDecision || info?.reviewDecision || '')}>
                 {(pr.reviewDecision || info?.reviewDecision || '').replace(/_/g, ' ')}
               </span>
@@ -521,7 +536,7 @@ function PRHeader({ pr, detail, projects, action }: { pr: PRItem; detail: PRDeta
             const m = pr.mergeable || info?.mergeable || '';
             return (
               <>
-                <span className="text-muted-foreground/50">|</span>
+                {!inbox && <span className="text-muted-foreground/50">|</span>}
                 <span className={m === 'MERGEABLE' ? 'text-green-600' : m === 'CONFLICTING' ? 'text-red-600' : 'text-yellow-600'}>
                   {m === 'CONFLICTING' && <UiGitMerge className="mr-0.5" />}
                   {m}
@@ -849,11 +864,11 @@ function MetricCard({ href, icon: Icon, label, value, sub, tone }: MetricCardPro
       {sub && <div className="text-[11px] mt-0.5 opacity-70 truncate">{sub}</div>}
     </>
   );
-  const cls = `group block rounded-lg border px-3 py-2 transition-colors ${toneClass}`;
-  return href ? <a href={href} className={cls}>{body}</a> : <div className={cls}>{body}</div>;
+  const cls = `pr-metric group block rounded-lg border px-3 py-2 transition-colors ${toneClass}`;
+  return href ? <a href={href} className={cls} title={sub}>{body}</a> : <div className={cls} title={sub}>{body}</div>;
 }
 
-function GavelResultsSection({ shards, pr }: { shards: GavelResultsSummary[]; pr: PRItem }) {
+function GavelResultsSection({ shards, pr, inbox }: { shards: GavelResultsSummary[]; pr: PRItem; inbox?: boolean }) {
   const agg = useMemo(() => aggregateGavelShards(shards), [shards]);
   const [breakdownOpen, setBreakdownOpen] = useState(false);
   if (!agg) return null;
@@ -875,6 +890,12 @@ function GavelResultsSection({ shards, pr }: { shards: GavelResultsSummary[]; pr
   return (
     <Section
       title="Gavel Results"
+      expanded={agg.testsFailed > 0 || agg.lintViolations > 0 || errored.length > 0}
+      summary={inbox && <>
+        <ShardSummaryBadges g={agg} labels />
+        {outdated.length > 0 && ' · Outdated results'}
+        {errored.length > 0 && ' · Results incomplete'}
+      </>}
       actions={{
         json: () => (multi ? { aggregate: agg, shards } : agg),
         text: () => formatGavelText(agg),
@@ -883,7 +904,7 @@ function GavelResultsSection({ shards, pr }: { shards: GavelResultsSummary[]; pr
     >
       {outdated.length > 0 && <OutdatedResultsBanner outdated={outdated} all={outdated.length === shards.length} />}
       {headerCards.length > 0 ? (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] gap-2">
+        <div className={inbox ? 'flex flex-wrap gap-x-6 gap-y-2 py-2' : 'grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-2'}>
           {headerCards.map((c) => (
             <MetricCard key={c.label} {...c} />
           ))}
@@ -1221,7 +1242,7 @@ function countViolations(lint: GavelResultsSummary['lint']): number {
   return (lint ?? []).reduce((total, lr) => total + (lr.violations?.length ?? 0), 0);
 }
 
-function ShardSummaryBadges({ g }: { g: GavelResultsSummary }) {
+function ShardSummaryBadges({ g, labels }: { g: GavelResultsSummary; labels?: boolean }) {
   if (g.error) {
     return (
       <span className="inline-flex items-center text-yellow-600" title={g.error}>
@@ -1253,13 +1274,13 @@ function ShardSummaryBadges({ g }: { g: GavelResultsSummary }) {
   }
   if (items.length === 0) return null;
   return (
-    <span className="inline-flex items-center gap-1 tabular-nums">
+    <span className={`inline-flex flex-wrap items-center tabular-nums ${labels ? 'gap-3' : 'gap-1'}`}>
       {items.map((it) => {
         const Icon = it.icon;
         return (
-        <span key={it.title} className={`inline-flex items-center ${it.color} leading-none`} title={it.title}>
-          <Icon className="text-[12px]" />
-          <span className="text-[11px] font-medium">{it.count}</span>
+        <span key={it.title} className={`inline-flex items-center ${labels ? '' : it.color} leading-none`} title={it.title}>
+          {labels ? it.title : <><Icon className="text-[12px]" />
+          <span className="text-[11px] font-medium">{it.count}</span></>}
         </span>
         );
       })}
@@ -1345,7 +1366,7 @@ function FailureList({ title, icon: Icon, iconColor, shown, total, moreHref, chi
   const rows = children;
   const truncated = total !== undefined && total > shown;
   return (
-    <div className="mt-2">
+    <div className="pr-findings mt-2">
       <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-muted-foreground mb-0.5">
         <Icon className={iconColor} />
         <span className="font-semibold">{title}</span>
@@ -1374,7 +1395,20 @@ interface SectionActions {
   json?: () => unknown;
 }
 
-function Section({ title, children, actions }: { title: string; children: any; actions?: SectionActions }) {
+function Section({ title, children, actions, summary, expanded }: { title: string; children: ReactNode; actions?: SectionActions; summary?: ReactNode; expanded?: boolean }) {
+  if (summary) return (
+    <details open={expanded} className="group/check relative border-t border-border text-sm">
+      <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 py-3 hover:text-primary group-open/check:pr-24 [&::-webkit-details-marker]:hidden">
+        <UiChevronRight className="size-4 shrink-0 text-muted-foreground group-open/check:rotate-90" />
+        <span className="font-semibold">{title}</span>
+        <span className="ml-auto text-[13px] text-muted-foreground group-open/check:hidden">{summary}</span>
+      </summary>
+      {actions && <div className="absolute right-0 top-2"><SectionActionsBar actions={actions} title={title} menu /></div>}
+      <div className="check-content mb-4 rounded-xl bg-muted/50 px-4 py-1.5">
+        {children}
+      </div>
+    </details>
+  );
   return (
     <div className="mt-4">
       <div className="flex items-center justify-between mb-2 border-b border-border pb-1">
@@ -1389,7 +1423,7 @@ function Section({ title, children, actions }: { title: string; children: any; a
 type CopyKind = 'text' | 'markdown' | 'json';
 type CopyFlash = { kind: CopyKind; status: 'copied' | 'error' };
 
-function SectionActionsBar({ actions, title }: { actions: SectionActions; title: string }) {
+function SectionActionsBar({ actions, title, menu }: { actions: SectionActions; title: string; menu?: boolean }) {
   const [flash, setFlash] = useTimeoutFlash<CopyFlash | null>(null, 1200);
 
   const copy = (kind: CopyKind, content: string) => {
@@ -1398,6 +1432,20 @@ function SectionActionsBar({ actions, title }: { actions: SectionActions; title:
       .catch(() => setFlash({ kind, status: 'error' }));
   };
 
+  if (menu) return (
+    <DropdownMenu
+      align="right"
+      menuLabel={`Copy ${title}`}
+      trigger={<Button variant="ghost" size="sm" aria-label={`Copy ${title}`} className="gap-1 text-muted-foreground">
+        {flash ? (flash.status === 'copied' ? 'Copied' : 'Copy failed') : 'Copy'} <UiChevronDown />
+      </Button>}
+      items={[
+        { label: 'Plain text', onSelect: () => copy('text', actions.text!()) },
+        { label: 'Markdown', onSelect: () => copy('markdown', actions.markdown!()) },
+        { label: 'JSON', onSelect: () => copy('json', JSON.stringify(actions.json!(), null, 2)) },
+      ]}
+    />
+  );
   return (
     <div className="flex items-center gap-1 text-muted-foreground">
       {actions.text && (

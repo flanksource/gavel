@@ -49,31 +49,34 @@ interface Props {
 
 export function ResourceCards({ budgets, usage, selected, onPick }: Props) {
   return (
-    // As many cards to a row as the page has room for, all five on a wide one.
-    <section aria-label="Resources" className="grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-2">
+    <section aria-label="Resources" className="grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] border-b border-border">
       {resources.map(resource => {
         const budget = mainBudget(budgets, resource);
         const kind: Kind = budget?.kind ?? (resource === 'storage' ? 'concurrent' : 'cumulative');
         const used = budget ? budget.used : monthUse(usage, resource);
-        const state = budget ? standing(budget) : { label: 'No budget', color: 'var(--muted-foreground, #4b5563)' };
+        const state = budget && standing(budget);
         const of = budget ? `of ${formatAmount(resource, kind, budget.amount)} ${period(budget)}` : resource === 'storage' ? 'held now' : 'this month';
         const share = budget ? Math.min(100, (budget.used / budget.amount) * 100) : 0;
         return (
           <Button
             key={resource}
-            variant="outline"
+            variant="ghost"
             type="button"
             aria-pressed={selected === resource}
             onClick={() => onPick(resource)}
-            className={`h-auto flex-col items-stretch justify-start gap-1 whitespace-normal rounded-lg p-2.5 text-left font-normal ${selected === resource ? 'border-2 border-primary' : 'border-border'}`}
+            className="h-auto flex-col items-stretch justify-start gap-1 whitespace-normal rounded-none border-b-2 border-transparent px-3 py-4 text-left font-normal tabular-nums aria-pressed:border-primary aria-pressed:bg-primary/5"
           >
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{resourceNames[resource]}</span>
+            <span className={`font-medium ${selected === resource ? 'text-primary' : 'text-muted-foreground'}`}>{resourceNames[resource]}</span>
             <span className="text-base font-semibold">{formatAmount(resource, kind, used)}</span>
-            <span className="text-xs text-muted-foreground">{of}</span>
-            <span aria-hidden className="block h-1.5 overflow-hidden rounded bg-muted">
-              <span className="block h-1.5" style={{ width: `${share}%`, background: state.color }} />
-            </span>
-            <span className="text-xs font-semibold" style={{ color: state.color }}>{state.label}</span>
+            <span className="text-[13px] text-muted-foreground">{of}</span>
+            {state ? (
+              <>
+                <span aria-hidden className="mt-auto block h-1 overflow-hidden rounded bg-muted">
+                  <span className="block h-full" style={{ width: `${share}%`, background: state.color }} />
+                </span>
+                <span className="text-[13px]" style={{ color: state.color }}>{state.label}</span>
+              </>
+            ) : <span className="sr-only">No budget</span>}
           </Button>
         );
       })}

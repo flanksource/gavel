@@ -129,7 +129,8 @@ function LiveChildrenCard(props: Omit<ChildrenCardProps, 'nowMs'>) {
 // The children of a todo, with what each one has cost so far. Lives in the
 // parent's Overview: the listing hides children, so this is where they are.
 // `familyStatus` keeps "still loading" and "could not load" apart from "none".
-export function TodoChildren({ todo, dir, childTodos, familyStatus = { state: 'ready' }, onOpenTodo }: {
+export function TodoChildren({ todo, dir, childTodos, familyStatus = { state: 'ready' }, onOpenTodo, compactEmpty }: {
+  compactEmpty?: boolean;
   todo: TodoItem;
   dir: string;
   childTodos: TodoItem[];
@@ -148,5 +149,8 @@ export function TodoChildren({ todo, dir, childTodos, familyStatus = { state: 'r
       ...(onOpenTodo ? { onOpen: (_dir: string, child: TodoItem) => onOpenTodo(child.ref) } : {}),
     }),
   };
+  if (compactEmpty && card.canAdd && familyStatus.state === 'ready' && childTodos.length === 0) {
+    return <Button variant="ghost" size="sm" type="button" onClick={card.onAdd}><UiAdd />Add child</Button>;
+  }
   return childTodos.some(childHasLivePhase) ? <LiveChildrenCard {...card} /> : <ChildrenCard {...card} nowMs={Date.now()} />;
 }

@@ -33,8 +33,11 @@ export function CommentsDetailPane({ query, selectedId, local, projectsLoaded, p
 }) {
   const item = query.items.find(candidate => candidate.thread.id === selectedId);
   if (item) return <SelectedComment key={item.thread.id} item={item} local={local} />;
-  // The inbox already shows the loading, error or empty state.
-  if (!selectedId) return query.items.length ? <EmptyPane icon={UiChatDots}>Select a comment to view its thread</EmptyPane> : null;
+  if (!selectedId) {
+    if (query.items.length) return <EmptyPane icon={UiChatDots}>Select a comment to view its thread</EmptyPane>;
+    if (local || !projectsLoaded || query.pending || projectError || query.errors.length) return null;
+    return <EmptyPane icon={UiChatDots}>Comments on files, pages and images will appear here.</EmptyPane>;
+  }
   const error = [projectError, ...query.errors].filter(Boolean).join(' · ');
 
   return (

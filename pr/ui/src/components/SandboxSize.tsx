@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
+import { UiChip, UiMemoryStick } from '@flanksource/clicky-ui/icons';
 import { HttpError, fetchJSON, mutationJSON } from '../query';
 
 export interface PlatformSize {
@@ -25,7 +26,7 @@ export interface EnteredSize {
 }
 
 const gib = 2 ** 30;
-const inputClass = 'w-28 rounded border border-border bg-background px-2 py-1 text-sm';
+const inputClass = 'ml-auto h-8 w-24 rounded-lg bg-muted px-2 text-right text-sm tabular-nums focus-visible:outline-primary';
 
 // figure shows n with at most two decimals.
 export function figure(n: number): string {
@@ -66,9 +67,15 @@ export function SandboxSizeEditor<T extends PlatformSandboxSize>({ className, he
     queryFn: ({ signal }) => fetchJSON<T>({ url, signal, context: 'load the organization\'s sandbox size' }),
     retry: false,
   });
-  const [cpu, setCPU] = useState('');
-  const [memory, setMemory] = useState('');
+  const data = sandboxSize.data;
+  const current = data?.size ?? data?.default;
+  const [cpuDraft, setCPU] = useState<string>();
+  const [memoryDraft, setMemory] = useState<string>();
+  const cpu = cpuDraft ?? (current ? String(current.cpuMillicores / 1000) : '');
+  const memory = memoryDraft ?? (current ? String(current.memoryBytes / gib) : '');
   const stored = (data: T) => {
+    setCPU(undefined);
+    setMemory(undefined);
     queryClient.setQueryData(queryKey, data);
     return Promise.all(changes.map(key => queryClient.invalidateQueries({ queryKey: key })));
   };
@@ -84,48 +91,44 @@ export function SandboxSizeEditor<T extends PlatformSandboxSize>({ className, he
     onSuccess: stored,
   });
   if (hideWithoutSizes && sandboxSize.error instanceof HttpError && sandboxSize.error.status === 404) return null;
-  const data = sandboxSize.data;
   const error = sandboxSize.error ?? save.error ?? reset.error;
   const entered = cpu && memory ? { cpu: Number(cpu), memory: Number(memory) } : null;
+  const changed = entered && (entered.cpu * 1000 !== current?.cpuMillicores || entered.memory * gib !== current?.memoryBytes);
+  const pending = save.isPending || reset.isPending;
 
   return (
     <section className={className}>
       {header}
       {data && (
         <>
-          {data.size
-            ? <p>{`${sizeName(data.size)} per environment, set for this organization`}</p>
-            : data.default && <p>{`${sizeName(data.default)} per environment, the default`}</p>}
+          {current && <p className={canEdit(data) ? 'sr-only' : 'font-medium'}>{`${sizeName(current)} per environment, ${data.size ? 'set for this organization' : 'the default'}`}</p>}
           {data.size && data.default && <p className="text-muted-foreground">{`The default is ${sizeName(data.default)}.`}</p>}
           {data.defaultError && <p className="text-muted-foreground">{`gavel couldn't read the default: ${data.defaultError}`}</p>}
-          {notes?.(data, entered)}
           {canEdit(data) && (
-            <>
-              <p className="text-muted-foreground">
-                A new size rebuilds the organization's sticky sandboxes, so their caches start empty, before their next run.
-              </p>
-              <form
-                className="flex flex-wrap items-end gap-3"
-                onSubmit={event => {
-                  event.preventDefault();
-                  save.mutate();
-                }}
-              >
-                <label className="flex flex-col gap-1">
-                  <span>CPU (cores)</span>
-                  <input className={inputClass} type="number" min="0.1" step="0.1" value={cpu} onChange={event => setCPU(event.target.value)} />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span>Memory (GiB)</span>
-                  <input className={inputClass} type="number" min="0.25" step="0.25" value={memory} onChange={event => setMemory(event.target.value)} />
-                </label>
-                <Button type="submit" disabled={save.isPending || !cpu || !memory}>Save size</Button>
+            <form onSubmit={event => {
+              event.preventDefault();
+              if (changed && !pending) save.mutate();
+            }}>
+              <label className="flex items-center gap-3 border-b border-border pb-3 font-medium">
+                <UiChip className="size-4 text-muted-foreground" /> CPU (cores)
+                <input className={inputClass} type="number" min="0.1" step="0.1" disabled={pending} value={cpu} onChange={event => setCPU(event.target.value)} />
+              </label>
+              <label className="flex items-center gap-3 py-3 font-medium">
+                <UiMemoryStick className="size-4 text-muted-foreground" /> Memory (GiB)
+                <input className={inputClass} type="number" min="0.25" step="0.25" disabled={pending} value={memory} onChange={event => setMemory(event.target.value)} />
+              </label>
+              <div className="mt-2 flex items-center gap-4">
+                <p className={`mr-auto max-w-prose text-[13px] ${changed || data.size ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'}`}>
+                  Resizing rebuilds sticky sandboxes and clears their caches.
+                </p>
+                <Button type="submit" disabled={pending || !changed}>Save size</Button>
                 {data.size && (
-                  <Button type="button" variant="ghost" disabled={reset.isPending} onClick={() => reset.mutate()}>Use the default</Button>
+                  <Button type="button" variant="ghost" disabled={pending} onClick={() => reset.mutate()}>Use the default</Button>
                 )}
-              </form>
-            </>
+              </div>
+            </form>
           )}
+          {notes?.(data, entered)}
         </>
       )}
       {error && <p role="alert" className="text-red-600">{errorText(error)}</p>}

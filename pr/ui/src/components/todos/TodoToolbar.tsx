@@ -2,7 +2,7 @@ import { Button, DropdownMenu, FilterBar } from '@flanksource/clicky-ui/componen
 import type { DropdownMenuItem, FilterBarFilter } from '@flanksource/clicky-ui/components';
 // No `icon` on the facets: clicky's comboboxLabelProps renders the icon
 // INSTEAD of the text label, and three unlabelled glyphs read as broken.
-import { UiCheck, UiClose, UiDotsVertical, UiRefresh } from '@flanksource/clicky-ui/icons';
+import { UiCheck, UiClose, UiDotsVertical, UiRefresh, UiRows, UiTable } from '@flanksource/clicky-ui/icons';
 import { Spinner } from '../../icons/Spinner';
 import type { TodoGroupBy } from '../../types';
 import { useIsMobile } from '../../useIsMobile';
@@ -29,7 +29,8 @@ import type { WorkspaceTodos } from './useWorkspaceTodos';
 // On a phone the row is Filters · ⋮: Group and Sort join the Filters sheet as
 // single choices (their bare glyphs read as two unlabelled dropdowns), and
 // refresh and select mode move to the overflow menu.
-export function TodoToolbar({ todos, sidebarWidth, selecting = false, onSelectingChange }: {
+export function TodoToolbar({ todos, sidebarWidth, selecting = false, onSelectingChange, inbox = false }: {
+  inbox?: boolean;
   todos: WorkspaceTodos;
   // Only the desktop sidebar can switch to the full-width table.
   sidebarWidth?: number;
@@ -42,7 +43,7 @@ export function TodoToolbar({ todos, sidebarWidth, selecting = false, onSelectin
   const { facets, range } = useTodoFilterBar(todos);
   const mobile = useIsMobile();
   const sidebar = !mobile && sidebarWidth !== undefined;
-  const compact = sidebar && sidebarWidth < 660;
+  const compact = inbox || (sidebar && sidebarWidth < 660);
 
   // The activity range is a filter here rather than the bar's trailing range
   // slot: the trailing slot never collapses, and in a sidebar this narrow the
@@ -59,12 +60,16 @@ export function TodoToolbar({ todos, sidebarWidth, selecting = false, onSelectin
 
   const overlay = selection.selection.size > 0
     ? <TodoSelectionBar todos={todos} onApplied={refresh} />
-    : mobile && selecting && onSelectingChange
-      ? <SelectModeHint onDone={() => onSelectingChange(false)} />
+    : (mobile || inbox) && selecting && onSelectingChange
+      ? <SelectModeHint inbox={inbox} onDone={() => onSelectingChange(false)} />
       : undefined;
 
   const menu: DropdownMenuItem[] = [
     ...(onSelectingChange ? [{ label: 'Select todos', icon: UiCheck, onSelect: () => onSelectingChange(true) }] : []),
+    ...(inbox ? [
+      { label: todos.density === 'compact' ? 'Comfortable rows' : 'Compact rows', icon: UiRows, onSelect: () => todos.setDensity(todos.density === 'compact' ? 'comfortable' : 'compact') },
+      { label: 'Full width table', icon: UiTable, onSelect: () => todos.setLayout('full') },
+    ] : []),
     { label: loadingList ? 'Refreshing todos' : 'Refresh todos', icon: UiRefresh, disabled: loadingList, onSelect: refresh },
   ];
 
@@ -75,13 +80,13 @@ export function TodoToolbar({ todos, sidebarWidth, selecting = false, onSelectin
         : 'min-w-0 shrink-0 flex-nowrap border-b border-border bg-card px-2'}
       variant={compact ? 'menu' : 'inline'}
       filters={bar}
-      leading={mobile || compact ? undefined : (
+      leading={inbox ? <h1 className="mr-auto">Todos</h1> : mobile || compact ? undefined : (
         <>
           <TodoGroupByMenu groupBy={groupBy} onChange={setGroupBy} />
           <TodoSortByMenu sortBy={sortBy} onChange={setSortBy} />
         </>
       )}
-      trailing={mobile ? (
+      trailing={mobile || inbox ? (
         <DropdownMenu
           align="right"
           menuLabel="Todo actions"
@@ -132,10 +137,10 @@ export function TodoToolbar({ todos, sidebarWidth, selecting = false, onSelectin
 
 // Select mode before anything is checked: the row says what to do next and how
 // to leave, rather than showing filters that no longer describe the task.
-function SelectModeHint({ onDone }: { onDone: () => void }) {
+function SelectModeHint({ onDone, inbox }: { onDone: () => void; inbox: boolean }) {
   return (
     <div className="flex min-w-0 flex-1 items-center justify-between gap-2 px-2 text-xs text-muted-foreground">
-      <span>Tap todos to select</span>
+      <span>{inbox ? 'Select todos' : 'Tap todos to select'}</span>
       <Button type="button" variant="ghost" size="sm" onClick={onDone}>Done</Button>
     </div>
   );

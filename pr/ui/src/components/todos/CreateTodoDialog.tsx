@@ -10,6 +10,8 @@ import { createTodoSubmissionResult, useCreateTodoMutation, type CreateTodoRespo
 import { RunAfterCreation, useRunAfterCreation, type RunAfterCreationState } from './RunAfterCreation';
 import { TodoPRField, todoPRLink } from './TodoPRLink';
 import { TodoVisibilitySelect } from './TodoVisibility';
+import { UiGitPr, UiImage } from '@flanksource/clicky-ui/icons';
+import { SettingsDisclosure } from '../settings/SettingsDisclosure';
 import { prTodoHref, prTodoRunRecoveryFormKey } from './prTodoDraft';
 
 export const newTodoFormKey = 'todo:create';
@@ -128,7 +130,14 @@ export function CreateTodoDialog({ hosted, onResult, workspaces, parent, default
             autoFocus
           />
         </Field>
-        <div className="flex gap-3">
+        <TodoBodyField
+          label="Body"
+          value={body}
+          onChange={setBody}
+          placeholder="Details (optional)"
+          disabled={busy}
+        />
+        <div className="flex flex-wrap gap-3 [&>div]:min-w-36">
           <div className="flex-1">
             <Field label="Priority">
               <Select value={priority} onChange={e => setPriority(e.currentTarget.value as TodoPriority)} className={inputClass} aria-label="Priority">
@@ -143,24 +152,23 @@ export function CreateTodoDialog({ hosted, onResult, workspaces, parent, default
               </Select>
             </Field>
           </div>
+          {showVisibility && (
+            <div className="flex-[2]">
+              <Field label="Visibility">
+                <TodoVisibilitySelect value={visibility} onChange={setVisibility} disabled={busy} />
+              </Field>
+            </div>
+          )}
         </div>
-        {showVisibility && (
-          <Field label="Visibility">
-            <TodoVisibilitySelect value={visibility} onChange={setVisibility} disabled={busy} />
-          </Field>
-        )}
         <RunAfterCreation state={runAfter} disabled={busy} />
-        <TodoPRField value={prURL} onChange={setPRURL} disabled={busy} />
-        <TodoBodyField
-          label="Body"
-          value={body}
-          onChange={setBody}
-          placeholder="Details (optional)"
-          disabled={busy}
-        />
-        <Field label="Screenshot">
-          <ScreenshotPicker previews={previews} onAdd={add} onRemove={remove} disabled={busy} />
-        </Field>
+        <div className="divide-y divide-border border-t border-border">
+          <SettingsDisclosure title="Link pull request" icon={<UiGitPr />} value={prURL}>
+            <TodoPRField value={prURL} onChange={setPRURL} disabled={busy} />
+          </SettingsDisclosure>
+          <SettingsDisclosure title="Screenshots" icon={<UiImage />} value={attachments.length || undefined}>
+            <ScreenshotPicker previews={previews} onAdd={add} onRemove={remove} disabled={busy} />
+          </SettingsDisclosure>
+        </div>
       </div>
     </Modal>
   );

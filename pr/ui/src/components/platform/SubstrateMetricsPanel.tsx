@@ -3,7 +3,7 @@
 import { Suspense, use, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { StatStrip } from '@flanksource/clicky-ui/data';
-import { fetchJSON, queryKeys } from '../../query';
+import { fetchJSON, HttpError, queryKeys } from '../../query';
 import { PanelHeading } from './PanelHeading';
 import { formatDateTime } from './dates';
 import { loadRecharts } from './recharts';
@@ -185,7 +185,11 @@ export function MetricsViewPanel({ heading, source, url, context, note }: {
         )}
       </PanelHeading>
       {note && <p className="text-xs text-muted-foreground">{note}</p>}
-      {metrics.error && <p role="alert" className="text-red-600">{metrics.error.message}</p>}
+      {metrics.error && (source === 'measured-usage' && metrics.error instanceof HttpError && metrics.error.status === 404 ? (
+        <p role="status" className="text-[13px] text-muted-foreground" title={metrics.error.message}>
+          CPU and memory samples are unavailable. Ask your administrator to configure Mission Control.
+        </p>
+      ) : <p role="alert" className="text-red-600">{metrics.error.message}</p>)}
       {view?.refreshError && <p role="status" className="text-amber-600">Mission Control couldn't refresh the view, so what it shows may be old or missing: {view.refreshError}</p>}
       {values.length > 0 && (
         <StatStrip items={values.map(panel => ({

@@ -4,8 +4,11 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
+import { UiListDashes } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, queryKeys } from '../../query';
 import { OrgBudgets, useBudgets } from '../OrgBudgets';
+import { SettingsDisclosure } from '../settings/SettingsDisclosure';
+import { SettingsHeader } from '../settings/SettingsHeader';
 import { UsagePanel, type UsageResponse } from '../UsagePanel';
 import { BudgetDialog } from './BudgetDialog';
 import { errorText, sameBudget, type BudgetStatus } from './format';
@@ -38,14 +41,10 @@ export function UsageBudgets({ api = '/api' }: { api?: string }) {
   };
 
   return (
-    <div className="flex flex-col gap-6 text-sm">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <h2 className="text-xl font-semibold">Usage and budgets</h2>
-          <p className="text-muted-foreground">What this organization's runs and model calls use, and the budgets that cap them.</p>
-        </div>
-        {budgets.data?.canEdit && <Button type="button" onClick={() => setEditing(null)}>Add budget</Button>}
-      </header>
+    <div className="text-sm">
+      <SettingsHeader title="Usage and budgets" action={budgets.data?.canEdit && <Button type="button" onClick={() => setEditing(null)}>Add budget</Button>}>
+        Track resource usage and set limits for runs and model calls.
+      </SettingsHeader>
       {budgets.data && usage.data && (
         <ResourceCards budgets={budgets.data.budgets} usage={usage.data.usage} selected={drawn} onPick={pickCard} />
       )}
@@ -61,10 +60,11 @@ export function UsageBudgets({ api = '/api' }: { api?: string }) {
         />
       )}
       <OrgBudgets api={api} charted={picked} onChart={setCharted} onEdit={setEditing} />
-      <details className="rounded-lg border border-border px-5 py-3">
-        <summary className="cursor-pointer font-semibold">Breakdown: runs, storage and tokens by kind</summary>
-        <div className="mt-3"><UsagePanel api={api} /></div>
-      </details>
+      <div className="border-t border-border">
+        <SettingsDisclosure icon={<UiListDashes />} title="Usage breakdown" value="Runs, storage and tokens">
+          <UsagePanel api={api} />
+        </SettingsDisclosure>
+      </div>
       {editing !== undefined && <BudgetDialog budget={editing ?? undefined} onClose={() => setEditing(undefined)} />}
     </div>
   );

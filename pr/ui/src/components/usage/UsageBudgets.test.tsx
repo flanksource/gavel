@@ -67,7 +67,7 @@ it('heads the page with what it shows, and offers a member no budget to add', as
   render(<UsageBudgets />, { wrapper: queryTestWrapper() });
 
   expect(await screen.findByRole('heading', { level: 2, name: 'Usage and budgets' })).toBeTruthy();
-  expect(screen.getByText('What this organization\'s runs and model calls use, and the budgets that cap them.')).toBeTruthy();
+  expect(screen.getByText('Track resource usage and set limits for runs and model calls.')).toBeTruthy();
   expect(await screen.findByRole('table', { name: 'Budgets' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Add budget' })).toBeNull();
 });
@@ -118,7 +118,7 @@ it('lists the budgets, and keeps the breakdown of the month behind a disclosure'
   render(<UsageBudgets />, { wrapper: queryTestWrapper() });
 
   expect(await screen.findByRole('table', { name: 'Budgets' })).toBeTruthy();
-  const breakdown = screen.getByText('Breakdown: runs, storage and tokens by kind').closest('details');
+  const breakdown = screen.getByText('Usage breakdown').closest('details');
   expect(breakdown?.open).toBe(false);
 });
 

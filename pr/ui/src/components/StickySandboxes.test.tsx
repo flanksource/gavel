@@ -159,11 +159,11 @@ it('heads the page with what a sticky sandbox is, above the storage and the sand
   render(<StickySandboxesPage />, { wrapper: queryTestWrapper() });
 
   const header = (await screen.findByRole('heading', { level: 2, name: 'Sticky sandboxes' })).closest('header')!;
-  expect(within(header).getByText(/stays running between test and lint runs, so they keep the Go, golangci-lint, npm and pnpm caches/)).toBeTruthy();
+  expect(within(header).getByText(/Reuse Go, golangci-lint, npm and pnpm caches between test and lint runs/)).toBeTruthy();
   expect(await screen.findByRole('heading', { name: 'Storage' })).toBeTruthy();
-  expect(await screen.findByText('No sticky sandboxes: each run gets an environment of its own.')).toBeTruthy();
+  expect(await screen.findByText('Each run currently starts in a fresh environment.')).toBeTruthy();
   expect(screen.getByRole('heading', { level: 3, name: "This organization's sticky sandboxes" })).toBeTruthy();
-  expect(screen.getAllByText(/stays running between test and lint runs/)).toHaveLength(1);
+  expect(screen.getAllByText(/caches between test and lint runs/)).toHaveLength(1);
 });
 
 // stubDeletable answers an admin's sticky sandboxes, cache, busy with waiting runs waiting, and

@@ -4,6 +4,8 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
+import { UiChartBar, UiDatabase, UiInfo } from '@flanksource/clicky-ui/icons';
+import { SettingsDisclosure } from '../settings/SettingsDisclosure';
 import { fetchJSON, queryKeys } from '../../query';
 import { useBudgets } from '../OrgBudgets';
 import type { UsageResponse } from '../UsagePanel';
@@ -28,20 +30,21 @@ export function StickyStorage() {
   const error = budgets.error ?? usage.error;
 
   return (
-    <section aria-labelledby="sticky-storage" className="flex flex-col gap-3 rounded-lg border border-border p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h3 id="sticky-storage" className="text-base font-semibold">Storage</h3>
+    <section aria-labelledby="sticky-storage" className="divide-y divide-border border-t border-border">
+      <div className="flex flex-wrap items-center justify-between gap-3 py-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <UiDatabase className="size-4 text-muted-foreground" />
+          <h3 id="sticky-storage" className="font-medium">Storage</h3>
           {held !== undefined && budgets.data && (
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <span className="text-xl font-semibold">{`${figure(held)} GiB`}</span>
-              <span className="text-muted-foreground">{budget ? `held now, of a ${figure(budget.amount)} GiB budget` : 'held now'}</span>
-              {state && <span className="text-xs font-semibold" style={{ color: state.color }}>{state.label}</span>}
+            <div className="flex flex-wrap items-baseline gap-1 text-muted-foreground">
+              <span className="tabular-nums">{`${figure(held)} GiB`}</span>
+              <span>{budget ? `of ${figure(budget.amount)} GiB used` : 'used'}</span>
+              {state && <span className="text-[13px] font-medium" style={{ color: state.color }}>{state.label}</span>}
             </div>
           )}
         </div>
         {budgets.data?.canEdit && (
-          <Button type="button" variant="outline" onClick={() => setEditing(true)}>
+          <Button type="button" variant="ghost" className="text-primary" onClick={() => setEditing(true)}>
             {budget ? 'Edit storage budget' : 'Add storage budget'}
           </Button>
         )}
@@ -51,12 +54,17 @@ export function StickyStorage() {
           <div className="h-full" style={{ width: `${share}%`, background: state.color }} />
         </div>
       )}
-      {budgets.data && !budget && <p className="text-xs text-muted-foreground">No storage budget: new sticky sandboxes are not refused for their disk.</p>}
-      {budgets.data && <UsageChartSection url="/api/usage/series" resource="storage" budget={budget} />}
-      <p className="text-xs text-muted-foreground">
-        What each sandbox wrote to disk since its environment was created, measured while no run uses it. Once the budget is used
-        up, new sticky sandboxes are refused; the ones there go on serving runs.
-      </p>
+      {budgets.data && held !== undefined && (
+        <SettingsDisclosure title="Storage history" icon={<UiChartBar />}>
+          <div className="text-foreground [&>section]:border-0 [&>section]:p-0 [&_h2]:text-sm [&_p]:text-[13px]">
+            <UsageChartSection url="/api/usage/series" resource="storage" budget={budget} />
+          </div>
+        </SettingsDisclosure>
+      )}
+      <SettingsDisclosure title="How storage budgets work" icon={<UiInfo />} value={budgets.data && !budget ? 'No limit' : undefined}>
+        {budgets.data && !budget && <p>No storage limit is set.</p>}
+        <p className="mt-2 max-w-prose">Gavel measures disk usage when sandboxes are idle. At the limit, existing sandboxes keep running, but you can’t create new ones.</p>
+      </SettingsDisclosure>
       {error && <p role="alert" className="text-destructive">{errorText(error)}</p>}
       {editing && <BudgetDialog budget={budget} resource="storage" onClose={() => setEditing(false)} />}
     </section>

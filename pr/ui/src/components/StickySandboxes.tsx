@@ -6,10 +6,11 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Modal } from '@flanksource/clicky-ui/components';
-import { UiTrash } from '@flanksource/clicky-ui/icons';
+import { UiAdd, UiBoxes, UiTrash } from '@flanksource/clicky-ui/icons';
 import { HttpError, fetchJSON, mutationJSON, queryKeys } from '../query';
 import { timeAgo } from '../utils';
 import { useSandboxTemplate } from './OrgSandboxTemplate';
+import { SettingsHeader } from './settings/SettingsHeader';
 import { StickyStorage } from './usage/StickyStorage';
 
 export interface StickySandbox {
@@ -51,7 +52,7 @@ interface StickyUtilization {
 }
 
 const gib = 2 ** 30;
-const inputClass = 'rounded border border-border bg-background px-2 py-1 text-sm';
+const inputClass = 'h-9 rounded-md border border-input bg-background px-3 text-sm';
 
 function figure(n: number): string {
   return String(Number(n.toFixed(1)));
@@ -126,16 +127,11 @@ function endedRuns(sandbox: StickySandbox): string | undefined {
 export function StickySandboxesPage() {
   return (
     <div className="flex flex-col gap-6 text-sm">
-      <header className="flex flex-col gap-1">
-        <h2 className="text-xl font-semibold">Sticky sandboxes</h2>
-        <p className="text-muted-foreground">
-          A sticky sandbox stays running between test and lint runs, so they keep the Go, golangci-lint, npm and pnpm caches.
-          It runs one run at a time, the rest waiting their turn, each from a fresh checkout. It counts at its full size, in
-          usage and against the budgets, for as long as it runs, whether or not a run uses it.
-        </p>
-      </header>
-      <StickyStorage />
+      <SettingsHeader title="Sticky sandboxes">
+        Reuse Go, golangci-lint, npm and pnpm caches between test and lint runs.
+      </SettingsHeader>
       <StickySandboxesPanel />
+      <StickyStorage />
     </div>
   );
 }
@@ -152,6 +148,7 @@ export function StickySandboxesPanel() {
   });
   const usedBy = new Map((utilization.data?.sandboxes ?? []).map(u => [u.sandbox, u.windows]));
   const current = useSandboxTemplate().data?.name;
+  const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   // deleting is the sandbox an admin is asked to confirm deleting.
   const [deleting, setDeleting] = useState<StickySandbox>();
@@ -162,6 +159,7 @@ export function StickySandboxesPanel() {
   const create = useMutation({
     mutationFn: () => mutationJSON<StickySandbox>({ url: '/api/sticky-sandboxes', method: 'POST', body: { name }, context: `create sticky sandbox ${name}` }),
     onSuccess: () => {
+      setCreating(false);
       setName('');
       return refresh();
     },
@@ -177,13 +175,28 @@ export function StickySandboxesPanel() {
   if (sandboxes.error instanceof HttpError && sandboxes.error.status === 404) return null;
   const data = sandboxes.data;
   const error = sandboxes.error;
+  const newSandbox = data?.canEdit && (
+    <Button onClick={() => { create.reset(); setName(''); setCreating(true); }}>
+      <UiAdd /> New sandbox
+    </Button>
+  );
 
   return (
-    <section className="flex flex-col gap-2">
-      <h3 className="text-base font-semibold">This organization's sticky sandboxes</h3>
-      {data && data.sandboxes.length === 0 && <p>No sticky sandboxes: each run gets an environment of its own.</p>}
+    <section className="flex min-w-0 flex-col gap-3">
+      <h3 className="sr-only">This organization's sticky sandboxes</h3>
+      {data && data.sandboxes.length === 0 && (
+        <div className="flex flex-col items-center gap-3 py-8 text-center">
+          <UiBoxes className="size-9 text-muted-foreground" />
+          <div className="space-y-1">
+            <p className="font-medium">No sticky sandboxes yet</p>
+            <p className="text-[13px] text-muted-foreground">Each run currently starts in a fresh environment.</p>
+          </div>
+          {newSandbox}
+        </div>
+      )}
+      {data && data.sandboxes.length > 0 && newSandbox && <div className="self-end">{newSandbox}</div>}
       {data && data.sandboxes.length > 0 && (
-        <div className="overflow-x-auto rounded-lg border border-border">
+        <div className="overflow-x-auto">
           <table aria-label="Sticky sandboxes" className="w-full min-w-[720px] border-collapse text-sm">
             <thead className="bg-muted/50 text-left text-muted-foreground">
               <tr>
@@ -258,21 +271,24 @@ export function StickySandboxesPanel() {
         </div>
       )}
       {data && !data.canEdit && <p className="text-muted-foreground">Only an organization admin can create and delete sticky sandboxes.</p>}
-      {data?.canEdit && (
-        <form
-          className="flex flex-wrap items-end gap-3"
-          onSubmit={event => {
+      {data?.canEdit && creating && (
+        <Modal open title="New sandbox" size="sm" onClose={() => { if (!create.isPending) setCreating(false); }}>
+          <form className="flex flex-col gap-4 text-sm" onSubmit={event => {
             event.preventDefault();
-            create.mutate();
-          }}
-        >
-          <label className="flex flex-col gap-1">
-            <span>Name</span>
-            <input className={`${inputClass} w-48 font-mono`} aria-label="Sticky sandbox name" placeholder="e.g. gavel" value={name} onChange={event => setName(event.target.value)} />
-          </label>
-          <Button type="submit" disabled={create.isPending || name === ''}>Create sticky sandbox</Button>
-          {create.error && <p role="alert" className="w-full text-destructive">{errorText(create.error)}</p>}
-        </form>
+            if (!create.isPending && name.trim()) create.mutate();
+          }}>
+            <label className="flex flex-col gap-1.5 font-medium">
+              Name
+              <input className={inputClass} aria-label="Sticky sandbox name" autoFocus placeholder="e.g. gavel" disabled={create.isPending} value={name} onChange={event => setName(event.target.value)} />
+            </label>
+            <p className="text-[13px] text-muted-foreground">Each sandbox runs one job at a time and counts toward CPU and memory budgets even when idle.</p>
+            {create.error && <p role="alert" className="text-destructive">{errorText(create.error)}</p>}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" disabled={create.isPending} onClick={() => setCreating(false)}>Cancel</Button>
+              <Button type="submit" loading={create.isPending} disabled={!name.trim()}>Create sandbox</Button>
+            </div>
+          </form>
+        </Modal>
       )}
       {error && <p role="alert" className="text-destructive">{errorText(error)}</p>}
       {deleting && (

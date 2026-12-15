@@ -59,32 +59,46 @@ export function runSummary(run: WorkflowRun): string {
   return failed ? `${count}, ${failed} failing` : count;
 }
 
-export function WorkflowRunView({ run, repo }: { run: WorkflowRun; repo: string }) {
+export function WorkflowRunView({ run, repo, inbox }: { run: WorkflowRun; repo: string; inbox?: boolean }) {
   const isFailure = run.conclusion?.toLowerCase() === 'failure';
-  const [expanded, setExpanded] = useState(isFailure);
+  const [expanded, setExpanded] = useState(!inbox && isFailure);
   const summary = runSummary(run);
   const ChevronIcon = expanded ? UiChevronDown : UiChevronRight;
+  const job = run.jobs?.length === 1 ? run.jobs[0] : undefined;
 
   return (
-    <div className="mb-3">
-      <div className="flex items-center gap-1.5 text-sm font-medium">
+    <div className={inbox ? 'border-b border-border/60 last:border-0' : 'mb-3'}>
+      <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
         <button
           type="button"
-          className="flex items-center gap-1.5 text-left cursor-pointer hover:bg-muted rounded px-1 -mx-1 py-0.5"
+          className={inbox ? 'flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2.5 text-left hover:text-primary' : 'flex items-center gap-1.5 text-left cursor-pointer hover:bg-muted rounded px-1 -mx-1 py-0.5'}
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
         >
           <ChevronIcon className="text-muted-foreground text-[10px]" />
-          <span className={statusColor(run.status, run.conclusion)}>
-            {statusIcon(run.status, run.conclusion)}
-          </span>
-          <span>{run.name}</span>
-          {run.databaseId > 0 && <span className="text-muted-foreground text-xs font-normal">Run #{run.databaseId}</span>}
-          {summary && <span className="text-muted-foreground text-xs font-normal">· {summary}</span>}
+          {inbox ? (
+            <>
+              <span className="truncate">{run.name}</span>
+              {run.databaseId > 0 && <span className="text-xs font-normal tabular-nums text-muted-foreground">#{run.databaseId}</span>}
+              <span className="ml-auto flex min-w-0 items-center gap-2 text-xs font-normal text-muted-foreground">
+                {job ? <><span className="truncate">{job.name}</span><JobDuration startedAt={job.startedAt} completedAt={job.completedAt} /></> : summary}
+              </span>
+              <span className="flex shrink-0 items-center gap-2 text-xs capitalize">
+                <span className={`size-1.5 rounded-full ${isFailure ? 'bg-red-500' : 'bg-muted-foreground'}`} />
+                {isFailure ? 'Failed' : (run.conclusion || run.status).replaceAll('_', ' ')}
+              </span>
+            </>
+          ) : <>
+            <span className={statusColor(run.status, run.conclusion)}>{statusIcon(run.status, run.conclusion)}</span>
+            <span>{run.name}</span>
+            {run.databaseId > 0 && <span className="text-muted-foreground text-xs font-normal">Run #{run.databaseId}</span>}
+            {summary && <span className="text-muted-foreground text-xs font-normal">· {summary}</span>}
+          </>}
         </button>
         {run.url && (
           <a
             href={run.url}
+            aria-label={`Open ${run.name} run ${run.databaseId}`}
             target="_blank"
             rel="noopener"
             className="text-muted-foreground hover:text-primary"
@@ -153,7 +167,7 @@ function JobView({ job, repo, runId }: { job: Job; repo: string; runId: number }
   );
 
   return (
-    <div className="ml-4 mt-1">
+    <div className="workflow-job ml-4 mt-1">
       <div className="flex items-center gap-1.5 text-xs">
         {failed && !hasSteps ? (
           <button

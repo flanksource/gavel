@@ -2,7 +2,7 @@ import type { ComponentType } from 'react';
 import { memo, useCallback, useMemo, useEffect, useState } from 'react';
 import { Button, ListMenuItem } from '@flanksource/clicky-ui/components';
 import type { IconProps } from '@flanksource/clicky-ui/icons';
-import { UiAdd, UiBeaker, UiCancel, UiCheck, UiCheckFilled, UiChevronDown, UiChevronUp, UiCircleOutline, UiCircleXFilled, UiClock, UiComment, UiError, UiEye, UiFolder, UiGitGraph, UiHistory, UiLightbulb, UiListDashes, UiListTree, UiPass, UiPlay, UiQuestion, UiWarningTriangle } from '@flanksource/clicky-ui/icons';
+import { UiAdd, UiBeaker, UiCancel, UiCheck, UiCheckFilled, UiChevronDown, UiChevronUp, UiCircleOutline, UiCircleXFilled, UiClock, UiComment, UiEdit, UiError, UiEye, UiFolder, UiGitGraph, UiHistory, UiLightbulb, UiListDashes, UiListTree, UiPass, UiPlay, UiQuestion, UiWarningTriangle } from '@flanksource/clicky-ui/icons';
 import type { TodoCounts, TodoDensity, TodoDiffStat, TodoItem, TodoLayout, TodoPriority, TodoStatus } from '../../types';
 import { TODO_PHASES } from '../../types';
 import { ageShort, timeAgo } from '../../utils';
@@ -300,7 +300,7 @@ export function SessionBadge({ stats, status, live, variant = 'badge' }: {
     return (
       <span className="inline-flex shrink-0 items-center gap-1 tabular-nums" title={`Agent run: ${duration}${cost ? `, ${cost}` : ''}`}>
         {duration}
-        {cost && <span className="opacity-80">{cost}</span>}
+        {cost && <span className="opacity-80 [.inbox_&]:dark:opacity-100 [.inbox_&]:before:content-['·_']">{cost}</span>}
       </span>
     );
   }
@@ -574,7 +574,8 @@ export interface TodoRowTarget {
 // `mobile` is the phone row: one status indicator (the icon, no severity edge),
 // the title first after it, and a single compact last-activity age with the
 // run's duration and cost moved down to the meta line.
-function TodoRowImpl({ todo, active, onSelect, density = 'comfortable', selectable = false, selected = false, onToggleSelect, workspace, dir, tags, childDone, childTotal, mobile = false }: {
+function TodoRowImpl({ todo, active, onSelect, density = 'comfortable', selectable = false, selected = false, onToggleSelect, workspace, dir, tags, childDone, childTotal, mobile = false, inbox = false }: {
+  inbox?: boolean;
   todo: TodoItem;
   mobile?: boolean;
   active: boolean;
@@ -603,16 +604,16 @@ function TodoRowImpl({ todo, active, onSelect, density = 'comfortable', selectab
   const style = useMemo(() => ({ borderLeftColor: severityColor(todo.priority) }), [todo.priority]);
   // Session summaries arrive with the workspace batch; rows never fetch them.
   const sessionId = dir ? todo.sessionId : undefined;
-  const ages = mobile ? <TodoAges todo={todo} short anchor="updated" /> : <TodoAges todo={todo} short={compact} />;
-  const run = mobile && sessionId
+  const ages = mobile || inbox ? <TodoAges todo={todo} short anchor="updated" /> : <TodoAges todo={todo} short={compact} />;
+  const run = (mobile || inbox) && sessionId
     ? <SessionBadge stats={todo.sessionSummary} status={todo.status} live={isLiveRun(todo)} variant="meta" />
     : null;
   return (
     <ListMenuItem
       active={active}
       selected={selected}
-      className="flex items-stretch"
-      style={mobile ? undefined : style}
+      className="todo-list-row flex items-stretch"
+      style={mobile || inbox ? undefined : style}
     >
       {selectable && (
         <label className="flex shrink-0 cursor-pointer items-center pl-3" title="Select for batch run">
@@ -639,7 +640,9 @@ function TodoRowImpl({ todo, active, onSelect, density = 'comfortable', selectab
         className={`flex min-w-0 flex-1 flex-col items-stretch justify-start overflow-hidden px-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${compact ? 'py-1' : 'py-2'}`}
       >
         <div className="flex min-w-0 max-w-full items-center gap-2 overflow-hidden">
-          {sessionId && !mobile ? (
+          {inbox && todo.status === 'draft' ? (
+            <span className="inline-flex size-5 shrink-0 items-center justify-center text-muted-foreground" role="img" aria-label="Draft"><UiEdit /></span>
+          ) : sessionId && !mobile && !inbox ? (
             <SessionBadge stats={todo.sessionSummary} status={todo.status} live={isLiveRun(todo)} />
           ) : (
             <StatusIcon status={todo.status} />
@@ -649,7 +652,7 @@ function TodoRowImpl({ todo, active, onSelect, density = 'comfortable', selectab
           {childTotal ? <TodoChildCountBadge done={childDone ?? 0} total={childTotal} /> : null}
           {compact && (
             <span className="flex min-w-0 max-w-[55%] items-center gap-2 overflow-hidden text-xs text-muted-foreground">
-              {ages}
+              {!inbox && ages}
               {run}
               {workspace && <span className="min-w-0 max-w-[8rem] truncate" title={workspace}>{workspace}</span>}
               <TodoPhaseStrip todo={todo} phases={TODO_PHASES} />
@@ -661,16 +664,19 @@ function TodoRowImpl({ todo, active, onSelect, density = 'comfortable', selectab
               )}
             </span>
           )}
+          {inbox && <span className="shrink-0 text-xs text-muted-foreground [&_svg]:hidden">{ages}</span>}
         </div>
         {!compact && (
           <div className="mt-1 flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1 overflow-hidden text-xs text-muted-foreground">
+            {inbox && <span className="ml-7 first-letter:uppercase">{statusLabel(todo.status)}</span>}
             {workspace && (
               <span className="inline-flex min-w-0 max-w-[10rem] items-center gap-1" title={workspace}>
                 <UiFolder className="text-[11px]" />
                 <span className="truncate">{workspace}</span>
               </span>
             )}
-            {ages}
+            {!inbox && ages}
+            {inbox && todo.sessionSummary?.found && <span>· Run</span>}
             {run}
             <TodoPhaseStrip todo={todo} phases={TODO_PHASES} />
             {todo.hasPlan && !todo.phases?.plan && <TodoPlanIndicator />}

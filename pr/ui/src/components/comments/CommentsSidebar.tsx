@@ -121,7 +121,7 @@ export function CommentsSidebar({ query, projects, projectsLoaded, projectError,
     <section aria-label="Comment inbox" className="@container flex h-full min-h-0 min-w-0 flex-col">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 pt-2">
         <h1 className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm font-semibold">
-          Comments <span className="text-xs font-normal text-muted-foreground">{listings.length > 0 && `${unresolved} unresolved`}</span>
+          Comments {listings.length > 0 && unresolved > 0 && <span className="text-[13px] font-normal text-muted-foreground">{unresolved} unresolved</span>}
         </h1>
         {groups.length > 0 && <CopyComments items={groups.flatMap(group => group.items)} listings={listings} filters={filters} />}
       </header>
@@ -158,7 +158,7 @@ export function CommentsSidebar({ query, projects, projectsLoaded, projectError,
         {groups.length === 0 && (!projectsLoaded || pending ? (
           <p role="status" className="p-3 text-sm text-muted-foreground">Loading comments…</p>
         ) : (!error || listings.length > 0) && (
-          <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
+          <div className="no-threads flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
             <UiChatDots className="size-6 text-muted-foreground" />
             <p className="text-sm font-medium">{filtered ? 'No threads match these filters' : 'No comment threads yet'}</p>
             {filtered && <Button size="sm" variant="outline" onClick={() => onFiltersChange(EMPTY_INBOX_FILTERS)}>Clear filters</Button>}

@@ -5,6 +5,7 @@ import { Button } from '@flanksource/clicky-ui/components';
 import { fetchJSON } from '../query';
 import type { Project } from '../types';
 import { LogViewer } from './LogViewer';
+import { RelativeTime } from './RelativeTime';
 import { TestRunResults } from './tests/TestRunResults';
 import type { RunSnapshot } from './tests/types';
 
@@ -49,25 +50,25 @@ export function CIRunsList({ project, onSelect }: { project: Project; onSelect: 
   });
   const now = Date.now();
   return (
-    <section className="flex flex-col gap-1">
-      <h3 className="text-xs font-semibold uppercase text-muted-foreground">CI runs</h3>
+    <section className="flex flex-col gap-3">
+      <h3 className="font-medium">CI runs</h3>
       {runs.error && <p className="text-muted-foreground">{runs.error.message}</p>}
       {runs.data && runs.data.length === 0 && (
         <p className="text-muted-foreground">No CI runs yet. Set the gavel action's gavel-server input to this dashboard's URL.</p>
       )}
-      <ul aria-label="CI runs" className="flex flex-col">
+      <ul aria-label="CI runs" className="divide-y divide-border border-t border-border empty:hidden">
         {(runs.data ?? []).map(run => {
           const state = runState(run, now);
           return (
             <li key={run.runId}>
-              <button type="button" onClick={() => onSelect(run.runId)} className="w-full rounded px-2 py-1 text-left text-xs hover:bg-muted">
-                <span className={run.failed > 0 ? 'text-red-600' : ''}>{run.passed} passed, {run.failed} failed</span>
-                {run.skipped > 0 && <span>, {run.skipped} skipped</span>}
-                {state !== 'done' && <span className={state === 'lost' ? 'ml-2 text-amber-600' : 'ml-2 text-blue-600'}>{stateLabels[state]}</span>}
-                <span className="ml-2 text-muted-foreground">
-                  {run.sha && <span className="font-mono">{run.sha.slice(0, 7)} · </span>}
-                  {new Date(run.started ?? run.updated).toLocaleString()}
+              <button type="button" onClick={() => onSelect(run.runId)} className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 py-3 text-left text-[13px] hover:bg-muted">
+                <span className="text-sm font-medium">
+                  {run.total === 0 ? 'No tests reported' : <>{run.passed} passed, <span className={run.failed > 0 ? 'text-red-600' : ''}>{run.failed} failed</span></>}
+                  {run.skipped > 0 && <span>, {run.skipped} skipped</span>}
                 </span>
+                {state !== 'done' && <span className={state === 'lost' ? 'text-amber-600' : 'text-blue-600'}>{stateLabels[state]}</span>}
+                {run.sha && <span className="font-mono text-muted-foreground">{run.sha.slice(0, 7)}</span>}
+                <RelativeTime iso={run.started ?? run.updated} className="ml-auto tabular-nums text-muted-foreground" title={new Date(run.started ?? run.updated).toLocaleString()} />
               </button>
             </li>
           );
@@ -88,16 +89,16 @@ export function CIRunView({ project, runId, onBack }: { project: Project; runId:
   const logTail = (snapshot as { log_tail?: string } | undefined)?.log_tail ?? '';
   return (
     <div className="flex h-full min-h-0 flex-col text-sm">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
+      <div className="flex flex-wrap items-center gap-3 border-b border-border px-5 py-3 text-[13px] text-muted-foreground">
         <Button type="button" variant="ghost" onClick={onBack}>← {project.name}</Button>
-        <span className="font-mono text-xs">{runId}</span>
-        {running && <span className="text-xs text-blue-600">running, refreshing every {livePollMs / 1000}s</span>}
+        <span className="break-all font-mono">{runId}</span>
+        {running && <span className="text-blue-600">running, refreshing every {livePollMs / 1000}s</span>}
       </div>
       {run.error && <p role="alert" className="p-4 text-red-600">{run.error.message}</p>}
       {!snapshot && !run.error && <p className="p-4 text-muted-foreground">Loading…</p>}
       {logTail && (
-        <details className="border-b border-border px-4 py-2">
-          <summary className="cursor-pointer text-xs font-semibold uppercase text-muted-foreground">Diagnostics</summary>
+        <details className="border-b border-border px-8 py-3 [&_pre]:p-3 [&_pre]:text-[13px] [&_button]:text-[13px]">
+          <summary className="cursor-pointer font-medium">Diagnostics</summary>
           <LogViewer logs={logTail} collapsedLines={40} />
         </details>
       )}

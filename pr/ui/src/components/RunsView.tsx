@@ -6,7 +6,9 @@ import { useQuery } from '@tanstack/react-query';
 import { Button, CopyButton, SegmentedControl, SplitPane, Tabs } from '@flanksource/clicky-ui/components';
 import { dashboardSplit, EmptyPane } from './DashboardLayout';
 import { JsonView, LogViewer, StatusDot, Timestamp } from '@flanksource/clicky-ui/data';
-import { UiPlay } from '@flanksource/clicky-ui/icons';
+import { UiClock, UiPlayCircle, UiServer } from '@flanksource/clicky-ui/icons';
+import { RelativeTime } from './RelativeTime';
+import { SettingsDisclosure } from './settings/SettingsDisclosure';
 import { fetchJSON, queryKeys, responseError } from '../query';
 import { useNow } from '../useNow';
 import { TestRunResults } from './tests/TestRunResults';
@@ -158,15 +160,15 @@ export function RunRow({ run, inProject, ...button }: ComponentPropsWithoutRef<'
     <button
       type="button"
       {...button}
-      className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 border-b border-border px-3 py-2 text-left text-xs hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary aria-selected:bg-primary/10"
+      className="grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1 py-3 text-left text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary aria-selected:bg-primary/10"
     >
       {dot ? <StatusDot status={dot} size="sm" /> : <span className="size-2 rounded-full bg-muted-foreground/40" />}
       <span className="truncate">
         <span className="font-medium">{kindLabels[run.kind] ?? run.kind}</span>
         <span className="text-muted-foreground">{inProject ? ` · ${branch(run.ref)} · ${runStatus(run)}` : ` ${run.repo ?? ''}`}</span>
       </span>
-      <span className={`tabular-nums ${run.lost ? 'text-amber-600' : 'text-muted-foreground'}`}><Elapsed run={run} /></span>
-      <span className="col-start-2 col-end-4 flex items-center gap-1 text-[11px] text-muted-foreground">
+      <span className={`text-[13px] tabular-nums ${run.lost ? 'text-amber-600' : 'text-muted-foreground'}`}><Elapsed run={run} /></span>
+      <span className="col-start-2 col-end-4 flex items-center gap-1 text-[13px] text-muted-foreground">
         {inProject ? run.user && <span className="truncate">{run.user} ·</span> : (
           <span className="truncate">
             <span className="font-mono">{branch(run.ref)}{run.sha ? `@${run.sha.slice(0, 7)}` : ''}</span>
@@ -195,11 +197,11 @@ function RunList({ shown, total, selectedId, onSelect, filter, onFilter }: {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="border-b border-border p-2">
+    <div className="run-queue flex h-full min-h-0 flex-col">
+      <div className="run-filters px-4 py-2">
+        <h1 className="hidden">Runs</h1>
         <SegmentedControl<RunFilter>
           aria-label="Show runs"
-          size="sm"
           value={filter}
           onChange={onFilter}
           options={[
@@ -210,7 +212,7 @@ function RunList({ shown, total, selectedId, onSelect, filter, onFilter }: {
         />
       </div>
       <div role="listbox" aria-label="Runs" className="min-h-0 flex-1 overflow-y-auto">
-        {shown.length === 0 && <EmptyPane icon={UiPlay}>No runs match.</EmptyPane>}
+        {shown.length === 0 && <EmptyPane icon={UiPlayCircle}>No runs match.</EmptyPane>}
         {shown.map((run, i) => (
           <RunRow
             key={run.id}
@@ -266,9 +268,9 @@ function RunLog({ run }: { run: SandboxRun }) {
   );
 
   if (log.error) {
-    return <p className="text-xs text-muted-foreground">{isActive(run) ? 'The log is kept once the run ends. ' : ''}{log.error.message}</p>;
+    return <p className="text-[13px] text-muted-foreground">{isActive(run) ? 'The log is kept once the run ends. ' : ''}{log.error.message}</p>;
   }
-  if (log.data === undefined) return <p className="text-xs text-muted-foreground">Loading the log…</p>;
+  if (log.data === undefined) return <p className="text-[13px] text-muted-foreground">Loading the log…</p>;
   const download = () => {
     const url = URL.createObjectURL(new Blob([log.data!], { type: 'text/plain' }));
     const link = Object.assign(document.createElement('a'), { href: url, download: `run-${run.id}.log` });
@@ -276,19 +278,18 @@ function RunLog({ run }: { run: SandboxRun }) {
     URL.revokeObjectURL(url);
   };
   return (
-    <div className="flex min-h-0 flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
+    <div className="flex min-h-0 flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentedControl
           aria-label="Log lines"
-          size="sm"
           value={errorsOnly ? 'errors' : 'all'}
           onChange={id => setErrorsOnly(id === 'errors')}
           options={[{ id: 'all', label: 'All lines' }, { id: 'errors', label: 'Errors' }]}
         />
-        <Button variant="outline" size="sm" onClick={download}>Download</Button>
+        <Button variant="ghost" onClick={download}>Download</Button>
       </div>
-      <div role="log">
-        {shown ? <LogViewer logs={shown} maxHeight="60vh" variant="terminal" /> : <p className="text-xs text-muted-foreground">No error lines in this log.</p>}
+      <div role="log" className="text-[13px] text-muted-foreground">
+        {shown ? <LogViewer logs={shown} maxHeight="60vh" variant="terminal" className="[&>pre]:p-4 [&>pre]:leading-5 [&>*]:text-[13px]" /> : <p>No error lines in this log.</p>}
       </div>
     </div>
   );
@@ -296,8 +297,8 @@ function RunLog({ run }: { run: SandboxRun }) {
 
 const eventDots: Record<string, DotStatus> = { ...statusDots, waiting: 'info', stopping: 'warning', assigned: 'info' };
 
-// RunEventChain shows what happened to a run as a chain of badges, oldest first, with the time
-// between each; a run still active ends in the time since its last event. Clicking a badge shows
+// RunEventChain shows what happened to a run as a sequence of events, oldest first, with the time
+// between each; a run still active ends in the time since its last event. Clicking an event shows
 // its message under the chain, and its details when it has any; the run's reason line already
 // says how it ended.
 export function RunEventChain({ run }: { run: SandboxRun }) {
@@ -307,14 +308,17 @@ export function RunEventChain({ run }: { run: SandboxRun }) {
   if (events.length === 0) return null;
   const selected = picked !== undefined && picked < events.length ? picked : undefined;
   const event = selected === undefined ? undefined : events[selected];
-  const gap = (from: string, to: string | number) => (
-    <span className="flex items-center gap-0.5 px-0.5 text-[11px] tabular-nums text-muted-foreground">
-      +{formatSeconds(seconds(from, to))}<span aria-hidden>›</span>
-    </span>
-  );
+  const gap = (from: string, to: string | number) => {
+    const elapsed = seconds(from, to);
+    return (
+      <span className="flex items-center gap-1 px-1 tabular-nums text-muted-foreground">
+        {elapsed >= 1 && `+${formatSeconds(elapsed)}`}<span aria-hidden>›</span>
+      </span>
+    );
+  };
   return (
-    <div className="flex flex-col gap-1.5">
-      <ol aria-label="Run events" className="flex flex-wrap items-center gap-y-1 text-xs">
+    <div className="flex flex-col gap-2 text-[13px]">
+      <ol aria-label="Run events" className="-mx-1.5 flex flex-wrap items-center gap-y-1">
         {events.map((e, i) => (
           <li key={i} className="flex items-center">
             {i > 0 && gap(events[i - 1].at, e.at)}
@@ -323,21 +327,21 @@ export function RunEventChain({ run }: { run: SandboxRun }) {
               aria-pressed={i === selected}
               onClick={() => setPicked(i === selected ? undefined : i)}
               title={e.message}
-              className={`flex items-center gap-1.5 rounded-full px-2 py-0.5 ring-1 ring-inset ring-border hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary ${i === selected ? 'bg-muted' : ''}`}
+              className="flex items-center gap-1.5 rounded-md px-1.5 py-1 font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary aria-pressed:bg-primary/10 aria-pressed:text-primary"
             >
               {eventDots[e.kind] ? <StatusDot status={eventDots[e.kind]} size="sm" /> : <span className="size-2 rounded-full bg-muted-foreground/40" />}
               {e.kind}
-              {e.source !== 'gavel' && <span className="text-[11px] text-muted-foreground">{e.source}</span>}
+              {e.source !== 'gavel' && <span className="font-normal text-muted-foreground">{e.source}</span>}
             </button>
           </li>
         ))}
-        {isActive(run) && <li className="flex items-center">{gap(events[events.length - 1].at, now)}<span className="text-[11px] text-muted-foreground">now</span></li>}
+        {isActive(run) && <li className="flex items-center text-muted-foreground">{gap(events[events.length - 1].at, now)}now</li>}
       </ol>
-      {event && <p className="text-xs text-muted-foreground">
+      {event && <p className="text-muted-foreground">
         <span className="text-foreground">{event.kind}</span> <Timestamp value={event.at} format="short" />: <span className="break-words">{event.message || '—'}</span>
       </p>}
       {event?.data && Object.keys(event.data).length > 0 && (
-        <section aria-label={`${event.kind} details`} className="text-xs">
+        <section aria-label={`${event.kind} details`}>
           <JsonView data={event.data} defaultOpenDepth={1} />
         </section>
       )}
@@ -362,7 +366,7 @@ function RunResults({ run, resultRuns }: { run: SandboxRun; resultRuns: string[]
       {resultRuns.length > 1 && (
         <SegmentedControl
           aria-label="Results"
-          size="sm"
+          wrap
           value={picked}
           onChange={setPicked}
           options={resultRuns.map(id => ({ id, label: id }))}
@@ -371,7 +375,7 @@ function RunResults({ run, resultRuns }: { run: SandboxRun; resultRuns: string[]
       {results.error && <p role="alert" className="text-red-600">{results.error.message}</p>}
       {!results.data && !results.error && <p className="text-muted-foreground">Loading results…</p>}
       {results.data && (
-        <div className="h-[70vh] min-h-0 rounded border border-border">
+        <div className="h-[70vh] min-h-0">
           <TestRunResults
             snapshot={results.data}
             done
@@ -389,51 +393,58 @@ function RunDetail({ run }: { run: SandboxRun }) {
   const resultRuns = run.resultRuns ?? [];
   const [tab, setTab] = useState(resultRuns.length > 0 ? 'results' : 'log');
   const why = reason(run);
-  const args = run.spec?.args?.join(' ');
+  const environment = [
+    ['Template', run.template], ['Backend', run.backend], ['Job', run.backendRef],
+    ['Size', formatSize(run)], ['Timeout', run.timeoutSeconds ? formatSeconds(run.timeoutSeconds) : undefined],
+    ['Arguments', run.spec?.args?.join(' ')], ['Step', run.spec?.step], ['Todo', run.todoTitle],
+  ].filter(([, value]) => value);
 
   return (
-    <div className="flex flex-col gap-4 p-4 text-sm">
+    <div className="flex flex-col gap-5 p-8 text-sm">
       <header className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <h2 className="break-words text-xl font-semibold tracking-tight">{kindLabels[run.kind] ?? run.kind} · {run.repo}</h2>
             {runDot(run) && <StatusDot status={runDot(run)!} label={runStatus(run)} />}
             {!runDot(run) && <span className="text-muted-foreground">{runStatus(run)}</span>}
-            <h2 className="font-medium">{kindLabels[run.kind] ?? run.kind} · {run.repo}</h2>
           </div>
-          {why && <p title={why} className={`mt-0.5 truncate text-xs ${run.status === 'failed' || run.lost ? 'text-red-700' : 'text-muted-foreground'}`}>{why}</p>}
-          <p className="mt-0.5 text-xs text-muted-foreground">
+          <p className="mt-1 break-words text-[13px] text-muted-foreground">
             <span className="font-mono">{branch(run.ref)}{run.sha ? `@${run.sha.slice(0, 7)}` : ''}</span>
             {run.user ? ` · by ${run.user}` : ''}
+            {run.spec?.pr && <> · <a className="text-primary hover:underline" href={run.spec.pr} target="_blank" rel="noreferrer">{run.spec.pr.replace(/^https:\/\/github\.com\//, '')}</a></>}
           </p>
+          {why && <p title={why} className={`mt-2 break-words ${run.status === 'failed' || run.lost ? 'text-red-600' : 'text-muted-foreground'}`}>{why}</p>}
         </div>
         <CopyButton value={run.id} label="Copy run ID" />
       </header>
 
-      <RunEventChain run={run} />
+      <div className="divide-y divide-border border-y border-border">
+        <SettingsDisclosure title="Timing" icon={<UiClock />} value={<>
+          <RelativeTime iso={run.startedAt ?? run.createdAt} />
+          {(run.startedAt || run.status === 'queued' || run.lost) && <> · <Elapsed run={run} /></>}
+        </>}>
+          <dl className="mb-3 flex flex-wrap gap-x-10 gap-y-2">
+            <div><dt>Created</dt><dd className="text-foreground"><Timestamp value={run.createdAt} format="short" /></dd></div>
+            {run.startedAt && <div><dt>Started</dt><dd className="text-foreground"><Timestamp value={run.startedAt} format="short" /></dd></div>}
+            {run.finishedAt && <div><dt>Finished</dt><dd className="text-foreground"><Timestamp value={run.finishedAt} format="short" /></dd></div>}
+          </dl>
+          <RunEventChain run={run} />
+        </SettingsDisclosure>
+        {environment.length > 0 && (
+          <SettingsDisclosure title="Run environment" icon={<UiServer />} value={[run.backend, formatSize(run)].filter(Boolean).join(' · ')}>
+            <dl className="divide-y divide-border rounded-xl bg-muted/50 px-4">
+              {environment.map(([label, value]) => (
+                <div key={label} className="flex justify-between gap-4 py-2">
+                  <dt>{label}</dt>
+                  <dd className="text-right text-foreground [overflow-wrap:anywhere]">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </SettingsDisclosure>
+        )}
+      </div>
 
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs sm:grid-cols-3 xl:grid-cols-4">
-        {[
-          { label: 'Created', value: <Timestamp value={run.createdAt} format="short" /> },
-          { label: 'Started', value: run.startedAt ? <Timestamp value={run.startedAt} format="short" /> : '—' },
-          { label: 'Finished', value: run.finishedAt ? <Timestamp value={run.finishedAt} format="short" /> : '—' },
-          { label: 'Size', value: formatSize(run) },
-          { label: 'Timeout', value: run.timeoutSeconds ? formatSeconds(run.timeoutSeconds) : undefined },
-          { label: 'Template', value: run.template, mono: true },
-          { label: 'Backend', value: run.backend },
-          { label: 'Job', value: run.backendRef, mono: true },
-          { label: 'Args', value: args, mono: true },
-          { label: 'Step', value: run.spec?.step },
-          { label: 'Todo', value: run.todoTitle },
-          { label: 'PR', value: run.spec?.pr && <a className="text-primary hover:underline" href={run.spec.pr} target="_blank" rel="noreferrer">{run.spec.pr.replace(/^https:\/\/github\.com\//, '')}</a> },
-        ].filter(item => item.value).map(item => (
-          <div key={item.label} className="min-w-0">
-            <dt className="text-muted-foreground">{item.label}</dt>
-            <dd className={`truncate ${item.mono ? 'font-mono' : ''}`} title={typeof item.value === 'string' ? item.value : undefined}>{item.value}</dd>
-          </div>
-        ))}
-      </dl>
-
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-4">
         <Tabs
           tabs={[...(resultRuns.length > 0 ? [{ id: 'results', label: 'Results' }] : []), { id: 'log', label: 'Log' }, { id: 'spec', label: 'Spec' }]}
           value={tab}
@@ -459,7 +470,7 @@ export function RunsView({ selectedId, onSelect }: { selectedId: string; onSelec
   if (runs.error) return <p role="alert" className="p-4 text-sm text-red-600">{runs.error.message}</p>;
   if (!runs.data) return <p className="p-4 text-sm text-muted-foreground">Loading runs…</p>;
   if (runs.data.length === 0) {
-    return <EmptyPane icon={UiPlay}>No sandbox runs yet. Pushes and hosted agent runs show up here.</EmptyPane>;
+    return <EmptyPane icon={UiPlayCircle}>No sandbox runs yet. Pushes and hosted agent runs show up here.</EmptyPane>;
   }
   const shown = runs.data.filter(run => matchesFilter(run, filter));
   return (
@@ -472,7 +483,7 @@ export function RunsView({ selectedId, onSelect }: { selectedId: string; onSelec
       left={<RunList shown={shown} total={runs.data.length} selectedId={selectedId} onSelect={onSelect} filter={filter} onFilter={changeFilter} />}
       right={shown.length === 0 ? null : selected && matchesFilter(selected, filter)
         ? <RunDetail key={selected.id} run={selected} />
-        : <EmptyPane icon={UiPlay}>{selectedId && !selected ? 'This run is not in the list' : 'Select a run'}</EmptyPane>}
+        : <EmptyPane icon={UiPlayCircle}>{selectedId && !selected ? 'This run is not in the list' : 'Select a run'}</EmptyPane>}
     />
   );
 }

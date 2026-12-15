@@ -2,8 +2,9 @@
 // now, when it resets and how near its limit it is, which every member sees and only an admin edits or removes.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
-import { UiChartBar, UiEdit, UiTrash } from '@flanksource/clicky-ui/icons';
+import { UiChartBar, UiEdit, UiQuestion, UiTrash } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
+import { SettingsDisclosure } from './settings/SettingsDisclosure';
 import { budgetURL } from './usage/BudgetDialog';
 import { amounts, budgetName, errorText, sameBudget, type BudgetStatus } from './usage/format';
 import { standing } from './usage/ResourceCards';
@@ -66,26 +67,20 @@ export function OrgBudgets({ api = '/api', charted, onChart, onEdit }: Props) {
   const error = budgets.error ?? remove.error;
 
   return (
-    <section className="flex flex-col gap-2">
-      <h3 className="font-medium">Budgets</h3>
-      <p className="text-xs text-muted-foreground">
-        A used-up budget refuses new runs and stops the ones running, saying why. CPU and memory budgets hold back every
-        run; token and model cost budgets hold back agent runs only, as only they call models. A run that would take the
-        organization over a budget at once waits its turn for room, and fails if none comes in time. A storage budget, the
-        disk the sticky sandboxes hold, refuses only new sticky sandboxes: the ones there go on serving runs.
-      </p>
-      {data && data.budgets.length === 0 && <p>No budgets: this organization's runs and model calls are not capped.</p>}
+    <section className="border-t border-border pt-4 text-sm">
+      <h3 className="mb-1 font-medium">Budgets</h3>
+      {data && data.budgets.length === 0 && <p className="text-[13px] text-muted-foreground">No budgets: this organization's runs and model calls are not capped.</p>}
       {data && data.budgets.length > 0 && (
-        <div className="overflow-x-auto rounded-lg border border-border">
-          <table aria-label="Budgets" className="w-full min-w-[720px] border-collapse text-left text-sm">
-            <thead className="bg-muted/50 text-muted-foreground">
+        <div className="overflow-x-auto">
+          <table aria-label="Budgets" className="w-full min-w-[720px] text-left tabular-nums">
+            <thead className="text-[13px] text-muted-foreground">
               <tr>
-                <th className="px-3 py-2 font-semibold">Budget</th>
-                <th className="px-3 py-2 font-semibold">Used</th>
-                <th className="w-40 px-3 py-2 font-semibold">Progress</th>
-                <th className="px-3 py-2 font-semibold">Resets</th>
-                <th className="px-3 py-2 font-semibold">Status</th>
-                <th className="px-3 py-2"><span className="sr-only">Actions</span></th>
+                <th className="py-2 font-medium">Budget</th>
+                <th className="px-2 py-2 font-medium">Used</th>
+                <th className="w-24 px-2 py-2 font-medium">Progress</th>
+                <th className="px-2 py-2 font-medium">Resets</th>
+                <th className="px-2 py-2 font-medium">Status</th>
+                <th><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -93,19 +88,19 @@ export function OrgBudgets({ api = '/api', charted, onChart, onEdit }: Props) {
                 const state = standing(budget);
                 return (
                   <tr key={`${budget.resource}/${budget.kind}/${budget.model ?? ''}`} className="border-t border-border">
-                    <td className="px-3 py-3"><div className="font-semibold">{budgetName(budget)}</div><div className="text-xs text-muted-foreground">{scope(budget)}</div></td>
-                    <td className="whitespace-nowrap px-3 py-3">{amounts(budget)}</td>
-                    <td className="px-3 py-3">
+                    <td className="py-3 [overflow-wrap:anywhere]"><div className="font-medium">{budgetName(budget)}</div><div className="text-[13px] text-muted-foreground">{scope(budget)}</div></td>
+                    <td className="px-2">{amounts(budget)}</td>
+                    <td className="px-2">
                       <div aria-hidden className="h-1.5 overflow-hidden rounded bg-muted">
                         <div className="h-1.5" style={{ width: `${Math.min(100, (budget.used / budget.amount) * 100)}%`, background: state.color }} />
                       </div>
                     </td>
-                    <td className="px-3 py-3 text-muted-foreground">{resets(budget)}</td>
-                    <td className="px-3 py-3">
+                    <td className="px-2 text-[13px] text-muted-foreground">{resets(budget)}</td>
+                    <td className="whitespace-nowrap px-2">
                       {/* The status color at an eighth of its strength tints the pill in either theme. */}
-                      <span className="rounded-full px-2 py-0.5 text-xs font-semibold" style={{ color: state.color, background: `${state.color}20` }}>{state.label}</span>
+                      <span className="rounded-full px-2 py-0.5 text-[13px] font-medium" style={{ color: state.color, background: `${state.color}20` }}>{state.label}</span>
                     </td>
-                    <td className="px-3 py-3 text-right">
+                    <td className="whitespace-nowrap text-right">
                       {onChart && budget.model && (
                         <Button
                           variant="ghost"
@@ -143,8 +138,17 @@ export function OrgBudgets({ api = '/api', charted, onChart, onEdit }: Props) {
           </table>
         </div>
       )}
-      {data && !data.canEdit && <p className="text-muted-foreground">Only an organization admin can change budgets; ask one to set them.</p>}
+      {data && !data.canEdit && <p className="text-[13px] text-muted-foreground">Only an organization admin can change budgets.</p>}
       {error && <p role="alert" className="text-destructive">{errorText(error)}</p>}
+      <div className="mt-4 border-t border-border">
+        <SettingsDisclosure icon={<UiQuestion />} title="How limits affect runs">
+          <ul className="space-y-2">
+            <li>A used-up budget refuses new runs and stops the ones running. CPU and memory limits apply to all runs; token and model cost budgets hold back agent runs only.</li>
+            <li>A run over a concurrent limit waits its turn for room or times out.</li>
+            <li>A storage budget, the disk the sticky sandboxes hold, refuses only new sticky sandboxes.</li>
+          </ul>
+        </SettingsDisclosure>
+      </div>
     </section>
   );
 }

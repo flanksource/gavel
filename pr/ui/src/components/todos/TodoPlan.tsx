@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
-import { UiSave } from '@flanksource/clicky-ui/icons';
+import { UiListChecks, UiSave } from '@flanksource/clicky-ui/icons';
+import { EmptyPane } from '../DashboardLayout';
 import { Spinner } from '../../icons/Spinner';
 import type { TodoItem } from '../../types';
 import { inputClass, todoQuery } from './format';
@@ -112,5 +113,5 @@ export function TodoPlan({
 }
 
 function PlanEmpty({ message }: { message: string }) {
-  return <div className="px-4 py-3 text-sm text-muted-foreground">{message}</div>;
+  return <EmptyPane icon={UiListChecks}>{message}</EmptyPane>;
 }

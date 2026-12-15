@@ -2,10 +2,12 @@
 // Control: platform admins see any organization's, an organization's admins their own.
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { UiChartBar } from '@flanksource/clicky-ui/icons';
 import { meQuery } from '../oneShotQueries';
+import { SettingsDisclosure } from '../settings/SettingsDisclosure';
 import { MetricsViewPanel } from './SubstrateMetricsPanel';
 
-const sampled = 'What the organization\'s environments used, sampled from substrate every 15 seconds, so a short burst may not show. Its budgets count each run\'s size for as long as it runs instead.';
+const sampled = 'Usage is sampled from substrate every 15 seconds; budgets count each run\'s size for as long as it runs.';
 
 // MeasuredUsagePanel shows org's measured use to a platform admin.
 export function MeasuredUsagePanel({ org }: { org: string }) {
@@ -27,19 +29,20 @@ export function OwnMeasuredUsage() {
   const [open, setOpen] = useState(false);
   if (me.data?.org.role !== 'org:admin') return null;
   return (
-    <details className="rounded-lg border border-border px-5 py-3 text-sm" onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer font-semibold">Measured by substrate: CPU and memory sampled every 15 seconds</summary>
-      {open && (
-        <div className="mt-3">
-          <MetricsViewPanel
-            heading="Measured CPU and memory"
-            source="measured-usage"
-            url="/api/usage/measured"
-            context="load the organization's measured CPU and memory"
-            note={sampled}
-          />
-        </div>
-      )}
-    </details>
+    <div className="border-t border-border">
+      <SettingsDisclosure icon={<UiChartBar />} title="CPU and memory samples" value="Every 15 seconds" onOpenChange={setOpen}>
+        {open && (
+          <div className="text-sm text-foreground [&_.text-xs]:text-[13px] [&_details]:overflow-x-auto">
+            <MetricsViewPanel
+              heading="Measured CPU and memory"
+              source="measured-usage"
+              url="/api/usage/measured"
+              context="load the organization's measured CPU and memory"
+              note={sampled}
+            />
+          </div>
+        )}
+      </SettingsDisclosure>
+    </div>
   );
 }

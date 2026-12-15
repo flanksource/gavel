@@ -47,7 +47,7 @@ it('shows an organization admin their own organization\'s measured use once they
   const urls = stubServer('org:admin');
   render(<OwnMeasuredUsage />, { wrapper: queryTestWrapper() });
 
-  const summary = await screen.findByText('Measured by substrate: CPU and memory sampled every 15 seconds');
+  const summary = await screen.findByText('CPU and memory samples');
   expect(summary.closest('details')?.open).toBe(false);
   expect(urls).not.toContain('/api/usage/measured');
 

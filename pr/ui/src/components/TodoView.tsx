@@ -67,14 +67,15 @@ export function TodoSidebarActions(props: ComponentProps<typeof TodoToolbar>) {
 // three things and must not conflate them: projectsLoaded is false while the
 // first fetch is in flight, projectError holds the reason it failed, and only
 // with neither set is "no workspaces configured" the truth.
-export function TodoWorkspaceList({ todos, projectsLoaded, projectError }: {
+export function TodoWorkspaceList({ todos, projectsLoaded, projectError, inbox = false }: {
+  inbox?: boolean;
   todos: WorkspaceTodos;
   projectsLoaded: boolean;
   projectError?: string;
 }) {
   const { workspaces, byDir, filters, setFilters, toggleStatus, density, groupBy, sortBy, timeRange, selected, select, loadingList, error, selection, tagsByDir } = todos;
   const [sidebarRef, sidebarWidth] = useContainerWidth<HTMLDivElement>();
-  const { selecting, setSelecting, rowSelection, onFocusStatus } = useTodoListMode({ filters, setFilters, selection });
+  const { selecting, setSelecting, rowSelection, onFocusStatus } = useTodoListMode({ filters, setFilters, selection }, inbox);
   // Resolve the activity range to absolute bounds so every group filters against
   // the same instant. Keyed on a minute-granularity clock rather than a raw
   // Date.now(): a relative range ("last 7 days") only needs minute accuracy, and
@@ -112,17 +113,19 @@ export function TodoWorkspaceList({ todos, projectsLoaded, projectError }: {
     // An excluded workspace drops out whole rather than rendering an empty
     // section: its header carries counts, and a section reading "0 open" would
     // look like a workspace that had gone quiet rather than one filtered away.
-    const shown = workspaces.filter(ws => isWorkspaceShown(filters, ws.dir));
+    const included = workspaces.filter(ws => isWorkspaceShown(filters, ws.dir));
+    const shown = inbox ? included.filter(ws => byDir[ws.dir]?.items.length) : included;
     content = shown.length === 0 ? (
       <div className="p-6 text-center text-sm text-muted-foreground">
         <EmptyIcon className="mb-2 text-3xl" />
-        <p>{pending ? 'Loading' : 'No workspaces match the filter'}</p>
+        <p>{pending ? 'Loading' : included.length ? 'No todos yet' : 'No workspaces match the filter'}</p>
       </div>
     ) : (
       <ListMenu virtualize={{ estimateRowHeight: density === 'compact' ? 32 : 64 }}>
         {shown.map(ws => (
           <WorkspaceTodoGroup
             key={ws.dir}
+            inbox={inbox}
             workspace={ws}
             data={byDir[ws.dir]}
             filters={filters}
@@ -150,6 +153,7 @@ export function TodoWorkspaceList({ todos, projectsLoaded, projectError }: {
         {buckets.map(bucket => (
           <TodoBucketGroup
             key={bucket.key}
+            inbox={inbox}
             bucket={bucket}
             selected={selected}
             onSelect={select}
@@ -167,7 +171,7 @@ export function TodoWorkspaceList({ todos, projectsLoaded, projectError }: {
 
   return (
     <div ref={sidebarRef} className="flex h-full min-h-0 w-full min-w-0 flex-col">
-      <TodoSidebarActions todos={todos} sidebarWidth={sidebarWidth} selecting={selecting} onSelectingChange={setSelecting} />
+      <TodoSidebarActions todos={todos} sidebarWidth={sidebarWidth} selecting={selecting} onSelectingChange={setSelecting} inbox={inbox} />
       {error && (
         <div role="alert" className="shrink-0 border-b border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
           {error}

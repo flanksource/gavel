@@ -18,6 +18,185 @@ body,
   height: 100%;
 }
 
+.inbox {
+  position: relative;
+  font-family: -apple-system, BlinkMacSystemFont, 'Open Sans', 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  [data-slot=app-shell-header] { @apply bg-card; }
+  [data-slot=app-shell-actions] { @apply w-full min-w-0 shrink justify-end; }
+  [data-slot=app-shell-actions] > button { @apply rounded-full text-muted-foreground hover:text-foreground; }
+  [data-slot=app-shell-actions] > button > svg { @apply size-[18px]; }
+  .repo-options { @apply left-1/2 -translate-x-1/2 rounded-xl p-2 shadow-lg; }
+  .repo-options section > div { @apply rounded-md py-1.5 hover:bg-muted; }
+  [aria-label="Gavel navigation"] button { @apply rounded-[10px] aria-[current=page]:bg-primary/10 aria-[current=page]:text-primary; }
+  .org-settings {
+    :is(.cl-profilePage__organizationGeneral, .cl-profilePage__organizationMembers) > .cl-header { display: none; }
+    .cl-profileSection__organizationDanger .cl-profileSectionItem { justify-content: flex-end; }
+    .cl-profileSectionPrimaryButton { @apply text-sm font-medium; }
+    .cl-table { @apply shadow-none; }
+    .cl-table :is(th, td) { @apply py-3 text-[13px]; }
+    .settings-connections header { @apply pr-40; }
+    [data-connections-panel] label:has(select) { @apply whitespace-nowrap text-sm; }
+    [data-connections-panel] .border-dashed { @apply border-0 bg-muted/40 py-12; }
+    /* clicky-ui owns the Add Connection action and its dialog. */
+    [data-connections-panel] > div > div:first-child:has(> button:only-child) {
+      @apply absolute right-0 top-0;
+    }
+    header > span > button, [data-connections-panel] > div > div:first-child > button:only-child {
+      @apply h-9 border-primary bg-primary text-sm text-primary-foreground hover:bg-primary/90;
+    }
+  }
+  .pr-detail {
+    padding: 2rem max(2rem, (100% - 64rem) / 2);
+    .pr-meta { @apply items-center gap-x-3 text-[13px]; }
+    .pr-meta .font-mono { @apply rounded bg-muted px-1.5 py-1 text-foreground; }
+    .pr-states { @apply flex-wrap gap-3 font-medium lowercase; }
+    .pr-states > .text-green-600 { @apply text-muted-foreground; }
+    .pr-states > span { @apply first-letter:uppercase; }
+    .pr-tabs { @apply mb-4 mt-5 gap-3; }
+    .pr-tabs > button { @apply px-1 py-2.5 text-sm; }
+    .pr-tabs > button span { @apply bg-transparent px-0 text-[13px] tabular-nums; }
+    .pr-metric {
+      @apply flex items-baseline gap-1.5 rounded-none border-0 bg-transparent p-0 text-[13px] text-muted-foreground;
+      &:any-link { @apply hover:text-primary hover:underline; }
+      > div:first-child { display: none; }
+      .text-2xl { @apply mt-0 text-sm font-semibold text-foreground; }
+      .uppercase { @apply text-[13px] normal-case tracking-normal opacity-100; }
+      .truncate { @apply sr-only; }
+    }
+    .pr-findings {
+      @apply mt-1.5 grid grid-cols-[9rem_minmax(0,1fr)] items-start border-t border-border/60 pt-1.5;
+      > div:first-child { @apply mt-2 text-[13px] font-medium normal-case tracking-normal text-muted-foreground; }
+      > div:first-child svg { display: none; }
+      > div:nth-child(2) { @apply border-0; }
+      > div:nth-child(2) > .bg-background { @apply bg-transparent; }
+      > a { @apply col-start-2; }
+    }
+    .workflow-job {
+      @apply my-1 ml-6 border-l border-border py-1 pl-4;
+      .text-red-700, .text-red-600 { @apply text-foreground; }
+      button { @apply py-1; }
+    }
+    .check-content .text-xs { @apply text-[13px]; }
+  }
+  [data-slot=app-shell-body-sidebar], .run-queue {
+    @apply bg-muted/40;
+    [data-slot=filter-bar] { @apply border-0 bg-transparent; }
+    [data-slot=list-menu-scroll] { @apply px-0; }
+    [data-slot=filter-bar]:has(h1) {
+      @apply pl-5 pr-3 py-3.5;
+      > div:has(h1) { @apply mr-auto; }
+      > .ml-auto { @apply ml-0; }
+    }
+    [data-slot=list-menu-scroll] .sticky { @apply mt-0 rounded-none border-0 bg-muted px-5 py-2; }
+    [data-slot=list-menu-items] .todo-list-row {
+      @apply rounded-none border-0 px-2;
+      > button { @apply py-2; }
+      > button:has(> div + div) { @apply py-3; }
+      > button > div + div { @apply mt-0.5 text-[13px]; }
+      > button > div:first-child > span[role=img]:not([aria-label=failed], [aria-label=review]) { @apply grayscale; }
+    }
+  }
+  :is([data-slot=app-shell-body-sidebar], .run-queue) h1 {
+    @apply flex items-baseline gap-2 text-lg font-semibold tracking-tight;
+  }
+  nav[aria-label="Projects"] {
+    @apply gap-0 p-0;
+    h1 { @apply min-h-16 items-center px-5; }
+    .inbox-row { @apply gap-3; }
+    .inbox-row > svg { @apply text-muted-foreground; }
+  }
+  [aria-label="Comment inbox"] {
+    > header { @apply pt-5 pb-2; }
+    .no-threads { @apply h-auto items-start px-5 text-muted-foreground; }
+    .no-threads > svg { display: none; }
+    [data-slot=filter-bar], header { @apply px-5; }
+    ol button[aria-description] > span:first-child { @apply gap-4 pl-1; }
+    ol time { @apply self-start leading-5; }
+  }
+  [aria-label="Comment thread"] { @apply mx-auto max-w-[54rem] px-8; }
+  [aria-label="Comment thread"] > header { @apply px-0 pt-8 pb-5; }
+  [aria-label="Comment thread"] h1 { @apply font-sans text-xl font-semibold tracking-tight; }
+  .run-filters { @apply flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-2 px-5; }
+  .run-filters [role=radio] {
+    @apply px-2.5 text-[13px];
+    &[aria-checked=true] { @apply border-border/50 bg-card text-foreground shadow-sm; }
+  }
+  .run-queue [role=option] { @apply grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-2 gap-y-0.5; }
+  .run-queue [role=option] > :first-child { @apply justify-self-center; }
+  .inbox-row, .run-queue [role=option], [aria-label="Comment inbox"] ol button[aria-description] {
+    @apply rounded-none border-0 px-5 py-3 text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary;
+    &[aria-current=true], &[aria-selected=true] { @apply bg-primary/10 text-foreground; }
+  }
+  .inbox-row:not(:last-child), .run-queue [role=option]:not(:last-child),
+  [aria-label="Comment inbox"] li:not(:last-child) > button, .todo-list-row > button {
+    @apply relative;
+    &::after { @apply pointer-events-none absolute bottom-0 left-12 right-5 h-px bg-border/60 content-['']; }
+  }
+  .todo-list-row > button::after { @apply left-10 right-3; }
+  .inbox-row > svg { display: block; }
+}
+
+/* Menus and dialogs live outside the shell. Keep them on the same palette. */
+:root[data-theme="dark"]:has(.inbox) {
+  color-scheme: dark;
+  --background: #181a1e;
+  --card: #1c1e23;
+  --popover: #2b2e35;
+  --foreground: #f2f3f5;
+  --card-foreground: var(--foreground);
+  --popover-foreground: var(--foreground);
+  --muted: #30333a;
+  --muted-foreground: #b4bac5;
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --accent: #3a3f48;
+  --accent-foreground: var(--foreground);
+  --border: #3c4048;
+  --input: #737a86;
+  --primary: #86bdff;
+  --ring: var(--primary);
+  --primary-foreground: #0c2039;
+  --destructive: #ff9296;
+  --destructive-foreground: #360e15;
+
+  .run-filters [aria-checked=true] { @apply border-input bg-accent; }
+  button.bg-primary:disabled { @apply border-transparent bg-muted text-muted-foreground opacity-100; }
+  .pr-tabs .border-blue-600 { @apply border-primary; }
+  .inbox-row[aria-current=true], .run-queue [aria-selected=true],
+  [aria-label="Comment inbox"] button[aria-current=true], .todo-list-row.bg-primary\/10 {
+    @apply bg-primary/20;
+  }
+
+  /* The terminal renders ANSI colors inline, including dim grays on black. */
+  [data-log-variant=terminal] span[style*="color"]:not([style*="background"]) {
+    -webkit-text-fill-color: color-mix(in srgb, currentColor 75%, white);
+  }
+}
+
+/* Let component-specific treatments such as the neutral PR states take precedence. */
+:where(:root[data-theme="dark"]:has(.inbox)) {
+  :is(.text-blue-600, .text-blue-700, .text-cyan-700) { color: var(--primary); }
+  :is(.text-red-500, .text-red-600, .text-red-700) { color: var(--destructive); }
+  :is(.text-green-600, .text-green-700, .text-emerald-600, .text-emerald-700) { color: #73d9a4; }
+  :is(.text-yellow-600, .text-yellow-700, .text-amber-600, .text-amber-700, .text-amber-900, .text-orange-600) { color: #f7c875; }
+  .text-purple-600 { color: #c5a4ff; }
+  :is(.text-gray-500, .text-gray-600, .text-gray-700) { color: var(--muted-foreground); }
+  :is(.bg-red-50, .bg-orange-50, .bg-amber-50, .bg-yellow-50, .bg-green-50, .bg-blue-50, .bg-cyan-50) {
+    @apply border-border bg-muted;
+    &:any-link:hover { @apply bg-accent; }
+  }
+}
+
+/* clicky-ui portals these dialogs outside the dashboard shell. */
+body:has(.inbox) [role=dialog]:has(> [data-slot=modal-body]) {
+  @apply rounded-2xl;
+  > div:has(> h2), > [data-slot=modal-body], > [data-slot=modal-footer] { @apply px-6; }
+  > div:has(> h2) { @apply border-0 pt-5 pb-1; }
+  > div > h2 { @apply text-lg font-semibold tracking-tight; }
+  > [data-slot=modal-footer] { @apply border-0 pt-2 pb-5; }
+}
+
 @layer components {
   .pr-markdown {
     p { @apply mt-1.5; }

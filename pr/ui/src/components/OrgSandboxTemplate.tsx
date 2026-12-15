@@ -1,8 +1,11 @@
 // The organization's sandbox template in its settings, read-only for every member: the substrate
 // template its runs are created from, what it runs, and the hosts its runs may reach.
 import { useQuery } from '@tanstack/react-query';
+import { CopyButton } from '@flanksource/clicky-ui/components';
+import { UiGlobe, UiLayers } from '@flanksource/clicky-ui/icons';
 import { HttpError, fetchJSON, queryKeys } from '../query';
 import { sizeName, type PlatformSize } from './SandboxSize';
+import { SettingsDisclosure } from './settings/SettingsDisclosure';
 
 // SandboxTemplate is the template the organization's runs are created from now: a copy of base at
 // size running image (absent: base's own). uid is absent until a run or sticky sandbox makes it.
@@ -25,43 +28,44 @@ export function useSandboxTemplate() {
   });
 }
 
+function Identifier({ label, value }: { label: string; value: string }) {
+  return (
+    <dd className="flex min-w-0 items-center justify-end gap-2 text-foreground">
+      <span className="max-w-[34ch] truncate" title={value}>{label === 'UID' ? `UID ${value}` : value}</span>
+      <CopyButton value={value} label={`Copy ${label}`} />
+    </dd>
+  );
+}
+
 export function OrgSandboxTemplatePanel() {
   const template = useSandboxTemplate();
   if (template.error instanceof HttpError && template.error.status === 404) return null;
   const data = template.data;
 
   return (
-    <section className="flex flex-col gap-2">
-      <h3 className="font-medium">Sandbox template</h3>
-      <p className="text-xs text-muted-foreground">
-        The substrate template this organization's sandbox environments are created from. A new size makes a new
-        template, since a template can't change; gavel deletes the old one once nothing runs from it.
-      </p>
+    <section className="divide-y divide-border border-t border-border text-sm">
       {data && (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-          <dt className="text-muted-foreground">Template</dt>
-          <dd className="flex flex-col">
-            <span className="font-mono">{data.name}</span>
-            <span className="text-xs text-muted-foreground">
-              {data.uid ? `UID ${data.uid}` : 'Not made yet: the next run or sticky sandbox makes it.'}
-            </span>
-          </dd>
-          <dt className="text-muted-foreground">Made from</dt>
-          <dd>{`A copy of ${data.base} at ${sizeName(data.size)}`}</dd>
-          <dt className="text-muted-foreground">Image</dt>
-          <dd className={data.image ? 'font-mono break-all' : undefined}>{data.image ?? 'the base template\'s image'}</dd>
-          <dt className="text-muted-foreground">Snapshots</dt>
-          <dd>No golden snapshot: each new environment boots from the image, so its first start takes longer; a sticky sandbox resumes from its own snapshots.</dd>
-          <dt className="text-muted-foreground">Egress</dt>
-          <dd className="flex flex-col gap-1">
-            <ul aria-label="Hosts runs can reach" className="flex flex-wrap gap-x-3 font-mono text-xs">
-              {data.egress.map(host => <li key={host}>{host}</li>)}
+        <>
+          <SettingsDisclosure title="Sandbox template" icon={<UiLayers />} value={data.base}>
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-6 gap-y-2 rounded-xl bg-muted/50 px-4 py-3 [&>dd]:text-right">
+              <dt>Base</dt>
+              <dd className="pr-8">{`${data.base} · ${sizeName(data.size)}`}</dd>
+              <dt>Name</dt>
+              <Identifier label="template name" value={data.name} />
+              <dt>Identifier</dt>
+              {data.uid ? <Identifier label="UID" value={data.uid} /> : <dd>Not made yet: the next run or sticky sandbox makes it.</dd>}
+              <dt>Image</dt>
+              {data.image ? <Identifier label="image" value={data.image} /> : <dd>the base template's image</dd>}
+            </dl>
+            <p className="mt-3">New sandboxes boot from the image. Sticky sandboxes resume from snapshots.</p>
+          </SettingsDisclosure>
+          <SettingsDisclosure title="Network access" icon={<UiGlobe />} value={`${data.egress.length} ${data.egress.length === 1 ? 'host' : 'hosts'}`}>
+            <ul aria-label="Hosts runs can reach" className="columns-2 gap-6 rounded-xl bg-muted/50 px-4 py-2 text-foreground">
+              {[...data.egress].sort().map(host => <li key={host} className="break-inside-avoid py-1.5 [overflow-wrap:anywhere]">{host}</li>)}
             </ul>
-            <span className="text-xs text-muted-foreground">
-              Over TLS on port 443, besides the APIs of the organization's model keys. Every other host is refused.
-            </span>
-          </dd>
-        </dl>
+            <p className="mt-3">Only these hosts (TLS, port 443) and your configured model APIs are accessible.</p>
+          </SettingsDisclosure>
+        </>
       )}
       {template.error && !(template.error instanceof HttpError && template.error.status === 404) && (
         <p role="alert" className="text-destructive">{template.error instanceof Error ? template.error.message : String(template.error)}</p>
