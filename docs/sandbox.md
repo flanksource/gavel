@@ -179,6 +179,8 @@ created from the runner image. The environment is deleted once the job exits or 
     environment is unmeasured until its next idle turn. The Sticky sandboxes page shows each sandbox's,
     and above them the organization's total held now against its storage budget, with a bar, and
     charted over time from the hourly and daily peaks, where an admin adds or edits that budget; the Usage storage card shows the total held now.
+  - With `--billing clerk`, the organization's plan caps how many sandboxes it keeps and the
+    disk they hold; see [billing.md](billing.md).
   - Needs captain's `keepEnvironment` substrate option and its actor suspend, resume and revert
     calls, and serve's identity allowed to suspend, resume and revert actors in the atespace.
 - **Image.** Environments are created from `--substrate-template`, which is required: an image

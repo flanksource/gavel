@@ -6,7 +6,7 @@ the panel says why and the other panels still load.
 
 | Panel | Source |
 |---|---|
-| Tenants | gavel's organizations, with their members, repositories, GitHub installs, recent runs and the disk their sticky sandboxes hold, merged with Clerk's organization list |
+| Tenants | gavel's organizations, with their members, repositories, GitHub installs, recent runs, the disk their sticky sandboxes hold and, with `--billing clerk`, their plan and whether it is past due or canceled (see [billing.md](billing.md)), merged with Clerk's organization list |
 | Sandbox usage | gavel's sandbox runs: runs and sandbox minutes per day by kind, failures, active runs, and each organization's share. Each chart can be shown as a table |
 | GitHub App | The App's installations on GitHub, the organization each is linked to, its repositories, core rate limit, and whether it is suspended or was uninstalled from GitHub |
 | Substrate inventory | Substrate's workers with their capacity against what their actors are allocated, and every atespace's actors by the organization whose run each is |
