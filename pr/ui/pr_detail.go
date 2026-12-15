@@ -181,7 +181,17 @@ func (s *Server) readPRDetail(opts github.Options, number int, fetch prDetailFet
 		return s.fetchPRDetailWithOptions(opts, number, fetch)
 	}
 	if s.listings != nil && s.listings.PRDetails != nil {
-		return s.readPRDetailListing(opts, number, fetch)
+		key := s.prDetailKey(opts.Repo, number)
+		if err := s.listings.PRDetails.Prewarm(opts.Context, key.Scope); err != nil {
+			return prDetail{Error: err.Error()}
+		}
+		detail := s.readPRDetailListing(opts, number, fetch)
+		if detail.Error == "" {
+			if err := s.touchPRDetail(opts.Context, key); err != nil {
+				detail.Error = fmt.Sprintf("touch PR detail %s: %v", key.ID, err)
+			}
+		}
+		return detail
 	}
 	repo, emit := opts.Repo, fetch.Emit
 	if !fetch.Revalidate && s.detailCache != nil {
@@ -208,14 +218,14 @@ func (s *Server) readPRDetailListing(opts github.Options, number int, fetch prDe
 	listing := s.listings.PRDetails
 	key := s.prDetailKey(repo, number)
 	access := listing.Access(collection.ResourceOptions[PRDetailRow]{Scopes: listcache.OrgScopes})
-	s.renewPRDetailView(ctx, repo, number)
+	_, hot := listing.PeekL0(key)
 	row, found, err := listing.Lookup(ctx, key)
 	if err != nil {
 		return prDetail{Error: err.Error()}
 	}
 	if found && !fetch.Revalidate && s.prDetailScopeMatches(row, opts) && row.Complete && row.Detail.PR != nil && row.HeadSHA == row.Detail.PR.HeadRefOID {
 		fetch.Emit.detail(row.Detail)
-		if !row.Refresh && row.RefreshError == "" && row.Detail.problem() == "" && s.detailCurrent(repo, number, row.Detail.PR) {
+		if hot && !row.Refresh && row.RefreshError == "" && row.Detail.problem() == "" && s.detailCurrent(repo, number, row.Detail.PR) {
 			return row.Detail
 		}
 	}
@@ -251,7 +261,6 @@ func (s *Server) readPRDetailListing(opts github.Options, number int, fetch prDe
 		fetch.Emit.detail(row.Detail)
 	}
 	s.recordPRDetailResult(ctx, key, ticket, row.Detail)
-	s.renewPRDetailView(ctx, repo, number)
 	return row.Detail
 }
 

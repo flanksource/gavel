@@ -150,9 +150,10 @@ func (s *Server) publishPRSummary(row PRRow) {
 	s.mu.Lock()
 	id := prKey(row.PRListItem)
 	index := slices.IndexFunc(s.prs, func(pr github.PRListItem) bool { return prKey(pr) == id })
-	changed := false
+	changed, pushed := false, false
 	if index >= 0 && !row.UpdatedAt.Before(s.prs[index].UpdatedAt) {
 		item := s.prs[index]
+		pushed = prHeadAdvanced(item, row.PRListItem)
 		item.CheckStatus, item.State, item.IsDraft = row.CheckStatus, row.State, row.IsDraft
 		item.Title, item.HeadSHA, item.UpdatedAt = row.Title, row.HeadSHA, row.UpdatedAt
 		item.Mergeable, item.ReviewDecision = row.Mergeable, row.ReviewDecision
@@ -163,6 +164,9 @@ func (s *Server) publishPRSummary(row PRRow) {
 		}
 	}
 	s.mu.Unlock()
+	if pushed {
+		s.notifyDetailSyncer()
+	}
 	if changed {
 		s.notify()
 	}
