@@ -95,11 +95,14 @@ type Dispatcher struct {
 var ErrNoModelKey = errors.New("this organization has no model key")
 
 // credentials pins only the selected route's key. OpenRouter and direct Anthropic use the same
-// Claude process, where the bearer token would compete with the API key or OAuth token.
-func (d *Dispatcher) credentials(ctx context.Context, run, org uuid.UUID, spec RunSpec) ([]substrate.Credential, []modelkeys.Summary, error) {
+// Claude process, where the bearer token would compete with the API key or OAuth token. An agent
+// run a user starts uses their personal key of the provider, when they have one, instead of the
+// organization's; a run without a user, such as a system job's, never uses a personal key.
+func (d *Dispatcher) credentials(ctx context.Context, run uuid.UUID, scope tenant.Scope, spec RunSpec) ([]substrate.Credential, []modelkeys.Summary, error) {
 	if d.CredentialURI == nil {
 		return nil, nil, nil
 	}
+	org := scope.OrgID
 	keys, err := d.Keys.InUse(ctx, org)
 	if err != nil {
 		return nil, nil, err
@@ -109,15 +112,27 @@ func (d *Dispatcher) credentials(ctx context.Context, run, org uuid.UUID, spec R
 		provider = "openrouter"
 	}
 	keys = slices.DeleteFunc(keys, func(key modelkeys.Summary) bool { return key.Provider != provider })
+	if spec.Kind == "agent" && scope.UserID != nil {
+		personal, err := d.Keys.PersonalInUse(ctx, *scope.UserID, provider)
+		if err != nil {
+			return nil, nil, err
+		}
+		if personal != nil {
+			keys = []modelkeys.Summary{*personal}
+		}
+	}
 	if spec.Kind == "agent" && len(keys) == 0 {
 		if len(spec.Models) > 0 {
-			return nil, nil, fmt.Errorf("%w for %s: ask an organization admin to add one under Model keys", ErrNoModelKey, spec.Models[0])
+			return nil, nil, fmt.Errorf("%w for %s: ask an organization admin to add one under Model keys, or add your own subscription to your profile", ErrNoModelKey, spec.Models[0])
 		}
 		return nil, nil, fmt.Errorf("%w: an organization admin adds one under Model keys in the organization's settings", ErrNoModelKey)
 	}
 	credentials := make([]substrate.Credential, 0, len(keys))
 	for _, key := range keys {
-		k, ok := modelkeys.KindNamed(key.Kind)
+		k, ok := modelkeys.KindOf(key)
+		if !ok && key.Personal {
+			return nil, nil, fmt.Errorf("your personal %s key is of kind %q, which gavel no longer knows; set it again in your profile", key.Provider, key.Kind)
+		}
 		if !ok {
 			return nil, nil, fmt.Errorf("organization %s's %s key %q is of kind %q, which gavel no longer knows; an organization admin must set it again", org, key.Provider, key.Name, key.Kind)
 		}
@@ -521,7 +536,7 @@ func (d *Dispatcher) record(ctx context.Context, id uuid.UUID, scope tenant.Scop
 	if spec.Sandbox != nil {
 		return recordedRun{}, d.recordSticky(ctx, id, scope, spec)
 	}
-	credentials, keys, err := d.credentials(ctx, id, scope.OrgID, spec)
+	credentials, keys, err := d.credentials(ctx, id, scope, spec)
 	if err != nil {
 		return recordedRun{}, err
 	}
