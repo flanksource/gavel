@@ -24,7 +24,7 @@ var _ = Describe("guest terminal", func() {
 		cancel()
 		Eventually(done).Should(Receive(MatchError(context.Canceled)))
 	})
-	It("cancels while a descendant holds the terminal open", func() {
+	DescribeTable("interrupts a read while a descendant holds the terminal open", func(invalid bool) {
 		dir := GinkgoT().TempDir()
 		GinkgoT().Setenv("HOME", dir)
 		in, w := io.Pipe()
@@ -39,9 +39,14 @@ var _ = Describe("guest terminal", func() {
 		Expect(enc.Encode(frame{Width: 90, Height: 30})).To(Succeed())
 		Expect(enc.Encode(frame{Data: []byte("(trap '' HUP; touch \"$HOME/ready\"; sleep 4) &\n")})).To(Succeed())
 		Eventually(func() error { _, err := os.Stat(dir + "/ready"); return err }, 5*time.Second).Should(Succeed())
-		cancel()
-		Eventually(done, time.Second).Should(Receive(MatchError(context.Canceled)))
-	})
+		if invalid {
+			Expect(enc.Encode(frame{Signal: "invalid"})).To(Succeed())
+			Eventually(done, time.Second).Should(Receive(MatchError(ContainSubstring("unsupported terminal signal"))))
+		} else {
+			cancel()
+			Eventually(done, time.Second).Should(Receive(MatchError(context.Canceled)))
+		}
+	}, Entry("on cancellation", false), Entry("on malformed input", true))
 	It("launches an interactive Bash with the requested size, resizes it with a frame over 64 KiB and returns its status", func() {
 		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
 		GinkgoT().Setenv("TERM", "dumb")

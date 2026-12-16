@@ -96,6 +96,14 @@ func newRemoteStep(ctx context.Context, kind Kind, step *StepContext, runsOn str
 	if err != nil {
 		return nil, fmt.Errorf("runsOn: %s: resolve %s: %w", runsOn, root, err)
 	}
+	if scoped, ok := step.Opts.Runners.(interface {
+		WorkspaceRoot(context.Context, string, string) (string, error)
+	}); ok {
+		localRoot, err = scoped.WorkspaceRoot(ctx, runsOn, localRoot)
+		if err != nil {
+			return nil, err
+		}
+	}
 	remote := &remoteStep{step: step, kind: kind, localRoot: localRoot}
 	if spec := step.Spec.Sync; spec != nil {
 		if remote.syncUp, err = remote.syncPaths("up", spec.Up); err != nil {
@@ -256,7 +264,11 @@ func (r *remoteStep) nodeOptions(nodeSetup bool) (RunOptions, error) {
 	}
 	opts.WorkDir = workDir
 	if opts.Setup != nil && opts.Setup.Cwd != "" && !nodeSetup {
-		opts.Setup = &PreparedSetup{Cwd: r.runner.SourceDir()}
+		cwd, err := r.remotePath(opts.Setup.Cwd)
+		if err != nil {
+			return RunOptions{}, err
+		}
+		opts.Setup = &PreparedSetup{Cwd: cwd}
 	} else {
 		opts.Setup = nil
 	}

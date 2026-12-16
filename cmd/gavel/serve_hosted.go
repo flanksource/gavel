@@ -249,9 +249,6 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 			templates = dispatcher.Templates
 		}
 		go sweepSandboxEvery(ctx, dispatcher, sweeper, templates)
-		if dispatcher.Sticky != nil && !opts.WorkspaceSSH {
-			go dispatcher.Sticky.Watch(ctx, stickyInterval)
-		}
 		if dispatcher.Admission != nil {
 			// Running runs stop once a cumulative budget of their organization is used up.
 			go dispatcher.WatchBudgets(ctx, dispatcher.Admission.Recheck)
@@ -397,6 +394,9 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		if dispatcher != nil && dispatcher.Sticky != nil {
 			dispatcher.Sticky.Proxy = access
 		}
+	}
+	if dispatcher != nil && dispatcher.Sticky != nil {
+		go dispatcher.Sticky.Watch(ctx, stickyInterval)
 	}
 	root.Handle("/api/ci/", ciResults.Handler())
 	root.Handle("/api/runs/", runs.Handler())

@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
@@ -42,21 +43,48 @@ func workerGuest(sess ssh.Session) {
 	Expect(err).NotTo(HaveOccurred())
 }
 
-var _ = It("runs a typed Go fixture across hosted worker SSH channels and downloads its output", func(ctx SpecContext) {
+func testWorkerClient(handlers map[string]ssh.ChannelHandler) *gossh.Client {
 	_, key, err := ed25519.GenerateKey(nil)
 	Expect(err).NotTo(HaveOccurred())
 	signer, err := gossh.NewSignerFromKey(key)
 	Expect(err).NotTo(HaveOccurred())
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	Expect(err).NotTo(HaveOccurred())
-	srv := &ssh.Server{Handler: workerGuest, PublicKeyHandler: func(_ ssh.Context, k ssh.PublicKey) bool { return ssh.KeysEqual(k, signer.PublicKey()) }}
+	srv := &ssh.Server{ChannelHandlers: handlers, Handler: workerGuest, PublicKeyHandler: func(_ ssh.Context, k ssh.PublicKey) bool { return ssh.KeysEqual(k, signer.PublicKey()) }}
 	srv.AddHostKey(signer)
 	go srv.Serve(ln)
 	DeferCleanup(srv.Close)
 	client, err := gossh.Dial("tcp", ln.Addr().String(), &gossh.ClientConfig{User: "ws", HostKeyCallback: gossh.FixedHostKey(signer.PublicKey()), Auth: []gossh.AuthMethod{gossh.PublicKeys(signer)}})
 	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(client.Close)
-	dir := localRepo()
+	DeferCleanup(func() { _ = client.Close() })
+	return client
+}
+
+var _ = It("cancels a hosted worker SSH channel while the peer withholds acceptance", func(ctx SpecContext) {
+	opened := make(chan struct{})
+	client := testWorkerClient(map[string]ssh.ChannelHandler{"session": func(_ *ssh.Server, _ *gossh.ServerConn, _ gossh.NewChannel, ctx ssh.Context) {
+		close(opened)
+		<-ctx.Done()
+	}})
+	p := proxyRunner{client: client}
+	run, cancel := context.WithCancel(ctx)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := p.Exec(run, runnerapi.ExecRequest{Argv: []string{sshGavel, fixtures.WorkerCommand, "--stdio"}})
+		result <- err
+	}()
+	Eventually(opened).Should(BeClosed())
+	cancel()
+	Eventually(result).Should(Receive(MatchError(context.Canceled)))
+})
+
+var _ = It("runs a typed Go fixture across hosted worker SSH channels and downloads its output", func(ctx SpecContext) {
+	client := testWorkerClient(nil)
+	repo := localRepo()
+	dir := filepath.Join(repo, "app")
+	Expect(os.Mkdir(dir, 0700)).To(Succeed())
+	Expect(os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("nested draft\n"), 0600)).To(Succeed())
 	Expect(os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/sample\n\ngo 1.24\n"), 0600)).To(Succeed())
 	Expect(os.WriteFile(filepath.Join(dir, "main.go"), []byte(`package main
 import "os"
@@ -65,13 +93,13 @@ func main(){
  if err!=nil{panic(err)}
  if err=os.WriteFile("result.txt",append(draft,os.Getenv("FIXTURE_TARGET")...),0600);err!=nil{panic(err)}
 }`), 0600)).To(Succeed())
-	snapshot, err := remote.SnapshotCommit(ctx, dir)
+	snapshot, err := remote.SnapshotCommit(ctx, repo)
 	Expect(err).NotTo(HaveOccurred())
 	const name = "gavel-runner"
 	cfg := verify.RemoteRunner{Env: verify.RemoteEnv{Set: map[string]string{"FIXTURE_TARGET": "hosted"}}, Proxy: &verify.ProxyRunner{SSHRunner: verify.SSHRunner{URL: "ssh://ws@localhost:2222/acme/app"}}}
-	p := &proxyRunner{proxyTarget: proxyTarget{name: name, cfg: cfg}, client: client, root: filepath.Join(GinkgoT().TempDir(), "run"), local: dir, platform: runnerapi.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH}}
+	p := &proxyRunner{proxyTarget: proxyTarget{name: name, cfg: cfg}, client: client, root: filepath.Join(GinkgoT().TempDir(), "run"), local: repo, platform: runnerapi.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH}}
 	Expect(p.checkout(ctx, snapshot.SHA)).To(Succeed())
-	res := &executionResolver{parent: NewResolver(verify.RemoteConfig{Runners: map[string]verify.RemoteRunner{name: cfg}}, Options{WorkDir: dir}), active: map[string]*proxyRunner{name: p}}
+	res := &executionResolver{parent: NewResolver(verify.RemoteConfig{Runners: map[string]verify.RemoteRunner{name: cfg}}, Options{WorkDir: repo}), active: map[workspaceKey]*proxyRunner{{name, repo}: p}}
 	tree, err := fixtures.ParseFixtureDocuments(filepath.Join(dir, "check.fixture.yaml"), []byte(`kind: Fixture
 name: Hosted run
 steps:
@@ -87,5 +115,5 @@ steps:
 	Expect(err).NotTo(HaveOccurred())
 	Expect(results).To(HaveLen(1))
 	Expect(results[0].Status).To(Equal(task.StatusPASS), results[0].Error)
-	Expect(os.ReadFile(filepath.Join(dir, "result.txt"))).To(Equal([]byte("draft\nhosted")))
+	Expect(os.ReadFile(filepath.Join(dir, "result.txt"))).To(Equal([]byte("nested draft\nhosted")))
 })

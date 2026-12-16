@@ -727,13 +727,25 @@ func (s *StickySandboxes) Watch(ctx context.Context, interval time.Duration) {
 // can be suspended in time; one being deleted whose environment couldn't be is deleted again.
 func (s *StickySandboxes) Maintain(ctx context.Context) {
 	var sandboxes []StickySandbox
-	if err := s.DB.WithContext(ctx).Raw(`SELECT ` + stickyColumns + ` FROM sticky_sandboxes WHERE deleted_at IS NULL`).Scan(&sandboxes).Error; err != nil {
+	query := "SELECT " + stickyColumns + " FROM sticky_sandboxes WHERE deleted_at IS NULL"
+	if s.Proxy != nil {
+		query += " AND status='deleting'"
+	}
+	if err := s.DB.WithContext(ctx).Raw(query).Scan(&sandboxes).Error; err != nil {
 		if ctx.Err() == nil {
 			logger.Warnf("list the sticky sandboxes to look after: %v", err)
 		}
 		return
 	}
 	if len(sandboxes) == 0 {
+		return
+	}
+	if s.Proxy != nil {
+		for _, b := range sandboxes {
+			if err := s.Delete(ctx, b.OrgID, b.ID); err != nil && !errors.Is(err, ErrStickySandboxNotFound) && ctx.Err() == nil {
+				logger.Warnf("retry proxy deletion %s: %v", b.ID, err)
+			}
+		}
 		return
 	}
 	workers := s.workers(ctx)

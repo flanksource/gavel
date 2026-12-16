@@ -181,7 +181,14 @@ func (p *proxyRunner) Exec(ctx context.Context, req runnerapi.ExecRequest) (int,
 	if err != nil {
 		return 1, err
 	}
+	if err := ctx.Err(); err != nil {
+		return 1, err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = p.client.Close() })
 	sess, err := p.client.NewSession()
+	if !stop() {
+		return 1, ctx.Err()
+	}
 	if err != nil {
 		return 1, err
 	}
@@ -222,7 +229,7 @@ func (p *proxyRunner) SyncUp(ctx context.Context, dir string, extra []string) er
 	if filepath.Clean(dir) != p.local {
 		return fmt.Errorf("proxy runner already bound to %s, cannot sync %s", p.local, dir)
 	}
-	if err := validateExtraUpload(dir, extra); err != nil {
+	if err := validateWorkspaceInput(ctx, runnerapi.WorkspaceInput{Root: dir, Up: extra}); err != nil {
 		return err
 	}
 	return uploadExtra(ctx, extraUpload{exec: p, local: dir, remote: p.SourceDir(), gavel: p.GavelPath(), paths: extra})

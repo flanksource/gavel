@@ -4,22 +4,27 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/flanksource/gavel/verify"
+	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/flanksource/gavel/remote/runnerapi"
+	"github.com/flanksource/gavel/verify"
 )
+
+type workspaceKey struct{ name, root string }
 
 type executionResolver struct {
 	parent *Resolver
 	mu     sync.Mutex
-	active map[string]*proxyRunner
+	active map[workspaceKey]*proxyRunner
 }
 
 func (r *Resolver) ForExecution() (runnerapi.Resolver, func() error) {
-	s := &executionResolver{parent: r, active: make(map[string]*proxyRunner)}
+	s := &executionResolver{parent: r, active: make(map[workspaceKey]*proxyRunner)}
 	return s, s.close
 }
 func (s *executionResolver) Has(name string) bool { return s.parent.Has(name) }
@@ -36,17 +41,23 @@ func (s *executionResolver) ResolveAt(ctx context.Context, name string, input ru
 	if s.active == nil {
 		return nil, errors.New("execution closed")
 	}
+	root, err := s.WorkspaceRoot(ctx, name, input.Root)
+	if err != nil {
+		return nil, err
+	}
+	input.Root = root
+	key := workspaceKey{name, root}
 	if err := validateWorkspaceInput(ctx, input); err != nil {
 		return nil, err
 	}
-	if p := s.active[name]; p != nil {
+	if p := s.active[key]; p != nil {
 		return p, nil
 	}
 	p, err := (proxyTarget{name: name, cfg: cfg, defaults: s.parent.cfg}).open(ctx, input.Root)
 	if err != nil {
 		return nil, err
 	}
-	s.active[name] = p
+	s.active[key] = p
 	return p, nil
 }
 func (s *executionResolver) close() error {
@@ -61,6 +72,20 @@ func (s *executionResolver) close() error {
 	return err
 }
 
+func (s *executionResolver) WorkspaceRoot(ctx context.Context, name, dir string) (string, error) {
+	if s.parent.cfg.Runners[name].Proxy == nil {
+		return dir, nil
+	}
+	prefix, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-prefix").Output()
+	if err != nil {
+		return "", fmt.Errorf("resolve proxy repository for %s: %w", dir, err)
+	}
+	for range strings.Count(string(prefix), "/") {
+		dir = filepath.Dir(dir)
+	}
+	return dir, nil
+}
+
 func validateWorkspaceInput(ctx context.Context, input runnerapi.WorkspaceInput) error {
 	for _, pattern := range input.Down {
 		if err := verify.ValidateDownPattern(pattern); err != nil {
@@ -70,10 +95,17 @@ func validateWorkspaceInput(ctx context.Context, input runnerapi.WorkspaceInput)
 	if err := validateExtraUpload(input.Root, input.Up); err != nil {
 		return err
 	}
+	if err := checkUploadSizes(input); err != nil {
+		return err
+	}
 	if input.Private == "" {
 		return nil
 	}
-	root, err := filepath.EvalSymlinks(input.Root)
+	repo, err := exec.CommandContext(ctx, "git", "-C", input.Root, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return fmt.Errorf("resolve sync.private repository: %w", err)
+	}
+	root, err := filepath.EvalSymlinks(strings.TrimSuffix(string(repo), "\n"))
 	if err != nil {
 		return err
 	}
@@ -107,6 +139,40 @@ func validateWorkspaceInput(ctx context.Context, input runnerapi.WorkspaceInput)
 	}
 	if len(files) > 0 {
 		return errors.New("sync.private must be ignored by Git or outside the checkout")
+	}
+	return nil
+}
+
+func checkUploadSizes(input runnerapi.WorkspaceInput) error {
+	if len(input.Up) == 0 {
+		return nil
+	}
+	root, err := os.OpenRoot(input.Root)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	var size int64
+	for _, item := range input.Up {
+		err := fs.WalkDir(root.FS(), item, func(file string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			if info.Mode().IsRegular() {
+				if info.Size() > 1<<30-size {
+					return fmt.Errorf("sync.up exceeds 1 GiB at %s", file)
+				}
+				size += info.Size()
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }

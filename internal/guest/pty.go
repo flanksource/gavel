@@ -78,6 +78,7 @@ func Terminal(ctx context.Context, shell string, in io.ReadCloser, out io.Writer
 	case err = <-input:
 		if err != nil {
 			_ = cmd.Process.Kill()
+			_ = stream.Close()
 		}
 		err = errors.Join(err, <-output)
 	case err = <-output:

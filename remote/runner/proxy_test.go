@@ -41,3 +41,17 @@ var _ = It("rejects a hosted run before dialing when private input would travel 
 	_, err := s.(*executionResolver).ResolveAt(ctx, "hosted", runnerapi.WorkspaceInput{Root: dir, Private: dir})
 	Expect(err).To(MatchError(ContainSubstring("sync.private")))
 })
+
+var _ = It("checks private siblings and oversized nested uploads before opening a hosted run", func(ctx SpecContext) {
+	dir := localRepo()
+	app := filepath.Join(dir, "app")
+	Expect(os.MkdirAll(filepath.Join(app, "assets"), 0700)).To(Succeed())
+	private := filepath.Join(dir, "secrets")
+	Expect(os.Mkdir(private, 0700)).To(Succeed())
+	Expect(os.WriteFile(filepath.Join(private, "example.txt"), []byte("private"), 0600)).To(Succeed())
+	Expect(validateWorkspaceInput(ctx, runnerapi.WorkspaceInput{Root: app, Private: private})).To(MatchError(ContainSubstring("sync.private")))
+	file := filepath.Join(app, "assets", "large.bin")
+	Expect(os.WriteFile(file, nil, 0600)).To(Succeed())
+	Expect(os.Truncate(file, (1<<30)+1)).To(Succeed())
+	Expect(validateWorkspaceInput(ctx, runnerapi.WorkspaceInput{Root: app, Up: []string{"assets"}})).To(MatchError(ContainSubstring("large.bin")))
+})

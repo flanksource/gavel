@@ -94,7 +94,7 @@ func (s Store) RollClosedHours(ctx context.Context, runLifetime time.Duration) (
 		from = read.From.UTC()
 	}
 	closed := read.Now.UTC().Add(-ComputeSettle).Truncate(time.Hour)
-	errRewind := errors.New("late proxy usage")
+	errAdvanced := errors.New("another rollup already advanced")
 	rolled := 0
 	for from.Before(closed) {
 		to := from.Add(rollHoursChunk * time.Hour)
@@ -106,12 +106,12 @@ func (s Store) RollClosedHours(ctx context.Context, runLifetime time.Duration) (
 			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended('compute_hours',0))").Error; err != nil {
 				return err
 			}
-			var rewind bool
-			if err := tx.Raw("SELECT EXISTS (SELECT FROM usage_rollup_progress WHERE name='compute_hours' AND at<?)", from).Scan(&rewind).Error; err != nil {
+			var advanced bool
+			if err := tx.Raw("SELECT EXISTS (SELECT FROM usage_rollup_progress WHERE name='compute_hours' AND at>?)", from).Scan(&advanced).Error; err != nil {
 				return err
 			}
-			if rewind {
-				return errRewind
+			if advanced {
+				return errAdvanced
 			}
 			if err := tx.Exec(rollHoursQuery, args).Error; err != nil {
 				return fmt.Errorf("roll the hours: %w", err)
@@ -122,7 +122,7 @@ func (s Store) RollClosedHours(ctx context.Context, runLifetime time.Duration) (
 			return tx.Exec(`INSERT INTO usage_rollup_progress (name, at) VALUES ('compute_hours', @to)
 				ON CONFLICT (name) DO UPDATE SET at = EXCLUDED.at`, args).Error
 		})
-		if errors.Is(err, errRewind) {
+		if errors.Is(err, errAdvanced) {
 			return rolled, nil
 		}
 		if err != nil {

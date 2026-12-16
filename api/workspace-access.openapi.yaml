@@ -125,6 +125,7 @@ components:
               actor: {type: string}
               worker:
                 type: object
+                additionalProperties: false
                 required: [run, runner, sha]
                 properties:
                   run: {type: string, format: uuid}

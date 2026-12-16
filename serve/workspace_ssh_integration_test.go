@@ -85,6 +85,14 @@ var _ = Describe("Hosted workspace SSH", func() {
 		Expect(svc.Sticky(ctx, sandbox.StickyRequest{Org: scope.OrgID, ID: uuid.New(), Action: "create"})).To(Succeed())
 		Expect(sticky.Epoch).To(Equal("first"))
 		Expect(sticky.Version).To(Equal(int64(1)))
+		deleting := uuid.New()
+		Expect(db.Exec("INSERT INTO sticky_sandboxes(id,org_id,name,environment,status,created_by) VALUES(?,?,?,?,'deleting',?)", deleting, scope.OrgID, "retry", "retry", scope.UserID).Error).To(Succeed())
+		sandboxes := sandbox.StickySandboxes{DB: db, Proxy: svc}
+		sandboxes.Maintain(ctx)
+		Expect(sticky.Action).To(Equal("delete"))
+		Expect(sticky.ID).To(Equal(deleting))
+		_, err = sandboxes.Get(ctx, scope.OrgID, deleting)
+		Expect(err).To(MatchError(ContainSubstring("not found")))
 		call := func(method, path string, body []byte) *httptest.ResponseRecorder {
 			req := httptest.NewRequest(method, path, bytes.NewReader(body))
 			req.Header.Set("Authorization", "Bearer "+clerk.AccessToken(time.Now().Add(time.Hour)))
@@ -212,5 +220,17 @@ var _ = Describe("Hosted workspace SSH", func() {
 		var cores float64
 		Expect(db.Raw("SELECT core_seconds FROM org_usage_hours WHERE org_id=? AND start=?", scope.OrgID, closed.Add(-time.Hour)).Scan(&cores).Error).To(Succeed())
 		Expect(cores).To(Equal(30.0))
+		day := closed.Add(-40 * 24 * time.Hour).Truncate(24 * time.Hour)
+		Expect(db.Exec("INSERT INTO org_usage_days(org_id,start,core_seconds,gib_seconds,sandbox_core_seconds,sandbox_gib_seconds,run_seconds,runs_started) VALUES(?,?,1000,20,0,0,10,1)", scope.OrgID, day).Error).To(Succeed())
+		late.Time = day.Add(12 * time.Hour)
+		late.Sequence = 6
+		body, err = json.Marshal(late)
+		Expect(err).NotTo(HaveOccurred())
+		msg := redis.XMessage{Values: map[string]any{"event": string(body), "snapshot": "{}"}}
+		Expect(history.Store(ctx, scope.OrgID, []redis.XMessage{msg, msg})).To(Succeed())
+		_, err = store.RollClosedHours(ctx, time.Hour)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(db.Raw("SELECT core_seconds FROM org_usage_days WHERE org_id=? AND start=?", scope.OrgID, day).Scan(&cores).Error).To(Succeed())
+		Expect(cores).To(Equal(1030.0))
 	})
 })
