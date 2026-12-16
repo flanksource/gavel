@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-
 	"strings"
 
 	"github.com/yuin/goldmark"
@@ -31,7 +30,7 @@ type Target struct {
 type reference struct {
 	start, end int
 	name       string
-	html       bool
+	destination
 }
 
 type Document struct {
@@ -51,12 +50,21 @@ func Prepare(body, dir string) (Document, error) {
 	// Goldmark retains the destination slice in the source, including for reference
 	// definitions. Index those spans so code samples, titles and other links stay intact.
 	positions := destinations{}
+	links := map[*byte]bool{}
+	var references []*ast.Image
 	err := ast.Walk(root, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
 		}
 		switch node := n.(type) {
+		case *ast.Link:
+			if node.Reference != nil && len(node.Destination) > 0 {
+				links[&node.Destination[0]] = true
+			}
 		case *ast.Image:
+			if node.Reference != nil && len(node.Destination) > 0 {
+				references = append(references, node)
+			}
 			return ast.WalkContinue, positions.add(node.Destination, false)
 		case *ast.RawHTML:
 			return ast.WalkContinue, positions.tags(src, node.Segments)
@@ -67,6 +75,17 @@ func Prepare(body, dir string) (Document, error) {
 	})
 	if err != nil {
 		return Document{}, err
+	}
+	for _, image := range references {
+		key := &image.Destination[0]
+		if dest, ok := positions[key]; ok && links[key] {
+			if err := positions.inlineReference(src, image, dest); err != nil {
+				return Document{}, err
+			}
+		}
+	}
+	for key := range links {
+		delete(positions, key)
 	}
 	d := Document{body: body, images: map[string]Image{}}
 	if len(positions) == 0 {
@@ -103,7 +122,7 @@ func (d *Document) loadImages(dir string, src []byte, positions destinations) er
 			loaded[dest.path] = name
 			d.images[name] = image
 		}
-		d.refs = append(d.refs, reference{i, i + dest.length, name, dest.html})
+		d.refs = append(d.refs, reference{i, i + dest.length, name, dest})
 	}
 	if len(d.refs) != len(positions) {
 		return fmt.Errorf("cannot locate all Markdown image destinations")
@@ -153,6 +172,13 @@ func (d Document) Publish(ctx context.Context, target Target) (string, error) {
 			urls[ref.name] = link
 		}
 		out.WriteString(d.body[last:ref.start])
+		if ref.inline {
+			title := ""
+			if ref.title != "" {
+				title = ` "` + strings.ReplaceAll(ref.title, `"`, "&quot;") + `"`
+			}
+			link = "](" + link + title + ")"
+		}
 		if ref.html {
 			link = html.EscapeString(link)
 		}

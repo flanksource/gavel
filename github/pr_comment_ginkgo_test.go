@@ -12,6 +12,19 @@ import (
 )
 
 var _ = Describe("PR comment images", func() {
+	It("never follows a redirect with attachment bytes", func(ctx SpecContext) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/user-attachments/assets" {
+				http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
+				return
+			}
+			fmt.Fprint(w, `{"url":"https://example.org/logo.png"}`)
+		}))
+		DeferCleanup(server.Close)
+		GinkgoT().Setenv("GITHUB_API_URL", server.URL)
+		api := CommentAPI{Options: Options{Repo: "acme/demo", Token: "fixture-token"}}
+		Expect(api.request(ctx, http.MethodPost, "/user-attachments/assets", comment.Image{Data: []byte("image")}, nil)).To(HaveOccurred())
+	})
 	It("uploads GitHub user attachments using the base repository ID before commenting", func(ctx SpecContext) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer GinkgoRecover()
