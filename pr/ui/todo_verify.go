@@ -35,7 +35,7 @@ func (s *Server) loadTodoForWrite(r *http.Request, dir, ref string) (todos.Provi
 	if dir != "" {
 		source.Dir = dir
 	}
-	provider, source, todo, err := s.resolveTodoReference(r.Context(), source, ref)
+	provider, source, todo, err := s.resolveTodoReferenceWith(r.Context(), s.todoProviderContext, source, ref)
 	if err != nil {
 		return nil, todoSource{}, nil, http.StatusNotFound, err
 	}
