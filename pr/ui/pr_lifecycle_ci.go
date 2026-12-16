@@ -64,18 +64,27 @@ func (s *Server) prLifecycleFailures(host prlifecycle.Host, snapshot prlifecycle
 		if summary.Error != "" {
 			return nil, fmt.Errorf("PR CI artifact %d: %s", artifact.ArtifactID, summary.Error)
 		}
-		encoded, err := json.Marshal(summary)
+		failures, err := lifecycleFailures(summary, run.HeadSHA, completedAt)
 		if err != nil {
 			return nil, err
 		}
-		for _, classified := range []struct {
-			kind   string
-			failed bool
-		}{{"test", summary.TestsFailed > 0}, {"lint", summary.LintViolations > 0}} {
-			if !classified.failed {
-				continue
-			}
-			result = append(result, prlifecycle.Failure{Kind: classified.kind, RunID: strconv.FormatInt(artifact.RunID, 10) + ":" + strconv.FormatInt(artifact.ArtifactID, 10), HeadSHA: run.HeadSHA, Summary: string(encoded), URL: artifact.ArtifactURL, At: completedAt})
+		result = append(result, failures...)
+	}
+	return result, nil
+}
+
+func lifecycleFailures(summary *GavelResultsSummary, head string, at time.Time) ([]prlifecycle.Failure, error) {
+	encoded, err := json.Marshal(summary)
+	if err != nil {
+		return nil, err
+	}
+	var result []prlifecycle.Failure
+	for _, classified := range []struct {
+		kind   string
+		failed bool
+	}{{"test", summary.TestsFailed > 0}, {"lint", summary.LintViolations > 0}} {
+		if classified.failed {
+			result = append(result, prlifecycle.Failure{Kind: classified.kind, RunID: strconv.FormatInt(summary.RunID, 10) + ":" + strconv.FormatInt(summary.ArtifactID, 10), HeadSHA: head, Summary: string(encoded), URL: summary.ArtifactURL, At: at})
 		}
 	}
 	return result, nil
