@@ -50,6 +50,12 @@ type RunSpec struct {
 	// Provider is the provider of an agent run's model, such as anthropic or openai: the run is
 	// refused when its organization has no key of it.
 	Provider string `json:"provider,omitempty"`
+	// FallbackProviders are the providers of an agent run's fallback models other than Provider,
+	// whose keys the run is given as well.
+	FallbackProviders []string `json:"fallbackProviders,omitempty"`
+	// DroppedFallbacks are the fallback models of an agent run's step that none of its
+	// organization's keys enables, which the run goes without.
+	DroppedFallbacks []string `json:"droppedFallbacks,omitempty"`
 	// Requested is the model, and effort, an agent run's step asked for when its key doesn't
 	// enable them and the run is on the key's default instead; empty when it runs on what it asked.
 	Requested string `json:"requested,omitempty"`
@@ -119,11 +125,12 @@ func (d *Dispatcher) ModelKey(ctx context.Context, org uuid.UUID, user *uuid.UUI
 	return d.Keys.InUseOf(ctx, org, provider)
 }
 
-// credentials pins the one key of the run's provider, as ModelKey picks it, an agent run's user's
-// personal key included. An agent run's provider is its model's, and the run is refused without a
-// key of it; a run naming no model is given Anthropic's, when there is one. One key, since
-// OpenRouter and direct Anthropic use the same Claude process, where a second credential would
-// compete with the first.
+// credentials pins a key of each provider the run calls, as ModelKey picks them, an agent run's
+// user's personal keys included. An agent run calls its model's provider, and is refused without a
+// key of it, and each other provider its fallbacks call (FallbackProviders); a run naming no model
+// is given Anthropic's, when there is one. A run never holds both OpenRouter's and Anthropic's,
+// because OpenRouter and Anthropic runs use the same Claude process, where OpenRouter's bearer
+// token would compete with Anthropic's API key or OAuth token.
 func (d *Dispatcher) credentials(ctx context.Context, org uuid.UUID, user *uuid.UUID, run uuid.UUID, spec RunSpec) ([]substrate.Credential, []modelkeys.Summary, error) {
 	if d.CredentialURI == nil {
 		return nil, nil, nil
@@ -131,32 +138,40 @@ func (d *Dispatcher) credentials(ctx context.Context, org uuid.UUID, user *uuid.
 	if spec.Kind == "agent" && spec.Provider == "" {
 		return nil, nil, errors.New("an agent run names the provider of its model, which picks the model key it needs")
 	}
-	provider := "anthropic"
+	providers := []string{"anthropic"}
 	if spec.Kind == "agent" {
-		provider = spec.Provider
+		providers = append([]string{spec.Provider}, spec.FallbackProviders...)
 	} else {
 		user = nil
 	}
-	key, ok, err := d.ModelKey(ctx, org, user, provider)
-	switch {
-	case err != nil:
-		return nil, nil, err
-	case !ok && spec.Kind != "agent":
-		return nil, nil, nil
-	case !ok:
-		personal := ""
-		if slices.ContainsFunc(modelkeys.PersonalKinds, func(k modelkeys.Kind) bool { return k.Provider == provider }) {
-			personal = ", or you add your own to your profile"
+	if slices.Contains(providers, "openrouter") && slices.Contains(providers, "anthropic") {
+		return nil, nil, errors.New("an agent run can't call OpenRouter and Anthropic together: OpenRouter's token takes the place of Anthropic's key in Claude, so drop one of them from the step's models")
+	}
+	var credentials []substrate.Credential
+	var keys []modelkeys.Summary
+	for i, provider := range providers {
+		key, ok, err := d.ModelKey(ctx, org, user, provider)
+		switch {
+		case err != nil:
+			return nil, nil, err
+		case !ok && i == 0 && spec.Kind == "agent":
+			personal := ""
+			if slices.ContainsFunc(modelkeys.PersonalKinds, func(k modelkeys.Kind) bool { return k.Provider == provider }) {
+				personal = ", or you add your own to your profile"
+			}
+			return nil, nil, fmt.Errorf("%w: none of %s's, whose model the run calls; an organization admin adds one under LLM tokens in the organization's Connections settings%s",
+				ErrNoModelKey, modelkeys.ProviderLabel(provider), personal)
+		case !ok:
+			continue
 		}
-		return nil, nil, fmt.Errorf("%w: none of %s's, whose model the run calls; an organization admin adds one under LLM tokens in the organization's Connections settings%s",
-			ErrNoModelKey, modelkeys.ProviderLabel(provider), personal)
+		k, ok := modelkeys.KindOf(key)
+		if !ok {
+			return nil, nil, fmt.Errorf("the %s key %q is of kind %q, which gavel no longer knows; set it again", key.Provider, key.Name, key.Kind)
+		}
+		credentials = append(credentials, substrate.Credential{Host: k.Host, Header: k.Header, Prefix: k.Prefix, Env: k.Env, URI: d.CredentialURI(run, k.Provider)})
+		keys = append(keys, key)
 	}
-	k, ok := modelkeys.KindOf(key)
-	if !ok {
-		return nil, nil, fmt.Errorf("the %s key %q is of kind %q, which gavel no longer knows; set it again", key.Provider, key.Name, key.Kind)
-	}
-	credential := substrate.Credential{Host: k.Host, Header: k.Header, Prefix: k.Prefix, Env: k.Env, URI: d.CredentialURI(run, k.Provider)}
-	return []substrate.Credential{credential}, []modelkeys.Summary{key}, nil
+	return credentials, keys, nil
 }
 
 // RunTimeout is the longest a run may work.

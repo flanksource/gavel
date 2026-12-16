@@ -104,6 +104,14 @@ describe('RunsView', () => {
     expect(await screen.findByText('claude-haiku-5-5, in place of claude-sonnet-5-5 at max effort, which its key doesn\'t enable')).toBeTruthy();
   });
 
+  it('shows the fallbacks an agent run went without because no key of its organization enables them', async () => {
+    runs = [{ ...agentRun, spec: { models: ['claude-opus-5-5'], droppedFallbacks: ['claude-sonnet-5-5', 'gpt-5.5'] } }];
+    renderRuns({ selectedId: 'run-agent' });
+
+    expect(await screen.findByText('Fallbacks dropped')).toBeTruthy();
+    expect(screen.getByText('claude-sonnet-5-5, gpt-5.5, which no LLM token enables')).toBeTruthy();
+  });
+
   it('shows the model an agent run asked for', async () => {
     runs = [{ ...agentRun, spec: { models: ['claude-opus-5-5', 'opus'] } }];
     renderRuns({ selectedId: 'run-agent' });

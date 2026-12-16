@@ -318,7 +318,12 @@ created from the runner image. The environment is deleted once the job exits or 
   the model the step runs on. A step asking for a model the key its run uses doesn't enable runs on the key's
   default model; one asking for no effort, or one the model doesn't enable there, runs at the
   key's default effort when the model takes it, else the first the key enables for the model. The run's record, and its **Model** on the
-  Runs page, say what the step asked for then. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
+  Runs page, say what the step asked for then. A step's fallback models run the same way on the key
+  their own provider's runs use, a fallback naming no effort taking the step's when it is of the
+  same provider; a fallback that key doesn't enable, or whose provider the organization has no key
+  of, is dropped, and the run's record (`droppedFallbacks`) and its **Fallbacks dropped** on the
+  Runs page name it. A run's spend stops at what the model cost budgets of its model and its
+  fallbacks leave. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
   egress gateway injects them into requests instead: each run's policy names, for the key each
   provider's runs use, the model API host, the header to replace and the URI
   `ate-secret://gavel/<--substrate-gavel-name>/<run id>/<provider>`, and the job gets a
@@ -328,11 +333,13 @@ created from the runner image. The environment is deleted once the job exits or 
   started with or, once that key is removed, the one runs use then. An agent run names the
   provider of its step's model (`provider` in its spec, as captain resolves the model: `anthropic`
   for Claude Code, `openai` for Codex) and is refused, saying which, when its organization has no
-  key of that provider. It is given that provider's key alone, so it reaches no other provider's
-  API with the organization's keys and counts only as a run of that key; a test, lint or
-  push-check run, which names no model, is given Anthropic's key runs use. An OpenRouter step runs
-  on Claude's transport with `ANTHROPIC_BASE_URL` pointing at OpenRouter, so a run never holds
-  Anthropic's key and OpenRouter's token at once. gavel serve logs what each run's policy injects
+  key of that provider. It is given that provider's key, and the key of each other provider its
+  fallbacks call (`fallbackProviders` in its spec), alone, so it reaches no other provider's API
+  with the organization's keys and counts only as a run of those keys; a test, lint or push-check
+  run, which names no model, is given Anthropic's key runs use. An OpenRouter step runs on
+  Claude's transport with `ANTHROPIC_BASE_URL` pointing at OpenRouter, so a run never holds
+  Anthropic's key and OpenRouter's token at once: an OpenRouter step names no fallbacks, OpenRouter
+  is never a fallback, and a run calling both is refused. gavel serve logs what each run's policy injects
   (`sandbox run <id> in substrate environment …: the egress gateway injects <host> <header> from
   <URI>`, or `no credentials`) and each key it hands out (`credential fetch for run <id>`), so a
   run that reaches the model API without its key shows whether gavel asked for the key and

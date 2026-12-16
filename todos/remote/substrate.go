@@ -57,11 +57,11 @@ type SubstrateRunner struct {
 func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (result promptrun.Result, err error) {
 	id := uuid.New()
 	todo := r.TodoID
-	model, provider, requested, err := r.stepModel(ctx, run.Input.Resolved.Spec.Model)
+	spec := sandbox.RunSpec{Kind: "agent", RepoID: r.Repo.ID, Ref: "HEAD", SHA: r.SHA, TodoID: &todo}
+	model, err := r.stepModel(ctx, run.Input.Resolved.Spec.Model, &spec)
 	if err != nil {
 		return result, err
 	}
-	spec := sandbox.RunSpec{Kind: "agent", RepoID: r.Repo.ID, Ref: "HEAD", SHA: r.SHA, TodoID: &todo, Models: stepModels(model), Provider: provider, Requested: requested}
 	if pr := run.Hooks.PR; pr != nil {
 		// A step on a linked PR starts from the PR's head, which the base repository has under
 		// the PR's own ref, and serve acts on that PR alone for it.
@@ -70,26 +70,40 @@ func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (res
 	return r.dispatch(ctx, id, spec, run, spec.SHA, model)
 }
 
-// stepModel is the model a step's run calls, on the organization's keys as onKey runs it, with its
-// provider, whose key the run needs, and what the step asked for when it runs on another.
-func (r *SubstrateRunner) stepModel(ctx context.Context, model api.Model) (_ api.Model, provider, requested string, err error) {
-	provider = "openrouter"
+// stepModel is the model a step's run calls, asked as model: on the keys the run uses, as onKey
+// and fallbacksOnKeys run it. It sets spec's Models, Provider, Requested, FallbackProviders and
+// DroppedFallbacks to match.
+func (r *SubstrateRunner) stepModel(ctx context.Context, model api.Model, spec *sandbox.RunSpec) (_ api.Model, err error) {
+	asked := model.Name
+	if model, err = model.Expand(); err != nil {
+		return model, fmt.Errorf("read the step's model %q: %w", asked, err)
+	}
+	provider := "openrouter"
 	if slug, ok := strings.CutPrefix(model.Name, modelkeys.OpenRouterModelPrefix); ok {
 		vendor, name, _ := strings.Cut(slug, "/")
 		if vendor == "" || name == "" || strings.Contains(name, "/") {
-			return model, "", "", fmt.Errorf("expected an OpenRouter model like openrouter/qwen/qwen3-coder, got %q", slug)
+			return model, fmt.Errorf("expected an OpenRouter model like openrouter/qwen/qwen3-coder, got %q", slug)
 		}
 		if model.Mode != api.ModeAgent && model.Mode != api.ModeCLI {
-			return model, "", "", fmt.Errorf("OpenRouter requires agent or cli mode, got %q", model.Mode)
+			return model, fmt.Errorf("OpenRouter requires agent or cli mode, got %q", model.Mode)
 		}
 		if len(model.Fallbacks) > 0 {
-			return model, "", "", fmt.Errorf("OpenRouter runs use one endpoint and key: remove the step's fallback models")
+			return model, fmt.Errorf("OpenRouter runs use one endpoint and key: remove the step's fallback models")
 		}
 	} else if provider, err = todorun.ModelProvider(model); err != nil {
-		return model, "", "", fmt.Errorf("the step's model %q is no provider's gavel knows, so it can't tell which model key the run needs: %w", model.Name, err)
+		return model, fmt.Errorf("the step's model %q is no provider's gavel knows, so it can't tell which model key the run needs: %w", model.Name, err)
 	}
-	model, requested, err = r.onKey(ctx, provider, model)
-	return model, provider, requested, err
+	model, requested, _, err := r.onKey(ctx, provider, model)
+	if err != nil {
+		return model, err
+	}
+	model, fallbackProviders, dropped, err := r.fallbacksOnKeys(ctx, provider, model)
+	if err != nil {
+		return model, err
+	}
+	spec.Models, spec.Provider, spec.Requested = stepModels(model), provider, requested
+	spec.FallbackProviders, spec.DroppedFallbacks = fallbackProviders, dropped
+	return model, nil
 }
 
 // RunPR runs a PR lifecycle action, which belongs to no todo, on run.Hooks.PR: its hooks commit,
@@ -97,12 +111,11 @@ func (r *SubstrateRunner) stepModel(ctx context.Context, model api.Model) (_ api
 // bundle is cut at base, so a review can compare the PR head against it.
 func (r *SubstrateRunner) RunPR(ctx context.Context, run lifecycle.RemoteRun, base string) (promptrun.Result, error) {
 	pr := run.Hooks.PR
-	model, provider, requested, err := r.stepModel(ctx, run.Input.Resolved.Spec.Model)
+	spec := sandbox.RunSpec{Kind: "agent", RepoID: r.Repo.ID, Ref: fmt.Sprintf("refs/pull/%d/head", pr.Number), SHA: pr.Target.HeadSHA, PR: pr.URL, Step: run.Input.Record.SpecProfile}
+	model, err := r.stepModel(ctx, run.Input.Resolved.Spec.Model, &spec)
 	if err != nil {
 		return promptrun.Result{}, err
 	}
-	spec := sandbox.RunSpec{Kind: "agent", RepoID: r.Repo.ID, Ref: fmt.Sprintf("refs/pull/%d/head", pr.Number), SHA: pr.Target.HeadSHA, PR: pr.URL, Step: run.Input.Record.SpecProfile,
-		Models: stepModels(model), Provider: provider, Requested: requested}
 	return r.dispatch(ctx, run.Input.Record.PromptRunID, spec, run, base, model)
 }
 
@@ -162,7 +175,7 @@ func (r *SubstrateRunner) dispatch(ctx context.Context, id uuid.UUID, spec sandb
 	}
 	// The run's spend stops at what the organization's model cost budgets for its step's model
 	// leave, or its step's own ceiling when that is lower.
-	if remaining, capped, err := r.Dispatcher.RemainingModelCost(ctx, r.Scope.OrgID, spec.Models); err != nil {
+	if remaining, capped, err := r.Dispatcher.RemainingModelCost(ctx, r.Scope.OrgID, chainModels(model)); err != nil {
 		return promptrun.Result{}, err
 	} else if capped && (in.Resolved.Spec.Budget.Cost == 0 || remaining < in.Resolved.Spec.Budget.Cost) {
 		in.Resolved.Spec.Budget.Cost = remaining
@@ -193,14 +206,14 @@ func (r *SubstrateRunner) dispatch(ctx context.Context, id uuid.UUID, spec sandb
 
 // onKey is model as the key provider's runs use enables it (see sandbox.Dispatcher.ModelKey): on
 // the key's default in place of a model or effort it doesn't enable, with requested saying what
-// the step asked for then. The user's own key enables every model.
-func (r *SubstrateRunner) onKey(ctx context.Context, provider string, model api.Model) (_ api.Model, requested string, err error) {
+// the step asked for then. The user's own key enables every model. keyed says there is that key.
+func (r *SubstrateRunner) onKey(ctx context.Context, provider string, model api.Model) (_ api.Model, requested string, keyed bool, err error) {
 	key, ok, err := r.Dispatcher.ModelKey(ctx, r.Scope.OrgID, r.Scope.UserID, provider)
 	if err != nil {
-		return model, "", fmt.Errorf("load the %s key the run uses, which says the models it may call: %w", modelkeys.ProviderLabel(provider), err)
+		return model, "", false, fmt.Errorf("load the %s key the run uses, which says the models it may call: %w", modelkeys.ProviderLabel(provider), err)
 	}
 	if !ok {
-		return model, "", nil
+		return model, "", false, nil
 	}
 	asked, effort := model.Name, string(model.Effort)
 	if slug, ok := strings.CutPrefix(asked, modelkeys.OpenRouterModelPrefix); ok {
@@ -223,7 +236,56 @@ func (r *SubstrateRunner) onKey(ctx context.Context, provider string, model api.
 		requested += " at " + effort + " effort"
 	}
 	model.Effort = api.Effort(runEffort)
-	return model, requested, nil
+	return model, requested, true, nil
+}
+
+// fallbacksOnKeys is model with the fallbacks that a key of the organization enables, each at an
+// effort its key enables, as onKey runs a model; providers are the providers of their keys other
+// than provider, and dropped are the fallbacks no key enables, which the run goes without. A
+// fallback naming no effort takes model's when it is of provider, as captain runs it.
+func (r *SubstrateRunner) fallbacksOnKeys(ctx context.Context, provider string, model api.Model) (_ api.Model, providers, dropped []string, err error) {
+	kept := make(api.ModelList, 0, len(model.Fallbacks))
+	for _, fallback := range model.Fallbacks {
+		if fallback, err = fallback.Expand(); err != nil {
+			return model, nil, nil, fmt.Errorf("read the step's fallback model: %w", err)
+		}
+		fallbackProvider, err := todorun.ModelProvider(fallback)
+		if err != nil {
+			return model, nil, nil, fmt.Errorf("the step's fallback model %q is no provider's gavel knows, so it can't tell which model key the run needs: %w", fallback.Name, err)
+		}
+		asked := fallback.Name
+		if resolved, err := api.ResolveModel(fallback); err == nil {
+			asked = resolved.Name
+		}
+		if fallback.Effort == "" && fallbackProvider == provider {
+			fallback.Effort = model.Effort
+		}
+		ran, _, keyed, err := r.onKey(ctx, fallbackProvider, fallback)
+		if err != nil {
+			return model, nil, nil, err
+		}
+		// Without credential URIs the dispatcher gives runs no organization keys, so none are checked.
+		if !keyed && r.Dispatcher.CredentialURI != nil || ran.Name != fallback.Name {
+			dropped = append(dropped, asked)
+			continue
+		}
+		if keyed && fallbackProvider != provider && !slices.Contains(providers, fallbackProvider) {
+			providers = append(providers, fallbackProvider)
+		}
+		kept = append(kept, ran)
+	}
+	model.Fallbacks = kept
+	return model, providers, dropped, nil
+}
+
+// chainModels are the models a step's run may call: its model and each of its fallbacks, as
+// stepModels names them.
+func chainModels(model api.Model) []string {
+	models := stepModels(model)
+	for _, fallback := range model.Fallbacks {
+		models = append(models, stepModels(fallback)...)
+	}
+	return models
 }
 
 // stepModels are the models a step asks for: its model as its spec names it, an alias such as

@@ -438,6 +438,37 @@ func TestDispatcherGivesAnAgentRunOnlyTheKeyOfItsModelsProvider(t *testing.T) {
 	}}, executor.submitted[2].Credentials, "a run without a model gets Anthropic's key runs use alone")
 }
 
+func TestDispatcherGivesAnAgentRunTheKeyOfEachProviderItsFallbacksCall(t *testing.T) {
+	executor := &memoryExecutor{output: "ok\n"}
+	dispatcher, db, _, org := newDispatcher(t, executor)
+	withModelKeys(t, dispatcher)
+	addModelKey(t, dispatcher.Keys, org, "anthropic-api-key", "sk-ant-api03-dispatch-test")
+	addModelKey(t, dispatcher.Keys, org, "openai-api-key", "sk-proj-dispatch-test")
+	addModelKey(t, dispatcher.Keys, org, "openrouter-api-key", "sk-or-v1-dispatch-test")
+
+	run, err := dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent", Provider: "anthropic", FallbackProviders: []string{"openai"}}, nil)
+	require.NoError(t, err)
+	_, err = run.Wait(t.Context())
+	require.NoError(t, err)
+	require.Len(t, executor.submitted, 1)
+	assert.ElementsMatch(t, []substrate.Credential{{
+		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY",
+		URI: "ate-secret://gavel/beta/" + run.ID.String() + "/anthropic",
+	}, {
+		Host: "api.openai.com", Header: "Authorization", Prefix: "Bearer ", Env: "OPENAI_API_KEY",
+		URI: "ate-secret://gavel/beta/" + run.ID.String() + "/openai",
+	}}, executor.submitted[0].Credentials)
+	var pinned []string
+	require.NoError(t, db.Raw(`SELECT provider FROM sandbox_run_model_keys WHERE run_id = ? ORDER BY provider`, run.ID).Scan(&pinned).Error)
+	assert.Equal(t, []string{"anthropic", "openai"}, pinned, "the run's usage counts towards both keys")
+
+	_, err = dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent", Provider: "openrouter", FallbackProviders: []string{"anthropic"}}, nil)
+	assert.EqualError(t, err, "an agent run can't call OpenRouter and Anthropic together: OpenRouter's token takes the place of Anthropic's key in Claude, so drop one of them from the step's models")
+	_, err = dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent", Provider: "anthropic", FallbackProviders: []string{"openrouter"}}, nil)
+	assert.EqualError(t, err, "an agent run can't call OpenRouter and Anthropic together: OpenRouter's token takes the place of Anthropic's key in Claude, so drop one of them from the step's models")
+	assert.Len(t, executor.submitted, 1, "a refused run never starts")
+}
+
 func TestDispatcherWithoutCredentialURIsUsesNoOrganizationKeys(t *testing.T) {
 	executor := &memoryExecutor{output: "ok\n"}
 	dispatcher, _, _, org := newDispatcher(t, executor)
