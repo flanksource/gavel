@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 )
 
 type frame struct {
@@ -56,10 +57,18 @@ func Terminal(ctx context.Context, shell string, in io.ReadCloser, out io.Writer
 		return 1, err
 	}
 	defer master.Close()
+	stream, err := terminalStream(master)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return 1, err
+	}
+	defer stream.Close()
+	defer context.AfterFunc(ctx, func() { _ = stream.Close() })()
 	input, output := make(chan error, 1), make(chan error, 1)
-	go func() { input <- readTerminal(frames, master, cmd.Process) }()
+	go func() { input <- readTerminal(frames, stream, cmd.Process) }()
 	go func() {
-		_, err := io.Copy(out, master)
+		_, err := io.Copy(out, stream)
 		if errors.Is(err, syscall.EIO) {
 			err = nil
 		}
@@ -78,6 +87,9 @@ func Terminal(ctx context.Context, shell string, in io.ReadCloser, out io.Writer
 	}
 
 	wait := cmd.Wait()
+	if ctx.Err() != nil {
+		return 1, ctx.Err()
+	}
 	if err != nil {
 		return 1, err
 	}
@@ -88,7 +100,21 @@ func Terminal(ctx context.Context, shell string, in io.ReadCloser, out io.Writer
 	return 0, wait
 }
 
-func readTerminal(frames *bufio.Scanner, master *os.File, child *os.Process) error {
+// Resize calls File.Fd. Set nonblocking mode before NewFile so Go keeps
+// the descriptor pollable across resizes and Close interrupts pending reads.
+func terminalStream(master *os.File) (*os.File, error) {
+	fd, err := unix.FcntlInt(master.Fd(), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.SetNonblock(fd, true); err != nil {
+		_ = unix.Close(fd)
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), master.Name()), nil
+}
+
+func readTerminal(frames *bufio.Scanner, stream *os.File, child *os.Process) error {
 	for frames.Scan() {
 		var f frame
 		if err := json.Unmarshal(frames.Bytes(), &f); err != nil {
@@ -96,7 +122,7 @@ func readTerminal(frames *bufio.Scanner, master *os.File, child *os.Process) err
 		}
 		switch {
 		case len(f.Data) > 0:
-			if _, err := master.Write(f.Data); err != nil {
+			if _, err := stream.Write(f.Data); err != nil {
 				return err
 			}
 		case f.Signal != "":
@@ -112,7 +138,7 @@ func readTerminal(frames *bufio.Scanner, master *os.File, child *os.Process) err
 			if err != nil {
 				return err
 			}
-			if err := pty.Setsize(master, size); err != nil {
+			if err := pty.Setsize(stream, size); err != nil {
 				return err
 			}
 		}
