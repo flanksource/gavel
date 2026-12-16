@@ -10,11 +10,14 @@ import (
 	"github.com/google/uuid"
 )
 
-// PersonalKinds are the keys a user adds for their own runs: credentials of a plan that belongs to
-// one person, which no organization may share. A user has at most one per provider.
+// PersonalKinds are the keys a user adds for their own runs, billed to them instead of the
+// organization: a plan that belongs to one person, which no organization may share, or their own
+// API key. A user has at most one per provider.
 var PersonalKinds = []Kind{
 	{Name: "claude-code-oauth-token", Provider: "anthropic", Label: "Claude subscription",
 		Host: "api.anthropic.com", Header: "Authorization", Prefix: "Bearer ", Env: "CLAUDE_CODE_OAUTH_TOKEN", KeyPrefix: "sk-ant-oat"},
+	{Name: "anthropic-api-key", Provider: "anthropic", Label: "Anthropic API key",
+		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-api"},
 }
 
 // PersonalKindNamed returns the personal kind called name.
