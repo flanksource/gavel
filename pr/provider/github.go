@@ -28,9 +28,8 @@ func (c gitHubClient) ResolveThread(ctx context.Context, number int, threadID st
 		if thread.IsResolved {
 			return nil
 		}
-		if !thread.CanResolve {
-			return fmt.Errorf("review thread %s cannot be resolved by the current viewer", threadID)
-		}
+		// viewerCanResolve is false for a GitHub App installation token even when the app
+		// may resolve the thread, so GitHub's answer to the mutation decides.
 		return github.ResolveReviewThread(c.opts, threadID)
 	}
 	return fmt.Errorf("review thread %s does not belong to PR #%d", threadID, number)

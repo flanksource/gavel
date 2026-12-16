@@ -74,13 +74,15 @@ func (p *prExecution) configure(prepared *preparedStep) error {
 	return nil
 }
 
-// openThreads are the review threads a run may report addressed: unresolved and
-// resolvable when the run was prepared. A thread opened mid-run — by anyone who
-// can comment on the PR — is outside the TODO the run was asked to do.
+// openThreads are the review threads a run may report addressed: unresolved when
+// the run was prepared. A thread opened mid-run — by anyone who can comment on the
+// PR — is outside the TODO the run was asked to do. GitHub's viewerCanResolve is
+// not consulted: it is false for a GitHub App installation token even when the
+// app may resolve the thread, so resolving is left to the mutation.
 func openThreads(snapshot *model.StatusSnapshot) map[string]bool {
 	open := map[string]bool{}
 	for _, thread := range snapshot.PR.ReviewThreads {
-		if thread.ThreadID != "" && !thread.IsResolved && thread.CanResolve {
+		if thread.ThreadID != "" && !thread.IsResolved {
 			open[thread.ThreadID] = true
 		}
 	}

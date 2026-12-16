@@ -151,8 +151,8 @@ func (p *prExecution) pushedStatus(ctx context.Context, head string) (*model.Sta
 }
 
 // validateAddressedThreads refuses to resolve anything unless the PR is open at
-// the pushed head, and every ID is a resolvable thread of this PR that was open
-// when the run was prepared (see openThreads).
+// the pushed head, and every ID is a thread of this PR that was open when the
+// run was prepared (see openThreads).
 func validateAddressedThreads(snapshot *model.StatusSnapshot, head string, ids []string, open map[string]bool) error {
 	if snapshot == nil || snapshot.PR == nil || snapshot.PR.State != "OPEN" || snapshot.PR.HeadRefOID != head {
 		return fmt.Errorf("PR status does not match the pushed open PR head %s", head)
@@ -162,12 +162,8 @@ func validateAddressedThreads(snapshot *model.StatusSnapshot, head string, ids [
 		threads[thread.ThreadID] = thread
 	}
 	for _, id := range ids {
-		thread, ok := threads[id]
-		if !ok {
+		if _, ok := threads[id]; !ok {
 			return fmt.Errorf("addressed thread %q does not belong to this PR", id)
-		}
-		if !thread.IsResolved && !thread.CanResolve {
-			return fmt.Errorf("addressed thread %q cannot be resolved by the current user", id)
 		}
 		if !open[id] {
 			return fmt.Errorf("addressed thread %q was not open when this run was prepared", id)
