@@ -54,7 +54,6 @@ const placeholder = 'injected-by-the-substrate-egress-gateway';
 // kindHints say where a key of each kind comes from and what it bills.
 const kindHints: Record<string, string> = {
   'anthropic-api-key': 'Bills the organization’s Anthropic Console account.',
-  'anthropic-service-account-key': 'Acts as a Console service account, for shared runs. Scope it to a single workspace.',
   'openrouter-api-key': 'Bills OpenRouter only for steps that select an OpenRouter model.',
 };
 
@@ -267,9 +266,7 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
 
   const keyHint = wrong
     ? `${capitalized(article(kind.label))} ${kind.label} starts with ${kind.keyPrefix}.`
-    : keyOk
-      ? `Looks like ${article(kind.label)} ${kind.label}, ending in ${key.slice(-4)}.`
-      : editing ? `Empty keeps the key ending in ${editing.hint}.` : 'Paste it whole; gavel trims spaces around it.';
+    : editing ? `Empty keeps the key ending in ${editing.hint}.` : 'Paste it whole; gavel trims spaces around it.';
   const editingKind = editing && kinds.find(k => k.name === editing.kind);
   // When editing, kinds only includes the current provider's key types.
   const changeKey = (next: string) => {
@@ -315,7 +312,7 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
                   setKindName(k.name);
                   check.reset();
                 }}
-                className={`h-auto flex-col items-start gap-1 whitespace-normal rounded-lg px-3 py-2 text-left font-normal sm:last:odd:col-span-2 ${k.name === kind.name ? 'border-2 border-primary' : ''}`}
+                className={`h-auto flex-col items-start justify-start gap-1 whitespace-normal rounded-lg px-3 py-2 text-left font-normal sm:last:odd:col-span-2 ${k.name === kind.name ? 'border-2 border-primary' : ''}`}
               >
                 <span className="font-semibold">{k.label}</span>
                 {kindHints[k.name] && <span className="text-xs text-muted-foreground">{kindHints[k.name]}</span>}
@@ -340,7 +337,7 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
               {shown ? 'Hide' : 'Show'}
             </Button>
           </div>
-          <span className={`text-xs ${wrong ? 'text-destructive' : keyOk ? 'text-green-700' : 'text-muted-foreground'}`}>{keyHint}</span>
+          <span className={`text-xs ${wrong ? 'text-destructive' : 'text-muted-foreground'}`}>{keyHint}</span>
         </div>
         {!editing && (inUse ? (
           <div className="flex items-start gap-2">

@@ -59,11 +59,11 @@ type Kind struct {
 
 // Kinds are the keys an org can add. An org has any number of keys of each, one per provider in use.
 var Kinds = []Kind{
+	// Any Console key: a legacy workspace key, a personal key or a service account key, which
+	// Anthropic all take in x-api-key. Gavel sends no anthropic-workspace-id header, so scope it
+	// to one workspace.
 	{Name: "anthropic-api-key", Provider: "anthropic", Label: "Anthropic API key",
-		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-api"},
-	// Gavel sends no anthropic-workspace-id header, so scope this to one workspace.
-	{Name: "anthropic-service-account-key", Provider: "anthropic", Label: "Anthropic service account key",
-		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-svc"},
+		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-"},
 	{Name: "openrouter-api-key", Provider: "openrouter", Label: "OpenRouter API key",
 		Host: "openrouter.ai", Header: "Authorization", Prefix: "Bearer ", Env: "ANTHROPIC_AUTH_TOKEN", KeyPrefix: "sk-or-v1-"},
 }
@@ -314,6 +314,9 @@ func validate(kind Kind, value string) error {
 		return fmt.Errorf("%w: the key contains whitespace or a control character", ErrInvalidKey)
 	case !strings.HasPrefix(value, kind.KeyPrefix):
 		return fmt.Errorf("%w: %s %s starts with %q", ErrInvalidKey, article(kind.Label), kind.Label, kind.KeyPrefix)
+	// A subscription token starts with sk-ant- too, but Anthropic refuses it in x-api-key.
+	case kind.Name == "anthropic-api-key" && strings.HasPrefix(value, "sk-ant-oat"):
+		return fmt.Errorf("%w: a Claude subscription token isn't an Anthropic API key", ErrInvalidKey)
 	}
 	return nil
 }

@@ -295,8 +295,8 @@ created from the runner image. The environment is deleted once the job exits or 
   sum.golang.org, storage.googleapis.com, registry.npmjs.org, pypi.org, files.pythonhosted.org,
   github.com, codeload.github.com, objects.githubusercontent.com, release-assets.githubusercontent.com and api.github.com, plus any `--substrate-egress` hosts,
   over TLS on 443, and never gavel serve, which a run asks over its own channel.
-- **Model keys.** Organization admins can add Anthropic API keys, Anthropic service account keys
-  and OpenRouter API keys. The first key for each provider becomes active. **Use for runs**
+- **Model keys.** Organization admins can add Anthropic API keys (any Console key starting
+  `sk-ant-`, scoped to one workspace) and OpenRouter API keys. The first key for each provider becomes active. **Use for runs**
   changes the default for new runs only. Admins can check a key before saving it
   (`POST /api/model-keys/check`). The page shows each key's
   last four characters, who set it and when, and how many runs started with it this month and

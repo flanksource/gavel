@@ -16,8 +16,9 @@ import (
 var PersonalKinds = []Kind{
 	{Name: "claude-code-oauth-token", Provider: "anthropic", Label: "Claude subscription",
 		Host: "api.anthropic.com", Header: "Authorization", Prefix: "Bearer ", Env: "CLAUDE_CODE_OAUTH_TOKEN", KeyPrefix: "sk-ant-oat"},
+	// Any Console key, as for an organization.
 	{Name: "anthropic-api-key", Provider: "anthropic", Label: "Anthropic API key",
-		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-api"},
+		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-"},
 }
 
 // PersonalKindNamed returns the personal kind called name.
