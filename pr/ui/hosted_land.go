@@ -227,7 +227,7 @@ func (s *Server) handleHostedLandingPlan(w http.ResponseWriter, r *http.Request)
 		writeTodoError(w, http.StatusBadRequest, fmt.Errorf("ref is required"))
 		return
 	}
-	provider, source, todo, err := s.resolveTodoReference(r.Context(), todoSourceFromRequest(r), ref)
+	provider, source, todo, err := s.resolveTodoReferenceWith(r.Context(), s.todoProviderContext, todoSourceFromRequest(r), ref)
 	if err != nil {
 		writeTodoError(w, http.StatusBadRequest, err)
 		return
@@ -286,7 +286,7 @@ func (s *Server) handleHostedRemoveFiles(w http.ResponseWriter, r *http.Request)
 		writeTodoError(w, http.StatusBadRequest, fmt.Errorf("paths is required: name the files to remove from the pull request"))
 		return
 	}
-	provider, source, todo, err := s.resolveTodoReference(r.Context(), todoSource{Dir: payload.Dir}, payload.Ref)
+	provider, source, todo, err := s.resolveTodoReferenceWith(r.Context(), s.todoProviderContext, todoSource{Dir: payload.Dir}, payload.Ref)
 	if err != nil {
 		writeTodoError(w, http.StatusBadRequest, err)
 		return
