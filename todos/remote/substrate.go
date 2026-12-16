@@ -75,18 +75,35 @@ func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (res
 		// the PR's own ref, and serve acts on that PR alone for it.
 		spec.Ref, spec.SHA, spec.PR = fmt.Sprintf("refs/pull/%d/head", pr.Number), pr.Target.HeadSHA, pr.URL
 	}
+	return r.dispatch(ctx, id, spec, run, spec.SHA)
+}
+
+// RunPR runs a PR lifecycle action, which belongs to no todo, on run.Hooks.PR: its hooks commit,
+// push and verify each turn through the run API, as a todo step on a linked PR does. The source
+// bundle is cut at base, so a review can compare the PR head against it.
+func (r *SubstrateRunner) RunPR(ctx context.Context, run lifecycle.RemoteRun, base string) (promptrun.Result, error) {
+	pr := run.Hooks.PR
+	spec := sandbox.RunSpec{Kind: "agent", RepoID: r.Repo.ID, Ref: fmt.Sprintf("refs/pull/%d/head", pr.Number), SHA: pr.Target.HeadSHA, PR: pr.URL, Step: run.Input.Record.SpecProfile, Models: stepModels(run.Input.Resolved.Spec.Model)}
+	return r.dispatch(ctx, run.Input.Record.PromptRunID, spec, run, base)
+}
+
+func (r *SubstrateRunner) dispatch(ctx context.Context, id uuid.UUID, spec sandbox.RunSpec, run lifecycle.RemoteRun, ref string) (result promptrun.Result, err error) {
 	recorded, err := r.Dispatcher.RecordRun(ctx, id, r.Scope, spec)
 	if err != nil {
 		return promptrun.Result{}, err
 	}
-	// The run's record says why it failed; its events say how far it got.
 	defer func() { recorded.Finish(err) }()
-	gitDir, err := r.Sources.GitDir(ctx, r.Repo)
+	gitDir, err := r.Sources.GitDir(recorded.Context(), r.Repo)
 	if err != nil {
 		return promptrun.Result{}, err
 	}
+	todo := r.TodoID
 	branch, from := sandbox.RunBranch(todo, id), ""
-	if continued := continuedRunBranch(run.Input.Resolved.Spec, todo); continued != "" {
+	if spec.TodoID == nil {
+		// A PR action's commits reach the PR through its hooks; Captain names the branch they
+		// come back on.
+		branch = ""
+	} else if continued := continuedRunBranch(run.Input.Resolved.Spec, todo); continued != "" {
 		if from, err = r.Sources.RunBranchTip(ctx, r.Repo, continued); err != nil {
 			return promptrun.Result{}, err
 		}
@@ -94,14 +111,14 @@ func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (res
 	}
 
 	in := run.Input
-	if r.Author != nil {
+	if r.Author != nil || spec.TodoID == nil {
 		hooks := run.Hooks
 		hooks.Author = r.Author
 		if in.HostData, err = json.Marshal(hooks); err != nil {
 			return promptrun.Result{}, fmt.Errorf("encode the step's hooks with its author: %w", err)
 		}
 	}
-	in.Config.SandboxSelection = &api.SandboxConfig{Kind: api.SandboxSubstrate, Name: "gavel-hosted", Options: r.runOptions(recorded, spec.SHA, branch)}
+	in.Config.SandboxSelection = &api.SandboxConfig{Kind: api.SandboxSubstrate, Name: "gavel-hosted", Options: r.runOptions(recorded, ref, branch)}
 	in.Resolved.Spec.Sandbox = &api.SandboxRef{Mode: api.SandboxSubstrate}
 	in.Repo = gitDir
 	in.EnvironmentOutput = recorded.Log
@@ -142,7 +159,7 @@ func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (res
 	if stopped := context.Cause(recorded.Context()); stopped != nil && err != nil {
 		return result, fmt.Errorf("agent run %s stopped: %w", id, stopped)
 	}
-	if err != nil {
+	if err != nil || spec.TodoID == nil {
 		return result, err
 	}
 	if worktree := runWorktree(result); worktree != nil && worktree.Branch == branch {
