@@ -79,6 +79,20 @@ var _ = Describe("index-patch commits", func() {
 		Expect(gitOutput(GinkgoT(), repo, "log", "-1", "--format=%B")).To(Equal(want))
 	}, Entry("strip", "strip", "fix: selected\n\n"), Entry("whitespace", "whitespace", "fix: selected\n# note\n\n"))
 
+	DescribeTable("strips with the comment character core.commentChar=auto selects", func(message, hookLine, want string) {
+		opts := queued()
+		opts.Message = message
+		gitRun(GinkgoT(), repo, "config", "commit.cleanup", "strip")
+		gitRun(GinkgoT(), repo, "config", "core.commentChar", "auto")
+		nativeHook("commit-msg", `echo "`+hookLine+`" >> "$1"`)
+		_, err := Run(context.Background(), opts)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gitOutput(GinkgoT(), repo, "log", "-1", "--format=%B")).To(Equal(want))
+	},
+		Entry("keeps a message line starting with #", "#12 fix: selected", "; note", "#12 fix: selected\n\n"),
+		Entry("skips every prefix starting a message line", "#12 fix\n;x\n@y", "! note", "#12 fix\n;x\n@y\n\n"),
+		Entry("uses # when the message has none", "fix: selected", "# note", "fix: selected\n\n"))
+
 	It("refuses an active merge without publishing", func() {
 		opts := queued()
 		head := gitOutput(GinkgoT(), repo, "rev-parse", "HEAD")

@@ -2,6 +2,7 @@ package commit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -18,8 +19,12 @@ func (p *privateIndex) commit(ctx context.Context, message string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	message, err = p.cleanMessage(ctx, message, mode, false)
+	cleanup := messageCleanup{mode: mode}
+	message, err = p.cleanMessage(ctx, message, cleanup)
 	if err != nil {
+		return "", err
+	}
+	if cleanup.commentChar, err = p.commentChar(ctx, message); err != nil {
 		return "", err
 	}
 	f, err := os.CreateTemp(filepath.Dir(p.file), "COMMIT_EDITMSG-*")
@@ -44,7 +49,8 @@ func (p *privateIndex) commit(ctx context.Context, message string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	message, err = p.cleanMessage(ctx, string(data), mode, true)
+	cleanup.afterHooks = true
+	message, err = p.cleanMessage(ctx, string(data), cleanup)
 	if err != nil {
 		return "", err
 	}
@@ -74,22 +80,32 @@ func (p *privateIndex) checkedPaths(ctx context.Context, base, tree string) ([]s
 	return paths, p.checkPaths(paths)
 }
 
-func (p *privateIndex) cleanMessage(ctx context.Context, message, mode string, afterHooks bool) (string, error) {
+// messageCleanup is how commit.cleanup applies to a message before or after
+// the message hooks; commentChar overrides Git's comment prefix when set.
+type messageCleanup struct {
+	mode, commentChar string
+	afterHooks        bool
+}
+
+func (p *privateIndex) cleanMessage(ctx context.Context, message string, cleanup messageCleanup) (string, error) {
 	args := []string{"stripspace"}
-	switch mode {
+	switch cleanup.mode {
 	case "verbatim":
-		if !afterHooks && !strings.HasSuffix(message, "\n") {
+		if !cleanup.afterHooks && !strings.HasSuffix(message, "\n") {
 			message += "\n"
 		}
 		return message, nil
 	case "strip":
-		if afterHooks {
+		if cleanup.afterHooks {
 			args = append(args, "--strip-comments")
 		}
 	case "whitespace", "default", "scissors":
 		// Without an editor, default and scissors both use whitespace cleanup.
 	default:
-		return "", fmt.Errorf("invalid commit.cleanup %q", mode)
+		return "", fmt.Errorf("invalid commit.cleanup %q", cleanup.mode)
+	}
+	if cleanup.commentChar != "" {
+		args = append([]string{"-c", "core.commentChar=" + cleanup.commentChar}, args...)
 	}
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir, cmd.Env, cmd.Stdin = p.root, gitIndexEnv(p.root), strings.NewReader(message)
@@ -100,6 +116,42 @@ func (p *privateIndex) cleanMessage(ctx context.Context, message, mode string, a
 		return "", fmt.Errorf("git stripspace: %w: %s", err, stderr.String())
 	}
 	return string(out), nil
+}
+
+// commentChar is the comment prefix git commit selects for message when
+// core.commentChar (or core.commentString) is auto, or "" to keep Git's own.
+func (p *privateIndex) commentChar(ctx context.Context, message string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", "config", "--get-regexp", `^core\.comment(char|string)$`)
+	cmd.Dir, cmd.Env = p.root, gitIndexEnv(p.root)
+	out, err := cmd.Output()
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return "", nil
+	} else if err != nil {
+		return "", fmt.Errorf("git config core.commentChar: %w", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	_, value, _ := strings.Cut(lines[len(lines)-1], " ")
+	if !strings.EqualFold(value, "auto") {
+		return "", nil
+	}
+	return autoCommentChar(message)
+}
+
+// autoCommentChar ports Git's adjust_comment_line_char: '#' unless the message
+// contains one, else the first candidate that starts none of its lines.
+func autoCommentChar(message string) (string, error) {
+	candidates := "#;@!$%^&|:"
+	if !strings.Contains(message, "#") {
+		return "#", nil
+	}
+	for _, line := range strings.FieldsFunc(message, func(r rune) bool { return r == '\n' || r == '\r' }) {
+		candidates = strings.ReplaceAll(candidates, line[:1], "")
+	}
+	if candidates == "" {
+		return "", errors.New("unable to select a comment character that is not used in the current commit message")
+	}
+	return candidates[:1], nil
 }
 
 type indexCommit struct {
