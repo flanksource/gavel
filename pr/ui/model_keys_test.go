@@ -253,7 +253,7 @@ func TestPlatformAdminsSeeAnOrganizationsModelKeys(t *testing.T) {
 }
 
 func TestLocalRunsKeepGavelsModel(t *testing.T) {
-	assert.Nil(t, (&Server{}).tokenDefaultModel(uuid.New()), "serve without an organization database has no LLM tokens")
+	assert.Nil(t, (&Server{}).tokenStepModel(uuid.New()), "serve without an organization database has no LLM tokens")
 	db, _, _ := openOrgDB(t)
-	assert.Nil(t, (&Server{orgDB: db}).tokenDefaultModel(tenant.LocalOrgID), "the local organization has none")
+	assert.Nil(t, (&Server{orgDB: db}).tokenStepModel(tenant.LocalOrgID), "the local organization has none")
 }

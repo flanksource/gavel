@@ -168,7 +168,7 @@ func todoEntityLifecycleHost(ctx context.Context, provider todos.Provider, dir s
 	if err != nil {
 		return nil, err
 	}
-	host.ModelDefault = s.tokenDefaultModel(tenant.FromContext(ctx).OrgID)
+	host.ModelDefault = s.tokenStepModel(tenant.FromContext(ctx).OrgID)
 	return host, nil
 }
 

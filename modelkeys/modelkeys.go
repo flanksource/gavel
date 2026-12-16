@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/flanksource/captain/pkg/api"
 	dbcontext "github.com/flanksource/commons-db/context"
 	"github.com/flanksource/commons-db/secret"
 	"github.com/google/uuid"
@@ -446,6 +447,35 @@ func (s Store) InUseOf(ctx context.Context, org uuid.UUID, provider string) (key
 		return key, false, nil
 	}
 	return keys[i], true, nil
+}
+
+// StepModel is the model a hosted step runs on in org in place of the model, of provider and in
+// mode, that gavel's own prompt for it names: the default model of the key provider's runs use;
+// when org has no key of provider, that of the first key its runs use of another provider, or
+// that provider's default model in mode as captain's catalog knows it. OpenRouter's token never
+// stands in for another provider's. Empty keeps the prompt's model.
+func (s Store) StepModel(ctx context.Context, org uuid.UUID, provider string, mode api.RuntimeMode) (string, error) {
+	keys, err := s.InUse(ctx, org)
+	if err != nil {
+		return "", err
+	}
+	if i := slices.IndexFunc(keys, func(key Summary) bool { return key.Provider == provider }); i >= 0 {
+		return keys[i].DefaultModel, nil
+	}
+	for _, key := range keys {
+		if key.Provider == "openrouter" {
+			continue
+		}
+		if key.DefaultModel != "" {
+			return key.DefaultModel, nil
+		}
+		if other, ok := api.ProviderByName(key.Provider); ok {
+			if model := api.DefaultModelFor(other, mode); model != "" {
+				return model, nil
+			}
+		}
+	}
+	return "", nil
 }
 
 // get returns org's key id.

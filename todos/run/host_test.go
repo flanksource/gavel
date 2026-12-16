@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/todos/lifecycle"
@@ -29,7 +30,7 @@ var _ = Describe("the host a run resolves through", func() {
 		runner := idleRunner{}
 		prs := func(context.Context, string) (provider.Client, int, error) { return nil, 7, nil }
 
-		modelDefault := func(context.Context, string) (string, error) { return "claude-haiku-5-5", nil }
+		modelDefault := func(context.Context, string, api.RuntimeMode) (string, error) { return "claude-haiku-5-5", nil }
 
 		host, err := run.NewHost(run.Request{Dir: repo, Remote: runner, PRs: prs, ModelDefault: modelDefault, Options: run.Options{Host: lifecycle.HostDashboard}})
 

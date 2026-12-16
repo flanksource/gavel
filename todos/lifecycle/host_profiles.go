@@ -131,8 +131,9 @@ func HostedOpenRouter(layers []api.SpecLayer) error {
 	return nil
 }
 
-// onTokenDefaults names, in gavel's own prompt's layers, the default model of the organization's
-// LLM token that their model's provider uses, keeping the mode and effort they name. A model any
+// onTokenDefaults names, in gavel's own prompt's layers, the model one of the organization's LLM
+// tokens gives in place of the model they name, keeping the mode, as captain resolves it, and the
+// effort they name: another provider's model runs in the mode gavel's prompt needs. A model any
 // other layer names, the repository's or a preset's, still wins over it.
 func (h *Host) onTokenDefaults(ctx context.Context, layers []api.SpecLayer) error {
 	for i := range layers {
@@ -144,23 +145,24 @@ func (h *Host) onTokenDefaults(ctx context.Context, layers []api.SpecLayer) erro
 		if err != nil || resolved.Provider == nil {
 			return &ConfigurationError{Err: fmt.Errorf("%s names model %q, which names no provider: %w", layers[i].Name, model.Name, err)}
 		}
-		name, err := h.ModelDefault(ctx, resolved.Provider.Name)
+		name, err := h.ModelDefault(ctx, resolved.Provider.Name, resolved.Mode)
 		if err != nil {
-			return fmt.Errorf("read the default model of the organization's %s LLM token: %w", modelkeys.ProviderLabel(resolved.Provider.Name), err)
+			return fmt.Errorf("read the model the organization's LLM tokens give in place of %s, which gavel's own prompt names: %w", model.Name, err)
 		}
 		if name != "" {
-			model.Name = withModel(model.Name, name)
+			model.Name = withModel(model.Name, name, resolved.Mode)
 		}
 	}
 	return nil
 }
 
-// withModel is element, captain's [mode:]model[:effort], naming model instead.
-func withModel(element, model string) string {
+// withModel is element, captain's [mode:]model[:effort], naming model instead, in mode when element
+// names none.
+func withModel(element, model string, mode api.RuntimeMode) string {
 	tokens := strings.Split(element, ":")
 	switch len(tokens) {
 	case 1:
-		tokens[0] = model
+		tokens = []string{string(mode), model}
 	default:
 		tokens[1] = model
 	}
