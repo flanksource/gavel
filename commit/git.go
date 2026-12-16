@@ -100,7 +100,7 @@ func stagedDiff(workDir string) (string, error) {
 }
 
 func stagedFiles(workDir string) ([]string, error) {
-	cmd := exec.Command("git", "diff", "--cached", "--name-only", "--find-renames")
+	cmd := exec.Command("git", "diff", "--cached", "--name-only", "--find-renames", "-z")
 	cmd.Dir, cmd.Env = workDir, gitIndexEnv(workDir)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -108,7 +108,7 @@ func stagedFiles(workDir string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("git diff --cached --name-only: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
-	return splitLines(string(out)), nil
+	return splitPaths(string(out)), nil
 }
 
 // gitAddUpdate stages modifications and deletions of already-tracked files
@@ -223,6 +223,9 @@ func resetFiles(ctx context.Context, workDir string, files []string) error {
 }
 
 func commitWithMessage(ctx context.Context, workDir, msg string) (string, error) {
+	if index, ok := ctx.Value(privateIndexKey{}).(*privateIndex); ok {
+		return index.commit(ctx, msg)
+	}
 	if out, err := runGitRetryingLocks(ctx, workDir, "commit", "-m", msg); err != nil {
 		return "", fmt.Errorf("git commit: %w: %s", err, strings.TrimSpace(string(out)))
 	}

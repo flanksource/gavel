@@ -143,6 +143,18 @@ func (f *fixtureRerun) reuse(test parsers.Test) (bool, error) {
 	return true, nil
 }
 
+func hasFixtureFile(tests []parsers.Test, file, workDir string) bool {
+	for _, test := range tests {
+		if test.Framework == parsers.Fixture && test.File != "" && absoluteFixtureFile(test.File, workDir) == file {
+			return true
+		}
+		if hasFixtureFile(test.Children, file, workDir) {
+			return true
+		}
+	}
+	return false
+}
+
 func absoluteFixtureFile(file, workDir string) string {
 	if !filepath.IsAbs(file) {
 		file = filepath.Join(workDir, file)

@@ -73,6 +73,13 @@ func setTestUIRerun(opts testrunner.RunOptions, trace *runTrace) {
 	uiServer.SetRerunFunc(func(req testui.RerunRequest, output *testui.RerunOutputBuffer) error {
 		// Refused before anything runs, so the last run stays on screen.
 		before := uiServer.Snapshot()
+		if opts.FixtureRunner != nil && req.FromStep != "" {
+			file := absoluteFixtureFile(req.Fixture, opts.FixtureCommand.Cwd)
+			if !hasFixtureFile(before.Tests, file, opts.FixtureCommand.Cwd) {
+				return testui.BadRerunRequest{Reason: "cannot retry a file outside the original fixture selection"}
+			}
+			req.Fixture = file
+		}
 		fixture, err := resumeFixtureRerun(before.Tests, req, opts.FixtureCommand.Cwd)
 		if err != nil {
 			return err
