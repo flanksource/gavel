@@ -37,7 +37,9 @@ func (s *Server) handleTodoNewSteps(w http.ResponseWriter, r *http.Request) {
 		writeTodoError(w, http.StatusBadRequest, err)
 		return
 	}
-	provider, source, err := s.todoReadProviderContext(r.Context(), todoSourceFromRequest(r))
+	// The steps come from the workspace's .gavel.yaml, so a hosted repository is checked out
+	// first, as creating the todo would: one that never ran a todo has no checkout yet.
+	provider, source, err := s.todoProviderContext(r.Context(), todoSourceFromRequest(r))
 	if err != nil {
 		writeTodoError(w, http.StatusBadRequest, err)
 		return
