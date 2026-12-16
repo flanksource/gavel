@@ -446,10 +446,6 @@ require (
 
 replace github.com/glebarez/sqlite => github.com/clarkmcc/gorm-sqlite v0.0.0-20240426202654-00ed082c0311
 
-// The sdk submodule lives in this repository; modules depending on gavel
-// resolve its sdk/vX tag instead.
-replace github.com/flanksource/gavel/sdk => ./sdk
-
 // WORKAROUND(jsonschema-276): jsonschema v6.0.3 reports propertyNames and contentSchema errors at a
 // reused instance location, so they point at the wrong value; third_party/jsonschema is v6.0.3 patched.
 // A module depending on gavel gets the patch with its own replace:
