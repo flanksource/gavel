@@ -268,6 +268,20 @@ gavel pr list --ci acme/widgets --json
 
 Without repository arguments, `--ci` lists default-branch status across the selected organization. `--since` limits repositories by their most recent push and `--failed-only` keeps failing repositories.
 
+## Post a Markdown comment
+
+Select the PR by number in the target checkout or pass its complete GitHub or Azure DevOps URL. Use `--body` for text and `--body-file` or `--body @path` for Markdown with local images.
+
+```bash
+facet gfm-azure-devops report.tsx -o output/report.md
+gavel pr comment 42 --body-file output/report.md --dry-run
+gavel pr comment 42 --body-file output/report.md
+```
+
+The dry run checks the file and counts distinct images without contacting the provider. Review the document and its images before posting. Gavel resolves relative image paths inside the Markdown file's directory, uploads each distinct image once, and substitutes the hosted URLs in the posted comment. Existing web links, code examples and local files stay unchanged. If an upload fails, Gavel stops before posting. Earlier uploads may remain on the provider.
+
+Use `facet gfm` for GitHub. GitHub uploads require a user credential with permission to upload repository attachments. Azure DevOps uses the target PR's attachment endpoint.
+
 ## Resolve an addressed review thread
 
 After addressing a review finding, obtain its native `threadId` from `gavel pr status 123 --json`, then resolve it on that explicit PR:
