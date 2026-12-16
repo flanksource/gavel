@@ -79,3 +79,40 @@ Enter the workspace token at the password prompt. Tokens cannot authenticate Git
 Disconnecting suspends the actor. Reconnecting resumes the existing checkout. Interactive changes never publish to shared caches. The volumes are node-local with no backup. Push important changes before maintenance. If a node or actor disappears, investigate the actor UID, node assignment and both volume records before deleting anything. A changed actor UID or absent mount blocks attachment.
 
 To permanently remove the workspace and request CSI cleanup, run `gavel remote workspaces rm builder feature-a` with removal permission. To roll back, revoke grants and drain sessions before disabling the feature. Keep the controller and node plugin available until any requested volume deletions finish.
+
+## Run a fixture on the proxy
+
+Grant a registered key permission to execute code for the repository. A worker can run arbitrary fixture code and transfer files. A restricted command, shell or exec grant alone cannot start a worker.
+
+```sh
+gavel workspace-access grant "$REPO_ID" "$USER_ID" --key "$KEY_ID" --worker --ttl 1h
+```
+
+Add the following runner to your Gavel configuration. Load the registered key into your SSH agent or set `identity` to its path. Verify the proxy's host key and add it to your known hosts file.
+
+```yaml
+remote:
+  runners:
+    gavel-runner:
+      proxy:
+        url: ssh://ws@proxy.example:2222/acme/app
+```
+
+For a repository with a Go main package at `./cmd/foo`, save this as `version.fixture.yaml` in the repository root and run `gavel fixtures version.fixture.yaml`.
+
+```yaml
+kind: Fixture
+name: Check the guest executable
+steps:
+  - id: version
+    kind: go
+    runsOn: gavel-runner
+    run: ./cmd/foo
+    args: [--version]
+    sync:
+      down: []
+```
+
+Gavel compiles for the guest on the host. The first step snapshots the Git worktree including uncommitted changes. Steps on the same runner share that checkout until teardown. Use `sync.up` for additional inputs, `sync.private` for private files outside the checkout and `sync.down` for output paths. Keep private inputs out of Git and the snapshot. Each upload is limited to 1 GiB.
+
+By default the proxy deletes the actor after the execution. For a warm cache, add `workspace: warm` under `proxy` and grant `--worker --sticky --remove`. Each execution still gets a fresh checkout. Remove the retained workspace with `gavel remote workspaces rm gavel-runner warm --repo acme/app`. Add `--port 8080` to the worker grant only when the host needs access to a guest loopback service on that port.

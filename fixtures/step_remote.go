@@ -110,7 +110,13 @@ func newRemoteStep(ctx context.Context, kind Kind, step *StepContext, runsOn str
 			}
 		}
 	}
-	remote.runner, err = step.Opts.Runners.Resolve(ctx, runsOn)
+	if scoped, ok := step.Opts.Runners.(interface {
+		ResolveAt(context.Context, string, runnerapi.WorkspaceInput) (runnerapi.Runner, error)
+	}); ok {
+		remote.runner, err = scoped.ResolveAt(ctx, runsOn, runnerapi.WorkspaceInput{Root: localRoot, Private: remote.syncPrivate, Up: remote.syncUp, Down: remote.syncDown})
+	} else {
+		remote.runner, err = step.Opts.Runners.Resolve(ctx, runsOn)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("runsOn: %s: %w", runsOn, err)
 	}
@@ -186,6 +192,19 @@ func (r *remoteStep) request(ctx context.Context) (workerRequest, error) {
 		return workerRequest{}, err
 	}
 	seed := captureScopeSeed(r.step.Scope, os.Environ())
+	if hosted, ok := r.runner.(interface {
+		WorkerEnv() (map[string]string, error)
+	}); ok {
+		env, err := hosted.WorkerEnv()
+		if err != nil {
+			return workerRequest{}, err
+		}
+		for name, value := range env {
+			if _, set := seed.Env[name]; !set {
+				seed.Env[name] = value
+			}
+		}
+	}
 	return workerRequest{Nodes: []*FixtureNode{node}, NodeOptions: &opts, NodeParams: r.step.Opts.Params,
 		NodePrefill: r.step.Opts.Prefill, ScopeSeed: &seed, Traces: traces}, nil
 }

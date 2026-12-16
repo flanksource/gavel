@@ -1,4 +1,4 @@
-package csicontroller
+package workspacesource
 
 import (
 	"testing"
@@ -7,7 +7,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-func TestCSIController(t *testing.T) {
+func TestWorkspaceSource(t *testing.T) {
 	RegisterFailHandler(Fail)
-	RunSpecs(t, "Workspace CSI controller")
+	RunSpecs(t, "Workspace source")
 }

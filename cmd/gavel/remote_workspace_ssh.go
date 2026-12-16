@@ -13,13 +13,16 @@ import (
 
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/runner"
-	"github.com/flanksource/gavel/serve/workspacessh"
+	"github.com/flanksource/gavel/serve/workspaceauth"
 	"github.com/flanksource/gavel/verify"
 	"golang.org/x/crypto/ssh"
 )
 
 func workspaceSSH(name string) (*verify.SSHRunner, error) {
 	cfg, err := configuredRunner(name)
+	if err == nil && cfg.Proxy != nil {
+		return &cfg.Proxy.SSHRunner, nil
+	}
 	if err != nil || cfg.SSH == nil {
 		return nil, err
 	}
@@ -33,16 +36,16 @@ func workspaceSSH(name string) (*verify.SSHRunner, error) {
 	return cfg.SSH, nil
 }
 
-func workspaceRequest(ctx context.Context, cfg verify.SSHRunner, req remoteExecRequest) (workspacessh.Request, error) {
+func workspaceRequest(ctx context.Context, cfg verify.SSHRunner, req remoteExecRequest) (workspaceauth.Request, error) {
 	_, _, fallback, err := cfg.Parse()
 	if err != nil {
-		return workspacessh.Request{}, err
+		return workspaceauth.Request{}, err
 	}
 	key, err := runner.ResolveWorkspaceKey(ctx, runner.WorkspaceKeyOptions{Hosted: true, WorkDir: ".", Name: req.workspace, FallbackRepo: fallback})
 	if err != nil {
-		return workspacessh.Request{}, err
+		return workspaceauth.Request{}, err
 	}
-	r := workspacessh.Request{Op: req.verb, Name: key.Name, Repo: key.Repo, Ref: req.ref}
+	r := workspaceauth.Request{Op: req.verb, Name: key.Name, Repo: key.Repo, Ref: req.ref}
 	if req.verb == "exec" {
 		if req.tty {
 			return r, errors.New("use remote shell for interactive workspace sessions")
@@ -62,7 +65,7 @@ func workspaceRequest(ctx context.Context, cfg verify.SSHRunner, req remoteExecR
 	return r, nil
 }
 
-func workspaceSession(ctx context.Context, cfg verify.SSHRunner, r workspacessh.Request) (err error) {
+func workspaceSession(ctx context.Context, cfg verify.SSHRunner, r workspaceauth.Request) (err error) {
 	client, err := remote.DialRunner(ctx, cfg)
 	if err != nil {
 		return err

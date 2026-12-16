@@ -6,14 +6,14 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/flanksource/gavel/serve/workspacessh"
+	"github.com/flanksource/gavel/serve/workspaceauth"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 )
 
 func init() {
 	access := &cobra.Command{Use: "workspace-access", Short: "Manage hosted workspace SSH access as an organization admin"}
-	var req workspacessh.Issue
+	var req workspaceauth.Issue
 	var key string
 	var ttl time.Duration
 	grant := &cobra.Command{Use: "grant <repo-id> <user-id>", Args: cobra.ExactArgs(2), Short: "Grant a registered key access or issue a workspace token", RunE: func(cmd *cobra.Command, args []string) error {
@@ -51,6 +51,9 @@ func init() {
 	grant.Flags().BoolVar(&req.Policy.Create, "create", false, "Allow creating a workspace")
 	grant.Flags().BoolVar(&req.Policy.Remove, "remove", false, "Allow removing a workspace")
 	grant.Flags().BoolVar(&req.Policy.Shell, "shell", false, "Allow interactive shells with full guest access")
+	grant.Flags().BoolVar(&req.Policy.Worker, "worker", false, "Allow fixture and test code execution with file sync")
+	grant.Flags().BoolVar(&req.Policy.Sticky, "sticky", false, "Allow a worker to retain its actor and caches")
+	grant.Flags().IntSliceVar(&req.Policy.Ports, "port", nil, "Allow a worker loopback port")
 	grant.Flags().BoolVar(&req.Policy.Exec, "exec", false, "Allow arbitrary commands in the guest")
 	grant.Flags().StringArrayVar(&req.Policy.Commands, "command", nil, "Allow an exact command (pwd, id, uname -m)")
 	access.AddCommand(grant, &cobra.Command{Use: "revoke <id>", Args: cobra.ExactArgs(1), Short: "Revoke a workspace grant", RunE: func(cmd *cobra.Command, args []string) error {

@@ -1,4 +1,4 @@
-package workspacessh
+package guest
 
 import (
 	"bytes"
@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"testing"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -68,3 +69,5 @@ var _ = Describe("guest terminal", func() {
 		Expect(<-done).To(Succeed())
 	})
 })
+
+func TestGuest(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, "Guest terminal") }

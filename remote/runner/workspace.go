@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/flanksource/gavel/serve/workspacessh"
+	"github.com/flanksource/gavel/internal/proxygrant"
 
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/remote/provision"
@@ -72,7 +72,7 @@ func ResolveWorkspaceKey(ctx context.Context, opts WorkspaceKeyOptions) (Workspa
 	}
 	key := WorkspaceKey{Repo: repo, Name: name}
 	if opts.Hosted {
-		if !workspacessh.NamePattern.MatchString(name) {
+		if !proxygrant.NamePattern.MatchString(name) {
 			return WorkspaceKey{}, fmt.Errorf("invalid hosted workspace name %q", name)
 		}
 		if err := validateWorkspaceRepo(repo); err != nil {

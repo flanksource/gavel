@@ -43,7 +43,7 @@ import (
 	"github.com/flanksource/gavel/pr/ui"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/serve"
-	"github.com/flanksource/gavel/serve/workspacessh"
+	"github.com/flanksource/gavel/serve/workspaceauth"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/verify"
 	"github.com/google/uuid"
@@ -385,7 +385,7 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	}
 	root := http.NewServeMux()
 	if opts.WorkspaceSSH {
-		access := &workspacessh.Service{DB: db, Members: auth.Members, Access: auth.Access, Issuer: issuer, Sources: sources}
+		access := &workspaceauth.Service{DB: db, Members: auth.Members, Access: auth.Access, Issuer: issuer, Sources: sources}
 		if dispatcher != nil && dispatcher.Admission != nil {
 			access.Plans = dispatcher.Admission.Budgets.Plans
 			access.RunLifetime = dispatcher.RunLifetime()

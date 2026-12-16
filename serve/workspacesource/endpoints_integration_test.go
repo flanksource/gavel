@@ -1,4 +1,4 @@
-package csicontroller
+package workspacesource
 
 import (
 	"io"

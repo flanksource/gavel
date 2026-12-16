@@ -1,4 +1,4 @@
-package csicontroller
+package workspacesource
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 
 	"github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/gavel/internal/database"
-	"github.com/flanksource/gavel/internal/proxygrant"
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -23,7 +22,7 @@ const (
 	testRepo     = testOrgSlug + "/" + testRepoName
 )
 
-var testTokenKey = []byte("run-token-key-for-the-csi-controller-tests")
+var testTokenKey = []byte("run-token-key-for-the-source-tests")
 
 // fixture is a migrated database holding one organization with one pushed repository, and the key
 // workspace grants are signed with.
@@ -49,12 +48,4 @@ func newFixture(name string) fixture {
 	Expect(f.db.Exec(`INSERT INTO repos (id, org_id, source, name, default_branch) VALUES (?, ?, 'push', ?, 'main')`,
 		f.repo, f.org, testRepoName).Error).To(Succeed())
 	return f
-}
-
-func (f fixture) signer() Signer {
-	return Signer{Key: f.private, Issuer: testIssuer, Audience: testAudience, TokenKey: testTokenKey}
-}
-
-func (f fixture) verify(raw string) (proxygrant.WorkspaceGrant, error) {
-	return proxygrant.VerifyWorkspaceGrant(raw, proxygrant.WorkspaceVerifyOptions{Key: f.public, Issuer: testIssuer, Audience: testAudience})
 }

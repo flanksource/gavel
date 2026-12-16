@@ -1,4 +1,4 @@
-package workspacessh
+package workspaceauth
 
 import (
 	"bytes"
@@ -23,8 +23,9 @@ type Limit struct {
 	Remaining int64  `json:"remaining"`
 }
 type BudgetPolicy struct {
-	Version int64   `json:"policyVersion"`
-	Limits  []Limit `json:"limits"`
+	RunSeconds int64   `json:"runSeconds,omitempty"`
+	Version    int64   `json:"policyVersion"`
+	Limits     []Limit `json:"limits"`
 }
 type Snapshot struct {
 	AsOf     int64   `json:"asOf"`
@@ -33,21 +34,6 @@ type Snapshot struct {
 	Version  int64   `json:"policyVersion"`
 	Buckets  []Limit `json:"buckets"`
 }
-type Change struct {
-	ID        string           `json:"reservationId"`
-	Workspace string           `json:"workspace"`
-	Epoch     string           `json:"ledgerEpoch"`
-	Version   int64            `json:"policyVersion"`
-	Amounts   map[string]int64 `json:"amounts"`
-}
-type Event struct {
-	Organization string    `json:"organization"`
-	Sequence     int64     `json:"sequence"`
-	Time         time.Time `json:"time"`
-	Operation    string    `json:"operation"`
-	Change
-	Storage int64 `json:"storageBytes"`
-}
 
 func (s *Service) balance(ctx context.Context, org uuid.UUID) (Snapshot, error) {
 	var snap Snapshot
@@ -55,6 +41,7 @@ func (s *Service) balance(ctx context.Context, org uuid.UUID) (Snapshot, error) 
 	if err != nil {
 		return snap, err
 	}
+	var runSeconds int64
 	if s.Plans != nil {
 		plans, err := s.Plans.Budgets(ctx, org, s.RunLifetime)
 		if err != nil {
@@ -67,7 +54,11 @@ func (s *Service) balance(ctx context.Context, org uuid.UUID) (Snapshot, error) 
 				if plan.Since != nil {
 					b.Window = plan.Since.UTC().Format(time.RFC3339Nano)
 				}
-				b.Amount = max(0, b.Amount-plan.Used)
+				used := math.Ceil(plan.Used * 60)
+				if math.IsNaN(used) || used < 0 || used >= math.Exp2(63) {
+					return snap, fmt.Errorf("invalid run usage")
+				}
+				runSeconds = int64(used)
 			}
 			bs = append(bs, b)
 		}
@@ -127,7 +118,7 @@ func (s *Service) balance(ctx context.Context, org uuid.UUID) (Snapshot, error) 
 	if err != nil {
 		return snap, err
 	}
-	body, err := json.Marshal(BudgetPolicy{Version: version, Limits: limits})
+	body, err := json.Marshal(BudgetPolicy{RunSeconds: runSeconds, Version: version, Limits: limits})
 	if err != nil {
 		return snap, err
 	}

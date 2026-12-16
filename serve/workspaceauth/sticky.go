@@ -1,4 +1,4 @@
-package workspacessh
+package workspaceauth
 
 import (
 	"bytes"

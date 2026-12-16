@@ -1,4 +1,4 @@
-package workspacessh
+package workspaceusage
 
 import (
 	"context"
@@ -13,6 +13,22 @@ import (
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
+
+type Change struct {
+	ID        string           `json:"reservationId"`
+	Workspace string           `json:"workspace"`
+	Epoch     string           `json:"ledgerEpoch"`
+	Version   int64            `json:"policyVersion"`
+	Amounts   map[string]int64 `json:"amounts"`
+}
+type Event struct {
+	Organization string    `json:"organization"`
+	Sequence     int64     `json:"sequence"`
+	Time         time.Time `json:"time"`
+	Operation    string    `json:"operation"`
+	Change
+	Storage int64 `json:"storageBytes"`
+}
 
 const group = "gavel-history"
 

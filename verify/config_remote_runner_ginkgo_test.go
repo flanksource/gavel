@@ -15,6 +15,30 @@ var _ = Describe("Remote runners", func() {
 	sshURL := "ssh://builder.lan:2222/acme/app"
 	httpsURL := "https://ci.example/gavel/app.git"
 
+	It("validates a proxy runner and preserves its workspace through form edits", func() {
+		cfg := RemoteRunner{Proxy: &ProxyRunner{SSHRunner: SSHRunner{URL: "ssh://ws@builder.lan:2222/acme/app"}, Workspace: "warm"}}
+		Expect(cfg.Validate()).To(Succeed())
+		Expect(cfg.Kind()).To(Equal("proxy"))
+		Expect(NewRunnerForm(cfg).Runtime).To(Equal("proxy"))
+		parsed, err := parseGavelConfig("config.yaml", []byte(`remote:
+  runners:
+    hosted:
+      proxy:
+        url: ssh://ws@builder.lan:2222/acme/app
+        workspace: warm
+        identity: /keys/worker
+        knownHosts: /keys/hosts
+`))
+		Expect(err).NotTo(HaveOccurred())
+		cfg.Proxy.Identity = "/keys/worker"
+		cfg.Proxy.KnownHosts = "/keys/hosts"
+		Expect(parsed.Remote.Runners["hosted"]).To(Equal(cfg))
+		edited, err := NewRunnerForm(cfg).Runner(RemoteRunner{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(edited.Proxy).To(Equal(cfg.Proxy))
+		cfg.Proxy.Workspace = "../escape"
+		Expect(cfg.Validate()).To(HaveOccurred())
+	})
 	It("replaces runners of every kind per name across layers", func() {
 		home, err := parseGavelConfig("home/.gavel.yaml", []byte(`remote:
   runners:
@@ -90,8 +114,8 @@ var _ = Describe("Remote runners", func() {
 	DescribeTable("rejects an invalid runner", func(runner RemoteRunner, wantErr string) {
 		Expect(runner.Validate()).To(MatchError(ContainSubstring(wantErr)))
 	},
-		Entry("no kind", RemoteRunner{}, "set one of ssh, https, docker or kubernetes"),
-		Entry("two kinds", RemoteRunner{Docker: &DockerRunner{Image: image}, Kubernetes: &KubernetesRunner{Image: image}}, "exactly one of ssh, https, docker or kubernetes, not docker and kubernetes"),
+		Entry("no kind", RemoteRunner{}, "set one of ssh, https, docker, kubernetes or proxy"),
+		Entry("two kinds", RemoteRunner{Docker: &DockerRunner{Image: image}, Kubernetes: &KubernetesRunner{Image: image}}, "exactly one of ssh, https, docker, kubernetes or proxy, not docker and kubernetes"),
 		Entry("rsync on ssh", RemoteRunner{SSH: &SSHRunner{URL: sshURL}, Sync: RemoteRunnerSync{Mode: SyncRsync}}, "ssh runners sync with git"),
 		Entry("workdir on ssh", RemoteRunner{SSH: &SSHRunner{URL: sshURL}, WorkDir: "/w"}, "an ssh runner manages its own workspaces"),
 		Entry("ssh url with another scheme", RemoteRunner{SSH: &SSHRunner{URL: httpsURL}}, "scheme must be ssh"),

@@ -1,5 +1,5 @@
-// Package workspacessh serves private Substrate workspaces on the hosted SSH listener.
-package workspacessh
+// Package workspaceauth authorizes access to hosted workspaces.
+package workspaceauth
 
 import (
 	"errors"
@@ -7,7 +7,6 @@ import (
 )
 
 var errDenied = errors.New("workspace not found or access denied")
-var NamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 var refPattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_./-]{0,254}$`)
 
 type Request struct {
@@ -19,6 +18,9 @@ type Request struct {
 }
 
 type Policy struct {
+	Worker   bool     `json:"worker,omitempty"`
+	Sticky   bool     `json:"sticky,omitempty"`
+	Ports    []int    `json:"ports,omitempty"`
 	Create   bool     `json:"create"`
 	Remove   bool     `json:"remove"`
 	Exec     bool     `json:"exec"`

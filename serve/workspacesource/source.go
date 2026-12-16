@@ -1,4 +1,4 @@
-package csicontroller
+package workspacesource
 
 import (
 	"errors"
@@ -31,6 +31,8 @@ func (e *Endpoints) source(r *http.Request, grant proxygrant.WorkspaceGrant) (st
 	}
 	return gitDir, rev, nil
 }
+
+const grantRepoName = `lower(CASE WHEN r.source = 'push' THEN o.slug || '/' || r.name ELSE r.name END)`
 
 // repo is org's repository named as grants name it.
 func (e *Endpoints) repo(r *http.Request, org uuid.UUID, name string) (sandbox.Repo, error) {

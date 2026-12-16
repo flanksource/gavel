@@ -10,7 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/flanksource/gavel/remote/runner"
-	"github.com/flanksource/gavel/serve/workspacessh"
+	"github.com/flanksource/gavel/serve/workspaceauth"
 )
 
 type RemoteWorkspacesOptions struct {
@@ -80,7 +80,7 @@ func runRemoteWorkspaces(ctx context.Context, opts RemoteWorkspacesOptions) (any
 	if cfg, err := workspaceSSH(name); err != nil {
 		return nil, err
 	} else if cfg != nil {
-		return nil, workspaceSession(ctx, *cfg, workspacessh.Request{Op: "list", Repo: opts.Repo})
+		return nil, workspaceSession(ctx, *cfg, workspaceauth.Request{Op: "list", Repo: opts.Repo})
 	}
 	remote, err := preparedRunner(ctx, "workspaces", name)
 	if err != nil {
@@ -108,7 +108,7 @@ func runRemoteWorkspaceRemove(ctx context.Context, opts RemoteWorkspaceRemoveOpt
 	if cfg, err := workspaceSSH(opts.Args[0]); err != nil {
 		return nil, err
 	} else if cfg != nil {
-		r := workspacessh.Request{Op: "remove", Repo: opts.Repo, Name: opts.Args[1]}
+		r := workspaceauth.Request{Op: "remove", Repo: opts.Repo, Name: opts.Args[1]}
 		if opts.Repo == "" {
 			r, err = workspaceRequest(ctx, *cfg, remoteExecRequest{verb: "remove", workspace: opts.Args[1]})
 			if err != nil {

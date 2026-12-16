@@ -64,7 +64,7 @@ func runnerRows(runners map[string]verify.RemoteRunner) RunnerRows {
 			row.Where, row.WorkDir, row.Sync = r.Docker.Image, r.Root(), r.SyncMode()
 		case r.Kubernetes != nil:
 			row.Where, row.WorkDir, row.Sync = r.Kubernetes.Image, r.Root(), r.SyncMode()
-		case r.SSH != nil:
+		case r.SSH != nil, r.Proxy != nil:
 			row.Sync = verify.SyncGit
 		}
 		rows = append(rows, row)

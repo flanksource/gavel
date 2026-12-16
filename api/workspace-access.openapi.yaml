@@ -30,6 +30,9 @@ paths:
                   type: object
                   additionalProperties: false
                   properties:
+                    worker: {type: boolean}
+                    sticky: {type: boolean}
+                    ports: {type: array, items: {type: integer, minimum: 1, maximum: 65535}}
                     create: {type: boolean}
                     shell: {type: boolean}
                     exec: {type: boolean}
@@ -120,6 +123,14 @@ components:
               scope: {type: string}
               ref: {type: string}
               actor: {type: string}
+              worker:
+                type: object
+                required: [run, runner, sha]
+                properties:
+                  run: {type: string, format: uuid}
+                  runner: {type: string}
+                  sha: {type: string}
+                  sticky: {type: boolean}
   securitySchemes:
     proxy:
       type: http

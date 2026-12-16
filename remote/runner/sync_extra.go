@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/flanksource/gavel/remote/runnerapi"
 	"io"
 	"os"
 	"path"
@@ -35,7 +36,10 @@ func validateExtraUpload(localRoot string, entries []string) error {
 	return nil
 }
 
-func (t *Remote) uploadExtra(ctx context.Context, localRoot string, entries []string) error {
+func uploadExtra(ctx context.Context, t runnerapi.Runner, localRoot string, entries []string) error {
+	if len(entries) == 0 {
+		return nil
+	}
 	reader, writer := io.Pipe()
 	packed := make(chan error, 1)
 	go func() {
@@ -43,7 +47,7 @@ func (t *Remote) uploadExtra(ctx context.Context, localRoot string, entries []st
 		_ = writer.CloseWithError(err)
 		packed <- err
 	}()
-	_, err := run(ctx, t.transport.Exec, []string{t.GavelPath(), TarCommand, "extract", t.SourceDir()}, reader)
+	_, err := run(ctx, t, []string{t.GavelPath(), TarCommand, "extract", t.SourceDir()}, reader)
 	_ = reader.Close()
 	if err := errors.Join(err, <-packed); err != nil {
 		return fmt.Errorf("upload extra paths: %w", err)

@@ -1,4 +1,4 @@
-package workspacessh
+package workspaceauth
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/flanksource/gavel/budget"
+	"github.com/flanksource/gavel/internal/proxygrant"
 
 	"github.com/flanksource/gavel/api"
 	"github.com/flanksource/gavel/sandbox"
@@ -138,6 +139,10 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid grant or expiry", http.StatusBadRequest)
 		return
 	}
+	if !req.Policy.Worker && (req.Policy.Sticky || len(req.Policy.Ports) > 0) || slices.ContainsFunc(req.Policy.Ports, func(port int) bool { return port < 1 || port > 65535 }) {
+		http.Error(w, "invalid worker permissions", http.StatusBadRequest)
+		return
+	}
 	for _, cmd := range req.Policy.Commands {
 		if _, ok := commands[cmd]; !ok {
 			http.Error(w, "unsupported restricted command", http.StatusBadRequest)
@@ -157,7 +162,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) issue(db *gorm.DB, org uuid.UUID, r Issue) (uuid.UUID, string, error) {
 	id := uuid.New()
-	if reqName := r.Workspace; reqName != "" && !NamePattern.MatchString(reqName) {
+	if reqName := r.Workspace; reqName != "" && !proxygrant.NamePattern.MatchString(reqName) {
 		return uuid.Nil, "", errDenied
 	}
 	rules, err := json.Marshal(r.Policy)

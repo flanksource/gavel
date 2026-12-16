@@ -15,10 +15,13 @@ import (
 	"github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/gavel/api"
 	"github.com/flanksource/gavel/api/clerktest"
+	"github.com/flanksource/gavel/budget"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/internal/proxygrant"
 	"github.com/flanksource/gavel/platform"
 	"github.com/flanksource/gavel/sandbox"
-	"github.com/flanksource/gavel/serve/workspacessh"
+	"github.com/flanksource/gavel/serve/workspaceauth"
+	"github.com/flanksource/gavel/serve/workspaceusage"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
@@ -26,6 +29,12 @@ import (
 	"github.com/redis/go-redis/v9"
 	gossh "golang.org/x/crypto/ssh"
 )
+
+type workspacePlan float64
+
+func (p *workspacePlan) Budgets(context.Context, uuid.UUID, time.Duration) ([]budget.Status, error) {
+	return []budget.Status{{Budget: budget.Budget{Resource: budget.Minutes, Kind: budget.Cumulative, Amount: 10}, Used: float64(*p)}}, nil
+}
 
 var _ = Describe("Hosted workspace SSH", func() {
 	It("exchanges only registered key scopes and signs live balances on revocable bearer grants", func() {
@@ -39,7 +48,7 @@ var _ = Describe("Hosted workspace SSH", func() {
 		clerk.Memberships = []clerktest.Membership{{OrgID: "org_shell", OrgSlug: "acme", OrgName: "Acme", Role: "org:admin"}}
 		backend := api.ClerkOrganizations{SecretKey: clerktest.SecretKey, HTTPClient: clerk.BackendClient()}
 		jwks := api.NewJWKSCache(clerk.URL+"/.well-known/jwks.json", clerk.Client(), time.Minute)
-		svc := &workspacessh.Service{DB: db, Issuer: clerk.URL, Members: api.NewMembers(db, backend, clerk.URL, time.Minute), Access: api.NewAccessTokenVerifier(clerk.URL, "cli", jwks, backend, time.Minute), URL: clerk.URL, Audience: "proxy", ServiceToken: uuid.NewString()}
+		svc := &workspaceauth.Service{DB: db, Issuer: clerk.URL, Members: api.NewMembers(db, backend, clerk.URL, time.Minute), Access: api.NewAccessTokenVerifier(clerk.URL, "cli", jwks, backend, time.Minute), URL: clerk.URL, Audience: "proxy", ServiceToken: uuid.NewString()}
 		scope, err := svc.Members.ForAccessToken(ctx, clerk.User.ID, "acme")
 		Expect(err).NotTo(HaveOccurred())
 		f := newRunFixture()
@@ -50,6 +59,7 @@ var _ = Describe("Hosted workspace SSH", func() {
 		Expect(err).NotTo(HaveOccurred())
 		svc.Key = priv
 		var sticky sandbox.StickyRequest
+		var policy workspaceauth.BudgetPolicy
 		proxy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("Authorization") != "Bearer "+svc.ServiceToken {
 				w.WriteHeader(http.StatusForbidden)
@@ -63,7 +73,11 @@ var _ = Describe("Hosted workspace SSH", func() {
 				w.WriteHeader(204)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(workspacessh.Snapshot{Epoch: "first", Version: 1, Buckets: []workspacessh.Limit{}, AsOf: time.Now().Unix()})
+			if json.NewDecoder(r.Body).Decode(&policy) != nil {
+				w.WriteHeader(400)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(workspaceauth.Snapshot{Epoch: "first", Version: policy.Version, Buckets: policy.Limits, AsOf: time.Now().Unix()})
 		}))
 		DeferCleanup(proxy.Close)
 		svc.Client = proxy.Client()
@@ -78,8 +92,8 @@ var _ = Describe("Hosted workspace SSH", func() {
 			svc.ServeHTTP(w, req)
 			return w
 		}
-		grant := func(k *uuid.UUID, p workspacessh.Policy) map[string]string {
-			body, err := json.Marshal(workspacessh.Issue{KeyID: k, RepoID: repo, UserID: *scope.UserID, ExpiresAt: time.Now().Add(time.Hour), Policy: p})
+		grant := func(k *uuid.UUID, p workspaceauth.Policy) map[string]string {
+			body, err := json.Marshal(workspaceauth.Issue{KeyID: k, RepoID: repo, UserID: *scope.UserID, ExpiresAt: time.Now().Add(time.Hour), Policy: p})
 			Expect(err).NotTo(HaveOccurred())
 			w := call(http.MethodPost, "/api/workspace/access", body)
 			Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
@@ -87,14 +101,14 @@ var _ = Describe("Hosted workspace SSH", func() {
 			Expect(json.Unmarshal(w.Body.Bytes(), &result)).To(Succeed())
 			return result
 		}
-		grant(&key, workspacessh.Policy{Commands: []string{"pwd"}})
-		token := grant(nil, workspacessh.Policy{Shell: true})
-		var claims workspacessh.Access
+		grant(&key, workspaceauth.Policy{Commands: []string{"pwd"}})
+		token := grant(nil, workspaceauth.Policy{Shell: true})
+		var claims workspaceauth.Access
 		_, err = jwt.ParseWithClaims(token["token"], &claims, func(*jwt.Token) (any, error) { return pub, nil }, jwt.WithAudience("proxy"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(claims.Budget.Epoch).To(Equal("first"))
 		Expect(claims.Scope).To(Equal("workspace:list workspace:shell"))
-		exchange := func(q workspacessh.Exchange) *httptest.ResponseRecorder {
+		exchange := func(q workspaceauth.Exchange) *httptest.ResponseRecorder {
 			body, err := json.Marshal(q)
 			Expect(err).NotTo(HaveOccurred())
 			req := httptest.NewRequest(http.MethodPost, "/api/proxy/token/exchange", bytes.NewReader(body))
@@ -103,24 +117,60 @@ var _ = Describe("Hosted workspace SSH", func() {
 			svc.Exchange(w, req)
 			return w
 		}
-		q := workspacessh.Exchange{Fingerprint: gossh.FingerprintSHA256(f.signer.PublicKey()), Repository: "acme/app", Workspace: "dev", Scope: "workspace:shell"}
+		q := workspaceauth.Exchange{Fingerprint: gossh.FingerprintSHA256(f.signer.PublicKey()), Repository: "acme/app", Workspace: "dev", Scope: "workspace:shell"}
 		Expect(exchange(q).Code).To(Equal(http.StatusForbidden))
 		q.Scope = "workspace:exec:restricted"
 		result := exchange(q)
 		Expect(result.Code).To(Equal(http.StatusOK), result.Body.String())
-		var reply workspacessh.Reply
+		var reply workspaceauth.Reply
 		Expect(json.Unmarshal(result.Body.Bytes(), &reply)).To(Succeed())
 		q.Fingerprint = ""
 		q.Token = reply.Token
 		Expect(exchange(q).Code).To(Equal(http.StatusForbidden))
 		q.Token = token["token"]
+		q.Scope = "workspace:worker"
+		Expect(exchange(q).Code).To(Equal(http.StatusForbidden))
+		attach := q
+		attach.Scope = "workspace:shell"
+		attach.Owner = scope.UserID.String()
+		attach.WorkspaceID = uuid.NewString()
+		attach.Actor = uuid.NewString()
+		attach.Ref = "main"
+		attached := exchange(attach)
+		Expect(attached.Code).To(Equal(http.StatusOK), attached.Body.String())
+		Expect(json.Unmarshal(attached.Body.Bytes(), &reply)).To(Succeed())
+		cache, err := proxygrant.VerifyWorkspaceGrant(reply.Volumes["cache"], proxygrant.WorkspaceVerifyOptions{Issuer: svc.URL, Audience: svc.Audience, Key: pub})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cache.Publish).To(BeEmpty())
 		q.Scope = "workspace:shell"
 		Expect(exchange(q).Code).To(Equal(http.StatusOK))
 		Expect(call(http.MethodDelete, "/api/workspace/access?id="+token["id"], nil).Code).To(Equal(http.StatusNoContent))
 		Expect(exchange(q).Code).To(Equal(http.StatusForbidden))
-		history := workspacessh.History{DB: db}
+		used := workspacePlan(1.25)
+		svc.Plans = &used
+		worker := grant(nil, workspaceauth.Policy{Worker: true, Ports: []int{8080}})
+		Expect(policy.RunSeconds).To(Equal(int64(75)))
+		version := policy.Version
+		used = 2
+		attach.Token = worker["token"]
+		attach.Scope = "workspace:worker"
+		attach.Worker = &workspaceauth.Worker{Runner: "gavel-runner", Run: uuid.NewString(), SHA: "0123456789abcdef0123456789abcdef01234567", Sticky: true}
+		Expect(exchange(attach).Code).To(Equal(http.StatusForbidden))
+		attach.Worker.Sticky = false
+		signed := exchange(attach)
+		Expect(signed.Code).To(Equal(http.StatusOK), signed.Body.String())
+		Expect(json.Unmarshal(signed.Body.Bytes(), &reply)).To(Succeed())
+		var workerClaims workspaceauth.Access
+		_, err = jwt.ParseWithClaims(reply.Token, &workerClaims, func(*jwt.Token) (any, error) { return pub, nil }, jwt.WithAudience("proxy"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(workerClaims.Worker).To(Equal(attach.Worker))
+		Expect(workerClaims.Ports).To(Equal([]int{8080}))
+		Expect(policy.Version).To(Equal(version))
+		Expect(policy.RunSeconds).To(Equal(int64(120)))
+		Expect(policy.Limits[0].Amount).To(Equal(int64(600)))
+		history := workspaceusage.History{DB: db}
 		checkpoint := func(seq int64) redis.XMessage {
-			raw, err := json.Marshal(workspacessh.Event{Organization: scope.OrgID.String(), Sequence: seq, Time: time.Unix(100, 0), Change: workspacessh.Change{Epoch: "first"}})
+			raw, err := json.Marshal(workspaceusage.Event{Organization: scope.OrgID.String(), Sequence: seq, Time: time.Unix(100, 0), Change: workspaceusage.Change{Epoch: "first"}})
 			Expect(err).NotTo(HaveOccurred())
 			return redis.XMessage{Values: map[string]any{"event": string(raw), "snapshot": "{}"}}
 		}
@@ -147,7 +197,7 @@ var _ = Describe("Hosted workspace SSH", func() {
 		Expect(seq).To(Equal(int64(4)))
 		closed := time.Now().UTC().Truncate(time.Hour).Add(-3 * time.Hour)
 		Expect(db.Exec("INSERT INTO usage_rollup_progress(name,at) VALUES ('compute_hours',?) ON CONFLICT(name) DO UPDATE SET at=excluded.at", closed).Error).To(Succeed())
-		late := workspacessh.Event{Organization: scope.OrgID.String(), Sequence: 5, Time: closed.Add(-time.Minute), Operation: "settle", Change: workspacessh.Change{Epoch: "first", Amounts: map[string]int64{"seconds": 60, "millicores": 500, "memory_bytes": 1 << 30}}, Storage: 123}
+		late := workspaceusage.Event{Organization: scope.OrgID.String(), Sequence: 5, Time: closed.Add(-time.Minute), Operation: "settle", Change: workspaceusage.Change{Epoch: "first", Amounts: map[string]int64{"seconds": 60, "millicores": 500, "memory_bytes": 1 << 30}}, Storage: 123}
 		body, err := json.Marshal(late)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(history.Store(ctx, scope.OrgID, []redis.XMessage{{Values: map[string]any{"event": string(body), "snapshot": "{}"}}})).To(Succeed())

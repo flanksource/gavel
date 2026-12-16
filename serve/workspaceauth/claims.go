@@ -1,4 +1,4 @@
-package workspacessh
+package workspaceauth
 
 import (
 	"crypto/ed25519"
@@ -14,7 +14,15 @@ const (
 	keyType    = "gavel-workspace-key+jwt"
 )
 
+type Worker struct {
+	Run    string `json:"run"`
+	Runner string `json:"runner"`
+	SHA    string `json:"sha"`
+	Sticky bool   `json:"sticky,omitempty"`
+}
 type Access struct {
+	Worker *Worker `json:"worker,omitempty"`
+	Ports  []int   `json:"ports,omitempty"`
 	jwt.RegisteredClaims
 	OrgID       uuid.UUID `json:"org"`
 	RepoID      uuid.UUID `json:"repoId"`
@@ -29,15 +37,16 @@ type Access struct {
 	Budget      Snapshot  `json:"remainingBudget"`
 }
 type Exchange struct {
-	Fingerprint string `json:"sshFingerprint,omitempty"`
-	Token       string `json:"token,omitempty"`
-	Repository  string `json:"repository"`
-	Workspace   string `json:"workspace,omitempty"`
-	WorkspaceID string `json:"workspaceId,omitempty"`
-	Owner       string `json:"owner,omitempty"`
-	Scope       string `json:"scope"`
-	Ref         string `json:"ref,omitempty"`
-	Actor       string `json:"actor,omitempty"`
+	Worker      *Worker `json:"worker,omitempty"`
+	Fingerprint string  `json:"sshFingerprint,omitempty"`
+	Token       string  `json:"token,omitempty"`
+	Repository  string  `json:"repository"`
+	Workspace   string  `json:"workspace,omitempty"`
+	WorkspaceID string  `json:"workspaceId,omitempty"`
+	Owner       string  `json:"owner,omitempty"`
+	Scope       string  `json:"scope"`
+	Ref         string  `json:"ref,omitempty"`
+	Actor       string  `json:"actor,omitempty"`
 }
 type Reply struct {
 	Token     string            `json:"access_token"`
@@ -68,7 +77,7 @@ func verify(raw, kind string, key ed25519.PublicKey, issuer, aud string) (Access
 	}
 	for _, scope := range strings.Fields(claims.Scope) {
 		switch scope {
-		case "workspace:list", "workspace:create", "workspace:shell", "workspace:exec:any", "workspace:exec:restricted", "workspace:remove":
+		case "workspace:worker", "workspace:sync:up", "workspace:sync:down", "workspace:connect", "workspace:sticky", "workspace:list", "workspace:create", "workspace:shell", "workspace:exec:any", "workspace:exec:restricted", "workspace:remove":
 		default:
 			return Access{}, errDenied
 		}

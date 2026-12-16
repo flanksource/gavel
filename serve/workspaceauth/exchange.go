@@ -1,8 +1,9 @@
-package workspacessh
+package workspaceauth
 
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -19,6 +20,15 @@ import (
 
 func (p Policy) scopes() []string {
 	out := []string{"workspace:list"}
+	if p.Worker {
+		out = append(out, "workspace:worker", "workspace:sync:up", "workspace:sync:down")
+		if p.Sticky {
+			out = append(out, "workspace:sticky")
+		}
+		if len(p.Ports) > 0 {
+			out = append(out, "workspace:connect")
+		}
+	}
 	if p.Create {
 		out = append(out, "workspace:create")
 	}
@@ -105,14 +115,29 @@ func (s *Service) exchange(ctx context.Context, q Exchange, lookup bool) (any, e
 			return nil, errDenied
 		}
 	}
-	if q.Scope != "workspace:list" && (!NamePattern.MatchString(q.Workspace) || g.Workspace != "" && g.Workspace != q.Workspace) {
+	if q.Scope != "workspace:list" && (!proxygrant.NamePattern.MatchString(q.Workspace) || g.Workspace != "" && g.Workspace != q.Workspace) {
 		return nil, errDenied
 	}
 	if q.Scope == "workspace:list" {
 		q.Workspace = g.Workspace
 	}
+	if q.Scope == "workspace:worker" {
+		if q.Worker == nil || !g.Policy.Worker || q.Worker.Sticky && !g.Policy.Sticky || !proxygrant.NamePattern.MatchString(q.Worker.Runner) {
+			return nil, errDenied
+		}
+		id, err := uuid.Parse(q.Worker.Run)
+		if err != nil || id == uuid.Nil || id.String() != q.Worker.Run {
+			return nil, errDenied
+		}
+		hash, err := hex.DecodeString(q.Worker.SHA)
+		if err != nil || len(hash) != 20 && len(hash) != 32 {
+			return nil, errDenied
+		}
+	} else if q.Worker != nil || slices.Contains([]string{"workspace:sync:up", "workspace:sync:down", "workspace:connect", "workspace:sticky"}, q.Scope) {
+		return nil, errDenied
+	}
 	if q.Actor != "" {
-		if q.WorkspaceID == "" || q.Ref == "" || !slices.Contains([]string{"workspace:shell", "workspace:exec:any", "workspace:exec:restricted"}, q.Scope) {
+		if q.WorkspaceID == "" || q.Ref == "" || !slices.Contains([]string{"workspace:worker", "workspace:shell", "workspace:exec:any", "workspace:exec:restricted"}, q.Scope) {
 			return nil, errDenied
 		}
 		if _, err := uuid.Parse(q.Actor); err != nil {
@@ -143,7 +168,7 @@ func (s *Service) sign(ctx context.Context, g grant, q Exchange, kind string) (R
 	if q.Scope != "" && until.After(now.Add(5*time.Minute)) {
 		until = now.Add(5 * time.Minute)
 	}
-	claims := Access{RegisteredClaims: jwt.RegisteredClaims{ID: uuid.NewString(), Issuer: s.URL, Audience: jwt.ClaimStrings{s.Audience}, Subject: g.UserID.String(), IssuedAt: jwt.NewNumericDate(now), NotBefore: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(until)}, OrgID: g.OrgID, RepoID: g.RepoID, Credential: g.ID, Repository: g.Repository, Fingerprint: q.Fingerprint, Workspace: q.Workspace, WorkspaceID: q.WorkspaceID, Scope: scope, Version: snap.Version, Budget: snap}
+	claims := Access{Worker: q.Worker, Ports: g.Policy.Ports, RegisteredClaims: jwt.RegisteredClaims{ID: uuid.NewString(), Issuer: s.URL, Audience: jwt.ClaimStrings{s.Audience}, Subject: g.UserID.String(), IssuedAt: jwt.NewNumericDate(now), NotBefore: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(until)}, OrgID: g.OrgID, RepoID: g.RepoID, Credential: g.ID, Repository: g.Repository, Fingerprint: q.Fingerprint, Workspace: q.Workspace, WorkspaceID: q.WorkspaceID, Scope: scope, Version: snap.Version, Budget: snap}
 	if slices.Contains(strings.Fields(scope), "workspace:exec:restricted") {
 		claims.Commands = g.Policy.Commands
 	}
@@ -155,7 +180,7 @@ func (s *Service) sign(ctx context.Context, g grant, q Exchange, kind string) (R
 		return Reply{}, err
 	}
 	out := Reply{Token: raw, TokenType: "Bearer", Expires: int64(until.Sub(now).Seconds()), Scope: scope}
-	if q.Scope == "workspace:create" {
+	if q.Scope == "workspace:create" || q.Scope == "workspace:worker" && q.WorkspaceID == "" && q.Actor == "" {
 		repo, err := sandbox.LoadRepo(ctx, s.DB, g.OrgID, g.RepoID)
 		if err != nil {
 			return Reply{}, err
