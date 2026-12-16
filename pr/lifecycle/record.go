@@ -10,6 +10,14 @@ import (
 	"github.com/google/uuid"
 )
 
+func (h Host) HostedRecord(snapshot Snapshot, action Action, runs []captaindb.PromptRun, session, user uuid.UUID, project string) *promptrun.Recording {
+	record := h.record(snapshot, action, runs)
+	record.Placement.Sessions[0].ID = session
+	record.Placement.Sessions[0].Project = project
+	record.Metadata["initiator"] = user.String()
+	return record
+}
+
 func (h Host) record(snapshot Snapshot, action Action, runs []captaindb.PromptRun) *promptrun.Recording {
 	session := SessionID(snapshot.PR.URL)
 	return &promptrun.Recording{
