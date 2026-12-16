@@ -62,8 +62,7 @@ func TestModelKeyRoutes(t *testing.T) {
 	status, body := call(member, "org:member", http.MethodGet, "/api/model-keys", "")
 	require.Equal(t, http.StatusOK, status, body)
 	assert.JSONEq(t, `{"kinds":[
-		{"name":"anthropic-api-key","provider":"anthropic","label":"Anthropic API key","keyPrefix":"sk-ant-api","host":"api.anthropic.com","header":"x-api-key","env":"ANTHROPIC_API_KEY"},
-		{"name":"anthropic-service-account-key","provider":"anthropic","label":"Anthropic service account key","keyPrefix":"sk-ant-svc","host":"api.anthropic.com","header":"x-api-key","env":"ANTHROPIC_API_KEY"},
+		{"name":"anthropic-api-key","provider":"anthropic","label":"Anthropic API key","keyPrefix":"sk-ant-","host":"api.anthropic.com","header":"x-api-key","env":"ANTHROPIC_API_KEY"},
 		{"name":"openrouter-api-key","provider":"openrouter","label":"OpenRouter API key","keyPrefix":"sk-or-v1-","host":"openrouter.ai","header":"Authorization","prefix":"Bearer ","env":"ANTHROPIC_AUTH_TOKEN"}],
 		"keys":[],"canEdit":false}`, body)
 	status, body = call(admin, "org:admin", http.MethodGet, "/api/model-keys", "")
@@ -197,7 +196,7 @@ func TestModelKeyCheckRoute(t *testing.T) {
 		want       string
 	}{
 		"member":       {"org:member", `{"kind":"anthropic-api-key","key":"` + modelKeysTestAPIKey + `"}`, http.StatusForbidden, "only an organization admin can change its model keys"},
-		"invalid key":  {"org:admin", `{"kind":"anthropic-api-key","key":"sk-ant-oat01-x"}`, http.StatusBadRequest, `an Anthropic API key starts with \"sk-ant-api\"`},
+		"invalid key":  {"org:admin", `{"kind":"anthropic-api-key","key":"sk-ant-oat01-x"}`, http.StatusBadRequest, `a Claude subscription token isn't an Anthropic API key`},
 		"subscription": {"org:admin", `{"kind":"claude-code-oauth-token","key":"sk-ant-oat01-x"}`, http.StatusBadRequest, `unknown kind \"claude-code-oauth-token\"`},
 		"unavailable":  {"org:admin", `{"kind":"anthropic-api-key","key":"sk-ant-api03-unavailable"}`, http.StatusBadGateway, "couldn't check the key: Anthropic answered HTTP 503"},
 	} {
