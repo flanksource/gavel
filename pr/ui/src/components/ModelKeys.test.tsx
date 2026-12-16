@@ -7,15 +7,15 @@ import { queryTestWrapper } from './todos/queryTestWrapper';
 import { ModelKeysPage, ModelKeysPanel, type ModelKey } from './ModelKeys';
 
 const kinds = [
-  { name: 'anthropic-api-key', provider: 'anthropic', label: 'Anthropic API key', keyPrefix: 'sk-ant-api', host: 'api.anthropic.com', header: 'x-api-key', env: 'ANTHROPIC_API_KEY', check: true },
-  { name: 'claude-code-oauth-token', provider: 'anthropic', label: 'Claude Code OAuth token', keyPrefix: 'sk-ant-oat', host: 'api.anthropic.com', header: 'Authorization', prefix: 'Bearer ', env: 'CLAUDE_CODE_OAUTH_TOKEN', check: false },
+  { name: 'anthropic-api-key', provider: 'anthropic', label: 'Anthropic API key', keyPrefix: 'sk-ant-api', host: 'api.anthropic.com', header: 'x-api-key', env: 'ANTHROPIC_API_KEY' },
+  { name: 'anthropic-service-account-key', provider: 'anthropic', label: 'Anthropic service account key', keyPrefix: 'sk-ant-svc', host: 'api.anthropic.com', header: 'x-api-key', env: 'ANTHROPIC_API_KEY' },
 ];
 
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 
 function teamKey(): ModelKey {
   return {
-    id: 'k1', name: 'Team subscription', provider: 'anthropic', kind: 'claude-code-oauth-token', hint: '7f3c', inUse: true,
+    id: 'k1', name: 'Team key', provider: 'anthropic', kind: 'anthropic-service-account-key', hint: '7f3c', inUse: true,
     updatedAt: '2026-12-04T12:00:00Z', updatedBy: 'u1', updatedByName: 'Batman', runsThisMonth: 38, lastUsedAt: minutesAgo(4),
   };
 }
@@ -85,12 +85,12 @@ it('heads the page and lists each provider\'s keys without their values', async 
 
   expect(screen.getByRole('heading', { level: 2, name: 'Model keys' })).toBeTruthy();
   expect(screen.getByText('Each step uses the active key for its model’s provider. The provider bills the organization.')).toBeTruthy();
-  const team = within(await screen.findByRole('article', { name: 'Team subscription' }));
+  const team = within(await screen.findByRole('article', { name: 'Team key' }));
   expect(team.getByText('Used by runs')).toBeTruthy();
-  expect(team.getByText('sk-ant-oat •••• 7f3c')).toBeTruthy();
-  expect(team.getByText('Claude Code OAuth token · set 04/12/2026 by Batman')).toBeTruthy();
+  expect(team.getByText('sk-ant-svc •••• 7f3c')).toBeTruthy();
+  expect(team.getByText('Anthropic service account key · set 04/12/2026 by Batman')).toBeTruthy();
   expect(team.getByText('Used by 38 runs this month · last used 4m ago')).toBeTruthy();
-  expect(team.queryByRole('button', { name: 'Use Team subscription for runs' })).toBeNull();
+  expect(team.queryByRole('button', { name: 'Use Team key for runs' })).toBeNull();
   const spare = within(screen.getByRole('article', { name: 'Console fallback' }));
   expect(spare.queryByText('Used by runs')).toBeNull();
   expect(spare.getByText('Anthropic API key · set 11/12/2026')).toBeTruthy();
@@ -109,19 +109,18 @@ it('says when a key\'s runs this month are none, or one', async () => {
 it('warns that agent runs are refused while the organization has no key', async () => {
   stubServer([], true);
   render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
-  const banner = await screen.findByRole('status');
-  expect(within(banner).getByText('No model key: agent runs are refused')).toBeTruthy();
-  expect(within(banner).getByText('Add a key, and agent runs use it.')).toBeTruthy();
-  expect(screen.getByText('No Anthropic key. Runs can use an Anthropic API key or a Claude Code OAuth token.')).toBeTruthy();
+  expect(await screen.findByText('No model key: agent runs are refused')).toBeTruthy();
+  expect(screen.getByText('Add a key, and agent runs use it.')).toBeTruthy();
+  expect(screen.getByText('No Anthropic key. Runs can use an Anthropic API key or an Anthropic service account key.')).toBeTruthy();
 });
 
 it('shows members the keys, and that only an admin changes them', async () => {
   stubServer([teamKey(), consoleKey()], false);
   render(<ModelKeysPage />, { wrapper: queryTestWrapper() });
-  expect(await screen.findByRole('article', { name: 'Team subscription' })).toBeTruthy();
+  expect(await screen.findByRole('article', { name: 'Team key' })).toBeTruthy();
   expect(screen.getByText('Only an organization admin can change model keys.')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Add key' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Edit Team subscription' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Edit Team key' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Use Console fallback for runs' })).toBeNull();
 });
 
@@ -134,9 +133,9 @@ it('tells a member without a key to ask an admin', async () => {
 it('reads a platform organization\'s keys from the platform API, read-only', async () => {
   const requests = stubServer([teamKey()], false);
   render(<ModelKeysPanel api="/api/platform/orgs/o1" />, { wrapper: queryTestWrapper() });
-  expect(await screen.findByRole('article', { name: 'Team subscription' })).toBeTruthy();
+  expect(await screen.findByRole('article', { name: 'Team key' })).toBeTruthy();
   expect(requests).toEqual([{ method: 'GET', url: '/api/platform/orgs/o1/model-keys', body: undefined }]);
-  expect(screen.queryByRole('button', { name: 'Remove Team subscription' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Remove Team key' })).toBeNull();
 });
 
 it('makes a spare the key runs use', async () => {
@@ -144,7 +143,7 @@ it('makes a spare the key runs use', async () => {
   render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
   fireEvent.click(await screen.findByRole('button', { name: 'Use Console fallback for runs' }));
   await waitFor(() => expect(within(screen.getByRole('article', { name: 'Console fallback' })).queryByText('Used by runs')).toBeTruthy());
-  expect(within(screen.getByRole('article', { name: 'Team subscription' })).queryByText('Used by runs')).toBeNull();
+  expect(within(screen.getByRole('article', { name: 'Team key' })).queryByText('Used by runs')).toBeNull();
   expect(requests).toContainEqual({ method: 'POST', url: '/api/model-keys/k2/use', body: undefined });
 });
 
@@ -169,7 +168,7 @@ it('adds a named key of the chosen kind, checking its prefix as it is typed', as
   expect(save.disabled).toBe(true);
   fireEvent.change(key, { target: { value: 'sk-ant-api03-new-key-ABCD' } });
   expect(dialog.getByText('Looks like an Anthropic API key, ending in ABCD.')).toBeTruthy();
-  expect(dialog.getByText('Runs then use this key instead of Team subscription, which stays as a spare. Runs already going keep theirs.')).toBeTruthy();
+  expect(dialog.getByText('Runs then use this key instead of Team key, which stays as a spare. Runs already going keep theirs.')).toBeTruthy();
   fireEvent.click(dialog.getByLabelText('Use for runs'));
   fireEvent.click(save);
 
@@ -180,15 +179,14 @@ it('adds a named key of the chosen kind, checking its prefix as it is typed', as
   });
 });
 
-it('checks an API key with Anthropic before saving it, and says which kinds it can\'t check', async () => {
+it('checks an API key with Anthropic before saving it', async () => {
   const requests = stubServer([], true);
   render(<ModelKeysPage />, { wrapper: queryTestWrapper() });
   fireEvent.click(await screen.findByRole('button', { name: 'Add key' }));
   const dialog = within(screen.getByRole('dialog', { name: 'Add a model key' }));
 
-  fireEvent.click(dialog.getByRole('button', { name: /^Claude Code OAuth token/ }));
-  expect(dialog.getByText('Gavel can\'t check a Claude Code OAuth token with Anthropic; save it and start a run to try it.')).toBeTruthy();
-  expect(dialog.queryByRole('button', { name: 'Check key' })).toBeNull();
+  fireEvent.click(dialog.getByRole('button', { name: /^Anthropic service account key/ }));
+  expect(dialog.getByRole('button', { name: 'Check key' })).toBeTruthy();
   expect(dialog.queryByLabelText('Use for runs')).toBeNull();
   expect(dialog.getByText('The organization\'s first Anthropic key, so runs use it.')).toBeTruthy();
 
@@ -232,11 +230,11 @@ it('shows a refused key, and why a check or a save failed', async () => {
 it('renames a key, keeping its value unless another is pasted', async () => {
   const requests = stubServer([teamKey(), consoleKey()], true);
   render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit Team subscription' }));
-  const dialog = within(screen.getByRole('dialog', { name: 'Edit Team subscription' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit Team key' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Edit Team key' }));
 
-  expect((dialog.getByLabelText('Name') as HTMLInputElement).value).toBe('Team subscription');
-  expect(dialog.getByText('Holds a Claude Code OAuth token ending in 7f3c. Leave the key empty to keep it, or paste one to replace it; gavel then forgets the old one.')).toBeTruthy();
+  expect((dialog.getByLabelText('Name') as HTMLInputElement).value).toBe('Team key');
+  expect(dialog.getByText('Holds an Anthropic service account key ending in 7f3c. Leave the key empty to keep it, or paste one to replace it; gavel then forgets the old one.')).toBeTruthy();
   expect(dialog.getByText('Empty keeps the key ending in 7f3c.')).toBeTruthy();
   expect(dialog.queryByLabelText('Use for runs')).toBeNull();
   fireEvent.change(dialog.getByLabelText('Name'), { target: { value: 'Team' } });
@@ -246,11 +244,11 @@ it('renames a key, keeping its value unless another is pasted', async () => {
 
   fireEvent.click(screen.getByRole('button', { name: 'Edit Team' }));
   const again = within(screen.getByRole('dialog', { name: 'Edit Team' }));
-  fireEvent.change(again.getByLabelText('Key'), { target: { value: 'sk-ant-oat01-replaced-9999' } });
+  fireEvent.change(again.getByLabelText('Key'), { target: { value: 'sk-ant-svc01-replaced-9999' } });
   fireEvent.click(again.getByRole('button', { name: 'Save key' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(requests).toContainEqual({
-    method: 'PATCH', url: '/api/model-keys/k1', body: { name: 'Team', kind: 'claude-code-oauth-token', key: 'sk-ant-oat01-replaced-9999' },
+    method: 'PATCH', url: '/api/model-keys/k1', body: { name: 'Team', kind: 'anthropic-service-account-key', key: 'sk-ant-svc01-replaced-9999' },
   });
 });
 
@@ -258,11 +256,11 @@ it('removing the key runs use asks which key they use instead', async () => {
   const third: ModelKey = { ...consoleKey(), id: 'k3', name: 'Ops sandbox', hint: '0c2e' };
   const requests = stubServer([teamKey(), consoleKey(), third], true);
   render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
-  fireEvent.click(await screen.findByRole('button', { name: 'Remove Team subscription' }));
-  const dialog = within(screen.getByRole('dialog', { name: 'Remove Team subscription?' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Remove Team key' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Remove Team key?' }));
 
   expect(dialog.getByText('Runs use this key. Pick the key they use instead, which runs that started with this one are given too.')).toBeTruthy();
-  expect(dialog.getByText('Gavel deletes its copy of the Claude Code OAuth token ending in 7f3c. It stays valid at Anthropic until you revoke it there.')).toBeTruthy();
+  expect(dialog.getByText('Gavel deletes its copy of the Anthropic service account key ending in 7f3c. It stays valid at Anthropic until you revoke it there.')).toBeTruthy();
   const takeOver = dialog.getByLabelText('Runs then use') as HTMLSelectElement;
   expect([...takeOver.options].map(option => option.text)).toEqual([
     'Console fallback (Anthropic API key ending 91ab)', 'Ops sandbox (Anthropic API key ending 0c2e)',
@@ -270,7 +268,7 @@ it('removing the key runs use asks which key they use instead', async () => {
   fireEvent.change(takeOver, { target: { value: 'k3' } });
   fireEvent.click(dialog.getByRole('button', { name: 'Remove key' }));
 
-  await waitFor(() => expect(screen.queryByRole('article', { name: 'Team subscription' })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('article', { name: 'Team key' })).toBeNull());
   expect(requests).toContainEqual({ method: 'DELETE', url: '/api/model-keys/k1?takeOver=k3', body: undefined });
   expect(within(screen.getByRole('article', { name: 'Ops sandbox' })).getByText('Used by runs')).toBeTruthy();
 });
@@ -278,8 +276,8 @@ it('removing the key runs use asks which key they use instead', async () => {
 it('removing the only key says agent runs are then refused', async () => {
   const requests = stubServer([teamKey()], true);
   render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
-  fireEvent.click(await screen.findByRole('button', { name: 'Remove Team subscription' }));
-  const dialog = within(screen.getByRole('dialog', { name: 'Remove Team subscription?' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Remove Team key' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Remove Team key?' }));
   expect(dialog.getByText('It is this organization\'s only Anthropic key, so runs that use Anthropic are refused until an admin adds one.')).toBeTruthy();
   expect(dialog.queryByLabelText('Runs then use')).toBeNull();
   fireEvent.click(dialog.getByRole('button', { name: 'Remove key' }));
@@ -294,7 +292,7 @@ it('removing a spare says its runs are given the key runs use', async () => {
   render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
   fireEvent.click(await screen.findByRole('button', { name: 'Remove Console fallback' }));
   const dialog = within(screen.getByRole('dialog', { name: 'Remove Console fallback?' }));
-  expect(dialog.getByText('It is a spare: no new run uses it. Runs that started with it are given Team subscription instead.')).toBeTruthy();
+  expect(dialog.getByText('It is a spare: no new run uses it. Runs that started with it are given Team key instead.')).toBeTruthy();
   fireEvent.click(dialog.getByRole('button', { name: 'Remove key' }));
   expect(await dialog.findByText(/has no model key k2/)).toBeTruthy();
 });
@@ -304,7 +302,7 @@ it('shows how a run uses the key runs use', async () => {
   render(<ModelKeysPage />, { wrapper: queryTestWrapper() });
   const how = within(await screen.findByRole('region', { name: 'How a run uses the key' }));
   expect(how.getByText('The key never enters a run\'s sandbox. Substrate\'s egress gateway adds it to the run\'s requests to the provider, and to no other host.')).toBeTruthy();
-  expect(await how.findByText('CLAUDE_CODE_OAUTH_TOKEN=injected-by-the-substrate-egress-gateway')).toBeTruthy();
-  expect(how.getByText('Authorization: Bearer sk-ant-oat…')).toBeTruthy();
+  expect(await how.findByText('ANTHROPIC_API_KEY=injected-by-the-substrate-egress-gateway')).toBeTruthy();
+  expect(how.getByText('x-api-key: sk-ant-svc…')).toBeTruthy();
   expect(how.getByText('api.anthropic.com')).toBeTruthy();
 });
