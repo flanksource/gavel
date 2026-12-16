@@ -1,0 +1,95 @@
+package serve
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"time"
+
+	"github.com/flanksource/commons-db/dbtest"
+	"github.com/flanksource/gavel/api"
+	"github.com/flanksource/gavel/api/clerktest"
+	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/serve/workspacessh"
+	"github.com/google/uuid"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	gossh "golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
+)
+
+var _ = Describe("Hosted workspace SSH", func() {
+	It("uses independent key and token grants for one user and never accepts a workspace password for Git", func() {
+		ctx := context.Background()
+		GinkgoT().Setenv(database.EnvDSN, dbtest.ForGinkgo(dbtest.Options{Name: "workspace_access"}).DSN())
+		opened, err := database.Open(ctx, database.WithMigrations())
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(opened.Close)
+		db := opened.Gorm()
+		clerk := clerktest.New(GinkgoT(), "cli", clerktest.User{ID: "user_shell", Name: "Example", Email: "user@example.com"})
+		clerk.Memberships = []clerktest.Membership{{OrgID: "org_shell", OrgSlug: "acme", OrgName: "Acme", Role: "org:admin"}}
+		backend := api.ClerkOrganizations{SecretKey: clerktest.SecretKey, HTTPClient: clerk.BackendClient()}
+		jwks := api.NewJWKSCache(clerk.URL+"/.well-known/jwks.json", clerk.Client(), time.Minute)
+		svc := &workspacessh.Service{DB: db, Issuer: clerk.URL, Members: api.NewMembers(db, backend, clerk.URL, time.Minute), Access: api.NewAccessTokenVerifier(clerk.URL, "cli", jwks, backend, time.Minute), Timeout: time.Minute}
+		scope, err := svc.Members.ForAccessToken(ctx, clerk.User.ID, "acme")
+		Expect(err).NotTo(HaveOccurred())
+		f := newRunFixture()
+		repo, key, ws := uuid.New(), uuid.New(), uuid.New()
+		Expect(db.Exec("INSERT INTO repos(id,org_id,source,name,default_branch) VALUES (?,?,'push','app','main')", repo, scope.OrgID).Error).To(Succeed())
+		Expect(db.Exec("INSERT INTO user_ssh_keys(id,user_id,fingerprint,public_key) VALUES (?,?,?,?)", key, scope.UserID, gossh.FingerprintSHA256(f.signer.PublicKey()), string(gossh.MarshalAuthorizedKey(f.signer.PublicKey()))).Error).To(Succeed())
+		Expect(db.Exec("INSERT INTO ssh_workspaces(id,org_id,repo_id,user_id,name,ref,sha,state) VALUES (?,?,?,?,'dev','main','abc','ready')", ws, scope.OrgID, repo, scope.UserID).Error).To(Succeed())
+		f.serve(Options{RepoDir: GinkgoT().TempDir(), Authorizer: &recordingAuthorizer{user: *scope.UserID, key: f.signer.PublicKey()}, Workspace: svc, Version: "1.0.0"})
+		hostKeys, err := knownhosts.New(f.knownHosts)
+		Expect(err).NotTo(HaveOccurred())
+		dial := func(user string, auth gossh.AuthMethod) (*gossh.Client, error) {
+			return gossh.Dial("tcp", f.addr, &gossh.ClientConfig{User: user, Auth: []gossh.AuthMethod{auth}, HostKeyCallback: hostKeys, Timeout: 5 * time.Second})
+		}
+		call := func(method, path string, body []byte) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(method, path, bytes.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+clerk.AccessToken(time.Now().Add(time.Hour)))
+			w := httptest.NewRecorder()
+			svc.ServeHTTP(w, req)
+			return w
+		}
+		grant := func(k *uuid.UUID, p workspacessh.Policy) map[string]string {
+			body, err := json.Marshal(workspacessh.Issue{KeyID: k, RepoID: repo, UserID: *scope.UserID, ExpiresAt: time.Now().Add(time.Hour), Policy: p})
+			Expect(err).NotTo(HaveOccurred())
+			w := call(http.MethodPost, "/api/workspace/access", body)
+			Expect(w.Code).To(Equal(http.StatusOK), w.Body.String())
+			var result map[string]string
+			Expect(json.Unmarshal(w.Body.Bytes(), &result)).To(Succeed())
+			return result
+		}
+		grant(&key, workspacessh.Policy{Commands: []string{"pwd"}})
+		token := grant(nil, workspacessh.Policy{Shell: true})
+		password := gossh.Password(token["token"])
+		Expect(dial("git", password)).Error().To(HaveOccurred())
+		for _, auth := range []gossh.AuthMethod{gossh.PublicKeys(f.signer), password} {
+			client, err := dial("ws", auth)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(client.Close)
+			info, err := remote.ClientHandshake(client)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(info.WorkspaceSSH).To(BeTrue())
+			session, err := client.NewSession()
+			Expect(err).NotTo(HaveOccurred())
+			out, err := session.Output("workspace-v1 " + base64.RawURLEncoding.EncodeToString([]byte(`{"Op":"list"}`)))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(out)).To(ContainSubstring("ws-" + ws.String()))
+		}
+		client, err := dial("ws-"+ws.String(), gossh.PublicKeys(f.signer))
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(client.Close)
+		session, err := client.NewSession()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(session.RequestPty("xterm", 24, 80, gossh.TerminalModes{})).To(Succeed())
+		Expect(session.Shell()).To(Succeed())
+		Expect(session.Wait()).To(HaveOccurred())
+		Expect(call(http.MethodDelete, "/api/workspace/access?id="+token["id"], nil).Code).To(Equal(204))
+		Expect(dial("ws", password)).Error().To(HaveOccurred())
+	})
+})

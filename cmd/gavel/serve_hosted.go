@@ -43,6 +43,7 @@ import (
 	"github.com/flanksource/gavel/pr/ui"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/serve"
+	"github.com/flanksource/gavel/serve/workspacessh"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/verify"
 	"github.com/google/uuid"
@@ -117,7 +118,7 @@ func runHostedDashboard(opts DashboardOptions) error {
 	logger.Infof("Hosted dashboard at %s (listening on %s)", opts.PublicURL, listener.Addr())
 
 	if opts.SSHAddr != "" {
-		push, err := hostedPushServer(opts, db, stack.members, stack.dispatcher)
+		push, err := hostedPushServer(opts, db, stack)
 		if err != nil {
 			return err
 		}
@@ -139,8 +140,9 @@ func runHostedDashboard(opts DashboardOptions) error {
 // hostedStack is what --auth clerk serves over HTTP, and the membership resolver the
 // push server shares with it.
 type hostedStack struct {
-	handler http.Handler
-	members *api.Members
+	workspace *workspacessh.Service
+	handler   http.Handler
+	members   *api.Members
 	// dispatcher runs push checks; nil without --sandbox.
 	dispatcher *sandbox.Dispatcher
 	// stop releases every organization's Server.
@@ -383,6 +385,32 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		Cache:         cache,
 	}
 	root := http.NewServeMux()
+	var ws *workspacessh.Service
+	if opts.WorkspaceSSH {
+		if dispatcher == nil || dispatcher.Admission == nil {
+			stop()
+			return hostedStack{}, errors.New("workspace SSH requires substrate admission")
+		}
+		templates, err := orgTemplates(opts, db)
+		if err != nil {
+			stop()
+			return hostedStack{}, err
+		}
+		templates.ExternalVolumes = sandbox.WorkspaceVolumes
+		closeHosted := stop
+		stop = func() {
+			if err := templates.Client.Close(); err != nil {
+				logger.Errorf("close workspace client: %v", err)
+			}
+			closeHosted()
+		}
+		if err := serveWorkspaceVolumes(ctx, opts, db, sources, runTokenKey(secret), root); err != nil {
+			stop()
+			return hostedStack{}, err
+		}
+		ws = &workspacessh.Service{DB: db, Members: auth.Members, Access: auth.Access, Issuer: issuer, Sources: sources, Templates: templates, Admission: dispatcher.Admission, Timeout: dispatcher.RunTimeout()}
+		root.Handle("/api/workspace/access", ws)
+	}
 	root.Handle("/api/ci/", ciResults.Handler())
 	root.Handle("/api/runs/", runs.Handler())
 	// Substrate's credential provider fetches organizations' model keys, and GitHub tokens, for
@@ -403,7 +431,7 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		root.Handle(billingWebhookPath, billingWebhook)
 	}
 	root.Handle("/", auth.Middleware(mux, shell.Handler()))
-	return hostedStack{handler: root, members: auth.Members, stop: stop, dispatcher: dispatcher}, nil
+	return hostedStack{workspace: ws, handler: root, members: auth.Members, stop: stop, dispatcher: dispatcher}, nil
 }
 
 // hostedSources is where sandbox jobs and hosted todo workspaces read repositories from: the
@@ -563,7 +591,7 @@ func searchGitHubPRs(srv *ui.Server, groups []github.RepoGroup, cache *ghcache.S
 
 // hostedPushServer is the git push server for --auth clerk: registered SSH keys only,
 // pushes to <org>/<repo> for the org's members, and no hook ever runs on the host.
-func hostedPushServer(opts DashboardOptions, db *gorm.DB, members *api.Members, dispatcher *sandbox.Dispatcher) (*serve.Server, error) {
+func hostedPushServer(opts DashboardOptions, db *gorm.DB, stack hostedStack) (*serve.Server, error) {
 	hostKey := opts.SSHHostKey
 	if hostKey == "" {
 		hostKey = filepath.Join(opts.DataDir, "ssh_host_key")
@@ -571,8 +599,8 @@ func hostedPushServer(opts DashboardOptions, db *gorm.DB, members *api.Members, 
 	return serve.NewServer(serve.Options{
 		HostKeyPath: hostKey,
 		RepoDir:     filepath.Join(opts.DataDir, "repos"),
-		Authorizer:  serve.DBAuthorizer{DB: db, Members: members, Issuer: strings.TrimRight(opts.ClerkIssuer, "/"), DataDir: opts.DataDir},
-		OnPushed:    pushChecks(dispatcher),
+		Authorizer:  serve.DBAuthorizer{DB: db, Members: stack.members, Issuer: strings.TrimRight(opts.ClerkIssuer, "/"), DataDir: opts.DataDir},
+		OnPushed:    pushChecks(stack.dispatcher), Workspace: stack.workspace, Version: version,
 	})
 }
 

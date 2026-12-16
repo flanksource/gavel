@@ -170,11 +170,10 @@ func TestDispatcherRunsAJobToItsOutcome(t *testing.T) {
 	assert.Nil(t, job.Source, "an executor that brings no source in leaves the job to download it")
 	assert.Empty(t, job.Template, "without org templates the executor's own template is used")
 	assert.Equal(t, map[string]string{"GAVEL_SERVER": "https://gavel.example", "GAVEL_RUN_ID": run.ID.String(), "GAVEL_DB": "off", "CI": "1"}, job.Env)
-	tokenRun, tokenOrg, err := VerifyRunToken(dispatcher.TokenKey, job.SecretEnv["GAVEL_RUN_TOKEN"], time.Now().Add(44*time.Minute))
+	token, err := VerifyRunToken(VerifyRunTokenOptions{Key: dispatcher.TokenKey, Token: job.SecretEnv["GAVEL_RUN_TOKEN"], Now: time.Now().Add(44 * time.Minute)})
 	require.NoError(t, err, "the token outlives the timeout by 15 minutes")
-	assert.Equal(t, run.ID, tokenRun)
-	assert.Equal(t, org, tokenOrg)
-	_, _, err = VerifyRunToken(dispatcher.TokenKey, job.SecretEnv["GAVEL_RUN_TOKEN"], time.Now().Add(46*time.Minute))
+	assert.Equal(t, RunToken{Run: run.ID, Org: org, Scope: RunScope}, token, "a job's token is a full run token")
+	_, err = VerifyRunToken(VerifyRunTokenOptions{Key: dispatcher.TokenKey, Token: job.SecretEnv["GAVEL_RUN_TOKEN"], Now: time.Now().Add(46 * time.Minute)})
 	assert.Error(t, err, "and no longer")
 }
 
@@ -478,9 +477,9 @@ func TestDispatcherRecordsARunThatExecutesElsewhere(t *testing.T) {
 	run, err := dispatcher.RecordRun(t.Context(), id, tenant.Scope{OrgID: org}, RunSpec{Kind: "agent", TodoID: &todo, Step: "run"})
 	require.NoError(t, err)
 	assert.Empty(t, executor.submitted, "the run executes elsewhere than a job of the dispatcher's")
-	tokenRun, tokenOrg, err := VerifyRunToken(dispatcher.TokenKey, run.Token, time.Now())
+	token, err := VerifyRunToken(VerifyRunTokenOptions{Key: dispatcher.TokenKey, Token: run.Token, Now: time.Now()})
 	require.NoError(t, err)
-	assert.Equal(t, []uuid.UUID{id, org}, []uuid.UUID{tokenRun, tokenOrg}, "the token is the run's")
+	assert.Equal(t, RunToken{Run: id, Org: org, Scope: RunScope}, token, "the token is the run's")
 	assert.Equal(t, []substrate.Credential{{
 		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY",
 		URI: "ate-secret://gavel/beta/" + id.String() + "/anthropic",
@@ -559,7 +558,7 @@ func TestDispatcherQueuesARunUntilItsOrganizationHasRoom(t *testing.T) {
 	assert.Equal(t, "succeeded", status)
 	assert.Empty(t, message)
 	assert.Contains(t, streamed.String(), "started after waiting for room\n")
-	_, _, err = VerifyRunToken(dispatcher.TokenKey, executor.submitted[0].SecretEnv["GAVEL_RUN_TOKEN"], time.Now().Add(44*time.Minute))
+	_, err = VerifyRunToken(VerifyRunTokenOptions{Key: dispatcher.TokenKey, Token: executor.submitted[0].SecretEnv["GAVEL_RUN_TOKEN"], Now: time.Now().Add(44 * time.Minute)})
 	require.NoError(t, err, "the run's token is signed when it leaves the line, so waiting uses none of its lifetime")
 }
 

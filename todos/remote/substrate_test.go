@@ -538,10 +538,10 @@ func TestSubstrateRunnerRecordsWhatHappensToTheRunsEnvironment(t *testing.T) {
 func runAPIFor(t *testing.T, key []byte) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/runs/{id}/pr/status", func(w http.ResponseWriter, r *http.Request) {
-		run, _, err := sandbox.VerifyRunToken(key, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), time.Now())
+		token, err := sandbox.VerifyRunToken(sandbox.VerifyRunTokenOptions{Key: key, Token: strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), Now: time.Now()})
 		require.NoError(t, err)
-		assert.Equal(t, r.PathValue("id"), run.String())
-		_, _ = w.Write([]byte(`{"run":"` + run.String() + `"}`))
+		assert.Equal(t, r.PathValue("id"), token.Run.String())
+		_, _ = w.Write([]byte(`{"run":"` + token.Run.String() + `"}`))
 	})
 	return mux
 }

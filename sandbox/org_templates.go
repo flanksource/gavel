@@ -40,7 +40,8 @@ type OrgTemplates struct {
 	Image string
 	// Gavel is this gavel's name, which starts its organizations' template names, so gavels
 	// sharing a substrate cluster each sweep only their own.
-	Gavel string
+	Gavel           string
+	ExternalVolumes []substrate.ExternalVolume
 
 	// mu keeps Sweep from deleting a template Resolve is handing a run.
 	mu sync.Mutex
@@ -75,7 +76,7 @@ func (o *OrgTemplates) Resolve(ctx context.Context, org uuid.UUID) (OrgTemplate,
 	if err != nil {
 		return OrgTemplate{}, err
 	}
-	if _, err := o.Client.CopyTemplate(ctx, o.Base, template.Name, substrate.CopyOptions{Size: template.Size, Image: o.Image}); err != nil && !errors.Is(err, substrate.ErrTemplateExists) {
+	if _, err := o.Client.CopyTemplate(ctx, o.Base, template.Name, substrate.CopyOptions{Size: template.Size, Image: o.Image, ExternalVolumes: o.ExternalVolumes}); err != nil && !errors.Is(err, substrate.ErrTemplateExists) {
 		return OrgTemplate{}, fmt.Errorf("give organization %s its substrate template: %w", org, err)
 	}
 	return template, nil
@@ -133,7 +134,11 @@ func (o *OrgTemplates) wanted(ctx context.Context, org uuid.UUID, base substrate
 		defaults := o.defaultSize(base)
 		size = &defaults
 	}
-	sum := sha256.Sum256([]byte(base.UID + "/" + strconv.FormatInt(size.CPUMillicores, 10) + "/" + strconv.FormatInt(size.MemoryBytes, 10) + "/" + o.Image))
+	key := base.UID + "/" + strconv.FormatInt(size.CPUMillicores, 10) + "/" + strconv.FormatInt(size.MemoryBytes, 10) + "/" + o.Image
+	for _, volume := range o.ExternalVolumes {
+		key += "/" + volume.Name + "=" + volume.StorageClass + "@" + volume.MountPath + ":" + strconv.FormatInt(volume.CapacityBytes, 10)
+	}
+	sum := sha256.Sum256([]byte(key))
 	return OrgTemplate{Name: o.prefix() + hex.EncodeToString(org[:]) + "-" + hex.EncodeToString(sum[:4]), Size: *size}, nil
 }
 

@@ -352,13 +352,20 @@ func (d *Dispatcher) waitForRoom(ctx context.Context, run uuid.UUID, ticket *Tic
 // back its ticket's room when it ends.
 func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, spec RunSpec, recorded recordedRun, ticket *Ticket, output io.Writer) error {
 	limits := d.Limits.withDefaults()
+	token, err := d.runToken(run.ID, scope.OrgID)
+	if err != nil {
+		ticket.Release()
+		recorded.sandbox.Release()
+		_ = d.finish(context.WithoutCancel(ctx), run.ID, "failed", nil, err.Error())
+		return fmt.Errorf("start sandbox run %s: %w", run.ID, err)
+	}
 	job := Job{
 		RunID:       run.ID,
 		Scope:       scope,
 		Image:       d.Image,
 		Command:     []string{"gavel", "runner", "exec", "--run", run.ID.String()},
 		Env:         map[string]string{"GAVEL_SERVER": d.Server, "GAVEL_RUN_ID": run.ID.String(), "GAVEL_DB": "off", "CI": "1"},
-		SecretEnv:   map[string]string{"GAVEL_RUN_TOKEN": d.runToken(run.ID, scope.OrgID)},
+		SecretEnv:   map[string]string{"GAVEL_RUN_TOKEN": token},
 		Credentials: recorded.credentials,
 		Limits:      limits,
 		Template:    recorded.template.Name,
@@ -596,8 +603,8 @@ func (d *Dispatcher) recordSticky(ctx context.Context, id uuid.UUID, scope tenan
 }
 
 // runToken is the token run in org calls the run API with, good for the run's lifetime.
-func (d *Dispatcher) runToken(run, org uuid.UUID) string {
-	return SignRunToken(d.TokenKey, run, org, time.Now().Add(d.RunLifetime()))
+func (d *Dispatcher) runToken(run, org uuid.UUID) (string, error) {
+	return SignRunToken(RunTokenOptions{Key: d.TokenKey, Run: run, Org: org, Expires: time.Now().Add(d.RunLifetime()), Scope: RunScope})
 }
 
 // RecordedRun is a run recorded here that executes elsewhere than in a job of the dispatcher's
@@ -669,6 +676,14 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 			return nil, fmt.Errorf("start sandbox run %s: %w", id, err)
 		}
 	}
+	token, err := d.runToken(id, scope.OrgID)
+	if err != nil {
+		ticket.Release()
+		_ = writer.Close()
+		<-stored
+		_ = d.finish(context.WithoutCancel(ctx), id, "failed", nil, err.Error())
+		return nil, err
+	}
 	d.submitted(ctx, id, JobName(id), logKey, true)
 	runCtx, stop := context.WithCancelCause(ctx)
 	// The watcher stops once the run ends or is stopped, and at its lifetime whatever happens.
@@ -680,7 +695,7 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 		stop(reason)
 	})
 	var startOnce sync.Once
-	return &RecordedRun{ID: id, Token: d.runToken(id, scope.OrgID), Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Log: writer, ctx: runCtx,
+	return &RecordedRun{ID: id, Token: token, Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Log: writer, ctx: runCtx,
 		report: func(event promptrun.EnvironmentEvent) { d.environmentEvent(ctx, id, event) },
 		started: func() {
 			startOnce.Do(func() {

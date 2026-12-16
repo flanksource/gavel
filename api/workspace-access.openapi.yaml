@@ -1,0 +1,66 @@
+openapi: 3.0.3
+info:
+  title: Hosted workspace access
+  version: 1.0.0
+security:
+  - oauth: []
+paths:
+  /api/workspace/access:
+    parameters:
+      - in: header
+        name: X-Gavel-Org
+        schema: {type: string}
+    post:
+      summary: Grant a member workspace access as an organization administrator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [repoId, userId, expiresAt, policy]
+              properties:
+                repoId: {type: string, format: uuid}
+                userId: {type: string, format: uuid}
+                keyId: {type: string, format: uuid}
+                expiresAt: {type: string, format: date-time}
+                policy:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    create: {type: boolean}
+                    shell: {type: boolean}
+                    exec: {type: boolean}
+                    remove: {type: boolean}
+                    commands:
+                      type: array
+                      items: {type: string, enum: [pwd, id, 'uname -m']}
+      responses:
+        '200':
+          description: Grant identifier and one-time token, empty for key grants
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: string, format: uuid}
+                  token: {type: string}
+        '409': {description: Invalid owner or repository, or conflicting grant}
+        default: {description: Invalid request or authorization failed}
+    delete:
+      summary: Revoke an organization grant
+      parameters:
+        - in: query
+          name: id
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '204': {description: Revoked}
+        '404': {description: Unknown grant}
+        default: {description: Invalid request or authorization failed}
+components:
+  securitySchemes:
+    oauth:
+      type: http
+      scheme: bearer

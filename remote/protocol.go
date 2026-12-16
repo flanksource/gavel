@@ -34,12 +34,13 @@ const VersionCommand = "gavel-version"
 // RunnerInfo is a runner's reply to VersionCommand. Protocol is its
 // job.ProtocolVersion.
 type RunnerInfo struct {
-	Version  string `json:"version"`
-	Commit   string `json:"commit"`
-	Built    string `json:"built"`
-	Protocol int    `json:"protocol"`
-	OS       string `json:"os"`
-	Arch     string `json:"arch"`
+	WorkspaceSSH bool   `json:"workspaceSSH,omitempty"`
+	Version      string `json:"version"`
+	Commit       string `json:"commit"`
+	Built        string `json:"built"`
+	Protocol     int    `json:"protocol"`
+	OS           string `json:"os"`
+	Arch         string `json:"arch"`
 }
 
 // ProtocolMismatch is the error for a runner and a client that speak different

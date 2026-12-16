@@ -20,12 +20,14 @@ import (
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
+	"github.com/flanksource/gavel/serve/workspacessh"
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/gliderlabs/ssh"
 )
 
 type Options struct {
+	Workspace   *workspacessh.Service
 	Host        string
 	Port        int
 	HostKeyPath string
@@ -141,6 +143,12 @@ func NewServer(opts Options) (*Server, error) {
 	if s.srv.PublicKeyHandler, err = s.keyHandler(); err != nil {
 		return nil, err
 	}
+	if opts.Workspace != nil {
+		if opts.Authorizer == nil {
+			return nil, errors.New("workspace SSH requires a hosted authorizer")
+		}
+		s.srv.PasswordHandler = opts.Workspace.Password
+	}
 	s.srv.AddHostKey(hostKey)
 	if opts.Authorizer == nil {
 		s.stopWorkspaceGC = startWorkspaceGC(opts.RepoDir, opts.WorkRoot)
@@ -255,6 +263,16 @@ func (s *Server) Close() error {
 }
 
 func (s *Server) handleSession(sess ssh.Session) {
+	if s.opts.Workspace != nil && workspacessh.WorkspaceLogin(sess.User()) {
+		if sess.User() == "ws" && sess.RawCommand() == remote.VersionCommand {
+			if err := sess.Exit(s.replyVersion(sess)); err != nil {
+				logger.Warnf("version response: %v", err)
+			}
+			return
+		}
+		s.opts.Workspace.Handle(sess)
+		return
+	}
 	cmd := sess.Command()
 	logger.V(1).Infof("SSH session from %s, command: %v", sess.RemoteAddr(), cmd)
 	if len(cmd) == 1 && cmd[0] == remote.VersionCommand && s.opts.Authorizer == nil {
@@ -301,7 +319,7 @@ func (s *Server) handleSession(sess ssh.Session) {
 
 // runnerInfo is this server's gavel-version reply.
 func runnerInfo(opts Options) remote.RunnerInfo {
-	return remote.RunnerInfo{Version: opts.Version, Commit: opts.Commit, Built: opts.Built, Protocol: job.ProtocolVersion, OS: runtime.GOOS, Arch: runtime.GOARCH}
+	return remote.RunnerInfo{WorkspaceSSH: opts.Workspace != nil, Version: opts.Version, Commit: opts.Commit, Built: opts.Built, Protocol: job.ProtocolVersion, OS: runtime.GOOS, Arch: runtime.GOARCH}
 }
 
 func (s *Server) replyVersion(sess ssh.Session) int {
