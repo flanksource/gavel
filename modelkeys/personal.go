@@ -37,7 +37,7 @@ func KindOf(key Summary) (Kind, bool) {
 
 // personalColumns are the columns a personal Summary scans, from user_model_keys k joined to its
 // runs' use runs.
-const personalColumns = `k.id, k.provider, k.kind, k.hint, true AS in_use, true AS personal, k.updated_at, k.user_id AS updated_by,
+const personalColumns = `k.id, k.provider, k.kind, true AS in_use, true AS personal, k.updated_at, k.user_id AS updated_by,
 	runs.runs_this_month, runs.last_used_at
 	FROM user_model_keys k CROSS JOIN LATERAL (
 		SELECT count(*) FILTER (WHERE created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS runs_this_month,
@@ -52,15 +52,15 @@ func (s Store) SetPersonal(ctx context.Context, user uuid.UUID, kind, value stri
 	if !ok {
 		return Summary{}, unknownKind(kind, PersonalKinds)
 	}
-	value, ciphertext, err := seal(ctx, k, personalOwner(user, k.Provider), fmt.Sprintf("user %s's", user), value)
+	_, ciphertext, err := seal(ctx, k, personalOwner(user, k.Provider), fmt.Sprintf("user %s's", user), value)
 	if err != nil {
 		return Summary{}, err
 	}
 	if err := s.DB.WithContext(ctx).Exec(`
-		INSERT INTO user_model_keys (user_id, provider, kind, ciphertext, hint, updated_at) VALUES (?, ?, ?, ?, ?, now())
+		INSERT INTO user_model_keys (user_id, provider, kind, ciphertext, updated_at) VALUES (?, ?, ?, ?, now())
 		ON CONFLICT (user_id, provider) DO UPDATE SET kind = EXCLUDED.kind, ciphertext = EXCLUDED.ciphertext,
-			hint = EXCLUDED.hint, updated_at = EXCLUDED.updated_at`,
-		user, k.Provider, k.Name, ciphertext, value[len(value)-4:]).Error; err != nil {
+			updated_at = EXCLUDED.updated_at`,
+		user, k.Provider, k.Name, ciphertext).Error; err != nil {
 		return Summary{}, fmt.Errorf("save user %s's %s key: %w", user, k.Provider, err)
 	}
 	key, err := s.PersonalInUse(ctx, user, k.Provider)

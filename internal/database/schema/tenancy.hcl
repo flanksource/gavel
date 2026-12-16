@@ -112,12 +112,6 @@ table "user_model_keys" {
     null = false
     type = bytea
   }
-  # The key's last characters, so its user can tell which one they set.
-  column "hint" {
-    null = false
-    type = text
-    default = ""
-  }
   column "updated_at" {
     null = false
     type = timestamptz

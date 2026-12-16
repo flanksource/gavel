@@ -11,7 +11,6 @@ const kind = 'claude-code-oauth-token';
 interface PersonalKey {
   id: string;
   kind: string;
-  hint: string;
   updatedAt: string;
   runsThisMonth: number;
   lastUsedAt?: string;
@@ -54,7 +53,7 @@ export function ClaudeSubscriptionPanel() {
         <div className="flex items-center justify-between gap-2 rounded border border-border px-3 py-2">
           <div className="min-w-0">
             <div className="font-medium">Connected</div>
-            <div className="font-mono text-xs text-muted-foreground">sk-ant-oat…{connected.hint}</div>
+            <div className="text-xs text-muted-foreground">Connected on {new Date(connected.updatedAt).toLocaleDateString()}</div>
             <div className="text-xs text-muted-foreground">
               {connected.runsThisMonth} {connected.runsThisMonth === 1 ? 'run' : 'runs'} this month
               {connected.lastUsedAt ? `, last ${new Date(connected.lastUsedAt).toLocaleString()}` : ''}
