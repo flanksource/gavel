@@ -55,26 +55,17 @@ type Kind struct {
 	Env      string `json:"env"`
 	// KeyPrefix is how every key of this kind starts.
 	KeyPrefix string `json:"keyPrefix"`
-	// Check is whether gavel can ask the provider if a key of this kind works.
-	Check bool `json:"check"`
 }
 
 // Kinds are the keys an org can add. An org has any number of keys of each, one per provider in use.
 var Kinds = []Kind{
 	{Name: "anthropic-api-key", Provider: "anthropic", Label: "Anthropic API key",
-		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-api", Check: true},
-	// A personal key acts as its Console user. Gavel sends no anthropic-workspace-id header, so
-	// only one scoped to a single workspace works.
-	{Name: "anthropic-personal-key", Provider: "anthropic", Label: "Anthropic personal key",
-		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-usr", Check: true},
-	// A service account key acts as a Console service account, for shared runs that shouldn't
-	// depend on one person; like a personal key, only one scoped to a single workspace works.
+		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-api"},
+	// Gavel sends no anthropic-workspace-id header, so scope this to one workspace.
 	{Name: "anthropic-service-account-key", Provider: "anthropic", Label: "Anthropic service account key",
-		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-svc", Check: true},
-	{Name: "claude-code-oauth-token", Provider: "anthropic", Label: "Claude Code OAuth token",
-		Host: "api.anthropic.com", Header: "Authorization", Prefix: "Bearer ", Env: "CLAUDE_CODE_OAUTH_TOKEN", KeyPrefix: "sk-ant-oat"},
+		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-svc"},
 	{Name: "openrouter-api-key", Provider: "openrouter", Label: "OpenRouter API key",
-		Host: "openrouter.ai", Header: "Authorization", Prefix: "Bearer ", Env: "ANTHROPIC_AUTH_TOKEN", KeyPrefix: "sk-or-v1-", Check: true},
+		Host: "openrouter.ai", Header: "Authorization", Prefix: "Bearer ", Env: "ANTHROPIC_AUTH_TOKEN", KeyPrefix: "sk-or-v1-"},
 }
 
 // KindNamed returns the kind called name.
