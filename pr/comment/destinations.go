@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 	"golang.org/x/net/html"
@@ -17,6 +18,8 @@ type destination struct {
 	path   string
 	length int
 	html   bool
+	inline bool
+	title  string
 }
 type destinations map[*byte]destination
 
@@ -28,7 +31,7 @@ func (d destinations) add(raw []byte, isHTML bool) error {
 	if isHTML {
 		value = html.UnescapeString(value)
 	} else {
-		value = string(util.UnescapePunctuations(raw))
+		value = string(util.ResolveEntityNames(util.ResolveNumericReferences(util.UnescapePunctuations(raw))))
 	}
 	if strings.HasPrefix(value, "//") || strings.HasPrefix(value, "#") {
 		return nil
@@ -43,7 +46,29 @@ func (d destinations) add(raw []byte, isHTML bool) error {
 	if u.Scheme != "" || !filepath.IsLocal(u.Path) {
 		return fmt.Errorf("expected a relative image path or HTTP URL, got scheme %q", u.Scheme)
 	}
-	d[&raw[0]] = destination{u.Path, len(raw), isHTML}
+	d[&raw[0]] = destination{path: u.Path, length: len(raw), html: isHTML}
+	return nil
+}
+
+// Replace only the reference suffix when an ordinary link uses the same definition.
+func (d destinations) inlineReference(src []byte, image *ast.Image, dest destination) error {
+	r := text.NewReader(src[image.Pos():])
+	r.Advance(2)
+	if _, ok := r.FindClosure('[', ']', text.FindClosureOptions{CodeSpan: true, Nesting: true, Newline: true, Advance: true}); !ok {
+		return fmt.Errorf("cannot locate image label at %d", image.Pos())
+	}
+	_, label := r.Position()
+	if image.Reference.Type != ast.ReferenceLinkShortcut {
+		r.Advance(1)
+		if _, ok := r.FindClosure('[', ']', text.FindClosureOptions{Newline: true, Advance: true}); !ok {
+			return fmt.Errorf("cannot locate image reference at %d", image.Pos())
+		}
+	}
+	_, end := r.Position()
+	dest.length = end.Start - label.Start + 1
+	dest.inline = true
+	dest.title = string(image.Title)
+	d[&src[image.Pos()+label.Start-1]] = dest
 	return nil
 }
 

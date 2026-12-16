@@ -15,7 +15,7 @@ import (
 
 type PRCommentOptions struct {
 	Repo     string   `flag:"repo" short:"R" help:"Repository owning the pull request"`
-	Body     string   `flag:"body" short:"b" help:"Markdown text or @path"`
+	Body     string   `flag:"body" short:"b" help:"Markdown text or @path without whitespace (use --body-file for paths with spaces)"`
 	BodyFile string   `flag:"body-file" short:"F" help:"Markdown file with relative image links"`
 	DryRun   bool     `flag:"dry-run" help:"Validate the comment and count images without uploading or posting"`
 	Args     []string `args:"true"`

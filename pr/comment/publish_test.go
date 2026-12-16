@@ -57,6 +57,13 @@ var _ = Describe("PR comment images", func() {
 		Expect(uploads).To(Equal(1))
 		Expect(posted).To(Equal("![A](https://example.org/asset.png) <img width=\"20\" src='https://example.org/asset.png' alt=\"a\">\n\n<table><tr><td><img src=\"https://example.org/asset.png\"></td></tr></table>\n\n`<img src='missing.png'>`"))
 	})
+	It("decodes entities and leaves shared link definitions intact", func(ctx SpecContext) {
+		body := "![icon][asset] ![asset][] ![asset] [source][asset]\n\n[asset]: a&#32;b.png"
+		doc, err := Prepare(body, dir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(doc.Publish(ctx, target)).To(Equal("https://example.org/comment"))
+		Expect(posted).To(Equal("![icon](https://example.org/asset.png) ![asset](https://example.org/asset.png) ![asset](https://example.org/asset.png) [source][asset]\n\n[asset]: a&#32;b.png"))
+	})
 	It("does not post after upload failure", func(ctx SpecContext) {
 		target.Upload = func(context.Context, Image) (string, error) { return "", errors.New("upload failed") }
 		doc, err := Prepare("![](a%20b.png)", dir)

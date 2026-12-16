@@ -270,7 +270,7 @@ Without repository arguments, `--ci` lists default-branch status across the sele
 
 ## Post a Markdown comment
 
-Select the PR by number in the target checkout or pass its complete GitHub or Azure DevOps URL. Use `--body` for text and `--body-file` or `--body @path` for Markdown with local images.
+Select the PR by number in the target checkout or pass its complete GitHub or Azure DevOps URL. Use `--body` for text and `--body-file` or `--body @path` for Markdown with local images. Use `--body-file "release notes.md"` for paths with spaces. The `@path` shorthand only accepts paths without whitespace so mentions remain ordinary text.
 
 ```bash
 facet gfm-azure-devops report.tsx -o output/report.md
