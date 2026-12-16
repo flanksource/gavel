@@ -1,5 +1,5 @@
 // Shows who is signed in: Clerk's org switcher (whose "Manage organization" opens the organization
-// settings page) and user button (with SSH keys and commit identity pages) in clerk mode, or a menu on
+// settings page) and user button (with SSH keys, commit identity and Claude subscription pages) in clerk mode, or a menu on
 // the local `gavel login` identity in none mode. Both user menus carry the Grabber help.
 import { useState } from 'react';
 import { OrganizationSwitcher, UserButton } from '@clerk/react';
@@ -7,6 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Button, DropdownMenu } from '@flanksource/clicky-ui/components';
 import { UiKey, UiSearch, UiUser } from '@flanksource/clicky-ui/icons';
 import { currentAuthMode } from '../query';
+import { ClaudeSubscriptionPanel } from './ClaudeSubscriptionPanel';
 import { CommitIdentityPanel } from './CommitIdentityPanel';
 import { ConnectGitHubButton } from './GitHubConnect';
 import { GrabberExtensionHelpModal, GRABBER_HELP_TITLE } from './GrabberExtensionHelp';
@@ -48,6 +49,9 @@ function ClerkUserMenu({ onGrabber }: { onGrabber: () => void }) {
         </UserButton.UserProfilePage>
         <UserButton.UserProfilePage label="Commit identity" url="commit-identity" labelIcon={<UiUser />}>
           <CommitIdentityPanel />
+        </UserButton.UserProfilePage>
+        <UserButton.UserProfilePage label="Claude subscription" url="claude-subscription" labelIcon={<UiKey />}>
+          <ClaudeSubscriptionPanel />
         </UserButton.UserProfilePage>
       </UserButton>
     </div>
