@@ -12,7 +12,7 @@ func TestWorkspaceSSH(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, "Wo
 var _ = Describe("credential permissions", func() {
 	It("only accepts the exact approved guest command", func() {
 		p := Policy{Commands: []string{"pwd"}}
-		Expect(p.command(Request{Op: "exec", Raw: "pwd"}, "bash")).To(Equal([]string{"/usr/bin/pwd"}))
+		Expect(p.command(Request{Op: "exec", Raw: "pwd"}, "bash")).To(Equal([]string{"/bin/pwd"}))
 		for _, raw := range []string{"bash", "pwd; id", "pwd -P", "/bin/pwd", "env bash", "zsh", ""} {
 			Expect(p.command(Request{Op: "exec", Raw: raw}, "bash")).Error().To(HaveOccurred())
 		}

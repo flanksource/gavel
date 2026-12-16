@@ -7,13 +7,20 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"time"
 
+	"github.com/flanksource/captain/pkg/substrate"
+	"github.com/flanksource/captain/pkg/substrate/substratetest"
 	"github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/gavel/api"
 	"github.com/flanksource/gavel/api/clerktest"
+	"github.com/flanksource/gavel/budget"
 	"github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/sandbox"
+	"github.com/flanksource/gavel/serve/csicontroller"
 	"github.com/flanksource/gavel/serve/workspacessh"
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
@@ -42,6 +49,8 @@ var _ = Describe("Hosted workspace SSH", func() {
 		Expect(db.Exec("INSERT INTO repos(id,org_id,source,name,default_branch) VALUES (?,?,'push','app','main')", repo, scope.OrgID).Error).To(Succeed())
 		Expect(db.Exec("INSERT INTO user_ssh_keys(id,user_id,fingerprint,public_key) VALUES (?,?,?,?)", key, scope.UserID, gossh.FingerprintSHA256(f.signer.PublicKey()), string(gossh.MarshalAuthorizedKey(f.signer.PublicKey()))).Error).To(Succeed())
 		Expect(db.Exec("INSERT INTO ssh_workspaces(id,org_id,repo_id,user_id,name,ref,sha,state) VALUES (?,?,?,?,'dev','main','abc','ready')", ws, scope.OrgID, repo, scope.UserID).Error).To(Succeed())
+		server := prepareWorkspaceActor(ctx, svc, scope.OrgID, repo, ws)
+		actor := "ws-" + ws.String()
 		f.serve(Options{RepoDir: GinkgoT().TempDir(), Authorizer: &recordingAuthorizer{user: *scope.UserID, key: f.signer.PublicKey()}, Workspace: svc, Version: "1.0.0"})
 		hostKeys, err := knownhosts.New(f.knownHosts)
 		Expect(err).NotTo(HaveOccurred())
@@ -89,7 +98,54 @@ var _ = Describe("Hosted workspace SSH", func() {
 		Expect(session.RequestPty("xterm", 24, 80, gossh.TerminalModes{})).To(Succeed())
 		Expect(session.Shell()).To(Succeed())
 		Expect(session.Wait()).To(HaveOccurred())
+		Expect(server.Suspensions("ate-env", actor)).To(BeZero())
+		exec, err := client.NewSession()
+		Expect(err).NotTo(HaveOccurred())
+		out, err := exec.CombinedOutput("pwd")
+		Expect(err).NotTo(HaveOccurred(), string(out))
+		Expect(string(out)).To(HaveSuffix("/workspace/src\n"))
+		Expect(server.Suspensions("ate-env", actor)).To(Equal(1))
 		Expect(call(http.MethodDelete, "/api/workspace/access?id="+token["id"], nil).Code).To(Equal(204))
 		Expect(dial("ws", password)).Error().To(HaveOccurred())
 	})
 })
+
+func prepareWorkspaceActor(ctx context.Context, svc *workspacessh.Service, org, repo, ws uuid.UUID) *substratetest.Server {
+	GinkgoHelper()
+	db := svc.DB
+	server := substratetest.Start(GinkgoTB())
+	server.AddTemplate("ate-env", "runner", substrate.Size{CPUMillicores: 1000, MemoryBytes: 1 << 30})
+	server.Placement = substrate.Actor{State: "running", AssignedNode: "node-a"}
+	control, err := substrate.Dial(server.Options())
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(control.Close)
+	svc.Templates = &sandbox.OrgTemplates{DB: db, Client: control, Base: "runner", Atespace: "ate-env", Gavel: "beta", ExternalVolumes: sandbox.WorkspaceVolumes}
+	svc.Admission = &sandbox.Admission{Budgets: budget.Store{DB: db}, RunLifetime: time.Hour, Wait: time.Minute, Recheck: time.Second}
+	template, err := svc.Templates.Resolve(ctx, org)
+	Expect(err).NotTo(HaveOccurred())
+	actor := "ws-" + ws.String()
+	_, err = control.Create(ctx, substrate.Environment{ID: actor, Template: template.Name, BeforeResume: func(ctx context.Context, uid string) error {
+		registry := csicontroller.Registry{DB: db}
+		if err := registry.Register(ctx, uid, sandbox.WorkspaceSpec{Org: org, RepoID: repo, Ref: "abc", Interactive: true}); err != nil {
+			return err
+		}
+		for _, profile := range []string{"workspace", "cache"} {
+			id := uid + "-" + profile
+			if err := registry.CreateVolume(ctx, csicontroller.Volume{ID: id, ActorUID: uuid.MustParse(uid), Name: profile, Profile: profile}); err != nil {
+				return err
+			}
+			if err := registry.Publish(ctx, id, "node-a"); err != nil {
+				return err
+			}
+		}
+		if err := db.Exec("UPDATE workspace_volumes SET shell='bash' WHERE actor_uid=? AND profile='workspace'", uid).Error; err != nil {
+			return err
+		}
+		return db.Exec("UPDATE ssh_workspaces SET actor_uid=? WHERE id=?", uid, ws).Error
+	}})
+	Expect(err).NotTo(HaveOccurred())
+	guest, ok := server.Environment("ate-env", actor)
+	Expect(ok).To(BeTrue())
+	Expect(os.MkdirAll(filepath.Join(guest.Dir, sandbox.WorkspaceCheckout), 0755)).To(Succeed())
+	return server
+}

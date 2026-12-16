@@ -29,7 +29,7 @@ type Policy struct {
 }
 
 var commands = map[string][]string{
-	"pwd":      {"/usr/bin/pwd"},
+	"pwd":      {"/bin/pwd"},
 	"id":       {"/usr/bin/id"},
 	"uname -m": {"/usr/bin/uname", "-m"},
 }
