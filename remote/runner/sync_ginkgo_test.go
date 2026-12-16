@@ -87,18 +87,18 @@ var _ = Describe("SelectSyncer", func() {
 })
 
 var _ = Describe("sync commands", func() {
-	transport := Transport{Runner: "linux", RSH: []string{"/opt/my tools/gavel", RSHCommand}, Root: "/workspace"}
+	transport := Transport{Runner: "linux", RSH: []string{"/opt/my tools/gavel", RSHCommand, "/my project"}, Root: "/workspace"}
 
 	It("mirrors the workspace up with gitignore filtering and extra excludes", func() {
 		Expect(rsyncUpArgs(transport, SyncUp{LocalRoot: "/repo/", RemoteRoot: "/workspace/src", Exclude: []string{"node_modules/"}})).To(Equal([]string{
 			"-az", "--delete", "--filter=:- .gitignore", "--exclude=/.git", "--exclude=node_modules/",
-			"-e", "'/opt/my tools/gavel' __remote-rsh", "/repo/", "linux:/workspace/src/",
+			"-e", "'/opt/my tools/gavel' __remote-rsh '/my project'", "/repo/", "linux:/workspace/src/",
 		}))
 	})
 
 	It("copies the expanded down paths back from a list on stdin, recursively and without --delete", func() {
 		Expect(rsyncDownArgs(transport, SyncDown{RemoteRoot: "/workspace/src/", LocalRoot: "/repo"})).To(Equal([]string{
-			"-az", "-r", "--files-from=-", "-e", "'/opt/my tools/gavel' __remote-rsh", "linux:/workspace/src/", "/repo/",
+			"-az", "-r", "--files-from=-", "-e", "'/opt/my tools/gavel' __remote-rsh '/my project'", "linux:/workspace/src/", "/repo/",
 		}))
 	})
 
@@ -109,7 +109,7 @@ var _ = Describe("sync commands", func() {
 	It("pushes the snapshot over ext:: through the rsh", func() {
 		Expect(gitPushArgs(transport, "/repo", "/workspace/repo.git", "abc123", "refs/gavel/offload/abc123")).To(Equal([]string{
 			"-C", "/repo", "-c", "protocol.ext.allow=always", "push", "-q", "--force",
-			"ext::/opt/my% tools/gavel __remote-rsh linux %S /workspace/repo.git", "abc123:refs/gavel/offload/abc123",
+			"ext::/opt/my% tools/gavel __remote-rsh /my% project linux %S /workspace/repo.git", "abc123:refs/gavel/offload/abc123",
 		}))
 	})
 

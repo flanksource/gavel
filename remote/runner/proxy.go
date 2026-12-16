@@ -225,7 +225,7 @@ func (p *proxyRunner) SyncUp(ctx context.Context, dir string, extra []string) er
 	if err := validateExtraUpload(dir, extra); err != nil {
 		return err
 	}
-	return uploadExtra(ctx, p, dir, extra)
+	return uploadExtra(ctx, extraUpload{exec: p, local: dir, remote: p.SourceDir(), gavel: p.GavelPath(), paths: extra})
 }
 func (p *proxyRunner) files(dir string) sshSyncer {
 	return sshSyncer{t: Transport{Runner: p.name, Exec: p}, ws: &sshWorkspace{src: dir}}

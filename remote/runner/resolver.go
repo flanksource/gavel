@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -168,7 +169,7 @@ func (r *Resolver) Attach(ctx context.Context, driver Driver) (*Remote, error) {
 		return nil, err
 	}
 	remote := &Remote{cfg: cfg, driver: driver, env: env, up: &sync.Mutex{},
-		transport: Transport{Runner: name, Exec: driver, RSH: []string{r.opts.Executable, RSHCommand}, Root: cfg.Root()}}
+		transport: Transport{Runner: name, Exec: driver, RSH: []string{r.opts.Executable, RSHCommand, cmp.Or(r.opts.ConfigDir, r.opts.WorkDir)}, Root: cfg.Root()}}
 	if err := remote.attach(ctx); err != nil {
 		return nil, err
 	}
@@ -346,7 +347,7 @@ func (t *Remote) SyncUp(ctx context.Context, localRoot string, extra []string) e
 	if err := t.syncTree(ctx, localRoot); err != nil || len(extra) == 0 {
 		return err
 	}
-	return uploadExtra(ctx, t, localRoot, extra)
+	return uploadExtra(ctx, extraUpload{exec: t.transport.Exec, local: localRoot, remote: t.SourceDir(), gavel: t.GavelPath(), paths: extra})
 }
 
 // syncTree syncs localRoot into the bound workspace. A git syncer snapshots

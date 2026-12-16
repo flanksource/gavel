@@ -76,8 +76,10 @@ type Options struct {
 	// WorkDir is the local workspace root: syncs start there and the gavel
 	// checkout used to cross-build the runner's binary is found from it.
 	WorkDir string
+	// ConfigDir is the directory where runner configuration was loaded.
+	ConfigDir string
 	// Executable is the local gavel binary rsync and git run as the remote
-	// shell (`<Executable> __remote-rsh <runner>`).
+	// shell (`<Executable> __remote-rsh <config-dir> <runner>`).
 	Executable string
 	// KubeClient resolves a kubernetes runner's connection; required for
 	// kubernetes runners.

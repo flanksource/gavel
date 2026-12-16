@@ -273,7 +273,11 @@ func (r *remoteStep) remotePath(local string) (string, error) {
 	if local == "" {
 		return "", nil
 	}
-	rel, err := filepath.Rel(r.localRoot, local)
+	absolute, err := filepath.Abs(local)
+	if err != nil {
+		return "", fmt.Errorf("resolve fixture path %s: %w", local, err)
+	}
+	rel, err := filepath.Rel(r.localRoot, absolute)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return "", fmt.Errorf("%s is outside %s, the directory synced to runner %s", local, r.localRoot, r.runner.Name())
 	}
