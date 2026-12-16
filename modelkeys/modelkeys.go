@@ -95,6 +95,8 @@ type Summary struct {
 	// LastUsedAt when the last one did.
 	RunsThisMonth int        `json:"runsThisMonth"`
 	LastUsedAt    *time.Time `json:"lastUsedAt,omitempty"`
+	// Personal is whether the key is a user's own, which only the runs they start use.
+	Personal bool `json:"personal,omitempty"`
 }
 
 // NewKey is a key to add: its name, kind and value, and whether runs use it from now on. A
@@ -269,21 +271,36 @@ func validName(name string) (string, error) {
 func encrypt(ctx context.Context, org uuid.UUID, kind, value string) (Kind, string, []byte, error) {
 	k, ok := KindNamed(kind)
 	if !ok {
-		names := make([]string, len(Kinds))
-		for i, known := range Kinds {
-			names[i] = known.Name
-		}
-		return Kind{}, "", nil, fmt.Errorf("%w: unknown kind %q; kinds are %s", ErrInvalidKey, kind, strings.Join(names, ", "))
+		return Kind{}, "", nil, unknownKind(kind, Kinds)
 	}
-	value = strings.TrimSpace(value)
-	if err := validate(k, value); err != nil {
+	value, ciphertext, err := seal(ctx, k, owner(org, k.Provider), fmt.Sprintf("organization %s's", org), value)
+	if err != nil {
 		return Kind{}, "", nil, err
 	}
-	ciphertext, err := secret.Encrypt(dbcontext.NewContext(ctx), secret.Sensitive(owner(org, k.Provider)+value))
-	if err != nil {
-		return Kind{}, "", nil, fmt.Errorf("encrypt organization %s's %s key: %w", org, k.Provider, err)
+	return k, value, ciphertext, nil
+}
+
+// unknownKind refuses kind, naming the kinds there are.
+func unknownKind(kind string, kinds []Kind) error {
+	names := make([]string, len(kinds))
+	for i, known := range kinds {
+		names[i] = known.Name
 	}
-	return k, value, []byte(ciphertext), nil
+	return fmt.Errorf("%w: unknown kind %q; kinds are %s", ErrInvalidKey, kind, strings.Join(names, ", "))
+}
+
+// seal validates value, trimmed, as a key of k and encrypts it behind prefix, which decrypting
+// checks. whose names the key's owner in an encryption error.
+func seal(ctx context.Context, k Kind, prefix, whose, value string) (string, []byte, error) {
+	value = strings.TrimSpace(value)
+	if err := validate(k, value); err != nil {
+		return "", nil, err
+	}
+	ciphertext, err := secret.Encrypt(dbcontext.NewContext(ctx), secret.Sensitive(prefix+value))
+	if err != nil {
+		return "", nil, fmt.Errorf("encrypt %s %s key: %w", whose, k.Provider, err)
+	}
+	return value, []byte(ciphertext), nil
 }
 
 // validate refuses a value the gateway couldn't put into a header, or one that isn't of kind.
@@ -421,26 +438,42 @@ func (s Store) ValueInUse(ctx context.Context, org uuid.UUID, provider string) (
 	return s.Value(ctx, org, rows[0].ID)
 }
 
-// Pin records keys as the ones run started with, one per provider, at the time run was recorded.
+// Pin records keys as the ones run started with, one per provider, at the time run was recorded:
+// an organization's key, or the personal key of the user who started it.
 func (s Store) Pin(ctx context.Context, run uuid.UUID, keys []Summary) error {
 	for _, key := range keys {
-		if err := s.DB.WithContext(ctx).Exec(`INSERT INTO sandbox_run_model_keys (run_id, provider, key_id, created_at)
-			SELECT id, ?, ?, created_at FROM sandbox_runs WHERE id = ?`, key.Provider, key.ID, run).Error; err != nil {
+		orgKey, userKey := &key.ID, (*uuid.UUID)(nil)
+		if key.Personal {
+			orgKey, userKey = nil, &key.ID
+		}
+		if err := s.DB.WithContext(ctx).Exec(`INSERT INTO sandbox_run_model_keys (run_id, provider, key_id, user_key_id, personal, created_at)
+			SELECT id, ?, ?, ?, ?, created_at FROM sandbox_runs WHERE id = ?`, key.Provider, orgKey, userKey, key.Personal, run).Error; err != nil {
 			return fmt.Errorf("record run %s's %s key %q: %w", run, key.Provider, key.Name, err)
 		}
 	}
 	return nil
 }
 
-// RunValue decrypts the key of provider org's run started with or, without one or once it was
-// deleted, the one org's runs use.
+// RunValue decrypts the key of provider org's run started with or, without one or once an
+// organization key was deleted, the one org's runs use. A run that started with its user's
+// personal key only ever gets that key: once it's deleted, the run gets none rather than being
+// billed to the organization.
 func (s Store) RunValue(ctx context.Context, org, run uuid.UUID, provider string) (string, error) {
-	var rows []struct{ KeyID *uuid.UUID }
-	if err := s.DB.WithContext(ctx).Raw(`SELECT key_id FROM sandbox_run_model_keys WHERE run_id = ? AND provider = ?`, run, provider).
+	var rows []struct {
+		KeyID     *uuid.UUID
+		UserKeyID *uuid.UUID
+		Personal  bool
+	}
+	if err := s.DB.WithContext(ctx).Raw(`SELECT key_id, user_key_id, personal FROM sandbox_run_model_keys WHERE run_id = ? AND provider = ?`, run, provider).
 		Scan(&rows).Error; err != nil {
 		return "", fmt.Errorf("read run %s's %s key: %w", run, provider, err)
 	}
-	if len(rows) == 1 && rows[0].KeyID != nil {
+	switch {
+	case len(rows) == 1 && rows[0].Personal && rows[0].UserKeyID == nil:
+		return "", fmt.Errorf("%w: run %s started with its user's personal %s key, which they have since removed", ErrNotFound, run, provider)
+	case len(rows) == 1 && rows[0].Personal:
+		return s.personalRunValue(ctx, run, *rows[0].UserKeyID)
+	case len(rows) == 1 && rows[0].KeyID != nil:
 		return s.Value(ctx, org, *rows[0].KeyID)
 	}
 	return s.ValueInUse(ctx, org, provider)
