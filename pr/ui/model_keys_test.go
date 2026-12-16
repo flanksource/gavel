@@ -251,3 +251,9 @@ func TestPlatformAdminsSeeAnOrganizationsModelKeys(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, platformGet(t, base+"nope/model-keys", &failure))
 	assert.Equal(t, `organization ID "nope" is not a UUID`, failure["error"])
 }
+
+func TestLocalRunsKeepGavelsModel(t *testing.T) {
+	assert.Nil(t, (&Server{}).tokenDefaultModel(uuid.New()), "serve without an organization database has no LLM tokens")
+	db, _, _ := openOrgDB(t)
+	assert.Nil(t, (&Server{orgDB: db}).tokenDefaultModel(tenant.LocalOrgID), "the local organization has none")
+}

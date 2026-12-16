@@ -143,6 +143,17 @@ func TestAProviderHasSeveralKeysAndRunsUseOne(t *testing.T) {
 	}
 	assert.Equal(t, []string{"Ops", "Console fallback", "Team service"}, names, "the key in use first, then the spares by name")
 	assert.ErrorIs(t, f.store.Use(t.Context(), f.other, team.ID), modelkeys.ErrNotFound, "another organization's key")
+
+	ops, ok, err := f.store.InUseOf(t.Context(), f.acme, "anthropic")
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, "Ops", ops.Name, "the key Anthropic's runs use")
+	_, ok, err = f.store.InUseOf(t.Context(), f.acme, "openai")
+	require.NoError(t, err)
+	assert.False(t, ok, "no OpenAI key")
+	_, ok, err = f.store.InUseOf(t.Context(), f.other, "anthropic")
+	require.NoError(t, err)
+	assert.False(t, ok, "another organization's")
 }
 
 func TestNoTwoKeysOfAnOrganizationShareAName(t *testing.T) {

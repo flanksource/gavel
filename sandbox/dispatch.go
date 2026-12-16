@@ -116,15 +116,7 @@ func (d *Dispatcher) ModelKey(ctx context.Context, org uuid.UUID, user *uuid.UUI
 			return *personal, true, nil
 		}
 	}
-	keys, err := d.Keys.InUse(ctx, org)
-	if err != nil {
-		return key, false, err
-	}
-	i := slices.IndexFunc(keys, func(key modelkeys.Summary) bool { return key.Provider == provider })
-	if i < 0 {
-		return key, false, nil
-	}
-	return keys[i], true, nil
+	return d.Keys.InUseOf(ctx, org, provider)
 }
 
 // credentials pins the one key of the run's provider, as ModelKey picks it, an agent run's user's

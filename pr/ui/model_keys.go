@@ -5,6 +5,7 @@
 package ui
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -147,6 +148,22 @@ func (s *Server) handleModelKeyEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, key)
+}
+
+// tokenDefaultModel is, for org's hosted repositories' steps, the default model of org's LLM token
+// that a provider's runs use; empty when it has none. Nil, keeping gavel's models, for serve
+// without an organization database and for the local organization, which have no LLM tokens.
+func (s *Server) tokenDefaultModel(org uuid.UUID) func(context.Context, string) (string, error) {
+	if s.orgDB == nil || org == tenant.LocalOrgID {
+		return nil
+	}
+	return func(ctx context.Context, provider string) (string, error) {
+		key, ok, err := modelkeys.Store{DB: s.orgDB}.InUseOf(ctx, org, provider)
+		if err != nil || !ok {
+			return "", err
+		}
+		return key.DefaultModel, nil
+	}
 }
 
 // handleModelKeyModels sets what the key {id}'s runs may call: the models and efforts it enables,

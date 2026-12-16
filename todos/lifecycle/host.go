@@ -43,6 +43,10 @@ type Host struct {
 	// PRs, when set, is the client a linked PR is read through, and its number: a
 	// hosted organization's GitHub App. Nil resolves it with this host's credentials.
 	PRs func(ctx context.Context, url string) (provider.Client, int, error)
+	// ModelDefault, for a hosted repository, is the default model of the organization's LLM token
+	// that provider's runs use, empty for none. A step runs on it in place of the model gavel's own
+	// prompt names. Nil leaves gavel's model.
+	ModelDefault func(ctx context.Context, provider string) (string, error)
 }
 
 // NewHost loads the project's configuration and lifecycle for a work dir.

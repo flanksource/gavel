@@ -435,6 +435,19 @@ func (s Store) InUse(ctx context.Context, org uuid.UUID) ([]Summary, error) {
 	return keys, nil
 }
 
+// InUseOf returns the key org's runs of provider use; ok is false when org has none of provider's.
+func (s Store) InUseOf(ctx context.Context, org uuid.UUID, provider string) (key Summary, ok bool, err error) {
+	keys, err := s.InUse(ctx, org)
+	if err != nil {
+		return key, false, err
+	}
+	i := slices.IndexFunc(keys, func(key Summary) bool { return key.Provider == provider })
+	if i < 0 {
+		return key, false, nil
+	}
+	return keys[i], true, nil
+}
+
 // get returns org's key id.
 func (s Store) get(ctx context.Context, org, id uuid.UUID) (Summary, error) {
 	var keys []Summary

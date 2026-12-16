@@ -311,7 +311,11 @@ created from the runner image. The environment is deleted once the job exits or 
   models of its provider it enables, as captain's catalog knows them (an OpenRouter key's are
   `vendor/model`), each with the efforts it enables among those the model takes, and a default
   model and effort; a key enabling models names a default model, and one enabling none enables
-  every model. A step asking for a model the key its run uses doesn't enable runs on the key's
+  every model. A hosted repository's step runs on the default model of the key its model's
+  provider uses in place of the model gavel's own step prompt names (`claude`, or triage.new's
+  `api:luna:high`), keeping the mode and effort that prompt names; a model the repository's
+  `.gavel.yaml`, its own prompt file or a preset names wins, and the run dialog and previews show
+  the model the step runs on. A step asking for a model the key its run uses doesn't enable runs on the key's
   default model; one asking for no effort, or one the model doesn't enable there, runs at the
   key's default effort when the model takes it, else the first the key enables for the model. The run's record, and its **Model** on the
   Runs page, say what the step asked for then. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's

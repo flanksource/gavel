@@ -14,6 +14,7 @@ import (
 	"github.com/flanksource/captain/pkg/runtimeprofiles"
 	"github.com/flanksource/gavel/lifecycle"
 	"github.com/flanksource/gavel/modelkeys"
+	"github.com/flanksource/gavel/tenant"
 	lifecycle1 "github.com/flanksource/gavel/todos/lifecycle"
 	"github.com/flanksource/gavel/todos/run"
 	"github.com/flanksource/gavel/todos/types"
@@ -213,6 +214,7 @@ func (s *Server) hostedRunContext(ctx context.Context, dir string) (todoRunConte
 	if err != nil {
 		return todoRunContextResponse{}, err
 	}
+	host.ModelDefault = s.tokenDefaultModel(tenant.FromContext(ctx).OrgID)
 	definition := host.Def.Definition()
 	promptDefaults, err := todoRunPromptDefaults(ctx, host)
 	if err != nil {

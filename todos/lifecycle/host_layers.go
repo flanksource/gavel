@@ -163,6 +163,14 @@ type PromptLayerResult struct {
 	RuntimeProfile string
 }
 
+// builtinPromptLayerName names the layer of gavel's own prompt's frontmatter for prompt.
+func builtinPromptLayerName(prompt string) string { return "todos-" + prompt + ".prompt" }
+
+// isBuiltinPromptLayer says whether layer is gavel's own prompt's frontmatter.
+func isBuiltinPromptLayer(layer api.SpecLayer) bool {
+	return layer.Source == api.SpecLayerSourcePrompt && strings.HasPrefix(layer.Name, "todos-") && strings.HasSuffix(layer.Name, ".prompt")
+}
+
 func PromptLayers(workDir string, todoList []*types.TODO, definition todoprompt.Definition) (PromptLayerResult, error) {
 	data, err := todoprompt.TemplateData(todoList, todoprompt.Options{
 		FrontmatterOnly: true,
@@ -182,7 +190,7 @@ func PromptLayers(workDir string, todoList []*types.TODO, definition todoprompt.
 		if err != nil {
 			return result, &ConfigurationError{Err: fmt.Errorf("render built-in %s prompt frontmatter: %w", definition.Name, err)}
 		}
-		result.Layers = append(result.Layers, api.PromptSpecLayer("todos-"+definition.Name+".prompt", spec.Spec))
+		result.Layers = append(result.Layers, api.PromptSpecLayer(builtinPromptLayerName(definition.Name), spec.Spec))
 		result.Presets = append([]string(nil), spec.Presets...)
 		result.PresetsSet = spec.PresetsSet
 		result.RuntimeProfile = spec.RuntimeProfile

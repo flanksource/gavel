@@ -74,6 +74,11 @@ func (h *Host) profileLayers(ctx context.Context, in LayerInput) (runtimeprofile
 		spec.Prompt.Metadata[library.ChecklistTemplateKey] = source
 		layers = append([]api.SpecLayer{api.PromptSpecLayer("todos.verify template", spec)}, layers...)
 	}
+	if h.hosted && h.ModelDefault != nil {
+		if err := h.onTokenDefaults(ctx, layers); err != nil {
+			return runtimeprofiles.LayerResult{}, err
+		}
+	}
 	for _, layer := range layers {
 		switch layer.Scope {
 		case api.SpecLayerGlobal, api.SpecLayerContext:
@@ -124,6 +129,42 @@ func HostedOpenRouter(layers []api.SpecLayer) error {
 		}
 	}
 	return nil
+}
+
+// onTokenDefaults names, in gavel's own prompt's layers, the default model of the organization's
+// LLM token that their model's provider uses, keeping the mode and effort they name. A model any
+// other layer names, the repository's or a preset's, still wins over it.
+func (h *Host) onTokenDefaults(ctx context.Context, layers []api.SpecLayer) error {
+	for i := range layers {
+		model := &layers[i].Spec.Model
+		if !isBuiltinPromptLayer(layers[i]) || model.Name == "" {
+			continue
+		}
+		resolved, err := api.ResolveModel(*model)
+		if err != nil || resolved.Provider == nil {
+			return &ConfigurationError{Err: fmt.Errorf("%s names model %q, which names no provider: %w", layers[i].Name, model.Name, err)}
+		}
+		name, err := h.ModelDefault(ctx, resolved.Provider.Name)
+		if err != nil {
+			return fmt.Errorf("read the default model of the organization's %s LLM token: %w", modelkeys.ProviderLabel(resolved.Provider.Name), err)
+		}
+		if name != "" {
+			model.Name = withModel(model.Name, name)
+		}
+	}
+	return nil
+}
+
+// withModel is element, captain's [mode:]model[:effort], naming model instead.
+func withModel(element, model string) string {
+	tokens := strings.Split(element, ":")
+	switch len(tokens) {
+	case 1:
+		tokens[0] = model
+	default:
+		tokens[1] = model
+	}
+	return strings.Join(tokens, ":")
 }
 
 func (h *Host) RuntimeCatalog(ctx context.Context) (*runtimeprofiles.Catalog, error) {
