@@ -115,10 +115,10 @@ func (a *Admission) Fits(ctx context.Context, org uuid.UUID, size substrate.Size
 	return nil
 }
 
-// Check refuses a run that holds no room of its own, as one in a sticky sandbox, when a cumulative
-// budget it counts towards is used up.
+// Check evaluates the requested budgets without reserving capacity or joining the
+// queue. Runs in an existing sticky sandbox leave Size zero.
 func (a *Admission) Check(ctx context.Context, org uuid.UUID, demand Demand) error {
-	_, err := a.limits(ctx, org, Demand{ModelCalls: demand.ModelCalls, Models: demand.Models})
+	_, err := a.limits(ctx, org, demand)
 	return err
 }
 
