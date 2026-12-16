@@ -100,8 +100,8 @@ func QueuedIndexPatchFile(workDir, file string) (string, error) {
 	if expected != file {
 		return "", fmt.Errorf("index patch %q is not a commit queue snapshot of %s", file, workDir)
 	}
-	if _, err := os.Stat(file + publishedSuffix); err == nil {
-		return "", fmt.Errorf("snapshot %s was published with errors; inspect HEAD before retrying", file)
+	if _, err := os.Stat(expected + publishedSuffix); err == nil {
+		return "", fmt.Errorf("snapshot %s was published with errors; inspect HEAD before retrying", expected)
 	} else if !os.IsNotExist(err) {
 		return "", err
 	}
