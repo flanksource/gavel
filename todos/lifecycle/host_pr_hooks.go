@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -100,11 +101,21 @@ func (p *prExecution) Post(hc *agent.HookContext, phase agent.Phase) error {
 	if err := validateAddressedThreads(snapshot, head, addressed, p.openThreads); err != nil {
 		return err
 	}
+	// Resolve every addressed thread before failing, so a thread GitHub refuses leaves
+	// the others resolved and the error names each one that stayed open.
+	var unresolved []string
+	var resolveErrs []error
 	for _, id := range addressed {
 		if err := p.client.ResolveThread(hc.Context, p.number, id); err != nil {
-			return fmt.Errorf("resolve addressed PR thread %s: %w", id, err)
+			unresolved = append(unresolved, id)
+			resolveErrs = append(resolveErrs, fmt.Errorf("%s: %w", id, err))
+			continue
 		}
 		delete(p.openThreads, id)
+	}
+	if len(unresolved) > 0 {
+		return fmt.Errorf("PR #%d pushed revision %s, but %d of %d addressed threads stayed open (%s): %w",
+			p.number, head, len(unresolved), len(addressed), strings.Join(unresolved, ", "), errors.Join(resolveErrs...))
 	}
 	snapshot, err = p.client.Status(hc.Context, p.number, model.StatusOptions{Threads: true})
 	if err != nil {
