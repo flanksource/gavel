@@ -105,7 +105,7 @@ func (s *Service) exchange(ctx context.Context, q Exchange, lookup bool) (any, e
 			return nil, errDenied
 		}
 	}
-	if q.Scope != "workspace:list" && (!namePattern.MatchString(q.Workspace) || g.Workspace != "" && g.Workspace != q.Workspace) {
+	if q.Scope != "workspace:list" && (!NamePattern.MatchString(q.Workspace) || g.Workspace != "" && g.Workspace != q.Workspace) {
 		return nil, errDenied
 	}
 	if q.Scope == "workspace:list" {

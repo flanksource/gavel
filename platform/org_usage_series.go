@@ -108,7 +108,7 @@ const orgSpansSeriesQuery = `
 				AND cpu_millicores IS NOT NULL AND memory_bytes IS NOT NULL
 			UNION ALL
 			SELECT true, cpu_millicores, memory_bytes, started_at, COALESCE(ended_at, now())
-			FROM sticky_sandbox_spans WHERE org_id = @org AND COALESCE(ended_at, now()) > @from
+			FROM ` + workspaceSpans + ` WHERE org_id = @org AND COALESCE(ended_at, now()) > @from
 		), shares AS (
 			SELECT edges.bucket_start, spans.sticky, spans.cpu_millicores / 1000.0 AS cores, spans.memory_bytes / 1073741824.0 AS gib,
 				EXTRACT(EPOCH FROM LEAST(spans.span_end, edges.bucket_end) - GREATEST(spans.span_start, edges.bucket_start)) AS seconds

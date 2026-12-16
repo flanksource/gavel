@@ -211,10 +211,17 @@ func runnerAuth(user, identity string) (ssh.AuthMethod, func(), error) {
 		return nil, nil, errors.New("choose either workspace token prompt or identity")
 	}
 	return ssh.PasswordCallback(func() (string, error) {
-		fmt.Fprint(os.Stderr, "Workspace token: ")
-		token, err := term.ReadPassword(int(os.Stdin.Fd()))
-		fmt.Fprintln(os.Stderr)
-		return string(token), err
+		tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+		if err != nil {
+			return "", fmt.Errorf("open controlling terminal for workspace token: %w", err)
+		}
+		defer tty.Close()
+		if _, err := fmt.Fprint(tty, "Workspace token: "); err != nil {
+			return "", err
+		}
+		token, err := term.ReadPassword(int(tty.Fd()))
+		_, newline := fmt.Fprintln(tty)
+		return string(token), errors.Join(err, newline)
 	}), func() {}, nil
 }
 

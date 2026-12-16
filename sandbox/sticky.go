@@ -110,6 +110,7 @@ type StickySandboxes struct {
 // stickyLine is a sandbox's turn-taking: whether a run holds it, the runs waiting in order, how to
 // stop the one holding it, and since when its worker has been shutting down under it.
 type stickyLine struct {
+	stopped  error
 	busy     bool
 	waiting  []chan struct{}
 	stop     func(reason error)
@@ -270,9 +271,16 @@ func (l *StickyLease) OnStop(stop func(reason error)) {
 		return
 	}
 	l.s.mu.Lock()
-	defer l.s.mu.Unlock()
+	var reason error
 	if line, ok := l.s.lines[l.Sandbox.ID]; ok && line.busy {
-		line.stop = stop
+		reason = line.stopped
+		if reason == nil {
+			line.stop = stop
+		}
+	}
+	l.s.mu.Unlock()
+	if reason != nil {
+		stop(reason)
 	}
 }
 
@@ -387,7 +395,7 @@ func (s *StickySandboxes) release(id uuid.UUID) {
 // releaseLocked gives sandbox id to the next run waiting, or frees it. s.mu is held.
 func (s *StickySandboxes) releaseLocked(id uuid.UUID) {
 	line := s.line(id)
-	line.stop, line.draining = nil, time.Time{}
+	line.stop, line.stopped, line.draining = nil, nil, time.Time{}
 	if len(line.waiting) > 0 {
 		next := line.waiting[0]
 		line.waiting = line.waiting[1:]
@@ -415,7 +423,8 @@ func (s *StickySandboxes) line(id uuid.UUID) *stickyLine {
 func (s *StickySandboxes) stopRun(id uuid.UUID, reason error) {
 	s.mu.Lock()
 	var stop func(error)
-	if line, ok := s.lines[id]; ok {
+	if line, ok := s.lines[id]; ok && line.busy && line.stopped == nil {
+		line.stopped = reason
 		stop = line.stop
 		line.stop = nil
 	}

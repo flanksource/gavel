@@ -24,6 +24,110 @@ paths:
                 repoId: {type: string, format: uuid}
                 userId: {type: string, format: uuid}
                 keyId: {type: string, format: uuid}
+                workspace: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}
+                expiresAt: {type: string, format: date-time}
+                policy:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    create: {type: boolean}
+                    shell: {type: boolean}
+                    exec: {type: boolean}
+                    remove: {type: boolean}
+                    commands:
+                      type: array
+                      items: {type: string, enum: [pwd, id, 'uname -m']}
+      responses:
+        '200':
+          description: Grant identifier and one-time token, empty for key grants
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: string, format: uuid}
+                  token: {type: string}
+        '409': {description: Invalid owner or repository, or conflicting grant}
+        default: {description: Invalid request or authorization failed}
+    delete:
+      summary: Revoke an organization grant
+      parameters:
+        - in: query
+          name: id
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '204': {description: Revoked}
+        '404': {description: Unknown grant}
+        default: {description: Invalid request or authorization failed}
+  /api/proxy/ssh/lookup:
+    post:
+      summary: Resolve an SSH fingerprint or workspace token without starting a session
+      security: [{proxy: []}]
+      requestBody: {$ref: '#/components/requestBodies/Exchange'}
+      responses:
+        '200':
+          description: Verified owner and authorized repositories
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  userId: {type: string, format: uuid}
+                  repositories: {type: array, items: {type: string}}
+        default: {description: Invalid request or access denied}
+  /api/proxy/token/exchange:
+    post:
+      summary: Issue a signed workspace channel grant with remainingBudget
+      security: [{proxy: []}]
+      requestBody: {$ref: '#/components/requestBodies/Exchange'}
+      responses:
+        '200':
+          description: Short-lived JWT with an advisory snapshot of remaining budget buckets
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, token_type, expires_in, scope]
+                properties:
+                  access_token: {type: string, format: JWT}
+                  token_type: {type: string}
+                  expires_in: {type: integer}
+                  scope: {type: string}
+                  ref: {type: string}
+                  sha: {type: string}
+                  volumes: {type: object, additionalProperties: {type: string}}
+        default: {description: Invalid request or access denied}
+components:
+  requestBodies:
+    Exchange:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            oneOf:
+              - required: [sshFingerprint]
+              - required: [token]
+            properties:
+              sshFingerprint: {type: string}
+              token: {type: string, format: JWT}
+              repository: {type: string}
+              workspace: {type: string}
+              workspaceId: {type: string}
+              owner: {type: string}
+              scope: {type: string}
+              ref: {type: string}
+              actor: {type: string}
+  securitySchemes:
+    proxy:
+      type: http
+      scheme: bearer
+    oauth:
+      type: http
+      scheme: bearer
+}
                 expiresAt: {type: string, format: date-time}
                 policy:
                   type: object

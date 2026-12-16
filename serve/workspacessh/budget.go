@@ -110,7 +110,11 @@ func (s *Service) balance(ctx context.Context, org uuid.UUID) (Snapshot, error) 
 		default:
 			return snap, fmt.Errorf("unknown budget resource %s", b.Resource)
 		}
-		l.Amount = int64(math.Floor(b.Amount * factor))
+		scaled := math.Floor(b.Amount * factor)
+		if math.IsNaN(scaled) || scaled < 0 || scaled >= math.Exp2(63) {
+			return Snapshot{}, fmt.Errorf("invalid %s budget in %s", b.Resource, l.Unit)
+		}
+		l.Amount = int64(scaled)
 		limits = append(limits, l)
 	}
 	raw, err := json.Marshal(limits)

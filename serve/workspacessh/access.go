@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -143,13 +144,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var id uuid.UUID
-	var secret string
-	err = db.Transaction(func(tx *gorm.DB) error {
-		var issueErr error
-		id, secret, issueErr = s.issue(tx, scope.OrgID, req)
-		return issueErr
-	})
+	id, secret, err := s.issue(db, scope.OrgID, req)
 	if err != nil {
 		http.Error(w, "workspace access refused or already granted", http.StatusConflict)
 		return
@@ -162,12 +157,38 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) issue(db *gorm.DB, org uuid.UUID, r Issue) (uuid.UUID, string, error) {
 	id := uuid.New()
-	if reqName := r.Workspace; reqName != "" && !namePattern.MatchString(reqName) {
+	if reqName := r.Workspace; reqName != "" && !NamePattern.MatchString(reqName) {
 		return uuid.Nil, "", errDenied
 	}
 	rules, err := json.Marshal(r.Policy)
 	if err != nil {
 		return uuid.Nil, "", err
+	}
+	var secret string
+	if r.KeyID == nil {
+		var owner struct{ Subject, Repository string }
+		row := db.Raw(`SELECT u.clerk_user_id AS subject,lower(CASE WHEN r.source='push' THEN o.slug || '/' || r.name ELSE r.name END) AS repository
+ FROM users u JOIN orgs o ON o.issuer=u.issuer JOIN repos r ON r.org_id=o.id
+ WHERE u.id=? AND u.issuer=? AND o.id=? AND r.id=? AND (r.source='push' OR (r.source='github' AND EXISTS(SELECT FROM github_installations i WHERE i.id=r.installation_id AND i.org_id=o.id AND i.suspended_at IS NULL)))`, r.UserID, s.Issuer, org, r.RepoID).Scan(&owner)
+		if row.Error != nil {
+			return uuid.Nil, "", row.Error
+		}
+		if row.RowsAffected != 1 {
+			return uuid.Nil, "", errDenied
+		}
+		orgs, err := s.Members.Orgs(db.Statement.Context, owner.Subject)
+		if err != nil {
+			return uuid.Nil, "", err
+		}
+		if !slices.ContainsFunc(orgs, func(o api.MemberOrg) bool { return o.ID == org }) {
+			return uuid.Nil, "", errDenied
+		}
+		g := grant{ID: id, RepoID: r.RepoID, UserID: r.UserID, OrgID: org, Repository: owner.Repository, Policy: r.Policy, ExpiresAt: r.ExpiresAt}
+		reply, err := s.sign(db.Statement.Context, g, Exchange{Workspace: r.Workspace}, bearerType)
+		if err != nil {
+			return uuid.Nil, "", err
+		}
+		secret = reply.Token
 	}
 	result := db.Exec(`INSERT INTO workspace_access(id,org_id,repo_id,user_id,key_id,workspace,policy,expires_at)
  SELECT ?,m.org_id,r.id,m.user_id,?,?,?::jsonb,? FROM org_memberships m JOIN repos r ON r.org_id=m.org_id
@@ -178,18 +199,5 @@ func (s *Service) issue(db *gorm.DB, org uuid.UUID, r Issue) (uuid.UUID, string,
 	if result.RowsAffected != 1 {
 		return uuid.Nil, "", errors.New("unknown credential owner or repository")
 	}
-	if r.KeyID != nil {
-		return id, "", nil
-	}
-	issuer := *s
-	issuer.DB = db
-	gs, err := issuer.grants(db.Statement.Context, credential{TokenID: id}, Request{})
-	if err != nil || len(gs) != 1 {
-		return uuid.Nil, "", errDenied
-	}
-	reply, err := s.sign(db.Statement.Context, gs[0], Exchange{Workspace: r.Workspace}, bearerType)
-	if err != nil {
-		return uuid.Nil, "", err
-	}
-	return id, reply.Token, nil
+	return id, secret, nil
 }

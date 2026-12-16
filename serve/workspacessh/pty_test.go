@@ -12,7 +12,17 @@ import (
 )
 
 var _ = Describe("guest terminal", func() {
-	It("launches an interactive Bash with the requested size, resizes it and returns its status", func() {
+	It("cancels an incomplete initial frame", func() {
+		in, w := io.Pipe()
+		defer w.Close()
+		defer in.Close()
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { _, err := Terminal(ctx, "/bin/bash", in, io.Discard); done <- err }()
+		cancel()
+		Eventually(done).Should(Receive(MatchError(context.Canceled)))
+	})
+	It("launches an interactive Bash with the requested size, resizes it with a frame over 64 KiB and returns its status", func() {
 		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
 		GinkgoT().Setenv("TERM", "dumb")
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -24,7 +34,7 @@ var _ = Describe("guest terminal", func() {
 		var out bytes.Buffer
 		done := make(chan error, 1)
 		go func() {
-			for _, event := range []frame{{Width: 80, Height: 24}, {Width: 123, Height: 37}, {Data: []byte("stty size\nexit 37\n")}} {
+			for _, event := range []any{frame{Width: 80, Height: 24}, map[string]any{"Width": 123, "Height": 37, "padding": make([]byte, 65536)}, frame{Data: []byte("stty size\nexit 37\n")}} {
 				if err := enc.Encode(event); err != nil {
 					done <- err
 					return

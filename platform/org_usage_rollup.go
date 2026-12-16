@@ -5,6 +5,7 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -35,13 +36,7 @@ const rollHoursQuery = `
 		WHERE started_at > CAST(@from AS timestamptz) - @lifetime * interval '1 second' AND started_at < @to
 		UNION ALL
 		SELECT org_id, true, true, cpu_millicores, memory_bytes, started_at, COALESCE(ended_at, now())
-		FROM sticky_sandbox_spans WHERE started_at < @to AND (ended_at IS NULL OR ended_at > @from)
-        UNION ALL
-        SELECT org_id, true, true, (event->'amounts'->>'millicores')::bigint, (event->'amounts'->>'memory_bytes')::bigint,
-            observed_at - (event->'amounts'->>'seconds')::bigint * interval '1 second', observed_at
-        FROM proxy_usage_history
-        WHERE observed_at > @from AND observed_at < CAST(@to AS timestamptz) + interval '2 minutes'
-            AND event->>'operation' IN ('extend','settle') AND event->'amounts'->>'seconds' IS NOT NULL
+		FROM ` + workspaceSpans + ` WHERE started_at < @to AND (ended_at IS NULL OR ended_at > @from)
 	), held AS (
 		SELECT spans.org_id, hours.start,
 			COALESCE(sum(spans.cpu_millicores / 1000.0 * EXTRACT(EPOCH FROM LEAST(spans.span_end, hours."end") - GREATEST(spans.span_start, hours.start))) FILTER (WHERE spans.sized), 0) AS core_seconds,
@@ -99,6 +94,7 @@ func (s Store) RollClosedHours(ctx context.Context, runLifetime time.Duration) (
 		from = read.From.UTC()
 	}
 	closed := read.Now.UTC().Add(-ComputeSettle).Truncate(time.Hour)
+	errRewind := errors.New("late proxy usage")
 	rolled := 0
 	for from.Before(closed) {
 		to := from.Add(rollHoursChunk * time.Hour)
@@ -107,6 +103,16 @@ func (s Store) RollClosedHours(ctx context.Context, runLifetime time.Duration) (
 		}
 		args := map[string]any{"from": from, "to": to, "lifetime": runLifetime.Seconds()}
 		err := db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended('compute_hours',0))").Error; err != nil {
+				return err
+			}
+			var rewind bool
+			if err := tx.Raw("SELECT EXISTS (SELECT FROM usage_rollup_progress WHERE name='compute_hours' AND at<?)", from).Scan(&rewind).Error; err != nil {
+				return err
+			}
+			if rewind {
+				return errRewind
+			}
 			if err := tx.Exec(rollHoursQuery, args).Error; err != nil {
 				return fmt.Errorf("roll the hours: %w", err)
 			}
@@ -116,6 +122,9 @@ func (s Store) RollClosedHours(ctx context.Context, runLifetime time.Duration) (
 			return tx.Exec(`INSERT INTO usage_rollup_progress (name, at) VALUES ('compute_hours', @to)
 				ON CONFLICT (name) DO UPDATE SET at = EXCLUDED.at`, args).Error
 		})
+		if errors.Is(err, errRewind) {
+			return rolled, nil
+		}
 		if err != nil {
 			return rolled, fmt.Errorf("roll the CPU and memory of hours %s to %s: %w", from.Format(time.RFC3339), to.Format(time.RFC3339), err)
 		}

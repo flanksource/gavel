@@ -72,7 +72,9 @@ func (e *Endpoints) handleSource(w http.ResponseWriter, r *http.Request) {
 	body := &startedWriter{ResponseWriter: w}
 	if _, err := sandbox.WorkspaceBundle(r.Context(), gitDir, rev, body); err != nil {
 		logger.Warnf("bundle the workspace source %s of %s for organization %s: %v", rev, grant.Repo, grant.Org, err)
-		if !body.started {
+		if body.started {
+			panic(http.ErrAbortHandler)
+		} else {
 			status := http.StatusInternalServerError
 			if errors.Is(err, commonsgit.ErrRevisionNotFound) {
 				status = http.StatusNotFound

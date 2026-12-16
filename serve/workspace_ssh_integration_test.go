@@ -16,6 +16,7 @@ import (
 	"github.com/flanksource/gavel/api"
 	"github.com/flanksource/gavel/api/clerktest"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/platform"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/serve/workspacessh"
 	"github.com/golang-jwt/jwt/v5"
@@ -144,5 +145,22 @@ var _ = Describe("Hosted workspace SSH", func() {
 		var seq int64
 		Expect(db.Raw("SELECT sequence FROM proxy_usage_checkpoints WHERE org_id=?", scope.OrgID).Scan(&seq).Error).To(Succeed())
 		Expect(seq).To(Equal(int64(4)))
+		closed := time.Now().UTC().Truncate(time.Hour).Add(-3 * time.Hour)
+		Expect(db.Exec("INSERT INTO usage_rollup_progress(name,at) VALUES ('compute_hours',?) ON CONFLICT(name) DO UPDATE SET at=excluded.at", closed).Error).To(Succeed())
+		late := workspacessh.Event{Organization: scope.OrgID.String(), Sequence: 5, Time: closed.Add(-time.Minute), Operation: "settle", Change: workspacessh.Change{Epoch: "first", Amounts: map[string]int64{"seconds": 60, "millicores": 500, "memory_bytes": 1 << 30}}, Storage: 123}
+		body, err := json.Marshal(late)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(history.Store(ctx, scope.OrgID, []redis.XMessage{{Values: map[string]any{"event": string(body), "snapshot": "{}"}}})).To(Succeed())
+		store := platform.Store{DB: db}
+		usage, err := store.OrgUsage(ctx, scope.OrgID, closed.Add(-time.Hour), time.Hour)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(usage.Compute.CoreSeconds).To(Equal(30.0))
+		Expect(usage.Compute.GiBSeconds).To(Equal(60.0))
+		Expect(usage.StorageBytes).To(Equal(int64(123)))
+		_, err = store.RollClosedHours(ctx, time.Hour)
+		Expect(err).NotTo(HaveOccurred())
+		var cores float64
+		Expect(db.Raw("SELECT core_seconds FROM org_usage_hours WHERE org_id=? AND start=?", scope.OrgID, closed.Add(-time.Hour)).Scan(&cores).Error).To(Succeed())
+		Expect(cores).To(Equal(30.0))
 	})
 })

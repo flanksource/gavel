@@ -28,13 +28,22 @@ func (f frame) size() (*pty.Winsize, error) {
 }
 
 // Terminal runs inside the guest. Only input is framed. Output remains the raw PTY stream.
-func Terminal(ctx context.Context, shell string, in io.Reader, out io.Writer) (int, error) {
+func Terminal(ctx context.Context, shell string, in io.ReadCloser, out io.Writer) (int, error) {
 	if shell != "/bin/bash" && shell != "/bin/zsh" {
 		return 1, errors.New("unsupported workspace shell")
 	}
+	stop := context.AfterFunc(ctx, func() { _ = in.Close() })
+	defer stop()
 	frames := bufio.NewScanner(in)
+	frames.Buffer(make([]byte, 64<<10), 1<<20)
 	var first frame
 	if !frames.Scan() || json.Unmarshal(frames.Bytes(), &first) != nil {
+		if ctx.Err() != nil {
+			return 1, ctx.Err()
+		}
+		if frames.Err() != nil {
+			return 1, frames.Err()
+		}
 		return 1, errors.New("expected initial terminal size")
 	}
 	size, err := first.size()
@@ -47,19 +56,27 @@ func Terminal(ctx context.Context, shell string, in io.Reader, out io.Writer) (i
 		return 1, err
 	}
 	defer master.Close()
-	result := make(chan error, 2)
-	go func() { result <- readTerminal(frames, master, cmd.Process) }()
+	input, output := make(chan error, 1), make(chan error, 1)
+	go func() { input <- readTerminal(frames, master, cmd.Process) }()
 	go func() {
 		_, err := io.Copy(out, master)
 		if errors.Is(err, syscall.EIO) {
 			err = nil
 		}
-		result <- err
+		output <- err
 	}()
-	err = <-result
-	if err != nil {
-		_ = cmd.Process.Kill()
+	select {
+	case err = <-input:
+		if err != nil {
+			_ = cmd.Process.Kill()
+		}
+		err = errors.Join(err, <-output)
+	case err = <-output:
+		if err != nil {
+			_ = cmd.Process.Kill()
+		}
 	}
+
 	wait := cmd.Wait()
 	if err != nil {
 		return 1, err
@@ -100,5 +117,12 @@ func readTerminal(frames *bufio.Scanner, master *os.File, child *os.Process) err
 			}
 		}
 	}
-	return errors.Join(frames.Err(), child.Signal(syscall.SIGHUP))
+	if err := frames.Err(); err != nil {
+		return err
+	}
+	err := child.Signal(syscall.SIGHUP)
+	if errors.Is(err, os.ErrProcessDone) {
+		return nil
+	}
+	return err
 }

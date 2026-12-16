@@ -132,6 +132,15 @@ func record(tx *gorm.DB, e Event, raw, snapshot string) error {
 	if err := tx.Exec("INSERT INTO proxy_usage_history(org_id,epoch,sequence,observed_at,event) VALUES(?,?,?,?,?::jsonb)", e.Organization, e.Epoch, e.Sequence, e.Time, raw).Error; err != nil {
 		return err
 	}
+	if (e.Operation == "extend" || e.Operation == "settle") && e.Amounts["seconds"] > 0 {
+		start := e.Time.UTC().Add(-time.Duration(e.Amounts["seconds"]) * time.Second).Truncate(time.Hour)
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended('compute_hours',0))").Error; err != nil {
+			return err
+		}
+		if err := tx.Exec("UPDATE usage_rollup_progress SET at=? WHERE name='compute_hours' AND at>?", start, start).Error; err != nil {
+			return err
+		}
+	}
 	for table, unit := range map[string]string{"org_storage_hours": "hour", "org_storage_days": "day"} {
 		if err := tx.Exec("INSERT INTO "+table+"(org_id,start,max_bytes) VALUES(?,date_trunc(?,?::timestamptz,'UTC'),?) ON CONFLICT(org_id,start) DO UPDATE SET max_bytes=greatest("+table+".max_bytes,excluded.max_bytes)", e.Organization, unit, e.Time, e.Storage).Error; err != nil {
 			return err

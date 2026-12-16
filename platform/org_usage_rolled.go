@@ -24,7 +24,7 @@ const orgRangeQuery = `
 		WHERE org_id = @org AND started_at > CAST(@from AS timestamptz) - @lifetime * interval '1 second' AND started_at < @to
 		UNION ALL
 		SELECT true, true, cpu_millicores, memory_bytes, GREATEST(started_at, @from), LEAST(COALESCE(ended_at, now()), @to)
-		FROM sticky_sandbox_spans WHERE org_id = @org AND started_at < @to AND (ended_at IS NULL OR ended_at > @from)
+		FROM ` + workspaceSpans + ` WHERE org_id = @org AND started_at < @to AND (ended_at IS NULL OR ended_at > @from)
 	)
 	SELECT COALESCE(sum(cpu_millicores / 1000.0 * EXTRACT(EPOCH FROM span_end - span_start)) FILTER (WHERE sized), 0) AS core_seconds,
 		COALESCE(sum(memory_bytes / 1073741824.0 * EXTRACT(EPOCH FROM span_end - span_start)) FILTER (WHERE sized), 0) AS gib_seconds,

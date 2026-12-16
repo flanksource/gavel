@@ -38,7 +38,7 @@ func workspaceRequest(ctx context.Context, cfg verify.SSHRunner, req remoteExecR
 	if err != nil {
 		return workspacessh.Request{}, err
 	}
-	key, err := runner.ResolveWorkspaceKey(ctx, runner.WorkspaceKeyOptions{WorkDir: ".", Name: req.workspace, FallbackRepo: fallback})
+	key, err := runner.ResolveWorkspaceKey(ctx, runner.WorkspaceKeyOptions{Hosted: true, WorkDir: ".", Name: req.workspace, FallbackRepo: fallback})
 	if err != nil {
 		return workspacessh.Request{}, err
 	}

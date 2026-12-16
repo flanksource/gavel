@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/flanksource/gavel/serve/workspacessh"
+
 	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/remote/provision"
 	"github.com/flanksource/gavel/serve"
@@ -44,6 +46,7 @@ func (k WorkspaceKey) String() string { return k.Repo + "/" + k.Name }
 
 // WorkspaceKeyOptions resolve the workspace a local work dir syncs to.
 type WorkspaceKeyOptions struct {
+	Hosted  bool
 	WorkDir string
 	// FallbackRepo is the repository when WorkDir has no git origin: an ssh
 	// runner's URL path. Empty falls back to WorkDir's directory name.
@@ -68,6 +71,15 @@ func ResolveWorkspaceKey(ctx context.Context, opts WorkspaceKeyOptions) (Workspa
 		}
 	}
 	key := WorkspaceKey{Repo: repo, Name: name}
+	if opts.Hosted {
+		if !workspacessh.NamePattern.MatchString(name) {
+			return WorkspaceKey{}, fmt.Errorf("invalid hosted workspace name %q", name)
+		}
+		if err := validateWorkspaceRepo(repo); err != nil {
+			return WorkspaceKey{}, err
+		}
+		return key, nil
+	}
 	if err := key.Validate(); err != nil {
 		return WorkspaceKey{}, err
 	}
