@@ -47,7 +47,9 @@ func (s *Server) prLifecycleFailures(host prlifecycle.Host, snapshot prlifecycle
 		if err != nil {
 			return nil, fmt.Errorf("PR CI run %d: %w", artifact.RunID, err)
 		}
-		if run.HeadSHA != snapshot.PR.HeadSHA {
+		// A sticky comment can still link an earlier attempt's artifact after a rerun at the
+		// same head passed: that run's failures are gone.
+		if run.HeadSHA != snapshot.PR.HeadSHA || strings.EqualFold(run.Conclusion, "success") {
 			continue
 		}
 		var completedAt time.Time

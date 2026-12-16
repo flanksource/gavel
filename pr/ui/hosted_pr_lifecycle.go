@@ -394,7 +394,9 @@ func (d prDetail) lifecycleSnapshot() (prlifecycle.Snapshot, error) {
 	seen := map[int64]bool{}
 	for _, summary := range d.GavelResults {
 		run := d.Runs[summary.RunID]
-		if summary.Outdated || summary.Error != "" || seen[summary.ArtifactID] || run == nil || run.Stale != "" || run.HeadSHA != pr.HeadRefOID {
+		// A run whose current attempt passed has no failures left, whatever an earlier
+		// attempt's artifact says.
+		if summary.Outdated || summary.Error != "" || seen[summary.ArtifactID] || run == nil || run.Stale != "" || run.HeadSHA != pr.HeadRefOID || strings.EqualFold(run.Conclusion, "success") {
 			continue
 		}
 		seen[summary.ArtifactID] = true
