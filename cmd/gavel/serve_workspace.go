@@ -1,52 +1,41 @@
-// Serves substrate workspaces with --workspace-ssh: the CSI controller substrate calls for
-// each actor's workspace and cache volumes, and the endpoints gavel-proxy's node plugin fetches
-// sources and volume status from.
 package main
 
 import (
 	"context"
 	"crypto/ed25519"
 	"fmt"
-	"net"
 	"net/http"
 	"strings"
+	"time"
 
-	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/internal/proxygrant"
-	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/serve/csicontroller"
-	"gorm.io/gorm"
+	"github.com/flanksource/gavel/serve/workspacessh"
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 )
 
-// serveWorkspaceVolumes starts the workspace CSI controller on --workspace-csi-addr until ctx
-// ends, and mounts the node plugin's endpoints on root. Grants are signed with the proxy grant
-// key, issuer and audience gavel-proxy verifies its SSH grants with.
-func serveWorkspaceVolumes(ctx context.Context, opts DashboardOptions, db *gorm.DB, sources *sandbox.Sources, tokenKey []byte, root *http.ServeMux) error {
+func serveWorkspaceAccess(ctx context.Context, opts DashboardOptions, root *http.ServeMux, s *workspacessh.Service, tokenKey []byte) error {
 	key, err := proxygrant.ReadSigningKey(opts.ProxyGrantPrivateKey)
 	if err != nil {
-		return fmt.Errorf("--workspace-ssh: %w", err)
+		return err
 	}
-	issuer := strings.TrimRight(opts.PublicURL, "/")
-	registry := csicontroller.Registry{DB: db}
-	endpoints := &csicontroller.Endpoints{
-		DB: db, Sources: sources, Registry: registry, TokenKey: tokenKey, ServiceToken: opts.proxyServiceToken,
-		Verify: proxygrant.WorkspaceVerifyOptions{Key: key.Public().(ed25519.PublicKey), Issuer: issuer, Audience: opts.ProxyGrantAudience},
-	}
-	root.Handle(csicontroller.SourcePath, endpoints.Handler())
-	root.Handle(csicontroller.StatusPath, endpoints.Handler())
-	listener, err := net.Listen("tcp", opts.WorkspaceCSIAddr)
+	settings, err := redis.ParseURL(opts.proxyRedis)
 	if err != nil {
-		return fmt.Errorf("listen for the workspace CSI controller on %s: %w", opts.WorkspaceCSIAddr, err)
+		return fmt.Errorf("workspace history Redis configuration: %w", err)
 	}
-	controller := &csicontroller.Controller{
-		Registry: registry, Version: version,
-		Signer: csicontroller.Signer{Key: key, Issuer: issuer, Audience: opts.ProxyGrantAudience, TokenKey: tokenKey},
-	}
-	go func() {
-		if err := csicontroller.Serve(ctx, listener, controller); err != nil {
-			logger.Errorf("%v", err)
-		}
-	}()
-	logger.Infof("Workspace CSI controller %s listening on %s", csicontroller.DriverName, listener.Addr())
+	client := redis.NewClient(settings)
+	s.URL = strings.TrimRight(opts.PublicURL, "/")
+	s.ProxyURL = strings.TrimRight(opts.ProxyURL, "/")
+	s.Client = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	s.ServiceToken = opts.proxyServiceToken
+	s.Key = key
+	s.Audience = opts.ProxyGrantAudience
+	endpoints := &csicontroller.Endpoints{DB: s.DB, Sources: s.Sources, TokenKey: tokenKey, Verify: proxygrant.WorkspaceVerifyOptions{Key: key.Public().(ed25519.PublicKey), Issuer: s.URL, Audience: s.Audience}}
+	root.Handle(csicontroller.SourcePath, endpoints.Handler())
+	root.Handle("/api/workspace/access", s)
+	root.HandleFunc("/api/proxy/token/exchange", s.Exchange)
+	root.HandleFunc("/api/proxy/ssh/lookup", s.Exchange)
+	go (workspacessh.History{DB: s.DB, Redis: client, Consumer: uuid.NewString()}).Run(ctx)
 	return nil
 }

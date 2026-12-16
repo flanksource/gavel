@@ -45,6 +45,7 @@ func init() {
 		}
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(response)
 	}}
+	grant.Flags().StringVar(&req.Workspace, "workspace", "", "Limit the credential to this workspace name")
 	grant.Flags().StringVar(&key, "key", "", "Registered SSH key UUID. Omit to issue a one-time-displayed token")
 	grant.Flags().DurationVar(&ttl, "ttl", time.Hour, "Credential lifetime")
 	grant.Flags().BoolVar(&req.Policy.Create, "create", false, "Allow creating a workspace")

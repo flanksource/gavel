@@ -17,8 +17,6 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-const serviceToken = "proxy-service-token-for-the-csi-controller-tests"
-
 func git(dir string, args ...string) string {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
@@ -33,12 +31,10 @@ var _ = Describe("The node plugin's workspace endpoints", Ordered, func() {
 		f             fixture
 		server        *httptest.Server
 		first, second string
-		registry      Registry
 	)
 
 	BeforeAll(func() {
 		f = newFixture("gavel_csi_endpoints")
-		registry = Registry{DB: f.db}
 		sources := &sandbox.Sources{DataDir: GinkgoT().TempDir()}
 		work := GinkgoT().TempDir()
 		git(work, "init", "-q", "-b", "main")
@@ -54,36 +50,13 @@ var _ = Describe("The node plugin's workspace endpoints", Ordered, func() {
 		git(work, "clone", "-q", "--bare", work, bare)
 
 		endpoints := &Endpoints{
-			DB: f.db, Sources: sources, Registry: registry, TokenKey: testTokenKey, ServiceToken: serviceToken,
+			DB: f.db, Sources: sources, TokenKey: testTokenKey,
 			Verify: proxygrant.WorkspaceVerifyOptions{Key: f.public, Issuer: testIssuer, Audience: testAudience},
 		}
 		server = httptest.NewServer(endpoints.Handler())
 		DeferCleanup(server.Close)
 	})
 
-	It("only accepts a shell report from the published node for an interactive workspace", func(ctx SpecContext) {
-		uid := uuid.New()
-		id := "gvw-" + uid.String() + "-workspace"
-		Expect(registry.Register(ctx, uid.String(), sandbox.WorkspaceSpec{Org: f.org, RepoID: f.repo, Ref: first, Interactive: true})).To(Succeed())
-		Expect(registry.CreateVolume(ctx, Volume{ID: id, ActorUID: uid, Name: "workspace", Profile: "workspace"})).To(Succeed())
-		Expect(registry.Publish(ctx, id, "node-a")).To(Succeed())
-		for _, node := range []string{"node-b", "node-a"} {
-			req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+StatusPath, strings.NewReader(`{"node":"`+node+`","ids":["`+id+`"],"shell":"zsh"}`))
-			Expect(err).NotTo(HaveOccurred())
-			req.Header.Set("Authorization", "Bearer "+serviceToken)
-			resp, err := server.Client().Do(req)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Body.Close()).To(Succeed())
-			if node == "node-b" {
-				Expect(resp.StatusCode).To(Equal(http.StatusConflict))
-			} else {
-				Expect(resp.StatusCode).To(Equal(http.StatusOK))
-			}
-		}
-		var shell string
-		Expect(f.db.Raw("SELECT shell FROM workspace_volumes WHERE id=?", id).Scan(&shell).Error).To(Succeed())
-		Expect(shell).To(Equal("zsh"))
-	})
 	sign := func(grant proxygrant.WorkspaceGrant) string {
 		grant.Org, grant.Repo, grant.Profile = f.org.String(), testRepo, proxygrant.ProfileWorkspace
 		grant.Actor = &proxygrant.WorkspaceActor{UID: uuid.NewString()}
@@ -154,27 +127,4 @@ var _ = Describe("The node plugin's workspace endpoints", Ordered, func() {
 		Expect(code).To(Equal(http.StatusNotFound), body)
 	})
 
-	It("answers the proxy service which of a node's volumes are deleted, and no one else", func() {
-		post := func(token, body string) (int, string) {
-			req, err := http.NewRequest(http.MethodPost, server.URL+StatusPath, strings.NewReader(body))
-			Expect(err).NotTo(HaveOccurred())
-			req.Header.Set("Authorization", "Bearer "+token)
-			resp, err := http.DefaultClient.Do(req)
-			Expect(err).NotTo(HaveOccurred())
-			defer resp.Body.Close()
-			out, err := io.ReadAll(resp.Body)
-			Expect(err).NotTo(HaveOccurred())
-			return resp.StatusCode, strings.TrimSpace(string(out))
-		}
-		code, _ := post("wrong-token", `{"node":"node-a","ids":[]}`)
-		Expect(code).To(Equal(http.StatusUnauthorized))
-
-		uid := uuid.New()
-		Expect(registry.Register(GinkgoT().Context(), uid.String(), sandbox.WorkspaceSpec{Org: f.org, RepoID: f.repo, Ref: "main"})).To(Succeed())
-		live := Volume{ID: "gvw-" + uid.String() + "-workspace", ActorUID: uid, Name: "workspace", Profile: "workspace"}
-		Expect(registry.CreateVolume(GinkgoT().Context(), live)).To(Succeed())
-		unknown := "gvw-" + uuid.NewString() + "-cache"
-		code, body := post(serviceToken, `{"node":"node-a","ids":["`+live.ID+`","`+unknown+`"]}`)
-		Expect([]any{code, body}).To(Equal([]any{http.StatusOK, `{"deleted":["` + unknown + `"]}`}))
-	})
 })

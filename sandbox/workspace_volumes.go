@@ -1,7 +1,3 @@
-// Substrate workspaces: external CSI volumes, served by gavel-proxy's node plugin, that hold a
-// run's checkout and its organization's caches, so an actor starts in a prepared checkout and
-// nothing it keeps goes through object storage. Each actor's volumes are registered under its UID
-// before it first resumes, which is when Substrate asks serve's CSI controller to create them.
 package sandbox
 
 import (
@@ -14,49 +10,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/flanksource/captain/pkg/substrate"
 	commonsgit "github.com/flanksource/commons-db/git"
 	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/google/uuid"
 )
 
-const (
-	// WorkspaceCheckout is where an actor's prepared checkout is, on its workspace volume.
-	WorkspaceCheckout = "/workspace/src"
-	// WorkspaceRef is the one ref a workspace source bundle carries, at the commit to check out.
-	WorkspaceRef = "refs/gavel/workspace"
-	// WorkspaceNodeLabel labels each worker pool with the one node its workers run on, which a
-	// sticky sandbox is pinned to once its volumes live there.
-	WorkspaceNodeLabel = "gavel.dev/node"
-	// WorkspaceStorageClass and CacheStorageClass are the StorageClasses of the two volumes, whose
-	// provisioner is gavel-proxy's driver, workspace.gavel.dev.
-	WorkspaceStorageClass = "gavel-workspace"
-	CacheStorageClass     = "gavel-cache"
-)
-
-// WorkspaceVolumes are the external volumes an organization's template mounts: the workspace at
-// /workspace and the caches at /cache. Btrfs subvolumes don't hold an actor to a capacity, so the
-// capacities only tell Substrate what each actor asks for.
-var WorkspaceVolumes = []substrate.ExternalVolume{
-	{Name: "workspace", MountPath: "/workspace", StorageClass: WorkspaceStorageClass, CapacityBytes: 20 << 30},
-	{Name: "cache", MountPath: "/cache", StorageClass: CacheStorageClass, CapacityBytes: 50 << 30},
-}
-
-// WorkspacePrepare prepares the checkout on the cache volume before a run: toolchains, frozen
-// installs and generated code.
-var WorkspacePrepare = []string{"gavel", "runner", "prepare", "--dir", WorkspaceCheckout}
-
-// WorkspaceEnv points a run's Go, pnpm and golangci-lint caches at the cache volume, and lets git
-// work in a checkout the node plugin's uid owns, which git otherwise refuses as dubious.
-var WorkspaceEnv = map[string]string{
-	"GOMODCACHE":            "/cache/go-mod",
-	"GOCACHE":               "/cache/go-build",
-	"pnpm_config_store_dir": "/cache/pnpm",
-	"GOLANGCI_LINT_CACHE":   "/cache/golangci-lint",
-	"GIT_CONFIG_COUNT":      "1",
-	"GIT_CONFIG_KEY_0":      "safe.directory",
-	"GIT_CONFIG_VALUE_0":    WorkspaceCheckout,
-}
+// WorkspaceRef names the source bundle's single ref.
+const WorkspaceRef = "refs/gavel/workspace"
 
 // WorkspaceSpec is what an actor's workspace volumes serve: org's repository RepoID, from run Run
 // at ref Ref, or from Ref alone, with its linked checkouts. Shared marks a sticky sandbox's,
@@ -87,12 +47,6 @@ func (s WorkspaceSpec) Validate() error {
 		return fmt.Errorf("a workspace of repository %s names the run or ref it checks out", s.RepoID)
 	}
 	return nil
-}
-
-// WorkspaceRegistry records what an actor's workspace volumes serve, under its UID, before it
-// first resumes.
-type WorkspaceRegistry interface {
-	Register(ctx context.Context, actorUID string, spec WorkspaceSpec) error
 }
 
 // WorkspaceBundle writes to w a git bundle of rev in the bare repository gitDir, holding the full

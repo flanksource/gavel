@@ -1,10 +1,8 @@
 package csicontroller
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 
@@ -19,31 +17,22 @@ const (
 	// SourcePath serves a workspace grant's source as a git bundle of the one ref
 	// sandbox.WorkspaceRef, at the commit to check out.
 	SourcePath = "/api/workspace/source"
-	// StatusPath answers which of a node's volumes are deleted, to the proxy service.
-	StatusPath = "/api/workspace/volumes/status"
-
-	maxStatusBytes = 4 << 20
 )
 
-// Endpoints serve gavel-proxy's node plugin: the source each workspace grant checks out, and
-// which of a node's volumes it may drop.
+// Endpoints serves source bundles authorized by workspace grants.
 type Endpoints struct {
-	DB       *gorm.DB
-	Sources  *sandbox.Sources
-	Registry Registry
+	DB      *gorm.DB
+	Sources *sandbox.Sources
 	// Verify verifies workspace grants: the public half of the grant key, its issuer and audience.
 	Verify proxygrant.WorkspaceVerifyOptions
 	// TokenKey verifies the run token a run's grant carries.
 	TokenKey []byte
-	// ServiceToken is the proxy service credential, GAVEL_PROXY_SERVICE_TOKEN.
-	ServiceToken string
 }
 
-// Handler routes SourcePath and StatusPath.
+// Handler routes SourcePath.
 func (e *Endpoints) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+SourcePath, e.handleSource)
-	mux.HandleFunc("POST "+StatusPath, e.handleStatus)
 	return mux
 }
 
@@ -90,54 +79,6 @@ func (e *Endpoints) handleSource(w http.ResponseWriter, r *http.Request) {
 			}
 			http.Error(w, fmt.Sprintf("bundle %s of %s: %v", rev, grant.Repo, err), status)
 		}
-	}
-}
-
-// statusRequest and statusResponse are the node plugin's volume status exchange.
-type statusRequest struct {
-	Shell string   `json:"shell,omitempty"`
-	Node  string   `json:"node"`
-	IDs   []string `json:"ids"`
-}
-
-type statusResponse struct {
-	Deleted []string `json:"deleted"`
-}
-
-func (e *Endpoints) handleStatus(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	if !proxygrant.ServiceAuthorized(r, e.ServiceToken) {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		http.Error(w, "proxy service authentication required", http.StatusUnauthorized)
-		return
-	}
-	var req statusRequest
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxStatusBytes))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&req); err != nil || decoder.Decode(new(json.RawMessage)) != io.EOF || req.Node == "" {
-		http.Error(w, `expected one {"node": <node>, "ids": [<volume id>...]}`, http.StatusBadRequest)
-		return
-	}
-	if req.Shell != "" {
-		if len(req.IDs) != 1 || (req.Shell != "bash" && req.Shell != "zsh") {
-			http.Error(w, "invalid shell report", http.StatusBadRequest)
-			return
-		}
-		res := e.DB.WithContext(r.Context()).Exec(`UPDATE workspace_volumes v SET shell=? FROM workspace_actors a WHERE v.actor_uid=a.actor_uid AND a.interactive AND v.id=? AND v.node=? AND v.profile='workspace' AND v.deleted_at IS NULL`, req.Shell, req.IDs[0], req.Node)
-		if res.Error != nil || res.RowsAffected != 1 {
-			http.Error(w, "workspace stage refused", http.StatusConflict)
-			return
-		}
-	}
-	deleted, err := e.Registry.Deleted(r.Context(), req.Node, req.IDs)
-	if err != nil {
-		logger.Warnf("%v", err)
-		http.Error(w, "could not read the volumes' status", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(statusResponse{Deleted: deleted}); err != nil {
-		logger.Warnf("write node %s's volume status: %v", req.Node, err)
 	}
 }
 

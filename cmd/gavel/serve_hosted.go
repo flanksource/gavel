@@ -140,9 +140,8 @@ func runHostedDashboard(opts DashboardOptions) error {
 // hostedStack is what --auth clerk serves over HTTP, and the membership resolver the
 // push server shares with it.
 type hostedStack struct {
-	workspace *workspacessh.Service
-	handler   http.Handler
-	members   *api.Members
+	handler http.Handler
+	members *api.Members
 	// dispatcher runs push checks; nil without --sandbox.
 	dispatcher *sandbox.Dispatcher
 	// stop releases every organization's Server.
@@ -250,7 +249,7 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 			templates = dispatcher.Templates
 		}
 		go sweepSandboxEvery(ctx, dispatcher, sweeper, templates)
-		if dispatcher.Sticky != nil {
+		if dispatcher.Sticky != nil && !opts.WorkspaceSSH {
 			go dispatcher.Sticky.Watch(ctx, stickyInterval)
 		}
 		if dispatcher.Admission != nil {
@@ -385,31 +384,19 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		Cache:         cache,
 	}
 	root := http.NewServeMux()
-	var ws *workspacessh.Service
 	if opts.WorkspaceSSH {
-		if dispatcher == nil || dispatcher.Admission == nil {
-			stop()
-			return hostedStack{}, errors.New("workspace SSH requires substrate admission")
+		access := &workspacessh.Service{DB: db, Members: auth.Members, Access: auth.Access, Issuer: issuer, Sources: sources}
+		if dispatcher != nil && dispatcher.Admission != nil {
+			access.Plans = dispatcher.Admission.Budgets.Plans
+			access.RunLifetime = dispatcher.RunLifetime()
 		}
-		templates, err := orgTemplates(opts, db)
-		if err != nil {
-			stop()
-			return hostedStack{}, err
-		}
-		templates.ExternalVolumes = sandbox.WorkspaceVolumes
-		closeHosted := stop
-		stop = func() {
-			if err := templates.Client.Close(); err != nil {
-				logger.Errorf("close workspace client: %v", err)
-			}
-			closeHosted()
-		}
-		if err := serveWorkspaceVolumes(ctx, opts, db, sources, runTokenKey(secret), root); err != nil {
+		if err := serveWorkspaceAccess(ctx, opts, root, access, runTokenKey(secret)); err != nil {
 			stop()
 			return hostedStack{}, err
 		}
-		ws = &workspacessh.Service{DB: db, Members: auth.Members, Access: auth.Access, Issuer: issuer, Sources: sources, Templates: templates, Admission: dispatcher.Admission, Timeout: dispatcher.RunTimeout()}
-		root.Handle("/api/workspace/access", ws)
+		if dispatcher != nil && dispatcher.Sticky != nil {
+			dispatcher.Sticky.Proxy = access
+		}
 	}
 	root.Handle("/api/ci/", ciResults.Handler())
 	root.Handle("/api/runs/", runs.Handler())
@@ -431,7 +418,7 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		root.Handle(billingWebhookPath, billingWebhook)
 	}
 	root.Handle("/", auth.Middleware(mux, shell.Handler()))
-	return hostedStack{workspace: ws, handler: root, members: auth.Members, stop: stop, dispatcher: dispatcher}, nil
+	return hostedStack{handler: root, members: auth.Members, stop: stop, dispatcher: dispatcher}, nil
 }
 
 // hostedSources is where sandbox jobs and hosted todo workspaces read repositories from: the
@@ -600,7 +587,7 @@ func hostedPushServer(opts DashboardOptions, db *gorm.DB, stack hostedStack) (*s
 		HostKeyPath: hostKey,
 		RepoDir:     filepath.Join(opts.DataDir, "repos"),
 		Authorizer:  serve.DBAuthorizer{DB: db, Members: stack.members, Issuer: strings.TrimRight(opts.ClerkIssuer, "/"), DataDir: opts.DataDir},
-		OnPushed:    pushChecks(stack.dispatcher), Workspace: stack.workspace, Version: version,
+		OnPushed:    pushChecks(stack.dispatcher), Version: version,
 	})
 }
 

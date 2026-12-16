@@ -36,6 +36,12 @@ const rollHoursQuery = `
 		UNION ALL
 		SELECT org_id, true, true, cpu_millicores, memory_bytes, started_at, COALESCE(ended_at, now())
 		FROM sticky_sandbox_spans WHERE started_at < @to AND (ended_at IS NULL OR ended_at > @from)
+        UNION ALL
+        SELECT org_id, true, true, (event->'amounts'->>'millicores')::bigint, (event->'amounts'->>'memory_bytes')::bigint,
+            observed_at - (event->'amounts'->>'seconds')::bigint * interval '1 second', observed_at
+        FROM proxy_usage_history
+        WHERE observed_at > @from AND observed_at < CAST(@to AS timestamptz) + interval '2 minutes'
+            AND event->>'operation' IN ('extend','settle') AND event->'amounts'->>'seconds' IS NOT NULL
 	), held AS (
 		SELECT spans.org_id, hours.start,
 			COALESCE(sum(spans.cpu_millicores / 1000.0 * EXTRACT(EPOCH FROM LEAST(spans.span_end, hours."end") - GREATEST(spans.span_start, hours.start))) FILTER (WHERE spans.sized), 0) AS core_seconds,

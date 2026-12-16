@@ -2,8 +2,7 @@ package workspacessh
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,68 +10,33 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/gavel/budget"
+
 	"github.com/flanksource/gavel/api"
 	"github.com/flanksource/gavel/sandbox"
-	"github.com/gliderlabs/ssh"
 	"github.com/google/uuid"
-	"golang.org/x/crypto/bcrypt"
-	gossh "golang.org/x/crypto/ssh"
 	"gorm.io/gorm"
 )
 
 type Service struct {
-	DB        *gorm.DB
-	Members   *api.Members
-	Access    *api.AccessTokenVerifier
-	Issuer    string
-	Sources   *sandbox.Sources
-	Templates *sandbox.OrgTemplates
-	Admission *sandbox.Admission
-	Timeout   time.Duration
+	Plans                                 budget.Plans
+	RunLifetime                           time.Duration
+	DB                                    *gorm.DB
+	Members                               *api.Members
+	Access                                *api.AccessTokenVerifier
+	Issuer                                string
+	Sources                               *sandbox.Sources
+	Key                                   ed25519.PrivateKey
+	ServiceToken, URL, Audience, ProxyURL string
+	Client                                *http.Client
 }
 
 type credential struct {
 	Fingerprint string
 	TokenID     uuid.UUID
 }
-type tokenKey struct{}
-
-const workspaceTokenPrefix = "gws_"
-
-func WorkspaceLogin(user string) bool {
-	return user == "ws" || strings.HasPrefix(user, "ws-")
-}
-
-func (s *Service) Password(ctx ssh.Context, password string) bool {
-	if !WorkspaceLogin(ctx.User()) || !strings.HasPrefix(password, workspaceTokenPrefix) {
-		return false
-	}
-	rawID, secret, ok := strings.Cut(strings.TrimPrefix(password, workspaceTokenPrefix), ".")
-	if !ok || len(secret) != base64.RawURLEncoding.EncodedLen(32) {
-		return false
-	}
-	id, err := uuid.Parse(rawID)
-	if err != nil || id.String() != rawID {
-		return false
-	}
-	var digest string
-	row := s.DB.WithContext(ctx).Raw("SELECT digest FROM workspace_access WHERE id=? AND key_id IS NULL AND expires_at>now()", id).Scan(&digest)
-	if row.Error != nil || row.RowsAffected != 1 || bcrypt.CompareHashAndPassword([]byte(digest), []byte(secret)) != nil {
-		return false
-	}
-	ctx.SetValue(tokenKey{}, id)
-	return true
-}
-
-func identity(sess ssh.Session) credential {
-	if key := sess.PublicKey(); key != nil {
-		return credential{Fingerprint: gossh.FingerprintSHA256(key)}
-	}
-	id, _ := sess.Context().Value(tokenKey{}).(uuid.UUID)
-	return credential{TokenID: id}
-}
-
 type grant struct {
+	Workspace                  string
 	ID, OrgID, RepoID, UserID  uuid.UUID
 	Subject, Repository, Rules string
 	ExpiresAt                  time.Time
@@ -84,17 +48,15 @@ func (s *Service) grants(ctx context.Context, c credential, r Request) ([]grant,
 		return nil, errDenied
 	}
 	query := s.DB.WithContext(ctx).Table("workspace_access a").
-		Select("a.id,a.org_id,a.repo_id,a.user_id,a.expires_at,a.policy::text AS rules,u.clerk_user_id AS subject,lower(CASE WHEN r.source='push' THEN o.slug || '/' || r.name ELSE r.name END) AS repository").
+		Select("a.id,a.org_id,a.repo_id,a.user_id,a.expires_at,a.workspace,a.policy::text AS rules,u.clerk_user_id AS subject,lower(CASE WHEN r.source='push' THEN o.slug || '/' || r.name ELSE r.name END) AS repository").
 		Joins("JOIN users u ON u.id=a.user_id JOIN orgs o ON o.id=a.org_id AND o.issuer=u.issuer JOIN repos r ON r.id=a.repo_id AND r.org_id=o.id").
 		Where("a.expires_at>now() AND u.issuer=? AND (r.source='push' OR (r.source='github' AND EXISTS (SELECT FROM github_installations i WHERE i.id=r.installation_id AND i.org_id=o.id AND i.suspended_at IS NULL)))", s.Issuer)
 	if c.TokenID != uuid.Nil {
-		query = query.Where("a.id=? AND a.key_id IS NULL AND a.digest IS NOT NULL", c.TokenID)
+		query = query.Where("a.id=? AND a.key_id IS NULL", c.TokenID)
 	} else {
-		query = query.Joins("JOIN user_ssh_keys k ON k.id=a.key_id AND k.user_id=u.id").Where("k.fingerprint=? AND a.digest IS NULL", c.Fingerprint)
+		query = query.Joins("JOIN user_ssh_keys k ON k.id=a.key_id AND k.user_id=u.id").Where("k.fingerprint=?", c.Fingerprint)
 	}
-	if r.Login != "" {
-		query = query.Joins("JOIN ssh_workspaces w ON w.user_id=u.id AND w.repo_id=r.id AND w.org_id=o.id").Where("w.id::text=?", r.Login)
-	}
+
 	var all, allowed []grant
 	if err := query.Scan(&all).Error; err != nil {
 		return nil, err
@@ -120,6 +82,7 @@ func (s *Service) grants(ctx context.Context, c credential, r Request) ([]grant,
 }
 
 type Issue struct {
+	Workspace string     `json:"workspace,omitempty"`
 	RepoID    uuid.UUID  `json:"repoId"`
 	UserID    uuid.UUID  `json:"userId"`
 	KeyID     *uuid.UUID `json:"keyId,omitempty"`
@@ -180,7 +143,13 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	id, secret, err := issue(db, scope.OrgID, req)
+	var id uuid.UUID
+	var secret string
+	err = db.Transaction(func(tx *gorm.DB) error {
+		var issueErr error
+		id, secret, issueErr = s.issue(tx, scope.OrgID, req)
+		return issueErr
+	})
 	if err != nil {
 		http.Error(w, "workspace access refused or already granted", http.StatusConflict)
 		return
@@ -191,36 +160,36 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func issue(db *gorm.DB, org uuid.UUID, r Issue) (uuid.UUID, string, error) {
+func (s *Service) issue(db *gorm.DB, org uuid.UUID, r Issue) (uuid.UUID, string, error) {
 	id := uuid.New()
-	var secret string
-	var hash *string
-	if r.KeyID == nil {
-		data := make([]byte, 32)
-		if _, err := rand.Read(data); err != nil {
-			return uuid.Nil, "", err
-		}
-		value := base64.RawURLEncoding.EncodeToString(data)
-		encoded, err := bcrypt.GenerateFromPassword([]byte(value), bcrypt.DefaultCost)
-		if err != nil {
-			return uuid.Nil, "", err
-		}
-		secret = workspaceTokenPrefix + id.String() + "." + value
-		h := string(encoded)
-		hash = &h
+	if reqName := r.Workspace; reqName != "" && !namePattern.MatchString(reqName) {
+		return uuid.Nil, "", errDenied
 	}
 	rules, err := json.Marshal(r.Policy)
 	if err != nil {
 		return uuid.Nil, "", err
 	}
-	result := db.Exec(`INSERT INTO workspace_access(id,org_id,repo_id,user_id,key_id,digest,policy,expires_at)
+	result := db.Exec(`INSERT INTO workspace_access(id,org_id,repo_id,user_id,key_id,workspace,policy,expires_at)
  SELECT ?,m.org_id,r.id,m.user_id,?,?,?::jsonb,? FROM org_memberships m JOIN repos r ON r.org_id=m.org_id
- WHERE m.org_id=? AND r.id=? AND m.user_id=? AND (?::uuid IS NULL OR EXISTS(SELECT FROM user_ssh_keys k WHERE k.id=? AND k.user_id=m.user_id))`, id, r.KeyID, hash, string(rules), r.ExpiresAt, org, r.RepoID, r.UserID, r.KeyID, r.KeyID)
+ WHERE m.org_id=? AND r.id=? AND m.user_id=? AND (?::uuid IS NULL OR EXISTS(SELECT FROM user_ssh_keys k WHERE k.id=? AND k.user_id=m.user_id))`, id, r.KeyID, r.Workspace, string(rules), r.ExpiresAt, org, r.RepoID, r.UserID, r.KeyID, r.KeyID)
 	if result.Error != nil {
 		return uuid.Nil, "", result.Error
 	}
 	if result.RowsAffected != 1 {
 		return uuid.Nil, "", errors.New("unknown credential owner or repository")
 	}
-	return id, secret, nil
+	if r.KeyID != nil {
+		return id, "", nil
+	}
+	issuer := *s
+	issuer.DB = db
+	gs, err := issuer.grants(db.Statement.Context, credential{TokenID: id}, Request{})
+	if err != nil || len(gs) != 1 {
+		return uuid.Nil, "", errDenied
+	}
+	reply, err := s.sign(db.Statement.Context, gs[0], Exchange{Workspace: r.Workspace}, bearerType)
+	if err != nil {
+		return uuid.Nil, "", err
+	}
+	return id, reply.Token, nil
 }

@@ -46,9 +46,9 @@ service:
 workspace:
   substrate:
     enabled: false
-    port: 9811
+    proxyURL: ""
     audience: gavel-proxy
-    # Existing Secret containing signing.pem and service-token.
+    # Existing Secret containing signing.pem, service-token and redis-url.
     secretName: ""
 
 ssh:

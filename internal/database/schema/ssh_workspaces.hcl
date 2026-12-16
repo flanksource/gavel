@@ -20,9 +20,9 @@ table "workspace_access" {
     type = uuid
     null = true
   }
-  column "digest" {
+  column "workspace" {
     type = text
-    null = true
+    null = false
   }
   column "policy" {
     type = jsonb
@@ -63,73 +63,28 @@ table "workspace_access" {
   }
 }
 
-table "ssh_workspaces" {
-  schema = schema.public
-  column "id" {
-    type = uuid
-    null = false
-  }
-  column "org_id" {
-    type = uuid
-    null = false
-  }
-  column "repo_id" {
-    type = uuid
-    null = false
-  }
-  column "user_id" {
-    type = uuid
-    null = false
-  }
-  column "name" {
-    type = text
-    null = false
-  }
-  column "ref" {
-    type = text
-    null = false
-  }
-  column "sha" {
-    type = text
-    null = false
-  }
-  column "actor_uid" {
-    type = uuid
-    null = true
-  }
-  column "lease" {
-    type = uuid
-    null = true
-  }
-  column "expires_at" {
-    type = timestamptz
-    null = true
-  }
-  column "state" {
-    type = text
-    null = false
-  }
-  primary_key { columns = [column.id] }
-  index "ssh_workspaces_identity" {
-    unique = true
-    columns = [column.repo_id, column.user_id, column.name]
-  }
-  foreign_key "ssh_workspaces_repo_id_fkey" {
-    columns = [column.repo_id]
-    ref_columns = [table.repos.column.id]
-    on_delete = CASCADE
-    on_update = NO_ACTION
-  }
-  foreign_key "ssh_workspaces_org_id_fkey" {
-    columns = [column.org_id]
-    ref_columns = [table.orgs.column.id]
-    on_delete = CASCADE
-    on_update = NO_ACTION
-  }
-  foreign_key "ssh_workspaces_user_id_fkey" {
-    columns = [column.user_id]
-    ref_columns = [table.users.column.id]
-    on_delete = CASCADE
-    on_update = NO_ACTION
-  }
+table "proxy_budget_versions" {
+ schema = schema.public
+ column "org_id" { type = uuid }
+ column "revision" { type = bigint }
+ column "limits" { type = jsonb }
+ primary_key { columns = [column.org_id] }
+}
+table "proxy_usage_history" {
+ schema = schema.public
+ column "org_id" { type = uuid }
+ column "epoch" { type = text }
+ column "sequence" { type = bigint }
+ column "observed_at" { type = timestamptz }
+ column "event" { type = jsonb }
+ primary_key { columns = [column.org_id,column.epoch,column.sequence] }
+ index "proxy_usage_by_time" { columns = [column.observed_at] }
+}
+table "proxy_usage_checkpoints" {
+ schema = schema.public
+ column "org_id" { type = uuid }
+ column "epoch" { type = text }
+ column "sequence" { type = bigint }
+ column "snapshot" { type = jsonb }
+ primary_key { columns = [column.org_id] }
 }

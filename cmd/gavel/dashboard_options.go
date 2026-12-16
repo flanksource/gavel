@@ -37,7 +37,8 @@ const (
 // only (withEnv), so they never appear in flags, shell history or process lists.
 type DashboardOptions struct {
 	WorkspaceSSH         bool   `flag:"workspace-ssh" help:"Enable private SSH workspaces on Substrate using the proxy CSI controller"`
-	WorkspaceCSIAddr     string `flag:"workspace-csi-addr" default:":9811" help:"Internal CSI controller listen address"`
+	ProxyURL             string `flag:"workspace-proxy-url" help:"Gavel Proxy control service HTTPS origin"`
+	proxyRedis           string
 	ProxyGrantPrivateKey string `flag:"proxy-grant-private-key" help:"Ed25519 PKCS#8 key for workspace grants"`
 	ProxyGrantAudience   string `flag:"proxy-grant-audience" help:"Audience of workspace grants"`
 	proxyServiceToken    string
@@ -119,6 +120,7 @@ func (o DashboardOptions) withEnv(getenv func(string) string) DashboardOptions {
 		}
 	}
 	o.proxyServiceToken = getenv("GAVEL_PROXY_SERVICE_TOKEN")
+	o.proxyRedis = getenv("GAVEL_PROXY_REDIS_URL")
 	o.clerkSecretKey = getenv("CLERK_SECRET_KEY")
 	o.secretKey = getenv("GAVEL_SECRET_KEY")
 	o.credentialProviderToken = getenv("GAVEL_CREDENTIAL_PROVIDER_TOKEN")
@@ -162,11 +164,8 @@ func (o DashboardOptions) Validate() error {
 	var problems []error
 	add := func(format string, args ...any) { problems = append(problems, fmt.Errorf(format, args...)) }
 	if o.WorkspaceSSH {
-		if o.Auth != authClerk || o.SSHAddr == "" || o.Sandbox != "substrate" {
-			add("--workspace-ssh requires hosted SSH, --auth clerk and --sandbox substrate")
-		}
-		if _, port, err := net.SplitHostPort(o.WorkspaceCSIAddr); err != nil || port == "" {
-			add("invalid --workspace-csi-addr")
+		if o.Auth != authClerk || !strings.HasPrefix(o.ProxyURL, "https://") || o.proxyRedis == "" {
+			add("--workspace-ssh requires Clerk, --workspace-proxy-url with HTTPS and GAVEL_PROXY_REDIS_URL")
 		}
 		if o.ProxyGrantPrivateKey == "" || o.ProxyGrantAudience == "" || len(o.proxyServiceToken) < 32 || strings.ContainsAny(o.proxyServiceToken, " \n\t\r") {
 			add("--workspace-ssh requires proxy grant key, audience and a GAVEL_PROXY_SERVICE_TOKEN of at least 32 characters without whitespace")

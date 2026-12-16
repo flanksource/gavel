@@ -14,6 +14,12 @@ import (
 	"github.com/creack/pty"
 )
 
+type frame struct {
+	Data          []byte
+	Width, Height int
+	Signal        string
+}
+
 func (f frame) size() (*pty.Winsize, error) {
 	if f.Width < 1 || f.Width > 65535 || f.Height < 1 || f.Height > 65535 {
 		return nil, errors.New("invalid terminal size")

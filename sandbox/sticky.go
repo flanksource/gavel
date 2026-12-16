@@ -79,6 +79,7 @@ type StickySandbox struct {
 // StickySandboxes keeps an organization's sticky sandboxes on substrate. A serve has one, as it has
 // one Admission: what each sandbox's line holds is kept here.
 type StickySandboxes struct {
+	Proxy  StickyProxy
 	DB     *gorm.DB
 	Client *substrate.Client
 	// Templates gives each sandbox its organization's template, and tells when it changed.
@@ -167,7 +168,7 @@ func (s *StickySandboxes) Create(ctx context.Context, scope tenant.Scope, name s
 	if err != nil {
 		return StickySandbox{}, err
 	}
-	if s.Admission != nil {
+	if s.Proxy == nil && s.Admission != nil {
 		if err := s.Admission.Fits(ctx, scope.OrgID, template.Size); err != nil {
 			return StickySandbox{}, err
 		}
@@ -186,7 +187,12 @@ func (s *StickySandboxes) Create(ctx context.Context, scope tenant.Scope, name s
 		id, scope.OrgID, name, sandbox.Environment, scope.UserID).Error; err != nil {
 		return StickySandbox{}, fmt.Errorf("create sticky sandbox %s: %w", name, err)
 	}
-	if err := s.start(ctx, sandbox, template, "created"); err != nil {
+	if s.Proxy != nil {
+		err = s.createRemote(ctx, sandbox, template)
+	} else {
+		err = s.start(ctx, sandbox, template, "created")
+	}
+	if err != nil {
 		s.setStatus(context.WithoutCancel(ctx), id, "deleted", "its environment could not be created: "+err.Error())
 		return StickySandbox{}, err
 	}
@@ -210,6 +216,12 @@ func (s *StickySandboxes) Delete(ctx context.Context, org, id uuid.UUID) error {
 		return fmt.Errorf("delete sticky sandbox %s: %w", id, err)
 	}
 	defer lease.Release()
+	if s.Proxy != nil {
+		if err := s.Proxy.Sticky(ctx, StickyRequest{Action: "delete", Org: org, ID: id}); err != nil {
+			return err
+		}
+		return s.DB.WithContext(ctx).Exec("UPDATE sticky_sandboxes SET status='deleted',status_message='',deleted_at=now() WHERE id=?", id).Error
+	}
 	return s.remove(ctx, id)
 }
 
@@ -231,6 +243,7 @@ func (s *StickySandboxes) remove(ctx context.Context, id uuid.UUID) error {
 
 // StickyLease is a run's turn in a sticky sandbox, which Release gives to the next run.
 type StickyLease struct {
+	closeRemote func()
 	// Sandbox is the sandbox as the run finds it, its environment running.
 	Sandbox StickySandbox
 	s       *StickySandboxes
@@ -242,7 +255,12 @@ func (l *StickyLease) Release() {
 	if l == nil {
 		return
 	}
-	l.once.Do(func() { l.s.release(l.Sandbox.ID) })
+	l.once.Do(func() {
+		if l.closeRemote != nil {
+			l.closeRemote()
+		}
+		l.s.release(l.Sandbox.ID)
+	})
 }
 
 // OnStop says how to stop the run holding the lease, as when its sandbox's worker is shutting down
@@ -273,7 +291,11 @@ func (s *StickySandboxes) Acquire(ctx context.Context, org uuid.UUID, place *Sti
 		err = fmt.Errorf("%w: sticky sandbox %s was deleted while the run waited for it", ErrStickySandboxNotFound, sandbox.Name)
 	}
 	if err == nil {
-		err = s.ensure(ctx, sandbox, s.workers(ctx), false, report)
+		if s.Proxy != nil {
+			err = s.acquireRemote(ctx, sandbox, lease)
+		} else {
+			err = s.ensure(ctx, sandbox, s.workers(ctx), false, report)
+		}
 	}
 	if err == nil {
 		sandbox, err = s.Get(ctx, org, id)

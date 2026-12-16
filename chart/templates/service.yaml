@@ -15,11 +15,6 @@ spec:
     - name: http
       port: {{ .Values.service.port }}
       targetPort: http
-    {{- if .Values.workspace.substrate.enabled }}
-    - name: csi
-      port: {{ .Values.workspace.substrate.port }}
-      targetPort: csi
-    {{- end }}
 {{- if .Values.ssh.enabled }}
 ---
 apiVersion: v1

@@ -4,8 +4,6 @@ package workspacessh
 import (
 	"errors"
 	"regexp"
-	"slices"
-	"strings"
 )
 
 var errDenied = errors.New("workspace not found or access denied")
@@ -32,44 +30,4 @@ var commands = map[string][]string{
 	"pwd":      {"/bin/pwd"},
 	"id":       {"/usr/bin/id"},
 	"uname -m": {"/usr/bin/uname", "-m"},
-}
-
-func (p Policy) command(r Request, shell string) ([]string, error) {
-	if shell != "bash" && shell != "zsh" {
-		return nil, errors.New("invalid workspace shell from CSI node")
-	}
-	argv, err := p.authorize(r)
-	if err != nil || argv != nil {
-		return argv, err
-	}
-	if r.Op == "shell" {
-		return []string{"/bin/" + shell, "-i"}, nil
-	}
-	return []string{"/bin/" + shell, "-c", r.Raw}, nil
-}
-
-// A nil argv on success means the command needs the shell selected by the CSI node.
-func (p Policy) authorize(r Request) ([]string, error) {
-	switch r.Op {
-	case "shell":
-		if p.Shell && len(r.Argv) == 0 && r.Raw == "" {
-			return nil, nil
-		}
-	case "exec":
-		if p.Exec {
-			if len(r.Argv) > 0 {
-				return r.Argv, nil
-			}
-			if r.Raw != "" {
-				return nil, nil
-			}
-		}
-		for _, name := range p.Commands {
-			argv, ok := commands[name]
-			if ok && (r.Raw == name || slices.Equal(r.Argv, strings.Split(name, " "))) {
-				return slices.Clone(argv), nil
-			}
-		}
-	}
-	return nil, errDenied
 }

@@ -1,31 +1,36 @@
 # SSH into a private workspace
 
-Hosted Gavel can open an interactive terminal or execute a command inside a Substrate actor. Each organization, repository, user and workspace name has its own checkout under `/workspace/src` and writable caches under `/cache`. Only one session can hold the workspace at a time.
+Gavel Proxy opens an interactive terminal or executes a command inside a Substrate actor. Each organization, repository, user and workspace name has its own checkout under `/workspace/src` and writable caches under `/cache`. Only one session can hold the workspace at a time.
 
 ## Operator setup
 
-Use an existing Substrate installation with external volumes enabled. Install the matching Gavel Proxy CSI node plugin on eligible nodes and use a runner image with Bash, Zsh and the updated Gavel binary. Set the shell in the Gavel Proxy builder configuration. Omitting the setting selects Bash.
+Use an existing Substrate installation with external volumes enabled. Install the matching Gavel Proxy CSI node plugin on eligible nodes and use a runner image with Bash, Zsh and the updated Gavel binary. Set the shell in the Gavel Proxy control configuration. Omitting the setting selects Bash.
 
 ```yaml
 workspace:
   shell: zsh
 ```
 
-The proxy validates the setting and reports it during staging. An invalid value or a missing executable fails the session. Configure all eligible nodes consistently.
+The proxy validates the setting at startup. The selected executable must exist in the runner image.
 
 On a Clerk-enabled Gavel installation with the Substrate sandbox configured, set the following Helm values.
 
 ```yaml
-ssh:
-  enabled: true
 workspace:
   substrate:
     enabled: true
+    proxyURL: https://control.example.com
     secretName: workspace-credentials
     audience: gavel-proxy
 ```
 
-The Secret must contain an Ed25519 PKCS#8 private key in `signing.pem` and a random whitespace-free `service-token` of at least 32 characters. Configure the node plugin with the matching public key, Gavel public URL as issuer, audience and service token. Restrict the internal CSI port (9811 by default) to Substrate control traffic. Verify the SSH host key before connecting.
+The Secret must contain an Ed25519 PKCS#8 private key in `signing.pem`, a random whitespace-free `service-token` of at least 32 characters and `redis-url` for the proxy checkpoint stream. Keep the signing key in Gavel. Configure the proxy with the corresponding public key and Gavel's public HTTPS origin as issuer. Use a separate node token for CSI status. Verify the proxy SSH host key before connecting.
+
+The control service verifies SSH key possession and sends the SHA-256 fingerprint to `POST /api/proxy/ssh/lookup`. For each channel it sends the fingerprint or user JWT, repository, workspace and requested scope to `POST /api/proxy/token/exchange`. Both routes require the service credential. Gavel verifies membership and access and returns a signed channel grant. Actor binding also returns separate workspace and cache grants. Shell, creation, removal, unrestricted exec and restricted exec are separate permissions.
+
+Each access JWT includes `remainingBudget` with the ledger epoch, sequence, policy version, observation time and available units per bucket. The snapshot can be stale immediately. The proxy reserves against live Redis balances and returns unused capacity on settlement. Gavel consumes ordered checkpoints from `gavel:{<org UUID>}:checkpoints`, stores them in `proxy_usage_history` and commits its cursor before acknowledging the stream. Investigate sequence gaps or epoch changes before permitting more work.
+
+Enable this configuration only after draining old sessions and migrating any existing actor, volume and sticky records. The new proxy uses its own database. Do not start it against an empty registry on nodes containing retained volumes.
 
 ## Grant access
 
@@ -33,11 +38,11 @@ An organization administrator signed into the hosted CLI can grant access to a m
 
 ```sh
 gavel workspace-access grant "$REPO_ID" "$USER_ID" --key "$KEY_ID" --create --shell --exec --remove --ttl 8h
-gavel workspace-access grant "$REPO_ID" "$USER_ID" --command pwd --command 'uname -m'
+gavel workspace-access grant "$REPO_ID" "$USER_ID" --workspace feature-a --command pwd --command 'uname -m'
 gavel workspace-access revoke "$GRANT_ID"
 ```
 
-Each credential has independent permissions. The restricted commands are exactly `pwd`, `id` and `uname -m`. Either `--shell` or unrestricted `--exec` permits arbitrary code execution as the guest user. Only grant these to trusted users. Active sessions periodically recheck access and end at credential expiry or the sandbox timeout.
+Each credential has independent permissions. The restricted commands are exactly `pwd`, `id` and `uname -m`. Either `--shell` or unrestricted `--exec` permits arbitrary code execution as the guest user. Only grant these to trusted users. Active sessions periodically recheck access and end at credential expiry or the proxy timeout.
 
 ## Connect
 
