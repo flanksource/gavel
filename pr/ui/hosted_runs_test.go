@@ -750,6 +750,13 @@ func TestHostedRunsUseTheRepositorysRuntimeForEachStep(t *testing.T) {
 	assert.Contains(t, steps, "run")
 	assert.Empty(t, context["runtimePresets"], "a hosted run picks no presets")
 	assert.NotEmpty(t, context["runtimes"])
+	for _, raw := range context["runtimes"].([]any) {
+		family := raw.(map[string]any)
+		for _, mode := range family["modes"].([]any) {
+			assert.NotEqual(t, "cmux", mode.(map[string]any)["mode"],
+				"%s offers cmux, which runs in a terminal on serve that a sandbox doesn't have", family["family"])
+		}
+	}
 
 	defaults := map[string]bool{}
 	for step, raw := range context["promptDefaults"].(map[string]any) {
