@@ -13,6 +13,7 @@ import (
 
 	"github.com/flanksource/gavel/comments"
 	"github.com/flanksource/gavel/internal/httpx"
+	"github.com/flanksource/gavel/pr/comment"
 )
 
 type CommentAPI struct{ Options Options }
@@ -42,19 +43,27 @@ func (a CommentAPI) request(ctx context.Context, method, path string, input, out
 		return err
 	}
 	var data []byte
-	if input != nil {
+	base, media := githubAPIBase(), "application/json"
+	accept := "application/vnd.github+json"
+	if image, ok := input.(comment.Image); ok {
+		if base == "https://api.github.com" {
+			base = "https://uploads.github.com"
+		}
+		media, data = image.MediaType, image.Data
+		accept = "application/json"
+	} else if input != nil {
 		data, err = json.Marshal(input)
 		if err != nil {
 			return err
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, githubAPIBase()+path, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", accept)
+	req.Header.Set("Content-Type", media)
 	resp, err := httpx.Shared.Do(req)
 	if err != nil {
 		return err

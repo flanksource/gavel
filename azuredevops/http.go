@@ -26,7 +26,11 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 	}
 	u.RawQuery = q.Encode()
 	var body []byte
-	if payload != nil {
+	contentType := "application/json"
+	if raw, ok := payload.([]byte); ok {
+		body = raw
+		contentType = "application/octet-stream"
+	} else if payload != nil {
 		body, err = json.Marshal(payload)
 		if err != nil {
 			return nil, nil, fmt.Errorf("encode Azure request: %w", err)
@@ -41,7 +45,7 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 		return nil, nil, err
 	}
 	req.Header.Set("Authorization", auth)
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Accept", "application/json")
 	if strings.Contains(path, "/logs/") {
 		req.Header.Set("Accept", "text/plain")
