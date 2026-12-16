@@ -61,7 +61,7 @@ func uploadAttachment(req *http.Request) (string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return "", fmt.Errorf("Azure DevOps attachment upload: %s", resp.Status)
+		return "", fmt.Errorf("upload Azure DevOps attachment: %s", resp.Status)
 	}
 	var attachment struct {
 		URL string `json:"url"`
