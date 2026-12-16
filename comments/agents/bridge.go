@@ -41,7 +41,7 @@ func (Captain) Live(ctx context.Context) ([]captaincli.SessionRecord, error) {
 	if err := OpenCaptain(ctx); err != nil {
 		return nil, err
 	}
-	result, err := captaincli.RunSessionList(ctx, captaincli.SessionListOptions{Live: true, Source: "all", All: true, Limit: 100})
+	result, err := captaincli.RunSessionLive(ctx, captaincli.SessionLiveOptions{Source: "all", All: true, Limit: 100})
 	return result.Sessions, err
 }
 
