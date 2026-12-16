@@ -55,7 +55,9 @@ func (p *prExecution) configure(prepared *preparedStep) error {
 			workflow.Commits = nil
 			spec.Workflow = &workflow
 		}
-		prepared.verifyTarget = &types.VerifyTarget{Source: types.VerifyTargetPR, PR: p.snapshot.PR.URL, SHA: p.target.HeadSHA, Branch: p.target.Branch}
+		if prepared.class == types.ModeVerify {
+			prepared.verifyTarget = &types.VerifyTarget{Source: types.VerifyTargetPR, PR: p.snapshot.PR.URL, SHA: p.target.HeadSHA, Branch: p.target.Branch}
+		}
 		return nil
 	}
 	workflow := api.Workflow{}
@@ -86,7 +88,8 @@ func openThreads(snapshot *model.StatusSnapshot) map[string]bool {
 }
 
 func (h *Host) resolvePR(ctx context.Context, todo *types.TODO, class types.RunMode, workDir string) (*prExecution, error) {
-	if todo.PR == nil || class == types.ModePlan {
+	// A plan reads the PR it plans for, read-only, the way a verification does.
+	if todo.PR == nil {
 		return nil, nil
 	}
 	if err := todo.PR.Validate(); err != nil {
