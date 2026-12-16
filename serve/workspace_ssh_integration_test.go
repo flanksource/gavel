@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/flanksource/captain/pkg/substrate"
@@ -25,6 +26,7 @@ import (
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"golang.org/x/crypto/bcrypt"
 	gossh "golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -75,6 +77,12 @@ var _ = Describe("Hosted workspace SSH", func() {
 		}
 		grant(&key, workspacessh.Policy{Commands: []string{"pwd"}})
 		token := grant(nil, workspacessh.Policy{Shell: true})
+		var digest string
+		Expect(db.Raw("SELECT digest FROM workspace_access WHERE id=?", token["id"]).Scan(&digest).Error).To(Succeed())
+		Expect(bcrypt.Cost([]byte(digest))).To(Equal(bcrypt.DefaultCost))
+		other := grant(nil, workspacessh.Policy{})
+		swapped := strings.Replace(token["token"], token["id"], other["id"], 1)
+		Expect(dial("ws", gossh.Password(swapped))).Error().To(HaveOccurred())
 		password := gossh.Password(token["token"])
 		Expect(dial("git", password)).Error().To(HaveOccurred())
 		for _, auth := range []gossh.AuthMethod{gossh.PublicKeys(f.signer), password} {

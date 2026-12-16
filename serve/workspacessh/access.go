@@ -3,9 +3,7 @@ package workspacessh
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,6 +15,7 @@ import (
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/gliderlabs/ssh"
 	"github.com/google/uuid"
+	"golang.org/x/crypto/bcrypt"
 	gossh "golang.org/x/crypto/ssh"
 	"gorm.io/gorm"
 )
@@ -33,16 +32,12 @@ type Service struct {
 }
 
 type credential struct {
-	Fingerprint, Digest string
+	Fingerprint string
+	TokenID     uuid.UUID
 }
 type tokenKey struct{}
 
 const workspaceTokenPrefix = "gws_"
-
-func digest(secret string) string {
-	sum := sha256.Sum256([]byte(secret))
-	return hex.EncodeToString(sum[:])
-}
 
 func WorkspaceLogin(user string) bool {
 	return user == "ws" || strings.HasPrefix(user, "ws-")
@@ -52,12 +47,20 @@ func (s *Service) Password(ctx ssh.Context, password string) bool {
 	if !WorkspaceLogin(ctx.User()) || !strings.HasPrefix(password, workspaceTokenPrefix) {
 		return false
 	}
-	hash := digest(password)
-	var ok bool
-	if err := s.DB.WithContext(ctx).Raw("SELECT EXISTS (SELECT FROM workspace_access WHERE digest=? AND expires_at>now())", hash).Scan(&ok).Error; err != nil || !ok {
+	rawID, secret, ok := strings.Cut(strings.TrimPrefix(password, workspaceTokenPrefix), ".")
+	if !ok || len(secret) != base64.RawURLEncoding.EncodedLen(32) {
 		return false
 	}
-	ctx.SetValue(tokenKey{}, hash)
+	id, err := uuid.Parse(rawID)
+	if err != nil || id.String() != rawID {
+		return false
+	}
+	var digest string
+	row := s.DB.WithContext(ctx).Raw("SELECT digest FROM workspace_access WHERE id=? AND key_id IS NULL AND expires_at>now()", id).Scan(&digest)
+	if row.Error != nil || row.RowsAffected != 1 || bcrypt.CompareHashAndPassword([]byte(digest), []byte(secret)) != nil {
+		return false
+	}
+	ctx.SetValue(tokenKey{}, id)
 	return true
 }
 
@@ -65,8 +68,8 @@ func identity(sess ssh.Session) credential {
 	if key := sess.PublicKey(); key != nil {
 		return credential{Fingerprint: gossh.FingerprintSHA256(key)}
 	}
-	hash, _ := sess.Context().Value(tokenKey{}).(string)
-	return credential{Digest: hash}
+	id, _ := sess.Context().Value(tokenKey{}).(uuid.UUID)
+	return credential{TokenID: id}
 }
 
 type grant struct {
@@ -77,15 +80,15 @@ type grant struct {
 }
 
 func (s *Service) grants(ctx context.Context, c credential, r Request) ([]grant, error) {
-	if (c.Digest == "") == (c.Fingerprint == "") {
+	if (c.TokenID == uuid.Nil) == (c.Fingerprint == "") {
 		return nil, errDenied
 	}
 	query := s.DB.WithContext(ctx).Table("workspace_access a").
 		Select("a.id,a.org_id,a.repo_id,a.user_id,a.expires_at,a.policy::text AS rules,u.clerk_user_id AS subject,lower(CASE WHEN r.source='push' THEN o.slug || '/' || r.name ELSE r.name END) AS repository").
 		Joins("JOIN users u ON u.id=a.user_id JOIN orgs o ON o.id=a.org_id AND o.issuer=u.issuer JOIN repos r ON r.id=a.repo_id AND r.org_id=o.id").
 		Where("a.expires_at>now() AND u.issuer=? AND (r.source='push' OR (r.source='github' AND EXISTS (SELECT FROM github_installations i WHERE i.id=r.installation_id AND i.org_id=o.id AND i.suspended_at IS NULL)))", s.Issuer)
-	if c.Digest != "" {
-		query = query.Where("a.digest=? AND a.key_id IS NULL", c.Digest)
+	if c.TokenID != uuid.Nil {
+		query = query.Where("a.id=? AND a.key_id IS NULL AND a.digest IS NOT NULL", c.TokenID)
 	} else {
 		query = query.Joins("JOIN user_ssh_keys k ON k.id=a.key_id AND k.user_id=u.id").Where("k.fingerprint=? AND a.digest IS NULL", c.Fingerprint)
 	}
@@ -197,8 +200,13 @@ func issue(db *gorm.DB, org uuid.UUID, r Issue) (uuid.UUID, string, error) {
 		if _, err := rand.Read(data); err != nil {
 			return uuid.Nil, "", err
 		}
-		secret = workspaceTokenPrefix + base64.RawURLEncoding.EncodeToString(data)
-		h := digest(secret)
+		value := base64.RawURLEncoding.EncodeToString(data)
+		encoded, err := bcrypt.GenerateFromPassword([]byte(value), bcrypt.DefaultCost)
+		if err != nil {
+			return uuid.Nil, "", err
+		}
+		secret = workspaceTokenPrefix + id.String() + "." + value
+		h := string(encoded)
 		hash = &h
 	}
 	rules, err := json.Marshal(r.Policy)
