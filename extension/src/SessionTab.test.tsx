@@ -16,7 +16,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe("SessionTab", () => {
   it("embeds the delivery session's transcript from gavel and links to its dashboard page", async () => {
     render(<SessionTab server={SERVER} sessionId="s-1" />);
-    await waitFor(() => expect(fetchMock.mock.calls.map(call => new URL(String(call[0])).pathname)).toContain("/api/captain/sessions/s-1"));
+    await waitFor(() => expect(fetchMock.mock.calls.map(call => new URL(String(call[0])).pathname)).toContain("/api/v1/sessions/s-1"));
     expect((await screen.findByRole("link", { name: "Open session in gavel" })).getAttribute("href")).toBe(`${SERVER}/sessions/s-1`);
   });
 

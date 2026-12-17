@@ -41,6 +41,7 @@ Subcommands:
   reopen   Reopen a closed PR (replaces gh pr reopen)
   merge    Merge a PR now, or enable auto-merge with --auto (replaces gh pr merge)
   logs     Save failed, timed out and cancelled job logs to files and print their tails
+  comment  Post Markdown with uploaded images to a GitHub or Azure DevOps PR
   resolve  Resolve an addressed review thread on an explicit PR
   search   Search the PR index the dashboard poller persisted (read-only, offline)
 
@@ -57,6 +58,7 @@ Examples:
   gavel pr merge 123 --head-sha HEAD          # rebase-merge PR #123 if its head is the local HEAD
   gavel pr merge 123 --auto --method squash   # squash-merge PR #123 once checks pass
   gavel pr logs 123               # write failed job logs to .gavel/pr-logs/123/
+  gavel pr comment 123 --body-file release-notes.md --dry-run
   gavel pr resolve 123 --thread PRRT_example # resolve an addressed review thread
   gavel pr search parser panic    # find indexed PRs by title words`,
 }

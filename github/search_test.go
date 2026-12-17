@@ -56,20 +56,20 @@ func TestBuildSearchQuery(t *testing.T) {
 			name:       "default single repo",
 			opts:       Options{Repo: "flanksource/gavel"},
 			searchOpts: PRSearchOptions{Author: "@me", Since: since, State: "open"},
-			expect:     "is:pr author:@me is:open updated:>2026-03-31 repo:flanksource/gavel",
+			expect:     "is:pr author:@me is:open updated:>2026-03-31T00:00:00Z repo:flanksource/gavel",
 		},
 		{
 			name:       "all repos in org",
 			opts:       Options{Token: "tok", Repo: "flanksource/gavel"},
 			searchOpts: PRSearchOptions{Author: "@me", Since: since, State: "open", All: true},
 			baseURL:    func(t *testing.T) string { return orgsResolveTo(t, "flanksource") },
-			expect:     "is:pr author:@me is:open updated:>2026-03-31 org:flanksource",
+			expect:     "is:pr author:@me is:open updated:>2026-03-31T00:00:00Z org:flanksource",
 		},
 		{
 			name:       "explicit org",
 			opts:       Options{Repo: "flanksource/gavel"},
 			searchOpts: PRSearchOptions{Author: "@me", Since: since, All: true, Org: "other-org"},
-			expect:     "is:pr author:@me is:open updated:>2026-03-31 org:other-org",
+			expect:     "is:pr author:@me is:open updated:>2026-03-31T00:00:00Z org:other-org",
 		},
 		{
 			name:       "state merged",
@@ -99,7 +99,7 @@ func TestBuildSearchQuery(t *testing.T) {
 			name:       "no author",
 			opts:       Options{Repo: "flanksource/gavel"},
 			searchOpts: PRSearchOptions{State: "open", Since: since},
-			expect:     "is:pr is:open updated:>2026-03-31 repo:flanksource/gavel",
+			expect:     "is:pr is:open updated:>2026-03-31T00:00:00Z repo:flanksource/gavel",
 		},
 		{
 			name:       "exclude bot authors",
@@ -156,7 +156,7 @@ func TestBuildSearchQueryForRepo(t *testing.T) {
 	result := buildSearchQueryForRepos([]string{"flanksource/duty"}, PRSearchOptions{
 		Author: "@me", Since: since, State: "open",
 	})
-	assert.Equal(t, "is:pr author:@me is:open updated:>2026-03-31 repo:flanksource/duty", result)
+	assert.Equal(t, "is:pr author:@me is:open updated:>2026-03-31T00:00:00Z repo:flanksource/duty", result)
 }
 
 func TestBuildSearchQueryForRepos(t *testing.T) {

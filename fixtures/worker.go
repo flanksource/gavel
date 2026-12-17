@@ -15,11 +15,13 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/captainconfig"
 	"github.com/flanksource/clicky/prompt"
+	"github.com/flanksource/gavel/fixtures/internal/prmutation"
 	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/slots"
 )
 
 const WorkerCommand = "__fixture-worker"
+const WorkerMutationsFlag = "--allow-pr-mutations"
 
 type workerSpec struct {
 	Layers       []api.SpecLayer
@@ -58,10 +60,11 @@ const workerProtocolVersion = 3
 // events on Output, and the parent's prompt answers on Answers — or, with
 // Stdio, on Input after the request.
 type WorkerIO struct {
-	Input   io.Reader
-	Output  io.Writer
-	Answers io.Reader
-	Stdio   bool
+	AllowPRMutations bool
+	Input            io.Reader
+	Output           io.Writer
+	Answers          io.Reader
+	Stdio            bool
 	// Runners resolves the runsOn runners of the steps this worker runs, which
 	// RunOptions.Runners cannot carry across the process boundary: set for a
 	// local isolated worker, nil for one on a runner (its steps run there).
@@ -161,6 +164,9 @@ func RunWorker(wio WorkerIO) error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if !wio.Stdio && wio.AllowPRMutations {
+		ctx = prmutation.Authorize(ctx)
+	}
 	request.Options.Context = ctx
 	request.Options.Runners = wio.Runners
 	if request.NodeOptions != nil {

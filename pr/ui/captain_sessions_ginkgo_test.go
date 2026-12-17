@@ -128,7 +128,7 @@ var _ = Describe("todo sessions served through Captain", Ordered, func() {
 	})
 
 	It("serves the attempt's unified session from the mounted Captain handler", func() {
-		recorder := get("/api/captain/sessions/" + execID.String())
+		recorder := get("/api/v1/sessions/" + execID.String())
 
 		Expect(recorder.Code).To(Equal(http.StatusOK), recorder.Body.String())
 		var detail session.Session
@@ -143,13 +143,13 @@ var _ = Describe("todo sessions served through Captain", Ordered, func() {
 	})
 
 	It("answers an unknown session with Captain's 404", func() {
-		recorder := get("/api/captain/sessions/" + uuid.NewString())
+		recorder := get("/api/v1/sessions/" + uuid.NewString())
 
 		Expect(recorder.Code).To(Equal(http.StatusNotFound), recorder.Body.String())
 	})
 
 	It("serves an existing metadata-only direct link with unavailable transcript detail", func() {
-		recorder := get("/api/captain/sessions/" + emptyID.String())
+		recorder := get("/api/v1/sessions/" + emptyID.String())
 		Expect(recorder.Code).To(Equal(http.StatusOK), recorder.Body.String())
 		var detail map[string]any
 		Expect(json.Unmarshal(recorder.Body.Bytes(), &detail)).To(Succeed())

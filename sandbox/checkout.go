@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,7 +43,7 @@ func (s *Sources) Checkout(ctx context.Context, repo Repo) (Checkout, error) {
 	if err != nil {
 		return Checkout{}, fmt.Errorf("resolve the default branch of %s: %w", repo.label(), err)
 	}
-	dir := filepath.Join(s.DataDir, "workspaces", repo.Org.String(), repo.ID.String())
+	dir := s.checkoutDir(repo)
 	lock, _ := s.checkouts.LoadOrStore(dir, &sync.Mutex{})
 	lock.(*sync.Mutex).Lock()
 	defer lock.(*sync.Mutex).Unlock()
@@ -55,6 +57,34 @@ func (s *Sources) Checkout(ctx context.Context, repo Repo) (Checkout, error) {
 		return Checkout{}, fmt.Errorf("check out the default branch of %s: %w", repo.label(), err)
 	}
 	return Checkout{Dir: dir, SHA: sha}, nil
+}
+
+// ErrCheckoutMoved is HoldCheckout's error when the checkout already moved to another commit.
+var ErrCheckoutMoved = errors.New("the repository's checkout moved to a newer commit")
+
+// HoldCheckout keeps repo's checkout at sha until release is called, so several reads from it
+// see one commit: Checkout waits until then. It fails with ErrCheckoutMoved when the checkout is
+// no longer at sha.
+func (s *Sources) HoldCheckout(ctx context.Context, repo Repo, sha string) (release func(), err error) {
+	dir := s.checkoutDir(repo)
+	lock, _ := s.checkouts.LoadOrStore(dir, &sync.Mutex{})
+	mu := lock.(*sync.Mutex)
+	mu.Lock()
+	out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		mu.Unlock()
+		return nil, fmt.Errorf("read the checkout of %s: %w", repo.label(), err)
+	}
+	if strings.TrimSpace(string(out)) != sha {
+		mu.Unlock()
+		return nil, ErrCheckoutMoved
+	}
+	return mu.Unlock, nil
+}
+
+// checkoutDir is the working tree of repo's checkout.
+func (s *Sources) checkoutDir(repo Repo) string {
+	return filepath.Join(s.DataDir, "workspaces", repo.Org.String(), repo.ID.String())
 }
 
 // checkoutSource is the repository a checkout of repo reads: sourceDir's, except that a GitHub

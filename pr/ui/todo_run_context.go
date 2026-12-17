@@ -204,7 +204,8 @@ func todoRunContext(ctx context.Context, workDir string) (todoRunContextResponse
 // the runtime the repository's configuration resolves it to. Those are the only runtimes its
 // runs use; serve's own agents and credentials aren't what a sandbox offers.
 func (s *Server) hostedRunContext(ctx context.Context, dir string) (todoRunContextResponse, error) {
-	provider, source, err := s.todoReadProviderContext(ctx, todoSource{Dir: dir})
+	// Checks the repository out, as a run would, since its .gavel.yaml is read from the checkout.
+	provider, source, err := s.todoProviderContext(ctx, todoSource{Dir: dir})
 	if err != nil {
 		return todoRunContextResponse{}, err
 	}
@@ -306,11 +307,13 @@ func stepDefaultRuntimes(defaults map[string]todoRunPromptDefault) ([]todoRunMod
 	return modes, models
 }
 
-// runtimeFamiliesOf is Captain's runtime catalog narrowed to the providers modes run on.
+// runtimeFamiliesOf is Captain's runtime catalog narrowed to the providers modes run on, without
+// cmux: it runs the agent in a terminal on serve, which a sandbox doesn't have.
 func runtimeFamiliesOf(modes []todoRunModeOption) []api.RuntimeFamily {
 	families := []api.RuntimeFamily{}
 	for _, family := range api.RuntimeCatalog() {
 		if slices.ContainsFunc(modes, func(mode todoRunModeOption) bool { return mode.Provider == family.Provider }) {
+			family.Modes = slices.DeleteFunc(family.Modes, func(mode api.RuntimeModeEntry) bool { return mode.Mode == string(api.ModeCmux) })
 			families = append(families, family)
 		}
 	}

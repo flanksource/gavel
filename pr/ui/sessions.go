@@ -29,7 +29,7 @@ const (
 	sessionProjectConcurrency = 4
 )
 
-// sessionsResponse is GET /api/sessions. Errors lists the projects whose git
+// sessionsResponse is GET /api/v1/sessions. Errors lists the projects whose git
 // state or todo links could not be read; their sessions are still listed,
 // without the parts that failed.
 type sessionsResponse struct {

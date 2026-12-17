@@ -285,10 +285,11 @@ func main() {
 // started it would have.
 func fixtureWorkerIO(args []string) (wio fixtures.WorkerIO, err error) {
 	switch {
-	case len(args) == 0:
+	case len(args) == 0 || len(args) == 1 && args[0] == fixtures.WorkerMutationsFlag:
 		if wio, err = fixtures.WorkerProcessIO(); err != nil {
 			return wio, err
 		}
+		wio.AllowPRMutations = len(args) == 1
 		resolver, err := newRunnerResolver(".")
 		if err != nil {
 			return wio, fmt.Errorf("remote runners: %w", err)
@@ -298,7 +299,7 @@ func fixtureWorkerIO(args []string) (wio fixtures.WorkerIO, err error) {
 	case len(args) == 1 && args[0] == fixtures.WorkerStdioFlag:
 		return fixtures.WorkerStdIO()
 	}
-	return fixtures.WorkerIO{}, fmt.Errorf("%s: unknown arguments %q; want none or %s", fixtures.WorkerCommand, args, fixtures.WorkerStdioFlag)
+	return fixtures.WorkerIO{}, fmt.Errorf("%s: unknown arguments %q; want none, %s or %s", fixtures.WorkerCommand, args, fixtures.WorkerStdioFlag, fixtures.WorkerMutationsFlag)
 }
 
 func execute() int {

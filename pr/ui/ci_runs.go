@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons/logger"
-	"github.com/flanksource/gavel/blob"
 )
 
 // ciRunView is one CI run in a repository's list: its summary row in test_run_caches.

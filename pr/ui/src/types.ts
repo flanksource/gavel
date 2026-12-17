@@ -212,6 +212,7 @@ export interface PRSyncStatus {
 export interface PRInfo {
   provider?: string;
   headRefOid?: string;
+  baseRefOid?: string;
   mergeStateStatus?: string;
   mergeReadiness?: { state: string; reasons?: string[] };
   reviewThreads?: PRComment[];

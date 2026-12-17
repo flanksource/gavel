@@ -327,7 +327,7 @@ func runCommitFlow(ctx context.Context, opts Options) (*Result, error) {
 			return nil, err
 		}
 		opts.IndexPatch, opts.Stage = "", StageStaged
-		result, err := runCommitFlow(ctx, opts)
+		result, err := runCommitFlow(context.WithValue(ctx, privateIndexKey{}, index), opts)
 		return result, index.close(ctx, err)
 	}
 	switch {
@@ -385,6 +385,9 @@ func runSingleCommit(ctx context.Context, opts Options) (*Result, error) {
 		logger.Infof("Skipping %d commit hook(s) due to --force", len(opts.Config.Hooks))
 	}
 
+	if err := checkIndexScope(ctx); err != nil {
+		return result, err
+	}
 	source, err = readStagedSource(opts.WorkDir)
 	if err != nil {
 		return result, err

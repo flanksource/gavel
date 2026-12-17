@@ -60,6 +60,12 @@ test:
 
 Gavel groups interleaved `go test -json` events by package, uses Go's package pass/fail events as the package outcome, and marks results replayed from Go's test cache. Use `--failed <snapshot>` to verify a repair, and `--show-passed` to expose successful tests. The Go command deadline is separate from the whole-run deadline.
 
+### See why packages re-ran in a gavel-proxy job
+
+Inside a [gavel-proxy](https://github.com/flanksource/gavel-proxy) job with Go cache tracking, Gavel logs how Go's result cache served the run, for example `Go cache: 142 cached, 9 ran (6 new binary, 2 inputs changed, 1 uncacheable)`. It also reports each package to the proxy, where `gavel-proxy usage --shared --history=tests` lists them.
+
+Gavel obtains the reasons by adding `gocachetest=1` to `GODEBUG` for these runs. Go makes `GODEBUG` part of the result key, so plain `go test` commands in the same job do not share results with Gavel runs. Runs outside a proxy job are unchanged.
+
 ## Framework configuration reference
 
 The fields below are the configuration for `test.frameworks.go`. Native framework configuration remains in its own project files.

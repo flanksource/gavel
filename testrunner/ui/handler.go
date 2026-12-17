@@ -458,7 +458,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/benchmarks", s.handleBenchJSON)
 	// Prompt lint results name the Captain prompt run producing them; the run and
 	// its transcript are Captain's to serve and follow.
-	mux.Handle("/api/captain/sessions/", http.StripPrefix("/api/captain/sessions", captaincli.SessionHandler()))
+	mux.Handle("/api/v1/sessions/", http.StripPrefix("/api/v1/sessions", captaincli.SessionHandler()))
 	mux.Handle("/api/captain/prompt/runs/", http.StripPrefix("/api/captain/prompt/runs", captaincli.PromptRunHandler()))
 	mux.HandleFunc(AssetsMount+"/", s.handleAssets)
 	return s.requireToken(s.restrictRun(mux))

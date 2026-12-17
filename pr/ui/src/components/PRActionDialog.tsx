@@ -171,7 +171,7 @@ function PRActionDialog({ initialDraft, modalProps, submit }: HostedModalProps) 
           {rebase.active && (
             <div className="flex items-center gap-2 text-xs">
               {rebase.state.status === 'running' && rebase.state.sessionId
-                ? <SessionTail src={`/api/captain/sessions/${encodeURIComponent(rebase.state.sessionId)}`} className="min-w-0 flex-1" />
+                ? <SessionTail src={`/api/v1/sessions/${encodeURIComponent(rebase.state.sessionId)}`} className="min-w-0 flex-1" />
                 : <span className="min-w-0 flex-1 text-muted-foreground">Starting the AI rebase…</span>}
               {rebase.state.status === 'running' && (
                 <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => { void rebase.stop(); }}>Stop</Button>

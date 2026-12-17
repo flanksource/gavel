@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/substrate"
+	"github.com/flanksource/commons-db/blob"
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/commons-db/secret"
-	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/budget"
 	"github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/modelkeys"
@@ -286,7 +286,7 @@ func TestDispatcherGivesEachRunItsOrganizationsKeys(t *testing.T) {
 	executor := &memoryExecutor{output: "ok\n"}
 	dispatcher, db, _, org := newDispatcher(t, executor)
 	withModelKeys(t, dispatcher)
-	addModelKey(t, dispatcher.Keys, org, "claude-code-oauth-token", "sk-ant-oat01-dispatch-test")
+	addModelKey(t, dispatcher.Keys, org, "anthropic-api-key", "sk-ant-api01-dispatch-test")
 
 	run, err := dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent"}, nil)
 	require.NoError(t, err)
@@ -294,10 +294,10 @@ func TestDispatcherGivesEachRunItsOrganizationsKeys(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, executor.submitted, 1)
 	assert.Equal(t, []substrate.Credential{{
-		Host: "api.anthropic.com", Header: "Authorization", Prefix: "Bearer ", Env: "CLAUDE_CODE_OAUTH_TOKEN",
+		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY",
 		URI: "ate-secret://gavel/beta/" + run.ID.String() + "/anthropic",
 	}}, executor.submitted[0].Credentials)
-	assert.NotContains(t, executor.submitted[0].SecretEnv, "CLAUDE_CODE_OAUTH_TOKEN", "the key itself never reaches the job")
+	assert.NotContains(t, executor.submitted[0].SecretEnv, "ANTHROPIC_API_KEY", "the key itself never reaches the job")
 
 	other := uuid.New()
 	require.NoError(t, db.Exec(`INSERT INTO orgs (id, issuer, clerk_org_id, name) VALUES (?, 'https://clerk.example', ?, 'Other')`, other, other.String()).Error)
@@ -349,7 +349,7 @@ func TestDispatcherRecordsTheKeyEachRunStartsWith(t *testing.T) {
 	executor := &memoryExecutor{output: "ok\n"}
 	dispatcher, db, _, org := newDispatcher(t, executor)
 	withModelKeys(t, dispatcher)
-	addModelKey(t, dispatcher.Keys, org, "claude-code-oauth-token", "sk-ant-oat01-dispatch-test")
+	addModelKey(t, dispatcher.Keys, org, "anthropic-api-key", "sk-ant-api01-dispatch-test")
 	spare, err := dispatcher.Keys.Add(t.Context(), org, nil, modelkeys.NewKey{Name: "Spare", Kind: "anthropic-api-key", Value: "sk-ant-api03-dispatch-spare"})
 	require.NoError(t, err)
 
@@ -361,7 +361,7 @@ func TestDispatcherRecordsTheKeyEachRunStartsWith(t *testing.T) {
 
 	value, err := dispatcher.Keys.RunValue(t.Context(), org, run.ID, "anthropic")
 	require.NoError(t, err)
-	assert.Equal(t, "sk-ant-oat01-dispatch-test", value, "the key in use when it started")
+	assert.Equal(t, "sk-ant-api01-dispatch-test", value, "the key in use when it started")
 	var pinned int64
 	require.NoError(t, db.Raw(`SELECT count(*) FROM sandbox_run_model_keys WHERE run_id = ?`, run.ID).Scan(&pinned).Error)
 	assert.Equal(t, int64(1), pinned)

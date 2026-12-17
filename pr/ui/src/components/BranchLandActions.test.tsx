@@ -381,7 +381,7 @@ describe('BranchLandActions AI merge', () => {
     expect(screen.getByText(/Starting the AI merge/)).toBeTruthy();
 
     emit('run', { runId: RUN, sessionId: SESSION });
-    expect(screen.getByTestId('session-tail').textContent).toBe(`/api/captain/sessions/${SESSION}`);
+    expect(screen.getByTestId('session-tail').textContent).toBe(`/api/v1/sessions/${SESSION}`);
     expect(aiMerge().disabled).toBe(true);
     expect(screen.getByRole('button', { name: /Merging with AI/ })).toBeTruthy();
 

@@ -10,6 +10,7 @@ import (
 
 	flagmeta "github.com/flanksource/clicky/flags"
 	"github.com/flanksource/gavel/fixtures"
+	"github.com/flanksource/gavel/fixtures/kinds/pullrequest"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	"github.com/flanksource/gavel/verify"
 	"github.com/spf13/cobra"
@@ -105,13 +106,23 @@ func fixturesSchemaDocument() (map[string]any, error) {
 		return nil, err
 	}
 
+	prFence, err := fixtures.FenceSchema(pullrequest.Kind{})
+	if err != nil {
+		return nil, err
+	}
 	return map[string]any{
 		"schemaVersion": 1,
+		"outputs":       pullrequest.OutputSchemas(),
 		"source":        "gavel fixtures --schema",
 		"help":          fixturesSchemaHelpDocument(fixturesCommand),
 		"frontmatter":   fixtureFrontmatterSchema(),
 		"document":      document,
 		"fences": map[string]any{
+			"pull_request": map[string]any{
+				"schema":  prFence,
+				"aliases": []string{"yaml pull_request"},
+				"help":    fixtureHelpBlock("Pull requests", "Read status, commit selected files, push a leased revision or resolve review threads.", "fixtures --help"),
+			},
 			"test": map[string]any{
 				"schema":  testSchema,
 				"aliases": []string{"yaml test"},

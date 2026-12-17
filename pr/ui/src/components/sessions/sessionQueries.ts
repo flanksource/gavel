@@ -11,7 +11,7 @@ export function useAgentSessions({ enabled }: { enabled: boolean }) {
   return useQuery<AgentSessionsResponse>({
     queryKey: queryKeys.agentSessions(),
     queryFn: async ({ signal }) => parseAgentSessions(await fetchJSON<unknown>({
-      url: '/api/sessions',
+      url: '/api/v1/sessions',
       signal,
       context: 'Load agent sessions',
     })),

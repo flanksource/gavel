@@ -4,6 +4,7 @@ export const queryKeys = {
   sshKeys: () => ['ssh-keys'] as const,
   commitIdentity: () => ['commit-identity'] as const,
   modelKeys: (api = '/api') => ['model-keys', api] as const,
+  personalModelKeys: () => ['personal-model-keys'] as const,
   sandboxRuns: (todo?: string) => (todo ? ['sandbox-runs', todo] : ['sandbox-runs']) as readonly string[],
   // api is where an organization's routes are: /api for the member's own, or a platform org's prefix.
   usage: (window: string, api = '/api') => ['usage', window, api] as const,

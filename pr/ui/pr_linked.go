@@ -69,7 +69,7 @@ func (s *Server) handleLinkedPR(w http.ResponseWriter, r *http.Request) {
 		opts := s.ghOpts
 		opts.Repo = detail.Repo
 		artifacts := github.FindGavelArtifacts(detail.Comments)
-		uploaded := listUploadedGavelArtifacts(opts, headRunIDs(status.PR))
+		uploaded, _ := listUploadedGavelArtifacts(opts, headRunIDs(status.PR))
 		detail.GavelResults = fetchGavelArtifacts(opts, append(artifacts, unlinkedGavelArtifacts(artifacts, uploaded, status.Runs)...))
 	}
 	w.Header().Set("Content-Type", "application/json")

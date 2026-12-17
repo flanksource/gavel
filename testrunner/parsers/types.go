@@ -117,7 +117,7 @@ type Test struct {
 	// an active spinner and Pending with a static hollow icon.
 	Running             bool   `json:"running,omitempty"`
 	Waiting             bool   `json:"waiting,omitempty"`   // A running node blocked on a person answering a form (a fixture form step); renderers show it amber
-	Cached              bool   `json:"cached,omitempty"`    // True when this result came from gavel's run-cache, not a fresh run
+	Cached              bool   `json:"cached,omitempty"`    // True when this result was replayed: from go test's cache for Go and Ginkgo, from gavel's run-cache otherwise
 	TimedOut            bool   `json:"timed_out,omitempty"` // True when the test package subprocess was killed by the --test-timeout or --timeout supervisor
 	Interruption        string `json:"interruption,omitempty"`
 	PackageInterruption bool   `json:"package_interruption,omitempty"`

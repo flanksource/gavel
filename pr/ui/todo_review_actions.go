@@ -95,7 +95,7 @@ func (s *Server) handleTodoAnswer(w http.ResponseWriter, r *http.Request) {
 	// stays nil rather than wrapping a nil pointer, which would read as present
 	// and then panic.
 	var approvals approvalStore
-	store, storeErr := todoApprovalStore(r.Context(), source.Dir)
+	store, _, storeErr := s.approvalStore(r.Context(), source.Dir)
 	switch {
 	case storeErr == nil:
 		approvals = store

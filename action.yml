@@ -266,6 +266,9 @@ runs:
         REPO: ${{ github.repository }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         HEADER: ${{ inputs.comment-header }}
+        STICKY_FILTER: |
+          [ .[][] | select((.user.login | ascii_downcase) == ($publisher | ascii_downcase))
+                  | select(.body | startswith($marker)) | .id ] | last // empty
         JSON_FILE: ${{ inputs.json-file }}
         ARTIFACT_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts/${{ steps.upload.outputs.artifact-id }}
       run: |
@@ -285,8 +288,14 @@ runs:
           echo ""
           echo "[View full results](${ARTIFACT_URL})"
         } > "$body_file"
-        existing_id="$(gh api "repos/${REPO}/issues/${PR_NUMBER}/comments" --paginate \
-          --jq ".[] | select(.body | startswith(\"${marker}\")) | .id" | head -n1)"
+        # The workflow actor can be a contributor. Resolve the token owner instead.
+        publisher="$(gh api graphql -f query='query { viewer { login } }' --jq '.data.viewer.login')"
+        : "${publisher:?GitHub did not return the comment publisher login}"
+        if [ "$publisher" = "github-actions" ]; then
+          publisher="github-actions[bot]"
+        fi
+        existing_id="$(gh api "repos/${REPO}/issues/${PR_NUMBER}/comments" --paginate |
+          jq -sr --arg marker "$marker" --arg publisher "$publisher" "$STICKY_FILTER")"
         if [ -n "$existing_id" ]; then
           gh api --method PATCH "repos/${REPO}/issues/comments/${existing_id}" \
             -F body=@"$body_file" >/dev/null

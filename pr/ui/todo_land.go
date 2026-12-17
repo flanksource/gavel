@@ -55,7 +55,7 @@ func (s *Server) handleTodoLand(w http.ResponseWriter, r *http.Request) {
 	if opts.Via == native.LandingPR {
 		opts.Deps = prcreate.DefaultDeps()
 	}
-	provider, source, todo, err := s.resolveTodoReference(r.Context(), todoSource{Dir: payload.Dir}, payload.Ref)
+	provider, source, todo, err := s.resolveTodoReferenceWith(r.Context(), s.todoProviderContext, todoSource{Dir: payload.Dir}, payload.Ref)
 	if err != nil {
 		writeTodoError(w, http.StatusBadRequest, err)
 		return

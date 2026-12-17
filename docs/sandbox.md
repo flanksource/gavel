@@ -295,13 +295,10 @@ created from the runner image. The environment is deleted once the job exits or 
   sum.golang.org, storage.googleapis.com, registry.npmjs.org, pypi.org, files.pythonhosted.org,
   github.com, codeload.github.com, objects.githubusercontent.com, release-assets.githubusercontent.com and api.github.com, plus any `--substrate-egress` hosts,
   over TLS on 443, and never gavel serve, which a run asks over its own channel.
-- **Model keys.** Each organization's admins add its keys under Model keys in its settings: each
-  named, of a kind (an Anthropic API key or a Claude Code OAuth token), several per provider, one
-  of each provider's the key its runs use and the rest spares. Adding a key can make it the one
-  runs use, as can its **Use for runs** button; the provider's first key always is. Removing the
-  key runs use while the provider has others names the one they use instead. An admin can check
-  an Anthropic API key with Anthropic before saving it (`POST /api/model-keys/check`, which lists
-  one model with it); gavel can't check a Claude Code OAuth token. The page shows each key's
+- **Model keys.** Organization admins can add Anthropic API keys (any Console key starting
+  `sk-ant-`, scoped to one workspace) and OpenRouter API keys. The first key for each provider becomes active. **Use for runs**
+  changes the default for new runs only. Admins can check a key before saving it
+  (`POST /api/model-keys/check`). The page shows each key's
   last four characters, who set it and when, and how many runs started with it this month and
   when the last did; platform admins see the same, read-only, on the organization's platform
   page. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
@@ -373,8 +370,8 @@ cluster running Substrate 1.0.0-rc.2 and env `56424de`:
    the guest container at `/run/ate/egress-trust-bundle`. rc.2 refuses a template's own
    `snapshotConfig.storageLocation`, which `ate-env manifest template` writes: delete it.
 4. Create a Secret `model` with key `key` (value `gavel-e2e-injected-credential`) in namespace
-   `gavel-e2e`, and, for the hosted agent run, a Secret `claude-oauth` with key `key` holding a
-   Claude Code OAuth token. Allow atespace `ate-env` that namespace in the
+   `gavel-e2e`, and, for the hosted agent run, a Secret `anthropic-api` with key `key` holding an
+   Anthropic API key. Allow atespace `ate-env` that namespace in the
    `k8s-credential-provider-namespace-policy` ConfigMap (restart the provider).
 5. Create ServiceAccount `gavel-e2e/gavel`, make it an `editor` of atespace `ate-env`
    (`kubectl ate create access-policy -a ate-env`), and mint its token:

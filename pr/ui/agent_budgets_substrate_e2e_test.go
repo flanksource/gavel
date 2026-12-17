@@ -39,7 +39,7 @@ func TestOrgTokenBudgetsHoldAgentRunsOnSubstrate(t *testing.T) {
 		dispatcher = d
 	})
 	// The key's value stays here: the gateway injects the Secret the credential URI names.
-	addModelKey(t, modelkeys.Store{DB: h.db}, h.org, "claude-code-oauth-token", "sk-ant-oat-unused-by-the-gateway")
+	addModelKey(t, modelkeys.Store{DB: h.db}, h.org, "anthropic-api-key", "sk-ant-api-unused-by-the-gateway")
 	t.Cleanup(func() {
 		if t.Failed() {
 			reportEnvironment(t, h)

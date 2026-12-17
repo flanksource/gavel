@@ -55,7 +55,9 @@ func (p *prExecution) configure(prepared *preparedStep) error {
 			workflow.Commits = nil
 			spec.Workflow = &workflow
 		}
-		prepared.verifyTarget = &types.VerifyTarget{Source: types.VerifyTargetPR, PR: p.snapshot.PR.URL, SHA: p.target.HeadSHA, Branch: p.target.Branch}
+		if prepared.class == types.ModeVerify {
+			prepared.verifyTarget = &types.VerifyTarget{Source: types.VerifyTargetPR, PR: p.snapshot.PR.URL, SHA: p.target.HeadSHA, Branch: p.target.Branch}
+		}
 		return nil
 	}
 	workflow := api.Workflow{}
@@ -72,13 +74,15 @@ func (p *prExecution) configure(prepared *preparedStep) error {
 	return nil
 }
 
-// openThreads are the review threads a run may report addressed: unresolved and
-// resolvable when the run was prepared. A thread opened mid-run — by anyone who
-// can comment on the PR — is outside the TODO the run was asked to do.
+// openThreads are the review threads a run may report addressed: unresolved when
+// the run was prepared. A thread opened mid-run — by anyone who can comment on the
+// PR — is outside the TODO the run was asked to do. GitHub's viewerCanResolve is
+// not consulted: it is false for a GitHub App installation token even when the
+// app may resolve the thread, so resolving is left to the mutation.
 func openThreads(snapshot *model.StatusSnapshot) map[string]bool {
 	open := map[string]bool{}
 	for _, thread := range snapshot.PR.ReviewThreads {
-		if thread.ThreadID != "" && !thread.IsResolved && thread.CanResolve {
+		if thread.ThreadID != "" && !thread.IsResolved {
 			open[thread.ThreadID] = true
 		}
 	}
@@ -86,7 +90,8 @@ func openThreads(snapshot *model.StatusSnapshot) map[string]bool {
 }
 
 func (h *Host) resolvePR(ctx context.Context, todo *types.TODO, class types.RunMode, workDir string) (*prExecution, error) {
-	if todo.PR == nil || class == types.ModePlan {
+	// A plan reads the PR it plans for, read-only, the way a verification does.
+	if todo.PR == nil {
 		return nil, nil
 	}
 	if err := todo.PR.Validate(); err != nil {
