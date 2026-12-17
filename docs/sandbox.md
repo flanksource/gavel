@@ -336,7 +336,7 @@ created from the runner image. The environment is deleted once the job exits or 
   provider's models, Claude's through OpenRouter included, from when it was set up: once it is
   used up, an agent run that would use the token, for its model or a fallback's, is refused
   saying so, the runs that started with it stop as a used-up organization budget stops them, and
-  the credential provider is refused it. A token's session limits (`PUT
+  the credential provider is refused it. A token's session limits (its card's **Limits**, or `PUT
   /api/model-keys/{id}/session-limits`, `{"cost", "maxTurns", "maxTokens"}`, zero leaving one to
   the step) hold each agent run that started with it: the most it spends in USD, its agent's turns
   (at most 100) and the output tokens of each model call. They lower the caps a step names and

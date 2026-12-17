@@ -11,6 +11,7 @@ import { formatDate } from './platform/dates';
 import { errorText } from './usage/format';
 import { KeyModelsDialog, modelsSummary } from './KeyModels';
 import { budgetSummary, budgetUsedUp, KeyBudgetDialog, type KeyBudget, type KeyBudgetUse } from './KeyBudget';
+import { KeySessionLimitsDialog, sessionLimitsSummary, type SessionLimits } from './KeySessionLimits';
 
 export interface ModelKeyKind {
   name: string;
@@ -55,6 +56,8 @@ export interface ModelKey {
   // budget caps what the calls of its runs spend in a window; budgetUse is how much of it they used.
   budget?: KeyBudget;
   budgetUse?: KeyBudgetUse;
+  // sessionLimits cap each run on it.
+  sessionLimits?: SessionLimits;
 }
 
 // UpcomingProvider is a provider captain runs whose tokens gavel doesn't take yet.
@@ -204,6 +207,7 @@ function ProviderKeys({ provider, data }: { provider: string; data: ModelKeys })
   const [removing, setRemoving] = useState<ModelKey>();
   const [configuring, setConfiguring] = useState<ModelKey>();
   const [budgeting, setBudgeting] = useState<ModelKey>();
+  const [limiting, setLimiting] = useState<ModelKey>();
 
   return (
     <section className="flex flex-col gap-3" aria-labelledby={`model-keys-${provider}`}>
@@ -230,6 +234,7 @@ function ProviderKeys({ provider, data }: { provider: string; data: ModelKeys })
               onEdit={() => setEditing(key)}
               onModels={() => setConfiguring(key)}
               onBudget={() => setBudgeting(key)}
+              onLimits={() => setLimiting(key)}
               onRemove={() => setRemoving(key)}
             />
           ))}
@@ -244,17 +249,19 @@ function ProviderKeys({ provider, data }: { provider: string; data: ModelKeys })
       {removing && <RemoveDialog modelKey={removing} kinds={kinds} keys={keys} onClose={() => setRemoving(undefined)} />}
       {configuring && <KeyModelsDialog modelKey={configuring} providerLabel={name} onClose={() => setConfiguring(undefined)} />}
       {budgeting && <KeyBudgetDialog modelKey={budgeting} onClose={() => setBudgeting(undefined)} />}
+      {limiting && <KeySessionLimitsDialog modelKey={limiting} onClose={() => setLimiting(undefined)} />}
     </section>
   );
 }
 
-function KeyCard({ modelKey: key, kind, canEdit, onEdit, onModels, onBudget, onRemove }: {
+function KeyCard({ modelKey: key, kind, canEdit, onEdit, onModels, onBudget, onLimits, onRemove }: {
   modelKey: ModelKey;
   kind?: ModelKeyKind;
   canEdit: boolean;
   onEdit: () => void;
   onModels: () => void;
   onBudget: () => void;
+  onLimits: () => void;
   onRemove: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -280,6 +287,7 @@ function KeyCard({ modelKey: key, kind, canEdit, onEdit, onModels, onBudget, onR
           <span className="text-muted-foreground">{usage(key)}</span>
           <span className="text-muted-foreground">{modelsSummary(key)}</span>
           <span className="text-muted-foreground">{budgetSummary(key)}</span>
+          <span className="text-muted-foreground">{sessionLimitsSummary(key)}</span>
           {budgetUsedUp(key) && <span className="font-semibold text-destructive">Used up: agent runs on it are refused, and those running stop</span>}
           {use.error && <p role="alert" className="text-destructive">{errorText(use.error)}</p>}
         </div>
@@ -293,6 +301,7 @@ function KeyCard({ modelKey: key, kind, canEdit, onEdit, onModels, onBudget, onR
           )}
           <Button variant="outline" aria-label={`Models for ${key.name}`} onClick={onModels}>Models</Button>
           <Button variant="outline" aria-label={`Budget for ${key.name}`} onClick={onBudget}>Budget</Button>
+          <Button variant="outline" aria-label={`Limits for ${key.name}`} onClick={onLimits}>Limits</Button>
           <Button variant="outline" aria-label={`Edit ${key.name}`} onClick={onEdit}>Edit</Button>
           <Button variant="ghost" className="text-destructive" aria-label={`Remove ${key.name}`} onClick={onRemove}>Remove</Button>
         </div>
