@@ -214,7 +214,7 @@ func (s *Server) hostedRunContext(ctx context.Context, dir string) (todoRunConte
 	if err != nil {
 		return todoRunContextResponse{}, err
 	}
-	host.ModelDefault = s.tokenStepModel(tenant.FromContext(ctx).OrgID)
+	host.ModelDefault = s.tokenStepModel(tenant.FromContext(ctx))
 	definition := host.Def.Definition()
 	promptDefaults, err := todoRunPromptDefaults(ctx, host)
 	if err != nil {

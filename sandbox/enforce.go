@@ -1,6 +1,6 @@
 // Stops an organization's running runs once a cumulative budget covering them is used up, saying
 // why: CPU, memory and its plan's compute minutes stop every run, tokens and model cost the agent
-// runs of the models they count.
+// runs of the models they count, and an LLM token's the runs that started with it.
 package sandbox
 
 import (
@@ -11,6 +11,7 @@ import (
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/budget"
+	"github.com/flanksource/gavel/modelkeys"
 	"github.com/google/uuid"
 )
 
@@ -21,20 +22,22 @@ type activeRun struct {
 	// models are those its step asked for and those its transcripts show it called, which a
 	// used-up budget for any of them stops it for.
 	models []string
-	stop   func(reason error)
+	// keys are the model keys it started with, whose used-up budgets stop it.
+	keys []modelkeys.Summary
+	stop func(reason error)
 	// stopped is why the run was stopped; nil while it runs.
 	stopped error
 }
 
 // track keeps run id of org, which makes model calls when modelCalls is set, of models as far as
-// known, until it finishes, stopping it with stop.
-func (d *Dispatcher) track(id, org uuid.UUID, modelCalls bool, models []string, stop func(reason error)) {
+// known, on keys, until it finishes, stopping it with stop.
+func (d *Dispatcher) track(id, org uuid.UUID, modelCalls bool, models []string, keys []modelkeys.Summary, stop func(reason error)) {
 	d.activeMu.Lock()
 	defer d.activeMu.Unlock()
 	if d.active == nil {
 		d.active = map[uuid.UUID]*activeRun{}
 	}
-	d.active[id] = &activeRun{org: org, modelCalls: modelCalls, models: slices.Clone(models), stop: stop}
+	d.active[id] = &activeRun{org: org, modelCalls: modelCalls, models: slices.Clone(models), keys: keys, stop: stop}
 }
 
 // Called records that running run id called models, as its transcripts show, so a used-up budget
@@ -79,23 +82,28 @@ func (d *Dispatcher) stop(id uuid.UUID, reason error) {
 }
 
 // Enforce stops org's running runs that one of its used-up cumulative budgets covers, recording
-// why on each: a budget for some models covers the runs that asked for or called one of them.
+// why on each: a budget for some models covers the runs that asked for or called one of them, and
+// an LLM token's the runs that started with it.
 func (d *Dispatcher) Enforce(ctx context.Context, org uuid.UUID) error {
-	if d.Admission == nil {
-		return nil
-	}
-	statuses, err := d.Admission.Budgets.Status(ctx, org, d.RunLifetime())
-	if err != nil {
-		return fmt.Errorf("enforce the budgets of organization %s: %w", org, err)
-	}
-	every, modelCalls, perModel := usedUpBudgets(statuses)
-	var plan []string
-	for _, status := range statuses {
-		if status.Plan != nil && status.Resource == budget.Minutes && status.Reached() {
-			plan = append(plan, planUsedUp(status))
+	var every, modelCalls, plan []string
+	var perModel []budget.Status
+	if d.Admission != nil {
+		statuses, err := d.Admission.Budgets.Status(ctx, org, d.RunLifetime())
+		if err != nil {
+			return fmt.Errorf("enforce the budgets of organization %s: %w", org, err)
+		}
+		every, modelCalls, perModel = usedUpBudgets(statuses)
+		for _, status := range statuses {
+			if status.Plan != nil && status.Resource == budget.Minutes && status.Reached() {
+				plan = append(plan, planUsedUp(status))
+			}
 		}
 	}
-	if len(every) == 0 && len(modelCalls) == 0 && len(perModel) == 0 && len(plan) == 0 {
+	tokens, err := d.usedUpTokens(ctx, org)
+	if err != nil {
+		return err
+	}
+	if len(every) == 0 && len(modelCalls) == 0 && len(perModel) == 0 && len(plan) == 0 && len(tokens) == 0 {
 		return nil
 	}
 	var stops []func()
@@ -108,6 +116,11 @@ func (d *Dispatcher) Enforce(ctx context.Context, org uuid.UUID) error {
 				if model := firstMatch(status.Budget, run.models); model != "" {
 					reasons = append(reasons, usedUp(status)+", which counts "+model)
 				}
+			}
+		}
+		for _, key := range run.keys {
+			if usedUp, ok := tokens[key.ID]; ok {
+				reasons = append(slices.Clone(reasons), usedUp)
 			}
 		}
 		reason := usedUpError(reasons, plan)

@@ -115,7 +115,9 @@ created from the runner image. The environment is deleted once the job exits or 
   todo's commit (or its PR's head) out of serve's copy of the repository, and runs
   `gavel runner run-task`, which rebuilds the step's hooks there and runs it. Its events, tool
   calls and approvals come back to serve over the environment's stdout and stdin; its log is the
-  run's log, its transcripts are ingested as it works, and its commits come back on its own
+  run's log, its transcripts are ingested as it works (an API-mode step's from the transcript
+  captain writes on serve's host of the turns its environment relays, kept at each turn), and its
+  commits come back on its own
   branch, `gavel/<todo>-<run>`, which goes to GitHub for a GitHub repository. A step on a linked
   PR reads, pushes to and resolves threads on it by asking serve over that same channel, which
   serve answers with its run API as the run, for its PR's endpoints only; the environment holds
@@ -229,7 +231,7 @@ created from the runner image. The environment is deleted once the job exits or 
   it stopped counts only as long as a run can live. Its model calls count their tokens by kind
   and their cost in USD: what the provider reported for each call, else its list price, each kind
   of token at the model's price for it; a call priced in another currency counts its tokens but
-  not its cost. Counted tokens are input, cache writes, output and reasoning; cache reads are
+  not its cost. A call on a member's own key counts too, though the member pays for it. Counted tokens are input, cache writes, output and reasoning; cache reads are
   shown but not counted, as the providers leave them out of their input limits.
   Its admins also see its measured CPU and memory there, sampled from substrate's Prometheus
   through Mission Control (`--mission-control-org-view`, see
@@ -243,7 +245,7 @@ created from the runner image. The environment is deleted once the job exits or 
   tokens or USD. A window reaches back at most 31 days on any day: `now/M`, `now-30d`, `now/w`
   and `now/d` do, while `now/y` or `now-90d` are refused. A concurrent one caps the cores or GiB its runs hold at once. CPU and memory
   budgets hold back every run; token and model cost budgets hold back agent runs only, as only
-  they call models. Storage has only a concurrent budget, in GiB, of the disk the organization's
+  they call models, whoever's keys they are on. Storage has only a concurrent budget, in GiB, of the disk the organization's
   sticky sandboxes hold as last measured: once they hold it all, creating another sticky sandbox
   is refused (429), while the ones it has go on serving runs and none is deleted. A token or
   model cost budget can also count the calls of some models only, beside the one for every model:
@@ -267,7 +269,8 @@ created from the runner image. The environment is deleted once the job exits or 
     of its transcripts is ingested. An agent run's spend is also capped at what the model cost
     budgets for its step's model leave, and the credential provider is refused the organization's
     model keys once its token or model cost budget for every model is used up: a key serves every
-    model, so a budget for some models never refuses it.
+    model, so a budget for some models never refuses it. A member's own key is held to them as
+    the organization's are.
   - A budget for some models refuses a hosted step up front when the step's model, as its spec
     names it (an alias such as `opus`) or as captain resolves it, matches it. Otherwise it stops
     the runs that called a model it matches, as their ingested transcripts show, and no other.
@@ -328,7 +331,26 @@ created from the runner image. The environment is deleted once the job exits or 
   same provider; a fallback that key doesn't enable, or whose provider the organization has no key
   of, is dropped, and the run's record (`droppedFallbacks`) and its **Fallbacks dropped** on the
   Runs page name it. A run's spend stops at what the model cost budgets of its model and its
-  fallbacks leave. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
+  fallbacks leave. A token can have its own budget (its card's **Budget**, which says how much of
+  it is used and when it is used up, or `PUT`/`DELETE /api/model-keys/{id}/budget`, `{"resource": "usd" or "tokens", "amount", "window"}`, the windows
+  organization budgets take), which counts the calls of the runs that started with it to its
+  provider's models, Claude's through OpenRouter included, from when it was set up: once it is
+  used up, an agent run that would use the token, for its model or a fallback's, is refused
+  saying so, the runs that started with it stop as a used-up organization budget stops them, and
+  the credential provider is refused it. A token's session limits (its card's **Limits**, or `PUT
+  /api/model-keys/{id}/session-limits`, `{"cost", "maxTurns", "maxTokens", "requestTimeout"}`, zero
+  or empty leaving one to the step) hold each agent run that started with it: the most it spends in
+  USD, its agent's turns (at most 100), the output tokens of each model call, and how long one
+  request to the provider may take before the run gives it up and retries it (a duration such as
+  `2m`, captain's `budget.requestTimeout`; Claude and API-mode runs apply it, Codex runs don't and
+  captain warns). They lower the caps a step names and never raise them, the lowest of each key a
+  run uses winning. A member's own key of a provider (a Claude subscription or Anthropic API key,
+  under their profile's Model keys) takes the place of the organization's for the agent runs they
+  start: those runs call any model, at any effort the model takes, gavel's own steps keep their
+  prompt's model on it, and a step whose prompt's provider neither has a key of runs on the
+  member's own key before another of the organization's. Their calls on it count towards the
+  organization's usage and budgets as any run's do; each session of a run's transcript records the
+  run (`session_owners.run_id`), whose keys tell its calls apart for a token's budget. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
   egress gateway injects them into requests instead: each run's policy names, for the key each
   provider's runs use, the model API host, the header to replace and the URI
   `ate-secret://gavel/<--substrate-gavel-name>/<run id>/<provider>`, and the job gets a

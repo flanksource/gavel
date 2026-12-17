@@ -8,9 +8,13 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
+	captainai "github.com/flanksource/captain/pkg/ai"
+	"github.com/flanksource/captain/pkg/ai/history"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/commons/logger"
@@ -115,8 +119,8 @@ func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Resul
 			runclient.HostCallName: runclient.AnswerHostCall(r.RunAPI, id.String(), recorded.Token, runclient.PRReach),
 		}
 	}
-	in.OnTranscript = func(source, name string, data []byte) {
-		models, err := r.Transcripts(context.WithoutCancel(ctx), record, source, name, strings.NewReader(string(data)))
+	keep := func(source, name string, data io.Reader) {
+		models, err := r.Transcripts(context.WithoutCancel(ctx), record, source, name, data)
 		if err != nil {
 			logger.Warnf("keep transcript %s of agent run %s: %v", name, id, err)
 		}
@@ -126,6 +130,32 @@ func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Resul
 		if err := r.Dispatcher.Enforce(context.WithoutCancel(ctx), r.Scope.OrgID); err != nil {
 			logger.Warnf("agent run %s: %v", id, err)
 		}
+	}
+	in.OnTranscript = func(source, name string, data []byte) { keep(source, name, strings.NewReader(string(data))) }
+	if model.Mode == api.ModeAPI && in.Record != nil {
+		// An API-mode run's environment relays its turns, which captain writes on this host as the
+		// run's transcript before the run's own events hear of them; each turn keeps it again.
+		events := in.OnEvent
+		in.OnEvent = func(iteration int, event captainai.Event) {
+			if events != nil {
+				events(iteration, event)
+			}
+			if event.Kind != captainai.EventTurn {
+				return
+			}
+			name, transcript, err := apiTranscript(context.WithoutCancel(ctx), in.Record)
+			if err != nil {
+				logger.Warnf("keep the API transcript of agent run %s: %v", id, err)
+				return
+			}
+			defer transcript.Close() //nolint:errcheck
+			keep(api.TranscriptSourceAPI, name, transcript)
+		}
+	}
+	// Each key the run started with holds it to its session limits, the step's own lower caps
+	// staying.
+	for _, key := range recorded.Keys {
+		in.Resolved.Spec.Budget = key.SessionLimits.Lower(in.Resolved.Spec.Budget)
 	}
 	// The run's spend stops at what the organization's model cost budgets for its step's model
 	// leave, or its step's own ceiling when that is lower.
@@ -276,6 +306,31 @@ func chainModels(model api.Model) []string {
 		models = append(models, stepModels(fallback)...)
 	}
 	return models
+}
+
+// apiTranscript opens the transcript captain writes on this host of record's API-mode run, under
+// the name of its session.
+func apiTranscript(ctx context.Context, record *promptrun.Recording) (string, *os.File, error) {
+	run, err := record.DB.GetPromptRun(ctx, record.PromptRunID)
+	if err != nil {
+		return "", nil, fmt.Errorf("read prompt run %s: %w", record.PromptRunID, err)
+	}
+	if run.ExecutionSessionID == nil {
+		return "", nil, fmt.Errorf("prompt run %s has bound no transcript session", run.ID)
+	}
+	session, err := record.DB.GetSession(ctx, *run.ExecutionSessionID)
+	if err != nil {
+		return "", nil, fmt.Errorf("read the transcript session of prompt run %s: %w", run.ID, err)
+	}
+	path, err := history.APITranscriptPath(session.ProviderSessionID)
+	if err != nil {
+		return "", nil, err
+	}
+	transcript, err := os.Open(path)
+	if err != nil {
+		return "", nil, fmt.Errorf("open the API transcript of prompt run %s: %w", run.ID, err)
+	}
+	return filepath.Base(path), transcript, nil
 }
 
 // stepModels are the models a step asks for: its model as its spec names it, an alias such as

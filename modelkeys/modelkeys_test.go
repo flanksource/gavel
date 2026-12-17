@@ -161,7 +161,7 @@ func TestAStepOfGavelsOwnPromptRunsOnTheDefaultOfAKeyTheOrganizationHas(t *testi
 	f := newFixture(t)
 	stepModel := func(provider string, mode api.RuntimeMode) string {
 		t.Helper()
-		model, err := f.store.StepModel(t.Context(), f.acme, provider, mode)
+		model, err := f.store.StepModel(t.Context(), f.acme, &f.ada, provider, mode)
 		require.NoError(t, err)
 		return model
 	}
@@ -186,6 +186,30 @@ func TestAStepOfGavelsOwnPromptRunsOnTheDefaultOfAKeyTheOrganizationHas(t *testi
 	_, err = f.store.SetModels(t.Context(), f.acme, anthropic.ID, modelkeys.ModelSettings{DefaultModel: "claude-haiku-5-5"})
 	require.NoError(t, err)
 	assert.Equal(t, "claude-haiku-5-5", stepModel("anthropic", api.ModeAgent))
+}
+
+func TestAStepOfGavelsOwnPromptKeepsItsModelOnTheUsersOwnKey(t *testing.T) {
+	f := newFixture(t)
+	stepModel := func(user *uuid.UUID, provider string, mode api.RuntimeMode) string {
+		t.Helper()
+		model, err := f.store.StepModel(t.Context(), f.acme, user, provider, mode)
+		require.NoError(t, err)
+		return model
+	}
+	anthropic := f.add(t, f.acme, "Console", "anthropic-api-key", apiKey, true)
+	_, err := f.store.SetModels(t.Context(), f.acme, anthropic.ID, modelkeys.ModelSettings{DefaultModel: "claude-haiku-5-5"})
+	require.NoError(t, err)
+	_, err = f.store.SetPersonal(t.Context(), f.ada, "claude-code-oauth-token", oauthToken)
+	require.NoError(t, err)
+
+	assert.Empty(t, stepModel(&f.ada, "anthropic", api.ModeAgent), "her runs use her own key, which the organization's default doesn't govern")
+	assert.Equal(t, "claude-haiku-5-5", stepModel(nil, "anthropic", api.ModeAgent), "a run without a user uses the organization's")
+
+	f.add(t, f.acme, "Codex", "openai-api-key", openAIAPIKey, true)
+	provider, ok := api.ProviderByName("anthropic")
+	require.True(t, ok)
+	assert.Equal(t, api.DefaultModelFor(provider, api.ModeAPI), stepModel(&f.ada, "jev", api.ModeAPI),
+		"without a key of the prompt's provider, her own key stands in first, on captain's default model")
 }
 
 func TestNoTwoKeysOfAnOrganizationShareAName(t *testing.T) {

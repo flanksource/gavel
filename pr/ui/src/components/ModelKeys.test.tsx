@@ -68,6 +68,21 @@ function stubServer(keys: ModelKey[], canEdit: boolean, respond?: (request: Requ
     const id = path.split('/')[3];
     if (method === 'GET' && path === '/api/models') return new Response(JSON.stringify({ models: catalog, matches: null }));
     if (method === 'GET') return new Response(JSON.stringify({ kinds, comingSoon, keys, canEdit }));
+    if (method === 'PUT' && path.endsWith('/session-limits')) {
+      const key = keys.find(k => k.id === id)!;
+      key.sessionLimits = Object.fromEntries(Object.entries(body as Record<string, number | string>).filter(([, v]) => v));
+      return new Response(JSON.stringify(key));
+    }
+    if (path.endsWith('/budget')) {
+      const key = keys.find(k => k.id === id)!;
+      if (method === 'DELETE') {
+        delete key.budget;
+        delete key.budgetUse;
+      } else {
+        Object.assign(key, { budget: body, budgetUse: { used: 0, since: '2026-12-01T00:00:00Z' } });
+      }
+      return new Response(JSON.stringify(key));
+    }
     if (method === 'PUT' && path.endsWith('/models')) {
       const key = keys.find(k => k.id === id)!;
       Object.assign(key, { defaultModel: undefined, defaultEffort: undefined }, body);
@@ -222,6 +237,92 @@ it('says which models each key enables', async () => {
 
   expect(within(await screen.findByRole('article', { name: 'Team key' })).getByText('Every model')).toBeTruthy();
   expect(within(screen.getByRole('article', { name: 'Console fallback' })).getByText('2 models · default claude-haiku-5-5, medium effort')).toBeTruthy();
+});
+
+it('sets each key\'s budget against how much of it its runs used', async () => {
+  const team = { ...teamKey(), budget: { resource: 'usd' as const, amount: 50, window: 'now/M' }, budgetUse: { used: 12.5, since: '2026-12-01T00:00:00Z' } };
+  const spent = { ...consoleKey(), budget: { resource: 'tokens' as const, amount: 1000, window: 'now/w' }, budgetUse: { used: 1200, since: '2026-12-14T00:00:00Z' } };
+  stubServer([team, spent, routerKey()], true);
+  render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
+
+  expect(within(await screen.findByRole('article', { name: 'Team key' })).getByText('$12.50 of a $50.00 budget this month')).toBeTruthy();
+  const usedUp = within(screen.getByRole('article', { name: 'Console fallback' }));
+  expect(usedUp.getByText('1,200 of a 1,000 tokens budget this week')).toBeTruthy();
+  expect(usedUp.getByText('Used up: agent runs on it are refused, and those running stop')).toBeTruthy();
+  expect(within(screen.getByRole('article', { name: 'Router' })).getByText('No budget')).toBeTruthy();
+});
+
+it('gives a key a budget, and takes it away', async () => {
+  const requests = stubServer([teamKey()], true);
+  render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
+  fireEvent.click(await screen.findByRole('button', { name: 'Budget for Team key' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Budget for Team key' }));
+
+  expect(dialog.queryByRole('button', { name: 'Remove budget' }), 'it has none to remove').toBeNull();
+  fireEvent.click(dialog.getByRole('button', { name: 'Tokens' }));
+  fireEvent.change(dialog.getByLabelText('Amount (tokens)'), { target: { value: '1000000' } });
+  fireEvent.change(dialog.getByLabelText('Budget window'), { target: { value: 'now/w' } });
+  expect(dialog.getByText('Counts the calls of the runs that started with it. Once used up, agent runs on it are refused and those running stop, saying why.')).toBeTruthy();
+  fireEvent.click(dialog.getByRole('button', { name: 'Save budget' }));
+
+  expect(await within(await screen.findByRole('article', { name: 'Team key' })).findByText('0 of a 1,000,000 tokens budget this week')).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(requests).toContainEqual({ method: 'PUT', url: '/api/model-keys/k1/budget', body: { resource: 'tokens', amount: 1000000, window: 'now/w' } });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Budget for Team key' }));
+  const editing = within(screen.getByRole('dialog', { name: 'Budget for Team key' }));
+  expect((editing.getByLabelText('Amount (tokens)') as HTMLInputElement).value).toBe('1000000');
+  fireEvent.click(editing.getByRole('button', { name: 'Remove budget' }));
+  expect(await within(screen.getByRole('article', { name: 'Team key' })).findByText('No budget')).toBeTruthy();
+  expect(requests).toContainEqual({ method: 'DELETE', url: '/api/model-keys/k1/budget', body: undefined });
+});
+
+it('says how each key limits each run', async () => {
+  stubServer([{ ...teamKey(), sessionLimits: { cost: 5, maxTurns: 40, maxTokens: 8000, requestTimeout: '2m' } }, { ...consoleKey(), sessionLimits: { maxTurns: 1 } }, routerKey()], true);
+  render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
+
+  expect(within(await screen.findByRole('article', { name: 'Team key' })).getByText('Each run: up to $5.00, 40 turns, 8,000 tokens a call, 2m a request')).toBeTruthy();
+  expect(within(screen.getByRole('article', { name: 'Console fallback' })).getByText('Each run: up to 1 turn')).toBeTruthy();
+  expect(within(screen.getByRole('article', { name: 'Router' })).getByText('No limit on each run')).toBeTruthy();
+});
+
+it('limits each run on a key, and lifts the limits', async () => {
+  const requests = stubServer([teamKey()], true);
+  render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
+  fireEvent.click(await screen.findByRole('button', { name: 'Limits for Team key' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Limits on each run on Team key' }));
+  fireEvent.change(dialog.getByLabelText('Cost (USD)'), { target: { value: '5' } });
+  fireEvent.change(dialog.getByLabelText('Turns'), { target: { value: '40' } });
+  fireEvent.change(dialog.getByLabelText('Tokens a model call writes'), { target: { value: '8000' } });
+  fireEvent.change(dialog.getByLabelText('Request timeout'), { target: { value: ' 2m ' } });
+  expect(dialog.getByText('How long one request to the provider may take before the run gives it up and retries it, such as 2m or 90s. Codex runs don\'t apply it.')).toBeTruthy();
+  expect(dialog.getByText('A step asking for less keeps its own; one asking for more, or none, is held to these. Empty leaves it to the step.')).toBeTruthy();
+  fireEvent.click(dialog.getByRole('button', { name: 'Save limits' }));
+
+  expect(await within(await screen.findByRole('article', { name: 'Team key' })).findByText('Each run: up to $5.00, 40 turns, 8,000 tokens a call, 2m a request')).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(requests).toContainEqual({ method: 'PUT', url: '/api/model-keys/k1/session-limits', body: { cost: 5, maxTurns: 40, maxTokens: 8000, requestTimeout: '2m' } });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Limits for Team key' }));
+  const editing = within(screen.getByRole('dialog', { name: 'Limits on each run on Team key' }));
+  expect((editing.getByLabelText('Turns') as HTMLInputElement).value).toBe('40');
+  expect((editing.getByLabelText('Request timeout') as HTMLInputElement).value).toBe('2m');
+  for (const label of ['Cost (USD)', 'Turns', 'Tokens a model call writes', 'Request timeout']) fireEvent.change(editing.getByLabelText(label), { target: { value: '' } });
+  fireEvent.click(editing.getByRole('button', { name: 'Save limits' }));
+  expect(await within(screen.getByRole('article', { name: 'Team key' })).findByText('No limit on each run')).toBeTruthy();
+  expect(requests).toContainEqual({ method: 'PUT', url: '/api/model-keys/k1/session-limits', body: { cost: 0, maxTurns: 0, maxTokens: 0, requestTimeout: '' } });
+});
+
+it('shows why the server refused a key\'s budget', async () => {
+  stubServer([teamKey()], true, ({ method, url }) => method === 'PUT' && url.endsWith('/budget')
+    ? new Response(JSON.stringify({ error: 'invalid budget: amount must be more than 0, got 0' }), { status: 400 }) : undefined);
+  render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
+  fireEvent.click(await screen.findByRole('button', { name: 'Budget for Team key' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Budget for Team key' }));
+  fireEvent.change(dialog.getByLabelText('Amount (USD)'), { target: { value: '0' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Save budget' }));
+
+  expect((await dialog.findByRole('alert')).textContent).toContain('invalid budget: amount must be more than 0, got 0');
 });
 
 it('narrows a key to its provider\'s models and the efforts it enables, with a default', async () => {
