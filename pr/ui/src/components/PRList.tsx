@@ -1,8 +1,6 @@
 // The sidebar list of pull requests, grouped by organization and repository, with each group's
 // open and failing counts; it says so while the first fetch is loading or when there are none.
 import { useState } from 'react';
-import { useQueries } from '@tanstack/react-query';
-import { prLinkedTodosQueryOptions } from './todos/todoLinkQueries';
 import { IconButton, ListMenu, ListMenuHeader, ListMenuSection } from '@flanksource/clicky-ui/components';
 import { useProcStatus } from '../procStatusQuery';
 import type { PRItem, PRSyncStatus, GavelResultsSummary, Project, TodoCounts } from '../types';
@@ -159,7 +157,6 @@ type RepoSectionProps = Omit<Props, 'prs'> & { group: RepoGroup };
 function RepoSection({ group, selected, onSelect, unread, syncStatus, gavelResults, projectsByRepo, onProcChanged, viewer, mobile }: RepoSectionProps) {
   const procStatus = useProcStatus();
   const [open, setOpen] = useState(true);
-  const linked = useQueries({ queries: group.items.map(pr => ({ ...prLinkedTodosQueryOptions(pr.url), enabled: open, staleTime: 30_000 })) });
   const todoCounts = projectsByRepo?.[group.repo]?.todoCounts;
   const gitChanges = procStatus?.[group.repo]?.gitChanges;
   return (
@@ -210,10 +207,10 @@ function RepoSection({ group, selected, onSelect, unread, syncStatus, gavelResul
           </>
         )}
       </ListMenuHeader>
-      {open && group.items.map((pr, index) => (
+      {open && group.items.map(pr => (
         <PRRow
-          linkedTodos={linked[index]?.data}
-          linkedTodosError={linked[index]?.error?.message}
+          linkedTodos={pr.linkedTodos}
+          linkedTodosError={pr.linkedTodosError}
           key={prKey(pr)}
           pr={pr}
           viewer={viewer}

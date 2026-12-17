@@ -47,6 +47,8 @@ type PRLinkInput struct {
 
 // PRLinkedIssue is an issue found through a PR, with how it is linked.
 type PRLinkedIssue struct {
+	Repo     string
+	Number   int
 	Issue    *Issue
 	Relation types.PRRelation
 	Source   types.PRLinkSource
@@ -205,7 +207,42 @@ func (r *Repository) ListPRLinkedIssues(ctx context.Context, query PRLinkedIssue
 		if !ok {
 			return nil, fmt.Errorf("%w: PR link names issue %s", ErrNotFound, link.IssueID)
 		}
-		out = append(out, PRLinkedIssue{Issue: issue, Relation: link.Relation, Source: link.Source})
+		out = append(out, PRLinkedIssue{Repo: link.Repo, Number: link.Number, Issue: issue, Relation: link.Relation, Source: link.Source})
+	}
+	return out, nil
+}
+
+// GitHubPRLinks reads the fields needed by the PR listing, including links
+// older than the dashboard's TODO window.
+func (r *Repository) GitHubPRLinks(ctx context.Context) ([]PRLinkedIssue, error) {
+	type linked struct {
+		Repo     string
+		Number   int
+		Relation types.PRRelation
+		Source   types.PRLinkSource
+		Record   issueRecord `gorm:"embedded"`
+	}
+	var rows []linked
+	visible, args := visibleIssue(ctx, "issue")
+	err := r.db.WithContext(ctx).Raw(`
+		SELECT link.repo, link.number, link.relation, link.source,
+		       issue.id, issue.workspace_id, issue.title, issue.priority, issue.status,
+		       issue.created_by_user_id, issue.visibility, session.provider_session_id,
+		       COALESCE(runtime.execution_state, 'idle') AS execution_state
+		FROM todo_pr_links link
+		JOIN todo_issues issue ON issue.id = link.issue_id AND issue.workspace_id = link.workspace_id
+		LEFT JOIN todo_issue_runtime runtime ON runtime.issue_id = issue.id
+		LEFT JOIN captain_prompt_runs run ON run.id = issue.active_prompt_run_id
+		LEFT JOIN captain_sessions session ON session.id = run.session_id
+		WHERE link.provider = ? AND `+inOrgWorkspace("link.workspace_id")+` AND `+visible+`
+		ORDER BY link.relation = 'implements' DESC, link.created_at DESC, issue.id`,
+		append([]any{types.PRProviderGitHub, r.org}, args...)...).Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("read GitHub PR links: %w", err)
+	}
+	out := make([]PRLinkedIssue, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, PRLinkedIssue{Repo: row.Repo, Number: row.Number, Relation: row.Relation, Source: row.Source, Issue: row.Record.issue()})
 	}
 	return out, nil
 }

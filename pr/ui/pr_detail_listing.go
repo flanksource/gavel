@@ -3,10 +3,8 @@ package ui
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"reflect"
 	"slices"
 	"strconv"
@@ -247,71 +245,15 @@ func prBaseChanged(previous, next *model.PRInfo) bool {
 	return previous != nil && previous.BaseRefOID != "" && next.BaseRefOID != "" && previous.BaseRefOID != next.BaseRefOID
 }
 
-func (s *Server) handlePRDetailTouch(w http.ResponseWriter, r *http.Request) {
-	var request struct {
-		Repo   string `json:"repo"`
-		Number int    `json:"number"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&request); err != nil || request.Repo == "" || request.Number <= 0 {
-		writeJSONError(w, http.StatusBadRequest, fmt.Errorf("repo and a positive number are required"))
-		return
-	}
-	if s.listings == nil || s.listings.PRDetails == nil {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	if _, err := s.authorizedPRDetailOptions(r.Context(), request.Repo); err != nil {
-		writeJSONError(w, http.StatusNotFound, fmt.Errorf("pull request not found"))
-		return
-	}
-	key := s.prDetailKey(request.Repo, request.Number)
-	ctx := r.Context()
-	if tenantScopes, err := listcache.OrgScopes(ctx); err != nil || len(tenantScopes) != 1 || tenantScopes[0] != key.Scope {
-		writeJSONError(w, http.StatusNotFound, fmt.Errorf("pull request not found"))
-		return
-	}
-	if !s.touchPRDetail(ctx, key) {
-		writeJSONError(w, http.StatusServiceUnavailable, fmt.Errorf("could not renew pull request detail"))
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) touchPRDetail(ctx context.Context, key collection.Key) bool {
-	if err := s.listings.PRDetails.Prewarm(ctx, key.Scope); err != nil {
-		logger.Warnf("warm pull request details for %s: %v", key.Scope, err)
-		return false
-	}
+func (s *Server) touchPRDetail(ctx context.Context, key collection.Key) error {
 	if s.listings.PRs != nil {
-		if summary, known := s.listings.PRs.PeekL0(key); known && !summary.UpdatedAt.Before(time.Now().Add(-PRWatchWindow)) {
-			if err := s.listings.PRs.Touch(ctx, key); err != nil && !errors.Is(err, collection.ErrNotFound) {
-				logger.Warnf("renew pull request summary %s: %v", key.ID, err)
-				return false
+		if _, known := s.listings.PRs.PeekL0(key); known {
+			if err := s.listings.PRs.Touch(ctx, key); err != nil {
+				return fmt.Errorf("touch PR summary %s: %w", key.ID, err)
 			}
 		}
 	}
-	if _, hot := s.listings.PRDetails.PeekL0(key); !hot {
-		if err := s.markSharedPRDetailStale(ctx, key); err != nil {
-			logger.Warnf("invalidate cold PR detail %s: %v", key.ID, err)
-			return false
-		}
-	}
-	access := s.listings.PRDetails.Access(collection.ResourceOptions[PRDetailRow]{Scopes: listcache.OrgScopes})
-	if err := access.Touch(ctx, key); err != nil && !errors.Is(err, collection.ErrNotFound) {
-		logger.Warnf("renew pull request detail %s: %v", key.ID, err)
-		return false
-	}
-	return true
-}
-
-func (s *Server) renewPRDetailView(ctx context.Context, repo string, number int) {
-	if s.listings == nil || s.listings.PRDetails == nil {
-		return
-	}
-	key := s.prDetailKey(repo, number)
-	if scopes, err := listcache.OrgScopes(ctx); err == nil && len(scopes) == 1 && scopes[0] == key.Scope {
-		s.touchPRDetail(ctx, key)
-	}
+	return s.listings.PRDetails.Touch(ctx, key)
 }
 
 func (s *Server) prDetailKey(repo string, number int) collection.Key {

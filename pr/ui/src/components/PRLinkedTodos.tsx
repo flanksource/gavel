@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { buildRoute, emptyRouteState } from '../routes';
+import type { PRLinkedTodo } from '../types';
 import { StatusIcon } from './todos/format';
 import { TodoRouteLink } from './todos/TodoChildren';
 import { prLinkedTodosQueryOptions } from './todos/todoLinkQueries';
@@ -10,9 +11,10 @@ const TITLE_CLASS = 'min-w-0 flex-1 basis-40 truncate text-sm font-medium text-f
 // relate to it, and who linked them. Draws nothing when there are none, so a PR
 // nobody tracks keeps its page unchanged. A todo that has run opens its agent
 // session; one that never ran opens the todo itself.
-export function PRLinkedTodos({ prUrl, onOpenTodo }: { prUrl: string; onOpenTodo?: (ref: string) => void }) {
-  const { data: todos = [], error } = useQuery(prLinkedTodosQueryOptions(prUrl));
-  if (error) return <p className="mt-4 text-xs text-red-600">{error.message}</p>;
+export function PRLinkedTodos({ prUrl, linkedTodos, onOpenTodo }: { prUrl: string; linkedTodos?: PRLinkedTodo[]; onOpenTodo?: (ref: string) => void }) {
+  const { data, error } = useQuery({ ...prLinkedTodosQueryOptions(prUrl), enabled: linkedTodos === undefined });
+  if (linkedTodos === undefined && error) return <p className="mt-4 text-xs text-red-600">{error.message}</p>;
+  const todos = linkedTodos ?? data ?? [];
   if (todos.length === 0) return null;
   return (
     <section className="mt-4">

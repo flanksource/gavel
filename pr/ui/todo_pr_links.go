@@ -209,6 +209,12 @@ func (s *Server) handlePRTodos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := strings.TrimSpace(query.Get("dir"))
+	if dir == "" && ref.Provider == types.PRProviderGitHub && s.workspaceData != nil {
+		if index := s.workspaceData.currentPRTodos(); index != nil {
+			writeTodoJSON(w, http.StatusOK, index.visible(r.Context(), SyncStatusKey(ref.Repo, ref.Number)))
+			return
+		}
+	}
 	if dir == "" && s.workspaces != nil {
 		if ref.Provider == types.PRProviderGitHub {
 			if dir, err = s.workspaces.GitHubWorkspace(r.Context(), s.orgID(), ref.Repo); err != nil {

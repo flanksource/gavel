@@ -55,6 +55,8 @@ func startListedWorkspace(dbName string, before func(*native.Repository, uuid.UU
 	store, err := listcache.OpenStore(ctx, "")
 	Expect(err).NotTo(HaveOccurred())
 	listings := &Listings{}
+	listings.PRs, err = openPRListing(ctx, store, listings)
+	Expect(err).NotTo(HaveOccurred())
 	listings.Todos, err = openTodoListing(ctx, store, listings)
 	Expect(err).NotTo(HaveOccurred())
 	listings.Projects, err = openProjectListing(ctx, store, listings)
@@ -70,6 +72,7 @@ func startListedWorkspace(dbName string, before func(*native.Repository, uuid.UU
 	DeferCleanup(func(ctx SpecContext) {
 		cancel()
 		server.workspaceData.workers.Wait()
+		Expect(listings.PRs.Close(ctx)).To(Succeed())
 		Expect(listings.Todos.Close(ctx)).To(Succeed())
 		Expect(listings.Projects.Close(ctx)).To(Succeed())
 	})

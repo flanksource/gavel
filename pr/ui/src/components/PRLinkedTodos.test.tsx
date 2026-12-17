@@ -37,6 +37,14 @@ afterEach(() => {
 });
 
 describe('PRLinkedTodos', () => {
+  it('renders cached links and removals without another request', () => {
+    const view = render(<PRLinkedTodos prUrl={PR_URL} linkedTodos={linked} />, { wrapper: queryTestWrapper() });
+    expect(screen.getByText('Audit precision')).toBeTruthy();
+    view.rerender(<PRLinkedTodos prUrl={PR_URL} linkedTodos={[]} />);
+    expect(view.container.textContent).toBe('');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('asks /api/prs/todos for the PR by URL', async () => {
     await renderLinked();
 
