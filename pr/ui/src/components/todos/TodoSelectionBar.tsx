@@ -47,7 +47,7 @@ function SelectionBar({ todos, onApplied }: {
   // it to one row that scrolls sideways rather than wrapping over the list.
   const mobile = useIsMobile();
   return (
-    <div className={cn('flex min-w-0 items-center gap-density-2 px-2', mobile ? 'overflow-x-auto' : 'flex-wrap')}>
+    <div className={cn('flex w-full min-w-0 items-center gap-density-2 px-2', mobile ? 'overflow-x-auto' : 'flex-wrap')}>
       <SelectionActionBar
         actions={actions}
         context={{
@@ -57,10 +57,9 @@ function SelectionBar({ todos, onApplied }: {
           selectedRows: [],
           clearSelection: selection.clearSelection,
         }}
-        // Without this the count is a block element above the buttons rather
-        // than beside them: SelectionActionBar renders a fragment, so the row is
-        // the caller's to declare.
-        className={cn('flex items-center gap-density-2', mobile ? 'shrink-0' : 'flex-wrap')}
+        // Let individual buttons wrap beside the count instead of pushing
+        // the whole action cluster onto a new line.
+        className={mobile ? 'flex shrink-0 items-center gap-density-2' : 'contents'}
       />
     </div>
   );

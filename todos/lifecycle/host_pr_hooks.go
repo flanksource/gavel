@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -100,11 +101,21 @@ func (p *prExecution) Post(hc *agent.HookContext, phase agent.Phase) error {
 	if err := validateAddressedThreads(snapshot, head, addressed, p.openThreads); err != nil {
 		return err
 	}
+	// Resolve every addressed thread before failing, so a thread GitHub refuses leaves
+	// the others resolved and the error names each one that stayed open.
+	var unresolved []string
+	var resolveErrs []error
 	for _, id := range addressed {
 		if err := p.client.ResolveThread(hc.Context, p.number, id); err != nil {
-			return fmt.Errorf("resolve addressed PR thread %s: %w", id, err)
+			unresolved = append(unresolved, id)
+			resolveErrs = append(resolveErrs, fmt.Errorf("%s: %w", id, err))
+			continue
 		}
 		delete(p.openThreads, id)
+	}
+	if len(unresolved) > 0 {
+		return fmt.Errorf("PR #%d pushed revision %s, but %d of %d addressed threads stayed open (%s): %w",
+			p.number, head, len(unresolved), len(addressed), strings.Join(unresolved, ", "), errors.Join(resolveErrs...))
 	}
 	snapshot, err = p.client.Status(hc.Context, p.number, model.StatusOptions{Threads: true})
 	if err != nil {
@@ -151,8 +162,8 @@ func (p *prExecution) pushedStatus(ctx context.Context, head string) (*model.Sta
 }
 
 // validateAddressedThreads refuses to resolve anything unless the PR is open at
-// the pushed head, and every ID is a resolvable thread of this PR that was open
-// when the run was prepared (see openThreads).
+// the pushed head, and every ID is a thread of this PR that was open when the
+// run was prepared (see openThreads).
 func validateAddressedThreads(snapshot *model.StatusSnapshot, head string, ids []string, open map[string]bool) error {
 	if snapshot == nil || snapshot.PR == nil || snapshot.PR.State != "OPEN" || snapshot.PR.HeadRefOID != head {
 		return fmt.Errorf("PR status does not match the pushed open PR head %s", head)
@@ -162,12 +173,8 @@ func validateAddressedThreads(snapshot *model.StatusSnapshot, head string, ids [
 		threads[thread.ThreadID] = thread
 	}
 	for _, id := range ids {
-		thread, ok := threads[id]
-		if !ok {
+		if _, ok := threads[id]; !ok {
 			return fmt.Errorf("addressed thread %q does not belong to this PR", id)
-		}
-		if !thread.IsResolved && !thread.CanResolve {
-			return fmt.Errorf("addressed thread %q cannot be resolved by the current user", id)
 		}
 		if !open[id] {
 			return fmt.Errorf("addressed thread %q was not open when this run was prepared", id)

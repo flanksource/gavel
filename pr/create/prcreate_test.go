@@ -47,14 +47,25 @@ func failingDeps() Deps {
 }
 
 var _ = Describe("splitBaseRef", func() {
-	DescribeTable("strips only the origin/ remote and refs/heads/ prefixes for GitHub",
-		func(in, branch, ref string) {
-			gotBranch, gotRef := splitBaseRef(in)
-			Expect([]string{gotBranch, gotRef}).To(Equal([]string{branch, ref}))
+	remotes := []string{"origin", "zim"}
+	DescribeTable("targets the configured remote a base ref names, else origin",
+		func(in string, want baseTarget) {
+			Expect(splitBaseRef(in, remotes)).To(Equal(want))
 		},
-		Entry("remote-tracking", "origin/main", "main", "origin/main"),
-		Entry("local branch", "main", "main", "main"),
-		Entry("full ref", "refs/heads/foo", "foo", "refs/heads/foo"),
+		Entry("origin remote-tracking", "origin/main", baseTarget{Ref: "origin/main", Remote: "origin", Branch: "main"}),
+		Entry("other remote-tracking", "zim/main", baseTarget{Ref: "zim/main", Remote: "zim", Branch: "main"}),
+		Entry("full remote ref", "refs/remotes/zim/release/2.3", baseTarget{Ref: "refs/remotes/zim/release/2.3", Remote: "zim", Branch: "release/2.3"}),
+		Entry("local branch", "main", baseTarget{Ref: "main", Remote: "origin", Branch: "main"}),
+		Entry("full ref", "refs/heads/foo", baseTarget{Ref: "refs/heads/foo", Remote: "origin", Branch: "foo"}),
+		Entry("slashed branch of no remote", "feature/foo", baseTarget{Ref: "feature/foo", Remote: "origin", Branch: "feature/foo"}),
+	)
+	DescribeTable("rejects a remote ref without a branch or of an unknown remote",
+		func(in, message string) {
+			_, err := splitBaseRef(in, remotes)
+			Expect(err).To(MatchError(ContainSubstring(message)))
+		},
+		Entry("remote HEAD", "zim/HEAD", "names no branch"),
+		Entry("unknown remote", "refs/remotes/bot/main", "not configured"),
 	)
 })
 
@@ -63,9 +74,9 @@ var _ = Describe("preflight", func() {
 	BeforeEach(func() { f = newRepoFixture() })
 
 	It("resolves an existing SHA to its full form and rejects an unknown one", func() {
-		base, got, err := preflight(f.repo, Input{SHAs: []string{f.topicSHA[:10]}, Base: testBase})
+		target, got, err := preflight(f.repo, Input{SHAs: []string{f.topicSHA[:10]}, Base: testBase})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(base).To(Equal(testBase))
+		Expect(target).To(Equal(baseTarget{Ref: testBase, Remote: "origin", Branch: "main"}))
 		Expect(got).To(Equal([]string{f.topicSHA}))
 
 		_, _, err = preflight(f.repo, Input{SHAs: []string{"deadbeef"}, Base: testBase})
@@ -99,33 +110,11 @@ var _ = Describe("preflight", func() {
 	})
 })
 
-var _ = Describe("assertSafeWorktreePath", func() {
-	var f *repoFixture
-	BeforeEach(func() { f = newRepoFixture() })
-
-	It("refuses a path outside the scratch dir", func() {
-		Expect(assertSafeWorktreePath(f.repo, "/etc")).To(MatchError(ContainSubstring("outside")))
-	})
-
-	It("refuses a scratch path without a marker", func() {
-		wt := filepath.Join(f.repo, scratchSub, "abc12345-x")
-		Expect(os.MkdirAll(wt, 0o755)).To(Succeed())
-		Expect(assertSafeWorktreePath(f.repo, wt)).To(MatchError(ContainSubstring("marker missing")))
-	})
-
-	It("refuses a marked path outside the scratch dir", func() {
-		bad := filepath.Join(f.repo, "not-tmp", "abc")
-		Expect(os.MkdirAll(bad, 0o755)).To(Succeed())
-		Expect(writeMarker(bad, strings.Repeat("a", 40), f.repo)).To(Succeed())
-		Expect(assertSafeWorktreePath(f.repo, bad)).To(MatchError(ContainSubstring("outside")))
-	})
-})
-
 var _ = Describe("Create", func() {
 	var f *repoFixture
 	BeforeEach(func() { f = newRepoFixture() })
 
-	It("opens a PR from one SHA, pushes the topic branch and cleans up the worktree", func() {
+	It("opens a PR from one SHA, pushes the topic branch without a worktree", func() {
 		var prs []model.CreatePRInput
 		content := commitpkg.PRContent{Title: "feat: add feature.txt", Body: "body", Branch: "feat/add-feature"}
 		res, err := Create(context.Background(), f.repo, Input{
@@ -143,8 +132,7 @@ var _ = Describe("Create", func() {
 		Expect(res.Content).To(Equal(content))
 		Expect(res.TopicHead).To(Equal(git(f.bare, "rev-parse", "refs/heads/"+res.TopicBranch)))
 
-		Expect(f.scratchEntries()).To(BeEmpty())
-		Expect(git(f.repo, "worktree", "list", "--porcelain")).NotTo(ContainSubstring("/.tmp/pr-create/"))
+		Expect(f.extraWorktrees()).To(BeEmpty())
 	})
 
 	It("cherry-picks multiple SHAs in order and reports TopicHead", func() {
@@ -170,31 +158,49 @@ var _ = Describe("Create", func() {
 			{Message: "feat: add second.txt", Files: []string{"second.txt"}},
 			{Message: "feat: add feature.txt", Files: []string{"feature.txt"}},
 		}))
-		Expect(f.scratchEntries()).To(BeEmpty())
+		Expect(f.extraWorktrees()).To(BeEmpty())
 	})
 
-	It("keeps the worktree and reports a ConflictError on a cherry-pick conflict", func() {
+	It("reports the conflicted files of a commit that does not apply, without a worktree or push", func() {
 		commitFile(f.repo, "feature.txt", "conflict\n", "chore: conflicting")
 		git(f.repo, "push", "origin", "main")
 
 		_, err := Create(context.Background(), f.repo, Input{SHAs: []string{f.topicSHA}, Base: testBase, Deps: failingDeps()})
 		var conflict *ConflictError
 		Expect(errors.As(err, &conflict)).To(BeTrue(), "expected *ConflictError, got %v", err)
-		Expect(err).To(MatchError(ContainSubstring("git cherry-pick " + f.topicSHA[:8])))
+		Expect([]string{conflict.SHA, conflict.Base, strings.Join(conflict.Files, ",")}).To(Equal([]string{f.topicSHA, testBase, "feature.txt"}))
+		Expect(f.extraWorktrees()).To(BeEmpty())
+		Expect(git(f.bare, "branch", "--list")).To(Equal("* main"))
+	})
 
-		entries := f.scratchEntries()
-		Expect(entries).To(HaveLen(1))
-		wt := filepath.Join(f.repo, scratchSub, entries[0].Name())
-		Expect(conflict.Worktree).To(Equal(wt))
-		Expect(conflict.Branch).To(HavePrefix(tmpBranchNS))
-		Expect(filepath.Join(wt, markerFile)).To(BeAnExistingFile())
-		DeferCleanup(func() { Expect(removeWorktree(f.repo, wt)).To(Succeed()) })
+	It("pushes to and opens the PR in the remote the base names, leaving origin untouched", func() {
+		country := filepath.Join(filepath.Dir(f.bare), "country.git")
+		git(filepath.Dir(f.bare), "init", "--bare", "-b", "main", country)
+		git(f.repo, "remote", "add", "country", country)
+		git(f.repo, "push", "country", "main")
+		git(f.repo, "fetch", "country")
+
+		var prs []model.CreatePRInput
+		var remotes []string
+		deps := recordingDeps(commitpkg.PRContent{Title: "feat: country", Branch: "feat/country"}, &prs, nil)
+		createPR := deps.CreatePR
+		deps.CreatePR = func(opts provider.Options, in model.CreatePRInput) (*model.CreatePRResult, error) {
+			remotes = append(remotes, opts.Remote)
+			return createPR(opts, in)
+		}
+		res, err := Create(context.Background(), f.repo, Input{SHAs: []string{f.topicSHA}, Base: "country/main", Deps: deps})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(remotes).To(Equal([]string{"country"}))
+		Expect(prs[0].Base).To(Equal("main"))
+		Expect(git(country, "rev-parse", "refs/heads/"+res.TopicBranch)).To(Equal(res.TopicHead))
+		Expect(git(f.bare, "branch", "--list")).To(Equal("* main"))
+		Expect(f.extraWorktrees()).To(BeEmpty())
 	})
 
 	It("reports an already-landed SHA without keeping a worktree", func() {
 		_, err := Create(context.Background(), f.repo, Input{SHAs: []string{f.baseSHA}, Base: testBase, Deps: failingDeps()})
 		Expect(err).To(MatchError(ContainSubstring("is already in main; nothing to PR")))
-		Expect(f.scratchEntries()).To(BeEmpty())
+		Expect(f.extraWorktrees()).To(BeEmpty())
 	})
 
 	It("gives each rerun a fresh topic branch", func() {
@@ -221,6 +227,6 @@ var _ = Describe("Create", func() {
 	It("rejects missing dependencies before touching git", func() {
 		_, err := Create(context.Background(), f.repo, Input{SHAs: []string{f.topicSHA}, Base: testBase})
 		Expect(err).To(MatchError(ContainSubstring("Deps.CreatePR is nil")))
-		Expect(f.scratchEntries()).To(BeEmpty())
+		Expect(f.extraWorktrees()).To(BeEmpty())
 	})
 })

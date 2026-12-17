@@ -14,6 +14,7 @@ var _ = Describe("index-patch commits", func() {
 	var repo string
 
 	BeforeEach(func() {
+		GinkgoT().Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 		repo = initCommitRepo(GinkgoT())
 		GinkgoT().Setenv(testEnvVar, "1")
 		writeFile(GinkgoT(), repo, "lines.txt", "a\nb\nc\nd\ne\n")
@@ -31,6 +32,162 @@ var _ = Describe("index-patch commits", func() {
 		return patch
 	}
 	staged := func() string { return gitOutput(GinkgoT(), repo, "diff", "--cached", "--name-only") }
+
+	nativeHook := func(name, script string) {
+		GinkgoHelper()
+		dir := filepath.Join(repo, ".git", "hooks")
+		Expect(os.MkdirAll(dir, 0755)).To(Succeed())
+		gitRun(GinkgoT(), repo, "config", "core.hooksPath", dir)
+		Expect(os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nset -e\n"+script+"\n"), 0755)).To(Succeed())
+	}
+
+	queued := func() Options {
+		writeFile(GinkgoT(), repo, "one.txt", "selected\n")
+		writeFile(GinkgoT(), repo, "two.txt", "staged\n")
+		gitRun(GinkgoT(), repo, "add", "one.txt", "two.txt")
+		return Options{WorkDir: repo, IndexPatch: snapshot("queued", "one.txt"), Message: "fix: selected"}
+	}
+
+	DescribeTable("prepares whitespace for message hooks", func(mode, want string) {
+		opts := queued()
+		opts.Message = "fix: selected   \n\n# note\nbody"
+		gitRun(GinkgoT(), repo, "config", "commit.cleanup", mode)
+		nativeHook("prepare-commit-msg", `cp "$1" prepared`)
+		_, err := Run(context.Background(), opts)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.ReadFile(filepath.Join(repo, "prepared"))).To(Equal([]byte(want)))
+	}, Entry("whitespace", "whitespace", "fix: selected\n\n# note\nbody\n"),
+		Entry("strip retains comments until after hooks", "strip", "fix: selected\n\n# note\nbody\n"),
+		Entry("verbatim", "verbatim", "fix: selected   \n\n# note\nbody\n"))
+
+	It("rejects a message stripped to empty after commit-msg", func() {
+		opts := queued()
+		head := gitOutput(GinkgoT(), repo, "rev-parse", "HEAD")
+		gitRun(GinkgoT(), repo, "config", "commit.cleanup", "strip")
+		nativeHook("commit-msg", `echo "# only" > "$1"`)
+		_, err := Run(context.Background(), opts)
+		Expect(err).To(MatchError(ContainSubstring("empty commit message")))
+		Expect(gitOutput(GinkgoT(), repo, "rev-parse", "HEAD")).To(Equal(head))
+	})
+
+	DescribeTable("cleans hook comments according to Git configuration", func(mode, want string) {
+		opts := queued()
+		gitRun(GinkgoT(), repo, "config", "commit.cleanup", mode)
+		nativeHook("commit-msg", `echo "# note" >> "$1"`)
+		_, err := Run(context.Background(), opts)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gitOutput(GinkgoT(), repo, "log", "-1", "--format=%B")).To(Equal(want))
+	}, Entry("strip", "strip", "fix: selected\n\n"), Entry("whitespace", "whitespace", "fix: selected\n# note\n\n"))
+
+	DescribeTable("strips with the comment character core.commentChar=auto selects", func(message, hookLine, want string) {
+		opts := queued()
+		opts.Message = message
+		gitRun(GinkgoT(), repo, "config", "commit.cleanup", "strip")
+		gitRun(GinkgoT(), repo, "config", "core.commentChar", "auto")
+		nativeHook("commit-msg", `echo "`+hookLine+`" >> "$1"`)
+		_, err := Run(context.Background(), opts)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gitOutput(GinkgoT(), repo, "log", "-1", "--format=%B")).To(Equal(want))
+	},
+		Entry("keeps a message line starting with #", "#12 fix: selected", "; note", "#12 fix: selected\n\n"),
+		Entry("skips every prefix starting a message line", "#12 fix\n;x\n@y", "! note", "#12 fix\n;x\n@y\n\n"),
+		Entry("uses # when the message has none", "fix: selected", "# note", "fix: selected\n\n"))
+
+	It("refuses an active merge without publishing", func() {
+		opts := queued()
+		head := gitOutput(GinkgoT(), repo, "rev-parse", "HEAD")
+		writeFile(GinkgoT(), repo, ".git/MERGE_HEAD", gitOutput(GinkgoT(), repo, "rev-parse", "HEAD^"))
+		_, err := Run(context.Background(), opts)
+		Expect(err).To(MatchError(ContainSubstring("merge")))
+		Expect(gitOutput(GinkgoT(), repo, "rev-parse", "HEAD")).To(Equal(head))
+		Expect(staged()).To(Equal("two.txt\n"))
+	})
+
+	It("returns and synchronizes the post-commit amendment only within the patch", func() {
+		opts := queued()
+		nativeHook("post-commit", "echo amended > one.txt\ngit add one.txt\ngit -c core.hooksPath=/dev/null commit --amend --no-edit")
+		result, err := Run(context.Background(), opts)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Hash + "\n").To(Equal(gitOutput(GinkgoT(), repo, "rev-parse", "HEAD")))
+		Expect(gitOutput(GinkgoT(), repo, "show", ":one.txt")).To(Equal("amended\n"))
+		Expect(staged()).To(Equal("two.txt\n"))
+	})
+
+	It("reports out-of-scope amendments without resetting unrelated staging", func() {
+		opts := queued()
+		nativeHook("post-commit", "echo amended > two.txt\ngit add two.txt\ngit -c core.hooksPath=/dev/null commit --amend --no-edit")
+		_, err := Run(context.Background(), opts)
+		Expect(err).To(MatchError(ContainSubstring("two.txt")))
+		Expect(gitOutput(GinkgoT(), repo, "show", ":two.txt")).To(Equal("staged\n"))
+		Expect(gitOutput(GinkgoT(), repo, "show", "HEAD:one.txt")).To(Equal("selected\n"))
+		Expect(opts.IndexPatch).NotTo(BeAnExistingFile())
+		_, err = QueuedIndexPatchFile(repo, opts.IndexPatch)
+		Expect(err).To(MatchError(ContainSubstring("published")))
+	})
+
+	DescribeTable("rejects changes outside the patch from a native Git hook", func(name string) {
+		writeFile(GinkgoT(), repo, "one.txt", "selected\n")
+		writeFile(GinkgoT(), repo, "two.txt", "staged\n")
+		gitRun(GinkgoT(), repo, "add", "one.txt", "two.txt")
+		patch := snapshot("native", "one.txt")
+		writeFile(GinkgoT(), repo, "two.txt", "unstaged\n")
+		head := gitOutput(GinkgoT(), repo, "rev-parse", "HEAD")
+		nativeHook(name, "git add two.txt")
+		_, err := Run(context.Background(), Options{WorkDir: repo, IndexPatch: patch})
+		Expect(err).To(MatchError(ContainSubstring("two.txt")))
+		Expect(gitOutput(GinkgoT(), repo, "rev-parse", "HEAD")).To(Equal(head))
+		Expect(gitOutput(GinkgoT(), repo, "show", ":two.txt")).To(Equal("staged\n"))
+		Expect(patch).To(BeAnExistingFile())
+	}, Entry("pre-commit", "pre-commit"), Entry("prepare-commit-msg", "prepare-commit-msg"), Entry("commit-msg", "commit-msg"))
+
+	It("runs native Git hooks once and preserves their in-scope edits", func() {
+		writeFile(GinkgoT(), repo, "one.txt", "selected\n")
+		gitRun(GinkgoT(), repo, "add", "one.txt")
+		patch := snapshot("format", "one.txt")
+		nativeHook("pre-commit", "echo formatted >> one.txt\ngit add one.txt")
+		nativeHook("prepare-commit-msg", `echo prepared >> "$1"`)
+		nativeHook("commit-msg", `echo checked >> "$1"`)
+		nativeHook("post-commit", "git rev-parse HEAD >> recorded")
+		result, err := Run(context.Background(), Options{WorkDir: repo, IndexPatch: patch, Message: "fix: format"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gitOutput(GinkgoT(), repo, "show", "HEAD:one.txt")).To(Equal("selected\nformatted\n"))
+		Expect(gitOutput(GinkgoT(), repo, "log", "-1", "--format=%B")).To(ContainSubstring("fix: format\nprepared\nchecked"))
+		Expect(os.ReadFile(filepath.Join(repo, "recorded"))).To(Equal([]byte(result.Hash + "\n")))
+		Expect(staged()).To(BeEmpty())
+	})
+
+	It("refuses additional paths staged by a hook without touching HEAD or the real index", func() {
+		writeFile(GinkgoT(), repo, "one.txt", "selected\n")
+		writeFile(GinkgoT(), repo, "two.txt", "unrelated\n")
+		gitRun(GinkgoT(), repo, "add", "one.txt", "two.txt")
+		patch := snapshot("selected", "one.txt")
+		head := gitOutput(GinkgoT(), repo, "rev-parse", "HEAD")
+		_, err := Run(context.Background(), Options{WorkDir: repo, IndexPatch: patch, Config: verify.CommitConfig{
+			Hooks: []verify.CommitHook{{Name: "stage other", Run: "git add two.txt"}},
+		}})
+		Expect(err).To(MatchError(ContainSubstring("two.txt")))
+		Expect(gitOutput(GinkgoT(), repo, "rev-parse", "HEAD")).To(Equal(head))
+		Expect(staged()).To(Equal("two.txt\n"))
+	})
+
+	It("preserves exact content and raw names when synchronizing a private index", func() {
+		const name = " café.txt "
+		writeFile(GinkgoT(), repo, name, "selected\n")
+		gitRun(GinkgoT(), repo, "add", "--", name)
+		patch := snapshot("unicode", name)
+		_, err := Run(context.Background(), Options{WorkDir: repo, IndexPatch: patch})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gitOutput(GinkgoT(), repo, "show", "HEAD:"+name)).To(Equal("selected\n"))
+		Expect(staged()).To(BeEmpty())
+	})
+
+	It("does not run a text converter when snapshotting staged content", func() {
+		writeFile(GinkgoT(), repo, ".gitattributes", "*.txt diff=converted\n")
+		gitRun(GinkgoT(), repo, "config", "diff.converted.textconv", "sed s/changed/converted/g")
+		writeFile(GinkgoT(), repo, "one.txt", "changed\n")
+		gitRun(GinkgoT(), repo, "add", "one.txt")
+		Expect(os.ReadFile(snapshot("contents", "one.txt"))).To(ContainSubstring("+changed"))
+	})
 
 	It("commits only the staged lines through a private index and leaves the rest unstaged", func() {
 		writeFile(GinkgoT(), repo, "lines.txt", "a\nB\nc\nd\ne\n")

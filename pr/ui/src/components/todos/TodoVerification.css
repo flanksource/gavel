@@ -1,0 +1,19 @@
+/* MDXEditor supplies a light palette and a single scrolling toolbar by default. */
+.todo-verification-editor .mdxeditor-toolbar {
+  color: var(--foreground);
+  --basePageBg: var(--popover);
+  --baseBase: var(--background);
+  --baseBg: var(--muted);
+  --baseBgHover: var(--accent);
+  --baseBgActive: var(--accent);
+  --baseBorder: var(--border);
+  --baseBorderHover: var(--muted-foreground);
+  --baseText: var(--muted-foreground);
+  --baseTextContrast: var(--foreground);
+}
+
+.todo-verification-editor .mdxeditor-toolbar > div {
+  flex-wrap: wrap;
+  row-gap: 0.25rem;
+  min-width: 0;
+}

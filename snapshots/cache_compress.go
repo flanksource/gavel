@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/commons-db/blob"
 )
 
 // CompressCache converts settled JSON snapshots at or above the configured threshold.

@@ -1039,6 +1039,60 @@
       ],
       "type": "object"
     },
+    "PromptMCP": {
+      "additionalProperties": false,
+      "properties": {
+        "set": {
+          "type": "object"
+        },
+        "tools": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PromptMCPTool"
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "PromptMCPTool": {
+      "description": "A policy for the catalog tool of the same name, or an alias of a catalog tool.",
+      "oneOf": [
+        {
+          "enum": [
+            "allow",
+            "ask",
+            "deny"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "description": {
+              "description": "Description the agent sees in place of the catalog's.",
+              "type": "string"
+            },
+            "permission": {
+              "enum": [
+                "allow",
+                "ask",
+                "deny"
+              ],
+              "type": "string"
+            },
+            "set": {
+              "description": "Arguments pinned on every call and hidden from the input schema.",
+              "type": "object"
+            },
+            "tool": {
+              "description": "The catalog tool this entry exposes under its own name.",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      ]
+    },
     "ResourcePolicies": {
       "description": "Resource IDs mapped to enabled|disabled. A bare string array is accepted and means every listed item is enabled.",
       "oneOf": [
@@ -1407,6 +1461,12 @@
           },
           "type": "object"
         },
+        "mcp": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PromptMCP"
+          },
+          "type": "object"
+        },
         "mediaTypes": {
           "items": {
             "type": "string"
@@ -1475,6 +1535,9 @@
         },
         "tools": {
           "$ref": "#/$defs/InlineTools"
+        },
+        "variables": {
+          "type": "object"
         },
         "workflow": {
           "$ref": "#/$defs/Workflow"
@@ -1813,6 +1876,12 @@
           },
           "type": "object"
         },
+        "mcp": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PromptMCP"
+          },
+          "type": "object"
+        },
         "mediaTypes": {
           "items": {
             "type": "string"
@@ -1883,6 +1952,9 @@
         "tools": {
           "$ref": "#/$defs/InlineTools"
         },
+        "variables": {
+          "type": "object"
+        },
         "workflow": {
           "$ref": "#/$defs/Workflow"
         }
@@ -1944,14 +2016,23 @@
               "description": "Path to a .prompt file whose frontmatter/body supply this operation's spec. Relative paths resolve against the .gavel.yaml directory.",
               "type": "string"
             },
+            "mode": {
+              "$ref": "#/properties/ai/properties/mode"
+            },
             "model": {
               "description": "Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base ai.model.",
               "type": "string"
+            },
+            "permissions": {
+              "$ref": "#/$defs/Permissions"
             },
             "prompt": {
               "additionalProperties": false,
               "description": "The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
               "properties": {
+                "schemaStrictness": {
+                  "$ref": "#/$defs/Prompt/properties/schemaStrictness"
+                },
                 "system": {
                   "description": "Optional system-prompt framing.",
                   "type": "string"
@@ -2128,6 +2209,12 @@
                       },
                       "type": "object"
                     },
+                    "mcp": {
+                      "additionalProperties": {
+                        "$ref": "#/$defs/PromptMCP"
+                      },
+                      "type": "object"
+                    },
                     "mediaTypes": {
                       "items": {
                         "type": "string"
@@ -2197,6 +2284,9 @@
                     },
                     "tools": {
                       "$ref": "#/$defs/InlineTools"
+                    },
+                    "variables": {
+                      "type": "object"
                     },
                     "workflow": {
                       "$ref": "#/$defs/Workflow"
@@ -2300,6 +2390,12 @@
                         },
                         "type": "object"
                       },
+                      "mcp": {
+                        "additionalProperties": {
+                          "$ref": "#/$defs/PromptMCP"
+                        },
+                        "type": "object"
+                      },
                       "mediaTypes": {
                         "items": {
                           "type": "string"
@@ -2369,6 +2465,9 @@
                       },
                       "tools": {
                         "$ref": "#/$defs/InlineTools"
+                      },
+                      "variables": {
+                        "type": "object"
                       },
                       "workflow": {
                         "$ref": "#/$defs/Workflow"
@@ -2454,14 +2553,23 @@
               "description": "Path to a .prompt file whose frontmatter/body supply this operation's spec. Relative paths resolve against the .gavel.yaml directory.",
               "type": "string"
             },
+            "mode": {
+              "$ref": "#/properties/ai/properties/mode"
+            },
             "model": {
               "description": "Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base ai.model.",
               "type": "string"
+            },
+            "permissions": {
+              "$ref": "#/$defs/Permissions"
             },
             "prompt": {
               "additionalProperties": false,
               "description": "The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
               "properties": {
+                "schemaStrictness": {
+                  "$ref": "#/$defs/Prompt/properties/schemaStrictness"
+                },
                 "system": {
                   "description": "Optional system-prompt framing.",
                   "type": "string"
@@ -2538,14 +2646,23 @@
               "description": "Path to a .prompt file whose frontmatter/body supply this operation's spec. Relative paths resolve against the .gavel.yaml directory.",
               "type": "string"
             },
+            "mode": {
+              "$ref": "#/properties/ai/properties/mode"
+            },
             "model": {
               "description": "Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base ai.model.",
               "type": "string"
+            },
+            "permissions": {
+              "$ref": "#/$defs/Permissions"
             },
             "prompt": {
               "additionalProperties": false,
               "description": "The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
               "properties": {
+                "schemaStrictness": {
+                  "$ref": "#/$defs/Prompt/properties/schemaStrictness"
+                },
                 "system": {
                   "description": "Optional system-prompt framing.",
                   "type": "string"
@@ -2671,14 +2788,23 @@
               "description": "Path to a .prompt file whose frontmatter/body supply this operation's spec. Relative paths resolve against the .gavel.yaml directory.",
               "type": "string"
             },
+            "mode": {
+              "$ref": "#/properties/ai/properties/mode"
+            },
             "model": {
               "description": "Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base ai.model.",
               "type": "string"
+            },
+            "permissions": {
+              "$ref": "#/$defs/Permissions"
             },
             "prompt": {
               "additionalProperties": false,
               "description": "The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
               "properties": {
+                "schemaStrictness": {
+                  "$ref": "#/$defs/Prompt/properties/schemaStrictness"
+                },
                 "system": {
                   "description": "Optional system-prompt framing.",
                   "type": "string"
@@ -2775,14 +2901,23 @@
               "description": "Path to a .prompt file whose frontmatter/body supply this operation's spec. Relative paths resolve against the .gavel.yaml directory.",
               "type": "string"
             },
+            "mode": {
+              "$ref": "#/properties/ai/properties/mode"
+            },
             "model": {
               "description": "Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base ai.model.",
               "type": "string"
+            },
+            "permissions": {
+              "$ref": "#/$defs/Permissions"
             },
             "prompt": {
               "additionalProperties": false,
               "description": "The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
               "properties": {
+                "schemaStrictness": {
+                  "$ref": "#/$defs/Prompt/properties/schemaStrictness"
+                },
                 "system": {
                   "description": "Optional system-prompt framing.",
                   "type": "string"
@@ -2852,14 +2987,23 @@
               "description": "Path to a .prompt file whose frontmatter/body supply this operation's spec. Relative paths resolve against the .gavel.yaml directory.",
               "type": "string"
             },
+            "mode": {
+              "$ref": "#/properties/ai/properties/mode"
+            },
             "model": {
               "description": "Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base ai.model.",
               "type": "string"
+            },
+            "permissions": {
+              "$ref": "#/$defs/Permissions"
             },
             "prompt": {
               "additionalProperties": false,
               "description": "The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
               "properties": {
+                "schemaStrictness": {
+                  "$ref": "#/$defs/Prompt/properties/schemaStrictness"
+                },
                 "system": {
                   "description": "Optional system-prompt framing.",
                   "type": "string"
@@ -3034,14 +3178,23 @@
               "description": "Path to a .prompt file whose frontmatter/body supply this operation's spec. Relative paths resolve against the .gavel.yaml directory.",
               "type": "string"
             },
+            "mode": {
+              "$ref": "#/properties/ai/properties/mode"
+            },
             "model": {
               "description": "Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base ai.model.",
               "type": "string"
+            },
+            "permissions": {
+              "$ref": "#/$defs/Permissions"
             },
             "prompt": {
               "additionalProperties": false,
               "description": "The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
               "properties": {
+                "schemaStrictness": {
+                  "$ref": "#/$defs/Prompt/properties/schemaStrictness"
+                },
                 "system": {
                   "description": "Optional system-prompt framing.",
                   "type": "string"
@@ -3118,14 +3271,23 @@
               "description": "Path to a .prompt file whose frontmatter/body supply this operation's spec. Relative paths resolve against the .gavel.yaml directory.",
               "type": "string"
             },
+            "mode": {
+              "$ref": "#/properties/ai/properties/mode"
+            },
             "model": {
               "description": "Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base ai.model.",
               "type": "string"
+            },
+            "permissions": {
+              "$ref": "#/$defs/Permissions"
             },
             "prompt": {
               "additionalProperties": false,
               "description": "The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
               "properties": {
+                "schemaStrictness": {
+                  "$ref": "#/$defs/Prompt/properties/schemaStrictness"
+                },
                 "system": {
                   "description": "Optional system-prompt framing.",
                   "type": "string"
@@ -4273,14 +4435,23 @@
               "description": "Path to a .prompt file whose frontmatter/body supply this operation's spec. Relative paths resolve against the .gavel.yaml directory.",
               "type": "string"
             },
+            "mode": {
+              "$ref": "#/properties/ai/properties/mode"
+            },
             "model": {
               "description": "Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base ai.model.",
               "type": "string"
+            },
+            "permissions": {
+              "$ref": "#/$defs/Permissions"
             },
             "prompt": {
               "additionalProperties": false,
               "description": "The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
               "properties": {
+                "schemaStrictness": {
+                  "$ref": "#/$defs/Prompt/properties/schemaStrictness"
+                },
                 "system": {
                   "description": "Optional system-prompt framing.",
                   "type": "string"
@@ -4354,14 +4525,23 @@
               "description": "Path to a .prompt file whose frontmatter/body supply this operation's spec. Relative paths resolve against the .gavel.yaml directory.",
               "type": "string"
             },
+            "mode": {
+              "$ref": "#/properties/ai/properties/mode"
+            },
             "model": {
               "description": "Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base ai.model.",
               "type": "string"
+            },
+            "permissions": {
+              "$ref": "#/$defs/Permissions"
             },
             "prompt": {
               "additionalProperties": false,
               "description": "The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
               "properties": {
+                "schemaStrictness": {
+                  "$ref": "#/$defs/Prompt/properties/schemaStrictness"
+                },
                 "system": {
                   "description": "Optional system-prompt framing.",
                   "type": "string"
@@ -4504,6 +4684,12 @@
                         },
                         "type": "object"
                       },
+                      "mcp": {
+                        "additionalProperties": {
+                          "$ref": "#/$defs/PromptMCP"
+                        },
+                        "type": "object"
+                      },
                       "mediaTypes": {
                         "items": {
                           "type": "string"
@@ -4573,6 +4759,9 @@
                       },
                       "tools": {
                         "$ref": "#/$defs/InlineTools"
+                      },
+                      "variables": {
+                        "type": "object"
                       },
                       "workflow": {
                         "$ref": "#/$defs/Workflow"
@@ -4662,14 +4851,23 @@
               "description": "Path to a .prompt file whose frontmatter/body supply this operation's spec. Relative paths resolve against the .gavel.yaml directory.",
               "type": "string"
             },
+            "mode": {
+              "$ref": "#/properties/ai/properties/mode"
+            },
             "model": {
               "description": "Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base ai.model.",
               "type": "string"
+            },
+            "permissions": {
+              "$ref": "#/$defs/Permissions"
             },
             "prompt": {
               "additionalProperties": false,
               "description": "The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
               "properties": {
+                "schemaStrictness": {
+                  "$ref": "#/$defs/Prompt/properties/schemaStrictness"
+                },
                 "system": {
                   "description": "Optional system-prompt framing.",
                   "type": "string"
@@ -4740,14 +4938,23 @@
                 "description": "Path to a .prompt file whose frontmatter/body supply this operation's spec. Relative paths resolve against the .gavel.yaml directory.",
                 "type": "string"
               },
+              "mode": {
+                "$ref": "#/properties/ai/properties/mode"
+              },
               "model": {
                 "description": "Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base ai.model.",
                 "type": "string"
+              },
+              "permissions": {
+                "$ref": "#/$defs/Permissions"
               },
               "prompt": {
                 "additionalProperties": false,
                 "description": "The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
                 "properties": {
+                  "schemaStrictness": {
+                    "$ref": "#/$defs/Prompt/properties/schemaStrictness"
+                  },
                   "system": {
                     "description": "Optional system-prompt framing.",
                     "type": "string"
@@ -5343,14 +5550,23 @@
               "description": "Path to a .prompt file whose frontmatter/body supply this operation's spec. Relative paths resolve against the .gavel.yaml directory.",
               "type": "string"
             },
+            "mode": {
+              "$ref": "#/properties/ai/properties/mode"
+            },
             "model": {
               "description": "Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base ai.model.",
               "type": "string"
+            },
+            "permissions": {
+              "$ref": "#/$defs/Permissions"
             },
             "prompt": {
               "additionalProperties": false,
               "description": "The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
               "properties": {
+                "schemaStrictness": {
+                  "$ref": "#/$defs/Prompt/properties/schemaStrictness"
+                },
                 "system": {
                   "description": "Optional system-prompt framing.",
                   "type": "string"
@@ -6208,14 +6424,23 @@
               "description": "Path to a .prompt file whose frontmatter/body supply this operation's spec. Relative paths resolve against the .gavel.yaml directory.",
               "type": "string"
             },
+            "mode": {
+              "$ref": "#/properties/ai/properties/mode"
+            },
             "model": {
               "description": "Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base ai.model.",
               "type": "string"
+            },
+            "permissions": {
+              "$ref": "#/$defs/Permissions"
             },
             "prompt": {
               "additionalProperties": false,
               "description": "The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
               "properties": {
+                "schemaStrictness": {
+                  "$ref": "#/$defs/Prompt/properties/schemaStrictness"
+                },
                 "system": {
                   "description": "Optional system-prompt framing.",
                   "type": "string"
@@ -6417,6 +6642,12 @@
                         },
                         "type": "object"
                       },
+                      "mcp": {
+                        "additionalProperties": {
+                          "$ref": "#/$defs/PromptMCP"
+                        },
+                        "type": "object"
+                      },
                       "mediaTypes": {
                         "items": {
                           "type": "string"
@@ -6486,6 +6717,9 @@
                       },
                       "tools": {
                         "$ref": "#/$defs/InlineTools"
+                      },
+                      "variables": {
+                        "type": "object"
                       },
                       "workflow": {
                         "$ref": "#/$defs/Workflow"
@@ -6575,14 +6809,23 @@
               "description": "Path to a .prompt file whose frontmatter/body supply this operation's spec. Relative paths resolve against the .gavel.yaml directory.",
               "type": "string"
             },
+            "mode": {
+              "$ref": "#/properties/ai/properties/mode"
+            },
             "model": {
               "description": "Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base ai.model.",
               "type": "string"
+            },
+            "permissions": {
+              "$ref": "#/$defs/Permissions"
             },
             "prompt": {
               "additionalProperties": false,
               "description": "The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
               "properties": {
+                "schemaStrictness": {
+                  "$ref": "#/$defs/Prompt/properties/schemaStrictness"
+                },
                 "system": {
                   "description": "Optional system-prompt framing.",
                   "type": "string"
@@ -6652,9 +6895,15 @@
               "description": "Path to a .prompt file whose frontmatter/body supply this operation's spec. Relative paths resolve against the .gavel.yaml directory.",
               "type": "string"
             },
+            "mode": {
+              "$ref": "#/properties/ai/properties/mode"
+            },
             "model": {
               "description": "Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base ai.model.",
               "type": "string"
+            },
+            "permissions": {
+              "$ref": "#/$defs/Permissions"
             },
             "presets": {
               "description": "Ordered runtime preset catalog IDs or names pinned by this operation. Omitted inherits the configured default.",
@@ -6667,6 +6916,9 @@
               "additionalProperties": false,
               "description": "The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
               "properties": {
+                "schemaStrictness": {
+                  "$ref": "#/$defs/Prompt/properties/schemaStrictness"
+                },
                 "system": {
                   "description": "Optional system-prompt framing.",
                   "type": "string"
@@ -6748,9 +7000,15 @@
               "description": "Path to a .prompt file whose frontmatter/body supply this operation's spec. Relative paths resolve against the .gavel.yaml directory.",
               "type": "string"
             },
+            "mode": {
+              "$ref": "#/properties/ai/properties/mode"
+            },
             "model": {
               "description": "Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base ai.model.",
               "type": "string"
+            },
+            "permissions": {
+              "$ref": "#/$defs/Permissions"
             },
             "presets": {
               "description": "Ordered runtime preset catalog IDs or names pinned by this operation. Omitted inherits the configured default.",
@@ -6763,6 +7021,9 @@
               "additionalProperties": false,
               "description": "The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
               "properties": {
+                "schemaStrictness": {
+                  "$ref": "#/$defs/Prompt/properties/schemaStrictness"
+                },
                 "system": {
                   "description": "Optional system-prompt framing.",
                   "type": "string"
@@ -6836,6 +7097,12 @@
               "labels": {
                 "additionalProperties": {
                   "type": "string"
+                },
+                "type": "object"
+              },
+              "mcp": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/PromptMCP"
                 },
                 "type": "object"
               },
@@ -6921,6 +7188,9 @@
               "tools": {
                 "$ref": "#/$defs/InlineTools"
               },
+              "variables": {
+                "type": "object"
+              },
               "workflow": {
                 "$ref": "#/$defs/Workflow"
               }
@@ -6984,9 +7254,15 @@
               "description": "Path to a .prompt file whose frontmatter/body supply this operation's spec. Relative paths resolve against the .gavel.yaml directory.",
               "type": "string"
             },
+            "mode": {
+              "$ref": "#/properties/ai/properties/mode"
+            },
             "model": {
               "description": "Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base ai.model.",
               "type": "string"
+            },
+            "permissions": {
+              "$ref": "#/$defs/Permissions"
             },
             "presets": {
               "description": "Ordered runtime preset catalog IDs or names pinned by this operation. Omitted inherits the configured default.",
@@ -6999,6 +7275,9 @@
               "additionalProperties": false,
               "description": "The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
               "properties": {
+                "schemaStrictness": {
+                  "$ref": "#/$defs/Prompt/properties/schemaStrictness"
+                },
                 "system": {
                   "description": "Optional system-prompt framing.",
                   "type": "string"
@@ -7073,9 +7352,15 @@
               "description": "Path to a .prompt file whose frontmatter/body supply this operation's spec. Relative paths resolve against the .gavel.yaml directory.",
               "type": "string"
             },
+            "mode": {
+              "$ref": "#/properties/ai/properties/mode"
+            },
             "model": {
               "description": "Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base ai.model.",
               "type": "string"
+            },
+            "permissions": {
+              "$ref": "#/$defs/Permissions"
             },
             "presets": {
               "description": "Ordered runtime preset catalog IDs or names pinned by this operation. Omitted inherits the configured default.",
@@ -7088,6 +7373,9 @@
               "additionalProperties": false,
               "description": "The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
               "properties": {
+                "schemaStrictness": {
+                  "$ref": "#/$defs/Prompt/properties/schemaStrictness"
+                },
                 "system": {
                   "description": "Optional system-prompt framing.",
                   "type": "string"
@@ -7162,9 +7450,15 @@
               "description": "Path to a .prompt file whose frontmatter/body supply this operation's spec. Relative paths resolve against the .gavel.yaml directory.",
               "type": "string"
             },
+            "mode": {
+              "$ref": "#/properties/ai/properties/mode"
+            },
             "model": {
               "description": "Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base ai.model.",
               "type": "string"
+            },
+            "permissions": {
+              "$ref": "#/$defs/Permissions"
             },
             "presets": {
               "description": "Ordered runtime preset catalog IDs or names pinned by this operation. Omitted inherits the configured default.",
@@ -7177,6 +7471,9 @@
               "additionalProperties": false,
               "description": "The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
               "properties": {
+                "schemaStrictness": {
+                  "$ref": "#/$defs/Prompt/properties/schemaStrictness"
+                },
                 "system": {
                   "description": "Optional system-prompt framing.",
                   "type": "string"

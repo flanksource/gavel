@@ -32,7 +32,7 @@ export function ProjectPicker({
     void request<{ projects: EditProject[] }>("/api/edit/projects")
       .then((result) => setProjects(result.projects))
       .catch((cause) => onError(`loading projects: ${String(cause)}`));
-  }, []);
+  }, [onError]);
 
   const current = currentProject(projects, roots);
   const switchTo = async (project: EditProject) => {

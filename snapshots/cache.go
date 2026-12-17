@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons/duration"
 	"github.com/flanksource/commons/properties"
-	"github.com/flanksource/gavel/blob"
 )
 
 type CacheStats struct {

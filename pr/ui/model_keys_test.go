@@ -62,8 +62,8 @@ func TestModelKeyRoutes(t *testing.T) {
 	status, body := call(member, "org:member", http.MethodGet, "/api/model-keys", "")
 	require.Equal(t, http.StatusOK, status, body)
 	assert.JSONEq(t, `{"kinds":[
-		{"name":"anthropic-api-key","provider":"anthropic","label":"Anthropic API key","keyPrefix":"sk-ant-api","host":"api.anthropic.com","header":"x-api-key","env":"ANTHROPIC_API_KEY","check":true},
-		{"name":"claude-code-oauth-token","provider":"anthropic","label":"Claude Code OAuth token","keyPrefix":"sk-ant-oat","host":"api.anthropic.com","header":"Authorization","prefix":"Bearer ","env":"CLAUDE_CODE_OAUTH_TOKEN","check":false}],
+		{"name":"anthropic-api-key","provider":"anthropic","label":"Anthropic API key","keyPrefix":"sk-ant-","host":"api.anthropic.com","header":"x-api-key","env":"ANTHROPIC_API_KEY"},
+		{"name":"openrouter-api-key","provider":"openrouter","label":"OpenRouter API key","keyPrefix":"sk-or-v1-","host":"openrouter.ai","header":"Authorization","prefix":"Bearer ","env":"ANTHROPIC_AUTH_TOKEN"}],
 		"keys":[],"canEdit":false}`, body)
 	status, body = call(admin, "org:admin", http.MethodGet, "/api/model-keys", "")
 	require.Equal(t, http.StatusOK, status, body)
@@ -100,7 +100,7 @@ func TestModelKeyRoutes(t *testing.T) {
 		status             int
 		want               string
 	}{
-		"invalid key":  {http.MethodPost, "/api/model-keys", `{"name":"X","kind":"claude-code-oauth-token","key":"` + modelKeysTestAPIKey + `"}`, http.StatusBadRequest, `a Claude Code OAuth token starts with \"sk-ant-oat\"`},
+		"invalid key":  {http.MethodPost, "/api/model-keys", `{"name":"X","kind":"claude-code-oauth-token","key":"sk-ant-oat01-x"}`, http.StatusBadRequest, `unknown kind \"claude-code-oauth-token\"`},
 		"unknown kind": {http.MethodPost, "/api/model-keys", `{"name":"X","kind":"nope","key":"x"}`, http.StatusBadRequest, `unknown kind \"nope\"`},
 		"name taken":   {http.MethodPost, "/api/model-keys", add, http.StatusBadRequest, `the organization has a key named \"Team\"`},
 		"invalid JSON": {http.MethodPost, "/api/model-keys", `{`, http.StatusBadRequest, "invalid JSON"},
@@ -195,10 +195,10 @@ func TestModelKeyCheckRoute(t *testing.T) {
 		status     int
 		want       string
 	}{
-		"member":      {"org:member", `{"kind":"anthropic-api-key","key":"` + modelKeysTestAPIKey + `"}`, http.StatusForbidden, "only an organization admin can change its model keys"},
-		"invalid key": {"org:admin", `{"kind":"anthropic-api-key","key":"sk-ant-oat01-x"}`, http.StatusBadRequest, `an Anthropic API key starts with \"sk-ant-api\"`},
-		"no check":    {"org:admin", `{"kind":"claude-code-oauth-token","key":"sk-ant-oat01-x"}`, http.StatusUnprocessableEntity, "gavel can't check this kind of key"},
-		"unavailable": {"org:admin", `{"kind":"anthropic-api-key","key":"sk-ant-api03-unavailable"}`, http.StatusBadGateway, "couldn't check the key: Anthropic answered HTTP 503"},
+		"member":       {"org:member", `{"kind":"anthropic-api-key","key":"` + modelKeysTestAPIKey + `"}`, http.StatusForbidden, "only an organization admin can change its model keys"},
+		"invalid key":  {"org:admin", `{"kind":"anthropic-api-key","key":"sk-ant-oat01-x"}`, http.StatusBadRequest, `a Claude subscription token isn't an Anthropic API key`},
+		"subscription": {"org:admin", `{"kind":"claude-code-oauth-token","key":"sk-ant-oat01-x"}`, http.StatusBadRequest, `unknown kind \"claude-code-oauth-token\"`},
+		"unavailable":  {"org:admin", `{"kind":"anthropic-api-key","key":"sk-ant-api03-unavailable"}`, http.StatusBadGateway, "couldn't check the key: Anthropic answered HTTP 503"},
 	} {
 		status, body := check(test.role, test.body)
 		assert.Equal(t, test.status, status, name)

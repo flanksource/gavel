@@ -12,6 +12,7 @@ import (
 
 	cexec "github.com/flanksource/clicky/exec"
 
+	"github.com/flanksource/gavel/fixtures/internal/prmutation"
 	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/slots"
 )
@@ -45,7 +46,11 @@ type processWorker struct {
 }
 
 func (w *processWorker) run(ctx context.Context, wire workerWire) error {
-	p := cexec.NewExec(w.options.ExecutablePath, WorkerCommand).WithCwd(w.options.WorkDir).WithContext(ctx).WithProcessGroup().
+	args := []string{WorkerCommand}
+	if prmutation.Allowed(ctx) {
+		args = append(args, WorkerMutationsFlag)
+	}
+	p := cexec.NewExec(w.options.ExecutablePath, args...).WithCwd(w.options.WorkDir).WithContext(ctx).WithProcessGroup().
 		WithStdin(bytes.NewReader(wire.input)).WithExtraFiles([]*os.File{wire.events, wire.answers})
 	if err := w.options.ProcessRuntime.Apply(p); err != nil {
 		return err

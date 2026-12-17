@@ -320,7 +320,7 @@ export function usePageAgent(fileId: string | null, onError: (message: string) =
     } catch (cause) {
       onError(String(cause));
     }
-  }, [fileId]);
+  }, [fileId, onError]);
   useEffect(() => {
     setAgent(undefined);
     void refresh();

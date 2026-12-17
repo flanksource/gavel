@@ -5,44 +5,45 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
-	"github.com/flanksource/commons/logger"
 	gavelgit "github.com/flanksource/gavel/git"
 )
 
 // preflight validates the source repo and base ref and resolves every SHA to
-// its full form, preserving order. It returns the validated base ref, which is
-// the only form of it later git commands may use.
-func preflight(repoRoot string, in Input) (string, []string, error) {
+// its full form, preserving order. It returns the validated base target, whose
+// Ref is the only form of the base later git commands may use.
+func preflight(repoRoot string, in Input) (baseTarget, []string, error) {
 	if len(in.SHAs) == 0 {
-		return "", nil, errors.New("prcreate: at least one SHA is required")
+		return baseTarget{}, nil, errors.New("prcreate: at least one SHA is required")
 	}
 	if err := gavelgit.ValidateRevision(in.Base); err != nil {
-		return "", nil, fmt.Errorf("prcreate: base ref: %w", err)
+		return baseTarget{}, nil, fmt.Errorf("prcreate: base ref: %w", err)
 	}
 	base := in.Base
 	if err := runGitQuiet(repoRoot, "rev-parse", "--git-dir"); err != nil {
-		return "", nil, fmt.Errorf("not a git repository: %s", repoRoot)
+		return baseTarget{}, nil, fmt.Errorf("not a git repository: %s", repoRoot)
 	}
 	if err := runGitQuiet(repoRoot, "rev-parse", "--verify", "--end-of-options", base); err != nil {
-		return "", nil, fmt.Errorf("base ref %q not resolvable", base)
+		return baseTarget{}, nil, fmt.Errorf("base ref %q not resolvable", base)
 	}
 	if err := RefuseInProgressOps(repoRoot); err != nil {
-		return "", nil, err
-	}
-	if dirty, _ := gitWorkingTreeDirty(repoRoot); dirty {
-		logger.Warnf("source repo has uncommitted changes; the new worktree is isolated, but check you're not mid-something")
+		return baseTarget{}, nil, err
 	}
 	full := make([]string, 0, len(in.SHAs))
 	for _, sha := range in.SHAs {
 		resolved, err := resolveCommit(repoRoot, sha, in.Mainline)
 		if err != nil {
-			return "", nil, err
+			return baseTarget{}, nil, err
 		}
 		full = append(full, resolved)
 	}
-	return base, full, nil
+	target, err := resolveBaseTarget(repoRoot, base)
+	if err != nil {
+		return baseTarget{}, nil, err
+	}
+	return target, full, nil
 }
 
 func resolveCommit(repoRoot, sha string, mainline int) (string, error) {
@@ -87,11 +88,33 @@ func RefuseInProgressOps(repoRoot string) error {
 	return nil
 }
 
-// splitBaseRef returns (branchForGitHub, refForGit). origin/main -> ("main", "origin/main").
-func splitBaseRef(base string) (string, string) {
-	branch := strings.TrimPrefix(base, "refs/heads/")
-	// Only strip "origin/" since gavel pushes there exclusively; "feature/foo"
-	// stays as is.
-	branch = strings.TrimPrefix(branch, "origin/")
-	return branch, base
+// baseTarget is where a PR goes: Ref is the git revision its commits are
+// replayed onto, Remote the git remote its topic is pushed to and its PR
+// opened in, and Branch the PR's base branch there.
+type baseTarget struct {
+	Ref, Remote, Branch string
+}
+
+// resolveBaseTarget reads "<remote>/<branch>" (optionally under
+// refs/remotes/) of a configured remote as that remote's branch; any other
+// ref (main, refs/heads/main, feature/foo) is origin's branch of that name.
+func resolveBaseTarget(repoRoot, base string) (baseTarget, error) {
+	listed, err := captureGit(repoRoot, "remote")
+	if err != nil {
+		return baseTarget{}, fmt.Errorf("list git remotes: %w", err)
+	}
+	return splitBaseRef(base, strings.Fields(listed))
+}
+
+func splitBaseRef(base string, remotes []string) (baseTarget, error) {
+	if remote, branch, ok := strings.Cut(strings.TrimPrefix(base, "refs/remotes/"), "/"); ok && slices.Contains(remotes, remote) {
+		if branch == "" || branch == "HEAD" {
+			return baseTarget{}, fmt.Errorf("base ref %q names no branch of remote %s", base, remote)
+		}
+		return baseTarget{Ref: base, Remote: remote, Branch: branch}, nil
+	}
+	if strings.HasPrefix(base, "refs/remotes/") {
+		return baseTarget{}, fmt.Errorf("base ref %q names a remote that is not configured", base)
+	}
+	return baseTarget{Ref: base, Remote: "origin", Branch: strings.TrimPrefix(base, "refs/heads/")}, nil
 }

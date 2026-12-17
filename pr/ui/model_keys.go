@@ -115,8 +115,6 @@ func (s *Server) handleModelKeyCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := s.modelKeyChecker.Check(r.Context(), body.Kind, body.Key)
 	switch {
-	case errors.Is(err, modelkeys.ErrCheckUnsupported):
-		writeJSONError(w, http.StatusUnprocessableEntity, err)
 	case errors.Is(err, modelkeys.ErrCheckFailed):
 		writeJSONError(w, http.StatusBadGateway, err)
 	case err != nil:

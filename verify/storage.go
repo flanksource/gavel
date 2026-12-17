@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/commons-db/blob"
 )
 
 // OpenGlobalStorage opens the storage section of ~/.gavel.yaml, or returns nil when it has none,

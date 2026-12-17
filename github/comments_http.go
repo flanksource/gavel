@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/flanksource/gavel/comments"
 	"github.com/flanksource/gavel/internal/httpx"
+	"github.com/flanksource/gavel/pr/comment"
 )
 
 type CommentAPI struct{ Options Options }
@@ -42,20 +44,38 @@ func (a CommentAPI) request(ctx context.Context, method, path string, input, out
 		return err
 	}
 	var data []byte
-	if input != nil {
+	client := httpx.Shared
+	base, media := githubAPIBase(), "application/json"
+	accept := "application/vnd.github+json"
+	if image, ok := input.(comment.Image); ok {
+		if base == "https://api.github.com" {
+			base = "https://uploads.github.com"
+		}
+		endpoint, err := url.Parse(base)
+		if err != nil || endpoint.User != nil || endpoint.Host == "" {
+			return fmt.Errorf("invalid GitHub attachment endpoint")
+		}
+		localHTTP := endpoint.Scheme == "http" && net.ParseIP(endpoint.Hostname()).IsLoopback()
+		if endpoint.Scheme != "https" && !localHTTP {
+			return fmt.Errorf("expected HTTPS for GitHub attachment uploads")
+		}
+		client = &http.Client{Transport: httpx.Shared.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		media, data = image.MediaType, image.Data
+		accept = "application/json"
+	} else if input != nil {
 		data, err = json.Marshal(input)
 		if err != nil {
 			return err
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, githubAPIBase()+path, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := httpx.Shared.Do(req)
+	req.Header.Set("Accept", accept)
+	req.Header.Set("Content-Type", media)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}

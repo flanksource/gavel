@@ -29,6 +29,7 @@ type Host struct {
 	Kind     HostKind
 	Catalog  runtimeprofiles.CatalogFactory
 	Saved    *captainconfig.Config
+	hosted   bool
 	// Preview holds back a triage verdict that would close a TODO — merge-into or
 	// duplicate-of — and reports what it would have done instead.
 	//
@@ -73,7 +74,12 @@ func NewRepositoryHost(provider todos.Provider, workDir string, kind HostKind) (
 	if err != nil {
 		return nil, &ConfigurationError{Err: err}
 	}
-	return newHost(provider, workDir, kind, cfg, def, &captainconfig.Config{})
+	host, err := newHost(provider, workDir, kind, cfg, def, &captainconfig.Config{})
+	if err != nil {
+		return nil, err
+	}
+	host.hosted = true
+	return host, nil
 }
 
 func newHost(provider todos.Provider, workDir string, kind HostKind, cfg verify.GavelConfig, def lifecycle.Lifecycle, saved *captainconfig.Config) (*Host, error) {

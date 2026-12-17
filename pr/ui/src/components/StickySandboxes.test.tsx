@@ -89,6 +89,7 @@ it('says what each sandbox is doing, and why when the status says', async () => 
           { ...sandbox, id: 's3', name: 'new', status: 'creating', running: false },
           { ...sandbox, id: 's4', name: 'broken', status: 'failed', statusMessage: 'its environment could not be created' },
           { ...sandbox, id: 's5', name: 'going', status: 'deleting' },
+          { ...sandbox, id: 's6', name: 'resting', status: 'suspended', running: false, statusMessage: 'suspended: no run used it for 15m0s; the next run that does resumes it' },
         ],
       }));
     }
@@ -104,6 +105,7 @@ it('says what each sandbox is doing, and why when the status says', async () => 
     'Creating',
     'Failedits environment could not be created',
     'Being deleted',
+    'Suspendedsuspended: no run used it for 15m0s; the next run that does resumes it',
   ]);
 });
 

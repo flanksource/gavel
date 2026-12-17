@@ -174,6 +174,7 @@ type PRComment struct {
 	// when this is true; on an issue comment, a review body, or a nitpick parsed
 	// out of one they are inapplicable zero values, not observations.
 	IsReviewThread bool `json:"isReviewThread,omitempty"`
+	IsIssueComment bool `json:"isIssueComment,omitempty"` // Excludes top-level review bodies and inline threads.
 }
 
 // IsUnresolved reports whether a comment still needs a reply. Outdated counts as

@@ -22,6 +22,7 @@ func assertSameUsage(t *testing.T, want, got platform.OrgUsage) {
 	assert.InDelta(t, want.Compute.GiBSeconds, got.Compute.GiBSeconds, 1, "GiB-seconds")
 	assert.InDelta(t, want.Compute.Sandboxes.CoreSeconds, got.Compute.Sandboxes.CoreSeconds, 1, "sticky sandboxes' core-seconds")
 	assert.InDelta(t, want.Compute.Sandboxes.GiBSeconds, got.Compute.Sandboxes.GiBSeconds, 1, "sticky sandboxes' GiB-seconds")
+	assert.InDelta(t, want.Compute.RunSeconds, got.Compute.RunSeconds, 1, "run seconds")
 	assert.Equal(t, want.Compute.Runs, got.Compute.Runs, "runs")
 	assert.Equal(t, want.Compute.Running, got.Compute.Running)
 	assert.Equal(t, want.Compute.Sandboxes.Running, got.Compute.Sandboxes.Running)
@@ -55,6 +56,11 @@ func TestRolledUpOrgUsageIsOrgUsage(t *testing.T) {
 	addSizedRun(t, db, alpha, sizedRun{status: "succeeded", cpuMillicores: n(1000), memory: n(2 * gib), started: at(midnight.Add(-30 * time.Minute)), finished: at(midnight.Add(30 * time.Minute))})
 	addSizedRun(t, db, alpha, sizedRun{status: "failed", cpuMillicores: n(1000), memory: n(gib), started: at(since.Add(3 * time.Hour)), finished: at(since.Add(3 * time.Hour))})
 	addSizedRun(t, db, alpha, sizedRun{status: "running", cpuMillicores: n(500), memory: n(gib), started: at(now.Add(-3 * time.Hour))})
+	// Runs with no size of their own, as in a sticky sandbox: across the window's start, across
+	// midnight, and still running.
+	addSizedRun(t, db, alpha, sizedRun{status: "succeeded", started: at(since.Add(-10 * time.Minute)), finished: at(since.Add(40 * time.Minute))})
+	addSizedRun(t, db, alpha, sizedRun{status: "succeeded", started: at(midnight.Add(-15 * time.Minute)), finished: at(midnight.Add(25 * time.Minute))})
+	addSizedRun(t, db, alpha, sizedRun{status: "running", started: at(now.Add(-70 * time.Minute))})
 	addSizedRun(t, db, beta, sizedRun{status: "succeeded", cpuMillicores: n(8000), memory: n(8 * gib), started: at(since.Add(time.Hour)), finished: at(since.Add(2 * time.Hour))})
 	addStickySpan(t, db, alpha, 2000, 8*gib, since.Add(-time.Hour), at(now.Add(-20*time.Hour)))
 	addStickySpan(t, db, alpha, 1000, 2*gib, now.Add(-5*time.Hour), nil)

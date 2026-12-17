@@ -139,6 +139,12 @@ spec:
             - /etc/gavel/substrate-client/tls.key
             {{- end }}
             {{- end }}
+            {{- if .Values.billing.enabled }}
+            - --billing
+            - clerk
+            - --billing-plans
+            - /etc/gavel/billing-plans.yaml
+            {{- end }}
             {{- with .Values.sandbox.telltale }}
             {{- if .enabled }}
             - --telltale-proxy
@@ -176,6 +182,13 @@ spec:
                 secretKeyRef:
                   name: {{ include "gavel.secretName" . }}
                   key: GAVEL_SECRET_KEY
+            {{- if .Values.billing.enabled }}
+            - name: CLERK_WEBHOOK_SIGNING_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "gavel.secretName" . }}
+                  key: CLERK_WEBHOOK_SIGNING_SECRET
+            {{- end }}
             {{- if .Values.missionControl.url }}
             - name: GAVEL_MISSION_CONTROL_TOKEN
               valueFrom:
@@ -263,6 +276,12 @@ spec:
               mountPath: /etc/gavel/gavel.properties
               subPath: gavel.properties
               readOnly: true
+            {{- if .Values.billing.enabled }}
+            - name: properties
+              mountPath: /etc/gavel/billing-plans.yaml
+              subPath: billing-plans.yaml
+              readOnly: true
+            {{- end }}
             {{- if .Values.githubApp.id }}
             - name: github-app
               mountPath: /etc/gavel/github-app

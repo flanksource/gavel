@@ -6,7 +6,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

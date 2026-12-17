@@ -13,6 +13,7 @@ import (
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github"
+	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/prwatch"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/testrunner/ui/queryapp"
@@ -30,6 +31,69 @@ func computeGavelSummary(jsonBytes []byte, artifactID int64, artifactURL string)
 
 func fetchGavelArtifacts(opts github.Options, artifacts []github.GavelArtifact) []*GavelResultsSummary {
 	return prwatch.FetchGavelArtifacts(opts, artifacts)
+}
+
+// listUploadedGavelArtifacts lists the gavel artifacts the PR head's workflow
+// runs uploaded, logging the runs it could not list.
+func listUploadedGavelArtifacts(opts github.Options, headRunIDs []int64) ([]github.GavelArtifact, error) {
+	uploaded, err := github.FindRunGavelArtifacts(opts, headRunIDs)
+	if err != nil && (opts.Context == nil || opts.Context.Err() == nil) {
+		logger.Warnf("%s: %v", opts.Repo, err)
+	}
+	return uploaded, err
+}
+
+// unlinkedGavelArtifacts picks the uploaded artifacts no sticky comment links
+// to, so results show when the action ran with `comment: false`. A workflow
+// that ran more than once on the head commit (push and pull_request, or a
+// re-run) uploads the same artifact each time, so each workflow's artifact name
+// counts once: not at all when a comment links one copy, else its newest upload.
+func unlinkedGavelArtifacts(linked, uploaded []github.GavelArtifact, runs map[int64]*model.WorkflowRun) []github.GavelArtifact {
+	type key struct {
+		workflow, run int64 // run only when the run's workflow is unknown
+		name          string
+	}
+	keyOf := func(artifact github.GavelArtifact) key {
+		if run := runs[artifact.RunID]; run != nil && run.WorkflowID != 0 {
+			return key{workflow: run.WorkflowID, name: artifact.StickyID}
+		}
+		return key{run: artifact.RunID, name: artifact.StickyID}
+	}
+	commented := map[key]bool{}
+	newest := map[key]int{}
+	var order []key
+	for i, artifact := range uploaded {
+		k := keyOf(artifact)
+		if slices.ContainsFunc(linked, func(l github.GavelArtifact) bool { return l.ArtifactID == artifact.ArtifactID }) {
+			commented[k] = true
+			continue
+		}
+		j, seen := newest[k]
+		if !seen {
+			order = append(order, k)
+		}
+		if !seen || artifact.CreatedAt.After(uploaded[j].CreatedAt) {
+			newest[k] = i
+		}
+	}
+	labels := map[string]bool{}
+	for _, artifact := range linked {
+		labels[artifact.StickyID] = true
+	}
+	var out []github.GavelArtifact
+	for _, k := range order {
+		if commented[k] {
+			continue
+		}
+		artifact := uploaded[newest[k]]
+		// Two workflows may both upload the default "gavel-results".
+		if run := runs[artifact.RunID]; labels[artifact.StickyID] && run != nil {
+			artifact.StickyID = run.Name + "/" + artifact.StickyID
+		}
+		labels[artifact.StickyID] = true
+		out = append(out, artifact)
+	}
+	return out
 }
 
 // artifactCache keys a shard list by artifact IDs, prefixed in hosted mode by

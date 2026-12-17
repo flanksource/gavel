@@ -6,10 +6,13 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/flanksource/gavel/billing"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
@@ -495,6 +498,47 @@ func TestChartRefusesASandboxWithoutItsCredentialProvider(t *testing.T) {
 		require.Error(t, err, value)
 		assert.Contains(t, err.Error(), want, value)
 	}
+}
+
+func TestChartBillsOrganizationsThroughClerk(t *testing.T) {
+	requireHelm(t)
+	unbilled := render(t, substrateSandbox()...)
+	assert.NotContains(t, strings.Join(serveContainer(t, unbilled).Args, " "), "--billing", "billing is off unless enabled")
+	assert.NotContains(t, env(serveContainer(t, unbilled)), "CLERK_WEBHOOK_SIGNING_SECRET")
+	assert.NotContains(t, unbilled.secret(t, "gavel").StringData, "CLERK_WEBHOOK_SIGNING_SECRET")
+
+	m := render(t, append(substrateSandbox(), "billing.enabled=true", "billing.webhookSigningSecret=whsec_example")...)
+	container := serveContainer(t, m)
+	assert.Contains(t, strings.Join(container.Args, " "), " --billing clerk --billing-plans /etc/gavel/billing-plans.yaml")
+	_, ok := mountAt(container, "/etc/gavel/billing-plans.yaml")
+	assert.True(t, ok)
+	assert.Equal(t, "secret:gavel/CLERK_WEBHOOK_SIGNING_SECRET", env(container)["CLERK_WEBHOOK_SIGNING_SECRET"])
+	assert.Equal(t, "whsec_example", secretValue(m.secret(t, "gavel"), "CLERK_WEBHOOK_SIGNING_SECRET"))
+
+	require.Contains(t, m["ConfigMap"], "gavel")
+	path := filepath.Join(t.TempDir(), "billing-plans.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(m["ConfigMap"]["gavel"].(*corev1.ConfigMap).Data["billing-plans.yaml"]), 0o600))
+	catalog, err := billing.Load(path)
+	require.NoError(t, err, "the chart's plans are a catalog gavel serve loads")
+	assert.Equal(t, "free_org", catalog.Default, "Clerk's default organization plan")
+	minutes := map[string]int{}
+	for _, plan := range catalog.Plans {
+		minutes[plan.Slug] = plan.Minutes
+		assert.Equal(t, int64(20<<30), plan.StorageBytes, plan.Slug)
+	}
+	assert.Equal(t, map[string]int{"free_org": 15, "hobby": 200, "basic": 571, "standard": 2142, "team": 2857}, minutes,
+		"keyed by the plans' slugs in Clerk Billing")
+}
+
+func TestChartRefusesBillingWithoutTheSandboxOrItsWebhookSecret(t *testing.T) {
+	requireHelm(t)
+	_, err := helmTemplate(t, append(append([]string{}, clerkValues...), "billing.enabled=true")...)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "billing.enabled needs sandbox.enabled: plans count the minutes of runs in substrate's environments")
+
+	_, err = helmTemplate(t, append(append(append([]string{}, clerkValues...), substrateSandbox()...), "billing.enabled=true")...)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "billing.webhookSigningSecret is required with billing.enabled: the signing secret (whsec_...) of the Clerk webhook endpoint https://gavel.example.com/api/billing/clerk/webhook, or set secret.create=false and bring the Secret")
 }
 
 func TestChartConnectsTheGitHubApp(t *testing.T) {

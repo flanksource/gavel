@@ -16,7 +16,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// A session on the Sessions page is read from the store /api/captain/sessions
+// A session on the Sessions page is read from the store /api/v1/sessions
 // serves, so its pending requests are listed and answered there rather than
 // through a TODO workspace's store, which need not hold them.
 var _ = Describe("session approvals", Ordered, func() {
@@ -43,8 +43,8 @@ var _ = Describe("session approvals", Ordered, func() {
 		DeferCleanup(func() { sessionApprovalStore = previous })
 		server := &Server{ghOpts: github.Options{WorkDir: GinkgoT().TempDir()}}
 		mux = http.NewServeMux()
-		mux.HandleFunc("GET /api/sessions/{id}/approvals", server.handleSessionApprovals)
-		mux.HandleFunc("POST /api/sessions/{id}/approvals/{approval}", server.handleSessionApprove)
+		mux.HandleFunc("GET /api/v1/sessions/{id}/approvals", server.handleSessionApprovals)
+		mux.HandleFunc("POST /api/v1/sessions/{id}/approvals/{approval}", server.handleSessionApprove)
 
 		created, err := db.CreateOrGetSession(ctx, captaindb.CreateSessionInput{ID: uuid.New(), Source: "gavel", Provider: "anthropic"})
 		Expect(err).NotTo(HaveOccurred())
@@ -84,7 +84,7 @@ var _ = Describe("session approvals", Ordered, func() {
 
 	listed := func() []todoApproval {
 		GinkgoHelper()
-		rec := call(http.MethodGet, "/api/sessions/"+session.String()+"/approvals", nil)
+		rec := call(http.MethodGet, "/api/v1/sessions/"+session.String()+"/approvals", nil)
 		Expect(rec.Code).To(Equal(http.StatusOK), rec.Body.String())
 		var body struct {
 			Approvals []todoApproval `json:"approvals"`
@@ -108,7 +108,7 @@ var _ = Describe("session approvals", Ordered, func() {
 	It("approves a pending request, which then leaves the list", func() {
 		id := pending("git status --short")
 
-		rec := call(http.MethodPost, "/api/sessions/"+session.String()+"/approvals/"+id.String(), map[string]any{"action": "approve"})
+		rec := call(http.MethodPost, "/api/v1/sessions/"+session.String()+"/approvals/"+id.String(), map[string]any{"action": "approve"})
 
 		Expect(rec.Code).To(Equal(http.StatusOK), rec.Body.String())
 		Expect(json.RawMessage(rec.Body.Bytes())).To(MatchJSON(`{"resolved":true,"approvalId":"` + id.String() + `","state":"approved"}`))
@@ -118,7 +118,7 @@ var _ = Describe("session approvals", Ordered, func() {
 	It("denies with the reason the agent is told", func() {
 		id := pending("git stash drop stash@{0}")
 
-		rec := call(http.MethodPost, "/api/sessions/"+session.String()+"/approvals/"+id.String(), map[string]any{"action": "deny", "message": "keep the stash"})
+		rec := call(http.MethodPost, "/api/v1/sessions/"+session.String()+"/approvals/"+id.String(), map[string]any{"action": "deny", "message": "keep the stash"})
 
 		Expect(rec.Code).To(Equal(http.StatusOK), rec.Body.String())
 		request, err := db.GetTurnRequest(ctx, id)
@@ -129,7 +129,7 @@ var _ = Describe("session approvals", Ordered, func() {
 	It("refuses an unknown action before touching the request", func() {
 		id := pending("git status --short")
 
-		rec := call(http.MethodPost, "/api/sessions/"+session.String()+"/approvals/"+id.String(), map[string]any{"action": "allow"})
+		rec := call(http.MethodPost, "/api/v1/sessions/"+session.String()+"/approvals/"+id.String(), map[string]any{"action": "allow"})
 
 		Expect(rec.Code).To(Equal(http.StatusBadRequest))
 		Expect(listed()).To(HaveLen(1))

@@ -154,12 +154,16 @@ func OrganizationPRs(token func() (string, error), responses *cache.Store, conne
 
 // remoteRunner runs todo's steps on substrate, from workspace's repository, as the request's user.
 func (s *Server) remoteRunner(ctx context.Context, workspace HostedWorkspace, todo *types.TODO) (lifecycle.RemoteRunner, error) {
-	if s.agentRuns == nil || s.agentRuns.Substrate == nil {
-		return nil, errAgentRunsNeedSubstrate
-	}
 	id, err := uuid.Parse(todo.ID)
 	if err != nil {
 		return nil, fmt.Errorf("todo %q has no native ID to run under: %w", todo.ID, err)
+	}
+	return s.substrateRunner(ctx, workspace, id)
+}
+
+func (s *Server) substrateRunner(ctx context.Context, workspace HostedWorkspace, id uuid.UUID) (*remote.SubstrateRunner, error) {
+	if s.agentRuns == nil || s.agentRuns.Substrate == nil || s.agentRuns.Dispatcher == nil {
+		return nil, errAgentRunsNeedSubstrate
 	}
 	scope := tenant.FromContext(ctx)
 	author, err := s.runAuthor(ctx, scope)

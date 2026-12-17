@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/commons-db/blob"
 )
 
 // IndexName is the snapshot store key that caches each run's RunInfo, so

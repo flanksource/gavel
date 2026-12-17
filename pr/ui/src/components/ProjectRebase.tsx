@@ -102,7 +102,7 @@ export function ProjectRebase({ projectName, worktree, branch, generation, child
         <Button variant="outline" size="sm" disabled={busy || operation.phase.startsWith('restore')} onClick={() => mutation.mutate({ action: 'abort', operation })}>Abort and restore edits</Button>
       </div>}
       {ai.active && <span className="flex min-w-0 flex-1 items-center gap-2">
-        {ai.state.status === 'running' && ai.state.sessionId ? <SessionTail src={`/api/captain/sessions/${encodeURIComponent(ai.state.sessionId)}`} className="min-w-0 flex-1" /> : 'Starting the rebase prompt…'}
+        {ai.state.status === 'running' && ai.state.sessionId ? <SessionTail src={`/api/v1/sessions/${encodeURIComponent(ai.state.sessionId)}`} className="min-w-0 flex-1" /> : 'Starting the rebase prompt…'}
         {ai.state.status === 'running' && <Button variant="ghost" size="sm" onClick={() => { void ai.stop(); }}>Stop</Button>}
       </span>}
       {ai.state.status === 'failed' && <span role="alert" className="text-destructive">{ai.state.error}</span>}

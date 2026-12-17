@@ -62,6 +62,12 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- $_ := required "sandbox.substrate.gavelName is required with sandbox.enabled: the name substrate's credential provider knows this gavel by, e.g. beta" .Values.sandbox.substrate.gavelName }}
 {{- $_ := required "sandbox.substrate.credentialProviderToken.secretName is required with sandbox.enabled: the Secret holding the token substrate's credential provider fetches model keys with" .Values.sandbox.substrate.credentialProviderToken.secretName }}
 {{- end }}
+{{- if and .Values.billing.enabled (not .Values.sandbox.enabled) }}
+{{- fail "billing.enabled needs sandbox.enabled: plans count the minutes of runs in substrate's environments" }}
+{{- end }}
+{{- if and .Values.billing.enabled .Values.secret.create }}
+{{- $_ := required (printf "billing.webhookSigningSecret is required with billing.enabled: the signing secret (whsec_...) of the Clerk webhook endpoint %s/api/billing/clerk/webhook, or set secret.create=false and bring the Secret" (trimSuffix "/" .Values.publicURL)) .Values.billing.webhookSigningSecret }}
+{{- end }}
 {{- if .Values.sandbox.telltale.enabled }}
 {{- if not .Values.sandbox.enabled }}
 {{- fail "sandbox.telltale.enabled needs sandbox.enabled: runs reach telltale from substrate's environments" }}
@@ -84,7 +90,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{- end }}
 
-{{/* The Secret holding CLERK_SECRET_KEY and GAVEL_SECRET_KEY. */}}
+{{/* The Secret holding CLERK_SECRET_KEY, GAVEL_SECRET_KEY and, with billing, CLERK_WEBHOOK_SIGNING_SECRET. */}}
 {{- define "gavel.secretName" -}}
 {{- default (include "gavel.fullname" .) .Values.secret.name }}
 {{- end }}

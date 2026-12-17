@@ -13,8 +13,8 @@ import (
 	"github.com/flanksource/gavel/projects"
 
 	"github.com/flanksource/clicky/sse"
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons/logger"
-	"github.com/flanksource/gavel/blob"
 	cache "github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/snapshots"
 )

@@ -23,12 +23,12 @@ import (
 	"github.com/flanksource/clicky/api/icons"
 	"github.com/flanksource/clicky/exec"
 	"github.com/flanksource/clicky/task"
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons-db/git"
 	commonsCtx "github.com/flanksource/commons/context"
 	"github.com/flanksource/commons/duration"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/baseline"
-	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/git/changeset"
 	"github.com/flanksource/gavel/prepare"
@@ -123,6 +123,7 @@ type TestOrchestrator struct {
 	selector            *selectorContext
 	remoteFrameworks    []Framework // RemoteFrameworks, parsed by Run
 	prepared            map[preparedPackage]prepare.Environment
+	goCache             *goCacheReport // nil outside a gavel-proxy job
 }
 
 // RunOptions configures test execution behavior.
@@ -500,6 +501,9 @@ func findNearestGoModRoot(dir string) string {
 }
 
 func Run(opts RunOptions) (any, error) {
+	if opts.Updates != nil {
+		defer close(opts.Updates)
+	}
 	if err := opts.Configure(); err != nil {
 		return nil, err
 	}
@@ -552,10 +556,6 @@ func requireExecutedTests(result any, err error, allowEmpty bool) (any, error) {
 // runMultiRoot handles the case where starting paths span multiple git roots
 // by running a separate orchestration per root and merging the results.
 func runMultiRoot(base RunOptions, groups []testGroup) (any, error) {
-	if base.Updates != nil {
-		defer close(base.Updates)
-	}
-
 	baseWorkDir, err := filepath.Abs(base.WorkDir)
 	if err != nil {
 		return nil, err
@@ -596,10 +596,11 @@ func runMultiRoot(base RunOptions, groups []testGroup) (any, error) {
 				done <- last
 			}(g.workDir, prefix)
 
-			result, err = runSingleRootWithUpdateOwnership(opts, true)
+			result, err = runSingleRoot(opts)
+			close(groupUpdates)
 			streamedRoot = <-done
 		} else {
-			result, err = runSingleRootWithUpdateOwnership(opts, false)
+			result, err = runSingleRoot(opts)
 		}
 		var notDetected frameworkNotDetectedError
 		if errors.As(err, &notDetected) {
@@ -709,10 +710,6 @@ func sendTestUpdate(updates chan<- []parsers.Test, tree []parsers.Test) {
 }
 
 func runSingleRoot(opts RunOptions) (any, error) {
-	return runSingleRootWithUpdateOwnership(opts, true)
-}
-
-func runSingleRootWithUpdateOwnership(opts RunOptions, closeUpdates bool) (any, error) {
 	opts.Selection = opts.ChangeSelection()
 	ctx := opts.Context
 	if ctx == nil {
@@ -733,11 +730,7 @@ func runSingleRootWithUpdateOwnership(opts RunOptions, closeUpdates bool) (any, 
 
 	var streamer *TestStreamer
 	if opts.Updates != nil {
-		if closeUpdates {
-			streamer = NewTestStreamer(opts.Updates)
-		} else {
-			streamer = NewSharedTestStreamer(opts.Updates)
-		}
+		streamer = NewSharedTestStreamer(opts.Updates)
 		defer streamer.Done()
 	}
 
@@ -851,7 +844,14 @@ func (o *TestOrchestrator) Run() (parsers.TestSuiteResults, error) {
 		o.remoteFrameworks = append(o.remoteFrameworks, fw)
 	}
 
+	ctx := o.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	o.goCache = newGoCacheReport()
 	results, err := o.detectAndRun(detected)
+	// A cancelled run still reports the packages it finished.
+	o.goCache.send(context.WithoutCancel(ctx))
 	// Safe as Info again: clicky's task renderer installs a serializing
 	// logger writer while active, so this line waits on the same mutex
 	// as tick renders and can't interleave mid-frame.

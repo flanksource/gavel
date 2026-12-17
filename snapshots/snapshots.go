@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	rpchttp "github.com/flanksource/clicky/rpc/http"
-	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/commons-db/blob"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 )
 

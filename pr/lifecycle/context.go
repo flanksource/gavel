@@ -19,7 +19,7 @@ type Event struct {
 	Body     string    `json:"body"`
 	Mentions []string  `json:"mentions"`
 	URL      string    `json:"url"`
-	At       time.Time `json:"at"`
+	At       time.Time `json:"at,omitzero"`
 }
 
 func (e Event) Variables() map[string]any {

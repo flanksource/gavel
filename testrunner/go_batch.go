@@ -216,10 +216,17 @@ func (o *TestOrchestrator) runGoBatch(ctx commonsCtx.Context, t *task.Task, plan
 	process.WithTask(t)
 	if o.OutputTee != nil {
 		utils.AnnounceCommand(o.OutputTee, process.Cwd, append([]string{process.Cmd}, process.Args...))
-		process.Stream(o.OutputTee, o.OutputTee)
+		stderr, flush := o.goCache.tee(o.OutputTee)
+		process.Stream(o.OutputTee, stderr)
+		defer func() {
+			if err := flush(); err != nil {
+				logger.Errorf("write go test output: %v", err)
+			}
+		}()
 	}
 	t.SetName(formatRunningCommand(process.Cmd, process.Args))
 	process.WithEnv(lease.Env()).WithEnv(testProcessEnv)
+	o.goCache.instrument(process)
 	started := time.Now()
 	// --test-timeout bounds each package, not the batch: the process itself
 	// is held only to the run's --timeout.
@@ -272,6 +279,9 @@ func (o *TestOrchestrator) runGoBatch(ctx commonsCtx.Context, t *task.Task, plan
 	if supervision.interrupted != nil {
 		// The final write can end halfway through a JSON event after a group kill.
 		output = output[:strings.LastIndexByte(output, '\n')+1]
+	}
+	if result.Stderr, err = o.goCache.collect(output, result.Stderr); err != nil {
+		return packageResult{}, err
 	}
 	parsed, err := parsers.ParseGoTestBatch(strings.NewReader(output), o.WorkDir, nil)
 	if err != nil {

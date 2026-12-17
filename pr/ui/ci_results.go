@@ -14,10 +14,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons-db/git"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/api"
-	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/snapshots"
 	testui "github.com/flanksource/gavel/testrunner/ui"

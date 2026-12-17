@@ -29,6 +29,7 @@ var hostedPassThrough = []string{
 	"GET /api/commit-identity", "PUT /api/commit-identity",
 	"GET /api/model-keys", "POST /api/model-keys", "POST /api/model-keys/check", "PATCH /api/model-keys/{id}", "POST /api/model-keys/{id}/use",
 	"DELETE /api/model-keys/{id}",
+	"GET /api/personal-model-keys", "PUT /api/personal-model-keys", "DELETE /api/personal-model-keys/{id}",
 	// The organization's git connections (see connections.go). Validating one dials it, which
 	// stays off until hosted dials are limited to public addresses.
 	"GET /api/connections/storage", "GET /api/connections", "POST /api/connections", "GET /api/connections/{reference}",
@@ -40,6 +41,7 @@ var hostedPassThrough = []string{
 	"POST /api/catalog/connection/test", "POST /api/catalog/connection/resolve", "POST /api/catalog/connections/health",
 	"GET /api/sandbox-runs", "GET /api/sandbox-runs/{id}/log", "GET /api/usage", "GET /api/usage/measured", "GET /api/usage/series",
 	"GET /api/budgets", "PUT /api/budgets/{resource}/{kind}", "DELETE /api/budgets/{resource}/{kind}",
+	"GET /api/billing",
 	"GET /api/models",
 	"GET /api/cache-data/{resource}", "GET /api/cache-data/{resource}/{id}", "GET /api/cache-data/{resource}/changes",
 	"GET /api/sandbox-template",
@@ -49,6 +51,7 @@ var hostedPassThrough = []string{
 
 	"/api/prs", "/api/prs/stream", "/api/prs/refresh", "/api/prs/bots", "/api/prs/closed",
 	"/api/prs/pause", "/api/prs/detail", "GET /api/prs/commits/diff", "GET /api/prs/files/diff",
+	"GET /api/pr/lifecycle", "POST /api/pr/lifecycle",
 	"POST /api/prs/merge", "POST /api/prs/approve", "POST /api/prs/update-branch",
 	"/api/prs/job-logs", "/api/prs/seen",
 	"GET /results/",
@@ -67,9 +70,9 @@ var hostedPassThrough = []string{
 	"/api/todos/run", "POST /api/todos/plan/approve", "POST /api/todos/plan/revise", "POST /api/todos/plan/reject",
 	"POST /api/todos/answer", "POST /api/todos/session/stop",
 	"GET /api/todos/session/approvals", "POST /api/todos/session/approve",
-	"GET /api/sessions/{id}/approvals", "POST /api/sessions/{id}/approvals/{approval}",
+	"GET /api/v1/sessions/{id}/approvals", "POST /api/v1/sessions/{id}/approvals/{approval}",
 	"GET /api/todos/session/detail", "GET /api/todos/session/plan", "POST /api/todos/session/plan", "/api/todos/session/stats",
-	"GET /api/captain/sessions/{id}", "GET /api/todos/run/context", "/api/todos/run/preview",
+	"GET /api/v1/sessions/{id}", "GET /api/todos/run/context", "/api/todos/run/preview",
 	// The todo entity acts for the organization's user (see todo_entity.go).
 	"GET /api/entities", "GET /api/v1/todo", "POST /api/v1/todo", "GET /api/v1/todo/{id}",
 	"GET /api/v1/comments", "POST /api/v1/comments", "GET /api/v1/comments/{id}",

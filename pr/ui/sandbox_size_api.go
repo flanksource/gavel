@@ -32,12 +32,19 @@ func (s *Server) sandboxSizeFor(w http.ResponseWriter, r *http.Request, admin bo
 		return tenant.Scope{}, nil, false
 	}
 	scope := tenant.FromContext(r.Context())
-	if admin && !scope.IsAdmin() {
+	switch {
+	case admin && !scope.IsAdmin():
 		writeJSONError(w, http.StatusForbidden, errors.New("only an organization admin can change its sandbox size"))
+		return scope, nil, false
+	case admin && s.agentRuns.Dispatcher.Plans != nil:
+		writeJSONError(w, http.StatusForbidden, errSizeFixedByBilling)
 		return scope, nil, false
 	}
 	return scope, templates, true
 }
+
+// errSizeFixedByBilling refuses an organization admin a size while gavel bills compute minutes.
+var errSizeFixedByBilling = errors.New("the sandbox size is fixed while gavel bills compute minutes, which are counted at that size: only a platform admin can change it")
 
 func (s *Server) handleSandboxSize(w http.ResponseWriter, r *http.Request) {
 	scope, templates, ok := s.sandboxSizeFor(w, r, false)
@@ -86,7 +93,7 @@ func (s *Server) writeOrgSandboxSize(w http.ResponseWriter, r *http.Request, sco
 		writeSandboxSizeError(w, err)
 		return
 	}
-	result := OrgSandboxSize{PlatformSandboxSize: size, CanEdit: scope.IsAdmin()}
+	result := OrgSandboxSize{PlatformSandboxSize: size, CanEdit: scope.IsAdmin() && s.agentRuns.Dispatcher.Plans == nil}
 	if templates.MaxSize != (substrate.Size{}) {
 		result.Max = &PlatformSize{CPUMillicores: templates.MaxSize.CPUMillicores, MemoryBytes: templates.MaxSize.MemoryBytes}
 	}

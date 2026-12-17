@@ -132,10 +132,23 @@ func (t *RunTarget) fetchHeadInJob(ctx context.Context, api RunAPI, dir string) 
 // pushHeadInJob uploads the commits since t.HeadSHA for the run API to fast-forward the PR's source
 // branch with, as PushHead pushes them itself.
 func (t *RunTarget) pushHeadInJob(ctx context.Context, api RunAPI, dir, head string) error {
-	bundle := filepath.Join(os.TempDir(), "gavel-pr-push-"+head+".bundle")
+	tmp, err := os.MkdirTemp("", "gavel-pr-push-*")
+	if err != nil {
+		return fmt.Errorf("prepare PR bundle: %w", err)
+	}
+	defer os.Remove(tmp)
+	bundle := filepath.Join(tmp, "push.bundle")
 	defer os.Remove(bundle)
 	if _, err := targetGit(ctx, dir, "bundle", "create", "--quiet", bundle, "HEAD", "^"+t.HeadSHA); err != nil {
 		return fmt.Errorf("bundle the commits for the PR: %w", err)
+	}
+	// Git bundles need a named reference. Check the actual bundle before the API can publish it.
+	tip, err := targetGit(ctx, dir, "bundle", "list-heads", bundle)
+	if err != nil {
+		return fmt.Errorf("inspect PR bundle: %w", err)
+	}
+	if tip != head+" HEAD" {
+		return fmt.Errorf("refusing PR bundle %q, expected %s HEAD", tip, head)
 	}
 	data, err := os.ReadFile(bundle)
 	if err != nil {

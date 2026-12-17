@@ -21,8 +21,6 @@ export interface ModelKeyKind {
   header: string;
   prefix?: string;
   env: string;
-  // check is whether gavel can ask the provider if a key of the kind works.
-  check: boolean;
 }
 
 export interface ModelKey {
@@ -55,13 +53,13 @@ const placeholder = 'injected-by-the-substrate-egress-gateway';
 
 // kindHints say where a key of each kind comes from and what it bills.
 const kindHints: Record<string, string> = {
-  'anthropic-api-key': 'Billed per token to the organization\'s Anthropic Console account.',
-  'claude-code-oauth-token': 'Uses a Claude subscription. Make one with claude setup-token.',
+  'anthropic-api-key': 'Bills the organization’s Anthropic Console account.',
+  'openrouter-api-key': 'Bills OpenRouter only for steps that select an OpenRouter model.',
 };
 
 const inputClass = 'w-full rounded border border-border bg-background px-2 py-1 text-sm';
 
-const providerName = (provider: string) => provider.charAt(0).toUpperCase() + provider.slice(1);
+const providerName = (provider: string) => provider === 'openrouter' ? 'OpenRouter' : capitalized(provider);
 
 const article = (label: string) => (/^[AEIOU]/.test(label) ? 'an' : 'a');
 
@@ -93,13 +91,13 @@ export function ModelKeysPage() {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1">
           <h2 className="text-xl font-semibold">Model keys</h2>
-          <p className="text-muted-foreground">The keys this organization's agent runs call model APIs with. The provider bills the organization.</p>
+          <p className="text-muted-foreground">Each step uses the active key for its model’s provider. The provider bills the organization.</p>
         </div>
         {modelKeys.data?.canEdit && <Button onClick={() => setAdding(true)}>Add key</Button>}
       </header>
       <ModelKeysPanel />
       {modelKeys.data && <HowARunUsesTheKey data={modelKeys.data} />}
-      {adding && modelKeys.data && (
+      {adding && modelKeys.data?.canEdit && (
         <KeyDialog kinds={modelKeys.data.kinds} keys={modelKeys.data.keys} onClose={() => setAdding(false)} />
       )}
     </div>
@@ -121,6 +119,11 @@ export function ModelKeysPanel({ api = '/api' }: { api?: string }) {
         </div>
       )}
       {data && !data.canEdit && <p className="text-muted-foreground">Only an organization admin can change model keys.</p>}
+      {data && data.keys.some(key => !key.inUse) && (
+        <p className="text-muted-foreground">
+          New runs use the key marked “Used by runs” for each provider. Existing runs keep their key unless you remove it.
+        </p>
+      )}
       {data && providers.map(provider => (
         <ProviderKeys
           key={provider}
@@ -144,10 +147,12 @@ function ProviderKeys({ provider, data }: { provider: string; data: ModelKeys })
     <section className="flex flex-col gap-3" aria-labelledby={`model-keys-${provider}`}>
       <div className="flex flex-col gap-0.5">
         <h3 id={`model-keys-${provider}`} className="text-base font-semibold">{name}</h3>
-        <span className="text-muted-foreground">
-          Runs use the key marked Used by runs; the others wait as spares. A run keeps the key it started with, or, if that
-          key is removed, uses the one runs use then.
-        </span>
+        {provider === 'openrouter' && (
+          <p className="break-words text-muted-foreground">
+            In <code>.gavel.yaml</code>, set <code>model: openrouter/qwen/qwen3-coder</code> under a step such as <code>todos.run</code>.
+            {' '}Choose a model that supports tool calls.
+          </p>
+        )}
       </div>
       {keys.length > 0 ? (
         <div className="flex flex-col divide-y divide-border rounded-lg border border-border">
@@ -164,7 +169,8 @@ function ProviderKeys({ provider, data }: { provider: string; data: ModelKeys })
         </div>
       ) : (
         <div className="rounded-lg border border-dashed border-border p-5 text-muted-foreground">
-          {`No ${name} key. Runs can use ${kinds.map(kind => `${article(kind.label)} ${kind.label}`).join(' or ')}.`}
+          {kinds.length === 1 ? `No ${name} key. Add one to run steps that use ${name}.` :
+            `No ${name} key. Runs can use ${kinds.map(kind => `${article(kind.label)} ${kind.label}`).join(' or ')}.`}
         </div>
       )}
       {editing && <KeyDialog kinds={kinds} keys={data.keys} editing={editing} onClose={() => setEditing(undefined)} />}
@@ -260,12 +266,13 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
 
   const keyHint = wrong
     ? `${capitalized(article(kind.label))} ${kind.label} starts with ${kind.keyPrefix}.`
-    : keyOk
-      ? `Looks like ${article(kind.label)} ${kind.label}, ending in ${key.slice(-4)}.`
-      : editing ? `Empty keeps the key ending in ${editing.hint}.` : 'Paste it whole; gavel trims spaces around it.';
+    : editing ? `Empty keeps the key ending in ${editing.hint}.` : 'Paste it whole; gavel trims spaces around it.';
   const editingKind = editing && kinds.find(k => k.name === editing.kind);
+  // When editing, kinds only includes the current provider's key types.
   const changeKey = (next: string) => {
     setValue(next);
+    const match = kinds.find(k => next.trim().startsWith(k.keyPrefix));
+    if (match) setKindName(match.name);
     check.reset();
   };
 
@@ -274,7 +281,7 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
       open
       onClose={onClose}
       title={editing ? `Edit ${editing.name}` : 'Add a model key'}
-      size="md"
+      size="lg"
       footer={
         <div className="flex items-center justify-end gap-2">
           <Button variant="outline" onClick={onClose}>Cancel</Button>
@@ -285,7 +292,7 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
       <div className="flex flex-col gap-4 text-sm">
         <div className="flex flex-col gap-1">
           <label htmlFor={`${id}-name`} className="font-medium">Name</label>
-          <input id={`${id}-name`} className={inputClass} value={name} onChange={event => setName(event.target.value)} placeholder="Team subscription" />
+          <input id={`${id}-name`} className={inputClass} value={name} onChange={event => setName(event.target.value)} placeholder="Team key" />
           <span className="text-xs text-muted-foreground">Tells this key apart from the organization's others. No two keys share a name.</span>
         </div>
         {editing && (
@@ -305,7 +312,7 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
                   setKindName(k.name);
                   check.reset();
                 }}
-                className={`h-auto flex-col items-start gap-1 whitespace-normal rounded-lg px-3.5 py-3 text-left font-normal ${k.name === kind.name ? 'border-2 border-primary' : ''}`}
+                className={`h-auto flex-col items-start justify-start gap-1 whitespace-normal rounded-lg px-3 py-2 text-left font-normal sm:last:odd:col-span-2 ${k.name === kind.name ? 'border-2 border-primary' : ''}`}
               >
                 <span className="font-semibold">{k.label}</span>
                 {kindHints[k.name] && <span className="text-xs text-muted-foreground">{kindHints[k.name]}</span>}
@@ -330,7 +337,7 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
               {shown ? 'Hide' : 'Show'}
             </Button>
           </div>
-          <span className={`text-xs ${wrong ? 'text-destructive' : keyOk ? 'text-green-700' : 'text-muted-foreground'}`}>{keyHint}</span>
+          <span className={`text-xs ${wrong ? 'text-destructive' : 'text-muted-foreground'}`}>{keyHint}</span>
         </div>
         {!editing && (inUse ? (
           <div className="flex items-start gap-2">
@@ -353,23 +360,17 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
           <p className="text-muted-foreground">{`The organization's first ${provider} key, so runs use it.`}</p>
         ))}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-3.5 py-3">
-          {kind.check ? (
-            <>
-              <div className="flex flex-col gap-0.5">
-                <span className="font-medium">{`Check it with ${provider}`}</span>
-                {check.data ? (
-                  <span className={check.data.accepted ? 'text-green-700' : 'text-destructive'}>{check.data.message}</span>
-                ) : check.error ? (
-                  <span role="alert" className="text-destructive">{errorText(check.error)}</span>
-                ) : (
-                  <span className="text-xs text-muted-foreground">{`Gavel asks ${provider} whether it accepts the key, before you save it.`}</span>
-                )}
-              </div>
-              <Button variant="outline" disabled={!keyOk} loading={check.isPending} onClick={() => check.mutate()}>Check key</Button>
-            </>
-          ) : (
-            <span className="text-muted-foreground">{`Gavel can't check ${article(kind.label)} ${kind.label} with ${provider}; save it and start a run to try it.`}</span>
-          )}
+          <div className="flex flex-col gap-0.5">
+            <span className="font-medium">{`Check it with ${provider}`}</span>
+            {check.data ? (
+              <span className={check.data.accepted ? 'text-green-700' : 'text-destructive'}>{check.data.message}</span>
+            ) : check.error ? (
+              <span role="alert" className="text-destructive">{errorText(check.error)}</span>
+            ) : (
+              <span className="text-xs text-muted-foreground">{`Gavel asks ${provider} whether it accepts the key, before you save it.`}</span>
+            )}
+          </div>
+          <Button variant="outline" disabled={!keyOk} loading={check.isPending} onClick={() => check.mutate()}>Check key</Button>
         </div>
         <p className="text-xs text-muted-foreground">Gavel keeps the key encrypted and shows only its last four characters.</p>
         {save.error && <p role="alert" className="text-destructive">{errorText(save.error)}</p>}
@@ -430,7 +431,7 @@ function RemoveDialog({ modelKey: key, kinds, keys, onClose }: {
           </>
         )}
         {key.inUse && others.length === 0 && (
-          <p>{`It is this organization's only ${provider} key, so agent runs are refused until an admin adds one.`}</p>
+          <p>{`It is this organization's only ${provider} key, so runs that use ${provider} are refused until an admin adds one.`}</p>
         )}
         {!key.inUse && (
           <p>{`It is a spare: no new run uses it. Runs that started with it are given ${inUse?.name ?? 'the key runs use'} instead.`}</p>
@@ -445,9 +446,9 @@ function RemoveDialog({ modelKey: key, kinds, keys, onClose }: {
 // HowARunUsesTheKey draws the path a run's model call takes, with the key runs use: the sandbox
 // holds a placeholder, the egress gateway puts the key in, and the provider's host receives it.
 function HowARunUsesTheKey({ data }: { data: ModelKeys }) {
-  const key = data.keys.find(k => k.inUse);
-  const kind = data.kinds.find(k => k.name === key?.kind) ?? data.kinds[0];
-  if (!kind) return null;
+  const active = data.kinds.filter(kind => data.keys.some(key => key.inUse && key.kind === kind.name));
+  const kinds = active.length ? active : data.kinds.slice(0, 1);
+  if (!kinds.length) return null;
   const arrow = <div aria-hidden="true" className="flex flex-none items-center text-muted-foreground">→</div>;
   const step = (title: string, detail: string, code: string) => (
     <div className="flex flex-[1_1_200px] flex-col gap-1 rounded-lg border border-border bg-background px-3.5 py-3">
@@ -465,13 +466,15 @@ function HowARunUsesTheKey({ data }: { data: ModelKeys }) {
           The key never enters a run's sandbox. Substrate's egress gateway adds it to the run's requests to the provider, and to no other host.
         </span>
       </div>
-      <div className="flex flex-wrap items-stretch gap-2">
-        {step('The run\'s sandbox', 'Holds only a placeholder', `${kind.env}=${placeholder}`)}
-        {arrow}
-        {step('Substrate\'s egress gateway', 'Fetches the key from gavel for this run', `${kind.header}: ${kind.prefix ?? ''}${kind.keyPrefix}…`)}
-        {arrow}
-        {step(kind.host, 'Bills the organization\'s account', 'over TLS, port 443')}
-      </div>
+      {kinds.map(kind => (
+        <div key={kind.name} className="flex flex-wrap items-stretch gap-2">
+          {step('The run\'s sandbox', 'Holds only a placeholder', `${kind.env}=${placeholder}`)}
+          {arrow}
+          {step('Substrate\'s egress gateway', 'Fetches the key from gavel for this run', `${kind.header}: ${kind.prefix ?? ''}${kind.keyPrefix}…`)}
+          {arrow}
+          {step(kind.host, 'Bills the organization\'s account', 'over TLS, port 443')}
+        </div>
+      ))}
     </section>
   );
 }

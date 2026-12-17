@@ -7,10 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/pr/model"
@@ -44,7 +48,7 @@ var artifactLinkPattern = regexp.MustCompile(
 	`\[View full results\]\((https://[^)]+/actions/runs/\d+/artifacts/\d+)\)`,
 )
 
-var stickyIDPattern = regexp.MustCompile(`<!-- sticky-comment:(gavel[^\s>]*|[^\s>]+-gavel(?:-[^\s>]*)?) -->`)
+var stickyIDPattern = regexp.MustCompile(`^<!-- sticky-comment:(gavel[^\s>]*|[^\s>]+-gavel(?:-[^\s>]*)?) -->`)
 
 var legacyCrashEnvelopePattern = regexp.MustCompile(
 	`^\{"error":"gavel exited ([0-9]+) before writing results","exit_code":([0-9]+),"log_tail":"`,
@@ -59,6 +63,9 @@ type GavelArtifact struct {
 	ArtifactID  int64
 	ArtifactURL string
 	CommentID   int64
+	// CreatedAt is when the run uploaded the artifact; zero for one found
+	// through a sticky comment.
+	CreatedAt time.Time
 }
 
 // FindGavelArtifacts scans PR comments and returns one GavelArtifact per
@@ -67,6 +74,12 @@ type GavelArtifact struct {
 // wins. Order is determined by first appearance in the comment list so
 // the UI renders shards in a stable, source-controlled order.
 func FindGavelArtifacts(comments []model.PRComment) []GavelArtifact {
+	publishers := map[string]bool{"github-actions": true, "github-actions[bot]": true}
+	for author := range strings.SplitSeq(os.Getenv("GAVEL_TRUSTED_ARTIFACT_PUBLISHERS"), ",") {
+		if login := strings.TrimSpace(author); login != "" {
+			publishers[strings.ToLower(login)] = true
+		}
+	}
 	type slot struct {
 		idx int
 		art GavelArtifact
@@ -74,6 +87,9 @@ func FindGavelArtifacts(comments []model.PRComment) []GavelArtifact {
 	byID := make(map[string]*slot)
 	order := make([]string, 0)
 	for _, c := range comments {
+		if !c.IsIssueComment || c.IsReviewThread || !publishers[strings.ToLower(c.Author)] {
+			continue
+		}
 		body := c.Body
 		sm := stickyIDPattern.FindStringSubmatch(body)
 		if len(sm) < 2 {
@@ -110,6 +126,66 @@ func FindGavelArtifacts(comments []model.PRComment) []GavelArtifact {
 	return out
 }
 
+// FindRunGavelArtifacts lists the unexpired gavel artifacts that workflow runs
+// uploaded, for workflows that post no sticky comment (`comment: false`, or a
+// fork's read-only token). An artifact counts when its name contains "gavel",
+// which covers the action's default "gavel-results" and per-shard names. The
+// result follows runIDs order; runs that could not be listed are joined into
+// the error and the rest are still returned.
+func FindRunGavelArtifacts(opts Options, runIDs []int64) ([]GavelArtifact, error) {
+	token, err := opts.token()
+	if err != nil {
+		return nil, fmt.Errorf("cannot list artifacts: %w", err)
+	}
+	repo, err := opts.resolveRepo()
+	if err != nil {
+		return nil, fmt.Errorf("cannot resolve repo for artifacts: %w", err)
+	}
+	found := make([][]GavelArtifact, len(runIDs))
+	errs := make([]error, len(runIDs))
+	var lists sync.WaitGroup
+	for i, runID := range runIDs {
+		lists.Go(func() {
+			found[i], errs[i] = listRunGavelArtifacts(opts, token, repo, runID)
+		})
+	}
+	lists.Wait()
+	return slices.Concat(found...), errors.Join(errs...)
+}
+
+func listRunGavelArtifacts(opts Options, token, repo string, runID int64) ([]GavelArtifact, error) {
+	path := fmt.Sprintf("/repos/%s/actions/runs/%d/artifacts?per_page=100", repo, runID)
+	result, err := cachedGet(opts.context(), opts.cacheStore(), token, path, cachedGetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list artifacts of run %d: %w", runID, err)
+	}
+	var list struct {
+		Artifacts []struct {
+			ID        int64     `json:"id"`
+			Name      string    `json:"name"`
+			Expired   bool      `json:"expired"`
+			CreatedAt time.Time `json:"created_at"`
+		} `json:"artifacts"`
+	}
+	if err := json.Unmarshal(result.Body, &list); err != nil {
+		return nil, fmt.Errorf("parse artifacts of run %d: %w", runID, err)
+	}
+	var out []GavelArtifact
+	for _, a := range list.Artifacts {
+		if a.Expired || !strings.Contains(strings.ToLower(a.Name), "gavel") {
+			continue
+		}
+		out = append(out, GavelArtifact{
+			StickyID:    a.Name,
+			RunID:       runID,
+			ArtifactID:  a.ID,
+			ArtifactURL: fmt.Sprintf("https://github.com/%s/actions/runs/%d/artifacts/%d", repo, runID, a.ID),
+			CreatedAt:   a.CreatedAt,
+		})
+	}
+	return out, nil
+}
+
 // DownloadArtifact downloads a GitHub Actions artifact ZIP and extracts
 // gavel-results.json from it. The opts.Repo field must be set to the
 // owner/repo that owns the artifact. An artifact never changes once uploaded,
@@ -131,6 +207,37 @@ func DownloadArtifact(opts Options, artifactID int64) ([]byte, error) {
 	}
 
 	return extractJSONFromZip(result.Body)
+}
+
+// VerifyRun checks the artifact's provider identity independently of the link in a comment.
+func (a GavelArtifact) VerifyRun(opts Options, head string) error {
+	token, err := opts.token()
+	if err != nil {
+		return err
+	}
+	repo, err := opts.resolveRepo()
+	if err != nil {
+		return err
+	}
+	path := fmt.Sprintf("/repos/%s/actions/artifacts/%d", repo, a.ArtifactID)
+	response, err := cachedGet(opts.context(), opts.cacheStore(), token, path, cachedGetOptions{Immutable: true})
+	if err != nil {
+		return err
+	}
+	var artifact struct {
+		ID  int64 `json:"id"`
+		Run struct {
+			ID   int64  `json:"id"`
+			Head string `json:"head_sha"`
+		} `json:"workflow_run"`
+	}
+	if err := json.Unmarshal(response.Body, &artifact); err != nil {
+		return fmt.Errorf("decode artifact %d metadata: %w", a.ArtifactID, err)
+	}
+	if artifact.ID != a.ArtifactID || artifact.Run.ID != a.RunID || head == "" || artifact.Run.Head != head {
+		return fmt.Errorf("artifact %d belongs to run %d at %s, expected run %d at %s for artifact %d", artifact.ID, artifact.Run.ID, artifact.Run.Head, a.RunID, head, a.ArtifactID)
+	}
+	return nil
 }
 
 func extractJSONFromZip(data []byte) ([]byte, error) {

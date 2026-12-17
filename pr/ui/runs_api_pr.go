@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/pr/model"
@@ -100,8 +101,33 @@ func (a *RunsAPI) handlePRPush(w http.ResponseWriter, r *http.Request, run sandb
 		writeCIError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// GitHub reports a PR's new head a moment after the push. The run checks the head through
+	// pr/head before its next push, so answer once GitHub reports this one.
+	if err := awaitPRHead(r.Context(), pr, sha); err != nil {
+		writeCIError(w, http.StatusGatewayTimeout, fmt.Sprintf("pushed %s to the PR's source branch, but %v", sha, err))
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{"sha": sha})
+}
+
+// awaitPRHead waits, up to a minute, for GitHub to report the PR's source branch at sha.
+func awaitPRHead(ctx context.Context, pr runPR, sha string) error {
+	deadline := time.Now().Add(time.Minute)
+	for {
+		snapshot, err := pr.client.Status(ctx, pr.number, model.StatusOptions{})
+		if err == nil && snapshot != nil && snapshot.PR != nil && snapshot.PR.HeadRefOID == sha {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("GitHub has not reported PR #%d at it yet", pr.number)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
 }
 
 // maxRunCommitsBytes bounds the bundle of the commits a run pushes to its PR.
