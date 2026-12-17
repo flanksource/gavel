@@ -196,6 +196,9 @@ func (r *remoteStep) copyCredentials(ctx context.Context, seed *ScopeSeed) (func
 		return nil, err
 	}
 	dir := path.Join(r.runner.SourceDir(), ".gavel", "creds", run)
+	if hosted, ok := r.runner.(interface{ PrivateDir() string }); ok {
+		dir = path.Join(hosted.PrivateDir(), run)
+	}
 	cleanup := func(ctx context.Context) error {
 		if err := r.runner.RemoveAll(ctx, dir); err != nil {
 			return fmt.Errorf("remove credentials %s from runner %s: %w", dir, r.runner.Name(), err)

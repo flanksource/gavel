@@ -14,7 +14,10 @@ vi.mock('@flanksource/clicky-ui/components', () => ({
   DropdownMenu: ({ trigger, children }: { trigger: ReactNode; children: () => ReactNode }) => <div>{trigger}{children()}</div>,
 }));
 
-vi.mock('@flanksource/clicky-ui/data', () => ({ Version: () => <span>version</span> }));
+vi.mock('@flanksource/clicky-ui/data', () => ({
+  debugCaptureHeaders: () => ({}),
+  Version: () => <span>version</span>,
+}));
 
 vi.mock('@flanksource/clicky-ui/icons', () => ({
   UiWarningTriangle: () => <span />,

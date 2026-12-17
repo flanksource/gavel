@@ -74,7 +74,12 @@ func TestRunsAPI(t *testing.T) {
 	api := &RunsAPI{DB: db, TokenKey: key, Cache: cache, Sources: &sandbox.Sources{DataDir: dataDir}}
 	server := httptest.NewServer(api.Handler())
 	t.Cleanup(server.Close)
-	token := func(id uuid.UUID, exp time.Time) string { return sandbox.SignRunToken(key, id, org, exp) }
+	sign := func(id uuid.UUID, exp time.Time, scope sandbox.RunTokenScope) string {
+		signed, err := sandbox.SignRunToken(sandbox.RunTokenOptions{Key: key, Run: id, Org: org, Expires: exp, Scope: scope})
+		require.NoError(t, err)
+		return signed
+	}
+	token := func(id uuid.UUID, exp time.Time) string { return sign(id, exp, sandbox.RunScope) }
 	valid := token(run, time.Now().Add(time.Hour))
 	call := func(method, path, bearer string, body []byte) (int, string) {
 		t.Helper()
@@ -118,6 +123,20 @@ func TestRunsAPI(t *testing.T) {
 		require.NotNil(t, row, "stored as a run of the job's repository")
 		assert.Equal(t, "abc123", row.SHA)
 		assert.Equal(t, 1, row.Failed)
+	})
+
+	t.Run("a source-scoped token downloads the source and nothing else", func(t *testing.T) {
+		source := sign(pushRun, time.Now().Add(time.Hour), sandbox.SourceScope)
+		status, body := call(http.MethodGet, "/api/runs/"+pushRun.String()+"/source", source, nil)
+		require.Equal(t, http.StatusOK, status, body)
+		assert.True(t, strings.HasPrefix(body, "# v2 git bundle"), "a git bundle")
+		for _, route := range []struct{ method, path string }{
+			{http.MethodGet, "spec"}, {http.MethodPost, "results"}, {http.MethodPost, "pr/push"},
+		} {
+			status, body := call(route.method, "/api/runs/"+pushRun.String()+"/"+route.path, source, []byte("{}"))
+			assert.Equal(t, http.StatusForbidden, status, route.path)
+			assert.Contains(t, body, "this run token has scope source", route.path)
+		}
 	})
 
 	for name, tc := range map[string]struct {

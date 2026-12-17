@@ -8,8 +8,8 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons/collections"
-	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/models"
 	"github.com/flanksource/gavel/processruntime"
 	"github.com/flanksource/gavel/runconfig"

@@ -4,6 +4,7 @@ package database
 
 import (
 	"os"
+	"slices"
 	"testing"
 
 	captaindb "github.com/flanksource/captain/pkg/database"
@@ -12,16 +13,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestGitConnectionsMigrationFromTheSchemaBeforeThem(t *testing.T) {
-	dsn := commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_git_connections"}).DSN()
+func applySchemaBeforeGitConnections(t *testing.T, dsn string) {
+	t.Helper()
+	// This snapshot still creates the HTTP cache and adds its tenant constraint in SQL.
+	exclusions := slices.Clone(schemaExclusions)
+	index := slices.Index(exclusions, "http_cache_entries")
+	require.GreaterOrEqual(t, index, 0)
+	exclusions[index] = "http_cache_entries.http_cache_entries_org_id_fkey"
 	ctx := t.Context()
 	require.NoError(t, captaindb.Migrate(ctx, dsn))
 	require.NoError(t, migrate.Apply(ctx, dsn, os.DirFS("testdata"),
 		migrate.WithDir("schema_before_git_connections"),
 		migrate.WithName("gavel"),
-		migrate.WithExclude(schemaExclusions...),
+		migrate.WithExclude(exclusions...),
 	))
+}
 
-	require.NoError(t, applyGavelSchema(ctx, dsn), "a repository's connection refers to a connection of its own organization by a key the same upgrade adds")
-	require.NoError(t, applyGavelSchema(ctx, dsn), "a second apply finds nothing left to change")
+func TestGitConnectionsMigrationFromTheSchemaBeforeThem(t *testing.T) {
+	dsn := commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_git_connections"}).DSN()
+	ctx := t.Context()
+	applySchemaBeforeGitConnections(t, dsn)
+
+	require.NoError(t, Migrate(ctx, dsn), "a repository's connection refers to a connection of its own organization by a key the same upgrade adds")
+	require.NoError(t, Migrate(ctx, dsn), "a second apply finds nothing left to change")
 }

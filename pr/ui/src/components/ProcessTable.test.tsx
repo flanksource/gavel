@@ -14,6 +14,7 @@ vi.mock("@flanksource/clicky-ui/components", () => ({
 }));
 
 vi.mock("@flanksource/clicky-ui/data", () => ({
+  debugCaptureHeaders: () => ({}),
   AnsiHtml: ({ text }: { text: string }) => <pre>{text}</pre>,
   TimeseriesCoreBars: () => <span data-testid="metric" />,
 }));

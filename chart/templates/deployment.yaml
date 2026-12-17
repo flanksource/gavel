@@ -54,6 +54,15 @@ spec:
             - /var/lib/gavel
             - --properties-file
             - /etc/gavel/gavel.properties
+            {{- if .Values.workspace.substrate.enabled }}
+            - --workspace-ssh
+            - --workspace-proxy-url
+            - {{ required "workspace.substrate.proxyURL is required" .Values.workspace.substrate.proxyURL | quote }}
+            - --proxy-grant-private-key
+            - /etc/gavel/workspace/signing.pem
+            - --proxy-grant-audience
+            - {{ .Values.workspace.substrate.audience | quote }}
+            {{- end }}
             {{- if .Values.ssh.enabled }}
             - --ssh-addr
             - {{ printf ":%v" .Values.ssh.port | quote }}
@@ -139,6 +148,12 @@ spec:
             - /etc/gavel/substrate-client/tls.key
             {{- end }}
             {{- end }}
+            {{- if .Values.billing.enabled }}
+            - --billing
+            - clerk
+            - --billing-plans
+            - /etc/gavel/billing-plans.yaml
+            {{- end }}
             {{- with .Values.sandbox.telltale }}
             {{- if .enabled }}
             - --telltale-proxy
@@ -158,6 +173,18 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
           env:
+            {{- if .Values.workspace.substrate.enabled }}
+            - name: GAVEL_PROXY_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "workspace.substrate.secretName is required" .Values.workspace.substrate.secretName }}
+                  key: service-token
+            - name: GAVEL_PROXY_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.workspace.substrate.secretName }}
+                  key: redis-url
+            {{- end }}
             - name: HOME
               value: /home/gavel
             - name: GAVEL_CLERK_ISSUER
@@ -176,6 +203,13 @@ spec:
                 secretKeyRef:
                   name: {{ include "gavel.secretName" . }}
                   key: GAVEL_SECRET_KEY
+            {{- if .Values.billing.enabled }}
+            - name: CLERK_WEBHOOK_SIGNING_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "gavel.secretName" . }}
+                  key: CLERK_WEBHOOK_SIGNING_SECRET
+            {{- end }}
             {{- if .Values.missionControl.url }}
             - name: GAVEL_MISSION_CONTROL_TOKEN
               valueFrom:
@@ -249,6 +283,11 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           volumeMounts:
+            {{- if .Values.workspace.substrate.enabled }}
+            - name: workspace-signing
+              mountPath: /etc/gavel/workspace
+              readOnly: true
+            {{- end }}
             - name: data
               mountPath: /var/lib/gavel
             - name: home
@@ -263,6 +302,12 @@ spec:
               mountPath: /etc/gavel/gavel.properties
               subPath: gavel.properties
               readOnly: true
+            {{- if .Values.billing.enabled }}
+            - name: properties
+              mountPath: /etc/gavel/billing-plans.yaml
+              subPath: billing-plans.yaml
+              readOnly: true
+            {{- end }}
             {{- if .Values.githubApp.id }}
             - name: github-app
               mountPath: /etc/gavel/github-app
@@ -292,6 +337,14 @@ spec:
             {{- end }}
             {{- end }}
       volumes:
+        {{- if .Values.workspace.substrate.enabled }}
+        - name: workspace-signing
+          secret:
+            secretName: {{ .Values.workspace.substrate.secretName }}
+            items:
+              - key: signing.pem
+                path: signing.pem
+        {{- end }}
         - name: data
           persistentVolumeClaim:
             claimName: {{ .Values.persistence.existingClaim | default (include "gavel.fullname" .) }}

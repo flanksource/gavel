@@ -12,21 +12,23 @@ import (
 )
 
 // orgRangeQuery is the CPU and memory organization @org's sized runs and sticky sandboxes held from
-// @from to @to, counted as orgRunsQuery counts them; a run started no earlier than @from less
-// @lifetime and before @to, and a span started before @to and running or ended after @from.
+// @from to @to, and how long its runs ran, counted as orgRunsQuery counts them; a run started no
+// earlier than @from less @lifetime and before @to, and a span started before @to and running or
+// ended after @from.
 const orgRangeQuery = `
 	WITH spans AS (
-		SELECT false AS sticky, cpu_millicores, memory_bytes, GREATEST(started_at, @from) AS span_start,
+		SELECT false AS sticky, cpu_millicores IS NOT NULL AND memory_bytes IS NOT NULL AS sized, cpu_millicores, memory_bytes,
+			GREATEST(started_at, @from) AS span_start,
 			LEAST(COALESCE(finished_at, now()), started_at + @lifetime * interval '1 second', @to) AS span_end
 		FROM sandbox_runs
 		WHERE org_id = @org AND started_at > CAST(@from AS timestamptz) - @lifetime * interval '1 second' AND started_at < @to
-			AND cpu_millicores IS NOT NULL AND memory_bytes IS NOT NULL
 		UNION ALL
-		SELECT true, cpu_millicores, memory_bytes, GREATEST(started_at, @from), LEAST(COALESCE(ended_at, now()), @to)
-		FROM sticky_sandbox_spans WHERE org_id = @org AND started_at < @to AND (ended_at IS NULL OR ended_at > @from)
+		SELECT true, true, cpu_millicores, memory_bytes, GREATEST(started_at, @from), LEAST(COALESCE(ended_at, now()), @to)
+		FROM ` + workspaceSpans + ` WHERE org_id = @org AND started_at < @to AND (ended_at IS NULL OR ended_at > @from)
 	)
-	SELECT COALESCE(sum(cpu_millicores / 1000.0 * EXTRACT(EPOCH FROM span_end - span_start)), 0) AS core_seconds,
-		COALESCE(sum(memory_bytes / 1073741824.0 * EXTRACT(EPOCH FROM span_end - span_start)), 0) AS gib_seconds,
+	SELECT COALESCE(sum(cpu_millicores / 1000.0 * EXTRACT(EPOCH FROM span_end - span_start)) FILTER (WHERE sized), 0) AS core_seconds,
+		COALESCE(sum(memory_bytes / 1073741824.0 * EXTRACT(EPOCH FROM span_end - span_start)) FILTER (WHERE sized), 0) AS gib_seconds,
+		COALESCE(sum(EXTRACT(EPOCH FROM span_end - span_start)) FILTER (WHERE NOT sticky), 0) AS run_seconds,
 		COALESCE(sum(cpu_millicores / 1000.0 * EXTRACT(EPOCH FROM span_end - span_start)) FILTER (WHERE sticky), 0) AS sandbox_core_seconds,
 		COALESCE(sum(memory_bytes / 1073741824.0 * EXTRACT(EPOCH FROM span_end - span_start)) FILTER (WHERE sticky), 0) AS sandbox_gib_seconds
 	FROM spans WHERE span_end > span_start`
@@ -45,12 +47,12 @@ const unrolledRunsQuery = `
 const rolledComputeQuery = `
 	SELECT COALESCE(sum(core_seconds), 0) AS core_seconds, COALESCE(sum(gib_seconds), 0) AS gib_seconds,
 		COALESCE(sum(sandbox_core_seconds), 0) AS sandbox_core_seconds, COALESCE(sum(sandbox_gib_seconds), 0) AS sandbox_gib_seconds,
-		COALESCE(sum(runs_started), 0) AS runs
+		COALESCE(sum(run_seconds), 0) AS run_seconds, COALESCE(sum(runs_started), 0) AS runs
 	FROM (
-		SELECT core_seconds, gib_seconds, sandbox_core_seconds, sandbox_gib_seconds, runs_started FROM org_usage_days
+		SELECT core_seconds, gib_seconds, sandbox_core_seconds, sandbox_gib_seconds, run_seconds, runs_started FROM org_usage_days
 		WHERE org_id = @org AND start >= @days AND start < @daysEnd
 		UNION ALL
-		SELECT core_seconds, gib_seconds, sandbox_core_seconds, sandbox_gib_seconds, runs_started FROM org_usage_hours
+		SELECT core_seconds, gib_seconds, sandbox_core_seconds, sandbox_gib_seconds, run_seconds, runs_started FROM org_usage_hours
 		WHERE org_id = @org AND start >= @first AND start < @rolled AND (start < @days OR start >= @daysEnd)
 	) rolled`
 
@@ -118,11 +120,13 @@ func rolledUpCompute(db *gorm.DB, org uuid.UUID, since, now, rolled time.Time, r
 		GiBSeconds         float64 `gorm:"column:gib_seconds"`
 		SandboxCoreSeconds float64 `gorm:"column:sandbox_core_seconds"`
 		SandboxGiBSeconds  float64 `gorm:"column:sandbox_gib_seconds"`
+		RunSeconds         float64 `gorm:"column:run_seconds"`
 		Runs               int     `gorm:"column:runs"`
 	}
 	add := func() {
 		usage.Compute.CoreSeconds += compute.CoreSeconds
 		usage.Compute.GiBSeconds += compute.GiBSeconds
+		usage.Compute.RunSeconds += compute.RunSeconds
 		usage.Compute.Sandboxes.CoreSeconds += compute.SandboxCoreSeconds
 		usage.Compute.Sandboxes.GiBSeconds += compute.SandboxGiBSeconds
 		usage.Compute.Runs += compute.Runs

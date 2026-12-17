@@ -16,8 +16,6 @@ import (
 var (
 	// ErrCheckFailed means gavel couldn't ask the provider, or the provider couldn't answer.
 	ErrCheckFailed = errors.New("couldn't check the key")
-	// ErrCheckUnsupported means gavel has no way to check a key of that kind.
-	ErrCheckUnsupported = errors.New("gavel can't check this kind of key")
 )
 
 // checkTimeout bounds asking the provider.
@@ -45,9 +43,6 @@ func (c Checker) Check(ctx context.Context, kind, value string) (CheckResult, er
 	value = strings.TrimSpace(value)
 	if err := validate(k, value); err != nil {
 		return CheckResult{}, err
-	}
-	if !k.Check {
-		return CheckResult{}, fmt.Errorf("%w: it doesn't know how to ask Anthropic about %s %s; save it and start a run to try it", ErrCheckUnsupported, article(k.Label), k.Label)
 	}
 	base, client := c.BaseURL, c.Client
 	if base == "" {

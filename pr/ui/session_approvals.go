@@ -14,7 +14,7 @@ import (
 )
 
 // sessionApprovalStore is the Captain store the Sessions page reads a session
-// from: the process's shared pool locally (the one /api/captain/sessions serves),
+// from: the process's shared pool locally (the one /api/v1/sessions serves),
 // the organization's database when hosted. A session's approval requests live
 // beside it, which a TODO workspace's own store need not be.
 //

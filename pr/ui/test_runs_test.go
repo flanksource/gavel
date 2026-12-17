@@ -13,7 +13,7 @@ import (
 
 	"github.com/flanksource/gavel/projects"
 
-	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/snapshots"
 )

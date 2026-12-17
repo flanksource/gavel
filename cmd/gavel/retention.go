@@ -11,10 +11,10 @@ import (
 	"time"
 
 	clickytask "github.com/flanksource/clicky/task"
+	"github.com/flanksource/commons-db/blob"
 	commonscontext "github.com/flanksource/commons/context"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/commons/properties"
-	"github.com/flanksource/gavel/blob"
 	ghcache "github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/internal/retention"
 	"github.com/flanksource/gavel/pr/ui"

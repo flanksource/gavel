@@ -23,6 +23,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
+	"golang.org/x/term"
 )
 
 // Phase is one phase of an offloaded run.
@@ -174,7 +175,7 @@ func gitSSHCommand(runner verify.SSHRunner) (string, error) {
 
 // dial opens the SSH connection the gavel-exec, version and push sessions run on.
 func dial(ctx context.Context, runner verify.SSHRunner, endpoint runnerEndpoint) (*ssh.Client, error) {
-	auth, closeAuth, err := authMethod(runner.Identity)
+	auth, closeAuth, err := runnerAuth(endpoint.user, runner.Identity)
 	if err != nil {
 		return nil, err
 	}
@@ -200,6 +201,28 @@ func dial(ctx context.Context, runner verify.SSHRunner, endpoint runnerEndpoint)
 		return nil, fmt.Errorf("ssh %s: %w", addr, err)
 	}
 	return ssh.NewClient(clientConn, chans, reqs), nil
+}
+
+func runnerAuth(user, identity string) (ssh.AuthMethod, func(), error) {
+	if user != "ws" || os.Getenv("GAVEL_WORKSPACE_TOKEN_PROMPT") != "1" {
+		return authMethod(identity)
+	}
+	if identity != "" {
+		return nil, nil, errors.New("choose either workspace token prompt or identity")
+	}
+	return ssh.PasswordCallback(func() (string, error) {
+		tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+		if err != nil {
+			return "", fmt.Errorf("open controlling terminal for workspace token: %w", err)
+		}
+		defer tty.Close()
+		if _, err := fmt.Fprint(tty, "Workspace token: "); err != nil {
+			return "", err
+		}
+		token, err := term.ReadPassword(int(tty.Fd()))
+		_, newline := fmt.Fprintln(tty)
+		return string(token), errors.Join(err, newline)
+	}), func() {}, nil
 }
 
 // authMethod uses the runner's identity file, or the ssh-agent when none is

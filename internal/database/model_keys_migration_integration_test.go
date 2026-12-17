@@ -3,13 +3,10 @@
 package database
 
 import (
-	"os"
 	"testing"
 
-	captaindb "github.com/flanksource/captain/pkg/database"
 	commonsdb "github.com/flanksource/commons-db/db"
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
-	"github.com/flanksource/commons-db/migrate"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,13 +15,8 @@ import (
 func TestModelKeysMigrationNamesEachKeyAfterItsKindAndUsesIt(t *testing.T) {
 	dsn := commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_named_model_keys"}).DSN()
 	ctx := t.Context()
-	require.NoError(t, captaindb.Migrate(ctx, dsn))
 	// schema_before_git_connections has one key per provider, keyed by the organization and provider.
-	require.NoError(t, migrate.Apply(ctx, dsn, os.DirFS("testdata"),
-		migrate.WithDir("schema_before_git_connections"),
-		migrate.WithName("gavel"),
-		migrate.WithExclude(schemaExclusions...),
-	))
+	applySchemaBeforeGitConnections(t, dsn)
 	db, err := commonsdb.NewGorm(dsn, commonsdb.DefaultGormConfig())
 	require.NoError(t, err)
 	t.Cleanup(func() {
@@ -40,8 +32,8 @@ func TestModelKeysMigrationNamesEachKeyAfterItsKindAndUsesIt(t *testing.T) {
 		(?, 'anthropic', 'claude-code-oauth-token', 'x', '7f3c'),
 		(?, 'anthropic', 'anthropic-api-key', 'y', '91ab')`, acme, other).Error)
 
-	require.NoError(t, applyGavelSchema(ctx, dsn))
-	require.NoError(t, applyGavelSchema(ctx, dsn), "a second apply finds nothing left to change")
+	require.NoError(t, Migrate(ctx, dsn))
+	require.NoError(t, Migrate(ctx, dsn), "a second apply finds nothing left to change")
 
 	var keys []struct {
 		ID    uuid.UUID

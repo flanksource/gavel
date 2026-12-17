@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/todos"
 	"github.com/flanksource/gavel/todos/lifecycle"
 	"github.com/flanksource/gavel/todos/types"
@@ -20,6 +21,8 @@ var _ = Describe("Host prompt context preview", func() {
 	BeforeEach(func() {
 		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
 		host = newHost(&fakeProvider{plan: todos.PlanState{Exists: true, Approved: true, Content: "# Plan"}})
+		// A plan reads its linked PR, read-only.
+		host.PRs = func(context.Context, string) (provider.Client, int, error) { return linkedPR{}, 42, nil }
 	})
 
 	linkedTodo := func() *types.TODO {

@@ -50,7 +50,7 @@ export function useCommentSummary(onError: (message: string) => void) {
     } catch (cause) {
       onError(String(cause));
     }
-  }, []);
+  }, [onError]);
   useEffect(() => {
     void refresh();
     const timer = setInterval(() => !document.hidden && void refresh(), 5000);

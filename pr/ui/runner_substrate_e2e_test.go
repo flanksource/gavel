@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/substrate"
-	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/sandbox/substratetest"
 	"github.com/google/uuid"

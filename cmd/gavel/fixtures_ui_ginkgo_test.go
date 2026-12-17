@@ -11,13 +11,76 @@ import (
 	"time"
 
 	"github.com/flanksource/gavel/fixtures"
+	"github.com/flanksource/gavel/fixtures/kinds/pullrequest"
 	"github.com/flanksource/gavel/testrunner"
+	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
 var _ = Describe("fixtures UI command", func() {
+	It("rejects a retry from a different file before parsing it with the authorized runner", func() {
+		previous := uiServer
+		DeferCleanup(func() { uiServer = previous })
+		uiServer = testui.NewServer()
+		dir := GinkgoT().TempDir()
+		const file = "selected.fixture.yaml"
+		uiServer.SetResults([]parsers.Test{{Children: []parsers.Test{{Framework: parsers.Fixture, File: file}}}})
+		doc := "kind: Fixture\nsteps:\n  - {id: verify, kind: exec, script: exit 0}\n"
+		Expect(os.WriteFile(filepath.Join(dir, file), []byte(doc), 0600)).To(Succeed())
+		opts, _ := fixtureUIRunOptions(fixtureUIRunRequest{
+			Runner:  &fixtures.RunnerOptions{Context: pullrequest.WithMutations(context.Background()), Paths: []string{file}, WorkDir: dir},
+			Command: &fixtures.RerunBase{Cwd: dir},
+		})
+		setTestUIRerun(opts, nil)
+		for name, reason := range map[string]string{
+			"other.fixture.yaml": "outside the original fixture selection",
+			"*.fixture.yaml":     "outside the original fixture selection",
+			file:                 `no step "publish" to resume from`,
+		} {
+			body := strings.NewReader(`{"fixture":"` + name + `","from_step":"publish"}`)
+			rec := httptest.NewRecorder()
+			uiServer.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/rerun", body))
+			Expect(rec.Code).To(Equal(http.StatusBadRequest))
+			Expect(rec.Body.String()).To(ContainSubstring(reason))
+		}
+	})
+
+	DescribeTable("preserves the host decision on the initial UI run and retry", func(authorized bool, want string) {
+		dir := GinkgoT().TempDir()
+		file := filepath.Join(dir, "publish.fixture.yaml")
+		doc := "kind: Fixture\nsteps:\n  - {id: publish, kind: pull_request, action: resolve, url: invalid, headSha: '" + strings.Repeat("a", 40) + "', threads: [one]}\n"
+		Expect(os.WriteFile(file, []byte(doc), 0600)).To(Succeed())
+		ctx := context.Background()
+		if authorized {
+			ctx = pullrequest.WithMutations(ctx)
+		}
+		opts, _ := fixtureUIRunOptions(fixtureUIRunRequest{
+			Runner: &fixtures.RunnerOptions{Context: ctx, Paths: []string{file}, WorkDir: dir},
+		})
+		run := func(opts testrunner.RunOptions) []parsers.Test {
+			GinkgoHelper()
+			results, err := testrunner.Run(opts)
+			Expect(err).To(HaveOccurred())
+			data, err := json.Marshal(results)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(data)).To(ContainSubstring(want))
+			return results.([]parsers.Test)
+		}
+		tests := run(opts)
+		Expect(hasFixtureFile(tests, file, dir)).To(BeTrue())
+		req := testui.RerunRequest{Fixture: file, FromStep: "publish"}
+		resume, err := resumeFixtureRerun(tests, req, dir)
+		Expect(err).NotTo(HaveOccurred())
+		rerun := prepareRerunOptions(opts, req, resume, nil)
+		rerunCtx, cancel := newStopContext(opts.Context, opts.Timeout)
+		defer cancel()
+		rerun.Context = rerunCtx
+		run(rerun)
+	}, Entry("with authorization", true, "expected a canonical PR URL"),
+		Entry("without authorization", false, "requires host authorization"))
+
 	It("registers the live and detached UI controls in fixture help", func() {
 		for _, name := range []string{"ui", "addr", "detach", "auto-stop", "idle-timeout"} {
 			Expect(fixturesCmd.Flags().Lookup(name)).NotTo(BeNil(), "missing fixtures --%s", name)
@@ -26,8 +89,11 @@ var _ = Describe("fixtures UI command", func() {
 	})
 
 	It("routes the direct fixture runner through fixture-only test UI orchestration", func() {
+		type capability struct{}
+		ctx := context.WithValue(context.Background(), capability{}, true)
 		display := &fixtures.DisplayOptions{ShowPassed: true}
 		runner := &fixtures.RunnerOptions{
+			Context:      ctx,
 			Paths:        []string{"verification.md"},
 			WorkDir:      "/workspace",
 			UpdateGolden: true,
@@ -49,6 +115,7 @@ var _ = Describe("fixtures UI command", func() {
 		Expect(opts.Fixtures).To(BeTrue())
 		Expect(opts.FixturesOnly).To(BeTrue())
 		Expect(opts.FixtureRunner).To(BeIdenticalTo(runner))
+		Expect(opts.Context).To(Equal(ctx))
 		Expect(opts.WorkDir).To(Equal("/workspace"))
 		Expect(opts.SkipHooks).To(BeTrue())
 		Expect(opts.AutoStop).To(Equal(15 * time.Minute))

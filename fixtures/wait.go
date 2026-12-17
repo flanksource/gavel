@@ -289,22 +289,27 @@ func (w waiter) run(ctx context.Context) (report WaitReport, outputs map[string]
 		return report, nil
 	}
 	deadline := started.Add(w.policy.Timeout.Std())
+	ctx, cancel := context.WithTimeout(ctx, w.policy.Timeout.Std())
+	defer cancel()
 	var delay time.Duration
 	for n := 0; ; n++ {
 		obs, done := w.observeOnce(ctx, &report)
 		report.Outputs = obs.Outputs
+		now := w.clock.Now()
+		if !now.Before(deadline) || ctx.Err() == context.DeadlineExceeded {
+			return w.timedOut(report, obs), report.Outputs
+		}
 		if done {
 			return report, report.Outputs
-		}
-		now := w.clock.Now()
-		if !now.Before(deadline) {
-			return w.timedOut(report, obs), report.Outputs
 		}
 		delay = backoffDelay(w.policy.Interval.Std(), w.policy.Backoff, spread, n, w.rand)
 		if remaining := deadline.Sub(now); delay > remaining {
 			delay = remaining
 		}
 		if err := w.sleep(ctx, delay); err != nil {
+			if ctx.Err() == context.DeadlineExceeded {
+				return w.timedOut(report, obs), report.Outputs
+			}
 			report.Outcome, report.Error = WaitTimeout, fmt.Sprintf("wait interrupted: %v", err)
 			return report, report.Outputs
 		}

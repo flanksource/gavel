@@ -7,11 +7,15 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/flanksource/captain/pkg/substrate"
+	"github.com/flanksource/gavel/api"
+	"github.com/flanksource/gavel/billing"
 	"github.com/flanksource/gavel/internal/logtest"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/google/uuid"
@@ -33,12 +37,14 @@ func clerkDashboardOptions() DashboardOptions {
 	}
 }
 
-func TestDashboardOptionsValidate(t *testing.T) {
-	for _, test := range []struct {
-		name   string
-		modify func(*DashboardOptions)
-		want   []string
-	}{
+type dashboardValidationCase struct {
+	name   string
+	modify func(*DashboardOptions)
+	want   []string
+}
+
+func dashboardAuthCases() []dashboardValidationCase {
+	return []dashboardValidationCase{
 		{"none by default", func(o *DashboardOptions) { *o = DashboardOptions{Auth: "none"} }, nil},
 		{"clerk fully configured", func(*DashboardOptions) {}, nil},
 		{"clerk with an origin-only public URL and port", func(o *DashboardOptions) { o.PublicURL = "http://localhost:9092" }, nil},
@@ -83,6 +89,11 @@ func TestDashboardOptionsValidate(t *testing.T) {
 		{"push server address without a port", func(o *DashboardOptions) { o.SSHAddr = "localhost" }, []string{
 			`--ssh-addr must be host:port like :2222, got "localhost"`,
 		}},
+	}
+}
+
+func dashboardSandboxCases() []dashboardValidationCase {
+	return []dashboardValidationCase{
 		{"docker sandbox", func(o *DashboardOptions) {
 			o.Sandbox, o.SandboxImage, o.SandboxServeAddr = "docker", "ghcr.io/flanksource/gavel-runner:1", "10.0.0.5:9092"
 		}, nil},
@@ -128,6 +139,11 @@ func TestDashboardOptionsValidate(t *testing.T) {
 		{"sandbox without clerk", func(o *DashboardOptions) { *o = DashboardOptions{Auth: "none", Sandbox: "docker"} }, []string{
 			"--sandbox runs hosted push checks and needs --auth clerk",
 		}},
+	}
+}
+
+func dashboardCredentialCases() []dashboardValidationCase {
+	return []dashboardValidationCase{
 		{"GitHub App with clerk", func(o *DashboardOptions) {
 			o.GitHubAppID, o.GitHubAppSlug, o.GitHubAppPrivateKey = "123", "gavel-dev", "/keys/app.pem"
 		}, nil},
@@ -161,6 +177,11 @@ func TestDashboardOptionsValidate(t *testing.T) {
 		{"GAVEL_SECRET_KEY not base64", func(o *DashboardOptions) { o.secretKey = "not base64!" }, []string{
 			"GAVEL_SECRET_KEY must be at least 32 random bytes, base64-encoded (it isn't valid base64)",
 		}},
+	}
+}
+
+func dashboardInfrastructureCases() []dashboardValidationCase {
+	return []dashboardValidationCase{
 		{"mission control configured", func(o *DashboardOptions) {
 			o.MissionControlURL, o.MissionControlInfra, o.missionControlToken = "https://mc.example.com/api", "namespace=gavel", "mc-token"
 		}, nil},
@@ -222,7 +243,46 @@ func TestDashboardOptionsValidate(t *testing.T) {
 		{"mission control without clerk", func(o *DashboardOptions) {
 			*o = DashboardOptions{Auth: "none", MissionControlURL: "https://mc.example.com/api"}
 		}, []string{"--mission-control-* flags serve the platform dashboard and need --auth clerk"}},
-	} {
+	}
+}
+
+func dashboardBillingCases() []dashboardValidationCase {
+	return []dashboardValidationCase{
+		{"billing on substrate", func(o *DashboardOptions) {
+			o.Sandbox, o.SubstrateTemplate, o.SubstrateGavelName, o.credentialProviderToken = "substrate", "gavel-runner", "beta", "provider-token"
+			o.Billing, o.BillingPlans, o.clerkWebhookSecret = "clerk", "/etc/gavel/billing/plans.yaml", "whsec_abc"
+		}, nil},
+		{"billing without its plan catalog", func(o *DashboardOptions) {
+			o.Sandbox, o.SubstrateTemplate, o.SubstrateGavelName, o.credentialProviderToken = "substrate", "gavel-runner", "beta", "provider-token"
+			o.Billing, o.clerkWebhookSecret = "clerk", "whsec_abc"
+		}, []string{"--billing clerk requires --billing-plans, the catalog of each Clerk Billing plan's minutes, storage and sticky sandboxes"}},
+		{"billing without its webhook's signing secret", func(o *DashboardOptions) {
+			o.Sandbox, o.SubstrateTemplate, o.SubstrateGavelName, o.credentialProviderToken = "substrate", "gavel-runner", "beta", "provider-token"
+			o.Billing, o.BillingPlans = "clerk", "plans.yaml"
+		}, []string{"--billing clerk requires the CLERK_WEBHOOK_SIGNING_SECRET environment variable, the signing secret of the Clerk webhook endpoint https://gavel.example.com/api/billing/clerk/webhook"}},
+		{"billing with a webhook secret that isn't one", func(o *DashboardOptions) {
+			o.Sandbox, o.SubstrateTemplate, o.SubstrateGavelName, o.credentialProviderToken = "substrate", "gavel-runner", "beta", "provider-token"
+			o.Billing, o.BillingPlans, o.clerkWebhookSecret = "clerk", "plans.yaml", "sk_test_abc"
+		}, []string{"CLERK_WEBHOOK_SIGNING_SECRET must start with whsec_"}},
+		{"billing without substrate", func(o *DashboardOptions) { o.Billing, o.BillingPlans = "clerk", "plans.yaml" }, []string{
+			"--billing clerk counts the minutes of substrate runs and needs --sandbox substrate",
+		}},
+		{"plan catalog without billing", func(o *DashboardOptions) { o.BillingPlans = "plans.yaml" }, []string{
+			"--billing-plans is the plan catalog of --billing clerk",
+		}},
+		{"unknown billing", func(o *DashboardOptions) { o.Billing = "stripe" }, []string{`--billing must be "clerk" or empty, got "stripe"`}},
+		{"billing without clerk", func(o *DashboardOptions) {
+			*o = DashboardOptions{Auth: "none", Billing: "clerk", BillingPlans: "plans.yaml"}
+		}, []string{"--billing clerk bills hosted organizations and needs --auth clerk"}},
+	}
+}
+
+func TestDashboardOptionsValidate(t *testing.T) {
+	tests := append(dashboardAuthCases(), dashboardSandboxCases()...)
+	tests = append(tests, dashboardCredentialCases()...)
+	tests = append(tests, dashboardInfrastructureCases()...)
+	tests = append(tests, dashboardBillingCases()...)
+	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			opts := clerkDashboardOptions()
 			test.modify(&opts)
@@ -251,6 +311,7 @@ func TestDashboardOptionsFromEnv(t *testing.T) {
 		"GAVEL_GITHUB_APP_PRIVATE_KEY_FILE": "/keys/app.pem",
 		"GAVEL_MISSION_CONTROL_URL":         "https://mc.example.com/api",
 		"GAVEL_MISSION_CONTROL_TOKEN":       "mc-token",
+		"CLERK_WEBHOOK_SIGNING_SECRET":      "whsec_env",
 	}
 	got := DashboardOptions{ClerkIssuer: "https://flag-clerk.example.com"}.withEnv(func(key string) string { return env[key] })
 	assert.Equal(t, "https://flag-clerk.example.com", got.ClerkIssuer, "a flag wins over its env var")
@@ -258,6 +319,7 @@ func TestDashboardOptionsFromEnv(t *testing.T) {
 	assert.Equal(t, "env-client", got.ClerkClientID)
 	assert.Equal(t, "sk_env", got.clerkSecretKey)
 	assert.Equal(t, testSecretKey, got.secretKey)
+	assert.Equal(t, "whsec_env", got.clerkWebhookSecret)
 	assert.Equal(t, "/keys/app.pem", got.GitHubAppPrivateKey)
 	assert.Equal(t, "https://mc.example.com/api", got.MissionControlURL)
 	assert.Equal(t, "mc-token", got.missionControlToken, "the token comes from the environment only")
@@ -325,6 +387,40 @@ func TestSubstrateSandboxRefusesSecretsInItsJobs(t *testing.T) {
 	assert.Equal(t, 15*time.Minute, dispatcher.Admission.Wait, "sandbox.queue.timeout: a run waits at most 15 minutes for room")
 	assert.Equal(t, 30*time.Second, dispatcher.Admission.Recheck, "sandbox.budget.interval")
 	assert.Equal(t, dispatcher.RunLifetime(), dispatcher.Admission.RunLifetime)
+}
+
+func TestBillingHoldsSubstrateRunsToThePlanCatalog(t *testing.T) {
+	opts := DashboardOptions{Sandbox: "substrate", SubstrateEnvAPI: "ate-env-api.ate-env.svc:7777", SubstrateControl: "api.ate-system.svc:443",
+		SubstrateAtespace: "ate-env", SubstrateTemplate: "gavel-runner", SubstrateGavelName: "beta"}
+	sources := &sandbox.Sources{DataDir: t.TempDir()}
+	unbilled, err := newSandboxDispatcher(t.Context(), opts, nil, nil, nil, sources, http.NotFoundHandler())
+	require.NoError(t, err)
+	assert.Nil(t, unbilled.Plans, "without --billing organizations have no plans")
+	assert.Nil(t, unbilled.Admission.Budgets.Plans)
+
+	plans := filepath.Join(t.TempDir(), "plans.yaml")
+	require.NoError(t, os.WriteFile(plans, []byte("default: free\nplans:\n  - {slug: free, name: Free, minutes: 15, once: true, storage: 20Gi}\n"), 0o600))
+	opts.Billing, opts.BillingPlans, opts.clerkSecretKey = "clerk", plans, "sk_test_billing"
+	billed, err := newSandboxDispatcher(t.Context(), opts, nil, nil, nil, sources, http.NotFoundHandler())
+	require.NoError(t, err)
+	require.NotNil(t, billed.Plans)
+	assert.Equal(t, "free", billed.Plans.DefaultPlan().Slug)
+	assert.Equal(t, billing.Plans{Catalog: *billed.Plans, Clerk: api.ClerkOrganizations{SecretKey: "sk_test_billing"}}, billed.Admission.Budgets.Plans,
+		"runs are admitted within their organization's plan, read again from Clerk when its period ends")
+
+	require.NoError(t, os.WriteFile(plans, []byte("default: free\nplans: []\n"), 0o600))
+	_, err = newSandboxDispatcher(t.Context(), opts, nil, nil, nil, sources, http.NotFoundHandler())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--billing-plans: plan catalog "+plans+": the plan catalog has no plans")
+}
+
+func TestStickySandboxesNoRunUsesAreSuspendedAfterAQuarterHour(t *testing.T) {
+	opts := DashboardOptions{Sandbox: "substrate", SubstrateEnvAPI: "ate-env-api.ate-env.svc:7777", SubstrateControl: "api.ate-system.svc:443",
+		SubstrateAtespace: "ate-env", SubstrateTemplate: "gavel-runner", SubstrateGavelName: "beta"}
+	dispatcher, err := newSandboxDispatcher(t.Context(), opts, nil, nil, nil, &sandbox.Sources{DataDir: t.TempDir()}, http.NotFoundHandler())
+	require.NoError(t, err)
+	require.NotNil(t, dispatcher.Sticky)
+	assert.Equal(t, 15*time.Minute, dispatcher.Sticky.IdleSuspend, "sandbox.sticky.idleSuspend's default")
 }
 
 func TestContainerAndKubernetesSandboxesWarnTheyUseServesKeys(t *testing.T) {
@@ -436,4 +532,14 @@ func TestSweepingSaysWhichOrganizationTemplatesItDeleted(t *testing.T) {
 
 	sweepOrgTemplates(context.Background(), &fakeTemplateSweeper{err: errors.New("permission denied")})
 	assert.Contains(t, logged.String(), "sweep the organizations' substrate templates: permission denied")
+}
+
+func TestReconcilingPlansSaysWhichOrganizationsItCorrected(t *testing.T) {
+	logged := logtest.Capture(t)
+
+	reconcilePlans(context.Background(), func(context.Context) ([]string, error) { return []string{"org_a", "org_b"}, nil })
+	assert.Contains(t, logged.String(), "billing: corrected the plan of 2 organizations that no webhook had told gavel about: org_a, org_b")
+
+	reconcilePlans(context.Background(), func(context.Context) ([]string, error) { return nil, errors.New("Clerk Backend API returned HTTP 429") })
+	assert.Contains(t, logged.String(), "billing: reconcile the organizations' plans with Clerk: Clerk Backend API returned HTTP 429")
 }

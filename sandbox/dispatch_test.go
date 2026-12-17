@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/substrate"
+	"github.com/flanksource/commons-db/blob"
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/commons-db/secret"
-	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/budget"
 	"github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/modelkeys"
@@ -170,11 +170,10 @@ func TestDispatcherRunsAJobToItsOutcome(t *testing.T) {
 	assert.Nil(t, job.Source, "an executor that brings no source in leaves the job to download it")
 	assert.Empty(t, job.Template, "without org templates the executor's own template is used")
 	assert.Equal(t, map[string]string{"GAVEL_SERVER": "https://gavel.example", "GAVEL_RUN_ID": run.ID.String(), "GAVEL_DB": "off", "CI": "1"}, job.Env)
-	tokenRun, tokenOrg, err := VerifyRunToken(dispatcher.TokenKey, job.SecretEnv["GAVEL_RUN_TOKEN"], time.Now().Add(44*time.Minute))
+	token, err := VerifyRunToken(VerifyRunTokenOptions{Key: dispatcher.TokenKey, Token: job.SecretEnv["GAVEL_RUN_TOKEN"], Now: time.Now().Add(44 * time.Minute)})
 	require.NoError(t, err, "the token outlives the timeout by 15 minutes")
-	assert.Equal(t, run.ID, tokenRun)
-	assert.Equal(t, org, tokenOrg)
-	_, _, err = VerifyRunToken(dispatcher.TokenKey, job.SecretEnv["GAVEL_RUN_TOKEN"], time.Now().Add(46*time.Minute))
+	assert.Equal(t, RunToken{Run: run.ID, Org: org, Scope: RunScope}, token, "a job's token is a full run token")
+	_, err = VerifyRunToken(VerifyRunTokenOptions{Key: dispatcher.TokenKey, Token: job.SecretEnv["GAVEL_RUN_TOKEN"], Now: time.Now().Add(46 * time.Minute)})
 	assert.Error(t, err, "and no longer")
 }
 
@@ -287,7 +286,7 @@ func TestDispatcherGivesEachRunItsOrganizationsKeys(t *testing.T) {
 	executor := &memoryExecutor{output: "ok\n"}
 	dispatcher, db, _, org := newDispatcher(t, executor)
 	withModelKeys(t, dispatcher)
-	addModelKey(t, dispatcher.Keys, org, "claude-code-oauth-token", "sk-ant-oat01-dispatch-test")
+	addModelKey(t, dispatcher.Keys, org, "anthropic-api-key", "sk-ant-api01-dispatch-test")
 
 	run, err := dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent"}, nil)
 	require.NoError(t, err)
@@ -295,10 +294,10 @@ func TestDispatcherGivesEachRunItsOrganizationsKeys(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, executor.submitted, 1)
 	assert.Equal(t, []substrate.Credential{{
-		Host: "api.anthropic.com", Header: "Authorization", Prefix: "Bearer ", Env: "CLAUDE_CODE_OAUTH_TOKEN",
+		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY",
 		URI: "ate-secret://gavel/beta/" + run.ID.String() + "/anthropic",
 	}}, executor.submitted[0].Credentials)
-	assert.NotContains(t, executor.submitted[0].SecretEnv, "CLAUDE_CODE_OAUTH_TOKEN", "the key itself never reaches the job")
+	assert.NotContains(t, executor.submitted[0].SecretEnv, "ANTHROPIC_API_KEY", "the key itself never reaches the job")
 
 	other := uuid.New()
 	require.NoError(t, db.Exec(`INSERT INTO orgs (id, issuer, clerk_org_id, name) VALUES (?, 'https://clerk.example', ?, 'Other')`, other, other.String()).Error)
@@ -350,7 +349,7 @@ func TestDispatcherRecordsTheKeyEachRunStartsWith(t *testing.T) {
 	executor := &memoryExecutor{output: "ok\n"}
 	dispatcher, db, _, org := newDispatcher(t, executor)
 	withModelKeys(t, dispatcher)
-	addModelKey(t, dispatcher.Keys, org, "claude-code-oauth-token", "sk-ant-oat01-dispatch-test")
+	addModelKey(t, dispatcher.Keys, org, "anthropic-api-key", "sk-ant-api01-dispatch-test")
 	spare, err := dispatcher.Keys.Add(t.Context(), org, nil, modelkeys.NewKey{Name: "Spare", Kind: "anthropic-api-key", Value: "sk-ant-api03-dispatch-spare"})
 	require.NoError(t, err)
 
@@ -362,7 +361,7 @@ func TestDispatcherRecordsTheKeyEachRunStartsWith(t *testing.T) {
 
 	value, err := dispatcher.Keys.RunValue(t.Context(), org, run.ID, "anthropic")
 	require.NoError(t, err)
-	assert.Equal(t, "sk-ant-oat01-dispatch-test", value, "the key in use when it started")
+	assert.Equal(t, "sk-ant-api01-dispatch-test", value, "the key in use when it started")
 	var pinned int64
 	require.NoError(t, db.Raw(`SELECT count(*) FROM sandbox_run_model_keys WHERE run_id = ?`, run.ID).Scan(&pinned).Error)
 	assert.Equal(t, int64(1), pinned)
@@ -478,9 +477,9 @@ func TestDispatcherRecordsARunThatExecutesElsewhere(t *testing.T) {
 	run, err := dispatcher.RecordRun(t.Context(), id, tenant.Scope{OrgID: org}, RunSpec{Kind: "agent", TodoID: &todo, Step: "run"})
 	require.NoError(t, err)
 	assert.Empty(t, executor.submitted, "the run executes elsewhere than a job of the dispatcher's")
-	tokenRun, tokenOrg, err := VerifyRunToken(dispatcher.TokenKey, run.Token, time.Now())
+	token, err := VerifyRunToken(VerifyRunTokenOptions{Key: dispatcher.TokenKey, Token: run.Token, Now: time.Now()})
 	require.NoError(t, err)
-	assert.Equal(t, []uuid.UUID{id, org}, []uuid.UUID{tokenRun, tokenOrg}, "the token is the run's")
+	assert.Equal(t, RunToken{Run: id, Org: org, Scope: RunScope}, token, "the token is the run's")
 	assert.Equal(t, []substrate.Credential{{
 		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY",
 		URI: "ate-secret://gavel/beta/" + id.String() + "/anthropic",
@@ -559,7 +558,7 @@ func TestDispatcherQueuesARunUntilItsOrganizationHasRoom(t *testing.T) {
 	assert.Equal(t, "succeeded", status)
 	assert.Empty(t, message)
 	assert.Contains(t, streamed.String(), "started after waiting for room\n")
-	_, _, err = VerifyRunToken(dispatcher.TokenKey, executor.submitted[0].SecretEnv["GAVEL_RUN_TOKEN"], time.Now().Add(44*time.Minute))
+	_, err = VerifyRunToken(VerifyRunTokenOptions{Key: dispatcher.TokenKey, Token: executor.submitted[0].SecretEnv["GAVEL_RUN_TOKEN"], Now: time.Now().Add(44 * time.Minute)})
 	require.NoError(t, err, "the run's token is signed when it leaves the line, so waiting uses none of its lifetime")
 }
 

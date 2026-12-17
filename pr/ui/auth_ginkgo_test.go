@@ -111,7 +111,7 @@ var _ = Describe("hosted auth middleware", func() {
 	},
 		Entry("through the dashboard hub", "/api/events"),
 		Entry("on a direct cache stream", "/api/cache-data/todos/changes"),
-		Entry("on a direct Captain stream", "/api/captain/sessions/test?follow=1"),
+		Entry("on a direct Captain stream", "/api/v1/sessions/test?follow=1"),
 	)
 
 	It("serves page loads, assets and the auth config without a token", func() {

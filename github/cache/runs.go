@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/gavel/internal/database"
 	"github.com/google/uuid"
 	"gorm.io/gorm"

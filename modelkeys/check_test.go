@@ -73,10 +73,9 @@ func TestCheckRefusesAKeyTheStoreWouldRefuseWithoutAskingAnthropic(t *testing.T)
 	assert.Empty(t, *seen)
 }
 
-func TestCheckCantCheckAnOAuthTokenYet(t *testing.T) {
+func TestCheckRejectsSubscriptionTokens(t *testing.T) {
 	checker, seen := provider(t, http.StatusOK)
 	_, err := checker.Check(t.Context(), "claude-code-oauth-token", oauthToken)
-	require.ErrorIs(t, err, modelkeys.ErrCheckUnsupported)
-	assert.Equal(t, "gavel can't check this kind of key: it doesn't know how to ask Anthropic about a Claude Code OAuth token; save it and start a run to try it", err.Error())
+	require.ErrorIs(t, err, modelkeys.ErrInvalidKey)
 	assert.Empty(t, *seen)
 }

@@ -26,12 +26,23 @@ const (
 	// githubAuthGH serves every org the --github-repos the server's gh CLI login reaches.
 	githubAuthApp = "app"
 	githubAuthGH  = "gh"
+
+	// billingClerk bills hosted organizations through Clerk Billing.
+	billingClerk = "clerk"
+	// billingWebhookPath is where Clerk delivers Clerk Billing's events.
+	billingWebhookPath = "/api/billing/clerk/webhook"
 )
 
 // DashboardOptions configures `gavel serve`. Secrets are read from the environment
 // only (withEnv), so they never appear in flags, shell history or process lists.
 type DashboardOptions struct {
-	prepareHostedAssets func(*ui.Server) error
+	WorkspaceSSH         bool   `flag:"workspace-ssh" help:"Enable private SSH workspaces on Substrate using the proxy CSI controller"`
+	ProxyURL             string `flag:"workspace-proxy-url" help:"Gavel Proxy control service HTTPS origin"`
+	proxyRedis           string
+	ProxyGrantPrivateKey string `flag:"proxy-grant-private-key" help:"Ed25519 PKCS#8 key for workspace grants"`
+	ProxyGrantAudience   string `flag:"proxy-grant-audience" help:"Audience of workspace grants"`
+	proxyServiceToken    string
+	prepareHostedAssets  func(*ui.Server) error
 	PRListOptions
 	Auth                        string   `flag:"auth" help:"Authentication: none (local, single user) or clerk (hosted, one dashboard per Clerk organization)" default:"none"`
 	PublicURL                   string   `flag:"public-url" help:"Origin users reach the dashboard at, e.g. https://gavel.example.com (required with --auth clerk)"`
@@ -77,6 +88,8 @@ type DashboardOptions struct {
 	MissionControlInfra         string   `flag:"mission-control-infra" help:"Mission Control resource search selecting gavel's infrastructure for the platform dashboard, e.g. namespace=gavel"`
 	MissionControlSubstrateView string   `flag:"mission-control-substrate-view" help:"Mission Control View, as namespace/name, whose panels graph substrate's metrics on the platform dashboard"`
 	MissionControlOrgView       string   `flag:"mission-control-org-view" help:"Mission Control View, as namespace/name, whose panels measure one organization's CPU and memory from its variable org, the organization's ID, for platform admins and the organization's admins"`
+	Billing                     string   `flag:"billing" help:"Bill hosted organizations: clerk (they subscribe to plans in Clerk Billing, whose compute minutes, storage and sticky sandboxes gavel holds them to; --sandbox substrate) or empty for none"`
+	BillingPlans                string   `flag:"billing-plans" help:"Plan catalog file: each Clerk Billing plan's compute minutes, storage and sticky sandboxes (--billing clerk)"`
 	PropertiesFile              string   `flag:"properties-file" help:"Properties file with retention.* windows such as retention.job_logs=60d (default /etc/gavel/gavel.properties when it exists)"`
 
 	clerkSecretKey string
@@ -85,6 +98,9 @@ type DashboardOptions struct {
 	credentialProviderToken string
 	// missionControlToken is the Mission Control access token the platform dashboard reads with.
 	missionControlToken string
+	// clerkWebhookSecret is the signing secret of the Clerk webhook endpoint Clerk Billing's
+	// events arrive at (--billing clerk).
+	clerkWebhookSecret string
 }
 
 // withEnv fills settings left empty by flags from getenv, and reads the secrets.
@@ -103,10 +119,13 @@ func (o DashboardOptions) withEnv(getenv func(string) string) DashboardOptions {
 			*setting.value = getenv(setting.env)
 		}
 	}
+	o.proxyServiceToken = getenv("GAVEL_PROXY_SERVICE_TOKEN")
+	o.proxyRedis = getenv("GAVEL_PROXY_REDIS_URL")
 	o.clerkSecretKey = getenv("CLERK_SECRET_KEY")
 	o.secretKey = getenv("GAVEL_SECRET_KEY")
 	o.credentialProviderToken = getenv("GAVEL_CREDENTIAL_PROVIDER_TOKEN")
 	o.missionControlToken = getenv("GAVEL_MISSION_CONTROL_TOKEN")
+	o.clerkWebhookSecret = getenv("CLERK_WEBHOOK_SIGNING_SECRET")
 	return o
 }
 
@@ -144,6 +163,14 @@ func (o DashboardOptions) gitHubAppID() (int64, error) {
 func (o DashboardOptions) Validate() error {
 	var problems []error
 	add := func(format string, args ...any) { problems = append(problems, fmt.Errorf(format, args...)) }
+	if o.WorkspaceSSH {
+		if o.Auth != authClerk || !strings.HasPrefix(o.ProxyURL, "https://") || o.proxyRedis == "" {
+			add("--workspace-ssh requires Clerk, --workspace-proxy-url with HTTPS and GAVEL_PROXY_REDIS_URL")
+		}
+		if o.ProxyGrantPrivateKey == "" || o.ProxyGrantAudience == "" || len(o.proxyServiceToken) < 32 || strings.ContainsAny(o.proxyServiceToken, " \n\t\r") {
+			add("--workspace-ssh requires proxy grant key, audience and a GAVEL_PROXY_SERVICE_TOKEN of at least 32 characters without whitespace")
+		}
+	}
 	if o.SSHAddr != "" {
 		if _, port, err := net.SplitHostPort(o.SSHAddr); err != nil || port == "" {
 			add("--ssh-addr must be host:port like :2222, got %q", o.SSHAddr)
@@ -166,6 +193,7 @@ func (o DashboardOptions) Validate() error {
 	default:
 		add("--github-auth must be %q or %q, got %q", githubAuthApp, githubAuthGH, o.GitHubAuth)
 	}
+	o.validateBilling(add)
 	switch o.Auth {
 	case authNone:
 		if o.Sandbox != "" {
@@ -308,6 +336,37 @@ var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // envName is what an environment variable may be named.
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// validateBilling checks --billing: Clerk Billing needs hosted organizations on substrate, whose
+// runs' minutes it counts, and the plan catalog.
+func (o DashboardOptions) validateBilling(add func(format string, args ...any)) {
+	switch o.Billing {
+	case "":
+		if o.BillingPlans != "" {
+			add("--billing-plans is the plan catalog of --billing %s", billingClerk)
+		}
+	case billingClerk:
+		if o.Auth != authClerk {
+			add("--billing clerk bills hosted organizations and needs --auth clerk")
+			return
+		}
+		if o.Sandbox != "substrate" {
+			add("--billing clerk counts the minutes of substrate runs and needs --sandbox substrate")
+		}
+		if o.BillingPlans == "" {
+			add("--billing clerk requires --billing-plans, the catalog of each Clerk Billing plan's minutes, storage and sticky sandboxes")
+		}
+		switch {
+		case o.clerkWebhookSecret == "":
+			add("--billing clerk requires the CLERK_WEBHOOK_SIGNING_SECRET environment variable, the signing secret of the Clerk webhook endpoint %s%s",
+				strings.TrimRight(o.PublicURL, "/"), billingWebhookPath)
+		case !strings.HasPrefix(o.clerkWebhookSecret, "whsec_"):
+			add("CLERK_WEBHOOK_SIGNING_SECRET must start with whsec_, as the Clerk dashboard shows the webhook endpoint's signing secret")
+		}
+	default:
+		add("--billing must be %q or empty, got %q", billingClerk, o.Billing)
+	}
+}
 
 // validateMissionControl checks the Mission Control the platform dashboard reads: a URL
 // needs its token and the search selecting gavel's infrastructure.

@@ -44,7 +44,7 @@ func remoteIntro() api.Text {
 		Append(" pick which frameworks and linters a runner takes, the rest stay local, and results merge into one run; a fixture step picks one with ").
 		Append("runsOn: <runner>", remoteHelpValue).Append(".").NewLine()
 	doc = remoteHelpSection(doc, "Runner kinds (--runtime):", [][2]string{
-		{"ssh", "a host running gavel ssh serve, installed by add; runs gavel subcommands only"},
+		{"ssh", "standalone Gavel SSH runner or hosted workspace via ssh://ws@host"},
 		{"docker", "a docker or podman (--runtime podman) container gavel starts, syncs and execs into"},
 		{"kubernetes", "a bare pod in a kubeconfig context or a kubernetes connection"},
 		{"https", "a gavel endpoint reached by git push; takes test and lint offload, not fixture steps"},
@@ -55,7 +55,7 @@ func remoteIntro() api.Text {
 		{"update", "ssh: rebuild or download gavel, restarting only on change; docker: recreate and provision; kubernetes: recreate from the image"},
 		{"status", "ssh handshake, container or pod state, https config, in one table"},
 		{"start/stop", "docker/kubernetes: start or stop the container or pod"},
-		{"sync/exec", "sync into the origin+branch workspace or run a command there (ssh: gavel subcommands); shell for docker/kubernetes"},
+		{"sync/exec", "sync into the origin+branch workspace or run a command there (standalone SSH runs Gavel subcommands). Shell supports hosted SSH, Docker and Kubernetes"},
 		{"workspaces", "list a runner's workspaces; workspaces rm removes one"},
 		{"rm", "forget a runner, optionally uninstalling an ssh runner's service"},
 	})

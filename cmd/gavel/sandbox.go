@@ -16,6 +16,7 @@ import (
 	"github.com/flanksource/captain/pkg/substrate"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/commons/properties"
+	"github.com/flanksource/gavel/billing"
 	"github.com/flanksource/gavel/budget"
 	ghcache "github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/modelkeys"
@@ -98,6 +99,14 @@ func newSandboxDispatcher(ctx context.Context, opts DashboardOptions, db *gorm.D
 			Recheck: properties.Duration(30*time.Second, "sandbox.budget.interval"),
 		}
 		dispatcher.Sources = sources
+		if opts.Billing == billingClerk {
+			plans, err := billing.Load(opts.BillingPlans)
+			if err != nil {
+				return nil, fmt.Errorf("--billing-plans: %w", err)
+			}
+			dispatcher.Plans = &plans
+			dispatcher.Admission.Budgets.Plans = billing.Plans{Catalog: plans, DB: db, Clerk: clerkBackend(opts)}
+		}
 		dispatcher.Sticky = &sandbox.StickySandboxes{
 			DB: db, Client: templates.Client, Templates: templates, Admission: dispatcher.Admission, Egress: opts.SubstrateEgress,
 			// Measuring a sandbox's disk runs df in it, so not on every idle turn of every sandbox.
@@ -107,6 +116,8 @@ func newSandboxDispatcher(ctx context.Context, opts DashboardOptions, db *gorm.D
 			// Substrate kills an actor still running 30 minutes after its worker is told to shut
 			// down; this leaves the rest of that to suspend the sandbox.
 			EvictionGrace: properties.Duration(15*time.Minute, "sandbox.sticky.eviction"),
+			// A suspended sandbox holds no CPU or memory; the next run that wants it resumes it.
+			IdleSuspend: properties.Duration(15*time.Minute, "sandbox.sticky.idleSuspend"),
 		}
 		// Each run's requests carry its organization's keys, which the credential provider in
 		// substrate's cluster fetches from this gavel by the run.
@@ -305,4 +316,35 @@ func sandboxSecrets(names []string, getenv func(string) string) (map[string]stri
 		secrets[name] = value
 	}
 	return secrets, nil
+}
+
+// planReconcileInterval is how often serve reads each organization's plan from Clerk again, to
+// catch what no billing webhook told it.
+var planReconcileInterval = 6 * time.Hour
+
+// reconcilePlansEvery reconciles each organization's plan with Clerk with reconcile, now and every
+// planReconcileInterval until ctx ends.
+func reconcilePlansEvery(ctx context.Context, reconcile func(context.Context) ([]string, error)) {
+	ticker := time.NewTicker(planReconcileInterval)
+	defer ticker.Stop()
+	for {
+		reconcilePlans(ctx, reconcile)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// reconcilePlans reads each organization's plan from Clerk again with reconcile, logging the
+// organizations whose plan it corrected. One that fails is a warning; the next one tries again.
+func reconcilePlans(ctx context.Context, reconcile func(context.Context) ([]string, error)) {
+	corrected, err := reconcile(ctx)
+	if len(corrected) > 0 {
+		logger.Infof("billing: corrected the plan of %d organizations that no webhook had told gavel about: %s", len(corrected), strings.Join(corrected, ", "))
+	}
+	if err != nil && ctx.Err() == nil {
+		logger.Warnf("billing: reconcile the organizations' plans with Clerk: %v", err)
+	}
 }

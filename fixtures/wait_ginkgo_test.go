@@ -152,6 +152,42 @@ var _ = Describe("waiter", func() {
 		Expect(report.Error).To(ContainSubstring("wait failWhen int('x') == 1"))
 	})
 
+	It("keeps a timely successful observation when its parent is cancelled during completion", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		w := newWaiter(WaitPolicy{Until: "status == 'done'", Interval: dur(time.Second), Timeout: dur(time.Minute)})
+		w.observe = func(context.Context) (map[string]any, error) {
+			cancel()
+			return map[string]any{"status": "done"}, nil
+		}
+		report, _ := w.run(ctx)
+		Expect(report.Outcome).To(Equal(WaitSatisfied))
+	})
+
+	It("bounds the observation context and refuses a result returned after the deadline", func() {
+		w := newWaiter(WaitPolicy{Until: "status == 'done'", Interval: dur(time.Second), Timeout: dur(time.Second)})
+		var bounded bool
+		w.observe = func(ctx context.Context) (map[string]any, error) {
+			_, bounded = ctx.Deadline()
+			clock.now = clock.now.Add(2 * time.Second)
+			return map[string]any{"status": "done"}, nil
+		}
+		report, _ := w.run(context.Background())
+		Expect(report.Outcome).To(Equal(WaitTimeout))
+		Expect(bounded).To(BeTrue())
+	})
+
+	It("preserves the last observation and the deciding expression when the deadline interrupts a delay", func() {
+		statuses = []string{"pending"}
+		w := newWaiter(WaitPolicy{Until: "status == 'done'", Interval: dur(time.Second), Timeout: dur(20 * time.Millisecond)})
+		w.clock = sleepUntilCancelled{clock}
+		report, _ := w.run(context.Background())
+		Expect(report.Outcome).To(Equal(WaitTimeout))
+		Expect(report.Expression).To(Equal(w.policy.Until))
+		Expect(report.Outputs).To(HaveKeyWithValue("status", "pending"))
+		Expect(report.Trace).NotTo(BeEmpty())
+	})
+
 	It("times out at the deadline carrying the last observed outputs", func() {
 		statuses = []string{"queued", "running"}
 		report, outputs := newWaiter(WaitPolicy{Until: "status == 'done'", Interval: dur(time.Second),

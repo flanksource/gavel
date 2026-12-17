@@ -904,12 +904,14 @@ func TestResolveFixtureGlobs(t *testing.T) {
 	})
 }
 
-func TestFixtureNodeToTests(t *testing.T) {
-	tests := []struct {
-		name     string
-		node     *fixtures.FixtureNode
-		expected []parsers.Test
-	}{
+type fixtureNodeCase struct {
+	name     string
+	node     *fixtures.FixtureNode
+	expected []parsers.Test
+}
+
+func fixtureLeafCases() []fixtureNodeCase {
+	return []fixtureNodeCase{
 		{
 			name: "leaf node with passed result",
 			node: &fixtures.FixtureNode{
@@ -959,6 +961,29 @@ func TestFixtureNodeToTests(t *testing.T) {
 				Message:   "exit code 1",
 			}},
 		},
+		{
+			name: "ERR status maps to failed",
+			node: &fixtures.FixtureNode{
+				Name: "err test",
+				Type: fixtures.TestNode,
+				Results: &fixtures.FixtureResult{
+					Name:   "err test",
+					Status: task.StatusERR,
+					Error:  "timeout",
+				},
+			},
+			expected: []parsers.Test{{
+				Name:      "err test",
+				Framework: "fixture",
+				Failed:    true,
+				Message:   "timeout",
+			}},
+		},
+	}
+}
+
+func fixtureFindingCases() []fixtureNodeCase {
+	return []fixtureNodeCase{
 		{
 			name: "a step's result children (query findings) become its warned and failed children",
 			node: &fixtures.FixtureNode{
@@ -1013,6 +1038,11 @@ func TestFixtureNodeToTests(t *testing.T) {
 				}},
 			}},
 		},
+	}
+}
+
+func fixtureContainerCases() []fixtureNodeCase {
+	return []fixtureNodeCase{
 		{
 			name: "section node wraps children",
 			node: &fixtures.FixtureNode{
@@ -1061,26 +1091,12 @@ func TestFixtureNodeToTests(t *testing.T) {
 				Passed:    true,
 			}},
 		},
-		{
-			name: "ERR status maps to failed",
-			node: &fixtures.FixtureNode{
-				Name: "err test",
-				Type: fixtures.TestNode,
-				Results: &fixtures.FixtureResult{
-					Name:   "err test",
-					Status: task.StatusERR,
-					Error:  "timeout",
-				},
-			},
-			expected: []parsers.Test{{
-				Name:      "err test",
-				Framework: "fixture",
-				Failed:    true,
-				Message:   "timeout",
-			}},
-		},
 	}
+}
 
+func TestFixtureNodeToTests(t *testing.T) {
+	tests := append(fixtureLeafCases(), fixtureFindingCases()...)
+	tests = append(tests, fixtureContainerCases()...)
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			got := fixtureNodeToTests(tc.node)

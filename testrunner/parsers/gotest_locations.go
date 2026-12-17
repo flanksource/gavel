@@ -67,11 +67,13 @@ func ContainsRunSpecs(fn *ast.FuncDecl) bool {
 		if !ok {
 			return true
 		}
-		if ident, ok := call.Fun.(*ast.Ident); ok && ident.Name == "RunSpecs" {
-			found = true
-			return false
+		switch callee := call.Fun.(type) {
+		case *ast.Ident:
+			found = found || callee.Name == "RunSpecs"
+		case *ast.SelectorExpr:
+			found = found || callee.Sel.Name == "RunSpecs"
 		}
-		return true
+		return !found
 	})
 	return found
 }

@@ -14,7 +14,7 @@ import (
 
 	"github.com/flanksource/clicky/task"
 
-	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/gavel/fixtures"
 	_ "github.com/flanksource/gavel/fixtures/kinds/services"
 	_ "github.com/flanksource/gavel/fixtures/types"

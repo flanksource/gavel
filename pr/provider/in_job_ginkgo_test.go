@@ -96,6 +96,21 @@ var _ = Describe("a PR inside a sandbox job", func() {
 		GinkgoT().Setenv("GAVEL_RUN_ID", "run-1")
 	})
 
+	It("cannot publish a checkout that advanced after validating the local revision", func() {
+		_, err := targetGit(ctx, work, "commit", "--allow-empty", "-m", "checked")
+		Expect(err).NotTo(HaveOccurred())
+		pinned, err := Revision(ctx, work, "HEAD")
+		Expect(err).NotTo(HaveOccurred())
+		_, err = targetGit(ctx, work, "commit", "--allow-empty", "-m", "unrelated")
+		Expect(err).NotTo(HaveOccurred())
+		target := RunTarget{HeadSHA: fake.head}
+		err = target.pushHeadInJob(ctx, inJob(), work, pinned)
+		Expect(err).To(HaveOccurred())
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		Expect(fake.pushes).To(BeEmpty())
+	})
+
 	It("reads the PR's status and resolves its threads through serve", func() {
 		client, number, err := ResolveURL(Options{Context: ctx}, "https://github.com/acme/app/pull/7")
 		Expect(err).NotTo(HaveOccurred())

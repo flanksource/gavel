@@ -169,9 +169,21 @@ func (s *Server) resolveTodoGetReference(
 // reopens the provider for the authoritative CWD so later mutations and run
 // lifecycle writes cannot accidentally target the server's default workspace.
 func (s *Server) resolveTodoReference(ctx context.Context, requested todoSource, ref string) (todos.Provider, todoSource, *types.TODO, error) {
+	return s.resolveTodoReferenceWith(ctx, s.todoReadProviderContext, requested, ref)
+}
+
+// resolveTodoReferenceWith is resolveTodoReference opening the owning workspace
+// with open: a write passes todoProviderContext, which in hosted mode returns the
+// organization's repository its runs execute in.
+func (s *Server) resolveTodoReferenceWith(
+	ctx context.Context,
+	open func(context.Context, todoSource) (todos.Provider, todoSource, error),
+	requested todoSource,
+	ref string,
+) (todos.Provider, todoSource, *types.TODO, error) {
 	globalLookup := strings.TrimSpace(requested.Dir) == ""
 	if !globalLookup {
-		provider, source, err := s.todoReadProviderContext(ctx, requested)
+		provider, source, err := open(ctx, requested)
 		if err != nil {
 			return nil, todoSource{}, nil, err
 		}
@@ -194,7 +206,7 @@ func (s *Server) resolveTodoReference(ctx context.Context, requested todoSource,
 	if ownerDir == "" {
 		return nil, todoSource{}, nil, fmt.Errorf("resolved TODO %q has no owning workspace path", ref)
 	}
-	provider, source, err := s.todoReadProviderContext(ctx, todoSource{Dir: ownerDir})
+	provider, source, err := open(ctx, todoSource{Dir: ownerDir})
 	if err != nil {
 		return nil, todoSource{}, nil, err
 	}

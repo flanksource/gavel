@@ -120,7 +120,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/chat/runtimes", catalog)
 	// Captain in-process: a sent thread's session is read and followed over SSE
 	// (GET /{id}?follow=1) here, with no captain serve.
-	mux.Handle("/api/captain/sessions/", captainSessions())
+	mux.Handle("/api/v1/sessions/", captainSessions())
 	if s.Comments != nil {
 		mux.Handle("/api/v1/comments", s.Comments)
 		mux.Handle("/api/v1/comments/", s.Comments)

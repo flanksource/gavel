@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -48,7 +49,7 @@ var artifactLinkPattern = regexp.MustCompile(
 	`\[View full results\]\((https://[^)]+/actions/runs/\d+/artifacts/\d+)\)`,
 )
 
-var stickyIDPattern = regexp.MustCompile(`<!-- sticky-comment:(gavel[^\s>]*|[^\s>]+-gavel(?:-[^\s>]*)?) -->`)
+var stickyIDPattern = regexp.MustCompile(`^<!-- sticky-comment:(gavel[^\s>]*|[^\s>]+-gavel(?:-[^\s>]*)?) -->`)
 
 var legacyCrashEnvelopePattern = regexp.MustCompile(
 	`^\{"error":"gavel exited ([0-9]+) before writing results","exit_code":([0-9]+),"log_tail":"`,
@@ -74,6 +75,12 @@ type GavelArtifact struct {
 // wins. Order is determined by first appearance in the comment list so
 // the UI renders shards in a stable, source-controlled order.
 func FindGavelArtifacts(comments []model.PRComment) []GavelArtifact {
+	publishers := map[string]bool{"github-actions": true, "github-actions[bot]": true}
+	for author := range strings.SplitSeq(os.Getenv("GAVEL_TRUSTED_ARTIFACT_PUBLISHERS"), ",") {
+		if login := strings.TrimSpace(author); login != "" {
+			publishers[strings.ToLower(login)] = true
+		}
+	}
 	type slot struct {
 		idx int
 		art GavelArtifact
@@ -81,6 +88,9 @@ func FindGavelArtifacts(comments []model.PRComment) []GavelArtifact {
 	byID := make(map[string]*slot)
 	order := make([]string, 0)
 	for _, c := range comments {
+		if !c.IsIssueComment || c.IsReviewThread || !publishers[strings.ToLower(c.Author)] {
+			continue
+		}
 		body := c.Body
 		sm := stickyIDPattern.FindStringSubmatch(body)
 		if len(sm) < 2 {
@@ -176,6 +186,35 @@ func listRunGavelArtifacts(ctx context.Context, token, repo string, runID int64)
 		})
 	}
 	return out, nil
+}
+
+// VerifyRun checks the artifact's provider identity independently of the link in a comment.
+func (a GavelArtifact) VerifyRun(opts Options, head string) error {
+	reader, err := newWorkflowReader(opts)
+	if err != nil {
+		return err
+	}
+	id := strconv.FormatInt(a.ArtifactID, 10)
+	body, err := resource.Read(opts.context(), reader.request("workflow-artifact", id), func(ctx context.Context) (json.RawMessage, error) {
+		return restGet(ctx, reader.token, fmt.Sprintf("/repos/%s/actions/artifacts/%s", reader.repo, id), "")
+	})
+	if err != nil {
+		return err
+	}
+	var artifact struct {
+		ID  int64 `json:"id"`
+		Run struct {
+			ID   int64  `json:"id"`
+			Head string `json:"head_sha"`
+		} `json:"workflow_run"`
+	}
+	if err := json.Unmarshal(body, &artifact); err != nil {
+		return fmt.Errorf("decode artifact %d metadata: %w", a.ArtifactID, err)
+	}
+	if artifact.ID != a.ArtifactID || artifact.Run.ID != a.RunID || head == "" || artifact.Run.Head != head {
+		return fmt.Errorf("artifact %d belongs to run %d at %s, expected run %d at %s for artifact %d", artifact.ID, artifact.Run.ID, artifact.Run.Head, a.RunID, head, a.ArtifactID)
+	}
+	return nil
 }
 
 func extractJSONFromZip(r *zip.Reader) ([]byte, error) {

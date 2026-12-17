@@ -30,6 +30,7 @@ import { HostedProjectPane, HostedProjectsSidebar } from './components/HostedPro
 import { ProcessManager } from './components/ProcessManager';
 import { RunsView } from './components/RunsView';
 import { OrganizationSettings } from './components/OrganizationSettings';
+import { PastDueBanner, usePastDuePlan } from './components/billing/PastDueBanner';
 import { ThemeToggle } from './components/ThemeToggle';
 import { UserMenu } from './components/UserMenu';
 import { githubScopeVisible, hostControlsVisible, tabFor, visibleTabs } from './hostedUI';
@@ -152,6 +153,9 @@ export function App() {
   const [commentFilters, setCommentFilters] = useState(initialRoute.commentFilters);
   const authMode = currentAuthMode();
   const hostControls = hostControlsVisible(authMode);
+  // A hosted organization whose payment is past due can't start anything, which every page says.
+  const pastDuePlan = usePastDuePlan(!hostControls);
+  const withPastDue = (toolbar: ReactNode) => (pastDuePlan ? <><PastDueBanner plan={pastDuePlan} />{toolbar}</> : toolbar);
   const [activeTab, setActiveTab] = useState<Tab>(() => tabFor(authMode, initialRoute.tab));
   const [menubarTab, setMenubarTab] = useState<MobileTab>('prs');
   const [menubarSessionId, setMenubarSessionId] = useState('');
@@ -878,14 +882,14 @@ export function App() {
                   onToggleMore={() => setMobileMoreOpen(open => !open)}
                 />
               ),
-              toolbar: mobileToolbar,
+              toolbar: withPastDue(mobileToolbar),
               toolbarClassName: '[@media(pointer:coarse)]:[&_button]:min-h-11 [@media(pointer:coarse)]:[&_button]:min-w-11',
             }
           : {
               nav: <TabBar active={activeTab} onChange={changeTab} />,
               search: <SearchTrigger onOpen={() => setPaletteOpen(true)} />,
               headerClassName: 'gap-2 py-2 [&_[data-slot=app-shell-search]]:min-w-32',
-              toolbar: activeTab === 'todos' && review.count > 0 ? <TodoReviewButton review={review} /> : prFilterBar,
+              toolbar: withPastDue(activeTab === 'todos' && review.count > 0 ? <TodoReviewButton review={review} /> : prFilterBar),
             })}
         actions={shellActions(false)}
         bodySidebar={

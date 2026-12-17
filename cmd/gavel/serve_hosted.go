@@ -19,12 +19,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons-db/git"
 	commonssecret "github.com/flanksource/commons-db/secret"
 	commonshttp "github.com/flanksource/commons/http"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/commons/properties"
 	"github.com/flanksource/gavel/api"
+	"github.com/flanksource/gavel/billing"
 	"github.com/flanksource/gavel/budget"
 	gavelctx "github.com/flanksource/gavel/context"
 	"github.com/flanksource/gavel/forge"
@@ -42,6 +44,7 @@ import (
 	"github.com/flanksource/gavel/pr/ui"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/serve"
+	"github.com/flanksource/gavel/serve/workspaceauth"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/verify"
 	"github.com/google/uuid"
@@ -51,6 +54,11 @@ import (
 // clerkBackendHTTPClient reaches Clerk's Backend API; nil is the default client. It is a
 // package variable so tests can route it to a fake Clerk.
 var clerkBackendHTTPClient *http.Client
+
+// clerkBackend reaches Clerk's Backend API with the instance's secret key.
+func clerkBackend(opts DashboardOptions) api.ClerkOrganizations {
+	return api.ClerkOrganizations{SecretKey: opts.clerkSecretKey, HTTPClient: clerkBackendHTTPClient}
+}
 
 const (
 	// orgIdleTTL is how long an organization's dashboard stays built without requests.
@@ -111,7 +119,7 @@ func runHostedDashboard(opts DashboardOptions) error {
 	logger.Infof("Hosted dashboard at %s (listening on %s)", opts.PublicURL, listener.Addr())
 
 	if opts.SSHAddr != "" {
-		push, err := hostedPushServer(opts, db, stack.members, stack.dispatcher)
+		push, err := hostedPushServer(opts, db, stack)
 		if err != nil {
 			return err
 		}
@@ -151,34 +159,15 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	if err != nil {
 		return hostedStack{}, fmt.Errorf("invalid interval %q: %w", opts.Interval, err)
 	}
-	issuer := strings.TrimRight(opts.ClerkIssuer, "/")
-	authConfig := ui.AuthConfigResponse{Mode: authClerk, PublishableKey: opts.ClerkPublishableKey, Issuer: issuer, ClientID: opts.ClerkClientID}
-	backend := api.ClerkOrganizations{SecretKey: opts.clerkSecretKey, HTTPClient: clerkBackendHTTPClient}
-	jwks := api.NewJWKSCache(issuer+"/.well-known/jwks.json", authHTTPClient, 10*time.Minute)
-	auth := &ui.Authenticator{
-		Session:   api.SessionVerifier{Issuer: issuer, AuthorizedParties: []string{strings.TrimRight(opts.PublicURL, "/")}, JWKS: jwks},
-		Access:    api.NewAccessTokenVerifier(issuer, opts.ClerkClientID, jwks, backend, properties.Duration(10*time.Minute, "auth.token.cache.ttl")),
-		Members:   api.NewMembers(db, backend, issuer, membershipMaxAge),
-		PublicURL: opts.PublicURL,
+	authConfig, backend, auth := hostedAuth(opts, db)
+	billingWebhook, err := hostedBilling(ctx, opts, db, backend, authConfig.Issuer)
+	if err != nil {
+		return hostedStack{}, err
 	}
 
-	var app *github.App
-	var account hostedGitHub
-	switch {
-	case opts.GitHubAuth == githubAuthGH:
-		if _, err := sharedaccount.GHToken(); err != nil {
-			return hostedStack{}, fmt.Errorf("--github-auth gh: %w", err)
-		}
-		account = sharedaccount.New(db, opts.GitHubRepos, sharedaccount.GHToken)
-	case opts.GitHubAppID != "":
-		id, err := opts.gitHubAppID()
-		if err != nil {
-			return hostedStack{}, fmt.Errorf("--github-app-id %q: %w", opts.GitHubAppID, err)
-		}
-		if app, err = github.LoadApp(id, opts.GitHubAppSlug, opts.GitHubAppPrivateKey); err != nil {
-			return hostedStack{}, err
-		}
-		account = installations.Store{DB: db, App: app}
+	app, account, err := hostedGitHubAccount(opts, db)
+	if err != nil {
+		return hostedStack{}, err
 	}
 	sources, err := hostedSources(opts.DataDir, db, account)
 	if err != nil {
@@ -219,126 +208,226 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	if err != nil {
 		return hostedStack{}, err
 	}
-	if dispatcher != nil {
-		// A run left waiting for room when serve stopped lost its caller with it.
-		if failed, err := dispatcher.FailQueuedRuns(ctx); err != nil {
-			logger.Warnf("%v", err)
-		} else if failed > 0 {
-			logger.Infof("failed %d sandbox runs left waiting for room when serve stopped", failed)
-		}
-		sweeper, _ := dispatcher.Executor.(sandbox.Sweeper)
-		var templates templateSweeper
-		if dispatcher.Templates != nil {
-			templates = dispatcher.Templates
-		}
-		go sweepSandboxEvery(ctx, dispatcher, sweeper, templates)
-		if dispatcher.Sticky != nil {
-			go dispatcher.Sticky.Watch(ctx, stickyInterval)
-		}
-		if dispatcher.Admission != nil {
-			// Running runs stop once a cumulative budget of their organization is used up.
-			go dispatcher.WatchBudgets(ctx, dispatcher.Admission.Recheck)
-		}
-	}
 
 	var missionControl *missioncontrol.Source
 	if opts.MissionControlURL != "" {
 		missionControl = missioncontrol.New(opts.MissionControlURL, opts.missionControlToken, opts.MissionControlInfra)
 	}
-	measured := ui.MeasuredUsage{MissionControl: missionControl, View: opts.MissionControlOrgView}
 
-	// stop waits for the organizations' PR polls and repository syncs, which it never cancels
-	// partway through.
-	var orgWork sync.WaitGroup
 	listings, closeListings, err := openDashboardListings(ctx, opts.cacheURL())
 	if err != nil {
 		return hostedStack{}, err
 	}
-	orgs := ui.NewOrgServers(func(ctx context.Context, scope tenant.Scope) (*ui.Server, error) {
-		cfg, err := ui.LoadOrgSearchConfig(ctx, db, scope.OrgID)
+	host := &hostedDashboards{
+		opts: opts, db: db, cache: cache, interval: interval, account: account, sources: sources,
+		blobs: blobs, runs: runs, dispatcher: dispatcher, substrateBackend: substrateBackend,
+		measured:   ui.MeasuredUsage{MissionControl: missionControl, View: opts.MissionControlOrgView},
+		authConfig: authConfig, listings: listings, billingWebhook: billingWebhook,
+	}
+	orgs := ui.NewOrgServers(host.newServer, orgIdleTTL)
+	shellCtx, stopShell := context.WithCancel(ctx)
+	shell := ui.NewServer(gavelctx.New(shellCtx), interval, github.Options{TokenSource: githubNotConnected}, ui.SearchConfig{})
+	stop := func() {
+		orgs.Close()
+		stopShell()
+		host.orgWork.Wait()
+		closeListings()
+	}
+	if opts.prepareHostedAssets != nil {
+		if err := opts.prepareHostedAssets(shell); err != nil {
+			stop()
+			return hostedStack{}, err
+		}
+	}
+	shell.SetHostedMode(true)
+	shell.SetAuthConfig(authConfig)
+	if dispatcher != nil {
+		startSandboxWorkers(ctx, dispatcher)
+	}
+	handler, err := host.handler(ctx, auth, backend, app, secret, orgs, shell)
+	if err != nil {
+		stop()
+		return hostedStack{}, err
+	}
+	if dispatcher != nil && dispatcher.Sticky != nil {
+		go dispatcher.Sticky.Watch(ctx, stickyInterval)
+	}
+	return hostedStack{handler: handler, members: auth.Members, stop: stop, dispatcher: dispatcher}, nil
+}
+
+func hostedAuth(opts DashboardOptions, db *gorm.DB) (ui.AuthConfigResponse, api.ClerkOrganizations, *ui.Authenticator) {
+	issuer := strings.TrimRight(opts.ClerkIssuer, "/")
+	authConfig := ui.AuthConfigResponse{Mode: authClerk, PublishableKey: opts.ClerkPublishableKey, Issuer: issuer, ClientID: opts.ClerkClientID}
+	backend := clerkBackend(opts)
+	jwks := api.NewJWKSCache(issuer+"/.well-known/jwks.json", authHTTPClient, 10*time.Minute)
+	auth := &ui.Authenticator{
+		Session:   api.SessionVerifier{Issuer: issuer, AuthorizedParties: []string{strings.TrimRight(opts.PublicURL, "/")}, JWKS: jwks},
+		Access:    api.NewAccessTokenVerifier(issuer, opts.ClerkClientID, jwks, backend, properties.Duration(10*time.Minute, "auth.token.cache.ttl")),
+		Members:   api.NewMembers(db, backend, issuer, membershipMaxAge),
+		PublicURL: opts.PublicURL,
+	}
+	return authConfig, backend, auth
+}
+
+// hostedBilling serves Clerk Billing's webhook and keeps plans reconciled, or is nil without it.
+func hostedBilling(ctx context.Context, opts DashboardOptions, db *gorm.DB, backend api.ClerkOrganizations, issuer string) (*ui.BillingWebhook, error) {
+	if opts.Billing != billingClerk {
+		return nil, nil
+	}
+	verifier, err := api.NewClerkWebhook(opts.clerkWebhookSecret)
+	if err != nil {
+		return nil, fmt.Errorf("CLERK_WEBHOOK_SIGNING_SECRET: %w", err)
+	}
+	store := billing.Store{DB: db}
+	go reconcilePlansEvery(ctx, func(ctx context.Context) ([]string, error) { return store.Reconcile(ctx, backend, issuer) })
+	return &ui.BillingWebhook{Webhook: verifier, Clerk: backend, Store: store, Issuer: issuer}, nil
+}
+
+func hostedGitHubAccount(opts DashboardOptions, db *gorm.DB) (*github.App, hostedGitHub, error) {
+	var app *github.App
+	var account hostedGitHub
+	switch {
+	case opts.GitHubAuth == githubAuthGH:
+		if _, err := sharedaccount.GHToken(); err != nil {
+			return nil, nil, fmt.Errorf("--github-auth gh: %w", err)
+		}
+		account = sharedaccount.New(db, opts.GitHubRepos, sharedaccount.GHToken)
+	case opts.GitHubAppID != "":
+		id, err := opts.gitHubAppID()
+		if err != nil {
+			return nil, nil, fmt.Errorf("--github-app-id %q: %w", opts.GitHubAppID, err)
+		}
+		if app, err = github.LoadApp(id, opts.GitHubAppSlug, opts.GitHubAppPrivateKey); err != nil {
+			return nil, nil, err
+		}
+		account = installations.Store{DB: db, App: app}
+	}
+	return app, account, nil
+}
+
+func startSandboxWorkers(ctx context.Context, dispatcher *sandbox.Dispatcher) {
+	// A run left waiting for room when serve stopped lost its caller with it.
+	if failed, err := dispatcher.FailQueuedRuns(ctx); err != nil {
+		logger.Warnf("%v", err)
+	} else if failed > 0 {
+		logger.Infof("failed %d sandbox runs left waiting for room when serve stopped", failed)
+	}
+	sweeper, _ := dispatcher.Executor.(sandbox.Sweeper)
+	var templates templateSweeper
+	if dispatcher.Templates != nil {
+		templates = dispatcher.Templates
+	}
+	go sweepSandboxEvery(ctx, dispatcher, sweeper, templates)
+	if dispatcher.Admission != nil {
+		// Running runs stop once a cumulative budget of their organization is used up.
+		go dispatcher.WatchBudgets(ctx, dispatcher.Admission.Recheck)
+	}
+}
+
+type hostedDashboards struct {
+	opts             DashboardOptions
+	db               *gorm.DB
+	cache            *ghcache.Store
+	interval         time.Duration
+	account          hostedGitHub
+	sources          *sandbox.Sources
+	blobs            blob.Store
+	runs             *ui.RunsAPI
+	dispatcher       *sandbox.Dispatcher
+	substrateBackend map[string]any
+	measured         ui.MeasuredUsage
+	authConfig       ui.AuthConfigResponse
+	listings         *ui.Listings
+	billingWebhook   *ui.BillingWebhook
+	orgWork          sync.WaitGroup
+}
+
+func (h *hostedDashboards) newServer(ctx context.Context, scope tenant.Scope) (*ui.Server, error) {
+	cfg, err := ui.LoadOrgSearchConfig(ctx, h.db, scope.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	ghOpts := github.Options{TokenSource: githubNotConnected, Cache: h.cache.ForOrg(scope.OrgID),
+		RepoTokenSource: hostedRepoToken(h.db, h.account, scope)}
+	if h.account != nil {
+		ghOpts.TokenSource = h.account.TokenSource(scope.OrgID)
+	}
+	srv := ui.NewServer(gavelctx.New(ctx), h.interval, ghOpts, cfg)
+	if h.opts.prepareHostedAssets != nil {
+		if err := h.opts.prepareHostedAssets(srv); err != nil {
+			return nil, err
+		}
+	}
+	srv.SetOrg(scope.OrgID, h.db)
+	srv.SetBlobStore(h.blobs)
+	srv.SetHostedMode(true)
+	srv.SetHostedWorkspaces(ui.HostedWorkspaces{DB: h.db, Sources: h.sources})
+	// Each org keeps its own git cache: a cache serves a commit it already holds without fetching
+	// it again, so a cache two orgs shared would let one read the other's repository.
+	srv.SetGitCache(&git.Cache{Root: filepath.Join(h.sources.DataDir, "git-cache", scope.OrgID.String())})
+	srv.SetFixtureSchemaProvider(func() (any, error) { return fixturesSchemaDocument() })
+	srv.SetMeasuredUsage(h.measured)
+	if h.dispatcher != nil {
+		srv.SetAgentRuns(ui.AgentRuns{
+			Dispatcher: h.dispatcher, Substrate: h.substrateBackend, Sources: h.sources,
+			Transcripts: ui.RunTranscripts{DB: h.db, DataDir: h.sources.DataDir}, RunAPI: h.runs.Handler(),
+		})
+	}
+	srv.SetAuthConfig(h.authConfig)
+	srv.SetListings(ctx, h.listings)
+	if err := srv.StartWorkspaceData(ctx, h.db); err != nil {
+		return nil, err
+	}
+	srv.SetPRRemote(func(ctx context.Context, pr github.PRListItem) (*git.Repository, error) {
+		return forge.PullRequestRemote(ctx, h.db, scope, pr.URL, git.ClientOptions{Defensive: true})
+	})
+	syncer := ui.NewDetailSyncer(srv, srv.DetailCache(), ghOpts)
+	syncer.SetSources(func(ctx context.Context) ([]ui.PRDetailSource, error) {
+		groups, err := orgGitHubGroups(ctx, h.account, h.db, scope.OrgID)
 		if err != nil {
 			return nil, err
 		}
-		ghOpts := github.Options{TokenSource: githubNotConnected, Cache: cache.ForOrg(scope.OrgID),
-			RepoTokenSource: hostedRepoToken(db, account, scope)}
-		if account != nil {
-			ghOpts.TokenSource = account.TokenSource(scope.OrgID)
+		details := make([]ui.PRDetailSource, 0, len(groups))
+		for _, group := range groups {
+			options := group.Options()
+			options.Cache = h.cache.ForOrg(scope.OrgID)
+			details = append(details, ui.PRDetailSource{Repos: group.Repos, Options: options})
 		}
-		srv := ui.NewServer(gavelctx.New(ctx), interval, ghOpts, cfg)
-		if opts.prepareHostedAssets != nil {
-			if err := opts.prepareHostedAssets(srv); err != nil {
-				return nil, err
-			}
+		return details, nil
+	})
+	srv.SetDetailSyncer(syncer)
+	syncer.Start(ctx)
+	poller := ui.NewPoller(srv, orgPRSearch(srv, h.account, h.cache, h.db, scope.OrgID), h.interval)
+	h.orgWork.Go(func() { poller.Run(ctx) })
+	changed := make(chan struct{}, 1)
+	srv.SetConnectionsChanged(func() {
+		select {
+		case changed <- struct{}{}:
+		default:
 		}
-		srv.SetOrg(scope.OrgID, db)
-		srv.SetBlobStore(blobs)
-		srv.SetHostedMode(true)
-		srv.SetHostedWorkspaces(ui.HostedWorkspaces{DB: db, Sources: sources})
-		// Each org keeps its own git cache: a cache serves a commit it already holds without fetching
-		// it again, so a cache two orgs shared would let one read the other's repository.
-		srv.SetGitCache(&git.Cache{Root: filepath.Join(sources.DataDir, "git-cache", scope.OrgID.String())})
-		srv.SetFixtureSchemaProvider(func() (any, error) { return fixturesSchemaDocument() })
-		srv.SetMeasuredUsage(measured)
-		if dispatcher != nil {
-			srv.SetAgentRuns(ui.AgentRuns{
-				Dispatcher: dispatcher, Substrate: substrateBackend, Sources: sources,
-				Transcripts: ui.RunTranscripts{DB: db, DataDir: sources.DataDir}, RunAPI: runs.Handler(),
-			})
-		}
-		srv.SetAuthConfig(authConfig)
-		srv.SetListings(ctx, listings)
-		if err := srv.StartWorkspaceData(ctx, db); err != nil {
-			return nil, err
-		}
-		srv.SetPRRemote(func(ctx context.Context, pr github.PRListItem) (*git.Repository, error) {
-			return forge.PullRequestRemote(ctx, db, scope, pr.URL, git.ClientOptions{Defensive: true})
-		})
-		syncer := ui.NewDetailSyncer(srv, srv.DetailCache(), ghOpts)
-		syncer.SetSources(func(ctx context.Context) ([]ui.PRDetailSource, error) {
-			groups, err := orgGitHubGroups(ctx, account, db, scope.OrgID)
-			if err != nil {
-				return nil, err
-			}
-			sources := make([]ui.PRDetailSource, 0, len(groups))
-			for _, group := range groups {
-				options := group.Options()
-				options.Cache = cache.ForOrg(scope.OrgID)
-				sources = append(sources, ui.PRDetailSource{Repos: group.Repos, Options: options})
-			}
-			return sources, nil
-		})
-		srv.SetDetailSyncer(syncer)
-		syncer.Start(ctx)
-		poller := ui.NewPoller(srv, orgPRSearch(srv, account, cache, db, scope.OrgID), interval)
-		orgWork.Go(func() { poller.Run(ctx) })
-		changed := make(chan struct{}, 1)
-		srv.SetConnectionsChanged(func() {
-			select {
-			case changed <- struct{}{}:
-			default:
-			}
-		})
-		sync := orgRepoSync(db, account, scope.OrgID)
-		orgWork.Go(func() { syncReposEvery(ctx, sync, srv, scope.OrgID, changed, repoSyncInterval) })
-		return srv, nil
-	}, orgIdleTTL)
+	})
+	sync := orgRepoSync(h.db, h.account, scope.OrgID)
+	h.orgWork.Go(func() { syncReposEvery(ctx, sync, srv, scope.OrgID, changed, repoSyncInterval) })
+	return srv, nil
+}
+
+func (h *hostedDashboards) handler(ctx context.Context, auth *ui.Authenticator, backend api.ClerkOrganizations, app *github.App, secret []byte, orgs *ui.OrgServers, shell *ui.Server) (http.Handler, error) {
+	opts, db, dispatcher := h.opts, h.db, h.dispatcher
 	// The platform dashboard reads across organizations, so it is served beside the
 	// per-org servers, not by them.
 	platformAPI := &ui.PlatformAPI{
-		Store: platform.Store{DB: db, Issuer: issuer}, Clerk: backend, App: app,
-		MissionControl: missionControl, SubstrateView: opts.MissionControlSubstrateView, OrgView: opts.MissionControlOrgView,
+		Store: platform.Store{DB: db, Issuer: h.authConfig.Issuer}, Clerk: backend, App: app,
+		MissionControl: h.measured.MissionControl, SubstrateView: opts.MissionControlSubstrateView, OrgView: opts.MissionControlOrgView,
 	}
 	// With --sandbox substrate the executor lists substrate's inventory over its own connection.
 	if dispatcher != nil {
 		if inventory, ok := dispatcher.Executor.(ui.SubstrateInventory); ok {
 			platformAPI.Substrate = inventory
 		}
-	}
-	if dispatcher != nil {
-		platformAPI.RunLifetime = dispatcher.RunLifetime()
-	}
-	if dispatcher != nil && dispatcher.Templates != nil {
-		platformAPI.Sizes = dispatcher.Templates
+		platformAPI.RunLifetime, platformAPI.Plans = dispatcher.RunLifetime(), dispatcher.Plans
+		if dispatcher.Templates != nil {
+			platformAPI.Sizes = dispatcher.Templates
+		}
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/api/platform/", platformAPI.Handler())
@@ -350,24 +439,6 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	}
 	mux.Handle("/", orgs.Handler())
 
-	shellCtx, stopShell := context.WithCancel(ctx)
-	shell := ui.NewServer(gavelctx.New(shellCtx), interval, github.Options{TokenSource: githubNotConnected}, ui.SearchConfig{})
-	if opts.prepareHostedAssets != nil {
-		if err := opts.prepareHostedAssets(shell); err != nil {
-			stopShell()
-			orgs.Close()
-			return hostedStack{}, err
-		}
-	}
-	shell.SetHostedMode(true)
-	shell.SetAuthConfig(authConfig)
-
-	stop := func() {
-		orgs.Close()
-		stopShell()
-		orgWork.Wait()
-		closeListings()
-	}
 	// CI jobs authenticate with their own credential, not a Clerk session: a GitHub Actions OIDC
 	// token, a GitLab CI ID token, or an Azure Pipelines job's access token. GitLab keys come only
 	// from public addresses.
@@ -380,11 +451,24 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 			return gitlabKeys.For(strings.TrimRight(issuer, "/") + api.GitLabJWKSPath)
 		}},
 		ClientOptions: git.ClientOptions{Defensive: true},
-		Cache:         cache,
+		Cache:         h.cache,
 	}
 	root := http.NewServeMux()
+	if opts.WorkspaceSSH {
+		access := &workspaceauth.Service{DB: db, Members: auth.Members, Access: auth.Access, Issuer: h.authConfig.Issuer, Sources: h.sources}
+		if dispatcher != nil && dispatcher.Admission != nil {
+			access.Plans = dispatcher.Admission.Budgets.Plans
+			access.RunLifetime = dispatcher.RunLifetime()
+		}
+		if err := serveWorkspaceAccess(ctx, opts, root, access, runTokenKey(secret)); err != nil {
+			return nil, err
+		}
+		if dispatcher != nil && dispatcher.Sticky != nil {
+			dispatcher.Sticky.Proxy = access
+		}
+	}
 	root.Handle("/api/ci/", ciResults.Handler())
-	root.Handle("/api/runs/", runs.Handler())
+	root.Handle("/api/runs/", h.runs.Handler())
 	// Substrate's credential provider fetches organizations' model keys, and GitHub tokens, for
 	// their runs.
 	if dispatcher != nil && opts.Sandbox == "substrate" && opts.credentialProviderToken != "" {
@@ -398,8 +482,12 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		}
 		root.Handle("/api/credentials/", credentials.Handler())
 	}
+	// Clerk Billing's events arrive signed by Clerk, not with a session.
+	if h.billingWebhook != nil {
+		root.Handle(billingWebhookPath, h.billingWebhook)
+	}
 	root.Handle("/", auth.Middleware(mux, shell.Handler()))
-	return hostedStack{handler: root, members: auth.Members, stop: stop, dispatcher: dispatcher}, nil
+	return root, nil
 }
 
 // hostedSources is where sandbox jobs and hosted todo workspaces read repositories from: the
@@ -568,7 +656,7 @@ func searchGitHubPRs(srv *ui.Server, groups []github.RepoGroup, cache *ghcache.S
 
 // hostedPushServer is the git push server for --auth clerk: registered SSH keys only,
 // pushes to <org>/<repo> for the org's members, and no hook ever runs on the host.
-func hostedPushServer(opts DashboardOptions, db *gorm.DB, members *api.Members, dispatcher *sandbox.Dispatcher) (*serve.Server, error) {
+func hostedPushServer(opts DashboardOptions, db *gorm.DB, stack hostedStack) (*serve.Server, error) {
 	hostKey := opts.SSHHostKey
 	if hostKey == "" {
 		hostKey = filepath.Join(opts.DataDir, "ssh_host_key")
@@ -576,8 +664,8 @@ func hostedPushServer(opts DashboardOptions, db *gorm.DB, members *api.Members, 
 	return serve.NewServer(serve.Options{
 		HostKeyPath: hostKey,
 		RepoDir:     filepath.Join(opts.DataDir, "repos"),
-		Authorizer:  serve.DBAuthorizer{DB: db, Members: members, Issuer: strings.TrimRight(opts.ClerkIssuer, "/"), DataDir: opts.DataDir},
-		OnPushed:    pushChecks(dispatcher),
+		Authorizer:  serve.DBAuthorizer{DB: db, Members: stack.members, Issuer: strings.TrimRight(opts.ClerkIssuer, "/"), DataDir: opts.DataDir},
+		OnPushed:    pushChecks(stack.dispatcher), Version: version,
 	})
 }
 

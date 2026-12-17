@@ -34,7 +34,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('SessionsDetailPane direct links', () => {
   it('loads an unlisted session following by its lifecycle and switches to its listed detail when it appears', () => {
     const { rerender } = renderSessions(<SessionsDetailPane selectedId={selectedId} query={{ data: { sessions: [], errors: [] }, error: null }} {...actions} />);
-    expect(screen.getByTestId('inspector').getAttribute('data-src')).toBe(`/api/captain/sessions/${selectedId}`);
+    expect(screen.getByTestId('inspector').getAttribute('data-src')).toBe(`/api/v1/sessions/${selectedId}`);
     expect(screen.getByTestId('inspector').getAttribute('data-follow')).toBe('undefined');
 
     rerender(<SessionsDetailPane selectedId={selectedId} query={{ data: { sessions: [listed], errors: [] }, error: null }} {...actions} />);
@@ -44,7 +44,7 @@ describe('SessionsDetailPane direct links', () => {
 
   it('loads a direct link before the list query resolves', () => {
     renderSessions(<SessionsDetailPane selectedId={selectedId} query={{ data: undefined, error: null }} {...actions} />);
-    expect(screen.getByTestId('inspector').getAttribute('data-src')).toBe(`/api/captain/sessions/${selectedId}`);
+    expect(screen.getByTestId('inspector').getAttribute('data-src')).toBe(`/api/v1/sessions/${selectedId}`);
   });
 
   it('selects the same desktop row and detail using the ID returned by Captain', async () => {
@@ -59,7 +59,7 @@ describe('SessionsDetailPane direct links', () => {
 
     expect(await screen.findByText(listed.title)).toBeTruthy();
     expect(screen.getByTestId('selected-row').textContent).toBe(listed.id);
-    expect(resolve.mock.calls).toEqual([[`/api/captain/sessions/${alias}?tail=1`, expect.any(Object)]]);
+    expect(resolve.mock.calls).toEqual([[`/api/v1/sessions/${alias}?tail=1`, expect.any(Object)]]);
   });
 
   it('shows Captain’s ambiguity error without selecting a listed row', async () => {

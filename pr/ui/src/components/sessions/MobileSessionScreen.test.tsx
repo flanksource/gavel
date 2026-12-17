@@ -57,7 +57,7 @@ function renderScreen(props: Partial<Parameters<typeof MobileSessionScreen>[0]> 
   return { onBack };
 }
 
-const MESSAGE_URL = '/api/captain/sessions/sess-1/message';
+const MESSAGE_URL = '/api/v1/sessions/sess-1/message';
 const COMPOSER_PLACEHOLDER = 'Continue this session…';
 const LOADING_REASON = 'Loading session…';
 const UNREADABLE_REASON = 'This session cannot be read';
@@ -69,7 +69,7 @@ function composerDisabledReason(): string | undefined {
   return composer.props.disabledReason;
 }
 
-const SESSION_URL = '/api/captain/sessions/sess-1';
+const SESSION_URL = '/api/v1/sessions/sess-1';
 
 type FetchSession = (url: string, init?: RequestInit) => Promise<Response>;
 let fetchMock: ReturnType<typeof vi.fn<FetchSession>>;
@@ -78,7 +78,7 @@ function jsonResponse(body: unknown, status: number) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
-const APPROVALS_URL = '/api/sessions/sess-1/approvals';
+const APPROVALS_URL = '/api/v1/sessions/sess-1/approvals';
 
 // GET /chat is a 404 (no attached chat) and the session has no pending
 // approvals unless a test routes them; anything else unrouted throws. Each call
@@ -116,7 +116,7 @@ describe('MobileSessionScreen', () => {
     expect(inspector.props).toMatchObject({ layout: 'compact', follow: false });
     expect(inspector.props?.session).toMatchObject({
       currentSessionId: 'sess-1',
-      sessions: [{ id: 'sess-1', src: '/api/captain/sessions/sess-1' }],
+      sessions: [{ id: 'sess-1', src: '/api/v1/sessions/sess-1' }],
     });
   });
 
@@ -126,7 +126,7 @@ describe('MobileSessionScreen', () => {
 
     expect(inspector.props?.session).toMatchObject({
       currentSessionId: 'sess-1',
-      sessions: [{ id: 'sess-1' }, { id: 'sub-1', parentId: 'sess-1', src: '/api/captain/sessions/sub-1' }],
+      sessions: [{ id: 'sess-1' }, { id: 'sub-1', parentId: 'sess-1', src: '/api/v1/sessions/sub-1' }],
     });
   });
 
@@ -202,7 +202,7 @@ describe('MobileSessionScreen', () => {
       }, 202),
     });
     const next = fetchMock.getMockImplementation()!;
-    fetchMock.mockImplementation((url: string, init?: RequestInit) => url === `/api/captain/sessions/${sessionId}?tail=1` && sessionId !== 'sess-1'
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => url === `/api/v1/sessions/${sessionId}?tail=1` && sessionId !== 'sess-1'
       ? Promise.resolve(jsonResponse({ id: 'sess-1' }, 200))
       : next(url, init));
     renderScreen({ sessionId });

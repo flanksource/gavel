@@ -79,6 +79,7 @@ type StickySandbox struct {
 // StickySandboxes keeps an organization's sticky sandboxes on substrate. A serve has one, as it has
 // one Admission: what each sandbox's line holds is kept here.
 type StickySandboxes struct {
+	Proxy  StickyProxy
 	DB     *gorm.DB
 	Client *substrate.Client
 	// Templates gives each sandbox its organization's template, and tells when it changed.
@@ -98,6 +99,9 @@ type StickySandboxes struct {
 	// it is stopped so the sandbox can be suspended: less than the grace substrate gives the
 	// worker, leaving time to suspend.
 	EvictionGrace time.Duration
+	// IdleSuspend is how long a sandbox no run uses keeps running before it is suspended, so it
+	// stops holding its size until the next run that wants it resumes it; zero never.
+	IdleSuspend time.Duration
 
 	mu    sync.Mutex
 	lines map[uuid.UUID]*stickyLine
@@ -106,6 +110,7 @@ type StickySandboxes struct {
 // stickyLine is a sandbox's turn-taking: whether a run holds it, the runs waiting in order, how to
 // stop the one holding it, and since when its worker has been shutting down under it.
 type stickyLine struct {
+	stopped  error
 	busy     bool
 	waiting  []chan struct{}
 	stop     func(reason error)
@@ -164,7 +169,7 @@ func (s *StickySandboxes) Create(ctx context.Context, scope tenant.Scope, name s
 	if err != nil {
 		return StickySandbox{}, err
 	}
-	if s.Admission != nil {
+	if s.Proxy == nil && s.Admission != nil {
 		if err := s.Admission.Fits(ctx, scope.OrgID, template.Size); err != nil {
 			return StickySandbox{}, err
 		}
@@ -183,7 +188,12 @@ func (s *StickySandboxes) Create(ctx context.Context, scope tenant.Scope, name s
 		id, scope.OrgID, name, sandbox.Environment, scope.UserID).Error; err != nil {
 		return StickySandbox{}, fmt.Errorf("create sticky sandbox %s: %w", name, err)
 	}
-	if err := s.start(ctx, sandbox, template, "created"); err != nil {
+	if s.Proxy != nil {
+		err = s.createRemote(ctx, sandbox, template)
+	} else {
+		err = s.start(ctx, sandbox, template, "created")
+	}
+	if err != nil {
 		s.setStatus(context.WithoutCancel(ctx), id, "deleted", "its environment could not be created: "+err.Error())
 		return StickySandbox{}, err
 	}
@@ -207,6 +217,12 @@ func (s *StickySandboxes) Delete(ctx context.Context, org, id uuid.UUID) error {
 		return fmt.Errorf("delete sticky sandbox %s: %w", id, err)
 	}
 	defer lease.Release()
+	if s.Proxy != nil {
+		if err := s.Proxy.Sticky(ctx, StickyRequest{Action: "delete", Org: org, ID: id}); err != nil {
+			return err
+		}
+		return s.DB.WithContext(ctx).Exec("UPDATE sticky_sandboxes SET status='deleted',status_message='',deleted_at=now() WHERE id=?", id).Error
+	}
 	return s.remove(ctx, id)
 }
 
@@ -228,6 +244,7 @@ func (s *StickySandboxes) remove(ctx context.Context, id uuid.UUID) error {
 
 // StickyLease is a run's turn in a sticky sandbox, which Release gives to the next run.
 type StickyLease struct {
+	closeRemote func()
 	// Sandbox is the sandbox as the run finds it, its environment running.
 	Sandbox StickySandbox
 	s       *StickySandboxes
@@ -239,7 +256,12 @@ func (l *StickyLease) Release() {
 	if l == nil {
 		return
 	}
-	l.once.Do(func() { l.s.release(l.Sandbox.ID) })
+	l.once.Do(func() {
+		if l.closeRemote != nil {
+			l.closeRemote()
+		}
+		l.s.release(l.Sandbox.ID)
+	})
 }
 
 // OnStop says how to stop the run holding the lease, as when its sandbox's worker is shutting down
@@ -249,9 +271,16 @@ func (l *StickyLease) OnStop(stop func(reason error)) {
 		return
 	}
 	l.s.mu.Lock()
-	defer l.s.mu.Unlock()
+	var reason error
 	if line, ok := l.s.lines[l.Sandbox.ID]; ok && line.busy {
-		line.stop = stop
+		reason = line.stopped
+		if reason == nil {
+			line.stop = stop
+		}
+	}
+	l.s.mu.Unlock()
+	if reason != nil {
+		stop(reason)
 	}
 }
 
@@ -270,7 +299,11 @@ func (s *StickySandboxes) Acquire(ctx context.Context, org uuid.UUID, place *Sti
 		err = fmt.Errorf("%w: sticky sandbox %s was deleted while the run waited for it", ErrStickySandboxNotFound, sandbox.Name)
 	}
 	if err == nil {
-		err = s.ensure(ctx, sandbox, s.workers(ctx), false, report)
+		if s.Proxy != nil {
+			err = s.acquireRemote(ctx, sandbox, lease)
+		} else {
+			err = s.ensure(ctx, sandbox, s.workers(ctx), false, report)
+		}
 	}
 	if err == nil {
 		sandbox, err = s.Get(ctx, org, id)
@@ -362,7 +395,7 @@ func (s *StickySandboxes) release(id uuid.UUID) {
 // releaseLocked gives sandbox id to the next run waiting, or frees it. s.mu is held.
 func (s *StickySandboxes) releaseLocked(id uuid.UUID) {
 	line := s.line(id)
-	line.stop, line.draining = nil, time.Time{}
+	line.stop, line.stopped, line.draining = nil, nil, time.Time{}
 	if len(line.waiting) > 0 {
 		next := line.waiting[0]
 		line.waiting = line.waiting[1:]
@@ -390,7 +423,8 @@ func (s *StickySandboxes) line(id uuid.UUID) *stickyLine {
 func (s *StickySandboxes) stopRun(id uuid.UUID, reason error) {
 	s.mu.Lock()
 	var stop func(error)
-	if line, ok := s.lines[id]; ok {
+	if line, ok := s.lines[id]; ok && line.busy && line.stopped == nil {
+		line.stopped = reason
 		stop = line.stop
 		line.stop = nil
 	}
@@ -462,6 +496,9 @@ func (s *StickySandboxes) ensure(ctx context.Context, sandbox StickySandbox, wor
 		report(promptrun.EnvironmentEvent{Kind: "resumed", Message: fmt.Sprintf("resuming sticky sandbox %s, which was suspended", sandbox.Name),
 			Data: map[string]any{"environment": sandbox.Environment}})
 		if err := s.resume(ctx, sandbox.Environment); err != nil {
+			return err
+		}
+		if err := s.openSpan(ctx, sandbox, template); err != nil {
 			return err
 		}
 		actor.Worker = ""
@@ -595,6 +632,45 @@ func (s *StickySandboxes) deleteEnvironment(ctx context.Context, environment str
 	return err
 }
 
+// openSpan records sandbox's environment running again at template's size, unless it still is.
+func (s *StickySandboxes) openSpan(ctx context.Context, sandbox StickySandbox, template OrgTemplate) error {
+	if err := s.DB.WithContext(ctx).Exec(`INSERT INTO sticky_sandbox_spans (sandbox_id, org_id, template, cpu_millicores, memory_bytes)
+		SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM sticky_sandbox_spans WHERE sandbox_id = ? AND ended_at IS NULL)`,
+		sandbox.ID, sandbox.OrgID, template.Name, template.Size.CPUMillicores, template.Size.MemoryBytes, sandbox.ID).Error; err != nil {
+		return fmt.Errorf("record sticky sandbox %s's environment as running: %w", sandbox.ID, err)
+	}
+	return nil
+}
+
+// suspendWhenIdle suspends sandbox once no run has used it for IdleSuspend, since it was created,
+// last ran a run or last resumed, so it stops holding its size until a run wants it again.
+func (s *StickySandboxes) suspendWhenIdle(ctx context.Context, sandbox StickySandbox) error {
+	if s.IdleSuspend <= 0 {
+		return nil
+	}
+	var used time.Time
+	if err := s.DB.WithContext(ctx).Raw(`SELECT GREATEST(s.created_at,
+			(SELECT max(runs.finished_at) FROM sandbox_runs runs WHERE runs.sticky_sandbox_id = s.id),
+			(SELECT max(spans.started_at) FROM sticky_sandbox_spans spans WHERE spans.sandbox_id = s.id))
+		FROM sticky_sandboxes s WHERE s.id = ?`, sandbox.ID).Row().Scan(&used); err != nil {
+		return fmt.Errorf("read when sticky sandbox %s was last used: %w", sandbox.ID, err)
+	}
+	if time.Since(used) < s.IdleSuspend {
+		return nil
+	}
+	if err := s.Client.Suspend(ctx, sandbox.Environment); err != nil {
+		return err
+	}
+	if _, err := s.settle(ctx, sandbox.Environment); err != nil {
+		return err
+	}
+	if err := s.endSpan(ctx, sandbox.ID); err != nil {
+		return err
+	}
+	s.setStatus(ctx, sandbox.ID, "suspended", fmt.Sprintf("suspended: no run used it for %s; the next run that does resumes it", s.IdleSuspend))
+	return nil
+}
+
 // endSpan records that sandbox id's environment stopped running now, if it ran.
 func (s *StickySandboxes) endSpan(ctx context.Context, id uuid.UUID) error {
 	if err := s.DB.WithContext(ctx).Exec(`UPDATE sticky_sandbox_spans SET ended_at = now() WHERE sandbox_id = ? AND ended_at IS NULL`, id).Error; err != nil {
@@ -645,18 +721,31 @@ func (s *StickySandboxes) Watch(ctx context.Context, interval time.Duration) {
 }
 
 // Maintain looks after every sticky sandbox once. One no run uses is brought back to running as a
-// run would find it, snapshotted when its last snapshot is old, and has its disk measured; one a
+// run would find it, snapshotted when its last snapshot is old, has its disk measured, and is
+// suspended once no run has used it for IdleSuspend, staying so until a run wants it; one a
 // run uses whose worker is shutting down has its run stopped once EvictionGrace has passed, so it
 // can be suspended in time; one being deleted whose environment couldn't be is deleted again.
 func (s *StickySandboxes) Maintain(ctx context.Context) {
 	var sandboxes []StickySandbox
-	if err := s.DB.WithContext(ctx).Raw(`SELECT ` + stickyColumns + ` FROM sticky_sandboxes WHERE deleted_at IS NULL`).Scan(&sandboxes).Error; err != nil {
+	query := "SELECT " + stickyColumns + " FROM sticky_sandboxes WHERE deleted_at IS NULL"
+	if s.Proxy != nil {
+		query += " AND status='deleting'"
+	}
+	if err := s.DB.WithContext(ctx).Raw(query).Scan(&sandboxes).Error; err != nil {
 		if ctx.Err() == nil {
 			logger.Warnf("list the sticky sandboxes to look after: %v", err)
 		}
 		return
 	}
 	if len(sandboxes) == 0 {
+		return
+	}
+	if s.Proxy != nil {
+		for _, b := range sandboxes {
+			if err := s.Delete(ctx, b.OrgID, b.ID); err != nil && !errors.Is(err, ErrStickySandboxNotFound) && ctx.Err() == nil {
+				logger.Warnf("retry proxy deletion %s: %v", b.ID, err)
+			}
+		}
 		return
 	}
 	workers := s.workers(ctx)
@@ -672,10 +761,13 @@ func (s *StickySandboxes) Maintain(ctx context.Context) {
 			// Its Create is still making it, or serve stopped mid-way and its next run finishes.
 		case "deleting":
 			err = s.remove(ctx, sandbox.ID)
+		case "suspended":
+			// Suspended while idle, it stays so until a run wants it.
 		default:
 			err = s.ensure(ctx, sandbox, workers, true, func(event promptrun.EnvironmentEvent) { logger.Infof("%s", event.Message) })
 			if err == nil {
 				s.measureStorage(ctx, sandbox)
+				err = s.suspendWhenIdle(ctx, sandbox)
 			}
 		}
 		lease.Release()

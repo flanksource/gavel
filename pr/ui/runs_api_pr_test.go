@@ -32,6 +32,9 @@ type scriptedPR struct {
 	provider.Client
 	snapshot model.StatusSnapshot
 	resolved []string
+	// remote, when set, is the source repository: the PR reports its source branch's current
+	// commit as its head, as GitHub does once a push lands.
+	remote string
 }
 
 func (p *scriptedPR) Status(_ context.Context, number int, _ model.StatusOptions) (*model.StatusSnapshot, error) {
@@ -39,6 +42,15 @@ func (p *scriptedPR) Status(_ context.Context, number int, _ model.StatusOptions
 		return nil, errors.New("no such PR")
 	}
 	snapshot := p.snapshot
+	if p.remote != "" {
+		pr := *snapshot.PR
+		out, err := exec.Command("git", "-C", p.remote, "rev-parse", "refs/heads/"+pr.HeadRefName).Output()
+		if err != nil {
+			return nil, err
+		}
+		pr.HeadRefOID = strings.TrimSpace(string(out))
+		snapshot.PR = &pr
+	}
 	return &snapshot, nil
 }
 
@@ -80,7 +92,7 @@ func TestRunsAPIProxiesARunsPR(t *testing.T) {
 	}
 	github := &scriptedPR{snapshot: model.StatusSnapshot{PR: &model.PRInfo{
 		Number: 7, State: "OPEN", HeadRefOID: base, HeadRefName: "topic", HeadRepositoryURL: "file://" + remote,
-	}}}
+	}}, remote: remote}
 	key := []byte(strings.Repeat("k", 32))
 	api := &RunsAPI{
 		DB: db, TokenKey: key,
@@ -97,7 +109,9 @@ func TestRunsAPIProxiesARunsPR(t *testing.T) {
 		t.Helper()
 		req, err := http.NewRequest(method, server.URL+"/api/runs/"+run.String()+"/"+path, bytes.NewReader(body))
 		require.NoError(t, err)
-		req.Header.Set("Authorization", "Bearer "+sandbox.SignRunToken(key, run, org, time.Now().Add(time.Hour)))
+		token, err := sandbox.SignRunToken(sandbox.RunTokenOptions{Key: key, Run: run, Org: org, Expires: time.Now().Add(time.Hour), Scope: sandbox.RunScope})
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+token)
 		resp, err := http.DefaultClient.Do(req)
 		require.NoError(t, err)
 		defer resp.Body.Close()
@@ -140,7 +154,7 @@ func TestRunsAPIProxiesARunsPR(t *testing.T) {
 
 	status, body = call(prRun, http.MethodPost, "pr/push?base="+strings.Repeat("a", 40), bundle)
 	assert.Equal(t, http.StatusConflict, status)
-	assert.Contains(t, body, "the PR's source branch is at "+base+", not "+strings.Repeat("a", 40))
+	assert.Contains(t, body, "the PR's source branch is at "+tip+", not "+strings.Repeat("a", 40))
 
 	status, body = call(otherRun, http.MethodGet, "pr/head", nil)
 	assert.Equal(t, http.StatusBadRequest, status)

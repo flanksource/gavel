@@ -17,9 +17,10 @@ import (
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/captain/pkg/substrate"
 	clickytask "github.com/flanksource/clicky/task"
+	"github.com/flanksource/commons-db/blob"
 	commonscontext "github.com/flanksource/commons/context"
 	"github.com/flanksource/commons/logger"
-	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/gavel/billing"
 	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
@@ -80,6 +81,10 @@ type Dispatcher struct {
 	Admission *Admission
 	// Sticky, when set, runs a test or lint run that names a sticky sandbox there.
 	Sticky *StickySandboxes
+	// Plans, when set, are the Clerk Billing plans whose compute minutes, storage and sticky
+	// sandboxes the organizations are held to. The minutes count a run at the default sandbox
+	// size, so organization admins can't change it.
+	Plans *billing.Catalog
 
 	// active are the running runs Enforce can stop.
 	activeMu sync.Mutex
@@ -89,38 +94,48 @@ type Dispatcher struct {
 // ErrNoModelKey refuses an agent run whose organization has no model key.
 var ErrNoModelKey = errors.New("this organization has no model key")
 
-// credentials pins only the selected route's key. OpenRouter and direct Anthropic use the same
-// Claude process, where the bearer token would compete with the API key or OAuth token.
-func (d *Dispatcher) credentials(ctx context.Context, run, org uuid.UUID, spec RunSpec) ([]substrate.Credential, []modelkeys.Summary, error) {
+// credentials pins the one key of the run's provider: an agent run's user's personal key when they
+// have one, else the organization's. One key, since OpenRouter and direct Anthropic use the same
+// Claude process, where a second credential would compete with the first. A run without a user,
+// such as a system job's, never uses a personal key.
+func (d *Dispatcher) credentials(ctx context.Context, org uuid.UUID, user *uuid.UUID, run uuid.UUID, spec RunSpec) ([]substrate.Credential, []modelkeys.Summary, error) {
 	if d.CredentialURI == nil {
 		return nil, nil, nil
-	}
-	keys, err := d.Keys.InUse(ctx, org)
-	if err != nil {
-		return nil, nil, err
 	}
 	provider := "anthropic"
 	if spec.Kind == "agent" && len(spec.Models) > 0 && strings.HasPrefix(spec.Models[0], modelkeys.OpenRouterSelector) {
 		provider = "openrouter"
 	}
-	keys = slices.DeleteFunc(keys, func(key modelkeys.Summary) bool { return key.Provider != provider })
-	if spec.Kind == "agent" && len(keys) == 0 {
-		if len(spec.Models) > 0 {
-			return nil, nil, fmt.Errorf("%w for %s: ask an organization admin to add one under Model keys", ErrNoModelKey, spec.Models[0])
+	var key *modelkeys.Summary
+	var err error
+	if spec.Kind == "agent" && user != nil {
+		if key, err = d.Keys.PersonalInUse(ctx, *user, provider); err != nil {
+			return nil, nil, err
 		}
+	}
+	if key == nil {
+		keys, err := d.Keys.InUse(ctx, org)
+		if err != nil {
+			return nil, nil, err
+		}
+		if i := slices.IndexFunc(keys, func(k modelkeys.Summary) bool { return k.Provider == provider }); i >= 0 {
+			key = &keys[i]
+		}
+	}
+	switch {
+	case key == nil && spec.Kind != "agent":
+		return nil, nil, nil
+	case key == nil && len(spec.Models) > 0:
+		return nil, nil, fmt.Errorf("%w for %s: ask an organization admin to add one under Model keys, or add your own subscription to your profile", ErrNoModelKey, spec.Models[0])
+	case key == nil:
 		return nil, nil, fmt.Errorf("%w: an organization admin adds one under Model keys in the organization's settings", ErrNoModelKey)
 	}
-	credentials := make([]substrate.Credential, 0, len(keys))
-	for _, key := range keys {
-		k, ok := modelkeys.KindNamed(key.Kind)
-		if !ok {
-			return nil, nil, fmt.Errorf("organization %s's %s key %q is of kind %q, which gavel no longer knows; an organization admin must set it again", org, key.Provider, key.Name, key.Kind)
-		}
-		credentials = append(credentials, substrate.Credential{
-			Host: k.Host, Header: k.Header, Prefix: k.Prefix, Env: k.Env, URI: d.CredentialURI(run, k.Provider),
-		})
+	k, ok := modelkeys.KindOf(*key)
+	if !ok {
+		return nil, nil, fmt.Errorf("the %s key %q is of kind %q, which gavel no longer knows; set it again", key.Provider, key.Name, key.Kind)
 	}
-	return credentials, keys, nil
+	credential := substrate.Credential{Host: k.Host, Header: k.Header, Prefix: k.Prefix, Env: k.Env, URI: d.CredentialURI(run, k.Provider)}
+	return []substrate.Credential{credential}, []modelkeys.Summary{*key}, nil
 }
 
 // RunTimeout is the longest a run may work.
@@ -347,13 +362,20 @@ func (d *Dispatcher) waitForRoom(ctx context.Context, run uuid.UUID, ticket *Tic
 // back its ticket's room when it ends.
 func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, spec RunSpec, recorded recordedRun, ticket *Ticket, output io.Writer) error {
 	limits := d.Limits.withDefaults()
+	token, err := d.runToken(run.ID, scope.OrgID)
+	if err != nil {
+		ticket.Release()
+		recorded.sandbox.Release()
+		_ = d.finish(context.WithoutCancel(ctx), run.ID, "failed", nil, err.Error())
+		return fmt.Errorf("start sandbox run %s: %w", run.ID, err)
+	}
 	job := Job{
 		RunID:       run.ID,
 		Scope:       scope,
 		Image:       d.Image,
 		Command:     []string{"gavel", "runner", "exec", "--run", run.ID.String()},
 		Env:         map[string]string{"GAVEL_SERVER": d.Server, "GAVEL_RUN_ID": run.ID.String(), "GAVEL_DB": "off", "CI": "1"},
-		SecretEnv:   map[string]string{"GAVEL_RUN_TOKEN": d.runToken(run.ID, scope.OrgID)},
+		SecretEnv:   map[string]string{"GAVEL_RUN_TOKEN": token},
 		Credentials: recorded.credentials,
 		Limits:      limits,
 		Template:    recorded.template.Name,
@@ -516,7 +538,7 @@ func (d *Dispatcher) record(ctx context.Context, id uuid.UUID, scope tenant.Scop
 	if spec.Sandbox != nil {
 		return recordedRun{}, d.recordSticky(ctx, id, scope, spec)
 	}
-	credentials, keys, err := d.credentials(ctx, id, scope.OrgID, spec)
+	credentials, keys, err := d.credentials(ctx, scope.OrgID, scope.UserID, id, spec)
 	if err != nil {
 		return recordedRun{}, err
 	}
@@ -591,8 +613,8 @@ func (d *Dispatcher) recordSticky(ctx context.Context, id uuid.UUID, scope tenan
 }
 
 // runToken is the token run in org calls the run API with, good for the run's lifetime.
-func (d *Dispatcher) runToken(run, org uuid.UUID) string {
-	return SignRunToken(d.TokenKey, run, org, time.Now().Add(d.RunLifetime()))
+func (d *Dispatcher) runToken(run, org uuid.UUID) (string, error) {
+	return SignRunToken(RunTokenOptions{Key: d.TokenKey, Run: run, Org: org, Expires: time.Now().Add(d.RunLifetime()), Scope: RunScope})
 }
 
 // RecordedRun is a run recorded here that executes elsewhere than in a job of the dispatcher's
@@ -664,6 +686,14 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 			return nil, fmt.Errorf("start sandbox run %s: %w", id, err)
 		}
 	}
+	token, err := d.runToken(id, scope.OrgID)
+	if err != nil {
+		ticket.Release()
+		_ = writer.Close()
+		<-stored
+		_ = d.finish(context.WithoutCancel(ctx), id, "failed", nil, err.Error())
+		return nil, err
+	}
 	d.submitted(ctx, id, JobName(id), logKey, true)
 	runCtx, stop := context.WithCancelCause(ctx)
 	// The watcher stops once the run ends or is stopped, and at its lifetime whatever happens.
@@ -675,7 +705,7 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 		stop(reason)
 	})
 	var startOnce sync.Once
-	return &RecordedRun{ID: id, Token: d.runToken(id, scope.OrgID), Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Log: writer, ctx: runCtx,
+	return &RecordedRun{ID: id, Token: token, Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Log: writer, ctx: runCtx,
 		report: func(event promptrun.EnvironmentEvent) { d.environmentEvent(ctx, id, event) },
 		started: func() {
 			startOnce.Do(func() {

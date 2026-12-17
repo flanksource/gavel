@@ -45,6 +45,8 @@ jobs:
 
 If you disable PR commenting (`comment: "false"`), `contents: read` is sufficient. Keep `pull-requests: write` when the action should post or update the sticky PR comment.
 
+Gavel reads sticky reports from GitHub Actions by default. If `github-token` posts as a different user or app, set `GAVEL_TRUSTED_ARTIFACT_PUBLISHERS` on the host reading the results. Supply the exact comment author logins as a comma-separated list, for example `ci-user,release-bot[bot]`. The setting applies to every repository read by that process. Only include accounts you trust to publish test and lint results.
+
 ### Inputs
 
 | Input | Default | Description |

@@ -70,7 +70,7 @@ func validateStep(step parsedStep, seen map[string]bool, exporters map[string]st
 	if err != nil {
 		return err
 	}
-	if err := validateKindConfig(kind, spec.Config); err != nil {
+	if err := ValidateKindConfig(kind, spec.Config); err != nil {
 		return err
 	}
 	if _, ok := kind.(Observer); spec.Wait != nil && !ok {
@@ -87,7 +87,11 @@ func validateStep(step parsedStep, seen map[string]bool, exporters map[string]st
 	if _, ok := kind.(BackgroundKind); spec.Background && !ok {
 		return fmt.Errorf("kind %q cannot run in the background: it does not implement Start", spec.Kind)
 	}
-	for _, ref := range stepReferences(*spec) {
+	refs, err := stepReferences(*spec)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
 		if !seen[ref] {
 			return fmt.Errorf("references steps.%s, which no earlier step defines", ref)
 		}
@@ -137,7 +141,11 @@ func validateRootID(spec StepSpec, later []parsedStep) error {
 	celRoot := regexp.MustCompile(`(?:^|[^\w.\]"'/:-])` + id + `\.`)
 	templateRoot := regexp.MustCompile(`\{\{-?\s*\.` + id + `\.`)
 	for _, step := range later {
-		uses := slices.ContainsFunc(stepTexts(*step.spec), templateRoot.MatchString) ||
+		texts, err := stepTexts(*step.spec)
+		if err != nil {
+			return step.diagnostic(err)
+		}
+		uses := slices.ContainsFunc(texts, templateRoot.MatchString) ||
 			slices.ContainsFunc(stepCELTexts(*step.spec), celRoot.MatchString)
 		if uses {
 			return fmt.Errorf("step id %q is used as a root by %s but is not a valid CEL identifier; rename it (e.g. %s) or read it as steps[%q]",
@@ -187,8 +195,17 @@ func stepCELTexts(spec StepSpec) []string {
 
 // stepTexts are the strings of a step that can reference other steps: its
 // config, its CEL expressions and its export templates.
-func stepTexts(spec StepSpec) []string {
-	texts := append([]string{strings.ReplaceAll(string(spec.Config), `\"`, `"`)}, stepCELTexts(spec)...)
+func stepTexts(spec StepSpec) ([]string, error) {
+	texts := stepCELTexts(spec)
+	if spec.Kind == FormKind && len(spec.Config) > 0 {
+		config, err := decodeOrderedJSON(spec.Config)
+		if err != nil {
+			return nil, fmt.Errorf("decode form configuration: %w", err)
+		}
+		texts = formExpressions(config, texts)
+	} else {
+		texts = append(texts, strings.ReplaceAll(string(spec.Config), `\"`, `"`))
+	}
 	for _, value := range spec.Export {
 		texts = append(texts, value)
 	}
@@ -197,14 +214,47 @@ func stepTexts(spec StepSpec) []string {
 		texts = append(texts, spec.Sync.Down...)
 		texts = append(texts, spec.Sync.Private)
 	}
+	return texts, nil
+}
+
+// Consume comments without capturing them. Only an unquoted }} ends an action.
+var templateAction = regexp.MustCompile(`(?s){{(?:-\s+)?/\*.*?\*/(?:\s+-)?}}|` +
+	`({{(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60[^\x60]*\x60|[^"'\x60])*?}})`)
+
+// Form schema descriptions, titles and examples are literal outside templates.
+func formExpressions(value any, texts []string) []string {
+	switch v := value.(type) {
+	case string:
+		for _, match := range templateAction.FindAllStringSubmatch(v, -1) {
+			if match[1] != "" {
+				texts = append(texts, match[1])
+			}
+		}
+	case orderedObject:
+		for _, member := range v {
+			if expr, ok := member.Value.(string); ok && member.Key == CELValueKey {
+				texts = append(texts, expr)
+			} else {
+				texts = formExpressions(member.Value, texts)
+			}
+		}
+	case []any:
+		for _, item := range v {
+			texts = formExpressions(item, texts)
+		}
+	}
 	return texts
 }
 
 // stepReferences lists the step ids a step's config, if, CEL, wait, retry and
 // export templates refer to, sorted and de-duplicated.
-func stepReferences(spec StepSpec) []string {
+func stepReferences(spec StepSpec) ([]string, error) {
+	texts, err := stepTexts(spec)
+	if err != nil {
+		return nil, err
+	}
 	found := map[string]bool{}
-	for _, text := range stepTexts(spec) {
+	for _, text := range texts {
 		for _, pattern := range stepRefPatterns {
 			for _, match := range pattern.FindAllStringSubmatch(text, -1) {
 				found[match[1]] = true
@@ -216,5 +266,5 @@ func stepReferences(spec StepSpec) []string {
 		refs = append(refs, ref)
 	}
 	sort.Strings(refs)
-	return refs
+	return refs, nil
 }

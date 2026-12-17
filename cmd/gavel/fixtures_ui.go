@@ -30,6 +30,7 @@ type fixtureUIRunRequest struct {
 
 func fixtureUIRunOptions(request fixtureUIRunRequest) (testrunner.RunOptions, bool) {
 	opts := testrunner.RunOptions{
+		Context:        request.Runner.Context,
 		WorkDir:        request.Runner.WorkDir,
 		UI:             request.UI.UI,
 		Addr:           request.UI.Addr,

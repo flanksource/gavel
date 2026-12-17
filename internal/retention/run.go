@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons/logger"
-	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/platform"
 	"github.com/flanksource/gavel/snapshots"
@@ -323,7 +323,11 @@ func deleteSandboxRuns(ctx context.Context, db *gorm.DB, stores Stores, cutoff t
 					return deleted, fmt.Errorf("delete the transcripts of sandbox run %s: %w", row.ID, err)
 				}
 			}
-			if err := db.Exec(`DELETE FROM sandbox_runs WHERE id = ?`, row.ID).Error; err != nil {
+			// How long the run ran outlives it: plans whose minutes never reset count it.
+			if err := db.Exec(`WITH deleted AS (DELETE FROM sandbox_runs WHERE id = ? RETURNING org_id, started_at, finished_at)
+				INSERT INTO org_deleted_runs (org_id, run_seconds)
+				SELECT org_id, EXTRACT(EPOCH FROM finished_at - started_at) FROM deleted WHERE started_at IS NOT NULL AND finished_at > started_at
+				ON CONFLICT (org_id) DO UPDATE SET run_seconds = org_deleted_runs.run_seconds + EXCLUDED.run_seconds`, row.ID).Error; err != nil {
 				return deleted, fmt.Errorf("delete sandbox run %s: %w", row.ID, err)
 			}
 			deleted++

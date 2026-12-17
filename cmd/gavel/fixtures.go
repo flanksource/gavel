@@ -12,6 +12,7 @@ import (
 
 var (
 	fixturesUpdateGolden    bool
+	fixturesAllowWrites     bool
 	fixturesShowPassed      bool
 	fixturesShowStdout      string
 	fixturesShowStderr      string
@@ -87,6 +88,7 @@ func init() {
 	fixturesCmd.Flags().IntVar(&fixturesMaxSQLQueries, "max-sql-queries", 0, "Fail fixtures exceeding this SQL statement count")
 	fixturesCmd.Flags().IntVar(&fixturesMaxSlowSQL, "max-slow-sql", 0, "Fail fixtures exceeding this slow SQL statement count")
 	fixturesCmd.Flags().StringVar(&fixturesRecords, "records", "", "Record query steps' rows into the named record store .gavel/records/<name>, over each fixture's records:, so a re-run reopens it (default each run's own store)")
+	fixturesCmd.Flags().BoolVar(&fixturesAllowWrites, "allow-pr-mutations", false, "Authorize pull_request steps to commit, push and resolve review threads")
 	fixturesCmd.Flags().StringVar(&fixturesFacetRuntime, "facet-runtime", "", "Page runtime for every form page and facet runtime-mode step, over each step's runtime: (clicky-ui, facet, facet@<version> or a runtime folder)")
 	rootCmd.AddCommand(fixturesCmd)
 }
