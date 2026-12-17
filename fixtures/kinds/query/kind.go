@@ -373,6 +373,11 @@ func (r *run) execute(ctx dbcontext.Context, step *fixtures.StepContext) (map[st
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if result.Metrics != nil {
+		if outputs["metrics"], err = fixtures.PlainValue(result.Metrics); err != nil {
+			return nil, nil, result, err
+		}
+	}
 	if r.transform != "" {
 		if r.live != nil {
 			r.live.sourceRecords(outputs, result.Recorded)

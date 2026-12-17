@@ -64,7 +64,7 @@ func (s *StepContext) CELVars(outputs map[string]any) map[string]any {
 
 // ReservedRoots are the CEL and template roots a step id may not take: a step
 // with one of these ids is a load error. item and index are a foreach item's.
-var ReservedRoots = []string{"outputs", "env", "steps", "fixture", "tmp", "item", "index"}
+var ReservedRoots = []string{"monitors", "outputs", "env", "steps", "fixture", "tmp", "item", "index"}
 
 // rootIdentifier is what a step id must look like to be bound as a root: a
 // CEL identifier, which is also a Go template field name.
@@ -83,6 +83,9 @@ func IsRootID(id string) bool {
 // can be a root (IsRootID); the rest stay reachable through steps.<id>.
 func stepIDRoots(scope *StepScope) map[string]any {
 	roots := map[string]any{}
+	if monitors := scope.monitorSnapshot(); len(monitors) > 0 {
+		roots["monitors"] = monitors
+	}
 	for id, outputs := range scope.StepOutputs() {
 		if IsRootID(id) {
 			roots[id] = outputs

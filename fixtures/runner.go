@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -46,9 +47,11 @@ type RunnerOptions struct {
 	// shell out to real binaries against shared databases, files and ports, so
 	// parallelism is opt-in rather than the default.
 	MaxWorkers     int
-	Logger         logger.Logger                                         `json:"-" yaml:"-"`
-	ExecutablePath string                                                // Path to the current executable (for fixtures to use)
-	ProgressSink   ProgressSink                                          `json:"-" yaml:"-"` // Receives immutable execution-tree snapshots
+	Logger         logger.Logger `json:"-" yaml:"-"`
+	ExecutablePath string        // Path to the current executable (for fixtures to use)
+	ProgressSink   ProgressSink  `json:"-" yaml:"-"` // Receives immutable execution-tree snapshots
+	// Stdout and Stderr stream remote and Go steps independently of saved results.
+	Stdout, Stderr io.Writer                                             `json:"-" yaml:"-"`
 	UpdateGolden   bool                                                  // When true, mismatched @file expectations are rewritten with actual output instead of failing
 	Display        *DisplayOptions                                       // Optional result visibility controls for CLI rendering
 	Spec           *api.Spec                                             // Runtime options for embedded AI prompts
@@ -128,6 +131,7 @@ type Runner struct {
 	// workerHooks receive the remote step events (`started`, `output`) of
 	// the worker this runner carries; nil refuses them.
 	workerHooks *workerHooks
+	output      *outputRelay
 	baseline    *BenchmarkReport
 	// backstopGrace is how long a fixture task's deadline outlasts a declared
 	// timeout (declaredTimeoutGrace outside tests).
@@ -225,6 +229,12 @@ func NewRunner(opts RunnerOptions) (*Runner, error) {
 func (r *Runner) Run() (_ *FixtureNode, runErr error) {
 	if r.options.ProcessRuntime.Isolated() && !r.options.worker {
 		return r.runIsolated()
+	}
+	if r.options.Stdout != nil || r.options.Stderr != nil {
+		r.output = newOutputRelay(r.writeOutput, "")
+	}
+	if r.output != nil {
+		defer func() { runErr = errors.Join(runErr, r.output.close()) }()
 	}
 	r.benchmark = nil
 	started := time.Now()
@@ -689,7 +699,11 @@ func (r *Runner) executeFixture(ctx flanksourceContext.Context, fixture FixtureT
 		return nodeError(fixture, fmt.Sprintf("arm traces: %v", err)), nil
 	}
 	opts.Traces = armed
-	result := applyTraces(RunNode(ctx, fixture, opts), armed.Collect(ctx))
+	var runCtx context.Context = ctx
+	if r.output != nil && (runnerapi.IsRemote(fixture.EffectiveRunsOn()) || fixture.Step != nil && fixture.Step.Kind == "go") {
+		runCtx = withStepOutput(ctx, r.output.write)
+	}
+	result := applyTraces(RunNode(runCtx, fixture, opts), armed.Collect(ctx))
 	result.Duration = time.Since(start)
 	if r.options.Display != nil {
 		result.Display = r.options.Display

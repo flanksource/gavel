@@ -1,12 +1,14 @@
 package gobuild
 
 import (
+	"bytes"
 	"context"
 	"debug/elf"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 
 	"github.com/flanksource/clicky/task"
@@ -66,6 +68,66 @@ func main() { _ = json.NewEncoder(os.Stdout).Encode(map[string]string{"value": o
 		Expect(result.Children).To(HaveLen(2))
 	})
 
+	DescribeTable("streams both channels before the Go program exits", func(remote bool) {
+		pkg := "example.com/build" + filepath.Base(module)
+		Expect(os.WriteFile(filepath.Join(module, "go.mod"), []byte("module "+pkg+"\n\ngo 1.21\n"), 0600)).To(Succeed())
+		var stdout, stderr bytes.Buffer
+		var mu sync.Mutex
+		var live []fixtures.LiveStreams
+		file := filepath.Join(workDir, "stream.fixture.yaml")
+		opts := fixtures.RunnerOptions{Paths: []string{file}, WorkDir: workDir, Stdout: &stdout, Stderr: &stderr,
+			ProgressSink: func(_ context.Context, snapshot fixtures.ExecutionSnapshot) error {
+				mu.Lock()
+				defer mu.Unlock()
+				var collect func(*fixtures.ExecutionNode)
+				collect = func(node *fixtures.ExecutionNode) {
+					if node.State == fixtures.ExecutionRunning && node.Streams != nil {
+						live = append(live, *node.Streams)
+					}
+					for _, child := range node.Children {
+						collect(child)
+					}
+				}
+				collect(snapshot.Root)
+				return nil
+			}}
+		target := "local"
+		if remote {
+			target = "target"
+			opts.Runners = &stepRunner{root: GinkgoT().TempDir(), platform: runnerapi.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH}}
+		}
+		input := fmt.Sprintf(`kind: Fixture
+steps:
+  - id: stream
+    kind: go
+    runsOn: %s
+    run: .
+    cwd: %q
+    args: [finished]
+    script: |
+      echo ready
+      echo warning >&2
+      sleep 1
+      exec "$@"
+`, target, module)
+		Expect(os.WriteFile(file, []byte(input), 0600)).To(Succeed())
+		runner, err := fixtures.NewRunner(opts)
+		Expect(err).NotTo(HaveOccurred())
+		tree, err := runner.Run()
+		Expect(err).NotTo(HaveOccurred())
+		mu.Lock()
+		defer mu.Unlock()
+		Expect(live).To(ContainElement(And(HaveField("Stdout", "ready\n"), HaveField("Stderr", HaveSuffix("warning\n")))))
+		Expect(stderr.String()).To(ContainSubstring(pkg + "\n"))
+		Expect(stderr.String()).To(HaveSuffix("warning\n"))
+		if remote {
+			Expect(stderr.String()).To(HavePrefix("pushing\r"))
+		}
+		Expect(stdout.String()).To(Equal("ready\n{\"env\":\"\",\"value\":\"finished\"}\n"))
+		result := tree.Children[0].Children[0].Results
+		Expect([]string{result.Stdout, result.Stderr}).To(Equal([]string{stdout.String(), "warning\n"}))
+	}, Entry("locally", false), Entry("on a runner", true))
+
 	It("passes the program and its args to a script that redirects its output", func() {
 		result := run(nil, `    args: [render]
     script: |
@@ -97,6 +159,8 @@ func main() { _ = json.NewEncoder(os.Stdout).Encode(map[string]string{"value": o
 		runner := &stepRunner{root: GinkgoT().TempDir(), platform: runnerapi.Platform{OS: "linux", Arch: "arm64"}, failCopy: true}
 		result := run(runner, "    runsOn: target\n"+items)
 		Expect(result.Error).To(ContainSubstring("transfer refused"))
+		report := result.Metadata["runsOn"].(fixtures.RunsOnReport)
+		Expect(report.Phases).To(ContainElements(HaveField("Name", "Building Go executable (linux/arm64)"), HaveField("Name", "Uploading executable")))
 		Expect(runner.machine).To(Equal(elf.EM_AARCH64))
 		Expect(runner.calls).To(Equal([]string{"sync", "copy", "remove"}))
 	})
@@ -106,6 +170,8 @@ func main() { _ = json.NewEncoder(os.Stdout).Encode(map[string]string{"value": o
 		runner := &stepRunner{root: GinkgoT().TempDir(), platform: runnerapi.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH}}
 		result := run(runner, "    runsOn: target\n"+items)
 		Expect(result.Error).To(ContainSubstring("go run"))
+		report := result.Metadata["runsOn"].(fixtures.RunsOnReport)
+		Expect(report.Phases[len(report.Phases)-1].Name).To(HavePrefix("Building Go executable"))
 		Expect(runner.calls).To(Equal([]string{"sync"}))
 	})
 })
@@ -129,7 +195,10 @@ func (r *stepRunner) Resolve(context.Context, string) (runnerapi.Runner, error) 
 	return r, nil
 }
 
-func (r *stepRunner) SyncUp(context.Context, string, []string) error {
+func (r *stepRunner) SyncUp(ctx context.Context, _ string, _ []string) error {
+	if output := runnerapi.ToolOutputFrom(ctx); output != nil {
+		output(true, []byte("pushing\r"))
+	}
 	r.calls = append(r.calls, "sync")
 	return nil
 }

@@ -230,6 +230,8 @@ type ExecFixtureBase struct {
 	Exec string `yaml:"exec,omitempty" json:"exec,omitempty"`
 	// Args are the base arguments to pass to the command
 	Args []string `yaml:"args,omitempty" json:"args,omitempty"`
+	// LiteralArgs holds the positions of already resolved $file and $cel inputs.
+	LiteralArgs map[int]bool `yaml:"-" json:"-"`
 	// Env defines environment variables for the tests
 	Env map[string]any `yaml:"env,omitempty" json:"env,omitempty"`
 	// Working directory for executing tests
@@ -326,6 +328,9 @@ func (e ExecFixtureBase) Template(data map[string]any, env map[string]string) (E
 	e.Args = args
 
 	for i := range e.Args {
+		if e.LiteralArgs[i] {
+			continue
+		}
 		// A `-c` script body is left to the shell: it may assign the variables
 		// it reads, which an expansion from the environment would pre-empt.
 		if i == 1 && e.Args[0] == "-c" {
@@ -419,6 +424,7 @@ func (e ExecFixtureBase) MergeInto(other ExecFixtureBase) ExecFixtureBase {
 	}
 	if len(other.Args) > 0 {
 		merged.Args = other.Args
+		merged.LiteralArgs = other.LiteralArgs
 	}
 	// A copy: e.Env is the file's (or document's) env, shared by every test in
 	// it, and the merged map is filled per test.

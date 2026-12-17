@@ -2,6 +2,8 @@ package types
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -20,7 +22,35 @@ func runStdinDocument(body string) fixtures.FixtureResult {
 	return results[0]
 }
 
+var _ = Describe("exec step arguments", func() {
+	It("passes a file and CEL output as separate literal arguments", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "example.sql")
+		Expect(os.WriteFile(path, []byte("SELECT {{.params.id}}"), 0600)).To(Succeed())
+		result := runStdinDocument(`
+kind: Fixture
+steps:
+  - exec: printf
+    args: ['%s|%s', {$file: '` + path + `'}, {$cel: "'two words'"}]
+    cel: stdout == 'SELECT {{.params.id}}|two words'
+`)
+		Expect(result.Status).To(Equal(task.StatusPASS), result.Error)
+	})
+})
+
 var _ = Describe("exec step stdin", func() {
+	It("pipes literal file contents to stdin", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "input.txt")
+		Expect(os.WriteFile(path, []byte("query"), 0600)).To(Succeed())
+		result := runStdinDocument(`
+kind: Fixture
+steps:
+  - exec: cat
+    stdin: {$file: '` + path + `'}
+    cel: stdout == 'query'
+`)
+		Expect(result.Status).To(Equal(task.StatusPASS), result.Error)
+	})
+
 	It("pipes a $cel-built JSON document to a script's stdin", func() {
 		result := runStdinDocument(`
 kind: Fixture

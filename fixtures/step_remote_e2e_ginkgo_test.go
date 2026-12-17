@@ -294,7 +294,9 @@ steps:
 		for _, result := range results {
 			Expect(result.Status).To(Equal(task.StatusPASS), result.Name+": "+result.Error)
 		}
-		Expect(results[1].Metadata["runsOn"]).To(Equal(fixtures.RunsOnReport{Runner: "box", Syncer: "copy"}))
+		report := results[1].Metadata["runsOn"].(fixtures.RunsOnReport)
+		Expect([]string{report.Runner, report.Syncer}).To(Equal([]string{"box", "copy"}))
+		Expect(report.Phases).To(ContainElement(HaveField("Name", "Downloading results")))
 		Expect(results[2].Stdout).To(Equal("on-box/hello"))
 		Expect(filepath.Join(local, ".runner")).NotTo(BeAnExistingFile())
 	})

@@ -196,6 +196,7 @@ func stepTexts(spec StepSpec) []string {
 		texts = append(texts, spec.Sync.Up...)
 		texts = append(texts, spec.Sync.Down...)
 		texts = append(texts, spec.Sync.Private)
+		texts = append(texts, spec.Sync.Folder)
 	}
 	return texts
 }

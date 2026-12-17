@@ -23,7 +23,11 @@ import (
 // stack and the running background steps. One is created per fixture file
 // (Runner) or per RunNodes call, and torn down when it ends.
 type StepScope struct {
-	Env *Env
+	monitorStream *outputStream
+	monitorMu     sync.Mutex
+	monitors      []*liveMonitor
+	localMonitors []*liveMonitor
+	Env           *Env
 
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -268,7 +272,7 @@ func (s *StepScope) Teardown(ctx context.Context) ([]FixtureResult, error) {
 	s.background, s.cleanups = nil, nil
 	s.mu.Unlock()
 
-	results := make([]FixtureResult, 0, len(background))
+	results := s.stopMonitors()
 	for i := len(background) - 1; i >= 0; i-- {
 		verdict := background[i].handle.Stop(ctx)
 		if verdict.Name == "" {

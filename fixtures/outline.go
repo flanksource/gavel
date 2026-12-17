@@ -159,7 +159,12 @@ func buildOutlineNode(node *FixtureNode, report *OutlineReport) *OutlineNode {
 		report.Files++
 	}
 
+	listed := false
 	for _, child := range node.Children {
+		if !listed && child.Test != nil && child.Test.Step != nil && len(child.Test.Step.FixtureMonitors) > 0 {
+			out.Children = append(out.Children, outlineMonitors(child.Test.Step.FixtureMonitors)...)
+			listed = true
+		}
 		childNode := buildOutlineNode(child, report)
 		if childNode == nil {
 			continue
@@ -210,7 +215,18 @@ func outlineSummary(fixture FixtureTest) string {
 	return fmt.Sprintf("exec %s (%d args)", exec.Exec, len(exec.Args))
 }
 
+func outlineMonitors(specs []MonitorSpec) []*OutlineNode {
+	var children []*OutlineNode
+	for _, spec := range specs {
+		children = append(children, &OutlineNode{Name: firstNonEmpty(spec.Name, spec.ID), Type: "monitor", Kind: "monitor", Summary: spec.Kind})
+	}
+	return children
+}
+
 func outlineSyntheticChildren(fixture FixtureTest) []*OutlineNode {
+	if fixture.Step != nil && len(fixture.Step.Monitors) > 0 {
+		return outlineMonitors(fixture.Step.Monitors)
+	}
 	if fixture.AIStep == nil {
 		return nil
 	}
