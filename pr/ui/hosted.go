@@ -83,6 +83,8 @@ var hostedPassThrough = []string{
 	"POST /api/v1/comments/sync", "POST /api/v1/comments/{id}/publish", "POST /api/v1/comments/{id}/publish-reply",
 	"POST /api/v1/comments/{id}/resolve-native", "POST /api/v1/comments/{id}/reopen-native", "GET /api/v1/comments/{id}/operation",
 	"POST /api/v1/comments/{id}/attachments", "GET /api/v1/comments/{id}/attachments/{attachment}",
+	// A hosted organization's comments have no agent routes, so the preview finds none.
+	"POST /api/v1/comments/delivery/preview",
 	"POST /api/v1/todo/steps", "DELETE /api/v1/todo/{id}/delete", "PUT /api/v1/todo/{id}/edit",
 	"POST /api/v1/todo/{id}/comment", "POST /api/v1/todo/{id}/labels", "POST /api/v1/todo/{id}/priority",
 	"POST /api/v1/todo/{id}/status", "POST /api/v1/todo/{id}/reopen", "POST /api/v1/todo/{id}/transfer",
@@ -152,6 +154,10 @@ func (s *Server) hostedRoutes(mux *http.ServeMux) http.Handler {
 		page := pattern == "/" && (r.Method == http.MethodGet || r.Method == http.MethodHead) && !strings.HasPrefix(r.URL.Path, "/api/")
 		if pattern == "GET /api/entities" {
 			serveHostedCatalog(w, r, mux, func(method, path string) bool { return hostedServes(mux, allowed, method, path) })
+			return
+		}
+		if r.Method == http.MethodGet && (r.URL.Path == "/api/chat/models" || r.URL.Path == "/api/chat/runtimes") {
+			s.serveHostedRuntimeCatalog(w, r)
 			return
 		}
 		if allowed[pattern] || allowed[narrowed] || page {
