@@ -1,6 +1,6 @@
 // Tests budgets per model: a used-up one refuses up front a run whose step asks for a model it
 // matches, stops only the runs that called such a model, never refuses the organization's model
-// keys, and caps the spend of a run of a model it matches.
+// keys, and caps the spend of a run of a model it matches, whoever's keys the run is on.
 package sandbox
 
 import (
@@ -112,4 +112,28 @@ func TestRemainingModelCostIsTheLeastAMatchingBudgetLeaves(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, capped)
 	assert.InDelta(t, 2.25, remaining, 1e-9, "what the organization's budget leaves")
+}
+
+func TestTheOrganizationsModelBudgetsHoldBackAndStopARunOnItsMembersOwnKeys(t *testing.T) {
+	dispatcher, db, org := newBudgetedDispatcher(t, &holdingExecutor{})
+	withModelKeys(t, dispatcher)
+	ctx := context.Background()
+	user := uuid.New()
+	require.NoError(t, db.Exec(`INSERT INTO users (id, issuer, clerk_user_id) VALUES (?, 'https://clerk.example', 'user_ada')`, user).Error)
+	_, err := dispatcher.Keys.SetPersonal(ctx, user, "claude-code-oauth-token", "sk-ant-oat01-dispatch-test-9876")
+	require.NoError(t, err)
+	_, err = dispatcher.Admission.Budgets.Set(ctx, org, nil, budget.Budget{Resource: budget.USD, Kind: budget.Cumulative, Amount: 2, Window: "now-1d"})
+	require.NoError(t, err)
+	scope := tenant.Scope{OrgID: org, UserID: &user}
+	spec := RunSpec{Kind: "agent", Provider: "anthropic", Models: []string{"claude-sonnet-4-5"}}
+
+	running, err := dispatcher.RecordRun(ctx, uuid.New(), scope, spec)
+	require.NoError(t, err)
+	defer running.Finish(nil)
+	spendOn(t, db, org, "claude-sonnet-4-5", 3, 100)
+	require.NoError(t, dispatcher.Enforce(ctx, org))
+	assert.Error(t, running.Context().Err(), "the used-up budget stops a run on Ada's own Claude subscription")
+
+	_, err = dispatcher.RecordRun(ctx, uuid.New(), scope, spec)
+	require.ErrorIs(t, err, ErrBudgetUsedUp, "and holds back the next")
 }

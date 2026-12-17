@@ -384,6 +384,21 @@ table "org_model_keys" {
     type = text
     default = ""
   }
+  # What the calls of the runs on the key may spend in a window ({"resource", "amount", "window"},
+  # as modelkeys.Budget); {} caps nothing.
+  column "budget" {
+    null = false
+    type = jsonb
+    default = sql("'{}'::jsonb")
+  }
+  # What each run on the key may spend, how many turns it may take and how many tokens each of its
+  # calls may write ({"cost", "maxTurns", "maxTokens"}, as modelkeys.SessionLimits); a step's own
+  # lower caps stay.
+  column "session_limits" {
+    null = false
+    type = jsonb
+    default = sql("'{}'::jsonb")
+  }
   primary_key { columns = [column.id] }
   index "org_model_keys_org_name_idx" {
     unique = true

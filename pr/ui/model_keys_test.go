@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/flanksource/commons-db/secret"
+	"github.com/flanksource/gavel/budget"
 	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/platform"
 	"github.com/flanksource/gavel/tenant"
@@ -115,6 +116,11 @@ func TestModelKeyRoutes(t *testing.T) {
 		"bad takeOver": {http.MethodDelete, "/api/model-keys/" + team.ID.String() + "?takeOver=nope", "", http.StatusBadRequest, `invalid takeOver \"nope\"`},
 		"invalid models": {http.MethodPut, "/api/model-keys/" + spare.ID.String() + "/models", `{"models":[{"model":"gpt-5.5"}],"defaultModel":"gpt-5.5"}`,
 			http.StatusBadRequest, "invalid model settings: gpt-5.5 is an OpenAI model, not one of Anthropic's"},
+		"invalid budget": {http.MethodPut, "/api/model-keys/" + spare.ID.String() + "/budget", `{"resource":"cpu","amount":2,"window":"now/M"}`,
+			http.StatusBadRequest, "invalid budget: a model key's budget counts tokens or usd, got cpu"},
+		"invalid session limits": {http.MethodPut, "/api/model-keys/" + spare.ID.String() + "/session-limits", `{"maxTurns":101}`,
+			http.StatusBadRequest, "invalid session limits: invalid maxTurns 101 (valid: 0-100, 0=runtime default)"},
+		"unknown budget key": {http.MethodDelete, "/api/model-keys/" + uuid.NewString() + "/budget", "", http.StatusNotFound, "has no model key"},
 	} {
 		status, body := call(admin, "org:admin", test.method, test.path, test.body)
 		assert.Equal(t, test.status, status, name)
@@ -148,6 +154,31 @@ func TestModelKeyRoutes(t *testing.T) {
 		DefaultModel: "claude-haiku-5-5", DefaultEffort: "medium",
 	}, narrowed.ModelSettings)
 
+	limit := `{"resource":"usd","amount":50,"window":"now/M"}`
+	for _, method := range []string{http.MethodPut, http.MethodDelete} {
+		status, body = call(member, "org:member", method, "/api/model-keys/"+spare.ID.String()+"/budget", limit)
+		assert.Equal(t, http.StatusForbidden, status, method)
+		assert.Contains(t, body, "only an organization admin can change its model keys", method)
+	}
+	status, body = call(admin, "org:admin", http.MethodPut, "/api/model-keys/"+team.ID.String()+"/budget", limit)
+	require.Equal(t, http.StatusOK, status, body)
+	var limited modelkeys.Summary
+	require.NoError(t, json.Unmarshal([]byte(body), &limited))
+	assert.Equal(t, modelkeys.Budget{Resource: budget.USD, Amount: 50, Window: "now/M"}, limited.Budget)
+	require.NotNil(t, limited.BudgetUse, "it answers how much of it is used")
+	assert.Zero(t, limited.BudgetUse.Used)
+
+	limits := `{"cost":5,"maxTurns":40,"maxTokens":8000,"requestTimeout":"2m"}`
+	status, body = call(member, "org:member", http.MethodPut, "/api/model-keys/"+team.ID.String()+"/session-limits", limits)
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Contains(t, body, "only an organization admin can change its model keys")
+	status, body = call(admin, "org:admin", http.MethodPut, "/api/model-keys/"+team.ID.String()+"/session-limits", limits)
+	require.Equal(t, http.StatusOK, status, body)
+	var held modelkeys.Summary
+	require.NoError(t, json.Unmarshal([]byte(body), &held))
+	assert.Equal(t, modelkeys.SessionLimits{Cost: 5, MaxTurns: 40, MaxTokens: 8000, RequestTimeout: "2m"}, held.SessionLimits)
+	require.NotNil(t, held.BudgetUse, "it answers the key whole, with its budget's use")
+
 	status, body = call(admin, "org:admin", http.MethodPost, "/api/model-keys/"+spare.ID.String()+"/use", "")
 	require.Equal(t, http.StatusNoContent, status, body)
 
@@ -160,6 +191,17 @@ func TestModelKeyRoutes(t *testing.T) {
 	assert.Equal(t, "Console fallback", listed.Keys[0].Name, "the key runs use first")
 	assert.True(t, listed.Keys[0].InUse)
 	assert.Equal(t, "claude-haiku-5-5", listed.Keys[0].DefaultModel, "the listing says what each key enables")
+	assert.Equal(t, "Team", listed.Keys[1].Name)
+	require.NotNil(t, listed.Keys[1].BudgetUse, "and how much of its budget is used")
+	assert.Equal(t, budget.USD, listed.Keys[1].Budget.Resource)
+
+	status, body = call(admin, "org:admin", http.MethodDelete, "/api/model-keys/"+team.ID.String()+"/budget", "")
+	require.Equal(t, http.StatusOK, status, body)
+	var unlimited modelkeys.Summary
+	require.NoError(t, json.Unmarshal([]byte(body), &unlimited))
+	assert.Equal(t, "Team", unlimited.Name)
+	assert.Zero(t, unlimited.Budget, "its budget is gone")
+	assert.Nil(t, unlimited.BudgetUse)
 
 	status, body = call(admin, "org:admin", http.MethodDelete, "/api/model-keys/"+spare.ID.String()+"?takeOver="+team.ID.String(), "")
 	require.Equal(t, http.StatusNoContent, status, body)
@@ -253,7 +295,7 @@ func TestPlatformAdminsSeeAnOrganizationsModelKeys(t *testing.T) {
 }
 
 func TestLocalRunsKeepGavelsModel(t *testing.T) {
-	assert.Nil(t, (&Server{}).tokenStepModel(uuid.New()), "serve without an organization database has no LLM tokens")
+	assert.Nil(t, (&Server{}).tokenStepModel(tenant.Scope{OrgID: uuid.New()}), "serve without an organization database has no LLM tokens")
 	db, _, _ := openOrgDB(t)
-	assert.Nil(t, (&Server{orgDB: db}).tokenStepModel(tenant.LocalOrgID), "the local organization has none")
+	assert.Nil(t, (&Server{orgDB: db}).tokenStepModel(tenant.Scope{OrgID: tenant.LocalOrgID}), "the local organization has none")
 }

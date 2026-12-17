@@ -81,6 +81,8 @@ type environment struct {
 	deadline time.Time
 	// holds, when set, keeps the run going after its transcript until its context ends.
 	holds bool
+	// turns are relayed as the run's events, as an API-mode run's are.
+	turns []captainai.Event
 }
 
 func (e *environment) Kind() api.SandboxKind { return api.SandboxSubstrate }
@@ -100,6 +102,9 @@ func (e *environment) RunRemote(ctx context.Context, in promptrun.Input, started
 	_, err := io.WriteString(in.EnvironmentOutput, "the environment's output\n")
 	require.NoError(e.t, err)
 	in.OnTranscript("claude", "-tmp-captain-run-src/session-1.jsonl", []byte(`{"type":"user"}`+"\n"))
+	for _, turn := range e.turns {
+		in.OnEvent(1, turn)
+	}
 	if e.holds {
 		select {
 		case <-ctx.Done():
@@ -388,6 +393,41 @@ func TestSubstrateRunnerCapsARunsSpendAtWhatItsModelCostBudgetLeaves(t *testing.
 	assert.Equal(t, 2.0, env.in.Resolved.Spec.Budget.Cost, "a step's own lower ceiling stays")
 }
 
+func TestSubstrateRunnerCapsTheSpendOfARunOnTheUsersOwnKeyToo(t *testing.T) {
+	env := &environment{t: t}
+	hosted := budgetedRun(t, env)
+	withModelKey(t, hosted, "anthropic-api-key", "sk-ant-api03-remote-test-WXYZ", modelkeys.ModelSettings{})
+	dispatcher := hosted.runner.Dispatcher
+	user := uuid.New()
+	require.NoError(t, dispatcher.DB.Exec(`INSERT INTO users (id, issuer, clerk_user_id) VALUES (?, 'https://clerk.example', 'user_ada')`, user).Error)
+	_, err := dispatcher.Keys.SetPersonal(t.Context(), user, "claude-code-oauth-token", "sk-ant-oat01-remote-test-9876")
+	require.NoError(t, err)
+	hosted.runner.Scope.UserID = &user
+
+	_, err = hosted.runner.Run(t.Context(), step())
+	require.NoError(t, err)
+	assert.Equal(t, 5.0, env.in.Resolved.Spec.Budget.Cost, "the organization's budget counts the calls on Ada's own key")
+}
+
+func TestSubstrateRunnerHoldsARunToTheSessionLimitsOfItsKeysTheLowerCapWinning(t *testing.T) {
+	env := &environment{t: t}
+	hosted := newHostedRun(t, env)
+	withModelKey(t, hosted, "anthropic-api-key", "sk-ant-api03-remote-test-WXYZ", modelkeys.ModelSettings{})
+	keys := hosted.runner.Dispatcher.Keys
+	team, ok, err := keys.InUseOf(t.Context(), hosted.org, "anthropic")
+	require.NoError(t, err)
+	require.True(t, ok)
+	_, err = keys.SetSessionLimits(t.Context(), hosted.org, team.ID, modelkeys.SessionLimits{Cost: 5, MaxTurns: 40, MaxTokens: 8000, RequestTimeout: "2m"})
+	require.NoError(t, err)
+
+	run := step()
+	run.Input.Resolved.Spec.Budget = api.Budget{Cost: 2, MaxTurns: 90, Timeout: "20m", RequestTimeout: "5m"}
+	_, err = hosted.runner.Run(t.Context(), run)
+	require.NoError(t, err)
+	assert.Equal(t, api.Budget{Cost: 2, MaxTurns: 40, MaxTokens: 8000, Timeout: "20m", RequestTimeout: "2m"}, env.in.Resolved.Spec.Budget,
+		"the step's lower cost stays; the key lowers its turns and request timeout and caps its tokens a call")
+}
+
 func TestSubstrateRunnerStopsARunOnceItsModelCostBudgetIsUsedUp(t *testing.T) {
 	env := &environment{t: t, holds: true}
 	hosted := budgetedRun(t, env)
@@ -524,6 +564,27 @@ func TestSubstrateRunnerRunsAStepOnItsKeysDefaultInPlaceOfAModelOrEffortTheKeyDo
 			assert.Contains(t, record.Spec.Models, test.model, "budgets count the model it runs on")
 		})
 	}
+}
+
+func TestSubstrateRunnerRunsAStepOnTheUsersOwnKeyAsAskedWhateverTheOrganizationsKeyEnables(t *testing.T) {
+	env := &environment{t: t}
+	hosted := newHostedRun(t, env)
+	withModelKey(t, hosted, "anthropic-api-key", "sk-ant-api03-remote-test-WXYZ", modelkeys.ModelSettings{
+		Models: []modelkeys.EnabledModel{{Model: "claude-haiku-5-5"}}, DefaultModel: "claude-haiku-5-5",
+	})
+	dispatcher := hosted.runner.Dispatcher
+	user := uuid.New()
+	require.NoError(t, dispatcher.DB.Exec(`INSERT INTO users (id, issuer, clerk_user_id) VALUES (?, 'https://clerk.example', 'user_ada')`, user).Error)
+	_, err := dispatcher.Keys.SetPersonal(t.Context(), user, "claude-code-oauth-token", "sk-ant-oat01-remote-test-9876")
+	require.NoError(t, err)
+	hosted.runner.Scope.UserID = &user
+
+	run := step()
+	run.Input.Resolved.Spec.Model = api.Model{Name: "claude-sonnet-5-5", Effort: "max", Mode: api.ModeAgent}
+	_, err = hosted.runner.Run(t.Context(), run)
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-5-5", env.in.Resolved.Spec.Model.Name, "her own Claude subscription, which the organization's key doesn't govern")
+	assert.Empty(t, onlyRun(t, hosted).Spec.Requested)
 }
 
 func TestSubstrateRunnerRunsAStepWithTheFallbacksItsOrganizationsKeysEnable(t *testing.T) {
@@ -731,6 +792,36 @@ func TestSubstrateRunnerSendsTheRunsAuthorWithItsHooks(t *testing.T) {
 	require.NoError(t, json.Unmarshal(env.in.HostData, &sent))
 	assert.Equal(t, &commitauthor.Author{Name: "ada", Email: "42+ada@users.noreply.github.com"}, sent.Author)
 	assert.Equal(t, map[string]string{"GAVEL_ISSUE_ID": "todo-1"}, sent.Env, "the step's own hook data stays")
+}
+
+// An API-mode step's calls reach serve as the transcript captain writes of them on this host, one
+// turn at a time, since the environment's run relays its turns rather than shipping a transcript.
+func TestSubstrateRunnerKeepsTheTranscriptOfAnAPIModeRunAsItsTurnsArrive(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	reply := captainai.Event{Kind: captainai.EventTurn, Model: "claude-haiku-5-5", Usage: &captainai.Usage{InputTokens: 2000, OutputTokens: 500},
+		Message: &api.Message{Role: api.RoleAssistant, Parts: []api.Part{{Type: api.PartText, Text: "triaged"}}}}
+	env := &environment{t: t, turns: []captainai.Event{reply}}
+	hosted := newHostedRun(t, env)
+	captain, err := captaindb.Open(t.Context(), captaindb.WithDSN(os.Getenv(database.EnvDSN)))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, captain.Close()) })
+	run := step()
+	run.Input.Resolved.Spec.Model = api.Model{Name: "claude-haiku-5-5", Provider: api.Anthropic, Mode: api.ModeAPI}
+	run.Input.Config.Model = run.Input.Resolved.Spec.Model
+	run.Input.Record = &promptrun.Recording{DB: captain, PromptRunID: uuid.New(), Origin: "gavel.todos",
+		Placement: promptrun.Placement{Sessions: []captaindb.CreateSessionInput{{ID: uuid.New(), Source: "gavel", Provider: "todos", HostID: captaindb.LocalHostID(), CWD: "/work", Title: "Triage"}}}}
+
+	_, err = hosted.runner.Run(t.Context(), run)
+	require.NoError(t, err)
+	recorded, err := captain.GetPromptRun(t.Context(), run.Input.Record.PromptRunID)
+	require.NoError(t, err)
+	require.NotNil(t, recorded.ExecutionSessionID)
+	session, err := captain.GetSession(t.Context(), *recorded.ExecutionSessionID)
+	require.NoError(t, err)
+	require.Len(t, hosted.transcripts, 2, "the agent's transcript, then the API transcript as of the turn")
+	kept := hosted.transcripts[1]
+	assert.True(t, strings.HasPrefix(kept, hosted.org.String()+" api/"+session.ProviderSessionID+".jsonl "), kept)
+	assert.Contains(t, kept, `"triaged"`, "the turn was written before it was kept")
 }
 
 // A hosted step's prompt run says where and how its environment ran, in its metadata's substrate.

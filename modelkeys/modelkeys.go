@@ -130,6 +130,12 @@ type Summary struct {
 	Personal bool `json:"personal,omitempty"`
 	// ModelSettings are what the key's runs may call; a personal key's enable every model.
 	ModelSettings
+	// SessionLimits cap each run on an organization's key; zero caps nothing.
+	SessionLimits SessionLimits `json:"sessionLimits,omitzero"`
+	// Budget caps what the calls on an organization's key spend; zero caps nothing.
+	Budget Budget `json:"budget,omitzero"`
+	// BudgetUse is how much of Budget is used, as List reads it; nil without a budget.
+	BudgetUse *BudgetUse `json:"budgetUse,omitempty" gorm:"-"`
 }
 
 // NewKey is a key to add: its name, kind and value, and whether runs use it from now on. A
@@ -166,7 +172,7 @@ type Store struct {
 // its runs' use runs.
 const summaryColumns = `k.id, k.name, k.provider, k.kind, k.hint, k.in_use, k.updated_at, k.updated_by,
 	COALESCE(NULLIF(u.name, ''), u.email, '') AS updated_by_name, runs.runs_this_month, runs.last_used_at,
-	k.models, k.default_model, k.default_effort`
+	k.models, k.default_model, k.default_effort, k.budget, k.session_limits`
 
 // summaryFrom is the FROM clause of summaryColumns.
 const summaryFrom = `org_model_keys k LEFT JOIN users u ON u.id = k.updated_by
@@ -415,13 +421,20 @@ func (s Store) Delete(ctx context.Context, org, id uuid.UUID, takeOver *uuid.UUI
 	})
 }
 
-// List returns org's keys without their values: by provider, the key in use first, then the
-// spares by name.
+// List returns org's keys without their values, each with how much of its budget is used: by
+// provider, the key in use first, then the spares by name.
 func (s Store) List(ctx context.Context, org uuid.UUID) ([]Summary, error) {
 	keys := []Summary{}
 	if err := s.DB.WithContext(ctx).Raw(`SELECT `+summaryColumns+` FROM `+summaryFrom+`
 		WHERE k.org_id = ? ORDER BY k.provider, k.in_use DESC, k.name`, org).Scan(&keys).Error; err != nil {
 		return nil, fmt.Errorf("read organization %s's model keys: %w", org, err)
+	}
+	for i := range keys {
+		use, err := s.BudgetUse(ctx, keys[i])
+		if err != nil {
+			return nil, err
+		}
+		keys[i].BudgetUse = use
 	}
 	return keys, nil
 }
@@ -449,16 +462,27 @@ func (s Store) InUseOf(ctx context.Context, org uuid.UUID, provider string) (key
 	return keys[i], true, nil
 }
 
-// StepModel is the model a hosted step runs on in org in place of the model, of provider and in
-// mode, that gavel's own prompt for it names: the default model of the key provider's runs use;
-// when org has no key of provider, that of the first key its runs use of another provider, or
-// that provider's default model in mode as captain's catalog knows it. OpenRouter's token never
-// stands in for another provider's. Empty keeps the prompt's model.
-func (s Store) StepModel(ctx context.Context, org uuid.UUID, provider string, mode api.RuntimeMode) (string, error) {
-	keys, err := s.InUse(ctx, org)
+// StepModel is the model a hosted step that user starts runs on in org in place of the model, of
+// provider and in mode, that gavel's own prompt for it names. On user's own key of provider, which
+// no organization's default governs, the prompt's model stays; else it is the default model of the
+// key provider's runs in org use. When neither has a key of provider, the first other key the run
+// could use stands in, user's own before org's: its default model, or that provider's default
+// model in mode as captain's catalog knows it. OpenRouter's token never stands in for another
+// provider's. Empty keeps the prompt's model. A run without a user, nil, has no keys of its own.
+func (s Store) StepModel(ctx context.Context, org uuid.UUID, user *uuid.UUID, provider string, mode api.RuntimeMode) (string, error) {
+	keys := []Summary{}
+	if user != nil {
+		personal, err := s.ListPersonal(ctx, *user)
+		if err != nil {
+			return "", err
+		}
+		keys = personal
+	}
+	orgKeys, err := s.InUse(ctx, org)
 	if err != nil {
 		return "", err
 	}
+	keys = append(keys, orgKeys...)
 	if i := slices.IndexFunc(keys, func(key Summary) bool { return key.Provider == provider }); i >= 0 {
 		return keys[i].DefaultModel, nil
 	}
@@ -569,6 +593,28 @@ func (s Store) RunValue(ctx context.Context, org, run uuid.UUID, provider string
 		return s.Value(ctx, org, *rows[0].KeyID)
 	}
 	return s.ValueInUse(ctx, org, provider)
+}
+
+// RunOrgKey is the organization key of provider org's run gets, as RunValue decrypts it: the key
+// it started with or, without one or once that was deleted, the one org's runs use. ok is false
+// for a run on its user's own key, and when org has no key of provider.
+func (s Store) RunOrgKey(ctx context.Context, org, run uuid.UUID, provider string) (key Summary, ok bool, err error) {
+	var rows []struct {
+		KeyID    *uuid.UUID
+		Personal bool
+	}
+	if err := s.DB.WithContext(ctx).Raw(`SELECT key_id, personal FROM sandbox_run_model_keys WHERE run_id = ? AND provider = ?`, run, provider).
+		Scan(&rows).Error; err != nil {
+		return Summary{}, false, fmt.Errorf("read run %s's %s key: %w", run, provider, err)
+	}
+	switch {
+	case len(rows) == 1 && rows[0].Personal:
+		return Summary{}, false, nil
+	case len(rows) == 1 && rows[0].KeyID != nil:
+		key, err := s.get(ctx, org, *rows[0].KeyID)
+		return key, err == nil, err
+	}
+	return s.InUseOf(ctx, org, provider)
 }
 
 // owner is encrypted in front of a key and checked on decrypting, so a ciphertext copied into

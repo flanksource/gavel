@@ -171,6 +171,13 @@ func (d *Dispatcher) credentials(ctx context.Context, org uuid.UUID, user *uuid.
 		credentials = append(credentials, substrate.Credential{Host: k.Host, Header: k.Header, Prefix: k.Prefix, Env: k.Env, URI: d.CredentialURI(run, k.Provider)})
 		keys = append(keys, key)
 	}
+	// A token whose budget is used up holds back the agent runs that would call it, as the
+	// organization's model budgets do.
+	if spec.Kind == "agent" {
+		if err := UsedUpTokens(ctx, d.Keys, keys); err != nil {
+			return nil, nil, err
+		}
+	}
 	return credentials, keys, nil
 }
 
@@ -455,7 +462,7 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 	run.mu.Lock()
 	run.handle = handle
 	run.mu.Unlock()
-	d.track(run.ID, scope.OrgID, spec.Kind == "agent", spec.Models, func(reason error) {
+	d.track(run.ID, scope.OrgID, spec.Kind == "agent", spec.Models, recorded.keys, func(reason error) {
 		d.setStatusMessage(context.WithoutCancel(ctx), run.ID, "stopping", "stopped: "+reason.Error())
 		if err := handle.Cancel(context.WithoutCancel(ctx)); err != nil {
 			logger.Warnf("stop sandbox run %s: %v", run.ID, err)
@@ -526,6 +533,9 @@ type recordedRun struct {
 	credentials []substrate.Credential
 	env         map[string]string
 	template    OrgTemplate
+	// keys are the model keys an agent run started with, whose used-up budgets stop it; none for
+	// another run, as the organization's model budgets don't hold it back.
+	keys []modelkeys.Summary
 	// sandbox is the run's turn in its sticky sandbox, once it has it.
 	sandbox *StickyLease
 }
@@ -579,6 +589,9 @@ func (d *Dispatcher) record(ctx context.Context, id uuid.UUID, scope tenant.Scop
 		return recordedRun{}, err
 	}
 	recorded := recordedRun{credentials: credentials}
+	if spec.Kind == "agent" {
+		recorded.keys = keys
+	}
 	if err := d.withGitHubCredential(ctx, id, scope.OrgID, spec, &recorded); err != nil {
 		return recordedRun{}, fmt.Errorf("start sandbox run %s: %w", id, err)
 	}
@@ -667,6 +680,8 @@ type RecordedRun struct {
 	// Template is the substrate template its environment is created from, its organization's;
 	// empty is the backend's own.
 	Template string
+	// Keys are the model keys an agent run started with, whose session limits hold it.
+	Keys []modelkeys.Summary
 	// Log takes the run's output, which is stored as its log and shown on its task.
 	Log     io.Writer
 	ctx     context.Context
@@ -736,12 +751,12 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 	watchCtx, stopWatching := context.WithTimeout(runCtx, d.RunLifetime())
 	running := make(chan struct{})
 	go d.watchActor(watchCtx, id, JobName(id), running)
-	d.track(id, scope.OrgID, spec.Kind == "agent", spec.Models, func(reason error) {
+	d.track(id, scope.OrgID, spec.Kind == "agent", spec.Models, recorded.keys, func(reason error) {
 		d.setStatusMessage(context.WithoutCancel(ctx), id, "stopping", "stopped: "+reason.Error())
 		stop(reason)
 	})
 	var startOnce sync.Once
-	return &RecordedRun{ID: id, Token: token, Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Log: writer, ctx: runCtx,
+	return &RecordedRun{ID: id, Token: token, Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Keys: recorded.keys, Log: writer, ctx: runCtx,
 		report: func(event promptrun.EnvironmentEvent) { d.environmentEvent(ctx, id, event) },
 		started: func() {
 			startOnce.Do(func() {
