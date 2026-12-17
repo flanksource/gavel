@@ -342,10 +342,13 @@ created from the runner image. The environment is deleted once the job exits or 
   used up, an agent run that would use the token, for its model or a fallback's, is refused
   saying so, the runs that started with it stop as a used-up organization budget stops them, and
   the credential provider is refused it. A token's session limits (its card's **Limits**, or `PUT
-  /api/model-keys/{id}/session-limits`, `{"cost", "maxTurns", "maxTokens"}`, zero leaving one to
-  the step) hold each agent run that started with it: the most it spends in USD, its agent's turns
-  (at most 100) and the output tokens of each model call. They lower the caps a step names and
-  never raise them, the lowest of each key a run uses winning. A member's own key of a provider (a Claude subscription or Anthropic API key,
+  /api/model-keys/{id}/session-limits`, `{"cost", "maxTurns", "maxTokens", "requestTimeout"}`, zero
+  or empty leaving one to the step) hold each agent run that started with it: the most it spends in
+  USD, its agent's turns (at most 100), the output tokens of each model call, and how long one
+  request to the provider may take before the run gives it up and retries it (a duration such as
+  `2m`, captain's `budget.requestTimeout`; Claude and API-mode runs apply it, Codex runs don't and
+  captain warns). They lower the caps a step names and never raise them, the lowest of each key a
+  run uses winning. A member's own key of a provider (a Claude subscription or Anthropic API key,
   under their profile's Model keys) takes the place of the organization's for the agent runs they
   start: those runs call any model, at any effort the model takes, gavel's own steps keep their
   prompt's model on it, and a step whose prompt's provider neither has a key of runs on the

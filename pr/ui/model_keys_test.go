@@ -167,7 +167,7 @@ func TestModelKeyRoutes(t *testing.T) {
 	require.NotNil(t, limited.BudgetUse, "it answers how much of it is used")
 	assert.Zero(t, limited.BudgetUse.Used)
 
-	limits := `{"cost":5,"maxTurns":40,"maxTokens":8000}`
+	limits := `{"cost":5,"maxTurns":40,"maxTokens":8000,"requestTimeout":"2m"}`
 	status, body = call(member, "org:member", http.MethodPut, "/api/model-keys/"+team.ID.String()+"/session-limits", limits)
 	assert.Equal(t, http.StatusForbidden, status)
 	assert.Contains(t, body, "only an organization admin can change its model keys")
@@ -175,7 +175,7 @@ func TestModelKeyRoutes(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, body)
 	var held modelkeys.Summary
 	require.NoError(t, json.Unmarshal([]byte(body), &held))
-	assert.Equal(t, modelkeys.SessionLimits{Cost: 5, MaxTurns: 40, MaxTokens: 8000}, held.SessionLimits)
+	assert.Equal(t, modelkeys.SessionLimits{Cost: 5, MaxTurns: 40, MaxTokens: 8000, RequestTimeout: "2m"}, held.SessionLimits)
 	require.NotNil(t, held.BudgetUse, "it answers the key whole, with its budget's use")
 
 	status, body = call(admin, "org:admin", http.MethodPost, "/api/model-keys/"+spare.ID.String()+"/use", "")

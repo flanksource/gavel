@@ -416,15 +416,15 @@ func TestSubstrateRunnerHoldsARunToTheSessionLimitsOfItsKeysTheLowerCapWinning(t
 	team, ok, err := keys.InUseOf(t.Context(), hosted.org, "anthropic")
 	require.NoError(t, err)
 	require.True(t, ok)
-	_, err = keys.SetSessionLimits(t.Context(), hosted.org, team.ID, modelkeys.SessionLimits{Cost: 5, MaxTurns: 40, MaxTokens: 8000})
+	_, err = keys.SetSessionLimits(t.Context(), hosted.org, team.ID, modelkeys.SessionLimits{Cost: 5, MaxTurns: 40, MaxTokens: 8000, RequestTimeout: "2m"})
 	require.NoError(t, err)
 
 	run := step()
-	run.Input.Resolved.Spec.Budget = api.Budget{Cost: 2, MaxTurns: 90, Timeout: "20m"}
+	run.Input.Resolved.Spec.Budget = api.Budget{Cost: 2, MaxTurns: 90, Timeout: "20m", RequestTimeout: "5m"}
 	_, err = hosted.runner.Run(t.Context(), run)
 	require.NoError(t, err)
-	assert.Equal(t, api.Budget{Cost: 2, MaxTurns: 40, MaxTokens: 8000, Timeout: "20m"}, env.in.Resolved.Spec.Budget,
-		"the step's lower cost stays; the key lowers its turns and caps its tokens a call")
+	assert.Equal(t, api.Budget{Cost: 2, MaxTurns: 40, MaxTokens: 8000, Timeout: "20m", RequestTimeout: "2m"}, env.in.Resolved.Spec.Budget,
+		"the step's lower cost stays; the key lowers its turns and request timeout and caps its tokens a call")
 }
 
 func TestSubstrateRunnerStopsARunOnceItsModelCostBudgetIsUsedUp(t *testing.T) {

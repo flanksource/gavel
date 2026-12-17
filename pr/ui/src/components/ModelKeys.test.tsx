@@ -67,7 +67,7 @@ function stubServer(keys: ModelKey[], canEdit: boolean, respond?: (request: Requ
     if (method === 'GET') return new Response(JSON.stringify({ kinds, keys, canEdit }));
     if (method === 'PUT' && path.endsWith('/session-limits')) {
       const key = keys.find(k => k.id === id)!;
-      key.sessionLimits = Object.fromEntries(Object.entries(body as Record<string, number>).filter(([, v]) => v > 0));
+      key.sessionLimits = Object.fromEntries(Object.entries(body as Record<string, number | string>).filter(([, v]) => v));
       return new Response(JSON.stringify(key));
     }
     if (path.endsWith('/budget')) {
@@ -309,10 +309,10 @@ it('gives a key a budget, and takes it away', async () => {
 });
 
 it('says how each key limits each run', async () => {
-  stubServer([{ ...teamKey(), sessionLimits: { cost: 5, maxTurns: 40, maxTokens: 8000 } }, { ...consoleKey(), sessionLimits: { maxTurns: 1 } }, routerKey()], true);
+  stubServer([{ ...teamKey(), sessionLimits: { cost: 5, maxTurns: 40, maxTokens: 8000, requestTimeout: '2m' } }, { ...consoleKey(), sessionLimits: { maxTurns: 1 } }, routerKey()], true);
   render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
 
-  expect(within(await screen.findByRole('article', { name: 'Team key' })).getByText('Each run: up to $5.00, 40 turns, 8,000 tokens a call')).toBeTruthy();
+  expect(within(await screen.findByRole('article', { name: 'Team key' })).getByText('Each run: up to $5.00, 40 turns, 8,000 tokens a call, 2m a request')).toBeTruthy();
   expect(within(screen.getByRole('article', { name: 'Console fallback' })).getByText('Each run: up to 1 turn')).toBeTruthy();
   expect(within(screen.getByRole('article', { name: 'Router' })).getByText('No limit on each run')).toBeTruthy();
 });
@@ -325,20 +325,23 @@ it('limits each run on a key, and lifts the limits', async () => {
   fireEvent.change(dialog.getByLabelText('Cost (USD)'), { target: { value: '5' } });
   fireEvent.change(dialog.getByLabelText('Turns'), { target: { value: '40' } });
   fireEvent.change(dialog.getByLabelText('Tokens a model call writes'), { target: { value: '8000' } });
+  fireEvent.change(dialog.getByLabelText('Request timeout'), { target: { value: ' 2m ' } });
+  expect(dialog.getByText('How long one request to the provider may take before the run gives it up and retries it, such as 2m or 90s. Codex runs don\'t apply it.')).toBeTruthy();
   expect(dialog.getByText('A step asking for less keeps its own; one asking for more, or none, is held to these. Empty leaves it to the step.')).toBeTruthy();
   fireEvent.click(dialog.getByRole('button', { name: 'Save limits' }));
 
-  expect(await within(await screen.findByRole('article', { name: 'Team key' })).findByText('Each run: up to $5.00, 40 turns, 8,000 tokens a call')).toBeTruthy();
+  expect(await within(await screen.findByRole('article', { name: 'Team key' })).findByText('Each run: up to $5.00, 40 turns, 8,000 tokens a call, 2m a request')).toBeTruthy();
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(requests).toContainEqual({ method: 'PUT', url: '/api/model-keys/k1/session-limits', body: { cost: 5, maxTurns: 40, maxTokens: 8000 } });
+  expect(requests).toContainEqual({ method: 'PUT', url: '/api/model-keys/k1/session-limits', body: { cost: 5, maxTurns: 40, maxTokens: 8000, requestTimeout: '2m' } });
 
   fireEvent.click(screen.getByRole('button', { name: 'Limits for Team key' }));
   const editing = within(screen.getByRole('dialog', { name: 'Limits on each run on Team key' }));
   expect((editing.getByLabelText('Turns') as HTMLInputElement).value).toBe('40');
-  for (const label of ['Cost (USD)', 'Turns', 'Tokens a model call writes']) fireEvent.change(editing.getByLabelText(label), { target: { value: '' } });
+  expect((editing.getByLabelText('Request timeout') as HTMLInputElement).value).toBe('2m');
+  for (const label of ['Cost (USD)', 'Turns', 'Tokens a model call writes', 'Request timeout']) fireEvent.change(editing.getByLabelText(label), { target: { value: '' } });
   fireEvent.click(editing.getByRole('button', { name: 'Save limits' }));
   expect(await within(screen.getByRole('article', { name: 'Team key' })).findByText('No limit on each run')).toBeTruthy();
-  expect(requests).toContainEqual({ method: 'PUT', url: '/api/model-keys/k1/session-limits', body: { cost: 0, maxTurns: 0, maxTokens: 0 } });
+  expect(requests).toContainEqual({ method: 'PUT', url: '/api/model-keys/k1/session-limits', body: { cost: 0, maxTurns: 0, maxTokens: 0, requestTimeout: '' } });
 });
 
 it('shows why the server refused a key\'s budget', async () => {
