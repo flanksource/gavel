@@ -3,6 +3,7 @@ package provision
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	clickytask "github.com/flanksource/clicky/task"
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/remote/job"
+	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/verify"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -202,6 +204,23 @@ var _ = Describe("Status tasks", func() {
 })
 
 var _ = Describe("ExecRunner", func() {
+	It("streams cross-build output by channel and preserves error diagnostics", func() {
+		var stdout, stderr strings.Builder
+		ctx := runnerapi.WithToolOutput(context.Background(), func(isErr bool, p []byte) {
+			if isErr {
+				stderr.Write(p)
+			} else {
+				stdout.Write(p)
+			}
+		})
+		root := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(root, "Makefile"), []byte("build-cross:\n\t@echo building\n\t@echo diagnostic >&2\n\t@false\n"), 0600)).To(Succeed())
+		_, err := buildCheckout(ctx, root, linuxArm64, BinaryOptions{Runner: ExecRunner{}, Task: &clickytask.Task{}})
+		Expect(err).To(MatchError(ContainSubstring("diagnostic")))
+		Expect(stdout.String()).To(ContainSubstring("building"))
+		Expect(stderr.String()).To(ContainSubstring("diagnostic"))
+	})
+
 	It("streams each output line as it is written and still returns the whole stdout", func() {
 		var mu sync.Mutex
 		var lines []string

@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/verify"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -151,6 +152,7 @@ func PushSSH(ctx context.Context, push SSHPush) error {
 	cmd.Dir = push.GitRoot
 	cmd.Env = append(os.Environ(), "GIT_SSH_COMMAND="+sshCommand, "LC_ALL=C")
 	cmd.Stdout, cmd.Stderr = push.Output, push.Output
+	runnerapi.ToolOutputFrom(ctx).Tee(cmd)
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("git push %s to %s: %w", push.SHA, push.Runner.URL, err)
 	}

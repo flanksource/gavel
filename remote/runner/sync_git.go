@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/utils"
 )
 
@@ -207,6 +208,7 @@ func (s gitSyncer) push(ctx context.Context, req pushRequest) (pushedSnapshot, e
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	if err := runGitPush(ctx, req.Repo, nil, func(out io.Writer) error {
 		cmd.Stdout, cmd.Stderr = out, out
+		runnerapi.ToolOutputFrom(ctx).Tee(cmd)
 		return cmd.Run()
 	}); err != nil {
 		return pushedSnapshot{}, fmt.Errorf("remote runner %s: git push %s: %w", s.t.Runner, req.Snapshot.SHA, err)

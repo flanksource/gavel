@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	clickytask "github.com/flanksource/clicky/task"
+	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/utils"
 	"golang.org/x/mod/modfile"
 )
@@ -125,7 +126,7 @@ func GavelCheckout(dir string) (string, error) {
 func buildCheckout(ctx context.Context, root string, platform Platform, opts BinaryOptions) (Binary, error) {
 	opts.Task.SetDescription("build gavel for " + platform.OS + "/" + platform.Arch)
 	args := []string{"-C", root, "build-cross", "GOOS=" + platform.OS, "GOARCH=" + platform.Arch}
-	if _, err := opts.Runner.Run(ctx, Command{Name: "make", Args: args}); err != nil {
+	if _, err := opts.Runner.Run(ctx, Command{Name: "make", Args: args, Output: runnerapi.ToolOutputFrom(ctx)}); err != nil {
 		return Binary{}, fmt.Errorf("build gavel for %s/%s: %w", platform.OS, platform.Arch, err)
 	}
 	path := filepath.Join(root, ".bin", "gavel_"+platform.OS+"_"+platform.Arch)

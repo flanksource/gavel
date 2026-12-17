@@ -4,10 +4,35 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"strings"
+
+	"github.com/Masterminds/semver/v3"
 
 	"github.com/flanksource/gavel/remote/provision"
 	"github.com/flanksource/gavel/remote/runnerapi"
 )
+
+// First release with __fixture-worker --stdio.
+var minimumFixtureVersion = semver.MustParse("0.0.187")
+
+func (t *Remote) checkFixtureVersion(ctx context.Context) error {
+	output, err := run(ctx, t.transport.Exec, []string{"gavel", "version"}, nil)
+	if err != nil {
+		return fmt.Errorf("remote runner %s: check fixture worker version: %w", t.Name(), err)
+	}
+	fields := strings.Fields(output)
+	if len(fields) < 2 || fields[0] != "gavel" {
+		return fmt.Errorf("remote runner %s: invalid gavel version output %q", t.Name(), output)
+	}
+	version, err := semver.StrictNewVersion(strings.TrimPrefix(fields[1], "v"))
+	if err != nil {
+		return fmt.Errorf("remote runner %s: invalid gavel version %q: %w", t.Name(), fields[1], err)
+	}
+	if version.LessThan(minimumFixtureVersion) {
+		return fmt.Errorf("remote runner %s has gavel %s, fixtures require v%s or later. Update the image and run gavel remote update %s", t.Name(), fields[1], minimumFixtureVersion, t.Name())
+	}
+	return nil
+}
 
 // GavelPath is where a runner's gavel binary lives under its work dir.
 func GavelPath(root string) string { return path.Join(root, ".gavel", "bin", "gavel") }

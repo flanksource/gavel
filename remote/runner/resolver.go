@@ -26,10 +26,11 @@ import (
 // Resolver opens, starts, probes and provisions the configured runners once
 // per process.
 type Resolver struct {
-	cfg     verify.RemoteConfig
-	opts    Options
-	mu      sync.Mutex
-	runners map[string]*resolution
+	cfg           verify.RemoteConfig
+	opts          Options
+	mu            sync.Mutex
+	runners       map[string]*resolution
+	fixtureWorker bool
 }
 
 // resolution is one runner's provisioned Remote and, once Resolve has
@@ -66,6 +67,13 @@ func NewResolver(cfg verify.RemoteConfig, opts Options) *Resolver {
 	return &Resolver{cfg: cfg, opts: opts, runners: map[string]*resolution{}}
 }
 
+// ForFixtures checks worker support independently of ordinary runner jobs.
+func (r *Resolver) ForFixtures() *Resolver {
+	resolver := NewResolver(r.cfg, r.opts)
+	resolver.fixtureWorker = true
+	return resolver
+}
+
 // WithWorkspace is a resolver of the same runners whose stable workspace is
 // name (--workspace) instead of the current branch's; "" keeps r's.
 func (r *Resolver) WithWorkspace(name string) *Resolver {
@@ -74,7 +82,9 @@ func (r *Resolver) WithWorkspace(name string) *Resolver {
 	}
 	opts := r.opts
 	opts.Workspace = name
-	return NewResolver(r.cfg, opts)
+	resolver := NewResolver(r.cfg, opts)
+	resolver.fixtureWorker = r.fixtureWorker
+	return resolver
 }
 
 // Has reports whether name is a configured runner.
@@ -221,6 +231,11 @@ func (r *Resolver) prepareGavel(ctx context.Context, runner *Remote) error {
 		return nil
 	}
 	if runner.cfg.Kubernetes != nil {
+		if r.fixtureWorker {
+			if err := runner.checkFixtureVersion(ctx); err != nil {
+				return err
+			}
+		}
 		runner.gavel = "gavel"
 		return nil
 	}

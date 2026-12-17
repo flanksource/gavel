@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/runnerapi"
 	"github.com/flanksource/gavel/sshkeys"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -27,12 +28,13 @@ import (
 // Command is one local command: its argv, its stdin, and, for a long-running
 // one, OnLine, which receives each stdout and stderr line as it is written.
 // An Interactive command, such as ssh-keygen asking for a passphrase, runs
-// attached to the terminal instead, so it takes no Stdin or OnLine.
+// attached to the terminal instead, so it takes no Stdin, OnLine or Output.
 type Command struct {
 	Name        string
 	Args        []string
 	Stdin       io.Reader
 	OnLine      func(line string)
+	Output      runnerapi.ToolOutput
 	Interactive bool
 }
 
@@ -61,6 +63,7 @@ func (ExecRunner) Run(ctx context.Context, command Command) ([]byte, error) {
 		defer errLines.Flush()
 		cmd.Stdout, cmd.Stderr = io.MultiWriter(&stdout, outLines), io.MultiWriter(&stderr, errLines)
 	}
+	command.Output.Tee(cmd)
 	if err := cmd.Run(); err != nil {
 		return stdout.Bytes(), fmt.Errorf("%s: %w: %s", shellJoin(append([]string{command.Name}, command.Args...)), err, strings.TrimSpace(stderr.String()))
 	}
@@ -70,8 +73,8 @@ func (ExecRunner) Run(ctx context.Context, command Command) ([]byte, error) {
 // runInteractive runs cmd on this process's terminal.
 func runInteractive(cmd *exec.Cmd, command Command) error {
 	line := shellJoin(append([]string{command.Name}, command.Args...))
-	if command.Stdin != nil || command.OnLine != nil {
-		return fmt.Errorf("%s: an interactive command runs on the terminal and takes no Stdin or OnLine", line)
+	if command.Stdin != nil || command.OnLine != nil || command.Output != nil {
+		return fmt.Errorf("%s: an interactive command runs on the terminal and takes no Stdin, OnLine or Output", line)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {

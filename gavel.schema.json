@@ -691,10 +691,18 @@
       "type": "object"
     },
     "MatchPatterns": {
-      "items": {
-        "type": "string"
-      },
-      "type": "array"
+      "description": "Pattern or list of patterns; `!` negates, `*` wildcards, commas separate alternatives.",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ]
     },
     "Memory": {
       "additionalProperties": false,
@@ -1030,6 +1038,60 @@
         "user"
       ],
       "type": "object"
+    },
+    "PromptMCP": {
+      "additionalProperties": false,
+      "properties": {
+        "set": {
+          "type": "object"
+        },
+        "tools": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PromptMCPTool"
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "PromptMCPTool": {
+      "description": "A policy for the catalog tool of the same name, or an alias of a catalog tool.",
+      "oneOf": [
+        {
+          "enum": [
+            "allow",
+            "ask",
+            "deny"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "description": {
+              "description": "Description the agent sees in place of the catalog's.",
+              "type": "string"
+            },
+            "permission": {
+              "enum": [
+                "allow",
+                "ask",
+                "deny"
+              ],
+              "type": "string"
+            },
+            "set": {
+              "description": "Arguments pinned on every call and hidden from the input schema.",
+              "type": "object"
+            },
+            "tool": {
+              "description": "The catalog tool this entry exposes under its own name.",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      ]
     },
     "ResourcePolicies": {
       "description": "Resource IDs mapped to enabled|disabled. A bare string array is accepted and means every listed item is enabled.",
@@ -1399,6 +1461,12 @@
           },
           "type": "object"
         },
+        "mcp": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PromptMCP"
+          },
+          "type": "object"
+        },
         "mediaTypes": {
           "items": {
             "type": "string"
@@ -1467,6 +1535,9 @@
         },
         "tools": {
           "$ref": "#/$defs/InlineTools"
+        },
+        "variables": {
+          "type": "object"
         },
         "workflow": {
           "$ref": "#/$defs/Workflow"
@@ -1805,6 +1876,12 @@
           },
           "type": "object"
         },
+        "mcp": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PromptMCP"
+          },
+          "type": "object"
+        },
         "mediaTypes": {
           "items": {
             "type": "string"
@@ -1874,6 +1951,9 @@
         },
         "tools": {
           "$ref": "#/$defs/InlineTools"
+        },
+        "variables": {
+          "type": "object"
         },
         "workflow": {
           "$ref": "#/$defs/Workflow"
@@ -2120,6 +2200,12 @@
                       },
                       "type": "object"
                     },
+                    "mcp": {
+                      "additionalProperties": {
+                        "$ref": "#/$defs/PromptMCP"
+                      },
+                      "type": "object"
+                    },
                     "mediaTypes": {
                       "items": {
                         "type": "string"
@@ -2189,6 +2275,9 @@
                     },
                     "tools": {
                       "$ref": "#/$defs/InlineTools"
+                    },
+                    "variables": {
+                      "type": "object"
                     },
                     "workflow": {
                       "$ref": "#/$defs/Workflow"
@@ -2292,6 +2381,12 @@
                         },
                         "type": "object"
                       },
+                      "mcp": {
+                        "additionalProperties": {
+                          "$ref": "#/$defs/PromptMCP"
+                        },
+                        "type": "object"
+                      },
                       "mediaTypes": {
                         "items": {
                           "type": "string"
@@ -2361,6 +2456,9 @@
                       },
                       "tools": {
                         "$ref": "#/$defs/InlineTools"
+                      },
+                      "variables": {
+                        "type": "object"
                       },
                       "workflow": {
                         "$ref": "#/$defs/Workflow"
@@ -4496,6 +4594,12 @@
                         },
                         "type": "object"
                       },
+                      "mcp": {
+                        "additionalProperties": {
+                          "$ref": "#/$defs/PromptMCP"
+                        },
+                        "type": "object"
+                      },
                       "mediaTypes": {
                         "items": {
                           "type": "string"
@@ -4565,6 +4669,9 @@
                       },
                       "tools": {
                         "$ref": "#/$defs/InlineTools"
+                      },
+                      "variables": {
+                        "type": "object"
                       },
                       "workflow": {
                         "$ref": "#/$defs/Workflow"
@@ -4764,6 +4871,37 @@
           },
           "description": "Captain spec overrides for named PR lifecycle steps.",
           "type": "object"
+        },
+        "verification": {
+          "description": "Run before enabling pull request auto-merge. All fixtures must pass.",
+          "items": {
+            "additionalProperties": false,
+            "description": "One verification fixture, inline or from a file.",
+            "oneOf": [
+              {
+                "required": [
+                  "inline"
+                ]
+              },
+              {
+                "required": [
+                  "ref"
+                ]
+              }
+            ],
+            "properties": {
+              "inline": {
+                "description": "Markdown fixture or YAML kind: Fixture document.",
+                "type": "string"
+              },
+              "ref": {
+                "description": "Fixture file relative to the repository root.",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -4867,14 +5005,14 @@
             "description": "Assigns the frameworks and linters it lists to a runner when its paths and when conditions pass. Rules are evaluated in order; the first matching rule wins.",
             "properties": {
               "frameworks": {
-                "description": "Test frameworks this rule offloads (e.g. go, vitest).",
+                "description": "Framework names such as go and vitest. Prefix with - to exclude. Exclusions alone select all other frameworks.",
                 "items": {
                   "type": "string"
                 },
                 "type": "array"
               },
               "linters": {
-                "description": "Linters this rule offloads (e.g. golangci-lint, eslint).",
+                "description": "Linter names such as golangci-lint and eslint. Prefix with - to exclude. Exclusions alone select all other linters.",
                 "items": {
                   "type": "string"
                 },
@@ -4910,7 +5048,7 @@
         "runners": {
           "additionalProperties": {
             "additionalProperties": false,
-            "description": "A remote runner: set exactly one of ssh, https, docker or kubernetes.",
+            "description": "A remote runner: set exactly one of ssh, https, docker, kubernetes or substrate.",
             "oneOf": [
               {
                 "required": [
@@ -4930,6 +5068,11 @@
               {
                 "required": [
                   "kubernetes"
+                ]
+              },
+              {
+                "required": [
+                  "substrate"
                 ]
               }
             ],
@@ -5103,6 +5246,11 @@
                     "description": "known_hosts file used to verify the runner's host key.",
                     "type": "string"
                   },
+                  "proxy": {
+                    "default": false,
+                    "description": "Gavel Proxy manages installation and upgrades of this SSH service.",
+                    "type": "boolean"
+                  },
                   "url": {
                     "description": "ssh://host[:port], optionally with a /\u003crepo\u003e or /\u003cowner\u003e/\u003crepo\u003e path used only for a checkout without a git origin. The port defaults to 22.",
                     "type": "string"
@@ -5110,6 +5258,20 @@
                 },
                 "required": [
                   "url"
+                ],
+                "type": "object"
+              },
+              "substrate": {
+                "additionalProperties": false,
+                "description": "Run in a Captain Substrate environment.",
+                "properties": {
+                  "backend": {
+                    "description": "Substrate backend name in ~/.captain.yaml.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "backend"
                 ],
                 "type": "object"
               },
@@ -5133,6 +5295,11 @@
                       "type": "string"
                     },
                     "type": "array"
+                  },
+                  "links": {
+                    "default": true,
+                    "description": "Sync the sibling checkouts the workspace links to (go.work use/replace, package.json link:/file: refs, node_modules symlinks) beside it on the runner, with their uncommitted changes. false builds against the released versions.",
+                    "type": "boolean"
                   },
                   "mode": {
                     "default": "auto",
@@ -6405,6 +6572,12 @@
                         },
                         "type": "object"
                       },
+                      "mcp": {
+                        "additionalProperties": {
+                          "$ref": "#/$defs/PromptMCP"
+                        },
+                        "type": "object"
+                      },
                       "mediaTypes": {
                         "items": {
                           "type": "string"
@@ -6474,6 +6647,9 @@
                       },
                       "tools": {
                         "$ref": "#/$defs/InlineTools"
+                      },
+                      "variables": {
+                        "type": "object"
                       },
                       "workflow": {
                         "$ref": "#/$defs/Workflow"
@@ -6827,6 +7003,12 @@
                 },
                 "type": "object"
               },
+              "mcp": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/PromptMCP"
+                },
+                "type": "object"
+              },
               "mediaTypes": {
                 "items": {
                   "type": "string"
@@ -6908,6 +7090,9 @@
               },
               "tools": {
                 "$ref": "#/$defs/InlineTools"
+              },
+              "variables": {
+                "type": "object"
               },
               "workflow": {
                 "$ref": "#/$defs/Workflow"
