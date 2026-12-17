@@ -72,21 +72,14 @@ var Kinds = []Kind{
 		Host: "api.openai.com", Header: "Authorization", Prefix: "Bearer ", Env: "OPENAI_API_KEY", KeyPrefix: "sk-"},
 	{Name: "openrouter-api-key", Provider: "openrouter", ProviderLabel: "OpenRouter", Label: "OpenRouter API key",
 		Host: "openrouter.ai", Header: "Authorization", Prefix: "Bearer ", Env: "ANTHROPIC_AUTH_TOKEN", KeyPrefix: "sk-or-v1-"},
-}
-
-// UpcomingProvider is a provider captain runs whose keys gavel doesn't take yet.
-type UpcomingProvider struct {
-	Provider      string `json:"provider"`
-	ProviderLabel string `json:"providerLabel"`
-}
-
-// ComingSoon are the providers captain runs only through their APIs, which a hosted run leaves no
-// transcript of, so gavel couldn't count their spend against an organization's budgets. Gavel
-// takes their keys once captain reports those calls' usage.
-var ComingSoon = []UpcomingProvider{
-	{Provider: "google", ProviderLabel: "Google"},
-	{Provider: "deepseek", ProviderLabel: "DeepSeek"},
-	{Provider: "jev", ProviderLabel: "TypeSafe (Jev)"},
+	// A Google AI Studio key, which Google's Gemini API takes in x-goog-api-key.
+	{Name: "google-api-key", Provider: "google", ProviderLabel: "Google", Label: "Gemini API key",
+		Host: "generativelanguage.googleapis.com", Header: "x-goog-api-key", Env: "GEMINI_API_KEY", KeyPrefix: "AIza"},
+	{Name: "deepseek-api-key", Provider: "deepseek", ProviderLabel: "DeepSeek", Label: "DeepSeek API key",
+		Host: "api.deepseek.com", Header: "Authorization", Prefix: "Bearer ", Env: "DEEPSEEK_API_KEY", KeyPrefix: "sk-"},
+	// TypeSafe's keys start with nothing gavel knows of, so the check with TypeSafe tells them.
+	{Name: "typesafe-api-key", Provider: "jev", ProviderLabel: "TypeSafe (Jev)", Label: "TypeSafe API key",
+		Host: "api.typesafe.ai", Header: "Authorization", Prefix: "Bearer ", Env: "TYPESAFE_API_KEY"},
 }
 
 // ProviderLabel names provider for people, as its kinds do; one gavel has no kind of is named as is.
@@ -360,10 +353,13 @@ func validate(kind Kind, value string) error {
 		return fmt.Errorf("%w: a Claude subscription token isn't an Anthropic API key", ErrInvalidKey)
 	}
 	// A shorter prefix, such as OpenAI's sk-, also starts every key of a kind with a longer one,
-	// a user's own included; the longest names what the key is.
+	// a user's own included; the longest names what the key is. A prefix more than one provider's
+	// keys start with, as sk- starts OpenAI's and DeepSeek's, names none.
+	kinds := slices.Concat(Kinds, PersonalKinds)
 	var match *Kind
-	for _, other := range slices.Concat(Kinds, PersonalKinds) {
-		if len(other.KeyPrefix) > len(kind.KeyPrefix) && strings.HasPrefix(value, other.KeyPrefix) &&
+	for _, other := range kinds {
+		shared := slices.ContainsFunc(kinds, func(k Kind) bool { return k.KeyPrefix == other.KeyPrefix && k.Provider != other.Provider })
+		if len(other.KeyPrefix) > len(kind.KeyPrefix) && strings.HasPrefix(value, other.KeyPrefix) && !shared &&
 			(match == nil || len(other.KeyPrefix) > len(match.KeyPrefix)) {
 			match = &other
 		}
@@ -439,11 +435,11 @@ func (s Store) List(ctx context.Context, org uuid.UUID) ([]Summary, error) {
 	return keys, nil
 }
 
-// InUse returns the keys org's runs use, one per provider that has any.
+// InUse returns the keys org's runs use, one per provider that has any, the earliest added first.
 func (s Store) InUse(ctx context.Context, org uuid.UUID) ([]Summary, error) {
 	keys := []Summary{}
 	if err := s.DB.WithContext(ctx).Raw(`SELECT `+summaryColumns+` FROM `+summaryFrom+`
-		WHERE k.org_id = ? AND k.in_use ORDER BY k.provider`, org).Scan(&keys).Error; err != nil {
+		WHERE k.org_id = ? AND k.in_use ORDER BY k.created_at, k.id`, org).Scan(&keys).Error; err != nil {
 		return nil, fmt.Errorf("read the model keys organization %s's runs use: %w", org, err)
 	}
 	return keys, nil
@@ -466,9 +462,10 @@ func (s Store) InUseOf(ctx context.Context, org uuid.UUID, provider string) (key
 // provider and in mode, that gavel's own prompt for it names. On user's own key of provider, which
 // no organization's default governs, the prompt's model stays; else it is the default model of the
 // key provider's runs in org use. When neither has a key of provider, the first other key the run
-// could use stands in, user's own before org's: its default model, or that provider's default
-// model in mode as captain's catalog knows it. OpenRouter's token never stands in for another
-// provider's. Empty keeps the prompt's model. A run without a user, nil, has no keys of its own.
+// could use whose provider runs mode stands in, user's own before org's, the earliest added first:
+// its default model, or that provider's default model in mode as captain's catalog knows it.
+// OpenRouter's token never stands in for another provider's. Empty keeps the prompt's model. A run
+// without a user, nil, has no keys of its own.
 func (s Store) StepModel(ctx context.Context, org uuid.UUID, user *uuid.UUID, provider string, mode api.RuntimeMode) (string, error) {
 	keys := []Summary{}
 	if user != nil {
@@ -487,16 +484,18 @@ func (s Store) StepModel(ctx context.Context, org uuid.UUID, user *uuid.UUID, pr
 		return keys[i].DefaultModel, nil
 	}
 	for _, key := range keys {
-		if key.Provider == "openrouter" {
+		other, ok := api.ProviderByName(key.Provider)
+		if key.Provider == "openrouter" || !ok {
+			continue
+		}
+		if _, err := other.RequireMode(mode); err != nil {
 			continue
 		}
 		if key.DefaultModel != "" {
 			return key.DefaultModel, nil
 		}
-		if other, ok := api.ProviderByName(key.Provider); ok {
-			if model := api.DefaultModelFor(other, mode); model != "" {
-				return model, nil
-			}
+		if model := api.DefaultModelFor(other, mode); model != "" {
+			return model, nil
 		}
 	}
 	return "", nil

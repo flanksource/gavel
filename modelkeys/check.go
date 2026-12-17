@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -33,6 +34,9 @@ var providerChecks = map[string]providerCheck{
 	"openai":    {path: "/v1/models", forbidden: "it may not list models"},
 	// OpenRouter's model list is public. Its current-key endpoint requires authentication.
 	"openrouter": {path: "/api/v1/key"},
+	"google":     {path: "/v1beta/models?pageSize=1", forbidden: "its project may not call the Gemini API, or the key is restricted from it"},
+	"deepseek":   {path: "/models"},
+	"jev":        {path: "/v1/models"},
 }
 
 // checkTimeout bounds asking the provider.
@@ -94,14 +98,23 @@ func (c Checker) Check(ctx context.Context, kind, value string) (CheckResult, er
 		return CheckResult{Accepted: true, Message: provider + " accepted the key."}, nil
 	case http.StatusBadRequest:
 		var answer struct {
-			Error struct{ Message string } `json:"error"`
+			Error struct {
+				Message string
+				Details []struct{ Reason string }
+			} `json:"error"`
 		}
-		if k.Provider == "anthropic" && json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&answer) == nil &&
-			strings.Contains(answer.Error.Message, "anthropic-workspace-id") {
+		if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&answer) != nil {
+			break
+		}
+		if k.Provider == "anthropic" && strings.Contains(answer.Error.Message, "anthropic-workspace-id") {
 			return CheckResult{Message: "Anthropic refused the key: it isn't scoped to a workspace, and gavel sends none. Create a key scoped to a single workspace."}, nil
 		}
+		// Google answers a key it doesn't know with HTTP 400, its reason in the error's details.
+		if k.Provider == "google" && slices.ContainsFunc(answer.Error.Details, func(d struct{ Reason string }) bool { return d.Reason == "API_KEY_INVALID" }) {
+			return CheckResult{Message: unknownKey(provider)}, nil
+		}
 	case http.StatusUnauthorized:
-		return CheckResult{Message: fmt.Sprintf("%[1]s refused the key: it isn't a key %[1]s knows, or it was revoked.", provider)}, nil
+		return CheckResult{Message: unknownKey(provider)}, nil
 	case http.StatusForbidden:
 		if check.forbidden == "" {
 			return CheckResult{Message: provider + " refused the key (HTTP 403)."}, nil
@@ -109,4 +122,9 @@ func (c Checker) Check(ctx context.Context, kind, value string) (CheckResult, er
 		return CheckResult{Message: fmt.Sprintf("%s refused the key: %s (HTTP 403).", provider, check.forbidden)}, nil
 	}
 	return CheckResult{}, fmt.Errorf("%w: %s answered HTTP %d; try again later", ErrCheckFailed, provider, resp.StatusCode)
+}
+
+// unknownKey says provider refused a key it doesn't know.
+func unknownKey(provider string) string {
+	return fmt.Sprintf("%[1]s refused the key: it isn't a key %[1]s knows, or it was revoked.", provider)
 }
