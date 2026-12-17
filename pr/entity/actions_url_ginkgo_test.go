@@ -45,7 +45,7 @@ var _ = Describe("Actions URL status", func() {
 				if polls > 1 {
 					status, conclusion = "completed", "success"
 				}
-				fmt.Fprintf(w, `{"jobs":[{"id":7,"name":"build","status":%q,"conclusion":%q},{"id":8,"name":"lint","status":"completed","conclusion":"failure"}]}`, status, conclusion)
+				fmt.Fprintf(w, `{"total_count":2,"jobs":[{"id":7,"run_id":101,"name":"build","status":%q,"conclusion":%q},{"id":8,"run_id":101,"name":"lint","status":"completed","conclusion":"failure"}]}`, status, conclusion)
 			case "/repos/acme/widgets/actions/jobs/7":
 				polls++
 				status, conclusion := "in_progress", ""

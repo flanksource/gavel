@@ -145,7 +145,9 @@ func TestTheDashboardServesAnAzurePullRequestsDetailThroughItsRemote(t *testing.
 		URL: server.URL + "/acme/Platform/_git/rules/pullrequest/9"}
 	s.publishResults(github.PRSearchResults{listed})
 
-	detail := s.fetchPRDetail(t.Context(), "acme/Platform/rules", 9, prDetailFetch{})
+	read, err := s.prDetailReader(t.Context(), listed.Repo, listed.Number)
+	require.NoError(t, err)
+	detail := read(prDetailFetch{})
 	assert.Equal(t, "this dashboard has no connection to read azure pull request acme/Platform/rules#9 through", detail.Error)
 
 	var asked []github.PRListItem
@@ -153,7 +155,7 @@ func TestTheDashboardServesAnAzurePullRequestsDetailThroughItsRemote(t *testing.
 		asked = append(asked, pr)
 		return azureRemote(t, server), nil
 	})
-	detail = s.fetchPRDetail(t.Context(), "acme/Platform/rules", 9, prDetailFetch{})
+	detail = read(prDetailFetch{})
 	require.Empty(t, detail.Error)
 	assert.Equal(t, "Tighten the rules", detail.PR.Title)
 	assert.Contains(t, detail.Runs, int64(31))

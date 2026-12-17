@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strings"
 
+	"github.com/flanksource/gavel/github/resource"
 	"github.com/flanksource/gavel/pr/blame"
 )
 
@@ -59,27 +61,30 @@ func commitAuthor(ctx context.Context, opts Options, sha string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	response, err := cachedGet(ctx, opts.cacheStore(), token, "/repos/"+repoPath+"/commits/"+url.PathEscape(sha), cachedGetOptions{})
-	if err != nil {
-		return "", err
-	}
-	var commit struct {
-		SHA    string `json:"sha"`
-		Author *struct {
-			Login string `json:"login"`
-		} `json:"author"`
-	}
-	if err := json.Unmarshal(response.Body, &commit); err != nil {
-		return "", fmt.Errorf("parse commit %s: %w", sha, err)
-	}
-	if commit.SHA != sha {
-		return "", fmt.Errorf("expected commit %s, received %q", sha, commit.SHA)
-	}
-	if commit.Author == nil {
-		return "", nil // GitHub has no linked account; retain the Git name and email.
-	}
-	if commit.Author.Login == "" {
-		return "", fmt.Errorf("GitHub returned an author without a login for %s", sha)
-	}
-	return commit.Author.Login, nil
+	req := resource.Request{Name: "commit-authors", Scope: opts.readScope(token), ID: repoPath + ":" + sha, TTL: commitTTL(sha)}
+	return resource.Read(ctx, req, func(ctx context.Context) (string, error) {
+		response, err := restGet(ctx, token, "/repos/"+repoPath+"/commits/"+url.PathEscape(sha), "")
+		if err != nil {
+			return "", err
+		}
+		var commit struct {
+			SHA    string `json:"sha"`
+			Author *struct {
+				Login string `json:"login"`
+			} `json:"author"`
+		}
+		if err := json.Unmarshal(response, &commit); err != nil {
+			return "", fmt.Errorf("parse commit %s: %w", sha, err)
+		}
+		if !fullSHA.MatchString(commit.SHA) || (fullSHA.MatchString(sha) && !strings.EqualFold(commit.SHA, sha)) {
+			return "", fmt.Errorf("expected commit %s, received %q", sha, commit.SHA)
+		}
+		if commit.Author == nil {
+			return "", nil // GitHub has no linked account; retain the Git name and email.
+		}
+		if commit.Author.Login == "" {
+			return "", fmt.Errorf("GitHub returned an author without a login for %s", sha)
+		}
+		return commit.Author.Login, nil
+	})
 }

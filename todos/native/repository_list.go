@@ -159,6 +159,8 @@ type IssueSelection struct {
 	WorkspaceIDs []uuid.UUID
 	// UpdatedSince, when set, keeps only issues updated at or after it.
 	UpdatedSince time.Time
+	Visibility   Visibility
+	CreatedBy    string
 }
 
 func (r *Repository) ListWorkspaceIssues(ctx context.Context, selection IssueSelection) ([]Issue, error) {
@@ -166,6 +168,14 @@ func (r *Repository) ListWorkspaceIssues(ctx context.Context, selection IssueSel
 	visible, visibleArgs := visibleIssue(ctx, "issue")
 	query := `SELECT ` + issueColumns + ` FROM ` + issueFrom + ` WHERE issue.workspace_id IN ? AND ` + inOrgWorkspace("issue.workspace_id") + ` AND ` + visible
 	args := append([]any{selection.WorkspaceIDs, r.org}, visibleArgs...)
+	if selection.Visibility != "" {
+		query += " AND issue.visibility = ?"
+		args = append(args, selection.Visibility)
+	}
+	if selection.CreatedBy != "" {
+		query += " AND issue.created_by_user_id = ?"
+		args = append(args, selection.CreatedBy)
+	}
 	if !selection.UpdatedSince.IsZero() {
 		query += ` AND issue.updated_at >= ?`
 		args = append(args, selection.UpdatedSince)

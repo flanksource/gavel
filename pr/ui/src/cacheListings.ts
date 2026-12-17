@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { cacheResourceKey, useCacheResource, type CacheResourcePage, type CacheResourceParams } from '@flanksource/clicky-ui/hooks';
+import { currentAuthMode } from './query';
 
 // The dashboard's four listings (projects, PRs, todos, comments) are served by
 // the server's clicky cache registry: PostgREST-filterable rows plus one change
@@ -7,6 +8,16 @@ import { cacheResourceKey, useCacheResource, type CacheResourcePage, type CacheR
 // feed (through the event hub) and refetches on each change.
 
 export const CACHE_BASE = '/api/cache-data';
+
+export function changeRecordID(key: string): string | undefined {
+  const slash = key.indexOf('/');
+  if (slash < 0) return;
+  try {
+    return decodeURIComponent(key.slice(slash + 1).replaceAll('+', ' '));
+  } catch {
+    return;
+  }
+}
 
 export type ListingResource = 'projects' | 'prs' | 'todos' | 'comments';
 
@@ -39,7 +50,8 @@ export function snapshotListing<T>(client: QueryClient, resource: ListingResourc
 
 /** Every row of a resource matching params, kept current by the resource's change feed. */
 export function useListing<T>(resource: ListingResource, { params, enabled = true }: { params?: CacheResourceParams; enabled?: boolean } = {}) {
-  return useCacheResource<T>({ base: CACHE_BASE, resource, params, enabled, all: true });
+  const follow = resource !== 'todos' || currentAuthMode() !== 'clerk';
+  return useCacheResource<T>({ base: CACHE_BASE, resource, params, enabled, all: true, follow });
 }
 
 /** A PostgREST operand: always quoted, so a value holding a comma, parenthesis or dot still parses as one value. */

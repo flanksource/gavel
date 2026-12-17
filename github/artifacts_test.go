@@ -9,13 +9,21 @@ import (
 	"github.com/flanksource/gavel/pr/model"
 )
 
+func extractTestZIP(data []byte) ([]byte, error) {
+	r, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return nil, err
+	}
+	return extractJSONFromZip(r)
+}
+
 func TestExtractJSONFromZip(t *testing.T) {
 	t.Run("extracts nested JSON result", func(t *testing.T) {
 		data := artifactZip(t, map[string]string{
 			"report/index.html":         "<html></html>",
 			"report/gavel-results.json": `{"tests":[]}`,
 		})
-		got, err := extractJSONFromZip(data)
+		got, err := extractTestZIP(data)
 		if err != nil {
 			t.Fatalf("extract JSON: %v", err)
 		}
@@ -25,7 +33,7 @@ func TestExtractJSONFromZip(t *testing.T) {
 	})
 
 	t.Run("classifies artifact without JSON as no results", func(t *testing.T) {
-		_, err := extractJSONFromZip(artifactZip(t, map[string]string{
+		_, err := extractTestZIP(artifactZip(t, map[string]string{
 			"report/index.html": "<html></html>",
 		}))
 		if !errors.Is(err, ErrArtifactResultsNotFound) {

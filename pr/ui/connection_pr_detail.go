@@ -82,7 +82,7 @@ func (s *Server) mergeConnectionPR(w http.ResponseWriter, r *http.Request, pr gi
 		writeJSONError(w, http.StatusBadGateway, fmt.Errorf("merge pull request %s#%d: %w", pr.Repo, pr.Number, err))
 		return
 	}
-	s.afterPRAction(pr.Repo, pr.Number)
+	s.afterPRAction(r.Context(), pr.Repo, pr.Number)
 	w.Header().Set("Content-Type", "application/json")
 	fmt.Fprint(w, `{"status":"ok"}`)
 }
@@ -107,7 +107,7 @@ func (s *Server) approveConnectionPR(w http.ResponseWriter, r *http.Request, pr 
 		writeJSONError(w, http.StatusBadGateway, fmt.Errorf("approve pull request %s#%d: %w", pr.Repo, pr.Number, err))
 		return
 	}
-	s.afterPRAction(pr.Repo, pr.Number)
+	s.afterPRAction(r.Context(), pr.Repo, pr.Number)
 	w.Header().Set("Content-Type", "application/json")
 	fmt.Fprint(w, `{"status":"ok"}`)
 }

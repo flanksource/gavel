@@ -107,6 +107,7 @@ type StatusCheck struct {
 }
 
 type WorkflowRun struct {
+	Attempt      int    `json:"attempt,omitempty"`
 	DatabaseID   int64  `json:"databaseId"`
 	Name         string `json:"name"`
 	Status       string `json:"status"`

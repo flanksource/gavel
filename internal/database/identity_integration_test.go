@@ -30,8 +30,8 @@ func TestIdentitySchemaAndPersistence(t *testing.T) {
 	// Exercise additive migration of an existing private cache without claiming it.
 	legacy, err := commonsdb.NewGorm(dsn, commonsdb.DefaultGormConfig())
 	require.NoError(t, err)
-	require.NoError(t, legacy.AutoMigrate(&legacyHTTPCacheEntry{}))
-	require.NoError(t, legacy.Create(&legacyHTTPCacheEntry{URL: "https://private.example", Method: "GET", StatusCode: 200}).Error)
+	require.NoError(t, legacy.AutoMigrate(&legacyWorkflowRunCache{}))
+	require.NoError(t, legacy.Create(&legacyWorkflowRunCache{RunID: 1, Repo: "acme/widgets", Status: "completed"}).Error)
 	legacySQL, err := legacy.DB()
 	require.NoError(t, err)
 	require.NoError(t, legacySQL.Close())
@@ -51,7 +51,7 @@ func TestIdentitySchemaAndPersistence(t *testing.T) {
 	ready, err = (api.IdentityStore{DB: db.Gorm()}).Ready(t.Context())
 	require.NoError(t, err)
 	require.True(t, ready, "identity tables exist after migrations")
-	roots := []string{"todo_workspaces", "http_cache_entries", "workflow_run_caches", "job_log_caches", "workflow_def_caches", "seen_prs", "test_run_caches", "test_run_cursors", "file_scans", "linter_executions", "debounce_metadata", "task_run_history", "session_owners", "api_token_owners", "git_agent_task_owners", "runtime_profile_owners", "runtime_preset_owners"}
+	roots := []string{"todo_workspaces", "workflow_run_caches", "job_log_caches", "workflow_def_caches", "seen_prs", "test_run_caches", "test_run_cursors", "file_scans", "linter_executions", "debounce_metadata", "task_run_history", "session_owners", "api_token_owners", "git_agent_task_owners", "runtime_profile_owners", "runtime_preset_owners"}
 	for _, table := range roots {
 		require.True(t, db.Gorm().Migrator().HasColumn(table, "user_id"), table)
 		require.True(t, db.Gorm().Migrator().HasColumn(table, "org_id"), table)
@@ -60,7 +60,7 @@ func TestIdentitySchemaAndPersistence(t *testing.T) {
 		require.EqualValues(t, 2, count, table)
 	}
 	var unattributed int64
-	require.NoError(t, db.Gorm().Raw(`SELECT count(*) FROM http_cache_entries WHERE user_id IS NULL AND org_id = ?`, tenant.LocalOrgID).Scan(&unattributed).Error)
+	require.NoError(t, db.Gorm().Raw(`SELECT count(*) FROM workflow_run_caches WHERE user_id IS NULL AND org_id = ?`, tenant.LocalOrgID).Scan(&unattributed).Error)
 	require.EqualValues(t, 1, unattributed, "existing rows belong to the local org with no user")
 	store := api.IdentityStore{DB: db.Gorm()}
 	identity := api.Identity{ID: "user_1", Issuer: "https://clerk.example", Name: "User", Email: "user@example.com", EmailVerified: true, OrganizationID: "org_1", OrganizationSlug: "team"}
@@ -104,15 +104,15 @@ func TestIdentitySchemaAndPersistence(t *testing.T) {
 	require.Equal(t, tenant.LocalOrgID, personalOwner.OrgID, "an identity with no active org acts for the local org")
 	require.Equal(t, owner.UserID, personalOwner.UserID)
 	// Both direct ownership references reject nonexistent identities.
-	dbtest.RequireConstraintViolation(t, dbtest.Quiet(db.Gorm()).Exec(`UPDATE http_cache_entries SET user_id = ?`, uuid.New()).Error, "http_cache_entries_user_id_fkey")
-	dbtest.RequireConstraintViolation(t, dbtest.Quiet(db.Gorm()).Exec(`UPDATE http_cache_entries SET org_id = ?`, uuid.New()).Error, "http_cache_entries_org_id_fkey")
-	require.NoError(t, db.Gorm().Exec(`UPDATE http_cache_entries SET user_id = ?, org_id = ?`, owner.UserID, owner.OrgID).Error)
+	dbtest.RequireConstraintViolation(t, dbtest.Quiet(db.Gorm()).Exec(`UPDATE workflow_run_caches SET user_id = ?`, uuid.New()).Error, "workflow_run_caches_user_id_fkey")
+	dbtest.RequireConstraintViolation(t, dbtest.Quiet(db.Gorm()).Exec(`UPDATE workflow_run_caches SET org_id = ?`, uuid.New()).Error, "workflow_run_caches_org_id_fkey")
+	require.NoError(t, db.Gorm().Exec(`UPDATE workflow_run_caches SET user_id = ?, org_id = ?`, owner.UserID, owner.OrgID).Error)
 	// An org with owned data cannot be deleted.
-	dbtest.RequireConstraintViolation(t, dbtest.Quiet(db.Gorm()).Delete(&api.Org{}, "id = ?", owner.OrgID).Error, "http_cache_entries_org_id_fkey")
+	dbtest.RequireConstraintViolation(t, dbtest.Quiet(db.Gorm()).Delete(&api.Org{}, "id = ?", owner.OrgID).Error, "workflow_run_caches_org_id_fkey")
 	// User deletion preserves historical resources while nulling attribution.
 	require.NoError(t, db.Gorm().Delete(&api.User{}, "id = ?", owner.UserID).Error)
 	var remaining int64
-	require.NoError(t, db.Gorm().Raw(`SELECT count(*) FROM http_cache_entries WHERE user_id IS NULL AND org_id = ?`, owner.OrgID).Scan(&remaining).Error)
+	require.NoError(t, db.Gorm().Raw(`SELECT count(*) FROM workflow_run_caches WHERE user_id IS NULL AND org_id = ?`, owner.OrgID).Scan(&remaining).Error)
 	require.EqualValues(t, 1, remaining)
 	// Sidecars hold Captain IDs without a foreign key; the next migration sweeps
 	// a row whose Captain resource is gone and keeps one whose resource exists.

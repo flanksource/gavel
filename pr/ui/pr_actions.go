@@ -54,12 +54,23 @@ func (s *Server) repoPRClient(ctx context.Context, repo string) (provider.Client
 		TokenSource: s.ghOpts.TokenSource, Cache: s.ghOpts.Cache, Context: ctx})
 }
 
-// afterPRAction drops the stale cached detail for the PR and requests an
-// immediate list refresh so the new state (merged / approved / auto-merge set)
-// surfaces without waiting for the next poll tick.
-func (s *Server) afterPRAction(repo string, number int) {
-	if s.detailCache != nil && repo != "" && number != 0 {
-		s.detailCache.Invalidate(SyncStatusKey(repo, number))
+// afterPRAction revalidates mutable PR data and requests discovery to reconcile membership.
+func (s *Server) afterPRAction(ctx context.Context, repo string, number int) {
+	if repo != "" && number > 0 {
+		if s.detailCache != nil {
+			s.detailCache.Invalidate(SyncStatusKey(repo, number))
+		}
+		s.invalidateSharedPRDetail(repo, number)
+		if opts, err := s.authorizedPRDetailOptions(ctx, repo); err == nil {
+			if err := github.InvalidatePRFilePatches(opts, number); err != nil {
+				logger.Warnf("invalidate file patches for %s#%d: %v", repo, number, err)
+			}
+			if s.listings != nil && s.listings.PRDetails != nil {
+				if detail := s.readPRDetail(opts, number, prDetailFetch{Revalidate: true}); detail.Error != "" {
+					logger.Warnf("refresh pull request %s#%d after action: %s", repo, number, detail.Error)
+				}
+			}
+		}
 	}
 	s.requestPoll()
 }
@@ -147,7 +158,7 @@ func (s *Server) handlePRMerge(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(refusal) //nolint:errcheck
 		return
 	}
-	s.afterPRAction(repo, number)
+	s.afterPRAction(r.Context(), repo, number)
 	w.Header().Set("Content-Type", "application/json")
 	fmt.Fprint(w, `{"status":"ok"}`)
 }
@@ -172,7 +183,7 @@ func (s *Server) handlePRApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.afterPRAction(body.Repo, body.Number)
+	s.afterPRAction(r.Context(), body.Repo, body.Number)
 	w.Header().Set("Content-Type", "application/json")
 	fmt.Fprint(w, `{"status":"ok"}`)
 }
@@ -229,7 +240,7 @@ func (s *Server) handlePRUpdateBranch(w http.ResponseWriter, r *http.Request) {
 		logger.Warnf("update branch PR %s#%d: %v", body.Repo, body.Number, err)
 		writeJSONError(w, http.StatusBadGateway, err)
 	default:
-		s.afterPRAction(body.Repo, body.Number)
+		s.afterPRAction(r.Context(), body.Repo, body.Number)
 		fmt.Fprint(w, `{"status":"ok"}`)
 	}
 }

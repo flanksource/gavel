@@ -104,6 +104,7 @@ describe('ActivityView queries', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       calls.push(url);
+      if (url === '/api/v1/devtools/cache') return Response.json([{ resource: 'todos', scopes: [] }]);
       return {
         ok: true,
         json: async () => url === '/api/activity' ? firstSnapshot : url === '/api/git/metrics' ? gitMetrics : cacheStatus,
@@ -113,6 +114,11 @@ describe('ActivityView queries', () => {
     const client = createClient();
 
     const first = renderActivity(client);
+    expect(await screen.findByRole('option', { name: 'todos' })).toBeTruthy();
+    expect(screen.getByText('No active scopes')).toBeTruthy();
+    expect(await screen.findByText('Gavel database')).toBeTruthy();
+    expect(screen.getByText('Artifact retention on disk')).toBeTruthy();
+    expect(calls.filter(url => url === '/api/v1/devtools/cache')).toHaveLength(1);
     await screen.findByText('13', { selector: '.text-2xl' });
     expect(client.getQueryData(queryKeys.activityCache())).toEqual(cacheStatus);
     expect(calls.filter(url => url === '/api/activity')).toHaveLength(1);
@@ -155,6 +161,7 @@ describe('ActivityView queries', () => {
     const refreshedCache: CacheStatus = { ...cacheStatus, counts: { pull_requests: 6 } };
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url === '/api/v1/devtools/cache') return Response.json([]);
       if (url === '/api/activity') {
         return new Response(JSON.stringify(firstSnapshot), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }

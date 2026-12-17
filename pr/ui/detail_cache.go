@@ -4,6 +4,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 type SyncState string
@@ -30,14 +32,16 @@ type detailCacheEntry struct {
 }
 
 type DetailCache struct {
+	loads   singleflight.Group
 	mu      sync.RWMutex
 	entries map[string]*detailCacheEntry
 	status  map[string]*PRSyncStatus
 	// started counts fetches begun; settled is, per PR, the newest fetch whose
 	// detail was cached or that an invalidation overtook.
-	started uint64
-	settled map[string]uint64
-	maxSize int
+	started    uint64
+	settled    map[string]uint64
+	maxSize    int
+	statusOnly bool
 }
 
 func NewDetailCache() *DetailCache {
@@ -54,6 +58,13 @@ func (c *DetailCache) Get(key string) (*detailCacheEntry, bool) {
 	defer c.mu.RUnlock()
 	e, ok := c.entries[key]
 	return e, ok
+}
+
+func (c *DetailCache) disablePayload() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.statusOnly = true
+	clear(c.entries)
 }
 
 // Begin starts a fetch and returns the ticket its Put must present.
@@ -78,10 +89,13 @@ func (c *DetailCache) Put(key string, ticket uint64, detail prDetail) bool {
 		status.State, status.Error = SyncError, problem
 	}
 	c.status[key] = status
+	c.settled[key] = ticket
 	if detail.Error != "" {
 		return true
 	}
-	c.settled[key] = ticket
+	if c.statusOnly {
+		return true
+	}
 	if len(c.entries) >= c.maxSize {
 		c.evictOldest()
 	}

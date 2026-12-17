@@ -200,7 +200,8 @@ func (s Store) SearchGroups(ctx context.Context, org uuid.UUID) ([]github.RepoGr
 	groups := make([]github.RepoGroup, 0, len(byInstallation))
 	for _, group := range byInstallation {
 		groups = append(groups, github.RepoGroup{
-			Name: fmt.Sprintf("GitHub App installation %d", group.Installation), Repos: group.Repos,
+			Installation: group.Installation,
+			Name:         fmt.Sprintf("GitHub App installation %d", group.Installation), Repos: group.Repos,
 			Token: s.InstallationTokenSource(group.Installation),
 		})
 	}

@@ -45,3 +45,18 @@ func (s Scope) IsLocal() bool { return s.OrgID == LocalOrgID }
 
 // IsAdmin reports whether s acts as an admin of its organization.
 func (s Scope) IsAdmin() bool { return s.Role == "org:admin" }
+
+type membershipCheckKey struct{}
+
+// WithMembershipCheck lets long-lived subscriptions recheck the authenticated grants.
+func WithMembershipCheck(ctx context.Context, check func(context.Context, Scope) error) context.Context {
+	return context.WithValue(ctx, membershipCheckKey{}, check)
+}
+
+func CheckMembership(ctx context.Context) error {
+	check, ok := ctx.Value(membershipCheckKey{}).(func(context.Context, Scope) error)
+	if !ok {
+		return nil
+	}
+	return check(ctx, FromContext(ctx))
+}

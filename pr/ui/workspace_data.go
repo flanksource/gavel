@@ -101,6 +101,11 @@ func (s *Server) StartWorkspaceData(ctx context.Context, db *gorm.DB) (err error
 	if err := s.syncListings(ctx); err != nil {
 		return err
 	}
+	if s.listings != nil && s.listings.store != nil {
+		if err := s.startSessionCache(ctx, db, s.listings.store); err != nil {
+			return err
+		}
+	}
 	close(data.ready)
 	return nil
 }
