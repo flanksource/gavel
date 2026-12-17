@@ -216,7 +216,13 @@ func (o *TestOrchestrator) runGoBatch(ctx commonsCtx.Context, t *task.Task, plan
 	process.WithTask(t)
 	if o.OutputTee != nil {
 		utils.AnnounceCommand(o.OutputTee, process.Cwd, append([]string{process.Cmd}, process.Args...))
-		process.Stream(o.OutputTee, o.goCache.tee(o.OutputTee))
+		stderr, flush := o.goCache.tee(o.OutputTee)
+		process.Stream(o.OutputTee, stderr)
+		defer func() {
+			if err := flush(); err != nil {
+				logger.Errorf("write go test output: %v", err)
+			}
+		}()
 	}
 	t.SetName(formatRunningCommand(process.Cmd, process.Args))
 	process.WithEnv(lease.Env()).WithEnv(testProcessEnv)

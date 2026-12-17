@@ -56,12 +56,13 @@ func (r *goCacheReport) instrument(process *exec.Process) {
 	process.WithEnv(map[string]string{"GODEBUG": value + goCacheDebug})
 }
 
-// tee keeps the diagnostics out of a copy of go test's stderr.
-func (r *goCacheReport) tee(w io.Writer) io.Writer {
+// tee keeps the diagnostics out of a copy of go test's stderr. Call flush once the process has exited.
+func (r *goCacheReport) tee(w io.Writer) (stderr io.Writer, flush func() error) {
 	if r == nil {
-		return w
+		return w, func() error { return nil }
 	}
-	return &goCacheFilter{out: w}
+	filter := &goCacheFilter{out: w}
+	return filter, filter.flush
 }
 
 // collect records the packages in a finished go test and returns its stderr
@@ -124,29 +125,43 @@ func (r *goCacheReport) post(ctx context.Context, packages []parsers.GoCachePack
 type goCacheFilter struct {
 	out     io.Writer
 	pending []byte
+	// midLine is set once the start of the current line has been passed on.
+	midLine bool
 }
 
 func (f *goCacheFilter) Write(p []byte) (int, error) {
 	f.pending = append(f.pending, p...)
-	for {
+	for len(f.pending) > 0 {
 		end := bytes.IndexByte(f.pending, '\n') + 1
-		if end == 0 {
-			// Hold back only what could still turn out to be a diagnostic.
+		if !f.midLine {
 			prefix := min(len(f.pending), len(parsers.GoTestCachePrefix))
-			if string(f.pending[:prefix]) == parsers.GoTestCachePrefix[:prefix] {
+			possible := string(f.pending[:prefix]) == parsers.GoTestCachePrefix[:prefix]
+			if possible && end == 0 {
 				return len(p), nil
 			}
-			end = len(f.pending)
-		}
-		line := f.pending[:end]
-		if !bytes.HasPrefix(line, []byte(parsers.GoTestCachePrefix)) {
-			if _, err := f.out.Write(line); err != nil {
-				return 0, err
+			if possible && prefix == len(parsers.GoTestCachePrefix) {
+				f.pending = f.pending[end:]
+				continue
 			}
 		}
-		f.pending = f.pending[end:]
-		if len(f.pending) == 0 {
-			return len(p), nil
+		if end == 0 {
+			end = len(f.pending)
 		}
+		if _, err := f.out.Write(f.pending[:end]); err != nil {
+			return 0, err
+		}
+		f.midLine = f.pending[end-1] != '\n'
+		f.pending = f.pending[end:]
 	}
+	return len(p), nil
+}
+
+// flush passes on an unfinished last line held back as a possible diagnostic.
+func (f *goCacheFilter) flush() error {
+	if bytes.HasPrefix(f.pending, []byte(parsers.GoTestCachePrefix)) {
+		return nil
+	}
+	_, err := f.out.Write(f.pending)
+	f.pending = nil
+	return err
 }
