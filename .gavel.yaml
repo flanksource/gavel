@@ -68,8 +68,8 @@ todos:
     permissions:
       mode: plan
       tools:
-        Bash(gavel todos get:*): allow
-        Bash(gavel todos list:*): allow
+        Bash(gavel todo get:*): allow
+        Bash(gavel todo list:*): allow
         Bash(gavel pr search:*): allow
         Glob: allow
         Grep: allow

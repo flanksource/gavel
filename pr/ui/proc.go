@@ -307,20 +307,12 @@ func (s *Server) handleProcFavicon(w http.ResponseWriter, r *http.Request) {
 	}
 
 	homepage := "http://localhost:" + strconv.Itoa(port)
-	store := cache.Shared()
-	data, mime, hit, err := store.GetFavicon(homepage)
+	// Only a supervised port may use the local fetch policy.
+	data, mime, err := s.cacheStore().FetchFavicon(r.Context(), homepage, cache.FaviconOptions{AllowLocal: true})
 	if err != nil {
-		logger.Warnf("process favicon cache read %s: %v", homepage, err)
-	}
-	if !hit {
-		// AllowLocal: the target is a loopback port this server already matched
-		// against a supervised process above, not a URL the caller chose.
-		data, mime, err = store.FetchFavicon(r.Context(), homepage, cache.FaviconOptions{AllowLocal: true})
-		if err != nil {
-			logger.Debugf("process favicon fetch %s: %v", homepage, err)
-			http.Error(w, "favicon unavailable", http.StatusNotFound)
-			return
-		}
+		logger.Debugf("favicon fetch %s: %v", homepage, err)
+		http.Error(w, "favicon unavailable", http.StatusNotFound)
+		return
 	}
 	if len(data) == 0 {
 		http.Error(w, "no favicon", http.StatusNotFound)

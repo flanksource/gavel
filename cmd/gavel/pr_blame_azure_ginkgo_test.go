@@ -105,7 +105,7 @@ var _ = Describe("gavel pr blame Azure targets", func() {
 			{[]string{"https://dev.azure.com/acme/product/_git/service/pullrequest/27"}, ""},
 			{[]string{"https://acme.visualstudio.com/product/_git/service/pullrequest/27"}, ""},
 		} {
-			value, err := runPRBlame(PRBlameOptions{Args: selection.args, Repo: selection.repo, Limit: 5, HistoryLimit: 100})
+			value, err := runPRBlame(GinkgoT().Context(), PRBlameOptions{Args: selection.args, Repo: selection.repo, Limit: 5, HistoryLimit: 100})
 			Expect(err).NotTo(HaveOccurred())
 			result := value.(*blame.Recommendations)
 			Expect(result.Provider).To(Equal("azuredevops"))
@@ -113,7 +113,7 @@ var _ = Describe("gavel pr blame Azure targets", func() {
 			Expect(result.Reviewers[0].Email).To(Equal("alice@example.com"))
 			Expect(result.Reviewers[0].Lines).To(Equal(1))
 		}
-		value, err := runPRBlame(PRBlameOptions{Args: []string{"27"}, Limit: 5, HistoryLimit: 100, Since: "2100-01-01"})
+		value, err := runPRBlame(GinkgoT().Context(), PRBlameOptions{Args: []string{"27"}, Limit: 5, HistoryLimit: 100, Since: "2100-01-01"})
 		Expect(err).NotTo(HaveOccurred())
 		result := value.(*blame.Recommendations)
 		Expect(result.Reviewers).To(BeEmpty())

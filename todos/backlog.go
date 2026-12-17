@@ -15,7 +15,7 @@ const MaxBacklogEntries = 200
 // BacklogExcerptRunes bounds each entry's body excerpt. It is long enough to tell
 // two superficially similar titles apart and short enough that two hundred of them
 // do not bury the TODO being triaged. The excerpt is a hint that something is
-// worth opening with `gavel todos get`, never the evidence itself.
+// worth opening with `gavel todo get`, never the evidence itself.
 const BacklogExcerptRunes = 200
 
 // BuildBacklogIndex renders the compact list of other open TODOs a triage run

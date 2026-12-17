@@ -132,7 +132,7 @@ func runRemoteDoctor(ctx context.Context, opts RemoteDoctorOptions) (any, error)
 // doctorRunners pushes a snapshot of this checkout to each named runner and
 // runs `gavel doctor` on it there.
 func doctorRunners(ctx context.Context, config verify.RemoteConfig, names []string, opts RemoteDoctorOptions) (doctor.RunnerReports, error) {
-	wd, err := getWorkingDir()
+	wd, err := processWorkingDir()
 	if err != nil {
 		return nil, err
 	}

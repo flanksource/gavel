@@ -8,7 +8,9 @@ import (
 	"net/url"
 	"path/filepath"
 
+	"github.com/flanksource/clicky"
 	"github.com/flanksource/gavel/projects"
+	"github.com/spf13/cobra"
 
 	"github.com/flanksource/gavel/todos"
 	"github.com/flanksource/gavel/todos/types"
@@ -146,6 +148,42 @@ var _ = Describe("generated entity catalog", func() {
 		Expect(document.Paths["/api/v1/todo"]["get"].parameterNames()).To(ContainElements("project", "dir", "limit", "offset"))
 	})
 
+	It("serves only the entity operations of a tree that also holds plain CLI commands", func() {
+		original, err := entityCommandRoot()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { SetEntityRoot(original) })
+		paths := func() []string {
+			recorder := serveEntityRequest("/api/v1/openapi.json", "")
+			Expect(recorder.Code).To(Equal(http.StatusOK), recorder.Body.String())
+			var document generatedDocument
+			Expect(json.Unmarshal(recorder.Body.Bytes(), &document)).To(Succeed())
+			keys := make([]string, 0, len(document.Paths))
+			for path := range document.Paths {
+				keys = append(keys, path)
+			}
+			return keys
+		}
+		root := &cobra.Command{Use: "gavel"}
+		clicky.GenerateCLI(root)
+		SetEntityRoot(root)
+		entityOnly := paths()
+		Expect(entityOnly).To(ContainElements("/api/v1/todo", "/api/v1/project"))
+
+		plain := func(use string) *cobra.Command {
+			return &cobra.Command{Use: use, RunE: func(*cobra.Command, []string) error { return nil }}
+		}
+		root.AddCommand(plain("plain-top"))
+		todo, _, err := root.Find([]string{"todo"})
+		Expect(err).NotTo(HaveOccurred())
+		todo.AddCommand(plain("plain-child"))
+		Expect(paths()).To(ConsistOf(entityOnly))
+		for _, path := range []string{"/api/v1/plain-top", "/api/v1/todo/plain-child"} {
+			recorder := httptest.NewRecorder()
+			(&Server{}).Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, path, nil))
+			Expect(recorder.Code).To(Equal(http.StatusNotFound), "%s: %s", path, recorder.Body.String())
+		}
+	})
+
 	It("lists the registered projects as rows the picker selects by short name", func() {
 		recorder := serveEntityRequest("/api/v1/project", "application/json+clicky")
 
@@ -153,19 +191,41 @@ var _ = Describe("generated entity catalog", func() {
 		Expect(clickyTableIDs(recorder.Body.Bytes())).To(Equal([]string{"alpha-work", "beta"}))
 	})
 
-	It("gets one project by short name and answers 404 for anything else", func() {
-		recorder := serveEntityRequest("/api/v1/project/alpha-work", "application/json")
-		Expect(recorder.Code).To(Equal(http.StatusOK), recorder.Body.String())
-		var project projectInfo
-		Expect(json.Unmarshal(recorder.Body.Bytes(), &project)).To(Succeed())
-		Expect(project).To(MatchFields(IgnoreExtras, Fields{
-			"Name": Equal("Alpha Work"), "Short": Equal("alpha-work"), "Dir": Equal(firstDir),
-		}))
-
-		for _, missing := range []string{"nope", url.PathEscape("Alpha Work")} {
-			recorder := serveEntityRequest("/api/v1/project/"+missing, "application/json")
-			Expect(recorder.Code).To(Equal(http.StatusNotFound), "%s: %s", missing, recorder.Body.String())
+	It("gets one project by short name or full name and answers 404 for anything else", func() {
+		for _, ref := range []string{"alpha-work", url.PathEscape("Alpha Work")} {
+			recorder := serveEntityRequest("/api/v1/project/"+ref, "application/json")
+			Expect(recorder.Code).To(Equal(http.StatusOK), "%s: %s", ref, recorder.Body.String())
+			var project projectInfo
+			Expect(json.Unmarshal(recorder.Body.Bytes(), &project)).To(Succeed())
+			Expect(project).To(MatchFields(IgnoreExtras, Fields{
+				"Name": Equal("Alpha Work"), "Short": Equal("alpha-work"), "Dir": Equal(firstDir),
+			}), ref)
 		}
+
+		recorder := serveEntityRequest("/api/v1/project/nope", "application/json")
+		Expect(recorder.Code).To(Equal(http.StatusNotFound), recorder.Body.String())
+	})
+
+	It("leaves hidden projects out of the list unless asked, and marks them when included", func() {
+		original := hiddenProjects
+		DeferCleanup(func() { hiddenProjects = original })
+		hiddenProjects = func(context.Context, *Server) (workspaceSet, error) {
+			return newWorkspaceSet([]string{secondDir}), nil
+		}
+		list := func(query string) map[string]bool {
+			recorder := serveEntityRequest("/api/v1/project"+query, "application/json")
+			Expect(recorder.Code).To(Equal(http.StatusOK), recorder.Body.String())
+			var rows []projectInfo
+			Expect(json.Unmarshal(recorder.Body.Bytes(), &rows)).To(Succeed(), recorder.Body.String())
+			hidden := map[string]bool{}
+			for _, row := range rows {
+				hidden[row.Short] = row.Hidden
+			}
+			return hidden
+		}
+
+		Expect(list("")).To(Equal(map[string]bool{"alpha-work": false}))
+		Expect(list("?hidden=true")).To(Equal(map[string]bool{"alpha-work": false, "beta": true}))
 	})
 
 	It("lists todos across every registered project as compact rows naming their project by short name", func() {
@@ -227,7 +287,7 @@ var _ = Describe("generated entity catalog", func() {
 	It("exposes project and todo listing to the assistant as tools that run without asking", func() {
 		root, err := entityCommandRoot()
 		Expect(err).NotTo(HaveOccurred())
-		provider, err := newGavelChatTools(root)
+		provider, err := newEntityChatTools(root)
 		Expect(err).NotTo(HaveOccurred())
 
 		tools, err := provider.ToolSet(GinkgoT().Context())

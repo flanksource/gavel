@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/flanksource/commons-db/artifact"
 	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/internal/database"
@@ -23,8 +24,7 @@ const (
 	// EnvDSN and EnvDisable are retained for backwards compatibility.
 	EnvDSN     = database.LegacyEnvDSN
 	EnvDisable = database.LegacyEnvDisable
-	// EnvRetention overrides the default 30-day prune horizon for transient
-	// http_cache entries.
+	// EnvRetention overrides the default 30-day retention of artifact files.
 	EnvRetention = "GAVEL_GITHUB_CACHE_RETENTION"
 
 	defaultRetention = 30 * 24 * time.Hour
@@ -40,12 +40,17 @@ type Store struct {
 	disabled bool
 	writeMu  *sync.Mutex
 	org      uuid.UUID
-	// blobs holds job logs, each organization's under orgs/<org>/.
-	blobs blob.Store
+	// Job logs and tenant-scoped artifacts share the configured backend.
+	blobs     blob.Store
+	artifacts *artifact.Store
 }
 
-func newStore(db *database.DB) *Store {
-	return &Store{db: db, writeMu: &sync.Mutex{}, org: tenant.LocalOrgID}
+// OrgID scopes Clicky caches even when PostgreSQL is disabled.
+func (s *Store) OrgID() uuid.UUID {
+	if s == nil || s.org == uuid.Nil {
+		return tenant.LocalOrgID
+	}
+	return s.org
 }
 
 // ForOrg returns a Store that reads and writes org's rows. It shares the
@@ -73,17 +78,10 @@ func Open() (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if db.Disabled() {
-		return &Store{db: db, disabled: true}, nil
+	if !db.Disabled() {
+		logger.Debugf("github cache ready (postgres, source=%s)", db.DSNSource())
 	}
-
-	logger.Debugf("github cache ready (postgres, source=%s)", db.DSNSource())
-	s := newStore(db)
-	if s.blobs, err = database.OpenBlobs(context.Background()); err != nil {
-		return nil, err
-	}
-	s.pruneOnOpen()
-	return s, nil
+	return openStore(db)
 }
 
 func openShared() (*Store, error) {
@@ -91,15 +89,7 @@ func openShared() (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if db.Disabled() {
-		return &Store{db: db, disabled: true}, nil
-	}
-	s := newStore(db)
-	if s.blobs, err = database.OpenBlobs(context.Background()); err != nil {
-		return nil, err
-	}
-	s.pruneOnOpen()
-	return s, nil
+	return openStore(db)
 }
 
 // Disabled reports whether the store is a no-op pass-through.
@@ -116,20 +106,28 @@ var (
 // open failure we return a disabled store and log the error — the CLI keeps
 // working, just without caching.
 func Shared() *Store {
-	sharedStoreMu.Lock()
-	defer sharedStoreMu.Unlock()
-	if sharedStore != nil {
-		return sharedStore
-	}
-	s, err := openShared()
+	s, err := shared()
 	if err != nil {
 		logger.Warnf("github cache unavailable: %v", err)
 		// Do not cache transient failures: a later caller can retry the shared
 		// database open/migration path.
 		return &Store{disabled: true}
 	}
+	return s
+}
+
+func shared() (*Store, error) {
+	sharedStoreMu.Lock()
+	defer sharedStoreMu.Unlock()
+	if sharedStore != nil {
+		return sharedStore, nil
+	}
+	s, err := openShared()
+	if err != nil {
+		return nil, err
+	}
 	sharedStore = s
-	return sharedStore
+	return s, nil
 }
 
 // Close releases the underlying database handle.
@@ -146,9 +144,9 @@ func (s *Store) gorm() *gorm.DB {
 	return s.db.Gorm()
 }
 
-// retention reads GAVEL_GITHUB_CACHE_RETENTION (a Go duration string) and
+// Retention reads GAVEL_GITHUB_CACHE_RETENTION (a Go duration string) and
 // falls back to defaultRetention.
-func retention() time.Duration {
+func Retention() time.Duration {
 	if v := os.Getenv(EnvRetention); v != "" {
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
 			return d
@@ -166,7 +164,7 @@ type Status struct {
 	Driver       string           `json:"driver"`
 	DSNSource    string           `json:"dsnSource"`    // env var name, blank if disabled
 	DSNMasked    string           `json:"dsnMasked"`    // DSN with credentials redacted
-	RetentionSec int64            `json:"retentionSec"` // http_cache_entries prune horizon
+	RetentionSec int64            `json:"retentionSec"` // artifact file retention
 	Counts       map[string]int64 `json:"counts"`       // rows per table
 	Error        string           `json:"error,omitempty"`
 }
@@ -178,7 +176,7 @@ func (s *Store) Status() Status {
 	st := Status{
 		Enabled:      !s.Disabled(),
 		Driver:       "postgres",
-		RetentionSec: int64(retention().Seconds()),
+		RetentionSec: int64(Retention().Seconds()),
 		Counts:       map[string]int64{},
 	}
 	if s != nil && s.org != uuid.Nil && s.org != tenant.LocalOrgID {
@@ -215,7 +213,6 @@ func (s *Store) Status() Status {
 	}
 
 	tables := []string{
-		"http_cache_entries",
 		"workflow_run_caches",
 		"job_log_caches",
 		"workflow_def_caches",
@@ -242,23 +239,4 @@ func (s *Store) Status() Status {
 		st.Counts[table] = n
 	}
 	return st
-}
-
-// pruneOnOpen drops http_cache_entries older than the retention horizon.
-// It is global maintenance and deliberately prunes every organization's rows.
-// We don't prune the immutable caches (workflow runs, job logs, workflow
-// definitions) — those are addressable by ID/SHA forever and represent
-// data that may have been GC'd from GitHub itself.
-func (s *Store) pruneOnOpen() {
-	cutoff := time.Now().Add(-retention())
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	res := s.gorm().Where("fetched_at < ?", cutoff).Delete(&HTTPCacheEntry{})
-	if res.Error != nil {
-		logger.Warnf("github cache prune failed: %v", res.Error)
-		return
-	}
-	if res.RowsAffected > 0 {
-		logger.Debugf("github cache pruned %d stale http entries", res.RowsAffected)
-	}
 }

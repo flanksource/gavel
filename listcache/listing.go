@@ -5,10 +5,11 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
-	"iter"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/flanksource/clicky/cache"
 	"github.com/flanksource/clicky/cache/collection"
 	"github.com/flanksource/clicky/cache/registry"
 	"github.com/flanksource/commons/logger"
@@ -28,20 +29,30 @@ type Spec[T any] struct {
 	// Org is the organization a row belongs to: the collection scope.
 	Org func(T) uuid.UUID
 	// Source reads one row from the system the listing caches.
-	Source  func(ctx context.Context, org uuid.UUID, id string) (T, error)
-	Indexes []collection.Index[T]
-	TTL     time.Duration
+	Source     func(ctx context.Context, org uuid.UUID, id string) (T, error)
+	Indexes    []collection.Index[T]
+	Ref        *collection.Reference[T]
+	Prewarm    collection.Prewarm
+	SourceMany func(context.Context, uuid.UUID, []string) ([]T, error)
+	TTL        time.Duration
 	// View, when set, adapts each served row to the request, such as the
 	// caller's own read state, before the registry filters it. Cached rows hold
 	// only what every member of the organization sees.
 	View func(ctx context.Context) (func(T) T, error)
-	// Match, when set, is which of the organization's rows the request may
-	// read, such as a member's private rows: other rows are not listed, not
-	// found and not in the change feed.
-	Match func(ctx context.Context) (func(T) bool, error)
+	// Visibility resolves row permissions and their revision for scoped resource reads.
+	Visibility func(ctx context.Context) (func(T) bool, string, error)
+	// PrivateOwner returns an owner ID for a private row or "" for public rows.
+	PrivateOwner func(T) string
 	// Window, when set, holds only the recent rows in the collection's L0 and
 	// reads the rest from their system on request.
 	Window *Window[T]
+}
+
+// WindowRequest selects one partition and its lower activity bound.
+type WindowRequest struct {
+	Org          uuid.UUID
+	PrivateOwner string
+	Since        time.Time
 }
 
 // Window keeps a listing's recent rows, those updated or read within Since,
@@ -54,16 +65,27 @@ type Window[T any] struct {
 	Since   time.Duration
 	// Changed reads every row of org updated at or after since; a zero since
 	// reads every row. It warms and refreshes L0, and answers what L0 lacks.
-	Changed func(ctx context.Context, org uuid.UUID, since time.Time) ([]T, error)
+	Changed func(ctx context.Context, req WindowRequest) ([]T, error)
 }
 
 // Listing is an organization-scoped collection served as a registry resource.
 type Listing[T any] struct {
 	*collection.Collection[T]
-	Name   string
-	view   func(ctx context.Context) (func(T) T, error)
-	match  func(ctx context.Context) (func(T) bool, error)
-	window time.Duration
+	Name     string
+	view     func(ctx context.Context) (func(T) T, error)
+	visible  func(ctx context.Context) (func(T) bool, string, error)
+	KeyOf    func(T) collection.Key
+	private  bool
+	complete bool
+	window   *Window[T]
+}
+
+// Close releases an initialized listing, including during a partial dashboard startup.
+func (l *Listing[T]) Close(ctx context.Context) error {
+	if l == nil {
+		return nil
+	}
+	return l.Collection.Close(ctx)
 }
 
 // Open builds the listing's collection on store.
@@ -75,23 +97,64 @@ func Open[T any](ctx context.Context, store *Store, spec Spec[T]) (*Listing[T], 
 	if ttl == 0 {
 		ttl = DefaultTTL
 	}
+	scopeOf := func(row T) string {
+		org := spec.Org(row)
+		if org != tenant.LocalOrgID && spec.PrivateOwner != nil {
+			if owner := spec.PrivateOwner(row); owner != "" {
+				return org.String() + "/user/" + owner
+			}
+		}
+		return org.String()
+	}
 	opts := collection.Options[T]{
-		Namespace: "gavel:" + spec.Name + ":v1",
-		ID:        spec.ID,
-		Scope:     func(row T) string { return spec.Org(row).String() },
-		Store:     store.ChangeStore,
-		TTL:       ttl,
-		Indexes:   spec.Indexes,
-		OnError:   func(err error) { logger.Warnf("listing %s cache: %v", spec.Name, err) },
+		Namespace:   "gavel:" + spec.Name + ":v2",
+		Partitioned: true,
+		PartitionTenant: func(scope string) string {
+			org, _, _ := strings.Cut(scope, "/")
+			return org
+		},
+		ID:      spec.ID,
+		Scope:   scopeOf,
+		Store:   store.ChangeStore,
+		TTL:     ttl,
+		Indexes: spec.Indexes,
+		Ref:     spec.Ref,
+		Prewarm: spec.Prewarm,
+		OnError: func(err error) { logger.Warnf("listing %s cache: %v", spec.Name, err) },
+	}
+	if spec.SourceMany != nil {
+		opts.SourceMany = func(ctx context.Context, scope string, ids []string) ([]T, error) {
+			prefix, _, _ := strings.Cut(scope, "/")
+			org, err := uuid.Parse(prefix)
+			if err != nil {
+				return nil, fmt.Errorf("listing %s: invalid scope %q: %w", spec.Name, scope, err)
+			}
+			rows, err := spec.SourceMany(ctx, org, ids)
+			if err != nil {
+				return nil, err
+			}
+			for _, row := range rows {
+				if scopeOf(row) != scope {
+					return nil, fmt.Errorf("listing %s: batch row outside %s: %w", spec.Name, scope, fs.ErrPermission)
+				}
+			}
+			return rows, nil
+		}
 	}
 	if spec.Source != nil {
 		opts.Source = func(ctx context.Context, k collection.Key) (T, error) {
-			org, err := uuid.Parse(k.Scope)
+			name, _, _ := strings.Cut(k.Scope, "/")
+			org, err := uuid.Parse(name)
 			if err != nil {
 				var zero T
 				return zero, fmt.Errorf("listing %s: scope %q is not an organization: %w", spec.Name, k.Scope, err)
 			}
-			return spec.Source(ctx, org, k.ID)
+			row, err := spec.Source(ctx, org, k.ID)
+			if err == nil && scopeOf(row) != k.Scope {
+				var zero T
+				return zero, collection.ErrNotFound
+			}
+			return row, err
 		}
 	}
 	if w := spec.Window; w != nil {
@@ -99,11 +162,16 @@ func Open[T any](ctx context.Context, store *Store, spec Spec[T]) (*Listing[T], 
 			return nil, fmt.Errorf("listing %s: a window needs Updated, a positive Since and Changed", spec.Name)
 		}
 		changed := func(ctx context.Context, scope string, since time.Time) ([]T, error) {
-			org, err := uuid.Parse(scope)
+			name, owner, _ := strings.Cut(scope, "/user/")
+			org, err := uuid.Parse(name)
 			if err != nil {
 				return nil, fmt.Errorf("listing %s: scope %q is not an organization: %w", spec.Name, scope, err)
 			}
-			return w.Changed(ctx, org, since)
+			rows, err := w.Changed(ctx, WindowRequest{Org: org, PrivateOwner: owner, Since: since})
+			if err != nil || spec.PrivateOwner == nil || org == tenant.LocalOrgID {
+				return rows, err
+			}
+			return slices.DeleteFunc(rows, func(row T) bool { return scopeOf(row) != scope }), nil
 		}
 		opts.Prewarm = collection.Prewarm{Since: w.Since}
 		opts.SourceChanged = changed
@@ -113,11 +181,11 @@ func Open[T any](ctx context.Context, store *Store, spec Spec[T]) (*Listing[T], 
 	if err != nil {
 		return nil, fmt.Errorf("listing %s: %w", spec.Name, err)
 	}
-	l := &Listing[T]{Collection: c, Name: spec.Name, view: spec.View, match: spec.Match}
-	if spec.Window != nil {
-		l.window = spec.Window.Since
-	}
-	return l, nil
+	return &Listing[T]{
+		Collection: c, Name: spec.Name, view: spec.View, visible: spec.Visibility, private: spec.PrivateOwner != nil,
+		window: spec.Window, complete: opts.Prewarm.All,
+		KeyOf: func(row T) collection.Key { return collection.Key{Scope: scopeOf(row), ID: spec.ID(row)} },
+	}, nil
 }
 
 // windowSource answers what L0 does not hold from the window's Changed: a
@@ -158,26 +226,35 @@ func windowSource[T any](spec Spec[T], changed func(context.Context, string, tim
 	}
 }
 
-// Held is the rows of org the listing holds that match selects: L0's, for a
-// windowed listing, whose older rows only their system holds.
+// Covers reports whether a missing row can be treated as deleted by a recent scan.
+func (l *Listing[T]) Covers(row T, now time.Time) bool {
+	return l.window == nil || !l.window.Updated(row).Before(now.Add(-l.window.Since))
+}
+
+// Held reconciles complete catalogs against their resident rows even after L2
+// expiry. Windowed catalogs include historical lookups for partition revocation.
 func (l *Listing[T]) Held(ctx context.Context, org uuid.UUID, match func(T) bool) ([]T, error) {
-	q := collection.Query[T]{Scopes: []string{org.String()}, Match: match}
-	if l.window > 0 {
-		// A minute inside the window, so L0, whose floor follows the clock, still covers it.
-		q.Since = time.Now().Add(-l.window + time.Minute)
+	scopes, err := l.storedScopes(ctx, org)
+	if err != nil {
+		return nil, err
 	}
-	page, err := l.Query(ctx, q)
+	q := collection.Query[T]{Scopes: scopes, Match: match}
+
+	read := l.Stored
+	if l.complete {
+		read = l.Query
+	}
+	page, err := read(ctx, q)
 	return page.Items, err
 }
 
-// WarmOrg loads org's window into L0 before its first read, which would
-// otherwise answer from an L0 still warming in the background. A listing
-// without a window holds every row and needs no warm.
+// WarmOrg starts the configured L0 policy for the organization's partitions.
 func (l *Listing[T]) WarmOrg(ctx context.Context, org uuid.UUID) error {
-	if l.window == 0 {
-		return nil
+	scopes, err := l.storedScopes(ctx, org)
+	if err != nil {
+		return err
 	}
-	if err := l.Prewarm(ctx, org.String()); err != nil {
+	if err := l.Prewarm(ctx, scopes...); err != nil {
 		return fmt.Errorf("listing %s: warm organization %s: %w", l.Name, org, err)
 	}
 	return nil
@@ -190,48 +267,76 @@ func Key(org uuid.UUID, id string) collection.Key {
 
 // Register serves l on r as a resource readable only by the request's organization.
 func Register[T any](r *registry.Registry, l *Listing[T]) error {
-	src := l.Resource(collection.ResourceOptions[T]{Scopes: OrgScopes, Match: l.match})
-	if l.view != nil {
-		src = viewed(src, l.view)
-	}
+	src := l.Resource(l.options())
 	return registry.NewResource[T](l.Name).From(src).RegisterIn(r)
 }
 
-func viewed[T any](src registry.Source[T], view func(ctx context.Context) (func(T) T, error)) registry.Source[T] {
-	rows, lookup := src.Rows, src.Lookup
-	src.Rows = func(ctx context.Context, req registry.Request) (iter.Seq2[T, error], error) {
-		adapt, err := view(ctx)
-		if err != nil {
-			return nil, err
-		}
-		seq, err := rows(ctx, req)
-		if err != nil {
-			return nil, err
-		}
-		return func(yield func(T, error) bool) {
-			for row, err := range seq {
-				if err == nil {
-					row = adapt(row)
-				}
-				if !yield(row, err) {
-					return
-				}
+// ChangesFor binds a detail snapshot to the same scopes and revision as the registry feed.
+func (l *Listing[T]) ChangesFor(ctx context.Context) (cache.ChangeFeed, error) {
+	return l.Access(l.options()).Changes(ctx)
+}
+
+// QueryFor reads a caller's visible rows using the registry's scope and projection.
+func (l *Listing[T]) QueryFor(ctx context.Context, q collection.Query[T]) (collection.Page[T], error) {
+	return l.Access(l.options()).Query(ctx, q)
+}
+
+func (l *Listing[T]) options() collection.ResourceOptions[T] {
+	opts := collection.ResourceOptions[T]{
+		Scopes: l.readScopes, Project: l.view,
+		AuthorizationRevision: func(ctx context.Context) (string, error) {
+			if err := tenant.CheckMembership(ctx); err != nil {
+				return "", err
 			}
-		}, nil
+			scope := tenant.FromContext(ctx)
+			var authorization string
+			if scope.UserID != nil {
+				authorization = scope.UserID.String() + "/" + scope.Role
+			}
+			if l.visible != nil {
+				_, revision, err := l.visible(ctx)
+				return authorization + "/" + revision, err
+			}
+			return authorization, nil
+		},
 	}
-	src.Lookup = func(ctx context.Context, id string) (T, error) {
-		row, err := lookup(ctx, id)
-		if err != nil {
-			return row, err
+	if l.visible != nil {
+		opts.Authorize = func(ctx context.Context, _ collection.ResourceOperation) error { return tenant.CheckMembership(ctx) }
+		opts.Visible = func(ctx context.Context) (func(T) bool, error) {
+			visible, _, err := l.visible(ctx)
+			return visible, err
 		}
-		adapt, err := view(ctx)
-		if err != nil {
-			var zero T
-			return zero, err
-		}
-		return adapt(row), nil
 	}
-	return src
+	return opts
+}
+
+func (l *Listing[T]) readScopes(ctx context.Context) ([]string, error) {
+	scopes, err := OrgScopes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	scope := tenant.FromContext(ctx)
+	if l.private && !scope.IsLocal() && scope.UserID != nil {
+		scopes = append(scopes, scopes[0]+"/user/"+scope.UserID.String())
+	}
+	return scopes, nil
+}
+
+// storedScopes is for system reconciliation only, including formerly visible rows.
+func (l *Listing[T]) storedScopes(ctx context.Context, org uuid.UUID) ([]string, error) {
+	scopes := []string{org.String()}
+	if l.private && org != tenant.LocalOrgID {
+		all, err := l.Scopes(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, scope := range all {
+			if strings.HasPrefix(scope, scopes[0]+"/user/") {
+				scopes = append(scopes, scope)
+			}
+		}
+	}
+	return scopes, nil
 }
 
 // OrgScopes is the request's organization: the only scope it may read.

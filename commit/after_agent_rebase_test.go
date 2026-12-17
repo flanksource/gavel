@@ -18,7 +18,7 @@ const (
 )
 
 // conflictedRebaseRepo leaves a repo stopped mid-rebase on a scratch branch
-// built from the PR head, the state `pr status --ai-fix` hands the agent: the
+// built from the PR head, the state `pr ai-fix` hands the agent: the
 // branch's go.mod bump conflicts with main's while being replayed onto it.
 func conflictedRebaseRepo(t *testing.T) string {
 	t.Helper()

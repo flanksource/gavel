@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 
@@ -14,9 +15,9 @@ var _ = Describe("config runtime resolution", func() {
 		GinkgoT().Setenv("HOME", home)
 		Expect(os.WriteFile(filepath.Join(home, ".captain.yaml"), []byte("ai: [broken"), 0o600)).To(Succeed())
 		target := GinkgoT().TempDir()
-		_, err := runConfig(ConfigOptions{Args: []string{target}})
+		_, err := runConfig(context.Background(), ConfigOptions{Args: []string{target}})
 		Expect(err).NotTo(HaveOccurred())
-		_, err = runConfig(ConfigOptions{Args: []string{target}, Resolve: true})
+		_, err = runConfig(context.Background(), ConfigOptions{Args: []string{target}, Resolve: true})
 		Expect(err).To(MatchError(ContainSubstring("load saved AI defaults")))
 	})
 })

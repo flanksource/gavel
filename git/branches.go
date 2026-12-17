@@ -139,6 +139,30 @@ func MergeBase(repo, a, b string) (string, error) {
 }
 
 // RevParse resolves rev to a full commit hash.
+// RequireBranch refuses dir unless it has the branch expected checked out; an
+// empty expected requires nothing. It guards an operation pinned to a branch
+// against the worktree having switched branches under it.
+func RequireBranch(dir, expected string) error {
+	if expected == "" {
+		return nil
+	}
+	out, err := gitOutput(dir, "branch", "--show-current")
+	if err != nil {
+		return fmt.Errorf("resolve the branch checked out in %s: %w", dir, err)
+	}
+	if current := strings.TrimSpace(string(out)); current != expected {
+		return fmt.Errorf("%s has %s checked out, but the operation expects branch %q", dir, describeCheckout(current), expected)
+	}
+	return nil
+}
+
+func describeCheckout(branch string) string {
+	if branch == "" {
+		return "a detached HEAD"
+	}
+	return fmt.Sprintf("branch %q", branch)
+}
+
 func RevParse(repo, rev string) (string, error) {
 	if err := ValidateRevision(rev); err != nil {
 		return "", err

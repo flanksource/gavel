@@ -31,7 +31,7 @@ func init() {
 }
 
 func runProcRun(opts ProcRunOptions) (any, error) {
-	workDir, err := getWorkingDir()
+	workDir, err := processWorkingDir()
 	if err != nil {
 		return nil, err
 	}

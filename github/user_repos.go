@@ -12,9 +12,14 @@ import (
 
 // RepoGroup is repositories searched together with one token, from the account Name describes.
 type RepoGroup struct {
-	Name  string
-	Repos []string
-	Token func() (string, error)
+	Installation int64
+	Name         string
+	Repos        []string
+	Token        func() (string, error)
+}
+
+func (group RepoGroup) Options() Options {
+	return Options{TokenSource: group.Token, installationID: group.Installation}
 }
 
 var userReposHTTP = &http.Client{Timeout: 20 * time.Second}

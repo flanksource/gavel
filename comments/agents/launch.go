@@ -128,7 +128,7 @@ func (d delivery) start(ctx context.Context, s sessionStart) (AgentRun, error) {
 	invocation.Fresh = s.Fresh
 	// The session outlives this request; it keeps the request's values (the
 	// host's database, principal and prompt sources) but not its cancellation.
-	background, err := promptRunContext(context.WithoutCancel(ctx), dir)
+	background, err := d.promptRunContext(context.WithoutCancel(ctx), dir)
 	if err != nil {
 		return run, err
 	}
@@ -217,9 +217,10 @@ func runSpec(spec *api.Spec, edits string) *api.Spec {
 }
 
 // promptRunContext resolves prompts as captain does in dir (the project's
-// .captain/prompts, ~/.captain/prompts and configured dirs) plus gavel's library.
-func promptRunContext(ctx context.Context, dir string) (context.Context, error) {
-	ctx, err := captaincli.PromptContext(captaincli.ContextWithPromptSources(ctx, PromptSources), dir)
+// .captain/prompts, ~/.captain/prompts and configured dirs) plus the delivery's
+// host sources: gavel's library, the host layer and the host's tool catalog.
+func (d delivery) promptRunContext(ctx context.Context, dir string) (context.Context, error) {
+	ctx, err := captaincli.PromptContext(captaincli.ContextWithPromptSources(ctx, d.PromptSources), dir)
 	if err != nil {
 		return nil, fmt.Errorf("resolve prompts in %s: %w", dir, err)
 	}

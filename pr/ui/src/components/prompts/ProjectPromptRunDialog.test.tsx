@@ -9,7 +9,7 @@ vi.mock('../../eventHub', () => ({ openEventStream: () => ({
 
 const launch = { project: 'acme', workDir: '/work/acme', path: '' };
 const catalogURL = `/api/settings/prompts/catalog?project=${launch.project}`;
-const lookupURL = '/api/lookups/git/branches';
+const lookupURL = '/api/v1/git/branch';
 
 const shipSchema = {
   type: 'object',
@@ -19,7 +19,7 @@ const shipSchema = {
     worktree: {
       type: 'string',
       description: 'Checkout the branch lives in',
-      'x-clicky-lookup': { url: '/api/lookups/git/worktrees', filter: 'path', scope: { param: 'repo', from: 'repo' } },
+      'x-clicky-lookup': { url: '/api/v1/git/worktree', filter: 'path', scope: { param: 'repo', from: 'repo' } },
     },
     branch: {
       type: 'string',
@@ -38,7 +38,7 @@ async function selectPrompt(name: string, entry: Record<string, unknown>) {
   const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
     if (url === catalogURL) return Response.json([entry]);
     if (url === '/api/chat/models' || url === '/api/chat/runtimes') return Response.json([]);
-    if (url.startsWith('/api/lookups/git/')) {
+    if (url.startsWith('/api/v1/git/worktree?') || url.startsWith('/api/v1/git/branch?')) {
       const filter = new URL(url, 'http://localhost').searchParams.get('__lookup_filter') ?? '';
       return Response.json({ filters: { [filter]: { options: { 'feat/login': { text: 'feat/login' }, main: { text: 'main' } } } } });
     }
@@ -53,16 +53,20 @@ async function selectPrompt(name: string, entry: Record<string, unknown>) {
   return fetchMock;
 }
 
+function runRequest(fetchMock: Awaited<ReturnType<typeof selectPrompt>>, name: string) {
+  return fetchMock.mock.calls.find(([url]) => url === `/api/v1/prompt/run?args=${name}`)?.[1];
+}
+
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('ProjectPromptRunDialog with a declared input schema', () => {
   const ship = () => selectPrompt('ship', catalogEntry('ship', { variables: ['worktree', 'branch', 'land', 'mergeMethod'], inputSchema: shipSchema }));
 
-  it('renders only the schema fields, with the launch checkout and enum defaults filled in', async () => {
+  it('renders only the schema fields, with the enum defaults filled in and the worktree left empty', async () => {
     await ship();
-    expect(await screen.findByDisplayValue(launch.workDir)).toBeTruthy();
+    expect(await screen.findByDisplayValue('auto')).toBeTruthy();
+    expect(screen.queryByDisplayValue(launch.workDir)).toBeNull();
     expect(screen.getByText('Checkout the branch lives in')).toBeTruthy();
-    expect(screen.getByDisplayValue('auto')).toBeTruthy();
     expect(screen.getByDisplayValue('rebase')).toBeTruthy();
     expect(screen.queryByLabelText('equal')).toBeNull();
     expect(screen.queryByLabelText('shq')).toBeNull();
@@ -71,12 +75,12 @@ describe('ProjectPromptRunDialog with a declared input schema', () => {
 
   it('keeps Run prompt disabled until every required field has a value', async () => {
     await ship();
-    await screen.findByDisplayValue(launch.workDir);
+    await screen.findByDisplayValue('auto');
     expect((screen.getByRole('button', { name: 'Run prompt' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it.each([
-    { field: 'worktree', url: '/api/lookups/git/worktrees', filter: 'path' },
+    { field: 'worktree', url: '/api/v1/git/worktree', filter: 'path' },
     { field: 'branch', url: lookupURL, filter: 'name' },
   ])('searches the $field lookup through its descriptor url, scoped to the checkout', async ({ field, url, filter }) => {
     const fetchMock = await ship();
@@ -93,26 +97,48 @@ describe('ProjectPromptRunDialog with a declared input schema', () => {
     });
   });
 
-  it('runs with the checkout, the picked branch and the enum defaults as strings', async () => {
+  it('runs with the picked worktree, the picked branch and the enum defaults as strings', async () => {
     const fetchMock = await ship();
-    const branch = (await screen.findAllByRole('combobox')).find(input => input.getAttribute('id')?.endsWith('branch'));
-    fireEvent.focus(branch!);
-    fireEvent.change(branch!, { target: { value: 'feat' } });
-    fireEvent.mouseDown(await screen.findByRole('option', { name: 'feat/login' }));
+    for (const [field, option] of [['worktree', 'main'], ['branch', 'feat/login']]) {
+      const input = (await screen.findAllByRole('combobox')).find(candidate => candidate.getAttribute('id')?.endsWith(field));
+      fireEvent.focus(input!);
+      fireEvent.change(input!, { target: { value: option.slice(0, 4) } });
+      fireEvent.mouseDown(await screen.findByRole('option', { name: option }));
+    }
     fireEvent.click(screen.getByRole('button', { name: 'Run prompt' }));
     await waitFor(() => {
-      const request = fetchMock.mock.calls.find(([url]) => url === '/api/v1/prompt/run?args=ship')?.[1];
-      expect(JSON.parse(String(request?.body)).variables).toEqual({
-        worktree: launch.workDir, branch: 'feat/login', land: 'auto', mergeMethod: 'rebase',
+      expect(JSON.parse(String(runRequest(fetchMock, 'ship')?.body)).variables).toEqual({
+        worktree: 'main', branch: 'feat/login', land: 'auto', mergeMethod: 'rebase',
       });
     });
   });
 });
 
+describe('ProjectPromptRunDialog working directory', () => {
+  const runBody = async (name: string, entry: Record<string, unknown>) => {
+    const fetchMock = await selectPrompt(name, catalogEntry(name, entry));
+    await screen.findByLabelText('question');
+    fireEvent.click(screen.getByRole('button', { name: 'Run prompt' }));
+    await waitFor(() => expect(runRequest(fetchMock, name)).toBeDefined());
+    return JSON.parse(String(runRequest(fetchMock, name)?.body));
+  };
+
+  it('leaves setup.cwd to the prompt when its frontmatter declares one', async () => {
+    const body = await runBody('declared-cwd', { variables: ['question'], spec: { setup: { cwd: '/prompt/declared/dir' } } });
+    expect(body.spec?.setup?.cwd).toBeUndefined();
+  });
+
+  it('runs in the project checkout when the prompt declares no setup.cwd', async () => {
+    const body = await runBody('plain', { variables: ['question'], spec: {} });
+    expect(body.spec).toEqual({ setup: { cwd: launch.workDir } });
+  });
+});
+
 describe('ProjectPromptRunDialog without an input schema', () => {
   it('falls back to one text input per declared variable', async () => {
-    await selectPrompt('review-file', catalogEntry('review-file', { variables: ['worktree', 'question'] }));
-    expect(await screen.findByLabelText('worktree')).toHaveProperty('value', launch.workDir);
+    await selectPrompt('review-file', catalogEntry('review-file', { variables: ['repo', 'worktree', 'question'] }));
+    expect(await screen.findByLabelText('repo')).toHaveProperty('value', launch.workDir);
+    expect(screen.getByLabelText('worktree')).toHaveProperty('value', '');
     expect(screen.getByLabelText('question')).toHaveProperty('value', '');
   });
 });

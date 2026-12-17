@@ -40,7 +40,7 @@ func newConnectionsCommand() *cobra.Command {
 		if err != nil {
 			return nil, close, err
 		}
-		dir, err := getWorkingDir()
+		dir, err := processWorkingDir()
 		if err != nil {
 			return nil, close, err
 		}

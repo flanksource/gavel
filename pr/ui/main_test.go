@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/flanksource/clicky"
 	"github.com/flanksource/gavel/internal/safefs"
+	"github.com/spf13/cobra"
 )
 
 // TestMain redirects HOME for the whole package.
@@ -44,6 +46,14 @@ func TestMain(m *testing.M) {
 	if err := os.WriteFile(filepath.Join(home, ".gavel.yaml"), []byte(homeModelConfig), 0o600); err != nil {
 		panic(err)
 	}
+	// Every Server serves the process's one entity tree, which a binary builds
+	// once from the registry; the package's tests share the same once-built one.
+	if err := RegisterEntities(); err != nil {
+		panic(err)
+	}
+	root := &cobra.Command{Use: "gavel"}
+	clicky.GenerateCLI(root)
+	SetEntityRoot(root)
 	code := m.Run()
 	if hadHome {
 		os.Setenv("HOME", previousHome)

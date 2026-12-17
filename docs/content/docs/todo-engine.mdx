@@ -9,16 +9,16 @@ import DocChildren from "../../src/components/site/DocChildren";
 The todo engine is Gavel's task execution layer. It turns work items into structured agent runs, records status, persists session metadata, and connects acceptance criteria to verification.
 
 ```bash
-gavel todos list
-gavel todos create "Fix flaky parser" # [!code highlight] [!code note:create issue]
-gavel todos get 90ec80f0 # [!code word:90ec80f0]
-gavel todos run 90ec80f0 # [!code focus] [!code note:agent loop]
-gavel todos check 90ec80f0 # [!code info] [!code note:definition of done]
+gavel todo list
+gavel todo create --title "Fix flaky parser" # [!code highlight] [!code note:create issue]
+gavel todo get 90ec80f0 # [!code word:90ec80f0]
+gavel todo run 90ec80f0 # [!code focus] [!code note:agent loop]
+gavel todo check 90ec80f0 # [!code info] [!code note:definition of done]
 ```
 
 Line 1 lists active work. Line 2 creates a native PostgreSQL issue. Line 3 prints the full todo body, status, event history, and parsed sections. Line 4 starts the agent loop. Line 5 re-runs the issue's fixture/CEL definition of done.
 
-`gavel todo` is an alias for `gavel todos`.
+`gavel todos` is an alias for `gavel todo`.
 
 ## Storage and portable files
 
@@ -35,10 +35,10 @@ operations always resolve the native database workspace; they do not inspect
 `.todos` Markdown remains available as an explicit portable interchange format:
 
 ```bash
-gavel todos import                         # read .todos into PostgreSQL
-gavel todos import --dir ./archive/todos # [!code focus]
-gavel todos export                        # write PostgreSQL TODOs to .todos
-gavel todos export 3f2a1b --dir ./backup # [!code highlight]
+gavel todo import                         # read .todos into PostgreSQL
+gavel todo import --dir ./archive/todos # [!code focus]
+gavel todo export                        # write PostgreSQL TODOs to .todos
+gavel todo export 3f2a1b --dir ./backup # [!code highlight]
 ```
 
 Import accepts explicit file arguments, or discovers Markdown below `--dir` when
@@ -58,11 +58,11 @@ non-representable priority/status values fail instead of being flattened.
 ## Creating todos
 
 ```bash
-gavel todos create "Fix parser error messages"
-gavel todos new --title "Add fixture docs" --body @todo.md # [!code focus] [!code note:full body]
-gavel todos create --priority high --status pending "Stop leaking stderr"
-gavel todos create "Fix parser" --plan @plan.md --verification @verification.md
-gavel todos create "Fix parser" --plan @plan.md --status approved # [!code highlight] [!code note:ready to run]
+gavel todo create --title "Fix parser error messages"
+gavel todo create --title "Add fixture docs" --body @todo.md # [!code focus] [!code note:full body]
+gavel todo create --title "Stop leaking stderr" --priority high --status pending
+gavel todo create --title "Fix parser" --plan @plan.md --verification @verification.md
+gavel todo create --title "Fix parser" --plan @plan.md --status approved # [!code highlight] [!code note:ready to run]
 ```
 
 Line 1 is the shortest path: the title comes from positional arguments. Line 2
@@ -70,11 +70,11 @@ uses the `new` alias and reads a full markdown body from a file. Line 3 sets
 priority and initial status explicitly. Line 4 creates a durable Captain plan
 awaiting review plus a persisted definition-of-done fixture. Line 5 records the
 supplied plan as reviewed and approved, leaving the todo pending and ready for
-`todos run`.
+`todo run`.
 
 `--body`, `--plan`, and `--verification` accept inline text or an `@path` file
 reference. Relative paths resolve from `--cwd`; prefix a literal leading `@`
-with a backslash. `todos edit --body` and `todos comment --body` use the same
+with a backslash. `todo edit --body` and `todo comment --body` use the same
 file-reference syntax.
 
 Verification input is fixture markdown without an outer `## Verification`
@@ -125,20 +125,19 @@ Todos use these statuses:
 | `failed` | execution failed |
 | `skipped` | reproduction steps already pass |
 
-`gavel todos list` hides verified and completed TODOs by default. Pass `--done` to include them. `--all` lists every registered project; combine it with `--done` when you need completed work across projects. Child TODOs are shown beneath their parent unless `--children` or `--parent` is supplied.
+`gavel todo list` hides verified and completed TODOs by default. Pass `--done` to include them. `--all` lists every registered project; combine it with `--done` when you need completed work across projects. Child TODOs are shown beneath their parent unless `--children` or `--parent` is supplied.
 
 ## Find and maintain work
 
 ```bash
-gavel todos list --status pending
-gavel todos list --all --done
-gavel todos list --parent 90ec80f0
-gavel todos get 90ec80f0
-gavel todos criteria 90ec80f0
-gavel todos edit 90ec80f0 --priority high --label parser --label bug
-gavel todos edit 90ec80f0 --verification @verification.md
-gavel todos comment 90ec80f0 --body @checkpoint.md
-gavel todos reopen 90ec80f0
+gavel todo list --status pending
+gavel todo list --all --done
+gavel todo list --parent 90ec80f0
+gavel todo get 90ec80f0
+gavel todo edit 90ec80f0 --priority high --label parser --label bug
+gavel todo edit 90ec80f0 --verification @verification.md
+gavel todo comment 90ec80f0 --body @checkpoint.md
+gavel todo reopen 90ec80f0
 ```
 
 Replace example references with a TODO's short ID, full ID, title, or imported alias. `get` shows its body, lifecycle state, and children. `criteria` inspects the acceptance criteria. Edits and comments persist immediately; `reopen` makes finished work eligible for another lifecycle run. Supplying `--label` replaces the label set, and `--clear-labels` removes it.
@@ -146,9 +145,9 @@ Replace example references with a TODO's short ID, full ID, title, or imported a
 ## Sync source comments
 
 ```bash
-gavel todos sync --dry-run ./pkg
-gavel todos sync ./pkg
-gavel todos sync --markers TODO,FIXME --ignore "**/generated/**"
+gavel todo sync --dry-run --path ./pkg
+gavel todo sync --path ./pkg
+gavel todo sync --markers TODO,FIXME --ignore "**/generated/**"
 ```
 
 Sync turns source TODO/FIXME comments into native issues while retaining their source location. Inspect the dry-run before syncing a large repository. Explicit import/export remains the route for portable `.todos` Markdown; runtime listing and execution use PostgreSQL.
@@ -185,7 +184,7 @@ The todo engine deliberately reuses fixture parsing for verification sections. T
 
 ## Verification results
 
-Every definition-of-done evaluation is persisted with the prompt run that produced it — both an explicit `gavel todos check` and the in-loop check a `gavel todos run` performs. The dashboard's **Verification** tab lists those attempts newest-first, so a failed check survives a reload, and its tab badge turns red while the latest attempt is failing.
+Every definition-of-done evaluation is persisted with the prompt run that produced it — both an explicit `gavel todo check` and the in-loop check a `gavel todo run` performs. The dashboard's **Verification** tab lists those attempts newest-first, so a failed check survives a reload, and its tab badge turns red while the latest attempt is failing.
 
 Each attempt exposes its evidence through four sub-tabs:
 
@@ -231,8 +230,8 @@ timeout: 2m
 ````
 
 ```bash
-gavel todos create --title "Fix parser error messages" --body @todo.md --verification @verification.md
-gavel todos check 90ec80f0
+gavel todo create --title "Fix parser error messages" --body @todo.md --verification @verification.md
+gavel todo check 90ec80f0
 ```
 
 Use paths and tools that exist in your project. The fixture is persisted separately from the issue body and reused for standalone checks and implementation feedback. Acceptance-criteria grading is part of that definition of done and uses the verification runtime. A check can execute commands and a grader, but it does not start an implementation turn.
@@ -240,16 +239,16 @@ Use paths and tools that exist in your project. The fixture is persisted separat
 ## Plan, review, implement, and verify
 
 ```bash
-gavel todos steps 90ec80f0
-gavel todos run 90ec80f0 --step plan --dry-run
-gavel todos run 90ec80f0 --step plan
-gavel todos plan show 90ec80f0
-gavel todos plan approve 90ec80f0
-gavel todos run 90ec80f0 --step run
-gavel todos check 90ec80f0
+gavel todo steps 90ec80f0
+gavel todo run 90ec80f0 --step plan --dry-run
+gavel todo run 90ec80f0 --step plan
+gavel todo plan show 90ec80f0
+gavel todo plan approve 90ec80f0
+gavel todo run 90ec80f0 --step run
+gavel todo check 90ec80f0
 ```
 
-Planning creates a durable plan for review. Approval makes it eligible for implementation; `plan approve --run` also starts implementation immediately. Use `gavel todos plan revise 90ec80f0 --feedback "Add the invalid-input case"` to request changes, or `gavel todos plan reject 90ec80f0` to return it to pending. The built-in implementation step uses an isolated worktree and declares automatic commits. `--commit=false` is rejected for a step whose resolved workflow declares commits; inspect the workflow before dispatching.
+Planning creates a durable plan for review. Approval makes it eligible for implementation; `plan approve --run` also starts implementation immediately. Use `gavel todo plan revise 90ec80f0 --feedback "Add the invalid-input case"` to request changes, or `gavel todo plan reject 90ec80f0` to return it to pending. The built-in implementation step uses an isolated worktree and declares automatic commits. `--commit=false` is rejected for a step whose resolved workflow declares commits; inspect the workflow before dispatching.
 
 See [Todo run loop](/docs/todo-run-loop) for step selection, worktrees, resumable sessions, result envelopes, and feedback budgets. [Runtime presets](/docs/todo-runtime-profiles) covers model and permission defaults, and [Reporting](/docs/reporting) explains the run artifacts linked from verification results.
 
@@ -264,7 +263,7 @@ returns one of each. Gavel performs the writes:
   verification fixture, labels and severity replaced by the merged versions, and
   the merged plan saved as a new *unapproved* revision — merging changed the
   scope the previous approval was given for, so the plan goes back through
-  `gavel todos plan approve|revise`;
+  `gavel todo plan approve|revise`;
 - every other TODO gets a comment saying why it is part of the merged work, a
   `related_to` link to the survivor, and is then **soft-deleted** (cancelled):
   its history, comments and runs stay intact;

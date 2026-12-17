@@ -7,6 +7,7 @@ import { RepoVisibilityPicker } from './components/RepoVisibilityPicker';
 import { PRDetailPanel } from './components/PRDetail';
 import { FilterBar, emptyFilters, type Filters } from './components/FilterBar';
 import { AppShell, Button, SplitButton } from '@flanksource/clicky-ui/components';
+import { DebugConsoleButton, EntityConsole } from '@flanksource/clicky-ui/devtools';
 import { TaskManager, TaskManagerButton } from '@flanksource/clicky-ui/data';
 import { ChatButton } from '@flanksource/clicky-ui/ai';
 import { ActivityView } from './components/ActivityView';
@@ -213,7 +214,7 @@ export function App() {
     setOrgHidden,
     setOwnerHidden,
   } = useAppMutations();
-  const { detail, loading: detailLoading, refresh: refreshDetail } = usePRDetailStream(selected);
+  const { detail, loading: detailLoading, refresh: refreshDetail } = usePRDetailStream(selected, streamsActive);
   const rawPrs = snapshot.prs;
   const viewer = snapshot.viewer ?? '';
   const botsAvailable = !!snapshot.botsAvailable;
@@ -459,8 +460,13 @@ export function App() {
       if (selected) setSelected(null);
       return;
     }
-    if (selected && selected.route_path === selectedPath) return;
     const target = findPRByRoutePath(prs, selectedPath);
+    if (selected && selected.route_path === selectedPath) {
+      if (target && target.linkedTodos !== selected.linkedTodos) {
+        setSelected({ ...selected, linkedTodos: target.linkedTodos });
+      }
+      return;
+    }
     if (target) {
       loadPR(target);
       return;
@@ -755,6 +761,7 @@ export function App() {
       {!overflow && <TodoNewButton disabled={todoWorkspaces.length === 0} onNew={newTodo} />}
       {!overflow && chatButton}
       {hostControls && <TaskManagerButton basePath="/api/v1" />}
+      {hostControls && <DebugConsoleButton />}
       {hostControls && <ProcessManager projects={scopedProjects} onProcChanged={onProcChanged} />}
       {githubScopeVisible(authMode) ? (
         <OrgChooser config={{ ...config, project: scopeProject }} projects={allProjects} onChange={updateScopeConfig} onSetProjectHidden={hideProject} onSetOrgHidden={hideOrg} />
@@ -845,6 +852,7 @@ export function App() {
 
   return (
     <GitScanContext.Provider value={setGitScan}>
+      <div className="flex h-full min-h-0 flex-col">
       <AppShell
         brand={headerBack ? (
           <>
@@ -970,6 +978,8 @@ export function App() {
           <ActivityView />
         )}
       </AppShell>
+      {hostControls && <EntityConsole />}
+      </div>
 
       <CommandPalette
         prsLoading={prsLoading}

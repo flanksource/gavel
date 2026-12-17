@@ -422,7 +422,7 @@ type PRConfig struct {
 	Review    PromptSpec            `yaml:"review,omitempty" json:"review,omitempty"`
 	// Content is the AI spec for generating the PR title, body, and branch name.
 	Content PromptSpec `yaml:"content,omitempty" json:"content,omitempty"`
-	// Fix is the AI spec driving `gavel pr status --ai-fix`. Its
+	// Fix is the AI spec driving `gavel pr ai-fix`. Its
 	// workflow.verify.commands are the loop's definition of done (re-polling
 	// `gavel pr status`) and workflow.commits the per-turn commit policy.
 	// See prompts.PRFix.

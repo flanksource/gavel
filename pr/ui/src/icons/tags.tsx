@@ -35,7 +35,7 @@ import sparkleThin from '@iconify-icons/ph/sparkle-thin';
 type Glyph = IconifyProps['icon'];
 type GlyphComponent = ComponentType<Omit<IconifyProps, 'icon'>>;
 
-// Keys are clicky icon-registry names — the same values `gavel todos labels set
+// Keys are clicky icon-registry names — the same values `gavel todo labels set
 // --icon` accepts and the server stores — so one name drives both the terminal
 // glyph and this one.
 const TAG_GLYPHS = {

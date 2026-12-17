@@ -34,7 +34,7 @@ Workspace input is the shared `shell.Setup`. Local directory access is disabled 
 
 `GET /api/runs` lists executions with `limit`, `before` and `label.<key>` filters. `GET /api/runs/{executionId}` reads an exact snapshot; `/stream` follows revisioned SSE snapshots, including a full snapshot on reconnect; `POST /stop` cancels it. Terminal snapshots are immutable. `resultstore` owns common reader/writer contracts and typed test/lint views. JSON snapshots are the default adapter; SQLite uses commons-db recordstore ownership and schema. Backend switches require explicit import, with no dual write or fallback.
 
-TODO orchestration remains native: the TODO fixture, `gavel todos check`, and `/api/todos/run` verification step own verdicts, target commit and lifecycle. Launch evidence must link to the exact attempt and iteration without replacing VerifyReport or nesting a parent scheduling lock.
+TODO orchestration remains native: the TODO fixture, `gavel todo check`, and `/api/todos/run` verification step own verdicts, target commit and lifecycle. Launch evidence must link to the exact attempt and iteration without replacing VerifyReport or nesting a parent scheduling lock.
 
 Playground work persists run association and idempotency identity before submission, reconciles lost responses and restarts, and creates at most one result comment per run and review target. Clean and failed runs retain their associations. Public provenance excludes raw variables, rendered prompts, argv and setup secrets; only the patch digest is public.
 
@@ -73,7 +73,7 @@ gavel launch serve --root . --local-root . --store sqlite
 
 Imports preserve IDs, revisions, native results, labels and dispatcher/admission identity. Repeating an import is idempotent; conflicting snapshots and active source runs fail. Keep the storage root and its private `.launch-key` together.
 
-The executable definition of done is [verification.md](verification.md), also attached to TODO `31bf3fff-ecb6-418b-aecc-7a8f5cb9d60e`. It uses explicit local checkout paths to verify the linked dependency changes together. Run `gavel fixtures launch/verification.md` from Gavel, or `gavel todos check 31bf3fff` from Clicky UI. TODO verification continues to produce the native VerifyReport; these launch records do not replace its verdict or lifecycle.
+The executable definition of done is [verification.md](verification.md), also attached to TODO `31bf3fff-ecb6-418b-aecc-7a8f5cb9d60e`. It uses explicit local checkout paths to verify the linked dependency changes together. Run `gavel fixtures launch/verification.md` from Gavel, or `gavel todo check 31bf3fff` from Clicky UI. TODO verification continues to produce the native VerifyReport; these launch records do not replace its verdict or lifecycle.
 
 Validation evidence includes JSON/SQLite contract and import tests, race-enabled launch lifecycle tests, native workspace patch and frozen prompt tests, 72 JavaScript helper/API/component checks, a native Ginkgo HTTP launch, root/child replay, 422/409 responses, terminal SSE, prompt form discovery, adapter import/reopening, and desktop/compact rejection visibility. Prompt preflight was verified without running a model-backed lint. The canonical TODO check passed all five definition-of-done checks and marked the item verified on 2026-10-27.
 

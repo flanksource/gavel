@@ -96,7 +96,7 @@ var _ = Describe("Page agents configured in the settings layers of a file", Orde
 		storage, err = postgres.New(db.Gorm())
 		Expect(err).NotTo(HaveOccurred())
 		bridge = &agentstest.Bridge{Dir: mustTarget(security).Dir, Sessions: []captaincli.SessionRecord{}}
-		delivery, err := agents.Delivery(agents.Options{Bridge: bridge, Groups: storage, Workdir: ui.CommentWorkdir})
+		delivery, err := agents.Delivery(agents.Options{Bridge: bridge, Groups: storage, PromptSources: agentstest.HostSources(), Workdir: ui.CommentWorkdir})
 		Expect(err).NotTo(HaveOccurred())
 		catalog, err = projects.Shared(ctx)
 		Expect(err).NotTo(HaveOccurred())
@@ -171,7 +171,7 @@ var _ = Describe("Page agents configured in the settings layers of a file", Orde
 		const launching = "claude-launching"
 		Expect(saveAgent(security, settings.Ref{Kind: settings.KindPath, Path: "slides", File: verify.GavelConfigFileName}, true, &verify.CommentAgent{Enabled: ptr(true), Prompt: "security-review"}).Code).To(Equal(200))
 		live := &agentstest.Bridge{Dir: mustTarget(security).Dir, Sessions: []captaincli.SessionRecord{{ID: launching, Source: "claude", Model: "claude-opus", Live: &captaincli.SessionLiveWire{PID: 42, CWD: slides}}}}
-		delivery, err := agents.Delivery(agents.Options{Bridge: live, Groups: storage, Workdir: ui.CommentWorkdir})
+		delivery, err := agents.Delivery(agents.Options{Bridge: live, Groups: storage, PromptSources: agentstest.HostSources(), Workdir: ui.CommentWorkdir})
 		Expect(err).NotTo(HaveOccurred())
 		routes := agents.ProjectRoutes(catalog, settings.File{})
 		routes.Session = launching

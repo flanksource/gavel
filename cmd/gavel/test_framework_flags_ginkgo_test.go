@@ -50,7 +50,7 @@ var _ = Describe("test framework command flags", func() {
 			TestTimeout: 5 * time.Minute,
 			Detach:      true,
 		}
-		opts, detach, err := finalizeTestCommandOptions(command, testrunner.RunOptions{}, flags)
+		opts, detach, err := finalizeTestCommandOptions(GinkgoT().Context(), command, testrunner.RunOptions{}, flags)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(detach).To(BeTrue())
 		Expect(opts.AutoStop).To(Equal(time.Minute))
@@ -66,7 +66,7 @@ var _ = Describe("test framework command flags", func() {
 		command := withRootContext(&cobra.Command{Use: "go"})
 		command.Flags().Bool("skip-hooks", false, "")
 
-		opts, _, err := finalizeTestCommandOptions(command, testrunner.RunOptions{}, testCommandFlags{})
+		opts, _, err := finalizeTestCommandOptions(GinkgoT().Context(), command, testrunner.RunOptions{}, testCommandFlags{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(opts.SkipHooks).To(BeTrue())
 	})
@@ -76,10 +76,8 @@ var _ = Describe("test framework command flags", func() {
 		command := withRootContext(&cobra.Command{Use: "test"})
 		command.Flags().Bool("skip-hooks", false, "")
 
-		opts, _, err := finalizeTestCommandOptions(command, testrunner.RunOptions{
-			Baseline: baselinePath,
-			Failed:   failedAutoSentinel,
-		}, testCommandFlags{})
+		opts, _, err := finalizeTestCommandOptions(GinkgoT().Context(), command, testrunner.RunOptions{Baseline: baselinePath, Failed: failedAutoSentinel}, testCommandFlags{})
+
 		Expect(err).NotTo(HaveOccurred())
 		Expect(opts.Failed).To(Equal(baselinePath))
 	})

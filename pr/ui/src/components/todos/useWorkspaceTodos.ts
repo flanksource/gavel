@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { currentAuthMode } from '../../query';
 import type { Project, TodoDensity, TodoGroupBy, TodoItem, TodoLayout, TodoListResponse, TodoStatus } from '../../types';
 import { addCounts, countsFromItems, emptyCounts } from './format';
 import { useWorkspaceChanges } from './useWorkspaceChanges';
@@ -67,8 +68,9 @@ export function useWorkspaceTodos(
   // component renders once per todo, and a subscription per row would be
   // hundreds of them.
   const queryClient = useQueryClient();
-  const changes = useWorkspaceChanges(enabled);
-  const tagsByDir = useTodoTagIndexes(workspaceDirs, enabled && changes.ready);
+  const hosted = currentAuthMode() === 'clerk';
+  const changes = useWorkspaceChanges(enabled && !hosted);
+  const tagsByDir = useTodoTagIndexes(workspaceDirs, enabled && (hosted || changes.ready));
   // Recent todos by default, which the server answers from its cache's
   // memory; 'all' reads the older ones through to its database. Not persisted,
   // so every visit starts on the cheap read.

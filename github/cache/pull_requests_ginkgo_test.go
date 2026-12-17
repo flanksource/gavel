@@ -36,8 +36,9 @@ var _ = Describe("the persisted PR index", Ordered, func() {
 		GinkgoT().Setenv(EnvDisable, "")
 		opened, err := database.Open(context.Background(), database.WithMigrations())
 		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func() { Expect(opened.Close()).To(Succeed()) })
-		store = newStore(opened)
+		store, err = openStore(opened)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(store.Close)
 
 		Expect(store.UpsertPRs([]PullRequest{
 			indexedPR("Acme/Widgets", 12, "Fix parser panic on unterminated string", "OPEN", base.Add(3*time.Hour)),

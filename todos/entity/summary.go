@@ -27,6 +27,9 @@ type Summary struct {
 	// Project is the short name of the project the TODO belongs to — the name a
 	// list is filtered by.
 	Project string `json:"project,omitempty"`
+	// Group is the group a --group-by list placed the TODO in; rows of one group
+	// are contiguous, in the order the grouping ranks them.
+	Group string `json:"group,omitempty"`
 
 	// labelDefinitions keep a rendered row's label colours the ones the
 	// provider resolved; they are presentation, so they stay off the wire.
@@ -76,5 +79,8 @@ func (s Summary) PrettyRow(opts interface{}) map[string]api.Text {
 		}
 	}
 	row["Project"] = clicky.Text(s.Project, "order-1 text-muted")
+	if s.Group != "" {
+		row["Group"] = clicky.Text(s.Group, "order-0 text-blue-600 font-bold")
+	}
 	return row
 }

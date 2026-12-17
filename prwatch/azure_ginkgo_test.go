@@ -73,17 +73,19 @@ var _ = Describe("Azure status watches", func() {
 			}
 			return azureResult("ready", model.StatusChecks{{Name: "Test", Status: status, Conclusion: "SUCCESS"}}), nil
 		}}
-		result, code := Run(opts)
+		result, code, err := Run(opts)
+		Expect(err).NotTo(HaveOccurred())
 		Expect(result).NotTo(BeNil())
 		Expect(code).To(BeZero())
 		Expect(polls).To(Equal(2))
 	})
 	It("does not retry an injected provider permission failure", func() {
 		polls := 0
-		_, code := Run(WatchOptions{Context: context.Background(), Follow: true, FetchSnapshot: func(context.Context, WatchOptions) (*PRWatchResult, error) {
+		_, code, err := Run(WatchOptions{Context: context.Background(), Follow: true, FetchSnapshot: func(context.Context, WatchOptions) (*PRWatchResult, error) {
 			polls++
 			return nil, fmt.Errorf("HTTP 403")
 		}})
+		Expect(err).To(MatchError(ContainSubstring("HTTP 403")))
 		Expect(code).To(Equal(1))
 		Expect(polls).To(Equal(1))
 	})

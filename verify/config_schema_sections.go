@@ -175,7 +175,7 @@ func prSchema() map[string]any {
 			"content": promptSpecSchema(prompts.PRContent,
 				"AI spec for generating the PR title, body, and branch name."),
 			"fix": promptSpecSchema(prompts.PRFix,
-				"AI spec for `gavel pr status --ai-fix`: the agent that repairs failing checks and "+
+				"AI spec for `gavel pr ai-fix`: the agent that repairs failing checks and "+
 					"unresolved review comments. Its workflow.verify.commands are the loop's definition of "+
 					"done (re-polling `gavel pr status`) and workflow.commits the per-turn commit policy."),
 			"base": stringProp(
@@ -187,7 +187,7 @@ func prSchema() map[string]any {
 
 func todosSchema(specSchema map[string]any) map[string]any {
 	return object(
-		"Settings for `gavel todos run`.",
+		"Settings for `gavel todo run`.",
 		map[string]any{
 			"presets": stringArray(
 				"Ordered runtime preset catalog IDs or names used by default for TODO lifecycle steps. A prompt pin or request selection overrides them."),
@@ -204,11 +204,11 @@ func todosSchema(specSchema map[string]any) map[string]any {
 				"AI spec for the triage prompt: a read-only pass that compacts the TODO's description and "+
 					"reviews its verification fixture, reporting the edits for gavel to apply.")),
 			"merge": promptSpecSchema(prompts.TodosMerge,
-				"AI spec for the merge prompt: the one-shot pass behind `gavel todos merge` that folds "+
+				"AI spec for the merge prompt: the one-shot pass behind `gavel todo merge` that folds "+
 					"several TODOs into one title, body, verification fixture and plan. It records no run, "+
 					"so it is not a lifecycle step."),
 			"checkConcurrency": intProp(
-				"How many definition-of-done checks run at once (`gavel todos check`, and the verification " +
+				"How many definition-of-done checks run at once (`gavel todo check`, and the verification " +
 					"phase after a bulk triage). Each check runs the TODO's fixture, so an unbounded fan-out " +
 					"over a large selection thrashes the machine. Defaults to 4."),
 			"verify": withRuntimePresetSchema(promptSpecSchema(prompts.TodosVerify, "Acceptance-checklist instructions and grader runtime. Criteria and the native verdict schema are fixed.")),

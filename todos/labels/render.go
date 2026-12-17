@@ -62,7 +62,7 @@ func (d Definitions) Text() api.Text {
 // Pretty renders one definition as its chip.
 func (d Definition) Pretty() api.Text { return d.Text() }
 
-// PrettyRow renders one definition as a table row for `gavel todos labels list`.
+// PrettyRow renders one definition as a table row for `gavel todo labels list`.
 func (d Definition) PrettyRow(opts interface{}) map[string]api.Text {
 	row := map[string]api.Text{
 		"Label": d.Text().Styles("order-0"),

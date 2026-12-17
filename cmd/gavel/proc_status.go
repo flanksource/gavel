@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/gavel/procfile"
@@ -18,11 +20,11 @@ otherwise every configured process is shown as stopped.`)
 }
 
 func init() {
-	clicky.AddNamedCommand("status", procCmd, ProcStatusOptions{}, runProcStatus)
+	clicky.AddNamedCommandWithContext("status", procCmd, ProcStatusOptions{}, runProcStatus)
 }
 
-func runProcStatus(opts ProcStatusOptions) (any, error) {
-	workDir, err := getWorkingDir()
+func runProcStatus(ctx context.Context, opts ProcStatusOptions) (any, error) {
+	workDir, err := getWorkingDir(ctx)
 	if err != nil {
 		return nil, err
 	}

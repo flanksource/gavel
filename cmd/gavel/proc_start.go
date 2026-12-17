@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/gavel/procfile"
@@ -25,12 +27,12 @@ Pass process names to start only a subset:
 }
 
 func init() {
-	cmd := clicky.AddNamedCommand("start", procCmd, ProcStartOptions{}, runProcStart)
+	cmd := clicky.AddNamedCommandWithContext("start", procCmd, ProcStartOptions{}, runProcStart)
 	cmd.Use = "start [process...]"
 }
 
-func runProcStart(opts ProcStartOptions) (any, error) {
-	workDir, err := getWorkingDir()
+func runProcStart(ctx context.Context, opts ProcStartOptions) (any, error) {
+	workDir, err := getWorkingDir(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -25,7 +25,7 @@ One process, three streams:
 
 ## Verdicts vs. runner failures
 
-A **failing** definition of done is a verdict, not a runner failure: the process still exits `0`, with a final report whose fields say it failed. A **non-zero exit** means no verdict was produced at all — the fixture document was empty, malformed, or the verifier itself errored before it could grade anything. Callers (captain, `gavel todos check`, the `verify` lifecycle step) must tell these apart: an exit failure is a scheduling problem, while a `0`-exit report with a failing verdict is the thing being verified.
+A **failing** definition of done is a verdict, not a runner failure: the process still exits `0`, with a final report whose fields say it failed. A **non-zero exit** means no verdict was produced at all — the fixture document was empty, malformed, or the verifier itself errored before it could grade anything. Callers (captain, `gavel todo check`, the `verify` lifecycle step) must tell these apart: an exit failure is a scheduling problem, while a `0`-exit report with a failing verdict is the thing being verified.
 
 ```bash
 echo "" | gavel fixtures run --format captain-verify-report --cwd . # [!code warning] [!code note:no fixture on stdin -> non-zero exit, no report]
@@ -38,5 +38,5 @@ A fixture's `ai:` verification step (an AI-scored checklist) grades on the same 
 ## Where this fits
 
 - A lifecycle step's `spec.workflow.verify.fixture` (see [Todo run loop](/docs/todo-run-loop)) names the fixture document rendered from the todo's `## Verification` section; captain runs it through this exact contract.
-- `gavel todos check` runs the same contract directly, without a coding-agent turn around it.
+- `gavel todo check` runs the same contract directly, without a coding-agent turn around it.
 - Writing the fixture document itself — command blocks, `yaml test`/`yaml lint` fences, CEL assertions, AI checklists — is covered in [Fixture overview](/docs/fixtures-overview), [Runner steps](/docs/fixture-runner-steps), and [AI review fixtures](/docs/fixture-ai-review). This page is about the process contract those documents run through, not the document format itself.

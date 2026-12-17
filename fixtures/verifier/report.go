@@ -19,7 +19,7 @@ const (
 // Report maps one fixture run onto captain's typed verification report. It is
 // the single FixtureResult → VerifyNode mapping in gavel: the CLI's
 // `--format captain-verify-report`, the in-process definition-of-done verifier
-// and `gavel todos check` all render from what this returns, so a field added
+// and `gavel todo check` all render from what this returns, so a field added
 // here reaches every surface at once.
 //
 // The snapshot supplies the run's wall clock and, decisively, whether every

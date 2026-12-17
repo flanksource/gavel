@@ -232,7 +232,7 @@ Fixture-test discovery for `gavel test`.
 
 ## `checks`
 
-Post-completion check loop inside `gavel todos run`: after an agent reports
+Post-completion check loop inside `gavel todo run`: after an agent reports
 done, gavel runs the configured tests/lint and feeds any failures back to the
 same agent session, re-running until they pass or `todos.run.workflow.verify.maxIterations` is reached.
 Opt-in — runs only when enabled here or by a TODO's frontmatter `checks` block;
@@ -259,7 +259,7 @@ runs as is resolved separately from the agent that did the work — a run never
 grades itself. The chain, highest first:
 
 ```
-request (a `gavel todos check` flag or the dashboard's verification payload)
+request (a `gavel todo check` flag or the dashboard's verification payload)
   → .gavel.yaml todos.verify
   → .gavel.yaml ai:
   → captain
@@ -287,7 +287,7 @@ todos:
 
 ## `todos`
 
-Settings for `gavel todos run`, `gavel todos check`, and the todo lifecycle.
+Settings for `gavel todo run`, `gavel todo check`, and the todo lifecycle.
 See [MANUAL.md](MANUAL.md#gavel-todos) for the lifecycle model itself (steps,
 `when` predicates, `outcomes`) and the CLI flags that drive it.
 
@@ -297,9 +297,9 @@ See [MANUAL.md](MANUAL.md#gavel-todos) for the lifecycle model itself (steps,
 | `todos.plan` | prompt spec | see below | field-wise override | AI spec for the `plan` step (read-only investigation that produces a reviewable plan). |
 | `todos.triage` | prompt spec | see below | field-wise override | AI spec for the `triage` step: a read-only pass that compacts a TODO's description and reviews its verification fixture. Auxiliary — never picked automatically, only run with `--step triage`. |
 | `todos.triageNew` | prompt spec | `api:luna:high` | field-wise override | AI spec for `triage.new` after creation. Gives the new TODO a specific title and taxonomy labels through the todo tools and searches the workspace for duplicates; closing it as a duplicate or merging it (`todo_close`, `todo_merge`) asks for approval, while relabelling, linking and parenting do not. |
-| `todos.merge` | prompt spec | see below | field-wise override | AI spec for the merge prompt behind `gavel todos merge`: a one-shot pass that folds several TODOs into one title, body, verification fixture and plan. It records no run, so it is not a lifecycle step. |
-| `todos.verify` | Captain `api.Spec` | `{model: {mode: agent}}`, no model name | field-wise override | Spec the `verify` step (and `gavel todos check`) grades the definition of done as. No `prompt:` field — the checklist is generated from the TODO's acceptance criteria, not a template. |
-| `todos.checkConcurrency` | int | `4` | last non-zero wins | How many TODOs `gavel todos check` (and the verification phase after a bulk triage) checks at once. |
+| `todos.merge` | prompt spec | see below | field-wise override | AI spec for the merge prompt behind `gavel todo merge`: a one-shot pass that folds several TODOs into one title, body, verification fixture and plan. It records no run, so it is not a lifecycle step. |
+| `todos.verify` | Captain `api.Spec` | `{model: {mode: agent}}`, no model name | field-wise override | Spec the `verify` step (and `gavel todo check`) grades the definition of done as. No `prompt:` field — the checklist is generated from the TODO's acceptance criteria, not a template. |
+| `todos.checkConcurrency` | int | `4` | last non-zero wins | How many TODOs `gavel todo check` (and the verification phase after a bulk triage) checks at once. |
 | `todos.timeout` | string (Go duration) | unset | last non-empty wins | Wall-clock deadline for a lifecycle step run. A context constraint, not an ordinary spec field — it can only ever lower a budget a step or prompt asked for, never raise one. When nothing in the resolved spec sets a budget timeout at all (this key included), the host stamps its own `30m` ceiling as a last resort. |
 | `todos.baseUrl` | string | `""` | last non-empty wins | Absolute origin this gavel dashboard is reachable at (e.g. `https://gavel.example.com`). TODO bodies store attachments as server-relative links; pushing a TODO to an external tracker rewrites them against this origin. |
 | `todos.lifecycle` | object | the embedded lifecycle | merged by step name over the built-in lifecycle | Overrides the built-in todo lifecycle. See below. |

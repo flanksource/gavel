@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
 )
@@ -24,12 +26,12 @@ streaming until interrupted. Stopping does nothing when no daemon is running.`)
 }
 
 func init() {
-	cmd := clicky.AddNamedCommand("stop", procCmd, ProcStopOptions{}, runProcStop)
+	cmd := clicky.AddNamedCommandWithContext("stop", procCmd, ProcStopOptions{}, runProcStop)
 	cmd.Use = "stop [process...]"
 }
 
-func runProcStop(opts ProcStopOptions) (any, error) {
-	workDir, err := getWorkingDir()
+func runProcStop(ctx context.Context, opts ProcStopOptions) (any, error) {
+	workDir, err := getWorkingDir(ctx)
 	if err != nil {
 		return nil, err
 	}

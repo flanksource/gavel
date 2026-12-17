@@ -21,10 +21,11 @@ describe('runnablePromptOptions', () => {
 const launch = { project: 'acme', workDir: '/work/acme', path: 'src/app.ts' };
 
 describe('promptVariableDefaults', () => {
-  it('prefills path, directory and project variables and leaves the rest blank', () => {
-    expect(promptVariableDefaults({ ...launch, variables: ['file', 'worktree', 'project', 'question'] })).toEqual({
+  it('prefills path, repo and project variables and leaves worktree and the rest blank', () => {
+    expect(promptVariableDefaults({ ...launch, variables: ['file', 'repo', 'worktree', 'project', 'question'] })).toEqual({
       file: 'src/app.ts',
-      worktree: '/work/acme',
+      repo: '/work/acme',
+      worktree: '',
       project: 'acme',
       question: '',
     });

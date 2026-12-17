@@ -10,7 +10,9 @@ import { usePromptRun } from '../promptRun';
 import { promptCatalogQuery, runnablePromptName, runnablePromptOptions, scopeQueryFor } from './promptCatalog';
 
 const pathVariables = new Set(['path', 'file', 'files', 'paths', 'target', 'folder']);
-const dirVariables = new Set(['dir', 'cwd', 'workdir', 'workDir', 'worktree', 'repo', 'root']);
+// `worktree` is deliberately absent: the project checkout is the main checkout,
+// and a prompt asking for a worktree wants a different one picked by the user.
+const dirVariables = new Set(['dir', 'cwd', 'workdir', 'workDir', 'repo', 'root']);
 const projectVariables = new Set(['project', 'projectName']);
 
 // promptVariableDefaults prefills a prompt's declared variables from where it was
@@ -29,9 +31,10 @@ export function promptVariableDefaults({ variables, project, workDir, path }: {
   ]));
 }
 
-// A catalog entry carries the prompt's frontmatter `input.schema` when it declares
-// one; the shared PromptCatalogEntry type predates it.
-type RunnablePromptEntry = PromptCatalogEntry & { inputSchema?: JsonSchemaObject };
+// A catalog entry carries the prompt's frontmatter `input.schema` and its
+// effective spec when it declares them; the shared PromptCatalogEntry type
+// predates both.
+type RunnablePromptEntry = PromptCatalogEntry & { inputSchema?: JsonSchemaObject; spec?: { setup?: { cwd?: string } } };
 
 // promptSchemaDefaults is the starting form value for a declared input schema:
 // each property's schema `default`, overlaid by what the launch point knows
@@ -110,7 +113,9 @@ export function ProjectPromptRunDialog({ project, workDir, path = '', onClose }:
       <Button disabled={!entry || run.active || missing.length > 0} loading={run.active} onClick={() => {
         setFinished('');
         const spec = compactAISpecRuntime(runtime);
-        void run.start(variables, { spec: { ...spec, setup: { ...spec.setup, cwd: workDir } } });
+        // A request-layer setup.cwd outranks the prompt's own, so the project
+        // checkout is supplied only when the prompt declares no working directory.
+        void run.start(variables, { spec: entry?.spec?.setup?.cwd ? spec : { ...spec, setup: { ...spec.setup, cwd: workDir } } });
       }}>Run prompt</Button>
     </div>}>
     <div className="space-y-4 text-sm">

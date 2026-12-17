@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,7 +81,7 @@ func TestRunConfigResolveReturnsResolvedResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := t.TempDir()
-	result, err := runConfig(ConfigOptions{Args: []string{target}, Resolve: true})
+	result, err := runConfig(context.Background(), ConfigOptions{Args: []string{target}, Resolve: true})
 	if err != nil {
 		t.Fatalf("run config --resolve: %v", err)
 	}

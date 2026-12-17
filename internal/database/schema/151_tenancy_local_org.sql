@@ -15,7 +15,7 @@ BEGIN
   FOREACH tbl IN ARRAY ARRAY[
     'todo_workspaces', 'todo_labels',
     'session_owners', 'api_token_owners', 'runtime_profile_owners', 'runtime_preset_owners', 'git_agent_task_owners',
-    'http_cache_entries', 'workflow_run_caches', 'job_log_caches', 'workflow_def_caches', 'seen_prs', 'pull_requests',
+    'workflow_run_caches', 'job_log_caches', 'workflow_def_caches', 'seen_prs', 'pull_requests',
     'test_run_caches', 'test_run_cursors',
     'file_scans', 'violations', 'linter_executions', 'debounce_metadata', 'task_run_history',
     'git_repos'

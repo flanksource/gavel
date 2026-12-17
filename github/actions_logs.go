@@ -1,6 +1,10 @@
 package github
 
 import (
+	"bufio"
+	"context"
+	"errors"
+	"io"
 	"regexp"
 	"strings"
 
@@ -8,9 +12,11 @@ import (
 )
 
 type actionsLog struct {
-	lines  []string
-	groups []actionsLogGroup
-	steps  []actionsStepLog
+	lines     []string
+	linesSeen int
+	tailLines int
+	groups    []actionsLogGroup
+	steps     []actionsStepLog
 }
 
 type actionsLogGroup struct {
@@ -19,8 +25,9 @@ type actionsLogGroup struct {
 }
 
 type actionsStepLog struct {
-	start, end            int
-	firstGroup, lastGroup int
+	start, firstGroup int
+	text              string
+	headings          []model.LogHeading
 }
 
 type actionsLogScope struct {
@@ -37,34 +44,44 @@ type actionsLogParser struct {
 	nextStep int
 }
 
-func attachLogsToSteps(job *model.Job, rawLog string, tailLines int) {
-	log := parseActionsLog(rawLog, job.Steps)
-	job.Logs, job.LogHeadings = log.tail(0, len(log.lines), log.groups, tailLines, 0)
+func (log actionsLog) attach(job *model.Job) {
+	job.Logs, job.LogHeadings = log.tail(0, log.linesSeen, log.groups, 0)
 	for i := range job.Steps {
 		step := &job.Steps[i]
 		if !model.NeedsJobLogs(step.Conclusion) {
 			continue
 		}
 		section := log.steps[i]
-		step.Logs, step.LogHeadings = "", nil
-		if section.lastGroup > section.firstGroup {
-			step.Logs, step.LogHeadings = log.tail(section.start, section.end, log.groups[section.firstGroup+1:section.lastGroup], tailLines, 1)
-		}
+		step.Logs, step.LogHeadings = section.text, section.headings
 	}
 }
 
-func parseActionsLog(raw string, steps []model.Step) actionsLog {
-	parser := actionsLogParser{log: actionsLog{steps: make([]actionsStepLog, len(steps))}, steps: steps, step: -1}
-	if raw != "" {
-		for line := range strings.SplitSeq(strings.TrimSuffix(raw, "\n"), "\n") {
-			parser.addLine(strings.TrimSuffix(line, "\r"))
+func parseActionsLog(ctx context.Context, src io.Reader, steps []model.Step, tailLines int) (actionsLog, int64, error) {
+	log := actionsLog{steps: make([]actionsStepLog, len(steps)), tailLines: tailLines}
+	parser := actionsLogParser{log: log, steps: steps, step: -1}
+	reader := bufio.NewReader(src)
+	var size int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return actionsLog{}, size, err
+		}
+		line, err := reader.ReadString('\n')
+		size += int64(len(line))
+		if line != "" {
+			parser.addLine(strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r"))
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return actionsLog{}, size, err
 		}
 	}
 	for len(parser.scopes) > 0 {
 		parser.closeScope()
 	}
 	parser.closeStep()
-	return parser.log
+	return parser.log, size, ctx.Err()
 }
 
 func (p *actionsLogParser) addLine(line string) {
@@ -89,7 +106,7 @@ func (p *actionsLogParser) addLine(line string) {
 		if len(p.scopes) == 0 && control == "Post job cleanup." {
 			p.closeStep()
 		}
-		p.log.lines = append(p.log.lines, actionsAnnotation.ReplaceAllString(display, ""))
+		p.log.addLine(actionsAnnotation.ReplaceAllString(display, ""))
 		if len(p.scopes) == 0 && strings.HasPrefix(control, "##[error]Process completed") {
 			p.closeStep()
 		}
@@ -104,7 +121,7 @@ func (p *actionsLogParser) openStep(title string) {
 		if p.steps[i].Name == title {
 			p.closeStep()
 			p.step, p.nextStep = i, i+1
-			p.log.steps[i] = actionsStepLog{start: len(p.log.lines), firstGroup: len(p.log.groups)}
+			p.log.steps[i] = actionsStepLog{start: p.log.linesSeen, firstGroup: len(p.log.groups)}
 			return
 		}
 	}
@@ -115,8 +132,10 @@ func (p *actionsLogParser) closeStep() {
 		return
 	}
 	step := &p.log.steps[p.step]
-	step.end, step.lastGroup = len(p.log.lines), len(p.log.groups)
-	p.log.groups[step.firstGroup].end = step.end
+	p.log.groups[step.firstGroup].end = p.log.linesSeen
+	if model.NeedsJobLogs(p.steps[p.step].Conclusion) {
+		step.text, step.headings = p.log.tail(step.start, p.log.linesSeen, p.log.groups[step.firstGroup+1:], 1)
+	}
 	p.step = -1
 }
 
@@ -131,12 +150,12 @@ func (p *actionsLogParser) openScope(title, action string, echo bool) {
 	}
 	echo = echo || (len(p.scopes) > 0 && p.scopes[len(p.scopes)-1].echo)
 	p.scopes = append(p.scopes, actionsLogScope{group: len(p.log.groups), action: action, echo: echo})
-	p.log.groups = append(p.log.groups, actionsLogGroup{title: title, start: len(p.log.lines), depth: depth})
+	p.log.groups = append(p.log.groups, actionsLogGroup{title: title, start: p.log.linesSeen, depth: depth})
 }
 
 func (p *actionsLogParser) closeScope() {
 	last := len(p.scopes) - 1
-	p.log.groups[p.scopes[last].group].end = len(p.log.lines)
+	p.log.groups[p.scopes[last].group].end = p.log.linesSeen
 	p.scopes = p.scopes[:last]
 }
 
@@ -166,9 +185,18 @@ func (p *actionsLogParser) closeAction(line string) {
 	}
 }
 
-func (log actionsLog) tail(start, end int, groups []actionsLogGroup, limit, depth int) (string, []model.LogHeading) {
-	if limit > 0 {
-		start = max(start, end-limit)
+func (log *actionsLog) addLine(line string) {
+	if log.tailLines <= 0 || len(log.lines) < log.tailLines {
+		log.lines = append(log.lines, line)
+	} else {
+		log.lines[log.linesSeen%log.tailLines] = line
+	}
+	log.linesSeen++
+}
+
+func (log actionsLog) tail(start, end int, groups []actionsLogGroup, depth int) (string, []model.LogHeading) {
+	if log.tailLines > 0 {
+		start = max(start, end-log.tailLines)
 	}
 	var headings []model.LogHeading
 	for _, group := range groups {
@@ -180,7 +208,15 @@ func (log actionsLog) tail(start, end int, groups []actionsLogGroup, limit, dept
 			EndLine: group.end - start, Depth: group.depth - depth,
 		})
 	}
-	return strings.Join(log.lines[start:end], "\n"), headings
+	if start == end {
+		return "", headings
+	}
+	count := end - start
+	start %= len(log.lines)
+	if start+count <= len(log.lines) {
+		return strings.Join(log.lines[start:start+count], "\n"), headings
+	}
+	return strings.Join(log.lines[start:], "\n") + "\n" + strings.Join(log.lines[:start+count-len(log.lines)], "\n"), headings
 }
 
 var logTimestampPrefix = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s?`)

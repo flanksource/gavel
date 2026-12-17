@@ -117,7 +117,7 @@ func runStatus(parent context.Context, opts StatusOptions) (any, error) {
 	ctx, stop := statusCommandContext(parent)
 	defer stop()
 
-	workDir, folderFilter, err := resolveStatusWorkDir(opts.WorkDir, opts.Args)
+	workDir, folderFilter, err := resolveStatusWorkDir(ctx, opts.WorkDir, opts.Args)
 	if err != nil {
 		return nil, err
 	}
@@ -227,10 +227,10 @@ func statusCommandContext(parent context.Context) (context.Context, func()) {
 // When no positional arg is given the filter defaults to the current working
 // directory, so `gavel status` from a subdirectory shows only that subtree.
 // Pass `.` from the repo root to see the whole repo.
-func resolveStatusWorkDir(workDirFlag string, args []string) (string, string, error) {
+func resolveStatusWorkDir(ctx context.Context, workDirFlag string, args []string) (string, string, error) {
 	workDir := workDirFlag
 	if workDir == "" {
-		wd, err := getWorkingDir()
+		wd, err := getWorkingDir(ctx)
 		if err != nil {
 			return "", "", err
 		}
@@ -246,7 +246,7 @@ func resolveStatusWorkDir(workDirFlag string, args []string) (string, string, er
 	if len(args) == 1 && args[0] != "" {
 		target = args[0]
 		if !filepath.IsAbs(target) {
-			cwd, err := getWorkingDir()
+			cwd, err := getWorkingDir(ctx)
 			if err != nil {
 				return "", "", err
 			}

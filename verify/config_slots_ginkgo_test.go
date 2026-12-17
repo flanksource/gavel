@@ -32,7 +32,7 @@ var _ = Describe("Slot configuration", func() {
 		Expect(limits).To(Equal(slots.Limits{Global: 2, Project: max(1, runtime.NumCPU()/2)}))
 	})
 	DescribeTable("fails on invalid slot values at the configuration boundary", func(key, raw string) {
-		_, err := parseGavelConfig(".gavel.yaml", []byte("slots: {"+key+": "+raw+"}"))
+		_, err := ParseGavelConfig(".gavel.yaml", []byte("slots: {"+key+": "+raw+"}"))
 		Expect(err).To(MatchError(ContainSubstring("slots." + key)))
 	}, Entry("global", "global", "0"), Entry("default", "projectDefault", "'-1'"), Entry("project", "project", "'150%'"), Entry("object", "project", "{}"))
 })

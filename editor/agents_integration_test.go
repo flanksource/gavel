@@ -85,7 +85,7 @@ var _ = Describe("Delivering an editor comment thread through the shared comment
 		storage, err := postgres.New(db.Gorm())
 		Expect(err).NotTo(HaveOccurred())
 		bridge = &agentstest.Bridge{Dir: mustTarget(doc).Dir, Sessions: []captaincli.SessionRecord{{ID: sessionID, Source: "claude", Model: "claude-opus", Slug: "rename-pass", Live: &captaincli.SessionLiveWire{PID: 42, CWD: dir}}}}
-		delivery, err := agents.Delivery(agents.Options{Bridge: bridge, Groups: storage, Workdir: ui.CommentWorkdir})
+		delivery, err := agents.Delivery(agents.Options{Bridge: bridge, Groups: storage, PromptSources: agentstest.HostSources(), Workdir: ui.CommentWorkdir})
 		Expect(err).NotTo(HaveOccurred())
 		host := commentHost{store: files}
 		svc, err = comments.New(comments.Options{Store: storage, Access: host, Targets: host, Workflows: []comments.Workflow{comments.HumanReview()}, Blobs: storage, AttachmentLimit: 1024, Delivery: delivery})

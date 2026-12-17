@@ -62,7 +62,11 @@ func OpenComments(ctx context.Context) (*comments.Service, error) {
 	options := comments.Options{Store: store, Access: access, Targets: access, Workflows: []comments.Workflow{comments.HumanReview(), comments.NativePR()}, Blobs: blobs, AttachmentLimit: 10 << 20, Providers: []comments.Provider{providers.GitHub{Resolve: commentGitHub}, providers.Connection{Kind: "azuredevops", Resolve: commentConnection}, providers.Connection{Kind: "gitlab", Resolve: commentConnection}}}
 	// Agent delivery reaches this machine's Captain sessions, so only the local tenant gets it.
 	if tenant.FromContext(ctx).IsLocal() {
-		if options.Delivery, err = agents.Delivery(agents.Options{Bridge: agents.Captain{}, Groups: store, Workdir: CommentWorkdir}); err != nil {
+		sources, err := entityServer(ctx).promptSources()
+		if err != nil {
+			return nil, err
+		}
+		if options.Delivery, err = agents.Delivery(agents.Options{Bridge: agents.Captain{}, Groups: store, Workdir: CommentWorkdir, PromptSources: sources}); err != nil {
 			return nil, err
 		}
 		catalog, err := projects.Shared(ctx)

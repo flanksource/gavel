@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/flanksource/clicky/sse"
@@ -44,6 +45,8 @@ type workspaceSnapshot struct {
 	Error      string                       `json:"error,omitempty"`
 }
 type workspaceData struct {
+	prMu               sync.Mutex
+	prTodos            atomic.Pointer[prTodoIndex]
 	mu                 sync.RWMutex
 	reloadMu           sync.Mutex
 	refreshMu          sync.Mutex
@@ -100,6 +103,11 @@ func (s *Server) StartWorkspaceData(ctx context.Context, db *gorm.DB) (err error
 	}
 	if err := s.syncListings(ctx); err != nil {
 		return err
+	}
+	if s.listings != nil && s.listings.store != nil {
+		if err := s.startSessionCache(ctx, db, s.listings.store); err != nil {
+			return err
+		}
 	}
 	close(data.ready)
 	return nil

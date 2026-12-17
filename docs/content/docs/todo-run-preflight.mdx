@@ -5,10 +5,10 @@ parent: todo-engine
 order: 20
 ---
 
-`gavel todos run <ref> --dry-run` resolves the selected lifecycle step and ordered runtime presets, renders the prompt, and validates the complete Captain run input. It prints capability warnings, the selected presets, the ordered input layers, and the resolved spec. The dashboard uses the same resolution for `POST /api/todos/run/preview` and displays its warnings in the advanced run dialog and the initial session preview.
+`gavel todo run <ref> --dry-run` resolves the selected lifecycle step and ordered runtime presets, renders the prompt, and validates the complete Captain run input. It prints capability warnings, the selected presets, the ordered input layers, and the resolved spec. The dashboard uses the same resolution for `POST /api/todos/run/preview` and displays its warnings in the advanced run dialog and the initial session preview.
 
 ```sh
-gavel todos run <ref> --step plan --preset organization --preset reviewer --dry-run
+gavel todo run <ref> --step plan --preset organization --preset reviewer --dry-run
 ```
 
 The HTTP preview accepts the same `ref`, `step`, `presets`, and `spec` fields as a run. A successful response includes `prompt`, `specYaml`, `trace`, field `provenance`, selected `runtimePresets`, and optional `warnings: string[]`. Empty warnings are omitted. Warnings describe unsupported runtime capabilities or missing runtime-mode configuration; they do not turn a valid preview into an error. Changing the request replaces its warnings with the latest preview verdict.

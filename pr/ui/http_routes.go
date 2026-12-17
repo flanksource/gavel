@@ -1,16 +1,18 @@
 package ui
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
 	captaincli "github.com/flanksource/captain/pkg/cli"
+	"github.com/flanksource/clicky/devtools"
 	"github.com/flanksource/clicky/metrics"
 	"github.com/flanksource/clicky/route"
 	rpchttp "github.com/flanksource/clicky/rpc/http"
 	"github.com/flanksource/clicky/sse"
 	clickytask "github.com/flanksource/clicky/task"
-	promptlibrary "github.com/flanksource/gavel/prompts/library"
+	"github.com/flanksource/gavel/tenant"
 )
 
 func (s *Server) Handler() http.Handler {
@@ -70,10 +72,25 @@ func (s *Server) Handler() http.Handler {
 	// every stream route above is reachable exactly as a direct request sees it.
 	// A browser's direct EventSource on a stream route is refused (a stale page
 	// would starve the tab's connections); hub subs pass through by context.
-	hub := sse.NewHub(sse.HubOptions{Build: s.uiBuild()})
+	hubOptions := sse.HubOptions{Build: s.uiBuild()}
+	if s.hosted {
+		hubOptions.Identity = func(r *http.Request) string {
+			scope := tenant.FromContext(r.Context())
+			if scope.OrgID != s.orgID() || scope.UserID == nil {
+				return ""
+			}
+			return scope.OrgID.String() + "/" + scope.UserID.String() + "/" + scope.Role
+		}
+	}
+	hub := sse.NewHub(hubOptions)
 	// gavel's own prompts (prompts/library) resolve by bare name for every
 	// Captain prompt operation, alongside Captain's configured sources.
-	prompts := captaincli.PromptSources{FS: []captaincli.PromptFS{{Label: promptlibrary.Label, FS: promptlibrary.FS}}}
+	prompts, err := s.promptSources()
+	if err != nil {
+		// Like a failed entity registration: every prompt run would start
+		// without the host defaults its verify commands need.
+		panic("ui: " + err.Error())
+	}
 	var served http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/v1/comments") {
 			r = r.WithContext(withEntityServer(r.Context(), s))
@@ -83,6 +100,11 @@ func (s *Server) Handler() http.Handler {
 	if s.hosted {
 		// Inside the hub, so a sub can't reach a route hosted mode turns off.
 		served = s.hostedRoutes(mux)
+	} else {
+		console := devtools.New(s.listingRegistry())
+		context.AfterFunc(s.context(), console.Close)
+		console.RegisterRoutes(mux)
+		served = console.Middleware(served)
 	}
 	root := hub.Guard(rpchttp.TimingMiddleware(captaincli.PromptSourcesMiddleware(served, prompts)))
 	hub.Register(mux, root)
@@ -164,6 +186,7 @@ func (s *Server) registerTodoRoutes(mux *http.ServeMux) {
 	// and messaged here; their transcript is the session above.
 	mux.Handle("/api/captain/prompt/runs/", http.StripPrefix("/api/captain/prompt/runs", captaincli.PromptRunHandler()))
 	mux.HandleFunc("GET /api/v1/sessions", s.handleSessions)
+	mux.HandleFunc("GET /api/v1/sessions/changes", s.handleSessionChanges)
 	mux.HandleFunc("GET /api/v1/sessions/{id}/approvals", s.handleSessionApprovals)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/approvals/{approval}", s.handleSessionApprove)
 	mux.HandleFunc("/api/todos/session/stats", s.handleTodoSessionStats)

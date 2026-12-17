@@ -23,12 +23,12 @@ func Prompts() []prompts.Prompt {
 	return []prompts.Prompt{{
 		ID:    prompts.TodosMerge,
 		Title: "Todo merge prompt",
-		Description: "The one-shot prompt behind `gavel todos merge`: folds several TODOs into one title, " +
+		Description: "The one-shot prompt behind `gavel todo merge`: folds several TODOs into one title, " +
 			"body, verification fixture and plan. Variables: {{count}}, {{{body}}} (the TODO sections, " +
 			"fixtures verbatim), {{{plans}}} (their existing plans).",
 		ConfigPath: "todos.merge",
 		Default:    mergeTemplate,
-		UsedBy:     []string{"gavel todos merge"},
+		UsedBy:     []string{"gavel todo merge"},
 	}}
 }
 

@@ -45,9 +45,9 @@ gavel ui serve gavel-results.json
 
 ```bash
 gavel pr status --logs
-gavel todos create "Fix the failing PR check" --body "Paste the relevant failure details"
-gavel todos list
-gavel todos run 3f2a1b
+gavel todo create --title "Fix the failing PR check" --body "Paste the relevant failure details"
+gavel todo list
+gavel todo run 3f2a1b
 ```
 
 ### Stand up a persistent PR dashboard
@@ -67,13 +67,13 @@ If you only remember a few entrypoints, use this map:
 | Run tests across the repo | `gavel test` |
 | Run linters across the repo | `gavel lint` |
 | Run declarative Markdown tests | `gavel fixtures` |
-| Re-run a TODO's definition of done | `gavel todos check` |
+| Re-run a TODO's definition of done | `gavel todo check` |
 | Generate a commit message | `gavel commit` |
 | Check PR status | `gavel pr status` |
 | Browse many PRs | `gavel pr list` |
 | Analyze commit history semantically | `gavel git analyze` |
 | Understand file/scope classification | `gavel repomap` |
-| Work through native TODOs | `gavel todos` |
+| Work through native TODOs | `gavel todo` |
 | Replay a saved UI snapshot | `gavel ui serve` |
 | Run a background PR dashboard | `gavel system` |
 | Turn pushes into local CI | `gavel ssh` |

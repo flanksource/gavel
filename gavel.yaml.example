@@ -267,7 +267,7 @@ pr:
   draft: true
 
 checks:
-  # The post-completion check loop inside `gavel todos run`. Once an agent
+  # The post-completion check loop inside `gavel todo run`. Once an agent
   # reports it is done, gavel runs the configured test/lint suite below; if it
   # fails, gavel feeds a compact failure summary back to the agent and re-runs,
   # looping until the checks pass or todos.run.workflow.verify.maxIterations is

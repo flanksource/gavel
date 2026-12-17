@@ -151,7 +151,7 @@ func (s *Server) hostedRoutes(mux *http.ServeMux) http.Handler {
 		}
 		page := pattern == "/" && (r.Method == http.MethodGet || r.Method == http.MethodHead) && !strings.HasPrefix(r.URL.Path, "/api/")
 		if pattern == "GET /api/entities" {
-			serveHostedCatalog(w, r, mux)
+			serveHostedCatalog(w, r, mux, func(method, path string) bool { return hostedServes(mux, allowed, method, path) })
 			return
 		}
 		if allowed[pattern] || allowed[narrowed] || page {
@@ -162,14 +162,36 @@ func (s *Server) hostedRoutes(mux *http.ServeMux) http.Handler {
 	})
 }
 
-// serveHostedCatalog serves the entity catalog without the actions a hosted dashboard answers
-// itself, so the selection toolbar offers only what it serves.
-func serveHostedCatalog(w http.ResponseWriter, r *http.Request, next http.Handler) {
+var routePlaceholder = regexp.MustCompile(`\{[^}]+\}`)
+
+// hostedServes reports whether a hosted dashboard passes method path through to mux's own
+// handler: allowlisted, and not answered by the dashboard itself. A route template's
+// placeholders are resolved the way mustRegisterHostedRoutes samples them.
+func hostedServes(mux *http.ServeMux, allowed map[string]bool, method, path string) bool {
+	req, err := http.NewRequest(method, routePlaceholder.ReplaceAllString(path, "x"), nil)
+	if err != nil {
+		return false
+	}
+	_, pattern := mux.Handler(req)
+	narrowed := method + " " + pattern
+	if _, answered := hostedAnswers[pattern]; answered {
+		return false
+	}
+	if _, answered := hostedAnswers[narrowed]; answered {
+		return false
+	}
+	return allowed[pattern] || allowed[narrowed]
+}
+
+// serveHostedCatalog serves the entity catalog with only the entities and actions a hosted
+// dashboard serves, so neither the sidebar nor the selection toolbar offers a route that 404s
+// or that the dashboard answers itself.
+func serveHostedCatalog(w http.ResponseWriter, r *http.Request, next http.Handler, served func(method, path string) bool) {
 	buffered := &bufferedResponse{header: http.Header{}, status: http.StatusOK}
 	next.ServeHTTP(buffered, r)
 	body := buffered.body.Bytes()
 	if buffered.status == http.StatusOK {
-		filtered, err := withoutHostedAnswers(body)
+		filtered, err := hostedCatalog(body, served)
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, err)
 			return
@@ -184,39 +206,56 @@ func serveHostedCatalog(w http.ResponseWriter, r *http.Request, next http.Handle
 	_, _ = w.Write(body)
 }
 
-// withoutHostedAnswers drops from an entity catalog every action whose route hostedAnswers answers.
-func withoutHostedAnswers(catalog []byte) ([]byte, error) {
+// hostedCatalog keeps of an entity catalog the entities whose list route served accepts, and
+// of those the actions whose route it accepts.
+func hostedCatalog(catalog []byte, served func(method, path string) bool) ([]byte, error) {
 	var entities []map[string]json.RawMessage
 	if err := json.Unmarshal(catalog, &entities); err != nil {
 		return nil, fmt.Errorf("read the entity catalog: %w", err)
 	}
+	kept := make([]map[string]json.RawMessage, 0, len(entities))
 	for _, entity := range entities {
+		var name string
+		if err := json.Unmarshal(entity["name"], &name); err != nil {
+			return nil, fmt.Errorf("read the entity catalog's entity name: %w", err)
+		}
+		if !served(http.MethodGet, "/api/v1/"+name) {
+			continue
+		}
 		for _, field := range []string{"actions", "bulk_actions"} {
-			raw, ok := entity[field]
-			if !ok {
-				continue
-			}
-			var actions []map[string]json.RawMessage
-			if err := json.Unmarshal(raw, &actions); err != nil {
-				return nil, fmt.Errorf("read the entity catalog's %s: %w", field, err)
-			}
-			kept := make([]map[string]json.RawMessage, 0, len(actions))
-			for _, action := range actions {
-				var method, path string
-				_ = json.Unmarshal(action["method"], &method)
-				_ = json.Unmarshal(action["path"], &path)
-				if _, answered := hostedAnswers[strings.ToUpper(method)+" "+path]; !answered {
-					kept = append(kept, action)
+			if raw, ok := entity[field]; ok {
+				actions, err := servedActions(raw, served)
+				if err != nil {
+					return nil, fmt.Errorf("read entity %s's %s: %w", name, field, err)
 				}
+				entity[field] = actions
 			}
-			encoded, err := json.Marshal(kept)
-			if err != nil {
-				return nil, err
-			}
-			entity[field] = encoded
+		}
+		kept = append(kept, entity)
+	}
+	return json.Marshal(kept)
+}
+
+// servedActions keeps the catalog actions in raw whose route served accepts.
+func servedActions(raw json.RawMessage, served func(method, path string) bool) (json.RawMessage, error) {
+	var actions []struct {
+		Method string `json:"method"`
+		Path   string `json:"path"`
+	}
+	if err := json.Unmarshal(raw, &actions); err != nil {
+		return nil, err
+	}
+	var whole []json.RawMessage
+	if err := json.Unmarshal(raw, &whole); err != nil {
+		return nil, err
+	}
+	kept := make([]json.RawMessage, 0, len(actions))
+	for i, action := range actions {
+		if served(strings.ToUpper(action.Method), action.Path) {
+			kept = append(kept, whole[i])
 		}
 	}
-	return json.Marshal(entities)
+	return json.Marshal(kept)
 }
 
 // bufferedResponse holds a handler's response so it can be rewritten before it is sent.
@@ -238,13 +277,12 @@ func mustRegisterHostedRoutes(mux *http.ServeMux) {
 	for pattern := range hostedAnswers {
 		entries = append(entries, pattern)
 	}
-	placeholder := regexp.MustCompile(`\{[^}]+\}`)
 	for _, entry := range entries {
 		method, path, narrowed := strings.Cut(entry, " ")
 		if !narrowed {
 			method, path = http.MethodGet, entry
 		}
-		sample := placeholder.ReplaceAllString(path, "x")
+		sample := routePlaceholder.ReplaceAllString(path, "x")
 		req, err := http.NewRequest(method, sample, nil)
 		if err != nil {
 			panic(fmt.Sprintf("ui: hosted route %q: %v", entry, err))

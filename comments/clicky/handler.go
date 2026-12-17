@@ -31,7 +31,12 @@ func Handler(resolve Resolver) http.Handler {
 		}
 	}
 	router := route.NewRouter(nil)
-	server := rpc.NewSwaggerServer(&rpc.ServeConfig{Executor: &rpc.ExecutorConfig{Enabled: true, PathPrefix: "/api/v1"}}, root, nil)
+	// A host may hang plain CLI commands under comments (RegisterSubCommandFn
+	// builders run for every generated root); only the entity's operations are served.
+	server := rpc.NewSwaggerServer(&rpc.ServeConfig{
+		Executor: &rpc.ExecutorConfig{Enabled: true, PathPrefix: "/api/v1"},
+		Include:  func(op *rpc.RPCOperation) bool { return op.Clicky != nil && op.Clicky.Entity != "" },
+	}, root, nil)
 	server.RegisterExecutionRoutes(router)
 	router.Raw("GET /api/v1/comments/events", Stream(resolve), route.Meta{Entity: "comments", Verb: "events", ReadOnly: true})
 	router.Raw("POST /api/v1/comments/{id}/attachments", Attachments(resolve), route.Meta{Entity: "comments", Verb: "attach"})

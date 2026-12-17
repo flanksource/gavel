@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/flanksource/commons/logger"
@@ -16,6 +17,31 @@ import (
 // nodeConfigExts lists the extensions we accept for node tool config files.
 // Order matters only for readability; hasConfigFile stat-checks each.
 var nodeConfigExts = []string{"js", "ts", "mjs", "cjs", "json"}
+
+// The config base names that select each node runner; each takes any of nodeConfigExts.
+var (
+	vitestConfigs     = []string{"vitest.config", "vitest.workspace"}
+	jestConfigs       = []string{"jest.config", ".jestrc"}
+	playwrightConfigs = []string{"playwright.config", "playwright-ct.config"}
+)
+
+// nodeInstallConfigs are the files besides the lockfile that the dependency install reads, each
+// able to run code: package.json's lifecycle scripts, and the package managers' own config.
+var nodeInstallConfigs = []string{"package.json", ".npmrc", ".pnpmfile.cjs", ".yarnrc.yml"}
+
+// HostConfigPatterns are the base-name globs of the files that decide what the node runners
+// execute on the host: each runner's config (package.json carries the scripts and jest key), and
+// the lockfiles and install config of the dependency install that runs first.
+func HostConfigPatterns() []string {
+	var patterns []string
+	for _, base := range slices.Concat(vitestConfigs, jestConfigs, playwrightConfigs) {
+		patterns = append(patterns, base, base+".*")
+	}
+	for _, lock := range lockfiles {
+		patterns = append(patterns, lock.file)
+	}
+	return append(patterns, nodeInstallConfigs...)
+}
 
 // nodeSkipDirs names directories that should not be descended into when
 // scanning for node packages. These commonly contain a `package.json` (for

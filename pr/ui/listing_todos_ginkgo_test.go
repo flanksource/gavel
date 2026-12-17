@@ -55,6 +55,8 @@ func startListedWorkspace(dbName string, before func(*native.Repository, uuid.UU
 	store, err := listcache.OpenStore(ctx, "")
 	Expect(err).NotTo(HaveOccurred())
 	listings := &Listings{}
+	listings.PRs, err = openPRListing(ctx, store, listings)
+	Expect(err).NotTo(HaveOccurred())
 	listings.Todos, err = openTodoListing(ctx, store, listings)
 	Expect(err).NotTo(HaveOccurred())
 	listings.Projects, err = openProjectListing(ctx, store, listings)
@@ -70,6 +72,7 @@ func startListedWorkspace(dbName string, before func(*native.Repository, uuid.UU
 	DeferCleanup(func(ctx SpecContext) {
 		cancel()
 		server.workspaceData.workers.Wait()
+		Expect(listings.PRs.Close(ctx)).To(Succeed())
 		Expect(listings.Todos.Close(ctx)).To(Succeed())
 		Expect(listings.Projects.Close(ctx)).To(Succeed())
 	})
@@ -129,6 +132,7 @@ var _ = Describe("todo listing", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect([]string{row.Title, row.Dir, row.WorkspaceID}).To(Equal([]string{"Warm", w.dir, w.workspace.String()}))
 		Expect(row.Labels).To(Equal([]string{"bug"}))
+		Expect(w.listings.Todos.Stats(org.String()).Hits.L0).To(BeNumerically(">", 0))
 		changes := recordChanges(w.listings.Todos)
 
 		added, err := w.repository.CreateIssue(ctx, native.CreateIssueInput{WorkspaceID: w.workspace, Title: "Added"})
@@ -220,6 +224,7 @@ var _ = Describe("todo listing", func() {
 		inWindow := time.Now().Add(-todoWindow + time.Hour)
 		Eventually(func() []string { return list(inWindow) }).WithTimeout(10 * time.Second).Should(Equal([]string{fresh.ID.String()}))
 		Consistently(func() []string { return list(inWindow) }).WithTimeout(time.Second).Should(Equal([]string{fresh.ID.String()}))
+		Expect(w.listings.Todos.Stats(tenant.LocalOrgID.String()).Hits.QueryL0).To(BeNumerically(">", 0))
 		all := []string{fresh.ID.String(), stale.ID.String()}
 		slices.Sort(all)
 		Expect(list(time.Time{})).To(Equal(all))

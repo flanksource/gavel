@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -141,4 +142,25 @@ func TestHostedTodoCatalogOffersOnlyServedActions(t *testing.T) {
 	for _, refused := range []string{"check", "merge", "sync", "import", "export"} {
 		assert.NotContains(t, offered, refused, "a hosted organization isn't offered %s", refused)
 	}
+	var names []string
+	for _, entity := range entities {
+		names = append(names, entity.Name)
+	}
+	assert.ElementsMatch(t, []string{"todo", "comments"}, names, "the catalog lists only the entities a hosted dashboard serves")
+}
+
+func TestHostedTodoRunRefusesFlagsThatLiftItsLimits(t *testing.T) {
+	h := newHostedRuns(t, nil)
+	_, shared := hostedCall(t, h.base, http.MethodPost, "/api/todos", h.ada, "org:member", map[string]any{"dir": h.workspace, "title": "Shared", "visibility": "public"})
+	ref := shared["id"].(string)
+	for _, flag := range []string{"max-budget=50", "max-turns=500", "force=true", "reuse-branch=true", "dirty=true"} {
+		for _, action := range []string{"run", "plan", "triage"} {
+			status, body := hostedRaw(t, h.base, http.MethodPost, "/api/v1/todo/"+ref+"/"+action+"?"+flag, h.ada)
+			assert.Equal(t, http.StatusBadRequest, status, "%s %s: %s", action, flag, body)
+			assert.Contains(t, body, "a hosted organization's runs can't set --"+strings.SplitN(flag, "=", 2)[0], "%s %s", action, flag)
+		}
+	}
+	var runs int64
+	require.NoError(t, h.db.Raw(`SELECT count(*) FROM sandbox_runs WHERE todo_id = ?`, ref).Scan(&runs).Error)
+	assert.Zero(t, runs, "no refused run reached a sandbox")
 }

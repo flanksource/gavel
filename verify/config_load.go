@@ -183,7 +183,7 @@ func LoadGavelConfigTrace(path string) (GavelConfigTrace, error) {
 		if candidate.Origin == originTargetDirectory && targetPath != targetDir {
 			candidate.Origin = originParentDirectory
 		}
-		cfg, err := parseGavelConfig(candidate.Path, layer.data)
+		cfg, err := ParseGavelConfig(candidate.Path, layer.data)
 		if err != nil {
 			return GavelConfigTrace{}, err
 		}
@@ -322,16 +322,16 @@ func loadSingleGavelConfig(path string) (GavelConfig, string, error) {
 	if err != nil {
 		return GavelConfig{}, "", err
 	}
-	gc, err := parseGavelConfig(path, data)
+	gc, err := ParseGavelConfig(path, data)
 	if err != nil {
 		return GavelConfig{}, "", err
 	}
 	return gc, string(data), nil
 }
 
-// parseGavelConfig decodes and validates the bytes of the .gavel.yaml at path,
+// ParseGavelConfig decodes and validates the bytes of the .gavel.yaml at path,
 // stamping prompt base directories with path's directory.
-func parseGavelConfig(path string, data []byte) (GavelConfig, error) {
+func ParseGavelConfig(path string, data []byte) (GavelConfig, error) {
 	gavelConfigParses.Add(1)
 	document, err := decodeYAMLDocument(data)
 	if err != nil {

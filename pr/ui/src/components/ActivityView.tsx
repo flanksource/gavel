@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@flanksource/clicky-ui/components';
+import { CacheView } from '@flanksource/clicky-ui/devtools';
 import { openEventStream } from '../eventHub';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
 import type { ActivitySnapshot, ActivityEntry, ActivityKindStats, CacheStatus, GitMetrics } from '../types';
@@ -179,6 +180,11 @@ export function ActivityView() {
           />
         </div>
 
+        <section aria-label="Cache registry" className="mb-4 overflow-hidden rounded-md border border-border bg-card">
+          <h3 className="px-3 pt-3 text-xs font-semibold uppercase text-muted-foreground">Cache registry</h3>
+          <CacheView enabled={visible} />
+        </section>
+
         {cache && <CachePanel cache={cache} />}
 
         {(gitMetricsQuery.data || gitMetricsQuery.error) && (
@@ -301,7 +307,7 @@ function ActivityRow({ entry }: { entry: ActivityEntry }) {
       <td className="px-3 py-1.5 text-right text-muted-foreground tabular-nums">{formatBytes(entry.sizeBytes)}</td>
       <td className="px-3 py-1.5 text-center">
         {entry.fromCache ? (
-          <span className="text-green-600" title="Served from cache (304)">
+          <span className="text-green-600" title="Served from cache">
             <UiCheck />
           </span>
         ) : (
@@ -319,7 +325,7 @@ function CachePanel({ cache }: { cache: CacheStatus }) {
       <div className="flex items-center justify-between mb-2">
         <div className="flex items-center gap-2">
           <UiDatabase className={cache.enabled ? 'text-green-600' : 'text-amber-600'} />
-          <span className="text-xs font-semibold text-muted-foreground uppercase">Cache</span>
+          <span className="text-xs font-semibold text-muted-foreground uppercase">Gavel database</span>
           <span className={`text-xs px-2 py-0.5 rounded ${cache.enabled ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}`}>
             {cache.enabled ? 'ENABLED' : 'DISABLED'}
           </span>
@@ -349,7 +355,7 @@ function CachePanel({ cache }: { cache: CacheStatus }) {
           )}
         </div>
         <div>
-          <div className="text-muted-foreground">Retention</div>
+          <div className="text-muted-foreground">Artifact retention on disk</div>
           <div className="font-mono text-foreground">{formatDuration(cache.retentionSec)}</div>
         </div>
       </div>

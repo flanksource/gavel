@@ -1,5 +1,5 @@
 // Package prfix owns the review and fix prompts for PR lifecycle actions and
-// the fix prompt used by `gavel pr status --ai-fix`.
+// the fix prompt used by `gavel pr ai-fix`.
 package prfix
 
 import (
@@ -28,7 +28,7 @@ func Prompts() []prompts.Prompt {
 		Description: "Fixes failing checks and unresolved comments, and declares its own verify/commit workflow.",
 		ConfigPath:  prompts.PRFix,
 		Default:     prStatusFixPrompt,
-		UsedBy:      []string{"gavel pr status --ai-fix", "PR lifecycle"},
+		UsedBy:      []string{"gavel pr ai-fix", "PR lifecycle"},
 	}, {ID: prompts.PRReview, Title: "PR review", Description: "Reviews a PR from a manually selected lifecycle context.", ConfigPath: prompts.PRReview, Default: prReviewPrompt, UsedBy: []string{"PR lifecycle"}}}
 }
 

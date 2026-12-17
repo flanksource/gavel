@@ -8,9 +8,9 @@ import (
 
 var _ = Describe("Shared runtime layers", func() {
 	It("lets repository globals override home type settings before repository type overrides", func() {
-		home, err := parseGavelConfig("home/.gavel.yaml", []byte("runtime: {cpu: 300, env: {KEEP: home}}\nlint:\n  linters:\n    golangci-lint:\n      args: [--concurrency=2]\n      runtime: {cpu: 100, env: {RESET: home}}\n"))
+		home, err := ParseGavelConfig("home/.gavel.yaml", []byte("runtime: {cpu: 300, env: {KEEP: home}}\nlint:\n  linters:\n    golangci-lint:\n      args: [--concurrency=2]\n      runtime: {cpu: 100, env: {RESET: home}}\n"))
 		Expect(err).NotTo(HaveOccurred())
-		repo, err := parseGavelConfig("repo/.gavel.yaml", []byte("runtime: {cpu: 200, env: {RESET: ''}}\nlint:\n  runtime: {nice: 10}\n  linters:\n    golangci-lint:\n      runtime: {mem: 2GiB}\n"))
+		repo, err := ParseGavelConfig("repo/.gavel.yaml", []byte("runtime: {cpu: 200, env: {RESET: ''}}\nlint:\n  runtime: {nice: 10}\n  linters:\n    golangci-lint:\n      runtime: {mem: 2GiB}\n"))
 		Expect(err).NotTo(HaveOccurred())
 		cfg := MergeGavelConfig(home, repo)
 		effective, args, err := cfg.RuntimeFor("lint", "golangci-lint", processruntime.Options{})
@@ -23,7 +23,7 @@ var _ = Describe("Shared runtime layers", func() {
 	})
 
 	DescribeTable("rejects invalid runtime configuration at load", func(document string) {
-		_, err := parseGavelConfig(".gavel.yaml", []byte(document))
+		_, err := ParseGavelConfig(".gavel.yaml", []byte(document))
 		Expect(err).To(HaveOccurred())
 	},
 		Entry("unknown linter", "lint: {linters: {typo: {runtime: {cpu: 100}}}}"),

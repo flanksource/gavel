@@ -138,6 +138,27 @@ field is left undocumented.
 - `models/`, `linters/`, `service/`, `serve/`, `status/`, `cmd/`, `ai/`, `docs/` — data model, lint
   adapters, server, status reporting, CLI, AI helpers, and the landing site.
 
+### GitHub collections
+
+Use `github/resource.Read` for GitHub data and keep transport calls inside the loader. Resolve the caller's current repository grant and credential before looking up a record. Use `Options.ForInstallation` for installation-scoped reads so token renewal preserves the cache. A forced read revalidates upstream, while a cold read may use an authorized durable record. Use `resource.Peek` to check for an existing snapshot without triggering a load. The dashboard registry reports per-organization tier statistics and keeps GitHub payloads and keys private.
+
+The dashboard shares its Clicky store with the GitHub loaders. Set `GAVEL_CACHE_URL` to a Valkey URL to share records between processes. With no URL, records live in the process. PR activity refreshes every 30 seconds while active and every 5 seconds while viewed. The ten-day PR watch window and 30-minute detail residency window control separate collections.
+
+### GitHub Actions artifacts and job logs
+
+`github.DownloadArtifact` opens a Clicky blob cache under the Gavel cache directory at `github/artifacts`. Set `Options.ArtifactCacheDir` to isolate a local cache. Keys include the organization, API endpoint, installation identity or credential digest, repository and artifact ID. A local hit needs no provider content read.
+
+With a configured database, run `gavel serve` to apply the artifact schema. A local miss checks `commons-db/artifact` before downloading from GitHub. PostgreSQL holds metadata and checksums. The ZIP streams to the global `storage` backend from `~/.gavel.yaml` or the Gavel cache directory under `blobs/artifacts/<tenant>/`. An artifact store attached to the request context takes precedence. With no attached store, `GAVEL_DB=off` selects local caching only.
+
+A validated download must finish provider writeback before Clicky publishes the local file. Confirmed corruption triggers one new download. Other provider errors reach the caller. `GAVEL_GITHUB_CACHE_RETENTION` accepts a Go duration and defaults to 30 days. Clicky prunes local files separately from the server's retention pass for the `github-actions-zip` and `github-actions-job-log` artifact kinds. Running jobs stream fresh logs. Completed jobs reuse the immutable log and apply each requested tail when reading it.
+
+Run the disposable PostgreSQL and local HTTP server test from the Gavel checkout.
+
+```sh
+gavel test --skip-hooks --framework ginkgo github/resource -- -race
+gavel test --skip-hooks --framework ginkgo github/artifact_provider_ginkgo_test.go github/job_logs_ginkgo_test.go pr/ui/job_logs_ginkgo_test.go
+```
+
 ## Test result model
 
 `parsers.Test` carries independent state flags, **not** a single enum — get the precedence right:
@@ -233,7 +254,7 @@ Focused Ginkgo coverage includes URL/remote parsing, authentication precedence/r
 
 The executable verifier is [fixtures/azure-devops-pr.fixture.md](fixtures/azure-devops-pr.fixture.md). Run it with `gavel fixtures fixtures/azure-devops-pr.fixture.md`. It exercises the provider with local HTTP services and bare Git repositories; it does not create a live PR.
 
-TODO `1c5fa474-edda-4a3c-b40b-ec51e6e86015` passed `gavel todos check`: all eight definition-of-done checks passed, including `make lint` and `make build`.
+TODO `1c5fa474-edda-4a3c-b40b-ec51e6e86015` passed `gavel todo check`: all eight definition-of-done checks passed, including `make lint` and `make build`.
 
 The full commit suite has four unrelated model-alias expectation failures. Concurrent external Git operations left unresolved conflicts in `go.work.sum` and `pr/ui/dist/prui.js`; these are preserved outside the Azure changes.
 

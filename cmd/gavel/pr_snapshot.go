@@ -2,50 +2,16 @@ package main
 
 import (
 	"fmt"
-	"strconv"
-	"strings"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/baseline"
 	"github.com/flanksource/gavel/github"
+	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/prwatch"
 	"github.com/flanksource/gavel/snapshots"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/workspace"
 )
-
-// parsePRRef parses the PR references every gavel command accepts: a bare
-// number, "#12", "owner/repo#12", or a PR URL. An empty repo means "resolve it
-// from the working directory's git remote".
-func parsePRRef(ref string) (repo string, number int, err error) {
-	trimmed := strings.TrimSpace(ref)
-	if trimmed == "" {
-		return "", 0, fmt.Errorf("empty PR reference")
-	}
-
-	if strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") || strings.HasPrefix(trimmed, "github.com/") {
-		repo, number, err = github.ParsePRURL(trimmed)
-		if err != nil {
-			return "", 0, fmt.Errorf("invalid PR URL %q: %w", ref, err)
-		}
-		return repo, number, nil
-	}
-
-	numberPart := strings.TrimPrefix(trimmed, "#")
-	if idx := strings.Index(trimmed, "#"); idx > 0 {
-		repo, err = resolveRepoArg(trimmed[:idx])
-		if err != nil {
-			return "", 0, err
-		}
-		numberPart = trimmed[idx+1:]
-	}
-
-	number, err = strconv.Atoi(numberPart)
-	if err != nil || number <= 0 {
-		return "", 0, fmt.Errorf("expected a PR number, #number, owner/repo#number, or PR URL, got %q", ref)
-	}
-	return repo, number, nil
-}
 
 // prNarrowTarget selects which half of a downloaded PR snapshot must be
 // non-empty for the run to have anything to do.
@@ -89,7 +55,7 @@ func resolvePRFailed(ref string, dirs workspace.Dirs, failedPath, baselinePath s
 // resolvePRSnapshot downloads every gavel artifact published on the referenced
 // PR, then caches the merged snapshot for the same narrowing a local re-run uses.
 func resolvePRSnapshot(ref string, dirs workspace.Dirs) (path string, snap *testui.Snapshot, err error) {
-	repo, number, err := parsePRRef(ref)
+	repo, number, err := provider.ParseRef(ref)
 	if err != nil {
 		return "", nil, err
 	}

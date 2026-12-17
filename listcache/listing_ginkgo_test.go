@@ -37,7 +37,7 @@ type item struct {
 const (
 	// readHeader names the rows the caller has read, standing in for per-user state.
 	readHeader = "X-Read"
-	// userHeader names the caller, whom the listing's Match lets read their private rows.
+	// userHeader names the caller, whose private partition is included.
 	userHeader = "X-User"
 )
 
@@ -50,9 +50,35 @@ func requestHeader(ctx context.Context, name string) (string, error) {
 }
 
 var (
+	bob  = uuid.NewSHA1(uuid.NameSpaceOID, []byte("bob"))
 	orgA = uuid.MustParse("00000000-0000-0000-0000-00000000000a")
 	orgB = uuid.MustParse("00000000-0000-0000-0000-00000000000b")
 )
+
+var _ = Describe("Complete listing", func() {
+	It("reconciles resident rows even after shared storage expires", func(ctx SpecContext) {
+		store, err := OpenStore(ctx, "")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(store.Close)
+		listing, err := Open(ctx, store, Spec[item]{
+			Name: "catalog", ID: func(i item) string { return i.ID }, Org: func(i item) uuid.UUID { return i.Org },
+			Prewarm: collection.Prewarm{All: true}, TTL: 100 * time.Millisecond,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(listing.Close)
+		Expect(listing.WarmOrg(ctx, orgA)).To(Succeed())
+		row := item{Org: orgA, ID: "archived"}
+		Expect(listing.Put(ctx, row)).To(Succeed())
+		Eventually(func() int {
+			page, err := listing.Stored(ctx, collection.Query[item]{Scopes: []string{orgA.String()}})
+			Expect(err).NotTo(HaveOccurred())
+			return page.Total
+		}).Should(BeZero())
+		Expect(listing.Held(ctx, orgA, nil)).To(Equal([]item{row}))
+		Expect(listing.Delete(ctx, Key(orgA, row.ID))).To(Succeed())
+		Expect(listing.Held(ctx, orgA, nil)).To(BeEmpty())
+	})
+})
 
 var _ = Describe("Listing", func() {
 	var (
@@ -85,13 +111,7 @@ var _ = Describe("Listing", func() {
 					return row
 				}, nil
 			},
-			Match: func(ctx context.Context) (func(item) bool, error) {
-				user, err := requestHeader(ctx, userHeader)
-				if err != nil {
-					return nil, err
-				}
-				return func(row item) bool { return row.Owner == "" || row.Owner == user }, nil
-			},
+			PrivateOwner: func(i item) string { return i.Owner },
 		})
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func(ctx SpecContext) { Expect(listing.Close(ctx)).To(Succeed()) })
@@ -100,7 +120,7 @@ var _ = Describe("Listing", func() {
 			{Org: orgA, ID: "a1", Status: "open", UpdatedAt: base},
 			{Org: orgA, ID: "a2", Status: "done", UpdatedAt: base.Add(time.Hour)},
 			{Org: orgB, ID: "b1", Status: "open", UpdatedAt: base.Add(time.Minute)},
-			{Org: orgA, ID: "a3", Status: "open", UpdatedAt: base.Add(-time.Hour), Owner: "bob"},
+			{Org: orgA, ID: "a3", Status: "open", UpdatedAt: base.Add(-time.Hour), Owner: bob.String()},
 		} {
 			source[Key(row.Org, row.ID)] = row
 			Expect(listing.Put(ctx, row)).To(Succeed())
@@ -111,7 +131,8 @@ var _ = Describe("Listing", func() {
 		reg.RegisterRoutes(router, "/api/cache-data")
 		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			org := uuid.MustParse(r.Header.Get("X-Org"))
-			router.ServeHTTP(w, r.WithContext(tenant.WithScope(r.Context(), tenant.Scope{OrgID: org})))
+			user := uuid.NewSHA1(uuid.NameSpaceOID, []byte(r.Header.Get(userHeader)))
+			router.ServeHTTP(w, r.WithContext(tenant.WithScope(r.Context(), tenant.Scope{OrgID: org, UserID: &user})))
 		}))
 		DeferCleanup(server.Close)
 	})
@@ -175,35 +196,56 @@ var _ = Describe("Listing", func() {
 		Expect(ids(getAs(ctx, "/api/cache-data/items", orgA, "bob"))).To(Equal([]string{"a2", "a1", "a3"}))
 	})
 
+	It("resets the public feed when the viewer or role changes", func(ctx SpecContext) {
+		resource := listing.Resource(listing.options())
+		feed := func(user uuid.UUID, role string) cache.ChangeFeed {
+			viewer := tenant.WithScope(ctx, tenant.Scope{OrgID: orgA, UserID: &user, Role: role})
+			f, err := resource.Changes(viewer)
+			Expect(err).NotTo(HaveOccurred())
+			return f
+		}
+		original := feed(bob, "org:admin")
+		Expect(original.SamePartitionAuthorization(feed(bob, "org:member"))).To(BeFalse())
+	})
+
 	DescribeTable("looks up a private row only for its owner",
 		func(ctx SpecContext, user string, status int) {
-			changeKey := url.QueryEscape(orgA.String()) + "/a3"
+			changeKey := url.QueryEscape(orgA.String()+"/user/"+bob.String()) + "/a3"
 			Expect(getAs(ctx, "/api/cache-data/items/"+url.PathEscape(changeKey), orgA, user).StatusCode).To(Equal(status))
 		},
 		Entry("the owner", "bob", http.StatusOK),
 		Entry("another member", "alice", http.StatusNotFound),
 	)
 
-	DescribeTable("restricts private changes to the owner and resets visibility without exposing keys",
-		func(ctx SpecContext, kind cache.ChangeKind, user string, want bool, wantErr error) {
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
-			Expect(err).NotTo(HaveOccurred())
-			req.Header.Set(userHeader, user)
-			reqCtx := rpc.ContextWithRequest(tenant.WithScope(ctx, tenant.Scope{OrgID: orgA}), req)
-			feed, err := listing.Resource(collection.ResourceOptions[item]{Scopes: OrgScopes, Match: listing.match}).Changes(reqCtx)
-			Expect(err).NotTo(HaveOccurred())
-			allowed, err := feed.Allow(reqCtx, cache.Change{Kind: kind, Key: url.QueryEscape(orgA.String()) + "/a3"})
-			if wantErr != nil {
-				Expect(err).To(MatchError(wantErr))
-			} else {
-				Expect(err).NotTo(HaveOccurred())
-			}
-			Expect(allowed).To(Equal(want))
-		},
-		Entry("an update, to the owner", cache.Updated, "bob", true, nil),
-		Entry("an addition, to another member", cache.Added, "alice", false, nil),
-		Entry("an update, to another member", cache.Updated, "alice", false, cache.ErrChangeVisibilityChanged),
-		Entry("a removal, to another member", cache.Removed, "alice", false, cache.ErrChangeVisibilityChanged),
-		Entry("a dropped batch, to another member", cache.Dropped, "alice", false, cache.ErrChangeVisibilityChanged),
-	)
+	It("excludes private updates and removals from other viewers' feed partitions", func(ctx SpecContext) {
+		alice := uuid.New()
+		own := tenant.WithScope(ctx, tenant.Scope{OrgID: orgA, UserID: &bob})
+		other := tenant.WithScope(ctx, tenant.Scope{OrgID: orgA, UserID: &alice})
+		private := listing.KeyOf(source[Key(orgA, "a3")])
+		access := listing.Access(collection.ResourceOptions[item]{Scopes: listing.readScopes})
+		bobFeed, err := access.Changes(own)
+		Expect(err).NotTo(HaveOccurred())
+		aliceFeed, err := access.Changes(other)
+		Expect(err).NotTo(HaveOccurred())
+		bobCursor, err := bobFeed.SnapshotCursor(own)
+		Expect(err).NotTo(HaveOccurred())
+		aliceCursor, err := aliceFeed.SnapshotCursor(other)
+		Expect(err).NotTo(HaveOccurred())
+		changed := source[Key(orgA, "a3")]
+		changed.Status = "done"
+		Expect(listing.Put(ctx, changed)).To(Succeed())
+		Expect(listing.Delete(ctx, private)).To(Succeed())
+		Expect(bobFeed.Read(own, bobCursor, 10)).To(HaveLen(2))
+		Expect(aliceFeed.Read(other, aliceCursor, 10)).To(BeEmpty())
+	})
+
+	It("moves a row between public and creator partitions without retaining the old lookup", func(ctx SpecContext) {
+		row := source[Key(orgA, "a1")]
+		row.Owner = bob.String()
+		source[Key(orgA, "a1")] = row
+		Expect(listing.Move(ctx, Key(orgA, "a1"), row)).To(Succeed())
+		Expect(ids(get(ctx, "/api/cache-data/items", orgA))).To(Equal([]string{"a2"}))
+		Expect(ids(getAs(ctx, "/api/cache-data/items", orgA, "bob"))).To(Equal([]string{"a2", "a1", "a3"}))
+		Expect(get(ctx, "/api/cache-data/items/"+url.PathEscape(orgA.String()+"/a1"), orgA).StatusCode).To(Equal(http.StatusNotFound))
+	})
 })

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { EventSourceLike } from '@flanksource/clicky-ui/hooks';
+import { useCacheChanges, useEventSourceFactory, type EventSourceLike } from '@flanksource/clicky-ui/hooks';
 import { openEventStream } from './eventHub';
+import { CACHE_BASE, changeRecordID } from './cacheListings';
 import { jobLogsKey } from './components/oneShotQueries';
 import { queryKeys } from './query';
 import type { GavelResultsSummary, PRDetail, PRInfo, PRItem, PRComment, WorkflowRun } from './types';
@@ -12,8 +13,9 @@ export interface PRDetailStreamState {
   refresh: () => void;
 }
 
-export function usePRDetailStream(pr: PRItem | null): PRDetailStreamState {
+export function usePRDetailStream(pr: PRItem | null, active = true): PRDetailStreamState {
   const queryClient = useQueryClient();
+  const openStream = useEventSourceFactory(openEventStream);
   const streamRef = useRef<EventSourceLike | null>(null);
   const [loading, setLoading] = useState(false);
   // forced names the PR + revision a refresh asked to re-fetch, so that
@@ -22,6 +24,7 @@ export function usePRDetailStream(pr: PRItem | null): PRDetailStreamState {
   const [request, setRequest] = useState({ revision: 0, forced: '' });
   const { revision, forced } = request;
   const streamKey = `${pr?.repo ?? ''}#${pr?.number ?? 0}`;
+  const [snapshot, setSnapshot] = useState<{ key: string; cursor: string } | null>(null);
   const refresh = useCallback(() => {
     setRequest(current => ({ revision: current.revision + 1, forced: `${streamKey}@${current.revision + 1}` }));
     // An open job log may still be growing.
@@ -35,15 +38,31 @@ export function usePRDetailStream(pr: PRItem | null): PRDetailStreamState {
     staleTime: Infinity,
   });
 
+  useCacheChanges({
+    url: `${CACHE_BASE}/pr-details/changes`,
+    cursor: active && snapshot?.key === streamKey ? snapshot.cursor : null,
+    createEventSource: openEventStream,
+    onChange: change => {
+      if (!change || changeRecordID(change.key) !== streamKey) return;
+      if (change.kind === 'removed') queryClient.setQueryData<PRDetail>(detailKey, {});
+      setRequest(current => ({ revision: current.revision + 1, forced: '' }));
+    },
+    onReset: ({ reason }) => {
+      if (reason === 'permissions' || reason === 'visibility') queryClient.setQueryData<PRDetail>(detailKey, {});
+      setSnapshot(null);
+      setRequest(current => ({ revision: current.revision + 1, forced: '' }));
+    },
+  });
+
   // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- the cleanup closes the stream unless done/onerror already closed it
   useEffect(() => {
-    if (!pr) {
+    if (!pr || !active) {
       setLoading(false);
       return;
     }
     const key = queryKeys.prDetail(pr.repo, pr.number);
     const force = forced === `${pr.repo}#${pr.number}@${revision}`;
-    const stream = openEventStream(`/api/prs/detail?repo=${encodeURIComponent(pr.repo)}&number=${pr.number}${force ? '&refresh=1' : ''}`);
+    const stream = openStream(`/api/prs/detail?repo=${encodeURIComponent(pr.repo)}&number=${pr.number}${force ? '&refresh=1' : ''}`);
     streamRef.current = stream;
     setLoading(true);
 
@@ -111,6 +130,16 @@ export function usePRDetailStream(pr: PRItem | null): PRDetailStreamState {
       if (streamRef.current !== stream) return;
       finish();
     };
+    const onCursor = (event: Event) => {
+      try {
+        const cursor: unknown = JSON.parse((event as MessageEvent<string>).data);
+        if (typeof cursor !== 'string') throw new Error('invalid cursor');
+        setSnapshot(current => current?.key === streamKey ? current : { key: streamKey, cursor });
+      } catch {
+        failFrame(queryClient, key, 'Pull request detail stream received an invalid change cursor.');
+      }
+    };
+    stream.addEventListener('cursor', onCursor);
     stream.addEventListener('pr', onPR);
     stream.addEventListener('runs', onRuns);
     stream.addEventListener('gavel', onGavel);
@@ -123,6 +152,7 @@ export function usePRDetailStream(pr: PRItem | null): PRDetailStreamState {
     };
 
     return () => {
+      stream.removeEventListener('cursor', onCursor);
       stream.removeEventListener('pr', onPR);
       stream.removeEventListener('runs', onRuns);
       stream.removeEventListener('gavel', onGavel);
@@ -132,7 +162,7 @@ export function usePRDetailStream(pr: PRItem | null): PRDetailStreamState {
       stream.close();
       streamRef.current = null;
     };
-  }, [forced, pr?.number, pr?.repo, queryClient, revision]);
+  }, [active, forced, openStream, pr?.number, pr?.repo, queryClient, revision, streamKey]);
 
   return {
     detail: pr ? detailQuery.data ?? null : null,

@@ -25,7 +25,7 @@ const DefaultCheckConcurrency = 4
 // imports — can call it without a cycle.
 //
 // The check is not a parallel verification path: it is the lifecycle's own
-// `verify` step, dispatched by name. `gavel todos check` and the dashboard's
+// `verify` step, dispatched by name. `gavel todo check` and the dashboard's
 // verify action therefore cannot disagree with the verification an implement
 // run performs, because they are the same step.
 type VerifyRunner interface {
@@ -37,7 +37,7 @@ type CheckOptions struct {
 	// Runner dispatches the verify step. It is required: a check with nowhere to
 	// run the definition of done is an error, never a vacuous pass.
 	Runner VerifyRunner
-	// Request is the caller's spec override for the verify step — `todos check`'s
+	// Request is the caller's spec override for the verify step — `todo check`'s
 	// flags, or the dashboard's payload — folded as the top layer.
 	Request api.Spec
 	Logger  logger.Logger
@@ -99,7 +99,7 @@ func runBounded(ctx context.Context, count, concurrency int, work func(context.C
 // CheckTODO runs one issue's complete definition of done — configured test/lint
 // steps, its persisted Verification fixture, and its acceptance-criteria AI
 // checklist — as the lifecycle's verify step. It is the shared entrypoint for
-// `todos check` and the dashboard.
+// `todo check` and the dashboard.
 //
 // The todo's status is written by the step's outcome, in the host, like every
 // other step's: nothing here derives a verified/unverified transition of its

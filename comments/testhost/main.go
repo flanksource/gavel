@@ -30,6 +30,7 @@ import (
 	"github.com/flanksource/gavel/comments/postgres"
 	"github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/projects"
+	promptlibrary "github.com/flanksource/gavel/prompts/library"
 	"github.com/flanksource/gavel/settings"
 	"gorm.io/gorm"
 )
@@ -101,7 +102,11 @@ func newHandler(db *gorm.DB, bridge *agentstest.Bridge, dir, baseURL string) (ht
 	if err != nil {
 		return nil, err
 	}
-	delivery, err := agents.Delivery(agents.Options{Bridge: bridge, Groups: store, BaseURL: baseURL, Workdir: func(context.Context, comments.Target) (string, error) { return dir, nil }})
+	sources, err := promptlibrary.HostSources(nil)
+	if err != nil {
+		return nil, err
+	}
+	delivery, err := agents.Delivery(agents.Options{Bridge: bridge, Groups: store, BaseURL: baseURL, PromptSources: sources, Workdir: func(context.Context, comments.Target) (string, error) { return dir, nil }})
 	if err != nil {
 		return nil, err
 	}

@@ -33,11 +33,9 @@ func (p projectInfo) GetName() string { return p.Name }
 func registerProjectEntity() {
 	projectEntityOnce.Do(func() {
 		readOnly, destructive := true, false
-		clicky.NewEntity[projectInfo, struct{}, projectInfo]("project").
+		clicky.NewEntity[projectInfo, ProjectListOptions, projectInfo]("project").
 			Aliases("projects").
-			ListWithContext(func(ctx context.Context, _ struct{}) ([]projectInfo, error) {
-				return listProjectEntities(ctx)
-			}).
+			ListWithContext(listProjectEntities).
 			GetWithContext(getProjectInfo).
 			ToolHints(entity.MCPToolHints{
 				Icon: "folder", Group: "Projects",
@@ -70,20 +68,40 @@ func listProjects(ctx context.Context, hidden workspaceSet) ([]projectInfo, erro
 // filter by that name could not say which project it meant. The dashboard's own
 // /api/projects keeps listing such a catalog, so the projects bar stays usable
 // while the clash is fixed.
-func listProjectEntities(ctx context.Context) ([]projectInfo, error) {
-	ps, err := visibleProjects(ctx, entityServer(ctx))
+func listProjectEntities(ctx context.Context, opts ProjectListOptions) ([]projectInfo, error) {
+	if !opts.Hidden {
+		ps, err := visibleProjects(ctx, entityServer(ctx))
+		if err != nil {
+			return nil, err
+		}
+		if _, err := query.IndexByShortName(projects.TodoWorkspaces(ps)); err != nil {
+			return nil, err
+		}
+		return listProjectInfos(ctx, ps, workspaceSet{}), nil
+	}
+	ps, err := loadProjectsTracked(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if _, err := query.IndexByShortName(projects.TodoWorkspaces(ps)); err != nil {
 		return nil, err
 	}
-	return listProjectInfos(ctx, ps, workspaceSet{}), nil
+	hidden, err := hiddenProjects(ctx, entityServer(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return listProjectInfos(ctx, ps, hidden), nil
 }
 
-// getProjectInfo resolves one visible registered project by its short name. An
-// unknown name is a 404 rather than a server fault.
-func getProjectInfo(ctx context.Context, short string) (projectInfo, error) {
+// ProjectListOptions are the parameters of `project list`.
+type ProjectListOptions struct {
+	Hidden bool `flag:"hidden" help:"Include the projects the hidden-projects filter hides, marked hidden"`
+}
+
+// getProjectInfo resolves one visible registered project by its short name, or
+// by its full name as the catalog stores it. An unknown name is a 404 rather
+// than a server fault.
+func getProjectInfo(ctx context.Context, ref string) (projectInfo, error) {
 	ps, err := visibleProjects(ctx, entityServer(ctx))
 	if err != nil {
 		return projectInfo{}, err
@@ -92,11 +110,14 @@ func getProjectInfo(ctx context.Context, short string) (projectInfo, error) {
 	if err != nil {
 		return projectInfo{}, err
 	}
-	ws, ok := byShort[short]
+	name := ref
+	if ws, ok := byShort[ref]; ok {
+		name = ws.Name
+	}
+	p, ok := projects.ByName(ps, name)
 	if !ok {
 		return projectInfo{}, entity.NewStatusError(http.StatusNotFound, "not_found",
-			fmt.Sprintf("no registered project has the short name %q", short))
+			fmt.Sprintf("no registered project has the short name or name %q", ref))
 	}
-	p, _ := projects.ByName(ps, ws.Name)
 	return listProjectInfos(ctx, []projects.Project{p}, workspaceSet{})[0], nil
 }

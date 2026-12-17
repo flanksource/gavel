@@ -16,7 +16,7 @@ import {
 type EvidenceTab = 'results' | 'session';
 
 /**
- * Every verification attempt this todo has made — the explicit `gavel todos
+ * Every verification attempt this todo has made — the explicit `gavel todo
  * check` runs and the in-loop definition-of-done evaluations — newest first,
  * each rendered through the shared VerificationResults (the same TestRunner the
  * captain webapp uses), with the agent session behind it when one was recorded.

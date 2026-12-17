@@ -10,6 +10,7 @@ import (
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/linters"
+	"github.com/flanksource/gavel/models"
 	"github.com/flanksource/gavel/verify"
 )
 
@@ -164,4 +165,36 @@ func (r *LintGateResult) Pretty() api.Text {
 	}
 	logger.V(2).Infof("LintGateResult: violations=%d gates=%+v", r.Violations, r.Gates)
 	return api.Text{}
+}
+
+// LintFindings renders every violation of the linters that ran, one
+// "  file:line [linter/rule] message" line each.
+func LintFindings(results []*linters.LinterResult) []string {
+	var findings []string
+	for _, lr := range results {
+		if lr == nil || lr.Skipped {
+			continue
+		}
+		for _, v := range lr.Violations {
+			findings = append(findings, formatLintViolation(lr.Linter, v))
+		}
+	}
+	return findings
+}
+
+func formatLintViolation(linter string, v models.Violation) string {
+	rule, msg, loc := "", "", v.File
+	if v.Rule != nil {
+		rule = v.Rule.Method
+	}
+	if v.Message != nil {
+		msg = *v.Message
+	}
+	if v.Line > 0 {
+		loc = fmt.Sprintf("%s:%d", loc, v.Line)
+	}
+	if rule != "" {
+		return fmt.Sprintf("  %s [%s/%s] %s", loc, linter, rule, msg)
+	}
+	return fmt.Sprintf("  %s [%s] %s", loc, linter, msg)
 }

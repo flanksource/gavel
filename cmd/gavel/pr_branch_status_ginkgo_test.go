@@ -32,7 +32,7 @@ var _ = Describe("repository-scoped default branch status", func() {
 	})
 
 	It("queries only the selected repository and retains its commit and check URLs", func() {
-		result, err := runOrgBranchStatus(PRListOptions{Org: "acme", Repos: []string{"acme/widgets"}})
+		result, err := runOrgBranchStatus(GinkgoT().Context(), PRListOptions{Org: "acme", Repos: []string{"acme/widgets"}})
 		Expect(err).NotTo(HaveOccurred())
 		status := result.(github.OrgBranchStatusResults)
 		Expect(status.Repos).To(HaveLen(1))
@@ -42,7 +42,7 @@ var _ = Describe("repository-scoped default branch status", func() {
 	})
 
 	It("applies the failing-only filter to selected repositories", func() {
-		result, err := runOrgBranchStatus(PRListOptions{Org: "acme", Repos: []string{"acme/widgets"}, FailedOnly: true})
+		result, err := runOrgBranchStatus(GinkgoT().Context(), PRListOptions{Org: "acme", Repos: []string{"acme/widgets"}, FailedOnly: true})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.(github.OrgBranchStatusResults).Repos).To(BeEmpty())
 	})

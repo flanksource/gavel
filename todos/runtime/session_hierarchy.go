@@ -73,7 +73,7 @@ func (p *Provider) todoOperationSessionInput(issue *native.Issue, options todoOp
 
 // suppliedPlanSessions builds the session pair a human-supplied plan hangs off:
 // the TODO root, and one deterministic per-issue "plan supplied" session so
-// `todos create --plan` and every later `todos edit --plan` reuse a single row
+// `todo create --plan` and every later `todo edit --plan` reuse a single row
 // instead of accumulating one per edit.
 func (p *Provider) suppliedPlanSessions(ctx context.Context, issue *native.Issue) (*captaindb.CreateSessionInput, *captaindb.CreateSessionInput, error) {
 	root, err := p.todoRootSessionInputForIssue(ctx, issue)

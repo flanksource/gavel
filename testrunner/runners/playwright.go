@@ -38,7 +38,7 @@ var playwrightTestSuffixes = []string{".spec.js", ".spec.jsx", ".spec.ts", ".spe
 // at least one spec file — otherwise `playwright test` just exits with
 // "No tests found" and we'd rather gavel surface nothing than a noop.
 func detectPlaywright(dir string, pkg *pkgJSON) bool {
-	if hasConfigFile(dir, []string{"playwright.config", "playwright-ct.config"}, nodeConfigExts) {
+	if hasConfigFile(dir, playwrightConfigs, nodeConfigExts) {
 		return true
 	}
 	if hasNpmDep(pkg, "@playwright/test") && hasTestFile(dir, playwrightTestSuffixes, true) {

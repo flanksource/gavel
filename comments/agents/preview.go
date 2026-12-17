@@ -49,7 +49,7 @@ func (d delivery) Preview(ctx context.Context, comment comments.Comment, target 
 	if err != nil {
 		return nil, err
 	}
-	if ctx, err = promptRunContext(ctx, dir); err != nil {
+	if ctx, err = d.promptRunContext(ctx, dir); err != nil {
 		return nil, err
 	}
 	rendered, err := d.Bridge.Render(ctx, invocation)

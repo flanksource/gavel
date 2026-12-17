@@ -27,10 +27,10 @@ tests exercise its own help output.
 | pr parent help mentions status | pr --help | stdout.contains("status") |
 | pr create help has examples | pr create --help | stdout.contains("Examples") |
 | pr list help has examples | pr list --help | stdout.contains("Examples") |
-| todos parent help has examples | todos --help | stdout.contains("Examples") |
-| todos run help has examples | todos run --help | stdout.contains("Examples") |
-| todos import help names PostgreSQL | todos import --help | stdout.contains("PostgreSQL") |
-| todos export help names PostgreSQL | todos export --help | stdout.contains("PostgreSQL") |
+| todo parent help has examples | todo --help | stdout.contains("Examples") |
+| todo run help has examples | todo run --help | stdout.contains("Examples") |
+| todo import help names PostgreSQL | todo import --help | stdout.contains("PostgreSQL") |
+| todo export help names PostgreSQL | todo export --help | stdout.contains("PostgreSQL") |
 | commit help has examples | commit --help | stdout.contains("Examples") |
 
 ## Options-struct help reaches cobra
@@ -43,6 +43,8 @@ page — both leave `--help` with nothing but the flag list.
 | Name | Args | CEL |
 |------|------|-----|
 | pr status help has examples | pr status --help | stdout.contains("Examples") |
+| pr merge help has examples | pr merge --help | stdout.contains("Examples") |
+| pr resolve-thread help has examples | pr resolve-thread --help | stdout.contains("Examples") |
 | proc start help describes the daemon | proc start --help | stdout.contains("detached background daemon") |
 | proc status help describes the control socket | proc status --help | stdout.contains("control socket") |
 | system install help covers auth | system install --help | stdout.contains("GitHub authentication") |
@@ -54,12 +56,12 @@ page — both leave `--help` with nothing but the flag list.
 | test history help explains the columns | test history --help | stdout.contains("pass rate") |
 | fixtures outline help is not the parent page | fixtures outline --help | stdout.contains("only parses fixture files") |
 
-## todos check is the definition-of-done surface
+## todo check is the definition-of-done surface
 
 | Name | Args | Exit Code | CEL |
 |------|------|-----------|-----|
-| check help names definition of done | todos check --help | 0 | stdout.contains("definition of done") |
-| removed verify command is rejected | todos verify | 1 | stderr.contains('unknown command "verify"') |
+| check help names definition of done | todo check --help | 0 | stdout.contains("definition of done") |
+| removed verify command is rejected | todo verify | 1 | stderr.contains('unknown command "verify"') |
 
 ## Help no longer uses the old fork name
 

@@ -15,6 +15,7 @@ import (
 	"github.com/flanksource/gavel/internal/database"
 	ui "github.com/flanksource/gavel/pr/ui"
 	"github.com/flanksource/gavel/projects"
+	promptlibrary "github.com/flanksource/gavel/prompts/library"
 	"github.com/flanksource/gavel/settings"
 )
 
@@ -158,7 +159,11 @@ func (s *Server) OpenComments(ctx context.Context) (*comments.Service, error) {
 	if s.Agents == nil {
 		return nil, fmt.Errorf("editor comments need an agents bridge")
 	}
-	delivery, err := agents.Delivery(agents.Options{Bridge: s.Agents, Groups: store, Workdir: ui.CommentWorkdir})
+	sources, err := promptlibrary.HostSources(nil)
+	if err != nil {
+		return nil, err
+	}
+	delivery, err := agents.Delivery(agents.Options{Bridge: s.Agents, Groups: store, Workdir: ui.CommentWorkdir, PromptSources: sources})
 	if err != nil {
 		return nil, err
 	}

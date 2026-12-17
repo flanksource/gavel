@@ -28,6 +28,7 @@ import (
 	"github.com/flanksource/gavel/tenant"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/verify"
+	"github.com/spf13/cobra"
 )
 
 type PRListOptions struct {
@@ -162,7 +163,7 @@ func resolveRepoArg(arg string) (string, error) {
 	return github.ResolveRepoFromDir(abs)
 }
 
-func buildPRSearchOpts(opts PRListOptions) (github.Options, github.PRSearchOptions, error) {
+func buildPRSearchOpts(ctx context.Context, opts PRListOptions) (github.Options, github.PRSearchOptions, error) {
 	author := opts.Author
 	if author == "" && !opts.Any {
 		author = "@me"
@@ -203,7 +204,7 @@ func buildPRSearchOpts(opts PRListOptions) (github.Options, github.PRSearchOptio
 
 	var ghOpts github.Options
 	if len(searchOpts.Repos) == 0 {
-		workDir, err := getWorkingDir()
+		workDir, err := getWorkingDir(ctx)
 		if err != nil {
 			return github.Options{}, github.PRSearchOptions{}, fmt.Errorf("failed to get working directory: %w", err)
 		}
@@ -213,16 +214,16 @@ func buildPRSearchOpts(opts PRListOptions) (github.Options, github.PRSearchOptio
 	return ghOpts, searchOpts, nil
 }
 
-func runPRList(opts PRListOptions) (any, error) {
+func runPRList(ctx context.Context, opts PRListOptions) (any, error) {
 	if opts.UI || opts.MenuBar {
 		return nil, runPRUI(opts, serveDatabaseNoMigrations)
 	}
 
 	if opts.CI {
-		return runOrgBranchStatus(opts)
+		return runOrgBranchStatus(ctx, opts)
 	}
 
-	ghOpts, searchOpts, err := buildPRSearchOpts(opts)
+	ghOpts, searchOpts, err := buildPRSearchOpts(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +245,7 @@ func runPRList(opts PRListOptions) (any, error) {
 // from --org or resolved the same way `--all` resolves it, so it works from any
 // directory. Reuses --since/--failed-only so the recency filter matches the PR
 // list's age semantics.
-func runOrgBranchStatus(opts PRListOptions) (any, error) {
+func runOrgBranchStatus(ctx context.Context, opts PRListOptions) (any, error) {
 	var since time.Time
 	if opts.Since != "" {
 		var err error
@@ -341,7 +342,8 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 			return err
 		}
 	}
-	ghOpts, searchOpts, err := buildPRSearchOpts(opts)
+	// The dashboard serves from the process's own working directory.
+	ghOpts, searchOpts, err := buildPRSearchOpts(context.Background(), opts)
 	if err != nil {
 		return err
 	}
@@ -378,16 +380,9 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 	if err != nil {
 		return err
 	}
-	// The hidden projects and orgs an earlier gavel kept in its config files move
-	// into the filters table the migrations just created.
-	var filterStore *filters.Store
-	if runtime.DB != nil {
-		filterStore = filters.NewStore(runtime.DB)
-	}
-	if databaseMode == serveDatabaseWithMigrations && filterStore != nil {
-		if err := ui.ImportFileFilters(ctx, filterStore); err != nil {
-			return err
-		}
+	filterStore, err := dashboardFilters(ctx, runtime, databaseMode)
+	if err != nil {
+		return err
 	}
 	tracker, err := startGitTracker(ctx, runtime.DB)
 	if err != nil {
@@ -408,6 +403,53 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 		Org:     searchOpts.Org,
 		Project: saved.Project,
 	})
+	if err := configureLocalDashboard(ctx, srv, runtime, databaseMode, filterStore); err != nil {
+		return err
+	}
+	launchService, err := newLaunchService(ctx, opts.LaunchRoot, opts.LaunchStore, opts.LaunchLocalRoots, 30*time.Second)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := launchService.Close(); err != nil {
+			logger.Errorf("close launch service: %v", err)
+		}
+	}()
+	srv.SetLaunchService(launchService)
+	listings, closeListings, err := openDashboardListings(ctx, opts.cacheURL())
+	if err != nil {
+		return err
+	}
+	defer closeListings()
+	srv.SetListings(ctx, listings)
+	if runtime.DB != nil {
+		if err := srv.StartWorkspaceData(ctx, runtime.DB); err != nil {
+			return err
+		}
+	}
+	if err := startGitChangeFeed(ctx, srv, tracker, runtime.DB); err != nil {
+		return err
+	}
+	startDashboardSync(ctx, srv, ghOpts, searchOpts, interval)
+	return serveLocalDashboard(ctx, srv, opts)
+}
+
+func dashboardFilters(ctx context.Context, runtime serveRuntime, databaseMode serveDatabaseMode) (*filters.Store, error) {
+	// The hidden projects and orgs an earlier gavel kept in its config files move
+	// into the filters table the migrations just created.
+	var filterStore *filters.Store
+	if runtime.DB != nil {
+		filterStore = filters.NewStore(runtime.DB)
+	}
+	if databaseMode == serveDatabaseWithMigrations && filterStore != nil {
+		if err := ui.ImportFileFilters(ctx, filterStore); err != nil {
+			return nil, err
+		}
+	}
+	return filterStore, nil
+}
+
+func configureLocalDashboard(ctx context.Context, srv *ui.Server, runtime serveRuntime, databaseMode serveDatabaseMode, filterStore *filters.Store) error {
 	blobs, err := verify.OpenGlobalStorage(ctx)
 	if err != nil {
 		return err
@@ -427,33 +469,27 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 	})
 	srv.SetProjectActionOptionsProvider(projectActionCommandProvider{})
 	srv.SetProjectCommitRunner(runDashboardCommit)
-	launchService, err := newLaunchService(ctx, opts.LaunchRoot, opts.LaunchStore, opts.LaunchLocalRoots, 30*time.Second)
+	catalog, err := dashboardToolCatalog()
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err := launchService.Close(); err != nil {
-			logger.Errorf("close launch service: %v", err)
-		}
-	}()
-	srv.SetLaunchService(launchService)
-
+	srv.SetToolCatalog(catalog)
 	// Surface the backend build metadata to the dashboard (window.__GAVEL__).
 	ui.Build = ui.BuildInfo{Version: version, Commit: commit, Date: date}
-
-	srv.RepoSearchFn = func() (github.PRSearchResults, error) {
-		since, _ := parseSince("30d")
-		results, _, err := github.SearchPRs(ghOpts, github.PRSearchOptions{
-			All:   true,
-			Org:   searchOpts.Org,
-			State: "open",
-			Since: since,
-			Limit: 100,
-		})
-		return results, err
+	if runtime.IngestStats != nil {
+		srv.SetIngestStats(runtime.IngestStats)
 	}
+	srv.SetPRRemote(localPRRemote)
+	if cacheDir, err := os.UserCacheDir(); err == nil {
+		srv.SetGitCache(&git.Cache{Root: filepath.Join(cacheDir, "gavel", "git-cache")})
+	} else {
+		logger.Warnf("no git cache for the commits and patches of Azure DevOps pull requests: %v", err)
+	}
+	return nil
+}
 
-	searchFn := func(since time.Time) (github.PRSearchResults, *github.RateLimit, error) {
+func localPRSearch(ctx context.Context, srv *ui.Server, ghOpts github.Options, searchOpts github.PRSearchOptions) func(time.Time) (github.PRSearchResults, *github.RateLimit, error) {
+	return func(since time.Time) (github.PRSearchResults, *github.RateLimit, error) {
 		cfg := srv.GetConfig()
 		so := searchOpts
 		if !since.IsZero() {
@@ -489,31 +525,22 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 		}
 		return searchConfiguredPRs(ctx, ghOpts, so, connectionRepos)
 	}
+}
 
-	if runtime.IngestStats != nil {
-		srv.SetIngestStats(runtime.IngestStats)
+func startDashboardSync(ctx context.Context, srv *ui.Server, ghOpts github.Options, searchOpts github.PRSearchOptions, interval time.Duration) {
+	srv.RepoSearchFn = func() (github.PRSearchResults, error) {
+		since, _ := parseSince("30d")
+		results, _, err := github.SearchPRs(ghOpts, github.PRSearchOptions{
+			All:   true,
+			Org:   searchOpts.Org,
+			State: "open",
+			Since: since,
+			Limit: 100,
+		})
+		return results, err
 	}
-	listings, closeListings, err := openDashboardListings(ctx, opts.cacheURL())
-	if err != nil {
-		return err
-	}
-	defer closeListings()
-	srv.SetListings(ctx, listings)
-	if runtime.DB != nil {
-		if err := srv.StartWorkspaceData(ctx, runtime.DB); err != nil {
-			return err
-		}
-	}
-	if err := startGitChangeFeed(ctx, srv, tracker, runtime.DB); err != nil {
-		return err
-	}
-	srv.SetPRRemote(localPRRemote)
-	if cacheDir, err := os.UserCacheDir(); err == nil {
-		srv.SetGitCache(&git.Cache{Root: filepath.Join(cacheDir, "gavel", "git-cache")})
-	} else {
-		logger.Warnf("no git cache for the commits and patches of Azure DevOps pull requests: %v", err)
-	}
-	poller := ui.NewPoller(srv, searchFn, interval)
+
+	poller := ui.NewPoller(srv, localPRSearch(ctx, srv, ghOpts, searchOpts), interval)
 	poller.Start(ctx)
 
 	syncer := ui.NewDetailSyncer(srv, srv.DetailCache(), ghOpts)
@@ -523,7 +550,9 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 	testRunSyncer := ui.NewTestRunSyncer(srv)
 	srv.SetTestRunSyncer(testRunSyncer)
 	testRunSyncer.Start(ctx)
+}
 
+func serveLocalDashboard(ctx context.Context, srv *ui.Server, opts PRListOptions) error {
 	if opts.Dev {
 		proxy, err := devProxy(ctx, prDashboardDev, opts.DevDir)
 		if err != nil {
@@ -587,5 +616,8 @@ func filterByBot(items github.PRSearchResults, botsOnly bool) github.PRSearchRes
 }
 
 func init() {
-	clicky.AddNamedCommand("list", prCmd, PRListOptions{}, runPRList)
+	clicky.RegisterSubCommandFn("pr", func(pr *cobra.Command) {
+		replaceEntityList(pr)
+		clicky.AddNamedCommandWithContext("list", pr, PRListOptions{}, runPRList).Short = "List PRs, optionally with CI status or a live browser dashboard (--ui)"
+	}, clicky.SubCommandOptions{Plain: true})
 }

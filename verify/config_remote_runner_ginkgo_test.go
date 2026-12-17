@@ -20,7 +20,7 @@ var _ = Describe("Remote runners", func() {
 		Expect(cfg.Validate()).To(Succeed())
 		Expect(cfg.Kind()).To(Equal("proxy"))
 		Expect(NewRunnerForm(cfg).Runtime).To(Equal("proxy"))
-		parsed, err := parseGavelConfig("config.yaml", []byte(`remote:
+		parsed, err := ParseGavelConfig("config.yaml", []byte(`remote:
   runners:
     hosted:
       proxy:
@@ -40,7 +40,7 @@ var _ = Describe("Remote runners", func() {
 		Expect(cfg.Validate()).To(HaveOccurred())
 	})
 	It("replaces runners of every kind per name across layers", func() {
-		home, err := parseGavelConfig("home/.gavel.yaml", []byte(`remote:
+		home, err := ParseGavelConfig("home/.gavel.yaml", []byte(`remote:
   runners:
     linux:
       docker: {image: home/runner:1, network: host}
@@ -51,7 +51,7 @@ var _ = Describe("Remote runners", func() {
       ssh: {url: "ssh://builder.lan:2222/acme/app", identity: ~/.ssh/home}
 `))
 		Expect(err).NotTo(HaveOccurred())
-		repo, err := parseGavelConfig("repo/.gavel.yaml", []byte(`remote:
+		repo, err := ParseGavelConfig("repo/.gavel.yaml", []byte(`remote:
   runners:
     linux:
       docker: {image: repo/runner:2}
@@ -76,7 +76,7 @@ var _ = Describe("Remote runners", func() {
 	})
 
 	It("pulls nothing back when sync.down is an explicit empty list in YAML", func() {
-		cfg, err := parseGavelConfig("repo/.gavel.yaml", []byte(`remote:
+		cfg, err := ParseGavelConfig("repo/.gavel.yaml", []byte(`remote:
   runners:
     linux:
       docker: {image: runner}
@@ -161,7 +161,7 @@ var _ = Describe("Remote runners", func() {
 	})
 
 	DescribeTable("refuses a config naming a runner that cannot name a container or pod", func(name string) {
-		_, err := parseGavelConfig("repo/.gavel.yaml", []byte("remote:\n  runners:\n    "+name+":\n      docker: {image: runner}\n"))
+		_, err := ParseGavelConfig("repo/.gavel.yaml", []byte("remote:\n  runners:\n    "+name+":\n      docker: {image: runner}\n"))
 		Expect(err).To(MatchError(ContainSubstring(`remote runner "` + name + `": a name is lowercase letters, digits and '-'`)))
 	},
 		Entry("uppercase", "Linux"),
@@ -171,7 +171,7 @@ var _ = Describe("Remote runners", func() {
 	)
 
 	It("refuses a config whose runner does not validate, naming it", func() {
-		_, err := parseGavelConfig("repo/.gavel.yaml", []byte("remote:\n  runners:\n    hosted:\n      https: {url: \"https://ci.example/app.git\"}\n      workdir: /w\n"))
+		_, err := ParseGavelConfig("repo/.gavel.yaml", []byte("remote:\n  runners:\n    hosted:\n      https: {url: \"https://ci.example/app.git\"}\n      workdir: /w\n"))
 		Expect(err).To(MatchError(ContainSubstring("repo/.gavel.yaml: remote runner hosted: sync and workdir")))
 	})
 

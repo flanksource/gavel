@@ -90,13 +90,8 @@ func runCommitAIFix(feedback commitFeedback, workDir string, result *commitpkg.R
 	}
 
 	fmt.Fprintf(feedback.Output, "ai-fix: %d residual violation(s) remain\n", residual)
-	for _, lr := range fixRes.FinalResults {
-		if lr == nil || lr.Skipped {
-			continue
-		}
-		for _, v := range lr.Violations {
-			fmt.Fprintln(feedback.Output, formatCommitLintViolation(lr.Linter, v))
-		}
+	for _, finding := range commitpkg.LintFindings(fixRes.FinalResults) {
+		fmt.Fprintln(feedback.Output, finding)
 	}
 
 	return lintFindingsBlocked
