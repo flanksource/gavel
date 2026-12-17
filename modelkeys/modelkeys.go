@@ -377,38 +377,50 @@ func article(label string) string {
 	return "a"
 }
 
-// Delete removes org's key id. Deleting the key runs use while its provider has others needs
-// takeOver, another of them, which runs use from then on.
+// Delete removes org's key id. Deleting the key runs use, or one a preset names, while its provider
+// has others needs takeOver, another of them, which runs and those presets use from then on. The
+// presets naming the provider's only key name none of it once it is gone.
 func (s Store) Delete(ctx context.Context, org, id uuid.UUID, takeOver *uuid.UUID) error {
 	key, err := s.get(ctx, org, id)
 	if err != nil {
 		return err
 	}
 	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if key.InUse {
-			var others int64
-			if err := tx.Raw(`SELECT count(*) FROM org_model_keys WHERE org_id = ? AND provider = ? AND id <> ?`, org, key.Provider, id).
-				Scan(&others).Error; err != nil {
-				return fmt.Errorf("read organization %s's %s keys: %w", org, key.Provider, err)
+		var others, presets int64
+		if err := tx.Raw(`SELECT count(*) FROM org_model_keys WHERE org_id = ? AND provider = ? AND id <> ?`, org, key.Provider, id).
+			Scan(&others).Error; err != nil {
+			return fmt.Errorf("read organization %s's %s keys: %w", org, key.Provider, err)
+		}
+		if err := tx.Raw(`SELECT count(*) FROM org_preset_keys WHERE key_id = ?`, id).Scan(&presets).Error; err != nil {
+			return fmt.Errorf("read the presets naming organization %s's %s key %q: %w", org, key.Provider, key.Name, err)
+		}
+		switch {
+		case others > 0 && takeOver == nil && key.InUse:
+			return fmt.Errorf("%w: runs use %q; name the key they use instead", ErrInUse, key.Name)
+		case others > 0 && takeOver == nil && presets == 1:
+			return fmt.Errorf("%w: 1 preset names %q; name the key it uses instead", ErrInUse, key.Name)
+		case others > 0 && takeOver == nil && presets > 1:
+			return fmt.Errorf("%w: %d presets name %q; name the key they use instead", ErrInUse, presets, key.Name)
+		case takeOver != nil && *takeOver == id:
+			return fmt.Errorf("%w: the key runs use instead can't be the key deleted", ErrInvalidKey)
+		case takeOver != nil:
+			next, err := s.get(ctx, org, *takeOver)
+			if err != nil {
+				return err
 			}
-			switch {
-			case others > 0 && takeOver == nil:
-				return fmt.Errorf("%w: runs use %q; name the key they use instead", ErrInUse, key.Name)
-			case takeOver != nil && *takeOver == id:
-				return fmt.Errorf("%w: the key runs use instead can't be the key deleted", ErrInvalidKey)
-			case takeOver != nil:
-				next, err := s.get(ctx, org, *takeOver)
-				if err != nil {
-					return err
-				}
-				if next.Provider != key.Provider {
-					return fmt.Errorf("%w: %q is a %s key, not a %s key", ErrInvalidKey, next.Name, next.Provider, key.Provider)
-				}
-				if err := tx.Exec(`DELETE FROM org_model_keys WHERE id = ?`, id).Error; err != nil {
-					return fmt.Errorf("delete organization %s's %s key %q: %w", org, key.Provider, key.Name, err)
-				}
+			if next.Provider != key.Provider {
+				return fmt.Errorf("%w: %q is a %s key, not a %s key", ErrInvalidKey, next.Name, next.Provider, key.Provider)
+			}
+			if err := tx.Exec(`UPDATE org_preset_keys SET key_id = ? WHERE key_id = ?`, next.ID, id).Error; err != nil {
+				return fmt.Errorf("move the presets naming organization %s's %s key %q to %q: %w", org, key.Provider, key.Name, next.Name, err)
+			}
+			if err := tx.Exec(`DELETE FROM org_model_keys WHERE id = ?`, id).Error; err != nil {
+				return fmt.Errorf("delete organization %s's %s key %q: %w", org, key.Provider, key.Name, err)
+			}
+			if key.InUse {
 				return use(tx, org, next)
 			}
+			return nil
 		}
 		if err := tx.Exec(`DELETE FROM org_model_keys WHERE id = ?`, id).Error; err != nil {
 			return fmt.Errorf("delete organization %s's %s key %q: %w", org, key.Provider, key.Name, err)
