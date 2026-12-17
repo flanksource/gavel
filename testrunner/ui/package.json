@@ -1,6 +1,6 @@
 {
   "name": "@flanksource/gavel",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "React hooks, adapters and types for consuming gavel's testrunner real-time test progress UI.",
   "license": "Apache-2.0",
   "repository": {
