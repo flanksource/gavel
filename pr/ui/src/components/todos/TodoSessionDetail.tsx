@@ -28,7 +28,7 @@ export function useTodoSessionDetail(dir: string, ref: string, active: boolean) 
  * provider reports one, in API mode (which has no transcript), and after.
  */
 export function captainSessionUrl(sessionId: string) {
-  return `/api/captain/sessions/${encodeURIComponent(sessionId)}`;
+  return `/api/v1/sessions/${encodeURIComponent(sessionId)}`;
 }
 
 /**

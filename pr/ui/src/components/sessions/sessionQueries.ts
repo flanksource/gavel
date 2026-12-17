@@ -21,7 +21,7 @@ export function useAgentSessions({ enabled }: { enabled: boolean }) {
     queryFn: async ({ signal }): Promise<SessionsSnapshot> => {
       let snapshotCursor: string | null = null;
       const body = await fetchJSON<unknown>({
-        url: '/api/sessions',
+        url: '/api/v1/sessions',
         signal,
         context: 'Load agent sessions',
         onResponse: response => { snapshotCursor = response.headers.get('X-Change-Cursor'); },
@@ -40,7 +40,7 @@ export function useAgentSessions({ enabled }: { enabled: boolean }) {
   }, [cursor, enabled, readCursor, resetAt, version]);
 
   useCacheChanges({
-    url: '/api/sessions/changes',
+    url: '/api/v1/sessions/changes',
     cursor: enabled ? cursor : null,
     createEventSource: openEventStream,
     onChange: change => {

@@ -40,22 +40,96 @@ function passed(check: Pick<StatusCheck, 'status' | 'conclusion'>) {
     && ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(check.conclusion.toUpperCase());
 }
 
-export function isPRGreen(pr: PRItem, detail: PRDetail | null) {
-  const info = detail?.pr;
-  if (!info || detail.error || detail.runsError || detail.runsLoading || detail.gavelLoading) return false;
-  if (info.mergeReadiness && info.mergeReadiness.state !== 'ready') return false;
-  if (info.mergeStateStatus && info.mergeStateStatus !== 'CLEAN') return false;
-  if (['CHANGES_REQUESTED', 'REVIEW_REQUIRED'].includes(info.reviewDecision || pr.reviewDecision || '')) return false;
+export interface CheckProgress {
+  total: number;
+  failed: string[];
+  waiting: string[];
+  // incomplete checks finished without passing or failing, e.g. cancelled.
+  incomplete: string[];
+}
 
-  const runs = Object.values(detail.runs ?? {});
-  if (runs.some(run => run.stale || !passed(run))) return false;
-  if (detail.gavelResults?.some(result => !result.outdated && (
-    result.error || result.exitCode || result.testsFailed || result.lintViolations || result.benchRegressions
-  ))) return false;
+function tally(checks: Pick<StatusCheck, 'name' | 'status' | 'conclusion'>[]): CheckProgress {
+  const progress: CheckProgress = { total: checks.length, failed: [], waiting: [], incomplete: [] };
+  for (const check of checks) {
+    if (passed(check)) continue;
+    if (check.status.toUpperCase() !== 'COMPLETED') progress.waiting.push(check.name);
+    else if (isWorkflowFailure(check.conclusion)) progress.failed.push(check.name);
+    else progress.incomplete.push(`${check.name} (${(check.conclusion || 'no result').toLowerCase().replaceAll('_', ' ')})`);
+  }
+  return progress;
+}
 
-  const checks = info.statusCheckRollup;
-  if (checks?.length) return checks.every(passed);
+// checkProgress covers every check on the PR head, including the external ones
+// (review bots, scanners) that have no workflow run. Workflow jobs stand in
+// until the PR reports its checks.
+export function checkProgress(detail: PRDetail | null): CheckProgress {
+  const checks = detail?.pr?.statusCheckRollup;
+  if (checks?.length) return tally(checks);
+  const runs = Object.values(detail?.runs ?? {}).filter(run => !run.stale);
+  return tally(runs.flatMap(run => run.jobs?.length ? run.jobs : [run]));
+}
+
+export interface MergeBlocker {
+  label: string;
+  details?: string;
+}
+
+function checkBlocker({ failed, waiting, incomplete }: CheckProgress): MergeBlocker | undefined {
+  const describe = (names: string[], one: string, many: string): MergeBlocker =>
+    ({ label: names.length === 1 ? one : many, details: names.join('\n') });
+  if (failed.length) return describe(failed, `${failed[0]} failed`, `${failed.length} checks failed`);
+  if (waiting.length) return describe(waiting, `Waiting on ${waiting[0]}`, `Waiting on ${waiting.length} checks`);
+  if (incomplete.length) return describe(incomplete, `${incomplete[0]} didn't pass`, `${incomplete.length} checks didn't pass`);
+}
+
+// summaryBlocker judges a PR whose detail lists no checks by its list entry.
+function summaryBlocker(pr: PRItem, detail: PRDetail): MergeBlocker | undefined {
   const summary = pr.checkStatus;
-  if (summary) return summary.passed > 0 && !summary.failed && !summary.pending && !summary.running;
-  return runs.length > 0 || info.mergeReadiness?.state === 'ready';
+  const count = (n: number) => `${n} check${n === 1 ? '' : 's'}`;
+  if (summary?.failed) return { label: `${count(summary.failed)} failed` };
+  const waiting = summary ? summary.running + summary.pending : 0;
+  if (waiting) return { label: `Waiting on ${count(waiting)}` };
+  const reported = summary ? summary.passed > 0
+    : Object.keys(detail.runs ?? {}).length > 0 || detail.pr?.mergeReadiness?.state === 'ready';
+  return reported ? undefined : { label: 'No checks reported' };
+}
+
+const mergeStateLabels: Record<string, string> = {
+  BEHIND: 'Branch is behind its base',
+  BLOCKED: 'Blocked by branch protection',
+  UNKNOWN: 'GitHub is still checking mergeability',
+};
+
+function requirementBlocker(pr: PRItem, info: PRInfo): MergeBlocker | undefined {
+  const review = info.reviewDecision || pr.reviewDecision;
+  if (review === 'CHANGES_REQUESTED') return { label: 'Changes requested' };
+  if (review === 'REVIEW_REQUIRED') return { label: 'Review required' };
+  const readiness = info.mergeReadiness;
+  if (readiness && readiness.state !== 'ready') {
+    return { label: readiness.reasons?.[0] ?? `Merge is ${readiness.state}`, details: readiness.reasons?.join('\n') };
+  }
+  const state = info.mergeStateStatus;
+  if (state && state !== 'CLEAN') return { label: mergeStateLabels[state] ?? `GitHub reports ${state.toLowerCase().replaceAll('_', ' ')}` };
+}
+
+// mergeBlocker is why a PR is not ready to merge, most actionable reason first;
+// undefined means every check, review and merge requirement is satisfied.
+export function mergeBlocker(pr: PRItem, detail: PRDetail | null): MergeBlocker | undefined {
+  if (detail?.error) return { label: "Couldn't load PR details", details: detail.error };
+  const info = detail?.pr;
+  if (!info) return { label: 'Loading PR details' };
+  if (detail.runsError) return { label: "Couldn't load checks", details: detail.runsError };
+
+  const checks = info.statusCheckRollup ?? [];
+  const runs = Object.values(detail.runs ?? {});
+  const gavelFailed = detail.gavelResults?.some(result => !result.outdated && (
+    result.error || result.exitCode || result.testsFailed || result.lintViolations || result.benchRegressions
+  ));
+  return checkBlocker(tally(checks))
+    ?? (detail.runsLoading || detail.gavelLoading ? { label: 'Loading checks' } : undefined)
+    ?? (runs.some(run => run.stale) ? { label: 'Workflow results are out of date' } : undefined)
+    ?? checkBlocker(tally(runs))
+    ?? (gavelFailed ? { label: 'Gavel results have failures' } : undefined)
+    ?? requirementBlocker(pr, info)
+    ?? (checks.length ? undefined : summaryBlocker(pr, detail));
 }

@@ -329,8 +329,8 @@ describe('TodoSession', () => {
 
     const inspector = await screen.findByTestId('session-inspector');
     await waitFor(() => expect(items(inspector)).toEqual([
-      { id: 'run-2', label: 'Attempt #2', status: 'running', src: '/api/captain/sessions/admission-2' },
-      { id: 'run-1', label: 'Attempt #1', status: 'completed', src: '/api/captain/sessions/admission-1' },
+      { id: 'run-2', label: 'Attempt #2', status: 'running', src: '/api/v1/sessions/admission-2' },
+      { id: 'run-1', label: 'Attempt #1', status: 'completed', src: '/api/v1/sessions/admission-1' },
     ]));
     expect(inspector.getAttribute('data-current')).toBe('run-2');
   });
@@ -366,7 +366,7 @@ describe('TodoSession', () => {
     const question = { questions: [{ id: 'q1', question: 'Which location?', options: [{ label: 'Inline' }] }] };
     const fetchMock = stubServer(url => {
       if (url.includes('/session/stats')) return Response.json(sessionStats);
-      if (url === '/api/captain/sessions/admission-2') return Response.json({
+      if (url === '/api/v1/sessions/admission-2') return Response.json({
         id: 'admission-2',
         messages: [{ id: 'm1', role: 'assistant', parts: [{ type: 'tool', toolName: 'AskUserQuestion', toolCallId: 'call-7', input: question }] }],
       });
@@ -378,7 +378,7 @@ describe('TodoSession', () => {
     await waitFor(() => expect(JSON.parse(inspector.getAttribute('data-pending') ?? '[]')).toEqual([
       { tool: 'AskUserQuestion', input: question, toolCallId: 'call-7', sessionId: 'session-1' },
     ]));
-    expect(fetchMock.mock.calls.map(call => String(call[0]))).toContain('/api/captain/sessions/admission-2');
+    expect(fetchMock.mock.calls.map(call => String(call[0]))).toContain('/api/v1/sessions/admission-2');
   });
 
   it('offers no answer to a question already answered from Captain and says where the turn continues', async () => {
@@ -389,7 +389,7 @@ describe('TodoSession', () => {
     await waitFor(() => expect(fetchMock.mock.calls.map(call => String(call[0]))).toContainEqual(expect.stringContaining('/session/stats')));
     expect(JSON.parse(inspector.getAttribute('data-pending') ?? '[]')).toEqual([]);
     expect(screen.getByRole('status').textContent).toContain('Answered from Captain');
-    expect(fetchMock.mock.calls.map(call => String(call[0]))).not.toContain('/api/captain/sessions/admission-2');
+    expect(fetchMock.mock.calls.map(call => String(call[0]))).not.toContain('/api/v1/sessions/admission-2');
   });
 
   it('surfaces a failed launch error in the session error details', async () => {
@@ -437,7 +437,7 @@ describe('TodoSession', () => {
 
     const inspector = await screen.findByTestId('session-inspector');
     await waitFor(() => expect(items(inspector)).toEqual([
-      { id: 'run-1', label: 'Attempt #1', status: 'failed', src: '/api/captain/sessions/admission-1' },
+      { id: 'run-1', label: 'Attempt #1', status: 'failed', src: '/api/v1/sessions/admission-1' },
     ]));
   });
 
@@ -446,7 +446,7 @@ describe('TodoSession', () => {
     renderSession();
 
     const inspector = await screen.findByTestId('session-inspector');
-    expect(inspector.getAttribute('data-src')).toBe('/api/captain/sessions/session-1');
+    expect(inspector.getAttribute('data-src')).toBe('/api/v1/sessions/session-1');
   });
 
   it('answers the followed session, projects the answered todo into caches and invalidates its session reads', async () => {

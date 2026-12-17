@@ -6,13 +6,14 @@ import { commentAgentAssignmentItems, commentCaptureOf, projectNative, type Inbo
 import { DropdownMenu } from '@flanksource/clicky-ui/components';
 import { ActionError } from '@flanksource/clicky-ui/data';
 import { buildRoute, emptyRouteState } from '../../routes';
-import { capabilitiesQuery, commentClient, commentSessionsQuery } from './queries';
+import { deliveryStatus } from './deliveryStatus';
+import { capabilitiesQuery,commentClient, commentSessionsQuery } from './queries';
 import { SendCommentDialog, type SendCommentChoice } from './SendCommentDialog';
 import { CommentSession } from './CommentSession';
 
 const config: CommentConfig = { statuses: DEFAULT_COMMENT_STATUSES };
 
-export function CommentDetails({ item, local, refresh }: { item: InboxItem; local: boolean; refresh: () => Promise<unknown> }) {
+export function CommentDetails({ item, local, tab, refresh }: { item: InboxItem; local: boolean; tab: string; refresh: () => Promise<unknown> }) {
   const [sending, setSending] = useState<SendCommentChoice>();
   const [maximized, setMaximized] = useState(false);
   const { id, version, phase, content, messages } = item.thread;
@@ -26,6 +27,7 @@ export function CommentDetails({ item, local, refresh }: { item: InboxItem; loca
   };
   const transition = phase === 'active' ? 'resolve' : 'reopen';
   const run = content?.agentRun;
+  const delivery = deliveryStatus(item.thread);
   // A delivered thread, queued or sent, can be redelivered to another session
   // or a new agent; the new delivery replaces its agentRun.
   const canSend = local && phase === 'active';
@@ -50,10 +52,16 @@ export function CommentDetails({ item, local, refresh }: { item: InboxItem; loca
     ? <DropdownMenu size="sm" variant="outline" label={sendLabel} items={deliveryItems} />
     : undefined;
 
+  const detailTabs = [
+    { id: 'capture', label: 'Capture', render: () => <CommentCapture capture={capture} expanded /> },
+    { id: 'session', label: 'Session', render: () => <CommentSession run={run} session={sessions.data?.find(entry => entry.id === run?.sessionId)} local={local} /> },
+  ];
   return <div className="space-y-2">
     {capabilities.isPending && <p role="status" className="text-sm text-muted-foreground">Loading comment actions…</p>}
     {capabilities.error && <ActionError error={capabilities.error} />}
     <AgentIdentityProvider identities={identities}>
+    {detailTabs.find(detail => detail.id === tab)?.render()}
+    <div hidden={tab !== 'thread'}>
     <CommentThread
       comments={projectNative(item.thread)}
       config={config}
@@ -62,12 +70,10 @@ export function CommentDetails({ item, local, refresh }: { item: InboxItem; loca
       hideComposer
       onMaximizedChange={setMaximized}
       renderMaximizedActions={() => sendToAgent}
-      detailTabs={[
-        { id: 'capture', label: 'Capture', render: () => <CommentCapture capture={capture} expanded /> },
-        { id: 'session', label: 'Session', render: () => <CommentSession run={run} session={sessions.data?.find(entry => entry.id === run?.sessionId)} local={local} /> },
-      ]}
+      detailTabs={detailTabs}
       renderRootDetails={() => <div className="space-y-2">
-        {run && <p className="text-sm text-muted-foreground" role="status">Agent delivery {run.state}{run.target?.label ? ` · ${run.target.label}` : ''}</p>}
+        {run && <p className="text-sm text-muted-foreground" role="status">Agent delivery {run.state}{run.target?.label ? ` · ${run.target.label}` : ''}{delivery && run.state !== 'error' ? ` · ${delivery.label}` : ''}</p>}
+        {delivery && run?.state === 'error' && delivery.tone === 'warning' && <p className="text-sm text-muted-foreground">{delivery.title}</p>}
         {run?.error && <ActionError error={run.error} />}
         {!maximized && sendToAgent}
         {canSend && sessions.error && <ActionError error={sessions.error} title="Could not load agent sessions" />}
@@ -83,6 +89,7 @@ export function CommentDetails({ item, local, refresh }: { item: InboxItem; loca
       {...(local && has('reject-proposal') ? { onRejectProposal: (messageId, reason) => settled(client.rejectProposal({ ...thread, messageId, ...(reason ? { reason } : {}) })) } : {})}
       {...(local && has('request-revision') ? { onRequestRevision: (messageId, feedback) => settled(client.requestRevision({ ...thread, messageId, feedback })) } : {})}
     />
+    </div>
     </AgentIdentityProvider>
     {sending && <SendCommentDialog item={item} choice={sending} onClose={() => setSending(undefined)} refresh={refresh} />}
   </div>;

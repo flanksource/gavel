@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,7 +32,12 @@ export default defineConfig(({ command }) => {
   const clicky = localClicky(resolve(here, '../..'), 'pr/ui');
 
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), {
+      name: 'gavel-website-comments',
+      buildStart() {
+        execFileSync('pnpm', ['--dir', resolve(here, '../../extension'), 'exec', 'tsx', 'scripts/build.ts', '--dashboard'], { stdio: 'inherit' });
+      },
+    }],
     resolve: {
       dedupe: ['react', 'react-dom', '@tanstack/react-query', '@flanksource/clicky-ui'],
       alias: [

@@ -13,6 +13,7 @@ import { cn } from '@flanksource/clicky-ui/utils';
 import type { Project } from '../../types';
 import { useCopyFeedback } from '../../useCopyFeedback';
 import { ageShort } from '../../utils';
+import { deliveryStatus } from './deliveryStatus';
 import { commentClient, invalidateCommentListings, type CommentListings } from './queries';
 
 const targetIcons = { file: UiFile, page: UiGlobe, image: UiImage } as const;
@@ -27,11 +28,13 @@ function CommentRow({ item, selected, onSelect }: { item: InboxItem; selected: b
   const phase = phaseLabels.get(thread.phase) ?? thread.phase;
   const replies = thread.messages?.length ?? 0;
   const meta = [thread.author.label ?? thread.author.id, line && `Line ${line}`, phase, replies > 0 && `${replies} ${replies === 1 ? 'reply' : 'replies'}`].filter(Boolean).join(' · ');
-  const statusBadge = <Badge tone={status?.tone === 'default' ? undefined : status?.tone} variant="soft" size="xs" clickToCopy={false} className="whitespace-nowrap">{status?.label ?? thread.status}</Badge>;
+  const delivery = deliveryStatus(thread);
+  const statusLabel = delivery?.label ?? status?.label ?? thread.status;
+  const statusBadge = <span title={delivery?.title}><Badge tone={delivery?.tone ?? (status?.tone === 'default' ? undefined : status?.tone)} variant="soft" size="xs" clickToCopy={false} className="whitespace-nowrap">{statusLabel}</Badge></span>;
   return (
     <li>
       <Button type="button" variant="ghost" aria-current={selected || undefined} aria-label={`View ${title}`}
-        aria-description={[thread.unread && 'Unread', status?.label ?? thread.status, meta].filter(Boolean).join(' · ')} onClick={onSelect}
+        aria-description={[thread.unread && 'Unread', statusLabel, meta].filter(Boolean).join(' · ')} onClick={onSelect}
         className={cn('grid h-auto min-h-12 w-full min-w-0 items-center gap-2 rounded-none border-b border-border/50 px-3 py-2 text-left hover:bg-muted/50 focus-visible:ring-inset @max-[560px]:grid-cols-[minmax(0,1fr)_auto] @min-[560px]:grid-cols-[minmax(0,1fr)_6rem_3rem]', selected && 'bg-accent')}>
         <span className="flex min-w-0 items-start gap-2">
           <span className={cn('mt-1.5 size-2 shrink-0 rounded-full', thread.unread && 'bg-primary')} title={thread.unread ? 'Unread' : undefined} />
@@ -121,6 +124,7 @@ export function CommentsSidebar({ query, projects, projectsLoaded, projectError,
         <h1 className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm font-semibold">
           Comments <span className="text-xs font-normal text-muted-foreground">{listings.length > 0 && `${unresolved} unresolved`}</span>
         </h1>
+        <a href="/comments/setup" className="flex items-center gap-1 text-xs font-medium hover:underline"><UiGlobe className="size-4" />Comment on a website</a>
         <CopyComments items={groups.flatMap(group => group.items)} listings={listings} filters={filters} />
       </header>
       <FilterBar className="shrink-0 border-b border-border px-3"
@@ -159,6 +163,7 @@ export function CommentsSidebar({ query, projects, projectsLoaded, projectError,
           <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
             <UiChatDots className="size-6 text-muted-foreground" />
             <p className="text-sm font-medium">{items.length ? 'No threads match these filters' : 'No comment threads yet'}</p>
+            {!items.length && <a href="/comments/setup" className="text-sm underline">Set up website comments</a>}
             {items.length > 0 && <Button size="sm" variant="outline" onClick={() => onFiltersChange(EMPTY_INBOX_FILTERS)}>Clear filters</Button>}
           </div>
         ))}

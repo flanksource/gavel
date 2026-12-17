@@ -96,6 +96,8 @@ interface Props {
   worktree?: string;
   onDiffPathChange?: (path: string) => void;
   onChanged?: () => void;
+  // In the switch dialog only tracked changes block the checkout.
+  onCheckoutChange?: () => void;
 }
 
 const ignoreDiffPathChange = () => {};
@@ -107,11 +109,11 @@ const noEditors: ProjectEditor[] = [];
 const RUNNER_MAIN_CHECKOUT_ONLY = 'Lint and test run in the main checkout only';
 
 export function ProjectStatusView(props: Props) {
-  const stageKey = 'gavel.project-stage.v1.' + JSON.stringify([props.project.name, props.worktree || props.project.dir]);
+  const stageKey = 'gavel.project-stage.v1.' + JSON.stringify([props.project.name, props.worktree || props.project.dir]) + (props.onCheckoutChange ? '.switch' : '');
   return <CheckoutStatus key={stageKey} {...props} stageKey={stageKey} />;
 }
 
-function CheckoutStatus({ project, diffPath = '', showResults = false, worktree, onDiffPathChange = ignoreDiffPathChange, onChanged = ignoreChanged, stageKey }: Props & { stageKey: string }) {
+function CheckoutStatus({ project, diffPath = '', showResults = false, worktree, onDiffPathChange = ignoreDiffPathChange, onChanged = ignoreChanged, onCheckoutChange, stageKey }: Props & { stageKey: string }) {
   const queryClient = useQueryClient();
   const gitLock = useProjectGitLockRequest();
   const rebaseAction = useRebaseAction();
@@ -131,7 +133,12 @@ function CheckoutStatus({ project, diffPath = '', showResults = false, worktree,
     refetchInterval: query => visible && query.state.data?.action.running ? STATUS_POLL_INTERVAL_MS : false,
     refetchIntervalInBackground: false,
   });
-  const status = statusQuery.data ?? null;
+  const switching = !!onCheckoutChange;
+  const status = useMemo(() => {
+    const data = statusQuery.data;
+    if (!data || !switching) return data ?? null;
+    return { ...data, files: data.files.filter(file => file.state !== 'untracked' && file.workKind !== '?') };
+  }, [statusQuery.data, switching]);
   const [filters, setFilters] = useState<ProjectFileFilters>(emptyProjectFileFilters);
   const [error, setError] = useState('');
   const [advancedAction, setAdvancedAction] = useState<ProjectAction | null>(null);
@@ -156,8 +163,11 @@ function CheckoutStatus({ project, diffPath = '', showResults = false, worktree,
   const editors = editorsQuery.data ?? noEditors;
 
   const refreshProjectData = useCallback(
-    () => invalidateProjectData(queryClient, project.name),
-    [project.name, queryClient],
+    async () => {
+      await invalidateProjectData(queryClient, project.name);
+      onCheckoutChange?.();
+    },
+    [project.name, queryClient, onCheckoutChange],
   );
 
   useEffect(() => {
@@ -359,9 +369,9 @@ function CheckoutStatus({ project, diffPath = '', showResults = false, worktree,
 
   const discard = useCallback((path: string) => attempt(() => indexMutation.mutateAsync({
     resource: 'discard',
-    body: { paths: [path] },
+    body: { paths: switching ? files.filter(file => file.path === path || file.path.startsWith(`${path}/`)).map(file => file.path) : [path] },
     context: `Failed to discard ${path} in ${project.name}`,
-  })), [attempt, indexMutation.mutateAsync, project.name]);
+  })), [attempt, indexMutation.mutateAsync, project.name, switching, files]);
 
   const ignore = useCallback((request: IgnoreRequest) => attempt(() => indexMutation.mutateAsync({
     resource: 'ignore',
@@ -415,7 +425,15 @@ function CheckoutStatus({ project, diffPath = '', showResults = false, worktree,
   />;
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
-      {!reviewing && (!mobile || error || statusError || editorsError || focus.error || (showResults && status.resultsStale)) && <div className="shrink-0 border-b border-border px-3 py-2 md:px-4 md:py-3">
+      {switching ? <div className="shrink-0 border-b border-border p-2">
+        <div className="flex items-center justify-end gap-2">
+          <Button variant="ghost" size="sm" onClick={refreshAfterCommit} aria-label="Refresh project status"><UiRefresh /></Button>
+          <Button size="sm" disabled={treeDisabled || queueCommitMutation.isPending || stagedFiles.length === 0} onClick={() => void run('commit')}>
+            <UiGitCommit />Commit staged ({stagedFiles.length})
+          </Button>
+        </div>
+        {notices}
+      </div> : !reviewing && (!mobile || error || statusError || editorsError || focus.error || (showResults && status.resultsStale)) && <div className="shrink-0 border-b border-border px-3 py-2 md:px-4 md:py-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           {!mobile && <div className="min-w-0">
             <h2 className="truncate text-base font-semibold text-foreground">{project.name}</h2>
@@ -473,7 +491,7 @@ function CheckoutStatus({ project, diffPath = '', showResults = false, worktree,
         </div>
         {notices}
       </div>}
-      {reviewing && <div className="shrink-0 px-3">{notices}{commitTaskError && <div role="alert" className="text-xs text-destructive">{commitTaskError}</div>}</div>}
+      {reviewing && <div className="shrink-0 px-3">{!switching && notices}{commitTaskError && <div role="alert" className="text-xs text-destructive">{commitTaskError}</div>}</div>}
 
       <div hidden={reviewing} className={reviewing ? 'hidden' : 'contents'}>
       <ProjectCommitTasks
@@ -539,7 +557,7 @@ function CheckoutStatus({ project, diffPath = '', showResults = false, worktree,
           onRunPrompt={setPrompting}
         />} />}
       />
-      {mobile && !recovery && <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-background px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+      {mobile && !switching && !recovery && <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-background px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         <Button type="button" variant="ghost" size="icon" disabled={busy} onClick={refreshAfterCommit} aria-label="Refresh project status" className="min-h-11 min-w-11"><UiRefresh /></Button>
         {commitButton}
       </div>}

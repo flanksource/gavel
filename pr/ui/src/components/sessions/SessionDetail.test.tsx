@@ -201,7 +201,7 @@ describe('SessionDetail', () => {
     fireEvent.change(input, { target: { value: 'run the tests' } });
     fireEvent.submit(screen.getByRole('form', { name: 'Message bar' }));
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/captain/sessions/session-1/message', expect.anything()));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/sessions/session-1/message', expect.anything()));
     const [, init] = fetchMock.mock.calls.find(([url]) => url.endsWith('/message')) as unknown as [string, RequestInit];
     expect(JSON.parse(init.body as string)).toMatchObject({ text: 'run the tests' });
   });

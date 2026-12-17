@@ -260,6 +260,28 @@ describe('PRActions', () => {
     },
   );
 
+  it('says what Merge is waiting on beside the button, and stops once it is promoted', () => {
+    const blocked = { pr: {
+      ...detail.pr!, mergeStateStatus: 'UNSTABLE',
+      statusCheckRollup: [{ name: 'Reviewer', status: 'IN_PROGRESS', conclusion: '' }],
+    } };
+    const view = renderActions({ detail: blocked });
+    expect(screen.getByRole('button', { name: 'New todo' })).toBeTruthy();
+    expect(screen.getByText('Waiting on Reviewer')).toBeTruthy();
+    view.rerender(view.tree(<PRActions pr={makePR()} detail={detail} />));
+    expect(screen.getByRole('button', { name: 'Merge' })).toBeTruthy();
+    expect(screen.queryByText(/Waiting on/)).toBeNull();
+  });
+
+  it.each([{ isDraft: true }, { state: 'MERGED' }, { mergeable: 'CONFLICTING' }])(
+    'leaves the merge reason out when %o already explains the action', override => {
+      renderActions({ detail: { pr: {
+        ...detail.pr!, ...override, statusCheckRollup: [{ name: 'Reviewer', status: 'IN_PROGRESS', conclusion: '' }],
+      } } });
+      expect(screen.queryByText(/Waiting on/)).toBeNull();
+    },
+  );
+
   it('updates the primary action as detailed checks and workflows arrive', () => {
     const pr = makePR({ checkStatus: undefined });
     const passing = { pr: { ...detail.pr!, statusCheckRollup: [{ name: 'CI', status: 'COMPLETED', conclusion: 'SUCCESS' }] } };
@@ -385,7 +407,7 @@ describe('PRActions update branch', () => {
     await waitFor(() => expect(streams.at(-1)?.url).toBe('/api/captain/prompt/runs/run-1/stream'));
 
     act(() => streams.at(-1)!.listeners.get('run')?.(new MessageEvent('run', { data: JSON.stringify({ sessionId: 's-1' }) })));
-    expect(screen.getByTestId('session-tail').textContent).toBe('/api/captain/sessions/s-1');
+    expect(screen.getByTestId('session-tail').textContent).toBe('/api/v1/sessions/s-1');
 
     act(() => streams.at(-1)!.listeners.get('done')?.(new MessageEvent('done', { data: JSON.stringify({ success: true }) })));
     expect(onChanged).toHaveBeenCalledTimes(1);

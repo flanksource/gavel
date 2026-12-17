@@ -88,7 +88,7 @@ describe('AuthGate', () => {
       const factory = useEventSourceFactory();
       clients.push(client);
       useEffect(() => {
-        const stream = factory('/api/sessions/changes');
+        const stream = factory('/api/v1/sessions/changes');
         return () => stream.close();
       }, [factory]);
       return null;

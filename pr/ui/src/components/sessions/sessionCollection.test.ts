@@ -23,9 +23,9 @@ describe('sessionCollection', () => {
 
     expect(collection.currentSessionId).toBe('root');
     expect(collection.sessions.map(({ id, parentId, src, label }) => ({ id, parentId, src, label }))).toEqual([
-      { id: 'root', parentId: undefined, src: '/api/captain/sessions/root', label: 'Session root' },
-      { id: 'child', parentId: 'root', src: '/api/captain/sessions/child', label: 'Session child' },
-      { id: 'grandchild', parentId: 'child', src: '/api/captain/sessions/grandchild', label: 'Session grandchild' },
+      { id: 'root', parentId: undefined, src: '/api/v1/sessions/root', label: 'Session root' },
+      { id: 'child', parentId: 'root', src: '/api/v1/sessions/child', label: 'Session child' },
+      { id: 'grandchild', parentId: 'child', src: '/api/v1/sessions/grandchild', label: 'Session grandchild' },
     ]);
   });
 

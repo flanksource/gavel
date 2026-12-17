@@ -111,8 +111,6 @@ type sessionRun struct {
 	Worktree *api.WorktreeState
 }
 
-const untitledSession = "Untitled session"
-
 // isTopLevelAgentSession keeps the sessions a person drives or a gavel run
 // executes: Claude/Codex roots, and transcript children (the agent session a
 // gavel or chat run binds under its own admission row). Subagents ("agent"
@@ -209,7 +207,7 @@ func sessionRowFromOverview(o captaindb.SessionListSummary) sessionRow {
 	row := sessionRow{
 		ID:              o.ParentRelation.CanonicalSessionID(o.ID, o.ParentSessionID).String(),
 		executionID:     o.ID.String(),
-		Title:           sessionTitle(o),
+		Title:           deref(o.Title),
 		Source:          o.Source,
 		Provider:        o.Provider,
 		Model:           deref(o.Model),
@@ -248,27 +246,6 @@ func sessionRowFromOverview(o captaindb.SessionListSummary) sessionRow {
 		}
 	}
 	return row
-}
-
-func sessionTitle(o captaindb.SessionListSummary) string {
-	for _, candidate := range []*string{o.Title, o.Slug, o.InitialPrompt} {
-		if text := firstLine(deref(candidate)); text != "" {
-			return text
-		}
-	}
-	return untitledSession
-}
-
-func firstLine(text string) string {
-	text = strings.TrimSpace(text)
-	if index := strings.IndexByte(text, '\n'); index >= 0 {
-		text = strings.TrimSpace(text[:index])
-	}
-	const maxTitle = 160
-	if len(text) > maxTitle {
-		text = text[:maxTitle] + "…"
-	}
-	return text
 }
 
 // sessionCWD prefers the directory the session recorded; a live process's

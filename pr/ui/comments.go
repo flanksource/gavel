@@ -61,11 +61,11 @@ func OpenComments(ctx context.Context) (*comments.Service, error) {
 	options := comments.Options{Store: store, Access: access, Targets: access, Workflows: []comments.Workflow{comments.HumanReview(), comments.NativePR()}, Blobs: blobs, AttachmentLimit: 10 << 20, Providers: []comments.Provider{providers.GitHub{Resolve: commentGitHub}, providers.Azure{Resolve: commentAzure}}}
 	// Agent delivery reaches this machine's Captain sessions, so only the local tenant gets it.
 	if tenant.FromContext(ctx).IsLocal() {
-		if options.Delivery, err = agents.Delivery(agents.Options{Bridge: agents.Captain{}, Groups: store, Workdir: CommentWorkdir}); err != nil {
-			return nil, err
-		}
 		catalog, err := projects.Shared(ctx)
 		if err != nil {
+			return nil, err
+		}
+		if options.Delivery, err = agents.Delivery(agents.Options{Bridge: agents.Captain{}, Groups: store, Workdir: CommentWorkdir, ProjectForDir: commentSessionProject}); err != nil {
 			return nil, err
 		}
 		configured, err := settings.Open(ctx, catalog)
@@ -79,6 +79,23 @@ func OpenComments(ctx context.Context) (*comments.Service, error) {
 		options.Proposals = CommentProposals{}
 	}
 	return comments.New(options)
+}
+
+// The dashboard collapses aliases sharing a checkout into one workspace.
+func commentSessionProject(ctx context.Context, dir string) (projects.Project, error) {
+	project, err := projectForDir(ctx, dir)
+	if err != nil {
+		return projects.Project{}, err
+	}
+	if s := entityServer(ctx); s != nil && s.workspaceData != nil {
+		data := s.workspaceData
+		data.mu.RLock()
+		defer data.mu.RUnlock()
+		if entry, ok := data.entries[project.ResolvedDir()]; ok {
+			project.Name = entry.Project.Name
+		}
+	}
+	return project, nil
 }
 
 // LocateCommentPath lists a file's threads exactly, a directory's by prefix and

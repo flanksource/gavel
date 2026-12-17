@@ -9,6 +9,7 @@ import type {
   CheckoutSwitchCommit, CheckoutSwitchConflict, CheckoutSwitchPlan, CheckoutSwitchRequest, CheckoutSwitchResolveRequest, CheckoutSwitchResolveRun, CheckoutSwitchResult, CheckoutSync,
 } from '../types/checkoutSwitch';
 import { invalidateProjectData } from './projectMutations';
+import { ProjectStatusView } from './ProjectStatusView';
 import { usePromptRun, type PromptRunState } from './promptRun';
 
 export interface CheckoutSyncChoice {
@@ -99,6 +100,7 @@ export function CheckoutSwitch({ projectName, git, items = [], branch: selected 
 }) {
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [diffPath, setDiffPath] = useState('');
   const [picked, setPicked] = useState<CheckoutSync | null>(null);
   const [notice, setNotice] = useState('');
   const branch = git.base;
@@ -123,7 +125,10 @@ export function CheckoutSwitch({ projectName, git, items = [], branch: selected 
       setOpen(false);
     },
     onError: error => setConflict(switchConflict(error)),
-    onSettled: refresh,
+    onSettled: async (_result, error) => {
+      await refresh();
+      if (error && !switchConflict(error)) await plan.refetch();
+    },
   });
   // The resolve POST only launches the run (its 202 has no session yet); the run's own stream names the session.
   const run = usePromptRun({
@@ -154,10 +159,12 @@ export function CheckoutSwitch({ projectName, git, items = [], branch: selected 
   const label = git.baseCheckedOut ? `Sync ${branch}…` : `Switch to ${branch}…`;
   const options: SegmentedOption<CheckoutSync>[] = choices.map(({ id, label: text, reason }) => ({ id, label: text, title: reason || undefined }));
   const openSwitch = () => {
+    setDiffPath('');
     if (!run.active) { mutation.reset(); resolve.reset(); setConflict(null); setPicked(null); }
     setOpen(true);
   };
   const busy = mutation.isPending || resolve.isPending;
+  const dirty = plan.data && plan.data.dirtyCount > 0 && !conflict;
   const close = () => setOpen(false);
   const confirm = () => {
     if (!plan.data || !choice || choice.reason) return;
@@ -181,17 +188,25 @@ export function CheckoutSwitch({ projectName, git, items = [], branch: selected 
         </Button>
       )}
       {open && (
-        <Modal open onClose={() => { if (!busy) close(); }} title={git.baseCheckedOut ? `Sync ${branch}` : `Switch the main checkout to ${branch}`} size="md" footer={
+        <Modal open onClose={() => { if (!busy) close(); }} title={git.baseCheckedOut ? `Sync ${branch}` : `Switch the main checkout to ${branch}`} size={dirty ? 'full' : 'md'} footer={
           <div className="flex justify-end gap-2">
             <Button variant="outline" disabled={busy} onClick={close}>{conflict ? 'Close' : 'Cancel'}</Button>
-            {!conflict && <Button disabled={!choice || !!choice.reason || plan.isFetching} loading={mutation.isPending} onClick={confirm}>{choice?.label ?? 'Switch'}</Button>}
+            {!conflict && !dirty && <Button disabled={!choice || !!choice.reason || plan.isFetching || plan.isError} loading={mutation.isPending} onClick={confirm}>{choice?.label ?? 'Switch'}</Button>}
           </div>
         }>
           <div className="flex flex-col gap-3 text-sm">
             {plan.isPending && <p className="text-muted-foreground">Reading {branch}…</p>}
             {plan.error && <p role="alert" className="text-destructive">{plan.error.message}</p>}
             {plan.data && <CheckoutSwitchSummary plan={plan.data} />}
-            {plan.data && conflict ? (
+            {dirty && plan.data ? (
+              <>
+                <p>Review {plural(plan.data.dirtyCount, 'tracked file')} before switching. Stage files to commit, or choose <strong>Discard changes</strong> from a file’s menu.</p>
+                <div className="h-[55dvh] min-w-0 overflow-hidden rounded border border-border">
+                  <ProjectStatusView project={{ name: projectName, dir: plan.data.repo, repos: [] }}
+                    diffPath={diffPath} onDiffPathChange={setDiffPath} onCheckoutChange={plan.refetch} />
+                </div>
+              </>
+            ) : plan.data && conflict ? (
               <CheckoutSwitchConflictPanel
                 conflict={conflict} plan={plan.data} merging={mutation.isPending} run={run.state} resolving={resolve.isPending}
                 error={run.state.status === 'failed' ? run.state.error : resolve.error?.message}
@@ -256,7 +271,7 @@ function CheckoutSwitchConflictPanel({ conflict, plan, merging, run, resolving, 
           <p className="text-muted-foreground">An agent is resolving the conflict. Gavel makes {plan.current} the new {plan.branch} when the run succeeds.</p>
           <div className="flex items-center gap-2 text-xs">
             {run.sessionId
-              ? <SessionTail src={`/api/captain/sessions/${encodeURIComponent(run.sessionId)}`} className="min-w-0 flex-1" />
+              ? <SessionTail src={`/api/v1/sessions/${encodeURIComponent(run.sessionId)}`} className="min-w-0 flex-1" />
               : <span className="min-w-0 flex-1 text-muted-foreground">Starting agent…</span>}
             <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={onStop}>Stop</Button>
           </div>

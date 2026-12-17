@@ -90,6 +90,18 @@ describe('Narrow PR detail', () => {
     expect(screen.getByText('2 of 3 checks failing')).toBeTruthy();
   });
 
+  it.each([
+    ['pending', { status: 'IN_PROGRESS', conclusion: '' }, '1 of 2 checks pending'],
+    ['failing', { status: 'COMPLETED', conclusion: 'FAILURE' }, '1 of 2 checks failing'],
+  ])('shows a %s check that is not a GitHub Actions workflow and names it', (_, state, chip) => {
+    vi.spyOn(sizing, 'useContainerWidth').mockReturnValue([{ current: null }, 650]);
+    const statusCheckRollup = [{ name: 'CI', status: 'COMPLETED', conclusion: 'SUCCESS' }, { name: 'Reviewer', ...state }];
+    const runs = { ci: { databaseId: 1, name: 'CI', status: 'completed', conclusion: 'success' } };
+    renderPRDetail(<PRDetailPanel pr={pr} detail={{ pr: { ...info, statusCheckRollup }, runs }} loading={false} />);
+
+    expect(screen.getByText(chip).getAttribute('title')).toBe('Reviewer');
+  });
+
   it('lists each failed job with its failing step under Needs attention', () => {
     vi.spyOn(sizing, 'useContainerWidth').mockReturnValue([{ current: null }, 358]);
     const job = (databaseId: number, name: string, conclusion: string, step?: string) => ({

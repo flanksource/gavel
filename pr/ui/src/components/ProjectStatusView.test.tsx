@@ -8,6 +8,8 @@ import { queryKeys } from '../query';
 import { projectDiffQueryKey } from './projectMutations';
 import { projectStatusResponse as statusResponse, statusWithStates } from './ProjectStatusView.fixture';
 import { ProjectStatusView } from './ProjectStatusView';
+import { CheckoutSwitch } from './CheckoutSwitch';
+import type { ProjectGit } from '../types';
 
 const { useTestRunMock, copyTextMock } = vi.hoisted(() => ({ useTestRunMock: vi.fn(), copyTextMock: vi.fn() }));
 let queryClient: QueryClient;
@@ -26,6 +28,7 @@ vi.mock('../useGitFocus', () => ({ useGitFocus: () => ({ error: '' }) }));
    Raw elements are the test doubles for clicky-ui's components: the real
    SplitButton and FilterBar mount floating-ui, which crashes under vitest. */
 vi.mock('@flanksource/clicky-ui/components', async () => ({
+  SegmentedControl: (await vi.importActual<typeof import('@flanksource/clicky-ui/components')>('@flanksource/clicky-ui/components')).SegmentedControl,
   Button: ({ children, onClick, loading: _loading, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { loading?: boolean }) => (
     <button onClick={onClick} {...props}>{children}</button>
   ),
@@ -131,6 +134,48 @@ afterEach(() => {
 });
 
 describe('ProjectStatusView', () => {
+  it.each(['commit', 'discard'])('reviews tracked files and replans the switch after %s', async action => {
+    let dirty = true;
+    const diff = '@@ -1 +1 @@\n-old\n+new\n';
+    const posts: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posts.push([url, JSON.parse(String(init.body))]);
+        if (url.endsWith('/checkout/switch')) return jsonResponse({ branch: 'main', head: 'main-head', previousBranchHead: 'main-head', previousBranch: 'feature/projects' });
+        if (url.endsWith('/discard')) dirty = false;
+        return jsonResponse({ runId: 'commit-run-1', taskId: 'first' });
+      }
+      if (url.includes('/checkout/switch')) return jsonResponse({
+        repo: '/work/gavel', current: 'feature/projects', branch: 'main', head: dirty ? 'old' : 'new',
+        dirtyCount: dirty ? 1 : 0, branchOnly: [], unpreserved: [],
+      });
+      if (url === '/api/editors') return jsonResponse([]);
+      if (url === '/api/projects/gavel/diff?path=one.go') return jsonResponse({ path: 'one.go', diff, revision: 'version', staged: '', unstaged: diff });
+      return jsonResponse({ ...statusResponse, files: statusResponse.files.filter(file => file.state === 'untracked' || (dirty && file.path === 'one.go')) });
+    }));
+    renderStatus(<CheckoutSwitch projectName="gavel" git={{ base: 'main', generation: 1 } as ProjectGit} />);
+    fireEvent.click(screen.getByRole('button', { name: /Switch to main/ }));
+    const row = await screen.findByRole('treeitem', { name: 'one.go' });
+    expect(screen.queryByText('generated')).toBeNull();
+    fireEvent.click(within(row).getByText('one.go'));
+    expect(await screen.findByLabelText('Stage added line 1')).toBeTruthy();
+    if (action === 'commit') {
+      fireEvent.click(within(row).getByRole('checkbox', { name: 'Stage one.go' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Commit staged (1)' }));
+      const complete = await screen.findByRole('button', { name: 'Complete commit tasks' });
+      expect(posts).toEqual([['/api/projects/gavel/commit-queue', { action, files: ['one.go'] }]]);
+      dirty = false;
+      fireEvent.click(complete);
+    } else {
+      fireEvent.click(within(row).getByRole('menuitem', { name: 'Discard changes' }));
+      expect(posts).toEqual([]);
+      fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+      await waitFor(() => expect(posts).toEqual([['/api/projects/gavel/discard', { paths: ['one.go'] }]]));
+    }
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch only' }));
+    await waitFor(() => expect(posts.at(-1)).toEqual(['/api/projects/gavel/checkout/switch', { branch: 'main', expectedHead: 'new', sync: 'none' }]));
+  });
+
   it('opens a test-runner detail dialog from a task href', async () => {
     window.history.replaceState({}, '', '/projects/gavel?action=test&run=test-run-123');
     expect(window.location.search).toBe('?action=test&run=test-run-123');
@@ -400,6 +445,21 @@ describe('ProjectStatusView', () => {
       fireEvent.click((await (await row('one.go')).findByRole('menuitem', { name: 'Copy path' })));
 
       expect((await screen.findByRole('alert')).textContent).toBe('Browser rejected the copy request');
+    });
+
+    it('discards only tracked paths when a switch folder also contains untracked changes', async () => {
+      const tracked = { ...statusResponse.files[0], path: 'generated/tracked.go' };
+      const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/editors') return jsonResponse([]);
+        if (init?.method === 'POST') return jsonResponse({ ok: true });
+        return jsonResponse({ ...statusResponse, files: [...statusResponse.files, tracked] });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      renderStatus(<ProjectStatusView project={statusResponse.project} onCheckoutChange={vi.fn()} />);
+      fireEvent.click((await row('generated')).getByRole('menuitem', { name: 'Discard changes' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/projects/gavel/discard',
+        expect.objectContaining({ body: JSON.stringify({ paths: [tracked.path] }) })));
     });
 
     it('discards a tracked file only after confirmation', async () => {

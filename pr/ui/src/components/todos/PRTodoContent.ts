@@ -1,6 +1,7 @@
 import { stripAnsi } from '../../ansi';
 import type { PRDetail, PRItem, Violation } from '../../types';
-import { extractCommentTitle, isDeploymentComment } from '../../utils';
+import { parsePRComment } from '../../prComment';
+import { isDeploymentComment, severityIcon } from '../../utils';
 
 export type PRTodoSourceGroup = 'tests' | 'lint' | 'checks' | 'comments';
 
@@ -114,23 +115,24 @@ export function buildPRTodoCandidates(pr: PRItem, detail: PRDetail | null): PRTo
   (detail?.comments ?? [])
     .filter(comment => !isDeploymentComment(comment) && !comment.isResolved && !comment.isOutdated)
     .forEach((comment, commentIndex) => {
-      const title = extractCommentTitle(comment.body);
+      const { title, severity, body } = parsePRComment(comment);
+      const heading = severity ? `${severityIcon(severity)} ${severity[0].toUpperCase()}${severity.slice(1)} · ${title}` : title;
       const location = sourceLocation(comment.path, comment.line);
       candidates.push({
         key: `comment:${comment.id}:${commentIndex}`,
         group: 'comments',
-        text: `Address @${comment.author}'s comment${location ? ` on ${location}` : ''}: ${title}`,
-        primary: title || `Comment by @${comment.author}`,
+        text: `Address @${comment.author}'s comment${location ? ` on ${location}` : ''}: ${heading}`,
+        primary: heading,
         secondary: location || undefined,
         commentId: comment.id,
         author: comment.author,
         avatarUrl: comment.avatarUrl,
         detail: {
-          heading: title || `Comment by @${comment.author}`,
+          heading,
           headingMarkdown: true,
           meta: `@${comment.author}`,
           location,
-          markdown: comment.body,
+          markdown: body,
           url: comment.url,
         },
       });

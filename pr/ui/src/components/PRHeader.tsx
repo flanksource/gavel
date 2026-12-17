@@ -6,7 +6,7 @@ import { buildRoute, emptyRouteState } from '../routes';
 import { branchRef } from '../projectRef';
 import { Avatar } from './Avatar';
 import { RelativeTime } from './RelativeTime';
-import { hasMergeConflict, prChecks } from './prStatus';
+import { checkProgress, hasMergeConflict } from './prStatus';
 
 // prBranchHref links a PR branch to the project checking out its repo: the
 // repo's default branch is the main checkout, any other branch its ?ref=br:
@@ -87,7 +87,7 @@ function PRStatus({ pr, detail }: Pick<Props, 'pr' | 'detail'>) {
   const info = detail?.pr;
   const review = info?.reviewDecision || pr.reviewDecision;
   const mergeable = hasMergeConflict(pr, info) ? 'CONFLICTING' : info?.mergeable || pr.mergeable;
-  const checks = prChecks(detail);
+  const checks = checkProgress(detail);
   const draft = info?.isDraft ?? pr.isDraft;
   const state = info?.state || pr.state;
 
@@ -102,8 +102,13 @@ function PRStatus({ pr, detail }: Pick<Props, 'pr' | 'detail'>) {
         </span>
       )}
       {checks.failed.length > 0 && (
-        <span className={`${CHIP} bg-red-500/10 text-red-700 dark:text-red-400`}>
+        <span className={`${CHIP} bg-red-500/10 text-red-700 dark:text-red-400`} title={checks.failed.join('\n')}>
           {checks.failed.length} of {checks.total} check{checks.total === 1 ? '' : 's'} failing
+        </span>
+      )}
+      {checks.waiting.length > 0 && (
+        <span className={`${CHIP} bg-yellow-500/10 text-yellow-700 dark:text-yellow-400`} title={checks.waiting.join('\n')}>
+          {checks.waiting.length} of {checks.total} check{checks.total === 1 ? '' : 's'} pending
         </span>
       )}
     </div>

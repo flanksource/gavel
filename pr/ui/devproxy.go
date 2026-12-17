@@ -31,6 +31,10 @@ func (s *Server) handleDevRoute(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, fmt.Errorf("no API route for %s %s", r.Method, r.URL.Path))
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/_assets/review/") {
+		http.StripPrefix("/_assets", s.devProxy).ServeHTTP(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/_assets/") {
 		embeddedDevAssets.ServeHTTP(w, r)
 		return

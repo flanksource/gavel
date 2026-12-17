@@ -16,7 +16,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("GET /api/sessions", func() {
+var _ = Describe("GET /api/v1/sessions", func() {
 	var (
 		f       *projectGitFixture
 		tracked trackedGitServer
@@ -44,14 +44,14 @@ var _ = Describe("GET /api/sessions", func() {
 	})
 
 	It("answers 503 naming the missing database when the process has no git state tracker", func() {
-		recorder := serveProjectGit(&Server{ctx: gavelctx.New(context.Background())}, http.MethodGet, "/api/sessions", nil)
+		recorder := serveProjectGit(&Server{ctx: gavelctx.New(context.Background())}, http.MethodGet, "/api/v1/sessions", nil)
 
 		Expect(recorder.Code).To(Equal(http.StatusServiceUnavailable))
 		Expect(decodeProjectGit[map[string]string](recorder)).To(Equal(map[string]string{"error": gavelctx.ErrNoGitTracker.Error()}))
 	})
 
 	It("serves the same session snapshot and a resumable change feed after warmup", func(ctx SpecContext) {
-		before := serveProjectGit(tracked.server, http.MethodGet, "/api/sessions", nil)
+		before := serveProjectGit(tracked.server, http.MethodGet, "/api/v1/sessions", nil)
 		Expect(before.Code).To(Equal(http.StatusOK))
 		store, err := listcache.OpenStore(ctx, "")
 		Expect(err).NotTo(HaveOccurred())
@@ -67,12 +67,12 @@ var _ = Describe("GET /api/sessions", func() {
 			loads++
 			return open(ctx, dir)
 		}
-		after := serveProjectGit(tracked.server, http.MethodGet, "/api/sessions", nil)
+		after := serveProjectGit(tracked.server, http.MethodGet, "/api/v1/sessions", nil)
 		Expect(after.Code).To(Equal(http.StatusOK), after.Body.String())
 		Expect(after.Header()).To(HaveKey("X-Change-Cursor"))
 		Expect(after.Body.String()).To(MatchJSON(before.Body.String()))
 		Expect(loads).To(Equal(1))
-		warm := serveProjectGit(tracked.server, http.MethodGet, "/api/sessions", nil)
+		warm := serveProjectGit(tracked.server, http.MethodGet, "/api/v1/sessions", nil)
 		Expect(warm.Body.String()).To(MatchJSON(after.Body.String()))
 		Expect(warm.Header().Get("X-Change-Cursor")).To(Equal(after.Header().Get("X-Change-Cursor")))
 		Expect(loads).To(Equal(1))
@@ -83,14 +83,14 @@ var _ = Describe("GET /api/sessions", func() {
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(service.Refresh(ctx, child.ID)).To(Succeed())
-		changed := serveProjectGit(tracked.server, http.MethodGet, "/api/sessions", nil)
+		changed := serveProjectGit(tracked.server, http.MethodGet, "/api/v1/sessions", nil)
 		Expect(decodeProjectGit[sessionsResponse](changed).Sessions).To(HaveLen(2))
 		Expect(loads).To(Equal(1), "activity changes must reuse project sources")
 		Expect(tracked.server.NotifyGitChange(uuid.Nil)).To(Succeed())
-		refresh := serveProjectGit(tracked.server, http.MethodGet, "/api/sessions", nil)
+		refresh := serveProjectGit(tracked.server, http.MethodGet, "/api/v1/sessions", nil)
 		Expect(refresh.Code).To(Equal(http.StatusOK))
 		Expect(loads).To(Equal(2))
-		head := serveProjectGit(tracked.server, http.MethodHead, "/api/sessions/changes", nil)
+		head := serveProjectGit(tracked.server, http.MethodHead, "/api/v1/sessions/changes", nil)
 		Expect(head.Header().Get("Content-Type")).To(Equal("text/event-stream"))
 	})
 
@@ -112,7 +112,7 @@ var _ = Describe("GET /api/sessions", func() {
 		Expect(err).NotTo(HaveOccurred())
 		_, err = source.Repository().LinkPromptRun(ctx, issue.ID, run.ID, native.StepRun, 0, issue.Version, "fixture")
 		Expect(err).NotTo(HaveOccurred())
-		page := serveProjectGit(tracked.server, http.MethodGet, "/api/sessions", nil)
+		page := serveProjectGit(tracked.server, http.MethodGet, "/api/v1/sessions", nil)
 		Expect(page.Code).To(Equal(http.StatusOK), page.Body.String())
 		Expect(decodeProjectGit[sessionsResponse](page).Sessions).To(ContainElement(And(
 			HaveField("Todo", Equal(&sessionTodo{ID: issue.ID.String(), Title: issue.Title, Status: string(issue.Status)})),
@@ -121,11 +121,11 @@ var _ = Describe("GET /api/sessions", func() {
 	})
 
 	It("joins a session to its worktree's stored git state without running git", func() {
-		first := serveProjectGit(tracked.server, http.MethodGet, "/api/sessions", nil)
+		first := serveProjectGit(tracked.server, http.MethodGet, "/api/v1/sessions", nil)
 		Expect(first.Code).To(Equal(http.StatusOK), first.Body.String())
 
 		withoutGit()
-		recorder := serveProjectGit(tracked.server, http.MethodGet, "/api/sessions", nil)
+		recorder := serveProjectGit(tracked.server, http.MethodGet, "/api/v1/sessions", nil)
 
 		Expect(recorder.Code).To(Equal(http.StatusOK), recorder.Body.String())
 		Expect(recorder.Body.String()).To(Equal(first.Body.String()))

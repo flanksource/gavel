@@ -356,9 +356,11 @@ describe('dashboard comments', () => {
     await waitFor(() => expect(previews.mock.calls).toEqual([['review-docs']]));
   });
 
-  it('opens attachment-backed capture context and the recorded agent session from the maximized thread', async () => {
+  it('links the page and shows capture and session in both the pane and maximized thread', async () => {
+    const page = 'https://example.com/docs';
     const captured = {
       ...thread('ui', uiScope),
+      target: { scopeUri: uiScope, uri: `${uiScope}/pages/${encodeURIComponent(page)}`, kind: 'web-page' },
       attachments: [{ id: 'image-1', name: 'screenshot.png' }],
       content: {
         playground: { page: 'example.com/docs', element: { pageUrl: 'https://example.com/docs', componentName: 'HelpLink', source: 'help.tsx:17', html: '<a>Help</a>' } },
@@ -373,6 +375,14 @@ describe('dashboard comments', () => {
     });
     show({ selectedId: 'ui', local: true });
 
+    const pane = within(await screen.findByRole('region', { name: 'Comment thread' }));
+    expect(pane.getByRole('link', { name: page }).getAttribute('href')).toBe(page);
+    expect(pane.queryByText('Open target')).toBeNull();
+    fireEvent.click(pane.getByRole('tab', { name: 'Capture' }));
+    expect(pane.getByText('help.tsx:17')).toBeTruthy();
+    fireEvent.click(pane.getByRole('tab', { name: 'Session' }));
+    expect(pane.getByTestId('comment-session').getAttribute('data-src')).toBe('/api/v1/sessions/captain-123');
+    fireEvent.click(pane.getByRole('tab', { name: 'Thread' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Comment actions' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Maximise' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Comment thread' }));
@@ -380,7 +390,7 @@ describe('dashboard comments', () => {
     expect(dialog.getByText('help.tsx:17')).toBeTruthy();
     expect(dialog.getByRole('img', { name: 'Captured screenshot' }).getAttribute('src')).toBe('/api/v1/comments/ui/attachments/image-1');
     fireEvent.click(dialog.getByText('Session'));
-    expect(dialog.getByTestId('comment-session').getAttribute('data-src')).toBe('/api/captain/sessions/captain-123');
+    expect(dialog.getByTestId('comment-session').getAttribute('data-src')).toBe('/api/v1/sessions/captain-123');
     fireEvent.click(dialog.getByRole('button', { name: 'Redeliver to another agent' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Docs review · resumes' }));
     const send = within(await screen.findByRole('dialog', { name: 'Send comment to agent' }));

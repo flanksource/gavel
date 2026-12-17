@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { InboxItem } from '@flanksource/clicky-ui/comments/gavel';
-import { Button, Modal } from '@flanksource/clicky-ui/components';
+import { Button, Modal, Tabs } from '@flanksource/clicky-ui/components';
 import { ActionError } from '@flanksource/clicky-ui/data';
 import { UiChatDots } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, mutationJSON } from '../../query';
@@ -47,6 +47,7 @@ export function CommentsDetailPane({ query, selectedId, local, projectsLoaded, p
 
 function SelectedComment({ item, local }: { item: InboxItem; local: boolean }) {
   const [opening, setOpening] = useState(false);
+  const [tab, setTab] = useState('thread');
   const cache = useQueryClient();
   const url = externalTarget(item);
   const target = item.line === undefined ? item.label : `${item.label}:${item.line}`;
@@ -55,16 +56,21 @@ function SelectedComment({ item, local }: { item: InboxItem; local: boolean }) {
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border px-4 py-2">
         <div className="min-w-0 flex-1 basis-36">
           <div className="truncate text-xs text-muted-foreground" title={item.project}>{item.project}</div>
-          <h1 className="truncate font-mono text-sm font-medium" title={target}>{target}</h1>
+          <h1 className="truncate font-mono text-sm font-medium" title={target}>
+            {url ? <a href={url.href} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2">{target}</a> : target}
+          </h1>
         </div>
-        {url ? <Button asChild variant="outline" size="sm">
-          <a href={url.href} target="_blank" rel="noopener noreferrer" aria-label={`Open ${target}`}>Open target</a>
-        </Button> : local && filePath(item) ? (
+        {!url && local && filePath(item) ? (
           <Button variant="outline" size="sm" aria-label={`Open ${target}`} onClick={() => setOpening(true)}>Open in editor</Button>
         ) : null}
+        <Tabs aria-label="Comment details" value={tab} onChange={setTab} tabs={[
+          { id: 'thread', label: 'Thread' },
+          { id: 'capture', label: 'Capture' },
+          { id: 'session', label: 'Session' },
+        ]} />
       </header>
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 [overflow-wrap:anywhere] sm:p-4">
-        <CommentDetails item={item} local={local} refresh={() => invalidateCommentListings(cache)} />
+        <CommentDetails item={item} local={local} tab={tab} refresh={() => invalidateCommentListings(cache)} />
       </div>
       {opening && <OpenCommentFile item={item} onClose={() => setOpening(false)} />}
     </section>

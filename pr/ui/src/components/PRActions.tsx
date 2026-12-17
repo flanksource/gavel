@@ -4,7 +4,7 @@ import { Button, DropdownMenu, useModal, type DropdownMenuItem } from '@flanksou
 import { UiAdd, UiCheck, UiDotsVertical, UiGitGraph, UiGitMerge, UiSync } from '@flanksource/clicky-ui/icons';
 import type { PRItem, PRDetail, Project } from '../types';
 import { newPRTodoFormKey } from './todos/prTodoDraft';
-import { hasMergeConflict, isPRGreen } from './prStatus';
+import { hasMergeConflict, mergeBlocker } from './prStatus';
 import { prActionFormKey, prActionMutationKey, type MergeMessageSource, type PendingPRAction, type PRActionAvailability } from './prActionDraft';
 
 export function PRActions({
@@ -75,8 +75,9 @@ export function PRActions({
     label: 'Rebase todo', icon: UiGitGraph, title: 'Create a todo to resolve merge conflicts',
     disabled, onSelect: () => openModal(newPRTodoFormKey, { pr, detail, workspaces, rebase: true }),
   };
-  const primary = conflicting ? rebase
-    : isOpen && !isDraft && hasIdentity && isPRGreen(pr, detail) ? merge : todo;
+  const mergeCandidate = isOpen && !isDraft && !conflicting && hasIdentity;
+  const blocker = mergeCandidate ? mergeBlocker(pr, detail) : undefined;
+  const primary = conflicting ? rebase : mergeCandidate && !blocker ? merge : todo;
 
   const menu: DropdownMenuItem[] = [];
   if (primary !== todo) menu.push(todo);
@@ -95,6 +96,9 @@ export function PRActions({
   const PrimaryIcon = primary.icon;
   return (
     <>
+      {blocker && (
+        <span className="max-w-56 truncate text-xs text-muted-foreground" title={blocker.details ?? blocker.label}>{blocker.label}</span>
+      )}
       <Button type="button" size="sm" onClick={primary.onSelect} disabled={primary.disabled} title={primary.title}>
         <PrimaryIcon />
         {primary.label}

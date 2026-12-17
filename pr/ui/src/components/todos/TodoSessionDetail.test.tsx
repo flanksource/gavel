@@ -108,7 +108,7 @@ describe('attemptCollection', () => {
         {
           id: 'run-3', label: 'Attempt #3', mode: 'run', status: 'queued',
           summary: { mode: 'run', status: 'queued', updatedAt: unstarted.updatedAt },
-          src: '/api/captain/sessions/admission-3',
+          src: '/api/v1/sessions/admission-3',
         },
         {
           id: 'run-2', label: 'Attempt #2', mode: 'plan', status: 'completed',
@@ -116,12 +116,12 @@ describe('attemptCollection', () => {
             provider: 'anthropic', modelMode: 'agent', model: 'claude-opus-4-8', effort: 'high',
             mode: 'plan', status: 'completed', durationMs: 60_000, updatedAt: current.updatedAt,
           },
-          src: '/api/captain/sessions/admission%2F2',
+          src: '/api/v1/sessions/admission%2F2',
         },
         {
           id: 'run-1', label: 'Attempt #1', mode: 'run', status: 'stopping',
           summary: { mode: 'run', status: 'stopping', pid: 4242, updatedAt: providerOnly.updatedAt },
-          src: '/api/captain/sessions/admission-1',
+          src: '/api/v1/sessions/admission-1',
         },
       ],
     });

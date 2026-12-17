@@ -1,7 +1,8 @@
 import { useState, useMemo, useRef, useCallback, type ReactNode, type ComponentType } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { PRItem, PRDetail, PRComment, PRFileInfo, GavelResultsSummary, Project } from '../types';
-import { aggregateGavelShards, failedTestsLabel, testDuration, timedOutNote, severityIcon, extractCommentTitle, isDeploymentComment } from '../utils';
+import { aggregateGavelShards, failedTestsLabel, testDuration, timedOutNote, severityIcon, isDeploymentComment } from '../utils';
+import { parsePRComment } from '../prComment';
 import { PRHeader } from './PRHeader';
 import { PREVIEW_LIMIT, ShardLintFindings, ShardTestFailures } from './ShardFindings';
 import { PRLinkedTodos } from './PRLinkedTodos';
@@ -454,7 +455,7 @@ function normalizePRFileStatus(changeType: string): string {
 function CommentView({ comment }: { comment: PRComment }) {
   const [expanded, setExpanded] = useState(false);
   const resolved = comment.isResolved || comment.isOutdated;
-  const title = extractCommentTitle(comment.body);
+  const { title, severity, body } = parsePRComment(comment);
 
   return (
     <div className={`text-xs border-b border-border ${resolved ? 'opacity-50' : ''}`}>
@@ -470,7 +471,7 @@ function CommentView({ comment }: { comment: PRComment }) {
           setExpanded(!expanded);
         }}
       >
-        <span className="shrink-0 mt-0.5">{severityIcon(comment.severity)}</span>
+        <span className="shrink-0 mt-0.5">{severityIcon(severity)}</span>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5">
             {comment.path && (
@@ -507,8 +508,8 @@ function CommentView({ comment }: { comment: PRComment }) {
             </div>
           )}
           {comment.botType
-            ? <BotCommentBody comment={comment} />
-            : <Markdown text={comment.body} className="text-xs text-foreground" />}
+            ? <BotCommentBody comment={{ ...comment, body, severity }} />
+            : <Markdown text={body} className="text-xs text-foreground" />}
         </div>
       )}
     </div>

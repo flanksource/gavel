@@ -124,6 +124,30 @@ const detail: PRDetail = {
 };
 
 describe('PRTodoContent', () => {
+  it('uses the CodeRabbit finding and severity in the picker and TODO without hidden metadata', () => {
+    const comments = [{
+      id: 119, author: 'coderabbitai', url: pr.url, createdAt: pr.updatedAt,
+      path: 'api/change.go', line: 119,
+      body: '<!-- coderabbit-ai-generated:v1 -->\n_⚠️ Potential issue_ | _🟠 Major_\n\n**Validate the change.**\n\nReject empty input.\n<!-- coderabbit-ai-generated:v2 -->',
+    }];
+    const selected = buildPRTodoCandidates(pr, { comments }).filter(c => c.group === 'comments');
+    expect(selected[0]).toMatchObject({ primary: '🟠 Major · Validate the change.', secondary: 'api/change.go:119', commentId: 119 });
+    const body = buildPRTodoBody(pr, '', selected);
+    expect(body).toContain('### 🟠 Major · Validate the change.');
+    expect(body).toContain('Reject empty input.');
+    expect(body).not.toContain('coderabbit-ai-generated');
+  });
+
+  it.each(['lint', 'test'])('distinguishes the Gavel %s summary from its sticky marker', kind => {
+    const comments = [{
+      id: 12, author: 'github-actions', url: pr.url, createdAt: pr.updatedAt,
+      body: `<!-- sticky-comment:gavel-${kind} -->\n## Gavel summary\n\nResults`,
+    }];
+    const selected = buildPRTodoCandidates(pr, { comments }).filter(c => c.group === 'comments');
+    expect(selected[0].primary).toBe(`Gavel ${kind} summary`);
+    expect(buildPRTodoBody(pr, '', selected)).not.toContain('sticky-comment');
+  });
+
   it('builds stable candidates and retains repeated failures from distinct shards', () => {
     const candidates = buildPRTodoCandidates(pr, detail);
 

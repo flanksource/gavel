@@ -66,7 +66,7 @@ func (s *Server) sessionChanges(context.Context) (cache.ChangeFeed, error) {
 	if s.hosted || s.sessionCache == nil {
 		return cache.ChangeFeed{}, fs.ErrPermission
 	}
-	return s.sessionCache.RowChanges(), nil
+	return s.sessionCache.Changes(), nil
 }
 
 func (s *Server) handleSessionChanges(w http.ResponseWriter, r *http.Request) {
@@ -96,7 +96,11 @@ func (s *Server) sessionSummaries(ctx context.Context, db *captaindb.DB) ([]capt
 			filter.ActivityBefore = &before
 		}
 	}
-	page, err := db.ListSessionSummaries(ctx, filter)
+	list := db.ListSessionSummaries
+	if s.sessionCache != nil && !s.hosted {
+		list = s.sessionCache.ListSessionSummaries
+	}
+	page, err := list(ctx, filter)
 	if err != nil {
 		return nil, err
 	}

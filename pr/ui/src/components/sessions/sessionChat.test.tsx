@@ -7,7 +7,7 @@ import { queryKeys } from '../../query';
 import { postSessionMessage, RUN_START_TIMEOUT_MS, sessionMessageUrl, useSessionMessageComposer } from './sessionChat';
 
 const SESSION_ID = 'sess-1234';
-const SESSION_URL = `/api/captain/sessions/${SESSION_ID}`;
+const SESSION_URL = `/api/v1/sessions/${SESSION_ID}`;
 const RUN_RESPONSE = {
   runId: 'run-1',
   messageId: 'msg-1',
@@ -102,8 +102,8 @@ describe('postSessionMessage', () => {
 
     const response = await postSessionMessage({ sessionId: 'a/b c', text: 'keep going' });
 
-    expect(sessionMessageUrl('a/b c')).toBe('/api/captain/sessions/a%2Fb%20c/message');
-    expect(fetchMock).toHaveBeenCalledWith('/api/captain/sessions/a%2Fb%20c/message', {
+    expect(sessionMessageUrl('a/b c')).toBe('/api/v1/sessions/a%2Fb%20c/message');
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/sessions/a%2Fb%20c/message', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: 'keep going' }),

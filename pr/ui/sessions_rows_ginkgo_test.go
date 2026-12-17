@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strings"
 	"time"
 
 	"github.com/flanksource/captain/pkg/api"
@@ -165,13 +166,10 @@ var _ = Describe("buildSessionRows", func() {
 		Expect(titles(rows)).To(Equal([]string{"acme newest", "acme older"}))
 	})
 
-	It("titles an untitled session by the first line of its prompt", func() {
-		rows := buildSessionRows([]captaindb.SessionListSummary{
-			overview("", time.Minute, func(o *captaindb.SessionListSummary) { o.InitialPrompt = str("  Fix the sniffer\nmore detail") }),
-			overview("", 2*time.Minute),
-		}, ps, nil, nil, "", 0)
-
-		Expect(titles(rows)).To(Equal([]string{"Fix the sniffer", untitledSession}))
+	It("uses the complete Captain title without deriving a different label", func() {
+		title := strings.Repeat("review ", 30) + "dashboard"
+		rows := buildSessionRows([]captaindb.SessionListSummary{overview(title, time.Minute, func(o *captaindb.SessionListSummary) { o.InitialPrompt = str("Initial request") })}, ps, nil, nil, "", 0)
+		Expect(titles(rows)).To(Equal([]string{title}))
 	})
 })
 

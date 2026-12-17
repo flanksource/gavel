@@ -460,7 +460,7 @@ describe('TodoDetail Resume/Run/Plan guard', () => {
 
 describe('TodoDetail comments', () => {
   const COMMENT = 'Use the staging database instead';
-  const MESSAGE_URL = `/api/captain/sessions/${baseTodo.sessionId}/message`;
+  const MESSAGE_URL = `/api/v1/sessions/${baseTodo.sessionId}/message`;
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
 
   function stubCommentFetch(todo: TodoItem) {
@@ -510,7 +510,7 @@ describe('TodoDetail comments', () => {
 
     await waitFor(() => expect(fetchMock.mock.calls.some(isPatch)).toBe(true));
     await act(async () => {});
-    expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/api/captain/sessions/'))).toBe(false);
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/api/v1/sessions/'))).toBe(false);
   });
 });
 

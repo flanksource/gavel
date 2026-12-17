@@ -158,7 +158,7 @@ export interface TodoSessionAttempt {
 }
 
 // GET /api/todos/session/detail: the todo's attempts, newest first. The
-// transcript behind each is Captain's, loaded from /api/captain/sessions/{id}.
+// transcript behind each is Captain's, loaded from /api/v1/sessions/{id}.
 export interface TodoSessionDetailResponse {
   attempts: TodoSessionAttempt[];
 }
