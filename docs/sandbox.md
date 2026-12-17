@@ -116,12 +116,25 @@ created from the runner image. The environment is deleted once the job exits or 
   `gavel runner run-task`, which rebuilds the step's hooks there and runs it. Its events, tool
   calls and approvals come back to serve over the environment's stdout and stdin; its log is the
   run's log, its transcripts are ingested as it works (an API-mode step's from the transcript
-  captain writes on serve's host of the turns its environment relays, kept at each turn), and its
-  commits come back on its own
+  captain writes on serve's host of the turns its environment relays, kept at each turn; an agent
+  step's API-mode fallback's and an API-mode model's verification judgements from the transcripts
+  its environment ships as `api`), and its commits come back on its own
   branch, `gavel/<todo>-<run>`, which goes to GitHub for a GitHub repository. A step on a linked
   PR reads, pushes to and resolves threads on it by asking serve over that same channel, which
   serve answers with its run API as the run, for its PR's endpoints only; the environment holds
   no run token and can't reach serve, as a job's can't.
+- **Presets.** A hosted repository's steps resolve captain runtime presets and profiles from its
+  organization's (captain's database, in the organization's namespace), the repository's own under
+  `.captain/presets` and `.captain/profiles`, and captain's built-ins; never from serve's own
+  configuration or directories. Every member sees the organization's presets on its settings'
+  **Runtime presets** page (`GET /api/settings/runtime-presets`, whose `canEdit` says whether the
+  caller is an admin: an admin gets the presets editor, a member a list) and picks them for a run from the
+  **Presets** menu beside a todo's Run and Plan buttons, its "Approve & Run" and "Run
+  verification", and a new todo's "Run after creation", or under each step of its lifecycle
+  button's menu, which remembers them per action; only an
+  admin creates, edits or deletes them, and names under the selected preset the LLM token it uses
+  for each provider. A run may pick presets but not a model, mode or fallbacks of its own; a
+  preset overrides a step prompt's model only when its scope is `user`.
 - **Cleanup.** A run works at most its timeout, an hour, whatever its step's own budget. Every
   ten minutes serve deletes `gavel-run-` environments older than a run can live (its timeout
   plus 15 minutes), left behind when serve stopped mid-run, and the organizations' templates
@@ -354,7 +367,15 @@ created from the runner image. The environment is deleted once the job exits or 
   prompt's model on it, and a step whose prompt's provider neither has a key of runs on the
   member's own key before another of the organization's. Their calls on it count towards the
   organization's usage and budgets as any run's do; each session of a run's transcript records the
-  run (`session_owners.run_id`), whose keys tell its calls apart for a token's budget. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
+  run (`session_owners.run_id`), whose keys tell its calls apart for a token's budget. An admin
+  names, for each of the organization's runtime presets, a token per provider (`PUT
+  /api/preset-model-keys/{preset id or name}`, `{"<provider>": "<token id>"}`; members read every
+  preset's with `GET /api/preset-model-keys`): a run whose presets name one uses it for that
+  provider, the last of its presets naming one winning, in place of the member's own key and the
+  one the organization's runs use, and on what that token enables. A provider its presets name
+  none for uses what it would without them. Deleting a token a preset names, while its provider
+  has others, names the one the preset uses instead, as deleting the in-use one does; deleting a
+  preset forgets its tokens. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
   egress gateway injects them into requests instead: each run's policy names, for the key each
   provider's runs use, the model API host, the header to replace and the URI
   `ate-secret://gavel/<--substrate-gavel-name>/<run id>/<provider>`, and the job gets a
@@ -370,7 +391,10 @@ created from the runner image. The environment is deleted once the job exits or 
   run, which names no model, is given Anthropic's key runs use. An OpenRouter step runs on
   Claude's transport with `ANTHROPIC_BASE_URL` pointing at OpenRouter, so a run never holds
   Anthropic's key and OpenRouter's token at once: an OpenRouter step names no fallbacks, OpenRouter
-  is never a fallback, and a run calling both is refused. gavel serve logs what each run's policy injects
+  is never a fallback, and a run calling both is refused; saving a preset whose model chain breaks
+  either rule is refused too, and so are presets that each pass alone but together give an
+  OpenRouter model fallbacks: the step's preview and run refuse them, naming the presets. gavel
+  serve logs what each run's policy injects
   (`sandbox run <id> in substrate environment …: the egress gateway injects <host> <header> from
   <URI>`, or `no credentials`) and each key it hands out (`credential fetch for run <id>`), so a
   run that reaches the model API without its key shows whether gavel asked for the key and

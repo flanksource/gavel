@@ -57,7 +57,7 @@ var _ = Describe("runtime preset settings API", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		rec := httptest.NewRecorder()
-		serveRuntimePresetLibrary(rec, runtimePresetRequest(http.MethodGet, "", nil), catalog)
+		serveRuntimePresetLibrary(rec, runtimePresetRequest(http.MethodGet, "", nil), catalog, true, nil)
 
 		Expect(rec.Code).To(Equal(http.StatusOK), rec.Body.String())
 		var response runtimePresetLibraryResponse
@@ -72,6 +72,7 @@ var _ = Describe("runtime preset settings API", func() {
 		Expect(response.Profiles[0].Presets).To(HaveExactElements(preset.ID))
 		Expect(response.Sources).To(HaveLen(2))
 		Expect(response.Sources[0]).To(Equal(source))
+		Expect(response.CanEdit).To(BeTrue(), "a local dashboard's user changes its presets")
 	})
 
 	It("updates the selected preset without changing its source identity", func() {
@@ -86,7 +87,7 @@ var _ = Describe("runtime preset settings API", func() {
 		}
 
 		rec := httptest.NewRecorder()
-		serveRuntimePresetLibrary(rec, runtimePresetRequest(http.MethodPut, preset.ID, input), catalog)
+		serveRuntimePresetLibrary(rec, runtimePresetRequest(http.MethodPut, preset.ID, input), catalog, true, nil)
 
 		Expect(rec.Code).To(Equal(http.StatusOK), rec.Body.String())
 		var updated runtimeprofiles.Preset
@@ -110,13 +111,13 @@ var _ = Describe("runtime preset settings API", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		rec := httptest.NewRecorder()
-		serveRuntimePresetLibrary(rec, runtimePresetRequest(http.MethodDelete, preset.ID, nil), catalog)
+		serveRuntimePresetLibrary(rec, runtimePresetRequest(http.MethodDelete, preset.ID, nil), catalog, true, nil)
 		Expect(rec.Code).To(Equal(http.StatusConflict), rec.Body.String())
 		Expect(rec.Body.String()).To(ContainSubstring("Plan and review"))
 
 		Expect(catalog.DeleteProfile(context.Background(), profile.ID)).To(Succeed())
 		rec = httptest.NewRecorder()
-		serveRuntimePresetLibrary(rec, runtimePresetRequest(http.MethodDelete, preset.ID, nil), catalog)
+		serveRuntimePresetLibrary(rec, runtimePresetRequest(http.MethodDelete, preset.ID, nil), catalog, true, nil)
 		Expect(rec.Code).To(Equal(http.StatusNoContent), rec.Body.String())
 		_, err = catalog.GetPreset(context.Background(), preset.ID)
 		Expect(errors.Is(err, runtimeprofiles.ErrNotFound)).To(BeTrue())

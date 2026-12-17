@@ -3,7 +3,8 @@ import type { ReactNode } from 'react';
 import type { AISpecRuntimeValue } from '@flanksource/clicky-ui/ai';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadPromptRunOptions, PromptRunAdvancedDialog, rememberPromptRunOptions } from './PromptRunButton';
+import { loadPromptRunOptions, PromptRunAdvancedDialog, PromptRunButton, rememberPromptRunOptions } from './PromptRunButton';
+import { setAuthMode } from '../../query';
 import type { RunContext } from './providers';
 
 vi.mock('./run', async importOriginal => ({
@@ -152,5 +153,32 @@ describe('prompt lifecycle options', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Review preset' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save runtime' }));
     expect(JSON.parse(JSON.stringify(onRun.mock.lastCall?.[0]))).toEqual({ step, presets: ['review-preset'], spec: { mode: 'agent', model, effort: 'medium' } });
+  });
+});
+
+describe('a prompt run button', () => {
+  it('offers a local dashboard its runtime, not a Presets menu', () => {
+    render(<PromptRunButton dir="/repo" scope="approval" label="Approve & Run" title="Approve" onRun={vi.fn()} onAdvanced={vi.fn()} />);
+    expect(screen.getByLabelText('run runtime')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Approve & Run presets' })).toBeNull();
+  });
+
+  it('offers a hosted organization a Presets menu in place of a runtime, and runs and remembers the presets picked', async () => {
+    setAuthMode('clerk', vi.fn());
+    try {
+      const onRun = vi.fn();
+      const { unmount } = render(<PromptRunButton dir="/repo" scope="approval" label="Approve & Run" title="Approve" onRun={onRun} onAdvanced={vi.fn()} />);
+      expect(screen.queryByLabelText('run runtime')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Approve & Run presets' }));
+      fireEvent.click(await screen.findByText('Review preset'));
+      fireEvent.click(screen.getByRole('button', { name: 'Approve & Run' }));
+      expect(onRun).toHaveBeenLastCalledWith(expect.objectContaining({ presets: ['review-preset'] }));
+      unmount();
+
+      render(<PromptRunButton dir="/repo" scope="approval" label="Approve & Run" title="Approve" onRun={onRun} onAdvanced={vi.fn()} />);
+      expect(screen.getByRole('button', { name: 'Approve & Run presets' }).textContent).toContain('Review preset');
+    } finally {
+      setAuthMode('none', vi.fn());
+    }
   });
 });

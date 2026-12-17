@@ -430,6 +430,43 @@ table "org_model_keys" {
   }
 }
 
+# The LLM token each of an organization's runtime presets names for a provider: a run under the
+# preset uses it for that provider in place of the one its runs use.
+table "org_preset_keys" {
+  schema = schema.public
+  column "org_id" {
+    null = false
+    type = uuid
+  }
+  # The preset's id in captain's runtime catalog, such as preset:db:<id>.
+  column "preset_id" {
+    null = false
+    type = text
+  }
+  column "provider" {
+    null = false
+    type = text
+  }
+  column "key_id" {
+    null = false
+    type = uuid
+  }
+  primary_key { columns = [column.org_id, column.preset_id, column.provider] }
+  index "org_preset_keys_key_id_idx" { columns = [column.key_id] }
+  foreign_key "org_preset_keys_org_id_fkey" {
+    columns = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete = CASCADE
+    on_update = NO_ACTION
+  }
+  foreign_key "org_preset_keys_key_id_fkey" {
+    columns = [column.key_id]
+    ref_columns = [table.org_model_keys.column.id]
+    on_delete = CASCADE
+    on_update = NO_ACTION
+  }
+}
+
 # The model key each run started with, of each provider: its credential fetch returns that key, or,
 # once an organization key is deleted (key_id NULL), the key its organization's runs use then. A run
 # that started with its user's personal key (personal, user_key_id) gets no key once it's deleted.

@@ -5,6 +5,7 @@ import { UiChevronDown, UiCog, UiHistory, UiPlay, type IconProps } from '@flanks
 import type { TodoRunOptions } from '../../types';
 import { Spinner } from '../../icons/Spinner';
 import { TodoRunRuntimeBar } from './TodoRunActionButton';
+import { TodoRunPresetsMenu } from './TodoRunPresetsMenu';
 import {
   TodoRunContextError,
   defaultRunOptionsForAction,
@@ -207,7 +208,8 @@ export function PromptRunButton({
           <PrimaryIcon className="text-xs" />
           <span>{label}</span>
         </Button>
-        {context && !contextError ? (
+        {/* A hosted org's runs use the repository's runtime for each step, under the presets they pick. */}
+        {context && !contextError ? (runtimeChoiceVisible(currentAuthMode()) ? (
           <TodoRunRuntimeBar
             action="run"
             context={context}
@@ -216,6 +218,8 @@ export function PromptRunButton({
             onChange={selected => select(selected)}
           />
         ) : (
+          <TodoRunPresetsMenu label={label} context={context} options={options} disabled={disabled || unavailable} onChange={selected => select(selected)} />
+        )) : (
           <Button variant="outline" size="sm" type="button" disabled title={`${label} runtime unavailable`} aria-label={`${label} runtime unavailable`} className="h-8 px-2 text-xs">
             Runtime
           </Button>

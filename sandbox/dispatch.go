@@ -59,6 +59,9 @@ type RunSpec struct {
 	// Requested is the model, and effort, an agent run's step asked for when its key doesn't
 	// enable them and the run is on the key's default instead; empty when it runs on what it asked.
 	Requested string `json:"requested,omitempty"`
+	// PresetKeys are the organization's keys, by provider, that the runtime presets of an agent
+	// run's step name, which it uses for those providers.
+	PresetKeys map[string]uuid.UUID `json:"presetKeys,omitempty"`
 }
 
 // Dispatcher starts sandbox runs on an Executor.
@@ -106,12 +109,20 @@ type Dispatcher struct {
 // ErrNoModelKey refuses an agent run whose organization has no key of its model's provider.
 var ErrNoModelKey = errors.New("this organization has no model key")
 
-// ModelKey is the key the runs of provider that user starts in org use: user's personal key of
+// ModelKey is the key the runs of provider that user starts in org use: the key of provider among
+// presetKeys, those the run's presets name, when they name one; else user's personal key of
 // provider when they have one, else org's in use. ok is false when the dispatcher gives runs no
 // keys, or there is none. A run without a user, such as a system job's, never uses a personal key.
-func (d *Dispatcher) ModelKey(ctx context.Context, org uuid.UUID, user *uuid.UUID, provider string) (key modelkeys.Summary, ok bool, err error) {
+func (d *Dispatcher) ModelKey(ctx context.Context, org uuid.UUID, user *uuid.UUID, provider string, presetKeys map[string]uuid.UUID) (key modelkeys.Summary, ok bool, err error) {
 	if d.CredentialURI == nil {
 		return key, false, nil
+	}
+	if id, named := presetKeys[provider]; named {
+		key, err := d.Keys.Key(ctx, org, id)
+		if err != nil {
+			return key, false, fmt.Errorf("load the %s key the run's presets name: %w", modelkeys.ProviderLabel(provider), err)
+		}
+		return key, true, nil
 	}
 	if user != nil {
 		personal, err := d.Keys.PersonalInUse(ctx, *user, provider)
@@ -150,7 +161,7 @@ func (d *Dispatcher) credentials(ctx context.Context, org uuid.UUID, user *uuid.
 	var credentials []substrate.Credential
 	var keys []modelkeys.Summary
 	for i, provider := range providers {
-		key, ok, err := d.ModelKey(ctx, org, user, provider)
+		key, ok, err := d.ModelKey(ctx, org, user, provider, spec.PresetKeys)
 		switch {
 		case err != nil:
 			return nil, nil, err

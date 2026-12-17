@@ -64,7 +64,6 @@ var _ = Describe("hosted mode routes", func() {
 			{http.MethodGet, "/debug/pprof/"},
 			{http.MethodGet, "/metrics"},
 			{http.MethodGet, "/api/projects/app"},
-			{http.MethodGet, "/api/settings/runtime-presets"},
 		} {
 			resp := doRequest(newRequest(route.method, base+route.path, nil, nil))
 			Expect(resp.StatusCode).To(Equal(http.StatusNotFound), route.method+" "+route.path)

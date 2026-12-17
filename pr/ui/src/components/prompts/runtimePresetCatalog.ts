@@ -35,6 +35,8 @@ export type RuntimePresetLibrary = {
   presets: StoredRuntimePreset[];
   profiles: StoredRuntimeProfile[];
   sources: RuntimeRecordSource[];
+  // canEdit says whether the caller may create, change and delete the presets.
+  canEdit: boolean;
 };
 
 export type RuntimePresetWrite = {

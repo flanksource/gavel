@@ -5,6 +5,7 @@ package lifecycle_test
 import (
 	"context"
 	"errors"
+	"github.com/google/uuid"
 
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/gavel/todos"
@@ -25,7 +26,7 @@ var _ = Describe("a hosted repository's step on its organization's LLM tokens", 
 		ctx = context.Background()
 		var err error
 		host, err = lifecycle.NewRepositoryHost(&fakeProvider{plan: todos.PlanState{Exists: true, Approved: true, Content: "# plan", Revision: 2}},
-			GinkgoT().TempDir(), lifecycle.HostDashboard)
+			GinkgoT().TempDir(), lifecycle.HostDashboard, uuid.NewString())
 		Expect(err).NotTo(HaveOccurred())
 		defaults, asked = map[string]string{"anthropic": "claude-haiku-5-5", "openai": "gpt-5.5"}, nil
 		host.ModelDefault = func(_ context.Context, provider string, mode api.RuntimeMode) (string, error) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RunContext } from './providers';
-import { effectiveTodoRuntime, unresolvedTodoRuntimePreset } from './runtimePresets';
+import { effectiveTodoRuntime, todoRunPresetNames, unresolvedTodoRuntimePreset } from './runtimePresets';
 
 describe('runtime preset request overrides', () => {
   it('shows the folded step default above its selected presets', () => {
@@ -32,5 +32,19 @@ describe('runtime preset request overrides', () => {
     };
     expect(unresolvedTodoRuntimePreset({ presets: ['Known preset'], spec: {} }, context)).toBeUndefined();
     expect(unresolvedTodoRuntimePreset({ presets: ['known-id', 'missing'], spec: {} }, context)).toBe('missing');
+  });
+});
+
+describe('todoRunPresetNames', () => {
+  it('names the presets a run applies, by id or name, keeping a reference no preset matches', () => {
+    const context: RunContext = {
+      modes: [], runtimes: [], models: [], efforts: [], tools: [], lifecycle: { steps: [] },
+      runtimePresets: [
+        { id: 'p1', name: 'Reviewer', scope: 'context', spec: {} },
+        { id: 'p2', name: 'Tester', scope: 'context', spec: {} },
+      ],
+    };
+    expect(todoRunPresetNames({ presets: ['p2', 'reviewer', 'gone'] }, context)).toEqual(['Tester', 'Reviewer', 'gone']);
+    expect(todoRunPresetNames({}, context)).toEqual([]);
   });
 });
