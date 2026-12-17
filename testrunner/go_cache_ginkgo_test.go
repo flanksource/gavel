@@ -73,10 +73,26 @@ var _ = Describe("Go cache reports to gavel-proxy", func() {
 
 	It("drops diagnostics split across writes and passes everything else through at once", func() {
 		var out bytes.Buffer
-		filter := (&goCacheReport{}).tee(&out)
+		filter, flush := (&goCacheReport{}).tee(&out)
 		for _, part := range []string{"compi", "ling\ntest", "cache: pkg: test ID", " 1 => 2\ntesting", "\nlast"} {
 			Expect(filter.Write([]byte(part))).To(Equal(len(part)))
 		}
 		Expect(out.String()).To(Equal("compiling\ntesting\nlast"))
+		Expect(flush()).To(Succeed())
+		Expect(out.String()).To(Equal("compiling\ntesting\nlast"))
 	})
+
+	DescribeTable("keeps output that only resembles a diagnostic", func(want string, parts ...string) {
+		var out bytes.Buffer
+		filter, flush := (&goCacheReport{}).tee(&out)
+		for _, part := range parts {
+			Expect(filter.Write([]byte(part))).To(Equal(len(part)))
+		}
+		Expect(flush()).To(Succeed())
+		Expect(out.String()).To(Equal(want))
+	},
+		Entry("an unfinished last line", "ok\ntest", "ok\n", "test"),
+		Entry("the prefix in a later write of an ordinary line", "see testcache: docs\n", "see ", "testcache: docs\n"),
+		Entry("but not an unfinished diagnostic", "ok\n", "ok\n", "testcache: pkg: test ID"),
+	)
 })
