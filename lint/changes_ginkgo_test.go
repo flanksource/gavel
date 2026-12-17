@@ -5,11 +5,14 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"github.com/flanksource/clicky"
+	clickytask "github.com/flanksource/clicky/task"
 	"github.com/flanksource/gavel/git/changeset"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/linters/golangci"
 	"github.com/flanksource/gavel/linters/ruff"
 	"github.com/flanksource/gavel/linters/uir"
+	testui "github.com/flanksource/gavel/testrunner/ui"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -77,6 +80,15 @@ var _ = Describe("Changed lint execution", func() {
 		results, err := Execute(Options{WorkDir: root, Linters: []string{"uir"}, Since: "HEAD"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(results).To(BeEmpty())
+	})
+	It("leaves no pending task group when no linter applies to the changed files", func() {
+		clicky.ClearGlobalTasks()
+		DeferCleanup(clicky.ClearGlobalTasks)
+		Expect(os.WriteFile(filepath.Join(root, "notes.txt"), []byte("changed\n"), 0o600)).To(Succeed())
+		results, err := Execute(Options{WorkDir: root, Linters: []string{"uir"}, Since: "HEAD"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(results).To(BeEmpty())
+		Expect(clickytask.SnapshotAll(testui.LintTaskGroupName)).To(HaveExactElements(HaveField("Status", string(clickytask.StatusCancelled))))
 	})
 	It("fails an invalid explicit ref instead of running unrestricted", func() {
 		_, err := Execute(Options{WorkDir: root, Linters: []string{"uir"}, Since: "missing-reference"})
