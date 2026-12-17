@@ -210,7 +210,7 @@ func (s *Server) hostedRunContext(ctx context.Context, dir string) (todoRunConte
 	if err != nil {
 		return todoRunContextResponse{}, err
 	}
-	host, err := lifecycle1.NewRepositoryHost(provider, source.Dir, lifecycle1.HostDashboard)
+	host, err := lifecycle1.NewRepositoryHost(provider, source.Dir, lifecycle1.HostDashboard, tenant.FromContext(ctx).OrgID.String())
 	if err != nil {
 		return todoRunContextResponse{}, err
 	}

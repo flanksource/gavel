@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	dotprompt "github.com/flanksource/captain/pkg/ai/prompt"
@@ -186,11 +187,42 @@ func (h *Host) RuntimeCatalog(ctx context.Context) (*runtimeprofiles.Catalog, er
 			return nil, fmt.Errorf("lifecycle runtime catalog: provider has no Captain database")
 		}
 	}
+	if h.hosted {
+		catalog, err := hostedCatalog(h.WorkDir, h.namespace, options.Read)
+		if err != nil {
+			return nil, &ConfigurationError{Err: err}
+		}
+		return catalog, nil
+	}
 	catalog, err := runtimeprofiles.NewDefaultCatalog(ctx, options)
 	if err != nil {
 		return nil, &ConfigurationError{Err: err}
 	}
 	return catalog, nil
+}
+
+// hostedCatalog is a hosted repository's runtime catalog: its organization's presets and profiles
+// in captain's database under namespace, read through read, the repository's own under workDir's
+// .captain and captain's built-ins. Serve's own configuration and directories aren't the
+// organization's, so they aren't in it.
+func hostedCatalog(workDir, namespace string, read func(context.Context) (*captaindb.DB, error)) (*runtimeprofiles.Catalog, error) {
+	var sources []runtimeprofiles.Source
+	if read != nil {
+		source, err := runtimeprofiles.NewDBSource(runtimeprofiles.DBSourceOptions{Read: read, Namespace: namespace})
+		if err != nil {
+			return nil, err
+		}
+		sources = append(sources, source)
+	}
+	for _, kind := range []runtimeprofiles.Kind{runtimeprofiles.KindPreset, runtimeprofiles.KindProfile} {
+		dir := filepath.Join(workDir, ".captain", string(kind)+"s")
+		source, err := runtimeprofiles.NewFileSource(runtimeprofiles.FileSourceOptions{Kind: kind, Dir: dir, Label: dir, Implicit: true})
+		if err != nil {
+			return nil, err
+		}
+		sources = append(sources, source)
+	}
+	return runtimeprofiles.NewCatalog(append(sources, runtimeprofiles.NewBuiltinSource())...)
 }
 
 func (h *Host) profileSelection(step string, requested, pinned string) ProfileSelection {

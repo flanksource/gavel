@@ -164,7 +164,7 @@ func todoEntityLifecycleHost(ctx context.Context, provider todos.Provider, dir s
 	if err != nil {
 		return nil, err
 	}
-	host, err := lifecycle.NewRepositoryHost(provider, source.Dir, kind)
+	host, err := lifecycle.NewRepositoryHost(provider, source.Dir, kind, tenant.FromContext(ctx).OrgID.String())
 	if err != nil {
 		return nil, err
 	}
