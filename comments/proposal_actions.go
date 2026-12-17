@@ -23,8 +23,11 @@ type proposedReply struct {
 
 // threadAgentRun is what the service reads of a root's content.agentRun.
 type threadAgentRun struct {
-	SessionID string `json:"sessionId"`
-	Edits     string `json:"edits"`
+	SessionID   string    `json:"sessionId"`
+	Edits       string    `json:"edits"`
+	RequestedAt time.Time `json:"requestedAt"`
+	State       string    `json:"state"`
+	OperationID string    `json:"operationId"`
 }
 
 // proposeReply stores req.Patch or req.Edits as a proposal under a new reply ID, then the

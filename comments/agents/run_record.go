@@ -21,6 +21,42 @@ type AgentRun struct {
 	// Edits is the delivery's edits policy, comments.EditsDirect or EditsPropose:
 	// a propose run answers with a proposal and never resolves the thread itself.
 	Edits string `json:"edits,omitempty"`
+	// RunID is the captain run launched for the thread; none when a session that
+	// was already running received it.
+	RunID string `json:"runId,omitempty"`
+	// OperationID is the delivery that made the run, and Attempt how many
+	// automatic retries led to it.
+	OperationID string `json:"operationId,omitempty"`
+	Attempt     int    `json:"attempt,omitempty"`
+	// RetryAt is when gavel delivers a failed run's threads again; none when it will not.
+	RetryAt *time.Time `json:"retryAt,omitempty"`
+}
+
+// unsettled reports whether the run has no outcome yet.
+func (r AgentRun) unsettled() bool {
+	return r.State == "queued" || r.State == "sent" || r.State == "delivered"
+}
+
+// holder names who the run handed its thread to.
+func (r AgentRun) holder() string {
+	if r.Target.Label != "" {
+		return r.Target.Label
+	}
+	return "session " + r.SessionID
+}
+
+// agentRunOf is the hand-off recorded on c; ok is false when it has none.
+func agentRunOf(c comments.Comment) (run AgentRun, ok bool, err error) {
+	var content struct {
+		AgentRun *AgentRun `json:"agentRun"`
+	}
+	if err := decodeOptional(c.Content, &content); err != nil {
+		return run, false, fmt.Errorf("comment %s agentRun: %w", c.ID, err)
+	}
+	if content.AgentRun == nil {
+		return run, false, nil
+	}
+	return *content.AgentRun, true, nil
 }
 
 // requireEdits refuses a target that reached the host without an edits
@@ -64,9 +100,26 @@ func claimForAgent(ctx context.Context, service *comments.Service, id string, ag
 	return comment, nil
 }
 
-// setAgentRun records run under "agentRun" in the latest comment's content, keeping its other keys.
-func setAgentRun(ctx context.Context, service *comments.Service, id string, run AgentRun) (comments.Comment, error) {
-	encoded, err := json.Marshal(run)
+// runUpdate records Run on Thread, unless the thread has since been handed on.
+type runUpdate struct {
+	Thread string
+	Run    AgentRun
+	// Replaces, when set, is the only run the update may replace: one that
+	// reported its own outcome meanwhile keeps it.
+	Replaces *AgentRun
+}
+
+func (u runUpdate) supersedes(current AgentRun) bool {
+	if u.Replaces != nil {
+		return current.RequestedAt.Equal(u.Replaces.RequestedAt) && current.State == u.Replaces.State
+	}
+	return !current.RequestedAt.After(u.Run.RequestedAt)
+}
+
+// setAgentRun records update under "agentRun" in the latest comment's content, keeping its other keys.
+func setAgentRun(ctx context.Context, service *comments.Service, update runUpdate) (comments.Comment, error) {
+	id := update.Thread
+	encoded, err := json.Marshal(update.Run)
 	if err != nil {
 		return comments.Comment{}, err
 	}
@@ -82,7 +135,7 @@ func setAgentRun(ctx context.Context, service *comments.Service, id string, run 
 			if err := json.Unmarshal(raw, &current); err != nil {
 				return comments.Comment{}, fmt.Errorf("comment %s agentRun: %w", id, err)
 			}
-			if current.RequestedAt.After(run.RequestedAt) {
+			if !update.supersedes(current) {
 				return c, nil
 			}
 		}

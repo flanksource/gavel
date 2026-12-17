@@ -133,8 +133,9 @@ func (s *Service) deliverInBackground(ctx context.Context, c Comment, deliver fu
 		if err == nil {
 			return
 		}
-		// An executed delivery records its own failure; one that never ran is recorded here.
-		if !errors.Is(err, ErrDelivery) {
+		// An executed delivery records its own failure; one that never ran is
+		// recorded here, except over the run of an agent still working on c.
+		if !errors.Is(err, ErrDelivery) && !errors.Is(err, ErrAgentBusy) {
 			err = errors.Join(err, s.recordFailure(ctx, c, target, err))
 		}
 		// No request is left to answer: it has already responded.

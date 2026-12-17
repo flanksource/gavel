@@ -143,6 +143,7 @@ func deliveryPaths(id map[string]any, parameter func(name, kind string, required
 		"groupKey":   str,
 		"fresh":      map[string]string{"type": "boolean", "description": "Run targets only. Start a new session and make it the group's current session."},
 		"edits":      map[string]any{"type": "string", "enum": []string{"direct", "propose"}, "description": "The edit policy. Inherits from the target's comment agent when omitted."},
+		"takeover":   map[string]string{"type": "boolean", "description": "Hand the comment over although the agent it was sent to may still be working on it. That agent is stopped first when Gavel runs it for these comments alone; any other agent keeps running."},
 	}}
 	body := func(schema map[string]any) map[string]any {
 		return map[string]any{"required": true, "content": map[string]any{"application/json": map[string]any{"schema": schema}}}
@@ -152,6 +153,7 @@ func deliveryPaths(id map[string]any, parameter func(name, kind string, required
 	}
 	deliverResponses := ok("Delivered; the comment with its agentRun")
 	deliverResponses["409"] = map[string]any{"description": "Stale expectedVersion, or a delivery is already active"}
+	deliverResponses["423"] = map[string]any{"description": "Another agent may still be working on the comment; send takeover to hand it over anyway"}
 	deliverResponses["502"] = map[string]any{"description": "Delivery ran and failed; the failure is recorded in the comment's agentRun"}
 	agentResponses := map[string]any{
 		"200": map[string]any{"description": "{settings, agent, session?}: the target's settings layers and positions, its resolved comment agent with each field traced to the layer that set it, and session, the live session (gavel edit --session) every new human thread goes to ahead of the agent, when the host sets one", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"type": "object", "required": []string{"settings", "agent"}, "properties": map[string]any{
@@ -179,6 +181,7 @@ func deliveryPaths(id map[string]any, parameter func(name, kind string, required
 	batchResponses := ok("Delivered; the threads' comments in request order, each with the same agentRun")
 	batchResponses["400"] = map[string]any{"description": "No threads, a thread twice, a closed thread, or threads of different scopes; nothing is delivered"}
 	batchResponses["409"] = map[string]any{"description": "A thread's expectedVersion is stale, or a delivery is already active; nothing is delivered"}
+	batchResponses["423"] = deliverResponses["423"]
 	batchResponses["502"] = deliverResponses["502"]
 	return map[string]any{
 		"/comments/agent": map[string]any{
@@ -248,7 +251,9 @@ func agentSessionSchema() map[string]any {
 		return map[string]string{"type": "boolean", "description": description}
 	}
 	return map[string]any{"type": "object", "required": []string{"id", "source", "title", "inCmux"}, "properties": map[string]any{
-		"id": str, "source": str, "provider": str, "title": str, "model": str, "cwd": str, "inCmux": map[string]string{"type": "boolean"},
+		"id":               map[string]string{"type": "string", "description": "Delivery ID, normally the provider session ID"},
+		"captainSessionId": map[string]string{"type": "string", "description": "Captain session ID used in dashboard URLs"},
+		"source":           str, "provider": str, "title": str, "model": str, "cwd": str, "project": str, "inCmux": map[string]string{"type": "boolean"},
 		"startedAt":  map[string]string{"type": "string", "format": "date-time", "description": "The session's original start time, when known"},
 		"lastUsedAt": map[string]string{"type": "string", "format": "date-time", "description": "The latest known activity, delivery or start time"},
 		"status":     map[string]string{"type": "string", "description": `The live session's status, or "ended" for a managed session that is no longer live`},

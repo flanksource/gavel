@@ -99,46 +99,78 @@ func threadStart(threads []comments.Comment, session comments.ManagedSession, ru
 // start claims the threads for a new gavel agent and launches session's prompt
 // for them, resuming session.ID when set, recording the session it reports.
 func (d delivery) start(ctx context.Context, s sessionStart) (AgentRun, error) {
-	run, session := s.Run, s.Session
-	options, err := decodeRunOptions(session.RunOptions)
-	if err != nil {
-		return run, err
-	}
+	s.Run = d.stamp(s.Run)
 	dir, err := d.Workdir(ctx, s.Target)
 	if err != nil {
-		return run, err
+		return s.Run, err
 	}
 	agent := comments.Actor{Kind: "agent", ID: "gavel:" + uuid.NewString(), Label: "Gavel agent"}
-	threads, err := d.claim(ctx, s.Threads, agent, run)
+	if s.Threads, err = d.claim(ctx, s.Threads, agent, s.Run); err != nil {
+		return s.Run, err
+	}
+	prepared, err := d.prepare(ctx, s, agent, dir)
 	if err != nil {
-		return run, err
+		return s.Run, err
+	}
+	run, err := d.Bridge.Launch(prepared.ctx, prepared.invocation)
+	if err != nil {
+		return s.Run, fmt.Errorf("starting an agent session for %s: %w", startedFor(s), err)
+	}
+	return prepared.recorder.launched(run.RunID), nil
+}
+
+// preparedRun is a session's prompt run ready for captain to launch under ctx,
+// whose recorder keeps the threads up to date with it.
+type preparedRun struct {
+	ctx        context.Context
+	invocation captaincli.PromptInvocation
+	recorder   *runRecorder
+}
+
+// prepare builds the run s starts as agent in dir. A group's session that
+// captain cannot resume is replaced by a new one on the same model, which the
+// group follows; one a person chose is not.
+func (d delivery) prepare(ctx context.Context, s sessionStart, agent comments.Actor, dir string) (*preparedRun, error) {
+	session := s.Session
+	options, err := decodeRunOptions(session.RunOptions)
+	if err != nil {
+		return nil, err
 	}
 	name := ""
-	if len(threads) == 0 {
+	if len(s.Threads) == 0 {
 		name = session.Label
 	}
-	invocation, err := d.invocation(sessionRequest{Threads: threads, Target: s.Target, Name: name, Dir: dir, Agent: agent, Prompt: session.Prompt, Options: options, Edits: run.Edits})
+	invocation, err := d.invocation(sessionRequest{Threads: s.Threads, Target: s.Target, Name: name, Dir: dir, Agent: agent, Prompt: session.Prompt, Options: options, Edits: s.Run.Edits})
 	if err != nil {
-		return run, err
+		return nil, err
 	}
 	invocation.Options.Resume = session.ID
 	if session.GroupKey != "" {
 		invocation.SessionKey = s.Tenant + "/" + session.ScopeURI + "/" + session.GroupKey
+		if session.ID != "" {
+			invocation.Options.ResumeFallback = fallbackModel(session, options)
+		}
 	}
 	invocation.Fresh = s.Fresh
 	// The session outlives this request; it keeps the request's values (the
 	// host's database, principal and prompt sources) but not its cancellation.
 	background, err := promptRunContext(context.WithoutCancel(ctx), dir)
 	if err != nil {
-		return run, err
+		return nil, err
 	}
 	session.CWD = dir
-	recorder := &runRecorder{delivery: d, ctx: background, tenant: s.Tenant, threads: threads, run: run, session: session, started: s.Started}
+	recorder := &runRecorder{delivery: d, ctx: background, tenant: s.Tenant, threads: s.Threads, run: s.Run, session: session, started: s.Started}
 	invocation.OnEvent, invocation.OnComplete = recorder.event, recorder.complete
-	if _, err = d.Bridge.Launch(background, invocation); err != nil {
-		return run, fmt.Errorf("starting an agent session for %s: %w", startedFor(s), err)
+	return &preparedRun{ctx: background, invocation: invocation, recorder: recorder}, nil
+}
+
+// fallbackModel is the model a session that cannot be resumed is replaced on:
+// the one its run options choose, else the one it reported running.
+func fallbackModel(session comments.ManagedSession, options RunOptions) string {
+	if options.Spec != nil && options.Spec.Model.Name != "" {
+		return options.Spec.Model.Name
 	}
-	return run, nil
+	return session.Model
 }
 
 // startedFor names what a session starts for in a message: its threads, or its page.

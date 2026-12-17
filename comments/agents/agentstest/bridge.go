@@ -15,6 +15,17 @@ import (
 // Delivery is one message delivered into a session.
 type Delivery struct{ SessionID, Text string }
 
+// unconfirmed is a failed send the session may have received.
+type unconfirmed struct{ error }
+
+func (unconfirmed) Unwrap() error { return captaincli.ErrDeliveryUnconfirmed }
+
+// launchedRun is a launch's captain run: the session it runs and how it stands.
+type launchedRun struct {
+	id, session string
+	status      captaincli.PromptRunStatus
+}
+
 // Bridge serves Sessions (those with a Live record are live), records
 // deliveries and launches, and makes every launch report a live session in
 // Dir: a new "managed-<n>", or the session it resumes. End ends one.
@@ -25,11 +36,19 @@ type Bridge struct {
 	Dir       string
 	Delivered []Delivery
 	Launched  []captaincli.PromptInvocation
-	// FailDeliver makes every delivery fail with this message.
+	// FailDeliver makes every delivery fail with this message: refused before
+	// anything was sent when Refuse is set, else unconfirmed.
 	FailDeliver string
+	Refuse      bool
+	// EndBeforeSend ends the session a delivery is for before it is sent, so
+	// captain resumes it.
+	EndBeforeSend bool
 	// DeferEvents leaves provider events to the test driving the invocation.
 	DeferEvents bool
 	hold        func(stage string)
+	// runs are the runs of Launched, in order ("run-<n>"), and stopped those Stop ended.
+	runs    []launchedRun
+	stopped []string
 }
 
 // SetHold calls hold with "live" before every live listing returns and with
@@ -57,15 +76,30 @@ func (b *Bridge) Live(context.Context) ([]captaincli.SessionRecord, error) {
 	return append([]captaincli.SessionRecord(nil), b.Sessions...), nil
 }
 
-func (b *Bridge) Deliver(_ context.Context, sessionID, text string) (deliver.Result, error) {
+func (b *Bridge) Deliver(ctx context.Context, request captaincli.SessionDelivery) (captaincli.SessionDelivered, error) {
 	b.pause("deliver")
+	if b.EndBeforeSend {
+		if err := b.End(request.SessionID); err != nil {
+			return captaincli.SessionDelivered{}, err
+		}
+		if request.Resume == nil {
+			return captaincli.SessionDelivered{}, fmt.Errorf("session %s has no live process", request.SessionID)
+		}
+		invocation := *request.Resume
+		invocation.Options.Resume = request.SessionID
+		run, err := b.Launch(ctx, invocation)
+		return captaincli.SessionDelivered{Run: &run}, err
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.FailDeliver != "" {
-		return deliver.Result{}, errors.New(b.FailDeliver)
+		if b.Refuse {
+			return captaincli.SessionDelivered{}, errors.New(b.FailDeliver)
+		}
+		return captaincli.SessionDelivered{}, unconfirmed{errors.New(b.FailDeliver)}
 	}
-	b.Delivered = append(b.Delivered, Delivery{SessionID: sessionID, Text: text})
-	return deliver.Result{Channel: deliver.ChannelClaudeSocket, Status: deliver.StatusSent}, nil
+	b.Delivered = append(b.Delivered, Delivery{SessionID: request.SessionID, Text: request.Text})
+	return captaincli.SessionDelivered{Sent: &deliver.Result{Channel: deliver.ChannelClaudeSocket, Status: deliver.StatusSent}}, nil
 }
 
 // Launch records the invocation (its Options.Resume is the session it resumes)
@@ -78,6 +112,8 @@ func (b *Bridge) Launch(_ context.Context, invocation captaincli.PromptInvocatio
 	if id == "" {
 		id = fmt.Sprintf("managed-%d", len(b.Launched))
 	}
+	run := launchedRun{id: fmt.Sprintf("run-%d", len(b.Launched)), session: id, status: captaincli.PromptRunStatus{Running: true}}
+	b.runs = append(b.runs, run)
 	live := &captaincli.SessionLiveWire{CWD: b.Dir}
 	if i := b.index(id); i >= 0 {
 		b.Sessions[i].Live = live
@@ -88,10 +124,11 @@ func (b *Bridge) Launch(_ context.Context, invocation captaincli.PromptInvocatio
 	if invocation.OnEvent != nil && !b.DeferEvents {
 		invocation.OnEvent(0, api.Event{Kind: api.EventSystem, SessionID: id})
 	}
-	return captaincli.PromptRunResult{RunID: "run-" + id}, nil
+	return captaincli.PromptRunResult{RunID: run.id}, nil
 }
 
-// End makes session id no longer live, as when its run exits; an unknown id is an error.
+// End makes session id no longer live and its run succeeded, as when its agent
+// exits; an unknown id is an error.
 func (b *Bridge) End(id string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -100,7 +137,24 @@ func (b *Bridge) End(id string) error {
 		return fmt.Errorf("no agent session %s to end", id)
 	}
 	b.Sessions[i].Live = nil
+	for i := range b.runs {
+		if b.runs[i].session == id && b.runs[i].status.Running {
+			b.runs[i].status = captaincli.PromptRunStatus{Success: true}
+		}
+	}
 	return nil
+}
+
+// EndRun ends run runID as captain recorded it, without reporting it to this
+// process, as when the process that launched it exited.
+func (b *Bridge) EndRun(runID string, status captaincli.PromptRunStatus) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for i := range b.runs {
+		if b.runs[i].id == runID {
+			b.runs[i].status = status
+		}
+	}
 }
 
 func (b *Bridge) index(id string) int {
@@ -110,6 +164,50 @@ func (b *Bridge) index(id string) int {
 		}
 	}
 	return -1
+}
+
+// Status is how a launch's run stands; captain knows no other.
+func (b *Bridge) Status(_ context.Context, runID string) (captaincli.PromptRunStatus, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, run := range b.runs {
+		if run.id == runID {
+			return run.status, nil
+		}
+	}
+	return captaincli.PromptRunStatus{}, fmt.Errorf("%w %q", captaincli.ErrUnknownPromptRun, runID)
+}
+
+// Stop ends the run as captain does: its session is no longer live and its
+// OnComplete reports it stopped.
+func (b *Bridge) Stop(_ context.Context, runID string) error {
+	b.mu.Lock()
+	at := -1
+	for i := range b.runs {
+		if b.runs[i].id == runID {
+			at = i
+		}
+	}
+	if at < 0 {
+		b.mu.Unlock()
+		return fmt.Errorf("%w %q", captaincli.ErrUnknownPromptRun, runID)
+	}
+	b.stopped = append(b.stopped, runID)
+	b.runs[at].status = captaincli.PromptRunStatus{Error: "stopped"}
+	if i := b.index(b.runs[at].session); i >= 0 {
+		b.Sessions[i].Live = nil
+	}
+	complete := b.Launched[at].OnComplete
+	b.mu.Unlock()
+	complete(captaincli.PromptRunSummary{RunID: runID, Error: "stopped"})
+	return nil
+}
+
+// StoppedRuns are the captain run ids Stop ended.
+func (b *Bridge) StoppedRuns() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.stopped...)
 }
 
 // Render resolves the prompt with captain, without the process database the in-process bridge opens first.

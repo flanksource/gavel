@@ -13,6 +13,7 @@ import (
 
 	captaincli "github.com/flanksource/captain/pkg/cli"
 	"github.com/flanksource/gavel/comments"
+	"github.com/flanksource/gavel/projects"
 )
 
 // SessionStore records the managed sessions delivery launches per scope, and
@@ -26,12 +27,16 @@ type SessionStore interface {
 	TouchSession(ctx context.Context, tenant, scope, id string, at time.Time) error
 	// ManagedSessions are the scope's resumable managed sessions, newest first.
 	ManagedSessions(ctx context.Context, tenant, scope string) ([]comments.ManagedSession, error)
+	// UnsettledRuns are the tenant's open threads whose agentRun has no outcome
+	// yet, or failed and is due to be retried.
+	UnsettledRuns(ctx context.Context, tenant string) ([]comments.Comment, error)
 }
 
 // Options opt a comments host into agent delivery.
 type Options struct {
-	Bridge Bridge
-	Groups SessionStore
+	ProjectForDir func(context.Context, string) (projects.Project, error)
+	Bridge        Bridge
+	Groups        SessionStore
 	// Workdir is the directory a target's managed sessions run in, and that a
 	// scope's session listing is narrowed to.
 	Workdir func(context.Context, comments.Target) (string, error)
@@ -59,6 +64,9 @@ func Delivery(options Options) (func(*comments.Service) comments.Delivery, error
 type delivery struct {
 	Options
 	service *comments.Service
+	// operation and attempt are the deliver-agent operation being executed.
+	operation string
+	attempt   int
 }
 
 // Execute runs one deliver-agent operation; any failure is recorded on the
@@ -70,23 +78,22 @@ func (d delivery) Execute(ctx context.Context, op comments.Operation) (json.RawM
 	if err := json.Unmarshal(op.Payload, &payload); err != nil {
 		return nil, fmt.Errorf("decode delivery target: %w", err)
 	}
+	d.operation, d.attempt = op.ID, payload.Attempt
 	threads, err := d.threads(ctx, op.CommentID, payload.Threads)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(unsent{err}, d.RecordFailure(context.WithoutCancel(ctx), op.CommentID, payload.DeliverTarget, err))
 	}
 	run, err := AgentRun{}, requireEdits(payload.DeliverTarget)
+	if err == nil && payload.Takeover {
+		err = d.takeOver(ctx, threads, payload.DeliverTarget)
+	}
 	if err == nil {
 		run, err = d.deliver(ctx, threads, payload.DeliverTarget)
 	}
 	if err != nil {
-		if run.RequestedAt.IsZero() {
-			run.RequestedAt = time.Now().UTC()
-		}
-		run.State, run.Error, run.Edits = "error", err.Error(), payload.Edits
-		for _, thread := range threads {
-			_, recordErr := setAgentRun(context.WithoutCancel(ctx), d.service, thread.ID, run)
-			err = errors.Join(err, recordErr)
-		}
+		run, err = d.failed(run, err)
+		run.Edits = payload.Edits
+		err = errors.Join(err, d.setRuns(context.WithoutCancel(ctx), threads, run))
 	}
 	receipt, marshalErr := json.Marshal(run)
 	return receipt, errors.Join(err, marshalErr)
@@ -116,7 +123,7 @@ func (d delivery) threads(ctx context.Context, lead string, batch []string) ([]c
 // failed, and the failure is recorded all the same.
 func (d delivery) RecordFailure(ctx context.Context, commentID string, target comments.DeliverTarget, cause error) error {
 	run := AgentRun{SessionID: target.SessionID, RequestedAt: time.Now().UTC(), State: "error", Error: cause.Error(), Target: AgentRunTarget{Label: targetLabel(target)}, Edits: target.Edits}
-	_, err := setAgentRun(ctx, d.service, commentID, run)
+	_, err := setAgentRun(ctx, d.service, runUpdate{Thread: commentID, Run: run})
 	return err
 }
 
@@ -144,17 +151,18 @@ func (d delivery) deliver(ctx context.Context, threads []comments.Comment, targe
 	if err != nil {
 		return AgentRun{SessionID: session, Edits: edits}, err
 	}
-	if live != nil {
-		return d.toLive(ctx, threads, *live, edits)
-	}
 	managed, err := d.managed(ctx, lead, session)
 	if err != nil {
 		return AgentRun{SessionID: session, Edits: edits}, err
 	}
-	if managed == nil {
+	switch {
+	case live != nil:
+		return d.toLive(ctx, threads, liveTarget{Session: *live, Managed: managed, Edits: edits})
+	case managed != nil:
+		return d.resume(ctx, threads, *managed, edits)
+	default:
 		return d.launch(ctx, threads, target)
 	}
-	return d.resume(ctx, threads, *managed, edits)
 }
 
 func (d delivery) NormalizeTarget(target comments.DeliverTarget) (comments.DeliverTarget, error) {
@@ -210,7 +218,24 @@ func (d delivery) Sessions(ctx context.Context, q comments.SessionQuery) ([]comm
 	if err != nil {
 		return nil, fmt.Errorf("listing live agent sessions: %w", err)
 	}
-	return d.sessions(ctx, q, dir, records)
+	sessions, err := d.sessions(ctx, q, dir, records)
+	if err != nil || d.ProjectForDir == nil || !q.All || q.SessionID != "" || q.GroupKey != "" {
+		return sessions, err
+	}
+	for i := range sessions {
+		if sessions[i].CWD == "" {
+			continue
+		}
+		project, err := d.ProjectForDir(ctx, sessions[i].CWD)
+		if errors.Is(err, projects.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("resolve project for session %s: %w", sessions[i].ID, err)
+		}
+		sessions[i].Project = project.Name
+	}
+	return sessions, nil
 }
 
 // sessions are q's sessions among records, narrowed to those working in dir
@@ -312,7 +337,10 @@ func overlaps(dir, cwd string) bool {
 }
 
 func agentSession(record captaincli.SessionRecord) comments.AgentSession {
-	session := comments.AgentSession{ID: record.ID, Source: record.Source, Provider: record.Provider, Model: record.Model, CWD: record.CWD}
+	session := comments.AgentSession{
+		ID: record.ID, CaptainSessionID: record.Key, Source: record.Source,
+		Provider: record.Provider, Model: record.Model, CWD: record.CWD,
+	}
 	if record.StartedAt != nil {
 		session.StartedAt = *record.StartedAt
 	}

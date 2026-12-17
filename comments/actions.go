@@ -87,7 +87,15 @@ func (s *Service) replyMention(ctx context.Context, p Principal, req ActionReque
 	if err != nil {
 		return nil, err
 	}
-	return s.mentionRoute(ctx, p, c.Target, req.Body)
+	route, err := s.mentionRoute(ctx, p, c.Target, req.Body)
+	if err != nil || route == nil {
+		return nil, err
+	}
+	// Nobody is left to ask about a takeover once the reply is stored.
+	if err = s.delivery.Admit(ctx, []Comment{c}, route.Target); err != nil {
+		return nil, err
+	}
+	return route, nil
 }
 
 func (s *Service) act(ctx context.Context, p Principal, req ActionRequest) (Comment, error) {

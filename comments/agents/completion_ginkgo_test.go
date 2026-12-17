@@ -62,7 +62,7 @@ var _ = Describe("managed comment run completion", func() {
 	It("does not overwrite a newer hand-off when an older run completes", func(ctx SpecContext) {
 		f := newFixture(ctx, "comment_completion_retry", nil)
 		thread := f.create(ctx, "retry", "Fix the heading")
-		target := comments.DeliverTarget{Kind: "run", Prompt: "editor-comments", Fresh: true}
+		target := comments.DeliverTarget{Kind: "run", Prompt: "editor-comments", Fresh: true, Takeover: true}
 		for _, request := range []string{"first", "retry"} {
 			current := f.get(ctx, thread.ID)
 			_, err := f.svc.Deliver(ctx, comments.DeliverRequest{CommentID: thread.ID, ExpectedVersion: current.Version, RequestID: request, Target: target})
