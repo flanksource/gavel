@@ -233,6 +233,7 @@ it("lists the scope's agent sessions, live and ended managed ones", async () => 
   const { calls, client } = fakeDashboard(json([{ id: "s-1", source: "claude", title: "site work", inCmux: true }, ended]));
   expect(await client.agentSessions()).toEqual([{ id: "s-1", source: "claude", title: "site work", inCmux: true }, ended]);
   expect(calls[0]?.url.pathname).toBe("/api/v1/comments/agent-sessions");
+  expect(calls[0]?.url.searchParams.get("all")).toBe("1");
   expect(calls[0]?.url.searchParams.get("scope")).toBe(scope);
 });
 

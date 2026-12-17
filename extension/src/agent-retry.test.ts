@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CommentAgentRun } from "@flanksource/clicky-ui/comments";
 import type { DeliverTarget } from "../comments/gavel-delivery";
-import { freshTarget, retryTarget, withEdits } from "./agent-retry";
+import { deliverAsking, freshTarget, retryTarget, withEdits } from "./agent-retry";
 
 const GROUP = "gavel://project/demo/pages/https%3A%2F%2Fexample.test%2Fapp";
 const RUN_TARGET: DeliverTarget = { kind: "run", prompt: "editor-comments", groupKey: GROUP, runOptions: { spec: { model: "example-model" } } };
@@ -44,5 +44,27 @@ describe("freshTarget", () => {
 
   it("refuses a session target, which has no group to restart", () => {
     expect(() => freshTarget({ kind: "session", sessionId: "chosen" })).toThrow(/new session.*run target/i);
+  });
+});
+
+describe("deliverAsking", () => {
+  const busy = Object.assign(new Error("session first has not finished"), { status: 423 });
+
+  it("takes a thread over from an agent that may still be working only once the person agrees", async () => {
+    const send = vi.fn().mockRejectedValueOnce(busy).mockResolvedValueOnce("sent");
+    const confirm = vi.fn(() => true);
+    await expect(deliverAsking({ target: RUN_TARGET, send, confirm })).resolves.toBe("sent");
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("session first has not finished"));
+    expect(send.mock.calls).toEqual([[RUN_TARGET], [{ ...RUN_TARGET, takeover: true }]]);
+  });
+
+  it("reports the refusal when the person declines, and any other failure without asking", async () => {
+    const declined = vi.fn().mockRejectedValue(busy);
+    await expect(deliverAsking({ target: RUN_TARGET, send: declined, confirm: () => false })).rejects.toBe(busy);
+    expect(declined).toHaveBeenCalledTimes(1);
+    const confirm = vi.fn(() => true);
+    const stale = Object.assign(new Error("stale version"), { status: 409 });
+    await expect(deliverAsking({ target: RUN_TARGET, send: vi.fn().mockRejectedValue(stale), confirm })).rejects.toBe(stale);
+    expect(confirm).not.toHaveBeenCalled();
   });
 });

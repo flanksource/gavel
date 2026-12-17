@@ -19,7 +19,7 @@ const SORT_OPTIONS = [
   { value: "recent", label: "Last used" },
   { value: "oldest", label: "Oldest activity" },
   { value: "title", label: "Session name" },
-  { value: "cwd", label: "Project directory" },
+  { value: "project", label: "Project" },
   { value: "model", label: "Model" },
 ] as const;
 type SortOrder = (typeof SORT_OPTIONS)[number]["value"];
@@ -47,7 +47,7 @@ function compareSessions(left: Result, right: Result, sort: SortOrder): number {
 
 function sessionDetail(session: AgentPickerSession): string {
   const status = session.resumable ? "resumes" : (session.status ?? "running");
-  return [session.cwd, session.model ?? session.source, status].filter(Boolean).join(" · ");
+  return [session.project, session.cwd, session.model ?? session.source, status].filter(Boolean).join(" · ");
 }
 
 function SessionResult({ result, busy, onSelect }: { result: Result; busy: boolean; onSelect: ExistingSessionPickerProps["onSelect"] }) {
@@ -55,7 +55,7 @@ function SessionResult({ result, busy, onSelect }: { result: Result; busy: boole
   const started = parseTimestamp(session.startedAt);
   const provider = session.provider ?? (session.model ? modelProvider(session.model) : undefined) ?? session.source;
   const title = [session.title, detail, started && `Started ${started.toLocaleString()}`,
-    lastUsed && `Last used ${lastUsed.toLocaleString()}`, session.id].filter(Boolean).join("\n");
+    lastUsed && `Last used ${lastUsed.toLocaleString()}`, session.id, session.captainSessionId].filter(Boolean).join("\n");
   return (
     <li>
       <Button
@@ -89,15 +89,17 @@ export function ExistingSessionPicker({ busy, choices, state, routeLabel, feedba
   const search = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
   const [query, setQuery] = useState("");
   const [liveOnly, setLiveOnly] = useState(false);
-  const [directory, setDirectory] = useState("");
+  const [project, setProject] = useState("");
   const [model, setModel] = useState("");
   const [sort, setSort] = useState<SortOrder>("recent");
-  const term = query.trim().toLowerCase();
+  const text = query.trim().toLowerCase();
+  const term = text.match(/^https?:\/\/[^/]+\/sessions\/([^/?#]+)\/?(?:[?#].*)?$/)?.[1] ?? text;
   const options = choices
-    .filter(session => (!directory || session.cwd === directory) && (!model || session.model === model)
+    .filter(session => (!project || session.project === project) && (!model || session.model === model)
       && (!liveOnly || (!session.resumable && session.status !== "ended" && session.status !== "not live")))
     .map(session => ({ session, lastUsed: parseTimestamp(session.lastUsedAt), detail: sessionDetail(session) }))
-    .filter(({ session, detail }) => !term || [session.title, detail, session.id].some(value => value.toLowerCase().includes(term)))
+    .filter(({ session, detail }) => !term || [session.title, detail, session.id, session.captainSessionId, session.provider, session.source]
+      .some(value => value?.toLowerCase().includes(term)))
     .sort((left, right) => compareSessions(left, right, sort));
   const notice = state === "loading" ? "Loading sessions…"
     : state === "error" ? (!feedback ? "Sessions could not be loaded." : null)
@@ -121,7 +123,7 @@ export function ExistingSessionPicker({ busy, choices, state, routeLabel, feedba
           <span className="text-right text-muted-foreground">{routeLabel}</span>
         </header>
         <div className="space-y-3 px-4 py-3">
-          <InputField ref={search} autoFocus type="search" aria-label="Search sessions" placeholder="Search sessions" value={query}
+          <InputField ref={search} autoFocus type="search" aria-label="Search sessions" placeholder="Title, session ID, provider ID or URL" value={query}
             prefix={<UiSearch className="size-4 text-muted-foreground" aria-hidden />}
             onChange={setQuery}
             onKeyDown={event => {
@@ -136,10 +138,10 @@ export function ExistingSessionPicker({ busy, choices, state, routeLabel, feedba
               Live only
             </label>
             <div className="grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)] gap-2">
-              <Field label="Project directory" htmlFor={`${id}-directory`} labelClassName="text-xs font-medium">
-                <Select id={`${id}-directory`} className="truncate text-xs" value={directory} title={directory || undefined}
-                  options={[{ value: "", label: "All directories" }, ...filterChoices([directory, ...choices.map(session => session.cwd)])]}
-                  onChange={event => setDirectory(event.target.value)} />
+              <Field label="Project" htmlFor={`${id}-project`} labelClassName="text-xs font-medium">
+                <Select id={`${id}-project`} className="truncate text-xs" value={project} title={project || undefined}
+                  options={[{ value: "", label: "All projects" }, ...filterChoices([project, ...choices.map(session => session.project)])]}
+                  onChange={event => setProject(event.target.value)} />
               </Field>
               <Field label="Model" htmlFor={`${id}-model`} labelClassName="text-xs font-medium">
                 <Select id={`${id}-model`} className="truncate text-xs" value={model} title={model || undefined}
@@ -155,7 +157,12 @@ export function ExistingSessionPicker({ busy, choices, state, routeLabel, feedba
         </div>
         {feedback}
       </div>
-      {notice && <p role="status" className="px-4 py-6 text-center text-muted-foreground">{notice}</p>}
+      {notice && (
+        <div role="status" className="px-4 py-6 text-center text-muted-foreground">
+          <p>{notice}</p>
+          {state === "ready" && <p className="mt-2 text-xs">Only live sessions and sessions Gavel can resume for this project appear here.</p>}
+        </div>
+      )}
       {options.length > 0 && (
         <ul ref={list} aria-label="Available sessions" className="m-0 list-none divide-y divide-border p-0" onKeyDown={event => {
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;

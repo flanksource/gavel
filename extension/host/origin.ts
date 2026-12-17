@@ -52,6 +52,14 @@ export function bookmarkletFrame(
     return { src: url.href, origin };
 }
 
+export function webFrame(options: { server: string; documentUrl: string; session: string }) {
+  const url = new URL("/_assets/review/web.html", options.server);
+  const parentOrigin = bookmarkletParentOrigin(options.documentUrl);
+  if (!/^https?:/.test(parentOrigin) || !/^https?:$/.test(url.protocol)) throw new Error("Gavel requires HTTP(S) pages");
+  url.search = new URLSearchParams({ parentOrigin, bridgeSession: options.session }).toString();
+  return { src: url.href, origin: url.origin };
+}
+
 export function matchesBookmarkletParent(options: { expected: string; received: string }): boolean {
   // Chromium with file access serializes file message origins as file://.
   return options.expected === "null" ? options.received === "null" || options.received === "file://" : options.received === options.expected;

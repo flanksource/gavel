@@ -513,6 +513,33 @@ describe("starting and choosing sessions", () => {
     await waitFor(() => expect(writeSiteSettings).toHaveBeenLastCalledWith(7, { enabled: true, session: "s-new" }, { preserveSession: false }));
   });
 
+  it.each(["abc12345-67", " DEF67890 ", "http://localhost:9020/sessions/def67890-1234"])("selects a session from another project by %s without switching site projects", async query => {
+    const alternate = { ...SESSION, id: "abc12345-6789", captainSessionId: "def67890-1234", title: "Draft guide", project: "Docs", cwd: "/work/site/guide" };
+    agentSessions.mockResolvedValue([SESSION, alternate]);
+    open({ site: { session: SESSION.id, enabled: true } });
+    await enabledSwitch();
+    fireEvent.click(await screen.findByRole("button", { name: "Switch session" }));
+    const sessions = within(screen.getByRole("region", { name: "Existing sessions" }));
+    expect(sessions.getByRole("option", { name: "All projects" })).toBeTruthy();
+    fireEvent.change(sessions.getByLabelText("Project"), { target: { value: "Docs" } });
+    fireEvent.change(sessions.getByRole("searchbox"), { target: { value: query } });
+    fireEvent.click(sessions.getByRole("button", { name: /Draft guide/ }));
+    await waitFor(() => expect(writeSiteSettings).toHaveBeenLastCalledWith(7, { enabled: true, session: alternate.id }, { preserveSession: false }));
+    expect(writeGlobalDefaults).not.toHaveBeenCalled();
+  });
+
+  it("explains which sessions are available when a dashboard URL has no match", async () => {
+    agentSessions.mockResolvedValue([SESSION, { ...SESSION, id: "other", title: "Other session" }]);
+    open({ site: { session: SESSION.id, enabled: true } });
+    await enabledSwitch();
+    fireEvent.click(await screen.findByRole("button", { name: "Switch session" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search sessions" }), {
+      target: { value: "http://localhost:9020/sessions/def67890-1234" },
+    });
+    expect(screen.queryByRole("button", { name: /Other session/ })).toBeNull();
+    expect(screen.getByText(/Only live sessions and sessions Gavel can resume/)).toBeTruthy();
+  });
+
   it("shows and filters by working directory when switching between sessions with the same title", async () => {
     const alternate = { id: "s-2", source: "claude", title: "Fix layout", cwd: "/workspace/example/storefront", inCmux: true };
     agentSessions.mockResolvedValue([SESSION, alternate, { ...alternate, id: "s-3", cwd: "/workspace/example/admin" }]);

@@ -7,8 +7,10 @@ export function pickerSessions(options: { sessions: AgentSession[] | undefined; 
   if (!sessions) return [];
   const items: AgentPickerSession[] = sessions.map(session => ({
     id: session.id,
+    ...(session.captainSessionId ? { captainSessionId: session.captainSessionId } : {}),
     source: session.source,
     title: session.title,
+    ...(session.project ? { project: session.project } : {}),
     ...(session.provider ? { provider: session.provider } : {}),
     ...(session.model ? { model: session.model } : {}),
     ...(session.cwd ? { cwd: session.cwd } : {}),

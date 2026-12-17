@@ -14,7 +14,7 @@ import { gavelTodoActions, type GavelTodoOptions } from "./host-gavel";
 import { acquireGrab } from "./host-grab";
 import { closeTodoModal, openTodoModal } from "./host-todo-modal";
 import { sidebarWidth } from "./host-resize";
-import { bookmarkletFrame, type GavelPanelFrame } from "./origin";
+import { bookmarkletFrame, webFrame, type GavelPanelFrame } from "./origin";
 import { SITE_SETTINGS_KEY, parseSessionTarget, withSiteSession, withSiteTarget } from "./site-settings";
 
 declare global {
@@ -23,7 +23,8 @@ declare global {
 
 type Capture = (target: Element | ScreenshotTarget) => Promise<CommentScreenshotCapture>;
 
-export type HostOptions = {
+export type HostOptions = { web: true; server: string } | {
+  web?: false;
   onClose?: () => void;
   gavel: GavelPanelFrame;
   capture: Capture;
@@ -33,13 +34,15 @@ export type HostOptions = {
 export function installBookmarklet(options: HostOptions) {
   if (window.__GAVEL_GRABBER__) {
     // Activating an open grabber again (the popup changed its session) reloads the panel only if its settings changed.
-    window.__GAVEL_GRABBER__.reconfigure(options.gavel);
+    if (!options.web) window.__GAVEL_GRABBER__.reconfigure(options.gavel);
     window.__GAVEL_GRABBER__.focus();
     return;
   }
   if (!["http:", "https:", "file:"].includes(location.protocol)) throw new Error("The shared page agent requires an HTTP(S) or file document");
   const session = crypto.randomUUID();
-  const { src: frameSrc, origin } = bookmarkletFrame({ documentUrl: location.href, session, panel: options.gavel });
+  const { src: frameSrc, origin } = options.web
+    ? webFrame({ documentUrl: location.href, session, server: options.server })
+    : bookmarkletFrame({ documentUrl: location.href, session, panel: options.gavel });
   let ready = false;
   let closed = false;
   let screenshotRequested = false;
@@ -64,7 +67,10 @@ export function installBookmarklet(options: HostOptions) {
     },
   });
 
-  const takeScreenshot = (target: Element | ScreenshotTarget) => withOverlaysHidden({ overlays: [ui.root], work: () => options.capture(target) });
+  const takeScreenshot = (target: Element | ScreenshotTarget) => {
+    if (options.web) throw new Error("Screenshots require the Gavel extension");
+    return withOverlaysHidden({ overlays: [ui.root], work: () => options.capture(target) });
+  };
   // The toolbar's Comment actions start the page agent's own selection, which arrives in receive() like a picked one.
   const commentFromToolbar = (context: ContextMenuActionContext, { screenshot }: { screenshot: boolean }) => {
     if (!context.enterPromptMode) throw new Error("React Grab offered no way to start a comment on the selected element");
@@ -110,16 +116,16 @@ export function installBookmarklet(options: HostOptions) {
   const start = () => startPageAgent({ root: document.body, page: location.href, sourceContext: { mode: "external-document", url: location.href }, send: receive, error, picker: owned.grab, onFrameLayout: ui.reposition });
   let agent: ReturnType<typeof startPageAgent>;
   try {
-    const gavel = gavelTodoActions({ grab: owned.grab, server: options.gavel.server, todoRelay: options.gavel.todoRelay, capture: takeScreenshot, upload: options.upload, openModal: openTodoModal });
+    const gavel = options.web ? undefined : gavelTodoActions({ grab: owned.grab, server: options.gavel.server, todoRelay: options.gavel.todoRelay, capture: takeScreenshot, upload: options.upload, openModal: openTodoModal });
     unregisterPlugin = registerGrabberPlugin({
       grab: owned.grab,
       comment: commentPlugin,
       plugin: grabberPlugin({
         enabled: ({ element }) => !element.closest("[data-react-grab-ignore]"),
         onComment: commentFromToolbar,
-        captureSupported: () => true,
+        captureSupported: () => !options.web,
         capture: takeScreenshot,
-        gavel,
+        ...(gavel ? { gavel } : {}),
       }),
     });
     registerSidebarButton(!ui.minimized());
@@ -193,7 +199,10 @@ export function installBookmarklet(options: HostOptions) {
     } catch (cause) { error(cause); }
   }
   window.addEventListener("message", onMessage);
-  const startup = setTimeout(() => { if (!ready) ui.error("Gavel comments could not load. Check that the extension is enabled and this page permits extension frames."); }, 15000);
+  if (options.web) ui.showRail();
+  const startup = setTimeout(() => {
+    if (!ready) ui.error(options.web ? "Cannot load the Gavel panel. Check the dashboard address and that this site allows frames, or use the Gavel extension." : "Gavel comments could not load. Check that the extension is enabled and this page permits extension frames.");
+  }, 15000);
   const navigation = setInterval(() => {
     if (state.url === location.href) return;
     version++; agent.dispose();
@@ -202,7 +211,7 @@ export function installBookmarklet(options: HostOptions) {
   }, 250);
   function close() {
     closed = true; version++; clearTimeout(startup); clearInterval(navigation); window.removeEventListener("message", onMessage); agent.dispose(); releaseGrab(); ui.close(); delete window.__GAVEL_GRABBER__;
-    options.onClose?.();
+    if (!options.web) options.onClose?.();
   }
   window.__GAVEL_GRABBER__ = {
     focus() { agent.receive({ type: "mode", mode: "off" }); ui.open(); ui.frame.focus(); },

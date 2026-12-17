@@ -99,6 +99,8 @@ export type SaveCommentAgentRequest = {
  * it resumes that same session (`resumable`).
  */
 export type GavelAgentSession = {
+  project?: string;
+  captainSessionId?: string;
   id: string;
   source: string;
   provider?: string;

@@ -233,14 +233,14 @@ describe("EnableCard selected session", () => {
     expect(props.onUse).not.toHaveBeenCalled();
   });
 
-  it("sorts existing sessions by last use and combines live, directory and model filters", async () => {
+  it("sorts existing sessions by last use and combines live, project and model filters", async () => {
     const dir = "/workspace/shop";
     const model = "example-agent";
-    const older = { ...LAYOUT, cwd: dir, model, lastUsedAt: "2026-01-01T09:00:00Z", status: "not in cmux" };
+    const older = { ...LAYOUT, project: "Store", cwd: dir, model, lastUsedAt: "2026-01-01T09:00:00Z", status: "not in cmux" };
     const newer = { ...REVIEW, cwd: "/workspace/docs", model, lastUsedAt: "2026-01-02T09:00:00Z" };
     const retired = "/workspace/retired";
-    const ended = { ...ENDED, cwd: retired, model, lastUsedAt: "2026-01-03T09:00:00Z" };
-    const unknown = { id: "session-unknown", title: "Unknown model", source: "codex", cwd: dir };
+    const ended = { ...ENDED, project: "Archive", cwd: retired, model, lastUsedAt: "2026-01-03T09:00:00Z" };
+    const unknown = { id: "session-unknown", title: "Unknown model", source: "codex", project: "Store", cwd: `${dir}/nested` };
     const props = card({ sessions: { items: [older, unknown, ended, newer], state: "ready" } });
     render(<EnableCard {...props} />);
     fireEvent.click(sessionPicker("Use an existing session"));
@@ -252,10 +252,14 @@ describe("EnableCard selected session", () => {
     fireEvent.change(filters.getByLabelText("Sort by"), { target: { value: "oldest" } });
     expect(optionTitles()).toEqual([older.title, newer.title, ended.title, unknown.title]);
     fireEvent.click(filters.getByRole("checkbox", { name: "Live only" }));
-    const directory = filters.getByLabelText("Project directory");
-    fireEvent.change(directory, { target: { value: retired } });
+    fireEvent.change(sessionSearch(), { target: { value: unknown.id.slice(0, 10) } });
+    expect(optionTitles()).toEqual([unknown.title]);
+    fireEvent.change(sessionSearch(), { target: { value: "" } });
+    const project = filters.getByLabelText("Project");
+    expect(filters.getByText("All projects")).toBeTruthy();
+    fireEvent.change(project, { target: { value: "Archive" } });
     expect(screen.getByText("No sessions match these filters.")).toBeTruthy();
-    fireEvent.change(directory, { target: { value: dir } });
+    fireEvent.change(project, { target: { value: "Store" } });
     expect(optionTitles()).toEqual([older.title, unknown.title]);
     fireEvent.change(filters.getByLabelText("Model"), { target: { value: model } });
     expect(optionTitles()).toEqual([older.title]);

@@ -10,6 +10,8 @@ import { runtimeOfSpecValue, specValueOfRuntime, type RuntimeCatalog } from "./r
 
 /** An agent session offered by the host. */
 export type AgentPickerSession = {
+  project?: string;
+  captainSessionId?: string;
   id: string;
   title: string;
   /** The agent that runs it (claude, codex); names the identity when no `model` is known. */
