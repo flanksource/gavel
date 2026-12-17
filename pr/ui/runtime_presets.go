@@ -1,3 +1,5 @@
+// The runtime preset library: a local dashboard's presets from a project's or serve's own
+// directories and database, and a hosted organization's from its namespace of captain's database.
 package ui
 
 import (
@@ -13,6 +15,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/runtimeprofiles"
+	"github.com/flanksource/gavel/tenant"
 )
 
 type runtimePresetLibraryResponse struct {
@@ -35,12 +38,39 @@ type runtimePresetResolveResponse struct {
 }
 
 func (s *Server) handleSettingsRuntimePresets(w http.ResponseWriter, r *http.Request) {
+	if s.hosted {
+		s.handleOrganizationRuntimePresets(w, r)
+		return
+	}
 	dir, err := s.runtimePresetDir(r)
 	if err != nil {
 		respondError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	catalog, err := runtimePresetCatalog(r.Context(), dir)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	serveRuntimePresetLibrary(w, r, catalog)
+}
+
+// handleOrganizationRuntimePresets serves a hosted organization's preset library: its presets in
+// its namespace of captain's database, beside captain's built-ins. Every member reads it; only an
+// admin changes it, since its presets decide what the organization's runs do.
+func (s *Server) handleOrganizationRuntimePresets(w http.ResponseWriter, r *http.Request) {
+	scope := tenant.FromContext(r.Context())
+	if r.Method != http.MethodGet && !scope.IsAdmin() {
+		writeJSONError(w, http.StatusForbidden, errors.New("only an organization admin can change its runtime presets"))
+		return
+	}
+	open := func(context.Context) (*captaindb.DB, error) { return captaindb.Use(s.orgDB) }
+	source, err := runtimeprofiles.NewDBSource(runtimeprofiles.DBSourceOptions{Read: open, Write: open, Namespace: scope.OrgID.String()})
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	catalog, err := runtimeprofiles.NewCatalog(source, runtimeprofiles.NewBuiltinSource())
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return

@@ -216,6 +216,10 @@ func (s *Server) hostedRunContext(ctx context.Context, dir string) (todoRunConte
 	}
 	host.ModelDefault = s.tokenStepModel(tenant.FromContext(ctx))
 	definition := host.Def.Definition()
+	presets, err := todoRunPresetOptions(ctx, host)
+	if err != nil {
+		return todoRunContextResponse{}, err
+	}
 	promptDefaults, err := todoRunPromptDefaults(ctx, host)
 	if err != nil {
 		return todoRunContextResponse{}, err
@@ -240,7 +244,7 @@ func (s *Server) hostedRunContext(ctx context.Context, dir string) (todoRunConte
 	}
 	modes, models := stepDefaultRuntimes(promptDefaults)
 	return todoRunContextResponse{
-		RuntimePresets:  []runtimeprofiles.Preset{},
+		RuntimePresets:  presets,
 		RuntimeProfiles: []todoRunRuntimeProfileOption{},
 		Modes:           modes,
 		Runtimes:        runtimeFamiliesOf(modes),
