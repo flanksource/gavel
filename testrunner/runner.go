@@ -23,12 +23,12 @@ import (
 	"github.com/flanksource/clicky/api/icons"
 	"github.com/flanksource/clicky/exec"
 	"github.com/flanksource/clicky/task"
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons-db/git"
 	commonsCtx "github.com/flanksource/commons/context"
 	"github.com/flanksource/commons/duration"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/baseline"
-	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/git/changeset"
 	"github.com/flanksource/gavel/prepare"
@@ -123,6 +123,7 @@ type TestOrchestrator struct {
 	selector            *selectorContext
 	remoteFrameworks    []Framework // RemoteFrameworks, parsed by Run
 	prepared            map[preparedPackage]prepare.Environment
+	goCache             *goCacheReport // nil outside a gavel-proxy job
 }
 
 // RunOptions configures test execution behavior.
@@ -843,7 +844,14 @@ func (o *TestOrchestrator) Run() (parsers.TestSuiteResults, error) {
 		o.remoteFrameworks = append(o.remoteFrameworks, fw)
 	}
 
+	ctx := o.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	o.goCache = newGoCacheReport()
 	results, err := o.detectAndRun(detected)
+	// A cancelled run still reports the packages it finished.
+	o.goCache.send(context.WithoutCancel(ctx))
 	// Safe as Info again: clicky's task renderer installs a serializing
 	// logger writer while active, so this line waits on the same mutex
 	// as tick renders and can't interleave mid-frame.
