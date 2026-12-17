@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	clickytask "github.com/flanksource/clicky/task"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/fixtures/kinds/pullrequest"
 	"github.com/flanksource/gavel/testrunner"
@@ -130,6 +131,8 @@ var _ = Describe("fixtures UI command", func() {
 		Expect(runErr).To(HaveOccurred())
 
 		server := testui.NewServer()
+		// Without its own source the server counts task groups other specs left unfinished as running.
+		server.SetTaskSource(func() []clickytask.TaskSnapshot { return nil })
 		reran := false
 		server.SetRerunFunc(func(testui.RerunRequest, *testui.RerunOutputBuffer) error { reran = true; return nil })
 		served := httptest.NewServer(server.Handler())
