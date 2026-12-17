@@ -171,6 +171,13 @@ func (d *Dispatcher) credentials(ctx context.Context, org uuid.UUID, user *uuid.
 		credentials = append(credentials, substrate.Credential{Host: k.Host, Header: k.Header, Prefix: k.Prefix, Env: k.Env, URI: d.CredentialURI(run, k.Provider)})
 		keys = append(keys, key)
 	}
+	// A token whose budget is used up holds back the agent runs that would call it, as the
+	// organization's model budgets do.
+	if spec.Kind == "agent" {
+		if err := UsedUpTokens(ctx, d.Keys, keys); err != nil {
+			return nil, nil, err
+		}
+	}
 	return credentials, keys, nil
 }
 
@@ -455,7 +462,7 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 	run.mu.Lock()
 	run.handle = handle
 	run.mu.Unlock()
-	d.track(run.ID, scope.OrgID, recorded.modelCalls(spec), spec.Models, func(reason error) {
+	d.track(run.ID, scope.OrgID, recorded.modelCalls(spec), spec.Models, recorded.keys, func(reason error) {
 		d.setStatusMessage(context.WithoutCancel(ctx), run.ID, "stopping", "stopped: "+reason.Error())
 		if err := handle.Cancel(context.WithoutCancel(ctx)); err != nil {
 			logger.Warnf("stop sandbox run %s: %v", run.ID, err)
@@ -526,6 +533,9 @@ type recordedRun struct {
 	credentials []substrate.Credential
 	env         map[string]string
 	template    OrgTemplate
+	// keys are the model keys an agent run started with, whose used-up budgets stop it; none for
+	// another run, as the organization's model budgets don't hold it back.
+	keys []modelkeys.Summary
 	// ownKeys is whether its model keys are all its user's own, so the organization's model
 	// budgets don't hold it back: the user pays for its calls.
 	ownKeys bool
@@ -588,6 +598,9 @@ func (d *Dispatcher) record(ctx context.Context, id uuid.UUID, scope tenant.Scop
 		return recordedRun{}, err
 	}
 	recorded := recordedRun{credentials: credentials, ownKeys: len(keys) > 0 && !slices.ContainsFunc(keys, func(key modelkeys.Summary) bool { return !key.Personal })}
+	if spec.Kind == "agent" {
+		recorded.keys = keys
+	}
 	if err := d.withGitHubCredential(ctx, id, scope.OrgID, spec, &recorded); err != nil {
 		return recordedRun{}, fmt.Errorf("start sandbox run %s: %w", id, err)
 	}
@@ -748,7 +761,7 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 	watchCtx, stopWatching := context.WithTimeout(runCtx, d.RunLifetime())
 	running := make(chan struct{})
 	go d.watchActor(watchCtx, id, JobName(id), running)
-	d.track(id, scope.OrgID, recorded.modelCalls(spec), spec.Models, func(reason error) {
+	d.track(id, scope.OrgID, recorded.modelCalls(spec), spec.Models, recorded.keys, func(reason error) {
 		d.setStatusMessage(context.WithoutCancel(ctx), id, "stopping", "stopped: "+reason.Error())
 		stop(reason)
 	})

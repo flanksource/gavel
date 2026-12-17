@@ -163,6 +163,47 @@ func TestCredentialFetchRefusesAnOrganizationWhoseModelBudgetIsUsedUp(t *testing
 	assert.JSONEq(t, `{"value":"sk-ant-oat01-route-test-key-9876"}`, body)
 }
 
+func TestCredentialFetchRefusesATokenWhoseBudgetIsUsedUp(t *testing.T) {
+	useModelKeyKeeper(t)
+	db, _, org := openOrgDB(t)
+	keys := modelkeys.Store{DB: db}
+	team, err := keys.Add(t.Context(), org, nil, modelkeys.NewKey{Name: "Team", Kind: "anthropic-api-key", Value: modelKeysTestAPIKey})
+	require.NoError(t, err)
+	team, err = keys.SetBudget(t.Context(), org, team.ID, &modelkeys.Budget{Resource: budget.Tokens, Amount: 5000, Window: "now/M"})
+	require.NoError(t, err)
+	run := func() uuid.UUID {
+		id := uuid.New()
+		require.NoError(t, db.Exec(`INSERT INTO sandbox_runs (id, org_id, kind, status, backend, spec) VALUES (?, ?, 'agent', 'running', 'substrate', '{"kind":"agent"}')`, id, org).Error)
+		return id
+	}
+	pinned, unpinned := run(), run()
+	require.NoError(t, keys.Pin(t.Context(), pinned, []modelkeys.Summary{team}))
+	api := &CredentialsAPI{DB: db, Keys: keys, Atespace: "ate-env", RunLifetime: 75 * time.Minute, Token: "provider-token", Budgets: &budget.Store{DB: db}}
+	fetch := func(run uuid.UUID) (int, string) {
+		body := `{"run":"` + run.String() + `","provider":"anthropic","actor":"` + sandbox.SubstrateActor("ate-env", run) + `"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/credentials/fetch", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer provider-token")
+		rec := httptest.NewRecorder()
+		api.Handler().ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+	status, body := fetch(pinned)
+	require.Equal(t, http.StatusOK, status, "its budget has room: %s", body)
+
+	session, turn := uuid.New(), uuid.New()
+	require.NoError(t, db.Exec(`INSERT INTO captain_sessions (id, source) VALUES (?, 'test')`, session).Error)
+	require.NoError(t, db.Exec(`INSERT INTO session_owners (session_id, org_id, run_id) VALUES (?, ?, ?)`, session, org, pinned).Error)
+	require.NoError(t, db.Exec(`INSERT INTO captain_turns (id, session_id, turn_index, status) VALUES (?, ?, 0, 'ended')`, turn, session).Error)
+	require.NoError(t, db.Exec(`INSERT INTO captain_model_calls (id, turn_id, call_index, model, provider, currency, input_tokens, created_at)
+		VALUES (?, ?, 0, 'claude-sonnet', 'anthropic', 'USD', 5000, now())`, uuid.New(), turn).Error)
+	for _, run := range []uuid.UUID{pinned, unpinned} {
+		status, body = fetch(run)
+		assert.Equal(t, http.StatusForbidden, status, body)
+		assert.Contains(t, body, `budget used up: this organization's Anthropic LLM token \"Team\" has used 5000 tokens of its 5000 tokens budget since `)
+		assert.NotContains(t, body, modelKeysTestAPIKey)
+	}
+}
+
 func TestCredentialFetchGivesAGitHubRepositorysRunATokenThatOnlyReads(t *testing.T) {
 	db, _, org := openOrgDB(t)
 	require.NoError(t, db.Exec(`INSERT INTO github_installations (id, org_id, account_login, account_type) VALUES (2, ?, 'acme', 'Organization')`, org).Error)

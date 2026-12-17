@@ -604,6 +604,28 @@ func (s Store) RunKeyIsOwn(ctx context.Context, run uuid.UUID, provider string) 
 	return len(own) == 1 && own[0], nil
 }
 
+// RunOrgKey is the organization key of provider org's run gets, as RunValue decrypts it: the key
+// it started with or, without one or once that was deleted, the one org's runs use. ok is false
+// for a run on its user's own key, and when org has no key of provider.
+func (s Store) RunOrgKey(ctx context.Context, org, run uuid.UUID, provider string) (key Summary, ok bool, err error) {
+	var rows []struct {
+		KeyID    *uuid.UUID
+		Personal bool
+	}
+	if err := s.DB.WithContext(ctx).Raw(`SELECT key_id, personal FROM sandbox_run_model_keys WHERE run_id = ? AND provider = ?`, run, provider).
+		Scan(&rows).Error; err != nil {
+		return Summary{}, false, fmt.Errorf("read run %s's %s key: %w", run, provider, err)
+	}
+	switch {
+	case len(rows) == 1 && rows[0].Personal:
+		return Summary{}, false, nil
+	case len(rows) == 1 && rows[0].KeyID != nil:
+		key, err := s.get(ctx, org, *rows[0].KeyID)
+		return key, err == nil, err
+	}
+	return s.InUseOf(ctx, org, provider)
+}
+
 // owner is encrypted in front of a key and checked on decrypting, so a ciphertext copied into
 // another org's row or another provider's isn't used there.
 func owner(org uuid.UUID, provider string) string {

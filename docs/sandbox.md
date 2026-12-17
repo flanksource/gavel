@@ -330,7 +330,13 @@ created from the runner image. The environment is deleted once the job exits or 
   same provider; a fallback that key doesn't enable, or whose provider the organization has no key
   of, is dropped, and the run's record (`droppedFallbacks`) and its **Fallbacks dropped** on the
   Runs page name it. A run's spend stops at what the model cost budgets of its model and its
-  fallbacks leave. A member's own key of a provider (a Claude subscription or Anthropic API key,
+  fallbacks leave. A token can have its own budget (`PUT`/`DELETE
+  /api/model-keys/{id}/budget`, `{"resource": "usd" or "tokens", "amount", "window"}`, the windows
+  organization budgets take), which counts the calls of the runs that started with it to its
+  provider's models, Claude's through OpenRouter included, from when it was set up: once it is
+  used up, an agent run that would use the token, for its model or a fallback's, is refused
+  saying so, the runs that started with it stop as a used-up organization budget stops them, and
+  the credential provider is refused it. A member's own key of a provider (a Claude subscription or Anthropic API key,
   under their profile's Model keys) takes the place of the organization's for the agent runs they
   start: those runs call any model, at any effort the model takes, gavel's own steps keep their
   prompt's model on it, and a step whose prompt's provider neither has a key of runs on the

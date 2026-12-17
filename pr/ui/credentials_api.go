@@ -116,6 +116,23 @@ func (a *CredentialsAPI) handleFetch(w http.ResponseWriter, r *http.Request) {
 		a.fetchGitHubToken(w, r, run, refuse)
 		return
 	}
+	// An organization's token whose budget is used up is refused, as its runs are stopped.
+	key, orgKey, err := a.Keys.RunOrgKey(r.Context(), run.Org, run.ID, body.Provider)
+	if err != nil {
+		logger.Errorf("credential fetch for run %s: %v", run.ID, err)
+		writeCIError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if orgKey {
+		if err := sandbox.UsedUpTokens(r.Context(), a.Keys, []modelkeys.Summary{key}); errors.Is(err, sandbox.ErrBudgetUsedUp) {
+			refuse(http.StatusForbidden, err.Error())
+			return
+		} else if err != nil {
+			logger.Errorf("credential fetch for run %s: %v", run.ID, err)
+			writeCIError(w, http.StatusInternalServerError, "could not read the budget of the run's LLM token")
+			return
+		}
+	}
 	value, err := a.Keys.RunValue(r.Context(), run.Org, run.ID, body.Provider)
 	if errors.Is(err, modelkeys.ErrNotFound) {
 		refuse(http.StatusNotFound, err.Error())
