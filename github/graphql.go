@@ -1,14 +1,18 @@
 package github
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github/activity"
+	"github.com/flanksource/gavel/github/resource"
 	"github.com/flanksource/gavel/pr/model"
 )
 
@@ -174,8 +178,19 @@ type graphQLData struct {
 }
 
 type graphQLRepository struct {
-	PullRequest  *graphQLPR           `json:"pullRequest"`
+	PullRequest  json.RawMessage      `json:"pullRequest"`
 	PullRequests *graphQLPRConnection `json:"pullRequests"`
+}
+
+func (r graphQLRepository) decodePullRequest() (*graphQLPR, error) {
+	if len(r.PullRequest) == 0 {
+		return nil, fmt.Errorf("GraphQL response is missing pullRequest")
+	}
+	var pr *graphQLPR
+	if err := json.Unmarshal(r.PullRequest, &pr); err != nil {
+		return nil, fmt.Errorf("parse GraphQL pull request: %w", err)
+	}
+	return pr, nil
 }
 
 type graphQLPRConnection struct {
@@ -537,6 +552,9 @@ func (n graphQLCheckNode) statusContextToStatusCheck() model.StatusCheck {
 	return sc
 }
 
+// ErrPRUnavailable identifies a missing PR or one the caller can no longer read.
+var ErrPRUnavailable = errors.New("pull request unavailable")
+
 func FetchPR(opts Options, prNumber int) (*model.PRInfo, error) {
 	return fetchPR(opts, prNumber, "")
 }
@@ -557,31 +575,52 @@ func fetchPR(opts Options, prNumber int, protectionFields string) (*model.PRInfo
 		return nil, err
 	}
 
-	parts := strings.SplitN(repo, "/", 2)
-	if len(parts) != 2 {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
 		return nil, fmt.Errorf("invalid repo format %q, expected owner/repo", repo)
 	}
-	owner, name := parts[0], parts[1]
 
-	var query string
-	variables := map[string]any{"owner": owner, "repo": name}
+	read := pullRequestRead{repo: repo, number: prNumber, variables: map[string]any{"owner": owner, "repo": name}}
+	id := repo + ":number:" + strconv.Itoa(prNumber)
 
 	if prNumber > 0 {
-		query = prByNumberQuery
-		variables["number"] = prNumber
+		read.query = prByNumberQuery
+		read.variables["number"] = prNumber
 	} else {
 		branch, err := opts.currentBranch()
 		if err != nil {
 			return nil, fmt.Errorf("no PR number and cannot determine branch: %w", err)
 		}
-		query = prByBranchQuery
-		variables["branch"] = branch
+		read.query = prByBranchQuery
+		read.variables["branch"] = branch
+		id = repo + ":branch:" + branch
 	}
-	query += fmt.Sprintf(prFragment, protectionFields)
+	read.query += fmt.Sprintf(prFragment, protectionFields)
+	if protectionFields != "" {
+		id += ":requirements"
+	}
 
-	ctx := opts.context()
-	logger.Tracef("fetching PR via GraphQL (pr=%s, repo=%s)", formatPRArg(prNumber), repo)
-	respBody, _, err := postGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, query, variables)
+	// Detail includes viewer permissions and merge readiness used by mutations.
+	request := resource.Request{Name: "pull-request-details", Scope: opts.readScope(token), ID: id, TTL: 5 * time.Second, Force: true}
+	return resource.Read(opts.context(), request, func(ctx context.Context) (*model.PRInfo, error) {
+		detail, err := read.load(ctx, token)
+		if prAccessDenied(err) {
+			return nil, fmt.Errorf("%w: %w", ErrPRUnavailable, err)
+		}
+		return detail, err
+	})
+}
+
+type pullRequestRead struct {
+	repo      string
+	number    int
+	query     string
+	variables map[string]any
+}
+
+func (read pullRequestRead) load(ctx context.Context, token string) (*model.PRInfo, error) {
+	logger.Tracef("fetching PR via GraphQL (pr=%s, repo=%s)", formatPRArg(read.number), read.repo)
+	respBody, _, err := postGraphQL(ctx, token, graphqlEndpoint(), activity.KindGraphQL, read.query, read.variables)
 	if err != nil {
 		return nil, err
 	}
@@ -592,13 +631,21 @@ func fetchPR(opts Options, prNumber int, protectionFields string) (*model.PRInfo
 	}
 
 	var gqlPR *graphQLPR
-	if prNumber > 0 {
-		gqlPR = result.Data.Repository.PullRequest
-	} else if result.Data.Repository.PullRequests != nil && len(result.Data.Repository.PullRequests.Nodes) > 0 {
+	if read.number > 0 {
+		gqlPR, err = result.Data.Repository.decodePullRequest()
+		if err != nil {
+			return nil, err
+		}
+	} else if result.Data.Repository.PullRequests == nil || result.Data.Repository.PullRequests.Nodes == nil {
+		return nil, fmt.Errorf("GraphQL response is missing pullRequests nodes")
+	} else if len(result.Data.Repository.PullRequests.Nodes) > 0 {
 		gqlPR = &result.Data.Repository.PullRequests.Nodes[0]
 	}
 	if gqlPR == nil {
-		return nil, fmt.Errorf("no PR found for %s in %s", formatPRArg(prNumber), repo)
+		return nil, fmt.Errorf("%w: no PR found for %s in %s", ErrPRUnavailable, formatPRArg(read.number), read.repo)
+	}
+	if gqlPR.Number <= 0 || (read.number > 0 && gqlPR.Number != read.number) {
+		return nil, fmt.Errorf("expected PR %s in %s, received #%d", formatPRArg(read.number), read.repo, gqlPR.Number)
 	}
 
 	if err := completeReviewThreads(ctx, token, gqlPR); err != nil {
@@ -613,6 +660,24 @@ func fetchPR(opts Options, prNumber int, protectionFields string) (*model.PRInfo
 	pr := gqlPR.toPRInfo()
 	logger.Debugf("fetched PR #%d %q (%s, %d checks)", pr.Number, pr.Title, pr.State, len(pr.StatusCheckRollup))
 	return pr, nil
+}
+
+func prAccessDenied(err error) bool {
+	if response, ok := errors.AsType[*graphQLHTTPError](err); ok {
+		return !response.rateLimited && (response.status == http.StatusUnauthorized || response.status == http.StatusForbidden || response.status == http.StatusNotFound)
+	}
+	if response, ok := errors.AsType[*GraphQLError](err); ok {
+		for _, code := range response.types {
+			if prGraphQLAccessDenied(code) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func prGraphQLAccessDenied(code string) bool {
+	return code == "FORBIDDEN" || code == "NOT_FOUND" || code == "UNAUTHORIZED"
 }
 
 func formatPRArg(prNumber int) string {

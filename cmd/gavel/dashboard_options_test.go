@@ -37,12 +37,14 @@ func clerkDashboardOptions() DashboardOptions {
 	}
 }
 
-func TestDashboardOptionsValidate(t *testing.T) {
-	for _, test := range []struct {
-		name   string
-		modify func(*DashboardOptions)
-		want   []string
-	}{
+type dashboardValidationCase struct {
+	name   string
+	modify func(*DashboardOptions)
+	want   []string
+}
+
+func dashboardAuthCases() []dashboardValidationCase {
+	return []dashboardValidationCase{
 		{"none by default", func(o *DashboardOptions) { *o = DashboardOptions{Auth: "none"} }, nil},
 		{"clerk fully configured", func(*DashboardOptions) {}, nil},
 		{"clerk with an origin-only public URL and port", func(o *DashboardOptions) { o.PublicURL = "http://localhost:9092" }, nil},
@@ -87,6 +89,11 @@ func TestDashboardOptionsValidate(t *testing.T) {
 		{"push server address without a port", func(o *DashboardOptions) { o.SSHAddr = "localhost" }, []string{
 			`--ssh-addr must be host:port like :2222, got "localhost"`,
 		}},
+	}
+}
+
+func dashboardSandboxCases() []dashboardValidationCase {
+	return []dashboardValidationCase{
 		{"docker sandbox", func(o *DashboardOptions) {
 			o.Sandbox, o.SandboxImage, o.SandboxServeAddr = "docker", "ghcr.io/flanksource/gavel-runner:1", "10.0.0.5:9092"
 		}, nil},
@@ -132,6 +139,11 @@ func TestDashboardOptionsValidate(t *testing.T) {
 		{"sandbox without clerk", func(o *DashboardOptions) { *o = DashboardOptions{Auth: "none", Sandbox: "docker"} }, []string{
 			"--sandbox runs hosted push checks and needs --auth clerk",
 		}},
+	}
+}
+
+func dashboardCredentialCases() []dashboardValidationCase {
+	return []dashboardValidationCase{
 		{"GitHub App with clerk", func(o *DashboardOptions) {
 			o.GitHubAppID, o.GitHubAppSlug, o.GitHubAppPrivateKey = "123", "gavel-dev", "/keys/app.pem"
 		}, nil},
@@ -165,6 +177,11 @@ func TestDashboardOptionsValidate(t *testing.T) {
 		{"GAVEL_SECRET_KEY not base64", func(o *DashboardOptions) { o.secretKey = "not base64!" }, []string{
 			"GAVEL_SECRET_KEY must be at least 32 random bytes, base64-encoded (it isn't valid base64)",
 		}},
+	}
+}
+
+func dashboardInfrastructureCases() []dashboardValidationCase {
+	return []dashboardValidationCase{
 		{"mission control configured", func(o *DashboardOptions) {
 			o.MissionControlURL, o.MissionControlInfra, o.missionControlToken = "https://mc.example.com/api", "namespace=gavel", "mc-token"
 		}, nil},
@@ -226,6 +243,11 @@ func TestDashboardOptionsValidate(t *testing.T) {
 		{"mission control without clerk", func(o *DashboardOptions) {
 			*o = DashboardOptions{Auth: "none", MissionControlURL: "https://mc.example.com/api"}
 		}, []string{"--mission-control-* flags serve the platform dashboard and need --auth clerk"}},
+	}
+}
+
+func dashboardBillingCases() []dashboardValidationCase {
+	return []dashboardValidationCase{
 		{"billing on substrate", func(o *DashboardOptions) {
 			o.Sandbox, o.SubstrateTemplate, o.SubstrateGavelName, o.credentialProviderToken = "substrate", "gavel-runner", "beta", "provider-token"
 			o.Billing, o.BillingPlans, o.clerkWebhookSecret = "clerk", "/etc/gavel/billing/plans.yaml", "whsec_abc"
@@ -252,7 +274,15 @@ func TestDashboardOptionsValidate(t *testing.T) {
 		{"billing without clerk", func(o *DashboardOptions) {
 			*o = DashboardOptions{Auth: "none", Billing: "clerk", BillingPlans: "plans.yaml"}
 		}, []string{"--billing clerk bills hosted organizations and needs --auth clerk"}},
-	} {
+	}
+}
+
+func TestDashboardOptionsValidate(t *testing.T) {
+	tests := append(dashboardAuthCases(), dashboardSandboxCases()...)
+	tests = append(tests, dashboardCredentialCases()...)
+	tests = append(tests, dashboardInfrastructureCases()...)
+	tests = append(tests, dashboardBillingCases()...)
+	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			opts := clerkDashboardOptions()
 			test.modify(&opts)

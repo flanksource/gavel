@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEventSourceFactory } from '@flanksource/clicky-ui/hooks';
 import { listingKey } from './cacheListings';
 import { openEventStream } from './eventHub';
 import { readLocalCache, writeLocalCache } from './localQueryCache';
 import { parseProcStatuses, procStatusQueryOptions } from './procStatusQuery';
 import { usePRRows } from './prRows';
 import { invalidateProjects, parseProjects, useProjectRows } from './projectRows';
-import { fetchJSON, queryKeys } from './query';
+import { currentAuthMode, fetchJSON, queryKeys } from './query';
+import { useHostedTodoChanges } from './todoChanges';
 import type { PRItem, Project, SearchConfig, Snapshot } from './types';
 import { useGitStream } from './useGitStream';
 
@@ -36,6 +38,8 @@ export interface AppQueryState {
 // organization's repositories as projects, its todo workspaces.
 export function useAppQueries({ enabled, prsEnabled = true, hostData, initialConfig }: { enabled: boolean; prsEnabled?: boolean; hostData: boolean; initialConfig: SearchConfig }): AppQueryState {
   const queryClient = useQueryClient();
+  const openStream = useEventSourceFactory(openEventStream);
+  useHostedTodoChanges(enabled && currentAuthMode() === 'clerk');
   const hostEnabled = enabled && hostData;
   const [processStreamError, setProcessStreamError] = useState('');
   const initialSnapshot = useRef(emptySnapshot(initialConfig)).current;
@@ -64,7 +68,7 @@ export function useAppQueries({ enabled, prsEnabled = true, hostData, initialCon
     retry: true,
     retryDelay: attempt => Math.min(1000 * (2 ** attempt), 15_000),
   }));
-  const [seededProjects] = useState(() => readLocalCache(PROJECTS_CACHE_KEY, parseProjects));
+  const [seededProjects] = useState(() => hostData ? readLocalCache(PROJECTS_CACHE_KEY, parseProjects) : undefined);
   const projectsQuery = useProjectRows({ enabled });
   const projectRows = useMemo(() => {
     if (!projectsQuery.data) return { projects: undefined, error: '' };
@@ -75,8 +79,8 @@ export function useAppQueries({ enabled, prsEnabled = true, hostData, initialCon
     }
   }, [projectsQuery.data]);
   useEffect(() => {
-    if (projectRows.projects) writeLocalCache(PROJECTS_CACHE_KEY, projectRows.projects);
-  }, [projectRows.projects]);
+    if (hostData && projectRows.projects) writeLocalCache(PROJECTS_CACHE_KEY, projectRows.projects);
+  }, [hostData, projectRows.projects]);
   // The app root loads the process-status map but only watches its error:
   // stream frames change it every few seconds, and re-rendering the whole
   // dashboard on each one wipes in-progress forms. Components that display it
@@ -98,7 +102,7 @@ export function useAppQueries({ enabled, prsEnabled = true, hostData, initialCon
   // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- the cleanup closes the stream, which drops its listeners
   useEffect(() => {
     if (!enabled || !prsEnabled) return;
-    const stream = openEventStream('/api/prs/stream');
+    const stream = openStream('/api/prs/stream');
     const onMessage = (event: Event) => {
       try {
         const incoming = withoutRows(parseSnapshot(JSON.parse((event as MessageEvent<string>).data)));
@@ -125,7 +129,7 @@ export function useAppQueries({ enabled, prsEnabled = true, hostData, initialCon
       stream.removeEventListener('message', onMessage);
       stream.close();
     };
-  }, [enabled, prsEnabled, initialSnapshot, queryClient]);
+  }, [enabled, prsEnabled, initialSnapshot, openStream, queryClient]);
 
   useEffect(() => {
     if (enabled && prsEnabled) return;
@@ -136,7 +140,7 @@ export function useAppQueries({ enabled, prsEnabled = true, hostData, initialCon
   // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- the cleanup closes the stream, which drops its listeners
   useEffect(() => {
     if (!hostEnabled) return;
-    const stream = openEventStream('/api/proc/status/stream');
+    const stream = openStream('/api/proc/status/stream');
     const onMessage = (event: Event) => {
       try {
         queryClient.setQueryData(queryKeys.processStatuses(), parseProcStatuses(JSON.parse((event as MessageEvent<string>).data)));
@@ -151,7 +155,7 @@ export function useAppQueries({ enabled, prsEnabled = true, hostData, initialCon
       stream.removeEventListener('message', onMessage);
       stream.close();
     };
-  }, [hostEnabled, queryClient]);
+  }, [hostEnabled, openStream, queryClient]);
 
   // Git state is pushed, not polled: a generation change invalidates the
   // project git queries wherever they are mounted.
@@ -168,7 +172,11 @@ export function useAppQueries({ enabled, prsEnabled = true, hostData, initialCon
   }, [queryClient]);
 
   const projectFailure = projectsQuery.failureReason ?? projectsQuery.error;
-  const prList = prRows.data?.rows ?? noPRs;
+  const prList = useMemo(() => {
+    const rows = prRows.data?.rows ?? noPRs;
+    if (prQuery.data?.showClosed) return rows;
+    return rows.filter(pr => pr.state !== 'CLOSED' && pr.state !== 'MERGED');
+  }, [prQuery.data?.showClosed, prRows.data?.rows]);
   const snapshot = useMemo(() => {
     const status = prQuery.data ?? (prQuery.error ? { ...initialSnapshot, error: errorMessage(prQuery.error) } : initialSnapshot);
     return { ...status, prs: prList };

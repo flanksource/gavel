@@ -14,6 +14,7 @@ const fixtureEditorCalls = vi.hoisted(() => ({
 }));
 
 vi.mock('@flanksource/clicky-ui/data', () => ({
+  debugCaptureHeaders: () => ({}),
   FixtureEditor: (props: FixtureEditorProps) => {
     fixtureEditorCalls.props.push(props);
     return <div data-testid="fixture-editor" />;

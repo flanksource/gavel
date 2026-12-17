@@ -23,7 +23,23 @@ func Summarize(commits models.CommitAnalyses, options SummaryOptions) (GitSummar
 
 	logger.Debugf("Using time windows: %v", windows)
 
-	// Group commits by (window, scope)
+	grouped := groupWindowCommits(commits, windows)
+	groups := selectSummaryGroups(grouped, windows, options.MaxCategories)
+	summaries, err := summarizeGroups(groups, options)
+	if err != nil {
+		return nil, err
+	}
+	// Sort newest first
+	sort.Slice(summaries, func(i, j int) bool {
+		return summaries[i].From.After(*summaries[j].From)
+	})
+
+	clicky.Infof("Generated %d summary items", len(summaries))
+
+	return summaries, nil
+}
+
+func groupWindowCommits(commits models.CommitAnalyses, windows []TimeWindow) map[windowScopeKey]models.CommitAnalyses {
 	grouped := make(map[windowScopeKey]models.CommitAnalyses)
 
 	for _, commit := range commits {
@@ -44,9 +60,11 @@ func Summarize(commits models.CommitAnalyses, options SummaryOptions) (GitSummar
 		}
 		grouped[key] = append(grouped[key], commit)
 	}
+	return grouped
+}
 
-	// Select top scopes per window (leaving room for "Other")
-	topScopesPerWindow := SelectTopScopesPerWindow(grouped, options.MaxCategories)
+func selectSummaryGroups(grouped map[windowScopeKey]models.CommitAnalyses, windows []TimeWindow, maxCategories int) []summaryGroup {
+	topScopesPerWindow := SelectTopScopesPerWindow(grouped, maxCategories)
 
 	// Collect all groups for batch processing
 	var groups []summaryGroup
@@ -126,8 +144,10 @@ func Summarize(commits models.CommitAnalyses, options SummaryOptions) (GitSummar
 			isOther:      true,
 		})
 	}
+	return groups
+}
 
-	// Process groups in parallel if AI is enabled, otherwise sequentially
+func summarizeGroups(groups []summaryGroup, options SummaryOptions) (GitSummaries, error) {
 	var summaries []GitSummary
 
 	if (options.Agent != nil || options.AgentFactory != nil) && options.Context != nil {
@@ -213,13 +233,5 @@ func Summarize(commits models.CommitAnalyses, options SummaryOptions) (GitSummar
 			summaries = append(summaries, summary)
 		}
 	}
-
-	// Sort newest first
-	sort.Slice(summaries, func(i, j int) bool {
-		return summaries[i].From.After(*summaries[j].From)
-	})
-
-	clicky.Infof("Generated %d summary items", len(summaries))
-
 	return summaries, nil
 }

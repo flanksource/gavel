@@ -99,11 +99,17 @@ var _ = Describe("comments listing", func() {
 
 	It("warms each organization's threads when its dashboard attaches and serves them only to that organization", func(ctx SpecContext) {
 		a, b := create(ctx, orgA, "a.go"), create(ctx, orgB, "b.go")
+		Expect(listings.Comments.Put(ctx, CommentRow{Org: orgA, Comment: comments.Comment{ID: uuid.NewString()}})).To(Succeed())
 		attach(ctx)
+		for _, org := range []uuid.UUID{orgA, orgB} {
+			Eventually(func() int { return listings.Comments.Stats(org.String()).Warm.Reached.Count }).WithTimeout(5 * time.Second).Should(Equal(1))
+		}
+		hits := listings.Comments.Stats(orgA.String()).Hits.QueryL0
 		Eventually(func(g Gomega) {
 			g.Expect(list(ctx, orgA, reader)).To(Equal(map[string][2]any{a.ID: {a.Version, true}}))
 			g.Expect(list(ctx, orgB, reader)).To(Equal(map[string][2]any{b.ID: {b.Version, true}}))
 		}).WithContext(ctx).WithTimeout(10 * time.Second).Should(Succeed())
+		Expect(listings.Comments.Stats(orgA.String()).Hits.QueryL0).To(BeNumerically(">", hits))
 	})
 
 	It("refreshes the threads an organization's comment events name", func(ctx SpecContext) {
@@ -120,6 +126,7 @@ var _ = Describe("comments listing", func() {
 			replied.ID: {replied.Version + 1, true},
 			added.ID:   {added.Version, true},
 		}))
+		Expect(listings.Comments.Stats(orgA.String()).Warm.Reached.Count).To(Equal(2))
 	})
 
 	It("shows each caller only their own read state", func(ctx SpecContext) {

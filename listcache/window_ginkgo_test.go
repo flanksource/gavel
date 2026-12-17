@@ -46,11 +46,11 @@ var _ = Describe("Listing window", func() {
 			Window: &Window[recent]{
 				Updated: func(i recent) time.Time { return i.UpdatedAt },
 				Since:   window,
-				Changed: func(_ context.Context, _ uuid.UUID, since time.Time) ([]recent, error) {
+				Changed: func(_ context.Context, req WindowRequest) ([]recent, error) {
 					reads.Add(1)
 					var changed []recent
 					for _, row := range rows {
-						if !row.UpdatedAt.Before(since) {
+						if !row.UpdatedAt.Before(req.Since) {
 							changed = append(changed, row)
 						}
 					}

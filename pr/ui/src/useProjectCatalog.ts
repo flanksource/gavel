@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEventSourceFactory } from '@flanksource/clicky-ui/hooks';
 import type { ProjectRuns, TestRunsResponse } from './components/tests/types';
 import { openEventStream } from './eventHub';
 import { fetchJSON, queryKeys } from './query';
@@ -44,6 +45,7 @@ export function useProjectCatalog({ configured, hiddenDirs, selectedName, enable
   const [streamError, setStreamError] = useState('');
   const visible = useDocumentVisible();
   const queryClient = useQueryClient();
+  const openStream = useEventSourceFactory(openEventStream);
   const selectsHistoryOnly = selectedName !== '' && !configured.some(project => project.name === selectedName);
   const loadRuns = enabled && (history || selectsHistoryOnly);
   const queryEnabled = loadRuns && visible;
@@ -86,7 +88,7 @@ export function useProjectCatalog({ configured, hiddenDirs, selectedName, enable
       setStreamError('');
     };
 
-    const stream = openEventStream('/api/tests/stream');
+    const stream = openStream('/api/tests/stream');
     const onMessage = (event: Event) => {
       try {
         apply(JSON.parse((event as MessageEvent<string>).data));
@@ -102,7 +104,7 @@ export function useProjectCatalog({ configured, hiddenDirs, selectedName, enable
       stream.removeEventListener('message', onMessage);
       stream.close();
     };
-  }, [queryClient, queryEnabled]);
+  }, [openStream, queryClient, queryEnabled]);
 
   const queryError = runsQuery.failureReason ?? runsQuery.error;
 

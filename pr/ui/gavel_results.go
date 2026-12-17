@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github"
@@ -96,83 +95,6 @@ func unlinkedGavelArtifacts(linked, uploaded []github.GavelArtifact, runs map[in
 	return out
 }
 
-// artifactCache keys a shard list by artifact IDs, prefixed in hosted mode by
-// the organization and its repository workspace.
-type artifactCache struct {
-	mu      sync.RWMutex
-	entries map[string]*artifactEntry
-}
-
-type artifactEntry struct {
-	srv     *testui.Server
-	handler http.Handler
-}
-
-var globalArtifactCache = &artifactCache{
-	entries: make(map[string]*artifactEntry),
-}
-
-func (c *artifactCache) get(id string) (*artifactEntry, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	e, ok := c.entries[id]
-	return e, ok
-}
-
-func (c *artifactCache) put(id string, e *artifactEntry) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	// Cap at 50 entries — simple eviction: drop everything when full, closing
-	// the trace stores the dropped runs reopened.
-	if len(c.entries) >= 50 {
-		for id, dropped := range c.entries {
-			if err := dropped.srv.CloseTraces(); err != nil {
-				logger.Errorf("close the trace stores of artifacts %s: %v", id, err)
-			}
-		}
-		c.entries = make(map[string]*artifactEntry)
-	}
-	c.entries[id] = e
-}
-
-// getOrCreateArtifacts returns the cached server for the artifact list, or
-// downloads and caches one. Several artifacts are merged into one run — the
-// unified view across a PR's shards.
-func (s *Server) getOrCreateArtifacts(artifactIDs []int64, repo, key string) (*artifactEntry, error) {
-	if e, ok := globalArtifactCache.get(key); ok {
-		return e, nil
-	}
-	opts := s.ghOpts
-	opts.Repo = repo
-	snap, err := loadArtifactSnapshot(opts, artifactIDs)
-	if err != nil {
-		return nil, err
-	}
-	srv := testui.NewServer()
-	srv.LoadSnapshot(snap)
-	srv.MarkDone()
-	if s.hosted {
-		srv.SetReadOnly()
-	} else if len(artifactIDs) == 1 {
-		// Only a local viewer may reopen a trace store named by an artifact.
-		run, err := testui.TraceRunOf(snap.Metadata)
-		if err != nil {
-			return nil, fmt.Errorf("artifact %d: %w", artifactIDs[0], err)
-		}
-		if run != nil {
-			if err := queryapp.Serve(srv); err != nil {
-				return nil, fmt.Errorf("artifact %d: %w", artifactIDs[0], err)
-			}
-			if err := srv.ReopenTraces(*run); err != nil {
-				return nil, fmt.Errorf("artifact %d: %w", artifactIDs[0], err)
-			}
-		}
-	}
-	entry := &artifactEntry{srv: srv, handler: srv.Handler()}
-	globalArtifactCache.put(key, entry)
-	return entry, nil
-}
-
 func loadArtifactSnapshot(opts github.Options, artifactIDs []int64) (testui.Snapshot, error) {
 	if len(artifactIDs) > 1 {
 		artifacts := make([]github.GavelArtifact, len(artifactIDs))
@@ -185,21 +107,46 @@ func loadArtifactSnapshot(opts github.Options, artifactIDs []int64) (testui.Snap
 		}
 		return *merged, nil
 	}
-	data, err := github.DownloadArtifact(opts, artifactIDs[0])
+
+	artifactID := artifactIDs[0]
+	jsonBytes, err := github.DownloadArtifact(opts, artifactID)
 	if err != nil {
 		return testui.Snapshot{}, err
 	}
-	snap, err := prwatch.DecodeArtifactSnapshot(data)
+
+	snap, err := prwatch.DecodeArtifactSnapshot(jsonBytes)
 	if err != nil {
-		return testui.Snapshot{}, fmt.Errorf("artifact %d: %w", artifactIDs[0], err)
+		return testui.Snapshot{}, fmt.Errorf("artifact %d: %w", artifactID, err)
 	}
 	return snap, nil
 }
 
-// resultsPathPattern matches /results/{owner}/{repo}/{artifactId[,artifactId...]}[/rest...]
-var resultsPathPattern = regexp.MustCompile(`^/results/([^/]+/[^/]+)/(\d+(?:,\d+)*)(/.*)?$`)
+func openArtifactResults(opts github.Options, artifactIDs []int64) (*testui.Server, error) {
+	snap, err := loadArtifactSnapshot(opts, artifactIDs)
+	if err != nil {
+		return nil, err
+	}
+	run, err := testui.TraceRunOf(snap.Metadata)
+	if err != nil {
+		return nil, fmt.Errorf("artifact %d: %w", artifactIDs[0], err)
+	}
+	srv := testui.NewServer()
+	srv.LoadSnapshot(snap)
+	srv.MarkDone()
+	if run != nil {
+		if err := queryapp.Serve(srv); err != nil {
+			return nil, fmt.Errorf("serve artifact traces: %w", err)
+		}
+		if err := srv.ReopenTraces(*run); err != nil {
+			return nil, fmt.Errorf("artifact %d: %w", artifactIDs[0], err)
+		}
+	}
+	return srv, nil
+}
 
+// resultsPathPattern matches /results/{owner}/{repo}/{artifactId[,artifactId...]}[/rest...]
 var snapshotExportPath = regexp.MustCompile(`^/(tests|lint|bench)(/.*)?\.(json|md)$`)
+var resultsPathPattern = regexp.MustCompile(`^/results/([^/]+/[^/]+)/(\d+(?:,\d+)*)(/.*)?$`)
 
 // resultsShard is one shard the results page can filter to. The PR dashboard
 // lists every shard of the PR as ?shard={artifactId}:{label}; the path's
@@ -259,11 +206,10 @@ func (s *Server) handleGavelResults(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	rest := m[3] // e.g. "/api/tests" or "/tests/..." or "" or "/"
-	asset := strings.HasPrefix(rest, testui.AssetsMount+"/")
+	rest := m[3]
+	w.Header().Set("Cache-Control", "no-store")
 	data := strings.HasPrefix(rest, "/api/") || strings.HasPrefix(rest, testui.QueryMount+"/") || isExportPath(rest)
 
-	key := joinArtifactIDs(artifactIDs)
 	if s.hosted {
 		// Even the read-only local viewer can serve host files and trace queries.
 		snapshot := rest == "/api/tests" || rest == "/api/tests/stream" || rest == "/api/benchmarks" || snapshotExportPath.MatchString(rest)
@@ -280,20 +226,29 @@ func (s *Server) handleGavelResults(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		key = s.orgID().String() + "/" + workspace + "/" + key
 		w.Header().Set("Cache-Control", "private, no-store")
 	}
-	entry, err := s.getOrCreateArtifacts(artifactIDs, repo, key)
+	prefix := fmt.Sprintf("/results/%s/%s", repo, m[2])
+	if strings.HasPrefix(rest, testui.AssetsMount+"/") {
+		http.StripPrefix(prefix, http.HandlerFunc((&testui.Server{}).ServeAssets)).ServeHTTP(w, r)
+		return
+	}
+
+	opts := s.ghOpts
+	opts.Context, opts.Repo = r.Context(), repo
+	srv, err := openArtifactResults(opts, artifactIDs)
 	if err != nil {
 		logger.Warnf("artifacts %s: %v", m[2], err)
 		http.Error(w, fmt.Sprintf("failed to load artifact: %v", err), http.StatusBadGateway)
 		return
 	}
-
-	prefix := fmt.Sprintf("/results/%s/%s", repo, m[2])
-
-	if data || asset {
-		http.StripPrefix(prefix, entry.handler).ServeHTTP(w, r)
+	defer func() {
+		if err := srv.CloseTraces(); err != nil {
+			logger.Errorf("close the trace stores of artifacts %s: %v", m[2], err)
+		}
+	}()
+	if data {
+		http.StripPrefix(prefix, srv.Handler()).ServeHTTP(w, r)
 		return
 	}
 

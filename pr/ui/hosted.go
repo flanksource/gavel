@@ -50,7 +50,7 @@ var hostedPassThrough = []string{
 	"GET /api/sandbox-size", "PUT /api/sandbox-size", "DELETE /api/sandbox-size",
 
 	"/api/prs", "/api/prs/stream", "/api/prs/refresh", "/api/prs/bots", "/api/prs/closed",
-	"/api/prs/pause", "/api/prs/detail", "GET /api/prs/commits/diff", "GET /api/prs/files/diff",
+	"/api/prs/pause", "/api/prs/detail", "POST /api/prs/detail/touch", "GET /api/prs/commits/diff", "GET /api/prs/files/diff",
 	"GET /api/pr/lifecycle", "POST /api/pr/lifecycle",
 	"POST /api/prs/merge", "POST /api/prs/approve", "POST /api/prs/update-branch",
 	"/api/prs/job-logs", "/api/prs/seen",

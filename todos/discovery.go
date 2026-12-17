@@ -26,18 +26,23 @@ type DiscoveryFilters struct {
 	ExcludeArchived bool
 	// UpdatedSince, when set, keeps only TODOs last updated at or after it.
 	UpdatedSince time.Time
+	Visibility   string
+	CreatedBy    string
 }
 
 // IsEmpty returns true if no filters are configured.
 func (filter DiscoveryFilters) IsEmpty() bool {
 	return len(filter.IncludeStatuses) == 0 && len(filter.ExcludeStatuses) == 0 && len(filter.IncludeLabels) == 0 &&
-		filter.ParentID == "" && !filter.TopLevelOnly && !filter.ExcludeArchived && filter.UpdatedSince.IsZero()
+		filter.ParentID == "" && !filter.TopLevelOnly && !filter.ExcludeArchived && filter.UpdatedSince.IsZero() && filter.Visibility == "" && filter.CreatedBy == ""
 }
 
 // Matches returns true if the given TODO matches the filter criteria.
 // A TODO is excluded if its status matches any ExcludeStatuses.
 // If IncludeStatuses is non-empty, the TODO must match at least one status to be included.
 func (filters DiscoveryFilters) Matches(todo *types.TODO) bool {
+	if (filters.Visibility != "" && filters.Visibility != todo.Visibility) || (filters.CreatedBy != "" && filters.CreatedBy != todo.CreatedBy) {
+		return false
+	}
 	status := todo.Status
 
 	// Check exclude filters

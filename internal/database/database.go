@@ -11,6 +11,7 @@ import (
 
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/clicky/shutdown"
+	artifactschema "github.com/flanksource/commons-db/artifact/schema"
 	commonsdb "github.com/flanksource/commons-db/db"
 	"github.com/flanksource/commons-db/migrate"
 	"github.com/flanksource/commons/logger"
@@ -155,6 +156,9 @@ func migrateDatabase(ctx context.Context, dsn string) error {
 		if err := captaindb.Migrate(ctx, dsn); err != nil {
 			return err
 		}
+		if err := artifactschema.Migrate(ctx, dsn, migrate.WithExclude("artifacts.artifacts_tenant_fk")); err != nil {
+			return fmt.Errorf("migrate artifact store: %w", err)
+		}
 		// Before the schema drops job_log_caches.logs_gz.
 		if err := moveInlineJobLogs(ctx, dsn); err != nil {
 			return err
@@ -173,6 +177,7 @@ func migrateDatabase(ctx context.Context, dsn string) error {
 // constraints and views installed by the SQL scripts instead of the HCL.
 var schemaExclusions = []string{
 	"captain_*",
+	"artifacts", // Managed by commons-db/artifact/schema.
 	// Installed by 151_tenancy_local_org.sql.
 	"todo_workspaces.todo_workspaces_org_id_fkey",
 	"todo_labels.todo_labels_org_id_fkey",
@@ -181,7 +186,7 @@ var schemaExclusions = []string{
 	"runtime_profile_owners.runtime_profile_owners_org_id_fkey",
 	"runtime_preset_owners.runtime_preset_owners_org_id_fkey",
 	"git_agent_task_owners.git_agent_task_owners_org_id_fkey",
-	"http_cache_entries.http_cache_entries_org_id_fkey",
+	"http_cache_entries", // Retired response cache. Leave existing installations untouched.
 	"workflow_run_caches.workflow_run_caches_org_id_fkey",
 	"job_log_caches.job_log_caches_org_id_fkey",
 	"workflow_def_caches.workflow_def_caches_org_id_fkey",

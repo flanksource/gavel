@@ -3,29 +3,41 @@ package ui
 import (
 	"context"
 	"fmt"
-	"sort"
+	"reflect"
+	"strings"
 	"time"
 
+	"github.com/flanksource/clicky/cache/collection"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github"
+	"github.com/flanksource/gavel/listcache"
 )
 
-type DetailSyncer struct {
-	srv        *Server
-	cache      *DetailCache
-	ghOpts     github.Options
-	maxWorkers int
-	notify     chan struct{}
+// PRDetailSource associates an installation credential with its repositories.
+type PRDetailSource struct {
+	Repos   []string
+	Options github.Options
 }
 
-func NewDetailSyncer(srv *Server, cache *DetailCache, ghOpts github.Options) *DetailSyncer {
-	return &DetailSyncer{
-		srv:        srv,
-		cache:      cache,
-		ghOpts:     ghOpts,
-		maxWorkers: 3,
-		notify:     make(chan struct{}, 1),
-	}
+// DetailSyncer reconciles discovery into the collection's refresh window.
+// The collection owns timed refreshes and their scope lease.
+type DetailSyncer struct {
+	srv        *Server
+	ghOpts     github.Options
+	notify     chan struct{}
+	warmed     bool
+	discovered map[string]github.PRListItem
+	sources    func(context.Context) ([]PRDetailSource, error)
+}
+
+func NewDetailSyncer(srv *Server, _ *DetailCache, ghOpts github.Options) *DetailSyncer {
+	return &DetailSyncer{srv: srv, ghOpts: ghOpts, notify: make(chan struct{}, 1)}
+}
+
+// SetSources installs the hosted repository authorization and credential
+// resolver. Call it before the server starts accepting requests.
+func (ds *DetailSyncer) SetSources(sources func(context.Context) ([]PRDetailSource, error)) {
+	ds.sources = sources
 }
 
 func (ds *DetailSyncer) Notify() {
@@ -36,7 +48,35 @@ func (ds *DetailSyncer) Notify() {
 }
 
 func (ds *DetailSyncer) Start(ctx context.Context) {
+	if ds.srv.listings != nil && ds.srv.listings.PRs != nil {
+		stop := ds.srv.listings.PRs.Listen(func(change collection.Change[PRRow]) {
+			if change.Key.Scope == ds.srv.orgID().String() {
+				ds.srv.publishPRSummary(change.Value)
+			}
+		})
+		context.AfterFunc(ctx, stop)
+	}
+	if ds.srv.listings != nil && ds.srv.listings.PRDetails != nil {
+		stop := ds.srv.listings.PRDetails.Listen(func(change collection.Change[PRDetailRow]) {
+			if change.Key.Scope == ds.srv.orgID().String() {
+				row := change.Value
+				if row.RefreshError != "" && ds.srv.detailCache != nil {
+					status, _ := ds.srv.detailCache.GetStatus(change.Key.ID)
+					status.State, status.Error = SyncError, row.RefreshError
+					ds.srv.detailCache.SetStatus(change.Key.ID, status)
+					ds.srv.notify()
+				} else if row.Detail.PR != nil && !row.Refresh {
+					if ds.srv.detailCache != nil && !row.Opened {
+						ds.srv.detailCache.SetStatus(change.Key.ID, PRSyncStatus{State: SyncUpToDate, LastSynced: time.Now()})
+					}
+					ds.srv.setGavelSummary(row.Repo, row.Number, aggregateGavelSummaries(row.Detail.GavelResults))
+				}
+			}
+		})
+		context.AfterFunc(ctx, stop)
+	}
 	go ds.loop(ctx)
+	ds.Notify()
 }
 
 func (ds *DetailSyncer) loop(ctx context.Context) {
@@ -46,112 +86,170 @@ func (ds *DetailSyncer) loop(ctx context.Context) {
 			return
 		case <-ds.notify:
 		}
-		ds.syncAll(ctx)
+		if err := ds.syncAll(ctx); err != nil && ctx.Err() == nil {
+			logger.Warnf("reconcile the PR detail window: %v", err)
+		}
 	}
 }
 
-func (ds *DetailSyncer) syncAll(ctx context.Context) {
-	ds.srv.mu.RLock()
-	prs := ds.srv.prs
-	ds.srv.mu.RUnlock()
-
-	if len(prs) == 0 {
-		return
+func (ds *DetailSyncer) syncAll(ctx context.Context) error {
+	s := ds.srv
+	if s.listings == nil || s.listings.PRDetails == nil {
+		return nil
 	}
-
-	activeKeys := make(map[string]bool, len(prs))
-	var toSync []github.PRListItem
-	for _, pr := range prs {
-		key := prKey(pr)
-		activeKeys[key] = true
-		if ds.cache.IsStale(key, pr.UpdatedAt) {
-			toSync = append(toSync, pr)
-			ds.cache.SetStatus(key, PRSyncStatus{State: SyncQueued})
+	s.mu.RLock()
+	prs, fetchedAt := s.prs, s.fetchedAt
+	s.mu.RUnlock()
+	org, listing := s.orgID(), s.listings.PRDetails
+	if !ds.warmed {
+		if err := listing.Prewarm(ctx, org.String()); err != nil {
+			return err
 		}
+		ds.warmed = true
 	}
-
-	ds.cache.EvictStale(activeKeys)
-
-	if len(toSync) == 0 {
-		return
+	if fetchedAt.IsZero() {
+		return nil
 	}
-
-	prioritize(toSync)
-	ds.srv.notify()
-
-	sem := make(chan struct{}, ds.maxWorkers)
-	for _, pr := range toSync {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
-
-		if !ds.checkRateLimit() {
-			logger.Infof("detail syncer: rate limit low, pausing sync cycle")
-			return
-		}
-
-		sem <- struct{}{}
-		go func(item github.PRListItem) {
-			defer func() { <-sem }()
-			ds.syncPR(ctx, item)
-		}(pr)
-
-		time.Sleep(200 * time.Millisecond)
+	page, err := listing.Query(ctx, collection.Query[PRDetailRow]{Scopes: []string{org.String()}})
+	if err != nil {
+		return err
 	}
-
-	// Wait for remaining workers
-	for i := 0; i < ds.maxWorkers; i++ {
-		sem <- struct{}{}
-	}
+	return ds.reconcile(ctx, prs, page.Items)
 }
 
-func (ds *DetailSyncer) syncPR(ctx context.Context, pr github.PRListItem) {
-	key := prKey(pr)
-	ds.cache.SetStatus(key, PRSyncStatus{State: SyncSyncing, Phase: "metadata"})
-	ds.srv.notify()
-
-	ds.srv.loadPRDetail(ctx, pr.Repo, pr.Number, prDetailFetch{})
+func (ds *DetailSyncer) reconcile(ctx context.Context, prs github.PRSearchResults, held []PRDetailRow) error {
+	listing, org := ds.srv.listings.PRDetails, ds.srv.orgID()
+	previous := make(map[string]PRDetailRow, len(held))
+	for _, row := range held {
+		previous[prKey(row.PRListItem)] = row
+	}
+	cutoff := time.Now().Add(-PRWatchWindow)
+	createdSince := time.Now().Add(-prDetailResidency)
+	discovered := make(map[string]github.PRListItem, len(prs))
+	var added []PRDetailRow
+	for _, item := range prs {
+		if item.Provider != "" || item.UpdatedAt.Before(cutoff) {
+			continue
+		}
+		id := prKey(item)
+		discovered[id] = item
+		row, found := previous[id]
+		if !found {
+			if !item.CreatedAt.Before(createdSince) {
+				added = append(added, PRDetailRow{Org: org, PRListItem: item, ResidentFrom: item.CreatedAt})
+			}
+			continue
+		}
+		prior, seen := ds.discovered[id]
+		if !discoveryChanged(row, item, prior, seen) {
+			continue
+		}
+		key := listcache.Key(org, id)
+		updated, err := listing.Update(ctx, key, func(current *PRDetailRow) error {
+			if !current.Opened && !discoveryChanged(*current, item, prior, seen) {
+				return errPRDetailUnchanged
+			}
+			current.Refresh = true
+			current.Opened = false
+			current.PRListItem = item
+			return nil
+		})
+		if err != nil && err != errPRDetailUnchanged {
+			return err
+		}
+		if err == nil && row.Opened {
+			if err := ds.srv.storeActiveRuns(ctx, key, updated.Detail); err != nil {
+				return err
+			}
+		}
+	}
+	for _, row := range added {
+		if _, err := listing.Create(ctx, row); err != nil {
+			return err
+		}
+	}
+	for id, row := range previous {
+		if _, keep := discovered[id]; !keep && !row.Opened {
+			if _, err := listing.Update(ctx, listcache.Key(org, id), func(current *PRDetailRow) error {
+				current.Opened = true
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	ds.discovered = discovered
+	return nil
 }
 
-func (ds *DetailSyncer) checkRateLimit() bool {
+func discoveryChanged(row PRDetailRow, item, prior github.PRListItem, seen bool) bool {
+	if row.Opened {
+		return true
+	}
+	if item.UpdatedAt.Before(row.UpdatedAt) {
+		return false
+	}
+	if item.UpdatedAt.After(row.UpdatedAt) || item.State != row.State || (item.HeadSHA != "" && item.HeadSHA != row.HeadSHA) {
+		return true
+	}
+	return seen && !reflect.DeepEqual(prior.CheckStatus, item.CheckStatus) && !reflect.DeepEqual(row.CheckStatus, item.CheckStatus)
+}
+
+func (ds *DetailSyncer) deferredFor() time.Duration {
+	if ds.srv.IsPaused() {
+		return prDetailIdleRefresh
+	}
 	ds.srv.mu.RLock()
 	rl := ds.srv.rateLimit
 	ds.srv.mu.RUnlock()
-	if rl == nil {
+	if rl == nil || rl.Remaining >= 1500 || rl.Reset > 0 && time.Now().Unix() >= rl.Reset {
+		return 0
+	}
+	return max(prDetailIdleRefresh, time.Until(time.Unix(rl.Reset, 0)))
+}
+
+func (ds *DetailSyncer) detailSources(ctx context.Context) ([]PRDetailSource, error) {
+	if ds.sources != nil {
+		return ds.sources(ctx)
+	}
+	if ds.srv.hosted {
+		return nil, fmt.Errorf("the hosted dashboard has no pull request repositories configured")
+	}
+	return []PRDetailSource{{Options: ds.ghOpts}}, nil
+}
+
+func (s PRDetailSource) allows(repo string) bool {
+	if s.Repos == nil {
 		return true
 	}
-	return rl.Remaining >= 1500
-}
-
-// prioritize sorts PRs: failing checks first, then open, then by recency.
-func prioritize(prs []github.PRListItem) {
-	sort.Slice(prs, func(i, j int) bool {
-		a, b := prs[i], prs[j]
-		ap, bp := syncPriority(a), syncPriority(b)
-		if ap != bp {
-			return ap < bp
+	for _, allowed := range s.Repos {
+		if strings.EqualFold(repo, allowed) {
+			return true
 		}
-		return a.UpdatedAt.After(b.UpdatedAt)
-	})
+	}
+	return false
 }
 
-func syncPriority(pr github.PRListItem) int {
-	if pr.CheckStatus != nil && pr.CheckStatus.Failed > 0 {
-		return 0 // highest priority
+func (s *Server) prDetailOptions(ctx context.Context, repo string) (github.Options, error) {
+	if !s.hosted {
+		options := s.ghOpts
+		options.Repo, options.Context = repo, ctx
+		return options, nil
 	}
-	if pr.State == "OPEN" && !pr.IsDraft {
-		return 1
+	if s.detailSyncer != nil {
+		sources, err := s.detailSyncer.detailSources(ctx)
+		if err != nil {
+			return github.Options{}, err
+		}
+		for _, source := range sources {
+			if source.Repos != nil && source.allows(repo) {
+				options := source.Options
+				options.Repo, options.Context = repo, ctx
+				return options, nil
+			}
+		}
 	}
-	if pr.State == "OPEN" {
-		return 2 // drafts
-	}
-	return 3 // merged/closed
-}
-
-func (ds *DetailSyncer) GetGHOpts() github.Options {
-	return ds.ghOpts
+	return github.Options{}, fmt.Errorf("pull request repository %q is not available", repo)
 }
 
 // SyncStatusKey returns the cache key for a PR — exported for handleDetail.

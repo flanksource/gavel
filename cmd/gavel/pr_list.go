@@ -378,16 +378,9 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 	if err != nil {
 		return err
 	}
-	// The hidden projects and orgs an earlier gavel kept in its config files move
-	// into the filters table the migrations just created.
-	var filterStore *filters.Store
-	if runtime.DB != nil {
-		filterStore = filters.NewStore(runtime.DB)
-	}
-	if databaseMode == serveDatabaseWithMigrations && filterStore != nil {
-		if err := ui.ImportFileFilters(ctx, filterStore); err != nil {
-			return err
-		}
+	filterStore, err := dashboardFilters(ctx, runtime, databaseMode)
+	if err != nil {
+		return err
 	}
 	tracker, err := startGitTracker(ctx, runtime.DB)
 	if err != nil {
@@ -408,6 +401,53 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 		Org:     searchOpts.Org,
 		Project: saved.Project,
 	})
+	if err := configureLocalDashboard(ctx, srv, runtime, databaseMode, filterStore); err != nil {
+		return err
+	}
+	launchService, err := newLaunchService(ctx, opts.LaunchRoot, opts.LaunchStore, opts.LaunchLocalRoots, 30*time.Second)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := launchService.Close(); err != nil {
+			logger.Errorf("close launch service: %v", err)
+		}
+	}()
+	srv.SetLaunchService(launchService)
+	listings, closeListings, err := openDashboardListings(ctx, opts.cacheURL())
+	if err != nil {
+		return err
+	}
+	defer closeListings()
+	srv.SetListings(ctx, listings)
+	if runtime.DB != nil {
+		if err := srv.StartWorkspaceData(ctx, runtime.DB); err != nil {
+			return err
+		}
+	}
+	if err := startGitChangeFeed(ctx, srv, tracker, runtime.DB); err != nil {
+		return err
+	}
+	startDashboardSync(ctx, srv, ghOpts, searchOpts, interval)
+	return serveLocalDashboard(ctx, srv, opts)
+}
+
+func dashboardFilters(ctx context.Context, runtime serveRuntime, databaseMode serveDatabaseMode) (*filters.Store, error) {
+	// The hidden projects and orgs an earlier gavel kept in its config files move
+	// into the filters table the migrations just created.
+	var filterStore *filters.Store
+	if runtime.DB != nil {
+		filterStore = filters.NewStore(runtime.DB)
+	}
+	if databaseMode == serveDatabaseWithMigrations && filterStore != nil {
+		if err := ui.ImportFileFilters(ctx, filterStore); err != nil {
+			return nil, err
+		}
+	}
+	return filterStore, nil
+}
+
+func configureLocalDashboard(ctx context.Context, srv *ui.Server, runtime serveRuntime, databaseMode serveDatabaseMode, filterStore *filters.Store) error {
 	blobs, err := verify.OpenGlobalStorage(ctx)
 	if err != nil {
 		return err
@@ -427,33 +467,22 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 	})
 	srv.SetProjectActionOptionsProvider(projectActionCommandProvider{})
 	srv.SetProjectCommitRunner(runDashboardCommit)
-	launchService, err := newLaunchService(ctx, opts.LaunchRoot, opts.LaunchStore, opts.LaunchLocalRoots, 30*time.Second)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err := launchService.Close(); err != nil {
-			logger.Errorf("close launch service: %v", err)
-		}
-	}()
-	srv.SetLaunchService(launchService)
-
 	// Surface the backend build metadata to the dashboard (window.__GAVEL__).
 	ui.Build = ui.BuildInfo{Version: version, Commit: commit, Date: date}
-
-	srv.RepoSearchFn = func() (github.PRSearchResults, error) {
-		since, _ := parseSince("30d")
-		results, _, err := github.SearchPRs(ghOpts, github.PRSearchOptions{
-			All:   true,
-			Org:   searchOpts.Org,
-			State: "open",
-			Since: since,
-			Limit: 100,
-		})
-		return results, err
+	if runtime.IngestStats != nil {
+		srv.SetIngestStats(runtime.IngestStats)
 	}
+	srv.SetPRRemote(localPRRemote)
+	if cacheDir, err := os.UserCacheDir(); err == nil {
+		srv.SetGitCache(&git.Cache{Root: filepath.Join(cacheDir, "gavel", "git-cache")})
+	} else {
+		logger.Warnf("no git cache for the commits and patches of Azure DevOps pull requests: %v", err)
+	}
+	return nil
+}
 
-	searchFn := func(since time.Time) (github.PRSearchResults, *github.RateLimit, error) {
+func localPRSearch(ctx context.Context, srv *ui.Server, ghOpts github.Options, searchOpts github.PRSearchOptions) func(time.Time) (github.PRSearchResults, *github.RateLimit, error) {
+	return func(since time.Time) (github.PRSearchResults, *github.RateLimit, error) {
 		cfg := srv.GetConfig()
 		so := searchOpts
 		if !since.IsZero() {
@@ -489,31 +518,22 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 		}
 		return searchConfiguredPRs(ctx, ghOpts, so, connectionRepos)
 	}
+}
 
-	if runtime.IngestStats != nil {
-		srv.SetIngestStats(runtime.IngestStats)
+func startDashboardSync(ctx context.Context, srv *ui.Server, ghOpts github.Options, searchOpts github.PRSearchOptions, interval time.Duration) {
+	srv.RepoSearchFn = func() (github.PRSearchResults, error) {
+		since, _ := parseSince("30d")
+		results, _, err := github.SearchPRs(ghOpts, github.PRSearchOptions{
+			All:   true,
+			Org:   searchOpts.Org,
+			State: "open",
+			Since: since,
+			Limit: 100,
+		})
+		return results, err
 	}
-	listings, closeListings, err := openDashboardListings(ctx, opts.cacheURL())
-	if err != nil {
-		return err
-	}
-	defer closeListings()
-	srv.SetListings(ctx, listings)
-	if runtime.DB != nil {
-		if err := srv.StartWorkspaceData(ctx, runtime.DB); err != nil {
-			return err
-		}
-	}
-	if err := startGitChangeFeed(ctx, srv, tracker, runtime.DB); err != nil {
-		return err
-	}
-	srv.SetPRRemote(localPRRemote)
-	if cacheDir, err := os.UserCacheDir(); err == nil {
-		srv.SetGitCache(&git.Cache{Root: filepath.Join(cacheDir, "gavel", "git-cache")})
-	} else {
-		logger.Warnf("no git cache for the commits and patches of Azure DevOps pull requests: %v", err)
-	}
-	poller := ui.NewPoller(srv, searchFn, interval)
+
+	poller := ui.NewPoller(srv, localPRSearch(ctx, srv, ghOpts, searchOpts), interval)
 	poller.Start(ctx)
 
 	syncer := ui.NewDetailSyncer(srv, srv.DetailCache(), ghOpts)
@@ -523,7 +543,9 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 	testRunSyncer := ui.NewTestRunSyncer(srv)
 	srv.SetTestRunSyncer(testRunSyncer)
 	testRunSyncer.Start(ctx)
+}
 
+func serveLocalDashboard(ctx context.Context, srv *ui.Server, opts PRListOptions) error {
 	if opts.Dev {
 		proxy, err := devProxy(ctx, prDashboardDev, opts.DevDir)
 		if err != nil {

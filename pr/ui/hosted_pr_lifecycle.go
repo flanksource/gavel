@@ -106,7 +106,9 @@ func (s *Server) handleHostedPRLifecycle(w http.ResponseWriter, r *http.Request)
 		respondError(w, http.StatusBadGateway, "Cannot read the default branch. Check the GitHub connection and repository access.")
 		return
 	}
-	detail := s.fetchGitHubPRDetail(ctx, workspace.Repo.Name, number, true, func(string, any) {})
+	opts := s.ghOpts
+	opts.Repo, opts.Context = workspace.Repo.Name, ctx
+	detail := s.fetchPRDetailWithOptions(opts, number, prDetailFetch{Revalidate: true})
 	if detail.Error != "" {
 		respondError(w, http.StatusBadGateway, "Cannot load this pull request. Check that it exists and the GitHub connection can read pull requests.")
 		return

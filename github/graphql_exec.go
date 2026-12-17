@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -47,7 +48,11 @@ func postGraphQL(ctx context.Context, token, endpoint, kind, query string, varia
 			SizeBytes: len(respBody),
 			Error:     fmt.Sprintf("status %d", resp.StatusCode),
 		})
-		return nil, rl, fmt.Errorf("GraphQL request: status %d: %s", resp.StatusCode, respBody)
+		return nil, rl, &graphQLHTTPError{
+			status:      resp.StatusCode,
+			body:        respBody,
+			rateLimited: resp.StatusCode == http.StatusForbidden && (rl != nil && rl.Remaining == 0 || resp.Header.Get("Retry-After") != ""),
+		}
 	}
 
 	respBody, _ := resp.AsString()
@@ -58,9 +63,19 @@ func postGraphQL(ctx context.Context, token, endpoint, kind, query string, varia
 	})
 
 	if errs := graphQLErrors([]byte(respBody)); errs != nil {
-		return nil, rl, errs
+		return []byte(respBody), rl, errs
 	}
 	return []byte(respBody), rl, nil
+}
+
+type graphQLHTTPError struct {
+	status      int
+	body        string
+	rateLimited bool
+}
+
+func (e *graphQLHTTPError) Error() string {
+	return fmt.Sprintf("GraphQL request: status %d: %s", e.status, e.body)
 }
 
 // graphQLErrors decodes just the top-level `errors` array and returns a joined
@@ -77,10 +92,12 @@ func graphQLErrors(body []byte) error {
 		return nil
 	}
 	msgs := make([]string, len(envelope.Errors))
+	types := make([]string, len(envelope.Errors))
 	for i, e := range envelope.Errors {
 		msgs[i] = e.String()
+		types[i] = e.Type
 	}
-	return &GraphQLError{Messages: msgs}
+	return &GraphQLError{Messages: msgs, types: types}
 }
 
 func (e graphQLError) String() string {
@@ -111,6 +128,7 @@ func (e graphQLError) String() string {
 // failure, where a mutation may or may not have been applied.
 type GraphQLError struct {
 	Messages []string
+	types    []string
 }
 
 func (e *GraphQLError) Error() string {

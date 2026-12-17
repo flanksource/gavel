@@ -554,12 +554,21 @@ func TestStripANSI(t *testing.T) {
 	}
 }
 
-func stepLogOutput(raw string, names ...string) map[string]string {
+func parsedActionsLog(t *testing.T, raw string, steps []model.Step, tailLines int) actionsLog {
+	t.Helper()
+	log, size, err := parseActionsLog(t.Context(), strings.NewReader(raw), steps, tailLines)
+	require.NoError(t, err)
+	require.Equal(t, int64(len(raw)), size)
+	return log
+}
+
+func stepLogOutput(t *testing.T, raw string, names ...string) map[string]string {
+	t.Helper()
 	var job model.Job
 	for _, name := range names {
 		job.Steps = append(job.Steps, model.Step{Name: name, Conclusion: "failure"})
 	}
-	attachLogsToSteps(&job, raw, 0)
+	parsedActionsLog(t, raw, job.Steps, 0).attach(&job)
 	output := make(map[string]string)
 	for _, step := range job.Steps {
 		if step.Logs != "" {
@@ -575,7 +584,7 @@ func TestStepLogPreservesANSI(t *testing.T) {
 		"2024-01-15T10:00:02.0000000Z \x1b[31mFAIL\x1b[0m: TestFoo\n" +
 		"2024-01-15T10:00:03.0000000Z \x1b[1m##[error]Process completed with exit code 1\x1b[0m"
 
-	sections := stepLogOutput(raw, "Run tests")
+	sections := stepLogOutput(t, raw, "Run tests")
 	require.Contains(t, sections, "Run tests")
 	assert.Equal(t, "\x1b[31mFAIL\x1b[0m: TestFoo\n\x1b[1mProcess completed with exit code 1\x1b[0m", sections["Run tests"])
 	assert.NotContains(t, sections["Run tests"], "##[error]")
@@ -593,7 +602,7 @@ func TestStepLogSections(t *testing.T) {
 2024-01-15T10:00:06.0000000Z FAIL: TestFoo
 2024-01-15T10:00:07.0000000Z exit status 1`
 
-	sections := stepLogOutput(raw, "Set up job", "Run tests")
+	sections := stepLogOutput(t, raw, "Set up job", "Run tests")
 	require.Contains(t, sections, "Set up job")
 	require.Contains(t, sections, "Run tests")
 	assert.Contains(t, sections["Set up job"], "Preparing environment")
@@ -613,7 +622,7 @@ func TestStepLogIncludesOutputAfterRunnerEcho(t *testing.T) {
 		"2024-01-15T10:00:08.0000000Z Cleaning up\n" +
 		"2024-01-15T10:00:09.0000000Z ##[endgroup]"
 
-	sections := stepLogOutput(raw, "Run vp install", "Post Run actions/checkout@v4")
+	sections := stepLogOutput(t, raw, "Run vp install", "Post Run actions/checkout@v4")
 	require.Contains(t, sections, "Run vp install")
 	assert.Contains(t, sections["Run vp install"], "ERR_PNPM_OUTDATED_LOCKFILE")
 	assert.Contains(t, sections["Run vp install"], "Scope: all 5 workspace projects")
@@ -635,7 +644,7 @@ func TestStepLogExcludesCleanupAfterExit(t *testing.T) {
 		"2024-01-15T10:00:07.0000000Z [command]/usr/bin/git version\n" +
 		"2024-01-15T10:00:08.0000000Z Cleaning up orphan processes"
 
-	sections := stepLogOutput(raw, "Run vp install")
+	sections := stepLogOutput(t, raw, "Run vp install")
 	require.Contains(t, sections, "Run vp install")
 	assert.Contains(t, sections["Run vp install"], "ERR_PNPM_OUTDATED_LOCKFILE")
 	assert.NotContains(t, sections["Run vp install"], "Post job cleanup",
@@ -663,7 +672,7 @@ func TestAttachLogsToSteps(t *testing.T) {
 		"2024-01-15T10:00:07.0000000Z \x1b[33mFAIL: penultimate\x1b[0m\n" +
 		"2024-01-15T10:00:08.0000000Z \x1b[32mFAIL: newest\x1b[0m"
 
-	attachLogsToSteps(job, raw, 2)
+	parsedActionsLog(t, raw, job.Steps, 2).attach(job)
 	assert.Empty(t, job.Steps[0].Logs)
 	expected := "\x1b[33mFAIL: penultimate\x1b[0m\n\x1b[32mFAIL: newest\x1b[0m"
 	assert.Equal(t, expected, job.Steps[1].Logs)
@@ -687,7 +696,7 @@ func TestAttachLogsToStepsKeepsACancelledStep(t *testing.T) {
 		"2024-01-15T10:00:04.0000000Z vitest ./apps/storybook running\n" +
 		"2024-01-15T10:00:05.0000000Z ##[endgroup]"
 
-	attachLogsToSteps(job, raw, 100)
+	parsedActionsLog(t, raw, job.Steps, 100).attach(job)
 	assert.Empty(t, job.Steps[0].Logs)
 	assert.Equal(t, "vitest ./apps/storybook running", job.Steps[1].Logs)
 }
@@ -701,7 +710,7 @@ func TestAttachLogsToStepsFallback(t *testing.T) {
 	}
 
 	raw := "FAIL: TestBaz\nexit status 1"
-	attachLogsToSteps(job, raw, 100)
+	parsedActionsLog(t, raw, job.Steps, 100).attach(job)
 	assert.Empty(t, job.Steps[0].Logs, "no group markers means no step match")
 	assert.Contains(t, job.Logs, "FAIL: TestBaz", "job-level logs still present")
 }
@@ -713,7 +722,7 @@ func TestCleanRawLog(t *testing.T) {
 		"2024-01-15T10:00:03.0000000Z \x1b[2K\x1b[31mFAIL\x1b[0m: TestFoo\n" +
 		"2024-01-15T10:00:04.0000000Z \x1b[1m##[error]Process completed with exit code 1\x1b[0m"
 
-	result := strings.Join(parseActionsLog(raw, nil).lines, "\n")
+	result := strings.Join(parsedActionsLog(t, raw, nil, 0).lines, "\n")
 	assert.Equal(t, "\x1b[31mFAIL\x1b[0m: TestFoo\n\x1b[1mProcess completed with exit code 1\x1b[0m", result)
 	assert.NotContains(t, result, "\x1b[2K", "unsupported cursor controls stripped")
 }
@@ -751,7 +760,7 @@ func TestCleanRawLogDropsTheActionShellWrapper(t *testing.T) {
 		"09:18:48.014 INF Test run completed. 2 total failures.",
 		"Process completed with exit code 143.",
 		"The runner has received a shutdown signal.",
-	}, "\n"), strings.Join(parseActionsLog(strings.Join(lines, "\n"), nil).lines, "\n"))
+	}, "\n"), strings.Join(parsedActionsLog(t, strings.Join(lines, "\n"), nil, 0).lines, "\n"))
 }
 
 // A group a step prints itself (::group::) is output, and is kept.
@@ -759,7 +768,7 @@ func TestCleanRawLogKeepsAStepsOwnGroups(t *testing.T) {
 	raw := "2026-10-25T09:00:00.0000000Z ##[group]Vitest summary\n" +
 		"2026-10-25T09:00:01.0000000Z 980 passed\n" +
 		"2026-10-25T09:00:02.0000000Z ##[endgroup]"
-	assert.Equal(t, []string{"980 passed"}, parseActionsLog(raw, nil).lines)
+	assert.Equal(t, []string{"980 passed"}, parsedActionsLog(t, raw, nil, 0).lines)
 }
 
 func TestAttachLogsToStepsCleansFallback(t *testing.T) {
@@ -770,7 +779,7 @@ func TestAttachLogsToStepsCleansFallback(t *testing.T) {
 		},
 	}
 	raw := "2024-01-15T10:00:00.0000000Z ##[error]FAIL: TestBaz\n2024-01-15T10:00:01.0000000Z exit status 1"
-	attachLogsToSteps(job, raw, 100)
+	parsedActionsLog(t, raw, job.Steps, 100).attach(job)
 	assert.NotContains(t, job.Logs, "##[error]", "fallback logs should be cleaned")
 	assert.NotContains(t, job.Logs, "2024-01-15T", "fallback logs should strip timestamps")
 	assert.Contains(t, job.Logs, "FAIL: TestBaz")

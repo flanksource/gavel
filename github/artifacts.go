@@ -3,6 +3,7 @@ package github
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/github/resource"
 	"github.com/flanksource/gavel/pr/model"
 )
 
@@ -133,29 +134,30 @@ func FindGavelArtifacts(comments []model.PRComment) []GavelArtifact {
 // result follows runIDs order; runs that could not be listed are joined into
 // the error and the rest are still returned.
 func FindRunGavelArtifacts(opts Options, runIDs []int64) ([]GavelArtifact, error) {
-	token, err := opts.token()
+	reader, err := newWorkflowReader(opts)
 	if err != nil {
 		return nil, fmt.Errorf("cannot list artifacts: %w", err)
-	}
-	repo, err := opts.resolveRepo()
-	if err != nil {
-		return nil, fmt.Errorf("cannot resolve repo for artifacts: %w", err)
 	}
 	found := make([][]GavelArtifact, len(runIDs))
 	errs := make([]error, len(runIDs))
 	var lists sync.WaitGroup
 	for i, runID := range runIDs {
 		lists.Go(func() {
-			found[i], errs[i] = listRunGavelArtifacts(opts, token, repo, runID)
+			req := reader.request("workflow-artifacts", strconv.FormatInt(runID, 10))
+			// A running workflow may upload more shards between polls.
+			req.TTL = 5 * time.Second
+			found[i], errs[i] = resource.Read(opts.context(), req, func(ctx context.Context) ([]GavelArtifact, error) {
+				return listRunGavelArtifacts(ctx, reader.token, reader.repo, runID)
+			})
 		})
 	}
 	lists.Wait()
 	return slices.Concat(found...), errors.Join(errs...)
 }
 
-func listRunGavelArtifacts(opts Options, token, repo string, runID int64) ([]GavelArtifact, error) {
+func listRunGavelArtifacts(ctx context.Context, token, repo string, runID int64) ([]GavelArtifact, error) {
 	path := fmt.Sprintf("/repos/%s/actions/runs/%d/artifacts?per_page=100", repo, runID)
-	result, err := cachedGet(opts.context(), opts.cacheStore(), token, path, cachedGetOptions{})
+	body, err := restGet(ctx, token, path, "")
 	if err != nil {
 		return nil, fmt.Errorf("list artifacts of run %d: %w", runID, err)
 	}
@@ -167,7 +169,7 @@ func listRunGavelArtifacts(opts Options, token, repo string, runID int64) ([]Gav
 			CreatedAt time.Time `json:"created_at"`
 		} `json:"artifacts"`
 	}
-	if err := json.Unmarshal(result.Body, &list); err != nil {
+	if err := json.Unmarshal(body, &list); err != nil {
 		return nil, fmt.Errorf("parse artifacts of run %d: %w", runID, err)
 	}
 	var out []GavelArtifact
@@ -186,41 +188,16 @@ func listRunGavelArtifacts(opts Options, token, repo string, runID int64) ([]Gav
 	return out, nil
 }
 
-// DownloadArtifact downloads a GitHub Actions artifact ZIP and extracts
-// gavel-results.json from it. The opts.Repo field must be set to the
-// owner/repo that owns the artifact. An artifact never changes once uploaded,
-// so a cached zip is served without asking GitHub again.
-func DownloadArtifact(opts Options, artifactID int64) ([]byte, error) {
-	token, err := opts.token()
-	if err != nil {
-		return nil, fmt.Errorf("cannot download artifact: %w", err)
-	}
-	repo, err := opts.resolveRepo()
-	if err != nil {
-		return nil, fmt.Errorf("cannot resolve repo for artifact: %w", err)
-	}
-
-	path := fmt.Sprintf("/repos/%s/actions/artifacts/%d/zip", repo, artifactID)
-	result, err := cachedGet(opts.context(), opts.cacheStore(), token, path, cachedGetOptions{Immutable: true})
-	if err != nil {
-		return nil, fmt.Errorf("download artifact %d: %w", artifactID, err)
-	}
-
-	return extractJSONFromZip(result.Body)
-}
-
 // VerifyRun checks the artifact's provider identity independently of the link in a comment.
 func (a GavelArtifact) VerifyRun(opts Options, head string) error {
-	token, err := opts.token()
+	reader, err := newWorkflowReader(opts)
 	if err != nil {
 		return err
 	}
-	repo, err := opts.resolveRepo()
-	if err != nil {
-		return err
-	}
-	path := fmt.Sprintf("/repos/%s/actions/artifacts/%d", repo, a.ArtifactID)
-	response, err := cachedGet(opts.context(), opts.cacheStore(), token, path, cachedGetOptions{Immutable: true})
+	id := strconv.FormatInt(a.ArtifactID, 10)
+	body, err := resource.Read(opts.context(), reader.request("workflow-artifact", id), func(ctx context.Context) (json.RawMessage, error) {
+		return restGet(ctx, reader.token, fmt.Sprintf("/repos/%s/actions/artifacts/%s", reader.repo, id), "")
+	})
 	if err != nil {
 		return err
 	}
@@ -231,7 +208,7 @@ func (a GavelArtifact) VerifyRun(opts Options, head string) error {
 			Head string `json:"head_sha"`
 		} `json:"workflow_run"`
 	}
-	if err := json.Unmarshal(response.Body, &artifact); err != nil {
+	if err := json.Unmarshal(body, &artifact); err != nil {
 		return fmt.Errorf("decode artifact %d metadata: %w", a.ArtifactID, err)
 	}
 	if artifact.ID != a.ArtifactID || artifact.Run.ID != a.RunID || head == "" || artifact.Run.Head != head {
@@ -240,45 +217,49 @@ func (a GavelArtifact) VerifyRun(opts Options, head string) error {
 	return nil
 }
 
-func extractJSONFromZip(data []byte) ([]byte, error) {
-	r, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		return nil, fmt.Errorf("open artifact zip: %w", err)
-	}
-	var resultJSON, log []byte
-	logFound := false
+func extractJSONFromZip(r *zip.Reader) ([]byte, error) {
+	var result, log *zip.File
 	for _, f := range r.File {
-		isResult := resultJSON == nil && strings.HasSuffix(f.Name, ".json")
-		isLog := path.Base(f.Name) == "gavel.log"
-		if !isResult && !isLog {
-			continue
+		if result == nil && strings.HasSuffix(f.Name, ".json") {
+			result = f
 		}
-		rc, err := f.Open()
-		if err != nil {
-			logger.Warnf("skip zip entry %s: %v", f.Name, err)
-			continue
-		}
-		defer rc.Close()
-		content, err := io.ReadAll(io.LimitReader(rc, 50<<20)) // 50 MB cap
-		if err != nil {
-			return nil, fmt.Errorf("read zip entry %s: %w", f.Name, err)
-		}
-		if isResult {
-			resultJSON = content
-		}
-		if isLog {
-			log = content
-			logFound = true
+		if path.Base(f.Name) == "gavel.log" {
+			log = f
 		}
 	}
-	if resultJSON == nil {
+	if result == nil {
 		return nil, ErrArtifactResultsNotFound
 	}
-	return repairLegacyCrashEnvelope(resultJSON, log, logFound)
+	data, err := readArtifactEntry(result)
+	if err != nil || log == nil || !legacyCrashEnvelopePattern.Match(data) || json.Valid(data) {
+		return data, err
+	}
+	logData, err := readArtifactEntry(log)
+	if err != nil {
+		return nil, err
+	}
+	return repairLegacyCrashEnvelope(data, logData)
 }
 
-func repairLegacyCrashEnvelope(resultJSON, log []byte, logFound bool) ([]byte, error) {
-	if json.Valid(resultJSON) || !logFound || !bytes.HasSuffix(bytes.TrimSpace(resultJSON), []byte(`"}`)) {
+func readArtifactEntry(f *zip.File) ([]byte, error) {
+	const limit = 50 << 20
+	rc, err := f.Open()
+	if err != nil {
+		return nil, fmt.Errorf("open zip entry %s: %w", f.Name, err)
+	}
+	defer rc.Close()
+	data, err := io.ReadAll(io.LimitReader(rc, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("read zip entry %s: %w", f.Name, err)
+	}
+	if len(data) > limit {
+		return nil, fmt.Errorf("zip entry %s exceeds 50 MiB", f.Name)
+	}
+	return data, nil
+}
+
+func repairLegacyCrashEnvelope(resultJSON, log []byte) ([]byte, error) {
+	if !bytes.HasSuffix(bytes.TrimSpace(resultJSON), []byte(`"}`)) {
 		return resultJSON, nil
 	}
 	match := legacyCrashEnvelopePattern.FindSubmatch(resultJSON)

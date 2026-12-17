@@ -1,5 +1,6 @@
 import { Button, Modal } from '@flanksource/clicky-ui/components';
 import { UiCheck, UiStop, UiWarningTriangle } from '@flanksource/clicky-ui/icons';
+import { useEventSourceFactory } from '@flanksource/clicky-ui/hooks';
 import { useTestRun } from '@flanksource/gavel/testrunner/hooks';
 import { openEventStream } from '../eventHub';
 import { Spinner } from '../icons/Spinner';
@@ -23,7 +24,8 @@ export function ProjectActionRunDialog({
   onClose: () => void;
   onTodoCreated?: () => void;
 }) {
-  const run = useTestRun({ baseUrl: '/api/project-runs', enabled: true, runId, createEventSource: openEventStream });
+  const openStream = useEventSourceFactory(openEventStream);
+  const run = useTestRun({ baseUrl: '/api/project-runs', enabled: true, runId, createEventSource: openStream });
   const label = action === 'test' ? 'Test' : 'Lint';
 
   return (

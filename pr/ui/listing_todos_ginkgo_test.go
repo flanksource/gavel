@@ -129,6 +129,7 @@ var _ = Describe("todo listing", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect([]string{row.Title, row.Dir, row.WorkspaceID}).To(Equal([]string{"Warm", w.dir, w.workspace.String()}))
 		Expect(row.Labels).To(Equal([]string{"bug"}))
+		Expect(w.listings.Todos.Stats(org.String()).Hits.L0).To(BeNumerically(">", 0))
 		changes := recordChanges(w.listings.Todos)
 
 		added, err := w.repository.CreateIssue(ctx, native.CreateIssueInput{WorkspaceID: w.workspace, Title: "Added"})
@@ -220,6 +221,7 @@ var _ = Describe("todo listing", func() {
 		inWindow := time.Now().Add(-todoWindow + time.Hour)
 		Eventually(func() []string { return list(inWindow) }).WithTimeout(10 * time.Second).Should(Equal([]string{fresh.ID.String()}))
 		Consistently(func() []string { return list(inWindow) }).WithTimeout(time.Second).Should(Equal([]string{fresh.ID.String()}))
+		Expect(w.listings.Todos.Stats(tenant.LocalOrgID.String()).Hits.QueryL0).To(BeNumerically(">", 0))
 		all := []string{fresh.ID.String(), stale.ID.String()}
 		slices.Sort(all)
 		Expect(list(time.Time{})).To(Equal(all))

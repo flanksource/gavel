@@ -15,9 +15,9 @@ const AssetsMount = "/_testui"
 // BundlePath is the entry module's path under a Server's mount.
 const BundlePath = AssetsMount + "/testui.js"
 
-// handleAssets serves the entry and its chunks. Hashed chunks are immutable;
+// ServeAssets serves the entry and its chunks. Hashed chunks are immutable;
 // the stable entry gets a short cache so a rebuilt binary is picked up.
-func (s *Server) handleAssets(w http.ResponseWriter, r *http.Request) {
+func (s *Server) ServeAssets(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, AssetsMount+"/")
 	// Only the embed build is served: not the library build under lib/, and no
 	// directory listings. ServeFileFS rejects ".." in the request path.

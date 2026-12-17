@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/url"
 	"strings"
+	"time"
 
+	"github.com/flanksource/gavel/github/resource"
 	"github.com/flanksource/gavel/pr/model"
 )
 
@@ -26,19 +28,26 @@ func DefaultBranch(opts Options) (string, error) {
 	if err != nil {
 		return "", err
 	}
-
-	resp, err := cachedGet(context.Background(), opts.cacheStore(), token, fmt.Sprintf("/repos/%s", repo), cachedGetOptions{})
+	repo, err = repoAPIPath(repo)
 	if err != nil {
-		return "", fmt.Errorf("fetch repo %s: %w", repo, err)
+		return "", err
 	}
-	var info repoInfo
-	if err := json.Unmarshal(resp.Body, &info); err != nil {
-		return "", fmt.Errorf("parse repo response: %w", err)
-	}
-	if info.DefaultBranch == "" {
-		return "", fmt.Errorf("repo %s: empty default_branch in response", repo)
-	}
-	return info.DefaultBranch, nil
+
+	request := resource.Request{Name: "default-branches", Scope: opts.readScope(token), ID: repo, TTL: 30 * time.Second}
+	return resource.Read(opts.context(), request, func(ctx context.Context) (string, error) {
+		resp, err := restGet(ctx, token, "/repos/"+repo, "")
+		if err != nil {
+			return "", fmt.Errorf("fetch repo %s: %w", repo, err)
+		}
+		var info repoInfo
+		if err := json.Unmarshal(resp, &info); err != nil {
+			return "", fmt.Errorf("parse repo response: %w", err)
+		}
+		if info.DefaultBranch == "" {
+			return "", fmt.Errorf("repo %s: empty default_branch in response", repo)
+		}
+		return info.DefaultBranch, nil
+	})
 }
 
 // CreatePR opens a pull request against the resolved repo. Base defaults to
@@ -101,9 +110,17 @@ func CreatePR(opts Options, in model.CreatePRInput) (*model.CreatePRResult, erro
 	return &out, nil
 }
 
+type openPRRead struct {
+	PR   *model.CreatePRResult
+	Base string
+}
+
 // OpenPRFrom is the open pull request whose head is branch of the resolved repo, or nil when none
 // is. GitHub keeps one open PR per head and base, and a run's branch lands to one base.
 func OpenPRFrom(opts Options, branch string) (*model.CreatePRResult, error) {
+	if strings.TrimSpace(branch) == "" {
+		return nil, fmt.Errorf("head branch is required")
+	}
 	token, err := opts.token()
 	if err != nil {
 		return nil, err
@@ -113,20 +130,28 @@ func OpenPRFrom(opts Options, branch string) (*model.CreatePRResult, error) {
 		return nil, err
 	}
 	owner, _, _ := strings.Cut(repo, "/")
+	path, err := repoAPIPath(repo)
+	if err != nil {
+		return nil, err
+	}
 	query := url.Values{"head": {owner + ":" + branch}, "state": {"open"}}
-	resp, err := newClient(token).R(context.Background()).Get(
-		fmt.Sprintf("%s/repos/%s/pulls?%s", githubAPIBase(), repo, query.Encode()),
-	)
+	request := resource.Request{Name: "open-pull-requests", Scope: opts.readScope(token), ID: path + ":" + branch, TTL: 5 * time.Second, Force: true}
+	result, err := resource.Read(opts.context(), request, func(ctx context.Context) (openPRRead, error) {
+		return readOpenPR(ctx, token, "/repos/"+path+"/pulls?"+query.Encode())
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list the open PRs from %s on %s: %w", branch, repo, err)
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("read the open PRs from %s on %s: %w", branch, repo, err)
+	if result.PR != nil {
+		result.PR.Base = result.Base
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("list the open PRs from %s on %s: HTTP %d: %s", branch, repo, resp.StatusCode, string(body))
+	return result.PR, nil
+}
+
+func readOpenPR(ctx context.Context, token, path string) (openPRRead, error) {
+	body, err := restGet(ctx, token, path, "")
+	if err != nil {
+		return openPRRead{}, err
 	}
 	var pulls []struct {
 		model.CreatePRResult
@@ -135,12 +160,13 @@ func OpenPRFrom(opts Options, branch string) (*model.CreatePRResult, error) {
 		} `json:"base"`
 	}
 	if err := json.Unmarshal(body, &pulls); err != nil {
-		return nil, fmt.Errorf("parse the open PRs from %s on %s: %w", branch, repo, err)
+		return openPRRead{}, fmt.Errorf("parse open pull requests: %w", err)
+	}
+	if pulls == nil {
+		return openPRRead{}, fmt.Errorf("open pull requests response must be an array")
 	}
 	if len(pulls) == 0 {
-		return nil, nil
+		return openPRRead{}, nil
 	}
-	pr := pulls[0].CreatePRResult
-	pr.Base = pulls[0].Base.Ref
-	return &pr, nil
+	return openPRRead{PR: &pulls[0].CreatePRResult, Base: pulls[0].Base.Ref}, nil
 }
