@@ -227,8 +227,8 @@ func prAIFixArgs(args []string) ([]string, error) {
 			break
 		}
 		name, value, hasValue := strings.Cut(arg, "=")
-		switch {
-		case name == "--ai-fix":
+		switch name {
+		case "--ai-fix":
 			fix = true
 			if hasValue {
 				var err error
@@ -236,7 +236,7 @@ func prAIFixArgs(args []string) ([]string, error) {
 					return nil, fmt.Errorf("invalid --ai-fix value %q", value)
 				}
 			}
-		case name == "--ai-fix-max-iterations":
+		case "--ai-fix-max-iterations":
 			out = append(out, strings.Replace(arg, "--ai-fix-max-iterations", "--max-iterations", 1))
 		default:
 			out = append(out, arg)
