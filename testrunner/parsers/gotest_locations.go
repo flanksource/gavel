@@ -1,10 +1,13 @@
 package parsers
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/flanksource/gavel/utils"
@@ -67,11 +70,36 @@ func ContainsRunSpecs(fn *ast.FuncDecl) bool {
 		if !ok {
 			return true
 		}
-		if ident, ok := call.Fun.(*ast.Ident); ok && ident.Name == "RunSpecs" {
-			found = true
-			return false
+		switch callee := call.Fun.(type) {
+		case *ast.Ident:
+			found = found || callee.Name == "RunSpecs"
+		case *ast.SelectorExpr:
+			found = found || callee.Sel.Name == "RunSpecs"
 		}
-		return true
+		return !found
 	})
 	return found
+}
+
+// GinkgoBootstrap is the name of the Test function in dir, not below it, that calls RunSpecs.
+func GinkgoBootstrap(dir string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, entry.Name()), nil, parser.SkipObjectResolution)
+		if err != nil {
+			return "", fmt.Errorf("parse %s: %w", entry.Name(), err)
+		}
+		for _, decl := range file.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") && ContainsRunSpecs(fn) {
+				return fn.Name.Name, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("no Test function calling RunSpecs in %s", dir)
 }
