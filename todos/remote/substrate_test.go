@@ -509,6 +509,29 @@ func TestSubstrateRunnerRecordsTheProviderOfItsStepsModel(t *testing.T) {
 	assert.Equal(t, "openrouter", onlyRun(t, hosted).Spec.Provider, "an OpenRouter model runs on Claude's transport but calls OpenRouter")
 }
 
+func TestSubstrateRunnerRunsAnAPIModeStepOnTheKeyOfAProviderCaptainCallsOnlyThroughItsAPI(t *testing.T) {
+	for _, test := range []struct{ model, kind, value, provider string }{
+		{"gemini-3.5-flash", "google-api-key", "AIzaSy-remote-test-WXYZ", "google"},
+		{"deepseek-v4-flash", "deepseek-api-key", "sk-remote-test-WXYZ", "deepseek"},
+		{"jev-latest", "typesafe-api-key", "remote-test-WXYZ", "jev"},
+	} {
+		t.Run(test.provider, func(t *testing.T) {
+			env := &environment{t: t}
+			hosted := newHostedRun(t, env)
+			withModelKey(t, hosted, test.kind, test.value, modelkeys.ModelSettings{})
+			run := step()
+			run.Input.Resolved.Spec.Model = api.Model{Name: test.model, Mode: api.ModeAPI}
+			_, err := hosted.runner.Run(t.Context(), run)
+			require.NoError(t, err)
+
+			assert.Equal(t, test.model, env.in.Resolved.Spec.Model.Name)
+			record := onlyRun(t, hosted)
+			assert.Equal(t, test.provider, record.Spec.Provider)
+			assert.Equal(t, []string{test.model}, record.Spec.Models)
+		})
+	}
+}
+
 // withModelKey gives hosted's organization a key of kind with value, which its runs use, narrowed
 // to settings, and its dispatcher per-run credential URIs, as --sandbox substrate does.
 func withModelKey(t *testing.T, hosted *hostedRun, kind, value string, settings modelkeys.ModelSettings) {

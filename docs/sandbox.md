@@ -299,13 +299,16 @@ created from the runner image. The environment is deleted once the job exits or 
   github.com, codeload.github.com, objects.githubusercontent.com, release-assets.githubusercontent.com and api.github.com, plus any `--substrate-egress` hosts,
   over TLS on 443, and never gavel serve, which a run asks over its own channel.
 - **LLM tokens.** Organization admins add Anthropic API keys (any Console key starting `sk-ant-`,
-  scoped to one workspace), OpenAI API keys and OpenRouter API keys under LLM tokens, in the
-  organization settings' Connections, where each provider shows its logo and the providers still
-  to come (Google, DeepSeek, TypeSafe) are marked coming soon. Each key is named, several per
+  scoped to one workspace), OpenAI API keys, OpenRouter API keys, Gemini API keys (Google AI
+  Studio's, starting `AIza`), DeepSeek API keys and TypeSafe (Jev) API keys under LLM tokens, in
+  the organization settings' Connections, where each provider shows its logo. Google's, DeepSeek's
+  and TypeSafe's models run API-mode steps only. Each key is named, several per
   provider. The first key for each provider becomes active. **Use for runs** changes the default
   for new runs only. A key keeps its provider: an OpenAI API key, whose `sk-` also starts
   Anthropic's and OpenRouter's keys and a Claude subscription, is refused when it starts as one of
-  theirs. Admins can check a key with its provider before saving it (`POST
+  theirs, as is a DeepSeek or TypeSafe key. `sk-` starts OpenAI's and DeepSeek's keys alike, so it
+  names neither, and TypeSafe's keys start with nothing gavel knows of; the check with the
+  provider tells them. Admins can check a key with its provider before saving it (`POST
   /api/model-keys/check`, which lists models with it). The page shows each key's
   last four characters, who set it and when, and how many runs started with it this month and
   when the last did; platform admins see the same, read-only, on the organization's platform
@@ -317,9 +320,10 @@ created from the runner image. The environment is deleted once the job exits or 
   every model. A hosted repository's step runs on the default model of the key its model's
   provider uses in place of the model gavel's own step prompt names (`claude`, or triage.new's
   `api:luna:high`), keeping the mode and effort that prompt names. An organization with no key of
-  that provider runs the step on the default model of the first key its runs use of another
-  provider, OpenRouter's aside, or else on that provider's default model in the step's mode as
-  captain's catalog knows it: an organization with only an OpenAI key runs `claude` steps on
+  that provider runs the step on the default model of the earliest-added key its runs use of
+  another provider that runs the step's mode, OpenRouter's aside (so Google's, DeepSeek's and
+  TypeSafe's keys stand in for API-mode steps alone), or else on that provider's default model in
+  the step's mode as captain's catalog knows it: an organization with only an OpenAI key runs `claude` steps on
   Codex as an agent, except the plan step, whose read-only plan mode captain can't give Codex in a
   hosted sandbox, so its preview and run say so. A model the repository's
   `.gavel.yaml`, its own prompt file or a preset names wins, and the run dialog and previews show

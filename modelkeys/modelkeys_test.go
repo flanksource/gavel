@@ -27,6 +27,9 @@ const (
 	serviceKey       = "sk-ant-svc01-qrstuvwxyz012345-9876"
 	openAIAPIKey     = "sk-proj-abcdefghijklmnop-LMNO"
 	openRouterAPIKey = "sk-or-v1-abcdefghijklmnop-QRST"
+	geminiAPIKey     = "AIzaSyAbcdefghijklmnopqrstuvwxyz012345"
+	deepSeekAPIKey   = "sk-abcdefghijklmnopqrstuvwxyz012345"
+	typeSafeAPIKey   = "ts-abcdefghijklmnop-UVWX"
 )
 
 type fixture struct {
@@ -188,6 +191,26 @@ func TestAStepOfGavelsOwnPromptRunsOnTheDefaultOfAKeyTheOrganizationHas(t *testi
 	assert.Equal(t, "claude-haiku-5-5", stepModel("anthropic", api.ModeAgent))
 }
 
+func TestAStepOfGavelsOwnPromptRunsOnTheEarliestAddedKeyWhoseProviderRunsItsMode(t *testing.T) {
+	f := newFixture(t)
+	stepModel := func(provider string, mode api.RuntimeMode) string {
+		t.Helper()
+		model, err := f.store.StepModel(t.Context(), f.acme, nil, provider, mode)
+		require.NoError(t, err)
+		return model
+	}
+	google := f.add(t, f.acme, "Gemini", "google-api-key", geminiAPIKey, true)
+	_, err := f.store.SetModels(t.Context(), f.acme, google.ID, modelkeys.ModelSettings{DefaultModel: "gemini-3.5-flash"})
+	require.NoError(t, err)
+	deepSeek := f.add(t, f.acme, "DeepSeek", "deepseek-api-key", deepSeekAPIKey, true)
+	_, err = f.store.SetModels(t.Context(), f.acme, deepSeek.ID, modelkeys.ModelSettings{DefaultModel: "deepseek-v4-flash"})
+	require.NoError(t, err)
+
+	assert.Equal(t, "gemini-3.5-flash", stepModel("anthropic", api.ModeAPI), "Google's key was added first")
+	assert.Empty(t, stepModel("anthropic", api.ModeAgent), "neither Google nor DeepSeek runs agent steps, so the prompt's model stays")
+	assert.Equal(t, "deepseek-v4-flash", stepModel("deepseek", api.ModeAPI))
+}
+
 func TestAStepOfGavelsOwnPromptKeepsItsModelOnTheUsersOwnKey(t *testing.T) {
 	f := newFixture(t)
 	stepModel := func(user *uuid.UUID, provider string, mode api.RuntimeMode) string {
@@ -291,17 +314,22 @@ func TestValueAfterTheKeeperChangedSaysSo(t *testing.T) {
 func TestAddRejectsKeysTheGatewayCantInject(t *testing.T) {
 	f := newFixture(t)
 	for name, test := range map[string]struct{ kind, value, want string }{
-		"unknown kind":      {"gemini-api-key", "AIza1", `invalid model key: unknown kind "gemini-api-key"; kinds are anthropic-api-key, openai-api-key, openrouter-api-key`},
+		"unknown kind":      {"gemini-api-key", "AIza1", `invalid model key: unknown kind "gemini-api-key"; kinds are anthropic-api-key, openai-api-key, openrouter-api-key, google-api-key, deepseek-api-key, typesafe-api-key`},
 		"empty":             {"anthropic-api-key", "", "invalid model key: the key is empty"},
 		"too long":          {"anthropic-api-key", "sk-ant-api" + strings.Repeat("a", 4096), "invalid model key: the key is longer than 4096 bytes"},
 		"inner whitespace":  {"anthropic-api-key", "sk-ant-api03 abc", "invalid model key: the key contains whitespace or a control character"},
 		"control":           {"anthropic-api-key", "sk-ant-api03\x00abc", "invalid model key: the key contains whitespace or a control character"},
 		"wrong kind":        {"anthropic-api-key", oauthToken, `invalid model key: a Claude subscription token isn't an Anthropic API key`},
-		"unsupported oauth": {"claude-code-oauth-token", oauthToken, `invalid model key: unknown kind "claude-code-oauth-token"; kinds are anthropic-api-key, openai-api-key, openrouter-api-key`},
+		"unsupported oauth": {"claude-code-oauth-token", oauthToken, `invalid model key: unknown kind "claude-code-oauth-token"; kinds are anthropic-api-key, openai-api-key, openrouter-api-key, google-api-key, deepseek-api-key, typesafe-api-key`},
 		"not openai":        {"openai-api-key", "pk-abc", `invalid model key: an OpenAI API key starts with "sk-"`},
 		"anthropic's":       {"openai-api-key", apiKey, "invalid model key: it is an Anthropic API key, not an OpenAI API key"},
 		"a subscription":    {"openai-api-key", oauthToken, "invalid model key: it is a Claude subscription, not an OpenAI API key"},
 		"openrouter's":      {"openai-api-key", openRouterAPIKey, "invalid model key: it is an OpenRouter API key, not an OpenAI API key"},
+		"not gemini":        {"google-api-key", openAIAPIKey, `invalid model key: a Gemini API key starts with "AIza"`},
+		"not deepseek":      {"deepseek-api-key", typeSafeAPIKey, `invalid model key: a DeepSeek API key starts with "sk-"`},
+		"deepseek's":        {"deepseek-api-key", apiKey, "invalid model key: it is an Anthropic API key, not a DeepSeek API key"},
+		"gemini's":          {"typesafe-api-key", geminiAPIKey, "invalid model key: it is a Gemini API key, not a TypeSafe API key"},
+		"subscription":      {"typesafe-api-key", oauthToken, "invalid model key: it is a Claude subscription, not a TypeSafe API key"},
 	} {
 		_, err := f.store.Add(t.Context(), f.acme, nil, modelkeys.NewKey{Name: name, Kind: test.kind, Value: test.value})
 		require.ErrorIs(t, err, modelkeys.ErrInvalidKey, name)
@@ -313,6 +341,18 @@ func TestAddRejectsKeysTheGatewayCantInject(t *testing.T) {
 	keys, err := f.store.List(t.Context(), f.acme)
 	require.NoError(t, err)
 	assert.Empty(t, keys)
+}
+
+func TestAddTakesAKeyStartingWithAPrefixMoreThanOneProvidersKeysShare(t *testing.T) {
+	f := newFixture(t)
+	for kind, value := range map[string]string{
+		"openai-api-key":   deepSeekAPIKey,
+		"deepseek-api-key": openAIAPIKey,
+		"typesafe-api-key": "sk-" + typeSafeAPIKey,
+	} {
+		key := f.add(t, f.acme, kind, kind, value, false)
+		assert.Equal(t, kind, key.Kind, "sk- starts OpenAI's and DeepSeek's keys alike, so it names neither")
+	}
 }
 
 func TestAddTrimsSurroundingWhitespace(t *testing.T) {
@@ -390,6 +430,21 @@ func TestKindsDescribeHowTheGatewayInjectsEachKey(t *testing.T) {
 		Name: "openrouter-api-key", Provider: "openrouter", ProviderLabel: "OpenRouter", Label: "OpenRouter API key",
 		Host: "openrouter.ai", Header: "Authorization", Prefix: "Bearer ", Env: "ANTHROPIC_AUTH_TOKEN", KeyPrefix: "sk-or-v1-",
 	}, openRouterKind)
+	for name, want := range map[string]modelkeys.Kind{
+		"google-api-key": {Name: "google-api-key", Provider: "google", ProviderLabel: "Google", Label: "Gemini API key",
+			Host: "generativelanguage.googleapis.com", Header: "x-goog-api-key", Env: "GEMINI_API_KEY", KeyPrefix: "AIza"},
+		"deepseek-api-key": {Name: "deepseek-api-key", Provider: "deepseek", ProviderLabel: "DeepSeek", Label: "DeepSeek API key",
+			Host: "api.deepseek.com", Header: "Authorization", Prefix: "Bearer ", Env: "DEEPSEEK_API_KEY", KeyPrefix: "sk-"},
+		"typesafe-api-key": {Name: "typesafe-api-key", Provider: "jev", ProviderLabel: "TypeSafe (Jev)", Label: "TypeSafe API key",
+			Host: "api.typesafe.ai", Header: "Authorization", Prefix: "Bearer ", Env: "TYPESAFE_API_KEY"},
+	} {
+		kind, ok := modelkeys.KindNamed(name)
+		require.True(t, ok, name)
+		assert.Equal(t, want, kind)
+		provider, ok := api.ProviderByName(kind.Provider)
+		require.True(t, ok, "captain runs %s", kind.Provider)
+		assert.Contains(t, provider.EnvVars, kind.Env, "captain reads %s's key from it", kind.Provider)
+	}
 	_, ok = modelkeys.KindNamed("gemini-api-key")
 	assert.False(t, ok)
 }

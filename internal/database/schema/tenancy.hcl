@@ -345,6 +345,13 @@ table "org_model_keys" {
     type = text
     default = ""
   }
+  # When the key was added: the earliest added of the organization's keys stands in for a provider
+  # it has none of.
+  column "created_at" {
+    null = false
+    type = timestamptz
+    default = sql("now()")
+  }
   column "updated_by" {
     null = true
     type = uuid
