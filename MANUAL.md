@@ -1186,6 +1186,8 @@ gavel remote rm builder --uninstall       # stop and remove the runner's service
 
 A local `ssh serve` runs pushed code, so it only accepts the keys in its `--authorized-keys` file, which it re-reads on every connection; it refuses to start without that file, unless `--insecure-accept-any-key` (trusted networks only) is given. On the runner, `gavel ssh authorize <pubkey-file|->` appends a key to `<data-dir>/authorized_keys` (mode `0600`, once per key), and `gavel ssh host-key` prints the runner's host public key; both take `--data-dir` (default `~/.gavel`, `/var/lib/gavel` with `--system`). With `--system` they create the data dir and files owned by the service user (`--user`, default `gavel`, created when missing) so the service can read them. Before each offloaded run Gavel handshakes with the runner's `gavel-version` command: a runner of another protocol fails the run before anything is pushed, naming `gavel remote update <runner>`; a version-only difference is a warning. A rejected key fails with `not authorized`.
 
+Set `GAVEL_PROXY_SOCKET` to the absolute path of a local gavel-proxy Unix socket to have gavel-proxy keep the repositories and run the jobs. It authorizes each request by the client's verified SSH key instead of `--authorized-keys`. This mode serves SSH only and does not sync linked checkouts.
+
 Use `ssh install` when you want the same backend managed by the OS service manager: a user-level service by default (LaunchAgent `com.flanksource.gavel-ssh` on macOS, systemd `--user` unit `gavel-ssh` on Linux) or a root systemd unit with `--system`. It fails fast when `<data-dir>/authorized_keys` is missing; run `gavel ssh authorize` first.
 
 ```bash
