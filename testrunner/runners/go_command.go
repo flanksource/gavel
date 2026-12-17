@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/flanksource/clicky/exec"
-	"github.com/flanksource/gavel/testrunner/parsers"
 )
 
 // GoTestCommand builds one `go test` over opts.Packages. ginkgo names the
@@ -103,7 +102,7 @@ func goTestFilters(opts TestOptions, asGinkgo bool) ([]string, error) {
 		if err != nil || len(files) == 0 && !opts.GinkgoOnly {
 			return nil, err
 		}
-		suite, err := parsers.GinkgoBootstrap(filepath.Join(opts.Cwd, opts.Packages[0]))
+		suite, err := GinkgoBootstrap(filepath.Join(opts.Cwd, opts.Packages[0]), opts.Tags)
 		if err != nil {
 			return nil, err
 		}

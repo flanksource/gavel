@@ -2,14 +2,17 @@ package runners
 
 import (
 	"fmt"
+	"go/ast"
 	"go/build"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/testrunner/parsers"
 )
 
 // isGoIgnoredDir reports whether the go tool ignores a directory and, with it,
@@ -65,4 +68,35 @@ func hasGinkgoImports(path string) bool {
 		}
 	}
 	return false
+}
+
+// GinkgoBootstrap is the name of the Test function that calls RunSpecs in dir, not below it,
+// among the files a build with tags includes.
+func GinkgoBootstrap(dir string, tags []string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		matched, err := matchesBuildConstraints(dir, entry.Name(), tags)
+		if err != nil {
+			return "", err
+		}
+		if !matched {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, entry.Name()), nil, parser.SkipObjectResolution)
+		if err != nil {
+			return "", fmt.Errorf("parse %s: %w", entry.Name(), err)
+		}
+		for _, decl := range file.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") && parsers.ContainsRunSpecs(fn) {
+				return fn.Name.Name, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("no Test function calling RunSpecs in %s with build tags %v", dir, tags)
 }
