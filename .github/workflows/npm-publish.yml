@@ -1,10 +1,9 @@
 name: Publish npm library
 
 # Publish @flanksource/gavel to npm whenever the React library source under
-# testrunner/ui/ changes on main. The job's own version-bump commit touches
-# testrunner/ui/package.json, but pushes made with GITHUB_TOKEN do not trigger
-# new workflow runs, so the path filter is loop-safe without a commit-message
-# guard.
+# testrunner/ui/ changes on main. The version comes from npm and the release is
+# recorded as a tag: main requires status checks, so a version-bump commit
+# pushed from here is rejected.
 on:
   push:
     branches: [main, master]
@@ -15,6 +14,11 @@ on:
 permissions:
   contents: write
   id-token: write
+
+# Two runs at once would pick the same next version.
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
 
 env:
   NODE_VERSION: "22"
@@ -53,11 +57,18 @@ jobs:
       - run: pnpm test
       - run: pnpm run build:lib
 
-      - name: Patch-bump version
+      # The next patch after npm's latest, or package.json's own version when
+      # that is higher: raise it there to release a new minor or major.
+      - name: Set the next version
         id: bump
         run: |
-          npm version patch --no-git-tag-version
+          latest=$(npm view @flanksource/gavel version)
           version=$(node -p "require('./package.json').version")
+          if [ "$(printf '%s\n' "$latest" "$version" | sort -V | tail -n 1)" = "$latest" ]; then
+            npm version "$latest" --no-git-tag-version --allow-same-version
+            npm version patch --no-git-tag-version
+            version=$(node -p "require('./package.json').version")
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       # Authenticate via the GitHub Actions OIDC identity (id-token: write)
@@ -68,15 +79,9 @@ jobs:
         env:
           NPM_CONFIG_PROVENANCE: "true"
 
-      - name: Commit and tag the version bump
+      - name: Tag the published commit
         env:
           VERSION: ${{ steps.bump.outputs.version }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          # Only the version bump in package.json is committed; pnpm-lock.yaml is
-          # not (CI resolves clicky-ui from the registry, devs link it locally).
-          git add package.json
-          git commit -m "chore(release): @flanksource/gavel@${VERSION}"
           git tag "gavel-npm-v${VERSION}"
-          git push origin "HEAD:${{ github.ref_name }}" --follow-tags
+          git push origin "refs/tags/gavel-npm-v${VERSION}"
