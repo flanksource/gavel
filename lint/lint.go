@@ -152,6 +152,12 @@ func Execute(opts Options) ([]*linters.LinterResult, error) {
 	}
 
 	group := clicky.StartGroup[*linters.LinterResult](testui.LintTaskGroupName, clickytask.WithConcurrency(1))
+	defer func() {
+		// A group that never got a task stays pending, so the UI would show lint running forever.
+		if len(group.GetTasks()) == 0 {
+			group.Cancel()
+		}
+	}()
 	var allResults []*linters.LinterResult
 	var lintTasks []clickytask.TypedTask[*linters.LinterResult]
 	var schedule []func()
