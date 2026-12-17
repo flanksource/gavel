@@ -154,6 +154,12 @@ describe('source actions', () => {
 });
 
 describe('fixture step icons', () => {
+  it('uses the authored icon in both places while retaining the kind label', () => {
+    const { container } = renderNode({ name: 'check', framework: 'fixture', detail: { step: { id: 'check', kind: 'exec', icon: 'shield' } } });
+    expect(screen.getAllByRole('img', { name: 'shield' })).toHaveLength(2);
+    expect(container.querySelector('[data-framework-badge]')?.textContent).toContain('exec');
+  });
+
   it.each([
     ['exec', { pending: true }],
     ['query', { running: true }],
@@ -300,6 +306,21 @@ describe('query transform evidence', () => {
     expect(screen.getByText(expression)).toBeTruthy();
     expect(screen.getByText('1 row')).toBeTruthy();
     expect(screen.getByText(/alpha/)).toBeTruthy();
+  });
+});
+
+describe('remote execution', () => {
+  it('shows the runner and phase timings on the selected step', () => {
+    renderNode({
+      name: 'load', framework: 'fixture', passed: true,
+      detail: { step: { id: 'load', kind: 'exec' }, runsOn: {
+        runner: 'linux', syncer: 'rsync', phases: [{ name: 'Executing', durationMs: 1250 }],
+      }, attempts: [{ attempt: 1, status: 'failed' }, { attempt: 2, status: 'passed' }] },
+    });
+    fireEvent.click(screen.getByRole('tab', { name: 'Remote' }));
+    expect(screen.getByText('linux')).toBeTruthy();
+    expect(screen.getByText('Executing')).toBeTruthy();
+    expect(screen.getByText('1.25 s')).toBeTruthy();
   });
 });
 

@@ -222,7 +222,17 @@ func applyNodeResult(test *parsers.Test, node *fixtures.ExecutionNode) error {
 		if node.OutputTruncated {
 			output = "[earlier output truncated]\n" + output
 		}
-		if test.Stdout = fixtures.StripWorkflowCommands(output); test.Stdout != output {
+		if streams := node.Streams; streams != nil {
+			test.Stdout = fixtures.StripWorkflowCommands(streams.Stdout)
+			test.Stderr = fixtures.StripWorkflowCommands(streams.Stderr)
+			if streams.StdoutTruncated {
+				test.Stdout = "[earlier output truncated]\n" + test.Stdout
+			}
+			if streams.StderrTruncated {
+				test.Stderr = "[earlier output truncated]\n" + test.Stderr
+			}
+			test.Log = output
+		} else if test.Stdout = fixtures.StripWorkflowCommands(output); test.Stdout != output {
 			test.Log = output
 		}
 		return nil
@@ -265,6 +275,7 @@ type executionDetail struct {
 	// `::description` and `::status` workflow commands.
 	Description any `json:"description,omitempty"`
 	Status      any `json:"status,omitempty"`
+	RunsOn      any `json:"runsOn,omitempty"`
 }
 
 // liveFindings are the findings a running step reported with its workflow
@@ -309,10 +320,11 @@ func executionNodeToTest(node *fixtures.ExecutionNode) (parsers.Test, error) {
 			Query:       node.Metadata[fixtures.QueryMetadataKey],
 			Files:       node.Metadata[fixtures.FilesMetadataKey],
 			Description: node.Metadata["description"], Status: node.Metadata["status"],
+			RunsOn: node.Metadata["runsOn"],
 		},
 	}
 	phase, reported := string(kind), false
-	for _, key := range []string{"status", "description"} {
+	for _, key := range []string{"phase", "status", "description"} {
 		if text, ok := node.Metadata[key].(string); ok && text != "" {
 			phase, reported = text, true
 			break

@@ -189,8 +189,13 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := lookup.Request{Token: token, Pointer: pointer, Query: query.Get("__lookup_q")}
-	if query.Has("connection") {
-		req.Scope = map[string]any{"connection": query.Get("connection")}
+	for _, key := range []string{"connection", "filterBy"} {
+		if query.Has(key) {
+			if req.Scope == nil {
+				req.Scope = map[string]any{}
+			}
+			req.Scope[key] = query.Get(key)
+		}
 	}
 	result, err := lookup.Resolve(r.Context(), req)
 	switch {

@@ -88,6 +88,9 @@ func (p *runnerProxy) sessionCall(sess ssh.Session, req proxyRequest, stdin io.R
 }
 
 type proxyAdminRequest struct {
+	Argv              []string
+	SHA               string
+	Env               map[string]string
 	Op, Repo, Ref, ID string
 	// A client-supplied fingerprint is ignored. SSH provides the verified key.
 	Fingerprint string
@@ -98,12 +101,13 @@ type proxyAdminRequest struct {
 
 func (p *runnerProxy) handleAdmin(sess ssh.Session, fingerprint string) int {
 	var req proxyAdminRequest
-	if err := readProxyHeader(bufio.NewReaderSize(sess, proxyHeaderSize), &req); err != nil {
+	in := bufio.NewReaderSize(sess, proxyHeaderSize)
+	if err := readProxyHeader(in, &req); err != nil {
 		fmt.Fprintln(sess.Stderr(), err)
 		return remote.ExecRefusedExitCode
 	}
 	switch req.Op {
-	case "status", "templates", "warm", "prune", "artifact-list", "artifact-get", "artifact-trends":
+	case "status", "templates", "warm", "preview", "promote", "inspect", "run", "prune", "artifact-list", "artifact-get", "artifact-trends":
 	default:
 		fmt.Fprintf(sess.Stderr(), "unsupported %s operation %q\n", proxyCommand, req.Op)
 		return remote.ExecRefusedExitCode
@@ -112,6 +116,9 @@ func (p *runnerProxy) handleAdmin(sess ssh.Session, fingerprint string) int {
 	if err != nil {
 		fmt.Fprintln(sess.Stderr(), err)
 		return remote.ExecRefusedExitCode
+	}
+	if req.Op == "run" {
+		return p.sessionCall(sess, proxyRequest{Op: "run", Fingerprint: fingerprint, Repo: repo, Ref: req.Ref, SHA: req.SHA, Argv: req.Argv, Env: req.Env}, in)
 	}
 	return p.sessionCall(sess, proxyRequest{
 		Op: req.Op, Fingerprint: fingerprint, Repo: repo, Ref: req.Ref, ID: req.ID, Base: req.Base, Apply: req.Apply, Force: req.Force,

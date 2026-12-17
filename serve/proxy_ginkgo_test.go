@@ -158,6 +158,17 @@ var _ = Describe("SSH runner proxy", func() {
 		Entry("no execution", "never-ran", false),
 	)
 
+	It("relays one-shot workspace input and template operations with the authenticated identity", func() {
+		_, _, code := fixture.runRaw(proxyCommand, `{"Op":"run","Repo":"acme/app","Argv":["go","version"],"Ref":"refs/gavel/offload/test","SHA":"abc"}`+"\ninput")
+		Expect(code).NotTo(Equal(remote.ExecRefusedExitCode))
+		Expect(nextRequest()).To(Equal(recordedProxyRequest{Op: "run", Repo: repo, Fingerprint: clientFingerprint, Argv: []string{"go", "version"}, Ref: "refs/gavel/offload/test", SHA: "abc", stdin: "input"}))
+		for _, op := range []string{"inspect", "preview", "promote"} {
+			_, _, code = fixture.runRaw(proxyCommand, `{"Op":"`+op+`","Repo":"acme/app"}`+"\n")
+			Expect(code).NotTo(Equal(remote.ExecRefusedExitCode))
+			Expect(nextRequest().Op).To(Equal(op))
+		}
+	})
+
 	It("allows only repository-scoped admin operations and replaces a supplied fingerprint", func() {
 		stdout, stderr, code := fixture.runRaw(proxyCommand, `{"Op":"status","Repo":"acme/app","Fingerprint":"spoofed"}`+"\n")
 		Expect([]any{stdout, stderr, code}).To(Equal([]any{"proxy status\n", "", 0}))

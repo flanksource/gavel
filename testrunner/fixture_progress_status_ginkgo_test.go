@@ -24,6 +24,7 @@ var _ = Describe("fixture tree progress labels", func() {
 		Entry("a description without status", map[string]any{"description": "Processing batches"}, "Processing batches"),
 		Entry("an empty status", map[string]any{"status": "", "description": "Processing batches"}, "Processing batches"),
 		Entry("no workflow messages", nil, "command"),
+		Entry("remote phase with worker status", map[string]any{"phase": "linux · Loading", "status": "Loading"}, "linux · Loading"),
 	)
 
 	It("carries a running step's start time so the tree can count its elapsed time", func() {

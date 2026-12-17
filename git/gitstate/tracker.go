@@ -72,6 +72,7 @@ type Options struct {
 // a newer one is replaced by the next scan, which the change it reports
 // schedules within the idle interval.
 type Tracker struct {
+	snapshots          snapshots
 	store              *Store
 	ctx                context.Context
 	hot, idle, maxIdle time.Duration

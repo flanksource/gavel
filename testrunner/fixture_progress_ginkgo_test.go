@@ -428,6 +428,14 @@ steps:
 		Expect(tests[0].Children).To(HaveLen(1))
 	})
 
+	It("keeps running output on its original stream", func() {
+		node := fixtures.ExecutionNode{Key: "load", Name: "load", Kind: fixtures.ExecutionKindCommand, State: fixtures.ExecutionRunning,
+			Output: "row\nwarning\n", Streams: &fixtures.LiveStreams{Stdout: "row\n", Stderr: "warning\n"}}
+		test, err := executionNodeToTest(&node)
+		Expect(err).NotTo(HaveOccurred())
+		Expect([]string{test.Stdout, test.Stderr}).To(Equal([]string{"row\n", "warning\n"}))
+	})
+
 	It("shows a running step's streamed output as its stdout", func() {
 		snapshot := fixtures.ExecutionSnapshot{Root: &fixtures.ExecutionNode{
 			Key: "fixtures", Kind: fixtures.ExecutionKindRoot, State: fixtures.ExecutionRunning,

@@ -20,6 +20,7 @@ import { RecordsPanel, recordsRefOf } from './RecordsPanel';
 import { ResourcesPanel } from './ResourcesPanel';
 import { rerunAttemptsAdapter } from './rerunAttempts';
 import { StepPendingForm } from '../components/StepPendingForm';
+import { formatMs } from '../components/ResourceParts';
 import { stepFileUrl } from '../stepFiles';
 import { StepProcesses } from './StepProcesses';
 import { TracesPanel } from './TracesPanel';
@@ -111,15 +112,19 @@ function iterationInput(detail: unknown): unknown {
   return (detail as { iterationInput?: unknown } | undefined)?.iterationInput;
 }
 
-function iterationInputAdapter(verification: TestNodeAdapterRegistry): TestNodeAdapter {
+function stepContextAdapter(verification: TestNodeAdapterRegistry): TestNodeAdapter {
   return {
-    id: 'gavel-iteration-input',
-    match: node => iterationInput(node.detail) !== undefined,
+    id: 'gavel-step-context',
+    match: node => iterationInput(node.detail) !== undefined || !!remoteReport(node),
     detailAttempts: ({ node, runner }) => verification.resolveAttempts(node, runner).map(attempt => ({
       ...attempt,
-      node: { ...attempt.node, detail: { ...(attempt.node.detail as Record<string, unknown> | undefined), iterationInput: iterationInput(node.detail) } },
+      node: { ...attempt.node, detail: {
+        ...(attempt.node.detail as Record<string, unknown> | undefined),
+        iterationInput: iterationInput(node.detail),
+        runsOn: remoteReport(node),
+      } },
     })),
-    detailTabs: ({ node }) => [{
+    detailTabs: ({ node }) => iterationInput(node.detail) === undefined ? [] : [{
       id: 'input', label: 'Input', render: () => (
         <div className="p-density-4">
           <CodeBlock source={JSON.stringify(iterationInput(node.detail), null, 2)} copyable />
@@ -128,6 +133,46 @@ function iterationInputAdapter(verification: TestNodeAdapterRegistry): TestNodeA
     }],
   };
 }
+
+interface RemoteReport {
+  runner: string;
+  syncer?: string;
+  phase?: string;
+  startedAt?: string;
+  running?: string[];
+  phases?: { name: string; durationMs: number }[];
+}
+
+const remoteReport = (node: ClickyTest) => (node.detail as { runsOn?: RemoteReport } | undefined)?.runsOn;
+
+const remoteAdapter: TestNodeAdapter = {
+  id: 'gavel-remote',
+  match: node => !!remoteReport(node),
+  detailTabs: ({ node }) => {
+    const report = remoteReport(node);
+    if (!report) return [];
+    return [{
+      id: 'remote', label: 'Remote', render: () => (
+        <div className="max-w-xl space-y-density-3 p-density-4 text-sm">
+          <div className="flex items-center gap-2">
+            <strong>{report.runner}</strong>
+            <span className="text-muted-foreground">{report.syncer}</span>
+          </div>
+          {report.phase && <p title={report.startedAt}>{report.phase}</p>}
+          {!!report.running?.length && <p className="break-words">{report.running.join(', ')}</p>}
+          <ol className="divide-y divide-border">
+            {report.phases?.map(({ name, durationMs }, index) => (
+              <li key={index} className="flex justify-between gap-4 py-1">
+                <span>{name}</span>
+                <span className="tabular-nums text-muted-foreground">{formatMs(durationMs)}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ),
+    }];
+  },
+};
 
 function transformAdapter(): TestNodeAdapter {
   return {
@@ -197,6 +242,8 @@ function fixtureStepKind(node: ClickyTest): string | undefined {
 }
 
 function fixtureStepIcon(node: ClickyTest, kind: string) {
+  const custom = (node.detail as { step?: { icon?: unknown } } | undefined)?.step?.icon;
+  if (typeof custom === 'string' && custom) return <Icon name={custom} title={custom} className="text-muted-foreground" />;
   const tool = toolKeyFor({ framework: kind, detail: node.detail });
   const mark = tool && Object.hasOwn(TEST_TOOLS, tool) ? TEST_TOOLS[tool] : undefined;
   const icon = fixtureStepIcons.get(kind) ?? mark?.icon;
@@ -262,6 +309,7 @@ export function gavelAdapters({ traces, processes, onOpenProcess, actions, scope
     fixtureStepAdapter,
     nodeActionsAdapter(actions, stepFileUrl(base)),
     recordsAdapter(base),
+    remoteAdapter,
     transformAdapter(),
     tracesAdapter(traces),
     processesAdapter({ processes, onOpenProcess }),
@@ -283,7 +331,7 @@ export function gavelRegistry(options: GavelAdapterOptions): TestNodeAdapterRegi
   });
   return createTestRunnerRegistry([
     rerunAttemptsAdapter(createTestRunnerRegistry(verification.adapters)),
-    iterationInputAdapter(verification),
+    stepContextAdapter(verification),
     ...gavelAdapters(options),
     ...verification.adapters,
   ]);
