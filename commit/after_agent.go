@@ -67,7 +67,7 @@ type AgentRun struct {
 
 // RunAfterAgent stages and commits what an agent changed, driving the same
 // pipeline as `gavel commit` (Stage=all) in the git root of the agent's working
-// directory. It is shared by the CLI (`todos run --commit`), the dashboard's
+// directory. It is shared by the CLI (`todo run --commit`), the dashboard's
 // auto-commit, and captain's commit hook via its Do callback. A run that staged
 // nothing is a no-op (nil result), not an error. The returned Result carries the
 // commit hashes so callers can hand them to issue verification.

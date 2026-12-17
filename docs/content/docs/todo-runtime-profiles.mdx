@@ -12,9 +12,9 @@ Runtime presets provide reusable Captain specs: model selection, budgets, permis
 Replace `90ec80f0` with an existing TODO reference and preset names with records available in your Captain catalog:
 
 ```bash
-gavel todos run 90ec80f0 --step plan --preset bounded-work --dry-run
-gavel todos run 90ec80f0 --step run --preset bounded-work --preset project-work
-gavel todos run 90ec80f0 --step plan --no-presets --dry-run
+gavel todo run 90ec80f0 --step plan --preset bounded-work --dry-run
+gavel todo run 90ec80f0 --step run --preset bounded-work --preset project-work
+gavel todo run 90ec80f0 --step plan --no-presets --dry-run
 ```
 
 The dry-run prints selected presets, the rendered prompt, the ordered layer trace, and the resolved spec without dispatching. Repeating `--preset` layers records in the supplied order. `--no-presets` clears inherited selections and cannot be combined with `--preset`. Unknown or ambiguous names fail; use a unique name or catalog ID.
@@ -122,8 +122,8 @@ Command-only fixtures do not need an AI preset catalog. See [AI review fixtures]
 | `todos.runtimeProfile` / step `runtimeProfile` | Project or step `presets` list |
 | Prompt frontmatter `runtimeProfile` | Prompt frontmatter `presets` |
 | HTTP `runtimeProfile` | HTTP `presets` array |
-| `todos run --driver` / `todos.driver` | Model selection such as `--model cli:opus:high` |
-| Lifecycle selection through `todos run --mode` | `--step plan`, `--step run`, or a declared custom step |
+| `todo run --driver` / `todos.driver` | Model selection such as `--model cli:opus:high` |
+| Lifecycle selection through `todo run --mode` | `--step plan`, `--step run`, or a declared custom step |
 | `todos.prompts` | `todos.lifecycle.steps` and `todos.steps.<name>` |
 | `checks.maxIterations` | `todos.run.workflow.verify.maxIterations` |
 | `permissions.presets` | Native permission mode and current Captain policy fields |
@@ -137,11 +137,11 @@ keys no longer exist:
 
 | Retired | Replacement |
 | --- | --- |
-| `todos run --driver` | the compact model form, e.g. `--model cli:opus:high` |
-| `todos run --mode` | `--step` (a run is one lifecycle step for one todo) |
-| `todos run --prompt` | `--step` |
-| `todos run --group-by` | `--step` (grouping is gone; runs dispatch per todo) |
-| `todos run --check` | `.gavel.yaml checks.enabled` (the checks are part of the definition of done, rendered from configuration; the loop budget is `todos.run.workflow.verify.maxIterations`) |
+| `todo run --driver` | the compact model form, e.g. `--model cli:opus:high` |
+| `todo run --mode` | `--step` (a run is one lifecycle step for one todo) |
+| `todo run --prompt` | `--step` |
+| `todo run --group-by` | `--step` (grouping is gone; runs dispatch per todo) |
+| `todo run --check` | `.gavel.yaml checks.enabled` (the checks are part of the definition of done, rendered from configuration; the loop budget is `todos.run.workflow.verify.maxIterations`) |
 | `todos.driver` | `ai.model` with the compact `mode:model:effort` form, e.g. `ai.model: "cli:opus:high"` |
 | `todos.prompts` | a lifecycle step under `todos.<step>` |
 | `todos.groupBy` | nothing — grouping was removed; runs dispatch per todo |

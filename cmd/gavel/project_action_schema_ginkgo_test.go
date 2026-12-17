@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -33,7 +34,7 @@ var _ = Describe("embedded project action schemas", func() {
 		Expect(err).NotTo(HaveOccurred())
 		var captured CommitOptions
 		root := &cobra.Command{Use: "probe", SilenceErrors: true, SilenceUsage: true}
-		registerCommitCommand(root, func(options CommitOptions) (any, error) { captured = options; return nil, nil })
+		registerCommitCommand(root, func(_ context.Context, options CommitOptions) (any, error) { captured = options; return nil, nil })
 		root.SetArgs(append([]string{"commit"}, args...))
 		Expect(root.Execute()).To(Succeed())
 		Expect(captured.AIFixMaxIterations).To(BeZero())
@@ -46,7 +47,7 @@ var _ = Describe("embedded project action schemas", func() {
 		Expect(args).To(Equal([]string{"--push=branch", "--target=zim/main:feat/x", "--auto-merge=true", "--merge-type=squash"}))
 		var captured CommitOptions
 		root := &cobra.Command{Use: "probe", SilenceErrors: true, SilenceUsage: true}
-		registerCommitCommand(root, func(options CommitOptions) (any, error) { captured = options; return nil, nil })
+		registerCommitCommand(root, func(_ context.Context, options CommitOptions) (any, error) { captured = options; return nil, nil })
 		root.SetArgs(append([]string{"commit", "--dry-run"}, args...))
 		Expect(root.Execute()).To(Succeed())
 		Expect([]any{captured.Push, captured.Target, captured.AutoMerge, captured.MergeType}).To(Equal([]any{"branch", "zim/main:feat/x", true, "squash"}))

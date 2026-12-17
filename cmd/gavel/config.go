@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -42,7 +43,7 @@ type ResolvedConfigResult struct {
 }
 
 func init() {
-	configCmd := clicky.AddNamedCommand("config", rootCmd, ConfigOptions{}, runConfig)
+	configCmd := clicky.AddNamedCommandWithContext("config", rootCmd, ConfigOptions{}, runConfig)
 	configCmd.Use = "config [path]"
 	configCmd.Short = "Show merged .gavel.yaml and the files that contributed to it"
 	configCmd.Args = cobra.MaximumNArgs(1)
@@ -51,11 +52,11 @@ func init() {
 	})
 }
 
-func runConfig(opts ConfigOptions) (any, error) {
+func runConfig(ctx context.Context, opts ConfigOptions) (any, error) {
 	if opts.Schema {
 		return nil, writeConfigSchema(os.Stdout)
 	}
-	workDir, err := getWorkingDir()
+	workDir, err := getWorkingDir(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get working directory: %w", err)
 	}

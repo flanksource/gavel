@@ -62,7 +62,7 @@ func readConfigFile(path string) (cfg GavelConfig, found bool, err error) {
 	if err != nil || data == nil {
 		return GavelConfig{}, false, err
 	}
-	cfg, err = parseGavelConfig(path, data)
+	cfg, err = ParseGavelConfig(path, data)
 	return cfg, err == nil, err
 }
 
@@ -90,7 +90,7 @@ func editConfig(path string, edit func([]byte) ([]byte, error), check func(Gavel
 	if err != nil {
 		return fmt.Errorf("edit %s: %w", path, err)
 	}
-	cfg, err := parseGavelConfig(path, edited)
+	cfg, err := ParseGavelConfig(path, edited)
 	if err != nil {
 		return fmt.Errorf("edited %s does not validate, left unchanged: %w", path, err)
 	}

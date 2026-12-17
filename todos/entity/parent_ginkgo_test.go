@@ -137,7 +137,7 @@ var _ = Describe("TODO parents through the entity", func() {
 
 		DescribeTable("resolves the parent ref to one TODO before listing its children",
 			func(ref string) {
-				page, err := deps.list(context.Background(), query.ListOpts{Dir: workDir, Parent: ref, Limit: 50})
+				page, err := deps.list(context.Background(), ListOpts{ListOpts: query.ListOpts{Dir: workDir, Parent: ref, Limit: 50}})
 				Expect(err).NotTo(HaveOccurred())
 				Expect(titles(page)).To(Equal([]string{"Split out the alias import"}))
 			},
@@ -148,7 +148,7 @@ var _ = Describe("TODO parents through the entity", func() {
 		)
 
 		It("finds the parent in whichever registered project owns it", func() {
-			page, err := deps.list(context.Background(), query.ListOpts{Parent: "e28bd740", Limit: 50})
+			page, err := deps.list(context.Background(), ListOpts{ListOpts: query.ListOpts{Parent: "e28bd740", Limit: 50}})
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(page.Data).To(ConsistOf(
@@ -157,13 +157,13 @@ var _ = Describe("TODO parents through the entity", func() {
 		})
 
 		It("rejects a parent ref that names no TODO", func() {
-			_, err := deps.list(context.Background(), query.ListOpts{Dir: workDir, Parent: "0a1b2c3e", Limit: 50})
+			_, err := deps.list(context.Background(), ListOpts{ListOpts: query.ListOpts{Dir: workDir, Parent: "0a1b2c3e", Limit: 50}})
 
 			expectBadRequest(err, `parent "0a1b2c3e" does not name a TODO in /work/gavel`)
 		})
 
 		It("rejects a bad parent ref in an empty workspace rather than listing nothing", func() {
-			_, err := deps.list(context.Background(), query.ListOpts{Dir: emptyDir, Parent: "0a1b", Limit: 50})
+			_, err := deps.list(context.Background(), ListOpts{ListOpts: query.ListOpts{Dir: emptyDir, Parent: "0a1b", Limit: 50}})
 
 			expectBadRequest(err, `parent "0a1b" does not name a TODO in /work/empty`)
 		})
@@ -171,13 +171,13 @@ var _ = Describe("TODO parents through the entity", func() {
 		// The short id resolves in gavel, but clicky-ui has two ids under the same
 		// prefix: picking gavel's would be guessing which TODO the caller meant.
 		It("rejects a short id that another listed project finds ambiguous", func() {
-			_, err := deps.list(context.Background(), query.ListOpts{Parent: parentRef, Limit: 50})
+			_, err := deps.list(context.Background(), ListOpts{ListOpts: query.ListOpts{Parent: parentRef, Limit: 50}})
 
 			expectBadRequest(err, `parent "0a1b2c3d" in clicky-ui: native todo reference is ambiguous`)
 		})
 
 		It("rejects a parent ref that names TODOs in two projects, naming both", func() {
-			_, err := deps.list(context.Background(), query.ListOpts{Parent: "Shared Title", Limit: 50})
+			_, err := deps.list(context.Background(), ListOpts{ListOpts: query.ListOpts{Parent: "Shared Title", Limit: 50}})
 
 			expectBadRequest(err, `parent "Shared Title" names 2 TODOs`)
 			expectBadRequest(err, `c1d2e3f4 "Shared title" in gavel`)
@@ -187,7 +187,7 @@ var _ = Describe("TODO parents through the entity", func() {
 		DescribeTable("hides children unless the request asks for them",
 			func(opts query.ListOpts, want ...string) {
 				opts.Dir, opts.Limit = workDir, 50
-				page, err := deps.list(context.Background(), opts)
+				page, err := deps.list(context.Background(), ListOpts{ListOpts: opts})
 				Expect(err).NotTo(HaveOccurred())
 				Expect(titles(page)).To(ConsistOf(want))
 			},
@@ -199,7 +199,7 @@ var _ = Describe("TODO parents through the entity", func() {
 		)
 
 		It("names a child's parent by short id on the row", func() {
-			page, err := deps.list(context.Background(), query.ListOpts{Dir: workDir, Parent: parentRef, Limit: 50})
+			page, err := deps.list(context.Background(), ListOpts{ListOpts: query.ListOpts{Dir: workDir, Parent: parentRef, Limit: 50}})
 			Expect(err).NotTo(HaveOccurred())
 
 			encoded, err := json.Marshal(page.Data)

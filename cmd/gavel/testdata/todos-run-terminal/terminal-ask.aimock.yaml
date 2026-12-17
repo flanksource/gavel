@@ -1,6 +1,6 @@
 name: todos-run-terminal-ask
 description: >
-  Scripted Anthropic replies for `gavel todos run --step plan` at a terminal,
+  Scripted Anthropic replies for `gavel todo run --step plan --follow` at a terminal,
   served to the real `claude` CLI. The plan turn asks which database to use
   through todo_ask, saves a plan through todo_plan once the answer comes back,
   and ends with the unified envelope. Caller tools reach the CLI through

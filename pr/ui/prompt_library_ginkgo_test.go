@@ -54,9 +54,9 @@ var _ = Describe("discovered prompt library", func() {
 		lookup := func(url, filter string) map[string]any {
 			return map[string]any{"url": url, "filter": filter, "scope": map[string]any{"param": "repo", "from": "repo"}}
 		}
-		Expect(schema.Properties["worktree"]).To(HaveKeyWithValue("x-clicky-lookup", lookup("/api/lookups/git/worktrees", "path")))
-		Expect(schema.Properties["branch"]).To(HaveKeyWithValue("x-clicky-lookup", lookup("/api/lookups/git/branches", "name")))
-		Expect(schema.Properties["base"]).To(HaveKeyWithValue("x-clicky-lookup", lookup("/api/lookups/git/branches", "name")))
+		Expect(schema.Properties["worktree"]).To(HaveKeyWithValue("x-clicky-lookup", lookup("/api/v1/git/worktree", "path")))
+		Expect(schema.Properties["branch"]).To(HaveKeyWithValue("x-clicky-lookup", lookup("/api/v1/git/branch", "name")))
+		Expect(schema.Properties["base"]).To(HaveKeyWithValue("x-clicky-lookup", lookup("/api/v1/git/branch", "name")))
 		Expect(schema.Properties["land"]).To(HaveKeyWithValue("x-enum-labels", HaveKey("none")))
 		Expect(schema.Properties).NotTo(HaveKey("gavelExecutable"))
 	})

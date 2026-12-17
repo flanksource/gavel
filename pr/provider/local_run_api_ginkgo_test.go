@@ -35,6 +35,10 @@ func (p *localPR) CreatePR(context.Context, model.CreatePRInput) (*model.CreateP
 	return nil, nil
 }
 func (p *localPR) MergePR(context.Context, int, model.MergeInput) error { return nil }
+func (p *localPR) ClosePR(context.Context, int, string) error           { return nil }
+func (p *localPR) ReopenPR(context.Context, int, string) error          { return nil }
+func (p *localPR) ApprovePR(context.Context, int, string) error         { return nil }
+func (p *localPR) UpdateBranch(context.Context, int, string) error      { return nil }
 func (p *localPR) Status(ctx context.Context, number int, _ model.StatusOptions) (*model.StatusSnapshot, error) {
 	head, err := targetGit(ctx, p.remote, "rev-parse", "refs/heads/topic")
 	if err != nil {

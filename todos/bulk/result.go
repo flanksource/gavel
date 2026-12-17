@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/flanksource/gavel/todos"
 	"github.com/flanksource/gavel/todos/types"
@@ -106,36 +107,60 @@ func TargetsFrom(provider todos.Provider, todoList types.TODOS) []Target {
 // must not race each other, and a run-shaped action starts an agent session
 // that has its own concurrency — forty at once would be forty agents.
 func Apply(ctx context.Context, action string, targets []Target, fn ItemFunc) Result {
+	return ApplyConcurrently(ctx, action, targets, fn, 1)
+}
+
+// ApplyConcurrently is Apply with up to limit items in flight at once, for an
+// action whose items do not contend — checking forty TODOs' definitions of done
+// writes forty different rows. Results keep the selection's order.
+func ApplyConcurrently(ctx context.Context, action string, targets []Target, fn ItemFunc, limit int) Result {
+	if limit < 1 {
+		limit = 1
+	}
+	items := make([]ItemResult, len(targets))
+	slots := make(chan struct{}, limit)
+	var wg sync.WaitGroup
+	for i, target := range targets {
+		slots <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			items[i] = applyOne(ctx, target, fn)
+		}()
+	}
+	wg.Wait()
 	result := Result{Action: action, Results: make([]ItemResult, 0, len(targets))}
-	for _, target := range targets {
-		item := ItemResult{Ref: target.Ref}
-		if target.Todo != nil {
-			item.Title = target.Todo.Title
-			item.Dir = target.Todo.CWD
-		}
-		// A cancelled context stops the batch but keeps what already landed:
-		// the remaining items are reported as failures rather than vanishing.
-		if err := ctx.Err(); err != nil {
-			item.Error = err.Error()
-			result.add(item)
-			continue
-		}
-		applied, err := fn(ctx, target.Provider, target.Todo)
-		if err != nil {
-			item.Error = err.Error()
-			result.add(item)
-			continue
-		}
-		applied.Ref = item.Ref
-		if applied.Title == "" {
-			applied.Title = item.Title
-		}
-		if applied.Dir == "" {
-			applied.Dir = item.Dir
-		}
-		result.add(applied)
+	for _, item := range items {
+		result.add(item)
 	}
 	return result
+}
+
+func applyOne(ctx context.Context, target Target, fn ItemFunc) ItemResult {
+	item := ItemResult{Ref: target.Ref}
+	if target.Todo != nil {
+		item.Title = target.Todo.Title
+		item.Dir = target.Todo.CWD
+	}
+	// A cancelled context stops the batch but keeps what already landed:
+	// the remaining items are reported as failures rather than vanishing.
+	if err := ctx.Err(); err != nil {
+		item.Error = err.Error()
+		return item
+	}
+	applied, err := fn(ctx, target.Provider, target.Todo)
+	if err != nil {
+		item.Error = err.Error()
+		return item
+	}
+	applied.Ref = item.Ref
+	if applied.Title == "" {
+		applied.Title = item.Title
+	}
+	if applied.Dir == "" {
+		applied.Dir = item.Dir
+	}
+	return applied
 }
 
 // Resolve turns the caller's explicit ids into targets, failing the whole

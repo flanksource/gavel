@@ -247,7 +247,7 @@ func stripLabelFromIssues(tx *gorm.DB, workspaceID uuid.UUID, label string) (int
 // CountIssuesByLabel returns how many issues in the workspace carry each label,
 // including labels nothing defines. One aggregate over the unnested array, never
 // a query per label — it feeds the dashboard's tag facet counts and the Todos
-// column of `gavel todos labels list`.
+// column of `gavel todo labels list`.
 func (r *Repository) CountIssuesByLabel(ctx context.Context, workspaceID uuid.UUID) (map[string]int, error) {
 	var rows []struct {
 		Label string `gorm:"column:label"`

@@ -11,17 +11,16 @@ import (
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/pr/model"
+	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/projects"
 	"github.com/flanksource/gavel/todos/types"
 )
 
-// prActionRequest is the body for approval requests. nodeId is
-// the GraphQL node ID the UI already holds from the loaded PR detail; repo and
-// number identify which cached detail to invalidate once the action lands.
+// prActionRequest is the body of an approve or update-branch request: repo and number name the PR
+// the action goes to through its provider, and the cached detail to invalidate once it lands.
 type prActionRequest struct {
 	Repo   string `json:"repo"`
 	Number int    `json:"number"`
-	NodeID string `json:"nodeId"`
 	// Approve-only field.
 	Body string `json:"body,omitempty"`
 	// Update-branch only: the head the UI saw, so GitHub refuses a moved branch.
@@ -32,12 +31,6 @@ type prActionRequest struct {
 // endpoint. It writes the error response itself and returns ok=false when the
 // request is malformed, so callers can `if !ok { return }`.
 func decodePRAction(w http.ResponseWriter, r *http.Request) (prActionRequest, bool) {
-	body, ok := decodePRActionBody(w, r)
-	return body, ok && requireNodeID(w, body)
-}
-
-// decodePRActionBody decodes a PR action's request, which a GitHub action also needs a node ID in.
-func decodePRActionBody(w http.ResponseWriter, r *http.Request) (prActionRequest, bool) {
 	var body prActionRequest
 	if r.Method != http.MethodPost {
 		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
@@ -47,16 +40,18 @@ func decodePRActionBody(w http.ResponseWriter, r *http.Request) (prActionRequest
 		http.Error(w, `{"error":"invalid json"}`, http.StatusBadRequest)
 		return body, false
 	}
+	if strings.TrimSpace(body.Repo) == "" || body.Number <= 0 {
+		http.Error(w, `{"error":"repo and a positive number are required"}`, http.StatusBadRequest)
+		return body, false
+	}
 	return body, true
 }
 
-// requireNodeID refuses a GitHub PR action without the GraphQL node ID it acts on.
-func requireNodeID(w http.ResponseWriter, body prActionRequest) bool {
-	if strings.TrimSpace(body.NodeID) == "" {
-		http.Error(w, `{"error":"nodeId is required"}`, http.StatusBadRequest)
-		return false
-	}
-	return true
+// repoPRClient is the provider client of a GitHub repository the dashboard reaches with its own
+// credentials: the host's, or a hosted organization's token source and cache.
+func (s *Server) repoPRClient(ctx context.Context, repo string) (provider.Client, error) {
+	return provider.Resolve(provider.Options{Repo: repo, WorkDir: s.ghOpts.WorkDir, Token: s.ghOpts.Token,
+		TokenSource: s.ghOpts.TokenSource, Cache: s.ghOpts.Cache, Context: ctx})
 }
 
 // afterPRAction revalidates mutable PR data and requests discovery to reconcile membership.
@@ -170,7 +165,7 @@ func (s *Server) handlePRMerge(w http.ResponseWriter, r *http.Request) {
 
 // handlePRApprove submits an APPROVE review on the PR with an optional comment.
 func (s *Server) handlePRApprove(w http.ResponseWriter, r *http.Request) {
-	body, ok := decodePRActionBody(w, r)
+	body, ok := decodePRAction(w, r)
 	if !ok {
 		return
 	}
@@ -178,13 +173,11 @@ func (s *Server) handlePRApprove(w http.ResponseWriter, r *http.Request) {
 		s.approveConnectionPR(w, r, listed, body.Body)
 		return
 	}
-	if !requireNodeID(w, body) {
-		return
+	client, err := s.repoPRClient(r.Context(), body.Repo)
+	if err == nil {
+		err = client.ApprovePR(r.Context(), body.Number, body.Body)
 	}
-	opts := s.ghOpts
-	opts.Repo = body.Repo
-
-	if err := github.ApprovePullRequest(opts, body.NodeID, body.Body); err != nil {
+	if err != nil {
 		logger.Warnf("approve PR %s#%d: %v", body.Repo, body.Number, err)
 		writeJSONError(w, http.StatusBadGateway, err)
 		return
@@ -227,10 +220,10 @@ func (s *Server) handlePRUpdateBranch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	opts := s.ghOpts
-	opts.Repo = body.Repo
-
-	err := github.UpdatePullRequestBranch(opts, github.UpdateBranchOptions{NodeID: body.NodeID, HeadSHA: body.HeadSHA})
+	client, err := s.repoPRClient(r.Context(), body.Repo)
+	if err == nil {
+		err = client.UpdateBranch(r.Context(), body.Number, body.HeadSHA)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	switch {
 	case errors.Is(err, github.ErrUpdateBranchConflict):

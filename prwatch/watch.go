@@ -2,6 +2,7 @@ package prwatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -34,25 +35,24 @@ type WatchOptions struct {
 	WholePR      bool
 }
 
-func Run(opts WatchOptions) (*PRWatchResult, int) {
-	if opts.RunID != 0 && (opts.PRNumber != 0 || opts.WholePR || len(opts.Comments) > 0) {
-		fmt.Fprintln(os.Stderr, "Error: an Actions run target cannot be combined with a PR number, --whole-pr or --comments")
-		return nil, 1
-	}
-	if opts.WholePR && (len(opts.Actions) > 0 || len(opts.Comments) > 0) {
-		fmt.Fprintln(os.Stderr, "Error: --whole-pr cannot be scoped to selected checks or comments")
-		return nil, 1
+// ErrHeadMismatch is the error Run returns when the PR's head is not the
+// expected pushed head.
+var ErrHeadMismatch = errors.New("head mismatch")
+
+// Run reads the PR's (or Actions run's) status once, or with Follow until it
+// settles, and returns it with its exit code: 0 only when it is green on
+// everything opts asks about. A status that could not be read or cannot pass —
+// a refused option, a provider failure, a head other than ExpectedHead, a
+// selector matching nothing — is an error, with the snapshot it read when
+// there is one.
+func Run(opts WatchOptions) (*PRWatchResult, int, error) {
+	if err := opts.validate(); err != nil {
+		return nil, 1, err
 	}
 	if opts.Context == nil {
 		opts.Context = context.Background()
 	}
-	fetch := opts.FetchSnapshot
-	if fetch == nil {
-		fetch = fetchGitHubSnapshot
-		if opts.RunID != 0 {
-			fetch = fetchActionsSnapshot
-		}
-	}
+	fetch := opts.fetcher()
 	logger.Debugf("starting watch (pr=%d, interval=%s, follow=%t)", opts.PRNumber, opts.Interval, opts.Follow)
 
 	var (
@@ -61,111 +61,32 @@ func Run(opts WatchOptions) (*PRWatchResult, int) {
 	)
 
 	for {
-		if opts.Context.Err() != nil {
-			return nil, 1
+		if err := opts.Context.Err(); err != nil {
+			return nil, 1, fmt.Errorf("watch PR #%d: %w", opts.PRNumber, err)
 		}
 		result, err := fetch(opts.Context, opts)
 		if err != nil {
 			if opts.WholePR || !opts.Follow || opts.FetchSnapshot != nil || opts.RunID != 0 {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				return nil, 1
+				return nil, 1, err
 			}
 			logger.Errorf("fetch failed: %v, retrying in %s", err, opts.Interval)
 			if !waitForPoll(opts) {
-				return nil, 1
+				return nil, 1, fmt.Errorf("watch PR #%d after fetch failed with %v: %w", opts.PRNumber, err, opts.Context.Err())
 			}
 			continue
 		}
-
-		if result == nil || result.PR == nil && len(result.Runs) == 0 {
-			fmt.Fprintln(os.Stderr, "Error: provider returned no PR or Actions snapshot")
-			return nil, 1
-		}
-		pr, runs := result.PR, result.Runs
-		if opts.WholePR && pr == nil {
-			fmt.Fprintln(os.Stderr, "Error: --whole-pr requires a PR snapshot")
-			return nil, 1
-		}
-		unresolved := result.UnresolvedComments()
-		if opts.WholePR {
-			unresolved = 0
-			for _, thread := range pr.ReviewThreads {
-				if !thread.IsResolved {
-					unresolved++
-				}
-			}
-		}
-		if opts.ExpectedHead != "" && pr != nil && pr.HeadRefOID != opts.ExpectedHead {
-			fmt.Fprintf(os.Stderr, "Error: PR head %s does not match expected pushed head %s\n", pr.HeadRefOID, opts.ExpectedHead)
-			return result, 1
-		}
-		if opts.WholePR && wholePRBlocked(result) {
-			fmt.Fprintf(os.Stderr, "Error: the PR cannot pass verification (state=%s, merge=%s, reviews=%s): closed, conflicting, blocked, cancelled, or lint findings\n", pr.State, pr.MergeState, pr.ReviewDecision)
-			return result, 1
-		}
-		filters := newResultFilters(opts.Comments, opts.Actions)
-
-		preChecks := 0
-		if pr != nil {
-			preChecks = len(pr.StatusCheckRollup)
-		}
-		preRuns := len(runs)
-		preComments := len(result.Comments)
-		var selectorOptions []string
-		if filters.hasActionFilters() {
-			selectorOptions = actionSelectorOptions(pr, runs)
-		}
-
-		filters.apply(result)
-		if !opts.WholePR {
-			unresolved = result.UnresolvedComments()
-		}
-
-		// Fail loudly when a selector was given but matched nothing, rather than
-		// printing "No checks found" and exiting 0 — a silent empty masks a
-		// mistyped selector (and would false-green a verification fixture built
-		// from it). Under --follow it was worse than silent: an empty filtered
-		// set satisfied the completion gate on the very first poll, so a typo —
-		// or simply a push whose checks GitHub had not registered yet — returned
-		// 0 before CI had run a single step. Both no-match predicates are scoped
-		// to a selector that pruned a non-empty set down to nothing, so a PR
-		// whose checks or comments have not appeared yet still keeps polling.
-		if filters.noActionMatch(preChecks, preRuns, result) {
-			fmt.Fprintf(os.Stderr, "Error: --actions %s matched no checks or workflows.\nAvailable selectors: %s\n",
-				strings.Join(opts.Actions, ","), strings.Join(selectorOptions, ", "))
-			return nil, 1
-		}
-		if filters.noCommentMatch(preComments, result) {
-			fmt.Fprintf(os.Stderr, "Error: --comments %s matched no comments on PR #%d.\n",
-				strings.Join(opts.Comments, ","), opts.PRNumber)
-			return nil, 1
-		}
-
-		if !opts.Follow {
-			if (opts.WholePR && (!wholePRComplete(result) || !followDone(filters, result, false) || unresolved > 0)) || (filters.hasCommentFilters() && unresolved > 0) {
-				return result, 1
-			}
-			return result, statusExitCode(result)
-		}
-
-		done := followDone(filters, result, opts.FailFast)
-		if opts.WholePR {
-			done = wholePRComplete(result) && followDone(filters, result, false) && unresolved == 0 || opts.FailFast && (result.HasTerminalFailure() || unresolved > 0 || statusExitCode(result) != 0 && pr.StatusCheckRollup.AllComplete())
-		}
-		if done {
+		returned, code, settled, err := judge(opts, result)
+		if err != nil || settled {
 			// The caller prints the completed report to stdout. Painting the
 			// final frame to stderr as well would show it twice to anyone
 			// merging the two streams; on a TTY it also has to be erased so
 			// the stdout copy does not stack under the last live frame.
-			if isTTY {
+			if isTTY && opts.Follow {
 				if err := render.Clear(os.Stderr); err != nil {
 					logger.Warnf("render: %v", err)
 				}
 			}
-			if opts.WholePR && (!wholePRComplete(result) || unresolved > 0) {
-				return result, 1
-			}
-			return result, statusExitCode(result)
+			return returned, code, err
 		}
 
 		if isTTY {
@@ -184,9 +105,115 @@ func Run(opts WatchOptions) (*PRWatchResult, int) {
 		}
 
 		if !waitForPoll(opts) {
-			return result, 1
+			return result, 1, fmt.Errorf("watch PR #%d before it settled: %w", opts.PRNumber, opts.Context.Err())
 		}
 	}
+}
+
+func (opts WatchOptions) validate() error {
+	if opts.RunID != 0 && (opts.PRNumber != 0 || opts.WholePR || len(opts.Comments) > 0) {
+		return errors.New("an Actions run target cannot be combined with a PR number, --whole-pr or --comments")
+	}
+	if opts.WholePR && (len(opts.Actions) > 0 || len(opts.Comments) > 0) {
+		return errors.New("--whole-pr cannot be scoped to selected checks or comments")
+	}
+	return nil
+}
+
+func (opts WatchOptions) fetcher() func(context.Context, WatchOptions) (*PRWatchResult, error) {
+	switch {
+	case opts.FetchSnapshot != nil:
+		return opts.FetchSnapshot
+	case opts.RunID != 0:
+		return fetchActionsSnapshot
+	}
+	return fetchGitHubSnapshot
+}
+
+// judge weighs one fetched snapshot against opts. settled reports that Run
+// returns now, with the result and code judge returns; an error always
+// settles it.
+func judge(opts WatchOptions, result *PRWatchResult) (*PRWatchResult, int, bool, error) {
+	if result == nil || result.PR == nil && len(result.Runs) == 0 {
+		return nil, 1, true, errors.New("provider returned no PR or Actions snapshot")
+	}
+	pr := result.PR
+	if opts.WholePR && pr == nil {
+		return nil, 1, true, errors.New("--whole-pr requires a PR snapshot")
+	}
+	if opts.ExpectedHead != "" && pr != nil && pr.HeadRefOID != opts.ExpectedHead {
+		return result, 1, true, fmt.Errorf("%w: PR #%d head %s does not match expected pushed head %s", ErrHeadMismatch, pr.Number, pr.HeadRefOID, opts.ExpectedHead)
+	}
+	if opts.WholePR && wholePRBlocked(result) {
+		return result, 1, true, fmt.Errorf("the PR cannot pass verification (state=%s, merge=%s, reviews=%s): closed, conflicting, blocked, cancelled, or lint findings", pr.State, pr.MergeState, pr.ReviewDecision)
+	}
+	filters := newResultFilters(opts.Comments, opts.Actions)
+	unresolved, err := applyFilters(opts, filters, result)
+	if err != nil {
+		return nil, 1, true, err
+	}
+	wholeIncomplete := opts.WholePR && (!wholePRComplete(result) || unresolved > 0)
+	if !opts.Follow {
+		if wholeIncomplete || opts.WholePR && !followDone(filters, result, false) || filters.hasCommentFilters() && unresolved > 0 {
+			return result, 1, true, nil
+		}
+		return result, statusExitCode(result), true, nil
+	}
+	done := followDone(filters, result, opts.FailFast)
+	if opts.WholePR {
+		done = !wholeIncomplete && followDone(filters, result, false) || opts.FailFast && (result.HasTerminalFailure() || unresolved > 0 || statusExitCode(result) != 0 && pr.StatusCheckRollup.AllComplete())
+	}
+	switch {
+	case !done:
+		return result, 0, false, nil
+	case wholeIncomplete:
+		return result, 1, true, nil
+	}
+	return result, statusExitCode(result), true, nil
+}
+
+// applyFilters narrows result to the selected checks and comments and returns
+// its unresolved review threads: every one for --whole-pr, else the selected.
+//
+// It fails loudly when a selector was given but matched nothing, rather than
+// printing "No checks found" and exiting 0 — a silent empty masks a mistyped
+// selector (and would false-green a verification fixture built from it).
+// Under --follow it was worse than silent: an empty filtered set satisfied the
+// completion gate on the very first poll, so a typo — or simply a push whose
+// checks GitHub had not registered yet — returned 0 before CI had run a single
+// step. Both no-match predicates are scoped to a selector that pruned a
+// non-empty set down to nothing, so a PR whose checks or comments have not
+// appeared yet still keeps polling.
+func applyFilters(opts WatchOptions, filters resultFilters, result *PRWatchResult) (int, error) {
+	pr, runs := result.PR, result.Runs
+	unresolved := 0
+	if opts.WholePR {
+		for _, thread := range pr.ReviewThreads {
+			if !thread.IsResolved {
+				unresolved++
+			}
+		}
+	}
+	preChecks, preRuns, preComments := 0, len(runs), len(result.Comments)
+	if pr != nil {
+		preChecks = len(pr.StatusCheckRollup)
+	}
+	var selectorOptions []string
+	if filters.hasActionFilters() {
+		selectorOptions = actionSelectorOptions(pr, runs)
+	}
+	filters.apply(result)
+	if filters.noActionMatch(preChecks, preRuns, result) {
+		return 0, fmt.Errorf("--actions %s matched no checks or workflows.\nAvailable selectors: %s",
+			strings.Join(opts.Actions, ","), strings.Join(selectorOptions, ", "))
+	}
+	if filters.noCommentMatch(preComments, result) {
+		return 0, fmt.Errorf("--comments %s matched no comments on PR #%d", strings.Join(opts.Comments, ","), opts.PRNumber)
+	}
+	if !opts.WholePR {
+		unresolved = result.UnresolvedComments()
+	}
+	return unresolved, nil
 }
 
 func waitForPoll(opts WatchOptions) bool {

@@ -16,7 +16,7 @@ var _ = Describe("a managed session's file write tools", func() {
 				Target: comments.Target{URI: "gavel://project/acme/files/README.md", ScopeURI: "gavel://project/acme", Kind: "file"}}
 			invocation, err := delivery{}.invocation(sessionRequest{Threads: []comments.Comment{thread}, Dir: dir, Agent: previewAgent, Prompt: "editor-comments", Options: options, Edits: edits})
 			Expect(err).NotTo(HaveOccurred())
-			promptCtx, err := promptRunContext(ctx, dir)
+			promptCtx, err := hostDelivery().promptRunContext(ctx, dir)
 			Expect(err).NotTo(HaveOccurred())
 			rendered, err := captaincli.RenderPrompt(promptCtx, invocation)
 			Expect(err).NotTo(HaveOccurred())

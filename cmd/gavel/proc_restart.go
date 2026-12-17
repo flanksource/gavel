@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/gavel/procfile"
@@ -27,12 +29,12 @@ keeps streaming until interrupted. Exits non-zero if a process fails to start.`)
 }
 
 func init() {
-	cmd := clicky.AddNamedCommand("restart", procCmd, ProcRestartOptions{}, runProcRestart)
+	cmd := clicky.AddNamedCommandWithContext("restart", procCmd, ProcRestartOptions{}, runProcRestart)
 	cmd.Use = "restart [process...]"
 }
 
-func runProcRestart(opts ProcRestartOptions) (any, error) {
-	workDir, err := getWorkingDir()
+func runProcRestart(ctx context.Context, opts ProcRestartOptions) (any, error) {
+	workDir, err := getWorkingDir(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -22,5 +22,5 @@ const ChecklistTemplateKey = "gavel.checklist.template"
 var ChecklistDefault string
 
 func Prompts() []prompts.Prompt {
-	return []prompts.Prompt{{ID: prompts.TodosVerify, Title: "Acceptance checklist", Description: "Instructions for grading acceptance criteria; the verdict schema is fixed.", ConfigPath: prompts.TodosVerify, Default: ChecklistDefault, UsedBy: []string{"gavel todos check", "gavel fixtures"}}}
+	return []prompts.Prompt{{ID: prompts.TodosVerify, Title: "Acceptance checklist", Description: "Instructions for grading acceptance criteria; the verdict schema is fixed.", ConfigPath: prompts.TodosVerify, Default: ChecklistDefault, UsedBy: []string{"gavel todo check", "gavel fixtures"}}}
 }

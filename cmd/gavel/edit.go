@@ -69,7 +69,7 @@ func init() {
 }
 func runEdit(ctx context.Context, opts EditOptions) (any, error) {
 	defer keepTasksOffTerminal()()
-	dir, err := getWorkingDir()
+	dir, err := processWorkingDir()
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +108,7 @@ func runEdit(ctx context.Context, opts EditOptions) (any, error) {
 		return nil, fmt.Errorf("initialize editor database: %w", err)
 	}
 	if opts.Schema != "" {
-		dir, err := getWorkingDir()
+		dir, err := processWorkingDir()
 		if err != nil {
 			return nil, err
 		}

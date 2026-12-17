@@ -254,7 +254,7 @@ Focused Ginkgo coverage includes URL/remote parsing, authentication precedence/r
 
 The executable verifier is [fixtures/azure-devops-pr.fixture.md](fixtures/azure-devops-pr.fixture.md). Run it with `gavel fixtures fixtures/azure-devops-pr.fixture.md`. It exercises the provider with local HTTP services and bare Git repositories; it does not create a live PR.
 
-TODO `1c5fa474-edda-4a3c-b40b-ec51e6e86015` passed `gavel todos check`: all eight definition-of-done checks passed, including `make lint` and `make build`.
+TODO `1c5fa474-edda-4a3c-b40b-ec51e6e86015` passed `gavel todo check`: all eight definition-of-done checks passed, including `make lint` and `make build`.
 
 The full commit suite has four unrelated model-alias expectation failures. Concurrent external Git operations left unresolved conflicts in `go.work.sum` and `pr/ui/dist/prui.js`; these are preserved outside the Azure changes.
 

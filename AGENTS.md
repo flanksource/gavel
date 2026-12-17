@@ -8,7 +8,7 @@ Shared ways of working, the gavel todo workflow, and global skills come from the
 - [gavel-git](.agents/skills/gavel-git/SKILL.md) — use gavel instead of gh/git for pull requests, CI status, and commits: check PR checks with `gavel pr status`, open PRs with AI-generated content, commit with `gavel commit`
 - [gavel-runner](.agents/skills/gavel-runner/SKILL.md) — run gavel test and lint, focus on a subset, re-run only failures (defaults to .gavel/last.json), filter noise with baselines, and pull JSON/markdown results from finished or live runs
 - [gavel-todos](.agents/skills/gavel-todos/SKILL.md) — manage TODO content and lifecycle without starting implementation, then execute the persisted
-  definition of done with `gavel todos check`
+  definition of done with `gavel todo check`
 
 ## Memory
 - [Config Resolution & Prompt Registry](.agents/memory/config-and-prompts.md) — `gavel config --resolve`, `prompts/registry` as the prompt-descriptor source of truth, inline override shapes, and clicky prompt routing (module-vs-package replace gotcha)

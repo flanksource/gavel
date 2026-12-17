@@ -113,7 +113,7 @@ const FEATURES: { title: string; body: ReactNode; href: string; icon: Glyph; wid
     title: "AI-assisted PR fixes",
     body: (
       <>
-        <Flag>gavel pr status --ai-fix</Flag> fixes failing checks, pushes, and polls until the PR is green.
+        <Flag>gavel pr ai-fix</Flag> fixes failing checks, pushes, and polls until the PR is green.
       </>
     ),
     href: "/docs/pull-requests",

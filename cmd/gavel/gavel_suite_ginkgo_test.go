@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/flanksource/clicky"
@@ -10,6 +11,16 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/spf13/cobra"
 )
+
+// TestMain completes the process tree before any test reads it, as execute()
+// does before the CLI runs: the entities generated into rootCmd beside the
+// plain commands.
+func TestMain(m *testing.M) {
+	if err := mountEntityTree(); err != nil {
+		panic(err)
+	}
+	os.Exit(m.Run())
+}
 
 func TestGavelCLI(t *testing.T) {
 	RegisterFailHandler(Fail)

@@ -105,7 +105,7 @@ func (c *configDiskCache) resolve(layers []gavelConfigLayer) ([]GavelConfig, boo
 			if previous := c.Layers[key]; previous.Exists && previous.Hash == entry.Hash && json.Valid(previous.Value) {
 				entry.Value = previous.Value
 			} else {
-				if _, err := parseGavelConfig(layer.path, layer.data); err != nil {
+				if _, err := ParseGavelConfig(layer.path, layer.data); err != nil {
 					return nil, false, err
 				}
 				encoded, err := yaml.YAMLToJSON(layer.data)

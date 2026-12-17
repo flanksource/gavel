@@ -49,7 +49,7 @@ var _ = Describe("Host VerifyStep", func() {
 	// The verify step runs the definition of done, not an agent turn, so a
 	// project that configures no model must still be able to check a todo whose
 	// definition of done is fixture steps. Requiring one here is what made
-	// `todos check` unusable on a fixture-only project.
+	// `todo check` unusable on a fixture-only project.
 	It("resolves without a model when the definition of done has no acceptance criteria", func() {
 		todo := hostTodo()
 		todo.AcceptanceCriteria = nil

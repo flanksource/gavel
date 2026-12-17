@@ -8,6 +8,7 @@ import (
 	captaincli "github.com/flanksource/captain/pkg/cli"
 	"github.com/flanksource/captain/pkg/runtimeprofiles"
 	"github.com/flanksource/gavel/comments/agents"
+	promptlibrary "github.com/flanksource/gavel/prompts/library"
 )
 
 // agentRunContext is what the new-session dialog chooses from for a file's project.
@@ -37,7 +38,11 @@ func (s *Server) agentRunContextOf(w http.ResponseWriter, r *http.Request) {
 }
 
 func discoverRunContext(ctx context.Context, dir string) (agentRunContext, error) {
-	prompts, err := captaincli.DiscoverPrompts(captaincli.ContextWithPromptSources(ctx, agents.PromptSources), dir, captaincli.PromptListOptions{})
+	sources, err := promptlibrary.HostSources(nil)
+	if err != nil {
+		return agentRunContext{}, err
+	}
+	prompts, err := captaincli.DiscoverPrompts(captaincli.ContextWithPromptSources(ctx, sources), dir, captaincli.PromptListOptions{})
 	if err != nil {
 		return agentRunContext{}, fmt.Errorf("discover prompts for %s: %w", dir, err)
 	}

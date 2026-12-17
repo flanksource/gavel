@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/commons-db/shell"
 	"github.com/flanksource/gavel/todos"
 	"github.com/flanksource/gavel/todos/lifecycle"
 	"github.com/flanksource/gavel/todos/run"
@@ -17,23 +18,42 @@ import (
 // the knobs a caller can vary per batch; everything else is resolved from
 // .gavel.yaml and each TODO's own frontmatter, exactly as a single run is.
 type RunFlags struct {
-	Presets   []string `flag:"preset" help:"Runtime preset name or ID for this batch; repeat to layer presets in order"`
-	NoPresets bool     `flag:"no-presets" help:"Clear configured runtime presets for this batch"`
+	Presets   []string `flag:"preset" help:"Runtime preset name or ID for this batch; repeat to layer presets in order" category:"Model runtime"`
+	NoPresets bool     `flag:"no-presets" help:"Clear configured runtime presets for this batch" category:"Model runtime"`
 	// Deprecated: accepted by programmatic callers only so resolution can warn.
 	RuntimeProfile string `json:"runtimeProfile,omitempty"`
-	Model          string `flag:"model" help:"Override the model for this batch, as the compact mode:model:effort form"`
-	Effort         string `flag:"effort" help:"Reasoning effort" enum:"low,medium,high,xhigh"`
-	Resume         bool   `flag:"resume" help:"Resume each TODO's prior session instead of starting fresh"`
+	Model          string `flag:"model" help:"Override the model for this batch, as the compact mode:model:effort form" category:"Model selection"`
+	Effort         string `flag:"effort" help:"Reasoning effort" enum:"low,medium,high,xhigh" category:"Model selection"`
+	Resume         bool   `flag:"resume" help:"Resume each TODO's prior session instead of starting fresh" category:"Model runtime"`
 	// A batch is where a wrong duplicate call costs most: forty verdicts land
 	// unattended, and the two that close TODOs cannot be undone by a later run.
-	Preview bool `flag:"preview" help:"Run the agent, but report a triage verdict that would close a TODO instead of applying it"`
+	Preview     bool    `flag:"preview" help:"Run the agent, but report a triage verdict that would close a TODO instead of applying it"`
+	MaxBudget   float64 `flag:"max-budget" help:"Maximum budget per run in USD" category:"Model runtime"`
+	MaxTurns    int     `flag:"max-turns" help:"Maximum conversation turns per run" category:"Model runtime"`
+	Force       bool    `flag:"force" help:"Dispatch alongside another live run of the same TODO"`
+	ReuseBranch bool    `flag:"reuse-branch" help:"Continue on the branch the TODO's previous run left behind instead of a fresh worktree (one TODO only)"`
+	Dirty       bool    `flag:"dirty" help:"Carry uncommitted and ignored files into a new worktree"`
 }
 
 func (RunFlags) ClickyActionFlags() {}
 
+// Validate rejects the flag combinations no resolution can honour.
+func (f RunFlags) Validate() error {
+	if f.NoPresets && len(f.Presets) > 0 {
+		return fmt.Errorf("--preset and --no-presets are mutually exclusive")
+	}
+	switch strings.ToLower(strings.TrimSpace(f.Effort)) {
+	case "", "low", "medium", "high", "xhigh":
+		return nil
+	default:
+		return fmt.Errorf("invalid --effort %q: expected low, medium, high, or xhigh", f.Effort)
+	}
+}
+
 // Spec projects the batch-level overrides onto the top resolution layer. It is
 // deliberately partial: an empty field means "whatever the workspace and the
-// TODO already say", not a default asserted here.
+// TODO already say", not a default asserted here — a non-zero default would
+// silently beat the .prompt frontmatter and the lifecycle step it defers to.
 func (f RunFlags) Spec() api.Spec {
 	spec := api.Spec{}
 	if model := strings.TrimSpace(f.Model); model != "" {
@@ -42,7 +62,43 @@ func (f RunFlags) Spec() api.Spec {
 	if effort := strings.ToLower(strings.TrimSpace(f.Effort)); effort != "" {
 		spec.Effort = api.Effort(effort)
 	}
+	spec.Budget.Cost = f.MaxBudget
+	spec.Budget.MaxTurns = f.MaxTurns
+	// --dirty is a request-layer shorthand for the worktree posture, not a patch
+	// applied to an already-resolved checkout: a project that declares no
+	// checkout block still gets one, so the flag can never be a silent no-op.
+	if f.Dirty {
+		spec.Setup = &shell.Setup{Checkout: &shell.Checkout{Worktree: &shell.Worktree{
+			Mode:        shell.WorktreeNew,
+			Uncommitted: shell.CloneClone,
+			Ignored:     shell.CloneClone,
+		}}}
+	}
 	return spec
+}
+
+// StepRunFlags are the parameters of `run`: the knobs every run-shaped action
+// shares, plus the ones only a direct run varies — which step, whether to only
+// preview it, whether it may commit, and whether to follow it in the terminal.
+type StepRunFlags struct {
+	RunFlags
+	Step   string `flag:"step" help:"The lifecycle step to run (default: run; with --follow, the step the lifecycle picks next); gavel todo steps lists them"`
+	DryRun bool   `flag:"dry-run" help:"Print the prompt and resolved spec without dispatching (needs --follow)"`
+	Commit bool   `flag:"commit" default:"true" help:"Allow the step to commit; --commit=false refuses a step that declares commits"`
+	Follow bool   `flag:"follow" help:"Run each TODO to completion in this terminal, answering approvals here (CLI only)"`
+}
+
+// CommitPolicy refuses a run that would commit when the caller forbade it.
+// Captain's spec merge reads an empty slice as "not stated", so a request layer
+// cannot clear a lifecycle step's `commits:` — dispatching anyway would commit
+// against an explicit instruction not to.
+func CommitPolicy(prepared *run.Prepared, allowCommit bool) error {
+	if allowCommit || !run.Commit(prepared.Resolution.Spec) {
+		return nil
+	}
+	return fmt.Errorf(
+		"--commit=false: the %s step declares commits and a request layer cannot clear them; drop the flag, or configure todos.%s.workflow without commits",
+		prepared.Step.Name, prepared.Step.Name)
 }
 
 // RunRequest is what a resolver is asked to turn into run options.
@@ -83,6 +139,8 @@ func DefaultRunResolver(_ context.Context, req RunRequest) (run.Options, error) 
 		Step:           req.Step,
 		Request:        req.Flags.Spec(),
 		Resume:         req.Flags.Resume,
+		Concurrent:     req.Flags.Force,
+		ReuseBranch:    req.Flags.ReuseBranch,
 		Batch:          append([]string(nil), req.Batch...),
 		Preview:        req.Flags.Preview,
 		Host:           lifecycle.HostCLI,
@@ -105,6 +163,8 @@ type RunSpec struct {
 	// Attach, when set, readies each run's request for where it runs, before it resolves: a
 	// hosted organization's run goes to a sandbox.
 	Attach func(ctx context.Context, req *run.Request) error
+	// ForbidCommits refuses a step whose resolved spec declares commits.
+	ForbidCommits bool
 }
 
 // StartRun returns the item function for a named-step bulk action.
@@ -120,6 +180,9 @@ func StartRun(spec RunSpec) (ItemFunc, error) {
 	}
 	if spec.Registry == nil {
 		return nil, fmt.Errorf("run registry is required")
+	}
+	if err := spec.Flags.Validate(); err != nil {
+		return nil, err
 	}
 	resolve := spec.Resolve
 	if resolve == nil {
@@ -161,6 +224,9 @@ func StartRun(spec RunSpec) (ItemFunc, error) {
 		// half-started batch behind it.
 		prepared, err := run.Resolve(ctx, req)
 		if err != nil {
+			return ItemResult{}, err
+		}
+		if err := CommitPolicy(prepared, !spec.ForbidCommits); err != nil {
 			return ItemResult{}, err
 		}
 		req.Prepared = prepared

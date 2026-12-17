@@ -42,7 +42,7 @@ func (p *Provider) createIssueWithPlan(
 	if request.Approved {
 		input.Approval = &native.InitialPlanApproval{
 			ApprovedBy: "human",
-			Comment:    "Reviewed and approved by gavel todos create",
+			Comment:    "Reviewed and approved by gavel todo create",
 		}
 	}
 	created, err := p.coordinator.CreateIssueWithPlan(ctx, input)

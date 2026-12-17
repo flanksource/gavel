@@ -15,6 +15,7 @@ import (
 	api "github.com/flanksource/gavel/comments/clicky"
 	"github.com/flanksource/gavel/comments/postgres"
 	"github.com/flanksource/gavel/projects"
+	promptlibrary "github.com/flanksource/gavel/prompts/library"
 	"github.com/flanksource/gavel/settings"
 	"gorm.io/gorm"
 )
@@ -56,7 +57,11 @@ func CommentsHandler(db *gorm.DB, root string, bridge agents.Bridge) (http.Handl
 	if err != nil {
 		return nil, err
 	}
-	delivery, err := agents.Delivery(agents.Options{Bridge: bridge, Groups: store, Workdir: func(context.Context, comments.Target) (string, error) { return root, nil }})
+	sources, err := promptlibrary.HostSources(nil)
+	if err != nil {
+		return nil, err
+	}
+	delivery, err := agents.Delivery(agents.Options{Bridge: bridge, Groups: store, PromptSources: sources, Workdir: func(context.Context, comments.Target) (string, error) { return root, nil }})
 	if err != nil {
 		return nil, err
 	}

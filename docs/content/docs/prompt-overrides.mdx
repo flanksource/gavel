@@ -49,12 +49,12 @@ Gavel validates the parsed output and fails loudly on a shape mismatch (no zero-
 | `lint.fix` | Lint source repair (`lint --ai-fix`, `commit --fix`) | violation fields | frontmatter |
 | `pr.content` | PR title/body/branch | PR input fields | frontmatter |
 | `pr.review` | Manual PR lifecycle review | `{{workDir}}`, `{{number}}`, `{{title}}`, `{{url}}`, `{{branch}}`, `{{baseBranch}}`, `{{statusText}}` | **fixed** (lifecycle envelope) |
-| `pr.fix` | PR check repair (`pr status --ai-fix`) | `{{workDir}}`, `{{number}}`, `{{title}}`, `{{url}}`, `{{branch}}`, `{{baseBranch}}`, `{{statusText}}`, `{{unresolvedComments}}`, `{{conflicts}}` (`path`/`kind` per file, set only for a conflicting PR) | frontmatter |
+| `pr.fix` | PR check repair (`pr ai-fix`) | `{{workDir}}`, `{{number}}`, `{{title}}`, `{{url}}`, `{{branch}}`, `{{baseBranch}}`, `{{statusText}}`, `{{unresolvedComments}}`, `{{conflicts}}` (`path`/`kind` per file, set only for a conflicting PR) | frontmatter |
 | `todos.run` | Todo run | `{{body}}`, `{{count}}`, `{{multiple}}`, `{{existingPlan}}` | **fixed** (run envelope) |
 | `todos.plan` | Todo plan | `{{body}}`, `{{count}}`, `{{existingPlan}}` | **fixed** (plan envelope) |
 | `todos.triage` | Todo triage | `{{body}}`, `{{count}}`, `{{multiple}}`, `{{backlog}}` | **fixed** (triage envelope) |
 | `todos.triageNew` | New todo triage (`triage.new`) | `{{body}}`, `{{count}}`, `{{backlog}}`, `{{labels}}` | **fixed** (triage.new envelope; title and labels required) |
-| `todos.merge` | Todo merge (`todos merge`) | `{{body}}` (fixtures verbatim), `{{count}}`, `{{plans}}` | frontmatter (`{title, body, verification, plan, …}`) |
+| `todos.merge` | Todo merge (`todo merge`) | `{{body}}` (fixtures verbatim), `{{count}}`, `{{plans}}` | frontmatter (`{title, body, verification, plan, …}`) |
 | `todos.verify` | Acceptance checklist | `{{repoPath}}`, `{{changed}}`, `{{description}}`, `{{instructions}}`, `{{previous}}`, `{{criteria}}` | **fixed** (checklist verdicts) |
 | `status.summary` | Per-file summary (`status --ai`) | `{{details}}` | frontmatter (`{summary}`) |
 | `test.outlineSummary` | Per-test summary (`test outline --ai-summary`) | `{{ids}}`, `{{file}}`, `{{source}}` | frontmatter (`tests[]`) |
@@ -80,6 +80,33 @@ Conflict resolution already uses editable `.prompt` sources and Captain executio
 
 The dashboard passes repository, branch, operation, and conflicting-path data to these templates through the shared prompt-run API. Keep each template's verification and finalization contract when editing it: landing, restoring saved edits, and publishing a rebased PR have different outcomes.
 
+### Shipping a branch
+
+`ship` (`prompts/library/ship.prompt`) takes a branch in its worktree to a green, landed PR. Its tools are the `worktree` and `pr` entity operations of the dashboard's own `gavel` tool catalog: the same operations `gavel mcp` and `/api/v1` expose, run inside `gavel serve` rather than in a child process (`git_worktree_test` and `git_worktree_lint` start their own `gavel test`/`gavel lint` subprocess in the worktree). The prompt selects them with `mcp.gavel`:
+
+```yaml
+mcp:
+  gavel:
+    set: {cwd: "{{worktree}}"}     # the input every catalog tool takes
+    tools:
+      git_worktree_commit: {tool: git_worktree_commit, set: {id: "{{worktree}}", stage: all, commit-all: true}, permission: allow}
+      pr_open:
+        tool: git_worktree_push
+        set: {id: "{{worktree}}", branch: true, target: "{{base}}", force-with-lease: true, auto-merge: false, merge-type: "{{mergeMethod}}"}
+        permission: allow
+      pr_status: {tool: pr_status, set: {worktree: "{{worktree}}", repo: "", head-sha: HEAD}, permission: allow}
+      pr_merge: {tool: pr_merge, set: {worktree: "{{worktree}}", repo: "", head-sha: HEAD, auto: false}, permission: ask}
+      pr_auto_merge: {tool: pr_merge, set: {worktree: "{{worktree}}", repo: "", auto: true, method: "{{mergeMethod}}"}, permission: allow}
+```
+
+Every entry pins the run's worktree: a `worktree_*` tool's `id`, and a `pr_*` tool's `worktree`, whose checked-out branch's PR the call acts on. `pr_*` actions called without an id take no PR id at all, and pinning `repo` to empty keeps a call from naming another repository's PR.
+
+`set` pins arguments: they are forced onto every call and removed from the schema the agent sees, and a call carrying any input that schema does not declare — a pinned key, or one the catalog tool never had — is refused before the operation runs. So `pr_open` can publish without asking while it can never retarget the push or turn on auto-merge, and `pr_auto_merge` can run without asking while a plain `pr_merge` still asks. A prompt may relax a catalog `ask` to `allow` or narrow an `allow`, but a catalog `deny` is a ceiling it cannot lift. Each run pins its own worktree, so runs on different worktrees never share one. Outside the dashboard (`captain prompt run ship` from a shell) no `gavel` catalog exists and the run fails naming it.
+
+Tests, linters and commit hooks run the repository's own code as the user, outside the agent's sandbox. So `worktree test`, `worktree lint`, `worktree commit` and `worktree push` refuse every caller except the CLI (MCP, chat, a prompt's tool catalog and HTTP alike) once the worktree changes a file that decides what they execute. The changes counted are those since the merge-base with the base branch, committed or not. The files are any `.gavel.yaml`, a Makefile, `*.mk` or Taskfile, `package.json`, a lockfile or package-manager config, a lint adapter's or node test runner's config, a fixture, and any file a `.gavel.yaml` hook, linter command, prepare step or secrets config names. The error names the files, and a human runs the command from a terminal once they have reviewed them. `ship` gives Bash no allow for make or `gavel test|lint|fixtures`, since those are that terminal path. An agent that needs a build or config change stops and asks.
+
+Every prompt run the dashboard starts also gets `gavelExecutable`, the dashboard's own binary, as a host default. A request that sets `gavelExecutable` wins, and the run's render provenance (`/variables/gavelExecutable`) records which one applied.
+
 ### Checklist verification
 
 The verification prompt (`todos.verify`) accepts file and inline instruction overrides. Its criteria come from the TODO and its verdict schema is enforced by the fixture runner. The grader runtime and captured template remain separate from the implementation session.
@@ -93,7 +120,7 @@ The verification prompt (`todos.verify`) accepts file and inline instruction ove
 
 ### One-shot todo prompts
 
-`todos.merge` is a todo prompt that is **not** a lifecycle step: `gavel todos merge <id> <id>...` asks once for the combined title, body, verification fixture and plan of several TODOs, and gavel writes the result — the survivor is rewritten, the rest are commented, linked and soft-deleted. It records no run and starts no session, so it has no `when` predicate and no outcomes, and its output schema lives in the prompt's own frontmatter rather than in a Go envelope. The same action is on the dashboard's todo selection toolbar.
+`todos.merge` is a todo prompt that is **not** a lifecycle step: `gavel todo merge <id> <id>...` asks once for the combined title, body, verification fixture and plan of several TODOs, and gavel writes the result — the survivor is rewritten, the rest are commented, linked and soft-deleted. It records no run and starts no session, so it has no `when` predicate and no outcomes, and its output schema lives in the prompt's own frontmatter rather than in a Go envelope. The same action is on the dashboard's todo selection toolbar.
 
 ### Custom lifecycle steps
 
@@ -113,7 +140,7 @@ todos:
           - { status: pending, when: "true" }
 ```
 
-Run it with `gavel todos run <ref> --step security-review`, and list every step the lifecycle declares with `gavel todos steps`.
+Run it with `gavel todo run <ref> --step security-review`, and list every step the lifecycle declares with `gavel todo steps`.
 
 The three built-in steps' names (`run`, `plan`, `triage`) may be redeclared under `todos.run` / `todos.plan` / `todos.triage` to replace their template wholesale, but each carries a fixed envelope — the run loop parses against it.
 

@@ -66,12 +66,23 @@ func TestGavelMCPProfileIgnoresCommitWorkflowParams(t *testing.T) {
 		"lint-secrets",
 		"model",
 		"precommit",
-		"push",
 		"tree",
 	} {
 		if !containsString(ignored, want) {
 			t.Fatalf("missing commit MCP ignored param %q in %v", want, ignored)
 		}
+	}
+	// An agent publishes through commit: ship pins these on its push aliases.
+	for _, exposed := range []string{"push", "force-with-lease", "yes", "auto-merge", "merge-type", "target"} {
+		if containsString(ignored, exposed) {
+			t.Fatalf("commit MCP param %q must stay exposed, ignored: %v", exposed, ignored)
+		}
+	}
+}
+
+func TestGavelMCPProfileExposesStatus(t *testing.T) {
+	if excluded := gavelMCPExcludedCommands(); containsString(excluded, "^status$") {
+		t.Fatalf("status must be an MCP tool, excluded: %v", excluded)
 	}
 }
 

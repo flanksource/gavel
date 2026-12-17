@@ -302,10 +302,10 @@ func withoutEffortDirectives(user string) string {
 // new built-in prompt appears in the settings UI without a second edit.
 // builtinUsedBy names the commands that run each built-in todo prompt.
 var builtinUsedBy = map[string][]string{
-	"run":        {"gavel todos run"},
-	"plan":       {"gavel todos run --mode plan", "gavel todos plan"},
-	"triage":     {"gavel todos run --prompt triage"},
-	"triage.new": {"gavel todos run --step triage.new", "/api/todos/new"},
+	"run":        {"gavel todo run"},
+	"plan":       {"gavel todo run --mode plan", "gavel todo plan"},
+	"triage":     {"gavel todo run --prompt triage"},
+	"triage.new": {"gavel todo run --step triage.new", "/api/todos/new"},
 }
 
 func Prompts() []prompts.Prompt {

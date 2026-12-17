@@ -41,7 +41,7 @@ func useLocalConnections(on bool) {
 // localConnection is the git connection that owns repo among the working directory's connection
 // files and the process database's local catalog, or nil when none does.
 func localConnection(ctx context.Context, repo git.RepoURL) (*models.Connection, error) {
-	dir, err := getWorkingDir()
+	dir, err := processWorkingDir()
 	if err != nil {
 		return nil, err
 	}

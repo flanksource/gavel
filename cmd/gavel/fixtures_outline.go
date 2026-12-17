@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/gavel/fixtures"
@@ -20,8 +22,8 @@ counts. This command only parses fixture files; it does not run build commands,
 daemons, exec fixtures, test/lint runner steps, skip commands, or AI checks.`)
 }
 
-func runFixturesOutline(opts fixturesOutlineOptions) (any, error) {
-	wd, err := getWorkingDir()
+func runFixturesOutline(ctx context.Context, opts fixturesOutlineOptions) (any, error) {
+	wd, err := getWorkingDir(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -32,7 +34,7 @@ func runFixturesOutline(opts fixturesOutlineOptions) (any, error) {
 }
 
 func init() {
-	cmd := clicky.AddNamedCommand("outline", fixturesCmd, fixturesOutlineOptions{}, runFixturesOutline)
+	cmd := clicky.AddNamedCommandWithContext("outline", fixturesCmd, fixturesOutlineOptions{}, runFixturesOutline)
 	cmd.Short = "Outline YAML, JSON, or Markdown fixtures without running them"
 	cmd.Args = cobra.MinimumNArgs(1)
 	cmd.Flags().SetInterspersed(true)

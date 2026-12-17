@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/gavel/pr/blame"
 	"github.com/flanksource/gavel/pr/provider"
+	"github.com/spf13/cobra"
 )
 
 type PRBlameOptions struct {
@@ -24,7 +26,7 @@ type PRBlameOptions struct {
 func (o PRBlameOptions) Help() api.Textable {
 	return clicky.Text(`Recommend reviewers for GitHub and Azure DevOps pull requests using ownership rules, changed-line blame, insertion context and historical file contributions.
 
-Accepts the current branch's PR, a PR number, owner/repo + number,
+Accepts the current branch's PR, a PR number (with --repo for another repository),
 owner/repo#number, or a full GitHub or hosted Azure DevOps PR URL. Run inside a checkout with a remote
 pointing at the PR's base repository and full history. Missing PR endpoints are
 fetched without moving branches, remote-tracking refs, the index or working files.
@@ -53,7 +55,7 @@ Examples:
   gavel pr blame 123 --history-limit 50 --exclude former-maintainer`)
 }
 
-func runPRBlame(opts PRBlameOptions) (any, error) {
+func runPRBlame(ctx context.Context, opts PRBlameOptions) (any, error) {
 	if opts.Limit <= 0 || opts.HistoryLimit <= 0 {
 		return nil, fmt.Errorf("--limit and --history-limit must be positive")
 	}
@@ -65,14 +67,17 @@ func runPRBlame(opts PRBlameOptions) (any, error) {
 		}
 		since = parsed.UTC().Truncate(time.Second)
 	}
-	target, err := parseStatusTarget(opts.Args)
+	if len(opts.Args) > 1 {
+		return nil, fmt.Errorf("pr blame takes one PR reference, got %d arguments", len(opts.Args))
+	}
+	target, err := provider.ParseTarget(strings.Join(opts.Args, ""))
 	if err != nil {
 		return nil, err
 	}
 	if target.RunID != 0 {
 		return nil, fmt.Errorf("pr blame requires a pull request, not an Actions run or job")
 	}
-	dir, err := getWorkingDir()
+	dir, err := getWorkingDir(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -92,5 +97,7 @@ func runPRBlame(opts PRBlameOptions) (any, error) {
 }
 
 func init() {
-	clicky.AddNamedCommand("blame", prCmd, PRBlameOptions{}, runPRBlame)
+	clicky.RegisterSubCommandFn("pr", func(pr *cobra.Command) {
+		clicky.AddNamedCommandWithContext("blame", pr, PRBlameOptions{}, runPRBlame).Short = "Recommend reviewers from CODEOWNERS, changed-line blame and file history"
+	}, clicky.SubCommandOptions{Plain: true})
 }

@@ -28,12 +28,12 @@ type LintOptions = lint.Options
 
 func init() {
 	var lintCmd *cobra.Command
-	lintCmd = clicky.AddNamedCommand("lint", rootCmd, LintOptions{}, func(opts LintOptions) (any, error) {
+	lintCmd = clicky.AddNamedCommandWithContext("lint", rootCmd, LintOptions{}, func(ctx context.Context, opts LintOptions) (any, error) {
 		opts, err := splitLintPassThroughArgs(lintCmd, opts)
 		if err != nil {
 			return nil, err
 		}
-		return runLint(lintCmd.Context(), opts)
+		return runLint(ctx, opts)
 	})
 	lintCmd.Use = "lint [flags] [path...] [-- linter args...]"
 	lintCmd.Short = "Discover and run project linters"

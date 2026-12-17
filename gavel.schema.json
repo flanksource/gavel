@@ -4480,7 +4480,7 @@
         },
         "fix": {
           "additionalProperties": false,
-          "description": "AI spec for `gavel pr status --ai-fix`: the agent that repairs failing checks and unresolved review comments. Its workflow.verify.commands are the loop's definition of done (re-polling `gavel pr status`) and workflow.commits the per-turn commit policy.",
+          "description": "AI spec for `gavel pr ai-fix`: the agent that repairs failing checks and unresolved review comments. Its workflow.verify.commands are the loop's definition of done (re-polling `gavel pr status`) and workflow.commits the per-turn commit policy.",
           "properties": {
             "budget": {
               "additionalProperties": false,
@@ -6544,14 +6544,14 @@
     },
     "todos": {
       "additionalProperties": false,
-      "description": "Settings for `gavel todos run`.",
+      "description": "Settings for `gavel todo run`.",
       "properties": {
         "baseUrl": {
           "description": "Absolute origin this gavel dashboard is reachable at (e.g. https://gavel.example.com). Todo bodies store attachments as server-relative links, so pushing a todo to an external tracker rewrites them against this origin. A loopback origin only renders for viewers on the same machine.",
           "type": "string"
         },
         "checkConcurrency": {
-          "description": "How many definition-of-done checks run at once (`gavel todos check`, and the verification phase after a bulk triage). Each check runs the TODO's fixture, so an unbounded fan-out over a large selection thrashes the machine. Defaults to 4.",
+          "description": "How many definition-of-done checks run at once (`gavel todo check`, and the verification phase after a bulk triage). Each check runs the TODO's fixture, so an unbounded fan-out over a large selection thrashes the machine. Defaults to 4.",
           "type": "integer"
         },
         "lifecycle": {
@@ -6796,7 +6796,7 @@
         },
         "merge": {
           "additionalProperties": false,
-          "description": "AI spec for the merge prompt: the one-shot pass behind `gavel todos merge` that folds several TODOs into one title, body, verification fixture and plan. It records no run, so it is not a lifecycle step.",
+          "description": "AI spec for the merge prompt: the one-shot pass behind `gavel todo merge` that folds several TODOs into one title, body, verification fixture and plan. It records no run, so it is not a lifecycle step.",
           "properties": {
             "budget": {
               "additionalProperties": false,

@@ -28,6 +28,7 @@ import (
 	"github.com/flanksource/gavel/tenant"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/verify"
+	"github.com/spf13/cobra"
 )
 
 type PRListOptions struct {
@@ -162,7 +163,7 @@ func resolveRepoArg(arg string) (string, error) {
 	return github.ResolveRepoFromDir(abs)
 }
 
-func buildPRSearchOpts(opts PRListOptions) (github.Options, github.PRSearchOptions, error) {
+func buildPRSearchOpts(ctx context.Context, opts PRListOptions) (github.Options, github.PRSearchOptions, error) {
 	author := opts.Author
 	if author == "" && !opts.Any {
 		author = "@me"
@@ -203,7 +204,7 @@ func buildPRSearchOpts(opts PRListOptions) (github.Options, github.PRSearchOptio
 
 	var ghOpts github.Options
 	if len(searchOpts.Repos) == 0 {
-		workDir, err := getWorkingDir()
+		workDir, err := getWorkingDir(ctx)
 		if err != nil {
 			return github.Options{}, github.PRSearchOptions{}, fmt.Errorf("failed to get working directory: %w", err)
 		}
@@ -213,16 +214,16 @@ func buildPRSearchOpts(opts PRListOptions) (github.Options, github.PRSearchOptio
 	return ghOpts, searchOpts, nil
 }
 
-func runPRList(opts PRListOptions) (any, error) {
+func runPRList(ctx context.Context, opts PRListOptions) (any, error) {
 	if opts.UI || opts.MenuBar {
 		return nil, runPRUI(opts, serveDatabaseNoMigrations)
 	}
 
 	if opts.CI {
-		return runOrgBranchStatus(opts)
+		return runOrgBranchStatus(ctx, opts)
 	}
 
-	ghOpts, searchOpts, err := buildPRSearchOpts(opts)
+	ghOpts, searchOpts, err := buildPRSearchOpts(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +245,7 @@ func runPRList(opts PRListOptions) (any, error) {
 // from --org or resolved the same way `--all` resolves it, so it works from any
 // directory. Reuses --since/--failed-only so the recency filter matches the PR
 // list's age semantics.
-func runOrgBranchStatus(opts PRListOptions) (any, error) {
+func runOrgBranchStatus(ctx context.Context, opts PRListOptions) (any, error) {
 	var since time.Time
 	if opts.Since != "" {
 		var err error
@@ -341,7 +342,8 @@ func runPRUI(opts PRListOptions, databaseMode serveDatabaseMode) error {
 			return err
 		}
 	}
-	ghOpts, searchOpts, err := buildPRSearchOpts(opts)
+	// The dashboard serves from the process's own working directory.
+	ghOpts, searchOpts, err := buildPRSearchOpts(context.Background(), opts)
 	if err != nil {
 		return err
 	}
@@ -467,6 +469,11 @@ func configureLocalDashboard(ctx context.Context, srv *ui.Server, runtime serveR
 	})
 	srv.SetProjectActionOptionsProvider(projectActionCommandProvider{})
 	srv.SetProjectCommitRunner(runDashboardCommit)
+	catalog, err := dashboardToolCatalog()
+	if err != nil {
+		return err
+	}
+	srv.SetToolCatalog(catalog)
 	// Surface the backend build metadata to the dashboard (window.__GAVEL__).
 	ui.Build = ui.BuildInfo{Version: version, Commit: commit, Date: date}
 	if runtime.IngestStats != nil {
@@ -609,5 +616,8 @@ func filterByBot(items github.PRSearchResults, botsOnly bool) github.PRSearchRes
 }
 
 func init() {
-	clicky.AddNamedCommand("list", prCmd, PRListOptions{}, runPRList)
+	clicky.RegisterSubCommandFn("pr", func(pr *cobra.Command) {
+		replaceEntityList(pr)
+		clicky.AddNamedCommandWithContext("list", pr, PRListOptions{}, runPRList).Short = "List PRs, optionally with CI status or a live browser dashboard (--ui)"
+	}, clicky.SubCommandOptions{Plain: true})
 }

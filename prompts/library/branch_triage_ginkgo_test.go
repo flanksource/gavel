@@ -43,7 +43,7 @@ var _ = Describe("branch-triage.prompt", func() {
 		Entry(nil, "Bash(git branch -D:*)", api.ToolPolicy("deny")),
 		Entry(nil, "Bash(git worktree remove:*)", api.ToolPolicy("deny")),
 		Entry(nil, "Bash(gavel pr close:*)", api.ToolPolicy("deny")),
-		Entry(nil, "Bash(gavel pr status --ai-fix:*)", api.ToolPolicy("deny")),
+		Entry(nil, "Bash(gavel pr ai-fix:*)", api.ToolPolicy("deny")),
 		Entry(nil, "Bash(git worktree list:*)", api.ToolPolicy("allow")),
 		Entry(nil, "Bash(git cherry:*)", api.ToolPolicy("allow")),
 		Entry(nil, "Bash(gavel pr list:*)", api.ToolPolicy("allow")),

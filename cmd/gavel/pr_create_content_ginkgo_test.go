@@ -23,7 +23,7 @@ var _ = Describe("PR content configuration snapshot", func() {
 		output, err := exec.Command("git", "init", dir).CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(output))
 		Expect(os.WriteFile(filepath.Join(dir, ".gavel.yaml"), []byte("commit: [invalid"), 0o600)).To(Succeed())
-		_, err = runCommit(CommitOptions{WorkDir: dir, Message: "fix: explicit"})
+		_, err = runCommit(GinkgoT().Context(), CommitOptions{WorkDir: dir, Message: "fix: explicit"})
 		Expect(err).To(MatchError(ContainSubstring("load commit configuration")))
 		Expect(err.Error()).To(ContainSubstring("yaml"))
 	})

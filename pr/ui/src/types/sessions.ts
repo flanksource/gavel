@@ -142,7 +142,7 @@ export interface TodoSessionAttempt {
   verification: VerifyReport | null;
   // Recorded after setup, before the first turn; updated with the final outcome.
   workspace?: TodoRunWorkspace;
-  // How the run's commits were landed; absent until `todos land` records one.
+  // How the run's commits were landed; absent until `todo land` records one.
   landing?: TodoRunLanding;
   // Why gavel could not persist the outcome of a run Captain had finished. The
   // attempt failed: `status` reads failed and `error` carries this, while

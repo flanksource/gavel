@@ -155,6 +155,10 @@ type Server struct {
 	// sharing the database NOTIFYs (see GitChangeListener).
 	gitChanges    sse.Notifier
 	launchService *launch.Service
+	// toolCatalog is the host's CLI tool catalog (SetToolCatalog): the chat
+	// session's tools beside the entity operations, and the "gavel" catalog
+	// prompt runs select from. Nil in hosted mode.
+	toolCatalog ToolCatalog
 	// listings are the cached listings served at cacheDataPrefix; nil serves none.
 	listings     *Listings
 	sessionCache *sessioncache.Service

@@ -26,7 +26,9 @@ for actions gavel does not cover.
 | Intent | Use gavel | Instead of |
 | --- | --- | --- |
 | PR + CI status | `gavel pr status [<n>] [--logs] [--follow]` | `gh pr view` / `gh run view` / `gh run list` |
-| Fix CI from status | `gavel pr status --ai-fix` | — |
+| Fix CI from status | `gavel pr ai-fix` | — |
+| Merge, close, reopen, approve | `gavel pr merge` / `close` / `reopen` / `approve [<n>]` | `gh pr merge` / `gh pr close` / `gh pr reopen` / `gh pr review --approve` |
+| Failed job logs to files | `gavel pr logs [<n>]` | `gh run view --log-failed` |
 | Open a PR (current changes) | `gavel commit -p` | `gh pr create` |
 | Open a PR (one existing commit) | `gavel pr create <SHA>` | `gh pr create` |
 | List / dashboard PRs | `gavel pr list [--ui]` | `gh pr list` |
@@ -35,7 +37,7 @@ for actions gavel does not cover.
 | Split by directory | `gavel commit -A` | manual staging |
 | Fixup into a prior commit | `gavel commit --fixup[=<hash>]` | `git commit --fixup` + rebase |
 
-Reserve raw `gh`/`git` for what gavel doesn't cover (e.g. `gh pr merge`,
+Reserve raw `gh`/`git` for what gavel doesn't cover (e.g.
 `gh release`, `git rebase`, branch surgery).
 
 ## Checking a PR / CI status
@@ -47,7 +49,7 @@ gavel pr status                 # current branch's PR + its checks
 gavel pr status 123 --logs      # PR #123, including failing-job log tails
 gavel pr status --follow        # block until what you filtered on settles
 gavel pr status --follow --fail-fast --actions 'CI / Test'   # stop at the first red check
-gavel pr status --ai-fix        # send failed checks directly to an agent
+gavel pr ai-fix                 # send failed checks directly to an agent
 ```
 
 `gavel pr status --logs` is the go-to for "why is CI red" — it shows the failing
@@ -86,8 +88,8 @@ guards, `--precommit`/`--compat`/`--lint` gates, and the `-p` push/PR path.
 
 ## Follow-through
 
-- Use `gavel pr status --ai-fix` for immediate agent repair. When the failure
-  needs durable tracking, create a native issue explicitly with `gavel todos create`.
+- Use `gavel pr ai-fix` for immediate agent repair. When the failure
+  needs durable tracking, create a native issue explicitly with `gavel todo create`.
 - For running/iterating on tests and linters, see [`gavel-runner`](../gavel-runner/SKILL.md).
 
 ## Gotchas

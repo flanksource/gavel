@@ -211,7 +211,7 @@ func (s *PromptSpec) adoptString(str string) error {
 // TemplateSource returns the raw .prompt template source this override supplies —
 // a File's contents or the inline prompt body — or fallback when neither is set.
 // Unlike Resolve it neither renders nor merges: call sites that render the
-// template themselves with their own data (todos run/plan, status/outline
+// template themselves with their own data (todo run/plan, status/outline
 // summaries) use this to get the source string, and resolve the model separately.
 // A configured-but-unreadable File is a hard error.
 func (s PromptSpec) TemplateSource(dir, fallback string) (string, error) {

@@ -17,7 +17,7 @@ import (
 // A Continuation is a run derived from one that already happened: approving a
 // reviewed plan into its implementing run, revising that plan, or answering the
 // questions an ask turn left behind. Every entrypoint that continues a run —
-// the dashboard's review actions and `gavel todos plan` — builds its options
+// the dashboard's review actions and `gavel todo plan` — builds its options
 // here. They used to build them independently, which is why two of them forgot
 // to inherit the runtime the previous turn resolved and handed a codex session
 // to claude.

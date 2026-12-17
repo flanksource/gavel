@@ -48,12 +48,13 @@ type Deps struct {
 	// single one.
 	OpenGlobal func(ctx context.Context) (todos.GlobalReferenceProvider, error)
 	Registry   *run.Registry
-	// Workspaces lists the registered projects. A list that names neither a
-	// directory nor a project reads all of them, and a project named by a list
-	// is looked up here.
+	// Workspaces lists the registered projects. An HTTP or MCP list that names
+	// neither a directory nor a project reads all of them, as does a CLI list
+	// with --all, and a project named by a list is looked up here.
 	Workspaces func(ctx context.Context) ([]query.Workspace, error)
-	// DefaultDir supplies the workspace when an action names none. The list does
-	// not use it: an unscoped list reads every registered project.
+	// DefaultDir supplies the workspace when an action names none, and the one
+	// a CLI list reads unless it names a scope or asks for --all. An unscoped
+	// HTTP or MCP list reads every registered project.
 	DefaultDir func(context.Context) (string, error)
 	// ResolveRun turns a TODO plus the batch's overrides into run options.
 	// Optional: bulk.DefaultRunResolver is used when unset. The dashboard
@@ -95,6 +96,9 @@ type Deps struct {
 	// GitHub, when set, is the account and repository todo, in dir, is pushed to through, repo
 	// naming the repository explicitly. Unset, it is this host's credentials and dir's origin.
 	GitHub func(ctx context.Context, todo *types.TODO, dir, repo string) (github.Options, error)
+	// AdmitRun, when set, refuses run flags ctx's caller may not set, before any run starts:
+	// a hosted organization may not lift a run's budget or its live-run and worktree guards.
+	AdmitRun func(ctx context.Context, flags bulk.RunFlags) error
 }
 
 // literal reports whether ctx's operation takes content text literally.
@@ -191,7 +195,7 @@ func Register(deps Deps) error {
 	if err := deps.validate(); err != nil {
 		return err
 	}
-	builder := clicky.NewEntity[Summary, query.ListOpts, *types.TODO]("todo").
+	builder := clicky.NewEntity[Summary, ListOpts, *Detail]("todo").
 		Aliases("todos").
 		ListPagedWithContext(deps.list).
 		GetWithContext(deps.get)
@@ -208,8 +212,12 @@ func Register(deps Deps) error {
 
 // list reads the workspaces the request scopes to and returns the requested
 // window of the TODOs that match, as summaries, with the total that matched.
-func (d Deps) list(ctx context.Context, opts query.ListOpts) (clicky.PagedResult[Summary], error) {
-	workspaces, err := d.listWorkspaces(ctx, opts)
+func (d Deps) list(ctx context.Context, opts ListOpts) (clicky.PagedResult[Summary], error) {
+	opts, err := d.cliScoped(ctx, opts)
+	if err != nil {
+		return clicky.PagedResult[Summary]{}, err
+	}
+	workspaces, err := d.listWorkspaces(ctx, opts.ListOpts)
 	if err != nil {
 		return clicky.PagedResult[Summary]{}, err
 	}
@@ -225,11 +233,19 @@ func (d Deps) list(ctx context.Context, opts query.ListOpts) (clicky.PagedResult
 	if err != nil {
 		return clicky.PagedResult[Summary]{}, err
 	}
+	matched, groups, err := grouped(matched, opts.GroupBy, opts.Dir)
+	if err != nil {
+		return clicky.PagedResult[Summary]{}, err
+	}
 	page, err := opts.Page(matched)
 	if err != nil {
 		return clicky.PagedResult[Summary]{}, rejected(err)
 	}
-	return clicky.NewPagedResult(summarizeAll(page), opts.Limit, opts.Offset, int64(len(matched))), nil
+	summaries := summarizeAll(page)
+	for i, todo := range page {
+		summaries[i].Group = groups[todo]
+	}
+	return clicky.NewPagedResult(summaries, opts.Limit, opts.Offset, int64(len(matched))), nil
 }
 
 // listWorkspaces resolves the workspaces a list reads: the one named by dir or
@@ -264,11 +280,6 @@ func (d Deps) listWorkspaces(ctx context.Context, opts query.ListOpts) ([]query.
 		shorts = append(shorts, ws.Short())
 	}
 	return nil, rejected(fmt.Errorf("unknown project %q; registered projects: %s", project, strings.Join(shorts, ", ")))
-}
-
-func (d Deps) get(ctx context.Context, ref string) (*types.TODO, error) {
-	_, todo, err := d.lookup(ctx, ref)
-	return todo, err
 }
 
 // lookup resolves one reference the way a cross-workspace selection requires:
@@ -370,24 +381,31 @@ func (d Deps) bulkActions() []clicky.EntityBulkAction {
 		// It publishes outside gavel, so an agent asks before running it.
 		action(d, "push", "Push many TODOs to GitHub issues",
 			entity.MCPToolHints{Icon: "github", Group: "GitHub", DefaultPermission: entity.ToolPermissionAsk},
-			bulk.PushFlags{}, func(_ context.Context, flags bulk.PushFlags, _ []string) (bulk.ItemFunc, error) {
+			bulk.PushFlags{}, func(_ context.Context, flags bulk.PushFlags, batch []string) (bulk.ItemFunc, error) {
+				if err := flags.Validate(len(batch)); err != nil {
+					return nil, err
+				}
 				return bulk.Push(flags, d.pushBaseURL(), func(ctx context.Context, todo *types.TODO) (github.Options, error) {
-					return d.github(ctx, todo, todo.CWD, "")
+					return d.github(ctx, todo, todo.CWD, flags.Repo)
 				})
 			}),
 
 		// The verify step, which is the only thing that decides whether a TODO
 		// is done. A TODO that fails is a per-item failure, never a rejection of
-		// the batch — see bulk.Check.
-		action(d, "check", "Run many TODOs' definition of done",
+		// the batch — see bulk.Check. Checks write different rows, so they run
+		// concurrently, bounded by --concurrency or the workspace configuration.
+		actionWithLimit(d, "check", "Run many TODOs' definition of done",
 			entity.MCPToolHints{Icon: "shield-check", Group: "Run", DefaultPermission: entity.ToolPermissionAsk},
 			bulk.CheckFlags{}, func(ctx context.Context, flags bulk.CheckFlags, _ []string) (bulk.ItemFunc, error) {
 				return bulk.Check(flags, d.hostKind(ctx))
-			}),
+			}, bulk.CheckConcurrency),
 
 		action(d, "reopen", "Return many finished TODOs to pending",
 			entity.MCPToolHints{Icon: "rotate-ccw", Group: "Status"},
-			bulk.ReopenFlags{}, func(_ context.Context, flags bulk.ReopenFlags, _ []string) (bulk.ItemFunc, error) {
+			bulk.ReopenFlags{}, func(ctx context.Context, flags bulk.ReopenFlags, _ []string) (bulk.ItemFunc, error) {
+				if d.literal(ctx) && strings.TrimSpace(flags.CommentFile) != "" {
+					return nil, fmt.Errorf("--comment-file reads this host's files; pass the text with --comment")
+				}
 				return bulk.Reopen(flags)
 			}),
 	}
@@ -397,38 +415,48 @@ func (d Deps) bulkActions() []clicky.EntityBulkAction {
 	// wired — the same gate the portable import is behind.
 	if d.portableReady() {
 		actions = append(actions,
-			aggregate(d, "export", "Export many TODOs as portable .todos Markdown",
+			aggregate(d, "export", "Export many native PostgreSQL TODOs as portable .todos Markdown",
 				entity.MCPToolHints{Icon: "upload", Group: "Portable"},
 				ExportFlags{}, d.runExport))
 	}
 
-	// run, plan and triage are the same action with a different prompt name: a
-	// prompt declares its own behaviour class, so nothing here distinguishes
-	// them beyond the name the catalog resolves and whether it can destroy.
+	// run names its step with --step (default `run`) and can follow its runs in
+	// the terminal; plan and triage are the same dispatch with the step fixed. A
+	// step declares its own behaviour, so nothing here distinguishes them beyond
+	// the name the catalog resolves and whether it can destroy.
+	actions = append(actions, d.runAction(runHints))
 	for _, prompt := range []struct {
 		name, short string
 		hints       entity.MCPToolHints
 	}{
-		{"run", "Implement many TODOs", runHints},
 		{"plan", "Plan many TODOs", planHints},
 		{"triage", "Triage many TODOs", runHints},
 	} {
 		name := prompt.name
 		actions = append(actions, action(d, name, prompt.short, prompt.hints, bulk.RunFlags{},
 			func(ctx context.Context, flags bulk.RunFlags, batch []string) (bulk.ItemFunc, error) {
-				// The batch's workspace is only a fallback for a TODO whose own isn't absolute.
-				dir, err := d.dir(ctx, query.ListOpts{})
-				if err != nil && !errors.Is(err, ErrNoDefaultWorkspace) {
-					return nil, err
-				}
-				resolve, approvals := d.runtime(ctx)
-				return bulk.StartRun(bulk.RunSpec{
-					Step: name, Flags: flags, Batch: batch, Registry: d.Registry,
-					Dir: dir, Resolve: resolve, Approvals: approvals, Attach: d.AttachRun,
-				})
+				return d.startRun(ctx, bulk.RunSpec{Step: name, Flags: flags, Batch: batch})
 			}))
 	}
 	return actions
+}
+
+// startRun completes spec with this invocation's registry, fallback workspace
+// and surface-dependent resolution, and returns the dispatching item function.
+func (d Deps) startRun(ctx context.Context, spec bulk.RunSpec) (bulk.ItemFunc, error) {
+	if d.AdmitRun != nil {
+		if err := d.AdmitRun(ctx, spec.Flags); err != nil {
+			return nil, rejected(err)
+		}
+	}
+	// The batch's workspace is only a fallback for a TODO whose own isn't absolute.
+	dir, err := d.dir(ctx, query.ListOpts{})
+	if err != nil && !errors.Is(err, ErrNoDefaultWorkspace) {
+		return nil, err
+	}
+	resolve, approvals := d.runtime(ctx)
+	spec.Registry, spec.Dir, spec.Resolve, spec.Approvals, spec.Attach = d.Registry, dir, resolve, approvals, d.AttachRun
+	return bulk.StartRun(spec)
 }
 
 // aggregate binds an operation that acts on the selection as a whole.
@@ -512,7 +540,8 @@ func rejected(err error) error {
 	return entity.NewStatusError(http.StatusBadRequest, "invalid_request", err.Error())
 }
 
-// action binds a typed operation to explicit TODO references.
+// action binds a typed operation to explicit TODO references, applied to one
+// TODO at a time.
 func action[F entity.ActionFlags](
 	d Deps,
 	name, short string,
@@ -520,8 +549,24 @@ func action[F entity.ActionFlags](
 	flags F,
 	build func(ctx context.Context, flags F, batch []string) (bulk.ItemFunc, error),
 ) clicky.EntityBulkAction {
+	return actionWithLimit(d, name, short, hints, flags, build, nil)
+}
+
+// itemLimit decides how many of an action's resolved targets run at once.
+type itemLimit[F any] func(flags F, targets []bulk.Target) (int, error)
+
+// actionWithLimit is action for an operation whose items do not contend, run up
+// to limit at a time.
+func actionWithLimit[F entity.ActionFlags](
+	d Deps,
+	name, short string,
+	hints entity.MCPToolHints,
+	flags F,
+	build func(ctx context.Context, flags F, batch []string) (bulk.ItemFunc, error),
+	limit itemLimit[F],
+) clicky.EntityBulkAction {
 	return clicky.BulkActionWithContext(name, func(ctx context.Context, ids []string, raw map[string]string) (bulk.Result, error) {
-		return apply(ctx, d, name, ids, raw, build)
+		return apply(ctx, d, name, ids, raw, build, limit)
 	}).
 		WithShort(short).
 		WithFlags(flags).
@@ -542,6 +587,7 @@ func apply[F entity.ActionFlags](
 	ids []string,
 	raw map[string]string,
 	build func(ctx context.Context, flags F, batch []string) (bulk.ItemFunc, error),
+	limit itemLimit[F],
 ) (bulk.Result, error) {
 	flags, err := clicky.BuildOpts[F](raw)
 	if err != nil {
@@ -557,7 +603,13 @@ func apply[F entity.ActionFlags](
 	if err != nil {
 		return bulk.Result{}, rejected(err)
 	}
-	result := bulk.Apply(ctx, name, targets, fn)
+	width := 1
+	if limit != nil {
+		if width, err = limit(flags, targets); err != nil {
+			return bulk.Result{}, rejected(err)
+		}
+	}
+	result := bulk.ApplyConcurrently(ctx, name, targets, fn, width)
 	// A ref that named nothing is a per-item failure, not a rejection: one stale
 	// id in a selection of forty is ordinary when a tab has been open a while.
 	for _, missing := range unresolved {

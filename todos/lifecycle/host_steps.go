@@ -13,7 +13,7 @@ import (
 // whether it applies to this todo now, whether it is the one the lifecycle
 // would pick, why, and what the last run of it did.
 //
-// It is the single answer behind `gavel todos steps`, the dashboard's step
+// It is the single answer behind `gavel todo steps`, the dashboard's step
 // picker, and the step a run defaults to — three surfaces that must not be able
 // to disagree about which step comes next.
 type StepState struct {

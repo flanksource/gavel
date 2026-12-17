@@ -85,7 +85,7 @@ var _ = Describe("setting a TODO plan from human-authored markdown", Ordered, fu
 		Expect(links).To(HaveLen(1))
 		Expect(links[0].Ordinal).To(Equal(0))
 
-		// The plan hangs off the same deterministic session `todos create --plan`
+		// The plan hangs off the same deterministic session `todo create --plan`
 		// would have used, so repeated edits never fan out session rows.
 		session, err := provider.captain.GetSession(ctx, suppliedPlanSessionID(issue.ID))
 		Expect(err).NotTo(HaveOccurred())
@@ -226,6 +226,6 @@ var _ = Describe("setting a TODO plan from human-authored markdown", Ordered, fu
 
 		_, err = provider.ApprovePlan(ctx, created, "moshe", "")
 		Expect(err).To(MatchError(ContainSubstring("has no selected Captain plan")))
-		Expect(err).To(MatchError(ContainSubstring("gavel todos edit --plan")))
+		Expect(err).To(MatchError(ContainSubstring("gavel todo edit --plan")))
 	})
 })

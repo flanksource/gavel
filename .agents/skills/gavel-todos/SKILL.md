@@ -2,7 +2,7 @@
 name: gavel-todos
 description: >-
   Create, inspect, review, verify, and maintain PostgreSQL-backed Gavel TODOs without starting implementation runs. Use for creating or syncing TODOs,
-  attaching durable plans, authoring fixture-backed executable definitions of done, reviewing plans, running gavel todos check, inspecting history, or
+  attaching durable plans, authoring fixture-backed executable definitions of done, reviewing plans, running gavel todo check, inspecting history, or
   importing and exporting portable .todos Markdown.
 allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, AskUserQuestion]
 ---
@@ -12,38 +12,38 @@ allowed-tools: [Bash, Read, Write, Edit, Glob, Grep, AskUserQuestion]
 Manage Gavel's issue lifecycle without starting coding-agent execution. Treat a TODO as a native PostgreSQL issue with durable body, plan, executable
 definition of done, status, and history.
 
-Never invoke `gavel todos run`, including indirectly through `gavel todos plan approve --run`. An external orchestrator owns planning, implementation, and
-committing. This skill prepares work for that orchestrator, manages plan review, and executes the definition of done with `gavel todos check`.
+Never invoke `gavel todo run --follow`, including indirectly through `gavel todo plan approve --run`. An external orchestrator owns planning, implementation, and
+committing. This skill prepares work for that orchestrator, manages plan review, and executes the definition of done with `gavel todo check`.
 
 Use CLI help as the flag-level source of truth:
 
 ```bash
-gavel todos --help
-gavel todos create --help
-gavel todos check --help
-gavel todos plan --help
-gavel todos steps --help
+gavel todo --help
+gavel todo create --help
+gavel todo check --help
+gavel todo plan --help
+gavel todo steps --help
 ```
 
 Every todo moves through a lifecycle: an ordered set of steps, each a captain
 prompt plus a CEL `when` predicate (deciding whether the step applies now) and
 ordered `outcomes` (deciding which status a finished run lands the todo in).
-`gavel todos steps` lists the lifecycle's steps, or — given a todo — which
-steps apply to it now and which one `gavel todos run` would pick next; this
+`gavel todo steps` lists the lifecycle's steps, or — given a todo — which
+steps apply to it now and which one `gavel todo run --follow` would pick next; this
 skill never invokes `run`, but `steps` is safe to use for inspection.
 
 ## Inspect and select work
 
 ```bash
-gavel todos list                         # pending work in this workspace
-gavel todos list --done                  # include verified and completed work
-gavel todos list --all                   # aggregate registered projects
-gavel todos get 3f2a1b                   # short ID, full ID, title, or alias
-gavel todos steps 3f2a1b                 # where this todo stands in the lifecycle
+gavel todo list                         # pending work in this workspace
+gavel todo list --done                  # include verified and completed work
+gavel todo list --all                   # aggregate registered projects
+gavel todo get 3f2a1b                   # short ID, full ID, title, or alias
+gavel todo steps 3f2a1b                 # where this todo stands in the lifecycle
 ```
 
 Runtime TODOs live only in PostgreSQL. `.todos` Markdown is a portable
-interchange format used by explicit `todos import` and `todos export` commands;
+interchange format used by explicit `todo import` and `todo export` commands;
 it is not an alternate runtime provider.
 
 Do not hard-wrap TODO, plan, or verification Markdown at 80 columns. Use 160 characters as the line-length limit.
@@ -53,11 +53,11 @@ Do not hard-wrap TODO, plan, or verification Markdown at 80 columns. Use 160 cha
 Create simple work directly, or attach body, plan, and verification Markdown:
 
 ```bash
-gavel todos create "Fix flaky parser"
-gavel todos create "Fix parser" --body @description.md
-gavel todos create "Fix parser" --plan @plan.md
-gavel todos create "Fix parser" --plan @plan.md --status approved
-gavel todos create "Fix parser" --verification @verification.md
+gavel todo create --title "Fix flaky parser"
+gavel todo create --title "Fix parser" --body @description.md
+gavel todo create --title "Fix parser" --plan @plan.md
+gavel todo create --title "Fix parser" --plan @plan.md --status approved
+gavel todo create --title "Fix parser" --verification @verification.md
 ```
 
 Apply these input rules:
@@ -71,7 +71,7 @@ Apply these input rules:
 - When both inputs are present, keep explicit `--verification` first and append
   the fixture extracted from `--body`.
 - Do not use the retired `--body-file` flag for create, edit, or comment; use
-  `--body @path`. `todos reopen --comment-file` remains supported.
+  `--body @path`. `todo reopen --comment-file` remains supported.
 
 A supplied plan is persisted as an immutable Captain revision selected on the
 TODO. Without `--status approved`, it awaits review and the TODO appears in
@@ -93,10 +93,10 @@ acceptance-checklist guidance. Do not duplicate its fixture specification here.
 
 ## Review externally produced plans
 
-- Use `gavel todos plan approve <todo>` to approve a reviewed plan without starting implementation. Never add `--run`.
-- Use `gavel todos plan reject <todo>` to clear a reviewed plan and return the
+- Use `gavel todo plan approve <todo>` to approve a reviewed plan without starting implementation. Never add `--run`.
+- Use `gavel todo plan reject <todo>` to clear a reviewed plan and return the
   TODO to pending.
-- Use `gavel todos plan revise <todo> --feedback "..."` to resume the plan
+- Use `gavel todo plan revise <todo> --feedback "..."` to resume the plan
   session, incorporate feedback, and return the revision to review.
 - Hand pending or approved work back to the external orchestrator; do not start implementation from this skill.
 - Use [`gavel-runner`](../gavel-runner/SKILL.md) for focused test/lint iteration
@@ -107,8 +107,8 @@ acceptance-checklist guidance. Do not duplicate its fixture specification here.
 Use `check` when implementation exists or the gate must be rerun:
 
 ```bash
-gavel todos check 3f2a1b
-gavel todos check 3f2a1b --timeout 10m
+gavel todo check 3f2a1b
+gavel todo check 3f2a1b --timeout 10m
 ```
 
 `check` executes configured test/lint steps, the persisted executable definition of done, and the acceptance-criteria checklist through one fixture/CEL
@@ -125,17 +125,17 @@ agent is trusted to self-report against.
 
 | Command | Purpose |
 | --- | --- |
-| `gavel todos sync [paths...]` | Import source `TODO`/`FIXME` comments |
-| `gavel todos edit <todo> --body @body.md` | Replace issue content |
-| `gavel todos comment <todo> --body @comment.md` | Add a comment |
-| `gavel todos reopen <todo>` | Reopen completed work |
-| `gavel todos transfer <todo> --to <project>` | Move work to another project |
-| `gavel todos merge <id> <id>... [--into <id>] [--dry-run]` | Fold overlapping TODOs into one: AI writes the merged body, fixture and plan onto the survivor; the rest are commented, linked and soft-deleted. `--dry-run` previews it |
-| `gavel todos import [files...]` | Import portable `.todos` Markdown |
-| `gavel todos export [ids...]` | Export native TODOs as portable Markdown |
+| `gavel todo sync [--path p ...]` | Import source `TODO`/`FIXME` comments |
+| `gavel todo edit <todo> --body @body.md` | Replace issue content |
+| `gavel todo comment <todo> --body @comment.md` | Add a comment |
+| `gavel todo reopen <todo>` | Reopen completed work |
+| `gavel todo transfer <todo> --to <project>` | Move work to another project |
+| `gavel todo merge <id> <id>... [--into <id>] [--dry-run]` | Fold overlapping TODOs into one: AI writes the merged body, fixture and plan onto the survivor; the rest are commented, linked and soft-deleted. `--dry-run` previews it |
+| `gavel todo import [--file f ...]` | Import portable `.todos` Markdown |
+| `gavel todo export [ids...]` | Export native TODOs as portable Markdown |
 
-There is no `gavel todos criteria` subcommand. Keep acceptance criteria under `## Acceptance Criteria` in the body and update them with
-`gavel todos edit <todo> --body @body.md`.
+There is no `gavel todo criteria` subcommand. Keep acceptance criteria under `## Acceptance Criteria` in the body and update them with
+`gavel todo edit <todo> --body @body.md`.
 
 Use [`gavel-git`](../gavel-git/SKILL.md) when TODO work continues into pull
 request creation, CI inspection, or an explicitly requested commit workflow.
@@ -144,5 +144,5 @@ request creation, CI inspection, or an explicitly requested commit workflow.
 
 - Inspect the selected TODO and its executable definition of done before editing or checking it.
 - Never start planning or implementation execution; hand ready work to the external orchestrator.
-- Never use `gavel todos plan approve --run`.
-- Use `todos check`, not the removed score-based `todos verify` workflow.
+- Never use `gavel todo plan approve --run`.
+- Use `todo check`, not the removed score-based `todo verify` workflow.

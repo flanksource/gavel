@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestTodoTableRendersPhaseColumns renders the table `gavel todos list` prints,
+// TestTodoTableRendersPhaseColumns renders the table `gavel todo list` prints,
 // through clicky rather than by inspecting PrettyRow's map.
 //
 // This is the assertion the map-level tests cannot make: clicky derives its

@@ -43,7 +43,7 @@ var vitestTestSuffixes = []string{".test.js", ".test.jsx", ".test.ts", ".test.ts
 // is at least one *.test.*/*.spec.* file to run. A bare vite.config.*
 // without a vitest dep is treated as a build config, not a test config.
 func detectVitest(dir string, pkg *pkgJSON) bool {
-	if hasConfigFile(dir, []string{"vitest.config", "vitest.workspace"}, nodeConfigExts) {
+	if hasConfigFile(dir, vitestConfigs, nodeConfigExts) {
 		return true
 	}
 	if hasNpmDep(pkg, "vitest") && hasTestFile(dir, vitestTestSuffixes, true) {

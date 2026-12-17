@@ -2,12 +2,13 @@ package main
 
 import (
 	"context"
+	"io"
+
 	commitpkg "github.com/flanksource/gavel/commit"
 	"github.com/flanksource/gavel/verify"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/cobra"
-	"io"
 )
 
 var _ = Describe("Commit repair configuration", func() {
@@ -26,7 +27,7 @@ var _ = Describe("Commit repair configuration", func() {
 	It("accepts a bare --ai-fix flag without starting a commit", func() {
 		var actual CommitOptions
 		root := &cobra.Command{Use: "test", SilenceErrors: true, SilenceUsage: true}
-		registerCommitCommand(root, func(options CommitOptions) (any, error) { actual = options; return nil, nil })
+		registerCommitCommand(root, func(_ context.Context, options CommitOptions) (any, error) { actual = options; return nil, nil })
 		root.SetArgs([]string{"commit", "--ai-fix", "--ai-fix-max-iterations=2"})
 		Expect(root.Execute()).To(Succeed())
 		Expect(actual.AIFix).To(Equal("true"))

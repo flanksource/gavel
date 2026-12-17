@@ -50,33 +50,26 @@ func listCommentsAtPath(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func init() {
-	if err := ui.RegisterComments(); err != nil {
-		panic(err)
+// adaptCommentsCommand gives the generated comments command the CLI's own
+// behaviour: it acts as the asserted actor, and `list` takes a positional path.
+// It runs once the entities are generated into the root (mountEntityTree).
+func adaptCommentsCommand(root *cobra.Command) error {
+	command, _, err := root.Find([]string{"comments"})
+	if err != nil || command == root {
+		return fmt.Errorf("the comments entity was not generated into %s: %v", root.Name(), err)
 	}
-	generated := &cobra.Command{Use: "gavel"}
-	clicky.GenerateCLI(generated)
-	command, _, err := generated.Find([]string{"comments"})
-	if err != nil {
-		panic(err)
-	}
-	generated.RemoveCommand(command)
-	rootCmd.AddCommand(command)
 	command.PersistentPreRunE = actAsAssertedCommentActor
 	command.PreRunE = listCommentsAtPath
 	list, _, err := command.Find([]string{"list"})
-	if err != nil {
-		panic(err)
+	if err != nil || list == command {
+		return fmt.Errorf("the comments entity has no list command: %v", err)
 	}
 	list.Use, list.Args, list.PreRunE = "list [path]", cobra.MaximumNArgs(1), listCommentsAtPath
-	lintCommand, _, err := generated.Find([]string{"comment-lint"})
-	if err != nil {
-		panic(err)
-	}
-	generated.RemoveCommand(lintCommand)
-	rootCmd.AddCommand(lintCommand)
-	command.AddCommand(commentsDeliverCommand(), commentsAgentsCommand())
-	command.AddCommand(&cobra.Command{Use: "dispatch", Short: "Process one explicitly admitted native publication for the local tenant", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	return nil
+}
+
+func commentsDispatchCommand() *cobra.Command {
+	return &cobra.Command{Use: "dispatch", Short: "Process one explicitly admitted native publication for the local tenant", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		service, err := ui.OpenComments(cmd.Context())
 		if err != nil {
 			return err
@@ -89,5 +82,13 @@ func init() {
 			return fmt.Errorf("publication %s is %s: %s", op.ID, op.State, op.Error)
 		}
 		return nil
-	}})
+	}}
+}
+
+func init() {
+	// Plain commands under the generated entity: built per root, and never
+	// annotated as entity operations, so they stay off /api/v1.
+	clicky.RegisterSubCommandFn("comments", func(parent *cobra.Command) {
+		parent.AddCommand(commentsDeliverCommand(), commentsAgentsCommand(), commentsDispatchCommand())
+	}, clicky.SubCommandOptions{Plain: true})
 }

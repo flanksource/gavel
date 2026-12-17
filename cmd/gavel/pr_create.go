@@ -26,10 +26,12 @@ var (
 	prCreateNoCache  bool
 )
 
-var prCreateCmd = &cobra.Command{
-	Use:   "create <SHA> [SHA...]",
-	Short: "Cherry-pick commits onto --base without a checkout and open a PR",
-	Long: `Open a PR from existing commits — the gavel alternative to gh pr create
+// newPRCreateCmd builds `pr create` for one generated root: cobra hangs a command under one parent.
+func newPRCreateCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "create <SHA> [SHA...]",
+		Short: "Cherry-pick commits onto --base without a checkout and open a PR",
+		Long: `Open a PR from existing commits — the gavel alternative to gh pr create
 for the "one commit, one PR" flow.
 
 Cherry-picks each <SHA>, in the order given, onto --base (default: .gavel.yaml
@@ -52,33 +54,35 @@ Examples:
   gavel pr create HEAD --base zim/main # PR into the zim remote's repository
   gavel pr create HEAD --draft         # open as a draft
   gavel pr create <merge-sha> --mainline 1   # cherry-pick a merge commit`,
-	SilenceUsage: true,
-	Args:         cobra.MinimumNArgs(1),
-	RunE:         runPRCreate,
+		SilenceUsage: true,
+		Args:         cobra.MinimumNArgs(1),
+		RunE:         runPRCreate,
+	}
+	cmd.Flags().StringVar(&prCreateBase, "base", "", "Base ref to branch from; <remote>/<branch> targets that remote (default: .gavel.yaml pr.base, else origin's default branch)")
+	cmd.Flags().BoolVar(&prCreateDraft, "draft", false, "Open as draft PR")
+	cmd.Flags().IntVar(&prCreateMainline, "mainline", 0, "Mainline parent for cherry-picking a merge commit (1-based)")
+	cmd.Flags().StringVarP(&prCreateRepo, "repo", "R", "", "GitHub owner/repo or hosted Azure DevOps repository URL (must match the --base remote)")
+	cmd.Flags().StringVar(&prCreateModel, "model", "", "Override the LLM model used for PR title/body/branch")
+	cmd.Flags().BoolVar(&prCreateNoCache, "no-cache", false, "Disable LLM response cache")
+	flags.SetCategory(cmd.Flags().Lookup("model"), flags.CategoryModelSelection)
+	flags.SetCategory(cmd.Flags().Lookup("no-cache"), flags.CategoryModelSelection)
+	return cmd
 }
 
 func init() {
-	prCmd.AddCommand(prCreateCmd)
-	prCreateCmd.Flags().StringVar(&prCreateBase, "base", "", "Base ref to branch from; <remote>/<branch> targets that remote (default: .gavel.yaml pr.base, else origin's default branch)")
-	prCreateCmd.Flags().BoolVar(&prCreateDraft, "draft", false, "Open as draft PR")
-	prCreateCmd.Flags().IntVar(&prCreateMainline, "mainline", 0, "Mainline parent for cherry-picking a merge commit (1-based)")
-	prCreateCmd.Flags().StringVarP(&prCreateRepo, "repo", "R", "", "GitHub owner/repo or hosted Azure DevOps repository URL (must match the --base remote)")
-	prCreateCmd.Flags().StringVar(&prCreateModel, "model", "", "Override the LLM model used for PR title/body/branch")
-	prCreateCmd.Flags().BoolVar(&prCreateNoCache, "no-cache", false, "Disable LLM response cache")
-	flags.SetCategory(prCreateCmd.Flags().Lookup("model"), flags.CategoryModelSelection)
-	flags.SetCategory(prCreateCmd.Flags().Lookup("no-cache"), flags.CategoryModelSelection)
+	clicky.RegisterSubCommandFn("pr", func(pr *cobra.Command) { pr.AddCommand(newPRCreateCmd()) }, clicky.SubCommandOptions{Plain: true})
 }
 
 func runPRCreate(cmd *cobra.Command, args []string) error {
-	base, err := prcreate.ResolveBase(".", prCreateBase)
-	if err != nil {
-		return err
-	}
-	workDir, err := getWorkingDir()
+	workDir, err := getWorkingDir(cmd.Context())
 	if err != nil {
 		return fmt.Errorf("resolve working directory: %w", err)
 	}
 	repoRoot, err := gitRepoRoot(workDir)
+	if err != nil {
+		return err
+	}
+	base, err := prcreate.ResolveBase(workDir, prCreateBase)
 	if err != nil {
 		return err
 	}

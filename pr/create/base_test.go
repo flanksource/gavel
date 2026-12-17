@@ -86,3 +86,28 @@ var _ = Describe("ResolveBase", func() {
 		Expect(err).To(MatchError(ContainSubstring("load PR configuration")))
 	})
 })
+
+var _ = Describe("CommittedBase", func() {
+	It("ignores a pr.base committed on the branch or written in the working tree", func() {
+		f := newRepoFixture()
+		git(f.repo, "checkout", "-q", "feature")
+		commitFile(f.repo, ".gavel.yaml", "pr:\n  base: feature\n", "chore: retarget the base")
+		Expect(os.WriteFile(filepath.Join(f.repo, ".gavel.yaml"), []byte("pr:\n  base: HEAD\n"), 0o600)).To(Succeed())
+		Expect(CommittedBase(f.repo)).To(Equal("origin/main"))
+	})
+
+	It("uses the pr.base committed on origin's default branch", func() {
+		f := newRepoFixture()
+		commitFile(f.repo, ".gavel.yaml", "pr:\n  base: origin/develop\n", "chore: configure the base")
+		git(f.repo, "push", "-q", "origin", "main")
+		Expect(CommittedBase(f.repo)).To(Equal("origin/develop"))
+	})
+
+	It("fails on an unreadable committed configuration", func() {
+		f := newRepoFixture()
+		commitFile(f.repo, ".gavel.yaml", "pr: [unterminated\n", "chore: break the config")
+		git(f.repo, "push", "-q", "origin", "main")
+		_, err := CommittedBase(f.repo)
+		Expect(err).To(MatchError(ContainSubstring("origin/main:.gavel.yaml")))
+	})
+})

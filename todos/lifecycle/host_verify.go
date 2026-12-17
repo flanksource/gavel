@@ -14,7 +14,7 @@ import (
 )
 
 // VerifyStep runs the lifecycle's `verify` step for one todo and applies its
-// outcome — the whole of what `gavel todos check` and the dashboard's verify
+// outcome — the whole of what `gavel todo check` and the dashboard's verify
 // action do.
 //
 // It is a named method rather than a caller assembling RunStep + OnOutcome for
