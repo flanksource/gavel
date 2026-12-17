@@ -39,6 +39,10 @@ Install a Go toolchain on the host. Declare any remote runner under `remote.runn
 
 ## Results and lifetime
 
+`gavel fixtures` streams stdout and stderr from Go steps and remote steps to their respective terminal channels. During setup you can follow the runner build, Git push progress and packages compiled by `go run -v`. Cached packages may produce no output. Only the program's output feeds CEL checks and JSON decoding.
+
+Use `--show-stdout Never` or `--show-stderr OnFailure` to control each channel independently. Structured formats such as `--json` keep the program's output inside the result. The test UI shows bounded tails while the step runs.
+
 Use `args` and `env` for the program's inputs and `cel` to check its exit code or output. The step exposes the same results as [Exec](/docs/fixture-kind-exec), including parsed JSON when the program emits it. An optional Bash `script` receives the executable as `$1` followed by its arguments. Use `exec "$@"` to run it inside the wrapper, for example when redirecting stdout. Gavel removes the temporary executable after use.
 
 ## Complete step reference

@@ -99,6 +99,15 @@ Set `records.format: ndjson` to store one JSON object per row as the command run
 
 Use the step's `rows` in CEL or its `records.stream` to query `records_command_events` through `connection: records`. Foreach iterations with the same kind share the table and each attempt has its own stream. A failed or interrupted command keeps its recorded rows with `truncated: true`. Declare columns if an empty stream needs named columns. Records mode requires separate stdout and stderr pipes. Use row assertions in place of stdout golden files.
 
+## Arguments from files and CEL
+
+Each entry in `args` can be a string, a fixture-relative `$file` or a `$cel` expression returning a string. Each value is a single argument, including any spaces and newlines. Use `stdin` when the command accepts sensitive or large input over a pipe.
+
+```yaml
+- exec: printf
+  args: ['%s %s', {$file: greeting.txt}, {$cel: 'params.name'}]
+```
+
 ## Standard input
 
 `stdin` pipes text to the command's standard input, for `script` and `exec` + `args` alike. It is sent as written: no template pass runs over it after the step's config is rendered, so a JSON document containing `{{` arrives intact. It never goes through `argv` or the environment, so megabytes are fine. Compute it from earlier steps with `{$cel: …}`, which must yield a string; a map or list is an error rather than a guess at how to print it. gomplate's `toJSON` is a member function in CEL:

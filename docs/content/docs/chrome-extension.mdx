@@ -9,7 +9,7 @@ Use the Gavel Chrome extension to point at the exact element that needs a change
 
 ## Before you start
 
-- Install Chrome, Node.js and pnpm, and get a [Gavel checkout](https://github.com/flanksource/gavel).
+- Use Chrome for the extension or a browser with a bookmarks bar for the bookmarklet.
 - For comment delivery, use a running agent session or configure Captain to start one.
 
 ### Connect to the dashboard
@@ -18,19 +18,26 @@ Use the Gavel Chrome extension to point at the exact element that needs a change
 2. Run `gavel serve` if the dashboard is stopped.
 3. Open `http://localhost:9092` or the URL printed by the server. Confirm that your [project](/docs/projects) appears.
 
+## Set up website comments
+
+In **Comments**, choose **Comment on a website** or visit [the setup wizard](http://localhost:9092/comments/setup) on a local dashboard. To include a destination, append its complete address after the hash, for example `http://localhost:9092/review/#https://example.org/docs`. The wizard displays the destination before you open it.
+
+### Use the bookmarklet
+
+Choose **Set up bookmarklet** and drag **Comment with Gavel** to your bookmarks bar. Alternatively, copy the bookmarklet and paste it into the URL field of a new bookmark. Only install a bookmarklet from a dashboard you trust.
+
+Open an HTTP or HTTPS page, click the bookmark and select a project. Click **Pick element**, select an element, enter feedback and choose **Post comment**. The project receives the page address, selected element context and comment. Check these for sensitive data. Reopen the bookmarklet after navigating to a new document.
+
+Keep the dashboard running. Sites that block scripts or frames from your dashboard may require the extension. Use the extension for screenshots and offline capture.
+
 ## Install the extension
 
-From the Gavel repository root, install the workspace dependencies and build the extension.
-
-```bash
-pnpm --dir pr/ui install
-pnpm --dir pr/ui --filter @flanksource/gavel-extension build
-```
+Choose **Install extension** in the wizard. Download the ZIP and extract it to a permanent folder.
 
 1. Open `chrome://extensions`.
 2. Enable **Developer mode**.
 3. Choose **Load unpacked**.
-4. Select `extension/dist`. Chrome should list the Gavel extension.
+4. Select the extracted folder containing `manifest.json`. Chrome should list the Gavel extension.
 
 ## Connect a site
 

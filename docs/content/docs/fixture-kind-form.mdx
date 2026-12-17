@@ -118,6 +118,8 @@ table:
 - `params` are bound to the profile's params, beside `q`, the text typed into the field (`q` itself cannot be set). They need `profile`.
 - The profile need not template `q`: the options are always narrowed to those whose value or label contains the typed text, case-insensitively. A profile lookup reads up to 5000 rows before narrowing, then shows at most 200 options.
 
+Use `filterBy` to match a column to a sibling string field of the same name. For example, `x-query: {profile: environments, filterBy: type, columns: {value: name}}` lists rows whose `type` equals the current form value. The picker stays empty until a type is selected. Set `x-on-change: [{reset: [context]}]` on `type` to clear a previous `context` selection when the type changes. A linked connection and a filter cannot both control the same picker.
+
 `examples/exec-profile-lookup.fixture.yaml` is a runnable picker over an `exec` profile.
 
 An `x-query` property cannot also declare `format`, `enum` or `x-clicky-lookup`. The SQL and connection stay in the process that runs the form step: in an isolated run, the worker answers each lookup through the run's parent, which only relays it while the form is open.

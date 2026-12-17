@@ -43,6 +43,16 @@ Save it as `query.fixture.yaml` and run `gavel fixtures query.fixture.yaml`, or 
 
 ## Configuration and prerequisites
 
+Use `$file` to read a SQL statement relative to the fixture. The query provider still binds the parameters in the SQL file.
+
+```yaml
+- id: pressure
+  kind: query
+  connection: staging
+  query:
+    $file: queries/pressure.sql
+```
+
 <Prerequisites>
 
 A database-backed query needs a database reachable from the fixture's execution environment. Named connections come from `gavel connections` (the shared and gavel layers) and the fixture directory's `.connections/`.

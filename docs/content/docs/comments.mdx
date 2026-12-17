@@ -48,6 +48,21 @@ gavel comments deliver <id> --prompt editor-comments --group page:home --fresh
 
 A failed delivery is recorded on the thread as an error and reported by the command, so the thread shows what went wrong. To retry, deliver the thread again (add `--fresh` to retry in a new session); the new hand-off replaces the recorded one.
 
+### When a delivery fails or goes quiet
+
+| What happened | What Gavel does |
+|---|---|
+| Nothing reached an agent, for example the session had no reachable channel | Retries after 1, 5 and 15 minutes, then leaves the error for you |
+| The send failed partway, so the agent may have the thread | Records the error and never resends by itself |
+| A group's ended session can't be resumed | Captain starts a fresh session on the same model in its place; the group uses it from then on |
+| A session you picked yourself can't be resumed | Records the error; pick another session |
+| The agent's session, or the Gavel process running it, ended without a reply | Marks the delivery failed |
+| The agent is still running but hasn't replied for 10 minutes | The dashboard shows **No reply** with how long it has been |
+
+`gavel serve` and `gavel edit` check for interrupted deliveries when they start and every minute after that.
+
+Gavel refuses to hand a thread to a second agent while the first may still be working on it, because both would edit the same files. Pass `--takeover`, or confirm in the dashboard, to send it anyway. Gavel stops the earlier agent first if it started that agent for this thread alone; any other agent keeps running. A reply that mentions a different agent meanwhile is refused and not posted: remove the mention, or send the thread with a takeover.
+
 The agent receives the thread with the context it was left in, whenever the comment has it: the page URL and title, the element's component and source file, the locators that find the element again, its HTML (trimmed to 4 KB), and links to the thread's attachments such as screenshots, followed by the comment and its replies.
 
 ### Send to Amp

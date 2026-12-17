@@ -27,6 +27,109 @@ Every typed step has a common envelope alongside its kind-specific fields. These
 | `wait` | Poll observable state until a verdict or deadline |
 | `retry` | Repeat execution when its configured failed-result predicate holds |
 
+## Monitors
+
+Add a `monitors` list beside `steps` to monitor a fixture, or put the list on an individual step to limit its lifetime. Each entry uses the normal `query`, `exec` or `eval` syntax with a required unique `id`. A step monitor runs alongside inherited monitors and cannot replace them.
+
+Save `SELECT 12 AS cpu` as `pressure.sql` next to this example in `pressure.fixture.yaml`. Run `gavel fixtures pressure.fixture.yaml` to try admission and history with SQLite. Substitute your database connection and read-only telemetry query to measure a server.
+
+```yaml
+kind: Fixture
+monitors:
+  - id: db
+    kind: query
+    connection: {type: sqlite, url: "file::memory:"}
+    query: {$file: pressure.sql}
+    interval: 5s
+    timeout: 10s
+    fresh: true
+    wait:
+      until: row.cpu < 60
+      failWhen: row.cpu < 0 || row.cpu > 100
+      interval: 15s
+      attempts: 4
+    cel: row.cpu < 60
+    records: {kind: pressure}
+steps:
+  - eval: monitors.db.samples.map(s, s.row.cpu).max()
+    cel: value < 60
+    monitors:
+      - id: hostname
+        exec: hostname
+        continueOnError: true
+```
+
+- `if` enables a monitor when its scope starts. Fixture probes begin after parameters and setup. Use read-only probes that are safe to repeat.
+- `interval` defaults to 5s between completed samples. `initialDelay` changes the delay after the first observation. Each probe has its own `timeout` (default 10s) and optional `retry`.
+- `wait.until` must hold before admission. `wait.attempts` counts the first observation and bounds polling alongside `wait.timeout`. Ordinary step waits accept this limit too. `fresh: true` repeats admission before subsequent executions, including local foreach items and retries.
+- `wait.failWhen`, execution errors and failed `cel` assertions stop the protected workload. Use `continueOnError: true` only for advisory diagnostics. `finishWhen` requests successful early completion and marks interrupted work skipped.
+- Read the latest outputs as `monitors.db.row` or `monitors.hostname.stdout`. The last 100 observations are in `samples`. Counters are `sampleCount` and `failureCount`, with `lastSampleAt` in UTC. Use `records.kind` to retain the full series in the fixture records store.
+- Probes run independently. A probe cannot itself use monitors, background execution, foreach, traces or exports. A step-level monitor spans all items in its step. Cancellation stops pending items and preserves fixture teardown.
+
+## Evaluate CEL without running a fixture
+
+Use `gavel fixtures eval` to try a predicate or inspect the value of a `$cel` field. It uses the fixture expression environment, including the ANSI helpers. Supply the input variables explicitly. No fixture steps run.
+
+```sh
+gavel fixtures eval '[3, 7, 9].stats()' --json
+gavel fixtures eval 'rows.map(r, r.ms).sum()' --data samples.yaml
+```
+
+Save the following object as `samples.yaml`. Each top-level key becomes a variable. You can also supply JSON. To model an earlier step, include its ID and outputs in the object.
+
+```yaml
+rows:
+  - {name: lookup, ms: 3}
+  - {name: lookup, ms: 7}
+  - {name: report, ms: 9}
+```
+
+For a longer computation, save a CEL Script as `summary.cel`. Declare local variables with `let`, iterate with `for`, branch with `if` and `else`, and finish with a value or `return`.
+
+```cel
+let summary = {}
+for group in rows.groupBy(r, r.name) {
+  let times = group.rows.map(r, r.ms)
+  summary[group.key] = times.stats().p95
+}
+return summary
+```
+
+```sh
+gavel fixtures eval --file summary.cel --data samples.yaml --json
+gavel fixtures eval --file summary.cel --data - --json < samples.yaml
+```
+
+Both commands produce `{"lookup":7,"report":9}`. Use `-` for either input to read stdin. Strings print as plain text unless you pass `--json`. A result of `false` is a successful evaluation. Malformed data, syntax errors and evaluation failures return a nonzero exit code.
+
+See the [CEL language definition](https://github.com/google/cel-spec/blob/master/doc/langdef.md), [gomplate CEL Script syntax](https://github.com/flanksource/gomplate/blob/v4.0.13/docs/content/cel-script.md) and [collection helpers](https://github.com/flanksource/gomplate/blob/v4.0.13/docs/content/cel-collections.md). The query transform helper `write()` is scoped to query steps.
+
+## Compute values in a fixture
+
+An `eval:` step runs CEL or CEL Script on the host. Read the result as `value` in its assertion or `stepID.value` later. A false result is data until you assert on it with `cel:`. For literal input or a tree of templates and directives, use `kind: eval` with `value:`. Choose exactly one of `eval` and `value`.
+
+Save this fixture beside the `samples.yaml` above and run `gavel fixtures summary.fixture.yaml`.
+
+```yaml
+kind: Fixture
+steps:
+  - id: sample
+    kind: eval
+    value: {$file: samples.yaml, format: yaml}
+  - id: summary
+    eval: |
+      let groups = sample.value.rows.groupBy(r, r.name)
+      return groups.map(g, {'name': g.key, 'p95': g.rows.map(r, r.ms).percentile(95)})
+    records: {kind: timings, threshold: 0}
+    cel: rowCount == 2 && !truncated && rows.all(r, r.p95 < 100)
+  - eval: summary.value.map(r, r.name).sort()
+    cel: value == ['lookup', 'report']
+```
+
+Use `{$file: path}` wherever the fixture renderer accepts `$cel`. Relative paths start at the fixture directory. Templates such as `'queries/{{.params.name}}.sql'` render in the path only. Files default to UTF-8 text, including newlines and literal braces. Use `format: json` or `format: yaml` for structured input. Missing files and invalid formats fail the step.
+
+Lists of objects expose `rows`, `rowCount` and `truncated`. The fixture's recording threshold defaults to 100 rows. Set `records.threshold` to `0` to always record or `-1` to keep all rows in memory. Recorded results expose `records.stream` and read both `value` and `rows` lazily. Use `records.kind` to share a table across steps.
+
 ## Outputs and exports
 
 ```yaml

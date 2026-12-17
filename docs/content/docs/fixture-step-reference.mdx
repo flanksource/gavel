@@ -103,6 +103,8 @@ A `$cel` beside another key, or an expression that fails, fails the step and nam
 
 `retry` reruns execution according to `attempts`, `when`, delay, backoff, and jitter. This is distinct from polling an already-running resource. `defaults` supplies document-wide timeout, wait, and retry settings; steps can refine those settings. `background: true` keeps a supported step running for the fixture lifetime and collects its verdict at teardown.
 
+Set `icon` on a step to show a runtime icon in the execution tree and detail badge. For example, `icon: pulse` marks a connectivity check. Steps without an icon use their kind's standard icon.
+
 ## Run steps on a remote runner
 
 `runsOn` names a runner declared under `remote.runners` in `.gavel.yaml` (see [Remote runners](/docs/infrastructure#remote-runners)). Set it on a step, or once at the top of the document to make it the default for every step. A step's own `runsOn` overrides the document's, and `runsOn: local` brings one step back to the host. A Markdown fixture sets the same default in its front matter:
@@ -115,9 +117,26 @@ runsOn: linux
 
 A remote step syncs the workspace to the runner, runs there with the scope of the earlier steps, and brings its outputs, exports and the `sync.down` paths back, so later steps and CEL read `steps.<id>` as usual. A `runsOn` that is not a declared runner is rejected. A `kind: go` step compiles on the host and transfers one temporary executable for the runner to use across all iterations. See [Go run](/docs/fixture-kind-go).
 
-Use `sync.up` on a remote step to upload extra files or directories after the workspace sync. Gavel requires each listed path to exist and includes paths ignored by Git. Use the step's `sync.down` to override the runner's download paths. It accepts paths and globs, and an empty list disables downloads. Both lists take paths relative to the fixture file's directory and can refer to earlier step outputs. For example, a runner can read an ignored input directory and return just its results.
+Run `gavel fixtures --ui checks.fixture.yaml` to follow a remote step. Its row shows the runner and current phase. During execution, a command that prints `::status::Reading batches` and `::progress::2/5` on separate lines shows `linux · Reading batches 2/5` on the `linux` runner. For `foreach`, the parent counts completed iterations. Expand it to inspect each item's progress. Select the step's **Remote** tab for the sync method, active steps and elapsed time for each completed phase.
 
-For temporary configuration files, set `sync.private` to a host directory. Gavel copies its files with mode `0600`, exposes the runner directory as `GAVEL_SYNC_PRIVATE`, and removes that copy when the worker exits. The path can be absolute or relative to the fixture directory and can use `{{.tmp}}` for fixture-scoped files.
+By default, `sync: git` uses the regular workspace and the runner's configured syncer. Use `sync: folder` to send only the fixture directory as a separate Git snapshot with no parent history. Folder mode requires a Git syncer and respects Git ignore rules. Set `sync.folder` to select another directory by absolute path or relative to the fixture. The worker starts in that directory on the runner.
+
+```yaml
+kind: Fixture
+steps:
+  - id: list
+    runsOn: linux
+    sync:
+      mode: folder
+      folder: inputs
+      down: []
+    exec: git
+    args: [ls-files]
+```
+
+Use `sync.up` on a remote step to upload extra files or directories after the workspace sync. Gavel requires each listed path to exist and includes paths ignored by Git. Use the step's `sync.down` to override the runner's download paths. It accepts paths and globs, and an empty list disables downloads. Both lists take paths relative to the selected folder in folder mode or the fixture directory in git mode and can refer to earlier step outputs.
+
+For temporary configuration files, set `sync.private` to a host directory. In folder mode, keep this directory outside the selected folder so Git never receives the credentials. Gavel copies its files with mode `0600`, exposes the runner directory as `GAVEL_SYNC_PRIVATE`, and removes that copy when the worker exits. The path can be absolute or relative to the fixture directory and can use `{{.tmp}}` for fixture-scoped files.
 
 ```yaml
 kind: Fixture

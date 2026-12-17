@@ -451,14 +451,14 @@ An explicit mode that the host and runner cannot satisfy fails; it never falls b
 
 ### Gavel binary provisioning
 
-Kubernetes runners use the `gavel` executable in their image when launching a worker. The standard runner image includes rsync for workspace and file transfers. Update the image and recreate the runner to change the worker version.
+Kubernetes fixture runs check the image's `gavel version` before syncing. Gavel v0.0.187 or later supports `__fixture-worker --stdio`, so a development client can use a released runner without rebuilding or uploading Gavel. For an older runner, select a compatible image and run `gavel remote update <name>` to recreate the pod. Other Kubernetes jobs use the image's executable without the fixture version check. The standard runner image includes rsync for workspace and file transfers.
 
 For Docker and Podman runners, Gavel obtains a binary for the runner's platform, uploads it to `<workdir>/.gavel/bin/gavel` when its SHA-256 differs, and checks that it executes.
 
 ### Limitations
 
 - A remote step's traces must have `scope: test`. A `file` or `run` scope trace is one capture on the host, which cannot record a step on a runner, so the step fails.
-- The live view of a remote step streams the first 4 MiB of its output. The step's result always has all of it.
+- The live view keeps the latest output from each stream. The completed result retains both streams in full.
 - A docker or podman runner cannot carry an environment value that holds a newline.
 
 See [fixture runsOn](/docs/fixture-step-reference#run-steps-on-a-remote-runner) for how steps choose a runner.

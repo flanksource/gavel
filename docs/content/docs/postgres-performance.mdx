@@ -5,11 +5,9 @@ parent: reporting
 order: 20
 ---
 
-Gavel's embedded PostgreSQL lifecycle preloads `pg_stat_statements`, enables
-`track_io_timing`, and installs the extension in the `gavel` database. Startup
-fails with an actionable error if a reused embedded instance was started
-without those server settings; restart the Gavel service so its managed
-PostgreSQL process is started with the current configuration.
+Gavel needs `pg_stat_statements` preloaded and `track_io_timing` on, so that the top-statements ranking below has statement counts and block read and write times. Startup fails when they are missing rather than profile without them.
+
+Gavel's embedded PostgreSQL manages both itself. Every start or reuse writes them into the cluster's `postgresql.auto.conf` (with `ALTER SYSTEM`, keeping any other preloaded libraries), so the server keeps them however it is restarted later, and installs the extension in the `gavel` database. `track_io_timing` applies at once through a configuration reload. Loading `pg_stat_statements` needs a restart: when a reused server lacks it and no other client is connected, Gavel restarts it on the same port. When other clients are connected (the PR UI daemon, another Gavel command), it leaves them alone and fails naming them and the `pg_ctl restart` command to run once they stop.
 
 An external DSN remains operator-managed. Set these values in the server's
 `postgresql.conf` (or equivalent managed-service parameter group), restart the

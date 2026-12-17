@@ -43,6 +43,19 @@ Set exactly one of `format` and `formats`. Each format is `html`, `pdf` or `png`
 
 `output` is the directory the documents are written to, relative to the fixture file's directory. It defaults to `.tmp/facet/<step id>`. Each document is named after the template with the format's extension: `reports/Nightly.tsx` renders to `Nightly.pdf`.
 
+`filename` names the documents instead, without an extension; each format adds its own. It is relative to the output directory, may name subdirectories, and is templated like the rest of the step, so one fixture run per item can write each report to its own file:
+
+```yaml
+- id: report
+  kind: facet
+  template: reports/Trace.tsx
+  formats: [html, pdf]
+  output: traces
+  filename: '{{.params.country}}/{{.params.scheme}}'   # traces/Botswana/G0000026.pdf
+```
+
+A `filename` that is absolute, leaves the output directory (`../…`) or ends in a format's extension fails the step before it renders.
+
 Outputs:
 
 - `files`: a map from each format to the document's absolute path, such as `report.files.pdf`.
