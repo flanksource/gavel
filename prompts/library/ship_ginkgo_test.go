@@ -80,7 +80,7 @@ var _ = Describe("ship.prompt", func() {
 			"Bash(gavel status:*)",
 			"Bash(git add:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git rev-parse:*)", "Bash(git rm:*)", "Bash(git show:*)", "Bash(git status:*)",
 			"Edit", "Glob", "Grep", "Read", "Write",
-		}), "no allow reaches a rebase, a fetch or a ref write, or runs repository config on the host past worktree_test's guard")
+		}), "no allow reaches a rebase, a fetch or a ref write, or runs repository config on the host past git_worktree_test's guard")
 		denied := []string{"Bash(git push:*)", "Bash(git merge:*)", "Bash(git reset:*)", "Bash(git commit:*)", "Bash(git rebase:*)",
 			"Bash(git fetch:*)", "Bash(git symbolic-ref:*)", "Bash(git -c:*)", "Bash(git config:*)",
 			"Bash(git diff --output:*)", "Bash(git log --output:*)", "Bash(git show --output:*)", "Bash(git worktree:*)", "Bash(gh:*)"}
@@ -122,12 +122,12 @@ var _ = Describe("ship.prompt", func() {
 		Expect(spec.MCP).To(HaveLen(1))
 		Expect(gavelCatalog).To(Equal(api.PromptMCP{
 			Tools: map[string]api.PromptMCPTool{
-				"worktree_get":      alias("worktree_get", allow, id),
-				"worktree_test":     alias("worktree_test", allow, id),
-				"worktree_lint":     alias("worktree_lint", allow, id),
-				"worktree_commit":   alias("worktree_commit", allow, map[string]any{"id": worktree, "expected-branch": branch, "stage": "all", "commit-all": true}),
-				"pr_open":           alias("worktree_push", allow, push(true)),
-				"worktree_push":     alias("worktree_push", allow, push(false)),
+				"git_worktree_get":      alias("git_worktree_get", allow, id),
+				"git_worktree_test":     alias("git_worktree_test", allow, id),
+				"git_worktree_lint":     alias("git_worktree_lint", allow, id),
+				"git_worktree_commit":   alias("git_worktree_commit", allow, map[string]any{"id": worktree, "expected-branch": branch, "stage": "all", "commit-all": true}),
+				"pr_open":           alias("git_worktree_push", allow, push(true)),
+				"git_worktree_push":     alias("git_worktree_push", allow, push(false)),
 				"pr_status":         alias("pr_status", allow, pr(map[string]any{"head-sha": "HEAD"})),
 				"pr_logs":           alias("pr_logs", allow, pr(map[string]any{"dir": ".gavel/pr-logs"})),
 				"pr_resolve-thread": alias("pr_resolve-thread", allow, pr(nil)),
@@ -135,12 +135,12 @@ var _ = Describe("ship.prompt", func() {
 				"pr_auto_merge":     alias("pr_merge", allow, pr(map[string]any{"auto": true, "method": "squash"})),
 				"pr_close":          alias("pr_close", ask, pr(nil)),
 				"pr_reopen":         alias("pr_reopen", ask, pr(nil)),
-				"worktree_rebase-start": alias("worktree_rebase-start", allow, map[string]any{
+				"git_worktree_rebase-start": alias("git_worktree_rebase-start", allow, map[string]any{
 					"id": worktree, "branch": branch, "target": "refs/remotes/origin/main", "strategy": "rebase", "rebase-merges": false, "no-ff": false,
 				}),
-				"worktree_rebase-continue": alias("worktree_rebase-continue", allow, id),
-				"worktree_rebase-check":    alias("worktree_rebase-check", allow, id),
-				"worktree_rebase-finish":   alias("worktree_rebase-finish", allow, id),
+				"git_worktree_rebase-continue": alias("git_worktree_rebase-continue", allow, id),
+				"git_worktree_rebase-check":    alias("git_worktree_rebase-check", allow, id),
+				"git_worktree_rebase-finish":   alias("git_worktree_rebase-finish", allow, id),
 			},
 		}))
 	})
@@ -164,8 +164,8 @@ var _ = Describe("ship.prompt", func() {
 	)
 
 	It("pins the rebase target to origin's base, or leaves it to the worktree's base when base is empty", func() {
-		Expect(render(map[string]any{"base": "release/1.x"}).MCP["gavel"].Tools["worktree_rebase-start"].Set).To(HaveKeyWithValue("target", "refs/remotes/origin/release/1.x"))
-		Expect(render(map[string]any{"base": ""}).MCP["gavel"].Tools["worktree_rebase-start"].Set).To(HaveKeyWithValue("target", ""))
+		Expect(render(map[string]any{"base": "release/1.x"}).MCP["gavel"].Tools["git_worktree_rebase-start"].Set).To(HaveKeyWithValue("target", "refs/remotes/origin/release/1.x"))
+		Expect(render(map[string]any{"base": ""}).MCP["gavel"].Tools["git_worktree_rebase-start"].Set).To(HaveKeyWithValue("target", ""))
 	})
 
 	It("gates on a clean, linear, pushed and green PR", func() {
@@ -220,9 +220,9 @@ var _ = Describe("ship.prompt", func() {
 		Expect(ok).To(BeTrue(), "properties: %#v", schema)
 		Expect(props).NotTo(HaveKey("gavelExecutable"), "the host sets gavelExecutable; it is no caller field")
 		Expect(props["worktree"]).To(HaveKeyWithValue("x-clicky-lookup", map[string]any{
-			"url": "/api/v1/worktree", "filter": "path", "scope": map[string]any{"param": "repo", "from": "repo"},
+			"url": "/api/v1/git/worktree", "filter": "path", "scope": map[string]any{"param": "repo", "from": "repo"},
 		}))
-		Expect(props["branch"]).To(HaveKeyWithValue("x-clicky-lookup", HaveKeyWithValue("url", "/api/v1/branch")))
+		Expect(props["branch"]).To(HaveKeyWithValue("x-clicky-lookup", HaveKeyWithValue("url", "/api/v1/git/branch")))
 		Expect(props["land"]).To(HaveKeyWithValue("enum", []any{"auto", "none", "rebase", "squash", "merge"}))
 		Expect(props["intent"]).To(HaveKeyWithValue("format", "textarea"))
 	})

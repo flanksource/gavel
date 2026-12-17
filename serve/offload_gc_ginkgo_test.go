@@ -10,6 +10,7 @@ import (
 
 	commonsgit "github.com/flanksource/commons-db/git"
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -51,9 +52,6 @@ var _ = Describe("Offload repository maintenance", func() {
 		for _, ref := range []string{sshRef, httpRef, "refs/heads/keep"} {
 			gitIn(repo, "update-ref", ref, snapshot.SHA)
 		}
-		envPath := offloadEnvPath(gitDir, sshRef)
-		Expect(os.MkdirAll(filepath.Dir(envPath), 0o700)).To(Succeed())
-		Expect(os.WriteFile(envPath, []byte("{}"), 0o600)).To(Succeed())
 		Expect(collectOffloadRefs(ctx, gitDir, old, 0)).To(Succeed())
 		gitIn(repo, "update-ref", freshRef, snapshot.SHA)
 
@@ -71,7 +69,6 @@ var _ = Describe("Offload repository maintenance", func() {
 		Expect(refs).To(ConsistOf("refs/heads/keep", freshRef,
 			remote.BaseRefPrefix+"checkout/"+now.Format(time.DateOnly)+"/"+main,
 			remote.BaseRefPrefix+"main/"+now.Format(time.DateOnly)+"/"+main))
-		Expect(envPath).NotTo(BeAnExistingFile())
 		var state offloadGCState
 		data, err := os.ReadFile(filepath.Join(gitDir, offloadGCStateFile))
 		Expect(err).NotTo(HaveOccurred())
@@ -97,7 +94,7 @@ var _ = Describe("Offload repository maintenance", func() {
 			gitIn(repo, "add", "large.bin")
 			gitIn(repo, "commit", "--quiet", "-m", name)
 			sha := strings.TrimSpace(gitIn(repo, "rev-parse", "HEAD"))
-			Expect(retainOffloadBase(ctx, gitDir, sha, &remote.SourceBase{SHA: sha}, day)).To(Succeed())
+			Expect(retainOffloadBase(ctx, gitDir, sha, &job.SourceBase{SHA: sha}, day)).To(Succeed())
 			return remote.BaseRefPrefix + "checkout/" + day.Format(time.DateOnly) + "/" + sha
 		}
 		oldest := base("oldest cache", now.Add(-72*time.Hour), 1)
@@ -106,7 +103,7 @@ var _ = Describe("Offload repository maintenance", func() {
 		gitIn(repo, "update-ref", duplicate, oldestSHA)
 		newer := base("newer cache", now.Add(-24*time.Hour), 2)
 		gitIn(repo, "checkout", "--quiet", "main")
-		Expect(retainOffloadBase(ctx, gitDir, main, &remote.SourceBase{SHA: main, Main: main}, now)).To(Succeed())
+		Expect(retainOffloadBase(ctx, gitDir, main, &job.SourceBase{SHA: main, Main: main}, now)).To(Succeed())
 		fresh := remote.OffloadRefPrefix + "just-received"
 		gitIn(repo, "update-ref", fresh, main)
 		bare := &commonsgit.Bare{Dir: filepath.Join(GinkgoT().TempDir(), "runner.git")}

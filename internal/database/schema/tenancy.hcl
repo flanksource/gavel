@@ -85,6 +85,51 @@ table "user_ssh_keys" {
   index "user_ssh_keys_user_id_idx" { columns = [column.user_id] }
 }
 
+# Each user's own model keys, such as a Claude subscription's token: at most one per provider,
+# used only by the agent runs that user starts, never by an organization's other members or its
+# system jobs (package modelkeys).
+table "user_model_keys" {
+  schema = schema.public
+  column "id" {
+    null = false
+    type = uuid
+    default = sql("gen_random_uuid()")
+  }
+  column "user_id" {
+    null = false
+    type = uuid
+  }
+  column "provider" {
+    null = false
+    type = text
+  }
+  # A modelkeys.PersonalKinds name, e.g. claude-code-oauth-token.
+  column "kind" {
+    null = false
+    type = text
+  }
+  column "ciphertext" {
+    null = false
+    type = bytea
+  }
+  column "updated_at" {
+    null = false
+    type = timestamptz
+    default = sql("now()")
+  }
+  primary_key { columns = [column.id] }
+  index "user_model_keys_user_provider_idx" {
+    unique = true
+    columns = [column.user_id, column.provider]
+  }
+  foreign_key "user_model_keys_user_id_fkey" {
+    columns = [column.user_id]
+    ref_columns = [table.users.column.id]
+    on_delete = CASCADE
+    on_update = NO_ACTION
+  }
+}
+
 # A GitHub App installation is linked to exactly one gavel org.
 table "github_installations" {
   schema = schema.public
@@ -271,6 +316,11 @@ table "org_settings" {
 # modelkeys).
 table "org_model_keys" {
   schema = schema.public
+  column "id" {
+    null = false
+    type = uuid
+    default = sql("gen_random_uuid()")
+  }
   column "org_id" {
     null = false
     type = uuid
@@ -304,7 +354,27 @@ table "org_model_keys" {
     type = timestamptz
     default = sql("now()")
   }
-  primary_key { columns = [column.org_id, column.provider] }
+  # What admins call the key, to tell it from the organization's others.
+  column "name" {
+    null = false
+    type = text
+  }
+  # Whether the organization's runs use the key: one of each provider's keys, the others spares.
+  column "in_use" {
+    null = false
+    type = boolean
+    default = false
+  }
+  primary_key { columns = [column.id] }
+  index "org_model_keys_org_name_idx" {
+    unique = true
+    columns = [column.org_id, column.name]
+  }
+  index "org_model_keys_in_use_idx" {
+    unique = true
+    columns = [column.org_id, column.provider]
+    where = "in_use"
+  }
   foreign_key "org_model_keys_org_id_fkey" {
     columns = [column.org_id]
     ref_columns = [table.orgs.column.id]
@@ -316,6 +386,65 @@ table "org_model_keys" {
     ref_columns = [table.users.column.id]
     on_delete = SET_NULL
     on_update = NO_ACTION
+  }
+}
+
+# The model key each run started with, of each provider: its credential fetch returns that key, or,
+# once an organization key is deleted (key_id NULL), the key its organization's runs use then. A run
+# that started with its user's personal key (personal, user_key_id) gets no key once it's deleted.
+table "sandbox_run_model_keys" {
+  schema = schema.public
+  column "run_id" {
+    null = false
+    type = uuid
+  }
+  column "provider" {
+    null = false
+    type = text
+  }
+  column "key_id" {
+    null = true
+    type = uuid
+  }
+  column "user_key_id" {
+    null = true
+    type = uuid
+  }
+  column "personal" {
+    null = false
+    type = boolean
+    default = false
+  }
+  # When the run was recorded, which a key's runs this month and last use count from.
+  column "created_at" {
+    null = false
+    type = timestamptz
+    default = sql("now()")
+  }
+  primary_key { columns = [column.run_id, column.provider] }
+  index "sandbox_run_model_keys_key_created_idx" {
+    columns = [column.key_id, column.created_at]
+  }
+  foreign_key "sandbox_run_model_keys_run_id_fkey" {
+    columns = [column.run_id]
+    ref_columns = [table.sandbox_runs.column.id]
+    on_delete = CASCADE
+    on_update = NO_ACTION
+  }
+  foreign_key "sandbox_run_model_keys_key_id_fkey" {
+    columns = [column.key_id]
+    ref_columns = [table.org_model_keys.column.id]
+    on_delete = SET_NULL
+    on_update = NO_ACTION
+  }
+  foreign_key "sandbox_run_model_keys_user_key_id_fkey" {
+    columns = [column.user_key_id]
+    ref_columns = [table.user_model_keys.column.id]
+    on_delete = SET_NULL
+    on_update = NO_ACTION
+  }
+  index "sandbox_run_model_keys_user_key_created_idx" {
+    columns = [column.user_key_id, column.created_at]
   }
 }
 
@@ -628,8 +757,8 @@ table "sticky_sandboxes" {
     null = true
     type = bigint
   }
-  # creating, ready, failed (its environment can't be created; the next run tries again),
-  # deleting or deleted.
+  # creating, ready, suspended (no run used it for a while; the next run resumes it), failed (its
+  # environment can't be created; the next run tries again), deleting or deleted.
   column "status" {
     null = false
     type = text
@@ -690,7 +819,7 @@ table "sticky_sandboxes" {
     unique = true
     columns = [column.environment]
   }
-  check "sticky_sandboxes_status_valid" { expr = "status IN ('creating', 'ready', 'failed', 'deleting', 'deleted')" }
+  check "sticky_sandboxes_status_valid" { expr = "status IN ('creating', 'ready', 'suspended', 'failed', 'deleting', 'deleted')" }
 }
 
 # The spans a sticky sandbox's environment ran, each at its template's size: what usage and budgets
@@ -1026,7 +1155,7 @@ table "org_model_usage_days" {
 }
 
 # The CPU and memory an organization's runs and sticky sandboxes held in each closed UTC hour (start),
-# and the runs that started in it; kept as long as a budget reaches back.
+# how long its runs ran in it, and the runs that started in it; kept as long as a budget reaches back.
 table "org_usage_hours" {
   schema = schema.public
   column "org_id" {
@@ -1053,6 +1182,12 @@ table "org_usage_hours" {
     default = 0
   }
   column "sandbox_gib_seconds" {
+    null = false
+    type = double_precision
+    default = 0
+  }
+  # How long its runs ran, whatever their size and wherever they ran: what plans count in minutes.
+  column "run_seconds" {
     null = false
     type = double_precision
     default = 0
@@ -1105,6 +1240,12 @@ table "org_usage_days" {
     type = double_precision
     default = 0
   }
+  # How long its runs ran, whatever their size and wherever they ran: what plans count in minutes.
+  column "run_seconds" {
+    null = false
+    type = double_precision
+    default = 0
+  }
   column "runs_started" {
     null = false
     type = integer
@@ -1135,4 +1276,21 @@ table "usage_rollup_progress" {
     type = timestamptz
   }
   primary_key { columns = [column.name] }
+}
+
+# How long an organization's sandbox runs ran that retention has deleted, so what it ran ever
+# outlives its runs: plans whose minutes never reset count them.
+table "org_deleted_runs" {
+  schema = schema.public
+  column "org_id" { type = uuid }
+  column "run_seconds" {
+    type = double_precision
+    default = 0
+  }
+  primary_key { columns = [column.org_id] }
+  foreign_key "org_deleted_runs_org_id_fkey" {
+    columns = [column.org_id]
+    ref_columns = [table.orgs.column.id]
+    on_delete = CASCADE
+  }
 }

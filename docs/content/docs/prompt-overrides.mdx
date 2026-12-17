@@ -82,16 +82,16 @@ The dashboard passes repository, branch, operation, and conflicting-path data to
 
 ### Shipping a branch
 
-`ship` (`prompts/library/ship.prompt`) takes a branch in its worktree to a green, landed PR. Its tools are the `worktree` and `pr` entity operations of the dashboard's own `gavel` tool catalog: the same operations `gavel mcp` and `/api/v1` expose, run inside `gavel serve` rather than in a child process (`worktree_test` and `worktree_lint` start their own `gavel test`/`gavel lint` subprocess in the worktree). The prompt selects them with `mcp.gavel`:
+`ship` (`prompts/library/ship.prompt`) takes a branch in its worktree to a green, landed PR. Its tools are the `worktree` and `pr` entity operations of the dashboard's own `gavel` tool catalog: the same operations `gavel mcp` and `/api/v1` expose, run inside `gavel serve` rather than in a child process (`git_worktree_test` and `git_worktree_lint` start their own `gavel test`/`gavel lint` subprocess in the worktree). The prompt selects them with `mcp.gavel`:
 
 ```yaml
 mcp:
   gavel:
     set: {cwd: "{{worktree}}"}     # the input every catalog tool takes
     tools:
-      worktree_commit: {tool: worktree_commit, set: {id: "{{worktree}}", stage: all, commit-all: true}, permission: allow}
+      git_worktree_commit: {tool: git_worktree_commit, set: {id: "{{worktree}}", stage: all, commit-all: true}, permission: allow}
       pr_open:
-        tool: worktree_push
+        tool: git_worktree_push
         set: {id: "{{worktree}}", branch: true, target: "{{base}}", force-with-lease: true, auto-merge: false, merge-type: "{{mergeMethod}}"}
         permission: allow
       pr_status: {tool: pr_status, set: {worktree: "{{worktree}}", repo: "", head-sha: HEAD}, permission: allow}
@@ -140,7 +140,7 @@ todos:
           - { status: pending, when: "true" }
 ```
 
-Run it with `gavel todo run --follow <ref> --step security-review`, and list every step the lifecycle declares with `gavel todo steps`.
+Run it with `gavel todo run <ref> --step security-review`, and list every step the lifecycle declares with `gavel todo steps`.
 
 The three built-in steps' names (`run`, `plan`, `triage`) may be redeclared under `todos.run` / `todos.plan` / `todos.triage` to replace their template wholesale, but each carries a fixed envelope — the run loop parses against it.
 

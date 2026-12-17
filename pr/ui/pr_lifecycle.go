@@ -17,15 +17,18 @@ import (
 	"github.com/flanksource/gavel/github"
 	prlifecycle "github.com/flanksource/gavel/pr/lifecycle"
 	"github.com/flanksource/gavel/pr/provider"
+	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/workflows"
 	"github.com/google/uuid"
 )
 
 type prLifecycleRequest struct {
 	prlifecycle.Selection
-	Operation string    `json:"operation"`
-	SpecHash  string    `json:"specHash"`
-	RunID     uuid.UUID `json:"runId"`
+	sessionApprovalPayload
+	ApprovalID uuid.UUID `json:"approvalId"`
+	Operation  string    `json:"operation"`
+	SpecHash   string    `json:"specHash"`
+	RunID      uuid.UUID `json:"runId"`
 }
 
 type prLifecyclePrepared struct {
@@ -85,6 +88,10 @@ func (s *Server) prLifecycleHost(r *http.Request) (prlifecycle.Host, error) {
 func (s *Server) handlePRLifecycle(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		respondError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if s.hosted {
+		s.handleHostedPRLifecycle(w, r)
 		return
 	}
 	host, err := s.prLifecycleHost(r)
@@ -158,29 +165,37 @@ func (s *Server) handlePRLifecycle(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusConflict, err.Error())
 		return
 	}
+	s.startPRLifecycle(w, r, input, promptrun.Run)
+}
+
+func (s *Server) startPRLifecycle(w http.ResponseWriter, r *http.Request, input promptrun.Input, execute func(context.Context, promptrun.Input) (promptrun.Result, error)) {
 	run, err := promptrun.Admit(r.Context(), input)
 	if err != nil {
 		respondError(w, http.StatusConflict, err.Error())
 		return
 	}
-	runCtx, cancel := context.WithCancel(s.context())
+	runCtx, cancel := context.WithCancel(tenant.WithScope(s.context(), tenant.FromContext(r.Context())))
 	control := &prLifecycleControl{cancel: cancel, done: make(chan struct{})}
 	prLifecycleControls.Store(run.ID, control)
 	go func() {
 		defer cancel()
 		defer close(control.done)
 		defer prLifecycleControls.Delete(run.ID)
-		if _, err := promptrun.Run(runCtx, input); err != nil {
+		if _, err := execute(runCtx, input); err != nil {
 			logger.Errorf("PR lifecycle run %s: %v", run.ID, err)
 			outcome := promptrun.Outcome{State: captaindb.PromptRunStateFailed, Error: err.Error()}
 			if runCtx.Err() != nil {
 				outcome.State = captaindb.PromptRunStateCancelled
 			}
-			if _, settleErr := promptrun.Settle(context.WithoutCancel(runCtx), host.DB, run.ID, outcome); settleErr != nil && !errors.Is(settleErr, promptrun.ErrRunFinished) {
+			if _, settleErr := promptrun.Settle(context.WithoutCancel(runCtx), input.Record.DB, run.ID, outcome); settleErr != nil && !errors.Is(settleErr, promptrun.ErrRunFinished) {
 				logger.Errorf("settle PR lifecycle run %s: %v", run.ID, settleErr)
 			}
 		}
 	}()
+	if s.hosted {
+		respondJSON(w, http.StatusAccepted, map[string]any{"id": run.ID})
+		return
+	}
 	respondJSON(w, http.StatusAccepted, run)
 }
 
@@ -194,6 +209,12 @@ func cancelPRLifecycle(w http.ResponseWriter, r *http.Request, host prlifecycle.
 		respondError(w, http.StatusBadRequest, "run does not belong to this PR")
 		return
 	}
+	stopPRLifecycle(w, r, host.DB, run, false)
+}
+
+func stopPRLifecycle(w http.ResponseWriter, r *http.Request, db *captaindb.DB, run *captaindb.PromptRun, hosted bool) {
+	id := run.ID
+	var err error
 	if value, ok := prLifecycleControls.Load(id); ok {
 		control := value.(*prLifecycleControl)
 		control.cancel()
@@ -202,16 +223,20 @@ func cancelPRLifecycle(w http.ResponseWriter, r *http.Request, host prlifecycle.
 		case <-r.Context().Done():
 			return
 		}
-		run, err = host.DB.GetPromptRun(r.Context(), id)
+		run, err = db.GetPromptRun(r.Context(), id)
 	} else {
 		if run.State == captaindb.PromptRunStateRunning {
 			respondError(w, http.StatusConflict, "run is executing outside this dashboard; stop it through its Captain session")
 			return
 		}
-		run, err = promptrun.Cancel(r.Context(), host.DB, id, "Cancelled from PR details")
+		run, err = promptrun.Cancel(r.Context(), db, id, "Cancelled from PR details")
 	}
 	if err != nil {
 		respondError(w, http.StatusConflict, err.Error())
+		return
+	}
+	if hosted {
+		respondJSON(w, http.StatusOK, map[string]any{"id": id})
 		return
 	}
 	respondJSON(w, http.StatusOK, run)

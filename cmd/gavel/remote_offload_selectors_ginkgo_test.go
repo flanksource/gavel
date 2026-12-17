@@ -6,12 +6,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	clickytask "github.com/flanksource/clicky/task"
 	"github.com/flanksource/gavel/linters"
 	"github.com/flanksource/gavel/models"
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/testrunner"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
@@ -62,7 +64,7 @@ var _ = Describe("--result-fd", func() {
 		Expect(write(writer)).To(Succeed())
 		data, err := io.ReadAll(reader)
 		Expect(err).NotTo(HaveOccurred(), "the pipe is closed once the result is written")
-		snapshot, err := remote.DecodeResult(remote.Event{Event: remote.EventResult, Encoding: remote.EncodingZstd, Data: data})
+		snapshot, err := job.DecodeResult(job.Event{Event: job.EventResult, Encoding: job.EncodingZstd, Data: data})
 		Expect(err).NotTo(HaveOccurred())
 		return snapshot
 	}
@@ -70,6 +72,20 @@ var _ = Describe("--result-fd", func() {
 	It("writes a finished test run as a decodable zstd snapshot", func() {
 		run := &testui.Snapshot{Tests: []parsers.Test{{Name: "TestAdd", Passed: true}}}
 		Expect(readResult(func(pipe *os.File) error { return emitResult(pipe, run, nil) })).To(Equal(run))
+	})
+
+	It("delivers the failure to the parent without echoing it on child stderr", func() {
+		failure := errors.New("prepare toolchains .: exit status 1")
+		run := &testui.Snapshot{Error: failure.Error()}
+		var output strings.Builder
+		got := readResult(func(pipe *os.File) error {
+			err := emitFailure(pipe, run, nil, failure)
+			Expect(errors.Is(err, failure)).To(BeTrue())
+			printCommandError(&output, errors.Join(err, nil))
+			return nil
+		})
+		Expect(got).To(Equal(run))
+		Expect(output.String()).To(BeEmpty())
 	})
 
 	It("writes completed task states into the HTTPS result as well as test results", func() {
@@ -101,7 +117,13 @@ var _ = Describe("--result-fd", func() {
 		const runErr = "remote:builder (ruff): host key mismatch"
 		got := readResult(func(pipe *os.File) error {
 			run.ResultPipe = pipe
-			return recordLintError(run, errors.New(runErr))
+			failure := errors.New(runErr)
+			err := recordLintError(run, failure)
+			Expect(errors.Is(err, failure)).To(BeTrue())
+			var output strings.Builder
+			printCommandError(&output, err)
+			Expect(output.String()).To(BeEmpty())
+			return nil
 		})
 		Expect([]any{got.Error, got.Lint[0].Linter, got.Metadata.Kind}).To(Equal([]any{runErr, "golangci-lint", "lint"}))
 

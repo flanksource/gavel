@@ -494,7 +494,7 @@ describe('mobile shell', () => {
     fireEvent.click(screen.getByText('Refactor parser'));
     expect(url()).toBe('/menubar');
     expect(inspectorProps.current).toMatchObject({
-      session: { currentSessionId: 'sess-1', sessions: [{ id: 'sess-1', src: '/api/captain/sessions/sess-1' }] },
+      session: { currentSessionId: 'sess-1', sessions: [{ id: 'sess-1', src: '/api/v1/sessions/sess-1' }] },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Back to sessions' }));
     expect(screen.getByText('Refactor parser')).toBeTruthy();

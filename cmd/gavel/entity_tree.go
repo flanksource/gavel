@@ -31,6 +31,9 @@ var mountEntityTree = sync.OnceValue(func() error {
 	if err := describePRCommands(rootCmd); err != nil {
 		return err
 	}
+	if err := keepCommandLines(rootCmd); err != nil {
+		return err
+	}
 	ui.SetEntityRoot(rootCmd)
 	return nil
 })

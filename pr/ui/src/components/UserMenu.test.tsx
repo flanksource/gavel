@@ -95,7 +95,7 @@ describe('UserMenu', () => {
     expect(screen.getByTestId('user-button')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Connect GitHub' })).toBeTruthy();
     const pages = screen.getAllByTestId('profile-page');
-    expect(pages.map(page => [page.dataset.label, page.dataset.url])).toEqual([['SSH keys', 'ssh-keys'], ['Commit identity', 'commit-identity']]);
+    expect(pages.map(page => [page.dataset.label, page.dataset.url])).toEqual([['SSH keys', 'ssh-keys'], ['Commit identity', 'commit-identity'], ['Model keys', 'model-keys']]);
     // Managing the organization opens the settings page rather than a dialog.
     expect(switcher.dataset.profileMode).toBe('navigation');
     expect(switcher.dataset.profileUrl).toBe('/settings');

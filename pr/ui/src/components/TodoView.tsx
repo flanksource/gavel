@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState, type ComponentProps, type ReactNode } f
 import { Button, ListMenu } from '@flanksource/clicky-ui/components';
 import { UiAdd, UiCheck } from '@flanksource/clicky-ui/icons';
 import { Spinner } from '../icons/Spinner';
-import { TodoDensityPicker, TodoLayoutPicker } from './todos/format';
+import { useContainerWidth } from '../useContainerWidth';
 import type { WorkspaceTodos } from './todos/useWorkspaceTodos';
 import { WorkspaceTodoGroup } from './todos/WorkspaceTodoGroup';
 import { TodoBucketGroup } from './todos/TodoBucketGroup';
@@ -51,25 +51,6 @@ export function TodoNewButton({ disabled, onNew }: { disabled: boolean; onNew: (
   );
 }
 
-// TodoNavbarDensityPicker is a top-bar list display control for the Todos tab.
-// Filter controls live with the sidebar tree they affect; density stays in the
-// navbar because it is a display preference rather than a list filter.
-export function TodoNavbarDensityPicker({ todos }: { todos: WorkspaceTodos }) {
-  const { aggregate, density, setDensity } = todos;
-  if (aggregate.total === 0) return null;
-  return <TodoDensityPicker density={density} onChange={setDensity} />;
-}
-
-// TodoNavbarLayoutPicker switches the tab between the master-detail split and
-// the full-width table. It sits beside the density picker for the same reason:
-// both are display preferences, not list filters. Unlike density it renders
-// even with no todos loaded — the layout is how you look at the tab, so it must
-// not disappear exactly when an empty full-width table would need explaining.
-export function TodoNavbarLayoutPicker({ todos }: { todos: WorkspaceTodos }) {
-  const { layout, setLayout } = todos;
-  return <TodoLayoutPicker layout={layout} onChange={setLayout} />;
-}
-
 // TodoSidebarActions sits above the todo tree in the AppShell bodySidebar. It is
 // the shared TodoToolbar — the same row the menubar and mobile layouts render —
 // so there is one filter surface rather than a weaker duplicate per layout.
@@ -82,7 +63,7 @@ export function TodoSidebarActions(props: ComponentProps<typeof TodoToolbar>) {
 // group-by preference picks the grouping: workspace (the default) or
 // severity/age buckets that span workspaces.
 //
-// The workspaces are derived from /api/projects, so an empty sidebar means one of
+// The workspaces are derived from the projects listing, so an empty sidebar means one of
 // three things and must not conflate them: projectsLoaded is false while the
 // first fetch is in flight, projectError holds the reason it failed, and only
 // with neither set is "no workspaces configured" the truth.
@@ -92,6 +73,7 @@ export function TodoWorkspaceList({ todos, projectsLoaded, projectError }: {
   projectError?: string;
 }) {
   const { workspaces, byDir, filters, setFilters, toggleStatus, density, groupBy, sortBy, timeRange, selected, select, loadingList, error, selection, tagsByDir } = todos;
+  const [sidebarRef, sidebarWidth] = useContainerWidth<HTMLDivElement>();
   const { selecting, setSelecting, rowSelection, onFocusStatus } = useTodoListMode({ filters, setFilters, selection });
   // Resolve the activity range to absolute bounds so every group filters against
   // the same instant. Keyed on a minute-granularity clock rather than a raw
@@ -112,8 +94,8 @@ export function TodoWorkspaceList({ todos, projectsLoaded, projectError }: {
       : bucketTodos(flattenTodos(workspaces, byDir).filter(entry => !isChildTodo(entry.todo)), groupBy, minute * 60_000, sortBy)),
     [groupBy, workspaces, byDir, minute, sortBy],
   );
-  // Waiting on either fetch is "loading": the workspaces come from
-  // /api/projects and the todos from the per-workspace lists.
+  // Waiting on either fetch is "loading": the workspaces come from the
+  // projects listing and the todos from the todos listing.
   const pending = loadingList || !projectsLoaded;
   const EmptyIcon = pending ? Spinner : UiCheck;
   let content: ReactNode;
@@ -184,14 +166,14 @@ export function TodoWorkspaceList({ todos, projectsLoaded, projectError }: {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <TodoSidebarActions todos={todos} selecting={selecting} onSelectingChange={setSelecting} />
+    <div ref={sidebarRef} className="flex h-full min-h-0 w-full min-w-0 flex-col">
+      <TodoSidebarActions todos={todos} sidebarWidth={sidebarWidth} selecting={selecting} onSelectingChange={setSelecting} />
       {error && (
         <div role="alert" className="shrink-0 border-b border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
           {error}
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
         {content}
       </div>
     </div>

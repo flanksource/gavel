@@ -16,6 +16,31 @@ import (
 	testui "github.com/flanksource/gavel/testrunner/ui"
 )
 
+func TestRerunMergeOptionsRequiresACompletedUnfocusedRun(t *testing.T) {
+	const workDir = "/workspace"
+	for _, tc := range []struct {
+		name  string
+		req   testui.RerunRequest
+		base  testrunner.RunOptions
+		err   error
+		whole bool
+	}{
+		{name: "package request", req: testui.RerunRequest{PackagePaths: []string{"./pkg"}}, whole: true},
+		{name: "focused test request", req: testui.RerunRequest{TestName: "TestOne", Framework: "go test"}},
+		{name: "inherited focus", base: testrunner.RunOptions{Focus: "TestOne"}},
+		{name: "previous failures", base: testrunner.RunOptions{Failed: "results.json"}},
+		{name: "failed execution", err: errors.New("test process stopped")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := prepareRerunOptions(tc.base, tc.req, fixtureRerun{}, nil)
+			got := rerunMergeOptions(tc.req, opts, workDir, tc.err)
+			if want := (testui.RerunMergeOptions{WholePackages: tc.whole, WorkDir: workDir}); got != want {
+				t.Fatalf("merge options = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
 func TestPrepareRerunOptionsDisablesRecursiveDiscovery(t *testing.T) {
 	base := testrunner.RunOptions{
 		Lint:            true,
@@ -185,6 +210,52 @@ func TestResumeFixtureRerunRefusesOnlyAStepTheFileDoesNotHave(t *testing.T) {
 	}
 	if want := `no step "deploy" to resume from; steps: lookup, stage`; !strings.Contains(refusal.Reason, want) {
 		t.Fatalf("reason = %q, want it to contain %q", refusal.Reason, want)
+	}
+}
+
+func TestResumeFixtureRerunPrefillsTheFormsTheLastRunAnswered(t *testing.T) {
+	const workDir = "/work"
+	approval := func(id, state string, values map[string]any) parsers.Test {
+		return fixtureStepTest(t, "gates.fixture.yaml", stepDetail(id, fixtures.FormKind, map[string]any{
+			"form": map[string]any{"state": state, "values": values},
+		}), markStepPassed)
+	}
+	for _, tc := range []struct {
+		name  string
+		state string
+		want  map[string]fixtures.FormPrefill
+	}{
+		{"answered params", form.FormAnswered, map[string]fixtures.FormPrefill{
+			"/work/checks/purge.fixture.yaml": {fixtures.ParamsStepID: {"db": "lab"}},
+			"/work/gates.fixture.yaml":        {"approve": {"expected": float64(5)}},
+		}},
+		{"supplied params", form.FormSupplied, map[string]fixtures.FormPrefill{
+			"/work/checks/purge.fixture.yaml": {fixtures.ParamsStepID: {"db": "lab"}},
+			"/work/gates.fixture.yaml":        {"approve": {"expected": float64(5)}},
+		}},
+		{"unanswered params", form.FormUnanswered, map[string]fixtures.FormPrefill{
+			"/work/gates.fixture.yaml": {"approve": {"expected": float64(5)}},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tests := append(resumeRun(t, markStepPassed, tc.state),
+				approval("approve", form.FormAnswered, map[string]any{"expected": 5}),
+				approval("reject", form.FormRejected, map[string]any{}))
+
+			got, err := resumeFixtureRerun(tests, testui.RerunRequest{}, workDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got.Prefill, tc.want) {
+				t.Fatalf("prefill = %#v\nwant %#v", got.Prefill, tc.want)
+			}
+			if got.Resume != nil {
+				t.Fatalf("a whole rerun resumes at %q", got.Resume.FromStep)
+			}
+			if opts := prepareRerunOptions(testrunner.RunOptions{}, testui.RerunRequest{}, got, nil); !reflect.DeepEqual(opts.FixturePrefill, tc.want) {
+				t.Fatalf("rerun prefill = %#v\nwant %#v", opts.FixturePrefill, tc.want)
+			}
+		})
 	}
 }
 

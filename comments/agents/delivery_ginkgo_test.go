@@ -166,9 +166,13 @@ var _ = Describe("Delivering comment threads to agents", Ordered, func() {
 			Expect(found).To(HaveLen(1), "session %s is listed once", session)
 			return found[0]
 		}
-		Expect([]any{managedOf().Managed, managedOf().Resumable}).To(Equal([]any{true, false}))
+		live := managedOf()
+		Expect([]any{live.Managed, live.Resumable, live.StartedAt.IsZero(), live.LastUsedAt.IsZero()}).To(Equal([]any{true, false, false, false}))
 		Expect(bridge.End(session)).To(Succeed())
-		Expect(managedOf()).To(Equal(comments.AgentSession{ID: session, Title: "Write the changelog", CWD: dir, Status: "ended", Managed: true, Resumable: true}))
+		Expect(managedOf()).To(Equal(comments.AgentSession{
+			ID: session, Title: "Write the changelog", CWD: dir, Status: "ended", Managed: true, Resumable: true,
+			StartedAt: live.StartedAt, LastUsedAt: live.LastUsedAt,
+		}))
 
 		second := create(ctx, "changelog", "Mention the fix")
 		_, err = svc.Deliver(ctx, comments.DeliverRequest{CommentID: second.ID, ExpectedVersion: second.Version, RequestID: "resume-changelog", Target: comments.DeliverTarget{Kind: "session", SessionID: session}})

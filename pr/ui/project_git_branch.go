@@ -221,11 +221,7 @@ func respondBranchError(w http.ResponseWriter, err error) {
 	case errors.As(err, &aborted):
 		respondJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "aborted": true})
 	case errors.As(err, &prConflict):
-		paths, pathsErr := unmergedPaths(prConflict.Worktree)
-		if pathsErr != nil {
-			err = errors.Join(err, pathsErr)
-		}
-		respondJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "conflicts": paths})
+		respondJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "conflicts": prConflict.Files})
 	case errors.Is(err, branchmerge.ErrInvalidOptions):
 		respondError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, branchmerge.ErrCheckoutNotReady), errors.Is(err, branchmerge.ErrNothingToMerge),
@@ -234,12 +230,4 @@ func respondBranchError(w http.ResponseWriter, err error) {
 	default:
 		respondError(w, http.StatusInternalServerError, err.Error())
 	}
-}
-
-func unmergedPaths(dir string) ([]string, error) {
-	out, err := exec.Command("git", "-C", dir, "diff", "--name-only", "--diff-filter=U").Output()
-	if err != nil {
-		return []string{}, fmt.Errorf("list the conflicting paths in %s: %w", dir, err)
-	}
-	return append([]string{}, strings.Fields(string(out))...), nil
 }

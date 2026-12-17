@@ -131,6 +131,24 @@ func TestHostedProjectActionsRefuseWhatTheyCantRun(t *testing.T) {
 	assert.Zero(t, runs, "nothing was dispatched")
 }
 
+func TestHostedProjectActionsSayWhenThePlansPaymentIsPastDue(t *testing.T) {
+	h := serveHostedRuns(t, map[string]any{"envAPI": "env.example:443", "control": "control.example:443"}, func(d *sandbox.Dispatcher) {
+		server := substratetest.Start(t)
+		server.AddTemplate("ate-env", "gavel-runner", substrate.Size{CPUMillicores: 2000, MemoryBytes: 4 << 30})
+		client, err := substrate.Dial(server.Options())
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = client.Close() })
+		d.Templates = &sandbox.OrgTemplates{DB: d.DB, Client: client, Atespace: "ate-env", Base: "gavel-runner"}
+		d.Admission = &sandbox.Admission{Budgets: budget.Store{DB: d.DB}, RunLifetime: d.RunLifetime(), Wait: time.Minute, Recheck: time.Minute}
+		billed(d)
+	})
+	pastDue(t, h.db, h.org)
+
+	status, body := hostedCall(t, h.base, http.MethodPost, "/api/projects/app/actions", h.ada, "org:member", map[string]any{"action": "test", "branch": "main"})
+	assert.Equal(t, http.StatusPaymentRequired, status, body)
+	assert.Contains(t, body["error"], "the payment for this organization's Hobby plan is past due, so it can't start anything until an organization admin pays it in Settings → Billing")
+}
+
 func TestHostedProjectActionsSayWhenTheOrganizationsBudgetsHaveNoRoom(t *testing.T) {
 	h := serveHostedRuns(t, map[string]any{"envAPI": "env.example:443", "control": "control.example:443"}, func(d *sandbox.Dispatcher) {
 		server := substratetest.Start(t)

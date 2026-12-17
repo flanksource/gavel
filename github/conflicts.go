@@ -79,7 +79,7 @@ func DetectMergeConflicts(opts Options, pr *model.PRInfo) *MergeConflictReport {
 	}
 
 	report.MergeBase = gitOutput(opts.WorkDir, "merge-base", report.BaseOID, report.HeadOID)
-	files, err := mergeTreeConflicts(opts.WorkDir, report.BaseOID, report.HeadOID)
+	files, err := MergeTreeConflicts(opts.WorkDir, report.BaseOID, report.HeadOID)
 	if err != nil {
 		report.Unavailable = err.Error()
 		return report
@@ -162,11 +162,11 @@ func missingCommits(workDir string, oids ...string) []string {
 // "CONFLICT (content): Merge conflict in go.mod" informational lines.
 var conflictKindPattern = regexp.MustCompile(`^CONFLICT \(([^)]+)\)`)
 
-// mergeTreeConflicts runs the merge without touching the working tree or index.
+// MergeTreeConflicts runs the merge without touching the working tree or index.
 // `--write-tree` prints the merged tree OID, then the conflicted paths, then a
 // blank line, then git's own conflict messages; it exits 1 when there are
 // conflicts, 0 when the merge is clean, and >1 when it could not run at all.
-func mergeTreeConflicts(workDir, baseOID, headOID string) ([]MergeConflict, error) {
+func MergeTreeConflicts(workDir, baseOID, headOID string) ([]MergeConflict, error) {
 	// core.quotePath=false keeps a non-ASCII path readable instead of rendering
 	// it as the octal escapes git quotes by default.
 	out, err := gitRun(workDir, "-c", "core.quotePath=false",

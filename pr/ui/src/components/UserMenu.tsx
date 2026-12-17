@@ -1,5 +1,5 @@
 // Shows who is signed in: Clerk's org switcher (whose "Manage organization" opens the organization
-// settings page) and user button (with SSH keys and commit identity pages) in clerk mode, or a menu on
+// settings page) and user button (with SSH keys, commit identity and model keys pages) in clerk mode, or a menu on
 // the local `gavel login` identity in none mode. Both user menus carry the Grabber help.
 import { useState } from 'react';
 import { OrganizationSwitcher, UserButton } from '@clerk/react';
@@ -11,6 +11,7 @@ import { CommitIdentityPanel } from './CommitIdentityPanel';
 import { ConnectGitHubButton } from './GitHubConnect';
 import { GrabberExtensionHelpModal, GRABBER_HELP_TITLE } from './GrabberExtensionHelp';
 import { meQuery } from './oneShotQueries';
+import { PersonalModelKeysPanel } from './PersonalModelKeysPanel';
 import { settingsPath } from './OrganizationSettings';
 import { SSHKeysPanel } from './SSHKeysPanel';
 
@@ -33,6 +34,7 @@ function ClerkUserMenu({ onGrabber }: { onGrabber: () => void }) {
     <div className="flex items-center gap-2">
       <ConnectGitHubButton />
       <OrganizationSwitcher
+        appearance={{ elements: { organizationSwitcherTrigger: { color: 'var(--foreground)' } } }}
         hidePersonal
         afterSelectOrganizationUrl="/"
         organizationProfileMode="navigation"
@@ -47,6 +49,9 @@ function ClerkUserMenu({ onGrabber }: { onGrabber: () => void }) {
         </UserButton.UserProfilePage>
         <UserButton.UserProfilePage label="Commit identity" url="commit-identity" labelIcon={<UiUser />}>
           <CommitIdentityPanel />
+        </UserButton.UserProfilePage>
+        <UserButton.UserProfilePage label="Model keys" url="model-keys" labelIcon={<UiKey />}>
+          <PersonalModelKeysPanel />
         </UserButton.UserProfilePage>
       </UserButton>
     </div>

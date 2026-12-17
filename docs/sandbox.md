@@ -148,16 +148,25 @@ created from the runner image. The environment is deleted once the job exits or 
     stopped after `sandbox.sticky.eviction` (a property, 15 minutes) so there is time to suspend.
     An idle sandbox is also suspended and resumed every `sandbox.sticky.snapshot` (6 hours),
     bounding what a crash loses.
+  - A sandbox no run used for `sandbox.sticky.idleSuspend` (a property, 15 minutes; zero never),
+    since it was created, a run last finished in it or it last resumed, is suspended to durable
+    storage with its caches: it stops holding its size, and serve leaves it suspended until a run
+    wants it, which resumes it and reports so as an environment event. Its disk still counts
+    towards storage.
   - Deleting a sandbox stops the run in it, fails the runs waiting, and deletes its environment.
   - A sandbox counts at its template's full size for as long as it runs, whether or not a run uses
     it (`sticky_sandbox_spans`); the runs in it count nothing of their own. Usage shows it, and the
     concurrent CPU and memory budgets count it beside the runs, so a sandbox that doesn't fit is
     refused and the organization's other runs wait for room around it. A used-up cumulative
     budget refuses a run in a sandbox too, but stops no sandbox: an admin deletes it.
-  - The Sticky sandboxes page shows each sandbox's utilization over the last day, 7 days and 30 days
-    (`GET /api/sticky-sandboxes/utilization`): how long its environment ran (its spans), how long
-    runs used it and what share of the running time that is, and how many runs started in it. A
-    run serve left running counts only as long as a run can live.
+  - The Sticky sandboxes page lists the sandboxes in a table: each one's size, what it is doing
+    (ready, running a run and how many wait, suspended while idle, not running, creating, failed
+    and why, being deleted), its disk and when it was measured, and its utilization from
+    `GET /api/sticky-sandboxes/utilization`, which counts over the last day, 7 days and 30 days how
+    long its environment ran (its spans), how long runs used it, and how many runs started in it.
+    The table shows the share of the running time runs used it in each window, and for the 30 days
+    how many runs started and how long it ran. A run serve left running counts only as long as a
+    run can live. Deleting a sandbox there asks first, saying what it stops.
   - Each sandbox's disk is measured while no run uses it, when serve looks after the sandboxes
     each minute and the last measurement is older than `sandbox.sticky.storage` (a property, 15
     minutes): `df -B1 -P /` in its environment, recorded as `sticky_sandboxes.storage_bytes`. Each
@@ -168,8 +177,10 @@ created from the runner image. The environment is deleted once the job exits or 
     gVisor the root filesystem is an overlay over the image, so it counts only what the sandbox
     wrote since its environment was created; `/tmp` is a tmpfs and counts as memory. A rebuilt
     environment is unmeasured until its next idle turn. The Sticky sandboxes page shows each sandbox's,
-    and above them the organization's total held now against its storage budget and charted over
-    time from the hourly and daily peaks; the Usage storage card shows the total held now.
+    and above them the organization's total held now against its storage budget, with a bar, and
+    charted over time from the hourly and daily peaks, where an admin adds or edits that budget; the Usage storage card shows the total held now.
+  - With `--billing clerk`, the organization's plan caps how many sandboxes it keeps and the
+    disk they hold; see [billing.md](billing.md).
   - Needs captain's `keepEnvironment` substrate option and its actor suspend, resume and revert
     calls, and serve's identity allowed to suspend, resume and revert actors in the atespace.
 - **Image.** Environments are created from `--substrate-template`, which is required: an image
@@ -284,14 +295,20 @@ created from the runner image. The environment is deleted once the job exits or 
   sum.golang.org, storage.googleapis.com, registry.npmjs.org, pypi.org, files.pythonhosted.org,
   github.com, codeload.github.com, objects.githubusercontent.com, release-assets.githubusercontent.com and api.github.com, plus any `--substrate-egress` hosts,
   over TLS on 443, and never gavel serve, which a run asks over its own channel.
-- **Model keys.** Each organization sets its own under Model keys in its settings; they never
-  enter the environment, and `--sandbox-secret-env` is refused. Substrate's egress gateway
-  injects them into requests instead: each run's policy names, for every key its organization
-  has, the model API host, the header to replace and the URI
+- **Model keys.** Organization admins can add Anthropic API keys (any Console key starting
+  `sk-ant-`, scoped to one workspace) and OpenRouter API keys. The first key for each provider becomes active. **Use for runs**
+  changes the default for new runs only. Admins can check a key before saving it
+  (`POST /api/model-keys/check`). The page shows each key's
+  last four characters, who set it and when, and how many runs started with it this month and
+  when the last did; platform admins see the same, read-only, on the organization's platform
+  page. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
+  egress gateway injects them into requests instead: each run's policy names, for the key each
+  provider's runs use, the model API host, the header to replace and the URI
   `ate-secret://gavel/<--substrate-gavel-name>/<run id>/<provider>`, and the job gets a
   placeholder in the variable the agent reads. Substrate's credential provider resolves the URI
   by asking this gavel's `/api/credentials/fetch` with `GAVEL_CREDENTIAL_PROVIDER_TOKEN`; gavel
-  answers only for an active run, asked for by that run's own environment. An agent run whose
+  answers only for an active run, asked for by that run's own environment, with the key the run
+  started with or, once that key is removed, the one runs use then. An agent run whose
   organization has no key is refused. gavel serve logs what each run's policy injects
   (`sandbox run <id> in substrate environment …: the egress gateway injects <host> <header> from
   <URI>`, or `no credentials`) and each key it hands out (`credential fetch for run <id>`), so a
@@ -353,8 +370,8 @@ cluster running Substrate 1.0.0-rc.2 and env `56424de`:
    the guest container at `/run/ate/egress-trust-bundle`. rc.2 refuses a template's own
    `snapshotConfig.storageLocation`, which `ate-env manifest template` writes: delete it.
 4. Create a Secret `model` with key `key` (value `gavel-e2e-injected-credential`) in namespace
-   `gavel-e2e`, and, for the hosted agent run, a Secret `claude-oauth` with key `key` holding a
-   Claude Code OAuth token. Allow atespace `ate-env` that namespace in the
+   `gavel-e2e`, and, for the hosted agent run, a Secret `anthropic-api` with key `key` holding an
+   Anthropic API key. Allow atespace `ate-env` that namespace in the
    `k8s-credential-provider-namespace-policy` ConfigMap (restart the provider).
 5. Create ServiceAccount `gavel-e2e/gavel`, make it an `editor` of atespace `ate-env`
    (`kubectl ate create access-policy -a ate-env`), and mint its token:
@@ -369,11 +386,15 @@ Then run:
 
 ```sh
 GAVEL_SANDBOX_SUBSTRATE_TEST=1 GAVEL_SUBSTRATE_TOKEN_FILE=gavel.token go test ./sandbox ./pr/ui \
-  -run 'TestSubstrateExecutorAgainstACluster|TestPushChecksRunOnSubstrate|TestHostedTodoRunsOnSubstrate|TestOrgBudgetsHoldOnSubstrate|TestOrgTokenBudgetsHoldAgentRunsOnSubstrate|TestStickySandboxStorageOnSubstrate'
+  -run 'TestSubstrateExecutorAgainstACluster|TestPushChecksRunOnSubstrate|TestHostedTodoRunsOnSubstrate|TestOrgBudgetsHoldOnSubstrate|TestOrgTokenBudgetsHoldAgentRunsOnSubstrate|TestStickySandboxStorageOnSubstrate|TestAnIdleStickySandboxIsSuspendedOnSubstrate'
 ```
 
 `TestStickySandboxStorageOnSubstrate` (`sandbox`) measures a sticky sandbox's disk with the guest's
 own `df`: 64 MiB written to its home count, 32 MiB written to `/tmp`, memory, don't.
+
+`TestAnIdleStickySandboxIsSuspendedOnSubstrate` (`sandbox`) suspends a sticky sandbox no run used for
+`IdleSuspend`: it leaves its worker, whose allocated actors, CPU and memory drop, and the next run
+resumes it with what it wrote to its home still there. With `-v` it logs how long resuming took.
 
 `TestOrgBudgetsHoldOnSubstrate` (`pr/ui`) holds an organization's push checks to its budgets: they
 run from its own copy of the runner template at its size (1 core, 1 GiB, read from

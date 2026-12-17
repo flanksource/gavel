@@ -6,6 +6,7 @@ import { UiCheck, UiClose, UiDotsVertical, UiRefresh } from '@flanksource/clicky
 import { Spinner } from '../../icons/Spinner';
 import type { TodoGroupBy } from '../../types';
 import { useIsMobile } from '../../useIsMobile';
+import { TodoDisplayControls } from './format';
 import { TODO_ACTIVITY_FILTER_LABEL, useTodoFilterBar } from './todoFilterBar';
 import { TodoSelectionBar } from './TodoSelectionBar';
 import { TodoGroupByMenu } from './TodoGroupByMenu';
@@ -21,18 +22,17 @@ import type { WorkspaceTodos } from './useWorkspaceTodos';
 // labels. The full-width layout renders the same facets inside DataTable's own
 // filter bar instead — see TodoTable.
 //
-// The row never wraps. `flex-nowrap` in className overrides clicky's default
-// `flex-wrap md:flex-nowrap`, and `overflowMode="responsive"` (the default) is
-// what makes that safe: the bar measures itself and moves whatever no longer
-// fits into its "More filters" popover, folding every facet in below 768px. So
-// the narrow bar is Group · Sort · ⧩ · range · refresh on one line, and the same
-// controls stay reachable instead of a second, weaker mobile bar.
+// FilterBar folds facets but not its leading or trailing controls. When the
+// desktop pane can't fit both labelled menus alongside the display controls,
+// offer grouping and sorting inside Filter instead, as on the phone.
 //
 // On a phone the row is Filters · ⋮: Group and Sort join the Filters sheet as
 // single choices (their bare glyphs read as two unlabelled dropdowns), and
 // refresh and select mode move to the overflow menu.
-export function TodoToolbar({ todos, selecting = false, onSelectingChange }: {
+export function TodoToolbar({ todos, sidebarWidth, selecting = false, onSelectingChange }: {
   todos: WorkspaceTodos;
+  // Only the desktop sidebar can switch to the full-width table.
+  sidebarWidth?: number;
   // Phone select mode, owned by the list whose checkboxes it reveals. A host
   // without it (the menubar) offers no Select action.
   selecting?: boolean;
@@ -41,6 +41,8 @@ export function TodoToolbar({ todos, selecting = false, onSelectingChange }: {
   const { groupBy, setGroupBy, sortBy, setSortBy, timeRange, setTimeRange, loadingList, refresh, selection } = todos;
   const { facets, range } = useTodoFilterBar(todos);
   const mobile = useIsMobile();
+  const sidebar = !mobile && sidebarWidth !== undefined;
+  const compact = sidebar && sidebarWidth < 660;
 
   // The activity range is a filter here rather than the bar's trailing range
   // slot: the trailing slot never collapses, and in a sidebar this narrow the
@@ -50,7 +52,7 @@ export function TodoToolbar({ todos, selecting = false, onSelectingChange }: {
   const bar: FilterBarFilter[] = [
     ...facets,
     { ...range, key: 'activity', kind: 'date-range', label: TODO_ACTIVITY_FILTER_LABEL },
-    ...(mobile ? [groupByFilter(groupBy, setGroupBy), sortByFilter(sortBy, setSortBy)] : []),
+    ...(mobile || compact ? [groupByFilter(groupBy, setGroupBy), sortByFilter(sortBy, setSortBy)] : []),
   ];
 
   const RefreshIcon = loadingList ? Spinner : UiRefresh;
@@ -68,9 +70,12 @@ export function TodoToolbar({ todos, selecting = false, onSelectingChange }: {
 
   return (
     <FilterBar
-      className="shrink-0 flex-nowrap border-b border-border bg-card px-2"
+      className={compact
+        ? 'min-w-0 shrink-0 gap-1 border-b border-border bg-card px-1 md:flex-wrap'
+        : 'min-w-0 shrink-0 flex-nowrap border-b border-border bg-card px-2'}
+      variant={compact ? 'menu' : 'inline'}
       filters={bar}
-      leading={mobile ? undefined : (
+      leading={mobile || compact ? undefined : (
         <>
           <TodoGroupByMenu groupBy={groupBy} onChange={setGroupBy} />
           <TodoSortByMenu sortBy={sortBy} onChange={setSortBy} />
@@ -89,7 +94,8 @@ export function TodoToolbar({ todos, selecting = false, onSelectingChange }: {
         />
       ) : (
         <>
-          {timeRange && (
+          {sidebar && <TodoDisplayControls todos={todos} />}
+          {timeRange && !compact && (
             <Button
               type="button"
               variant="ghost"

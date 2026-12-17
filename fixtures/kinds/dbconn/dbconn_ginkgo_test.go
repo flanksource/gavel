@@ -19,6 +19,15 @@ func TestDBConn(t *testing.T) {
 	RunSpecs(t, "dbconn Suite")
 }
 
+// defaultRefs is a list form of plain references.
+func defaultRefs(refs ...string) []fixtures.ConnectionDefault {
+	defaults := make([]fixtures.ConnectionDefault, len(refs))
+	for i, ref := range refs {
+		defaults[i] = fixtures.ConnectionDefault{Connection: ref}
+	}
+	return defaults
+}
+
 func writeConnection(dir, name, url string) {
 	Expect(os.MkdirAll(filepath.Join(dir, ".connections"), 0o700)).To(Succeed())
 	body := "apiVersion: mission-control.flanksource.com/v1\nkind: Connection\nmetadata:\n  name: " + name +
@@ -111,8 +120,9 @@ var _ = Describe("fixture connections", func() {
 		Expect([]string{named[0].Name, named[0].Ref, named[0].Connection.Type}).To(Equal([]string{"history", "connection://history", "sqlite"}))
 	})
 
-	It("keys list entries by their type, the one default a step without a connection uses", func() {
-		step.Test.Connections = &fixtures.ConnectionSet{Defaults: []string{"lab", "warehouse"}}
+	It("keys list entries by their type, the one default a step without a connection uses, leaving runsOn: remote ones to the target", func() {
+		step.Test.Connections = &fixtures.ConnectionSet{Defaults: append(defaultRefs("lab", "warehouse"),
+			fixtures.ConnectionDefault{Connection: "connection://only-on-box", RunsOn: fixtures.ConnectionRunsOnRemote})}
 		step.Opts.Connections = func(_ dbcontext.Context, reference string) (*models.Connection, error) {
 			if reference != "warehouse" {
 				return nil, nil
@@ -130,7 +140,7 @@ var _ = Describe("fixture connections", func() {
 
 	DescribeTable("fails loudly on defaults that cannot each stand for one type",
 		func(defaults []string, want []string) {
-			step.Test.Connections = &fixtures.ConnectionSet{Defaults: defaults}
+			step.Test.Connections = &fixtures.ConnectionSet{Defaults: defaultRefs(defaults...)}
 			_, err := StepConnections(context.Background(), step, Options{})
 			for _, part := range want {
 				Expect(err).To(MatchError(ContainSubstring(part)))

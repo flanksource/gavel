@@ -27,15 +27,15 @@ const todoExamples = `  gavel todo list
   gavel todo list --parent <id>     # list one TODO's children
   gavel todo get <id>
   gavel todo create --title "Fix the parser" --body @issue.md
-  gavel todo run --follow <id>      # run the next step here, answering approvals
-  gavel todo run --follow --step plan <id>
+  gavel todo run <id>               # run the next step here, answering approvals
+  gavel todo run --step plan <id>
   gavel todo steps <id>             # which steps apply to this todo now
   gavel todo check <id>             # run the issue's definition of done`
 
-const todoRunExamples = `  gavel todo run --follow <id>                 # the next lifecycle step, in this terminal
-  gavel todo run --follow --step plan <id>     # propose a reviewable plan first
-  gavel todo run --follow --dry-run <id>       # print the prompt and spec only
-  gavel todo run <id> <id>                     # dispatch the run step; the dashboard follows them`
+const todoRunExamples = `  gavel todo run <id>                       # the next lifecycle step, in this terminal
+  gavel todo run plan <id>                  # propose a reviewable plan first
+  gavel todo run --dry-run <id>             # print the prompt and spec only
+  gavel todo run --follow=false <id> <id>   # dispatch the run step; the dashboard follows them`
 
 // describeTodoCommands gives the generated todo commands the long help and
 // examples a reader of --help needs; the entity declares only their verbs.

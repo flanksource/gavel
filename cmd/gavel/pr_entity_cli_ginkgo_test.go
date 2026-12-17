@@ -19,10 +19,10 @@ import (
 // prEntityTools are the pr entity's operations as tools: its list (the entity command itself), get
 // and actions.
 var prEntityTools = []string{"pr", "pr_approve", "pr_close", "pr_get", "pr_logs", "pr_merge", "pr_reopen",
-	"pr_resolve-thread", "pr_status", "pr_update-branch"}
+	"pr_resolve-thread", "pr_status"}
 
 // prPlainTools are the plain commands mounted under pr: tools, but never API operations.
-var prPlainTools = []string{"pr_blame", "pr_create", "pr_list", "pr_search"}
+var prPlainTools = []string{"pr_blame", "pr_comment", "pr_create", "pr_list", "pr_search"}
 
 func prNames(names []string) []string {
 	var pr []string
@@ -87,7 +87,7 @@ var _ = Describe("gavel pr", func() {
 		Expect(openAPIOperations()).To(Equal([]string{
 			"GET /api/v1/pr", "GET /api/v1/pr/{id}",
 			"POST /api/v1/pr/approve", "POST /api/v1/pr/close", "POST /api/v1/pr/logs", "POST /api/v1/pr/merge",
-			"POST /api/v1/pr/reopen", "POST /api/v1/pr/resolve-thread", "POST /api/v1/pr/status", "POST /api/v1/pr/update-branch",
+			"POST /api/v1/pr/reopen", "POST /api/v1/pr/resolve-thread", "POST /api/v1/pr/status",
 		}))
 	})
 

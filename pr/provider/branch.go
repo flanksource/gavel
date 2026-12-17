@@ -36,6 +36,15 @@ func BranchPR(ctx context.Context, client Client, opts BranchPROptions) (int, er
 	if err != nil {
 		return 0, err
 	}
+	number, err := OpenBranchPR(ctx, client, branch)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", opts.Dir, err)
+	}
+	return number, nil
+}
+
+// OpenBranchPR is the number of the one open PR from branch.
+func OpenBranchPR(ctx context.Context, client Client, branch string) (int, error) {
 	prs, err := client.OpenPRs(ctx)
 	if err != nil {
 		return 0, err
@@ -47,7 +56,7 @@ func BranchPR(ctx context.Context, client Client, opts BranchPROptions) (int, er
 		}
 	}
 	if len(numbers) != 1 {
-		return 0, fmt.Errorf("expected one open %s PR for branch %q in %s, found %d; name the PR", Name(client), branch, opts.Dir, len(numbers))
+		return 0, fmt.Errorf("expected one open %s PR for branch %q, found %d; name the PR", Name(client), branch, len(numbers))
 	}
 	return numbers[0], nil
 }

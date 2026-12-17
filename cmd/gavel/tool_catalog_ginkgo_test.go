@@ -137,7 +137,7 @@ var _ = Describe("gavel tool catalog", func() {
 		mcpNames, catalogNames := gavelMCPToolNames(), toolNames(catalogSet)
 		Expect(mcpNames).NotTo(BeEmpty())
 		Expect(missingFrom(catalogNames, mcpNames)).To(ConsistOf("test", "lint"),
-			"gavel mcp runs in its own process; the in-process catalog leaves test and lint to worktree_test and worktree_lint")
+			"gavel mcp runs in its own process; the in-process catalog leaves test and lint to git_worktree_test and git_worktree_lint")
 		Expect(missingFrom(mcpNames, catalogNames)).To(BeEmpty(), "only the catalog publishes these")
 	})
 
@@ -164,17 +164,17 @@ var _ = Describe("gavel tool catalog", func() {
 		Expect(err).NotTo(HaveOccurred())
 		schemas := toolSchemas(set)
 		Expect(schemas["proc_list"]).To(HaveKey(toolCatalogWorkingDirFlag))
-		for _, name := range []string{"worktree_get", "worktree_commit", "pr_status", "todo"} {
+		for _, name := range []string{"git_worktree_get", "git_worktree_commit", "pr_status", "todo"} {
 			Expect(schemas[name]).NotTo(HaveKey(toolCatalogWorkingDirFlag), name)
 		}
 		for _, entry := range set.Catalog {
-			if entry.Name == "worktree_get" {
+			if entry.Name == "git_worktree_get" {
 				Expect(entry.InputSchema["properties"]).NotTo(HaveKey(toolCatalogWorkingDirFlag))
 			}
 		}
 	})
 
-	It("reads a worktree outside the working directory root through worktree_get", func() {
+	It("reads a worktree outside the working directory root through git_worktree_get", func() {
 		home, err := os.UserHomeDir()
 		Expect(err).NotTo(HaveOccurred())
 		repo := GinkgoT().TempDir()
@@ -189,7 +189,7 @@ var _ = Describe("gavel tool catalog", func() {
 		Expect(err).NotTo(HaveOccurred())
 		homeCatalog, err := newGavelToolCatalog(rootCmd, home)
 		Expect(err).NotTo(HaveOccurred())
-		result, err := callTool(homeCatalog, "worktree_get", map[string]any{"id": repo})
+		result, err := callTool(homeCatalog, "git_worktree_get", map[string]any{"id": repo})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(fmt.Sprint(result)).To(ContainSubstring("main"))
 	})
@@ -208,14 +208,14 @@ var _ = Describe("gavel tool catalog", func() {
 
 	It("publishes every worktree and branch operation exactly once in the catalog, gavel mcp and /api/v1's OpenAPI", func() {
 		want := []string{
-			"worktree", "worktree_get", "worktree_commit", "worktree_push", "worktree_test", "worktree_lint",
-			"worktree_rebase-start", "worktree_rebase-continue", "worktree_rebase-check", "worktree_rebase-finish", "worktree_rebase-abort",
-			"branch", "branch_get", "branch_delete-plan", "branch_delete", "branch_merge",
+			"git_worktree", "git_worktree_get", "git_worktree_commit", "git_worktree_push", "git_worktree_test", "git_worktree_lint",
+			"git_worktree_rebase-start", "git_worktree_rebase-continue", "git_worktree_rebase-check", "git_worktree_rebase-finish", "git_worktree_rebase-abort",
+			"git_branch", "git_branch_get", "git_branch_delete-plan", "git_branch_delete", "git_branch_merge", "git_branch_rebase",
 		}
 		gitTools := func(names []string) []string {
 			var tools []string
 			for _, name := range names {
-				if entity, _, _ := strings.Cut(name, "_"); entity == "worktree" || entity == "branch" {
+				if strings.HasPrefix(name, "git_worktree") || strings.HasPrefix(name, "git_branch") {
 					tools = append(tools, name)
 				}
 			}
@@ -238,7 +238,7 @@ var _ = Describe("gavel tool catalog", func() {
 		Expect(json.Unmarshal(recorder.Body.Bytes(), &document)).To(Succeed(), recorder.Body.String())
 		var operations []string
 		for path, methods := range document.Paths {
-			for _, prefix := range []string{"/api/v1/worktree", "/api/v1/branch"} {
+			for _, prefix := range []string{"/api/v1/git/worktree", "/api/v1/git/branch"} {
 				if path == prefix || strings.HasPrefix(path, prefix+"/") {
 					for method := range methods {
 						operations = append(operations, method+" "+path)

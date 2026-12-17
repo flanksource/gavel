@@ -1,0 +1,48 @@
+---
+title: Go run
+description: Run a Go package locally or on a remote runner.
+parent: fixture-step-reference
+order: 15
+---
+
+import FixtureKindReference from "../../src/components/site/FixtureKindReference";
+import Prerequisites from "../../src/components/site/Prerequisites";
+
+Use the `go` step in a YAML or JSON fixture to run a main package. With a remote `runsOn`, Gavel runs the Go toolchain on the host, targets the runner's OS and architecture, and transfers the temporary executable once. A `foreach` step runs that executable with each item's arguments and environment.
+
+## Example
+
+```yaml
+kind: Fixture
+name: Check the Go CLI
+steps:
+  - id: version
+    kind: go
+    runsOn: linux
+    run: ./cmd/foo
+    args: [--version]
+    tags: [integration]
+    ldflags: -s -w
+```
+
+Save the document as a `.fixture.yaml` file. Inspect it with `gavel fixtures outline <file>`, then execute it with `gavel fixtures <file>` once its prerequisites are available.
+
+## Configuration and prerequisites
+
+<Prerequisites>
+
+Install a Go toolchain on the host. Declare any remote runner under `remote.runners` in `.gavel.yaml`.
+
+</Prerequisites>
+
+`run` is the package passed to `go run`, such as `.` or `./cmd/foo`. Set `cwd` to resolve it from a separate checkout. The program runs in the fixture workspace. Remote compilation sets `CGO_ENABLED=0` and uses rsync when the selected runner syncs with rsync.
+
+## Results and lifetime
+
+Use `args` and `env` for the program's inputs and `cel` to check its exit code or output. The step exposes the same results as [Exec](/docs/fixture-kind-exec), including parsed JSON when the program emits it. An optional Bash `script` receives the executable as `$1` followed by its arguments. Use `exec "$@"` to run it inside the wrapper, for example when redirecting stdout. Gavel removes the temporary executable after use.
+
+## Complete step reference
+
+Use Tree or Table to browse global fields and this kind's configuration separately. Expand nested fields or additional metadata when available. Shared behavior is documented in [Step policies](/docs/fixture-step-policies).
+
+<FixtureKindReference kind="go" />

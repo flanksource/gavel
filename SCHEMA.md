@@ -232,7 +232,7 @@ Fixture-test discovery for `gavel test`.
 
 ## `checks`
 
-Post-completion check loop inside `gavel todo run --follow`: after an agent reports
+Post-completion check loop inside `gavel todo run`: after an agent reports
 done, gavel runs the configured tests/lint and feeds any failures back to the
 same agent session, re-running until they pass or `todos.run.workflow.verify.maxIterations` is reached.
 Opt-in — runs only when enabled here or by a TODO's frontmatter `checks` block;
@@ -287,7 +287,7 @@ todos:
 
 ## `todos`
 
-Settings for `gavel todo run --follow`, `gavel todo check`, and the todo lifecycle.
+Settings for `gavel todo run`, `gavel todo check`, and the todo lifecycle.
 See [MANUAL.md](MANUAL.md#gavel-todos) for the lifecycle model itself (steps,
 `when` predicates, `outcomes`) and the CLI flags that drive it.
 
@@ -387,10 +387,9 @@ Offload test frameworks and linters to remote `gavel ssh serve` runners. Rules a
 
 | Key | Type | Default | Merge | Description |
 | --- | --- | --- | --- | --- |
-| `remote.runners.<name>.url` | string | — | runner replaced wholesale per name | `ssh://host[:port]/<repo>` or `ssh://host[:port]/<owner>/<repo>`; port defaults to 22. |
+| `remote.runners.<name>.url` | string | — | runner replaced wholesale per name | `ssh://host[:port]`, optionally with a `/<repo>` or `/<owner>/<repo>` path that names the repository only for a checkout without a git `origin`; port defaults to 22. |
 | `remote.runners.<name>.identity` | string | ssh-agent | runner replaced wholesale per name | Private key path used to authenticate. |
 | `remote.runners.<name>.knownHosts` | string | `~/.ssh/known_hosts` | runner replaced wholesale per name | known_hosts file used to verify the host key. |
-| `remote.runners.<name>.uiHost` | string | the ssh host | runner replaced wholesale per name | Host used to build the remote run's UI URL. |
 | `remote.rules[]` | list | `[]` | appended | Each rule: `name`, `runner` (required), `frameworks`, `linters`, `paths` (doublestar globs; at least one changed file must match, so a rule with paths never matches a run with no changed files), `when` (CEL bool over `changed`, `frameworks`, `linters`, `os`, `ci`, `env`). |
 
 ## `pre` / `post`

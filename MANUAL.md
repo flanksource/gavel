@@ -655,7 +655,7 @@ This part of the CLI is about turning diffs and failure reports into actionable 
 Use `todo check` to run a TODO's complete fixture-backed definition of done
 without starting an implementation agent. It executes configured test/lint
 checks, the persisted `## Verification` fixture, and any acceptance-criteria
-checklist step through the same CEL verdict used inside `todo run --follow`.
+checklist step through the same CEL verdict used inside `todo run`.
 
 ```bash
 gavel todo check 3f2a1b                 # check one TODO
@@ -715,8 +715,8 @@ gavel todo create --title "Fix the parser race"
 gavel todo sync --path ./pkg/parser
 gavel todo steps 3f2a1b                   # which lifecycle steps apply to this todo now
 gavel todo check 3f2a1b
-gavel todo run --follow 3f2a1b
-gavel todo run --follow 3f2a1b --step plan         # propose a plan; the TODO parks in `review`
+gavel todo run 3f2a1b
+gavel todo run 3f2a1b --step plan         # propose a plan; the TODO parks in `review`
 gavel todo plan approve 3f2a1b --run      # accept the plan and implement it
 gavel todo plan revise 3f2a1b --feedback "split the migration in two"
 gavel todo plan reject 3f2a1b             # discard the plan; the TODO returns to pending
@@ -779,9 +779,9 @@ A step changes TODOs only through the tools it declares, and each tool writes wh
 | `ask` | `todo_ask` | allow; it raises its own question through the run's approval broker |
 | `pr` | `pr_thread_addressed` (only on a run that pushes to the todo's PR) | allow |
 
-`gavel todo run --follow --preview` runs the agent, but `todo_merge` and `todo_close` report what they would do and write nothing. Each finished run records one `lifecycle_outcome` event: its body is the comment plus a verification line, and its payload carries `envelope: {success, event}` and `tools: [{name, ref}]`, every write the run's tools made. Todo prompts deny the native `AskUserQuestion`; a question goes through `todo_ask`, which blocks inside the run until the answer arrives. `gavel todo run --follow` from a terminal answers approvals and `todo_ask` questions at that terminal; with stdin redirected, or from the dashboard, they go to Captain's durable broker and are answered on the dashboard. Caller tools are exposed on the `agent`, `api`, `cli` and `cmux` runtimes (claude and codex); preflight refuses a step that declares tools on a runtime that cannot expose them.
+`gavel todo run --preview` runs the agent, but `todo_merge` and `todo_close` report what they would do and write nothing. Each finished run records one `lifecycle_outcome` event: its body is the comment plus a verification line, and its payload carries `envelope: {success, event}` and `tools: [{name, ref}]`, every write the run's tools made. Todo prompts deny the native `AskUserQuestion`; a question goes through `todo_ask`, which blocks inside the run until the answer arrives. `gavel todo run` from a terminal answers approvals and `todo_ask` questions at that terminal; with stdin redirected, or from the dashboard, they go to Captain's durable broker and are answered on the dashboard. Caller tools are exposed on the `agent`, `api`, `cli` and `cmux` runtimes (claude and codex); preflight refuses a step that declares tools on a runtime that cannot expose them.
 
-The built-in lifecycle's steps, in the order `gavel todo run --follow` considers them,
+The built-in lifecycle's steps, in the order `gavel todo run` considers them,
 are `triage` (auxiliary — never picked automatically, only run by name),
 `plan`, `verify`, and `run`. `review` and `ask` are **human-facing statuses**,
 not steps: a todo in `review` is waiting for `gavel todo plan
@@ -789,7 +789,7 @@ approve|reject|revise`, and one in `ask` has a run waiting on an approval
 or a `todo_ask` question — nothing in the lifecycle is "next" for either
 until a person acts.
 
-`gavel todo run --follow [--step <name>]` runs one lifecycle step for each selected
+`gavel todo run [--step <name>]` runs one lifecycle step for each selected
 todo. With no `--step`, the host picks the first non-auxiliary step whose
 `when` predicate holds (`Next` in `todos/lifecycle/engine.go`) and prints that
 step's name and its reason next to it before dispatching. Passing `--step
@@ -802,7 +802,7 @@ dispatching anything.
 `gavel todo steps [todo]` lists the lifecycle itself when given no argument
 (every step, its prompt reference, whether it is auxiliary, and its `when`
 predicate), or — given a todo — reports where that todo stands: whether each
-step applies to it now and why, which one `gavel todo run --follow` would pick next,
+step applies to it now and why, which one `gavel todo run` would pick next,
 and how that step's last run ended.
 
 `gavel todo check [ids...] [--concurrency N]` **is** the lifecycle's `verify`
@@ -867,8 +867,8 @@ closes the loop: the agent doesn't just claim it's finished, it has to leave the
 suite green.
 
 ```bash
-gavel todo run --follow 3f2a1b
-gavel todo run --follow 3f2a1b --model cmux:opus   # primary path: resumes the live agent REPL
+gavel todo run 3f2a1b
+gavel todo run 3f2a1b --model cmux:opus   # primary path: resumes the live agent REPL
 ```
 
 The loop is **opt-in**: it is part of the todo's definition of done only when
@@ -1262,7 +1262,7 @@ gavel ui serve gavel-results.json
 gavel pr status --logs
 gavel todo create --title "Fix the failing PR check" --body "Paste the relevant failure details"
 gavel todo list
-gavel todo run --follow 3f2a1b
+gavel todo run 3f2a1b
 ```
 
 ### Stand up a persistent PR dashboard

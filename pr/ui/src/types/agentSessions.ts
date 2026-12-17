@@ -1,6 +1,6 @@
 import type { GitWorktreeChanges } from './projectGit';
 
-// GET /api/sessions (pr/ui/sessions.go): Captain's top-level agent sessions,
+// GET /api/v1/sessions (pr/ui/sessions.go): Captain's top-level agent sessions,
 // each joined with the worktree it worked in, that worktree's git state and
 // the branch's PR.
 export interface AgentSessionsResponse {

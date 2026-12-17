@@ -25,7 +25,7 @@ var fixtureFiles []fixtureFileInfo
 
 // fixtureParam is one top-level property of a fixture's `params:` schema.
 type fixtureParam struct {
-	Name            string
+	Name            string   `json:"-"`
 	Title           string   `json:"title"`
 	Description     string   `json:"description"`
 	Type            any      `json:"type"`
@@ -35,10 +35,10 @@ type fixtureParam struct {
 	Minimum         *float64 `json:"minimum"`
 	Maximum         *float64 `json:"maximum"`
 	ConnectionTypes []string `json:"x-connection-types"`
-	Required        bool
+	Required        bool     `json:"-"`
 	// Flag is true when the param is also registered as --<name>; a name a
 	// gavel flag already owns stays reachable through --param only.
-	Flag bool
+	Flag bool `json:"-"`
 }
 
 type fixtureStepInfo struct{ ID, Kind string }
@@ -80,7 +80,14 @@ func registerFixtureParamFlags(args []string) error {
 // (directly or as a doublestar glob); flag values never match one.
 func fixtureFileCandidates(args []string) ([]string, error) {
 	var paths []string
-	for _, arg := range args {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if name, ok := strings.CutPrefix(arg, "--"); ok && !strings.Contains(name, "=") {
+			if flag := fixturesCmd.Flag(name); flag != nil && flag.NoOptDefVal == "" {
+				i++
+			}
+			continue
+		}
 		if strings.HasPrefix(arg, "-") {
 			continue
 		}

@@ -1,0 +1,32 @@
+kind: Fixture
+name: Check the published PR revision
+params:
+  type: object
+  required: [pr, git]
+  properties:
+    pr:
+      type: object
+      required: [url]
+      properties:
+        url: {type: string, format: uri, title: Pull request URL}
+    git:
+      type: object
+      required: [sha]
+      properties:
+        sha: {type: string, pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$', title: Published commit}
+steps:
+  - id: status
+    kind: pull_request
+    url: {$cel: params.pr.url}
+    headSha: {$cel: params.git.sha}
+    readiness:
+      checks: all
+      requireMergeable: true
+      requireResolvedThreads: true
+      requireApprovals: true
+    wait:
+      until: pr.ready
+      failWhen: pr.actionable || pr.blocked
+      interval: 30s
+      timeout: 30m
+    cel: pr.ready && git.sha == params.git.sha

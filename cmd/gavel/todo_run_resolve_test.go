@@ -30,7 +30,7 @@ func isolatedTodosRun(t *testing.T, cfg string) string {
 }
 
 // resolveCLIStep folds one step for a fresh todo in dir exactly as
-// `todo run --follow` does: no request layer, dispatched from the CLI host.
+// `todo run` does: no request layer, dispatched from the CLI host.
 func resolveCLIStep(t *testing.T, dir, step string) *lifecycle.Resolution {
 	t.Helper()
 	provider := testProviderFor(dir)

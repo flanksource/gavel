@@ -1,0 +1,46 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "go step",
+  "description": "Runs a Go package. With a remote runsOn, Go compiles on the host for the runner's platform and ships the temporary executable once for the step.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run"],
+  "properties": {
+    "cwd": {
+      "description": "Directory containing the Go source, absolute or relative to the fixture working directory. Defaults to the fixture working directory.",
+      "type": "string",
+      "minLength": 1
+    },
+    "run": {
+      "description": "The main package passed to go run, such as . or ./cmd/tool.",
+      "type": "string",
+      "minLength": 1
+    },
+    "args": {
+      "description": "Program arguments, rendered for each foreach item.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "script": {
+      "description": "Optional Bash wrapper. The temporary program is $1 and args follow it. Use exec \"$@\" to invoke the program with its arguments.",
+      "type": "string"
+    },
+    "tags": {
+      "description": "Build tags, passed as -tags.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "ldflags": {
+      "description": "Linker flags, passed as -ldflags.",
+      "type": "string"
+    },
+    "env": {
+      "description": "Program environment rendered for each foreach item.",
+      "type": "object"
+    },
+    "trimpath": {
+      "description": "Pass -trimpath.",
+      "type": "boolean"
+    }
+  }
+}

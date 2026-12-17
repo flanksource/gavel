@@ -1,7 +1,7 @@
 // Package follow runs TODO lifecycle steps in the foreground: each run is
 // admitted, its approvals answered at the terminal it was started from, and
 // awaited to its outcome, which is reported as it lands. It is what
-// `gavel todo run --follow` and the plan review commands dispatch through, so
+// `gavel todo run` and the plan review commands dispatch through, so
 // the two cannot disagree about what a followed run is.
 package follow
 

@@ -25,11 +25,12 @@ const (
 )
 
 var workerEventKinds = []string{"progress", "result", workerEventPrompt, workerEventPromptCancel, workerEventLookupResult,
-	workerEventPageExport, workerEventPageExportCancel}
+	workerEventPageExport, workerEventPageExportCancel, workerEventStarted, workerEventOutput}
 
 // workerAnswer is a message on the answer descriptor: the parent's reply to
-// one `prompt` or (PageExportID set) `page_export` event, or (LookupID set) a
-// lookup the worker resolves.
+// one `prompt` or (PageExportID set) `page_export` event, (LookupID set) a
+// lookup the worker resolves, or (Stop) the order to stop the background step
+// a remote worker holds running and send its verdict.
 type workerAnswer struct {
 	Version      int            `json:"version"`
 	PromptID     string         `json:"prompt_id,omitempty"`
@@ -39,6 +40,7 @@ type workerAnswer struct {
 	Lookup       *workerLookup  `json:"lookup,omitempty"`
 	PageExportID string         `json:"page_export_id,omitempty"`
 	PageExport   []byte         `json:"page_export,omitempty"`
+	Stop         bool           `json:"stop,omitempty"`
 }
 
 // relayHost is what the parent serves its worker's relayed requests with.
@@ -59,12 +61,18 @@ type workerPrompter struct {
 	closed    error
 	lookups   map[string]context.CancelFunc
 	lookupWG  sync.WaitGroup
+	// stopped closes once the parent sent Stop or its answers ended: either
+	// way nothing keeps a background step running for it any longer.
+	stopped  chan struct{}
+	stopOnce sync.Once
 }
 
 func newWorkerPrompter(ctx context.Context, send func(workerEvent) error) *workerPrompter {
 	return &workerPrompter{ctx: ctx, send: send, pending: map[string]chan workerAnswer{}, abandoned: map[string]bool{},
-		lookups: map[string]context.CancelFunc{}}
+		lookups: map[string]context.CancelFunc{}, stopped: make(chan struct{})}
 }
+
+func (w *workerPrompter) stop() { w.stopOnce.Do(func() { close(w.stopped) }) }
 
 // startWorkerPrompter relays the worker's prompts and page exports over send
 // and reads the parent's answers and lookups from answers.
@@ -80,10 +88,10 @@ func startWorkerPrompter(ctx context.Context, send func(workerEvent) error, answ
 func (w *workerPrompter) Ask(ctx context.Context, p prompt.Prompt) (prompt.Answer, error) {
 	answer, err := w.call(ctx,
 		func(id string) workerEvent {
-			return workerEvent{Version: 1, Kind: workerEventPrompt, PromptID: id, Prompt: &p}
+			return workerEvent{Version: workerProtocolVersion, Kind: workerEventPrompt, PromptID: id, Prompt: &p}
 		},
 		func(id string) workerEvent {
-			return workerEvent{Version: 1, Kind: workerEventPromptCancel, PromptID: id}
+			return workerEvent{Version: workerProtocolVersion, Kind: workerEventPromptCancel, PromptID: id}
 		})
 	if err != nil {
 		return prompt.Answer{}, err
@@ -159,10 +167,13 @@ func (w *workerPrompter) read(answers io.Reader) {
 }
 
 func (w *workerPrompter) receive(answer workerAnswer) error {
-	if answer.Version != 1 {
+	if answer.Version != workerProtocolVersion {
 		return fmt.Errorf("fixture parent answer version %d", answer.Version)
 	}
 	switch {
+	case answer.Stop:
+		w.stop()
+		return nil
 	case answer.LookupID != "":
 		if answer.Lookup == nil {
 			return fmt.Errorf("fixture parent sent lookup %s without a request", answer.LookupID)
@@ -190,6 +201,7 @@ func (w *workerPrompter) deliver(id string, answer workerAnswer) error {
 }
 
 func (w *workerPrompter) close(err error) {
+	w.stop()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.closed = err
@@ -257,7 +269,7 @@ func (r *promptRelay) ask(event workerEvent) error {
 	}
 	r.serve(event.PromptID, func(ctx context.Context) workerAnswer {
 		defer release()
-		reply := workerAnswer{Version: 1, PromptID: event.PromptID}
+		reply := workerAnswer{Version: workerProtocolVersion, PromptID: event.PromptID}
 		if answer, err := r.host.Prompter.Ask(ctx, p); err != nil {
 			reply.Error = err.Error()
 		} else {
@@ -307,6 +319,11 @@ func (r *promptRelay) send(message workerAnswer) error {
 		return fmt.Errorf("the fixture worker has exited")
 	}
 	return json.NewEncoder(r.answers).Encode(message)
+}
+
+// stopWorker orders the worker to stop the background step it holds running.
+func (r *promptRelay) stopWorker() error {
+	return r.send(workerAnswer{Version: workerProtocolVersion, Stop: true})
 }
 
 // close ends every ask still open once the worker has exited and reports the

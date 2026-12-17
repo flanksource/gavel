@@ -13,4 +13,7 @@ const pageBuildId = typeof document !== 'undefined'
   ? document.querySelector<HTMLMetaElement>('meta[name="gavel-ui-build"]')?.content || null
   : null;
 
-export const openEventStream = createEventHub({ buildId: pageBuildId });
+export const openEventStream = createEventHub({
+  buildId: pageBuildId,
+  terminalEvents: (url) => url.startsWith('/api/prs/detail?') ? ['done', 'error'] : [],
+});

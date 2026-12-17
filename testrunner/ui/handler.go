@@ -390,8 +390,8 @@ func (s *Server) StreamFrom(ch <-chan []parsers.Test) <-chan struct{} {
 // into the existing test tree, appending new TestAttempts to tests that ran
 // again rather than discarding prior attempts. Tests not covered by the
 // rerun are preserved as-is.
-func (s *Server) StreamRerunFrom(ch <-chan []parsers.Test) {
-	s.streamFrom(ch, true)
+func (s *Server) StreamRerunFrom(ch <-chan []parsers.Test) <-chan struct{} {
+	return s.streamFrom(ch, true)
 }
 
 func (s *Server) streamFrom(ch <-chan []parsers.Test, mergeAttempts bool) <-chan struct{} {
@@ -409,7 +409,7 @@ func (s *Server) streamFrom(ch <-chan []parsers.Test, mergeAttempts bool) <-chan
 				if !started {
 					base, started = s.tests, true
 				}
-				s.tests = MergeRerunTests(base, tests)
+				s.tests = MergeRerunTests(base, tests, RerunMergeOptions{})
 			} else {
 				s.tests = tests
 			}
@@ -458,7 +458,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/benchmarks", s.handleBenchJSON)
 	// Prompt lint results name the Captain prompt run producing them; the run and
 	// its transcript are Captain's to serve and follow.
-	mux.Handle("/api/captain/sessions/", http.StripPrefix("/api/captain/sessions", captaincli.SessionHandler()))
+	mux.Handle("/api/v1/sessions/", http.StripPrefix("/api/v1/sessions", captaincli.SessionHandler()))
 	mux.Handle("/api/captain/prompt/runs/", http.StripPrefix("/api/captain/prompt/runs", captaincli.PromptRunHandler()))
 	mux.HandleFunc(AssetsMount+"/", s.handleAssets)
 	return s.requireToken(s.restrictRun(mux))

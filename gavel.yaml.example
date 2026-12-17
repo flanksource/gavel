@@ -267,7 +267,7 @@ pr:
   draft: true
 
 checks:
-  # The post-completion check loop inside `gavel todo run --follow`. Once an agent
+  # The post-completion check loop inside `gavel todo run`. Once an agent
   # reports it is done, gavel runs the configured test/lint suite below; if it
   # fails, gavel feeds a compact failure summary back to the agent and re-runs,
   # looping until the checks pass or todos.run.workflow.verify.maxIterations is
@@ -306,10 +306,9 @@ ssh:
 # remote:
 #   runners:
 #     builder:
-#       url: ssh://builder.lan:2222/acme/app   # host:port + bare repo (<repo> or <owner>/<repo>)
+#       url: ssh://builder.lan:2222            # host:port; the checkout's git origin names the repository
 #       identity: ~/.ssh/id_ed25519            # optional; default ssh-agent
 #       knownHosts: ~/.gavel/known_hosts       # optional; default ~/.ssh/known_hosts (strict)
-#       uiHost: builder.lan                    # optional; host in the remote UI URL
 #       env:                                   # optional; this runner only, added to remote.env
 #         forward: [GITHUB_TOKEN]
 #   env:                                       # every runner's jobs; nothing else crosses over

@@ -3,6 +3,7 @@ package testui
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -35,7 +36,7 @@ func TestMergeRerunTestsAppendsAttemptsToMatchingLeaves(t *testing.T) {
 		}},
 	}}
 
-	merged := MergeRerunTests(existing, incoming)
+	merged := MergeRerunTests(existing, incoming, RerunMergeOptions{})
 	if len(merged) != 1 {
 		t.Fatalf("want 1 merged test, got %d", len(merged))
 	}
@@ -76,8 +77,8 @@ func TestMergeRerunTestsRenumbersAcrossMultipleReruns(t *testing.T) {
 		Attempts: []parsers.TestAttempt{{Sequence: 1, RunKind: "rerun", Passed: true}},
 	}}
 
-	afterOne := MergeRerunTests(history, rerunOne)
-	afterTwo := MergeRerunTests(afterOne, rerunTwo)
+	afterOne := MergeRerunTests(history, rerunOne, RerunMergeOptions{})
+	afterTwo := MergeRerunTests(afterOne, rerunTwo, RerunMergeOptions{})
 
 	atts := afterTwo[0].Attempts
 	if len(atts) != 3 {
@@ -94,7 +95,7 @@ func TestMergeRerunTestsAppendsUnknownTests(t *testing.T) {
 	existing := []parsers.Test{{Framework: parsers.GoTest, PackagePath: "./pkg/a", Name: "Keep", Passed: true}}
 	incoming := []parsers.Test{{Framework: parsers.GoTest, PackagePath: "./pkg/a", Name: "Brand new", Failed: true}}
 
-	merged := MergeRerunTests(existing, incoming)
+	merged := MergeRerunTests(existing, incoming, RerunMergeOptions{})
 	if len(merged) != 2 {
 		t.Fatalf("want 2 tests after merge (1 kept + 1 appended), got %d", len(merged))
 	}
@@ -123,7 +124,7 @@ func TestMergeRerunTestsRecursesIntoChildren(t *testing.T) {
 		},
 	}}
 
-	merged := MergeRerunTests(existing, incoming)
+	merged := MergeRerunTests(existing, incoming, RerunMergeOptions{})
 	if len(merged) != 1 || len(merged[0].Children) != 1 {
 		t.Fatalf("expected one suite with one spec, got %+v", merged)
 	}
@@ -133,6 +134,57 @@ func TestMergeRerunTestsRecursesIntoChildren(t *testing.T) {
 	}
 	if len(spec.Attempts) != 2 {
 		t.Errorf("want 2 attempts on child spec, got %d", len(spec.Attempts))
+	}
+}
+
+func TestMergeRerunTestsKeepsPackageInterruptionAfterFocusedRerun(t *testing.T) {
+	interruption := parsers.Test{
+		Framework: parsers.GoTest, PackagePath: "./pkg/a", Name: "go Interrupted",
+		Failed: true, PackageInterruption: true, Interruption: "host-swapping",
+	}
+	passed := parsers.Test{Framework: parsers.GoTest, PackagePath: interruption.PackagePath, Name: "TestOne", Passed: true}
+
+	got := MergeRerunTests([]parsers.Test{interruption}, []parsers.Test{passed}, RerunMergeOptions{})
+	if want := []parsers.Test{interruption, passed}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("focused rerun returned %#v, want %#v", got, want)
+	}
+}
+
+func TestMergeRerunTestsClearsOnlyCompletedWholePackageInterruptions(t *testing.T) {
+	const workDir = "/workspace"
+	interruption := parsers.Test{
+		Framework: parsers.Vitest, PackagePath: "./web", Name: "vitest Interrupted",
+		Failed: true, PackageInterruption: true, Interruption: "host-swapping",
+	}
+	passed := parsers.Test{Framework: parsers.Vitest, PackagePath: "web", Name: "test one", Passed: true}
+	failed := parsers.Test{Framework: parsers.Vitest, PackagePath: "web", Name: "test two", Failed: true}
+	interrupted := failed
+	interrupted.Interruption = interruption.Interruption
+	timedOut := failed
+	timedOut.TimedOut = true
+	cached := passed
+	cached.Cached = true
+	otherRoot := passed
+	otherRoot.WorkDir = "/other-workspace"
+
+	for _, tc := range []struct {
+		name      string
+		leaves    []parsers.Test
+		keepsMark bool
+	}{
+		{name: "nested completed package with an ordinary test failure", leaves: []parsers.Test{passed, failed}},
+		{name: "a passed test alongside an interruption", leaves: []parsers.Test{passed, interrupted}, keepsMark: true},
+		{name: "a passed test alongside a timeout", leaves: []parsers.Test{passed, timedOut}, keepsMark: true},
+		{name: "only cached results", leaves: []parsers.Test{cached}, keepsMark: true},
+		{name: "only results from another root", leaves: []parsers.Test{otherRoot}, keepsMark: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			incoming := []parsers.Test{{Name: "example.test.ts", Children: tc.leaves}}
+			got := MergeRerunTests([]parsers.Test{interruption}, incoming, RerunMergeOptions{WholePackages: true, WorkDir: workDir})
+			if kept := slices.ContainsFunc(got, func(test parsers.Test) bool { return test.PackageInterruption }); kept != tc.keepsMark {
+				t.Fatalf("kept package marker = %v, want %v", kept, tc.keepsMark)
+			}
+		})
 	}
 }
 
@@ -148,7 +200,7 @@ func TestMergeRerunTestsTakesTheLatestAttemptsStateAndDetail(t *testing.T) {
 	want := incoming
 	want.Attempts = []parsers.TestAttempt{{Sequence: 1, Started: started, Framework: parsers.Fixture, Failed: true, Detail: map[string]any{"outputs": "old"}}}
 
-	if got := MergeRerunTests(existing, []parsers.Test{incoming}); !reflect.DeepEqual(got, []parsers.Test{want}) {
+	if got := MergeRerunTests(existing, []parsers.Test{incoming}, RerunMergeOptions{}); !reflect.DeepEqual(got, []parsers.Test{want}) {
 		t.Fatalf("merged = %#v\nwant %#v", got, want)
 	}
 }
@@ -171,7 +223,7 @@ func TestMergeRerunTestsKeepsAFixtureStepsReplacedStateAsAnAttempt(t *testing.T)
 		{Framework: parsers.Fixture, Name: "not-run", Running: true},
 	}
 
-	merged := MergeRerunTests(existing, incoming)
+	merged := MergeRerunTests(existing, incoming, RerunMergeOptions{})
 
 	attempts := [][]parsers.TestAttempt{merged[0].Attempts, merged[1].Attempts, merged[2].Attempts}
 	want := [][]parsers.TestAttempt{

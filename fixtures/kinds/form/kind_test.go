@@ -127,6 +127,19 @@ steps:
     if: params.n == 5 && params.dry && params.db == "lab"
 `
 
+const defaultedParamsDocument = `kind: Fixture
+name: check environments
+params:
+  type: object
+  required: [environment]
+  properties:
+    environment: {type: string, enum: [qa, staging], default: qa}
+    dry: {type: boolean, default: true}
+steps:
+  - id: inspect
+    kind: record
+`
+
 var _ = Describe("form kind", func() {
 	var ran []string
 	BeforeEach(func() {
@@ -226,6 +239,42 @@ var _ = Describe("form kind", func() {
 		Expect(ran).To(Equal([]string{"inspect"}))
 	})
 
+	DescribeTable("asks for defaulted params in an interactive run",
+		func(supplied map[string]any, dry bool) {
+			prompter := answering(map[string]any{"environment": "staging", "dry": dry}, false)
+			opts := fixtures.RunOptions{Prompter: prompter, Params: supplied}
+
+			results := runDocument(context.Background(), defaultedParamsDocument, opts)
+
+			Expect(results[0].Status).To(Equal(task.StatusPASS), results[0].Error)
+			Expect(prompter.asked).To(HaveLen(1))
+			Expect(prompter.asked[0].Default).To(Equal(map[string]any{"environment": "qa", "dry": dry}))
+			Expect(outputsOf(results[0])).To(HaveKeyWithValue("environment", "staging"))
+		},
+		Entry("without supplied params", nil, true),
+		Entry("with only an optional param supplied", map[string]any{"dry": "false"}, false),
+	)
+
+	It("uses defaulted params in a noninteractive run", func() {
+		results := runDocument(context.Background(), defaultedParamsDocument, fixtures.RunOptions{})
+
+		Expect(results[0].Status).To(Equal(task.StatusPASS), results[0].Error)
+		Expect(outputsOf(results[0])).To(HaveKeyWithValue("environment", "qa"))
+		Expect(ran).To(Equal([]string{"inspect"}))
+	})
+
+	It("skips asking for defaulted params when an explicit param completes the form", func() {
+		prompter := answering(nil, true)
+		opts := fixtures.RunOptions{Prompter: prompter, Params: map[string]any{"environment": "staging"}}
+
+		results := runDocument(context.Background(), defaultedParamsDocument, opts)
+
+		Expect(results[0].Status).To(Equal(task.StatusPASS), results[0].Error)
+		Expect(prompter.asked).To(BeEmpty())
+		Expect(outputsOf(results[0])).To(HaveKeyWithValue("environment", "staging"))
+		Expect(ran).To(Equal([]string{"inspect"}))
+	})
+
 	It("asks params: prefilled with what was supplied and the schema defaults, over a connection picker", func() {
 		prompter := answering(map[string]any{"db": "lab", "n": float64(5), "dry": true}, false)
 
@@ -241,6 +290,53 @@ var _ = Describe("form kind", func() {
 		Expect(schema["properties"].(map[string]any)["db"]).To(HaveKeyWithValue("x-clicky-lookup", map[string]any{
 			"url": "/api/v1/connection?types=sql_server", "filter": "connection", "searchParam": "__lookup_q", "multi": false,
 		}))
+	})
+
+	Describe("a rerun prefilled with the previous run's answers", func() {
+		DescribeTable("still asks the form, starting from the previous answers under what was supplied",
+			func(document string, opts fixtures.RunOptions, prefill map[string]any) {
+				prompter := answering(map[string]any{"db": "lab", "n": float64(5), "expected": float64(5)}, false)
+				opts.Prompter = prompter
+
+				runDocument(context.Background(), document, opts)
+
+				Expect(prompter.asked).To(HaveLen(1))
+				Expect(prompter.asked[0].Default).To(Equal(prefill))
+			},
+			Entry("params answered last run", paramsDocument,
+				fixtures.RunOptions{Prefill: fixtures.FormPrefill{"params": {"db": "uat", "n": float64(7), "dry": false}}},
+				map[string]any{"db": "uat", "n": int64(7), "dry": false}),
+			Entry("a supplied param over the previous answer", paramsDocument,
+				fixtures.RunOptions{Params: map[string]any{"n": "5"}, Prefill: fixtures.FormPrefill{"params": {"db": "uat", "n": float64(7)}}},
+				map[string]any{"db": "uat", "n": int64(5), "dry": true}),
+			Entry("an answer to a property the form no longer declares", paramsDocument,
+				fixtures.RunOptions{Prefill: fixtures.FormPrefill{"params": {"db": "uat", "removed": "x"}}},
+				map[string]any{"db": "uat", "dry": true}),
+			Entry("an approval form", approvalDocument,
+				fixtures.RunOptions{Prefill: fixtures.FormPrefill{"approval": {"expected": float64(3), "reload": true}}},
+				map[string]any{"expected": int64(3), "reload": true}),
+		)
+
+		It("hands each file of a runner only its own previous answers", func() {
+			dir := GinkgoT().TempDir()
+			path := filepath.Join(dir, "form.fixture.yaml")
+			Expect(os.WriteFile(path, []byte(approvalDocument), 0o600)).To(Succeed())
+			prompter := answering(map[string]any{"expected": float64(5)}, false)
+			runner, err := fixtures.NewRunner(fixtures.RunnerOptions{
+				Paths: []string{path}, WorkDir: dir, Prompter: prompter,
+				Prefill: map[string]fixtures.FormPrefill{
+					path:                                     {"approval": {"expected": float64(3)}},
+					filepath.Join(dir, "other.fixture.yaml"): {"approval": {"expected": float64(9)}},
+				},
+			})
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = runner.Run()
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(prompter.asked).To(HaveLen(1))
+			Expect(prompter.asked[0].Default).To(Equal(map[string]any{"expected": int64(3), "reload": false}))
+		})
 	})
 
 	It("fails params: naming the missing keys before any other step runs when nothing can ask", func() {
@@ -335,6 +431,7 @@ steps:
 
 		results, _, err := fixtures.RunNodes(context.Background(), tree.Children, fixtures.RunOptions{
 			WorkDir: dir, ExecutablePath: executable, Prompter: prompter, RunID: "run-2",
+			Prefill:        fixtures.FormPrefill{fixtures.ParamsStepID: {"name": "previous"}},
 			ProcessRuntime: processruntime.Options{Timeout: &timeout},
 		})
 
@@ -346,5 +443,6 @@ steps:
 		Expect(prompter.asked).To(HaveLen(1))
 		Expect(prompter.asked[0].Owner).To(Equal("run-2"))
 		Expect(prompter.asked[0].Title).To(Equal("greeting"))
+		Expect(prompter.asked[0].Default).To(Equal(map[string]any{"name": "previous"}))
 	})
 })

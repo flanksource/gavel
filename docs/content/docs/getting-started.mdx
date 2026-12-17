@@ -97,7 +97,7 @@ Use the [Configuration reference](/docs/configuration-reference) for every `.gav
 gavel todo create --title "Fix parser error messages" --body @todo.md --verification @verification.md
 gavel todo list
 gavel todo steps 90ec80f0
-gavel todo run --follow 90ec80f0 --step plan --dry-run
+gavel todo run 90ec80f0 --step plan --dry-run
 ```
 
 Create `todo.md` and `verification.md` with your task and runnable checks first, and replace `90ec80f0` with the created reference. TODOs use a PostgreSQL workspace. Planning, approval, implementation, and verification are covered in [Todo engine](/docs/todo-engine) and [Todo run loop](/docs/todo-run-loop).

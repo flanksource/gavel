@@ -23,7 +23,7 @@ import (
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/captain/pkg/sandbox/substraterun"
-	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/todos/lifecycle"
@@ -632,6 +632,17 @@ func TestHostedTodoAskPutsItsQuestionToTheTodosOwner(t *testing.T) {
 		}
 	}
 	require.NotNil(t, ask.Handler, "the plan step's run asks through serve")
+
+	captain, err := captaindb.Use(db)
+	require.NoError(t, err)
+	// An agent calls tools only once its run has started. Captain records the start as
+	// running with the spec that runs, so a question asked before then would be held
+	// waiting and then overwritten back to running by the start.
+	require.Eventually(t, func() bool {
+		run, err := captain.GetPromptRun(context.Background(), promptRun)
+		require.NoError(t, err)
+		return run.State == captaindb.PromptRunStateRunning && run.RenderedSpec != nil
+	}, 30*time.Second, 50*time.Millisecond, "the run started")
 	type answer struct {
 		output any
 		err    error
@@ -644,8 +655,6 @@ func TestHostedTodoAskPutsItsQuestionToTheTodosOwner(t *testing.T) {
 		answered <- answer{output, err}
 	}()
 
-	captain, err := captaindb.Use(db)
-	require.NoError(t, err)
 	stored, err := captain.GetPromptRun(context.Background(), promptRun)
 	require.NoError(t, err)
 	approvals := "/api/todos/session/approvals?dir=" + workspace + "&sessionId=" + stored.SessionID.String()
@@ -718,7 +727,7 @@ func TestHostedRunSessionsAreSeenByThoseWhoSeeTheTodo(t *testing.T) {
 	status, stats = hostedCall(t, h.base, http.MethodGet, agentStatsPath, h.ada, "org:member", nil)
 	require.Equal(t, http.StatusOK, status, "the agent's own session, as the dashboard follows it: %v", stats)
 
-	transcriptPath := "/api/captain/sessions/" + admission
+	transcriptPath := "/api/v1/sessions/" + admission
 	status, transcript := hostedCall(t, h.base, http.MethodGet, transcriptPath, h.ada, "org:member", nil)
 	require.Equal(t, http.StatusOK, status, "the run's transcript: %v", transcript)
 
@@ -741,6 +750,13 @@ func TestHostedRunsUseTheRepositorysRuntimeForEachStep(t *testing.T) {
 	assert.Contains(t, steps, "run")
 	assert.Empty(t, context["runtimePresets"], "a hosted run picks no presets")
 	assert.NotEmpty(t, context["runtimes"])
+	for _, raw := range context["runtimes"].([]any) {
+		family := raw.(map[string]any)
+		for _, mode := range family["modes"].([]any) {
+			assert.NotEqual(t, "cmux", mode.(map[string]any)["mode"],
+				"%s offers cmux, which runs in a terminal on serve that a sandbox doesn't have", family["family"])
+		}
+	}
 
 	defaults := map[string]bool{}
 	for step, raw := range context["promptDefaults"].(map[string]any) {

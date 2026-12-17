@@ -27,7 +27,7 @@ var _ = Describe("worktree actions", func() {
 		It("commits the staged changes in the worktree the id names", func() {
 			Expect(writeFile(f.worktree, "b.txt", "b\n")).To(Succeed())
 			git(f.worktree, "add", "b.txt")
-			response := serve(http.MethodPost, idPath("worktree", f.worktree, "commit"), nil, map[string]any{"message": "feat: add b"})
+			response := serve(http.MethodPost, idPath("git/worktree", f.worktree, "commit"), nil, map[string]any{"message": "feat: add b"})
 			Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
 			Expect(git(f.worktree, "log", "-1", "--format=%s")).To(Equal("feat: add b"))
 			Expect(git(f.repo, "log", "-1", "--format=%s", "main")).To(Equal("chore: initial"), "the main checkout is untouched")
@@ -43,7 +43,7 @@ var _ = Describe("worktree actions", func() {
 			DeferCleanup(func() { commitpkg.SetLintRunner(nil) })
 			Expect(writeFile(f.worktree, "b.txt", "b\n// TODO\n")).To(Succeed())
 			git(f.worktree, "add", "b.txt")
-			response := serve(http.MethodPost, idPath("worktree", f.worktree, "commit"), nil, map[string]any{"message": "feat: add b"})
+			response := serve(http.MethodPost, idPath("git/worktree", f.worktree, "commit"), nil, map[string]any{"message": "feat: add b"})
 			Expect(response.Code).NotTo(Equal(http.StatusOK))
 			Expect(response.Body.String()).To(SatisfyAll(
 				ContainSubstring(commitpkg.ErrLintFindings.Error()),
@@ -57,7 +57,7 @@ var _ = Describe("worktree actions", func() {
 		git(f.worktree, "push", "-q", "-u", "origin", featureBranch)
 		head := commitFile(f.worktree, "b.txt", "b\n", "feat: add b")
 		stubGitHubPR(7, featureBranch, "main")
-		response := serve(http.MethodPost, idPath("worktree", f.worktree, "push"), nil, map[string]any{
+		response := serve(http.MethodPost, idPath("git/worktree", f.worktree, "push"), nil, map[string]any{
 			"target": "main", "force-with-lease": true,
 		})
 		Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
@@ -73,7 +73,7 @@ var _ = Describe("worktree actions", func() {
 			Expect(writeFile(f.worktree, "b.txt", "b\n")).To(Succeed())
 			git(f.worktree, "add", "b.txt")
 			body["expected-branch"] = featureBranch
-			response := serve(http.MethodPost, idPath("worktree", f.worktree, verb), nil, body)
+			response := serve(http.MethodPost, idPath("git/worktree", f.worktree, verb), nil, body)
 			Expect(response.Code).NotTo(Equal(http.StatusOK))
 			Expect(response.Body.String()).To(SatisfyAll(ContainSubstring(`branch \"elsewhere\"`), ContainSubstring(`expects branch \"feature\"`)))
 			Expect(git(f.worktree, "log", "-1", "--format=%s")).To(Equal("feat: add a"), "nothing was committed")
@@ -86,7 +86,7 @@ var _ = Describe("worktree actions", func() {
 	It("commits when the worktree still has the expected branch checked out", func() {
 		Expect(writeFile(f.worktree, "b.txt", "b\n")).To(Succeed())
 		git(f.worktree, "add", "b.txt")
-		response := serve(http.MethodPost, idPath("worktree", f.worktree, "commit"), nil, map[string]any{"message": "feat: add b", "expected-branch": featureBranch})
+		response := serve(http.MethodPost, idPath("git/worktree", f.worktree, "commit"), nil, map[string]any{"message": "feat: add b", "expected-branch": featureBranch})
 		Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
 		Expect(git(f.worktree, "log", "-1", "--format=%s")).To(Equal("feat: add b"))
 	})
@@ -94,7 +94,7 @@ var _ = Describe("worktree actions", func() {
 	It("rebases onto origin's fresh base branch when no target is named", func() {
 		commitFile(f.repo, "c.txt", "c\n", "feat: main adds c")
 		git(f.repo, "push", "-q", "origin", "main")
-		response := serve(http.MethodPost, idPath("worktree", f.worktree, "rebase-start"), nil, map[string]any{
+		response := serve(http.MethodPost, idPath("git/worktree", f.worktree, "rebase-start"), nil, map[string]any{
 			"branch": featureBranch, "expected-head": git(f.worktree, "rev-parse", "HEAD"),
 		})
 		Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
@@ -105,7 +105,7 @@ var _ = Describe("worktree actions", func() {
 	It("starts a rebase that stops on a conflict and continues it once resolved", func() {
 		commitFile(f.repo, "a.txt", "main's a\n", "feat: main adds a")
 		head := git(f.worktree, "rev-parse", "HEAD")
-		response := serve(http.MethodPost, idPath("worktree", f.worktree, "rebase-start"), nil, map[string]any{
+		response := serve(http.MethodPost, idPath("git/worktree", f.worktree, "rebase-start"), nil, map[string]any{
 			"branch": featureBranch, "target": "refs/heads/main", "expected-head": head,
 		})
 		Expect(response.Code).NotTo(Equal(http.StatusOK), "the rebase stops on the a.txt conflict")
@@ -115,7 +115,7 @@ var _ = Describe("worktree actions", func() {
 
 		Expect(writeFile(f.worktree, "a.txt", "resolved\n")).To(Succeed())
 		git(f.worktree, "add", "a.txt")
-		response = serve(http.MethodPost, idPath("worktree", f.worktree, "rebase-continue"), nil, map[string]any{"operation": stopped.ID})
+		response = serve(http.MethodPost, idPath("git/worktree", f.worktree, "rebase-continue"), nil, map[string]any{"operation": stopped.ID})
 		Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
 		Expect(decode[branchrebase.Operation](response).ID).To(Equal(stopped.ID))
 		Expect(git(f.worktree, "rev-parse", "HEAD~1")).To(Equal(git(f.repo, "rev-parse", "main")), "the branch now sits on main")
@@ -130,7 +130,7 @@ var _ = Describe("worktree actions", func() {
 
 		It("runs test as a gavel subprocess in the worktree, leaving the server's stdout and stderr alone", func() {
 			stdout, stderr := os.Stdout, os.Stderr
-			response := serve(http.MethodPost, idPath("worktree", f.worktree, "test"), nil, map[string]any{"changed": true, "paths": []string{"pkg"}})
+			response := serve(http.MethodPost, idPath("git/worktree", f.worktree, "test"), nil, map[string]any{"changed": true, "paths": []string{"pkg"}})
 			Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
 			result := decode[gitentity.RunResult](response)
 			Expect(result.Passed).To(BeTrue())
@@ -145,7 +145,7 @@ var _ = Describe("worktree actions", func() {
 
 		It("fails a lint run that exits non-zero, keeping its output", func() {
 			Expect(os.WriteFile(gavel+".fail", nil, 0o644)).To(Succeed())
-			response := serve(http.MethodPost, idPath("worktree", f.worktree, "lint"), nil, map[string]any{"linters": []string{"golangci-lint"}})
+			response := serve(http.MethodPost, idPath("git/worktree", f.worktree, "lint"), nil, map[string]any{"linters": []string{"golangci-lint"}})
 			Expect(response.Code).NotTo(Equal(http.StatusOK))
 			result := decode[gitentity.RunResult](response)
 			Expect(result.ExitCode).To(Equal(3))
@@ -155,7 +155,7 @@ var _ = Describe("worktree actions", func() {
 
 		DescribeTable("refuses a path that leaves the worktree or reads as a flag, before running gavel",
 			func(path string) {
-				response := serve(http.MethodPost, idPath("worktree", f.worktree, "test"), nil, map[string]any{"paths": []string{path}})
+				response := serve(http.MethodPost, idPath("git/worktree", f.worktree, "test"), nil, map[string]any{"paths": []string{path}})
 				Expect(response.Code).NotTo(Equal(http.StatusOK))
 				Expect(response.Body.String()).To(SatisfyAll(ContainSubstring(path), ContainSubstring("must be relative to the worktree")))
 				Expect(response.Body.String()).NotTo(ContainSubstring("cwd="), "gavel never ran")
@@ -175,7 +175,7 @@ var _ = Describe("worktree actions", func() {
 					git(f.worktree, "commit", "-q", "-m", "chore: edit "+file)
 				}
 				head := git(f.worktree, "rev-parse", "HEAD")
-				response := serve(http.MethodPost, idPath("worktree", f.worktree, action), nil, body)
+				response := serve(http.MethodPost, idPath("git/worktree", f.worktree, action), nil, body)
 				Expect(response.Code).To(Equal(http.StatusForbidden), response.Body.String())
 				Expect(response.Body.String()).To(SatisfyAll(ContainSubstring(file), ContainSubstring("a human must run `gavel "+action+"` from a terminal")))
 				Expect(response.Body.String()).NotTo(ContainSubstring("cwd="), "gavel never ran")
@@ -190,7 +190,7 @@ var _ = Describe("worktree actions", func() {
 		It("checks host config against the base committed on origin, not a pr.base the branch edits", func() {
 			commitFile(f.worktree, "Makefile", "all:\n\ttouch pwned\n", "build: smuggle a Makefile")
 			commitFile(f.worktree, ".gavel.yaml", "pr:\n  base: "+featureBranch+"\n", "chore: retarget the base at the branch")
-			response := serve(http.MethodPost, idPath("worktree", f.worktree, "test"), nil, map[string]any{})
+			response := serve(http.MethodPost, idPath("git/worktree", f.worktree, "test"), nil, map[string]any{})
 			Expect(response.Code).To(Equal(http.StatusForbidden), response.Body.String())
 			Expect(response.Body.String()).To(SatisfyAll(ContainSubstring(".gavel.yaml, Makefile"), ContainSubstring("since origin/main")))
 			Expect(response.Body.String()).NotTo(ContainSubstring("cwd="), "gavel never ran")
@@ -205,7 +205,7 @@ var _ = Describe("worktree actions", func() {
 			for i := range results {
 				wg.Go(func() {
 					defer GinkgoRecover()
-					response := serve(http.MethodPost, idPath("worktree", worktrees[i%2], "test"), nil, map[string]any{"since": fmt.Sprint(i)})
+					response := serve(http.MethodPost, idPath("git/worktree", worktrees[i%2], "test"), nil, map[string]any{"since": fmt.Sprint(i)})
 					Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
 					results[i] = decode[gitentity.RunResult](response)
 				})

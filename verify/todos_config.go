@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// TodosConfig configures `gavel todo run --follow`.
+// TodosConfig configures `gavel todo run`.
 type TodosConfig struct {
 	// Presets are the ordered runtime layers used when neither the step nor the
 	// request selects them.

@@ -23,12 +23,12 @@ import (
 	"github.com/flanksource/clicky/api/icons"
 	"github.com/flanksource/clicky/exec"
 	"github.com/flanksource/clicky/task"
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons-db/git"
 	commonsCtx "github.com/flanksource/commons/context"
 	"github.com/flanksource/commons/duration"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/baseline"
-	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/git/changeset"
 	"github.com/flanksource/gavel/prepare"
@@ -123,6 +123,7 @@ type TestOrchestrator struct {
 	selector            *selectorContext
 	remoteFrameworks    []Framework // RemoteFrameworks, parsed by Run
 	prepared            map[preparedPackage]prepare.Environment
+	goCache             *goCacheReport // nil outside a gavel-proxy job
 }
 
 // RunOptions configures test execution behavior.
@@ -175,6 +176,7 @@ type RunOptions struct {
 	FixturePrompter          fixtures.Prompter                `json:"-" yaml:"-"`                                                                                                                                   // Answers the fixtures' form steps (the --ui server's prompts); overrides the fixture runner's own.
 	FixtureRunID             string                           `json:"-" yaml:"-"`                                                                                                                                   // The prompt owner FixturePrompter files the fixtures' forms under.
 	FixtureParams            map[string]any                   `json:"-" yaml:"-"`                                                                                                                                   // Pre-supplied values for the fixtures' params: forms (a UI run request's params); overrides the fixture runner's own.
+	FixturePrefill           map[string]fixtures.FormPrefill  `json:"-" yaml:"-"`                                                                                                                                   // A previous run's form answers, by absolute fixture file then step id, that a UI rerun asks its forms prefilled with.
 	FixtureResume            *fixtures.Resume                 `json:"-" yaml:"-"`                                                                                                                                   // Restarts the fixture run at a step, reusing the earlier steps' results (--from-step, a UI "retry from here" rerun).
 	FixtureCommand           *fixtures.RerunBase              `json:"-" yaml:"-"`                                                                                                                                   // The command a copied rerun of the run's fixtures starts with.
 	Frameworks               []string                         `json:"frameworks,omitempty" yaml:"framework,omitempty" flag:"framework" help:"Select one or more frameworks (go, ginkgo, jest, vitest, playwright)"` // Restrict execution to these frameworks (e.g. jest, vitest, playwright, go, ginkgo). Empty = run every detected framework. Unknown names hard-fail.
@@ -214,14 +216,17 @@ type RunOptions struct {
 
 type fixtureOptions = fixtures.RunnerOptions
 
-// withFixtureForms hands runner the run's form prompter, prompt owner and
-// pre-supplied params, where the run has them.
+// withFixtureForms hands runner the run's form prompter, prompt owner,
+// pre-supplied params and form prefill, where the run has them.
 func (opts RunOptions) withFixtureForms(runner fixtures.RunnerOptions) fixtures.RunnerOptions {
 	if opts.FixturePrompter != nil {
 		runner.Prompter, runner.RunID = opts.FixturePrompter, opts.FixtureRunID
 	}
 	if opts.FixtureParams != nil {
 		runner.Params = opts.FixtureParams
+	}
+	if opts.FixturePrefill != nil {
+		runner.Prefill = opts.FixturePrefill
 	}
 	if opts.FixtureResume != nil {
 		runner.Resume = opts.FixtureResume
@@ -496,6 +501,9 @@ func findNearestGoModRoot(dir string) string {
 }
 
 func Run(opts RunOptions) (any, error) {
+	if opts.Updates != nil {
+		defer close(opts.Updates)
+	}
 	if err := opts.Configure(); err != nil {
 		return nil, err
 	}
@@ -548,10 +556,6 @@ func requireExecutedTests(result any, err error, allowEmpty bool) (any, error) {
 // runMultiRoot handles the case where starting paths span multiple git roots
 // by running a separate orchestration per root and merging the results.
 func runMultiRoot(base RunOptions, groups []testGroup) (any, error) {
-	if base.Updates != nil {
-		defer close(base.Updates)
-	}
-
 	baseWorkDir, err := filepath.Abs(base.WorkDir)
 	if err != nil {
 		return nil, err
@@ -592,10 +596,11 @@ func runMultiRoot(base RunOptions, groups []testGroup) (any, error) {
 				done <- last
 			}(g.workDir, prefix)
 
-			result, err = runSingleRootWithUpdateOwnership(opts, true)
+			result, err = runSingleRoot(opts)
+			close(groupUpdates)
 			streamedRoot = <-done
 		} else {
-			result, err = runSingleRootWithUpdateOwnership(opts, false)
+			result, err = runSingleRoot(opts)
 		}
 		var notDetected frameworkNotDetectedError
 		if errors.As(err, &notDetected) {
@@ -705,10 +710,6 @@ func sendTestUpdate(updates chan<- []parsers.Test, tree []parsers.Test) {
 }
 
 func runSingleRoot(opts RunOptions) (any, error) {
-	return runSingleRootWithUpdateOwnership(opts, true)
-}
-
-func runSingleRootWithUpdateOwnership(opts RunOptions, closeUpdates bool) (any, error) {
 	opts.Selection = opts.ChangeSelection()
 	ctx := opts.Context
 	if ctx == nil {
@@ -729,11 +730,7 @@ func runSingleRootWithUpdateOwnership(opts RunOptions, closeUpdates bool) (any, 
 
 	var streamer *TestStreamer
 	if opts.Updates != nil {
-		if closeUpdates {
-			streamer = NewTestStreamer(opts.Updates)
-		} else {
-			streamer = NewSharedTestStreamer(opts.Updates)
-		}
+		streamer = NewSharedTestStreamer(opts.Updates)
 		defer streamer.Done()
 	}
 
@@ -847,7 +844,14 @@ func (o *TestOrchestrator) Run() (parsers.TestSuiteResults, error) {
 		o.remoteFrameworks = append(o.remoteFrameworks, fw)
 	}
 
+	ctx := o.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	o.goCache = newGoCacheReport()
 	results, err := o.detectAndRun(detected)
+	// A cancelled run still reports the packages it finished.
+	o.goCache.send(context.WithoutCancel(ctx))
 	// Safe as Info again: clicky's task renderer installs a serializing
 	// logger writer while active, so this line waits on the same mutex
 	// as tick renders and can't interleave mid-frame.

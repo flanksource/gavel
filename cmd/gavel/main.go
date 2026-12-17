@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -32,8 +34,9 @@ var (
 )
 
 var rootCmd = &cobra.Command{
-	Use:   "gavel",
-	Short: "Gavel CLI",
+	Use:           "gavel",
+	Short:         "Gavel CLI",
+	SilenceErrors: true,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		clicky.Flags.UseFlags()
 		dir, err := processWorkingDir()
@@ -212,13 +215,14 @@ func gavelMCPExcludedCommands() []string {
 		"^ci$", "^ci ", "^runner$", "^runner ",
 		// long-running servers that would block the MCP request indefinitely
 		"^edit$", "^credential-provider$",
-		// hidden branch-landing internals (the dashboard's checkout flows run them);
+		// hidden branch-landing internals (the dashboard's checkout flows run them)
+		// and the hidden __ helpers gavel starts itself;
 		// the in-process catalog never offers a hidden command, so neither does MCP
-		"^git merge$", "^git promote$",
+		"^git merge$", "^git promote$", "^__",
 		// an entity's `list` subcommand is the same operation as the entity
 		// command itself, which is the list tool; the catalog offers it once
 		"^comments list$", "^comment-lint list$", "^todo list$", "^project list$", "^prompt list$",
-		"^worktree list$", "^branch list$",
+		"^git worktree list$", "^git branch list$",
 		"^ssh$", "^ssh ",
 		"^ui$", "^ui ",
 		// top-level lint/test are enough; framework/linter aliases duplicate the same options
@@ -244,7 +248,7 @@ func gavelMCPExcludedCommands() []string {
 
 // inProcessExcludedCommands are excluded from the in-process catalog on top of
 // gavelMCPExcludedCommands. Plain test and lint run in the serving process and
-// write its exit code; a call uses worktree_test and worktree_lint, which run
+// write its exit code; a call uses git_worktree_test and git_worktree_lint, which run
 // them as subprocesses. `gavel mcp` is its own process and keeps them.
 func inProcessExcludedCommands() []string {
 	return append(gavelMCPExcludedCommands(), "^test$", "^lint$")
@@ -333,8 +337,8 @@ func gavelMCPFormatIgnoredParams() []string {
 }
 
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == fixtures.WorkerCommand {
-		wio, err := fixtures.WorkerProcessIO()
+	if len(os.Args) >= 2 && len(os.Args) <= 3 && os.Args[1] == fixtures.WorkerCommand {
+		wio, err := fixtureWorkerIO(os.Args[2:])
 		if err == nil {
 			err = fixtures.RunWorker(wio)
 		}
@@ -352,6 +356,29 @@ func main() {
 	os.Exit(code)
 }
 
+// fixtureWorkerIO is the protocol of the hidden fixture worker command: fds 3
+// and 4 by default, stdio with --stdio (a worker on a remote runner). The
+// local worker resolves its steps' runsOn targets itself, as the run that
+// started it would have.
+func fixtureWorkerIO(args []string) (wio fixtures.WorkerIO, err error) {
+	switch {
+	case len(args) == 0 || len(args) == 1 && args[0] == fixtures.WorkerMutationsFlag:
+		if wio, err = fixtures.WorkerProcessIO(); err != nil {
+			return wio, err
+		}
+		wio.AllowPRMutations = len(args) == 1
+		resolver, err := newRunnerResolver(".")
+		if err != nil {
+			return wio, fmt.Errorf("remote runners: %w", err)
+		}
+		wio.Runners = resolver
+		return wio, nil
+	case len(args) == 1 && args[0] == fixtures.WorkerStdioFlag:
+		return fixtures.WorkerStdIO()
+	}
+	return fixtures.WorkerIO{}, fmt.Errorf("%s: unknown arguments %q; want none, %s or %s", fixtures.WorkerCommand, args, fixtures.WorkerStdioFlag, fixtures.WorkerMutationsFlag)
+}
+
 func execute() int {
 	defer shutdown.RecoverAndShutdown()
 	// Commands register in init() across files, so the tree is only complete
@@ -366,11 +393,41 @@ func execute() int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	err := rootCmd.Execute()
-	flushCommandTelemetry(err)
+	args, err := prAIFixArgs(os.Args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	rootCmd.SetArgs(args)
+	err = rootCmd.Execute()
+	flushCommandTelemetry(err)
+	if err != nil {
+		printCommandError(os.Stderr, err)
+		return 1
+	}
 	return exitCode
+}
+
+// reportedError keeps the cause for snapshots, telemetry and exit status when
+// a task or the parent runner already owns the terminal diagnostic.
+type reportedError struct{ error }
+
+func (e reportedError) Unwrap() error { return e.error }
+
+func printCommandError(w io.Writer, err error) {
+	if _, reported := errors.AsType[reportedError](err); reported {
+		switch e := err.(type) {
+		case reportedError:
+			return
+		case testRunFailure:
+			printCommandError(w, e.Unwrap())
+			return
+		case interface{ Unwrap() []error }:
+			for _, cause := range e.Unwrap() {
+				printCommandError(w, cause)
+			}
+			return
+		}
+	}
+	fmt.Fprintln(w, err)
 }

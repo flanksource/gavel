@@ -1,6 +1,6 @@
 // Package entity declares a registered project's git worktrees and branches as
-// clicky entities: one declaration generates `gavel worktree …` and
-// `gavel branch …`, their /api/v1 routes, OpenAPI, MCP and chat tools, and the
+// clicky entities: one declaration generates `gavel git worktree …`
+// and `gavel git branch …`, their /api/v1 routes, OpenAPI, MCP and chat tools, and the
 // native lookups pickers read. A worktree is addressed by its absolute path and
 // every operation runs against that worktree, never a call's working directory.
 package entity

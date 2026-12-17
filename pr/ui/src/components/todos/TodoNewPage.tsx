@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { Field, Button, Select } from '@flanksource/clicky-ui/components';
 import { UiClose } from '@flanksource/clicky-ui/icons';
 import { useProcStatus } from '../../procStatusQuery';
@@ -18,7 +17,7 @@ import {
   closedStatuses, compareRecentTodos, detectProjectDir, firstParam, listParam, modeFromParams,
   oneOf, parseBool, returnTarget, todoMatchesSearch, type TodoNewMode,
 } from './todoNewParams';
-import { todoListQueryOptions } from './todoQueries';
+import { useWorkspaceTodoList } from './todoRows';
 import { embedAttachment, embedParentOrigin, postToEmbedParent } from './embedParent';
 
 // TodoNewPage is the focused, full-page todo form served at /todos/new. Unlike
@@ -101,10 +100,7 @@ export function TodoNewPage({ projects, projectError = '' }: { projects: Project
   const tagCounts = useTodoTagCounts(dir, mode === 'new' && !workspaceMissing);
   // The list also backs the recent chips, so it loads whenever there are chips
   // to refresh — their titles stay current and closed or deleted todos drop out.
-  const existingTodosQuery = useQuery({
-    ...todoListQueryOptions(dir),
-    enabled: (mode === 'existing' || recentForDir.length > 0) && !!dir,
-  });
+  const existingTodosQuery = useWorkspaceTodoList(dir, { enabled: mode === 'existing' || recentForDir.length > 0 });
   const createTodo = useCreateTodoMutation(dir);
   const commentTodo = useUpdateTodoMutation(dir, `Failed to add comment to todo ${selectedRef}`);
   const existingTodos = useMemo(() => existingTodosQuery.data?.items ?? [], [existingTodosQuery.data]);

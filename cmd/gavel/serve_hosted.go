@@ -25,6 +25,7 @@ import (
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/commons/properties"
 	"github.com/flanksource/gavel/api"
+	"github.com/flanksource/gavel/billing"
 	"github.com/flanksource/gavel/budget"
 	gavelctx "github.com/flanksource/gavel/context"
 	"github.com/flanksource/gavel/forge"
@@ -51,6 +52,11 @@ import (
 // clerkBackendHTTPClient reaches Clerk's Backend API; nil is the default client. It is a
 // package variable so tests can route it to a fake Clerk.
 var clerkBackendHTTPClient *http.Client
+
+// clerkBackend reaches Clerk's Backend API with the instance's secret key.
+func clerkBackend(opts DashboardOptions) api.ClerkOrganizations {
+	return api.ClerkOrganizations{SecretKey: opts.clerkSecretKey, HTTPClient: clerkBackendHTTPClient}
+}
 
 const (
 	// orgIdleTTL is how long an organization's dashboard stays built without requests.
@@ -153,7 +159,17 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	}
 	issuer := strings.TrimRight(opts.ClerkIssuer, "/")
 	authConfig := ui.AuthConfigResponse{Mode: authClerk, PublishableKey: opts.ClerkPublishableKey, Issuer: issuer, ClientID: opts.ClerkClientID}
-	backend := api.ClerkOrganizations{SecretKey: opts.clerkSecretKey, HTTPClient: clerkBackendHTTPClient}
+	backend := clerkBackend(opts)
+	var billingWebhook *ui.BillingWebhook
+	if opts.Billing == billingClerk {
+		verifier, err := api.NewClerkWebhook(opts.clerkWebhookSecret)
+		if err != nil {
+			return hostedStack{}, fmt.Errorf("CLERK_WEBHOOK_SIGNING_SECRET: %w", err)
+		}
+		store := billing.Store{DB: db}
+		billingWebhook = &ui.BillingWebhook{Webhook: verifier, Clerk: backend, Store: store, Issuer: issuer}
+		go reconcilePlansEvery(ctx, func(ctx context.Context) ([]string, error) { return store.Reconcile(ctx, backend, issuer) })
+	}
 	jwks := api.NewJWKSCache(issuer+"/.well-known/jwks.json", authHTTPClient, 10*time.Minute)
 	auth := &ui.Authenticator{
 		Session:   api.SessionVerifier{Issuer: issuer, AuthorizedParties: []string{strings.TrimRight(opts.PublicURL, "/")}, JWKS: jwks},
@@ -250,6 +266,10 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	// stop waits for the organizations' PR polls and repository syncs, which it never cancels
 	// partway through.
 	var orgWork sync.WaitGroup
+	listings, closeListings, err := openDashboardListings(ctx, opts.cacheURL())
+	if err != nil {
+		return hostedStack{}, err
+	}
 	orgs := ui.NewOrgServers(func(ctx context.Context, scope tenant.Scope) (*ui.Server, error) {
 		cfg, err := ui.LoadOrgSearchConfig(ctx, db, scope.OrgID)
 		if err != nil {
@@ -282,6 +302,7 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 			})
 		}
 		srv.SetAuthConfig(authConfig)
+		srv.SetListings(ctx, listings)
 		if err := srv.StartWorkspaceData(ctx, db); err != nil {
 			return nil, err
 		}
@@ -314,7 +335,7 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		}
 	}
 	if dispatcher != nil {
-		platformAPI.RunLifetime = dispatcher.RunLifetime()
+		platformAPI.RunLifetime, platformAPI.Plans = dispatcher.RunLifetime(), dispatcher.Plans
 	}
 	if dispatcher != nil && dispatcher.Templates != nil {
 		platformAPI.Sizes = dispatcher.Templates
@@ -345,6 +366,7 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		orgs.Close()
 		stopShell()
 		orgWork.Wait()
+		closeListings()
 	}
 	// CI jobs authenticate with their own credential, not a Clerk session: a GitHub Actions OIDC
 	// token, a GitLab CI ID token, or an Azure Pipelines job's access token. GitLab keys come only
@@ -375,6 +397,10 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 			credentials.GitHubToken = app.ReadOnlyInstallationToken
 		}
 		root.Handle("/api/credentials/", credentials.Handler())
+	}
+	// Clerk Billing's events arrive signed by Clerk, not with a session.
+	if billingWebhook != nil {
+		root.Handle(billingWebhookPath, billingWebhook)
 	}
 	root.Handle("/", auth.Middleware(mux, shell.Handler()))
 	return hostedStack{handler: root, members: auth.Members, stop: stop, dispatcher: dispatcher}, nil

@@ -12,7 +12,7 @@ The todo engine is Gavel's task execution layer. It turns work items into struct
 gavel todo list
 gavel todo create --title "Fix flaky parser" # [!code highlight] [!code note:create issue]
 gavel todo get 90ec80f0 # [!code word:90ec80f0]
-gavel todo run --follow 90ec80f0 # [!code focus] [!code note:agent loop]
+gavel todo run 90ec80f0 # [!code focus] [!code note:agent loop]
 gavel todo check 90ec80f0 # [!code info] [!code note:definition of done]
 ```
 
@@ -70,7 +70,7 @@ uses the `new` alias and reads a full markdown body from a file. Line 3 sets
 priority and initial status explicitly. Line 4 creates a durable Captain plan
 awaiting review plus a persisted definition-of-done fixture. Line 5 records the
 supplied plan as reviewed and approved, leaving the todo pending and ready for
-`todo run --follow`.
+`todo run`.
 
 `--body`, `--plan`, and `--verification` accept inline text or an `@path` file
 reference. Relative paths resolve from `--cwd`; prefix a literal leading `@`
@@ -184,7 +184,7 @@ The todo engine deliberately reuses fixture parsing for verification sections. T
 
 ## Verification results
 
-Every definition-of-done evaluation is persisted with the prompt run that produced it — both an explicit `gavel todo check` and the in-loop check a `gavel todo run --follow` performs. The dashboard's **Verification** tab lists those attempts newest-first, so a failed check survives a reload, and its tab badge turns red while the latest attempt is failing.
+Every definition-of-done evaluation is persisted with the prompt run that produced it — both an explicit `gavel todo check` and the in-loop check a `gavel todo run` performs. The dashboard's **Verification** tab lists those attempts newest-first, so a failed check survives a reload, and its tab badge turns red while the latest attempt is failing.
 
 Each attempt exposes its evidence through four sub-tabs:
 
@@ -240,11 +240,11 @@ Use paths and tools that exist in your project. The fixture is persisted separat
 
 ```bash
 gavel todo steps 90ec80f0
-gavel todo run --follow 90ec80f0 --step plan --dry-run
-gavel todo run --follow 90ec80f0 --step plan
+gavel todo run 90ec80f0 --step plan --dry-run
+gavel todo run 90ec80f0 --step plan
 gavel todo plan show 90ec80f0
 gavel todo plan approve 90ec80f0
-gavel todo run --follow 90ec80f0 --step run
+gavel todo run 90ec80f0 --step run
 gavel todo check 90ec80f0
 ```
 

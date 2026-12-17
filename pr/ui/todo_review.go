@@ -218,15 +218,17 @@ func (s *Server) handleTodoPlanRevise(w http.ResponseWriter, r *http.Request) {
 		writeTodoError(w, http.StatusBadRequest, err)
 		return
 	}
-	// Revise re-enters the plan step: it continues the plan run's own
-	// configuration, resuming its session with the feedback as the next turn
-	// when the requested runtime can continue it, and otherwise planning afresh
-	// with the feedback in the todo's own prompt.
+	// A fresh hosted sandbox has no transcript. Only local revisions can resume.
 	c := run.Continuation{
 		Dir: source.Dir, Provider: provider, Todo: todo, Prior: planRun,
 		Override: override, Step: string(types.PlanPhase),
 	}
-	opts, err := run.Revise(r.Context(), c, feedback)
+	var opts run.Options
+	if source.Hosted != nil {
+		opts, err = run.Continue(c)
+	} else {
+		opts, err = run.Revise(r.Context(), c, feedback)
+	}
 	if err != nil {
 		writeTodoError(w, http.StatusBadRequest, err)
 		return

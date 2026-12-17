@@ -56,7 +56,9 @@ export function RecordsPanel({ base, records }: { base: string; records: Records
   const surfaceKey = recordsSurfaceKey(records.kind);
   return (
     <QueryClientProvider client={queryClient}>
-      <RecordsCatalog client={client} surfaceKey={surfaceKey} records={records} />
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col p-density-4" data-records-panel="">
+        <RecordsCatalog client={client} surfaceKey={surfaceKey} records={records} />
+      </div>
     </QueryClientProvider>
   );
 }

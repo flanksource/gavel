@@ -232,6 +232,10 @@ func TestFindGavelArtifacts(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			for i := range tt.comments {
+				tt.comments[i].Author = "github-actions[bot]"
+				tt.comments[i].IsIssueComment = true
+			}
 			got := FindGavelArtifacts(tt.comments)
 			if len(got) != len(tt.want) {
 				t.Fatalf("len = %d, want %d (got=%+v)", len(got), len(tt.want), got)

@@ -48,7 +48,7 @@ function usePolled<T>(load: (() => Promise<T>) | null) {
       generation.current++;
       clearInterval(timer);
     };
-  }, [refresh]);
+  }, [load, refresh]);
   return { ...value, refresh };
 }
 
@@ -78,7 +78,7 @@ export function useProjectUnread(projects: readonly CommentProject[] | undefined
   const { data, error } = usePolled(projects ? load : null);
   useEffect(() => {
     if (error) onError(`unread comments: ${error}`);
-  }, [error]);
+  }, [error, onError]);
   return data ?? 0;
 }
 

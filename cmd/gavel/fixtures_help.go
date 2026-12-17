@@ -19,6 +19,7 @@ func fixturesHelp(cmd *cobra.Command) api.Text {
 		Append("    ").Add(fixtureHelpDim("Quote globs so Gavel expands them. --schema takes no fixture files.")).NewLine().
 		Append("    ").Add(fixtureHelpDim("A fixture's params: are also flags (--<name> <value>); gavel fixtures <file> --help lists them.")).NewLine().
 		Add(fixturesTypedHelp())
+	t = fixturesWorkflowCommandsHelp(t)
 	t = fixturesMarkdownFrontmatterHelp(t)
 	t = fixturesMarkdownTablesHelp(t)
 	t = fixturesCommandBlocksHelp(t)
@@ -49,6 +50,23 @@ func fixtureHelpDim(s string) api.Text { return clicky.Text(s, "text-muted") }
 
 func fixtureHelpOption(k, v string) api.Text {
 	return clicky.Text("    ").Append(k, "text-yellow-400").Append("  " + v).NewLine()
+}
+
+func fixturesWorkflowCommandsHelp(t api.Text) api.Text {
+	return t.Add(fixtureHelpHeading("WORKFLOW COMMANDS")).
+		Append("  Print each marker at the start of its own line on stdout or stderr. Gavel reads it as the step runs.").NewLine().NewLine().
+		Add(fixtureHelpOption("::progress::3/10", "Set the live progress bar to 3 of 10")).
+		Add(fixtureHelpOption("::progress done=3,total=10::", "Set progress using done and total properties")).
+		Add(fixtureHelpOption("::description::Applying migrations", "Set the live step description")).
+		Add(fixtureHelpOption("::status::Migration 3 complete", "Set the live status line")).
+		Add(fixtureHelpOption("::group::Name and ::endgroup::", "Open and close a collapsible log group")).
+		Add(fixtureHelpOption("::notice::message", "Add an informational finding")).
+		Add(fixtureHelpOption("::warning::message", "Add a warning and mark a passing step as warned")).
+		Add(fixtureHelpOption("::error::message", "Add an error and fail the step even if the command exits 0")).
+		Add(fixtureHelpOption("::debug::message", "Write a debug log entry")).
+		Add(fixtureHelpOption("::stop-commands::token and ::token::", "Pause and resume marker parsing")).NewLine().
+		Append("  Markers appear in the raw step log. Only group markers also appear in stdout and stderr assertions.").NewLine().
+		Add(fixtureHelpCode(`  printf '%s\n' '::progress::3/10' >&2`)).NewLine()
 }
 
 func fixturesMarkdownFrontmatterHelp(t api.Text) api.Text {
@@ -188,6 +206,7 @@ func fixturesFenceSyntaxHelp(t api.Text) api.Text {
 		Add(fixtureHelpOption("pwsh, powershell", "pwsh -Command <content>")).
 		Add(fixtureHelpOption("go", "go <content>")).
 		Add(fixtureHelpOption("test, lint (or yaml test/yaml lint)", "Run the test / lint engine (see FORMAT 4)")).NewLine().
+		Add(fixtureHelpOption("yaml pull_request", "Read PR status. Commit, push and resolve require --allow-pr-mutations.")).NewLine().
 		Append("  Non-executable labels (parsed as config): ", "text-muted").Add(fixtureHelpCode("yaml, frontmatter, json")).NewLine()
 
 	// Inline code fence attributes

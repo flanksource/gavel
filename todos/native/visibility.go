@@ -55,6 +55,19 @@ func visibleIssue(ctx context.Context, alias string) (string, []any) {
 	return "(" + alias + ".visibility = 'public' OR " + alias + ".created_by_user_id = ?)", []any{*scope.UserID}
 }
 
+// Sees is visibleIssue as a predicate, for issues read outside the database: whether the
+// context's user sees an issue of visibility created by createdBy (a user ID, empty for none).
+func Sees(ctx context.Context) func(visibility, createdBy string) bool {
+	scope := viewer(ctx)
+	if scope == nil {
+		return func(string, string) bool { return true }
+	}
+	user := scope.UserID.String()
+	return func(visibility, createdBy string) bool {
+		return Visibility(visibility) == VisibilityPublic || createdBy == user
+	}
+}
+
 // requireChangeable is RequireChangeable for the transaction's user.
 func requireChangeable(tx *gorm.DB, id uuid.UUID, createdBy *uuid.UUID) error {
 	return RequireChangeable(tx.Statement.Context, id, createdBy)

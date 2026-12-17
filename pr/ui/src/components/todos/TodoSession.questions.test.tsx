@@ -32,7 +32,7 @@ it('answers an envelope question in the real Transcript after failed verificatio
     const url = new URL(String(input), 'http://localhost');
     if (url.pathname === '/api/todos/session/detail') return Response.json({ attempts: [attempt] });
     if (url.pathname === '/api/todos/session/stats') return Response.json({ state: answerBody ? 'working' : 'ask', inProgress: !!answerBody });
-    if (url.pathname === '/api/captain/sessions/ask-admission') return Response.json({ id: 'ask-admission', messages: [] });
+    if (url.pathname === '/api/v1/sessions/ask-admission') return Response.json({ id: 'ask-admission', messages: [] });
     if (url.pathname === '/api/todos/answer') {
       answerBody = JSON.parse(init?.body as string);
       return new Response(

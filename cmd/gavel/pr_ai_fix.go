@@ -23,6 +23,15 @@ import (
 type PRFixOptions struct {
 	Repo          string   `flag:"repo" short:"R" help:"GitHub owner/repo a bare PR number belongs to"`
 	MaxIterations int      `flag:"max-iterations" help:"Max fix→push→re-poll rounds; 0 uses the pr.fix prompt's workflow.verify.maxIterations"`
+	Follow        bool     `flag:"follow" help:"Wait until the selected checks and comments settle before fixing"`
+	FailFast      bool     `flag:"fail-fast" help:"With --follow, start as soon as any check fails definitively"`
+	Interval      string   `flag:"interval" help:"Poll interval (e.g. 30s, 1m)" default:"30s"`
+	Logs          bool     `flag:"logs" help:"Give the agent the logs of failed, timed out and cancelled jobs"`
+	TailLogs      int      `flag:"tail-logs" help:"Last N lines per job log (0 for all, with --logs)" default:"100"`
+	Comments      []string `flag:"comments" help:"Only these review comments, by ID or @author patterns"`
+	Actions       []string `flag:"actions" help:"Only these workflow actions, by MatchItem patterns"`
+	HeadSHA       string   `flag:"head-sha" help:"Require this PR head SHA"`
+	WholePR       bool     `flag:"whole-pr" help:"Require all checks and actionable review threads to be green"`
 	Worktree      bool     `flag:"worktree" help:"Work in a fresh git worktree checked out at the PR head instead of the current checkout"`
 	Args          []string `args:"true"`
 
@@ -80,8 +89,14 @@ func runPRFix(ctx context.Context, opts PRFixOptions) (any, error) {
 			return nil, err
 		}
 	}
+	interval, err := time.ParseDuration(opts.Interval)
+	if err != nil || interval <= 0 {
+		return nil, fmt.Errorf("invalid --interval %q: expected a positive duration", opts.Interval)
+	}
 	ghOpts := github.Options{WorkDir: workDir, Repo: repo}
-	result, _, err := prwatch.Run(prwatch.WatchOptions{Context: ctx, Options: ghOpts, PRNumber: target.PR, Interval: time.Second})
+	result, _, err := prwatch.Run(prwatch.WatchOptions{Context: ctx, Options: ghOpts, PRNumber: target.PR, Interval: interval,
+		Follow: opts.Follow, FailFast: opts.FailFast, Logs: opts.Logs, TailLogs: opts.TailLogs, Comments: opts.Comments,
+		Actions: opts.Actions, ExpectedHead: opts.HeadSHA, WholePR: opts.WholePR})
 	if err != nil {
 		return nil, fmt.Errorf("read PR #%d's status: %w", target.PR, err)
 	}

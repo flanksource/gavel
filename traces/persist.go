@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/commons-db/blob"
 )
 
 // Persist copies every file of the run's store to traces/<runID>/ in dst. Call it once Close

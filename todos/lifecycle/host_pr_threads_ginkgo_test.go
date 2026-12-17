@@ -70,18 +70,20 @@ var _ = ginkgo.Describe("PR turn thread resolution guards", func() {
 		gomega.Expect(local).To(gomega.BeEmpty())
 	})
 
-	ginkgo.It("rejects unknown, unresolvable, or not-open-at-prepare threads before resolving any", func() {
+	ginkgo.It("rejects unknown or not-open-at-prepare threads before resolving any", func() {
+		// "other" is what a GitHub App installation token sees: viewerCanResolve is false
+		// even though the app may resolve it.
 		prepared := &model.StatusSnapshot{PR: &model.PRInfo{ReviewThreads: []model.PRComment{
 			{ThreadID: "addressed", CanResolve: true}, {ThreadID: "other"}, {ThreadID: "done", CanResolve: true, IsResolved: true},
 		}}}
 		open := openThreads(prepared)
-		gomega.Expect(open).To(gomega.Equal(map[string]bool{"addressed": true}))
+		gomega.Expect(open).To(gomega.Equal(map[string]bool{"addressed": true, "other": true}))
 		snapshot := &model.StatusSnapshot{PR: &model.PRInfo{State: "OPEN", HeadRefOID: "pushed", ReviewThreads: []model.PRComment{
 			{ThreadID: "addressed", CanResolve: true}, {ThreadID: "other"}, {ThreadID: "done", CanResolve: true}, {ThreadID: "injected", CanResolve: true},
 		}}}
 		gomega.Expect(validateAddressedThreads(snapshot, "pushed", []string{"addressed"}, open)).To(gomega.Succeed())
 		gomega.Expect(validateAddressedThreads(snapshot, "pushed", []string{"addressed", "foreign"}, open)).To(gomega.MatchError(gomega.ContainSubstring("does not belong")))
-		gomega.Expect(validateAddressedThreads(snapshot, "pushed", []string{"other"}, open)).To(gomega.MatchError(gomega.ContainSubstring("cannot be resolved")))
+		gomega.Expect(validateAddressedThreads(snapshot, "pushed", []string{"other"}, open)).To(gomega.Succeed())
 		gomega.Expect(validateAddressedThreads(snapshot, "pushed", []string{"injected"}, open)).To(gomega.MatchError(gomega.ContainSubstring("was not open when this run was prepared")))
 		gomega.Expect(validateAddressedThreads(snapshot, "pushed", []string{"done"}, open)).To(gomega.MatchError(gomega.ContainSubstring("was not open when this run was prepared")))
 		gomega.Expect(validateAddressedThreads(snapshot, "old", []string{"addressed"}, open)).To(gomega.HaveOccurred())

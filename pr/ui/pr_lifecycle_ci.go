@@ -4,20 +4,41 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/flanksource/commons-db/git"
 	"github.com/flanksource/gavel/github"
 	prlifecycle "github.com/flanksource/gavel/pr/lifecycle"
 	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/prwatch"
 )
 
-func (s *Server) prLifecycleFailures(host prlifecycle.Host, snapshot prlifecycle.Snapshot) ([]prlifecycle.Failure, error) {
-	comments := make([]model.PRComment, 0, len(snapshot.Activity))
-	for _, activity := range snapshot.Activity {
-		comments = append(comments, model.PRComment{Body: activity.Body})
+func lifecycleArtifacts(number int, activities []git.PullRequestActivity) ([]github.GavelArtifact, error) {
+	// The GitHub provider labels both issue and review comments as PullRequestComment.
+	prefix := fmt.Sprintf("/issues/%d/comments:", number)
+	comments := make([]model.PRComment, 0, len(activities))
+	for _, activity := range activities {
+		rawID, issueComment := strings.CutPrefix(activity.ID, prefix)
+		if activity.Kind != git.PullRequestComment || !issueComment {
+			continue
+		}
+		id, err := strconv.ParseInt(rawID, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("PR comment ID %q: %w", activity.ID, err)
+		}
+		comments = append(comments, model.PRComment{
+			ID: id, Author: activity.Author, Body: activity.Body, URL: activity.URL, CreatedAt: activity.CreatedAt, IsIssueComment: true,
+		})
 	}
-	artifacts := github.FindGavelArtifacts(comments)
+	return github.FindGavelArtifacts(comments), nil
+}
+
+func (s *Server) prLifecycleFailures(host prlifecycle.Host, snapshot prlifecycle.Snapshot) ([]prlifecycle.Failure, error) {
+	artifacts, err := lifecycleArtifacts(host.Number, snapshot.Activity)
+	if err != nil {
+		return nil, err
+	}
 	options := s.ghOpts
 	options.Repo = host.Repo.FullName()
 	result := []prlifecycle.Failure{}
@@ -26,7 +47,9 @@ func (s *Server) prLifecycleFailures(host prlifecycle.Host, snapshot prlifecycle
 		if err != nil {
 			return nil, fmt.Errorf("PR CI run %d: %w", artifact.RunID, err)
 		}
-		if run.HeadSHA != snapshot.PR.HeadSHA {
+		// A sticky comment can still link an earlier attempt's artifact after a rerun at the
+		// same head passed: that run's failures are gone.
+		if run.HeadSHA != snapshot.PR.HeadSHA || strings.EqualFold(run.Conclusion, "success") {
 			continue
 		}
 		var completedAt time.Time
@@ -43,18 +66,27 @@ func (s *Server) prLifecycleFailures(host prlifecycle.Host, snapshot prlifecycle
 		if summary.Error != "" {
 			return nil, fmt.Errorf("PR CI artifact %d: %s", artifact.ArtifactID, summary.Error)
 		}
-		encoded, err := json.Marshal(summary)
+		failures, err := lifecycleFailures(summary, run.HeadSHA, completedAt)
 		if err != nil {
 			return nil, err
 		}
-		for _, classified := range []struct {
-			kind   string
-			failed bool
-		}{{"test", summary.TestsFailed > 0}, {"lint", summary.LintViolations > 0}} {
-			if !classified.failed {
-				continue
-			}
-			result = append(result, prlifecycle.Failure{Kind: classified.kind, RunID: strconv.FormatInt(artifact.RunID, 10) + ":" + strconv.FormatInt(artifact.ArtifactID, 10), HeadSHA: run.HeadSHA, Summary: string(encoded), URL: artifact.ArtifactURL, At: completedAt})
+		result = append(result, failures...)
+	}
+	return result, nil
+}
+
+func lifecycleFailures(summary *GavelResultsSummary, head string, at time.Time) ([]prlifecycle.Failure, error) {
+	encoded, err := json.Marshal(summary)
+	if err != nil {
+		return nil, err
+	}
+	var result []prlifecycle.Failure
+	for _, classified := range []struct {
+		kind   string
+		failed bool
+	}{{"test", summary.TestsFailed > 0}, {"lint", summary.LintViolations > 0}} {
+		if classified.failed {
+			result = append(result, prlifecycle.Failure{Kind: classified.kind, RunID: strconv.FormatInt(summary.RunID, 10) + ":" + strconv.FormatInt(summary.ArtifactID, 10), HeadSHA: head, Summary: string(encoded), URL: summary.ArtifactURL, At: at})
 		}
 	}
 	return result, nil

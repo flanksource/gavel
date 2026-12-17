@@ -5,7 +5,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -103,7 +102,7 @@ func goTestFilters(opts TestOptions, asGinkgo bool) ([]string, error) {
 		if err != nil || len(files) == 0 && !opts.GinkgoOnly {
 			return nil, err
 		}
-		suite, err := ginkgoSuiteFunc(filepath.Join(opts.Cwd, opts.Packages[0]))
+		suite, err := GinkgoBootstrap(filepath.Join(opts.Cwd, opts.Packages[0]), opts.Tags)
 		if err != nil {
 			return nil, err
 		}
@@ -211,29 +210,6 @@ func goTestNames(dir string, files []string) (names []string, whole bool, err er
 		}
 	}
 	return names, false, nil
-}
-
-var runSpecsRe = regexp.MustCompile(`(?s)func\s+(Test\w*)\s*\([^)]*\*testing\.T\)\s*\{[^}]*RunSpecs\(`)
-
-// ginkgoSuiteFunc finds the Test function that bootstraps dir's Ginkgo suite.
-func ginkgoSuiteFunc(dir string) (string, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return "", err
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), "_test.go") {
-			continue
-		}
-		content, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-		if err != nil {
-			return "", err
-		}
-		if match := runSpecsRe.FindSubmatch(content); match != nil {
-			return string(match[1]), nil
-		}
-	}
-	return "", fmt.Errorf("no Test function calling RunSpecs in %s", dir)
 }
 
 // ginkgoFilters renders the Ginkgo flags registered in the go test binary.

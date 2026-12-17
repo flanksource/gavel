@@ -9,6 +9,7 @@ import (
 	"github.com/flanksource/commons-db/query/profilestore"
 
 	"github.com/flanksource/gavel/processruntime"
+	"github.com/flanksource/gavel/remote/runnerapi"
 )
 
 // ChildEnv is the environment every process a fixture starts inherits: the
@@ -53,6 +54,9 @@ type RunOptions struct {
 	SQLProfile     bool
 	Progress       func(done, total int) error `json:"-" yaml:"-"`
 
+	// PreparedExecutable is the program staged for this step on its execution host.
+	PreparedExecutable string `json:",omitempty" yaml:"-"`
+
 	// Setup is the environment prepared for the markdown file this fixture came
 	// from, or nil when that file declared no `setup:`. It lives here rather than
 	// on FixtureTest because RunOptions is the runtime-environment carrier and
@@ -96,6 +100,9 @@ type RunOptions struct {
 	// Params are values supplied up front (--param/--params, a UI start
 	// request) for the fixture's `params:` form; satisfying values skip it.
 	Params map[string]any `json:"-" yaml:"-"`
+	// Prefill is what each form step starts from beyond its `default:`, by step
+	// id: a previous run's answers. Unlike Params it never skips a form.
+	Prefill FormPrefill `json:"-" yaml:"-"`
 	// Resume restarts the run at Resume.FromStep, reusing the earlier steps'
 	// prior results instead of running them. Nil runs every step.
 	Resume *Resume `json:"resume,omitempty" yaml:"-"`
@@ -117,6 +124,9 @@ type RunOptions struct {
 	// PageExporter renders pages in the host's page runtime, for `kind: facet`
 	// steps in `mode: runtime`; nil fails such a step.
 	PageExporter PageExporter `json:"-" yaml:"-"`
+	// Runners resolves the remote runners steps name in runsOn; nil fails
+	// every remote step. A worker never receives it: it runs its steps itself.
+	Runners runnerapi.Resolver `json:"-" yaml:"-"`
 }
 
 // OutputMode controls when captured command output is shown in rendered

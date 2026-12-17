@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/flanksource/commons/logger"
 	"github.com/gliderlabs/ssh"
@@ -60,7 +61,7 @@ func prepareReceiveRepo(repoPath, repoDir string, hook HookOptions) (string, err
 	if rel, err := filepath.Rel(repoDir, bareRepo); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("repository path %q is outside the repository directory", repoPath)
 	}
-	if err := ensureBareRepo(bareRepo); err != nil {
+	if err := ensureBareRepo(repoDir, repoPath+".git"); err != nil {
 		return "", fmt.Errorf("failed to init repo: %w", err)
 	}
 	logger.V(3).Infof("Writing hooks with gavel path: %s, push config: %q", hook.Shim.GavelPath, hook.Shim.PushConfig)
@@ -70,16 +71,36 @@ func prepareReceiveRepo(repoPath, repoDir string, hook HookOptions) (string, err
 	return bareRepo, nil
 }
 
-func ensureBareRepo(path string) error {
-	if _, err := os.Stat(filepath.Join(path, "HEAD")); err == nil {
+// bareRepoInit serializes ensureBareRepo: concurrent first pushes to one
+// repository would otherwise race two `git init --bare` on the same path.
+var bareRepoInit sync.Mutex
+
+// ensureBareRepo initializes the bare repository name (such as acme/api.git)
+// under dir unless it already is one. Every file operation goes through an
+// os.Root on dir, so a name that resolves outside it, by ".." or a symlink,
+// fails instead of creating a repository elsewhere.
+func ensureBareRepo(dir, name string) error {
+	bareRepoInit.Lock()
+	defer bareRepoInit.Unlock()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close() //nolint:errcheck
+	if _, err := root.Stat(filepath.Join(name, "HEAD")); err == nil {
 		return nil // already initialized
 	}
-
+	path := filepath.Join(dir, name)
 	logger.Infof("Initializing bare repo at %s", path)
-	if err := os.MkdirAll(path, 0o755); err != nil {
+	if err := root.MkdirAll(name, 0o755); err != nil {
 		return err
 	}
 
-	cmd := exec.Command("git", "init", "--bare", path)
-	return cmd.Run()
+	if out, err := exec.Command("git", "init", "--bare", path).CombinedOutput(); err != nil {
+		return fmt.Errorf("git init --bare %s: %w: %s", path, err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }

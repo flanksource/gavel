@@ -54,6 +54,25 @@ var _ = Describe("fixture file help", func() {
 		Expect(err).NotTo(HaveOccurred())
 	})
 
+	It("loads the PR sample with nested required properties before registering its flags", func() {
+		pr, err := loadFixtureFileInfo(filepath.Join("..", "..", "examples", "pull-request.fixture.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(pr.Params).To(ConsistOf(
+			fixtureParam{Name: "pr", Type: "object", Required: true},
+			fixtureParam{Name: "git", Type: "object", Required: true},
+		))
+	})
+
+	It("keeps the JSON input file out of fixture discovery regardless of argument order", func() {
+		input := filepath.Join(GinkgoT().TempDir(), "turn.json")
+		Expect(os.WriteFile(input, []byte(`{"pr":{"url":"https://github.com/acme/example/pull/7"}}`), 0600)).To(Succeed())
+		for _, args := range [][]string{{"--params", input, info.Path}, {info.Path, "--params", input}, {"--params=" + input, info.Path}} {
+			paths, err := fixtureFileCandidates(args)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(paths).To(Equal([]string{info.Path}))
+		}
+	})
+
 	It("reads the title, header comment, params in authored order and steps", func() {
 		Expect(info.Title).To(Equal("Queue recon"))
 		Expect(info.Comment).To(Equal([]string{"Summarises one queue per environment.", "Read-only."}))

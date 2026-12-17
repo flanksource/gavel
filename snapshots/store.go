@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/commons-db/blob"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/utils"
 	"github.com/flanksource/gavel/verify"

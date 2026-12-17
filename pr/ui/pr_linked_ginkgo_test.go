@@ -171,6 +171,13 @@ var _ = Describe("linked PR UI endpoints", func() {
 		Expect(response.Code).To(Equal(status))
 		Expect(got.RebaseNotAllowed).To(Equal(rebaseNotAllowed))
 		Expect(got.Detail).To(ContainSubstring(refusal))
+		if rebaseNotAllowed {
+			// No project checks out acme/service here, so the AI rebase says why it can't run.
+			Expect(got.Rebase).To(BeNil())
+			Expect(got.RebaseBlocked).NotTo(BeEmpty())
+		} else {
+			Expect(got.RebaseBlocked).To(BeEmpty())
+		}
 		Expect(s.refreshCh).To(BeEmpty())
 	},
 		Entry("rebase refused offers squash or merge", "rebase", "This branch can't be rebased", http.StatusConflict, true),

@@ -18,8 +18,7 @@ const libraryPromptPrefix = "library."
 type promptLibrary struct {
 	Context context.Context
 	Dir     string
-	Sources []captaincli.PromptSourceInfo
-	Prompts []captaincli.PromptSummary
+	captaincli.PromptCatalog
 }
 
 func loadPromptLibrary(ctx context.Context, dir string) (promptLibrary, error) {
@@ -27,15 +26,11 @@ func loadPromptLibrary(ctx context.Context, dir string) (promptLibrary, error) {
 	if err != nil {
 		return promptLibrary{}, err
 	}
-	sources, err := captaincli.DiscoverPromptSources(ctx, dir)
-	if err != nil {
-		return promptLibrary{}, err
-	}
-	prompts, err := captaincli.DiscoverPrompts(ctx, dir, captaincli.PromptListOptions{})
-	return promptLibrary{Context: ctx, Dir: dir, Sources: sources, Prompts: prompts}, err
+	catalog, err := captaincli.LoadPromptCatalog(ctx, dir)
+	return promptLibrary{Context: ctx, Dir: dir, PromptCatalog: catalog}, err
 }
 
-func libraryPromptName(summary captaincli.PromptSummary) string {
+func libraryPromptName(summary captaincli.CatalogPrompt) string {
 	return strings.TrimSuffix(filepath.Base(summary.RelPath), ".prompt")
 }
 
@@ -58,7 +53,7 @@ func discoveredPromptEntries(ctx context.Context, scope, dir string) []promptCat
 
 func (lib promptLibrary) catalogEntry(name, scope string) promptCatalogEntry {
 	entry := promptCatalogEntry{ID: libraryPromptPrefix + name, Title: name, Owner: "captain", Source: "builtin"}
-	detail, err := captaincli.InspectPrompt(lib.Context, lib.Dir, name)
+	detail, err := lib.Lookup(name)
 	if err != nil {
 		entry.ParseError = err.Error()
 		return entry
@@ -74,12 +69,7 @@ func (lib promptLibrary) catalogEntry(name, scope string) promptCatalogEntry {
 			if summary.SourceID == "gavel" {
 				entry.Owner = promptOwnerGavel
 			}
-			builtin, err := captaincli.InspectPrompt(lib.Context, lib.Dir, summary.ID)
-			if err != nil {
-				entry.ParseError = err.Error()
-				return entry
-			}
-			entry.DefaultRaw = builtin.Content
+			entry.DefaultRaw = summary.Content
 			break
 		}
 	}

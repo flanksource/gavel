@@ -74,6 +74,8 @@ function toolbarProps(loaded: [Project, TodoItem[]][], filters: TodoFilters): Wo
     setSortBy: vi.fn(),
     timeRange: null,
     setTimeRange: vi.fn(),
+    span: 'recent',
+    setSpan: vi.fn(),
     loadingList: false,
     refresh: vi.fn(),
     selection: idleSelection(),
@@ -133,7 +135,7 @@ describe('TodoToolbar', () => {
   });
 
   it('omits the external-issue facet while nothing is linked', () => {
-    expect(renderToolbar([todo('a'), todo('b')]).filters.map(f => f.key)).toEqual(['status', 'priority', 'activity']);
+    expect(renderToolbar([todo('a'), todo('b')]).filters.map(f => f.key)).toEqual(['updated', 'status', 'priority', 'activity']);
   });
 
   it('puts the activity range last so it is the first control to fold away', () => {
@@ -218,6 +220,20 @@ describe('TodoToolbar', () => {
     expect(renderToolbar([todo('a')]).filters.map(f => f.key)).not.toContain('groupBy');
   });
 
+  it('defaults the updated facet to the recent window and reads every todo on "Any time"', () => {
+    captured.props = {};
+    const todos = toolbarProps([[workspace, [todo('a')]]], defaultTodoFilters());
+    render(<TodoToolbar todos={todos} />);
+    const updated = ((captured.props.filters ?? []) as FilterBarFilter[]).find(f => f.key === 'updated') as unknown as EnumFacet;
+    expect(updated).toMatchObject({ kind: 'enum', value: '', placeholder: 'Last 7 days' });
+    expect(updated.options.map(o => o.label)).toEqual(['Last 7 days', 'Any time']);
+
+    updated.onChange('all');
+    updated.onChange('recent');
+    expect(todos.setSpan).toHaveBeenNthCalledWith(1, 'all');
+    expect(todos.setSpan).toHaveBeenNthCalledWith(2, 'recent');
+  });
+
   it('binds each facet to its own slice of the shared filter state', () => {
     const filters = { statuses: { failed: 'include' as const }, priorities: { high: 'exclude' as const }, external: {} , tags: {}, workspaces: {} };
     const built = renderToolbar([todo('a', { priority: 'high', status: 'failed' })], filters).filters;
@@ -245,7 +261,7 @@ describe('TodoToolbar on a phone', () => {
   it('folds the group and sort menus into the Filters sheet', () => {
     const { filters } = renderPhone();
     expect(captured.props.leading).toBeFalsy();
-    expect(filters.map(f => f.key)).toEqual(['status', 'priority', 'activity', 'groupBy', 'sortBy']);
+    expect(filters.map(f => f.key)).toEqual(['updated', 'status', 'priority', 'activity', 'groupBy', 'sortBy']);
   });
 
   it('offers grouping as a single choice that only counts as a filter once moved off the default', () => {

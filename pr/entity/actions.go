@@ -41,10 +41,6 @@ func (d Deps) actions() []clicky.EntityAction {
 		clicky.TypedActionWithContext("approve", ApproveOptions{}, d.approve).
 			WithShort("Approve a PR, with --body as the review comment").
 			WithToolHints(writes).WithOptionalID(),
-		clicky.TypedActionWithContext("update-branch", UpdateBranchOptions{}, d.updateBranch).
-			WithShort("Rebase a PR's branch onto its base on the host").
-			WithToolHints(entity.MCPToolHints{Icon: "git-branch", Group: "Review", DestructiveHint: &destructive, DefaultPermission: entity.ToolPermissionAsk}).
-			WithOptionalID(),
 	}
 }
 
@@ -230,30 +226,4 @@ func (d Deps) approve(ctx context.Context, id string, opts ApproveOptions) (*Cha
 	change := changed(t, pr, "approved")
 	change.Comment = opts.Body
 	return change, nil
-}
-
-// UpdateBranchOptions are `pr update-branch`'s options.
-type UpdateBranchOptions struct {
-	Selector
-	HeadSHA string `flag:"head-sha" help:"Refuse the update unless the PR head is this SHA (HEAD resolves in the worktree, or the CLI's checkout)"`
-}
-
-func (UpdateBranchOptions) ClickyActionFlags() {}
-
-func (d Deps) updateBranch(ctx context.Context, id string, opts UpdateBranchOptions) (*Change, error) {
-	t, err := d.resolve(ctx, id, opts.Selector)
-	if err != nil {
-		return nil, err
-	}
-	if t.RunID != 0 {
-		return nil, rejected(errors.New("an Actions run or job URL names no PR; name the PR"))
-	}
-	head, err := t.revision(ctx, opts.HeadSHA)
-	if err != nil {
-		return nil, err
-	}
-	if err := t.client.UpdateBranch(ctx, t.PR, head); err != nil {
-		return nil, err
-	}
-	return &Change{Repo: t.Repo, Number: t.PR, Action: "branch rebased onto its base"}, nil
 }

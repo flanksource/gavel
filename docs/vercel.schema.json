@@ -1,0 +1,15 @@
+{
+  "title": "Vercel deployment settings for the Gavel documentation site",
+  "description": "The subset of https://openapi.vercel.sh/vercel.json used by the static documentation build.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "framework": { "type": "null" },
+    "installCommand": { "type": "string", "minLength": 1 },
+    "buildCommand": { "type": "string", "minLength": 1 },
+    "devCommand": { "type": "string", "minLength": 1 },
+    "outputDirectory": { "type": "string", "minLength": 1 },
+    "cleanUrls": { "type": "boolean" }
+  }
+}

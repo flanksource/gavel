@@ -78,7 +78,7 @@ timeout: 30s
 
 </FixtureExample>
 
-Frontmatter establishes defaults for the document. Unknown keys become template metadata, and table values can override them. `setup` prepares a shared environment before `build`; a `daemon` starts after the build and is stopped after execution. Tests in the same Markdown file share the setup, so use separate files when environments need isolation.
+Frontmatter establishes defaults for the document. `runsOn: <runner>` runs every step on that remote runner unless a step names its own; see [Run steps on a remote runner](/docs/fixture-step-reference#run-steps-on-a-remote-runner). Unknown keys become template metadata, and table values can override them. `setup` prepares a shared environment before `build`; a `daemon` starts after the build and is stopped after execution. Tests in the same Markdown file share the setup, so use separate files when environments need isolation.
 
 A setup that reads `{{.params.…}}`, or computes a value with `{$cel: …}`, is prepared after the `params` form answers rather than before `build`, so a run can pick its own cluster or credentials. Its environment then reaches every later step, and its connection references resolve through the same catalog a `format: connection` picker lists: the host, then the shared and gavel layers, then the fixture directory's `.connections/`. Because it is prepared after `build`, such a setup cannot declare `checkout:` or `cwd:`, and a fixture without `params:` cannot read them.
 

@@ -60,11 +60,11 @@ export function SearchTrigger({ onOpen }: { onOpen: () => void }) {
       type="button"
       onClick={onOpen}
       aria-label="Search pull requests, todos, and sessions"
-      className="flex h-auto w-full items-center justify-start gap-2 rounded-md border border-border bg-muted px-3 py-1.5 text-sm font-normal text-muted-foreground hover:bg-muted/70"
+      className="@container flex h-auto w-full items-center justify-start gap-2 rounded-md border border-border bg-muted px-3 py-1.5 text-sm font-normal text-muted-foreground hover:bg-muted/70"
     >
       <UiSearch className="shrink-0 text-sm" />
-      <span className="flex-1 truncate text-left">Search PRs, todos, or UUID…</span>
-      <kbd className="shrink-0 rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
+      <span className="flex-1 truncate text-left">Search<span className="@max-[300px]:hidden"> PRs, todos, or UUID</span>…</span>
+      <kbd className="shrink-0 rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground @max-[150px]:hidden">
         {paletteShortcutLabel}
       </kbd>
     </Button>
@@ -278,13 +278,19 @@ function PaletteRow({ row, index, active, onHover }: {
       data-row={index}
       onMouseMove={() => onHover(index)}
       onClick={row.onSelect}
-      className={`flex h-auto w-full items-center justify-start gap-2 rounded-md px-2 py-1.5 text-left font-normal ${isActive ? 'bg-primary/10' : 'hover:bg-muted'}`}
+      className={`flex h-auto w-full flex-wrap items-center justify-start gap-x-2 gap-y-0.5 rounded-md px-2 py-1.5 text-left font-normal ${isActive ? 'bg-primary/10' : 'hover:bg-muted'}`}
     >
-      <Icon className="shrink-0 text-sm text-muted-foreground" />
-      <span className="min-w-0 flex-1 truncate text-sm text-foreground">{row.title}</span>
-      {row.hint && <span className="max-w-[10rem] shrink-0 truncate text-[11px] text-muted-foreground" title={`Child of ${row.hint}`}>↳ {row.hint}</span>}
-      {row.meta && <span className="shrink-0 truncate text-[11px] capitalize text-muted-foreground">{row.meta}</span>}
-      <span className="shrink-0 max-w-[12rem] truncate text-[11px] tabular-nums text-muted-foreground">{row.subtitle}</span>
+      {/* The title grows up to the full row and then truncates; the secondaries
+          sit beside it when both fit, else wrap onto one second line of their own. */}
+      <span data-slot="primary" className="flex min-w-0 max-w-full flex-[1_1_auto] items-center gap-2">
+        <Icon className="shrink-0 text-sm text-muted-foreground" />
+        <span className="min-w-0 truncate text-sm text-foreground" title={row.title}>{row.title}</span>
+      </span>
+      <span data-slot="secondary" className="ml-auto flex min-w-0 max-w-full items-center gap-2 text-[11px] text-muted-foreground">
+        {row.hint && <span className="min-w-0 truncate" title={`Child of ${row.hint}`}>↳ {row.hint}</span>}
+        {row.meta && <span className="shrink-0 capitalize">{row.meta}</span>}
+        <span className="min-w-0 truncate tabular-nums" title={row.subtitle}>{row.subtitle}</span>
+      </span>
     </Button>
   );
 }

@@ -27,6 +27,8 @@ type OrgUsage struct {
 	// StorageBytes is the disk its sticky sandboxes hold now, as each was last measured: unlike the
 	// rest, what it holds at the end of the window rather than what it used in it.
 	StorageBytes int64 `json:"storageBytes"`
+	// StickySandboxes are how many sticky sandboxes it keeps now, running or not.
+	StickySandboxes int `json:"stickySandboxes"`
 	// Models are its model calls by model, which Tokens and CostUSD total.
 	Models []ModelSpend `json:"models"`
 }
@@ -46,6 +48,10 @@ type Compute struct {
 	// CoreSeconds and GiBSeconds count its runs and its sticky sandboxes together.
 	CoreSeconds float64 `json:"coreSeconds"`
 	GiBSeconds  float64 `json:"gibSeconds"`
+	// RunSeconds is how long its runs ran in the window, whatever their size and wherever they
+	// ran, a sticky sandbox included: what plans count in compute minutes. A sticky sandbox's own
+	// time counts nothing here.
+	RunSeconds float64 `json:"runSeconds"`
 	// Runs are the sized runs that ran in the window.
 	Runs int `json:"runs"`
 	// Running are its runs running now, and their size together.
@@ -94,24 +100,38 @@ const (
 )
 
 // orgRunsQuery totals the CPU and memory organization @org's sized runs held from @since until
-// now, a run left running counting at most @lifetime seconds. A run lasts at most that long, so
-// only runs started after @since less it can reach the window, which an index finds.
+// now, and how long all its runs ran, a run left running counting at most @lifetime seconds. A run
+// lasts at most that long, so only runs started after @since less it can reach the window, which an
+// index finds.
 const orgRunsQuery = `
 		WITH spans AS (
-			SELECT cpu_millicores, memory_bytes, GREATEST(started_at, @since) AS span_start,
+			SELECT cpu_millicores IS NOT NULL AND memory_bytes IS NOT NULL AS sized, cpu_millicores, memory_bytes,
+				GREATEST(started_at, @since) AS span_start,
 				LEAST(COALESCE(finished_at, now()), started_at + @lifetime * interval '1 second') AS span_end
 			FROM sandbox_runs
 			WHERE org_id = @org AND started_at > CAST(@since AS timestamptz) - @lifetime * interval '1 second'
-				AND cpu_millicores IS NOT NULL AND memory_bytes IS NOT NULL
 		)
-		SELECT COALESCE(sum(cpu_millicores / 1000.0 * EXTRACT(EPOCH FROM span_end - span_start)), 0) AS core_seconds,
-			COALESCE(sum(memory_bytes / 1073741824.0 * EXTRACT(EPOCH FROM span_end - span_start)), 0) AS gib_seconds,
-			count(*) AS runs
+		SELECT COALESCE(sum(cpu_millicores / 1000.0 * EXTRACT(EPOCH FROM span_end - span_start)) FILTER (WHERE sized), 0) AS core_seconds,
+			COALESCE(sum(memory_bytes / 1073741824.0 * EXTRACT(EPOCH FROM span_end - span_start)) FILTER (WHERE sized), 0) AS gib_seconds,
+			COALESCE(sum(EXTRACT(EPOCH FROM span_end - span_start)), 0) AS run_seconds,
+			count(*) FILTER (WHERE sized) AS runs
 		FROM spans WHERE span_end > span_start`
 
 // orgRunsArgs are orgRunsQuery's arguments.
 func orgRunsArgs(org uuid.UUID, since time.Time, runLifetime time.Duration) map[string]any {
 	return map[string]any{"org": org, "since": since, "lifetime": runLifetime.Seconds()}
+}
+
+// RunSecondsEver is how long org's runs ever ran: those still kept, by orgRunsQuery from the
+// beginning, and those retention deleted. runLifetime is the longest a run can last.
+func (s Store) RunSecondsEver(ctx context.Context, org uuid.UUID, runLifetime time.Duration) (float64, error) {
+	var ever float64
+	if err := s.DB.WithContext(ctx).Raw(`SELECT (SELECT run_seconds FROM (`+orgRunsQuery+`) kept)
+			+ COALESCE((SELECT run_seconds FROM org_deleted_runs WHERE org_id = @org), 0)`,
+		orgRunsArgs(org, time.Time{}, runLifetime)).Scan(&ever).Error; err != nil {
+		return 0, fmt.Errorf("read how long organization %s's runs ever ran: %w", org, err)
+	}
+	return ever, nil
 }
 
 // OrgUsage is what org used from since until now. runLifetime is the longest a run can last.
@@ -124,12 +144,14 @@ func (s Store) OrgUsage(ctx context.Context, org uuid.UUID, since time.Time, run
 	var compute struct {
 		CoreSeconds float64 `gorm:"column:core_seconds"`
 		GiBSeconds  float64 `gorm:"column:gib_seconds"`
+		RunSeconds  float64 `gorm:"column:run_seconds"`
 		Runs        int     `gorm:"column:runs"`
 	}
 	if err := db.Raw(orgRunsQuery, orgRunsArgs(org, since, runLifetime)).Scan(&compute).Error; err != nil {
 		return OrgUsage{}, fmt.Errorf("read the CPU and memory organization %s's runs used: %w", org, err)
 	}
 	usage.Compute.CoreSeconds, usage.Compute.GiBSeconds, usage.Compute.Runs = compute.CoreSeconds, compute.GiBSeconds, compute.Runs
+	usage.Compute.RunSeconds = compute.RunSeconds
 	sandboxes := &usage.Compute.Sandboxes
 	var spent struct {
 		CoreSeconds float64 `gorm:"column:core_seconds"`
@@ -192,12 +214,18 @@ func (s Store) UsedModels(ctx context.Context, org uuid.UUID) ([]string, error) 
 }
 
 // heldNow fills in what org holds now rather than used in a window: its runs and sticky sandboxes
-// running now, and the disk its sticky sandboxes hold. runLifetime is the longest a run can last.
+// running now, its sticky sandboxes and the disk they hold. runLifetime is the longest a run can
+// last.
 func heldNow(db *gorm.DB, org uuid.UUID, runLifetime time.Duration, usage *OrgUsage) error {
-	if err := db.Raw(`SELECT COALESCE(sum(storage_bytes), 0) FROM sticky_sandboxes WHERE org_id = ? AND deleted_at IS NULL`,
-		org).Scan(&usage.StorageBytes).Error; err != nil {
+	var kept struct {
+		StorageBytes    int64 `gorm:"column:storage_bytes"`
+		StickySandboxes int   `gorm:"column:sticky_sandboxes"`
+	}
+	if err := db.Raw(`SELECT COALESCE(sum(storage_bytes), 0) AS storage_bytes, count(*) AS sticky_sandboxes
+		FROM sticky_sandboxes WHERE org_id = ? AND deleted_at IS NULL`, org).Scan(&kept).Error; err != nil {
 		return fmt.Errorf("read the disk organization %s's sticky sandboxes hold: %w", org, err)
 	}
+	usage.StorageBytes, usage.StickySandboxes = kept.StorageBytes, kept.StickySandboxes
 	if err := db.Raw(`
 		SELECT count(*) AS runs, COALESCE(sum(cpu_millicores), 0) AS cpu_millicores, COALESCE(sum(memory_bytes), 0) AS memory_bytes
 		FROM sandbox_runs

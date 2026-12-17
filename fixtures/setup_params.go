@@ -139,16 +139,21 @@ func expandConnectionShorthand(setup any) any {
 	return root
 }
 
-// decodeSetup strictly decodes an ordered setup tree into shell.Setup.
-func decodeSetup(tree any) (shell.Setup, error) {
+// decodeSetup strictly decodes an ordered setup tree into shell.Setup, and
+// the runsOn its connections declare by kind (takeConnectionRunsOn).
+func decodeSetup(tree any) (shell.Setup, map[string]string, error) {
 	var setup shell.Setup
+	tree, runsOn, err := takeConnectionRunsOn(tree)
+	if err != nil {
+		return setup, nil, err
+	}
 	encoded, err := encodeOrderedJSON(tree)
 	if err != nil {
-		return setup, err
+		return setup, nil, err
 	}
 	decoder := json.NewDecoder(bytes.NewReader(encoded))
 	decoder.DisallowUnknownFields()
-	return setup, decoder.Decode(&setup)
+	return setup, runsOn, decoder.Decode(&setup)
 }
 
 // prepareParamsSetup renders the setup as authored — templates and `$cel`
@@ -167,11 +172,11 @@ func prepareParamsSetup(ctx flanksourceContext.Context, mdPath string, deferred 
 	if err != nil {
 		return nil, fmt.Errorf("%s: setup: %w", mdPath, err)
 	}
-	setup, err := decodeSetup(expandConnectionShorthand(rendered))
+	setup, runsOn, err := decodeSetup(expandConnectionShorthand(rendered))
 	if err != nil {
 		return nil, fmt.Errorf("%s: setup: decode rendered: %w", mdPath, err)
 	}
-	spec := SetupSpec{Setup: setup}
+	spec := SetupSpec{Setup: setup, connectionRunsOn: runsOn}
 	// The host answers references ahead of gavel's layered store, as it does
 	// for every step's connection, whenever the catalog is registered.
 	if StepConnectionCatalog == nil {

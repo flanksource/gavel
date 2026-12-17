@@ -19,7 +19,7 @@ input:
         title: Worktree
         description: Absolute path of the git worktree to ship from. The run works only inside it.
         x-clicky-lookup:
-          url: /api/v1/worktree
+          url: /api/v1/git/worktree
           filter: path
           scope: {param: repo, from: repo}
       branch:
@@ -27,7 +27,7 @@ input:
         title: Branch
         description: The branch checked out in the worktree; it becomes the pull request's head.
         x-clicky-lookup:
-          url: /api/v1/branch
+          url: /api/v1/git/branch
           filter: name
           scope: {param: repo, from: repo}
       base:
@@ -35,7 +35,7 @@ input:
         title: Base branch
         description: The branch the pull request targets and the run rebases onto. Empty uses origin's default branch.
         x-clicky-lookup:
-          url: /api/v1/branch
+          url: /api/v1/git/branch
           filter: name
           scope: {param: repo, from: repo}
       land:
@@ -73,7 +73,7 @@ prompt:
     {{branch}} checked out. Ship it: get it building and passing locally,
     commit the work, push it to a pull request against the base branch, and
     drive that PR until its checks and review threads are green. Commit,
-    push, rebase and every PR operation go through the gavel worktree and pr
+    push, rebase and every PR operation go through the gavel git worktree and pr
     tools, never through Bash: the tools are bound to this worktree and carry
     the approval policy. Rebase onto the base, never merge it in, and never
     touch the main checkout at {{repo}}.
@@ -87,8 +87,8 @@ permissions:
   # - The patterns match a command's prefix, so a deny catches a flag only in
   #   the position it names (git diff --output=…, not git diff -p --output=…).
   # - Tests, linters and commit hooks run the repository's own code as the
-  #   user, outside any sandbox this run has. worktree_test, worktree_lint,
-  #   worktree_commit and worktree_push refuse to run for an agent once the
+  #   user, outside any sandbox this run has. git_worktree_test, git_worktree_lint,
+  #   git_worktree_commit and git_worktree_push refuse to run for an agent once the
   #   branch changes a file that decides what they execute (.gavel.yaml, a
   #   Makefile or Taskfile, package.json, a linter or test runner config, or a
   #   script a hook names); only a human at a terminal runs them then. make and
@@ -164,33 +164,33 @@ permissions:
 mcp:
   gavel:
     tools:
-      worktree_get:
-        tool: worktree_get
+      git_worktree_get:
+        tool: git_worktree_get
         set: {id: "{{worktree}}"}
         permission: allow
         description: Read the worktree's live git state — its branch, how far it is ahead of and behind the base, and its staged, unstaged and untracked changes.
-      worktree_test:
-        tool: worktree_test
+      git_worktree_test:
+        tool: git_worktree_test
         set: {id: "{{worktree}}"}
         permission: allow
         description: Run the worktree's tests as a gavel test subprocess in the worktree and return the run's results.
-      worktree_lint:
-        tool: worktree_lint
+      git_worktree_lint:
+        tool: git_worktree_lint
         set: {id: "{{worktree}}"}
         permission: allow
         description: Run the worktree's linters as a gavel lint subprocess in the worktree and return the findings.
-      worktree_commit:
-        tool: worktree_commit
+      git_worktree_commit:
+        tool: git_worktree_commit
         set: {id: "{{worktree}}", expected-branch: "{{branch}}", stage: all, commit-all: true}
         permission: allow
         description: Commit every change in the worktree as AI-grouped conventional commits.
       pr_open:
-        tool: worktree_push
+        tool: git_worktree_push
         set: {id: "{{worktree}}", expected-branch: "{{branch}}", branch: true, target: "{{base}}", force-with-lease: true, auto-merge: false, merge-type: "{{mergeMethod}}"}
         permission: allow
         description: Push the whole branch and open its pull request against the base, or reuse the matching open one. Force-pushes under the lease recorded before the push, so a rebased branch is accepted but a push someone else made is refused.
-      worktree_push:
-        tool: worktree_push
+      git_worktree_push:
+        tool: git_worktree_push
         set: {id: "{{worktree}}", expected-branch: "{{branch}}", branch: false, target: "{{base}}", force-with-lease: true, auto-merge: false, merge-type: "{{mergeMethod}}"}
         permission: allow
         description: Push new commits to the branch's existing pull request, including a rebased branch, force-pushing under the lease recorded before the push.
@@ -234,25 +234,25 @@ mcp:
         set: {id: "", worktree: "{{worktree}}", expected-branch: "{{branch}}", repo: ""}
         permission: ask
         description: Reopen the worktree branch's closed PR, posting comment on it after.
-      worktree_rebase-start:
-        tool: worktree_rebase-start
+      git_worktree_rebase-start:
+        tool: git_worktree_rebase-start
         # An empty base renders an empty target, which the worktree resolves to
         # origin's copy of its base branch (.gavel.yaml pr.base, else origin's default).
         set: {id: "{{worktree}}", branch: "{{branch}}", target: "{{#if base}}refs/remotes/origin/{{base}}{{/if}}", strategy: rebase, rebase-merges: false, no-ff: false}
         permission: allow
         description: Start rebasing the branch onto the PR's base, freshly fetched from origin, keeping local edits. Pass expected-head (git rev-parse HEAD). Returns the operation id continue, check and finish take.
-      worktree_rebase-continue:
-        tool: worktree_rebase-continue
+      git_worktree_rebase-continue:
+        tool: git_worktree_rebase-continue
         set: {id: "{{worktree}}"}
         permission: allow
         description: Continue the rebase operation once every conflict it stopped on is resolved and staged.
-      worktree_rebase-check:
-        tool: worktree_rebase-check
+      git_worktree_rebase-check:
+        tool: git_worktree_rebase-check
         set: {id: "{{worktree}}"}
         permission: allow
         description: Report the rebase operation's phase and remaining conflicts.
-      worktree_rebase-finish:
-        tool: worktree_rebase-finish
+      git_worktree_rebase-finish:
+        tool: git_worktree_rebase-finish
         set: {id: "{{worktree}}"}
         permission: allow
         description: Finish the completed rebase operation, restoring the saved local edits.
@@ -285,20 +285,20 @@ What this change is for, in the caller's words — use it for the commit message
 {{{intent}}}
 
 {{/if}}
-Work in this order. The gavel tools (`worktree_get`, `worktree_test`, `worktree_lint`, `worktree_commit`, `pr_open`, `worktree_push`, `worktree_rebase-start`, `pr_status`, `pr_logs`, `pr_resolve-thread`, …) are the only way to commit, push, rebase or touch the PR. Every one of them is already bound to this worktree and its branch's PR: you never pass a worktree, repository or PR number.
+Work in this order. The gavel tools (`git_worktree_get`, `git_worktree_test`, `git_worktree_lint`, `git_worktree_commit`, `pr_open`, `git_worktree_push`, `git_worktree_rebase-start`, `pr_status`, `pr_logs`, `pr_resolve-thread`, …) are the only way to commit, push, rebase or touch the PR. Every one of them is already bound to this worktree and its branch's PR: you never pass a worktree, repository or PR number.
 
-1. **Orient.** Call `worktree_get`. If the branch already has a PR, call `pr_status` too.
-2. **Get it green locally.** Call `worktree_test` and `worktree_lint`. Fix root causes. Never silence a check: no skipped tests, no relaxed assertions, no `.gavel.yaml` or other suppression entries.
-   Never change what the checks run: `.gavel.yaml`, a Makefile or Taskfile, `package.json`, a linter or test runner config, or a hook's script. If the fix needs a build or config change, stop and ask: describe the change and why, and leave it to a human. Once the branch changes such a file, `worktree_test`, `worktree_lint`, `worktree_commit` and `worktree_push` refuse to run, and only a human can run them from a terminal.
-3. **Commit and publish.** Call `worktree_commit`. If there is no PR yet, call `pr_open`; otherwise call `worktree_push`.
+1. **Orient.** Call `git_worktree_get`. If the branch already has a PR, call `pr_status` too.
+2. **Get it green locally.** Call `git_worktree_test` and `git_worktree_lint`. Fix root causes. Never silence a check: no skipped tests, no relaxed assertions, no `.gavel.yaml` or other suppression entries.
+   Never change what the checks run: `.gavel.yaml`, a Makefile or Taskfile, `package.json`, a linter or test runner config, or a hook's script. If the fix needs a build or config change, stop and ask: describe the change and why, and leave it to a human. Once the branch changes such a file, `git_worktree_test`, `git_worktree_lint`, `git_worktree_commit` and `git_worktree_push` refuse to run, and only a human can run them from a terminal.
+3. **Commit and publish.** Call `git_worktree_commit`. If there is no PR yet, call `pr_open`; otherwise call `git_worktree_push`.
 {{#equal land "auto"}}
    As soon as the PR exists, call `pr_auto_merge` so it lands with auto-merge with `{{mergeMethod}}` the moment its checks and approvals pass.
 {{/equal}}
 4. **Drive the PR to green.** Loop until it is:
    - `pr_status` with `follow` and `fail-fast`. For each failed job, call `pr_logs` and Read (or Grep) the log file it names for anything beyond the tail.
-   - Fix the cause, then `worktree_commit` and `worktree_push`.
+   - Fix the cause, then `git_worktree_commit` and `git_worktree_push`.
    - Address each actionable review thread, then `pr_resolve-thread` with its `threadId` as `thread`.
-   - When the PR conflicts with the base, call `worktree_rebase-start` with `expected-head` from `git rev-parse HEAD`: it fetches the base from origin and rebases onto it. Resolve every conflict it stops on, `git add` the files, then `worktree_rebase-continue` with the operation id, and `worktree_rebase-finish` once it completes. Then `worktree_push`: it force-pushes under the lease. Never merge the base into the branch.
+   - When the PR conflicts with the base, call `git_worktree_rebase-start` with `expected-head` from `git rev-parse HEAD`: it fetches the base from origin and rebases onto it. Resolve every conflict it stops on, `git add` the files, then `git_worktree_rebase-continue` with the operation id, and `git_worktree_rebase-finish` once it completes. Then `git_worktree_push`: it force-pushes under the lease. Never merge the base into the branch.
 5. **Land.**
 {{#equal land "auto"}}
    Auto-merge is on from step 3; stop once the PR is green.

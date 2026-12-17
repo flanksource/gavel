@@ -228,7 +228,7 @@ func waitForPoll(opts WatchOptions) bool {
 }
 
 func fetchGitHubSnapshot(ctx context.Context, opts WatchOptions) (*PRWatchResult, error) {
-	pr, err := github.FetchPR(opts.Options, opts.PRNumber)
+	pr, err := github.FetchPRWithRequirements(opts.Options, opts.PRNumber)
 	if err != nil {
 		return nil, err
 	}

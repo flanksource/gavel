@@ -28,9 +28,9 @@ Subcommands:
   merge           Merge a PR now, or enable auto-merge with --auto (replaces gh pr merge)
   close           Close a PR without merging it (replaces gh pr close)
   reopen          Reopen a closed PR (replaces gh pr reopen)
+  comment         Post Markdown with uploaded images to a GitHub or Azure DevOps PR
   resolve-thread  Resolve an addressed review thread
   approve         Approve a PR
-  update-branch   Rebase a PR's branch onto its base on the host
   get             A PR's status snapshot as JSON
   ai-fix          Fix failing checks and review comments with AI until the PR is green
   blame           Recommend reviewers from CODEOWNERS, changed-line blame and file history
@@ -49,6 +49,7 @@ const prExamples = `  gavel pr                                    # the current 
   gavel pr close 123 -c "superseded by #130"  # comment, then close
   gavel pr reopen 123                         # reopen closed PR #123
   gavel pr logs 123                           # write failed job logs to .gavel/pr-logs/123/
+  gavel pr comment 123 --body-file release-notes.md --dry-run
   gavel pr resolve-thread 123 --thread PRRT_example
   gavel pr ai-fix 123                         # fix, push and re-poll until checks pass
   gavel pr create <SHA>                       # open a PR from one commit

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GavelPanel } from "./GavelPanel";
 import { GavelClient } from "./gavel-client";
@@ -135,10 +135,13 @@ describe("GavelPanel settings card", () => {
     vi.mocked(saveHostSession).mockRejectedValueOnce(new Error("The page did not confirm the session change"));
     render(<GavelPanel target={target()} />);
     openSettings();
-    // Inside the settings menu, a dropdown opens as a submenu, so its trigger is a menu item.
-    fireEvent.click(screen.getByRole("menuitem", { name: "use a running session" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /Review changes/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Use an existing session" }));
+    const sessions = within(screen.getByRole("region", { name: "Existing sessions" }));
+    expect(screen.queryByRole("region", { name: "Assign all open threads" })).toBeNull();
+    fireEvent.click(await sessions.findByRole("button", { name: /Review changes/ }));
     expect((await screen.findByRole("alert")).textContent).toBe("The page did not confirm the session change");
+    fireEvent.click(sessions.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("region", { name: "Assign all open threads" })).toBeTruthy();
     expect(GavelClient.prototype.startSession).not.toHaveBeenCalled();
   });
 

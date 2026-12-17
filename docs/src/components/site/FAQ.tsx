@@ -17,7 +17,7 @@ const faqs = [
   },
   {
     q: "Does gavel require sending my code to an LLM?",
-    a: "Only AI-assisted flows such as `todo run --follow`, AI fixture steps, and `commit` call an LLM, and they are opt-in. Tests and linting run entirely locally.",
+    a: "Only AI-assisted flows such as `todo run`, AI fixture steps, and `commit` call an LLM, and they are opt-in. Tests and linting run entirely locally.",
   },
   {
     q: "Where does gavel store TODOs?",

@@ -187,7 +187,7 @@ func prSchema() map[string]any {
 
 func todosSchema(specSchema map[string]any) map[string]any {
 	return object(
-		"Settings for `gavel todo run --follow`.",
+		"Settings for `gavel todo run`.",
 		map[string]any{
 			"presets": stringArray(
 				"Ordered runtime preset catalog IDs or names used by default for TODO lifecycle steps. A prompt pin or request selection overrides them."),
@@ -350,10 +350,12 @@ func promptSpecSchema(promptID, desc string) map[string]any {
 			"model": stringProp(
 				"Catalog model slug for this operation (e.g. claude-haiku-4-5). Overrides the base " +
 					"ai.model."),
-			"fallbacks": modelFallbacksSchema(),
-			"effort":    effortSchema(),
-			"budget":    budgetSchema(),
-			"prompt":    promptBodySchema(),
+			"fallbacks":   modelFallbacksSchema(),
+			"mode":        map[string]any{"$ref": "#/properties/ai/properties/mode"},
+			"permissions": map[string]any{"$ref": "#/$defs/Permissions"},
+			"effort":      effortSchema(),
+			"budget":      budgetSchema(),
+			"prompt":      promptBodySchema(),
 			"workflow": map[string]any{
 				"$ref": "#/$defs/Workflow",
 				"description": "Loop shape for operations that run one: verify commands (the definition of " +
@@ -419,8 +421,9 @@ func promptBodySchema() map[string]any {
 	return object(
 		"The prompt body. A bare string in place of the whole spec is shorthand for prompt.user.",
 		map[string]any{
-			"user":   stringProp("The user prompt / template body (Handlebars)."),
-			"system": stringProp("Optional system-prompt framing."),
+			"user":             stringProp("The user prompt / template body (Handlebars)."),
+			"system":           stringProp("Optional system-prompt framing."),
+			"schemaStrictness": map[string]any{"$ref": "#/$defs/Prompt/properties/schemaStrictness"},
 		},
 	)
 }
@@ -500,36 +503,6 @@ func remoteEnvSchema(desc string) map[string]any {
 			"variable with that prefix; an exact name must be set on the client. Appended and deduped across layers."),
 		"set": mapObject("Variables set to literal values on the runner. A name may not be both forwarded and set; "+
 			"merged by key across layers.", map[string]any{"type": "string"}),
-	})
-}
-
-func remoteSchema() map[string]any {
-	runner := object("A `gavel ssh serve` endpoint that runs offloaded frameworks and linters.", map[string]any{
-		"url": stringProp("ssh://host[:port]/<repo> or ssh://host[:port]/<owner>/<repo>. The port defaults to 22."),
-		"identity": stringProp("Private key path used to authenticate. Defaults to the keys offered by " +
-			"ssh-agent."),
-		"knownHosts": stringWithDefault("known_hosts file used to verify the runner's host key.",
-			"~/.ssh/known_hosts"),
-		"uiHost": stringProp("Host used to build the remote run's UI URL. Defaults to the ssh host."),
-		"env":    remoteEnvSchema("Environment for this runner's jobs, added to remote.env; its set values win."),
-	})
-	runner["required"] = []any{"url"}
-	rule := object("Assigns the frameworks and linters it lists to a runner when its paths and when "+
-		"conditions pass. Rules are evaluated in order; the first matching rule wins.", map[string]any{
-		"name":       stringProp("Label used in errors and run output."),
-		"runner":     stringProp("Name of a runner under remote.runners."),
-		"frameworks": stringArray("Test frameworks this rule offloads (e.g. go, vitest)."),
-		"linters":    stringArray("Linters this rule offloads (e.g. golangci-lint, eslint)."),
-		"paths": stringArray("Doublestar globs; at least one changed file must match. A rule with paths " +
-			"never matches a run with no changed files."),
-		"when": stringProp("CEL boolean over changed (list<string>), frameworks (list<string>), " +
-			"linters (list<string>), os (string), ci (bool) and env (map<string,string>)."),
-	})
-	rule["required"] = []any{"runner"}
-	return object("Offload test frameworks and linters to remote `gavel ssh serve` runners.", map[string]any{
-		"runners": mapObject("Runners by name. A later layer naming a runner replaces it wholesale.", runner),
-		"rules":   arrayOf("Offload rules, appended across layers in layer order.", rule),
-		"env":     remoteEnvSchema("Environment for every runner's offloaded jobs."),
 	})
 }
 

@@ -13,6 +13,7 @@ import (
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github"
+	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/prwatch"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 	"github.com/flanksource/gavel/testrunner/ui/queryapp"
@@ -32,8 +33,71 @@ func fetchGavelArtifacts(opts github.Options, artifacts []github.GavelArtifact) 
 	return prwatch.FetchGavelArtifacts(opts, artifacts)
 }
 
-// artifactCache caches downloaded artifact servers keyed by their artifact ID
-// list ("123" for one shard, "123,456" for the merged view of several).
+// listUploadedGavelArtifacts lists the gavel artifacts the PR head's workflow
+// runs uploaded, logging the runs it could not list.
+func listUploadedGavelArtifacts(opts github.Options, headRunIDs []int64) ([]github.GavelArtifact, error) {
+	uploaded, err := github.FindRunGavelArtifacts(opts, headRunIDs)
+	if err != nil && (opts.Context == nil || opts.Context.Err() == nil) {
+		logger.Warnf("%s: %v", opts.Repo, err)
+	}
+	return uploaded, err
+}
+
+// unlinkedGavelArtifacts picks the uploaded artifacts no sticky comment links
+// to, so results show when the action ran with `comment: false`. A workflow
+// that ran more than once on the head commit (push and pull_request, or a
+// re-run) uploads the same artifact each time, so each workflow's artifact name
+// counts once: not at all when a comment links one copy, else its newest upload.
+func unlinkedGavelArtifacts(linked, uploaded []github.GavelArtifact, runs map[int64]*model.WorkflowRun) []github.GavelArtifact {
+	type key struct {
+		workflow, run int64 // run only when the run's workflow is unknown
+		name          string
+	}
+	keyOf := func(artifact github.GavelArtifact) key {
+		if run := runs[artifact.RunID]; run != nil && run.WorkflowID != 0 {
+			return key{workflow: run.WorkflowID, name: artifact.StickyID}
+		}
+		return key{run: artifact.RunID, name: artifact.StickyID}
+	}
+	commented := map[key]bool{}
+	newest := map[key]int{}
+	var order []key
+	for i, artifact := range uploaded {
+		k := keyOf(artifact)
+		if slices.ContainsFunc(linked, func(l github.GavelArtifact) bool { return l.ArtifactID == artifact.ArtifactID }) {
+			commented[k] = true
+			continue
+		}
+		j, seen := newest[k]
+		if !seen {
+			order = append(order, k)
+		}
+		if !seen || artifact.CreatedAt.After(uploaded[j].CreatedAt) {
+			newest[k] = i
+		}
+	}
+	labels := map[string]bool{}
+	for _, artifact := range linked {
+		labels[artifact.StickyID] = true
+	}
+	var out []github.GavelArtifact
+	for _, k := range order {
+		if commented[k] {
+			continue
+		}
+		artifact := uploaded[newest[k]]
+		// Two workflows may both upload the default "gavel-results".
+		if run := runs[artifact.RunID]; labels[artifact.StickyID] && run != nil {
+			artifact.StickyID = run.Name + "/" + artifact.StickyID
+		}
+		labels[artifact.StickyID] = true
+		out = append(out, artifact)
+	}
+	return out
+}
+
+// artifactCache keys a shard list by artifact IDs, prefixed in hosted mode by
+// the organization and its repository workspace.
 type artifactCache struct {
 	mu      sync.RWMutex
 	entries map[string]*artifactEntry
@@ -74,13 +138,42 @@ func (c *artifactCache) put(id string, e *artifactEntry) {
 // getOrCreateArtifacts returns the cached server for the artifact list, or
 // downloads and caches one. Several artifacts are merged into one run — the
 // unified view across a PR's shards.
-func (s *Server) getOrCreateArtifacts(artifactIDs []int64, repo string) (*artifactEntry, error) {
-	key := joinArtifactIDs(artifactIDs)
+func (s *Server) getOrCreateArtifacts(artifactIDs []int64, repo, key string) (*artifactEntry, error) {
 	if e, ok := globalArtifactCache.get(key); ok {
 		return e, nil
 	}
 	opts := s.ghOpts
 	opts.Repo = repo
+	snap, err := loadArtifactSnapshot(opts, artifactIDs)
+	if err != nil {
+		return nil, err
+	}
+	srv := testui.NewServer()
+	srv.LoadSnapshot(snap)
+	srv.MarkDone()
+	if s.hosted {
+		srv.SetReadOnly()
+	} else if len(artifactIDs) == 1 {
+		// Only a local viewer may reopen a trace store named by an artifact.
+		run, err := testui.TraceRunOf(snap.Metadata)
+		if err != nil {
+			return nil, fmt.Errorf("artifact %d: %w", artifactIDs[0], err)
+		}
+		if run != nil {
+			if err := queryapp.Serve(srv); err != nil {
+				return nil, fmt.Errorf("artifact %d: %w", artifactIDs[0], err)
+			}
+			if err := srv.ReopenTraces(*run); err != nil {
+				return nil, fmt.Errorf("artifact %d: %w", artifactIDs[0], err)
+			}
+		}
+	}
+	entry := &artifactEntry{srv: srv, handler: srv.Handler()}
+	globalArtifactCache.put(key, entry)
+	return entry, nil
+}
+
+func loadArtifactSnapshot(opts github.Options, artifactIDs []int64) (testui.Snapshot, error) {
 	if len(artifactIDs) > 1 {
 		artifacts := make([]github.GavelArtifact, len(artifactIDs))
 		for i, id := range artifactIDs {
@@ -88,50 +181,25 @@ func (s *Server) getOrCreateArtifacts(artifactIDs []int64, repo string) (*artifa
 		}
 		merged, err := prwatch.MergeArtifactSnapshots(opts, artifacts)
 		if err != nil {
-			return nil, fmt.Errorf("artifacts %s: %w", key, err)
+			return testui.Snapshot{}, fmt.Errorf("artifacts %s: %w", joinArtifactIDs(artifactIDs), err)
 		}
-		srv := testui.NewServer()
-		srv.LoadSnapshot(*merged)
-		srv.MarkDone()
-		entry := &artifactEntry{srv: srv, handler: srv.Handler()}
-		globalArtifactCache.put(key, entry)
-		return entry, nil
+		return *merged, nil
 	}
-
-	artifactID := artifactIDs[0]
-	jsonBytes, err := github.DownloadArtifact(opts, artifactID)
+	data, err := github.DownloadArtifact(opts, artifactIDs[0])
 	if err != nil {
-		return nil, err
+		return testui.Snapshot{}, err
 	}
-
-	snap, err := prwatch.DecodeArtifactSnapshot(jsonBytes)
+	snap, err := prwatch.DecodeArtifactSnapshot(data)
 	if err != nil {
-		return nil, fmt.Errorf("artifact %d: %w", artifactID, err)
+		return testui.Snapshot{}, fmt.Errorf("artifact %d: %w", artifactIDs[0], err)
 	}
-
-	srv := testui.NewServer()
-	srv.LoadSnapshot(snap)
-	srv.MarkDone()
-	// A CI artifact names a store on the machine that ran it, so it is usually
-	// gone here and the run is served without it; a local one opens.
-	if run, err := testui.TraceRunOf(snap.Metadata); err != nil {
-		return nil, fmt.Errorf("artifact %d: %w", artifactID, err)
-	} else if run != nil {
-		if err := queryapp.Serve(srv); err != nil {
-			return nil, fmt.Errorf("artifact %d: %w", artifactID, err)
-		}
-		if err := srv.ReopenTraces(*run); err != nil {
-			return nil, fmt.Errorf("artifact %d: %w", artifactID, err)
-		}
-	}
-
-	entry := &artifactEntry{srv: srv, handler: srv.Handler()}
-	globalArtifactCache.put(joinArtifactIDs(artifactIDs), entry)
-	return entry, nil
+	return snap, nil
 }
 
 // resultsPathPattern matches /results/{owner}/{repo}/{artifactId[,artifactId...]}[/rest...]
 var resultsPathPattern = regexp.MustCompile(`^/results/([^/]+/[^/]+)/(\d+(?:,\d+)*)(/.*)?$`)
+
+var snapshotExportPath = regexp.MustCompile(`^/(tests|lint|bench)(/.*)?\.(json|md)$`)
 
 // resultsShard is one shard the results page can filter to. The PR dashboard
 // lists every shard of the PR as ?shard={artifactId}:{label}; the path's
@@ -192,8 +260,30 @@ func (s *Server) handleGavelResults(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rest := m[3] // e.g. "/api/tests" or "/tests/..." or "" or "/"
+	asset := strings.HasPrefix(rest, testui.AssetsMount+"/")
+	data := strings.HasPrefix(rest, "/api/") || strings.HasPrefix(rest, testui.QueryMount+"/") || isExportPath(rest)
 
-	entry, err := s.getOrCreateArtifacts(artifactIDs, repo)
+	key := joinArtifactIDs(artifactIDs)
+	if s.hosted {
+		// Even the read-only local viewer can serve host files and trace queries.
+		snapshot := rest == "/api/tests" || rest == "/api/tests/stream" || rest == "/api/benchmarks" || snapshotExportPath.MatchString(rest)
+		if s.workspaces == nil || (data && !snapshot) {
+			http.NotFound(w, r)
+			return
+		}
+		workspace, err := s.workspaces.GitHubWorkspace(r.Context(), s.orgID(), repo)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err)
+			return
+		}
+		if workspace == "" {
+			http.NotFound(w, r)
+			return
+		}
+		key = s.orgID().String() + "/" + workspace + "/" + key
+		w.Header().Set("Cache-Control", "private, no-store")
+	}
+	entry, err := s.getOrCreateArtifacts(artifactIDs, repo, key)
 	if err != nil {
 		logger.Warnf("artifacts %s: %v", m[2], err)
 		http.Error(w, fmt.Sprintf("failed to load artifact: %v", err), http.StatusBadGateway)
@@ -202,8 +292,7 @@ func (s *Server) handleGavelResults(w http.ResponseWriter, r *http.Request) {
 
 	prefix := fmt.Sprintf("/results/%s/%s", repo, m[2])
 
-	// API, bundle and export routes: strip prefix and delegate to testui handler
-	if strings.HasPrefix(rest, "/api/") || strings.HasPrefix(rest, testui.QueryMount+"/") || strings.HasPrefix(rest, testui.AssetsMount+"/") || isExportPath(rest) {
+	if data || asset {
 		http.StripPrefix(prefix, entry.handler).ServeHTTP(w, r)
 		return
 	}

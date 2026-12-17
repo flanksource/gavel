@@ -310,25 +310,18 @@ func ParseMarkdownContentWithTree(name, content, sourceDir string, frontMatter *
 		},
 	}
 
-	var contentTree *FixtureNode
-	var err error
-	if frontMatter != nil && frontMatter.AI != nil {
-		contentTree, err = parseMarkdownWithGoldmarkTree(content, frontMatter, sourceDir)
-		if err == nil {
-			aiTree, aiErr := parseAIFixtureTree(content, frontMatter, sourceDir)
-			if aiErr != nil {
-				err = aiErr
-			} else {
-				for _, child := range aiTree.Children {
-					contentTree.AddChild(child)
-				}
-			}
-		}
-	} else {
-		contentTree, err = parseMarkdownWithGoldmarkTree(content, frontMatter, sourceDir)
-	}
+	contentTree, err := parseMarkdownWithGoldmarkTree(content, frontMatter, sourceDir, name)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse markdown content: %w", err)
+	}
+	if frontMatter != nil && frontMatter.AI != nil {
+		aiTree, err := parseAIFixtureTree(content, frontMatter, sourceDir)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse markdown content: %w", err)
+		}
+		for _, child := range aiTree.Children {
+			contentTree.AddChild(child)
+		}
 	}
 
 	for _, child := range contentTree.Children {
@@ -338,9 +331,6 @@ func ParseMarkdownContentWithTree(name, content, sourceDir string, frontMatter *
 
 	if err := expandGlobInRows(fileTree, sourceDir); err != nil {
 		return nil, fmt.Errorf("expand row globs: %w", err)
-	}
-	if err := lowerMarkdownParams(fileTree, frontMatter, strings.TrimSuffix(name, filepath.Ext(name)), sourceDir); err != nil {
-		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 
 	return fileTree, nil

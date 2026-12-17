@@ -12,9 +12,9 @@ Runtime presets provide reusable Captain specs: model selection, budgets, permis
 Replace `90ec80f0` with an existing TODO reference and preset names with records available in your Captain catalog:
 
 ```bash
-gavel todo run --follow 90ec80f0 --step plan --preset bounded-work --dry-run
-gavel todo run --follow 90ec80f0 --step run --preset bounded-work --preset project-work
-gavel todo run --follow 90ec80f0 --step plan --no-presets --dry-run
+gavel todo run 90ec80f0 --step plan --preset bounded-work --dry-run
+gavel todo run 90ec80f0 --step run --preset bounded-work --preset project-work
+gavel todo run 90ec80f0 --step plan --no-presets --dry-run
 ```
 
 The dry-run prints selected presets, the rendered prompt, the ordered layer trace, and the resolved spec without dispatching. Repeating `--preset` layers records in the supplied order. `--no-presets` clears inherited selections and cannot be combined with `--preset`. Unknown or ambiguous names fail; use a unique name or catalog ID.

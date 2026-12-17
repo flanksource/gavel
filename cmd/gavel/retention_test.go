@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/flanksource/commons-db/blob"
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/commons/properties"
-	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/pr/ui"
 	"github.com/google/uuid"

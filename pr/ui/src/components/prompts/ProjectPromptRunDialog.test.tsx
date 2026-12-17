@@ -9,7 +9,7 @@ vi.mock('../../eventHub', () => ({ openEventStream: () => ({
 
 const launch = { project: 'acme', workDir: '/work/acme', path: '' };
 const catalogURL = `/api/settings/prompts/catalog?project=${launch.project}`;
-const lookupURL = '/api/v1/branch';
+const lookupURL = '/api/v1/git/branch';
 
 const shipSchema = {
   type: 'object',
@@ -19,7 +19,7 @@ const shipSchema = {
     worktree: {
       type: 'string',
       description: 'Checkout the branch lives in',
-      'x-clicky-lookup': { url: '/api/v1/worktree', filter: 'path', scope: { param: 'repo', from: 'repo' } },
+      'x-clicky-lookup': { url: '/api/v1/git/worktree', filter: 'path', scope: { param: 'repo', from: 'repo' } },
     },
     branch: {
       type: 'string',
@@ -38,7 +38,7 @@ async function selectPrompt(name: string, entry: Record<string, unknown>) {
   const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
     if (url === catalogURL) return Response.json([entry]);
     if (url === '/api/chat/models' || url === '/api/chat/runtimes') return Response.json([]);
-    if (url.startsWith('/api/v1/worktree?') || url.startsWith('/api/v1/branch?')) {
+    if (url.startsWith('/api/v1/git/worktree?') || url.startsWith('/api/v1/git/branch?')) {
       const filter = new URL(url, 'http://localhost').searchParams.get('__lookup_filter') ?? '';
       return Response.json({ filters: { [filter]: { options: { 'feat/login': { text: 'feat/login' }, main: { text: 'main' } } } } });
     }
@@ -80,7 +80,7 @@ describe('ProjectPromptRunDialog with a declared input schema', () => {
   });
 
   it.each([
-    { field: 'worktree', url: '/api/v1/worktree', filter: 'path' },
+    { field: 'worktree', url: '/api/v1/git/worktree', filter: 'path' },
     { field: 'branch', url: lookupURL, filter: 'name' },
   ])('searches the $field lookup through its descriptor url, scoped to the checkout', async ({ field, url, filter }) => {
     const fetchMock = await ship();

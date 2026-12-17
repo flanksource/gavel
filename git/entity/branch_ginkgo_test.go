@@ -1,6 +1,7 @@
 package entity_test
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"os"
@@ -9,18 +10,34 @@ import (
 	"github.com/flanksource/gavel/git/branchdelete"
 	"github.com/flanksource/gavel/git/branchmerge"
 	gitentity "github.com/flanksource/gavel/git/entity"
+	"github.com/flanksource/gavel/pr/model"
+	"github.com/flanksource/gavel/pr/provider"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+// hostStub is a host with open PRs that records the branch updates asked of it.
+type hostStub struct {
+	provider.Client
+	open    []model.PRInfo
+	updated map[int]string
+}
+
+func (h *hostStub) Kind() string                                    { return "github" }
+func (h *hostStub) OpenPRs(context.Context) ([]model.PRInfo, error) { return h.open, nil }
+func (h *hostStub) UpdateBranch(_ context.Context, number int, head string) error {
+	h.updated[number] = head
+	return nil
+}
 
 var _ = Describe("branch entity", func() {
 	var f *fixture
 	BeforeEach(func() { f = newFixture() })
 
-	branchPath := func(name string, verb ...string) string { return idPath("branch", name, verb...) }
+	branchPath := func(name string, verb ...string) string { return idPath("git/branch", name, verb...) }
 
 	It("answers the name lookup with the project's local branches", func() {
-		response := serve(http.MethodGet, "/api/v1/branch", url.Values{
+		response := serve(http.MethodGet, "/api/v1/git/branch", url.Values{
 			"__lookup": {"filters"}, "__lookup_filter": {"name"}, "repo": {f.worktree},
 		}, nil)
 		Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
@@ -55,6 +72,24 @@ var _ = Describe("branch entity", func() {
 		Expect(decode[branchdelete.Result](response)).To(Equal(branchdelete.Result{WorktreeRemoved: true, BranchDeleted: true}))
 		_, err := os.Stat(f.worktree)
 		Expect(os.IsNotExist(err)).To(BeTrue())
+	})
+
+	It("rebases the branch's open PR on the host, pinned to the local head", func() {
+		host := &hostStub{updated: map[int]string{}, open: []model.PRInfo{{Number: 6, HeadRefName: "other"}, {Number: 7, HeadRefName: featureBranch}}}
+		DeferCleanup(gitentity.UseProviderForTest(host))
+		response := serve(http.MethodPost, branchPath(featureBranch, "rebase"), nil, map[string]any{"repo": f.repo, "head-sha": "HEAD"})
+		Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
+		Expect(decode[gitentity.BranchRebase](response)).To(Equal(gitentity.BranchRebase{Branch: featureBranch, PR: 7}))
+		Expect(host.updated).To(Equal(map[int]string{7: git(f.worktree, "rev-parse", "HEAD")}))
+	})
+
+	It("refuses to rebase a branch without an open PR", func() {
+		host := &hostStub{updated: map[int]string{}}
+		DeferCleanup(gitentity.UseProviderForTest(host))
+		response := serve(http.MethodPost, branchPath(featureBranch, "rebase"), nil, map[string]any{"repo": f.repo})
+		Expect(response.Code).NotTo(Equal(http.StatusOK))
+		Expect(response.Body.String()).To(ContainSubstring("found 0"))
+		Expect(host.updated).To(BeEmpty())
 	})
 
 	It("squash-merges a branch onto the branch checked out in repo", func() {

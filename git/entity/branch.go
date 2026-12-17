@@ -57,6 +57,7 @@ type BranchStatus struct {
 func registerBranch() {
 	readOnly, destructive := true, false
 	builder := clicky.NewEntity[Branch, BranchListOptions, BranchStatus]("branch").
+		Parent("git").
 		Aliases("branches").
 		ListWithContext(listBranches).
 		GetWithFlagsAndContext(RepoOptions{}, func(ctx context.Context, id string, flags map[string]string) (BranchStatus, error) {

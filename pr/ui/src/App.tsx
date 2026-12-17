@@ -14,7 +14,8 @@ import { CommentsDetailPane } from './components/comments/CommentsView';
 import { CommentsSidebar } from './components/comments/CommentsSidebar';
 import { GitScanContext, type GitScan } from './components/gitScanStatus';
 import { useCommentListings } from './components/comments/queries';
-import { TodoNewButton, TodoNavbarDensityPicker, TodoNavbarLayoutPicker, TodoWorkspaceList, TodoDetailPane, TodoFullPane } from './components/TodoView';
+import { TodoNewButton, TodoWorkspaceList, TodoDetailPane, TodoFullPane } from './components/TodoView';
+import { EmptyPane, dashboardSplit } from './components/DashboardLayout';
 import { useWorkspaceTodos } from './components/todos/useWorkspaceTodos';
 import { PlanReviewBar, TodoReviewButton, useReviewMode } from './components/todos/PlanReview';
 import { useOpenCreateTodo } from './components/todos/CreateTodoDialog';
@@ -28,6 +29,7 @@ import { HostedProjectPane, HostedProjectsSidebar } from './components/HostedPro
 import { ProcessManager } from './components/ProcessManager';
 import { RunsView } from './components/RunsView';
 import { OrganizationSettings } from './components/OrganizationSettings';
+import { PastDueBanner, usePastDuePlan } from './components/billing/PastDueBanner';
 import { ThemeToggle } from './components/ThemeToggle';
 import { UserMenu } from './components/UserMenu';
 import { githubScopeVisible, hostControlsVisible, tabFor, visibleTabs } from './hostedUI';
@@ -35,6 +37,7 @@ import { currentAuthMode } from './query';
 import { meQuery } from './components/oneShotQueries';
 import { useQuery } from '@tanstack/react-query';
 import { CommandPalette, SearchTrigger } from './components/CommandPalette';
+import { chatPageContextItems } from './components/chatPageContext';
 import { flattenTodos, type TodoEntry } from './components/todos/todoGroup';
 import { computeCounts, collectRepos, collectAuthors, filterPRs, prsAwaitingFirstFetch } from './utils';
 import { useCopyFeedback } from './useCopyFeedback';
@@ -149,6 +152,9 @@ export function App() {
   const [commentFilters, setCommentFilters] = useState(initialRoute.commentFilters);
   const authMode = currentAuthMode();
   const hostControls = hostControlsVisible(authMode);
+  // A hosted organization whose payment is past due can't start anything, which every page says.
+  const pastDuePlan = usePastDuePlan(!hostControls);
+  const withPastDue = (toolbar: ReactNode) => (pastDuePlan ? <><PastDueBanner plan={pastDuePlan} />{toolbar}</> : toolbar);
   const [activeTab, setActiveTab] = useState<Tab>(() => tabFor(authMode, initialRoute.tab));
   const [menubarTab, setMenubarTab] = useState<MobileTab>('prs');
   const [menubarSessionId, setMenubarSessionId] = useState('');
@@ -235,7 +241,7 @@ export function App() {
   }, [isMenubar]);
 
   const prs = useMemo(() => annotateRoutePaths(rawPrs), [rawPrs]);
-  // /api/projects also returns hidden projects; only the project picker lists
+  // The projects listing also holds hidden projects; only the project picker lists
   // them (so they can be shown again). Everything else sees visible ones.
   const visibleProjects = useMemo(() => allProjects.filter(project => !project.hidden), [allProjects]);
   const hiddenDirs = useMemo(() => allProjects.filter(project => project.hidden).map(project => project.dir), [allProjects]);
@@ -618,6 +624,11 @@ export function App() {
   // The ⌘K palette searches PRs and todos in the current dashboard scope,
   // independent of the structured facet filters, and jumps to the chosen item.
   const todoEntries = useMemo(() => flattenTodos(todos.workspaces, todos.byDir), [todos.workspaces, todos.byDir]);
+  // What the page in view is about, attached when the assistant opens.
+  const chatPageContext = useMemo(
+    () => chatPageContextItems({ route: routeState, pr: selected, todos: todoEntries.map(entry => entry.todo), projects: allProjects }),
+    [routeState, selected, todoEntries, allProjects],
+  );
 
   // Both halves of the projects tab (the AppShell body sidebar and the detail
   // pane) read one catalog, so it is loaded here rather than inside either one.
@@ -637,7 +648,7 @@ export function App() {
     enabled: (isMenubar ? menubarTab === 'sessions' : activeTab === 'sessions') && streamsActive,
   });
   const commentsEnabled = !isMenubar && !settingsScope && activeTab === 'comments' && projectsLoaded && (visibleProjects.length > 0 || !projectError);
-  const comments = useCommentListings({ projects: scopedProjects, filters: commentFilters ?? emptyCommentFilters, enabled: commentsEnabled, visible });
+  const comments = useCommentListings({ projects: scopedProjects, filters: commentFilters ?? emptyCommentFilters, enabled: commentsEnabled });
   const navigateComment = (id: string) => commitRoute({ ...routeState, selectedPath: id });
   const projectSidebar = <ProjectsSidebar
     catalog={projectCatalog}
@@ -734,15 +745,13 @@ export function App() {
     return <TodoNewPage projects={visibleProjects} projectError={projectError} />;
   }
 
-  const chatButton = hostControls && <ChatButton label="Open Gavel assistant" />;
+  const chatButton = hostControls && <ChatButton label="Open Gavel assistant" contextItems={chatPageContext} />;
   // The phone header keeps the assistant beside search and folds every other
   // action into the ⋮ toolbar row; `overflow` is that row, so it leaves out the
   // actions the header already shows.
   const shellActions = (overflow: boolean) => (
     <>
-      {activeTab === 'todos' && <TodoReviewButton review={review} />}
-      {activeTab === 'todos' && <TodoNavbarLayoutPicker todos={todos} />}
-      {activeTab === 'todos' && <TodoNavbarDensityPicker todos={todos} />}
+      {overflow && activeTab === 'todos' && <TodoReviewButton review={review} />}
       {!overflow && <TodoNewButton disabled={todoWorkspaces.length === 0} onNew={newTodo} />}
       {!overflow && chatButton}
       {hostControls && <TaskManagerButton basePath="/api/v1" />}
@@ -796,7 +805,7 @@ export function App() {
   // AppShell's own back bar is a row of its own; a phone puts the same action
   // in the header, beside the brand, instead.
   const headerBack = isMobile && bodyBack?.selected ? bodyBack : undefined;
-  const brand = <img src="/brand/gavel-logo.svg" alt="gavel" className="h-7" />;
+  const brand = <img src="/brand/gavel-logo.svg" alt="gavel" className="h-6 dark:brightness-0 dark:invert" />;
   // The PR filters, count and exports describe the list, so a phone showing a
   // PR's detail page leaves them out.
   const prListChrome = activeTab === 'prs' && !(isMobile && selected);
@@ -865,13 +874,14 @@ export function App() {
                   onToggleMore={() => setMobileMoreOpen(open => !open)}
                 />
               ),
-              toolbar: mobileToolbar,
+              toolbar: withPastDue(mobileToolbar),
               toolbarClassName: '[@media(pointer:coarse)]:[&_button]:min-h-11 [@media(pointer:coarse)]:[&_button]:min-w-11',
             }
           : {
               nav: <TabBar active={activeTab} onChange={changeTab} />,
               search: <SearchTrigger onOpen={() => setPaletteOpen(true)} />,
-              toolbar: prFilterBar,
+              headerClassName: 'gap-2 py-2 [&_[data-slot=app-shell-search]]:min-w-32',
+              toolbar: withPastDue(activeTab === 'todos' && review.count > 0 ? <TodoReviewButton review={review} /> : prFilterBar),
             })}
         actions={shellActions(false)}
         bodySidebar={
@@ -893,29 +903,19 @@ export function App() {
             <SessionsSidebar query={agentSessions} selectedId={selectedPath} scopeProject={scopeProject} onSelect={navigateSession} />
           ) : undefined
         }
-        bodySplit={bodySplitByTab[activeTab] ?? 38}
+        bodySplit={hostControls ? bodySplitByTab[activeTab] ?? 38 : dashboardSplit}
         // A narrow body pages between the list and the selected item instead
         // of stacking them; the back bar clears the selection.
         {...(bodyBack ? { bodyPane: bodyBack.selected ? 'main' : 'sidebar', ...(headerBack ? {} : { onBodyBack: bodyBack.onBack, bodyBackLabel: bodyBack.label }) } as const : {})}
-        // The full-width todos layout and the organization settings page opt out
-        // of AppShell's default: the todos table and the settings page, which
-        // draws its own section nav, want the whole viewport, but the todo detail
-        // wants the contained measure so markdown and session logs stay readable.
-        // Every other tab passes a body sidebar, which AppShell already forces to
-        // full width.
-        contentWidth={settingsPage || activeTab === 'settings' ? 'full' : todosFullWidth ? (todos.selected ? 'contained' : 'full') : undefined}
+        // Runs owns its split; give it the same width as AppShell's sidebar pages.
+        contentWidth={settingsPage || activeTab === 'settings' || activeTab === 'runs' || (todosFullWidth && !todos.selected) ? 'full' : 'contained'}
         contentClassName="overflow-hidden"
       >
         {settingsPage ? settingsPage : activeTab === 'prs' ? (
           selected ? (
             <PRDetailPanel pr={selected} detail={detail} loading={detailLoading} projects={scopedProjects} onActionDone={refreshDetail} onRefresh={refreshDetail} onClose={closeSelectedPR} exportAction={exportButton} />
           ) : (
-            <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
-              <div className="text-center">
-                <UiGitPr className="text-4xl mb-2" />
-                <p>Select a PR to view details</p>
-              </div>
-            </div>
+            <EmptyPane icon={UiGitPr}>Select a PR to view details</EmptyPane>
           )
         ) : activeTab === 'projects' && !hostControls ? (
           <HostedProjectPane project={visibleProjects.find(project => project.name === selectedPath)} onSelectRun={navigateRun} />
@@ -1066,13 +1066,13 @@ function TabBar({ active, onChange }: { active: Tab; onChange: (t: Tab) => void 
             variant="ghost"
             key={t.id}
             onClick={() => onChange(t.id)}
-            className={`px-3 py-1.5 text-sm rounded-md transition h-auto justify-start ${
+            className={`gap-1.5 px-2 py-1.5 text-sm rounded-md transition h-auto justify-start ${
               active === t.id
                 ? 'bg-primary/10 text-primary font-medium'
                 : 'text-muted-foreground hover:bg-muted'
             }`}
           >
-            <Icon className="mr-1" />
+            <Icon className="max-[1400px]:hidden" />
             {t.label}
           </Button>
         );

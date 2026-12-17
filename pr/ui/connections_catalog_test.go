@@ -42,7 +42,7 @@ func connectionsPageCall(t *testing.T, base, method, path string, user uuid.UUID
 
 func TestAHostedOrgsConnectionsPageKeepsOnlyItsGitConnections(t *testing.T) {
 	db, _, org := openOrgDB(t)
-	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
+	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("h"), 32)))
 	admin, member := uuid.New(), uuid.New()
 	for name, id := range map[string]uuid.UUID{"admin": admin, "member": member} {
@@ -106,7 +106,7 @@ func TestAHostedOrgsConnectionsPageKeepsOnlyItsGitConnections(t *testing.T) {
 
 func TestALocalDashboardsConnectionsPageOffersEveryConnectionType(t *testing.T) {
 	db, _, _ := openOrgDB(t)
-	t.Setenv("GAVEL_SECRET_KEEPER_CONNECTION", "")
+	useLocalConnectionKeeper(t)
 	t.Setenv("GAVEL_SECRET_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("l"), 32)))
 	srv := &Server{}
 	srv.SetConnectionCatalog(db)

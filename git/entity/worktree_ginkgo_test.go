@@ -16,7 +16,7 @@ var _ = Describe("worktree entity", func() {
 	BeforeEach(func() { f = newFixture() })
 
 	It("lists the project's worktrees from any of its worktrees", func() {
-		response := serve(http.MethodGet, "/api/v1/worktree", url.Values{"repo": {f.worktree}}, nil)
+		response := serve(http.MethodGet, "/api/v1/git/worktree", url.Values{"repo": {f.worktree}}, nil)
 		Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
 		items := decode[[]gitentity.Worktree](response)
 		Expect(items).To(ConsistOf(
@@ -26,7 +26,7 @@ var _ = Describe("worktree entity", func() {
 	})
 
 	It("answers the path lookup natively, scoped by repo", func() {
-		response := serve(http.MethodGet, "/api/v1/worktree", url.Values{
+		response := serve(http.MethodGet, "/api/v1/git/worktree", url.Values{
 			"__lookup": {"filters"}, "__lookup_filter": {"path"}, "repo": {f.repo},
 		}, nil)
 		Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
@@ -41,7 +41,7 @@ var _ = Describe("worktree entity", func() {
 				{"repo": {repo()}},
 				{"repo": {repo()}, "__lookup": {"filters"}, "__lookup_filter": {"path"}},
 			} {
-				response := serve(http.MethodGet, "/api/v1/worktree", query, nil)
+				response := serve(http.MethodGet, "/api/v1/git/worktree", query, nil)
 				Expect(response.Code).To(Equal(http.StatusBadRequest), response.Body.String())
 				Expect(response.Body.String()).To(ContainSubstring(want))
 			}
@@ -53,7 +53,7 @@ var _ = Describe("worktree entity", func() {
 
 	It("gets a worktree's live git state: branch, ahead of base and uncommitted changes", func() {
 		Expect(writeFile(f.worktree, "a.txt", "a\nmore\n")).To(Succeed())
-		response := serve(http.MethodGet, idPath("worktree", f.worktree), nil, nil)
+		response := serve(http.MethodGet, idPath("git/worktree", f.worktree), nil, nil)
 		Expect(response.Code).To(Equal(http.StatusOK), response.Body.String())
 		status := decode[gitentity.WorktreeStatus](response)
 		Expect(status.Path).To(Equal(f.worktree))

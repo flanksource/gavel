@@ -16,6 +16,7 @@ import (
 
 	"github.com/flanksource/captain/pkg/substrate"
 	"github.com/flanksource/gavel/api"
+	"github.com/flanksource/gavel/billing"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/missioncontrol"
 	"github.com/flanksource/gavel/platform"
@@ -44,6 +45,8 @@ type PlatformAPI struct {
 	// Sizes are the organizations' substrate templates, whose size platform admins set; nil when
 	// serve runs without --sandbox substrate.
 	Sizes *sandbox.OrgTemplates
+	// Plans are the plans organizations subscribe to; nil when serve runs without --billing.
+	Plans *billing.Catalog
 	// RunLifetime is the longest a run can last, which an organization's usage counts a run left
 	// running for; zero when serve runs without a sandbox.
 	RunLifetime time.Duration
@@ -86,6 +89,7 @@ func (p *PlatformAPI) Handler() http.Handler {
 	mux.HandleFunc("GET /api/platform/orgs/{id}/measured-usage", p.orgMeasuredUsage)
 	mux.HandleFunc("GET /api/platform/orgs/{id}/usage", p.orgUsage)
 	mux.HandleFunc("GET /api/platform/orgs/{id}/budgets", p.orgBudgets)
+	mux.HandleFunc("GET /api/platform/orgs/{id}/model-keys", p.orgModelKeys)
 	mux.HandleFunc("GET /api/platform/orgs/{id}/usage/series", p.orgUsageSeries)
 	mux.HandleFunc("PUT /api/platform/orgs/{id}/sandbox-size", p.setSandboxSize)
 	mux.HandleFunc("DELETE /api/platform/orgs/{id}/sandbox-size", p.resetSandboxSize)
@@ -126,11 +130,28 @@ type PlatformTenants struct {
 }
 
 // PlatformTenant is an organization. InGavel is false for one that exists only in Clerk;
-// ClerkMembers is nil for one Clerk doesn't list.
+// ClerkMembers is nil for one Clerk doesn't list. Plan names the plan it is on, empty when serve
+// bills no organization.
 type PlatformTenant struct {
 	platform.Tenant
-	InGavel      bool `json:"inGavel"`
-	ClerkMembers *int `json:"clerkMembers,omitempty"`
+	InGavel      bool   `json:"inGavel"`
+	ClerkMembers *int   `json:"clerkMembers,omitempty"`
+	Plan         string `json:"plan,omitempty"`
+}
+
+// planName names the plan a tenant subscribing to slug is on: the default plan's when slug is
+// empty, and the slug itself when the catalog lacks it.
+func (p *PlatformAPI) planName(slug string) string {
+	if p.Plans == nil {
+		return ""
+	}
+	if slug == "" {
+		return p.Plans.DefaultPlan().Name
+	}
+	if plan, err := p.Plans.Plan(slug); err == nil {
+		return plan.Name
+	}
+	return slug
 }
 
 func (p *PlatformAPI) tenants(w http.ResponseWriter, r *http.Request) {
@@ -149,7 +170,7 @@ func (p *PlatformAPI) tenants(w http.ResponseWriter, r *http.Request) {
 	result := PlatformTenants{Tenants: make([]PlatformTenant, 0, len(tenants))}
 	byClerkID := map[string]int{}
 	for i, t := range tenants {
-		result.Tenants = append(result.Tenants, PlatformTenant{Tenant: t, InGavel: true})
+		result.Tenants = append(result.Tenants, PlatformTenant{Tenant: t, InGavel: true, Plan: p.planName(t.PlanSlug)})
 		byClerkID[t.ClerkOrgID] = i
 	}
 	orgs, err := p.clerkOrganizations(ctx)

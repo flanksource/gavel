@@ -17,6 +17,7 @@ import (
 
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/gavel/remote"
+	"github.com/flanksource/gavel/remote/job"
 	"github.com/flanksource/gavel/service"
 	"github.com/flanksource/gavel/verify"
 	. "github.com/onsi/ginkgo/v2"
@@ -131,7 +132,7 @@ func newProvisionFixture(probe string) *provisionFixture {
 		}
 	}
 	f.store = &fakeStore{}
-	f.handshaker = &fakeHandshaker{info: remote.RunnerInfo{Version: "v1.2.3", Protocol: remote.ProtocolVersion, OS: "linux", Arch: "amd64"}}
+	f.handshaker = &fakeHandshaker{info: remote.RunnerInfo{Version: "v1.2.3", Protocol: job.ProtocolVersion, OS: "linux", Arch: "amd64"}}
 	f.p = &Provisioner{Runner: f.runner, Store: f.store, Handshake: f.handshaker.Handshake, HandshakeWait: 5 * time.Second, LocalHome: f.home, LocalVersion: "v1.2.3", WorkDir: f.root, BaseURL: DefaultReleaseBaseURL, HTTPClient: http.DefaultClient, Stderr: f.stderr}
 	DeferCleanup(clicky.ClearGlobalTasks)
 	return f
@@ -145,7 +146,7 @@ func (f *provisionFixture) writeBuild(goos, goarch string) {
 
 func (f *provisionFixture) knownHosts() string { return filepath.Join(f.home, ".gavel", "known_hosts") }
 
-const linuxSudoProbe = "Linux\nx86_64\n/home/me\nyes\nyes\nno\nyes\n"
+const linuxSudoProbe = "Linux\nx86_64\n/home/me\nyes\nyes\nno\nyes\nno\nyes\n"
 
 func sshCall(command string) []string {
 	return []string{"ssh", "-o", "BatchMode=yes", "me@builder.lan", command}
@@ -169,16 +170,16 @@ func states(steps []StepResult) map[string]StepState {
 var _ = Describe("Status", func() {
 	const url = "ssh://me@builder.lan:2222/acme/app"
 	It("fails when no runner is configured instead of printing an empty table", func() {
-		_, err := newProvisionFixture(linuxSudoProbe).p.Status(ctx(), nil, "")
+		_, err := newProvisionFixture(linuxSudoProbe).p.Status(ctx(), StatusOptions{})
 		Expect(err).To(MatchError(ContainSubstring("no remote runners are configured: add one with gavel remote add")))
 	})
 	DescribeTable("tells a refused key apart from an unreachable runner, and compares versions",
 		func(info remote.RunnerInfo, handshakeErr error, want StatusRow) {
 			f := newProvisionFixture(linuxSudoProbe)
 			f.handshaker.info, f.handshaker.err = info, handshakeErr
-			rows, err := f.p.Status(ctx(), map[string]verify.RemoteRunner{"builder": {URL: url}}, "")
+			rows, err := f.p.Status(ctx(), StatusOptions{Runners: map[string]verify.RemoteRunner{"builder": {SSH: &verify.SSHRunner{URL: url}}}})
 			Expect(err).NotTo(HaveOccurred())
-			want.Name, want.URL = "builder", url
+			want.Name, want.Kind, want.URL = "builder", verify.RunnerSSH, url
 			if handshakeErr != nil {
 				want.Error = handshakeErr.Error()
 			}
@@ -188,13 +189,13 @@ var _ = Describe("Status", func() {
 			StatusRow{Reachable: true, Match: MatchNotAuthorized, Hint: "run gavel remote add builder <host> to authorize this client's key"}),
 		Entry("unreachable", remote.RunnerInfo{}, errors.New("connect builder.lan:2222: connection refused"),
 			StatusRow{Match: MatchUnreachable}),
-		Entry("protocol mismatch", remote.RunnerInfo{Version: "v1.2.3", Commit: "abc1234", Built: "2026-12-01T10:00:00Z", Protocol: remote.ProtocolVersion + 1, OS: "linux", Arch: "amd64"}, nil,
-			StatusRow{Reachable: true, Authorized: true, Version: "v1.2.3", Commit: "abc1234", Built: "2026-12-01T10:00:00Z", Protocol: remote.ProtocolVersion + 1, Platform: "linux/amd64",
-				Match: MatchProtocol, Hint: fmt.Sprintf("local protocol %d: run gavel remote update builder", remote.ProtocolVersion)}),
-		Entry("version mismatch", remote.RunnerInfo{Version: "v1.2.2", Protocol: remote.ProtocolVersion, OS: "linux", Arch: "amd64"}, nil,
-			StatusRow{Reachable: true, Authorized: true, Version: "v1.2.2", Protocol: remote.ProtocolVersion, Platform: "linux/amd64",
+		Entry("protocol mismatch", remote.RunnerInfo{Version: "v1.2.3", Commit: "abc1234", Built: "2026-12-01T10:00:00Z", Protocol: job.ProtocolVersion + 1, OS: "linux", Arch: "amd64"}, nil,
+			StatusRow{Reachable: true, Authorized: true, Version: "v1.2.3", Commit: "abc1234", Built: "2026-12-01T10:00:00Z", Protocol: job.ProtocolVersion + 1, Platform: "linux/amd64",
+				Match: MatchProtocol, Hint: fmt.Sprintf("local protocol %d: run gavel remote update builder", job.ProtocolVersion)}),
+		Entry("version mismatch", remote.RunnerInfo{Version: "v1.2.2", Protocol: job.ProtocolVersion, OS: "linux", Arch: "amd64"}, nil,
+			StatusRow{Reachable: true, Authorized: true, Version: "v1.2.2", Protocol: job.ProtocolVersion, Platform: "linux/amd64",
 				Match: MatchVersion, Hint: "local v1.2.3: run gavel remote update builder"}),
-		Entry("matching version", remote.RunnerInfo{Version: "v1.2.3", Protocol: remote.ProtocolVersion, OS: "linux", Arch: "amd64"}, nil,
-			StatusRow{Reachable: true, Authorized: true, Version: "v1.2.3", Protocol: remote.ProtocolVersion, Platform: "linux/amd64", Match: MatchOK}),
+		Entry("matching version", remote.RunnerInfo{Version: "v1.2.3", Protocol: job.ProtocolVersion, OS: "linux", Arch: "amd64"}, nil,
+			StatusRow{Reachable: true, Authorized: true, Version: "v1.2.3", Protocol: job.ProtocolVersion, Platform: "linux/amd64", Match: MatchOK}),
 	)
 })

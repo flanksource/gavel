@@ -45,6 +45,7 @@ type WorktreeStatus struct {
 func registerWorktree() {
 	readOnly, destructive := true, false
 	builder := clicky.NewEntity[Worktree, WorktreeListOptions, WorktreeStatus]("worktree").
+		Parent("git").
 		Aliases("worktrees").
 		ListWithContext(listWorktrees).
 		GetWithContext(getWorktree).

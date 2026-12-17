@@ -83,6 +83,8 @@ func IndexPatchFile(workDir, id string) (string, error) {
 	return filepath.Join(strings.TrimSpace(out), "gavel", "commit-queue", id+".patch"), nil
 }
 
+const publishedSuffix = ".published"
+
 // QueuedIndexPatchFile re-derives file, a snapshot path recorded by an
 // earlier IndexPatchFile call, refusing any path that is not workDir's commit
 // queue snapshot.
@@ -97,6 +99,11 @@ func QueuedIndexPatchFile(workDir, file string) (string, error) {
 	}
 	if expected != file {
 		return "", fmt.Errorf("index patch %q is not a commit queue snapshot of %s", file, workDir)
+	}
+	if _, err := os.Stat(expected + publishedSuffix); err == nil {
+		return "", fmt.Errorf("snapshot %s was published with errors; inspect HEAD before retrying", expected)
+	} else if !os.IsNotExist(err) {
+		return "", err
 	}
 	return expected, nil
 }
@@ -121,17 +128,17 @@ func SnapshotStagedPatch(ctx context.Context, opts SnapshotOptions) error {
 	if err != nil {
 		return err
 	}
-	names, err := realGitOutput(root, append([]string{"--literal-pathspecs", "diff", "--cached", "--name-only", "--no-renames", "--"}, opts.Paths...)...)
+	names, err := realGitOutput(root, append([]string{"--literal-pathspecs", "diff", "--cached", "--name-only", "--no-renames", "-z", "--"}, opts.Paths...)...)
 	if err != nil {
 		return err
 	}
-	stagedNames := splitLines(names)
+	stagedNames := splitPaths(names)
 	for _, path := range opts.Paths {
 		if !slices.ContainsFunc(stagedNames, func(name string) bool { return name == path || strings.HasPrefix(name, path+"/") }) {
 			return fmt.Errorf("%q has no staged changes to commit", path)
 		}
 	}
-	patch, err := realGitOutput(root, append([]string{"--literal-pathspecs", "diff", "--cached", "--binary", "--full-index", "--no-renames", "--no-color", "--no-ext-diff", "--"}, opts.Paths...)...)
+	patch, err := realGitOutput(root, append([]string{"--literal-pathspecs", "diff", "--cached", "--binary", "--full-index", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", "--"}, opts.Paths...)...)
 	if err != nil {
 		return err
 	}
@@ -182,6 +189,7 @@ func realGitOutput(dir string, args ...string) (string, error) {
 type privateIndex struct {
 	root, file, patch, head string
 	paths                   []string
+	committed               []string
 }
 
 func openPrivateIndex(ctx context.Context, root, patch string) (*privateIndex, error) {
@@ -214,13 +222,48 @@ func (p *privateIndex) load(ctx context.Context) error {
 			return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 		}
 	}
-	cmd := exec.Command("git", "diff", "--cached", "--name-only", "--no-renames")
+	paths, err := p.stagedPaths(ctx)
+	p.paths = paths
+	return err
+}
+
+func splitPaths(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
+}
+
+func (p *privateIndex) stagedPaths(ctx context.Context) ([]string, error) {
+	cmd := exec.CommandContext(ctx, "git", "diff", "--cached", "--name-only", "--no-renames", "-z")
 	cmd.Dir, cmd.Env = p.root, gitIndexEnv(p.root)
 	out, err := cmd.Output()
 	if err != nil {
-		return fmt.Errorf("list snapshot paths: %w", err)
+		return nil, fmt.Errorf("list snapshot paths: %w", err)
 	}
-	p.paths = splitLines(string(out))
+	return splitPaths(string(out)), nil
+}
+
+type privateIndexKey struct{}
+
+func checkIndexScope(ctx context.Context) error {
+	index, ok := ctx.Value(privateIndexKey{}).(*privateIndex)
+	if !ok {
+		return nil
+	}
+	paths, err := index.stagedPaths(ctx)
+	if err != nil {
+		return err
+	}
+	return index.checkPaths(paths)
+}
+
+func (index *privateIndex) checkPaths(paths []string) error {
+	for _, path := range paths {
+		if !slices.Contains(index.paths, path) {
+			return fmt.Errorf("refusing to commit %q outside the index patch", path)
+		}
+	}
 	return nil
 }
 
@@ -232,31 +275,22 @@ func (p *privateIndex) release() error {
 	return nil
 }
 
-// close ends the run: the real index takes the new HEAD for every committed
-// path, and a fully successful run deletes its patch. A failed run keeps the
-// patch so a retry can land it.
+// A missing snapshot allows a push-only retry. Keep a separate recovery copy
+// when publication started but the run failed, blocking both replay and push.
 func (p *privateIndex) close(ctx context.Context, runErr error) error {
-	if err := p.release(); err != nil {
-		return errors.Join(runErr, err)
-	}
-	head, err := realGitOutput(p.root, "rev-parse", "HEAD")
-	if err != nil {
-		return errors.Join(runErr, err)
-	}
-	if head = strings.TrimSpace(head); head == p.head {
+	runErr = errors.Join(runErr, p.release())
+	if len(p.committed) == 0 {
 		return runErr
 	}
-	committed, err := realGitOutput(p.root, "diff", "--name-only", "--no-renames", p.head, head)
-	if err != nil {
-		return errors.Join(runErr, err)
-	}
-	paths := slices.Compact(slices.Sorted(slices.Values(append(splitLines(committed), p.paths...))))
 	ctx = withRealIndex(ctx)
-	if out, err := runGitRetryingLocks(ctx, p.root, append([]string{"--literal-pathspecs", "reset", "--quiet", "--"}, paths...)...); err != nil {
-		return errors.Join(runErr, fmt.Errorf("sync the index to the new HEAD: %w: %s", err, strings.TrimSpace(string(out))))
+	if out, err := runGitRetryingLocks(ctx, p.root, append([]string{"--literal-pathspecs", "reset", "--quiet", p.head, "--"}, p.committed...)...); err != nil {
+		runErr = errors.Join(runErr, fmt.Errorf("sync the index to the new HEAD: %w: %s", err, strings.TrimSpace(string(out))))
 	}
 	if runErr != nil {
-		return runErr
+		if err := os.Link(p.patch, p.patch+publishedSuffix); err != nil {
+			return errors.Join(runErr, fmt.Errorf("retain published snapshot: %w", err))
+		}
+		runErr = fmt.Errorf("published %s, snapshot retained at %s: %w", p.head, p.patch+publishedSuffix, runErr)
 	}
-	return os.Remove(p.patch)
+	return errors.Join(runErr, os.Remove(p.patch))
 }

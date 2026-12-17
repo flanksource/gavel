@@ -131,7 +131,7 @@ func (f *fakeHandshaker) Handshake(_ context.Context, runner verify.RemoteRunner
 	}
 	f.runners = append(f.runners, runner)
 	for host, info := range f.byHost {
-		if strings.Contains(runner.URL, "@"+host+":") {
+		if strings.Contains(runner.URL(), "@"+host+":") {
 			return info, nil
 		}
 	}

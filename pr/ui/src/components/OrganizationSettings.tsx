@@ -1,19 +1,22 @@
-// The organization settings page: Clerk's organization profile (general and members) on the page
-// at /settings, with gavel's model keys, connections, usage and budgets, sandbox size and sticky
-// sandboxes sections.
+// The organization settings page: Clerk's organization profile (general, members and, when gavel
+// bills organizations, billing) on the page at /settings, with gavel's model keys, connections, plan,
+// usage and budgets, sandbox size and sticky sandboxes sections.
 import { OrganizationProfile } from '@clerk/react';
 import { UiBoxes, UiChartBar, UiKey, UiPlug, UiServer } from '@flanksource/clicky-ui/icons';
-import { ModelKeysPanel } from './ModelKeysPanel';
+import { PlanBudgets } from './billing/PlanBudgets';
+import { ModelKeysPage } from './ModelKeys';
 import { OrgSandboxSizePanel } from './OrgSandboxSize';
 import { OrgSandboxTemplatePanel } from './OrgSandboxTemplate';
 import { OwnMeasuredUsage } from './platform/MeasuredUsagePanel';
 import { ConnectionsPanel } from './settings/ConnectionsPanel';
-import { StickySandboxesPanel } from './StickySandboxes';
-import { StickyStorage } from './usage/StickyStorage';
+import { StickySandboxesPage } from './StickySandboxes';
 import { UsageBudgets } from './usage/UsageBudgets';
 
 // settingsPath is where the page is. Clerk routes its sections below it.
 export const settingsPath = '/settings';
+
+// billingPath is Clerk's billing section: the organization's plans, payment methods and statements.
+export const billingPath = `${settingsPath}/organization-billing`;
 
 // pageAppearance spreads Clerk's profile over the whole page, as the platform page fills it, rather
 // than leaving it the fixed-size, shadowed card Clerk draws in its dialog. Clerk splits that card
@@ -31,13 +34,14 @@ export function OrganizationSettings() {
     <div className="h-full">
       <OrganizationProfile routing="path" path={settingsPath} appearance={pageAppearance}>
         <OrganizationProfile.Page label="Model keys" url="model-keys" labelIcon={<UiKey />}>
-          <ModelKeysPanel />
+          <ModelKeysPage />
         </OrganizationProfile.Page>
         <OrganizationProfile.Page label="Connections" url="connections" labelIcon={<UiPlug />}>
           <ConnectionsPanel />
         </OrganizationProfile.Page>
         <OrganizationProfile.Page label="Usage and budgets" url="usage" labelIcon={<UiChartBar />}>
           <div className="flex flex-col gap-6">
+            <PlanBudgets />
             <UsageBudgets />
             <OwnMeasuredUsage />
           </div>
@@ -49,10 +53,7 @@ export function OrganizationSettings() {
           </div>
         </OrganizationProfile.Page>
         <OrganizationProfile.Page label="Sticky sandboxes" url="sticky-sandboxes" labelIcon={<UiBoxes />}>
-          <div className="flex flex-col gap-6">
-            <StickyStorage />
-            <StickySandboxesPanel />
-          </div>
+          <StickySandboxesPage />
         </OrganizationProfile.Page>
       </OrganizationProfile>
     </div>

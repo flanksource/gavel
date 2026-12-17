@@ -137,7 +137,7 @@ var _ = Describe("PR comment pagination", func() {
 	It("finds a sticky comment older than the last 100 comments", func() {
 		const sticky = `<!-- sticky-comment:gavel --> [View full results](https://github.com/acme/widgets/actions/runs/101/artifacts/4242)`
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			fmt.Fprintf(w, `{"data":{"node":{"comments":{"pageInfo":{"hasPreviousPage":false},"nodes":[{"databaseId":1,"body":%q}]}}}}`, sticky)
+			fmt.Fprintf(w, `{"data":{"node":{"comments":{"pageInfo":{"hasPreviousPage":false},"nodes":[{"databaseId":1,"author":{"login":"github-actions"},"body":%q}]}}}}`, sticky)
 		}))
 		DeferCleanup(server.Close)
 		GinkgoT().Setenv("GITHUB_API_URL", server.URL)

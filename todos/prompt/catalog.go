@@ -68,7 +68,7 @@ func builtins() []Definition {
 	return []Definition{
 		{
 			Name: "run", ConfigKey: "run", Class: types.ModeRun, Title: "Todo run prompt",
-			Description: "The agent prompt for `gavel todo run --follow`: framing, the TODO items, and instructions.",
+			Description: "The agent prompt for `gavel todo run`: framing, the TODO items, and instructions.",
 			Builtin:     runTemplate,
 		},
 		{

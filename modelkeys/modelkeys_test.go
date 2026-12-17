@@ -1,5 +1,6 @@
-// Tests the model key store against a migrated database: encryption bound to its org and
-// provider, one key per provider, validation, and the error a changed GAVEL_SECRET_KEY gives.
+// Tests the model key store against a migrated database: named keys, several per provider with one
+// in use by runs, each run keeping the key it started with, encryption bound to its org and
+// provider, validation, and the error a changed GAVEL_SECRET_KEY gives.
 package modelkeys_test
 
 import (
@@ -7,6 +8,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/commons-db/secret"
@@ -21,6 +23,7 @@ import (
 const (
 	apiKey     = "sk-ant-api03-abcdefghijklmnop-WXYZ"
 	oauthToken = "sk-ant-oat01-qrstuvwxyz012345-9876"
+	serviceKey = "sk-ant-svc01-qrstuvwxyz012345-9876"
 )
 
 type fixture struct {
@@ -61,21 +64,46 @@ func useKeeper(t *testing.T, connection string) {
 	})
 }
 
-func TestSetKeyIsReadBackAndListedWithoutItsValue(t *testing.T) {
-	f := newFixture(t)
-	require.NoError(t, f.store.Set(t.Context(), f.acme, &f.ada, "anthropic-api-key", apiKey))
+// add adds a key named name of kind with value to org, failing t if the store refuses it.
+func (f fixture) add(t *testing.T, org uuid.UUID, name, kind, value string, inUse bool) modelkeys.Summary {
+	t.Helper()
+	key, err := f.store.Add(t.Context(), org, &f.ada, modelkeys.NewKey{Name: name, Kind: kind, Value: value, InUse: inUse})
+	require.NoError(t, err)
+	return key
+}
 
-	value, err := f.store.Value(t.Context(), f.acme, "anthropic")
+// inUse names org's keys runs use, by provider.
+func (f fixture) inUse(t *testing.T, org uuid.UUID) map[string]string {
+	t.Helper()
+	keys, err := f.store.InUse(t.Context(), org)
+	require.NoError(t, err)
+	names := map[string]string{}
+	for _, key := range keys {
+		names[key.Provider] = key.Name
+	}
+	return names
+}
+
+func TestAddedKeyIsReadBackAndListedWithoutItsValue(t *testing.T) {
+	f := newFixture(t)
+	require.NoError(t, f.db.Exec(`UPDATE users SET name = 'Ada Lovelace' WHERE id = ?`, f.ada).Error)
+	added := f.add(t, f.acme, "Console", "anthropic-api-key", apiKey, false)
+
+	value, err := f.store.Value(t.Context(), f.acme, added.ID)
 	require.NoError(t, err)
 	assert.Equal(t, apiKey, value)
 
 	keys, err := f.store.List(t.Context(), f.acme)
 	require.NoError(t, err)
 	require.Len(t, keys, 1)
+	assert.Equal(t, added.ID, keys[0].ID)
+	assert.Equal(t, "Console", keys[0].Name)
 	assert.Equal(t, "anthropic", keys[0].Provider)
 	assert.Equal(t, "anthropic-api-key", keys[0].Kind)
 	assert.Equal(t, "WXYZ", keys[0].Hint)
+	assert.True(t, keys[0].InUse, "a provider's first key is the one runs use")
 	assert.Equal(t, &f.ada, keys[0].UpdatedBy)
+	assert.Equal(t, "Ada Lovelace", keys[0].UpdatedByName)
 	assert.False(t, keys[0].UpdatedAt.IsZero())
 	listed, err := json.Marshal(keys)
 	require.NoError(t, err)
@@ -89,60 +117,118 @@ func TestSetKeyIsReadBackAndListedWithoutItsValue(t *testing.T) {
 	others, err := f.store.List(t.Context(), f.other)
 	require.NoError(t, err)
 	assert.Empty(t, others)
-	_, err = f.store.Value(t.Context(), f.other, "anthropic")
+	_, err = f.store.Value(t.Context(), f.other, added.ID)
 	assert.ErrorIs(t, err, modelkeys.ErrNotFound)
 }
 
-func TestSetAnotherKindOfTheSameProviderReplacesTheKey(t *testing.T) {
+func TestAProviderHasSeveralKeysAndRunsUseOne(t *testing.T) {
 	f := newFixture(t)
-	require.NoError(t, f.store.Set(t.Context(), f.acme, &f.ada, "anthropic-api-key", apiKey))
-	require.NoError(t, f.store.Set(t.Context(), f.acme, nil, "claude-code-oauth-token", oauthToken))
+	team := f.add(t, f.acme, "Team service", "anthropic-api-key", serviceKey, false)
+	console := f.add(t, f.acme, "Console fallback", "anthropic-api-key", apiKey, false)
+	assert.Equal(t, map[string]string{"anthropic": "Team service"}, f.inUse(t, f.acme), "a second key is a spare")
+
+	require.NoError(t, f.store.Use(t.Context(), f.acme, console.ID))
+	assert.Equal(t, map[string]string{"anthropic": "Console fallback"}, f.inUse(t, f.acme))
+
+	f.add(t, f.acme, "Ops", "anthropic-api-key", apiKey, true)
+	assert.Equal(t, map[string]string{"anthropic": "Ops"}, f.inUse(t, f.acme), "a key added for runs takes over")
 
 	keys, err := f.store.List(t.Context(), f.acme)
 	require.NoError(t, err)
-	require.Len(t, keys, 1)
-	assert.Equal(t, "claude-code-oauth-token", keys[0].Kind)
-	assert.Equal(t, "9876", keys[0].Hint)
-	assert.Nil(t, keys[0].UpdatedBy)
-	value, err := f.store.Value(t.Context(), f.acme, "anthropic")
+	names := []string{}
+	for _, key := range keys {
+		names = append(names, key.Name)
+	}
+	assert.Equal(t, []string{"Ops", "Console fallback", "Team service"}, names, "the key in use first, then the spares by name")
+	assert.ErrorIs(t, f.store.Use(t.Context(), f.other, team.ID), modelkeys.ErrNotFound, "another organization's key")
+}
+
+func TestNoTwoKeysOfAnOrganizationShareAName(t *testing.T) {
+	f := newFixture(t)
+	f.add(t, f.acme, "Console", "anthropic-api-key", apiKey, false)
+	f.add(t, f.other, "Console", "anthropic-api-key", apiKey, false)
+
+	_, err := f.store.Add(t.Context(), f.acme, nil, modelkeys.NewKey{Name: "Console", Kind: "anthropic-api-key", Value: apiKey})
+	require.ErrorIs(t, err, modelkeys.ErrInvalidKey)
+	assert.Equal(t, `invalid model key: the organization has a key named "Console"`, err.Error())
+	for name, want := range map[string]string{
+		"":                       "invalid model key: the key has no name",
+		"  ":                     "invalid model key: the key has no name",
+		strings.Repeat("n", 101): "invalid model key: the name is longer than 100 characters",
+	} {
+		_, err := f.store.Add(t.Context(), f.acme, nil, modelkeys.NewKey{Name: name, Kind: "anthropic-api-key", Value: apiKey})
+		require.ErrorIs(t, err, modelkeys.ErrInvalidKey, name)
+		assert.Equal(t, want, err.Error(), name)
+	}
+}
+
+func TestEditRenamesAKeyAndReplacesItsValueOnlyWhenGivenOne(t *testing.T) {
+	f := newFixture(t)
+	key := f.add(t, f.acme, "Console", "anthropic-api-key", apiKey, false)
+	f.add(t, f.acme, "Spare", "anthropic-api-key", apiKey, false)
+
+	renamed, err := f.store.Edit(t.Context(), f.acme, nil, key.ID, modelkeys.KeyEdit{Name: "Team"})
 	require.NoError(t, err)
-	assert.Equal(t, oauthToken, value)
+	assert.Equal(t, "Team", renamed.Name)
+	assert.Equal(t, "anthropic-api-key", renamed.Kind)
+	assert.True(t, renamed.InUse)
+	assert.Equal(t, &f.ada, renamed.UpdatedBy, "who set the key, not who renamed it")
+	value, err := f.store.Value(t.Context(), f.acme, key.ID)
+	require.NoError(t, err)
+	assert.Equal(t, apiKey, value, "an edit without a value keeps the key")
+
+	replaced, err := f.store.Edit(t.Context(), f.acme, nil, key.ID, modelkeys.KeyEdit{Name: "Team", Kind: "anthropic-api-key", Value: serviceKey})
+	require.NoError(t, err)
+	assert.Nil(t, replaced.UpdatedBy, "who replaced it")
+	assert.Equal(t, "anthropic-api-key", replaced.Kind)
+	assert.Equal(t, "9876", replaced.Hint)
+	value, err = f.store.Value(t.Context(), f.acme, key.ID)
+	require.NoError(t, err)
+	assert.Equal(t, serviceKey, value)
+
+	_, err = f.store.Edit(t.Context(), f.acme, nil, key.ID, modelkeys.KeyEdit{Name: "Spare"})
+	assert.EqualError(t, err, `invalid model key: the organization has a key named "Spare"`)
+	_, err = f.store.Edit(t.Context(), f.acme, nil, key.ID, modelkeys.KeyEdit{Name: "Team", Kind: "anthropic-api-key", Value: oauthToken})
+	assert.EqualError(t, err, `invalid model key: a Claude subscription token isn't an Anthropic API key`)
+	_, err = f.store.Edit(t.Context(), f.other, nil, key.ID, modelkeys.KeyEdit{Name: "Mine"})
+	assert.ErrorIs(t, err, modelkeys.ErrNotFound)
 }
 
 func TestValueRefusesAKeyCopiedToAnotherOrg(t *testing.T) {
 	f := newFixture(t)
-	require.NoError(t, f.store.Set(t.Context(), f.acme, nil, "anthropic-api-key", apiKey))
-	require.NoError(t, f.db.Exec(`INSERT INTO org_model_keys (org_id, provider, kind, ciphertext, hint)
-		SELECT ?, provider, kind, ciphertext, hint FROM org_model_keys WHERE org_id = ?`, f.other, f.acme).Error)
+	f.add(t, f.acme, "Console", "anthropic-api-key", apiKey, false)
+	var copied struct{ ID uuid.UUID }
+	require.NoError(t, f.db.Raw(`INSERT INTO org_model_keys (org_id, provider, kind, ciphertext, hint, name)
+		SELECT ?, provider, kind, ciphertext, hint, name FROM org_model_keys WHERE org_id = ? RETURNING id`, f.other, f.acme).Scan(&copied).Error)
 
-	_, err := f.store.Value(t.Context(), f.other, "anthropic")
+	_, err := f.store.Value(t.Context(), f.other, copied.ID)
 	require.Error(t, err)
-	assert.Equal(t, "organization "+f.other.String()+"'s anthropic key was encrypted for another organization or provider; an organization admin must set it again", err.Error())
+	assert.Equal(t, "organization "+f.other.String()+"'s anthropic key "+copied.ID.String()+" was encrypted for another organization or provider; an organization admin must set it again", err.Error())
 	assert.NotContains(t, err.Error(), "abcdefghijklmnop")
 }
 
 func TestValueAfterTheKeeperChangedSaysSo(t *testing.T) {
 	f := newFixture(t)
-	require.NoError(t, f.store.Set(t.Context(), f.acme, nil, "anthropic-api-key", apiKey))
+	key := f.add(t, f.acme, "Console", "anthropic-api-key", apiKey, false)
 
 	useKeeper(t, modelkeys.KeeperConnection([]byte("another secret of at least thirty-two bytes")))
-	_, err := f.store.Value(t.Context(), f.acme, "anthropic")
+	_, err := f.store.Value(t.Context(), f.acme, key.ID)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "can't decrypt organization "+f.acme.String()+"'s anthropic key; GAVEL_SECRET_KEY changed since it was set, so an organization admin must set it again: ")
+	assert.Contains(t, err.Error(), "can't decrypt organization "+f.acme.String()+"'s anthropic key "+key.ID.String()+"; GAVEL_SECRET_KEY changed since it was set, so an organization admin must set it again: ")
 }
 
-func TestSetRejectsKeysTheGatewayCantInject(t *testing.T) {
+func TestAddRejectsKeysTheGatewayCantInject(t *testing.T) {
 	f := newFixture(t)
 	for name, test := range map[string]struct{ kind, value, want string }{
-		"unknown kind":     {"openai-api-key", "sk-proj-1", `invalid model key: unknown kind "openai-api-key"; kinds are anthropic-api-key, claude-code-oauth-token`},
-		"empty":            {"anthropic-api-key", "", "invalid model key: the key is empty"},
-		"too long":         {"anthropic-api-key", "sk-ant-api" + strings.Repeat("a", 4096), "invalid model key: the key is longer than 4096 bytes"},
-		"inner whitespace": {"anthropic-api-key", "sk-ant-api03 abc", "invalid model key: the key contains whitespace or a control character"},
-		"control":          {"anthropic-api-key", "sk-ant-api03\x00abc", "invalid model key: the key contains whitespace or a control character"},
-		"wrong kind":       {"anthropic-api-key", oauthToken, `invalid model key: an Anthropic API key starts with "sk-ant-api"`},
-		"wrong kind oauth": {"claude-code-oauth-token", apiKey, `invalid model key: a Claude Code OAuth token starts with "sk-ant-oat"`},
+		"unknown kind":      {"openai-api-key", "sk-proj-1", `invalid model key: unknown kind "openai-api-key"; kinds are anthropic-api-key, openrouter-api-key`},
+		"empty":             {"anthropic-api-key", "", "invalid model key: the key is empty"},
+		"too long":          {"anthropic-api-key", "sk-ant-api" + strings.Repeat("a", 4096), "invalid model key: the key is longer than 4096 bytes"},
+		"inner whitespace":  {"anthropic-api-key", "sk-ant-api03 abc", "invalid model key: the key contains whitespace or a control character"},
+		"control":           {"anthropic-api-key", "sk-ant-api03\x00abc", "invalid model key: the key contains whitespace or a control character"},
+		"wrong kind":        {"anthropic-api-key", oauthToken, `invalid model key: a Claude subscription token isn't an Anthropic API key`},
+		"unsupported oauth": {"claude-code-oauth-token", oauthToken, `invalid model key: unknown kind "claude-code-oauth-token"; kinds are anthropic-api-key, openrouter-api-key`},
 	} {
-		err := f.store.Set(t.Context(), f.acme, nil, test.kind, test.value)
+		_, err := f.store.Add(t.Context(), f.acme, nil, modelkeys.NewKey{Name: name, Kind: test.kind, Value: test.value})
 		require.ErrorIs(t, err, modelkeys.ErrInvalidKey, name)
 		assert.Equal(t, test.want, err.Error(), name)
 		if test.value != "" {
@@ -154,22 +240,44 @@ func TestSetRejectsKeysTheGatewayCantInject(t *testing.T) {
 	assert.Empty(t, keys)
 }
 
-func TestSetTrimsSurroundingWhitespace(t *testing.T) {
+func TestAddTrimsSurroundingWhitespace(t *testing.T) {
 	f := newFixture(t)
-	require.NoError(t, f.store.Set(t.Context(), f.acme, nil, "anthropic-api-key", "  "+apiKey+"\n"))
-	value, err := f.store.Value(t.Context(), f.acme, "anthropic")
+	key := f.add(t, f.acme, "  Console ", "anthropic-api-key", "  "+apiKey+"\n", false)
+	assert.Equal(t, "Console", key.Name)
+	value, err := f.store.Value(t.Context(), f.acme, key.ID)
 	require.NoError(t, err)
 	assert.Equal(t, apiKey, value)
 }
 
-func TestDeleteRemovesTheProvidersKey(t *testing.T) {
+func TestDeletingTheKeyRunsUseNamesTheKeyTheyUseInstead(t *testing.T) {
 	f := newFixture(t)
-	require.NoError(t, f.store.Set(t.Context(), f.acme, nil, "anthropic-api-key", apiKey))
-	require.NoError(t, f.store.Delete(t.Context(), f.acme, "anthropic"))
+	team := f.add(t, f.acme, "Team", "anthropic-api-key", serviceKey, false)
+	console := f.add(t, f.acme, "Console", "anthropic-api-key", apiKey, false)
+	other := f.add(t, f.other, "Theirs", "anthropic-api-key", apiKey, false)
 
-	_, err := f.store.Value(t.Context(), f.acme, "anthropic")
+	err := f.store.Delete(t.Context(), f.acme, team.ID, nil)
+	require.ErrorIs(t, err, modelkeys.ErrInUse)
+	assert.Equal(t, `model key in use: runs use "Team"; name the key they use instead`, err.Error())
+	assert.ErrorIs(t, f.store.Delete(t.Context(), f.acme, team.ID, &team.ID), modelkeys.ErrInvalidKey, "the key itself")
+	assert.ErrorIs(t, f.store.Delete(t.Context(), f.acme, team.ID, &other.ID), modelkeys.ErrNotFound, "another organization's key")
+
+	require.NoError(t, f.store.Delete(t.Context(), f.acme, team.ID, &console.ID))
+	assert.Equal(t, map[string]string{"anthropic": "Console"}, f.inUse(t, f.acme))
+	_, err = f.store.Value(t.Context(), f.acme, team.ID)
 	assert.ErrorIs(t, err, modelkeys.ErrNotFound)
-	assert.ErrorIs(t, f.store.Delete(t.Context(), f.acme, "anthropic"), modelkeys.ErrNotFound)
+	assert.ErrorIs(t, f.store.Delete(t.Context(), f.acme, team.ID, nil), modelkeys.ErrNotFound)
+
+	require.NoError(t, f.store.Delete(t.Context(), f.acme, console.ID, nil), "the provider's only key")
+	assert.Empty(t, f.inUse(t, f.acme))
+}
+
+func TestDeletingASpareLeavesTheKeyRunsUse(t *testing.T) {
+	f := newFixture(t)
+	f.add(t, f.acme, "Team", "anthropic-api-key", serviceKey, false)
+	spare := f.add(t, f.acme, "Console", "anthropic-api-key", apiKey, false)
+
+	require.NoError(t, f.store.Delete(t.Context(), f.acme, spare.ID, nil))
+	assert.Equal(t, map[string]string{"anthropic": "Team"}, f.inUse(t, f.acme))
 }
 
 func TestKeeperConnectionIsALocalKeyDerivedPerSecret(t *testing.T) {
@@ -189,14 +297,83 @@ func TestKindsDescribeHowTheGatewayInjectsEachKey(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, modelkeys.Kind{
 		Name: "anthropic-api-key", Provider: "anthropic", Label: "Anthropic API key",
-		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-api",
+		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-",
 	}, apiKind)
-	oauthKind, ok := modelkeys.KindNamed("claude-code-oauth-token")
-	require.True(t, ok)
-	assert.Equal(t, modelkeys.Kind{
-		Name: "claude-code-oauth-token", Provider: "anthropic", Label: "Claude Code OAuth token",
-		Host: "api.anthropic.com", Header: "Authorization", Prefix: "Bearer ", Env: "CLAUDE_CODE_OAUTH_TOKEN", KeyPrefix: "sk-ant-oat",
-	}, oauthKind)
+	_, ok = modelkeys.KindNamed("claude-code-oauth-token")
+	assert.False(t, ok)
+	_, ok = modelkeys.KindNamed("anthropic-personal-key")
+	assert.False(t, ok)
 	_, ok = modelkeys.KindNamed("openai-api-key")
 	assert.False(t, ok)
+}
+
+func TestValueInUseIsTheValueOfTheKeyRunsUse(t *testing.T) {
+	f := newFixture(t)
+	f.add(t, f.acme, "Team", "anthropic-api-key", serviceKey, false)
+	console := f.add(t, f.acme, "Console", "anthropic-api-key", apiKey, false)
+
+	value, err := f.store.ValueInUse(t.Context(), f.acme, "anthropic")
+	require.NoError(t, err)
+	assert.Equal(t, serviceKey, value)
+	require.NoError(t, f.store.Use(t.Context(), f.acme, console.ID))
+	value, err = f.store.ValueInUse(t.Context(), f.acme, "anthropic")
+	require.NoError(t, err)
+	assert.Equal(t, apiKey, value)
+
+	_, err = f.store.ValueInUse(t.Context(), f.other, "anthropic")
+	require.ErrorIs(t, err, modelkeys.ErrNotFound)
+	assert.Equal(t, "model key not found: organization "+f.other.String()+" has no anthropic key", err.Error())
+}
+
+// run records a sandbox run of org created at, returning its id.
+func (f fixture) run(t *testing.T, org uuid.UUID, at time.Time) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	require.NoError(t, f.db.Exec(`INSERT INTO sandbox_runs (id, org_id, kind, status, backend, created_at) VALUES (?, ?, 'agent', 'running', 'substrate', ?)`,
+		id, org, at).Error)
+	return id
+}
+
+func TestARunKeepsTheKeyItStartedWith(t *testing.T) {
+	f := newFixture(t)
+	team := f.add(t, f.acme, "Team", "anthropic-api-key", serviceKey, false)
+	console := f.add(t, f.acme, "Console", "anthropic-api-key", apiKey, false)
+	pinned, unpinned := f.run(t, f.acme, time.Now()), f.run(t, f.acme, time.Now())
+	require.NoError(t, f.store.Pin(t.Context(), pinned, []modelkeys.Summary{team}))
+
+	require.NoError(t, f.store.Use(t.Context(), f.acme, console.ID))
+	value, err := f.store.RunValue(t.Context(), f.acme, pinned, "anthropic")
+	require.NoError(t, err)
+	assert.Equal(t, serviceKey, value, "the key it started with, though runs use another now")
+	value, err = f.store.RunValue(t.Context(), f.acme, unpinned, "anthropic")
+	require.NoError(t, err)
+	assert.Equal(t, apiKey, value, "a run with no key of its own uses the key runs use")
+
+	require.NoError(t, f.store.Delete(t.Context(), f.acme, team.ID, nil))
+	value, err = f.store.RunValue(t.Context(), f.acme, pinned, "anthropic")
+	require.NoError(t, err)
+	assert.Equal(t, apiKey, value, "once its key is deleted, the key runs use")
+}
+
+func TestListCountsTheRunsThatStartedWithEachKeyThisMonth(t *testing.T) {
+	f := newFixture(t)
+	team := f.add(t, f.acme, "Team", "anthropic-api-key", serviceKey, false)
+	f.add(t, f.acme, "Console", "anthropic-api-key", apiKey, false)
+	now := time.Now().UTC()
+	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	last := now.Add(-time.Minute)
+	for _, at := range []time.Time{last, month.Add(time.Second), month.Add(-time.Hour)} {
+		require.NoError(t, f.store.Pin(t.Context(), f.run(t, f.acme, at), []modelkeys.Summary{team}))
+	}
+
+	keys, err := f.store.List(t.Context(), f.acme)
+	require.NoError(t, err)
+	require.Len(t, keys, 2)
+	assert.Equal(t, "Team", keys[0].Name)
+	assert.Equal(t, 2, keys[0].RunsThisMonth, "runs since the first of the month, UTC")
+	require.NotNil(t, keys[0].LastUsedAt)
+	assert.WithinDuration(t, last, *keys[0].LastUsedAt, time.Millisecond)
+	assert.Equal(t, "Console", keys[1].Name)
+	assert.Zero(t, keys[1].RunsThisMonth)
+	assert.Nil(t, keys[1].LastUsedAt)
 }

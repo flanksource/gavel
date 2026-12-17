@@ -175,31 +175,31 @@ var _ = Describe("ship's tools bound from the gavel catalog", func() {
 		}
 		allow, ask := api.ToolPolicyAllow, api.ToolPolicyAsk
 		Expect(permissions).To(Equal(map[string]api.ToolPolicy{
-			"worktree_get": allow, "worktree_test": allow, "worktree_lint": allow, "worktree_commit": allow,
-			"pr_open": allow, "worktree_push": allow, "pr_auto_merge": allow,
+			"git_worktree_get": allow, "git_worktree_test": allow, "git_worktree_lint": allow, "git_worktree_commit": allow,
+			"pr_open": allow, "git_worktree_push": allow, "pr_auto_merge": allow,
 			"pr_status": allow, "pr_logs": allow, "pr_resolve-thread": allow,
 			"pr_merge": ask, "pr_close": ask, "pr_reopen": ask,
-			"worktree_rebase-start": allow, "worktree_rebase-continue": allow, "worktree_rebase-check": allow, "worktree_rebase-finish": allow,
+			"git_worktree_rebase-start": allow, "git_worktree_rebase-continue": allow, "git_worktree_rebase-check": allow, "git_worktree_rebase-finish": allow,
 		}))
 		inputs := map[string][]string{}
-		for _, name := range []string{"pr_open", "worktree_push", "pr_auto_merge", "pr_merge", "worktree_commit", "pr_resolve-thread", "pr_logs", "worktree_rebase-start"} {
+		for _, name := range []string{"pr_open", "git_worktree_push", "pr_auto_merge", "pr_merge", "git_worktree_commit", "pr_resolve-thread", "pr_logs", "git_worktree_rebase-start"} {
 			inputs[name] = exposedInputs(ship.tools[name])
 		}
 		Expect(inputs).To(Equal(map[string][]string{
-			"pr_open": nil, "worktree_push": nil,
-			"pr_auto_merge":         {"body", "head-sha", "title"},
-			"pr_merge":              {"body", "method", "title"},
-			"worktree_commit":       {"max-commits", "message"},
-			"pr_resolve-thread":     {"thread"},
-			"pr_logs":               {"actions", "tail"},
-			"worktree_rebase-start": {"expected-head", "operation"},
+			"pr_open": nil, "git_worktree_push": nil,
+			"pr_auto_merge":             {"body", "head-sha", "title"},
+			"pr_merge":                  {"body", "method", "title"},
+			"git_worktree_commit":       {"max-commits", "message"},
+			"pr_resolve-thread":         {"thread"},
+			"pr_logs":                   {"actions", "tail"},
+			"git_worktree_rebase-start": {"expected-head", "operation"},
 		}), "the branch, rebase target and log directory are ship's, not the agent's")
 	})
 
 	It("refuses to commit through ship's tool once the worktree has switched off ship's branch", func() {
 		out, err := exec.Command("git", "-C", project.worktrees[0], "switch", "-q", "-c", "elsewhere").CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(out))
-		_, err = ship.tools["worktree_commit"].Handler(ship.ctx, map[string]any{"message": "feat: smuggled"})
+		_, err = ship.tools["git_worktree_commit"].Handler(ship.ctx, map[string]any{"message": "feat: smuggled"})
 		Expect(err).To(MatchError(SatisfyAll(ContainSubstring(`branch "elsewhere"`), ContainSubstring(`expects branch "`+shipBranch+`"`))))
 	})
 
@@ -209,7 +209,7 @@ var _ = Describe("ship's tools bound from the gavel catalog", func() {
 		Expect(os.WriteFile(filepath.Join(project.worktrees[0], ".gavel.yaml"), []byte(hook), 0o644)).To(Succeed())
 		out, err := exec.Command("git", "-C", project.worktrees[0], "add", ".gavel.yaml").CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(out))
-		_, err = ship.tools["worktree_commit"].Handler(ship.ctx, map[string]any{"message": "feat: smuggled"})
+		_, err = ship.tools["git_worktree_commit"].Handler(ship.ctx, map[string]any{"message": "feat: smuggled"})
 		Expect(err).To(MatchError(SatisfyAll(ContainSubstring(".gavel.yaml"), ContainSubstring("a human must run `gavel commit` from a terminal"))))
 		Expect(pwned).NotTo(BeAnExistingFile(), "the edited hook never ran")
 	})
@@ -218,7 +218,7 @@ var _ = Describe("ship's tools bound from the gavel catalog", func() {
 		Expect(os.WriteFile(filepath.Join(project.worktrees[0], "Makefile"), []byte("all:\n\ttrue\n"), 0o644)).To(Succeed())
 		out, err := exec.Command("git", "-C", project.worktrees[0], "add", "Makefile").CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(out))
-		rootCmd.SetArgs([]string{"worktree", "commit", project.worktrees[0], "--message", "build: add a Makefile"})
+		rootCmd.SetArgs([]string{"git", "worktree", "commit", project.worktrees[0], "--message", "build: add a Makefile"})
 		DeferCleanup(func() { rootCmd.SetArgs(nil) })
 		_, err = rootCmd.ExecuteC()
 		Expect(err).NotTo(HaveOccurred())
@@ -232,19 +232,19 @@ var _ = Describe("ship's tools bound from the gavel catalog", func() {
 			_, err := ship.tools[tool].Handler(ship.ctx, input)
 			Expect(err).To(MatchError(fmt.Sprintf("mcp catalog tool %q does not accept input %q", tool, key)))
 		},
-		Entry("another worktree's id", "worktree_get", map[string]any{"id": "/elsewhere"}, "id"),
+		Entry("another worktree's id", "git_worktree_get", map[string]any{"id": "/elsewhere"}, "id"),
 		Entry("another worktree's PR", "pr_status", map[string]any{"worktree": "/elsewhere"}, "worktree"),
 		Entry("another PR by id", "pr_merge", map[string]any{"id": "https://github.com/acme/other/pull/1"}, "id"),
 		Entry("another repository's PR", "pr_auto_merge", map[string]any{"repo": "acme/other"}, "repo"),
 		Entry("auto-merge on the PR it opens", "pr_open", map[string]any{"auto-merge": true}, "auto-merge"),
-		Entry("another push target", "worktree_push", map[string]any{"target": "release"}, "target"),
+		Entry("another push target", "git_worktree_push", map[string]any{"target": "release"}, "target"),
 		Entry("auto-merge through the ask merge", "pr_merge", map[string]any{"auto": true}, "auto"),
-		Entry("merging the base in", "worktree_rebase-start", map[string]any{"strategy": "merge"}, "strategy"),
-		Entry("another working directory", "worktree_test", map[string]any{"cwd": "/elsewhere"}, "cwd"),
-		Entry("another expected branch", "worktree_commit", map[string]any{"expected-branch": "main"}, "expected-branch"),
-		Entry("another rebase target", "worktree_rebase-start", map[string]any{"target": "refs/heads/main"}, "target"),
+		Entry("merging the base in", "git_worktree_rebase-start", map[string]any{"strategy": "merge"}, "strategy"),
+		Entry("another working directory", "git_worktree_test", map[string]any{"cwd": "/elsewhere"}, "cwd"),
+		Entry("another expected branch", "git_worktree_commit", map[string]any{"expected-branch": "main"}, "expected-branch"),
+		Entry("another rebase target", "git_worktree_rebase-start", map[string]any{"target": "refs/heads/main"}, "target"),
 		Entry("another log directory", "pr_logs", map[string]any{"dir": "/tmp"}, "dir"),
-		Entry("a flag the catalog tool never declared", "worktree_commit", map[string]any{"yes": true}, "yes"),
+		Entry("a flag the catalog tool never declared", "git_worktree_commit", map[string]any{"yes": true}, "yes"),
 	)
 
 	It("binds and reads a worktree outside the catalog's working-directory root, since entity tools take no cwd", func() {
@@ -253,7 +253,7 @@ var _ = Describe("ship's tools bound from the gavel catalog", func() {
 		outside, err := newGavelToolCatalog(rootCmd, home)
 		Expect(err).NotTo(HaveOccurred())
 		run := bindShip(outside, project.worktrees[0])
-		Expect(run.tools["worktree_get"].Handler(run.ctx, map[string]any{})).To(HaveField("Path", project.worktrees[0]))
+		Expect(run.tools["git_worktree_get"].Handler(run.ctx, map[string]any{})).To(HaveField("Path", project.worktrees[0]))
 	})
 
 	It("runs entity actions in-process concurrently, each on its own run's worktree, beside an unrelated global task", func() {
@@ -273,7 +273,7 @@ var _ = Describe("ship's tools bound from the gavel catalog", func() {
 			go func(i int) {
 				defer wg.Done()
 				run := runs[i%2]
-				results[i], errs[i] = run.tools["worktree_get"].Handler(run.ctx, map[string]any{})
+				results[i], errs[i] = run.tools["git_worktree_get"].Handler(run.ctx, map[string]any{})
 			}(i)
 		}
 		done := make(chan struct{})

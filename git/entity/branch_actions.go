@@ -9,6 +9,7 @@ import (
 	"github.com/flanksource/gavel/git/branchdelete"
 	"github.com/flanksource/gavel/git/branchmerge"
 	"github.com/flanksource/gavel/git/gitstate"
+	"github.com/flanksource/gavel/pr/provider"
 )
 
 // DeletePlanOptions are `branch delete-plan`'s parameters.
@@ -57,7 +58,49 @@ func branchActions() []entity.EntityAction {
 		entity.TypedActionWithContext("merge", MergeOptions{}, mergeBranch).
 			WithShort("Land the branch onto the branch checked out in repo").WithMethod("POST").
 			WithToolHints(entity.MCPToolHints{Group: "Git", DestructiveHint: &destructive, DefaultPermission: entity.ToolPermissionAsk}),
+		entity.TypedActionWithContext("rebase", RebaseOptions{}, rebaseBranch).
+			WithShort("Rebase the branch's open PR onto its base on the host").WithMethod("POST").
+			WithToolHints(entity.MCPToolHints{Group: "Git", DestructiveHint: &destructive, DefaultPermission: entity.ToolPermissionAsk}),
 	}
+}
+
+// RebaseOptions are `branch rebase`'s parameters.
+type RebaseOptions struct {
+	Repo    string `flag:"repo" required:"true" help:"The project's main checkout, or any of its worktrees"`
+	HeadSHA string `flag:"head-sha" help:"Refuse unless the PR head is this SHA (HEAD is the local branch's head)"`
+}
+
+func (RebaseOptions) ClickyActionFlags() {}
+
+// BranchRebase is the PR whose branch the host rebased.
+type BranchRebase struct {
+	Branch string `json:"branch"`
+	PR     int    `json:"pr"`
+}
+
+var resolveProvider = provider.Resolve
+
+func rebaseBranch(ctx context.Context, name string, opts RebaseOptions) (BranchRebase, error) {
+	branch, dir, err := branchOf(ctx, opts.Repo, name)
+	if err != nil {
+		return BranchRebase{}, err
+	}
+	client, err := resolveProvider(provider.Options{WorkDir: dir, Context: ctx})
+	if err != nil {
+		return BranchRebase{}, err
+	}
+	number, err := provider.OpenBranchPR(ctx, client, branch.Name)
+	if err != nil {
+		return BranchRebase{}, err
+	}
+	head := opts.HeadSHA
+	if head == "HEAD" {
+		head = branch.Head
+	}
+	if err := client.UpdateBranch(ctx, number, head); err != nil {
+		return BranchRebase{}, err
+	}
+	return BranchRebase{Branch: branch.Name, PR: number}, nil
 }
 
 func planBranchDelete(ctx context.Context, name string, opts DeletePlanOptions) (branchdelete.Plan, error) {

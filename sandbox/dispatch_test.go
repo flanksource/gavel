@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/substrate"
+	"github.com/flanksource/commons-db/blob"
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/commons-db/secret"
-	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/budget"
 	"github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/modelkeys"
@@ -262,6 +262,13 @@ func TestDispatcherRunLifetimeIsTheTimeoutPlusTheRunTokensGrace(t *testing.T) {
 	assert.Equal(t, 75*time.Minute, (&Dispatcher{}).RunLifetime(), "the default 60m timeout")
 }
 
+// addModelKey adds org a key of kind with value, the one its runs use, failing t if the store refuses it.
+func addModelKey(t *testing.T, keys modelkeys.Store, org uuid.UUID, kind, value string) {
+	t.Helper()
+	_, err := keys.Add(t.Context(), org, nil, modelkeys.NewKey{Name: "Team", Kind: kind, Value: value})
+	require.NoError(t, err)
+}
+
 // withModelKeys gives the dispatcher org keys and per-run credential URIs, as --sandbox
 // substrate does, with commons-db's local secret keeper.
 func withModelKeys(t *testing.T, dispatcher *Dispatcher) {
@@ -280,7 +287,7 @@ func TestDispatcherGivesEachRunItsOrganizationsKeys(t *testing.T) {
 	executor := &memoryExecutor{output: "ok\n"}
 	dispatcher, db, _, org := newDispatcher(t, executor)
 	withModelKeys(t, dispatcher)
-	require.NoError(t, dispatcher.Keys.Set(t.Context(), org, nil, "claude-code-oauth-token", "sk-ant-oat01-dispatch-test"))
+	addModelKey(t, dispatcher.Keys, org, "anthropic-api-key", "sk-ant-api01-dispatch-test")
 
 	run, err := dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent"}, nil)
 	require.NoError(t, err)
@@ -288,10 +295,10 @@ func TestDispatcherGivesEachRunItsOrganizationsKeys(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, executor.submitted, 1)
 	assert.Equal(t, []substrate.Credential{{
-		Host: "api.anthropic.com", Header: "Authorization", Prefix: "Bearer ", Env: "CLAUDE_CODE_OAUTH_TOKEN",
+		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY",
 		URI: "ate-secret://gavel/beta/" + run.ID.String() + "/anthropic",
 	}}, executor.submitted[0].Credentials)
-	assert.NotContains(t, executor.submitted[0].SecretEnv, "CLAUDE_CODE_OAUTH_TOKEN", "the key itself never reaches the job")
+	assert.NotContains(t, executor.submitted[0].SecretEnv, "ANTHROPIC_API_KEY", "the key itself never reaches the job")
 
 	other := uuid.New()
 	require.NoError(t, db.Exec(`INSERT INTO orgs (id, issuer, clerk_org_id, name) VALUES (?, 'https://clerk.example', ?, 'Other')`, other, other.String()).Error)
@@ -337,6 +344,28 @@ func TestDispatcherGivesAGitHubRepositorysRunATokenForItsPrivateDependencies(t *
 	assert.Empty(t, executor.submitted[1].Credentials, "a repository pushed to gavel has no GitHub installation")
 	assert.NotContains(t, executor.submitted[1].Env, "GIT_CONFIG_COUNT")
 	assert.NotContains(t, executor.submitted[1].Env, "GOPRIVATE")
+}
+
+func TestDispatcherRecordsTheKeyEachRunStartsWith(t *testing.T) {
+	executor := &memoryExecutor{output: "ok\n"}
+	dispatcher, db, _, org := newDispatcher(t, executor)
+	withModelKeys(t, dispatcher)
+	addModelKey(t, dispatcher.Keys, org, "anthropic-api-key", "sk-ant-api01-dispatch-test")
+	spare, err := dispatcher.Keys.Add(t.Context(), org, nil, modelkeys.NewKey{Name: "Spare", Kind: "anthropic-api-key", Value: "sk-ant-api03-dispatch-spare"})
+	require.NoError(t, err)
+
+	run, err := dispatcher.Start(t.Context(), tenant.Scope{OrgID: org}, RunSpec{Kind: "agent"}, nil)
+	require.NoError(t, err)
+	_, err = run.Wait(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, dispatcher.Keys.Use(t.Context(), org, spare.ID))
+
+	value, err := dispatcher.Keys.RunValue(t.Context(), org, run.ID, "anthropic")
+	require.NoError(t, err)
+	assert.Equal(t, "sk-ant-api01-dispatch-test", value, "the key in use when it started")
+	var pinned int64
+	require.NoError(t, db.Raw(`SELECT count(*) FROM sandbox_run_model_keys WHERE run_id = ?`, run.ID).Scan(&pinned).Error)
+	assert.Equal(t, int64(1), pinned)
 }
 
 func TestDispatcherRefusesAnAgentRunWithoutAModelKey(t *testing.T) {
@@ -443,7 +472,7 @@ func TestDispatcherRecordsARunThatExecutesElsewhere(t *testing.T) {
 	executor := &memoryExecutor{output: "ok\n"}
 	dispatcher, _, logs, org := newDispatcher(t, executor)
 	withModelKeys(t, dispatcher)
-	require.NoError(t, dispatcher.Keys.Set(t.Context(), org, nil, "anthropic-api-key", "sk-ant-api03-dispatch-test"))
+	addModelKey(t, dispatcher.Keys, org, "anthropic-api-key", "sk-ant-api03-dispatch-test")
 	id, todo := uuid.New(), uuid.New()
 
 	run, err := dispatcher.RecordRun(t.Context(), id, tenant.Scope{OrgID: org}, RunSpec{Kind: "agent", TodoID: &todo, Step: "run"})

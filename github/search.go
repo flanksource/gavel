@@ -292,7 +292,7 @@ func buildSearchQueryBase(searchOpts PRSearchOptions) []string {
 	}
 
 	if !searchOpts.Since.IsZero() {
-		parts = append(parts, fmt.Sprintf("updated:>%s", searchOpts.Since.Format("2006-01-02")))
+		parts = append(parts, fmt.Sprintf("updated:>%s", searchOpts.Since.UTC().Format(time.RFC3339)))
 	}
 
 	return parts
