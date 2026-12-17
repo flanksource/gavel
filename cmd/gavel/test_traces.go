@@ -7,9 +7,9 @@ import (
 	"os"
 	"time"
 
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons-db/cmd/query/traceserve"
 	"github.com/flanksource/commons-db/tracing/stacks"
-	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/remote"
 	"github.com/flanksource/gavel/testrunner"
 	testui "github.com/flanksource/gavel/testrunner/ui"

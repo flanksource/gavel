@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons/logger"
-	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/service"
 	"github.com/flanksource/gavel/tenant"

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/flanksource/commons-db/blob"
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
-	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/serve"

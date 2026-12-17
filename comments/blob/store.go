@@ -8,7 +8,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/gavel/comments"
 )
 
