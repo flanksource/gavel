@@ -126,9 +126,11 @@ created from the runner image. The environment is deleted once the job exits or 
 - **Presets.** A hosted repository's steps resolve captain runtime presets and profiles from its
   organization's (captain's database, in the organization's namespace), the repository's own under
   `.captain/presets` and `.captain/profiles`, and captain's built-ins; never from serve's own
-  configuration or directories. Every member sees the organization's presets (`GET
-  /api/settings/runtime-presets`) and picks them for a run in the run dialog; only an admin creates,
-  edits or deletes them. A run may pick presets but not a model, mode or fallbacks of its own; a
+  configuration or directories. Every member sees the organization's presets on its settings'
+  **Runtime presets** page (`GET /api/settings/runtime-presets`) and picks them for a run from the
+  **Presets** menu beside a todo's Run and Plan buttons, which remembers them per action; only an
+  admin creates, edits or deletes them, and names under the selected preset the LLM token it uses
+  for each provider. A run may pick presets but not a model, mode or fallbacks of its own; a
   preset overrides a step prompt's model only when its scope is `user`.
 - **Cleanup.** A run works at most its timeout, an hour, whatever its step's own budget. Every
   ten minutes serve deletes `gavel-run-` environments older than a run can live (its timeout
