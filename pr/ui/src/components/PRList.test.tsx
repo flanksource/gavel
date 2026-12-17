@@ -7,19 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PRItem, PRLinkedTodo, TodoCounts } from '../types';
 import { PRList } from './PRList';
 
-// GET /api/prs/todos?url= answers per PR url; PRs without an entry have none.
-let linkedTodos: Record<string, PRLinkedTodo[] | 'error'> = {};
-beforeEach(() => {
-  linkedTodos = {};
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-    const url = new URL(String(input), 'http://localhost');
-    if (url.pathname !== '/api/prs/todos') throw new Error(`unexpected request ${String(input)}`);
-    const todos = linkedTodos[url.searchParams.get('url') ?? ''] ?? [];
-    return todos === 'error'
-      ? new Response('todo store offline', { status: 503 })
-      : new Response(JSON.stringify(todos), { headers: { 'Content-Type': 'application/json' } });
-  }));
-});
+beforeEach(() => { vi.stubGlobal('fetch', vi.fn()); });
 afterEach(() => vi.unstubAllGlobals());
 
 function pr(repo: string, number: number, title: string): PRItem {
@@ -108,17 +96,18 @@ describe('PRList linked todo status', () => {
 
   it("shows each linked todo's status on its PR row only", async () => {
     const tracked = pr('acme/api', 1, 'tracked');
-    linkedTodos[tracked.url] = [linked('t1', 'in_progress'), linked('t2', 'completed')];
+    tracked.linkedTodos = [linked('t1', 'in_progress'), linked('t2', 'completed')];
     renderList([tracked, pr('acme/api', 2, 'untracked')]);
 
     const indicator = await screen.findByLabelText('Linked todos: in progress, completed');
     expect(indicator.getAttribute('title')).toBe('t1 Todo t1: in progress\nt2 Todo t2: completed');
     expect(screen.getAllByLabelText(/^Linked todos/)).toHaveLength(1);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('says when the linked todos could not be loaded', async () => {
     const tracked = pr('acme/api', 1, 'tracked');
-    linkedTodos[tracked.url] = 'error';
+    tracked.linkedTodosError = 'todo store offline';
     renderList([tracked]);
 
     expect(await screen.findByLabelText('Linked todos unavailable')).toBeTruthy();

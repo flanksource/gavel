@@ -1,6 +1,6 @@
 // The dashboard's wire types: pull requests and their detail, projects, processes, the PR snapshot
 // and search configuration, as the Go server serves them.
-import type { TodoCounts } from './types/todos';
+import type { PRLinkedTodo, TodoCounts } from './types/todos';
 export * from './types/todos';
 export * from './types/sessions';
 export * from './types/agentSessions';
@@ -33,6 +33,8 @@ export interface CheckSummary {
 }
 
 export interface PRItem {
+  linkedTodos?: PRLinkedTodo[];
+  linkedTodosError?: string;
   // The PR's host: 'azure' for Azure DevOps; absent for GitHub.
   provider?: string;
   number: number;

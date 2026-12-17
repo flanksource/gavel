@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/flanksource/clicky/cache/collection"
 	"github.com/google/uuid"
@@ -18,8 +19,10 @@ import (
 // of the Server's tracked PRs.
 func openProjectListing(ctx context.Context, store *listcache.Store, l *Listings) (*listcache.Listing[ProjectRow], error) {
 	return listcache.Open(ctx, store, listcache.Spec[ProjectRow]{
-		Name:    "projects",
-		Prewarm: collection.Prewarm{All: true},
+		Name: "projects",
+		// Projects have no source timestamp. Only explicit activity ranks them.
+		Ref:     collection.Ref(func(ProjectRow) time.Time { return time.Time{} }),
+		Prewarm: collection.Prewarm{All: true, ExplicitTouches: true},
 		ID:      projectRowID,
 		Org:     func(row ProjectRow) uuid.UUID { return row.Org },
 		Source: func(ctx context.Context, org uuid.UUID, name string) (ProjectRow, error) {
@@ -151,5 +154,5 @@ func (s *Server) syncListings(ctx context.Context, workspaceIDs ...uuid.UUID) er
 	if s.listings == nil {
 		return nil
 	}
-	return errors.Join(s.syncTodoListing(ctx, workspaceIDs...), s.syncProjectListing(ctx, workspaceIDs...))
+	return errors.Join(s.syncTodoListing(ctx, workspaceIDs...), s.syncProjectListing(ctx, workspaceIDs...), s.syncPRTodos(ctx))
 }

@@ -42,6 +42,7 @@ func (r PRRow) active() bool {
 func openPRListing(ctx context.Context, store *listcache.Store, l *Listings) (*listcache.Listing[PRRow], error) {
 	return listcache.Open(ctx, store, listcache.Spec[PRRow]{
 		Name: "prs",
+		View: l.prView,
 		ID:   func(row PRRow) string { return prKey(row.PRListItem) },
 		Org:  func(row PRRow) uuid.UUID { return row.Org },
 		Source: func(ctx context.Context, org uuid.UUID, id string) (PRRow, error) {
@@ -150,9 +151,10 @@ func (s *Server) publishPRSummary(row PRRow) {
 	s.mu.Lock()
 	id := prKey(row.PRListItem)
 	index := slices.IndexFunc(s.prs, func(pr github.PRListItem) bool { return prKey(pr) == id })
-	changed := false
+	changed, pushed := false, false
 	if index >= 0 && !row.UpdatedAt.Before(s.prs[index].UpdatedAt) {
 		item := s.prs[index]
+		pushed = prHeadAdvanced(item, row.PRListItem)
 		item.CheckStatus, item.State, item.IsDraft = row.CheckStatus, row.State, row.IsDraft
 		item.Title, item.HeadSHA, item.UpdatedAt = row.Title, row.HeadSHA, row.UpdatedAt
 		item.Mergeable, item.ReviewDecision = row.Mergeable, row.ReviewDecision
@@ -163,6 +165,9 @@ func (s *Server) publishPRSummary(row PRRow) {
 		}
 	}
 	s.mu.Unlock()
+	if pushed {
+		s.notifyDetailSyncer()
+	}
 	if changed {
 		s.notify()
 	}
@@ -180,7 +185,9 @@ func readPRRow(l *Listings, org uuid.UUID, id string) (PRRow, error) {
 	defer s.mu.RUnlock()
 	for _, pr := range s.prs {
 		if prKey(pr) == id {
-			return PRRow{Org: org, PRListItem: pr}, nil
+			row := PRRow{Org: org, PRListItem: pr}
+			s.cachePRTodos(&row)
+			return row, nil
 		}
 	}
 	return PRRow{}, fmt.Errorf("%w: pull request %s of organization %s", collection.ErrNotFound, id, org)
@@ -201,6 +208,10 @@ func (s *Server) syncPRListing(prs github.PRSearchResults, incremental bool) {
 }
 
 func (s *Server) writePRListing(ctx context.Context, org uuid.UUID, prs github.PRSearchResults, incremental bool) error {
+	if s.workspaceData != nil {
+		s.workspaceData.prMu.Lock()
+		defer s.workspaceData.prMu.Unlock()
+	}
 	listing := s.listings.PRs
 	if err := listing.Prewarm(ctx, org.String()); err != nil {
 		return fmt.Errorf("warm PR catalog: %w", err)
@@ -220,6 +231,7 @@ func (s *Server) writePRListing(ctx context.Context, org uuid.UUID, prs github.P
 		listed[id] = struct{}{}
 		previous, exists := held[id]
 		row := applyPRDiscovery(org, previous, pr)
+		s.cachePRTodos(&row)
 		before, err := json.Marshal(previous)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("encode listed PR %s: %w", id, err))

@@ -460,8 +460,13 @@ export function App() {
       if (selected) setSelected(null);
       return;
     }
-    if (selected && selected.route_path === selectedPath) return;
     const target = findPRByRoutePath(prs, selectedPath);
+    if (selected && selected.route_path === selectedPath) {
+      if (target && target.linkedTodos !== selected.linkedTodos) {
+        setSelected({ ...selected, linkedTodos: target.linkedTodos });
+      }
+      return;
+    }
     if (target) {
       loadPR(target);
       return;

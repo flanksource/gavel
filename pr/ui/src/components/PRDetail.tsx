@@ -271,7 +271,7 @@ export function PRDetailPanel({ pr, detail, loading, projects, onActionDone, onR
 
       {activeTab === 'overview' && (
         <>
-          <PRLinkedTodos prUrl={pr.url} />
+          <PRLinkedTodos prUrl={pr.url} linkedTodos={pr.linkedTodos} />
           <PRLifecycleActions key={pr.url} pr={pr} info={info} projects={workspaces} />
 
           {detail?.runsError && (

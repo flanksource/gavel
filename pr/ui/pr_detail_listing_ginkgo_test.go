@@ -22,6 +22,56 @@ import (
 )
 
 var _ = Describe("PR detail refresh policy", func() {
+	It("promotes an existing open PR and its project only when its head changes", func(ctx SpecContext) {
+		GinkgoT().Setenv("GAVEL_DB", "off")
+		store, err := listcache.OpenStore(ctx, "")
+		Expect(err).NotTo(HaveOccurred())
+		listings := &Listings{}
+		listings.PRs, err = openPRListing(ctx, store, listings)
+		Expect(err).NotTo(HaveOccurred())
+		listings.PRDetails, err = openPRDetails(ctx, store, listings)
+		Expect(err).NotTo(HaveOccurred())
+		listings.Projects, err = openProjectListing(ctx, store, listings)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(listings.Close)
+		server := &Server{knownBots: map[string]struct{}{}}
+		server.SetListings(ctx, listings)
+		syncer := NewDetailSyncer(server, nil, github.Options{})
+		org := server.orgID()
+		item := github.PRListItem{Repo: "acme/app", Number: 8, State: "OPEN", HeadSHA: "first", UpdatedAt: time.Now()}
+		key := listcache.Key(org, prKey(item))
+		project := listcache.Key(org, "workspace")
+		Expect(listings.Projects.Put(ctx, ProjectRow{Org: org, projectInfo: projectInfo{Name: project.ID, Repos: []string{item.Repo}}})).To(Succeed())
+		other := listcache.Key(org, "other")
+		Expect(listings.Projects.Put(ctx, ProjectRow{Org: org, projectInfo: projectInfo{Name: other.ID, Repos: []string{"acme/other"}}})).To(Succeed())
+		publish := func() {
+			Expect(server.SetResults(github.PRSearchResults{item}, false)).To(Succeed())
+			Expect(syncer.syncAll(ctx)).To(Succeed())
+		}
+		publish()
+		item.UpdatedAt = item.UpdatedAt.Add(time.Minute)
+		publish()
+		_, hot := listings.PRDetails.PeekL0(key)
+		Expect(hot).To(BeFalse())
+		Expect(listings.PRDetails.Put(ctx, PRDetailRow{
+			Org: org, PRListItem: item, ResidentFrom: time.Now().Add(-time.Hour),
+			Complete: true, Detail: prDetail{PR: &model.PRInfo{HeadRefOID: item.HeadSHA}},
+		})).To(Succeed())
+		before := time.Now().Truncate(time.Millisecond)
+		item.HeadSHA = "second"
+		publish()
+		row, hot := listings.PRDetails.PeekL0(key)
+		Expect(hot).To(BeTrue())
+		Expect(row.HeadSHA).To(Equal(item.HeadSHA))
+		Expect(row.Refresh).To(BeTrue())
+		touched, found := listings.Projects.LastRef(project)
+		Expect(found).To(BeTrue())
+		Expect(touched).To(BeTemporally(">=", before))
+		untouched, found := listings.Projects.LastRef(other)
+		Expect(found).To(BeTrue())
+		Expect(untouched).To(BeTemporally("<", before))
+	})
+
 	It("loads a historical detail on collection lookup and revalidates it on manual refresh", func(ctx SpecContext) {
 		GinkgoT().Setenv("GAVEL_DB", "off")
 		gh := &detailGitHub{title: "Historical title", updatedAt: time.Now().Add(-2 * PRWatchWindow)}
