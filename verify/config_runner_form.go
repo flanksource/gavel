@@ -15,6 +15,7 @@ const DefaultRunnerImage = "ghcr.io/flanksource/gavel-runner:latest"
 // Runtimes a RunnerForm chooses between: ssh and https are the runner kinds
 // of the same name, docker and podman both write a docker runner.
 const (
+	RuntimeProxy      = RunnerProxy
 	RuntimeSSH        = RunnerSSH
 	RuntimeHTTPS      = RunnerHTTPS
 	RuntimeDocker     = "docker"
@@ -27,8 +28,10 @@ const connectionRefPrefix = "connection://"
 // RunnerForm is the flat shape `gavel remote add/edit` fills from flags or a
 // schema form; Runner maps it onto a RemoteRunner.
 type RunnerForm struct {
-	Name    string `json:"name,omitempty"`
-	Runtime string `json:"runtime,omitempty"`
+	Workspace  string `json:"workspace,omitempty"`
+	KnownHosts string `json:"knownHosts,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Runtime    string `json:"runtime,omitempty"`
 	// Host, Port and System are the inputs of provisioning a new ssh runner:
 	// the bootstrap [user@]host[:sshport], the gavel ssh port and whether the
 	// service is a root one. An existing ssh runner is edited through URL.
@@ -72,6 +75,9 @@ func NewRunnerForm(r RemoteRunner) RunnerForm {
 	f.CPURequest, f.MemoryRequest, f.EphemeralStorageRequest = res.Requests.CPU, res.Requests.Memory, res.Requests.EphemeralStorage
 	f.CPULimit, f.MemoryLimit, f.EphemeralStorageLimit = res.Limits.CPU, res.Limits.Memory, res.Limits.EphemeralStorage
 	switch {
+	case r.Proxy != nil:
+		f.Runtime, f.URL, f.Identity, f.Workspace = RuntimeProxy, r.Proxy.URL, r.Proxy.Identity, r.Proxy.Workspace
+		f.KnownHosts = r.Proxy.KnownHosts
 	case r.SSH != nil:
 		f.Runtime, f.URL, f.Identity = RuntimeSSH, r.SSH.URL, r.SSH.Identity
 	case r.HTTPS != nil:
@@ -110,7 +116,7 @@ func (f RunnerForm) Missing() []string {
 		if f.Host == "" && f.URL == "" {
 			return []string{"host"}
 		}
-	case RuntimeHTTPS:
+	case RuntimeProxy, RuntimeHTTPS:
 		if f.URL == "" {
 			return []string{"url"}
 		}
@@ -128,6 +134,7 @@ func (f RunnerForm) Missing() []string {
 // written from a form, so ssh needs a URL.
 func (f RunnerForm) Runner(base RemoteRunner) (RemoteRunner, error) {
 	r := base
+	r.Proxy = nil
 	r.SSH, r.HTTPS, r.Docker, r.Kubernetes = nil, nil, nil, nil
 	switch f.Runtime {
 	case RuntimeSSH:
@@ -140,6 +147,14 @@ func (f RunnerForm) Runner(base RemoteRunner) (RemoteRunner, error) {
 		}
 		s.URL, s.Identity = f.URL, f.Identity
 		r.SSH = &s
+	case RuntimeProxy:
+		p := ProxyRunner{}
+		if base.Proxy != nil {
+			p = *base.Proxy
+		}
+		p.Workspace, p.URL, p.Identity = f.Workspace, f.URL, f.Identity
+		p.KnownHosts = f.KnownHosts
+		r.Proxy = &p
 	case RuntimeHTTPS:
 		r.HTTPS = &HTTPSRunner{URL: f.URL}
 	case RuntimeDocker, RuntimePodman:
@@ -147,7 +162,7 @@ func (f RunnerForm) Runner(base RemoteRunner) (RemoteRunner, error) {
 	case RuntimeKubernetes:
 		r.Kubernetes = f.kubernetes(base.Kubernetes)
 	default:
-		return RemoteRunner{}, fmt.Errorf("runtime %q: want ssh, https, docker, podman or kubernetes", f.Runtime)
+		return RemoteRunner{}, fmt.Errorf("runtime %q: want ssh, https, docker, podman, kubernetes or proxy", f.Runtime)
 	}
 	r.WorkDir = unlessDefault(f.WorkDir, defaultRunnerRoot)
 	r.Sync = RemoteRunnerSync{Mode: unlessDefault(f.SyncMode, SyncAuto), Exclude: f.SyncExclude, Down: f.SyncDown}

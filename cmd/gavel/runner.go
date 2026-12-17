@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/flanksource/gavel/internal/guest"
 	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/sandbox/runclient"
@@ -64,6 +65,16 @@ func init() {
 	}
 	runTaskCmd.Flags().StringVar(&taskDir, "dir", ".", "The run's directory, holding its task and workspace bundle")
 	runnerCmd.AddCommand(runTaskCmd)
+	runnerCmd.AddCommand(&cobra.Command{Use: "workspace-pty <shell>", Hidden: true, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		code, err := guest.Terminal(cmd.Context(), args[0], os.Stdin, os.Stdout)
+		if err != nil {
+			return err
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return nil
+	}})
 	rootCmd.AddCommand(runnerCmd)
 }
 

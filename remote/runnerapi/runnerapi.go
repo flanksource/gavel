@@ -99,3 +99,9 @@ type Resolver interface {
 	// Has reports whether name is a configured runner, for validation.
 	Has(name string) bool
 }
+
+// WorkspaceInput identifies the checkout and inputs requested by a fixture step.
+type WorkspaceInput struct {
+	Root, Private string
+	Up, Down      []string
+}

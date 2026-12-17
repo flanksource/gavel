@@ -33,18 +33,19 @@ type RunsAPI struct {
 // Handler routes the run API.
 func (a *RunsAPI) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/runs/{id}/spec", a.withRun(a.handleSpec))
-	mux.HandleFunc("GET /api/runs/{id}/source", a.withRun(a.handleSource))
-	mux.HandleFunc("POST /api/runs/{id}/results", a.withRun(a.handleResults))
-	mux.HandleFunc("GET /api/runs/{id}/pr/status", a.withRun(a.withPR(a.handlePRStatus)))
-	mux.HandleFunc("GET /api/runs/{id}/pr/head", a.withRun(a.withPR(a.handlePRHead)))
-	mux.HandleFunc("POST /api/runs/{id}/pr/threads/{thread}/resolve", a.withRun(a.withPR(a.handlePRResolve)))
-	mux.HandleFunc("POST /api/runs/{id}/pr/push", a.withRun(a.withPR(a.handlePRPush)))
+	mux.HandleFunc("GET /api/runs/{id}/spec", a.withRun(sandbox.RunScope, a.handleSpec))
+	mux.HandleFunc("GET /api/runs/{id}/source", a.withRun(sandbox.SourceScope, a.handleSource))
+	mux.HandleFunc("POST /api/runs/{id}/results", a.withRun(sandbox.RunScope, a.handleResults))
+	mux.HandleFunc("GET /api/runs/{id}/pr/status", a.withRun(sandbox.RunScope, a.withPR(a.handlePRStatus)))
+	mux.HandleFunc("GET /api/runs/{id}/pr/head", a.withRun(sandbox.RunScope, a.withPR(a.handlePRHead)))
+	mux.HandleFunc("POST /api/runs/{id}/pr/threads/{thread}/resolve", a.withRun(sandbox.RunScope, a.withPR(a.handlePRResolve)))
+	mux.HandleFunc("POST /api/runs/{id}/pr/push", a.withRun(sandbox.RunScope, a.withPR(a.handlePRPush)))
 	return mux
 }
 
-// withRun authenticates the run token, which must be for the run in the path, and loads the run.
-func (a *RunsAPI) withRun(next func(http.ResponseWriter, *http.Request, sandbox.RunRecord)) http.HandlerFunc {
+// withRun authenticates the run token, which must be for the run in the path and allow scope, and
+// loads the run. A source-scoped token, as a workspace grant carries, reaches only the source.
+func (a *RunsAPI) withRun(scope sandbox.RunTokenScope, next func(http.ResponseWriter, *http.Request, sandbox.RunRecord)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := uuid.Parse(r.PathValue("id"))
 		if err != nil {
@@ -56,13 +57,17 @@ func (a *RunsAPI) withRun(next func(http.ResponseWriter, *http.Request, sandbox.
 			writeCIError(w, http.StatusUnauthorized, "send the job's run token as Authorization: Bearer")
 			return
 		}
-		tokenRun, tokenOrg, err := sandbox.VerifyRunToken(a.TokenKey, raw, time.Now())
+		token, err := sandbox.VerifyRunToken(sandbox.VerifyRunTokenOptions{Key: a.TokenKey, Token: raw, Now: time.Now()})
 		if err != nil {
 			writeCIError(w, http.StatusUnauthorized, err.Error())
 			return
 		}
-		if tokenRun != id {
-			writeCIError(w, http.StatusForbidden, fmt.Sprintf("this run token is for run %s, not %s", tokenRun, id))
+		if token.Run != id {
+			writeCIError(w, http.StatusForbidden, fmt.Sprintf("this run token is for run %s, not %s", token.Run, id))
+			return
+		}
+		if !token.Scope.Allows(scope) {
+			writeCIError(w, http.StatusForbidden, fmt.Sprintf("this run token has scope %s, which allows only downloading the run's source, not %s %s", token.Scope, r.Method, r.URL.Path))
 			return
 		}
 		run, err := sandbox.LoadRun(r.Context(), a.DB, id)
@@ -75,7 +80,7 @@ func (a *RunsAPI) withRun(next func(http.ResponseWriter, *http.Request, sandbox.
 			writeCIError(w, http.StatusInternalServerError, "could not read the run")
 			return
 		}
-		if run.Org != tokenOrg {
+		if run.Org != token.Org {
 			writeCIError(w, http.StatusForbidden, fmt.Sprintf("run %s belongs to another organization", id))
 			return
 		}

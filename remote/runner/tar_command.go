@@ -31,6 +31,8 @@ func RunTarCommand(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 	verb, dir, rest := args[0], args[1], args[2:]
 	switch {
+	case verb == "checkout" && len(rest) == 1:
+		return checkoutSnapshot(dir, rest[0], stdin)
 	case verb == "create":
 		return createTar(dir, rest, stdout)
 	case verb == "extract" && len(rest) == 0:

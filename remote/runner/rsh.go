@@ -10,7 +10,7 @@ import (
 )
 
 // RSHCommand is the hidden gavel command rsync and git reach a runner
-// through: `gavel __remote-rsh <runner> <command...>`.
+// through: `gavel __remote-rsh <config-dir> <runner> <command...>`.
 const RSHCommand = "__remote-rsh"
 
 // RSH runs a remote-shell request the way ssh does: the command words are

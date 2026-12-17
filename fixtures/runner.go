@@ -220,12 +220,25 @@ func NewRunner(opts RunnerOptions) (*Runner, error) {
 	}, nil
 }
 
+func executionRunners(r runnerapi.Resolver) (runnerapi.Resolver, func() error) {
+	if scoped, ok := r.(interface {
+		ForExecution() (runnerapi.Resolver, func() error)
+	}); ok {
+		return scoped.ForExecution()
+	}
+	return r, func() error { return nil }
+}
+
 // Run executes the fixture tests and returns the result tree.
 // The caller is responsible for formatting/printing the output.
 func (r *Runner) Run() (_ *FixtureNode, runErr error) {
 	if r.options.ProcessRuntime.Isolated() && !r.options.worker {
 		return r.runIsolated()
 	}
+	original := r.options.Runners
+	scoped, release := executionRunners(original)
+	r.options.Runners = scoped
+	defer func() { r.options.Runners = original; runErr = errors.Join(runErr, release()) }()
 	r.benchmark = nil
 	started := time.Now()
 	if _, err := r.prepareFixtureTree(); err != nil {

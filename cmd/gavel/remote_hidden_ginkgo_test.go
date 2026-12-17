@@ -10,6 +10,16 @@ import (
 )
 
 var _ = Describe("newRunnerResolver", func() {
+	It("resolves the project runner when rsync stages an executable outside the checkout", func(ctx SpecContext) {
+		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		dir := GinkgoT().TempDir()
+		config := "remote:\n  runners:\n    project-test:\n      https: {url: https://example.com/acme/app}\n"
+		Expect(os.WriteFile(filepath.Join(dir, ".gavel.yaml"), []byte(config), 0600)).To(Succeed())
+		cmd := newRemoteRSHCommand()
+		cmd.SetContext(ctx)
+		Expect(cmd.RunE(cmd, []string{dir, "project-test", "rsync"})).To(MatchError(ContainSubstring("remote runner project-test is https")))
+	})
+
 	It("reads the runners configured for the work dir and syncs its git root, not the process's", func() {
 		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
 		repo, err := filepath.EvalSymlinks(GinkgoT().TempDir())

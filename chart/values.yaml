@@ -43,6 +43,14 @@ service:
   type: ClusterIP
   port: 9092
 
+workspace:
+  substrate:
+    enabled: false
+    proxyURL: ""
+    audience: gavel-proxy
+    # Existing Secret containing signing.pem, service-token and redis-url.
+    secretName: ""
+
 ssh:
   # Serve git pushes to hosted repositories (git-receive-pack only), authenticated by the
   # members' registered SSH keys.

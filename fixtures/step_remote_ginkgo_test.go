@@ -126,6 +126,15 @@ var _ = Describe("runsOn envelope", func() {
 		return tests
 	}
 
+	It("rebases CLI-relative origins for runsOn and rejects a path outside the checkout", func() {
+		root, err := filepath.Abs(".")
+		Expect(err).NotTo(HaveOccurred())
+		step := remoteStep{localRoot: root, runner: &inProcessRunner{root: "/workspace/src"}}
+		Expect(step.remotePath("fixtures/check.fixture.yaml")).To(Equal("/workspace/src/fixtures/check.fixture.yaml"))
+		_, err = step.remotePath("../other.fixture.yaml")
+		Expect(err).To(HaveOccurred())
+	})
+
 	It("takes the document's runsOn unless the step names its own or local", func() {
 		tests := parse("kind: Fixture\nrunsOn: linux\nparams: {type: object, properties: {}}\nsteps:\n" +
 			"  - {id: a, kind: remote_probe}\n  - {id: b, kind: remote_probe, runsOn: arm}\n  - {id: c, kind: remote_probe, runsOn: local}\n")
