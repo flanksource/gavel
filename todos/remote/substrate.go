@@ -297,11 +297,8 @@ func (r *SubstrateRunner) onKey(ctx context.Context, provider string, model api.
 // fallbacksOnKeys is model with the fallbacks that a key of the organization enables, each at an
 // effort its key enables, as onKey runs a model; providers are the providers of their keys other
 // than provider, and dropped are the fallbacks no key enables, which the run goes without. A
-// fallback naming no effort takes model's when it is of provider, as captain runs it. A fallback
-// that runs in API mode when model doesn't, or the other way round, is dropped too: gavel counts a
-// run's calls from the transcripts of model's mode alone, so the fallback's calls would go uncounted.
+// fallback naming no effort takes model's when it is of provider, as captain runs it.
 func (r *SubstrateRunner) fallbacksOnKeys(ctx context.Context, provider string, model api.Model) (_ api.Model, providers, dropped []string, err error) {
-	onAPI := runsOnAPI(model)
 	kept := make(api.ModelList, 0, len(model.Fallbacks))
 	for _, fallback := range model.Fallbacks {
 		if fallback, err = fallback.Expand(); err != nil {
@@ -314,10 +311,6 @@ func (r *SubstrateRunner) fallbacksOnKeys(ctx context.Context, provider string, 
 		asked := fallback.Name
 		if resolved, err := api.ResolveModel(fallback); err == nil {
 			asked = resolved.Name
-		}
-		if runsOnAPI(fallback) != onAPI {
-			dropped = append(dropped, asked)
-			continue
 		}
 		if fallback.Effort == "" && fallbackProvider == provider {
 			fallback.Effort = model.Effort
@@ -338,15 +331,6 @@ func (r *SubstrateRunner) fallbacksOnKeys(ctx context.Context, provider string, 
 	}
 	model.Fallbacks = kept
 	return model, providers, dropped, nil
-}
-
-// runsOnAPI is whether model runs in API mode, a model naming no mode in its provider's default
-// mode as captain resolves it.
-func runsOnAPI(model api.Model) bool {
-	if resolved, err := api.ResolveModel(model); err == nil {
-		model = resolved
-	}
-	return model.Mode == api.ModeAPI
 }
 
 // chainModels are the models a step's run may call: its model and each of its fallbacks, as
