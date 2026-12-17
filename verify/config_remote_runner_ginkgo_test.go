@@ -20,7 +20,7 @@ var _ = Describe("Remote runners", func() {
 		Expect(cfg.Validate()).To(Succeed())
 		Expect(cfg.Kind()).To(Equal("proxy"))
 		Expect(NewRunnerForm(cfg).Runtime).To(Equal("proxy"))
-		parsed, err := parseGavelConfig("config.yaml", []byte(`remote:
+		parsed, err := ParseGavelConfig("config.yaml", []byte(`remote:
   runners:
     hosted:
       proxy:
