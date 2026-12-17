@@ -127,14 +127,21 @@ func TestOrgUsageCountsTheTokensAndCostOfItsModelCalls(t *testing.T) {
 	assert.Equal(t, platform.ModelSpend{Model: "gpt-5", Counted: 10}, usage.Models[1], "a euro call's tokens count, its cost doesn't")
 }
 
-// addRunSession files a Captain session of a run of org, owned by org, which started with a model key
-// of each provider in keys, a member's own key where it is true; it returns the session.
-func addRunSession(t *testing.T, db *gorm.DB, org uuid.UUID, keys map[string]bool) uuid.UUID {
+// runKey is a model key a run started with: the organization's key, or its member's own.
+type runKey struct {
+	provider string
+	key      *uuid.UUID
+	personal bool
+}
+
+// addRunSession files a Captain session of a run of org, owned by org, which started with keys;
+// it returns the session.
+func addRunSession(t *testing.T, db *gorm.DB, org uuid.UUID, keys ...runKey) uuid.UUID {
 	t.Helper()
 	run, session := uuid.New(), uuid.New()
 	require.NoError(t, db.Exec(`INSERT INTO sandbox_runs (id, org_id, kind, status, backend) VALUES (?, ?, 'agent', 'running', 'substrate')`, run, org).Error)
-	for provider, personal := range keys {
-		require.NoError(t, db.Exec(`INSERT INTO sandbox_run_model_keys (run_id, provider, personal) VALUES (?, ?, ?)`, run, provider, personal).Error)
+	for _, key := range keys {
+		require.NoError(t, db.Exec(`INSERT INTO sandbox_run_model_keys (run_id, provider, key_id, personal) VALUES (?, ?, ?, ?)`, run, key.provider, key.key, key.personal).Error)
 	}
 	require.NoError(t, db.Exec(`INSERT INTO captain_sessions (id, source, root_session_id, parent_session_id) VALUES (?, 'test', NULL, NULL)`, session).Error)
 	require.NoError(t, db.Exec(`INSERT INTO session_owners (session_id, org_id, run_id) VALUES (?, ?, ?)`, session, org, run).Error)
@@ -146,7 +153,7 @@ func TestOrgUsageLeavesOutTheCallsARunMadeOnAMembersOwnKey(t *testing.T) {
 	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
 	now := time.Now()
 
-	run := addRunSession(t, db, alpha, map[string]bool{"anthropic": true, "openai": false})
+	run := addRunSession(t, db, alpha, runKey{provider: "anthropic", personal: true}, runKey{provider: "openai"})
 	child := addSession(t, db, &run, nil)
 	addCall(t, db, run, modelCall{model: "claude-sonnet", provider: "anthropic", currency: "USD", input: 100, listCost: 1, at: now})
 	addCall(t, db, child, modelCall{model: "claude-haiku", provider: "anthropic", currency: "USD", input: 50, listCost: 0.5, at: now})
@@ -160,6 +167,43 @@ func TestOrgUsageLeavesOutTheCallsARunMadeOnAMembersOwnKey(t *testing.T) {
 	models, err := platform.Store{DB: db, Issuer: issuer}.UsedModels(t.Context(), alpha)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"gpt-5"}, models)
+}
+
+// addModelKey adds org a stored key of provider named name, returning its ID.
+func addModelKey(t *testing.T, db *gorm.DB, org uuid.UUID, provider, name string) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	require.NoError(t, db.Exec(`INSERT INTO org_model_keys (id, org_id, provider, kind, ciphertext, name) VALUES (?, ?, ?, ?, '\x00', ?)`,
+		id, org, provider, provider+"-api-key", name).Error)
+	return id
+}
+
+func TestKeyUsageIsWhatTheCallsOfTheRunsThatStartedWithAKeySpentOnIt(t *testing.T) {
+	db := openDB(t)
+	store := platform.Store{DB: db, Issuer: issuer}
+	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
+	now := time.Now()
+	since := now.Add(-24 * time.Hour)
+	team, router, openAI := addModelKey(t, db, alpha, "anthropic", "Team"), addModelKey(t, db, alpha, "openrouter", "Router"), addModelKey(t, db, alpha, "openai", "OpenAI")
+
+	run := addRunSession(t, db, alpha, runKey{provider: "anthropic", key: &team}, runKey{provider: "openai", key: &openAI})
+	child := addSession(t, db, &run, nil)
+	addCall(t, db, run, modelCall{model: "claude-sonnet", provider: "anthropic", currency: "USD", input: 100, output: 20, cacheRead: 5000, listCost: 1, at: now})
+	addCall(t, db, child, modelCall{model: "claude-haiku", provider: "anthropic", currency: "USD", input: 10, listCost: 0.25, at: now})
+	addCall(t, db, run, modelCall{model: "claude-sonnet", provider: "anthropic", currency: "USD", input: 1000, listCost: 10, at: since.Add(-time.Hour)})
+	addCall(t, db, run, modelCall{model: "gpt-5", provider: "openai", currency: "USD", input: 7, listCost: 0.5, at: now})
+	routed := addRunSession(t, db, alpha, runKey{provider: "openrouter", key: &router})
+	addCall(t, db, routed, modelCall{model: "qwen/qwen3-coder", provider: "anthropic", currency: "USD", input: 40, listCost: 2, at: now})
+
+	spent, err := store.KeyUsage(t.Context(), team, since)
+	require.NoError(t, err)
+	assert.Equal(t, platform.KeySpend{Counted: 130, CostUSD: 1.25}, spent, "its run's Anthropic calls in the window, a child session's included")
+	spent, err = store.KeyUsage(t.Context(), openAI, since)
+	require.NoError(t, err)
+	assert.Equal(t, platform.KeySpend{Counted: 7, CostUSD: 0.5}, spent)
+	spent, err = store.KeyUsage(t.Context(), router, since)
+	require.NoError(t, err)
+	assert.Equal(t, platform.KeySpend{Counted: 40, CostUSD: 2}, spent, "Claude's calls through OpenRouter are on OpenRouter's key")
 }
 
 // addStickySandbox adds org's sticky sandbox name in status, holding storage bytes as last measured;

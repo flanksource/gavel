@@ -384,6 +384,13 @@ table "org_model_keys" {
     type = text
     default = ""
   }
+  # What the calls of the runs on the key may spend in a window ({"resource", "amount", "window"},
+  # as modelkeys.Budget); {} caps nothing.
+  column "budget" {
+    null = false
+    type = jsonb
+    default = sql("'{}'::jsonb")
+  }
   primary_key { columns = [column.id] }
   index "org_model_keys_org_name_idx" {
     unique = true

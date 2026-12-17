@@ -79,7 +79,8 @@ var (
 	ErrNotFound = errors.New("budget not found")
 )
 
-func (b Budget) validate() error {
+// Validate refuses what can't be a budget, wrapping ErrInvalid.
+func (b Budget) Validate() error {
 	invalid := func(format string, args ...any) error {
 		return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
 	}
@@ -165,7 +166,7 @@ type Store struct {
 // user, and returns it as stored.
 func (s Store) Set(ctx context.Context, org uuid.UUID, user *uuid.UUID, b Budget) (Budget, error) {
 	b.Window, b.Model = strings.TrimSpace(b.Window), strings.TrimSpace(b.Model)
-	if err := b.validate(); err != nil {
+	if err := b.Validate(); err != nil {
 		return Budget{}, fmt.Errorf("set organization %s's %s: %w", org, b.name(), err)
 	}
 	var stored Budget

@@ -219,6 +219,28 @@ func (s Store) OrgUsage(ctx context.Context, org uuid.UUID, since time.Time, run
 	return usage, nil
 }
 
+// KeySpend is what the calls on one model key spent: their counted tokens, as a token budget
+// counts them, and their cost in USD.
+type KeySpend struct {
+	Counted int64   `json:"counted"`
+	CostUSD float64 `json:"costUSD"`
+}
+
+// KeyUsage is what the calls on organization model key key spent from since on: the calls of the
+// runs that started with it, to its provider's models.
+func (s Store) KeyUsage(ctx context.Context, key uuid.UUID, since time.Time) (KeySpend, error) {
+	var spent KeySpend
+	if err := s.DB.WithContext(ctx).Raw(`
+		SELECT COALESCE(sum(calls.input_tokens), 0) + COALESCE(sum(calls.cache_write_tokens), 0) + COALESCE(sum(calls.output_tokens), 0)
+				+ COALESCE(sum(calls.reasoning_tokens), 0) AS counted,
+			COALESCE(sum(`+captaindb.ModelCallCostUSD+`), 0) AS cost_usd
+		FROM `+modelCallOwners+`
+		WHERE call_key.key_id = ? AND calls.created_at >= ?`, key, since).Scan(&spent).Error; err != nil {
+		return KeySpend{}, fmt.Errorf("read what the calls on model key %s spent: %w", key, err)
+	}
+	return spent, nil
+}
+
 // UsedModels are the models org's calls ever went to, by name, once each.
 func (s Store) UsedModels(ctx context.Context, org uuid.UUID) ([]string, error) {
 	models := []string{}

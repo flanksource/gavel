@@ -227,6 +227,8 @@ func (s *Server) registerAccountRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/model-keys/check", s.handleModelKeyCheck)
 	mux.HandleFunc("PATCH /api/model-keys/{id}", s.handleModelKeyEdit)
 	mux.HandleFunc("PUT /api/model-keys/{id}/models", s.handleModelKeyModels)
+	mux.HandleFunc("PUT /api/model-keys/{id}/budget", s.handleModelKeyBudget)
+	mux.HandleFunc("DELETE /api/model-keys/{id}/budget", s.handleModelKeyBudget)
 	mux.HandleFunc("POST /api/model-keys/{id}/use", s.handleModelKeyUse)
 	mux.HandleFunc("DELETE /api/model-keys/{id}", s.handleModelKeyDelete)
 	mux.HandleFunc("GET /api/personal-model-keys", s.handlePersonalModelKeyList)

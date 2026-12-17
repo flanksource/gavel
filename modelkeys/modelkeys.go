@@ -130,6 +130,10 @@ type Summary struct {
 	Personal bool `json:"personal,omitempty"`
 	// ModelSettings are what the key's runs may call; a personal key's enable every model.
 	ModelSettings
+	// Budget caps what the calls on an organization's key spend; zero caps nothing.
+	Budget Budget `json:"budget,omitzero"`
+	// BudgetUse is how much of Budget is used, as List reads it; nil without a budget.
+	BudgetUse *BudgetUse `json:"budgetUse,omitempty" gorm:"-"`
 }
 
 // NewKey is a key to add: its name, kind and value, and whether runs use it from now on. A
@@ -166,7 +170,7 @@ type Store struct {
 // its runs' use runs.
 const summaryColumns = `k.id, k.name, k.provider, k.kind, k.hint, k.in_use, k.updated_at, k.updated_by,
 	COALESCE(NULLIF(u.name, ''), u.email, '') AS updated_by_name, runs.runs_this_month, runs.last_used_at,
-	k.models, k.default_model, k.default_effort`
+	k.models, k.default_model, k.default_effort, k.budget`
 
 // summaryFrom is the FROM clause of summaryColumns.
 const summaryFrom = `org_model_keys k LEFT JOIN users u ON u.id = k.updated_by
@@ -415,13 +419,20 @@ func (s Store) Delete(ctx context.Context, org, id uuid.UUID, takeOver *uuid.UUI
 	})
 }
 
-// List returns org's keys without their values: by provider, the key in use first, then the
-// spares by name.
+// List returns org's keys without their values, each with how much of its budget is used: by
+// provider, the key in use first, then the spares by name.
 func (s Store) List(ctx context.Context, org uuid.UUID) ([]Summary, error) {
 	keys := []Summary{}
 	if err := s.DB.WithContext(ctx).Raw(`SELECT `+summaryColumns+` FROM `+summaryFrom+`
 		WHERE k.org_id = ? ORDER BY k.provider, k.in_use DESC, k.name`, org).Scan(&keys).Error; err != nil {
 		return nil, fmt.Errorf("read organization %s's model keys: %w", org, err)
+	}
+	for i := range keys {
+		use, err := s.BudgetUse(ctx, keys[i])
+		if err != nil {
+			return nil, err
+		}
+		keys[i].BudgetUse = use
 	}
 	return keys, nil
 }
