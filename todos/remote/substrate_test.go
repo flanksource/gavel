@@ -80,6 +80,8 @@ type environment struct {
 	deadline time.Time
 	// holds, when set, keeps the run going after its transcript until its context ends.
 	holds bool
+	// turns are relayed as the run's events, as an API-mode run's are.
+	turns []captainai.Event
 }
 
 func (e *environment) Kind() api.SandboxKind { return api.SandboxSubstrate }
@@ -99,6 +101,9 @@ func (e *environment) RunRemote(ctx context.Context, in promptrun.Input, started
 	_, err := io.WriteString(in.EnvironmentOutput, "the environment's output\n")
 	require.NoError(e.t, err)
 	in.OnTranscript("claude", "-tmp-captain-run-src/session-1.jsonl", []byte(`{"type":"user"}`+"\n"))
+	for _, turn := range e.turns {
+		in.OnEvent(1, turn)
+	}
 	if e.holds {
 		select {
 		case <-ctx.Done():
@@ -786,6 +791,36 @@ func TestSubstrateRunnerSendsTheRunsAuthorWithItsHooks(t *testing.T) {
 	require.NoError(t, json.Unmarshal(env.in.HostData, &sent))
 	assert.Equal(t, &commitauthor.Author{Name: "ada", Email: "42+ada@users.noreply.github.com"}, sent.Author)
 	assert.Equal(t, map[string]string{"GAVEL_ISSUE_ID": "todo-1"}, sent.Env, "the step's own hook data stays")
+}
+
+// An API-mode step's calls reach serve as the transcript captain writes of them on this host, one
+// turn at a time, since the environment's run relays its turns rather than shipping a transcript.
+func TestSubstrateRunnerKeepsTheTranscriptOfAnAPIModeRunAsItsTurnsArrive(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	reply := captainai.Event{Kind: captainai.EventTurn, Model: "claude-haiku-5-5", Usage: &captainai.Usage{InputTokens: 2000, OutputTokens: 500},
+		Message: &api.Message{Role: api.RoleAssistant, Parts: []api.Part{{Type: api.PartText, Text: "triaged"}}}}
+	env := &environment{t: t, turns: []captainai.Event{reply}}
+	hosted := newHostedRun(t, env)
+	captain, err := captaindb.Open(t.Context(), captaindb.WithDSN(os.Getenv(database.EnvDSN)))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, captain.Close()) })
+	run := step()
+	run.Input.Resolved.Spec.Model = api.Model{Name: "claude-haiku-5-5", Provider: api.Anthropic, Mode: api.ModeAPI}
+	run.Input.Config.Model = run.Input.Resolved.Spec.Model
+	run.Input.Record = &promptrun.Recording{DB: captain, PromptRunID: uuid.New(), Origin: "gavel.todos",
+		Placement: promptrun.Placement{Sessions: []captaindb.CreateSessionInput{{ID: uuid.New(), Source: "gavel", Provider: "todos", HostID: captaindb.LocalHostID(), CWD: "/work", Title: "Triage"}}}}
+
+	_, err = hosted.runner.Run(t.Context(), run)
+	require.NoError(t, err)
+	recorded, err := captain.GetPromptRun(t.Context(), run.Input.Record.PromptRunID)
+	require.NoError(t, err)
+	require.NotNil(t, recorded.ExecutionSessionID)
+	session, err := captain.GetSession(t.Context(), *recorded.ExecutionSessionID)
+	require.NoError(t, err)
+	require.Len(t, hosted.transcripts, 2, "the agent's transcript, then the API transcript as of the turn")
+	kept := hosted.transcripts[1]
+	assert.True(t, strings.HasPrefix(kept, hosted.org.String()+" api/"+session.ProviderSessionID+".jsonl "), kept)
+	assert.Contains(t, kept, `"triaged"`, "the turn was written before it was kept")
 }
 
 // A hosted step's prompt run says where and how its environment ran, in its metadata's substrate.

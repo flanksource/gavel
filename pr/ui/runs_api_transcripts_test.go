@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/captain/pkg/claude"
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/sandbox"
@@ -73,7 +75,7 @@ func TestRunTranscriptsKeepsAndIngestsARunsTranscript(t *testing.T) {
 	assert.Equal(t, int64(100), counted, "its calls count towards the organization's budgets at once, not at the next rollup pass")
 
 	for _, refused := range []struct{ source, name, want string }{
-		{"gemini", "a.jsonl", `transcript source "gemini" is not claude or codex`},
+		{"gemini", "a.jsonl", `transcript source "gemini" is not claude, codex or api`},
 		{"claude", "../../escape.jsonl", `transcript name "../../escape.jsonl" must be a relative .jsonl path inside the run's transcripts`},
 		{"claude", "/etc/passwd", `transcript name "/etc/passwd" must be a relative .jsonl path inside the run's transcripts`},
 		{"claude", "sub/../a.jsonl", `transcript name "sub/../a.jsonl" must be a relative .jsonl path inside the run's transcripts`},
@@ -83,6 +85,37 @@ func TestRunTranscriptsKeepsAndIngestsARunsTranscript(t *testing.T) {
 		require.ErrorAs(t, err, new(*TranscriptRefusedError), refused.name)
 		assert.EqualError(t, err, refused.want)
 	}
+}
+
+func TestRunTranscriptsKeepAnAPIModeRunsTranscriptWhoseCallsSpendTheRunsKey(t *testing.T) {
+	db, run := transcriptRun(t)
+	session := uuid.NewString()
+	path := filepath.Join(t.TempDir(), session+".jsonl")
+	written, err := claude.CreateSyntheticTranscript(path, session, "/workspace/src")
+	require.NoError(t, err)
+	require.NoError(t, written.Start("claude-haiku-5-5", nil))
+	require.NoError(t, written.Append("claude-haiku-5-5", api.Message{Role: api.RoleUser, Parts: []api.Part{{Type: api.PartText, Text: "Triage this TODO."}}}, nil))
+	require.NoError(t, written.Append("claude-haiku-5-5", api.Message{Role: api.RoleAssistant, Parts: []api.Part{{Type: api.PartText, Text: "done"}}},
+		&api.Usage{InputTokens: 2000, OutputTokens: 500}))
+	require.NoError(t, written.Close())
+	transcript, err := os.Open(path)
+	require.NoError(t, err)
+	defer transcript.Close() //nolint:errcheck
+
+	models, err := RunTranscripts{DB: db, DataDir: t.TempDir()}.Keep(t.Context(), run, "api", session+".jsonl", transcript)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"claude-haiku-5-5"}, models)
+	var call struct {
+		Mode  string
+		RunID uuid.UUID
+	}
+	require.NoError(t, db.Raw(`SELECT calls.mode, o.run_id FROM captain_model_calls calls JOIN captain_turns turns ON turns.id = calls.turn_id
+		JOIN session_owners o ON o.session_id = turns.session_id`).Scan(&call).Error)
+	assert.Equal(t, "api", call.Mode)
+	assert.Equal(t, run.ID, call.RunID, "the run whose key its calls spend")
+	var counted int64
+	require.NoError(t, db.Raw(`SELECT COALESCE(sum(input), 0) FROM org_model_usage_hours WHERE org_id = ?`, run.Org).Scan(&counted).Error)
+	assert.Equal(t, int64(2000), counted, "they count towards the organization's budgets at once")
 }
 
 func TestRunTranscriptsLeaveTheCallsOfARunOnItsMembersOwnKeyOutOfTheOrganizationsUsage(t *testing.T) {

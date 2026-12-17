@@ -115,7 +115,9 @@ created from the runner image. The environment is deleted once the job exits or 
   todo's commit (or its PR's head) out of serve's copy of the repository, and runs
   `gavel runner run-task`, which rebuilds the step's hooks there and runs it. Its events, tool
   calls and approvals come back to serve over the environment's stdout and stdin; its log is the
-  run's log, its transcripts are ingested as it works, and its commits come back on its own
+  run's log, its transcripts are ingested as it works (an API-mode step's from the transcript
+  captain writes on serve's host of the turns its environment relays, kept at each turn), and its
+  commits come back on its own
   branch, `gavel/<todo>-<run>`, which goes to GitHub for a GitHub repository. A step on a linked
   PR reads, pushes to and resolves threads on it by asking serve over that same channel, which
   serve answers with its run API as the run, for its PR's endpoints only; the environment holds

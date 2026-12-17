@@ -36,20 +36,23 @@ type RunTranscripts struct {
 	DataDir string
 }
 
-// Keep stores run's transcript file of source (claude or codex) at
+// Keep stores run's transcript file of source (claude, codex, or api for the transcript captain
+// writes on this host of an API-mode run) at
 // <data dir>/transcripts/<org>/<run>/<source>/<name>, replacing an earlier copy of it, ingests it,
 // records the run, its organization and user as the session's owner, and returns the models the
 // session's calls went to.
 func (t RunTranscripts) Keep(ctx context.Context, run sandbox.RunRecord, source, name string, data io.Reader) ([]string, error) {
-	// The source names a directory, so it becomes one of the two fixed names rather than the
-	// caller's own string.
+	// The source names a directory, so it becomes one of the fixed names rather than the caller's
+	// own string.
 	switch source {
 	case "claude":
 		source = "claude"
 	case "codex":
 		source = "codex"
+	case "api":
+		source = "api"
 	default:
-		return nil, &TranscriptRefusedError{Reason: fmt.Sprintf("transcript source %q is not claude or codex", source)}
+		return nil, &TranscriptRefusedError{Reason: fmt.Sprintf("transcript source %q is not claude, codex or api", source)}
 	}
 	// No ".." at all, even one that cleans away: the name is joined under the run's directory.
 	if name == "" || filepath.IsAbs(name) || strings.Contains(name, "..") || filepath.Ext(name) != ".jsonl" {
