@@ -374,7 +374,7 @@ describe('PRActions update branch', () => {
     await waitFor(() => expect(streams.at(-1)?.url).toBe('/api/captain/prompt/runs/run-1/stream'));
 
     act(() => streams.at(-1)!.listeners.get('run')?.(new MessageEvent('run', { data: JSON.stringify({ sessionId: 's-1' }) })));
-    expect(screen.getByTestId('session-tail').textContent).toBe('/api/captain/sessions/s-1');
+    expect(screen.getByTestId('session-tail').textContent).toBe('/api/v1/sessions/s-1');
 
     act(() => streams.at(-1)!.listeners.get('done')?.(new MessageEvent('done', { data: JSON.stringify({ success: true }) })));
     expect(onChanged).toHaveBeenCalledTimes(1);

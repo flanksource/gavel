@@ -15,8 +15,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons/logger"
-	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/todos"
 	"github.com/google/uuid"
 )

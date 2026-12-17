@@ -10,6 +10,14 @@ import (
 	"github.com/google/uuid"
 )
 
+func (h Host) HostedRecord(snapshot Snapshot, action Action, runs []captaindb.PromptRun, session, user uuid.UUID, project string) *promptrun.Recording {
+	record := h.record(snapshot, action, runs)
+	record.Placement.Sessions[0].ID = session
+	record.Placement.Sessions[0].Project = project
+	record.Metadata["initiator"] = user.String()
+	return record
+}
+
 func (h Host) record(snapshot Snapshot, action Action, runs []captaindb.PromptRun) *promptrun.Recording {
 	session := SessionID(snapshot.PR.URL)
 	return &promptrun.Recording{
@@ -37,7 +45,7 @@ func (h Host) record(snapshot Snapshot, action Action, runs []captaindb.PromptRu
 			if err != nil {
 				return out, err
 			}
-			state, err := engine.Outcome(action.Step, workflow.Context{Subject: snapshot.Subject(), Event: action.Event.Variables(), Runs: stepRuns(runs)}, workflow.StepResult{Run: workflow.RunFacts{State: string(out.State)}, Verify: result.Report, Envelope: workflow.Envelope{Success: success, Event: event, Comment: comment, Extra: out.JSON}})
+			state, err := engine.Outcome(action.Step, workflow.Context{Subject: snapshot.Subject(), Event: action.Event.Variables(), Runs: StepRuns(runs)}, workflow.StepResult{Run: workflow.RunFacts{State: string(out.State)}, Verify: result.Report, Envelope: workflow.Envelope{Success: success, Event: event, Comment: comment, Extra: out.JSON}})
 			if err != nil {
 				return out, err
 			}

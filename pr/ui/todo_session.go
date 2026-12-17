@@ -222,7 +222,7 @@ func (s *Server) captainSessionRead(local http.Handler) http.Handler {
 			}
 			return s.requireSessionAccess(ctx, session.ID, false)
 		})
-		s.serveSession(w, r.WithContext(ctx), http.StripPrefix("/api/captain/sessions", captaincli.SessionReader(captain)))
+		s.serveSession(w, r.WithContext(ctx), http.StripPrefix("/api/v1/sessions", captaincli.SessionReader(captain)))
 	})
 }
 

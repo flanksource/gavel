@@ -94,19 +94,28 @@ func (h *Host) profileLayers(ctx context.Context, in LayerInput) (runtimeprofile
 	if !h.hosted {
 		return assembled, nil
 	}
-	// Captain selects the runtime before its normalization hook, including for step previews.
-	for i := range assembled.Layers {
-		model := &assembled.Layers[i].Spec.Model
+	if err := HostedOpenRouter(assembled.Layers); err != nil {
+		return runtimeprofiles.LayerResult{}, &ConfigurationError{Err: err}
+	}
+	return assembled, nil
+}
+
+// HostedOpenRouter rewrites an OpenRouter model selector in layers onto Captain's Claude
+// transport, which a hosted run sends to OpenRouter with the organization's key. Captain selects
+// the runtime before its normalization hook, including for step previews.
+func HostedOpenRouter(layers []api.SpecLayer) error {
+	for i := range layers {
+		model := &layers[i].Spec.Model
 		if !strings.Contains(model.Name, modelkeys.OpenRouterSelector) && len(model.Fallbacks) == 0 {
 			continue
 		}
 		expanded, err := model.Expand()
 		if err != nil {
-			return runtimeprofiles.LayerResult{}, &ConfigurationError{Err: err}
+			return err
 		}
 		for _, fallback := range expanded.Fallbacks {
 			if strings.Contains(fallback.Name, modelkeys.OpenRouterSelector) {
-				return runtimeprofiles.LayerResult{}, &ConfigurationError{Err: errors.New("select OpenRouter as the step's model, not as a fallback")}
+				return errors.New("select OpenRouter as the step's model, not as a fallback")
 			}
 		}
 		if slug, ok := strings.CutPrefix(expanded.Name, modelkeys.OpenRouterSelector); ok {
@@ -114,7 +123,7 @@ func (h *Host) profileLayers(ctx context.Context, in LayerInput) (runtimeprofile
 			*model = expanded
 		}
 	}
-	return assembled, nil
+	return nil
 }
 
 func (h *Host) RuntimeCatalog(ctx context.Context) (*runtimeprofiles.Catalog, error) {

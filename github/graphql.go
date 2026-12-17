@@ -452,7 +452,9 @@ func (pr graphQLPR) toPRInfo() *model.PRInfo {
 	// Preserves the behavior of the former FetchPRComments which concatenated
 	// the three REST endpoints (issues, reviews, review-comments).
 	for _, c := range pr.Comments.Nodes {
-		info.Comments = append(info.Comments, c.toPRComment())
+		comment := c.toPRComment()
+		comment.IsIssueComment = true
+		info.Comments = append(info.Comments, comment)
 	}
 	for _, r := range pr.Reviews.Nodes {
 		if r.Body == "" {

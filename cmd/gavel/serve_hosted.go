@@ -19,13 +19,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons-db/git"
 	commonssecret "github.com/flanksource/commons-db/secret"
 	commonshttp "github.com/flanksource/commons/http"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/commons/properties"
 	"github.com/flanksource/gavel/api"
-	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/gavel/billing"
 	"github.com/flanksource/gavel/budget"
 	gavelctx "github.com/flanksource/gavel/context"
 	"github.com/flanksource/gavel/forge"
@@ -52,6 +53,11 @@ import (
 // clerkBackendHTTPClient reaches Clerk's Backend API; nil is the default client. It is a
 // package variable so tests can route it to a fake Clerk.
 var clerkBackendHTTPClient *http.Client
+
+// clerkBackend reaches Clerk's Backend API with the instance's secret key.
+func clerkBackend(opts DashboardOptions) api.ClerkOrganizations {
+	return api.ClerkOrganizations{SecretKey: opts.clerkSecretKey, HTTPClient: clerkBackendHTTPClient}
+}
 
 const (
 	// orgIdleTTL is how long an organization's dashboard stays built without requests.
@@ -153,6 +159,10 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		return hostedStack{}, fmt.Errorf("invalid interval %q: %w", opts.Interval, err)
 	}
 	authConfig, backend, auth := hostedAuth(opts, db)
+	billingWebhook, err := hostedBilling(ctx, opts, db, backend, authConfig.Issuer)
+	if err != nil {
+		return hostedStack{}, err
+	}
 
 	app, account, err := hostedGitHubAccount(opts, db)
 	if err != nil {
@@ -211,7 +221,7 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		opts: opts, db: db, cache: cache, interval: interval, account: account, sources: sources,
 		blobs: blobs, runs: runs, dispatcher: dispatcher, substrateBackend: substrateBackend,
 		measured:   ui.MeasuredUsage{MissionControl: missionControl, View: opts.MissionControlOrgView},
-		authConfig: authConfig, listings: listings,
+		authConfig: authConfig, listings: listings, billingWebhook: billingWebhook,
 	}
 	orgs := ui.NewOrgServers(host.newServer, orgIdleTTL)
 	shellCtx, stopShell := context.WithCancel(ctx)
@@ -240,7 +250,7 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 func hostedAuth(opts DashboardOptions, db *gorm.DB) (ui.AuthConfigResponse, api.ClerkOrganizations, *ui.Authenticator) {
 	issuer := strings.TrimRight(opts.ClerkIssuer, "/")
 	authConfig := ui.AuthConfigResponse{Mode: authClerk, PublishableKey: opts.ClerkPublishableKey, Issuer: issuer, ClientID: opts.ClerkClientID}
-	backend := api.ClerkOrganizations{SecretKey: opts.clerkSecretKey, HTTPClient: clerkBackendHTTPClient}
+	backend := clerkBackend(opts)
 	jwks := api.NewJWKSCache(issuer+"/.well-known/jwks.json", authHTTPClient, 10*time.Minute)
 	auth := &ui.Authenticator{
 		Session:   api.SessionVerifier{Issuer: issuer, AuthorizedParties: []string{strings.TrimRight(opts.PublicURL, "/")}, JWKS: jwks},
@@ -249,6 +259,20 @@ func hostedAuth(opts DashboardOptions, db *gorm.DB) (ui.AuthConfigResponse, api.
 		PublicURL: opts.PublicURL,
 	}
 	return authConfig, backend, auth
+}
+
+// hostedBilling serves Clerk Billing's webhook and keeps plans reconciled, or is nil without it.
+func hostedBilling(ctx context.Context, opts DashboardOptions, db *gorm.DB, backend api.ClerkOrganizations, issuer string) (*ui.BillingWebhook, error) {
+	if opts.Billing != billingClerk {
+		return nil, nil
+	}
+	verifier, err := api.NewClerkWebhook(opts.clerkWebhookSecret)
+	if err != nil {
+		return nil, fmt.Errorf("CLERK_WEBHOOK_SIGNING_SECRET: %w", err)
+	}
+	store := billing.Store{DB: db}
+	go reconcilePlansEvery(ctx, func(ctx context.Context) ([]string, error) { return store.Reconcile(ctx, backend, issuer) })
+	return &ui.BillingWebhook{Webhook: verifier, Clerk: backend, Store: store, Issuer: issuer}, nil
 }
 
 func hostedGitHubAccount(opts DashboardOptions, db *gorm.DB) (*github.App, hostedGitHub, error) {
@@ -309,6 +333,7 @@ type hostedDashboards struct {
 	measured         ui.MeasuredUsage
 	authConfig       ui.AuthConfigResponse
 	listings         *ui.Listings
+	billingWebhook   *ui.BillingWebhook
 	orgWork          sync.WaitGroup
 }
 
@@ -394,7 +419,7 @@ func (h *hostedDashboards) handler(auth *ui.Authenticator, backend api.ClerkOrga
 		if inventory, ok := dispatcher.Executor.(ui.SubstrateInventory); ok {
 			platformAPI.Substrate = inventory
 		}
-		platformAPI.RunLifetime = dispatcher.RunLifetime()
+		platformAPI.RunLifetime, platformAPI.Plans = dispatcher.RunLifetime(), dispatcher.Plans
 		if dispatcher.Templates != nil {
 			platformAPI.Sizes = dispatcher.Templates
 		}
@@ -438,6 +463,10 @@ func (h *hostedDashboards) handler(auth *ui.Authenticator, backend api.ClerkOrga
 			credentials.GitHubToken = app.ReadOnlyInstallationToken
 		}
 		root.Handle("/api/credentials/", credentials.Handler())
+	}
+	// Clerk Billing's events arrive signed by Clerk, not with a session.
+	if h.billingWebhook != nil {
+		root.Handle(billingWebhookPath, h.billingWebhook)
 	}
 	root.Handle("/", auth.Middleware(mux, shell.Handler()))
 	return root

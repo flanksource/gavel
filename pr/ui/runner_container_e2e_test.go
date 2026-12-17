@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"

@@ -34,12 +34,12 @@ func fetchGavelArtifacts(opts github.Options, artifacts []github.GavelArtifact) 
 
 // listUploadedGavelArtifacts lists the gavel artifacts the PR head's workflow
 // runs uploaded, logging the runs it could not list.
-func listUploadedGavelArtifacts(opts github.Options, headRunIDs []int64) []github.GavelArtifact {
+func listUploadedGavelArtifacts(opts github.Options, headRunIDs []int64) ([]github.GavelArtifact, error) {
 	uploaded, err := github.FindRunGavelArtifacts(opts, headRunIDs)
 	if err != nil && (opts.Context == nil || opts.Context.Err() == nil) {
 		logger.Warnf("%s: %v", opts.Repo, err)
 	}
-	return uploaded
+	return uploaded, err
 }
 
 // unlinkedGavelArtifacts picks the uploaded artifacts no sticky comment links

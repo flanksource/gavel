@@ -60,6 +60,8 @@ type hostedFixture struct {
 	db     *database.DB
 	opts   DashboardOptions
 	stack  hostedStack
+	// logged is what serve logged, when the fixture captures it.
+	logged *logtest.Lines
 }
 
 func newHostedFixture(t *testing.T, configure ...func(*DashboardOptions)) hostedFixture {
@@ -826,6 +828,80 @@ func TestHostedDashboardServesTheCredentialFetchWithoutClerk(t *testing.T) {
 		status, body := fetch(t, newHostedFixture(t))
 		assert.NotContains(t, body, "credential provider", "not served without substrate and a provider token (%d)", status)
 	})
+}
+
+func TestHostedDashboardServesTheBillingWebhookWithoutClerk(t *testing.T) {
+	deliver := func(f hostedFixture) (int, string) {
+		t.Helper()
+		resp, err := http.Post(f.server.URL+"/api/billing/clerk/webhook", "application/json", strings.NewReader(`{"type":"subscription.updated"}`))
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+	status, body := deliver(billedHostedFixture(t))
+	assert.Equal(t, http.StatusUnauthorized, status)
+	assert.Contains(t, body, "not a webhook Clerk signed for this endpoint", "answered by the webhook, not the Clerk middleware")
+
+	status, body = deliver(newHostedFixture(t))
+	assert.NotContains(t, body, "Clerk signed", "not served without billing (%d)", status)
+}
+
+// billedHostedFixture serves with --billing clerk over a substrate that does not exist, whose
+// failed sweep it expects.
+func billedHostedFixture(t *testing.T) hostedFixture {
+	t.Helper()
+	logged := logtest.Capture(t)
+	plans := filepath.Join(t.TempDir(), "plans.yaml")
+	require.NoError(t, os.WriteFile(plans, []byte("default: free\nplans:\n  - {slug: free, name: Free, minutes: 15, once: true, storage: 20Gi}\n"), 0o600))
+	billed := newHostedFixture(t, func(o *DashboardOptions) {
+		o.Sandbox, o.SubstrateTemplate = "substrate", "gavel-runner"
+		o.SubstrateEnvAPI, o.SubstrateControl = "ate-env-api.example:443", "substrate-api.example:443"
+		o.SubstrateGavelName, o.credentialProviderToken = "beta", "provider-token"
+		o.Billing, o.BillingPlans, o.clerkWebhookSecret = "clerk", plans, "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+	})
+	// The substrate the fixture names does not exist, so the sweep the server starts with fails.
+	assert.Eventually(t, func() bool {
+		return strings.Contains(logged.String(), "sweep the sandbox environments runs left behind: list the actors of atespace")
+	}, 10*time.Second, 20*time.Millisecond, "the failed sweep is a warning")
+	billed.logged = logged
+	return billed
+}
+
+func TestHostedServeReconcilesEachOrganizationsPlanWithClerk(t *testing.T) {
+	interval := planReconcileInterval
+	planReconcileInterval = 50 * time.Millisecond
+	t.Cleanup(func() { planReconcileInterval = interval })
+	f := billedHostedFixture(t)
+	req, err := http.NewRequest(http.MethodGet, f.server.URL+"/api/billing", nil)
+	require.NoError(t, err)
+	req.Header.Set("Cookie", "__session="+f.clerk.SessionToken(hostedPublicURL, time.Now().Add(time.Hour)))
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	// The Clerk fake has no subscription for the organization signing in made, so reading it fails.
+	assert.Eventually(t, func() bool {
+		return strings.Contains(f.logged.String(), "billing: reconcile the organizations' plans with Clerk: read Clerk organization org_a's billing subscription: Clerk Backend API returned HTTP 404")
+	}, 10*time.Second, 20*time.Millisecond, "serve reads each organization's plan from Clerk on its interval")
+}
+
+func TestHostedPlatformTenantsNameThePlanEachOrganizationIsOn(t *testing.T) {
+	f := billedHostedFixture(t)
+	f.clerk.User.PublicMetadata = map[string]any{"gavel_role": "platform_admin"}
+	req, err := http.NewRequest(http.MethodGet, f.server.URL+"/api/platform/tenants", nil)
+	require.NoError(t, err)
+	req.Header.Set("Cookie", "__session="+f.clerk.SessionToken(hostedPublicURL, time.Now().Add(time.Hour)))
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var tenants ui.PlatformTenants
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&tenants))
+	require.NotEmpty(t, tenants.Tenants)
+	for _, row := range tenants.Tenants {
+		assert.Equal(t, "Free", row.Plan, "%s has no subscription, so it is on the default plan", row.Name)
+	}
 }
 
 func TestCredentialProviderTokenComesFromTheEnvironment(t *testing.T) {

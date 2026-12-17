@@ -90,6 +90,8 @@ func (s *Server) handleStickySandboxCreate(w http.ResponseWriter, r *http.Reques
 		writeJSONError(w, http.StatusBadRequest, err)
 	case errors.Is(err, sandbox.ErrBudgetUsedUp):
 		writeJSONError(w, http.StatusTooManyRequests, err)
+	case errors.Is(err, sandbox.ErrPaymentPastDue):
+		writeJSONError(w, http.StatusPaymentRequired, err)
 	case err != nil:
 		writeJSONError(w, http.StatusInternalServerError, err)
 	default:

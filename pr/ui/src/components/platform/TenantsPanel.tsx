@@ -22,6 +22,10 @@ export interface PlatformTenant {
   storageBytes?: number;
   inGavel: boolean;
   clerkMembers?: number;
+  // plan names the plan it is on when gavel bills organizations; planStatus is how its
+  // subscription stands (active, past_due or canceled), absent on the default plan.
+  plan?: string;
+  planStatus?: string;
 }
 
 export interface PlatformTenants {
@@ -38,6 +42,13 @@ function members(tenant: PlatformTenant): string {
 
 function repos(tenant: PlatformTenant): string {
   return tenant.pushedRepos > 0 ? `${tenant.repos} (${tenant.pushedRepos} pushed)` : `${tenant.repos}`;
+}
+
+// planStanding says how a subscription that isn't simply active stands: past due when Clerk could
+// not charge its renewal, canceled when it runs to its period's end.
+function planStanding(status?: string): string {
+  if (status === 'past_due') return 'past due';
+  return status === 'canceled' ? 'canceled' : '';
 }
 
 // presence marks an organization only one of gavel and Clerk knows. Without Clerk's list
@@ -60,6 +71,9 @@ export function useTenants() {
 export function TenantsPanel({ onSelect }: { onSelect?: (org: string) => void } = {}) {
   const tenants = useTenants();
   const clerkListed = !tenants.data?.clerkError;
+  // Only a serve that bills organizations names their plans.
+  const billed = !!tenants.data?.tenants.some(tenant => tenant.plan);
+  const headings = ['Organization', ...(billed ? ['Plan'] : []), 'Members (gavel of Clerk)', 'Repositories', 'GitHub installs', `Runs (${tenantWindowDays}d)`, 'Last run', 'Storage', 'Created', ''];
 
   return (
     <section className="flex flex-col gap-2">
@@ -72,7 +86,7 @@ export function TenantsPanel({ onSelect }: { onSelect?: (org: string) => void } 
         <table className="w-full border-collapse text-left text-xs">
           <thead className="text-muted-foreground">
             <tr>
-              {['Organization', 'Members (gavel of Clerk)', 'Repositories', 'GitHub installs', `Runs (${tenantWindowDays}d)`, 'Last run', 'Storage', 'Created', ''].map(heading => (
+              {headings.map(heading => (
                 <th key={heading} className="border-b border-border px-2 py-1.5 font-medium">{heading}</th>
               ))}
             </tr>
@@ -88,6 +102,14 @@ export function TenantsPanel({ onSelect }: { onSelect?: (org: string) => void } 
                   )}
                   {tenant.slug && <span className="ml-1 text-muted-foreground">{tenant.slug}</span>}
                 </td>
+                {billed && (
+                  <td className="px-2 py-1.5">
+                    {tenant.plan ?? '—'}
+                    {planStanding(tenant.planStatus) && (
+                      <span className={`ml-1 ${tenant.planStatus === 'past_due' ? 'font-medium text-red-600' : 'text-muted-foreground'}`}>{planStanding(tenant.planStatus)}</span>
+                    )}
+                  </td>
+                )}
                 <td className="px-2 py-1.5">{members(tenant)}</td>
                 <td className="px-2 py-1.5">{repos(tenant)}</td>
                 <td className="px-2 py-1.5">{tenant.githubInstallations}</td>

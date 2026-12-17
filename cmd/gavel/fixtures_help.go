@@ -206,6 +206,7 @@ func fixturesFenceSyntaxHelp(t api.Text) api.Text {
 		Add(fixtureHelpOption("pwsh, powershell", "pwsh -Command <content>")).
 		Add(fixtureHelpOption("go", "go <content>")).
 		Add(fixtureHelpOption("test, lint (or yaml test/yaml lint)", "Run the test / lint engine (see FORMAT 4)")).NewLine().
+		Add(fixtureHelpOption("yaml pull_request", "Read PR status. Commit, push and resolve require --allow-pr-mutations.")).NewLine().
 		Append("  Non-executable labels (parsed as config): ", "text-muted").Add(fixtureHelpCode("yaml, frontmatter, json")).NewLine()
 
 	// Inline code fence attributes

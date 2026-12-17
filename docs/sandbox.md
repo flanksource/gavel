@@ -148,6 +148,11 @@ created from the runner image. The environment is deleted once the job exits or 
     stopped after `sandbox.sticky.eviction` (a property, 15 minutes) so there is time to suspend.
     An idle sandbox is also suspended and resumed every `sandbox.sticky.snapshot` (6 hours),
     bounding what a crash loses.
+  - A sandbox no run used for `sandbox.sticky.idleSuspend` (a property, 15 minutes; zero never),
+    since it was created, a run last finished in it or it last resumed, is suspended to durable
+    storage with its caches: it stops holding its size, and serve leaves it suspended until a run
+    wants it, which resumes it and reports so as an environment event. Its disk still counts
+    towards storage.
   - Deleting a sandbox stops the run in it, fails the runs waiting, and deletes its environment.
   - A sandbox counts at its template's full size for as long as it runs, whether or not a run uses
     it (`sticky_sandbox_spans`); the runs in it count nothing of their own. Usage shows it, and the
@@ -155,8 +160,8 @@ created from the runner image. The environment is deleted once the job exits or 
     refused and the organization's other runs wait for room around it. A used-up cumulative
     budget refuses a run in a sandbox too, but stops no sandbox: an admin deletes it.
   - The Sticky sandboxes page lists the sandboxes in a table: each one's size, what it is doing
-    (ready, running a run and how many wait, not running, creating, failed and why, being
-    deleted), its disk and when it was measured, and its utilization from
+    (ready, running a run and how many wait, suspended while idle, not running, creating, failed
+    and why, being deleted), its disk and when it was measured, and its utilization from
     `GET /api/sticky-sandboxes/utilization`, which counts over the last day, 7 days and 30 days how
     long its environment ran (its spans), how long runs used it, and how many runs started in it.
     The table shows the share of the running time runs used it in each window, and for the 30 days
@@ -174,6 +179,8 @@ created from the runner image. The environment is deleted once the job exits or 
     environment is unmeasured until its next idle turn. The Sticky sandboxes page shows each sandbox's,
     and above them the organization's total held now against its storage budget, with a bar, and
     charted over time from the hourly and daily peaks, where an admin adds or edits that budget; the Usage storage card shows the total held now.
+  - With `--billing clerk`, the organization's plan caps how many sandboxes it keeps and the
+    disk they hold; see [billing.md](billing.md).
   - Needs captain's `keepEnvironment` substrate option and its actor suspend, resume and revert
     calls, and serve's identity allowed to suspend, resume and revert actors in the atespace.
 - **Image.** Environments are created from `--substrate-template`, which is required: an image
@@ -288,13 +295,10 @@ created from the runner image. The environment is deleted once the job exits or 
   sum.golang.org, storage.googleapis.com, registry.npmjs.org, pypi.org, files.pythonhosted.org,
   github.com, codeload.github.com, objects.githubusercontent.com, release-assets.githubusercontent.com and api.github.com, plus any `--substrate-egress` hosts,
   over TLS on 443, and never gavel serve, which a run asks over its own channel.
-- **Model keys.** Each organization's admins add its keys under Model keys in its settings: each
-  named, of a kind (an Anthropic API key or a Claude Code OAuth token), several per provider, one
-  of each provider's the key its runs use and the rest spares. Adding a key can make it the one
-  runs use, as can its **Use for runs** button; the provider's first key always is. Removing the
-  key runs use while the provider has others names the one they use instead. An admin can check
-  an Anthropic API key with Anthropic before saving it (`POST /api/model-keys/check`, which lists
-  one model with it); gavel can't check a Claude Code OAuth token. The page shows each key's
+- **Model keys.** Organization admins can add Anthropic API keys (any Console key starting
+  `sk-ant-`, scoped to one workspace) and OpenRouter API keys. The first key for each provider becomes active. **Use for runs**
+  changes the default for new runs only. Admins can check a key before saving it
+  (`POST /api/model-keys/check`). The page shows each key's
   last four characters, who set it and when, and how many runs started with it this month and
   when the last did; platform admins see the same, read-only, on the organization's platform
   page. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
@@ -366,8 +370,8 @@ cluster running Substrate 1.0.0-rc.2 and env `56424de`:
    the guest container at `/run/ate/egress-trust-bundle`. rc.2 refuses a template's own
    `snapshotConfig.storageLocation`, which `ate-env manifest template` writes: delete it.
 4. Create a Secret `model` with key `key` (value `gavel-e2e-injected-credential`) in namespace
-   `gavel-e2e`, and, for the hosted agent run, a Secret `claude-oauth` with key `key` holding a
-   Claude Code OAuth token. Allow atespace `ate-env` that namespace in the
+   `gavel-e2e`, and, for the hosted agent run, a Secret `anthropic-api` with key `key` holding an
+   Anthropic API key. Allow atespace `ate-env` that namespace in the
    `k8s-credential-provider-namespace-policy` ConfigMap (restart the provider).
 5. Create ServiceAccount `gavel-e2e/gavel`, make it an `editor` of atespace `ate-env`
    (`kubectl ate create access-policy -a ate-env`), and mint its token:
@@ -382,11 +386,15 @@ Then run:
 
 ```sh
 GAVEL_SANDBOX_SUBSTRATE_TEST=1 GAVEL_SUBSTRATE_TOKEN_FILE=gavel.token go test ./sandbox ./pr/ui \
-  -run 'TestSubstrateExecutorAgainstACluster|TestPushChecksRunOnSubstrate|TestHostedTodoRunsOnSubstrate|TestOrgBudgetsHoldOnSubstrate|TestOrgTokenBudgetsHoldAgentRunsOnSubstrate|TestStickySandboxStorageOnSubstrate'
+  -run 'TestSubstrateExecutorAgainstACluster|TestPushChecksRunOnSubstrate|TestHostedTodoRunsOnSubstrate|TestOrgBudgetsHoldOnSubstrate|TestOrgTokenBudgetsHoldAgentRunsOnSubstrate|TestStickySandboxStorageOnSubstrate|TestAnIdleStickySandboxIsSuspendedOnSubstrate'
 ```
 
 `TestStickySandboxStorageOnSubstrate` (`sandbox`) measures a sticky sandbox's disk with the guest's
 own `df`: 64 MiB written to its home count, 32 MiB written to `/tmp`, memory, don't.
+
+`TestAnIdleStickySandboxIsSuspendedOnSubstrate` (`sandbox`) suspends a sticky sandbox no run used for
+`IdleSuspend`: it leaves its worker, whose allocated actors, CPU and memory drop, and the next run
+resumes it with what it wrote to its home still there. With `-v` it logs how long resuming took.
 
 `TestOrgBudgetsHoldOnSubstrate` (`pr/ui`) holds an organization's push checks to its budgets: they
 run from its own copy of the runner template at its size (1 core, 1 GiB, read from

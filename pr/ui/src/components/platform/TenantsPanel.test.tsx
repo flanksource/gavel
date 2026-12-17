@@ -80,3 +80,34 @@ it('opens an organization gavel knows, not one only Clerk has', async () => {
   expect(onSelect).toHaveBeenCalledWith('o-alpha');
   expect(screen.queryByRole('button', { name: 'Beta' })).toBeNull();
 });
+
+it('names the plan each organization is on when gavel bills them, and how it stands', async () => {
+  response = {
+    status: 200,
+    body: {
+      tenants: [
+        { ...usage, id: 'o-alpha', clerkOrgId: 'org_alpha', slug: 'alpha', name: 'Alpha', inGavel: true, plan: 'Hobby', planStatus: 'past_due' },
+        { ...usage, clerkOrgId: 'org_beta', slug: 'beta', name: 'Beta', inGavel: false },
+        { ...usage, id: 'o-gamma', clerkOrgId: 'org_gamma', slug: 'gamma', name: 'Gamma', inGavel: true, plan: 'Pro', planStatus: 'canceled' },
+        { ...usage, id: 'o-delta', clerkOrgId: 'org_delta', slug: 'delta', name: 'Delta', inGavel: true, plan: 'Free' },
+      ],
+    },
+  };
+  render(<TenantsPanel />, { wrapper: queryTestWrapper() });
+
+  const alpha = await screen.findByRole('row', { name: /Alpha/ });
+  expect(screen.getByRole('columnheader', { name: 'Plan' })).toBeTruthy();
+  expect(within(alpha).getByText('Hobby')).toBeTruthy();
+  expect(within(alpha).getByText('past due'), 'a renewal Clerk could not charge').toBeTruthy();
+  expect(within(screen.getByRole('row', { name: /Gamma/ })).getByText('canceled'), 'running to its period\'s end').toBeTruthy();
+  expect(within(screen.getByRole('row', { name: /Delta/ })).getByText('Free')).toBeTruthy();
+  expect(within(screen.getByRole('row', { name: /Beta/ })).getAllByText('—').length, 'no plan, last run or storage for one only Clerk has').toBe(3);
+});
+
+it('has no plan column when gavel bills no organization', async () => {
+  response = { status: 200, body: { tenants: [{ ...usage, id: 'o-alpha', clerkOrgId: 'org_alpha', slug: 'alpha', name: 'Alpha', inGavel: true }] } };
+  render(<TenantsPanel />, { wrapper: queryTestWrapper() });
+
+  await screen.findByRole('row', { name: /Alpha/ });
+  expect(screen.queryByRole('columnheader', { name: 'Plan' })).toBeNull();
+});

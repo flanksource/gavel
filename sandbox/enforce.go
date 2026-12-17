@@ -1,12 +1,12 @@
 // Stops an organization's running runs once a cumulative budget covering them is used up, saying
-// why: CPU and memory stop every run, tokens and model cost the agent runs of the models they count.
+// why: CPU, memory and its plan's compute minutes stop every run, tokens and model cost the agent
+// runs of the models they count.
 package sandbox
 
 import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/flanksource/commons/logger"
@@ -89,7 +89,13 @@ func (d *Dispatcher) Enforce(ctx context.Context, org uuid.UUID) error {
 		return fmt.Errorf("enforce the budgets of organization %s: %w", org, err)
 	}
 	every, modelCalls, perModel := usedUpBudgets(statuses)
-	if len(every) == 0 && len(modelCalls) == 0 && len(perModel) == 0 {
+	var plan []string
+	for _, status := range statuses {
+		if status.Plan != nil && status.Resource == budget.Minutes && status.Reached() {
+			plan = append(plan, planUsedUp(status))
+		}
+	}
+	if len(every) == 0 && len(modelCalls) == 0 && len(perModel) == 0 && len(plan) == 0 {
 		return nil
 	}
 	var stops []func()
@@ -104,10 +110,10 @@ func (d *Dispatcher) Enforce(ctx context.Context, org uuid.UUID) error {
 				}
 			}
 		}
-		if run.org != org || run.stopped != nil || len(reasons) == 0 {
+		reason := usedUpError(reasons, plan)
+		if run.org != org || run.stopped != nil || reason == nil {
 			continue
 		}
-		reason := fmt.Errorf("%w: %s; an organization admin can raise it", ErrBudgetUsedUp, strings.Join(reasons, "; "))
 		run.stopped = reason
 		stops = append(stops, func() { run.stop(reason) })
 	}
@@ -118,13 +124,13 @@ func (d *Dispatcher) Enforce(ctx context.Context, org uuid.UUID) error {
 	return nil
 }
 
-// usedUpBudgets say which of statuses are used-up cumulative budgets: those that stop every run,
-// those that stop the runs making model calls, and those for some models, which stop the runs of
-// those models.
+// usedUpBudgets say which of statuses are used-up cumulative budgets its admins set: those that
+// stop every run, those that stop the runs making model calls, and those for some models, which
+// stop the runs of those models.
 func usedUpBudgets(statuses []budget.Status) (every, modelCalls []string, perModel []budget.Status) {
 	for _, status := range statuses {
 		switch {
-		case status.Kind != budget.Cumulative || !status.Reached():
+		case status.Plan != nil, status.Kind != budget.Cumulative || !status.Reached():
 		case status.Model != "":
 			perModel = append(perModel, status)
 		case isModelBudget(status.Resource):

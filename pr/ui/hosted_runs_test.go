@@ -23,7 +23,7 @@ import (
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/captain/pkg/sandbox/substraterun"
-	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/todos/lifecycle"
@@ -727,7 +727,7 @@ func TestHostedRunSessionsAreSeenByThoseWhoSeeTheTodo(t *testing.T) {
 	status, stats = hostedCall(t, h.base, http.MethodGet, agentStatsPath, h.ada, "org:member", nil)
 	require.Equal(t, http.StatusOK, status, "the agent's own session, as the dashboard follows it: %v", stats)
 
-	transcriptPath := "/api/captain/sessions/" + admission
+	transcriptPath := "/api/v1/sessions/" + admission
 	status, transcript := hostedCall(t, h.base, http.MethodGet, transcriptPath, h.ada, "org:member", nil)
 	require.Equal(t, http.StatusOK, status, "the run's transcript: %v", transcript)
 
@@ -750,6 +750,13 @@ func TestHostedRunsUseTheRepositorysRuntimeForEachStep(t *testing.T) {
 	assert.Contains(t, steps, "run")
 	assert.Empty(t, context["runtimePresets"], "a hosted run picks no presets")
 	assert.NotEmpty(t, context["runtimes"])
+	for _, raw := range context["runtimes"].([]any) {
+		family := raw.(map[string]any)
+		for _, mode := range family["modes"].([]any) {
+			assert.NotEqual(t, "cmux", mode.(map[string]any)["mode"],
+				"%s offers cmux, which runs in a terminal on serve that a sandbox doesn't have", family["family"])
+		}
+	}
 
 	defaults := map[string]bool{}
 	for step, raw := range context["promptDefaults"].(map[string]any) {

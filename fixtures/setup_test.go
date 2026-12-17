@@ -99,7 +99,7 @@ func TestPerTestSetupIsRejected(t *testing.T) {
 		"```bash\necho hi\n```\n\n" +
 		"```frontmatter\nsetup:\n  cwd: .\n```\n"
 
-	_, err := parseMarkdownWithGoldmarkTree(body, nil, t.TempDir())
+	_, err := parseMarkdownWithGoldmarkTree(body, nil, t.TempDir(), "setup.md")
 	require.Error(t, err, "per-test setup: was accepted")
 	assert.Contains(t, err.Error(), "file-level frontmatter only")
 	assert.Contains(t, err.Error(), "uses setup", "error does not name the offending test")

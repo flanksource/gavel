@@ -10,15 +10,18 @@ import (
 
 	"github.com/flanksource/captain/pkg/substrate"
 	"github.com/flanksource/captain/pkg/substrate/substratetest"
+	"github.com/flanksource/gavel/billing"
 	"github.com/flanksource/gavel/budget"
 	"github.com/flanksource/gavel/sandbox"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // stickyHostedRuns is a hosted dashboard whose organizations keep sticky sandboxes, held to their
 // budgets, on an in-process Substrate.
-func stickyHostedRuns(t *testing.T) hostedRuns {
+func stickyHostedRuns(t *testing.T, configure ...func(*sandbox.Dispatcher)) hostedRuns {
 	t.Helper()
 	server := substratetest.Start(t)
 	server.AddTemplate("ate-env", "gavel-runner", substrate.Size{CPUMillicores: 2000, MemoryBytes: 4 << 30})
@@ -29,7 +32,35 @@ func stickyHostedRuns(t *testing.T) hostedRuns {
 		d.Templates = &sandbox.OrgTemplates{DB: d.DB, Client: client, Atespace: "ate-env", Base: "gavel-runner"}
 		d.Admission = &sandbox.Admission{Budgets: budget.Store{DB: d.DB}, RunLifetime: d.RunLifetime(), Wait: time.Minute, Recheck: time.Minute}
 		d.Sticky = &sandbox.StickySandboxes{DB: d.DB, Client: client, Templates: d.Templates, Admission: d.Admission, Egress: []string{"proxy.example.com"}}
+		for _, change := range configure {
+			change(d)
+		}
 	})
+}
+
+// billed holds d's organizations to the Free and Hobby plans.
+func billed(d *sandbox.Dispatcher) {
+	catalog := billing.Catalog{Default: "free", Plans: []billing.Plan{
+		{Slug: "free", Name: "Free", Minutes: 15, Once: true, Storage: "20Gi", StorageBytes: 20 << 30},
+		{Slug: "hobby", Name: "Hobby", Minutes: 200, Storage: "20Gi", StorageBytes: 20 << 30, StickySandboxes: 1},
+	}}
+	d.Plans, d.Admission.Budgets.Plans = &catalog, billing.Plans{Catalog: catalog, DB: d.DB}
+}
+
+// pastDue puts org on the Hobby plan with its payment past due.
+func pastDue(t *testing.T, db *gorm.DB, org uuid.UUID) {
+	t.Helper()
+	end := time.Now().AddDate(0, 1, 0)
+	require.NoError(t, billing.Store{DB: db}.Save(t.Context(), org, billing.Subscription{Plan: "hobby", Status: "past_due", PeriodStart: time.Now().Add(-time.Hour), PeriodEnd: &end}))
+}
+
+func TestAPastDuePaymentRefusesANewStickySandbox(t *testing.T) {
+	h := stickyHostedRuns(t, billed)
+	pastDue(t, h.db, h.org)
+
+	status, refused := hostedCall(t, h.base, http.MethodPost, "/api/sticky-sandboxes", h.ada, "org:admin", map[string]any{"name": "cache"})
+	assert.Equal(t, http.StatusPaymentRequired, status, refused)
+	assert.Contains(t, refused["error"], "the payment for this organization's Hobby plan is past due")
 }
 
 func TestMembersSeeHowMuchEachStickySandboxRanAndWasUsed(t *testing.T) {

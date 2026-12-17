@@ -76,11 +76,11 @@ func (h Host) Preview(ctx context.Context, snapshot Snapshot) (Preview, error) {
 	if err != nil {
 		return preview, err
 	}
-	preview.Actions, err = Actions(engine, snapshot, stepRuns(preview.Runs))
+	preview.Actions, err = Actions(engine, snapshot, StepRuns(preview.Runs))
 	return preview, err
 }
 
-func stepRuns(runs []captaindb.PromptRun) []workflow.StepRun {
+func StepRuns(runs []captaindb.PromptRun) []workflow.StepRun {
 	result := make([]workflow.StepRun, 0, len(runs))
 	for i := len(runs) - 1; i >= 0; i-- {
 		run := runs[i]
@@ -107,11 +107,9 @@ func (h Host) Prepare(ctx context.Context, snapshot Snapshot, selection Selectio
 	return input, err
 }
 
-func (h Host) input(ctx context.Context, snapshot Snapshot, action Action, runs []captaindb.PromptRun) (promptrun.Input, error) {
-	cfg, err := verify.LoadGavelConfig(h.Dir)
-	if err != nil {
-		return promptrun.Input{}, err
-	}
+// PromptOptions builds the repository-authored prompt before the caller chooses
+// the work directory, runtime defaults or execution environment.
+func (snapshot Snapshot) PromptOptions(engine *workflow.Engine, cfg verify.GavelConfig, action Action, runs []workflow.StepRun) (prfix.ResolveOptions, error) {
 	spec := cfg.PR.Fix
 	if action.Step.Prompt == "pr.review" {
 		spec = cfg.PR.Review
@@ -119,20 +117,37 @@ func (h Host) input(ctx context.Context, snapshot Snapshot, action Action, runs 
 	if override, ok := cfg.PR.Steps[action.Step.Name]; ok {
 		spec = verify.Merge(spec, override)
 	}
-	engine, err := workflow.New(h.Definition)
+	inputs, err := engine.Inputs(action.Step, workflow.Context{Subject: snapshot.Subject(), Event: action.Event.Variables(), Runs: runs})
 	if err != nil {
-		return promptrun.Input{}, err
-	}
-	inputs, err := engine.Inputs(action.Step, workflow.Context{Subject: snapshot.Subject(), Event: action.Event.Variables(), Runs: stepRuns(runs)})
-	if err != nil {
-		return promptrun.Input{}, err
+		return prfix.ResolveOptions{}, err
 	}
 	inputs["lifecycle"] = true
 	source, err := json.MarshalIndent(action.Event, "", "  ")
 	if err != nil {
+		return prfix.ResolveOptions{}, err
+	}
+	return prfix.ResolveOptions{
+		Base: cfg.AI, Context: action.Step.Spec, Prompt: spec, Reference: action.Step.Prompt, Inputs: inputs,
+		PR: prfix.PRContext{Number: snapshot.PR.Number, URL: snapshot.PR.URL, Title: snapshot.PR.Title,
+			Branch: snapshot.PR.Head, BaseBranch: snapshot.PR.Base, BaseSHA: snapshot.Metadata.BaseSHA, StatusText: string(source)},
+	}, nil
+}
+
+func (h Host) input(ctx context.Context, snapshot Snapshot, action Action, runs []captaindb.PromptRun) (promptrun.Input, error) {
+	cfg, err := verify.LoadGavelConfig(h.Dir)
+	if err != nil {
 		return promptrun.Input{}, err
 	}
-	layers, err := prfix.Layers(prfix.ResolveOptions{Base: cfg.AI, Context: action.Step.Spec, Prompt: spec, Reference: action.Step.Prompt, Dir: h.Dir, Inputs: inputs, PR: prfix.PRContext{Number: snapshot.PR.Number, URL: snapshot.PR.URL, Title: snapshot.PR.Title, Branch: snapshot.PR.Head, BaseBranch: snapshot.PR.Base, StatusText: string(source)}})
+	engine, err := workflow.New(h.Definition)
+	if err != nil {
+		return promptrun.Input{}, err
+	}
+	options, err := snapshot.PromptOptions(engine, cfg, action, StepRuns(runs))
+	if err != nil {
+		return promptrun.Input{}, err
+	}
+	options.Dir = h.Dir
+	layers, err := prfix.Layers(options)
 	if err != nil {
 		return promptrun.Input{}, err
 	}
@@ -152,15 +167,18 @@ func (h Host) input(ctx context.Context, snapshot Snapshot, action Action, runs 
 	if err != nil {
 		return promptrun.Input{}, err
 	}
-	schema, err := json.Marshal(map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"success": map[string]any{"type": "boolean"}, "event": map[string]any{"type": "string", "enum": action.Step.Events}, "comment": map[string]any{"type": "string"}}, "required": []string{"success", "event", "comment"}})
-	if err != nil {
+	if err := action.SetOutputSchema(&resolved.Resolution.Spec); err != nil {
 		return promptrun.Input{}, err
 	}
-	resolved.Resolution.Spec.Prompt.SchemaJSON = schema
-	resolved.Resolution.Spec.Prompt.Schema = nil
 	var commits []any
 	if resolved.Resolution.Spec.Workflow != nil {
 		commits = commitpkg.AgentHooks(commitpkg.AgentHooksOptions{Commits: resolved.Resolution.Spec.Workflow.Commits, PRTarget: target})
 	}
 	return promptrun.Input{Resolved: resolved.Resolution, RuntimePresets: resolved.Presets, Config: resolved.Config, Hooks: commits, CallerOwnsCommits: len(commits) > 0, Approvals: &promptrun.ApprovalOptions{RequestedBy: "gavel-dashboard"}, Timeout: 45 * time.Minute, Repo: h.Dir}, nil
+}
+
+func (action Action) SetOutputSchema(spec *api.Spec) error {
+	schema, err := json.Marshal(map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"success": map[string]any{"type": "boolean"}, "event": map[string]any{"type": "string", "enum": action.Step.Events}, "comment": map[string]any{"type": "string"}}, "required": []string{"success", "event", "comment"}})
+	spec.Prompt.SchemaJSON, spec.Prompt.Schema = schema, nil
+	return err
 }

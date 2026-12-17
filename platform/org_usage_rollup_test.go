@@ -19,6 +19,7 @@ import (
 type computeHour struct {
 	Start                                                          time.Time
 	CoreSeconds, GiBSeconds, SandboxCoreSeconds, SandboxGiBSeconds float64
+	RunSeconds                                                     float64
 	RunsStarted                                                    int
 }
 
@@ -27,7 +28,7 @@ func computeRollup(t *testing.T, db *gorm.DB, table string, org uuid.UUID) map[t
 	t.Helper()
 	var rows []computeHour
 	require.NoError(t, db.Raw(`SELECT start, core_seconds, gib_seconds AS gi_b_seconds, sandbox_core_seconds,
-		sandbox_gib_seconds AS sandbox_gi_b_seconds, runs_started FROM `+table+` WHERE org_id = ?`, org).Scan(&rows).Error)
+		sandbox_gib_seconds AS sandbox_gi_b_seconds, run_seconds, runs_started FROM `+table+` WHERE org_id = ?`, org).Scan(&rows).Error)
 	byStart := map[time.Time]computeHour{}
 	for _, row := range rows {
 		row.Start = row.Start.UTC()
@@ -92,6 +93,43 @@ func TestRollClosedHoursRollsEveryOrganizationsClosedHoursAsTheSeriesCountsThem(
 	_, err = store.RollClosedHours(t.Context(), lifetime)
 	require.NoError(t, err)
 	assert.Equal(t, rolled, computeRollup(t, db, "org_usage_hours", alpha))
+}
+
+func TestRollClosedHoursCountsHowLongEveryRunRanInEachHour(t *testing.T) {
+	db := openDB(t)
+	store := platform.Store{DB: db, Issuer: issuer}
+	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
+	gib := int64(1 << 30)
+	now := time.Now().UTC()
+	current := now.Add(-platform.ComputeSettle).Truncate(time.Hour)
+	first := current.Add(-3 * time.Hour)
+	lifetime := 6 * time.Hour
+
+	// Across an hour's edge at a size; ten minutes with no size of its own, as in a sticky sandbox;
+	// and running since 110 minutes before the hour still open.
+	addSizedRun(t, db, alpha, sizedRun{status: "succeeded", cpuMillicores: n(2000), memory: n(2 * gib), started: at(first.Add(30 * time.Minute)), finished: at(first.Add(90 * time.Minute))})
+	addSizedRun(t, db, alpha, sizedRun{status: "succeeded", started: at(first.Add(5 * time.Minute)), finished: at(first.Add(15 * time.Minute))})
+	addSizedRun(t, db, alpha, sizedRun{status: "running", started: at(current.Add(-110 * time.Minute))})
+	// An hour with only a run of no size still gets its row.
+	addSizedRun(t, db, alpha, sizedRun{status: "succeeded", started: at(first.Add(-time.Hour)), finished: at(first.Add(-50 * time.Minute))})
+
+	require.NoError(t, db.Exec(`INSERT INTO usage_rollup_progress (name, at) VALUES ('compute_hours', ?)`, first.Add(-time.Hour)).Error)
+	_, err := store.RollClosedHours(t.Context(), lifetime)
+	require.NoError(t, err)
+
+	hours := computeRollup(t, db, "org_usage_hours", alpha)
+	// The running run started 70 minutes into the first hour.
+	want := map[time.Time]float64{first.Add(-time.Hour): 600, first: 1800 + 600, first.Add(time.Hour): 1800 + 3000, first.Add(2 * time.Hour): 3600}
+	for start, seconds := range want {
+		assert.InDelta(t, seconds, hours[start].RunSeconds, 1e-6, start)
+	}
+	assert.Len(t, hours, len(want))
+	assert.Equal(t, 1, hours[first].RunsStarted, "runs started still counts the sized runs")
+	var days float64
+	for _, day := range computeRollup(t, db, "org_usage_days", alpha) {
+		days += day.RunSeconds
+	}
+	assert.InDelta(t, 600+2400+4800+3600, days, 1e-6, "the days sum their hours")
 }
 
 func TestRollClosedHoursStartsAsFarBackAsBudgetsReach(t *testing.T) {

@@ -30,12 +30,11 @@ type prDetail struct {
 	// RunsError says which workflow runs could not be loaded; Runs holds the rest.
 	RunsError string            `json:"runsError,omitempty"`
 	Comments  []model.PRComment `json:"comments,omitempty"`
-	// GavelResults holds one summary per gavel sticky comment on the PR
-	// (typically one per matrix shard). Order matches the order of the
-	// sticky comments on the PR.
-	GavelResults []*GavelResultsSummary `json:"gavelResults,omitempty"`
-	Error        string                 `json:"error,omitempty"`
-	sourceError  error
+	// GavelResults holds linked summaries followed by unlinked head uploads.
+	GavelResults        []*GavelResultsSummary `json:"gavelResults,omitempty"`
+	Error               string                 `json:"error,omitempty"`
+	artifactsIncomplete bool
+	sourceError         error
 }
 
 // problem says what GitHub could not confirm about the detail, or "".
@@ -342,7 +341,11 @@ func (s *Server) fetchPRDetailWithOptions(opts github.Options, number int, fetch
 	go func() {
 		defer close(gavelDone)
 		var listing sync.WaitGroup
-		listing.Go(func() { uploaded = listUploadedGavelArtifacts(opts, runIDs) })
+		listing.Go(func() {
+			var err error
+			uploaded, err = listUploadedGavelArtifacts(opts, runIDs)
+			detail.artifactsIncomplete = err != nil
+		})
 		detail.GavelResults = fetchGavelArtifacts(opts, artifacts)
 		listing.Wait()
 	}()
@@ -361,6 +364,9 @@ func (s *Server) fetchPRDetailWithOptions(opts github.Options, number int, fetch
 	detail.GavelResults = append(detail.GavelResults, fetchGavelArtifacts(opts, unlinkedGavelArtifacts(artifacts, uploaded, runs))...)
 	for _, summary := range detail.GavelResults {
 		summary.Outdated = !slices.Contains(runIDs, summary.RunID)
+		if !summary.Outdated && summary.Error != "" {
+			detail.artifactsIncomplete = true
+		}
 	}
 	emit.emitGavel(detail.GavelResults)
 	return detail

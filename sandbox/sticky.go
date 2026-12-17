@@ -98,6 +98,9 @@ type StickySandboxes struct {
 	// it is stopped so the sandbox can be suspended: less than the grace substrate gives the
 	// worker, leaving time to suspend.
 	EvictionGrace time.Duration
+	// IdleSuspend is how long a sandbox no run uses keeps running before it is suspended, so it
+	// stops holding its size until the next run that wants it resumes it; zero never.
+	IdleSuspend time.Duration
 
 	mu    sync.Mutex
 	lines map[uuid.UUID]*stickyLine
@@ -464,6 +467,9 @@ func (s *StickySandboxes) ensure(ctx context.Context, sandbox StickySandbox, wor
 		if err := s.resume(ctx, sandbox.Environment); err != nil {
 			return err
 		}
+		if err := s.openSpan(ctx, sandbox, template); err != nil {
+			return err
+		}
 		actor.Worker = ""
 	}
 	evict := actor.Worker != "" && workers[actor.Worker] == "draining"
@@ -595,6 +601,45 @@ func (s *StickySandboxes) deleteEnvironment(ctx context.Context, environment str
 	return err
 }
 
+// openSpan records sandbox's environment running again at template's size, unless it still is.
+func (s *StickySandboxes) openSpan(ctx context.Context, sandbox StickySandbox, template OrgTemplate) error {
+	if err := s.DB.WithContext(ctx).Exec(`INSERT INTO sticky_sandbox_spans (sandbox_id, org_id, template, cpu_millicores, memory_bytes)
+		SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM sticky_sandbox_spans WHERE sandbox_id = ? AND ended_at IS NULL)`,
+		sandbox.ID, sandbox.OrgID, template.Name, template.Size.CPUMillicores, template.Size.MemoryBytes, sandbox.ID).Error; err != nil {
+		return fmt.Errorf("record sticky sandbox %s's environment as running: %w", sandbox.ID, err)
+	}
+	return nil
+}
+
+// suspendWhenIdle suspends sandbox once no run has used it for IdleSuspend, since it was created,
+// last ran a run or last resumed, so it stops holding its size until a run wants it again.
+func (s *StickySandboxes) suspendWhenIdle(ctx context.Context, sandbox StickySandbox) error {
+	if s.IdleSuspend <= 0 {
+		return nil
+	}
+	var used time.Time
+	if err := s.DB.WithContext(ctx).Raw(`SELECT GREATEST(s.created_at,
+			(SELECT max(runs.finished_at) FROM sandbox_runs runs WHERE runs.sticky_sandbox_id = s.id),
+			(SELECT max(spans.started_at) FROM sticky_sandbox_spans spans WHERE spans.sandbox_id = s.id))
+		FROM sticky_sandboxes s WHERE s.id = ?`, sandbox.ID).Row().Scan(&used); err != nil {
+		return fmt.Errorf("read when sticky sandbox %s was last used: %w", sandbox.ID, err)
+	}
+	if time.Since(used) < s.IdleSuspend {
+		return nil
+	}
+	if err := s.Client.Suspend(ctx, sandbox.Environment); err != nil {
+		return err
+	}
+	if _, err := s.settle(ctx, sandbox.Environment); err != nil {
+		return err
+	}
+	if err := s.endSpan(ctx, sandbox.ID); err != nil {
+		return err
+	}
+	s.setStatus(ctx, sandbox.ID, "suspended", fmt.Sprintf("suspended: no run used it for %s; the next run that does resumes it", s.IdleSuspend))
+	return nil
+}
+
 // endSpan records that sandbox id's environment stopped running now, if it ran.
 func (s *StickySandboxes) endSpan(ctx context.Context, id uuid.UUID) error {
 	if err := s.DB.WithContext(ctx).Exec(`UPDATE sticky_sandbox_spans SET ended_at = now() WHERE sandbox_id = ? AND ended_at IS NULL`, id).Error; err != nil {
@@ -645,7 +690,8 @@ func (s *StickySandboxes) Watch(ctx context.Context, interval time.Duration) {
 }
 
 // Maintain looks after every sticky sandbox once. One no run uses is brought back to running as a
-// run would find it, snapshotted when its last snapshot is old, and has its disk measured; one a
+// run would find it, snapshotted when its last snapshot is old, has its disk measured, and is
+// suspended once no run has used it for IdleSuspend, staying so until a run wants it; one a
 // run uses whose worker is shutting down has its run stopped once EvictionGrace has passed, so it
 // can be suspended in time; one being deleted whose environment couldn't be is deleted again.
 func (s *StickySandboxes) Maintain(ctx context.Context) {
@@ -672,10 +718,13 @@ func (s *StickySandboxes) Maintain(ctx context.Context) {
 			// Its Create is still making it, or serve stopped mid-way and its next run finishes.
 		case "deleting":
 			err = s.remove(ctx, sandbox.ID)
+		case "suspended":
+			// Suspended while idle, it stays so until a run wants it.
 		default:
 			err = s.ensure(ctx, sandbox, workers, true, func(event promptrun.EnvironmentEvent) { logger.Infof("%s", event.Message) })
 			if err == nil {
 				s.measureStorage(ctx, sandbox)
+				err = s.suspendWhenIdle(ctx, sandbox)
 			}
 		}
 		lease.Release()

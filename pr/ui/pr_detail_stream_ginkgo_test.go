@@ -161,7 +161,7 @@ var _ = Describe("PR detail stream", func() {
 	})
 
 	It("marks results from a run that is not the head's outdated", func() {
-		gh.comments = `{"databaseId":1,"body":"<!-- sticky-comment:gavel --> [View full results](https://github.com/acme/gavel/actions/runs/99/artifacts/4242)"}`
+		gh.comments = `{"databaseId":1,"author":{"login":"github-actions"},"body":"<!-- sticky-comment:gavel --> [View full results](https://github.com/acme/gavel/actions/runs/99/artifacts/4242)"}`
 		frames := stream(GinkgoT().Context(), "&refresh=1")
 		results := frames[2].Data["gavelResults"].([]any)
 		Expect(results).To(ConsistOf(HaveKeyWithValue("outdated", true)))
