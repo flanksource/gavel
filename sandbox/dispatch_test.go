@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/flanksource/captain/pkg/substrate"
+	"github.com/flanksource/commons-db/blob"
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
 	"github.com/flanksource/commons-db/secret"
-	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/budget"
 	"github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/modelkeys"

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/flanksource/gavel/blob"
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	testui "github.com/flanksource/gavel/testrunner/ui"
 )

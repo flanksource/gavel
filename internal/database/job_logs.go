@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/flanksource/commons-db/blob"
 	commonsdb "github.com/flanksource/commons-db/db"
-	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/sdk/status"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/verify"

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons/logger"
-	"github.com/flanksource/gavel/blob"
 	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/platform"
 	"github.com/flanksource/gavel/snapshots"
