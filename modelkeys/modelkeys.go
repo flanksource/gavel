@@ -449,16 +449,27 @@ func (s Store) InUseOf(ctx context.Context, org uuid.UUID, provider string) (key
 	return keys[i], true, nil
 }
 
-// StepModel is the model a hosted step runs on in org in place of the model, of provider and in
-// mode, that gavel's own prompt for it names: the default model of the key provider's runs use;
-// when org has no key of provider, that of the first key its runs use of another provider, or
-// that provider's default model in mode as captain's catalog knows it. OpenRouter's token never
-// stands in for another provider's. Empty keeps the prompt's model.
-func (s Store) StepModel(ctx context.Context, org uuid.UUID, provider string, mode api.RuntimeMode) (string, error) {
-	keys, err := s.InUse(ctx, org)
+// StepModel is the model a hosted step that user starts runs on in org in place of the model, of
+// provider and in mode, that gavel's own prompt for it names. On user's own key of provider, which
+// no organization's default governs, the prompt's model stays; else it is the default model of the
+// key provider's runs in org use. When neither has a key of provider, the first other key the run
+// could use stands in, user's own before org's: its default model, or that provider's default
+// model in mode as captain's catalog knows it. OpenRouter's token never stands in for another
+// provider's. Empty keeps the prompt's model. A run without a user, nil, has no keys of its own.
+func (s Store) StepModel(ctx context.Context, org uuid.UUID, user *uuid.UUID, provider string, mode api.RuntimeMode) (string, error) {
+	keys := []Summary{}
+	if user != nil {
+		personal, err := s.ListPersonal(ctx, *user)
+		if err != nil {
+			return "", err
+		}
+		keys = personal
+	}
+	orgKeys, err := s.InUse(ctx, org)
 	if err != nil {
 		return "", err
 	}
+	keys = append(keys, orgKeys...)
 	if i := slices.IndexFunc(keys, func(key Summary) bool { return key.Provider == provider }); i >= 0 {
 		return keys[i].DefaultModel, nil
 	}

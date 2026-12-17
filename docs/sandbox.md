@@ -328,7 +328,11 @@ created from the runner image. The environment is deleted once the job exits or 
   same provider; a fallback that key doesn't enable, or whose provider the organization has no key
   of, is dropped, and the run's record (`droppedFallbacks`) and its **Fallbacks dropped** on the
   Runs page name it. A run's spend stops at what the model cost budgets of its model and its
-  fallbacks leave. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
+  fallbacks leave. A member's own key of a provider (a Claude subscription or Anthropic API key,
+  under their profile's Model keys) takes the place of the organization's for the agent runs they
+  start: those runs call any model, at any effort the model takes, gavel's own steps keep their
+  prompt's model on it, and a step whose prompt's provider neither has a key of runs on the
+  member's own key before another of the organization's. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
   egress gateway injects them into requests instead: each run's policy names, for the key each
   provider's runs use, the model API host, the header to replace and the URI
   `ate-secret://gavel/<--substrate-gavel-name>/<run id>/<provider>`, and the job gets a

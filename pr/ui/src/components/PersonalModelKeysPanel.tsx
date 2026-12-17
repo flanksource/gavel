@@ -45,6 +45,10 @@ export function PersonalModelKeysPanel() {
         Use your own keys for the agent runs you start, in every organization you belong to. Runs started by others,
         and automated runs, keep using the organization's keys.
       </p>
+      <p className="text-muted-foreground">
+        An organization's LLM token settings don't apply to your keys: the runs on them can call any model, and never
+        run on the organization's default instead.
+      </p>
       {keys.error && <p className="text-destructive">{keys.error.message}</p>}
       {providers.map(provider => (
         <ProviderKey

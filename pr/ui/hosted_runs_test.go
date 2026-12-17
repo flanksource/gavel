@@ -806,6 +806,12 @@ func TestHostedStepsRunOnTheDefaultModelOfTheirLLMToken(t *testing.T) {
 	status, previewed := hostedCall(t, h.base, http.MethodPost, "/api/todos/run/preview", h.ada, "org:member", map[string]any{"dir": h.workspace, "ref": created["id"], "step": "plan"})
 	require.Equal(t, http.StatusOK, status, previewed)
 	assert.Equal(t, "claude-haiku-5-5", previewed["model"], "a preview resolves as the run does")
+	_, err = keys.SetPersonal(t.Context(), h.grace, "claude-code-oauth-token", "sk-ant-oat01-route-test-key-9876")
+	require.NoError(t, err)
+	_, created = hostedCall(t, h.base, http.MethodPost, "/api/todos", h.grace, "org:member", map[string]any{"dir": h.workspace, "title": "Fix the docs"})
+	status, previewed = hostedCall(t, h.base, http.MethodPost, "/api/todos/run/preview", h.grace, "org:member", map[string]any{"dir": h.workspace, "ref": created["id"], "step": "plan"})
+	require.Equal(t, http.StatusOK, status, previewed)
+	assert.Equal(t, "claude-opus-5-5", previewed["model"], "grace's steps run on her own Claude subscription, which the organization's default doesn't govern")
 
 	runsPlanStep(t, h, "Fix the tests", 30*time.Second)
 	h.substrate.mu.Lock()

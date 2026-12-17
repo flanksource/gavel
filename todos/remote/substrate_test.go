@@ -525,6 +525,27 @@ func TestSubstrateRunnerRunsAStepOnItsKeysDefaultInPlaceOfAModelOrEffortTheKeyDo
 	}
 }
 
+func TestSubstrateRunnerRunsAStepOnTheUsersOwnKeyAsAskedWhateverTheOrganizationsKeyEnables(t *testing.T) {
+	env := &environment{t: t}
+	hosted := newHostedRun(t, env)
+	withModelKey(t, hosted, "anthropic-api-key", "sk-ant-api03-remote-test-WXYZ", modelkeys.ModelSettings{
+		Models: []modelkeys.EnabledModel{{Model: "claude-haiku-5-5"}}, DefaultModel: "claude-haiku-5-5",
+	})
+	dispatcher := hosted.runner.Dispatcher
+	user := uuid.New()
+	require.NoError(t, dispatcher.DB.Exec(`INSERT INTO users (id, issuer, clerk_user_id) VALUES (?, 'https://clerk.example', 'user_ada')`, user).Error)
+	_, err := dispatcher.Keys.SetPersonal(t.Context(), user, "claude-code-oauth-token", "sk-ant-oat01-remote-test-9876")
+	require.NoError(t, err)
+	hosted.runner.Scope.UserID = &user
+
+	run := step()
+	run.Input.Resolved.Spec.Model = api.Model{Name: "claude-sonnet-5-5", Effort: "max", Mode: api.ModeAgent}
+	_, err = hosted.runner.Run(t.Context(), run)
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-5-5", env.in.Resolved.Spec.Model.Name, "her own Claude subscription, which the organization's key doesn't govern")
+	assert.Empty(t, onlyRun(t, hosted).Spec.Requested)
+}
+
 func TestSubstrateRunnerRunsAStepWithTheFallbacksItsOrganizationsKeysEnable(t *testing.T) {
 	asked := api.Model{Name: "claude-haiku-5-5", Mode: api.ModeAgent, Fallbacks: api.ModelList{
 		{Name: "claude-sonnet-5-5"}, {Name: "agent:claude-opus-5-5:max"}, {Name: "api:gpt-5.5:high"},
