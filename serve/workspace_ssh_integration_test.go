@@ -232,5 +232,15 @@ var _ = Describe("Hosted workspace SSH", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(db.Raw("SELECT core_seconds FROM org_usage_days WHERE org_id=? AND start=?", scope.OrgID, day).Scan(&cores).Error).To(Succeed())
 		Expect(cores).To(Equal(1030.0))
+		Expect(db.Exec("DELETE FROM usage_rollup_progress WHERE name='compute_hours'").Error).To(Succeed())
+		late.Sequence = 7
+		body, err = json.Marshal(late)
+		Expect(err).NotTo(HaveOccurred())
+		msg = redis.XMessage{Values: map[string]any{"event": string(body), "snapshot": "{}"}}
+		Expect(history.Store(ctx, scope.OrgID, []redis.XMessage{msg, msg})).To(Succeed())
+		_, err = store.RollClosedHours(ctx, time.Hour)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(db.Raw("SELECT core_seconds FROM org_usage_days WHERE org_id=? AND start=?", scope.OrgID, day).Scan(&cores).Error).To(Succeed())
+		Expect(cores).To(Equal(1060.0))
 	})
 })

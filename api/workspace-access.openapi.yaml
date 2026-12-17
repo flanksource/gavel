@@ -67,7 +67,7 @@ paths:
     post:
       summary: Resolve an SSH fingerprint or workspace token without starting a session
       security: [{proxy: []}]
-      requestBody: {$ref: '#/components/requestBodies/Exchange'}
+      requestBody: {$ref: '#/components/requestBodies/Lookup'}
       responses:
         '200':
           description: Verified owner and authorized repositories
@@ -103,35 +103,45 @@ paths:
         default: {description: Invalid request or access denied}
 components:
   requestBodies:
+    Lookup:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Exchange'}
     Exchange:
       required: true
       content:
         application/json:
           schema:
-            type: object
-            additionalProperties: false
-            oneOf:
-              - required: [sshFingerprint]
-              - required: [token]
-            properties:
-              sshFingerprint: {type: string}
-              token: {type: string, format: JWT}
-              repository: {type: string}
-              workspace: {type: string}
-              workspaceId: {type: string}
-              owner: {type: string}
-              scope: {type: string}
-              ref: {type: string}
-              actor: {type: string}
-              worker:
-                type: object
-                additionalProperties: false
-                required: [run, runner, sha]
-                properties:
-                  run: {type: string, format: uuid}
-                  runner: {type: string}
-                  sha: {type: string}
-                  sticky: {type: boolean}
+            allOf:
+              - $ref: '#/components/schemas/Exchange'
+              - required: [repository, scope]
+  schemas:
+    Exchange:
+      type: object
+      additionalProperties: false
+      oneOf:
+        - required: [sshFingerprint]
+        - required: [token]
+      properties:
+        sshFingerprint: {type: string}
+        token: {type: string, format: JWT}
+        repository: {type: string}
+        workspace: {type: string}
+        workspaceId: {type: string}
+        owner: {type: string}
+        scope: {type: string}
+        ref: {type: string}
+        actor: {type: string}
+        worker:
+          type: object
+          additionalProperties: false
+          required: [run, runner, sha]
+          properties:
+            run: {type: string, format: uuid}
+            runner: {type: string}
+            sha: {type: string}
+            sticky: {type: boolean}
   securitySchemes:
     proxy:
       type: http

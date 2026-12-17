@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/platform"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
@@ -169,7 +170,9 @@ func applyClosedUsage(tx *gorm.DB, e Event) error {
 		return err
 	}
 	var progress struct{ At time.Time }
-	if err := tx.Raw("SELECT at FROM usage_rollup_progress WHERE name='compute_hours'").Scan(&progress).Error; err != nil {
+	// Before any rollup, record where the first pass starts: it never covers usage older than that.
+	if err := tx.Raw(`INSERT INTO usage_rollup_progress(name,at) VALUES('compute_hours',?)
+ ON CONFLICT(name) DO UPDATE SET at=usage_rollup_progress.at RETURNING at`, platform.FirstUsageHour(time.Now())).Scan(&progress).Error; err != nil {
 		return err
 	}
 	end := e.Time.UTC()

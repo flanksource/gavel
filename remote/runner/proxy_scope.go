@@ -51,7 +51,10 @@ func (s *executionResolver) ResolveAt(ctx context.Context, name string, input ru
 		return nil, err
 	}
 	if p := s.active[key]; p != nil {
-		return p, nil
+		if !p.closed.Load() {
+			return p, nil
+		}
+		delete(s.active, key)
 	}
 	p, err := (proxyTarget{name: name, cfg: cfg, defaults: s.parent.cfg}).open(ctx, input.Root)
 	if err != nil {
@@ -121,11 +124,15 @@ func validateWorkspaceInput(ctx context.Context, input runnerapi.WorkspaceInput)
 		return nil
 	}
 	for _, item := range input.Up {
-		a, err := filepath.Rel(item, rel)
+		resolved, err := filepath.EvalSymlinks(filepath.Join(input.Root, item))
+		if err != nil {
+			return fmt.Errorf("sync.up %q: %w", item, err)
+		}
+		a, err := filepath.Rel(resolved, private)
 		if err != nil {
 			return err
 		}
-		b, err := filepath.Rel(rel, item)
+		b, err := filepath.Rel(private, resolved)
 		if err != nil {
 			return err
 		}

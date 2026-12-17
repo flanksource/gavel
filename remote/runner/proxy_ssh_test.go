@@ -66,7 +66,12 @@ var _ = It("cancels a hosted worker SSH channel while the peer withholds accepta
 		close(opened)
 		<-ctx.Done()
 	}})
-	p := proxyRunner{client: client}
+	const name = "hosted"
+	cfg := verify.RemoteRunner{Proxy: &verify.ProxyRunner{SSHRunner: verify.SSHRunner{URL: "ssh://ws@127.0.0.1:1/acme/app"}}}
+	repo := localRepo()
+	p := &proxyRunner{proxyTarget: proxyTarget{name: name, cfg: cfg}, client: client, local: repo}
+	res := &executionResolver{parent: NewResolver(verify.RemoteConfig{Runners: map[string]verify.RemoteRunner{name: cfg}}, Options{WorkDir: repo}), active: map[workspaceKey]*proxyRunner{{name, repo}: p}}
+	Expect(res.Resolve(ctx, name)).To(BeIdenticalTo(p))
 	run, cancel := context.WithCancel(ctx)
 	defer cancel()
 	result := make(chan error, 1)
@@ -77,6 +82,9 @@ var _ = It("cancels a hosted worker SSH channel while the peer withholds accepta
 	Eventually(opened).Should(BeClosed())
 	cancel()
 	Eventually(result).Should(Receive(MatchError(context.Canceled)))
+	_, err := res.Resolve(ctx, name)
+	Expect(err).To(HaveOccurred(), "a closed runner must be leased again, not reused")
+	Expect(res.active).To(BeEmpty())
 })
 
 var _ = It("runs a typed Go fixture across hosted worker SSH channels and downloads its output", func(ctx SpecContext) {

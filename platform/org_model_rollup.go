@@ -19,6 +19,11 @@ import (
 // time between two runs of retention.
 const UsageHoursWindow = 32 * 24 * time.Hour
 
+// FirstUsageHour is the first whole hour the rollups keep at now, where their first pass starts.
+func FirstUsageHour(now time.Time) time.Time {
+	return now.UTC().Add(-UsageHoursWindow).Truncate(time.Hour).Add(time.Hour)
+}
+
 // modelMeasures are the columns org_model_turn_usage, org_model_usage_hours and _days share.
 var modelMeasures = []string{"input", "output", "reasoning", "cache_read", "cache_write", "cost_usd", "calls", "other_currency_calls"}
 
@@ -47,7 +52,7 @@ func (s Store) RecountTurns(ctx context.Context, turns []uuid.UUID) error {
 	args := map[string]any{
 		"turns": uuidArray(turns),
 		// The first whole hour retention, deleting what started before now less the window, keeps.
-		"from": time.Now().UTC().Add(-UsageHoursWindow).Truncate(time.Hour).Add(time.Hour),
+		"from": FirstUsageHour(time.Now()),
 	}
 	sums := make([]string, len(modelMeasures))
 	negated := make([]string, len(modelMeasures))

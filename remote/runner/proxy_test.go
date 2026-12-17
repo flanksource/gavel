@@ -42,6 +42,18 @@ var _ = It("rejects a hosted run before dialing when private input would travel 
 	Expect(err).To(MatchError(ContainSubstring("sync.private")))
 })
 
+var _ = It("rejects an upload that reaches the private directory through a symlinked parent", func(ctx SpecContext) {
+	dir := localRepo()
+	private := filepath.Join(dir, "secrets")
+	Expect(os.Mkdir(private, 0700)).To(Succeed())
+	Expect(os.WriteFile(filepath.Join(private, "example.txt"), []byte("private"), 0600)).To(Succeed())
+	Expect(os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("secrets\n"), 0600)).To(Succeed())
+	Expect(os.Symlink("secrets", filepath.Join(dir, "alias"))).To(Succeed())
+	Expect(os.Mkdir(filepath.Join(dir, "assets"), 0700)).To(Succeed())
+	Expect(validateWorkspaceInput(ctx, runnerapi.WorkspaceInput{Root: dir, Private: private, Up: []string{"alias/example.txt"}})).To(MatchError(ContainSubstring("sync.private overlaps sync.up")))
+	Expect(validateWorkspaceInput(ctx, runnerapi.WorkspaceInput{Root: dir, Private: private, Up: []string{"assets"}})).To(Succeed())
+})
+
 var _ = It("checks private siblings and oversized nested uploads before opening a hosted run", func(ctx SpecContext) {
 	dir := localRepo()
 	app := filepath.Join(dir, "app")

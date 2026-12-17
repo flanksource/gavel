@@ -89,7 +89,7 @@ func (s Store) RollClosedHours(ctx context.Context, runLifetime time.Duration) (
 	if err := db.Raw(`SELECT now() AS now, (SELECT at FROM usage_rollup_progress WHERE name = 'compute_hours') AS "from"`).Scan(&read).Error; err != nil {
 		return 0, fmt.Errorf("read where the compute rollups rolled up to: %w", err)
 	}
-	from := read.Now.UTC().Add(-UsageHoursWindow).Truncate(time.Hour).Add(time.Hour)
+	from := FirstUsageHour(read.Now)
 	if read.From != nil {
 		from = read.From.UTC()
 	}

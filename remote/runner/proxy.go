@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/flanksource/gavel/remote"
@@ -47,6 +48,7 @@ type proxyRunner struct {
 	control     *ssh.Session
 	stdin       io.WriteCloser
 	mu          sync.Mutex
+	closed      atomic.Bool
 }
 
 func (p *proxyRunner) WorkerEnv() (map[string]string, error) {
@@ -187,6 +189,7 @@ func (p *proxyRunner) Exec(ctx context.Context, req runnerapi.ExecRequest) (int,
 	stop := context.AfterFunc(ctx, func() { _ = p.client.Close() })
 	sess, err := p.client.NewSession()
 	if !stop() {
+		p.closed.Store(true)
 		return 1, ctx.Err()
 	}
 	if err != nil {
