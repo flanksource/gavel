@@ -64,7 +64,9 @@ jobs:
         run: |
           latest=$(npm view @flanksource/gavel version)
           version=$(node -p "require('./package.json').version")
-          if [ "$(printf '%s\n' "$latest" "$version" | sort -V | tail -n 1)" = "$latest" ]; then
+          semver="$(npm root -g)/npm/node_modules/semver"
+          higher=$(node -p 'require(process.argv[1]).gt(process.argv[2], process.argv[3])' "$semver" "$version" "$latest")
+          if [ "$higher" != true ]; then
             npm version "$latest" --no-git-tag-version --allow-same-version
             npm version patch --no-git-tag-version
             version=$(node -p "require('./package.json').version")
