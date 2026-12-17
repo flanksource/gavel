@@ -588,7 +588,7 @@ func TestSubstrateRunnerRunsAStepOnTheUsersOwnKeyAsAskedWhateverTheOrganizations
 
 func TestSubstrateRunnerRunsAStepWithTheFallbacksItsOrganizationsKeysEnable(t *testing.T) {
 	asked := api.Model{Name: "claude-haiku-5-5", Mode: api.ModeAgent, Fallbacks: api.ModelList{
-		{Name: "claude-sonnet-5-5"}, {Name: "agent:claude-opus-5-5:max"}, {Name: "api:gpt-5.5:high"},
+		{Name: "claude-sonnet-5-5"}, {Name: "agent:claude-opus-5-5:max"}, {Name: "agent:gpt-5.5:high"},
 	}}
 	narrowed := modelkeys.ModelSettings{
 		Models:       []modelkeys.EnabledModel{{Model: "claude-opus-5-5", Efforts: []string{"high"}}, {Model: "claude-haiku-5-5"}},
@@ -649,6 +649,47 @@ func TestSubstrateRunnerRunsAStepWithTheFallbacksItsOrganizationsKeysEnable(t *t
 	})
 }
 
+func TestSubstrateRunnerDropsAFallbackThatRunsInAnotherModeThanItsStep(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		model         api.Model
+		kept, dropped []string
+	}{
+		{
+			name: "an agent step",
+			model: api.Model{Name: "claude-haiku-5-5", Mode: api.ModeAgent, Fallbacks: api.ModelList{
+				{Name: "api:claude-sonnet-5-5"}, {Name: "cli:claude-opus-5-5"}, {Name: "gpt-5.5"},
+			}},
+			kept: []string{"claude-opus-5-5", "gpt-5.5"}, dropped: []string{"claude-sonnet-5-5"},
+		},
+		{
+			name: "an API step",
+			model: api.Model{Name: "claude-haiku-5-5", Mode: api.ModeAPI, Fallbacks: api.ModelList{
+				{Name: "agent:claude-sonnet-5-5"}, {Name: "api:claude-opus-5-5"}, {Name: "gpt-5.5"},
+			}},
+			kept: []string{"claude-opus-5-5"}, dropped: []string{"claude-sonnet-5-5", "gpt-5.5"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := &environment{t: t}
+			hosted := newHostedRun(t, env)
+			withModelKey(t, hosted, "anthropic-api-key", "sk-ant-api03-remote-test-WXYZ", modelkeys.ModelSettings{})
+			withModelKey(t, hosted, "openai-api-key", "sk-proj-remote-test-WXYZ", modelkeys.ModelSettings{})
+			run := step()
+			run.Input.Resolved.Spec.Model = tc.model
+			_, err := hosted.runner.Run(t.Context(), run)
+			require.NoError(t, err)
+
+			var kept []string
+			for _, fallback := range env.in.Resolved.Spec.Model.Fallbacks {
+				kept = append(kept, fallback.Name)
+			}
+			assert.Equal(t, tc.kept, kept, "agent and CLI fallbacks run with an agent or CLI step, API ones with an API step")
+			assert.Equal(t, tc.dropped, onlyRun(t, hosted).Spec.DroppedFallbacks)
+		})
+	}
+}
+
 func TestSubstrateRunnerCapsARunsSpendAtWhatTheBudgetOfAFallbackLeaves(t *testing.T) {
 	env := &environment{t: t}
 	hosted := budgetedRun(t, env)
@@ -659,7 +700,7 @@ func TestSubstrateRunnerCapsARunsSpendAtWhatTheBudgetOfAFallbackLeaves(t *testin
 	require.NoError(t, err)
 
 	run := step()
-	run.Input.Resolved.Spec.Model = api.Model{Name: "claude-opus-5-5", Mode: api.ModeAgent, Fallbacks: api.ModelList{{Name: "api:gpt-5.5"}}}
+	run.Input.Resolved.Spec.Model = api.Model{Name: "claude-opus-5-5", Mode: api.ModeAgent, Fallbacks: api.ModelList{{Name: "agent:gpt-5.5"}}}
 	_, err = hosted.runner.Run(t.Context(), run)
 	require.NoError(t, err)
 	assert.Equal(t, 1.0, env.in.Resolved.Spec.Budget.Cost, "its fallback's budget leaves less than the organization's $5")

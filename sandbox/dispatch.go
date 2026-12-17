@@ -54,7 +54,8 @@ type RunSpec struct {
 	// whose keys the run is given as well.
 	FallbackProviders []string `json:"fallbackProviders,omitempty"`
 	// DroppedFallbacks are the fallback models of an agent run's step that none of its
-	// organization's keys enables, which the run goes without.
+	// organization's keys enables, or that run in API mode when the step's model doesn't or the
+	// other way round, which the run goes without.
 	DroppedFallbacks []string `json:"droppedFallbacks,omitempty"`
 	// Requested is the model, and effort, an agent run's step asked for when its key doesn't
 	// enable them and the run is on the key's default instead; empty when it runs on what it asked.

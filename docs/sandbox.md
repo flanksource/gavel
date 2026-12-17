@@ -328,8 +328,10 @@ created from the runner image. The environment is deleted once the job exits or 
   key's default effort when the model takes it, else the first the key enables for the model. The run's record, and its **Model** on the
   Runs page, say what the step asked for then. A step's fallback models run the same way on the key
   their own provider's runs use, a fallback naming no effort taking the step's when it is of the
-  same provider; a fallback that key doesn't enable, or whose provider the organization has no key
-  of, is dropped, and the run's record (`droppedFallbacks`) and its **Fallbacks dropped** on the
+  same provider; a fallback that key doesn't enable, whose provider the organization has no key
+  of, or that runs in API mode when the step's model runs as an agent or CLI (or the other way
+  round, since gavel counts a run's calls from its model's mode's transcripts alone), is dropped,
+  and the run's record (`droppedFallbacks`) and its **Fallbacks dropped** on the
   Runs page name it. A run's spend stops at what the model cost budgets of its model and its
   fallbacks leave. A token can have its own budget (its card's **Budget**, which says how much of
   it is used and when it is used up, or `PUT`/`DELETE /api/model-keys/{id}/budget`, `{"resource": "usd" or "tokens", "amount", "window"}`, the windows
