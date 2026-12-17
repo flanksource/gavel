@@ -6,6 +6,7 @@ import { todoMutationJSON, type CreateTodoResponse } from './todoMutations';
 import type { TodoRunOptions } from '../../types';
 import { loadLastTodoRunOptions, reconcileTodoRunOptions, rememberTodoRunOptions, runRequestRuntime, useTodoRunContext, type TodoRunContextState } from './run';
 import { TodoRunRuntimeBar } from './TodoRunActionButton';
+import { TodoRunPresetsMenu } from './TodoRunPresetsMenu';
 import { currentAuthMode } from '../../query';
 import { runtimeChoiceVisible } from '../../hostedUI';
 
@@ -64,6 +65,7 @@ export function useRunAfterCreation({ dir, status, enabled = true, initialStep }
 }
 
 export function RunAfterCreation({ state, disabled }: { state: RunAfterCreationState; disabled: boolean }) {
+  const stepLabel = state.steps.find(step => step.name === state.step)?.label ?? state.step;
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2">
@@ -80,12 +82,15 @@ export function RunAfterCreation({ state, disabled }: { state: RunAfterCreationS
             {state.steps.map(step => <option key={step.name} value={step.name}>{step.label}</option>)}
           </Select>
         </label>
-        {/* A hosted org's runs use the repository's runtime for each step. */}
+        {/* A hosted org's runs use the repository's runtime for each step, under the presets they pick. */}
         {state.step && runtimeChoiceVisible(currentAuthMode()) && (state.runtime.context && !state.runtime.error ? (
           <TodoRunRuntimeBar action={state.step} context={state.runtime.context} options={state.options} onChange={state.selectOptions} disabled={disabled || state.blocked} />
         ) : (
           <Button type="button" variant="outline" size="sm" disabled>{state.runtime.loading ? 'Loading runtime...' : 'Runtime unavailable'}</Button>
         ))}
+        {state.step && !runtimeChoiceVisible(currentAuthMode()) && state.runtime.context && !state.runtime.error && (
+          <TodoRunPresetsMenu label={stepLabel} context={state.runtime.context} options={state.options} onChange={state.selectOptions} disabled={disabled || state.blocked} />
+        )}
       </div>
       {state.error && <p role="alert" className="text-xs text-destructive">{state.error}</p>}
       <p className="text-xs text-muted-foreground">Start the chosen lifecycle step on the new todo as soon as it is saved.</p>

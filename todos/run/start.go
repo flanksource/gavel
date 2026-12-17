@@ -65,7 +65,7 @@ func NewHost(req Request) (*lifecycle1.Host, error) {
 	if req.Remote == nil {
 		return lifecycle1.NewHost(req.Provider, req.Dir, req.Options.Host)
 	}
-	host, err := lifecycle1.NewRepositoryHost(req.Provider, req.Dir, req.Options.Host)
+	host, err := lifecycle1.NewRepositoryHost(req.Provider, req.Dir, req.Options.Host, req.Scope.OrgID.String())
 	if err != nil {
 		return nil, err
 	}

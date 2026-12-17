@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	dotprompt "github.com/flanksource/captain/pkg/ai/prompt"
@@ -38,6 +40,13 @@ func (h *Host) resolveProfileLayers(ctx context.Context, in LayerInput) (runtime
 		Layers: assembled.Layers, Saved: h.savedDefaults(), RequireModel: in.RequireModel, Normalize: h.normalizeSandbox,
 	})
 	resolved.Warnings = mergeRuntimeWarnings(resolved.Warnings, assembled.Warnings)
+	if err == nil && h.hosted {
+		// The presets a run picks, not the repository's configuration, give the chain, so this is no
+		// ConfigurationError.
+		if refused := openRouterAlone(resolved.Spec.Model, assembled.Presets); refused != nil {
+			return runtimeprofiles.ResolveResult{}, refused
+		}
+	}
 	return runtimeprofiles.ResolveResult{
 		Presets: assembled.Presets, Profile: assembled.Profile, Warnings: assembled.Warnings, Resolved: resolved,
 	}, runtimeConfigurationError(err)
@@ -118,10 +127,8 @@ func HostedOpenRouter(layers []api.SpecLayer) error {
 		if err != nil {
 			return err
 		}
-		for _, fallback := range expanded.Fallbacks {
-			if strings.Contains(fallback.Name, modelkeys.OpenRouterSelector) {
-				return errors.New("select OpenRouter as the step's model, not as a fallback")
-			}
+		if OpenRouterFallback(expanded.Fallbacks) {
+			return errors.New("select OpenRouter as the step's model, not as a fallback")
 		}
 		if slug, ok := strings.CutPrefix(expanded.Name, modelkeys.OpenRouterSelector); ok {
 			expanded.Name = modelkeys.OpenRouterModelPrefix + slug
@@ -129,6 +136,37 @@ func HostedOpenRouter(layers []api.SpecLayer) error {
 		}
 	}
 	return nil
+}
+
+// openRouterAlone refuses a step whose layers together give its OpenRouter model fallbacks, as
+// presets that each pass alone can, naming its presets: a run on OpenRouter calls no other model.
+func openRouterAlone(model api.Model, presets *runtimeprofiles.PresetResolution) error {
+	slug, ok := strings.CutPrefix(model.Name, modelkeys.OpenRouterModelPrefix)
+	if !ok || len(model.Fallbacks) == 0 {
+		return nil
+	}
+	fallbacks := make([]string, 0, len(model.Fallbacks))
+	for _, fallback := range model.Fallbacks {
+		fallbacks = append(fallbacks, fallback.Name)
+	}
+	source := "the step's runtime gives"
+	if presets != nil && len(presets.Presets) > 0 {
+		names := make([]string, 0, len(presets.Presets))
+		for _, preset := range presets.Presets {
+			names = append(names, preset.Name)
+		}
+		source = "presets " + strings.Join(names, ", ") + " give"
+	}
+	return fmt.Errorf("%s OpenRouter model %s fallbacks (%s): OpenRouter's token takes the place of Anthropic's key in Claude, so a run on it calls no other model; pick presets that add no fallbacks to it",
+		source, modelkeys.OpenRouterSelector+slug, strings.Join(fallbacks, ", "))
+}
+
+// OpenRouterFallback reports whether one of fallbacks is an OpenRouter model, which a run calls
+// only as its model: OpenRouter's token takes the place of Anthropic's key in Claude.
+func OpenRouterFallback(fallbacks api.ModelList) bool {
+	return slices.ContainsFunc(fallbacks, func(fallback api.Model) bool {
+		return strings.Contains(fallback.Name, modelkeys.OpenRouterSelector)
+	})
 }
 
 // onTokenDefaults names, in gavel's own prompt's layers, the model one of the organization's LLM
@@ -186,11 +224,42 @@ func (h *Host) RuntimeCatalog(ctx context.Context) (*runtimeprofiles.Catalog, er
 			return nil, fmt.Errorf("lifecycle runtime catalog: provider has no Captain database")
 		}
 	}
+	if h.hosted {
+		catalog, err := hostedCatalog(h.WorkDir, h.namespace, options.Read)
+		if err != nil {
+			return nil, &ConfigurationError{Err: err}
+		}
+		return catalog, nil
+	}
 	catalog, err := runtimeprofiles.NewDefaultCatalog(ctx, options)
 	if err != nil {
 		return nil, &ConfigurationError{Err: err}
 	}
 	return catalog, nil
+}
+
+// hostedCatalog is a hosted repository's runtime catalog: its organization's presets and profiles
+// in captain's database under namespace, read through read, the repository's own under workDir's
+// .captain and captain's built-ins. Serve's own configuration and directories aren't the
+// organization's, so they aren't in it.
+func hostedCatalog(workDir, namespace string, read func(context.Context) (*captaindb.DB, error)) (*runtimeprofiles.Catalog, error) {
+	var sources []runtimeprofiles.Source
+	if read != nil {
+		source, err := runtimeprofiles.NewDBSource(runtimeprofiles.DBSourceOptions{Read: read, Namespace: namespace})
+		if err != nil {
+			return nil, err
+		}
+		sources = append(sources, source)
+	}
+	for _, kind := range []runtimeprofiles.Kind{runtimeprofiles.KindPreset, runtimeprofiles.KindProfile} {
+		dir := filepath.Join(workDir, ".captain", string(kind)+"s")
+		source, err := runtimeprofiles.NewFileSource(runtimeprofiles.FileSourceOptions{Kind: kind, Dir: dir, Label: dir, Implicit: true})
+		if err != nil {
+			return nil, err
+		}
+		sources = append(sources, source)
+	}
+	return runtimeprofiles.NewCatalog(append(sources, runtimeprofiles.NewBuiltinSource())...)
 }
 
 func (h *Host) profileSelection(step string, requested, pinned string) ProfileSelection {

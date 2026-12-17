@@ -37,6 +37,7 @@ import { VisibilityMenu } from './TodoVisibility';
 import { currentAuthMode } from '../../query';
 import { sandboxRunsVisible, todoVisibilityVisible } from '../../hostedUI';
 import { HeaderActionsMenu } from './TodoDetailActions';
+import { todoRunPresetNames } from './runtimePresets';
 import type { TodoDetailView } from '../../routes';
 import { useIsMobile } from '../../useIsMobile';
 
@@ -227,6 +228,8 @@ export function TodoDetail(props: TodoDetailProps) {
               onPriority={priority => patch({ priority })}
               onTransfer={transferTo}
               onResume={() => runTodo({ ...defaultRunOptions, resume: true })}
+              runPresets={runContext ? todoRunPresetNames(runSelections.run ?? loadLastTodoRunOptions('run', runContext), runContext) : []}
+              planPresets={runContext ? todoRunPresetNames(runSelections.plan ?? loadLastTodoRunOptions('plan', runContext), runContext) : []}
               onRun={() => runTodo(runSelections.run ?? loadLastTodoRunOptions('run', runContext))}
               onPlan={() => runTodo(runSelections.plan ?? loadLastTodoRunOptions('plan', runContext))}
 

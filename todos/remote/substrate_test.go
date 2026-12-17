@@ -19,6 +19,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/promptrun"
+	"github.com/flanksource/captain/pkg/runtimeprofiles"
 	"github.com/flanksource/captain/pkg/sandbox/substraterun"
 	"github.com/flanksource/captain/pkg/substrate"
 	"github.com/flanksource/captain/pkg/substrate/substratetest"
@@ -608,6 +609,40 @@ func TestSubstrateRunnerRunsAStepOnTheUsersOwnKeyAsAskedWhateverTheOrganizations
 	require.NoError(t, err)
 	assert.Equal(t, "claude-sonnet-5-5", env.in.Resolved.Spec.Model.Name, "her own Claude subscription, which the organization's key doesn't govern")
 	assert.Empty(t, onlyRun(t, hosted).Spec.Requested)
+}
+
+func TestSubstrateRunnerRunsAStepOnTheKeyItsLastPresetNamingOneNamesOverTheUsersOwn(t *testing.T) {
+	env := &environment{t: t}
+	hosted := newHostedRun(t, env)
+	withModelKey(t, hosted, "anthropic-api-key", "sk-ant-api03-remote-test-WXYZ", modelkeys.ModelSettings{})
+	dispatcher := hosted.runner.Dispatcher
+	research, err := dispatcher.Keys.Add(t.Context(), hosted.org, nil, modelkeys.NewKey{Name: "Research", Kind: "anthropic-api-key", Value: "sk-ant-api03-remote-research"})
+	require.NoError(t, err)
+	_, err = dispatcher.Keys.SetModels(t.Context(), hosted.org, research.ID, modelkeys.ModelSettings{
+		Models: []modelkeys.EnabledModel{{Model: "claude-haiku-5-5"}}, DefaultModel: "claude-haiku-5-5",
+	})
+	require.NoError(t, err)
+	review, err := dispatcher.Keys.Add(t.Context(), hosted.org, nil, modelkeys.NewKey{Name: "Review", Kind: "anthropic-api-key", Value: "sk-ant-api03-remote-review"})
+	require.NoError(t, err)
+	require.NoError(t, dispatcher.Keys.SetPresetKeys(t.Context(), hosted.org, "preset:db:review", map[string]uuid.UUID{"anthropic": review.ID}))
+	require.NoError(t, dispatcher.Keys.SetPresetKeys(t.Context(), hosted.org, "preset:db:research", map[string]uuid.UUID{"anthropic": research.ID}))
+	user := uuid.New()
+	require.NoError(t, dispatcher.DB.Exec(`INSERT INTO users (id, issuer, clerk_user_id) VALUES (?, 'https://clerk.example', 'user_ada')`, user).Error)
+	_, err = dispatcher.Keys.SetPersonal(t.Context(), user, "claude-code-oauth-token", "sk-ant-oat01-remote-test-9876")
+	require.NoError(t, err)
+	hosted.runner.Scope.UserID = &user
+
+	run := step()
+	run.Input.Resolved.Spec.Model = api.Model{Name: "claude-sonnet-5-5", Mode: api.ModeAgent}
+	run.Input.RuntimePresets = &runtimeprofiles.PresetResolution{Presets: []runtimeprofiles.Preset{{ID: "preset:db:review"}, {ID: "preset:db:research"}}}
+	_, err = hosted.runner.Run(t.Context(), run)
+	require.NoError(t, err)
+	assert.Equal(t, "claude-haiku-5-5", env.in.Resolved.Spec.Model.Name, "the Research key's default, which it runs on in place of what it doesn't enable")
+	record := onlyRun(t, hosted)
+	assert.Equal(t, map[string]uuid.UUID{"anthropic": research.ID}, record.Spec.PresetKeys)
+	value, err := dispatcher.Keys.RunValue(t.Context(), hosted.org, record.ID, "anthropic")
+	require.NoError(t, err)
+	assert.Equal(t, "sk-ant-api03-remote-research", value, "the key the later preset names, not Ada's own")
 }
 
 func TestSubstrateRunnerRunsAStepWithTheFallbacksItsOrganizationsKeysEnable(t *testing.T) {

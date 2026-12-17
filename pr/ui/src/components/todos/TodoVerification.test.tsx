@@ -8,6 +8,7 @@ import type { TodoItem, TodoSessionDetailResponse } from '../../types';
 import { TodoVerification } from './TodoVerification';
 import { queryTestWrapper } from './queryTestWrapper';
 import { todoQueryKeys } from './todoQueries';
+import { setAuthMode } from '../../query';
 
 const fixtureEditorCalls = vi.hoisted(() => ({
   props: [] as FixtureEditorProps[],
@@ -347,6 +348,37 @@ describe('TodoVerification', () => {
   // The shared /api/todos/run endpoint rejects a verify step with nothing to
   // check as an HTTP error rather than a soft 200 — there is no prompt run to
   // record, so the banner is the only place this can be seen.
+  it('runs a hosted organization\'s verification with no runtime of its own', async () => {
+    setAuthMode('clerk', vi.fn());
+    try {
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === '/api/todos/verification/schema') return { ok: true, json: async () => ({ fences: {} }), text: async (): Promise<string> => '' };
+        if (url === '/api/todos/run/context?dir=%2Fworkspace') return { ok: true, json: async () => verificationRunContext, text: async (): Promise<string> => '' };
+        if (url.startsWith('/api/todos/run?')) {
+          return { ok: true, json: async () => ({ status: 'started', ref: 'todo-1', dir: '/workspace', step: 'verify', timeout: '0s', commit: false }), text: async (): Promise<string> => '' };
+        }
+        throw new Error(`unexpected fetch ${url}`);
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      localStorage.setItem('gavel.pr-ui.promptRunChoices.v2', JSON.stringify({
+        verification: { last: { spec: { mode: 'agent', model: 'gpt-5.6-sol', effort: 'high' } }, recent: [] },
+      }));
+      render(<TodoVerification dir="/workspace" todo={todo} onChanged={() => {}} attempts={null} />, { wrapper: queryTestWrapper() });
+      const run = await screen.findByRole('button', { name: /^run verification$/i });
+      await waitFor(() => expect((run as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(run);
+
+      await waitFor(() => expect(fetchMock.mock.calls.some(call => String(call[0]).startsWith('/api/todos/run?'))).toBe(true));
+      const runCall = fetchMock.mock.calls.find(call => String(call[0]).startsWith('/api/todos/run?')) as unknown as [string, RequestInit];
+      const body = JSON.parse(String(runCall[1].body));
+      expect(body.step).toBe('verify');
+      expect(body.spec).toEqual({ effort: 'high' });
+    } finally {
+      setAuthMode('none', vi.fn());
+    }
+  });
+
   it('surfaces a pre-execution verification error in the banner', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

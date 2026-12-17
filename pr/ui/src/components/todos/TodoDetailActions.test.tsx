@@ -58,6 +58,48 @@ describe('TODO header advanced run', () => {
   });
 });
 
+describe('TODO header run presets', () => {
+  it('says which presets Run and Plan apply', () => {
+    const unused = vi.fn();
+    render(<HeaderActionsMenu
+      todo={{ ref: 'todo-1', title: 'A todo', status: 'pending', priority: 'medium' }}
+      dir="/workspace"
+      busy={false}
+      runBusy={false}
+      closed={false}
+      sessionInProgress={false}
+      awaitingHumanAction={false}
+      fullTodoId="todo-1"
+      labels={[]}
+      tags={emptyTagIndex()}
+      transferTargets={[]}
+      canTransfer={false}
+      parentCandidates={[]}
+      hasChildren={false}
+      runPresets={['Reviewer']}
+      planPresets={[]}
+      onCopy={unused}
+      onEditTitle={unused}
+      onStatus={unused}
+      onPriority={unused}
+      onTransfer={unused}
+      onResume={unused}
+      onRun={unused}
+      onPlan={unused}
+      onAdvanced={unused}
+      onVerify={unused}
+      onToggleClosed={unused}
+      onArchive={unused}
+      onPushToGithub={unused}
+      onSetParent={unused}
+      onRemoveParent={unused}
+    />);
+    fireEvent.click(screen.getByRole('button', { name: 'Issue actions' }));
+    expect(screen.getByRole('button', { name: /^Run todo/ }).textContent).toBe('Run todoPresets: Reviewer');
+    expect(screen.getByRole('button', { name: /^Plan todo/ }).textContent).toBe('Plan todo');
+  });
+});
+
 describe('TODO header cmux actions', () => {
   it.each([
     { name: 'a cmux session', cmuxSession: { sessionId: 'sess-cmux', resumeDisabled: false }, shown: true },

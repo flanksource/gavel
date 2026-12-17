@@ -8,6 +8,10 @@ export const CREATE_RUNTIME_CONTEXT: RunContext = {
   modes: [{ id: 'api', label: 'API', provider: 'acme', agent: 'codex', defaultModel: CREATE_MODEL, driver: 'api', mechanisms: [], models: [{ id: CREATE_MODEL, label: 'Acme model', provider: 'acme', reasoning: true }] }],
   runtimes: [], models: [{ id: CREATE_MODEL, label: 'Acme model', provider: 'acme', reasoning: true }], efforts: ['low', 'high'], tools: [],
   lifecycle: { steps: [] },
+  runtimePresets: [
+    { id: 'reviewer', name: 'Reviewer', scope: 'context', spec: {} },
+    { id: 'tester', name: 'Tester', scope: 'context', spec: {} },
+  ],
 };
 
 export function CreateRuntimeBarStub({ action, options, onChange, disabled }: {

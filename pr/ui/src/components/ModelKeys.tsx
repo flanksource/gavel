@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Modal, Select } from '@flanksource/clicky-ui/components';
 import { UiKey, UiLogoAnthropic, UiLogoDeepseek, UiLogoGemini, UiLogoOpenai } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, mutationJSON, queryKeys } from '../query';
+import { presetModelKeysQuery, presetsNaming } from './presetModelKeys';
 import { timeAgo } from '../utils';
 import { formatDate } from './platform/dates';
 import { errorText } from './usage/format';
@@ -117,7 +118,7 @@ function usage(key: ModelKey): string {
 
 // useModelKeys loads the organization's model keys from api: /api for the member's own
 // organization, or a platform org's prefix.
-function useModelKeys(api: string) {
+export function useModelKeys(api: string) {
   return useQuery({
     queryKey: queryKeys.modelKeys(api),
     queryFn: ({ signal }) => fetchJSON<ModelKeys>({ url: `${api}/model-keys`, signal, context: 'load model keys' }),
@@ -455,8 +456,8 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
   );
 }
 
-// RemoveDialog removes key, naming the key runs use instead when they use it and its provider has
-// others.
+// RemoveDialog removes key, naming the key runs, and the runtime presets that name it, use instead
+// when they use it and its provider has others.
 function RemoveDialog({ modelKey: key, kinds, keys, onClose }: {
   modelKey: ModelKey;
   kinds: ModelKeyKind[];
@@ -469,13 +470,18 @@ function RemoveDialog({ modelKey: key, kinds, keys, onClose }: {
   const [takeOver, setTakeOver] = useState(others[0]?.id ?? '');
   const label = (k: ModelKey) => kinds.find(kind => kind.name === k.kind)?.label ?? k.kind;
   const inUse = keys.find(k => k.inUse);
+  const presets = presetsNaming(useQuery(presetModelKeysQuery()).data, key.id);
+  const replaced = key.inUse || presets > 0;
   const remove = useMutation({
     mutationFn: () => {
-      const query = key.inUse && takeOver ? `?takeOver=${encodeURIComponent(takeOver)}` : '';
+      const query = replaced && takeOver ? `?takeOver=${encodeURIComponent(takeOver)}` : '';
       return mutationJSON<void>({ url: `/api/model-keys/${encodeURIComponent(key.id)}${query}`, method: 'DELETE', context: `remove ${key.name}` });
     },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.modelKeys('/api') });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.modelKeys('/api') }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.presetModelKeys() }),
+      ]);
       onClose();
     },
   });
@@ -495,11 +501,11 @@ function RemoveDialog({ modelKey: key, kinds, keys, onClose }: {
       }
     >
       <div className="flex flex-col gap-3 text-sm">
-        {key.inUse && others.length > 0 && (
+        {replaced && others.length > 0 && (
           <>
-            <p>Runs use this key. Pick the key they use instead, which runs that started with this one are given too.</p>
+            <p>{replacementText(key.inUse, presets)}</p>
             <div className="flex flex-col gap-1">
-              <label htmlFor={`${id}-take-over`} className="font-medium">Runs then use</label>
+              <label htmlFor={`${id}-take-over`} className="font-medium">{key.inUse ? 'Runs then use' : presets === 1 ? 'The preset then uses' : 'The presets then use'}</label>
               <Select id={`${id}-take-over`} className={inputClass} value={takeOver} onChange={event => setTakeOver(event.target.value)}>
                 {others.map(k => <option key={k.id} value={k.id}>{`${k.name} (${label(k)} ending ${k.hint})`}</option>)}
               </Select>
@@ -509,7 +515,7 @@ function RemoveDialog({ modelKey: key, kinds, keys, onClose }: {
         {key.inUse && others.length === 0 && (
           <p>{`It is this organization's only ${provider} key, so runs that use ${provider} are refused until an admin adds one.`}</p>
         )}
-        {!key.inUse && (
+        {!replaced && (
           <p>{`It is a spare: no new run uses it. Runs that started with it are given ${inUse?.name ?? 'the key runs use'} instead.`}</p>
         )}
         <p>{`Gavel deletes its copy of the ${label(key)} ending in ${key.hint}. It stays valid at ${provider} until you revoke it there.`}</p>
@@ -517,6 +523,15 @@ function RemoveDialog({ modelKey: key, kinds, keys, onClose }: {
       </div>
     </Modal>
   );
+}
+
+// replacementText asks for the key that takes the place of one runs use (inUse) or presets name.
+function replacementText(inUse: boolean, presets: number): string {
+  const naming = presets === 1 ? 'a runtime preset names' : `${presets} runtime presets name`;
+  if (inUse && presets === 0) return 'Runs use this key. Pick the key they use instead, which runs that started with this one are given too.';
+  if (inUse) return `Runs use this key, and ${naming} it. Pick the key they use instead, which runs that started with this one are given too.`;
+  if (presets === 1) return 'A runtime preset names this key. Pick the key it uses instead.';
+  return `${presets} runtime presets name this key. Pick the key they use instead.`;
 }
 
 // HowARunUsesTheKey draws the path a run's model call takes, with the key runs use: the sandbox

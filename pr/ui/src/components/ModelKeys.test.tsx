@@ -50,9 +50,10 @@ const catalog = [
 
 type Request = { method: string; url: string; body?: unknown };
 
-// stubServer answers the /api/model-keys routes from keys, as gavel serve does, recording each request.
-// respond, when set, answers a request in place of the stub.
-function stubServer(keys: ModelKey[], canEdit: boolean, respond?: (request: Request) => Response | undefined) {
+// stubServer answers the /api/model-keys routes from keys, and /api/preset-model-keys from
+// presetKeys, as gavel serve does, recording each request. respond, when set, answers a request in
+// place of the stub.
+function stubServer(keys: ModelKey[], canEdit: boolean, respond?: (request: Request) => Response | undefined, presetKeys: Record<string, Record<string, string>> = {}) {
   const requests: Request[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -64,6 +65,7 @@ function stubServer(keys: ModelKey[], canEdit: boolean, respond?: (request: Requ
     const path = new URL(url, 'http://gavel').pathname;
     const id = path.split('/')[3];
     if (method === 'GET' && path === '/api/models') return new Response(JSON.stringify({ models: catalog, matches: null }));
+    if (method === 'GET' && path === '/api/preset-model-keys') return new Response(JSON.stringify(presetKeys));
     if (method === 'GET') return new Response(JSON.stringify({ kinds, keys, canEdit }));
     if (method === 'PUT' && path.endsWith('/session-limits')) {
       const key = keys.find(k => k.id === id)!;
@@ -584,6 +586,36 @@ it('removing the key runs use asks which key they use instead', async () => {
   await waitFor(() => expect(screen.queryByRole('article', { name: 'Team key' })).toBeNull());
   expect(requests).toContainEqual({ method: 'DELETE', url: '/api/model-keys/k1?takeOver=k3', body: undefined });
   expect(within(screen.getByRole('article', { name: 'Ops sandbox' })).getByText('Used by runs')).toBeTruthy();
+});
+
+it('removing a spare a preset names asks which key the preset uses instead', async () => {
+  const third: ModelKey = { ...consoleKey(), id: 'k3', name: 'Ops sandbox', hint: '0c2e' };
+  const requests = stubServer([teamKey(), consoleKey(), third], true, undefined, { p1: { anthropic: 'k2' } });
+  render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
+  fireEvent.click(await screen.findByRole('button', { name: 'Remove Console fallback' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Remove Console fallback?' }));
+
+  expect(await dialog.findByText('A runtime preset names this key. Pick the key it uses instead.')).toBeTruthy();
+  expect(dialog.queryByText(/It is a spare/), 'a preset\'s runs use it').toBeNull();
+  const takeOver = dialog.getByLabelText('The preset then uses') as HTMLSelectElement;
+  expect([...takeOver.options].map(option => option.text)).toEqual([
+    'Team key (Anthropic API key ending 7f3c)', 'Ops sandbox (Anthropic API key ending 0c2e)',
+  ]);
+  fireEvent.change(takeOver, { target: { value: 'k3' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Remove key' }));
+
+  await waitFor(() => expect(screen.queryByRole('article', { name: 'Console fallback' })).toBeNull());
+  expect(requests).toContainEqual({ method: 'DELETE', url: '/api/model-keys/k2?takeOver=k3', body: undefined });
+});
+
+it('removing the key runs use that presets name too asks which key they all use instead', async () => {
+  stubServer([teamKey(), consoleKey()], true, undefined, { p1: { anthropic: 'k1' }, p2: { anthropic: 'k1', openai: 'k9' } });
+  render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
+  fireEvent.click(await screen.findByRole('button', { name: 'Remove Team key' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Remove Team key?' }));
+
+  expect(await dialog.findByText('Runs use this key, and 2 runtime presets name it. Pick the key they use instead, which runs that started with this one are given too.')).toBeTruthy();
+  expect(dialog.getByLabelText('Runs then use')).toBeTruthy();
 });
 
 it('removing the only key says agent runs are then refused', async () => {

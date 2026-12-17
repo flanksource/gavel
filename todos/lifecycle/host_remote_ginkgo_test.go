@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/google/uuid"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -162,7 +163,7 @@ var _ = Describe("a host for a hosted repository", func() {
 		Expect(os.WriteFile(filepath.Join(home, ".gavel.yaml"), []byte("ssh:\n  cmd: make deploy-from-the-host\n"), 0o644)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(repo, ".gavel.yaml"), []byte("ssh:\n  cmd: make check\n"), 0o644)).To(Succeed())
 
-		host, err := lifecycle.NewRepositoryHost(&fakeProvider{}, repo, lifecycle.HostDashboard)
+		host, err := lifecycle.NewRepositoryHost(&fakeProvider{}, repo, lifecycle.HostDashboard, uuid.NewString())
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(host.Config.SSH.Cmd).To(Equal("make check"))

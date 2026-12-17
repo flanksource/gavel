@@ -1,3 +1,5 @@
+// A todo's Run or Plan button with its runtime choice: the runtime bar and advanced options for a
+// local dashboard, the presets menu for a hosted organization, whose runs use its presets only.
 import { useEffect, useState, type ComponentType } from "react";
 import { Button, Select } from "@flanksource/clicky-ui/components";
 import { RuntimeBar, runtimeSpecFields, type AISpecRuntimeValue } from "@flanksource/clicky-ui/ai";
@@ -20,6 +22,7 @@ import { effectiveTodoRuntime, unresolvedTodoRuntimePreset } from './runtimePres
 import { continueBranchLabel, NEW_BRANCH_LABEL, type RunBranchChoice } from './runBranchChoice';
 import { currentAuthMode } from '../../query';
 import { runtimeChoiceVisible } from '../../hostedUI';
+import { TodoRunPresetsMenu } from './TodoRunPresetsMenu';
 
 const CONTINUE = "continue";
 const NEW = "new";
@@ -116,7 +119,7 @@ export function TodoRunActionButton({
   const primaryTone = tone === "danger" ? "text-red-600 hover:bg-red-500/10 hover:text-red-700" : "text-foreground hover:bg-muted";
   const PrimaryIcon = loading ? Spinner : icon ?? config.icon;
 
-  // A hosted org's runs use the repository's runtime for each step.
+  // A hosted org's runs use the repository's runtime for each step, under the presets they pick.
   const runtimeChoice = runtimeChoiceVisible(currentAuthMode());
 
   function selectOptions(options: TodoRunOptions) {
@@ -142,6 +145,9 @@ export function TodoRunActionButton({
         ) : (
           <Button variant="outline" size="sm" type="button" disabled title={`${config.label} runtime unavailable`} aria-label={`${config.label} runtime unavailable`} className="h-8 px-2 text-xs">Runtime</Button>
         ))}
+        {!runtimeChoice && context && !contextError && (
+          <TodoRunPresetsMenu label={config.label} context={context} options={currentOptions} disabled={disabled || unavailable} onChange={selectOptions} />
+        )}
         {runtimeChoice && (
           <Button variant="outline" size="icon" type="button" disabled={disabled || unavailable} title={`Advanced ${config.label.toLowerCase()} options`} aria-label={`Advanced ${config.label.toLowerCase()} options`} onClick={() => onAdvanced(action)} className="h-8 w-8 shrink-0 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">
             <UiCog className="text-sm" />
