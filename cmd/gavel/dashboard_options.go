@@ -46,6 +46,8 @@ type DashboardOptions struct {
 	PRListOptions
 	Auth                        string   `flag:"auth" help:"Authentication: none (local, single user) or clerk (hosted, one dashboard per Clerk organization)" default:"none"`
 	PublicURL                   string   `flag:"public-url" help:"Origin users reach the dashboard at, e.g. https://gavel.example.com (required with --auth clerk)"`
+	ChromeExtensionID           string   `flag:"chrome-extension-id" help:"ID of the Gavel Chrome extension whose cookie-signed writes the hosted dashboard accepts (--auth clerk)"`
+	TrustAnyChromeExtension     bool     `flag:"trust-any-chrome-extension" help:"Accept cookie-signed writes from any Chrome extension, for unpacked builds whose ID varies (--auth clerk; not with --chrome-extension-id)"`
 	ClerkIssuer                 string   `flag:"clerk-issuer" help:"Clerk Frontend API URL (or GAVEL_CLERK_ISSUER)"`
 	ClerkPublishableKey         string   `flag:"clerk-publishable-key" help:"Clerk publishable key for the browser sign-in (or GAVEL_CLERK_PUBLISHABLE_KEY)"`
 	ClerkClientID               string   `flag:"clerk-client-id" help:"Clerk public OAuth client ID that gavel login uses (or GAVEL_CLERK_CLIENT_ID)"`
@@ -205,6 +207,9 @@ func (o DashboardOptions) Validate() error {
 		if githubApp {
 			add("--github-app-* flags serve hosted orgs and need --auth clerk")
 		}
+		if o.ChromeExtensionID != "" || o.TrustAnyChromeExtension {
+			add("--chrome-extension-id and --trust-any-chrome-extension trust the extension's hosted sign-in and need --auth clerk")
+		}
 		if o.MissionControlURL != "" || o.MissionControlInfra != "" || o.MissionControlSubstrateView != "" || o.MissionControlOrgView != "" {
 			add("--mission-control-* flags serve the platform dashboard and need --auth clerk")
 		}
@@ -214,6 +219,12 @@ func (o DashboardOptions) Validate() error {
 		} else if u, err := url.Parse(o.PublicURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" ||
 			strings.TrimSuffix(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 			add("--public-url must be an origin like https://gavel.example.com, got %q", o.PublicURL)
+		}
+		if o.ChromeExtensionID != "" && o.TrustAnyChromeExtension {
+			add("--chrome-extension-id trusts one extension and --trust-any-chrome-extension trusts every one; set only one")
+		}
+		if o.ChromeExtensionID != "" && !chromeExtensionID.MatchString(o.ChromeExtensionID) {
+			add("--chrome-extension-id must be a Chrome extension ID, 32 letters a to p, got %q", o.ChromeExtensionID)
 		}
 		if o.ClerkIssuer == "" {
 			add("--auth clerk requires --clerk-issuer or GAVEL_CLERK_ISSUER")
@@ -330,6 +341,9 @@ func (o DashboardOptions) Validate() error {
 	}
 	return errors.Join(problems...)
 }
+
+// chromeExtensionID is a Chrome extension ID: 32 letters a to p.
+var chromeExtensionID = regexp.MustCompile(`^[a-p]{32}$`)
 
 // dnsLabel is what a substrate gavel name may be: one segment of a credential URI.
 var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)

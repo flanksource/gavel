@@ -265,6 +265,9 @@ func hostedAuth(opts DashboardOptions, db *gorm.DB) (ui.AuthConfigResponse, api.
 		Access:    api.NewAccessTokenVerifier(issuer, opts.ClerkClientID, jwks, backend, properties.Duration(10*time.Minute, "auth.token.cache.ttl")),
 		Members:   api.NewMembers(db, backend, issuer, membershipMaxAge),
 		PublicURL: opts.PublicURL,
+
+		ChromeExtensionID:       opts.ChromeExtensionID,
+		TrustAnyChromeExtension: opts.TrustAnyChromeExtension,
 	}
 	return authConfig, backend, auth
 }
