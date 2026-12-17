@@ -43,7 +43,7 @@ func CoverTest(opts RunOptions, test parsers.Test, profile string) error {
 		}
 		focus.Focus.Regex = []string{strings.Join(segments, "/")}
 	case parsers.Ginkgo:
-		bootstrap, err := ginkgoBootstrap(filepath.Join(o.WorkDir, target))
+		bootstrap, err := parsers.GinkgoBootstrap(filepath.Join(o.WorkDir, target))
 		if err != nil {
 			return err
 		}
@@ -72,24 +72,6 @@ func CoverTest(opts RunOptions, test parsers.Test, profile string) error {
 		return fmt.Errorf("%s %s wrote no coverage profile: %w\n%s", process.Cmd, strings.Join(process.Args, " "), err, output)
 	}
 	return nil
-}
-
-// ginkgoBootstrap is the name of the Go test function in dir that calls RunSpecs.
-func ginkgoBootstrap(dir string) (string, error) {
-	dir, err := filepath.Abs(dir)
-	if err != nil {
-		return "", err
-	}
-	locations, err := parsers.BuildTestLocationMap(dir)
-	if err != nil {
-		return "", err
-	}
-	for name, location := range locations {
-		if location.IsGinkgoBootstrap && filepath.Dir(location.File) == dir {
-			return name, nil
-		}
-	}
-	return "", fmt.Errorf("no Go test calling RunSpecs in %s", dir)
 }
 
 // ginkgoFocus matches exactly the spec's text, which Ginkgo's --focus compares against the suite
