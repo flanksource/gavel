@@ -362,7 +362,15 @@ created from the runner image. The environment is deleted once the job exits or 
   prompt's model on it, and a step whose prompt's provider neither has a key of runs on the
   member's own key before another of the organization's. Their calls on it count towards the
   organization's usage and budgets as any run's do; each session of a run's transcript records the
-  run (`session_owners.run_id`), whose keys tell its calls apart for a token's budget. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
+  run (`session_owners.run_id`), whose keys tell its calls apart for a token's budget. An admin
+  names, for each of the organization's runtime presets, a token per provider (`PUT
+  /api/preset-model-keys/{preset id or name}`, `{"<provider>": "<token id>"}`; members read every
+  preset's with `GET /api/preset-model-keys`): a run whose presets name one uses it for that
+  provider, the last of its presets naming one winning, in place of the member's own key and the
+  one the organization's runs use, and on what that token enables. A provider its presets name
+  none for uses what it would without them. Deleting a token a preset names, while its provider
+  has others, names the one the preset uses instead, as deleting the in-use one does; deleting a
+  preset forgets its tokens. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
   egress gateway injects them into requests instead: each run's policy names, for the key each
   provider's runs use, the model API host, the header to replace and the URI
   `ate-secret://gavel/<--substrate-gavel-name>/<run id>/<provider>`, and the job gets a

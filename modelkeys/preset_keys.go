@@ -60,8 +60,8 @@ func (s Store) SetPresetKeys(ctx context.Context, org uuid.UUID, preset string, 
 			return err
 		}
 		if key.Provider != provider {
-			return fmt.Errorf("%w: preset %s names %q for %s, but it is %s %s key", ErrInvalidKey, preset, key.Name,
-				ProviderLabel(provider), article(ProviderLabel(key.Provider)), ProviderLabel(key.Provider))
+			return fmt.Errorf("%w: %q is %s %s key, not %s %s key", ErrInvalidKey, key.Name,
+				article(ProviderLabel(key.Provider)), ProviderLabel(key.Provider), article(ProviderLabel(provider)), ProviderLabel(provider))
 		}
 	}
 	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

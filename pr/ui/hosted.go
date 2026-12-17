@@ -29,7 +29,7 @@ var hostedPassThrough = []string{
 	"GET /api/commit-identity", "PUT /api/commit-identity",
 	"GET /api/model-keys", "POST /api/model-keys", "POST /api/model-keys/check", "PATCH /api/model-keys/{id}", "PUT /api/model-keys/{id}/models", "POST /api/model-keys/{id}/use",
 	"DELETE /api/model-keys/{id}", "PUT /api/model-keys/{id}/budget", "DELETE /api/model-keys/{id}/budget",
-	"PUT /api/model-keys/{id}/session-limits",
+	"PUT /api/model-keys/{id}/session-limits", "GET /api/preset-model-keys", "PUT /api/preset-model-keys/{id}",
 	"GET /api/settings/runtime-presets", "POST /api/settings/runtime-presets", "PUT /api/settings/runtime-presets/{id}",
 	"DELETE /api/settings/runtime-presets/{id}", "POST /api/settings/runtime-presets/resolve",
 	"GET /api/personal-model-keys", "PUT /api/personal-model-keys", "DELETE /api/personal-model-keys/{id}",

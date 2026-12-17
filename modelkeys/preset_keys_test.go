@@ -49,7 +49,7 @@ func TestAPresetNamesOnlyItsOrganizationsKeyOfTheProvider(t *testing.T) {
 
 	err := f.store.SetPresetKeys(t.Context(), f.acme, reviewer, map[string]uuid.UUID{"openai": team.ID})
 	require.ErrorIs(t, err, modelkeys.ErrInvalidKey)
-	assert.EqualError(t, err, `invalid model key: preset `+reviewer+` names "Team" for OpenAI, but it is an Anthropic key`)
+	assert.EqualError(t, err, `invalid model key: "Team" is an Anthropic key, not an OpenAI key`)
 	err = f.store.SetPresetKeys(t.Context(), f.acme, reviewer, map[string]uuid.UUID{"anthropic": theirs.ID})
 	require.ErrorIs(t, err, modelkeys.ErrNotFound, "another organization's")
 	keys, err := f.store.PresetKeys(t.Context(), f.acme, reviewer)

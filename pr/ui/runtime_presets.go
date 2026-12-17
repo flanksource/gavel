@@ -15,6 +15,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/runtimeprofiles"
+	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/tenant"
 )
 
@@ -57,25 +58,47 @@ func (s *Server) handleSettingsRuntimePresets(w http.ResponseWriter, r *http.Req
 
 // handleOrganizationRuntimePresets serves a hosted organization's preset library: its presets in
 // its namespace of captain's database, beside captain's built-ins. Every member reads it; only an
-// admin changes it, since its presets decide what the organization's runs do.
+// admin changes it, since its presets decide what the organization's runs do. Deleting a preset
+// forgets the LLM tokens it names.
 func (s *Server) handleOrganizationRuntimePresets(w http.ResponseWriter, r *http.Request) {
 	scope := tenant.FromContext(r.Context())
 	if r.Method != http.MethodGet && !scope.IsAdmin() {
 		writeJSONError(w, http.StatusForbidden, errors.New("only an organization admin can change its runtime presets"))
 		return
 	}
+	catalog, err := s.organizationPresets(scope)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if r.Method != http.MethodDelete {
+		serveRuntimePresetLibrary(w, r, catalog)
+		return
+	}
+	preset, err := catalog.GetPreset(r.Context(), r.PathValue("id"))
+	if err == nil {
+		err = catalog.DeletePreset(r.Context(), preset.ID)
+	}
+	if err != nil {
+		respondRuntimePresetError(w, err)
+		return
+	}
+	if err := (modelkeys.Store{DB: s.orgDB}).DeletePresetKeys(r.Context(), scope.OrgID, preset.ID); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// organizationPresets is the preset library of scope's organization: its presets in its namespace
+// of captain's database, beside captain's built-ins.
+func (s *Server) organizationPresets(scope tenant.Scope) (*runtimeprofiles.Catalog, error) {
 	open := func(context.Context) (*captaindb.DB, error) { return captaindb.Use(s.orgDB) }
 	source, err := runtimeprofiles.NewDBSource(runtimeprofiles.DBSourceOptions{Read: open, Write: open, Namespace: scope.OrgID.String()})
 	if err != nil {
-		respondError(w, http.StatusInternalServerError, err.Error())
-		return
+		return nil, err
 	}
-	catalog, err := runtimeprofiles.NewCatalog(source, runtimeprofiles.NewBuiltinSource())
-	if err != nil {
-		respondError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	serveRuntimePresetLibrary(w, r, catalog)
+	return runtimeprofiles.NewCatalog(source, runtimeprofiles.NewBuiltinSource())
 }
 
 func (s *Server) runtimePresetDir(r *http.Request) (string, error) {

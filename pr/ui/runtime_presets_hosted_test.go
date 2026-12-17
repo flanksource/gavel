@@ -1,5 +1,6 @@
 // Tests a hosted organization's runtime preset library: every member reads its presets and
-// captain's built-ins, only admins change them, and they live in the organization's namespace.
+// captain's built-ins and the LLM tokens they name, only admins change them, and they live in the
+// organization's namespace.
 package ui
 
 import (
@@ -14,6 +15,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/runtimeprofiles"
+	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -88,4 +90,65 @@ func TestHostedRuntimePresetRoutes(t *testing.T) {
 	stored, err = captain.ListRuntimePresets(t.Context(), org.String())
 	require.NoError(t, err)
 	assert.Empty(t, stored)
+}
+
+func TestHostedRuntimePresetKeyRoutes(t *testing.T) {
+	useModelKeyKeeper(t)
+	db, _, org := openOrgDB(t)
+	keys := modelkeys.Store{DB: db}
+	team, err := keys.Add(t.Context(), org, nil, modelkeys.NewKey{Name: "Team", Kind: "anthropic-api-key", Value: modelKeysTestAPIKey, InUse: true})
+	require.NoError(t, err)
+	research, err := keys.Add(t.Context(), org, nil, modelkeys.NewKey{Name: "Research", Kind: "anthropic-api-key", Value: modelKeysTestAPIKey})
+	require.NoError(t, err)
+	srv := &Server{}
+	srv.SetOrg(org, db)
+	srv.SetHostedMode(true)
+	handler := srv.Handler()
+	call := func(role, method, path, body string) (int, string) {
+		t.Helper()
+		user := uuid.New()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req = req.WithContext(tenant.WithScope(req.Context(), tenant.Scope{OrgID: org, UserID: &user, Role: role}))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+	refusal := func(body string) string {
+		t.Helper()
+		var refused struct{ Error string }
+		require.NoError(t, json.Unmarshal([]byte(body), &refused), body)
+		return refused.Error
+	}
+	status, body := call("org:admin", http.MethodPost, "/api/settings/runtime-presets", `{"name":"reviewer","scope":"user","spec":{"model":"agent:sonnet"}}`)
+	require.Equal(t, http.StatusCreated, status, body)
+	var reviewer runtimeprofiles.Preset
+	require.NoError(t, json.Unmarshal([]byte(body), &reviewer))
+
+	named := `{"anthropic":"` + research.ID.String() + `"}`
+	status, body = call("org:member", http.MethodPut, "/api/preset-model-keys/"+reviewer.ID, named)
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Equal(t, "only an organization admin can change its model keys", refusal(body))
+	status, body = call("org:admin", http.MethodPut, "/api/preset-model-keys/reviewer", named)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.JSONEq(t, named, body, "a preset named by its name names its keys under its id")
+	status, body = call("org:member", http.MethodGet, "/api/preset-model-keys", "")
+	require.Equal(t, http.StatusOK, status, body)
+	assert.JSONEq(t, `{"`+reviewer.ID+`":`+named+`}`, body)
+
+	status, body = call("org:admin", http.MethodPut, "/api/preset-model-keys/home-reviewer", named)
+	assert.Equal(t, http.StatusNotFound, status)
+	assert.Equal(t, `the organization has no runtime preset "home-reviewer"`, refusal(body))
+	status, body = call("org:admin", http.MethodPut, "/api/preset-model-keys/"+reviewer.ID, `{"openai":"`+team.ID.String()+`"}`)
+	assert.Equal(t, http.StatusBadRequest, status)
+	assert.Equal(t, `invalid model key: "Team" is an Anthropic key, not an OpenAI key`, refusal(body))
+
+	status, body = call("org:admin", http.MethodDelete, "/api/model-keys/"+research.ID.String(), "")
+	assert.Equal(t, http.StatusConflict, status)
+	assert.Equal(t, `model key in use: 1 preset names "Research"; name the key it uses instead`, refusal(body))
+
+	status, body = call("org:admin", http.MethodDelete, "/api/settings/runtime-presets/"+reviewer.ID, "")
+	require.Equal(t, http.StatusNoContent, status, body)
+	all, err := keys.AllPresetKeys(t.Context(), org)
+	require.NoError(t, err)
+	assert.Empty(t, all, "a deleted preset names no keys")
 }
