@@ -116,6 +116,12 @@ unused for 14 days, never one a running gavel-exec command holds.
 Because pushed code runs here, the server only accepts the keys listed in
 --authorized-keys (add one with gavel ssh authorize <pubkey-file>), and
 refuses to start without it unless --insecure-accept-any-key is given.
+
+Set GAVEL_PROXY_SOCKET to the absolute path of a local gavel-proxy Unix
+socket to run nothing here: gavel-proxy manages the repositories, workspaces
+and jobs, and authorizes each request by the client's verified SSH key instead
+of --authorized-keys. This mode serves SSH only.
+
 Clients check the runner's version with the gavel-version command before
 each offloaded run.`)
 }
@@ -142,6 +148,7 @@ func runServe(opts ServeOptions) (any, error) {
 		}
 	}
 	srv, err := serve.NewServer(serve.Options{
+		ProxySocket:       os.Getenv(serve.ProxySocketEnv),
 		HTTPListen:        opts.HTTPListen,
 		HTTPToken:         httpToken,
 		HTTPPublicURL:     opts.HTTPPublicURL,

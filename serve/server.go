@@ -26,6 +26,8 @@ import (
 )
 
 type Options struct {
+	// ProxySocket delegates SSH runner requests to a local gavel-proxy service.
+	ProxySocket string
 	Host        string
 	Port        int
 	HostKeyPath string
@@ -76,11 +78,15 @@ type Server struct {
 	http       *http.Server
 	httpRuns   *httpRunServer
 	hookWriter func(bareRepo string, shim HookShim) error
+	proxy      *runnerProxy
 	// stopWorkspaceGC stops the workspace sweep; nil when gavel-exec is not served.
 	stopWorkspaceGC func()
 }
 
 func NewServer(opts Options) (*Server, error) {
+	if opts.ProxySocket != "" {
+		return newProxyServer(opts)
+	}
 	if opts.RepoCacheMaxBytes < 0 {
 		return nil, errors.New("repository cache max size cannot be negative")
 	}
@@ -133,19 +139,26 @@ func NewServer(opts Options) (*Server, error) {
 	if opts.DisableSSH {
 		return s, nil
 	}
-	hostKey, err := LoadOrGenerateHostKey(opts.HostKeyPath)
-	if err != nil {
-		return nil, fmt.Errorf("host key: %w", err)
-	}
-	s.srv = &ssh.Server{Addr: fmt.Sprintf("%s:%d", opts.Host, opts.Port), Handler: s.handleSession}
-	if s.srv.PublicKeyHandler, err = s.keyHandler(); err != nil {
+	if err := s.setupSSH(); err != nil {
 		return nil, err
 	}
-	s.srv.AddHostKey(hostKey)
 	if opts.Authorizer == nil {
 		s.stopWorkspaceGC = startWorkspaceGC(opts.RepoDir, opts.WorkRoot)
 	}
 	return s, nil
+}
+
+func (s *Server) setupSSH() error {
+	hostKey, err := LoadOrGenerateHostKey(s.opts.HostKeyPath)
+	if err != nil {
+		return fmt.Errorf("host key: %w", err)
+	}
+	s.srv = &ssh.Server{Addr: fmt.Sprintf("%s:%d", s.opts.Host, s.opts.Port), Handler: s.handleSession}
+	if s.srv.PublicKeyHandler, err = s.keyHandler(); err != nil {
+		return err
+	}
+	s.srv.AddHostKey(hostKey)
+	return nil
 }
 
 // hookOptions writes a pushed repository's hooks for this server.
@@ -176,13 +189,18 @@ func (s *Server) setupHTTP() error {
 	return nil
 }
 
-// keyHandler is the hosted Authorizer's key check, or local mode's policy.
+// keyHandler selects the key policy for the configured SSH server.
 func (s *Server) keyHandler() (ssh.PublicKeyHandler, error) {
 	if s.opts.Authorizer != nil {
 		return s.authorizeKey, nil
 	}
 	if s.opts.Version == "" {
 		return nil, errors.New("serve.Options.Version is required in local mode: gavel-version reports it")
+	}
+	if s.proxy != nil {
+		// Require proof of key ownership in SSH. The proxy checks the verified
+		// fingerprint's grant against each request's repository and operation.
+		return func(_ ssh.Context, key ssh.PublicKey) bool { return key != nil }, nil
 	}
 	return localKeyHandler(s.opts.AuthorizedKeys, s.opts.InsecureAcceptAnyKey)
 }
@@ -257,6 +275,10 @@ func (s *Server) Close() error {
 func (s *Server) handleSession(sess ssh.Session) {
 	cmd := sess.Command()
 	logger.V(1).Infof("SSH session from %s, command: %v", sess.RemoteAddr(), cmd)
+	if s.proxy != nil {
+		s.handleProxySession(sess, cmd)
+		return
+	}
 	if len(cmd) == 1 && cmd[0] == remote.VersionCommand && s.opts.Authorizer == nil {
 		sess.Exit(s.replyVersion(sess)) //nolint:errcheck
 		return

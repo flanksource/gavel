@@ -402,7 +402,13 @@ gavel remote workspaces rm builder feat-x-79b4cc
 
 A local `gavel ssh serve` runs the code pushed to it, so it only lets in the SSH keys listed in its `--authorized-keys` file. It refuses to start when the file is missing, or when neither `--authorized-keys` nor `--insecure-accept-any-key` is given. `--insecure-accept-any-key` lets any key push and run code, so use it only on a network you trust. A hosted push server (started with an authorizer) checks keys against its database instead, and takes neither flag.
 
-The server re-reads the file on every connection, so a newly authorized key works without a restart. The file uses the `authorized_keys` format: one `ssh-ed25519`, `ecdsa-sha2-*` or `ssh-rsa` (3072 bits or more) key per line. Blank lines and `#` comments are skipped. A line that is not such a key is logged with its file and line number, and skipped; the other keys still work.
+With `GAVEL_PROXY_SOCKET` set to the absolute path of a local [gavel-proxy](https://github.com/flanksource/gavel-proxy) Unix socket, `gavel ssh serve` runs nothing itself. It passes pushes, workspaces, jobs and doctor checks to gavel-proxy, which keeps the repositories and isolates each job. SSH still proves that the client holds its key, but gavel-proxy, not `--authorized-keys`, decides what that key may do in each repository. This mode serves SSH only: it refuses to start with `--no-ssh` or any HTTP option. It does not sync linked checkouts.
+
+```bash
+GAVEL_PROXY_SOCKET=/run/gavel-proxy/control.sock gavel ssh serve --host 127.0.0.1 --port 2223
+```
+
+Without `GAVEL_PROXY_SOCKET`, the server re-reads the file on every connection, so a newly authorized key works without a restart. The file uses the `authorized_keys` format: one `ssh-ed25519`, `ecdsa-sha2-*` or `ssh-rsa` (3072 bits or more) key per line. Blank lines and `#` comments are skipped. A line that is not such a key is logged with its file and line number, and skipped; the other keys still work.
 
 `gavel remote add` runs both commands below for you. Run them yourself only for a hand-managed runner. Both take `--data-dir`, which defaults to `~/.gavel`, or to `/var/lib/gavel` with `--system`. With `--system` they create the data directory and files owned by the service user (`--user`, default `gavel`, created when missing), so the service can read them:
 
