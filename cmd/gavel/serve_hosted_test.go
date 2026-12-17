@@ -831,7 +831,7 @@ func TestHostedDashboardServesTheCredentialFetchWithoutClerk(t *testing.T) {
 }
 
 func TestHostedDashboardServesTheBillingWebhookWithoutClerk(t *testing.T) {
-	deliver := func(f hostedFixture) (int, string) {
+	deliver := func(t *testing.T, f hostedFixture) (int, string) {
 		t.Helper()
 		resp, err := http.Post(f.server.URL+"/api/billing/clerk/webhook", "application/json", strings.NewReader(`{"type":"subscription.updated"}`))
 		require.NoError(t, err)
@@ -839,12 +839,15 @@ func TestHostedDashboardServesTheBillingWebhookWithoutClerk(t *testing.T) {
 		body, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, string(body)
 	}
-	status, body := deliver(billedHostedFixture(t))
-	assert.Equal(t, http.StatusUnauthorized, status)
-	assert.Contains(t, body, "not a webhook Clerk signed for this endpoint", "answered by the webhook, not the Clerk middleware")
-
-	status, body = deliver(newHostedFixture(t))
-	assert.NotContains(t, body, "Clerk signed", "not served without billing (%d)", status)
+	t.Run("with billing", func(t *testing.T) {
+		status, body := deliver(t, billedHostedFixture(t))
+		assert.Equal(t, http.StatusUnauthorized, status)
+		assert.Contains(t, body, "not a webhook Clerk signed for this endpoint", "answered by the webhook, not the Clerk middleware")
+	})
+	t.Run("without billing", func(t *testing.T) {
+		status, body := deliver(t, newHostedFixture(t))
+		assert.NotContains(t, body, "Clerk signed", "not served without billing (%d)", status)
+	})
 }
 
 // billedHostedFixture serves with --billing clerk over a substrate that does not exist, whose
