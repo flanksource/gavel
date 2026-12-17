@@ -97,7 +97,7 @@ var _ = Describe("gavel pr", func() {
 			case "/repos/acme/widgets/actions/runs/101":
 				fmt.Fprint(w, `{"id":101,"name":"CI","status":"completed","conclusion":"failure","head_sha":"abc123","head_branch":"main","pull_requests":[]}`)
 			case "/repos/acme/widgets/actions/runs/101/jobs":
-				fmt.Fprint(w, `{"jobs":[{"id":8,"name":"lint","status":"completed","conclusion":"failure"}]}`)
+				fmt.Fprint(w, `{"total_count":1,"jobs":[{"id":8,"run_id":101,"name":"lint","status":"completed","conclusion":"failure"}]}`)
 			default:
 				http.Error(w, "unexpected request", http.StatusNotFound)
 			}
