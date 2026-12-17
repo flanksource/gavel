@@ -173,6 +173,11 @@ func (r *SubstrateRunner) dispatch(ctx context.Context, id uuid.UUID, spec sandb
 			logger.Warnf("agent run %s: %v", id, err)
 		}
 	}
+	// Each key the run started with holds it to its session limits, the step's own lower caps
+	// staying.
+	for _, key := range recorded.Keys {
+		in.Resolved.Spec.Budget = key.SessionLimits.Lower(in.Resolved.Spec.Budget)
+	}
 	// The run's spend stops at what the organization's model cost budgets for its step's model
 	// leave, or its step's own ceiling when that is lower; its user pays for a run on their own
 	// keys, which those budgets don't count.

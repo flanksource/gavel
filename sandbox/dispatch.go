@@ -692,6 +692,8 @@ type RecordedRun struct {
 	// OwnKeys is whether its model keys are all its user's own, whose calls the organization's
 	// model cost budgets don't cap.
 	OwnKeys bool
+	// Keys are the model keys an agent run started with, whose session limits hold it.
+	Keys []modelkeys.Summary
 	// Log takes the run's output, which is stored as its log and shown on its task.
 	Log     io.Writer
 	ctx     context.Context
@@ -766,7 +768,7 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 		stop(reason)
 	})
 	var startOnce sync.Once
-	return &RecordedRun{ID: id, Token: token, Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, OwnKeys: recorded.ownKeys, Log: writer, ctx: runCtx,
+	return &RecordedRun{ID: id, Token: token, Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, OwnKeys: recorded.ownKeys, Keys: recorded.keys, Log: writer, ctx: runCtx,
 		report: func(event promptrun.EnvironmentEvent) { d.environmentEvent(ctx, id, event) },
 		started: func() {
 			startOnce.Do(func() {

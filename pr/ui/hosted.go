@@ -29,6 +29,7 @@ var hostedPassThrough = []string{
 	"GET /api/commit-identity", "PUT /api/commit-identity",
 	"GET /api/model-keys", "POST /api/model-keys", "POST /api/model-keys/check", "PATCH /api/model-keys/{id}", "PUT /api/model-keys/{id}/models", "POST /api/model-keys/{id}/use",
 	"DELETE /api/model-keys/{id}", "PUT /api/model-keys/{id}/budget", "DELETE /api/model-keys/{id}/budget",
+	"PUT /api/model-keys/{id}/session-limits",
 	"GET /api/personal-model-keys", "PUT /api/personal-model-keys", "DELETE /api/personal-model-keys/{id}",
 	// The organization's git connections (see connections.go). Validating one dials it, which
 	// stays off until hosted dials are limited to public addresses.

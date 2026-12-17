@@ -403,6 +403,25 @@ func TestSubstrateRunnerLeavesTheSpendOfARunOnTheUsersOwnKeyUncapped(t *testing.
 	assert.Zero(t, env.in.Resolved.Spec.Budget.Cost, "Ada pays for its calls, which the organization's budget doesn't count")
 }
 
+func TestSubstrateRunnerHoldsARunToTheSessionLimitsOfItsKeysTheLowerCapWinning(t *testing.T) {
+	env := &environment{t: t}
+	hosted := newHostedRun(t, env)
+	withModelKey(t, hosted, "anthropic-api-key", "sk-ant-api03-remote-test-WXYZ", modelkeys.ModelSettings{})
+	keys := hosted.runner.Dispatcher.Keys
+	team, ok, err := keys.InUseOf(t.Context(), hosted.org, "anthropic")
+	require.NoError(t, err)
+	require.True(t, ok)
+	_, err = keys.SetSessionLimits(t.Context(), hosted.org, team.ID, modelkeys.SessionLimits{Cost: 5, MaxTurns: 40, MaxTokens: 8000})
+	require.NoError(t, err)
+
+	run := step()
+	run.Input.Resolved.Spec.Budget = api.Budget{Cost: 2, MaxTurns: 90, Timeout: "20m"}
+	_, err = hosted.runner.Run(t.Context(), run)
+	require.NoError(t, err)
+	assert.Equal(t, api.Budget{Cost: 2, MaxTurns: 40, MaxTokens: 8000, Timeout: "20m"}, env.in.Resolved.Spec.Budget,
+		"the step's lower cost stays; the key lowers its turns and caps its tokens a call")
+}
+
 func TestSubstrateRunnerStopsARunOnceItsModelCostBudgetIsUsedUp(t *testing.T) {
 	env := &environment{t: t, holds: true}
 	hosted := budgetedRun(t, env)

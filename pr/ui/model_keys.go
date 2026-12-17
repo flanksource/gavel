@@ -49,7 +49,8 @@ func (s *Server) handleModelKeyList(w http.ResponseWriter, r *http.Request) {
 // writeModelKeyError answers err from the key store with its status.
 func writeModelKeyError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, modelkeys.ErrInvalidKey), errors.Is(err, modelkeys.ErrInvalidModels), errors.Is(err, budget.ErrInvalid):
+	case errors.Is(err, modelkeys.ErrInvalidKey), errors.Is(err, modelkeys.ErrInvalidModels), errors.Is(err, budget.ErrInvalid),
+		errors.Is(err, modelkeys.ErrInvalidSessionLimits):
 		writeJSONError(w, http.StatusBadRequest, err)
 	case errors.Is(err, modelkeys.ErrNotFound):
 		writeJSONError(w, http.StatusNotFound, err)
@@ -207,6 +208,32 @@ func (s *Server) handleModelKeyBudget(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	key, err := store.SetBudget(r.Context(), scope.OrgID, id, limit)
+	if err == nil {
+		key.BudgetUse, err = store.BudgetUse(r.Context(), key)
+	}
+	if err != nil {
+		writeModelKeyError(w, err)
+		return
+	}
+	writeJSON(w, key)
+}
+
+// handleModelKeySessionLimits sets the session limits of the key {id}, a modelkeys.SessionLimits,
+// zero taking them away, answering the key with how much of its budget is used.
+func (s *Server) handleModelKeySessionLimits(w http.ResponseWriter, r *http.Request) {
+	scope, store, ok := s.modelKeyOrg(w, r, true)
+	if !ok {
+		return
+	}
+	id, ok := modelKeyID(w, r)
+	if !ok {
+		return
+	}
+	var limits modelkeys.SessionLimits
+	if !decodeModelKey(w, r, &limits) {
+		return
+	}
+	key, err := store.SetSessionLimits(r.Context(), scope.OrgID, id, limits)
 	if err == nil {
 		key.BudgetUse, err = store.BudgetUse(r.Context(), key)
 	}

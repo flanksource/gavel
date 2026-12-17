@@ -130,6 +130,8 @@ type Summary struct {
 	Personal bool `json:"personal,omitempty"`
 	// ModelSettings are what the key's runs may call; a personal key's enable every model.
 	ModelSettings
+	// SessionLimits cap each run on an organization's key; zero caps nothing.
+	SessionLimits SessionLimits `json:"sessionLimits,omitzero"`
 	// Budget caps what the calls on an organization's key spend; zero caps nothing.
 	Budget Budget `json:"budget,omitzero"`
 	// BudgetUse is how much of Budget is used, as List reads it; nil without a budget.
@@ -170,7 +172,7 @@ type Store struct {
 // its runs' use runs.
 const summaryColumns = `k.id, k.name, k.provider, k.kind, k.hint, k.in_use, k.updated_at, k.updated_by,
 	COALESCE(NULLIF(u.name, ''), u.email, '') AS updated_by_name, runs.runs_this_month, runs.last_used_at,
-	k.models, k.default_model, k.default_effort, k.budget`
+	k.models, k.default_model, k.default_effort, k.budget, k.session_limits`
 
 // summaryFrom is the FROM clause of summaryColumns.
 const summaryFrom = `org_model_keys k LEFT JOIN users u ON u.id = k.updated_by
