@@ -47,8 +47,8 @@ export function PersonalModelKeysPanel() {
       </p>
       <p className="text-muted-foreground">
         An organization's LLM token settings don't apply to your keys: the runs on them can call any model, and never
-        run on the organization's default instead. You pay for their model calls, which don't count towards the
-        organization's usage or budgets.
+        run on the organization's default instead. You pay for their model calls, which still count towards the
+        organization's usage and budgets.
       </p>
       {keys.error && <p className="text-destructive">{keys.error.message}</p>}
       {providers.map(provider => (

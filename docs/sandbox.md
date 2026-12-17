@@ -231,7 +231,7 @@ created from the runner image. The environment is deleted once the job exits or 
   it stopped counts only as long as a run can live. Its model calls count their tokens by kind
   and their cost in USD: what the provider reported for each call, else its list price, each kind
   of token at the model's price for it; a call priced in another currency counts its tokens but
-  not its cost. A call on a member's own key isn't the organization's: the member pays for it. Counted tokens are input, cache writes, output and reasoning; cache reads are
+  not its cost. A call on a member's own key counts too, though the member pays for it. Counted tokens are input, cache writes, output and reasoning; cache reads are
   shown but not counted, as the providers leave them out of their input limits.
   Its admins also see its measured CPU and memory there, sampled from substrate's Prometheus
   through Mission Control (`--mission-control-org-view`, see
@@ -346,9 +346,9 @@ created from the runner image. The environment is deleted once the job exits or 
   under their profile's Model keys) takes the place of the organization's for the agent runs they
   start: those runs call any model, at any effort the model takes, gavel's own steps keep their
   prompt's model on it, and a step whose prompt's provider neither has a key of runs on the
-  member's own key before another of the organization's. Their calls on it count towards neither
-  the organization's usage nor its budgets: each session of a run's transcript records the run
-  (`session_owners.run_id`), whose keys tell its calls apart. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
+  member's own key before another of the organization's. Their calls on it count towards the
+  organization's usage and budgets as any run's do; each session of a run's transcript records the
+  run (`session_owners.run_id`), whose keys tell its calls apart for a token's budget. Keys never enter the environment, and `--sandbox-secret-env` is refused. Substrate's
   egress gateway injects them into requests instead: each run's policy names, for the key each
   provider's runs use, the model API host, the header to replace and the URI
   `ate-secret://gavel/<--substrate-gavel-name>/<run id>/<provider>`, and the job gets a

@@ -118,7 +118,7 @@ func TestRunTranscriptsKeepAnAPIModeRunsTranscriptWhoseCallsSpendTheRunsKey(t *t
 	assert.Equal(t, int64(2000), counted, "they count towards the organization's budgets at once")
 }
 
-func TestRunTranscriptsLeaveTheCallsOfARunOnItsMembersOwnKeyOutOfTheOrganizationsUsage(t *testing.T) {
+func TestRunTranscriptsCountTheCallsOfARunOnItsMembersOwnKeyTowardsTheOrganizationsUsage(t *testing.T) {
 	db, run := transcriptRun(t)
 	require.NoError(t, db.Exec(`INSERT INTO sandbox_run_model_keys (run_id, provider, personal) VALUES (?, 'anthropic', true)`, run.ID).Error)
 
@@ -126,5 +126,5 @@ func TestRunTranscriptsLeaveTheCallsOfARunOnItsMembersOwnKeyOutOfTheOrganization
 	require.NoError(t, err)
 	var counted int64
 	require.NoError(t, db.Raw(`SELECT COALESCE(sum(input), 0) FROM org_model_usage_hours WHERE org_id = ?`, run.Org).Scan(&counted).Error)
-	assert.Zero(t, counted, "Ada pays for the calls on her own Claude subscription")
+	assert.Equal(t, int64(100), counted, "the calls on Ada's own Claude subscription count towards the organization's budgets")
 }

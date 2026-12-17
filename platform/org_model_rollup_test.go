@@ -91,7 +91,7 @@ func TestRecountTurnsRollsTheirCallsUpByOrganizationHourAndModel(t *testing.T) {
 	assert.InDelta(t, usage.CostUSD, cost, 1e-9)
 }
 
-func TestRecountTurnsLeavesOutTheCallsARunMadeOnAMembersOwnKey(t *testing.T) {
+func TestRecountTurnsCountsTheCallsARunMadeOnAMembersOwnKey(t *testing.T) {
 	db := openDB(t)
 	store := platform.Store{DB: db, Issuer: issuer}
 	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
@@ -104,8 +104,10 @@ func TestRecountTurnsLeavesOutTheCallsARunMadeOnAMembersOwnKey(t *testing.T) {
 	}
 	require.NoError(t, store.RecountTurns(t.Context(), []uuid.UUID{turnOf(t, db, calls[0]), turnOf(t, db, calls[1])}))
 
-	assert.Equal(t, []modelHour{{Start: hour, Model: "gpt-5", Input: 7, CostUSD: 0.25, Calls: 1}}, modelRollup(t, db, "org_model_usage_hours", alpha),
-		"the member pays for the calls on their own key")
+	assert.ElementsMatch(t, []modelHour{
+		{Start: hour, Model: "claude-sonnet", Input: 100, CostUSD: 1, Calls: 1},
+		{Start: hour, Model: "gpt-5", Input: 7, CostUSD: 0.25, Calls: 1},
+	}, modelRollup(t, db, "org_model_usage_hours", alpha), "the organization's budgets count the calls on the member's own key")
 }
 
 func TestRecountingARewrittenTurnAppliesOnlyTheDifference(t *testing.T) {

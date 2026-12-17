@@ -148,7 +148,7 @@ func addRunSession(t *testing.T, db *gorm.DB, org uuid.UUID, keys ...runKey) uui
 	return session
 }
 
-func TestOrgUsageLeavesOutTheCallsARunMadeOnAMembersOwnKey(t *testing.T) {
+func TestOrgUsageCountsTheCallsARunMadeOnAMembersOwnKey(t *testing.T) {
 	db := openDB(t)
 	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
 	now := time.Now()
@@ -161,12 +161,11 @@ func TestOrgUsageLeavesOutTheCallsARunMadeOnAMembersOwnKey(t *testing.T) {
 
 	usage, err := platform.Store{DB: db, Issuer: issuer}.OrgUsage(t.Context(), alpha, now.Add(-time.Hour), time.Hour)
 	require.NoError(t, err)
-	assert.Equal(t, int64(7), usage.Tokens.Counted, "the member pays for the calls on their own Anthropic key, the organization for its OpenAI key's")
-	assert.InDelta(t, 0.25, usage.CostUSD, 1e-9)
-	assert.Equal(t, []platform.ModelSpend{{Model: "gpt-5", Counted: 7, CostUSD: 0.25}}, usage.Models)
+	assert.Equal(t, int64(157), usage.Tokens.Counted, "the calls on the member's own Anthropic key count as the organization's OpenAI key's do")
+	assert.InDelta(t, 1.75, usage.CostUSD, 1e-9)
 	models, err := platform.Store{DB: db, Issuer: issuer}.UsedModels(t.Context(), alpha)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"gpt-5"}, models)
+	assert.ElementsMatch(t, []string{"claude-sonnet", "claude-haiku", "gpt-5"}, models)
 }
 
 // addModelKey adds org a stored key of provider named name, returning its ID.
