@@ -191,6 +191,26 @@ func TestAStepOfGavelsOwnPromptRunsOnTheDefaultOfAKeyTheOrganizationHas(t *testi
 	assert.Equal(t, "claude-haiku-5-5", stepModel("anthropic", api.ModeAgent))
 }
 
+func TestAStepOfGavelsOwnPromptRunsOnTheEarliestAddedKeyWhoseProviderRunsItsMode(t *testing.T) {
+	f := newFixture(t)
+	stepModel := func(provider string, mode api.RuntimeMode) string {
+		t.Helper()
+		model, err := f.store.StepModel(t.Context(), f.acme, nil, provider, mode)
+		require.NoError(t, err)
+		return model
+	}
+	google := f.add(t, f.acme, "Gemini", "google-api-key", geminiAPIKey, true)
+	_, err := f.store.SetModels(t.Context(), f.acme, google.ID, modelkeys.ModelSettings{DefaultModel: "gemini-3.5-flash"})
+	require.NoError(t, err)
+	deepSeek := f.add(t, f.acme, "DeepSeek", "deepseek-api-key", deepSeekAPIKey, true)
+	_, err = f.store.SetModels(t.Context(), f.acme, deepSeek.ID, modelkeys.ModelSettings{DefaultModel: "deepseek-v4-flash"})
+	require.NoError(t, err)
+
+	assert.Equal(t, "gemini-3.5-flash", stepModel("anthropic", api.ModeAPI), "Google's key was added first")
+	assert.Empty(t, stepModel("anthropic", api.ModeAgent), "neither Google nor DeepSeek runs agent steps, so the prompt's model stays")
+	assert.Equal(t, "deepseek-v4-flash", stepModel("deepseek", api.ModeAPI))
+}
+
 func TestAStepOfGavelsOwnPromptKeepsItsModelOnTheUsersOwnKey(t *testing.T) {
 	f := newFixture(t)
 	stepModel := func(user *uuid.UUID, provider string, mode api.RuntimeMode) string {

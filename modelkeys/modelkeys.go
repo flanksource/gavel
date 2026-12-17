@@ -435,11 +435,11 @@ func (s Store) List(ctx context.Context, org uuid.UUID) ([]Summary, error) {
 	return keys, nil
 }
 
-// InUse returns the keys org's runs use, one per provider that has any.
+// InUse returns the keys org's runs use, one per provider that has any, the earliest added first.
 func (s Store) InUse(ctx context.Context, org uuid.UUID) ([]Summary, error) {
 	keys := []Summary{}
 	if err := s.DB.WithContext(ctx).Raw(`SELECT `+summaryColumns+` FROM `+summaryFrom+`
-		WHERE k.org_id = ? AND k.in_use ORDER BY k.provider`, org).Scan(&keys).Error; err != nil {
+		WHERE k.org_id = ? AND k.in_use ORDER BY k.created_at, k.id`, org).Scan(&keys).Error; err != nil {
 		return nil, fmt.Errorf("read the model keys organization %s's runs use: %w", org, err)
 	}
 	return keys, nil
@@ -462,9 +462,10 @@ func (s Store) InUseOf(ctx context.Context, org uuid.UUID, provider string) (key
 // provider and in mode, that gavel's own prompt for it names. On user's own key of provider, which
 // no organization's default governs, the prompt's model stays; else it is the default model of the
 // key provider's runs in org use. When neither has a key of provider, the first other key the run
-// could use stands in, user's own before org's: its default model, or that provider's default
-// model in mode as captain's catalog knows it. OpenRouter's token never stands in for another
-// provider's. Empty keeps the prompt's model. A run without a user, nil, has no keys of its own.
+// could use whose provider runs mode stands in, user's own before org's, the earliest added first:
+// its default model, or that provider's default model in mode as captain's catalog knows it.
+// OpenRouter's token never stands in for another provider's. Empty keeps the prompt's model. A run
+// without a user, nil, has no keys of its own.
 func (s Store) StepModel(ctx context.Context, org uuid.UUID, user *uuid.UUID, provider string, mode api.RuntimeMode) (string, error) {
 	keys := []Summary{}
 	if user != nil {
@@ -483,16 +484,18 @@ func (s Store) StepModel(ctx context.Context, org uuid.UUID, user *uuid.UUID, pr
 		return keys[i].DefaultModel, nil
 	}
 	for _, key := range keys {
-		if key.Provider == "openrouter" {
+		other, ok := api.ProviderByName(key.Provider)
+		if key.Provider == "openrouter" || !ok {
+			continue
+		}
+		if _, err := other.RequireMode(mode); err != nil {
 			continue
 		}
 		if key.DefaultModel != "" {
 			return key.DefaultModel, nil
 		}
-		if other, ok := api.ProviderByName(key.Provider); ok {
-			if model := api.DefaultModelFor(other, mode); model != "" {
-				return model, nil
-			}
+		if model := api.DefaultModelFor(other, mode); model != "" {
+			return model, nil
 		}
 	}
 	return "", nil

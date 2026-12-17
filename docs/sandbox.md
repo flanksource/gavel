@@ -320,9 +320,10 @@ created from the runner image. The environment is deleted once the job exits or 
   every model. A hosted repository's step runs on the default model of the key its model's
   provider uses in place of the model gavel's own step prompt names (`claude`, or triage.new's
   `api:luna:high`), keeping the mode and effort that prompt names. An organization with no key of
-  that provider runs the step on the default model of the first key its runs use of another
-  provider, OpenRouter's aside, or else on that provider's default model in the step's mode as
-  captain's catalog knows it: an organization with only an OpenAI key runs `claude` steps on
+  that provider runs the step on the default model of the earliest-added key its runs use of
+  another provider that runs the step's mode, OpenRouter's aside (so Google's, DeepSeek's and
+  TypeSafe's keys stand in for API-mode steps alone), or else on that provider's default model in
+  the step's mode as captain's catalog knows it: an organization with only an OpenAI key runs `claude` steps on
   Codex as an agent, except the plan step, whose read-only plan mode captain can't give Codex in a
   hosted sandbox, so its preview and run say so. A model the repository's
   `.gavel.yaml`, its own prompt file or a preset names wins, and the run dialog and previews show
