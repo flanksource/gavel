@@ -22,7 +22,11 @@ func remoteSchema() map[string]any {
 }
 
 func remoteRunnerSchema() map[string]any {
-	runner := object("A remote runner: set exactly one of ssh, https, docker or kubernetes.", map[string]any{
+	proxy := sshRunnerSchema()
+	proxy["description"] = "Hosted workspace runner. Use ssh://ws@host:port/owner/repo."
+	proxy["properties"].(map[string]any)["workspace"] = stringProp("Sticky workspace name. Omit for disposable runs.")
+	runner := object("A remote runner: set exactly one of ssh, https, docker, kubernetes or proxy.", map[string]any{
+		"proxy":      proxy,
 		"ssh":        sshRunnerSchema(),
 		"https":      httpsRunnerSchema(),
 		"docker":     dockerRunnerSchema(),

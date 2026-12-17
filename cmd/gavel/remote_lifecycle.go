@@ -86,12 +86,13 @@ func addRemoteLifecycleCommands(cmd *cobra.Command) {
 	execCmd.Flags().String("workspace", "", workspaceFlagHelp)
 	cmd.AddCommand(execCmd)
 	shell := &cobra.Command{
-		Use: "shell <name>", Short: "Open an interactive shell on a terminal in the synced workspace on a docker or kubernetes runner", Args: cobra.ExactArgs(1),
+		Use: "shell <name>", Short: "Open an interactive shell on a terminal in the synced workspace on a hosted SSH, docker or kubernetes runner", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return remoteExec(cmd.Context(), remoteExecRequest{verb: "shell", name: args[0], tty: true, workspace: flagString(cmd, "workspace"),
+			return remoteExec(cmd.Context(), remoteExecRequest{verb: "shell", ref: flagString(cmd, "ref"), name: args[0], tty: true, workspace: flagString(cmd, "workspace"),
 				argv: []string{"sh", "-c", "if command -v bash >/dev/null; then exec bash -i; fi; exec sh -i"}})
 		},
 	}
+	shell.Flags().String("ref", "", "Seed ref for a new hosted SSH workspace")
 	shell.Flags().String("workspace", "", workspaceFlagHelp)
 	cmd.AddCommand(shell)
 	addRemoteWorkspacesCommand(cmd)
@@ -260,9 +261,9 @@ func stableWorkspace(ctx context.Context, resolver *runner.Resolver, name string
 
 // remoteExecRequest is one gavel remote exec or shell.
 type remoteExecRequest struct {
-	verb, name, workspace string
-	argv                  []string
-	tty                   bool
+	verb, name, workspace, ref string
+	argv                       []string
+	tty                        bool
 }
 
 // remoteExec runs argv in the runner's stable workspace with the runner's
@@ -272,6 +273,14 @@ func remoteExec(ctx context.Context, req remoteExecRequest) error {
 		if err := requireLocalTerminal(); err != nil {
 			return fmt.Errorf("remote runner %s: a terminal session needs one locally: %w; run `gavel remote exec %s -- <command>` without -t instead", req.name, err, req.name)
 		}
+	}
+	if cfg, err := workspaceSSH(req.name); err != nil {
+		return err
+	} else if cfg != nil {
+		return workspaceExec(ctx, *cfg, req)
+	}
+	if req.ref != "" {
+		return errors.New("--ref requires a hosted workspace SSH runner")
 	}
 	r, err := runnerFor(req.verb, req.name, req.workspace)
 	if err != nil {

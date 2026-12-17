@@ -306,7 +306,7 @@ func TestHostedPush(t *testing.T) {
 	require.NoError(t, os.WriteFile(keyPath, pem.EncodeToMemory(block), 0o600))
 
 	f.opts.SSHHostKey = filepath.Join(t.TempDir(), "ssh_host_key")
-	push, err := hostedPushServer(f.opts, f.db.Gorm(), f.stack.members, f.stack.dispatcher)
+	push, err := hostedPushServer(f.opts, f.db.Gorm(), f.stack)
 	require.NoError(t, err)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)

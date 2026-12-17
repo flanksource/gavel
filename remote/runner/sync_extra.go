@@ -35,15 +35,24 @@ func validateExtraUpload(localRoot string, entries []string) error {
 	return nil
 }
 
-func (t *Remote) uploadExtra(ctx context.Context, localRoot string, entries []string) error {
+type extraUpload struct {
+	exec                 Execer
+	local, remote, gavel string
+	paths                []string
+}
+
+func uploadExtra(ctx context.Context, up extraUpload) error {
+	if len(up.paths) == 0 {
+		return nil
+	}
 	reader, writer := io.Pipe()
 	packed := make(chan error, 1)
 	go func() {
-		err := createTar(localRoot, entries, writer)
+		err := createTar(up.local, up.paths, writer)
 		_ = writer.CloseWithError(err)
 		packed <- err
 	}()
-	_, err := run(ctx, t.transport.Exec, []string{t.GavelPath(), TarCommand, "extract", t.SourceDir()}, reader)
+	_, err := run(ctx, up.exec, []string{up.gavel, TarCommand, "extract", up.remote}, reader)
 	_ = reader.Close()
 	if err := errors.Join(err, <-packed); err != nil {
 		return fmt.Errorf("upload extra paths: %w", err)

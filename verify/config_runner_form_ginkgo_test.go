@@ -71,7 +71,7 @@ var _ = Describe("runner form", func() {
 
 	It("refuses an unknown runtime", func() {
 		_, err := RunnerForm{Runtime: "lxc", Image: image}.Runner(RemoteRunner{})
-		Expect(err).To(MatchError(`runtime "lxc": want ssh, https, docker, podman or kubernetes`))
+		Expect(err).To(MatchError(`runtime "lxc": want ssh, https, docker, podman, kubernetes or proxy`))
 	})
 
 	It("names the required values a form lacks for its runtime", func() {

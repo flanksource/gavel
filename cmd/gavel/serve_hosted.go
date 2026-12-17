@@ -43,6 +43,7 @@ import (
 	"github.com/flanksource/gavel/pr/ui"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/serve"
+	"github.com/flanksource/gavel/serve/workspaceauth"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/verify"
 	"github.com/google/uuid"
@@ -117,7 +118,7 @@ func runHostedDashboard(opts DashboardOptions) error {
 	logger.Infof("Hosted dashboard at %s (listening on %s)", opts.PublicURL, listener.Addr())
 
 	if opts.SSHAddr != "" {
-		push, err := hostedPushServer(opts, db, stack.members, stack.dispatcher)
+		push, err := hostedPushServer(opts, db, stack)
 		if err != nil {
 			return err
 		}
@@ -248,9 +249,6 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 			templates = dispatcher.Templates
 		}
 		go sweepSandboxEvery(ctx, dispatcher, sweeper, templates)
-		if dispatcher.Sticky != nil {
-			go dispatcher.Sticky.Watch(ctx, stickyInterval)
-		}
 		if dispatcher.Admission != nil {
 			// Running runs stop once a cumulative budget of their organization is used up.
 			go dispatcher.WatchBudgets(ctx, dispatcher.Admission.Recheck)
@@ -383,6 +381,23 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		Cache:         cache,
 	}
 	root := http.NewServeMux()
+	if opts.WorkspaceSSH {
+		access := &workspaceauth.Service{DB: db, Members: auth.Members, Access: auth.Access, Issuer: issuer, Sources: sources}
+		if dispatcher != nil && dispatcher.Admission != nil {
+			access.Plans = dispatcher.Admission.Budgets.Plans
+			access.RunLifetime = dispatcher.RunLifetime()
+		}
+		if err := serveWorkspaceAccess(ctx, opts, root, access, runTokenKey(secret)); err != nil {
+			stop()
+			return hostedStack{}, err
+		}
+		if dispatcher != nil && dispatcher.Sticky != nil {
+			dispatcher.Sticky.Proxy = access
+		}
+	}
+	if dispatcher != nil && dispatcher.Sticky != nil {
+		go dispatcher.Sticky.Watch(ctx, stickyInterval)
+	}
 	root.Handle("/api/ci/", ciResults.Handler())
 	root.Handle("/api/runs/", runs.Handler())
 	// Substrate's credential provider fetches organizations' model keys, and GitHub tokens, for
@@ -563,7 +578,7 @@ func searchGitHubPRs(srv *ui.Server, groups []github.RepoGroup, cache *ghcache.S
 
 // hostedPushServer is the git push server for --auth clerk: registered SSH keys only,
 // pushes to <org>/<repo> for the org's members, and no hook ever runs on the host.
-func hostedPushServer(opts DashboardOptions, db *gorm.DB, members *api.Members, dispatcher *sandbox.Dispatcher) (*serve.Server, error) {
+func hostedPushServer(opts DashboardOptions, db *gorm.DB, stack hostedStack) (*serve.Server, error) {
 	hostKey := opts.SSHHostKey
 	if hostKey == "" {
 		hostKey = filepath.Join(opts.DataDir, "ssh_host_key")
@@ -571,8 +586,8 @@ func hostedPushServer(opts DashboardOptions, db *gorm.DB, members *api.Members, 
 	return serve.NewServer(serve.Options{
 		HostKeyPath: hostKey,
 		RepoDir:     filepath.Join(opts.DataDir, "repos"),
-		Authorizer:  serve.DBAuthorizer{DB: db, Members: members, Issuer: strings.TrimRight(opts.ClerkIssuer, "/"), DataDir: opts.DataDir},
-		OnPushed:    pushChecks(dispatcher),
+		Authorizer:  serve.DBAuthorizer{DB: db, Members: stack.members, Issuer: strings.TrimRight(opts.ClerkIssuer, "/"), DataDir: opts.DataDir},
+		OnPushed:    pushChecks(stack.dispatcher), Version: version,
 	})
 }
 
