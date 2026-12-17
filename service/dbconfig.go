@@ -13,8 +13,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/flanksource/commons/xdg"
-
 	commonsdb "github.com/flanksource/commons-db/db"
 )
 
@@ -43,9 +41,14 @@ func DBConfigPath() (string, error) {
 	return filepath.Join(dir, dbConfigFile), nil
 }
 
-// EmbeddedDataDir locates the persistent cluster shared with Captain.
+// EmbeddedDataDir returns the directory where the embedded postgres keeps
+// its cluster + binaries when Mode == DBModeEmbedded.
 func EmbeddedDataDir() (string, error) {
-	return xdg.DataDir("gavel", "postgres")
+	dir, err := StateDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "embedded-pg"), nil
 }
 
 // EmbeddedPostgresConfig is the single lifecycle configuration for Gavel's

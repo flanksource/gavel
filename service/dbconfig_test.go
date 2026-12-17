@@ -11,10 +11,9 @@ import (
 
 func TestEmbeddedPostgresConfigEnablesPerformanceDiagnostics(t *testing.T) {
 	home := withTempHome(t)
-	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
 	cfg, err := EmbeddedPostgresConfig()
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(home, "data", "gavel", "postgres"), cfg.DataDir)
+	assert.Equal(t, filepath.Join(home, ".config", "gavel", "embedded-pg"), cfg.DataDir)
 	assert.Equal(t, "gavel", cfg.Database)
 	assert.True(t, cfg.PerformanceDiagnostics)
 }
