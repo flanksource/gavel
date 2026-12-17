@@ -34,7 +34,7 @@ var remoteSteps = [][2]string{
 	{"authorize", "add this client's public key to the runner's authorized_keys"},
 	{"host-key", "trust the runner's host key in ~/.gavel/known_hosts (read over your own ssh, no ssh-keyscan)"},
 	{"install", "write the gavel ssh service; restart only when it or the binary changed, or it isn't running"},
-	{"config", "save remote.runners.<name> in ~/.gavel.yaml, keeping comments"},
+	{"config", "save remote.runners.<name> in the selected .gavel.yaml, keeping comments"},
 }
 
 func remoteIntro() api.Text {
@@ -45,6 +45,7 @@ func remoteIntro() api.Text {
 		Append("runsOn: <runner>", remoteHelpValue).Append(".").NewLine()
 	doc = remoteHelpSection(doc, "Runner kinds (--runtime):", [][2]string{
 		{"ssh", "a host running gavel ssh serve, installed by add; runs gavel subcommands only"},
+		{"proxy", "register an existing SSH runner or Gavel Proxy by URL without installing software"},
 		{"docker", "a docker or podman (--runtime podman) container gavel starts, syncs and execs into"},
 		{"kubernetes", "a bare pod in a kubeconfig context or a kubernetes connection"},
 		{"https", "a gavel endpoint reached by git push; takes test and lint offload, not fixture steps"},
@@ -96,7 +97,8 @@ func (RemoteAddOptions) Help() api.Textable {
 	doc := clicky.Text("Add runner ").Append("<name>", remoteHelpValue).Append(". On a terminal with no other arguments, a form asks for its runtime and fields. ").
 		Append("--runtime docker|podman|kubernetes", remoteHelpValue).Append(" writes a container or pod runner (").Append("--start", remoteHelpValue).
 		Append(" starts it), ").Append("--runtime https --url", remoteHelpValue).Append(" an https endpoint; ").
-		Append("--project", remoteHelpValue).Append(" writes the repository's .gavel.yaml instead of ~/.gavel.yaml.").NewLine().NewLine().
+		Append("--runtime proxy --url ssh://host:port", remoteHelpValue).Append(" registers an endpoint managed by gavel-proxy install. Use --runtime ssh --url for an existing standalone service. ").
+		Append("--project", remoteHelpValue).Append(" writes the repository's .gavel.yaml. The default is --global (~/.gavel.yaml).").NewLine().NewLine().
 		Append("ssh", remoteHelpHeading).Append(" (the default with a host): install gavel on ").Append("<[user@]host[:sshport]>", remoteHelpValue).
 		Append(" and register it as runner ").Append("<name>", remoteHelpValue).
 		Append(". Bootstrap goes over your own ").Append("ssh", remoteHelpCommand).Append("/").Append("scp", remoteHelpCommand).
@@ -115,6 +117,7 @@ func (RemoteAddOptions) Help() api.Textable {
 }
 
 const remoteAddExample = `gavel remote add                                       # on a terminal: a form
+gavel remote add team --runtime proxy --url ssh://proxy.example:2222 --project --yes
 gavel remote add builder me@builder.lan
 gavel remote add builder builder-alias --ssh-config ~/.ssh/work_config
 gavel remote add builder me@builder.lan --dry-run

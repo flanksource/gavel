@@ -16,7 +16,7 @@ import (
 // the host's detected runtime, the gavel runner image, the default gavel ssh
 // port and the current kubeconfig context.
 func promptRunner(ctx context.Context, c *runnerConfig, form verify.RunnerForm) (verify.RunnerForm, error) {
-	wd, err := os.Getwd()
+	wd, err := getWorkingDir()
 	if err != nil {
 		return verify.RunnerForm{}, err
 	}

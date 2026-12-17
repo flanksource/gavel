@@ -25,7 +25,7 @@ import (
 // deliverTargetFlags choose a delivery target: a live session, or a new run of a prompt.
 type deliverTargetFlags struct {
 	session, prompt, group, runOptions, edits string
-	fresh                                     bool
+	fresh, takeover                           bool
 }
 
 func (f *deliverTargetFlags) register(cmd *cobra.Command) {
@@ -35,6 +35,7 @@ func (f *deliverTargetFlags) register(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.runOptions, "run-options", "", "Run options as JSON: presets, spec, variables, instructions (with --prompt)")
 	cmd.Flags().BoolVar(&f.fresh, "fresh", false, "Always start a new managed session, which becomes the --group's session (with --prompt)")
 	cmd.Flags().StringVar(&f.edits, "edits", "", "direct (default) lets the agent edit files; propose has it answer with a proposed patch")
+	cmd.Flags().BoolVar(&f.takeover, "takeover", false, "Send the thread although the agent it was sent to may still be working on it; that agent is stopped first when this process runs it for this thread alone")
 	cmd.MarkFlagsMutuallyExclusive("session", "prompt")
 	cmd.MarkFlagsOneRequired("session", "prompt")
 }
@@ -44,10 +45,10 @@ func (f deliverTargetFlags) target() (comments.DeliverTarget, error) {
 		if f.group != "" || f.runOptions != "" || f.fresh {
 			return comments.DeliverTarget{}, errors.New("--group, --run-options and --fresh apply to --prompt only")
 		}
-		target := comments.DeliverTarget{Kind: "session", SessionID: f.session, Edits: f.edits}
+		target := comments.DeliverTarget{Kind: "session", SessionID: f.session, Edits: f.edits, Takeover: f.takeover}
 		return target, target.Validate()
 	}
-	target := comments.DeliverTarget{Kind: "run", Prompt: f.prompt, GroupKey: f.group, Fresh: f.fresh, Edits: f.edits}
+	target := comments.DeliverTarget{Kind: "run", Prompt: f.prompt, GroupKey: f.group, Fresh: f.fresh, Edits: f.edits, Takeover: f.takeover}
 	if f.runOptions != "" {
 		target.RunOptions = json.RawMessage(f.runOptions)
 	}

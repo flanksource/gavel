@@ -27,21 +27,23 @@ const defaultGavelSSHPort = 2222
 // applies to the runtimes its help names; one set for another is an error.
 type RemoteAddOptions struct {
 	Args    []string `json:"-" args:"true"`
-	Runtime string   `json:"runtime,omitempty" flag:"runtime" help:"ssh, docker, podman, kubernetes or https; default ssh when a host is given"`
+	Runtime string   `json:"runtime,omitempty" flag:"runtime" help:"ssh, proxy, docker, podman, kubernetes, substrate or https. A host argument installs over SSH"`
+	Backend string   `json:"backend,omitempty" flag:"backend" help:"Substrate backend configured by captain sandbox substrate configure"`
 	// ssh: provisioning a new runner.
 	Port         int    `json:"port,omitempty" flag:"port" help:"ssh: the runner's gavel ssh port (default 2222)"`
 	System       bool   `json:"system,omitempty" flag:"system" help:"ssh: install a root systemd service via sudo instead of a user-level service"`
-	Identity     string `json:"identity,omitempty" flag:"identity" help:"ssh: private key to authorize; default ~/.ssh/id_ed25519, else the first ssh-agent key"`
+	Identity     string `json:"identity,omitempty" flag:"identity" help:"SSH private key path. Existing endpoints default to ssh-agent. Installation tries ~/.ssh/id_ed25519 first"`
 	CreateKey    bool   `json:"createKey,omitempty" flag:"create-key" help:"ssh: when the runner accepts no existing key, create ~/.ssh/id_ed25519 WITHOUT A PASSPHRASE and without asking (for scripts); on a terminal add asks first and ssh-keygen lets you pick a passphrase"`
 	Dependencies bool   `json:"dependencies,omitempty" flag:"dependencies" help:"ssh: have the runner upgrade an old git (Debian and Ubuntu: git-core PPA or backports, via sudo apt-get) without asking; on a terminal add asks first"`
 	Binary       string `json:"binary,omitempty" flag:"binary" help:"ssh: gavel binary to upload, skipping the build or download"`
 	Version      string `json:"version,omitempty" flag:"version" help:"ssh: release tag to download; default this gavel's version"`
 	SSHConfig    string `json:"sshConfig,omitempty" flag:"ssh-config" help:"ssh: config file for the bootstrap ssh/scp (ssh -F); default ~/.ssh/config"`
-	DryRun       bool   `json:"dryRun,omitempty" flag:"dry-run" help:"ssh: run only the read-only checks and report what would change"`
+	DryRun       bool   `json:"dryRun,omitempty" flag:"dry-run" help:"Check SSH provisioning or global proxy registration without writing changes"`
 	Only         string `json:"only,omitempty" flag:"only" help:"ssh: run only these comma-separated steps: binary, authorize, host-key, install, config"`
 	Skip         string `json:"skip,omitempty" flag:"skip" help:"ssh: skip these comma-separated steps: binary, authorize, host-key, install, config"`
-	// https, and editing an ssh runner.
-	URL string `json:"url,omitempty" flag:"url" help:"https: the endpoint's https:// url; edit of an ssh runner: its ssh:// url"`
+	URL          string `json:"url,omitempty" flag:"url" help:"Register an existing ssh:// runner or proxy, or an https:// endpoint, without installation"`
+	KnownHosts   string `json:"knownHosts,omitempty" flag:"known-hosts" help:"SSH runner or proxy host key file (default ~/.ssh/known_hosts)"`
+	ProxyHostKey string `json:"proxyHostKey,omitempty" flag:"proxy-host-key" help:"proxy: verify and pin the SSH public host key supplied by gavel-proxy install"`
 	// docker, podman and kubernetes.
 	Image                   string   `json:"image,omitempty" flag:"image" help:"docker/kubernetes: container image; its entrypoint is replaced with sleep infinity"`
 	Network                 string   `json:"network,omitempty" flag:"network" help:"docker/podman: network the container joins"`
@@ -51,10 +53,10 @@ type RemoteAddOptions struct {
 	Namespace               string   `json:"namespace,omitempty" flag:"namespace" help:"kubernetes: pod namespace; default the context's namespace"`
 	Workdir                 string   `json:"workdir,omitempty" flag:"workdir" help:"docker/kubernetes: absolute remote root; the workspace syncs to <workdir>/src (default /workspace)"`
 	SyncMode                string   `json:"syncMode,omitempty" flag:"sync-mode" help:"docker/kubernetes: auto, git or rsync (default auto)"`
-	SyncDown                []string `json:"syncDown,omitempty" flag:"sync-down" help:"docker/kubernetes, edit of ssh: path or doublestar glob pulled back after each step (default .gavel/)"`
+	SyncDown                []string `json:"syncDown,omitempty" flag:"sync-down" help:"Container, pod or existing SSH endpoint: path or doublestar glob pulled back after each step (default .gavel/)"`
 	SyncExclude             []string `json:"syncExclude,omitempty" flag:"sync-exclude" help:"docker/kubernetes: extra rsync exclude"`
-	EnvForward              []string `json:"envForward,omitempty" flag:"env-forward" help:"Client variable, or NAME_* prefix, forwarded to the runner (not on ssh add: edit it afterwards)"`
-	EnvSet                  []string `json:"envSet,omitempty" flag:"env-set" help:"NAME=value set on the runner (not on ssh add: edit it afterwards)"`
+	EnvForward              []string `json:"envForward,omitempty" flag:"env-forward" help:"Client variable or NAME_* prefix forwarded to the runner. For SSH installs, use edit afterwards"`
+	EnvSet                  []string `json:"envSet,omitempty" flag:"env-set" help:"NAME=value set on the runner. For SSH installs, use edit afterwards"`
 	CPURequest              string   `json:"cpuRequest,omitempty" flag:"cpu-request" help:"kubernetes: cpu request (default 100m)"`
 	CPULimit                string   `json:"cpuLimit,omitempty" flag:"cpu-limit" help:"kubernetes: cpu limit (default 2)"`
 	MemoryRequest           string   `json:"memoryRequest,omitempty" flag:"memory-request" help:"kubernetes: memory request (default 128Mi)"`
@@ -62,16 +64,19 @@ type RemoteAddOptions struct {
 	EphemeralStorageRequest string   `json:"ephemeralStorageRequest,omitempty" flag:"ephemeral-storage-request" help:"kubernetes: ephemeral storage request (default unset: kubernetes uses the limit)"`
 	EphemeralStorageLimit   string   `json:"ephemeralStorageLimit,omitempty" flag:"ephemeral-storage-limit" help:"kubernetes: ephemeral storage limit (default 20Gi)"`
 	Start                   bool     `json:"start,omitempty" flag:"start" help:"docker/kubernetes: start, probe and provision the runner after writing it"`
-	// Every runtime but a new ssh runner, which is always written to ~/.gavel.yaml.
-	Project bool `json:"project,omitempty" flag:"project" help:"Write the repository's .gavel.yaml instead of ~/.gavel.yaml (not for ssh runners)"`
-	Yes     bool `json:"yes,omitempty" flag:"yes" help:"Never prompt: take every value from flags and fail on a missing one"`
-	Force   bool `json:"force,omitempty" flag:"force" help:"add: replace a runner of the same name (an ssh runner is repaired by adding it again)"`
+	Global                  bool     `json:"global,omitempty" flag:"global" help:"Write ~/.gavel.yaml (default)"`
+	Project                 bool     `json:"project,omitempty" flag:"project" help:"Write the repository's .gavel.yaml"`
+	Yes                     bool     `json:"yes,omitempty" flag:"yes" help:"Never prompt: take every value from flags and fail on a missing one"`
+	Force                   bool     `json:"force,omitempty" flag:"force" help:"add: replace a runner of the same name (an ssh runner is repaired by adding it again)"`
 }
 
 // RemoteEditOptions are the flags of `remote edit`.
 type RemoteEditOptions RemoteAddOptions
 
 func runRemoteAdd(ctx context.Context, opts RemoteAddOptions) (any, error) {
+	if opts.ProxyHostKey != "" || opts.Runtime == verify.RuntimeProxy && opts.DryRun {
+		return registerProxy(ctx, opts)
+	}
 	if len(opts.Args) == 2 {
 		if opts.Runtime != "" && opts.Runtime != verify.RuntimeSSH {
 			return nil, fmt.Errorf("usage: gavel remote add <name> --runtime %s: a host argument is only for ssh runners", opts.Runtime)
@@ -82,15 +87,46 @@ func runRemoteAdd(ctx context.Context, opts RemoteAddOptions) (any, error) {
 		}
 		c := runnerConfig{name: opts.Args[0]}
 		var err error
-		if c.path, err = verify.HomeConfigPath(); err != nil {
+		if c.path, err = runnerConfigPath(opts.Global, opts.Project); err != nil {
 			return nil, err
 		}
 		if err := c.checkAddable(form.Runtime, opts.Force); err != nil {
 			return nil, err
 		}
-		return addSSHRunner(ctx, c.name, form, opts)
+		return addSSHRunner(ctx, c, form, opts)
 	}
 	return configureRunner(ctx, opts, false)
+}
+
+func registerProxy(ctx context.Context, opts RemoteAddOptions) (any, error) {
+	name, err := runnerName(opts.Args, "add")
+	if err != nil {
+		return nil, err
+	}
+	if opts.Runtime != verify.RuntimeProxy || opts.Project || opts.Force || opts.KnownHosts != "" ||
+		len(opts.SyncDown)+len(opts.EnvSet)+len(opts.EnvForward) != 0 {
+		return nil, errors.New("proxy installation requires --runtime proxy --url and accepts only a global runner name and identity")
+	}
+	reg := provision.ProxyRegistration{Name: name, URL: opts.URL, Identity: opts.Identity, HostKey: opts.ProxyHostKey, DryRun: opts.DryRun}
+	opts.DryRun, opts.ProxyHostKey = false, ""
+	if err := opts.checkFlags(opts.Runtime, false); err != nil {
+		return nil, err
+	}
+	path, err := verify.HomeConfigPath()
+	if err != nil {
+		return nil, err
+	}
+	p, err := newProvisioner(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.RegisterProxy(ctx, reg); err != nil {
+		return nil, err
+	}
+	if reg.DryRun {
+		return clicky.Text("Would register proxy runner " + name), nil
+	}
+	return clicky.Text("Registered proxy runner " + name), nil
 }
 
 func runRemoteEdit(ctx context.Context, opts RemoteEditOptions) (any, error) {
@@ -98,12 +134,12 @@ func runRemoteEdit(ctx context.Context, opts RemoteEditOptions) (any, error) {
 }
 
 // addSSHRunner provisions gavel on form.Host and registers it as name.
-func addSSHRunner(ctx context.Context, name string, form verify.RunnerForm, opts RemoteAddOptions) (any, error) {
+func addSSHRunner(ctx context.Context, c runnerConfig, form verify.RunnerForm, opts RemoteAddOptions) (any, error) {
 	target, err := provision.ParseTarget(form.Host)
 	if err != nil {
 		return nil, err
 	}
-	p, err := newProvisioner()
+	p, err := newProvisioner(c.path)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +148,7 @@ func addSSHRunner(ctx context.Context, name string, form verify.RunnerForm, opts
 		port = defaultGavelSSHPort
 	}
 	return p.Add(ctx, provision.AddOptions{
-		Name: name, Target: target, SSHConfig: opts.SSHConfig, Port: port, System: form.System,
+		Name: c.name, Target: target, SSHConfig: opts.SSHConfig, Port: port, System: form.System,
 		Identity: form.Identity, CreateKey: opts.CreateKey, Dependencies: opts.Dependencies, DryRun: opts.DryRun,
 		Binary: provision.BinaryOptions{Binary: opts.Binary, Version: opts.Version},
 		Only:   provision.ParseStepList(opts.Only), Skip: provision.ParseStepList(opts.Skip),
@@ -149,14 +185,19 @@ func configureRunner(ctx context.Context, opts RemoteAddOptions, edit bool) (any
 	} else if len(missing) > 0 {
 		return nil, fmt.Errorf("remote runner %s: set --%s (without a terminal or with --yes nothing is asked)", c.name, strings.Join(missing, " and --"))
 	}
-	if err := opts.checkFlags(form.Runtime, edit); err != nil {
+	endpoint := form.Runtime == verify.RuntimeSSH && form.URL != ""
+	if err := opts.checkFlags(form.Runtime, edit || endpoint); err != nil {
 		return nil, err
 	}
-	if err := c.checkAddable(form.Runtime, opts.Force); err != nil {
+	scope := form.Runtime
+	if endpoint {
+		scope = scopeSSHEdit
+	}
+	if err := c.checkAddable(scope, opts.Force); err != nil {
 		return nil, err
 	}
-	if form.Runtime == verify.RuntimeSSH && !edit {
-		return addSSHRunner(ctx, c.name, form, opts)
+	if form.Runtime == verify.RuntimeSSH && !endpoint && !edit {
+		return addSSHRunner(ctx, c, form, opts)
 	}
 	return writeRunner(ctx, c, form, opts.Start)
 }
@@ -194,7 +235,7 @@ func loadRunnerConfig(opts RemoteAddOptions, edit bool) (runnerConfig, error) {
 		return c, fmt.Errorf("usage: gavel remote %s <name>, got %d arguments", command, len(opts.Args))
 	}
 	var err error
-	if c.path, err = runnerConfigPath(opts.Project); err != nil {
+	if c.path, err = runnerConfigPath(opts.Global, opts.Project); err != nil {
 		return c, err
 	}
 	if c.name == "" || !edit {
@@ -232,6 +273,8 @@ func (c runnerConfig) checkAddable(runtime string, force bool) error {
 	switch {
 	case err != nil:
 		return err
+	case found && existing.SSH != nil && existing.SSH.Proxy && (runtime == verify.RuntimeSSH || runtime == scopeSSHEdit):
+		return fmt.Errorf("runner %s is managed by gavel-proxy: %s", c.name, existing.SSH.UpdateHint(c.name))
 	case !found || force || (runtime == verify.RuntimeSSH && existing.Kind() == verify.RunnerSSH):
 		return nil
 	}
@@ -240,19 +283,18 @@ func (c runnerConfig) checkAddable(runtime string, force bool) error {
 
 // runnerConfigPath is ~/.gavel.yaml, or with project the .gavel.yaml at the
 // working directory's git root (else the directory itself).
-func runnerConfigPath(project bool) (string, error) {
+func runnerConfigPath(global, project bool) (string, error) {
+	if global && project {
+		return "", errors.New("choose one of --global and --project")
+	}
 	if !project {
 		return verify.HomeConfigPath()
 	}
-	wd, err := os.Getwd()
+	wd, err := getWorkingDir()
 	if err != nil {
 		return "", err
 	}
-	root := utils.FindGitRoot(wd)
-	if root == "" {
-		root = wd
-	}
-	return filepath.Join(root, verify.GavelConfigFileName), nil
+	return filepath.Join(utils.GitRoot(wd), verify.GavelConfigFileName), nil
 }
 
 // form is the flags as form values; an unset flag leaves its field empty.
@@ -270,8 +312,8 @@ func (o RemoteAddOptions) form() (verify.RunnerForm, error) {
 	if err != nil {
 		return verify.RunnerForm{}, err
 	}
-	return verify.RunnerForm{Runtime: o.Runtime, Port: o.Port, System: o.System, URL: o.URL, Identity: o.Identity,
-		Image: o.Image, Network: o.Network, Volumes: o.Volume, Cluster: o.Context + o.Connection,
+	return verify.RunnerForm{Runtime: o.Runtime, Port: o.Port, System: o.System, URL: o.URL, Identity: o.Identity, KnownHosts: o.KnownHosts,
+		Backend: o.Backend, Image: o.Image, Network: o.Network, Volumes: o.Volume, Cluster: o.Context + o.Connection,
 		Namespace: o.Namespace, WorkDir: o.Workdir, SyncMode: o.SyncMode, SyncDown: o.SyncDown, SyncExclude: o.SyncExclude,
 		EnvForward: o.EnvForward, EnvSet: set, CPURequest: o.CPURequest, CPULimit: o.CPULimit, MemoryRequest: o.MemoryRequest,
 		MemoryLimit: o.MemoryLimit, EphemeralStorageRequest: o.EphemeralStorageRequest, EphemeralStorageLimit: o.EphemeralStorageLimit}, nil
@@ -288,7 +330,8 @@ var (
 	scopeContainers = []string{verify.RuntimeDocker, verify.RuntimePodman, verify.RuntimeKubernetes}
 	scopeDocker     = []string{verify.RuntimeDocker, verify.RuntimePodman}
 	scopeKubernetes = []string{verify.RuntimeKubernetes}
-	scopeConfigured = append([]string{scopeSSHEdit, verify.RuntimeHTTPS}, scopeContainers...)
+	scopeWorkspace  = append([]string{verify.RuntimeSubstrate}, scopeContainers...)
+	scopeConfigured = append([]string{scopeSSHEdit, verify.RuntimeHTTPS}, scopeWorkspace...)
 )
 
 // flagScope is whether a flag is set and the scopes it applies to.
@@ -301,28 +344,33 @@ type flagScope struct {
 func (o RemoteAddOptions) flagScopes() []flagScope {
 	sshAdd := []string{scopeSSHAdd}
 	return []flagScope{
+		{"proxy-host-key", o.ProxyHostKey != "", nil},
 		{"port", o.Port != 0, sshAdd}, {"system", o.System, sshAdd}, {"create-key", o.CreateKey, sshAdd},
 		{"dependencies", o.Dependencies, sshAdd}, {"binary", o.Binary != "", sshAdd}, {"version", o.Version != "", sshAdd},
 		{"ssh-config", o.SSHConfig != "", sshAdd}, {"dry-run", o.DryRun, sshAdd}, {"only", o.Only != "", sshAdd}, {"skip", o.Skip != "", sshAdd},
 		{"identity", o.Identity != "", []string{scopeSSHAdd, scopeSSHEdit}},
+		{"known-hosts", o.KnownHosts != "", []string{scopeSSHEdit}},
 		{"url", o.URL != "", []string{scopeSSHEdit, verify.RuntimeHTTPS}},
-		{"image", o.Image != "", scopeContainers}, {"workdir", o.Workdir != "", scopeContainers}, {"sync-mode", o.SyncMode != "", scopeContainers},
-		{"sync-exclude", len(o.SyncExclude) > 0, scopeContainers}, {"start", o.Start, scopeContainers},
+		{"backend", o.Backend != "", []string{verify.RuntimeSubstrate}},
+		{"image", o.Image != "", scopeContainers}, {"workdir", o.Workdir != "", scopeWorkspace}, {"sync-mode", o.SyncMode != "", scopeWorkspace},
+		{"sync-exclude", len(o.SyncExclude) > 0, scopeWorkspace}, {"start", o.Start, scopeWorkspace},
 		{"network", o.Network != "", scopeDocker}, {"volume", len(o.Volume) > 0, scopeDocker},
 		{"context", o.Context != "", scopeKubernetes}, {"connection", o.Connection != "", scopeKubernetes}, {"namespace", o.Namespace != "", scopeKubernetes},
 		{"cpu-request", o.CPURequest != "", scopeKubernetes}, {"cpu-limit", o.CPULimit != "", scopeKubernetes},
 		{"memory-request", o.MemoryRequest != "", scopeKubernetes}, {"memory-limit", o.MemoryLimit != "", scopeKubernetes},
 		{"ephemeral-storage-request", o.EphemeralStorageRequest != "", scopeKubernetes}, {"ephemeral-storage-limit", o.EphemeralStorageLimit != "", scopeKubernetes},
-		{"sync-down", len(o.SyncDown) > 0, append([]string{scopeSSHEdit}, scopeContainers...)},
+		{"sync-down", len(o.SyncDown) > 0, append([]string{scopeSSHEdit}, scopeWorkspace...)},
 		{"env-forward", len(o.EnvForward) > 0, scopeConfigured}, {"env-set", len(o.EnvSet) > 0, scopeConfigured},
-		{"project", o.Project, scopeConfigured},
 	}
 }
 
 // checkFlags refuses the flags set that do not apply to runtime.
 func (o RemoteAddOptions) checkFlags(runtime string, edit bool) error {
 	scope := runtime
-	if runtime == verify.RuntimeSSH {
+	switch runtime {
+	case verify.RuntimeProxy:
+		scope = scopeSSHEdit
+	case verify.RuntimeSSH:
 		scope = map[bool]string{false: scopeSSHAdd, true: scopeSSHEdit}[edit]
 	}
 	var refused []string
@@ -370,7 +418,7 @@ func startWrittenRunner(ctx context.Context, name string, written verify.RemoteR
 	if string(want) != string(got) {
 		return nil, fmt.Errorf("remote runner %s: another .gavel.yaml layer overrides the one written, so --start would start that one; check gavel remote list", name)
 	}
-	resolver, err := newRunnerResolver(".")
+	resolver, err := configuredRunnerResolver()
 	if err != nil {
 		return nil, err
 	}

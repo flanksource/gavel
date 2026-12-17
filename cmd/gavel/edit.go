@@ -14,6 +14,7 @@ import (
 
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/comments"
 	"github.com/flanksource/gavel/comments/agents"
 	commentapi "github.com/flanksource/gavel/comments/clicky"
 	"github.com/flanksource/gavel/editor"
@@ -160,6 +161,7 @@ func runEdit(ctx context.Context, opts EditOptions) (any, error) {
 		return nil, err
 	}
 	editorServer.Comments = commentapi.LocalActor(commentapi.Handler(editorServer.OpenComments), you)
+	comments.StartDeliveryReconciler(ctx, editorServer.OpenComments)
 	server := &http.Server{Handler: editorServer.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()

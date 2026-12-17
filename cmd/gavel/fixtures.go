@@ -300,7 +300,10 @@ func fixturesHelp(cmd *cobra.Command) api.Text {
 		Append("    ").Add(code("has_color(s)  has_ansi(s)  has_cursor_updates(s)  has_alt_screen(s)")).NewLine().
 		Add(sh("Extended gomplate functions")).
 		Append("    ").Add(code("stdout.JSON()  stdout.JSONArray()  YAML(stdout)  YAMLArray(stdout)")).NewLine().
-		Append("    ").Add(code("stdout.findAll(regex)  list.sortBy(x, key)  math.Abs(n)")).NewLine()
+		Append("    ").Add(code("stdout.findAll(regex)  list.sortBy(x, key)  math.Abs(n)")).NewLine().
+		Add(sh("Try CEL and CEL Script without running a fixture")).
+		Add(code("    gavel fixtures eval 'rows.map(r, r.ms).stats()' --data samples.yaml")).NewLine().
+		Add(code("    gavel fixtures eval --help")).Add(dim("  # syntax, script files and upstream references")).NewLine()
 
 	// Template variables
 	t = t.Add(h("TEMPLATE VARIABLES")).

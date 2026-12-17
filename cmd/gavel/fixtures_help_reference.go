@@ -24,7 +24,7 @@ func fixturesTypedHelp() api.Text {
 TYPED FIXTURES`, "font-bold text-cyan-400").NewLine().
 		Append(`  YAML and JSON files declare kind: Fixture and a nonempty steps list. Gavel
   runs those steps in author order. Each step selects its kind with kind:.
-  A step declaring exec: can omit kind: exec.`).NewLine().
+  A step declaring exec: can omit kind: exec. An eval: expression implies kind: eval.`).NewLine().
 		Append("  Registered kinds").NewLine().
 		Append("    "+strings.Join(fixtures.DefaultKinds.Names(), ", ")).NewLine().
 		Append("  Common step fields include id, if, cel, wait, retry, timeout, and export.").NewLine().
@@ -37,6 +37,33 @@ TYPED FIXTURES`, "font-bold text-cyan-400").NewLine().
   Each registered step kind has a branch in .document.properties.steps.items.oneOf.`).NewLine().
 		Append("    gavel fixtures --schema | jq '.document' > fixture-document.schema.json", "text-green-400").NewLine().
 		Append("    "+fixtureQuerySchemaCommand, "text-green-400").NewLine().NewLine().
+		Append("MONITORS", "font-bold text-cyan-400").NewLine().
+		Append(`  Add a monitors list to a fixture or step. Each entry is an exec, query
+  or eval step with an id. wait.until gates admission, cel guards the workload
+  and finishWhen stops it successfully. Use continueOnError for diagnostics.
+  Read monitors.db.row and monitors.db.samples in CEL.
+
+  monitors:
+    - id: db
+      kind: query
+      connection: lab
+      query: {$file: pressure.sql}
+      interval: 5s
+      wait: {until: row.cpu < 60, interval: 15s, attempts: 4}
+      cel: row.cpu < 60`).NewLine().NewLine().
+		Append("EVAL STEPS", "font-bold text-cyan-400").NewLine().
+		Append(`  Use eval: for CEL or CEL Script and kind: eval with value: for typed data.
+  Read files relative to the fixture with {$file: path, format: text|json|yaml}.
+  Text is the default. Paths can contain templates such as {{.params.name}}.
+  A list of objects also exposes rows, rowCount and truncated. records.threshold
+  controls recording (0 always, -1 never). Use records.kind to share a table.
+
+  - id: samples
+    kind: eval
+    value: {$file: samples.json, format: json}
+  - id: summary
+    eval: samples.value.map(r, r.ms).stats()
+    cel: value.p95 < 100`).NewLine().NewLine().
 		Append("QUERY STEPS", "font-bold text-cyan-400").NewLine().
 		Append(`  Set kind: query in YAML or JSON. The query field accepts text, an inline
   commons-db profile, or {profile: <name>, params: {...}} for a stored profile.

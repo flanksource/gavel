@@ -48,12 +48,54 @@ var _ = Describe("remote add, edit and rm", func() {
 			SyncDown: []string{".gavel/", "out/**"}, EnvSet: []string{"MODE=a=b"}, Workdir: "/workspace"},
 			verify.RemoteRunner{Docker: &verify.DockerRunner{Image: image, Binary: "podman", Volumes: []string{"/cache:/cache"}},
 				Sync: verify.RemoteRunnerSync{Down: []string{".gavel/", "out/**"}}, Env: verify.RemoteEnv{Set: map[string]string{"MODE": "a=b"}}}),
+		Entry("substrate", RemoteAddOptions{Runtime: "substrate", Backend: "dev"},
+			verify.RemoteRunner{Substrate: &verify.SubstrateRunner{Backend: "dev"}}),
 		Entry("kubernetes", RemoteAddOptions{Runtime: "kubernetes", Image: image, Context: "kind-dev", Namespace: "ci", CPULimit: "4"},
 			verify.RemoteRunner{Kubernetes: &verify.KubernetesRunner{Image: image, Context: "kind-dev", Namespace: "ci", Resources: verify.KubernetesResources{
 				Requests: verify.ResourceList{CPU: "100m", Memory: "128Mi"}, Limits: verify.ResourceList{CPU: "4", Memory: "8Gi", EphemeralStorage: "20Gi"}}}}),
 		Entry("https", RemoteAddOptions{Runtime: "https", URL: httpsURL, EnvForward: []string{"CI"}},
 			verify.RemoteRunner{HTTPS: &verify.HTTPSRunner{URL: httpsURL}, Env: verify.RemoteEnv{Forward: []string{"CI"}}}),
 	)
+
+	It("registers an SSH proxy without provisioning and keeps project edits and removal local", func() {
+		repo := GinkgoT().TempDir()
+		Expect(os.Mkdir(filepath.Join(repo, ".git"), 0o755)).To(Succeed())
+		sub := filepath.Join(repo, "module")
+		Expect(os.Mkdir(sub, 0o755)).To(Succeed())
+		previous := workingDir
+		DeferCleanup(func() { workingDir = previous })
+		workingDir = sub
+		Expect(runnerConfigPath(false, true)).To(Equal(filepath.Join(repo, verify.GavelConfigFileName)))
+
+		global := RemoteAddOptions{Args: []string{"builder"}, Runtime: "proxy", URL: "ssh://proxy.example:2222", Identity: "~/.ssh/personal", Global: true}
+		Expect(add(global)).To(Succeed())
+		project := RemoteAddOptions{Args: global.Args, Runtime: "ssh", URL: "ssh://team.example:2222", Project: true}
+		Expect(add(project)).To(Succeed())
+		Expect(add(project)).To(MatchError(ContainSubstring("already in")))
+		Expect(edit(RemoteAddOptions{Args: global.Args, Project: true, EnvForward: []string{"CI"}})).To(Succeed())
+		local := verify.RemoteRunner{SSH: &verify.SSHRunner{URL: project.URL}, Env: verify.RemoteEnv{Forward: []string{"CI"}}}
+		Expect(verify.LoadSingleGavelConfig(filepath.Join(repo, verify.GavelConfigFileName))).To(HaveField("Remote.Runners", HaveKeyWithValue("builder", local)))
+		Expect(configuredRunner("builder")).To(Equal(runnerConfig{name: "builder", path: filepath.Join(repo, verify.GavelConfigFileName), base: local}))
+		Expect(configuredRunners()).To(HaveKeyWithValue("builder", local))
+		_, err := runRemoteRemove(context.Background(), RemoteRemoveOptions{Args: global.Args, Project: true, SSHPort: 22})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(configuredRunner("builder")).To(Equal(runnerConfig{name: "builder", path: path, base: verify.RemoteRunner{SSH: &verify.SSHRunner{URL: global.URL, Identity: global.Identity, Proxy: true}}}))
+	})
+
+	It("keeps proxy ownership through edits and refuses standalone provisioning", func() {
+		const name = "managed"
+		opts := RemoteAddOptions{Args: []string{name}, Runtime: "proxy", URL: "ssh://admin@builder.example:2223"}
+		Expect(add(opts)).To(Succeed())
+		Expect(edit(RemoteAddOptions{Args: opts.Args, EnvForward: []string{"CI"}})).To(Succeed())
+		Expect(read(name).SSH.Proxy).To(BeTrue())
+		Expect(add(RemoteAddOptions{Args: []string{name, "admin@builder.example"}, DryRun: true, Force: true})).To(MatchError(ContainSubstring("gavel-proxy install")))
+		_, err := runRemoteUpdate(context.Background(), RemoteUpdateOptions{Args: opts.Args, SSHPort: 22, DryRun: true})
+		Expect(err).To(MatchError(ContainSubstring("gavel-proxy install")))
+		_, err = runRemoteRemove(context.Background(), RemoteRemoveOptions{Args: opts.Args, SSHPort: 22, Uninstall: true, DryRun: true})
+		Expect(err).To(MatchError(ContainSubstring("gavel-proxy")))
+		_, err = runRemoteRemove(context.Background(), RemoteRemoveOptions{Args: opts.Args, SSHPort: 22})
+		Expect(err).NotTo(HaveOccurred())
+	})
 
 	It("refuses to add over an existing runner unless --force replaces it", func() {
 		Expect(add(RemoteAddOptions{Args: []string{"linux"}, Runtime: "docker", Image: image, Network: "host"})).To(Succeed())
@@ -98,10 +140,14 @@ var _ = Describe("remote add, edit and rm", func() {
 		Entry("no runtime", RemoteAddOptions{Args: []string{"linux"}}, false, "set --runtime"),
 		Entry("no image", RemoteAddOptions{Args: []string{"linux"}, Runtime: "docker"}, false, "set --image"),
 		Entry("no https url", RemoteAddOptions{Args: []string{"hosted"}, Runtime: "https"}, false, "set --url"),
+		Entry("install flags on an existing proxy", RemoteAddOptions{Args: []string{"builder"}, Runtime: "ssh", URL: "ssh://proxy.example", System: true}, false, "--system: not for existing ssh runners"),
+		Entry("a host and proxy URL together", RemoteAddOptions{Args: []string{"builder", "host.example"}, URL: "ssh://proxy.example"}, false, "--url: not for new ssh runners"),
 		Entry("ssh without a host", RemoteAddOptions{Args: []string{"builder"}, Runtime: "ssh"}, false, "usage: gavel remote add builder <[user@]host[:sshport]>"),
 		Entry("no name", RemoteAddOptions{Runtime: "docker", Image: image}, false, "usage: gavel remote add <name>"),
 		Entry("a host for a container", RemoteAddOptions{Args: []string{"linux", "me@builder.example"}, Runtime: "docker"}, false, "a host argument is only for ssh runners"),
-		Entry("container flags for ssh", RemoteAddOptions{Args: []string{"builder", "me@builder.example"}, Image: image, Project: true}, false, "--image, --project: not for new ssh runners"),
+		Entry("container flags for ssh", RemoteAddOptions{Args: []string{"builder", "me@builder.example"}, Image: image, Project: true}, false, "--image: not for new ssh runners"),
+		Entry("conflicting layers", RemoteAddOptions{Args: []string{"builder"}, Global: true, Project: true}, false, "choose one of --global and --project"),
+		Entry("missing proxy endpoint", RemoteAddOptions{Args: []string{"builder"}, Runtime: "proxy"}, false, "set --url"),
 		Entry("ssh flags for docker", RemoteAddOptions{Args: []string{"linux"}, Runtime: "docker", Image: image, System: true, Port: 2222}, false, "--port, --system: not for docker runners"),
 		Entry("docker flags for kubernetes", RemoteAddOptions{Args: []string{"pods"}, Runtime: "kubernetes", Image: image, Network: "host"}, false, "--network: not for kubernetes runners"),
 		Entry("start for https", RemoteAddOptions{Args: []string{"hosted"}, Runtime: "https", URL: httpsURL, Start: true}, false, "--start: not for https runners"),
@@ -132,15 +178,15 @@ var _ = Describe("remote verbs on each runner kind", func() {
 			}
 			Expect(err).To(MatchError(wantErr))
 		},
-		Entry("start on https", "start", verify.RunnerHTTPS, "gavel remote start: runner r1 is https: start works on ssh, docker, kubernetes runners "+
+		Entry("start on https", "start", verify.RunnerHTTPS, "gavel remote start: runner r1 is https: start works on ssh, docker, kubernetes, substrate runners "+
 			"(an https runner is a gavel endpoint gavel test and lint push to, with nothing to start, sync or run commands in)"),
-		Entry("stop on https", "stop", verify.RunnerHTTPS, "gavel remote stop: runner r1 is https: stop works on ssh, docker, kubernetes runners "+
+		Entry("stop on https", "stop", verify.RunnerHTTPS, "gavel remote stop: runner r1 is https: stop works on ssh, docker, kubernetes, substrate runners "+
 			"(an https runner is a gavel endpoint gavel test and lint push to, with nothing to start, sync or run commands in)"),
-		Entry("update on https", "update", verify.RunnerHTTPS, "gavel remote update: runner r1 is https: update works on ssh, docker, kubernetes runners "+
+		Entry("update on https", "update", verify.RunnerHTTPS, "gavel remote update: runner r1 is https: update works on ssh, docker, kubernetes, substrate runners "+
 			"(an https runner is a gavel endpoint gavel test and lint push to, with nothing to start, sync or run commands in)"),
-		Entry("sync on https", "sync", verify.RunnerHTTPS, "gavel remote sync: runner r1 is https: sync works on ssh, docker, kubernetes runners "+
+		Entry("sync on https", "sync", verify.RunnerHTTPS, "gavel remote sync: runner r1 is https: sync works on ssh, docker, kubernetes, substrate runners "+
 			"(an https runner is a gavel endpoint gavel test and lint push to, with nothing to start, sync or run commands in)"),
-		Entry("exec on https", "exec", verify.RunnerHTTPS, "gavel remote exec: runner r1 is https: exec works on ssh, docker, kubernetes runners "+
+		Entry("exec on https", "exec", verify.RunnerHTTPS, "gavel remote exec: runner r1 is https: exec works on ssh, docker, kubernetes, substrate runners "+
 			"(an https runner is a gavel endpoint gavel test and lint push to, with nothing to start, sync or run commands in)"),
 		Entry("shell on ssh", "shell", verify.RunnerSSH, "gavel remote shell: runner r1 is ssh: shell works on docker, kubernetes runners (ssh runners run gavel subcommands only)"),
 		Entry("shell on https", "shell", verify.RunnerHTTPS, "gavel remote shell: runner r1 is https: shell works on docker, kubernetes runners "+

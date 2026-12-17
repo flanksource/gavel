@@ -142,7 +142,7 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 	if err != nil {
 		return fmt.Errorf("remote runners: %w", err)
 	}
-	runnerOpts.Runners = runners
+	runnerOpts.Runners = runners.ForFixtures()
 	pageRuntime, err := pageRuntimeOptions(wd)
 	if err != nil {
 		return err
@@ -161,6 +161,14 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 		return err
 	}
 	runnerOpts.Resume = resumed.Resume
+	if runnerOpts.Format == "pretty" {
+		if !cmd.Flags().Changed("show-stdout") || runnerOpts.Display.ShowStdout.ShouldShow(false) {
+			runnerOpts.Stdout = cmd.OutOrStdout()
+		}
+		if !cmd.Flags().Changed("show-stderr") || runnerOpts.Display.ShowStderr.ShouldShow(false) {
+			runnerOpts.Stderr = cmd.ErrOrStderr()
+		}
+	}
 
 	runner, err := fixtures.NewRunner(runnerOpts)
 	if err != nil {
@@ -180,6 +188,9 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 		if err := saveFixtureRun(finishedRun{Opts: runOpts, Started: started, Err: runErr}, runner, tree); err != nil {
 			runErr = errors.Join(runErr, err)
 		}
+		if runnerOpts.Stdout != nil || runnerOpts.Stderr != nil {
+			hideStreamedOutput(tree, runnerOpts)
+		}
 		if runner.BenchmarkReport() != nil && strings.EqualFold(runnerOpts.Format, "json") {
 			data, err := os.ReadFile(runner.BenchmarkReport().Path)
 			if err != nil {
@@ -198,6 +209,21 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 		}
 	}
 	return runErr
+}
+
+func hideStreamedOutput(tree *fixtures.FixtureNode, opts fixtures.RunnerOptions) {
+	display := *opts.Display
+	if opts.Stdout != nil {
+		display.ShowStdout = fixtures.OutputNever
+	}
+	if opts.Stderr != nil {
+		display.ShowStderr = fixtures.OutputNever
+	}
+	tree.Walk(func(node *fixtures.FixtureNode) {
+		if result := node.Results; result != nil && (result.Type == "go" || result.Metadata["runsOn"] != nil) {
+			result.Display = &display
+		}
+	})
 }
 
 // fixtureMaxWorkers resolves fixture parallelism from --max-concurrent, but only

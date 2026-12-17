@@ -293,7 +293,7 @@ func fixtureWorkerIO(args []string) (wio fixtures.WorkerIO, err error) {
 		if err != nil {
 			return wio, fmt.Errorf("remote runners: %w", err)
 		}
-		wio.Runners = resolver
+		wio.Runners = resolver.ForFixtures()
 		return wio, nil
 	case len(args) == 1 && args[0] == fixtures.WorkerStdioFlag:
 		return fixtures.WorkerStdIO()

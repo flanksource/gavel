@@ -35,19 +35,20 @@ const workspaceFlagHelp = "Workspace on the runner to run in; default one per gi
 // other kind fails naming it. ssh runners reach start, stop, sync and exec
 // through their driver, which refuses what a gavel ssh service cannot do.
 var remoteVerbKinds = map[string][]string{
-	"start":      {verify.RunnerSSH, verify.RunnerDocker, verify.RunnerKubernetes},
-	"stop":       {verify.RunnerSSH, verify.RunnerDocker, verify.RunnerKubernetes},
-	"update":     {verify.RunnerSSH, verify.RunnerDocker, verify.RunnerKubernetes},
-	"sync":       {verify.RunnerSSH, verify.RunnerDocker, verify.RunnerKubernetes},
-	"exec":       {verify.RunnerSSH, verify.RunnerDocker, verify.RunnerKubernetes},
+	"start":      {verify.RunnerSSH, verify.RunnerDocker, verify.RunnerKubernetes, verify.RunnerSubstrate},
+	"stop":       {verify.RunnerSSH, verify.RunnerDocker, verify.RunnerKubernetes, verify.RunnerSubstrate},
+	"update":     {verify.RunnerSSH, verify.RunnerDocker, verify.RunnerKubernetes, verify.RunnerSubstrate},
+	"sync":       {verify.RunnerSSH, verify.RunnerDocker, verify.RunnerKubernetes, verify.RunnerSubstrate},
+	"exec":       {verify.RunnerSSH, verify.RunnerDocker, verify.RunnerKubernetes, verify.RunnerSubstrate},
 	"shell":      {verify.RunnerDocker, verify.RunnerKubernetes},
-	"workspaces": {verify.RunnerSSH, verify.RunnerDocker, verify.RunnerKubernetes},
+	"workspaces": {verify.RunnerSSH, verify.RunnerDocker, verify.RunnerKubernetes, verify.RunnerSubstrate},
 }
 
 // remoteKindNotes say why a kind lacks a verb.
 var remoteKindNotes = map[string]string{
-	verify.RunnerSSH:   "ssh runners run gavel subcommands only",
-	verify.RunnerHTTPS: "an https runner is a gavel endpoint gavel test and lint push to, with nothing to start, sync or run commands in",
+	verify.RunnerSubstrate: "substrate does not provide a terminal",
+	verify.RunnerSSH:       "ssh runners run gavel subcommands only",
+	verify.RunnerHTTPS:     "an https runner is a gavel endpoint gavel test and lint push to, with nothing to start, sync or run commands in",
 }
 
 // checkVerbKind fails unless verb works on a runner of kind.
@@ -120,14 +121,14 @@ func runnerFor(verb, name, workspace string) (verbRunner, error) {
 	if err != nil {
 		return verbRunner{}, err
 	}
-	if err := checkVerbKind(verb, name, cfg.Kind()); err != nil {
+	if err := checkVerbKind(verb, name, cfg.base.Kind()); err != nil {
 		return verbRunner{}, err
 	}
-	resolver, err := newRunnerResolver(".")
+	resolver, err := configuredRunnerResolver()
 	if err != nil {
 		return verbRunner{}, err
 	}
-	return verbRunner{resolver: resolver.WithWorkspace(workspace), name: name, kind: cfg.Kind()}, nil
+	return verbRunner{resolver: resolver.WithWorkspace(workspace), name: name, kind: cfg.base.Kind()}, nil
 }
 
 // statusReport is the runner's status as a one-row report.

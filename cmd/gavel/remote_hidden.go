@@ -59,6 +59,14 @@ func newRemoteRSHCommand() *cobra.Command {
 	}
 }
 
+func configuredRunnerResolver() (*runner.Resolver, error) {
+	wd, err := getWorkingDir()
+	if err != nil {
+		return nil, err
+	}
+	return newRunnerResolver(wd)
+}
+
 // newRunnerResolver resolves the runners configured for workDir, from its
 // .gavel.yaml layers; runners sync its workspace: its git root, else workDir
 // itself.

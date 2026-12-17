@@ -64,6 +64,8 @@ func runnerRows(runners map[string]verify.RemoteRunner) RunnerRows {
 			row.Where, row.WorkDir, row.Sync = r.Docker.Image, r.Root(), r.SyncMode()
 		case r.Kubernetes != nil:
 			row.Where, row.WorkDir, row.Sync = r.Kubernetes.Image, r.Root(), r.SyncMode()
+		case r.Substrate != nil:
+			row.Where, row.WorkDir, row.Sync = r.Substrate.Backend, r.Root(), r.SyncMode()
 		case r.SSH != nil:
 			row.Sync = verify.SyncGit
 		}

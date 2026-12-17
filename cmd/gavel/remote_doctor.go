@@ -108,7 +108,7 @@ func runRemoteDoctor(ctx context.Context, opts RemoteDoctorOptions) (any, error)
 	var report RemoteDoctorReport
 	var pushed []string
 	for _, name := range names {
-		if kind := config.Runners[name].Kind(); kind == verify.RunnerDocker || kind == verify.RunnerKubernetes {
+		if kind := config.Runners[name].Kind(); kind == verify.RunnerDocker || kind == verify.RunnerKubernetes || kind == verify.RunnerSubstrate {
 			probe, err := probeRunner(ctx, name, kind)
 			if err != nil {
 				return nil, err
@@ -156,7 +156,7 @@ func doctorRunners(ctx context.Context, config verify.RemoteConfig, names []stri
 func probeRunner(ctx context.Context, name, kind string) (RunnerProbe, error) {
 	out := RunnerProbe{Runner: name, Kind: kind}
 	fmt.Fprintf(os.Stderr, "===== remote doctor: %s =====\n", name)
-	resolver, err := newRunnerResolver(".")
+	resolver, err := configuredRunnerResolver()
 	if err != nil {
 		return out, err
 	}

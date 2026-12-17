@@ -44,6 +44,8 @@ func (d runnerDetection) DefaultRuntime() string {
 func detectRunnerChoices(ctx context.Context, workDir string) (runnerDetection, error) {
 	d := runnerDetection{Runtimes: map[string]string{
 		verify.RuntimeSSH:        "Install gavel on a host over your own ssh and run its gavel ssh service.",
+		verify.RuntimeProxy:      "Register an existing SSH runner or Gavel Proxy by URL without installing anything.",
+		verify.RuntimeSubstrate:  "An environment on a named Captain Substrate backend.",
 		verify.RuntimeKubernetes: "A bare pod in a kubeconfig context or a kubernetes connection.",
 		verify.RuntimeHTTPS:      "A gavel endpoint reached by git push over https; takes gavel test and lint offload only.",
 	}}

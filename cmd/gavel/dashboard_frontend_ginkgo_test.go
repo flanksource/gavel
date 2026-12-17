@@ -30,7 +30,7 @@ var _ = Describe("dashboard browser startup", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		const dashboardURL = "http://localhost:19093"
-		Expect(runDashboardFrontend(ctx, nil, dashboardURL, opts)).To(Succeed())
+		Expect(runDashboardFrontend(ctx, dashboardURL, opts)).To(Succeed())
 		if wantOpen {
 			Eventually(func() string {
 				data, _ := os.ReadFile(called)
