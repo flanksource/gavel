@@ -12,6 +12,13 @@ imagePullSecrets: []
 # issued for it, GitHub Actions OIDC tokens name it as their audience, and sandbox jobs call it.
 publicURL: ""
 
+# The Gavel Chrome extension, whose cookie-signed writes the dashboard accepts besides its own.
+chromeExtension:
+  # The published extension's ID (32 letters a to p): only that extension is trusted.
+  id: ""
+  # Trust any Chrome extension, for unpacked builds whose ID differs per install. Not with id.
+  trustAny: false
+
 clerk:
   # Clerk Frontend API URL, such as https://clerk.example.com.
   issuer: ""

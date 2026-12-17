@@ -54,6 +54,15 @@ spec:
             - /var/lib/gavel
             - --properties-file
             - /etc/gavel/gavel.properties
+            {{- with .Values.chromeExtension }}
+            {{- if .id }}
+            - --chrome-extension-id
+            - {{ .id | quote }}
+            {{- end }}
+            {{- if .trustAny }}
+            - --trust-any-chrome-extension
+            {{- end }}
+            {{- end }}
             {{- if .Values.workspace.substrate.enabled }}
             - --workspace-ssh
             - --workspace-proxy-url

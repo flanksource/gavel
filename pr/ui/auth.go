@@ -26,6 +26,12 @@ type Authenticator struct {
 	Members *api.Members
 	// PublicURL is the dashboard's origin; cookie-authenticated writes must come from it.
 	PublicURL string
+	// ChromeExtensionID, when set, is the one Chrome extension whose cookie-signed writes are
+	// accepted. An extension with access to the dashboard already acts as its user there.
+	ChromeExtensionID string
+	// TrustAnyChromeExtension accepts cookie-signed writes from any Chrome extension, for
+	// unpacked builds whose ID differs per install. Websites can't send a chrome-extension Origin.
+	TrustAnyChromeExtension bool
 }
 
 // authFailure is a rejected request: its status, a stable code clients branch on, and why.
@@ -171,11 +177,18 @@ func unsafeMethod(method string) bool {
 	return false
 }
 
-// sameOrigin reports a request from the dashboard's own pages: an Origin equal to
-// PublicURL, or, without an Origin, the browser's Sec-Fetch-Site: same-origin.
+// sameOrigin reports a request from the dashboard's own pages or a trusted Chrome extension:
+// an Origin equal to PublicURL or the trusted extension's, or, without an Origin, the
+// browser's Sec-Fetch-Site: same-origin.
 func (a *Authenticator) sameOrigin(r *http.Request) bool {
 	if origin := r.Header.Get("Origin"); origin != "" {
-		return origin == strings.TrimSuffix(a.PublicURL, "/")
+		if origin == strings.TrimSuffix(a.PublicURL, "/") {
+			return true
+		}
+		if a.ChromeExtensionID != "" {
+			return origin == "chrome-extension://"+a.ChromeExtensionID
+		}
+		return a.TrustAnyChromeExtension && strings.HasPrefix(origin, "chrome-extension://")
 	}
 	return r.Header.Get("Sec-Fetch-Site") == "same-origin"
 }
