@@ -43,18 +43,20 @@ func CoverTest(opts RunOptions, test parsers.Test, profile string) error {
 		}
 		focus.Focus.Regex = []string{strings.Join(segments, "/")}
 	case parsers.Ginkgo:
-		bootstrap, err := parsers.GinkgoBootstrap(filepath.Join(o.WorkDir, target))
-		if err != nil {
-			return err
-		}
 		plan.ginkgo = []string{target}
 		focus.Focus.Regex = []string{ginkgoFocus(test)}
-		focus.ExtraArgs = append(focus.ExtraArgs, "-run=^"+regexp.QuoteMeta(bootstrap)+"$")
 	default:
 		return fmt.Errorf("per-test coverage needs a go test or ginkgo test, not %s", test.Framework)
 	}
 	if plan.opts, err = configured.Merge(focus); err != nil {
 		return err
+	}
+	if test.Framework == parsers.Ginkgo {
+		bootstrap, err := runners.GinkgoBootstrap(filepath.Join(o.WorkDir, target), plan.opts.Tags)
+		if err != nil {
+			return err
+		}
+		plan.opts.ExtraArgs = append(plan.opts.ExtraArgs, "-run=^"+regexp.QuoteMeta(bootstrap)+"$")
 	}
 	process, err := o.buildGoBatchCommand(plan, 0)
 	if err != nil {

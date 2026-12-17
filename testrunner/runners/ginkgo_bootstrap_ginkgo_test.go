@@ -1,4 +1,4 @@
-package parsers
+package runners
 
 import (
 	"os"
@@ -20,7 +20,7 @@ var _ = Describe("Ginkgo bootstrap detection", func() {
 		} {
 			Expect(os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600)).To(Succeed())
 		}
-		Expect(GinkgoBootstrap(dir)).To(Equal(want))
+		Expect(GinkgoBootstrap(dir, nil)).To(Equal(want))
 	},
 		Entry("dot import", "package app\n\nfunc TestApp(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, \"app\") }\n", "TestApp"),
 		Entry("qualified call after a nested block", "package app\n\nfunc TestApp(t *testing.T) { if testing.Short() { t.Skip() }; ginkgo.RunSpecs(t, \"app\") }\n", "TestApp"),
@@ -28,7 +28,20 @@ var _ = Describe("Ginkgo bootstrap detection", func() {
 
 	It("says which directory has no suite", func() {
 		dir := GinkgoT().TempDir()
-		_, err := GinkgoBootstrap(dir)
+		_, err := GinkgoBootstrap(dir, nil)
 		Expect(err).To(MatchError(ContainSubstring("no Test function calling RunSpecs in " + dir)))
+	})
+
+	It("picks the suite the build tags include and skips the rest, even unparsable ones", func() {
+		dir := GinkgoT().TempDir()
+		for name, content := range map[string]string{
+			"a_broken_test.go":      "//go:build never\n\npackage app\n\nfunc {\n",
+			"app_test.go":           "//go:build !integration\n\npackage app\n\nfunc TestApp(t *testing.T) { RunSpecs(t, \"app\") }\n",
+			"a_integration_test.go": "//go:build integration\n\npackage app\n\nfunc TestIntegration(t *testing.T) { RunSpecs(t, \"integration\") }\n",
+		} {
+			Expect(os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600)).To(Succeed())
+		}
+		Expect(GinkgoBootstrap(dir, nil)).To(Equal("TestApp"))
+		Expect(GinkgoBootstrap(dir, []string{"integration"})).To(Equal("TestIntegration"))
 	})
 })
