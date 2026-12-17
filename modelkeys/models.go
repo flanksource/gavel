@@ -193,7 +193,7 @@ func takesEffort(known *registry.KnownModel, model, effort string) error {
 
 // SetModels sets what org's key id's runs may call, returning the key.
 func (s Store) SetModels(ctx context.Context, org, id uuid.UUID, settings ModelSettings) (Summary, error) {
-	current, err := s.get(ctx, org, id)
+	current, err := s.Key(ctx, org, id)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -207,5 +207,5 @@ func (s Store) SetModels(ctx context.Context, org, id uuid.UUID, settings ModelS
 		settings.Models, settings.DefaultModel, settings.DefaultEffort, id).Error; err != nil {
 		return Summary{}, fmt.Errorf("save the models organization %s's %s key %q enables: %w", org, current.Provider, current.Name, err)
 	}
-	return s.get(ctx, org, id)
+	return s.Key(ctx, org, id)
 }

@@ -73,7 +73,7 @@ func (u BudgetUse) Reached(b Budget) bool { return u.Used >= b.Amount }
 
 // SetBudget sets the budget of org's key id, or takes it away when b is nil, returning the key.
 func (s Store) SetBudget(ctx context.Context, org, id uuid.UUID, b *Budget) (Summary, error) {
-	current, err := s.get(ctx, org, id)
+	current, err := s.Key(ctx, org, id)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -88,7 +88,7 @@ func (s Store) SetBudget(ctx context.Context, org, id uuid.UUID, b *Budget) (Sum
 	if err := s.DB.WithContext(ctx).Exec(`UPDATE org_model_keys SET budget = ?::jsonb WHERE id = ?`, set, id).Error; err != nil {
 		return Summary{}, fmt.Errorf("set the budget of organization %s's %s key %q: %w", org, current.Provider, current.Name, err)
 	}
-	return s.get(ctx, org, id)
+	return s.Key(ctx, org, id)
 }
 
 // BudgetUse is how much of key's budget the calls on it used in its window as of now; nil when it

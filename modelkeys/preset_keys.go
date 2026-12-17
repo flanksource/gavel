@@ -55,7 +55,7 @@ func (s Store) presetKeys(ctx context.Context, org uuid.UUID, where string, args
 // each must be org's key of its provider.
 func (s Store) SetPresetKeys(ctx context.Context, org uuid.UUID, preset string, keys map[string]uuid.UUID) error {
 	for provider, id := range keys {
-		key, err := s.get(ctx, org, id)
+		key, err := s.Key(ctx, org, id)
 		if err != nil {
 			return err
 		}

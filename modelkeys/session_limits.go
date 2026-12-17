@@ -82,7 +82,7 @@ func (l SessionLimits) budget() api.Budget {
 // SetSessionLimits sets the session limits of org's key id, returning the key; zero limits take
 // them away.
 func (s Store) SetSessionLimits(ctx context.Context, org, id uuid.UUID, limits SessionLimits) (Summary, error) {
-	current, err := s.get(ctx, org, id)
+	current, err := s.Key(ctx, org, id)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -92,5 +92,5 @@ func (s Store) SetSessionLimits(ctx context.Context, org, id uuid.UUID, limits S
 	if err := s.DB.WithContext(ctx).Exec(`UPDATE org_model_keys SET session_limits = ?::jsonb WHERE id = ?`, limits, id).Error; err != nil {
 		return Summary{}, fmt.Errorf("set the session limits of organization %s's %s key %q: %w", org, current.Provider, current.Name, err)
 	}
-	return s.get(ctx, org, id)
+	return s.Key(ctx, org, id)
 }

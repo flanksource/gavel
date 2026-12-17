@@ -213,7 +213,7 @@ func (s Store) Add(ctx context.Context, org uuid.UUID, user *uuid.UUID, key NewK
 	if err != nil {
 		return Summary{}, err
 	}
-	return s.get(ctx, org, added.ID)
+	return s.Key(ctx, org, added.ID)
 }
 
 // Edit renames org's key id and, given a value, replaces it, returning it.
@@ -222,7 +222,7 @@ func (s Store) Edit(ctx context.Context, org uuid.UUID, user *uuid.UUID, id uuid
 	if err != nil {
 		return Summary{}, err
 	}
-	current, err := s.get(ctx, org, id)
+	current, err := s.Key(ctx, org, id)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -250,12 +250,12 @@ func (s Store) Edit(ctx context.Context, org uuid.UUID, user *uuid.UUID, id uuid
 	if err != nil {
 		return Summary{}, err
 	}
-	return s.get(ctx, org, id)
+	return s.Key(ctx, org, id)
 }
 
 // Use makes org's key id the one its runs use, setting its provider's other keys aside.
 func (s Store) Use(ctx context.Context, org, id uuid.UUID) error {
-	key, err := s.get(ctx, org, id)
+	key, err := s.Key(ctx, org, id)
 	if err != nil {
 		return err
 	}
@@ -381,7 +381,7 @@ func article(label string) string {
 // has others needs takeOver, another of them, which runs and those presets use from then on. The
 // presets naming the provider's only key name none of it once it is gone.
 func (s Store) Delete(ctx context.Context, org, id uuid.UUID, takeOver *uuid.UUID) error {
-	key, err := s.get(ctx, org, id)
+	key, err := s.Key(ctx, org, id)
 	if err != nil {
 		return err
 	}
@@ -404,7 +404,7 @@ func (s Store) Delete(ctx context.Context, org, id uuid.UUID, takeOver *uuid.UUI
 		case takeOver != nil && *takeOver == id:
 			return fmt.Errorf("%w: the key runs use instead can't be the key deleted", ErrInvalidKey)
 		case takeOver != nil:
-			next, err := s.get(ctx, org, *takeOver)
+			next, err := s.Key(ctx, org, *takeOver)
 			if err != nil {
 				return err
 			}
@@ -513,8 +513,8 @@ func (s Store) StepModel(ctx context.Context, org uuid.UUID, user *uuid.UUID, pr
 	return "", nil
 }
 
-// get returns org's key id.
-func (s Store) get(ctx context.Context, org, id uuid.UUID) (Summary, error) {
+// Key returns org's key id, without its value.
+func (s Store) Key(ctx context.Context, org, id uuid.UUID) (Summary, error) {
 	var keys []Summary
 	if err := s.DB.WithContext(ctx).Raw(`SELECT `+summaryColumns+` FROM `+summaryFrom+` WHERE k.org_id = ? AND k.id = ?`, org, id).
 		Scan(&keys).Error; err != nil {
@@ -622,7 +622,7 @@ func (s Store) RunOrgKey(ctx context.Context, org, run uuid.UUID, provider strin
 	case len(rows) == 1 && rows[0].Personal:
 		return Summary{}, false, nil
 	case len(rows) == 1 && rows[0].KeyID != nil:
-		key, err := s.get(ctx, org, *rows[0].KeyID)
+		key, err := s.Key(ctx, org, *rows[0].KeyID)
 		return key, err == nil, err
 	}
 	return s.InUseOf(ctx, org, provider)

@@ -368,6 +368,37 @@ func TestDispatcherRecordsTheKeyEachRunStartsWith(t *testing.T) {
 	assert.Equal(t, int64(1), pinned)
 }
 
+func TestDispatcherGivesARunTheKeyItsPresetsNameOverTheMembersOwn(t *testing.T) {
+	executor := &memoryExecutor{output: "ok\n"}
+	dispatcher, db, _, org := newDispatcher(t, executor)
+	withModelKeys(t, dispatcher)
+	addModelKey(t, dispatcher.Keys, org, "anthropic-api-key", "sk-ant-api01-dispatch-test")
+	research, err := dispatcher.Keys.Add(t.Context(), org, nil, modelkeys.NewKey{Name: "Research", Kind: "anthropic-api-key", Value: "sk-ant-api03-dispatch-research"})
+	require.NoError(t, err)
+	user := uuid.New()
+	require.NoError(t, db.Exec(`INSERT INTO users (id, issuer, clerk_user_id) VALUES (?, 'https://clerk.example', 'user_ada')`, user).Error)
+	_, err = dispatcher.Keys.SetPersonal(t.Context(), user, "claude-code-oauth-token", "sk-ant-oat01-dispatch-test-9876")
+	require.NoError(t, err)
+
+	spec := RunSpec{Kind: "agent", Provider: "anthropic", PresetKeys: map[string]uuid.UUID{"anthropic": research.ID}}
+	run, err := dispatcher.Start(t.Context(), tenant.Scope{OrgID: org, UserID: &user}, spec, nil)
+	require.NoError(t, err)
+	_, err = run.Wait(t.Context())
+	require.NoError(t, err)
+	value, err := dispatcher.Keys.RunValue(t.Context(), org, run.ID, "anthropic")
+	require.NoError(t, err)
+	assert.Equal(t, "sk-ant-api03-dispatch-research", value, "the key the run's presets name, not Ada's subscription nor the one runs use")
+
+	key, ok, err := dispatcher.ModelKey(t.Context(), org, &user, "anthropic", spec.PresetKeys)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "Research", key.Name)
+	key, ok, err = dispatcher.ModelKey(t.Context(), org, &user, "anthropic", nil)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "claude-code-oauth-token", key.Kind, "without presets naming one, the member's own")
+}
+
 func TestDispatcherRefusesAnAgentRunWithoutAKeyOfItsModelsProvider(t *testing.T) {
 	executor := &memoryExecutor{output: "ok\n"}
 	dispatcher, db, _, org := newDispatcher(t, executor)

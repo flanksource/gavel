@@ -18,6 +18,7 @@ import (
 	"github.com/flanksource/captain/pkg/ai/history"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptrun"
+	"github.com/flanksource/captain/pkg/runtimeprofiles"
 	"github.com/flanksource/commons-db/shell"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/commitauthor"
@@ -62,7 +63,7 @@ func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (res
 	id := uuid.New()
 	todo := r.TodoID
 	spec := sandbox.RunSpec{Kind: "agent", RepoID: r.Repo.ID, Ref: "HEAD", SHA: r.SHA, TodoID: &todo}
-	model, err := r.stepModel(ctx, run.Input.Resolved.Spec.Model, &spec)
+	model, err := r.stepModel(ctx, run.Input, &spec)
 	if err != nil {
 		return result, err
 	}
@@ -74,10 +75,14 @@ func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (res
 	return r.dispatch(ctx, id, spec, run, spec.SHA, model)
 }
 
-// stepModel is the model a step's run calls, asked as model: on the keys the run uses, as onKey
-// and fallbacksOnKeys run it. It sets spec's Models, Provider, Requested, FallbackProviders and
-// DroppedFallbacks to match.
-func (r *SubstrateRunner) stepModel(ctx context.Context, model api.Model, spec *sandbox.RunSpec) (_ api.Model, err error) {
+// stepModel is the model a step's run, in, calls: its resolved model on the keys the run uses, as
+// onKey and fallbacksOnKeys run it, with the keys its presets name. It sets spec's PresetKeys,
+// Models, Provider, Requested, FallbackProviders and DroppedFallbacks to match.
+func (r *SubstrateRunner) stepModel(ctx context.Context, in promptrun.Input, spec *sandbox.RunSpec) (_ api.Model, err error) {
+	model := in.Resolved.Spec.Model
+	if spec.PresetKeys, err = r.presetKeys(ctx, in.RuntimePresets); err != nil {
+		return model, err
+	}
 	asked := model.Name
 	if model, err = model.Expand(); err != nil {
 		return model, fmt.Errorf("read the step's model %q: %w", asked, err)
@@ -97,11 +102,11 @@ func (r *SubstrateRunner) stepModel(ctx context.Context, model api.Model, spec *
 	} else if provider, err = todorun.ModelProvider(model); err != nil {
 		return model, fmt.Errorf("the step's model %q is no provider's gavel knows, so it can't tell which model key the run needs: %w", model.Name, err)
 	}
-	model, requested, _, err := r.onKey(ctx, provider, model)
+	model, requested, _, err := r.onKey(ctx, provider, model, spec.PresetKeys)
 	if err != nil {
 		return model, err
 	}
-	model, fallbackProviders, dropped, err := r.fallbacksOnKeys(ctx, provider, model)
+	model, fallbackProviders, dropped, err := r.fallbacksOnKeys(ctx, provider, model, spec.PresetKeys)
 	if err != nil {
 		return model, err
 	}
@@ -116,7 +121,7 @@ func (r *SubstrateRunner) stepModel(ctx context.Context, model api.Model, spec *
 func (r *SubstrateRunner) RunPR(ctx context.Context, run lifecycle.RemoteRun, base string) (promptrun.Result, error) {
 	pr := run.Hooks.PR
 	spec := sandbox.RunSpec{Kind: "agent", RepoID: r.Repo.ID, Ref: fmt.Sprintf("refs/pull/%d/head", pr.Number), SHA: pr.Target.HeadSHA, PR: pr.URL, Step: run.Input.Record.SpecProfile}
-	model, err := r.stepModel(ctx, run.Input.Resolved.Spec.Model, &spec)
+	model, err := r.stepModel(ctx, run.Input, &spec)
 	if err != nil {
 		return promptrun.Result{}, err
 	}
@@ -259,11 +264,30 @@ func apiTranscript(ctx context.Context, record *promptrun.Recording) (string, *o
 	return filepath.Base(path), transcript, nil
 }
 
-// onKey is model as the key provider's runs use enables it (see sandbox.Dispatcher.ModelKey): on
-// the key's default in place of a model or effort it doesn't enable, with requested saying what
-// the step asked for then. The user's own key enables every model. keyed says there is that key.
-func (r *SubstrateRunner) onKey(ctx context.Context, provider string, model api.Model) (_ api.Model, requested string, keyed bool, err error) {
-	key, ok, err := r.Dispatcher.ModelKey(ctx, r.Scope.OrgID, r.Scope.UserID, provider)
+// presetKeys are the organization's keys, by provider, that the run's presets name: a later
+// preset's key of a provider takes the place of an earlier one's. None without presets, or when the
+// dispatcher gives runs no keys.
+func (r *SubstrateRunner) presetKeys(ctx context.Context, presets *runtimeprofiles.PresetResolution) (map[string]uuid.UUID, error) {
+	if presets == nil || len(presets.Presets) == 0 || r.Dispatcher.CredentialURI == nil {
+		return nil, nil
+	}
+	named, err := r.Dispatcher.Keys.AllPresetKeys(ctx, r.Scope.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	keys := map[string]uuid.UUID{}
+	for _, preset := range presets.Presets {
+		maps.Copy(keys, named[preset.ID])
+	}
+	return keys, nil
+}
+
+// onKey is model as the key provider's runs use enables it (see sandbox.Dispatcher.ModelKey, which
+// presetKeys go to): on the key's default in place of a model or effort it doesn't enable, with
+// requested saying what the step asked for then. The user's own key enables every model. keyed
+// says there is that key.
+func (r *SubstrateRunner) onKey(ctx context.Context, provider string, model api.Model, presetKeys map[string]uuid.UUID) (_ api.Model, requested string, keyed bool, err error) {
+	key, ok, err := r.Dispatcher.ModelKey(ctx, r.Scope.OrgID, r.Scope.UserID, provider, presetKeys)
 	if err != nil {
 		return model, "", false, fmt.Errorf("load the %s key the run uses, which says the models it may call: %w", modelkeys.ProviderLabel(provider), err)
 	}
@@ -298,7 +322,7 @@ func (r *SubstrateRunner) onKey(ctx context.Context, provider string, model api.
 // effort its key enables, as onKey runs a model; providers are the providers of their keys other
 // than provider, and dropped are the fallbacks no key enables, which the run goes without. A
 // fallback naming no effort takes model's when it is of provider, as captain runs it.
-func (r *SubstrateRunner) fallbacksOnKeys(ctx context.Context, provider string, model api.Model) (_ api.Model, providers, dropped []string, err error) {
+func (r *SubstrateRunner) fallbacksOnKeys(ctx context.Context, provider string, model api.Model, presetKeys map[string]uuid.UUID) (_ api.Model, providers, dropped []string, err error) {
 	kept := make(api.ModelList, 0, len(model.Fallbacks))
 	for _, fallback := range model.Fallbacks {
 		if fallback, err = fallback.Expand(); err != nil {
@@ -315,7 +339,7 @@ func (r *SubstrateRunner) fallbacksOnKeys(ctx context.Context, provider string, 
 		if fallback.Effort == "" && fallbackProvider == provider {
 			fallback.Effort = model.Effort
 		}
-		ran, _, keyed, err := r.onKey(ctx, fallbackProvider, fallback)
+		ran, _, keyed, err := r.onKey(ctx, fallbackProvider, fallback, presetKeys)
 		if err != nil {
 			return model, nil, nil, err
 		}
