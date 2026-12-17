@@ -387,6 +387,22 @@ func TestSubstrateRunnerCapsARunsSpendAtWhatItsModelCostBudgetLeaves(t *testing.
 	assert.Equal(t, 2.0, env.in.Resolved.Spec.Budget.Cost, "a step's own lower ceiling stays")
 }
 
+func TestSubstrateRunnerLeavesTheSpendOfARunOnTheUsersOwnKeyUncapped(t *testing.T) {
+	env := &environment{t: t}
+	hosted := budgetedRun(t, env)
+	withModelKey(t, hosted, "anthropic-api-key", "sk-ant-api03-remote-test-WXYZ", modelkeys.ModelSettings{})
+	dispatcher := hosted.runner.Dispatcher
+	user := uuid.New()
+	require.NoError(t, dispatcher.DB.Exec(`INSERT INTO users (id, issuer, clerk_user_id) VALUES (?, 'https://clerk.example', 'user_ada')`, user).Error)
+	_, err := dispatcher.Keys.SetPersonal(t.Context(), user, "claude-code-oauth-token", "sk-ant-oat01-remote-test-9876")
+	require.NoError(t, err)
+	hosted.runner.Scope.UserID = &user
+
+	_, err = hosted.runner.Run(t.Context(), step())
+	require.NoError(t, err)
+	assert.Zero(t, env.in.Resolved.Spec.Budget.Cost, "Ada pays for its calls, which the organization's budget doesn't count")
+}
+
 func TestSubstrateRunnerStopsARunOnceItsModelCostBudgetIsUsedUp(t *testing.T) {
 	env := &environment{t: t, holds: true}
 	hosted := budgetedRun(t, env)

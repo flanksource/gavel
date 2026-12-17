@@ -1,6 +1,7 @@
 // Tests budgets per model: a used-up one refuses up front a run whose step asks for a model it
 // matches, stops only the runs that called such a model, never refuses the organization's model
-// keys, and caps the spend of a run of a model it matches.
+// keys, and caps the spend of a run of a model it matches; none holds back a run on its member's
+// own keys.
 package sandbox
 
 import (
@@ -112,4 +113,31 @@ func TestRemainingModelCostIsTheLeastAMatchingBudgetLeaves(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, capped)
 	assert.InDelta(t, 2.25, remaining, 1e-9, "what the organization's budget leaves")
+}
+
+func TestTheOrganizationsModelBudgetsDontHoldBackARunOnlyOnItsMembersOwnKeys(t *testing.T) {
+	dispatcher, db, org := newBudgetedDispatcher(t, &holdingExecutor{})
+	withModelKeys(t, dispatcher)
+	ctx := context.Background()
+	addModelKey(t, dispatcher.Keys, org, "openai-api-key", "sk-proj-dispatch-test-1234")
+	user := uuid.New()
+	require.NoError(t, db.Exec(`INSERT INTO users (id, issuer, clerk_user_id) VALUES (?, 'https://clerk.example', 'user_ada')`, user).Error)
+	_, err := dispatcher.Keys.SetPersonal(ctx, user, "claude-code-oauth-token", "sk-ant-oat01-dispatch-test-9876")
+	require.NoError(t, err)
+	spendOn(t, db, org, "gpt-5", 3, 100)
+	_, err = dispatcher.Admission.Budgets.Set(ctx, org, nil, budget.Budget{Resource: budget.USD, Kind: budget.Cumulative, Amount: 2, Window: "now-1d"})
+	require.NoError(t, err)
+	scope := tenant.Scope{OrgID: org, UserID: &user}
+
+	own, err := dispatcher.RecordRun(ctx, uuid.New(), scope, RunSpec{Kind: "agent", Provider: "anthropic", Models: []string{"claude-sonnet-4-5"}})
+	require.NoError(t, err, "Ada pays for its calls on her own Claude subscription")
+	defer own.Finish(nil)
+	assert.True(t, own.OwnKeys, "no organization budget caps its spend")
+	require.NoError(t, dispatcher.Enforce(ctx, org))
+	assert.NoError(t, own.Context().Err(), "the used-up budget doesn't stop it")
+
+	_, err = dispatcher.RecordRun(ctx, uuid.New(), scope, RunSpec{Kind: "agent", Provider: "openai", Models: []string{"gpt-5"}})
+	require.ErrorIs(t, err, ErrBudgetUsedUp, "a run on the organization's OpenAI key is held back")
+	_, err = dispatcher.RecordRun(ctx, uuid.New(), scope, RunSpec{Kind: "agent", Provider: "anthropic", Models: []string{"claude-sonnet-4-5"}, FallbackProviders: []string{"openai"}})
+	require.ErrorIs(t, err, ErrBudgetUsedUp, "so is one whose fallback calls it")
 }

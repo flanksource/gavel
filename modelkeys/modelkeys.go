@@ -582,6 +582,17 @@ func (s Store) RunValue(ctx context.Context, org, run uuid.UUID, provider string
 	return s.ValueInUse(ctx, org, provider)
 }
 
+// RunKeyIsOwn reports whether run started with its user's own key of provider, whose calls the
+// user pays for.
+func (s Store) RunKeyIsOwn(ctx context.Context, run uuid.UUID, provider string) (bool, error) {
+	var own []bool
+	if err := s.DB.WithContext(ctx).Raw(`SELECT personal FROM sandbox_run_model_keys WHERE run_id = ? AND provider = ?`, run, provider).
+		Scan(&own).Error; err != nil {
+		return false, fmt.Errorf("read whether run %s's %s key is its user's own: %w", run, provider, err)
+	}
+	return len(own) == 1 && own[0], nil
+}
+
 // owner is encrypted in front of a key and checked on decrypting, so a ciphertext copied into
 // another org's row or another provider's isn't used there.
 func owner(org uuid.UUID, provider string) string {
