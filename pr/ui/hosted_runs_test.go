@@ -889,6 +889,31 @@ func TestHostedRunsTakeTheirOrganizationsPresets(t *testing.T) {
 	assert.Equal(t, "claude-haiku-5-5", previewed["model"], "a user-scoped preset's model, over the plan prompt's")
 }
 
+func TestTheHostedRunContextWithoutARepositoryIsTheOrganizations(t *testing.T) {
+	useModelKeyKeeper(t)
+	h := newHostedRuns(t, nil)
+	_, err := modelkeys.Store{DB: h.db}.Add(t.Context(), h.org, nil, modelkeys.NewKey{Name: "Codex", Kind: "openai-api-key", Value: "sk-proj-hosted-context-test", InUse: true})
+	require.NoError(t, err)
+
+	status, context := hostedCall(t, h.base, http.MethodGet, "/api/todos/run/context", h.ada, "org:member", nil)
+	require.Equal(t, http.StatusOK, status, context)
+	var presets []string
+	for _, preset := range context["runtimePresets"].([]any) {
+		presets = append(presets, preset.(map[string]any)["name"].(string))
+	}
+	assert.Contains(t, presets, "Read-only", "captain's built-ins")
+	assert.NotEmpty(t, context["tools"])
+	var providers []string
+	for _, raw := range context["runtimes"].([]any) {
+		family := raw.(map[string]any)
+		providers = append(providers, family["provider"].(string))
+		for _, mode := range family["modes"].([]any) {
+			assert.NotEqual(t, "cmux", mode.(map[string]any)["mode"], "%s offers cmux, which a sandbox doesn't have", family["family"])
+		}
+	}
+	assert.Equal(t, []string{"openai"}, providers, "the providers the organization has LLM tokens of")
+}
+
 func TestHostedPlansAreEditedByTheirOwner(t *testing.T) {
 	h := newHostedRuns(t, nil)
 	_, created := hostedCall(t, h.base, http.MethodPost, "/api/todos", h.ada, "org:member", map[string]any{"dir": h.workspace, "title": "Fix the build", "visibility": "public"})
