@@ -54,6 +54,15 @@ spec:
             - /var/lib/gavel
             - --properties-file
             - /etc/gavel/gavel.properties
+            {{- if .Values.workspace.substrate.enabled }}
+            - --workspace-ssh
+            - --workspace-proxy-url
+            - {{ required "workspace.substrate.proxyURL is required" .Values.workspace.substrate.proxyURL | quote }}
+            - --proxy-grant-private-key
+            - /etc/gavel/workspace/signing.pem
+            - --proxy-grant-audience
+            - {{ .Values.workspace.substrate.audience | quote }}
+            {{- end }}
             {{- if .Values.ssh.enabled }}
             - --ssh-addr
             - {{ printf ":%v" .Values.ssh.port | quote }}
@@ -164,6 +173,18 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
           env:
+            {{- if .Values.workspace.substrate.enabled }}
+            - name: GAVEL_PROXY_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "workspace.substrate.secretName is required" .Values.workspace.substrate.secretName }}
+                  key: service-token
+            - name: GAVEL_PROXY_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.workspace.substrate.secretName }}
+                  key: redis-url
+            {{- end }}
             - name: HOME
               value: /home/gavel
             - name: GAVEL_CLERK_ISSUER
@@ -262,6 +283,11 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           volumeMounts:
+            {{- if .Values.workspace.substrate.enabled }}
+            - name: workspace-signing
+              mountPath: /etc/gavel/workspace
+              readOnly: true
+            {{- end }}
             - name: data
               mountPath: /var/lib/gavel
             - name: home
@@ -311,6 +337,14 @@ spec:
             {{- end }}
             {{- end }}
       volumes:
+        {{- if .Values.workspace.substrate.enabled }}
+        - name: workspace-signing
+          secret:
+            secretName: {{ .Values.workspace.substrate.secretName }}
+            items:
+              - key: signing.pem
+                path: signing.pem
+        {{- end }}
         - name: data
           persistentVolumeClaim:
             claimName: {{ .Values.persistence.existingClaim | default (include "gavel.fullname" .) }}

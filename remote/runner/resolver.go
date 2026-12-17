@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -86,6 +87,9 @@ func (r *Resolver) Has(name string) bool {
 // Concurrent and later calls share the first successful binding. A stable
 // workspace outlives the run, so there is nothing to release.
 func (r *Resolver) Resolve(ctx context.Context, name string) (runnerapi.Runner, error) {
+	if r.cfg.Runners[name].Proxy != nil {
+		return nil, fmt.Errorf("proxy runner %s requires an execution scope", name)
+	}
 	res, err := r.provisioned(ctx, name)
 	if err != nil {
 		return nil, err
@@ -95,6 +99,9 @@ func (r *Resolver) Resolve(ctx context.Context, name string) (runnerapi.Runner, 
 
 // JobRunner returns the named runner, provisioned, to run jobs on (Remote.Job).
 func (r *Resolver) JobRunner(ctx context.Context, name string) (JobRunner, error) {
+	if cfg := r.cfg.Runners[name]; cfg.Proxy != nil {
+		return proxyTarget{name: name, cfg: cfg}, cfg.Validate()
+	}
 	res, err := r.provisioned(ctx, name)
 	if err != nil {
 		return nil, err
@@ -162,7 +169,7 @@ func (r *Resolver) Attach(ctx context.Context, driver Driver) (*Remote, error) {
 		return nil, err
 	}
 	remote := &Remote{cfg: cfg, driver: driver, env: env, up: &sync.Mutex{},
-		transport: Transport{Runner: name, Exec: driver, RSH: []string{r.opts.Executable, RSHCommand}, Root: cfg.Root()}}
+		transport: Transport{Runner: name, Exec: driver, RSH: []string{r.opts.Executable, RSHCommand, cmp.Or(r.opts.ConfigDir, r.opts.WorkDir)}, Root: cfg.Root()}}
 	if err := remote.attach(ctx); err != nil {
 		return nil, err
 	}
@@ -340,7 +347,7 @@ func (t *Remote) SyncUp(ctx context.Context, localRoot string, extra []string) e
 	if err := t.syncTree(ctx, localRoot); err != nil || len(extra) == 0 {
 		return err
 	}
-	return t.uploadExtra(ctx, localRoot, extra)
+	return uploadExtra(ctx, extraUpload{exec: t.transport.Exec, local: localRoot, remote: t.SourceDir(), gavel: t.GavelPath(), paths: extra})
 }
 
 // syncTree syncs localRoot into the bound workspace. A git syncer snapshots

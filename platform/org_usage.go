@@ -99,6 +99,15 @@ const (
 	modelCallOwner = `COALESCE(own.org_id, root.org_id)`
 )
 
+// workspaceSpans combines local sticky spans with settled proxy slices. Open proxy holds only count toward current capacity.
+const workspaceSpans = `(
+ SELECT org_id,cpu_millicores,memory_bytes,started_at,ended_at FROM sticky_sandbox_spans
+ UNION ALL
+ SELECT org_id,(event->'amounts'->>'millicores')::bigint,(event->'amounts'->>'memory_bytes')::bigint,
+ observed_at - (event->'amounts'->>'seconds')::bigint * interval '1 second',observed_at
+ FROM proxy_usage_history WHERE event->>'operation' IN ('extend','settle') AND event->'amounts'->>'seconds' IS NOT NULL
+ ) workspace_spans`
+
 // orgRunsQuery totals the CPU and memory organization @org's sized runs held from @since until
 // now, and how long all its runs ran, a run left running counting at most @lifetime seconds. A run
 // lasts at most that long, so only runs started after @since less it can reach the window, which an
@@ -160,11 +169,11 @@ func (s Store) OrgUsage(ctx context.Context, org uuid.UUID, since time.Time, run
 	if err := db.Raw(`
 		WITH spans AS (
 			SELECT cpu_millicores, memory_bytes, GREATEST(started_at, ?) AS span_start, COALESCE(ended_at, now()) AS span_end
-			FROM sticky_sandbox_spans WHERE org_id = ?
+			FROM `+workspaceSpans+` WHERE org_id = ? AND (ended_at IS NULL OR ended_at>?)
 		)
 		SELECT COALESCE(sum(cpu_millicores / 1000.0 * EXTRACT(EPOCH FROM span_end - span_start)), 0) AS core_seconds,
 			COALESCE(sum(memory_bytes / 1073741824.0 * EXTRACT(EPOCH FROM span_end - span_start)), 0) AS gib_seconds
-		FROM spans WHERE span_end > span_start`, since, org).Scan(&spent).Error; err != nil {
+		FROM spans WHERE span_end > span_start`, since, org, since).Scan(&spent).Error; err != nil {
 		return OrgUsage{}, fmt.Errorf("read the CPU and memory organization %s's sticky sandboxes used: %w", org, err)
 	}
 	sandboxes.CoreSeconds, sandboxes.GiBSeconds = spent.CoreSeconds, spent.GiBSeconds
@@ -226,6 +235,11 @@ func heldNow(db *gorm.DB, org uuid.UUID, runLifetime time.Duration, usage *OrgUs
 		return fmt.Errorf("read the disk organization %s's sticky sandboxes hold: %w", org, err)
 	}
 	usage.StorageBytes, usage.StickySandboxes = kept.StorageBytes, kept.StickySandboxes
+	var proxy int64
+	if err := db.Raw("SELECT (event->>'storageBytes')::bigint FROM proxy_usage_history WHERE org_id=? ORDER BY sequence DESC LIMIT 1", org).Scan(&proxy).Error; err != nil {
+		return fmt.Errorf("proxy storage: %w", err)
+	}
+	usage.StorageBytes += proxy
 	if err := db.Raw(`
 		SELECT count(*) AS runs, COALESCE(sum(cpu_millicores), 0) AS cpu_millicores, COALESCE(sum(memory_bytes), 0) AS memory_bytes
 		FROM sandbox_runs
@@ -235,7 +249,13 @@ func heldNow(db *gorm.DB, org uuid.UUID, runLifetime time.Duration, usage *OrgUs
 	}
 	if err := db.Raw(`
 		SELECT count(*) AS runs, COALESCE(sum(cpu_millicores), 0) AS cpu_millicores, COALESCE(sum(memory_bytes), 0) AS memory_bytes
-		FROM sticky_sandbox_spans WHERE org_id = ? AND ended_at IS NULL`, org).Scan(&usage.Compute.Sandboxes.Running).Error; err != nil {
+		FROM (
+ SELECT cpu_millicores,memory_bytes FROM sticky_sandbox_spans WHERE org_id=? AND ended_at IS NULL
+ UNION ALL
+ SELECT (h.value->'amounts'->>'millicores')::bigint,(h.value->'amounts'->>'memory_bytes')::bigint
+ FROM proxy_usage_checkpoints c CROSS JOIN LATERAL jsonb_each(c.snapshot->'Holds') h
+ WHERE c.org_id=? AND h.value->'amounts'->>'millicores' IS NOT NULL
+ ) active`, org, org).Scan(&usage.Compute.Sandboxes.Running).Error; err != nil {
 		return fmt.Errorf("read organization %s's running sticky sandboxes: %w", org, err)
 	}
 	return nil

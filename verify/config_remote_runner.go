@@ -15,12 +15,12 @@ import (
 
 const defaultRunnerRoot = "/workspace"
 
-var runnerKinds = []string{RunnerSSH, RunnerHTTPS, RunnerDocker, RunnerKubernetes}
+var runnerKinds = []string{RunnerSSH, RunnerHTTPS, RunnerDocker, RunnerKubernetes, RunnerProxy}
 
 // kinds are the runtimes set on r, in declaration order.
 func (r RemoteRunner) kinds() []string {
 	var kinds []string
-	for i, set := range []bool{r.SSH != nil, r.HTTPS != nil, r.Docker != nil, r.Kubernetes != nil} {
+	for i, set := range []bool{r.SSH != nil, r.HTTPS != nil, r.Docker != nil, r.Kubernetes != nil, r.Proxy != nil} {
 		if set {
 			kinds = append(kinds, runnerKinds[i])
 		}
@@ -28,7 +28,7 @@ func (r RemoteRunner) kinds() []string {
 	return kinds
 }
 
-// Kind is ssh, https, docker or kubernetes; empty for a runner that does not
+// Kind is ssh, https, docker, kubernetes or proxy; empty for a runner that does not
 // set exactly one, which Validate refuses.
 func (r RemoteRunner) Kind() string {
 	if kinds := r.kinds(); len(kinds) == 1 {
@@ -44,6 +44,8 @@ func (r RemoteRunner) CanExec() bool { return r.Kind() != RunnerHTTPS }
 // URL is an ssh or https runner's url; empty for the other kinds.
 func (r RemoteRunner) URL() string {
 	switch {
+	case r.Proxy != nil:
+		return r.Proxy.URL
 	case r.SSH != nil:
 		return r.SSH.URL
 	case r.HTTPS != nil:
@@ -81,10 +83,10 @@ func (r RemoteRunner) DownPaths() []string {
 func (r RemoteRunner) Validate() error {
 	switch kinds := r.kinds(); len(kinds) {
 	case 0:
-		return errors.New("set one of ssh, https, docker or kubernetes")
+		return errors.New("set one of ssh, https, docker, kubernetes or proxy")
 	case 1:
 	default:
-		return fmt.Errorf("set exactly one of ssh, https, docker or kubernetes, not %s", strings.Join(kinds, " and "))
+		return fmt.Errorf("set exactly one of ssh, https, docker, kubernetes or proxy, not %s", strings.Join(kinds, " and "))
 	}
 	if err := r.validateKind(); err != nil {
 		return err
@@ -110,6 +112,23 @@ func (r RemoteRunner) Validate() error {
 
 func (r RemoteRunner) validateKind() error {
 	switch {
+	case r.Proxy != nil:
+		if r.WorkDir != "" || r.Sync.Mode == SyncRsync || r.Sync.Exclude != nil {
+			return errors.New("proxy manages its own workspace and syncs Git snapshots")
+		}
+		if r.Proxy.Workspace != "" {
+			if err := ValidateRunnerName(r.Proxy.Workspace); err != nil {
+				return err
+			}
+		}
+		_, _, repo, err := r.Proxy.Parse()
+		if err != nil {
+			return err
+		}
+		if !strings.HasPrefix(r.Proxy.URL, "ssh://ws@") || !strings.Contains(repo, "/") {
+			return errors.New("proxy.url must be ssh://ws@host:port/owner/repo")
+		}
+		return nil
 	case r.SSH != nil:
 		if r.WorkDir != "" {
 			return errors.New("workdir: an ssh runner manages its own workspaces")

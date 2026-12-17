@@ -96,6 +96,14 @@ func newRemoteStep(ctx context.Context, kind Kind, step *StepContext, runsOn str
 	if err != nil {
 		return nil, fmt.Errorf("runsOn: %s: resolve %s: %w", runsOn, root, err)
 	}
+	if scoped, ok := step.Opts.Runners.(interface {
+		WorkspaceRoot(context.Context, string, string) (string, error)
+	}); ok {
+		localRoot, err = scoped.WorkspaceRoot(ctx, runsOn, localRoot)
+		if err != nil {
+			return nil, err
+		}
+	}
 	remote := &remoteStep{step: step, kind: kind, localRoot: localRoot}
 	if spec := step.Spec.Sync; spec != nil {
 		if remote.syncUp, err = remote.syncPaths("up", spec.Up); err != nil {
@@ -110,7 +118,13 @@ func newRemoteStep(ctx context.Context, kind Kind, step *StepContext, runsOn str
 			}
 		}
 	}
-	remote.runner, err = step.Opts.Runners.Resolve(ctx, runsOn)
+	if scoped, ok := step.Opts.Runners.(interface {
+		ResolveAt(context.Context, string, runnerapi.WorkspaceInput) (runnerapi.Runner, error)
+	}); ok {
+		remote.runner, err = scoped.ResolveAt(ctx, runsOn, runnerapi.WorkspaceInput{Root: localRoot, Private: remote.syncPrivate, Up: remote.syncUp, Down: remote.syncDown})
+	} else {
+		remote.runner, err = step.Opts.Runners.Resolve(ctx, runsOn)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("runsOn: %s: %w", runsOn, err)
 	}
@@ -186,6 +200,19 @@ func (r *remoteStep) request(ctx context.Context) (workerRequest, error) {
 		return workerRequest{}, err
 	}
 	seed := captureScopeSeed(r.step.Scope, os.Environ())
+	if hosted, ok := r.runner.(interface {
+		WorkerEnv() (map[string]string, error)
+	}); ok {
+		env, err := hosted.WorkerEnv()
+		if err != nil {
+			return workerRequest{}, err
+		}
+		for name, value := range env {
+			if _, set := seed.Env[name]; !set {
+				seed.Env[name] = value
+			}
+		}
+	}
 	return workerRequest{Nodes: []*FixtureNode{node}, NodeOptions: &opts, NodeParams: r.step.Opts.Params,
 		NodePrefill: r.step.Opts.Prefill, ScopeSeed: &seed, Traces: traces}, nil
 }
@@ -237,7 +264,11 @@ func (r *remoteStep) nodeOptions(nodeSetup bool) (RunOptions, error) {
 	}
 	opts.WorkDir = workDir
 	if opts.Setup != nil && opts.Setup.Cwd != "" && !nodeSetup {
-		opts.Setup = &PreparedSetup{Cwd: r.runner.SourceDir()}
+		cwd, err := r.remotePath(opts.Setup.Cwd)
+		if err != nil {
+			return RunOptions{}, err
+		}
+		opts.Setup = &PreparedSetup{Cwd: cwd}
 	} else {
 		opts.Setup = nil
 	}
@@ -254,7 +285,11 @@ func (r *remoteStep) remotePath(local string) (string, error) {
 	if local == "" {
 		return "", nil
 	}
-	rel, err := filepath.Rel(r.localRoot, local)
+	absolute, err := filepath.Abs(local)
+	if err != nil {
+		return "", fmt.Errorf("resolve fixture path %s: %w", local, err)
+	}
+	rel, err := filepath.Rel(r.localRoot, absolute)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return "", fmt.Errorf("%s is outside %s, the directory synced to runner %s", local, r.localRoot, r.runner.Name())
 	}

@@ -39,17 +39,17 @@ func newRemoteGlobCommand() *cobra.Command {
 // writes to stdout itself.
 func newRemoteRSHCommand() *cobra.Command {
 	return &cobra.Command{
-		Use: runner.RSHCommand + " <runner> <command...>", Hidden: true, DisableFlagParsing: true, SilenceUsage: true, Args: cobra.MinimumNArgs(2),
+		Use: runner.RSHCommand + " <config-dir> <runner> <command...>", Hidden: true, DisableFlagParsing: true, SilenceUsage: true, Args: cobra.MinimumNArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			resolver, err := newRunnerResolver(".")
+			resolver, err := newRunnerResolver(args[0])
 			if err != nil {
 				return err
 			}
-			driver, err := resolver.Open(cmd.Context(), args[0])
+			driver, err := resolver.Open(cmd.Context(), args[1])
 			if err != nil {
 				return err
 			}
-			code, err := runner.RSH(cmd.Context(), driver, args[1:], os.Stdin, os.Stdout, os.Stderr)
+			code, err := runner.RSH(cmd.Context(), driver, args[2:], os.Stdin, os.Stdout, os.Stderr)
 			if err != nil {
 				return err
 			}
@@ -85,7 +85,7 @@ func newRunnerResolver(workDir string) (*runner.Resolver, error) {
 		return nil, fmt.Errorf("resolve runner cache: %w", err)
 	}
 	return runner.NewResolver(cfg, runner.Options{
-		WorkDir: root, Executable: self, KubeClient: kubeClientFor(root),
+		ConfigDir: dir, WorkDir: root, Executable: self, KubeClient: kubeClientFor(root),
 		Binary: provision.BinaryOptions{LocalVersion: version, CacheDir: cache,
 			BaseURL: provision.DefaultReleaseBaseURL, HTTPClient: http.DefaultClient, Runner: provision.ExecRunner{}},
 	}), nil
