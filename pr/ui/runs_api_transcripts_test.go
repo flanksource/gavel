@@ -34,6 +34,7 @@ func TestRunTranscriptsKeepsAndIngestsARunsTranscript(t *testing.T) {
 	require.NoError(t, db.Exec(`INSERT INTO orgs (id, issuer, clerk_org_id, name) VALUES (?, 'https://clerk.example', ?, 'Acme')`, org, org.String()).Error)
 	require.NoError(t, db.Exec(`INSERT INTO users (id, issuer, clerk_user_id) VALUES (?, 'https://clerk.example', 'user_ada')`, user).Error)
 	run := sandbox.RunRecord{ID: uuid.New(), Org: org, User: &user, Spec: sandbox.RunSpec{Kind: "agent"}}
+	require.NoError(t, db.Exec(`INSERT INTO sandbox_runs (id, org_id, user_id, kind, status, backend) VALUES (?, ?, ?, 'agent', 'running', 'substrate')`, run.ID, org, user).Error)
 	dataDir := t.TempDir()
 	transcripts := RunTranscripts{DB: db, DataDir: dataDir}
 
@@ -50,12 +51,14 @@ func TestRunTranscriptsKeepsAndIngestsARunsTranscript(t *testing.T) {
 		MessageCount int
 		OrgID        uuid.UUID
 		UserID       uuid.UUID
+		RunID        uuid.UUID
 	}
-	require.NoError(t, db.Raw(`SELECT s.id, (SELECT count(*) FROM captain_messages m WHERE m.session_id = s.id) AS message_count, o.org_id, o.user_id
+	require.NoError(t, db.Raw(`SELECT s.id, (SELECT count(*) FROM captain_messages m WHERE m.session_id = s.id) AS message_count, o.org_id, o.user_id, o.run_id
 		FROM captain_sessions s JOIN session_owners o ON o.session_id = s.id WHERE s.provider_session_id = ?`, sandboxSessionID).Scan(&session).Error)
 	assert.Equal(t, 2, session.MessageCount, "the transcript was ingested")
 	assert.Equal(t, org, session.OrgID)
 	assert.Equal(t, user, session.UserID)
+	assert.Equal(t, run.ID, session.RunID, "the run whose keys its calls spend")
 	var counted int64
 	require.NoError(t, db.Raw(`SELECT COALESCE(sum(input), 0) FROM org_model_usage_hours WHERE org_id = ?`, org).Scan(&counted).Error)
 	assert.Equal(t, int64(100), counted, "its calls count towards the organization's budgets at once, not at the next rollup pass")

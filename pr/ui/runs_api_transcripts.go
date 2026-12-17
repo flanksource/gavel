@@ -38,7 +38,7 @@ type RunTranscripts struct {
 
 // Keep stores run's transcript file of source (claude or codex) at
 // <data dir>/transcripts/<org>/<run>/<source>/<name>, replacing an earlier copy of it, ingests it,
-// records the run's organization and user as the session's owner, and returns the models the
+// records the run, its organization and user as the session's owner, and returns the models the
 // session's calls went to.
 func (t RunTranscripts) Keep(ctx context.Context, run sandbox.RunRecord, source, name string, data io.Reader) ([]string, error) {
 	// The source names a directory, so it becomes one of the two fixed names rather than the
@@ -77,8 +77,8 @@ func (t RunTranscripts) Keep(ctx context.Context, run sandbox.RunRecord, source,
 		ids = append(ids, *session.RootSessionID)
 	}
 	for _, id := range ids {
-		if err := t.DB.WithContext(ctx).Exec(`INSERT INTO session_owners (session_id, org_id, user_id) VALUES (?, ?, ?)
-			ON CONFLICT (session_id) DO NOTHING`, id, run.Org, run.User).Error; err != nil {
+		if err := t.DB.WithContext(ctx).Exec(`INSERT INTO session_owners (session_id, org_id, user_id, run_id) VALUES (?, ?, ?, ?)
+			ON CONFLICT (session_id) DO NOTHING`, id, run.Org, run.User, run.ID).Error; err != nil {
 			return nil, fmt.Errorf("record the owner of a session: %w", err)
 		}
 	}
