@@ -5125,7 +5125,7 @@
         "runners": {
           "additionalProperties": {
             "additionalProperties": false,
-            "description": "A remote runner: set exactly one of ssh, https, docker or kubernetes.",
+            "description": "A remote runner: set exactly one of ssh, https, docker, kubernetes or proxy.",
             "oneOf": [
               {
                 "required": [
@@ -5145,6 +5145,11 @@
               {
                 "required": [
                   "kubernetes"
+                ]
+              },
+              {
+                "required": [
+                  "proxy"
                 ]
               }
             ],
@@ -5302,6 +5307,33 @@
                 },
                 "required": [
                   "image"
+                ],
+                "type": "object"
+              },
+              "proxy": {
+                "additionalProperties": false,
+                "description": "Hosted workspace runner. Use ssh://ws@host:port/owner/repo.",
+                "properties": {
+                  "identity": {
+                    "description": "Private key path used to authenticate. Defaults to the keys offered by ssh-agent.",
+                    "type": "string"
+                  },
+                  "knownHosts": {
+                    "default": "~/.ssh/known_hosts",
+                    "description": "known_hosts file used to verify the runner's host key.",
+                    "type": "string"
+                  },
+                  "url": {
+                    "description": "ssh://host[:port], optionally with a /\u003crepo\u003e or /\u003cowner\u003e/\u003crepo\u003e path used only for a checkout without a git origin. The port defaults to 22.",
+                    "type": "string"
+                  },
+                  "workspace": {
+                    "description": "Sticky workspace name. Omit for disposable runs.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "url"
                 ],
                 "type": "object"
               },

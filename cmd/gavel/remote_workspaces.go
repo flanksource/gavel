@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/flanksource/gavel/remote/runner"
+	"github.com/flanksource/gavel/serve/workspaceauth"
 )
 
 type RemoteWorkspacesOptions struct {
@@ -76,6 +77,11 @@ func runRemoteWorkspaces(ctx context.Context, opts RemoteWorkspacesOptions) (any
 	if err != nil {
 		return nil, err
 	}
+	if cfg, err := workspaceSSH(name); err != nil {
+		return nil, err
+	} else if cfg != nil {
+		return nil, workspaceSession(ctx, *cfg, workspaceauth.Request{Op: "list", Repo: opts.Repo})
+	}
 	remote, err := preparedRunner(ctx, "workspaces", name)
 	if err != nil {
 		return nil, err
@@ -98,6 +104,18 @@ func runRemoteWorkspaces(ctx context.Context, opts RemoteWorkspacesOptions) (any
 func runRemoteWorkspaceRemove(ctx context.Context, opts RemoteWorkspaceRemoveOptions) (any, error) {
 	if len(opts.Args) != 2 {
 		return nil, fmt.Errorf("usage: gavel remote workspaces rm <runner> <workspace> [--repo <repo>], got %d arguments", len(opts.Args))
+	}
+	if cfg, err := workspaceSSH(opts.Args[0]); err != nil {
+		return nil, err
+	} else if cfg != nil {
+		r := workspaceauth.Request{Op: "remove", Repo: opts.Repo, Name: opts.Args[1]}
+		if opts.Repo == "" {
+			r, err = workspaceRequest(ctx, *cfg, remoteExecRequest{verb: "remove", workspace: opts.Args[1]})
+			if err != nil {
+				return nil, err
+			}
+		}
+		return nil, workspaceSession(ctx, *cfg, r)
 	}
 	remote, err := preparedRunner(ctx, "workspaces", opts.Args[0])
 	if err != nil {

@@ -76,8 +76,10 @@ type Options struct {
 	// WorkDir is the local workspace root: syncs start there and the gavel
 	// checkout used to cross-build the runner's binary is found from it.
 	WorkDir string
+	// ConfigDir is the directory where runner configuration was loaded.
+	ConfigDir string
 	// Executable is the local gavel binary rsync and git run as the remote
-	// shell (`<Executable> __remote-rsh <runner>`).
+	// shell (`<Executable> __remote-rsh <config-dir> <runner>`).
 	Executable string
 	// KubeClient resolves a kubernetes runner's connection; required for
 	// kubernetes runners.
@@ -103,6 +105,8 @@ func Open(ctx context.Context, name string, cfg verify.RemoteRunner, opts Option
 		return nil, fmt.Errorf("remote runner %s: %w", name, err)
 	}
 	switch cfg.Kind() {
+	case verify.RunnerProxy:
+		return nil, fmt.Errorf("proxy runner %s is managed by the hosted workspace service", name)
 	case verify.RunnerHTTPS:
 		return nil, fmt.Errorf("remote runner %s is https: it runs gavel test/lint only, not fixture steps", name)
 	case verify.RunnerSSH:

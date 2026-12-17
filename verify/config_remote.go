@@ -42,16 +42,24 @@ const (
 
 // Runner kinds, as RemoteRunner.Kind reports them.
 const (
+	RunnerProxy      = "proxy"
 	RunnerSSH        = "ssh"
 	RunnerHTTPS      = "https"
 	RunnerDocker     = "docker"
 	RunnerKubernetes = "kubernetes"
 )
 
-// RemoteRunner is one named runner. Exactly one of SSH, HTTPS, Docker or
+// ProxyRunner retains a named actor's caches when Workspace is set.
+type ProxyRunner struct {
+	SSHRunner `yaml:",inline"`
+	Workspace string `yaml:"workspace,omitempty" json:"workspace,omitempty"`
+}
+
+// RemoteRunner is one named runner. Exactly one of Proxy, SSH, HTTPS, Docker or
 // Kubernetes is set. WorkDir and Sync apply to docker and kubernetes runners;
 // ssh runners sync with git only, and https runners run the pushed commit.
 type RemoteRunner struct {
+	Proxy      *ProxyRunner      `yaml:"proxy,omitempty" json:"proxy,omitempty"`
 	SSH        *SSHRunner        `yaml:"ssh,omitempty" json:"ssh,omitempty"`
 	HTTPS      *HTTPSRunner      `yaml:"https,omitempty" json:"https,omitempty"`
 	Docker     *DockerRunner     `yaml:"docker,omitempty" json:"docker,omitempty"`

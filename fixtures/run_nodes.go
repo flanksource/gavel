@@ -38,6 +38,9 @@ func withRunSecrets(ctx context.Context) context.Context {
 // walk itself could not continue (a progress sink that failed), and the results
 // collected so far are returned with it.
 func RunNodes(ctx context.Context, nodes []*FixtureNode, opts RunOptions) (_ []FixtureResult, _ *ExecutionSnapshot, runErr error) {
+	var release func() error
+	opts.Runners, release = executionRunners(opts.Runners)
+	defer func() { runErr = errors.Join(runErr, release()) }()
 	if ctx == nil {
 		return nil, nil, fmt.Errorf("fixtures: RunNodes requires a context")
 	}
@@ -150,8 +153,13 @@ func RunNode(ctx context.Context, test FixtureTest, opts RunOptions) FixtureResu
 	ctx = withRunSecrets(ctx)
 	var result FixtureResult
 	if opts.Scope == nil {
+		var release func() error
+		opts.Runners, release = executionRunners(opts.Runners)
 		opts.Scope = NewStepScope(scopeSeed(opts.Setup, test.FrontMatter, nil))
 		result = foldTeardown(dispatchNode(ctx, test, opts), teardownResults(ctx, opts.Scope))
+		if err := release(); err != nil {
+			result = foldTeardown(result, []FixtureResult{nodeError(test, "release runners: "+err.Error())})
+		}
 	} else {
 		result = dispatchNode(ctx, test, opts)
 	}

@@ -78,7 +78,7 @@ func doctorEnv(env map[string]string) []string {
 	for _, name := range slices.Sorted(maps.Keys(env)) {
 		out = append(out, name+"="+env[name])
 	}
-	return out
+	return independentJobEnv(out)
 }
 
 // doctorArgs is the `gavel doctor` argv for a job, its report as JSON on

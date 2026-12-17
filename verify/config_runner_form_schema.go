@@ -25,7 +25,7 @@ type RunnerFormOptions struct {
 	Clusters []RunnerFormChoice
 }
 
-var runnerFormOrder = []string{"name", "runtime", "host", "port", "system", "url", "identity", "image", "network", "volumes",
+var runnerFormOrder = []string{"name", "runtime", "host", "port", "system", "url", "identity", "knownHosts", "workspace", "image", "network", "volumes",
 	"cluster", "namespace", "cpuRequest", "cpuLimit", "memoryRequest", "memoryLimit", "ephemeralStorageRequest", "ephemeralStorageLimit",
 	"workdir", "syncMode", "syncDown", "syncExclude", "envForward", "envSet"}
 
@@ -43,9 +43,14 @@ func RunnerFormSchema(opts RunnerFormOptions) json.RawMessage {
 		required = append([]any{"name"}, required...)
 	}
 	ssh, sshRequired := sshFormProps(opts.Edit)
+	proxy, _ := sshFormProps(true)
+	proxy["knownHosts"] = titled("Known hosts", runnerSchemaProp("proxy", "knownHosts"))
+	proxy["workspace"] = titled("Sticky workspace", runnerSchemaProp("proxy", "workspace"))
+	proxy["url"] = titled("Proxy SSH URL", stringProp("ssh://ws@host:port/owner/repo"))
 	schema := map[string]any{
 		"type": "object", "title": "Remote runner", "properties": props, "required": required, "x-order": runnerFormOrder,
 		"allOf": []any{
+
 			runtimeBranch(map[string]any{"const": RuntimeSSH}, ssh, sshRequired),
 			runtimeBranch(map[string]any{"const": RuntimeHTTPS}, withEnv(map[string]any{
 				"url": titled("URL", runnerSchemaProp("https", "url"))}), "url"),
@@ -54,6 +59,7 @@ func RunnerFormSchema(opts RunnerFormOptions) json.RawMessage {
 				"volumes": titled("Volumes", runnerSchemaProp("docker", "volumes")),
 			}), "image"),
 			runtimeBranch(map[string]any{"const": RuntimeKubernetes}, containerFormProps(kubernetesFormProps(opts.Clusters)), "image"),
+			runtimeBranch(map[string]any{"const": RuntimeProxy}, proxy, "url"),
 		},
 	}
 	data, err := json.Marshal(schema)
@@ -124,7 +130,7 @@ func runtimeBranch(predicate, props map[string]any, required string) map[string]
 
 func runnerRuntimeProp(descriptions map[string]string) map[string]any {
 	prop := map[string]any{"type": "string", "title": "Runtime",
-		"enum": []any{RuntimeSSH, RuntimeDocker, RuntimePodman, RuntimeKubernetes, RuntimeHTTPS},
+		"enum": []any{RuntimeSSH, RuntimeDocker, RuntimePodman, RuntimeKubernetes, RuntimeHTTPS, RuntimeProxy},
 		"description": "Install gavel on a host over ssh, run a docker or podman container or a kubernetes pod, " +
 			"or register an https gavel endpoint (test and lint offload only)."}
 	if len(descriptions) > 0 {

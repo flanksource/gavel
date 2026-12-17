@@ -27,7 +27,7 @@ const defaultGavelSSHPort = 2222
 // applies to the runtimes its help names; one set for another is an error.
 type RemoteAddOptions struct {
 	Args    []string `json:"-" args:"true"`
-	Runtime string   `json:"runtime,omitempty" flag:"runtime" help:"ssh, docker, podman, kubernetes or https; default ssh when a host is given"`
+	Runtime string   `json:"runtime,omitempty" flag:"runtime" help:"ssh, docker, podman, kubernetes, proxy or https; default ssh when a host is given"`
 	// ssh: provisioning a new runner.
 	Port         int    `json:"port,omitempty" flag:"port" help:"ssh: the runner's gavel ssh port (default 2222)"`
 	System       bool   `json:"system,omitempty" flag:"system" help:"ssh: install a root systemd service via sudo instead of a user-level service"`
@@ -41,7 +41,8 @@ type RemoteAddOptions struct {
 	Only         string `json:"only,omitempty" flag:"only" help:"ssh: run only these comma-separated steps: binary, authorize, host-key, install, config"`
 	Skip         string `json:"skip,omitempty" flag:"skip" help:"ssh: skip these comma-separated steps: binary, authorize, host-key, install, config"`
 	// https, and editing an ssh runner.
-	URL string `json:"url,omitempty" flag:"url" help:"https: the endpoint's https:// url; edit of an ssh runner: its ssh:// url"`
+	Workspace string `json:"workspace,omitempty" flag:"workspace" help:"Proxy workspace to retain across executions; omitted for disposable runs"`
+	URL       string `json:"url,omitempty" flag:"url" help:"https: the endpoint's https:// url; edit of an ssh runner: its ssh:// url"`
 	// docker, podman and kubernetes.
 	Image                   string   `json:"image,omitempty" flag:"image" help:"docker/kubernetes: container image; its entrypoint is replaced with sleep infinity"`
 	Network                 string   `json:"network,omitempty" flag:"network" help:"docker/podman: network the container joins"`
@@ -176,7 +177,7 @@ func writeRunner(ctx context.Context, c runnerConfig, form verify.RunnerForm, st
 		return nil, err
 	}
 	written := clicky.Text("Wrote remote runner ").Append(c.name, "font-bold").Append(" to ").Append(c.path, "font-mono")
-	if !start {
+	if !start || r.Proxy != nil {
 		return written, nil
 	}
 	return startWrittenRunner(ctx, c.name, r, written)
@@ -270,7 +271,7 @@ func (o RemoteAddOptions) form() (verify.RunnerForm, error) {
 	if err != nil {
 		return verify.RunnerForm{}, err
 	}
-	return verify.RunnerForm{Runtime: o.Runtime, Port: o.Port, System: o.System, URL: o.URL, Identity: o.Identity,
+	return verify.RunnerForm{Workspace: o.Workspace, Runtime: o.Runtime, Port: o.Port, System: o.System, URL: o.URL, Identity: o.Identity,
 		Image: o.Image, Network: o.Network, Volumes: o.Volume, Cluster: o.Context + o.Connection,
 		Namespace: o.Namespace, WorkDir: o.Workdir, SyncMode: o.SyncMode, SyncDown: o.SyncDown, SyncExclude: o.SyncExclude,
 		EnvForward: o.EnvForward, EnvSet: set, CPURequest: o.CPURequest, CPULimit: o.CPULimit, MemoryRequest: o.MemoryRequest,
@@ -288,7 +289,7 @@ var (
 	scopeContainers = []string{verify.RuntimeDocker, verify.RuntimePodman, verify.RuntimeKubernetes}
 	scopeDocker     = []string{verify.RuntimeDocker, verify.RuntimePodman}
 	scopeKubernetes = []string{verify.RuntimeKubernetes}
-	scopeConfigured = append([]string{scopeSSHEdit, verify.RuntimeHTTPS}, scopeContainers...)
+	scopeConfigured = append([]string{scopeSSHEdit, verify.RuntimeHTTPS, verify.RuntimeProxy}, scopeContainers...)
 )
 
 // flagScope is whether a flag is set and the scopes it applies to.
@@ -304,8 +305,9 @@ func (o RemoteAddOptions) flagScopes() []flagScope {
 		{"port", o.Port != 0, sshAdd}, {"system", o.System, sshAdd}, {"create-key", o.CreateKey, sshAdd},
 		{"dependencies", o.Dependencies, sshAdd}, {"binary", o.Binary != "", sshAdd}, {"version", o.Version != "", sshAdd},
 		{"ssh-config", o.SSHConfig != "", sshAdd}, {"dry-run", o.DryRun, sshAdd}, {"only", o.Only != "", sshAdd}, {"skip", o.Skip != "", sshAdd},
-		{"identity", o.Identity != "", []string{scopeSSHAdd, scopeSSHEdit}},
-		{"url", o.URL != "", []string{scopeSSHEdit, verify.RuntimeHTTPS}},
+		{"identity", o.Identity != "", []string{scopeSSHAdd, scopeSSHEdit, verify.RuntimeProxy}},
+		{"workspace", o.Workspace != "", []string{verify.RuntimeProxy}},
+		{"url", o.URL != "", []string{scopeSSHEdit, verify.RuntimeHTTPS, verify.RuntimeProxy}},
 		{"image", o.Image != "", scopeContainers}, {"workdir", o.Workdir != "", scopeContainers}, {"sync-mode", o.SyncMode != "", scopeContainers},
 		{"sync-exclude", len(o.SyncExclude) > 0, scopeContainers}, {"start", o.Start, scopeContainers},
 		{"network", o.Network != "", scopeDocker}, {"volume", len(o.Volume) > 0, scopeDocker},
@@ -313,7 +315,7 @@ func (o RemoteAddOptions) flagScopes() []flagScope {
 		{"cpu-request", o.CPURequest != "", scopeKubernetes}, {"cpu-limit", o.CPULimit != "", scopeKubernetes},
 		{"memory-request", o.MemoryRequest != "", scopeKubernetes}, {"memory-limit", o.MemoryLimit != "", scopeKubernetes},
 		{"ephemeral-storage-request", o.EphemeralStorageRequest != "", scopeKubernetes}, {"ephemeral-storage-limit", o.EphemeralStorageLimit != "", scopeKubernetes},
-		{"sync-down", len(o.SyncDown) > 0, append([]string{scopeSSHEdit}, scopeContainers...)},
+		{"sync-down", len(o.SyncDown) > 0, append([]string{scopeSSHEdit, verify.RuntimeProxy}, scopeContainers...)},
 		{"env-forward", len(o.EnvForward) > 0, scopeConfigured}, {"env-set", len(o.EnvSet) > 0, scopeConfigured},
 		{"project", o.Project, scopeConfigured},
 	}
