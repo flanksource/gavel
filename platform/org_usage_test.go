@@ -127,6 +127,41 @@ func TestOrgUsageCountsTheTokensAndCostOfItsModelCalls(t *testing.T) {
 	assert.Equal(t, platform.ModelSpend{Model: "gpt-5", Counted: 10}, usage.Models[1], "a euro call's tokens count, its cost doesn't")
 }
 
+// addRunSession files a Captain session of a run of org, owned by org, which started with a model key
+// of each provider in keys, a member's own key where it is true; it returns the session.
+func addRunSession(t *testing.T, db *gorm.DB, org uuid.UUID, keys map[string]bool) uuid.UUID {
+	t.Helper()
+	run, session := uuid.New(), uuid.New()
+	require.NoError(t, db.Exec(`INSERT INTO sandbox_runs (id, org_id, kind, status, backend) VALUES (?, ?, 'agent', 'running', 'substrate')`, run, org).Error)
+	for provider, personal := range keys {
+		require.NoError(t, db.Exec(`INSERT INTO sandbox_run_model_keys (run_id, provider, personal) VALUES (?, ?, ?)`, run, provider, personal).Error)
+	}
+	require.NoError(t, db.Exec(`INSERT INTO captain_sessions (id, source, root_session_id, parent_session_id) VALUES (?, 'test', NULL, NULL)`, session).Error)
+	require.NoError(t, db.Exec(`INSERT INTO session_owners (session_id, org_id, run_id) VALUES (?, ?, ?)`, session, org, run).Error)
+	return session
+}
+
+func TestOrgUsageLeavesOutTheCallsARunMadeOnAMembersOwnKey(t *testing.T) {
+	db := openDB(t)
+	alpha := addOrg(t, db, issuer, "org_alpha", "alpha", "Alpha")
+	now := time.Now()
+
+	run := addRunSession(t, db, alpha, map[string]bool{"anthropic": true, "openai": false})
+	child := addSession(t, db, &run, nil)
+	addCall(t, db, run, modelCall{model: "claude-sonnet", provider: "anthropic", currency: "USD", input: 100, listCost: 1, at: now})
+	addCall(t, db, child, modelCall{model: "claude-haiku", provider: "anthropic", currency: "USD", input: 50, listCost: 0.5, at: now})
+	addCall(t, db, run, modelCall{model: "gpt-5", provider: "openai", currency: "USD", input: 7, listCost: 0.25, at: now})
+
+	usage, err := platform.Store{DB: db, Issuer: issuer}.OrgUsage(t.Context(), alpha, now.Add(-time.Hour), time.Hour)
+	require.NoError(t, err)
+	assert.Equal(t, int64(7), usage.Tokens.Counted, "the member pays for the calls on their own Anthropic key, the organization for its OpenAI key's")
+	assert.InDelta(t, 0.25, usage.CostUSD, 1e-9)
+	assert.Equal(t, []platform.ModelSpend{{Model: "gpt-5", Counted: 7, CostUSD: 0.25}}, usage.Models)
+	models, err := platform.Store{DB: db, Issuer: issuer}.UsedModels(t.Context(), alpha)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"gpt-5"}, models)
+}
+
 // addStickySandbox adds org's sticky sandbox name in status, holding storage bytes as last measured;
 // one in status deleted is deleted.
 func addStickySandbox(t *testing.T, db *gorm.DB, org uuid.UUID, name string, storage *int64, status string) {

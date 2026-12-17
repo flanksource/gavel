@@ -89,14 +89,21 @@ type Tokens struct {
 }
 
 // modelCallOwners joins each of Captain's model calls, aliased calls, to the organizations that
-// own its session (own) and its root session (root); modelCallOwner is the one it belongs to.
+// own its session (own) and its root session (root), and to the model key (call_key) the session's
+// run started with for the call's provider: OpenRouter's stands in for Anthropic's, as a run on it
+// has no Anthropic key. modelCallOwner is the organization the call belongs to: none for a call on
+// a member's own key, which the member pays for.
 const (
 	modelCallOwners = `captain_model_calls calls
 		JOIN captain_turns turns ON turns.id = calls.turn_id
 		JOIN captain_sessions sessions ON sessions.id = turns.session_id
 		LEFT JOIN session_owners own ON own.session_id = sessions.id
-		LEFT JOIN session_owners root ON root.session_id = sessions.root_session_id`
-	modelCallOwner = `COALESCE(own.org_id, root.org_id)`
+		LEFT JOIN session_owners root ON root.session_id = sessions.root_session_id
+		LEFT JOIN LATERAL (SELECT keys.key_id, keys.personal FROM sandbox_run_model_keys keys
+			WHERE keys.run_id = COALESCE(own.run_id, root.run_id)
+				AND (keys.provider = calls.provider OR (keys.provider = 'openrouter' AND calls.provider = 'anthropic'))
+			ORDER BY keys.provider = calls.provider DESC LIMIT 1) call_key ON true`
+	modelCallOwner = `CASE WHEN call_key.personal THEN NULL ELSE COALESCE(own.org_id, root.org_id) END`
 )
 
 // workspaceSpans combines local sticky spans with settled proxy slices. Open proxy holds only count toward current capacity.

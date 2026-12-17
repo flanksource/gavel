@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 const sandboxSessionID = "0195c1de-4ab8-7000-8000-0123456789ab"
@@ -22,7 +23,9 @@ const sandboxTranscript = `{"type":"user","uuid":"u-1","sessionId":"` + sandboxS
 {"type":"assistant","uuid":"a-1","sessionId":"` + sandboxSessionID + `","timestamp":"2026-07-05T10:00:05Z","message":{"role":"assistant","model":"claude-sonnet-5","usage":{"input_tokens":100,"output_tokens":20},"content":[{"type":"text","text":"fixed it"}]}}
 `
 
-func TestRunTranscriptsKeepsAndIngestsARunsTranscript(t *testing.T) {
+// transcriptRun is a migrated database holding Acme and its member Ada, and Ada's running agent run.
+func transcriptRun(t *testing.T) (*gorm.DB, sandbox.RunRecord) {
+	t.Helper()
 	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_run_transcripts"}).DSN())
 	t.Setenv(database.EnvDisable, "")
 	t.Setenv("HOME", t.TempDir())
@@ -35,6 +38,12 @@ func TestRunTranscriptsKeepsAndIngestsARunsTranscript(t *testing.T) {
 	require.NoError(t, db.Exec(`INSERT INTO users (id, issuer, clerk_user_id) VALUES (?, 'https://clerk.example', 'user_ada')`, user).Error)
 	run := sandbox.RunRecord{ID: uuid.New(), Org: org, User: &user, Spec: sandbox.RunSpec{Kind: "agent"}}
 	require.NoError(t, db.Exec(`INSERT INTO sandbox_runs (id, org_id, user_id, kind, status, backend) VALUES (?, ?, ?, 'agent', 'running', 'substrate')`, run.ID, org, user).Error)
+	return db, run
+}
+
+func TestRunTranscriptsKeepsAndIngestsARunsTranscript(t *testing.T) {
+	db, run := transcriptRun(t)
+	org, user := run.Org, *run.User
 	dataDir := t.TempDir()
 	transcripts := RunTranscripts{DB: db, DataDir: dataDir}
 
@@ -74,4 +83,15 @@ func TestRunTranscriptsKeepsAndIngestsARunsTranscript(t *testing.T) {
 		require.ErrorAs(t, err, new(*TranscriptRefusedError), refused.name)
 		assert.EqualError(t, err, refused.want)
 	}
+}
+
+func TestRunTranscriptsLeaveTheCallsOfARunOnItsMembersOwnKeyOutOfTheOrganizationsUsage(t *testing.T) {
+	db, run := transcriptRun(t)
+	require.NoError(t, db.Exec(`INSERT INTO sandbox_run_model_keys (run_id, provider, personal) VALUES (?, 'anthropic', true)`, run.ID).Error)
+
+	_, err := RunTranscripts{DB: db, DataDir: t.TempDir()}.Keep(t.Context(), run, "claude", sandboxSessionID+".jsonl", strings.NewReader(sandboxTranscript))
+	require.NoError(t, err)
+	var counted int64
+	require.NoError(t, db.Raw(`SELECT COALESCE(sum(input), 0) FROM org_model_usage_hours WHERE org_id = ?`, run.Org).Scan(&counted).Error)
+	assert.Zero(t, counted, "Ada pays for the calls on her own Claude subscription")
 }
