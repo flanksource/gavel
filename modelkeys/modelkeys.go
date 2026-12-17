@@ -72,21 +72,14 @@ var Kinds = []Kind{
 		Host: "api.openai.com", Header: "Authorization", Prefix: "Bearer ", Env: "OPENAI_API_KEY", KeyPrefix: "sk-"},
 	{Name: "openrouter-api-key", Provider: "openrouter", ProviderLabel: "OpenRouter", Label: "OpenRouter API key",
 		Host: "openrouter.ai", Header: "Authorization", Prefix: "Bearer ", Env: "ANTHROPIC_AUTH_TOKEN", KeyPrefix: "sk-or-v1-"},
-}
-
-// UpcomingProvider is a provider captain runs whose keys gavel doesn't take yet.
-type UpcomingProvider struct {
-	Provider      string `json:"provider"`
-	ProviderLabel string `json:"providerLabel"`
-}
-
-// ComingSoon are the providers captain runs only through their APIs, which a hosted run leaves no
-// transcript of, so gavel couldn't count their spend against an organization's budgets. Gavel
-// takes their keys once captain reports those calls' usage.
-var ComingSoon = []UpcomingProvider{
-	{Provider: "google", ProviderLabel: "Google"},
-	{Provider: "deepseek", ProviderLabel: "DeepSeek"},
-	{Provider: "jev", ProviderLabel: "TypeSafe (Jev)"},
+	// A Google AI Studio key, which Google's Gemini API takes in x-goog-api-key.
+	{Name: "google-api-key", Provider: "google", ProviderLabel: "Google", Label: "Gemini API key",
+		Host: "generativelanguage.googleapis.com", Header: "x-goog-api-key", Env: "GEMINI_API_KEY", KeyPrefix: "AIza"},
+	{Name: "deepseek-api-key", Provider: "deepseek", ProviderLabel: "DeepSeek", Label: "DeepSeek API key",
+		Host: "api.deepseek.com", Header: "Authorization", Prefix: "Bearer ", Env: "DEEPSEEK_API_KEY", KeyPrefix: "sk-"},
+	// TypeSafe's keys start with nothing gavel knows of, so the check with TypeSafe tells them.
+	{Name: "typesafe-api-key", Provider: "jev", ProviderLabel: "TypeSafe (Jev)", Label: "TypeSafe API key",
+		Host: "api.typesafe.ai", Header: "Authorization", Prefix: "Bearer ", Env: "TYPESAFE_API_KEY"},
 }
 
 // ProviderLabel names provider for people, as its kinds do; one gavel has no kind of is named as is.
@@ -360,10 +353,13 @@ func validate(kind Kind, value string) error {
 		return fmt.Errorf("%w: a Claude subscription token isn't an Anthropic API key", ErrInvalidKey)
 	}
 	// A shorter prefix, such as OpenAI's sk-, also starts every key of a kind with a longer one,
-	// a user's own included; the longest names what the key is.
+	// a user's own included; the longest names what the key is. A prefix more than one provider's
+	// keys start with, as sk- starts OpenAI's and DeepSeek's, names none.
+	kinds := slices.Concat(Kinds, PersonalKinds)
 	var match *Kind
-	for _, other := range slices.Concat(Kinds, PersonalKinds) {
-		if len(other.KeyPrefix) > len(kind.KeyPrefix) && strings.HasPrefix(value, other.KeyPrefix) &&
+	for _, other := range kinds {
+		shared := slices.ContainsFunc(kinds, func(k Kind) bool { return k.KeyPrefix == other.KeyPrefix && k.Provider != other.Provider })
+		if len(other.KeyPrefix) > len(kind.KeyPrefix) && strings.HasPrefix(value, other.KeyPrefix) && !shared &&
 			(match == nil || len(other.KeyPrefix) > len(match.KeyPrefix)) {
 			match = &other
 		}

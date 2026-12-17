@@ -1,6 +1,5 @@
 // The organization's LLM tokens: each provider's named keys, with its logo, the one its agent runs
-// use and the spares, how many runs used each, the providers whose tokens are coming soon, and how a
-// run uses the key. Only admins change keys.
+// use and the spares, how many runs used each, and how a run uses the key. Only admins change keys.
 import { useId, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Modal, Select } from '@flanksource/clicky-ui/components';
@@ -60,15 +59,8 @@ export interface ModelKey {
   sessionLimits?: SessionLimits;
 }
 
-// UpcomingProvider is a provider captain runs whose tokens gavel doesn't take yet.
-interface UpcomingProvider {
-  provider: string;
-  providerLabel: string;
-}
-
 interface ModelKeys {
   kinds: ModelKeyKind[];
-  comingSoon: UpcomingProvider[];
   keys: ModelKey[];
   canEdit: boolean;
 }
@@ -86,6 +78,9 @@ const kindHints: Record<string, string> = {
   'anthropic-api-key': 'Bills the organization’s Anthropic Console account.',
   'openai-api-key': 'Bills the organization’s OpenAI Platform account.',
   'openrouter-api-key': 'Bills OpenRouter only for steps that select an OpenRouter model.',
+  'google-api-key': 'A Google AI Studio key, billing its Google Cloud project. Its models run API-mode steps only.',
+  'deepseek-api-key': 'Bills the organization’s DeepSeek Platform account. Its models run API-mode steps only.',
+  'typesafe-api-key': 'Bills the organization’s TypeSafe account. Its models run API-mode steps only.',
 };
 
 const inputClass = 'w-full rounded border border-border bg-background px-2 py-1 text-sm';
@@ -177,24 +172,7 @@ export function ModelKeysPanel({ api = '/api' }: { api?: string }) {
           data={data}
         />
       ))}
-      {data && data.comingSoon.length > 0 && <ComingSoon providers={data.comingSoon} />}
       {modelKeys.error && <p role="alert" className="text-destructive">{errorText(modelKeys.error)}</p>}
-    </div>
-  );
-}
-
-// ComingSoon lists the providers captain runs whose tokens gavel doesn't take yet.
-function ComingSoon({ providers }: { providers: UpcomingProvider[] }) {
-  return (
-    <div className="flex flex-col gap-3">
-      <p className="text-muted-foreground">Gavel takes these providers' tokens once it can count their spend against the organization's budgets.</p>
-      {providers.map(({ provider, providerLabel }) => (
-        <section key={provider} aria-labelledby={`model-keys-${provider}`} className="flex items-center gap-2">
-          <ProviderLogo provider={provider} label={providerLabel} />
-          <h3 id={`model-keys-${provider}`} className="text-base font-semibold">{providerLabel}</h3>
-          <span className="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">Coming soon</span>
-        </section>
-      ))}
     </div>
   );
 }
@@ -282,7 +260,7 @@ function KeyCard({ modelKey: key, kind, canEdit, onEdit, onModels, onBudget, onL
             <h4 id={`model-key-${key.id}`} className="text-[15px] font-semibold">{key.name}</h4>
             {key.inUse && <span className="rounded-full bg-green-50 px-2 py-0.5 text-xs font-semibold text-green-700">Used by runs</span>}
           </div>
-          <code className="font-mono text-[13px]">{`${kind?.keyPrefix ?? ''} •••• ${key.hint}`}</code>
+          <code className="font-mono text-[13px]">{`${kind?.keyPrefix ? `${kind.keyPrefix} ` : ''}•••• ${key.hint}`}</code>
           <span className="text-muted-foreground">{set}</span>
           <span className="text-muted-foreground">{usage(key)}</span>
           <span className="text-muted-foreground">{modelsSummary(key)}</span>
@@ -328,8 +306,10 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
   const choices = editing ? kinds.filter(k => k.provider === editing.provider) : kinds;
   const kind = choices.find(k => k.name === kindName) ?? choices[0];
   const key = value.trim();
-  // A shorter prefix, such as OpenAI's sk-, also starts every key of a kind with a longer one.
-  const otherKind = kinds.find(k => k.keyPrefix.length > kind.keyPrefix.length && key.startsWith(k.keyPrefix));
+  // A shorter prefix, such as OpenAI's sk-, also starts every key of a kind with a longer one. A
+  // prefix more than one provider's keys start with, as sk- starts OpenAI's and DeepSeek's, names none.
+  const telling = (k: ModelKeyKind) => !kinds.some(other => other.keyPrefix === k.keyPrefix && other.provider !== k.provider);
+  const otherKind = kinds.find(k => k.keyPrefix.length > kind.keyPrefix.length && key.startsWith(k.keyPrefix) && telling(k));
   const wrong = key !== '' && (!key.startsWith(kind.keyPrefix) || otherKind !== undefined);
   const keyOk = key.length > kind.keyPrefix.length + 4 && !wrong;
   const ok = name.trim() !== '' && (editing ? !wrong && (key === '' || keyOk) : keyOk);
@@ -366,7 +346,7 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
   const changeKey = (next: string) => {
     setValue(next);
     const match = choices
-      .filter(k => next.trim().startsWith(k.keyPrefix))
+      .filter(k => next.trim().startsWith(k.keyPrefix) && telling(k))
       .reduce<ModelKeyKind | undefined>((longest, k) => (longest && longest.keyPrefix.length >= k.keyPrefix.length ? longest : k), undefined);
     if (match && !kind.keyPrefix.startsWith(match.keyPrefix)) setKindName(match.name);
     check.reset();
@@ -412,7 +392,7 @@ function KeyDialog({ kinds, keys, editing, onClose }: {
               >
                 <span className="font-semibold">{k.label}</span>
                 {kindHints[k.name] && <span className="text-xs text-muted-foreground">{kindHints[k.name]}</span>}
-                <code className="font-mono text-xs">{`Starts ${k.keyPrefix}`}</code>
+                {k.keyPrefix && <code className="font-mono text-xs">{`Starts ${k.keyPrefix}`}</code>}
               </Button>
             ))}
           </div>

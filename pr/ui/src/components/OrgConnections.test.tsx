@@ -9,7 +9,7 @@ import { queryTestWrapper } from './todos/queryTestWrapper';
 vi.mock('./settings/ConnectionsPanel', () => ({ ConnectionsPanel: () => <section aria-label="Other connections" /> }));
 
 it('shows the LLM tokens above the other connections', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ kinds: [], comingSoon: [], keys: [], canEdit: true }))));
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ kinds: [], keys: [], canEdit: true }))));
   render(<OrgConnections />, { wrapper: queryTestWrapper() });
 
   const tokens = await screen.findByRole('heading', { level: 2, name: 'LLM tokens' });

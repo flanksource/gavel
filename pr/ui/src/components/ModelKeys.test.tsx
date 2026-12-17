@@ -10,12 +10,9 @@ const kinds = [
   { name: 'anthropic-api-key', provider: 'anthropic', providerLabel: 'Anthropic', label: 'Anthropic API key', keyPrefix: 'sk-ant-', host: 'api.anthropic.com', header: 'x-api-key', env: 'ANTHROPIC_API_KEY' },
   { name: 'openai-api-key', provider: 'openai', providerLabel: 'OpenAI', label: 'OpenAI API key', keyPrefix: 'sk-', host: 'api.openai.com', header: 'Authorization', prefix: 'Bearer ', env: 'OPENAI_API_KEY' },
   { name: 'openrouter-api-key', provider: 'openrouter', providerLabel: 'OpenRouter', label: 'OpenRouter API key', keyPrefix: 'sk-or-v1-', host: 'openrouter.ai', header: 'Authorization', prefix: 'Bearer ', env: 'ANTHROPIC_AUTH_TOKEN' },
-];
-
-const comingSoon = [
-  { provider: 'google', providerLabel: 'Google' },
-  { provider: 'deepseek', providerLabel: 'DeepSeek' },
-  { provider: 'jev', providerLabel: 'TypeSafe (Jev)' },
+  { name: 'google-api-key', provider: 'google', providerLabel: 'Google', label: 'Gemini API key', keyPrefix: 'AIza', host: 'generativelanguage.googleapis.com', header: 'x-goog-api-key', env: 'GEMINI_API_KEY' },
+  { name: 'deepseek-api-key', provider: 'deepseek', providerLabel: 'DeepSeek', label: 'DeepSeek API key', keyPrefix: 'sk-', host: 'api.deepseek.com', header: 'Authorization', prefix: 'Bearer ', env: 'DEEPSEEK_API_KEY' },
+  { name: 'typesafe-api-key', provider: 'jev', providerLabel: 'TypeSafe (Jev)', label: 'TypeSafe API key', keyPrefix: '', host: 'api.typesafe.ai', header: 'Authorization', prefix: 'Bearer ', env: 'TYPESAFE_API_KEY' },
 ];
 
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
@@ -67,7 +64,7 @@ function stubServer(keys: ModelKey[], canEdit: boolean, respond?: (request: Requ
     const path = new URL(url, 'http://gavel').pathname;
     const id = path.split('/')[3];
     if (method === 'GET' && path === '/api/models') return new Response(JSON.stringify({ models: catalog, matches: null }));
-    if (method === 'GET') return new Response(JSON.stringify({ kinds, comingSoon, keys, canEdit }));
+    if (method === 'GET') return new Response(JSON.stringify({ kinds, keys, canEdit }));
     if (method === 'PUT' && path.endsWith('/session-limits')) {
       const key = keys.find(k => k.id === id)!;
       key.sessionLimits = Object.fromEntries(Object.entries(body as Record<string, number>).filter(([, v]) => v > 0));
@@ -214,21 +211,55 @@ it('takes a pasted key as the kind whose prefix it starts with, the longest, nev
   expect(dialog.getByText('An Anthropic API key starts with sk-ant-.')).toBeTruthy();
 });
 
-it('marks each provider with its logo and shows the providers whose tokens are coming soon', async () => {
+it('marks each provider with its logo', async () => {
   stubServer([teamKey()], true);
   render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
 
   expect(await screen.findByRole('heading', { level: 3, name: 'Anthropic' })).toBeTruthy();
-  expect(within(screen.getByRole('region', { name: 'Anthropic' })).getByRole('img', { name: 'Anthropic logo' })).toBeTruthy();
-  expect(within(screen.getByRole('region', { name: 'OpenAI' })).getByRole('img', { name: 'OpenAI logo' })).toBeTruthy();
-  expect(within(screen.getByRole('region', { name: 'OpenRouter' })).getByRole('img', { name: 'OpenRouter logo' })).toBeTruthy();
-  for (const name of ['Google', 'DeepSeek', 'TypeSafe (Jev)']) {
-    const upcoming = within(screen.getByRole('region', { name }));
-    expect(upcoming.getByRole('img', { name: `${name} logo` })).toBeTruthy();
-    expect(upcoming.getByText('Coming soon')).toBeTruthy();
-    expect(upcoming.queryByRole('button')).toBeNull();
+  for (const name of ['Anthropic', 'OpenAI', 'OpenRouter', 'Google', 'DeepSeek', 'TypeSafe (Jev)']) {
+    expect(within(screen.getByRole('region', { name })).getByRole('img', { name: `${name} logo` })).toBeTruthy();
   }
-  expect(screen.getByText('Gavel takes these providers\' tokens once it can count their spend against the organization\'s budgets.')).toBeTruthy();
+  expect(screen.getByText('No Google key. Add one to run steps that use Google.')).toBeTruthy();
+  expect(screen.queryByText('Coming soon')).toBeNull();
+});
+
+it('adds a key of a provider whose models run in API mode alone, telling keys whose prefix more than one provider\'s share', async () => {
+  const requests = stubServer([teamKey()], true);
+  render(<ModelKeysPage />, { wrapper: queryTestWrapper() });
+  fireEvent.click(await screen.findByRole('button', { name: 'Add LLM token' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Add an LLM token' }));
+
+  fireEvent.change(dialog.getByLabelText('Name'), { target: { value: 'Jev' } });
+  const typeSafe = dialog.getByRole('button', { name: /^TypeSafe API key/ });
+  expect(within(typeSafe).getByText('Bills the organization’s TypeSafe account. Its models run API-mode steps only.')).toBeTruthy();
+  expect(within(typeSafe).queryByText(/^Starts/)).toBeNull();
+  expect(within(dialog.getByRole('button', { name: /^Gemini API key/ })).getByText('Starts AIza')).toBeTruthy();
+  fireEvent.click(typeSafe);
+  fireEvent.change(dialog.getByLabelText('Key'), { target: { value: 'AIzaSy-pasted-here-ABCD' } });
+  expect(dialog.getByRole('button', { name: /^Gemini API key/ }).getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(typeSafe);
+  expect(dialog.getByText('It is a Gemini API key, not a TypeSafe API key.')).toBeTruthy();
+  fireEvent.change(dialog.getByLabelText('Key'), { target: { value: 'sk-typesafe-key-WXYZ' } });
+  expect(typeSafe.getAttribute('aria-pressed')).toBe('true');
+  expect(dialog.getByText('Paste it whole; gavel trims spaces around it.')).toBeTruthy();
+  fireEvent.click(dialog.getByRole('button', { name: 'Save key' }));
+
+  expect(within(await screen.findByRole('article', { name: 'Jev' })).getByText('•••• WXYZ', { normalizer: text => text })).toBeTruthy();
+  expect(requests).toContainEqual({
+    method: 'POST', url: '/api/model-keys', body: { name: 'Jev', kind: 'typesafe-api-key', key: 'sk-typesafe-key-WXYZ', inUse: false },
+  });
+});
+
+it('keeps DeepSeek as the kind of a pasted key that starts as OpenAI\'s do too', async () => {
+  stubServer([teamKey()], true);
+  render(<ModelKeysPage />, { wrapper: queryTestWrapper() });
+  fireEvent.click(await screen.findByRole('button', { name: 'Add LLM token' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Add an LLM token' }));
+
+  fireEvent.click(dialog.getByRole('button', { name: /^DeepSeek API key/ }));
+  fireEvent.change(dialog.getByLabelText('Key'), { target: { value: 'sk-pasted-here-WXYZ' } });
+  expect(dialog.getByRole('button', { name: /^DeepSeek API key/ }).getAttribute('aria-pressed')).toBe('true');
+  expect(dialog.getByText('Paste it whole; gavel trims spaces around it.')).toBeTruthy();
 });
 
 it('says which models each key enables', async () => {
