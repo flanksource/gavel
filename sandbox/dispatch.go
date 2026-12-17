@@ -265,7 +265,7 @@ func (d *Dispatcher) StartRun(ctx context.Context, id uuid.UUID, scope tenant.Sc
 	if spec.Sandbox != nil {
 		return run, d.startSticky(ctx, run, scope, spec, recorded, output)
 	}
-	ticket, err := d.admit(ctx, id, scope.OrgID, Demand{Size: recorded.template.Size, ModelCalls: recorded.modelCalls(spec), Models: spec.Models})
+	ticket, err := d.admit(ctx, id, scope.OrgID, Demand{Size: recorded.template.Size, ModelCalls: spec.Kind == "agent", Models: spec.Models})
 	if err != nil {
 		return run, err
 	}
@@ -462,7 +462,7 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 	run.mu.Lock()
 	run.handle = handle
 	run.mu.Unlock()
-	d.track(run.ID, scope.OrgID, recorded.modelCalls(spec), spec.Models, recorded.keys, func(reason error) {
+	d.track(run.ID, scope.OrgID, spec.Kind == "agent", spec.Models, recorded.keys, func(reason error) {
 		d.setStatusMessage(context.WithoutCancel(ctx), run.ID, "stopping", "stopped: "+reason.Error())
 		if err := handle.Cancel(context.WithoutCancel(ctx)); err != nil {
 			logger.Warnf("stop sandbox run %s: %v", run.ID, err)
@@ -536,17 +536,8 @@ type recordedRun struct {
 	// keys are the model keys an agent run started with, whose used-up budgets stop it; none for
 	// another run, as the organization's model budgets don't hold it back.
 	keys []modelkeys.Summary
-	// ownKeys is whether its model keys are all its user's own, so the organization's model
-	// budgets don't hold it back: the user pays for its calls.
-	ownKeys bool
 	// sandbox is the run's turn in its sticky sandbox, once it has it.
 	sandbox *StickyLease
-}
-
-// modelCalls is whether run of spec makes model calls the organization pays for, which its token
-// and model cost budgets count: an agent run's, unless its keys are all its user's own.
-func (r recordedRun) modelCalls(spec RunSpec) bool {
-	return spec.Kind == "agent" && !r.ownKeys
 }
 
 // withGitHubCredential gives recorded, run id of spec in org, its way to GitHub when spec's
@@ -597,7 +588,7 @@ func (d *Dispatcher) record(ctx context.Context, id uuid.UUID, scope tenant.Scop
 	if err != nil {
 		return recordedRun{}, err
 	}
-	recorded := recordedRun{credentials: credentials, ownKeys: len(keys) > 0 && !slices.ContainsFunc(keys, func(key modelkeys.Summary) bool { return !key.Personal })}
+	recorded := recordedRun{credentials: credentials}
 	if spec.Kind == "agent" {
 		recorded.keys = keys
 	}
@@ -689,9 +680,6 @@ type RecordedRun struct {
 	// Template is the substrate template its environment is created from, its organization's;
 	// empty is the backend's own.
 	Template string
-	// OwnKeys is whether its model keys are all its user's own, whose calls the organization's
-	// model cost budgets don't cap.
-	OwnKeys bool
 	// Keys are the model keys an agent run started with, whose session limits hold it.
 	Keys []modelkeys.Summary
 	// Log takes the run's output, which is stored as its log and shown on its task.
@@ -726,7 +714,7 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 	if err != nil {
 		return nil, err
 	}
-	ticket, err := d.admit(ctx, id, scope.OrgID, Demand{Size: recorded.template.Size, ModelCalls: recorded.modelCalls(spec), Models: spec.Models})
+	ticket, err := d.admit(ctx, id, scope.OrgID, Demand{Size: recorded.template.Size, ModelCalls: spec.Kind == "agent", Models: spec.Models})
 	if err != nil {
 		return nil, err
 	}
@@ -763,12 +751,12 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 	watchCtx, stopWatching := context.WithTimeout(runCtx, d.RunLifetime())
 	running := make(chan struct{})
 	go d.watchActor(watchCtx, id, JobName(id), running)
-	d.track(id, scope.OrgID, recorded.modelCalls(spec), spec.Models, recorded.keys, func(reason error) {
+	d.track(id, scope.OrgID, spec.Kind == "agent", spec.Models, recorded.keys, func(reason error) {
 		d.setStatusMessage(context.WithoutCancel(ctx), id, "stopping", "stopped: "+reason.Error())
 		stop(reason)
 	})
 	var startOnce sync.Once
-	return &RecordedRun{ID: id, Token: token, Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, OwnKeys: recorded.ownKeys, Keys: recorded.keys, Log: writer, ctx: runCtx,
+	return &RecordedRun{ID: id, Token: token, Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Keys: recorded.keys, Log: writer, ctx: runCtx,
 		report: func(event promptrun.EnvironmentEvent) { d.environmentEvent(ctx, id, event) },
 		started: func() {
 			startOnce.Do(func() {

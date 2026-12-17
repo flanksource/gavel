@@ -159,8 +159,9 @@ func TestCredentialFetchRefusesAnOrganizationWhoseModelBudgetIsUsedUp(t *testing
 		VALUES (?, ?, ?, 'agent', 'running', 'substrate', '{"kind":"agent"}', now())`, own, org, user).Error)
 	require.NoError(t, modelkeys.Store{DB: db}.Pin(t.Context(), own, []modelkeys.Summary{personal}))
 	status, body = fetchFor(own)
-	require.Equal(t, http.StatusOK, status, "Ada pays for the calls on her own key, which the organization's budget doesn't count: %s", body)
-	assert.JSONEq(t, `{"value":"sk-ant-oat01-route-test-key-9876"}`, body)
+	assert.Equal(t, http.StatusForbidden, status, "the organization's budget counts the calls on Ada's own key too")
+	assert.Contains(t, body, "this organization has used 5000 tokens of its 5000 tokens budget")
+	assert.NotContains(t, body, "sk-ant-oat01-route-test-key-9876")
 }
 
 func TestCredentialFetchRefusesATokenWhoseBudgetIsUsedUp(t *testing.T) {

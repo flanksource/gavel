@@ -204,16 +204,11 @@ func (r *SubstrateRunner) dispatch(ctx context.Context, id uuid.UUID, spec sandb
 		in.Resolved.Spec.Budget = key.SessionLimits.Lower(in.Resolved.Spec.Budget)
 	}
 	// The run's spend stops at what the organization's model cost budgets for its step's model
-	// leave, or its step's own ceiling when that is lower; its user pays for a run on their own
-	// keys, which those budgets don't count.
-	if !recorded.OwnKeys {
-		remaining, capped, err := r.Dispatcher.RemainingModelCost(ctx, r.Scope.OrgID, chainModels(model))
-		if err != nil {
-			return promptrun.Result{}, err
-		}
-		if capped && (in.Resolved.Spec.Budget.Cost == 0 || remaining < in.Resolved.Spec.Budget.Cost) {
-			in.Resolved.Spec.Budget.Cost = remaining
-		}
+	// leave, or its step's own ceiling when that is lower.
+	if remaining, capped, err := r.Dispatcher.RemainingModelCost(ctx, r.Scope.OrgID, chainModels(model)); err != nil {
+		return promptrun.Result{}, err
+	} else if capped && (in.Resolved.Spec.Budget.Cost == 0 || remaining < in.Resolved.Spec.Budget.Cost) {
+		in.Resolved.Spec.Budget.Cost = remaining
 	}
 	sandbox.WatchStart(&in, func() {
 		recorded.Started()

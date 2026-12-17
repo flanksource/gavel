@@ -392,7 +392,7 @@ func TestSubstrateRunnerCapsARunsSpendAtWhatItsModelCostBudgetLeaves(t *testing.
 	assert.Equal(t, 2.0, env.in.Resolved.Spec.Budget.Cost, "a step's own lower ceiling stays")
 }
 
-func TestSubstrateRunnerLeavesTheSpendOfARunOnTheUsersOwnKeyUncapped(t *testing.T) {
+func TestSubstrateRunnerCapsTheSpendOfARunOnTheUsersOwnKeyToo(t *testing.T) {
 	env := &environment{t: t}
 	hosted := budgetedRun(t, env)
 	withModelKey(t, hosted, "anthropic-api-key", "sk-ant-api03-remote-test-WXYZ", modelkeys.ModelSettings{})
@@ -405,7 +405,7 @@ func TestSubstrateRunnerLeavesTheSpendOfARunOnTheUsersOwnKeyUncapped(t *testing.
 
 	_, err = hosted.runner.Run(t.Context(), step())
 	require.NoError(t, err)
-	assert.Zero(t, env.in.Resolved.Spec.Budget.Cost, "Ada pays for its calls, which the organization's budget doesn't count")
+	assert.Equal(t, 5.0, env.in.Resolved.Spec.Budget.Cost, "the organization's budget counts the calls on Ada's own key")
 }
 
 func TestSubstrateRunnerHoldsARunToTheSessionLimitsOfItsKeysTheLowerCapWinning(t *testing.T) {

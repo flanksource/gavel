@@ -595,17 +595,6 @@ func (s Store) RunValue(ctx context.Context, org, run uuid.UUID, provider string
 	return s.ValueInUse(ctx, org, provider)
 }
 
-// RunKeyIsOwn reports whether run started with its user's own key of provider, whose calls the
-// user pays for.
-func (s Store) RunKeyIsOwn(ctx context.Context, run uuid.UUID, provider string) (bool, error) {
-	var own []bool
-	if err := s.DB.WithContext(ctx).Raw(`SELECT personal FROM sandbox_run_model_keys WHERE run_id = ? AND provider = ?`, run, provider).
-		Scan(&own).Error; err != nil {
-		return false, fmt.Errorf("read whether run %s's %s key is its user's own: %w", run, provider, err)
-	}
-	return len(own) == 1 && own[0], nil
-}
-
 // RunOrgKey is the organization key of provider org's run gets, as RunValue decrypts it: the key
 // it started with or, without one or once that was deleted, the one org's runs use. ok is false
 // for a run on its user's own key, and when org has no key of provider.

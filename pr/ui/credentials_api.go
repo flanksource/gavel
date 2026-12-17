@@ -93,14 +93,7 @@ func (a *CredentialsAPI) handleFetch(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusForbidden, fmt.Sprintf("actor %q isn't run %s's environment", body.Actor, run.ID))
 		return
 	}
-	// The organization's model budgets don't count the calls on its user's own key.
-	own, err := a.Keys.RunKeyIsOwn(r.Context(), run.ID, body.Provider)
-	if err != nil {
-		logger.Errorf("credential fetch for run %s: %v", run.ID, err)
-		writeCIError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if a.Budgets != nil && !own {
+	if a.Budgets != nil {
 		statuses, err := a.Budgets.Status(r.Context(), run.Org, a.RunLifetime)
 		if err != nil {
 			logger.Errorf("credential fetch for run %s: %v", run.ID, err)

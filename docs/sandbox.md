@@ -245,8 +245,7 @@ created from the runner image. The environment is deleted once the job exits or 
   tokens or USD. A window reaches back at most 31 days on any day: `now/M`, `now-30d`, `now/w`
   and `now/d` do, while `now/y` or `now-90d` are refused. A concurrent one caps the cores or GiB its runs hold at once. CPU and memory
   budgets hold back every run; token and model cost budgets hold back agent runs only, as only
-  they call models, and none whose keys are all its member's own, as the member pays for its
-  calls. Storage has only a concurrent budget, in GiB, of the disk the organization's
+  they call models, whoever's keys they are on. Storage has only a concurrent budget, in GiB, of the disk the organization's
   sticky sandboxes hold as last measured: once they hold it all, creating another sticky sandbox
   is refused (429), while the ones it has go on serving runs and none is deleted. A token or
   model cost budget can also count the calls of some models only, beside the one for every model:
@@ -270,8 +269,8 @@ created from the runner image. The environment is deleted once the job exits or 
     of its transcripts is ingested. An agent run's spend is also capped at what the model cost
     budgets for its step's model leave, and the credential provider is refused the organization's
     model keys once its token or model cost budget for every model is used up: a key serves every
-    model, so a budget for some models never refuses it. A member's own key is never refused, and
-    a run only on its member's own keys has no such cap.
+    model, so a budget for some models never refuses it. A member's own key is held to them as
+    the organization's are.
   - A budget for some models refuses a hosted step up front when the step's model, as its spec
     names it (an alias such as `opus`) or as captain resolves it, matches it. Otherwise it stops
     the runs that called a model it matches, as their ingested transcripts show, and no other.
