@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/flanksource/commons/xdg"
 )
 
 type CacheEntry struct {
@@ -21,12 +23,10 @@ type Cache struct {
 }
 
 func NewCache() (*Cache, error) {
-	homeDir, err := os.UserHomeDir()
+	cacheDir, err := xdg.CacheDir("arch-unit")
 	if err != nil {
-		return nil, fmt.Errorf("failed to get user home directory: %w", err)
+		return nil, err
 	}
-
-	cacheDir := filepath.Join(homeDir, ".cache", "arch-unit")
 	if err := os.MkdirAll(cacheDir, 0755); err != nil {
 		return nil, fmt.Errorf("failed to create cache directory: %w", err)
 	}

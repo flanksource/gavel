@@ -7,11 +7,14 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/flanksource/commons-db/connection"
-	dbcontext "github.com/flanksource/commons-db/context"
+	"github.com/flanksource/commons/xdg"
+
 	"github.com/spf13/cobra"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
+
+	"github.com/flanksource/commons-db/connection"
+	dbcontext "github.com/flanksource/commons-db/context"
 
 	"github.com/flanksource/gavel/fixtures/kinds/dbconn"
 	"github.com/flanksource/gavel/remote/provision"
@@ -77,13 +80,13 @@ func newRunnerResolver(workDir string) (*runner.Resolver, error) {
 	if err != nil {
 		return nil, fmt.Errorf("find the gavel executable: %w", err)
 	}
-	home, err := os.UserHomeDir()
+	cache, err := xdg.CacheDir("gavel", "runner-bin")
 	if err != nil {
-		return nil, fmt.Errorf("find the home directory: %w", err)
+		return nil, fmt.Errorf("resolve runner cache: %w", err)
 	}
 	return runner.NewResolver(cfg, runner.Options{
 		ConfigDir: dir, WorkDir: root, Executable: self, KubeClient: kubeClientFor(root),
-		Binary: provision.BinaryOptions{LocalVersion: version, CacheDir: filepath.Join(home, ".cache", "gavel", "runner-bin"),
+		Binary: provision.BinaryOptions{LocalVersion: version, CacheDir: cache,
 			BaseURL: provision.DefaultReleaseBaseURL, HTTPClient: http.DefaultClient, Runner: provision.ExecRunner{}},
 	}), nil
 }
