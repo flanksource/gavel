@@ -186,7 +186,7 @@ fixtures:
   enabled: true
 
   # Files replaces the parent layer instead of appending.
-  # If omitted, Gavel falls back to the built-in default: **/*.fixture.md
+  # The built-in discovery pattern is **/*.fixture.{md,yaml,yml,json}
   files:
     - "tests/**/*.fixture.md"
     - "fixtures/**/*.md"

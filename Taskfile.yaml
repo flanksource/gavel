@@ -143,11 +143,17 @@ tasks:
       - pnpm-lock.yaml
       - vite.config.ts
       - ../../testrunner/ui/vite.clicky.ts
+      - ../../extension/{src,contracts,agents,host,comments,scripts}/**/*
+      - ../../extension/package.json
+      - public/review/*.webp
       - ../../testrunner/ui/dist/lib/**/*
       - ../../../clicky-ui/packages/ui/dist/**/*
     generates:
       - dist/prui.js
       - dist/prui.css
+      - dist/review/web.html
+      - dist/review/bookmarklet.js
+      - dist/review/gavel-extension.zip
       - dist/chunks/*.js
 
   ui:publish:
@@ -201,30 +207,12 @@ tasks:
       - dist/assets/*
       - dist/page-runtime/sw.js
 
-  query-assets:
-    run: once
-    cmds:
-      - |
-        set -e
-        query_dir=$(go list -m -f '{{`{{if .Main}}{{.Dir}}{{end}}`}}' github.com/flanksource/commons-db/cmd/query)
-        if [ -z "$query_dir" ]; then
-          rm -f .bin/query-asset-pin
-          exit 0
-        fi
-        pin=$(make -s -C "$query_dir" ui-cache)
-        test -n "$pin"
-        mkdir -p .bin
-        if [ ! -f .bin/query-asset-pin ] || [ "$(cat .bin/query-asset-pin)" != "$pin" ]; then
-          printf '%s\n' "$pin" > .bin/query-asset-pin
-        fi
-
   build:
     desc: Build the binary
     deps:
       - test-ui
       - pr-ui
       - editor-ui
-      - query-assets
     vars:
       VERSION:
         sh: git describe --tags --always --match 'v[0-9]*' 2>/dev/null || echo "dev"
@@ -237,26 +225,18 @@ tasks:
     cmds:
       - |
         tags="{{.GO_TAGS}}"
-        ldflags="{{.LDFLAGS}}"
-        if [ -s .bin/query-asset-pin ]; then
-          ldflags="$ldflags -X github.com/flanksource/commons-db/cmd/query/www.localAssetPin=$(cat .bin/query-asset-pin)"
-        fi
         if [ -n "$tags" ]; then
-          go build -tags "$tags" -ldflags "$ldflags" -o {{.BINARY_NAME}} {{.MAIN_PACKAGE}}
+          go build -tags "$tags" -ldflags "{{.LDFLAGS}}" -o {{.BINARY_NAME}} {{.MAIN_PACKAGE}}
         else
-          go build -ldflags "$ldflags" -o {{.BINARY_NAME}} {{.MAIN_PACKAGE}}
+          go build -ldflags "{{.LDFLAGS}}" -o {{.BINARY_NAME}} {{.MAIN_PACKAGE}}
         fi
-    sources:
+    sources: &binary-sources
       - ./**/*.go
       - Taskfile.yaml
       - go.mod
       - go.sum
       - go.work
-      - .bin/query-asset-pin
-      # Both UIs are //go:embed-ed, so a frontend-only change still changes the
-      # binary. Without them here Task calls the build up to date after the
-      # bundles are rebuilt, and `make build` silently ships the previous UI —
-      # which looks exactly like the fix not working.
+      # Frontend-only changes must invalidate every binary that embeds these bundles.
       - ./pr/ui/dist/**
       - ./testrunner/ui/dist/**
       - ./editor/ui/dist/**
@@ -264,28 +244,33 @@ tasks:
       - ./{{.BINARY_NAME}}
 
   build:prod:
-    desc: Build the production binary with optional native integrations
+    desc: Build Gavel and the standalone menu bar on macOS
     deps:
-      - test-ui
-      - pr-ui
-      - editor-ui
-      - query-assets
-    vars:
-      VERSION:
-        sh: git describe --tags --always --match 'v[0-9]*' 2>/dev/null || echo "dev"
-      COMMIT:
-        sh: git rev-parse --short HEAD 2>/dev/null || echo "unknown"
-      DATE:
-        sh: "if [ -z \"$(git status --porcelain 2>/dev/null)\" ]; then TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd; else date -u +%Y-%m-%dT%H:%M:%SZ; fi"
-      GO_TAGS: gavel_menubar
-      LDFLAGS: -s -w -X main.version={{.VERSION}} -X main.commit={{.COMMIT}} -X main.date={{.DATE}}
+      - build
+      - menu-bar
+
+  menu-bar:
+    desc: Build the macOS gavel-menu-bar companion
+    platforms: [darwin]
+    dir: gavel-menu-bar
+    env: &menu-bar-env
+      GOWORK: "off"
+      CGO_ENABLED: "1"
+      GOARCH: '{{.GOARCH | default ARCH}}'
+      # Match the Go 1.27 linker minimum across Wails and the host SDK.
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+      CGO_CFLAGS: "-mmacosx-version-min=13.0"
+      CGO_LDFLAGS: "-mmacosx-version-min=13.0"
     cmds:
-      - |
-        ldflags="{{.LDFLAGS}}"
-        if [ -s .bin/query-asset-pin ]; then
-          ldflags="$ldflags -X github.com/flanksource/commons-db/cmd/query/www.localAssetPin=$(cat .bin/query-asset-pin)"
-        fi
-        go build -tags "{{.GO_TAGS}}" -ldflags "$ldflags" -o {{.BINARY_NAME}} {{.MAIN_PACKAGE}}
+      - go build -trimpath -ldflags="-s -w" -o ../.bin/gavel-menu-bar .
+
+  menu-bar:test:
+    desc: Test the standalone macOS menu bar
+    platforms: [darwin]
+    dir: gavel-menu-bar
+    env: *menu-bar-env
+    cmds:
+      - go test ./...
 
   build:cross:
     desc: |
@@ -321,10 +306,7 @@ tasks:
         else
           go build -trimpath -ldflags "{{.LDFLAGS}}" -o {{.OUTPUT}} {{.MAIN_PACKAGE}}
         fi
-    sources:
-      - ./**/*.go
-      - go.mod
-      - go.sum
+    sources: *binary-sources
     generates:
       - ./{{.OUTPUT}}
 
@@ -337,6 +319,8 @@ tasks:
 
   install:binary:
     internal: false
+    deps:
+      - menu-bar
     cmds:
       - |
         gobin=$(go env GOBIN)
@@ -345,6 +329,9 @@ tasks:
         fi
         if ! cmp -s "{{.BINARY_NAME}}" "$gobin/gavel"; then
           install -m 0755 "{{.BINARY_NAME}}" "$gobin/"
+        fi
+        if [ "{{OS}}" = darwin ] && ! cmp -s .bin/gavel-menu-bar "$gobin/gavel-menu-bar"; then
+          install -m 0755 .bin/gavel-menu-bar "$gobin/"
         fi
 
   test:
@@ -392,7 +379,7 @@ tasks:
   clean:
     desc: Clean build artifacts
     cmds:
-      - rm -f {{.BINARY_NAME}}
+      - rm -f {{.BINARY_NAME}} .bin/gavel-menu-bar
       - rm -f coverage.out coverage.html
       - rm -rf dist/
       - go clean -cache
