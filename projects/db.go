@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 
+	"github.com/flanksource/gavel/internal/readcache"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -20,6 +22,7 @@ type DB struct {
 	db         *gorm.DB
 	importPath string
 	imported   sync.Map
+	local      readcache.Cache[[]Project]
 }
 
 // NewDB is the catalog in db's projects table, importing importPath once.
@@ -43,6 +46,24 @@ func (d *DB) List(ctx context.Context) ([]Project, error) {
 	if err != nil {
 		return nil, err
 	}
+	if tenantID != tenant.LocalOrgID.String() {
+		return d.list(ctx, tenantID)
+	}
+	ps, err := d.local.Get(ctx, tenantID, func(ctx context.Context) ([]Project, error) {
+		return d.list(ctx, tenantID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	// Callers filter in place and can edit a project's registered remotes.
+	result := slices.Clone(ps)
+	for i := range result {
+		result[i].Repos = slices.Clone(ps[i].Repos)
+	}
+	return result, nil
+}
+
+func (d *DB) list(ctx context.Context, tenantID string) ([]Project, error) {
 	var rows []projectRow
 	if err := d.db.WithContext(ctx).Raw(selectProjects, tenantID).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("list projects of tenant %s: %w", tenantID, err)
@@ -93,6 +114,7 @@ func (d *DB) Create(ctx context.Context, p Project) (Project, error) {
 	if !created {
 		return Project{}, fmt.Errorf("%w: %q in %s", ErrExists, p.Name, dbSource)
 	}
+	d.local.Invalidate()
 	return d.Get(ctx, p.Name)
 }
 
@@ -116,6 +138,7 @@ func (d *DB) Update(ctx context.Context, name string, p Project) (Project, error
 		p.Dir, string(repos), existing.ID).Error; err != nil {
 		return Project{}, fmt.Errorf("update project %q: %w", name, err)
 	}
+	d.local.Invalidate()
 	return d.Get(ctx, name)
 }
 
@@ -131,6 +154,7 @@ func (d *DB) Delete(ctx context.Context, name string) error {
 	if result.RowsAffected == 0 {
 		return fmt.Errorf("%w: %q was not found in %s", ErrNotFound, name, dbSource)
 	}
+	d.local.Invalidate()
 	return nil
 }
 
