@@ -163,6 +163,10 @@ func migrateDatabase(ctx context.Context, dsn string) error {
 		if err := moveInlineJobLogs(ctx, dsn); err != nil {
 			return err
 		}
+		// After Captain's migration, which can drop Gavel's views that read Captain's.
+		if err := rerunDroppedViews(ctx, dsn); err != nil {
+			return err
+		}
 		if err := applyGavelSchema(ctx, dsn); err != nil {
 			return err
 		}
