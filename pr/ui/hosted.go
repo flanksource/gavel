@@ -18,7 +18,7 @@ import (
 // ("GET /api/x" for an any-method "/api/x"). Any other route is 404 in hosted mode,
 // so a route added later stays off until it is known to be org-scoped. Projects are
 // the organization's repositories and todos live in them (see hosted_workspaces.go);
-// runtime presets still resolve from the host's directories, so they stay off.
+// runtime presets are the organization's (see runtime_presets.go).
 var hostedPassThrough = []string{
 	"/_assets/", "/favicon.svg", "/manifest.webmanifest", "/brand/gavel-logo.svg", "/brand/menubar.png",
 	"/brand/menubar-unread.png", "/brand/apple-touch-icon.png", "/brand/icon-192.png", "/brand/icon-512.png",
@@ -27,8 +27,11 @@ var hostedPassThrough = []string{
 	"GET /api/ssh-keys", "POST /api/ssh-keys", "DELETE /api/ssh-keys/{id}",
 	"GET /api/filters", "GET /api/filters/{name}", "POST /api/filters/{name}/values", "DELETE /api/filters/{name}/values",
 	"GET /api/commit-identity", "PUT /api/commit-identity",
-	"GET /api/model-keys", "POST /api/model-keys", "POST /api/model-keys/check", "PATCH /api/model-keys/{id}", "POST /api/model-keys/{id}/use",
-	"DELETE /api/model-keys/{id}",
+	"GET /api/model-keys", "POST /api/model-keys", "POST /api/model-keys/check", "PATCH /api/model-keys/{id}", "PUT /api/model-keys/{id}/models", "POST /api/model-keys/{id}/use",
+	"DELETE /api/model-keys/{id}", "PUT /api/model-keys/{id}/budget", "DELETE /api/model-keys/{id}/budget",
+	"PUT /api/model-keys/{id}/session-limits", "GET /api/preset-model-keys", "PUT /api/preset-model-keys/{id}",
+	"GET /api/settings/runtime-presets", "POST /api/settings/runtime-presets", "PUT /api/settings/runtime-presets/{id}",
+	"DELETE /api/settings/runtime-presets/{id}", "POST /api/settings/runtime-presets/resolve",
 	"GET /api/personal-model-keys", "PUT /api/personal-model-keys", "DELETE /api/personal-model-keys/{id}",
 	// The organization's git connections (see connections.go). Validating one dials it, which
 	// stays off until hosted dials are limited to public addresses.

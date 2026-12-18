@@ -19,15 +19,18 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/promptrun"
+	"github.com/flanksource/captain/pkg/runtimeprofiles"
 	"github.com/flanksource/captain/pkg/sandbox/substraterun"
 	"github.com/flanksource/captain/pkg/substrate"
 	"github.com/flanksource/captain/pkg/substrate/substratetest"
 	"github.com/flanksource/commons-db/blob"
 	commonsdbtest "github.com/flanksource/commons-db/dbtest"
+	"github.com/flanksource/commons-db/secret"
 	"github.com/flanksource/commons-db/shell"
 	"github.com/flanksource/gavel/budget"
 	"github.com/flanksource/gavel/commitauthor"
 	"github.com/flanksource/gavel/internal/database"
+	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/sandbox/runclient"
 	"github.com/flanksource/gavel/tenant"
@@ -78,6 +81,8 @@ type environment struct {
 	deadline time.Time
 	// holds, when set, keeps the run going after its transcript until its context ends.
 	holds bool
+	// turns are relayed as the run's events, as an API-mode run's are.
+	turns []captainai.Event
 }
 
 func (e *environment) Kind() api.SandboxKind { return api.SandboxSubstrate }
@@ -97,6 +102,9 @@ func (e *environment) RunRemote(ctx context.Context, in promptrun.Input, started
 	_, err := io.WriteString(in.EnvironmentOutput, "the environment's output\n")
 	require.NoError(e.t, err)
 	in.OnTranscript("claude", "-tmp-captain-run-src/session-1.jsonl", []byte(`{"type":"user"}`+"\n"))
+	for _, turn := range e.turns {
+		in.OnEvent(1, turn)
+	}
 	if e.holds {
 		select {
 		case <-ctx.Done():
@@ -321,6 +329,48 @@ func TestSubstrateRunnerMovesTheBranchItContinuedOnForwardOnGitHub(t *testing.T)
 		"the branch moved forward on GitHub")
 }
 
+// planning is run as a plan-mode step, which proposes rather than edits.
+func planning(run lifecycle.RemoteRun) lifecycle.RemoteRun {
+	run.Input.Resolved.Spec.Permissions.Mode = api.PermissionPlan
+	return run
+}
+
+// A plan-mode step's run may edit its workspace, unenforced, inside its environment; what it
+// commits is discarded: a pushed repository keeps no branch of it.
+func TestSubstrateRunnerDiscardsWhatAPlanningStepCommits(t *testing.T) {
+	hosted := newHostedRun(t, &environment{t: t})
+
+	result, err := hosted.runner.Run(t.Context(), planning(step()))
+	require.NoError(t, err)
+	assert.Nil(t, result.Response.Workspace.Worktree, "the run left no worktree to continue on")
+	assert.Empty(t, gitRun(t, hosted.gitDir, "for-each-ref", "refs/heads/gavel/"), "the repository keeps no branch of the run")
+}
+
+// On GitHub, a plan-mode step's commits are never published.
+func TestSubstrateRunnerPublishesNothingAPlanningStepCommitsOnGitHub(t *testing.T) {
+	hosted := newHostedRun(t, &environment{t: t})
+	remote := onGitHub(t, hosted)
+
+	_, err := hosted.runner.Run(t.Context(), planning(step()))
+	require.NoError(t, err)
+	assert.Empty(t, gitRun(t, remote, "for-each-ref", "refs/heads/gavel/"), "GitHub has no branch of the run")
+}
+
+// A plan-mode step continuing on the todo's run branch leaves that branch where it was.
+func TestSubstrateRunnerLeavesTheBranchAPlanningStepContinuesOnAsItWas(t *testing.T) {
+	env := &environment{t: t}
+	hosted := newHostedRun(t, env)
+	first, err := hosted.runner.Run(t.Context(), step())
+	require.NoError(t, err)
+	previous := first.Response.Workspace.Worktree
+
+	_, err = hosted.runner.Run(t.Context(), planning(continuing(previous.Branch)))
+	require.NoError(t, err)
+	assert.NotEqual(t, previous.Branch, env.selection.Options["branch"], "the run's commits come back on a branch of its own")
+	assert.Equal(t, previous.Head, gitRun(t, hosted.gitDir, "rev-parse", "refs/heads/"+previous.Branch))
+	assert.Equal(t, previous.Branch, gitRun(t, hosted.gitDir, "for-each-ref", "--format=%(refname:short)", "refs/heads/gavel/"), "the repository keeps no branch of the run")
+}
+
 func TestSubstrateRunnerRefusesToContinueOnABranchThatIsGone(t *testing.T) {
 	env := &environment{t: t}
 	hosted := newHostedRun(t, env)
@@ -385,6 +435,41 @@ func TestSubstrateRunnerCapsARunsSpendAtWhatItsModelCostBudgetLeaves(t *testing.
 	assert.Equal(t, 2.0, env.in.Resolved.Spec.Budget.Cost, "a step's own lower ceiling stays")
 }
 
+func TestSubstrateRunnerCapsTheSpendOfARunOnTheUsersOwnKeyToo(t *testing.T) {
+	env := &environment{t: t}
+	hosted := budgetedRun(t, env)
+	withModelKey(t, hosted, "anthropic-api-key", "sk-ant-api03-remote-test-WXYZ", modelkeys.ModelSettings{})
+	dispatcher := hosted.runner.Dispatcher
+	user := uuid.New()
+	require.NoError(t, dispatcher.DB.Exec(`INSERT INTO users (id, issuer, clerk_user_id) VALUES (?, 'https://clerk.example', 'user_ada')`, user).Error)
+	_, err := dispatcher.Keys.SetPersonal(t.Context(), user, "claude-code-oauth-token", "sk-ant-oat01-remote-test-9876")
+	require.NoError(t, err)
+	hosted.runner.Scope.UserID = &user
+
+	_, err = hosted.runner.Run(t.Context(), step())
+	require.NoError(t, err)
+	assert.Equal(t, 5.0, env.in.Resolved.Spec.Budget.Cost, "the organization's budget counts the calls on Ada's own key")
+}
+
+func TestSubstrateRunnerHoldsARunToTheSessionLimitsOfItsKeysTheLowerCapWinning(t *testing.T) {
+	env := &environment{t: t}
+	hosted := newHostedRun(t, env)
+	withModelKey(t, hosted, "anthropic-api-key", "sk-ant-api03-remote-test-WXYZ", modelkeys.ModelSettings{})
+	keys := hosted.runner.Dispatcher.Keys
+	team, ok, err := keys.InUseOf(t.Context(), hosted.org, "anthropic")
+	require.NoError(t, err)
+	require.True(t, ok)
+	_, err = keys.SetSessionLimits(t.Context(), hosted.org, team.ID, modelkeys.SessionLimits{Cost: 5, MaxTurns: 40, MaxTokens: 8000, RequestTimeout: "2m"})
+	require.NoError(t, err)
+
+	run := step()
+	run.Input.Resolved.Spec.Budget = api.Budget{Cost: 2, MaxTurns: 90, Timeout: "20m", RequestTimeout: "5m"}
+	_, err = hosted.runner.Run(t.Context(), run)
+	require.NoError(t, err)
+	assert.Equal(t, api.Budget{Cost: 2, MaxTurns: 40, MaxTokens: 8000, Timeout: "20m", RequestTimeout: "2m"}, env.in.Resolved.Spec.Budget,
+		"the step's lower cost stays; the key lowers its turns and request timeout and caps its tokens a call")
+}
+
 func TestSubstrateRunnerStopsARunOnceItsModelCostBudgetIsUsedUp(t *testing.T) {
 	env := &environment{t: t, holds: true}
 	hosted := budgetedRun(t, env)
@@ -443,6 +528,254 @@ func TestSubstrateRunnerRecordsTheModelsItsStepAsksFor(t *testing.T) {
 	require.Len(t, record.Spec.Models, 2, "as the spec names it, and as captain resolves it: %v", record.Spec.Models)
 	assert.Equal(t, "sonnet", record.Spec.Models[0])
 	assert.True(t, strings.HasPrefix(record.Spec.Models[1], "claude-sonnet-"), record.Spec.Models[1])
+}
+
+func TestSubstrateRunnerRecordsTheProviderOfItsStepsModel(t *testing.T) {
+	hosted := newHostedRun(t, &environment{t: t})
+	_, err := hosted.runner.Run(t.Context(), step())
+	require.NoError(t, err)
+	assert.Equal(t, "anthropic", onlyRun(t, hosted).Spec.Provider)
+
+	hosted = newHostedRun(t, &environment{t: t})
+	run := step()
+	run.Input.Resolved.Spec.Model = api.Model{Name: "gpt-5.5", Mode: api.ModeAgent}
+	_, err = hosted.runner.Run(t.Context(), run)
+	require.NoError(t, err)
+	assert.Equal(t, "openai", onlyRun(t, hosted).Spec.Provider, "derived from the model's name when the spec names no provider")
+
+	hosted = newHostedRun(t, &environment{t: t})
+	run = step()
+	run.Input.Resolved.Spec.Model = api.Model{Name: modelkeys.OpenRouterModelPrefix + "qwen/qwen3-coder", Provider: api.Anthropic, Mode: api.ModeAgent}
+	_, err = hosted.runner.Run(t.Context(), run)
+	require.NoError(t, err)
+	assert.Equal(t, "openrouter", onlyRun(t, hosted).Spec.Provider, "an OpenRouter model runs on Claude's transport but calls OpenRouter")
+}
+
+func TestSubstrateRunnerRunsAnAPIModeStepOnTheKeyOfAProviderCaptainCallsOnlyThroughItsAPI(t *testing.T) {
+	for _, test := range []struct{ model, kind, value, provider string }{
+		{"gemini-3.5-flash", "google-api-key", "AIzaSy-remote-test-WXYZ", "google"},
+		{"deepseek-v4-flash", "deepseek-api-key", "sk-remote-test-WXYZ", "deepseek"},
+		{"jev-latest", "typesafe-api-key", "remote-test-WXYZ", "jev"},
+	} {
+		t.Run(test.provider, func(t *testing.T) {
+			env := &environment{t: t}
+			hosted := newHostedRun(t, env)
+			withModelKey(t, hosted, test.kind, test.value, modelkeys.ModelSettings{})
+			run := step()
+			run.Input.Resolved.Spec.Model = api.Model{Name: test.model, Mode: api.ModeAPI}
+			_, err := hosted.runner.Run(t.Context(), run)
+			require.NoError(t, err)
+
+			assert.Equal(t, test.model, env.in.Resolved.Spec.Model.Name)
+			record := onlyRun(t, hosted)
+			assert.Equal(t, test.provider, record.Spec.Provider)
+			assert.Equal(t, []string{test.model}, record.Spec.Models)
+		})
+	}
+}
+
+// withModelKey gives hosted's organization a key of kind with value, which its runs use, narrowed
+// to settings, and its dispatcher per-run credential URIs, as --sandbox substrate does.
+func withModelKey(t *testing.T, hosted *hostedRun, kind, value string, settings modelkeys.ModelSettings) {
+	t.Helper()
+	previous := secret.KMSConnection
+	secret.KMSConnection = modelkeys.KeeperConnection([]byte(strings.Repeat("s", 32)))
+	secret.InvalidateKeeper()
+	t.Cleanup(func() { secret.KMSConnection = previous; secret.InvalidateKeeper() })
+	dispatcher := hosted.runner.Dispatcher
+	dispatcher.Keys = modelkeys.Store{DB: dispatcher.DB}
+	dispatcher.CredentialURI = func(run uuid.UUID, provider string) string {
+		return "ate-secret://gavel/beta/" + run.String() + "/" + provider
+	}
+	key, err := dispatcher.Keys.Add(t.Context(), hosted.org, nil, modelkeys.NewKey{Name: kind, Kind: kind, Value: value, InUse: true})
+	require.NoError(t, err)
+	_, err = dispatcher.Keys.SetModels(t.Context(), hosted.org, key.ID, settings)
+	require.NoError(t, err)
+}
+
+func TestSubstrateRunnerRunsAStepOnItsKeysDefaultInPlaceOfAModelOrEffortTheKeyDoesntEnableOrNone(t *testing.T) {
+	narrowed := modelkeys.ModelSettings{
+		Models:       []modelkeys.EnabledModel{{Model: "claude-opus-5-5", Efforts: []string{"high"}}, {Model: "claude-haiku-5-5"}},
+		DefaultModel: "claude-haiku-5-5", DefaultEffort: "medium",
+	}
+	for name, test := range map[string]struct {
+		asked         api.Model
+		model, effort string
+		requested     string
+	}{
+		"a model it doesn't enable": {api.Model{Name: "claude-sonnet-5-5", Effort: "max", Mode: api.ModeAgent},
+			"claude-haiku-5-5", "max", "claude-sonnet-5-5 at max effort"},
+		"an effort it doesn't enable for the model": {api.Model{Name: "claude-opus-5-5", Effort: "max", Mode: api.ModeAgent},
+			"claude-opus-5-5", "high", "claude-opus-5-5 at max effort"},
+		"what it enables": {api.Model{Name: "claude-opus-5-5", Effort: "high", Mode: api.ModeAgent},
+			"claude-opus-5-5", "high", ""},
+		"no effort, which runs at its default": {api.Model{Name: "claude-haiku-5-5", Mode: api.ModeAgent},
+			"claude-haiku-5-5", "medium", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := &environment{t: t}
+			hosted := newHostedRun(t, env)
+			withModelKey(t, hosted, "anthropic-api-key", "sk-ant-api03-remote-test-WXYZ", narrowed)
+			run := step()
+			run.Input.Resolved.Spec.Model = test.asked
+			_, err := hosted.runner.Run(t.Context(), run)
+			require.NoError(t, err)
+
+			ran := env.in.Resolved.Spec.Model
+			assert.Equal(t, test.model, ran.Name)
+			assert.Equal(t, test.effort, string(ran.Effort))
+			record := onlyRun(t, hosted)
+			assert.Equal(t, test.requested, record.Spec.Requested, "the run says what its step asked for when it runs on something else")
+			assert.Contains(t, record.Spec.Models, test.model, "budgets count the model it runs on")
+		})
+	}
+}
+
+func TestSubstrateRunnerRunsAStepOnTheUsersOwnKeyAsAskedWhateverTheOrganizationsKeyEnables(t *testing.T) {
+	env := &environment{t: t}
+	hosted := newHostedRun(t, env)
+	withModelKey(t, hosted, "anthropic-api-key", "sk-ant-api03-remote-test-WXYZ", modelkeys.ModelSettings{
+		Models: []modelkeys.EnabledModel{{Model: "claude-haiku-5-5"}}, DefaultModel: "claude-haiku-5-5",
+	})
+	dispatcher := hosted.runner.Dispatcher
+	user := uuid.New()
+	require.NoError(t, dispatcher.DB.Exec(`INSERT INTO users (id, issuer, clerk_user_id) VALUES (?, 'https://clerk.example', 'user_ada')`, user).Error)
+	_, err := dispatcher.Keys.SetPersonal(t.Context(), user, "claude-code-oauth-token", "sk-ant-oat01-remote-test-9876")
+	require.NoError(t, err)
+	hosted.runner.Scope.UserID = &user
+
+	run := step()
+	run.Input.Resolved.Spec.Model = api.Model{Name: "claude-sonnet-5-5", Effort: "max", Mode: api.ModeAgent}
+	_, err = hosted.runner.Run(t.Context(), run)
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-5-5", env.in.Resolved.Spec.Model.Name, "her own Claude subscription, which the organization's key doesn't govern")
+	assert.Empty(t, onlyRun(t, hosted).Spec.Requested)
+}
+
+func TestSubstrateRunnerRunsAStepOnTheKeyItsLastPresetNamingOneNamesOverTheUsersOwn(t *testing.T) {
+	env := &environment{t: t}
+	hosted := newHostedRun(t, env)
+	withModelKey(t, hosted, "anthropic-api-key", "sk-ant-api03-remote-test-WXYZ", modelkeys.ModelSettings{})
+	dispatcher := hosted.runner.Dispatcher
+	research, err := dispatcher.Keys.Add(t.Context(), hosted.org, nil, modelkeys.NewKey{Name: "Research", Kind: "anthropic-api-key", Value: "sk-ant-api03-remote-research"})
+	require.NoError(t, err)
+	_, err = dispatcher.Keys.SetModels(t.Context(), hosted.org, research.ID, modelkeys.ModelSettings{
+		Models: []modelkeys.EnabledModel{{Model: "claude-haiku-5-5"}}, DefaultModel: "claude-haiku-5-5",
+	})
+	require.NoError(t, err)
+	review, err := dispatcher.Keys.Add(t.Context(), hosted.org, nil, modelkeys.NewKey{Name: "Review", Kind: "anthropic-api-key", Value: "sk-ant-api03-remote-review"})
+	require.NoError(t, err)
+	require.NoError(t, dispatcher.Keys.SetPresetKeys(t.Context(), hosted.org, "preset:db:review", map[string]uuid.UUID{"anthropic": review.ID}))
+	require.NoError(t, dispatcher.Keys.SetPresetKeys(t.Context(), hosted.org, "preset:db:research", map[string]uuid.UUID{"anthropic": research.ID}))
+	user := uuid.New()
+	require.NoError(t, dispatcher.DB.Exec(`INSERT INTO users (id, issuer, clerk_user_id) VALUES (?, 'https://clerk.example', 'user_ada')`, user).Error)
+	_, err = dispatcher.Keys.SetPersonal(t.Context(), user, "claude-code-oauth-token", "sk-ant-oat01-remote-test-9876")
+	require.NoError(t, err)
+	hosted.runner.Scope.UserID = &user
+
+	run := step()
+	run.Input.Resolved.Spec.Model = api.Model{Name: "claude-sonnet-5-5", Mode: api.ModeAgent}
+	run.Input.RuntimePresets = &runtimeprofiles.PresetResolution{Presets: []runtimeprofiles.Preset{{ID: "preset:db:review"}, {ID: "preset:db:research"}}}
+	_, err = hosted.runner.Run(t.Context(), run)
+	require.NoError(t, err)
+	assert.Equal(t, "claude-haiku-5-5", env.in.Resolved.Spec.Model.Name, "the Research key's default, which it runs on in place of what it doesn't enable")
+	record := onlyRun(t, hosted)
+	assert.Equal(t, map[string]uuid.UUID{"anthropic": research.ID}, record.Spec.PresetKeys)
+	value, err := dispatcher.Keys.RunValue(t.Context(), hosted.org, record.ID, "anthropic")
+	require.NoError(t, err)
+	assert.Equal(t, "sk-ant-api03-remote-research", value, "the key the later preset names, not Ada's own")
+}
+
+func TestSubstrateRunnerRunsAStepWithTheFallbacksItsOrganizationsKeysEnable(t *testing.T) {
+	asked := api.Model{Name: "claude-haiku-5-5", Mode: api.ModeAgent, Fallbacks: api.ModelList{
+		{Name: "claude-sonnet-5-5"}, {Name: "agent:claude-opus-5-5:max"}, {Name: "api:gpt-5.5:high"},
+	}}
+	narrowed := modelkeys.ModelSettings{
+		Models:       []modelkeys.EnabledModel{{Model: "claude-opus-5-5", Efforts: []string{"high"}}, {Model: "claude-haiku-5-5"}},
+		DefaultModel: "claude-haiku-5-5",
+	}
+	fallbacks := func(model api.Model) (names []string) {
+		for _, fallback := range model.Fallbacks {
+			names = append(names, fallback.Name+":"+string(fallback.Effort))
+		}
+		return names
+	}
+
+	t.Run("with a key of each provider", func(t *testing.T) {
+		env := &environment{t: t}
+		hosted := newHostedRun(t, env)
+		withModelKey(t, hosted, "anthropic-api-key", "sk-ant-api03-remote-test-WXYZ", narrowed)
+		withModelKey(t, hosted, "openai-api-key", "sk-proj-remote-test-WXYZ", modelkeys.ModelSettings{})
+		run := step()
+		run.Input.Resolved.Spec.Model = asked
+		_, err := hosted.runner.Run(t.Context(), run)
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{"claude-opus-5-5:high", "gpt-5.5:high"}, fallbacks(env.in.Resolved.Spec.Model),
+			"a fallback runs at an effort its key enables")
+		record := onlyRun(t, hosted)
+		assert.Equal(t, []string{"openai"}, record.Spec.FallbackProviders, "the run is given OpenAI's key for its fallback")
+		assert.Equal(t, []string{"claude-sonnet-5-5"}, record.Spec.DroppedFallbacks, "Anthropic's key doesn't enable it")
+	})
+
+	t.Run("without a key of a fallback's provider", func(t *testing.T) {
+		env := &environment{t: t}
+		hosted := newHostedRun(t, env)
+		withModelKey(t, hosted, "anthropic-api-key", "sk-ant-api03-remote-test-WXYZ", narrowed)
+		run := step()
+		run.Input.Resolved.Spec.Model = asked
+		_, err := hosted.runner.Run(t.Context(), run)
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{"claude-opus-5-5:high"}, fallbacks(env.in.Resolved.Spec.Model))
+		record := onlyRun(t, hosted)
+		assert.Empty(t, record.Spec.FallbackProviders)
+		assert.Equal(t, []string{"claude-sonnet-5-5", "gpt-5.5"}, record.Spec.DroppedFallbacks)
+	})
+
+	t.Run("named after the step's model", func(t *testing.T) {
+		env := &environment{t: t}
+		hosted := newHostedRun(t, env)
+		withModelKey(t, hosted, "anthropic-api-key", "sk-ant-api03-remote-test-WXYZ", narrowed)
+		run := step()
+		run.Input.Resolved.Spec.Model = api.Model{Name: "agent:claude-haiku-5-5,claude-sonnet-5-5,agent:claude-opus-5-5:high"}
+		_, err := hosted.runner.Run(t.Context(), run)
+		require.NoError(t, err)
+
+		ran := env.in.Resolved.Spec.Model
+		assert.Equal(t, "claude-haiku-5-5", ran.Name)
+		assert.Equal(t, []string{"claude-opus-5-5:high"}, fallbacks(ran))
+		assert.Equal(t, []string{"claude-sonnet-5-5"}, onlyRun(t, hosted).Spec.DroppedFallbacks)
+	})
+}
+
+func TestSubstrateRunnerCapsARunsSpendAtWhatTheBudgetOfAFallbackLeaves(t *testing.T) {
+	env := &environment{t: t}
+	hosted := budgetedRun(t, env)
+	withModelKey(t, hosted, "anthropic-api-key", "sk-ant-api03-remote-test-WXYZ", modelkeys.ModelSettings{})
+	withModelKey(t, hosted, "openai-api-key", "sk-proj-remote-test-WXYZ", modelkeys.ModelSettings{})
+	_, err := hosted.runner.Dispatcher.Admission.Budgets.Set(t.Context(), hosted.org, nil,
+		budget.Budget{Resource: budget.USD, Kind: budget.Cumulative, Amount: 1, Window: "now/M", Model: "gpt-5*"})
+	require.NoError(t, err)
+
+	run := step()
+	run.Input.Resolved.Spec.Model = api.Model{Name: "claude-opus-5-5", Mode: api.ModeAgent, Fallbacks: api.ModelList{{Name: "api:gpt-5.5"}}}
+	_, err = hosted.runner.Run(t.Context(), run)
+	require.NoError(t, err)
+	assert.Equal(t, 1.0, env.in.Resolved.Spec.Budget.Cost, "its fallback's budget leaves less than the organization's $5")
+}
+
+func TestSubstrateRunnerRefusesAStepWhoseModelNamesNoProvider(t *testing.T) {
+	hosted := newHostedRun(t, &environment{t: t})
+	run := step()
+	run.Input.Resolved.Spec.Model = api.Model{Name: "mystery-model", Mode: api.ModeAgent}
+
+	_, err := hosted.runner.Run(t.Context(), run)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `the step's model "mystery-model" is no provider's gavel knows, so it can't tell which model key the run needs: `)
+	var runs int64
+	require.NoError(t, hosted.runner.Dispatcher.DB.Raw(`SELECT count(*) FROM sandbox_runs WHERE org_id = ?`, hosted.org).Scan(&runs).Error)
+	assert.Zero(t, runs)
 }
 
 func TestSubstrateRunnerRefusesAStepWhoseModelsBudgetIsUsedUp(t *testing.T) {
@@ -558,6 +891,36 @@ func TestSubstrateRunnerSendsTheRunsAuthorWithItsHooks(t *testing.T) {
 	require.NoError(t, json.Unmarshal(env.in.HostData, &sent))
 	assert.Equal(t, &commitauthor.Author{Name: "ada", Email: "42+ada@users.noreply.github.com"}, sent.Author)
 	assert.Equal(t, map[string]string{"GAVEL_ISSUE_ID": "todo-1"}, sent.Env, "the step's own hook data stays")
+}
+
+// An API-mode step's calls reach serve as the transcript captain writes of them on this host, one
+// turn at a time, since the environment's run relays its turns rather than shipping a transcript.
+func TestSubstrateRunnerKeepsTheTranscriptOfAnAPIModeRunAsItsTurnsArrive(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	reply := captainai.Event{Kind: captainai.EventTurn, Model: "claude-haiku-5-5", Usage: &captainai.Usage{InputTokens: 2000, OutputTokens: 500},
+		Message: &api.Message{Role: api.RoleAssistant, Parts: []api.Part{{Type: api.PartText, Text: "triaged"}}}}
+	env := &environment{t: t, turns: []captainai.Event{reply}}
+	hosted := newHostedRun(t, env)
+	captain, err := captaindb.Open(t.Context(), captaindb.WithDSN(os.Getenv(database.EnvDSN)))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, captain.Close()) })
+	run := step()
+	run.Input.Resolved.Spec.Model = api.Model{Name: "claude-haiku-5-5", Provider: api.Anthropic, Mode: api.ModeAPI}
+	run.Input.Config.Model = run.Input.Resolved.Spec.Model
+	run.Input.Record = &promptrun.Recording{DB: captain, PromptRunID: uuid.New(), Origin: "gavel.todos",
+		Placement: promptrun.Placement{Sessions: []captaindb.CreateSessionInput{{ID: uuid.New(), Source: "gavel", Provider: "todos", HostID: captaindb.LocalHostID(), CWD: "/work", Title: "Triage"}}}}
+
+	_, err = hosted.runner.Run(t.Context(), run)
+	require.NoError(t, err)
+	recorded, err := captain.GetPromptRun(t.Context(), run.Input.Record.PromptRunID)
+	require.NoError(t, err)
+	require.NotNil(t, recorded.ExecutionSessionID)
+	session, err := captain.GetSession(t.Context(), *recorded.ExecutionSessionID)
+	require.NoError(t, err)
+	require.Len(t, hosted.transcripts, 2, "the agent's transcript, then the API transcript as of the turn")
+	kept := hosted.transcripts[1]
+	assert.True(t, strings.HasPrefix(kept, hosted.org.String()+" api/"+session.ProviderSessionID+".jsonl "), kept)
+	assert.Contains(t, kept, `"triaged"`, "the turn was written before it was kept")
 }
 
 // A hosted step's prompt run says where and how its environment ran, in its metadata's substrate.

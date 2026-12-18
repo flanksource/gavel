@@ -168,7 +168,7 @@ describe('RunAfterCreation', () => {
     expect(payload()).toEqual({ title: 't', step: 'plan', presets: ['reviewer'], spec: { model: MODEL, mode: 'api', effort: 'high', budget: { timeout: '3m' } } });
   });
 
-  it('offers a hosted org no runtime choice and sends none of a remembered one: its runs use the repository\'s runtime', async () => {
+  it('offers a hosted org no runtime choice and sends only the presets of a remembered one: its runs use the repository\'s runtime under them', async () => {
     setAuthMode('clerk', vi.fn());
     try {
       rememberTodoRunOptions('plan', { step: 'plan', presets: ['reviewer'], spec: { model: MODEL, mode: 'api', effort: 'high' } });
@@ -177,12 +177,44 @@ describe('RunAfterCreation', () => {
       await waitFor(() => expect(options()).toContain('Plan'));
       fireEvent.change(screen.getByLabelText('Run after creation'), { target: { value: 'plan' } });
       expect(screen.queryByRole('button', { name: 'plan runtime' })).toBeNull();
-      expect(payload()).toEqual({ title: 't', step: 'plan', spec: { effort: 'high' } });
+      expect(payload()).toEqual({ title: 't', step: 'plan', presets: ['reviewer'], spec: { effort: 'high' } });
       fireEvent.click(screen.getByRole('button', { name: 'Capture run' }));
-      expect(JSON.parse(screen.getByLabelText('submitted').textContent ?? '')).toEqual({ dir: DIR, step: 'plan', spec: { effort: 'high' } });
+      expect(JSON.parse(screen.getByLabelText('submitted').textContent ?? '')).toEqual({ dir: DIR, step: 'plan', presets: ['reviewer'], spec: { effort: 'high' } });
     } finally {
       setAuthMode('none', vi.fn());
     }
+  });
+
+  it('shows a hosted org the presets its run after creation applies, in a Presets menu that changes and remembers them per step', async () => {
+    setAuthMode('clerk', vi.fn());
+    try {
+      rememberTodoRunOptions('plan', { step: 'plan', presets: ['reviewer'] });
+      stubSteps();
+      const { unmount } = renderHarness();
+      await waitFor(() => expect(options()).toContain('Plan'));
+      fireEvent.change(screen.getByLabelText('Run after creation'), { target: { value: 'plan' } });
+      const menu = screen.getByRole('button', { name: 'Plan presets' });
+      expect(menu.textContent).toContain('Reviewer');
+      fireEvent.click(menu);
+      fireEvent.click(await screen.findByText('Tester'));
+      expect(payload()).toEqual({ title: 't', step: 'plan', presets: ['reviewer', 'tester'], spec: {} });
+      unmount();
+
+      renderHarness();
+      await waitFor(() => expect(options()).toContain('Plan'));
+      expect(payload()).toEqual({ title: 't', step: 'plan', presets: ['reviewer', 'tester'], spec: {} });
+    } finally {
+      setAuthMode('none', vi.fn());
+    }
+  });
+
+  it('offers a local dashboard its runtime choice, not a Presets menu', async () => {
+    stubSteps();
+    renderHarness();
+    await waitFor(() => expect(options()).toContain('Plan'));
+    fireEvent.change(screen.getByLabelText('Run after creation'), { target: { value: 'plan' } });
+    expect(screen.getByRole('button', { name: 'plan runtime' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Plan presets' })).toBeNull();
   });
 
   it.each(['loading', 'error'] as const)('blocks a selected run when runtime context is %s but allows None', async state => {

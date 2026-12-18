@@ -5,11 +5,14 @@
 package ui
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 
+	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/gavel/budget"
 	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
@@ -46,7 +49,8 @@ func (s *Server) handleModelKeyList(w http.ResponseWriter, r *http.Request) {
 // writeModelKeyError answers err from the key store with its status.
 func writeModelKeyError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, modelkeys.ErrInvalidKey):
+	case errors.Is(err, modelkeys.ErrInvalidKey), errors.Is(err, modelkeys.ErrInvalidModels), errors.Is(err, budget.ErrInvalid),
+		errors.Is(err, modelkeys.ErrInvalidSessionLimits):
 		writeJSONError(w, http.StatusBadRequest, err)
 	case errors.Is(err, modelkeys.ErrNotFound):
 		writeJSONError(w, http.StatusNotFound, err)
@@ -142,6 +146,97 @@ func (s *Server) handleModelKeyEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key, err := store.Edit(r.Context(), scope.OrgID, scope.UserID, id, modelkeys.KeyEdit{Name: body.Name, Kind: body.Kind, Value: body.Key})
+	if err != nil {
+		writeModelKeyError(w, err)
+		return
+	}
+	writeJSON(w, key)
+}
+
+// tokenStepModel is, for the hosted repositories' steps scope's user starts in scope's
+// organization, the model the LLM tokens they run on give in place of one gavel's own prompt
+// names (see modelkeys.Store.StepModel). Nil, keeping gavel's models, for serve without an
+// organization database and for the local organization, which have no LLM tokens.
+func (s *Server) tokenStepModel(scope tenant.Scope) func(context.Context, string, api.RuntimeMode) (string, error) {
+	if s.orgDB == nil || scope.OrgID == tenant.LocalOrgID {
+		return nil
+	}
+	return func(ctx context.Context, provider string, mode api.RuntimeMode) (string, error) {
+		return modelkeys.Store{DB: s.orgDB}.StepModel(ctx, scope.OrgID, scope.UserID, provider, mode)
+	}
+}
+
+// handleModelKeyModels sets what the key {id}'s runs may call: the models and efforts it enables,
+// and its default model and effort.
+func (s *Server) handleModelKeyModels(w http.ResponseWriter, r *http.Request) {
+	scope, store, ok := s.modelKeyOrg(w, r, true)
+	if !ok {
+		return
+	}
+	id, ok := modelKeyID(w, r)
+	if !ok {
+		return
+	}
+	var settings modelkeys.ModelSettings
+	if !decodeModelKey(w, r, &settings) {
+		return
+	}
+	key, err := store.SetModels(r.Context(), scope.OrgID, id, settings)
+	if err != nil {
+		writeModelKeyError(w, err)
+		return
+	}
+	writeJSON(w, key)
+}
+
+// handleModelKeyBudget sets the budget of the key {id} (PUT, a modelkeys.Budget) or takes it
+// away (DELETE), answering the key with how much of its budget is used.
+func (s *Server) handleModelKeyBudget(w http.ResponseWriter, r *http.Request) {
+	scope, store, ok := s.modelKeyOrg(w, r, true)
+	if !ok {
+		return
+	}
+	id, ok := modelKeyID(w, r)
+	if !ok {
+		return
+	}
+	var limit *modelkeys.Budget
+	if r.Method == http.MethodPut {
+		limit = &modelkeys.Budget{}
+		if !decodeModelKey(w, r, limit) {
+			return
+		}
+	}
+	key, err := store.SetBudget(r.Context(), scope.OrgID, id, limit)
+	if err == nil {
+		key.BudgetUse, err = store.BudgetUse(r.Context(), key)
+	}
+	if err != nil {
+		writeModelKeyError(w, err)
+		return
+	}
+	writeJSON(w, key)
+}
+
+// handleModelKeySessionLimits sets the session limits of the key {id}, a modelkeys.SessionLimits,
+// zero taking them away, answering the key with how much of its budget is used.
+func (s *Server) handleModelKeySessionLimits(w http.ResponseWriter, r *http.Request) {
+	scope, store, ok := s.modelKeyOrg(w, r, true)
+	if !ok {
+		return
+	}
+	id, ok := modelKeyID(w, r)
+	if !ok {
+		return
+	}
+	var limits modelkeys.SessionLimits
+	if !decodeModelKey(w, r, &limits) {
+		return
+	}
+	key, err := store.SetSessionLimits(r.Context(), scope.OrgID, id, limits)
+	if err == nil {
+		key.BudgetUse, err = store.BudgetUse(r.Context(), key)
+	}
 	if err != nil {
 		writeModelKeyError(w, err)
 		return

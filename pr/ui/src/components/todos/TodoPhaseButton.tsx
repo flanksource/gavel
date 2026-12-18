@@ -134,6 +134,23 @@ export type TodoPhaseButtonProps = {
   onAdvanced: (name: string) => void;
 };
 
+// phasePresetsItem is a menu entry, labelled label, toggling each of the organization's runtime
+// presets on a step's options, ticking those they apply; none when it has no presets.
+export function phasePresetsItem(context: RunContext, options: TodoRunOptions, onChange: (options: TodoRunOptions) => void, label: string): DropdownMenuItem | undefined {
+  const presets = context.runtimePresets ?? [];
+  if (presets.length === 0) return undefined;
+  const chosen = options.presets ?? [];
+  return {
+    label,
+    onSelect: () => {},
+    children: presets.map(preset => ({
+      label: chosen.includes(preset.id) ? `✓ ${preset.name}` : preset.name,
+      ...(preset.description ? { title: preset.description } : {}),
+      onSelect: () => onChange({ ...options, presets: chosen.includes(preset.id) ? chosen.filter(id => id !== preset.id) : [...chosen, preset.id] }),
+    })),
+  };
+}
+
 /**
  * The menu rows for every other applicable step.
  *
@@ -172,6 +189,9 @@ function stepItems({
           onSelect: () => onOptionsChange(entry.name, { ...stepOptions, spec: { ...spec, model: model.id } }),
         })),
       });
+      // A hosted org's runs use the repository's runtime under the presets they pick.
+      const presets = runtimeChoiceVisible(currentAuthMode()) ? undefined : phasePresetsItem(context, stepOptions, chosen => onOptionsChange(entry.name, chosen), 'Presets');
+      if (presets) children.push({ ...presets, group: 'Runtime' });
       children.push(
         {
           label: 'Effort',
@@ -264,6 +284,9 @@ export function TodoPhaseButton({
   const targetOptions = primary.kind === 'step' ? options[primary.name] : undefined;
   const targetGlyph = primary.kind === 'step' ? stepGlyph(primary.name) : undefined;
   const primaryExtras = primaryRunExtras(primary, branchChoice);
+  const primaryPresets = primary.kind === 'step' && targetOptions && context && !runtimeChoiceVisible(currentAuthMode())
+    ? phasePresetsItem(context, targetOptions, chosen => onOptionsChange(primary.name, chosen), `${primary.label} presets`)
+    : undefined;
   const items: DropdownMenuItem[] = [
     ...(sessionInProgress ? [] : runBranchItems(todo, branchChoice, onRunStep)),
     ...stepItems({ todo, primary, context, options, onRunStep, onOptionsChange }),
@@ -273,6 +296,7 @@ export function TodoPhaseButton({
       group: 'Configure',
       onSelect: () => onAdvanced(primary.kind === 'step' ? primary.name : 'run'),
     }] : []),
+    ...(primaryPresets ? [{ ...primaryPresets, group: 'Configure' }] : []),
   ];
 
   const label = primary.kind === 'step'

@@ -219,7 +219,7 @@ func (s *Server) SetOrg(org uuid.UUID, db *gorm.DB) {
 // organization's connections, so the repositories they bring are re-read.
 func (s *Server) SetConnectionsChanged(changed func()) { s.connectionsChanged = changed }
 
-// SetModelKeyChecker overrides the client and endpoint used to check keys.
+// SetModelKeyChecker makes the server check keys with checker instead of each provider's API.
 func (s *Server) SetModelKeyChecker(checker modelkeys.Checker) { s.modelKeyChecker = checker }
 
 // SetConnectionClientOptions configures the provider client a hosted organization's connection is

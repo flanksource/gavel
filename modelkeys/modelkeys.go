@@ -10,10 +10,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/flanksource/captain/pkg/api"
 	dbcontext "github.com/flanksource/commons-db/context"
 	"github.com/flanksource/commons-db/secret"
 	"github.com/google/uuid"
@@ -48,11 +50,13 @@ var (
 type Kind struct {
 	Name     string `json:"name"`
 	Provider string `json:"provider"`
-	Label    string `json:"label"`
-	Host     string `json:"host"`
-	Header   string `json:"header"`
-	Prefix   string `json:"prefix,omitempty"`
-	Env      string `json:"env"`
+	// ProviderLabel names the provider for people.
+	ProviderLabel string `json:"providerLabel"`
+	Label         string `json:"label"`
+	Host          string `json:"host"`
+	Header        string `json:"header"`
+	Prefix        string `json:"prefix,omitempty"`
+	Env           string `json:"env"`
 	// KeyPrefix is how every key of this kind starts.
 	KeyPrefix string `json:"keyPrefix"`
 }
@@ -62,10 +66,30 @@ var Kinds = []Kind{
 	// Any Console key: a legacy workspace key, a personal key or a service account key, which
 	// Anthropic all take in x-api-key. Gavel sends no anthropic-workspace-id header, so scope it
 	// to one workspace.
-	{Name: "anthropic-api-key", Provider: "anthropic", Label: "Anthropic API key",
+	{Name: "anthropic-api-key", Provider: "anthropic", ProviderLabel: "Anthropic", Label: "Anthropic API key",
 		Host: "api.anthropic.com", Header: "x-api-key", Env: "ANTHROPIC_API_KEY", KeyPrefix: "sk-ant-"},
-	{Name: "openrouter-api-key", Provider: "openrouter", Label: "OpenRouter API key",
+	{Name: "openai-api-key", Provider: "openai", ProviderLabel: "OpenAI", Label: "OpenAI API key",
+		Host: "api.openai.com", Header: "Authorization", Prefix: "Bearer ", Env: "OPENAI_API_KEY", KeyPrefix: "sk-"},
+	{Name: "openrouter-api-key", Provider: "openrouter", ProviderLabel: "OpenRouter", Label: "OpenRouter API key",
 		Host: "openrouter.ai", Header: "Authorization", Prefix: "Bearer ", Env: "ANTHROPIC_AUTH_TOKEN", KeyPrefix: "sk-or-v1-"},
+	// A Google AI Studio key, which Google's Gemini API takes in x-goog-api-key.
+	{Name: "google-api-key", Provider: "google", ProviderLabel: "Google", Label: "Gemini API key",
+		Host: "generativelanguage.googleapis.com", Header: "x-goog-api-key", Env: "GEMINI_API_KEY", KeyPrefix: "AIza"},
+	{Name: "deepseek-api-key", Provider: "deepseek", ProviderLabel: "DeepSeek", Label: "DeepSeek API key",
+		Host: "api.deepseek.com", Header: "Authorization", Prefix: "Bearer ", Env: "DEEPSEEK_API_KEY", KeyPrefix: "sk-"},
+	// TypeSafe's keys start with nothing gavel knows of, so the check with TypeSafe tells them.
+	{Name: "typesafe-api-key", Provider: "jev", ProviderLabel: "TypeSafe (Jev)", Label: "TypeSafe API key",
+		Host: "api.typesafe.ai", Header: "Authorization", Prefix: "Bearer ", Env: "TYPESAFE_API_KEY"},
+}
+
+// ProviderLabel names provider for people, as its kinds do; one gavel has no kind of is named as is.
+func ProviderLabel(provider string) string {
+	for _, kind := range Kinds {
+		if kind.Provider == provider {
+			return kind.ProviderLabel
+		}
+	}
+	return provider
 }
 
 // KindNamed returns the kind called name.
@@ -97,6 +121,14 @@ type Summary struct {
 	LastUsedAt    *time.Time `json:"lastUsedAt,omitempty"`
 	// Personal is whether the key is a user's own, which only the runs they start use.
 	Personal bool `json:"personal,omitempty"`
+	// ModelSettings are what the key's runs may call; a personal key's enable every model.
+	ModelSettings
+	// SessionLimits cap each run on an organization's key; zero caps nothing.
+	SessionLimits SessionLimits `json:"sessionLimits,omitzero"`
+	// Budget caps what the calls on an organization's key spend; zero caps nothing.
+	Budget Budget `json:"budget,omitzero"`
+	// BudgetUse is how much of Budget is used, as List reads it; nil without a budget.
+	BudgetUse *BudgetUse `json:"budgetUse,omitempty" gorm:"-"`
 }
 
 // NewKey is a key to add: its name, kind and value, and whether runs use it from now on. A
@@ -132,7 +164,8 @@ type Store struct {
 // summaryColumns are the columns a Summary scans, from org_model_keys k joined to its user u and
 // its runs' use runs.
 const summaryColumns = `k.id, k.name, k.provider, k.kind, k.hint, k.in_use, k.updated_at, k.updated_by,
-	COALESCE(NULLIF(u.name, ''), u.email, '') AS updated_by_name, runs.runs_this_month, runs.last_used_at`
+	COALESCE(NULLIF(u.name, ''), u.email, '') AS updated_by_name, runs.runs_this_month, runs.last_used_at,
+	k.models, k.default_model, k.default_effort, k.budget, k.session_limits`
 
 // summaryFrom is the FROM clause of summaryColumns.
 const summaryFrom = `org_model_keys k LEFT JOIN users u ON u.id = k.updated_by
@@ -180,7 +213,7 @@ func (s Store) Add(ctx context.Context, org uuid.UUID, user *uuid.UUID, key NewK
 	if err != nil {
 		return Summary{}, err
 	}
-	return s.get(ctx, org, added.ID)
+	return s.Key(ctx, org, added.ID)
 }
 
 // Edit renames org's key id and, given a value, replaces it, returning it.
@@ -189,7 +222,7 @@ func (s Store) Edit(ctx context.Context, org uuid.UUID, user *uuid.UUID, id uuid
 	if err != nil {
 		return Summary{}, err
 	}
-	current, err := s.get(ctx, org, id)
+	current, err := s.Key(ctx, org, id)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -205,7 +238,8 @@ func (s Store) Edit(ctx context.Context, org uuid.UUID, user *uuid.UUID, id uuid
 			return err
 		}
 		if k.Provider != current.Provider {
-			return fmt.Errorf("%w: %s %s isn't a %s key", ErrInvalidKey, article(k.Label), k.Label, current.Provider)
+			provider := ProviderLabel(current.Provider)
+			return fmt.Errorf("%w: %s %s isn't %s %s key; add it as a key of its own", ErrInvalidKey, article(k.Label), k.Label, article(provider), provider)
 		}
 		if err := tx.Exec(`UPDATE org_model_keys SET name = ?, kind = ?, ciphertext = ?, hint = ?, updated_by = ?, updated_at = now()
 			WHERE id = ?`, name, k.Name, ciphertext, value[len(value)-4:], user, id).Error; err != nil {
@@ -216,12 +250,12 @@ func (s Store) Edit(ctx context.Context, org uuid.UUID, user *uuid.UUID, id uuid
 	if err != nil {
 		return Summary{}, err
 	}
-	return s.get(ctx, org, id)
+	return s.Key(ctx, org, id)
 }
 
 // Use makes org's key id the one its runs use, setting its provider's other keys aside.
 func (s Store) Use(ctx context.Context, org, id uuid.UUID) error {
-	key, err := s.get(ctx, org, id)
+	key, err := s.Key(ctx, org, id)
 	if err != nil {
 		return err
 	}
@@ -318,6 +352,21 @@ func validate(kind Kind, value string) error {
 	case kind.Name == "anthropic-api-key" && strings.HasPrefix(value, "sk-ant-oat"):
 		return fmt.Errorf("%w: a Claude subscription token isn't an Anthropic API key", ErrInvalidKey)
 	}
+	// A shorter prefix, such as OpenAI's sk-, also starts every key of a kind with a longer one,
+	// a user's own included; the longest names what the key is. A prefix more than one provider's
+	// keys start with, as sk- starts OpenAI's and DeepSeek's, names none.
+	kinds := slices.Concat(Kinds, PersonalKinds)
+	var match *Kind
+	for _, other := range kinds {
+		shared := slices.ContainsFunc(kinds, func(k Kind) bool { return k.KeyPrefix == other.KeyPrefix && k.Provider != other.Provider })
+		if len(other.KeyPrefix) > len(kind.KeyPrefix) && strings.HasPrefix(value, other.KeyPrefix) && !shared &&
+			(match == nil || len(other.KeyPrefix) > len(match.KeyPrefix)) {
+			match = &other
+		}
+	}
+	if match != nil {
+		return fmt.Errorf("%w: it is %s %s, not %s %s", ErrInvalidKey, article(match.Label), match.Label, article(kind.Label), kind.Label)
+	}
 	return nil
 }
 
@@ -328,38 +377,50 @@ func article(label string) string {
 	return "a"
 }
 
-// Delete removes org's key id. Deleting the key runs use while its provider has others needs
-// takeOver, another of them, which runs use from then on.
+// Delete removes org's key id. Deleting the key runs use, or one a preset names, while its provider
+// has others needs takeOver, another of them, which runs and those presets use from then on. The
+// presets naming the provider's only key name none of it once it is gone.
 func (s Store) Delete(ctx context.Context, org, id uuid.UUID, takeOver *uuid.UUID) error {
-	key, err := s.get(ctx, org, id)
+	key, err := s.Key(ctx, org, id)
 	if err != nil {
 		return err
 	}
 	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if key.InUse {
-			var others int64
-			if err := tx.Raw(`SELECT count(*) FROM org_model_keys WHERE org_id = ? AND provider = ? AND id <> ?`, org, key.Provider, id).
-				Scan(&others).Error; err != nil {
-				return fmt.Errorf("read organization %s's %s keys: %w", org, key.Provider, err)
+		var others, presets int64
+		if err := tx.Raw(`SELECT count(*) FROM org_model_keys WHERE org_id = ? AND provider = ? AND id <> ?`, org, key.Provider, id).
+			Scan(&others).Error; err != nil {
+			return fmt.Errorf("read organization %s's %s keys: %w", org, key.Provider, err)
+		}
+		if err := tx.Raw(`SELECT count(*) FROM org_preset_keys WHERE key_id = ?`, id).Scan(&presets).Error; err != nil {
+			return fmt.Errorf("read the presets naming organization %s's %s key %q: %w", org, key.Provider, key.Name, err)
+		}
+		switch {
+		case others > 0 && takeOver == nil && key.InUse:
+			return fmt.Errorf("%w: runs use %q; name the key they use instead", ErrInUse, key.Name)
+		case others > 0 && takeOver == nil && presets == 1:
+			return fmt.Errorf("%w: 1 preset names %q; name the key it uses instead", ErrInUse, key.Name)
+		case others > 0 && takeOver == nil && presets > 1:
+			return fmt.Errorf("%w: %d presets name %q; name the key they use instead", ErrInUse, presets, key.Name)
+		case takeOver != nil && *takeOver == id:
+			return fmt.Errorf("%w: the key runs use instead can't be the key deleted", ErrInvalidKey)
+		case takeOver != nil:
+			next, err := s.Key(ctx, org, *takeOver)
+			if err != nil {
+				return err
 			}
-			switch {
-			case others > 0 && takeOver == nil:
-				return fmt.Errorf("%w: runs use %q; name the key they use instead", ErrInUse, key.Name)
-			case takeOver != nil && *takeOver == id:
-				return fmt.Errorf("%w: the key runs use instead can't be the key deleted", ErrInvalidKey)
-			case takeOver != nil:
-				next, err := s.get(ctx, org, *takeOver)
-				if err != nil {
-					return err
-				}
-				if next.Provider != key.Provider {
-					return fmt.Errorf("%w: %q is a %s key, not a %s key", ErrInvalidKey, next.Name, next.Provider, key.Provider)
-				}
-				if err := tx.Exec(`DELETE FROM org_model_keys WHERE id = ?`, id).Error; err != nil {
-					return fmt.Errorf("delete organization %s's %s key %q: %w", org, key.Provider, key.Name, err)
-				}
+			if next.Provider != key.Provider {
+				return fmt.Errorf("%w: %q is a %s key, not a %s key", ErrInvalidKey, next.Name, next.Provider, key.Provider)
+			}
+			if err := tx.Exec(`UPDATE org_preset_keys SET key_id = ? WHERE key_id = ?`, next.ID, id).Error; err != nil {
+				return fmt.Errorf("move the presets naming organization %s's %s key %q to %q: %w", org, key.Provider, key.Name, next.Name, err)
+			}
+			if err := tx.Exec(`DELETE FROM org_model_keys WHERE id = ?`, id).Error; err != nil {
+				return fmt.Errorf("delete organization %s's %s key %q: %w", org, key.Provider, key.Name, err)
+			}
+			if key.InUse {
 				return use(tx, org, next)
 			}
+			return nil
 		}
 		if err := tx.Exec(`DELETE FROM org_model_keys WHERE id = ?`, id).Error; err != nil {
 			return fmt.Errorf("delete organization %s's %s key %q: %w", org, key.Provider, key.Name, err)
@@ -368,29 +429,92 @@ func (s Store) Delete(ctx context.Context, org, id uuid.UUID, takeOver *uuid.UUI
 	})
 }
 
-// List returns org's keys without their values: by provider, the key in use first, then the
-// spares by name.
+// List returns org's keys without their values, each with how much of its budget is used: by
+// provider, the key in use first, then the spares by name.
 func (s Store) List(ctx context.Context, org uuid.UUID) ([]Summary, error) {
 	keys := []Summary{}
 	if err := s.DB.WithContext(ctx).Raw(`SELECT `+summaryColumns+` FROM `+summaryFrom+`
 		WHERE k.org_id = ? ORDER BY k.provider, k.in_use DESC, k.name`, org).Scan(&keys).Error; err != nil {
 		return nil, fmt.Errorf("read organization %s's model keys: %w", org, err)
 	}
+	for i := range keys {
+		use, err := s.BudgetUse(ctx, keys[i])
+		if err != nil {
+			return nil, err
+		}
+		keys[i].BudgetUse = use
+	}
 	return keys, nil
 }
 
-// InUse returns the keys org's runs use, one per provider that has any.
+// InUse returns the keys org's runs use, one per provider that has any, the earliest added first.
 func (s Store) InUse(ctx context.Context, org uuid.UUID) ([]Summary, error) {
 	keys := []Summary{}
 	if err := s.DB.WithContext(ctx).Raw(`SELECT `+summaryColumns+` FROM `+summaryFrom+`
-		WHERE k.org_id = ? AND k.in_use ORDER BY k.provider`, org).Scan(&keys).Error; err != nil {
+		WHERE k.org_id = ? AND k.in_use ORDER BY k.created_at, k.id`, org).Scan(&keys).Error; err != nil {
 		return nil, fmt.Errorf("read the model keys organization %s's runs use: %w", org, err)
 	}
 	return keys, nil
 }
 
-// get returns org's key id.
-func (s Store) get(ctx context.Context, org, id uuid.UUID) (Summary, error) {
+// InUseOf returns the key org's runs of provider use; ok is false when org has none of provider's.
+func (s Store) InUseOf(ctx context.Context, org uuid.UUID, provider string) (key Summary, ok bool, err error) {
+	keys, err := s.InUse(ctx, org)
+	if err != nil {
+		return key, false, err
+	}
+	i := slices.IndexFunc(keys, func(key Summary) bool { return key.Provider == provider })
+	if i < 0 {
+		return key, false, nil
+	}
+	return keys[i], true, nil
+}
+
+// StepModel is the model a hosted step that user starts runs on in org in place of the model, of
+// provider and in mode, that gavel's own prompt for it names. On user's own key of provider, which
+// no organization's default governs, the prompt's model stays; else it is the default model of the
+// key provider's runs in org use. When neither has a key of provider, the first other key the run
+// could use whose provider runs mode stands in, user's own before org's, the earliest added first:
+// its default model, or that provider's default model in mode as captain's catalog knows it.
+// OpenRouter's token never stands in for another provider's. Empty keeps the prompt's model. A run
+// without a user, nil, has no keys of its own.
+func (s Store) StepModel(ctx context.Context, org uuid.UUID, user *uuid.UUID, provider string, mode api.RuntimeMode) (string, error) {
+	keys := []Summary{}
+	if user != nil {
+		personal, err := s.ListPersonal(ctx, *user)
+		if err != nil {
+			return "", err
+		}
+		keys = personal
+	}
+	orgKeys, err := s.InUse(ctx, org)
+	if err != nil {
+		return "", err
+	}
+	keys = append(keys, orgKeys...)
+	if i := slices.IndexFunc(keys, func(key Summary) bool { return key.Provider == provider }); i >= 0 {
+		return keys[i].DefaultModel, nil
+	}
+	for _, key := range keys {
+		other, ok := api.ProviderByName(key.Provider)
+		if key.Provider == "openrouter" || !ok {
+			continue
+		}
+		if _, err := other.RequireMode(mode); err != nil {
+			continue
+		}
+		if key.DefaultModel != "" {
+			return key.DefaultModel, nil
+		}
+		if model := api.DefaultModelFor(other, mode); model != "" {
+			return model, nil
+		}
+	}
+	return "", nil
+}
+
+// Key returns org's key id, without its value.
+func (s Store) Key(ctx context.Context, org, id uuid.UUID) (Summary, error) {
 	var keys []Summary
 	if err := s.DB.WithContext(ctx).Raw(`SELECT `+summaryColumns+` FROM `+summaryFrom+` WHERE k.org_id = ? AND k.id = ?`, org, id).
 		Scan(&keys).Error; err != nil {
@@ -480,6 +604,28 @@ func (s Store) RunValue(ctx context.Context, org, run uuid.UUID, provider string
 		return s.Value(ctx, org, *rows[0].KeyID)
 	}
 	return s.ValueInUse(ctx, org, provider)
+}
+
+// RunOrgKey is the organization key of provider org's run gets, as RunValue decrypts it: the key
+// it started with or, without one or once that was deleted, the one org's runs use. ok is false
+// for a run on its user's own key, and when org has no key of provider.
+func (s Store) RunOrgKey(ctx context.Context, org, run uuid.UUID, provider string) (key Summary, ok bool, err error) {
+	var rows []struct {
+		KeyID    *uuid.UUID
+		Personal bool
+	}
+	if err := s.DB.WithContext(ctx).Raw(`SELECT key_id, personal FROM sandbox_run_model_keys WHERE run_id = ? AND provider = ?`, run, provider).
+		Scan(&rows).Error; err != nil {
+		return Summary{}, false, fmt.Errorf("read run %s's %s key: %w", run, provider, err)
+	}
+	switch {
+	case len(rows) == 1 && rows[0].Personal:
+		return Summary{}, false, nil
+	case len(rows) == 1 && rows[0].KeyID != nil:
+		key, err := s.Key(ctx, org, *rows[0].KeyID)
+		return key, err == nil, err
+	}
+	return s.InUseOf(ctx, org, provider)
 }
 
 // owner is encrypted in front of a key and checked on decrypting, so a ciphertext copied into

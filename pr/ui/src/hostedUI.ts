@@ -47,8 +47,8 @@ export function todoVisibilityVisible(mode: AuthMode): boolean {
   return mode === 'clerk';
 }
 
-// runtimeChoiceVisible reports whether a run's runtime, model and presets are chosen in the
-// dashboard. A hosted org's runs use the repository's runtime for each step.
+// runtimeChoiceVisible reports whether a run's runtime and model are chosen in the dashboard. A
+// hosted org's runs use the repository's runtime for each step, under the presets they pick.
 export function runtimeChoiceVisible(mode: AuthMode): boolean {
   return mode !== 'clerk';
 }

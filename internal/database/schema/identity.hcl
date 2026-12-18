@@ -161,7 +161,19 @@ table "session_owners" {
     type    = uuid
     default = sql("'00000000-0000-0000-0000-000000000001'::uuid")
   }
+  # The sandbox run whose transcript the session is, so its calls spend the model keys the run
+  # started with; NULL for sessions not of a run.
+  column "run_id" {
+    null = true
+    type = uuid
+  }
   primary_key { columns = [column.session_id] }
+  foreign_key "session_owners_run_id_fkey" {
+    columns = [column.run_id]
+    ref_columns = [table.sandbox_runs.column.id]
+    on_delete = SET_NULL
+    on_update = NO_ACTION
+  }
   foreign_key "session_owners_user_id_fkey" {
     columns = [column.user_id]
     ref_columns = [table.users.column.id]
@@ -170,6 +182,7 @@ table "session_owners" {
   }
   index "session_owners_user_id_idx" { columns = [column.user_id] }
   index "session_owners_org_id_idx" { columns = [column.org_id] }
+  index "session_owners_run_id_idx" { columns = [column.run_id] }
 }
 
 table "api_token_owners" {

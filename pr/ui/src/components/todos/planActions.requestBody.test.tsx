@@ -7,6 +7,7 @@ import { TodoReviewBanner, usePlanActions } from './planActions';
 import { PlanReviewBar, type ReviewMode } from './PlanReview';
 import { useWorkspaceTodos } from './useWorkspaceTodos';
 import { queryTestWrapper } from './queryTestWrapper';
+import { setAuthMode } from '../../query';
 
 // Split out of planActions.test.tsx (which was already past the 500-line
 // limit) purely to keep that file's size in check — see planActions.test.tsx
@@ -74,6 +75,28 @@ describe('usePlanActions request bodies', () => {
       run: true,
       options: { step: 'run', spec: { mode: 'agent', model: 'claude-opus-4-8', effort: 'high' } },
     });
+  });
+
+  it('sends a hosted organization\'s approve, revise and answer options with their presets and no runtime of their own', async () => {
+    setAuthMode('clerk', vi.fn());
+    try {
+      const fetchMock = fetchLaunch({ todo: { ref: 'todo-1', title: 'x', status: 'in_progress', priority: 'medium' }, status: 'resumed' });
+      const { result } = renderHook(() => usePlanActions('/workspace'), { wrapper: queryTestWrapper() });
+      const options: TodoRunOptions = { presets: ['reviewer'], spec: { mode: 'agent', model: 'claude-opus-4-8', effort: 'high' } };
+
+      await act(async () => { await result.current.approve('todo-1', { run: true, options }); });
+      await act(async () => { await result.current.revise('todo-1', 'Rework it.', options); });
+      await act(async () => { await result.current.answer('todo-1', { sessionId: 'session-1', answer: 'Use Postgres.', options }); });
+
+      const sent = fetchMock.mock.calls.map(call => JSON.parse(String((call[1] as RequestInit).body)).options);
+      expect(sent).toEqual([
+        { step: 'run', presets: ['reviewer'], spec: { effort: 'high' } },
+        { step: 'plan', presets: ['reviewer'], spec: { effort: 'high' } },
+        { presets: ['reviewer'], spec: { effort: 'high' } },
+      ]);
+    } finally {
+      setAuthMode('none', vi.fn());
+    }
   });
 
   it('omits options on revise by default, ignoring the last remembered plan options', async () => {

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/flanksource/commons-db/git"
 	"github.com/flanksource/gavel/commitauthor"
@@ -83,11 +82,13 @@ func (s *Server) attachRemote(ctx context.Context, source todoSource, req *run.R
 		return err
 	}
 	req.Remote, req.PRs, req.Scope = runner, s.organizationPRs, tenant.FromContext(ctx)
+	req.ModelDefault = s.tokenStepModel(req.Scope)
 	return nil
 }
 
-// requireRepositoryRuntime refuses a hosted run that chooses its own runtime: each step runs
-// with the runtime the repository's configuration resolves it to.
+// requireRepositoryRuntime refuses a hosted run that chooses its own model, mode or fallbacks: each
+// step runs with the runtime the repository's configuration resolves it to, under the presets the
+// run picks from its organization's.
 func requireRepositoryRuntime(options run.Options) error {
 	model := options.Request.Model
 	var chosen string
@@ -102,8 +103,6 @@ func requireRepositoryRuntime(options run.Options) error {
 		chosen = "mode " + string(model.Mode)
 	case len(model.Fallbacks) > 0:
 		chosen = "fallback models"
-	case len(options.Presets) > 0:
-		chosen = "presets " + strings.Join(options.Presets, ", ")
 	default:
 		return nil
 	}

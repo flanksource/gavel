@@ -89,13 +89,20 @@ type Tokens struct {
 }
 
 // modelCallOwners joins each of Captain's model calls, aliased calls, to the organizations that
-// own its session (own) and its root session (root); modelCallOwner is the one it belongs to.
+// own its session (own) and its root session (root), and to the model key (call_key) the session's
+// run started with for the call's provider: OpenRouter's stands in for Anthropic's, as a run on it
+// has no Anthropic key. modelCallOwner is the organization the call belongs to, whether it was made
+// on the organization's key or a member's own.
 const (
 	modelCallOwners = `captain_model_calls calls
 		JOIN captain_turns turns ON turns.id = calls.turn_id
 		JOIN captain_sessions sessions ON sessions.id = turns.session_id
 		LEFT JOIN session_owners own ON own.session_id = sessions.id
-		LEFT JOIN session_owners root ON root.session_id = sessions.root_session_id`
+		LEFT JOIN session_owners root ON root.session_id = sessions.root_session_id
+		LEFT JOIN LATERAL (SELECT keys.key_id FROM sandbox_run_model_keys keys
+			WHERE keys.run_id = COALESCE(own.run_id, root.run_id)
+				AND (keys.provider = calls.provider OR (keys.provider = 'openrouter' AND calls.provider = 'anthropic'))
+			ORDER BY keys.provider = calls.provider DESC LIMIT 1) call_key ON true`
 	modelCallOwner = `COALESCE(own.org_id, root.org_id)`
 )
 
@@ -210,6 +217,28 @@ func (s Store) OrgUsage(ctx context.Context, org uuid.UUID, since time.Time, run
 		return OrgUsage{}, fmt.Errorf("read organization %s's model calls by model: %w", org, err)
 	}
 	return usage, nil
+}
+
+// KeySpend is what the calls on one model key spent: their counted tokens, as a token budget
+// counts them, and their cost in USD.
+type KeySpend struct {
+	Counted int64   `json:"counted"`
+	CostUSD float64 `json:"costUSD"`
+}
+
+// KeyUsage is what the calls on organization model key key spent from since on: the calls of the
+// runs that started with it, to its provider's models.
+func (s Store) KeyUsage(ctx context.Context, key uuid.UUID, since time.Time) (KeySpend, error) {
+	var spent KeySpend
+	if err := s.DB.WithContext(ctx).Raw(`
+		SELECT COALESCE(sum(calls.input_tokens), 0) + COALESCE(sum(calls.cache_write_tokens), 0) + COALESCE(sum(calls.output_tokens), 0)
+				+ COALESCE(sum(calls.reasoning_tokens), 0) AS counted,
+			COALESCE(sum(`+captaindb.ModelCallCostUSD+`), 0) AS cost_usd
+		FROM `+modelCallOwners+`
+		WHERE call_key.key_id = ? AND calls.created_at >= ?`, key, since).Scan(&spent).Error; err != nil {
+		return KeySpend{}, fmt.Errorf("read what the calls on model key %s spent: %w", key, err)
+	}
+	return spent, nil
 }
 
 // UsedModels are the models org's calls ever went to, by name, once each.

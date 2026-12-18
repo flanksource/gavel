@@ -293,13 +293,11 @@ export function rememberTodoRunOptionsForMode(options: TodoRunOptions, advanced 
 const runtimeChoiceKeys = ["model", "id", "provider", "mode", "fallbacks"];
 
 // runRequestRuntime is a run request as mode lets it choose its runtime: a hosted org's runs use
-// the repository's runtime for each step, so they send no model, mode or presets.
+// the repository's runtime for each step under the presets they pick, so they send no model or mode.
 export function runRequestRuntime<T extends { presets?: string[]; spec?: object }>(body: T, mode: AuthMode): T {
-  if (runtimeChoiceVisible(mode)) return body;
-  const { presets: _presets, ...rest } = body;
-  if (!body.spec) return rest as T;
+  if (runtimeChoiceVisible(mode) || !body.spec) return body;
   const spec = Object.fromEntries(Object.entries(body.spec).filter(([key]) => !runtimeChoiceKeys.includes(key)));
-  return { ...rest, spec } as T;
+  return { ...body, spec };
 }
 
 // useTodoRun POSTs a run for one native TODO in a workspace.

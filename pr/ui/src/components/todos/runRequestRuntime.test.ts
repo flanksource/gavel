@@ -1,5 +1,6 @@
 // Tests what a run request may choose of its runtime: a hosted org's runs use the repository's
-// runtime for each step, so they send no model, mode or presets; a local run sends its choice.
+// runtime for each step under the presets they pick, so they send no model or mode; a local run
+// sends its choice.
 import { describe, expect, it } from 'vitest';
 import { runRequestRuntime } from './run';
 
@@ -11,10 +12,11 @@ const chosen = {
 };
 
 describe('runRequestRuntime', () => {
-  it('drops a hosted run\'s runtime choice and keeps the rest of its spec', () => {
+  it('drops a hosted run\'s model choice and keeps its presets and the rest of its spec', () => {
     expect(runRequestRuntime(chosen, 'clerk')).toEqual({
       ref: 'todo-1',
       step: 'plan',
+      presets: ['fast'],
       spec: { effort: 'high', prompt: { user: 'go' } },
     });
   });

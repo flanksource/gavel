@@ -136,6 +136,25 @@ describe('TodoRunActionButton', () => {
     }
   });
 
+  it('lets a hosted org pick presets for a run, which runs with them and remembers them', async () => {
+    setAuthMode('clerk', vi.fn());
+    try {
+      const onRun = vi.fn();
+      const { unmount } = render(<TodoRunActionButton dir="repo:1" action="run" onRun={onRun} onAdvanced={vi.fn()} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Run presets' }));
+      fireEvent.click(await screen.findByText('Review preset'));
+      fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+      expect(onRun).toHaveBeenLastCalledWith(expect.objectContaining({ presets: ['review-preset'] }));
+      unmount();
+
+      render(<TodoRunActionButton dir="repo:1" action="run" onRun={onRun} onAdvanced={vi.fn()} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+      expect(onRun).toHaveBeenLastCalledWith(expect.objectContaining({ presets: ['review-preset'] }));
+    } finally {
+      setAuthMode('none', vi.fn());
+    }
+  });
+
   it('surfaces a runtime change through onOptionsChange without running', () => {
     const onRun = vi.fn();
     const onOptionsChange = vi.fn();

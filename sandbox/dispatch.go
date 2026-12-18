@@ -47,6 +47,21 @@ type RunSpec struct {
 	// Models are the models an agent run's step asks for, as its spec names one and as captain
 	// resolves it: a used-up budget for any of them refuses the run before it starts.
 	Models []string `json:"models,omitempty"`
+	// Provider is the provider of an agent run's model, such as anthropic or openai: the run is
+	// refused when its organization has no key of it.
+	Provider string `json:"provider,omitempty"`
+	// FallbackProviders are the providers of an agent run's fallback models other than Provider,
+	// whose keys the run is given as well.
+	FallbackProviders []string `json:"fallbackProviders,omitempty"`
+	// DroppedFallbacks are the fallback models of an agent run's step that none of its
+	// organization's keys enables, which the run goes without.
+	DroppedFallbacks []string `json:"droppedFallbacks,omitempty"`
+	// Requested is the model, and effort, an agent run's step asked for when its key doesn't
+	// enable them and the run is on the key's default instead; empty when it runs on what it asked.
+	Requested string `json:"requested,omitempty"`
+	// PresetKeys are the organization's keys, by provider, that the runtime presets of an agent
+	// run's step name, which it uses for those providers.
+	PresetKeys map[string]uuid.UUID `json:"presetKeys,omitempty"`
 }
 
 // Dispatcher starts sandbox runs on an Executor.
@@ -91,51 +106,90 @@ type Dispatcher struct {
 	active   map[uuid.UUID]*activeRun
 }
 
-// ErrNoModelKey refuses an agent run whose organization has no model key.
+// ErrNoModelKey refuses an agent run whose organization has no key of its model's provider.
 var ErrNoModelKey = errors.New("this organization has no model key")
 
-// credentials pins the one key of the run's provider: an agent run's user's personal key when they
-// have one, else the organization's. One key, since OpenRouter and direct Anthropic use the same
-// Claude process, where a second credential would compete with the first. A run without a user,
-// such as a system job's, never uses a personal key.
+// ModelKey is the key the runs of provider that user starts in org use: the key of provider among
+// presetKeys, those the run's presets name, when they name one; else user's personal key of
+// provider when they have one, else org's in use. ok is false when the dispatcher gives runs no
+// keys, or there is none. A run without a user, such as a system job's, never uses a personal key.
+func (d *Dispatcher) ModelKey(ctx context.Context, org uuid.UUID, user *uuid.UUID, provider string, presetKeys map[string]uuid.UUID) (key modelkeys.Summary, ok bool, err error) {
+	if d.CredentialURI == nil {
+		return key, false, nil
+	}
+	if id, named := presetKeys[provider]; named {
+		key, err := d.Keys.Key(ctx, org, id)
+		if err != nil {
+			return key, false, fmt.Errorf("load the %s key the run's presets name: %w", modelkeys.ProviderLabel(provider), err)
+		}
+		return key, true, nil
+	}
+	if user != nil {
+		personal, err := d.Keys.PersonalInUse(ctx, *user, provider)
+		if err != nil {
+			return key, false, err
+		}
+		if personal != nil {
+			return *personal, true, nil
+		}
+	}
+	return d.Keys.InUseOf(ctx, org, provider)
+}
+
+// credentials pins a key of each provider the run calls, as ModelKey picks them, an agent run's
+// user's personal keys included. An agent run calls its model's provider, and is refused without a
+// key of it, and each other provider its fallbacks call (FallbackProviders); a run naming no model
+// is given Anthropic's, when there is one. A run never holds both OpenRouter's and Anthropic's,
+// because OpenRouter and Anthropic runs use the same Claude process, where OpenRouter's bearer
+// token would compete with Anthropic's API key or OAuth token.
 func (d *Dispatcher) credentials(ctx context.Context, org uuid.UUID, user *uuid.UUID, run uuid.UUID, spec RunSpec) ([]substrate.Credential, []modelkeys.Summary, error) {
 	if d.CredentialURI == nil {
 		return nil, nil, nil
 	}
-	provider := "anthropic"
-	if spec.Kind == "agent" && len(spec.Models) > 0 && strings.HasPrefix(spec.Models[0], modelkeys.OpenRouterSelector) {
-		provider = "openrouter"
+	if spec.Kind == "agent" && spec.Provider == "" {
+		return nil, nil, errors.New("an agent run names the provider of its model, which picks the model key it needs")
 	}
-	var key *modelkeys.Summary
-	var err error
-	if spec.Kind == "agent" && user != nil {
-		if key, err = d.Keys.PersonalInUse(ctx, *user, provider); err != nil {
+	providers := []string{"anthropic"}
+	if spec.Kind == "agent" {
+		providers = append([]string{spec.Provider}, spec.FallbackProviders...)
+	} else {
+		user = nil
+	}
+	if slices.Contains(providers, "openrouter") && slices.Contains(providers, "anthropic") {
+		return nil, nil, errors.New("an agent run can't call OpenRouter and Anthropic together: OpenRouter's token takes the place of Anthropic's key in Claude, so drop one of them from the step's models")
+	}
+	var credentials []substrate.Credential
+	var keys []modelkeys.Summary
+	for i, provider := range providers {
+		key, ok, err := d.ModelKey(ctx, org, user, provider, spec.PresetKeys)
+		switch {
+		case err != nil:
+			return nil, nil, err
+		case !ok && i == 0 && spec.Kind == "agent":
+			personal := ""
+			if slices.ContainsFunc(modelkeys.PersonalKinds, func(k modelkeys.Kind) bool { return k.Provider == provider }) {
+				personal = ", or you add your own to your profile"
+			}
+			return nil, nil, fmt.Errorf("%w: none of %s's, whose model the run calls; an organization admin adds one under LLM tokens in the organization's Connections settings%s",
+				ErrNoModelKey, modelkeys.ProviderLabel(provider), personal)
+		case !ok:
+			continue
+		}
+		k, ok := modelkeys.KindOf(key)
+		if !ok {
+			return nil, nil, fmt.Errorf("the %s key %q is of kind %q, which gavel no longer knows; set it again", key.Provider, key.Name, key.Kind)
+		}
+		credentials = append(credentials, substrate.Credential{Host: k.Host, Header: k.Header, Prefix: k.Prefix, Env: k.Env, URI: d.CredentialURI(run, k.Provider)})
+		keys = append(keys, key)
+	}
+	// A token whose budget is used up holds back the agent runs that would call it, as the
+	// organization's model budgets do.
+	if spec.Kind == "agent" {
+		if err := UsedUpTokens(ctx, d.Keys, keys); err != nil {
 			return nil, nil, err
 		}
 	}
-	if key == nil {
-		keys, err := d.Keys.InUse(ctx, org)
-		if err != nil {
-			return nil, nil, err
-		}
-		if i := slices.IndexFunc(keys, func(k modelkeys.Summary) bool { return k.Provider == provider }); i >= 0 {
-			key = &keys[i]
-		}
-	}
-	switch {
-	case key == nil && spec.Kind != "agent":
-		return nil, nil, nil
-	case key == nil && len(spec.Models) > 0:
-		return nil, nil, fmt.Errorf("%w for %s: ask an organization admin to add one under Model keys, or add your own subscription to your profile", ErrNoModelKey, spec.Models[0])
-	case key == nil:
-		return nil, nil, fmt.Errorf("%w: an organization admin adds one under Model keys in the organization's settings", ErrNoModelKey)
-	}
-	k, ok := modelkeys.KindOf(*key)
-	if !ok {
-		return nil, nil, fmt.Errorf("the %s key %q is of kind %q, which gavel no longer knows; set it again", key.Provider, key.Name, key.Kind)
-	}
-	credential := substrate.Credential{Host: k.Host, Header: k.Header, Prefix: k.Prefix, Env: k.Env, URI: d.CredentialURI(run, k.Provider)}
-	return []substrate.Credential{credential}, []modelkeys.Summary{*key}, nil
+	return credentials, keys, nil
 }
 
 // RunTimeout is the longest a run may work.
@@ -419,7 +473,7 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 	run.mu.Lock()
 	run.handle = handle
 	run.mu.Unlock()
-	d.track(run.ID, scope.OrgID, spec.Kind == "agent", spec.Models, func(reason error) {
+	d.track(run.ID, scope.OrgID, spec.Kind == "agent", spec.Models, recorded.keys, func(reason error) {
 		d.setStatusMessage(context.WithoutCancel(ctx), run.ID, "stopping", "stopped: "+reason.Error())
 		if err := handle.Cancel(context.WithoutCancel(ctx)); err != nil {
 			logger.Warnf("stop sandbox run %s: %v", run.ID, err)
@@ -490,6 +544,9 @@ type recordedRun struct {
 	credentials []substrate.Credential
 	env         map[string]string
 	template    OrgTemplate
+	// keys are the model keys an agent run started with, whose used-up budgets stop it; none for
+	// another run, as the organization's model budgets don't hold it back.
+	keys []modelkeys.Summary
 	// sandbox is the run's turn in its sticky sandbox, once it has it.
 	sandbox *StickyLease
 }
@@ -543,6 +600,9 @@ func (d *Dispatcher) record(ctx context.Context, id uuid.UUID, scope tenant.Scop
 		return recordedRun{}, err
 	}
 	recorded := recordedRun{credentials: credentials}
+	if spec.Kind == "agent" {
+		recorded.keys = keys
+	}
 	if err := d.withGitHubCredential(ctx, id, scope.OrgID, spec, &recorded); err != nil {
 		return recordedRun{}, fmt.Errorf("start sandbox run %s: %w", id, err)
 	}
@@ -631,6 +691,8 @@ type RecordedRun struct {
 	// Template is the substrate template its environment is created from, its organization's;
 	// empty is the backend's own.
 	Template string
+	// Keys are the model keys an agent run started with, whose session limits hold it.
+	Keys []modelkeys.Summary
 	// Log takes the run's output, which is stored as its log and shown on its task.
 	Log     io.Writer
 	ctx     context.Context
@@ -700,12 +762,12 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 	watchCtx, stopWatching := context.WithTimeout(runCtx, d.RunLifetime())
 	running := make(chan struct{})
 	go d.watchActor(watchCtx, id, JobName(id), running)
-	d.track(id, scope.OrgID, spec.Kind == "agent", spec.Models, func(reason error) {
+	d.track(id, scope.OrgID, spec.Kind == "agent", spec.Models, recorded.keys, func(reason error) {
 		d.setStatusMessage(context.WithoutCancel(ctx), id, "stopping", "stopped: "+reason.Error())
 		stop(reason)
 	})
 	var startOnce sync.Once
-	return &RecordedRun{ID: id, Token: token, Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Log: writer, ctx: runCtx,
+	return &RecordedRun{ID: id, Token: token, Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Keys: recorded.keys, Log: writer, ctx: runCtx,
 		report: func(event promptrun.EnvironmentEvent) { d.environmentEvent(ctx, id, event) },
 		started: func() {
 			startOnce.Do(func() {
