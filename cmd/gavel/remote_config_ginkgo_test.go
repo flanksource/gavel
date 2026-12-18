@@ -164,12 +164,12 @@ var _ = Describe("remote verbs on each runner kind", func() {
 
 	It("lists every kind with where it runs, its work dir and sync", func() {
 		Expect(runnerRows(map[string]verify.RemoteRunner{
-			"builder": {SSH: &verify.SSHRunner{URL: "ssh://builder.example:2222/acme/app"}},
+			"builder": {SSH: &verify.SSHRunner{URL: "ssh://builder.example:2222/acme/app", DashboardPort: 58817}},
 			"hosted":  {HTTPS: &verify.HTTPSRunner{URL: "https://ci.example/gavel"}},
 			"linux":   {Docker: &verify.DockerRunner{Image: "golang:1.24"}, Sync: verify.RemoteRunnerSync{Mode: verify.SyncRsync}},
 			"pods":    {Kubernetes: &verify.KubernetesRunner{Image: "golang:1.25"}, WorkDir: "/w"},
 		})).To(Equal(RunnerRows{
-			{Name: "builder", Kind: "ssh", Where: "ssh://builder.example:2222/acme/app", Sync: "git"},
+			{Name: "builder", Kind: "ssh", Where: "ssh://builder.example:2222/acme/app", Sync: "git", DashboardPort: 58817},
 			{Name: "hosted", Kind: "https", Where: "https://ci.example/gavel"},
 			{Name: "linux", Kind: "docker", Where: "golang:1.24", WorkDir: "/workspace", Sync: "rsync"},
 			{Name: "pods", Kind: "kubernetes", Where: "golang:1.25", WorkDir: "/w", Sync: "auto"},
