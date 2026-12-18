@@ -75,7 +75,8 @@ func (o *OrgTemplates) Resolve(ctx context.Context, org uuid.UUID) (OrgTemplate,
 	if err != nil {
 		return OrgTemplate{}, err
 	}
-	if _, err := o.Client.CopyTemplate(ctx, o.Base, template.Name, substrate.CopyOptions{Size: template.Size, Image: o.Image}); err != nil && !errors.Is(err, substrate.ErrTemplateExists) {
+	options := substrate.CopyOptions{Size: template.Size, Image: o.Image}
+	if _, err := o.Client.CopyTemplate(ctx, o.Base, template.Name, options); err != nil && !errors.Is(err, substrate.ErrTemplateExists) {
 		return OrgTemplate{}, fmt.Errorf("give organization %s its substrate template: %w", org, err)
 	}
 	return template, nil
