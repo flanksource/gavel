@@ -340,8 +340,9 @@ created from the runner image. The environment is deleted once the job exits or 
   another provider that runs the step's mode, OpenRouter's aside (so Google's, DeepSeek's and
   TypeSafe's keys stand in for API-mode steps alone), or else on that provider's default model in
   the step's mode as captain's catalog knows it: an organization with only an OpenAI key runs `claude` steps on
-  Codex as an agent, except the plan step, whose read-only plan mode captain can't give Codex in a
-  hosted sandbox, so its preview and run say so. A model the repository's
+  Codex as an agent. Codex has no read-only sandbox in the environment, so its plan-mode steps
+  (plan, triage, verify) are bounded by the environment alone, unenforced, and their commits are
+  discarded. A model the repository's
   `.gavel.yaml`, its own prompt file or a preset names wins, and the run dialog and previews show
   the model the step runs on. A step asking for a model the key its run uses doesn't enable runs on the key's
   default model; one asking for no effort, or one the model doesn't enable there, runs at the

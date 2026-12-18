@@ -835,10 +835,16 @@ func TestHostedStepsOfAnOrganizationWithoutAnAnthropicTokenRunOnItsOpenAITokenAs
 	assert.Equal(t, "openai", previewed["provider"])
 	assert.Equal(t, "agent", previewed["runtimeMode"], "the run step runs as an agent, as Claude's does")
 
-	status, refused := hostedCall(t, h.base, http.MethodPost, "/api/todos/run/preview", h.ada, "org:member", map[string]any{"dir": h.workspace, "ref": created["id"], "step": "plan"})
-	assert.Equal(t, http.StatusBadRequest, status, refused)
-	assert.Equal(t, `step plan preflight: promptrun: model "gpt-5.5": permissions.mode plan requires a read-only sandbox; openai agent sandbox mode off disables it`, refused["error"],
-		"captain runs no Codex plan step in a hosted sandbox, which is Codex's only isolation there")
+	status, previewed = hostedCall(t, h.base, http.MethodPost, "/api/todos/run/preview", h.ada, "org:member", map[string]any{"dir": h.workspace, "ref": created["id"], "step": "plan"})
+	require.Equal(t, http.StatusOK, status, previewed)
+	assert.Equal(t, "gpt-5.5", previewed["model"], "Codex plans inside the run's substrate environment, which bounds it")
+	assert.Equal(t, "agent", previewed["runtimeMode"])
+
+	runsPlanStep(t, h, "Plan the fix", 30*time.Second)
+	h.substrate.mu.Lock()
+	defer h.substrate.mu.Unlock()
+	require.Len(t, h.substrate.runs, 1)
+	assert.Equal(t, "gpt-5.5", h.substrate.runs[0].Resolved.Spec.Model.Name, "the plan step ran on Codex")
 }
 
 func TestHostedRunPreviewsResolveAsTheRunWould(t *testing.T) {
