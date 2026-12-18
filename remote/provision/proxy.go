@@ -13,6 +13,7 @@ import (
 )
 
 type ProxyRegistration struct {
+	DashboardPort                uint16
 	Name, URL, Identity, HostKey string
 	DryRun                       bool
 }
@@ -41,6 +42,9 @@ func (p *Provisioner) RegisterProxy(ctx context.Context, o ProxyRegistration) er
 		cfg.Identity = o.Identity
 	}
 	cfg.Proxy = true
+	if o.DashboardPort != 0 {
+		cfg.DashboardPort = o.DashboardPort
+	}
 	runner.SSH = &cfg
 	if err := runner.Validate(); err != nil || o.DryRun {
 		return err

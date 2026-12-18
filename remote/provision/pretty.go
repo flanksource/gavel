@@ -178,12 +178,17 @@ func (StatusRow) Columns() []api.ColumnDef {
 		clicky.Column("built").Label("Built").Build(),
 		clicky.Column("protocol").Label("Protocol").Build(),
 		clicky.Column("platform").Label("OS/Arch").Build(),
+		clicky.Column("dashboardPort").Label("Dashboard port").Build(),
 		clicky.Column("sync").Label("Sync").Build(),
 	}
 }
 
 // Row is one runner's status table row.
 func (r StatusRow) Row() map[string]any {
+	port := ""
+	if r.DashboardPort != 0 {
+		port = fmt.Sprint(r.DashboardPort)
+	}
 	protocol := ""
 	if r.Protocol != 0 {
 		protocol = fmt.Sprint(r.Protocol)
@@ -191,7 +196,7 @@ func (r StatusRow) Row() map[string]any {
 	return map[string]any{
 		"status": r.marker(), "name": clicky.Text(r.Name, "font-bold"), "kind": r.Kind,
 		"version": r.Version, "commit": r.Commit, "built": r.Built, "protocol": protocol,
-		"platform": r.Platform, "sync": r.Sync,
+		"platform": r.Platform, "sync": r.Sync, "dashboardPort": port,
 	}
 }
 

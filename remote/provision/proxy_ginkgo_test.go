@@ -24,7 +24,7 @@ var _ = Describe("Proxy registration", func() {
 		f := newProvisionFixture(linuxSudoProbe)
 		existing := verify.RemoteRunner{SSH: &verify.SSHRunner{URL: endpoint + "/acme/app", Identity: "~/.ssh/work"}, Env: verify.RemoteEnv{Forward: []string{"CI"}}}
 		f.store.home = map[string]verify.RemoteRunner{"builder": existing}
-		o := ProxyRegistration{Name: "builder", URL: endpoint, DryRun: true}
+		o := ProxyRegistration{Name: "builder", URL: endpoint, DryRun: true, DashboardPort: 58817}
 		Expect(f.p.RegisterProxy(ctx(), o)).To(Succeed())
 		Expect(f.handshaker.runners).To(BeEmpty())
 		Expect(f.store.upserted).To(BeEmpty())
@@ -33,7 +33,7 @@ var _ = Describe("Proxy registration", func() {
 		got := f.store.upserted[o.Name]
 		Expect(got.SSH).NotTo(BeNil())
 		Expect(KnownHostCurrent(got.SSH.KnownHosts, "builder.lan", 2223, f.hostKey)).To(BeTrue())
-		Expect(got).To(Equal(verify.RemoteRunner{SSH: &verify.SSHRunner{URL: endpoint + "/acme/app", Identity: "~/.ssh/work", Proxy: true, KnownHosts: got.SSH.KnownHosts}, Env: existing.Env}))
+		Expect(got).To(Equal(verify.RemoteRunner{SSH: &verify.SSHRunner{URL: endpoint + "/acme/app", Identity: "~/.ssh/work", Proxy: true, KnownHosts: got.SSH.KnownHosts, DashboardPort: 58817}, Env: existing.Env}))
 		Expect(existing.SSH.Proxy).To(BeFalse())
 		Expect(f.handshaker.runners).To(HaveLen(1))
 		f.store.home[o.Name] = got
