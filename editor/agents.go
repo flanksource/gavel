@@ -12,7 +12,7 @@ const managedPrompt = "editor-comments"
 
 // captainSessions serves captain's session routes once gavel's pool is captain's.
 func captainSessions() http.Handler {
-	sessions := http.StripPrefix("/api/captain/sessions", captaincli.SessionHandler())
+	sessions := http.StripPrefix("/api/v1/sessions", captaincli.SessionHandler())
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := agents.OpenCaptain(r.Context()); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)

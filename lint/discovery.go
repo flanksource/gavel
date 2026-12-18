@@ -97,7 +97,7 @@ func (inv linterInvocation) selectLinter(opts Options, cfg verify.GavelConfig, e
 		// Remote jobs receive detected names as explicit --linters. The sender's
 		// home and parent directories are outside the snapshot.
 		remote := !opts.NoRemote && (opts.Remote != "" || slices.ContainsFunc(cfg.Remote.Rules, func(rule verify.RemoteRule) bool {
-			return slices.Contains(rule.Linters, "uir")
+			return verify.RemoteSelectionMatches(rule.Linters, "uir")
 		}))
 		if remote {
 			configured, err := inv.hasSnapshotUIRConfig(opts, adapter)

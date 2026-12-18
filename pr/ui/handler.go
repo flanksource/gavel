@@ -17,7 +17,7 @@ import (
 
 	captaincli "github.com/flanksource/captain/pkg/cli"
 	"github.com/flanksource/captain/pkg/monitor"
-	sessioncache "github.com/flanksource/captain/pkg/session/cache"
+	sessioncache "github.com/flanksource/captain/pkg/session/query/cache"
 	"github.com/flanksource/clicky/devtools"
 	"github.com/flanksource/clicky/metrics"
 	"github.com/flanksource/clicky/route"

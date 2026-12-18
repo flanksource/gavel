@@ -6,7 +6,7 @@ import { Badge } from "@flanksource/clicky-ui/data";
 import type { FileReviewComments } from "@flanksource/clicky-ui/file-findings";
 import { randomUUID } from "@flanksource/clicky-ui/utils";
 import type { Autosave } from "./autosave";
-import { ApiError, request } from "./api";
+import { ApiError, apiErrorText, request } from "./api";
 import { sendToItems, useAgentSessions, type AgentSession, type PageAgentHandOff } from "./agent-sessions";
 import { threadCallbacks } from "./comment-actions";
 import { anchorOf, extrasOf, selectorOf, type Selector } from "./comment-anchors";
@@ -64,7 +64,7 @@ export type FileCommentsState = {
 /** A thread's session as one live line, expanding into the full clicky session inspector. */
 function SessionPreview({ sessionId }: { sessionId: string }) {
   const [expanded, setExpanded] = useState(false);
-  const src = `/api/captain/sessions/${encodeURIComponent(sessionId)}`;
+  const src = `/api/v1/sessions/${encodeURIComponent(sessionId)}`;
   return (
     <>
       <div className="flex min-w-0 items-center gap-1">
@@ -199,7 +199,16 @@ export function useFileComments({
   const deliver = async (commentId: string, target: { kind: "session"; sessionId: string } | RunTarget) => {
     const root = listing.comments.find((row) => row.id === commentId);
     if (!root) throw new Error("Comment no longer exists; refresh comments");
-    await request(`/api/v1/comments/${commentId}/deliver`, { expectedVersion: root.version, requestId: randomUUID(), target });
+    const hand = (takeover?: true) =>
+      request(`/api/v1/comments/${commentId}/deliver`, { expectedVersion: root.version, requestId: randomUUID(), target: { ...target, ...(takeover ? { takeover } : {}) } });
+    try {
+      await hand();
+    } catch (cause) {
+      // 423: the agent the thread was handed to may still be working on it.
+      if (!(cause instanceof ApiError) || cause.status !== 423) throw cause;
+      if (!window.confirm(`${apiErrorText(cause)}\n\nSend it to the other agent anyway? Gavel stops the first one only if it started it for this comment alone.`)) throw cause;
+      await hand(true);
+    }
   };
   // A failed hand-off is recorded on the thread (agentRun.state "error") as well as reported.
   const send = async (commentId: string, sessionId: string) => {
