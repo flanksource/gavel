@@ -119,7 +119,10 @@ created from the runner image. The environment is deleted once the job exits or 
   captain writes on serve's host of the turns its environment relays, kept at each turn; an agent
   step's API-mode fallback's and an API-mode model's verification judgements from the transcripts
   its environment ships as `api`), and its commits come back on its own
-  branch, `gavel/<todo>-<run>`, which goes to GitHub for a GitHub repository. A step on a linked
+  branch, `gavel/<todo>-<run>`, which goes to GitHub for a GitHub repository. A plan-mode step
+  (plan, triage, verify) proposes rather than edits, so whatever its run commits (an agent with no
+  read-only sandbox in the environment can still edit) is discarded: it comes back on a branch of
+  its own, never the one it continues on, which is deleted and never published. A step on a linked
   PR reads, pushes to and resolves threads on it by asking serve over that same channel, which
   serve answers with its run API as the run, for its PR's endpoints only; the environment holds
   no run token and can't reach serve, as a job's can't.
