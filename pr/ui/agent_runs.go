@@ -173,7 +173,7 @@ func (s *Server) substrateRunner(ctx context.Context, workspace HostedWorkspace,
 	return &remote.SubstrateRunner{
 		Dispatcher: s.agentRuns.Dispatcher, Sources: s.agentRuns.Sources, Backend: s.agentRuns.Substrate,
 		Scope: scope, Repo: workspace.Repo, SHA: workspace.SHA, TodoID: id,
-		Transcripts: s.agentRuns.Transcripts.Keep, RunAPI: s.agentRuns.RunAPI, Author: author,
+		Transcripts: s.agentRuns.Transcripts.Keep, Seeds: s.agentRuns.Transcripts.Seeds, RunAPI: s.agentRuns.RunAPI, Author: author,
 	}, nil
 }
 

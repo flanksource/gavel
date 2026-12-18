@@ -218,17 +218,18 @@ func (s *Server) handleTodoPlanRevise(w http.ResponseWriter, r *http.Request) {
 		writeTodoError(w, http.StatusBadRequest, err)
 		return
 	}
-	// A fresh hosted sandbox has no transcript. Only local revisions can resume.
 	c := run.Continuation{
 		Dir: source.Dir, Provider: provider, Todo: todo, Prior: planRun,
 		Override: override, Step: string(types.PlanPhase),
 	}
-	var opts run.Options
 	if source.Hosted != nil {
-		opts, err = run.Continue(c)
-	} else {
-		opts, err = run.Revise(r.Context(), c, feedback)
+		// A hosted revision resolves as the repository's run would, through its runner.
+		if c.Remote, err = s.remoteRunner(r.Context(), *source.Hosted, todo); err != nil {
+			writeTodoError(w, http.StatusBadRequest, err)
+			return
+		}
 	}
+	opts, err := run.Revise(r.Context(), c, feedback)
 	if err != nil {
 		writeTodoError(w, http.StatusBadRequest, err)
 		return
