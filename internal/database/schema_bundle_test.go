@@ -49,16 +49,14 @@ func TestSchemaBundleIncludesOrderedCaptainProjectionSQL(t *testing.T) {
 	assert.Contains(t, prepareSQL, "DROP VIEW IF EXISTS public.todo_issue_runtime")
 	assert.NotContains(t, prepareSQL, "DROP TRIGGER")
 
-	// Hash-gated run-once scripts keep steady-state applies free of DDL; views
-	// are restored via commons-db view-dependency invalidation, so no script may
-	// opt back into re-running on every apply.
+	// Only the overview needs to recover from a drop in Captain's migration scope.
+	var alwaysRun []string
 	for _, name := range names {
-		if !strings.HasSuffix(name, ".sql") {
-			continue
+		if strings.HasSuffix(name, ".sql") && strings.Contains(readEmbeddedSchemaFile(t, "schema/"+name), "-- runs: always") {
+			alwaysRun = append(alwaysRun, name)
 		}
-		assert.NotContains(t, readEmbeddedSchemaFile(t, "schema/"+name), "-- runs: always",
-			"%s must be a hash-gated run-once script", name)
 	}
+	assert.Equal(t, []string{"113_view_todo_issue_overview.sql"}, alwaysRun)
 
 	dropHooksSQL := readEmbeddedSchemaFile(t, "schema/089_drop_captain_table_hooks.sql")
 	assert.Contains(t, dropHooksSQL, "-- phase: pre")
