@@ -65,6 +65,11 @@ specs/
 *.png
 !pr/ui/brand/*.png
 hack/
+!/hack/
+/hack/*
+!/hack/remotion/
+/pr/ui/public/review/*
+!/pr/ui/public/review/*.webp
 *.cast
 .playwright-mcp/
 .shell/
