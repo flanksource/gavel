@@ -86,7 +86,7 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
   const [globalSession, setGlobalSession] = useState(target.globalSession);
   const agentSession = sessionTarget === "auto" ? undefined : sessionTarget === "global" ? globalSession : pageSession;
   const [deliveryError, setDeliveryError] = useState("");
-  const { sessions, error: sessionsError, refresh: refreshSessions } = useAgentSessions(client);
+  const { sessions, error: sessionsError, unsupported: agentsOff, refresh: refreshSessions } = useAgentSessions(client);
   const identities = useMemo(() => Object.fromEntries((sessions ?? []).map(session => [session.id, { sessionName: session.title, ...(session.model ? { model: session.model } : {}) }])), [sessions]);
   // The runtime for new sessions starts as the one the grabber was opened with; changing it here applies to this panel until it is closed.
   const [runtime, setRuntime] = useState(target.runtime);
@@ -222,10 +222,10 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
     return {
       ...GAVEL_COMMENT_CONFIG,
       mentionables: items,
-      renderDeliveryPreview: draft => <CommentDeliveryMenu target={draftTarget(key)} onChange={next => chooseDraftTarget(key, next)}
+      ...(agentsOff ? {} : { renderDeliveryPreview: (draft: { body: string }) => <CommentDeliveryMenu target={draftTarget(key)} onChange={next => chooseDraftTarget(key, next)}
         targets={items} sessions={sessions} sessionIds={{ ...(globalSession ? { global: globalSession } : {}), ...(pageSession ? { page: pageSession } : {}) }}
         runtime={runtime} catalog={catalog} catalogError={catalogError}
-        preview={{ client, page, sessionId: agentSession, revision: pageAgent.agent, defaultState, body: draft.body }} />,
+        preview={{ client, page, sessionId: agentSession, revision: pageAgent.agent, defaultState, body: draft.body }} /> }),
     };
   };
   const create = async (input: CommentCreateInput, selection: Selection) => {
@@ -315,7 +315,7 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
       sessions={{ ...(pageSession ? { page: pageSession } : {}), ...(globalSession ? { global: globalSession } : {}), items: pickerSessions({ sessions, selectedId: undefined }), state: sessions ? "ready" : sessionsError ? "error" : "loading" }}
       onStart={startSession}
       onUse={({ target: forTarget, session }) => writeSession(forTarget, session.id)}
-      footer={<AgentPicker {...advancedSettings} />}
+      {...(agentsOff ? { agentsOff } : { footer: <AgentPicker {...advancedSettings} /> })}
     >
       {assignment}
     </EnableCard>
@@ -324,7 +324,8 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
   const [advanced, setAdvanced] = useState<Comment>();
   const loadCatalog = useCallback(() => fetchRuntimeCatalog({ server: target.server }), [target.server]);
   const error = comments.error ?? bridge.error;
-  const alerts = [error, deliveryError, queue.error, sessionsError, catalogError, pageAgent.error, targets?.error].filter((message): message is string => !!message);
+  // Without agents the runtime catalog only fed the agent controls, so its failure is not shown.
+  const alerts = [error, deliveryError, queue.error, sessionsError, agentsOff ? null : catalogError, pageAgent.error, targets?.error].filter((message): message is string => !!message);
 
   return (
     <ThemeProvider>
@@ -359,7 +360,7 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
               sessionContent={<SessionTab server={target.server} sessionId={resolvedSession?.id} targetState={defaultState} />}
               renderSettings={renderSettings}
               assignAll={assignAll}
-              extraAssignItems={comment => comment.parentId ? [] : agentAssignItems({
+              extraAssignItems={comment => comment.parentId || agentsOff ? [] : agentAssignItems({
                 sessions: sessions ?? [],
                 currentSessionId: comment.agentRun?.sessionId,
                 runtime,

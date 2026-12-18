@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { RuntimeCatalog } from "../agents/runtime-families";
+import { agentsUnsupported } from "./agents-unsupported";
 import { GavelClient, listProjects, type AgentSession } from "./gavel-client";
 import { fetchRuntimeCatalog } from "./runtime-catalog";
 import { hasServerAccess, requestServerAccess } from "./server-access";
@@ -39,6 +40,7 @@ export function useGavelChoices(dashboard: { server: string; project?: string | 
   const [connectionError, setConnectionError] = useState("");
   const [catalogError, setCatalogError] = useState("");
   const [sessionsError, setSessionsError] = useState("");
+  const [agentsOff, setAgentsOff] = useState(false);
   // The server Chrome withholds access to, and a counter that re-runs the loads once granted.
   const [withheld, setWithheld] = useState<string>();
   const [granted, setGranted] = useState(0);
@@ -81,6 +83,7 @@ export function useGavelChoices(dashboard: { server: string; project?: string | 
   useEffect(() => {
     setAgentSessions(undefined);
     setSessionsError("");
+    setAgentsOff(false);
     if (withheld || !dashboard?.project) return;
     const address = parseAddress(dashboard.server);
     // An invalid address is already the connection error the dashboard effect above reports; there is nothing to list from it.
@@ -88,10 +91,14 @@ export function useGavelChoices(dashboard: { server: string; project?: string | 
     let cancelled = false;
     new GavelClient({ server: address.origin, project: dashboard.project }).agentSessions().then(
       list => { if (!cancelled) setAgentSessions(list); },
-      (cause: unknown) => { if (!cancelled) setSessionsError(describe(cause)); },
+      (cause: unknown) => {
+        if (cancelled) return;
+        if (agentsUnsupported(cause)) { setAgentsOff(true); setAgentSessions([]); } else setSessionsError(describe(cause));
+      },
     );
     return () => { cancelled = true; };
   }, [withheld, dashboard?.server, dashboard?.project, granted]);
-  const error = connectionError || catalogError || sessionsError;
-  return { projects, catalog, agentSessions, error, connectionError, withheld, grant };
+  // Without agents the catalog only fed the session controls, so its failure is not shown either.
+  const error = connectionError || (agentsOff ? "" : catalogError || sessionsError);
+  return { projects, catalog, agentSessions, agentsOff, error, connectionError, withheld, grant };
 }

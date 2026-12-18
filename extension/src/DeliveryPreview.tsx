@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AgentIdentity } from "@flanksource/clicky-ui/chat";
 import type { CommentMentionable } from "@flanksource/clicky-ui/comments";
 import type { CreateDeliveryChoice, CreateDeliveryPreview } from "../comments/gavel-delivery";
+import { agentsUnsupported } from "./agents-unsupported";
 import type { GavelClient, PageRef } from "./gavel-client";
 
 export type DeliveryPreviewState = { preview?: CreateDeliveryPreview; error?: string };
@@ -16,7 +17,8 @@ export function useDeliveryMentionables(client: GavelClient, page: PageRef | und
     client.mentionables({ url, title }, { signal: controller.signal }).then(
       items => { if (!controller.signal.aborted) setState({ url, items }); },
       (cause: unknown) => {
-        if (!controller.signal.aborted) setState({ url, items: [], error: cause instanceof Error ? cause.message : String(cause) });
+        if (controller.signal.aborted) return;
+        setState({ url, items: [], ...(agentsUnsupported(cause) ? {} : { error: cause instanceof Error ? cause.message : String(cause) }) });
       },
     );
     return () => controller.abort();
