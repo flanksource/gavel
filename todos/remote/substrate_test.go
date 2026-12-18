@@ -330,6 +330,48 @@ func TestSubstrateRunnerMovesTheBranchItContinuedOnForwardOnGitHub(t *testing.T)
 		"the branch moved forward on GitHub")
 }
 
+// planning is run as a plan-mode step, which proposes rather than edits.
+func planning(run lifecycle.RemoteRun) lifecycle.RemoteRun {
+	run.Input.Resolved.Spec.Permissions.Mode = api.PermissionPlan
+	return run
+}
+
+// A plan-mode step's run may edit its workspace, unenforced, inside its environment; what it
+// commits is discarded: a pushed repository keeps no branch of it.
+func TestSubstrateRunnerDiscardsWhatAPlanningStepCommits(t *testing.T) {
+	hosted := newHostedRun(t, &environment{t: t})
+
+	result, err := hosted.runner.Run(t.Context(), planning(step()))
+	require.NoError(t, err)
+	assert.Nil(t, result.Response.Workspace.Worktree, "the run left no worktree to continue on")
+	assert.Empty(t, gitRun(t, hosted.gitDir, "for-each-ref", "refs/heads/gavel/"), "the repository keeps no branch of the run")
+}
+
+// On GitHub, a plan-mode step's commits are never published.
+func TestSubstrateRunnerPublishesNothingAPlanningStepCommitsOnGitHub(t *testing.T) {
+	hosted := newHostedRun(t, &environment{t: t})
+	remote := onGitHub(t, hosted)
+
+	_, err := hosted.runner.Run(t.Context(), planning(step()))
+	require.NoError(t, err)
+	assert.Empty(t, gitRun(t, remote, "for-each-ref", "refs/heads/gavel/"), "GitHub has no branch of the run")
+}
+
+// A plan-mode step continuing on the todo's run branch leaves that branch where it was.
+func TestSubstrateRunnerLeavesTheBranchAPlanningStepContinuesOnAsItWas(t *testing.T) {
+	env := &environment{t: t}
+	hosted := newHostedRun(t, env)
+	first, err := hosted.runner.Run(t.Context(), step())
+	require.NoError(t, err)
+	previous := first.Response.Workspace.Worktree
+
+	_, err = hosted.runner.Run(t.Context(), planning(continuing(previous.Branch)))
+	require.NoError(t, err)
+	assert.NotEqual(t, previous.Branch, env.selection.Options["branch"], "the run's commits come back on a branch of its own")
+	assert.Equal(t, previous.Head, gitRun(t, hosted.gitDir, "rev-parse", "refs/heads/"+previous.Branch))
+	assert.Equal(t, previous.Branch, gitRun(t, hosted.gitDir, "for-each-ref", "--format=%(refname:short)", "refs/heads/gavel/"), "the repository keeps no branch of the run")
+}
+
 func TestSubstrateRunnerRefusesToContinueOnABranchThatIsGone(t *testing.T) {
 	env := &environment{t: t}
 	hosted := newHostedRun(t, env)

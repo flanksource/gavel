@@ -18,6 +18,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/captain/pkg/runtimeprofiles"
+	commonsgit "github.com/flanksource/commons-db/git"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/commitauthor"
 	"github.com/flanksource/gavel/modelkeys"
@@ -92,9 +93,20 @@ func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Resul
 		return promptrun.Result{}, err
 	}
 	branch, from := task.PublishBranch, ""
+	// A plan-mode step proposes rather than edits, but its run edits unenforced where its agent
+	// has no read-only sandbox in the environment (Codex), so what it commits comes back on a
+	// branch of its own, which is discarded.
+	planning := in.Resolved.Spec.Permissions.Mode == api.PermissionPlan
 	if task.Continue {
-		if from, err = r.Sources.RunBranchTip(recorded.Context(), r.Repo, branch); err != nil {
+		tip, err := r.Sources.RunBranchTip(recorded.Context(), r.Repo, branch)
+		if err != nil {
 			return promptrun.Result{}, err
+		}
+		if planning {
+			// Only a todo's step continues on a branch: one of the todo's run branches.
+			branch = sandbox.RunBranch(*spec.TodoID, id)
+		} else {
+			from = tip
 		}
 	}
 
@@ -180,6 +192,9 @@ func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Resul
 	}
 	if err != nil || branch == "" {
 		return result, err
+	}
+	if planning {
+		return result, discardRunBranch(ctx, gitDir, branch, &result)
 	}
 	if worktree := runWorktree(result); worktree != nil && worktree.Branch == branch {
 		if err := r.publish(ctx, branch, from, worktree.Head); err != nil {
@@ -355,6 +370,20 @@ func (r *Runner) presetKeys(ctx context.Context, presets *runtimeprofiles.Preset
 		maps.Copy(keys, named[preset.ID])
 	}
 	return keys, nil
+}
+
+// discardRunBranch deletes branch, which a plan-mode run's commits came back on, from gitDir, and
+// takes it out of result, so no later run continues on what the run edited.
+func discardRunBranch(ctx context.Context, gitDir, branch string, result *promptrun.Result) error {
+	worktree := runWorktree(*result)
+	if worktree == nil || worktree.Branch != branch {
+		return nil
+	}
+	if err := (&commonsgit.Bare{Dir: gitDir}).DeleteRef(ctx, "refs/heads/"+branch); err != nil {
+		return fmt.Errorf("discard the commits of the plan-mode run on %s: %w", branch, err)
+	}
+	result.Response.Workspace.Worktree = nil
+	return nil
 }
 
 // stepModels are the models a step asks for: its model as its spec names it, an alias such as

@@ -142,10 +142,17 @@ var _ = Describe("a host whose runs execute elsewhere", func() {
 		host.Remote = &loopbackRunner{}
 		remote, err := host.Resolve(ctx, hostTodo(), stepNamed(host.Def, "plan"), lifecycle.RunOptions{})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(remote.Spec.Sandbox).NotTo(BeNil())
-		Expect(remote.Spec.Sandbox.Mode).To(Equal(api.SandboxOff))
+		Expect(remote.Spec.Sandbox).To(Equal(&api.SandboxRef{Mode: api.SandboxOff, Within: api.SandboxSubstrate}),
+			"the run is unsandboxed inside its substrate environment")
 		Expect(remote.Provenance).To(HaveKey("/sandbox"))
 		Expect(remote.Provenance["/sandbox"].Source.Name).To(Equal("run executing in a sandbox job"))
+	})
+
+	It("runs a step that asks for no sandbox unsandboxed inside its substrate environment", func() {
+		host.Remote = &loopbackRunner{}
+		remote, err := host.Resolve(ctx, hostTodo(), stepNamed(host.Def, "run"), lifecycle.RunOptions{Request: api.Spec{Sandbox: &api.SandboxRef{Mode: api.SandboxOff}}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(remote.Spec.Sandbox).To(Equal(&api.SandboxRef{Mode: api.SandboxOff, Within: api.SandboxSubstrate}))
 	})
 
 	It("refuses a run in a terminal on this host", func() {

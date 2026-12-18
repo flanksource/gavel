@@ -119,7 +119,10 @@ created from the runner image. The environment is deleted once the job exits or 
   captain writes on serve's host of the turns its environment relays, kept at each turn; an agent
   step's API-mode fallback's and an API-mode model's verification judgements from the transcripts
   its environment ships as `api`), and its commits come back on its own
-  branch, `gavel/<todo>-<run>`, which goes to GitHub for a GitHub repository. A step on a linked
+  branch, `gavel/<todo>-<run>`, which goes to GitHub for a GitHub repository. A plan-mode step
+  (plan, triage, verify) proposes rather than edits, so whatever its run commits (an agent with no
+  read-only sandbox in the environment can still edit) is discarded: it comes back on a branch of
+  its own, never the one it continues on, which is deleted and never published. A step on a linked
   PR reads, pushes to and resolves threads on it by asking serve over that same channel, which
   serve answers with its run API as the run, for its PR's endpoints only; the environment holds
   no run token and can't reach serve, as a job's can't.
@@ -337,8 +340,9 @@ created from the runner image. The environment is deleted once the job exits or 
   another provider that runs the step's mode, OpenRouter's aside (so Google's, DeepSeek's and
   TypeSafe's keys stand in for API-mode steps alone), or else on that provider's default model in
   the step's mode as captain's catalog knows it: an organization with only an OpenAI key runs `claude` steps on
-  Codex as an agent, except the plan step, whose read-only plan mode captain can't give Codex in a
-  hosted sandbox, so its preview and run say so. A model the repository's
+  Codex as an agent. Codex has no read-only sandbox in the environment, so its plan-mode steps
+  (plan, triage, verify) are bounded by the environment alone, unenforced, and their commits are
+  discarded. A model the repository's
   `.gavel.yaml`, its own prompt file or a preset names wins, and the run dialog and previews show
   the model the step runs on. A step asking for a model the key its run uses doesn't enable runs on the key's
   default model; one asking for no effort, or one the model doesn't enable there, runs at the
