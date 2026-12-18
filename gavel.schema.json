@@ -149,9 +149,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "requestTimeout": {
-          "type": "string"
-        },
         "timeout": {
           "type": "string"
         }
