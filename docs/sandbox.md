@@ -130,7 +130,8 @@ created from the runner image. The environment is deleted once the job exits or 
   **Runtime presets** page (`GET /api/settings/runtime-presets`, whose `canEdit` says whether the
   caller is an admin: an admin gets the presets editor, a member a list) and picks them for a run from the
   **Presets** menu beside a todo's Run and Plan buttons, its "Approve & Run" and "Run
-  verification", and a new todo's "Run after creation", which remembers them per action; only an
+  verification", and a new todo's "Run after creation", or under each step of its lifecycle
+  button's menu, which remembers them per action; only an
   admin creates, edits or deletes them, and names under the selected preset the LLM token it uses
   for each provider. A run may pick presets but not a model, mode or fallbacks of its own; a
   preset overrides a step prompt's model only when its scope is `user`.
