@@ -1,0 +1,14 @@
+base: main
+dependencies:
+  pnpm:
+    enabled: true
+    frozenLockfile: true
+    roots: [pr/ui]
+  go:
+    enabled: true
+    roots: [.]
+warm:
+  onMiss: true
+prune:
+  maxAge: 7d
+  maxTemplates: 2
