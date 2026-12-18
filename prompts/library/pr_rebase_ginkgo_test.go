@@ -1,6 +1,7 @@
 package library_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -47,6 +48,111 @@ var _ = Describe("pr-rebase.prompt", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return req
 	}
+
+	renderRefs := func(base string, refs ...string) api.Spec {
+		tpl, err := promptlib.LoadFS(library.FS, "pr-rebase.prompt")
+		Expect(err).NotTo(HaveOccurred())
+		req, _, err := tpl.Render(promptlib.RenderOptions{Declared: true, Data: map[string]any{
+			"baseSha": base, "refs": refs,
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		return req
+	}
+
+	It("isolates each replay at the base and checks the returned SHA without publishing", func() {
+		req := renderRefs(head, "topic-a", "topic-b")
+		Expect(req.Setup).NotTo(BeNil())
+		Expect(req.Setup.Checkout.Worktree).To(Equal(&shell.Worktree{
+			Mode: shell.WorktreeNew, Prefix: "gavel/replay", Base: head,
+			Uncommitted: shell.CloneSkip, Ignored: shell.CloneSkip,
+		}))
+		Expect(req.Workflow.After).To(HaveLen(1))
+		Expect(req.Workflow.After[0].Tool).To(Equal("verify_sha"))
+		Expect(req.Workflow.After[0].With["sha"]).To(Equal("{{output.sha}}"))
+		Expect(req.Prompt.SchemaJSON).To(ContainSubstring("sha"))
+		Expect(req.Prompt.User).To(MatchRegexp("(?s)topic-a.*topic-b"))
+		Expect(req.Prompt.System).To(ContainSubstring(head))
+		Expect(req.Prompt.User).To(ContainSubstring("replay"))
+		Expect(req.Permissions.Tools).To(HaveKeyWithValue("Bash(git cherry-pick:*)", api.ToolPolicy("deny")))
+		Expect(req.Permissions.Tools).To(HaveKeyWithValue("Bash(git push:*)", api.ToolPolicy("deny")))
+	})
+
+	runTool := func(dir string, spec api.Spec, name, input string) (string, error) {
+		Expect(spec.Tools).To(HaveKey(name))
+		cmd := exec.Command("sh", "-c", spec.Tools[name].Exec)
+		cmd.Dir = dir
+		cmd.Stdin = strings.NewReader(input)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+
+	It("replays shared history once and stages only resolved paths in a linked checkout", func() {
+		dir := GinkgoT().TempDir()
+		gitIn(dir, "init", "-q", "-b", "main")
+		gitIn(dir, "config", "user.name", "Test")
+		gitIn(dir, "config", "user.email", "test@example.com")
+		commitFile(dir, "root")
+		gitIn(dir, "switch", "-q", "-c", "topic")
+		first := commitFile(dir, "feature")
+		commitFile(dir, "shared")
+		commitFile(dir, "last")
+		gitIn(dir, "switch", "-q", "main")
+		commitFile(dir, "upstream")
+		commitFile(dir, "feature")
+		Expect(os.WriteFile(dir+"/shared", []byte("base"), 0o644)).To(Succeed())
+		gitIn(dir, "add", "shared")
+		gitIn(dir, "commit", "-m", "base")
+		base := gitIn(dir, "rev-parse", "HEAD")
+		spec := renderRefs(base, first, "topic")
+		wt := GinkgoT().TempDir()
+		gitIn(dir, "worktree", "add", "-b", "gavel/replay/test", wt, base)
+		out, err := runTool(dir, spec, "replay", `{"action":"start"}`)
+		Expect(err).To(HaveOccurred(), out)
+		out, err = runTool(wt, spec, "replay", `{"action":"start"}`)
+		Expect(err).NotTo(HaveOccurred(), out)
+		Expect(out).To(ContainSubstring("shared"))
+		out, err = runTool(wt, spec, "replay", `{"action":"continue"}`)
+		Expect(err).To(HaveOccurred(), out)
+		Expect(os.WriteFile(wt+"/shared", []byte("base and shared"), 0o644)).To(Succeed())
+		Expect(os.WriteFile(wt+"/extra", []byte("local"), 0o644)).To(Succeed())
+		out, err = runTool(wt, spec, "replay", `{"action":"continue"}`)
+		Expect(err).NotTo(HaveOccurred(), out)
+		sha := gitIn(wt, "rev-parse", "HEAD")
+		Expect(out).To(ContainSubstring(sha))
+		Expect(gitIn(wt, "log", "--reverse", "--format=%s", base+"..HEAD")).To(Equal("feature\nshared\nlast"))
+		Expect(gitIn(wt, "status", "--porcelain")).To(Equal("?? extra"))
+		Expect(gitIn(dir, "rev-parse", "HEAD")).To(Equal(base))
+		_, err = runTool(wt, spec, "verify_sha", fmt.Sprintf(`{"sha":%q}`, base))
+		Expect(err).To(HaveOccurred())
+		out, err = runTool(wt, spec, "verify_sha", fmt.Sprintf(`{"sha":%q}`, sha))
+		Expect(err).NotTo(HaveOccurred(), out)
+	})
+
+	It("rejects an untouched base and a partial replay, counting shared history once", func() {
+		dir := GinkgoT().TempDir()
+		gitIn(dir, "init", "-q", "-b", "main")
+		base := commitFile(dir, "base")
+		gitIn(dir, "switch", "-q", "-c", "topic")
+		first := commitFile(dir, "first")
+		second := commitFile(dir, "second")
+		gitIn(dir, "switch", "-q", "main")
+		commands := renderRefs(base, first, "topic").Workflow.Verify.Commands
+		verify := func() error {
+			for _, command := range commands {
+				cmd := exec.Command("sh", "-c", command)
+				cmd.Dir = dir
+				if out, err := cmd.CombinedOutput(); err != nil {
+					return fmt.Errorf("%s: %w: %s", command, err, out)
+				}
+			}
+			return nil
+		}
+		Expect(verify()).To(MatchError(ContainSubstring("incomplete replay")))
+		gitIn(dir, "cherry-pick", first)
+		Expect(verify()).To(MatchError(ContainSubstring("incomplete replay")))
+		gitIn(dir, "cherry-pick", second)
+		Expect(verify()).To(Succeed())
+	})
 
 	It("ships at the library root, so it resolves by bare name", func() {
 		Expect(library.FS.Open("pr-rebase.prompt")).NotTo(BeNil())
