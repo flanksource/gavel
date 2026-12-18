@@ -177,8 +177,10 @@ var _ = Describe("Status", func() {
 		func(info remote.RunnerInfo, handshakeErr error, want StatusRow) {
 			f := newProvisionFixture(linuxSudoProbe)
 			f.handshaker.info, f.handshaker.err = info, handshakeErr
-			rows, err := f.p.Status(ctx(), StatusOptions{Runners: map[string]verify.RemoteRunner{"builder": {SSH: &verify.SSHRunner{URL: url}}}})
+			rows, err := f.p.Status(ctx(), StatusOptions{Runners: map[string]verify.RemoteRunner{"builder": {SSH: &verify.SSHRunner{URL: url, DashboardPort: 58817}}}})
 			Expect(err).NotTo(HaveOccurred())
+			want.DashboardPort = 58817
+			Expect(rows[0].Row()["dashboardPort"]).To(Equal("58817"))
 			want.Name, want.Kind, want.URL = "builder", verify.RunnerSSH, url
 			if handshakeErr != nil {
 				want.Error = handshakeErr.Error()
