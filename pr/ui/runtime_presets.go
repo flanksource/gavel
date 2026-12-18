@@ -138,9 +138,9 @@ func runtimePresetCatalog(ctx context.Context, dir string) (*runtimeprofiles.Cat
 // another, which a hosted run of it would refuse: OpenRouter's token takes the place of
 // Anthropic's key in Claude.
 func presetRunsOpenRouterAlone(preset runtimeprofiles.PresetInput) error {
-	model, err := preset.Spec.Model.Expand()
+	model, err := preset.Spec.Expand()
 	if err != nil {
-		return fmt.Errorf("read the preset's model %q: %w", preset.Spec.Model.Name, err)
+		return fmt.Errorf("read the preset's model %q: %w", preset.Spec.Name, err)
 	}
 	if todolifecycle.OpenRouterFallback(model.Fallbacks) {
 		return errors.New("an OpenRouter model can't be a fallback: OpenRouter's token takes the place of Anthropic's key in Claude, so select it as the preset's model, with no fallbacks")
