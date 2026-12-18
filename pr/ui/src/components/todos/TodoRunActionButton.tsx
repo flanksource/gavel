@@ -1,7 +1,7 @@
 // A todo's Run or Plan button with its runtime choice: the runtime bar and advanced options for a
 // local dashboard, the presets menu for a hosted organization, whose runs use its presets only.
 import { useEffect, useState, type ComponentType } from "react";
-import { Button, MultiSelect, Select } from "@flanksource/clicky-ui/components";
+import { Button, Select } from "@flanksource/clicky-ui/components";
 import { RuntimeBar, runtimeSpecFields, type AISpecRuntimeValue } from "@flanksource/clicky-ui/ai";
 import { UiCog, type IconProps } from "@flanksource/clicky-ui/icons";
 import type { TodoRunOptions } from "../../types";
@@ -22,6 +22,7 @@ import { effectiveTodoRuntime, unresolvedTodoRuntimePreset } from './runtimePres
 import { continueBranchLabel, NEW_BRANCH_LABEL, type RunBranchChoice } from './runBranchChoice';
 import { currentAuthMode } from '../../query';
 import { runtimeChoiceVisible } from '../../hostedUI';
+import { TodoRunPresetsMenu } from './TodoRunPresetsMenu';
 
 const CONTINUE = "continue";
 const NEW = "new";
@@ -120,7 +121,6 @@ export function TodoRunActionButton({
 
   // A hosted org's runs use the repository's runtime for each step, under the presets they pick.
   const runtimeChoice = runtimeChoiceVisible(currentAuthMode());
-  const presets = context?.runtimePresets ?? [];
 
   function selectOptions(options: TodoRunOptions) {
     const remembered = rememberTodoRunOptions(action, options);
@@ -145,16 +145,8 @@ export function TodoRunActionButton({
         ) : (
           <Button variant="outline" size="sm" type="button" disabled title={`${config.label} runtime unavailable`} aria-label={`${config.label} runtime unavailable`} className="h-8 px-2 text-xs">Runtime</Button>
         ))}
-        {!runtimeChoice && !contextError && presets.length > 0 && (
-          <MultiSelect
-            ariaLabel={`${config.label} presets`}
-            placeholder="Presets"
-            options={presets.map(preset => ({ value: preset.id, label: preset.name, ...(preset.description ? { description: preset.description } : {}) }))}
-            value={currentOptions.presets ?? []}
-            disabled={disabled || unavailable}
-            onChange={chosen => selectOptions({ ...currentOptions, presets: chosen })}
-            triggerClassName="h-8 text-xs"
-          />
+        {!runtimeChoice && context && !contextError && (
+          <TodoRunPresetsMenu label={config.label} context={context} options={currentOptions} disabled={disabled || unavailable} onChange={selectOptions} />
         )}
         {runtimeChoice && (
           <Button variant="outline" size="icon" type="button" disabled={disabled || unavailable} title={`Advanced ${config.label.toLowerCase()} options`} aria-label={`Advanced ${config.label.toLowerCase()} options`} onClick={() => onAdvanced(action)} className="h-8 w-8 shrink-0 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">

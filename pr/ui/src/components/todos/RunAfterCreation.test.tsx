@@ -185,6 +185,38 @@ describe('RunAfterCreation', () => {
     }
   });
 
+  it('shows a hosted org the presets its run after creation applies, in a Presets menu that changes and remembers them per step', async () => {
+    setAuthMode('clerk', vi.fn());
+    try {
+      rememberTodoRunOptions('plan', { step: 'plan', presets: ['reviewer'] });
+      stubSteps();
+      const { unmount } = renderHarness();
+      await waitFor(() => expect(options()).toContain('Plan'));
+      fireEvent.change(screen.getByLabelText('Run after creation'), { target: { value: 'plan' } });
+      const menu = screen.getByRole('button', { name: 'Plan presets' });
+      expect(menu.textContent).toContain('Reviewer');
+      fireEvent.click(menu);
+      fireEvent.click(await screen.findByText('Tester'));
+      expect(payload()).toEqual({ title: 't', step: 'plan', presets: ['reviewer', 'tester'], spec: {} });
+      unmount();
+
+      renderHarness();
+      await waitFor(() => expect(options()).toContain('Plan'));
+      expect(payload()).toEqual({ title: 't', step: 'plan', presets: ['reviewer', 'tester'], spec: {} });
+    } finally {
+      setAuthMode('none', vi.fn());
+    }
+  });
+
+  it('offers a local dashboard its runtime choice, not a Presets menu', async () => {
+    stubSteps();
+    renderHarness();
+    await waitFor(() => expect(options()).toContain('Plan'));
+    fireEvent.change(screen.getByLabelText('Run after creation'), { target: { value: 'plan' } });
+    expect(screen.getByRole('button', { name: 'plan runtime' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Plan presets' })).toBeNull();
+  });
+
   it.each(['loading', 'error'] as const)('blocks a selected run when runtime context is %s but allows None', async state => {
     rememberTodoRunOptions('plan', { step: 'plan', spec: { model: MODEL, mode: 'api' } });
     runtime.loading = state === 'loading';
