@@ -895,6 +895,30 @@ func TestHostedRunsTakeTheirOrganizationsPresets(t *testing.T) {
 	assert.Equal(t, "claude-haiku-5-5", previewed["model"], "a user-scoped preset's model, over the plan prompt's")
 }
 
+// Presets that each pass alone but together give an OpenRouter model fallbacks are refused in the
+// step's preview, which names them, not only when its run starts.
+func TestHostedRunPreviewsRefusePresetsThatGiveAnOpenRouterModelFallbacks(t *testing.T) {
+	h := newHostedRuns(t, nil)
+	captain, err := captaindb.Use(h.db)
+	require.NoError(t, err)
+	for name, model := range map[string]api.Model{
+		"qwen":   {Name: "openrouter/qwen/qwen3-coder", Mode: api.ModeAgent},
+		"backup": {Fallbacks: api.ModelList{{Name: "claude-haiku-5-5"}}},
+	} {
+		_, err = captain.CreateRuntimePreset(t.Context(), h.org.String(), captaindb.RuntimePresetInput{
+			Name: name, Scope: api.SpecLayerUser, Spec: api.RuntimePresetSpec{Model: model}, Presets: []string{},
+		})
+		require.NoError(t, err)
+	}
+	_, created := hostedCall(t, h.base, http.MethodPost, "/api/todos", h.ada, "org:member", map[string]any{"dir": h.workspace, "title": "Fix the build"})
+
+	status, refused := hostedCall(t, h.base, http.MethodPost, "/api/todos/run/preview", h.ada, "org:member", map[string]any{
+		"dir": h.workspace, "ref": created["id"], "step": "run", "presets": []string{"qwen", "backup"},
+	})
+	assert.Equal(t, http.StatusBadRequest, status, refused)
+	assert.Contains(t, refused["error"], "presets qwen, backup give OpenRouter model openrouter/qwen/qwen3-coder fallbacks (claude-haiku-5-5)")
+}
+
 func TestTheHostedRunContextWithoutARepositoryIsTheOrganizations(t *testing.T) {
 	useModelKeyKeeper(t)
 	h := newHostedRuns(t, nil)

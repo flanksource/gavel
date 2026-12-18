@@ -40,6 +40,13 @@ func (h *Host) resolveProfileLayers(ctx context.Context, in LayerInput) (runtime
 		Layers: assembled.Layers, Saved: h.savedDefaults(), RequireModel: in.RequireModel, Normalize: h.normalizeSandbox,
 	})
 	resolved.Warnings = mergeRuntimeWarnings(resolved.Warnings, assembled.Warnings)
+	if err == nil && h.hosted {
+		// The presets a run picks, not the repository's configuration, give the chain, so this is no
+		// ConfigurationError.
+		if refused := openRouterAlone(resolved.Spec.Model, assembled.Presets); refused != nil {
+			return runtimeprofiles.ResolveResult{}, refused
+		}
+	}
 	return runtimeprofiles.ResolveResult{
 		Presets: assembled.Presets, Profile: assembled.Profile, Warnings: assembled.Warnings, Resolved: resolved,
 	}, runtimeConfigurationError(err)
@@ -129,6 +136,29 @@ func HostedOpenRouter(layers []api.SpecLayer) error {
 		}
 	}
 	return nil
+}
+
+// openRouterAlone refuses a step whose layers together give its OpenRouter model fallbacks, as
+// presets that each pass alone can, naming its presets: a run on OpenRouter calls no other model.
+func openRouterAlone(model api.Model, presets *runtimeprofiles.PresetResolution) error {
+	slug, ok := strings.CutPrefix(model.Name, modelkeys.OpenRouterModelPrefix)
+	if !ok || len(model.Fallbacks) == 0 {
+		return nil
+	}
+	fallbacks := make([]string, 0, len(model.Fallbacks))
+	for _, fallback := range model.Fallbacks {
+		fallbacks = append(fallbacks, fallback.Name)
+	}
+	source := "the step's runtime gives"
+	if presets != nil && len(presets.Presets) > 0 {
+		names := make([]string, 0, len(presets.Presets))
+		for _, preset := range presets.Presets {
+			names = append(names, preset.Name)
+		}
+		source = "presets " + strings.Join(names, ", ") + " give"
+	}
+	return fmt.Errorf("%s OpenRouter model %s fallbacks (%s): OpenRouter's token takes the place of Anthropic's key in Claude, so a run on it calls no other model; pick presets that add no fallbacks to it",
+		source, modelkeys.OpenRouterSelector+slug, strings.Join(fallbacks, ", "))
 }
 
 // OpenRouterFallback reports whether one of fallbacks is an OpenRouter model, which a run calls
