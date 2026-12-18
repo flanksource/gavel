@@ -32,6 +32,8 @@ export function HeaderActionsMenu({
   showRunActions = true,
   showStatusPriority = true,
   showLabels = true,
+  runPresets = [],
+  planPresets = [],
   onCopy,
   onEditTitle,
   onStatus,
@@ -73,6 +75,9 @@ export function HeaderActionsMenu({
   showRunActions?: boolean;
   showStatusPriority?: boolean;
   showLabels?: boolean;
+  /** The names of the presets Run and Plan apply, which their items say. */
+  runPresets?: string[];
+  planPresets?: string[];
   onCopy: () => void;
   onEditTitle: () => void;
   onStatus: (status: TodoStatus) => void;
@@ -166,7 +171,7 @@ export function HeaderActionsMenu({
                 label={sessionInProgress ? 'Stop run' : 'Run todo'}
                 detail={sessionInProgress
                   ? (onStop ? undefined : 'This run cannot be interrupted')
-                  : awaitingHumanAction ? 'Resolve the pending plan review or question first' : undefined}
+                  : awaitingHumanAction ? 'Resolve the pending plan review or question first' : presetsDetail(runPresets)}
                 disabled={busy || runBusy || awaitingHumanAction || (sessionInProgress ? !onStop : false)}
                 onClick={() => {
                   close();
@@ -177,7 +182,7 @@ export function HeaderActionsMenu({
               <MobileMenuItem
                 icon={UiListDashes}
                 label="Plan todo"
-                detail={awaitingHumanAction ? 'Resolve the pending plan review or question first' : undefined}
+                detail={awaitingHumanAction ? 'Resolve the pending plan review or question first' : presetsDetail(planPresets)}
                 disabled={busy || runBusy || sessionInProgress || awaitingHumanAction}
                 onClick={() => {
                   close();
@@ -364,6 +369,11 @@ function MobileMenuSection({ title, children }: { title: string; children: React
       {children}
     </div>
   );
+}
+
+// presetsDetail says which presets a run applies, if any.
+function presetsDetail(names: string[]): string | undefined {
+  return names.length > 0 ? `Presets: ${names.join(', ')}` : undefined;
 }
 
 function MobileMenuItem({
