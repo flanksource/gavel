@@ -1,13 +1,14 @@
 // The organization's runtime presets page: the presets its members pick for runs, which its admins
-// edit, and under the selected preset the LLM token it names for each provider.
+// edit and its members read as a list, and under the selected preset the LLM token it names for
+// each provider.
 import { useId, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Select } from '@flanksource/clicky-ui/components';
+import { Button, Select } from '@flanksource/clicky-ui/components';
 import { familiesFromRuntimeCatalog } from '@flanksource/clicky-ui/ai';
 import { mutationJSON, queryKeys } from '../query';
 import { settingsRunContextQuery } from './settings/queries';
 import { RuntimePresetsView } from './prompts/RuntimePresetsView';
-import { runtimePresetLibraryQuery } from './prompts/runtimePresetCatalog';
+import { runtimePresetLibraryQuery, type StoredRuntimePreset } from './prompts/runtimePresetCatalog';
 import { useModelKeys } from './ModelKeys';
 import { presetModelKeysQuery } from './presetModelKeys';
 import { errorText } from './usage/format';
@@ -18,19 +19,47 @@ export function OrgRuntimePresets() {
     () => (runContext.data?.runtimes ? familiesFromRuntimeCatalog(runContext.data.runtimes) : []),
     [runContext.data?.runtimes],
   );
+  const library = useQuery(runtimePresetLibraryQuery(''));
   const [selected, setSelected] = useState<string>();
   return (
     <div className="flex flex-col gap-6">
-      <RuntimePresetsView
-        scopeQuery=""
-        families={families}
-        tools={runContext.data?.tools ?? []}
-        runtimeError={runContext.error?.message}
-        selectedId={selected}
-        onSelect={setSelected}
-      />
+      {library.data && !library.data.canEdit ? (
+        <PresetList presets={library.data.presets} selectedId={selected} onSelect={setSelected} />
+      ) : (
+        <RuntimePresetsView
+          scopeQuery=""
+          families={families}
+          tools={runContext.data?.tools ?? []}
+          runtimeError={runContext.error?.message}
+          selectedId={selected}
+          onSelect={setSelected}
+        />
+      )}
       {selected && <PresetTokens preset={selected} />}
     </div>
+  );
+}
+
+// PresetList shows a member the organization's presets, which only an admin changes, selecting the
+// one whose LLM tokens show.
+function PresetList({ presets, selectedId, onSelect }: {
+  presets: StoredRuntimePreset[];
+  selectedId: string | undefined;
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <section className="flex flex-col gap-3 text-sm">
+      <p className="text-muted-foreground">Only an organization admin changes these presets. Pick them for a run from the Presets menu beside its Run button.</p>
+      <ul aria-label="Runtime presets" className="divide-y divide-border rounded-md border border-border">
+        {presets.map(preset => (
+          <li key={preset.id} className={selectedId === preset.id ? 'bg-primary/5 px-3 py-2' : 'px-3 py-2'}>
+            <Button variant="ghost" size="sm" aria-pressed={selectedId === preset.id} onClick={() => onSelect(preset.id)}>{preset.name}</Button>
+            {preset.description && <p className="text-muted-foreground">{preset.description}</p>}
+            <p className="text-xs text-muted-foreground">{[preset.spec.model, `${preset.scope} scope`].filter(Boolean).join(' · ')}</p>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

@@ -1,5 +1,5 @@
-// Tests the organization's runtime presets page: its preset library, and under the selected preset
-// the LLM token it names for each provider, which an admin changes and a member only reads.
+// Tests the organization's runtime presets page: its preset library, which an admin edits and a
+// member reads as a list, and under the selected preset the LLM token it names for each provider.
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { queryTestWrapper } from './todos/queryTestWrapper';
@@ -48,8 +48,8 @@ function stubServer(canEdit: boolean, named: Record<string, Record<string, strin
     }
     if (method === 'GET' && path === '/api/settings/runtime-presets') {
       return new Response(JSON.stringify({
-        presets: [{ id: 'p1', key: 'reviewer', name: 'Reviewer', scope: 'user', spec: {}, presets: [], source, updatedAt: '2026-12-18T10:00:00Z' }],
-        profiles: [], sources: [source],
+        presets: [{ id: 'p1', key: 'reviewer', name: 'Reviewer', description: 'Reviews changes', scope: 'user', spec: { model: 'agent:sonnet' }, presets: [], source, updatedAt: '2026-12-18T10:00:00Z' }],
+        profiles: [], sources: [source], canEdit,
       }));
     }
     if (method === 'GET' && path === '/api/model-keys') {
@@ -75,6 +75,7 @@ afterEach(() => {
 it('an admin names the token the selected preset uses for each provider', async () => {
   const requests = stubServer(true, { p1: { anthropic: 'k2' } });
   render(<OrgRuntimePresets />, { wrapper: queryTestWrapper() });
+  expect(await screen.findByTestId('preset-workspace')).toBeTruthy();
   fireEvent.click(await screen.findByRole('button', { name: 'Select Reviewer' }));
   const tokens = within(await screen.findByRole('region', { name: 'LLM tokens of Reviewer' }));
 
@@ -92,10 +93,25 @@ it('an admin names the token the selected preset uses for each provider', async 
   await waitFor(() => expect(requests).toContainEqual({ method: 'PUT', url: '/api/preset-model-keys/p1', body: { openai: 'k3' } }));
 });
 
+it('a member reads the organization\'s presets as a list, without the editor', async () => {
+  stubServer(false, {});
+  render(<OrgRuntimePresets />, { wrapper: queryTestWrapper() });
+  const list = within(await screen.findByRole('list', { name: 'Runtime presets' }));
+  expect(list.getByRole('button', { name: 'Reviewer' }).getAttribute('aria-pressed')).toBe('false');
+  expect(list.getByText('Reviews changes')).toBeTruthy();
+  expect(list.getByText('agent:sonnet · user scope')).toBeTruthy();
+  expect(screen.getByText('Only an organization admin changes these presets. Pick them for a run from the Presets menu beside its Run button.')).toBeTruthy();
+  expect(screen.queryByTestId('preset-workspace')).toBeNull();
+
+  fireEvent.click(list.getByRole('button', { name: 'Reviewer' }));
+  expect(list.getByRole('button', { name: 'Reviewer' }).getAttribute('aria-pressed')).toBe('true');
+  expect(await screen.findByRole('region', { name: 'LLM tokens of Reviewer' })).toBeTruthy();
+});
+
 it('a member sees the tokens a preset names but can\'t change them', async () => {
   stubServer(false, { p1: { anthropic: 'k2' } });
   render(<OrgRuntimePresets />, { wrapper: queryTestWrapper() });
-  fireEvent.click(await screen.findByRole('button', { name: 'Select Reviewer' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Reviewer' }));
   const tokens = within(await screen.findByRole('region', { name: 'LLM tokens of Reviewer' }));
   const anthropic = await tokens.findByLabelText('Anthropic') as HTMLSelectElement;
   await waitFor(() => expect(anthropic.value).toBe('k2'));

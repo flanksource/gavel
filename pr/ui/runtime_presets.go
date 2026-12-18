@@ -24,6 +24,8 @@ type runtimePresetLibraryResponse struct {
 	Presets  []runtimeprofiles.Preset     `json:"presets"`
 	Profiles []runtimeprofiles.Profile    `json:"profiles"`
 	Sources  []runtimeprofiles.SourceInfo `json:"sources"`
+	// CanEdit says whether the caller may create, change and delete its presets.
+	CanEdit bool `json:"canEdit"`
 }
 
 type runtimePresetCreateRequest struct {
@@ -54,7 +56,7 @@ func (s *Server) handleSettingsRuntimePresets(w http.ResponseWriter, r *http.Req
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	serveRuntimePresetLibrary(w, r, catalog, nil)
+	serveRuntimePresetLibrary(w, r, catalog, true, nil)
 }
 
 // handleOrganizationRuntimePresets serves a hosted organization's preset library: its presets in
@@ -74,7 +76,7 @@ func (s *Server) handleOrganizationRuntimePresets(w http.ResponseWriter, r *http
 		return
 	}
 	if r.Method != http.MethodDelete {
-		serveRuntimePresetLibrary(w, r, catalog, presetRunsOpenRouterAlone)
+		serveRuntimePresetLibrary(w, r, catalog, scope.IsAdmin(), presetRunsOpenRouterAlone)
 		return
 	}
 	preset, err := catalog.GetPreset(r.Context(), r.PathValue("id"))
@@ -149,9 +151,9 @@ func presetRunsOpenRouterAlone(preset runtimeprofiles.PresetInput) error {
 	return nil
 }
 
-// serveRuntimePresetLibrary serves catalog's presets, refusing a preset to save that check, when
-// given, refuses.
-func serveRuntimePresetLibrary(w http.ResponseWriter, r *http.Request, catalog *runtimeprofiles.Catalog, check func(runtimeprofiles.PresetInput) error) {
+// serveRuntimePresetLibrary serves catalog's presets, telling the caller whether canEdit lets it
+// change them, and refuses a preset to save that check, when given, refuses.
+func serveRuntimePresetLibrary(w http.ResponseWriter, r *http.Request, catalog *runtimeprofiles.Catalog, canEdit bool, check func(runtimeprofiles.PresetInput) error) {
 	switch r.Method {
 	case http.MethodGet:
 		presets, err := catalog.ListPresets(r.Context())
@@ -165,7 +167,7 @@ func serveRuntimePresetLibrary(w http.ResponseWriter, r *http.Request, catalog *
 			return
 		}
 		respondJSON(w, http.StatusOK, runtimePresetLibraryResponse{
-			Presets: presets, Profiles: profiles, Sources: catalog.Sources(),
+			Presets: presets, Profiles: profiles, Sources: catalog.Sources(), CanEdit: canEdit,
 		})
 	case http.MethodPost:
 		var request runtimePresetCreateRequest

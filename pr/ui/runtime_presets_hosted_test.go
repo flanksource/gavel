@@ -72,6 +72,11 @@ func TestHostedRuntimePresetRoutes(t *testing.T) {
 	assert.NotContains(t, names, "other-reviewer", "another organization's")
 	assert.NotContains(t, names, "home-reviewer", "serve's own")
 	assert.Contains(t, names, "Read-only", "captain's built-ins")
+	assert.False(t, library.CanEdit, "a member only reads the organization's presets")
+	status, body = call("org:admin", http.MethodGet, "/api/settings/runtime-presets", "")
+	require.Equal(t, http.StatusOK, status, body)
+	require.NoError(t, json.Unmarshal([]byte(body), &library))
+	assert.True(t, library.CanEdit, "an admin changes the organization's presets")
 
 	update := `{"name":"reviewer","scope":"context","spec":{"model":"agent:opus"}}`
 	path := "/api/settings/runtime-presets/" + created.ID

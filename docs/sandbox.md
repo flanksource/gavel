@@ -127,7 +127,8 @@ created from the runner image. The environment is deleted once the job exits or 
   organization's (captain's database, in the organization's namespace), the repository's own under
   `.captain/presets` and `.captain/profiles`, and captain's built-ins; never from serve's own
   configuration or directories. Every member sees the organization's presets on its settings'
-  **Runtime presets** page (`GET /api/settings/runtime-presets`) and picks them for a run from the
+  **Runtime presets** page (`GET /api/settings/runtime-presets`, whose `canEdit` says whether the
+  caller is an admin: an admin gets the presets editor, a member a list) and picks them for a run from the
   **Presets** menu beside a todo's Run and Plan buttons, which remembers them per action; only an
   admin creates, edits or deletes them, and names under the selected preset the LLM token it uses
   for each provider. A run may pick presets but not a model, mode or fallbacks of its own; a
