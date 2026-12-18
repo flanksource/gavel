@@ -106,6 +106,7 @@ export function MainView({ ready, store, choices, onSettings }: ViewProps & { on
       status={store.status || undefined}
       error={store.error || choices.error}
       footer={<SyncStatus status={sync} onOpen={openSavedCaptures} />}
+      agentsOff={choices.agentsOff}
     />
   );
 }

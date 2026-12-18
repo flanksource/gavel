@@ -56,6 +56,8 @@ export type EnableCardProps = {
   footer?: ReactNode;
   /** Additional settings actions below the footer. */
   children?: ReactNode;
+  /** The dashboard has no agents (a hosted dashboard answers their routes 501): comments are only saved, so no routes are offered. */
+  agentsOff?: boolean | undefined;
 };
 
 const ROUTES: Record<SessionTarget, { label: string; whenOn: string }> = {
@@ -249,12 +251,12 @@ function Routes({ route }: { route: RouteContext }) {
   );
 }
 
-function OffBody({ target }: { target: SessionTarget }) {
+function OffBody({ target, agentsOff }: { target: SessionTarget; agentsOff: boolean }) {
   return (
     <div className="space-y-1 p-4">
       <p className="font-semibold">Gavel is off on this site</p>
-      <p className={muted}>Turn it on to pick elements on the page and send comments to an agent.</p>
-      <p className={`!mt-3 rounded-lg bg-muted px-3 py-2 ${muted}`}>When on, comments go to {ROUTES[target].whenOn}.</p>
+      <p className={muted}>{agentsOff ? "Turn it on to pick elements on the page and comment on them." : "Turn it on to pick elements on the page and send comments to an agent."}</p>
+      {!agentsOff && <p className={`!mt-3 rounded-lg bg-muted px-3 py-2 ${muted}`}>When on, comments go to {ROUTES[target].whenOn}.</p>}
     </div>
   );
 }
@@ -324,14 +326,20 @@ export function EnableCard(props: EnableCardProps) {
           <>
             {context}
             <div className="px-4 py-3">
-              <fieldset className="m-0 min-w-0 border-0 p-0">
-                <legend className={`mb-2 p-0 ${muted}`}>Comments from this site go to</legend>
-                <Routes route={{ card: props, group, idle: busy === "", run, openPicker }} />
-              </fieldset>
-              <p className={`mt-2 ${muted}`}>This is only the default. Each comment can still pick another session from its Runs on menu.</p>
+              {props.agentsOff ? (
+                <p className={muted}>Comments from this site are saved to Gavel. This dashboard doesn't run agents on them.</p>
+              ) : (
+                <>
+                  <fieldset className="m-0 min-w-0 border-0 p-0">
+                    <legend className={`mb-2 p-0 ${muted}`}>Comments from this site go to</legend>
+                    <Routes route={{ card: props, group, idle: busy === "", run, openPicker }} />
+                  </fieldset>
+                  <p className={`mt-2 ${muted}`}>This is only the default. Each comment can still pick another session from its Runs on menu.</p>
+                </>
+              )}
             </div>
           </>
-        ) : <OffBody target={props.target.value} />}
+        ) : <OffBody target={props.target.value} agentsOff={props.agentsOff === true} />}
         {!picker && feedback}
         {footer && <footer className="border-t border-border px-4 py-2">{footer}</footer>}
         {children}

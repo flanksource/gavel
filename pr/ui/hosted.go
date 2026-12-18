@@ -85,6 +85,8 @@ var hostedPassThrough = []string{
 	"POST /api/v1/comments/{id}/attachments", "GET /api/v1/comments/{id}/attachments/{attachment}",
 	// A hosted organization's comments have no agent routes, so the preview finds none.
 	"POST /api/v1/comments/delivery/preview",
+	// Hosted comments have no agent delivery, so these answer 501, which clients read as agents off.
+	"GET /api/v1/comments/agent-sessions", "GET /api/v1/comments/mentionables", "GET /api/v1/comments/agent",
 	"POST /api/v1/todo/steps", "DELETE /api/v1/todo/{id}/delete", "PUT /api/v1/todo/{id}/edit",
 	"POST /api/v1/todo/{id}/comment", "POST /api/v1/todo/{id}/labels", "POST /api/v1/todo/{id}/priority",
 	"POST /api/v1/todo/{id}/status", "POST /api/v1/todo/{id}/reopen", "POST /api/v1/todo/{id}/transfer",

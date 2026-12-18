@@ -3,6 +3,7 @@ import type { Comment } from "@flanksource/clicky-ui";
 import { ownLayerOf } from "@flanksource/clicky-ui/comments/gavel";
 import type { CommentAgentPatch } from "../comments/gavel-delivery";
 import type { RuntimeCatalog } from "../agents/runtime-families";
+import { agentsUnsupported } from "./agents-unsupported";
 import { pageTargetUri, type AgentSession, type CommentAgentSettings, type CommentEdits, type GavelClient, type PageRef } from "./gavel-client";
 import { fetchRuntimeCatalog } from "./runtime-catalog";
 
@@ -24,9 +25,10 @@ type SessionPoll = { controller: AbortController; flight: Promise<void> | undefi
  * so a slow gavel never accumulates requests. An unchanged list keeps its
  * identity, so what depends on it does not reload.
  */
-export function useAgentSessions(client: GavelClient): { sessions: AgentSession[] | undefined; error: string | null; refresh: () => Promise<void> } {
+export function useAgentSessions(client: GavelClient): { sessions: AgentSession[] | undefined; error: string | null; unsupported: boolean; refresh: () => Promise<void> } {
   const [sessions, setSessions] = useState<AgentSession[]>();
   const [error, setError] = useState<string | null>(null);
+  const [unsupported, setUnsupported] = useState(false);
   const poll = useRef<SessionPoll | undefined>(undefined);
   const loaded = useRef("");
 
@@ -47,6 +49,11 @@ export function useAgentSessions(client: GavelClient): { sessions: AgentSession[
           setError(null);
         } catch (cause) {
           if (state.controller.signal.aborted) return;
+          if (agentsUnsupported(cause)) {
+            setUnsupported(true);
+            setSessions([]);
+            return;
+          }
           setError(describe(cause));
         }
       } while (state.again && !state.controller.signal.aborted);
@@ -74,7 +81,7 @@ export function useAgentSessions(client: GavelClient): { sessions: AgentSession[
       document.removeEventListener("visibilitychange", visible);
     };
   }, [refresh]);
-  return { sessions, error, refresh };
+  return { sessions, error, unsupported, refresh };
 }
 
 type WatchedThread = { id: string; requestedAt: string | undefined };
@@ -162,7 +169,7 @@ export function useCommentAgent(options: { client: GavelClient; page: PageRef | 
         const settings = await client.commentAgent(page, { signal: controller.signal });
         if (generation.current === mine) setLoaded({ settings, prefix });
       } catch (cause) {
-        if (generation.current === mine) setError(describe(cause));
+        if (generation.current === mine && !agentsUnsupported(cause)) setError(describe(cause));
       }
     });
     return () => { generation.current++; controller.abort(); };
