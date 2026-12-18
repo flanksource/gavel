@@ -156,7 +156,7 @@ func (h Host) input(ctx context.Context, snapshot Snapshot, action Action, runs 
 		return promptrun.Input{}, err
 	}
 	target := &provider.RunTarget{RepositoryURL: sourceRepo.Clone, Branch: snapshot.PR.Head, HeadSHA: snapshot.PR.HeadSHA, Rebase: action.Event.Type == "git.conflict"}
-	setup := api.Spec{Setup: &shell.Setup{Checkout: target.Checkout()}}
+	setup := api.Spec{Setup: &shell.Setup{Checkout: target.Checkout(), EnvVars: target.CacheEnvironment(snapshot.PR.URL, snapshot.PR.Number)}}
 	setup.Setup.Checkout.Path = h.Dir
 	layers = append(layers, api.RequestSpecLayer("PR lifecycle isolation", setup))
 	saved, _, err := captainconfig.Load()
