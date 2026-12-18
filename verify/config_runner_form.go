@@ -35,15 +35,16 @@ type RunnerForm struct {
 	// Host, Port and System are the inputs of provisioning a new ssh runner:
 	// the bootstrap [user@]host[:sshport], the gavel ssh port and whether the
 	// service is a root one. An existing ssh runner is edited through URL.
-	Host       string   `json:"host,omitempty"`
-	Port       int      `json:"port,omitempty"`
-	System     bool     `json:"system,omitempty"`
-	URL        string   `json:"url,omitempty"`
-	Identity   string   `json:"identity,omitempty"`
-	KnownHosts string   `json:"knownHosts,omitempty"`
-	Image      string   `json:"image,omitempty"`
-	Network    string   `json:"network,omitempty"`
-	Volumes    []string `json:"volumes,omitempty"`
+	Host          string   `json:"host,omitempty"`
+	Port          int      `json:"port,omitempty"`
+	System        bool     `json:"system,omitempty"`
+	URL           string   `json:"url,omitempty"`
+	Identity      string   `json:"identity,omitempty"`
+	KnownHosts    string   `json:"knownHosts,omitempty"`
+	DashboardPort uint16   `json:"dashboardPort,omitempty"`
+	Image         string   `json:"image,omitempty"`
+	Network       string   `json:"network,omitempty"`
+	Volumes       []string `json:"volumes,omitempty"`
 	// Cluster is a kubeconfig context or a connection:// ref.
 	Cluster     string            `json:"cluster,omitempty"`
 	Namespace   string            `json:"namespace,omitempty"`
@@ -82,6 +83,7 @@ func NewRunnerForm(r RemoteRunner) RunnerForm {
 			f.Runtime = RuntimeProxy
 		}
 		f.KnownHosts = r.SSH.KnownHosts
+		f.DashboardPort = r.SSH.DashboardPort
 	case r.HTTPS != nil:
 		f.Runtime, f.URL = RuntimeHTTPS, r.HTTPS.URL
 	case r.Substrate != nil:
@@ -147,7 +149,7 @@ func (f RunnerForm) Runner(base RemoteRunner) (RemoteRunner, error) {
 		if f.URL == "" {
 			return RemoteRunner{}, fmt.Errorf("runtime ssh: url is required; add a new ssh runner with gavel remote add <name> <[user@]host[:sshport]>")
 		}
-		r.SSH = &SSHRunner{URL: f.URL, Identity: f.Identity, KnownHosts: f.KnownHosts, Proxy: f.Runtime == RuntimeProxy}
+		r.SSH = &SSHRunner{URL: f.URL, Identity: f.Identity, KnownHosts: f.KnownHosts, Proxy: f.Runtime == RuntimeProxy, DashboardPort: f.DashboardPort}
 	case RuntimeHTTPS:
 		r.HTTPS = &HTTPSRunner{URL: f.URL}
 	case RuntimeDocker, RuntimePodman:
