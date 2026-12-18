@@ -19,6 +19,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/captain/pkg/runtimeprofiles"
+	commonsgit "github.com/flanksource/commons-db/git"
 	"github.com/flanksource/commons-db/shell"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/commitauthor"
@@ -141,15 +142,22 @@ func (r *SubstrateRunner) dispatch(ctx context.Context, id uuid.UUID, spec sandb
 	}
 	todo := r.TodoID
 	branch, from := sandbox.RunBranch(todo, id), ""
+	// A plan-mode step proposes rather than edits, but its run edits unenforced where its agent
+	// has no read-only sandbox in the environment (Codex), so what it commits comes back on a
+	// branch of its own, which is discarded.
+	planning := run.Input.Resolved.Spec.Permissions.Mode == api.PermissionPlan
 	if spec.TodoID == nil {
 		// A PR action's commits reach the PR through its hooks; Captain names the branch they
 		// come back on.
 		branch = ""
 	} else if continued := continuedRunBranch(run.Input.Resolved.Spec, todo); continued != "" {
-		if from, err = r.Sources.RunBranchTip(ctx, r.Repo, continued); err != nil {
+		tip, err := r.Sources.RunBranchTip(ctx, r.Repo, continued)
+		if err != nil {
 			return promptrun.Result{}, err
 		}
-		branch = continued
+		if !planning {
+			branch, from = continued, tip
+		}
 	}
 
 	in := run.Input
@@ -230,6 +238,9 @@ func (r *SubstrateRunner) dispatch(ctx context.Context, id uuid.UUID, spec sandb
 	}
 	if err != nil || spec.TodoID == nil {
 		return result, err
+	}
+	if planning {
+		return result, discardRunBranch(ctx, gitDir, branch, &result)
 	}
 	if worktree := runWorktree(result); worktree != nil && worktree.Branch == branch {
 		if err := r.publish(ctx, branch, from, worktree.Head); err != nil {
@@ -449,6 +460,20 @@ func (r *SubstrateRunner) runOptions(recorded *sandbox.RecordedRun, sha, branch 
 		options["template"] = recorded.Template
 	}
 	return options
+}
+
+// discardRunBranch deletes branch, which a plan-mode run's commits came back on, from gitDir, and
+// takes it out of result, so no later run continues on what the run edited.
+func discardRunBranch(ctx context.Context, gitDir, branch string, result *promptrun.Result) error {
+	worktree := runWorktree(*result)
+	if worktree == nil || worktree.Branch != branch {
+		return nil
+	}
+	if err := (&commonsgit.Bare{Dir: gitDir}).DeleteRef(ctx, "refs/heads/"+branch); err != nil {
+		return fmt.Errorf("discard the commits of the plan-mode run on %s: %w", branch, err)
+	}
+	result.Response.Workspace.Worktree = nil
+	return nil
 }
 
 // runWorktree is the worktree a run's commits came back on, when they did.
