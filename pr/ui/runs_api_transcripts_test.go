@@ -87,22 +87,39 @@ func TestRunTranscriptsKeepsAndIngestsARunsTranscript(t *testing.T) {
 	}
 }
 
-func TestRunTranscriptsKeepAnAPIModeRunsTranscriptWhoseCallsSpendTheRunsKey(t *testing.T) {
-	db, run := transcriptRun(t)
+// writeAPITranscript writes the transcript captain writes of an API-mode conversation with model,
+// returning its name and an open copy.
+func writeAPITranscript(t *testing.T, model string, messages ...api.Message) (string, *os.File) {
+	t.Helper()
 	session := uuid.NewString()
 	path := filepath.Join(t.TempDir(), session+".jsonl")
 	written, err := claude.CreateSyntheticTranscript(path, session, "/workspace/src")
 	require.NoError(t, err)
-	require.NoError(t, written.Start("claude-haiku-5-5", nil))
-	require.NoError(t, written.Append("claude-haiku-5-5", api.Message{Role: api.RoleUser, Parts: []api.Part{{Type: api.PartText, Text: "Triage this TODO."}}}, nil))
-	require.NoError(t, written.Append("claude-haiku-5-5", api.Message{Role: api.RoleAssistant, Parts: []api.Part{{Type: api.PartText, Text: "done"}}},
-		&api.Usage{InputTokens: 2000, OutputTokens: 500}))
+	require.NoError(t, written.Start(model, nil))
+	for _, message := range messages {
+		var usage *api.Usage
+		if message.Role == api.RoleAssistant {
+			usage = &api.Usage{InputTokens: 2000, OutputTokens: 500}
+		}
+		require.NoError(t, written.Append(model, message, usage))
+	}
 	require.NoError(t, written.Close())
 	transcript, err := os.Open(path)
 	require.NoError(t, err)
-	defer transcript.Close() //nolint:errcheck
+	t.Cleanup(func() { _ = transcript.Close() })
+	return session + ".jsonl", transcript
+}
 
-	models, err := RunTranscripts{DB: db, DataDir: t.TempDir()}.Keep(t.Context(), run, "api", session+".jsonl", transcript)
+func textMessage(role api.MessageRole, text string) api.Message {
+	return api.Message{Role: role, Parts: []api.Part{{Type: api.PartText, Text: text}}}
+}
+
+func TestRunTranscriptsKeepAnAPIModeRunsTranscriptWhoseCallsSpendTheRunsKey(t *testing.T) {
+	db, run := transcriptRun(t)
+	name, transcript := writeAPITranscript(t, "claude-haiku-5-5",
+		textMessage(api.RoleUser, "Triage this TODO."), textMessage(api.RoleAssistant, "done"))
+
+	models, err := RunTranscripts{DB: db, DataDir: t.TempDir()}.Keep(t.Context(), run, "api", name, transcript)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"claude-haiku-5-5"}, models)
 	var call struct {
@@ -113,6 +130,23 @@ func TestRunTranscriptsKeepAnAPIModeRunsTranscriptWhoseCallsSpendTheRunsKey(t *t
 		JOIN session_owners o ON o.session_id = turns.session_id`).Scan(&call).Error)
 	assert.Equal(t, "api", call.Mode)
 	assert.Equal(t, run.ID, call.RunID, "the run whose key its calls spend")
+	var counted int64
+	require.NoError(t, db.Raw(`SELECT COALESCE(sum(input), 0) FROM org_model_usage_hours WHERE org_id = ?`, run.Org).Scan(&counted).Error)
+	assert.Equal(t, int64(2000), counted, "they count towards the organization's budgets at once")
+}
+
+func TestRunTranscriptsCountTheTokensAGeminiCLIRunReportsTowardsTheOrganizationsUsage(t *testing.T) {
+	// The Gemini CLI keeps no transcript a run's environment sends, so captain writes the token
+	// counts its result reports as an API transcript: one textless answer carrying them.
+	db, run := transcriptRun(t)
+	name, transcript := writeAPITranscript(t, "gemini-3.8-flash", textMessage(api.RoleAssistant, ""))
+
+	models, err := RunTranscripts{DB: db, DataDir: t.TempDir()}.Keep(t.Context(), run, "api", name, transcript)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"gemini-3.8-flash"}, models, "the model a budget for it stops the run on")
+	var call struct{ Provider string }
+	require.NoError(t, db.Raw(`SELECT calls.provider FROM captain_model_calls calls`).Scan(&call).Error)
+	assert.Equal(t, "google", call.Provider)
 	var counted int64
 	require.NoError(t, db.Raw(`SELECT COALESCE(sum(input), 0) FROM org_model_usage_hours WHERE org_id = ?`, run.Org).Scan(&counted).Error)
 	assert.Equal(t, int64(2000), counted, "they count towards the organization's budgets at once")
