@@ -71,6 +71,39 @@ var _ = Describe("DB catalog", Ordered, func() {
 		})
 	})
 
+	It("reuses independent local project lists and reloads after each catalog write", func(ctx SpecContext) {
+		emptyCatalog()
+		catalog := NewDB(gormDB, importPath)
+		project, err := catalog.Create(ctx, Project{Name: "tools", Dir: "/work/tools", Repos: []string{"acme/tools"}})
+		Expect(err).NotTo(HaveOccurred())
+		rows, err := catalog.List(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rows).To(Equal([]Project{project}))
+		rows[0].Name = "changed"
+		rows[0].Repos[0] = "changed"
+
+		DeferCleanup(UseForTest(catalog, importPath))
+		reads := 0
+		callback := gormDB.Callback().Row()
+		Expect(callback.Before("gorm:row").Register("count_catalog_reads", func(*gorm.DB) { reads++ })).To(Succeed())
+		DeferCleanup(func() { Expect(callback.Remove("count_catalog_reads")).To(Succeed()) })
+		Expect(catalog.List(ctx)).To(Equal([]Project{project}))
+		Expect(reads).To(BeZero())
+		InvalidateShared()
+		Expect(catalog.List(ctx)).To(Equal([]Project{project}))
+		Expect(reads).To(Equal(1))
+
+		project.Dir = "/other/tools"
+		updated, err := catalog.Update(ctx, project.Name, project)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(catalog.List(ctx)).To(Equal([]Project{updated}))
+		Expect(catalog.Delete(ctx, project.Name)).To(Succeed())
+		Expect(catalog.List(ctx)).To(BeEmpty())
+		created, err := catalog.Create(ctx, project)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(catalog.List(ctx)).To(Equal([]Project{created}))
+	})
+
 	It("keeps names unique per tenant, not across tenants", func(ctx SpecContext) {
 		emptyCatalog()
 		catalog := NewDB(gormDB, importPath)

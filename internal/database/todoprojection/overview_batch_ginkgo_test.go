@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"gorm.io/gorm"
 )
 
 var _ = Describe("TODO overview batches", func() {
@@ -30,6 +31,36 @@ var _ = Describe("TODO overview batches", func() {
 			Expect(row.Actual).To(Equal(row.Expected), state)
 		}
 	})
+	It("counts active runs like the list without loading transcript overviews", func(ctx SpecContext) {
+		db := openMigratedDatabase()
+		fixture := newActiveRunFixture(db, time.Now().UTC())
+		repository, err := native.NewRepository(db)
+		Expect(err).NotTo(HaveOccurred())
+		issue, err := repository.GetIssue(ctx, fixture.issueID)
+		Expect(err).NotTo(HaveOccurred())
+		workspaces := []uuid.UUID{issue.WorkspaceID}
+		rows, err := repository.ListWorkspaceIssues(ctx, native.IssueSelection{WorkspaceIDs: workspaces})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rows).To(HaveLen(1))
+		Expect(rows[0].Overview.OverviewRunID).To(HaveValue(Equal(fixture.runID)))
+		Expect(rows[0].Overview.StepKind).To(Equal(native.StepKind("run")))
+
+		var queries []string
+		callback := db.Callback().Row()
+		Expect(callback.Before("gorm:row").Register("record_counts", func(tx *gorm.DB) {
+			queries = append(queries, tx.Statement.SQL.String())
+		})).To(Succeed())
+		DeferCleanup(func() { Expect(callback.Remove("record_counts")).To(Succeed()) })
+		counts, err := repository.CountIssuesByStatus(ctx, workspaces)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(counts).To(Equal([]native.IssueStatusCount{{
+			WorkspaceID: issue.WorkspaceID, Status: issue.Status, ExecutionState: issue.ExecutionState,
+			StepKind: issue.Overview.StepKind, ApprovalState: issue.Overview.ApprovalState, Count: 1,
+		}}))
+		Expect(queries).To(HaveLen(1))
+		Expect(queries[0]).NotTo(ContainSubstring("todo_issue_overview"))
+	})
+
 	It("combines global and workspace labels with visible usage counts", func() {
 		db := openMigratedDatabase()
 		repository, err := native.NewRepository(db)
