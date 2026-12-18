@@ -213,9 +213,6 @@ func (h *Host) prepare(ctx context.Context, todo *types.TODO, step lifecycle.Ste
 		return nil, &ConfigurationError{Err: err}
 	}
 	class := definition.Class
-	if err := h.remoteRunnable(step, opts); err != nil {
-		return nil, err
-	}
 	stepSpec, err := expandSpec(step.Spec, map[string]any{lifecycle.VarSubject: lc.Subject})
 	if err != nil {
 		return nil, &ConfigurationError{Err: fmt.Errorf("step %s: %w", step.Name, err)}

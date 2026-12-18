@@ -3,15 +3,21 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/monitor"
+	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/gavel/platform"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/google/uuid"
@@ -99,6 +105,75 @@ func (t RunTranscripts) Keep(ctx context.Context, run sandbox.RunRecord, source,
 		return nil, fmt.Errorf("read the models transcript %s called: %w", clean, err)
 	}
 	return models, nil
+}
+
+// Seeds are the transcripts org's agent runs uploaded for agent session id, as a run resuming it
+// needs them: Claude's newest copy of the session with its subagents beside it, and Codex's
+// rollouts of it, named as the runs sent them. A resumed run uploads only the files it changed, so
+// each file is the newest copy any of the org's runs uploaded. None when retention removed them.
+func (t RunTranscripts) Seeds(org uuid.UUID, id string) ([]promptrun.Transcript, error) {
+	// The ID is globbed under the org's transcripts, so it may not reach outside them.
+	if id == "" || strings.ContainsAny(id, `/\*?[`) || strings.Contains(id, "..") {
+		return nil, fmt.Errorf("session ID %q is not one an agent writes", id)
+	}
+	root := filepath.Join(TranscriptsDir(t.DataDir), org.String())
+	type file struct{ source, name string }
+	type kept struct {
+		path string
+		at   time.Time
+	}
+	// newest is each file's newest copy.
+	newest := map[file]kept{}
+	for source, patterns := range map[string][]string{
+		"claude": {filepath.Join("*", id+".jsonl"), filepath.Join("*", id, "subagents", "*.jsonl")},
+		"codex":  {filepath.Join("*", "*", "*", "rollout-*-"+id+".jsonl")},
+	} {
+		for _, pattern := range patterns {
+			paths, err := filepath.Glob(filepath.Join(root, "*", source, pattern))
+			if err != nil {
+				return nil, err
+			}
+			for _, p := range paths {
+				info, err := os.Stat(p)
+				if err != nil {
+					return nil, err
+				}
+				// <root>/<run>/<source>/<name>
+				rel, err := filepath.Rel(root, p)
+				if err != nil {
+					return nil, err
+				}
+				f := file{source, strings.SplitN(filepath.ToSlash(rel), "/", 3)[2]}
+				if k, ok := newest[f]; !ok || info.ModTime().After(k.at) {
+					newest[f] = kept{path: p, at: info.ModTime()}
+				}
+			}
+		}
+	}
+	// Claude keeps a copy of the session in each project folder it ran in; the newest is the
+	// session, and only its subagents go with it.
+	var session file
+	var sessionAt time.Time
+	for f, k := range newest {
+		if f.source == "claude" && path.Base(f.name) == id+".jsonl" && (session.name == "" || k.at.After(sessionAt)) {
+			session, sessionAt = f, k.at
+		}
+	}
+	subagents := strings.TrimSuffix(session.name, ".jsonl") + "/subagents/"
+	var seeds []promptrun.Transcript
+	for _, f := range slices.SortedFunc(maps.Keys(newest), func(a, b file) int {
+		return cmp.Or(cmp.Compare(a.source, b.source), cmp.Compare(a.name, b.name))
+	}) {
+		if f.source == "claude" && f != session && (session.name == "" || !strings.HasPrefix(f.name, subagents)) {
+			continue
+		}
+		data, err := os.ReadFile(newest[f].path)
+		if err != nil {
+			return nil, fmt.Errorf("read transcript %s of session %s: %w", f.name, id, err)
+		}
+		seeds = append(seeds, promptrun.Transcript{Source: f.source, Name: f.name, Data: data})
+	}
+	return seeds, nil
 }
 
 // sessionTurns are the IDs of session's turns.

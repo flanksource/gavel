@@ -26,18 +26,6 @@ type RemoteRun struct {
 	Hooks RunHooks
 }
 
-// remoteRunnable refuses a step a remote runner can't run: one that resumes an agent session,
-// whose transcript the sandbox doesn't have.
-func (h *Host) remoteRunnable(step lifecycle.Step, opts RunOptions) error {
-	if h.Remote == nil {
-		return nil
-	}
-	if opts.Resume {
-		return fmt.Errorf("step %s resumes an agent session, which a run executing elsewhere can't do yet: start a fresh run", step.Name)
-	}
-	return nil
-}
-
 // remoteRuntime refuses a runtime a remote runner can't provide: cmux, whose agent runs in a
 // terminal on this host.
 func (h *Host) remoteRuntime(step lifecycle.Step, spec api.Spec) error {

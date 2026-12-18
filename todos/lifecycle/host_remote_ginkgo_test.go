@@ -117,10 +117,19 @@ var _ = Describe("a host whose runs execute elsewhere", func() {
 		Expect(outcome.Execution.Plan.Path).To(BeEmpty())
 	})
 
-	It("refuses to resume a session", func() {
-		host.Remote = &loopbackRunner{}
-		_, err := host.RunStep(ctx, hostTodo(), stepNamed(host.Def, "run"), lifecycle.RunOptions{Resume: true})
-		Expect(err).To(MatchError("step run resumes an agent session, which a run executing elsewhere can't do yet: start a fresh run"))
+	It("hands the runner the session a resumed step continues", func() {
+		runner := &loopbackRunner{agent: &scriptedProvider{events: []captainai.Event{
+			{Kind: captainai.EventResult, Success: true},
+		}}}
+		host.Remote = runner
+		todo := hostTodo()
+		todo.LLM = &types.LLM{SessionId: "sess-prior"}
+
+		_, err := host.RunStep(ctx, todo, stepNamed(host.Def, "run"), lifecycle.RunOptions{Resume: true})
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(runner.runs).To(HaveLen(1))
+		Expect(runner.runs[0].Input.Resolved.Spec.SessionID).To(Equal("sess-prior"))
 	})
 
 	It("runs a step without its native sandbox, since the run's own sandbox isolates it", func() {
