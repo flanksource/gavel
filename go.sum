@@ -325,8 +325,8 @@ github.com/fergusstrange/embedded-postgres v1.34.0 h1:c6RKhPKFsLVU+Tdxsx8q0UxCHs
 github.com/fergusstrange/embedded-postgres v1.34.0/go.mod h1:w0YvnCgf19o6tskInrOOACtnqfVlOvluz3hlNLY7tRk=
 github.com/firebase/genkit/go v1.13.1 h1:6fgQ0ogxG+SIgtYQD/yf8T0+39lacioB5voFdFYk1tI=
 github.com/firebase/genkit/go v1.13.1/go.mod h1:nWewix7d2O+oikJ035XPmY4mrO2phXwmk6NekKmaDLU=
-github.com/flanksource/captain v0.0.128-0.20261218050011-11ccc3aca477 h1:eImk36dl4LcKISxHIHE6XvghEmhITqmsS1ArwTWlnK8=
-github.com/flanksource/captain v0.0.128-0.20261218050011-11ccc3aca477/go.mod h1:lDS/wBa2DfJesMOnX6kaGp4+xKPN5Rwa6gUIEM/+Y4U=
+github.com/flanksource/captain v0.0.128 h1:tEWagdoU31cRzif5tLxDERY6CsTbTnplwHMTp4jbomM=
+github.com/flanksource/captain v0.0.128/go.mod h1:lDS/wBa2DfJesMOnX6kaGp4+xKPN5Rwa6gUIEM/+Y4U=
 github.com/flanksource/clicky v1.21.127 h1:Rlv3jk1r2L16ErJAGM+YwijUMPjLbnz25cFds2tChUo=
 github.com/flanksource/clicky v1.21.127/go.mod h1:TCH8f1j9W+8QlZeuDfbxHeGfXinEIfjzT06BQdx2a4c=
 github.com/flanksource/clicky/aichat v1.21.117 h1:LT8ywdVD6puKErNiOQs2ZiKh/s+m6d0DwrmCV7+gO60=
