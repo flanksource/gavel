@@ -4804,6 +4804,27 @@
           },
           "type": "object"
         },
+        "report": {
+          "additionalProperties": false,
+          "description": "Render the pull request body from a structured change report (urn:gavel:change-report:v1).",
+          "properties": {
+            "command": {
+              "description": "Command printing the change report JSON; runs through `sh -c` in the repository root with BASE and HEAD set to the PR's base branch and head revision.",
+              "type": "string"
+            },
+            "mode": {
+              "default": "full",
+              "description": "off: the report is the body and the first commit subject the title, no AI. summary: AI writes the title, branch and a lead paragraph above the report. full: AI writes title and body with the report as input.",
+              "enum": [
+                "off",
+                "summary",
+                "full"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
         "review": {
           "additionalProperties": false,
           "description": "Read-only review of a PR creation or update.",

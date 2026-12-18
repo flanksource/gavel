@@ -20,7 +20,7 @@ require (
 	github.com/dustin/go-humanize v1.0.1
 	github.com/eko/gocache/lib/v4 v4.2.3
 	github.com/flanksource/captain v0.0.124
-	github.com/flanksource/clicky v1.21.117
+	github.com/flanksource/clicky v1.21.127
 	github.com/flanksource/clicky/aichat v1.21.117
 	github.com/flanksource/clicky/valkey v1.21.117
 	github.com/flanksource/commons v1.67.0
@@ -33,7 +33,7 @@ require (
 	github.com/flanksource/gavel/sdk v0.1.1
 	github.com/flanksource/gomplate/v4 v4.0.13
 	github.com/flanksource/mission-control-sdk/go v0.0.4
-	github.com/flanksource/repomap v0.4.1
+	github.com/flanksource/repomap v0.4.2-0.20261218102539-fb794a998cf4
 	github.com/flanksource/telltale/sdk v0.0.8
 	github.com/flanksource/telltale/sdk/captain v0.0.8
 	github.com/flanksource/telltale/sdk/clicky v0.0.8

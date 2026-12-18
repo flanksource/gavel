@@ -8,7 +8,9 @@ import (
 	"strings"
 
 	"github.com/flanksource/clicky"
+	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/commons/logger"
+	"github.com/flanksource/gavel/changereport"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/pr/model"
 )
@@ -53,6 +55,9 @@ type pushDeps struct {
 	aheadCommits        func(workDir, branch, defaultBase string) ([]CommitResult, error)
 	confirmProtectedRef func(branch string) bool
 	enableAutoMerge     func(github.Options, *model.CreatePRResult, string) error
+	// changeReport runs pr.report.command; markdownPlatform is the PR host's Markdown.
+	changeReport     func(ctx context.Context, workDir, command, base, head string) (changereport.Report, error)
+	markdownPlatform api.MarkdownPlatform
 }
 
 func defaultPushDeps(ctx context.Context, opts Options) pushDeps {
@@ -69,6 +74,7 @@ func defaultPushDeps(ctx context.Context, opts Options) pushDeps {
 		},
 		pickPR:           choosePR,
 		generatePRPrompt: GeneratePRContent,
+		changeReport:     runChangeReport,
 		aheadCommits:     loadAheadCommits,
 		confirmProtectedRef: func(branch string) bool {
 			return confirmProtectedBranchPush(ctx, branch)
@@ -364,7 +370,7 @@ func executeNewPRPush(ctx context.Context, opts Options, ghOpts github.Options, 
 	prIn := PRContentInput{
 		Commits: commitInputsFromResults(result.Commits), Options: opts,
 	}
-	content, err := deps.generatePRPrompt(ctx, prIn)
+	content, err := prContent(ctx, opts, deps, prIn, opts.target.remoteName()+"/"+base)
 	if err != nil {
 		return nil, fmt.Errorf("generate PR title/body: %w", err)
 	}

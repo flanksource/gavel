@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/flanksource/clicky/api"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/pr/provider"
@@ -41,6 +42,7 @@ func providerPushDeps(ctx context.Context, opts Options) (pushDeps, error) {
 	if opts.AutoMerge && client.Kind() != "azuredevops" {
 		return deps, fmt.Errorf("--auto-merge is not supported for %s", provider.Name(client))
 	}
+	deps.markdownPlatform = api.MarkdownPlatformAzureDevOps
 	if err := client.Preflight(ctx); err != nil {
 		return deps, err
 	}

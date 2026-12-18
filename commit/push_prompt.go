@@ -10,6 +10,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	captaincli "github.com/flanksource/captain/pkg/cli"
 	clickyai "github.com/flanksource/gavel/ai"
+	"github.com/flanksource/gavel/changereport"
 )
 
 // PRCommitInput is the minimal commit description GeneratePRContent needs.
@@ -22,6 +23,10 @@ type PRCommitInput struct {
 
 type PRContentInput struct {
 	Commits []PRCommitInput
+	// Report, when set, is the classified change report the PR is opened with.
+	Report *changereport.Report
+	// ReportBelow is set when the rendered report follows the AI body, which then is a lead paragraph.
+	ReportBelow bool
 	// Options carries the source directory, full prompt configuration and saved snapshot.
 	Options Options
 }
@@ -97,13 +102,17 @@ func GeneratePRContent(ctx context.Context, in PRContentInput) (content PRConten
 }
 
 func renderPRContentPrompt(in PRContentInput) (captaincli.AIRuntimeResolved, error) {
+	data, err := prContentPromptData(in)
+	if err != nil {
+		return captaincli.AIRuntimeResolved{}, err
+	}
 	return in.Options.resolvePrompt(commitPromptOptions{
 		Prompt: in.Options.PR.Content, Name: "pr.content", Default: prContentPromptTemplate,
-		Data: prContentPromptData(in), Request: api.Spec{Prompt: api.Prompt{Source: "pr-content.prompt"}},
+		Data: data, Request: api.Spec{Prompt: api.Prompt{Source: "pr-content.prompt"}},
 	})
 }
 
-func prContentPromptData(in PRContentInput) map[string]any {
+func prContentPromptData(in PRContentInput) (map[string]any, error) {
 	commits := make([]map[string]any, 0, len(in.Commits))
 	for i, c := range in.Commits {
 		commits = append(commits, map[string]any{
@@ -112,7 +121,11 @@ func prContentPromptData(in PRContentInput) map[string]any {
 			"files":   strings.Join(c.Files, ", "),
 		})
 	}
-	return map[string]any{"commits": commits}
+	report, err := reportPromptData(in.Report)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"commits": commits, "report": report, "reportBelow": in.ReportBelow}, nil
 }
 
 func validatePRTitle(title, raw string) error {

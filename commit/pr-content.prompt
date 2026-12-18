@@ -27,6 +27,8 @@ Guidelines:
 - Body: 1-4 short sections (What / Why / Notes). Bullet lists over prose. Omit sections that add no value.
 - Branch: kebab-case, <= 40 characters, conventional-commit type prefix (feat/, fix/, chore/, refactor/, docs/) when the commits share a type. Use only [a-z0-9/-]. Example: "feat/user-auth-rate-limit".
 - Do NOT invent context that isn't supported by the commit messages.
+{{#if report}}- A classified change report follows the commits. Ground the title and body in its categories (breaking-api and behaviour first), repeated edits and moves.{{#if reportBelow}} The report is rendered below your body: write only a 2-4 sentence lead paragraph that says what the change achieves, without restating it.{{/if}}
+{{/if}}
 
 Commits (in order):
 {{#each commits}}
@@ -37,3 +39,7 @@ files: {{files}}
 {{/if}}
 
 {{/each}}
+{{#if report}}
+Change report (JSON, urn:gavel:change-report:v1):
+{{{report}}}
+{{/if}}
