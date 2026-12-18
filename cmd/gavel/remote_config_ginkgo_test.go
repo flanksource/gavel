@@ -86,7 +86,8 @@ var _ = Describe("remote add, edit and rm", func() {
 		const name = "managed"
 		opts := RemoteAddOptions{Args: []string{name}, Runtime: "proxy", URL: "ssh://admin@builder.example:2223"}
 		Expect(add(opts)).To(Succeed())
-		Expect(edit(RemoteAddOptions{Args: opts.Args, EnvForward: []string{"CI"}})).To(Succeed())
+		Expect(edit(RemoteAddOptions{Args: opts.Args, DashboardPort: 58817, EnvForward: []string{"CI"}})).To(Succeed())
+		Expect(read(name).SSH.DashboardPort).To(Equal(uint16(58817)))
 		Expect(read(name).SSH.Proxy).To(BeTrue())
 		Expect(add(RemoteAddOptions{Args: []string{name, "admin@builder.example"}, DryRun: true, Force: true})).To(MatchError(ContainSubstring("gavel-proxy install")))
 		_, err := runRemoteUpdate(context.Background(), RemoteUpdateOptions{Args: opts.Args, SSHPort: 22, DryRun: true})
@@ -210,12 +211,12 @@ var _ = Describe("remote verbs on each runner kind", func() {
 
 	It("lists every kind with where it runs, its work dir and sync", func() {
 		Expect(runnerRows(map[string]verify.RemoteRunner{
-			"builder": {SSH: &verify.SSHRunner{URL: "ssh://builder.example:2222/acme/app"}},
+			"builder": {SSH: &verify.SSHRunner{URL: "ssh://builder.example:2222/acme/app", DashboardPort: 58817}},
 			"hosted":  {HTTPS: &verify.HTTPSRunner{URL: "https://ci.example/gavel"}},
 			"linux":   {Docker: &verify.DockerRunner{Image: "golang:1.24"}, Sync: verify.RemoteRunnerSync{Mode: verify.SyncRsync}},
 			"pods":    {Kubernetes: &verify.KubernetesRunner{Image: "golang:1.25"}, WorkDir: "/w"},
 		})).To(Equal(RunnerRows{
-			{Name: "builder", Kind: "ssh", Where: "ssh://builder.example:2222/acme/app", Sync: "git"},
+			{Name: "builder", Kind: "ssh", Where: "ssh://builder.example:2222/acme/app", Sync: "git", DashboardPort: 58817},
 			{Name: "hosted", Kind: "https", Where: "https://ci.example/gavel"},
 			{Name: "linux", Kind: "docker", Where: "golang:1.24", WorkDir: "/workspace", Sync: "rsync"},
 			{Name: "pods", Kind: "kubernetes", Where: "golang:1.25", WorkDir: "/w", Sync: "auto"},

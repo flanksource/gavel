@@ -30,20 +30,21 @@ type RemoteAddOptions struct {
 	Runtime string   `json:"runtime,omitempty" flag:"runtime" help:"ssh, proxy, docker, podman, kubernetes, substrate or https. A host argument installs over SSH"`
 	Backend string   `json:"backend,omitempty" flag:"backend" help:"Substrate backend configured by captain sandbox substrate configure"`
 	// ssh: provisioning a new runner.
-	Port         int    `json:"port,omitempty" flag:"port" help:"ssh: the runner's gavel ssh port (default 2222)"`
-	System       bool   `json:"system,omitempty" flag:"system" help:"ssh: install a root systemd service via sudo instead of a user-level service"`
-	Identity     string `json:"identity,omitempty" flag:"identity" help:"SSH private key path. Existing endpoints default to ssh-agent. Installation tries ~/.ssh/id_ed25519 first"`
-	CreateKey    bool   `json:"createKey,omitempty" flag:"create-key" help:"ssh: when the runner accepts no existing key, create ~/.ssh/id_ed25519 WITHOUT A PASSPHRASE and without asking (for scripts); on a terminal add asks first and ssh-keygen lets you pick a passphrase"`
-	Dependencies bool   `json:"dependencies,omitempty" flag:"dependencies" help:"ssh: have the runner upgrade an old git (Debian and Ubuntu: git-core PPA or backports, via sudo apt-get) without asking; on a terminal add asks first"`
-	Binary       string `json:"binary,omitempty" flag:"binary" help:"ssh: gavel binary to upload, skipping the build or download"`
-	Version      string `json:"version,omitempty" flag:"version" help:"ssh: release tag to download; default this gavel's version"`
-	SSHConfig    string `json:"sshConfig,omitempty" flag:"ssh-config" help:"ssh: config file for the bootstrap ssh/scp (ssh -F); default ~/.ssh/config"`
-	DryRun       bool   `json:"dryRun,omitempty" flag:"dry-run" help:"Check SSH provisioning or global proxy registration without writing changes"`
-	Only         string `json:"only,omitempty" flag:"only" help:"ssh: run only these comma-separated steps: binary, authorize, host-key, install, config"`
-	Skip         string `json:"skip,omitempty" flag:"skip" help:"ssh: skip these comma-separated steps: binary, authorize, host-key, install, config"`
-	URL          string `json:"url,omitempty" flag:"url" help:"Register an existing ssh:// runner or proxy, or an https:// endpoint, without installation"`
-	KnownHosts   string `json:"knownHosts,omitempty" flag:"known-hosts" help:"SSH runner or proxy host key file (default ~/.ssh/known_hosts)"`
-	ProxyHostKey string `json:"proxyHostKey,omitempty" flag:"proxy-host-key" help:"proxy: verify and pin the SSH public host key supplied by gavel-proxy install"`
+	Port          int    `json:"port,omitempty" flag:"port" help:"ssh: the runner's gavel ssh port (default 2222)"`
+	System        bool   `json:"system,omitempty" flag:"system" help:"ssh: install a root systemd service via sudo instead of a user-level service"`
+	Identity      string `json:"identity,omitempty" flag:"identity" help:"SSH private key path. Existing endpoints default to ssh-agent. Installation tries ~/.ssh/id_ed25519 first"`
+	CreateKey     bool   `json:"createKey,omitempty" flag:"create-key" help:"ssh: when the runner accepts no existing key, create ~/.ssh/id_ed25519 WITHOUT A PASSPHRASE and without asking (for scripts); on a terminal add asks first and ssh-keygen lets you pick a passphrase"`
+	Dependencies  bool   `json:"dependencies,omitempty" flag:"dependencies" help:"ssh: have the runner upgrade an old git (Debian and Ubuntu: git-core PPA or backports, via sudo apt-get) without asking; on a terminal add asks first"`
+	Binary        string `json:"binary,omitempty" flag:"binary" help:"ssh: gavel binary to upload, skipping the build or download"`
+	Version       string `json:"version,omitempty" flag:"version" help:"ssh: release tag to download; default this gavel's version"`
+	SSHConfig     string `json:"sshConfig,omitempty" flag:"ssh-config" help:"ssh: config file for the bootstrap ssh/scp (ssh -F); default ~/.ssh/config"`
+	DryRun        bool   `json:"dryRun,omitempty" flag:"dry-run" help:"Check SSH provisioning or global proxy registration without writing changes"`
+	Only          string `json:"only,omitempty" flag:"only" help:"ssh: run only these comma-separated steps: binary, authorize, host-key, install, config"`
+	Skip          string `json:"skip,omitempty" flag:"skip" help:"ssh: skip these comma-separated steps: binary, authorize, host-key, install, config"`
+	URL           string `json:"url,omitempty" flag:"url" help:"Register an existing ssh:// runner or proxy, or an https:// endpoint, without installation"`
+	KnownHosts    string `json:"knownHosts,omitempty" flag:"known-hosts" help:"SSH runner or proxy host key file (default ~/.ssh/known_hosts)"`
+	DashboardPort int    `json:"dashboardPort,omitempty" flag:"dashboard-port" help:"Private dashboard port served on the SSH runner host"`
+	ProxyHostKey  string `json:"proxyHostKey,omitempty" flag:"proxy-host-key" help:"proxy: verify and pin the SSH public host key supplied by gavel-proxy install"`
 	// docker, podman and kubernetes.
 	Image                   string   `json:"image,omitempty" flag:"image" help:"docker/kubernetes: container image; its entrypoint is replaced with sleep infinity"`
 	Network                 string   `json:"network,omitempty" flag:"network" help:"docker/podman: network the container joins"`
@@ -107,7 +108,10 @@ func registerProxy(ctx context.Context, opts RemoteAddOptions) (any, error) {
 		len(opts.SyncDown)+len(opts.EnvSet)+len(opts.EnvForward) != 0 {
 		return nil, errors.New("proxy installation requires --runtime proxy --url and accepts only a global runner name and identity")
 	}
-	reg := provision.ProxyRegistration{Name: name, URL: opts.URL, Identity: opts.Identity, HostKey: opts.ProxyHostKey, DryRun: opts.DryRun}
+	if opts.DashboardPort < 0 || opts.DashboardPort > 65535 {
+		return nil, errors.New("--dashboard-port must be between 1 and 65535")
+	}
+	reg := provision.ProxyRegistration{Name: name, URL: opts.URL, Identity: opts.Identity, HostKey: opts.ProxyHostKey, DryRun: opts.DryRun, DashboardPort: uint16(opts.DashboardPort)}
 	opts.DryRun, opts.ProxyHostKey = false, ""
 	if err := opts.checkFlags(opts.Runtime, false); err != nil {
 		return nil, err
@@ -299,6 +303,9 @@ func runnerConfigPath(global, project bool) (string, error) {
 
 // form is the flags as form values; an unset flag leaves its field empty.
 func (o RemoteAddOptions) form() (verify.RunnerForm, error) {
+	if o.DashboardPort < 0 || o.DashboardPort > 65535 {
+		return verify.RunnerForm{}, errors.New("--dashboard-port must be between 1 and 65535")
+	}
 	if o.Context != "" && o.Connection != "" {
 		return verify.RunnerForm{}, errors.New("set one of --context and --connection")
 	}
@@ -312,7 +319,7 @@ func (o RemoteAddOptions) form() (verify.RunnerForm, error) {
 	if err != nil {
 		return verify.RunnerForm{}, err
 	}
-	return verify.RunnerForm{Runtime: o.Runtime, Port: o.Port, System: o.System, URL: o.URL, Identity: o.Identity, KnownHosts: o.KnownHosts,
+	return verify.RunnerForm{Runtime: o.Runtime, Port: o.Port, System: o.System, URL: o.URL, Identity: o.Identity, KnownHosts: o.KnownHosts, DashboardPort: uint16(o.DashboardPort),
 		Backend: o.Backend, Image: o.Image, Network: o.Network, Volumes: o.Volume, Cluster: o.Context + o.Connection,
 		Namespace: o.Namespace, WorkDir: o.Workdir, SyncMode: o.SyncMode, SyncDown: o.SyncDown, SyncExclude: o.SyncExclude,
 		EnvForward: o.EnvForward, EnvSet: set, CPURequest: o.CPURequest, CPULimit: o.CPULimit, MemoryRequest: o.MemoryRequest,
@@ -350,6 +357,7 @@ func (o RemoteAddOptions) flagScopes() []flagScope {
 		{"ssh-config", o.SSHConfig != "", sshAdd}, {"dry-run", o.DryRun, sshAdd}, {"only", o.Only != "", sshAdd}, {"skip", o.Skip != "", sshAdd},
 		{"identity", o.Identity != "", []string{scopeSSHAdd, scopeSSHEdit}},
 		{"known-hosts", o.KnownHosts != "", []string{scopeSSHEdit}},
+		{"dashboard-port", o.DashboardPort != 0, []string{scopeSSHEdit}},
 		{"url", o.URL != "", []string{scopeSSHEdit, verify.RuntimeHTTPS}},
 		{"backend", o.Backend != "", []string{verify.RuntimeSubstrate}},
 		{"image", o.Image != "", scopeContainers}, {"workdir", o.Workdir != "", scopeWorkspace}, {"sync-mode", o.SyncMode != "", scopeWorkspace},
