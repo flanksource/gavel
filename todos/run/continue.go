@@ -44,6 +44,8 @@ type Continuation struct {
 	Resume bool
 	// Message is the user turn a resumed session continues with.
 	Message string
+	// Remote is the runner a hosted repository's continuation runs through; nil for a local one.
+	Remote lifecycle.RemoteRunner
 }
 
 // Continue resolves the run options a continuation executes with.

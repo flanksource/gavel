@@ -61,7 +61,7 @@ func Revise(ctx context.Context, c Continuation, feedback string) (Options, erro
 		if err != nil {
 			return Options{}, err
 		}
-		prepared, err := Resolve(ctx, Request{Provider: c.Provider, Todo: c.Todo, Dir: c.Dir, Options: opts})
+		prepared, err := Resolve(ctx, Request{Provider: c.Provider, Todo: c.Todo, Dir: c.Dir, Options: opts, Remote: c.Remote})
 		if err != nil {
 			return Options{}, err
 		}

@@ -40,6 +40,9 @@ type SubstrateRunner struct {
 	TodoID uuid.UUID
 	// Transcripts keeps a run's transcript files, returning the models the transcript's calls went to.
 	Transcripts func(ctx context.Context, run sandbox.RunRecord, source, name string, data io.Reader) ([]string, error)
+	// Seeds are the organization's kept transcripts of an agent session, which a run resuming it
+	// starts its environment with.
+	Seeds func(org uuid.UUID, sessionID string) ([]promptrun.Transcript, error)
 	// RunAPI is serve's run API, which answers what a run's program asks of its PR, as the run.
 	RunAPI http.Handler
 	// Author is who the run's commits are by, the user who started it; nil makes gavel their
@@ -111,6 +114,16 @@ func (r *SubstrateRunner) dispatch(ctx context.Context, id uuid.UUID, spec sandb
 	}
 
 	in := run.Input
+	// A fresh environment holds no earlier session: one the run resumes starts from the
+	// transcripts its earlier runs uploaded.
+	if session := in.Resolved.Spec.SessionID; session != "" {
+		if in.SeedTranscripts, err = r.Seeds(r.Scope.OrgID, session); err != nil {
+			return promptrun.Result{}, fmt.Errorf("agent run %s can't resume session %s: %w", id, session, err)
+		}
+		if len(in.SeedTranscripts) == 0 {
+			return promptrun.Result{}, fmt.Errorf("agent run %s can't resume session %s: none of its transcripts are kept any more; start a fresh run", id, session)
+		}
+	}
 	if r.Author != nil || spec.TodoID == nil {
 		hooks := run.Hooks
 		hooks.Author = r.Author
