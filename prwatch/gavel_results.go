@@ -71,6 +71,25 @@ type GavelResultsSummary struct {
 	Commands []string `json:"commands,omitempty"`
 }
 
+// UnmarshalJSON restores the run used for head checks from the cached artifact
+// link without exposing internal filtering fields in PR status JSON.
+func (s *GavelResultsSummary) UnmarshalJSON(data []byte) error {
+	type summary GavelResultsSummary
+	var decoded summary
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	if decoded.ArtifactURL != "" {
+		_, runID, _, err := github.ParseArtifactURL(decoded.ArtifactURL)
+		if err != nil {
+			return fmt.Errorf("restore Gavel result run: %w", err)
+		}
+		decoded.RunID = runID
+	}
+	*s = GavelResultsSummary(decoded)
+	return nil
+}
+
 // HasFailure reports whether this artifact should fail the caller's exit code.
 // It is deliberately broader than statusIcon's Fail branch: a shard whose
 // results could not be read (Error) or whose linter died (hasLintFailure)
