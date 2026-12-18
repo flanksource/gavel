@@ -388,7 +388,8 @@ created from the runner image. The environment is deleted once the job exits or 
   run, which names no model, is given Anthropic's key runs use. An OpenRouter step runs on
   Claude's transport with `ANTHROPIC_BASE_URL` pointing at OpenRouter, so a run never holds
   Anthropic's key and OpenRouter's token at once: an OpenRouter step names no fallbacks, OpenRouter
-  is never a fallback, and a run calling both is refused. gavel serve logs what each run's policy injects
+  is never a fallback, and a run calling both is refused; saving a preset whose model chain breaks
+  either rule is refused too. gavel serve logs what each run's policy injects
   (`sandbox run <id> in substrate environment …: the egress gateway injects <host> <header> from
   <URI>`, or `no credentials`) and each key it hands out (`credential fetch for run <id>`), so a
   run that reaches the model API without its key shows whether gavel asked for the key and

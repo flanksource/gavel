@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	dotprompt "github.com/flanksource/captain/pkg/ai/prompt"
@@ -119,10 +120,8 @@ func HostedOpenRouter(layers []api.SpecLayer) error {
 		if err != nil {
 			return err
 		}
-		for _, fallback := range expanded.Fallbacks {
-			if strings.Contains(fallback.Name, modelkeys.OpenRouterSelector) {
-				return errors.New("select OpenRouter as the step's model, not as a fallback")
-			}
+		if OpenRouterFallback(expanded.Fallbacks) {
+			return errors.New("select OpenRouter as the step's model, not as a fallback")
 		}
 		if slug, ok := strings.CutPrefix(expanded.Name, modelkeys.OpenRouterSelector); ok {
 			expanded.Name = modelkeys.OpenRouterModelPrefix + slug
@@ -130,6 +129,14 @@ func HostedOpenRouter(layers []api.SpecLayer) error {
 		}
 	}
 	return nil
+}
+
+// OpenRouterFallback reports whether one of fallbacks is an OpenRouter model, which a run calls
+// only as its model: OpenRouter's token takes the place of Anthropic's key in Claude.
+func OpenRouterFallback(fallbacks api.ModelList) bool {
+	return slices.ContainsFunc(fallbacks, func(fallback api.Model) bool {
+		return strings.Contains(fallback.Name, modelkeys.OpenRouterSelector)
+	})
 }
 
 // onTokenDefaults names, in gavel's own prompt's layers, the model one of the organization's LLM

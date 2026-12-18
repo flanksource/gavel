@@ -152,3 +152,43 @@ func TestHostedRuntimePresetKeyRoutes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, all, "a deleted preset names no keys")
 }
+
+func TestHostedRuntimePresetsRunAnOpenRouterModelAlone(t *testing.T) {
+	db, _, org := openOrgDB(t)
+	srv := &Server{}
+	srv.SetOrg(org, db)
+	srv.SetHostedMode(true)
+	handler := srv.Handler()
+	call := func(method, path, body string) (int, string) {
+		t.Helper()
+		user := uuid.New()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req = req.WithContext(tenant.WithScope(req.Context(), tenant.Scope{OrgID: org, UserID: &user, Role: "org:admin"}))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+	refusal := func(body string) string {
+		t.Helper()
+		var refused struct{ Error string }
+		require.NoError(t, json.Unmarshal([]byte(body), &refused), body)
+		return refused.Error
+	}
+	const withFallbacks = "an OpenRouter model can't have fallbacks: OpenRouter's token takes the place of Anthropic's key in Claude, so a run on it calls no other model; remove the preset's fallback models"
+	const asFallback = "an OpenRouter model can't be a fallback: OpenRouter's token takes the place of Anthropic's key in Claude, so select it as the preset's model, with no fallbacks"
+
+	status, body := call(http.MethodPost, "/api/settings/runtime-presets", `{"name":"chained","scope":"user","spec":{"model":"openrouter/qwen/qwen3-coder","fallbacks":["agent:sonnet"]}}`)
+	assert.Equal(t, http.StatusBadRequest, status, body)
+	assert.Equal(t, withFallbacks, refusal(body))
+	status, body = call(http.MethodPost, "/api/settings/runtime-presets", `{"name":"chained","scope":"user","spec":{"model":"agent:sonnet","fallbacks":["openrouter/qwen/qwen3-coder"]}}`)
+	assert.Equal(t, http.StatusBadRequest, status, body)
+	assert.Equal(t, asFallback, refusal(body))
+
+	status, body = call(http.MethodPost, "/api/settings/runtime-presets", `{"name":"qwen","scope":"user","spec":{"model":"openrouter/qwen/qwen3-coder"}}`)
+	require.Equal(t, http.StatusCreated, status, body)
+	var qwen runtimeprofiles.Preset
+	require.NoError(t, json.Unmarshal([]byte(body), &qwen))
+	status, body = call(http.MethodPut, "/api/settings/runtime-presets/"+qwen.ID, `{"name":"qwen","scope":"user","spec":{"model":"openrouter/qwen/qwen3-coder,agent:sonnet"}}`)
+	assert.Equal(t, http.StatusBadRequest, status, body)
+	assert.Equal(t, withFallbacks, refusal(body))
+}

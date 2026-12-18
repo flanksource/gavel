@@ -17,6 +17,7 @@ import (
 	"github.com/flanksource/captain/pkg/runtimeprofiles"
 	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/tenant"
+	todolifecycle "github.com/flanksource/gavel/todos/lifecycle"
 )
 
 type runtimePresetLibraryResponse struct {
@@ -53,13 +54,14 @@ func (s *Server) handleSettingsRuntimePresets(w http.ResponseWriter, r *http.Req
 		respondError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	serveRuntimePresetLibrary(w, r, catalog)
+	serveRuntimePresetLibrary(w, r, catalog, nil)
 }
 
 // handleOrganizationRuntimePresets serves a hosted organization's preset library: its presets in
 // its namespace of captain's database, beside captain's built-ins. Every member reads it; only an
-// admin changes it, since its presets decide what the organization's runs do. Deleting a preset
-// forgets the LLM tokens it names.
+// admin changes it, since its presets decide what the organization's runs do. A preset it saves
+// calls an OpenRouter model alone, as its runs must. Deleting a preset forgets the LLM tokens it
+// names.
 func (s *Server) handleOrganizationRuntimePresets(w http.ResponseWriter, r *http.Request) {
 	scope := tenant.FromContext(r.Context())
 	if r.Method != http.MethodGet && !scope.IsAdmin() {
@@ -72,7 +74,7 @@ func (s *Server) handleOrganizationRuntimePresets(w http.ResponseWriter, r *http
 		return
 	}
 	if r.Method != http.MethodDelete {
-		serveRuntimePresetLibrary(w, r, catalog)
+		serveRuntimePresetLibrary(w, r, catalog, presetRunsOpenRouterAlone)
 		return
 	}
 	preset, err := catalog.GetPreset(r.Context(), r.PathValue("id"))
@@ -130,7 +132,26 @@ func runtimePresetCatalog(ctx context.Context, dir string) (*runtimeprofiles.Cat
 	})
 }
 
-func serveRuntimePresetLibrary(w http.ResponseWriter, r *http.Request, catalog *runtimeprofiles.Catalog) {
+// presetRunsOpenRouterAlone refuses a preset whose model chain pairs an OpenRouter model with
+// another, which a hosted run of it would refuse: OpenRouter's token takes the place of
+// Anthropic's key in Claude.
+func presetRunsOpenRouterAlone(preset runtimeprofiles.PresetInput) error {
+	model, err := preset.Spec.Model.Expand()
+	if err != nil {
+		return fmt.Errorf("read the preset's model %q: %w", preset.Spec.Model.Name, err)
+	}
+	if todolifecycle.OpenRouterFallback(model.Fallbacks) {
+		return errors.New("an OpenRouter model can't be a fallback: OpenRouter's token takes the place of Anthropic's key in Claude, so select it as the preset's model, with no fallbacks")
+	}
+	if strings.Contains(model.Name, modelkeys.OpenRouterSelector) && len(model.Fallbacks) > 0 {
+		return errors.New("an OpenRouter model can't have fallbacks: OpenRouter's token takes the place of Anthropic's key in Claude, so a run on it calls no other model; remove the preset's fallback models")
+	}
+	return nil
+}
+
+// serveRuntimePresetLibrary serves catalog's presets, refusing a preset to save that check, when
+// given, refuses.
+func serveRuntimePresetLibrary(w http.ResponseWriter, r *http.Request, catalog *runtimeprofiles.Catalog, check func(runtimeprofiles.PresetInput) error) {
 	switch r.Method {
 	case http.MethodGet:
 		presets, err := catalog.ListPresets(r.Context())
@@ -152,6 +173,12 @@ func serveRuntimePresetLibrary(w http.ResponseWriter, r *http.Request, catalog *
 			respondError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		if check != nil {
+			if err := check(request.PresetInput); err != nil {
+				respondError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
 		created, err := catalog.CreatePreset(r.Context(), request.Target, request.PresetInput)
 		if err != nil {
 			respondRuntimePresetError(w, err)
@@ -163,6 +190,12 @@ func serveRuntimePresetLibrary(w http.ResponseWriter, r *http.Request, catalog *
 		if err := decodeRuntimePresetRequest(r, &input); err != nil {
 			respondError(w, http.StatusBadRequest, err.Error())
 			return
+		}
+		if check != nil {
+			if err := check(input); err != nil {
+				respondError(w, http.StatusBadRequest, err.Error())
+				return
+			}
 		}
 		updated, err := catalog.UpdatePreset(r.Context(), r.PathValue("id"), input)
 		if err != nil {
