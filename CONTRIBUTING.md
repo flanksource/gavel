@@ -13,6 +13,12 @@ task fmt         # format code
 task ci          # fmt + lint + test + build
 ```
 
+## macOS menu bar
+
+The Wails application is a separate Go module in `gavel-menu-bar/`. Use `make menu-bar` on macOS with Xcode command line tools to build `.bin/gavel-menu-bar`. The target uses CGO and resolves dependencies from the companion's own module. `make build` builds the CLI independently. `task build:prod` builds both programs on macOS, and `make install` installs both together.
+
+Run `.bin/gavel serve --menu-bar` to start both processes or `.bin/gavel-menu-bar --url http://localhost:9092` to attach to a running dashboard.
+
 ## Local editor frontend
 
 The editor uses `@flanksource/clicky-ui` from the sibling `../clicky-ui/packages/ui` checkout through a `workspace:*` dependency. Vite and TypeScript resolve the package's built exports. Build Clicky UI after changing its source.
