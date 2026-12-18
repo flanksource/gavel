@@ -181,6 +181,13 @@ func prSchema() map[string]any {
 			"base": stringProp(
 				"Base branch for the pull request (e.g. origin/main). Last-write-wins across layers."),
 			"draft": boolProp("Open the pull request as a draft."),
+			"report": object("Render the pull request body from a structured change report (urn:gavel:change-report:v1).", map[string]any{
+				"command": stringProp("Command printing the change report JSON; runs through `sh -c` in the repository root with BASE and HEAD set to the PR's base branch and head revision."),
+				"mode": map[string]any{
+					"type": "string", "enum": []any{"off", "summary", "full"}, "default": "full",
+					"description": "off: the report is the body and the first commit subject the title, no AI. summary: AI writes the title, branch and a lead paragraph above the report. full: AI writes title and body with the report as input.",
+				},
+			}),
 		},
 	)
 }

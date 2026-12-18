@@ -327,8 +327,8 @@ github.com/firebase/genkit/go v1.13.1 h1:6fgQ0ogxG+SIgtYQD/yf8T0+39lacioB5voFdFY
 github.com/firebase/genkit/go v1.13.1/go.mod h1:nWewix7d2O+oikJ035XPmY4mrO2phXwmk6NekKmaDLU=
 github.com/flanksource/captain v0.0.124 h1:elbVp/6wdAp8SljrMiINY+SEylmlliEPR5w9gyHF35Q=
 github.com/flanksource/captain v0.0.124/go.mod h1:dI36VPV0mJ0fBUhjNXx7o5YYVC/JM4G+sqyupU5u9nQ=
-github.com/flanksource/clicky v1.21.117 h1:xKsuWWBeDic+eE24irISrYw1yYKDo8GpbqGnSFD19DI=
-github.com/flanksource/clicky v1.21.117/go.mod h1:TCH8f1j9W+8QlZeuDfbxHeGfXinEIfjzT06BQdx2a4c=
+github.com/flanksource/clicky v1.21.127 h1:Rlv3jk1r2L16ErJAGM+YwijUMPjLbnz25cFds2tChUo=
+github.com/flanksource/clicky v1.21.127/go.mod h1:TCH8f1j9W+8QlZeuDfbxHeGfXinEIfjzT06BQdx2a4c=
 github.com/flanksource/clicky/aichat v1.21.117 h1:LT8ywdVD6puKErNiOQs2ZiKh/s+m6d0DwrmCV7+gO60=
 github.com/flanksource/clicky/aichat v1.21.117/go.mod h1:6v+XCwG0dKs6YxHLt4sCwHyI7oXTiIJ/4R9+CNHS3HI=
 github.com/flanksource/clicky/valkey v1.21.117 h1:O17uai1H4c/CE+6R1aRC/QtI02JOkl1+6ID91lAIbMs=
@@ -353,8 +353,8 @@ github.com/flanksource/is-healthy v1.0.93 h1:hpXkPfMXG+zawNs0HTjc/3ZIjrW7obAPDR/
 github.com/flanksource/is-healthy v1.0.93/go.mod h1:Ee0lzss7zeLlfYOcr4r3eOUJqTD3fjVnxT5cv79UVF8=
 github.com/flanksource/mission-control-sdk/go v0.0.4 h1:NjPh146jCHoQ62nezeSSJ65NCoccWL6djZLh7EqWdrE=
 github.com/flanksource/mission-control-sdk/go v0.0.4/go.mod h1:p1UeogbyZDePWYUTOV+ifq9Pdxf10533o7zmLPVt/0M=
-github.com/flanksource/repomap v0.4.1 h1:Cl5CiwYJX/NKes9qy0U3fKshO4jR0+wzND8+VfBIXII=
-github.com/flanksource/repomap v0.4.1/go.mod h1:cEV1sJNWhOruzSU65LtH/k6kkjZSZW4rOUwl86DrO7w=
+github.com/flanksource/repomap v0.4.2-0.20261218102539-fb794a998cf4 h1:YPHC6soYnImBsOqc4+7YwQ79lcUBDYptAHhceAXQmvU=
+github.com/flanksource/repomap v0.4.2-0.20261218102539-fb794a998cf4/go.mod h1:cEV1sJNWhOruzSU65LtH/k6kkjZSZW4rOUwl86DrO7w=
 github.com/flanksource/sandbox-runtime v1.0.2 h1:dEaVyUpeaCAn3GOiWcNDrPguaey1Gx9eTsPAc27W3Eg=
 github.com/flanksource/sandbox-runtime v1.0.2/go.mod h1:x5Ywc1MrP3lTgmj0VUCeFJzrDZ3mBhBV4Gdc/ioV76M=
 github.com/flanksource/sqlglot-go v1.7.15 h1:ynvFMpBGK6bwlQAqAdFooVdDnGuH7AlI4rcdwFm4NA0=

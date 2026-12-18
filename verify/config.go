@@ -431,6 +431,35 @@ type PRConfig struct {
 	Base string `yaml:"base,omitempty" json:"base,omitempty"`
 	// Draft opens the PR as a draft.
 	Draft bool `yaml:"draft,omitempty" json:"draft,omitempty"`
+	// Report renders the PR body from a structured change report.
+	Report PRReportConfig `yaml:"report,omitempty" json:"report,omitempty"`
+}
+
+// PRReportMode is how much of a PR's title and body AI writes when a change
+// report is configured.
+type PRReportMode string
+
+const (
+	// PRReportOff renders the report as the body; the title is the first
+	// commit's subject. No AI is called.
+	PRReportOff PRReportMode = "off"
+	// PRReportSummary renders the report as the body under an AI-written
+	// lead paragraph; AI also writes the title and branch.
+	PRReportSummary PRReportMode = "summary"
+	// PRReportFull lets AI write the whole title and body, with the report
+	// as extra input.
+	PRReportFull PRReportMode = "full"
+)
+
+// PRReportConfig names the command that prints a change report
+// (changereport.Report JSON, urn:gavel:change-report:v1) for the commits a PR
+// opens with, and how AI uses it. An empty Command leaves PR content to
+// pr.content alone.
+type PRReportConfig struct {
+	// Command runs through `sh -c` in the repository root; BASE (the remote-tracking base branch, e.g. origin/main) and HEAD in
+	// its environment are the PR's base branch and head revision.
+	Command string       `yaml:"command,omitempty" json:"command,omitempty"`
+	Mode    PRReportMode `yaml:"mode,omitempty" json:"mode,omitempty"`
 }
 
 // StatusConfig configures `gavel status`.

@@ -1,0 +1,497 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:gavel:change-report:v1",
+  "$ref": "#/$defs/Report",
+  "$defs": {
+    "Change": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "hierarchy": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "path": {
+          "type": "string"
+        },
+        "symbol": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "class": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "added",
+            "changed",
+            "removed"
+          ]
+        },
+        "url": {
+          "type": "string"
+        },
+        "lines": {
+          "$ref": "#/$defs/DiffStat"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "breaking-api",
+            "api-addition",
+            "behaviour",
+            "data-schema",
+            "config",
+            "rule-logic",
+            "rule-config",
+            "refactor-move",
+            "rename",
+            "cosmetic-format",
+            "dependency",
+            "tests",
+            "docs",
+            "ci",
+            "generated"
+          ]
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low",
+            "info"
+          ]
+        },
+        "rule": {
+          "type": "string"
+        },
+        "tags": {
+          "items": {
+            "type": "string",
+            "enum": [
+              "breaking-api",
+              "api-addition",
+              "behaviour",
+              "data-schema",
+              "config",
+              "rule-logic",
+              "rule-config",
+              "refactor-move",
+              "rename",
+              "cosmetic-format",
+              "dependency",
+              "tests",
+              "docs",
+              "ci",
+              "generated"
+            ]
+          },
+          "type": "array"
+        },
+        "description": {
+          "type": "string"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/Field"
+          },
+          "type": "array"
+        },
+        "repeat": {
+          "$ref": "#/$defs/Repeat"
+        },
+        "moves": {
+          "items": {
+            "$ref": "#/$defs/Move"
+          },
+          "type": "array"
+        },
+        "impact": {
+          "$ref": "#/$defs/Impact"
+        },
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/Evidence"
+          },
+          "type": "array"
+        },
+        "commits": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "id",
+        "source"
+      ]
+    },
+    "CommitRef": {
+      "properties": {
+        "sha": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "pullRequest": {
+          "type": "integer"
+        },
+        "pullRequestUrl": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "sha"
+      ]
+    },
+    "DiffStat": {
+      "properties": {
+        "files": {
+          "type": "integer"
+        },
+        "added": {
+          "type": "integer"
+        },
+        "removed": {
+          "type": "integer"
+        },
+        "modified": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "EntryPoint": {
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "exported-api",
+            "cobra-command",
+            "http-route",
+            "test",
+            "main",
+            "rule"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "kind",
+        "name"
+      ]
+    },
+    "Evidence": {
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "ref": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "kind",
+        "text"
+      ]
+    },
+    "Field": {
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "before": {
+          "type": "string"
+        },
+        "after": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "label"
+      ]
+    },
+    "Group": {
+      "properties": {
+        "category": {
+          "type": "string",
+          "enum": [
+            "breaking-api",
+            "api-addition",
+            "behaviour",
+            "data-schema",
+            "config",
+            "rule-logic",
+            "rule-config",
+            "refactor-move",
+            "rename",
+            "cosmetic-format",
+            "dependency",
+            "tests",
+            "docs",
+            "ci",
+            "generated"
+          ]
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low",
+            "info"
+          ]
+        },
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/Change"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "category",
+        "severity",
+        "changes"
+      ]
+    },
+    "Impact": {
+      "properties": {
+        "callers": {
+          "type": "integer"
+        },
+        "entryPoints": {
+          "items": {
+            "$ref": "#/$defs/EntryPoint"
+          },
+          "type": "array"
+        },
+        "effectsAdded": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "effectsRemoved": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "unresolved": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "callers"
+      ]
+    },
+    "Move": {
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "move",
+            "extract",
+            "duplicate",
+            "merge",
+            "rename"
+          ]
+        },
+        "from": {
+          "items": {
+            "$ref": "#/$defs/Site"
+          },
+          "type": "array"
+        },
+        "to": {
+          "items": {
+            "$ref": "#/$defs/Site"
+          },
+          "type": "array"
+        },
+        "statements": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "kind",
+        "from",
+        "to"
+      ]
+    },
+    "Ref": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sha": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "Repeat": {
+      "properties": {
+        "fingerprint": {
+          "type": "string"
+        },
+        "tier": {
+          "type": "string",
+          "enum": [
+            "exact",
+            "loose"
+          ]
+        },
+        "count": {
+          "type": "integer"
+        },
+        "sites": {
+          "items": {
+            "$ref": "#/$defs/Site"
+          },
+          "type": "array"
+        },
+        "sample": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "fingerprint",
+        "tier",
+        "count",
+        "sites"
+      ]
+    },
+    "Report": {
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "base": {
+          "$ref": "#/$defs/Ref"
+        },
+        "head": {
+          "$ref": "#/$defs/Ref"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "groups": {
+          "items": {
+            "$ref": "#/$defs/Group"
+          },
+          "type": "array"
+        },
+        "unclassified": {
+          "items": {
+            "$ref": "#/$defs/Change"
+          },
+          "type": "array"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "commits": {
+          "items": {
+            "$ref": "#/$defs/CommitRef"
+          },
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "base",
+        "head"
+      ]
+    },
+    "Site": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "symbol": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "path"
+      ]
+    }
+  },
+  "title": "Change report",
+  "description": "Classified changes between two revisions, rendered as a pull request description or change log."
+}
