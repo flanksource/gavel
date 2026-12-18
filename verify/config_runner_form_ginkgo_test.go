@@ -36,10 +36,10 @@ var _ = Describe("runner form", func() {
 	)
 
 	It("edits an ssh runner's url and identity, keeping its known_hosts", func() {
-		existing := RemoteRunner{SSH: &SSHRunner{URL: sshURL, KnownHosts: "~/.gavel/known_hosts"}}
+		existing := RemoteRunner{SSH: &SSHRunner{URL: sshURL, KnownHosts: "~/.gavel/known_hosts", DashboardPort: 58817}}
 		got, err := NewRunnerForm(existing).Merge(RunnerForm{Identity: "~/.ssh/ci"}).Runner(existing)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got).To(Equal(RemoteRunner{SSH: &SSHRunner{URL: sshURL, Identity: "~/.ssh/ci", KnownHosts: "~/.gavel/known_hosts"}}))
+		Expect(got).To(Equal(RemoteRunner{SSH: &SSHRunner{URL: sshURL, Identity: "~/.ssh/ci", KnownHosts: "~/.gavel/known_hosts", DashboardPort: 58817}}))
 	})
 
 	It("refuses to write a new ssh runner without provisioning it", func() {
@@ -98,7 +98,7 @@ var _ = Describe("runner form", func() {
 			Expect([][]string{effective.Keys, effective.Required}).To(HaveExactElements(ConsistOf(wantKeys), ConsistOf(wantRequired)))
 		},
 		Entry("a new ssh runner", false, RuntimeSSH, []string{"name", "runtime", "host", "port", "system", "identity"}, []string{"name", "runtime", "host"}),
-		Entry("an ssh runner edited", true, RuntimeSSH, []string{"name", "runtime", "url", "identity", "syncDown", "envForward", "envSet"}, []string{"name", "runtime", "url"}),
+		Entry("an ssh runner edited", true, RuntimeSSH, []string{"name", "runtime", "url", "identity", "dashboardPort", "syncDown", "envForward", "envSet"}, []string{"name", "runtime", "url"}),
 		Entry("https", false, RuntimeHTTPS, []string{"name", "runtime", "url", "envForward", "envSet"}, []string{"name", "runtime", "url"}),
 		Entry("docker", false, RuntimeDocker, append(containerFormKeys(), "network", "volumes"), []string{"name", "runtime", "image"}),
 		Entry("podman", false, RuntimePodman, append(containerFormKeys(), "network", "volumes"), []string{"name", "runtime", "image"}),
