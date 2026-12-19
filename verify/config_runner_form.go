@@ -35,14 +35,15 @@ type RunnerForm struct {
 	// Host, Port and System are the inputs of provisioning a new ssh runner:
 	// the bootstrap [user@]host[:sshport], the gavel ssh port and whether the
 	// service is a root one. An existing ssh runner is edited through URL.
-	Host     string   `json:"host,omitempty"`
-	Port     int      `json:"port,omitempty"`
-	System   bool     `json:"system,omitempty"`
-	URL      string   `json:"url,omitempty"`
-	Identity string   `json:"identity,omitempty"`
-	Image    string   `json:"image,omitempty"`
-	Network  string   `json:"network,omitempty"`
-	Volumes  []string `json:"volumes,omitempty"`
+	DashboardPort uint16   `json:"dashboardPort,omitempty"`
+	Host          string   `json:"host,omitempty"`
+	Port          int      `json:"port,omitempty"`
+	System        bool     `json:"system,omitempty"`
+	URL           string   `json:"url,omitempty"`
+	Identity      string   `json:"identity,omitempty"`
+	Image         string   `json:"image,omitempty"`
+	Network       string   `json:"network,omitempty"`
+	Volumes       []string `json:"volumes,omitempty"`
 	// Cluster is a kubeconfig context or a connection:// ref.
 	Cluster     string            `json:"cluster,omitempty"`
 	Namespace   string            `json:"namespace,omitempty"`
@@ -78,8 +79,10 @@ func NewRunnerForm(r RemoteRunner) RunnerForm {
 	case r.Proxy != nil:
 		f.Runtime, f.URL, f.Identity, f.Workspace = RuntimeProxy, r.Proxy.URL, r.Proxy.Identity, r.Proxy.Workspace
 		f.KnownHosts = r.Proxy.KnownHosts
+		f.DashboardPort = r.Proxy.DashboardPort
 	case r.SSH != nil:
 		f.Runtime, f.URL, f.Identity = RuntimeSSH, r.SSH.URL, r.SSH.Identity
+		f.DashboardPort = r.SSH.DashboardPort
 	case r.HTTPS != nil:
 		f.Runtime, f.URL = RuntimeHTTPS, r.HTTPS.URL
 	case r.Docker != nil:
@@ -146,6 +149,7 @@ func (f RunnerForm) Runner(base RemoteRunner) (RemoteRunner, error) {
 			s = *base.SSH
 		}
 		s.URL, s.Identity = f.URL, f.Identity
+		s.DashboardPort = f.DashboardPort
 		r.SSH = &s
 	case RuntimeProxy:
 		p := ProxyRunner{}
@@ -154,6 +158,7 @@ func (f RunnerForm) Runner(base RemoteRunner) (RemoteRunner, error) {
 		}
 		p.Workspace, p.URL, p.Identity = f.Workspace, f.URL, f.Identity
 		p.KnownHosts = f.KnownHosts
+		p.DashboardPort = f.DashboardPort
 		r.Proxy = &p
 	case RuntimeHTTPS:
 		r.HTTPS = &HTTPSRunner{URL: f.URL}

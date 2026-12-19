@@ -1,12 +1,10 @@
 # Gavel
 
-Gavel discovers, runs, and reports tests, linters, fixtures, and development workflows across Go and TypeScript projects.
+Gavel runs tests, linters and fixtures locally or on remote runners and combines the results in one report. Share slots across worktrees, deliver browser feedback to coding agents and verify TODOs independently.
 
 ## Install
 
-```bash
-go install github.com/flanksource/gavel/cmd/gavel@latest
-```
+Download a [release archive](https://github.com/flanksource/gavel/releases/latest) for macOS or Linux. Follow the [installation guide](docs/content/docs/getting-started.mdx#install) to check its digest, extract the binary and verify the installed version.
 
 Build from a source checkout with `make build`; the binary is written to `.bin/gavel`.
 
@@ -15,8 +13,8 @@ Build from a source checkout with `make build`; the binary is written to `.bin/g
 ```bash
 gavel test
 gavel lint
-gavel test --lint --ui
-gavel fixtures examples/smoke-test.fixture.md
+gavel test --lint --fixtures --dry-run
+gavel test --lint --fixtures --ui
 ```
 
 ## Documentation
@@ -25,6 +23,8 @@ Browse [gavel.flanksource.com/docs](https://gavel.flanksource.com/docs) or read 
 
 - [CLI usage](docs/content/docs/cli-usage.mdx) and [GitHub Action](docs/content/docs/github-action.mdx)
 - [Testing](docs/content/docs/test-execution.mdx), [linting](docs/content/docs/lint-execution.mdx), and [reporting](docs/content/docs/reporting.mdx)
+- [Remote runners and Gavel Cloud](docs/content/docs/remote-runners.mdx) and [test slots](docs/content/docs/test-slots.mdx)
+- [Chrome extension](docs/content/docs/chrome-extension.mdx) and [independent TODO verification](docs/content/docs/verify-todo.mdx)
 - [Fixtures](docs/content/docs/fixtures-overview.mdx) and [worked service guides](docs/content/docs/fixture-kind-services.mdx)
 - [TODO workflows](docs/content/docs/todo-engine.mdx), [PR-linked TODOs](docs/content/docs/pr-todos.mdx), and [pull requests](docs/content/docs/pull-requests.mdx)
 - [Configuration](docs/content/docs/configuration-reference.mdx), [JSON Schema](gavel.schema.json), and [annotated example](gavel.yaml.example)
@@ -35,7 +35,3 @@ Browse [gavel.flanksource.com/docs](https://gavel.flanksource.com/docs) or read 
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for architecture, build/test instructions, PostgreSQL integration tests, and the documentation app. Coding agents should read [AGENTS.md](AGENTS.md).
-
-## License
-
-See [LICENSE](LICENSE).

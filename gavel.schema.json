@@ -5338,6 +5338,12 @@
                 "additionalProperties": false,
                 "description": "Hosted workspace runner. Use ssh://ws@host:port/owner/repo.",
                 "properties": {
+                  "dashboardPort": {
+                    "description": "Private HTTP port served directly by the runner host.",
+                    "maximum": 65535,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
                   "identity": {
                     "description": "Private key path used to authenticate. Defaults to the keys offered by ssh-agent.",
                     "type": "string"
@@ -5365,6 +5371,12 @@
                 "additionalProperties": false,
                 "description": "A host running the `gavel ssh serve` service.",
                 "properties": {
+                  "dashboardPort": {
+                    "description": "Private HTTP port served directly by the runner host.",
+                    "maximum": 65535,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
                   "identity": {
                     "description": "Private key path used to authenticate. Defaults to the keys offered by ssh-agent.",
                     "type": "string"

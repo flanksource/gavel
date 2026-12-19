@@ -73,9 +73,10 @@ type RemoteRunner struct {
 
 // SSHRunner is a host running the `gavel ssh serve` service.
 type SSHRunner struct {
-	URL        string `yaml:"url" json:"url"`                                   // ssh://host[:port][/<repo> or /<owner>/<repo>, used without a git origin]
-	Identity   string `yaml:"identity,omitempty" json:"identity,omitempty"`     // private key path; default ssh-agent
-	KnownHosts string `yaml:"knownHosts,omitempty" json:"knownHosts,omitempty"` // default ~/.ssh/known_hosts
+	DashboardPort uint16 `yaml:"dashboardPort,omitempty" json:"dashboardPort,omitempty"`
+	URL           string `yaml:"url" json:"url"`                                   // ssh://host[:port][/<repo> or /<owner>/<repo>, used without a git origin]
+	Identity      string `yaml:"identity,omitempty" json:"identity,omitempty"`     // private key path; default ssh-agent
+	KnownHosts    string `yaml:"knownHosts,omitempty" json:"knownHosts,omitempty"` // default ~/.ssh/known_hosts
 }
 
 // HTTPSRunner is a gavel endpoint reached by git push over https; the push

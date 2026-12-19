@@ -25,7 +25,7 @@ type RunnerFormOptions struct {
 	Clusters []RunnerFormChoice
 }
 
-var runnerFormOrder = []string{"name", "runtime", "host", "port", "system", "url", "identity", "knownHosts", "workspace", "image", "network", "volumes",
+var runnerFormOrder = []string{"name", "runtime", "host", "port", "system", "url", "identity", "knownHosts", "dashboardPort", "workspace", "image", "network", "volumes",
 	"cluster", "namespace", "cpuRequest", "cpuLimit", "memoryRequest", "memoryLimit", "ephemeralStorageRequest", "ephemeralStorageLimit",
 	"workdir", "syncMode", "syncDown", "syncExclude", "envForward", "envSet"}
 
@@ -75,7 +75,8 @@ func sshFormProps(edit bool) (map[string]any, string) {
 	identity := titled("Identity", runnerSchemaProp("ssh", "identity"))
 	if edit {
 		return withEnv(map[string]any{"url": titled("URL", runnerSchemaProp("ssh", "url")), "identity": identity,
-			"syncDown": titled("Pull back after each step (paths or doublestar globs)", runnerSchemaProp("sync", "down"))}), "url"
+			"dashboardPort": titled("Dashboard port", runnerSchemaProp("ssh", "dashboardPort")),
+			"syncDown":      titled("Pull back after each step (paths or doublestar globs)", runnerSchemaProp("sync", "down"))}), "url"
 	}
 	identity["description"] = "Private key to authorize on the runner. Default ~/.ssh/id_ed25519, else the first ssh-agent key."
 	return map[string]any{
