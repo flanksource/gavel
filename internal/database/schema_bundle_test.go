@@ -49,14 +49,14 @@ func TestSchemaBundleIncludesOrderedCaptainProjectionSQL(t *testing.T) {
 	assert.Contains(t, prepareSQL, "DROP VIEW IF EXISTS public.todo_issue_runtime")
 	assert.NotContains(t, prepareSQL, "DROP TRIGGER")
 
-	// Only the overview needs to recover from a drop in Captain's migration scope.
+	// The overview and its runtime dependency must recover together after a cascade.
 	var alwaysRun []string
 	for _, name := range names {
 		if strings.HasSuffix(name, ".sql") && strings.Contains(readEmbeddedSchemaFile(t, "schema/"+name), "-- runs: always") {
 			alwaysRun = append(alwaysRun, name)
 		}
 	}
-	assert.Equal(t, []string{"113_view_todo_issue_overview.sql"}, alwaysRun)
+	assert.Equal(t, []string{"112_view_todo_issue_runtime.sql", "113_view_todo_issue_overview.sql"}, alwaysRun)
 
 	dropHooksSQL := readEmbeddedSchemaFile(t, "schema/089_drop_captain_table_hooks.sql")
 	assert.Contains(t, dropHooksSQL, "-- phase: pre")
