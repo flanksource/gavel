@@ -12,47 +12,61 @@ import (
 
 var _ = Describe("Adaptive slots", func() {
 	DescribeTable("lowers the cap for sustained pressure and ramps after recovery",
-		func(reading pressure) {
+		func(reading pressure, intervals int) {
 			state := adaptiveState{Ceiling: 8, Capacity: 8}
 			now := time.Unix(1_000, 0)
-			for interval := range 3 {
+			for interval := range intervals {
+				Expect(state.admission()).To(Equal(8))
 				state.apply(reading, now.Add(time.Duration(interval)*sampleInterval))
 			}
 			Expect(state.admission()).To(Equal(6))
 			Expect(state.Swapping).To(BeFalse())
-			for interval := 3; interval < 12; interval++ {
+			for interval := intervals; interval < intervals+9; interval++ {
 				state.apply(pressure{healthy: true}, now.Add(time.Duration(interval)*sampleInterval))
 			}
 			Expect(state.admission()).To(Equal(6))
-			state.apply(pressure{healthy: true}, now.Add(12*sampleInterval))
+			state.apply(pressure{healthy: true}, now.Add(time.Duration(intervals+9)*sampleInterval))
 			Expect(state.admission()).To(Equal(7))
 		},
-		Entry("CPU", pressure{cpu: true}),
-		Entry("memory", pressure{memory: true}),
+		Entry("CPU", pressure{cpu: true}, 3),
+		Entry("memory", pressure{memory: true}, 6),
 	)
 
-	It("requires consecutive swap intervals and recovers at one slot", func() {
+	It("uses utilization together with one-minute load and prioritizes CPU over memory", func() {
+		before := pressureSample{At: time.Unix(1000, 0)}
+		after := pressureSample{At: before.At.Add(sampleInterval), CPUUsed: 95, CPUTotal: 100, CPULoad: 0.5}
+		reading, valid := after.since(before)
+		Expect(valid).To(BeTrue())
+		Expect(reading.cpu).To(BeFalse())
+		after.CPULoad, after.MemoryWarning = 1.2, true
+		reading, valid = after.since(before)
+		Expect(valid).To(BeTrue())
+		state := adaptiveState{Ceiling: 4, Capacity: 4}
+		state.apply(reading, after.At)
+		Expect(state.Pressure).To(Equal("cpu-pressure"))
+	})
+	It("keeps capacity during background paging and resumes after sustained memory pressure", func() {
 		state := adaptiveState{Ceiling: 8, Capacity: 8}
 		now := time.Unix(1_000, 0)
 		state.apply(pressure{healthy: true}, now)
 		state.apply(pressure{swapOut: 4096, healthy: true}, now.Add(sampleInterval))
+		Expect(state.admission()).To(Equal(8))
+		state.apply(pressure{swapOut: 4096, memory: true}, now.Add(2*sampleInterval))
 		Expect(state.admission()).To(Equal(0))
 		Expect(state.Swapping).To(BeFalse())
-		state.apply(pressure{healthy: true}, now.Add(2*sampleInterval))
+		state.apply(pressure{healthy: true}, now.Add(3*sampleInterval))
 		Expect(state.admission()).To(Equal(8))
 
-		for interval := 3; interval <= 4; interval++ {
-			state.apply(pressure{swapOut: 4096, healthy: true}, now.Add(time.Duration(interval)*sampleInterval))
+		for interval := 4; interval <= 5; interval++ {
+			state.apply(pressure{swapOut: 4096, memory: true}, now.Add(time.Duration(interval)*sampleInterval))
 		}
 		Expect(state.Swapping).To(BeTrue())
 		Expect(state.admission()).To(Equal(0))
 
-		for interval := 5; interval < 14; interval++ {
-			state.apply(pressure{healthy: true}, now.Add(time.Duration(interval)*sampleInterval))
-		}
-		Expect(state.admission()).To(Equal(0))
-		state.apply(pressure{healthy: true}, now.Add(14*sampleInterval))
+		state.apply(pressure{swapIn: 4096, cpu: true, memory: true}, now.Add(6*sampleInterval))
 		Expect(state.admission()).To(Equal(1))
+		Expect(state.Swapping).To(BeFalse())
+		Expect(state.Pressure).To(Equal("cpu-pressure"))
 	})
 
 	It("uses fresh swap counter deltas and ignores retained swap", func() {
@@ -71,7 +85,7 @@ var _ = Describe("Adaptive slots", func() {
 		Expect(state.admission()).To(Equal(3))
 		reading.memory = true
 		state.apply(reading, after.At.Add(sampleInterval))
-		Expect(state.admission()).To(BeZero())
+		Expect(state.admission()).To(Equal(3))
 		after.SwapOut = 1
 		_, valid = after.since(before)
 		Expect(valid).To(BeFalse())
@@ -167,5 +181,6 @@ func advanceSwap(c *controller, now time.Time) {
 	next := state.Sample
 	next.At = now
 	next.SwapOut++
+	next.MemoryWarning = true
 	Expect(c.update(state, next, nil)).To(Succeed())
 }

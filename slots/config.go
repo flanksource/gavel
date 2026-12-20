@@ -18,16 +18,18 @@ func (v *Value) UnmarshalJSON(data []byte) error {
 }
 
 type Config struct {
-	Global         *Value `json:"global,omitempty" yaml:"global,omitempty"`
-	ProjectDefault *Value `json:"projectDefault,omitempty" yaml:"projectDefault,omitempty"`
-	Project        *Value `json:"project,omitempty" yaml:"project,omitempty"`
-	Adaptive       bool   `json:"adaptive,omitempty" yaml:"adaptive,omitempty"`
+	Go             *ToolConfig `json:"go,omitempty" yaml:"go,omitempty"`
+	Global         *Value      `json:"global,omitempty" yaml:"global,omitempty"`
+	ProjectDefault *Value      `json:"projectDefault,omitempty" yaml:"projectDefault,omitempty"`
+	Project        *Value      `json:"project,omitempty" yaml:"project,omitempty"`
+	Adaptive       bool        `json:"adaptive,omitempty" yaml:"adaptive,omitempty"`
 }
 
 type Limits struct {
-	Global   int  `json:"global,omitempty"`
-	Project  int  `json:"project,omitempty"`
-	Adaptive bool `json:"adaptive,omitempty"`
+	Go       ToolLimits `json:"-"`
+	Global   int        `json:"global,omitempty"`
+	Project  int        `json:"project,omitempty"`
+	Adaptive bool       `json:"adaptive,omitempty"`
 }
 
 func (l Limits) Enabled() bool { return l.Global > 0 || l.Project > 0 || l.Adaptive }
@@ -57,6 +59,11 @@ func Parse(key string, value Value, cores int) (int, error) {
 }
 
 func (c Config) Validate(cores int) error {
+	if c.Go != nil {
+		if _, err := c.ToolLimits(cores); err != nil {
+			return err
+		}
+	}
 	for _, field := range []struct {
 		key   string
 		value *Value
@@ -78,13 +85,17 @@ func Resolve(global, project Config, cores int) (Limits, error) {
 		return Limits{}, err
 	}
 	limits := Limits{Adaptive: global.Adaptive}
+	tools, err := global.ToolLimits(cores)
+	if err != nil {
+		return Limits{}, err
+	}
+	limits.Go = tools
 	if limits.Adaptive {
 		if cores < 1 {
 			return Limits{}, fmt.Errorf("slots.adaptive: effective CPU count must be positive, got %d", cores)
 		}
 		limits.Global = cores
 	}
-	var err error
 	if global.Global != nil {
 		limits.Global, err = Parse("slots.global", *global.Global, cores)
 		if err != nil {
