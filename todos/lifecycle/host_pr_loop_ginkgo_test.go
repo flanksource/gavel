@@ -135,8 +135,8 @@ var _ = ginkgo.Describe("PR turns through Captain", func() {
 		fixture, err := fixtureverifier.NewVerifier("| Name | Command | Exit Code | CEL Validation |\n|---|---|---|---|\n| PR CI feedback at pushed head | git --git-dir='" + remote + "' show refs/heads/topic:status.json | 0 | !stdout.contains('FAILURE') |")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		fixture.Timeout = 10 * time.Second
-		hooks := commit.AgentHooks(commit.AgentHooksOptions{Commits: prepared.request.Workflow.Commits, Meta: commit.AgentRunMetadata{IssueID: "pr-loop-issue", SessionID: "pr-loop-session"}, PRTarget: target, ShouldCommit: state.completedTurn})
-		hooks = append(hooks, state, &capsetup.Plugin{BaseDir: work}, capverify.New("fixture", fixture))
+		policy := RunHooks{Commits: prepared.request.Workflow.Commits, Meta: commit.AgentRunMetadata{IssueID: "pr-loop-issue", SessionID: "pr-loop-session"}}
+		hooks := append(policy.build(state), &capsetup.Plugin{BaseDir: work}, capverify.New("fixture", fixture))
 		modelProvider := &prLoopProvider{addressed: toolNamed(prTools, "pr_thread_addressed")}
 		runner := agent.Runner[any]{Provider: modelProvider, Request: prepared.request, Hooks: hooks, MaxIterations: 2, Repo: work, Cwd: work}
 		result, err := runner.Run(ctx)

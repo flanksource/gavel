@@ -118,6 +118,12 @@ func (h *Host) resolvePR(ctx context.Context, todo *types.TODO, class types.RunM
 	if err != nil {
 		return nil, err
 	}
+	if class == types.ModeRun && (snapshot.PR.IsConflicting() || snapshot.PR.MergeState == "DIRTY") {
+		if snapshot.PR.BaseRefOID == "" {
+			return nil, fmt.Errorf("conflicting PR #%d has no base SHA for rebase", number)
+		}
+		target.RebaseBase = snapshot.PR.BaseRefOID
+	}
 	return &prExecution{client: client, number: number, snapshot: snapshot, openThreads: openThreads(snapshot), target: target, workDir: workDir, write: class == types.ModeRun}, nil
 }
 
