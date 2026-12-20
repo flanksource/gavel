@@ -37,6 +37,9 @@ func runChangeReport(ctx context.Context, workDir, command, base, head string) (
 // pr.report.command it is pr.content's AI output; with one, pr.report.mode
 // decides how much AI writes around the rendered report.
 func prContent(ctx context.Context, opts Options, deps pushDeps, in PRContentInput, base string) (PRContent, error) {
+	if opts.Title != "" {
+		return PRContent{Title: opts.Title, Body: opts.Body, Branch: sanitizeBranchName(opts.Title)}, nil
+	}
 	cfg := opts.PR.Report
 	if cfg.Command == "" {
 		return deps.generatePRPrompt(ctx, in)
