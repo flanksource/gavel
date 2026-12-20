@@ -13,7 +13,7 @@ func (c GavelConfig) SlotLimits() (slots.Limits, error) {
 		return slots.Limits{}, err
 	}
 	cores := runtime.NumCPU()
-	if global.Slots.Adaptive {
+	if global.Slots.Adaptive || global.Slots.Go != nil && global.Slots.Go.Adaptive {
 		cores, err = slots.EffectiveCPUs()
 		if err != nil {
 			return slots.Limits{}, fmt.Errorf("resolve adaptive slot CPU capacity: %w", err)
@@ -33,7 +33,12 @@ func slotsSchema() map[string]any {
 		}
 	}
 	return object("Machine-wide limits for concurrent test, lint and fixture command subprocesses. Worktrees share a project pool identified by their absolute git common directory. Waiting is logged with pool holders and excluded from subprocess timeouts. With no slots configured, no locks are taken.", map[string]any{
-		"global":         value("Maximum across all projects; read only from ~/.gavel.yaml. Project configuration cannot override it."),
+		"global": value("Maximum across all projects; read only from ~/.gavel.yaml. Project configuration cannot override it."),
+		"go": object("Independent machine-wide pools for gavel-go-tool, configured in ~/.gavel.yaml.", map[string]any{
+			"compile":  value("Maximum concurrent Go compilers."),
+			"link":     value("Maximum concurrent Go linkers."),
+			"adaptive": map[string]any{"type": "boolean", "description": "Scale Go tool capacity with host pressure and pause new tools while swapping."},
+		}),
 		"projectDefault": value("Default maximum per repository; read only from ~/.gavel.yaml."),
 		"project":        value("Project's maximum, overriding the home projectDefault; it never bypasses the global pool."),
 		"adaptive":       map[string]any{"type": "boolean", "description": "Enable CPU and memory pressure scheduling and terminate supervised tests during sustained swap activity. Read only from ~/.gavel.yaml. When global is omitted, the effective CPU count is the ceiling."},

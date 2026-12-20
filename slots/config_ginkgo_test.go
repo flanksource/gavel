@@ -17,6 +17,11 @@ func TestSlots(t *testing.T) {
 }
 
 var _ = Describe("Slot values", func() {
+	It("validates the independent Go tool ceilings", func() {
+		var config Config
+		Expect(json.Unmarshal([]byte(`{"go":{"compile":"50%","link":0}}`), &config)).To(Succeed())
+		Expect(config.Validate(12)).To(MatchError(ContainSubstring("slots.go.link")))
+	})
 	DescribeTable("resolves positive integers and core percentages", func(value Value, cores, expected int) {
 		actual, err := Parse("slots.project", value, cores)
 		Expect(err).NotTo(HaveOccurred())
