@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"cel.dev/cel-go/cel"
 	"github.com/flanksource/gomplate/v4"
 )
 
@@ -31,7 +32,13 @@ func PlainValue(value any) (any, error) {
 // environment an exec expectation uses. A false or failed evaluation carries
 // the rendered trace of the values the expression saw.
 func evalStepCEL(expression string, vars map[string]any) (bool, string, error) {
-	template := gomplate.Template{Expression: expression, CelEnvs: ANSICelFunctions()}
+	return evalStepCELEnv(expression, vars, nil)
+}
+
+// evalStepCELEnv is evalStepCEL with extra CEL functions: an if:'s status
+// functions.
+func evalStepCELEnv(expression string, vars map[string]any, envs []cel.EnvOption) (bool, string, error) {
+	template := gomplate.Template{Expression: expression, CelEnvs: append(ANSICelFunctions(), envs...)}
 	done := WatchRecordedReads(vars, expression)
 	output, err := gomplate.RunExpression(vars, template)
 	err = errors.Join(err, done())
@@ -64,7 +71,7 @@ func (s *StepContext) CELVars(outputs map[string]any) map[string]any {
 
 // ReservedRoots are the CEL and template roots a step id may not take: a step
 // with one of these ids is a load error. item and index are a foreach item's.
-var ReservedRoots = []string{"outputs", "env", "steps", "fixture", "tmp", "item", "index"}
+var ReservedRoots = []string{"outputs", "env", "steps", "needs", "fixture", "tmp", "item", "index"}
 
 // rootIdentifier is what a step id must look like to be bound as a root: a
 // CEL identifier, which is also a Go template field name.
@@ -106,5 +113,8 @@ func stepCELVars(outputs map[string]any, scope *StepScope) map[string]any {
 	vars["outputs"] = outputs
 	vars["env"] = scope.Env.Map()
 	vars["steps"] = scope.StepOutputs()
+	if needs := scope.Needs(); needs != nil {
+		vars["needs"] = needs
+	}
 	return vars
 }

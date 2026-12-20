@@ -39,7 +39,7 @@ var _ = Describe("Fixture runtime isolation", func() {
 	})
 	It("preserves isolated node results, progress, and child environment", func() {
 		dir := GinkgoT().TempDir()
-		tree, err := fixtures.ParseMarkdownDocument("runtime", "| Name | Command | CEL |\n| --- | --- | --- |\n| environment | printenv GAVEL_RUNTIME_TEST | stdout == 'child\\n' |\n", dir)
+		tree, err := fixtures.ParseMarkdownDocument("runtime", "| Name | Command | CEL |\n| --- | --- | --- |\n| environment | printenv GAVEL_RUNTIME_TEST | stdout == 'child\\n' |\n", dir, fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		executable, err := os.Executable()
 		Expect(err).NotTo(HaveOccurred())

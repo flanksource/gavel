@@ -30,7 +30,7 @@ var _ = Describe("RunNodes prepares the document's setup", func() {
 	runDocument := func(body string, opts RunOptions) []FixtureResult {
 		GinkgoHelper()
 		path := writeDocument("setup.fixture.yaml", body)
-		file, err := ParseFixtureFile(path)
+		file, err := ParseFixtureFile(path, ParseOptions{})
 		Expect(err).ToNot(HaveOccurred())
 		opts.WorkDir = filepath.Dir(path)
 		results, _, err := RunNodes(context.Background(), []*FixtureNode{file}, opts)

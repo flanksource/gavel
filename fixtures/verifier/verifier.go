@@ -70,6 +70,9 @@ type Verifier struct {
 	// Timeout is the confinement bound the caller applies to the whole document.
 	// Zero means the caller's context is the only bound.
 	Timeout time.Duration
+	// Includes are partials (paths relative to the run's cwd, or gavel:<name>)
+	// merged under the document, below its own include: (the Includes option).
+	Includes []string
 
 	retry    *retryPredicate
 	progress func(api.VerifyReport)
@@ -95,6 +98,11 @@ func NewVerifier(document string) (*Verifier, error) {
 	return &Verifier{Document: document, retry: retry}, nil
 }
 
+// Includes sets the partials every run merges under the document.
+func Includes(refs ...string) func(*Verifier) {
+	return func(v *Verifier) { v.Includes = refs }
+}
+
 // SetProgress implements capverify.ProgressVerifier: each execution snapshot the
 // fixture engine publishes is forwarded as a `running` report, so a reader
 // watches the same tree fill in that it will read the verdict from.
@@ -112,7 +120,8 @@ func (v *Verifier) Verify(ctx context.Context, cwd string, changed []string) (ca
 		ctx, cancel = context.WithTimeout(ctx, v.Timeout)
 		defer cancel()
 	}
-	tree, err := fixtures.ParseMarkdownDocument("definition-of-done", v.Document, cwd)
+	tree, err := fixtures.ParseMarkdownDocument("definition-of-done", v.Document, cwd,
+		fixtures.ParseOptions{Includes: v.Includes, BaseDir: cwd, Origin: "Verifier.Includes"})
 	if err != nil {
 		return capverify.Verdict{}, fmt.Errorf("verify fixture: %w", err)
 	}
