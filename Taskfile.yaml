@@ -179,6 +179,7 @@ tasks:
       GO_TAGS: '{{.GO_TAGS | default ""}}'
       LDFLAGS: -s -w -X main.version={{.VERSION}} -X main.commit={{.COMMIT}} -X main.date={{.DATE}}
     cmds:
+      - task: build:go-tool
       - |
         tags="{{.GO_TAGS}}"
         if [ -n "$tags" ]; then
@@ -186,6 +187,12 @@ tasks:
         else
           go build -ldflags "{{.LDFLAGS}}" -o {{.BINARY_NAME}} {{.MAIN_PACKAGE}}
         fi
+
+  build:go-tool:
+    platforms: [darwin, linux]
+    desc: Build the Go compiler and linker slot wrapper
+    cmds:
+      - go build -o .bin/gavel-go-tool ./cmd/gavel-go-tool
 
   ui:bundle:
     desc: Prepare Gavel's web asset bundle from published dependencies with per-frontend reuse
@@ -314,6 +321,7 @@ tasks:
     internal: false
     deps:
       - menu-bar
+      - build:go-tool
     cmds:
       - |
         gobin=$(go env GOBIN)
@@ -323,6 +331,9 @@ tasks:
         mkdir -p "$gobin"
         if ! cmp -s "{{.BINARY_NAME}}" "$gobin/gavel"; then
           install -m 0755 "{{.BINARY_NAME}}" "$gobin/"
+        fi
+        if [ "{{OS}}" = darwin ] || [ "{{OS}}" = linux ]; then
+          install -m 0755 .bin/gavel-go-tool "$gobin/"
         fi
         if [ "{{OS}}" = darwin ] && ! cmp -s .bin/gavel-menu-bar "$gobin/gavel-menu-bar"; then
           install -m 0755 .bin/gavel-menu-bar "$gobin/"
@@ -373,7 +384,7 @@ tasks:
   clean:
     desc: Clean build artifacts
     cmds:
-      - rm -f {{.BINARY_NAME}} .bin/gavel-menu-bar
+      - rm -f {{.BINARY_NAME}} .bin/gavel-menu-bar .bin/gavel-go-tool
       - rm -f coverage.out coverage.html
       - rm -rf dist/
       - go clean -cache

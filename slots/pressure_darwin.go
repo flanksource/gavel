@@ -9,8 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/shirou/gopsutil/v4/cpu"
-	"github.com/shirou/gopsutil/v4/load"
 	"golang.org/x/sys/unix"
 )
 
@@ -36,22 +34,9 @@ func sampleHost(ctx context.Context) (pressureSample, error) {
 	if err != nil {
 		return pressureSample{}, err
 	}
-	times, err := cpu.TimesWithContext(ctx, false)
-	if err != nil {
-		return pressureSample{}, fmt.Errorf("host CPU times: %w", err)
-	}
-	if len(times) != 1 {
-		return pressureSample{}, fmt.Errorf("expected one aggregate CPU time, got %d", len(times))
-	}
-	average, err := load.AvgWithContext(ctx)
-	if err != nil {
-		return pressureSample{}, fmt.Errorf("host CPU load: %w", err)
-	}
-	total := times[0].User + times[0].System + times[0].Nice + times[0].Idle
 	return pressureSample{
 		Boot: boot, PageSize: uint64(os.Getpagesize()), SwapIn: in, SwapOut: out, MemoryWarning: level != 1,
-		CPULoad: average.Load1 / float64(runtime.NumCPU()), CPUTotal: total, CPUUsed: total - times[0].Idle,
-	}, nil
+	}.withCPU(ctx)
 }
 
 func parseDarwinSwap(data string) (uint64, uint64, error) {

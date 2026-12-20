@@ -10,9 +10,23 @@ import (
 	"github.com/gofrs/flock"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/shirou/gopsutil/v4/cpu"
 )
 
 var _ = Describe("Inspecting slots", func() {
+	It("computes user, kernel and idle shares from two host readings", func() {
+		before := cpu.TimesStat{User: 20, Idle: 10}
+		after := cpu.TimesStat{User: 48, Nice: 2, System: 15, Irq: 3, Softirq: 2, Idle: 55, Iowait: 5}
+		var usage HostUsage
+		usage.cpuShares(before, after)
+		Expect(usage).To(Equal(HostUsage{User: 30, Kernel: 20, Idle: 50}))
+		usage.cpuShares(before, before)
+		Expect(usage.CPUErr).To(HaveOccurred())
+	})
+	It("combines per-core CPU readings before calculating utilization", func() {
+		cores := []cpu.TimesStat{{User: 12, Nice: 2, Idle: 3}, {User: 1, System: 5, Idle: 8}}
+		Expect(sumCPUTimes(cores)).To(Equal(cpu.TimesStat{User: 13, Nice: 2, System: 5, Idle: 11}))
+	})
 	var root, cache, repo, project, projectPool string
 	limits := Limits{Global: 2, Project: 1}
 	BeforeEach(func() {
@@ -35,9 +49,9 @@ var _ = Describe("Inspecting slots", func() {
 
 		Expect(Leases()).To(ConsistOf(
 			leaseAt(project, projectPool, 1, 0, status.LeaseHeld),
-			leaseAt("", "global", 2, 0, status.LeaseHeld),
+			leaseAt(repo, "global", 2, 0, status.LeaseHeld),
 		))
-		pools, err := Inspect(cache)
+		pools, err := Inspect(cache, ToolLimits{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(pools).To(HaveLen(2))
 		Expect(pools[0].Name).To(Equal("global"))
@@ -54,13 +68,35 @@ var _ = Describe("Inspecting slots", func() {
 
 		Expect(lease.Close()).To(Succeed())
 		Expect(Leases()).To(BeEmpty())
-		pools, err = Inspect(cache)
+		pools, err = Inspect(cache, ToolLimits{})
 		Expect(err).NotTo(HaveOccurred())
 		for _, pool := range pools {
 			Expect(pool.Held).To(BeEmpty(), "the stale owner record of %s is not a holder", pool.Name)
 		}
 	})
 
+	It("keeps the global owner's directory and resolves the idle project", func(ctx SpecContext) {
+		lease, err := acquire(ctx, "go test")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(lease.Close)
+		pools, err := Inspect(cache, ToolLimits{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(pools[0].Held[0].Owner.Project).To(Equal(repo))
+		Expect(lease.Close()).To(Succeed())
+		Expect(Inspect(cache, ToolLimits{})).To(ContainElement(HaveField("Project", project)))
+	})
+
+	It("distinguishes linked worktrees even with only a project limit", func(ctx SpecContext) {
+		worktree := filepath.Join(root, "branch")
+		slotGit(repo, "worktree", "add", "-q", "--detach", worktree)
+		lease, err := Acquire(ctx, Request{Limits: Limits{Project: 1}, CacheDir: cache, WorkDir: worktree, Command: "go test"})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(lease.Close)
+		pools, err := Inspect(cache, ToolLimits{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(pools[0].Project).To(Equal(project))
+		Expect(pools[0].Held[0].Owner.WorkDir).To(Equal(worktree))
+	})
 	It("tracks a queued Acquire until it gives up", func(ctx SpecContext) {
 		held, err := acquire(ctx, "go test ./a")
 		Expect(err).NotTo(HaveOccurred())
@@ -85,7 +121,7 @@ var _ = Describe("Inspecting slots", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(os.WriteFile(status.Path(cache, os.Getpid()), data, 0o600)).To(Succeed())
 
-		pools, err := Inspect(cache)
+		pools, err := Inspect(cache, ToolLimits{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(pools).To(HaveLen(1))
 		Expect(pools[0]).To(SatisfyAll(
@@ -103,12 +139,12 @@ var _ = Describe("Inspecting slots", func() {
 		DeferCleanup(lock.Close)
 		Expect(os.WriteFile(path, []byte("{not json"), 0o600)).To(Succeed())
 
-		_, err := Inspect(cache)
+		_, err := Inspect(cache, ToolLimits{})
 		Expect(err).To(MatchError(ContainSubstring(path)))
 	})
 
 	It("is empty before any slot was taken", func() {
-		Expect(Inspect(cache)).To(BeEmpty())
+		Expect(Inspect(cache, ToolLimits{})).To(BeEmpty())
 	})
 })
 

@@ -59,6 +59,8 @@ flagged rather than silently ignored.
 
 ## Machine-wide slots
 
+Run `gavel slots configure` to edit the global ceiling, default project share, Go compiler and linker limits, and the two adaptive scheduling settings in `~/.gavel.yaml`. Use `gavel slots configure --project` to edit only the current repository's override. Clear a limit to remove it. Review the YAML and choose **Save** to apply the change. **Cancel** leaves the file untouched. Go commands also need the [Go tool hook](#go-compiler-and-linker-limits).
+
 `slots.global` and `slots.projectDefault` are read only from `~/.gavel.yaml`. A project's layered `.gavel.yaml` may set `slots.project` to override its default share; the global limit still applies. Each linter invocation and fixture command needs one slot in both configured pools. A batched `go test` (such as `./...`) takes up to one slot per test binary it runs in parallel (its `-p`, by default `GOMAXPROCS`), downgraded to the slots that are free (at least one) rather than waiting for all of them, and runs with `-p` set to the slots it got. Linked worktrees share a project pool identified by their canonical git common directory.
 
 ```yaml
@@ -82,18 +84,51 @@ slots:
   global: 75%
 ```
 
-Every two seconds, Gavel samples CPU and memory pressure and swap activity in the shared slot cache. Sustained CPU or memory pressure reduces new admissions. Active swap-out, or swap-in with memory pressure, pauses admissions. Two consecutive intervals trigger a stop of one supervised test process group at a time, starting with the largest slot grant. A Go batch stops as a unit. Interrupted work is reported as `host-swapping` and remains eligible for rerun. After 20 healthy seconds, Gavel admits one slot and restores more capacity gradually.
+Every two seconds, Gavel checks CPU utilization and one-minute load per logical CPU. At least 90% utilization with a load of 1 or higher counts as CPU pressure. Linux also checks CPU stalls and cgroup throttling. Three consecutive pressure samples reduce capacity. Memory pressure alone takes six samples to reduce capacity. Both leave at least one slot available.
+
+Only swap-out accompanied by memory pressure pauses admission. Two consecutive intervals trigger a stop of one supervised test process group at a time, starting with the largest slot grant. A Go batch stops as a unit. Interrupted work is reported as `host-swapping` and remains eligible for rerun. As soon as that condition clears, Gavel reopens one slot after a sustained pause, even if swap-ins continue. Capacity increases gradually after 20 healthy seconds.
+
+### Go compiler and linker limits
+
+On macOS and Linux, independent Go commands can share compiler and linker limits. Install the wrapper from the Gavel source checkout with `go install ./cmd/gavel-go-tool` or `make install`. Add these keys under `slots` in `~/.gavel.yaml` on the machine running Go.
+
+```yaml
+slots:
+  go:
+    compile: 4
+    link: 1
+    adaptive: true
+```
+
+`compile` and `link` accept positive counts or CPU percentages. Configure at least one. An omitted tool runs without a limit. `slots.go.adaptive` defaults to false. When enabled it scales each ceiling with the host pressure controller, keeps at least one slot per tool during ordinary pressure and pauses new tools during swap-out accompanied by memory pressure. It leaves running tools alone. The separate `slots.adaptive` setting controls supervised test interruption.
+
+With the install directory on PATH, add the hook to the environment of each participating shell or IDE. Run this once after setting your other Go flags.
+
+```sh
+export GOFLAGS="$(go env GOFLAGS) -toolexec=$(command -v gavel-go-tool)"
+go env GOFLAGS
+gavel slots
+```
+
+Use the same user cache directory across processes. The hook runs for builds, tests and installs that honor these flags, including nested Go commands under a Gavel lease. It passes version queries and other tools through unchanged. Each tool holds a separate OS lock until it exits. Direct tool invocations and commands that replace the hook bypass the caps. Remove the hook from `GOFLAGS` before uninstalling the binary or removing its configuration.
 
 ### Seeing who holds slots
 
-`gavel slots` lists every pool with the processes holding a slot and those queued for one. `--project` keeps only the global pool and the current repository's, and `--format json` suits scripts.
+`gavel slots` shows live CPU, memory and swap bars even when adaptive scheduling is off. CPU shows the share of time spent in user code, the kernel and idle across all cores. Memory and swap show used and total bytes. These bars measure the whole machine, including processes outside Gavel.
 
-Adaptive pools also show the current slot limit, configured ceiling, pressure reason, sample age and swap rates.
+The summary shows global and Go tool capacity, running processes and queued requests. The table groups slots held by the same lease into one row and shows each waiting request separately. Directory names include enough parent directories to distinguish checkouts with the same name.
+
+Adaptive pools show the effective limit, configured ceiling, pressure reason and sample age. Swap arrows show bytes per second out (↑) and in (↓). Use `--all` to include idle pools, `--verbose` for individual slots and `--project` for machine-wide pools and the current repository. JSON always includes individual slots and idle pools with full directory paths, stable pool IDs and numeric swap rates when available.
 
 ```bash
 gavel slots
+gavel slots --all --verbose
 gavel slots --project --format json
+gavel slots cleanup --dry-run
+gavel slots cleanup
 ```
+
+Gavel checks for stale project pools at most once an hour when acquiring slots or listing pools. An unused pool becomes eligible after 30 days of inactivity if the Git common directory still exists, or 24 hours after Gavel first observes it missing. A returning repository resets the missing timer. Cleanup skips active pools and removes only project slot metadata. Use `gavel slots cleanup --dry-run` to preview eligible pools or `gavel slots cleanup` to run a sweep immediately.
 
 Each running `gavel test`, `gavel lint` and `gavel fixtures` also publishes its status to `status/<pid>.json` in the cache directory. The status carries the run's test counts, the same task-group progress the test UI shows (test packages, linters, prompt lint, fixtures), the tasks running now, and the slots the process holds or waits for. The file is rewritten when anything changes and removed when the run ends. Once a run has lasted 30 seconds it also serves the status on `status/<pid>.sock`: `GET /status` returns it, and `GET /status/stream` streams each change as a server-sent event. `telltale top` reads these to show each gavel process's progress and slots live. Other tools can use the Go client in `github.com/flanksource/gavel/sdk/status`.
 

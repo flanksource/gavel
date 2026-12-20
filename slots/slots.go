@@ -2,8 +2,6 @@ package slots
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,7 +14,6 @@ import (
 
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/sdk/status"
-	"github.com/flanksource/gavel/workspace"
 	"github.com/gofrs/flock"
 	"github.com/google/uuid"
 )
@@ -32,6 +29,7 @@ type Request struct {
 }
 
 type Lease struct {
+	guard      *flock.Flock
 	locks      []*flock.Flock
 	tracked    []int
 	count      int
@@ -76,6 +74,7 @@ type pool struct {
 // Owner is the record a holder writes into the slot file it locked. It
 // outlives the lock, so only a held lock's record names a live holder.
 type Owner struct {
+	WorkDir string    `json:"work_dir,omitempty"`
 	PID     int       `json:"pid"`
 	Command string    `json:"command"`
 	Project string    `json:"project,omitempty"`
@@ -88,7 +87,7 @@ func Acquire(ctx context.Context, request Request) (*Lease, error) {
 	return acquire(ctx, request, newController)
 }
 
-func acquire(ctx context.Context, request Request, control func(pool) *controller) (*Lease, error) {
+func acquire(ctx context.Context, request Request, control func(pool) *controller) (result *Lease, err error) {
 	if request.Limits.Global < 0 || request.Limits.Project < 0 {
 		return nil, fmt.Errorf("slots: negative limits")
 	}
@@ -105,14 +104,49 @@ func acquire(ctx context.Context, request Request, control func(pool) *controlle
 	if os.Getenv(HeldEnv) != "" {
 		return &Lease{inherited: true}, nil
 	}
+	if request.CacheDir == "" {
+		request.CacheDir, err = status.CacheDir()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if request.WorkDir == "" {
+		request.WorkDir = "."
+	}
+	request.WorkDir, err = filepath.Abs(request.WorkDir)
+	if err != nil {
+		return nil, err
+	}
 	pools, err := request.pools(ctx)
 	if err != nil {
 		return nil, err
 	}
-	owner := Owner{PID: os.Getpid(), Command: request.Command}
+	autoCleanup(request.CacheDir)
+	if request.Limits.Project > 0 {
+		if err := os.MkdirAll(filepath.Join(request.CacheDir, "slots"), 0700); err != nil {
+			return nil, err
+		}
+		var guard *flock.Flock
+		guard, err = protectProject(ctx, pools[0])
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			if result != nil {
+				result.guard = guard
+			} else {
+				err = errors.Join(err, guard.Close())
+			}
+		}()
+	}
+	for _, p := range pools {
+		if err := os.MkdirAll(p.dir, 0700); err != nil {
+			return nil, fmt.Errorf("slots %s: %w", p.name, err)
+		}
+	}
+	owner := Owner{PID: os.Getpid(), Command: request.Command, LeaseID: uuid.NewString(), WorkDir: request.WorkDir}
 	var adaptive *controller
 	if request.Limits.Adaptive {
-		owner.LeaseID = uuid.NewString()
 		adaptive = control(pools[len(pools)-1])
 	}
 	resume := pauseTimeouts(ctx)
@@ -152,16 +186,6 @@ func acquire(ctx context.Context, request Request, control func(pool) *controlle
 }
 
 func (r Request) pools(ctx context.Context) ([]pool, error) {
-	if r.WorkDir == "" {
-		r.WorkDir = "."
-	}
-	if r.CacheDir == "" {
-		dirs, err := workspace.Resolve(r.WorkDir)
-		if err != nil {
-			return nil, err
-		}
-		r.CacheDir = dirs.User.Cache
-	}
 	var pools []pool
 	if r.Limits.Project > 0 {
 		project, id, err := ProjectDir(ctx, r.WorkDir)
@@ -171,12 +195,7 @@ func (r Request) pools(ctx context.Context) ([]pool, error) {
 		pools = append(pools, pool{name: "project/" + id, dir: filepath.Join(r.CacheDir, "slots", "projects", id), project: project, limit: r.Limits.Project})
 	}
 	if r.Limits.Global > 0 {
-		pools = append(pools, pool{name: "global", dir: filepath.Join(r.CacheDir, "slots", "global"), limit: r.Limits.Global})
-	}
-	for _, p := range pools {
-		if err := os.MkdirAll(p.dir, 0o700); err != nil {
-			return nil, fmt.Errorf("slots %s: %w", p.name, err)
-		}
+		pools = append(pools, pool{name: "global", dir: filepath.Join(r.CacheDir, "slots", "global"), project: r.WorkDir, limit: r.Limits.Global})
 	}
 	return pools, nil
 }
@@ -198,8 +217,7 @@ func ProjectDir(ctx context.Context, dir string) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	hash := sha256.Sum256([]byte(common))
-	return common, hex.EncodeToString(hash[:]), nil
+	return common, projectID(common), nil
 }
 
 // Never hold a global slot while waiting for a project's pool, or a busy
@@ -283,8 +301,15 @@ func (l *Lease) Close() error {
 		return nil
 	}
 	l.once.Do(func() {
+		if l.guard != nil {
+			now := time.Now()
+			l.err = os.Chtimes(l.locks[0].Path(), now, now)
+		}
 		for i := len(l.locks) - 1; i >= 0; i-- {
 			l.err = errors.Join(l.err, l.locks[i].Close())
+		}
+		if l.guard != nil {
+			l.err = errors.Join(l.err, l.guard.Close())
 		}
 		untrack(l.tracked...)
 	})

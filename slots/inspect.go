@@ -18,7 +18,7 @@ import (
 
 // PoolStatus is one pool as every gavel process on the machine uses it.
 type PoolStatus struct {
-	// Name is "global" or "project/<id>".
+	// Name is "global", "go/<tool>" or "project/<id>".
 	Name    string `json:"name"`
 	Project string `json:"project,omitempty"`
 	// Limit is the largest limit a current holder or waiter took the pool
@@ -55,7 +55,17 @@ type Waiter struct {
 // Inspect reads every pool under cache. A slot counts as held only while its
 // lock is: the probe takes a shared lock for an instant, so an Acquire racing
 // it may skip that slot for one retry.
-func Inspect(cache string) ([]PoolStatus, error) {
+func Inspect(cache string, tools ToolLimits) (result []PoolStatus, err error) {
+	autoCleanup(cache)
+	if _, statErr := os.Stat(filepath.Join(cache, "slots", "projects")); statErr == nil {
+		lock := flock.New(filepath.Join(cache, "slots", "cleanup.lock"))
+		if err := lock.RLock(); err != nil {
+			return nil, err
+		}
+		defer func() { err = errors.Join(err, lock.Close()) }()
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return nil, statErr
+	}
 	dirs, err := poolDirs(cache)
 	if err != nil {
 		return nil, err
@@ -82,6 +92,14 @@ func Inspect(cache string) ([]PoolStatus, error) {
 		}
 	}
 	for _, s := range statuses {
+		if global := pools["global"]; global != nil {
+			for i := range global.Held {
+				owner := &global.Held[i].Owner
+				if owner.PID == s.PID {
+					owner.Project = cmp.Or(owner.Project, s.WorkDir)
+				}
+			}
+		}
 		for _, lease := range s.Slots {
 			if lease.State != status.LeaseWaiting {
 				continue
@@ -91,9 +109,32 @@ func Inspect(cache string) ([]PoolStatus, error) {
 				pool = &PoolStatus{Name: lease.Pool}
 				pools[lease.Pool] = pool
 			}
+			lease.Project = cmp.Or(lease.Project, s.WorkDir)
+			if strings.HasPrefix(pool.Name, "project/") {
+				pool.Project = cmp.Or(pool.Project, lease.Project)
+				lease.Project = cmp.Or(s.WorkDir, lease.Project)
+			}
 			pool.Waiting = append(pool.Waiting, Waiter{PID: s.PID, Lease: lease})
-			pool.Project = cmp.Or(pool.Project, lease.Project)
 			pool.Limit = max(pool.Limit, lease.Limit)
+		}
+	}
+	for _, tool := range []string{"compile", "link"} {
+		name := "go/" + tool
+		p := pools[name]
+		limit := tools.Limit(tool)
+		if limit == 0 {
+			if p != nil && len(p.Held)+len(p.Waiting) == 0 {
+				delete(pools, name)
+			}
+			continue
+		}
+		if p == nil {
+			p = &PoolStatus{Name: name}
+			pools[name] = p
+		}
+		p.Limit = limit
+		if global := pools["global"]; tools.Adaptive && global != nil && global.Pressure != nil {
+			p.Pressure = global.Pressure.ForTool(limit)
 		}
 	}
 	return sortPools(pools), nil
@@ -113,10 +154,12 @@ func (s adaptiveState) status(now time.Time) *PressureStatus {
 func poolDirs(cache string) (map[string]string, error) {
 	root := filepath.Join(cache, "slots")
 	dirs := map[string]string{}
-	if _, err := os.Stat(filepath.Join(root, "global")); err == nil {
-		dirs["global"] = filepath.Join(root, "global")
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+	for _, name := range []string{"global", "go/compile", "go/link"} {
+		if _, err := os.Stat(filepath.Join(root, name)); err == nil {
+			dirs[name] = filepath.Join(root, name)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
 	}
 	projects, err := os.ReadDir(filepath.Join(root, "projects"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -145,13 +188,16 @@ func inspectPool(name, dir string) (PoolStatus, error) {
 		}
 		pool.Limit = max(pool.Limit, index+1)
 		path := filepath.Join(dir, entry.Name())
-		owner, held, err := probe(path)
+		projectPool := strings.HasPrefix(name, "project/")
+		owner, held, err := probe(path, projectPool && pool.Project == "")
 		if err != nil {
 			return PoolStatus{}, err
 		}
+		if projectPool {
+			pool.Project = cmp.Or(pool.Project, owner.Project)
+		}
 		if held {
 			pool.Held = append(pool.Held, Slot{Index: index, Owner: owner})
-			pool.Project = cmp.Or(pool.Project, owner.Project)
 			heldLimit = max(heldLimit, owner.Limit)
 		}
 	}
@@ -161,13 +207,13 @@ func inspectPool(name, dir string) (PoolStatus, error) {
 }
 
 // probe reports whether another process holds the slot file, and its owner record.
-func probe(path string) (Owner, bool, error) {
+func probe(path string, readIdleProject bool) (Owner, bool, error) {
 	lock := flock.New(path)
 	free, err := lock.TryRLock()
 	if err != nil {
 		return Owner{}, false, errors.Join(fmt.Errorf("probe slot %s: %w", path, err), lock.Close())
 	}
-	if free {
+	if free && !readIdleProject {
 		return Owner{}, false, lock.Close()
 	}
 	data, err := os.ReadFile(path)
@@ -180,7 +226,7 @@ func probe(path string) (Owner, bool, error) {
 			return Owner{}, false, errors.Join(fmt.Errorf("decode slot owner %s: %w", path, err), lock.Close())
 		}
 	}
-	return owner, true, lock.Close()
+	return owner, !free, lock.Close()
 }
 
 func sortPools(pools map[string]*PoolStatus) []PoolStatus {

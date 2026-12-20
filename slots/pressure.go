@@ -1,7 +1,12 @@
 package slots
 
 import (
+	"context"
+	"fmt"
+	"runtime"
 	"time"
+
+	"github.com/shirou/gopsutil/v4/load"
 )
 
 const (
@@ -36,6 +41,21 @@ type pressureSample struct {
 type pressure struct {
 	cpu, memory, healthy bool
 	swapIn, swapOut      float64
+}
+
+func (sample pressureSample) withCPU(ctx context.Context) (pressureSample, error) {
+	times, err := hostCPU(ctx)
+	if err != nil {
+		return pressureSample{}, fmt.Errorf("host CPU times: %w", err)
+	}
+	average, err := load.AvgWithContext(ctx)
+	if err != nil {
+		return pressureSample{}, fmt.Errorf("host CPU load: %w", err)
+	}
+	sample.CPUUsed = times.User + times.Nice + times.System + times.Irq + times.Softirq
+	sample.CPUTotal = sample.CPUUsed + times.Idle + times.Iowait + times.Steal
+	sample.CPULoad = average.Load1 / float64(runtime.NumCPU())
+	return sample, nil
 }
 
 func (now pressureSample) since(last pressureSample) (pressure, bool) {
@@ -117,29 +137,21 @@ func (s adaptiveState) fresh(now time.Time) bool {
 
 func (s *adaptiveState) apply(p pressure, now time.Time) {
 	s.SwapIn, s.SwapOut = p.swapIn, p.swapOut
-	switch {
-	case p.swapOut > 0 || p.swapIn > 0 && p.memory:
+	if p.swapOut > 0 && p.memory {
 		s.SwapIntervals = min(2, s.SwapIntervals+1)
 		s.Swapping = s.Swapping || s.SwapIntervals == 2
 		s.Healthy, s.Pressured = 0, 0
 		s.Pressure = HostSwapping
 		return
-	case s.Swapping:
-		s.SwapIntervals = 0
-		if p.healthy && p.swapIn == 0 {
-			s.Healthy++
-			if s.Healthy >= healthySamples {
-				s.Swapping = false
-				s.Capacity, s.Changed = 1, now
-				s.Pressure = "recovering"
-			}
-		} else {
-			s.Healthy = 0
-		}
-		return
-	default:
-		s.SwapIntervals = 0
 	}
+	if s.Swapping {
+		s.Capacity, s.Changed = 1, now
+		s.Healthy = 0
+	}
+	if s.Swapping || s.SwapIntervals > 0 {
+		s.Pressure = "recovering"
+	}
+	s.Swapping, s.SwapIntervals = false, 0
 	s.adjust(p, now)
 }
 
@@ -147,12 +159,16 @@ func (s *adaptiveState) adjust(p pressure, now time.Time) {
 	switch {
 	case p.cpu || p.memory:
 		s.Pressure = "cpu-pressure"
-		if p.memory {
+		if !p.cpu {
 			s.Pressure = "memory-pressure"
 		}
 		s.Healthy = 0
 		s.Pressured++
-		if s.Pressured >= 3 && now.Sub(s.Changed) >= 3*sampleInterval {
+		intervals := 3
+		if !p.cpu {
+			intervals = 6
+		}
+		if s.Pressured >= intervals && now.Sub(s.Changed) >= time.Duration(intervals)*sampleInterval {
 			s.Capacity, s.Changed = max(1, s.Capacity-max(1, s.Capacity/4)), now
 		}
 	case p.healthy:

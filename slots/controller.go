@@ -16,6 +16,7 @@ import (
 const stateFile = "pressure.json"
 
 type controller struct {
+	quiet  bool
 	global pool
 	sample func(context.Context) (pressureSample, error)
 	now    func() time.Time
@@ -116,7 +117,7 @@ func (c *controller) update(state adaptiveState, sample pressureSample, probeErr
 	}
 	if probeErr != nil {
 		state.ProbeError = probeErr.Error()
-		if before.ProbeError != state.ProbeError {
+		if !c.quiet && before.ProbeError != state.ProbeError {
 			logger.Warnf("Adaptive slots could not sample host pressure: %v", probeErr)
 		}
 		return c.save(state)
@@ -136,7 +137,7 @@ func (c *controller) update(state adaptiveState, sample pressureSample, probeErr
 	if err := c.selectVictim(&state, sample.At); err != nil {
 		return err
 	}
-	if state.Pressure != before.Pressure || state.admission() != before.admission() || state.Stopping != "" && state.Stopping != before.Stopping {
+	if !c.quiet && (state.Pressure != before.Pressure || state.admission() != before.admission() || state.Stopping != "" && state.Stopping != before.Stopping) {
 		logger.Infof("Adaptive slots: admission %d/%d, pressure %s, swap in %.0f B/s, swap out %.0f B/s",
 			state.admission(), state.Ceiling, state.Pressure, state.SwapIn, state.SwapOut)
 	}
