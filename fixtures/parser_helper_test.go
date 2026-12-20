@@ -32,7 +32,7 @@ Test fixture with multiple code blocks.
 	require.NoError(t, err)
 
 	// Parse using helper
-	node, err := ParseFixtureForTest(fixtureFile)
+	node, err := ParseFixtureForTest(fixtureFile, ParseOptions{})
 	require.NoError(t, err)
 	require.NotNil(t, node)
 

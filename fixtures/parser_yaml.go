@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/flanksource/gavel/fixtures/records"
 	"github.com/flanksource/gavel/internal/yamldiag"
-	"github.com/goccy/go-yaml"
 )
 
 // FixtureDocumentKind is the `kind:` of a YAML/JSON fixture document.
@@ -31,21 +29,24 @@ func IsStructuredFixtureFile(path string) bool {
 
 // ParseFixtureFile parses one fixture file into a FileNode tree, choosing the
 // frontend by extension: markdown, or a YAML/JSON fixture document.
-func ParseFixtureFile(path string) (*FixtureNode, error) {
+func ParseFixtureFile(path string, opts ParseOptions) (*FixtureNode, error) {
 	if !IsStructuredFixtureFile(path) {
-		return ParseMarkdownFixturesWithTree(path)
+		return ParseMarkdownFixturesWithTree(path, opts)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read fixture file: %w", err)
 	}
-	return ParseFixtureDocuments(path, data)
+	return ParseFixtureDocuments(path, data, opts)
 }
 
 // fixtureDocument is one `kind: Fixture` document.
 type fixtureDocument struct {
 	Kind     string          `json:"kind"`
 	Name     string          `json:"name,omitempty"`
+	// DocumentSpec is the document as a node of the file's DAG: id, needs,
+	// if, outputs and group.
+	DocumentSpec
 	Defaults *StepDefaults   `json:"defaults,omitempty"`
 	Setup    *SetupSpec      `json:"setup,omitempty"`
 	Env      map[string]any  `json:"env,omitempty"`
@@ -56,22 +57,24 @@ type fixtureDocument struct {
 	// Connections is the document's `connections:` (ConnectionSet).
 	Connections *ConnectionSet `json:"connections,omitempty"`
 	// Records is the document's record store and threshold (FrontMatter.Records).
-	Records records.Spec      `json:"records,omitzero"`
-	Steps   []json.RawMessage `json:"steps"`
+	Records records.Spec `json:"records,omitzero"`
+	// Include lists the partials merged under this document (ParseOptions.Includes first).
+	Include []string `json:"include,omitempty"`
+	// Hooks are the document's step hooks, merged by name over its includes'.
+	Hooks []HookSpec        `json:"hooks,omitempty"`
+	Steps []json.RawMessage `json:"steps"`
 }
 
 // ParseFixtureDocuments parses a (multi-document) YAML or JSON fixture file
 // into the node tree every runner walks: a FileNode, a SectionNode per
 // document when there are several, and a TestNode per step whose FixtureTest
 // carries the step (Step) and the document's env/setup (FrontMatter). Every
-// step is validated against its kind before anything runs.
-func ParseFixtureDocuments(path string, data []byte) (*FixtureNode, error) {
-	docs, err := decodeFixtureDocuments(data)
+// step is validated against its kind before anything runs. opts.Includes are
+// merged under every document, below its own include:.
+func ParseFixtureDocuments(path string, data []byte, opts ParseOptions) (*FixtureNode, error) {
+	docs, err := loadFixtureDocuments(path, data, opts)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if len(docs) == 0 {
-		return nil, fmt.Errorf("%s: no fixture documents", path)
+		return nil, err
 	}
 	spans, err := stepSpans(data)
 	if err != nil {
@@ -91,8 +94,8 @@ func ParseFixtureDocuments(path string, data []byte) (*FixtureNode, error) {
 	setups := 0
 	for i, doc := range docs {
 		label := fmt.Sprintf("document %d", i+1)
-		if doc.Name != "" {
-			label = doc.Name
+		if name := firstNonEmpty(doc.Name, doc.ID); name != "" {
+			label = name
 		}
 		if doc.Setup != nil {
 			setups++
@@ -119,6 +122,9 @@ func ParseFixtureDocuments(path string, data []byte) (*FixtureNode, error) {
 	if setups > 1 {
 		return nil, fmt.Errorf("%s: %d documents declare setup:, a file prepares one", path, setups)
 	}
+	if err := validateDocuments(docs); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	if err := validateSteps(steps); err != nil {
 		var diagnostic *yamldiag.Error
 		if errors.As(err, &diagnostic) {
@@ -129,35 +135,44 @@ func ParseFixtureDocuments(path string, data []byte) (*FixtureNode, error) {
 	return file, nil
 }
 
-func decodeFixtureDocuments(data []byte) ([]fixtureDocument, error) {
-	decoder := yaml.NewDecoder(bytes.NewReader(data), yaml.UseOrderedMap())
-	var docs []fixtureDocument
-	for i := 1; ; i++ {
-		var raw any
-		if err := decoder.Decode(&raw); err != nil {
-			if errors.Is(err, io.EOF) {
-				return docs, nil
-			}
-			return nil, fmt.Errorf("document %d: %w", i, err)
-		}
-		if raw == nil {
-			continue
-		}
-		encoded, err := encodeOrderedJSON(raw)
-		if err != nil {
-			return nil, fmt.Errorf("document %d: %w", i, err)
-		}
+// loadFixtureDocuments decodes the Fixture documents of one file with their
+// includes merged in; a file of (or mixing in) FixturePartial documents is refused.
+func loadFixtureDocuments(path string, data []byte, opts ParseOptions) ([]fixtureDocument, error) {
+	raws, err := decodeRawDocuments(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := refusePartialFile(path, raws); err != nil {
+		return nil, err
+	}
+	docs, err := decodeFixtureDocuments(raws)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if len(docs) == 0 {
+		return nil, fmt.Errorf("%s: no fixture documents", path)
+	}
+	if err := resolveIncludes(path, docs, opts); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return docs, nil
+}
+
+func decodeFixtureDocuments(raws []rawDocument) ([]fixtureDocument, error) {
+	docs := make([]fixtureDocument, 0, len(raws))
+	for _, raw := range raws {
 		var doc fixtureDocument
-		strict := json.NewDecoder(bytes.NewReader(encoded))
+		strict := json.NewDecoder(bytes.NewReader(raw.encoded))
 		strict.DisallowUnknownFields()
 		if err := strict.Decode(&doc); err != nil {
-			return nil, fmt.Errorf("document %d: %w", i, err)
+			return nil, fmt.Errorf("document %d: %w", raw.index, err)
 		}
 		if doc.Kind != FixtureDocumentKind {
-			return nil, fmt.Errorf("document %d: want kind: %s, got %q", i, FixtureDocumentKind, doc.Kind)
+			return nil, fmt.Errorf("document %d: want kind: %s, got %q", raw.index, FixtureDocumentKind, doc.Kind)
 		}
 		docs = append(docs, doc)
 	}
+	return docs, nil
 }
 
 // parsedStep is one step with the label validation errors name it by.
@@ -183,6 +198,7 @@ func lowerDocument(doc fixtureDocument, docName, path, sourceDir string, parent 
 		addDocumentStep(doc, parent, &spec, sourceDir, &FixtureOrigin{File: path, Kind: "params", SectionPath: docName})
 		steps = append(steps, parsedStep{label: "params", spec: &spec})
 	}
+	first := len(steps)
 	for i, raw := range doc.Steps {
 		spec, err := splitStep(raw)
 		label := stepIndexLabel(i, spec)
@@ -192,6 +208,9 @@ func lowerDocument(doc fixtureDocument, docName, path, sourceDir string, parent 
 		addDocumentStep(doc, parent, &spec, sourceDir, &FixtureOrigin{File: path, Kind: "step", SectionPath: docName, RowIndex: i + 1,
 			Line: spans[i].start, EndLine: spans[i].end})
 		steps = append(steps, parsedStep{label: label, spec: &spec, path: path, span: spans[i]})
+	}
+	if err := resolveStepHooks(doc.Hooks, steps[first:]); err != nil {
+		return nil, err
 	}
 	return steps, nil
 }
@@ -206,6 +225,10 @@ func addDocumentStep(doc fixtureDocument, parent *FixtureNode, spec *StepSpec, s
 	test.Records = doc.Records
 	test.Setup = doc.Setup
 	test.RunsOn = doc.RunsOn
+	if doc.declared() {
+		document := doc.DocumentSpec
+		test.Document = &document
+	}
 	parent.AddChild(&FixtureNode{Name: name, Type: TestNode, Test: test, Origin: origin})
 }
 
