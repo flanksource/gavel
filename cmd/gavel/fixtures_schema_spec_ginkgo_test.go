@@ -116,7 +116,7 @@ var _ = g.Describe("fixture document schema", func() {
 		o.Expect(branches["test"]).To(o.HaveKey("paths"))
 		o.Expect(branches["lint"]).To(o.HaveKey("linters"))
 		o.Expect(branches["exec"]).To(o.HaveKey("script"))
-		o.Expect(schema["properties"].(map[string]any)["kind"]).To(o.Equal(map[string]any{"const": "Fixture"}))
+		o.Expect(schema["properties"].(map[string]any)["kind"]).To(o.Equal(map[string]any{"enum": []any{"Fixture", "FixturePartial"}}))
 	})
 })
 
