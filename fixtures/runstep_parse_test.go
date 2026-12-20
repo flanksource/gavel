@@ -12,7 +12,7 @@ func TestParseRunnerSteps(t *testing.T) {
 		"## Lint\n\n" +
 		"```lint\nlinters: [golangci-lint]\n```\n"
 
-	tree, err := ParseMarkdownContentWithTree("suite.md", content, ".", &FrontMatter{})
+	tree, err := ParseMarkdownContentWithTree("suite.md", content, ".", &FrontMatter{}, ParseOptions{})
 	if err != nil {
 		t.Fatalf("ParseMarkdownContentWithTree: %v", err)
 	}

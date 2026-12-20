@@ -1,0 +1,10 @@
+# Declares no include: the caller supplies it, so it passes only with
+#   gavel fixtures fixtures/testdata/hooks/api-include.yaml --include gavel:github-actions
+# Named outside the *.fixture.* discovery glob so `gavel test` never runs it bare.
+kind: Fixture
+name: api include
+steps:
+  - id: greet
+    kind: exec
+    script: echo "greeting=hello" >> "$GITHUB_OUTPUT"
+    cel: outputs.outputs.greeting == 'hello'

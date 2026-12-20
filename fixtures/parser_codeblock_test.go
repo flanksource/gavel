@@ -176,7 +176,7 @@ cel: stdout.contains("ok")
 properties:
   target: api
 `+"```"+`
-`, ".", &FrontMatter{})
+`, ".", &FrontMatter{}, ParseOptions{})
 	assert.NoError(t, err)
 
 	test := firstFixtureTest(tree)
