@@ -56,27 +56,37 @@ func targetGit(ctx context.Context, dir string, args ...string) (string, error) 
 	return strings.TrimSpace(string(out)), nil
 }
 
+// FetchHead checks the PR's source branch is still at t.HeadSHA, which dir holds.
 func (t *RunTarget) FetchHead(ctx context.Context, dir string) error {
-	if t == nil || t.RepositoryURL == "" || !commitSHA.MatchString(t.HeadSHA) {
-		return fmt.Errorf("PR fetch requires a complete source target")
-	}
-	if api := inJob(); api != nil {
-		return t.fetchHeadInJob(ctx, api, dir)
-	}
-	if _, err := targetGit(ctx, dir, "check-ref-format", "refs/heads/"+t.Branch); err != nil {
-		return fmt.Errorf("invalid PR source branch: %w", err)
-	}
-	if _, err := targetGit(ctx, dir, "fetch", "--no-tags", "--no-recurse-submodules", "--", t.RepositoryURL, "refs/heads/"+t.Branch); err != nil {
-		return err
-	}
-	head, err := Revision(ctx, dir, "FETCH_HEAD")
+	head, err := t.liveHead(ctx, dir)
 	if err != nil {
 		return err
 	}
 	if head != t.HeadSHA {
 		return fmt.Errorf("PR source branch advanced from %s to %s; refresh the PR before continuing", t.HeadSHA, head)
 	}
+	if _, err := targetGit(ctx, dir, "cat-file", "-e", t.HeadSHA+"^{commit}"); err != nil {
+		return fmt.Errorf("the checkout doesn't have the PR's head %s: %w", t.HeadSHA, err)
+	}
 	return nil
+}
+
+// liveHead is the PR's source branch head now: fetched into dir, or read through the run API of
+// a run without credentials, whose checkout it is not fetched into.
+func (t *RunTarget) liveHead(ctx context.Context, dir string) (string, error) {
+	if t == nil || t.RepositoryURL == "" || !commitSHA.MatchString(t.HeadSHA) {
+		return "", fmt.Errorf("PR fetch requires a complete source target")
+	}
+	if api := inJob(); api != nil {
+		return headInJob(ctx, api)
+	}
+	if _, err := targetGit(ctx, dir, "check-ref-format", "refs/heads/"+t.Branch); err != nil {
+		return "", fmt.Errorf("invalid PR source branch: %w", err)
+	}
+	if _, err := targetGit(ctx, dir, "fetch", "--no-tags", "--no-recurse-submodules", "--", t.RepositoryURL, "refs/heads/"+t.Branch); err != nil {
+		return "", err
+	}
+	return Revision(ctx, dir, "FETCH_HEAD")
 }
 
 func (t *RunTarget) PushHead(ctx context.Context, dir string) (string, error) {

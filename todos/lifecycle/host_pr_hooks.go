@@ -26,10 +26,39 @@ func (p *prExecution) PreRun(hc *agent.HookContext) error {
 	if snapshot == nil || snapshot.PR == nil {
 		return fmt.Errorf("linked PR provider returned no status before dispatch")
 	}
-	if snapshot.PR.State != "OPEN" || snapshot.PR.HeadRefOID != p.target.HeadSHA || snapshot.PR.HeadRefName != p.target.Branch || snapshot.PR.HeadRepositoryURL != p.target.RepositoryURL {
+	if snapshot.PR.State != "OPEN" || snapshot.PR.HeadRefName != p.target.Branch || snapshot.PR.HeadRepositoryURL != p.target.RepositoryURL {
 		return fmt.Errorf("linked PR source changed since the run was prepared; refresh before dispatch")
 	}
-	return p.target.FetchHead(hc.Context, p.workDir)
+	previous, err := p.target.Refresh(hc.Context, p.workDir)
+	if err != nil || previous == p.target.HeadSHA {
+		return err
+	}
+	// The checkout setup materialises next starts from the refreshed head.
+	if hc.Request == nil || hc.Request.Setup == nil {
+		return fmt.Errorf("PR run has no setup to start from the refreshed head %s", p.target.HeadSHA)
+	}
+	if setup := hc.Request.Setup; setup.Checkout != nil && setup.Checkout.Worktree != nil {
+		checkout, worktree := *setup.Checkout, *setup.Checkout.Worktree
+		worktree.Base = p.target.HeadSHA
+		checkout.Worktree = &worktree
+		setup.Checkout = &checkout
+	}
+	hc.Notify("PR #%d source branch moved from %s to %s since the run was prepared; the run starts from the new head.", p.number, previous, p.target.HeadSHA)
+	return nil
+}
+
+// refreshTurn moves the target to the PR's current head before the turn is pushed, replaying the
+// turn's commits onto it when someone else pushed meanwhile.
+func (p *prExecution) refreshTurn(hc *agent.HookContext, dir string) error {
+	previous, err := p.target.Refresh(hc.Context, dir)
+	if err != nil || previous == p.target.HeadSHA {
+		return err
+	}
+	if err := p.target.Replay(hc.Context, dir, previous); err != nil {
+		return err
+	}
+	hc.Notify("PR #%d source branch moved from %s to %s during the turn; the turn's commits are published on top of it.", p.number, previous, p.target.HeadSHA)
+	return nil
 }
 
 // turnEnvelope is the envelope a PR turn ended with, held to the step's events.
@@ -91,6 +120,9 @@ func (p *prExecution) Post(hc *agent.HookContext, phase agent.Phase) error {
 	}
 	if strings.TrimSpace(string(status)) != "" {
 		return fmt.Errorf("PR turn has uncommitted changes; refusing to push or resolve threads: %s", status)
+	}
+	if err := p.refreshTurn(hc, dir); err != nil {
+		return err
 	}
 	head, err := p.target.PushHead(hc.Context, dir)
 	if err != nil {

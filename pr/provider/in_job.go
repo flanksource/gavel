@@ -124,25 +124,21 @@ func errInJob(what string) error {
 	return fmt.Errorf("%s isn't available inside a sandbox job", what)
 }
 
-// fetchHeadInJob checks the PR's source branch is still at t.HeadSHA, which the job's checkout
-// holds, as FetchHead does with the branch itself.
-func (t *RunTarget) fetchHeadInJob(ctx context.Context, api RunAPI, dir string) error {
+// headInJob is the PR's source branch head as the run API reads it.
+func headInJob(ctx context.Context, api RunAPI) (string, error) {
 	resp, err := api.Do(ctx, http.MethodGet, "pr/head", nil)
 	if err != nil {
-		return fmt.Errorf("read the PR's source branch through its run API: %w", err)
+		return "", fmt.Errorf("read the PR's source branch through its run API: %w", err)
 	}
 	defer resp.Body.Close()
 	var head struct{ SHA string }
 	if err := json.NewDecoder(resp.Body).Decode(&head); err != nil {
-		return fmt.Errorf("decode the PR's source branch: %w", err)
+		return "", fmt.Errorf("decode the PR's source branch: %w", err)
 	}
-	if head.SHA != t.HeadSHA {
-		return fmt.Errorf("PR source branch advanced from %s to %s; refresh the PR before continuing", t.HeadSHA, head.SHA)
+	if !commitSHA.MatchString(head.SHA) {
+		return "", fmt.Errorf("the run API reported PR source head %q, not a commit SHA", head.SHA)
 	}
-	if _, err := targetGit(ctx, dir, "cat-file", "-e", t.HeadSHA+"^{commit}"); err != nil {
-		return fmt.Errorf("the job's checkout doesn't have the PR's head %s: %w", t.HeadSHA, err)
-	}
-	return nil
+	return head.SHA, nil
 }
 
 // pushHeadInJob uploads the commits since t.HeadSHA for the run API to fast-forward the PR's source
