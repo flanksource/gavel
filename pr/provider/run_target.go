@@ -20,6 +20,8 @@ type RunTarget struct {
 	// its base, so the new head no longer descends from HeadSHA. The push stays
 	// leased on HeadSHA either way.
 	Rebase bool `json:"rebase,omitempty"`
+	// RebaseBase pins conflict resolution to the base observed at dispatch.
+	RebaseBase string `json:"rebaseBase,omitempty"`
 }
 
 var commitSHA = regexp.MustCompile(`^[a-fA-F0-9]{40}([a-fA-F0-9]{24})?$`)
@@ -88,8 +90,8 @@ func (t *RunTarget) PushHead(ctx context.Context, dir string) (string, error) {
 	if t.LocalSHA != "" && t.LocalSHA != head {
 		return "", fmt.Errorf("checkout advanced from %s to %s before push", t.LocalSHA, head)
 	}
-	if _, err := targetGit(ctx, dir, "merge-base", "--is-ancestor", t.HeadSHA, head); err != nil && !t.Rebase {
-		return "", fmt.Errorf("PR push must fast-forward the source branch: %w", err)
+	if err := t.validateUpdate(ctx, dir, head); err != nil {
+		return "", err
 	}
 	if head != t.HeadSHA {
 		// The lease closes the gap between FetchHead's check and the push: a
@@ -103,8 +105,9 @@ func (t *RunTarget) PushHead(ctx context.Context, dir string) (string, error) {
 		} else if _, err := targetGit(ctx, dir, "push", "--porcelain", lease, "--", t.RepositoryURL, head+":refs/heads/"+t.Branch); err != nil {
 			return "", err
 		}
+		t.HeadSHA = head
+		t.RebaseBase = ""
 	}
-	t.HeadSHA = head
 	return head, nil
 }
 
