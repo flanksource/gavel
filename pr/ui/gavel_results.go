@@ -134,9 +134,7 @@ func openArtifactResults(opts github.Options, artifactIDs []int64) (*testui.Serv
 	srv.LoadSnapshot(snap)
 	srv.MarkDone()
 	if run != nil {
-		if err := queryapp.Serve(srv); err != nil {
-			return nil, fmt.Errorf("serve artifact traces: %w", err)
-		}
+		queryapp.Serve(srv)
 		if err := srv.ReopenTraces(*run); err != nil {
 			return nil, fmt.Errorf("artifact %d: %w", artifactIDs[0], err)
 		}

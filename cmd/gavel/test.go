@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -393,9 +392,7 @@ func startTestUI(opts testUIOptions) (*testui.Server, net.Listener, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := queryapp.Serve(srv); err != nil {
-		return nil, nil, errors.Join(err, listener.Close())
-	}
+	queryapp.Serve(srv)
 	return srv, listener, nil
 }
 
