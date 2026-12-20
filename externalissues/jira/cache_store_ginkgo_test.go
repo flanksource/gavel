@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -19,12 +20,16 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// failingStore is a cache store whose backend is down.
-type failingStore struct{ clickycache.Store }
+// failingStore is a change cache store whose backend is down.
+type failingStore struct{ clickycache.ChangeStore }
 
 var errStoreDown = errors.New("store unavailable")
 
 func (failingStore) Get(context.Context, string) ([]byte, error) { return nil, errStoreDown }
+
+func (failingStore) MGet(context.Context, iter.Seq[string]) iter.Seq2[clickycache.Entry, error] {
+	return func(yield func(clickycache.Entry, error) bool) { yield(clickycache.Entry{}, errStoreDown) }
+}
 
 var _ = Describe("Jira read through a cache store", func() {
 	const (
@@ -55,7 +60,7 @@ var _ = Describe("Jira read through a cache store", func() {
 				fmt.Fprint(w, `{"total":0,"comments":[]}`)
 			default:
 				issueFetches.Add(1)
-				fmt.Fprintf(w, `{"id":"123","key":%q,"fields":{"summary":%q,"project":{"id":"10001","key":"EXAMPLE"}}}`, issueKey, title)
+				fmt.Fprintf(w, `{"id":"123","key":%q,"fields":{"summary":%q,"project":{"id":"10001","key":"EXAMPLE"},"updated":"2026-01-02T03:04:05.000+0000"}}`, issueKey, title)
 			}
 		}))
 		DeferCleanup(server.Close)
@@ -63,14 +68,14 @@ var _ = Describe("Jira read through a cache store", func() {
 		conn = &c
 	})
 
-	read := func(store clickycache.Store, options ReadOptions) (Issue, error) {
+	read := func(store clickycache.ChangeStore, options ReadOptions) (Issue, error) {
 		options.Key, options.Connection, options.Cache = issueKey, conn, store
 		options.Store = CatalogStore{Dir: GinkgoT().TempDir()}
 		return Read(context.Background(), options)
 	}
 
 	It("fetches once and serves the next read from the store", func() {
-		store := clickycache.NewMemory()
+		store := changeMemory()
 		first, err := read(store, ReadOptions{TTL: ttl})
 		Expect(err).NotTo(HaveOccurred())
 		second, err := read(store, ReadOptions{TTL: ttl})
@@ -81,13 +86,13 @@ var _ = Describe("Jira read through a cache store", func() {
 	})
 
 	It("writes nothing to the sync directory", func() {
-		_, err := read(clickycache.NewMemory(), ReadOptions{TTL: ttl})
+		_, err := read(changeMemory(), ReadOptions{TTL: ttl})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(filepath.Join(cacheRoot, ".gavel", "jira")).NotTo(BeADirectory())
 	})
 
 	It("fetches every time and keeps nothing with NoCache or a zero TTL", func() {
-		store := clickycache.NewMemory()
+		store := changeMemory()
 		for _, options := range []ReadOptions{{TTL: ttl, NoCache: true}, {}} {
 			_, err := read(store, options)
 			Expect(err).NotTo(HaveOccurred())
@@ -97,8 +102,8 @@ var _ = Describe("Jira read through a cache store", func() {
 		Expect(issueFetches.Load()).To(BeEquivalentTo(3))
 	})
 
-	It("refetches a fresh issue on Refresh and serves the refetched copy next", func() {
-		store := clickycache.NewMemory()
+	It("refetches a fresh issue on Refresh and keeps serving the stored copy next", func() {
+		store := changeMemory()
 		_, err := read(store, ReadOptions{TTL: ttl})
 		Expect(err).NotTo(HaveOccurred())
 		_, err = read(store, ReadOptions{TTL: ttl, Refresh: true})
@@ -112,7 +117,7 @@ var _ = Describe("Jira read through a cache store", func() {
 		parent := task.StartGroup[struct{}]("sync issues", task.WithNoRender())
 		parent.Add("sync "+issueKey, func(ctx commonscontext.Context, _ *task.Task) (struct{}, error) {
 			_, err := Read(ctx, ReadOptions{Key: issueKey, TTL: ttl, Refresh: true, Connection: conn,
-				Cache: clickycache.NewMemory(), Store: CatalogStore{Dir: GinkgoT().TempDir()}})
+				Cache: changeMemory(), Store: CatalogStore{Dir: GinkgoT().TempDir()}})
 			return struct{}{}, err
 		}, task.WithContext(context.Background()))
 		Expect(parent.WaitFor().Error).NotTo(HaveOccurred())
@@ -124,7 +129,7 @@ var _ = Describe("Jira read through a cache store", func() {
 	})
 
 	It("keeps reads that ignore different fields apart", func() {
-		store := clickycache.NewMemory()
+		store := changeMemory()
 		_, err := read(store, ReadOptions{TTL: ttl})
 		Expect(err).NotTo(HaveOccurred())
 		_, err = read(store, ReadOptions{TTL: ttl, Client: ClientOptions{IgnoreFields: []string{"comment"}}})
@@ -133,21 +138,24 @@ var _ = Describe("Jira read through a cache store", func() {
 	})
 
 	It("fails rather than refetching when the store cannot be read", func() {
-		_, err := read(failingStore{clickycache.NewMemory()}, ReadOptions{TTL: ttl})
+		_, err := read(&failingStore{changeMemory()}, ReadOptions{TTL: ttl})
 		Expect(err).To(MatchError(errStoreDown))
 		Expect(issueFetches.Load()).To(BeZero())
 	})
 
 	It("refuses a cache store together with a sync directory", func() {
-		_, err := read(clickycache.NewMemory(), ReadOptions{TTL: ttl, Dir: GinkgoT().TempDir()})
+		_, err := read(changeMemory(), ReadOptions{TTL: ttl, Dir: GinkgoT().TempDir()})
 		Expect(err).To(MatchError(ContainSubstring("not both")))
 	})
 
-	It("scopes the key to the site host and the upper-cased issue key", func() {
-		key, err := issueStoreKey(server.URL, strings.ToLower(issueKey), nil)
+	It("serves a lower-case key from the snapshot stored under its upper-case key", func() {
+		store := changeMemory()
+		_, err := read(store, ReadOptions{TTL: ttl})
 		Expect(err).NotTo(HaveOccurred())
-		host := strings.TrimPrefix(server.URL, "http://")
-		Expect(key).To(HavePrefix("gavel:jira:issue:v1:" + host + ":" + issueKey + ":"))
+		options := ReadOptions{Key: strings.ToLower(issueKey), TTL: ttl, Connection: conn, Cache: store, Store: CatalogStore{Dir: GinkgoT().TempDir()}}
+		issue, err := Read(context.Background(), options)
+		Expect(err).NotTo(HaveOccurred())
+		Expect([]any{issue.Key, issueFetches.Load()}).To(Equal([]any{issueKey, int32(1)}))
 	})
 })
 
@@ -156,7 +164,7 @@ var _ = Describe("Jira read through a cache store keeps the description and atta
 		issueKey  = "EXAMPLE-8"
 		mediaID   = "20001"
 		fileName  = "screen.png"
-		issueBody = `{"id":"124","key":"EXAMPLE-8","fields":{"summary":"With media","project":{"id":"10001","key":"EXAMPLE"},` +
+		issueBody = `{"id":"124","key":"EXAMPLE-8","fields":{"summary":"With media","project":{"id":"10001","key":"EXAMPLE"},"updated":"2026-01-02T03:04:05.000+0000",` +
 			`"description":{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"See below"}]},` +
 			`{"type":"mediaSingle","content":[{"type":"media","attrs":{"id":"20001","type":"file","alt":"screen.png"}}]}]},` +
 			`"attachment":[{"id":"20001","filename":"screen.png","mimeType":"image/png","size":2048,"created":"2026-01-02T03:04:05.000+0000",` +
@@ -182,7 +190,7 @@ var _ = Describe("Jira read through a cache store keeps the description and atta
 		}))
 		DeferCleanup(server.Close)
 		c := connectionFromCredentials(Credentials{Username: "store@example.test", APIToken: "store-api-token"}, server.URL)
-		store := clickycache.NewMemory()
+		store := changeMemory()
 		read := func() Issue {
 			issue, err := Read(context.Background(), ReadOptions{Key: issueKey, TTL: time.Hour, Connection: &c, Cache: store, Store: CatalogStore{Dir: GinkgoT().TempDir()}})
 			Expect(err).NotTo(HaveOccurred())

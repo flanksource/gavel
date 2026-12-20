@@ -29,12 +29,16 @@ type ReadOptions struct {
 	// credentials, so neither the environment nor twg is consulted.
 	Connection *connection.JiraConnection
 	Store      CatalogStore
-	// Cache, when set, keeps issues in this store (a service's shared
-	// Redis/Valkey) for TTL instead of the sync directory: Dir is not used and
-	// no Markdown is written.
+	// Cache, when set, keeps issues in an IssueCollection in this store (a
+	// service's shared Redis/Valkey), served for TTL and then refreshed in the
+	// background, instead of the sync directory: Dir is not used and no
+	// Markdown is written. It must be a pointer implementing
+	// clickycache.ChangeStore (valkey.NewStore and cache.NewMemory do), as a
+	// collection is held per store.
 	Cache clickycache.Store
-	// Refresh fetches the issue even when a cached copy is fresh, and caches
-	// the result (unlike NoCache, which caches nothing): a manual sync.
+	// Refresh re-reads the issue from Jira now even when the cached copy is
+	// fresh, and caches the result (unlike NoCache, which caches nothing): a
+	// manual sync.
 	Refresh bool
 	Now     func() time.Time
 }
@@ -73,7 +77,7 @@ func Read(ctx context.Context, options ReadOptions) (Issue, error) {
 		if options.Dir != "" {
 			return Issue{}, fmt.Errorf("jira read takes a cache store or a sync directory, not both")
 		}
-		return readFromStore(ctx, options, site)
+		return readFromStore(ctx, options)
 	}
 	dir, err := SyncDir(options.Dir)
 	if err != nil {
