@@ -2,6 +2,7 @@ package services_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,7 +21,44 @@ import (
 
 func processAlive(pid int) bool { return syscall.Kill(pid, 0) == nil }
 
+// hookedEnv is a step hook whose runs only add HOOKED=hook to the attempt.
+type hookedEnv struct{}
+
+func (hookedEnv) Name() string            { return "services-hooked-env" }
+func (hookedEnv) Schema() json.RawMessage { return json.RawMessage(`{"type":"object"}`) }
+func (hookedEnv) Before(context.Context, *fixtures.StepContext, json.RawMessage) (fixtures.HookRun, error) {
+	return hookedEnv{}, nil
+}
+func (hookedEnv) Env() map[string]string { return map[string]string{"HOOKED": "hook"} }
+func (hookedEnv) After(context.Context, *fixtures.StepContext, *fixtures.StepOutcome) error {
+	return nil
+}
+
 var _ = Describe("services kind: exec entries", func() {
+	It("lets the attempt's hook env win over an entry's own env, as exec does", func() {
+		DeferCleanup(fixtures.DefaultHooks.Replace(hookedEnv{}))
+		dir := GinkgoT().TempDir()
+		seen := filepath.Join(dir, "seen")
+		document := fmt.Sprintf(`kind: Fixture
+hooks: [{kind: services-hooked-env}]
+steps:
+  - id: stack
+    kind: services
+    services:
+      api:
+        exec: 'printf %%s "$HOOKED" > %s; exec %s --addr 127.0.0.1:{{.port}}'
+        env: {HOOKED: entry}
+        ready: {http: "http://127.0.0.1:{{.port}}/healthz"}
+`, seen, svcBin)
+		root, err := fixtures.ParseFixtureDocuments(filepath.Join(dir, "hooked.fixture.yaml"), []byte(document), fixtures.ParseOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		results, _, err := fixtures.RunNodes(context.Background(), root.Children, fixtures.RunOptions{WorkDir: dir})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(results).NotTo(BeEmpty())
+		Expect(results[0].Error).To(BeEmpty())
+		Expect(os.ReadFile(seen)).To(Equal([]byte("hook")))
+	})
+
 	It("accepts a runtime's SIGTERM exit code only when teardown requested it", func() {
 		step := newStep("runtime", fmt.Sprintf(`{"services":{"jvm":{"exec":"exec %s --term-exit 143 --addr 127.0.0.1:{{.port}}","ready":{"http":"http://127.0.0.1:{{.port}}/healthz"}}}}`, svcBin))
 		outcome, err := execute(step)

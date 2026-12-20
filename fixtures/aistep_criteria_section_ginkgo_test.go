@@ -42,7 +42,7 @@ var _ = Describe("ai step criteria scoping", func() {
 	It("reads only the declared section's checklist and leaves other steps' bullets alone", func() {
 		front := &FrontMatter{AI: &FixtureAIConfig{CriteriaSection: "Acceptance Criteria"}}
 
-		tree, err := ParseMarkdownContentWithTree("dod", mixedAIDocument, GinkgoT().TempDir(), front)
+		tree, err := ParseMarkdownContentWithTree("dod", mixedAIDocument, GinkgoT().TempDir(), front, ParseOptions{})
 
 		Expect(err).ToNot(HaveOccurred())
 		step := aiStepOf(tree)
@@ -55,7 +55,7 @@ var _ = Describe("ai step criteria scoping", func() {
 	It("still reads the whole document when no section is declared", func() {
 		front := &FrontMatter{AI: &FixtureAIConfig{}}
 
-		tree, err := ParseMarkdownContentWithTree("dod", mixedAIDocument, GinkgoT().TempDir(), front)
+		tree, err := ParseMarkdownContentWithTree("dod", mixedAIDocument, GinkgoT().TempDir(), front, ParseOptions{})
 
 		Expect(err).ToNot(HaveOccurred())
 		step := aiStepOf(tree)
@@ -66,7 +66,7 @@ var _ = Describe("ai step criteria scoping", func() {
 	It("yields no criteria when the declared section is absent", func() {
 		front := &FrontMatter{AI: &FixtureAIConfig{CriteriaSection: "Nowhere"}}
 
-		tree, err := ParseMarkdownContentWithTree("dod", mixedAIDocument, GinkgoT().TempDir(), front)
+		tree, err := ParseMarkdownContentWithTree("dod", mixedAIDocument, GinkgoT().TempDir(), front, ParseOptions{})
 
 		Expect(err).ToNot(HaveOccurred())
 		Expect(aiStepOf(tree).AIStep.Criteria).To(BeEmpty())

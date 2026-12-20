@@ -95,7 +95,7 @@ func launch(step *fixtures.StepContext, entry Entry) (*execService, error) {
 	if err := step.Opts.ProcessRuntime.Apply(process); err != nil {
 		return nil, err
 	}
-	cmd, err := process.WithEnv(entry.Env).PrepareCommand()
+	cmd, err := process.WithEnv(entry.Env).WithEnv(step.Opts.HookEnv()).PrepareCommand()
 	if err != nil {
 		return nil, err
 	}

@@ -83,7 +83,7 @@ func listedWhileAsked(dir, document string, queries ...string) []schemaform.Look
 	}}
 	path := filepath.Join(dir, "lookup.fixture.yaml")
 	Expect(os.WriteFile(path, []byte(document), 0o600)).To(Succeed())
-	file, err := fixtures.ParseFixtureFile(path)
+	file, err := fixtures.ParseFixtureFile(path, fixtures.ParseOptions{})
 	Expect(err).NotTo(HaveOccurred())
 	_, _, err = fixtures.RunNodes(context.Background(), []*fixtures.FixtureNode{file}, fixtures.RunOptions{WorkDir: dir, Prompter: prompter})
 	Expect(err).NotTo(HaveOccurred())
@@ -119,7 +119,7 @@ var _ = Describe("x-query with a stored profile", func() {
 		listed := listedWhileAsked(dir, document, "stag")
 
 		Expect(listed[0].Options).To(Equal([]schemaform.Option{{Value: "staging", Label: "Staging"}}))
-		file, err := fixtures.ParseFixtureFile(filepath.Join(dir, "lookup.fixture.yaml"))
+		file, err := fixtures.ParseFixtureFile(filepath.Join(dir, "lookup.fixture.yaml"), fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		results, _, err := fixtures.RunNodes(context.Background(), []*fixtures.FixtureNode{file},
 			fixtures.RunOptions{WorkDir: dir, Prompter: answering(map[string]any{"environment": "staging"}, false)})

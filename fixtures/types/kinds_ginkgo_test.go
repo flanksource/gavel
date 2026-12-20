@@ -20,7 +20,7 @@ func parseYAMLDocument(body string) []*fixtures.FixtureNode {
 	GinkgoHelper()
 	path := filepath.Join(GinkgoT().TempDir(), "steps.fixture.yaml")
 	Expect(os.WriteFile(path, []byte(body), 0o600)).To(Succeed())
-	file, err := fixtures.ParseFixtureFile(path)
+	file, err := fixtures.ParseFixtureFile(path, fixtures.ParseOptions{})
 	Expect(err).ToNot(HaveOccurred())
 	return []*fixtures.FixtureNode{file}
 }
@@ -187,7 +187,7 @@ steps:
 	It("rejects an ai step with neither prompt nor criteria at parse time", func() {
 		path := filepath.Join(GinkgoT().TempDir(), "bad.fixture.yaml")
 		Expect(os.WriteFile(path, []byte("kind: Fixture\nsteps:\n  - { id: r, kind: ai, model: x }\n"), 0o600)).To(Succeed())
-		_, err := fixtures.ParseFixtureFile(path)
+		_, err := fixtures.ParseFixtureFile(path, fixtures.ParseOptions{})
 		Expect(err).To(MatchError(ContainSubstring(`step "r": config does not match the ai schema`)))
 	})
 })

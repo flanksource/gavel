@@ -7,6 +7,8 @@
 package all
 
 import (
+	// github-file-commands hook and the gavel:github-actions partial
+	_ "github.com/flanksource/gavel/fixtures/hooks/github"
 	// browser, playwright, agent-browser
 	_ "github.com/flanksource/gavel/fixtures/kinds/browser"
 	// facet (html/pdf/png reports)

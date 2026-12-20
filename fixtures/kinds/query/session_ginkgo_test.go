@@ -75,7 +75,7 @@ var _ = Describe("query step server session", Ordered, func() {
 	It("refuses a negative autoDiagnose other than -1 when the fixture is parsed", func() {
 		path := filepath.Join(GinkgoT().TempDir(), "lint.fixture.yaml")
 		writeFile(path, sessionStep(dsn, "SELECT 1", `    autoDiagnose: -5s`))
-		_, err := fixtures.ParseFixtureFile(path)
+		_, err := fixtures.ParseFixtureFile(path, fixtures.ParseOptions{})
 		Expect(err).To(MatchError(ContainSubstring("/autoDiagnose: '-5s' does not match pattern")))
 	})
 
