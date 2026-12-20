@@ -1,43 +1,63 @@
 # Gavel Chrome extension privacy policy
 
-Draft for review · Version 0.3.0 · December 20, 2026
+Draft for review · Flanksource · Extension version 0.3.0 · Last updated December 20, 2026
 
 Gavel lets you comment on webpages, create tasks (TODOs) and send work to AI agents. **Gavel can send page details and some unsent drafts to your configured dashboard before you post.** When you take a screenshot, scripts on the page can access the full visible tab image before Gavel crops it.
 
+## Where your data goes
+
+Flanksource publishes the extension. The dashboard you connect to receives your feedback and handles project storage and agent runs. Check the dashboard address in the popup. Each site can have its own destination.
+
+- **Local or self-hosted:** The default dashboard runs on your computer at `http://localhost:9092`. If you or your organization host Gavel, you control that dashboard's storage, access and integrations. External services described below can still receive data.
+- **Flanksource-hosted:** Flanksource operates the dashboard and receives the data sent to it. See [Flanksource's privacy policy](https://www.flanksource.com/privacy) for information about its services and privacy requests.
+
+Use HTTPS for remote dashboards. The extension also accepts HTTP addresses, which leave traffic unencrypted.
+
 ## When you visit a site
 
-Gavel requests access to all websites. On each page Chrome permits it to access, Gavel checks the site's saved settings and sets up communication between the page and the extension. If Gavel is enabled for that site, the picker and panel start automatically. Local files are also in scope if you allow file access in Chrome.
+Gavel requests access to all websites. As each permitted page loads, Gavel sets up communication with the page and checks its saved settings. The picker can start automatically and install a React developer tools hook to identify components. If you grant local file access in Chrome, page addresses sent to the dashboard can include local paths and usernames.
 
-Opening the popup reads the current tab's address and title. Gavel can contact your dashboard to load projects, models and sessions. The default dashboard runs on your computer at `http://localhost:9092`. Each site can have a different dashboard. Scripts on the site can read and change its saved settings, including the dashboard address. Check the destination before sharing information. Use HTTPS for remote dashboards because HTTP leaves traffic unencrypted.
+**The site's on/off switch is not an access restriction.** Scripts on the page can read and change site settings, including the enabled state, dashboard address, project, model and session identifiers. They can also trigger activation. To restrict which sites Gavel can access, use Chrome's extension site access controls.
 
 ## Before you post
 
-The active panel looks up comments, recipients and delivery settings as you navigate. For these lookups, Gavel sends the page address without the query string but keeps the path and the fragment after `#`. Delivery previews can also include the page title.
+Opening the toolbar popup reads the current tab's address and title. When Chrome permits dashboard access, the popup requests projects and available models, even if Gavel is off for that site. It also requests agent sessions when a project is selected. Activation loads project and task information for offline use.
 
-To show where a comment will go, Gavel can send **the entire draft** to the dashboard when the text contains `@`, you select a mention or you choose a specific session. Discarding the draft does not retract a preview already sent.
+**Even when minimized**, the panel looks up comments, recipients and delivery settings as you navigate. The page identifier omits the query string but includes the path and the fragment after `#`, which can contain sensitive information. Delivery previews include the page title. The panel listens for live updates and, when agent sessions are available, checks for session changes about every five seconds while the tab is visible.
+
+**Draft previews:** To show who will receive a comment, the delivery preview sends the entire nonempty draft to the dashboard if you select a mention, choose a specific session or type any `@` character, including one in an email address. The preview waits 250 milliseconds after an edit. Pausing again after further edits can send another copy. Discarding the draft does not retract earlier previews.
 
 ## What you capture
 
-The picker uses pointer movements, selections and keyboard shortcuts to identify elements. Comments and tasks can include the full page address, title, text, HTML, attributes, element identifiers, component names, source file paths, line numbers, screenshots and pasted images. Addresses and markup can contain sensitive information that isn't visible on screen.
+The picker processes pointer movements and keyboard shortcuts locally to identify elements. Selecting an element can add its text, HTML, attributes, CSS selectors, React component stack, source paths and line numbers to a draft. Opening the task form prepares this information in the browser. Posting a comment or saving a task can send it with the full page address, including query string and fragment, screenshots and images you paste or choose from disk.
 
-**Screenshots:** Chrome captures the visible part of the current tab. The extension passes that image to the webpage, where the picker crops it to the selection. Scripts running on the page can request and receive the uncropped image while Gavel is active. The picker uses the cropped image for the attachment. Only enable Gavel on sites you trust.
+**Screenshots:** Chrome captures the visible part of the current tab. The extension passes that image to the webpage, where the picker crops it to the selection for the attachment. Scripts on a page with site access can request and receive the uncropped image and request image uploads to the dashboard, even if you did not manually enable Gavel on that site.
 
-**Clipboard:** Gavel can copy text or images to your clipboard. Copying a screenshot link or Markdown containing that link uploads the cropped image to your dashboard immediately, even if you never save a task.
+**Clipboard:** The screenshot copy actions upload the cropped image to your dashboard immediately and copy a link or Markdown containing the link to your clipboard. The upload can remain on the dashboard even if the clipboard write fails or you never save a task.
 
 ## Who receives information
 
 - Your dashboard operator and people with access to the project or session may see feedback, attachments, author and assignee details, replies, task details and pull request links.
-- Depending on your settings, Gavel can automatically route comments to an existing or new agent session. You can also request an agent run for a task. The agent, its tools and its configured model provider may process messages, page and code context, and attachment links. Gavel displays session updates and transcripts in the panel.
-- The picker may contact the site's development server to locate source code or open a file. If the editor request fails, Gavel may open `react-grab.com` with the source file path and line number. The picker may load fonts from Google Fonts.
+- Depending on your settings, Gavel can automatically route comments to an existing or new agent session. You can also request an agent run for a task. The agent, its tools and its configured model provider may process comments, replies, edits, task descriptions, page and code context, attachment links and files they retrieve. Gavel displays session updates and transcripts in the panel.
+- The picker can ask the current site for source information. When you open a source file, the picker first tries the site's editor integration. If that fails, it can open `react-grab.com` with the full local file path and line number. The path can reveal your username and directory structure.
+- The bundled picker requests the Geist font through Google Fonts. Whether the browser contacts Google depends on its cache and the site's loading rules.
 
-Network requests can reveal your IP address, browser details and, depending on browser policy, the referring site. Opening a dashboard link can use that site's sign-in cookies. The extension's own dashboard API requests do not explicitly include cross-origin sign-in cookies.
+Network recipients can see your IP address and browser information. Requests from a webpage can also identify the referring site. Gavel's dashboard API client uses the browser's default same-origin credentials setting. Opening dashboard links or loading attachment images can send cookies according to browser and cookie settings.
 
 ## Storage and deletion
 
-Chrome stores extension preferences, temporary tab state, drafts, cached project and task information, and queued work. Gavel retries pending deliveries in the background, even after you close the tab. Disabling Gavel on a site or switching dashboards does not cancel queued work.
+Gavel stores preferences and tab state in Chrome without using Chrome Sync. The panel saves drafts by page in session storage for recovery. Site-specific settings live in the website's own local storage and can remain readable by the site after you remove the extension.
 
-After delivering a comment, Gavel replaces the queued draft with a receipt. A later sync removes receipts older than 24 hours. After saving a task, Gavel clears the queued attachments but keeps the task text and source address. Cached data, saved task records and undelivered work have no fixed expiry in this version.
+Gavel stores queued work and cached data in a local browser database (IndexedDB). It checks for pending deliveries at startup and about once a minute, even after you close the tab. Disabling a site or switching dashboards does not cancel queued work or change its destination.
 
-To limit future access, disable Gavel in the popup and restrict site access in Chrome. Removing the extension clears its local storage, including unsent work. Clear site data separately to remove site settings, and clear your clipboard if needed. These actions do not erase copies already sent.
+- Pending or failed deliveries can retain the full submission, screenshots, attachments and error details without a fixed expiry. Some failures require a manual retry.
+- After comment delivery, a receipt replaces the draft. It includes the dashboard, project, page identifier, comment IDs and delivery time. A later sync removes receipts older than 24 hours.
+- After a successful task save, Gavel clears queued attachments but keeps the task record. This includes the full description and captured markup, source URL, workspace path, labels, pull request link, run settings and any run result or session ID. These records and cached project lists, task summaries and recent workspace choices have no fixed expiry.
 
-For access, corrections or deletion, contact the operator of the dashboard you used. Deleted comments may remain recoverable, and Gavel archives tasks with their history. Attachments, agent transcripts, logs and backups may have separate retention periods.
+The extension has no control to cancel individual queued items or clear the entire cache. Removing the extension clears extension storage, including unsent work. Clear the website's data separately to remove site settings, and clear your clipboard if needed. These actions do not erase copies already sent.
+
+Deleted dashboard comments may remain recoverable. Gavel archives tasks with their history. Standalone uploads, agent transcripts, logs and backups may have separate retention periods. For access, correction or deletion, contact your dashboard operator. For Flanksource-hosted dashboards or questions about this extension, email [privacy@flanksource.com](mailto:privacy@flanksource.com).
+
+## Limited Use
+
+**Proposed commitment for publisher review:** Flanksource will use and transfer data obtained through the extension in accordance with the [Chrome Web Store User Data Policy](https://developer.chrome.com/docs/webstore/program-policies/limited-use), including its Limited Use requirements.
