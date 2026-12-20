@@ -127,14 +127,12 @@ func (l *lowering) normaliseConnectionProp(prop map[string]any, path []string) e
 	if t, ok := prop["type"]; ok && t != "string" {
 		return fmt.Errorf("schema property %s: a connection is its name, so type must be string, got %v", name, t)
 	}
-	url := ConnectionLookupURL
 	var list []string
 	if hasTypes {
 		var err error
 		if list, err = connectionTypes(types); err != nil {
 			return fmt.Errorf("schema property %s: %w", name, err)
 		}
-		url += "?types=" + strings.Join(list, ",")
 	}
 	prop["type"] = "string"
 	spec, err := l.connectionLookup(prop, path, list)
@@ -142,10 +140,21 @@ func (l *lowering) normaliseConnectionProp(prop map[string]any, path []string) e
 		return fmt.Errorf("schema property %s: %w", name, err)
 	}
 	if spec == nil {
-		spec = map[string]any{"url": url, "filter": ConnectionLookupFilter, "searchParam": "__lookup_q", "multi": false}
+		spec = ConnectionLookup(list)
 	}
 	prop["x-clicky-lookup"] = spec
 	return nil
+}
+
+// ConnectionLookup is the `x-clicky-lookup` a `format: connection` property
+// picks from: the UI server's connection catalog, narrowed to types when any
+// are given.
+func ConnectionLookup(types []string) map[string]any {
+	url := ConnectionLookupURL
+	if len(types) > 0 {
+		url += "?types=" + strings.Join(types, ",")
+	}
+	return map[string]any{"url": url, "filter": ConnectionLookupFilter, "searchParam": "__lookup_q", "multi": false}
 }
 
 func connectionTypes(raw any) ([]string, error) {

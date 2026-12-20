@@ -13,6 +13,7 @@ func fixturesHelp(cmd *cobra.Command) api.Text {
 		Add(fixtureHelpHeading("USAGE")).
 		Add(fixtureHelpCode("  gavel fixtures [flags] <fixture-file-or-glob> [fixture-file-or-glob...]")).NewLine().
 		Add(fixtureHelpCode("  gavel fixtures --ui checks.fixture.md")).Add(fixtureHelpDim("  # stream the typed execution tree in the test UI")).NewLine().
+		Add(fixtureHelpCode("  gavel fixtures --ui --edit fixtures")).Add(fixtureHelpDim("  # edit and run the fixtures under a directory in the browser")).NewLine().
 		Add(fixtureHelpCode("  gavel fixtures --from-step deploy checks.fixture.yaml")).Add(fixtureHelpDim("  # rerun from a step, reusing the newest run's earlier results")).NewLine().
 		Add(fixtureHelpCode("  gavel fixtures --remote eks purge.fixture.yaml --param db=prod")).Add(fixtureHelpDim("  # run on a docker/kubernetes runner, detached; its UI forwarded here")).NewLine().
 		Add(fixtureHelpCode("  gavel fixtures --remote eks --list | --attach[=<run-id>] | --stop <run-id>")).Add(fixtureHelpDim("  # manage detached runs (gavel remote stop|update kills them)")).NewLine().

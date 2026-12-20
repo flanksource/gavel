@@ -34,6 +34,8 @@ func NewAIKind(grade AIStepFunc) AIKind { return AIKind{grade: grade} }
 
 func (AIKind) Name() string { return aiKindName }
 
+func (AIKind) Icon() string { return "robot-ai" }
+
 func (AIKind) Schema() json.RawMessage { return aiSchema }
 
 func (k AIKind) Execute(ctx context.Context, step *fixtures.StepContext) (fixtures.StepOutcome, error) {

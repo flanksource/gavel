@@ -15,6 +15,7 @@ type Kind struct{}
 
 func init()               { fixtures.RegisterKind(Kind{}) }
 func (Kind) Name() string { return "telltale" }
+func (Kind) Icon() string { return "pulse" }
 func (Kind) Schema() json.RawMessage {
 	return json.RawMessage(`{
  "type":"object","additionalProperties":false,"required":["agent"],

@@ -45,7 +45,7 @@ var fixturesCmd = &cobra.Command{
 }
 
 func fixturesArgs(cmd *cobra.Command, args []string) error {
-	if fixturesSchema || fixturesRemote.managesRuns() {
+	if fixturesSchema || fixturesUI.Edit || fixturesRemote.managesRuns() {
 		return nil
 	}
 	return cobra.MinimumNArgs(1)(cmd, args)

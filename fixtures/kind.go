@@ -35,6 +35,12 @@ type Kind interface {
 	Execute(ctx context.Context, step *StepContext) (StepOutcome, error)
 }
 
+// IconKind names the icon a kind's steps show in editors and trees: a
+// clicky-ui icon name, carried into the step schema as `x-icon`.
+type IconKind interface {
+	Icon() string
+}
+
 // StepPlanner resolves kind-specific defaults across the whole fixture before execution.
 // Implementations may normalize their own Config fields without performing external work.
 type StepPlanner interface {

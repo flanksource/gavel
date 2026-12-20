@@ -67,6 +67,7 @@ type todoHandle struct {
 }
 
 func (todoKind) Name() string { return "todo" }
+func (todoKind) Icon() string { return "todo-list" }
 
 func (todoKind) Schema() json.RawMessage { return json.RawMessage(todoSchema) }
 
