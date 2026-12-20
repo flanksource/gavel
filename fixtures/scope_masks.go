@@ -33,7 +33,7 @@ func (m *maskSet) add(value string) {
 	}
 	longestFirst := slices.Clone(m.values)
 	sort.SliceStable(longestFirst, func(i, j int) bool { return len(longestFirst[i]) > len(longestFirst[j]) })
-	pairs := make([]string, 0, 2*len(longestFirst))
+	var pairs []string
 	for _, v := range longestFirst {
 		pairs = append(pairs, v, maskReplacement)
 	}

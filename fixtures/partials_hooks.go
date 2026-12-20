@@ -135,7 +135,7 @@ func encodeHookConfig(config map[string]any) (json.RawMessage, error) {
 // mergeObjects layers top over base: objects merge key-wise, null in top
 // deletes the key, anything else (scalars, lists) in top replaces base's.
 func mergeObjects(base, top map[string]any) map[string]any {
-	out := make(map[string]any, len(base)+len(top))
+	out := map[string]any{}
 	for key, value := range base {
 		out[key] = value
 	}
