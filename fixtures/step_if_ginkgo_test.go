@@ -96,7 +96,7 @@ var _ = Describe("step if: gates and step-id roots", func() {
 
 	DescribeTable("refuses step ids that cannot be roots at load",
 		func(document, message string) {
-			_, err := ParseFixtureFile(writeDocument("ids.fixture.yaml", document))
+			_, err := ParseFixtureFile(writeDocument("ids.fixture.yaml", document), ParseOptions{})
 			Expect(err).To(MatchError(ContainSubstring(message)))
 		},
 		Entry("an id taking a reserved root", "kind: Fixture\nsteps:\n  - { id: env, kind: act }\n",
@@ -109,13 +109,13 @@ var _ = Describe("step if: gates and step-id roots", func() {
 
 	It("loads a non-identifier id that no step reads as a root", func() {
 		_, err := ParseFixtureFile(writeDocument("ids.fixture.yaml",
-			"kind: Fixture\nsteps:\n  - { id: local-app, kind: approve }\n  - { id: use, kind: act, url: \"http://local-app.example/x\", if: \"steps['local-app'].approved == false\" }\n"))
+			"kind: Fixture\nsteps:\n  - { id: local-app, kind: approve }\n  - { id: use, kind: act, url: \"http://local-app.example/x\", if: \"steps['local-app'].approved == false\" }\n"), ParseOptions{})
 		Expect(err).ToNot(HaveOccurred())
 	})
 
 	It("gates a markdown table row through its If column", func() {
 		useKind(recording("exec", nil))
-		tree, err := ParseMarkdownDocument("rows", "| Name | Command | If |\n| --- | --- | --- |\n| gated | echo hi | 1 == 2 |\n", GinkgoT().TempDir())
+		tree, err := ParseMarkdownDocument("rows", "| Name | Command | If |\n| --- | --- | --- |\n| gated | echo hi | 1 == 2 |\n", GinkgoT().TempDir(), ParseOptions{})
 		Expect(err).ToNot(HaveOccurred())
 		var test *FixtureTest
 		tree.Walk(func(n *FixtureNode) {

@@ -36,7 +36,7 @@ var _ = Describe("fixture benchmark comparison", func() {
 
 var _ = Describe("fixture process profile", func() {
 	It("parses file-level Go profile output declarations", func() {
-		root, err := ParseMarkdownDocument("profiles.fixture.md", "---\nexec: sh\ngoProfiles:\n  cpu:\n    file: cpu.pprof\n    env: CPU_PROFILE\n---\n# Profile\n```sh\necho ok\n```\n", ".")
+		root, err := ParseMarkdownDocument("profiles.fixture.md", "---\nexec: sh\ngoProfiles:\n  cpu:\n    file: cpu.pprof\n    env: CPU_PROFILE\n---\n# Profile\n```sh\necho ok\n```\n", ".", ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		fixture := firstFixtureTest(root)
 		Expect(fixture).NotTo(BeNil())
@@ -46,7 +46,7 @@ var _ = Describe("fixture process profile", func() {
 	})
 
 	It("lets a command block replace file-level Go profile outputs", func() {
-		root, err := ParseMarkdownDocument("profiles.fixture.md", "---\ngoProfiles:\n  cpu:\n    file: cpu.pprof\n    env: CPU_PROFILE\n---\n# Profile\n```exec\ncontent: echo ok\ngoProfiles:\n  heap:\n    file: heap.pprof\n    env: HEAP_PROFILE\n```\n", ".")
+		root, err := ParseMarkdownDocument("profiles.fixture.md", "---\ngoProfiles:\n  cpu:\n    file: cpu.pprof\n    env: CPU_PROFILE\n---\n# Profile\n```exec\ncontent: echo ok\ngoProfiles:\n  heap:\n    file: heap.pprof\n    env: HEAP_PROFILE\n```\n", ".", ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		fixture := firstFixtureTest(root)
 		Expect(fixture).NotTo(BeNil())

@@ -38,10 +38,16 @@ type RunnerOptions struct {
 	Context        context.Context `json:"-" yaml:"-"`
 	worker         bool
 	Paths          []string // Fixture file paths/patterns
-	Format         string   // Output format: tree, table, json, yaml, csv
-	Filter         string   // Filter tests by name pattern (glob)
-	NoColor        bool     // Disable colored output
-	WorkDir        string   // Working directory
+	// Includes are partials (paths relative to WorkDir, or gavel:<name>) merged
+	// under every parsed fixture document, below its own include:.
+	Includes []string
+	// IncludesOrigin names Includes in errors (the CLI's --include); empty is
+	// RunnerOptions.Includes.
+	IncludesOrigin string
+	Format         string // Output format: tree, table, json, yaml, csv
+	Filter         string // Filter tests by name pattern (glob)
+	NoColor        bool   // Disable colored output
+	WorkDir        string // Working directory
 	// MaxWorkers caps how many fixture rows run at once. Zero means 1: rows
 	// shell out to real binaries against shared databases, files and ports, so
 	// parallelism is opt-in rather than the default.
@@ -356,7 +362,7 @@ func (r *Runner) parseFixtureFiles() error {
 
 		for _, filepath := range matches {
 			// Parse with tree structure
-			fileTree, err := ParseFixtureFile(filepath)
+			fileTree, err := ParseFixtureFile(filepath, r.options.parseOptions())
 			if err != nil {
 				var diagnostic *yamldiag.Error
 				if errors.As(err, &diagnostic) {
@@ -504,7 +510,10 @@ func (r *Runner) executeFixtures() (results *FixtureGroup, runErr error) {
 	// as WithConcurrency or it bounds nothing at all.
 	fixtureGroup := task.StartGroup[FixtureResult](TaskGroupName, task.WithConcurrency(r.maxWorkers()))
 	r.cutOff = map[*FixtureNode]bool{}
-	scopes, queued := r.addFixtureTasks(fixtureGroup, parent)
+	scopes, queued, queueErr := r.addFixtureTasks(fixtureGroup, parent)
+	if queueErr != nil {
+		return nil, queueErr
+	}
 
 	// Wait on each task rather than the group: a task's own wait is what cuts it
 	// off at its deadline when its run function ignores the context.

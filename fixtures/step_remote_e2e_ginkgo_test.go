@@ -184,7 +184,7 @@ var _ = Describe("remote fixture steps", func() {
 	run := func(fixture string, local, remote string) []fixtures.FixtureResult {
 		file := filepath.Join(local, "remote.fixture.yaml")
 		Expect(os.WriteFile(file, []byte(fixture), 0o600)).To(Succeed())
-		tree, err := fixtures.ParseFixtureFile(file)
+		tree, err := fixtures.ParseFixtureFile(file, fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		results, _, err := fixtures.RunNodes(context.Background(), []*fixtures.FixtureNode{tree},
 			fixtures.RunOptions{WorkDir: local, Runners: oneRunner{copyRunner{root: remote}}, Params: map[string]any{"region": region}})

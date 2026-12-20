@@ -18,20 +18,35 @@ import (
 // defaultFixtureTimeout caps a markdown fixture that declares no timeout.
 const defaultFixtureTimeout = 2 * time.Minute
 
-// fileScope is the StepScope one fixture file's steps share.
+// fileScope is the StepScope one fixture file's steps share — or, in a DAG
+// file, one document's (doc set).
 type fileScope struct {
 	file  *FixtureNode
 	scope *StepScope
+	doc   *documentRun
 }
+
+type fixtureRun = func(flanksourceContext.Context, *task.Task) (FixtureResult, error)
 
 // addFixtureTasks queues every test node, one StepScope per file. A file with
 // typed steps runs them in order, each task depending on the one before:
 // exports, `steps.<id>` references and background steps only mean anything in
-// sequence, so MaxWorkers parallelises across files and markdown rows only.
-func (r *Runner) addFixtureTasks(group task.TypedGroup[FixtureResult], parent context.Context) ([]fileScope, []queuedFixture) {
+// sequence, so MaxWorkers parallelises across files and markdown rows only. A
+// DAG file (DocumentSpec) instead gets a scope per document, its documents
+// running side by side once those they wait for are done.
+func (r *Runner) addFixtureTasks(group task.TypedGroup[FixtureResult], parent context.Context) ([]fileScope, []queuedFixture, error) {
 	var scopes []fileScope
 	var queued []queuedFixture
 	for _, file := range r.tree.Children {
+		docs, err := documentRuns(file)
+		if err != nil {
+			return scopes, queued, fmt.Errorf("%s: %w", nodeFile(file), err)
+		}
+		if docs != nil {
+			docScopes, docQueued := r.addDocumentTasks(group, parent, file, docs)
+			scopes, queued = append(scopes, docScopes...), append(queued, docQueued...)
+			continue
+		}
 		scope := r.newFileScope(file)
 		scopes = append(scopes, fileScope{file: file, scope: scope})
 		sequential := hasTypedSteps(file)
@@ -42,31 +57,84 @@ func (r *Runner) addFixtureTasks(group task.TypedGroup[FixtureResult], parent co
 			}
 			env := r.envForNode(node)
 			env.scope = scope
-			opts := []task.Option{task.WithContext(parent)}
-			run := r.fixtureTask(node, env)
-			var cancel context.CancelFunc
-			var deadline context.Context
-			if r.options.ProcessRuntime.Slots.Enabled() {
-				timed, stop, start := slots.DeferredTimeout(parent, slots.TimeoutOptions{Limits: r.options.ProcessRuntime.Slots, Duration: fixtureTimeout(*node.Test, r.backstopGrace)})
-				cancel = stop
-				deadline = timed
-				opts = []task.Option{task.WithContext(timed)}
-				run = func(ctx flanksourceContext.Context, t *task.Task) (FixtureResult, error) {
-					start()
-					return r.fixtureTask(node, env)(ctx, t)
-				}
-			} else {
-				opts = append(opts, clicky.WithTaskTimeout(fixtureTimeout(*node.Test, r.backstopGrace)))
-			}
+			var deps []*task.Task
 			if sequential && previous != nil {
-				opts = append(opts, task.WithDependencies(previous))
+				deps = append(deps, previous)
 			}
-			queuedTask := group.Add(node.Test.String(), run, opts...)
-			queued = append(queued, queuedFixture{node: node, task: queuedTask, scope: scope, cancel: cancel, deadline: deadline})
-			previous = queuedTask.Task
+			q := r.queueFixture(group, parent, node, scope, r.fixtureTask(node, env), deps)
+			queued = append(queued, q)
+			previous = q.task.Task
 		})
 	}
+	return scopes, queued, nil
+}
+
+// addDocumentTasks queues a DAG file's documents, each after those it waits
+// for: a scope per document, its steps in order, its first step depending on
+// the last step of every needed document (and of the group member maxParallel
+// starts it after). The queued fixtures come back in tree order.
+func (r *Runner) addDocumentTasks(group task.TypedGroup[FixtureResult], parent context.Context, file *FixtureNode, docs []*documentRun) ([]fileScope, []queuedFixture) {
+	var scopes []fileScope
+	byNode := map[*FixtureNode]queuedFixture{}
+	for _, doc := range docs {
+		doc.scope = NewStepScope(scopeSeed(r.setups.get(nodeFile(file)), firstFrontMatter([]*FixtureNode{doc.node}), r.fileTraceEnv(file)))
+		doc.scope.recordsFile = nodeFile(file) + "#" + doc.name
+		scopes = append(scopes, fileScope{file: doc.node, scope: doc.scope, doc: doc})
+		var nodes []*FixtureNode
+		doc.node.Walk(func(node *FixtureNode) { nodes = append(nodes, node) })
+		deps := doc.waitsFor()
+		for _, node := range nodes {
+			env := r.envForNode(node)
+			env.scope = doc.scope
+			q := r.queueFixture(group, parent, node, doc.scope, documentStep(doc, node, r.fixtureTask(node, env)), deps)
+			doc.tasks = append(doc.tasks, q.task.Task)
+			byNode[node] = q
+			deps = []*task.Task{q.task.Task}
+		}
+	}
+	var queued []queuedFixture
+	file.Walk(func(node *FixtureNode) { queued = append(queued, byNode[node]) })
 	return scopes, queued
+}
+
+// documentStep runs one step of a DAG document: the document's needs and gate
+// are settled before its first step, and a failure in a failFast group
+// cancels the group's other documents.
+func documentStep(doc *documentRun, node *FixtureNode, run fixtureRun) fixtureRun {
+	return func(ctx flanksourceContext.Context, t *task.Task) (FixtureResult, error) {
+		doc.start()
+		result, err := run(ctx, t)
+		continues := node.Test.Step != nil && node.Test.Step.ContinueOnError
+		if doc.group != nil && doc.group.spec.FailFast && isFailureStatus(result.Status) && !continues {
+			doc.group.cancelOthers(doc)
+		}
+		return result, err
+	}
+}
+
+// queueFixture adds one fixture node's task to group, after deps, under its
+// backstop deadline.
+func (r *Runner) queueFixture(group task.TypedGroup[FixtureResult], parent context.Context, node *FixtureNode, scope *StepScope, run fixtureRun, deps []*task.Task) queuedFixture {
+	opts := []task.Option{task.WithContext(parent)}
+	var cancel context.CancelFunc
+	var deadline context.Context
+	if r.options.ProcessRuntime.Slots.Enabled() {
+		timed, stop, start := slots.DeferredTimeout(parent, slots.TimeoutOptions{Limits: r.options.ProcessRuntime.Slots, Duration: fixtureTimeout(*node.Test, r.backstopGrace)})
+		cancel, deadline = stop, timed
+		opts = []task.Option{task.WithContext(timed)}
+		inner := run
+		run = func(ctx flanksourceContext.Context, t *task.Task) (FixtureResult, error) {
+			start()
+			return inner(ctx, t)
+		}
+	} else {
+		opts = append(opts, clicky.WithTaskTimeout(fixtureTimeout(*node.Test, r.backstopGrace)))
+	}
+	if len(deps) > 0 {
+		opts = append(opts, task.WithDependencies(deps...))
+	}
+	queuedTask := group.Add(node.Test.String(), run, opts...)
+	return queuedFixture{node: node, task: queuedTask, scope: scope, cancel: cancel, deadline: deadline}
 }
 
 // newFileScope is the StepScope file's steps share, its record store named
@@ -233,7 +301,12 @@ func stepID(test FixtureTest) string {
 // file they belong to.
 func (r *Runner) attachTeardownResults(ctx context.Context, scopes []fileScope) {
 	for i := len(scopes) - 1; i >= 0; i-- {
-		for _, result := range teardownResults(ctx, scopes[i].scope) {
+		var docResults []FixtureResult
+		if doc := scopes[i].doc; doc != nil {
+			doc.end()
+			docResults = doc.errorResults()
+		}
+		for _, result := range append(docResults, teardownResults(ctx, scopes[i].scope)...) {
 			r.resultMu.Lock()
 			scopes[i].file.AddChild(&FixtureNode{Name: result.Name, Type: TestNode, Results: &result})
 			r.resultMu.Unlock()
