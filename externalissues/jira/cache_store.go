@@ -4,75 +4,85 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
-	"strings"
+	"reflect"
+	"sync"
 
 	clickycache "github.com/flanksource/clicky/cache"
+	"github.com/flanksource/commons/logger"
 )
 
-// readFromStore is Read over ReadOptions.Cache: a shared key-value store (a
-// service's Redis/Valkey) instead of the sync directory, so every replica
-// reads one copy of an issue and nothing is written to local disk. An entry
-// lives for the read's TTL; a TTL of zero or NoCache always fetches and keeps
-// nothing, and Refresh always fetches and keeps the result. A store failure
-// other than a miss fails the read.
-func readFromStore(ctx context.Context, options ReadOptions, site string) (Issue, error) {
-	var client *Client
-	if site == "" {
-		var err error
-		if client, err = NewClient(ctx, options.Client); err != nil {
-			return Issue{}, err
-		}
-		site = client.Site
-	}
-	key, err := issueStoreKey(site, options.Key, options.Client.IgnoreFields)
-	if err != nil {
-		return Issue{}, err
-	}
-	cacheable := !options.NoCache && options.TTL > 0
-	if cacheable && !options.Refresh {
-		data, err := options.Cache.Get(ctx, key)
-		switch {
-		case err == nil:
-			issue, err := decodeSnapshot(data)
-			if err != nil {
-				return Issue{}, fmt.Errorf("decode cached Jira issue %s: %w", key, err)
-			}
-			issue.Full = options.Full
-			return *issue, nil
-		case !errors.Is(err, clickycache.ErrKeyNotFound):
-			return Issue{}, fmt.Errorf("read cached Jira issue %s: %w", key, err)
-		}
-	}
-	if client == nil {
-		if client, err = NewClient(ctx, options.Client); err != nil {
-			return Issue{}, err
-		}
-	}
-	issue, err := client.fetchIssue(ctx, GetOptions{Key: options.Key, Full: options.Full, NoCache: options.NoCache, Store: options.Store})
-	if err != nil {
-		return Issue{}, err
-	}
-	if cacheable {
-		data, err := encodeSnapshot(issue, options.Client.IgnoreFields)
+// heldCollections are the detail collections Read has opened, one per store and
+// Jira connection: opening a collection starts its changelog follower, so
+// repeated reads must share it.
+var (
+	heldMu          sync.Mutex
+	heldCollections = map[string]*IssueCollection{}
+)
+
+// readFromStore is Read over ReadOptions.Cache: the detail IssueCollection in a
+// shared change store (a service's Redis/Valkey) instead of the sync directory,
+// so every replica reads one copy of an issue and nothing is written to local
+// disk. An issue is served for the read's TTL and then refreshed in the
+// background; Refresh re-reads it from Jira now. A TTL of zero or NoCache
+// fetches and keeps nothing. A store failure fails the read.
+func readFromStore(ctx context.Context, options ReadOptions) (Issue, error) {
+	if options.NoCache || options.TTL == 0 {
+		client, err := NewClient(ctx, options.Client)
 		if err != nil {
 			return Issue{}, err
 		}
-		if err := options.Cache.Set(ctx, key, data, options.TTL); err != nil {
-			return Issue{}, fmt.Errorf("cache Jira issue %s: %w", key, err)
+		return client.fetchIssue(ctx, GetOptions{Key: options.Key, Full: options.Full, NoCache: options.NoCache, Store: options.Store})
+	}
+	issues, err := heldDetailCollection(ctx, options)
+	if err != nil {
+		return Issue{}, err
+	}
+	key, err := issues.Key(options.Key)
+	if err != nil {
+		return Issue{}, err
+	}
+	if options.Refresh {
+		if err := issues.RefreshIssues(ctx, []string{key.ID}); err != nil {
+			return Issue{}, err
 		}
 	}
+	found, err := issues.Issues(ctx, []string{key.ID})
+	if err != nil {
+		return Issue{}, err
+	}
+	issue, ok := found[key.ID]
+	if !ok {
+		return Issue{}, fmt.Errorf("jira issue %s was not found", key.ID)
+	}
+	issue.Full = options.Full
 	return issue, nil
 }
 
-// issueStoreKey scopes a cached issue to its site, its key and the fields the
-// read ignores, which change what the snapshot holds.
-func issueStoreKey(site, key string, ignoreFields []string) (string, error) {
-	domain, err := siteDomain(site)
-	if err != nil {
-		return "", err
+func heldDetailCollection(ctx context.Context, options ReadOptions) (*IssueCollection, error) {
+	store, ok := options.Cache.(clickycache.ChangeStore)
+	if !ok {
+		return nil, fmt.Errorf("jira read needs a cache store that keeps a changelog (clickycache.ChangeStore), got %T", options.Cache)
 	}
-	sum := sha256.Sum256([]byte(strings.Join(ignoreFields, "\x00")))
-	return "gavel:jira:issue:v1:" + domain + ":" + strings.ToUpper(strings.TrimSpace(key)) + ":" + hex.EncodeToString(sum[:8]), nil
+	if reflect.ValueOf(options.Cache).Kind() != reflect.Pointer {
+		return nil, fmt.Errorf("jira read needs a pointer cache store to share its collection, got %T", options.Cache)
+	}
+	identity := fmt.Sprintf("%p|%+v|%+v|%q|%q|%q|%v|%s", options.Cache, options.Client.Connection, options.Client.Credentials,
+		options.Client.Site, options.Client.Profile, options.Client.IgnoreFields, options.Client.HTTP, options.TTL)
+	sum := sha256.Sum256([]byte(identity))
+	key := hex.EncodeToString(sum[:])
+	heldMu.Lock()
+	defer heldMu.Unlock()
+	if held, ok := heldCollections[key]; ok {
+		return held, nil
+	}
+	issues, err := NewIssueDetailCollection(ctx, IssueCollectionOptions{
+		Store: store, Client: options.Client, CatalogStore: options.Store, RefreshAfter: options.TTL,
+		OnError: func(err error) { logger.Warnf("jira issue cache: %v", err) },
+	})
+	if err != nil {
+		return nil, err
+	}
+	heldCollections[key] = issues
+	return issues, nil
 }
