@@ -117,7 +117,7 @@ steps:
     runsOn: gavel-runner
     sync:
       down: [result.txt]
-`))
+`), fixtures.ParseOptions{})
 	Expect(err).NotTo(HaveOccurred())
 	results, _, err := fixtures.RunNodes(ctx, tree.Children, fixtures.RunOptions{WorkDir: dir, Runners: res})
 	Expect(err).NotTo(HaveOccurred())

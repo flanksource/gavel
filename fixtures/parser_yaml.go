@@ -42,8 +42,8 @@ func ParseFixtureFile(path string, opts ParseOptions) (*FixtureNode, error) {
 
 // fixtureDocument is one `kind: Fixture` document.
 type fixtureDocument struct {
-	Kind     string          `json:"kind"`
-	Name     string          `json:"name,omitempty"`
+	Kind string `json:"kind"`
+	Name string `json:"name,omitempty"`
 	// DocumentSpec is the document as a node of the file's DAG: id, needs,
 	// if, outputs and group.
 	DocumentSpec
