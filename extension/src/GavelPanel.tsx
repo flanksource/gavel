@@ -501,6 +501,19 @@ function RailContents({ state, comments, config, draftConfig, clearDraftTarget, 
   useEffect(() => {
     if (focus) { ctx.focusAnchor(focus); chooseTab("comments"); }
   }, [focus, ctx.focusAnchor]);
+  // A new element draft can have no comments yet. Only reset a focus that had a thread on this page.
+  const populatedFocus = useRef<{ url: string; anchor: string } | null>(null);
+  const focused = ctx.railMode === "focused" ? ctx.focusedAnchor : null;
+  useEffect(() => {
+    if (floating || comments.loading) return;
+    const previous = populatedFocus.current;
+    if (focused && ctx.commentCounts[focused]) {
+      populatedFocus.current = { url: state.url, anchor: focused };
+    } else {
+      populatedFocus.current = null;
+      if (previous?.url === state.url && previous.anchor === focused) ctx.openCommentList();
+    }
+  }, [floating, comments.loading, focused, ctx.commentCounts, ctx.openCommentList, state.url]);
   useEffect(() => {
     host.send({ type: "highlight", anchor: ctx.highlightAnchor });
   }, [ctx.highlightAnchor, host]);
