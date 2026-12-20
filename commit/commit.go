@@ -221,9 +221,6 @@ type commitAIAnalysis struct {
 }
 
 func Run(ctx context.Context, opts Options) (*Result, error) {
-	if opts.Stage == "" {
-		opts.Stage = StageSession
-	}
 	if opts.WorkDir == "" {
 		return nil, errors.New("commit.Run: WorkDir is required")
 	}
@@ -255,6 +252,9 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	// (e.g. --max-commits with --fixup/--interactive) is rejected, not ignored.
 	if opts.MaxCommits != 0 {
 		opts.CommitAll = true
+	}
+	if opts.Stage == "" && !opts.CommitAll {
+		opts.Stage = StageSession
 	}
 	if err := validateFilesOptions(opts); err != nil {
 		return nil, err

@@ -21,7 +21,7 @@ import (
 type CommitOptions struct {
 	groupModelFields captainapi.FieldPresence
 	Args             []string `json:"-" args:"true"`
-	Stage            string   `flag:"stage" help:"Which changes to commit: session (default; resolves GAVEL_SESSION_ID/CLAUDE_CODE_SESSION_ID/CLAUDE_SESSION_ID/CODEX_SESSION_ID and commits only that session's edited files, falling back to staged when none is set), staged|unstaged|all, or an explicit Claude/Codex session id or prefix" default:"session"`
+	Stage            string   `flag:"stage" help:"Override commit.stage: session (default, current agent edits or staged files), staged, unstaged, all, or an explicit Claude/Codex session id or prefix."`
 	CommitAll        bool     `flag:"commit-all" short:"A" help:"Split the change set into logical commits via the LLM (a separate chore commit collects lock/generated files). Implied by --max-commits."`
 	Interactive      bool     `flag:"interactive" short:"i" help:"Open an interactive tree picker over all changed files (staged, unstaged, untracked); selecting confirms which files to commit"`
 	Batch            bool     `flag:"batch" short:"b" help:"With -i, queue multiple selected file batches before generating messages and committing them"`
@@ -42,11 +42,12 @@ type CommitOptions struct {
 	Target             string `flag:"target" help:"With --push, select [remote/]base[:topic] for the PR and push. Remote defaults to origin; topic defaults to the current branch (generated on protected branches). Example: zim/main:feat/new-topic."`
 	AutoMerge          bool   `flag:"auto-merge" help:"With -p, enable automatic completion of the GitHub or Azure DevOps PR that -p opens or pushes to once required checks and approvals pass."`
 	ForceWithLease     bool   `flag:"force-with-lease" help:"With -p, retry a non-fast-forward push rejection with --force-with-lease against the remote tip recorded before the push, without prompting."`
-	MergeType          string `flag:"merge-type" help:"Merge method for --auto-merge: rebase|squash|merge" default:"rebase"`
+	MergeType          string `flag:"merge-type" help:"Override commit.mergeType for --auto-merge: rebase (default), squash or merge."`
 	Title              string `flag:"title" help:"With -p, title the PR it opens instead of generating the title and body"`
 	Body               string `flag:"body" help:"With --title, the PR body (Markdown)"`
 	Fixup              string `flag:"fixup" help:"Squash staged files into existing commits. Pass a hash to target one commit, or use bare --fixup to auto-route each file by last-touched commit on origin/main..HEAD."`
-	NoAutosquash       bool   `flag:"no-autosquash" help:"With --fixup, skip the automatic 'git rebase -i --autosquash' that folds fixup commits into their targets."`
+	NoAutosquash       bool   `flag:"no-autosquash" help:"With --fixup, skip the automatic rebase that folds fixups into their targets. Overrides commit.autosquash. Use --no-autosquash=false to enable it."`
+	noAutosquashSet    bool
 	Since              string `flag:"since" help:"Review <since>..HEAD and merge commits sharing a Gavel-Issue-Id trailer into one commit (history only; ignores staged files). Accepts a ref (origin/main), sha, or ~N / HEAD~N. Prompts before rewriting; -y to skip. Refuses to rewrite commits already on a remote."`
 	Precommit          string `flag:"precommit" help:"Behavior for pre-commit gitignore and linked dependency checks: prompt|fail|skip|false"`
 	Lint               string `flag:"lint" help:"Run all detected linters over staged files before committing: true|false (default: false; overrides .gavel.yaml commit.lint.enabled)"`
@@ -57,7 +58,8 @@ type CommitOptions struct {
 	WorkDir            string `flag:"work-dir" help:"Working directory"`
 	IndexPatch         string `flag:"index-patch" help:"Commit exactly this staged snapshot (an absolute patch path written by the dashboard commit queue) from a private index, leaving the rest of the index untouched; deletes the patch once committed. Not valid with file arguments, -i, --fixup or --since."`
 	Yes                bool   `flag:"yes" short:"y" help:"Assume yes: auto-unstage linked-dep replacements and auto-AI-fix lint findings instead of prompting."`
-	AddMetadata        bool   `flag:"add-metadata" default:"true" help:"Append Gavel-Issue-Id / Claude-Session-Id trailers to commit messages, sourced from GAVEL_ISSUE_ID / GAVEL_SESSION_ID (set by 'gavel todo run')."`
+	AddMetadata        bool   `flag:"add-metadata" default:"true" help:"Append Gavel-Issue-Id and Claude-Session-Id trailers when available. Overrides commit.addMetadata in .gavel.yaml."`
+	addMetadataSet     bool
 
 	// push and pushMode are Push parsed by runCommit.
 	push     bool
@@ -134,7 +136,9 @@ queuing at least one batch, esc or ctrl+c finishes selection and processes the
 queued batches in order; cancelling the first picker aborts. Batch mode cannot
 be combined with -s because summaries invoke AI while the picker is open.
 
-The -A flag stages all changes and asks the LLM to split them into logical
+The -A flag uses --stage or commit.stage when set. Otherwise it uses the
+staged set, staging all eligible changes if the index is empty.
+It asks the LLM to split those changes into logical
 commits — one feature/fix/refactor each — capped at --max-commits (default 7,
 excluding the chore commit that collects lock/generated files). Passing
 --max-commits implies -A. An LLM writes the conventional commit message for
@@ -222,6 +226,12 @@ func parsePushFlag(value string) (bool, commitpkg.PushMode, error) {
 }
 
 func buildCommitOptions(opts CommitOptions, workDir string, cfg verify.GavelConfig, files []string) commitpkg.Options {
+	if opts.addMetadataSet {
+		cfg.Commit.AddMetadata = &opts.AddMetadata
+	}
+	if !opts.noAutosquashSet && cfg.Commit.Autosquash != nil {
+		opts.NoAutosquash = !*cfg.Commit.Autosquash
+	}
 	return commitpkg.Options{
 		WorkDir:         workDir,
 		Stage:           opts.Stage,

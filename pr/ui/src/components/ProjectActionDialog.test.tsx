@@ -106,15 +106,18 @@ describe('ProjectActionDialog sparse v2 options', () => {
     await waitFor(() => expect(view.onRun).toHaveBeenCalledWith('commit', { files: ['two.go'], message: 'fix: selected files' }));
   });
 
-  it('displays inherited true without storing it and preserves explicit false', async () => {
+  it('remembers explicit false and clears it when metadata inheritance is restored', async () => {
     const view = renderAction('commit');
-    const metadata = await screen.findByRole('switch', { name: 'Include session metadata' });
-    expect(metadata.getAttribute('aria-checked')).toBe('true');
-    fireEvent.click(metadata);
+    const metadata = async () => within(await screen.findByRole('radiogroup', { name: 'Commit metadata' }));
+    expect((await metadata()).getByRole('radio', { name: 'Inherit', checked: true })).toBeDefined();
+    fireEvent.click((await metadata()).getByRole('radio', { name: 'Disabled' }));
     fireEvent.click(screen.getByRole('button', { name: 'Commit staged' }));
     await waitFor(() => expect(view.onRun).toHaveBeenCalledWith('commit', { files: ['one.go'], 'add-metadata': false }));
     view.reopen();
-    expect((await screen.findByRole('switch', { name: 'Include session metadata' })).getAttribute('aria-checked')).toBe('false');
+    expect((await metadata()).getByRole('radio', { name: 'Disabled', checked: true })).toBeDefined();
+    fireEvent.click((await metadata()).getByRole('radio', { name: 'Inherit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Commit staged' }));
+    await waitFor(() => expect(view.onRun).toHaveBeenLastCalledWith('commit', { files: ['one.go'] }));
     expect(view.fetchMock.mock.calls.filter(([url]) => url.includes('/actions/schema'))).toHaveLength(1);
     expect(view.fetchMock.mock.calls.filter(([url]) => url === '/api/chat/models')).toHaveLength(1);
     expect(view.fetchMock.mock.calls.filter(([url]) => url === '/api/chat/runtimes')).toHaveLength(1);
@@ -283,7 +286,8 @@ describe('ProjectActionDialog sparse v2 options', () => {
     const autoMerge = await screen.findByLabelText('Enable auto-merge');
     expect(screen.queryByRole('radiogroup', { name: 'Auto-merge method' })).toBeNull();
     fireEvent.click(autoMerge);
-    expect(await screen.findByRole('radiogroup', { name: 'Auto-merge method' })).toBeTruthy();
+    const methods = within(await screen.findByRole('radiogroup', { name: 'Auto-merge method' }));
+    expect(methods.getByRole('radio', { name: 'Inherit', checked: true })).toBeTruthy();
   });
 
   it('offers the base, branches and open PRs as the Open PR target', async () => {

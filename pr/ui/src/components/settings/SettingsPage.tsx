@@ -217,6 +217,7 @@ export function SettingsPage({ scope, repoOptions, onClose, onSaved }: Props) {
       return (
         <JsonSchemaForm
           schema={node as JsonSchemaObject}
+          applyDefaults={section !== "commit"}
           value={(value[section] as Record<string, unknown>) ?? {}}
           onChange={(next) => updateSection(section, next)}
           {...common}
