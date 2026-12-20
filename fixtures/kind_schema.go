@@ -127,7 +127,7 @@ func stepEnvelopeProperties(traces map[string]any) map[string]any {
 		"traces":          traces,
 		"id":              map[string]any{"type": "string", "description": "Step id; later steps read its outputs as steps.<id>."},
 		"name":            map[string]any{"type": "string"},
-		"if":             map[string]any{"type": "string", "description": "CEL gate over env, steps, needs and earlier steps' outputs by id, or a ${{ }} expression of the registered expression language; false skips the step. After an earlier failure only a status-aware gate runs: one calling always(), failure() or cancelled() (success() is the implicit default)."},
+		"if":              map[string]any{"type": "string", "description": "CEL gate over env, steps, needs and earlier steps' outputs by id, or a ${{ }} expression of the registered expression language; false skips the step. After an earlier failure only a status-aware gate runs: one calling always(), failure() or cancelled() (success() is the implicit default)."},
 		"cel":             map[string]any{"type": "string", "description": "CEL verdict over the step's outputs, env and steps."},
 		"export":          map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": `Env vars for later steps: NAME: "{{.outputs.x}}"; "*" exports a map; "" suppresses a kind default.`},
 		"override":        map[string]any{"type": "boolean", "description": "Allow re-exporting a name an earlier step exported."},
@@ -173,6 +173,7 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 	document := map[string]any{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
 		"title":   "gavel fixture document",
+		"$defs":   map[string]any{},
 		"type":    "object", "additionalProperties": false, "required": []string{"kind"},
 		"if": map[string]any{"required": []string{"defaults"}, "properties": map[string]any{
 			"defaults": map[string]any{"required": []string{"retry"}},

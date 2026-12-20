@@ -61,7 +61,7 @@ env: {B: from-doc, C: from-doc}
 defaults: {retry: {attempts: 5}}
 connections: {lab: conn-c}
 steps:
-  - eval: "1"
+  - exec: "true"
 `)
 			data, err := os.ReadFile(path)
 			Expect(err).NotTo(HaveOccurred())
@@ -213,10 +213,10 @@ steps: [{eval: "1"}]
 		})
 
 		It("names the caller's origin when a caller include is unknown", func() {
-			_, err := load("kind: Fixture\nsteps: [{eval: \"1\"}]\n", ParseOptions{Includes: []string{PartialRefPrefix + "nope"}})
+			_, err := load("kind: Fixture\nsteps: [{exec: \"true\"}]\n", ParseOptions{Includes: []string{PartialRefPrefix + "nope"}})
 			Expect(err).To(MatchError(ContainSubstring(`include gavel:nope (from ParseOptions.Includes): no partial registered as "nope"; registered: [`)))
 
-			_, err = load("kind: Fixture\nsteps: [{eval: \"1\"}]\n", ParseOptions{Includes: []string{PartialRefPrefix + "nope"}, Origin: "--include"})
+			_, err = load("kind: Fixture\nsteps: [{exec: \"true\"}]\n", ParseOptions{Includes: []string{PartialRefPrefix + "nope"}, Origin: "--include"})
 			Expect(err).To(MatchError(ContainSubstring(`include gavel:nope (from --include): no partial registered as "nope"`)))
 		})
 	})
@@ -238,8 +238,8 @@ steps: [{eval: "1"}]
 			return compiled.Validate(instance)
 		}
 		Expect(validate(`{"kind":"FixturePartial","include":["gavel:github-actions"],"env":{"A":"b"},"hooks":[{"name":"files","kind":"github-file-commands"}]}`)).To(Succeed())
-		Expect(validate(`{"kind":"Fixture","steps":[{"kind":"eval","eval":"1"}]}`)).To(Succeed())
-		Expect(validate(`{"kind":"FixturePartial","steps":[{"kind":"eval","eval":"1"}]}`)).NotTo(Succeed())
+		Expect(validate(`{"kind":"Fixture","steps":[{"exec":"true"}]}`)).To(Succeed())
+		Expect(validate(`{"kind":"FixturePartial","steps":[{"exec":"true"}]}`)).NotTo(Succeed())
 		Expect(validate(`{"kind":"Fixture"}`)).NotTo(Succeed())
 	})
 })
