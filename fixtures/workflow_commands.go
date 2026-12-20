@@ -29,6 +29,7 @@ type workflowCommand struct {
 var workflowCommands = map[string]bool{
 	"group": true, "endgroup": true, "notice": true, "warning": true, "error": true, "debug": true,
 	"progress": true, "description": true, "status": true, "stop-commands": true,
+	"add-mask": true, "set-output": true, "save-state": true, "echo": true,
 }
 
 var (
@@ -83,8 +84,10 @@ func (l workflowLine) isCommand() bool { return l.Drop || l.Command != nil }
 
 // workflowFilter reads a stream's lines in order: `::stop-commands::token`
 // turns command parsing off until a `::token::` line turns it back on.
+// `::echo::on` keeps the command lines that follow in the output as text.
 type workflowFilter struct {
 	stopToken string
+	echo      bool
 }
 
 func (f *workflowFilter) line(line string) workflowLine {
@@ -108,10 +111,19 @@ func (f *workflowFilter) line(line string) workflowLine {
 		}
 		f.stopToken = cmd.Message
 		return workflowLine{Drop: true}
+	case cmd.Name == "echo":
+		switch cmd.Message {
+		case "on", "off":
+			f.echo = cmd.Message == "on"
+			return workflowLine{Drop: true}
+		}
+		return workflowLine{Drop: true, Err: fmt.Errorf("::echo wants on or off, got %q", cmd.Message)}
 	case cmd.Name == "group":
 		return workflowLine{Text: "::group::" + cmd.Message, Command: &cmd}
 	case cmd.Name == "endgroup":
 		return workflowLine{Text: "::endgroup::", Command: &cmd}
+	case f.echo:
+		return workflowLine{Text: line, Command: &cmd}
 	}
 	return workflowLine{Drop: true, Command: &cmd}
 }
