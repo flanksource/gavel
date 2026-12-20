@@ -5,6 +5,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/flanksource/gavel/cmd/gavel/fixtureargs"
 	"github.com/flanksource/gavel/fixtures"
 	_ "github.com/flanksource/gavel/fixtures/kinds/all"
 	"github.com/spf13/cobra"
@@ -32,6 +33,7 @@ var (
 	fixturesMaxSlowSQL      int
 	fixturesRecords         string
 	fixturesFacetRuntime    string
+	fixturesIncludes        []string
 )
 
 var fixturesCmd = &cobra.Command{
@@ -90,5 +92,6 @@ func init() {
 	fixturesCmd.Flags().StringVar(&fixturesRecords, "records", "", "Record query steps' rows into the named record store .gavel/records/<name>, over each fixture's records:, so a re-run reopens it (default each run's own store)")
 	fixturesCmd.Flags().BoolVar(&fixturesAllowWrites, "allow-pr-mutations", false, "Authorize pull_request steps to commit, push and resolve review threads")
 	fixturesCmd.Flags().StringVar(&fixturesFacetRuntime, "facet-runtime", "", "Page runtime for every form page and facet runtime-mode step, over each step's runtime: (clicky-ui, facet, facet@<version> or a runtime folder)")
+	fixturesCmd.Flags().StringArrayVar(&fixturesIncludes, fixtureargs.IncludeFlag, nil, "Partial fixture file (path relative to the current directory, like the fixture paths, or gavel:<name>) merged under every fixture document, below its own include: (repeatable)")
 	rootCmd.AddCommand(fixturesCmd)
 }

@@ -144,8 +144,12 @@ A step reports progress, status and findings by printing GitHub Actions workflow
 | `::status::text` | Sets the running step's status line; it also lands in `metadata.status`. |
 | `::debug::text` | Writes to the debug log only; it is shown with `-v`. |
 | `::stop-commands::token` … `::token::` | Treats every line in between as plain output. |
+| `::add-mask::value` | From then on, for the rest of the fixture, replaces the value with `***` in stored stdout/stderr, the log, the live view, findings and CEL `stdout`/`stderr`. The command line itself is not kept. An empty value is an error finding. |
+| `::set-output name=X::value` | Sets step output `X`, readable as `outputs.outputs.X` in the step's `cel:` and `steps.<id>.outputs.X` in later steps. Deprecated on GitHub: adds a warning finding pointing to `$GITHUB_OUTPUT`. |
+| `::save-state name=X::value` | Records state `X` as `outputs.state.X` / `steps.<id>.state.X`, with the same deprecation warning. |
+| `::echo::on` / `::echo::off` | While on, command lines stay in the output as text (masks still apply). |
 
-Gavel removes command lines from `stdout`/`stderr` and from the values `cel:`, `wait.until`, expected streams and exports read. The exception is group markers, which stay so the output can show its sections. The step's log keeps every line of both streams in the order they were written, commands included, while the step runs and after it: the log viewer lists each status once in its group, shows annotations as lines, and keeps the latest description, status and progress below the log. Its Raw toggle shows the log exactly as the step printed it, `::debug` lines included. A finding's `title` becomes its rule, and the enclosing group becomes its code. A line naming any other command (for example `::set-output`) is ordinary output. A command that does not parse, such as `line=twelve` or `::progress::half`, becomes an error finding saying what was wrong. Values use GitHub's escaping: `%25`, `%0D` and `%0A` in messages, plus `%3A` and `%2C` in properties.
+Gavel removes command lines from `stdout`/`stderr` and from the values `cel:`, `wait.until`, expected streams and exports read. The exception is group markers, which stay so the output can show its sections. The step's log keeps every line of both streams in the order they were written, commands included, while the step runs and after it: the log viewer lists each status once in its group, shows annotations as lines, and keeps the latest description, status and progress below the log. Its Raw toggle shows the log exactly as the step printed it, `::debug` lines included. A finding's `title` becomes its rule, and the enclosing group becomes its code. A line naming any other command (for example `::set-env`) is ordinary output. A command that does not parse, such as `line=twelve` or `::progress::half`, becomes an error finding saying what was wrong. Values use GitHub's escaping: `%25`, `%0D` and `%0A` in messages, plus `%3A` and `%2C` in properties.
 
 ```yaml
 - id: migrate
@@ -161,6 +165,10 @@ Gavel removes command lines from `stdout`/`stderr` and from the values `cel:`, `
     ./check-schema || echo "::warning title=Schema drift::views differ from models"
   cel: stdout.contains('migration 3')
 ```
+
+### File commands
+
+Exec steps write GitHub Actions file commands (`GITHUB_ENV`, `GITHUB_OUTPUT`, `GITHUB_PATH`, `GITHUB_STEP_SUMMARY`, `GITHUB_STATE`) once the `github-file-commands` hook wraps them, for example with `include: [gavel:github-actions]`. See [GitHub file commands](/docs/fixture-step-reference#github-file-commands). The legacy `::set-output` and `::save-state` commands need no hook.
 
 ## Complete step reference
 
