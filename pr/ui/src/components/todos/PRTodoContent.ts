@@ -2,7 +2,7 @@ import { stripAnsi } from '../../ansi';
 import type { PRDetail, PRItem, Violation } from '../../types';
 import { extractCommentTitle, isDeploymentComment } from '../../utils';
 
-export type PRTodoSourceGroup = 'tests' | 'lint' | 'checks' | 'comments';
+export type PRTodoSourceGroup = 'conflicts' | 'tests' | 'lint' | 'checks' | 'comments';
 
 export interface PRTodoCandidateDetail {
   heading: string;
@@ -46,8 +46,33 @@ function violationRule(violation: Violation): string {
   return violation.code || violation.rule?.method || '';
 }
 
+// conflictCandidate is the PR's merge conflict with its base, read the way the PR
+// actions do: GitHub's mergeable state, or gavel's merge readiness.
+function conflictCandidate(pr: PRItem, detail: PRDetail | null): PRTodoCandidate | undefined {
+  const info = detail?.pr;
+  const mergeable = (info?.mergeable || pr.mergeable || '').toUpperCase();
+  if (mergeable !== 'CONFLICTING' && info?.mergeReadiness?.state !== 'conflicting') return undefined;
+  const base = info?.baseRefName || pr.target;
+  const reasons = (info?.mergeReadiness?.reasons ?? []).join('; ');
+  return {
+    key: `conflict:${base}`,
+    group: 'conflicts',
+    text: `PR merges into \`${base}\` without conflicts`,
+    primary: `Conflicts with ${base}`,
+    secondary: reasons || info?.mergeStateStatus || undefined,
+    detail: {
+      heading: `Conflicts with ${base}`,
+      meta: reasons || undefined,
+      markdown: `Rebase the branch onto the current \`${base}\`, resolve each conflict while keeping the branch's changes, and finish the rebase. The PR's verification fails until it merges cleanly.`,
+      url: info?.url || pr.url,
+    },
+  };
+}
+
 export function buildPRTodoCandidates(pr: PRItem, detail: PRDetail | null): PRTodoCandidate[] {
   const candidates: PRTodoCandidate[] = [];
+  const conflict = conflictCandidate(pr, detail);
+  if (conflict) candidates.push(conflict);
   const shards = detail?.gavelResults ?? [];
 
   shards.forEach((shard, shardIndex) => {
@@ -140,7 +165,7 @@ export function buildPRTodoCandidates(pr: PRItem, detail: PRDetail | null): PRTo
 }
 
 export function isPRTodoCriterion(candidate: PRTodoCandidate): boolean {
-  return candidate.group === 'tests' || candidate.group === 'lint';
+  return candidate.group === 'conflicts' || candidate.group === 'tests' || candidate.group === 'lint';
 }
 
 function uniqueValues<T>(values: T[]): T[] {
@@ -244,7 +269,9 @@ export function buildPRTodoBody(
     notes.trim(),
     `_From [${pr.repo}#${pr.number}](${pr.url})._`,
   ].filter(Boolean);
-  const failures = selected.filter(isPRTodoCriterion);
+  const conflicts = selected.filter(candidate => candidate.group === 'conflicts');
+  if (conflicts.length > 0) parts.push(['## Merge conflicts', conflicts.map(formatCandidate).join('\n\n')].join('\n\n'));
+  const failures = selected.filter(candidate => candidate.group === 'tests' || candidate.group === 'lint');
   if (failures.length > 0) {
     const grouped = new Map<'tests' | 'lint', PRTodoCandidate[]>();
     for (const candidate of failures) {

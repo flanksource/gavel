@@ -246,4 +246,55 @@ describe('PRTodoContent', () => {
       'lint',
     ]);
   });
+
+  describe('merge conflicts', () => {
+    const conflicting: PRDetail = {
+      ...detail,
+      pr: {
+        number: 17, title: pr.title, author: { login: 'octocat' }, headRefName: 'failure-details', baseRefName: 'release',
+        state: 'OPEN', isDraft: false, reviewDecision: '', mergeable: 'CONFLICTING', url: pr.url, mergeStateStatus: 'DIRTY',
+        mergeReadiness: { state: 'conflicting', reasons: ['conflicts with base'] },
+      },
+    };
+
+    it('lists a conflicting PR\'s merge conflict first, as an acceptance criterion against its base', () => {
+      const candidates = buildPRTodoCandidates(pr, conflicting);
+
+      expect(candidates[0]).toMatchObject({
+        key: 'conflict:release',
+        group: 'conflicts',
+        text: 'PR merges into `release` without conflicts',
+        primary: 'Conflicts with release',
+        secondary: 'conflicts with base',
+      });
+      expect(isPRTodoCriterion(candidates[0])).toBe(true);
+      expect(candidates.filter(candidate => candidate.group === 'conflicts')).toHaveLength(1);
+    });
+
+    it('detects conflicts from the list item alone before PR detail loads', () => {
+      expect(buildPRTodoCandidates({ ...pr, mergeable: 'CONFLICTING' }, null).map(candidate => candidate.key)).toEqual([
+        'conflict:main',
+        'check:0:unit-tests',
+      ]);
+    });
+
+    it('adds no conflict for a PR that merges cleanly or whose mergeability is unknown', () => {
+      for (const mergeable of ['MERGEABLE', 'UNKNOWN', undefined]) {
+        expect(buildPRTodoCandidates({ ...pr, mergeable }, detail).some(candidate => candidate.group === 'conflicts')).toBe(false);
+      }
+    });
+
+    it('asks the todo to rebase onto the base in its own body section, ahead of failure details', () => {
+      const selected = buildPRTodoCandidates(pr, conflicting).filter(candidate => candidate.group === 'conflicts' || candidate.key === 'test:0:0:saves Unicode café');
+
+      const body = buildPRTodoBody(pr, '', selected);
+
+      expect(body).toContain('## Merge conflicts\n\n#### Conflicts with release');
+      expect(body).toContain('Rebase the branch onto the current `release`');
+      expect(body.indexOf('## Merge conflicts')).toBeLessThan(body.indexOf('## Failure details'));
+      expect(body).toContain('### Failing tests');
+      expect(body).not.toContain('### Lint violations');
+      expect(buildPRTodoVerification(pr, buildPRTodoCandidates(pr, conflicting), selected)).toBeUndefined();
+    });
+  });
 });
