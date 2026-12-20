@@ -183,7 +183,7 @@ func LoadGavelConfigTrace(path string) (GavelConfigTrace, error) {
 		if candidate.Origin == originTargetDirectory && targetPath != targetDir {
 			candidate.Origin = originParentDirectory
 		}
-		cfg, err := ParseGavelConfig(candidate.Path, layer.data)
+		cfg, _, err := layer.decode(nil)
 		if err != nil {
 			return GavelConfigTrace{}, err
 		}
@@ -322,7 +322,11 @@ func loadSingleGavelConfig(path string) (GavelConfig, string, error) {
 	if err != nil {
 		return GavelConfig{}, "", err
 	}
-	gc, err := ParseGavelConfig(path, data)
+	layer := gavelConfigLayer{path: path, data: data}
+	if home, err := os.UserHomeDir(); err == nil && filepath.Dir(path) == home {
+		layer.origin = originUserHome
+	}
+	gc, _, err := layer.decode(nil)
 	if err != nil {
 		return GavelConfig{}, "", err
 	}
@@ -332,20 +336,28 @@ func loadSingleGavelConfig(path string) (GavelConfig, string, error) {
 // ParseGavelConfig decodes and validates the bytes of the .gavel.yaml at path,
 // stamping prompt base directories with path's directory.
 func ParseGavelConfig(path string, data []byte) (GavelConfig, error) {
+	encoded, err := encodeConfigYAML(path, data)
+	if err != nil {
+		return GavelConfig{}, err
+	}
+	return decodeGavelConfig(path, encoded)
+}
+
+func encodeConfigYAML(path string, data []byte) ([]byte, error) {
 	gavelConfigParses.Add(1)
 	document, err := decodeYAMLDocument(data)
 	if err != nil {
-		return GavelConfig{}, fmt.Errorf("parse %s: %w", path, err)
+		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 	var value any
 	if err := document.Decode(&value); err != nil {
-		return GavelConfig{}, fmt.Errorf("parse %s: %w", path, err)
+		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 	encoded, err := yaml.YAMLToJSON(data)
 	if err != nil {
-		return GavelConfig{}, fmt.Errorf("parse %s: %w", path, err)
+		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
-	return decodeGavelConfig(path, encoded)
+	return encoded, nil
 }
 
 func decodeGavelConfig(path string, encoded []byte) (GavelConfig, error) {
@@ -357,7 +369,7 @@ func decodeGavelConfig(path string, encoded []byte) (GavelConfig, error) {
 		warnOnce(legacyRunnersWarning(path, legacyRunners))
 	}
 	var gc GavelConfig
-	if err := DecodeJSON(encoded, &gc, DecodeOptions{Source: path, Renames: legacyFieldHints}); err != nil {
+	if err := DecodeJSON(encoded, &gc, DecodeOptions{Source: path, Renames: legacyFieldHints, Warn: warnOnce}); err != nil {
 		return GavelConfig{}, err
 	}
 	if err := gc.Remote.Validate(); err != nil {

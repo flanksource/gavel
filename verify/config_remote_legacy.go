@@ -93,8 +93,7 @@ func translateLegacyRunner(name string, runner map[string]any) error {
 
 var warned sync.Map
 
-// warnOnce logs message the first time this process sees it: a config layer
-// decodes more than once per load (parse, then the disk cache).
+// warnOnce reports each config diagnostic once per process across repeated loads.
 func warnOnce(message string) {
 	if _, seen := warned.LoadOrStore(message, true); !seen {
 		logger.Warnf("%s", message)
