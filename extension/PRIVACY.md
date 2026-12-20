@@ -2,7 +2,7 @@
 
 Draft for review · Flanksource · Extension version 0.3.0 · Last updated December 20, 2026
 
-Gavel lets you comment on webpages, create tasks (TODOs) and send work to AI agents. **Gavel can send page details and some unsent drafts to your configured dashboard before you post.** When you take a screenshot, scripts on the page can access the full visible tab image before Gavel crops it.
+Gavel lets you comment on webpages, create tasks (TODOs) and send work to AI agents. **Gavel can send page details and some unsent drafts to your configured dashboard before you post.** On sites Chrome lets Gavel access, page scripts can request and receive an uncropped image of the visible tab even if you did not enable Gavel yourself or take a screenshot.
 
 ## Where your data goes
 
@@ -21,7 +21,7 @@ Gavel requests access to all websites. As each permitted page loads, Gavel sets 
 
 ## Before you post
 
-Opening the toolbar popup reads the current tab's address and title. When Chrome permits dashboard access, the popup requests projects and available models, even if Gavel is off for that site. It also requests agent sessions when a project is selected. Activation loads project and task information for offline use.
+Opening the toolbar popup reads the current tab's address and title. When Chrome permits dashboard access, the popup requests projects and available models, even if Gavel is off for that site. It also requests agent sessions when a project is selected. When Gavel starts on a site, it loads projects and their labels for offline use. The task form loads existing tasks for the selected project and, for new tasks, the available agent run options.
 
 **Even when minimized**, the panel looks up comments, recipients and delivery settings as you navigate. The page identifier omits the query string but includes the path and the fragment after `#`, which can contain sensitive information. Delivery previews include the page title. The panel listens for live updates and, when agent sessions are available, checks for session changes about every five seconds while the tab is visible.
 
@@ -39,7 +39,7 @@ The picker processes pointer movements and keyboard shortcuts locally to identif
 
 - Your dashboard operator and people with access to the project or session may see feedback, attachments, author and assignee details, replies, task details and pull request links.
 - Depending on your settings, Gavel can automatically route comments to an existing or new agent session. You can also request an agent run for a task. The agent, its tools and its configured model provider may process comments, replies, edits, task descriptions, page and code context, attachment links and files they retrieve. Gavel displays session updates and transcripts in the panel.
-- The picker can ask the current site for source information. When you open a source file, the picker first tries the site's editor integration. If that fails, it can open `react-grab.com` with the full local file path and line number. The path can reveal your username and directory structure.
+- The picker can ask the current site for source information. When you open a source file, the picker first tries the site's editor integration. If that fails, it can send the full local file path and line number to `react-grab.com`, a third-party site. The path can reveal your username and directory structure.
 - The bundled picker requests the Geist font through Google Fonts. Whether the browser contacts Google depends on its cache and the site's loading rules.
 
 Network recipients can see your IP address and browser information. Requests from a webpage can also identify the referring site. Gavel's dashboard API client uses the browser's default same-origin credentials setting. Opening dashboard links or loading attachment images can send cookies according to browser and cookie settings.
