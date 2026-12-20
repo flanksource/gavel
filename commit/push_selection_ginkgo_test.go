@@ -85,6 +85,13 @@ var _ = Describe("Multiple PR push selection", func() {
 		Expect(created).To(Equal([]model.CreatePRInput{{Title: "feat: generated", Body: "Generated body", Head: "feat/topic", Base: "main"}}))
 	})
 
+	It("opens the PR with an explicit title and body without generating content", func() {
+		opts.Title, opts.Body = "chore: an explicit title longer than the generated limit", "Explicit body"
+		Expect(pushWithDeps(context.Background(), opts, result, deps)).To(Succeed())
+		Expect(calls).To(Equal([]string{"rebase:main", "push:HEAD:feat/topic", "create"}))
+		Expect(created).To(Equal([]model.CreatePRInput{{Title: opts.Title, Body: "Explicit body", Head: "feat/topic", Base: "main"}}))
+	})
+
 	It("pushes to the selected existing PR without generating content", func() {
 		choice = "#23"
 		Expect(pushWithDeps(context.Background(), opts, result, deps)).To(Succeed())

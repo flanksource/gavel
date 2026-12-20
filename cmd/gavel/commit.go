@@ -43,6 +43,8 @@ type CommitOptions struct {
 	AutoMerge          bool   `flag:"auto-merge" help:"With -p, enable automatic completion of the GitHub or Azure DevOps PR that -p opens or pushes to once required checks and approvals pass."`
 	ForceWithLease     bool   `flag:"force-with-lease" help:"With -p, retry a non-fast-forward push rejection with --force-with-lease against the remote tip recorded before the push, without prompting."`
 	MergeType          string `flag:"merge-type" help:"Merge method for --auto-merge: rebase|squash|merge" default:"rebase"`
+	Title              string `flag:"title" help:"With -p, title the PR it opens instead of generating the title and body"`
+	Body               string `flag:"body" help:"With --title, the PR body (Markdown)"`
 	Fixup              string `flag:"fixup" help:"Squash staged files into existing commits. Pass a hash to target one commit, or use bare --fixup to auto-route each file by last-touched commit on origin/main..HEAD."`
 	NoAutosquash       bool   `flag:"no-autosquash" help:"With --fixup, skip the automatic 'git rebase -i --autosquash' that folds fixup commits into their targets."`
 	Since              string `flag:"since" help:"Review <since>..HEAD and merge commits sharing a Gavel-Issue-Id trailer into one commit (history only; ignores staged files). Accepts a ref (origin/main), sha, or ~N / HEAD~N. Prompts before rewriting; -y to skip. Refuses to rewrite commits already on a remote."`
@@ -241,6 +243,8 @@ func buildCommitOptions(opts CommitOptions, workDir string, cfg verify.GavelConf
 		AutoMerge:       opts.AutoMerge,
 		ForceWithLease:  opts.ForceWithLease,
 		MergeType:       opts.MergeType,
+		Title:           opts.Title,
+		Body:            opts.Body,
 		Fixup:           opts.Fixup,
 		Since:           opts.Since,
 		Autosquash:      !opts.NoAutosquash,

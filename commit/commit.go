@@ -104,6 +104,10 @@ type Options struct {
 	ForceWithLease bool
 	// MergeType is the merge method used when AutoMerge is set: rebase|squash|merge.
 	MergeType string
+	// Title and Body, with Push, title the PR a push opens instead of
+	// generating its content.
+	Title string
+	Body  string
 	// Flags is captain's model-selection surface (--model/--mode/--backend/
 	// --effort/--fallback/--temperature/--no-cache). It replaces a bare Model
 	// string: a string cannot carry the backend or effort a compact selector

@@ -2,6 +2,7 @@ package commit
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/verify"
@@ -25,6 +26,12 @@ func (o Options) WithGavelConfig(cfg verify.GavelConfig) Options {
 // project actions and the worktree entity — so each returns the same errors
 // (lint findings, nothing staged, a rejected push) as errors.
 func Execute(ctx context.Context, o Options) (*Result, error) {
+	if !o.Push && (o.Title != "" || o.Body != "") {
+		return nil, fmt.Errorf("--title and --body title the PR a push opens: pass them with -p")
+	}
+	if o.Body != "" && o.Title == "" {
+		return nil, fmt.Errorf("--body needs --title: a generated PR writes its own body")
+	}
 	if o.Push && o.AutoMerge {
 		if _, err := github.MergeMethodFor(o.MergeType); err != nil {
 			return nil, err
