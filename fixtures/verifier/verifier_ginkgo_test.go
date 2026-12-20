@@ -114,18 +114,18 @@ var _ = Describe("fixture verifier verdicts", func() {
 		Expect(verdict.Feedback).To(ContainSubstring("boom: assertion failed"))
 	})
 
-	It("merges the Includes option's partials under the document, naming them when unknown", func() {
+	It("merges its Includes under the document, naming them when unknown", func() {
 		cwd := GinkgoT().TempDir()
 		Expect(os.WriteFile(filepath.Join(cwd, "caller.partial.yaml"), []byte("kind: FixturePartial\nenv: {FROM: caller}\n"), 0o600)).To(Succeed())
 		document := "| Name | Command | CEL |\n| --- | --- | --- |\n| env | printenv FROM | stdout == 'caller\\n' |\n"
-		v, err := verifier.NewVerifier(document, verifier.Includes("caller.partial.yaml"))
+		v, err := verifier.NewVerifier(document)
 		Expect(err).ToNot(HaveOccurred())
+		v.Includes = []string{"caller.partial.yaml"}
 		verdict, err := v.Verify(context.Background(), cwd, nil)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(verdict.OK).To(BeTrue(), verdict.Feedback)
 
-		v, err = verifier.NewVerifier(document, verifier.Includes("gavel:nope"))
-		Expect(err).ToNot(HaveOccurred())
+		v.Includes = []string{"gavel:nope"}
 		_, err = v.Verify(context.Background(), cwd, nil)
 		Expect(err).To(MatchError(ContainSubstring("include gavel:nope (from Verifier.Includes)")))
 	})

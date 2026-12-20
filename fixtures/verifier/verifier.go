@@ -71,7 +71,7 @@ type Verifier struct {
 	// Zero means the caller's context is the only bound.
 	Timeout time.Duration
 	// Includes are partials (paths relative to the run's cwd, or gavel:<name>)
-	// merged under the document, below its own include: (the Includes option).
+	// merged under the document, below its own include:.
 	Includes []string
 
 	retry    *retryPredicate
@@ -96,11 +96,6 @@ func NewVerifier(document string) (*Verifier, error) {
 		return nil, err
 	}
 	return &Verifier{Document: document, retry: retry}, nil
-}
-
-// Includes sets the partials every run merges under the document.
-func Includes(refs ...string) func(*Verifier) {
-	return func(v *Verifier) { v.Includes = refs }
 }
 
 // SetProgress implements capverify.ProgressVerifier: each execution snapshot the
