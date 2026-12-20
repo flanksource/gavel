@@ -112,7 +112,9 @@ func (s *Server) SetListings(ctx context.Context, l *Listings) {
 	}
 	org := s.orgID()
 	l.servers.Store(org, s)
-	if l.Comments != nil {
+	// Hosted comment authorization needs the loaded project catalog. If listings
+	// attach first, StartWorkspaceData starts the follower after loading it.
+	if l.Comments != nil && (!s.hosted || s.workspaceData != nil) {
 		go s.followComments(ctx, l.Comments)
 	}
 	go func() {
