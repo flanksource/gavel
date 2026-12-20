@@ -104,10 +104,6 @@ func RunAfterAgent(ctx context.Context, run AgentRun) (*Result, error) {
 		AddMetadata:  true,
 		IssueID:      meta.IssueID,
 		SessionID:    meta.SessionID,
-		Config:       cfg.Commit,
-		AI:           cfg.AI,
-		PR:           cfg.PR,
-		Status:       cfg.Status,
 		Files:        run.Files,
 		Fixup:        run.Fixup,
 		Message:      run.Message,
@@ -120,7 +116,7 @@ func RunAfterAgent(ctx context.Context, run AgentRun) (*Result, error) {
 		// collapses it once, at the end of the run, rather than rebasing after
 		// every turn.
 		Autosquash: false,
-	}
+	}.WithGavelConfig(cfg)
 	if unresolved, rebasing, err := github.RebaseInProgress(commitDir); err != nil {
 		return nil, err
 	} else if rebasing {

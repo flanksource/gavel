@@ -8,12 +8,12 @@ import (
 	"github.com/flanksource/commons/logger"
 )
 
-// runCommitAll stages all changes, asks the LLM to split them into logical
+// runCommitAll stages the selected changes, asks the LLM to split them into logical
 // commit groups plus a chore group for lock/generated files, and creates one
 // commit per group. It backs `-A` / `--commit-all` (also implied by
 // --max-commits).
 func runCommitAll(ctx context.Context, opts Options) (*Result, error) {
-	if err := stageCommitAllSource(ctx, opts.WorkDir, opts.Config); err != nil {
+	if err := stageCommitAllSource(ctx, opts); err != nil {
 		return nil, err
 	}
 

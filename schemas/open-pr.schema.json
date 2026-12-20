@@ -45,14 +45,15 @@
     "merge-type": {
       "type": "string",
       "enum": [
+        "",
         "rebase",
         "squash",
         "merge"
       ],
-      "default": "rebase",
       "title": "Auto-merge method",
-      "description": "How an auto-merged PR lands.",
+      "description": "Inherit uses commit.mergeType, which defaults to rebase.",
       "x-enum-labels": {
+        "": "Inherit",
         "rebase": "Rebase",
         "squash": "Squash",
         "merge": "Merge commit"
@@ -73,14 +74,15 @@
           "merge-type": {
             "type": "string",
             "enum": [
+              "",
               "rebase",
               "squash",
               "merge"
             ],
-            "default": "rebase",
             "title": "Auto-merge method",
-            "description": "How an auto-merged PR lands.",
+            "description": "Inherit uses commit.mergeType, which defaults to rebase.",
             "x-enum-labels": {
+              "": "Inherit",
               "rebase": "Rebase",
               "squash": "Squash",
               "merge": "Merge commit"

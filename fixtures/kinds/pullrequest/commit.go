@@ -75,7 +75,7 @@ func runCommit(ctx context.Context, root, patch, message string) (*commit.Result
 		return nil, err
 	}
 	return commit.Run(ctx, commit.Options{WorkDir: root, IndexPatch: patch, Message: message, AddMetadata: true,
-		Config: cfg.Commit, AI: cfg.AI, PR: cfg.PR, Status: cfg.Status, PrecommitMode: commit.CheckModeFail})
+		PrecommitMode: commit.CheckModeFail}.WithGavelConfig(cfg))
 }
 
 // Stage into a scratch index so unrelated staging never enters the patch.

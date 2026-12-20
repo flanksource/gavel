@@ -325,8 +325,32 @@ A file's schema is, in order: the `--schema` / `lint.options.schema` override, i
 
 Settings for `gavel commit`.
 
+To disable automatic issue and session trailers for all projects, set the following in `~/.gavel.yaml`. Use `true` in a project's `.gavel.yaml` to enable them again for that project.
+
+```yaml
+commit:
+  addMetadata: false
+```
+
+In **Settings → Commit**, choose **Enabled**, **Disabled** or **Inherit** for **Add metadata** at the User or Project level. Inherit removes the override from that file. The setting also applies to automated TODO and pull request fixture commits. For a single commit, use `--add-metadata=true` or `--add-metadata=false`. Disabling trailers leaves session-based file selection unchanged.
+
+You can also set how Gavel selects files, handles fixups and merges PRs. For example, these preferences limit commits to staged changes, leave fixups separate and select a merge commit when you explicitly request auto-merge.
+
+```yaml
+commit:
+  stage: staged
+  autosquash: false
+  mergeType: merge
+```
+
+Select **Inherit** to remove a preference from the current layer. CLI flags override project settings, which override user settings. Explicit file lists, dashboard snapshots and automated TODO file selection keep their own scope. Without a staging preference, `gavel commit -A` uses the current index if it contains changes and otherwise stages all eligible files. The worktree commit command defaults to staged files for a single commit.
+
 | Key | Type | Default | Merge | Description |
 | --- | --- | --- | --- | --- |
+| `commit.addMetadata` | bool | `true` | last explicit value wins | Append `Gavel-Issue-Id` and `Claude-Session-Id` when available. |
+| `commit.stage` | string | `session` | last explicit value wins | Choose `session`, `staged`, `unstaged` (tracked changes) or `all` (including eligible untracked files). Use `--stage` for a single run or a specific session ID. |
+| `commit.autosquash` | bool | `true` | last explicit value wins | Automatically rebase after `gavel commit --fixup`. Override with `--no-autosquash` or `--no-autosquash=false`. |
+| `commit.mergeType` | string | `rebase` | last explicit value wins | Choose `rebase`, `merge` or `squash` for `gavel commit --push --auto-merge`, worktree pushes and the Open PR dialog. Override with `--merge-type`. |
 | `commit.message` | prompt override | built-in | field-wise over `ai` | AI spec for commit-message generation. |
 | `commit.squash` | prompt override | built-in | field-wise over `ai` | Consolidates messages for `gavel commit --since`; takes `messages` as input. |
 | `commit.grouping` | prompt override | built-in | field-wise over `ai` | AI spec for AI commit grouping (`gavel commit -G`). |
