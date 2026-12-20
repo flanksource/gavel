@@ -280,7 +280,9 @@ export class GavelClient {
   /** One lifecycle action (`resolve`, `reopen`, `close`, `acknowledge`, `assign`, `delete`, ...) on a thread root. */
   async act(options: { id: string; version: number; action: string } & Partial<Omit<Action, "id" | "expectedVersion" | "action">>): Promise<StoredComment> {
     const { id, version, action, ...extra } = options;
-    const updated = await this.post<NativeComment>(`/${encodeURIComponent(id)}/${action}`, { expectedVersion: version, ...extra });
+    // Clicky registers delete as POST /comments/{id}, without an action suffix.
+    const path = `/${encodeURIComponent(id)}` + (action === "delete" ? "" : `/${action}`);
+    const updated = await this.post<NativeComment>(path, { expectedVersion: version, ...extra });
     return project(updated, { attachmentUrl: this.attachmentUrl })[0]!;
   }
 
@@ -289,10 +291,6 @@ export class GavelClient {
     const diff = await this.json<GitDiffPayload>(this.url(`/${encodeURIComponent(rootId)}/proposals/${encodeURIComponent(replyId)}/diff`));
     if (typeof diff?.diff !== "string") throw new Error(`Gavel returned an invalid proposal diff for reply ${replyId}`);
     return diff;
-  }
-
-  async batch(actions: Action[]): Promise<NativeComment[]> {
-    return this.post<NativeComment[]>("/batch", actions);
   }
 
   /** Replies on thread `root`; returns the thread, root first. */

@@ -223,8 +223,7 @@ export function useGavelComments(options: { client: GavelClient; page: PageRef |
       const comment = latest.current.find(entry => entry.id === id);
       if (!comment) throw new Error(`Comment ${id} is not loaded; refresh and try again`);
       if (!comment.parentId) return act(id, "delete");
-      const thread = root(comment.rootId ?? comment.parentId);
-      await mutate(() => client.batch([{ id: thread.id, expectedVersion: thread.version!, action: "delete-reply", messageId: id }]));
+      return act(comment.rootId ?? comment.parentId, "delete-reply", { messageId: id });
     },
     deliver: async (id, target) => {
       const comment = root(id);
