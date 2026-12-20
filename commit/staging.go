@@ -137,15 +137,18 @@ func addUntracked(ctx context.Context, workDir string, cfg verify.CommitConfig) 
 	return addFiles(ctx, addFilesOptions{WorkDir: workDir, Files: keep})
 }
 
-func stageCommitAllSource(ctx context.Context, workDir string, cfg verify.CommitConfig) error {
-	files, err := stagedFiles(workDir)
+func stageCommitAllSource(ctx context.Context, opts Options) error {
+	if opts.Stage != "" {
+		return stageFiles(ctx, opts.WorkDir, opts.Stage, opts.Config)
+	}
+	files, err := stagedFiles(opts.WorkDir)
 	if err != nil {
 		return fmt.Errorf("list staged files: %w", err)
 	}
 	if len(files) > 0 {
 		return nil
 	}
-	if err := stageFiles(ctx, workDir, StageAll, cfg); err != nil {
+	if err := stageFiles(ctx, opts.WorkDir, StageAll, opts.Config); err != nil {
 		return fmt.Errorf("stage files (%s): %w", StageAll, err)
 	}
 	return nil

@@ -18,7 +18,7 @@ import (
 // CommitOptions are `worktree commit`'s parameters.
 type CommitOptions struct {
 	Message    string `flag:"message" short:"m" help:"Explicit commit message (skips the message-generation LLM call)"`
-	Stage      string `flag:"stage" default:"staged" help:"Which changes to commit: staged, unstaged, all, or a Claude/Codex session id or prefix"`
+	Stage      string `flag:"stage" help:"Override commit.stage (default staged): session, staged, unstaged, all, or a Claude/Codex session id or prefix"`
 	CommitAll  bool   `flag:"commit-all" help:"Split the change set into logical commits via the LLM (a separate chore commit collects lock/generated files)"`
 	MaxCommits int    `flag:"max-commits" help:"Max logical commits when grouping; implies commit-all"`
 	// ExpectedBranch refuses the commit once the worktree has another branch checked out.
@@ -33,7 +33,7 @@ type PushOptions struct {
 	Target         string `flag:"target" help:"[remote/]base[:topic] the PR targets; remote defaults to origin, topic to the current branch"`
 	ForceWithLease bool   `flag:"force-with-lease" help:"Retry a non-fast-forward rejection with --force-with-lease against the remote tip recorded before the push"`
 	AutoMerge      bool   `flag:"auto-merge" help:"Enable auto-merge on the PR the push opens or updates"`
-	MergeType      string `flag:"merge-type" default:"rebase" help:"Auto-merge method: rebase, squash or merge"`
+	MergeType      string `flag:"merge-type" help:"Override commit.mergeType for auto-merge: rebase (default), squash or merge"`
 	ExpectedBranch string `flag:"expected-branch" help:"Refuse unless the worktree has this branch checked out"`
 }
 
@@ -122,7 +122,11 @@ func runCommit(ctx context.Context, id, expectedBranch string, opts commitpkg.Op
 		return nil, fmt.Errorf("load commit configuration of %s: %w", wt.Path, err)
 	}
 	opts.WorkDir = wt.Path
-	result, err := commitpkg.Execute(ctx, opts.WithGavelConfig(cfg))
+	opts = opts.WithGavelConfig(cfg)
+	if opts.Stage == "" && !opts.CommitAll {
+		opts.Stage = commitpkg.StageStaged
+	}
+	result, err := commitpkg.Execute(ctx, opts)
 	if errors.Is(err, commitpkg.ErrLintFindings) && result != nil && result.Lint != nil {
 		return nil, fmt.Errorf("%w:\n%s", err, strings.Join(commitpkg.LintFindings(result.Lint.Results), "\n"))
 	}

@@ -265,7 +265,15 @@ func (m *CheckMode) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+var commitStages = []string{"session", "staged", "unstaged", "all"}
+var commitMergeTypes = []string{"rebase", "merge", "squash"}
+
 type CommitConfig struct {
+	AddMetadata *bool  `yaml:"addMetadata,omitempty" json:"addMetadata,omitempty"`
+	Stage       string `yaml:"stage,omitempty" json:"stage,omitempty"`
+	Autosquash  *bool  `yaml:"autosquash,omitempty" json:"autosquash,omitempty"`
+	MergeType   string `yaml:"mergeType,omitempty" json:"mergeType,omitempty"`
+
 	// Hooks accumulate across config layers, in execution order. GitIgnore and
 	// Allow accumulate too and collapse repeats — naming the same path in two
 	// configs says nothing more than naming it once.

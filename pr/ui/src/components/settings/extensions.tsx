@@ -4,6 +4,8 @@
 
 import type { ChatModel } from "@flanksource/clicky-ui/chat";
 import type { SpecRuntimeFamily } from "@flanksource/clicky-ui/ai";
+import { SegmentedControl } from "@flanksource/clicky-ui/components";
+import { commitBooleanPost } from "../CommitPreferences";
 import type {
   PostExtension,
   PreExtension,
@@ -18,6 +20,7 @@ import { ChipsEditor } from "./widgets/ChipsEditor";
 import { LayerBadge } from "./widgets/LayerBadge";
 import {
   pathOf,
+  humanizeKey,
   promptIdOf,
   usesPromptPicker,
   type PromptDescriptor,
@@ -27,6 +30,29 @@ import { provenanceForPath, type GavelTrace } from "./provenance";
 // Config paths whose string list is edited as glob/path chips rather than the
 // generic array control (large, order-insensitive, append-and-dedupe lists).
 const CHIP_PATHS = new Set(["commit.gitignore", "commit.allow"]);
+
+const commitChoicePost: PostExtension = (field, nodes) => {
+  const path = pathOf(field.schema);
+  if (path !== "commit.stage" && path !== "commit.mergeType") return nodes;
+  const choices = field.options?.map(({ value }) => ({
+    id: value,
+    label: value === "merge" ? "Merge commit" : humanizeKey(value),
+  }));
+  if (!choices?.length) throw new Error(`Missing choices for ${path}`);
+  return {
+    label: nodes.label,
+    value: (
+      <SegmentedControl
+        aria-label={field.label}
+        size="sm"
+        wrap
+        value={typeof field.value === "string" ? field.value : ""}
+        options={[{ id: "", label: "Inherit" }, ...choices]}
+        onChange={(value) => field.onChange(value === "" ? undefined : value)}
+      />
+    ),
+  };
+};
 
 function lifecyclePost(scopeQuery: string): PostExtension {
   return (field, nodes) => {
@@ -151,6 +177,8 @@ export function buildPost(
     aiDefaultsPost(models, families),
     promptPost(registry, scopeQuery, models, families),
     chipsPost,
+    commitBooleanPost,
+    commitChoicePost,
     lifecyclePost(scopeQuery),
     layerBadgePost(trace),
   ];

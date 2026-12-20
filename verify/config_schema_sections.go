@@ -100,6 +100,16 @@ func commitSchema() map[string]any {
 	return object(
 		"Settings for `gavel commit`.",
 		map[string]any{
+			"addMetadata": boolProp("Append Gavel-Issue-Id and Claude-Session-Id trailers when available. Enabled by default. Override with --add-metadata=true or --add-metadata=false."),
+			"stage": map[string]any{
+				"type": "string", "enum": commitStages,
+				"description": "Default selection for gavel commit. Session uses the current agent's edits or the index. Unstaged adds tracked changes. All also includes untracked files.",
+			},
+			"autosquash": boolProp("Fold fixup commits into their targets with an automatic rebase after gavel commit --fixup. Enabled by default."),
+			"mergeType": map[string]any{
+				"type": "string", "enum": commitMergeTypes,
+				"description": "Method used when you request auto-merge. Defaults to rebase. This setting leaves auto-merge off until requested.",
+			},
 			"message": promptSpecSchema(prompts.CommitMessage,
 				"AI spec for commit-message generation. Model/prompt/budget/effort override the base "+
 					"ai: spec field-wise."),

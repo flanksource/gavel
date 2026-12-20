@@ -36,6 +36,6 @@
     "precommit": {"type": "string", "enum": ["", "prompt", "fail", "skip"], "title": "Precommit checks", "description": "Choose Inherit to use commit.precommit.mode; defaults to prompting. Prompt also offers stale lock recovery.", "x-enum-display": "segmented", "x-enum-labels": {"": "Inherit", "prompt": "Prompt", "fail": "Fail", "skip": "Skip"}, "x-clicky-order": 170},
     "force": {"type": "boolean", "default": false, "title": "Skip commit hooks", "description": "Skip configured commit hooks. Lint and precommit options are controlled separately.", "x-clicky-order": 180},
     "dry-run": {"type": "boolean", "default": false, "title": "Preview without committing", "description": "Generate the proposed messages without creating commits. AI generation still runs.", "x-clicky-order": 190},
-    "add-metadata": {"type": "boolean", "default": true, "title": "Include session metadata", "description": "Append issue and session trailers when session metadata is available. Enabled by default.", "x-clicky-order": 200}
+    "add-metadata": {"type": "boolean", "title": "Include session metadata", "description": "Choose Inherit to use commit.addMetadata. Enabled by default. Appends issue and session trailers when available.", "x-clicky-order": 200}
   }
 }

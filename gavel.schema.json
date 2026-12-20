@@ -2499,12 +2499,20 @@
       "additionalProperties": false,
       "description": "Settings for `gavel commit`.",
       "properties": {
+        "addMetadata": {
+          "description": "Append Gavel-Issue-Id and Claude-Session-Id trailers when available. Enabled by default. Override with --add-metadata=true or --add-metadata=false.",
+          "type": "boolean"
+        },
         "allow": {
           "description": "Paths allowed through even when a broader commit.gitignore glob matches. Useful for generated artifacts you intentionally commit. Appended and deduped across layers.",
           "items": {
             "type": "string"
           },
           "type": "array"
+        },
+        "autosquash": {
+          "description": "Fold fixup commits into their targets with an automatic rebase after gavel commit --fixup. Enabled by default.",
+          "type": "boolean"
         },
         "fix": {
           "additionalProperties": false,
@@ -2741,6 +2749,15 @@
           "description": "Maximum number of commits AI grouping may produce. 0 uses the built-in default.",
           "type": "integer"
         },
+        "mergeType": {
+          "description": "Method used when you request auto-merge. Defaults to rebase. This setting leaves auto-merge off until requested.",
+          "enum": [
+            "rebase",
+            "merge",
+            "squash"
+          ],
+          "type": "string"
+        },
         "message": {
           "additionalProperties": false,
           "description": "AI spec for commit-message generation. Model/prompt/budget/effort override the base ai: spec field-wise.",
@@ -2939,6 +2956,16 @@
             "object"
           ],
           "x-prompt-id": "commit.squash"
+        },
+        "stage": {
+          "description": "Default selection for gavel commit. Session uses the current agent's edits or the index. Unstaged adds tracked changes. All also includes untracked files.",
+          "enum": [
+            "session",
+            "staged",
+            "unstaged",
+            "all"
+          ],
+          "type": "string"
         },
         "summary": {
           "additionalProperties": false,

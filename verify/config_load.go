@@ -408,6 +408,9 @@ func decodeGavelConfig(path string, encoded []byte) (GavelConfig, error) {
 // SaveGavelConfig writes cfg to path, a directory's .gavel.yaml or one of its
 // .gavel.<name>.yaml snippets.
 func SaveGavelConfig(path string, cfg GavelConfig) error {
+	if err := cfg.Commit.validatePreferences(); err != nil {
+		return err
+	}
 	name := filepath.Base(path)
 	if !IsGavelConfigFile(name) {
 		return fmt.Errorf("save gavel config: %q is not a %s or .gavel.<name>.yaml file", path, GavelConfigFileName)
