@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/commons/logger"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -34,6 +36,49 @@ var _ = Describe("LoadGavelConfig cache", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return cfg, gavelConfigParses.Load() - before
 	}
+
+	It("decodes the shared home file once across projects, traces and global loads", func() {
+		var warnings bytes.Buffer
+		logger.SetOutput(&warnings)
+		DeferCleanup(func() { logger.SetOutput(nil) })
+		writeConfig(home, "remote: {runners: {builder: {ssh: {url: 'ssh://ci@builder.example:2222/team/app', futureSetting: true}}}}\nprocfile: {env: {K: a}}\n")
+		before := gavelConfigParses.Load()
+		for _, dir := range []string{repo, sub, GinkgoT().TempDir()} {
+			_, err := LoadGavelConfig(dir)
+			Expect(err).NotTo(HaveOccurred())
+			trace, err := LoadGavelConfigTrace(dir)
+			Expect(err).NotTo(HaveOccurred())
+			trace.Sources[0].Config.Procfile.Env["K"] = "mutated"
+			global, err := LoadGlobalGavelConfig()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(global.Procfile.Env["K"]).To(Equal("a"))
+		}
+		count := bytes.Count(warnings.Bytes(), []byte("unknown field remote.runners.builder.ssh.futureSetting"))
+		Expect([]int64{gavelConfigParses.Load() - before, int64(count)}).To(Equal([]int64{1, 1}), "YAML parses and warnings")
+	})
+
+	It("shares a concurrent cold load and validates same-size home edits", func() {
+		writeConfig(home, "procfile: {profile: dev}\n")
+		before := gavelConfigParses.Load()
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				defer GinkgoRecover()
+				cfg, err := LoadGlobalGavelConfig()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(cfg.Procfile.Profile).To(Equal("dev"))
+			})
+		}
+		wg.Wait()
+		Expect(gavelConfigParses.Load() - before).To(BeEquivalentTo(1))
+		writeConfig(home, "procfile: {profile: ops}\n")
+		cfg, parses := loadCounting(repo)
+		Expect(cfg.Procfile.Profile).To(Equal("ops"))
+		Expect(parses).To(BeEquivalentTo(1))
+		writeConfig(home, "procfile: [")
+		_, err := LoadGlobalGavelConfig()
+		Expect(err).To(HaveOccurred())
+	})
 
 	It("serves an unchanged chain without re-parsing any file", func() {
 		writeConfig(home, "procfile: {mem: 1g}\n")
