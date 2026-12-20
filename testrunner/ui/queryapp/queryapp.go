@@ -6,27 +6,38 @@
 package queryapp
 
 import (
-	"fmt"
 	"net/http"
 	"sync"
 
 	"github.com/flanksource/commons-db/cmd/query/www"
+	"github.com/flanksource/commons/logger"
 )
 
-// app is built once: it serves embedded files, the same for every mount.
+// app is built once, on the first request for one of its pages: resolving its
+// assets can reach a package registry, which a run must not wait on or fail
+// for. A failed resolution is kept, so the registry is asked only once.
 var app = sync.OnceValues(www.Handler)
+
+var reportUnavailable sync.Once
 
 // Host is a test UI server that serves the app over its stores.
 type Host interface {
 	SetQueryApp(app http.Handler)
 }
 
-// Serve has host serve the query app over its run trace stores.
-func Serve(host Host) error {
+// Serve has host serve the query app over its run trace stores. The app's
+// pages answer 503 with the reason when its assets cannot be resolved; the
+// stores' own API is served either way.
+func Serve(host Host) {
+	host.SetQueryApp(http.HandlerFunc(serveApp))
+}
+
+func serveApp(w http.ResponseWriter, r *http.Request) {
 	handler, err := app()
 	if err != nil {
-		return fmt.Errorf("serve the query app over the run trace stores: %w", err)
+		reportUnavailable.Do(func() { logger.Warnf("the query app is unavailable: %v", err) })
+		http.Error(w, "the query app is unavailable: "+err.Error(), http.StatusServiceUnavailable)
+		return
 	}
-	host.SetQueryApp(handler)
-	return nil
+	handler.ServeHTTP(w, r)
 }

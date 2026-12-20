@@ -58,9 +58,7 @@ func loadCompletedProjectActionSnapshot(workDir string, started time.Time, run *
 func serveProjectActionTraces(run *testui.Server) {
 	trace, err := testui.TraceRunOf(run.Snapshot().Metadata)
 	if err == nil && trace != nil {
-		err = queryapp.Serve(run)
-	}
-	if err == nil && trace != nil {
+		queryapp.Serve(run)
 		err = run.ReopenTraces(*trace)
 	}
 	if err != nil {
