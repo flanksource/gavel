@@ -320,7 +320,7 @@ export function TodoRunAdvancedDialog({
                     options={steps.map((item) => ({ id: item.name, label: item.label, disabled: item.readOnly }))}
                   />
                 </Field>
-                <PromptRunEditor value={runRequest} onChange={setRunRequest} presets={context.runtimePresets ?? []} onCreatePreset={saveRuntimePreset} models={activeModels} families={families} tools={context.tools} specSections={step === "verify" ? VERIFY_SPEC_SECTIONS : RUN_SPEC_SECTIONS} promptEditor={step === "verify" ? undefined : promptEditorNode} promptLabel="Prompt" resolution={resolution}>
+                <PromptRunEditor value={runRequest} onChange={setRunRequest} presets={context.runtimePresets ?? []} onCreatePreset={saveRuntimePreset} models={activeModels} families={families} tools={context.tools} sandboxCatalog={step === "verify" ? undefined : context.sandboxes} specSections={step === "verify" ? VERIFY_SPEC_SECTIONS : RUN_SPEC_SECTIONS} promptEditor={step === "verify" ? undefined : promptEditorNode} promptLabel="Prompt" resolution={resolution}>
                   <>
                     {branchChoice && offersBranchChoice && (
                       <fieldset className="space-y-1 border-0 p-0">
