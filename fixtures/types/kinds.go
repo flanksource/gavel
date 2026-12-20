@@ -15,8 +15,8 @@ import (
 // and a YAML/JSON step selects one with `kind:`.
 func init() {
 	fixtures.RegisterKind(execKind{})
-	fixtures.RegisterKind(runnerKind{name: fixtures.RunnerKindTest, run: RunTestStep})
-	fixtures.RegisterKind(runnerKind{name: fixtures.RunnerKindLint, run: RunLintStep})
+	fixtures.RegisterKind(runnerKind{name: fixtures.RunnerKindTest, icon: "beaker", run: RunTestStep})
+	fixtures.RegisterKind(runnerKind{name: fixtures.RunnerKindLint, icon: "list-checks", run: RunLintStep})
 	fixtures.RegisterKind(NewAIKind(RunAIStep))
 }
 
@@ -25,6 +25,8 @@ func init() {
 type execKind struct{}
 
 func (execKind) Name() string { return "exec" }
+
+func (execKind) Icon() string { return "terminal" }
 
 func (execKind) Schema() json.RawMessage { return execSchema }
 
@@ -245,10 +247,13 @@ var execSchema = json.RawMessage(`{
 // body; a YAML/JSON step's config is the same option set (JSON is YAML).
 type runnerKind struct {
 	name string
+	icon string
 	run  func(fixtures.FixtureTest, fixtures.RunOptions) fixtures.FixtureResult
 }
 
 func (k runnerKind) Name() string { return k.name }
+
+func (k runnerKind) Icon() string { return k.icon }
 
 func (k runnerKind) Schema() json.RawMessage {
 	return json.RawMessage(fmt.Sprintf(`{"type": "object", "description": "Options of `+"`gavel %s`"+`, as the YAML keys of a `+"`yaml %s`"+` fence; see gavel fixtures --schema for the full option set."}`, k.name, k.name))

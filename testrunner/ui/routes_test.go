@@ -35,8 +35,9 @@ func TestHistoryTabIsPageOnly(t *testing.T) {
 	}
 }
 
-// The files tab is a page route for any file path, including one whose
-// extension reads as an export format, and has no export rendering.
+// The files and fixture editor tabs are page routes for any file path,
+// including one whose extension reads as an export format, and have no
+// export rendering.
 func TestFilesTabIsPageOnly(t *testing.T) {
 	handler := NewServer().Handler()
 	for path, want := range map[string]int{
@@ -45,6 +46,10 @@ func TestFilesTabIsPageOnly(t *testing.T) {
 		"/files/docs/README.md":                     200,
 		"/files/testdata/report.json":               200,
 		"/files.json":                               404,
+		"/edit":                                     200,
+		"/edit/checks.fixture.md":                   200,
+		"/edit/nested/checks.fixture.json":          200,
+		"/edit.json":                                404,
 	} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest("GET", path+"?dir=/work", nil)

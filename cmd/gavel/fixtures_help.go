@@ -13,6 +13,7 @@ func fixturesHelp(cmd *cobra.Command) api.Text {
 		Add(fixtureHelpHeading("USAGE")).
 		Add(fixtureHelpCode("  gavel fixtures [flags] <fixture-file-or-glob> [fixture-file-or-glob...]")).NewLine().
 		Add(fixtureHelpCode("  gavel fixtures --ui checks.fixture.md")).Add(fixtureHelpDim("  # stream the typed execution tree in the test UI")).NewLine().
+		Add(fixtureHelpCode("  gavel fixtures --ui --edit fixtures")).Add(fixtureHelpDim("  # edit and run the fixtures under a directory in the browser")).NewLine().
 		Add(fixtureHelpCode("  gavel fixtures --from-step deploy checks.fixture.yaml")).Add(fixtureHelpDim("  # rerun from a step, reusing the newest run's earlier results")).NewLine().
 		Add(fixtureHelpHeading("ARGUMENTS")).
 		Add(fixtureHelpOption("fixture-files", "One or more YAML, JSON, or Markdown files or doublestar glob patterns.")).

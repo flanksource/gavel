@@ -102,6 +102,17 @@ gavel fixtures --ui --addr localhost smoke.fixture.yaml
 
 `--help` describes the supported formats, step kinds, query options, and CEL functions. `outline` parses the file and shows its runnable structure without executing it. `--schema` exports the [fixture schema bundle](/docs/fixture-reference) for editors and linters. `--ui` streams the execution tree into the test report UI.
 
+## Edit fixtures in the browser
+
+```bash
+gavel fixtures --ui --edit                 # every *.fixture.* file under the working directory
+gavel fixtures --ui --edit fixtures smoke.fixture.yaml
+```
+
+`--edit` opens the test report UI on an **Edit** tab and runs nothing until you ask. The left pane lists the `*.fixture.{md,yaml,yml,json}` files under each directory you name, plus any fixture file you name directly. The editor switches between **Source**, **Rich text** for Markdown, and **Form**, which edits a YAML or JSON fixture (or a Markdown file's frontmatter) against the [fixture schema bundle](/docs/fixture-reference). Each form edit is written back into the file in place, so comments and formatting are kept. The right pane lists the steps the saved file parses to, along with any parse problems; select one to jump to its line.
+
+**Save** (or ⌘S) writes the file. A save is refused when the file has changed on disk since you opened it; reload it and edit again. **Run** saves the file, runs only that file, and opens its live execution tree on the **Tests** tab, where **Retry from here** resumes a step as usual. The editor only reads, writes and runs fixture files under the paths it was started with. `--edit` needs `--ui` and cannot be combined with `--detach`.
+
 ## Setup, execution, and teardown
 
 Use `setup` in a typed document or in Markdown frontmatter to prepare dotenv values, environment variables, connections, and a checkout or worktree. A prepared worktree is shared by the steps in the file. In Markdown, Gavel runs `build` inside that environment, starts any daemon, and then runs the tests. The daemon stops before setup teardown.

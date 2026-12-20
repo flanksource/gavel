@@ -48,6 +48,7 @@ const configSchema = `{
 }`
 
 func (formKind) Name() string            { return fixtures.FormKind }
+func (formKind) Icon() string            { return "form" }
 func (formKind) Schema() json.RawMessage { return json.RawMessage(configSchema) }
 
 func (formKind) Execute(ctx context.Context, step *fixtures.StepContext) (fixtures.StepOutcome, error) {

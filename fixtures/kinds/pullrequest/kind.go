@@ -31,6 +31,7 @@ type Kind struct {
 func init() { fixtures.RegisterKind(Kind{}) }
 
 func (Kind) Name() string            { return "pull_request" }
+func (Kind) Icon() string            { return "git-pr" }
 func (Kind) Schema() json.RawMessage { return schema }
 
 type config struct {

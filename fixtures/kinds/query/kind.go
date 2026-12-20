@@ -60,6 +60,8 @@ var (
 
 func (Kind) Name() string { return "query" }
 
+func (Kind) Icon() string { return "database" }
+
 func (Kind) Schema() json.RawMessage { return schema }
 
 // RawConfigKeys leaves the query text to the SQL provider, which binds its

@@ -90,6 +90,8 @@ type Server struct {
 	connectionDir string
 	// pageRuntime are the runtime hosts PageRuntimeMount starts (SetPageRuntime).
 	pageRuntime *pageruntime.Pool
+	// fixtureEdit, when set, serves the fixture editor API (SetFixtureEdit).
+	fixtureEdit *fixtureEdit
 }
 
 func NewServer() *Server {
@@ -456,6 +458,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+PageRuntimeMount, s.handlePageRuntime)
 	mux.HandleFunc("GET "+StepFilesMount, s.handleStepFile)
 	mux.HandleFunc("/api/benchmarks", s.handleBenchJSON)
+	s.registerFixtureEdit(mux)
 	// Prompt lint results name the Captain prompt run producing them; the run and
 	// its transcript are Captain's to serve and follow.
 	mux.Handle("/api/v1/sessions/", http.StripPrefix("/api/v1/sessions", captaincli.SessionHandler()))

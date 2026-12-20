@@ -132,7 +132,7 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 		if override, ok := overrides[name]; ok {
 			raw = override
 		}
-		branch, err := stepBranchSchema(name, raw, traces)
+		branch, err := stepBranchSchema(kind, raw, traces)
 		if err != nil {
 			return nil, err
 		}
@@ -193,7 +193,7 @@ func FenceSchema(kind Kind) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	branch, err := stepBranchSchema(kind.Name(), kind.Schema(), traces)
+	branch, err := stepBranchSchema(kind, kind.Schema(), traces)
 	if err != nil {
 		return nil, err
 	}
@@ -203,9 +203,11 @@ func FenceSchema(kind Kind) (map[string]any, error) {
 }
 
 // stepBranchSchema merges the envelope with one kind's config schema: the
-// kind's properties next to the envelope's, `kind` pinned to its name, and the
-// kind's required/anyOf/additionalProperties carried over.
-func stepBranchSchema(name string, raw json.RawMessage, traces map[string]any) (map[string]any, error) {
+// kind's properties next to the envelope's, `kind` pinned to its name, the
+// kind's required/anyOf/additionalProperties carried over, and its icon as
+// `x-icon`.
+func stepBranchSchema(kind Kind, raw json.RawMessage, traces map[string]any) (map[string]any, error) {
+	name := kind.Name()
 	var config map[string]any
 	if err := json.Unmarshal(raw, &config); err != nil {
 		return nil, fmt.Errorf("kind %q: schema is not a JSON object: %w", name, err)
@@ -216,6 +218,9 @@ func stepBranchSchema(name string, raw json.RawMessage, traces map[string]any) (
 	}
 	properties["kind"] = map[string]any{"const": name}
 	branch := map[string]any{"type": "object", "title": name, "properties": properties}
+	if icon, ok := kind.(IconKind); ok {
+		branch["x-icon"] = icon.Icon()
+	}
 	required := []any{"kind"}
 	if kindRequired, ok := config["required"].([]any); ok {
 		required = append(required, kindRequired...)

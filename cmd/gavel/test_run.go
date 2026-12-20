@@ -128,6 +128,9 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 		defer func() { runErr = errors.Join(runErr, uiServer.ClosePageRuntime()) }()
 	}
 	run.attachUpdates(tee)
+	if len(opts.FixtureEditRoots) > 0 {
+		return run.serveFixtureEditor()
+	}
 	return run.execute(cfg, tee)
 }
 

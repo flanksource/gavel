@@ -32,6 +32,7 @@ type AgentBrowserConfig struct {
 type AgentBrowser struct{}
 
 func (AgentBrowser) Name() string            { return "agent-browser" }
+func (AgentBrowser) Icon() string            { return "globe" }
 func (AgentBrowser) Schema() json.RawMessage { return schemaOf(&AgentBrowserConfig{}) }
 
 // agentBrowserSession is how every command of a step invokes agent-browser;

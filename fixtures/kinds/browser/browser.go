@@ -35,6 +35,7 @@ type BrowserConfig struct {
 type Browser struct{}
 
 func (Browser) Name() string            { return "browser" }
+func (Browser) Icon() string            { return "browser" }
 func (Browser) Schema() json.RawMessage { return schemaOf(&BrowserConfig{}) }
 
 // DefaultWait makes `wait:` on a browser step mean "until CDP answers".
