@@ -166,6 +166,18 @@ describe('TodoRunRuntimeBar', () => {
     });
   });
 
+  it('offers the host\'s substrate backends as workspaces, except to a verification', () => {
+    const context: RunContext = {
+      ...FIXTURE_CONTEXT,
+      sandboxes: { kinds: [{ kind: 'substrate', description: 'Substrate', capabilities: [], modes: ['agent', 'cli'], backends: [{ name: 'beta', kind: 'substrate' }] }] },
+    };
+    render(<TodoRunRuntimeBar action="run" context={context} options={{ step: 'run' }} onChange={vi.fn()} />);
+    expect(runtimeBarProps.current?.workspaces).toEqual([{ name: 'beta', modes: ['agent', 'cli'] }]);
+
+    render(<TodoRunRuntimeBar action="verify" context={context} options={{ step: 'verify' }} onChange={vi.fn()} />);
+    expect(runtimeBarProps.current?.workspaces).toEqual([]);
+  });
+
   it('applies a commit cadence picked in the options menu to the run options', () => {
     const onChange = vi.fn();
     render(<TodoRunRuntimeBar action="run" context={FIXTURE_CONTEXT} options={{ step: 'run' }} onChange={onChange} />);

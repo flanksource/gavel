@@ -1,6 +1,6 @@
 import { providerIcon, type ChatModel, type ToolMeta } from '@flanksource/clicky-ui/chat';
 import type { StaticIconComponent } from '@flanksource/clicky-ui/data';
-import { familiesFromRuntimeCatalog, type AISpecRuntimeValue, type RuntimeCatalogFamily, type RuntimePreset, type SpecRuntimeFamily } from '@flanksource/clicky-ui/ai';
+import { familiesFromRuntimeCatalog, type AISpecRuntimeValue, type RuntimeCatalogFamily, type RuntimePreset, type SpecRuntimeFamily, type SpecRuntimeSandboxCatalog } from '@flanksource/clicky-ui/ai';
 import { UiRobotAi, UiSparkles } from '@flanksource/clicky-ui/icons';
 import type { TodoRunAgent, TodoRunDriver, TodoRunEffort, TodoRunProvenance } from '../../types';
 
@@ -96,6 +96,9 @@ export interface RunContext {
   // tools is the agent tool catalog the run dialog's tool-permissions control
   // renders; served by /api/todos/run/context (gavel drivers.DefaultTools).
   tools: ToolMeta[];
+  // sandboxes are Captain's sandbox adapters and the host's configured backends: the runtime
+  // bar offers each substrate backend as a workspace. A hosted org serves none.
+  sandboxes?: SpecRuntimeSandboxCatalog;
 }
 
 const CLAUDE: ProviderCatalog = {
