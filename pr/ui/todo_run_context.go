@@ -35,6 +35,10 @@ type todoRunContextResponse struct {
 	// Tools is the catalog the run dialog's tool-permissions control renders, so
 	// the per-tool Auto/Ask/Off choices map to real agent tools.
 	Tools []todoRunToolOption `json:"tools"`
+	// Sandboxes are the sandbox adapters and the saved Captain config's backends, so the runtime
+	// bar can offer each substrate backend as a workspace a run executes in. A hosted run always
+	// executes in serve's own substrate backend, so hosted serves none.
+	Sandboxes *captaincli.SandboxCatalog `json:"sandboxes,omitempty"`
 	// Lifecycle is the project's step vocabulary: what the dialog's step picker
 	// offers. The definition is data the browser has no copy of, so it is
 	// served rather than hardcoded on the client.
@@ -194,7 +198,9 @@ func todoRunContext(ctx context.Context, workDir string) (todoRunContextResponse
 	if err != nil {
 		return todoRunContextResponse{}, err
 	}
+	sandboxes := captaincli.BuildSandboxCatalog(host.Saved.Sandbox)
 	return todoRunContextResponse{
+		Sandboxes:       &sandboxes,
 		RuntimePresets:  presets,
 		RuntimeProfiles: []todoRunRuntimeProfileOption{},
 		Modes:           modes,
