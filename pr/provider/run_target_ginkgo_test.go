@@ -119,6 +119,7 @@ var _ = Describe("PR source branch pushes", func() {
 		git(root, "clone", remote, work)
 		git(work, "config", "user.name", "Fixture User")
 		git(work, "config", "user.email", "fixture@example.com")
+		git(work, "checkout", "-B", "topic")
 		commit("base", "base", "test: base")
 		git(work, "branch", "main")
 		commit("landed", "landed", "test: branch work that lands upstream")

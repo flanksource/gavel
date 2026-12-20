@@ -10,6 +10,7 @@ import (
 
 	"github.com/flanksource/captain/pkg/ai/agent"
 	"github.com/flanksource/captain/pkg/api"
+	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/pr/model"
 	"github.com/flanksource/gavel/todos/types"
 )
@@ -77,6 +78,11 @@ func (p *prExecution) Post(hc *agent.HookContext, phase agent.Phase) error {
 		return fmt.Errorf("PR turn has no worktree")
 	}
 	dir := hc.Request.Setup.Cwd
+	if _, stopped, err := github.RebaseInProgress(dir); err != nil {
+		return err
+	} else if stopped {
+		return fmt.Errorf("PR turn reported success with a rebase in progress")
+	}
 	cmd := exec.CommandContext(hc.Context, "git", "status", "--porcelain", "--untracked-files=normal")
 	cmd.Dir = dir
 	status, err := cmd.CombinedOutput()

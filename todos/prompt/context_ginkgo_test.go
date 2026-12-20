@@ -49,6 +49,7 @@ var _ = Describe("gavel's PR prompt-context hooks", func() {
 		gomega.Expect(applied.Names()).To(gomega.Equal([]string{"pr-status", "pr-write"}))
 		gomega.Expect(spec.Prompt.User).To(gomega.ContainSubstring("pr_thread_addressed"))
 		gomega.Expect(spec.Prompt.User).To(gomega.ContainSubstring("Do not commit or push"))
+		gomega.Expect(spec.Prompt.User).To(gomega.ContainSubstring("git rebase --continue"))
 	})
 
 	It("leaves a TODO without a PR untouched", func() {
