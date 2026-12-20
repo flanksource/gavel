@@ -36,6 +36,7 @@ type promptHandle struct {
 }
 
 func (promptKind) Name() string { return "todo_prompt" }
+func (promptKind) Icon() string { return "sparkles" }
 
 func (promptKind) Schema() json.RawMessage { return json.RawMessage(promptSchema) }
 

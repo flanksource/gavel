@@ -39,6 +39,7 @@ type PlaywrightConfig struct {
 type Playwright struct{}
 
 func (Playwright) Name() string            { return "playwright" }
+func (Playwright) Icon() string            { return "play-circle" }
 func (Playwright) Schema() json.RawMessage { return schemaOf(&PlaywrightConfig{}) }
 
 // playwrightRun is a resolved playwright step.

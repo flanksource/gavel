@@ -74,6 +74,15 @@ describe('fixture profile sample route', () => {
   });
 });
 
+describe('fixture editor route', () => {
+  it('round trips the open fixture and its editor root', () => {
+    const url = '/edit/nested/checks.fixture.yaml?dir=%2Fwork%2Ffixtures';
+    const route = at(url);
+    expect([route.tab, route.selectedPath, route.workDir]).toEqual(['edit', 'nested/checks.fixture.yaml', '/work/fixtures']);
+    expect(buildRoute(route)).toBe(url);
+  });
+});
+
 describe('files route', () => {
   const workDir = '/Users/dev/my repo';
   const file = 'docs/getting started/intro.md';

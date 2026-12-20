@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +20,11 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+func quoteJSON(value string) string {
+	data, _ := json.Marshal(value)
+	return string(data)
+}
 
 var _ = Describe("fixtures UI command", func() {
 	It("rejects a retry from a different file before parsing it with the authorized runner", func() {
@@ -83,10 +89,10 @@ var _ = Describe("fixtures UI command", func() {
 		Entry("without authorization", false, "requires host authorization"))
 
 	It("registers the live and detached UI controls in fixture help", func() {
-		for _, name := range []string{"ui", "addr", "detach", "auto-stop", "idle-timeout"} {
+		for _, name := range []string{"ui", "edit", "addr", "detach", "auto-stop", "idle-timeout"} {
 			Expect(fixturesCmd.Flags().Lookup(name)).NotTo(BeNil(), "missing fixtures --%s", name)
 		}
-		Expect(fixturesHelp(fixturesCmd).ANSI()).To(ContainSubstring("gavel fixtures --ui checks.fixture.md"))
+		Expect(fixturesHelp(fixturesCmd).ANSI()).To(And(ContainSubstring("gavel fixtures --ui checks.fixture.md"), ContainSubstring("gavel fixtures --ui --edit fixtures")))
 	})
 
 	It("routes the direct fixture runner through fixture-only test UI orchestration", func() {
@@ -121,6 +127,93 @@ var _ = Describe("fixtures UI command", func() {
 		Expect(opts.SkipHooks).To(BeTrue())
 		Expect(opts.AutoStop).To(Equal(15 * time.Minute))
 		Expect(opts.IdleTimeout).To(Equal(2 * time.Minute))
+	})
+
+	DescribeTable("validates --edit against the other UI flags", func(ui fixtureUIOptions, want string) {
+		err := ui.validate()
+		if want == "" {
+			Expect(err).NotTo(HaveOccurred())
+			return
+		}
+		Expect(err).To(MatchError(ContainSubstring(want)))
+	},
+		Entry("--ui --edit", fixtureUIOptions{UI: true, Edit: true}, ""),
+		Entry("--edit alone", fixtureUIOptions{Edit: true}, "it needs --ui"),
+		Entry("--ui --edit --detach", fixtureUIOptions{UI: true, Edit: true, Detach: true}, "cannot be combined with --detach"),
+	)
+
+	It("serves the editor over the given paths, or the work dir when none are given", func() {
+		roots := func(paths ...string) []string {
+			opts, _ := fixtureUIRunOptions(fixtureUIRunRequest{
+				Runner: &fixtures.RunnerOptions{Paths: paths, WorkDir: "/workspace"},
+				UI:     fixtureUIOptions{UI: true, Edit: true},
+			})
+			return opts.FixtureEditRoots
+		}
+		plain, _ := fixtureUIRunOptions(fixtureUIRunRequest{Runner: &fixtures.RunnerOptions{Paths: []string{"a.md"}}, UI: fixtureUIOptions{UI: true}})
+		Expect([]any{roots(), roots("fixtures", "a.fixture.md"), plain.FixtureEditRoots}).
+			To(Equal([]any{[]string{"/workspace"}, []string{"fixtures", "a.fixture.md"}, []string(nil)}))
+	})
+
+	Describe("editor reruns", func() {
+		var dir string
+
+		BeforeEach(func() {
+			previous := uiServer
+			DeferCleanup(func() { uiServer = previous })
+			dir, _ = filepath.EvalSymlinks(GinkgoT().TempDir())
+			for _, name := range []string{"one", "two"} {
+				doc := "kind: Fixture\nsteps:\n  - {id: " + name + ", kind: exec, script: exit 0}\n"
+				Expect(os.WriteFile(filepath.Join(dir, name+".fixture.yaml"), []byte(doc), 0o600)).To(Succeed())
+			}
+			uiServer = testui.NewServer()
+			uiServer.SetTaskSource(func() []clickytask.TaskSnapshot { return nil })
+			Expect(uiServer.SetFixtureEdit(testui.FixtureEditOptions{Roots: []string{dir}, Schema: fixturesSchemaDocument})).To(Succeed())
+			opts, _ := fixtureUIRunOptions(fixtureUIRunRequest{
+				Runner:  &fixtures.RunnerOptions{Context: context.Background(), WorkDir: dir},
+				UI:      fixtureUIOptions{UI: true, Edit: true},
+				Command: &fixtures.RerunBase{Cwd: dir},
+			})
+			opts.Context = context.Background()
+			setTestUIRerun(opts, nil)
+		})
+
+		rerun := func(body string) *httptest.ResponseRecorder {
+			rec := httptest.NewRecorder()
+			uiServer.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/rerun", strings.NewReader(body)))
+			return rec
+		}
+
+		It("refuses a rerun that names no file, or a file outside the editor's roots", func() {
+			outside := filepath.Join(GinkgoT().TempDir(), "x.fixture.yaml")
+			Expect(os.WriteFile(outside, []byte("kind: Fixture\nsteps: []\n"), 0o600)).To(Succeed())
+			for body, reason := range map[string]string{
+				`{}`:                                     "one fixture file at a time",
+				`{"fixture":` + quoteJSON(outside) + `}`: "not a fixture file under the editor's roots",
+			} {
+				rec := rerun(body)
+				Expect([]any{rec.Code, strings.Contains(rec.Body.String(), reason)}).To(Equal([]any{http.StatusBadRequest, true}), body)
+			}
+		})
+
+		It("runs only the file it names", func() {
+			Expect(rerun(`{"fixture":` + quoteJSON(filepath.Join(dir, "two.fixture.yaml")) + `}`).Code).To(Equal(http.StatusAccepted))
+			Eventually(func() bool { return uiServer.Snapshot().Status.Running }).WithTimeout(2 * time.Minute).Should(BeFalse())
+			Eventually(func() []string {
+				var files []string
+				var walk func([]parsers.Test)
+				walk = func(tests []parsers.Test) {
+					for _, test := range tests {
+						if test.Framework == parsers.Fixture && test.File != "" && !slices.Contains(files, filepath.Base(test.File)) {
+							files = append(files, filepath.Base(test.File))
+						}
+						walk(test.Children)
+					}
+				}
+				walk(uiServer.Snapshot().Tests)
+				return files
+			}).WithTimeout(2 * time.Minute).Should(Equal([]string{"two.fixture.yaml"}))
+		})
 	})
 
 	It("keeps a failed fixture run's UI answering /api/tests and /api/rerun until it is stopped", func() {

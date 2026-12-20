@@ -36,6 +36,7 @@ type Kind struct{}
 
 func init()               { fixtures.RegisterKind(Kind{}) }
 func (Kind) Name() string { return "facet" }
+func (Kind) Icon() string { return "layout-template" }
 func (Kind) Schema() json.RawMessage {
 	return json.RawMessage(`{
  "type":"object","additionalProperties":false,"required":["template"],
@@ -47,7 +48,7 @@ func (Kind) Schema() json.RawMessage {
  "output":{"type":"string","description":"Output directory, relative to the fixture file's directory (default .tmp/facet/<step id>); each document is <filename>.<format>."},
  "filename":{"type":"string","minLength":1,"description":"Document name without its extension, relative to the output directory; it may name subdirectories (e.g. {{.params.country}}/{{.params.scheme}}) and must stay inside the output directory. Default: the template's name."},
  "mode":{"type":"string","enum":["cli","connection","runtime"],"description":"cli runs the local facet binary, connection POSTs to a facet serve connection, runtime exports html in the UI's browser page runtime. Default connection when connection is set, else cli."},
- "connection":{"type":"string","description":"Saved facet connection (name or connection://name) for mode connection."},
+ "connection":{"type":"string","format":"connection","description":"Saved facet connection (name or connection://name) for mode connection."},
  "runtime":{"type":"string","description":"Named facet runtime (name, name@version or a folder) for modes cli and runtime; gavel fixtures --facet-runtime overrides it."},
  "options":{"type":"object","additionalProperties":true,
   "properties":{"html":{"type":"object","description":"Options for the html render only; they override the shared keys."},
