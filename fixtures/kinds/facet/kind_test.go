@@ -149,7 +149,7 @@ steps:
     output: out
     data: {title: Nightly}
 `), 0o600)).To(Succeed())
-		file, err := fixtures.ParseFixtureFile(path)
+		file, err := fixtures.ParseFixtureFile(path, fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 
 		results, _, err := fixtures.RunNodes(context.Background(), []*fixtures.FixtureNode{file}, fixtures.RunOptions{WorkDir: dir})

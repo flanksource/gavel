@@ -54,7 +54,7 @@ func runFixture(dir, body string, opts fixtures.RunOptions) []fixtures.FixtureRe
 	GinkgoHelper()
 	path := filepath.Join(dir, "records.fixture.yaml")
 	writeFile(path, body)
-	file, err := fixtures.ParseFixtureFile(path)
+	file, err := fixtures.ParseFixtureFile(path, fixtures.ParseOptions{})
 	Expect(err).NotTo(HaveOccurred())
 	opts.WorkDir = dir
 	results, _, err := fixtures.RunNodes(context.Background(), []*fixtures.FixtureNode{file}, opts)

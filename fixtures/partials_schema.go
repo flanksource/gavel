@@ -31,7 +31,10 @@ func attachPartialSchema(document map[string]any) {
 		"required": []string{"kind"}, "properties": partial,
 		"description": "A document of kind: FixturePartial holds the env, defaults, hooks, runsOn, traces and connections other fixtures include; it is never run itself.",
 	}
-	document["if"] = map[string]any{"required": []string{"kind"}, "properties": map[string]any{"kind": map[string]any{"const": FixturePartialKind}}}
-	document["then"] = map[string]any{"$ref": "#/$defs/partial"}
-	document["else"] = map[string]any{"required": []string{"steps"}, "properties": map[string]any{"kind": map[string]any{"const": FixtureDocumentKind}}}
+	allOf, _ := document["allOf"].([]any)
+	document["allOf"] = append(allOf, map[string]any{
+		"if":   map[string]any{"required": []string{"kind"}, "properties": map[string]any{"kind": map[string]any{"const": FixturePartialKind}}},
+		"then": map[string]any{"$ref": "#/$defs/partial"},
+		"else": map[string]any{"required": []string{"steps"}, "properties": map[string]any{"kind": map[string]any{"const": FixtureDocumentKind}}},
+	})
 }

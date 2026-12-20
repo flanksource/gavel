@@ -20,22 +20,27 @@ var recordsThreshold = map[string]any{"type": "integer", "minimum": records.Neve
 
 // ValidateKindConfig checks a step's config against its kind's JSON schema.
 func ValidateKindConfig(kind Kind, config json.RawMessage) error {
-	schema := kind.Schema()
+	return validateConfigSchema("kind", kind.Name(), kind.Schema(), config)
+}
+
+// validateConfigSchema checks the config of a step kind or hook kind (owner)
+// against the JSON schema it declares.
+func validateConfigSchema(owner, name string, schema, config json.RawMessage) error {
 	if len(schema) == 0 {
-		return fmt.Errorf("kind %q declares no config schema", kind.Name())
+		return fmt.Errorf("%s %q declares no config schema", owner, name)
 	}
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(schema))
 	if err != nil {
-		return fmt.Errorf("kind %q: parse schema: %w", kind.Name(), err)
+		return fmt.Errorf("%s %q: parse schema: %w", owner, name, err)
 	}
-	url := "kind://" + kind.Name() + ".json"
+	url := owner + "://" + name + ".json"
 	compiler := jsonschema.NewCompiler()
 	if err := compiler.AddResource(url, doc); err != nil {
-		return fmt.Errorf("kind %q: load schema: %w", kind.Name(), err)
+		return fmt.Errorf("%s %q: load schema: %w", owner, name, err)
 	}
 	compiled, err := compiler.Compile(url)
 	if err != nil {
-		return fmt.Errorf("kind %q: compile schema: %w", kind.Name(), err)
+		return fmt.Errorf("%s %q: compile schema: %w", owner, name, err)
 	}
 	if len(config) == 0 {
 		config = json.RawMessage(`{}`)
@@ -45,9 +50,33 @@ func ValidateKindConfig(kind Kind, config json.RawMessage) error {
 		return fmt.Errorf("decode config: %w", err)
 	}
 	if err := compiled.Validate(instance); err != nil {
-		return fmt.Errorf("config does not match the %s schema: %w", kind.Name(), err)
+		return fmt.Errorf("config does not match the %s schema: %w", name, err)
 	}
 	return nil
+}
+
+// HooksSchema is the JSON schema of a `hooks:` list on a document or a step:
+// the envelope keys; every other key is the hook kind's config, validated at
+// load against its StepHook.Schema.
+func HooksSchema() map[string]any {
+	names := map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1}}
+	return map[string]any{
+		"type":        "array",
+		"description": "Step hooks: code that runs around every attempt of the steps it selects. A step's hooks: merge by name over the document's for that step only.",
+		"items": map[string]any{
+			"type":  "object",
+			"anyOf": []any{map[string]any{"required": []string{"name"}}, map[string]any{"required": []string{"kind"}}},
+			"properties": map[string]any{
+				"name":    map[string]any{"type": "string", "minLength": 1, "description": "Merge key; defaults to kind."},
+				"kind":    map[string]any{"type": "string", "minLength": 1, "description": "Registered hook kind; may be omitted when name matches a hook the document already declares."},
+				"enabled": map[string]any{"type": "boolean", "description": "false turns an inherited hook off."},
+				"on": map[string]any{"type": "object", "additionalProperties": false,
+					"description": "Selects the steps the hook wraps; omitted wraps every step, both set wraps steps matching both.",
+					"properties":  map[string]any{"kinds": names, "steps": names}},
+			},
+			"additionalProperties": true,
+		},
+	}
 }
 
 var durationSchema = map[string]any{"type": "string", "format": "duration", "examples": []string{"500ms", "2s", "3m"}}
@@ -98,7 +127,7 @@ func stepEnvelopeProperties(traces map[string]any) map[string]any {
 		"traces":          traces,
 		"id":              map[string]any{"type": "string", "description": "Step id; later steps read its outputs as steps.<id>."},
 		"name":            map[string]any{"type": "string"},
-		"if":              map[string]any{"type": "string", "description": "CEL gate over env, steps and earlier steps' outputs by id; false skips the step."},
+		"if":             map[string]any{"type": "string", "description": "CEL gate over env, steps, needs and earlier steps' outputs by id, or a ${{ }} expression of the registered expression language; false skips the step. After an earlier failure only a status-aware gate runs: one calling always(), failure() or cancelled() (success() is the implicit default)."},
 		"cel":             map[string]any{"type": "string", "description": "CEL verdict over the step's outputs, env and steps."},
 		"export":          map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": `Env vars for later steps: NAME: "{{.outputs.x}}"; "*" exports a map; "" suppresses a kind default.`},
 		"override":        map[string]any{"type": "boolean", "description": "Allow re-exporting a name an earlier step exported."},
@@ -111,6 +140,7 @@ func stepEnvelopeProperties(traces map[string]any) map[string]any {
 		"wait":            WaitPolicySchema(),
 		"retry":           RetryPolicySchema(),
 		"timeout":         durationSchema,
+		"hooks":           HooksSchema(),
 	}
 }
 
@@ -140,10 +170,10 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 	}
 	defaults := map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
 		"wait": WaitPolicySchema(), "retry": RetryPolicySchema(), "timeout": durationSchema}}
-	return map[string]any{
+	document := map[string]any{
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
 		"title":   "gavel fixture document",
-		"type":    "object", "additionalProperties": false, "required": []string{"kind", "steps"},
+		"type":    "object", "additionalProperties": false, "required": []string{"kind"},
 		"if": map[string]any{"required": []string{"defaults"}, "properties": map[string]any{
 			"defaults": map[string]any{"required": []string{"retry"}},
 		}},
@@ -157,7 +187,7 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 			}}},
 		}},
 		"properties": map[string]any{
-			"kind":     map[string]any{"const": "Fixture"},
+			"kind":     map[string]any{"enum": []string{FixtureDocumentKind, FixturePartialKind}},
 			"name":     map[string]any{"type": "string"},
 			"defaults": defaults,
 			"setup":    map[string]any{"type": "object", "description": "Same as the markdown front-matter setup:."},
@@ -165,6 +195,18 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 			"env":      map[string]any{"type": "object", "additionalProperties": map[string]any{"type": []string{"string", "number", "boolean"}}},
 			"traces":   traces,
 			"runsOn":   RunsOnSchema(),
+			"include":  IncludeSchema(),
+			"hooks":    HooksSchema(),
+			"id":       map[string]any{"type": "string", "minLength": 1, "description": "Document id: other documents name it in needs: and read needs.<id>.result and needs.<id>.outputs. Declaring id, needs, if, outputs or group on any document runs the file as a DAG: a scope per document, documents side by side once their needs are done (gavel fixtures <file> only)."},
+			"needs":    map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1}, "description": "Ids of the documents that must finish first. The document is skipped when any did not succeed, unless its if: is status-aware (always(), failure())."},
+			"if":       map[string]any{"type": "string", "description": "Gate of the whole document: CEL over env and needs, with success(), failure(), always() and cancelled(); or a ${{ }} expression of the registered expression language. False skips every step."},
+			"outputs":  map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Values rendered when the document ends — Go templates over its steps ({{.steps.build.version}}) or ${{ }} expressions — read by dependents as needs.<id>.outputs.<name>."},
+			"group": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"name"}, "description": "Schedules documents together, as a matrix's cells; every member declares the same group.",
+				"properties": map[string]any{
+					"name":        map[string]any{"type": "string", "minLength": 1},
+					"failFast":    map[string]any{"type": "boolean", "description": "Cancel the group's other documents once one fails: their remaining steps skip, but for status-aware ones."},
+					"maxParallel": map[string]any{"type": "integer", "minimum": 0, "description": "How many of the group's documents run at once, in file order; 0 is no limit."},
+				}},
 			"connections": map[string]any{
 				"description": "The fixture's connections: a list of default references (one per connection type), or a map of named connections, each a reference or an inline connection spec. `records` is reserved for the record store.",
 				"oneOf": []any{
@@ -184,7 +226,9 @@ func DocumentSchema(overrides map[string]json.RawMessage) (map[string]any, error
 			},
 			"steps": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{"oneOf": branches}},
 		},
-	}, nil
+	}
+	attachPartialSchema(document)
+	return document, nil
 }
 
 // FenceSchema describes a typed Markdown step whose fence supplies the kind.

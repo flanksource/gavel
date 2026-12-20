@@ -166,7 +166,7 @@ steps:
       size: {kind: bogus}
 `)
 
-		_, err := fixtures.ParseFixtureFile(path)
+		_, err := fixtures.ParseFixtureFile(path, fixtures.ParseOptions{})
 
 		Expect(err).To(MatchError(And(ContainSubstring("config does not match the query schema"), ContainSubstring("/filters/size/kind"))))
 	})

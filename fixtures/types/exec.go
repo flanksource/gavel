@@ -72,6 +72,13 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 	for name, value := range fixture.ExecBase().Env {
 		expandEnv[name] = fmt.Sprint(value)
 	}
+	hookEnv := opts.HookEnv()
+	maps.Copy(expandEnv, hookEnv)
+	for name, value := range hookEnv {
+		if _, shadowed := templateData[name]; shadowed {
+			templateData[name] = value
+		}
+	}
 	exec, err := fixture.ExecBase().Template(templateData, expandEnv)
 	if err != nil {
 		return result.Errorf(err, "failed to template exec base")
@@ -81,6 +88,9 @@ func (e *ExecFixture) Run(ctx context.Context, fixture fixtures.FixtureTest, opt
 
 	result.CWD = workDir
 	setExecEnvironment(&exec, opts, templateData)
+	for k, v := range hookEnv {
+		exec.Env[k] = v
+	}
 	var profiles *preparedGoProfiles
 	if opts.Profile || opts.SQLProfile {
 		if opts.WorkDir == "" {
@@ -247,7 +257,8 @@ func (e *ExecFixture) execute(ctx context.Context, result fixtures.FixtureResult
 	result.Actual = p
 	pid := 0
 	if p != nil {
-		p.Stdout, p.Stderr = fixtures.StripWorkflowCommands(p.Stdout), fixtures.StripWorkflowCommands(p.Stderr)
+		p.Stdout = opts.Scope.Mask(fixtures.StripWorkflowCommands(p.Stdout))
+		p.Stderr = opts.Scope.Mask(fixtures.StripWorkflowCommands(p.Stderr))
 		if e.RecordStdout {
 			p.Stdout = ""
 		}

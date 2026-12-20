@@ -38,7 +38,7 @@ func main() { _ = json.NewEncoder(os.Stdout).Encode(map[string]string{"value": o
 
 	run := func(runner *stepRunner, fields string) fixtures.FixtureResult {
 		input := fmt.Sprintf("kind: Fixture\nname: Go fixture\nsteps:\n  - id: run\n    kind: go\n    run: .\n    cwd: %q\n%s", module, fields)
-		tree, err := fixtures.ParseFixtureDocuments(filepath.Join(workDir, "test.yaml"), []byte(input))
+		tree, err := fixtures.ParseFixtureDocuments(filepath.Join(workDir, "test.yaml"), []byte(input), fixtures.ParseOptions{})
 		Expect(err).NotTo(HaveOccurred())
 		scope := fixtures.NewStepScope(os.Environ())
 		DeferCleanup(func() { _, _ = scope.Teardown(context.Background()) })
