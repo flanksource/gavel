@@ -157,14 +157,15 @@ it('warns that agent runs are refused while the organization has no key', async 
   const banner = await screen.findByRole('status');
   expect(within(banner).getByText('No LLM token: agent runs are refused')).toBeTruthy();
   expect(within(banner).getByText('Add a key, and agent runs use it.')).toBeTruthy();
-  expect(screen.getByText('No Anthropic key. Add one to run steps that use Anthropic.')).toBeTruthy();
+  expect(screen.queryByRole('heading', { level: 3 })).toBeNull();
 });
 
-it('says a provider without a key needs one to run steps that use it', async () => {
-  stubServer([teamKey()], true);
+it('lists only the providers the organization has a key of', async () => {
+  stubServer([teamKey(), routerKey()], true);
   render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
-  expect(await screen.findByRole('heading', { level: 3, name: 'OpenAI' })).toBeTruthy();
-  expect(screen.getByText('No OpenAI key. Add one to run steps that use OpenAI.')).toBeTruthy();
+  expect(await screen.findByRole('heading', { level: 3, name: 'Anthropic' })).toBeTruthy();
+  expect(screen.getAllByRole('heading', { level: 3 }).map(h => h.textContent)).toEqual(['Anthropic', 'OpenRouter']);
+  expect(screen.queryByText(/^No OpenAI key/)).toBeNull();
   expect(screen.queryByRole('status')).toBeNull();
 });
 
@@ -213,15 +214,22 @@ it('takes a pasted key as the kind whose prefix it starts with, the longest, nev
   expect(dialog.getByText('An Anthropic API key starts with sk-ant-.')).toBeTruthy();
 });
 
+it('tells how a hosted run picks an OpenRouter model', async () => {
+  stubServer([routerKey()], true);
+  render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
+  const router = within(await screen.findByRole('region', { name: 'OpenRouter' }));
+  expect(router.getByText('Pick an OpenRouter model in the model menu when you run a TODO or send a comment. It lists the models that support tool calls.')).toBeTruthy();
+  expect(screen.queryByText(/\.gavel\.yaml/)).toBeNull();
+});
+
 it('marks each provider with its logo', async () => {
-  stubServer([teamKey()], true);
+  stubServer(kinds.map((kind, i) => ({ ...teamKey(), id: `k${i}`, name: kind.label, provider: kind.provider, kind: kind.name })), true);
   render(<ModelKeysPanel />, { wrapper: queryTestWrapper() });
 
   expect(await screen.findByRole('heading', { level: 3, name: 'Anthropic' })).toBeTruthy();
   for (const name of ['Anthropic', 'OpenAI', 'OpenRouter', 'Google', 'DeepSeek', 'TypeSafe (Jev)']) {
     expect(within(screen.getByRole('region', { name })).getByRole('img', { name: `${name} logo` })).toBeTruthy();
   }
-  expect(screen.getByText('No Google key. Add one to run steps that use Google.')).toBeTruthy();
   expect(screen.queryByText('Coming soon')).toBeNull();
 });
 

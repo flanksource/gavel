@@ -150,7 +150,9 @@ export function ModelKeysPage() {
 export function ModelKeysPanel({ api = '/api' }: { api?: string }) {
   const modelKeys = useModelKeys(api);
   const data = modelKeys.data;
-  const providers = [...new Set((data?.kinds ?? []).map(kind => kind.provider))];
+  // Only the providers the organization has a key of, in the order gavel lists their kinds.
+  const providers = [...new Set((data?.kinds ?? []).map(kind => kind.provider))]
+    .filter(provider => data?.keys.some(key => key.provider === provider));
 
   return (
     <div className="flex flex-col gap-6 text-sm">
@@ -197,33 +199,25 @@ function ProviderKeys({ provider, data }: { provider: string; data: ModelKeys })
         </div>
         {provider === 'openrouter' && (
           <p className="break-words text-muted-foreground">
-            In <code>.gavel.yaml</code>, set <code>model: openrouter/qwen/qwen3-coder</code> under a step such as <code>todos.run</code>.
-            {' '}Choose a model that supports tool calls.
+            Pick an OpenRouter model in the model menu when you run a TODO or send a comment. It lists the models that support tool calls.
           </p>
         )}
       </div>
-      {keys.length > 0 ? (
-        <div className="flex flex-col divide-y divide-border rounded-lg border border-border">
-          {keys.map(key => (
-            <KeyCard
-              key={key.id}
-              modelKey={key}
-              kind={kinds.find(kind => kind.name === key.kind)}
-              canEdit={data.canEdit}
-              onEdit={() => setEditing(key)}
-              onModels={() => setConfiguring(key)}
-              onBudget={() => setBudgeting(key)}
-              onLimits={() => setLimiting(key)}
-              onRemove={() => setRemoving(key)}
-            />
-          ))}
-        </div>
-      ) : (
-        <div className="rounded-lg border border-dashed border-border p-5 text-muted-foreground">
-          {kinds.length === 1 ? `No ${name} key. Add one to run steps that use ${name}.` :
-            `No ${name} key. Runs can use ${kinds.map(kind => `${article(kind.label)} ${kind.label}`).join(' or ')}.`}
-        </div>
-      )}
+      <div className="flex flex-col divide-y divide-border rounded-lg border border-border">
+        {keys.map(key => (
+          <KeyCard
+            key={key.id}
+            modelKey={key}
+            kind={kinds.find(kind => kind.name === key.kind)}
+            canEdit={data.canEdit}
+            onEdit={() => setEditing(key)}
+            onModels={() => setConfiguring(key)}
+            onBudget={() => setBudgeting(key)}
+            onLimits={() => setLimiting(key)}
+            onRemove={() => setRemoving(key)}
+          />
+        ))}
+      </div>
       {editing && <KeyDialog kinds={data.kinds} keys={data.keys} editing={editing} onClose={() => setEditing(undefined)} />}
       {removing && <RemoveDialog modelKey={removing} kinds={kinds} keys={keys} onClose={() => setRemoving(undefined)} />}
       {configuring && <KeyModelsDialog modelKey={configuring} providerLabel={name} onClose={() => setConfiguring(undefined)} />}
