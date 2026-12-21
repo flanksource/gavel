@@ -26,6 +26,7 @@ type Command struct {
 }
 
 func NewCommand(ctx context.Context, options Options, binary string, args ...string) *Command {
+	options.Slots = options.Slots.ForTool(binary)
 	p := cexec.NewExec(binary, args...).WithContext(ctx).WithProcessGroup()
 	return &Command{Process: p, ConfigError: options.Apply(p), ctx: ctx, slots: options.Slots}
 }

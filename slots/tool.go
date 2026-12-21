@@ -25,7 +25,11 @@ type ToolRequest struct {
 
 // Acquire returns a locked descriptor that the tool inherits across exec.
 // Test leases are deliberately independent, including GAVEL_SLOT_HELD.
-func (r ToolRequest) Acquire(ctx context.Context) (file *os.File, err error) {
+func (r ToolRequest) Acquire(ctx context.Context) (*os.File, error) {
+	return r.acquire(ctx, newController)
+}
+
+func (r ToolRequest) acquire(ctx context.Context, control func(pool) *controller) (file *os.File, err error) {
 	p := pool{name: "go/" + r.Tool, dir: filepath.Join(r.Cache, "slots", "go", r.Tool), limit: r.Limits.Limit(r.Tool), project: r.Directory}
 	if p.limit < 1 {
 		return nil, fmt.Errorf("no limit for %s", p.name)
@@ -34,13 +38,9 @@ func (r ToolRequest) Acquire(ctx context.Context) (file *os.File, err error) {
 	if err := os.MkdirAll(p.dir, 0700); err != nil {
 		return nil, err
 	}
-	var c *controller
-	if r.Limits.Adaptive {
-		c = newController(pool{name: "global", dir: filepath.Join(r.Cache, "slots", "global"), limit: r.Limits.Ceiling})
-		c.quiet = true
-		if err := os.MkdirAll(c.global.dir, 0700); err != nil {
-			return nil, err
-		}
+	c, err := r.adaptiveController(control)
+	if err != nil {
+		return nil, err
 	}
 	command := strings.TrimSpace(r.Tool + " " + r.ImportPath)
 	waiter := p.lease(status.LeaseWaiting, -1, command)
@@ -50,6 +50,14 @@ func (r ToolRequest) Acquire(ctx context.Context) (file *os.File, err error) {
 			return nil, err
 		}
 		file, err = p.tryTool(ctx, c, command)
+		var unavailable adaptiveUnavailable
+		if errors.As(err, &unavailable) {
+			if err := r.fallBackToStatic(unavailable); err != nil {
+				return nil, err
+			}
+			c = nil
+			continue
+		}
 		if err != nil || file != nil {
 			return file, err
 		}
@@ -67,6 +75,37 @@ func (r ToolRequest) Acquire(ctx context.Context) (file *os.File, err error) {
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
+}
+
+// adaptiveUnavailable is a probe failure: the slots daemon could not start or
+// could not read host pressure, for example inside an agent sandbox.
+type adaptiveUnavailable string
+
+func (a adaptiveUnavailable) Error() string { return "slots.go.adaptive: " + string(a) }
+
+// adaptiveController is nil while a recorded probe failure is backing off.
+func (r ToolRequest) adaptiveController(control func(pool) *controller) (*controller, error) {
+	if !r.Limits.Adaptive {
+		return nil, nil
+	}
+	backoff, err := readDaemonBackoff(r.Cache)
+	if err != nil || backoff.Until.After(time.Now()) {
+		return nil, err
+	}
+	c := control(pool{name: "global", dir: filepath.Join(r.Cache, "slots", "global"), limit: r.Limits.Ceiling}).steer(r.Limits.CPUTarget)
+	c.quiet = true
+	return c, os.MkdirAll(c.global.dir, 0700)
+}
+
+// Go tools keep building at their static limits when adaptation is
+// unavailable, rather than failing the build. They stay silent: the build
+// cache stores and replays a compile's stderr, so a one-off warning would
+// repeat on every cached build. `gavel slots daemon status` shows the backoff.
+func (r ToolRequest) fallBackToStatic(reason adaptiveUnavailable) error {
+	if err := recordDaemonFailure(r.Cache, string(reason), time.Now()); err != nil {
+		return errors.Join(reason, err)
+	}
+	return nil
 }
 
 func (p pool) tryTool(ctx context.Context, c *controller, command string) (file *os.File, err error) {
@@ -88,7 +127,12 @@ func (p pool) tryTool(ctx context.Context, c *controller, command string) (file 
 			return nil, err
 		}
 		if state.ProbeError != "" && !state.fresh(c.now()) {
-			return nil, fmt.Errorf("slots.go.adaptive: %s", state.ProbeError)
+			return nil, adaptiveUnavailable(state.ProbeError)
+		}
+		if state.ProbeError == "" {
+			if err := clearDaemonBackoff(filepath.Dir(filepath.Dir(c.global.dir))); err != nil {
+				return nil, err
+			}
 		}
 		limit = state.status(c.now()).ForTool(p.limit).Effective
 		if limit == 0 {
