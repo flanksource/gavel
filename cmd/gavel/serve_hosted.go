@@ -250,8 +250,13 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 		stop()
 		return hostedStack{}, fmt.Errorf("open Captain's prompt runs: %w", err)
 	}
-	// A deploy replaces serve's pod; the runs the old one drove are reclaimed once it stops reporting.
-	go reclaimOrphanedRunsEvery(ctx, captain)
+	// A deploy replaces serve's pod; the runs the old one drove are reclaimed once it stops
+	// reporting, and their sandboxes deleted.
+	var release func(context.Context) (int, error)
+	if dispatcher != nil {
+		release = dispatcher.ReleaseReclaimedRuns
+	}
+	go reclaimOrphanedRunsEvery(ctx, captain, release)
 	handler, err := host.handler(ctx, auth, backend, app, secret, orgs, shell)
 	if err != nil {
 		stop()
