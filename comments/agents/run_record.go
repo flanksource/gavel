@@ -55,6 +55,7 @@ func claimForAgent(ctx context.Context, service *comments.Service, id string, ag
 		return comments.Comment{}, fmt.Errorf("assigning thread %s to %s: %w", id, agent.ID, err)
 	}
 	asAgent := commentapi.WithActor(ctx, agent)
+	asAgent = context.WithValue(asAgent, hostedClaimKey{}, hostedClaim{thread: id, actor: agent})
 	comment, err := service.WithLatest(asAgent, id, func(c comments.Comment) (comments.Comment, error) {
 		return service.Act(asAgent, comments.ActionRequest{ID: id, ExpectedVersion: c.Version, Action: "acknowledge"})
 	})

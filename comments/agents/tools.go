@@ -160,11 +160,19 @@ func (t threadToolset) act(ctx context.Context, input map[string]any, req commen
 		return comments.Comment{}, err
 	}
 	ctx = commentapi.WithActor(ctx, t.agent)
+	if allowed, ok := ctx.Value(hostedClaimKey{}).(hostedClaim); ok && id != allowed.thread {
+		return comments.Comment{}, comments.ErrForbidden
+	}
 	thread, err := t.service.Get(ctx, id)
 	if err != nil {
 		return comments.Comment{}, fmt.Errorf("read thread %s: %w", id, err)
 	}
-	if !slices.ContainsFunc(t.targets, func(target comments.Target) bool { return target.URI == thread.Target.URI }) {
+	if claim, ok := ctx.Value(hostedClaimKey{}).(hostedClaim); ok && (thread.Assignee == nil || thread.Assignee.ID != claim.actor.ID || thread.Assignee.Kind != "agent") {
+		return comments.Comment{}, comments.ErrForbidden
+	}
+	if !slices.ContainsFunc(t.targets, func(target comments.Target) bool {
+		return target.URI == thread.Target.URI && target.ScopeURI == thread.Target.ScopeURI
+	}) {
 		return comments.Comment{}, fmt.Errorf("thread %s is on %s, not one of this session's targets", id, thread.Target.URI)
 	}
 	req.ID, req.ExpectedVersion = id, thread.Version

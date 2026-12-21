@@ -12,6 +12,33 @@ import { commentClient, commentSessionsQuery } from './queries';
 type Destination = 'session' | 'run';
 export type SendCommentChoice = { kind: 'session'; sessionId: string } | { kind: 'run'; fresh: boolean; advanced?: boolean };
 
+export function SendHostedCommentDialog({ item, onClose, refresh }: { item: InboxItem; onClose: () => void; refresh: () => Promise<unknown> }) {
+  const { id, version } = item.thread;
+  const client = commentClient(item.scope);
+  const target = { kind: 'run', prompt: DEFAULT_RUN_PROMPT, fresh: true } as const;
+  const [requestId] = useState(() => randomUUID());
+  const preview = useQuery({
+    queryKey: ['comments', 'sandbox-preview', item.scope, id, version],
+    queryFn: () => client.previewDelivery({ id, target }), retry: false,
+  });
+  const send = useMutation({
+    mutationFn: () => client.deliver({ id, version, requestId, target }),
+    onSuccess: onClose, onSettled: async () => { await refresh(); },
+  });
+  const error = send.error ?? preview.error ?? preview.data?.validationError;
+  return <Modal open title="Send comment to agent" onClose={() => { if (!send.isPending) onClose(); }}
+    footer={<div className="flex justify-end gap-2">
+      <Button variant="outline" disabled={send.isPending} onClick={onClose}>Cancel</Button>
+      <Button disabled={preview.isFetching || !preview.data || !!error || send.isPending || item.thread.phase !== 'active'} loading={send.isPending} onClick={() => send.mutate()}>Start run</Button>
+    </div>}>
+    <div className="space-y-3 text-sm">
+      <p>The agent can read the default branch, reply to this thread and mark it resolved for your review. It cannot change files or publish code.</p>
+      {preview.isFetching ? <p role="status">Checking sandbox availability…</p> : preview.data && <p className="font-medium">{preview.data.model} · Read-only sandbox</p>}
+      {error && <ActionError error={error} />}
+    </div>
+  </Modal>;
+}
+
 export function SendCommentDialog({ item, choice, onClose, refresh }: { item: InboxItem; choice: SendCommentChoice; onClose: () => void; refresh: () => Promise<unknown> }) {
   const [destination, setDestination] = useState<Destination>(choice.kind);
   const [sessionId, setSessionId] = useState(choice.kind === 'session' ? choice.sessionId : undefined);

@@ -84,9 +84,10 @@ var hostedPassThrough = []string{
 	"POST /api/v1/comments/sync", "POST /api/v1/comments/{id}/publish", "POST /api/v1/comments/{id}/publish-reply",
 	"POST /api/v1/comments/{id}/resolve-native", "POST /api/v1/comments/{id}/reopen-native", "GET /api/v1/comments/{id}/operation",
 	"POST /api/v1/comments/{id}/attachments", "GET /api/v1/comments/{id}/attachments/{attachment}",
-	// A hosted organization's comments have no agent routes, so the preview finds none.
+	// Only fresh sandbox runs. No session launch, settings writes or local proposals.
+	"POST /api/v1/sessions/{id}/stop-comment",
+	"POST /api/v1/comments/{id}/deliver", "POST /api/v1/comments/{id}/deliver/preview",
 	"POST /api/v1/comments/delivery/preview",
-	// Hosted comments have no agent delivery, so these answer 501, which clients read as agents off.
 	"GET /api/v1/comments/agent-sessions", "GET /api/v1/comments/mentionables", "GET /api/v1/comments/agent",
 	"POST /api/v1/todo/steps", "DELETE /api/v1/todo/{id}/delete", "PUT /api/v1/todo/{id}/edit",
 	"POST /api/v1/todo/{id}/comment", "POST /api/v1/todo/{id}/labels", "POST /api/v1/todo/{id}/priority",

@@ -182,6 +182,7 @@ func (s *Server) registerTodoRoutes(mux *http.ServeMux) {
 	captainSessions := http.StripPrefix("/api/v1/sessions", captaincli.SessionHandler())
 	mux.Handle("/api/v1/sessions/", captainSessions)
 	mux.Handle("GET /api/v1/sessions/{id}", s.captainSessionRead(captainSessions))
+	mux.HandleFunc("POST /api/v1/sessions/{id}/stop-comment", s.stopCommentRun)
 	// Prompt runs started through POST /api/v1/prompt/run are followed, stopped
 	// and messaged here; their transcript is the session above.
 	mux.Handle("/api/captain/prompt/runs/", http.StripPrefix("/api/captain/prompt/runs", captaincli.PromptRunHandler()))

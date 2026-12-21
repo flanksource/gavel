@@ -26,15 +26,16 @@ func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (pro
 			task.PublishBranch, task.Continue = wt.Branch, true
 		}
 	}
-	return r.execute(ctx, task, run)
+	return execute(ctx, &r.Runner, task, run)
 }
 
-func (r *SubstrateRunner) RunPR(ctx context.Context, run lifecycle.RemoteRun, base string) (promptrun.Result, error) {
+// RunPR bundles the base for comparison. PR hooks alone push verified turns.
+func RunPR(ctx context.Context, r *agent.Runner, run lifecycle.RemoteRun, base string) (promptrun.Result, error) {
 	record := run.Input.Record
-	return r.execute(ctx, agent.Task{ID: record.PromptRunID, Spec: sandbox.RunSpec{Step: record.SpecProfile}, BundleRef: base}, run)
+	return execute(ctx, r, agent.Task{ID: record.PromptRunID, Spec: sandbox.RunSpec{Step: record.SpecProfile}, BundleRef: base}, run)
 }
 
-func (r *SubstrateRunner) execute(ctx context.Context, task agent.Task, run lifecycle.RemoteRun) (promptrun.Result, error) {
+func execute(ctx context.Context, r *agent.Runner, task agent.Task, run lifecycle.RemoteRun) (promptrun.Result, error) {
 	if pr := run.Hooks.PR; pr != nil {
 		task.Spec.Ref, task.Spec.SHA, task.Spec.PR = fmt.Sprintf("refs/pull/%d/head", pr.Number), pr.Target.HeadSHA, pr.URL
 	}

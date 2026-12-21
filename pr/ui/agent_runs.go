@@ -1,5 +1,4 @@
-// Hosted agent runs: a hosted todo's step is admitted and recorded here while its prompt runs in
-// a sandbox job of the todo's repository.
+// Hosted agents share the organization's sandbox and repository services.
 package ui
 
 import (
@@ -26,7 +25,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// AgentRuns runs hosted todos' steps on substrate, and their test and lint runs in sandbox jobs.
+// AgentRuns supplies hosted prompts and sandbox jobs.
 type AgentRuns struct {
 	Dispatcher *sandbox.Dispatcher
 	// Substrate is the substrate backend agent runs execute on through captain's substrate
@@ -41,7 +40,7 @@ type AgentRuns struct {
 	RunAPI http.Handler
 }
 
-// SetAgentRuns runs the organization's todo steps in sandbox jobs. Call it before serving.
+// SetAgentRuns configures the organization's sandbox before serving.
 func (s *Server) SetAgentRuns(runs AgentRuns) {
 	s.agentRuns = &runs
 }
@@ -159,23 +158,34 @@ func (s *Server) remoteRunner(ctx context.Context, workspace HostedWorkspace, to
 	if err != nil {
 		return nil, fmt.Errorf("todo %q has no native ID to run under: %w", todo.ID, err)
 	}
-	return s.substrateRunner(ctx, workspace, id)
+	runner, err := s.substrateRunner(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	return &remote.SubstrateRunner{TodoID: id, Runner: *runner}, nil
 }
 
-func (s *Server) substrateRunner(ctx context.Context, workspace HostedWorkspace, id uuid.UUID) (*remote.SubstrateRunner, error) {
-	if s.agentRuns == nil || s.agentRuns.Substrate == nil || s.agentRuns.Dispatcher == nil {
+func (s *Server) hasAgentSandbox() bool {
+	return s.agentRuns != nil && s.agentRuns.Substrate != nil && s.agentRuns.Dispatcher != nil && s.agentRuns.Sources != nil
+}
+
+func (s *Server) substrateRunner(ctx context.Context, workspace HostedWorkspace) (*agent.Runner, error) {
+	if !s.hasAgentSandbox() {
 		return nil, errAgentRunsNeedSubstrate
 	}
 	scope := tenant.FromContext(ctx)
+	if scope.IsLocal() || scope.OrgID != s.orgID() || scope.OrgID != workspace.Repo.Org {
+		return nil, native.ErrForbidden
+	}
 	author, err := s.runAuthor(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
-	return &remote.SubstrateRunner{TodoID: id, Runner: agent.Runner{
+	return &agent.Runner{
 		Dispatcher: s.agentRuns.Dispatcher, Sources: s.agentRuns.Sources, Backend: s.agentRuns.Substrate,
 		Scope: scope, Repo: workspace.Repo, SHA: workspace.SHA,
 		Transcripts: s.agentRuns.Transcripts.Keep, Seeds: s.agentRuns.Transcripts.Seeds, RunAPI: s.agentRuns.RunAPI, Author: author,
-	}}, nil
+	}, nil
 }
 
 // runAuthor is who the commits of a run scope's user starts are by, as their commit identity
