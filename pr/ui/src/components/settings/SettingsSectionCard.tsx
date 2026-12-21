@@ -1,40 +1,33 @@
-import { useState, type ComponentType, type ReactNode } from 'react';
-import { UiChevronDown, UiChevronRight } from '@flanksource/clicky-ui/icons';
+import type { ComponentType, ReactNode } from 'react';
+import { Section } from '@flanksource/clicky-ui/components';
 
-// SettingsSectionCard mirrors clicky-ui's SpecRuntimeEditor SectionCard: a
-// numbered, collapsible config section separated by a top rule (no boxed card).
-// The heading itself is the toggle (WAI-ARIA accordion: heading > button).
 interface Props {
   icon?: ComponentType<{ className?: string }>;
   title: string;
   number: string;
   hint?: ReactNode;
-  defaultCollapsed?: boolean;
   children: ReactNode;
 }
 
-export function SettingsSectionCard({ icon: Glyph, title, number, hint, defaultCollapsed = false, children }: Props) {
-  const [collapsed, setCollapsed] = useState(defaultCollapsed);
-  const Chevron = collapsed ? UiChevronRight : UiChevronDown;
+export function SettingsSectionCard({ icon: Glyph, title, number, hint, children }: Props) {
   return (
-    <section className="scroll-mt-4 border-t border-border py-density-4 first:border-t-0 first:pt-0">
-      <header>
-        <h3 className="text-base font-bold tracking-tight">
-          <button
-            type="button"
-            aria-expanded={!collapsed}
-            onClick={() => setCollapsed(c => !c)}
-            className="group flex w-full items-center gap-density-2 text-left"
-          >
-            {Glyph && <Glyph className="size-5 shrink-0 text-muted-foreground" />}
-            <span>{title}</span>
-            <span className="text-[10px] font-bold tabular-nums text-muted-foreground/70">{number}</span>
-            <Chevron className="ml-auto size-4 shrink-0 text-muted-foreground/70 group-hover:text-foreground" />
-          </button>
-        </h3>
-        {hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
-      </header>
-      {!collapsed && <div className="mt-density-3">{children}</div>}
-    </section>
+    <Section
+      defaultOpen
+      className="mb-density-4 min-w-0 bg-card"
+      headerClassName="bg-muted/30"
+      bodyClassName="min-w-0 @container/settings space-y-density-3 [overflow-wrap:anywhere]
+        [&_[data-jsf-inline-grid]]:gap-y-3 [&_.grid-cols-subgrid]:col-span-full [&_.grid-cols-subgrid>p.text-muted-foreground]:col-span-full
+        @max-md/settings:[&_[data-jsf-inline-grid]]:!grid-cols-1 @max-md/settings:[&_.grid-cols-subgrid>*]:col-span-full"
+      title={
+        <span className="flex items-center gap-density-2">
+          {Glyph && <Glyph className="size-4 shrink-0 text-muted-foreground" />}
+          {title}
+        </span>
+      }
+      summary={number}
+    >
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+      {children}
+    </Section>
   );
 }

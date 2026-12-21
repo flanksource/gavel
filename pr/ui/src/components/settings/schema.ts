@@ -3,6 +3,7 @@
 // Schema (from /api/settings/schema) for rendering. Extracted so both the page
 // and its tests can import them without pulling in React.
 
+import { rehydrateRefs } from "@flanksource/clicky-ui/components";
 import type {
   JsonSchemaObject,
   JsonSchemaProperty,
@@ -53,7 +54,7 @@ export const SECTION_TITLES: Record<string, string> = {
   lint: "Lint rules",
   secrets: "Secret scanning",
   fixtures: "Fixture tests",
-  test: "Test outline",
+  test: "Test execution",
   todos: "Todo runs",
   checks: "Post-run checks",
   procfile: "Processes",
@@ -63,6 +64,16 @@ export const SECTION_TITLES: Record<string, string> = {
 };
 
 const FIELD_TITLES: Record<string, string> = {
+  cmd: "Command",
+  env: "Environment variables",
+  addr: "Listen address",
+  base: "Base branch",
+  github: "GitHub",
+  tsc: "TypeScript",
+  autoRestart: "Restart policy",
+  addMetadata: "Commit metadata",
+  types: "Commit types",
+  retry: "Retry condition",
   mem: "Memory limit",
   cpu: "CPU limit",
   gitignore: "Ignore globs",
@@ -81,6 +92,7 @@ const ACRONYMS = new Set([
   "ci",
   "yaml",
   "cel",
+  "ui",
 ]);
 
 // humanizeKey turns a config key (camelCase / snake / kebab) into a sentence-case
@@ -132,6 +144,12 @@ export function usesPromptPicker(
 // stamping a human-readable `title` on every property that lacks one.
 function decorateNode(node: JsonSchemaProperty, topLevel: boolean): void {
   if (promptIdOf(node) && node.properties) node.type = "object";
+  if (node.type === "integer") node.multipleOf ??= 1;
+  if (node.type === "array") {
+    // Clicky otherwise moves empty arrays into an Add menu after the third list.
+    node["x-hidden"] ??= false;
+    if (node.items?.properties) node["x-layout"] ??= "stack";
+  }
   if (node.properties) {
     for (const [key, child] of Object.entries(node.properties)) {
       if (child.title == null) {
@@ -171,6 +189,18 @@ function stampPaths(
   for (const [key, child] of Object.entries(node.properties)) {
     const path = prefix ? `${prefix}.${key}` : key;
     (child as Record<string, unknown>)[SETTINGS_PATH_KEY] = path;
+    if (path === "procfile.autoRestart" || path === "commit.precommit.mode") {
+      const choice = child.oneOf?.find(branch => branch.type === "string");
+      if (choice?.enum) {
+        child.type = "string";
+        child.enum = choice.enum;
+        delete child.oneOf;
+      }
+    }
+    if (["checks.retry", "pr.report.command", "ssh.cmd", "ssh.test", "ssh.lint"].includes(path)) {
+      child.format = "textarea";
+    }
+    if (path === "todos.runtimeProfile") child["x-hidden"] = true;
     stampPaths(child, path);
   }
 }
@@ -188,24 +218,40 @@ export function decorateSchema(schema: JsonSchemaObject): JsonSchemaObject {
   const clone: JsonSchemaObject = structuredClone(schema);
   decorateNode(clone, true);
   stampPaths(clone, "");
-  return clone;
+  return rehydrateRefs(clone);
 }
 
-// sectionSchema scopes the full schema to a tab's sections so each tab renders
-// only its slice. The full value is still passed to the form (it edits keys in
-// place), so switching tabs never drops another tab's settings.
-export function sectionSchema(
-  schema: JsonSchemaObject,
-  sections: string[]
-): JsonSchemaObject {
-  const properties: Record<string, JsonSchemaProperty> = {};
-  const order: string[] = [];
-  for (const key of sections) {
-    const prop = schema.properties?.[key];
-    if (prop) {
-      properties[key] = prop;
-      order.push(key);
-    }
-  }
-  return { type: "object", properties, "x-order": order };
+const GROUPS: Record<string, Record<string, string[]>> = {
+  commit: {
+    "File selection": ["gitignore", "allow"],
+    "Commit checks": ["precommit", "lint", "tidy", "hooks"],
+  },
+  pr: { "Lifecycle": ["lifecycle", "steps"] },
+  todos: { "Lifecycle": ["lifecycle", "steps"] },
+  lint: {
+    "Linter configuration": ["linters", "runtime"],
+    "Lint options": ["options"],
+  },
+  test: {
+    "Test frameworks": ["frameworks", "runtime"],
+    "Test options": ["options"],
+  },
+  procfile: { "Resource limits": ["cpu", "mem"] },
+};
+
+export function settingsPanels(section: string, node: JsonSchemaProperty): { title: string; node: JsonSchemaProperty }[] {
+  const title = SECTION_TITLES[section] ?? humanizeKey(section);
+  if (!node.properties || usesPromptPicker(node)) return [{ title, node }];
+
+  const remaining = new Map(Object.entries(node.properties));
+  const prompts = [...remaining].filter(([, field]) => promptIdOf(field)).map(([key]) => key);
+  const groups = { ...GROUPS[section], "AI prompts": prompts };
+  const panels = Object.entries(groups).flatMap(([name, keys]) => {
+    const order = keys.filter(key => remaining.delete(key));
+    if (!order.length) return [];
+    const properties = Object.fromEntries(order.map(key => [key, node.properties![key]]));
+    return [{ title: name, node: { type: "object" as const, properties, "x-order": order } }];
+  });
+  if (!remaining.size) return [{ title, node }];
+  return [{ title, node: { ...node, properties: Object.fromEntries(remaining) } }, ...panels];
 }
