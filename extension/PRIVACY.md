@@ -21,7 +21,7 @@ Opening Gavel from the toolbar gives it temporary access to the current tab. Whe
 
 On sites where you have enabled Gavel, it sets up communication with the page and checks its saved settings on each load. The picker can start automatically and install a React developer tools hook to identify components. Local file access covers all local files you open in Chrome. If you grant it, page addresses sent to the dashboard can include local paths and usernames.
 
-**The site's on/off switch is not an access restriction.** Scripts on the page can read and change site settings, including the enabled state, dashboard address, project, model and session identifiers. They can also trigger activation. To restrict which sites Gavel can access, use Chrome's extension site access controls.
+Switching Gavel off stops it from starting on future visits. To revoke permission, use Chrome's extension site access controls.
 
 ## Before you post
 
@@ -50,7 +50,9 @@ Network recipients can see your IP address and browser information. Requests fro
 
 ## Storage and deletion
 
-Gavel stores preferences and tab state in Chrome without using Chrome Sync. The panel saves drafts by page in session storage for recovery. Site-specific settings live in the website's own local storage and can remain readable by the site after you remove the extension.
+Gavel stores preferences and tab state locally in your browser. It saves the sites you enable, dashboard addresses, projects, model choices, session identifiers and routing preferences in extension storage. Websites cannot directly read or change those stored settings. The panel saves drafts by page in session storage for recovery.
+
+Earlier versions saved site settings in the website's own storage. Gavel does not import or delete those entries. They can remain readable by the site after you remove the extension. Clear the website's data to remove them.
 
 Gavel stores queued work and cached data in a local browser database (IndexedDB). It checks for pending deliveries at startup and about once a minute, even after you close the tab. Disabling a site or switching dashboards does not cancel queued work or change its destination.
 
@@ -58,7 +60,7 @@ Gavel stores queued work and cached data in a local browser database (IndexedDB)
 - After comment delivery, a receipt replaces the draft. It includes the dashboard, project, page identifier, comment IDs and delivery time. A later sync removes receipts older than 24 hours.
 - After a successful task save, Gavel clears queued attachments but keeps the task record. This includes the full description and captured markup, source URL, workspace path, labels, pull request link, run settings and any run result or session ID. These records and cached project lists, task summaries and recent workspace choices have no fixed expiry.
 
-The extension has no control to cancel individual queued items or clear the entire cache. Removing the extension clears extension storage, including unsent work. Clear the website's data separately to remove site settings, and clear your clipboard if needed. These actions do not erase copies already sent.
+The extension has no control to cancel individual queued items or clear the entire cache. Removing the extension clears extension storage, including saved settings and unsent work. Clear your clipboard separately if needed. These actions do not erase copies already sent.
 
 Deleted dashboard comments may remain recoverable. Gavel archives tasks with their history. Standalone uploads, agent transcripts, logs and backups may have separate retention periods. For access, correction or deletion, contact your dashboard operator. For dashboards hosted by Gavel or questions about this extension, email [privacy@flanksource.com](mailto:privacy@flanksource.com).
 
