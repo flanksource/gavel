@@ -4,9 +4,9 @@ import { createCaptureBadge } from "./capture-badge";
 import { CommentSync } from "./comment-sync";
 import { CLOSED_EVENT, type BackgroundRequest, type BackgroundResponse } from "./messages";
 import { assertServerAccess } from "./server-access";
-import { effectiveSettings, hostLaunch, type Activation, type HostLaunch } from "./settings";
+import { assertActivated, effectiveSettings, hostLaunch, type Activation, type HostLaunch } from "./settings";
 import { setEnabled } from "./site-activation";
-import { readGlobalDefaults, readSiteSettings, writeGlobalSession } from "./storage";
+import { readGlobalDefaults, readSiteSettings, removeInactiveScripts, updatePanelSettings, writeGlobalSession } from "./storage";
 import { todoRequest, warmTodoCatalog } from "./todos/background";
 import { TodoStore } from "./todos/store";
 import { TodoSync } from "./todos/sync";
@@ -186,15 +186,22 @@ async function handleComment(request: Extract<BackgroundRequest, { type: `commen
   void syncComments();
 }
 
-/** The panel of a tab where the grabber is active may start or choose the extension-wide global session; nothing else may change it. */
-async function handleGlobalSession(request: Extract<BackgroundRequest, { type: "global-session" }>, sender: chrome.runtime.MessageSender) {
+type PanelRequest = Extract<BackgroundRequest, { type: "panel-settings" | "global-session" | "site-session" | "site-target" | "disable-site" }>;
+
+async function handlePanel(request: PanelRequest, sender: chrome.runtime.MessageSender) {
   const tabId = sender.tab?.id;
-  if (tabId === undefined || sender.url?.split("?")[0] !== chrome.runtime.getURL("panel.html"))
-    throw new Error("The global session can only be changed from an active Gavel panel");
-  if (!(String(tabId) in (await activations()))) throw new Error("The grabber is not active on this tab");
-  const { session } = request;
-  if (session !== null && (typeof session !== "string" || session === "")) throw new Error(`The global session must be a non-empty string or null, got ${JSON.stringify(session)}`);
-  await writeGlobalSession(session);
+  const page = sender.tab?.url;
+  if (tabId === undefined || !page || sender.url?.split("?")[0] !== chrome.runtime.getURL("panel.html"))
+    throw new Error("Only the active Gavel panel can access site settings");
+  const settings = effectiveSettings(await readGlobalDefaults(), await readSiteSettings(tabId));
+  if (!settings.enabled) throw new Error("Gavel is off on this site");
+  assertActivated({ record: (await activations())[String(tabId)], request: settings });
+  switch (request.type) {
+    case "panel-settings": return settings;
+    case "disable-site": return setEnabled({ type: "set-enabled", tabId, page, enabled: false }, deactivate);
+    case "global-session": await writeGlobalSession(request.session); return;
+    case "site-session": case "site-target": return updatePanelSettings(tabId, request);
+  }
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -203,7 +210,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (todo) return answer(sendResponse, todo);
   if (backgroundRequest?.type === "comment-capture" || backgroundRequest?.type === "comment-queue" || backgroundRequest?.type === "comment-retry")
     return answer(sendResponse, handleComment(backgroundRequest, sender));
-  if (backgroundRequest?.type === "global-session") return answer(sendResponse, handleGlobalSession(backgroundRequest, sender));
+  switch (backgroundRequest?.type) {
+    case "panel-settings": case "site-session": case "site-target": case "global-session": case "disable-site":
+      return answer(sendResponse, handlePanel(backgroundRequest, sender));
+  }
   if (backgroundRequest?.type === "set-enabled" && sender.url === chrome.runtime.getURL("popup.html"))
     return answer(sendResponse, setEnabled(backgroundRequest, backgroundRequest.enabled ? activate : deactivate));
   const request = message as { type?: BackgroundRequest["type"] | typeof CLOSED_EVENT; tabId?: unknown } | null;
@@ -231,15 +241,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 // A temporary activeTab grant can otherwise keep old registrations running after revocation.
-chrome.permissions.onRemoved.addListener(async ({ origins }) => {
-  if (!origins?.length) return;
-  const scripts = await chrome.scripting.getRegisteredContentScripts();
-  const ids = [];
-  for (const script of scripts) {
-    if (!await chrome.permissions.contains({ origins: script.matches })) ids.push(script.id);
-  }
-  if (ids.length) await chrome.scripting.unregisterContentScripts({ ids });
-});
+chrome.runtime.onInstalled.addListener(removeInactiveScripts);
+chrome.permissions.onRemoved.addListener(({ origins }) => { if (origins?.length) void removeInactiveScripts(); });
 
 chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name === CAPTURE_SYNC_ALARM) syncCaptures(); });
 void chrome.alarms.create(CAPTURE_SYNC_ALARM, { periodInMinutes: 1 });

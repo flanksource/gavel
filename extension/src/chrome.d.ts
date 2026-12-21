@@ -2,6 +2,7 @@
 declare namespace chrome {
   type Listener<T extends unknown[]> = { addListener(callback: (...args: T) => void): void };
   namespace runtime {
+    const onInstalled: Listener<[]>;
     /** `tab` and `frameId` are set when the sender is a content script or an extension frame inside a tab. */
     type MessageSender = { tab?: tabs.Tab; frameId?: number; url?: string };
     function getURL(path: string): string;
@@ -12,6 +13,7 @@ declare namespace chrome {
     };
   }
   namespace tabs {
+    function get(tabId: number): Promise<Tab>;
     type Tab = { id?: number; windowId?: number; url?: string; title?: string; active?: boolean };
     function query(query: { active?: boolean; currentWindow?: boolean }): Promise<Tab[]>;
     function create(options: { url: string }): Promise<Tab>;

@@ -15,7 +15,6 @@ import { acquireGrab } from "./host-grab";
 import { closeTodoModal, openTodoModal } from "./host-todo-modal";
 import { sidebarWidth } from "./host-resize";
 import { bookmarkletFrame, type GavelPanelFrame } from "./origin";
-import { SITE_SETTINGS_KEY, parseSessionTarget, withSiteSession, withSiteTarget } from "./site-settings";
 
 declare global {
   interface Window { __GAVEL_GRABBER__?: { focus: () => void; close: () => void; reconfigure: (panel: GavelPanelFrame) => void } }
@@ -32,7 +31,7 @@ export type HostOptions = {
 
 export function installBookmarklet(options: HostOptions) {
   if (window.__GAVEL_GRABBER__) {
-    // Activating an open grabber again (the popup changed its session) reloads the panel only if its settings changed.
+    // Reload the extension frame to pick up private settings changed by the popup.
     window.__GAVEL_GRABBER__.reconfigure(options.gavel);
     window.__GAVEL_GRABBER__.focus();
     return;
@@ -157,26 +156,6 @@ export function installBookmarklet(options: HostOptions) {
           ui.draftSize(message["height"], message["overlay"]); break;
         case "pick": screenshotRequested = message["screenshot"] === true; ui.frame.hidden = true; agent.receive({ type: "mode", mode: "comment" }); break;
         case "page": agent.receive({ type: "page" }); break;
-        case "settings": {
-          const requestId = message["requestId"];
-          if (typeof requestId !== "string" || !requestId) throw new Error("Missing settings request ID");
-          try {
-            if (!("session" in message) && !("target" in message)) throw new Error("A settings change must name a session or a target");
-            let stored = localStorage.getItem(SITE_SETTINGS_KEY);
-            if ("session" in message) {
-              const agentSession = message["session"];
-              if (agentSession !== null && (typeof agentSession !== "string" || agentSession === "")) throw new Error("Invalid grabber agent session");
-              stored = withSiteSession(stored, agentSession);
-            }
-            if ("target" in message) stored = withSiteTarget(stored, parseSessionTarget(message["target"], "Grabber settings"));
-            if (stored === null) localStorage.removeItem(SITE_SETTINGS_KEY);
-            else localStorage.setItem(SITE_SETTINGS_KEY, stored);
-            send({ type: "settings-result", requestId });
-          } catch (cause) {
-            send({ type: "settings-result", requestId, error: cause instanceof Error ? cause.message : String(cause) });
-          }
-          break;
-        }
         case "pins": {
           const command = validateHostMessage(message);
           if (command.type !== "pins") throw new Error("Unexpected bookmarklet pins command");
@@ -187,7 +166,6 @@ export function installBookmarklet(options: HostOptions) {
           if (command.type !== "highlight" && command.type !== "scroll") throw new Error("Unexpected bookmarklet command");
           agent.receive(command); break;
         }
-        case "close": close(); break;
         default: throw new Error(`Unknown bookmarklet command ${String(message["type"])}`);
       }
     } catch (cause) { error(cause); }
@@ -209,11 +187,9 @@ export function installBookmarklet(options: HostOptions) {
     reconfigure(panel) {
       const next = bookmarkletFrame({ documentUrl: location.href, session, panel });
       if (next.origin !== origin) throw new Error(`The grabber panel cannot move from ${origin} to ${next.origin}`);
-      if (next.src === ui.frame.src) return;
       ready = false;
       ui.frame.src = next.src;
     },
     close,
   };
 }
-

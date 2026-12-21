@@ -1,6 +1,5 @@
 import type { CommentElementCaptureContext } from "../contracts/comments-model";
 import type { AgentPin } from "@flanksource/page-runtime/schema";
-import type { SessionTarget } from "./site-settings";
 
 export const BRIDGE = "gavel-extension-v1";
 
@@ -57,7 +56,6 @@ export type HostMessage =
   | { type: "focus"; anchor: string }
   /** Where the floating comment card sits on the page while its frame covers the viewport for an open menu. */
   | { type: "draft-box"; left: number; top: number; width: number }
-  | { type: "settings-result"; requestId: string; error?: string }
   | { type: "error"; error: string };
 export type PanelMessage =
   | { type: "open-rail" }
@@ -72,11 +70,8 @@ export type PanelMessage =
   /** The user switched an open panel between the side rail and the hover popover. */
   | { type: "presentation-request"; mode: PanelMode }
   | { type: "sidebar-layout"; width: number; maximized: boolean }
-  | { type: "close" }
   | { type: "pick"; screenshot?: boolean }
   | { type: "page" }
-  /** The panel changed this site's agent session and/or default target; the host persists them in the page's grabber settings. A `session` of `null` clears it. */
-  | { type: "settings"; requestId: string; session?: string | null; target?: SessionTarget }
   | {
       type: "scroll";
       anchor: string;

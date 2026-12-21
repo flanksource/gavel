@@ -5,16 +5,15 @@ import "./extension.css";
 import { connectHostBridge } from "../host/useHostBridge";
 import { GavelPanel } from "./GavelPanel";
 import { requestBackground } from "./messages";
-import { assertActivated, panelTarget, type Activation } from "./settings";
+import { panelTarget, type EffectiveSettings } from "./settings";
 import { assertServerAccess } from "./server-access";
 
 // Framed by the grabber host on the page. Like the relay, it only serves the
 // page that frames it, and only for the settings the user opened the grabber
 // with: the background worker holds that record, the page cannot forge it.
 async function start() {
-  const target = panelTarget({ search: location.search, ancestorOrigin: location.ancestorOrigins[0] });
-  const record = await requestBackground<Activation | undefined>({ type: "activation" });
-  assertActivated({ record, request: { server: target.server, project: target.project } });
+  const settings = await requestBackground<EffectiveSettings>({ type: "panel-settings" });
+  const target = panelTarget({ search: location.search, ancestorOrigin: location.ancestorOrigins[0], settings });
   await assertServerAccess(target.server);
   connectHostBridge({ parentOrigin: target.parentOrigin, session: target.bridgeSession });
   const root = document.getElementById("app");
