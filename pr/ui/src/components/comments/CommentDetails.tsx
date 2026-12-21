@@ -27,6 +27,7 @@ export function CommentDetails({ item, local, refresh }: { item: InboxItem; loca
   };
   const transition = phase === 'active' ? 'resolve' : 'reopen';
   const run = content?.agentRun;
+  const canInspect = local || (!capabilities.isPlaceholderData && has('inspect-agent-run'));
   const stop = useMutation({
     mutationFn: (session: string) => mutationJSON<void>({ url: `/api/v1/sessions/${encodeURIComponent(session)}/stop-comment`, method: 'POST', context: 'Stop comment run' }),
     onSettled: async () => { await refresh(); },
@@ -54,7 +55,7 @@ export function CommentDetails({ item, local, refresh }: { item: InboxItem; loca
   const sendToAgent = canSend
     ? <DropdownMenu size="sm" variant="outline" label={sendLabel} items={deliveryItems} />
     : !local && (run?.state === 'queued' || run?.state === 'sent')
-      ? run.sessionId && <Button size="sm" variant="outline" loading={stop.isPending} disabled={stop.isPending} onClick={() => stop.mutate(run.sessionId!)}>Stop run</Button>
+      ? canInspect && run.sessionId && <Button size="sm" variant="outline" loading={stop.isPending} disabled={stop.isPending} onClick={() => stop.mutate(run.sessionId!)}>Stop run</Button>
       : !local && phase === 'active' && has('deliver-agent')
       ? <Button size="sm" variant="outline" onClick={() => setSending({ kind: 'run', fresh: true })}>{run ? 'Run agent again' : 'Send to agent'}</Button>
       : undefined;
@@ -73,7 +74,7 @@ export function CommentDetails({ item, local, refresh }: { item: InboxItem; loca
       renderMaximizedActions={() => sendToAgent}
       detailTabs={[
         { id: 'capture', label: 'Capture', render: () => <CommentCapture capture={capture} expanded /> },
-        { id: 'session', label: 'Session', render: () => <CommentSession run={run} session={sessions.data?.find(entry => entry.id === run?.sessionId)} local={local} /> },
+        ...(canInspect ? [{ id: 'session', label: 'Session', render: () => <CommentSession run={run} session={sessions.data?.find(entry => entry.id === run?.sessionId)} local={local} /> }] : []),
       ]}
       renderRootDetails={() => <div className="space-y-2">
         {run && <p className="text-sm text-muted-foreground" role="status">Agent delivery {run.state}{run.target?.label ? ` · ${run.target.label}` : ''}</p>}

@@ -16,7 +16,7 @@ export function SendHostedCommentDialog({ item, onClose, refresh }: { item: Inbo
   const { id, version } = item.thread;
   const client = commentClient(item.scope);
   const target = { kind: 'run', prompt: DEFAULT_RUN_PROMPT, fresh: true } as const;
-  const [requestId] = useState(() => randomUUID());
+  const request = useRef<{ key: string; id: string } | undefined>(undefined);
   const preview = useQuery({
     queryKey: ['comments', 'sandbox-preview', item.scope, id, version],
     queryFn: async () => {
@@ -30,14 +30,22 @@ export function SendHostedCommentDialog({ item, onClose, refresh }: { item: Inbo
   const send = useMutation({
     mutationFn: (specHash: string) => {
       const confirmed = { ...target, specHash };
-      return client.deliver({ id, version, requestId, target: confirmed });
+      const key = JSON.stringify([id, version, specHash]);
+      if (request.current?.key !== key) request.current = { key, id: randomUUID() };
+      return client.deliver({ id, version, requestId: request.current.id, target: confirmed });
     },
     onSuccess: onClose, onSettled: async () => { await refresh(); },
   });
   const error = send.error ?? preview.error ?? preview.data?.validationError;
+  const conflict = send.error && 'status' in send.error && send.error.status === 409;
   return <Modal open title="Send comment to agent" onClose={() => { if (!send.isPending) onClose(); }}
     footer={<div className="flex justify-end gap-2">
       <Button variant="outline" disabled={send.isPending} onClick={onClose}>Cancel</Button>
+      {(conflict || preview.error || preview.data?.validationError) && <Button variant="outline" disabled={preview.isFetching || send.isPending} onClick={() => {
+        if (conflict) request.current = undefined;
+        send.reset();
+        void preview.refetch();
+      }}>Refresh preview</Button>}
       <Button disabled={preview.isFetching || !preview.data || !!error || send.isPending || item.thread.phase !== 'active'} loading={send.isPending} onClick={() => preview.data && send.mutate(preview.data.specHash)}>Start run</Button>
     </div>}>
     <div className="space-y-3 text-sm">

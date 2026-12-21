@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/promptrun"
+	"github.com/flanksource/captain/pkg/runowner"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/google/uuid"
@@ -30,6 +32,7 @@ func Start(request, server context.Context, input promptrun.Input, execute func(
 	ctx, cancel := context.WithCancel(tenant.WithScope(server, tenant.FromContext(request)))
 	c := &control{cancel: cancel, done: make(chan struct{})}
 	active.Store(run.ID, c)
+	go watchStop(ctx, input.Record.DB, run.ID, cancel)
 	go func() {
 		defer cancel()
 		defer close(c.done)
@@ -46,6 +49,43 @@ func Start(request, server context.Context, input promptrun.Input, execute func(
 		}
 	}()
 	return run, nil
+}
+
+// RequestStop forwards cancellation to the owning replica. Only a terminal
+// run (including a reclaimed orphan) is safe for the caller to reconcile.
+func RequestStop(ctx context.Context, db *captaindb.DB, id uuid.UUID) (*captaindb.PromptRun, error) {
+	if Stop(ctx, id) {
+		return nil, nil
+	}
+	if _, err := runowner.Reclaim(ctx, db, id); err != nil {
+		return nil, err
+	}
+	run, err := db.GetPromptRun(ctx, id)
+	if err != nil || run.FinishedAt != nil {
+		return run, err
+	}
+	return nil, promptrun.RecordHostMetadata(ctx, db, id, map[string]any{"stopRequested": true})
+}
+
+func watchStop(ctx context.Context, db *captaindb.DB, id uuid.UUID, cancel context.CancelFunc) {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			var stop bool
+			err := db.Gorm().WithContext(ctx).Raw(`SELECT COALESCE(metadata->>'stopRequested' = 'true', false) FROM captain_prompt_runs WHERE id = ?`, id).Scan(&stop).Error
+			if err != nil && ctx.Err() == nil {
+				logger.Warnf("check stop request %s: %v", id, err)
+			}
+			if stop {
+				cancel()
+				return
+			}
+		}
+	}
 }
 
 // Stop cancels an already authorized run and waits for its cleanup.
