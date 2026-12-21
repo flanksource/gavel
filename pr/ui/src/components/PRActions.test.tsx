@@ -115,6 +115,30 @@ describe('PRActions responsive collapse', () => {
     ]);
   });
 
+  it('matches required checks by app, deduplicates classic protection and shows only active requirements', () => {
+    renderActions({ detail: { pr: {
+      ...mergeDetail.pr!, mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED',
+      branchProtection: { requiredStatusCheckContexts: ['Build', 'Lint'], requiresCommitSignatures: true },
+      mergeRules: [
+        { type: 'required_status_checks', parameters: { required_status_checks: [
+          { context: 'Build', integration_id: 10 }, { context: 'Review' },
+        ] } },
+        { type: 'pull_request', parameters: { required_approving_review_count: 2, required_review_thread_resolution: true } },
+      ],
+      statusCheckRollup: [
+        { name: 'Build', appId: 11, status: 'COMPLETED', conclusion: 'FAILURE' },
+        { name: 'Lint', status: 'COMPLETED', conclusion: 'SUCCESS' },
+        { name: 'Review', status: 'IN_PROGRESS', conclusion: '' },
+      ],
+    } } });
+    fireEvent.click(screen.getByRole('button', { name: 'Auto-merge' }));
+    const list = screen.getByRole('list', { name: 'Merge checklist' });
+    expect(Array.from(list.children, row => row.textContent)).toEqual([
+      'Git conflictsNone', 'Required checks1/3 passed', 'BuildMissing', 'ReviewPending', 'LintPassed',
+      'Approvals2 required', 'Resolve conversationsRequired', 'Signed commitsRequired', 'Other failing checks1', 'BuildFailed',
+    ]);
+  });
+
   it('keeps failed checks below new conflicts while auto-merge confirmation is open', () => {
     const pr = { ...mergeDetail.pr!, mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED',
       statusCheckRollup: [{ name: 'Build', status: 'COMPLETED', conclusion: 'FAILURE' }] };

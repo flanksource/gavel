@@ -44,18 +44,21 @@ describe('PRDetailPanel', () => {
       number: pr.number, title: pr.title, url: pr.url, author: { login: pr.author },
       headRefName: 'feature', baseRefName: 'main', state: 'OPEN', isDraft: false, reviewDecision: '',
       mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED',
-      statusCheckRollup: [{ name: 'Go Format Check', status: 'COMPLETED', conclusion: 'FAILURE' }],
+      mergeRules: [{ type: 'required_status_checks', parameters: {
+        strict_required_status_checks_policy: false, required_status_checks: [{ context: 'Test', integration_id: 15368 }],
+      } }],
+      statusCheckRollup: ['Go Format Check', 'Test'].map(name => ({ name, appId: 15368, status: 'COMPLETED', conclusion: 'FAILURE' })),
     };
     renderPRDetail(<PRDetailPanel pr={pr} detail={{ pr: info }} loading={false} />);
     expect(screen.queryByText('MERGEABLE')).toBeNull();
-    const trigger = screen.getByRole('button', { name: /No Git conflicts.*Blocked.*1 failed check/i });
+    const trigger = screen.getByRole('button', { name: /No Git conflicts.*1 required check failed.*1 other failure/i });
     fireEvent.mouseEnter(trigger);
     expect((await screen.findByRole('tooltip')).textContent).toContain('Go Format Check');
     fireEvent.click(trigger);
     fireEvent.mouseLeave(trigger);
     const dropdown = await screen.findByRole('menu', { name: 'Merge details' });
     expect(Array.from(dropdown.querySelectorAll('li'), row => row.textContent)).toEqual([
-      'Git conflictsNone', 'Branch requirementsBlocked', 'Go Format CheckFailed',
+      'Git conflictsNone', 'Required checks0/1 passed', 'TestFailed', 'Other failing checks1', 'Go Format CheckFailed',
     ]);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Close' }));
     expect(screen.queryByRole('menu', { name: 'Merge details' })).toBeNull();
