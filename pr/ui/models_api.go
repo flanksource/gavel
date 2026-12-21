@@ -41,7 +41,8 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var response ModelsResponse
-	for _, model := range registry.KnownModels() {
+	catalog := slices.SortedStableFunc(slices.Values(registry.KnownModels()), compareModels)
+	for _, model := range catalog {
 		var efforts []string
 		for _, effort := range model.SupportedEfforts {
 			efforts = append(efforts, string(effort))
