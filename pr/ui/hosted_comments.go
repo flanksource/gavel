@@ -98,13 +98,18 @@ func (s *Server) cancelCommentRun(ctx context.Context, id uuid.UUID) error {
 	return agents.FinishHostedRun(ctx, service, comment, run.SessionID.String(), actor, message)
 }
 
-// Resolve only the repository's model and budget. A comment can't supply a
+// A model choice overrides the repository default but not its budget. A comment can't supply a
 // prompt path, setup commands, session, tools or a publication destination.
-func (s *Server) prepareCommentRun(ctx context.Context, c comments.Comment, prompt api.Prompt, tools []api.ToolDefinition) (*agent.Runner, promptrun.Input, error) {
+func (s *Server) prepareCommentRun(ctx context.Context, c comments.Comment, prompt api.Prompt, tools []api.ToolDefinition, model string) (*agent.Runner, promptrun.Input, error) {
 	var in promptrun.Input
 	scope := tenant.FromContext(ctx)
 	if scope.UserID == nil || scope.OrgID != s.orgID() || c.TenantID != scope.OrgID.String() {
 		return nil, in, comments.ErrForbidden
+	}
+	if model != "" {
+		if err := s.checkHostedModel(ctx, model); err != nil {
+			return nil, in, fmt.Errorf("%w: %v", comments.ErrInvalid, err)
+		}
 	}
 	p, err := commentProject(ctx, c.Target.ScopeURI)
 	if err != nil {
@@ -145,7 +150,9 @@ func (s *Server) prepareCommentRun(ctx context.Context, c comments.Comment, prom
 			runtime = runtime.Merge(*rule.Spec)
 		}
 	}
-	if runtime.Name == "" && runtime.ID == "" {
+	if model != "" {
+		runtime.Model = api.Model{Name: model}
+	} else if runtime.Name == "" && runtime.ID == "" {
 		runtime.Model = api.Model{Name: "claude"}
 	}
 	runtime.Mode = api.ModeAgent

@@ -12,6 +12,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/api/registry"
 	"github.com/flanksource/captain/pkg/runtimeprofiles"
+	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/todos"
 	"github.com/flanksource/gavel/todos/lifecycle"
 	"github.com/flanksource/gavel/todos/run"
@@ -339,7 +340,7 @@ func todoRunResponseFor(source todoSource, todoList []*types.TODO, opts todoRunO
 		Reason:      prepared.Reason,
 		Provider:    run.ProviderKey(spec.Model),
 		RuntimeMode: string(spec.Mode),
-		Model:       displayModelName(spec.Name),
+		Model:       modelkeys.DisplayName(spec.Name),
 		Effort:      string(spec.Effort),
 		Resume:      opts.Resume,
 		Timeout:     prepared.Resolution.Timeout.String(),
@@ -421,7 +422,7 @@ func (s *Server) buildTodoRunSpecPreview(
 	if err != nil {
 		return nil, "", err
 	}
-	prepared.Resolution.Spec.Name = displayModelName(prepared.Resolution.Spec.Name)
+	prepared.Resolution.Spec.Name = modelkeys.DisplayName(prepared.Resolution.Spec.Name)
 	encoded, err := yaml.Marshal(prepared.Resolution.Spec)
 	if err != nil {
 		return nil, "", fmt.Errorf("marshal resolved Captain spec as YAML: %w", err)
