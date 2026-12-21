@@ -3,11 +3,14 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
 	captaindb "github.com/flanksource/captain/pkg/database"
+	commonsdbtest "github.com/flanksource/commons-db/dbtest"
+	"github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/internal/logtest"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -62,4 +65,54 @@ func insertDrivenRun(t *testing.T, db *gorm.DB, state captaindb.PromptRunState, 
 		VALUES (?, ?, ?, 'gavel.todos', ?, 'gavel-old-pod', 1, ?, ?, ?)`,
 		run, session, session, string(state), heartbeat.Add(-time.Hour), uuid.New(), heartbeat).Error)
 	return run
+}
+
+func TestReclaimingTheRunsWithoutADriverReleasesTheirSandboxesAfterward(t *testing.T) {
+	original := orphanedRunInterval
+	orphanedRunInterval = 50 * time.Millisecond
+	t.Cleanup(func() { orphanedRunInterval = original })
+	logged := logtest.Capture(t)
+	// The database alone, so no other sweep than the one under test reclaims the run.
+	t.Setenv(database.EnvDSN, commonsdbtest.ForT(t, commonsdbtest.Options{Name: "gavel_orphaned_runs"}).DSN())
+	opened, err := database.Open(t.Context(), database.WithMigrations())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, opened.Close()) })
+	db := opened.Gorm()
+	runs, err := captaindb.Use(db)
+	require.NoError(t, err)
+	orphaned := insertDrivenRun(t, db, captaindb.PromptRunStateRunning, 5*time.Minute)
+
+	// The release reads the orphaned run's state as it is when the release runs.
+	states := make(chan captaindb.PromptRunState, 100)
+	release := func(ctx context.Context) (int, error) {
+		run, err := runs.GetPromptRun(ctx, orphaned)
+		if err != nil {
+			return 0, err
+		}
+		states <- run.State
+		if run.State != captaindb.PromptRunStateCancelled {
+			return 0, nil
+		}
+		return 1, nil
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		reclaimOrphanedRunsEvery(ctx, runs, release)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	select {
+	case state := <-states:
+		assert.Equal(t, captaindb.PromptRunStateCancelled, state, "the first release sees the run already reclaimed")
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve never released the sandboxes of the runs it reclaimed")
+	}
+	require.Eventually(t, func() bool {
+		return strings.Contains(logged.String(), "released the sandboxes of 1 runs whose prompt run was reclaimed")
+	}, 10*time.Second, 50*time.Millisecond, "serve says how many sandboxes it released: %s", logged.String())
 }
