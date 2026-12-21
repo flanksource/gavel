@@ -60,8 +60,12 @@ func OpenComments(ctx context.Context) (*comments.Service, error) {
 	}
 	access := CommentAccess{}
 	options := comments.Options{Store: store, Access: access, Targets: access, Workflows: []comments.Workflow{comments.HumanReview(), comments.NativePR()}, Blobs: blobs, AttachmentLimit: 10 << 20, Providers: []comments.Provider{providers.GitHub{Resolve: commentGitHub}, providers.Connection{Kind: "azuredevops", Resolve: commentConnection}, providers.Connection{Kind: "gitlab", Resolve: commentConnection}}}
-	// Agent delivery reaches this machine's Captain sessions, so only the local tenant gets it.
-	if tenant.FromContext(ctx).IsLocal() {
+	s, scope := entityServer(ctx), tenant.FromContext(ctx)
+	if s != nil && s.hosted {
+		if !scope.IsLocal() && scope.OrgID == s.orgID() && scope.UserID != nil && s.orgDB != nil && s.workspaces != nil && s.hasAgentSandbox() {
+			options.Delivery = agents.HostedDelivery{Server: withEntityServer(s.context(), s), Prepare: s.prepareCommentRun}.Bind
+		}
+	} else if scope.IsLocal() {
 		sources, err := entityServer(ctx).promptSources()
 		if err != nil {
 			return nil, err
@@ -159,6 +163,9 @@ type CommentAccess struct{}
 func (CommentAccess) Principal(ctx context.Context) (comments.Principal, error) {
 	scope := tenant.FromContext(ctx)
 	if scope.UserID != nil {
+		if actor, ok := agents.HostedActor(ctx); ok && !scope.IsLocal() {
+			return comments.Principal{TenantID: scope.OrgID.String(), Actor: actor}, nil
+		}
 		return comments.Principal{TenantID: scope.OrgID.String(), Actor: comments.Actor{Kind: "user", ID: scope.UserID.String()}}, nil
 	}
 	if !scope.IsLocal() {

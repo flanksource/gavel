@@ -35,6 +35,9 @@ func (s *Service) Capabilities(ctx context.Context, id string) (Capabilities, er
 		}
 	}
 	candidates := []string{"reply", "assign", "update", "metadata"}
+	if s.delivery != nil && p.Actor.Kind == "user" && c.Phase == Active && c.WorkflowID == HumanReview().ID {
+		candidates = append(candidates, DeliverAgent)
+	}
 	if p.Actor.Kind == "user" {
 		candidates = append(candidates, "delete", "retarget")
 	}

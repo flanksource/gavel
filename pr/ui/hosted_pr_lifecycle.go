@@ -28,6 +28,7 @@ import (
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/tenant"
 	todolifecycle "github.com/flanksource/gavel/todos/lifecycle"
+	"github.com/flanksource/gavel/todos/remote"
 	"github.com/flanksource/gavel/verify"
 	"github.com/flanksource/gavel/workflows"
 	"github.com/google/uuid"
@@ -175,7 +176,7 @@ func (s *Server) handleHostedPRLifecycle(w http.ResponseWriter, r *http.Request)
 		writePRRunHistory(w, ctx, db, scope, runs, map[string]any{
 			"headSha": snapshot.PR.HeadSHA, "definition": revision, "actions": actions,
 			"ciIncomplete":       detail.problem() != "" || detail.artifactsIncomplete,
-			"sandboxUnavailable": s.agentRuns == nil || s.agentRuns.Substrate == nil || s.agentRuns.Dispatcher == nil,
+			"sandboxUnavailable": !s.hasAgentSandbox(),
 		})
 		return
 	}
@@ -257,7 +258,7 @@ func (s *Server) handleHostedPRLifecycle(w http.ResponseWriter, r *http.Request)
 		respondError(w, http.StatusConflict, "The action changed. Preview it again before starting.")
 		return
 	}
-	runner, err := s.substrateRunner(ctx, workspace, uuid.Nil)
+	runner, err := s.substrateRunner(ctx, workspace)
 	if err != nil {
 		writeJSONError(w, http.StatusConflict, err)
 		return
@@ -279,7 +280,7 @@ func (s *Server) handleHostedPRLifecycle(w http.ResponseWriter, r *http.Request)
 	input.Hooks = commitpkg.AgentHooks(commitpkg.AgentHooksOptions{Commits: hooks.Commits})
 	input.CallerOwnsCommits = len(input.Hooks) > 0
 	s.startPRLifecycle(w, r, input, func(ctx context.Context, in promptrun.Input) (promptrun.Result, error) {
-		return runner.RunPR(ctx, todolifecycle.RemoteRun{Input: in, Hooks: hooks}, snapshot.Metadata.BaseSHA)
+		return remote.RunPR(ctx, runner, todolifecycle.RemoteRun{Input: in, Hooks: hooks}, snapshot.Metadata.BaseSHA)
 	})
 }
 
@@ -310,7 +311,7 @@ func hostedActionSpec(dir string, cfg verify.GavelConfig, engine *lifecycle.Engi
 // Pin the first repository-declared candidate the organization has a key for. A run must not
 // silently fall back to another model after the user has confirmed its preview.
 func (s *Server) lifecycleModel(ctx context.Context, input *promptrun.Input) string {
-	if s.agentRuns == nil || s.agentRuns.Substrate == nil || s.agentRuns.Dispatcher == nil {
+	if !s.hasAgentSandbox() {
 		return "No sandbox is configured for hosted actions."
 	}
 	d := s.agentRuns.Dispatcher

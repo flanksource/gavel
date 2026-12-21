@@ -73,6 +73,10 @@ type delivery struct {
 // A batch operation delivers all its threads in one message and records the
 // same run, or the same failure, on each.
 func (d delivery) Execute(ctx context.Context, op comments.Operation) (json.RawMessage, error) {
+	return d.execute(ctx, op, d.deliver)
+}
+
+func (d delivery) execute(ctx context.Context, op comments.Operation, send func(context.Context, []comments.Comment, comments.DeliverTarget) (AgentRun, error)) (json.RawMessage, error) {
 	var payload comments.DeliverOperation
 	if err := json.Unmarshal(op.Payload, &payload); err != nil {
 		return nil, fmt.Errorf("decode delivery target: %w", err)
@@ -83,7 +87,7 @@ func (d delivery) Execute(ctx context.Context, op comments.Operation) (json.RawM
 	}
 	run, err := AgentRun{}, requireEdits(payload.DeliverTarget)
 	if err == nil {
-		run, err = d.deliver(ctx, threads, payload.DeliverTarget)
+		run, err = send(ctx, threads, payload.DeliverTarget)
 	}
 	if err != nil {
 		if run.RequestedAt.IsZero() {

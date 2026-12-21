@@ -248,7 +248,7 @@ func (s *Server) approvalStore(ctx context.Context, dir string) (*captaindb.DB, 
 }
 
 // requireSessionAccess fails unless session, a run's admission session or its agent's session,
-// belongs to one of this organization's todos, which the request's user may see or, with change,
+// is the user's own read-only comment run or belongs to a todo the user may see or, with change,
 // change. A dashboard serving the host's projects reaches every session.
 func (s *Server) requireSessionAccess(ctx context.Context, session uuid.UUID, change bool) error {
 	if !s.hosted {
@@ -274,6 +274,11 @@ func (s *Server) requireSessionAccess(ctx context.Context, session uuid.UUID, ch
 		return result.Error
 	}
 	if result.RowsAffected == 0 {
+		if !change {
+			if id, err := s.commentRunID(ctx, session); err != nil || id != uuid.Nil {
+				return err
+			}
+		}
 		return fmt.Errorf("%w: session %s isn't a run of this organization's todos", native.ErrNotFound, session)
 	}
 	if change {

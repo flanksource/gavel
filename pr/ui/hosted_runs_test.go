@@ -26,6 +26,7 @@ import (
 	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/gavel/internal/safefs"
 	"github.com/flanksource/gavel/sandbox"
+	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/todos/lifecycle"
 	"github.com/flanksource/gavel/todos/run"
 	"github.com/flanksource/gavel/todos/types"
@@ -390,15 +391,17 @@ func TestHostedTodoRunsNeedASandbox(t *testing.T) {
 }
 
 func TestEveryHostedRunGoesToASandbox(t *testing.T) {
-	hosted := todoSource{Dir: t.TempDir(), Hosted: &HostedWorkspace{Repo: sandbox.Repo{ID: uuid.New()}, SHA: "abc123"}}
+	org := uuid.New()
+	ctx := tenant.WithScope(context.Background(), tenant.Scope{OrgID: org})
+	hosted := todoSource{Dir: t.TempDir(), Hosted: &HostedWorkspace{Repo: sandbox.Repo{ID: uuid.New(), Org: org}, SHA: "abc123"}}
 	todo := &types.TODO{ID: uuid.NewString()}
 	override, err := continuationOverride(nil)
 	require.NoError(t, err)
 	continuation := run.Continuation{Dir: hosted.Dir, Todo: todo, Step: "run", Override: override}
 
-	withSandbox := &Server{}
-	withSandbox.SetAgentRuns(AgentRuns{Dispatcher: &sandbox.Dispatcher{}, Substrate: map[string]any{}})
-	req, err := withSandbox.continuationRequest(context.Background(), hosted, continuation)
+	withSandbox := &Server{org: org}
+	withSandbox.SetAgentRuns(AgentRuns{Dispatcher: &sandbox.Dispatcher{}, Sources: &sandbox.Sources{}, Substrate: map[string]any{}})
+	req, err := withSandbox.continuationRequest(ctx, hosted, continuation)
 	require.NoError(t, err)
 	assert.NotNil(t, req.Remote, "a hosted continuation runs in a sandbox")
 	require.NotNil(t, req.PRs, "and reads linked PRs with the organization's GitHub App or git connections")
