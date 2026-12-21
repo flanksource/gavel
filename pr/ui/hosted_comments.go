@@ -41,7 +41,7 @@ func (s *Server) stopCommentRun(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := s.commentRunID(r.Context(), session)
 	if err != nil || id == uuid.Nil || !agent.Stop(r.Context(), id) {
-		writeTodoError(w, http.StatusNotFound, errors.New("No active comment run for this user."))
+		writeTodoError(w, http.StatusNotFound, errors.New("no active comment run for this user"))
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -61,7 +61,7 @@ func (s *Server) prepareCommentRun(ctx context.Context, c comments.Comment, prom
 	}
 	workspace, err := s.workspaces.Resolve(ctx, scope.OrgID, p.Dir)
 	if err != nil {
-		return nil, in, errors.New("Cannot read the project's default branch.")
+		return nil, in, errors.New("cannot read the project's default branch")
 	}
 	runner, err := s.substrateRunner(ctx, workspace)
 	if err != nil {
@@ -74,7 +74,7 @@ func (s *Server) prepareCommentRun(ctx context.Context, c comments.Comment, prom
 	cfg, err := verify.LoadRepositoryGavelConfig(workspace.Options.RootPath)
 	release()
 	if err != nil {
-		return nil, in, errors.New("Check the repository's Gavel configuration.")
+		return nil, in, errors.New("check the repository's Gavel configuration")
 	}
 	runtime := cfg.AI
 	if rule := cfg.Comments.Agents.Default; rule != nil {
