@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/flanksource/clicky/task"
 )
 
 // Wait outcomes recorded under Metadata["wait"].outcome.
@@ -289,6 +291,7 @@ func (w waiter) run(ctx context.Context) (report WaitReport, outputs map[string]
 		return report, nil
 	}
 	deadline := started.Add(w.policy.Timeout.Std())
+	defer task.ExpectWait("wait until "+firstNonEmpty(w.policy.Until, "probe holds"), deadline)()
 	ctx, cancel := context.WithTimeout(ctx, w.policy.Timeout.Std())
 	defer cancel()
 	var delay time.Duration

@@ -60,10 +60,15 @@ func runTests(opts testrunner.RunOptions, detach bool) (value any, runErr error)
 	diagnostics := newRunDiagnosticsReporter(runDiagnosticsOptions{Output: logger.GetOutput()})
 	stop, stopSignals := notifyStopSignals(opts.Context)
 	defer stopSignals()
+	const diagnosticsInterval = 10 * time.Minute
+	runStarted := time.Now()
 	runCtx, cancelRun := newMonitoredStopContext(stop, monitoredStopOptions{
 		Timeout:  opts.Timeout,
-		Interval: 10 * time.Minute,
+		Interval: diagnosticsInterval,
 		Report:   diagnostics.Capture,
+		Stalled: func(now time.Time) bool {
+			return runStalled(stallCheck{Now: now, Started: runStarted, Window: diagnosticsInterval})
+		},
 	})
 	defer cancelRun()
 	opts.Context = runCtx

@@ -207,6 +207,9 @@ type monitoredStopOptions struct {
 	Timeout  time.Duration
 	Interval time.Duration
 	Report   func(string)
+	// Stalled gates each periodic report: a run still making progress, or idle
+	// on purpose, is not dumped. Nil reports every interval.
+	Stalled func(now time.Time) bool
 }
 
 type monitoredContext struct {
@@ -281,8 +284,8 @@ func monitorRunContext(ctx *monitoredContext, options monitoredStopOptions) {
 			return
 		case <-ctx.Done():
 			return
-		case <-periodic:
-			if options.Report != nil {
+		case now := <-periodic:
+			if options.Report != nil && (options.Stalled == nil || options.Stalled(now)) {
 				options.Report("periodic")
 			}
 		case <-timeout:
