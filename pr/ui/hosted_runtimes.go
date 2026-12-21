@@ -78,6 +78,7 @@ func (s *Server) hostedModels(ctx context.Context, provider string) ([]ai.ModelI
 		}
 	} else {
 		models = ai.CatalogInfo([]string{hostedAgentProvider})
+		sortModelInfos(models)
 	}
 	available := []ai.ModelInfo{}
 	for _, model := range models {
