@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { TodoItem } from '../../types';
 import { setAuthMode } from '../../query';
+import { queryTestWrapper } from './queryTestWrapper';
 import { CREATE_RUNTIME_CONTEXT } from './createRuntimeTestHelpers';
 import type { RunContext } from './providers';
 import { LIFECYCLE_MOCK_DRAFT, LIFECYCLE_MOCK_IMPLEMENTED, LIFECYCLE_MOCK_REVIEW } from './lifecycleMock';
@@ -158,6 +159,7 @@ describe('TodoPhaseButton presets', () => {
   const renderButton = () => render(
     <TodoPhaseButton todo={todo} sessionInProgress={false} context={context} options={{ plan: { step: 'plan', presets: ['reviewer'] } }}
       onRunStep={vi.fn()} onOptionsChange={vi.fn()} onAdvanced={vi.fn()} />,
+    { wrapper: queryTestWrapper() },
   );
 
   it('offers a hosted organization the presets of the step it suggests', () => {

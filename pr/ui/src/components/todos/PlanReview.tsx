@@ -294,6 +294,7 @@ export function PlanReviewBar({ review, todos }: { review: ReviewMode; todos: Wo
         </span>
         {status === 'review' && sel && (
           <PlanApproveButtons
+            key={`${sel.dir}:${sel.ref}`}
             dir={sel.dir}
             busy={busy}
             onApprove={(run, options) => void onApprove(run, options)}
