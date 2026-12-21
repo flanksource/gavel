@@ -166,6 +166,40 @@ var _ = Describe("run diagnostics", func() {
 		Expect(output.String()).To(ContainSubstring("task snapshot timed out"))
 	})
 
+	It("skips a periodic capture while the run is not stalled, but still captures the timeout", func() {
+		var mu sync.Mutex
+		var reasons []string
+		ctx, cancel := newMonitoredStopContext(context.Background(), monitoredStopOptions{
+			Timeout:  55 * time.Millisecond,
+			Interval: 10 * time.Millisecond,
+			Stalled:  func(time.Time) bool { return false },
+			Report: func(reason string) {
+				mu.Lock()
+				defer mu.Unlock()
+				reasons = append(reasons, reason)
+			},
+		})
+		DeferCleanup(cancel)
+		Eventually(ctx.Done(), time.Second).Should(BeClosed())
+		mu.Lock()
+		defer mu.Unlock()
+		Expect(reasons).To(Equal([]string{"timeout"}))
+	})
+
+	It("counts a run stalled only after a whole window without task activity or a declared wait", func() {
+		window := time.Hour
+		started := time.Now()
+		later := started.Add(2 * window)
+		Expect(runStalled(stallCheck{Now: started, Started: started, Window: window})).To(BeFalse(), "a run younger than the window")
+		Expect(runStalled(stallCheck{Now: later, Started: started, Window: window})).To(BeTrue(), "no task activity for over a window")
+
+		done := task.ExpectWait("wait until service ready", later.Add(time.Minute))
+		Expect(runStalled(stallCheck{Now: later, Started: started, Window: window})).To(BeFalse(), "a declared wait still before its deadline is expected idle time")
+		Expect(runStalled(stallCheck{Now: later.Add(2 * time.Minute), Started: started, Window: window})).To(BeTrue(), "an overdue wait no longer excuses the silence")
+		done()
+		Expect(runStalled(stallCheck{Now: time.Now(), Started: started.Add(-2 * window), Window: window})).To(BeFalse(), "ending the wait just now was task activity")
+	})
+
 	It("reports periodically and once before cancelling at the deadline", func() {
 		var mu sync.Mutex
 		var reasons []string
