@@ -139,6 +139,7 @@ func deliveryPaths(id map[string]any, parameter func(name, kind string, required
 		"kind":       map[string]any{"type": "string", "enum": []string{"session", "run"}},
 		"sessionId":  map[string]string{"type": "string", "description": "Captain session ID"},
 		"prompt":     str,
+		"specHash":   map[string]string{"type": "string", "description": "For explicit hosted sends, the specHash returned by the thread's delivery preview."},
 		"runOptions": map[string]string{"type": "object"},
 		"groupKey":   str,
 		"fresh":      map[string]string{"type": "boolean", "description": "Run targets only. Start a new session and make it the group's current session."},

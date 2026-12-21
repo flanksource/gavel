@@ -199,7 +199,7 @@ func (s *Service) deliverThrough(ctx context.Context, id, requestID string, r Ro
 
 func (s *Service) deliverLatest(ctx context.Context, id, requestID string, target DeliverTarget) error {
 	_, err := s.WithLatest(ctx, id, func(latest Comment) (Comment, error) {
-		return s.Deliver(ctx, DeliverRequest{CommentID: id, ExpectedVersion: latest.Version, RequestID: requestID, Target: target})
+		return s.deliver(ctx, DeliverRequest{CommentID: id, ExpectedVersion: latest.Version, RequestID: requestID, Target: target}, true)
 	})
 	return err
 }

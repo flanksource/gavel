@@ -152,6 +152,12 @@ func (t threadToolset) resolve(ctx context.Context, input map[string]any) (any, 
 	return t.act(ctx, input, comments.ActionRequest{Action: "resolve", Summary: summary})
 }
 
+func hasReply(thread comments.Comment, actor comments.Actor) bool {
+	return slices.ContainsFunc(thread.Messages, func(m comments.Message) bool {
+		return m.Author.Kind == actor.Kind && m.Author.ID == actor.ID
+	})
+}
+
 // act applies req to the thread input names, at its current version, refusing
 // a thread on a target other than those of the threads the session was given.
 func (t threadToolset) act(ctx context.Context, input map[string]any, req comments.ActionRequest) (comments.Comment, error) {
@@ -167,8 +173,13 @@ func (t threadToolset) act(ctx context.Context, input map[string]any, req commen
 	if err != nil {
 		return comments.Comment{}, fmt.Errorf("read thread %s: %w", id, err)
 	}
-	if claim, ok := ctx.Value(hostedClaimKey{}).(hostedClaim); ok && (thread.Assignee == nil || thread.Assignee.ID != claim.actor.ID || thread.Assignee.Kind != "agent") {
-		return comments.Comment{}, comments.ErrForbidden
+	if claim, ok := ctx.Value(hostedClaimKey{}).(hostedClaim); ok {
+		if thread.Assignee == nil || thread.Assignee.ID != claim.actor.ID || thread.Assignee.Kind != "agent" {
+			return comments.Comment{}, comments.ErrForbidden
+		}
+		if req.Action == "resolve" && !hasReply(thread, claim.actor) {
+			return comments.Comment{}, fmt.Errorf("call reply_to_thread before resolving this thread")
+		}
 	}
 	if !slices.ContainsFunc(t.targets, func(target comments.Target) bool {
 		return target.URI == thread.Target.URI && target.ScopeURI == thread.Target.ScopeURI

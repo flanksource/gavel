@@ -76,7 +76,7 @@ func (d delivery) claim(ctx context.Context, threads []comments.Comment, agent c
 		if _, err := claimForAgent(ctx, d.service, thread.ID, agent); err != nil {
 			return nil, err
 		}
-		updated, err := setAgentRun(ctx, d.service, thread.ID, run)
+		updated, err := d.setAgentRun(ctx, thread.ID, run)
 		if err != nil {
 			return nil, err
 		}
@@ -88,7 +88,7 @@ func (d delivery) claim(ctx context.Context, threads []comments.Comment, agent c
 // setRuns records run as every thread's agentRun.
 func (d delivery) setRuns(ctx context.Context, threads []comments.Comment, run AgentRun) error {
 	for _, thread := range threads {
-		if _, err := setAgentRun(ctx, d.service, thread.ID, run); err != nil {
+		if _, err := d.setAgentRun(ctx, thread.ID, run); err != nil {
 			return err
 		}
 	}

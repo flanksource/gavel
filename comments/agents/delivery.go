@@ -65,7 +65,8 @@ func Delivery(options Options) (func(*comments.Service) comments.Delivery, error
 
 type delivery struct {
 	Options
-	service *comments.Service
+	service   *comments.Service
+	exclusive bool
 }
 
 // Execute runs one deliver-agent operation; any failure is recorded on the
@@ -76,7 +77,7 @@ func (d delivery) Execute(ctx context.Context, op comments.Operation) (json.RawM
 	return d.execute(ctx, op, d.deliver)
 }
 
-func (d delivery) execute(ctx context.Context, op comments.Operation, send func(context.Context, []comments.Comment, comments.DeliverTarget) (AgentRun, error)) (json.RawMessage, error) {
+func (d delivery) execute(ctx context.Context, op comments.Operation, send func(context.Context, []comments.Comment, comments.DeliverOperation) (AgentRun, error)) (json.RawMessage, error) {
 	var payload comments.DeliverOperation
 	if err := json.Unmarshal(op.Payload, &payload); err != nil {
 		return nil, fmt.Errorf("decode delivery target: %w", err)
@@ -87,7 +88,10 @@ func (d delivery) execute(ctx context.Context, op comments.Operation, send func(
 	}
 	run, err := AgentRun{}, requireEdits(payload.DeliverTarget)
 	if err == nil {
-		run, err = send(ctx, threads, payload.DeliverTarget)
+		run, err = send(ctx, threads, payload)
+	}
+	if d.exclusive && errors.Is(err, comments.ErrConflict) && run.RequestedAt.IsZero() {
+		return nil, err
 	}
 	if err != nil {
 		if run.RequestedAt.IsZero() {
@@ -95,7 +99,7 @@ func (d delivery) execute(ctx context.Context, op comments.Operation, send func(
 		}
 		run.State, run.Error, run.Edits = "error", err.Error(), payload.Edits
 		for _, thread := range threads {
-			_, recordErr := setAgentRun(context.WithoutCancel(ctx), d.service, thread.ID, run)
+			_, recordErr := d.setAgentRun(context.WithoutCancel(ctx), thread.ID, run)
 			err = errors.Join(err, recordErr)
 		}
 	}
@@ -127,14 +131,15 @@ func (d delivery) threads(ctx context.Context, lead string, batch []string) ([]c
 // failed, and the failure is recorded all the same.
 func (d delivery) RecordFailure(ctx context.Context, commentID string, target comments.DeliverTarget, cause error) error {
 	run := AgentRun{SessionID: target.SessionID, RequestedAt: time.Now().UTC(), State: "error", Error: cause.Error(), Target: AgentRunTarget{Label: targetLabel(target)}, Edits: target.Edits}
-	_, err := setAgentRun(ctx, d.service, commentID, run)
+	_, err := d.setAgentRun(ctx, commentID, run)
 	return err
 }
 
 // deliver hands threads (one scope's, the first leading) to target: a live
 // session, an ended managed session resumed, or a new run. A run target with a
 // group reuses the group's session, live or resumed, unless Fresh.
-func (d delivery) deliver(ctx context.Context, threads []comments.Comment, target comments.DeliverTarget) (AgentRun, error) {
+func (d delivery) deliver(ctx context.Context, threads []comments.Comment, payload comments.DeliverOperation) (AgentRun, error) {
+	target := payload.DeliverTarget
 	edits := target.Edits
 	if target.Kind == "session" {
 		return d.toSession(ctx, threads, target.SessionID, edits)

@@ -32,6 +32,7 @@ type DeliverTarget struct {
 	Kind      string `json:"kind"`
 	SessionID string `json:"sessionId,omitempty"`
 	Prompt    string `json:"prompt,omitempty"`
+	SpecHash  string `json:"specHash,omitempty"`
 	// RunOptions are the host Delivery's own run choices, decoded strictly by it.
 	RunOptions json.RawMessage `json:"runOptions,omitempty"`
 	// GroupKey reuses the live session recorded for it in the target's scope.
@@ -221,6 +222,8 @@ type DeliverThread struct {
 type DeliverOperation struct {
 	DeliverTarget
 	Threads []string `json:"threads,omitempty"`
+	// Routed marks automatic deliveries (including mentions) that have no confirmation dialog.
+	Routed bool `json:"routed,omitempty"`
 }
 
 func (s *Service) requireDelivery() error {
@@ -243,6 +246,10 @@ func (s *Service) normalizeDeliveryTarget(t DeliverTarget) (DeliverTarget, error
 // Deliver queues deliver-agent for one thread and processes exactly that
 // operation inline. A failed delivery returns the updated comment with ErrDelivery.
 func (s *Service) Deliver(ctx context.Context, req DeliverRequest) (Comment, error) {
+	return s.deliver(ctx, req, false)
+}
+
+func (s *Service) deliver(ctx context.Context, req DeliverRequest, routed bool) (Comment, error) {
 	target, err := s.normalizeDeliveryTarget(req.Target)
 	if err != nil {
 		return Comment{}, err
@@ -255,7 +262,7 @@ func (s *Service) Deliver(ctx context.Context, req DeliverRequest) (Comment, err
 	if req.Target, err = s.withRuleEdits(ctx, c.Target, req.Target); err != nil {
 		return Comment{}, err
 	}
-	payload, err := json.Marshal(req.Target)
+	payload, err := json.Marshal(DeliverOperation{DeliverTarget: req.Target, Routed: routed})
 	if err != nil {
 		return Comment{}, err
 	}
