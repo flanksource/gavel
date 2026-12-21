@@ -1,15 +1,17 @@
 # Gavel Chrome extension privacy policy
 
-Flanksource · Extension version 0.3.0 · Last updated December 21, 2026
+Extension version 0.3.0 · Last updated December 21, 2026
+
+Gavel is a product of Flanksource. This policy describes how the Gavel Chrome extension handles your data.
 
 Gavel lets you comment on webpages, create tasks (TODOs) and send work to AI agents. **Gavel can send page details and some unsent drafts to your configured dashboard before you post.** On sites Chrome lets Gavel access, page scripts can request and receive an uncropped image of the visible tab even if you did not enable Gavel yourself or take a screenshot.
 
 ## Where your data goes
 
-Flanksource publishes the extension. The dashboard you connect to receives your feedback and handles project storage and agent runs. Check the dashboard address in the popup. Each site can have its own destination.
+The dashboard you connect to receives your feedback and handles project storage and agent runs. Check the dashboard address in the popup. Each site can have its own destination.
 
 - **Local or self-hosted:** The default dashboard runs on your computer at `http://localhost:9092`. If you or your organization host Gavel, you control that dashboard's storage, access and integrations. External services described below can still receive data.
-- **Flanksource-hosted:** Flanksource operates the dashboard and receives the data sent to it. See [Flanksource's privacy policy](https://www.flanksource.com/privacy) for information about its services and privacy requests.
+- **Hosted by Gavel:** We operate the dashboard and receive the data you send to it. See [our privacy policy](https://www.flanksource.com/privacy) for information about our services and privacy requests.
 
 Gavel requires HTTPS for remote dashboards. It accepts unencrypted HTTP only for `localhost`, `127.0.0.1` and `[::1]` on your computer.
 
@@ -58,8 +60,8 @@ Gavel stores queued work and cached data in a local browser database (IndexedDB)
 
 The extension has no control to cancel individual queued items or clear the entire cache. Removing the extension clears extension storage, including unsent work. Clear the website's data separately to remove site settings, and clear your clipboard if needed. These actions do not erase copies already sent.
 
-Deleted dashboard comments may remain recoverable. Gavel archives tasks with their history. Standalone uploads, agent transcripts, logs and backups may have separate retention periods. For access, correction or deletion, contact your dashboard operator. For Flanksource-hosted dashboards or questions about this extension, email [privacy@flanksource.com](mailto:privacy@flanksource.com).
+Deleted dashboard comments may remain recoverable. Gavel archives tasks with their history. Standalone uploads, agent transcripts, logs and backups may have separate retention periods. For access, correction or deletion, contact your dashboard operator. For dashboards hosted by Gavel or questions about this extension, email [privacy@flanksource.com](mailto:privacy@flanksource.com).
 
 ## Limited Use
 
-Flanksource will use and transfer data obtained through the extension in accordance with the [Chrome Web Store User Data Policy](https://developer.chrome.com/docs/webstore/program-policies/limited-use), including its Limited Use requirements.
+Gavel will use and transfer data obtained through the extension in accordance with the [Chrome Web Store User Data Policy](https://developer.chrome.com/docs/webstore/program-policies/limited-use), including its Limited Use requirements.
