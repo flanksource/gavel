@@ -12,13 +12,17 @@ import (
 )
 
 type fakeClock struct {
-	now   time.Time
-	slept []time.Duration
+	now     time.Time
+	slept   []time.Duration
+	onSleep func()
 }
 
 func (c *fakeClock) Now() time.Time { return c.now }
 
 func (c *fakeClock) Sleep(ctx context.Context, d time.Duration) error {
+	if c.onSleep != nil {
+		c.onSleep()
+	}
 	c.slept = append(c.slept, d)
 	c.now = c.now.Add(d)
 	return ctx.Err()
@@ -114,6 +118,20 @@ var _ = Describe("waiter", func() {
 		raw, err := json.Marshal(report)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(raw)).To(And(ContainSubstring(`"durationMs":1500`), ContainSubstring(`"outputs":{"status":"done"}`), Not(ContainSubstring("observations")), Not(ContainSubstring("intermediate-secret"))))
+	})
+
+	It("declares the wait as expected idle time until its deadline, and ends it when the wait ends", func() {
+		reason := "wait until status == 'declared'"
+		var during []task.ExpectedWait
+		w := newWaiter(WaitPolicy{Until: "status == 'declared'", Interval: dur(time.Second), Timeout: dur(time.Minute)})
+		started := clock.now
+		w.observe = func(context.Context) (map[string]any, error) {
+			during = task.ExpectedWaits(clock.now)
+			return map[string]any{"status": "declared"}, nil
+		}
+		w.run(context.Background())
+		Expect(during).To(ContainElement(task.ExpectedWait{Reason: reason, Until: started.Add(time.Minute)}))
+		Expect(task.ExpectedWaits(started)).NotTo(ContainElement(HaveField("Reason", reason)))
 	})
 
 	It("succeeds on the first observation the until expression holds", func() {
@@ -468,6 +486,19 @@ var _ = Describe("retrier", func() {
 			return StepOutcome{Result: FixtureResult{Status: task.StatusFAIL, ExitCode: 75, Error: "connection refused"}}, nil
 		}
 	}
+
+	It("declares the delay before a retry as expected idle time", func() {
+		calls := 0
+		reason := "retry attempt 2 after 1s"
+		var sleeping []task.ExpectedWait
+		started := clock.now
+		clock.onSleep = func() { sleeping = task.ExpectedWaits(started) }
+		r := retrier{policy: RetryPolicy{Attempts: 2, When: "true", Delay: dur(time.Second)},
+			check: evalStepCEL, clock: clock, rand: fixedRand(0.5), vars: retryVarsFor}
+		r.run(context.Background(), failing(&calls))
+		Expect(sleeping).To(ContainElement(task.ExpectedWait{Reason: reason, Until: started.Add(time.Second)}))
+		Expect(task.ExpectedWaits(started)).NotTo(ContainElement(HaveField("Reason", reason)), "the declaration ends with the delay")
+	})
 
 	It("does not retry when the when expression is false", func() {
 		calls := 0
