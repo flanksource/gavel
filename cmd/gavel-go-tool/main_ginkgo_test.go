@@ -7,7 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/flanksource/gavel/slots"
 	. "github.com/onsi/ginkgo/v2"
@@ -47,6 +52,22 @@ var _ = Describe("Go -toolexec", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(out)).To(Equal("-V=full\n"))
 	})
+	It("admits adaptive compiles from host pressure the slots daemon samples", func(ctx SpecContext) {
+		Expect(os.Symlink("/bin/echo", tool)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(home, ".gavel.yaml"), []byte("slots: {go: {compile: 1, adaptive: true}}\n"), 0600)).To(Succeed())
+		out, err := exec.CommandContext(ctx, wrapper, tool, "admitted").CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(out))
+		Expect(string(out)).To(Equal("admitted\n"))
+		if runtime.GOOS != "darwin" {
+			return
+		}
+		data, err := os.ReadFile(slots.DaemonLock(cache))
+		Expect(err).NotTo(HaveOccurred())
+		pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(syscall.Kill(pid, 0)).To(Succeed())
+		Expect(syscall.Kill(pid, syscall.SIGTERM)).To(Succeed())
+	}, SpecTimeout(time.Minute))
 	It("holds the slot through exec and releases it on process exit", func(ctx SpecContext) {
 		Expect(os.Symlink("/bin/cat", tool)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(home, ".gavel.yaml"), []byte("slots: {go: {compile: 1}}\n"), 0600)).To(Succeed())
@@ -58,7 +79,7 @@ var _ = Describe("Go -toolexec", func() {
 		cmd.Stderr = GinkgoWriter
 		Expect(cmd.Start()).To(Succeed())
 		inspect := func() []slots.Slot {
-			pools, err := slots.Inspect(cache, slots.ToolLimits{Compile: 1})
+			pools, err := slots.Inspect(cache, slots.Limits{Go: slots.ToolLimits{Compile: 1}})
 			Expect(err).NotTo(HaveOccurred())
 			return pools[0].Held
 		}
