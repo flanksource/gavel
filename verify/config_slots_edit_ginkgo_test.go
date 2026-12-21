@@ -11,6 +11,21 @@ import (
 var _ = Describe("Interactive slot configuration", func() {
 	var path string
 	BeforeEach(func() { path = filepath.Join(GinkgoT().TempDir(), GavelConfigFileName) })
+	It("adds, edits and clears named pools without losing other limits", func() {
+		edit, err := OpenSlotEdit(path, false)
+		Expect(err).NotTo(HaveOccurred())
+		values := map[string]any{"tools.scanner": "50%", "linters.custom-check": "2", "global": "4"}
+		Expect(edit.Preview(values)).To(MatchYAML("slots: {global: '4', tools: {scanner: 50%}, linters: {custom-check: '2'}}"))
+		Expect(edit.Save()).To(Succeed())
+		edit, err = OpenSlotEdit(path, false)
+		Expect(err).NotTo(HaveOccurred())
+		values = edit.Values()
+		Expect(values).To(HaveKeyWithValue("tools.scanner", "50%"))
+		values["tools.scanner"] = ""
+		values["linters.custom-check"] = "1"
+		Expect(edit.Preview(values)).To(MatchYAML("slots: {global: '4', linters: {custom-check: '1'}}"))
+		Expect(edit.Save()).To(Succeed())
+	})
 	It("previews then saves the home limits without replacing other sections", func() {
 		const before = "# local settings\nslots: {global: 8, projectDefault: 3, go: {compile: 4}}\n# unchanged\ntest: {timeout: 10m}\n"
 		Expect(os.WriteFile(path, []byte(before), 0600)).To(Succeed())

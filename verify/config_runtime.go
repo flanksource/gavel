@@ -76,6 +76,9 @@ func (c GavelConfig) RuntimeFor(category, name string, caller processruntime.Opt
 	if err != nil {
 		return runtime, nil, err
 	}
+	if category == "lint" {
+		runtime.Slots = runtime.Slots.ForLinter(name)
+	}
 	return runtime, args, runtime.Validate()
 }
 

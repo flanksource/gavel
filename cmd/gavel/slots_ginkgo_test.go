@@ -29,7 +29,7 @@ var _ = Describe("Adaptive slots", func() {
 		Expect(err).NotTo(HaveOccurred())
 		limits, err := config.SlotLimits()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(limits).To(Equal(slots.Limits{Adaptive: true, Global: 8, Project: 3}))
+		Expect(limits).To(Equal(slots.Limits{Adaptive: true, Global: 8, Project: 3, CPUTarget: slots.DefaultCPUTarget}))
 	})
 
 	It("reserves the runner's home, cache and inherited lease values in the shared transport decoder", func() {
@@ -64,6 +64,23 @@ var _ = Describe("Adaptive slots", func() {
 })
 
 var _ = Describe("gavel slots rows", func() {
+	It("shows named pool limits in the home form only", func() {
+		values := map[string]any{"tools.example.exe": "2", "linters.custom-check": "50%"}
+		for _, project := range []bool{false, true} {
+			form, err := slotForm(project, values)
+			Expect(err).NotTo(HaveOccurred())
+			var schema struct {
+				Properties map[string]any `json:"properties"`
+				Order      []string       `json:"x-order"`
+			}
+			Expect(json.Unmarshal(form, &schema)).To(Succeed())
+			for key := range values {
+				_, present := schema.Properties[key]
+				Expect(present).To(Equal(!project))
+			}
+			Expect(schema.Properties).To(HaveLen(len(schema.Order)))
+		}
+	})
 	It("renders the host CPU split, memory and swap as bounded bars", func() {
 		host := slots.HostUsage{User: 30, Kernel: 20, Idle: 50, Memory: slots.Usage{Used: 8 << 30, Total: 16 << 30}, Swap: slots.Usage{Used: 1 << 30, Total: 4 << 30}}
 		rendered := slotUsage(host, 10).String()

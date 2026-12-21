@@ -20,6 +20,7 @@ import (
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/internal/database"
 	ui "github.com/flanksource/gavel/pr/ui"
+	"github.com/flanksource/gavel/slots"
 	"github.com/flanksource/gavel/workspace"
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
@@ -337,6 +338,13 @@ func gavelMCPFormatIgnoredParams() []string {
 }
 
 func main() {
+	if served, err := slots.ServeDaemonFromEnv(); served {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) >= 2 && len(os.Args) <= 3 && os.Args[1] == fixtures.WorkerCommand {
 		wio, err := fixtureWorkerIO(os.Args[2:])
 		if err == nil {
