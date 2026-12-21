@@ -34,9 +34,7 @@ type GitHubLink struct {
 // through GitHub's install page can take longer.
 func (l *GitHubLink) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/github/app", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, gitHubApp{Configured: true})
-	})
+	mux.HandleFunc("GET /api/github/app", l.app)
 	mux.HandleFunc("POST /api/github/install", l.install)
 	mux.HandleFunc("POST /api/github/setup", l.setup)
 	mux.HandleFunc("GET /api/github/installations", l.installations)
@@ -46,9 +44,20 @@ func (l *GitHubLink) Handler() http.Handler {
 }
 
 // gitHubApp says whether this gavel has a GitHub App, so the dashboard can say so before the
-// user tries to connect GitHub.
+// user tries to connect GitHub, and whether the organization has an installation of it linked.
 type gitHubApp struct {
 	Configured bool `json:"configured"`
+	Connected  bool `json:"connected"`
+}
+
+// app answers whether the caller's organization has an installation of this gavel's App linked.
+func (l *GitHubLink) app(w http.ResponseWriter, r *http.Request) {
+	ids, err := l.Store.Installations(r.Context(), tenant.FromContext(r.Context()).OrgID)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, gitHubApp{Configured: true, Connected: len(ids) > 0})
 }
 
 // The GitHub errors the dashboard recognizes by their code, and what each says.
