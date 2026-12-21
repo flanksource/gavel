@@ -5,20 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PRDetailPanel } from './PRDetail';
 import type { GavelResultsSummary, PRItem } from '../types';
 
-// clicky-ui's SplitButton / DropdownMenu pull @floating-ui/react, which resolves
-// a duplicate React 18 under vitest and crashes on render (see PRActions.test.tsx).
-// Stub the components so the test exercises PRDetailPanel's own close-button
-// wiring, not clicky internals.
 const openModal = vi.hoisted(() => vi.fn());
-vi.mock('@flanksource/clicky-ui/components', () => ({
+vi.mock('@flanksource/clicky-ui/components', async importOriginal => ({
+  ...await importOriginal<typeof import('@flanksource/clicky-ui/components')>(),
   useModal: () => ({ openModal }),
-  Button: ({ children, onClick, title, disabled, ...rest }: any) => (
-    <button onClick={onClick} title={title} disabled={disabled} aria-label={rest['aria-label']}>{children}</button>
-  ),
-  SplitButton: ({ label, onClick, title, disabled }: { label: ReactNode; onClick?: () => void; title?: string; disabled?: boolean }) => (
-    <button onClick={onClick} title={title} disabled={disabled}>{label}</button>
-  ),
-  DropdownMenu: ({ trigger }: { trigger: ReactNode }) => <div>{trigger}</div>,
   Modal: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   useListMenuSelection: () => ({ selectedKeys: [], toggle: () => {}, selectAll: () => {}, clear: () => {} }),
 }));
