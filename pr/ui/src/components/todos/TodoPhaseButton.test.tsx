@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { TodoItem } from '../../types';
 import { setAuthMode } from '../../query';
@@ -169,6 +169,29 @@ describe('TodoPhaseButton presets', () => {
       fireEvent.click(screen.getByRole('button', { name: LIFECYCLE_MOCK_DRAFT.reason }));
       expect(screen.getByText('Plan presets')).toBeTruthy();
     } finally {
+      setAuthMode('none', vi.fn());
+    }
+  });
+
+  it('waits for a hosted step\'s model to be picked while no key runs its default model\'s provider', async () => {
+    setAuthMode('clerk', vi.fn());
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json([{ id: 'qwen', label: 'Qwen3 Coder', provider: 'openrouter', runtime: { model: 'openrouter/qwen/qwen3-coder' } }])));
+    const reason = 'Pick a model: this organization has no Anthropic key for the default model, claude-opus-5-5.';
+    try {
+      render(
+        <TodoPhaseButton todo={todo} sessionInProgress={false} options={{}}
+          context={{ ...context, promptDefaults: { plan: { model: 'claude-opus-5-5' }, run: { model: 'claude-opus-5-5' } } }}
+          onRunStep={vi.fn()} onOptionsChange={vi.fn()} onAdvanced={vi.fn()} />,
+        { wrapper: queryTestWrapper() },
+      );
+      const plan = screen.getByRole<HTMLButtonElement>('button', { name: 'Plan' });
+      await waitFor(() => expect(plan.disabled).toBe(true));
+      fireEvent.click(screen.getByRole('button', { name: reason }));
+      fireEvent.click(screen.getByText('Run'));
+      const runNow = await screen.findByRole('menuitem', { name: 'Run now' });
+      expect(runNow.getAttribute('aria-disabled') ?? String((runNow as HTMLButtonElement).disabled)).toBe('true');
+    } finally {
+      vi.unstubAllGlobals();
       setAuthMode('none', vi.fn());
     }
   });

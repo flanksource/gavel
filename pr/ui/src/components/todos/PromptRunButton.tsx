@@ -4,7 +4,7 @@ import { Button, DropdownMenu, Modal } from '@flanksource/clicky-ui/components';
 import { UiChevronDown, UiCog, UiHistory, UiPlay, type IconProps } from '@flanksource/clicky-ui/icons';
 import type { TodoRunOptions } from '../../types';
 import { Spinner } from '../../icons/Spinner';
-import { HostedModelPicker } from '../HostedModelPicker';
+import { HostedModelPicker, useHostedModelCheck } from '../HostedModelPicker';
 import { TodoRunRuntimeBar } from './TodoRunActionButton';
 import { TodoRunPresetsMenu } from './TodoRunPresetsMenu';
 import {
@@ -181,6 +181,7 @@ export function PromptRunButton({
   const hosted = !runtimeChoiceVisible(currentAuthMode());
   const [model, setModel] = useState<string>();
   const step = scope === 'verification' ? 'verify' : 'run';
+  const toPick = useHostedModelCheck(hosted)(context?.promptDefaults?.[step]?.model, model);
   const options = context ? loadPromptRunOptions(scope, context) : defaultRunOptionsForAction(step);
   const recent = !hosted && context ? loadRecentPromptRunOptions(scope, context) : [];
   const unavailable = contextLoading || !context || !!contextError;
@@ -206,10 +207,10 @@ export function PromptRunButton({
         <Button
           variant="ghost"
           type="button"
-          disabled={disabled || unavailable}
+          disabled={disabled || unavailable || !!toPick}
           onClick={run}
           className="inline-flex h-8 items-center gap-1 rounded-md border border-border px-2 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
-          title={title}
+          title={toPick ?? title}
         >
           <PrimaryIcon className="text-xs" />
           <span>{label}</span>
