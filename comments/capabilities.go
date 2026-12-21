@@ -35,6 +35,17 @@ func (s *Service) Capabilities(ctx context.Context, id string) (Capabilities, er
 		}
 	}
 	candidates := []string{"reply", "assign", "update", "metadata"}
+	if access, ok := s.access.(interface {
+		CanInspectRun(context.Context, Comment) (bool, error)
+	}); ok {
+		allowed, err := access.CanInspectRun(ctx, c)
+		if err != nil {
+			return out, err
+		}
+		if allowed {
+			out.Actions = append(out.Actions, "inspect-agent-run")
+		}
+	}
 	if s.delivery != nil && p.Actor.Kind == "user" && c.Phase == Active && c.WorkflowID == HumanReview().ID {
 		candidates = append(candidates, DeliverAgent)
 	}

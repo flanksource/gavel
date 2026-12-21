@@ -8,6 +8,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/gavel/comments"
@@ -20,7 +22,7 @@ import (
 // human-only actions stay refused. In propose mode (edits) the session gets
 // propose_change in place of resolve_thread: a person accepts its proposal.
 func threadTools(service *comments.Service, given []comments.Comment, agent comments.Actor, edits string) []api.ToolDefinition {
-	threads := threadToolset{service: service, agent: agent}
+	threads := threadToolset{service: service, agent: agent, mutations: &sync.Mutex{}, replied: make(chan struct{})}
 	for _, thread := range given {
 		if !slices.ContainsFunc(threads.targets, func(t comments.Target) bool { return t.URI == thread.Target.URI }) {
 			threads.targets = append(threads.targets, thread.Target)
@@ -81,9 +83,11 @@ func proposeSchema() map[string]any {
 }
 
 type threadToolset struct {
-	service *comments.Service
-	targets []comments.Target
-	agent   comments.Actor
+	mutations *sync.Mutex
+	replied   chan struct{}
+	service   *comments.Service
+	targets   []comments.Target
+	agent     comments.Actor
 }
 
 func (t threadToolset) list(ctx context.Context, _ map[string]any) (any, error) {
@@ -166,30 +170,50 @@ func (t threadToolset) act(ctx context.Context, input map[string]any, req commen
 		return comments.Comment{}, err
 	}
 	ctx = commentapi.WithActor(ctx, t.agent)
-	if allowed, ok := ctx.Value(hostedClaimKey{}).(hostedClaim); ok && id != allowed.thread {
-		return comments.Comment{}, comments.ErrForbidden
-	}
-	thread, err := t.service.Get(ctx, id)
-	if err != nil {
-		return comments.Comment{}, fmt.Errorf("read thread %s: %w", id, err)
-	}
-	if claim, ok := ctx.Value(hostedClaimKey{}).(hostedClaim); ok {
-		if thread.Assignee == nil || thread.Assignee.ID != claim.actor.ID || thread.Assignee.Kind != "agent" {
+	claim, hosted := ctx.Value(hostedClaimKey{}).(hostedClaim)
+	if hosted {
+		if id != claim.thread {
 			return comments.Comment{}, comments.ErrForbidden
 		}
-		if req.Action == "resolve" && !hasReply(thread, claim.actor) {
-			return comments.Comment{}, fmt.Errorf("call reply_to_thread before resolving this thread")
+		// Captain can dispatch both tools in parallel. Let the reply take
+		// the lock first, but still reject a standalone premature resolve.
+		if req.Action == "resolve" {
+			select {
+			case <-ctx.Done():
+				return comments.Comment{}, ctx.Err()
+			case <-t.replied:
+			case <-time.After(2 * time.Second):
+			}
 		}
+		t.mutations.Lock()
+		defer t.mutations.Unlock()
 	}
-	if !slices.ContainsFunc(t.targets, func(target comments.Target) bool {
-		return target.URI == thread.Target.URI && target.ScopeURI == thread.Target.ScopeURI
-	}) {
-		return comments.Comment{}, fmt.Errorf("thread %s is on %s, not one of this session's targets", id, thread.Target.URI)
-	}
-	req.ID, req.ExpectedVersion = id, thread.Version
-	updated, err := t.service.Act(ctx, req)
+	updated, err := t.service.WithLatest(ctx, id, func(thread comments.Comment) (comments.Comment, error) {
+		if hosted {
+			if thread.Assignee == nil || thread.Assignee.ID != claim.actor.ID || thread.Assignee.Kind != "agent" {
+				return comments.Comment{}, comments.ErrForbidden
+			}
+			if req.Action == "resolve" && !hasReply(thread, claim.actor) {
+				return comments.Comment{}, fmt.Errorf("call reply_to_thread before resolving this thread")
+			}
+		}
+		if !slices.ContainsFunc(t.targets, func(target comments.Target) bool {
+			return target.URI == thread.Target.URI && target.ScopeURI == thread.Target.ScopeURI
+		}) {
+			return comments.Comment{}, fmt.Errorf("thread %s is on %s, not one of this session's targets", id, thread.Target.URI)
+		}
+		req.ID, req.ExpectedVersion = id, thread.Version
+		return t.service.Act(ctx, req)
+	})
 	if err != nil {
 		return comments.Comment{}, fmt.Errorf("%s thread %s: %w", req.Action, id, err)
+	}
+	if hosted && req.Action == "reply" {
+		select {
+		case <-t.replied:
+		default:
+			close(t.replied)
+		}
 	}
 	return updated, nil
 }

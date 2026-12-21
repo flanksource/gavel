@@ -2,8 +2,11 @@ package ui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	captainai "github.com/flanksource/captain/pkg/ai"
@@ -11,6 +14,8 @@ import (
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/gavel/comments"
+	"github.com/flanksource/gavel/comments/agents"
+	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/sandbox/agent"
 	"github.com/flanksource/gavel/tenant"
 	todolifecycle "github.com/flanksource/gavel/todos/lifecycle"
@@ -27,10 +32,30 @@ func (s *Server) commentRunID(ctx context.Context, session uuid.UUID) (uuid.UUID
 	}
 	var row struct{ ID uuid.UUID }
 	err := s.orgDB.WithContext(ctx).Raw(`SELECT run.id FROM captain_prompt_runs run
-		JOIN sandbox_runs job ON job.id = run.id
+		LEFT JOIN sandbox_runs job ON job.id = run.id
 		WHERE run.origin = 'gavel.comment' AND run.session_id = ?
-		AND job.org_id = ? AND job.user_id = ?`, session, scope.OrgID, *scope.UserID).Scan(&row).Error
+		AND run.metadata->>'initiator' = ?
+		AND COALESCE(run.metadata->>'orgId', job.org_id::text) = ?`, session, scope.UserID.String(), scope.OrgID.String()).Scan(&row).Error
 	return row.ID, err
+}
+
+func (CommentAccess) CanInspectRun(ctx context.Context, c comments.Comment) (bool, error) {
+	s := entityServer(ctx)
+	if s == nil || !s.hosted {
+		return false, nil
+	}
+	var content struct {
+		Run agents.AgentRun `json:"agentRun"`
+	}
+	if json.Unmarshal(c.Content, &content) != nil {
+		return false, nil
+	}
+	session, err := uuid.Parse(content.Run.SessionID)
+	if err != nil {
+		return false, nil
+	}
+	id, err := s.commentRunID(ctx, session)
+	return id != uuid.Nil, err
 }
 
 func (s *Server) stopCommentRun(w http.ResponseWriter, r *http.Request) {
@@ -40,11 +65,37 @@ func (s *Server) stopCommentRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, err := s.commentRunID(r.Context(), session)
-	if err != nil || id == uuid.Nil || !agent.Stop(r.Context(), id) {
+	if err != nil || id == uuid.Nil {
 		writeTodoError(w, http.StatusNotFound, errors.New("no active comment run for this user"))
 		return
 	}
+	if err := s.cancelCommentRun(withEntityServer(r.Context(), s), id); err != nil {
+		writeTodoError(w, http.StatusInternalServerError, err)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) cancelCommentRun(ctx context.Context, id uuid.UUID) error {
+	db, err := captaindb.Use(s.orgDB)
+	if err != nil {
+		return err
+	}
+	run, err := agent.RequestStop(ctx, db, id)
+	if err != nil || run == nil {
+		return err
+	}
+	service, err := OpenComments(ctx)
+	if err != nil {
+		return err
+	}
+	comment, _ := run.Metadata["commentId"].(string)
+	actor, _ := run.Metadata["agentId"].(string)
+	message := "The sandbox run stopped. Check the run log."
+	if run.State == captaindb.PromptRunStateSucceeded {
+		message = ""
+	}
+	return agents.FinishHostedRun(ctx, service, comment, run.SessionID.String(), actor, message)
 }
 
 // Resolve only the repository's model and budget. A comment can't supply a
@@ -68,6 +119,9 @@ func (s *Server) prepareCommentRun(ctx context.Context, c comments.Comment, prom
 		return nil, in, err
 	}
 	release, err := s.workspaces.Sources.HoldCheckout(ctx, workspace.Repo, workspace.SHA)
+	if errors.Is(err, sandbox.ErrCheckoutMoved) {
+		return nil, in, fmt.Errorf("%w: checkout changed, refresh the preview", comments.ErrConflict)
+	}
 	if err != nil {
 		return nil, in, err
 	}
@@ -77,7 +131,13 @@ func (s *Server) prepareCommentRun(ctx context.Context, c comments.Comment, prom
 		return nil, in, errors.New("check the repository's Gavel configuration")
 	}
 	runtime := cfg.AI
-	if rule := cfg.Comments.Agents.Default; rule != nil {
+	key := strings.TrimPrefix(c.Target.URI, c.Target.ScopeURI+"/")
+	key = strings.TrimPrefix(key, "files/")
+	resolved, err := verify.ResolveCommentAgent([]verify.CommentAgentLayer{{Label: "repository", Agents: cfg.Comments.Agents}}, key)
+	if err != nil {
+		return nil, in, err
+	}
+	if rule := resolved.Agent; resolved.Found {
 		if rule.Edits == verify.CommentEditsPropose || rule.PromptOrDefault() != verify.DefaultCommentAgentPrompt {
 			return nil, in, comments.ErrUnsupported
 		}
@@ -111,6 +171,6 @@ func (s *Server) prepareCommentRun(ctx context.Context, c comments.Comment, prom
 	const origin = "gavel.comment"
 	in.Record = &promptrun.Recording{DB: db, Origin: origin, PromptRunID: uuid.New(), SpecProfile: verify.DefaultCommentAgentPrompt,
 		Placement: promptrun.Placement{Sessions: []captaindb.CreateSessionInput{{ID: uuid.New(), Source: "gavel", Project: workspace.Repo.Name, Title: "Comment " + c.ID}}},
-		Metadata:  map[string]any{"initiator": scope.UserID.String(), "commentId": c.ID, "headSHA": workspace.SHA}}
+		Metadata:  map[string]any{"initiator": scope.UserID.String(), "orgId": scope.OrgID.String(), "commentId": c.ID, "headSHA": workspace.SHA}}
 	return runner, in, nil
 }

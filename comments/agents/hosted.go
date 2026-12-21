@@ -4,15 +4,19 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/flanksource/captain/pkg/api"
+	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/comments"
+	"github.com/flanksource/gavel/comments/postgres"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/sandbox/agent"
+	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/verify"
 	"github.com/google/uuid"
 )
@@ -136,38 +140,99 @@ func (h hosted) send(ctx context.Context, threads []comments.Comment, target com
 		}
 	}
 	run := AgentRun{RequestedAt: time.Now().UTC(), State: "queued", SessionID: in.Record.Placement.AdmittedSessionID().String(), Target: AgentRunTarget{Label: "Sandbox · " + in.Config.Model.Name}}
-	if _, err = h.setAgentRun(ctx, c.ID, run); err != nil {
-		return run, err
+	// Make the reservation visible only once its session can be stopped.
+	in.Record.Metadata["agentId"] = actor.ID
+	in.Record.Link = func(ctx context.Context, tx *captaindb.DB, _ *captaindb.PromptRun) error {
+		store, err := postgres.New(tx.Gorm())
+		if err != nil {
+			return err
+		}
+		d := h.delivery
+		d.service = h.service.WithStore(store)
+		if _, err := d.setAgentRun(ctx, c.ID, run); err != nil {
+			return err
+		}
+		_, err = claimForAgent(ctx, d.service, c.ID, actor)
+		return err
 	}
-	if _, err = claimForAgent(ctx, h.service, c.ID, actor); err != nil {
-		return run, err
-	}
-	server := context.WithValue(h.Server, hostedClaimKey{}, hostedClaim{thread: c.ID, actor: actor})
+	user := tenant.WithScope(h.Server, tenant.FromContext(ctx))
+	server := context.WithValue(user, hostedClaimKey{}, hostedClaim{thread: c.ID, actor: actor})
 	_, err = agent.Start(ctx, server, in, func(runCtx context.Context, input promptrun.Input) (promptrun.Result, error) {
+		input.Record.Link = nil
+		var replyError string
+		input.Record.Outcome = func(result promptrun.Result, runErr error, stopped bool) (promptrun.Outcome, error) {
+			out, err := promptrun.DefaultOutcome(result, runErr, stopped)
+			if err != nil || stopped || runErr != nil {
+				return out, err
+			}
+			read, cancel := context.WithTimeout(user, 10*time.Second)
+			defer cancel()
+			if thread, err := h.service.Get(read, c.ID); err != nil {
+				replyError = "Could not verify the agent's reply."
+			} else if !hasReply(thread, actor) {
+				replyError = "The agent finished without posting a reply."
+			} else {
+				return out, nil
+			}
+			out.State, out.Error = captaindb.PromptRunStateFailed, replyError
+			return out, errors.New(replyError)
+		}
 		sandbox.WatchStart(&input, func() {
 			started := run
 			started.State = "sent"
-			if _, err := h.setAgentRun(context.WithoutCancel(ctx), c.ID, started); err != nil {
+			write, cancel := context.WithTimeout(user, 10*time.Second)
+			defer cancel()
+			if _, err := h.setAgentRun(write, c.ID, started); err != nil {
 				logger.Errorf("record comment start %s: %v", input.Record.PromptRunID, err)
 			}
 		})
 		result, err := runner.Execute(runCtx, agent.Task{ID: input.Record.PromptRunID, Input: input, Spec: sandbox.RunSpec{Step: "comment"}})
-		final := run
-		final.State = "done"
+		message := ""
 		if err != nil {
-			final.State, final.Error = "error", "The sandbox run failed. Check the run log."
+			message = "The sandbox run failed. Check the run log."
 			if runCtx.Err() != nil {
-				final.Error = "The sandbox run was cancelled."
+				message = "The sandbox run was cancelled."
+			} else if replyError != "" {
+				message = replyError
 			}
-		} else if thread, readErr := h.service.Get(context.WithoutCancel(ctx), c.ID); readErr != nil {
-			final.State, final.Error = "error", "Could not verify the agent's reply."
-		} else if !hasReply(thread, actor) {
-			final.State, final.Error = "error", "The agent finished without posting a reply."
 		}
-		if _, saveErr := h.setAgentRun(context.WithoutCancel(ctx), c.ID, final); saveErr != nil {
+		if saveErr := FinishHostedRun(user, h.service, c.ID, run.SessionID, actor.ID, message); saveErr != nil {
 			logger.Errorf("record comment run %s: %v", input.Record.PromptRunID, saveErr)
 		}
 		return result, err
 	})
-	return run, err
+	if err != nil {
+		return AgentRun{}, err
+	}
+	return run, nil
+}
+
+// FinishHostedRun also repairs a reservation left by a crashed driver. Never
+// release a human reassignment or overwrite a later delivery.
+func FinishHostedRun(ctx context.Context, service *comments.Service, id, session, actor, message string) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, err := service.WithLatest(ctx, id, func(c comments.Comment) (comments.Comment, error) {
+		var content struct {
+			Run AgentRun `json:"agentRun"`
+		}
+		if err := json.Unmarshal(c.Content, &content); err != nil {
+			return c, err
+		}
+		run := content.Run
+		if run.SessionID != session || (run.State != "queued" && run.State != "sent") {
+			return c, nil
+		}
+		run.State = "done"
+		if message != "" {
+			run.State, run.Error = "error", message
+			if c.Phase == comments.Active && c.Assignee != nil && c.Assignee.Kind == "agent" && c.Assignee.ID == actor {
+				if _, err := service.Act(ctx, comments.ActionRequest{ID: id, ExpectedVersion: c.Version, Action: "assign"}); err != nil {
+					return c, err
+				}
+			}
+		}
+		return (delivery{service: service, exclusive: true}).setAgentRun(ctx, id, run)
+	})
+	return err
 }

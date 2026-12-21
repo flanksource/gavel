@@ -348,6 +348,9 @@ func (s *Service) runDelivery(ctx context.Context, queue QueueRequest, threads [
 		}
 		delivered = append(delivered, c)
 	}
+	if op.Conflict {
+		return delivered, fmt.Errorf("%w: %s", ErrConflict, op.Error)
+	}
 	if op.State != "done" {
 		return delivered, fmt.Errorf("%w: %s", ErrDelivery, op.Error)
 	}
