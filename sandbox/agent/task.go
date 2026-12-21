@@ -158,7 +158,7 @@ func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Resul
 		return result, err
 	}
 	if worktree := runWorktree(result); worktree != nil && worktree.Branch == branch {
-		if err := r.publish(runCtx, branch, from, worktree.Head); err != nil {
+		if err := r.publish(ctx, branch, from, worktree.Head); err != nil {
 			return result, fmt.Errorf("agent run %s: %w", id, err)
 		}
 	}

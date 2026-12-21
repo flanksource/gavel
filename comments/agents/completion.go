@@ -92,7 +92,7 @@ func (r *runRecorder) complete(summary captaincli.PromptRunSummary) {
 		r.signal(startOutcome{err: fmt.Errorf("agent run ended before reporting a session id: %s", r.run.Error)})
 	}
 	for _, thread := range r.threads {
-		if _, err := setAgentRun(r.ctx, r.delivery.service, thread.ID, r.run); err != nil {
+		if _, err := r.delivery.setAgentRun(r.ctx, thread.ID, r.run); err != nil {
 			logger.Errorf("recording completion of agent run on thread %s: %v", thread.ID, err)
 		}
 	}

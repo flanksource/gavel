@@ -19,17 +19,26 @@ export function SendHostedCommentDialog({ item, onClose, refresh }: { item: Inbo
   const [requestId] = useState(() => randomUUID());
   const preview = useQuery({
     queryKey: ['comments', 'sandbox-preview', item.scope, id, version],
-    queryFn: () => client.previewDelivery({ id, target }), retry: false,
+    queryFn: async () => {
+      const data = await client.previewDelivery({ id, target });
+      if (!('specHash' in data) || typeof data.specHash !== 'string' || !data.specHash) {
+        throw new Error('Could not confirm the sandbox settings. Reopen the preview and try again.');
+      }
+      return { ...data, specHash: data.specHash };
+    }, retry: false,
   });
   const send = useMutation({
-    mutationFn: () => client.deliver({ id, version, requestId, target }),
+    mutationFn: (specHash: string) => {
+      const confirmed = { ...target, specHash };
+      return client.deliver({ id, version, requestId, target: confirmed });
+    },
     onSuccess: onClose, onSettled: async () => { await refresh(); },
   });
   const error = send.error ?? preview.error ?? preview.data?.validationError;
   return <Modal open title="Send comment to agent" onClose={() => { if (!send.isPending) onClose(); }}
     footer={<div className="flex justify-end gap-2">
       <Button variant="outline" disabled={send.isPending} onClick={onClose}>Cancel</Button>
-      <Button disabled={preview.isFetching || !preview.data || !!error || send.isPending || item.thread.phase !== 'active'} loading={send.isPending} onClick={() => send.mutate()}>Start run</Button>
+      <Button disabled={preview.isFetching || !preview.data || !!error || send.isPending || item.thread.phase !== 'active'} loading={send.isPending} onClick={() => preview.data && send.mutate(preview.data.specHash)}>Start run</Button>
     </div>}>
     <div className="space-y-3 text-sm">
       <p>The agent can read the default branch, reply to this thread and mark it resolved for your review. It cannot change files or publish code.</p>

@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -23,7 +24,7 @@ type HostedDelivery struct {
 }
 
 func (h HostedDelivery) Bind(service *comments.Service) comments.Delivery {
-	return hosted{HostedDelivery: h, delivery: delivery{service: service}}
+	return hosted{HostedDelivery: h, delivery: delivery{service: service, exclusive: true}}
 }
 
 type hosted struct {
@@ -71,7 +72,7 @@ func (h hosted) prepare(ctx context.Context, c comments.Comment, actor comments.
 	if err != nil {
 		return nil, promptrun.Input{}, err
 	}
-	prompt := api.Prompt{User: message, System: `Answer the assigned thread using the repository's default branch. The checkout is read-only. Post your findings with reply_to_thread. Only use resolve_thread after answering the request fully; a person reviews the resolution. If code changes are needed, describe them in your reply and leave the thread open.`}
+	prompt := api.Prompt{User: message, System: fmt.Sprintf(`Answer the assigned thread using the repository's default branch. The checkout is read-only. Use comment ID %s for all thread tools. Post your findings with reply_to_thread. Only use resolve_thread after answering the request fully; a person reviews the resolution. If code changes are needed, describe them in your reply and leave the thread open.`, c.ID)}
 	tools := threadTools(h.service, []comments.Comment{c}, actor, comments.EditsDirect)
 	for i, tool := range tools {
 		if tool.Name == "list_threads" {
@@ -87,12 +88,24 @@ func (h hosted) prepare(ctx context.Context, c comments.Comment, actor comments.
 	return h.Prepare(ctx, c, prompt, tools)
 }
 
+func hostedSpecHash(runner *agent.Runner, in promptrun.Input) (string, error) {
+	data, err := json.Marshal([]any{runner.SHA, in.Resolved.Spec, in.Config.Model})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
+}
+
 func (h hosted) Preview(ctx context.Context, c comments.Comment, _ comments.DeliverTarget) (json.RawMessage, error) {
-	_, in, err := h.prepare(ctx, c, previewAgent)
+	runner, in, err := h.prepare(ctx, c, previewAgent)
 	if err != nil {
 		return nil, err
 	}
-	preview := RunPreview{Resolution: in.Resolved, Model: in.Config.Model.Name, Mode: string(in.Config.Model.Mode)}
+	hash, err := hostedSpecHash(runner, in)
+	if err != nil {
+		return nil, err
+	}
+	preview := RunPreview{Resolution: in.Resolved, Model: in.Config.Model.Name, Mode: string(in.Config.Model.Mode), SpecHash: hash}
 	for _, tool := range in.Config.Tools {
 		preview.Tools = append(preview.Tools, PreviewTool{Name: tool.Name, Description: tool.Description, Source: "thread"})
 	}
@@ -103,7 +116,7 @@ func (h hosted) Execute(ctx context.Context, op comments.Operation) (json.RawMes
 	return h.execute(ctx, op, h.send)
 }
 
-func (h hosted) send(ctx context.Context, threads []comments.Comment, target comments.DeliverTarget) (AgentRun, error) {
+func (h hosted) send(ctx context.Context, threads []comments.Comment, target comments.DeliverOperation) (AgentRun, error) {
 	if len(threads) != 1 || target.Edits != comments.EditsDirect {
 		return AgentRun{}, comments.ErrInvalid
 	}
@@ -113,8 +126,20 @@ func (h hosted) send(ctx context.Context, threads []comments.Comment, target com
 	if err != nil {
 		return AgentRun{}, err
 	}
+	if !target.Routed || target.SpecHash != "" {
+		hash, err := hostedSpecHash(runner, in)
+		if err != nil {
+			return AgentRun{}, err
+		}
+		if target.SpecHash != hash {
+			return AgentRun{}, fmt.Errorf("%w: preview the current sandbox settings again before starting", comments.ErrConflict)
+		}
+	}
 	run := AgentRun{RequestedAt: time.Now().UTC(), State: "queued", SessionID: in.Record.Placement.AdmittedSessionID().String(), Target: AgentRunTarget{Label: "Sandbox · " + in.Config.Model.Name}}
-	if _, err = h.claim(ctx, threads, actor, run); err != nil {
+	if _, err = h.setAgentRun(ctx, c.ID, run); err != nil {
+		return run, err
+	}
+	if _, err = claimForAgent(ctx, h.service, c.ID, actor); err != nil {
 		return run, err
 	}
 	server := context.WithValue(h.Server, hostedClaimKey{}, hostedClaim{thread: c.ID, actor: actor})
@@ -122,7 +147,7 @@ func (h hosted) send(ctx context.Context, threads []comments.Comment, target com
 		sandbox.WatchStart(&input, func() {
 			started := run
 			started.State = "sent"
-			if _, err := setAgentRun(context.WithoutCancel(ctx), h.service, c.ID, started); err != nil {
+			if _, err := h.setAgentRun(context.WithoutCancel(ctx), c.ID, started); err != nil {
 				logger.Errorf("record comment start %s: %v", input.Record.PromptRunID, err)
 			}
 		})
@@ -134,8 +159,12 @@ func (h hosted) send(ctx context.Context, threads []comments.Comment, target com
 			if runCtx.Err() != nil {
 				final.Error = "The sandbox run was cancelled."
 			}
+		} else if thread, readErr := h.service.Get(context.WithoutCancel(ctx), c.ID); readErr != nil {
+			final.State, final.Error = "error", "Could not verify the agent's reply."
+		} else if !hasReply(thread, actor) {
+			final.State, final.Error = "error", "The agent finished without posting a reply."
 		}
-		if _, saveErr := setAgentRun(context.WithoutCancel(ctx), h.service, c.ID, final); saveErr != nil {
+		if _, saveErr := h.setAgentRun(context.WithoutCancel(ctx), c.ID, final); saveErr != nil {
 			logger.Errorf("record comment run %s: %v", input.Record.PromptRunID, saveErr)
 		}
 		return result, err

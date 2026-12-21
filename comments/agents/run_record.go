@@ -66,12 +66,12 @@ func claimForAgent(ctx context.Context, service *comments.Service, id string, ag
 }
 
 // setAgentRun records run under "agentRun" in the latest comment's content, keeping its other keys.
-func setAgentRun(ctx context.Context, service *comments.Service, id string, run AgentRun) (comments.Comment, error) {
+func (d delivery) setAgentRun(ctx context.Context, id string, run AgentRun) (comments.Comment, error) {
 	encoded, err := json.Marshal(run)
 	if err != nil {
 		return comments.Comment{}, err
 	}
-	comment, err := service.WithLatest(ctx, id, func(c comments.Comment) (comments.Comment, error) {
+	comment, err := d.service.WithLatest(ctx, id, func(c comments.Comment) (comments.Comment, error) {
 		content := map[string]json.RawMessage{}
 		if len(c.Content) > 0 && string(c.Content) != "null" {
 			if err := json.Unmarshal(c.Content, &content); err != nil {
@@ -83,7 +83,18 @@ func setAgentRun(ctx context.Context, service *comments.Service, id string, run 
 			if err := json.Unmarshal(raw, &current); err != nil {
 				return comments.Comment{}, fmt.Errorf("comment %s agentRun: %w", id, err)
 			}
+			// Reserve the hosted session in the same versioned write that records
+			// it. A competing delivery's error must not replace the active run.
+			if d.exclusive && current.SessionID != run.SessionID && (current.State == "queued" || current.State == "sent") {
+				if run.State == "error" {
+					return c, nil
+				}
+				return comments.Comment{}, fmt.Errorf("%w: this thread already has an active agent run", comments.ErrConflict)
+			}
 			if current.RequestedAt.After(run.RequestedAt) {
+				if d.exclusive && run.State == "queued" {
+					return comments.Comment{}, comments.ErrConflict
+				}
 				return c, nil
 			}
 		}
@@ -92,7 +103,7 @@ func setAgentRun(ctx context.Context, service *comments.Service, id string, run 
 		if err != nil {
 			return comments.Comment{}, err
 		}
-		return service.Act(ctx, comments.ActionRequest{ID: id, ExpectedVersion: c.Version, Action: "metadata", Content: merged})
+		return d.service.Act(ctx, comments.ActionRequest{ID: id, ExpectedVersion: c.Version, Action: "metadata", Content: merged})
 	})
 	if err != nil {
 		return comments.Comment{}, fmt.Errorf("recording agent run on comment %s: %w", id, err)
