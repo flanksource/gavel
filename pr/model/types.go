@@ -16,6 +16,7 @@ import (
 
 type PRInfo struct {
 	MergeRules       []json.RawMessage     `json:"mergeRules,omitempty"`
+	MergeRulesError  string                `json:"mergeRulesError,omitempty"`
 	AutoMerge        *AutoMergeInfo        `json:"autoMerge,omitempty"`
 	BranchProtection *BranchProtectionInfo `json:"branchProtection,omitempty"`
 	Provider         string                `json:"provider,omitempty"`
@@ -95,6 +96,7 @@ type StatusCheck struct {
 	Required     *bool              `json:"required,omitempty"`
 	NodeID       string             `json:"nodeId,omitempty"`
 	AppSlug      string             `json:"appSlug,omitempty"`
+	AppID        int64              `json:"appId,omitempty"`
 	Lint         []models.Violation `json:"lint,omitempty"`
 	LintError    string             `json:"lintError,omitempty"`
 	RunID        int64              `json:"runId,omitempty"`
