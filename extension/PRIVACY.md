@@ -4,7 +4,7 @@ Extension version 0.3.0 · Last updated December 21, 2026
 
 Gavel is a product of Flanksource. This policy describes how the Gavel Chrome extension handles your data.
 
-Gavel lets you comment on webpages, create tasks (TODOs) and send work to AI agents. **Gavel can send page details and some unsent drafts to your configured dashboard before you post.** On sites Chrome lets Gavel access, page scripts can request and receive an uncropped image of the visible tab even if you did not enable Gavel yourself or take a screenshot.
+Gavel lets you comment on webpages, create tasks (TODOs) and send work to AI agents. **Gavel can send page details and some unsent drafts to your configured dashboard before you post.**
 
 ## Where your data goes
 
