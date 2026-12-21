@@ -296,7 +296,8 @@ func (s *StepContext) vars() map[string]any {
 
 // RecordsLocation is where the fixture's record store lives: the run's work
 // dir, the store `--records` (RunOptions.Records) or the fixture's `records:`
-// names, else the run's own, and the run its steps record as.
+// names, else the store of the run it resumes, else the run's own, and the run
+// its steps record as.
 func (s *StepContext) RecordsLocation() (records.Location, error) {
 	name := s.Opts.Records
 	if name == "" {
@@ -304,6 +305,13 @@ func (s *StepContext) RecordsLocation() (records.Location, error) {
 	}
 	location := records.Location{WorkDir: s.Opts.WorkDir, Name: name,
 		Run: records.RunName(s.Scope.recordsRunID(s.Opts.RecordsRun), s.Scope.recordsFile)}
+	if name == "" {
+		resumed, err := s.Opts.Resume.recordsStore(s.Opts.WorkDir)
+		if err != nil {
+			return location, err
+		}
+		location.Resumed = resumed
+	}
 	return location, location.Validate()
 }
 

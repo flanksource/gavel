@@ -8,6 +8,8 @@
 // Prune keeps the newest KeepRuns of those. A named store (`records: <name>`,
 // or `gavel fixtures --records <name>`) lives at .gavel/records/<name>, is
 // never pruned, and keeps every run that wrote to it as streams of its own.
+// A run resumed from another records into the per-run store the steps it
+// reuses recorded into (Location.Resumed), its streams beside theirs.
 package records
 
 import (
@@ -58,6 +60,9 @@ type Location struct {
 	WorkDir string
 	// Name names a named store; empty is the run's own store.
 	Name string
+	// Resumed names the per-run store of the run a resumed run reuses steps
+	// of: it records there, beside them, instead of into a store of its own.
+	Resumed string
 	// Run is this run of this fixture file, run-<start>-<slug>: the store's
 	// name when it has no other, and every stream's prefix.
 	Run string
@@ -65,14 +70,42 @@ type Location struct {
 
 // StoreName is the store's directory and connection name.
 func (l Location) StoreName() string {
-	if l.Name != "" {
+	switch {
+	case l.Name != "":
 		return l.Name
+	case l.Resumed != "":
+		return l.Resumed
 	}
 	return l.Run
 }
 
 // Path is the store's directory.
 func (l Location) Path() string { return filepath.Join(l.WorkDir, Dir, l.StoreName()) }
+
+// ResumedStore is the per-run store under workDir that every ref was
+// recorded into, "" when no ref was. A ref of a named store, or of another
+// work dir's store, is left to Rows to refuse.
+func ResumedStore(workDir string, refs []Ref) (string, error) {
+	root, err := filepath.Abs(filepath.Join(workDir, Dir))
+	if err != nil {
+		return "", fmt.Errorf("record store: %w", err)
+	}
+	var stores []string
+	for _, ref := range refs {
+		store := filepath.Base(ref.Path)
+		if filepath.Dir(ref.Path) == root && strings.HasPrefix(store, runPrefix) && !slices.Contains(stores, store) {
+			stores = append(stores, store)
+		}
+	}
+	switch len(stores) {
+	case 0:
+		return "", nil
+	case 1:
+		return stores[0], nil
+	}
+	slices.Sort(stores)
+	return "", fmt.Errorf("record store: the reused steps recorded into %d per-run stores under %s (%s), and a resumed run records into one", len(stores), root, strings.Join(stores, ", "))
+}
 
 // Validate refuses a location no store can be opened at.
 func (l Location) Validate() error {
@@ -81,6 +114,10 @@ func (l Location) Validate() error {
 		return errors.New("record store: the run has no work dir to keep it in")
 	case recordstore.ValidateStream(l.Run+":k") != nil || !strings.HasPrefix(l.Run, runPrefix):
 		return fmt.Errorf("record store: run %q must be %s<start>[-<fixture>] of A-Z a-z 0-9 . _ -", l.Run, runPrefix)
+	case l.Resumed != "" && l.Name != "":
+		return fmt.Errorf("record store: a run records into the named store %q or the resumed run's store %q, not both", l.Name, l.Resumed)
+	case l.Resumed != "" && (!storeNamePattern.MatchString(l.Resumed) || !strings.HasPrefix(l.Resumed, runPrefix)):
+		return fmt.Errorf("record store: resumed run's store %q must be a per-run store, %s<start>[-<fixture>] of A-Z a-z 0-9 . _ -", l.Resumed, runPrefix)
 	case l.Name == "":
 		return nil
 	case !storeNamePattern.MatchString(l.Name):

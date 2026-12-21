@@ -414,6 +414,34 @@ steps:
 		Expect(filepath.Join(dir, ".gavel", "records", "reconcile")).To(BeADirectory())
 	})
 
+	It("resumes into the per-run store the reused steps recorded into, as a run of its own", func() {
+		dir := recordsDir()
+		body := `
+kind: Fixture
+records: {threshold: 0}
+steps:
+  - {id: sent, kind: query, query: {profile: sent}}
+  - id: check
+    kind: query
+    records: {threshold: -1}
+    connection: records
+    query: SELECT count(DISTINCT stream_id) AS runs, count(*) AS n FROM records_sent
+    cel: size(sent.rows) == 3 && row.runs == 1 && row.n == 3
+`
+		first := runFixture(dir, body, fixtures.RunOptions{RecordsRun: "run-first"})
+		Expect(statusesOf(first)).To(HaveEach(task.StatusPASS), failures(first))
+		raw, err := json.Marshal(first[0].Metadata["outputs"])
+		Expect(err).ToNot(HaveOccurred())
+		var outputs map[string]any
+		Expect(json.Unmarshal(raw, &outputs)).To(Succeed())
+
+		resume := fixtures.Resume{FromStep: "check", Prior: map[string]fixtures.PriorStep{"sent": {Outputs: outputs}}}
+		results := runFixture(dir, body, fixtures.RunOptions{RecordsRun: "run-second", Resume: &resume})
+
+		Expect(statusesOf(results)).To(HaveEach(task.StatusPASS), failures(results))
+		Expect(filepath.Join(dir, ".gavel", "records", "run-second-records")).ToNot(BeADirectory())
+	})
+
 	It("fails a step whose rows change a column's type, naming the step, the column and both types", func() {
 		dir := recordsDir()
 		writeFile(filepath.Join(dir, ".profiles", "mixed.yaml"), printProfile("mixed", `[{"code":200},{"code":"OK"}]`, "[{name: id}]"))

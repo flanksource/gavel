@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/flanksource/clicky/task"
+
+	"github.com/flanksource/gavel/fixtures/records"
 )
 
 // Resume restarts a fixture file at FromStep: every step before it, in file
@@ -24,6 +26,48 @@ type PriorStep struct {
 	Exports map[string]ExportRecord `json:"exports,omitempty"`
 	Skipped bool                    `json:"skipped,omitempty"`
 	Failed  bool                    `json:"failed,omitempty"`
+}
+
+// recordsStore is the per-run record store under workDir the reused steps
+// recorded their rows into, "" when none did (records.ResumedStore).
+func (r *Resume) recordsStore(workDir string) (string, error) {
+	if r == nil {
+		return "", nil
+	}
+	var refs []records.Ref
+	for id, prior := range r.Prior {
+		found, err := priorRefs(prior.Outputs)
+		if err != nil {
+			return "", fmt.Errorf("resume: step %q: %w", id, err)
+		}
+		refs = append(refs, found...)
+	}
+	return records.ResumedStore(workDir, refs)
+}
+
+// priorRefs are the record refs a reused step's outputs hold, its foreach
+// items' included.
+func priorRefs(outputs map[string]any) ([]records.Ref, error) {
+	var refs []records.Ref
+	if items, ok := outputs["items"].([]any); ok {
+		for _, item := range items {
+			if entry, ok := item.(map[string]any); ok {
+				found, err := priorRefs(entry)
+				if err != nil {
+					return nil, err
+				}
+				refs = append(refs, found...)
+			}
+		}
+	}
+	if held := outputs["records"]; held != nil {
+		ref, err := records.RefFrom(held)
+		if err != nil {
+			return nil, err
+		}
+		refs = append(refs, ref)
+	}
+	return refs, nil
 }
 
 // RerunBase is the command that runs a run's fixtures again, up to their files:
