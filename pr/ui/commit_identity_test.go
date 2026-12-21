@@ -63,7 +63,7 @@ func TestAHostedRunCommitsAsTheUserWhoStartedIt(t *testing.T) {
 	startedBy := func(user uuid.UUID) *commitauthor.Author {
 		t.Helper()
 		ctx := tenant.WithScope(context.Background(), tenant.Scope{OrgID: org, UserID: &user})
-		runner, err := srv.remoteRunner(ctx, HostedWorkspace{}, todo)
+		runner, err := srv.remoteRunner(ctx, HostedWorkspace{Repo: sandbox.Repo{Org: org}}, todo)
 		require.NoError(t, err)
 		return runner.(*remote.SubstrateRunner).Author
 	}
