@@ -328,6 +328,21 @@ func startSandboxWorkers(ctx context.Context, dispatcher *sandbox.Dispatcher) {
 	} else if failed > 0 {
 		logger.Infof("failed %d sandbox runs left waiting for room when serve stopped", failed)
 	}
+	// A run serve was following when it stopped can't report how it ended; it is failed before
+	// serve takes a request that could start another, and its environment deleted meanwhile.
+	failed, environments, err := dispatcher.FailInterruptedRuns(ctx)
+	if err != nil {
+		logger.Warnf("%v", err)
+	} else if failed > 0 {
+		logger.Infof("failed %d sandbox runs serve was following when it stopped", failed)
+	}
+	if len(environments) > 0 {
+		go func() {
+			if err := dispatcher.DeleteEnvironments(ctx, environments); err != nil && ctx.Err() == nil {
+				logger.Warnf("%v", err)
+			}
+		}()
+	}
 	sweeper, _ := dispatcher.Executor.(sandbox.Sweeper)
 	var templates templateSweeper
 	if dispatcher.Templates != nil {
