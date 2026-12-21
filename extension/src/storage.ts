@@ -70,11 +70,42 @@ function answer(tabId: number, results: { result?: PageResult }[]): string | nul
   return first.value;
 }
 
+function siteScripts(page: string): [chrome.scripting.ContentScript, chrome.scripting.ContentScript] {
+  const url = new URL(page);
+  if (!["http:", "https:", "file:"].includes(url.protocol)) throw new Error("Gavel cannot run on this page");
+  const pattern = url.protocol === "file:" ? "file:///*" : `${url.origin}/*`;
+  const matches = [pattern];
+  return [
+    { id: `bridge:${pattern}`, matches, js: ["bridge.js"], world: "ISOLATED", runAt: "document_start" },
+    { id: `early:${pattern}`, matches, js: ["early.js"], world: "MAIN", runAt: "document_start" },
+  ];
+}
+
+/** Called directly from the switch click. Chrome persists both the grant and registrations across restarts. */
+export async function requestSiteAccess(page: string): Promise<void> {
+  const scripts = siteScripts(page);
+  if (!await chrome.permissions.request({ origins: scripts[0].matches })) throw new Error("Allow site access to enable Gavel here.");
+  const registered = await chrome.scripting.getRegisteredContentScripts({ ids: scripts.map(script => script.id) });
+  const missing = scripts.filter(script => !registered.some(existing => existing.id === script.id));
+  if (missing.length) await chrome.scripting.registerContentScripts(missing);
+}
+
 /** The site's overrides, from the page's `localStorage`. */
-export async function readSiteSettings(tabId: number): Promise<SiteSettings> {
+async function readStoredSiteSettings(tabId: number): Promise<SiteSettings> {
   const results = await chrome.scripting.executeScript({ target: { tabId }, world: "ISOLATED", func: readPageEntry, args: [SITE_SETTINGS_KEY] });
   const site = parseSiteSettings(answer(tabId, results));
   if (site.server !== undefined) site.server = serverOrigin(site.server);
+  return site;
+}
+
+export async function readSiteSettings(tabId: number, page?: string): Promise<SiteSettings> {
+  const site = await readStoredSiteSettings(tabId);
+  // After an upgrade or permission revocation, let the user grant access again with the switch.
+  if (site.enabled && page) {
+    const scripts = siteScripts(page);
+    const registered = await chrome.scripting.getRegisteredContentScripts({ ids: scripts.map(script => script.id) });
+    if (registered.length !== scripts.length || !await chrome.permissions.contains({ origins: scripts[0].matches })) delete site.enabled;
+  }
   return site;
 }
 

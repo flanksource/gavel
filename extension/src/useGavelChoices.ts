@@ -43,11 +43,13 @@ export function useGavelChoices(dashboard: { server: string; project?: string | 
   const [agentsOff, setAgentsOff] = useState(false);
   // The server Chrome withholds access to, and a counter that re-runs the loads once granted.
   const [withheld, setWithheld] = useState<string>();
+  const [allowedServer, setAllowedServer] = useState<string>();
   const [granted, setGranted] = useState(0);
   useEffect(() => {
     setProjects(undefined);
     setCatalog(undefined);
     setWithheld(undefined);
+    setAllowedServer(undefined);
     setConnectionError("");
     setCatalogError("");
     if (!dashboard) return;
@@ -59,10 +61,13 @@ export function useGavelChoices(dashboard: { server: string; project?: string | 
     }
     const server = address.origin;
     void (async () => {
-      if (!(await hasServerAccess(server))) {
-        if (!cancelled) setWithheld(server);
+      const allowed = await hasServerAccess(server);
+      if (cancelled) return;
+      if (!allowed) {
+        setWithheld(server);
         return;
       }
+      setAllowedServer(server);
       fetchRuntimeCatalog({ server }).then(
         next => { if (!cancelled) setCatalog(next); },
         (cause: unknown) => { if (!cancelled) setCatalogError(describe(cause)); },
@@ -84,12 +89,9 @@ export function useGavelChoices(dashboard: { server: string; project?: string | 
     setAgentSessions(undefined);
     setSessionsError("");
     setAgentsOff(false);
-    if (withheld || !dashboard?.project) return;
-    const address = parseAddress(dashboard.server);
-    // An invalid address is already the connection error the dashboard effect above reports; there is nothing to list from it.
-    if ("error" in address) return;
+    if (!dashboard?.project || allowedServer !== dashboard.server) return;
     let cancelled = false;
-    new GavelClient({ server: address.origin, project: dashboard.project }).agentSessions().then(
+    new GavelClient({ server: allowedServer, project: dashboard.project }).agentSessions().then(
       list => { if (!cancelled) setAgentSessions(list); },
       (cause: unknown) => {
         if (cancelled) return;
@@ -97,7 +99,7 @@ export function useGavelChoices(dashboard: { server: string; project?: string | 
       },
     );
     return () => { cancelled = true; };
-  }, [withheld, dashboard?.server, dashboard?.project, granted]);
+  }, [allowedServer, dashboard?.server, dashboard?.project]);
   // Without agents the catalog only fed the session controls, so its failure is not shown either.
   const error = connectionError || (agentsOff ? "" : catalogError || sessionsError);
   return { projects, catalog, agentSessions, agentsOff, error, connectionError, withheld, grant };

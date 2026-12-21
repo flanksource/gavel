@@ -2,7 +2,7 @@ import { SITE_SETTINGS_KEY } from "../host/site-settings";
 import { earlyDecision } from "./early-decision";
 import { ENABLED_EVENT } from "./messages";
 
-// Runs in the page's own world at document_start on every page, before any page
+// Runs in the page's own world at document_start on approved sites, before any page
 // script: react-dom only registers with a DevTools hook that already exists.
 // It does nothing unless this site enabled the grabber in its own localStorage.
 

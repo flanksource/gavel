@@ -11,11 +11,7 @@
     "default_icon": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" }
   },
   "background": { "service_worker": "background.js" },
-  "permissions": ["scripting", "storage", "alarms"],
-  "host_permissions": ["<all_urls>"],
-  "content_scripts": [
-    { "matches": ["<all_urls>"], "js": ["bridge.js"], "run_at": "document_start" },
-    { "matches": ["<all_urls>"], "js": ["early.js"], "world": "MAIN", "run_at": "document_start" }
-  ],
+  "permissions": ["activeTab", "scripting", "storage", "alarms"],
+  "optional_host_permissions": ["https://*/*", "http://*/*", "file:///*"],
   "web_accessible_resources": [{ "resources": ["panel.html", "todo-relay.html"], "matches": ["<all_urls>"] }]
 }

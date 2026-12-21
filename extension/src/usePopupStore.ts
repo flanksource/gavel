@@ -28,7 +28,7 @@ async function readPopup(): Promise<Reading> {
   }
   let site: SiteSettings;
   try {
-    site = await readSiteSettings(tab.id);
+    site = await readSiteSettings(tab.id, tab.url);
   } catch (cause) {
     return { kind: "unreadable", scope: "site", tabId: tab.id, message: describe(cause) };
   }
@@ -45,8 +45,8 @@ const TARGET_STATUS: Record<SessionTarget, string> = {
 const entryOf = (site: SiteSettings): SiteSettings | null => (Object.keys(site).length === 0 ? null : site);
 
 /** What storage holds right now: the extension's defaults and this page's site entry, both read afresh. */
-async function readStored(tabId: number): Promise<Stored> {
-  const [global, site] = await Promise.all([readGlobalDefaults(), readSiteSettings(tabId)]);
+async function readStored({ tabId, page }: Ready): Promise<Stored> {
+  const [global, site] = await Promise.all([readGlobalDefaults(), readSiteSettings(tabId, page.url)]);
   return { global, site };
 }
 
@@ -127,9 +127,9 @@ export function usePopupStore() {
     return next;
   };
   /** The global defaults are written before the site entry, so a failed write may have changed part of the edit: show what storage holds, then fail. */
-  const failWithStored = async (tabId: number, cause: unknown): Promise<never> => {
+  const failWithStored = async (cause: unknown): Promise<never> => {
     try {
-      apply(await readStored(tabId));
+      apply(await readStored(ready()));
     } catch (rereadCause) {
       throw new Error(`${describe(cause)} (and the stored settings could not be read again: ${describe(rereadCause)})`);
     }
@@ -137,15 +137,15 @@ export function usePopupStore() {
   };
   const save = (options: { change: (before: Stored) => Stored; preserveSession: boolean }) => serialize(async () => {
     const { tabId } = ready();
-    const before = await readStored(tabId);
+    const before = await readStored(ready());
     const after = options.change(before);
     if (sameJson(before, after)) return;
     try {
       await persist({ tabId, before, after, preserveSession: options.preserveSession });
     } catch (cause) {
-      return failWithStored(tabId, cause);
+      return failWithStored(cause);
     }
-    const saved = await readStored(tabId);
+    const saved = await readStored(ready());
     apply(saved);
     await reactivate(tabId, saved);
   });
@@ -160,19 +160,12 @@ export function usePopupStore() {
   });
 
   /** The switch applies at once: the page's flag and the grabber on this tab change together, and a failed change is undone. */
-  const setEnabled = (enabled: boolean) => run(() => serialize(async () => {
-    const { tabId } = ready();
-    const { site } = await readStored(tabId);
-    const { enabled: _previous, ...others } = site;
-    await writeSiteSettings(tabId, entryOf(enabled ? { ...others, enabled: true } : others), { preserveSession: true });
-    try {
-      await requestBackground({ type: enabled ? "activate" : "deactivate", tabId });
-    } catch (cause) {
-      await writeSiteSettings(tabId, entryOf(site), { preserveSession: true });
-      throw cause;
-    }
-    apply(await readStored(tabId));
-  }), enabled ? "Enabled on this site." : "Disabled on this site.");
+  const toggle = (enabled: boolean) => serialize(async () => {
+    const { tabId, page } = ready();
+    await requestBackground({ type: "set-enabled", tabId, page: page.url, enabled });
+    apply(await readStored(ready()));
+  });
+  const setEnabled = (enabled: boolean) => run(() => toggle(enabled), enabled ? "Enabled on this site." : "Disabled on this site.");
 
   /** Settings that cannot be read are discarded and chosen again: the global defaults, or this page's entry. */
   const discard = ({ scope, tabId }: { scope: "global" | "site"; tabId: number }) => run(async () => {
