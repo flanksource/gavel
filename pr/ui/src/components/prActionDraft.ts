@@ -1,5 +1,6 @@
 import type { ModalDraft } from '@flanksource/clicky-ui/components';
 import type { PRCommitInfo } from '../types';
+import type { MergeBlock } from './prMergeStatus';
 
 export type MergeMethod = 'rebase' | 'squash' | 'merge';
 export type PendingPRAction =
@@ -12,6 +13,7 @@ export const prActionMutationKey = (repo: string, number: number) => ['prs', 'ac
 
 export type PRActionAvailability = {
   disabled: boolean;
+  mergeBlock?: MergeBlock;
   changes: EventTarget;
   anchor: HTMLSpanElement | null;
 };

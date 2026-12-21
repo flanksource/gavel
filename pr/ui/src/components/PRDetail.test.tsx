@@ -5,20 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PRDetailPanel } from './PRDetail';
 import type { GavelResultsSummary, PRItem } from '../types';
 
-// clicky-ui's SplitButton / DropdownMenu pull @floating-ui/react, which resolves
-// a duplicate React 18 under vitest and crashes on render (see PRActions.test.tsx).
-// Stub the components so the test exercises PRDetailPanel's own close-button
-// wiring, not clicky internals.
 const openModal = vi.hoisted(() => vi.fn());
-vi.mock('@flanksource/clicky-ui/components', () => ({
+vi.mock('@flanksource/clicky-ui/components', async importOriginal => ({
+  ...await importOriginal<typeof import('@flanksource/clicky-ui/components')>(),
   useModal: () => ({ openModal }),
-  Button: ({ children, onClick, title, disabled, ...rest }: any) => (
-    <button onClick={onClick} title={title} disabled={disabled} aria-label={rest['aria-label']}>{children}</button>
-  ),
-  SplitButton: ({ label, onClick, title, disabled }: { label: ReactNode; onClick?: () => void; title?: string; disabled?: boolean }) => (
-    <button onClick={onClick} title={title} disabled={disabled}>{label}</button>
-  ),
-  DropdownMenu: ({ trigger }: { trigger: ReactNode }) => <div>{trigger}</div>,
   Modal: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   useListMenuSelection: () => ({ selectedKeys: [], toggle: () => {}, selectAll: () => {}, clear: () => {} }),
 }));
@@ -48,6 +38,29 @@ function renderPRDetail(children: ReactNode) {
 }
 
 describe('PRDetailPanel', () => {
+  it('separates Git conflicts, branch requirements and failed checks with a shared header checklist', async () => {
+    const pr = makePR({ mergeable: 'MERGEABLE' });
+    const info = {
+      number: pr.number, title: pr.title, url: pr.url, author: { login: pr.author },
+      headRefName: 'feature', baseRefName: 'main', state: 'OPEN', isDraft: false, reviewDecision: '',
+      mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED',
+      statusCheckRollup: [{ name: 'Go Format Check', status: 'COMPLETED', conclusion: 'FAILURE' }],
+    };
+    renderPRDetail(<PRDetailPanel pr={pr} detail={{ pr: info }} loading={false} />);
+    expect(screen.queryByText('MERGEABLE')).toBeNull();
+    const trigger = screen.getByRole('button', { name: /No Git conflicts.*Blocked.*1 failed check/i });
+    fireEvent.mouseEnter(trigger);
+    expect((await screen.findByRole('tooltip')).textContent).toContain('Go Format Check');
+    fireEvent.click(trigger);
+    fireEvent.mouseLeave(trigger);
+    const dropdown = await screen.findByRole('menu', { name: 'Merge details' });
+    expect(Array.from(dropdown.querySelectorAll('li'), row => row.textContent)).toEqual([
+      'Git conflictsNone', 'Branch requirementsBlocked', 'Go Format CheckFailed',
+    ]);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Close' }));
+    expect(screen.queryByRole('menu', { name: 'Merge details' })).toBeNull();
+  });
+
   it('renders inline and block Markdown in an expanded PR comment', () => {
     const guideUrl = 'https://example.com/guide';
     const comment = {

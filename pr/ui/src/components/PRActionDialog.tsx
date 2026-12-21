@@ -4,6 +4,7 @@ import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-quer
 import { SessionTail } from '@flanksource/clicky-ui/ai';
 import { Button, Modal, SegmentedControl, Switch, zIndex, type HostedModalProps, type ModalFormDefinition, type SegmentedOption } from '@flanksource/clicky-ui/components';
 import { UiGitGraph, UiGitMerge, UiGitPr, UiRocket, UiSparkles } from '@flanksource/clicky-ui/icons';
+import { MergeChecklist } from './MergeChecklist';
 import { HttpError, mutationJSON, queryKeys } from '../query';
 import { usePromptRun } from './promptRun';
 import { PRCommitList } from './PRCommitList';
@@ -52,6 +53,7 @@ function PRActionDialog({ initialDraft, modalProps, submit }: HostedModalProps) 
     return () => availability?.changes.removeEventListener('change', listener);
   }
   const disabled = useSyncExternalStore(subscribe, () => availability?.disabled ?? false);
+  const mergeBlock = useSyncExternalStore(subscribe, () => availability?.mergeBlock);
   const anchor = useSyncExternalStore(subscribe, () => availability?.anchor ?? null);
   const queryClient = useQueryClient();
   const mutationKey = prActionMutationKey(draft.repo, draft.number);
@@ -70,10 +72,11 @@ function PRActionDialog({ initialDraft, modalProps, submit }: HostedModalProps) 
   });
   const busy = disabled || mutations > 0 || rebase.active;
   const { pending } = draft;
+  const mergeDisabled = pending.type === 'merge' && !!mergeBlock && (!pending.auto || mergeBlock.conflicts === 'Present');
   const copy = actionCopy(draft);
 
   function confirm() {
-    if (busy || availability?.disabled || queryClient.isMutating({ mutationKey, exact: true }) > 0) return;
+    if (busy || mergeDisabled || availability?.disabled || queryClient.isMutating({ mutationKey, exact: true }) > 0) return;
     setDismissedError(undefined);
     void submit({
       draft,
@@ -161,7 +164,7 @@ function PRActionDialog({ initialDraft, modalProps, submit }: HostedModalProps) 
                 <UiSparkles />Rebase with AI
               </Button>
             ) : (
-              <Button onClick={confirm} disabled={busy || !!conflict || rebaseRefused}>{copy.label}</Button>
+              <Button onClick={confirm} disabled={busy || mergeDisabled || !!conflict || rebaseRefused}>{copy.label}</Button>
             )}
           </div>
         }
@@ -186,9 +189,10 @@ function PRActionDialog({ initialDraft, modalProps, submit }: HostedModalProps) 
               <SegmentedControl aria-label="Merge method" size="sm" value={pending.method}
                 options={draft.provider === 'gitlab' ? methods.filter(method => method.id !== 'rebase') : methods} onChange={chooseMethod} />
               {draft.provider !== 'gitlab' && (
-                <Switch checked={pending.auto} disabled={busy} onChange={auto => setDraft({ ...draft, pending: { ...pending, auto } })}
+                <Switch checked={pending.auto} disabled={busy || (!!mergeBlock && pending.auto)} onChange={auto => setDraft({ ...draft, pending: { ...pending, auto } })}
                   label={<span className="inline-flex items-center gap-1.5 text-sm"><UiRocket className="text-xs" />Auto-merge</span>} />
               )}
+              {mergeBlock && <MergeChecklist block={mergeBlock} />}
               {pending.method !== 'rebase' && (
                 <div className="space-y-1.5">
                   <input className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm font-medium"

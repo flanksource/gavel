@@ -14,6 +14,8 @@ import { Avatar } from './Avatar';
 import { WorkflowRunView } from './WorkflowView';
 import { BotCommentBody, BotBadge } from './BotComment';
 import type { WorkflowRun } from '../types';
+import { prMergeStatus } from './prMergeStatus';
+import { MergeSummary } from './MergeChecklist';
 import {
   UiActivity,
   UiAdd,
@@ -33,7 +35,6 @@ import {
   UiError,
   UiEye,
   UiGitGraph,
-  UiGitMerge,
   UiGraph,
   UiJson,
   UiLinkExternal,
@@ -459,6 +460,7 @@ function BranchLink({ pr, projects, branch }: { pr: PRItem; projects: Project[];
 function PRHeader({ pr, detail, projects, action }: { pr: PRItem; detail: PRDetail | null; projects: Project[]; action?: ReactNode }) {
   const info = detail?.pr;
   const authorAvatarUrl = pr.authorAvatarUrl || info?.author?.avatarUrl;
+  const { label: mergeStatus, block } = prMergeStatus(pr, info);
   return (
     <div>
       <div className="flex items-start gap-3 mb-2">
@@ -505,7 +507,7 @@ function PRHeader({ pr, detail, projects, action }: { pr: PRItem; detail: PRDeta
           <span className="text-muted-foreground mx-1">→</span>
           <BranchLink pr={pr} projects={projects} branch={pr.target} />
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className={stateColor(pr.state, pr.isDraft)}>
             {pr.isDraft ? 'Draft' : pr.state}
           </span>
@@ -517,18 +519,14 @@ function PRHeader({ pr, detail, projects, action }: { pr: PRItem; detail: PRDeta
               </span>
             </>
           )}
-          {(pr.mergeable || info?.mergeable) && (() => {
-            const m = pr.mergeable || info?.mergeable || '';
-            return (
-              <>
-                <span className="text-muted-foreground/50">|</span>
-                <span className={m === 'MERGEABLE' ? 'text-green-600' : m === 'CONFLICTING' ? 'text-red-600' : 'text-yellow-600'}>
-                  {m === 'CONFLICTING' && <UiGitMerge className="mr-0.5" />}
-                  {m}
-                </span>
-              </>
-            );
-          })()}
+          {mergeStatus && (
+            <>
+              <span className="text-muted-foreground/50">|</span>
+              {block ? <MergeSummary block={block} /> : (
+                <span className={mergeStatus === 'MERGEABLE' ? 'text-green-600' : 'text-yellow-600'}>{mergeStatus}</span>
+              )}
+            </>
+          )}
         </div>
       </div>
     </div>

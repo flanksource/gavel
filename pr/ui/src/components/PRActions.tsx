@@ -7,6 +7,7 @@ import { UiCheck, UiEllipsis, UiGitMerge, UiSync } from '@flanksource/clicky-ui/
 import type { IconProps } from '@flanksource/clicky-ui/icons';
 import type { ComponentType } from 'react';
 import type { PRItem, PRDetail } from '../types';
+import { prMergeStatus } from './prMergeStatus';
 import { prActionFormKey, prActionMutationKey, type MergeMessageSource, type PendingPRAction, type PRActionAvailability } from './prActionDraft';
 
 // ExtraAction is a caller-supplied button (e.g. "New todo") folded into the PR
@@ -72,7 +73,10 @@ export function PRActions({
   const nodeId = info?.nodeId;
   const state = (info?.state || pr.state || '').toUpperCase();
   const isDraft = info?.isDraft ?? pr.isDraft ?? false;
-  const mergeable = (info?.mergeable || pr.mergeable || '').toUpperCase();
+  const { label, reason, block } = useMemo(() => prMergeStatus(pr, info), [pr, info]);
+  const blocked = label === 'BLOCKED';
+  const autoOnly = blocked && provider !== 'gitlab';
+  const mergeLabel = autoOnly ? 'Auto-merge' : 'Merge';
   const base = info?.baseRefName || pr.target;
   const behind = pr.behind ?? 0;
   // Only OPEN PRs are actionable; merged/closed ones have nothing to merge or
@@ -81,23 +85,21 @@ export function PRActions({
   const loading = disabled || actionBusy || !info || (!connection && !nodeId) || (connection && !info.headRefOid);
   useLayoutEffect(() => {
     availability.disabled = disabled;
+    availability.mergeBlock = block;
     availability.changes.dispatchEvent(new Event('change'));
-  }, [availability, disabled]);
-  const conflicting = mergeable === 'CONFLICTING' || info?.mergeReadiness?.state === 'conflicting';
-  const mergeDisabled = loading || isDraft || conflicting;
+  }, [availability, disabled, block]);
+  const mergeDisabled = loading || isDraft || label === 'CONFLICTING' || (blocked && !autoOnly);
   const mergeDisabledReason = disabled
     ? 'Wait for the TODO turn to finish'
     : loading
     ? 'Loading PR details…'
     : isDraft
       ? 'PR is a draft — mark it ready for review first'
-      : conflicting
-        ? 'Resolve merge conflicts before merging'
-        : undefined;
+      : reason;
 
   // Merging opens one confirmation that picks the method; rebase is the default, and a GitLab
   // merge request's is a merge commit.
-  const openMerge = () => open({ type: 'merge', method: defaultMethod, auto: false });
+  const openMerge = () => open({ type: 'merge', method: defaultMethod, auto: autoOnly });
 
   const extraItems: DropdownMenuItem[] = extras.map(x => ({
     label: menuLabel(x.icon, x.label),
@@ -117,7 +119,7 @@ export function PRActions({
             onSelect: () => open({ type: 'approve' as const }),
           },
           {
-            label: menuLabel(UiGitMerge, 'Merge'),
+            label: menuLabel(UiGitMerge, mergeLabel),
             title: mergeDisabledReason ?? 'Merge options',
             disabled: mergeDisabled,
             onSelect: openMerge,
@@ -203,7 +205,7 @@ export function PRActions({
               onClick={openMerge}
             >
               <UiGitMerge className="text-xs" />
-              Merge
+              {mergeLabel}
             </Button>
           </span>
 

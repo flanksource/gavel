@@ -101,6 +101,49 @@ afterEach(() => {
 });
 
 describe('PRActions responsive collapse', () => {
+  it('lists Git conflicts first and each failed check separately in the merge dialog', () => {
+    const statusCheckRollup = ['Format', 'Build', 'Tests'].map(name => ({
+      name, status: 'COMPLETED', conclusion: name === 'Build' ? 'SUCCESS' : 'FAILURE',
+    }));
+    renderActions({ detail: { pr: {
+      ...mergeDetail.pr!, mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED', statusCheckRollup,
+    } } });
+    fireEvent.click(screen.getByRole('button', { name: 'Auto-merge' }));
+    const list = screen.getByRole('list', { name: 'Merge checklist' });
+    expect(Array.from(list.children, row => row.textContent)).toEqual([
+      'Git conflictsNone', 'Branch requirementsBlocked', 'FormatFailed', 'TestsFailed',
+    ]);
+  });
+
+  it('keeps failed checks below new conflicts while auto-merge confirmation is open', () => {
+    const pr = { ...mergeDetail.pr!, mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED',
+      statusCheckRollup: [{ name: 'Build', status: 'COMPLETED', conclusion: 'FAILURE' }] };
+    const view = renderActions({ detail: { pr } });
+    fireEvent.click(screen.getByRole('button', { name: 'Auto-merge' }));
+    const conflict = { pr: { ...pr, mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' } };
+    view.rerender(view.tree(<PRActions pr={makePR()} detail={conflict} />));
+    const list = screen.getByRole('list', { name: 'Merge checklist' });
+    expect(Array.from(list.children, row => row.textContent)).toEqual(['Git conflictsPresent', 'BuildFailed']);
+    expect((screen.getByRole('button', { name: 'Enable auto-merge' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('offers only auto-merge when GitHub blocks immediate merging', () => {
+    renderActions({ detail: { pr: { ...mergeDetail.pr!, mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED' } } });
+    expect(screen.queryByRole('button', { name: 'Merge' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Auto-merge' }));
+    expect(screen.getByRole('button', { name: 'Enable auto-merge' })).toBeTruthy();
+    expect((screen.getByRole('switch', { name: /Auto-merge/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('disables immediate merge when a block arrives during confirmation', () => {
+    const view = renderActions();
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
+    const blocked = { pr: { ...mergeDetail.pr!, mergeStateStatus: 'BLOCKED' } };
+    view.rerender(view.tree(<PRActions pr={makePR()} detail={blocked} />));
+    expect(screen.getByRole('list', { name: 'Merge checklist' }).firstElementChild?.textContent).toBe('Git conflictsUnknown');
+    expect((screen.getByRole('button', { name: 'Merge' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('disables mutations while the parent TODO run is active, including an open confirmation', () => {
     const view = renderActions();
     fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
