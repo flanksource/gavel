@@ -202,7 +202,17 @@ func (s *Server) commentReadView(ctx context.Context) (func(CommentRow) CommentR
 	return func(row CommentRow) CommentRow {
 		if len(names) > 0 {
 			label(&row.Author)
-			// The backing array belongs to the shared listing.
+			// The pointers and message backing array belong to the shared listing.
+			if row.Assignee != nil {
+				assignee := *row.Assignee
+				label(&assignee)
+				row.Assignee = &assignee
+			}
+			if row.Outcome != nil {
+				outcome := *row.Outcome
+				label(&outcome.Actor)
+				row.Outcome = &outcome
+			}
 			row.Messages = slices.Clone(row.Messages)
 			for i := range row.Messages {
 				label(&row.Messages[i].Author)
