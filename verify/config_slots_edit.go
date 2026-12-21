@@ -55,6 +55,13 @@ func (e *SlotEdit) Values() map[string]any {
 	set("global", e.current.Global)
 	set("projectDefault", e.current.ProjectDefault)
 	values["adaptive"] = e.current.Adaptive
+	set("cpuTarget", e.current.CPUTarget)
+	for name, limit := range e.current.Tools {
+		set("tools."+name, &limit)
+	}
+	for name, limit := range e.current.Linters {
+		set("linters."+name, &limit)
+	}
 	if g := e.current.Go; g != nil {
 		set("compile", g.Compile)
 		set("link", g.Link)
@@ -83,11 +90,23 @@ func (e *SlotEdit) parse(values map[string]any) (slots.Config, error) {
 		if isText && limit == "" {
 			continue
 		}
+		kind, name, named := strings.Cut(key, ".")
 		switch {
+		case named && isText && (kind == "tools" || kind == "linters"):
+			group := &next.Tools
+			if kind == "linters" {
+				group = &next.Linters
+			}
+			if *group == nil {
+				*group = make(map[string]slots.Value)
+			}
+			(*group)[name] = limit
 		case key == "global" && isText:
 			next.Global = &limit
 		case key == "projectDefault" && isText:
 			next.ProjectDefault = &limit
+		case key == "cpuTarget" && isText:
+			next.CPUTarget = &limit
 		case key == "project" && isText:
 			next.Project = &limit
 		case key == "compile" && isText:
@@ -117,7 +136,7 @@ func (e *SlotEdit) Preview(values map[string]any) (string, error) {
 	if sameYAML(next, e.current) {
 		return "", nil
 	}
-	if next == (slots.Config{}) {
+	if reflect.ValueOf(next).IsZero() {
 		e.next = &next
 		return "Remove the slots section", nil
 	}
@@ -137,7 +156,7 @@ func (e *SlotEdit) Save() error {
 		if !bytes.Equal(data, e.original) {
 			return nil, errors.New("configuration changed during editing, reopen the form")
 		}
-		if *e.next == (slots.Config{}) {
+		if reflect.ValueOf(*e.next).IsZero() {
 			return removeYAMLEntry(data, []string{"slots"})
 		}
 		return upsertYAMLEntry(data, []string{"slots"}, *e.next)

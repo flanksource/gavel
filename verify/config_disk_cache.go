@@ -14,9 +14,8 @@ import (
 	"github.com/gofrs/flock"
 )
 
-// configCacheVersion 2 keys layers by file path, since a directory now holds
-// its .gavel.yaml and snippets.
-const configCacheVersion = 2
+// Older cached layers may have discarded named tool and linter limits.
+const configCacheVersion = 3
 
 type configDiskLayer struct {
 	Exists bool            `json:"exists"`

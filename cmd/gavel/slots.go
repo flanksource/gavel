@@ -29,8 +29,9 @@ func init() {
 	configure := clicky.AddNamedCommandWithContext("configure", cmd, SlotConfigureOptions{}, runSlotConfigure)
 	configure.Short = "Interactively configure machine-wide limits or this repository's share"
 	configure.Example = "  gavel slots configure\n  gavel slots configure --project"
+	addSlotDaemonCommands(cmd)
 	cmd.Short = "List the machine-wide slots every gavel process holds or waits for"
-	cmd.Long = "Lists global, Go compiler, Go linker and repository pools with the processes holding or waiting for slots. " +
+	cmd.Long = "Lists global, tool, linter and repository pools with the processes holding or waiting for slots. " +
 		"Running gavel processes also publish their test and lint progress, which `telltale top` shows live."
 }
 
@@ -47,7 +48,7 @@ func runSlots(ctx context.Context, opts SlotsOptions) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	pools, err := slots.Inspect(dirs.User.Cache, limits.Go)
+	pools, err := slots.Inspect(dirs.User.Cache, limits)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +91,7 @@ func projectPools(pools []slots.PoolStatus, project string) []slots.PoolStatus {
 	resolveSlotProjects(pools)
 	var kept []slots.PoolStatus
 	for _, pool := range pools {
-		if pool.Name == "global" || strings.HasPrefix(pool.Name, "go/") || pool.Name == project {
+		if !strings.HasPrefix(pool.Name, "project/") || pool.Name == project {
 			kept = append(kept, pool)
 		}
 	}
@@ -160,16 +161,19 @@ func (p slotPressure) Pretty() api.Text {
 		style = "text-green-500"
 	case slots.HostSwapping, "probe-unavailable":
 		style = "text-red-500 font-bold"
-	case "recovering":
+	case "recovering", "on-target":
 		style = "text-blue-500"
 	}
 	label := map[string]string{
 		"": "healthy", slots.HostSwapping: "swapping", "cpu-pressure": "CPU", "memory-pressure": "memory",
-		"waiting-for-sample": "sampling", "probe-unavailable": "no probe",
+		"kernel-pressure": "kernel", "on-target": "on target", "waiting-for-sample": "sampling", "probe-unavailable": "no probe",
 	}
 	t := clicky.Text(cmp.Or(label[p.Reason], p.Reason), style)
 	if p.SampleAge != "" {
 		t = t.Space().Append(p.SampleAge, "text-gray-500")
+	}
+	if p.Target > 0 {
+		t = t.Append(fmt.Sprintf(" CPU %.0f%% (kernel %.0f%%) target %.0f%%", 100*p.Busy, 100*p.Kernel, 100*p.Target), "text-gray-500")
 	}
 	if p.SwapOut > 0 {
 		t = t.NewLine().Append("↑", "text-red-500").Add(api.HumanizeBytes(int64(p.SwapOut))).Append("/s")
