@@ -722,6 +722,9 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 			status, message := "succeeded", ""
 			if err != nil {
 				status, message = "failed", err.Error()
+				if errors.Is(err, context.Canceled) {
+					status = "cancelled"
+				}
 			}
 			// A stop has already recorded its reason on the run and cancelled the run's context with it.
 			_ = d.finish(context.WithoutCancel(ctx), id, status, nil, message)
