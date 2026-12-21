@@ -21,6 +21,7 @@ import (
 	"github.com/flanksource/gavel/fixtures"
 	"github.com/flanksource/gavel/internal/database"
 	ui "github.com/flanksource/gavel/pr/ui"
+	"github.com/flanksource/gavel/slots"
 	"github.com/flanksource/gavel/workspace"
 	"github.com/spf13/cobra"
 	"gorm.io/gorm"
