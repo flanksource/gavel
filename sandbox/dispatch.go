@@ -124,16 +124,11 @@ func (d *Dispatcher) ModelKey(ctx context.Context, org uuid.UUID, user *uuid.UUI
 		}
 		return key, true, nil
 	}
-	if user != nil {
-		personal, err := d.Keys.PersonalInUse(ctx, *user, provider)
-		if err != nil {
-			return key, false, err
-		}
-		if personal != nil {
-			return *personal, true, nil
-		}
+	selected, err := d.Keys.RunKey(ctx, org, user, provider)
+	if selected == nil {
+		return key, false, err
 	}
-	return d.Keys.InUseOf(ctx, org, provider)
+	return *selected, true, nil
 }
 
 // credentials pins a key of each provider the run calls, as ModelKey picks them, an agent run's

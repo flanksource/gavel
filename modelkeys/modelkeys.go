@@ -457,6 +457,21 @@ func (s Store) InUse(ctx context.Context, org uuid.UUID) ([]Summary, error) {
 	return keys, nil
 }
 
+// RunKey prefers a personal key unless a preset explicitly names a token in the dispatcher.
+func (s Store) RunKey(ctx context.Context, org uuid.UUID, user *uuid.UUID, provider string) (*Summary, error) {
+	if user != nil {
+		key, err := s.PersonalInUse(ctx, *user, provider)
+		if err != nil || key != nil {
+			return key, err
+		}
+	}
+	key, ok, err := s.InUseOf(ctx, org, provider)
+	if !ok || err != nil {
+		return nil, err
+	}
+	return &key, nil
+}
+
 // InUseOf returns the key org's runs of provider use; ok is false when org has none of provider's.
 func (s Store) InUseOf(ctx context.Context, org uuid.UUID, provider string) (key Summary, ok bool, err error) {
 	keys, err := s.InUse(ctx, org)

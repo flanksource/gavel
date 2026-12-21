@@ -308,37 +308,45 @@ func hostedActionSpec(dir string, cfg verify.GavelConfig, engine *lifecycle.Engi
 	return resolved, action.SetOutputSchema(&resolved.Spec)
 }
 
-// Pin the first repository-declared candidate the organization has a key for. A run must not
+// Pin the first repository-declared candidate the caller has a key for. A run must not
 // silently fall back to another model after the user has confirmed its preview.
 func (s *Server) lifecycleModel(ctx context.Context, input *promptrun.Input) string {
 	if !s.hasAgentSandbox() {
 		return "No sandbox is configured for hosted actions."
 	}
 	d := s.agentRuns.Dispatcher
-	providers := map[string]bool{}
-	if d.CredentialURI != nil {
-		keys, err := d.Keys.InUse(ctx, s.orgID())
-		if err != nil {
-			return "Could not check the organization's model keys."
-		}
-		for _, key := range keys {
-			providers[key.Provider] = true
-		}
-	}
+	keys := map[string]*modelkeys.Summary{}
+	warning := "No active key for the configured models. Add a personal key in your profile or ask an admin to configure an organization key."
 	var incompatible error
 	for _, candidate := range input.Resolved.Spec.Candidates() {
 		model, err := api.ResolveModel(candidate)
-		provider := ""
-		if err == nil {
-			provider = model.Provider.Name
-		}
-		// An OpenRouter model runs on Captain's Claude transport with the organization's
-		// OpenRouter key.
-		if strings.HasPrefix(candidate.Name, modelkeys.OpenRouterModelPrefix) {
-			provider = "openrouter"
-		}
-		if err != nil || d.CredentialURI != nil && !providers[provider] {
+		if err != nil {
 			continue
+		}
+		if d.CredentialURI != nil {
+			provider := model.Provider.Name
+			// OpenRouter uses Captain's Claude transport but its own credential.
+			if strings.HasPrefix(candidate.Name, modelkeys.OpenRouterModelPrefix) {
+				provider = "openrouter"
+			}
+			key, checked := keys[provider]
+			if !checked {
+				key, err = d.Keys.RunKey(ctx, s.orgID(), tenant.FromContext(ctx).UserID, provider)
+				if err != nil {
+					return "Could not check model keys. Try again."
+				}
+				keys[provider] = key
+			}
+			if key == nil {
+				continue
+			}
+			if _, ok := modelkeys.KindOf(*key); !ok {
+				if key.Personal {
+					return "Your personal model key type is no longer supported. Replace it in your profile."
+				}
+				warning = "The organization's model key type is no longer supported. Add a personal key in your profile or ask an admin to replace the organization key."
+				continue
+			}
 		}
 		// Some agents require a native sandbox to enforce read-only review.
 		// Don't offer them on Substrate or relax the review's permissions.
@@ -355,7 +363,7 @@ func (s *Server) lifecycleModel(ctx context.Context, input *promptrun.Input) str
 	if incompatible != nil {
 		return "No compatible hosted model for this action. " + incompatible.Error()
 	}
-	return "No active key for the configured models. Check Settings → Model keys."
+	return warning
 }
 
 func (s *Server) lifecycleRunWarning(ctx context.Context, model api.Model) string {
