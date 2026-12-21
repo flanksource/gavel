@@ -143,6 +143,7 @@ type installationStatus struct {
 	ID          int64  `json:"id"`
 	Account     string `json:"account"`
 	AccountType string `json:"accountType"`
+	AvatarURL   string `json:"avatarUrl,omitempty"`
 	Status      string `json:"status"`
 }
 
@@ -172,7 +173,7 @@ func (l *GitHubLink) installations(w http.ResponseWriter, r *http.Request) {
 				status = "linked"
 			}
 		}
-		list[i] = installationStatus{ID: installation.ID, Account: installation.Account.Login, AccountType: installation.Account.Type, Status: status}
+		list[i] = installationStatus{ID: installation.ID, Account: installation.Account.Login, AccountType: installation.Account.Type, AvatarURL: installation.Account.AvatarURL, Status: status}
 	}
 	writeJSON(w, list)
 }
