@@ -29,6 +29,7 @@ import (
 	"github.com/flanksource/gavel/commitauthor"
 	"github.com/flanksource/gavel/internal/database"
 	"github.com/flanksource/gavel/sandbox"
+	"github.com/flanksource/gavel/sandbox/agent"
 	"github.com/flanksource/gavel/sandbox/runclient"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/todos/lifecycle"
@@ -175,14 +176,14 @@ func newHostedRun(t *testing.T, env *environment) *hostedRun {
 	gitRun(t, work, "clone", "-q", "--bare", work, gitDir)
 	logs := blob.Local(t.TempDir())
 	hosted := &hostedRun{logs: logs, gitDir: gitDir, base: gitRun(t, work, "rev-parse", "HEAD"), todo: uuid.New(), org: org}
-	hosted.runner = &SubstrateRunner{
+	hosted.runner = &SubstrateRunner{TodoID: hosted.todo, Runner: agent.Runner{
 		Dispatcher: &sandbox.Dispatcher{
 			DB: db, Executor: &exitingExecutor{}, Server: "http://gavel.gavel.svc:8080", TokenKey: []byte(strings.Repeat("k", 32)),
 			Logs: func(uuid.UUID) blob.Store { return logs }, Limits: sandbox.Limits{Timeout: time.Hour},
 		},
 		Sources: sources,
 		Backend: map[string]any{"envAPI": "env.example:443", "control": "control.example:443", "image": "ghcr.io/flanksource/gavel-runner@sha256:" + strings.Repeat("0", 64)},
-		Scope:   tenant.Scope{OrgID: org}, Repo: repo, SHA: hosted.base, TodoID: hosted.todo,
+		Scope:   tenant.Scope{OrgID: org}, Repo: repo, SHA: hosted.base,
 		RunAPI: runAPIFor(t, []byte(strings.Repeat("k", 32))),
 		Transcripts: func(_ context.Context, run sandbox.RunRecord, source, name string, data io.Reader) ([]string, error) {
 			content, err := io.ReadAll(data)
@@ -190,7 +191,7 @@ func newHostedRun(t *testing.T, env *environment) *hostedRun {
 			hosted.transcripts = append(hosted.transcripts, run.Org.String()+" "+source+"/"+name+" "+string(content))
 			return nil, nil
 		},
-	}
+	}}
 	api.RegisterSandbox(api.SandboxSubstrate, func(config api.SandboxConfig) (api.Sandbox, error) {
 		env.selection = config
 		return env, nil
@@ -257,7 +258,7 @@ func TestSubstrateRunnerGivesTheEnvironmentTheVariablesItsCredentialsAreReadWith
 	hosted := newHostedRun(t, &environment{t: t})
 	recorded := &sandbox.RecordedRun{ID: uuid.New(), Env: sandbox.GitHubCredentialEnv("acme")}
 
-	runEnv := hosted.runner.runOptions(recorded, hosted.base, "gavel/branch")["env"].(map[string]string)
+	runEnv := hosted.runner.RunOptions(recorded, hosted.base, "gavel/branch")["env"].(map[string]string)
 	assert.Equal(t, "github.com/acme/*", runEnv["GOPRIVATE"])
 	assert.Equal(t, "Authorization: "+substrate.Placeholder, runEnv["GIT_CONFIG_VALUE_0"])
 	assert.Equal(t, "off", runEnv["GAVEL_DB"], "the run's own variables stay")

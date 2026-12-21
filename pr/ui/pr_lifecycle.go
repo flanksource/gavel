@@ -4,20 +4,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
-	"sync"
 
 	"github.com/flanksource/captain/pkg/api"
 	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/promptrun"
-	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/github"
 	prlifecycle "github.com/flanksource/gavel/pr/lifecycle"
 	"github.com/flanksource/gavel/pr/provider"
-	"github.com/flanksource/gavel/tenant"
+	"github.com/flanksource/gavel/sandbox/agent"
 	"github.com/flanksource/gavel/workflows"
 	"github.com/google/uuid"
 )
@@ -35,13 +32,6 @@ type prLifecyclePrepared struct {
 	Spec     api.ResolvedSpec `json:"spec"`
 	SpecHash string           `json:"specHash"`
 }
-
-type prLifecycleControl struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-}
-
-var prLifecycleControls sync.Map
 
 func (s *Server) prLifecycleHost(r *http.Request) (prlifecycle.Host, error) {
 	project, err := getProject(r.Context(), r.URL.Query().Get("project"))
@@ -169,29 +159,11 @@ func (s *Server) handlePRLifecycle(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) startPRLifecycle(w http.ResponseWriter, r *http.Request, input promptrun.Input, execute func(context.Context, promptrun.Input) (promptrun.Result, error)) {
-	run, err := promptrun.Admit(r.Context(), input)
+	run, err := agent.Start(r.Context(), s.context(), input, execute)
 	if err != nil {
 		respondError(w, http.StatusConflict, err.Error())
 		return
 	}
-	runCtx, cancel := context.WithCancel(tenant.WithScope(s.context(), tenant.FromContext(r.Context())))
-	control := &prLifecycleControl{cancel: cancel, done: make(chan struct{})}
-	prLifecycleControls.Store(run.ID, control)
-	go func() {
-		defer cancel()
-		defer close(control.done)
-		defer prLifecycleControls.Delete(run.ID)
-		if _, err := execute(runCtx, input); err != nil {
-			logger.Errorf("PR lifecycle run %s: %v", run.ID, err)
-			outcome := promptrun.Outcome{State: captaindb.PromptRunStateFailed, Error: err.Error()}
-			if runCtx.Err() != nil {
-				outcome.State = captaindb.PromptRunStateCancelled
-			}
-			if _, settleErr := promptrun.Settle(context.WithoutCancel(runCtx), input.Record.DB, run.ID, outcome); settleErr != nil && !errors.Is(settleErr, promptrun.ErrRunFinished) {
-				logger.Errorf("settle PR lifecycle run %s: %v", run.ID, settleErr)
-			}
-		}
-	}()
 	if s.hosted {
 		respondJSON(w, http.StatusAccepted, map[string]any{"id": run.ID})
 		return
@@ -215,14 +187,7 @@ func cancelPRLifecycle(w http.ResponseWriter, r *http.Request, host prlifecycle.
 func stopPRLifecycle(w http.ResponseWriter, r *http.Request, db *captaindb.DB, run *captaindb.PromptRun, hosted bool) {
 	id := run.ID
 	var err error
-	if value, ok := prLifecycleControls.Load(id); ok {
-		control := value.(*prLifecycleControl)
-		control.cancel()
-		select {
-		case <-control.done:
-		case <-r.Context().Done():
-			return
-		}
+	if agent.Stop(r.Context(), id) {
 		run, err = db.GetPromptRun(r.Context(), id)
 	} else {
 		if run.State == captaindb.PromptRunStateRunning {

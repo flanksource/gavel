@@ -15,6 +15,7 @@ import (
 	"github.com/flanksource/gavel/github/cache"
 	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/sandbox"
+	"github.com/flanksource/gavel/sandbox/agent"
 	"github.com/flanksource/gavel/tenant"
 	"github.com/flanksource/gavel/todos/lifecycle"
 	"github.com/flanksource/gavel/todos/native"
@@ -170,11 +171,11 @@ func (s *Server) substrateRunner(ctx context.Context, workspace HostedWorkspace,
 	if err != nil {
 		return nil, err
 	}
-	return &remote.SubstrateRunner{
+	return &remote.SubstrateRunner{TodoID: id, Runner: agent.Runner{
 		Dispatcher: s.agentRuns.Dispatcher, Sources: s.agentRuns.Sources, Backend: s.agentRuns.Substrate,
-		Scope: scope, Repo: workspace.Repo, SHA: workspace.SHA, TodoID: id,
+		Scope: scope, Repo: workspace.Repo, SHA: workspace.SHA,
 		Transcripts: s.agentRuns.Transcripts.Keep, Seeds: s.agentRuns.Transcripts.Seeds, RunAPI: s.agentRuns.RunAPI, Author: author,
-	}, nil
+	}}, nil
 }
 
 // runAuthor is who the commits of a run scope's user starts are by, as their commit identity
