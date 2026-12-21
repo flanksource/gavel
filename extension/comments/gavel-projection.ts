@@ -160,7 +160,7 @@ export function project(
     ...(c.outcome
       ? {
           closedAt: new Date(c.outcome.at).toISOString(),
-          closedBy: fields.closedBy ?? authorFor(c.outcome.actor),
+          closedBy: author(c.outcome.actor, fields.closedBy),
         }
       : {}),
     ...(capture && fields.element
