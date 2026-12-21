@@ -146,6 +146,9 @@
           "minimum": 0,
           "type": "integer"
         },
+        "requestTimeout": {
+          "type": "string"
+        },
         "timeout": {
           "type": "string"
         }
@@ -5529,6 +5532,20 @@
           "description": "Enable CPU and memory pressure scheduling and terminate supervised tests during sustained swap activity. Read only from ~/.gavel.yaml. When global is omitted, the effective CPU count is the ceiling.",
           "type": "boolean"
         },
+        "cpuTarget": {
+          "description": "Busy share of host CPU time adaptive admission steers toward, from 10% to 95%; defaults to 75%. Read only from ~/.gavel.yaml.",
+          "oneOf": [
+            {
+              "maximum": 95,
+              "minimum": 10,
+              "type": "integer"
+            },
+            {
+              "pattern": "^([1-8][0-9]|9[0-5])%?$",
+              "type": "string"
+            }
+          ]
+        },
         "global": {
           "description": "Maximum across all projects; read only from ~/.gavel.yaml. Project configuration cannot override it. A positive integer or a percentage (1% through 100%) of CPU cores, rounded down with a minimum of 1. Omit to leave this pool unlimited.",
           "oneOf": [
@@ -5579,6 +5596,26 @@
           },
           "type": "object"
         },
+        "linters": {
+          "additionalProperties": {
+            "description": "Maximum concurrent invocations. A positive integer or a percentage (1% through 100%) of CPU cores, rounded down with a minimum of 1. Omit to leave this pool unlimited.",
+            "oneOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "pattern": "^([1-9][0-9]*|([1-9]|[1-9][0-9]|100)%)$",
+                "type": "string"
+              }
+            ]
+          },
+          "description": "Independent machine-wide limits by canonical linter name in ~/.gavel.yaml. Linter pools take precedence over tools. Unmatched commands use shared slots.",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9_+@-][a-zA-Z0-9_+@.-]*$"
+          },
+          "type": "object"
+        },
         "project": {
           "description": "Project's maximum, overriding the home projectDefault; it never bypasses the global pool. A positive integer or a percentage (1% through 100%) of CPU cores, rounded down with a minimum of 1. Omit to leave this pool unlimited.",
           "oneOf": [
@@ -5604,6 +5641,26 @@
               "type": "string"
             }
           ]
+        },
+        "tools": {
+          "additionalProperties": {
+            "description": "Maximum concurrent invocations. A positive integer or a percentage (1% through 100%) of CPU cores, rounded down with a minimum of 1. Omit to leave this pool unlimited.",
+            "oneOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "pattern": "^([1-9][0-9]*|([1-9]|[1-9][0-9]|100)%)$",
+                "type": "string"
+              }
+            ]
+          },
+          "description": "Independent machine-wide limits by executable basename in ~/.gavel.yaml. Linter pools take precedence over tools. Unmatched commands use shared slots.",
+          "propertyNames": {
+            "pattern": "^[a-zA-Z0-9_+@-][a-zA-Z0-9_+@.-]*$"
+          },
+          "type": "object"
         }
       },
       "type": "object"

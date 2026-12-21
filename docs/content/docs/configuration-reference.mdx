@@ -61,13 +61,22 @@ flagged rather than silently ignored.
 
 Run `gavel slots configure` to edit the global ceiling, default project share, Go compiler and linker limits, and the two adaptive scheduling settings in `~/.gavel.yaml`. Use `gavel slots configure --project` to edit only the current repository's override. Clear a limit to remove it. Review the YAML and choose **Save** to apply the change. **Cancel** leaves the file untouched. Go commands also need the [Go tool hook](#go-compiler-and-linker-limits).
 
-`slots.global` and `slots.projectDefault` are read only from `~/.gavel.yaml`. A project's layered `.gavel.yaml` may set `slots.project` to override its default share; the global limit still applies. Each linter invocation and fixture command needs one slot in both configured pools. A batched `go test` (such as `./...`) takes up to one slot per test binary it runs in parallel (its `-p`, by default `GOMAXPROCS`), downgraded to the slots that are free (at least one) rather than waiting for all of them, and runs with `-p` set to the slots it got. Linked worktrees share a project pool identified by their canonical git common directory.
+`slots.global` and `slots.projectDefault` are read only from `~/.gavel.yaml`. A project's layered `.gavel.yaml` may set `slots.project` to override its default share; the global limit still applies. Commands without a dedicated pool need one slot in each configured shared pool. A batched `go test` (such as `./...`) takes up to one slot per test binary it runs in parallel (its `-p`, by default `GOMAXPROCS`), downgraded to the slots that are free (at least one) rather than waiting for all of them, and runs with `-p` set to the slots it got. Linked worktrees share a project pool identified by their canonical git common directory.
+
+Use **Add linter** in `gavel slots configure` to select a built-in or custom linter from the current repository. Use **Add tool** to enter an executable basename. Set a count or CPU percentage, review the preview and save. Clear a limit to remove that pool.
+
+Each entry under `slots.linters` or `slots.tools` in `~/.gavel.yaml` creates an independent machine-wide pool. Gavel checks the canonical linter name first, then the executable basename. For example, commit scans and `gavel lint secrets` share `linters/betterleaks` even with a custom executable. These pools have fixed capacity independent of global, project and adaptive limits. Run `gavel slots` to see configured capacity, holders and waiters.
 
 ```yaml
 # ~/.gavel.yaml
 slots:
   global: 8
   projectDefault: 50%
+  linters:
+    betterleaks: 2
+    golangci-lint: 1
+  tools:
+    terraform: 2
 ```
 
 Set `slots: {project: 2}` in a repository's `.gavel.yaml` to cap that project at two subprocesses. Values must be positive integers or percentages from `1%` to `100%` of CPU cores, rounded down with a minimum of one. Invalid values fail with their key name. Omitted pools are unlimited; with no slots configured, no locks are taken.
@@ -82,11 +91,19 @@ Enable `slots.adaptive` in the execution user's `~/.gavel.yaml` on Linux or macO
 slots:
   adaptive: true
   global: 75%
+  cpuTarget: 75%
 ```
 
-Every two seconds, Gavel checks CPU utilization and one-minute load per logical CPU. At least 90% utilization with a load of 1 or higher counts as CPU pressure. Linux also checks CPU stalls and cgroup throttling. Three consecutive pressure samples reduce capacity. Memory pressure alone takes six samples to reduce capacity. Both leave at least one slot available.
+Gavel steers capacity to keep host CPU near `slots.cpuTarget`, which defaults to 75% and accepts 10% to 95%. Every two seconds it measures the busy share of CPU time, split into user and kernel time, along with swap-in and swap-out rates and memory pressure. On macOS memory pressure is the kernel's level. Linux also reads available memory, CPU and memory stalls, and cgroup throttling. These signals are judged together:
 
-Only swap-out accompanied by memory pressure pauses admission. Two consecutive intervals trigger a stop of one supervised test process group at a time, starting with the largest slot grant. A Go batch stops as a unit. Interrupted work is reported as `host-swapping` and remains eligible for rerun. As soon as that condition clears, Gavel reopens one slot after a sustained pause, even if swap-ins continue. Capacity increases gradually after 20 healthy seconds.
+- **Grow**: busy CPU is below the target with no memory strain or heavy swap-out. After three such samples, capacity grows in proportion to the remaining headroom. Swap-in alone never blocks growth, and neither does a macOS memory warning on its own.
+- **Hold**: busy CPU is within 10 points above the target. Capacity stays where it is.
+- **Shrink**: busy CPU is more than 10 points above the target, Linux reports CPU stalls (`cpu-pressure`), the kernel takes 40% or more of CPU time (`kernel-pressure`), or memory is strained (`memory-pressure`). Memory counts as strained when macOS reports critical pressure, when a macOS warning comes with heavy swap-out or with kernel time at or above user time, or when Linux reports memory stalls or less than 10% available memory. CPU and kernel pressure shrink capacity by a quarter after three consecutive samples. Memory pressure takes six. At least one slot stays available.
+- **Thrashing**: memory is strained, swap-out is at least 1 MiB/s and kernel time is at or above user time. Admission pauses at once. Two consecutive intervals stop one supervised test process group at a time, starting with the largest slot grant. A Go batch stops as a unit. Interrupted work is reported as `host-swapping` and remains eligible for rerun. When thrashing clears, Gavel reopens one slot and grows from there.
+
+On macOS the memory-pressure sysctls are unavailable inside agent sandboxes, so Gavel samples through a persistent slots daemon. The first adaptive process starts it, and later processes reach it at `slots/daemon.sock` in the Gavel cache. A daemon started inside a sandbox inherits that sandbox and cannot sample, so run `gavel slots daemon start` from an unsandboxed terminal first. Then allow the agent to connect to the socket path, for example with Codex's `allow-unix-socket` setting. `gavel slots daemon status` shows whether the daemon listens, whether its probe works and any backoff. `gavel slots daemon stop` stops it. `gavel slots daemon --stdio` serves the same protocol over stdin and stdout. When a newer Gavel finds a daemon started from an older binary that speaks a different protocol, it stops that daemon and starts its own. Linux samples in-process because it reads the caller's own cgroups.
+
+If the daemon cannot start or sample, `gavel-go-tool` builds at the static `compile` and `link` limits instead of failing. It prints nothing, because the Go build cache would replay the message on every cached build. Instead it backs off before trying again, starting at 30 seconds and doubling up to 30 minutes. The backoff persists in the cache, so a broken probe costs one attempt per window rather than one per compile. A successful sample or `gavel slots daemon start` clears it.
 
 ### Go compiler and linker limits
 
@@ -100,7 +117,7 @@ slots:
     adaptive: true
 ```
 
-`compile` and `link` accept positive counts or CPU percentages. Configure at least one. An omitted tool runs without a limit. `slots.go.adaptive` defaults to false. When enabled it scales each ceiling with the host pressure controller, keeps at least one slot per tool during ordinary pressure and pauses new tools during swap-out accompanied by memory pressure. It leaves running tools alone. The separate `slots.adaptive` setting controls supervised test interruption.
+`compile` and `link` accept positive counts or CPU percentages. Configure at least one. An omitted tool runs without a limit. `slots.go.adaptive` defaults to false. When enabled it scales each ceiling with the host pressure controller, keeps at least one slot per tool during ordinary pressure and pauses new tools while the host thrashes. It leaves running tools alone. The separate `slots.adaptive` setting controls supervised test interruption.
 
 With the install directory on PATH, add the hook to the environment of each participating shell or IDE. Run this once after setting your other Go flags.
 

@@ -35,6 +35,13 @@ type holderEvent struct {
 }
 
 func TestMain(m *testing.M) {
+	if served, err := ServeDaemonFromEnv(); served {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if raw := os.Getenv("GAVEL_SLOT_TEST_HOLDER"); raw != "" {
 		if err := runHolder(raw); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -110,6 +117,11 @@ var _ = Describe("Slot subprocess integration", func() {
 		Expect(second).To(Equal(first))
 		Expect(secondDir).To(Equal(firstDir))
 		assertHolderConcurrency(root, cache, []string{repo, worktree}, Limits{Global: 5, Project: 2}, 2, time.Time{})
+	})
+	It("shares a named executable pool across processes and repositories", func() {
+		limits, err := Resolve(Config{Tools: map[string]Value{"scanner": "50%"}}, Config{}, 4)
+		Expect(err).NotTo(HaveOccurred())
+		assertHolderConcurrency(root, cache, []string{slotRepo(root, "one"), slotRepo(root, "two")}, limits.ForTool("/opt/bin/scanner"), 2, time.Time{})
 	})
 	It("enforces the global limit across repositories", func() {
 		assertHolderConcurrency(root, cache, []string{slotRepo(root, "one"), slotRepo(root, "two")}, Limits{Global: 2, Project: 4}, 2, time.Time{})

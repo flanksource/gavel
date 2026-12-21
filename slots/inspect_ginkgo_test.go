@@ -51,7 +51,7 @@ var _ = Describe("Inspecting slots", func() {
 			leaseAt(project, projectPool, 1, 0, status.LeaseHeld),
 			leaseAt(repo, "global", 2, 0, status.LeaseHeld),
 		))
-		pools, err := Inspect(cache, ToolLimits{})
+		pools, err := Inspect(cache, Limits{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(pools).To(HaveLen(2))
 		Expect(pools[0].Name).To(Equal("global"))
@@ -68,7 +68,7 @@ var _ = Describe("Inspecting slots", func() {
 
 		Expect(lease.Close()).To(Succeed())
 		Expect(Leases()).To(BeEmpty())
-		pools, err = Inspect(cache, ToolLimits{})
+		pools, err = Inspect(cache, Limits{})
 		Expect(err).NotTo(HaveOccurred())
 		for _, pool := range pools {
 			Expect(pool.Held).To(BeEmpty(), "the stale owner record of %s is not a holder", pool.Name)
@@ -79,11 +79,11 @@ var _ = Describe("Inspecting slots", func() {
 		lease, err := acquire(ctx, "go test")
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(lease.Close)
-		pools, err := Inspect(cache, ToolLimits{})
+		pools, err := Inspect(cache, Limits{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(pools[0].Held[0].Owner.Project).To(Equal(repo))
 		Expect(lease.Close()).To(Succeed())
-		Expect(Inspect(cache, ToolLimits{})).To(ContainElement(HaveField("Project", project)))
+		Expect(Inspect(cache, Limits{})).To(ContainElement(HaveField("Project", project)))
 	})
 
 	It("distinguishes linked worktrees even with only a project limit", func(ctx SpecContext) {
@@ -92,7 +92,7 @@ var _ = Describe("Inspecting slots", func() {
 		lease, err := Acquire(ctx, Request{Limits: Limits{Project: 1}, CacheDir: cache, WorkDir: worktree, Command: "go test"})
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(lease.Close)
-		pools, err := Inspect(cache, ToolLimits{})
+		pools, err := Inspect(cache, Limits{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(pools[0].Project).To(Equal(project))
 		Expect(pools[0].Held[0].Owner.WorkDir).To(Equal(worktree))
@@ -121,7 +121,7 @@ var _ = Describe("Inspecting slots", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(os.WriteFile(status.Path(cache, os.Getpid()), data, 0o600)).To(Succeed())
 
-		pools, err := Inspect(cache, ToolLimits{})
+		pools, err := Inspect(cache, Limits{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(pools).To(HaveLen(1))
 		Expect(pools[0]).To(SatisfyAll(
@@ -139,12 +139,12 @@ var _ = Describe("Inspecting slots", func() {
 		DeferCleanup(lock.Close)
 		Expect(os.WriteFile(path, []byte("{not json"), 0o600)).To(Succeed())
 
-		_, err := Inspect(cache, ToolLimits{})
+		_, err := Inspect(cache, Limits{})
 		Expect(err).To(MatchError(ContainSubstring(path)))
 	})
 
 	It("is empty before any slot was taken", func() {
-		Expect(Inspect(cache, ToolLimits{})).To(BeEmpty())
+		Expect(Inspect(cache, Limits{})).To(BeEmpty())
 	})
 })
 

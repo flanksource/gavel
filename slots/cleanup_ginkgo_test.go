@@ -61,7 +61,7 @@ var _ = Describe("Project pool cleanup", func() {
 		Expect(sweep(0, false)).To(BeEmpty())
 		old := now.Add(-31 * 24 * time.Hour)
 		Expect(os.Chtimes(filepath.Join(dir, "0.lock"), old, old)).To(Succeed())
-		Expect(Inspect(cache, ToolLimits{})).To(HaveLen(2))
+		Expect(Inspect(cache, Limits{})).To(HaveLen(2))
 		Expect(os.Chtimes(filepath.Join(cache, "slots", "last-cleanup"), old, old)).To(Succeed())
 		request.Limits.Project = 0
 		lease, err := Acquire(ctx, request)

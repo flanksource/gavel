@@ -18,7 +18,7 @@ import (
 
 // PoolStatus is one pool as every gavel process on the machine uses it.
 type PoolStatus struct {
-	// Name is "global", "go/<tool>" or "project/<id>".
+	// Name is global or a qualified pool such as tools/docker or project/<id>.
 	Name    string `json:"name"`
 	Project string `json:"project,omitempty"`
 	// Limit is the largest limit a current holder or waiter took the pool
@@ -36,8 +36,13 @@ type PressureStatus struct {
 	SampleAge string  `json:"sample_age,omitempty"`
 	SwapIn    float64 `json:"swap_in_bytes_per_second"`
 	SwapOut   float64 `json:"swap_out_bytes_per_second"`
-	Error     string  `json:"error,omitempty"`
-	Stopping  string  `json:"stopping_lease,omitempty"`
+	// Busy and Kernel are the last interval's busy and kernel shares of host
+	// CPU time; Target is the busy share admission steers toward.
+	Busy     float64 `json:"cpu_busy,omitempty"`
+	Kernel   float64 `json:"cpu_kernel,omitempty"`
+	Target   float64 `json:"cpu_target,omitempty"`
+	Error    string  `json:"error,omitempty"`
+	Stopping string  `json:"stopping_lease,omitempty"`
 }
 
 type Slot struct {
@@ -55,7 +60,7 @@ type Waiter struct {
 // Inspect reads every pool under cache. A slot counts as held only while its
 // lock is: the probe takes a shared lock for an instant, so an Acquire racing
 // it may skip that slot for one retry.
-func Inspect(cache string, tools ToolLimits) (result []PoolStatus, err error) {
+func Inspect(cache string, limits Limits) (result []PoolStatus, err error) {
 	autoCleanup(cache)
 	if _, statErr := os.Stat(filepath.Join(cache, "slots", "projects")); statErr == nil {
 		lock := flock.New(filepath.Join(cache, "slots", "cleanup.lock"))
@@ -118,6 +123,18 @@ func Inspect(cache string, tools ToolLimits) (result []PoolStatus, err error) {
 			pool.Limit = max(pool.Limit, lease.Limit)
 		}
 	}
+	for key, n := range limits.Named {
+		if pools[key] == nil {
+			pools[key] = &PoolStatus{Name: key}
+		}
+		pools[key].Limit = n
+	}
+	for key, p := range pools {
+		if (strings.HasPrefix(key, "tools/") || strings.HasPrefix(key, "linters/")) && limits.Named[key] == 0 && len(p.Held)+len(p.Waiting) == 0 {
+			delete(pools, key)
+		}
+	}
+	tools := limits.Go
 	for _, tool := range []string{"compile", "link"} {
 		name := "go/" + tool
 		p := pools[name]
@@ -141,12 +158,13 @@ func Inspect(cache string, tools ToolLimits) (result []PoolStatus, err error) {
 }
 
 func (s adaptiveState) status(now time.Time) *PressureStatus {
-	report := &PressureStatus{Ceiling: s.Ceiling, Reason: s.reason(now), Error: s.ProbeError, Stopping: s.Stopping}
+	report := &PressureStatus{Ceiling: s.Ceiling, Reason: s.reason(now), Error: s.ProbeError, Stopping: s.Stopping, Target: s.Target}
 	if !s.Sample.At.IsZero() {
 		report.SampleAge = now.Sub(s.Sample.At).Round(time.Second).String()
 	}
 	if s.fresh(now) {
 		report.Effective, report.SwapIn, report.SwapOut = s.admission(), s.SwapIn, s.SwapOut
+		report.Busy, report.Kernel = s.Busy, s.Kernel
 	}
 	return report
 }
@@ -161,13 +179,19 @@ func poolDirs(cache string) (map[string]string, error) {
 			return nil, err
 		}
 	}
-	projects, err := os.ReadDir(filepath.Join(root, "projects"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	for _, project := range projects {
-		if project.IsDir() {
-			dirs["project/"+project.Name()] = filepath.Join(root, "projects", project.Name())
+	for _, kind := range []string{"projects", "tools", "linters"} {
+		entries, err := os.ReadDir(filepath.Join(root, kind))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		prefix := kind
+		if kind == "projects" {
+			prefix = "project"
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				dirs[prefix+"/"+entry.Name()] = filepath.Join(root, kind, entry.Name())
+			}
 		}
 	}
 	return dirs, nil
