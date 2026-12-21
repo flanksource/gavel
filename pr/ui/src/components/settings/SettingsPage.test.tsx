@@ -11,8 +11,9 @@ import {
   settingsTraceQuery,
 } from './queries';
 
-vi.mock('@flanksource/clicky-ui/components', async () => {
+vi.mock('@flanksource/clicky-ui/components', async importOriginal => {
   return {
+    ...await importOriginal<typeof import('@flanksource/clicky-ui/components')>(),
     Button: ({ children, onClick, disabled, ...props }: {
       children: ReactNode;
       onClick?: () => void;
