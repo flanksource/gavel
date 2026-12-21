@@ -31,15 +31,12 @@ func (d *Dispatcher) ReleaseReclaimedRuns(ctx context.Context) (int, error) {
 			AND pr.state = 'cancelled' AND pr.error LIKE 'reclaimed: %'`).Scan(&reclaimed).Error; err != nil {
 		return 0, fmt.Errorf("list the sandbox runs whose prompt run was reclaimed: %w", err)
 	}
-	deleter, _ := d.Executor.(Deleter)
 	released := 0
 	var failures []error
 	for _, run := range reclaimed {
-		if deleter != nil {
-			if err := deleter.Delete(ctx, run.ID); err != nil {
-				failures = append(failures, fmt.Errorf("delete the environment of sandbox run %s, whose prompt run was reclaimed: %w", run.ID, err))
-				continue
-			}
+		if err := d.deleteEnvironment(ctx, run.ID); err != nil {
+			failures = append(failures, fmt.Errorf("delete the environment of sandbox run %s, whose prompt run was reclaimed: %w", run.ID, err))
+			continue
 		}
 		message := "its prompt run was " + run.Error
 		if err := d.DB.WithContext(ctx).Exec(withEvent(`UPDATE sandbox_runs SET status = 'failed', status_message = ?, finished_at = now()
