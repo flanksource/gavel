@@ -131,7 +131,6 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
     sessionWrites.current = run.catch(() => undefined);
     return run;
   };
-  // The page's session lives in the page's own storage, the global one in the extension's.
   const writeSession = (forTarget: PinnedTarget, session: string | undefined) => serialize(async () => {
     if (forTarget === "global") {
       await requestBackground({ type: "global-session", session: session ?? null });
@@ -309,7 +308,7 @@ export function GavelPanel({ target }: { target: PanelTarget }) {
     <EnableCard
       host={new URL(page.url).host || page.url}
       // The panel only exists while the site is enabled, so the only change the switch can make is to close it.
-      enabled={{ value: true, onChange: () => sendToHost({ type: "close" }) }}
+      enabled={{ value: true, onChange: () => void requestBackground({ type: "disable-site" }).catch((cause: unknown) => setDeliveryError(describe(cause))) }}
       target={{ value: sessionTarget, onChange: next => void chooseTarget(next).catch((cause: unknown) => setDeliveryError(describe(cause))) }}
       runtime={{ value: runtime, catalog, onChange: setRuntime }}
       sessions={{ ...(pageSession ? { page: pageSession } : {}), ...(globalSession ? { global: globalSession } : {}), items: pickerSessions({ sessions, selectedId: undefined }), state: sessions ? "ready" : sessionsError ? "error" : "loading" }}

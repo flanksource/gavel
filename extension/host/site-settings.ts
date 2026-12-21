@@ -1,6 +1,6 @@
 import type { AgentSessionGrouping, AgentSessionRuntime } from "../contracts/agent-session-store";
 
-/** The page's `localStorage` key holding the grabber settings that override the extension's global defaults for that site. */
+/** Prefix for per-origin settings in extension storage. */
 export const SITE_SETTINGS_KEY = "flanksource.grabber";
 
 export const GROUPINGS: readonly AgentSessionGrouping[] = ["shared", "page"];

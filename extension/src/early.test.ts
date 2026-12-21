@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { reactDevtoolsHookScript } from "../scripts/react-devtools-hook";
 import { ENABLED_EVENT } from "./messages";
+import { removeInactiveScripts } from "./storage";
 
 type HookWindow = { __REACT_DEVTOOLS_GLOBAL_HOOK__?: unknown };
 const hookWindow = window as unknown as HookWindow;
@@ -32,13 +33,15 @@ function listenForEnabled() {
   return heard;
 }
 
-it("leaves a page that did not enable the grabber completely alone", async () => {
-  localStorage.setItem("flanksource.grabber", JSON.stringify({ project: "docs" }));
-  const heard = listenForEnabled();
-  await runEarlyScript();
-  expect(hookWindow.__REACT_DEVTOOLS_GLOBAL_HOOK__).toBeUndefined();
-  expect(heard).not.toHaveBeenCalled();
-  window.removeEventListener(ENABLED_EVENT, heard);
+it("removes old registrations for sites not enabled in extension storage", async () => {
+  localStorage.setItem("flanksource.grabber", JSON.stringify({ enabled: true }));
+  const unregisterContentScripts = vi.fn();
+  vi.stubGlobal("chrome", {
+    storage: { local: { get: async () => ({}) } },
+    scripting: { getRegisteredContentScripts: async () => [{ id: "early:old", matches: ["https://old.example/*"] }], unregisterContentScripts },
+  });
+  await removeInactiveScripts();
+  expect(unregisterContentScripts).toHaveBeenCalledWith({ ids: ["early:old"] });
 });
 
 it("installs the DevTools hook and signals the bridge on an enabled site", async () => {
@@ -60,13 +63,10 @@ it("signals but keeps the hook that already exists", async () => {
   expect(heard).toHaveBeenCalledTimes(1);
 });
 
-it("logs unreadable storage and does nothing else", async () => {
+it("starts on a registered site even if page storage is unavailable", async () => {
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new DOMException("denied", "SecurityError"); });
-  const error = vi.spyOn(console, "error").mockImplementation(() => {});
   const heard = listenForEnabled();
   await runEarlyScript();
-  expect(error).toHaveBeenCalledWith(expect.stringMatching(/storage is not available.*denied/));
-  expect(hookWindow.__REACT_DEVTOOLS_GLOBAL_HOOK__).toBeUndefined();
-  expect(heard).not.toHaveBeenCalled();
-  window.removeEventListener(ENABLED_EVENT, heard);
+  expect(hookWindow.__REACT_DEVTOOLS_GLOBAL_HOOK__).toBeDefined();
+  expect(heard).toHaveBeenCalledTimes(1);
 });

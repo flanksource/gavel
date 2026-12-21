@@ -1,14 +1,14 @@
 import type { AgentSessionGrouping, AgentSessionRuntime } from "../contracts/agent-session-store";
 import { validateParentOrigin } from "../host/bridge-parse";
 import { matchesBookmarkletParent, type GavelPanelFrame } from "../host/origin";
-import { parseGrouping, parseRuntime, parseSessionTarget, removedAgentError, type SessionTarget, type SiteSettings } from "../host/site-settings";
+import { parseGrouping, parseRuntime, removedAgentError, type SessionTarget, type SiteSettings } from "../host/site-settings";
 
 export const DEFAULT_GAVEL = "http://localhost:9092";
 /** How agent sessions are grouped when neither the site nor the global defaults say. */
 export const DEFAULT_GROUPING: AgentSessionGrouping = "page";
 
 /**
- * The extension-wide defaults, in `chrome.storage.local`. A site overrides single fields in its own `localStorage`.
+ * Global defaults and per-site overrides are separate entries in `chrome.storage.local`.
  * `session` is the global session: the one agent session every site that targets "global" sends its comments to.
  */
 export type GlobalDefaults = { server: string; project?: string; runtime?: AgentSessionRuntime; grouping?: AgentSessionGrouping; session?: string };
@@ -93,13 +93,6 @@ export function hostLaunch(settings: EffectiveSettings, urls: { panel: string; t
       url: urls.panel,
       todoRelay: urls.todoRelay,
       server: settings.server,
-      project: settings.project,
-      ...(settings.runtime ? { runtime: settings.runtime } : {}),
-      ...(settings.grouping ? { grouping: settings.grouping } : {}),
-      ...(settings.session ? { agentSession: settings.session } : {}),
-      ...(settings.target ? { sessionTarget: settings.target } : {}),
-      ...(settings.pageSession ? { pageSession: settings.pageSession } : {}),
-      ...(settings.globalSession ? { globalSession: settings.globalSession } : {}),
     },
   };
 }
@@ -115,14 +108,14 @@ export function assertActivated(options: { record: Activation | undefined; reque
     throw new Error("The grabber was activated with different settings than this frame requested");
 }
 
-/** What the bundled gavel panel runs with, read from the frame URL its host built. */
+/** Only the bridge identity comes from the frame URL; settings come from the worker. */
 export type PanelTarget = { server: string; project: string; runtime?: AgentSessionRuntime; grouping: AgentSessionGrouping; agentSession?: string; sessionTarget: SessionTarget; pageSession?: string; globalSession?: string; parentOrigin: string; bridgeSession: string };
 
 /**
  * Like the relay, the panel is web-accessible: it only serves the page that
  * actually frames it, and only with a complete, valid configuration.
  */
-export function panelTarget(options: { search: string; ancestorOrigin: string | undefined }): PanelTarget {
+export function panelTarget(options: { search: string; ancestorOrigin: string | undefined; settings: EffectiveSettings }): PanelTarget {
   if (!options.ancestorOrigin) throw new Error("Grabber panel must be framed by a page");
   const params = new URLSearchParams(options.search);
   const parentOrigin = params.get("parentOrigin");
@@ -130,30 +123,10 @@ export function panelTarget(options: { search: string; ancestorOrigin: string | 
   validateParentOrigin(parentOrigin);
   if (!matchesBookmarkletParent({ expected: parentOrigin, received: options.ancestorOrigin }))
     throw new Error(`Grabber panel belongs to ${parentOrigin}, not the framing page ${options.ancestorOrigin}`);
-  const server = params.get("server");
-  if (!server) throw new Error("Grabber panel requires a gavel server");
-  const project = params.get("project");
+  const { server, project, runtime, grouping = DEFAULT_GROUPING, session: agentSession, target: sessionTarget = "page", pageSession, globalSession } = options.settings;
   if (!project) throw new Error("Grabber panel requires a gavel project");
   const bridgeSession = params.get("bridgeSession");
   if (!bridgeSession) throw new Error("Grabber panel requires a bridge session");
-  const agentSession = params.get("session");
-  const encodedRuntime = params.get("runtime");
-  let runtime: AgentSessionRuntime | undefined;
-  if (encodedRuntime) {
-    let decoded: unknown;
-    try {
-      decoded = JSON.parse(encodedRuntime);
-    } catch (cause) {
-      throw new Error(`Grabber panel runtime is not valid JSON: ${String(cause)}`);
-    }
-    runtime = parseRuntime(decoded, "Grabber panel");
-  }
-  const encodedGrouping = params.get("grouping");
-  const grouping = encodedGrouping === null ? DEFAULT_GROUPING : parseGrouping(encodedGrouping, "Grabber panel");
-  const encodedTarget = params.get("sessionTarget");
-  const sessionTarget = encodedTarget === null ? "page" : parseSessionTarget(encodedTarget, "Grabber panel");
-  const pageSession = params.get("pageSession");
-  const globalSession = params.get("globalSession");
   return {
     server: serverOrigin(server), project, ...(runtime ? { runtime } : {}), grouping, ...(agentSession ? { agentSession } : {}),
     sessionTarget, ...(pageSession ? { pageSession } : {}), ...(globalSession ? { globalSession } : {}), parentOrigin, bridgeSession,

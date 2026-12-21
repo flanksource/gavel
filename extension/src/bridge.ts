@@ -1,4 +1,3 @@
-import { SITE_SETTINGS_KEY, withSiteEnabled } from "../host/site-settings";
 import type { UploadedAttachment } from "../comments/gavel-todo";
 import {
   CAPTURE_REQUEST_EVENT,
@@ -16,13 +15,6 @@ import {
 
 function describe(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
-}
-
-/** Closing the grabber disables the extension for the site, in the page's own storage (this world shares it). */
-function clearEnabled() {
-  const stored = withSiteEnabled(window.localStorage.getItem(SITE_SETTINGS_KEY), false);
-  if (stored === null) window.localStorage.removeItem(SITE_SETTINGS_KEY);
-  else window.localStorage.setItem(SITE_SETTINGS_KEY, stored);
 }
 
 /**
@@ -71,11 +63,6 @@ if (!marker.__gavelGrabberBridge) {
     requestBackground({ type: "page-enabled" }).catch((cause: unknown) => console.error(`Gavel could not start on this page: ${describe(cause)}`));
   });
   window.addEventListener(CLOSED_EVENT, () => {
-    try {
-      clearEnabled();
-    } catch (cause) {
-      console.error(`Gavel could not clear its enabled flag, so it will reopen on reload: ${describe(cause)}`);
-    }
     void chrome.runtime.sendMessage({ type: CLOSED_EVENT });
   });
   window.addEventListener(CAPTURE_REQUEST_EVENT, (event) => {
