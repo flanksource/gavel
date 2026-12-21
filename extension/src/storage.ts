@@ -1,5 +1,5 @@
 import { SITE_SETTINGS_KEY, parseSiteSettings, serializeSiteSettings, type SiteSettings } from "../host/site-settings";
-import { DEFAULT_GAVEL, parseGlobalDefaults, type GlobalDefaults } from "./settings";
+import { DEFAULT_GAVEL, parseGlobalDefaults, serverOrigin, type GlobalDefaults } from "./settings";
 
 const GLOBAL_KEY = "globalDefaults";
 const SEEDED: GlobalDefaults = { server: DEFAULT_GAVEL };
@@ -73,7 +73,9 @@ function answer(tabId: number, results: { result?: PageResult }[]): string | nul
 /** The site's overrides, from the page's `localStorage`. */
 export async function readSiteSettings(tabId: number): Promise<SiteSettings> {
   const results = await chrome.scripting.executeScript({ target: { tabId }, world: "ISOLATED", func: readPageEntry, args: [SITE_SETTINGS_KEY] });
-  return parseSiteSettings(answer(tabId, results));
+  const site = parseSiteSettings(answer(tabId, results));
+  if (site.server !== undefined) site.server = serverOrigin(site.server);
+  return site;
 }
 
 /** Stores the site's overrides in the page's `localStorage`; `null` removes the entry. */

@@ -19,9 +19,12 @@ const server = "http://localhost:9092";
 const runtime = { spec: { model: "example-model", effort: "high" }, presets: ["fast"] };
 const defaults: GlobalDefaults = { server, project: "acme", runtime };
 
-it("normalizes server addresses and rejects credentials or non-HTTP URLs", () => {
+it("normalizes server addresses and allows HTTP only on loopback", () => {
   expect(serverOrigin(` ${server}/path?query=1 `)).toBe(server);
-  for (const invalid of ["file:///docs/example.html", "http://user:password@example.com", "localhost:9092"]) {
+  for (const valid of ["https://example.com", "http://127.0.0.1:9092", "http://[::1]:9092"]) {
+    expect(serverOrigin(valid)).toBe(valid);
+  }
+  for (const invalid of ["file:///docs/example.html", "https://user:password@example.com", "localhost:9092", "http://example.com"]) {
     expect(() => serverOrigin(invalid)).toThrow();
   }
 });
