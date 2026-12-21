@@ -35,9 +35,11 @@ export function ConnectGitHubButton({ navigate = url => window.location.assign(u
   const [open, setOpen] = useState(false);
   const app = useQuery({
     queryKey: queryKeys.githubApp(),
-    queryFn: ({ signal }) => fetchJSON<{ configured: boolean }>({ url: '/api/github/app', signal, context: 'Read the GitHub App' }),
+    queryFn: ({ signal }) => fetchJSON<{ configured: boolean; connected: boolean }>({ url: '/api/github/app', signal, context: 'Read the GitHub App' }),
   });
   const noApp = app.data?.configured === false;
+  // Once the organization has an installation linked, the same dialog shows which.
+  const label = app.data?.connected ? 'GitHub Status' : 'Connect GitHub';
   return (
     <>
       {/* A disabled button shows no tooltip, so the reason sits on its wrapper. */}
@@ -51,15 +53,15 @@ export function ConnectGitHubButton({ navigate = url => window.location.assign(u
           title={noApp ? undefined : 'Link a gavel GitHub App installation to this organization, to see its pull requests'}
         >
           <UiGitPr className="shrink-0 text-sm" />
-          Connect GitHub
+          {label}
         </Button>
       </span>
-      {open && <ConnectGitHubDialog navigate={navigate} onClose={() => setOpen(false)} />}
+      {open && <ConnectGitHubDialog title={label} navigate={navigate} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function ConnectGitHubDialog({ navigate, onClose }: { navigate: (url: string) => void; onClose: () => void }) {
+function ConnectGitHubDialog({ title, navigate, onClose }: { title: string; navigate: (url: string) => void; onClose: () => void }) {
   const { getToken } = useAuth();
   const { openUserProfile } = useClerk();
   const queryClient = useQueryClient();
@@ -97,7 +99,7 @@ function ConnectGitHubDialog({ navigate, onClose }: { navigate: (url: string) =>
     <Modal
       open
       onClose={onClose}
-      title="Connect GitHub"
+      title={title}
       size="md"
       footer={(
         <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void install()}>
