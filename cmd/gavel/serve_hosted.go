@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/commons-db/blob"
 	"github.com/flanksource/commons-db/git"
 	commonssecret "github.com/flanksource/commons-db/secret"
@@ -244,6 +245,13 @@ func hostedDashboard(ctx context.Context, opts DashboardOptions, db *gorm.DB, ca
 	if dispatcher != nil {
 		startSandboxWorkers(ctx, dispatcher)
 	}
+	captain, err := captaindb.Use(db)
+	if err != nil {
+		stop()
+		return hostedStack{}, fmt.Errorf("open Captain's prompt runs: %w", err)
+	}
+	// A deploy replaces serve's pod; the runs the old one drove are reclaimed once it stops reporting.
+	go reclaimOrphanedRunsEvery(ctx, captain)
 	handler, err := host.handler(ctx, auth, backend, app, secret, orgs, shell)
 	if err != nil {
 		stop()
