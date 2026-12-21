@@ -124,12 +124,12 @@ var _ = Describe("lifecycle final runtime provenance", func() {
 		}))
 	})
 
-	It("accepts catalog effort normalization and preserves the explicit request origin", func() {
+	It("moves an effort the model lacks to its middle tier and preserves the explicit request origin", func() {
 		resolution, err := host.Resolve(context.Background(), hostTodo(), stepNamed(host.Def, "plan"), lifecycle.RunOptions{
 			Request: api.Spec{Model: api.Model{Name: "claude-sonnet-5", Mode: api.ModeAgent, Effort: api.EffortUltra}},
 		})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(resolution.Spec.Effort).To(Equal(api.EffortMax))
+		Expect(resolution.Spec.Effort).To(Equal(api.EffortHigh))
 		Expect(resolution.Provenance["/effort"].Source.Name).To(Equal("request"))
 		Expect(resolution.Provenance["/effort"].NormalizedBy.Kind).To(Equal(api.FieldSourceCatalog))
 	})

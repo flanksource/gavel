@@ -19,16 +19,16 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/dustin/go-humanize v1.0.1
 	github.com/eko/gocache/lib/v4 v4.2.3
-	github.com/flanksource/captain v0.0.130
-	github.com/flanksource/clicky v1.21.127
-	github.com/flanksource/clicky/aichat v1.21.117
-	github.com/flanksource/clicky/valkey v1.21.117
+	github.com/flanksource/captain v0.0.134
+	github.com/flanksource/clicky v1.21.129
+	github.com/flanksource/clicky/aichat v1.21.129
+	github.com/flanksource/clicky/valkey v1.21.129
 	github.com/flanksource/commons v1.67.0
-	github.com/flanksource/commons-db v0.1.135
+	github.com/flanksource/commons-db v0.1.138
 	github.com/flanksource/commons-db/cmd/query v0.1.129
-	github.com/flanksource/commons-db/recordstore v0.1.129
+	github.com/flanksource/commons-db/recordstore v0.1.138
 	github.com/flanksource/commons-db/tracing v0.1.129
-	github.com/flanksource/deps v1.0.60
+	github.com/flanksource/deps v1.0.63
 	github.com/flanksource/deps/start v1.0.58
 	github.com/flanksource/gavel/sdk v0.1.1
 	github.com/flanksource/gomplate/v4 v4.0.13
@@ -202,7 +202,7 @@ require (
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/fergusstrange/embedded-postgres v1.34.0 // indirect
 	github.com/firebase/genkit/go v1.13.1 // indirect
-	github.com/flanksource/clicky/cache/swr v1.21.124-0.20261215202153-1e10c7a3b9d7 // indirect
+	github.com/flanksource/clicky/cache/swr v1.21.129 // indirect
 	github.com/flanksource/is-healthy v1.0.93 // indirect
 	github.com/flanksource/sandbox-runtime v1.0.2 // indirect
 	github.com/flanksource/sqlglot-go v1.7.15 // indirect
