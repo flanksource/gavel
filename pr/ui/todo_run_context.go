@@ -273,8 +273,8 @@ func (s *Server) hostedRunContext(ctx context.Context, dir string) (todoRunConte
 			return todoRunContextResponse{}, fmt.Errorf("resolve the %s step's model %q: %w", step, resolved.Spec.Name, err)
 		}
 		if model.Name != "" {
-			resolved.Model, resolved.Mode = displayModelName(model.Name), string(model.Mode)
-			resolved.Spec.Name = displayModelName(resolved.Spec.Name)
+			resolved.Model, resolved.Mode = modelkeys.DisplayName(model.Name), string(model.Mode)
+			resolved.Spec.Name = modelkeys.DisplayName(resolved.Spec.Name)
 			resolved.Spec.Provider = model.Provider
 			promptDefaults[step] = resolved
 		}
@@ -298,14 +298,6 @@ func (s *Server) hostedRunContext(ctx context.Context, dir string) (todoRunConte
 		InputSchemas:    inputSchemas,
 		PromptDefaults:  promptDefaults,
 	}, nil
-}
-
-// The Claude transport prefix is for Captain, not part of the repository's model selector.
-func displayModelName(name string) string {
-	if slug, ok := strings.CutPrefix(name, modelkeys.OpenRouterModelPrefix); ok {
-		return modelkeys.OpenRouterSelector + slug
-	}
-	return name
 }
 
 // stepDefaultRuntimes lists each (provider, mode) the steps default to, each offering only the

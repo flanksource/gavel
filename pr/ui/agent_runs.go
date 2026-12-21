@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
+	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/commons-db/git"
 	"github.com/flanksource/gavel/commitauthor"
 	"github.com/flanksource/gavel/forge"
 	"github.com/flanksource/gavel/github/cache"
+	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/sandbox/agent"
@@ -74,7 +77,7 @@ func (s *Server) attachRemote(ctx context.Context, source todoSource, req *run.R
 	if err := requireTodoChangeable(ctx, req.Todo); err != nil {
 		return err
 	}
-	if err := requireRepositoryRuntime(req.Options); err != nil {
+	if err := s.applyHostedModel(ctx, &req.Options); err != nil {
 		return err
 	}
 	runner, err := s.remoteRunner(ctx, *source.Hosted, req.Todo)
@@ -86,14 +89,12 @@ func (s *Server) attachRemote(ctx context.Context, source todoSource, req *run.R
 	return nil
 }
 
-// requireRepositoryRuntime refuses a hosted run that chooses its own model, mode or fallbacks: each
-// step runs with the runtime the repository's configuration resolves it to, under the presets the
-// run picks from its organization's.
-func requireRepositoryRuntime(options run.Options) error {
+// A caller can choose a catalog model and organization presets, not a mode or fallback chain.
+func (s *Server) applyHostedModel(ctx context.Context, options *run.Options) error {
 	model := options.Request.Model
 	var chosen string
 	switch {
-	case model.Name != "":
+	case model.Name != "" && !strings.HasPrefix(model.Name, "claude-") && !strings.HasPrefix(model.Name, modelkeys.OpenRouterSelector):
 		chosen = "model " + model.Name
 	case model.ID != "":
 		chosen = "model " + model.ID
@@ -103,6 +104,16 @@ func requireRepositoryRuntime(options run.Options) error {
 		chosen = "mode " + string(model.Mode)
 	case len(model.Fallbacks) > 0:
 		chosen = "fallback models"
+	case options.RuntimeProfile != "":
+		chosen = "a runtime profile"
+	case model.Name != "":
+		if err := s.checkHostedModel(ctx, model.Name); err != nil {
+			return err
+		}
+		// Clear inherited model IDs and fallbacks so a pick cannot bill another provider.
+		model.Mode = api.ModeAgent
+		options.Request.Model = model.WithExplicit("/id", "/fallbacks")
+		return nil
 	default:
 		return nil
 	}

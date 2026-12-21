@@ -26,7 +26,7 @@ import (
 // HostedDelivery only offers fresh runs. There is no bridge to local sessions.
 type HostedDelivery struct {
 	Server  context.Context
-	Prepare func(context.Context, comments.Comment, api.Prompt, []api.ToolDefinition) (*agent.Runner, promptrun.Input, error)
+	Prepare func(context.Context, comments.Comment, api.Prompt, []api.ToolDefinition, string) (*agent.Runner, promptrun.Input, error)
 }
 
 func (h HostedDelivery) Bind(service *comments.Service) comments.Delivery {
@@ -49,9 +49,28 @@ func (h hosted) Mentionables(context.Context, comments.MentionQuery) ([]comments
 	return []comments.Mentionable{{Name: comments.MentionAgent, ID: comments.MentionAgent, Kind: "agent", Route: comments.Route{Source: "mention:agent", Target: target}}}, nil
 }
 
+// Decode only the model selector, never a client-provided prompt, tools or permissions.
+func hostedModel(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 {
+		return "", nil
+	}
+	var options struct {
+		Spec struct {
+			Model string `json:"model"`
+		} `json:"spec"`
+	}
+	if err := decodeStrict(raw, &options); err != nil || options.Spec.Model == "" {
+		return "", fmt.Errorf("%w: hosted comments only accept runOptions.spec.model", comments.ErrInvalid)
+	}
+	return options.Spec.Model, nil
+}
+
 func (h hosted) NormalizeTarget(t comments.DeliverTarget) (comments.DeliverTarget, error) {
-	if t.Kind != "run" || t.Prompt != verify.DefaultCommentAgentPrompt || t.SessionID != "" || t.GroupKey != "" || len(t.RunOptions) != 0 || t.Edits != "" {
-		return t, fmt.Errorf("%w: hosted comments only support a fresh, read-only editor-comments run without overrides", comments.ErrInvalid)
+	if t.Kind != "run" || t.Prompt != verify.DefaultCommentAgentPrompt || t.SessionID != "" || t.GroupKey != "" || t.Edits != "" {
+		return t, fmt.Errorf("%w: hosted comments only support a fresh, read-only editor-comments run", comments.ErrInvalid)
+	}
+	if _, err := hostedModel(t.RunOptions); err != nil {
+		return t, err
 	}
 	t.Fresh = true
 	return t, nil
@@ -70,9 +89,13 @@ func HostedActor(ctx context.Context) (comments.Actor, bool) {
 	return claim.actor, ok
 }
 
-func (h hosted) prepare(ctx context.Context, c comments.Comment, actor comments.Actor) (*agent.Runner, promptrun.Input, error) {
+func (h hosted) prepare(ctx context.Context, c comments.Comment, actor comments.Actor, target comments.DeliverTarget) (*agent.Runner, promptrun.Input, error) {
 	if c.WorkflowID != comments.HumanReview().ID || c.Phase != comments.Active {
 		return nil, promptrun.Input{}, comments.ErrInvalid
+	}
+	model, err := hostedModel(target.RunOptions)
+	if err != nil {
+		return nil, promptrun.Input{}, err
 	}
 	message, err := sessionMessage([]comments.Comment{c}, messageOptions{})
 	if err != nil {
@@ -91,7 +114,7 @@ func (h hosted) prepare(ctx context.Context, c comments.Comment, actor comments.
 			}
 		}
 	}
-	return h.Prepare(ctx, c, prompt, tools)
+	return h.Prepare(ctx, c, prompt, tools, model)
 }
 
 func hostedSpecHash(runner *agent.Runner, in promptrun.Input) (string, error) {
@@ -102,8 +125,8 @@ func hostedSpecHash(runner *agent.Runner, in promptrun.Input) (string, error) {
 	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
 
-func (h hosted) Preview(ctx context.Context, c comments.Comment, _ comments.DeliverTarget) (json.RawMessage, error) {
-	runner, in, err := h.prepare(ctx, c, previewAgent)
+func (h hosted) Preview(ctx context.Context, c comments.Comment, target comments.DeliverTarget) (json.RawMessage, error) {
+	runner, in, err := h.prepare(ctx, c, previewAgent, target)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +134,7 @@ func (h hosted) Preview(ctx context.Context, c comments.Comment, _ comments.Deli
 	if err != nil {
 		return nil, err
 	}
-	preview := RunPreview{Resolution: in.Resolved, Model: in.Config.Model.Name, Mode: string(in.Config.Model.Mode), SpecHash: hash}
+	preview := RunPreview{Resolution: in.Resolved, Model: modelkeys.DisplayName(in.Config.Model.Name), Mode: string(in.Config.Model.Mode), SpecHash: hash}
 	for _, tool := range in.Config.Tools {
 		preview.Tools = append(preview.Tools, PreviewTool{Name: tool.Name, Description: tool.Description, Source: "thread"})
 	}
@@ -128,7 +151,7 @@ func (h hosted) send(ctx context.Context, threads []comments.Comment, target com
 	}
 	c := threads[0]
 	actor := comments.Actor{Kind: "agent", ID: "gavel:" + uuid.NewString(), Label: "Gavel agent"}
-	runner, in, err := h.prepare(ctx, c, actor)
+	runner, in, err := h.prepare(ctx, c, actor, target.DeliverTarget)
 	if err != nil {
 		return AgentRun{}, err
 	}
@@ -141,7 +164,7 @@ func (h hosted) send(ctx context.Context, threads []comments.Comment, target com
 			return AgentRun{}, fmt.Errorf("%w: preview the current sandbox settings again before starting", comments.ErrConflict)
 		}
 	}
-	run := AgentRun{RequestedAt: time.Now().UTC(), State: "queued", SessionID: in.Record.Placement.AdmittedSessionID().String(), Target: AgentRunTarget{Label: "Sandbox · " + in.Config.Model.Name}}
+	run := AgentRun{RequestedAt: time.Now().UTC(), State: "queued", SessionID: in.Record.Placement.AdmittedSessionID().String(), Target: AgentRunTarget{Label: "Sandbox · " + modelkeys.DisplayName(in.Config.Model.Name)}}
 	// Make the reservation visible only once its session can be stopped.
 	in.Record.Metadata["agentId"] = actor.ID
 	in.Record.Link = func(ctx context.Context, tx *captaindb.DB, _ *captaindb.PromptRun) error {

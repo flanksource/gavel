@@ -35,6 +35,14 @@ const OpenRouterSelector = "openrouter/"
 // remote job's JSON round trip. Without it Captain infers the vendor from the model slug.
 const OpenRouterModelPrefix = "claude-" + OpenRouterSelector
 
+// DisplayName hides the Claude transport prefix from OpenRouter selectors.
+func DisplayName(name string) string {
+	if slug, ok := strings.CutPrefix(name, OpenRouterModelPrefix); ok {
+		return OpenRouterSelector + slug
+	}
+	return name
+}
+
 var (
 	// ErrInvalidKey rejects a name, kind or key the store can't keep or the egress gateway couldn't inject.
 	ErrInvalidKey = errors.New("invalid model key")
