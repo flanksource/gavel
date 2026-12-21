@@ -4,6 +4,7 @@ import type { AgentSessionGrouping, AgentSessionRuntime } from "../contracts/age
 import type { StoredComment } from "../contracts/comments-store";
 import type { CacheResourceParams } from "@flanksource/clicky-ui/hooks";
 import { externalUrl, type Selection } from "../host/model";
+import { serverOrigin } from "./settings";
 import { CACHE_DATA_PATH, CACHE_HEADERS, readCacheRows, type CacheRows } from "./cache-data";
 import {
   bodyFor,
@@ -116,7 +117,8 @@ async function request(options: { url: URL; init?: RequestInit; fetch: typeof fe
   const timer = setTimeout(() => timeout.abort(), REQUEST_TIMEOUT_MS);
   const signal = init.signal ? AbortSignal.any([init.signal, timeout.signal]) : timeout.signal;
   try {
-    const response = await options.fetch(url, { ...init, signal });
+    serverOrigin(url.href);
+    const response = await options.fetch(url, { ...init, signal, redirect: "error" });
     if (!response.ok) throw await failure(response, url, method);
     return { status: response.status, text: await response.text(), headers: response.headers };
   } catch (cause) {

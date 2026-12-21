@@ -35,6 +35,8 @@ export function serverOrigin(input: string): string {
   const url = new URL(input.trim());
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password)
     throw new Error(`Server address must be an HTTP(S) URL without credentials, got ${input}`);
+  if (url.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+    throw new Error("Use HTTPS for remote Gavel dashboards. HTTP is only allowed for localhost, 127.0.0.1 and [::1].");
   return url.origin;
 }
 
