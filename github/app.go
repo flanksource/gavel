@@ -58,9 +58,10 @@ type Installation struct {
 
 // InstallationAccount is the user or organization an installation belongs to.
 type InstallationAccount struct {
-	Login string `json:"login"`
-	ID    int64  `json:"id"`
-	Type  string `json:"type"`
+	Login     string `json:"login"`
+	ID        int64  `json:"id"`
+	Type      string `json:"type"`
+	AvatarURL string `json:"avatar_url,omitempty"`
 }
 
 // InstallationRepo is a repository an installation can access.

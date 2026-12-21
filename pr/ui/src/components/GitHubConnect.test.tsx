@@ -117,6 +117,25 @@ describe('ConnectGitHubButton', () => {
     expect(await screen.findByText('Linked to this organization')).toBeTruthy();
   });
 
+  it("shows each installation's GitHub account avatar beside its name", async () => {
+    route({
+      'GET /api/github/app': () => [200, { configured: true, connected: true }],
+      'GET /api/github/installations': () => [200, [
+        { id: 42, account: 'flanksource', accountType: 'Organization', avatarUrl: 'https://avatars.githubusercontent.com/u/7', status: 'linked' },
+      ]],
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ConnectGitHubButton />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'GitHub Status' }));
+    const avatar = await screen.findByRole('img', { name: 'flanksource' });
+    expect(avatar.getAttribute('src')).toBe('https://avatars.githubusercontent.com/u/7');
+  });
+
   it('is disabled when this gavel has no GitHub App, saying why', async () => {
     route({ 'GET /api/github/app': () => [200, { configured: false }] });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Modal } from '@flanksource/clicky-ui/components';
 import { UiGitPr } from '@flanksource/clicky-ui/icons';
 import { fetchJSON, HttpError, mutationJSON, queryKeys } from '../query';
+import { Avatar } from './Avatar';
 
 // Both requests carry a token fetched just before they're sent: the session cookie
 // expires within a minute, and a visit to GitHub's install page can outlast it.
@@ -14,6 +15,7 @@ interface Installation {
   id: number;
   account: string;
   accountType: string;
+  avatarUrl?: string;
   status: 'linked' | 'linked_elsewhere' | 'available';
 }
 
@@ -127,9 +129,12 @@ function ConnectGitHubDialog({ title, navigate, onClose }: { title: string; navi
           <ul className="divide-y divide-border rounded border border-border">
             {installations.data.map(installation => (
               <li key={installation.id} className="flex items-center justify-between gap-2 px-3 py-2">
-                <span>
-                  {installation.account}
-                  <span className="ml-1 text-xs text-muted-foreground">{installation.accountType === 'User' ? 'user' : 'organization'}</span>
+                <span className="flex items-center gap-2">
+                  <Avatar src={installation.avatarUrl} alt={installation.account} size={20} rounded={installation.accountType === 'User' ? 'full' : 'md'} />
+                  <span>
+                    {installation.account}
+                    <span className="ml-1 text-xs text-muted-foreground">{installation.accountType === 'User' ? 'user' : 'organization'}</span>
+                  </span>
                 </span>
                 {installation.status === 'available' ? (
                   <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Link ${installation.account}`} onClick={() => void link(installation)}>
