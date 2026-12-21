@@ -5,7 +5,7 @@ import { Button, Combobox, Modal } from '@flanksource/clicky-ui/components';
 import { ActionError } from '@flanksource/clicky-ui/data';
 import { CommentAgentSessions, DEFAULT_RUN_PROMPT, type CommentEdits, type DeliverTarget, type InboxItem } from '@flanksource/clicky-ui/comments/gavel';
 import { randomUUID } from '@flanksource/clicky-ui/utils';
-import { HostedModelPicker } from '../HostedModelPicker';
+import { HostedModelPicker, useHostedModelCheck } from '../HostedModelPicker';
 import { chatModelsQuery, chatRuntimesQuery } from '../oneShotQueries';
 import { promptCatalogQuery, runnablePromptOptions, scopeQueryFor } from '../prompts/promptCatalog';
 import { commentClient, commentSessionsQuery } from './queries';
@@ -41,6 +41,7 @@ export function SendHostedCommentDialog({ item, onClose, refresh }: { item: Inbo
     onSuccess: onClose, onSettled: async () => { await refresh(); },
   });
   const error = send.error ?? preview.error ?? preview.data?.validationError;
+  const toPick = useHostedModelCheck(true)(preview.data?.model, model);
   const conflict = send.error && 'status' in send.error && send.error.status === 409;
   return <Modal open title="Send comment to agent" onClose={() => { if (!send.isPending) onClose(); }}
     footer={<div className="flex justify-end gap-2">
@@ -50,7 +51,7 @@ export function SendHostedCommentDialog({ item, onClose, refresh }: { item: Inbo
         send.reset();
         void preview.refetch();
       }}>Refresh preview</Button>}
-      <Button disabled={preview.isFetching || !preview.data || !!error || send.isPending || item.thread.phase !== 'active'} loading={send.isPending} onClick={() => preview.data && send.mutate(preview.data.specHash)}>Start run</Button>
+      <Button disabled={preview.isFetching || !preview.data || !!error || !!toPick || send.isPending || item.thread.phase !== 'active'} loading={send.isPending} onClick={() => preview.data && send.mutate(preview.data.specHash)}>Start run</Button>
     </div>}>
     <div className="space-y-3 text-sm">
       <p>The agent can read the default branch, reply to this thread and mark it resolved for your review. It cannot change files or publish code.</p>
@@ -59,6 +60,7 @@ export function SendHostedCommentDialog({ item, onClose, refresh }: { item: Inbo
         setModel(next);
       }} />
       {preview.isFetching ? <p role="status">Checking sandbox availability…</p> : preview.data && <p className="font-medium">{preview.data.model} · Read-only sandbox</p>}
+      {toPick && <p className="text-amber-700 dark:text-amber-400">{toPick}</p>}
       {error && <ActionError error={error} />}
     </div>
   </Modal>;

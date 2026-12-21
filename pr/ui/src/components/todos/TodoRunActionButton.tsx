@@ -6,7 +6,7 @@ import { RuntimeBar, runtimeSpecFields, type AISpecRuntimeValue } from "@flankso
 import { UiCog, type IconProps } from "@flanksource/clicky-ui/icons";
 import type { TodoRunOptions } from "../../types";
 import { Spinner } from "../../icons/Spinner";
-import { HostedModelPicker } from "../HostedModelPicker";
+import { HostedModelPicker, useHostedModelCheck } from "../HostedModelPicker";
 import {
   loadLastTodoRunOptions,
   reconcileTodoRunOptions,
@@ -121,6 +121,7 @@ export function TodoRunActionButton({
   const PrimaryIcon = loading ? Spinner : icon ?? config.icon;
 
   const runtimeChoice = runtimeChoiceVisible(currentAuthMode());
+  const toPick = useHostedModelCheck(!runtimeChoice)(context?.promptDefaults?.[action]?.model, currentOptions.hostedModel);
 
   function selectOptions(options: TodoRunOptions) {
     const remembered = rememberTodoRunOptions(action, options);
@@ -136,7 +137,7 @@ export function TodoRunActionButton({
   return (
     <div className="flex flex-col items-start gap-1">
       <div className="inline-flex min-h-8 shrink-0 items-stretch gap-1">
-        <Button variant="ghost" type="button" onClick={() => runWith(currentOptions)} disabled={disabled || unavailable} title={title ?? config.title} className={`inline-flex h-8 items-center gap-1 rounded-md border border-border px-2 text-xs font-medium disabled:opacity-50 ${primaryTone}`}>
+        <Button variant="ghost" type="button" onClick={() => runWith(currentOptions)} disabled={disabled || unavailable || !!toPick} title={toPick ?? title ?? config.title} className={`inline-flex h-8 items-center gap-1 rounded-md border border-border px-2 text-xs font-medium disabled:opacity-50 ${primaryTone}`}>
           <PrimaryIcon className="text-xs" />
           <span>{label ?? config.label}</span>
         </Button>

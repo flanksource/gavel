@@ -6,7 +6,7 @@ import { cn } from '@flanksource/clicky-ui/utils';
 import { UiCheckFilled, UiCog, UiGitBranch, UiListChecks, UiStop } from '@flanksource/clicky-ui/icons';
 import type { TodoItem, TodoLifecycleStep, TodoRunEffort, TodoRunOptions } from '../../types';
 import { Spinner } from '../../icons/Spinner';
-import { HostedModelPicker } from '../HostedModelPicker';
+import { HostedModelPicker, useHostedModelCheck } from '../HostedModelPicker';
 import { TodoRuntimeSummary } from './TodoRuntimeSummary';
 import type { RunContext } from './providers';
 import { runSpec } from './run';
@@ -84,12 +84,15 @@ export function runBranchItems(
   todo: TodoItem,
   branchChoice: RunBranchChoice | null | undefined,
   onRunStep: (name: string, extras?: RunStepExtras) => void,
+  // toPick, set, is why the run step's model must be picked first; both rows say it, disabled.
+  toPick?: string,
 ): DropdownMenuItem[] {
   const runnable = todo.lifecycle?.steps.some(entry => entry.name === 'run' && entry.applicable);
   if (!branchChoice || !runnable) return [];
+  const waiting = toPick ? { disabled: true, title: toPick } : {};
   return [
-    { label: continueBranchLabel(branchChoice), icon: UiGitBranch, group: 'Branch', onSelect: () => onRunStep('run', { reuseBranch: true }) },
-    { label: 'Run on a new branch', icon: UiGitBranch, group: 'Branch', onSelect: () => onRunStep('run', { reuseBranch: false }) },
+    { label: continueBranchLabel(branchChoice), icon: UiGitBranch, group: 'Branch', ...waiting, onSelect: () => onRunStep('run', { reuseBranch: true }) },
+    { label: 'Run on a new branch', icon: UiGitBranch, group: 'Branch', ...waiting, onSelect: () => onRunStep('run', { reuseBranch: false }) },
   ];
 }
 
@@ -166,7 +169,11 @@ function stepItems({
   options,
   onRunStep,
   onOptionsChange,
-}: Pick<TodoPhaseButtonProps, 'todo' | 'context' | 'options' | 'onRunStep' | 'onOptionsChange'> & { primary: LifecyclePrimaryAction }): DropdownMenuItem[] {
+  modelToPick,
+}: Pick<TodoPhaseButtonProps, 'todo' | 'context' | 'options' | 'onRunStep' | 'onOptionsChange'> & {
+  primary: LifecyclePrimaryAction;
+  modelToPick: ReturnType<typeof useHostedModelCheck>;
+}): DropdownMenuItem[] {
   return otherLifecycleSteps(todo, primary).map(entry => {
     const glyph = stepGlyph(entry.name);
     const hosted = !runtimeChoiceVisible(currentAuthMode());
@@ -175,8 +182,9 @@ function stepItems({
     const models = context?.modes.find(runtime => runtime.id === spec.mode)?.models
       ?? context?.modes.flatMap(runtime => runtime.models)
       ?? [];
+    const toPick = modelToPick(context?.promptDefaults?.[entry.name]?.model, stepOptions?.hostedModel);
     const children: DropdownMenuItem[] = [
-      { label: `${entry.label} now`, icon: glyph.icon, onSelect: () => onRunStep(entry.name) },
+      { label: `${entry.label} now`, icon: glyph.icon, ...(toPick ? { disabled: true, title: toPick } : {}), onSelect: () => onRunStep(entry.name) },
     ];
     if (context && stepOptions) {
       if (!hosted) children.push({
@@ -291,12 +299,15 @@ export function TodoPhaseButton({
   const targetGlyph = primary.kind === 'step' ? stepGlyph(primary.name) : undefined;
   const primaryExtras = primaryRunExtras(primary, branchChoice);
   const hosted = !runtimeChoiceVisible(currentAuthMode());
+  const modelToPick = useHostedModelCheck(hosted);
+  const primaryToPick = primary.kind === 'step' ? modelToPick(context?.promptDefaults?.[primary.name]?.model, targetOptions?.hostedModel) : undefined;
+  const runToPick = modelToPick(context?.promptDefaults?.run?.model, options.run?.hostedModel);
   const primaryPresets = hosted && primary.kind === 'step' && targetOptions && context
     ? phasePresetsItem(context, targetOptions, chosen => onOptionsChange(primary.name, chosen), `${primary.label} presets`)
     : undefined;
   const items: DropdownMenuItem[] = [
-    ...(sessionInProgress ? [] : runBranchItems(todo, branchChoice, onRunStep)),
-    ...stepItems({ todo, primary, context, options, onRunStep, onOptionsChange }),
+    ...(sessionInProgress ? [] : runBranchItems(todo, branchChoice, onRunStep, runToPick)),
+    ...stepItems({ todo, primary, context, options, onRunStep, onOptionsChange, modelToPick }),
     ...(!hosted ? [{
       label: 'Advanced…',
       icon: UiCog,
@@ -331,7 +342,8 @@ export function TodoPhaseButton({
     || (primary.kind === 'stop' && !onStop)
     || ((primary.kind === 'review' || primary.kind === 'answer') && !onReview);
 
-  const tooltip = primaryExtras && branchChoice ? `${continueBranchLabel(branchChoice)} — the caret offers a new branch instead`
+  const tooltip = primaryToPick ? primaryToPick
+    : primaryExtras && branchChoice ? `${continueBranchLabel(branchChoice)} — the caret offers a new branch instead`
     : primary.kind === 'step' ? (primary.reason || primary.label)
     : primary.kind === 'none' ? primary.reason
       : label;
@@ -377,7 +389,7 @@ export function TodoPhaseButton({
       items={items}
       onClick={activate}
       disabled={disabled || (!hosted && inert)}
-      primaryDisabled={hosted && inert}
+      primaryDisabled={(hosted && inert) || !!primaryToPick}
       variant="outline"
       size="sm"
       align="right"
