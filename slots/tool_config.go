@@ -12,6 +12,8 @@ type ToolLimits struct {
 	Compile, Link int
 	Adaptive      bool
 	Ceiling       int
+	// CPUTarget is set whenever Adaptive is, as a fraction of CPU time.
+	CPUTarget float64
 }
 
 func (c Config) ToolLimits(cores int) (ToolLimits, error) {
@@ -33,7 +35,11 @@ func (c Config) ToolLimits(cores int) (ToolLimits, error) {
 		}
 	}
 	if limits.Adaptive {
-		limits.Ceiling = cores
+		target, err := c.cpuTarget()
+		if err != nil {
+			return ToolLimits{}, err
+		}
+		limits.Ceiling, limits.CPUTarget = cores, target
 		if c.Adaptive && c.Global != nil {
 			n, err := Parse("slots.global", *c.Global, cores)
 			if err != nil {

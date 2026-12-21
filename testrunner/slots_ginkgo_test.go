@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	commonsCtx "github.com/flanksource/commons/context"
 	"github.com/flanksource/gavel/slots"
 	"github.com/flanksource/gavel/testrunner/parsers"
 	. "github.com/onsi/ginkgo/v2"
@@ -25,6 +26,9 @@ var _ = Describe("Test runner slots", func() {
 		GinkgoT().Setenv("HOME", home)
 		GinkgoT().Setenv("XDG_CACHE_HOME", GinkgoT().TempDir())
 		GinkgoT().Setenv("GOWORK", "off")
+		GinkgoT().Setenv("GOFLAGS", "")
+		GinkgoT().Setenv("GOENV", "off")
+		GinkgoT().Setenv(slots.HeldEnv, "")
 		Expect(os.WriteFile(filepath.Join(home, ".gavel.yaml"), []byte("slots: {global: 1}\n"), 0o600)).To(Succeed())
 	})
 	It("batches an unfocused run into one ./... go test with slots enabled", func() {
@@ -63,6 +67,42 @@ var _ = Describe("Test runner slots", func() {
 		Entry("user -p=N replaced", []string{"-p=8"}, 8, 2, "-p=2"),
 		Entry("user -p N replaced", []string{"-p", "6", "-race"}, 6, 4, "-p=4"),
 	)
+	DescribeTable("limits Go batches by both GOFLAGS and available slots", func(limit, expected int) {
+		GinkgoT().Setenv("GOFLAGS", "-trimpath -p=2")
+		o := &TestOrchestrator{RunOptions: RunOptions{WorkDir: root}}
+		plan := goBatchPlan{targets: []string{"."}}
+		plan.opts.Cwd = root
+		plan.runtime.Slots.Global = limit
+		lease, parallel, err := o.acquireGoBatchSlots(commonsCtx.NewContext(context.Background()), plan)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(lease.Close)
+		Expect(lease.Count()).To(Equal(expected))
+		process, err := o.buildGoBatchCommand(plan, parallel)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(process.Args).To(ContainElement(fmt.Sprintf("-p=%d", expected)))
+	},
+		Entry("more slots than -p", 4, 2),
+		Entry("fewer slots than -p", 1, 1),
+	)
+	It("uses the batch environment and honors explicit test flags first", func() {
+		GinkgoT().Setenv("GOFLAGS", "-p=1")
+		plan := goBatchPlan{}
+		plan.runtime.Env = map[string]string{"GOFLAGS": "-p=8 --p=3"}
+		Expect(goBatchParallelism(plan)).To(Equal(3))
+		plan.opts.Parallel = 5
+		Expect(goBatchParallelism(plan)).To(Equal(5))
+	})
+	It("reads persistent GOFLAGS when unset", func() {
+		config := filepath.Join(root, "goenv")
+		Expect(os.WriteFile(config, []byte("GOFLAGS=-p=7\n"), 0o600)).To(Succeed())
+		GinkgoT().Setenv("GOENV", config)
+		Expect(goBatchParallelism(goBatchPlan{})).To(Equal(7))
+	})
+	It("rejects invalid parallelism in GOFLAGS", func() {
+		GinkgoT().Setenv("GOFLAGS", "-p=0")
+		_, err := goBatchParallelism(goBatchPlan{})
+		Expect(err).To(MatchError(ContainSubstring("GOFLAGS")))
+	})
 	It("rejects a non-numeric -p", func() {
 		o := &TestOrchestrator{RunOptions: RunOptions{WorkDir: root}}
 		_, err := o.configuredTestOptions(parsers.GoTest, []string{"-p=many"})

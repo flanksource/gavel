@@ -18,6 +18,13 @@ import (
 )
 
 func main() {
+	if served, err := slots.ServeDaemonFromEnv(); served {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "gavel-go-tool:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "gavel-go-tool:", err)
 		os.Exit(1)

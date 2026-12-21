@@ -46,7 +46,7 @@ func (o *TestOrchestrator) buildCommand(runner runners.Runner, pkg string, opts 
 		return nil, err
 	}
 	run.Process.WithTimeout(timeout)
-	run.Slots = runtime.Slots
+	run.Slots = runtime.Slots.ForTool(run.Process.Cmd)
 	return run, nil
 }
 

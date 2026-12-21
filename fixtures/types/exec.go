@@ -210,7 +210,7 @@ func (e *ExecFixture) execute(ctx context.Context, result fixtures.FixtureResult
 	if exec.Stdin != "" && (exec.Terminal == "pty" || terminalTrace != nil) {
 		return result.Errorf(fmt.Errorf("stdin cannot be combined with a pty or an armed terminal trace"), "prepare stdin")
 	}
-	lease, err := slots.Acquire(ctx, slots.Request{Limits: opts.ProcessRuntime.Slots, WorkDir: workDir, Command: strings.Join(append([]string{exec.Exec}, exec.Args...), " ")})
+	lease, err := slots.Acquire(ctx, slots.Request{Limits: opts.ProcessRuntime.Slots.ForTool(exec.Exec), WorkDir: workDir, Command: strings.Join(append([]string{exec.Exec}, exec.Args...), " ")})
 	if err != nil {
 		return result.Errorf(err, "fixture slots")
 	}
