@@ -55,6 +55,21 @@ var _ = Describe("PR detail stream", func() {
 		return entry.Detail.PR.Title
 	}
 
+	It("streams effective branch rules and the check provider with the PR", func() {
+		gh.rules = `[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Test","integration_id":15368}]}}]`
+		gh.checks = `{"__typename":"CheckRun","name":"Test","status":"COMPLETED","conclusion":"FAILURE","checkSuite":{"app":{"databaseId":15368}}}`
+		pr := stream(GinkgoT().Context(), "&refresh=1")[0].Data["pr"].(map[string]any)
+		Expect(pr["mergeRules"]).To(ConsistOf(HaveKeyWithValue("type", "required_status_checks")))
+		Expect(pr["statusCheckRollup"]).To(ConsistOf(HaveKeyWithValue("appId", float64(15368))))
+	})
+
+	It("keeps PR detail and reports unavailable branch rules", func() {
+		gh.rules = `null`
+		pr := stream(GinkgoT().Context(), "&refresh=1")[0].Data["pr"].(map[string]any)
+		Expect(pr["mergeRulesError"]).To(ContainSubstring("expected an array"))
+		Expect(pr["title"]).To(Equal(newTitle))
+	})
+
 	// A PR with no actionable comments leaves prDetail.Comments nil, which Go
 	// marshals as `null`. The UI validates the frame shape, so a null here
 	// discards the whole PR frame and renders "invalid PR update" instead of
@@ -174,6 +189,7 @@ type detailGitHub struct {
 	title     string
 	updatedAt time.Time
 	checks    string
+	rules     string
 	comments  string
 	runStatus int
 	failing   bool
@@ -200,6 +216,10 @@ func (g *detailGitHub) prRequests() int {
 }
 
 func (g *detailGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasSuffix(r.URL.Path, "/rules/branches/main") {
+		fmt.Fprint(w, g.rules)
+		return
+	}
 	if r.URL.Path != "/graphql" {
 		w.WriteHeader(g.runStatus)
 		if strings.HasSuffix(r.URL.Path, "/jobs") {
@@ -221,8 +241,12 @@ func (g *detailGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.onPR(call)
 	}
 	w.Header().Set("Content-Type", "application/json")
-	fmt.Fprintf(w, `{"data":{"repository":{"pullRequest":{"id":"P","number":1,"title":%q,"state":"OPEN","updatedAt":%q,"comments":{"nodes":[%s]},"commits":{"nodes":[{"commit":{"id":"C","statusCheckRollup":{"contexts":{"nodes":[%s]}}}}]}}}}}`,
-		title, g.updatedAt.Format(time.RFC3339), g.comments, g.checks)
+	base := ""
+	if g.rules != "" {
+		base = "main"
+	}
+	fmt.Fprintf(w, `{"data":{"repository":{"pullRequest":{"id":"P","number":1,"title":%q,"baseRefName":%q,"state":"OPEN","updatedAt":%q,"comments":{"nodes":[%s]},"commits":{"nodes":[{"commit":{"id":"C","statusCheckRollup":{"contexts":{"nodes":[%s]}}}}]}}}}}`,
+		title, base, g.updatedAt.Format(time.RFC3339), g.comments, g.checks)
 }
 
 type detailFrame struct {

@@ -214,6 +214,26 @@ export interface PRSyncStatus {
 // Detail API types
 
 export interface PRInfo {
+  mergeRules?: {
+    type: string;
+    parameters?: {
+      required_status_checks?: { context: string; integration_id?: number | null }[];
+      strict_required_status_checks_policy?: boolean;
+      required_approving_review_count?: number;
+      required_review_thread_resolution?: boolean;
+      require_code_owner_review?: boolean;
+      require_last_push_approval?: boolean;
+    };
+  }[];
+  mergeRulesError?: string;
+  branchProtection?: {
+    requiredStatusCheckContexts?: string[];
+    requiresStrictStatusChecks?: boolean;
+    requiresApprovingReviews?: boolean;
+    requiredApprovingReviewCount?: number;
+    requiresConversationResolution?: boolean;
+    requiresCommitSignatures?: boolean;
+  };
   provider?: string;
   headRefOid?: string;
   baseRefOid?: string;
@@ -265,6 +285,8 @@ export interface PRFileInfo {
 }
 
 export interface StatusCheck {
+  appId?: number;
+  required?: boolean;
   name: string;
   status: string;
   conclusion: string;
