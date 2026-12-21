@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/flanksource/captain/pkg/api"
@@ -14,6 +15,7 @@ import (
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/comments"
 	"github.com/flanksource/gavel/comments/postgres"
+	"github.com/flanksource/gavel/modelkeys"
 	"github.com/flanksource/gavel/sandbox"
 	"github.com/flanksource/gavel/sandbox/agent"
 	"github.com/flanksource/gavel/tenant"
@@ -177,7 +179,9 @@ func (h hosted) send(ctx context.Context, threads []comments.Comment, target com
 			out.State, out.Error = captaindb.PromptRunStateFailed, replyError
 			return out, errors.New(replyError)
 		}
+		var running atomic.Bool
 		sandbox.WatchStart(&input, func() {
+			running.Store(true)
 			started := run
 			started.State = "sent"
 			write, cancel := context.WithTimeout(user, 10*time.Second)
@@ -187,15 +191,7 @@ func (h hosted) send(ctx context.Context, threads []comments.Comment, target com
 			}
 		})
 		result, err := runner.Execute(runCtx, agent.Task{ID: input.Record.PromptRunID, Input: input, Spec: sandbox.RunSpec{Step: "comment"}})
-		message := ""
-		if err != nil {
-			message = "The sandbox run failed. Check the run log."
-			if runCtx.Err() != nil {
-				message = "The sandbox run was cancelled."
-			} else if replyError != "" {
-				message = replyError
-			}
-		}
+		message := hostedFailure(runCtx, err, replyError, running.Load())
 		if saveErr := FinishHostedRun(user, h.service, c.ID, run.SessionID, actor.ID, message); saveErr != nil {
 			logger.Errorf("record comment run %s: %v", input.Record.PromptRunID, saveErr)
 		}
@@ -205,6 +201,34 @@ func (h hosted) send(ctx context.Context, threads []comments.Comment, target com
 		return AgentRun{}, err
 	}
 	return run, nil
+}
+
+// The whole thread can see this message. Keep private backend details out of it.
+func hostedFailure(ctx context.Context, err error, replyError string, started bool) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
+		return "The agent request timed out. Try again."
+	case errors.Is(ctx.Err(), context.Canceled), errors.Is(err, context.Canceled):
+		return "The sandbox run was cancelled."
+	case replyError != "":
+		return replyError
+	case errors.Is(err, sandbox.ErrNoModelKey):
+		return "The agent could not start. Add a personal model key in your profile or ask an admin to configure an organization key."
+	case errors.Is(err, modelkeys.ErrInvalidKey):
+		return "The agent could not start because the model key type is unsupported. Replace the key and try again."
+	case errors.Is(err, sandbox.ErrBudgetUsedUp):
+		return "The organization has reached its run budget. Ask an admin to review the limits."
+	case errors.Is(err, sandbox.ErrPaymentPastDue):
+		return "The organization's payment is overdue. Ask an admin to check billing."
+	case errors.Is(err, sandbox.ErrQueueTimeout):
+		return "No sandbox became available in time. Try again later."
+	case !started:
+		return "Gavel could not start the agent. Try again or ask an admin to check the sandbox configuration."
+	default:
+		return "The agent started but failed to finish. Try sending the comment again."
+	}
 }
 
 // FinishHostedRun also repairs a reservation left by a crashed driver. Never

@@ -91,7 +91,7 @@ func (s *Server) cancelCommentRun(ctx context.Context, id uuid.UUID) error {
 	}
 	comment, _ := run.Metadata["commentId"].(string)
 	actor, _ := run.Metadata["agentId"].(string)
-	message := "The sandbox run stopped. Check the run log."
+	message := "The sandbox run stopped before it finished."
 	if run.State == captaindb.PromptRunStateSucceeded {
 		message = ""
 	}
@@ -162,7 +162,7 @@ func (s *Server) prepareCommentRun(ctx context.Context, c comments.Comment, prom
 	in.Timeout = 45 * time.Minute
 	in.Config = captainai.Config{Budget: spec.Budget, Tools: tools, SandboxSelection: &api.SandboxConfig{Kind: api.SandboxSubstrate, Name: "gavel-hosted"}}
 	if warning := s.lifecycleModel(ctx, &in); warning != "" {
-		return nil, in, errors.New(warning)
+		return nil, in, fmt.Errorf("%w: %s", comments.ErrInvalid, warning)
 	}
 	db, err := captaindb.Use(s.orgDB)
 	if err != nil {
