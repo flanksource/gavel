@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -14,7 +15,13 @@ import (
 
 func EffectiveCPUs() (int, error) { return runtime.NumCPU(), nil }
 
-func sampleHost(ctx context.Context) (pressureSample, error) {
+// macOS reserves the memory-pressure sysctls for unsandboxed processes, so
+// every client samples through one persistent daemon and starts it on first use.
+func hostSampler(slotsDir string) func(context.Context) (pressureSample, error) {
+	return daemonClient{cache: filepath.Dir(slotsDir), command: selfCommand}.sample
+}
+
+func probeHost(ctx context.Context) (pressureSample, error) {
 	boot, err := unix.Sysctl("kern.bootsessionuuid")
 	if err != nil {
 		return pressureSample{}, fmt.Errorf("kern.bootsessionuuid: %w", err)
@@ -23,7 +30,8 @@ func sampleHost(ctx context.Context) (pressureSample, error) {
 	if err != nil {
 		return pressureSample{}, fmt.Errorf("kern.memorystatus_vm_pressure_level: %w", err)
 	}
-	if level != 1 && level != 2 && level != 4 {
+	levels := map[uint32]string{1: memoryNormal, 2: memoryWarning, 4: memoryCritical}
+	if levels[level] == "" {
 		return pressureSample{}, fmt.Errorf("unexpected memory pressure level %d", level)
 	}
 	data, err := exec.CommandContext(ctx, "/usr/bin/vm_stat").Output()
@@ -35,7 +43,7 @@ func sampleHost(ctx context.Context) (pressureSample, error) {
 		return pressureSample{}, err
 	}
 	return pressureSample{
-		Boot: boot, PageSize: uint64(os.Getpagesize()), SwapIn: in, SwapOut: out, MemoryWarning: level != 1,
+		Boot: boot, PageSize: uint64(os.Getpagesize()), SwapIn: in, SwapOut: out, MemoryLevel: levels[level],
 	}.withCPU(ctx)
 }
 

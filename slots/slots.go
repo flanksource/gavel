@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -33,7 +34,7 @@ type Lease struct {
 	locks      []*flock.Flock
 	tracked    []int
 	count      int
-	inherited  bool
+	heldEnv    string
 	once       sync.Once
 	err        error
 	controller *controller
@@ -42,10 +43,10 @@ type Lease struct {
 
 // Env is the environment a subprocess started under this lease must carry.
 func (l *Lease) Env() map[string]string {
-	if l == nil || len(l.locks) == 0 && !l.inherited {
+	if l == nil || l.heldEnv == "" {
 		return nil
 	}
-	return map[string]string{HeldEnv: "1"}
+	return map[string]string{HeldEnv: l.heldEnv}
 }
 
 // Count is the number of slots held in each pool; zero when no locks were
@@ -57,10 +58,8 @@ func (l *Lease) Count() int {
 	return l.count
 }
 
-// HeldEnv marks a subprocess started under a lease. A gavel nested inside it
-// (a fixture command or linter shim running gavel) runs on the parent's slot:
-// taking a second one from the same pools deadlocks once every slot is held
-// by a parent waiting on its child.
+// HeldEnv lists inherited pools. "1" represents the shared project/global
+// lease. Reacquiring a parent's slot could deadlock a nested gavel command.
 const HeldEnv = "GAVEL_SLOT_HELD"
 
 type pool struct {
@@ -98,12 +97,25 @@ func acquire(ctx context.Context, request Request, control func(pool) *controlle
 		return nil, fmt.Errorf("slots.adaptive: global ceiling must be positive")
 	}
 	count := max(request.Count, 1)
-	if !request.Limits.Enabled() {
+	if request.Limits.Pool == "" && request.Limits.Project == 0 && request.Limits.Global == 0 {
 		return &Lease{}, nil
 	}
-	if os.Getenv(HeldEnv) != "" {
-		return &Lease{inherited: true}, nil
+	marker := "1"
+	if key := request.Limits.Pool; key != "" {
+		kind, name, _ := strings.Cut(key, "/")
+		if (kind != "tools" && kind != "linters") || !validName.MatchString(name) || request.Limits.Named[key] < 1 || request.Limits.Global != 0 || request.Limits.Project != 0 {
+			return nil, fmt.Errorf("slots: invalid dedicated pool %q", key)
+		}
+		marker = key
 	}
+	heldEnv := os.Getenv(HeldEnv)
+	if slices.Contains(strings.Split(heldEnv, ","), marker) {
+		return &Lease{heldEnv: heldEnv}, nil
+	}
+	if heldEnv != "" {
+		heldEnv += ","
+	}
+	heldEnv += marker
 	if request.CacheDir == "" {
 		request.CacheDir, err = status.CacheDir()
 		if err != nil {
@@ -147,7 +159,7 @@ func acquire(ctx context.Context, request Request, control func(pool) *controlle
 	owner := Owner{PID: os.Getpid(), Command: request.Command, LeaseID: uuid.NewString(), WorkDir: request.WorkDir}
 	var adaptive *controller
 	if request.Limits.Adaptive {
-		adaptive = control(pools[len(pools)-1])
+		adaptive = control(pools[len(pools)-1]).steer(request.Limits.CPUTarget)
 	}
 	resume := pauseTimeouts(ctx)
 	defer resume()
@@ -168,6 +180,9 @@ func acquire(ctx context.Context, request Request, control func(pool) *controlle
 			lease, waiting, holders, err = tryPools(pools, owner, count)
 		}
 		if err != nil || waiting == nil {
+			if lease != nil {
+				lease.heldEnv = heldEnv
+			}
 			return lease, err
 		}
 		queued.wait(*waiting)
@@ -186,6 +201,9 @@ func acquire(ctx context.Context, request Request, control func(pool) *controlle
 }
 
 func (r Request) pools(ctx context.Context) ([]pool, error) {
+	if key := r.Limits.Pool; key != "" {
+		return []pool{{name: key, dir: filepath.Join(r.CacheDir, "slots", key), project: r.WorkDir, limit: r.Limits.Named[key]}}, nil
+	}
 	var pools []pool
 	if r.Limits.Project > 0 {
 		project, id, err := ProjectDir(ctx, r.WorkDir)
