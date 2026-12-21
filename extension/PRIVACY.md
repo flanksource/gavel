@@ -1,6 +1,6 @@
 # Gavel Chrome extension privacy policy
 
-Draft for review · Flanksource · Extension version 0.3.0 · Last updated December 20, 2026
+Draft for review · Flanksource · Extension version 0.3.0 · Last updated December 21, 2026
 
 Gavel lets you comment on webpages, create tasks (TODOs) and send work to AI agents. **Gavel can send page details and some unsent drafts to your configured dashboard before you post.** On sites Chrome lets Gavel access, page scripts can request and receive an uncropped image of the visible tab even if you did not enable Gavel yourself or take a screenshot.
 
@@ -11,11 +11,13 @@ Flanksource publishes the extension. The dashboard you connect to receives your 
 - **Local or self-hosted:** The default dashboard runs on your computer at `http://localhost:9092`. If you or your organization host Gavel, you control that dashboard's storage, access and integrations. External services described below can still receive data.
 - **Flanksource-hosted:** Flanksource operates the dashboard and receives the data sent to it. See [Flanksource's privacy policy](https://www.flanksource.com/privacy) for information about its services and privacy requests.
 
-Use HTTPS for remote dashboards. The extension also accepts HTTP addresses, which leave traffic unencrypted.
+Gavel requires HTTPS for remote dashboards. It accepts unencrypted HTTP only for `localhost`, `127.0.0.1` and `[::1]` on your computer.
 
 ## When you visit a site
 
-Gavel requests access to all websites. As each permitted page loads, Gavel sets up communication with the page and checks its saved settings. The picker can start automatically and install a React developer tools hook to identify components. If you grant local file access in Chrome, page addresses sent to the dashboard can include local paths and usernames.
+Opening Gavel from the toolbar gives it temporary access to the current tab. When you switch Gavel on, it requests ongoing access to that site so it can run on future visits. **Allow access** requests access to your dashboard if Chrome hasn't already granted it. Chrome remembers grants until you revoke them. Switching Gavel off does not revoke access.
+
+On sites where you have enabled Gavel, it sets up communication with the page and checks its saved settings on each load. The picker can start automatically and install a React developer tools hook to identify components. Local file access covers all local files you open in Chrome. If you grant it, page addresses sent to the dashboard can include local paths and usernames.
 
 **The site's on/off switch is not an access restriction.** Scripts on the page can read and change site settings, including the enabled state, dashboard address, project, model and session identifiers. They can also trigger activation. To restrict which sites Gavel can access, use Chrome's extension site access controls.
 
@@ -31,7 +33,7 @@ Opening the toolbar popup reads the current tab's address and title. When Chrome
 
 The picker processes pointer movements and keyboard shortcuts locally to identify elements. Selecting an element can add its text, HTML, attributes, CSS selectors, React component stack, source paths and line numbers to a draft. Opening the task form prepares this information in the browser. Posting a comment or saving a task can send it with the full page address, including query string and fragment, screenshots and images you paste or choose from disk.
 
-**Screenshots:** Chrome captures the visible part of the current tab. The extension passes that image to the webpage, where the picker crops it to the selection for the attachment. Scripts on a page with site access can request and receive the uncropped image and request image uploads to the dashboard, even if you did not manually enable Gavel on that site.
+**Screenshots:** Chrome requires temporary tab access to capture the visible part of the current tab. The extension passes that image to the webpage, where the picker crops it to the selection for the attachment. While Gavel is active and has temporary tab access, page scripts can request and receive the uncropped image without you taking a screenshot. Scripts can also request image uploads to the dashboard while Gavel is active.
 
 **Clipboard:** The screenshot copy actions upload the cropped image to your dashboard immediately and copy a link or Markdown containing the link to your clipboard. The upload can remain on the dashboard even if the clipboard write fails or you never save a task.
 
