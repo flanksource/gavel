@@ -5,6 +5,7 @@ import { Popup } from "./PopupView";
 import { listProjects } from "./gavel-client";
 import { fetchRuntimeCatalog } from "./runtime-catalog";
 import { requestBackground } from "./messages";
+import { setEnabled } from "./site-activation";
 import { hasServerAccess, requestServerAccess } from "./server-access";
 import type { GlobalDefaults } from "./settings";
 import type { SyncStatus } from "./sync-status";
@@ -52,6 +53,7 @@ const SESSION = { id: "s-1", source: "codex", title: "Review changes", model: "c
 const STARTED = { id: "s-new", source: "claude", title: "gavel-example.com-a1b2c3", inCmux: false };
 const PAGE = { url: "https://example.com/docs", title: "Docs" };
 const preserved = { preserveSession: true };
+const applySwitch = vi.fn<() => Promise<void>>();
 const connected: SyncStatus = { kind: "connected" };
 
 /** Renders the popup over fake storage that keeps what is written, and returns what it holds. `setGlobal` is another popup writing the defaults. */
@@ -82,7 +84,10 @@ beforeEach(() => {
   startSession.mockResolvedValue(STARTED);
   vi.mocked(writeSiteSettings).mockResolvedValue();
   vi.mocked(writeGlobalDefaults).mockImplementation(async defaults => defaults);
-  vi.mocked(requestBackground).mockResolvedValue(undefined);
+  applySwitch.mockResolvedValue(undefined);
+  vi.mocked(requestBackground).mockImplementation(async request => {
+    if (request.type === "set-enabled") await setEnabled(request, applySwitch);
+  });
 });
 afterEach(() => {
   cleanup();
@@ -190,7 +195,8 @@ describe("enabling", () => {
   it("applies at once: writes the flag, activates the grabber and shows the routes", async () => {
     open();
     fireEvent.click(await enabledSwitch());
-    await waitFor(() => expect(activations()).toHaveLength(1));
+    await waitFor(() => expect(applySwitch).toHaveBeenCalledWith(7));
+    expect(requestBackground).toHaveBeenCalledWith({ type: "set-enabled", tabId: 7, page: PAGE.url, enabled: true });
     expect(writeSiteSettings).toHaveBeenLastCalledWith(7, { enabled: true }, preserved);
     expect(await screen.findByRole("group", { name: ROUTES_NAME })).toBeTruthy();
     expect(await screen.findByText("Enabled on this site.")).toBeTruthy();
@@ -199,13 +205,13 @@ describe("enabling", () => {
   it("deactivates the grabber and drops the flag when switched off", async () => {
     open({ site: { enabled: true, session: "s-1" } });
     fireEvent.click(await enabledSwitch());
-    await waitFor(() => expect(requestBackground).toHaveBeenCalledWith({ type: "deactivate", tabId: 7 }));
+    await waitFor(() => expect(requestBackground).toHaveBeenCalledWith({ type: "set-enabled", tabId: 7, page: PAGE.url, enabled: false }));
     expect(writeSiteSettings).toHaveBeenLastCalledWith(7, { session: "s-1" }, preserved);
     expect(await screen.findByText("Gavel is off on this site")).toBeTruthy();
   });
 
   it("undoes the flag and shows the failure when the grabber cannot be activated", async () => {
-    vi.mocked(requestBackground).mockRejectedValue(new Error("Cannot reach the tab"));
+    applySwitch.mockRejectedValue(new Error("Cannot reach the tab"));
     open();
     fireEvent.click(await enabledSwitch());
     expect((await screen.findByRole("alert")).textContent).toContain("Cannot reach the tab");

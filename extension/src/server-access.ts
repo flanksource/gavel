@@ -1,10 +1,6 @@
 import { serverOrigin } from "./settings";
 
-/**
- * Extension pages skip CORS only for hosts Chrome actually grants. When the
- * user (or Chrome's site-access default) withholds `<all_urls>`, requests to
- * the server fail as opaque CORS errors, so check the grant first and say so.
- */
+/** Dashboard access is separate from access to the page being reviewed. */
 export function serverAccessPattern(server: string): string {
   return `${serverOrigin(server)}/*`;
 }
@@ -20,5 +16,5 @@ export function requestServerAccess(server: string): Promise<boolean> {
 
 export async function assertServerAccess(server: string): Promise<void> {
   if (await hasServerAccess(server)) return;
-  throw new Error(`Chrome is withholding this extension's access to ${serverOrigin(server)}, so its requests fail with CORS errors. Click the extension icon and choose "Grant access", or set the extension's Site access to "On all sites" in chrome://extensions.`);
+  throw new Error(`Chrome is withholding this extension's access to ${serverOrigin(server)}. Grant access by opening Gavel and choosing "Allow access".`);
 }

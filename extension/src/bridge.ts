@@ -60,7 +60,7 @@ async function answerUpload(request: UploadRequestDetail) {
   window.dispatchEvent(new CustomEvent<UploadResultDetail>(UPLOAD_RESULT_EVENT, { detail: result }));
 }
 
-// Runs in the extension's isolated world, a static content script (and injected
+// Runs in the extension's isolated world, a registered content script (also injected
 // again when the user enables a tab that was open before the extension loaded):
 // the page-world grabber cannot reach chrome.runtime, so it signals with DOM
 // events this script forwards.

@@ -32,10 +32,9 @@ export type BackgroundRequest =
   | { type: "comment-capture"; draft: CommentSubmission }
   | { type: "comment-queue"; pageUrl: string }
   | { type: "comment-retry"; pageUrl: string; id: string }
+  | { type: "set-enabled"; tabId: number; page: string; enabled: boolean }
   /** Show the grabber on `tabId` with that tab's effective settings. */
   | { type: "activate"; tabId: number }
-  /** Close the grabber on `tabId` and forget its activation. */
-  | { type: "deactivate"; tabId: number }
   /** The sender tab's document loaded while enabled for its site: activate it. */
   | { type: "page-enabled" }
   /** A PNG data URL of the sender tab's visible area. */

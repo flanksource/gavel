@@ -3,7 +3,9 @@ import { uploadAttachment } from "./attachment-upload";
 import { createCaptureBadge } from "./capture-badge";
 import { CommentSync } from "./comment-sync";
 import { CLOSED_EVENT, type BackgroundRequest, type BackgroundResponse } from "./messages";
+import { assertServerAccess } from "./server-access";
 import { effectiveSettings, hostLaunch, type Activation, type HostLaunch } from "./settings";
+import { setEnabled } from "./site-activation";
 import { readGlobalDefaults, readSiteSettings, writeGlobalSession } from "./storage";
 import { todoRequest, warmTodoCatalog } from "./todos/background";
 import { TodoStore } from "./todos/store";
@@ -13,8 +15,13 @@ const CAPTURE_SYNC_ALARM = "gavel-todo-sync";
 const captureStore = new TodoStore(indexedDB, () => { void updateBadge(); });
 const refreshBadge = createCaptureBadge({ store: captureStore, tabs: badgeTabs });
 const updateBadge = () => refreshBadge().catch(cause => console.error("Gavel toolbar update failed", cause));
-const commentSync = new CommentSync({ store: captureStore });
-const todos = new TodoSync({ store: captureStore });
+// A queued delivery can outlive the dashboard permission that allowed it.
+const dashboardFetch: typeof fetch = async (input, init) => {
+  await assertServerAccess(input instanceof Request ? input.url : String(input));
+  return fetch(input, init);
+};
+const commentSync = new CommentSync({ store: captureStore, fetcher: dashboardFetch });
+const todos = new TodoSync({ store: captureStore, fetcher: dashboardFetch });
 const syncComments = () => commentSync.sync().catch(cause => console.error("Comment sync failed", cause));
 function syncCaptures() {
   void todos.sync().catch(cause => console.error("Todo sync failed", cause));
@@ -70,10 +77,12 @@ function activate(tabId: number): Promise<void> {
 
 async function install(tabId: number) {
   const settings = effectiveSettings(await readGlobalDefaults(), await readSiteSettings(tabId));
+  if (!settings.enabled) throw new Error("Gavel is off on this site");
+  await assertServerAccess(settings.server);
   warmTodoCatalog(settings.server, todos);
   const launch = hostLaunch(settings, { panel: chrome.runtime.getURL("panel.html"), todoRelay: chrome.runtime.getURL("todo-relay.html") });
   const target = { tabId };
-  // The bridge is also a static content script; this covers tabs that were open before the extension loaded, and is a no-op where it already runs.
+  // Dynamic registration covers future navigations; inject the bridge into the current document too.
   await chrome.scripting.executeScript({ target, files: ["bridge.js"] });
   const [loaded] = await chrome.scripting.executeScript({ target, world: "MAIN", args: [], func: () => "GavelGrabber" in window });
   // Extension files run regardless of the page's script-src policy.
@@ -119,7 +128,13 @@ async function captureTab(sender: chrome.runtime.MessageSender): Promise<string>
   if (tab?.id === undefined || tab.windowId === undefined) throw new Error("Only a page inside a tab can ask for a screenshot");
   if (!(String(tab.id) in (await activations()))) throw new Error("The grabber is not active on this tab");
   if (!tab.active) throw new Error("Only the visible tab can be captured; switch to this tab and try again");
-  return chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+  try {
+    return await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+  } catch (cause) {
+    if (cause instanceof Error && cause.message.includes("activeTab"))
+      throw new Error("Click Gavel in the Chrome toolbar to allow screenshots in this tab, then try again.");
+    throw cause;
+  }
 }
 
 /** Uploads a screenshot for a tab's gavel-backed grabber, to the server the tab was activated with (never one the page names). */
@@ -129,7 +144,7 @@ async function uploadForTab(sender: chrome.runtime.MessageSender, request: { dat
   const activation = (await activations())[String(tabId)];
   if (!activation) throw new Error("The grabber is not active on this tab");
   if (typeof request.dataUrl !== "string" || typeof request.name !== "string" || request.name === "") throw new Error("A screenshot upload needs a PNG data URL and a file name");
-  return uploadAttachment({ server: activation.server, dataUrl: request.dataUrl, name: request.name });
+  return uploadAttachment({ server: activation.server, dataUrl: request.dataUrl, name: request.name, fetcher: dashboardFetch });
 }
 
 async function report(tabId: number, cause: unknown) {
@@ -189,17 +204,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (backgroundRequest?.type === "comment-capture" || backgroundRequest?.type === "comment-queue" || backgroundRequest?.type === "comment-retry")
     return answer(sendResponse, handleComment(backgroundRequest, sender));
   if (backgroundRequest?.type === "global-session") return answer(sendResponse, handleGlobalSession(backgroundRequest, sender));
+  if (backgroundRequest?.type === "set-enabled" && sender.url === chrome.runtime.getURL("popup.html"))
+    return answer(sendResponse, setEnabled(backgroundRequest, backgroundRequest.enabled ? activate : deactivate));
   const request = message as { type?: BackgroundRequest["type"] | typeof CLOSED_EVENT; tabId?: unknown } | null;
   const senderTab = sender.tab?.id;
   if (request?.type === CLOSED_EVENT) {
     if (senderTab !== undefined) setActive(senderTab, null).catch(cause => report(senderTab, cause));
     return;
   }
-  if (request?.type === "activate" || request?.type === "deactivate") {
+  if (request?.type === "activate") {
     const tabId = request.tabId;
-    if (typeof tabId !== "number") return answer(sendResponse, Promise.reject(new Error(`${request.type === "activate" ? "Activation" : "Deactivation"} requires a tab id`)));
-    const work = request.type === "activate" ? activate(tabId) : deactivate(tabId);
-    return answer(sendResponse, work.catch(async (cause: unknown) => { await report(tabId, cause); throw cause; }));
+    if (typeof tabId !== "number") return answer(sendResponse, Promise.reject(new Error("Activation requires a tab id")));
+    return answer(sendResponse, activate(tabId).catch(async (cause: unknown) => { await report(tabId, cause); throw cause; }));
   }
   if (request?.type === "page-enabled") {
     if (senderTab === undefined || sender.frameId !== 0) return answer(sendResponse, Promise.reject(new Error("Only the top frame of a tab can ask to be activated")));
@@ -212,6 +228,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return answer(sendResponse, activations().then(active => active[String(senderTab)]));
   }
   console.error("Grabber background received an unknown message", message);
+});
+
+// A temporary activeTab grant can otherwise keep old registrations running after revocation.
+chrome.permissions.onRemoved.addListener(async ({ origins }) => {
+  if (!origins?.length) return;
+  const scripts = await chrome.scripting.getRegisteredContentScripts();
+  const ids = [];
+  for (const script of scripts) {
+    if (!await chrome.permissions.contains({ origins: script.matches })) ids.push(script.id);
+  }
+  if (ids.length) await chrome.scripting.unregisterContentScripts({ ids });
 });
 
 chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name === CAPTURE_SYNC_ALARM) syncCaptures(); });
