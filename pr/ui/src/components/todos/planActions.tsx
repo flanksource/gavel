@@ -67,8 +67,7 @@ export function buildTodoAnswerInput(questions: TodoQuestion[], selections: Todo
 // whatever step the turn was already on), the fields are stripped without
 // asserting a step of its own — the server's own resolution decides, and a
 // mismatched guess here would otherwise make the continuation reject the
-// request outright. A hosted org's options carry no runtime choice, as
-// runRequestRuntime leaves it out of /api/todos/run's.
+// request outright. Hosted runs only send an explicitly picked model.
 function runRequestOptions(options: TodoRunOptions, action?: TodoRunAction): TodoRunOptions {
   const normalized = action ? normalizeRunOptions(action, options) : options;
   return runRequestRuntime({
@@ -79,7 +78,7 @@ function runRequestOptions(options: TodoRunOptions, action?: TodoRunAction): Tod
     resume: normalized.resume,
     reuseBranch: normalized.reuseBranch,
     force: normalized.force,
-  }, currentAuthMode());
+  }, currentAuthMode(), normalized.hostedModel);
 }
 
 function usePlanActionMutation<TResult extends { todo: TodoItem; run?: { promptRunId?: string; sessionId?: string }; promptRunId?: string; sessionId?: string }, TVariables>(
@@ -433,6 +432,7 @@ export function TodoReviewBanner({
             Plan ready for review
           </span>
           <PlanApproveButtons
+            key={`${dir}:${todo.ref}`}
             dir={dir}
             busy={busy}
             onApprove={(run, options) => void onApprove(run, options)}

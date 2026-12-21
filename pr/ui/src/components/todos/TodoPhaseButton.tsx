@@ -6,6 +6,7 @@ import { cn } from '@flanksource/clicky-ui/utils';
 import { UiCheckFilled, UiCog, UiGitBranch, UiListChecks, UiStop } from '@flanksource/clicky-ui/icons';
 import type { TodoItem, TodoLifecycleStep, TodoRunEffort, TodoRunOptions } from '../../types';
 import { Spinner } from '../../icons/Spinner';
+import { HostedModelPicker } from '../HostedModelPicker';
 import { TodoRuntimeSummary } from './TodoRuntimeSummary';
 import type { RunContext } from './providers';
 import { runSpec } from './run';
@@ -168,6 +169,7 @@ function stepItems({
 }: Pick<TodoPhaseButtonProps, 'todo' | 'context' | 'options' | 'onRunStep' | 'onOptionsChange'> & { primary: LifecyclePrimaryAction }): DropdownMenuItem[] {
   return otherLifecycleSteps(todo, primary).map(entry => {
     const glyph = stepGlyph(entry.name);
+    const hosted = !runtimeChoiceVisible(currentAuthMode());
     const stepOptions = options[entry.name];
     const spec = stepOptions ? runSpec(stepOptions) : {};
     const models = context?.modes.find(runtime => runtime.id === spec.mode)?.models
@@ -177,7 +179,7 @@ function stepItems({
       { label: `${entry.label} now`, icon: glyph.icon, onSelect: () => onRunStep(entry.name) },
     ];
     if (context && stepOptions) {
-      if (runtimeChoiceVisible(currentAuthMode())) children.push({
+      if (!hosted) children.push({
         label: 'Model',
         group: 'Runtime',
         // Required by the type even though a parent with `children` never
@@ -211,13 +213,17 @@ function stepItems({
         <span className="flex min-w-0 flex-1 items-center gap-2">
           <Icon icon={glyph.icon} className={cn('size-4 shrink-0', SESSION_TONES[glyph.tone].text)} />
           <span className="shrink-0">{entry.label}</span>
-          {stepOptions && context && (
+          {hosted && stepOptions?.hostedModel && <span className="max-w-36 truncate text-xs text-muted-foreground" title={stepOptions.hostedModel}>{stepOptions.hostedModel.split('/').at(-1)}</span>}
+          {!hosted && stepOptions && context && (
             <TodoRuntimeSummary options={stepOptions} context={context} className="ml-auto" />
           )}
         </span>
       ),
       group: 'Run any step',
       title: entry.label,
+      header: hosted ? <HostedModelPicker inline label={`${entry.label} model`} value={stepOptions?.hostedModel}
+        placeholder={context?.promptDefaults?.[entry.name]?.model}
+        onChange={hostedModel => onOptionsChange(entry.name, { ...stepOptions, step: entry.name, hostedModel })} /> : undefined,
       onSelect: () => onRunStep(entry.name),
       children,
     };
@@ -284,13 +290,14 @@ export function TodoPhaseButton({
   const targetOptions = primary.kind === 'step' ? options[primary.name] : undefined;
   const targetGlyph = primary.kind === 'step' ? stepGlyph(primary.name) : undefined;
   const primaryExtras = primaryRunExtras(primary, branchChoice);
-  const primaryPresets = primary.kind === 'step' && targetOptions && context && !runtimeChoiceVisible(currentAuthMode())
+  const hosted = !runtimeChoiceVisible(currentAuthMode());
+  const primaryPresets = hosted && primary.kind === 'step' && targetOptions && context
     ? phasePresetsItem(context, targetOptions, chosen => onOptionsChange(primary.name, chosen), `${primary.label} presets`)
     : undefined;
   const items: DropdownMenuItem[] = [
     ...(sessionInProgress ? [] : runBranchItems(todo, branchChoice, onRunStep)),
     ...stepItems({ todo, primary, context, options, onRunStep, onOptionsChange }),
-    ...(runtimeChoiceVisible(currentAuthMode()) ? [{
+    ...(!hosted ? [{
       label: 'Advanced…',
       icon: UiCog,
       group: 'Configure',
@@ -329,7 +336,10 @@ export function TodoPhaseButton({
     : primary.kind === 'none' ? primary.reason
       : label;
 
-  return (
+  return <>
+    {hosted && primary.kind === 'step' && <HostedModelPicker label={`${primary.label} model`} value={targetOptions?.hostedModel}
+      placeholder={context?.promptDefaults?.[primary.name]?.model} disabled={disabled || busy}
+      onChange={hostedModel => onOptionsChange(primary.name, { ...targetOptions, step: primary.name, hostedModel })} />}
     <SplitButton
       label={
         <span
@@ -356,7 +366,7 @@ export function TodoPhaseButton({
           )}
           <span className="shrink-0 font-medium">{label}</span>
           {primaryExtras && <UiGitBranch className="shrink-0 text-xs text-muted-foreground" aria-label="continues on the previous branch" />}
-          {targetOptions && context && (
+          {!hosted && targetOptions && context && (
             <>
               <span className="mx-0.5 h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
               <TodoRuntimeSummary options={targetOptions} context={context} />
@@ -366,14 +376,15 @@ export function TodoPhaseButton({
       }
       items={items}
       onClick={activate}
-      disabled={disabled || inert}
+      disabled={disabled || (!hosted && inert)}
+      primaryDisabled={hosted && inert}
       variant="outline"
       size="sm"
       align="right"
       className="h-8"
       title={tooltip}
     />
-  );
+  </>;
 }
 
 /** The overflow `⋮` beside the phase button. */

@@ -26,6 +26,8 @@ export type TodoRunProvenance = Record<string, { source: TodoRunFieldSource; nor
 // driver/runMode/resume. Nesting also dissolves the wire collision between this
 // payload's `mode`/`resume` and api.Model's own.
 export interface TodoRunOptions {
+  /** Explicit per-run pick, kept separate from locally remembered spec.model. */
+  hostedModel?: string;
   // Spec is the captain api.Spec: model/mode/effort flat inside it;
   // prompt/budget/permissions/setup/workflow/sessionId nested, mirroring
   // clicky's AISpecRuntimeValue.

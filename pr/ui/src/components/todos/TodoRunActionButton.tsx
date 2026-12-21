@@ -6,6 +6,7 @@ import { RuntimeBar, runtimeSpecFields, type AISpecRuntimeValue } from "@flankso
 import { UiCog, type IconProps } from "@flanksource/clicky-ui/icons";
 import type { TodoRunOptions } from "../../types";
 import { Spinner } from "../../icons/Spinner";
+import { HostedModelPicker } from "../HostedModelPicker";
 import {
   loadLastTodoRunOptions,
   reconcileTodoRunOptions,
@@ -119,7 +120,6 @@ export function TodoRunActionButton({
   const primaryTone = tone === "danger" ? "text-red-600 hover:bg-red-500/10 hover:text-red-700" : "text-foreground hover:bg-muted";
   const PrimaryIcon = loading ? Spinner : icon ?? config.icon;
 
-  // A hosted org's runs use the repository's runtime for each step, under the presets they pick.
   const runtimeChoice = runtimeChoiceVisible(currentAuthMode());
 
   function selectOptions(options: TodoRunOptions) {
@@ -140,6 +140,9 @@ export function TodoRunActionButton({
           <PrimaryIcon className="text-xs" />
           <span>{label ?? config.label}</span>
         </Button>
+        {!runtimeChoice && <HostedModelPicker label={`${config.label} model`} value={currentOptions.hostedModel}
+          placeholder={context?.promptDefaults?.[action]?.model} disabled={disabled || unavailable}
+          onChange={hostedModel => selectOptions({ ...currentOptions, hostedModel })} />}
         {runtimeChoice && (context && !contextError ? (
           <TodoRunRuntimeBar action={action} context={context} options={currentOptions} disabled={disabled || unavailable} onChange={selectOptions} />
         ) : (

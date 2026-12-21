@@ -4,6 +4,7 @@ import { Button, DropdownMenu, Modal } from '@flanksource/clicky-ui/components';
 import { UiChevronDown, UiCog, UiHistory, UiPlay, type IconProps } from '@flanksource/clicky-ui/icons';
 import type { TodoRunOptions } from '../../types';
 import { Spinner } from '../../icons/Spinner';
+import { HostedModelPicker } from '../HostedModelPicker';
 import { TodoRunRuntimeBar } from './TodoRunActionButton';
 import { TodoRunPresetsMenu } from './TodoRunPresetsMenu';
 import {
@@ -177,8 +178,11 @@ export function PromptRunButton({
 }) {
   const { context, loading: contextLoading, error: contextError } = useTodoRunContext({ dir, enabled: !disabled });
   const [revision, setRevision] = useState(0);
-  const options = context ? loadPromptRunOptions(scope, context) : defaultRunOptionsForAction(scope === 'verification' ? 'verify' : 'run');
-  const recent = context ? loadRecentPromptRunOptions(scope, context) : [];
+  const hosted = !runtimeChoiceVisible(currentAuthMode());
+  const [model, setModel] = useState<string>();
+  const step = scope === 'verification' ? 'verify' : 'run';
+  const options = context ? loadPromptRunOptions(scope, context) : defaultRunOptionsForAction(step);
+  const recent = !hosted && context ? loadRecentPromptRunOptions(scope, context) : [];
   const unavailable = contextLoading || !context || !!contextError;
   const PrimaryIcon = loading ? Spinner : icon;
 
@@ -191,7 +195,9 @@ export function PromptRunButton({
 
   function run() {
     if (!context) return;
-    onRun(rememberPromptRunOptions(scope, options, context));
+    onRun(hosted
+      ? { step, presets: options.presets, spec: { effort: options.spec?.effort }, hostedModel: model }
+      : rememberPromptRunOptions(scope, options, context));
   }
 
   return (
@@ -208,8 +214,9 @@ export function PromptRunButton({
           <PrimaryIcon className="text-xs" />
           <span>{label}</span>
         </Button>
-        {/* A hosted org's runs use the repository's runtime for each step, under the presets they pick. */}
-        {context && !contextError ? (runtimeChoiceVisible(currentAuthMode()) ? (
+        {hosted && <HostedModelPicker label={`${label} model`} value={model} onChange={setModel}
+          placeholder={context?.promptDefaults?.[step]?.model} disabled={disabled || unavailable} />}
+        {context && !contextError ? (!hosted ? (
           <TodoRunRuntimeBar
             action="run"
             context={context}
@@ -224,7 +231,7 @@ export function PromptRunButton({
             Runtime
           </Button>
         )}
-        {context && !contextError ? (
+        {!hosted && (context && !contextError ? (
           <DropdownMenu
             align="right"
             menuLabel={`${label} history and advanced options`}
@@ -292,7 +299,7 @@ export function PromptRunButton({
           <Button variant="ghost" size="icon" type="button" disabled title={`${label} history and advanced options`} aria-label={`${label} history and advanced options`} className="h-8 w-8 rounded-md">
             <UiChevronDown className="text-xs" />
           </Button>
-        )}
+        ))}
       </div>
       <TodoRunContextError error={contextError} />
     </div>

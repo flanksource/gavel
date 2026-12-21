@@ -36,6 +36,7 @@ const STEPS_BY_STATUS: Record<string, { name: string; label: string; prompt: str
 function stubSteps() {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://gavel.test');
+    if (url.pathname === '/api/chat/models') return Response.json([]);
     expect(url.pathname).toBe('/api/todos/new/steps');
     expect(url.searchParams.get('dir')).toMatch(/^\/work\//);
     return { ok: true, status: 200, json: async () => ({ steps: STEPS_BY_STATUS[url.searchParams.get('status') ?? ''] ?? [] }) };
@@ -168,10 +169,10 @@ describe('RunAfterCreation', () => {
     expect(payload()).toEqual({ title: 't', step: 'plan', presets: ['reviewer'], spec: { model: MODEL, mode: 'api', effort: 'high', budget: { timeout: '3m' } } });
   });
 
-  it('offers a hosted org no runtime choice and sends only the presets of a remembered one: its runs use the repository\'s runtime under them', async () => {
+  it('keeps remembered effort and presets but drops the local model when switching to hosted mode', async () => {
+    rememberTodoRunOptions('plan', { step: 'plan', presets: ['reviewer'], spec: { model: MODEL, mode: 'api', effort: 'high' } });
     setAuthMode('clerk', vi.fn());
     try {
-      rememberTodoRunOptions('plan', { step: 'plan', presets: ['reviewer'], spec: { model: MODEL, mode: 'api', effort: 'high' } });
       stubSteps();
       renderHarness();
       await waitFor(() => expect(options()).toContain('Plan'));

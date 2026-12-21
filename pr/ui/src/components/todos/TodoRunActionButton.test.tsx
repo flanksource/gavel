@@ -4,6 +4,7 @@ import type { TodoRunOptions } from '../../types';
 import { TodoRunActionButton, TodoRunRuntimeBar } from './TodoRunActionButton';
 import type { RunContext } from './providers';
 import { setAuthMode } from '../../query';
+import { queryTestWrapper } from './queryTestWrapper';
 
 // TodoRunActionButton renders the primary Run/Plan button, its runtime chip,
 // and the advanced-options cog. It reasons only in terms of the fixed
@@ -126,7 +127,7 @@ describe('TodoRunActionButton', () => {
     setAuthMode('clerk', vi.fn());
     try {
       const onRun = vi.fn();
-      render(<TodoRunActionButton dir="repo:1" action="run" onRun={onRun} onAdvanced={vi.fn()} />);
+      render(<TodoRunActionButton dir="repo:1" action="run" onRun={onRun} onAdvanced={vi.fn()} />, { wrapper: queryTestWrapper() });
       expect(screen.queryByRole('button', { name: 'Run runtime' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Advanced run options' })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Run' }));
@@ -140,14 +141,14 @@ describe('TodoRunActionButton', () => {
     setAuthMode('clerk', vi.fn());
     try {
       const onRun = vi.fn();
-      const { unmount } = render(<TodoRunActionButton dir="repo:1" action="run" onRun={onRun} onAdvanced={vi.fn()} />);
+      const { unmount } = render(<TodoRunActionButton dir="repo:1" action="run" onRun={onRun} onAdvanced={vi.fn()} />, { wrapper: queryTestWrapper() });
       fireEvent.click(screen.getByRole('button', { name: 'Run presets' }));
       fireEvent.click(await screen.findByText('Review preset'));
       fireEvent.click(screen.getByRole('button', { name: 'Run' }));
       expect(onRun).toHaveBeenLastCalledWith(expect.objectContaining({ presets: ['review-preset'] }));
       unmount();
 
-      render(<TodoRunActionButton dir="repo:1" action="run" onRun={onRun} onAdvanced={vi.fn()} />);
+      render(<TodoRunActionButton dir="repo:1" action="run" onRun={onRun} onAdvanced={vi.fn()} />, { wrapper: queryTestWrapper() });
       fireEvent.click(screen.getByRole('button', { name: 'Run' }));
       expect(onRun).toHaveBeenLastCalledWith(expect.objectContaining({ presets: ['review-preset'] }));
     } finally {

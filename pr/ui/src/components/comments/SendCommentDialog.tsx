@@ -5,6 +5,7 @@ import { Button, Combobox, Modal } from '@flanksource/clicky-ui/components';
 import { ActionError } from '@flanksource/clicky-ui/data';
 import { CommentAgentSessions, DEFAULT_RUN_PROMPT, type CommentEdits, type DeliverTarget, type InboxItem } from '@flanksource/clicky-ui/comments/gavel';
 import { randomUUID } from '@flanksource/clicky-ui/utils';
+import { HostedModelPicker } from '../HostedModelPicker';
 import { chatModelsQuery, chatRuntimesQuery } from '../oneShotQueries';
 import { promptCatalogQuery, runnablePromptOptions, scopeQueryFor } from '../prompts/promptCatalog';
 import { commentClient, commentSessionsQuery } from './queries';
@@ -15,10 +16,13 @@ export type SendCommentChoice = { kind: 'session'; sessionId: string } | { kind:
 export function SendHostedCommentDialog({ item, onClose, refresh }: { item: InboxItem; onClose: () => void; refresh: () => Promise<unknown> }) {
   const { id, version } = item.thread;
   const client = commentClient(item.scope);
-  const target = { kind: 'run', prompt: DEFAULT_RUN_PROMPT, fresh: true } as const;
+  const [model, setModel] = useState<string>();
+  const target = { kind: 'run', prompt: DEFAULT_RUN_PROMPT, fresh: true,
+    ...(model ? { runOptions: { spec: { model } } } : {}) } as const;
   const request = useRef<{ key: string; id: string } | undefined>(undefined);
   const preview = useQuery({
-    queryKey: ['comments', 'sandbox-preview', item.scope, id, version],
+    queryKey: ['comments', 'sandbox-preview', item.scope, id, version, model],
+    gcTime: 0,
     queryFn: async () => {
       const data = await client.previewDelivery({ id, target });
       if (!('specHash' in data) || typeof data.specHash !== 'string' || !data.specHash) {
@@ -30,7 +34,7 @@ export function SendHostedCommentDialog({ item, onClose, refresh }: { item: Inbo
   const send = useMutation({
     mutationFn: (specHash: string) => {
       const confirmed = { ...target, specHash };
-      const key = JSON.stringify([id, version, specHash]);
+      const key = JSON.stringify([id, version, model, specHash]);
       if (request.current?.key !== key) request.current = { key, id: randomUUID() };
       return client.deliver({ id, version, requestId: request.current.id, target: confirmed });
     },
@@ -50,6 +54,10 @@ export function SendHostedCommentDialog({ item, onClose, refresh }: { item: Inbo
     </div>}>
     <div className="space-y-3 text-sm">
       <p>The agent can read the default branch, reply to this thread and mark it resolved for your review. It cannot change files or publish code.</p>
+      <HostedModelPicker label="Comment model" className="w-full" placeholder={preview.data?.model} value={model} disabled={send.isPending} onChange={next => {
+        send.reset();
+        setModel(next);
+      }} />
       {preview.isFetching ? <p role="status">Checking sandbox availability…</p> : preview.data && <p className="font-medium">{preview.data.model} · Read-only sandbox</p>}
       {error && <ActionError error={error} />}
     </div>

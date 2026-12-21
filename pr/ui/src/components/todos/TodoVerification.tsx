@@ -117,7 +117,7 @@ export function TodoVerification({
         spec: verificationSpec(runSpec(options)),
         resume: options.resume,
         force: options.force,
-      }, currentAuthMode()));
+      }, currentAuthMode(), options.hostedModel));
     } catch {
       // The owning mutation exposes its contextual error below.
     }
@@ -162,6 +162,7 @@ export function TodoVerification({
             Save
           </Button>
           <PromptRunButton
+            key={`${dir}:${todo.ref}`}
             dir={dir}
             scope="verification"
             label="Run verification"

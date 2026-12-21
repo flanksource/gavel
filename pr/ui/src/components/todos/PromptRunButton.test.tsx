@@ -5,6 +5,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadPromptRunOptions, PromptRunAdvancedDialog, PromptRunButton, rememberPromptRunOptions } from './PromptRunButton';
 import { setAuthMode } from '../../query';
+import { queryTestWrapper } from './queryTestWrapper';
 import type { RunContext } from './providers';
 
 vi.mock('./run', async importOriginal => ({
@@ -167,7 +168,7 @@ describe('a prompt run button', () => {
     setAuthMode('clerk', vi.fn());
     try {
       const onRun = vi.fn();
-      const { unmount } = render(<PromptRunButton dir="/repo" scope="approval" label="Approve & Run" title="Approve" onRun={onRun} onAdvanced={vi.fn()} />);
+      const { unmount } = render(<PromptRunButton dir="/repo" scope="approval" label="Approve & Run" title="Approve" onRun={onRun} onAdvanced={vi.fn()} />, { wrapper: queryTestWrapper() });
       expect(screen.queryByLabelText('run runtime')).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Approve & Run presets' }));
       fireEvent.click(await screen.findByText('Review preset'));
@@ -175,7 +176,7 @@ describe('a prompt run button', () => {
       expect(onRun).toHaveBeenLastCalledWith(expect.objectContaining({ presets: ['review-preset'] }));
       unmount();
 
-      render(<PromptRunButton dir="/repo" scope="approval" label="Approve & Run" title="Approve" onRun={onRun} onAdvanced={vi.fn()} />);
+      render(<PromptRunButton dir="/repo" scope="approval" label="Approve & Run" title="Approve" onRun={onRun} onAdvanced={vi.fn()} />, { wrapper: queryTestWrapper() });
       expect(screen.getByRole('button', { name: 'Approve & Run presets' }).textContent).toContain('Review preset');
     } finally {
       setAuthMode('none', vi.fn());

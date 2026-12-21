@@ -6,6 +6,7 @@ import { todoMutationJSON, type CreateTodoResponse } from './todoMutations';
 import type { TodoRunOptions } from '../../types';
 import { loadLastTodoRunOptions, reconcileTodoRunOptions, rememberTodoRunOptions, runRequestRuntime, useTodoRunContext, type TodoRunContextState } from './run';
 import { TodoRunRuntimeBar } from './TodoRunActionButton';
+import { HostedModelPicker } from '../HostedModelPicker';
 import { TodoRunPresetsMenu } from './TodoRunPresetsMenu';
 import { currentAuthMode } from '../../query';
 import { runtimeChoiceVisible } from '../../hostedUI';
@@ -46,7 +47,7 @@ export function useRunAfterCreation({ dir, status, enabled = true, initialStep }
   const [submitted, setSubmitted] = useState<SubmittedTodoRun | null>(null);
   const candidate = !step ? {} : selection?.dir === dir && selection.step === step ? selection.options : loadLastTodoRunOptions(step, context);
   const options = step && context ? reconcileTodoRunOptions(step, candidate, context) : candidate;
-  const fields = step ? runRequestRuntime({ step, spec: options.spec ?? {}, presets: options.presets }, currentAuthMode()) : {};
+  const fields = step ? runRequestRuntime({ step, spec: options.spec ?? {}, presets: options.presets }, currentAuthMode(), options.hostedModel) : {};
   const blocked = !!step && (runtime.loading || !runtime.context || !!runtime.error);
   return {
     step,
@@ -82,7 +83,9 @@ export function RunAfterCreation({ state, disabled }: { state: RunAfterCreationS
             {state.steps.map(step => <option key={step.name} value={step.name}>{step.label}</option>)}
           </Select>
         </label>
-        {/* A hosted org's runs use the repository's runtime for each step, under the presets they pick. */}
+        {state.step && !runtimeChoiceVisible(currentAuthMode()) && <HostedModelPicker label={`${state.step} model`}
+          value={state.options.hostedModel} placeholder={state.runtime.context?.promptDefaults?.[state.step]?.model}
+          disabled={disabled || state.blocked} onChange={hostedModel => state.selectOptions({ ...state.options, hostedModel })} />}
         {state.step && runtimeChoiceVisible(currentAuthMode()) && (state.runtime.context && !state.runtime.error ? (
           <TodoRunRuntimeBar action={state.step} context={state.runtime.context} options={state.options} onChange={state.selectOptions} disabled={disabled || state.blocked} />
         ) : (
