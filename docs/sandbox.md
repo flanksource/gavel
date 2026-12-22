@@ -317,8 +317,10 @@ created from the runner image. The environment is deleted once the job exits or 
 - **LLM tokens.** Organization admins add Anthropic API keys (any Console key starting `sk-ant-`,
   scoped to one workspace), OpenAI API keys, OpenRouter API keys, Gemini API keys (Google AI
   Studio's, starting `AIza`), DeepSeek API keys and TypeSafe (Jev) API keys under LLM tokens, in
-  the organization settings' Connections, where each provider shows its logo. Google's, DeepSeek's
-  and TypeSafe's models run API-mode steps only. Each key is named, several per
+  the organization settings' Connections, where each provider shows its logo. DeepSeek's and
+  TypeSafe's models run API-mode steps only; Google's run API-mode steps, and CLI-mode steps (a
+  preset or `.gavel.yaml` naming, say, `cli:gemini-3.8-flash`) on the Gemini CLI, whose reported
+  token counts count towards the organization's usage under its model. Each key is named, several per
   provider. The first key for each provider becomes active. **Use for runs** changes the default
   for new runs only. A key keeps its provider: an OpenAI API key, whose `sk-` also starts
   Anthropic's and OpenRouter's keys and a Claude subscription, is refused when it starts as one of
