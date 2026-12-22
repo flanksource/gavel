@@ -57,6 +57,40 @@ func TestAnOrganizationGetsItsOwnTemplateAtTheBaseSize(t *testing.T) {
 	assert.Equal(t, got, again)
 }
 
+// Sticky sandboxes and runs without the cache keep the organization's plain template.
+func TestAnOrganizationsCacheTemplateMountsItsCacheVolume(t *testing.T) {
+	templates, server, org := newOrgTemplates(t, substrate.Size{})
+	ctx := context.Background()
+	plain, err := templates.Resolve(ctx, org)
+	require.NoError(t, err)
+
+	cached, err := templates.ResolveWithCache(ctx, org)
+	require.NoError(t, err)
+	assert.Regexp(t, "^gavel-beta-"+hex.EncodeToString(org[:])+"-[0-9a-f]{8}$", cached.Name)
+	assert.NotEqual(t, plain.Name, cached.Name)
+	assert.Equal(t, plain.Size, cached.Size)
+	created, ok := server.Template("ate-env", cached.Name)
+	require.True(t, ok)
+	volumes := created.GetVolumes()
+	require.NotEmpty(t, volumes)
+	volume := volumes[len(volumes)-1]
+	assert.Equal(t, "gavel-cache", volume.GetExternal().GetTemplate().GetStorageClassName())
+	mounts := created.GetContainers()[0].GetVolumeMounts()
+	assert.Equal(t, volume.GetName(), mounts[len(mounts)-1].GetName())
+	assert.Equal(t, CacheMount, mounts[len(mounts)-1].GetMountPath())
+	assert.Equal(t, "SNAPSHOT_FIDELITY_ROOTFS", created.GetSnapshotConfig().GetPreferredFidelity().String(),
+		"Substrate 1.0 and 1.1 can't delete an actor of a VOLUMES template without a durable_dir")
+
+	made, ok := server.Template("ate-env", plain.Name)
+	require.True(t, ok)
+	for _, volume := range made.GetVolumes() {
+		assert.Nil(t, volume.GetExternal(), "the plain template mounts no cache")
+	}
+	again, err := templates.ResolveWithCache(ctx, org)
+	require.NoError(t, err)
+	assert.Equal(t, cached, again)
+}
+
 func TestTheDefaultSizeFillsWhatItLeavesUnsetFromTheBase(t *testing.T) {
 	templates, _, org := newOrgTemplates(t, substrate.Size{CPUMillicores: 1000})
 
@@ -151,6 +185,26 @@ func TestSweepDeletesTheTemplatesAnOrganizationNoLongerRunsFrom(t *testing.T) {
 	for _, kept := range []string{current.Name, "gavel-runner", "someone-elses", "gavel-beta-not-an-organization"} {
 		_, ok := server.Template("ate-env", kept)
 		assert.True(t, ok, "%s is kept: it is the organization's current template, or not an organization's", kept)
+	}
+}
+
+func TestSweepKeepsBothOfAnOrganizationsCurrentTemplates(t *testing.T) {
+	templates, server, org := newOrgTemplates(t, substrate.Size{})
+	ctx := context.Background()
+	old, err := templates.ResolveWithCache(ctx, org)
+	require.NoError(t, err)
+	require.NoError(t, SetOrgSize(ctx, templates.DB, org, &substrate.Size{CPUMillicores: 4000, MemoryBytes: 8 << 30}))
+	plain, err := templates.Resolve(ctx, org)
+	require.NoError(t, err)
+	cached, err := templates.ResolveWithCache(ctx, org)
+	require.NoError(t, err)
+
+	swept, err := templates.Sweep(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{old.Name}, swept)
+	for _, kept := range []string{plain.Name, cached.Name} {
+		_, ok := server.Template("ate-env", kept)
+		assert.True(t, ok, kept)
 	}
 }
 
