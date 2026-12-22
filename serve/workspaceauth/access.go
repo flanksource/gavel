@@ -31,6 +31,9 @@ type Service struct {
 	Key                                   ed25519.PrivateKey
 	ServiceToken, URL, Audience, ProxyURL string
 	Client                                *http.Client
+	// CachesOnly says gavel-proxy serves only runs' caches, which don't count towards an
+	// organization's storage budget. It keeps one storage limit for caches and SSH workspaces.
+	CachesOnly bool
 }
 
 type credential struct {

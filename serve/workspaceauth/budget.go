@@ -35,6 +35,14 @@ type Snapshot struct {
 	Buckets  []Limit `json:"buckets"`
 }
 
+// Sync gives gavel-proxy org's limits, without which it serves org no volume.
+func (s *Service) Sync(ctx context.Context, org uuid.UUID) error {
+	if _, err := s.balance(ctx, org); err != nil {
+		return fmt.Errorf("give gavel-proxy the limits of organization %s: %w", org, err)
+	}
+	return nil
+}
+
 func (s *Service) balance(ctx context.Context, org uuid.UUID) (Snapshot, error) {
 	var snap Snapshot
 	bs, err := (budget.Store{DB: s.DB}).List(ctx, org)
@@ -65,7 +73,7 @@ func (s *Service) balance(ctx context.Context, org uuid.UUID) (Snapshot, error) 
 	}
 	limits := []Limit{}
 	for _, b := range bs {
-		if b.Model != "" {
+		if b.Model != "" || s.CachesOnly && b.Resource == budget.Storage {
 			continue
 		}
 		l := Limit{Kind: string(b.Kind), Resource: string(b.Resource), Window: b.Window}
