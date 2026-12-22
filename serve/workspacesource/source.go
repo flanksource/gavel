@@ -32,14 +32,11 @@ func (e *Endpoints) source(r *http.Request, grant proxygrant.WorkspaceGrant) (st
 	return gitDir, rev, nil
 }
 
-const grantRepoName = `lower(CASE WHEN r.source = 'push' THEN o.slug || '/' || r.name ELSE r.name END)`
-
 // repo is org's repository named as grants name it.
 func (e *Endpoints) repo(r *http.Request, org uuid.UUID, name string) (sandbox.Repo, error) {
 	var repos []sandbox.Repo
-	if err := e.DB.WithContext(r.Context()).Raw(`SELECT r.id, r.org_id AS org, r.source, r.name,
-			COALESCE(r.github_repo_id, 0) AS git_hub_repo_id, COALESCE(r.installation_id, 0) AS installation_id
-		FROM repos r JOIN orgs o ON o.id = r.org_id WHERE r.org_id = ? AND `+grantRepoName+` = ? LIMIT 2`, org, name).Scan(&repos).Error; err != nil {
+	if err := e.DB.WithContext(r.Context()).Raw(`SELECT `+sandbox.RepoColumns+` FROM repos WHERE id IN (
+		SELECT r.id FROM repos r JOIN orgs o ON o.id = r.org_id WHERE r.org_id = ? AND `+sandbox.GrantRepoName+` = ?) LIMIT 2`, org, name).Scan(&repos).Error; err != nil {
 		return sandbox.Repo{}, fmt.Errorf("find repository %s of organization %s: %w", name, org, err)
 	}
 	switch len(repos) {
