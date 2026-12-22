@@ -82,6 +82,7 @@ type DashboardOptions struct {
 	SubstrateEgress             []string `flag:"substrate-egress" help:"More hosts sandbox environments may reach besides the Go, npm and Python registries and GitHub; repeat for each (substrate)"`
 	SubstrateGavelName          string   `flag:"substrate-gavel-name" help:"The name substrate's credential provider knows this gavel by, in each run's model key URI, e.g. beta (substrate)"`
 	SubstrateTrustBundle        string   `flag:"substrate-trust-bundle" help:"Path in the environment of the egress gateway's CA, which jobs trust for hosts with an injected credential (substrate)"`
+	SubstrateCacheProxyURL      string   `flag:"substrate-cache-proxy-url" help:"gavel-proxy control service, an https:// origin, whose CSI driver mounts each organization's Go, golangci-lint and pnpm caches in its runs; empty mounts none (substrate)"`
 	TelltaleProxy               string   `flag:"telltale-proxy" help:"telltale's proxy, http:// or https://host:port, the egress credential proxy runs reach the services it fronts through, with a JWT gavel signs and a placeholder credential; empty uses none (substrate)"`
 	TelltaleCAFile              string   `flag:"telltale-ca-file" help:"telltale's MITM CA certificate, which runs trust besides their own CAs (--telltale-proxy)"`
 	TelltaleSigningKey          string   `flag:"telltale-signing-key" help:"Directory with the key runs' telltale JWTs are signed with: key.pem (PKCS#8 ECDSA P-256), kid, issuer and audience (--telltale-proxy)"`
@@ -161,6 +162,11 @@ func (o DashboardOptions) gitHubAppID() (int64, error) {
 	return id, err
 }
 
+// hasProxyCredentials reports whether gavel can sign grants for gavel-proxy and call it.
+func (o DashboardOptions) hasProxyCredentials() bool {
+	return o.ProxyGrantPrivateKey != "" && o.ProxyGrantAudience != "" && len(o.proxyServiceToken) >= 32 && !strings.ContainsAny(o.proxyServiceToken, " \n\t\r")
+}
+
 // Validate reports every problem with the options at once. Messages never include secrets.
 func (o DashboardOptions) Validate() error {
 	var problems []error
@@ -169,8 +175,22 @@ func (o DashboardOptions) Validate() error {
 		if o.Auth != authClerk || !strings.HasPrefix(o.ProxyURL, "https://") || o.proxyRedis == "" {
 			add("--workspace-ssh requires Clerk, --workspace-proxy-url with HTTPS and GAVEL_PROXY_REDIS_URL")
 		}
-		if o.ProxyGrantPrivateKey == "" || o.ProxyGrantAudience == "" || len(o.proxyServiceToken) < 32 || strings.ContainsAny(o.proxyServiceToken, " \n\t\r") {
+		if !o.hasProxyCredentials() {
 			add("--workspace-ssh requires proxy grant key, audience and a GAVEL_PROXY_SERVICE_TOKEN of at least 32 characters without whitespace")
+		}
+	}
+	if o.SubstrateCacheProxyURL != "" {
+		if o.Sandbox != "substrate" {
+			add("--substrate-cache-proxy-url gives runs in substrate's environments their caches and needs --sandbox substrate")
+		}
+		if !strings.HasPrefix(o.SubstrateCacheProxyURL, "https://") {
+			add("--substrate-cache-proxy-url must be an https:// origin, got %q", o.SubstrateCacheProxyURL)
+		}
+		if !o.hasProxyCredentials() {
+			add("--substrate-cache-proxy-url requires proxy grant key, audience and a GAVEL_PROXY_SERVICE_TOKEN of at least 32 characters without whitespace")
+		}
+		if o.WorkspaceSSH && strings.TrimRight(o.ProxyURL, "/") != strings.TrimRight(o.SubstrateCacheProxyURL, "/") {
+			add("--substrate-cache-proxy-url and --workspace-proxy-url must be the same gavel-proxy, as a cluster has one")
 		}
 	}
 	if o.SSHAddr != "" {

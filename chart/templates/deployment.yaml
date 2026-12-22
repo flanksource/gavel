@@ -3,6 +3,7 @@ The hosted gavel server: one pod, since agent-run relays, pollers and the token 
 its process, with its repositories on a ReadWriteOnce volume.
 */ -}}
 {{- include "gavel.validate" . }}
+{{- $proxy := include "gavel.proxy" . | fromJson }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -67,10 +68,12 @@ spec:
             - --workspace-ssh
             - --workspace-proxy-url
             - {{ required "workspace.substrate.proxyURL is required" .Values.workspace.substrate.proxyURL | quote }}
+            {{- end }}
+            {{- if $proxy }}
             - --proxy-grant-private-key
             - /etc/gavel/workspace/signing.pem
             - --proxy-grant-audience
-            - {{ .Values.workspace.substrate.audience | quote }}
+            - {{ $proxy.audience | quote }}
             {{- end }}
             {{- if .Values.ssh.enabled }}
             - --ssh-addr
@@ -140,6 +143,10 @@ spec:
             - --substrate-egress
             - {{ . | quote }}
             {{- end }}
+            {{- if .cache.enabled }}
+            - --substrate-cache-proxy-url
+            - {{ $proxy.proxyURL | quote }}
+            {{- end }}
             - --substrate-gavel-name
             - {{ .gavelName | quote }}
             {{- if .trustBundle }}
@@ -182,12 +189,14 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
           env:
-            {{- if .Values.workspace.substrate.enabled }}
+            {{- if $proxy }}
             - name: GAVEL_PROXY_SERVICE_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: {{ required "workspace.substrate.secretName is required" .Values.workspace.substrate.secretName }}
+                  name: {{ $proxy.secretName }}
                   key: service-token
+            {{- end }}
+            {{- if .Values.workspace.substrate.enabled }}
             - name: GAVEL_PROXY_REDIS_URL
               valueFrom:
                 secretKeyRef:
@@ -292,7 +301,7 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           volumeMounts:
-            {{- if .Values.workspace.substrate.enabled }}
+            {{- if $proxy }}
             - name: workspace-signing
               mountPath: /etc/gavel/workspace
               readOnly: true
@@ -346,10 +355,10 @@ spec:
             {{- end }}
             {{- end }}
       volumes:
-        {{- if .Values.workspace.substrate.enabled }}
+        {{- if $proxy }}
         - name: workspace-signing
           secret:
-            secretName: {{ .Values.workspace.substrate.secretName }}
+            secretName: {{ $proxy.secretName }}
             items:
               - key: signing.pem
                 path: signing.pem
