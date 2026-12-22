@@ -63,10 +63,10 @@ spec:
         expr: 'results.exitCode == 0'
 
     - name: agent-clis
-      description: "gh, Claude Code, Codex and tsx are available"
+      description: "gh, Claude Code, Codex, the Gemini CLI and tsx are available"
       script: |
         set -e
-        for tool in gh claude codex tsx; do
+        for tool in gh claude codex gemini tsx; do
           version=$("$tool" --version 2>&1)
           printf '%s: %s\n' "$tool" "${version%%$'\n'*}"
         done

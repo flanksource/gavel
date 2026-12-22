@@ -74,7 +74,7 @@ Sandbox jobs start from the runner image: the one `--sandbox-image` names for do
 kubernetes, and for substrate the one `--substrate-template`'s image template runs. `make runner-image` builds it from
 `remote/runner.Dockerfile` (set `RUNNER_IMAGE` to tag it): this tree's linux gavel on
 `flanksource/base-image-gavel-runner`, which holds Go, Node with pnpm, Python with uv, git, gh, yq,
-gavel's linters and the Claude Code and Codex CLIs, all at pinned versions, and runs as uid 1000 in
+gavel's linters and the Claude Code, Codex and Gemini CLIs, all at pinned versions, and runs as uid 1000 in
 `/workspace` with `GAVEL_DB=off`. `remote/runner-checks.yaml` lists the binaries each release checks
 in it. Each release publishes it as `ghcr.io/flanksource/gavel-runner:<tag>`; on substrate, register it
 by digest as an image template (`ate-env manifest template --rootfs-image
