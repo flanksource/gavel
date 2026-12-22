@@ -125,6 +125,7 @@ func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Resul
 	in.Repo = gitDir
 	in.EnvironmentOutput = recorded.Log
 	in.OnEnvironmentEvent = recorded.EnvironmentEvent
+	in.BeforeEnvironment = recorded.BeforeEnvironment
 	record := sandbox.RunRecord{ID: id, Org: r.Scope.OrgID, User: r.Scope.UserID, Spec: spec}
 	in.HostCalls = nil
 	if task.RunAPI {

@@ -229,6 +229,24 @@ created from the runner image. The environment is deleted once the job exits or 
   makes it; reading it makes nothing), the base template and size it was copied at, the runner
   image, and the hosts runs reach besides their model APIs (`DefaultSubstrateEgress` and
   `--substrate-egress`). A sticky sandbox still on an older template says so until it is rebuilt.
+- **Shared caches.** With `--substrate-cache-proxy-url` (chart `sandbox.substrate.cache`), each run
+  mounts a copy of its organization's caches at `/cache`, with `GOMODCACHE`, `GOCACHE`,
+  `GOLANGCI_LINT_CACHE` and pnpm's store pointing there. [gavel-proxy](https://flanksource.github.io/gavel-proxy/)'s
+  CSI driver serves them from the node, so its chart must be installed in Substrate's cluster, with
+  Substrate's external volumes enabled.
+  - Only `test`, `lint` and `push-check` runs of a repository's default branch add to the caches, as
+    whatever is in them other runs execute. Agent runs and runs of other branches read them, and
+    what they write goes with them. gavel-proxy's `csi.publish.stores` says which caches may be
+    added to at all.
+  - A run goes without the cache, and its events say why, when gavel-proxy can't be reached before
+    the run starts, or its repository isn't named `<owner>/<repo>`, as in a nested GitLab group.
+  - Sticky sandboxes keep their own caches and don't mount these. The organization has a second
+    template for runs with the cache.
+  - The caches don't count towards the organization's storage budget, unless
+    [SSH workspaces](workspace-ssh.md) are on: gavel-proxy then holds both to it together.
+  - gavel signs each run's grant with `--proxy-grant-private-key` and calls gavel-proxy with
+    `GAVEL_PROXY_SERVICE_TOKEN`; the Secret needs `signing.pem` and `service-token`. gavel-proxy
+    downloads the run's source from `/api/workspace/source` to check what a run adds.
 - **Usage.** Every member sees what the organization used on the Usage and budgets page of its
   profile. A card per resource (CPU, memory, storage, tokens, model cost) sets its use against the
   budget that caps it (its budget over a window before one at once, never one for some models
@@ -486,6 +504,17 @@ own `df`: 64 MiB written to its home count, 32 MiB written to `/tmp`, memory, do
 `TestAnIdleStickySandboxIsSuspendedOnSubstrate` (`sandbox`) suspends a sticky sandbox no run used for
 `IdleSuspend`: it leaves its worker, whose allocated actors, CPU and memory drop, and the next run
 resumes it with what it wrote to its home still there. With `-v` it logs how long resuming took.
+
+`TestRunsShareTheirOrganizationsCachesOnSubstrate` (`pr/ui`) runs a push check that downloads a Go
+module, then checks of another repository of the organization with `GOPROXY=off` until one finds the
+module in its cache. It needs gavel-proxy and its CSI node plugin installed, with Substrate's
+external volumes enabled and `csi.publish.stores` holding `go-mod`, and is skipped unless
+`GAVEL_PROXY_URL` is gavel-proxy's address from the host. `GAVEL_PROXY_SECRETS` is a directory with
+gavel-proxy's `ca.crt`, its `service-token` and the grant key `grant.key`. gavel-proxy's
+`auth.issuer` must be `GAVEL_PROXY_SOURCE_URL`, an https address of the host in the cluster, which the
+test serves at `GAVEL_PROXY_SOURCE_LISTEN` with `source.crt` and `source.key` from the same directory.
+`GAVEL_SUBSTRATE_IMAGE`, when set, is the runner image, by digest, its runs use in place of the
+template's, such as one holding this tree's gavel.
 
 `TestOrgBudgetsHoldOnSubstrate` (`pr/ui`) holds an organization's push checks to its budgets: they
 run from its own copy of the runner template at its size (1 core, 1 GiB, read from

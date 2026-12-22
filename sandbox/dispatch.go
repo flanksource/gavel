@@ -91,6 +91,8 @@ type Dispatcher struct {
 	// Templates, when set, creates each run's environment from its organization's substrate
 	// template, whose name and size the run records.
 	Templates *OrgTemplates
+	// Cache, when set with Templates, serves each run its organization's shared caches.
+	Cache CacheProxy
 	// Admission, when set with Templates, admits each run within its organization's budgets: a
 	// run is refused, or waits its turn, as they say, and Enforce stops running runs.
 	Admission *Admission
@@ -411,6 +413,7 @@ func (d *Dispatcher) waitForRoom(ctx context.Context, run uuid.UUID, ticket *Tic
 // back its ticket's room when it ends.
 func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, spec RunSpec, recorded recordedRun, ticket *Ticket, output io.Writer) error {
 	limits := d.Limits.withDefaults()
+	d.withCache(ctx, run.ID, scope.OrgID, spec, &recorded)
 	token, err := d.runToken(run.ID, scope.OrgID)
 	if err != nil {
 		ticket.Release()
@@ -431,6 +434,7 @@ func (d *Dispatcher) launch(ctx context.Context, run *Run, scope tenant.Scope, s
 		OnEnvironmentEvent: func(event promptrun.EnvironmentEvent) {
 			d.environmentEvent(ctx, run.ID, event)
 		},
+		BeforeEnvironment: recorded.beforeEnvironment,
 	}
 	maps.Copy(job.Env, recorded.env)
 	lease := recorded.sandbox
@@ -544,6 +548,8 @@ type recordedRun struct {
 	keys []modelkeys.Summary
 	// sandbox is the run's turn in its sticky sandbox, once it has it.
 	sandbox *StickyLease
+	// beforeEnvironment registers the run's actor with gavel-proxy; nil for a run without the cache.
+	beforeEnvironment func(ctx context.Context, actorUID string) error
 }
 
 // withGitHubCredential gives recorded, run id of spec in org, its way to GitHub when spec's
@@ -688,6 +694,9 @@ type RecordedRun struct {
 	Template string
 	// Keys are the model keys an agent run started with, whose session limits hold it.
 	Keys []modelkeys.Summary
+	// BeforeEnvironment, when set, must be called with the UID of the run's actor before it first
+	// resumes: it registers the actor with gavel-proxy, which serves its cache volume.
+	BeforeEnvironment func(ctx context.Context, actorUID string) error
 	// Log takes the run's output, which is stored as its log and shown on its task.
 	Log     io.Writer
 	ctx     context.Context
@@ -743,6 +752,7 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 			return nil, fmt.Errorf("start sandbox run %s: %w", id, err)
 		}
 	}
+	d.withCache(ctx, id, scope.OrgID, spec, &recorded)
 	token, err := d.runToken(id, scope.OrgID)
 	if err != nil {
 		ticket.Release()
@@ -763,7 +773,8 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 	})
 	var startOnce sync.Once
 	return &RecordedRun{ID: id, Token: token, Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Keys: recorded.keys, Log: writer, ctx: runCtx,
-		report: func(event promptrun.EnvironmentEvent) { d.environmentEvent(ctx, id, event) },
+		BeforeEnvironment: recorded.beforeEnvironment,
+		report:            func(event promptrun.EnvironmentEvent) { d.environmentEvent(ctx, id, event) },
 		started: func() {
 			startOnce.Do(func() {
 				close(running)

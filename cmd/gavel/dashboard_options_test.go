@@ -246,6 +246,35 @@ func dashboardInfrastructureCases() []dashboardValidationCase {
 	}
 }
 
+func dashboardCacheCases() []dashboardValidationCase {
+	cached := func(o *DashboardOptions) {
+		o.Sandbox, o.SubstrateTemplate, o.SubstrateGavelName, o.credentialProviderToken = "substrate", "gavel-runner", "beta", "provider-token"
+		o.SubstrateCacheProxyURL = "https://gavel-proxy.gavel.svc"
+		o.ProxyGrantPrivateKey, o.ProxyGrantAudience, o.proxyServiceToken = "/etc/gavel/workspace/signing.pem", "gavel-proxy", strings.Repeat("t", 32)
+	}
+	return []dashboardValidationCase{
+		{"runs' caches without SSH workspaces", cached, nil},
+		{"runs' caches without a sandbox", func(o *DashboardOptions) { cached(o); o.Sandbox = "" }, []string{
+			"--substrate-cache-proxy-url gives runs in substrate's environments their caches and needs --sandbox substrate",
+		}},
+		{"runs' caches over cleartext", func(o *DashboardOptions) { cached(o); o.SubstrateCacheProxyURL = "http://gavel-proxy.gavel.svc" }, []string{
+			`--substrate-cache-proxy-url must be an https:// origin, got "http://gavel-proxy.gavel.svc"`,
+		}},
+		{"runs' caches without the proxy's credentials", func(o *DashboardOptions) {
+			cached(o)
+			o.ProxyGrantPrivateKey, o.ProxyGrantAudience, o.proxyServiceToken = "", "", "short"
+		}, []string{
+			"--substrate-cache-proxy-url requires proxy grant key, audience and a GAVEL_PROXY_SERVICE_TOKEN of at least 32 characters without whitespace",
+		}},
+		{"runs' caches and SSH workspaces on two proxies", func(o *DashboardOptions) {
+			cached(o)
+			o.WorkspaceSSH, o.ProxyURL, o.proxyRedis = true, "https://control.example.com", "redis://redis:6379"
+		}, []string{
+			"--substrate-cache-proxy-url and --workspace-proxy-url must be the same gavel-proxy, as a cluster has one",
+		}},
+	}
+}
+
 func dashboardBillingCases() []dashboardValidationCase {
 	return []dashboardValidationCase{
 		{"billing on substrate", func(o *DashboardOptions) {
@@ -282,6 +311,7 @@ func TestDashboardOptionsValidate(t *testing.T) {
 	tests = append(tests, dashboardCredentialCases()...)
 	tests = append(tests, dashboardInfrastructureCases()...)
 	tests = append(tests, dashboardBillingCases()...)
+	tests = append(tests, dashboardCacheCases()...)
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			opts := clerkDashboardOptions()

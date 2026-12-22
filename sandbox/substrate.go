@@ -144,6 +144,7 @@ func (e *substrateExecutor) Submit(ctx context.Context, job Job) (Handle, error)
 		Repo:               job.Source.GitDir,
 		EnvironmentOutput:  handle.log,
 		OnEnvironmentEvent: job.OnEnvironmentEvent,
+		BeforeEnvironment:  job.BeforeEnvironment,
 		OnEvent: func(_ int, event ai.Event) {
 			if event.Kind == ai.EventText {
 				_, _ = handle.log.Write([]byte(event.Text))

@@ -457,17 +457,25 @@ func (h *hostedDashboards) handler(ctx context.Context, auth *ui.Authenticator, 
 		Cache:         h.cache,
 	}
 	root := http.NewServeMux()
-	if opts.WorkspaceSSH {
-		access := &workspaceauth.Service{DB: db, Members: auth.Members, Access: auth.Access, Issuer: h.authConfig.Issuer, Sources: h.sources}
+	if opts.WorkspaceSSH || opts.SubstrateCacheProxyURL != "" {
+		access := &workspaceauth.Service{DB: db, Members: auth.Members, Access: auth.Access, Issuer: h.authConfig.Issuer, Sources: h.sources, CachesOnly: !opts.WorkspaceSSH}
 		if dispatcher != nil && dispatcher.Admission != nil {
 			access.Plans = dispatcher.Admission.Budgets.Plans
 			access.RunLifetime = dispatcher.RunLifetime()
 		}
-		if err := serveWorkspaceAccess(ctx, opts, root, access, runTokenKey(secret)); err != nil {
+		if err := serveWorkspaceSource(opts, root, access, runTokenKey(secret)); err != nil {
 			return nil, err
 		}
-		if dispatcher != nil && dispatcher.Sticky != nil {
-			dispatcher.Sticky.Proxy = access
+		if opts.WorkspaceSSH {
+			if err := serveWorkspaceAccess(ctx, opts, root, access); err != nil {
+				return nil, err
+			}
+			if dispatcher != nil && dispatcher.Sticky != nil {
+				dispatcher.Sticky.Proxy = access
+			}
+		}
+		if dispatcher != nil && opts.SubstrateCacheProxyURL != "" {
+			dispatcher.Cache = access
 		}
 	}
 	root.Handle("/api/ci/", ciResults.Handler())
