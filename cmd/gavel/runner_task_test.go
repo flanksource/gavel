@@ -63,6 +63,16 @@ func substrateTaskDirFor(t *testing.T, hooksFor func(repo, head string) lifecycl
 	return dir
 }
 
+// outboxMessages are the messages the run in dir sends, read from its outbox as the substrate
+// sandbox reads them, by the segments stdout, the run's output, notes.
+func outboxMessages(t *testing.T, dir string, stdout io.Reader) io.Reader {
+	t.Helper()
+	read := func(_ context.Context, path string) (io.ReadCloser, error) { return os.Open(path) }
+	messages := remoterun.Messages(t.Context(), stdout, filepath.Join(dir, substraterun.OutboxDir), read, 64<<20)
+	t.Cleanup(func() { _ = messages.Close() })
+	return messages
+}
+
 // recordingAgent answers every turn with done, and keeps the request it was sent.
 type recordingAgent struct{ sent chan api.Spec }
 
@@ -98,7 +108,7 @@ func TestRunTaskRunsTheStepWithGavelsHooks(t *testing.T) {
 	result, err := remoterun.Relay(t.Context(), promptrun.Input{}, func(spec api.Spec) error {
 		started = append(started, spec)
 		return nil
-	}, stdoutR, stdinW)
+	}, nil, outboxMessages(t, dir, stdoutR), stdinW)
 	_ = stdinW.Close()
 	require.NoError(t, err)
 	require.NoError(t, <-ran)
@@ -131,7 +141,7 @@ func TestRunTaskRefusesHostDataThatIsNotGavelsHooks(t *testing.T) {
 		ran <- runnerRunTask(context.Background(), runTaskOptions{Dir: dir, Agent: scriptedRunnerAgent{text: "done"}}, stdoutW, stdinR)
 		_ = stdoutW.Close()
 	}()
-	_, err = remoterun.Relay(t.Context(), promptrun.Input{}, func(api.Spec) error { return nil }, stdoutR, stdinW)
+	_, err = remoterun.Relay(t.Context(), promptrun.Input{}, func(api.Spec) error { return nil }, nil, outboxMessages(t, dir, stdoutR), stdinW)
 	_ = stdinW.Close()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "decode gavel's hooks from the run's host data: ")
@@ -171,7 +181,7 @@ func TestRunTaskReachesTheStepsPRThroughItsCaller(t *testing.T) {
 	in := promptrun.Input{HostCalls: map[string]func(context.Context, json.RawMessage) (json.RawMessage, error){
 		runclient.HostCallName: runclient.AnswerHostCall(runAPI, "run-1", "run-token", runclient.PRReach),
 	}}
-	_, err := remoterun.Relay(t.Context(), in, func(api.Spec) error { return nil }, stdoutR, stdinW)
+	_, err := remoterun.Relay(t.Context(), in, func(api.Spec) error { return nil }, nil, outboxMessages(t, dir, stdoutR), stdinW)
 	_ = stdinW.Close()
 	require.NoError(t, err)
 	require.NoError(t, <-ran)
@@ -234,7 +244,7 @@ func TestRunTaskServesTheRunAPIToWhatRunsUnderIt(t *testing.T) {
 	in := promptrun.Input{HostCalls: map[string]func(context.Context, json.RawMessage) (json.RawMessage, error){
 		runclient.HostCallName: runclient.AnswerHostCall(runAPI, "run-1", "run-token", runclient.JobReach),
 	}}
-	result, err := remoterun.Relay(t.Context(), in, func(api.Spec) error { return nil }, stdoutR, stdinW)
+	result, err := remoterun.Relay(t.Context(), in, func(api.Spec) error { return nil }, nil, outboxMessages(t, dir, stdoutR), stdinW)
 	_ = stdinW.Close()
 	require.NoError(t, err)
 	require.NoError(t, <-ran)
@@ -302,7 +312,7 @@ func TestRunTaskVerificationReadsThePRThroughTheCaller(t *testing.T) {
 	in := promptrun.Input{HostCalls: map[string]func(context.Context, json.RawMessage) (json.RawMessage, error){
 		runclient.HostCallName: runclient.AnswerHostCall(runAPI, "run-1", "run-token", runclient.PRReach),
 	}}
-	result, err := remoterun.Relay(t.Context(), in, func(api.Spec) error { return nil }, stdoutR, stdinW)
+	result, err := remoterun.Relay(t.Context(), in, func(api.Spec) error { return nil }, nil, outboxMessages(t, dir, stdoutR), stdinW)
 	_ = stdinW.Close()
 	require.NoError(t, err)
 	require.NoError(t, <-ran)
@@ -352,7 +362,7 @@ func runTaskSeeingGitIdentity(t *testing.T, hooks lifecycle.RunHooks) map[string
 		ran <- runnerRunTask(context.Background(), runTaskOptions{Dir: dir, Agent: agent}, stdoutW, stdinR)
 		_ = stdoutW.Close()
 	}()
-	_, err := remoterun.Relay(t.Context(), promptrun.Input{}, func(api.Spec) error { return nil }, stdoutR, stdinW)
+	_, err := remoterun.Relay(t.Context(), promptrun.Input{}, func(api.Spec) error { return nil }, nil, outboxMessages(t, dir, stdoutR), stdinW)
 	_ = stdinW.Close()
 	require.NoError(t, err)
 	require.NoError(t, <-ran)
