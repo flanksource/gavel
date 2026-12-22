@@ -65,17 +65,39 @@ const MaxGavelNameLength = 15
 // template's UID, the size and the runner image, so a new base, a new size or a new release's
 // runner gives the organization a new template: a template can't change.
 func (o *OrgTemplates) Resolve(ctx context.Context, org uuid.UUID) (OrgTemplate, error) {
+	return o.resolve(ctx, org, nil)
+}
+
+// CacheMount is where an environment of a template with the cache finds its cache volume.
+const CacheMount = "/cache"
+
+// cacheVolumes is the volume of an organization's caches that gavel-proxy gives an environment.
+var cacheVolumes = []substrate.ExternalVolume{{Name: "cache", MountPath: CacheMount, StorageClass: "gavel-cache", CapacityBytes: 50 << 30}}
+
+// ResolveWithCache is Resolve for a template whose environments mount a volume of org's caches at
+// CacheMount. Such an environment starts only once gavel-proxy knows its actor.
+func (o *OrgTemplates) ResolveWithCache(ctx context.Context, org uuid.UUID) (OrgTemplate, error) {
+	return o.resolve(ctx, org, cacheVolumes)
+}
+
+func (o *OrgTemplates) resolve(ctx context.Context, org uuid.UUID, volumes []substrate.ExternalVolume) (OrgTemplate, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	base, err := o.Client.Template(ctx, o.Base)
 	if err != nil {
 		return OrgTemplate{}, fmt.Errorf("give organization %s its substrate template: %w", org, err)
 	}
-	template, err := o.wanted(ctx, org, base)
+	template, err := o.wanted(ctx, org, base, volumes)
 	if err != nil {
 		return OrgTemplate{}, err
 	}
-	if _, err := o.Client.CopyTemplate(ctx, o.Base, template.Name, substrate.CopyOptions{Size: template.Size, Image: o.Image}); err != nil && !errors.Is(err, substrate.ErrTemplateExists) {
+	options := substrate.CopyOptions{Size: template.Size, Image: o.Image, ExternalVolumes: volumes}
+	if len(volumes) > 0 {
+		// Substrate 1.0 and 1.1 can't snapshot, and so can't delete, an actor whose template keeps
+		// only volumes and has no durable_dir, which is what a copy with external volumes defaults to.
+		options.Fidelity = substrate.FidelityRootFS
+	}
+	if _, err := o.Client.CopyTemplate(ctx, o.Base, template.Name, options); err != nil && !errors.Is(err, substrate.ErrTemplateExists) {
 		return OrgTemplate{}, fmt.Errorf("give organization %s its substrate template: %w", org, err)
 	}
 	return template, nil
@@ -88,7 +110,7 @@ func (o *OrgTemplates) Current(ctx context.Context, org uuid.UUID) (template Org
 	if err != nil {
 		return OrgTemplate{}, "", fmt.Errorf("read organization %s's substrate template: %w", org, err)
 	}
-	template, err = o.wanted(ctx, org, base)
+	template, err = o.wanted(ctx, org, base, nil)
 	if err != nil {
 		return OrgTemplate{}, "", err
 	}
@@ -123,8 +145,9 @@ func (o *OrgTemplates) defaultSize(base substrate.Template) substrate.Size {
 	return size
 }
 
-// wanted is the template org's runs should be created from, given the base template.
-func (o *OrgTemplates) wanted(ctx context.Context, org uuid.UUID, base substrate.Template) (OrgTemplate, error) {
+// wanted is the template org's environments that mount volumes should be created from, given the
+// base template.
+func (o *OrgTemplates) wanted(ctx context.Context, org uuid.UUID, base substrate.Template, volumes []substrate.ExternalVolume) (OrgTemplate, error) {
 	size, err := OrgSize(ctx, o.DB, org)
 	if err != nil {
 		return OrgTemplate{}, err
@@ -133,15 +156,19 @@ func (o *OrgTemplates) wanted(ctx context.Context, org uuid.UUID, base substrate
 		defaults := o.defaultSize(base)
 		size = &defaults
 	}
-	sum := sha256.Sum256([]byte(base.UID + "/" + strconv.FormatInt(size.CPUMillicores, 10) + "/" + strconv.FormatInt(size.MemoryBytes, 10) + "/" + o.Image))
+	made := base.UID + "/" + strconv.FormatInt(size.CPUMillicores, 10) + "/" + strconv.FormatInt(size.MemoryBytes, 10) + "/" + o.Image
+	for _, volume := range volumes {
+		made += fmt.Sprintf("/%s:%s:%s:%d", volume.Name, volume.MountPath, volume.StorageClass, volume.CapacityBytes)
+	}
+	sum := sha256.Sum256([]byte(made))
 	return OrgTemplate{Name: o.prefix() + hex.EncodeToString(org[:]) + "-" + hex.EncodeToString(sum[:4]), Size: *size}, nil
 }
 
-// Sweep deletes the organizations' templates that no actor runs and that are not their
-// organization's current one, or whose organization gavel no longer has, and returns their names.
-// A template an actor runs stays: env can't delete an environment whose template is gone. An
-// organization that hasn't run in a while keeps its current template, which, without a golden
-// snapshot, holds nothing.
+// Sweep deletes the organizations' templates that no actor runs and that are not one of their
+// organization's current two, with and without the cache, or whose organization gavel no longer
+// has, and returns their names. A template an actor runs stays: env can't delete an environment
+// whose template is gone. An organization that hasn't run in a while keeps its current templates,
+// which, without a golden snapshot, hold nothing.
 func (o *OrgTemplates) Sweep(ctx context.Context) ([]string, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -168,13 +195,20 @@ func (o *OrgTemplates) Sweep(ctx context.Context) ([]string, error) {
 		if !ok || running[template.Name] {
 			continue
 		}
-		wanted, err := o.wanted(ctx, org, base)
+		plain, err := o.wanted(ctx, org, base, nil)
 		if err != nil && !errors.Is(err, ErrOrgNotFound) {
 			errs = append(errs, err)
 			continue
 		}
-		if err == nil && wanted.Name == template.Name {
-			continue
+		if err == nil {
+			cached, err := o.wanted(ctx, org, base, cacheVolumes)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if template.Name == plain.Name || template.Name == cached.Name {
+				continue
+			}
 		}
 		if err := o.Client.DeleteTemplate(ctx, template.Name); err != nil {
 			errs = append(errs, err)
