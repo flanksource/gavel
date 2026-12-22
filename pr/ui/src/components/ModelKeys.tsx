@@ -79,7 +79,7 @@ const kindHints: Record<string, string> = {
   'anthropic-api-key': 'Bills the organization’s Anthropic Console account.',
   'openai-api-key': 'Bills the organization’s OpenAI Platform account.',
   'openrouter-api-key': 'Bills OpenRouter only for steps that select an OpenRouter model.',
-  'google-api-key': 'A Google AI Studio key, billing its Google Cloud project. Its models run API-mode steps only.',
+  'google-api-key': 'A Google AI Studio key, billing its Google Cloud project. Its models run API-mode steps, and CLI-mode steps on the Gemini CLI.',
   'deepseek-api-key': 'Bills the organization’s DeepSeek Platform account. Its models run API-mode steps only.',
   'typesafe-api-key': 'Bills the organization’s TypeSafe account. Its models run API-mode steps only.',
 };

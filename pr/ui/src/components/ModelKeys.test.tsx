@@ -244,6 +244,7 @@ it('adds a key of a provider whose models run in API mode alone, telling keys wh
   expect(within(typeSafe).getByText('Bills the organization’s TypeSafe account. Its models run API-mode steps only.')).toBeTruthy();
   expect(within(typeSafe).queryByText(/^Starts/)).toBeNull();
   expect(within(dialog.getByRole('button', { name: /^Gemini API key/ })).getByText('Starts AIza')).toBeTruthy();
+  expect(within(dialog.getByRole('button', { name: /^Gemini API key/ })).getByText('A Google AI Studio key, billing its Google Cloud project. Its models run API-mode steps, and CLI-mode steps on the Gemini CLI.')).toBeTruthy();
   fireEvent.click(typeSafe);
   fireEvent.change(dialog.getByLabelText('Key'), { target: { value: 'AIzaSy-pasted-here-ABCD' } });
   expect(dialog.getByRole('button', { name: /^Gemini API key/ }).getAttribute('aria-pressed')).toBe('true');
