@@ -273,10 +273,10 @@ func FinishHostedRun(ctx context.Context, service *comments.Service, id, session
 		run.State = "done"
 		if message != "" {
 			run.State, run.Error = "error", message
-			if c.Phase == comments.Active && c.Assignee != nil && c.Assignee.Kind == "agent" && c.Assignee.ID == actor {
-				if _, err := service.Act(ctx, comments.ActionRequest{ID: id, ExpectedVersion: c.Version, Action: "assign"}); err != nil {
-					return c, err
-				}
+		}
+		if c.Phase == comments.Active && c.Assignee != nil && c.Assignee.Kind == "agent" && c.Assignee.ID == actor {
+			if _, err := service.Act(ctx, comments.ActionRequest{ID: id, ExpectedVersion: c.Version, Action: "assign"}); err != nil {
+				return c, err
 			}
 		}
 		return (delivery{service: service, exclusive: true}).setAgentRun(ctx, id, run)
