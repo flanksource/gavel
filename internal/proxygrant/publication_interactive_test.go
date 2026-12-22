@@ -6,5 +6,5 @@ import (
 )
 
 var _ = It("never publishes interactive caches even at the default branch", func() {
-	Expect(PublishStores(Publication{Interactive: true, Ref: "main"}, "main")).To(BeEmpty())
+	Expect(PublishStores(Publication{Kind: "test", Interactive: true, Ref: "main"}, "main")).To(BeEmpty())
 })
