@@ -81,6 +81,11 @@ type todoSummary struct {
 	// VerificationMarkdown is the raw fixture source stored separately from the
 	// issue body; populated on detail responses for the Verification editor.
 	VerificationMarkdown string `json:"verificationMarkdown,omitempty"`
+	// VerificationFormat is "yaml" when VerificationMarkdown is a lone
+	// `yaml fixture` fence (VerificationYAML holds its document), "markdown" for
+	// any other fixture, and empty when the todo has none.
+	VerificationFormat string `json:"verificationFormat,omitempty"`
+	VerificationYAML   string `json:"verificationYaml,omitempty"`
 	// Diff is the git diff footprint of the todo's latest recorded run
 	// (Setup..Head on its worktree branch); nil when no run recorded commits.
 	Diff *todoDiffStat `json:"diff,omitempty"`
@@ -182,6 +187,11 @@ func summarizeTodo(todo *types.TODO, detail bool) todoSummary {
 		out.Events = todo.ProviderEvents
 		out.Criteria = todo.AcceptanceCriteria
 		out.VerificationMarkdown = strings.TrimSpace(todo.VerificationMarkdown)
+		if document, ok := todos.UnwrapVerificationYAML(out.VerificationMarkdown); ok {
+			out.VerificationFormat, out.VerificationYAML = string(todos.VerificationFormatYAML), document
+		} else if out.VerificationMarkdown != "" {
+			out.VerificationFormat = string(todos.VerificationFormatMarkdown)
+		}
 		if out.Body == "" {
 			out.Body = out.Implementation
 		}

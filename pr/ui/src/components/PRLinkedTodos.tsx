@@ -1,7 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
+import { providerIcon, providerIconColor } from '@flanksource/clicky-ui/chat';
+import { cn } from '@flanksource/clicky-ui/utils';
 import { buildRoute, emptyRouteState } from '../routes';
-import type { PRLinkedTodo } from '../types';
+import type { PRLinkedTodo, PRLinkedTodoRuntime, TodoRunEffort } from '../types';
 import { StatusIcon } from './todos/format';
+import { shortTodoRunModelName } from './todos/run';
+import { todoRunEffortPresentation } from './todos/TodoRunEffortBadge';
 import { TodoRouteLink } from './todos/TodoChildren';
 import { prLinkedTodosQueryOptions } from './todos/todoLinkQueries';
 
@@ -46,12 +50,32 @@ export function PRLinkedTodos({ prUrl, linkedTodos, onOpenTodo }: { prUrl: strin
                   {todo.title}
                 </TodoRouteLink>
               )}
-              <span className="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">{todo.relation}</span>
+              {todo.runtime && <LinkedTodoRuntime runtime={todo.runtime} />}
+              {todo.relation !== 'implements' && (
+                <span className="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">{todo.relation}</span>
+              )}
               <span className="text-[11px] text-muted-foreground" title={`Linked by ${todo.source}`}>{todo.source}</span>
             </li>
           );
         })}
       </ul>
     </section>
+  );
+}
+
+// Provider icon, short model name and effort icon of the todo's latest run.
+function LinkedTodoRuntime({ runtime }: { runtime: PRLinkedTodoRuntime }) {
+  const { provider, model, effort } = runtime;
+  const ProviderGlyph = provider ? providerIcon(provider) : undefined;
+  const EffortGlyph = effort ? todoRunEffortPresentation(effort as TodoRunEffort).icon : undefined;
+  return (
+    <span
+      className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground"
+      title={[provider, model, effort && `effort ${effort}`].filter(Boolean).join(' · ')}
+    >
+      {ProviderGlyph && <ProviderGlyph className={cn('size-3.5', providerIconColor(provider!))} aria-label={provider} />}
+      {model && shortTodoRunModelName(model)}
+      {EffortGlyph && <EffortGlyph className="size-3.5" aria-label={`Effort ${effort}`} />}
+    </span>
   );
 }

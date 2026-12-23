@@ -47,7 +47,34 @@ vi.mock('@flanksource/clicky-ui/components', () => ({
   ),
   Field: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   Modal: ({ children, open }: { children?: React.ReactNode; open?: boolean }) => (open === false ? null : <div>{children}</div>),
-  SegmentedControl: () => null,
+  SegmentedControl: ({ options, value, onChange, 'aria-label': label }: {
+    options: { id: string; label: string }[];
+    value: string;
+    onChange: (id: string) => void;
+    'aria-label'?: string;
+  }) => (
+    <div role="group" aria-label={label}>
+      {options.map(option => (
+        // oxlint-disable-next-line clicky-ui/prefer-clicky-components -- test mock for the Clicky SegmentedControl itself.
+        <button key={option.id} type="button" aria-pressed={option.id === value} onClick={() => onChange(option.id)}>
+          {option.label}
+        </button>
+      ))}
+    </div>
+  ),
+}));
+
+type YamlEditorProps = { todoRef: string; value: string; onChange: (value: string) => void; schema: unknown; schemaError?: string };
+
+const yamlEditorCalls = vi.hoisted(() => ({
+  props: [] as YamlEditorProps[],
+}));
+
+vi.mock('./VerificationYamlEditor', () => ({
+  default: (props: YamlEditorProps) => {
+    yamlEditorCalls.props.push(props);
+    return <div data-testid="yaml-editor" />;
+  },
 }));
 
 vi.mock('@flanksource/clicky-ui/chat', () => ({
@@ -69,6 +96,7 @@ vi.mock('@flanksource/clicky-ui/ai', () => ({
   RuntimeBar: ({ ariaLabel }: { ariaLabel?: string }) => <Button type="button" aria-label={ariaLabel}>Runtime</Button>,
   SpecRuntimeEditor: () => <div>Verification runtime editor</div>,
   OrderedPresetSelect: () => null,
+  workspacesFromSandboxCatalog: () => [],
 }));
 
 vi.mock('@flanksource/clicky-ui/icons', async (importOriginal) => ({
@@ -87,14 +115,25 @@ vi.mock('./TodoVerificationAttempts', () => ({
   ),
 }));
 
-const todo: TodoItem = {
+const blankTodo: TodoItem = {
   ref: 'todo-1',
   title: 'Fix fixture editor',
   status: 'pending',
   priority: 'medium',
-  verificationMarkdown: '',
 };
 
+// The markdown editor is the explicit choice: a todo authored in markdown.
+const todo: TodoItem = { ...blankTodo, verificationFormat: 'markdown', verificationMarkdown: 'Notes' };
+
+const yamlDocument = 'kind: Fixture\nsteps:\n  - exec: "true"\n';
+const yamlTodo: TodoItem = {
+  ...blankTodo,
+  verificationFormat: 'yaml',
+  verificationYaml: yamlDocument,
+  verificationMarkdown: '```yaml fixture\n' + yamlDocument + '```',
+};
+
+const documentSchema = { type: 'object' as const, properties: { steps: { type: 'array' } } };
 const testSchema = { type: 'object' as const, properties: { paths: { type: 'array' } } };
 const lintSchema = { type: 'object' as const, properties: { files: { type: 'array' } } };
 const verificationRunContext = {
@@ -142,6 +181,7 @@ function mockSchemaFetch() {
     return {
       ok: true,
       json: async () => ({
+        document: documentSchema,
         fences: {
           test: { schema: testSchema, aliases: ['yaml test'] },
           lint: { schema: lintSchema, aliases: ['yaml lint'] },
@@ -157,6 +197,7 @@ function mockSchemaFetch() {
 describe('TodoVerification', () => {
   beforeEach(() => {
     fixtureEditorCalls.props.length = 0;
+    yamlEditorCalls.props.length = 0;
     const store: Record<string, string> = {};
     vi.stubGlobal('localStorage', {
       getItem: vi.fn((key: string) => store[key] ?? null),
@@ -177,6 +218,62 @@ describe('TodoVerification', () => {
     vi.unstubAllGlobals();
   });
 
+  it('opens a todo without verification in the YAML editor, seeded and with the document schema', async () => {
+    render(<TodoVerification dir="/workspace" todo={blankTodo} onChanged={() => {}} attempts={null} />, {
+      wrapper: queryTestWrapper(),
+    });
+
+    await waitFor(() => expect(yamlEditorCalls.props.at(-1)?.schema).toEqual(documentSchema));
+    expect(yamlEditorCalls.props.at(-1)?.value).toBe('kind: Fixture\nsteps: []\n');
+    expect(fixtureEditorCalls.props).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true);
+    expect(screen.queryByRole('button', { name: /add from body/i })).toBeNull();
+  });
+
+  it('saves the edited YAML document with its format', async () => {
+    const edited = 'kind: Fixture\nsteps:\n  - exec: make test\n';
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input);
+      const body: unknown = url.startsWith('/api/todos/verification/fixture')
+        ? { ...yamlTodo, verificationYaml: edited }
+        : url.startsWith('/api/todos/run/context') ? verificationRunContext : { document: documentSchema };
+      return { ok: true, json: async () => body, text: async (): Promise<string> => '' };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const onChanged = vi.fn();
+    render(<TodoVerification dir="/workspace" todo={yamlTodo} onChanged={onChanged} attempts={null} />, {
+      wrapper: queryTestWrapper(),
+    });
+    await waitFor(() => expect(yamlEditorCalls.props.at(-1)?.value).toBe(yamlDocument));
+
+    act(() => yamlEditorCalls.props.at(-1)?.onChange(edited));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    const saveCall = fetchMock.mock.calls.find(([input]) => String(input).startsWith('/api/todos/verification/fixture'));
+    expect(JSON.parse(String(saveCall?.[1]?.body))).toEqual({ ref: 'todo-1', fixture: edited, format: 'yaml' });
+  });
+
+  it('switches an untouched fixture to markdown, and asks before discarding an edited one', async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirm);
+    render(<TodoVerification dir="/workspace" todo={yamlTodo} onChanged={() => {}} attempts={null} />, {
+      wrapper: queryTestWrapper(),
+    });
+    await waitFor(() => expect(yamlEditorCalls.props.at(-1)).toBeDefined());
+
+    act(() => yamlEditorCalls.props.at(-1)?.onChange('kind: Fixture\nsteps: []\n# edited\n'));
+    fireEvent.click(screen.getByRole('button', { name: 'Markdown' }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('fixture-editor')).toBeNull();
+
+    act(() => yamlEditorCalls.props.at(-1)?.onChange(yamlDocument));
+    fireEvent.click(screen.getByRole('button', { name: 'Markdown' }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(fixtureEditorCalls.props.at(-1)?.value).toBe('');
+    expect(screen.getByRole('button', { name: /add from body/i })).toBeTruthy();
+  });
+
   it('passes the Gavel fixture fence types to the editor menu', async () => {
     render(
       <TodoVerification
@@ -195,6 +292,7 @@ describe('TodoVerification', () => {
         { info: 'ai', label: 'ai', description: 'Reviewer instructions' },
         { info: 'exec', label: 'exec', description: 'Shell command or script' },
         { info: 'bash', label: 'bash', description: 'Bash command block' },
+        { info: 'yaml pull_request', label: 'pull_request', description: 'Pull request status checks' },
       ]);
     });
   });
@@ -324,6 +422,8 @@ describe('TodoVerification', () => {
       .filter(url => url.startsWith('/api/todos/verification/fixture') || url.startsWith('/api/todos/run?'));
     expect(mutationURLs[0]).toContain('/api/todos/verification/fixture');
     expect(mutationURLs[1]).toContain('/api/todos/run?');
+    const saveCall = fetchMock.mock.calls.find(call => String(call[0]).startsWith('/api/todos/verification/fixture'));
+    expect(JSON.parse(String(saveCall?.[1]?.body))).toEqual({ ref: 'todo-1', fixture: '### command: smoke', format: 'markdown' });
     const runCall = fetchMock.mock.calls.find(call => String(call[0]).startsWith('/api/todos/run?'));
     expect(JSON.parse(String(runCall?.[1]?.body))).toMatchObject({
       ref: 'todo-1',

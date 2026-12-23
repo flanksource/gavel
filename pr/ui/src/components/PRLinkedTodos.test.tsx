@@ -8,7 +8,10 @@ const PR_URL = 'https://github.com/acme/ledger/pull/42';
 const SESSION_ID = '2bb92956-bffb-4d29-a71e-62a7c57e15f3';
 
 const linked: PRLinkedTodo[] = [
-  { id: 'full-1', shortId: 'ab12', title: 'Fix ledger rounding', status: 'in_progress', priority: 'high', relation: 'implements', source: 'manual', sessionId: SESSION_ID },
+  {
+    id: 'full-1', shortId: 'ab12', title: 'Fix ledger rounding', status: 'in_progress', priority: 'high', relation: 'implements', source: 'manual', sessionId: SESSION_ID,
+    runtime: { provider: 'anthropic', model: 'claude-sonnet-4-5-20250929', effort: 'high' },
+  },
   { id: 'full-2', shortId: 'cd34', title: 'Audit precision', status: 'completed', priority: 'low', relation: 'related', source: 'triage' },
 ];
 
@@ -67,11 +70,22 @@ describe('PRLinkedTodos', () => {
     expect(screen.getByRole('link', { name: 'Audit precision' }).getAttribute('href')).toBe('/todos/cd34');
     const rows = within(section).getAllByRole('listitem');
     expect(rows).toHaveLength(2);
-    expect(within(rows[0]!).getByText('implements')).toBeTruthy();
+    expect(within(rows[0]!).queryByText('implements')).toBeNull();
     expect(within(rows[0]!).getByRole('img', { name: 'in progress' })).toBeTruthy();
     expect(within(rows[1]!).getByText('related')).toBeTruthy();
     expect(within(rows[1]!).getByText('triage')).toBeTruthy();
     expect(within(rows[1]!).getByRole('img', { name: 'completed' })).toBeTruthy();
+  });
+
+  it('names the agent of the latest run by provider icon, short model and effort icon', async () => {
+    await renderLinked();
+
+    const [ran, never] = within(screen.getByRole('list')).getAllByRole('listitem');
+    const runtime = within(ran!).getByTitle('anthropic · claude-sonnet-4-5-20250929 · effort high');
+    expect(runtime.textContent).toBe('sonnet-4.5');
+    expect(within(runtime).getByLabelText('anthropic')).toBeTruthy();
+    expect(within(runtime).getByLabelText('Effort high')).toBeTruthy();
+    expect(within(never!).queryByTitle(/effort/)).toBeNull();
   });
 
   it('renders nothing for a PR with no linked todos', async () => {

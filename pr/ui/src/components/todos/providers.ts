@@ -1,3 +1,4 @@
+import type { JsonSchemaObject } from '@flanksource/clicky-ui/components';
 import { providerIcon, type ChatModel, type ToolMeta } from '@flanksource/clicky-ui/chat';
 import type { StaticIconComponent } from '@flanksource/clicky-ui/data';
 import { familiesFromRuntimeCatalog, type AISpecRuntimeValue, type RuntimeCatalogFamily, type RuntimePreset, type SpecRuntimeFamily, type SpecRuntimeSandboxCatalog } from '@flanksource/clicky-ui/ai';
@@ -64,6 +65,7 @@ export interface RunContextLifecycleStep {
 }
 
 export interface RunContext {
+  inputSchemas?: Record<string, JsonSchemaObject>;
   modes: RunModeCatalog[];
   runtimes: RuntimeCatalogFamily[];
   models: ChatModel[];

@@ -1,6 +1,6 @@
 import type { PRItem, TodoPriority, TodoStatus } from '../../types';
 import { priorities, statuses } from './format';
-import type { PRTodoCandidate } from './PRTodoContent';
+import { prTodoSourceGroups, type PRTodoCandidate } from './PRTodoContent';
 
 export const newPRTodoFormKey = 'pr-todo:create';
 export const prTodoRunRecoveryFormKey = 'pr-todo:run-recovery';
@@ -54,7 +54,7 @@ export function readPRTodoDraft(saved: unknown) {
 }
 
 function validCandidate(candidate: PRTodoCandidate) {
-  return !!candidate && ['tests', 'lint', 'checks', 'comments'].includes(candidate.group) &&
+  return !!candidate && prTodoSourceGroups.includes(candidate.group) &&
     [candidate.key, candidate.text, candidate.primary, candidate.detail?.heading].every(value => typeof value === 'string') &&
     [candidate.secondary, candidate.actionPattern, candidate.author, candidate.avatarUrl, candidate.detail.location,
       candidate.detail.meta, candidate.detail.message, candidate.detail.markdown, candidate.detail.log, candidate.detail.url]

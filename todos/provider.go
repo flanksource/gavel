@@ -309,6 +309,15 @@ type PRLinkedTODO struct {
 	// SessionID is the agent session of the TODO's latest run; empty when it
 	// has never run.
 	SessionID string `json:"sessionId,omitempty"`
+	// Runtime is the agent the TODO's latest run used; nil when it has never run.
+	Runtime *PRLinkedRuntime `json:"runtime,omitempty"`
+}
+
+// PRLinkedRuntime is the provider, model and effort of a linked TODO's latest run.
+type PRLinkedRuntime struct {
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Effort   string `json:"effort,omitempty"`
 }
 
 // PRLinkProvider exposes TODO-to-PR links. A URL that is not a hosted GitHub or

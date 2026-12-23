@@ -52,7 +52,24 @@ type PRLinkedIssue struct {
 	Issue    *Issue
 	Relation types.PRRelation
 	Source   types.PRLinkSource
+	// Runtime is the agent the issue's latest prompt run used; zero when it has
+	// never run.
+	Runtime RunRuntime
 }
+
+// RunRuntime is the provider, model and effort a prompt run resolved, or the
+// ones it requested while nothing has resolved yet.
+type RunRuntime struct {
+	Provider string `gorm:"column:run_provider"`
+	Model    string `gorm:"column:run_model"`
+	Effort   string `gorm:"column:run_effort"`
+}
+
+// runRuntimeColumns selects RunRuntime from a captain_prompt_runs row aliased run.
+const runRuntimeColumns = `
+	COALESCE(NULLIF(run.runtime->'resolved'->>'provider', ''), run.runtime->'requested'->>'provider', '') AS run_provider,
+	COALESCE(NULLIF(run.runtime->'resolved'->>'model', ''), run.runtime->'requested'->>'model', '') AS run_model,
+	COALESCE(NULLIF(run.runtime->'resolved'->>'effort', ''), run.runtime->'requested'->>'effort', '') AS run_effort`
 
 const prLinkColumns = `workspace_id, issue_id, provider, repo, number, url, relation, source, created_at`
 
@@ -198,6 +215,10 @@ func (r *Repository) ListPRLinkedIssues(ctx context.Context, query PRLinkedIssue
 	for _, record := range records {
 		issues[record.ID] = record.issue()
 	}
+	runtimes, err := latestRunRuntimes(db, ids)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]PRLinkedIssue, 0, len(links))
 	for _, link := range links {
 		issue, ok := issues[link.IssueID]
@@ -207,7 +228,30 @@ func (r *Repository) ListPRLinkedIssues(ctx context.Context, query PRLinkedIssue
 		if !ok {
 			return nil, fmt.Errorf("%w: PR link names issue %s", ErrNotFound, link.IssueID)
 		}
-		out = append(out, PRLinkedIssue{Repo: link.Repo, Number: link.Number, Issue: issue, Relation: link.Relation, Source: link.Source})
+		out = append(out, PRLinkedIssue{Repo: link.Repo, Number: link.Number, Issue: issue, Relation: link.Relation, Source: link.Source,
+			Runtime: runtimes[link.IssueID]})
+	}
+	return out, nil
+}
+
+// latestRunRuntimes reads the runtime of each issue's latest prompt run.
+func latestRunRuntimes(db *gorm.DB, issueIDs []uuid.UUID) (map[uuid.UUID]RunRuntime, error) {
+	type row struct {
+		IssueID uuid.UUID
+		Runtime RunRuntime `gorm:"embedded"`
+	}
+	var rows []row
+	if err := db.Raw(`
+		SELECT issue.id AS issue_id, `+runRuntimeColumns+`
+		FROM todo_issues issue
+		JOIN captain_prompt_runs run ON run.id = issue.active_prompt_run_id
+		WHERE issue.id IN ?`, issueIDs,
+	).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read the latest run runtime of PR-linked issues: %w", err)
+	}
+	out := make(map[uuid.UUID]RunRuntime, len(rows))
+	for _, entry := range rows {
+		out[entry.IssueID] = entry.Runtime
 	}
 	return out, nil
 }
@@ -221,6 +265,7 @@ func (r *Repository) GitHubPRLinks(ctx context.Context) ([]PRLinkedIssue, error)
 		Relation types.PRRelation
 		Source   types.PRLinkSource
 		Record   issueRecord `gorm:"embedded"`
+		Runtime  RunRuntime  `gorm:"embedded"`
 	}
 	var rows []linked
 	visible, args := visibleIssue(ctx, "issue")
@@ -228,7 +273,7 @@ func (r *Repository) GitHubPRLinks(ctx context.Context) ([]PRLinkedIssue, error)
 		SELECT link.repo, link.number, link.relation, link.source,
 		       issue.id, issue.workspace_id, issue.title, issue.priority, issue.status,
 		       issue.created_by_user_id, issue.visibility, session.provider_session_id,
-		       COALESCE(runtime.execution_state, 'idle') AS execution_state
+		       COALESCE(runtime.execution_state, 'idle') AS execution_state,`+runRuntimeColumns+`
 		FROM todo_pr_links link
 		JOIN todo_issues issue ON issue.id = link.issue_id AND issue.workspace_id = link.workspace_id
 		LEFT JOIN todo_issue_runtime runtime ON runtime.issue_id = issue.id
@@ -242,7 +287,8 @@ func (r *Repository) GitHubPRLinks(ctx context.Context) ([]PRLinkedIssue, error)
 	}
 	out := make([]PRLinkedIssue, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, PRLinkedIssue{Repo: row.Repo, Number: row.Number, Relation: row.Relation, Source: row.Source, Issue: row.Record.issue()})
+		out = append(out, PRLinkedIssue{Repo: row.Repo, Number: row.Number, Relation: row.Relation, Source: row.Source, Issue: row.Record.issue(),
+			Runtime: row.Runtime})
 	}
 	return out, nil
 }

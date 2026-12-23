@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PRDetail, PRItem } from '../../types';
+import { readPRTodoDraft, savePRTodoDraft, type PRTodoDraft } from './prTodoDraft';
 import {
   buildPRTodoBody,
   buildPRTodoCandidates,
@@ -271,6 +272,17 @@ describe('PRTodoContent', () => {
       expect(candidates.filter(candidate => candidate.group === 'conflicts')).toHaveLength(1);
     });
 
+    it.each([true, false])('restores a PR todo draft with the conflict selected=%s', selected => {
+      const draft: PRTodoDraft = {
+        dir: '/work/widget', title: 'Repair the branch', priority: 'medium', status: 'pending',
+        notes: '', step: 'create', candidates: buildPRTodoCandidates(pr, conflicting),
+        selectedKeys: selected ? ['conflict:release'] : [],
+      };
+      const restored = readPRTodoDraft(savePRTodoDraft(pr, draft)).draft;
+      expect(restored.selectedKeys).toEqual(draft.selectedKeys);
+      expect(restored.candidates[0]).toMatchObject({ key: 'conflict:release', group: 'conflicts' });
+    });
+
     it('detects conflicts from the list item alone before PR detail loads', () => {
       expect(buildPRTodoCandidates({ ...pr, mergeable: 'CONFLICTING' }, null).map(candidate => candidate.key)).toEqual([
         'conflict:main',
@@ -294,7 +306,10 @@ describe('PRTodoContent', () => {
       expect(body.indexOf('## Merge conflicts')).toBeLessThan(body.indexOf('## Failure details'));
       expect(body).toContain('### Failing tests');
       expect(body).not.toContain('### Lint violations');
-      expect(buildPRTodoVerification(pr, buildPRTodoCandidates(pr, conflicting), selected)).toBeUndefined();
+      expect(buildPRTodoVerification(pr, buildPRTodoCandidates(pr, conflicting), selected)).toEqual({
+        prNumber: 17, repo: 'acme/widget', conflicts: true,
+      });
+      expect(buildPRTodoVerification(pr, selected, selected.slice(1))).toBeUndefined();
     });
   });
 });
