@@ -69,6 +69,9 @@ type delivery struct {
 	// reason is why AI routing chose where the threads go, recorded on every
 	// agentRun this delivery makes.
 	reason string
+	// expected, when set, is the hand-off each thread must still have when this
+	// delivery claims it: a later one is someone else's, and the claim fails.
+	expected map[string]time.Time
 }
 
 // Execute runs one deliver-agent operation; any failure is recorded on the

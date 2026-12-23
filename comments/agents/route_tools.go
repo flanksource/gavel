@@ -138,7 +138,10 @@ func latestMessages(result captaincli.SessionGetResult) []sessionMessageText {
 			continue
 		}
 		text := strings.Join(lines, "\n")
-		if size += len(text); size > sessionTextLimit && len(found) > 0 {
+		if len(found) == 0 {
+			text = clip(text, sessionTextLimit)
+		}
+		if size += len([]rune(text)); size > sessionTextLimit && len(found) > 0 {
 			break
 		}
 		found = append(found, sessionMessageText{Role: message.Role, Text: text})

@@ -18,6 +18,7 @@ import (
 	promptlibrary "github.com/flanksource/gavel/prompts/library"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"gorm.io/gorm"
 )
 
 func TestAgents(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, "Comment agents") }
@@ -124,13 +125,14 @@ type fixture struct {
 	newDelivery func(*comments.Service) comments.Delivery
 	bridge      *agentstest.Bridge
 	dir         string
+	db          *gorm.DB
 }
 
 func newFixture(ctx context.Context, name string, routes comments.RouteResolver) *fixture {
 	GinkgoHelper()
 	db := dbtest.ForGinkgo(dbtest.Options{Name: name})
 	Expect(database.Migrate(ctx, db.DSN())).To(Succeed())
-	f := &fixture{dir: GinkgoT().TempDir()}
+	f := &fixture{dir: GinkgoT().TempDir(), db: db.Gorm()}
 	var err error
 	f.store, err = postgres.New(db.Gorm())
 	Expect(err).NotTo(HaveOccurred())

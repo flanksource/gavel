@@ -105,6 +105,9 @@ func (d delivery) setAgentRun(ctx context.Context, id string, run AgentRun) (com
 				}
 				return comments.Comment{}, fmt.Errorf("%w: this thread already has an active agent run", comments.ErrConflict)
 			}
+			if expected, ok := d.expected[id]; ok && run.State == "queued" && !current.RequestedAt.Equal(run.RequestedAt) && current.RequestedAt.After(expected) {
+				return comments.Comment{}, fmt.Errorf("%w: thread %s was handed to another agent meanwhile", comments.ErrConflict, id)
+			}
 			if current.RequestedAt.After(run.RequestedAt) {
 				if d.exclusive && run.State == "queued" {
 					return comments.Comment{}, comments.ErrConflict

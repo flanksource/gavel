@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	captaincli "github.com/flanksource/captain/pkg/cli"
 	"github.com/flanksource/gavel/comments"
 )
 
@@ -70,16 +71,25 @@ func (d delivery) toLive(ctx context.Context, threads []comments.Comment, sessio
 	run.State, run.Target.Channel = string(result.Status), string(result.Channel)
 	lead := threads[0]
 	if err = d.Groups.TouchSession(ctx, lead.TenantID, lead.Target.ScopeURI, session.ID, time.Now().UTC()); err != nil {
-		return run, fmt.Errorf("recording the delivery into session %s: %w", session.ID, err)
+		return run, fmt.Errorf("%w: recording the delivery into session %s: %w", captaincli.ErrDeliveryUnconfirmed, session.ID, err)
 	}
-	return run, d.setRuns(ctx, threads, run)
+	if err = d.setRuns(ctx, threads, run); err != nil {
+		return run, fmt.Errorf("%w: %w", captaincli.ErrDeliveryUnconfirmed, err)
+	}
+	return run, nil
 }
 
 // claim assigns every thread to agent and records run as its agentRun,
-// answering the threads as they now are.
+// answering the threads as they now are. A delivery that expects a hand-off
+// records run first, so a thread someone else handed on keeps their agent.
 func (d delivery) claim(ctx context.Context, threads []comments.Comment, agent comments.Actor, run AgentRun) ([]comments.Comment, error) {
 	claimed := make([]comments.Comment, 0, len(threads))
 	for _, thread := range threads {
+		if d.expected != nil {
+			if _, err := d.setAgentRun(ctx, thread.ID, run); err != nil {
+				return nil, err
+			}
+		}
 		if _, err := claimForAgent(ctx, d.service, thread.ID, agent); err != nil {
 			return nil, err
 		}

@@ -1,6 +1,7 @@
 package comments
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -304,11 +305,7 @@ func (s *Service) DeliverBatch(ctx context.Context, req DeliverBatchRequest) ([]
 	if req.Target, err = s.batchEdits(ctx, ids, req.Target); err != nil {
 		return nil, err
 	}
-	lead, err := s.Get(ctx, ids[0])
-	if err != nil {
-		return nil, err
-	}
-	if req.Target, err = s.withRuleRun(ctx, lead.Target, req.Target); err != nil {
+	if req.Target, err = s.batchRuleRun(ctx, ids, req.Target); err != nil {
 		return nil, err
 	}
 	payload, err := json.Marshal(DeliverOperation{DeliverTarget: req.Target, Threads: ids})
@@ -343,6 +340,31 @@ func (s *Service) batchEdits(ctx context.Context, ids []string, target DeliverTa
 		target.Edits = edits
 	}
 	return target, nil
+}
+
+// batchRuleRun is withRuleRun for the threads ids of one batch, which start at
+// most one kind of run: threads whose rules differ need it set on the target.
+func (s *Service) batchRuleRun(ctx context.Context, ids []string, target DeliverTarget) (DeliverTarget, error) {
+	if target.Kind != DeliverAI {
+		return target, nil
+	}
+	var first DeliverTarget
+	for i, id := range ids {
+		c, err := s.Get(ctx, id)
+		if err != nil {
+			return target, err
+		}
+		resolved, err := s.withRuleRun(ctx, c.Target, target)
+		if err != nil {
+			return target, err
+		}
+		if i == 0 {
+			first = resolved
+		} else if resolved.Prompt != first.Prompt || !bytes.Equal(resolved.RunOptions, first.RunOptions) {
+			return target, fmt.Errorf("%w: threads %s and %s inherit different agent prompts or run options; set the target's prompt and runOptions", ErrInvalid, ids[0], id)
+		}
+	}
+	return first, nil
 }
 
 // runDelivery queues a deliver-agent operation, processes exactly it inline
