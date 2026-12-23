@@ -17,7 +17,9 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
+	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/gavel/todos"
 	"github.com/flanksource/gavel/todos/types"
 	"github.com/google/uuid"
@@ -148,6 +150,37 @@ func (r *Registry) Idle() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.byRun) == 0
+}
+
+// Detach tells every run to let go of the run it relays, which runs on in its environment for the
+// serve after this one to take over, and waits until each has, or ctx ends.
+func (r *Registry) Detach(ctx context.Context) error {
+	r.mu.Lock()
+	cancels := make([]context.CancelCauseFunc, 0, len(r.byRun))
+	for _, active := range r.byRun {
+		cancels = append(cancels, active.cancel)
+	}
+	r.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel(promptrun.ErrDetached)
+	}
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for !r.Idle() {
+		select {
+		case <-ctx.Done():
+			r.mu.Lock()
+			holding := len(r.byRun)
+			r.mu.Unlock()
+			noun := "runs still hold"
+			if holding == 1 {
+				noun = "run still holds"
+			}
+			return fmt.Errorf("%d %s on after being detached: %w", holding, noun, ctx.Err())
+		case <-tick.C:
+		}
+	}
+	return nil
 }
 
 func (r *Registry) runsForIssueLocked(issueID uuid.UUID) int {

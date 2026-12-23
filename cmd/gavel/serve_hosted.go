@@ -47,6 +47,7 @@ import (
 	"github.com/flanksource/gavel/serve"
 	"github.com/flanksource/gavel/serve/workspaceauth"
 	"github.com/flanksource/gavel/tenant"
+	"github.com/flanksource/gavel/todos/run"
 	"github.com/flanksource/gavel/verify"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -138,7 +139,22 @@ func runHostedDashboard(opts DashboardOptions) error {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
+	detachRuns(run.Shared())
 	return nil
+}
+
+// runDetachTimeout bounds how long a stopping serve waits for its runs to let go, within the
+// 30 seconds Kubernetes gives a pod to stop.
+const runDetachTimeout = 20 * time.Second
+
+// detachRuns lets go of the runs in flight before anything else stops, so they run on in their
+// environments for the serve after this one to take over rather than being stopped with it.
+func detachRuns(runs *run.Registry) {
+	ctx, cancel := context.WithTimeout(context.Background(), runDetachTimeout)
+	defer cancel()
+	if err := runs.Detach(ctx); err != nil {
+		logger.Warnf("detach the runs in flight: %v", err)
+	}
 }
 
 // hostedStack is what --auth clerk serves over HTTP, and the membership resolver the
