@@ -164,7 +164,7 @@ function SignalPanes({ mobile, showDetail, onBack, list, detail }: {
 // CreateTodoFromPRDialog turns a PR's merge conflict, failing tests, lint
 // violations, failed CI checks, and review comments into a new todo. The
 // conflict, tests and lint contribute body details and acceptance criteria;
-// selected comments add body context, while checks/comments remain verification gates.
+// conflicts, checks and comments contribute verification gates.
 export function CreateTodoFromPRDialog({
   pr,
   detail,
@@ -321,7 +321,7 @@ export function CreateTodoFromPRDialog({
 
   const selectedCandidates = candidates.filter(c => selectedKeys.includes(c.key));
   const selectedCriteriaCount = selectedCandidates.filter(isPRTodoCriterion).length;
-  const selectedGateCount = selectedCandidates.filter(c => c.actionPattern || c.commentId).length;
+  const selectedGateCount = selectedCandidates.filter(c => c.group === 'conflicts' || c.actionPattern || c.commentId).length;
   const presets = GROUPS.filter(g => candidates.some(c => c.group === g.id));
   const activeDetail = candidates.find(c => c.key === activeKey)?.detail;
 

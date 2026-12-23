@@ -47,7 +47,11 @@ vi.mock('@flanksource/clicky-ui/data', () => ({
   ),
 }));
 
-vi.mock('@flanksource/clicky-ui/icons', () => ({ UiDiff: () => <span />, UiEdit: () => <span /> }));
+vi.mock('@flanksource/clicky-ui/icons', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  UiDiff: () => <span />,
+  UiEdit: () => <span />,
+}));
 
 vi.mock('./ProjectFileEditor', () => ({
   ProjectFileEditor: ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (

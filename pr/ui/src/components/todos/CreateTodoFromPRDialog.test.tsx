@@ -581,6 +581,7 @@ describe('CreateTodoFromPRDialog', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     const payload = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
     expect(payload.criteria).toEqual([{ text: 'PR merges into `main` without conflicts' }]);
+    expect(payload.prVerification).toEqual({ prNumber: 17, repo: 'acme/widget', conflicts: true });
     expect(payload.body).toContain('## Merge conflicts');
     expect(payload.body).toContain('Rebase the branch onto the current `main`');
     expect(payload.body).not.toContain('## Failure details');

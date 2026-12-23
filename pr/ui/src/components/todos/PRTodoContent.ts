@@ -2,7 +2,8 @@ import { stripAnsi } from '../../ansi';
 import type { PRDetail, PRItem, Violation } from '../../types';
 import { extractCommentTitle, isDeploymentComment } from '../../utils';
 
-export type PRTodoSourceGroup = 'conflicts' | 'tests' | 'lint' | 'checks' | 'comments';
+export const prTodoSourceGroups = ['conflicts', 'tests', 'lint', 'checks', 'comments'] as const;
+export type PRTodoSourceGroup = typeof prTodoSourceGroups[number];
 
 export interface PRTodoCandidateDetail {
   heading: string;
@@ -29,6 +30,7 @@ export interface PRTodoCandidate {
 }
 
 export interface PRTodoVerificationPayload {
+  conflicts?: boolean;
   prNumber: number;
   repo?: string;
   commentIds?: number[];
@@ -195,10 +197,12 @@ export function buildPRTodoVerification(
     if (allActionCandidates.every(candidate => selectedActionKeys.has(candidate.key))) actions = ['*'];
   }
 
-  if (commentIds.length === 0 && actions.length === 0) return undefined;
+  const conflicts = selected.some(candidate => candidate.group === 'conflicts');
+  if (!conflicts && commentIds.length === 0 && actions.length === 0) return undefined;
   return {
     prNumber: pr.number,
     repo: pr.repo,
+    ...(conflicts ? { conflicts } : {}),
     ...(commentIds.length > 0 ? { commentIds } : {}),
     ...(actions.length > 0 ? { actions } : {}),
   };
