@@ -60,7 +60,7 @@ func TestRenderRunGroup(t *testing.T) {
 		"Fix the database query",
 		"Fix the cache invalidation",
 		"Implement ALL todo items",
-		"Do NOT run git add or git commit",
+		"Do NOT run git commit",
 	} {
 		if !strings.Contains(req.Prompt.User, want) {
 			t.Errorf("run prompt missing %q", want)

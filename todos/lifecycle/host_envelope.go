@@ -80,6 +80,7 @@ func (h *Host) collect(step lifecycle.Step, prepared *preparedStep, d dispatched
 		}
 	}
 	settleRunFacts(execution, &facts)
+	facts.Run.Superseded = d.tools != nil && d.tools.PRSuperseded()
 	return &StepOutcome{Step: step, Result: facts, Execution: execution}
 }
 

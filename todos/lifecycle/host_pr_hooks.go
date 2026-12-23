@@ -12,6 +12,7 @@ import (
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/gavel/github"
 	"github.com/flanksource/gavel/pr/model"
+	"github.com/flanksource/gavel/pr/provider"
 	"github.com/flanksource/gavel/todos/types"
 )
 
@@ -124,7 +125,11 @@ func (p *prExecution) Post(hc *agent.HookContext, phase agent.Phase) error {
 	if err := p.refreshTurn(hc, dir); err != nil {
 		return err
 	}
+	base, published := p.target.RebaseBase, p.target.HeadSHA
 	head, err := p.target.PushHead(hc.Context, dir)
+	if errors.Is(err, provider.ErrPRAlreadyUpstream) {
+		return p.closeSuperseded(hc, published, base)
+	}
 	if err != nil {
 		return err
 	}
@@ -163,6 +168,23 @@ func (p *prExecution) Post(hc *agent.HookContext, phase agent.Phase) error {
 		return err
 	}
 	hc.Notify("PR #%d pushed revision %s; addressed threads: %s. The fixture will verify the entire PR at this revision.", p.number, head, strings.Join(addressed, ", "))
+	return nil
+}
+
+// closeSuperseded closes a PR whose every commit already landed in its base:
+// there is nothing left to publish, and the run's TODO completes through the
+// lifecycle's run.superseded outcome.
+func (p *prExecution) closeSuperseded(hc *agent.HookContext, published, base string) error {
+	comment := fmt.Sprintf("Closing as superseded: every commit of %s is already in the base branch at %s, so rebasing leaves nothing to publish.", published, base)
+	if err := p.client.ClosePR(hc.Context, p.number, comment); err != nil {
+		return fmt.Errorf("close superseded PR #%d: %w", p.number, err)
+	}
+	if p.tools == nil {
+		return fmt.Errorf("PR #%d closed as superseded, but the run has no tool state to record it", p.number)
+	}
+	p.tools.TakeThreads()
+	p.tools.MarkPRSuperseded()
+	hc.Notify("PR #%d closed as superseded: every commit of %s is already in %s.", p.number, published, base)
 	return nil
 }
 

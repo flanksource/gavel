@@ -130,6 +130,11 @@ var _ = Describe("default lifecycle", func() {
 	})
 })
 
+func supersededRun(run lifecycle.RunFacts) lifecycle.RunFacts {
+	run.Superseded = true
+	return run
+}
+
 var _ = Describe("default outcomes", func() {
 	ctx := lifecycle.Context{Subject: subjectFor("pending", approvedPlan, withDoD)}
 	succeeded := lifecycle.RunFacts{State: "succeeded", Iterations: 3, CostUSD: 0.5}
@@ -152,6 +157,9 @@ var _ = Describe("default outcomes", func() {
 		Entry("verifier failed", lifecycle.StepResult{Run: succeeded, Envelope: completedRun(true), Verify: failedReport}, "unverified"),
 		Entry("verifier passed over the agent's own doubt", lifecycle.StepResult{Run: succeeded, Envelope: completedRun(false), Verify: passed}, "verified"),
 		Entry("no verifier → pending", lifecycle.StepResult{Run: succeeded, Envelope: completedRun(true)}, "pending"),
+		Entry("PR already in its base → completed", lifecycle.StepResult{Run: supersededRun(succeeded), Envelope: completedRun(true)}, "completed"),
+		Entry("PR already in its base completes over a verifier run against the closed PR",
+			lifecycle.StepResult{Run: supersededRun(succeeded), Envelope: completedRun(true), Verify: failedReport}, "completed"),
 	)
 
 	DescribeTable("plan",
