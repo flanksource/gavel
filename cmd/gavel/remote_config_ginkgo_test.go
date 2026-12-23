@@ -84,6 +84,14 @@ var _ = Describe("remote add, edit and rm", func() {
 		Expect(read("builder")).To(Equal(ssh))
 	})
 
+	It("writes kubernetes tools from --tool and keeps them through an edit of another field", func() {
+		const tool = "acme-cli=registry.example:5000/acme/tool:v1#/usr/local/bin/acme-cli"
+		Expect(add(RemoteAddOptions{Args: []string{"pods"}, Runtime: "kubernetes", Image: image, Tool: []string{tool}})).To(Succeed())
+		Expect(edit(RemoteAddOptions{Args: []string{"pods"}, Namespace: "ci"})).To(Succeed())
+		Expect(read("pods").Kubernetes.Tools).To(Equal([]verify.KubernetesTool{
+			{Name: "acme-cli", Image: "registry.example:5000/acme/tool:v1", Path: "/usr/local/bin/acme-cli"}}))
+	})
+
 	DescribeTable("fails rather than asking or writing a flag the runtime ignores",
 		func(opts RemoteAddOptions, isEdit bool, wantErr string) {
 			var err error
@@ -106,6 +114,9 @@ var _ = Describe("remote add, edit and rm", func() {
 		Entry("docker flags for kubernetes", RemoteAddOptions{Args: []string{"pods"}, Runtime: "kubernetes", Image: image, Network: "host"}, false, "--network: not for kubernetes runners"),
 		Entry("start for https", RemoteAddOptions{Args: []string{"hosted"}, Runtime: "https", URL: httpsURL, Start: true}, false, "--start: not for https runners"),
 		Entry("an invalid value", RemoteAddOptions{Args: []string{"linux"}, Runtime: "docker", Image: image, SyncMode: "scp"}, false, `sync.mode "scp"`),
+		Entry("a tool for docker", RemoteAddOptions{Args: []string{"linux"}, Runtime: "docker", Image: image, Tool: []string{"x=img#/x"}}, false, "--tool: not for docker runners"),
+		Entry("a tool without a path", RemoteAddOptions{Args: []string{"pods"}, Runtime: "kubernetes", Image: image, Tool: []string{"x=img:1"}}, false,
+			`--tool: tool "x=img:1": want name=image#/absolute/path/in/image`),
 		Entry("both cluster flags", RemoteAddOptions{Args: []string{"pods"}, Context: "a", Connection: "connection://b"}, false, "set one of --context and --connection"),
 		Entry("editing a missing runner", RemoteAddOptions{Args: []string{"linux"}, Image: image}, true, "no remote runner linux in "),
 		Entry("force on edit", RemoteAddOptions{Args: []string{"linux"}, Force: true}, true, "--force is for add"),

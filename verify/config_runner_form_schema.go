@@ -26,7 +26,7 @@ type RunnerFormOptions struct {
 }
 
 var runnerFormOrder = []string{"name", "runtime", "host", "port", "system", "url", "identity", "knownHosts", "dashboardPort", "workspace", "image", "network", "volumes",
-	"cluster", "namespace", "cpuRequest", "cpuLimit", "memoryRequest", "memoryLimit", "ephemeralStorageRequest", "ephemeralStorageLimit",
+	"cluster", "namespace", "cpuRequest", "cpuLimit", "memoryRequest", "memoryLimit", "ephemeralStorageRequest", "ephemeralStorageLimit", "tools",
 	"workdir", "syncMode", "syncDown", "syncExclude", "envForward", "envSet"}
 
 // RunnerFormSchema is the JSON schema of a RunnerForm, its fields described
@@ -100,6 +100,8 @@ func kubernetesFormProps(clusters []RunnerFormChoice) map[string]any {
 		"memoryLimit":             titled("Memory limit", resourceProp("limits", "memory")),
 		"ephemeralStorageRequest": titled("Ephemeral storage request", resourceProp("requests", "ephemeralStorage")),
 		"ephemeralStorageLimit":   titled("Ephemeral storage limit", resourceProp("limits", "ephemeralStorage")),
+		"tools": titled("Tools", stringArray(runnerSchemaProp("kubernetes", "tools")["description"].(string)+
+			" Each is name=image#/absolute/path/in/image; the image needs cp.")),
 	}
 }
 
