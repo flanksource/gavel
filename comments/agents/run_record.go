@@ -21,6 +21,19 @@ type AgentRun struct {
 	// Edits is the delivery's edits policy, comments.EditsDirect or EditsPropose:
 	// a propose run answers with a proposal and never resolves the thread itself.
 	Edits string `json:"edits,omitempty"`
+	// Reason is why AI delivery chose this session.
+	Reason string `json:"reason,omitempty"`
+}
+
+// AgentRunOf is the hand-off recorded on c, nil when it has none.
+func AgentRunOf(c comments.Comment) (*AgentRun, error) {
+	var content struct {
+		AgentRun *AgentRun `json:"agentRun"`
+	}
+	if err := decodeOptional(c.Content, &content); err != nil {
+		return nil, fmt.Errorf("comment %s agentRun: %w", c.ID, err)
+	}
+	return content.AgentRun, nil
 }
 
 // requireEdits refuses a target that reached the host without an edits
@@ -67,6 +80,7 @@ func claimForAgent(ctx context.Context, service *comments.Service, id string, ag
 
 // setAgentRun records run under "agentRun" in the latest comment's content, keeping its other keys.
 func (d delivery) setAgentRun(ctx context.Context, id string, run AgentRun) (comments.Comment, error) {
+	run.Reason = d.reason
 	encoded, err := json.Marshal(run)
 	if err != nil {
 		return comments.Comment{}, err
@@ -113,8 +127,11 @@ func (d delivery) setAgentRun(ctx context.Context, id string, run AgentRun) (com
 
 // targetLabel names where target sends a thread before the session is known.
 func targetLabel(target comments.DeliverTarget) string {
-	if target.Kind == "run" {
+	switch target.Kind {
+	case "run":
 		return "New " + target.Prompt + " session"
+	case comments.DeliverAI:
+		return routeLabel
 	}
 	return target.SessionID
 }

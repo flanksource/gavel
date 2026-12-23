@@ -5,11 +5,26 @@ import (
 	"fmt"
 )
 
-// CreateDeliveryChoice supplies a draft's picked mention and the session to use
-// when neither a picked nor a written mention addresses another destination.
+// CreateDeliveryChoice supplies a draft's picked mention and the session, or
+// other target, to use when neither a picked nor a written mention addresses
+// another destination.
 type CreateDeliveryChoice struct {
-	DefaultSessionID string `json:"defaultSessionId,omitempty"`
-	MentionID        string `json:"mentionId,omitempty"`
+	DefaultSessionID string         `json:"defaultSessionId,omitempty"`
+	DefaultTarget    *DeliverTarget `json:"defaultTarget,omitempty"`
+	MentionID        string         `json:"mentionId,omitempty"`
+}
+
+// target is where the draft goes without a mention, nil when the choice names none.
+func (c *CreateDeliveryChoice) target() *DeliverTarget {
+	switch {
+	case c == nil:
+		return nil
+	case c.DefaultTarget != nil:
+		return c.DefaultTarget
+	case c.DefaultSessionID != "":
+		return &DeliverTarget{Kind: "session", SessionID: c.DefaultSessionID}
+	}
+	return nil
 }
 
 type CreateDeliveryDraft struct {
@@ -25,7 +40,10 @@ type CreateDeliveryPreview struct {
 	Mention bool          `json:"mention,omitempty"`
 }
 
-const rememberedSessionSource = "remembered-session"
+const (
+	rememberedSessionSource = "remembered-session"
+	defaultTargetSource     = "default-target"
+)
 
 func (s *Service) draftRoute(ctx context.Context, p Principal, draft CreateDeliveryDraft) (*Route, error) {
 	if draft.Deliver != nil {
@@ -35,7 +53,11 @@ func (s *Service) draftRoute(ctx context.Context, p Principal, draft CreateDeliv
 		return s.normalizeRoute(Route{Source: "deliver", Target: *draft.Deliver})
 	}
 	choice := draft.Delivery
-	if choice != nil && (choice.MentionID != "" || choice.DefaultSessionID != "") {
+	if choice != nil && choice.DefaultTarget != nil && choice.DefaultSessionID != "" {
+		return nil, fmt.Errorf("%w: defaultTarget and defaultSessionId cannot be combined", ErrInvalid)
+	}
+	fallback := choice.target()
+	if choice != nil && (choice.MentionID != "" || fallback != nil) {
 		if p.Actor.Kind != "user" {
 			return nil, fmt.Errorf("%w: only a person can choose a draft delivery target", ErrForbidden)
 		}
@@ -47,11 +69,14 @@ func (s *Service) draftRoute(ctx context.Context, p Principal, draft CreateDeliv
 		}
 	}
 	route, err := s.mentionRoute(ctx, p, draft.Target, draft.Body)
-	if route != nil || err != nil || choice == nil || choice.DefaultSessionID == "" {
+	if route != nil || err != nil || fallback == nil {
 		return route, err
 	}
-	target := DeliverTarget{Kind: "session", SessionID: choice.DefaultSessionID}
-	return s.normalizeRoute(Route{Source: rememberedSessionSource, Target: target})
+	source := rememberedSessionSource
+	if choice.DefaultTarget != nil {
+		source = defaultTargetSource
+	}
+	return s.normalizeRoute(Route{Source: source, Target: *fallback})
 }
 
 func (s *Service) normalizeRoute(route Route) (*Route, error) {
@@ -84,7 +109,7 @@ func (s *Service) PreviewCreateDelivery(ctx context.Context, draft CreateDeliver
 		return CreateDeliveryPreview{}, err
 	}
 	route, err := s.draftRoute(ctx, p, draft)
-	mention := route != nil && route.Source != rememberedSessionSource && route.Source != "deliver"
+	mention := route != nil && route.Source != rememberedSessionSource && route.Source != defaultTargetSource && route.Source != "deliver"
 	if err == nil && route == nil {
 		route, err = s.automaticRoute(ctx, Comment{Target: draft.Target, Author: p.Actor, WorkflowID: HumanReview().ID})
 	}
@@ -100,7 +125,7 @@ func (s *Service) PreviewCreateDelivery(ctx context.Context, draft CreateDeliver
 }
 
 func (s *Service) previewSession(ctx context.Context, scope string, target DeliverTarget) (*AgentSession, error) {
-	if target.Fresh {
+	if target.Fresh || target.Kind == DeliverAI {
 		return nil, nil
 	}
 	query := SessionQuery{ScopeURI: scope, All: true}

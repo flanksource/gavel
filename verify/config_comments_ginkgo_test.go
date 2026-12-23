@@ -85,6 +85,7 @@ var _ = Describe("comment agents config", func() {
 			Entry("an unknown field", `{"model":"opus"}`),
 			Entry("a field of the wrong type", `{"enabled":"yes"}`),
 			Entry("an edits policy outside the enum", `{"edits":"rewrite"}`),
+			Entry("a delivery outside the enum", `{"delivery":"session"}`),
 			Entry("a patch that is not an object", `["enabled"]`),
 		)
 	})

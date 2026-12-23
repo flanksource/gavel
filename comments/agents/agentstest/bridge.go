@@ -3,9 +3,11 @@ package agentstest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/flanksource/captain/pkg/api"
 	captaincli "github.com/flanksource/captain/pkg/cli"
@@ -27,6 +29,12 @@ type Bridge struct {
 	Launched  []captaincli.PromptInvocation
 	// FailDeliver makes every delivery fail with this message.
 	FailDeliver string
+	// FailDeliverErr is the error FailDeliver wraps, if any.
+	FailDeliverErr error
+	// FailRecent, when set, is the error Recent returns.
+	FailRecent error
+	// Details are what Session answers, by session id.
+	Details map[string]captaincli.SessionGetResult
 	// DeferEvents leaves provider events to the test driving the invocation.
 	DeferEvents bool
 	hold        func(stage string)
@@ -57,12 +65,43 @@ func (b *Bridge) Live(context.Context) ([]captaincli.SessionRecord, error) {
 	return append([]captaincli.SessionRecord(nil), b.Sessions...), nil
 }
 
+// Recent answers every session last active (its EndedAt, or StartedAt) at or
+// after since; a live one always is.
+func (b *Bridge) Recent(_ context.Context, since time.Time) ([]captaincli.SessionRecord, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.FailRecent != nil {
+		return nil, b.FailRecent
+	}
+	var recent []captaincli.SessionRecord
+	for _, session := range b.Sessions {
+		active := session.EndedAt
+		if active == nil {
+			active = session.StartedAt
+		}
+		if session.Live != nil || active != nil && !active.Before(since) {
+			recent = append(recent, session)
+		}
+	}
+	return recent, nil
+}
+
+func (b *Bridge) Session(_ context.Context, id string, _ int) (captaincli.SessionGetResult, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	detail, ok := b.Details[id]
+	if !ok {
+		return captaincli.SessionGetResult{}, fmt.Errorf("no transcript for session %s", id)
+	}
+	return detail, nil
+}
+
 func (b *Bridge) Deliver(_ context.Context, sessionID, text string) (deliver.Result, error) {
 	b.pause("deliver")
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.FailDeliver != "" {
-		return deliver.Result{}, errors.New(b.FailDeliver)
+		return deliver.Result{}, errors.Join(errors.New(b.FailDeliver), b.FailDeliverErr)
 	}
 	b.Delivered = append(b.Delivered, Delivery{SessionID: sessionID, Text: text})
 	return deliver.Result{Channel: deliver.ChannelClaudeSocket, Status: deliver.StatusSent}, nil
@@ -78,11 +117,18 @@ func (b *Bridge) Launch(_ context.Context, invocation captaincli.PromptInvocatio
 	if id == "" {
 		id = fmt.Sprintf("managed-%d", len(b.Launched))
 	}
+	var vars struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(invocation.Options.Vars), &vars); err != nil {
+		b.mu.Unlock()
+		return captaincli.PromptRunResult{}, fmt.Errorf("launch variables: %w", err)
+	}
 	live := &captaincli.SessionLiveWire{CWD: b.Dir}
 	if i := b.index(id); i >= 0 {
 		b.Sessions[i].Live = live
 	} else {
-		b.Sessions = append(b.Sessions, captaincli.SessionRecord{ID: id, Source: "claude", Slug: id, Live: live})
+		b.Sessions = append(b.Sessions, captaincli.SessionRecord{ID: id, Source: "claude", Slug: id, InitialPrompt: vars.Message, Live: live})
 	}
 	b.mu.Unlock()
 	if invocation.OnEvent != nil && !b.DeferEvents {

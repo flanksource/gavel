@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/flanksource/clicky"
 	"github.com/flanksource/gavel/comments"
 	"github.com/flanksource/gavel/comments/agents"
 	"github.com/flanksource/gavel/pr/ui"
@@ -25,7 +26,7 @@ import (
 // deliverTargetFlags choose a delivery target: a live session, or a new run of a prompt.
 type deliverTargetFlags struct {
 	session, prompt, group, runOptions, edits string
-	fresh                                     bool
+	fresh, ai                                 bool
 }
 
 func (f *deliverTargetFlags) register(cmd *cobra.Command) {
@@ -35,8 +36,10 @@ func (f *deliverTargetFlags) register(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.runOptions, "run-options", "", "Run options as JSON: presets, spec, variables, instructions (with --prompt)")
 	cmd.Flags().BoolVar(&f.fresh, "fresh", false, "Always start a new managed session, which becomes the --group's session (with --prompt)")
 	cmd.Flags().StringVar(&f.edits, "edits", "", "direct (default) lets the agent edit files; propose has it answer with a proposed patch")
+	cmd.Flags().BoolVar(&f.ai, "ai", false, "Have an AI deliver it to the live or recent session of the project it belongs to, or start --prompt when none fits; waits for the runs it starts")
 	cmd.MarkFlagsMutuallyExclusive("session", "prompt")
-	cmd.MarkFlagsOneRequired("session", "prompt")
+	cmd.MarkFlagsMutuallyExclusive("session", "ai")
+	cmd.MarkFlagsOneRequired("session", "prompt", "ai")
 }
 
 func (f deliverTargetFlags) target() (comments.DeliverTarget, error) {
@@ -48,6 +51,12 @@ func (f deliverTargetFlags) target() (comments.DeliverTarget, error) {
 		return target, target.Validate()
 	}
 	target := comments.DeliverTarget{Kind: "run", Prompt: f.prompt, GroupKey: f.group, Fresh: f.fresh, Edits: f.edits}
+	if f.ai {
+		if f.group != "" || f.fresh {
+			return comments.DeliverTarget{}, errors.New("--group and --fresh do not apply to --ai, which chooses the session itself")
+		}
+		target.Kind = comments.DeliverAI
+	}
 	if f.runOptions != "" {
 		target.RunOptions = json.RawMessage(f.runOptions)
 	}
@@ -78,6 +87,20 @@ func commentsDeliverCommand() *cobra.Command {
 		delivered, err := service.Deliver(cmd.Context(), comments.DeliverRequest{CommentID: thread.ID, ExpectedVersion: thread.Version, RequestID: uuid.NewString(), Target: target})
 		if err != nil {
 			return err
+		}
+		if target.Kind == comments.DeliverAI {
+			// The runs that choose the session and work the thread live in this process.
+			clicky.WaitForGlobalCompletion()
+			if delivered, err = service.Get(cmd.Context(), thread.ID); err != nil {
+				return err
+			}
+			run, err := agents.AgentRunOf(delivered)
+			if err != nil {
+				return err
+			}
+			if run != nil && run.State == "error" {
+				return fmt.Errorf("delivering comment %s: %s", thread.ID, run.Error)
+			}
 		}
 		return printJSON(cmd.OutOrStdout(), delivered)
 	}}
@@ -265,9 +288,9 @@ func parseLayerRef(layer string) (settings.Ref, error) {
 
 // agentFieldFlags are the comment agent fields a set writes.
 type agentFieldFlags struct {
-	prompt, instructions, runOptions, edits string
-	presets                                 []string
-	enabled, assign                         bool
+	prompt, instructions, runOptions, edits, delivery string
+	presets                                           []string
+	enabled, assign                                   bool
 }
 
 func (f *agentFieldFlags) register(cmd *cobra.Command) {
@@ -278,12 +301,13 @@ func (f *agentFieldFlags) register(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&f.assign, "assign", false, "Make the agent the thread's assignee as soon as it is created")
 	cmd.Flags().StringVar(&f.runOptions, "run-options", "", "Run options as JSON: spec, variables")
 	cmd.Flags().StringVar(&f.edits, "edits", "", "direct lets the agent edit files; propose has it answer with a proposed patch a person accepts")
+	cmd.Flags().StringVar(&f.delivery, "delivery", "", "run (default) starts the agent's run; ai delivers each thread to the session it belongs to, starting the run when none fits")
 }
 
 func (f agentFieldFlags) agent(cmd *cobra.Command) (*verify.CommentAgent, error) {
-	agent := &verify.CommentAgent{Prompt: f.prompt, Presets: f.presets, Instructions: f.instructions, Edits: f.edits}
+	agent := &verify.CommentAgent{Prompt: f.prompt, Presets: f.presets, Instructions: f.instructions, Edits: f.edits, Delivery: f.delivery}
 	if err := agent.Validate(); err != nil {
-		return nil, fmt.Errorf("--edits: %w", err)
+		return nil, err
 	}
 	if cmd.Flags().Changed("enabled") {
 		agent.Enabled = &f.enabled

@@ -11,6 +11,9 @@ import (
 // MentionAgent is the Mentionable ID and name of a target's comment agent rule.
 const MentionAgent = "agent"
 
+// MentionAI is the Mentionable ID and name of AI delivery.
+const MentionAI = "ai"
+
 // Mentionable is an agent a comment body addresses with an @Name token: the
 // body's thread is delivered through Route instead of its automatic route.
 type Mentionable struct {
@@ -256,6 +259,25 @@ func (s *Service) withRuleEdits(ctx context.Context, t Target, target DeliverTar
 	target.Edits = EditsDirect
 	if rule != nil && rule.Target.Edits != "" {
 		target.Edits = rule.Target.Edits
+	}
+	return target, nil
+}
+
+// withRuleRun is an AI target with the prompt and run options it leaves empty
+// set to those of t's rule; any other target is unchanged.
+func (s *Service) withRuleRun(ctx context.Context, t Target, target DeliverTarget) (DeliverTarget, error) {
+	if target.Kind != DeliverAI || target.Prompt != "" && len(target.RunOptions) > 0 {
+		return target, nil
+	}
+	rule, err := s.agentRule(ctx, t)
+	if err != nil || rule == nil {
+		return target, err
+	}
+	if target.Prompt == "" {
+		target.Prompt = rule.Target.Prompt
+	}
+	if len(target.RunOptions) == 0 {
+		target.RunOptions = rule.Target.RunOptions
 	}
 	return target, nil
 }
