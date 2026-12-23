@@ -66,6 +66,11 @@ func (p *prExecution) configure(prepared *preparedStep) error {
 	}
 	workflow.Commits = []api.Commit{{On: api.CommitOnTurn, Mode: api.CommitModeCommit, Stage: api.CommitStageWorktree, Gates: api.CommitGatesFull}}
 	spec.Workflow = &workflow
+	if p.target.RebaseBase != "" {
+		tools := api.Tools{"claude:Bash(git add:*)": api.ToolPolicyAllow}
+		maps.Copy(tools, spec.Permissions.Tools)
+		spec.Permissions.Tools = tools
+	}
 	spec.Prompt.Metadata = maps.Clone(spec.Prompt.Metadata)
 	if spec.Prompt.Metadata == nil {
 		spec.Prompt.Metadata = map[string]string{}

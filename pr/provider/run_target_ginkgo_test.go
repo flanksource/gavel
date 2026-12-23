@@ -99,6 +99,60 @@ var _ = Describe("PR source branch pushes", func() {
 		Expect(target.HeadSHA).To(Equal(rebased))
 	})
 
+	It("reports a conflict rebase that leaves only its base as already upstream only when every commit landed", func() {
+		ctx := context.Background()
+		root := GinkgoT().TempDir()
+		remote, work := filepath.Join(root, "source.git"), filepath.Join(root, "work")
+		git := func(dir string, args ...string) string {
+			GinkgoHelper()
+			out, err := targetGit(ctx, dir, args...)
+			Expect(err).NotTo(HaveOccurred())
+			return out
+		}
+		commit := func(file, content, message string) {
+			GinkgoHelper()
+			Expect(os.WriteFile(filepath.Join(work, file), []byte(content), 0600)).To(Succeed())
+			git(work, "add", file)
+			git(work, "commit", "-m", message)
+		}
+		git(root, "init", "--bare", remote)
+		git(root, "clone", remote, work)
+		git(work, "config", "user.name", "Fixture User")
+		git(work, "config", "user.email", "fixture@example.com")
+		git(work, "checkout", "-B", "topic")
+		commit("base", "base", "test: base")
+		git(work, "branch", "main")
+		commit("feature", "feature", "test: branch work")
+		landed := git(work, "rev-parse", "HEAD")
+		git(work, "push", "origin", "HEAD:refs/heads/topic")
+		published := landed
+
+		// Upstream lands the branch's work as an equivalent commit, so
+		// rebasing onto it replays nothing.
+		git(work, "checkout", "main")
+		commit("upstream", "upstream", "test: base moved on")
+		git(work, "cherry-pick", landed)
+		base := git(work, "rev-parse", "HEAD")
+		git(work, "checkout", "--detach", base)
+
+		target := &RunTarget{RepositoryURL: remote, Branch: "topic", HeadSHA: published, RebaseBase: base}
+		_, err := target.PushHead(ctx, work)
+		Expect(err).To(MatchError(ErrPRAlreadyUpstream))
+		Expect(err).To(MatchError(ContainSubstring(base)))
+		Expect(git(remote, "rev-parse", "refs/heads/topic")).To(Equal(published))
+
+		// Work that never landed upstream is still an invalid rebase.
+		git(work, "checkout", "topic")
+		commit("unlanded", "unlanded", "test: branch work not upstream")
+		git(work, "push", "origin", "HEAD:refs/heads/topic")
+		unlanded := git(work, "rev-parse", "HEAD")
+		git(work, "checkout", "--detach", base)
+		target = &RunTarget{RepositoryURL: remote, Branch: "topic", HeadSHA: unlanded, RebaseBase: base}
+		_, err = target.PushHead(ctx, work)
+		Expect(err).To(MatchError(ContainSubstring("got only its base")))
+		Expect(err).NotTo(MatchError(ErrPRAlreadyUpstream))
+	})
+
 	It("detects a clean rebase at push time and refuses a rewrite that drops commits", func() {
 		ctx := context.Background()
 		root := GinkgoT().TempDir()
