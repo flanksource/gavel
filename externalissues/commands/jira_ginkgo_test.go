@@ -75,7 +75,7 @@ func commandOutput(args []string, format string) (string, error) {
 var _ = Describe("direct Jira commands", func() {
 	It("registers issue, comment and attachment operations", func() {
 		root := commandRoot()
-		for _, args := range [][]string{{"get"}, {"list"}, {"comment", "list"}, {"comment", "create"}, {"attachment", "list"}, {"attachment", "upload"}, {"attachment", "download"}, {"attachment", "delete"}} {
+		for _, args := range [][]string{{"get"}, {"list"}, {"create"}, {"update"}, {"comment", "list"}, {"comment", "create"}, {"attachment", "list"}, {"attachment", "upload"}, {"attachment", "download"}, {"attachment", "delete"}} {
 			command, _, err := root.Find(append([]string{"external-issues", "jira"}, args...))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(command.Name()).To(Equal(args[len(args)-1]))
@@ -139,6 +139,72 @@ var _ = Describe("direct Jira commands", func() {
 		output, err := commandOutput([]string{"comment", "create", "EXAMPLE-1", "--body", "**Hello**"}, "json")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(output).To(ContainSubstring("comment-1"))
+	})
+
+	It("creates an issue with its Markdown description as ADF and returns its key and URL", func() {
+		server := commandServer(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/rest/api/3/myself":
+				fmt.Fprint(w, `{"accountId":"account"}`)
+				return
+			case "/rest/api/3/field":
+				fmt.Fprint(w, `[{"id":"customfield_1","name":"Notes","schema":{"type":"string","custom":"com.atlassian.jira.plugin.system.customfieldtypes:textfield"}},
+					{"id":"customfield_3","name":"Environment","schema":{"type":"string","custom":"com.atlassian.jira.plugin.system.customfieldtypes:textarea"}}]`)
+				return
+			}
+			Expect(r.Method).To(Equal("POST"))
+			Expect(r.URL.Path).To(Equal("/rest/api/3/issue"))
+			var body map[string]json.RawMessage
+			Expect(json.NewDecoder(r.Body).Decode(&body)).To(Succeed())
+			Expect(string(body["fields"])).To(MatchJSON(`{
+				"project": {"key": "EXAMPLE"},
+				"issuetype": {"name": "Bug"},
+				"summary": "Undo appends a stack trace",
+				"description": {"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"Hello","marks":[{"type":"strong"}]}]}]},
+				"priority": {"name": "High"},
+				"labels": ["storage", "cycle"],
+				"components": [{"name": "Core"}],
+				"parent": {"key": "EXAMPLE-1"},
+				"customfield_1": "plain text",
+				"customfield_2": {"value": "Yes"},
+				"customfield_3": {"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"UAT","marks":[{"type":"em"}]}]}]}
+			}`))
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, `{"id":"10009","key":"EXAMPLE-9","self":"https://example.test/rest/api/3/issue/10009"}`)
+		})
+		description := filepath.Join(GinkgoT().TempDir(), "defect.md")
+		Expect(os.WriteFile(description, []byte("**Hello**"), 0o600)).To(Succeed())
+		output, err := commandOutput([]string{"create", "--project", "EXAMPLE", "--type", "Bug", "--summary", "Undo appends a stack trace",
+			"--description", "@" + description, "--priority", "High", "--label", "storage", "--label", "cycle", "--component", "Core",
+			"--parent", "EXAMPLE-1", "--field", "customfield_1=plain text", "--field", `customfield_2={"value":"Yes"}`, "--field", "customfield_3=*UAT*"}, "json")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(MatchJSON(`{"id":"10009","key":"EXAMPLE-9","url":"` + server.URL + `/browse/EXAMPLE-9"}`))
+	})
+
+	It("updates only the given fields of an issue", func() {
+		commandServer(func(w http.ResponseWriter, r *http.Request) {
+			Expect(r.Method).To(Equal("PUT"))
+			Expect(r.URL.Path).To(Equal("/rest/api/3/issue/EXAMPLE-9"))
+			var body map[string]json.RawMessage
+			Expect(json.NewDecoder(r.Body).Decode(&body)).To(Succeed())
+			Expect(string(body["fields"])).To(MatchJSON(`{"description":{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"Fixed"}]}]}}`))
+			w.WriteHeader(http.StatusNoContent)
+		})
+		output, err := commandOutput([]string{"update", "EXAMPLE-9", "--description", "Fixed"}, "json")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(ContainSubstring(`"key": "EXAMPLE-9"`))
+	})
+
+	It("refuses an update without fields before sending anything", func() {
+		commandServer(func(http.ResponseWriter, *http.Request) { Fail("no request expected") })
+		_, err := commandOutput([]string{"update", "EXAMPLE-9"}, "json")
+		Expect(err).To(MatchError(ContainSubstring("no fields to update")))
+	})
+
+	It("refuses a field assignment without a value before sending anything", func() {
+		commandServer(func(http.ResponseWriter, *http.Request) { Fail("no request expected") })
+		_, err := commandOutput([]string{"create", "--project", "EXAMPLE", "--type", "Bug", "--summary", "Broken", "--field", "customfield_1"}, "json")
+		Expect(err).To(MatchError(ContainSubstring(`--field "customfield_1" must be ID=VALUE`)))
 	})
 
 	It("uploads multipart files and downloads bytes without overwriting existing files", func() {
