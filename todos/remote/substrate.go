@@ -16,11 +16,17 @@ import (
 type SubstrateRunner struct {
 	agent.Runner
 	TodoID uuid.UUID
+	// TakeOver is the sandbox run of the todo's step that a serve before this one started and
+	// detached from, which Run takes over instead of starting a run; nil starts one.
+	TakeOver uuid.UUID
 }
 
 func (r *SubstrateRunner) Run(ctx context.Context, run lifecycle.RemoteRun) (promptrun.Result, error) {
 	id := uuid.New()
-	task := agent.Task{ID: id, Spec: sandbox.RunSpec{TodoID: &r.TodoID}, PublishBranch: sandbox.RunBranch(r.TodoID, id)}
+	if r.TakeOver != uuid.Nil {
+		id = r.TakeOver
+	}
+	task := agent.Task{ID: id, Spec: sandbox.RunSpec{TodoID: &r.TodoID}, PublishBranch: sandbox.RunBranch(r.TodoID, id), TakeOver: r.TakeOver != uuid.Nil}
 	if setup := run.Input.Resolved.Spec.Setup; setup != nil && setup.Checkout != nil {
 		if wt := setup.Checkout.Worktree; wt != nil && wt.Mode == shell.WorktreeBranch && sandbox.RunBranchOf(r.TodoID, wt.Branch) {
 			task.PublishBranch, task.Continue = wt.Branch, true

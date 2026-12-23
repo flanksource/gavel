@@ -711,6 +711,10 @@ type RecordedRun struct {
 	// BeforeEnvironment, when set, must be called with the UID of the run's actor before it first
 	// resumes: it registers the actor with gavel-proxy, which serves its cache volume.
 	BeforeEnvironment func(ctx context.Context, actorUID string) error
+	// Attachment is where a run taken over lives, as its sandbox reported it, and Relayed how many of
+	// its messages the serve before handled; both empty for a run this serve starts.
+	Attachment json.RawMessage
+	Relayed    int
 	// Log takes the run's output, which is stored as its log and shown on its task.
 	Log     io.Writer
 	ctx     context.Context
@@ -751,17 +755,8 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 	if err != nil {
 		return nil, err
 	}
-	logKey := "runs/" + id.String() + "/log.txt"
-	reader, writer := io.Pipe()
-	stored := make(chan struct{})
-	go func() {
-		defer close(stored)
-		typed := clickytask.StartTask(fmt.Sprintf("Sandbox %s run %s", spec.Kind, id.String()[:8]), func(_ commonscontext.Context, task *clickytask.Task) (Result, error) {
-			d.storeLog(context.WithoutCancel(ctx), id, scope.OrgID, logKey, reader, task, nil)
-			return Result{}, nil
-		})
-		_, _ = typed.GetResult()
-	}()
+	logKey := runLogKey(id)
+	writer, stored := d.storeRunLog(ctx, id, scope.OrgID, spec.Kind, logKey)
 	if queued, reason := ticket.Queued(); queued {
 		d.setStatusMessage(context.WithoutCancel(ctx), id, "waiting", reason)
 		if err := d.waitForRoom(ctx, id, ticket, writer); err != nil {
@@ -780,12 +775,91 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 		return nil, err
 	}
 	d.submitted(ctx, id, JobName(id), logKey, true)
+	return d.following(ctx, id, scope.OrgID, spec, recorded, ticket, token, writer, stored), nil
+}
+
+// ResumeRun takes up agent run id of scope's organization, which a serve before this one started
+// and detached from, for this serve to follow on where it runs: the run holds its room in its
+// organization's budgets again, its model calls count again, and its log is stored afresh, as the
+// run relays it again from its start. The returned run carries where the run lives and how many of
+// its messages the serve before handled.
+func (d *Dispatcher) ResumeRun(ctx context.Context, id uuid.UUID, scope tenant.Scope) (*RecordedRun, error) {
+	record, err := LoadRun(ctx, d.DB, id)
+	if err != nil {
+		return nil, fmt.Errorf("take over sandbox run %s: %w", id, err)
+	}
+	switch {
+	case record.Org != scope.OrgID:
+		return nil, fmt.Errorf("take over sandbox run %s: it is another organization's", id)
+	case record.Status != "running":
+		return nil, fmt.Errorf("take over sandbox run %s: it is %s, not running", id, record.Status)
+	case record.Spec.Kind != "agent":
+		return nil, fmt.Errorf("take over sandbox run %s: it is a %s run, and only agent runs run on without serve", id, record.Spec.Kind)
+	}
+	var row struct {
+		RelayedMessages            int
+		CPUMillicores, MemoryBytes *int64
+		Attachment                 *string
+	}
+	if err := d.DB.WithContext(ctx).Raw(`SELECT relayed_messages, cpu_millicores, memory_bytes,
+		(SELECT data::text FROM sandbox_run_events WHERE run_id = r.id AND kind = 'attached' ORDER BY id DESC LIMIT 1) AS attachment
+		FROM sandbox_runs r WHERE id = ?`, id).Scan(&row).Error; err != nil {
+		return nil, fmt.Errorf("take over sandbox run %s: %w", id, err)
+	}
+	if row.Attachment == nil {
+		return nil, fmt.Errorf("take over sandbox run %s: it never reported where it runs", id)
+	}
+	_, keys, err := d.credentials(ctx, scope.OrgID, scope.UserID, id, record.Spec)
+	if err != nil {
+		return nil, fmt.Errorf("take over sandbox run %s: %w", id, err)
+	}
+	var size substrate.Size
+	if row.CPUMillicores != nil && row.MemoryBytes != nil {
+		size = substrate.Size{CPUMillicores: *row.CPUMillicores, MemoryBytes: *row.MemoryBytes}
+	}
+	ticket := d.Admission.Hold(scope.OrgID, Demand{Size: size, ModelCalls: true, Models: record.Spec.Models})
+	logKey := runLogKey(id)
+	writer, stored := d.storeRunLog(ctx, id, scope.OrgID, record.Spec.Kind, logKey)
+	token, err := d.runToken(id, scope.OrgID)
+	if err != nil {
+		ticket.Release()
+		_ = writer.Close()
+		<-stored
+		return nil, fmt.Errorf("take over sandbox run %s: %w", id, err)
+	}
+	run := d.following(ctx, id, scope.OrgID, record.Spec, recordedRun{keys: keys}, ticket, token, writer, stored)
+	run.Attachment, run.Relayed = json.RawMessage(*row.Attachment), row.RelayedMessages
+	return run, nil
+}
+
+// runLogKey is where run id's log is stored in its organization's blob store.
+func runLogKey(id uuid.UUID) string { return "runs/" + id.String() + "/log.txt" }
+
+// storeRunLog stores what is written to the returned writer as run id's log under logKey, until
+// the writer is closed; stored closes once the log is stored.
+func (d *Dispatcher) storeRunLog(ctx context.Context, id, org uuid.UUID, kind, logKey string) (writer *io.PipeWriter, stored <-chan struct{}) {
+	reader, writer := io.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		typed := clickytask.StartTask(fmt.Sprintf("Sandbox %s run %s", kind, id.String()[:8]), func(_ commonscontext.Context, task *clickytask.Task) (Result, error) {
+			d.storeLog(context.WithoutCancel(ctx), id, org, logKey, reader, task, nil)
+			return Result{}, nil
+		})
+		_, _ = typed.GetResult()
+	}()
+	return writer, done
+}
+
+// following is run id of org as serve follows it in its environment: stopped when its budgets are
+// used up, its actor watched until its lifetime, and settled by Finish.
+func (d *Dispatcher) following(ctx context.Context, id, org uuid.UUID, spec RunSpec, recorded recordedRun, ticket *Ticket, token string, writer *io.PipeWriter, stored <-chan struct{}) *RecordedRun {
 	runCtx, stop := context.WithCancelCause(ctx)
 	// The watcher stops once the run ends or is stopped, and at its lifetime whatever happens.
 	watchCtx, stopWatching := context.WithTimeout(runCtx, d.RunLifetime())
 	running := make(chan struct{})
 	go d.watchActor(watchCtx, id, JobName(id), running)
-	d.track(id, scope.OrgID, spec.Kind == "agent", spec.Models, recorded.keys, func(reason error) {
+	d.track(id, org, spec.Kind == "agent", spec.Models, recorded.keys, func(reason error) {
 		d.setStatusMessage(context.WithoutCancel(ctx), id, "stopping", "stopped: "+reason.Error())
 		stop(reason)
 	})
@@ -822,7 +896,7 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 			}
 			// A stop has already recorded its reason on the run and cancelled the run's context with it.
 			_ = d.finish(context.WithoutCancel(ctx), id, status, nil, message)
-		}}, nil
+		}}
 }
 
 // follow stores the job's log, waits for it and records how it ended.

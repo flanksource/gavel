@@ -99,6 +99,20 @@ func (a *Admission) Enter(ctx context.Context, org uuid.UUID, demand Demand) (*T
 	return ticket, nil
 }
 
+// Hold gives a run that already runs, one taken over from the serve before this one, the room it
+// takes, whatever org's budgets leave: it can't wait for it. A nil Admission holds nothing.
+func (a *Admission) Hold(org uuid.UUID, demand Demand) *Ticket {
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.init()
+	ticket := &Ticket{admission: a, org: org, demand: demand}
+	a.hold(ticket)
+	return ticket
+}
+
 // Fits refuses what a sticky sandbox of size would take org over: a used-up cumulative CPU or
 // memory budget, or a concurrent one, beside what its runs and sticky sandboxes hold now. A sticky
 // sandbox holds its room for as long as it runs, so it doesn't wait for room.

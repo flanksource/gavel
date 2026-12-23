@@ -102,6 +102,8 @@ func (e *environment) RunRemote(ctx context.Context, in promptrun.Input, started
 	require.NotNil(e.t, in.OnEnvironmentEvent, "the run is given somewhere to report its environment's events")
 	in.OnEnvironmentEvent(promptrun.EnvironmentEvent{Kind: "created", Message: "created environment " + e.selection.Options["environment"].(string),
 		Data: map[string]any{"environment": e.selection.Options["environment"]}})
+	in.OnEnvironmentEvent(promptrun.EnvironmentEvent{Kind: "attached", Message: "the run's process started",
+		Data: map[string]any{"environment": e.selection.Options["environment"], "process": "p-1"}})
 	require.NoError(e.t, started(in.Resolved.Spec))
 	_, err := io.WriteString(in.EnvironmentOutput, "the environment's output\n")
 	require.NoError(e.t, err)
@@ -541,6 +543,50 @@ func TestSubstrateRunnerRecordsHowManyOfARunsMessagesItHandledWhenItDetaches(t *
 	assert.Equal(t, 5, relayed)
 }
 
+// A serve that starts after one that detached from a run takes the run over where it runs, from
+// where it reported it lives, and finishes it as the run it is: one sandbox run, its branch
+// published.
+func TestSubstrateRunnerTakesOverARunAnEarlierServeDetachedFrom(t *testing.T) {
+	env := &environment{t: t, holds: true, relays: 5}
+	hosted := newHostedRun(t, env)
+	ctx, detach := context.WithCancelCause(t.Context())
+	time.AfterFunc(200*time.Millisecond, func() { detach(promptrun.ErrDetached) })
+	_, err := hosted.runner.Run(ctx, step())
+	require.ErrorIs(t, err, promptrun.ErrDetached)
+	detached := onlyRun(t, hosted)
+
+	env.holds, env.relays = false, 0
+	hosted.runner.TakeOver = detached.ID
+	result, err := hosted.runner.Run(t.Context(), step())
+	require.NoError(t, err)
+
+	assert.Equal(t, "done", result.Response.Text)
+	assert.JSONEq(t, `{"environment":"`+sandbox.JobName(detached.ID)+`","process":"p-1"}`, string(env.in.TakeOver), "the run is taken over where it reported it lives")
+	assert.Equal(t, 5, env.in.Seen, "the messages the serve before handled are replayed")
+	var runs int
+	require.NoError(t, hosted.runner.Dispatcher.DB.Raw(`SELECT count(*) FROM sandbox_runs WHERE org_id = ?`, hosted.org).Scan(&runs).Error)
+	assert.Equal(t, 1, runs, "the run taken over is the run, not another")
+	record := onlyRun(t, hosted)
+	assert.Equal(t, detached.ID, record.ID)
+	assert.Equal(t, "succeeded", record.Status)
+	assert.Equal(t, sandbox.RunBranch(hosted.todo, detached.ID), env.selection.Options["branch"])
+	published := gitRun(t, hosted.gitDir, "rev-parse", sandbox.RunBranch(hosted.todo, detached.ID))
+	assert.NotEmpty(t, published, "its branch is published")
+}
+
+// A run whose sandbox run is gone or finished can't be taken over.
+func TestSubstrateRunnerRefusesToTakeOverARunThatIsNotRunning(t *testing.T) {
+	env := &environment{t: t}
+	hosted := newHostedRun(t, env)
+	_, err := hosted.runner.Run(t.Context(), step())
+	require.NoError(t, err)
+	finished := onlyRun(t, hosted)
+
+	hosted.runner.TakeOver = finished.ID
+	_, err = hosted.runner.Run(t.Context(), step())
+	require.EqualError(t, err, "take over sandbox run "+finished.ID.String()+": it is succeeded, not running")
+}
+
 // spendOn files a call of org's to model costing usd with tokens input tokens, now, as ingesting
 // a transcript does.
 func spendOn(t *testing.T, db *gorm.DB, org uuid.UUID, model string, usd float64, tokens int64) {
@@ -905,11 +951,13 @@ func TestSubstrateRunnerRecordsWhatHappensToTheRunsEnvironment(t *testing.T) {
 	var events []struct{ ID, Source, Kind, Message, Data string }
 	require.NoError(t, hosted.runner.Dispatcher.DB.Raw(`SELECT run.id, e.source, e.kind, e.message, e.data::text AS data
 		FROM sandbox_run_events AS e JOIN sandbox_runs AS run ON run.id = e.run_id
-		WHERE run.org_id = ? AND e.data IS NOT NULL`, hosted.org).Scan(&events).Error)
-	require.Len(t, events, 1)
+		WHERE run.org_id = ? AND e.data IS NOT NULL ORDER BY e.id`, hosted.org).Scan(&events).Error)
+	require.Len(t, events, 2)
 	environment := sandbox.JobName(uuid.MustParse(events[0].ID))
 	assert.Equal(t, []string{"gavel", "created", "created environment " + environment}, []string{events[0].Source, events[0].Kind, events[0].Message})
 	assert.JSONEq(t, `{"environment":"`+environment+`"}`, events[0].Data)
+	assert.Equal(t, []string{"gavel", "attached", "the run's process started"}, []string{events[1].Source, events[1].Kind, events[1].Message})
+	assert.JSONEq(t, `{"environment":"`+environment+`","process":"p-1"}`, events[1].Data, "where the run lives, which a serve after this one takes it over from")
 }
 
 // runAPIFor stands in for serve's run API: it answers a run's PR status with the run its token is

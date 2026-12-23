@@ -63,6 +63,9 @@ type Task struct {
 	RunAPI        bool
 	PublishBranch string
 	Continue      bool
+	// TakeOver takes over the running run ID, which a serve before this one started and detached
+	// from, rather than starting one: it is followed where it runs, from its start.
+	TakeOver bool
 }
 
 func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Result, err error) {
@@ -83,7 +86,13 @@ func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Resul
 	if ref == "" {
 		ref = spec.SHA
 	}
-	recorded, err := r.Dispatcher.RecordRun(ctx, id, r.Scope, spec)
+	follow := r.Dispatcher.RecordRun
+	if task.TakeOver {
+		follow = func(ctx context.Context, id uuid.UUID, scope tenant.Scope, _ sandbox.RunSpec) (*sandbox.RecordedRun, error) {
+			return r.Dispatcher.ResumeRun(ctx, id, scope)
+		}
+	}
+	recorded, err := follow(ctx, id, r.Scope, spec)
 	if err != nil {
 		return promptrun.Result{}, err
 	}
@@ -111,8 +120,9 @@ func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Resul
 	}
 
 	// A fresh environment holds no earlier session: one the run resumes starts from the
-	// transcripts its earlier runs uploaded.
-	if session := in.Resolved.Spec.SessionID; session != "" {
+	// transcripts its earlier runs uploaded. A run taken over runs with what it started with.
+	in.TakeOver, in.Seen = recorded.Attachment, recorded.Relayed
+	if session := in.Resolved.Spec.SessionID; session != "" && !task.TakeOver {
 		if in.SeedTranscripts, err = r.Seeds(r.Scope.OrgID, session); err != nil {
 			return promptrun.Result{}, fmt.Errorf("agent run %s can't resume session %s: %w", id, session, err)
 		}

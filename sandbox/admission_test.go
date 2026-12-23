@@ -232,3 +232,25 @@ func TestAUsedUpStorageBudgetRefusesNewStickySandboxesOnly(t *testing.T) {
 	setBudget(t, a, org, budget.Budget{Resource: budget.Storage, Kind: budget.Concurrent, Amount: 4})
 	require.NoError(t, a.Fits(context.Background(), org, cores(1)), "room left under the storage budget")
 }
+
+// A run taken over already runs, so it holds its room whatever the budgets leave, and runs
+// entering after it wait for it as for any other.
+func TestARunTakenOverHoldsItsRoomWhateverTheBudgetsLeave(t *testing.T) {
+	a, _, org := newAdmission(t)
+	setBudget(t, a, org, budget.Budget{Resource: budget.CPU, Kind: budget.Concurrent, Amount: 2})
+	ctx := context.Background()
+	first, err := a.Enter(ctx, org, Demand{Size: cores(2)})
+	require.NoError(t, err)
+
+	taken := a.Hold(org, Demand{Size: cores(1)})
+	queued, _ := taken.Queued()
+	assert.False(t, queued, "it runs already")
+	next, err := a.Enter(ctx, org, Demand{Size: cores(2)})
+	require.NoError(t, err)
+	nextWaits := waitFor(next)
+	first.Release()
+	assert.False(t, admitted(t, nextWaits), "the taken-over run's core still counts: 2 more don't fit beside it")
+	taken.Release()
+	assert.True(t, admitted(t, nextWaits))
+	next.Release()
+}
