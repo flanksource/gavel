@@ -80,10 +80,11 @@ var _ JobResolver = (*Resolver)(nil)
 
 // Config is the named runner's configuration.
 func (r *Resolver) Config(name string) (verify.RemoteRunner, error) {
-	if !r.Has(name) {
+	cfg, ok := r.config().Runners[name]
+	if !ok {
 		return verify.RemoteRunner{}, r.unknown(name)
 	}
-	return r.cfg.Runners[name], nil
+	return cfg, nil
 }
 
 func (o RunJobOptions) phase(name, detail string) {
