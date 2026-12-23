@@ -23,6 +23,8 @@ func workspaceOpenAPI(paths map[string]any) error {
 		{"/api/workspace/directories", "get", "workspace_directories", "List immediate directories inside enabled local roots", nil, []workspacefiles.DirectoryEntry{}},
 		{"/api/workspace/repository", "get", "workspace_repository", "Validate an enabled Git working-tree root", nil, workspacefiles.Repository{}},
 		{"/api/workspace/entries", "post", "workspace_entries", "List immediate Markdown children with ordered ignore overrides", workspacefiles.EntriesRequest{}, []workspacefiles.DirectoryEntry{}},
+		{"/api/workspace/files", "post", "workspace_files", "List every visible Markdown file at or below a folder with ordered ignore overrides", workspacefiles.FilesRequest{}, []workspacefiles.DirectoryEntry{}},
+		{"/api/workspace/events", "get", "workspace_events", "SSE changes to a repository's visible files: created, changed, removed or rescan", nil, nil},
 		{"/api/workspace/file", "get", "workspace_file", "Read UTF-8 source and content revision", nil, workspacefiles.File{}},
 		{"/api/workspace/file", "put", "workspace_save", "Atomically save with the expected content revision", workspacefiles.SaveRequest{}, workspacefiles.File{}},
 		{"/api/workspace/asset", "get", "workspace_asset", "Read a confined image asset", nil, nil},
@@ -49,7 +51,7 @@ func workspaceOpenAPI(paths map[string]any) error {
 			}
 		}
 		operation["responses"] = map[string]any{"200": apiResponse(route.summary, schema), "403": apiResponse("Workspace access denied", denied), "404": apiResponse("File not found", nil), "409": apiResponse("Content revision conflict", nil), "410": apiResponse("Watch lease expired", nil), "422": apiResponse("Invalid path or unavailable database", nil)}
-		if route.id == "workspace_watch_stream" || route.id == "workspace_access_events" {
+		if route.id == "workspace_watch_stream" || route.id == "workspace_access_events" || route.id == "workspace_events" {
 			operation["responses"].(map[string]any)["200"] = map[string]any{"description": route.summary, "content": map[string]any{"text/event-stream": map[string]any{"schema": map[string]any{"type": "string"}}}}
 		}
 		if route.id == "workspace_asset" {
@@ -60,7 +62,11 @@ func workspaceOpenAPI(paths map[string]any) error {
 			if route.path == "/api/workspace/file" || route.path == "/api/workspace/asset" || route.path == "/api/workspace/blame" {
 				parameters = append(parameters, apiParameter("root", "query", true))
 			}
-			parameters = append(parameters, apiParameter("path", "query", route.path != "/api/workspace/directories"))
+			if route.id == "workspace_events" {
+				parameters = append(parameters, apiParameter("root", "query", true))
+			} else {
+				parameters = append(parameters, apiParameter("path", "query", route.path != "/api/workspace/directories"))
+			}
 		}
 		if route.path == "/api/workspace/watch/{id}" || route.path == "/api/workspace/watch/{id}/stream" || route.path == "/api/workspace/access/{id}" {
 			parameters = append(parameters, apiParameter("id", "path", true))

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/flanksource/commons-db/git/watch"
 	"github.com/flanksource/commons/logger"
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
@@ -62,7 +63,7 @@ type Options struct {
 // of one key coalesce: a request while one is queued joins it, a request while
 // one runs queues at most one more.
 //
-// Where the build can watch a tree recursively (worktreeEventsAvailable), a
+// Where the build can watch a tree recursively (watch.Available), a
 // worktree is scanned when a file in it changes instead of by the clock, which
 // then only sweeps it once every longest idle interval in case an event was
 // lost unreported.
@@ -82,8 +83,11 @@ type Tracker struct {
 	sem                chan struct{}
 	resolve            singleflight.Group
 	watcher            *metadataWatcher
-	stream             worktreeStream
-	shadow             *shadowIndexes // nil without Options.ShadowDir
+	// folders is the running file-event stream, and foldersRetryAt when a start
+	// that failed may be tried again. Only the cadence goroutine touches them.
+	folders        *watch.Folders
+	foldersRetryAt time.Time
+	shadow         *shadowIndexes // nil without Options.ShadowDir
 	// background holds the background scans enqueue started.
 	background sync.WaitGroup
 
@@ -150,6 +154,7 @@ func NewTracker(opts Options) *Tracker {
 		repos: map[string]*trackedRepo{}, byDir: map[string]*trackedRepo{}, jobs: map[jobKey]*jobState{},
 		scans: map[jobKey]chan struct{}{}, focus: map[string]time.Time{}, unlocatable: map[string]locateFailure{},
 	}
+	t.folders = watch.NewFolders(t.fileEvents)
 	if t.ctx == nil {
 		t.ctx = context.Background()
 	}
@@ -209,7 +214,7 @@ func (t *Tracker) Start() error {
 			return err
 		}
 	}
-	if !worktreeEventsAvailable {
+	if !watch.Available {
 		logger.Infof("git state: this build cannot watch worktrees for file events (it needs macOS and cgo); their status is polled")
 	}
 	go watcher.run(t.ctx)
@@ -619,12 +624,10 @@ func (t *Tracker) cadence() {
 	for {
 		select {
 		case <-t.ctx.Done():
-			if t.stream.stop != nil {
-				t.stream.stop()
-			}
+			t.folders.Close()
 			return
 		case now := <-ticker.C:
-			if moved := t.movedRoots(); len(moved) > 0 {
+			if moved := t.folders.Moved(); len(moved) > 0 {
 				t.fileEvents(moved)
 			}
 			t.syncWorktreeEvents(now)
@@ -652,7 +655,7 @@ func (t *Tracker) due(now time.Time) []dueScan {
 	hot := t.hotLocked(now)
 	watched := make(map[string]bool, len(t.watched))
 	for _, root := range t.watched {
-		watched[root.worktree] = true
+		watched[root.Path] = true
 	}
 	// A scan is last scanned when it finishes, so one queued or running longer
 	// than a tick still looks due; asking for it again would run it twice.
