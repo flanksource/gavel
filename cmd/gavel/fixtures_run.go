@@ -34,6 +34,9 @@ func runFixtures(cmd *cobra.Command, args []string) (runError error) {
 	if fixturesSchema {
 		return writeFixturesSchema(os.Stdout)
 	}
+	if fixturesRemote.active() {
+		return runFixturesRemote(cmd, args)
+	}
 	if err := fixturesUI.validate(); err != nil {
 		return err
 	}
