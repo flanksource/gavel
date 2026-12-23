@@ -140,10 +140,11 @@ func (r *Runner) Execute(ctx context.Context, task Task) (result promptrun.Resul
 	record := sandbox.RunRecord{ID: id, Org: r.Scope.OrgID, User: r.Scope.UserID, Spec: spec}
 	in.HostCalls = nil
 	if task.RunAPI {
-		in.HostCalls = map[string]func(context.Context, json.RawMessage) (json.RawMessage, error){
+		in.HostCalls = recorded.HostCallsAnsweredOnce(map[string]func(context.Context, json.RawMessage) (json.RawMessage, error){
 			runclient.HostCallName: runclient.AnswerHostCall(r.RunAPI, id.String(), recorded.Token, runclient.PRReach),
-		}
+		})
 	}
+	in.Config.Tools = recorded.ToolsAnsweredOnce(in.Config.Tools)
 	keep := func(source, name string, data io.Reader) {
 		models, err := r.Transcripts(context.WithoutCancel(ctx), record, source, name, data)
 		if err != nil {

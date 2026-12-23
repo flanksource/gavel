@@ -723,6 +723,7 @@ type RecordedRun struct {
 	finish  func(err error)
 	report  func(promptrun.EnvironmentEvent)
 	relayed *relayedMessages
+	calls   answeredCalls
 }
 
 // Relaying records that serve handles the run's message n, as captain's Input.OnRelaying is told.
@@ -876,7 +877,7 @@ func (d *Dispatcher) following(ctx context.Context, id, org uuid.UUID, spec RunS
 	})
 	var startOnce sync.Once
 	relayed := &relayedMessages{db: d.DB, run: id, every: relayedFlushInterval}
-	return &RecordedRun{ID: id, Token: token, relayed: relayed, Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Keys: recorded.keys, Log: writer, ctx: runCtx,
+	return &RecordedRun{ID: id, Token: token, relayed: relayed, calls: answeredCalls{db: d.DB, run: id}, Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Keys: recorded.keys, Log: writer, ctx: runCtx,
 		BeforeEnvironment: recorded.beforeEnvironment,
 		report:            func(event promptrun.EnvironmentEvent) { d.environmentEvent(ctx, id, event) },
 		started: func() {

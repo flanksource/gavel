@@ -784,8 +784,9 @@ table "sandbox_run_events" {
     type = text
   }
   # gavel: the status the run moved to (queued, provisioning, running, succeeded, failed,
-  # cancelled), waiting or stopping, or what captain reported of the run's environment (created,
-  # opened, workspace, commits, exited, stopped, deleted, kept, delete-failed).
+  # cancelled), waiting, stopping or adopted, or what captain reported of the run's environment
+  # (created, opened, attached, detached, taken-over, workspace, commits, exited, stopped, deleted,
+  # kept, delete-failed).
   column "kind" {
     null = false
     type = text
@@ -812,6 +813,43 @@ table "sandbox_run_events" {
     columns = [column.run_id, column.at]
   }
   check "sandbox_run_events_source_valid" { expr = "source IN ('gavel', 'substrate')" }
+}
+
+# What serve answered each call an agent run made of it: a caller tool's output or a host call's,
+# or the error it failed with. A serve that takes the run over answers a call the run replays
+# with what it was answered, rather than calling again.
+table "sandbox_run_calls" {
+  schema = schema.public
+  column "run_id" {
+    null = false
+    type = uuid
+  }
+  # The call's ID, as the run's program numbered it.
+  column "call_id" {
+    null = false
+    type = text
+  }
+  column "output" {
+    null = true
+    type = jsonb
+  }
+  # The error the call failed with; NULL for a call that succeeded.
+  column "error" {
+    null = true
+    type = text
+  }
+  column "at" {
+    null    = false
+    type    = timestamptz
+    default = sql("clock_timestamp()")
+  }
+  primary_key { columns = [column.run_id, column.call_id] }
+  foreign_key "sandbox_run_calls_run_id_fkey" {
+    columns     = [column.run_id]
+    ref_columns = [table.sandbox_runs.column.id]
+    on_delete   = CASCADE
+    on_update   = NO_ACTION
+  }
 }
 
 # A sticky sandbox: a substrate environment an organization keeps running, outside the per-run

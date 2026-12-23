@@ -87,6 +87,10 @@ type environment struct {
 	turns []captainai.Event
 	// relays is how many messages the run relays before it holds, each told to OnRelaying.
 	relays int
+	// calls are the IDs of the calls the run makes of the caller's first tool, before it holds,
+	// one at a time; answers are what each was answered, its output or its error.
+	calls   []string
+	answers map[string]string
 }
 
 func (e *environment) Kind() api.SandboxKind { return api.SandboxSubstrate }
@@ -113,6 +117,19 @@ func (e *environment) RunRemote(ctx context.Context, in promptrun.Input, started
 	}
 	for n := 1; n <= e.relays; n++ {
 		in.OnRelaying(n, false)
+	}
+	for _, id := range e.calls {
+		output, err := in.Config.Tools[0].Handler(promptrun.WithCallID(ctx, id), map[string]any{"body": "on it"})
+		if e.answers == nil {
+			e.answers = map[string]string{}
+		}
+		if err != nil {
+			e.answers[id] = "error: " + err.Error()
+			continue
+		}
+		answer, err := json.Marshal(output)
+		require.NoError(e.t, err)
+		e.answers[id] = string(answer)
 	}
 	if e.holds {
 		select {
@@ -572,6 +589,37 @@ func TestSubstrateRunnerTakesOverARunAnEarlierServeDetachedFrom(t *testing.T) {
 	assert.Equal(t, sandbox.RunBranch(hosted.todo, detached.ID), env.selection.Options["branch"])
 	published := gitRun(t, hosted.gitDir, "rev-parse", sandbox.RunBranch(hosted.todo, detached.ID))
 	assert.NotEmpty(t, published, "its branch is published")
+}
+
+// A call the serve before answered is answered again, as a run taken over replays it, with what it
+// was answered then, its output or its error, and the caller's tool isn't called again.
+func TestSubstrateRunnerAnswersACallTheServeBeforeAnsweredAsItWas(t *testing.T) {
+	env := &environment{t: t, holds: true, relays: 2, calls: []string{"call-1", "call-2"}}
+	hosted := newHostedRun(t, env)
+	comments := 0
+	run := step()
+	run.Input.Config.Tools = []api.ToolDefinition{{Name: "todo_comment", DefaultPermission: api.ToolPolicyAllow, Handler: func(context.Context, map[string]any) (any, error) {
+		comments++
+		if comments == 2 {
+			return nil, errors.New("the todo is locked")
+		}
+		return map[string]any{"comment": comments}, nil
+	}}}
+	ctx, detach := context.WithCancelCause(t.Context())
+	time.AfterFunc(200*time.Millisecond, func() { detach(promptrun.ErrDetached) })
+	_, err := hosted.runner.Run(ctx, run)
+	require.ErrorIs(t, err, promptrun.ErrDetached)
+	assert.Equal(t, map[string]string{"call-1": `{"comment":1}`, "call-2": "error: the todo is locked"}, env.answers)
+
+	env.holds, env.relays, env.answers = false, 0, nil
+	env.calls = []string{"call-1", "call-2", "call-3"}
+	hosted.runner.TakeOver = onlyRun(t, hosted).ID
+	_, err = hosted.runner.Run(t.Context(), run)
+	require.NoError(t, err)
+
+	assert.Equal(t, map[string]string{"call-1": `{"comment":1}`, "call-2": "error: the todo is locked", "call-3": `{"comment":3}`}, env.answers,
+		"the calls answered before are answered as they were, and a call made since is answered")
+	assert.Equal(t, 3, comments, "the tool is called once per call")
 }
 
 // A run whose sandbox run is gone or finished can't be taken over.
