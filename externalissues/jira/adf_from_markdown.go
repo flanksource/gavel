@@ -69,7 +69,7 @@ func markdownToADF(node markdown.Node, marks []ADFMark) (ADFNode, error) {
 		}
 		value.Type = "listItem"
 	case "table":
-	case "table_header", "table_row":
+	case "table_row":
 		value.Type = "tableRow"
 	case "table_cell":
 		value.Type = "tableCell"
@@ -86,6 +86,14 @@ func markdownToADF(node markdown.Node, marks []ADFMark) (ADFNode, error) {
 			value.Content = append(value.Content, converted.Content...)
 		} else {
 			value.Content = append(value.Content, converted)
+		}
+	}
+	// A GFM table always starts with its header row; the parser reports it as a
+	// plain table_row.
+	if node.Kind == "table" && len(value.Content) > 0 {
+		header := value.Content[0].Content
+		for i := range header {
+			header[i].Type = "tableHeader"
 		}
 	}
 	return value, nil

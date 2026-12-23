@@ -20,6 +20,18 @@ var _ = Describe("Markdown comments", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rendered.Markdown()).To(SatisfyAll(ContainSubstring("# Instructions"), ContainSubstring("**bold**"), ContainSubstring("`run()`"), ContainSubstring("Child")))
 	})
+	It("sends a table's header row as header cells", func() {
+		doc, err := MarkdownToADF("| Name | Size |\n|---|---|\n| undo | large |\n")
+		Expect(err).NotTo(HaveOccurred())
+		data, err := json.Marshal(doc)
+		Expect(err).NotTo(HaveOccurred())
+		cell := func(kind, text string) string {
+			return `{"type":"` + kind + `","content":[{"type":"paragraph","content":[{"type":"text","text":"` + text + `"}]}]}`
+		}
+		Expect(string(data)).To(MatchJSON(`{"type":"doc","version":1,"content":[{"type":"table","content":[` +
+			`{"type":"tableRow","content":[` + cell("tableHeader", "Name") + `,` + cell("tableHeader", "Size") + `]},` +
+			`{"type":"tableRow","content":[` + cell("tableCell", "undo") + `,` + cell("tableCell", "large") + `]}]}]}`))
+	})
 	It("rejects empty bodies and unsupported Markdown instead of losing content", func() {
 		_, err := MarkdownToADF(" \n")
 		Expect(err).To(MatchError(ContainSubstring("must not be empty")))
