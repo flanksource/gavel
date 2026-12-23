@@ -689,6 +689,13 @@ table "sandbox_runs" {
     null = true
     type = uuid
   }
+  # How many of an agent run's messages serve has handled, counted from the run's start: the serve
+  # that takes the run over answers those again, in order.
+  column "relayed_messages" {
+    null    = false
+    type    = integer
+    default = 0
+  }
   # The RunSpec the run API serves to the job (sandbox.RunSpec).
   column "spec" {
     null    = false

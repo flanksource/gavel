@@ -85,6 +85,8 @@ type environment struct {
 	holds bool
 	// turns are relayed as the run's events, as an API-mode run's are.
 	turns []captainai.Event
+	// relays is how many messages the run relays before it holds, each told to OnRelaying.
+	relays int
 }
 
 func (e *environment) Kind() api.SandboxKind { return api.SandboxSubstrate }
@@ -106,6 +108,9 @@ func (e *environment) RunRemote(ctx context.Context, in promptrun.Input, started
 	in.OnTranscript("claude", "-tmp-captain-run-src/session-1.jsonl", []byte(`{"type":"user"}`+"\n"))
 	for _, turn := range e.turns {
 		in.OnEvent(1, turn)
+	}
+	for n := 1; n <= e.relays; n++ {
+		in.OnRelaying(n, false)
 	}
 	if e.holds {
 		select {
@@ -519,6 +524,21 @@ func TestSubstrateRunnerLeavesARunItsCallerDetachesFromRunning(t *testing.T) {
 	assert.Equal(t, "running", row.Status, "the run runs on in its environment")
 	assert.Empty(t, row.StatusMessage)
 	assert.Nil(t, row.FinishedAt)
+}
+
+// The serve that takes a run over answers again, in order, the calls of every message this one
+// handled, so a detaching serve records how many it handled.
+func TestSubstrateRunnerRecordsHowManyOfARunsMessagesItHandledWhenItDetaches(t *testing.T) {
+	env := &environment{t: t, holds: true, relays: 5}
+	hosted := newHostedRun(t, env)
+	ctx, detach := context.WithCancelCause(t.Context())
+	time.AfterFunc(200*time.Millisecond, func() { detach(promptrun.ErrDetached) })
+
+	_, err := hosted.runner.Run(ctx, step())
+	require.ErrorIs(t, err, promptrun.ErrDetached)
+	var relayed int
+	require.NoError(t, hosted.runner.Dispatcher.DB.Raw(`SELECT relayed_messages FROM sandbox_runs WHERE org_id = ?`, hosted.org).Scan(&relayed).Error)
+	assert.Equal(t, 5, relayed)
 }
 
 // spendOn files a call of org's to model costing usd with tokens input tokens, now, as ingesting

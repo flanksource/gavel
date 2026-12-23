@@ -717,7 +717,11 @@ type RecordedRun struct {
 	started func()
 	finish  func(err error)
 	report  func(promptrun.EnvironmentEvent)
+	relayed *relayedMessages
 }
+
+// Relaying records that serve handles the run's message n, as captain's Input.OnRelaying is told.
+func (r *RecordedRun) Relaying(n int, _ bool) { r.relayed.handled(n) }
 
 // EnvironmentEvent records what captain reported of the run's environment as an event of the run,
 // even once the run has finished, as its environment's deletion comes after.
@@ -786,7 +790,8 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 		stop(reason)
 	})
 	var startOnce sync.Once
-	return &RecordedRun{ID: id, Token: token, Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Keys: recorded.keys, Log: writer, ctx: runCtx,
+	relayed := &relayedMessages{db: d.DB, run: id, every: relayedFlushInterval}
+	return &RecordedRun{ID: id, Token: token, relayed: relayed, Credentials: recorded.credentials, Env: recorded.env, Template: recorded.template.Name, Keys: recorded.keys, Log: writer, ctx: runCtx,
 		BeforeEnvironment: recorded.beforeEnvironment,
 		report:            func(event promptrun.EnvironmentEvent) { d.environmentEvent(ctx, id, event) },
 		started: func() {
@@ -803,8 +808,9 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 			defer stop(nil)
 			if errors.Is(err, promptrun.ErrDetached) {
 				// The run runs on in its environment, for the serve after this one to take over:
-				// this serve only stops counting it.
+				// this serve only stops counting it, and says how far it relayed it.
 				_ = d.untrack(id)
+				relayed.flush(context.WithoutCancel(ctx))
 				return
 			}
 			status, message := "succeeded", ""
