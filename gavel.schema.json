@@ -2136,6 +2136,15 @@
                   "description": "Make the agent the thread's assignee as soon as the thread is created.",
                   "type": "boolean"
                 },
+                "delivery": {
+                  "default": "run",
+                  "description": "run starts the agent's run, or reuses its group's session; ai has an AI deliver each thread to the live or recent session of the project it belongs to, and starts the agent's run when none fits. With ai, group does not apply.",
+                  "enum": [
+                    "run",
+                    "ai"
+                  ],
+                  "type": "string"
+                },
                 "edits": {
                   "default": "direct",
                   "description": "direct lets the agent edit the project's files; propose has it answer with a proposed patch a person accepts, rejects or asks to revise.",
@@ -2316,6 +2325,15 @@
                   "assign": {
                     "description": "Make the agent the thread's assignee as soon as the thread is created.",
                     "type": "boolean"
+                  },
+                  "delivery": {
+                    "default": "run",
+                    "description": "run starts the agent's run, or reuses its group's session; ai has an AI deliver each thread to the live or recent session of the project it belongs to, and starts the agent's run when none fits. With ai, group does not apply.",
+                    "enum": [
+                      "run",
+                      "ai"
+                    ],
+                    "type": "string"
                   },
                   "edits": {
                     "default": "direct",

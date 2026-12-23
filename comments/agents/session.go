@@ -8,9 +8,11 @@ import (
 	"github.com/flanksource/gavel/comments"
 )
 
-// toSession delivers threads into session id: live, or an ended managed
-// session of their scope, which is resumed. Any other session is an error.
-func (d delivery) toSession(ctx context.Context, threads []comments.Comment, id, edits string) (AgentRun, error) {
+// toSession delivers threads into target's session: live, or an ended one of
+// their scope that is resumed, managed or recently used in its project. Any
+// other session is an error.
+func (d delivery) toSession(ctx context.Context, threads []comments.Comment, target comments.DeliverTarget) (AgentRun, error) {
+	id, edits := target.SessionID, target.Edits
 	run := AgentRun{SessionID: id, RequestedAt: time.Now().UTC(), State: "queued", Target: AgentRunTarget{Label: id}, Edits: edits}
 	live, err := d.live(ctx, id)
 	if err != nil {
@@ -22,6 +24,11 @@ func (d delivery) toSession(ctx context.Context, threads []comments.Comment, id,
 	managed, err := d.managed(ctx, threads[0], id)
 	if err != nil {
 		return run, err
+	}
+	if managed == nil {
+		if managed, err = d.recentSession(ctx, threads[0], target); err != nil {
+			return run, err
+		}
 	}
 	if managed == nil {
 		return run, fmt.Errorf("agent session %s is no longer live; choose another", id)

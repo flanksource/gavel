@@ -53,7 +53,17 @@ type CommentAgent struct {
 	// Edits is CommentEditsDirect (the default when empty), letting the agent
 	// edit files, or CommentEditsPropose: it answers with a proposed patch.
 	Edits string `yaml:"edits,omitempty" json:"edits,omitempty"`
+	// Delivery is CommentDeliveryRun (the default when empty), starting the
+	// agent's run, or CommentDeliveryAI: an AI delivers the thread to the session
+	// it belongs to, and starts the agent's run when none fits.
+	Delivery string `yaml:"delivery,omitempty" json:"delivery,omitempty"`
 }
+
+// Comment agent delivery modes; CommentDeliveryAI is comments.DeliverAI.
+const (
+	CommentDeliveryRun = "run"
+	CommentDeliveryAI  = "ai"
+)
 
 // Comment agent edits policies; the values of comments.EditsDirect/EditsPropose.
 const (
@@ -61,10 +71,14 @@ const (
 	CommentEditsPropose = "propose"
 )
 
-// Validate rejects an edits policy other than direct or propose.
+// Validate rejects an edits policy other than direct or propose, and a
+// delivery other than run or ai.
 func (a CommentAgent) Validate() error {
 	if a.Edits != "" && a.Edits != CommentEditsDirect && a.Edits != CommentEditsPropose {
 		return fmt.Errorf("edits must be %q or %q, not %q", CommentEditsDirect, CommentEditsPropose, a.Edits)
+	}
+	if a.Delivery != "" && a.Delivery != CommentDeliveryRun && a.Delivery != CommentDeliveryAI {
+		return fmt.Errorf("delivery must be %q or %q, not %q", CommentDeliveryRun, CommentDeliveryAI, a.Delivery)
 	}
 	return nil
 }
@@ -324,6 +338,8 @@ func (c *CommentAgentsConfig) Edit(page string, edit CommentAgentEdit) error {
 func commentsSchema(specSchema map[string]any) map[string]any {
 	edits := stringWithDefault("direct lets the agent edit the project's files; propose has it answer with a proposed patch a person accepts, rejects or asks to revise.", CommentEditsDirect)
 	edits["enum"] = []any{CommentEditsDirect, CommentEditsPropose}
+	delivery := stringWithDefault("run starts the agent's run, or reuses its group's session; ai has an AI deliver each thread to the live or recent session of the project it belongs to, and starts the agent's run when none fits. With ai, group does not apply.", CommentDeliveryRun)
+	delivery["enum"] = []any{CommentDeliveryRun, CommentDeliveryAI}
 	agent := object("A captain run that new human comment threads are handed to.", map[string]any{
 		"enabled":      boolProp("Hand new human threads on these pages to the agent. false opts the pages out of an agent inherited from a .gavel.yaml further up."),
 		"assign":       boolProp("Make the agent the thread's assignee as soon as the thread is created."),
@@ -334,6 +350,7 @@ func commentsSchema(specSchema map[string]any) map[string]any {
 		"instructions": stringProp("Instructions appended to the thread the session is given."),
 		"group":        stringProp("Delivery group: threads delivered in the same group reuse the group's live session instead of each starting a new run."),
 		"edits":        edits,
+		"delivery":     delivery,
 	})
 	return object("Comment thread settings for the files beneath this .gavel.yaml's directory.", map[string]any{
 		"agents": object("Which agent works new comment threads. The nearest .gavel.yaml wins, and a page entry wins over its directory's default.", map[string]any{

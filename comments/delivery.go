@@ -27,7 +27,14 @@ const DeliverAgent = "deliver-agent"
 // deliveryLease bounds one inline delivery: a live-session send or a session launch.
 const deliveryLease = 5 * time.Minute
 
-// DeliverTarget is where a thread goes: a live session, or a new managed run.
+// DeliverAI is the target kind that has an AI choose the session a thread
+// belongs to, or start the target's run when none fits.
+const DeliverAI = "ai"
+
+// DeliverTarget is where a thread goes: a live session, a new managed run, or
+// wherever an AI finds it belongs. An AI target's Prompt and RunOptions are the
+// run it starts when no session fits; each, when empty, is the comment agent
+// rule's.
 type DeliverTarget struct {
 	Kind      string `json:"kind"`
 	SessionID string `json:"sessionId,omitempty"`
@@ -62,13 +69,14 @@ func (t DeliverTarget) Validate() error {
 	switch {
 	case t.Kind == "session" && strings.TrimSpace(t.SessionID) != "" && t.Prompt == "" && len(t.RunOptions) == 0 && t.GroupKey == "" && !t.Fresh:
 		return nil
-	case t.Kind == "run" && strings.TrimSpace(t.Prompt) != "" && t.SessionID == "":
+	case t.Kind == "run" && strings.TrimSpace(t.Prompt) != "" && t.SessionID == "",
+		t.Kind == DeliverAI && t.SessionID == "" && t.GroupKey == "" && !t.Fresh:
 		if len(t.RunOptions) > 0 && !json.Valid(t.RunOptions) {
 			return fmt.Errorf("%w: runOptions must be JSON", ErrInvalid)
 		}
 		return nil
 	}
-	return fmt.Errorf("%w: target must be {kind:\"session\", sessionId} or {kind:\"run\", prompt, runOptions?, groupKey?, fresh?}", ErrInvalid)
+	return fmt.Errorf("%w: target must be {kind:\"session\", sessionId}, {kind:\"run\", prompt, runOptions?, groupKey?, fresh?} or {kind:\"ai\", prompt?, runOptions?}", ErrInvalid)
 }
 
 // AgentSession is a deliverable destination: a live agent session, or an ended
@@ -262,6 +270,9 @@ func (s *Service) deliver(ctx context.Context, req DeliverRequest, routed bool) 
 	if req.Target, err = s.withRuleEdits(ctx, c.Target, req.Target); err != nil {
 		return Comment{}, err
 	}
+	if req.Target, err = s.withRuleRun(ctx, c.Target, req.Target); err != nil {
+		return Comment{}, err
+	}
 	payload, err := json.Marshal(DeliverOperation{DeliverTarget: req.Target, Routed: routed})
 	if err != nil {
 		return Comment{}, err
@@ -291,6 +302,13 @@ func (s *Service) DeliverBatch(ctx context.Context, req DeliverBatchRequest) ([]
 		return nil, err
 	}
 	if req.Target, err = s.batchEdits(ctx, ids, req.Target); err != nil {
+		return nil, err
+	}
+	lead, err := s.Get(ctx, ids[0])
+	if err != nil {
+		return nil, err
+	}
+	if req.Target, err = s.withRuleRun(ctx, lead.Target, req.Target); err != nil {
 		return nil, err
 	}
 	payload, err := json.Marshal(DeliverOperation{DeliverTarget: req.Target, Threads: ids})

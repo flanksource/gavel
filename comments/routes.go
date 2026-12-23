@@ -26,8 +26,11 @@ type Route struct {
 // delivery has not yet reached a session.
 func RouteAgent(r Route) Actor {
 	label := r.Target.Prompt
-	if r.Target.Kind == "session" {
+	switch r.Target.Kind {
+	case "session":
 		label = r.Target.SessionID
+	case DeliverAI:
+		label = "AI delivery"
 	}
 	return Actor{Kind: "agent", ID: "route:" + r.Source, Label: label}
 }

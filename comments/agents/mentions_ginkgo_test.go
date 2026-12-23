@@ -81,8 +81,12 @@ var _ = Describe("Delivering comment threads to the agents their body mentions",
 
 	It("delivers @agent to the page rule, @<session slug> to that session, and a reply's mention to its thread", func(ctx SpecContext) {
 		sentBefore, before := f.bridge.Snapshot()
-		shared, err := f.store.GroupSession(ctx, "tenant-agents", scope, "comments:shared")
-		Expect(err).NotTo(HaveOccurred())
+		var shared string
+		// A run's session is recorded for its group just after its thread reads sent.
+		Eventually(func() (err error) {
+			shared, err = f.store.GroupSession(ctx, "tenant-agents", scope, "comments:shared")
+			return err
+		}).WithTimeout(10 * time.Second).Should(Succeed())
 		preview, err := f.svc.PreviewCreateDelivery(ctx, comments.CreateDeliveryDraft{Target: pageTarget("proposals"), Body: "@agent shorten the footer"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(preview.Session.ID).To(Equal(shared))

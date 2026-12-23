@@ -4,6 +4,7 @@ package agents
 
 import (
 	"context"
+	"time"
 
 	captaincli "github.com/flanksource/captain/pkg/cli"
 	"github.com/flanksource/captain/pkg/session/deliver"
@@ -13,6 +14,10 @@ import (
 // Bridge reaches Captain's sessions; Captain is the in-process implementation.
 type Bridge interface {
 	Live(context.Context) ([]captaincli.SessionRecord, error)
+	// Recent are the sessions, live or ended, active at or after since.
+	Recent(ctx context.Context, since time.Time) ([]captaincli.SessionRecord, error)
+	// Session is session id with the last tail rows of its transcript.
+	Session(ctx context.Context, id string, tail int) (captaincli.SessionGetResult, error)
 	Deliver(ctx context.Context, sessionID, text string) (deliver.Result, error)
 	// Launch starts a managed session from a prompt, as captaincli.LaunchPrompt.
 	Launch(context.Context, captaincli.PromptInvocation) (captaincli.PromptRunResult, error)
@@ -39,6 +44,32 @@ func (Captain) Live(ctx context.Context) ([]captaincli.SessionRecord, error) {
 	}
 	result, err := captaincli.RunSessionList(ctx, captaincli.SessionListOptions{Live: true, Source: "all", All: true, Limit: 100})
 	return result.Sessions, err
+}
+
+func (Captain) Recent(ctx context.Context, since time.Time) ([]captaincli.SessionRecord, error) {
+	if err := OpenCaptain(ctx); err != nil {
+		return nil, err
+	}
+	options := captaincli.SessionListOptions{Source: "all", All: true, From: since, Limit: 200}
+	var sessions []captaincli.SessionRecord
+	for {
+		page, err := captaincli.RunSessionList(ctx, options)
+		if err != nil {
+			return nil, err
+		}
+		sessions = append(sessions, page.Sessions...)
+		if page.NextCursor == "" {
+			return sessions, nil
+		}
+		options.Cursor = page.NextCursor
+	}
+}
+
+func (Captain) Session(ctx context.Context, id string, tail int) (captaincli.SessionGetResult, error) {
+	if err := OpenCaptain(ctx); err != nil {
+		return captaincli.SessionGetResult{}, err
+	}
+	return captaincli.RunSessionGet(ctx, captaincli.SessionGetOptions{ID: id, Primary: true, Tail: tail})
 }
 
 // Current is the live session this process runs inside, as captain detects

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -67,6 +66,9 @@ type delivery struct {
 	Options
 	service   *comments.Service
 	exclusive bool
+	// reason is why AI routing chose where the threads go, recorded on every
+	// agentRun this delivery makes.
+	reason string
 }
 
 // Execute runs one deliver-agent operation; any failure is recorded on the
@@ -141,8 +143,11 @@ func (d delivery) RecordFailure(ctx context.Context, commentID string, target co
 func (d delivery) deliver(ctx context.Context, threads []comments.Comment, payload comments.DeliverOperation) (AgentRun, error) {
 	target := payload.DeliverTarget
 	edits := target.Edits
-	if target.Kind == "session" {
-		return d.toSession(ctx, threads, target.SessionID, edits)
+	switch target.Kind {
+	case comments.DeliverAI:
+		return d.route(ctx, threads, target)
+	case "session":
+		return d.toSession(ctx, threads, target)
 	}
 	target.GroupKey = target.EffectiveGroupKey()
 	if target.Fresh {
@@ -174,7 +179,7 @@ func (d delivery) deliver(ctx context.Context, threads []comments.Comment, paylo
 }
 
 func (d delivery) NormalizeTarget(target comments.DeliverTarget) (comments.DeliverTarget, error) {
-	if target.Kind == "run" {
+	if target.Kind == "run" || target.Kind == comments.DeliverAI {
 		_, err := decodeRunOptions(target.RunOptions)
 		return target, err
 	}
@@ -317,14 +322,7 @@ func latestSessionTime(latest time.Time, candidates ...*time.Time) time.Time {
 
 // overlaps is whether a session in cwd works in dir: one holds the other.
 func overlaps(dir, cwd string) bool {
-	if cwd == "" {
-		return false
-	}
-	inside := func(parent, child string) bool {
-		rel, err := filepath.Rel(parent, child)
-		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-	}
-	return inside(dir, cwd) || inside(cwd, dir)
+	return cwd != "" && (inside(dir, cwd) || inside(cwd, dir))
 }
 
 func agentSession(record captaincli.SessionRecord) comments.AgentSession {
