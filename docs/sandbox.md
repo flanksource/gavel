@@ -144,6 +144,17 @@ created from the runner image. The environment is deleted once the job exits or 
   no actor runs that are no longer their organization's (an old size or an old base template),
   or whose organization gavel no longer has. Substrate's access policy must let serve's identity
   list the atespace's actors and templates for this.
+- **Deploys.** A serve that stops, as a deploy replaces its pod, first detaches from its agent
+  runs, for up to 20 seconds: each runs on in its environment. The serve that starts takes each
+  over where it runs, at its start and every minute, as the user who started it, and the step
+  finishes as the one run it is. A run waiting on an approval keeps its question, which can be
+  answered meanwhile. Serve keeps what it answered each call a run made of it, its todo tools
+  and its pull request's host calls, so a run taken over hears the same answer when it replays
+  a call, and the tool doesn't run again; a call the detach cut short runs again. A run whose
+  serve stopped without detaching, as when its pod crashed, is taken over once that serve has
+  stopped reporting for 90 seconds; one that can't be taken over is reclaimed then, failed with
+  the reason, and its environment deleted. Test and lint runs serve was following fail at
+  serve's start.
 - **Sticky sandboxes.** An organization admin creates a sticky sandbox, by name, on the Sandboxes
   page of its settings (`POST /api/sticky-sandboxes`): an environment, `gavel-sandbox-<id>`, created from
   the organization's template and kept running, outside the `gavel-run-` sweep. A member starting
