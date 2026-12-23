@@ -43,6 +43,9 @@ type RunOptions struct {
 	Message string
 	// Concurrent admits the run alongside a live one the caller has confirmed.
 	Concurrent bool
+	// TakeOver is the todo's active run, which a serve before this one started and detached from,
+	// to take over in place.
+	TakeOver uuid.UUID
 	// ReuseBranch continues on the branch the todo's previous run step left
 	// behind instead of a fresh worktree. It applies to a run step only.
 	ReuseBranch bool

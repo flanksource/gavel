@@ -66,7 +66,7 @@ func (h *Host) admit(exec *todos.ExecutorContext, todo *types.TODO, step lifecyc
 	defer cancel()
 	admission, err := lifecycleProvider.PrepareRun(persistCtx, todo, todos.RunPreparation{
 		Mode: prepared.class, Prompt: step.Name, ExecutorName: h.executorName(prepared),
-		Resume: opts.Resume, Concurrent: opts.Concurrent,
+		Resume: opts.Resume, Concurrent: opts.Concurrent, TakeOver: opts.TakeOver,
 		Requested: captaindb.PromptRunRuntimeSelection{
 			Provider: runtime.Provider, Mode: string(spec.Mode), Model: spec.Name, Effort: string(spec.Effort),
 		},

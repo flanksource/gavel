@@ -87,6 +87,7 @@ func runOptions(req Request, exec *todos.ExecutorContext) lifecycle1.RunOptions 
 		Resume:         req.Options.Resume,
 		Message:        req.Options.Message,
 		Concurrent:     req.Options.Concurrent,
+		TakeOver:       req.Options.TakeOver,
 		ReuseBranch:    req.Options.ReuseBranch,
 		Batch:          append([]string(nil), req.Options.Batch...),
 		Approvals:      req.Approvals,
