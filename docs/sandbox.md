@@ -239,7 +239,8 @@ created from the runner image. The environment is deleted once the job exits or 
     what they write goes with them. gavel-proxy's `csi.publish.stores` says which caches may be
     added to at all.
   - A run goes without the cache, and its events say why, when gavel-proxy can't be reached before
-    the run starts, or its repository isn't named `<owner>/<repo>`, as in a nested GitLab group.
+    the run starts or doesn't take the run's actor, or when its repository isn't named
+    `<owner>/<repo>`, as in a nested GitLab group.
   - Sticky sandboxes keep their own caches and don't mount these. The organization has a second
     template for runs with the cache.
   - The caches don't count towards the organization's storage budget, unless

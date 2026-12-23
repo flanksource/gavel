@@ -24,8 +24,6 @@ import (
 	"github.com/flanksource/captain/pkg/ai/provider/bash"
 	"github.com/flanksource/captain/pkg/api"
 	"github.com/flanksource/captain/pkg/promptrun"
-	// The substrate sandbox a job's run executes in.
-	_ "github.com/flanksource/captain/pkg/sandbox/substraterun"
 	"github.com/flanksource/captain/pkg/substrate"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/sandbox/runclient"
