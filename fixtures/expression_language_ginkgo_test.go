@@ -48,9 +48,9 @@ func (pathLanguage) Truthy(value any) bool {
 
 var _ = Describe("Go templates around ${{ }}", func() {
 	It("leaves every ${{ }} to the expression language", func() {
-		Expect(renderGoTemplate("{{ .name }}: ${{ github.sha }} and ${{ steps.x.outputs.y }}", map[string]any{"name": "ref"})).
+		Expect(RenderGoTemplate("{{ .name }}: ${{ github.sha }} and ${{ steps.x.outputs.y }}", map[string]any{"name": "ref"})).
 			To(Equal("ref: ${{ github.sha }} and ${{ steps.x.outputs.y }}"))
-		Expect(renderGoTemplate("only ${{ github.sha }}", nil)).To(Equal("only ${{ github.sha }}"))
+		Expect(RenderGoTemplate("only ${{ github.sha }}", nil)).To(Equal("only ${{ github.sha }}"))
 	})
 })
 

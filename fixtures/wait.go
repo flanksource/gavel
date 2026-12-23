@@ -98,6 +98,8 @@ func validateWait(policy WaitPolicy) error {
 // wait could not run on.
 func (policy WaitPolicy) ValidateTiming() error {
 	switch {
+	case policy.Attempts != nil && *policy.Attempts < 1:
+		return fmt.Errorf("wait: attempts must be positive")
 	case policy.Interval == nil || policy.Interval.Std() <= 0:
 		return fmt.Errorf("wait: interval must be a positive duration")
 	case policy.Timeout == nil || policy.Timeout.Std() <= 0:
@@ -143,6 +145,9 @@ func mergeWait(step, file, kind *WaitPolicy) *WaitPolicy {
 	for _, layer := range []*WaitPolicy{kind, file, step} {
 		if layer == nil {
 			continue
+		}
+		if layer.Attempts != nil {
+			merged.Attempts = layer.Attempts
 		}
 		merged.Until = firstNonEmpty(layer.Until, merged.Until)
 		merged.FailWhen = firstNonEmpty(layer.FailWhen, merged.FailWhen)
@@ -300,6 +305,10 @@ func (w waiter) run(ctx context.Context) (report WaitReport, outputs map[string]
 			return w.timedOut(report, obs), report.Outputs
 		}
 		if done {
+			return report, report.Outputs
+		}
+		if limit := w.policy.Attempts; limit != nil && n+1 >= *limit {
+			report.Outcome, report.Error = WaitFailed, fmt.Sprintf("wait exhausted %d attempts", *limit)
 			return report, report.Outputs
 		}
 		delay = backoffDelay(w.policy.Interval.Std(), w.policy.Backoff, spread, n, w.rand)

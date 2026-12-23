@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -23,7 +24,11 @@ import (
 // stack and the running background steps. One is created per fixture file
 // (Runner) or per RunNodes call, and torn down when it ends.
 type StepScope struct {
-	Env *Env
+	monitorStream *outputStream
+	monitorMu     sync.Mutex
+	monitors      []*liveMonitor
+	localMonitors []*liveMonitor
+	Env           *Env
 
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -343,7 +348,7 @@ func (s *StepScope) Teardown(ctx context.Context) ([]FixtureResult, error) {
 	s.background, s.cleanups = nil, nil
 	s.mu.Unlock()
 
-	results := make([]FixtureResult, 0, len(background))
+	results := s.stopMonitors()
 	for i := len(background) - 1; i >= 0; i-- {
 		verdict := background[i].handle.Stop(ctx)
 		if verdict.Name == "" {
@@ -369,7 +374,7 @@ func (s *StepScope) Teardown(ctx context.Context) ([]FixtureResult, error) {
 // left alone, because shell-bound text gets the fixture Env as its process
 // environment and the shell expands $X, $?, $1 and loop variables itself.
 func (s *StepScope) Render(text string, vars map[string]any) (string, error) {
-	return renderGoTemplate(text, vars)
+	return RenderGoTemplate(text, vars)
 }
 
 // Expand renders text like Render, then expands `$NAME` / `${NAME}` (NAME an
@@ -378,7 +383,7 @@ func (s *StepScope) Render(text string, vars map[string]any) (string, error) {
 // string, since a URL built from a missing export would otherwise fail far
 // from its cause. `$?`, `$1`, `$$` and a lone `$` are left untouched.
 func (s *StepScope) Expand(text string, vars map[string]any) (string, error) {
-	rendered, err := renderGoTemplate(text, vars)
+	rendered, err := RenderGoTemplate(text, vars)
 	if err != nil {
 		return "", err
 	}
@@ -443,13 +448,13 @@ func isIdentifier(s string) bool {
 
 func isASCIILetter(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
 
-// missingValue is what text/template prints for a key absent from a map.
-const missingValue = "<no value>"
-
-// renderGoTemplate runs text as a gomplate Go template over vars. A reference
-// to a key the variables do not hold is an error: text/template renders it as
-// "<no value>", which would otherwise reach a command line or a URL silently.
-func renderGoTemplate(text string, vars map[string]any) (string, error) {
+// RenderGoTemplate runs text as a gomplate Go template over vars, the one way
+// gavel renders a Go template. A value that is present but nil — a SQL NULL
+// column, a JSON null — renders as empty text. A reference to something the
+// variables do not hold is an error naming it and what its parent does hold,
+// since an empty string from a typo would otherwise reach a command line or a
+// URL silently. A `${{ }}` expression is left for its own language.
+func RenderGoTemplate(text string, vars map[string]any) (string, error) {
 	protected, restore := protectWrappedExpressions(text)
 	if !strings.Contains(protected, "{{") {
 		return text, nil
@@ -464,18 +469,78 @@ func renderGoTemplate(text string, vars map[string]any) (string, error) {
 func renderProtectedTemplate(text string, vars map[string]any) (string, error) {
 	vars, rows := templateRows(vars)
 	done := watchRows(rows, text)
-	out, err := gomplate.RunTemplate(vars, gomplate.Template{Template: text, Strict: true})
-	err = errors.Join(err, done())
-	if err != nil {
-		return "", fmt.Errorf("render %q: %w", text, errors.Join(err, absentRecordsIn(vars, text)))
-	}
-	if strings.Count(out, missingValue) > strings.Count(text, missingValue) {
-		if absent := absentRecordsIn(vars, text); absent != nil {
-			return "", fmt.Errorf("render %q: %w", text, absent)
+	out, err := gomplate.RunTemplate(vars, gomplate.Template{Template: text, OnMissing: notSet(vars)})
+	if err = errors.Join(err, done()); err != nil {
+		var missing *gomplate.MissingError
+		if errors.As(err, &missing) {
+			err = missing.Err
 		}
-		return "", fmt.Errorf("render %q: references a value that is not set (available roots: %s)", text, strings.Join(sortedKeys(vars), ", "))
+		return "", fmt.Errorf("render %q: %w", text, err)
 	}
 	return out, nil
+}
+
+// notSet is RenderGoTemplate's OnMissing hook: every reference that resolves to
+// nothing fails, with the records.Absent explanation for a rows-mode step's
+// records, else the first segment that missed and what its parent holds.
+func notSet(vars map[string]any) func(gomplate.MissingRef) (any, error) {
+	return func(ref gomplate.MissingRef) (any, error) {
+		if absent := absentRecordsIn(vars, ref.Path); absent != nil {
+			return nil, absent
+		}
+		if !strings.HasPrefix(ref.Path, ".") || strings.ContainsAny(ref.Path, " ()") {
+			return nil, fmt.Errorf("%s is not set (%s)", ref.Path, ref.Reason)
+		}
+		return nil, missingSegment(vars, strings.Split(ref.Path[1:], "."))
+	}
+}
+
+// maxHeldKeys bounds how many of a parent's keys a not-set error lists.
+const maxHeldKeys = 40
+
+// missingSegment walks segments over vars and describes the first one that
+// resolves to nothing: a key its parent map lacks, or a step into a null or a
+// non-map value.
+func missingSegment(vars map[string]any, segments []string) error {
+	var current any = vars
+	parent := ""
+	for _, segment := range segments {
+		path := parent + "." + segment
+		held := reflect.ValueOf(current)
+		if held.Kind() != reflect.Map || held.Type().Key().Kind() != reflect.String {
+			if current == nil {
+				return fmt.Errorf("%s is not set: %s is null", path, parent)
+			}
+			return fmt.Errorf("%s is not set: %s is a %T, not a map", path, parent, current)
+		}
+		value := held.MapIndex(reflect.ValueOf(segment).Convert(held.Type().Key()))
+		if !value.IsValid() {
+			return fmt.Errorf("%s is not set: %s", path, describeKeys(parent, held))
+		}
+		current, parent = value.Interface(), path
+	}
+	return fmt.Errorf("%s is not set", parent)
+}
+
+// describeKeys names a map's keys, sorted, as "<parent> holds a, b" or, for
+// the template's root, "roots: a, b".
+func describeKeys(parent string, m reflect.Value) string {
+	keys := make([]string, 0, m.Len())
+	for _, key := range m.MapKeys() {
+		keys = append(keys, key.String())
+	}
+	sort.Strings(keys)
+	list := strings.Join(keys, ", ")
+	if len(keys) > maxHeldKeys {
+		list = fmt.Sprintf("%s, … (%d more)", strings.Join(keys[:maxHeldKeys], ", "), len(keys)-maxHeldKeys)
+	}
+	if len(keys) == 0 {
+		list = "nothing"
+	}
+	if parent == "" {
+		return "roots: " + list
+	}
+	return parent + " holds " + list
 }
 
 // Env is the fixture-scoped environment. Exports record which step set each

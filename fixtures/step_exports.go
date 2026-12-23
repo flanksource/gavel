@@ -126,7 +126,24 @@ func renderConfig(step *StepContext, raw []string) (json.RawMessage, error) {
 		return encodeOrderedJSON(rendered)
 	}
 	for i, member := range object {
-		if slices.Contains(raw, member.Key) {
+		if step.Spec.Kind == "exec" && member.Key == "args" {
+			args, _ := member.Value.([]any)
+			step.Test.LiteralArgs = make(map[int]bool)
+			for index, arg := range args {
+				if _, directive := arg.(orderedObject); directive {
+					step.Test.LiteralArgs[index] = true
+				}
+			}
+		}
+		if slices.Contains(raw, member.Key) && !isFileDirective(member.Value) {
+			continue
+		}
+		if expression, ok := connectionReference(member, vars); ok {
+			value, err := EvalCELValue(expression, vars)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", member.Key, err)
+			}
+			object[i].Value = value
 			continue
 		}
 		rendered, err := renderValue(member.Value, vars)
@@ -149,16 +166,24 @@ func (s *StepContext) RenderConfig(raw ...string) (json.RawMessage, error) {
 // could only render a string.
 const CELValueKey = "$cel"
 
+func isFileDirective(value any) bool {
+	fields, ok := value.(orderedObject)
+	return ok && slices.ContainsFunc(fields, func(field orderedMember) bool { return field.Key == "$file" })
+}
+
 func renderValue(value any, vars map[string]any) (any, error) {
 	switch v := value.(type) {
 	case string:
-		return renderGoTemplate(v, vars)
+		return RenderGoTemplate(v, vars)
 	case orderedObject:
 		if expression, ok, err := celValueExpression(v); ok || err != nil {
 			if err != nil {
 				return nil, err
 			}
-			return evalCELValue(expression, vars)
+			return EvalCELValue(expression, vars)
+		}
+		if isFileDirective(v) {
+			return fileValue(v, vars)
 		}
 		for i, member := range v {
 			rendered, err := renderValue(member.Value, vars)
@@ -199,7 +224,8 @@ func celValueExpression(object orderedObject) (string, bool, error) {
 	return expression, true, nil
 }
 
-func evalCELValue(expression string, vars map[string]any) (any, error) {
+// EvalCELValue evaluates a typed $cel field or standalone fixture expression.
+func EvalCELValue(expression string, vars map[string]any) (any, error) {
 	done := WatchRecordedReads(vars, expression)
 	output, err := gomplate.RunExpression(vars, gomplate.Template{Expression: expression, CelEnvs: ANSICelFunctions()})
 	if readErr := done(); readErr != nil {
@@ -208,9 +234,5 @@ func evalCELValue(expression string, vars map[string]any) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", CELValueKey, expression, err)
 	}
-	plain, err := PlainValue(output)
-	if err != nil {
-		return nil, fmt.Errorf("%s %s: %w", CELValueKey, expression, err)
-	}
-	return plain, nil
+	return output, nil
 }

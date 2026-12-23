@@ -49,12 +49,15 @@ func (r *Runner) addFixtureTasks(group task.TypedGroup[FixtureResult], parent co
 		}
 		scope := r.newFileScope(file)
 		scopes = append(scopes, fileScope{file: file, scope: scope})
-		sequential := hasTypedSteps(file)
-		var previous *task.Task
+		// group.Add can immediately start a task that appends result children.
+		var nodes []*FixtureNode
+		sequential := false
 		file.Walk(func(node *FixtureNode) {
-			if node.Test == nil {
-				return
-			}
+			nodes = append(nodes, node)
+			sequential = sequential || node.Test.Step != nil
+		})
+		var previous *task.Task
+		for _, node := range nodes {
 			env := r.envForNode(node)
 			env.scope = scope
 			var deps []*task.Task
@@ -64,7 +67,7 @@ func (r *Runner) addFixtureTasks(group task.TypedGroup[FixtureResult], parent co
 			q := r.queueFixture(group, parent, node, scope, r.fixtureTask(node, env), deps)
 			queued = append(queued, q)
 			previous = q.task.Task
-		})
+		}
 	}
 	return scopes, queued, nil
 }
@@ -341,14 +344,6 @@ func (r *Runner) attachTeardownResults(ctx context.Context, scopes []fileScope) 
 			r.resultMu.Unlock()
 		}
 	}
-}
-
-func hasTypedSteps(file *FixtureNode) bool {
-	typed := false
-	file.Walk(func(node *FixtureNode) {
-		typed = typed || (node.Test != nil && node.Test.Step != nil)
-	})
-	return typed
 }
 
 // declaredTimeoutGrace is how long a fixture's task deadline outlasts its

@@ -105,6 +105,9 @@ type RunOptions struct {
 	// Prompter answers `form` steps, including the form a fixture's `params:`
 	// lowers to. Nil means no interactive surface: a form that must ask fails.
 	Prompter Prompter `json:"-" yaml:"-"`
+	// FixtureFile is the absolute path of the fixture file the node came from,
+	// empty for a node run without one. Its form prompts are labelled with it.
+	FixtureFile string `json:"fixtureFile,omitempty"`
 	// RunID is the Owner of the prompts this run's form steps raise.
 	RunID string
 	// Params are values supplied up front (--param/--params, a UI start

@@ -42,8 +42,9 @@ func ParseFixtureFile(path string, opts ParseOptions) (*FixtureNode, error) {
 
 // fixtureDocument is one `kind: Fixture` document.
 type fixtureDocument struct {
-	Kind string `json:"kind"`
-	Name string `json:"name,omitempty"`
+	Monitors []MonitorSpec `json:"monitors,omitempty"`
+	Kind     string        `json:"kind"`
+	Name     string        `json:"name,omitempty"`
 	// DocumentSpec is the document as a node of the file's DAG: id, needs,
 	// if, outputs and group.
 	DocumentSpec
@@ -92,7 +93,18 @@ func ParseFixtureDocuments(path string, data []byte, opts ParseOptions) (*Fixtur
 	}
 	var steps []parsedStep
 	setups := 0
+	var monitors []MonitorSpec
+	for _, d := range docs {
+		if len(d.Monitors) == 0 {
+			continue
+		}
+		if monitors != nil {
+			return nil, fmt.Errorf("%s: monitors may be declared once per file", path)
+		}
+		monitors = d.Monitors
+	}
 	for i, doc := range docs {
+		doc.Monitors = monitors
 		label := fmt.Sprintf("document %d", i+1)
 		if name := firstNonEmpty(doc.Name, doc.ID); name != "" {
 			label = name
@@ -201,6 +213,10 @@ func lowerDocument(doc fixtureDocument, docName, path, sourceDir string, parent 
 	first := len(steps)
 	for i, raw := range doc.Steps {
 		spec, err := splitStep(raw)
+		spec.FixtureMonitors = doc.Monitors
+		if err == nil {
+			err = validateMonitors(spec)
+		}
 		label := stepIndexLabel(i, spec)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", label, err)
@@ -244,10 +260,11 @@ func splitStep(raw json.RawMessage) (StepSpec, error) {
 		return StepSpec{}, fmt.Errorf("a step must be a mapping, got %s", raw)
 	}
 	envelope, config := orderedObject{}, orderedObject{}
-	hasKind, hasExec := false, false
+	hasKind, hasExec, hasEval := false, false, false
 	for _, field := range fields {
 		hasKind = hasKind || field.Key == "kind"
 		hasExec = hasExec || field.Key == "exec"
+		hasEval = hasEval || field.Key == "eval"
 		if slices.Contains(StepSpecKeys, field.Key) {
 			envelope = append(envelope, field)
 		} else {
@@ -263,6 +280,12 @@ func splitStep(raw json.RawMessage) (StepSpec, error) {
 	strict.DisallowUnknownFields()
 	if err := strict.Decode(&spec); err != nil {
 		return spec, err
+	}
+	if !hasKind && hasEval && hasExec {
+		return spec, fmt.Errorf("cannot infer kind from both eval and exec")
+	}
+	if !hasKind && hasEval {
+		spec.Kind = "eval"
 	}
 	if !hasKind && hasExec {
 		spec.Kind = "exec"

@@ -32,13 +32,14 @@ type stepEvidence struct {
 	live     io.Writer
 	task     *task.Task
 	progress func(done, total int) error
-	// relay copies what the record keeps of each stream to a remote step's
-	// parent (withStepOutput); nil outside a remote worker.
+	remote   *RunsOnReport
+	// relay copies each filtered stream to the worker protocol or the CLI.
 	relay func(stderr bool, p []byte)
 
 	mu                  sync.Mutex
 	stdout, stderr, log bytes.Buffer
 	details             map[string]any
+	phaseDetails        map[string]any
 	command, cwd        string
 
 	// scope is the fixture scope whose `::add-mask::` values the record hides;
@@ -223,6 +224,7 @@ func (e *stepEvidence) snapshot() any {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	details := maps.Clone(e.details)
+	maps.Copy(details, e.phaseDetails)
 	if e.command != "" {
 		details["command"] = e.command
 	}
@@ -267,9 +269,7 @@ func (e *stepEvidence) consume(stderr bool, p []byte, final bool) {
 		findings, err = PlainValue(e.findings)
 	}
 	e.mu.Unlock()
-	if len(logged) > 0 {
-		_, _ = e.live.Write(logged)
-	}
+	e.writeLive(stderr, logged)
 	if len(kept) > 0 {
 		e.relay(stderr, kept)
 	}
@@ -280,6 +280,23 @@ func (e *stepEvidence) consume(stderr bool, p []byte, final bool) {
 	}
 	for _, cmd := range commands {
 		e.apply(cmd)
+	}
+}
+
+// Build and sync logs are live diagnostics, never workflow commands or
+// program output for CEL and JSON decoding.
+func (e *stepEvidence) toolOutput(stderr bool, p []byte) {
+	e.writeLive(stderr, p)
+	if e.relay != nil {
+		e.relay(stderr, p)
+	}
+}
+
+func (e *stepEvidence) writeLive(stderr bool, p []byte) {
+	if stream, ok := e.live.(*outputStream); ok {
+		stream.writeStream(stderr, p)
+	} else if len(p) > 0 {
+		_, _ = e.live.Write(p)
 	}
 }
 

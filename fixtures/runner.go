@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -52,9 +53,11 @@ type RunnerOptions struct {
 	// shell out to real binaries against shared databases, files and ports, so
 	// parallelism is opt-in rather than the default.
 	MaxWorkers     int
-	Logger         logger.Logger                                         `json:"-" yaml:"-"`
-	ExecutablePath string                                                // Path to the current executable (for fixtures to use)
-	ProgressSink   ProgressSink                                          `json:"-" yaml:"-"` // Receives immutable execution-tree snapshots
+	Logger         logger.Logger `json:"-" yaml:"-"`
+	ExecutablePath string        // Path to the current executable (for fixtures to use)
+	ProgressSink   ProgressSink  `json:"-" yaml:"-"` // Receives immutable execution-tree snapshots
+	// Stdout and Stderr stream remote and Go steps independently of saved results.
+	Stdout, Stderr io.Writer                                             `json:"-" yaml:"-"`
 	UpdateGolden   bool                                                  // When true, mismatched @file expectations are rewritten with actual output instead of failing
 	Display        *DisplayOptions                                       // Optional result visibility controls for CLI rendering
 	Spec           *api.Spec                                             // Runtime options for embedded AI prompts
@@ -134,6 +137,7 @@ type Runner struct {
 	// workerHooks receive the remote step events (`started`, `output`) of
 	// the worker this runner carries; nil refuses them.
 	workerHooks *workerHooks
+	output      *outputRelay
 	baseline    *BenchmarkReport
 	// backstopGrace is how long a fixture task's deadline outlasts a declared
 	// timeout (declaredTimeoutGrace outside tests).
@@ -240,6 +244,12 @@ func executionRunners(r runnerapi.Resolver) (runnerapi.Resolver, func() error) {
 func (r *Runner) Run() (_ *FixtureNode, runErr error) {
 	if r.options.ProcessRuntime.Isolated() && !r.options.worker {
 		return r.runIsolated()
+	}
+	if r.options.Stdout != nil || r.options.Stderr != nil {
+		r.output = newOutputRelay(r.writeOutput, "")
+	}
+	if r.output != nil {
+		defer func() { runErr = errors.Join(runErr, r.output.close()) }()
 	}
 	original := r.options.Runners
 	scoped, release := executionRunners(original)
@@ -671,7 +681,7 @@ func (r *Runner) executeFixture(ctx flanksourceContext.Context, fixture FixtureT
 		r.options.WorkDir, _ = os.Getwd()
 	}
 	ctx.Logger.V(5).Infof("Using CWD: %s", r.options.WorkDir)
-	prefill, err := r.formPrefill(env.file)
+	file, err := absoluteOrigin(env.file)
 	if err != nil {
 		return nodeError(fixture, err.Error()), nil
 	}
@@ -696,7 +706,8 @@ func (r *Runner) executeFixture(ctx flanksourceContext.Context, fixture FixtureT
 		RunID:          r.options.RunID,
 		Prompter:       r.options.Prompter,
 		Params:         r.options.Params,
-		Prefill:        prefill,
+		Prefill:        r.options.Prefill[file],
+		FixtureFile:    file,
 		Resume:         r.options.Resume,
 		Records:        r.options.Records,
 		RecordsRun:     r.recordsRun,
@@ -714,7 +725,11 @@ func (r *Runner) executeFixture(ctx flanksourceContext.Context, fixture FixtureT
 		return nodeError(fixture, fmt.Sprintf("arm traces: %v", err)), nil
 	}
 	opts.Traces = armed
-	result := applyTraces(RunNode(ctx, fixture, opts), armed.Collect(ctx))
+	var runCtx context.Context = ctx
+	if r.output != nil && (runnerapi.IsRemote(fixture.EffectiveRunsOn()) || fixture.Step != nil && fixture.Step.Kind == "go") {
+		runCtx = withStepOutput(ctx, r.output.write)
+	}
+	result := applyTraces(RunNode(runCtx, fixture, opts), armed.Collect(ctx))
 	result.Duration = time.Since(start)
 	if r.options.Display != nil {
 		result.Display = r.options.Display
@@ -722,15 +737,15 @@ func (r *Runner) executeFixture(ctx flanksourceContext.Context, fixture FixtureT
 	return result, nil
 }
 
-// formPrefill is the form prefill the run has for file, a node's origin as
-// parsed: relative to the process's directory, like the Paths it came from.
-func (r *Runner) formPrefill(file string) (FormPrefill, error) {
-	if len(r.options.Prefill) == 0 || file == "" {
-		return nil, nil
+// absoluteOrigin is the absolute path of file, a node's origin as parsed:
+// relative to the process's directory, like the Paths it came from.
+func absoluteOrigin(file string) (string, error) {
+	if file == "" {
+		return "", nil
 	}
 	abs, err := filepath.Abs(file)
 	if err != nil {
-		return nil, fmt.Errorf("form prefill for %s: %w", file, err)
+		return "", fmt.Errorf("resolve fixture file %s: %w", file, err)
 	}
-	return r.options.Prefill[abs], nil
+	return abs, nil
 }
