@@ -24,9 +24,9 @@ type DetachedRun struct {
 }
 
 // DetachedRuns are the agent runs still running where they reported their process started, whether
-// or not it has said anything yet, whose prompt run hasn't finished, and whose serve detached from
-// them or stopped reporting. A run a serve has begun to take over is not one, unless that serve
-// stopped reporting too.
+// or not it has said anything yet, whose prompt run hasn't finished, even as it waits on a question
+// that still stands, and whose serve detached from them or stopped reporting. A run a serve has
+// begun to take over is not one, unless that serve stopped reporting too.
 func DetachedRuns(ctx context.Context, db *gorm.DB) ([]DetachedRun, error) {
 	var runs []DetachedRun
 	if err := db.WithContext(ctx).Raw(`SELECT r.id AS sandbox_run, p.id AS prompt_run, r.org_id AS org, r.user_id AS "user",
@@ -35,7 +35,7 @@ func DetachedRuns(ctx context.Context, db *gorm.DB) ([]DetachedRun, error) {
 		JOIN captain_prompt_runs AS p ON p.metadata->'substrate'->>'sandboxRun' = r.id::text
 		CROSS JOIN LATERAL (SELECT e.kind FROM sandbox_run_events AS e
 			WHERE e.run_id = r.id AND e.kind IN ('attached', 'detached', 'taken-over', 'adopted') ORDER BY e.id DESC LIMIT 1) AS last
-		WHERE r.kind = 'agent' AND r.status IN ('provisioning', 'running') AND p.state IN ('pending', 'running')
+		WHERE r.kind = 'agent' AND r.status IN ('provisioning', 'running') AND p.state IN ('pending', 'running', 'waiting')
 			AND (last.kind = 'detached' OR p.owner_heartbeat_at IS NULL OR p.owner_heartbeat_at < now() - make_interval(secs => ?))`,
 		runowner.HeartbeatTTL.Seconds()).Scan(&runs).Error; err != nil {
 		return nil, fmt.Errorf("find the agent runs left running without their serve: %w", err)
