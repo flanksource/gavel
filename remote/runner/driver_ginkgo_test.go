@@ -84,6 +84,53 @@ var _ = Describe("drivers", func() {
 		}))
 	})
 
+	It("copies each tool from its image into a shared dir by an init container", func() {
+		tool := verify.KubernetesTool{Name: "acme-cli", Image: "registry.example/acme/tool:v1", Path: "/usr/local/bin/acme-cli"}
+		pod, err := runnerPod("linux", "ci", "x", verify.KubernetesRunner{Image: image, Tools: []verify.KubernetesTool{tool}})
+		Expect(err).NotTo(HaveOccurred())
+		mount := []corev1.VolumeMount{{Name: "gavel-tools", MountPath: "/opt/gavel/tools"}}
+		Expect([]any{pod.Spec.Volumes, pod.Spec.InitContainers, pod.Spec.Containers[0].VolumeMounts}).To(Equal([]any{
+			[]corev1.Volume{{Name: "gavel-tools", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}},
+			[]corev1.Container{{Name: "tool-acme-cli", Image: tool.Image, Command: []string{"cp", "/usr/local/bin/acme-cli", "/opt/gavel/tools/acme-cli"}, VolumeMounts: mount}},
+			mount,
+		}))
+	})
+
+	It("fails fast on a tool image that cannot be pulled, naming the image", func() {
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "gavel-runner-linux"}, Status: corev1.PodStatus{
+			InitContainerStatuses: []corev1.ContainerStatus{{Name: "tool-acme-cli", Image: "registry.example/acme/tool:v9",
+				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ErrImagePull", Message: "not found"}}}}}}
+		Expect(imagePullError("linux", pod)).To(MatchError("remote runner linux: pod gavel-runner-linux cannot pull registry.example/acme/tool:v9 (container tool-acme-cli): ErrImagePull: not found"))
+		Expect(imagePullError("linux", &corev1.Pod{})).To(Succeed())
+	})
+
+	It("adds no tools volume or init container to a runner without tools", func() {
+		pod, err := runnerPod("linux", "ci", "x", verify.KubernetesRunner{Image: image})
+		Expect(err).NotTo(HaveOccurred())
+		Expect([]any{pod.Spec.Volumes, pod.Spec.InitContainers, pod.Spec.Containers[0].VolumeMounts}).To(Equal([]any{
+			[]corev1.Volume(nil), []corev1.Container(nil), []corev1.VolumeMount(nil)}))
+	})
+
+	It("hashes the tools, so adding or changing one recreates the pod", func() {
+		hash := func(tools ...verify.KubernetesTool) string {
+			h, err := SpecHash(verify.RemoteRunner{Kubernetes: &verify.KubernetesRunner{Image: image, Tools: tools}})
+			Expect(err).NotTo(HaveOccurred())
+			return h
+		}
+		v1 := verify.KubernetesTool{Name: "acme-cli", Image: "registry.example/acme/tool:v1", Path: "/usr/local/bin/acme-cli"}
+		v2 := v1
+		v2.Image = "registry.example/acme/tool:v2"
+		Expect([]bool{hash() == hash(v1), hash(v1) == hash(v2), hash(v1) == hash(v1)}).To(Equal([]bool{false, false, true}))
+	})
+
+	DescribeTable("puts the tools dir first on PATH of a pod exec only when the runner has tools", func(tools []verify.KubernetesTool, want []string) {
+		Expect(withToolsPath(tools, []string{"acme-cli", "version"})).To(Equal(want))
+	},
+		Entry("no tools", nil, []string{"acme-cli", "version"}),
+		Entry("tools", []verify.KubernetesTool{{Name: "acme-cli", Image: image, Path: "/acme-cli"}},
+			[]string{"sh", "-c", `PATH=/opt/gavel/tools:$PATH; export PATH; exec "$@"`, "sh", "acme-cli", "version"}),
+	)
+
 	It("leaves the ephemeral-storage request unset by default, for kubernetes to set to the limit", func() {
 		pod, err := runnerPod("linux", "ci", "x", verify.KubernetesRunner{Image: image})
 		Expect(err).NotTo(HaveOccurred())

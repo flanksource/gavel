@@ -14,6 +14,9 @@ var _ = Describe("Remote runners", func() {
 	const image = "ghcr.io/acme/runner:1"
 	sshURL := "ssh://builder.lan:2222/acme/app"
 	httpsURL := "https://ci.example/gavel/app.git"
+	kubernetesTools := func(tools ...KubernetesTool) RemoteRunner {
+		return RemoteRunner{Kubernetes: &KubernetesRunner{Image: image, Tools: tools}}
+	}
 
 	It("validates a proxy runner and preserves its workspace through form edits", func() {
 		cfg := RemoteRunner{Proxy: &ProxyRunner{SSHRunner: SSHRunner{URL: "ssh://ws@builder.lan:2222/acme/app"}, Workspace: "warm"}}
@@ -108,6 +111,8 @@ var _ = Describe("Remote runners", func() {
 		Entry("docker", RemoteRunner{Docker: &DockerRunner{Image: image, Binary: "podman"}, Sync: RemoteRunnerSync{Mode: SyncGit}}),
 		Entry("kubernetes", RemoteRunner{Kubernetes: &KubernetesRunner{Image: image, Connection: "connection://k8s-dev"}, WorkDir: "/w"}),
 		Entry("kubernetes on a kubeconfig context", RemoteRunner{Kubernetes: &KubernetesRunner{Image: image, Context: "kind-dev"}}),
+		Entry("kubernetes with tools", RemoteRunner{Kubernetes: &KubernetesRunner{Image: image, Tools: []KubernetesTool{
+			{Name: "acme-cli", Image: "registry.example/acme/tool:v1", Path: "/usr/local/bin/acme-cli"}}}}),
 		Entry("doublestar glob down paths", RemoteRunner{Docker: &DockerRunner{Image: image}, Sync: RemoteRunnerSync{Down: []string{"out/**", "*.xml", "reports/**/junit-*.xml", ".gavel/"}}}),
 	)
 
@@ -143,6 +148,28 @@ var _ = Describe("Remote runners", func() {
 			Resources: KubernetesResources{Requests: ResourceList{CPU: "4"}, Limits: ResourceList{CPU: "2"}}}}, "cpu request 4 is above its limit 2"),
 		Entry("sync.exclude on ssh", RemoteRunner{SSH: &SSHRunner{URL: sshURL}, Sync: RemoteRunnerSync{Exclude: []string{"node_modules/"}}}, "sync.exclude: ssh runners sync a git snapshot"),
 		Entry("sync.exclude on https", RemoteRunner{HTTPS: &HTTPSRunner{URL: httpsURL}, Sync: RemoteRunnerSync{Exclude: []string{"node_modules/"}}}, "an https runner runs the pushed commit"),
+		Entry("tool without a name", kubernetesTools(KubernetesTool{Image: image, Path: "/bin/x"}), `kubernetes.tools[0].name "": lowercase letters`),
+		Entry("tool name that is not a DNS label", kubernetesTools(KubernetesTool{Name: "ACME_cli", Image: image, Path: "/bin/x"}), `kubernetes.tools[0].name "ACME_cli"`),
+		Entry("tool without an image", kubernetesTools(KubernetesTool{Name: "x", Path: "/bin/x"}), "kubernetes.tools[0].image is required"),
+		Entry("tool with a relative path", kubernetesTools(KubernetesTool{Name: "x", Image: image, Path: "bin/x"}), `kubernetes.tools[0].path "bin/x" must be absolute`),
+		Entry("two tools of one name", kubernetesTools(KubernetesTool{Name: "x", Image: image, Path: "/bin/x"}, KubernetesTool{Name: "x", Image: image, Path: "/bin/y"}),
+			`kubernetes.tools[1].name "x" is already used by kubernetes.tools[0]`),
+	)
+
+	DescribeTable("parses a name=image#path tool", func(spec string, want KubernetesTool, wantErr string) {
+		got, err := ParseKubernetesTool(spec)
+		if wantErr != "" {
+			Expect(err).To(MatchError(ContainSubstring(wantErr)))
+			return
+		}
+		Expect(err).NotTo(HaveOccurred())
+		Expect([]any{got, got.String()}).To(Equal([]any{want, spec}))
+	},
+		Entry("an image with a registry port and tag", "acme-cli=registry.example:5000/acme/tool:v1#/usr/local/bin/acme-cli",
+			KubernetesTool{Name: "acme-cli", Image: "registry.example:5000/acme/tool:v1", Path: "/usr/local/bin/acme-cli"}, ""),
+		Entry("no path", "acme-cli=registry.example/acme/tool:v1", KubernetesTool{}, `tool "acme-cli=registry.example/acme/tool:v1": want name=image#/absolute/path/in/image`),
+		Entry("no name", "registry.example/acme/tool:v1#/bin/tool", KubernetesTool{}, "want name=image#/absolute/path/in/image"),
+		Entry("a relative path", "tool=registry.example/acme/tool:v1#bin/tool", KubernetesTool{}, `path "bin/tool" must be absolute`),
 	)
 
 	It("raises an unset limit to a request above its default, keeping the default otherwise", func() {

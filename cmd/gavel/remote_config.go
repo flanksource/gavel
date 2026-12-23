@@ -63,6 +63,7 @@ type RemoteAddOptions struct {
 	MemoryLimit             string   `json:"memoryLimit,omitempty" flag:"memory-limit" help:"kubernetes: memory limit (default 8Gi)"`
 	EphemeralStorageRequest string   `json:"ephemeralStorageRequest,omitempty" flag:"ephemeral-storage-request" help:"kubernetes: ephemeral storage request (default unset: kubernetes uses the limit)"`
 	EphemeralStorageLimit   string   `json:"ephemeralStorageLimit,omitempty" flag:"ephemeral-storage-limit" help:"kubernetes: ephemeral storage limit (default 20Gi)"`
+	Tool                    []string `json:"tool,omitempty" flag:"tool" help:"kubernetes: name=image#/path/in/image copied into the pod by an init container (the image needs cp) and put on PATH as <name>; repeatable, replaces the runner's tools"`
 	Start                   bool     `json:"start,omitempty" flag:"start" help:"docker/kubernetes: start, probe and provision the runner after writing it"`
 	// Every runtime but a new ssh runner, which is always written to ~/.gavel.yaml.
 	Project bool `json:"project,omitempty" flag:"project" help:"Write the repository's .gavel.yaml instead of ~/.gavel.yaml (not for ssh runners)"`
@@ -275,7 +276,12 @@ func (o RemoteAddOptions) form() (verify.RunnerForm, error) {
 	if err != nil {
 		return verify.RunnerForm{}, err
 	}
-	return verify.RunnerForm{DashboardPort: uint16(o.DashboardPort), Workspace: o.Workspace, Runtime: o.Runtime, Port: o.Port, System: o.System, URL: o.URL, Identity: o.Identity,
+	for _, tool := range o.Tool {
+		if _, err := verify.ParseKubernetesTool(tool); err != nil {
+			return verify.RunnerForm{}, fmt.Errorf("--tool: %w", err)
+		}
+	}
+	return verify.RunnerForm{Tools: o.Tool, DashboardPort: uint16(o.DashboardPort), Workspace: o.Workspace, Runtime: o.Runtime, Port: o.Port, System: o.System, URL: o.URL, Identity: o.Identity,
 		Image: o.Image, Network: o.Network, Volumes: o.Volume, Cluster: o.Context + o.Connection,
 		Namespace: o.Namespace, WorkDir: o.Workdir, SyncMode: o.SyncMode, SyncDown: o.SyncDown, SyncExclude: o.SyncExclude,
 		EnvForward: o.EnvForward, EnvSet: set, CPURequest: o.CPURequest, CPULimit: o.CPULimit, MemoryRequest: o.MemoryRequest,
@@ -320,6 +326,7 @@ func (o RemoteAddOptions) flagScopes() []flagScope {
 		{"cpu-request", o.CPURequest != "", scopeKubernetes}, {"cpu-limit", o.CPULimit != "", scopeKubernetes},
 		{"memory-request", o.MemoryRequest != "", scopeKubernetes}, {"memory-limit", o.MemoryLimit != "", scopeKubernetes},
 		{"ephemeral-storage-request", o.EphemeralStorageRequest != "", scopeKubernetes}, {"ephemeral-storage-limit", o.EphemeralStorageLimit != "", scopeKubernetes},
+		{"tool", len(o.Tool) > 0, scopeKubernetes},
 		{"sync-down", len(o.SyncDown) > 0, append([]string{scopeSSHEdit, verify.RuntimeProxy}, scopeContainers...)},
 		{"env-forward", len(o.EnvForward) > 0, scopeConfigured}, {"env-set", len(o.EnvSet) > 0, scopeConfigured},
 		{"project", o.Project, scopeConfigured},

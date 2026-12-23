@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -79,7 +81,7 @@ func runnerPod(name, namespace, spec string, cfg verify.KubernetesRunner) (*core
 	if err != nil {
 		return nil, err
 	}
-	return &corev1.Pod{
+	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: ResourceName(name), Namespace: namespace,
 			Labels: map[string]string{LabelRunner: name, LabelSpec: spec}},
 		Spec: corev1.PodSpec{
@@ -90,7 +92,37 @@ func runnerPod(name, namespace, spec string, cfg verify.KubernetesRunner) (*core
 				Name: podContainer, Image: cfg.Image, Command: []string{"sleep", "infinity"}, Resources: resources,
 			}},
 		},
-	}, nil
+	}
+	addTools(&pod.Spec, cfg.Tools)
+	return pod, nil
+}
+
+const toolsVolume = "gavel-tools"
+
+// addTools has one init container per tool copy it from its image into an
+// emptyDir the gavel container mounts at verify.KubernetesToolsDir.
+func addTools(spec *corev1.PodSpec, tools []verify.KubernetesTool) {
+	if len(tools) == 0 {
+		return
+	}
+	mount := []corev1.VolumeMount{{Name: toolsVolume, MountPath: verify.KubernetesToolsDir}}
+	spec.Volumes = []corev1.Volume{{Name: toolsVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
+	spec.Containers[0].VolumeMounts = mount
+	for _, tool := range tools {
+		spec.InitContainers = append(spec.InitContainers, corev1.Container{Name: "tool-" + tool.Name, Image: tool.Image,
+			Command: []string{"cp", tool.Path, path.Join(verify.KubernetesToolsDir, tool.Name)}, VolumeMounts: mount})
+	}
+}
+
+// withToolsPath runs argv with verify.KubernetesToolsDir leading the PATH
+// when the runner has tools. The exec API takes no env, and the image's own
+// PATH is only known inside the container, so sh prepends it there; every
+// process argv starts (a fixture worker and its steps) inherits it.
+func withToolsPath(tools []verify.KubernetesTool, argv []string) []string {
+	if len(tools) == 0 {
+		return argv
+	}
+	return append([]string{"sh", "-c", "PATH=" + verify.KubernetesToolsDir + `:$PATH; export PATH; exec "$@"`, "sh"}, argv...)
 }
 
 // podResources are the pod's requests and limits; an unset value (the
@@ -201,13 +233,19 @@ func (k *kubernetesDriver) waitRunning(ctx context.Context) error {
 		case corev1.PodSucceeded, corev1.PodFailed:
 			return false, fmt.Errorf("remote runner %s: pod %s ended (%s); run: gavel remote start %s --recreate", k.name, pod.Name, pod.Status.Phase, k.name)
 		}
-		for _, container := range pod.Status.ContainerStatuses {
-			if w := container.State.Waiting; w != nil && (w.Reason == "ErrImagePull" || w.Reason == "ImagePullBackOff" || w.Reason == "InvalidImageName") {
-				return false, fmt.Errorf("remote runner %s: pod %s cannot pull %s: %s: %s", k.name, pod.Name, k.cfg.Image, w.Reason, w.Message)
-			}
-		}
-		return false, nil
+		return false, imagePullError(k.name, pod)
 	})
+}
+
+// imagePullError reports a container or tool init container of pod whose
+// image cannot be pulled.
+func imagePullError(name string, pod *corev1.Pod) error {
+	for _, container := range append(slices.Clone(pod.Status.InitContainerStatuses), pod.Status.ContainerStatuses...) {
+		if w := container.State.Waiting; w != nil && (w.Reason == "ErrImagePull" || w.Reason == "ImagePullBackOff" || w.Reason == "InvalidImageName") {
+			return fmt.Errorf("remote runner %s: pod %s cannot pull %s (container %s): %s: %s", name, pod.Name, container.Image, container.Name, w.Reason, w.Message)
+		}
+	}
+	return nil
 }
 
 // Stop deletes the pod and waits for it to go.
@@ -230,11 +268,13 @@ func (k *kubernetesDriver) Stop(ctx context.Context) error {
 
 // Exec runs req in the pod over SPDY, streaming stdin when req has one. The
 // exec API takes neither env nor a working directory, so both go through sh,
-// the env by way of a file on the pod (execWithEnvFile).
+// the env by way of a file on the pod (execWithEnvFile), and so does the PATH
+// its tools are on (withToolsPath).
 func (k *kubernetesDriver) Exec(ctx context.Context, req runnerapi.ExecRequest) (int, error) {
 	if len(req.Argv) == 0 {
 		return 0, fmt.Errorf("remote runner %s: exec needs a command", k.name)
 	}
+	req.Argv = withToolsPath(k.cfg.Tools, req.Argv)
 	return execWithEnvFile(ctx, execFunc(k.stream), req, podEnvDir)
 }
 
