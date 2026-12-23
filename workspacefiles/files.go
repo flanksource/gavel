@@ -29,6 +29,9 @@ type Options struct {
 	Roots        []string
 	Authorize    func(string) (string, error)
 	IdleTimeout  time.Duration
+	// FilesystemIdle is how long a repository nobody reads stays watched;
+	// DefaultFilesystemIdle when zero.
+	FilesystemIdle time.Duration
 }
 type Service struct {
 	options     Options
@@ -36,6 +39,7 @@ type Service struct {
 	watcher     *fsnotify.Watcher
 	leases      map[string]*lease
 	directories map[string]int
+	filesystems *filesystems
 	stop        chan struct{}
 	done        chan struct{}
 }
@@ -81,11 +85,17 @@ func New(options Options) (*Service, error) {
 	if options.IdleTimeout < 0 {
 		return nil, errors.New("watch idle timeout must be positive")
 	}
+	if options.FilesystemIdle == 0 {
+		options.FilesystemIdle = DefaultFilesystemIdle
+	}
+	if options.FilesystemIdle < 0 {
+		return nil, errors.New("filesystem idle timeout must be positive")
+	}
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, err
 	}
-	service := &Service{options: options, watcher: watcher, leases: map[string]*lease{}, directories: map[string]int{}, stop: make(chan struct{}), done: make(chan struct{})}
+	service := &Service{options: options, watcher: watcher, leases: map[string]*lease{}, directories: map[string]int{}, filesystems: newFilesystems(options.FilesystemIdle), stop: make(chan struct{}), done: make(chan struct{})}
 	go service.watch()
 	return service, nil
 }
@@ -204,10 +214,35 @@ func (s *Service) Save(ctx context.Context, input SaveRequest) (result File, res
 	return File{FileRequest: input.FileRequest, Source: input.Source, Revision: revision([]byte(input.Source))}, nil
 }
 
+// Entries lists a folder's own folders and Markdown files, folders first.
 func (s *Service) Entries(ctx context.Context, input EntriesRequest) ([]DirectoryEntry, error) {
 	if input.Path == "" {
 		input.Path = "."
 	}
+	list := s.visibleEntries
+	if input.IncludeIgnored {
+		list = s.allEntries
+	}
+	entries, err := list(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].Directory != entries[j].Directory {
+			return entries[i].Directory
+		}
+		return entries[i].Name < entries[j].Name
+	})
+	return entries, nil
+}
+
+func sortByPath(entries []DirectoryEntry) {
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
+}
+
+// allEntries reads the folder from disk and asks Git about each child, to list
+// the ignored ones with the rule that hides them.
+func (s *Service) allEntries(ctx context.Context, input EntriesRequest) ([]DirectoryEntry, error) {
 	root, err := s.open(ctx, input.FileRequest)
 	if err != nil {
 		return nil, err
@@ -239,21 +274,11 @@ func (s *Service) Entries(ctx context.Context, input EntriesRequest) ([]Director
 	if err != nil {
 		return nil, err
 	}
-	result := make([]DirectoryEntry, 0, len(entries))
-	for index, entry := range entries {
-		entry.Visible = visibility[index].Visible
-		entry.Rule = visibility[index].Rule
-		if entry.Visible || input.IncludeIgnored {
-			result = append(result, entry)
-		}
+	for index := range entries {
+		entries[index].Visible = visibility[index].Visible
+		entries[index].Rule = visibility[index].Rule
 	}
-	sort.Slice(result, func(i, j int) bool {
-		if result[i].Directory != result[j].Directory {
-			return result[i].Directory
-		}
-		return result[i].Name < result[j].Name
-	})
-	return result, nil
+	return entries, nil
 }
 
 func markdown(path string) bool {
@@ -294,4 +319,9 @@ func (s *Service) Directories(path string) ([]DirectoryEntry, error) {
 	return entries, nil
 }
 
-func (s *Service) Close() error { close(s.stop); <-s.done; return s.watcher.Close() }
+func (s *Service) Close() error {
+	close(s.stop)
+	<-s.done
+	s.filesystems.close()
+	return s.watcher.Close()
+}

@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/flanksource/commons-db/git/watch"
 	"github.com/gofrs/flock"
 )
 
@@ -147,7 +148,7 @@ func (s *shadowIndexes) sync(ctx context.Context, worktree, index string) (neste
 	if err := removeIfExists(index + ".lock"); err != nil {
 		return false, err
 	}
-	source, err := ownIndex(worktree)
+	source, err := watch.OwnIndex(worktree)
 	if err != nil {
 		return false, err
 	}
@@ -229,33 +230,6 @@ func recordsNestedRepo(ctx context.Context, worktree, index string) (bool, error
 		return false, err
 	}
 	return bytes.HasPrefix(entries, []byte(gitlinkMode)) || bytes.Contains(entries, []byte("\n"+gitlinkMode)), nil
-}
-
-// ownIndex is the path of worktree's own index: in .git when that is a
-// directory, else, as for a linked worktree, in the git directory the .git
-// file names. It is read on every scan: the same path can become another
-// worktree, whose index is elsewhere.
-func ownIndex(worktree string) (string, error) {
-	dotGit := filepath.Join(worktree, ".git")
-	info, err := os.Stat(dotGit)
-	if err != nil {
-		return "", fmt.Errorf("find the git directory of worktree %s: %w", worktree, err)
-	}
-	if info.IsDir() {
-		return filepath.Join(dotGit, "index"), nil
-	}
-	content, err := os.ReadFile(dotGit)
-	if err != nil {
-		return "", err
-	}
-	gitDir, ok := strings.CutPrefix(strings.TrimSpace(string(content)), "gitdir: ")
-	if !ok {
-		return "", fmt.Errorf("%s does not name a git directory", dotGit)
-	}
-	if !filepath.IsAbs(gitDir) {
-		gitDir = filepath.Join(worktree, gitDir)
-	}
-	return filepath.Join(gitDir, "index"), nil
 }
 
 // remove deletes worktree's copy: the worktree is gone or no longer tracked.
