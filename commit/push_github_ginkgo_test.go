@@ -32,7 +32,7 @@ var _ = Describe("GitHub push auto-merge", func() {
 			mu.Lock()
 			defer mu.Unlock()
 			var request struct {
-				Query string
+				Query     string
 				Variables struct{ Head, Method string }
 			}
 			Expect(json.NewDecoder(r.Body).Decode(&request)).To(Succeed())
