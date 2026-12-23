@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/flanksource/gavel/github"
+	"github.com/flanksource/gavel/pr/model"
 )
 
 // nodeID is PR number's GraphQL node ID, which every GitHub PR mutation takes.
@@ -56,6 +57,12 @@ func (c gitHubClient) ApprovePR(_ context.Context, number int, body string) erro
 		return err
 	}
 	return github.ApprovePullRequest(c.opts, node, body)
+}
+
+func (c gitHubClient) RerunJobs(ctx context.Context, in model.RerunInput) error {
+	opts := c.opts
+	opts.Context = ctx
+	return github.RerunJobs(opts, in)
 }
 
 func (c gitHubClient) UpdateBranch(_ context.Context, number int, headSHA string) error {

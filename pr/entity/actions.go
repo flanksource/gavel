@@ -35,6 +35,9 @@ func (d Deps) actions() []clicky.EntityAction {
 		clicky.TypedActionWithContext("reopen", CommentOptions{}, d.reopen).
 			WithShort("Reopen a closed PR, commenting after with --comment").
 			WithToolHints(lands).WithOptionalID(),
+		clicky.TypedActionWithContext("rerun", RerunOptions{}, d.rerun).
+			WithShort("Rerun a PR's failed, timed out and cancelled Actions jobs, or the Actions run or job a URL names").
+			WithToolHints(writes).WithOptionalID(),
 		clicky.TypedActionWithContext("resolve-thread", ResolveThreadOptions{}, d.resolveThread).
 			WithShort("Resolve an addressed review thread of a PR").
 			WithToolHints(writes).WithOptionalID(),

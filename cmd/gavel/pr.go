@@ -28,6 +28,7 @@ Subcommands:
   merge           Merge a PR now, or enable auto-merge with --auto (replaces gh pr merge)
   close           Close a PR without merging it (replaces gh pr close)
   reopen          Reopen a closed PR (replaces gh pr reopen)
+  rerun           Rerun a PR's failed Actions jobs, or a run or job by URL (replaces gh run rerun)
   comment         Post Markdown with uploaded images to a GitHub or Azure DevOps PR
   resolve-thread  Resolve an addressed review thread
   approve         Approve a PR
@@ -48,6 +49,7 @@ const prExamples = `  gavel pr                                    # the current 
   gavel pr merge 123 --auto --method squash   # squash-merge PR #123 once checks pass
   gavel pr close 123 -c "superseded by #130"  # comment, then close
   gavel pr reopen 123                         # reopen closed PR #123
+  gavel pr rerun 123                          # run PR #123's failed jobs again
   gavel pr logs 123                           # write failed job logs to .gavel/pr-logs/123/
   gavel pr comment 123 --body-file release-notes.md --dry-run
   gavel pr resolve-thread 123 --thread PRRT_example
@@ -121,6 +123,20 @@ const prReopenExamples = `  gavel pr reopen 123                            # PR 
   gavel pr reopen acme/widgets#123               # PR #123 in another repo
   gavel pr reopen 123 -c "picking this back up"  # reopen, then comment`
 
+const prRerunLong = `Run a PR's failed, timed out and cancelled GitHub Actions jobs again, on the same commit.
+
+Each finished workflow run with failed jobs gets a new attempt of those jobs and the
+jobs that depend on them; --all reruns every job. GitHub reruns only finished runs, so
+one still in progress is listed and skipped, and the command fails when there is no
+other. An Actions run URL reruns that run's failed jobs, and a job URL that one job.
+Azure DevOps and GitLab are not supported.`
+
+const prRerunExamples = `  gavel pr rerun                         # current branch's PR
+  gavel pr rerun 123                     # PR #123's failed jobs
+  gavel pr rerun 123 --all               # every job
+  gavel pr rerun https://github.com/o/r/actions/runs/456/job/789   # that job
+  gavel pr status 123 --follow           # then wait for the result`
+
 const prResolveThreadExamples = `  gavel pr resolve-thread 123 --thread PRRT_example --repo acme/widgets
   gavel pr status 123 --json   # each review thread's threadId`
 
@@ -137,6 +153,7 @@ func describePRCommands(root *cobra.Command) error {
 		"logs":           {prLogsLong, prLogsExamples},
 		"close":          {"", prCloseExamples},
 		"reopen":         {"", prReopenExamples},
+		"rerun":          {prRerunLong, prRerunExamples},
 		"resolve-thread": {"", prResolveThreadExamples},
 	}
 	for name, text := range help {

@@ -28,6 +28,7 @@ for actions gavel does not cover.
 | PR + CI status | `gavel pr status [<n>] [--logs] [--follow]` | `gh pr view` / `gh run view` / `gh run list` |
 | Fix CI from status | `gavel pr ai-fix` | — |
 | Merge, close, reopen, approve | `gavel pr merge` / `close` / `reopen` / `approve [<n>]` | `gh pr merge` / `gh pr close` / `gh pr reopen` / `gh pr review --approve` |
+| Rerun failed CI jobs | `gavel pr rerun [<n>]` | `gh run rerun --failed` |
 | Failed job logs to files | `gavel pr logs [<n>]` | `gh run view --log-failed` |
 | Open a PR (current changes) | `gavel commit -p` | `gh pr create` |
 | Open a PR (one existing commit) | `gavel pr create <SHA>` | `gh pr create` |
