@@ -241,6 +241,9 @@ created from the runner image. The environment is deleted once the job exits or 
   - A run goes without the cache, and its events say why, when gavel-proxy can't be reached before
     the run starts or doesn't take the run's actor, or when its repository isn't named
     `<owner>/<repo>`, as in a nested GitLab group.
+  - To empty one organization's caches, run `gavel-proxy org clear-cache <organization ID>` in the
+    `gavel-proxy-csi` pod of each node, as each node holds its own. Runs already going keep their
+    copy, but add nothing.
   - Sticky sandboxes keep their own caches and don't mount these. The organization has a second
     template for runs with the cache.
   - The caches don't count towards the organization's storage budget, unless
@@ -509,7 +512,7 @@ resumes it with what it wrote to its home still there. With `-v` it logs how lon
 `TestRunsShareTheirOrganizationsCachesOnSubstrate` (`pr/ui`) runs push checks that download a Go module
 and an npm package and lint, until a check of another repository of the organization finds all three in
 its caches. It also checks that another branch's downloads aren't shared, that another organization's
-caches start empty, and that a run goes without them when gavel-proxy is down.
+caches start empty, and that a run goes without them when gavel-proxy is down or refuses its actor.
 It needs gavel-proxy and its CSI node plugin installed, with Substrate's external volumes enabled and
 `csi.publish.stores` holding `go-mod`, `go-build`, `pnpm` and `golangci-lint`, and is skipped unless
 `GAVEL_PROXY_URL` is gavel-proxy's address from the host. `GAVEL_PROXY_SECRETS` is a directory with
