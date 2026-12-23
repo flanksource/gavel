@@ -1,40 +1,37 @@
 package commit
 
 import (
+	"github.com/flanksource/clicky/process"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
 var _ = Describe("git lock holders", func() {
-	DescribeTable("classifies lsof file access without treating readers as writers",
-		func(output string, expected []string) {
-			holders, err := parseLockHolders(output)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(holders).To(Equal(expected))
-		},
-		Entry("no open descriptors", "", nil),
-		Entry("read-only watchers", "p4256\nf3522\nar\np34736\nf1355\nar\n", nil),
-		Entry("write-only descriptor", "p101\nf3\naw\n", []string{"101"}),
-		Entry("read/write descriptor", "p102\nf4\nau\n", []string{"102"}),
-		Entry("unknown access blocks removal", "p103\nf5\na \n", []string{"103"}),
-		Entry("missing access blocks removal", "p104\nf6\n", []string{"104"}),
-		Entry("unrecognized access blocks removal", "p105\nf7\na?\n", []string{"105"}),
-		Entry("one PID with several writable descriptors is reported once", "p106\nf8\nar\nf9\naw\nf10\nau\np107\nf11\nar\np108\nf12\naw\n", []string{"106", "108"}),
-	)
+	holder := func(pid int, access string) process.Holder {
+		return process.Holder{Process: process.Process{PID: pid}, Descriptor: process.Descriptor{Access: access}}
+	}
+	hidden := func(pid int, name string) process.Process { return process.Process{PID: pid, Name: name} }
 
-	DescribeTable("rejects malformed ownership data",
-		func(output string) {
-			_, err := parseLockHolders(output)
-			Expect(err).To(HaveOccurred())
+	DescribeTable("blocks removal for anyone who may be writing",
+		func(found process.Search, expected lockHolders, stale bool) {
+			holders := classifyLockHolders(found)
+			Expect(holders).To(Equal(expected))
+			Expect(gitLockDiagnosis{age: 2 * gitStaleLockAge, lockHolders: holders}.stale()).To(Equal(stale))
 		},
-		Entry("descriptor without process", "f3\naw\n"),
-		Entry("invalid process ID", "pnot-a-pid\nf3\naw\n"),
-		Entry("invalid PID suffix", "p101extra\nf3\naw\n"),
-		Entry("zero process ID", "p0\nf3\naw\n"),
-		Entry("access without descriptor", "p101\nar\n"),
-		Entry("process without descriptor", "p101\n"),
-		Entry("empty descriptor", "p101\nf\nar\n"),
-		Entry("duplicate access field", "p101\nf3\naw\nar\n"),
-		Entry("unexpected output", "warning: partial result\n"),
+		Entry("nobody", process.Search{}, lockHolders{}, true),
+		Entry("read-only watchers", process.Search{Holders: []process.Holder{holder(4256, process.AccessRead), holder(34736, process.AccessRead)}},
+			lockHolders{}, true),
+		Entry("a writer", process.Search{Holders: []process.Holder{holder(101, process.AccessWrite)}}, lockHolders{writers: []string{"101"}}, false),
+		Entry("a reader and writer", process.Search{Holders: []process.Holder{holder(102, process.AccessReadWrite)}},
+			lockHolders{writers: []string{"102"}}, false),
+		Entry("unknown access", process.Search{Holders: []process.Holder{holder(103, "")}}, lockHolders{writers: []string{"103"}}, false),
+		Entry("one process with several descriptors, once",
+			process.Search{Holders: []process.Holder{holder(106, process.AccessRead), holder(106, process.AccessWrite), holder(106, process.AccessReadWrite)}},
+			lockHolders{writers: []string{"106"}}, false),
+		Entry("a git process that cannot be inspected",
+			process.Search{Unreadable: []process.Process{hidden(201, "git"), hidden(202, "git-remote-http"), hidden(1, "launchd")}},
+			lockHolders{hiddenGits: []string{"201", "202"}, uninspected: 1}, false),
+		Entry("other processes that cannot be inspected",
+			process.Search{Unreadable: []process.Process{hidden(1, "launchd"), hidden(2, "gitea")}}, lockHolders{uninspected: 2}, true),
 	)
 })
