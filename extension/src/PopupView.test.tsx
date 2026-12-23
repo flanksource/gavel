@@ -116,11 +116,11 @@ const pickModel = async (label: string) => {
 const dashboardField = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Gavel dashboard" });
 
 describe("main view", () => {
-  it("leads with the host, the switch and the three routes, with no Advanced, no save buttons and no capture button", async () => {
+  it("leads with the host, the switch and the four routes, AI delivery by default, with no Advanced, no save buttons and no capture button", async () => {
     open({ site: { enabled: true } });
     expect((await enabledSwitch()).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByText("example.com")).toBeTruthy();
-    expect(["This site's agent", "Global session", "Automatic"].map(name => [name, route(name).checked])).toEqual([["This site's agent", true], ["Global session", false], ["Automatic", false]]);
+    expect(["Let AI choose", "This site's agent", "Global session", "Automatic"].map(name => [name, route(name).checked])).toEqual([["Let AI choose", true], ["This site's agent", false], ["Global session", false], ["Automatic", false]]);
     expect(screen.getByRole("button", { name: "Settings" })).toBeTruthy();
     expect(screen.queryByText(/Advanced/)).toBeNull();
     expect(screen.queryByRole("button", { name: /^Save/ })).toBeNull();
@@ -130,7 +130,7 @@ describe("main view", () => {
   });
 
   it("shows the project row with the dashboard's projects, and the model bar for a session not started yet", async () => {
-    open({ site: { enabled: true } });
+    open({ site: { enabled: true, target: "page" } });
     const select = await projectSelect();
     expect([...select.options].map(option => option.textContent)).toEqual(["Choose a project", "acme", "docs"]);
     expect(select.value).toBe("acme");
@@ -360,8 +360,24 @@ describe("choosing where comments go", () => {
     await waitFor(() => expect(activations()).toHaveLength(1));
     expect(route("Global session").checked).toBe(true);
     fireEvent.click(route("This site's agent"));
-    await waitFor(() => expect(writeSiteSettings).toHaveBeenLastCalledWith(7, { session: "s-1", enabled: true }, preserved));
+    await waitFor(() => expect(writeSiteSettings).toHaveBeenLastCalledWith(7, { session: "s-1", enabled: true, target: "page" }, preserved));
     await waitFor(() => expect(activations()).toHaveLength(2));
+  });
+
+  it("lets AI choose despite the site's own session, which it keeps, and makes a target the default for all sites", async () => {
+    const storage = open({ site: { session: "s-1", project: "docs", enabled: true } });
+    await enabledSwitch();
+    fireEvent.click(route("Let AI choose"));
+    await waitFor(() => expect(storage.site()).toEqual({ session: "s-1", project: "docs", enabled: true, target: "default" }));
+    expect(route("Let AI choose").checked).toBe(true);
+    fireEvent.click(route("Global session"));
+    await waitFor(() => expect(storage.site()).toEqual({ session: "s-1", project: "docs", enabled: true, target: "global" }));
+    const menus = await screen.findAllByRole("button", { name: "This site" });
+    fireEvent.click(menus.at(-1)!);
+    expect(screen.getByText("Global session applies only to example.com.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Make this the default for all sites" }));
+    await waitFor(() => expect(storage.global()).toEqual({ ...globalDefaults, target: "global" }));
+    expect(storage.site()).toEqual({ session: "s-1", project: "docs", enabled: true, target: "default" });
   });
 
   it("writes Automatic as the target and keeps the site's session", async () => {
@@ -382,32 +398,32 @@ describe("choosing where comments go", () => {
     await waitFor(() => expect(writeSiteSettings).toHaveBeenLastCalledWith(7, { enabled: true, target: "auto", grouping: "shared" }, preserved));
     await waitFor(() => expect(activations()).toHaveLength(1));
     await waitFor(() => expect(within(screen.getByRole("radiogroup", { name: "One session for" })).getByRole("radio", { name: "All pages" }).getAttribute("aria-checked")).toBe("true"));
-    expect(await screen.findByRole("button", { name: "This site" })).toBeTruthy();
+    expect(await screen.findAllByRole("button", { name: "This site" })).toHaveLength(2);
   });
 
   it("offers no This site menu beside a grouping that follows the default", async () => {
-    open({ site: { enabled: true, target: "auto" } });
+    open({ global: { ...globalDefaults, target: "auto" }, site: { enabled: true } });
     await enabledSwitch();
     expect(screen.getByRole("radiogroup", { name: "One session for" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "This site" })).toBeNull();
   });
 
   it("writes what resetField produces for a site's own grouping", async () => {
-    open({ site: { enabled: true, target: "auto", grouping: "shared" } });
+    open({ global: { ...globalDefaults, target: "auto" }, site: { enabled: true, grouping: "shared" } });
     fireEvent.click(await screen.findByRole("button", { name: "This site" }));
     expect(screen.getByText("All pages applies only to example.com.")).toBeTruthy();
     fireEvent.click(screen.getByRole("menuitem", { name: "Use the default here Each page" }));
-    await waitFor(() => expect(writeSiteSettings).toHaveBeenLastCalledWith(7, { enabled: true, target: "auto" }, preserved));
+    await waitFor(() => expect(writeSiteSettings).toHaveBeenLastCalledWith(7, { enabled: true }, preserved));
     expect(writeGlobalDefaults).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole("button", { name: "This site" })).toBeNull());
   });
 
   it("writes what promoteField produces for a site's own grouping", async () => {
-    open({ site: { enabled: true, target: "auto", grouping: "shared" } });
+    open({ global: { ...globalDefaults, target: "auto" }, site: { enabled: true, grouping: "shared" } });
     fireEvent.click(await screen.findByRole("button", { name: "This site" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Make this the default for all sites" }));
-    await waitFor(() => expect(writeGlobalDefaults).toHaveBeenCalledWith({ ...globalDefaults, grouping: "shared" }));
-    expect(writeSiteSettings).toHaveBeenLastCalledWith(7, { enabled: true, target: "auto" }, preserved);
+    await waitFor(() => expect(writeGlobalDefaults).toHaveBeenCalledWith({ ...globalDefaults, target: "auto", grouping: "shared" }));
+    expect(writeSiteSettings).toHaveBeenLastCalledWith(7, { enabled: true }, preserved);
     await waitFor(() => expect(screen.queryByRole("button", { name: "This site" })).toBeNull());
   });
 });
@@ -467,12 +483,12 @@ describe("writes", () => {
 
 describe("starting and choosing sessions", () => {
   it("starts the page's session with the default model, writes it to the site entry and re-activates the open panel", async () => {
-    open({ site: { enabled: true } });
+    open({ site: { enabled: true, target: "page" } });
     await enabledSwitch();
     fireEvent.change(nameField(), { target: { value: "checkout-review" } });
     fireEvent.click(screen.getByRole("button", { name: "Start session" }));
     await waitFor(() => expect(startSession).toHaveBeenCalledWith({ page: PAGE, prefix: "checkout-review", runtime: claude }));
-    await waitFor(() => expect(writeSiteSettings).toHaveBeenLastCalledWith(7, { enabled: true, session: "s-new" }, { preserveSession: false }));
+    await waitFor(() => expect(writeSiteSettings).toHaveBeenLastCalledWith(7, { enabled: true, target: "page", session: "s-new" }, { preserveSession: false }));
     expect(writeGlobalDefaults).not.toHaveBeenCalled();
     expect(clientOptions).toEqual([{ server: gavel, project: "acme" }, { server: gavel, project: "acme" }]);
     await waitFor(() => expect(activations()).toHaveLength(1));
@@ -482,7 +498,7 @@ describe("starting and choosing sessions", () => {
   });
 
   it("starts the session on the site's own default model", async () => {
-    open({ site: { enabled: true, runtime: codex } });
+    open({ site: { enabled: true, target: "page", runtime: codex } });
     await enabledSwitch();
     fireEvent.change(nameField(), { target: { value: "checkout-review" } });
     fireEvent.click(screen.getByRole("button", { name: "Start session" }));
@@ -491,7 +507,7 @@ describe("starting and choosing sessions", () => {
 
   it("shows gavel's failure inline and writes nothing when the session cannot be started", async () => {
     startSession.mockRejectedValue(new Error("prefix is required (POST /api/v1/comments/agent-sessions, HTTP 400)"));
-    open({ site: { enabled: true } });
+    open({ site: { enabled: true, target: "page" } });
     await enabledSwitch();
     fireEvent.click(screen.getByRole("button", { name: "Start session" }));
     expect((await screen.findByRole("alert")).textContent).toContain("HTTP 400");
@@ -500,11 +516,11 @@ describe("starting and choosing sessions", () => {
   });
 
   it("uses a running session as the page's session without starting one", async () => {
-    open({ site: { enabled: true } });
+    open({ site: { enabled: true, target: "page" } });
     await enabledSwitch();
     fireEvent.click(await screen.findByRole("button", { name: "Use an existing session" }));
     fireEvent.click(await within(screen.getByRole("region", { name: "Existing sessions" })).findByRole("button", { name: /Review changes/ }));
-    await waitFor(() => expect(writeSiteSettings).toHaveBeenLastCalledWith(7, { enabled: true, session: "s-1" }, { preserveSession: false }));
+    await waitFor(() => expect(writeSiteSettings).toHaveBeenLastCalledWith(7, { enabled: true, target: "page", session: "s-1" }, { preserveSession: false }));
     expect(startSession).not.toHaveBeenCalled();
     await waitFor(() => expect(activations()).toHaveLength(1));
   });
@@ -713,7 +729,7 @@ describe("settings view", () => {
 
   it("starts sessions on the new default model after it changes in Settings", async () => {
     vi.mocked(fetchRuntimeCatalog).mockResolvedValue(MODELS);
-    open({ site: { enabled: true } });
+    open({ site: { enabled: true, target: "page" } });
     await openSettings();
     await pickModel("Codex example");
     await waitFor(() => expect(writeSiteSettings).toHaveBeenCalled());

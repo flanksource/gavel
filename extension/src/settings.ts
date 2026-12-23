@@ -1,7 +1,7 @@
 import type { AgentSessionGrouping, AgentSessionRuntime } from "../contracts/agent-session-store";
 import { validateParentOrigin } from "../host/bridge-parse";
 import { matchesBookmarkletParent, type GavelPanelFrame } from "../host/origin";
-import { parseGrouping, parseRuntime, removedAgentError, type SessionTarget, type SiteSettings } from "../host/site-settings";
+import { DEFAULT_TARGET, parseGrouping, parseRuntime, parseSessionTarget, removedAgentError, siteTarget, type SessionTarget, type SiteSettings } from "../host/site-settings";
 
 export const DEFAULT_GAVEL = "http://localhost:9092";
 /** How agent sessions are grouped when neither the site nor the global defaults say. */
@@ -10,11 +10,12 @@ export const DEFAULT_GROUPING: AgentSessionGrouping = "page";
 /**
  * Global defaults and per-site overrides are separate entries in `chrome.storage.local`.
  * `session` is the global session: the one agent session every site that targets "global" sends its comments to.
+ * `target` is where comments go on every site that does not choose for itself, `DEFAULT_TARGET` when unset.
  */
-export type GlobalDefaults = { server: string; project?: string; runtime?: AgentSessionRuntime; grouping?: AgentSessionGrouping; session?: string };
+export type GlobalDefaults = { server: string; project?: string; runtime?: AgentSessionRuntime; grouping?: AgentSessionGrouping; session?: string; target?: SessionTarget };
 /**
  * What a tab's grabber runs with: global defaults with the site's entry on top, validated.
- * `session` is the one comments go to by default, resolved from `target` (none for `auto`, where Gavel routes); `pageSession` and
+ * `session` is the one comments go to by default, resolved from `target` (none for `ai` and `auto`, where Gavel routes); `pageSession` and
  * `globalSession` are the two candidates it was resolved from.
  */
 export type EffectiveSettings = Omit<GlobalDefaults, "session"> & { session?: string; pageSession?: string; globalSession?: string; target?: SessionTarget; enabled?: true };
@@ -57,8 +58,9 @@ export function effectiveSettings(global: GlobalDefaults, site: SiteSettings): E
   if (grouping !== undefined) merged.grouping = grouping;
   if (site.session !== undefined) merged.pageSession = site.session;
   if (global.session !== undefined) merged.globalSession = global.session;
-  if (site.target !== undefined) merged.target = site.target;
-  const session = site.target === "global" ? global.session : site.target === "auto" ? undefined : site.session;
+  const target = siteTarget(site) ?? global.target ?? DEFAULT_TARGET;
+  merged.target = target;
+  const session = target === "global" ? global.session : target === "page" ? site.session : undefined;
   if (session !== undefined) merged.session = session;
   if (site.enabled) merged.enabled = true;
   return usable(merged);
@@ -70,17 +72,18 @@ export function parseGlobalDefaults(stored: unknown): GlobalDefaults {
   const value = stored as Record<string, unknown>;
   if ("agent" in value) throw removedAgentError("Stored global defaults");
   for (const key of Object.keys(value))
-    if (!["backend", "server", "project", "runtime", "grouping", "session"].includes(key)) throw new Error(`Stored global defaults have unknown field "${key}"`);
+    if (!["backend", "server", "project", "runtime", "grouping", "session", "target"].includes(key)) throw new Error(`Stored global defaults have unknown field "${key}"`);
   if (value["backend"] !== undefined && value["backend"] !== "gavel") throw new Error("The playground backend was removed; discard these defaults and configure Gavel");
   if (typeof value["server"] !== "string") throw new Error(`Global default server must be a string, got ${JSON.stringify(value["server"])}`);
   const project = value["project"];
   if (project !== undefined && (typeof project !== "string" || project === "")) throw new Error(`Global default project must be a non-empty string, got ${JSON.stringify(project)}`);
   const runtime = value["runtime"] === undefined ? undefined : parseRuntime(value["runtime"], "Global default");
   const grouping = value["grouping"] === undefined ? undefined : parseGrouping(value["grouping"], "Global default");
+  const target = value["target"] === undefined ? undefined : parseSessionTarget(value["target"], "Global default");
   const session = value["session"];
   if (session !== undefined && (typeof session !== "string" || session === "")) throw new Error(`Global default session must be a non-empty string, got ${JSON.stringify(session)}`);
   const checked = usable({ server: value["server"], ...(project ? { project } : {}) });
-  return { server: checked.server, ...(project ? { project } : {}), ...(runtime ? { runtime } : {}), ...(grouping ? { grouping } : {}), ...(session ? { session } : {}) };
+  return { server: checked.server, ...(project ? { project } : {}), ...(runtime ? { runtime } : {}), ...(grouping ? { grouping } : {}), ...(session ? { session } : {}), ...(target ? { target } : {}) };
 }
 
 /** The bundled panel and TODO form the injected host frames. */
@@ -123,7 +126,7 @@ export function panelTarget(options: { search: string; ancestorOrigin: string | 
   validateParentOrigin(parentOrigin);
   if (!matchesBookmarkletParent({ expected: parentOrigin, received: options.ancestorOrigin }))
     throw new Error(`Grabber panel belongs to ${parentOrigin}, not the framing page ${options.ancestorOrigin}`);
-  const { server, project, runtime, grouping = DEFAULT_GROUPING, session: agentSession, target: sessionTarget = "page", pageSession, globalSession } = options.settings;
+  const { server, project, runtime, grouping = DEFAULT_GROUPING, session: agentSession, target: sessionTarget = DEFAULT_TARGET, pageSession, globalSession } = options.settings;
   if (!project) throw new Error("Grabber panel requires a gavel project");
   const bridgeSession = params.get("bridgeSession");
   if (!bridgeSession) throw new Error("Grabber panel requires a bridge session");

@@ -6,11 +6,15 @@ export const SITE_SETTINGS_KEY = "flanksource.grabber";
 export const GROUPINGS: readonly AgentSessionGrouping[] = ["shared", "page"];
 
 /**
- * Where this site's comments go: `global` is the one extension-wide session, `page` the agent session
+ * Where this site's comments go: `ai` has Gavel's AI deliver each comment to the session it belongs to, `global` is the one extension-wide session, `page` the agent session
  * remembered for this site, and `auto` leaves routing to Gavel (per `grouping`) while `site.session` stays remembered.
  */
-export type SessionTarget = "global" | "page" | "auto";
-export const SESSION_TARGETS: readonly SessionTarget[] = ["global", "page", "auto"];
+export type SessionTarget = "ai" | "global" | "page" | "auto";
+export const SESSION_TARGETS: readonly SessionTarget[] = ["ai", "global", "page", "auto"];
+/** Where comments go when neither the site nor the global defaults say. */
+export const DEFAULT_TARGET: SessionTarget = "ai";
+/** Stored for a site that has its own session but follows the global default target: without it, having a session means `page`. */
+export const FOLLOW_DEFAULT = "default";
 
 function oneOf(options: readonly string[]): string {
   return options.length < 3 ? options.join(" or ") : `${options.slice(0, -1).join(", ")} or ${options[options.length - 1]}`;
@@ -20,9 +24,21 @@ function oneOf(options: readonly string[]): string {
  * Only the fields that differ from the global defaults, plus the site's agent
  * session and whether the extension is enabled on this site. `enabled` is stored
  * only as `true`: switching it off removes the key. `session` is always the page
- * agent's id; `target` decides whether it, the global session or Gavel's own routing (`auto`) is the default.
+ * agent's id; `target` overrides the global default target (see `siteTarget`).
  */
-export type SiteSettings = { server?: string; project?: string; runtime?: AgentSessionRuntime; grouping?: AgentSessionGrouping; session?: string; target?: SessionTarget; enabled?: true };
+export type SiteSettings = { server?: string; project?: string; runtime?: AgentSessionRuntime; grouping?: AgentSessionGrouping; session?: string; target?: SessionTarget | typeof FOLLOW_DEFAULT; enabled?: true };
+
+/** The target this site sets for itself; undefined when it follows the global default. A site with its own session and no stored target sends to that session. */
+export function siteTarget(site: SiteSettings): SessionTarget | undefined {
+  if (site.target === FOLLOW_DEFAULT) return undefined;
+  return site.target ?? (site.session === undefined ? undefined : "page");
+}
+
+/** The site entry following the global default target. */
+export function followDefaultTarget(site: SiteSettings): SiteSettings {
+  const { target: _target, ...rest } = site;
+  return site.session === undefined ? rest : { ...rest, target: FOLLOW_DEFAULT };
+}
 
 const TEXT_FIELDS = ["server", "project", "session"] as const;
 const FIELDS = [...TEXT_FIELDS, "runtime", "grouping", "target", "enabled"];
@@ -83,7 +99,7 @@ export function parseSiteSettings(raw: string | null): SiteSettings {
   }
   if (parsed["runtime"] !== undefined) site.runtime = parseRuntime(parsed["runtime"], "Grabber settings");
   if (parsed["grouping"] !== undefined) site.grouping = parseGrouping(parsed["grouping"], "Grabber settings");
-  if (parsed["target"] !== undefined) site.target = parseSessionTarget(parsed["target"], "Grabber settings");
+  if (parsed["target"] !== undefined) site.target = parsed["target"] === FOLLOW_DEFAULT ? FOLLOW_DEFAULT : parseSessionTarget(parsed["target"], "Grabber settings");
   if (parsed["enabled"] !== undefined) {
     if (parsed["enabled"] !== true) throw new Error(`Grabber settings enabled must be true (remove the key to disable), got ${JSON.stringify(parsed["enabled"])}`);
     site.enabled = true;
@@ -109,11 +125,10 @@ export function withSiteSession(raw: string | null, session: string | null): str
   return serializeSiteSettings(site);
 }
 
-/** The stored entry with only the target changed; `page` is the default, so choosing it removes the key. */
+/** The stored entry with only the target changed. */
 export function withSiteTarget(raw: string | null, target: SessionTarget): string | null {
   const site = parseSiteSettings(raw);
-  if (parseSessionTarget(target, "Grabber settings") === "page") delete site.target;
-  else site.target = target;
+  site.target = parseSessionTarget(target, "Grabber settings");
   return serializeSiteSettings(site);
 }
 

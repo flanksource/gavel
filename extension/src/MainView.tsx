@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { Button } from "@flanksource/clicky-ui";
 import { UiSliders } from "@flanksource/clicky-ui/icons";
-import { EnableCard } from "../agents/EnableCard";
+import { EnableCard, ROUTES } from "../agents/EnableCard";
 import type { AgentSessionGrouping, AgentSessionRuntime } from "../contracts/agent-session-store";
+import { DEFAULT_TARGET } from "../host/site-settings";
 import { pickerSessions } from "./picker-sessions";
-import { editField, promoteField, resetField } from "./popup-model";
+import { editField, isSiteOnly, promoteField, resetField } from "./popup-model";
 import { ProjectSelect } from "./ProjectSelect";
 import { ScopeMenu } from "./ScopeMenu";
 import { DEFAULT_GROUPING, effectiveSettings, sameJson } from "./settings";
@@ -53,6 +54,20 @@ function GroupingMenu({ ready, store, own }: { ready: Ready; store: PopupStore; 
   );
 }
 
+/** Where comments go is chosen apart from the project and the model: a site can override any one of them and follow the defaults for the rest. */
+function TargetMenu({ ready, store }: { ready: Ready; store: PopupStore }) {
+  const { host, stored } = ready;
+  return (
+    <ScopeMenu
+      host={host}
+      valueLabel={ROUTES[effectiveSettings(stored.global, stored.site).target ?? DEFAULT_TARGET].label}
+      defaultLabel={ROUTES[stored.global.target ?? DEFAULT_TARGET].label}
+      onReset={() => void store.edit(before => resetField(before, "target"))}
+      onPromote={() => void store.edit(before => promoteField(before, "target"))}
+    />
+  );
+}
+
 /** The model a session started from the card runs on: the saved default until the card's bar picks another, and the new default again once that changes. */
 function useStartRuntime(saved: AgentSessionRuntime | undefined) {
   const [picked, setPicked] = useState<{ base: AgentSessionRuntime | undefined; value: AgentSessionRuntime }>();
@@ -91,7 +106,7 @@ export function MainView({ ready, store, choices, onSettings }: ViewProps & { on
       setup={choices.withheld
         ? <BlockedNotice className="mx-4 mt-3" host={dashboardHost(choices.withheld)} onAllow={choices.grant} onUseAnother={onSettings} />
         : !hasProject && <FirstRunSteps dashboard={{ host: dashboardHost(effective.server), projects: choices.projects, error: choices.connectionError }} onChangeDashboard={onSettings} onProject={chooseFirstProject} />}
-      target={{ value: site.target ?? "page", onChange: target => void store.chooseTarget(target) }}
+      target={{ value: effective.target ?? DEFAULT_TARGET, onChange: target => void store.chooseTarget(target), menu: isSiteOnly(stored, "target") ? <TargetMenu ready={ready} store={store} /> : undefined }}
       runtime={{ ...startRuntime, catalog: choices.catalog }}
       grouping={{ value: effective.grouping ?? DEFAULT_GROUPING, onChange: grouping => void store.edit(before => editField(before, "grouping", grouping)), menu: site.grouping === undefined ? undefined : <GroupingMenu ready={ready} store={store} own={site.grouping} /> }}
       sessions={{

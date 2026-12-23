@@ -46,6 +46,8 @@ export type StoredAgentRun = {
   error?: string;
   /** The live captain session it went to, when not the playground's own; `channel` once delivered. */
   target?: { label: string; channel?: string };
+  /** Why AI delivery chose this session. */
+  reason?: string;
   /** When the agent first replied in the thread after the hand-off. */
   repliedAt?: string;
 };

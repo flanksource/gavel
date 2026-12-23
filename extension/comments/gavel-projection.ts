@@ -31,6 +31,7 @@ export type NativeAgentRun = {
   state: string;
   error?: string;
   target?: { label: string; channel?: string };
+  reason?: string;
 };
 export type Content = {
   playground: Partial<StoredComment> & { page: string };
@@ -129,6 +130,7 @@ function agentRunFor(run: NativeAgentRun, messages: NativeMessage[]): StoredAgen
     state: run.state as StoredAgentRun["state"],
     ...(run.error ? { error: run.error } : {}),
     ...(run.target ? { target: run.target } : {}),
+    ...(run.reason ? { reason: run.reason } : {}),
   };
 }
 
