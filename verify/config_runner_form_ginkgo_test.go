@@ -31,6 +31,9 @@ var _ = Describe("runner form", func() {
 			RemoteRunner{Kubernetes: &KubernetesRunner{Image: image, Context: "kind-dev", Resources: DefaultKubernetesResources}, WorkDir: "/w",
 				Sync: RemoteRunnerSync{Mode: SyncGit, Down: []string{"out/**"}, Exclude: []string{"node_modules/"}},
 				Env:  RemoteEnv{Forward: []string{"GITHUB_*"}, Set: map[string]string{"CI": "true"}}}),
+		Entry("kubernetes with a tool", RunnerForm{Runtime: RuntimeKubernetes, Image: image, Tools: []string{"acme-cli=registry.example/acme/tool:v1#/usr/local/bin/acme-cli"}},
+			RemoteRunner{Kubernetes: &KubernetesRunner{Image: image, Resources: DefaultKubernetesResources,
+				Tools: []KubernetesTool{{Name: "acme-cli", Image: "registry.example/acme/tool:v1", Path: "/usr/local/bin/acme-cli"}}}}),
 		Entry("https with env", RunnerForm{Runtime: RuntimeHTTPS, URL: "https://ci.example/gavel", EnvForward: []string{"CI"}},
 			RemoteRunner{HTTPS: &HTTPSRunner{URL: "https://ci.example/gavel"}, Env: RemoteEnv{Forward: []string{"CI"}}}),
 	)
@@ -103,7 +106,7 @@ var _ = Describe("runner form", func() {
 		Entry("docker", false, RuntimeDocker, append(containerFormKeys(), "network", "volumes"), []string{"name", "runtime", "image"}),
 		Entry("podman", false, RuntimePodman, append(containerFormKeys(), "network", "volumes"), []string{"name", "runtime", "image"}),
 		Entry("kubernetes", false, RuntimeKubernetes, append(containerFormKeys(), "cluster", "namespace",
-			"cpuRequest", "cpuLimit", "memoryRequest", "memoryLimit", "ephemeralStorageRequest", "ephemeralStorageLimit"), []string{"name", "runtime", "image"}),
+			"cpuRequest", "cpuLimit", "memoryRequest", "memoryLimit", "ephemeralStorageRequest", "ephemeralStorageLimit", "tools"), []string{"name", "runtime", "image"}),
 	)
 
 	It("offers the detected clusters and takes its descriptions from the config schema", func() {

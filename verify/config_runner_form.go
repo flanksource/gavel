@@ -61,6 +61,8 @@ type RunnerForm struct {
 	MemoryLimit             string `json:"memoryLimit,omitempty"`
 	EphemeralStorageRequest string `json:"ephemeralStorageRequest,omitempty"`
 	EphemeralStorageLimit   string `json:"ephemeralStorageLimit,omitempty"`
+	// Tools are kubernetes tools as name=image#/path/in/image.
+	Tools []string `json:"tools,omitempty"`
 }
 
 // NewRunnerForm is the form showing r, with the work dir, sync mode and down
@@ -94,6 +96,9 @@ func NewRunnerForm(r RemoteRunner) RunnerForm {
 		f.Runtime, f.Image, f.Namespace, f.Cluster = RuntimeKubernetes, r.Kubernetes.Image, r.Kubernetes.Namespace, r.Kubernetes.Context
 		if r.Kubernetes.Connection != "" {
 			f.Cluster = r.Kubernetes.Connection
+		}
+		for _, tool := range r.Kubernetes.Tools {
+			f.Tools = append(f.Tools, tool.String())
 		}
 	}
 	return f
@@ -165,7 +170,11 @@ func (f RunnerForm) Runner(base RemoteRunner) (RemoteRunner, error) {
 	case RuntimeDocker, RuntimePodman:
 		r.Docker = f.docker(base.Docker)
 	case RuntimeKubernetes:
-		r.Kubernetes = f.kubernetes(base.Kubernetes)
+		k, err := f.kubernetes(base.Kubernetes)
+		if err != nil {
+			return RemoteRunner{}, err
+		}
+		r.Kubernetes = k
 	default:
 		return RemoteRunner{}, fmt.Errorf("runtime %q: want ssh, https, docker, podman, kubernetes or proxy", f.Runtime)
 	}
@@ -193,12 +202,19 @@ func (f RunnerForm) docker(base *DockerRunner) *DockerRunner {
 	return &d
 }
 
-func (f RunnerForm) kubernetes(base *KubernetesRunner) *KubernetesRunner {
+func (f RunnerForm) kubernetes(base *KubernetesRunner) (*KubernetesRunner, error) {
 	k := KubernetesRunner{}
 	if base != nil {
 		k = *base
 	}
-	k.Image, k.Namespace, k.Context, k.Connection = f.Image, f.Namespace, f.Cluster, ""
+	k.Image, k.Namespace, k.Context, k.Connection, k.Tools = f.Image, f.Namespace, f.Cluster, "", nil
+	for _, spec := range f.Tools {
+		tool, err := ParseKubernetesTool(spec)
+		if err != nil {
+			return nil, err
+		}
+		k.Tools = append(k.Tools, tool)
+	}
 	k.Resources = KubernetesResources{
 		Requests: ResourceList{CPU: f.CPURequest, Memory: f.MemoryRequest, EphemeralStorage: f.EphemeralStorageRequest},
 		Limits:   ResourceList{CPU: f.CPULimit, Memory: f.MemoryLimit, EphemeralStorage: f.EphemeralStorageLimit},
@@ -206,7 +222,7 @@ func (f RunnerForm) kubernetes(base *KubernetesRunner) *KubernetesRunner {
 	if strings.HasPrefix(f.Cluster, connectionRefPrefix) {
 		k.Context, k.Connection = "", f.Cluster
 	}
-	return &k
+	return &k, nil
 }
 
 func unlessDefault(value, def string) string {

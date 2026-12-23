@@ -108,6 +108,9 @@ type KubernetesRunner struct {
 	// default (EffectiveResources).
 	Resources    KubernetesResources `yaml:"resources,omitempty" json:"resources,omitempty"`
 	NodeSelector map[string]string   `yaml:"nodeSelector,omitempty" json:"nodeSelector,omitempty"`
+	// Tools are files copied from other images into the pod, on the PATH of
+	// every command gavel runs there.
+	Tools []KubernetesTool `yaml:"tools,omitempty" json:"tools,omitempty"`
 }
 
 // RemoteRunnerSync chooses how the workspace reaches the runner and which

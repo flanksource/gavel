@@ -161,7 +161,10 @@ func (r RemoteRunner) validateKind() error {
 	if r.Kubernetes.Context != "" && r.Kubernetes.Connection != "" {
 		return errors.New("kubernetes: set one of context and connection, not both")
 	}
-	return r.Kubernetes.validateResources()
+	if err := r.Kubernetes.validateResources(); err != nil {
+		return err
+	}
+	return r.Kubernetes.validateTools()
 }
 
 const defaultSSHPort = 22
