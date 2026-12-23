@@ -39,6 +39,9 @@ func TestTheRunsToTakeOverAreThoseLeftRunningWithoutTheirServe(t *testing.T) {
 	}
 	detached, detachedPrompt := run("running", "running", time.Second, "attached", "resumed", "detached", "suspended")
 	crashed, crashedPrompt := run("running", "running", 5*time.Minute, "attached")
+	// Its process started, but it had said nothing yet when its serve detached.
+	quiet, quietPrompt := run("provisioning", "running", time.Second, "attached", "detached")
+	run("provisioning", "running", 5*time.Minute)                             // its process never started
 	run("running", "running", time.Second, "attached")                        // its serve still drives it
 	run("running", "running", time.Second, "attached", "detached", "adopted") // already being taken over
 	run("running", "running", 5*time.Minute)                                  // never said where it runs
@@ -52,6 +55,7 @@ func TestTheRunsToTakeOverAreThoseLeftRunningWithoutTheirServe(t *testing.T) {
 	assert.ElementsMatch(t, []DetachedRun{
 		{SandboxRun: detached, PromptRun: detachedPrompt, Org: org, Detached: true},
 		{SandboxRun: crashed, PromptRun: crashedPrompt, Org: org},
+		{SandboxRun: quiet, PromptRun: quietPrompt, Org: org, Detached: true},
 		{SandboxRun: retaken, PromptRun: retakenPrompt, Org: org, Detached: true},
 	}, runs)
 }

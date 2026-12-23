@@ -584,7 +584,7 @@ func TestSubstrateRunnerRefusesToTakeOverARunThatIsNotRunning(t *testing.T) {
 
 	hosted.runner.TakeOver = finished.ID
 	_, err = hosted.runner.Run(t.Context(), step())
-	require.EqualError(t, err, "take over sandbox run "+finished.ID.String()+": it is succeeded, not running")
+	require.EqualError(t, err, "take over sandbox run "+finished.ID.String()+": it is succeeded, so it no longer runs")
 }
 
 // spendOn files a call of org's to model costing usd with tokens input tokens, now, as ingesting

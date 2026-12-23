@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	captaindb "github.com/flanksource/captain/pkg/database"
 	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/captain/pkg/substrate"
 	clickytask "github.com/flanksource/clicky/task"
@@ -791,8 +792,8 @@ func (d *Dispatcher) ResumeRun(ctx context.Context, id uuid.UUID, scope tenant.S
 	switch {
 	case record.Org != scope.OrgID:
 		return nil, fmt.Errorf("take over sandbox run %s: it is another organization's", id)
-	case record.Status != "running":
-		return nil, fmt.Errorf("take over sandbox run %s: it is %s, not running", id, record.Status)
+	case record.Status != "provisioning" && record.Status != "running":
+		return nil, fmt.Errorf("take over sandbox run %s: it is %s, so it no longer runs", id, record.Status)
 	case record.Spec.Kind != "agent":
 		return nil, fmt.Errorf("take over sandbox run %s: it is a %s run, and only agent runs run on without serve", id, record.Spec.Kind)
 	}
@@ -830,6 +831,16 @@ func (d *Dispatcher) ResumeRun(ctx context.Context, id uuid.UUID, scope tenant.S
 	run := d.following(ctx, id, scope.OrgID, record.Spec, recordedRun{keys: keys}, ticket, token, writer, stored)
 	run.Attachment, run.Relayed = json.RawMessage(*row.Attachment), row.RelayedMessages
 	return run, nil
+}
+
+// Adopted records that this serve takes over run id, which a serve before it left running, so no
+// later pass takes it over again while this serve follows it.
+func (d *Dispatcher) Adopted(ctx context.Context, id uuid.UUID) error {
+	if err := d.DB.WithContext(ctx).Exec(`INSERT INTO sandbox_run_events (run_id, source, kind, message) VALUES (?, 'gavel', 'adopted', ?)`,
+		id, "taken over by serve on "+captaindb.LocalHostID()).Error; err != nil {
+		return fmt.Errorf("record that serve takes over sandbox run %s: %w", id, err)
+	}
+	return nil
 }
 
 // runLogKey is where run id's log is stored in its organization's blob store.

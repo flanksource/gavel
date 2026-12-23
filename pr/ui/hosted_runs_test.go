@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -67,6 +68,9 @@ type inProcessSubstrate struct {
 	runs     []promptrun.Input
 	contexts []context.Context
 	canceled int
+	// holds keeps a run it starts running until its caller detaches, as captain's sandbox leaves a
+	// run its caller detached from running; a run taken over runs to its end.
+	holds bool
 }
 
 // selected is the sandbox the selection names: this one, keeping its options for its run.
@@ -135,8 +139,23 @@ func (r *substrateRun) RunRemote(ctx context.Context, in promptrun.Input, starte
 	spec := in.Resolved.Spec
 	spec.SetCwd(dir)
 	spec.Sandbox = &api.SandboxRef{Mode: api.SandboxOff}
+	s.mu.Lock()
+	holds := s.holds && len(in.TakeOver) == 0
+	s.mu.Unlock()
+	if len(in.TakeOver) == 0 {
+		in.OnEnvironmentEvent(promptrun.EnvironmentEvent{Kind: "attached", Message: "the run's process started",
+			Data: map[string]any{"environment": r.options["environment"], "process": "p-1"}})
+	}
 	if err := started(spec); err != nil {
 		return promptrun.Result{}, err
+	}
+	if holds {
+		<-ctx.Done()
+		if errors.Is(context.Cause(ctx), promptrun.ErrDetached) {
+			in.OnEnvironmentEvent(promptrun.EnvironmentEvent{Kind: "detached", Message: "left the run running"})
+			return promptrun.Result{}, fmt.Errorf("substrate run %s: %w", r.options["environment"], promptrun.ErrDetached)
+		}
+		return promptrun.Result{}, ctx.Err()
 	}
 	var agent captainai.Provider = planAgent{}
 	if s.agent != nil {
@@ -315,9 +334,16 @@ func TestHostedTodoRunsInASandboxJob(t *testing.T) {
 // the todo's outcome.
 func runsPlanStep(t *testing.T, h hostedRuns, title string, wait time.Duration) {
 	t.Helper()
-	db, creator := h.db, h.ada
 	todo, promptRunID := startPlanStep(t, h, title)
+	planStepSucceeds(t, h, todo, promptRunID, wait)
+}
 
+// planStepSucceeds checks within wait that the plan step of todo, Captain's run promptRunID, ran in
+// one sandbox run that succeeded, as Captain's run did, and that the plan was accepted as the
+// todo's outcome, once.
+func planStepSucceeds(t *testing.T, h hostedRuns, todo, promptRunID string, wait time.Duration) {
+	t.Helper()
+	db, creator := h.db, h.ada
 	var run struct {
 		Status string
 		Kind   string
@@ -377,6 +403,50 @@ func startPlanStep(t *testing.T, h hostedRuns, title string) (todo, promptRunID 
 	assert.Equal(t, "started", started["status"])
 	require.NotEmpty(t, started["promptRunId"])
 	return todo, started["promptRunId"].(string)
+}
+
+// A run the serve before this one detached from, as a deploy stops it, runs on in its environment;
+// this serve takes it over and the step finishes as the one run it is.
+func TestAHostedRunLeftRunningByTheServeBeforeIsTakenOverAndFinishes(t *testing.T) {
+	h := newHostedRuns(t, nil)
+	h.substrate.holds = true
+	todo, promptRunID := startPlanStep(t, h, "Fix the build")
+	require.Eventually(t, func() bool {
+		var attached bool
+		require.NoError(t, h.db.Raw(`SELECT count(*) > 0 FROM sandbox_runs r JOIN sandbox_run_events e ON e.run_id = r.id
+			WHERE r.todo_id = ? AND e.kind = 'attached'`, todo).Scan(&attached).Error)
+		return attached
+	}, 30*time.Second, 50*time.Millisecond, "the run reported where it lives")
+
+	detaching, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	require.NoError(t, todoRuns().Detach(detaching), "the serve stopping detaches from its run")
+	var promptRun struct{ State, Error string }
+	require.NoError(t, h.db.Raw(`SELECT state, coalesce(error, '') AS error FROM captain_prompt_runs WHERE id = ?`, promptRunID).Scan(&promptRun).Error)
+	assert.Equal(t, "running", promptRun.State, "the run runs on without the serve: %s", promptRun.Error)
+	runs, err := sandbox.DetachedRuns(t.Context(), h.db)
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	assert.Equal(t, promptRunID, runs[0].PromptRun.String())
+	assert.True(t, runs[0].Detached)
+
+	h.substrate.mu.Lock()
+	h.substrate.holds = false
+	h.substrate.mu.Unlock()
+	require.NoError(t, h.server.TakeOverRun(t.Context(), runs[0]))
+
+	planStepSucceeds(t, h, todo, promptRunID, 30*time.Second)
+	in, _, _ := h.substrate.handed()
+	assert.NotEmpty(t, in.TakeOver, "the run was taken over where it lives, not started again")
+	var sandboxRuns int64
+	require.NoError(t, h.db.Raw(`SELECT count(*) FROM sandbox_runs WHERE todo_id = ?`, todo).Scan(&sandboxRuns).Error)
+	assert.EqualValues(t, 1, sandboxRuns, "the step ran as the one sandbox run it started as")
+	var events []string
+	require.NoError(t, h.db.Raw(`SELECT kind FROM sandbox_run_events WHERE run_id = ? AND kind IN ('attached', 'detached', 'adopted') ORDER BY id`, runs[0].SandboxRun).Scan(&events).Error)
+	assert.Equal(t, []string{"attached", "detached", "adopted"}, events, "the take-over is recorded on the run")
+	runs, err = sandbox.DetachedRuns(t.Context(), h.db)
+	require.NoError(t, err)
+	assert.Empty(t, runs, "a run taken over is not taken over again")
 }
 
 func TestHostedTodoRunsNeedASandbox(t *testing.T) {
