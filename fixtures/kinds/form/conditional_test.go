@@ -96,7 +96,7 @@ var _ = Describe("a params: form with conditional properties", func() {
 		var results []fixtures.FixtureResult
 		Eventually(done).Should(Receive(&results))
 		Expect(results[0].Status).To(Equal(task.StatusPASS), results[0].Error)
-		Expect(outputsOf(results[0])["cluster"]).To(Equal("connection://acme"))
+		Expect(outputsOf(results[0])["cluster"]).To(HaveField("Ref", "connection://acme"))
 		Expect(ran).To(Equal([]string{"inspect"}))
 	})
 

@@ -3,6 +3,7 @@ package fixtures
 import (
 	"context"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 )
@@ -23,12 +24,32 @@ const (
 	// is sent; outputRelayBatch sends it at once when that much is waiting.
 	outputRelayInterval = 100 * time.Millisecond
 	outputRelayBatch    = 32 << 10
-	// outputRelayLimit bounds what one remote step streams; past it the live
-	// view stops growing, and the step's result still has it all.
-	outputRelayLimit = 4 << 20
 )
 
 type stepOutputKey struct{}
+
+func (r *Runner) writeOutput(event workerEvent) error {
+	if event.Kind != workerEventOutput {
+		return fmt.Errorf("expected fixture output, received %q", event.Kind)
+	}
+	var writer io.Writer
+	switch event.Stream {
+	case outputStdout:
+		writer = r.options.Stdout
+	case outputStderr:
+		writer = r.options.Stderr
+	default:
+		return fmt.Errorf("unknown fixture stream %q", event.Stream)
+	}
+	if writer == nil {
+		return nil
+	}
+	n, err := writer.Write(event.Chunk)
+	if err == nil && n != len(event.Chunk) {
+		err = io.ErrShortWrite
+	}
+	return err
+}
 
 // withStepOutput has every step evidence started under ctx copy what it keeps
 // of its stdout and stderr to relay.
@@ -49,7 +70,6 @@ type outputRelay struct {
 	mu      sync.Mutex
 	pending []workerEvent
 	waiting int
-	sent    int
 	timer   *time.Timer
 	closed  bool
 	err     error
@@ -62,26 +82,27 @@ func newOutputRelay(send func(workerEvent) error, step string) *outputRelay {
 func (o *outputRelay) write(stderr bool, p []byte) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.closed || o.sent >= outputRelayLimit {
+	if o.closed || o.err != nil {
 		return
 	}
-	p = p[:min(len(p), outputRelayLimit-o.sent)]
-	o.sent += len(p)
 	stream := outputStdout
 	if stderr {
 		stream = outputStderr
 	}
-	if last := len(o.pending) - 1; last >= 0 && o.pending[last].Stream == stream {
-		o.pending[last].Chunk = append(o.pending[last].Chunk, p...)
-	} else {
-		o.pending = append(o.pending, workerEvent{Version: workerProtocolVersion, Kind: workerEventOutput, StepID: o.step,
-			Stream: stream, Chunk: append([]byte(nil), p...)})
+	for len(p) > 0 && o.err == nil {
+		n := min(len(p), outputRelayBatch-o.waiting)
+		if last := len(o.pending) - 1; last < 0 || o.pending[last].Stream != stream {
+			o.pending = append(o.pending, workerEvent{Version: workerProtocolVersion, Kind: workerEventOutput, StepID: o.step, Stream: stream})
+		}
+		event := &o.pending[len(o.pending)-1]
+		event.Chunk = append(event.Chunk, p[:n]...)
+		o.waiting += n
+		p = p[n:]
+		if o.waiting == outputRelayBatch {
+			o.flushLocked()
+		}
 	}
-	o.waiting += len(p)
-	switch {
-	case o.waiting >= outputRelayBatch:
-		o.flushLocked()
-	case o.timer == nil:
+	if o.waiting > 0 && o.timer == nil {
 		o.timer = time.AfterFunc(outputRelayInterval, o.flush)
 	}
 }
@@ -100,6 +121,7 @@ func (o *outputRelay) flushLocked() {
 	for _, event := range o.pending {
 		if err := o.send(event); err != nil && o.err == nil {
 			o.err = err
+			break
 		}
 	}
 	o.pending, o.waiting = nil, 0
@@ -113,6 +135,9 @@ func (o *outputRelay) close() error {
 	o.flushLocked()
 	o.closed = true
 	if o.err != nil {
+		if o.step == "" {
+			return fmt.Errorf("stream fixture output: %w", o.err)
+		}
 		return fmt.Errorf("relay output of step %s: %w", o.step, o.err)
 	}
 	return nil

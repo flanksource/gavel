@@ -43,6 +43,7 @@ type QueryBinding struct {
 	Params      map[string]any
 	Columns     map[string]string
 	From        []string
+	FilterBy    []string
 	Connection  *dbconn.Resolved
 	Connections *dbconn.Connections
 }
@@ -95,7 +96,7 @@ func (b QueryBinding) validateConnection() error {
 func (b QueryBinding) resolve(ctx context.Context, req Request) (Result, error) {
 	resolved := b.Connection
 	if len(b.From) > 0 {
-		ref := linkedValue(req, b.From)
+		ref := linkedValue(req, "connection", b.From)
 		if ref == "" {
 			return Result{Label: "Choose " + strings.Join(b.From, ".") + " first"}, nil
 		}
@@ -104,11 +105,22 @@ func (b QueryBinding) resolve(ctx context.Context, req Request) (Result, error) 
 			return Result{}, fmt.Errorf("x-query connection %s=%q: %w", strings.Join(b.From, "."), ref, err)
 		}
 	}
+	var filter string
+	if len(b.FilterBy) > 0 {
+		filter = linkedValue(req, "filterBy", b.FilterBy)
+		if filter == "" {
+			return Result{Label: "Choose " + strings.Join(b.FilterBy, ".") + " first"}, nil
+		}
+	}
 	rows, truncated, err := b.read(ctx, resolved, req.Query)
 	if err != nil {
 		return Result{}, fmt.Errorf("x-query on %s: %w", b.target(resolved), err)
 	}
 	warnUnmappedColumns(rows, b.Columns)
+	if filter != "" {
+		column := b.FilterBy[len(b.FilterBy)-1]
+		rows = slices.DeleteFunc(rows, func(row map[string]any) bool { return row[column] != filter })
+	}
 	options, err := RowOptions(rows, b.Columns)
 	if err != nil {
 		return Result{}, err
@@ -161,10 +173,8 @@ func narrowOptions(options []schemaform.Option, search string, readTruncated boo
 	return matched, readTruncated
 }
 
-// linkedValue is the linked param's value: the browser's `connection` scope
-// param, else the terminal form's value at path.
-func linkedValue(req Request, path []string) string {
-	if scoped, ok := req.Scope["connection"]; ok {
+func linkedValue(req Request, param string, path []string) string {
+	if scoped, ok := req.Scope[param]; ok {
 		text, _ := scoped.(string)
 		return text
 	}

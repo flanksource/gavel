@@ -15,16 +15,29 @@ import (
 // PlainValue converts a typed value to the maps and slices CEL navigates. Step
 // outputs must hold only such plain values: a struct left in them is rewritten
 // by CEL evaluation, dropping its own JSON encoding (durations become integers).
+// A whole number stays an int64 and a decimal a float64 (PlainJSON).
 func PlainValue(value any) (any, error) {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return nil, fmt.Errorf("encode %T for CEL: %w", value, err)
 	}
-	var plain any
-	if err := json.Unmarshal(raw, &plain); err != nil {
+	plain, err := PlainJSON(raw)
+	if err != nil {
 		return nil, fmt.Errorf("decode %T for CEL: %w", value, err)
 	}
 	return plain, nil
+}
+
+// PlainJSON decodes a JSON document into maps, slices and scalars, keeping a
+// whole number as an int64 rather than a float64, so a bigint column prints as
+// 10946006, not 1.0946006e+07, and compares exactly. A whole number beyond
+// int64 is an error rather than a silently rounded float.
+func PlainJSON(raw []byte) (any, error) {
+	tree, err := decodeOrderedJSON(raw)
+	if err != nil {
+		return nil, err
+	}
+	return nativeConfig(tree)
 }
 
 // evalStepCEL evaluates a boolean CEL expression of a step — its `cel:`, a
@@ -71,7 +84,7 @@ func (s *StepContext) CELVars(outputs map[string]any) map[string]any {
 
 // ReservedRoots are the CEL and template roots a step id may not take: a step
 // with one of these ids is a load error. item and index are a foreach item's.
-var ReservedRoots = []string{"outputs", "env", "steps", "needs", "fixture", "tmp", "item", "index"}
+var ReservedRoots = []string{"monitors", "outputs", "env", "steps", "needs", "fixture", "tmp", "item", "index"}
 
 // rootIdentifier is what a step id must look like to be bound as a root: a
 // CEL identifier, which is also a Go template field name.
@@ -90,6 +103,9 @@ func IsRootID(id string) bool {
 // can be a root (IsRootID); the rest stay reachable through steps.<id>.
 func stepIDRoots(scope *StepScope) map[string]any {
 	roots := map[string]any{}
+	if monitors := scope.monitorSnapshot(); len(monitors) > 0 {
+		roots["monitors"] = monitors
+	}
 	for id, outputs := range scope.StepOutputs() {
 		if IsRootID(id) {
 			roots[id] = outputs

@@ -87,7 +87,46 @@ var _ = Describe("facet kind", func() {
 			fixtures.RunOptions{}, "options.pdf must be a map of pdf-only options, got string"),
 		Entry("runtime mode without a page exporter", `{"template":"Report.tsx","format":"html","mode":"runtime"}`, fixtures.RunOptions{},
 			"mode runtime needs a page runtime host: run with --ui"),
+		Entry("an absolute filename", `{"template":"Report.tsx","format":"pdf","filename":"/reports/Botswana"}`, fixtures.RunOptions{},
+			`filename "/reports/Botswana" must be relative to the output directory`),
+		Entry("a filename outside the output directory", `{"template":"Report.tsx","format":"pdf","filename":"../Botswana/G0000026"}`, fixtures.RunOptions{},
+			`filename "../Botswana/G0000026" must stay inside the output directory`),
+		Entry("a filename with an extension", `{"template":"Report.tsx","format":"pdf","filename":"Botswana/G0000026.pdf"}`, fixtures.RunOptions{},
+			`filename "Botswana/G0000026.pdf" must not carry an extension: each format adds its own`),
 	)
+
+	It("names each document after the templated filename, subdirectories included, under the output directory", func() {
+		installFakeFacet()
+		dir := fixtureDir()
+		path := filepath.Join(dir, "trace.fixture.yaml")
+		Expect(os.WriteFile(path, []byte(`kind: Fixture
+params:
+  type: object
+  properties:
+    country: {type: string, default: Botswana}
+    scheme: {type: string, default: G0000026}
+steps:
+  - id: report
+    kind: facet
+    template: Report.tsx
+    formats: [html, pdf]
+    output: traces
+    filename: '{{.params.country}}/{{.params.scheme}}'
+    data: {title: Nightly}
+`), 0o600)).To(Succeed())
+		file, err := fixtures.ParseFixtureFile(path, fixtures.ParseOptions{})
+		Expect(err).NotTo(HaveOccurred())
+
+		results, _, err := fixtures.RunNodes(context.Background(), []*fixtures.FixtureNode{file}, fixtures.RunOptions{WorkDir: dir})
+
+		Expect(err).NotTo(HaveOccurred())
+		report := results[len(results)-1]
+		Expect(report.Status).To(Equal(task.StatusPASS), report.Error)
+		out := filepath.Join(dir, "traces")
+		html, pdf := filepath.Join(out, "Botswana", "G0000026.html"), filepath.Join(out, "Botswana", "G0000026.pdf")
+		Expect(report.Metadata["outputs"]).To(Equal(map[string]any{"files": map[string]any{"html": html, "pdf": pdf}, "dir": out}))
+		Expect(os.ReadFile(pdf)).To(BeEquivalentTo(`pdf Report.tsx {"title":"Nightly"}`))
+	})
 
 	It("exports runtime mode through the host's page exporter, with --facet-runtime over the step's runtime", func() {
 		dir := fixtureDir()

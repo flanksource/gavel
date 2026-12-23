@@ -166,3 +166,42 @@ steps:
 		Expect(result.Status).To(Equal(task.StatusPASS), result.Error+result.CELTrace)
 	})
 })
+
+// nullableRowsProfile prints the rows a SQL detector returns when a joined
+// label is NULL, beside a bigint that must not turn into a float.
+const nullableRowsProfile = `profile: nullable
+provider:
+  type: exec
+  options:
+    command: printf
+    args: ['[{"ref":"C0000249","bytes":10946006},{"ref":null,"bytes":12000000}]']
+`
+
+var _ = Describe("query kind rows with a NULL label and a bigint", func() {
+	It("renders the NULL as empty text, the bigint as an integer, and compares it against a double", func() {
+		GinkgoT().Setenv("XDG_CONFIG_HOME", GinkgoT().TempDir())
+		dir := GinkgoT().TempDir()
+		writeFile(filepath.Join(dir, ".profiles", "nullable.yaml"), nullableRowsProfile)
+
+		result := runYAML(dir, `
+kind: Fixture
+steps:
+  - id: lint
+    kind: query
+    query: {profile: nullable}
+    cel: row.bytes == 10946006 && row.bytes > 0.5 && rows[1].bytes / 1000 == 12000
+    findings:
+      severity: warning
+      rule: large-activity
+      message: "[{{.row.ref}}] {{.row.bytes}} bytes of XMLData"
+`, fixtures.RunOptions{})
+
+		Expect(result.Status).To(Equal(task.StatusWarning), result.Error+result.CELTrace)
+		Expect(result.CELTrace).To(BeEmpty())
+		messages := []string{}
+		for _, violation := range findingsOf(result) {
+			messages = append(messages, *violation.Message)
+		}
+		Expect(messages).To(Equal([]string{"[C0000249] 10946006 bytes of XMLData", "[] 12000000 bytes of XMLData"}))
+	})
+})

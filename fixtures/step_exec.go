@@ -16,7 +16,10 @@ import (
 type StepRef struct {
 	ID   string `json:"id"`
 	Kind string `json:"kind"`
+	Icon string `json:"icon,omitempty"`
 }
+
+func (s StepSpec) ref() StepRef { return StepRef{ID: s.ID, Kind: s.Kind, Icon: s.Icon} }
 
 // runStep runs one fixture test through its Kind. It is the one execution path
 // for every frontend: render the step's config, Execute it (or Start it in the
@@ -132,11 +135,22 @@ func runKindUntimed(ctx context.Context, kind Kind, step *StepContext) (result F
 			return recordSkipped(skippedByIf(step), step, "if: "+spec.If)
 		}
 	}
+	if len(spec.FixtureMonitors)+len(spec.Monitors) > 0 {
+		return step.guarded(ctx, kind)
+	}
+	return runWorkload(ctx, kind, step)
+}
+
+func runWorkload(ctx context.Context, kind Kind, step *StepContext) (result FixtureResult) {
+	spec := step.Spec
 	remote, err := placeStep(ctx, kind, step)
 	if err != nil {
 		return stepError(step, err)
 	}
 	if remote != "" {
+		if err := step.admit(ctx); err != nil {
+			return stepError(step, err)
+		}
 		return runRemoteStep(ctx, kind, step, remote)
 	}
 	cleanup, err := prepareExecutable(ctx, kind, step, nil)
@@ -311,6 +325,9 @@ func runAttempts(ctx context.Context, kind Kind, step *StepContext) (stepRun, er
 			return step.Iteration.addTo(vars)
 		}}
 	outcome, attempts := retry.run(ctx, func(ctx context.Context) (StepOutcome, error) {
+		if err := step.admit(ctx); err != nil {
+			return StepOutcome{}, err
+		}
 		step.evidence = newStepEvidence(ctx, step.Opts.Progress)
 		return runHooked(ctx, step, func(ctx context.Context) (StepOutcome, error) {
 			outcome, err := kind.Execute(ctx, step)
@@ -341,7 +358,7 @@ func runAttempts(ctx context.Context, kind Kind, step *StepContext) (stepRun, er
 		for i := range attempts {
 			attempts[i].Result.Type = step.Spec.Kind
 			attempts[i].Result.Name = step.Test.Name
-			attempts[i].Result.Metadata["step"] = StepRef{ID: step.Spec.ID, Kind: step.Spec.Kind}
+			attempts[i].Result.Metadata["step"] = step.Spec.ref()
 		}
 		if len(attempts) > 0 {
 			attempts[len(attempts)-1].DurationMs += time.Since(finalStarted).Milliseconds()
@@ -460,6 +477,9 @@ func (o observation) carry(observed map[string]any) map[string]any {
 }
 
 func waitOn(ctx context.Context, observer Observer, step *StepContext, target observation, policy WaitPolicy) (WaitReport, map[string]any) {
+	if step.evidence.relay != nil {
+		step.ReportPhase("Waiting for completion")
+	}
 	return waiter{
 		policy: policy,
 		observe: func(ctx context.Context) (map[string]any, error) {
@@ -596,7 +616,7 @@ func stampStepMetadata(result *FixtureResult, spec StepSpec, outputs map[string]
 	if attempts == nil {
 		attempts = []AttemptReport{}
 	}
-	result.Metadata["step"] = StepRef{ID: spec.ID, Kind: spec.Kind}
+	result.Metadata["step"] = spec.ref()
 	result.Metadata["outputs"] = outputs
 	result.Metadata["exports"] = exports
 	result.Metadata["attempts"] = attempts

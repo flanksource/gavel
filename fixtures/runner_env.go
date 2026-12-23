@@ -16,7 +16,6 @@ import (
 	flanksourceContext "github.com/flanksource/commons/context"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/processruntime"
-	"github.com/flanksource/gomplate/v4"
 )
 
 // maxWorkers is RunnerOptions.MaxWorkers with its zero value resolved to serial
@@ -237,5 +236,5 @@ func freePort() (int, error) {
 
 // renderBuildTemplate renders a gomplate template for build commands
 func renderBuildTemplate(template string, data map[string]interface{}) (string, error) {
-	return gomplate.RunTemplate(data, gomplate.Template{Template: template, Strict: true})
+	return RenderGoTemplate(template, data)
 }

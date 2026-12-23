@@ -336,6 +336,7 @@ var _ = Describe("form kind", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(prompter.asked).To(HaveLen(1))
 			Expect(prompter.asked[0].Default).To(Equal(map[string]any{"expected": int64(3), "reload": false}))
+			Expect(prompter.asked[0].Labels).To(HaveKeyWithValue("file", path))
 		})
 	})
 

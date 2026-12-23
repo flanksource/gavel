@@ -32,16 +32,28 @@ var credentialEnv = []string{"KUBECONFIG", "AWS_SHARED_CREDENTIALS_FILE", "GOOGL
 // declared, without its runsOn, for the runner's gavel to resolve. The
 // returned cleanup removes the copied credentials once the worker exited.
 func (r *remoteStep) materializeConnections(ctx context.Context, request *workerRequest) (func(context.Context) error, error) {
+	test := request.Nodes[0].Test
+	if test.Connections != nil || test.Setup != nil || r.syncPrivate != "" || hasCredentialFiles(request.ScopeSeed) {
+		r.step.ReportPhase("Preparing connections")
+	}
 	if err := r.rejectLocalAzure(); err != nil {
 		return nil, err
 	}
-	test := request.Nodes[0].Test
 	connections, err := r.inlineConnections(ctx, test.Connections)
 	if err != nil {
 		return nil, err
 	}
 	test.Connections = connections
 	return r.copyCredentials(ctx, request.ScopeSeed)
+}
+
+func hasCredentialFiles(seed *ScopeSeed) bool {
+	for _, name := range credentialEnv {
+		if filepath.IsAbs(seed.Env[name]) {
+			return true
+		}
+	}
+	return false
 }
 
 // rejectLocalAzure fails a remote step under a setup whose Azure connection
@@ -235,6 +247,7 @@ func (r *remoteStep) copyCredentials(ctx context.Context, seed *ScopeSeed) (func
 	if !copied {
 		return noop, nil
 	}
+	r.copiedCredentials = true
 	return cleanup, nil
 }
 

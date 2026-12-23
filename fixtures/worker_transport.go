@@ -3,6 +3,7 @@ package fixtures
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -17,19 +18,18 @@ import (
 	"github.com/flanksource/gavel/slots"
 )
 
-// workerWire is the worker's side of the protocol: the request it reads, the
-// descriptor it writes events to, and the one it reads the parent's answers
-// from.
+// workerWire carries the request and the descriptor for worker events.
 type workerWire struct {
-	input   []byte
-	events  *os.File
-	answers *os.File
+	input  []byte
+	events *os.File
 }
 
 // workerTransport starts a fixture worker and carries the protocol to it: a
 // local process (processWorker) or a gavel on a remote runner (runnerWorker).
 // runWorker owns the event loop over either.
 type workerTransport interface {
+	// openAnswers gives the host the write end. The transport owns the reader.
+	openAnswers() (io.WriteCloser, error)
 	// run starts the worker over wire and returns once it exited.
 	run(ctx context.Context, wire workerWire) error
 	// kill stops a worker whose event stream can no longer be trusted.
@@ -43,15 +43,23 @@ type processWorker struct {
 	slots   slots.Limits
 	mu      sync.Mutex
 	process *cexec.Process
+	answers *os.File
 }
 
-func (w *processWorker) run(ctx context.Context, wire workerWire) error {
+func (w *processWorker) openAnswers() (io.WriteCloser, error) {
+	reader, writer, err := os.Pipe()
+	w.answers = reader
+	return writer, err
+}
+
+func (w *processWorker) run(ctx context.Context, wire workerWire) (err error) {
+	defer func() { err = errors.Join(err, w.answers.Close()) }()
 	args := []string{WorkerCommand}
 	if prmutation.Allowed(ctx) {
 		args = append(args, WorkerMutationsFlag)
 	}
 	p := cexec.NewExec(w.options.ExecutablePath, args...).WithCwd(w.options.WorkDir).WithContext(ctx).WithProcessGroup().
-		WithStdin(bytes.NewReader(wire.input)).WithExtraFiles([]*os.File{wire.events, wire.answers})
+		WithStdin(bytes.NewReader(wire.input)).WithExtraFiles([]*os.File{wire.events, w.answers})
 	if err := w.options.ProcessRuntime.Apply(p); err != nil {
 		return err
 	}
@@ -80,9 +88,18 @@ func (w *processWorker) kill() error {
 // stdin and stdout cross a container or pod exec, so the request and then the
 // answers go on stdin and the events come back on stdout (WorkerStdIO).
 type runnerWorker struct {
-	runner runnerapi.Runner
-	mu     sync.Mutex
-	cancel context.CancelFunc
+	runner  runnerapi.Runner
+	mu      sync.Mutex
+	cancel  context.CancelFunc
+	answers *io.PipeReader
+}
+
+func (w *runnerWorker) openAnswers() (io.WriteCloser, error) {
+	// Kubernetes may still be copying stdin after Exec returns. Closing only
+	// the writer delivers EOF to pending and late reads without holding an FD.
+	reader, writer := io.Pipe()
+	w.answers = reader
+	return writer, nil
 }
 
 // runnerWorkerStderrLimit bounds the worker's stderr a failure quotes.
@@ -98,7 +115,7 @@ func (w *runnerWorker) run(ctx context.Context, wire workerWire) error {
 	code, err := w.runner.Exec(ctx, runnerapi.ExecRequest{
 		Argv:   []string{w.runner.GavelPath(), WorkerCommand, WorkerStdioFlag},
 		Dir:    w.runner.SourceDir(),
-		Stdin:  io.MultiReader(bytes.NewReader(wire.input), wire.answers),
+		Stdin:  io.MultiReader(bytes.NewReader(wire.input), w.answers),
 		Stdout: wire.events,
 		Stderr: stderr,
 	})
