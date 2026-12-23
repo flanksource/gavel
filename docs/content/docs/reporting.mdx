@@ -1,3 +1,4 @@
+| `GET /api/tests/detail/<id>` | A step detail left out of a snapshot requested with `?details=deferred` |
 ---
 title: Reporting
 description: Export test and lint evidence, inspect snapshots, summarize CI results, and browse live or saved runs.
@@ -104,6 +105,8 @@ Use the printed server URL. The live UI streams changes and supports rerunning s
 curl -fsS http://localhost:8080/api/tests | jq '.tests[] | select(.failed) | .name'
 curl -N http://localhost:8080/api/tests/stream
 ```
+
+A fixture step can return a large result, such as a query with thousands of rows. Add `?details=deferred` to either snapshot endpoint to leave values over 64 KiB out of each `detail`. The test or attempt then carries `detail_deferred` with the `id` to read the whole detail by and its size in `bytes`. An id is valid until a later snapshot changes that detail. The test UI reads its snapshots this way.
 
 ### Traces
 

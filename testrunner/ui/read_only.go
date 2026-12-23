@@ -15,7 +15,7 @@ func RunReadRequest(method, path string) bool {
 		case "/api/tests", "/api/tests/stream", "/api/benchmarks", "/api/file", PageRuntimeMount, StepFilesMount:
 			return true
 		}
-		return false
+		return strings.HasPrefix(path, DetailsMount)
 	}
 	return true
 }

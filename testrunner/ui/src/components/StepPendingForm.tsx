@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { PromptForm, usePrompts, type Test } from '@flanksource/clicky-ui/data';
 import { connectionLookupFetcher, connectionsBase, promptsBase } from '../prompts';
 import { usesPageRuntime } from '../runtimePrompt';
+import { ReusableAnswers } from './ReusableAnswers';
 import { RuntimePromptForm } from './RuntimePromptForm';
 
 export interface StepPendingFormProps {
@@ -17,7 +18,8 @@ export interface StepPendingFormProps {
  * in the step's detail panel. It is the same pending prompt the header's
  * PromptIndicator lists, so answering here resolves it there too. A prompt with
  * a `page`, a `runtime` or `x-clicky-extensions` runs in the page runtime
- * (RuntimePromptForm); any other renders clicky-ui's PromptForm.
+ * (RuntimePromptForm); any other renders clicky-ui's PromptForm. Either can
+ * start from the values an earlier run answered it with (ReusableAnswers).
  */
 export function StepPendingForm({ node, owner, scope = {} }: StepPendingFormProps) {
   const lookupFetcher = useMemo(() => connectionLookupFetcher(scope), [scope.runId]);
@@ -28,17 +30,20 @@ export function StepPendingForm({ node, owner, scope = {} }: StepPendingFormProp
   if (pending.length === 0) return <p className="text-xs text-muted-foreground">No pending form for this step</p>;
   return (
     <div className="space-y-density-3">
-      {pending.map(prompt => usesPageRuntime(prompt) ? (
-        <RuntimePromptForm key={prompt.id} prompt={prompt} basePath={basePath} />
-      ) : (
-        <PromptForm
-          key={prompt.id}
-          prompt={prompt}
-          basePath={basePath}
-          lookupFetcher={lookupFetcher}
-          connectionApiBase={connectionsBase(scope)}
-          idPrefix={`step-prompt-${prompt.id}`}
-        />
+      {pending.map(asked => (
+        <ReusableAnswers key={asked.id} prompt={asked} basePath={basePath}>
+          {prompt => usesPageRuntime(prompt) ? (
+            <RuntimePromptForm prompt={prompt} basePath={basePath} />
+          ) : (
+            <PromptForm
+              prompt={prompt}
+              basePath={basePath}
+              lookupFetcher={lookupFetcher}
+              connectionApiBase={connectionsBase(scope)}
+              idPrefix={`step-prompt-${prompt.id}`}
+            />
+          )}
+        </ReusableAnswers>
       ))}
     </div>
   );
