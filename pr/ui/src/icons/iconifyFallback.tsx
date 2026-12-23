@@ -13,6 +13,7 @@
 // read.
 import { Icon as IconifyRuntimeIcon } from '@iconify/react';
 import { setFallbackIconProvider, type FallbackIconProps } from '@flanksource/clicky-ui/data';
+import { clickyIconProvider } from '@flanksource/clicky-ui/icons';
 
 import { setTagFallbackIcon } from './tags';
 
@@ -34,6 +35,8 @@ function RuntimeIcon({ name, className, size, alt }: FallbackIconProps) {
  * names) and this app's tag glyphs. Call once, before the first render.
  */
 export function registerIconifyFallback(): void {
-  setFallbackIconProvider(RuntimeIcon);
+  // clicky-ui's own names (a fixture step kind's x-icon: "terminal", "beaker")
+  // resolve offline first; only a name outside that set reaches Iconify.
+  setFallbackIconProvider(clickyIconProvider(RuntimeIcon));
   setTagFallbackIcon(({ name, className }) => <RuntimeIcon name={name} className={className} />);
 }

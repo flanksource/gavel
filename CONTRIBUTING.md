@@ -25,7 +25,7 @@ The editor uses `@flanksource/clicky-ui` from the sibling `../clicky-ui/packages
 
 Use `make build` for the Go binary. Run `go run ./cmd/gavel serve --dev` or `go run ./cmd/gavel edit --dev` to start a frontend from source. Deps prepares the Node and pnpm workspace when it starts Vite.
 
-Use `task ui:bundle` to build or reuse the local static assets. Set `GAVEL_WEB_ASSET_DIR=.bin/web-assets/dist` to serve this tree. `task ui:bundle UI_PROFILE=debug` includes source maps and writes to `.bin/web-assets-debug`.
+Use `task ui:bundle` to build or refresh the local static assets. A plain `make build` binary automatically serves `.bin/web-assets/dist` from the Gavel checkout when present. If the directory is absent, Gavel resolves the checkout’s release bundle. Set `GAVEL_WEB_ASSET_DIR` to select another directory, such as `.bin/web-assets-debug/dist` after running `task ui:bundle UI_PROFILE=debug`.
 
 For frontend-only checks after Clicky UI has been built:
 
@@ -178,7 +178,7 @@ gavel test --skip-hooks --framework ginkgo github/artifact_provider_ginkgo_test.
 
 Release CI builds changed frontends, publishes one package to GitHub Packages, and stages the verified files before compiling official binaries with `gavel_embed_assets`. A release tag stores the package pin and input fingerprints in `internal/webassets/assets-release.json`.
 
-From a source checkout, Gavel uses Deps to select the latest asset release from the checkout's Git history. Set `GAVEL_WEB_ASSET_PIN` to a specific pin file or `GAVEL_WEB_ASSET_TAG=bundle` to resolve the current registry tag. Asset loading reports the version used.
+From a source checkout, Gavel uses Deps to select the latest asset release from the checkout's Git history. Set `GAVEL_WEB_ASSET_PIN` to a specific pin file, or to a local bundle directory (a checkout's `.bin/web-assets` or its `dist`) to serve it from any directory, or set `GAVEL_WEB_ASSET_TAG=bundle` to resolve the current registry tag. Asset loading reports the version used.
 
 When the local build tree is no longer needed, remove `.bin/web-assets`. Deps keeps resolved packages under `deps-assets` next to the pnpm store. Remove unused unpacked entries there independently of `pnpm store prune`. Keep versions referenced by supported release tags available for reinstall and rollback. To roll back a release's assets, publish a release manifest that uses the earlier verified pin.
 - **The frontend has two builds — `build` ≠ `build:lib`.** `pnpm run build` emits only the embed

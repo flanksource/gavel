@@ -30,7 +30,7 @@ var frontends = []frontend{
 }
 
 type options struct {
-	output, previous, profile string
+	output, previous, profile, localClicky string
 }
 
 func main() {
@@ -38,6 +38,7 @@ func main() {
 	flag.StringVar(&opts.output, "out", ".bin/web-assets", "output tree with dist and input fingerprints")
 	flag.StringVar(&opts.previous, "previous", "", "previous verified tree with dist and input fingerprints")
 	flag.StringVar(&opts.profile, "profile", "production", "production or debug")
+	flag.StringVar(&opts.localClicky, "local-clicky", "", "clicky-ui sibling package directory to build against instead of the published package")
 	flag.Parse()
 	if err := prepare(opts); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -48,6 +49,13 @@ func main() {
 func prepare(opts options) error {
 	if opts.profile != "production" && opts.profile != "debug" {
 		return fmt.Errorf("unknown Gavel asset build profile %q", opts.profile)
+	}
+	if opts.localClicky != "" {
+		dir, err := filepath.Abs(opts.localClicky)
+		if err != nil {
+			return fmt.Errorf("resolve local clicky-ui %s: %w", opts.localClicky, err)
+		}
+		opts.localClicky = dir
 	}
 	previous := cmp.Or(opts.previous, opts.output)
 	if err := os.MkdirAll(filepath.Dir(opts.output), 0o755); err != nil {
@@ -78,13 +86,19 @@ func prepare(opts options) error {
 	}()
 	inputs := make(map[string]string, len(frontends))
 	for _, app := range frontends {
-		key, err := app.fingerprint(opts.profile)
+		key, err := app.fingerprint(opts.profile, opts.localClicky)
 		if err != nil {
 			return err
 		}
 		inputs[app.name] = key
 		destination := filepath.Join(stage, "dist", app.name)
-		if err := app.prepare(destination, filepath.Join(previous, "dist", app.name), last[app.name] == key, opts.profile); err != nil {
+		if err := app.prepare(prepareOptions{
+			destination: destination,
+			previous:    filepath.Join(previous, "dist", app.name),
+			reuse:       last[app.name] == key,
+			profile:     opts.profile,
+			localClicky: opts.localClicky,
+		}); err != nil {
 			return err
 		}
 	}
@@ -113,13 +127,19 @@ func readFingerprints(dir string, required bool) (map[string]string, error) {
 	return inputs, nil
 }
 
-func (app frontend) prepare(destination, previous string, reuse bool, profile string) error {
+type prepareOptions struct {
+	destination, previous, profile, localClicky string
+	reuse                                       bool
+}
+
+func (app frontend) prepare(opts prepareOptions) error {
+	destination, profile := opts.destination, opts.profile
 	if err := os.MkdirAll(destination, 0o755); err != nil {
 		return err
 	}
-	source := previous
-	if !reuse {
-		command := app.buildCommand(profile)
+	source := opts.previous
+	if !opts.reuse {
+		command := app.buildCommand(profile, opts.localClicky)
 		command.Stdout, command.Stderr = os.Stdout, os.Stderr
 		if err := command.Run(); err != nil {
 			return fmt.Errorf("build %s web assets: %w", app.name, err)
@@ -136,9 +156,14 @@ func (app frontend) prepare(destination, previous string, reuse bool, profile st
 	return os.CopyFS(destination, buildFiles{FS: os.DirFS(source), debug: profile == "debug"})
 }
 
-func (app frontend) buildCommand(profile string) *exec.Cmd {
+// buildCommand resolves dependencies as CI does; a local clicky-ui sibling is
+// the one exception, handed to vite.clicky.ts explicitly.
+func (app frontend) buildCommand(profile, localClicky string) *exec.Cmd {
 	command := exec.Command("task", "--force", app.task, "UI_PROFILE="+profile)
 	command.Env = append(command.Environ(), "CI=true")
+	if localClicky != "" {
+		command.Env = append(command.Env, "GAVEL_UI_LOCAL_CLICKY="+localClicky)
+	}
 	return command
 }
 
