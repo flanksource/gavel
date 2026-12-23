@@ -65,6 +65,7 @@ func procTree(samples []cexec.ProcessSample) []ProcNode {
 			MemoryRSS:  s.RSSBytes,
 			MemoryVMS:  s.VMSBytes,
 			OpenFiles:  s.OpenFiles,
+			UsageError: s.UsageError,
 		}
 	}
 	return nodes

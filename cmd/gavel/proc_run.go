@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/flanksource/clicky"
 	"github.com/flanksource/clicky/api"
+	"github.com/flanksource/gavel/internal/telemetry"
 	"github.com/flanksource/gavel/procfile"
 )
 
@@ -35,5 +36,11 @@ func runProcRun(opts ProcRunOptions) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A detached supervisor runs for days, so it can be profiled in place.
+	stopTelltale, err := telemetry.StartTelltale(opts.Detached, version)
+	if err != nil {
+		return nil, err
+	}
+	defer stopTelltale()
 	return nil, procfile.Run(workDir, opts.Procfile, opts.Names, opts.Profile, !opts.Detached)
 }

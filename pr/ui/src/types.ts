@@ -139,6 +139,8 @@ export interface ProcNode {
   memoryRss?: number;
   memoryVms?: number;
   openFiles?: number;
+  // Why its CPU and memory could not be read, when they are missing.
+  usageError?: string;
 }
 
 // ProcStatus mirrors pr/ui.procStatus — a project's Procfile supervision state.

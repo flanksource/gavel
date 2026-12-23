@@ -126,6 +126,7 @@ function ProcTree({ nodes }: { nodes: ProcNode[] }) {
               <span className="text-gray-400 ml-1">{node.pid}</span>
               {node.root && <span className="ml-1 text-primary">root</span>}
               {node.status && <span className="ml-1 text-gray-400">{node.status}</span>}
+              {node.usageError && <span className="ml-1 text-gray-400" title={node.usageError}>usage unavailable</span>}
             </td>
             <td className="px-2 text-right w-12">{cpuLabel(node)}</td>
             <td className="px-2 text-right w-16">{humanizeBytes(node.memoryRss)}</td>
