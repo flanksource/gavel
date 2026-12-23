@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -109,6 +110,10 @@ func (e *environment) RunRemote(ctx context.Context, in promptrun.Input, started
 	if e.holds {
 		select {
 		case <-ctx.Done():
+			// A caller that detaches leaves the run running, as captain's sandbox does.
+			if errors.Is(context.Cause(ctx), promptrun.ErrDetached) {
+				return promptrun.Result{}, fmt.Errorf("substrate run %s: %w", e.selection.Options["environment"], promptrun.ErrDetached)
+			}
 			return promptrun.Result{}, ctx.Err()
 		case <-time.After(10 * time.Second):
 			return promptrun.Result{}, errors.New("the run was never stopped")
@@ -494,6 +499,26 @@ func TestSubstrateRunnerStopsARunOnceItsModelCostBudgetIsUsedUp(t *testing.T) {
 	require.NoError(t, db.Raw(`SELECT status, status_message FROM sandbox_runs WHERE org_id = ?`, hosted.org).Scan(&row).Error)
 	assert.Equal(t, "cancelled", row.Status)
 	assert.Contains(t, row.StatusMessage, "stopped: budget used up")
+}
+
+// A serve that shuts down detaches from its runs, which run on in their environments for the serve
+// after it to take over: their sandbox runs stay running.
+func TestSubstrateRunnerLeavesARunItsCallerDetachesFromRunning(t *testing.T) {
+	env := &environment{t: t, holds: true}
+	hosted := newHostedRun(t, env)
+	ctx, detach := context.WithCancelCause(t.Context())
+	time.AfterFunc(200*time.Millisecond, func() { detach(promptrun.ErrDetached) })
+
+	_, err := hosted.runner.Run(ctx, step())
+	require.ErrorIs(t, err, promptrun.ErrDetached)
+	var row struct {
+		Status, StatusMessage string
+		FinishedAt            *time.Time
+	}
+	require.NoError(t, hosted.runner.Dispatcher.DB.Raw(`SELECT status, status_message, finished_at FROM sandbox_runs WHERE org_id = ?`, hosted.org).Scan(&row).Error)
+	assert.Equal(t, "running", row.Status, "the run runs on in its environment")
+	assert.Empty(t, row.StatusMessage)
+	assert.Nil(t, row.FinishedAt)
 }
 
 // spendOn files a call of org's to model costing usd with tokens input tokens, now, as ingesting

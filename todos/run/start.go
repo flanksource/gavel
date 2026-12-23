@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/flanksource/captain/pkg/promptrun"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/gavel/lifecycle"
 	"github.com/flanksource/gavel/todos"
@@ -184,14 +185,19 @@ func runStep(execCtx *todos.ExecutorContext, req Request, prepared *Prepared) er
 	err = settleOutcome(outcome, err, req.OnComplete, func(outcome *lifecycle1.StepOutcome, status string) error {
 		return prepared.Host.OnOutcome(execCtx, req.Todo, prepared.Step, outcome, status)
 	})
-	if err != nil && !outcome.Execution.Cancelled {
+	switch {
+	case errors.Is(err, promptrun.ErrDetached):
+		logger.Infof("todo run %s detached: it runs on for the serve that takes it over", Label(req.Todo))
+	case err != nil && !outcome.Execution.Cancelled:
 		logger.Warnf("todo run %s failed: %v", Label(req.Todo), err)
 	}
 	return err
 }
 
 // settleOutcome reports a finished run to its caller and then persists it,
-// returning the run's error joined with whatever the write added.
+// returning the run's error joined with whatever the write added. A run its
+// serve detached from has not finished: it runs on in its environment for the
+// serve that takes it over to settle, so nothing is reported or persisted.
 //
 // The order is the contract, not an accident of layout: a caller that prints what
 // the agent said must not lose it to a failing write, so report runs first and
@@ -205,6 +211,9 @@ func settleOutcome(
 	report func(*lifecycle1.StepOutcome, string, error),
 	persist func(*lifecycle1.StepOutcome, string) error,
 ) error {
+	if errors.Is(runErr, promptrun.ErrDetached) {
+		return runErr
+	}
 	status := outcome.Status
 	if runErr != nil && status == "" {
 		status = lifecycle.OutcomeKeep

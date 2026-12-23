@@ -801,6 +801,12 @@ func (d *Dispatcher) RecordRun(ctx context.Context, id uuid.UUID, scope tenant.S
 			<-stored
 			ticket.Release()
 			defer stop(nil)
+			if errors.Is(err, promptrun.ErrDetached) {
+				// The run runs on in its environment, for the serve after this one to take over:
+				// this serve only stops counting it.
+				_ = d.untrack(id)
+				return
+			}
 			status, message := "succeeded", ""
 			if err != nil {
 				status, message = "failed", err.Error()
