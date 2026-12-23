@@ -505,10 +505,12 @@ own `df`: 64 MiB written to its home count, 32 MiB written to `/tmp`, memory, do
 `IdleSuspend`: it leaves its worker, whose allocated actors, CPU and memory drop, and the next run
 resumes it with what it wrote to its home still there. With `-v` it logs how long resuming took.
 
-`TestRunsShareTheirOrganizationsCachesOnSubstrate` (`pr/ui`) runs a push check that downloads a Go
-module, then checks of another repository of the organization with `GOPROXY=off` until one finds the
-module in its cache. It needs gavel-proxy and its CSI node plugin installed, with Substrate's
-external volumes enabled and `csi.publish.stores` holding `go-mod`, and is skipped unless
+`TestRunsShareTheirOrganizationsCachesOnSubstrate` (`pr/ui`) runs push checks that download a Go module
+and an npm package and lint, until a check of another repository of the organization finds all three in
+its caches. It also checks that another branch's downloads aren't shared, that another organization's
+caches start empty, and that a run goes without them when gavel-proxy is down.
+It needs gavel-proxy and its CSI node plugin installed, with Substrate's external volumes enabled and
+`csi.publish.stores` holding `go-mod`, `go-build`, `pnpm` and `golangci-lint`, and is skipped unless
 `GAVEL_PROXY_URL` is gavel-proxy's address from the host. `GAVEL_PROXY_SECRETS` is a directory with
 gavel-proxy's `ca.crt`, its `service-token` and the grant key `grant.key`. gavel-proxy's
 `auth.issuer` must be `GAVEL_PROXY_SOURCE_URL`, an https address of the host in the cluster, which the
