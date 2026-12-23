@@ -15,6 +15,9 @@
         "endpoint": {
           "type": "string"
         },
+        "profile": {
+          "type": "string"
+        },
         "region": {
           "type": "string"
         },
@@ -337,6 +340,9 @@
           "type": "string"
         },
         "endpoint": {
+          "type": "string"
+        },
+        "profile": {
           "type": "string"
         },
         "region": {
@@ -5354,6 +5360,36 @@
                   "serviceAccount": {
                     "description": "Service account the pod runs as.",
                     "type": "string"
+                  },
+                  "tools": {
+                    "description": "Files copied from other images into the pod before it starts, on the PATH of every command gavel runs there.",
+                    "items": {
+                      "additionalProperties": false,
+                      "description": "A file an init container copies out of image with `cp \u003cpath\u003e /opt/gavel/tools/\u003cname\u003e`, so the image needs cp.",
+                      "properties": {
+                        "image": {
+                          "description": "Image the file is copied from.",
+                          "type": "string"
+                        },
+                        "name": {
+                          "description": "File name on PATH, unique among the tools: lowercase letters, digits and '-'.",
+                          "maxLength": 58,
+                          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                          "type": "string"
+                        },
+                        "path": {
+                          "description": "Absolute path of the file inside image.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "image",
+                        "path"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
                   }
                 },
                 "required": [

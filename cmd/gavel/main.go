@@ -15,6 +15,7 @@ import (
 	"github.com/flanksource/clicky/formatters"
 	"github.com/flanksource/clicky/mcp"
 	"github.com/flanksource/clicky/shutdown"
+	"github.com/flanksource/commons-db/connection/awssdk"
 	"github.com/flanksource/commons/logger"
 	"github.com/flanksource/commons/properties"
 	"github.com/flanksource/gavel/fixtures"
@@ -345,6 +346,10 @@ func main() {
 		}
 		os.Exit(0)
 	}
+	// AWS connections without static keys (shared profiles, SSO,
+	// credential_process) resolve through the SDK chain, in the CLI and in the
+	// fixture worker alike.
+	awssdk.Install()
 	if len(os.Args) >= 2 && len(os.Args) <= 3 && os.Args[1] == fixtures.WorkerCommand {
 		wio, err := fixtureWorkerIO(os.Args[2:])
 		if err == nil {
