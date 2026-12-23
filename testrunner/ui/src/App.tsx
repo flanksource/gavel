@@ -72,6 +72,7 @@ import {
 import { rebaseTraces, processMount, processSources, withProcessSource } from './traces';
 import type { RerunRequest, Test, TestEditAction, TestEditScope } from './types';
 import { withExportPaths } from './exportPaths';
+import { replaceNode, useDeferredDetail } from './hooks/use-deferred-detail';
 import { isLintOnlyPhase, processLinksByPid, stripTestTaskGroup, type ProcessStepLink } from './utils';
 
 function countFixtureWork(tests: Test[]): number {
@@ -216,7 +217,7 @@ const loadPage = (href: string) => window.location.assign(href);
 export function App({ runId, navigate = loadPage }: AppProps = {}) {
   const scope = useMemo(() => (runId ? { runId } : {}), [runId]);
   const base = apiBase(scope);
-  const run = useTestRun(scope.runId ? { runId: scope.runId } : {});
+  const run = useTestRun({ ...scope, deferDetails: true });
   const { snapshot, tests, lint, status: snapshotStatus, runMeta, done, statusText, error: streamError } = run;
   const performance = snapshot?.performance;
   const runError = snapshot?.error;
@@ -292,13 +293,20 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
     [tests, snapshotStatus.running],
   );
   const totals = useMemo(() => aggregateStatusCounts(displayedTests), [displayedTests]);
-  const filteredTests = useMemo(
+  const listedTests = useMemo(
     () => annotateRoutePaths(collapseSingleChildChains(withExportPaths(filterTests(withOwnNames(displayedTests), route.filters.status, route.filters.framework)))),
     [displayedTests, route.filters],
   );
-  const selectedTest = useMemo(
-    () => (route.tab === 'tests' && route.selectedPath ? findNodeByRoutePath(filteredTests, route.selectedPath) : null),
-    [route.tab, route.selectedPath, filteredTests],
+  const listedSelection = useMemo(
+    () => (route.tab === 'tests' && route.selectedPath ? findNodeByRoutePath(listedTests, route.selectedPath) : null),
+    [route.tab, route.selectedPath, listedTests],
+  );
+  const selectedDetail = useDeferredDetail(base, listedSelection);
+  const selectedTest = selectedDetail.node;
+  // The tree marks its selection by reference, so it lists the node with its detail loaded.
+  const filteredTests = useMemo(
+    () => (selectedTest && selectedTest !== listedSelection ? replaceNode(listedTests, selectedTest) : listedTests),
+    [listedTests, listedSelection, selectedTest],
   );
   const selectedRemoteTest = !!selectedTest && filteredTests.some(root =>
     root.name.startsWith('remote:') && !!findNodeByRoutePath([root], route.selectedPath));
@@ -635,7 +643,10 @@ export function App({ runId, navigate = loadPage }: AppProps = {}) {
       />
     </>
   );
-  const status = notice ?? streamError ?? statusText;
+  const detailStatus = selectedDetail.error
+    ? `Could not load the step detail: ${selectedDetail.error}`
+    : selectedDetail.loading ? 'Loading the step detail…' : undefined;
+  const status = notice ?? streamError ?? detailStatus ?? statusText;
   const { __gavelBackTo: backTo, __gavelShards: shards } = window as unknown as { __gavelBackTo?: string; __gavelShards?: ResultsShards | null };
 
   return (

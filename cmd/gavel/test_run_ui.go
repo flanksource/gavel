@@ -39,6 +39,7 @@ func (r *testCommandRun) startUI(cancelRun context.CancelFunc, gitInfo *testui.S
 	uiServer.BeginRun("initial")
 	opts.FixturePrompter, opts.FixtureRunID = uiServer.Prompter(), uiServer.PromptOwner()
 	uiServer.SetConnectionCatalog(opts.WorkDir)
+	uiServer.SetFormHistory(fixtureFormHistory(opts.Dirs.StateRoot))
 	pageRuntime, err := pageRuntimeOptions(opts.WorkDir, opts.Dev)
 	if err != nil {
 		return err

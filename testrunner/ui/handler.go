@@ -86,6 +86,8 @@ type Server struct {
 	prompts     *prompt.Manager
 	promptsOnce sync.Once
 	identify    func(*http.Request) string
+	// formHistory, when set, reads what earlier runs answered a form with (SetFormHistory).
+	formHistory func(FormHistoryRequest) ([]FormAnswers, error)
 	// connectionDir is where the connection pickers read the catalog from.
 	connectionDir string
 	// pageRuntime are the runtime hosts PageRuntimeMount starts (SetPageRuntime).
@@ -438,6 +440,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/", s.handleRoute)
 	mux.HandleFunc("/api/tests", s.handleJSON)
 	mux.HandleFunc("/api/tests/stream", s.handleSSE)
+	mux.HandleFunc("GET "+DetailsMount+"{id}", s.handleDetail)
 	mux.HandleFunc(QueryMount, s.handleTraces)
 	mux.HandleFunc(QueryMount+"/", s.handleTraces)
 	mux.HandleFunc(RecordsMount+"/", s.handleRecords)
@@ -446,6 +449,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/rerun/command", s.handleRerunCommand)
 	mux.HandleFunc("/api/stop", s.handleStop)
 	s.prompter().RegisterHandlers(mux, PromptsMount)
+	mux.HandleFunc("GET "+FormHistoryPath, s.handleFormHistory)
 	for _, route := range []string{"/connection", "/connection/", "/connections/"} {
 		mux.HandleFunc(ConnectionsMount+route, s.handleConnections)
 	}
@@ -566,8 +570,13 @@ func renderHTML(elements ...api.Textable) string {
 	return b.String()
 }
 
-func (s *Server) handleJSON(w http.ResponseWriter, _ *http.Request) {
-	b, _, err := s.encodedSnapshot()
+func (s *Server) handleJSON(w http.ResponseWriter, r *http.Request) {
+	mode, err := detailsModeOf(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	b, _, err := s.encodedSnapshot(mode)
 	if err != nil {
 		http.Error(w, "encode test snapshot: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -787,6 +796,11 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "streaming not supported", http.StatusInternalServerError)
 		return
 	}
+	mode, err := detailsModeOf(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -796,7 +810,7 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	defer unsubscribe()
 
 	// Send initial snapshot immediately
-	initial, _, err := s.encodedSnapshot()
+	initial, _, err := s.encodedSnapshot(mode)
 	lastPayload := ""
 	if !writeSSESnapshot(w, flusher, initial, err, &lastPayload) {
 		return
@@ -821,7 +835,7 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		payload, running, err := s.encodedSnapshot()
+		payload, running, err := s.encodedSnapshot(mode)
 
 		previous := lastPayload
 		if !writeSSESnapshot(w, flusher, payload, err, &lastPayload) {

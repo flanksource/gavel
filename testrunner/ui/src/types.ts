@@ -63,6 +63,9 @@ export interface Test {
   // detail is provider-owned structured JSON. Legacy snapshots may still carry
   // a ClickyDocument shape and are detected by the detail panel.
   detail?: unknown;
+  // detail_deferred names the whole detail when the snapshot left its large
+  // values out (?details=deferred); useDeferredDetail reads it back.
+  detail_deferred?: DeferredDetail;
   failure_detail?: FailureDetail;
   // progress is live in-flight progress for a still-running node (e.g. an
   // intake step being consumed). Cleared on completion.
@@ -124,6 +127,12 @@ export interface LinterResult {
   session_id?: string;
 }
 
+/** The whole detail behind a deferred one: served at /api/tests/detail/<id>, `bytes` long. */
+export interface DeferredDetail {
+  id: string;
+  bytes: number;
+}
+
 export interface TestAttempt {
   sequence: number;
   run_kind?: string;
@@ -150,6 +159,7 @@ export interface TestAttempt {
   // detail is the step's detail as this attempt left it, kept for a fixture
   // step a retry replaced.
   detail?: unknown;
+  detail_deferred?: DeferredDetail;
   stack_trace?: string;
   cpu_percent?: number;
   rss?: number;
